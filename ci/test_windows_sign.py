@@ -73,7 +73,10 @@ class WindowsSign(unittest.TestCase):
     def test_release_workflow_signs_and_verifies_windows(self):
         wf = (ROOT / ".github/workflows/release-rust.yaml").read_text()
         self.assertIn("azure/artifact-signing-action@208f8af4bf26cf2af8597424e3cb5582801523ba", wf)
-        for name in ("AZURE_TENANT_ID", "AZURE_CLIENT_ID", "AZURE_CLIENT_SECRET",
+        # Federated OIDC login: there is no client secret, only the id-token.
+        self.assertIn("azure/login@", wf)
+        self.assertNotIn("AZURE_CLIENT_SECRET", wf)
+        for name in ("AZURE_TENANT_ID", "AZURE_CLIENT_ID",
                      "AZURE_SIGNING_ENDPOINT", "AZURE_SIGNING_ACCOUNT", "AZURE_SIGNING_PROFILE"):
             self.assertIn(f"secrets.{name}", wf)
         self.assertIn("Get-AuthenticodeSignature", wf)
