@@ -40,11 +40,11 @@ def load_module():
 
 DT = load_module()
 
-STATE = ("daemon-v1.15.5.lock", "daemon-v1.15.5.lock.spawn-failed", "daemon.running-process.json")
+STATE = ("daemon-v1.15.13.lock", "daemon-v1.15.13.lock.spawn-failed", "daemon.running-process.json")
 
 
 def make_state(root: Path) -> Path:
-    version = root / "v1.15.5"
+    version = root / "v1.15.13"
     version.mkdir(parents=True)
     for name in STATE:
         (version / name).write_text("403\n", encoding="utf-8")
@@ -65,7 +65,7 @@ class StaleDaemonTest(unittest.TestCase):
     def test_a_refusing_socket_is_cleared_and_the_command_runs(self):
         tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
         version = make_state(tmp / "cache")
-        sock_path = version / "daemon-v1.15.5.sock"
+        sock_path = version / "daemon-v1.15.13.sock"
         # A bound then closed listener leaves the socket file; connects are refused.
         dead = socket.socket(socket.AF_UNIX)
         dead.bind(str(sock_path))
@@ -74,7 +74,7 @@ class StaleDaemonTest(unittest.TestCase):
         result = run_script(tmp / "cache", tmp / "marker")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual((tmp / "marker").read_text().strip(), "ran")
-        for name in (*STATE, "daemon-v1.15.5.sock"):
+        for name in (*STATE, "daemon-v1.15.13.sock"):
             self.assertFalse((version / name).exists(), name)
         self.assertTrue((version / "index.bin").exists(), "the cache itself is kept")
         self.assertIn("stale zccache daemon", result.stderr)
@@ -91,13 +91,13 @@ class StaleDaemonTest(unittest.TestCase):
         tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
         version = make_state(tmp / "cache")
         live = socket.socket(socket.AF_UNIX)
-        live.bind(str(version / "daemon-v1.15.5.sock"))
+        live.bind(str(version / "daemon-v1.15.13.sock"))
         live.listen(4)
         self.addCleanup(live.close)
 
         result = run_script(tmp / "cache", tmp / "marker")
         self.assertEqual(result.returncode, 0, result.stderr)
-        for name in (*STATE, "daemon-v1.15.5.sock"):
+        for name in (*STATE, "daemon-v1.15.13.sock"):
             self.assertTrue((version / name).exists(), name)
 
     def test_the_command_status_is_kept(self):

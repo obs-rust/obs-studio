@@ -6,8 +6,8 @@
 DEST_DIR defaults to ~/.local/bin. It is the compiler launcher of every Linux
 CMake build here: Tier 2 (the Dockerfile next to this script), the Ubuntu
 build, the AppImage and the sanitizers. soldr 0.9.38 embeds zccache 1.15.5 for
-rustc; this standalone launcher gets the 1.15.5 PCH header-mtime replay fix
-independently of soldr.
+rustc; this standalone launcher gets the 1.15.5 PCH header-mtime replay fix and
+the 1.15.13 watcher fix (zackees/zccache#2046) independently of soldr.
 
 The release archive's SHA-256 is checked before the binary is installed, and
 the version is pinned; a DEST_DIR/zccache that already reports it is left
@@ -31,7 +31,7 @@ import tempfile
 import urllib.request
 from pathlib import Path
 
-ZCCACHE_VERSION = "1.15.5"
+ZCCACHE_VERSION = "1.15.13"
 RELEASE_URL = "https://github.com/zackees/zccache/releases/download"
 # `uname -m` names of the Linux runner arches, mapped to the release arch.
 MACHINE_ARCH = {
@@ -42,8 +42,8 @@ MACHINE_ARCH = {
 }
 # The pinned SHA-256 of each static-musl release archive, one per arch.
 SHA256 = {
-    "x86_64": "39906c92b0287e2aac51ae9169b368d36eabc3af363c3c7bd29dc3783975e579",
-    "aarch64": "a266bf8319d008708da870f49843bfc3a3ce2bb078be2c1448358584701b215a",
+    "x86_64": "6fa25e78318375b454e886ff2b54b324bcad362fd4930e3a2a923d86c1fb5505",
+    "aarch64": "7281812f08423a81180ff48305c0194bb11159cf1004ca7cf888e926b687cb98",
 }
 # `curl -fsSL --retry 3` tries the download once and then three more times.
 DOWNLOAD_ATTEMPTS = 4

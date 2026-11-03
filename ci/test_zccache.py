@@ -32,7 +32,7 @@ LINUX_VALIDATE = TOOLS / "linux-validate"
 INSTALLER = LINUX_VALIDATE / "install_zccache.py"
 SHELL_SCRIPT = LINUX_VALIDATE / "install-zccache.sh"
 WORKFLOWS = ROOT / ".github" / "workflows"
-VERSION = "1.15.5"
+VERSION = "1.15.13"
 
 # Files that run a Linux CMake build and so must name zccache as its launcher
 # and never ccache.
@@ -217,7 +217,7 @@ class PortTest(unittest.TestCase):
 
     def test_an_unknown_version_line_does_not_count(self):
         with tempfile.TemporaryDirectory() as tmp:
-            executable(Path(tmp), "grep: zccache 1.15.5-extra\n")
+            executable(Path(tmp), "grep: zccache 1.15.13-extra\n")
             self.assertFalse(self.module.installed(Path(tmp)))
 
 
