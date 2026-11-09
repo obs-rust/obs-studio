@@ -672,6 +672,9 @@ fn main() {
         "raster-state-entrypoints-fields",
         "graphics-perspective",
         "perspective-fields",
+        "graphics-shader-params",
+        "graphics-shader-params-checks",
+        "graphics-shader-params-adapter",
     ] {
         let src = libobs.join("graphics").join(format!("{stem}.c.h"));
         std::fs::write(
