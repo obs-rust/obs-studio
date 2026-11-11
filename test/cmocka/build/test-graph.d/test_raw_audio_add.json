@@ -1,0 +1,24 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_raw_audio_add": {
+      "sources": [
+        "test/cmocka/test_raw_audio_add.c"
+      ],
+      "libraries": [
+        "OBS::libobs",
+        "OBS::native-test-cmocka"
+      ]
+    }
+  },
+  "tests": {
+    "test_raw_audio_add": {
+      "target": "test_raw_audio_add",
+      "command": [
+        "${target}"
+      ],
+      "suite": "core",
+      "timeout_seconds": 60
+    }
+  }
+}

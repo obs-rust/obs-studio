@@ -1,0 +1,35 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_source_enum_full_tree": {
+      "sources": [
+        "test/cmocka/test_source_enum_full_tree.c"
+      ],
+      "libraries": [
+        "OBS::libobs",
+        "OBS::caption",
+        "Uthash::Uthash",
+        "OBS::native-test-cmocka",
+        {
+          "name": "OBS::w32-pthreads",
+          "requires": "OS_WINDOWS"
+        }
+      ]
+    }
+  },
+  "tests": {
+    "test_source_enum_full_tree": {
+      "target": "test_source_enum_full_tree",
+      "command": [
+        "${target}"
+      ],
+      "suite": "core",
+      "optional_prefixes": [
+        [
+          "xvfb-run",
+          "-a"
+        ]
+      ]
+    }
+  }
+}

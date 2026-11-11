@@ -1,0 +1,33 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_source_profiler_vendor": {
+      "sources": [
+        "test/cmocka/test_source_profiler_vendor.c",
+        "frontend/utility/source-profiler-vendor.c.h"
+      ],
+      "requires": "HAVE_WS_VENDOR_API_TEST_OWNER",
+      "libraries": [
+        "OBS::libobs",
+        "OBS::native-test-cmocka"
+      ],
+      "includes": [
+        "."
+      ],
+      "watch_inputs": [
+        "frontend/utility",
+        "plugins/obs-websocket/lib"
+      ]
+    }
+  },
+  "tests": {
+    "test_source_profiler_vendor": {
+      "target": "test_source_profiler_vendor",
+      "command": [
+        "${target}"
+      ],
+      "suite": "graphics",
+      "timeout_seconds": 30
+    }
+  }
+}

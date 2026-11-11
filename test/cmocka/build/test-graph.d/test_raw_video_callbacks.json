@@ -1,0 +1,30 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_raw_video_callbacks": {
+      "sources": [
+        "test/cmocka/test_raw_video_callbacks.c"
+      ],
+      "libraries": [
+        "OBS::libobs",
+        "OBS::caption",
+        "Uthash::Uthash",
+        "OBS::native-test-cmocka",
+        {
+          "name": "OBS::w32-pthreads",
+          "requires": "OS_WINDOWS"
+        }
+      ]
+    }
+  },
+  "tests": {
+    "test_raw_video_callbacks": {
+      "target": "test_raw_video_callbacks",
+      "command": [
+        "${target}"
+      ],
+      "suite": "core",
+      "timeout_seconds": 60
+    }
+  }
+}

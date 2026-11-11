@@ -1,0 +1,29 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_source_defaults": {
+      "sources": [
+        "test/cmocka/test_source_defaults.c"
+      ],
+      "libraries": [
+        "OBS::libobs",
+        "OBS::caption",
+        "Uthash::Uthash",
+        "OBS::native-test-cmocka",
+        {
+          "name": "OBS::w32-pthreads",
+          "requires": "OS_WINDOWS"
+        }
+      ]
+    }
+  },
+  "tests": {
+    "test_source_defaults": {
+      "target": "test_source_defaults",
+      "command": [
+        "${target}"
+      ],
+      "timeout_seconds": 30
+    }
+  }
+}

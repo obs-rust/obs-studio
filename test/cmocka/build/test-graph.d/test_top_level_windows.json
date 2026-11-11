@@ -1,0 +1,31 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_top_level_windows": {
+      "sources": [
+        "test/cmocka/test_top_level_windows.cpp"
+      ],
+      "requires": "HAVE_QT6_WIDGETS",
+      "includes": [
+        "frontend/utility"
+      ],
+      "libraries": [
+        "Qt6::Widgets",
+        "OBS::native-test-cmocka"
+      ],
+      "watch_inputs": [
+        "frontend/utility/close-top-level.hpp",
+        "frontend/utility/dock-window.hpp"
+      ],
+      "cpp_standard": "17"
+    }
+  },
+  "tests": {
+    "test_top_level_windows": {
+      "target": "test_top_level_windows",
+      "suite": "qt",
+      "timeout_seconds": 120,
+      "qt_runtime": "Qt6::Core"
+    }
+  }
+}

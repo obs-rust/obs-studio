@@ -1,0 +1,30 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_data_paths": {
+      "sources": [
+        "test/cmocka/test_data_paths.c"
+      ],
+      "libraries": [
+        "OBS::libobs",
+        "OBS::native-test-cmocka"
+      ]
+    }
+  },
+  "tests": {
+    "test_data_paths": {
+      "target": "test_data_paths",
+      "command": [
+        "${target}"
+      ],
+      "optional_prefixes": [
+        [
+          "xvfb-run",
+          "-a",
+          "-s",
+          "-screen 0 1280x1024x24 -noreset"
+        ]
+      ]
+    }
+  }
+}

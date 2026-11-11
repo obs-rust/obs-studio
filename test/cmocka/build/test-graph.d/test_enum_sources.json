@@ -1,0 +1,41 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_enum_sources": {
+      "sources": [
+        "test/cmocka/test_enum_sources.c"
+      ],
+      "libraries": [
+        "OBS::libobs",
+        "OBS::native-test-cmocka",
+        "OBS::caption"
+      ],
+      "requires": {
+        "all": [
+          "OS_LINUX",
+          "HAVE_OBS_OPENGL"
+        ]
+      },
+      "artifact_definitions": {
+        "GRAPHICS_MODULE_PATH": "OBS::libobs-opengl"
+      },
+      "watch_inputs": [
+        "libobs/data"
+      ],
+      "header_libraries": [
+        "Uthash::Uthash"
+      ]
+    }
+  },
+  "tests": {
+    "test_enum_sources": {
+      "target": "test_enum_sources",
+      "command": [
+        "${target}"
+      ],
+      "suite": "graphics",
+      "working_directory": "${runtime}",
+      "timeout_seconds": 120
+    }
+  }
+}

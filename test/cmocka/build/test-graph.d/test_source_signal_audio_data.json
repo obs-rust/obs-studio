@@ -1,0 +1,31 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_source_signal_audio_data": {
+      "sources": [
+        "test/cmocka/test_source_signal_audio_data.c"
+      ],
+      "libraries": [
+        "OBS::libobs",
+        "OBS::caption",
+        "OBS::native-test-cmocka"
+      ],
+      "requires": "OS_LINUX"
+    }
+  },
+  "tests": {
+    "test_source_signal_audio_data": {
+      "target": "test_source_signal_audio_data",
+      "command": [
+        "${target}"
+      ],
+      "timeout_seconds": 120,
+      "optional_prefixes": [
+        [
+          "xvfb-run",
+          "-a"
+        ]
+      ]
+    }
+  }
+}
