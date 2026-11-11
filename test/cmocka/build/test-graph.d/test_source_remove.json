@@ -1,0 +1,28 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_source_remove": {
+      "sources": [
+        "test/cmocka/test_source_remove.c"
+      ],
+      "libraries": [
+        "OBS::libobs",
+        "OBS::native-test-cmocka"
+      ]
+    }
+  },
+  "tests": {
+    "test_source_remove": {
+      "target": "test_source_remove",
+      "command": [
+        "${target}"
+      ],
+      "optional_prefixes": [
+        [
+          "xvfb-run",
+          "-a"
+        ]
+      ]
+    }
+  }
+}

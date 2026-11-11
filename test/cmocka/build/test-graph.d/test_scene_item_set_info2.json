@@ -1,0 +1,35 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_scene_item_set_info2": {
+      "sources": [
+        "test/cmocka/test_scene_item_set_info2.c"
+      ],
+      "includes": [
+        "libobs",
+        "deps/libcaption"
+      ],
+      "libraries": [
+        "OBS::libobs",
+        "OBS::caption",
+        "Uthash::Uthash",
+        "OBS::native-test-cmocka",
+        {
+          "name": "OBS::w32-pthreads",
+          "requires": "OS_WINDOWS"
+        },
+        "SIMDe::SIMDe"
+      ]
+    }
+  },
+  "tests": {
+    "test_scene_item_set_info2": {
+      "target": "test_scene_item_set_info2",
+      "command": [
+        "${target}"
+      ],
+      "suite": "core",
+      "timeout_seconds": 30
+    }
+  }
+}

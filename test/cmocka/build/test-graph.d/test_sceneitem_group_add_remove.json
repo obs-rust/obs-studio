@@ -1,0 +1,43 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_sceneitem_group_add_remove": {
+      "sources": [
+        "test/cmocka/test_sceneitem_group_add_remove.c"
+      ],
+      "includes": [
+        "libobs",
+        "deps/libcaption"
+      ],
+      "libraries": [
+        "OBS::libobs",
+        "OBS::caption",
+        "Uthash::Uthash",
+        "OBS::native-test-cmocka",
+        {
+          "name": "OBS::w32-pthreads",
+          "requires": "OS_WINDOWS"
+        },
+        "SIMDe::SIMDe"
+      ]
+    }
+  },
+  "tests": {
+    "test_sceneitem_group_add_remove": {
+      "target": "test_sceneitem_group_add_remove",
+      "command": [
+        "${target}"
+      ],
+      "suite": "core",
+      "timeout_seconds": 30,
+      "skip_return_code": 77,
+      "optional_prefixes": [
+        [
+          "xvfb-run",
+          "-a"
+        ]
+      ],
+      "optional_prefixes_requires": "OS_LINUX"
+    }
+  }
+}
