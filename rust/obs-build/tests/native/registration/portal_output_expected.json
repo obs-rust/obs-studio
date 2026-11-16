@@ -124,6 +124,9 @@
         "obs=hotkey_test_obs"
       ],
       "unity_groups": {
+        "background-control": [
+          "libobs/obs-hotkey-background-control.c.h"
+        ],
         "hotkey_registration": [
           "libobs/obs-hotkey-register.c.h",
           "libobs/obs-hotkey.c.h"
