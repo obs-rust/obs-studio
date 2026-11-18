@@ -830,7 +830,14 @@ class InflightAdmissionTest(unittest.TestCase):
         )
 
     def select(
-        self, run_id, *, api_error=None, busy=0, transform=None, environment=None
+        self,
+        run_id,
+        *,
+        api_error=None,
+        busy=0,
+        online=6,
+        transform=None,
+        environment=None,
     ):
         def respond(request, **kwargs):
             url = urlparse(request.full_url)
@@ -839,7 +846,7 @@ class InflightAdmissionTest(unittest.TestCase):
                 entries = (
                     [
                         runner(busy=index < busy, labels=json.loads(self.labels))
-                        for index in range(6)
+                        for index in range(online)
                     ]
                     if "/orgs/" in url.path
                     else []
@@ -1074,6 +1081,51 @@ class InflightAdmissionTest(unittest.TestCase):
             with self.subTest(terminal=terminal):
                 self.assertTrue(self.select(current, transform=finish_runs))
                 self.assertEqual(self.http.call_count, 4)
+
+    def test_five_idle_runners_ignore_cancelled_runs_queued_jobs(self):
+        # E640 check 10: a cancelled run still exposes queued Dell jobs, but
+        # five idle runners with demand three must admit the current run.
+        current = self.runs[-1]
+        older = self.runs[:-1]
+        for cancelled_count in (1, 2):
+            self.runs = older[:cancelled_count] + [current]
+            for run in self.runs[:-1]:
+                self.jobs[run["id"]] = [
+                    dict(job, conclusion=None)
+                    for job in self.fixture["queued_jobs"][:4]
+                ]
+
+            def cancel_older_runs(path, payload):
+                if path.endswith("/runs"):
+                    # The active listing can retain its status during cancellation;
+                    # the conclusion already proves these runs have finished.
+                    payload["workflow_runs"] = [
+                        run
+                        if run["id"] == current["id"]
+                        else dict(run, conclusion="cancelled")
+                        for run in payload["workflow_runs"]
+                    ]
+                return payload
+
+            with (
+                self.subTest(cancelled_runs=cancelled_count),
+                tempfile.TemporaryDirectory() as directory,
+            ):
+                summary = Path(directory) / "summary.md"
+                selected = self.select(
+                    current["id"],
+                    online=5,
+                    transform=cancel_older_runs,
+                    environment={"GITHUB_STEP_SUMMARY": str(summary)},
+                )
+                self.assertEqual(selected, self.labels, self.output)
+                self.assertEqual(
+                    self.http.call_count, 4
+                )  # No cancelled-run jobs calls.
+                rendered = summary.read_text()
+                self.assertIn("Selected **self-hosted**", rendered)
+                self.assertIn("online=5, busy=0, idle=5, required=3", rendered)
+                self.assertIn("queued=0, committed=0, run_limit=1", rendered)
 
     def test_terminal_jobs_do_not_commit_capacity(self):
         for terminal in (
