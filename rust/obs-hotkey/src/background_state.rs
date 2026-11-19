@@ -1,6 +1,4 @@
 //! Query orchestration over the existing C-owned hotkey mutex and core.
-use std::cell::Cell;
-
 pub const NATIVE: i32 = 0;
 
 pub trait Backend {
@@ -10,16 +8,16 @@ pub trait Backend {
     fn unlock(&mut self);
 }
 
-pub fn query(backend: &mut impl Backend, flags: Option<&Cell<u32>>) -> i32 {
-    if let Some(flags) = flags {
-        flags.set(0);
+pub fn query(backend: &mut impl Backend, mut flags: Option<impl FnMut(u32)>) -> i32 {
+    if let Some(flags) = flags.as_mut() {
+        flags(0);
     }
     if !backend.lock() {
         return NATIVE;
     }
     let state = backend.state();
-    if let Some(flags) = flags {
-        flags.set(backend.flags());
+    if let Some(flags) = flags.as_mut() {
+        flags(backend.flags());
     }
     backend.unlock();
     state

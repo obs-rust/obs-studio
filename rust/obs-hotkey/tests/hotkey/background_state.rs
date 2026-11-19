@@ -52,7 +52,7 @@ fn compare(success: bool, with_flags: bool, state: i32, flags: u32) {
         events: Vec::new(),
         held: false,
     };
-    let result = query(&mut backend, with_flags.then_some(&output));
+    let result = query(&mut backend, with_flags.then_some(|value| output.set(value)));
     assert_eq!(result, if success { state } else { NATIVE });
     assert_eq!(
         output.get(),

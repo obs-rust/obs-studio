@@ -1,6 +1,6 @@
 //! Exact original-C result, flags, lock and global-read parity. No exclusions.
 use core::ffi::c_int;
-use core::mem::{align_of, size_of};
+use core::mem::{MaybeUninit, align_of, size_of};
 use obs_hotkey::ffi::background_state::obs_hotkeys_get_background_state;
 use proptest::prelude::*;
 
@@ -86,6 +86,24 @@ fn compare(success: bool, state: i32, flags: u32, with_flags: bool) {
         (result, output, counts)
     };
     assert_eq!(run(true), run(false));
+}
+
+#[test]
+fn writable_uninitialized_output() {
+    for success in [false, true] {
+        let mut output = MaybeUninit::<u32>::uninit();
+        let mut counts = [0; 3];
+        // SAFETY: this is writable C output storage; both query paths must
+        // initialize it before the recorder's lock callback can observe it.
+        unsafe {
+            oracle_hotkey_background_state_prepare(success, 12345, u32::MAX, output.as_mut_ptr());
+            let result = obs_hotkeys_get_background_state(output.as_mut_ptr());
+            assert_eq!(result, if success { 12345 } else { 0 });
+            assert_eq!(output.assume_init(), if success { u32::MAX } else { 0 });
+            oracle_hotkey_background_state_counts(counts.as_mut_ptr());
+        }
+        assert_eq!(counts, [1, usize::from(success), if success { 2 } else { 0 }]);
+    }
 }
 
 #[test]

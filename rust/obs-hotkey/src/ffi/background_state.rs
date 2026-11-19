@@ -1,6 +1,5 @@
 //! C retains the global core, its layout, and the existing recursive mutex.
 use core::ffi::c_int;
-use std::cell::Cell;
 
 unsafe extern "C" {
     fn obs_hotkey_background_state_lock() -> bool;
@@ -43,7 +42,10 @@ pub unsafe extern "C" fn obs_hotkeys_get_background_state(flags: *mut u32) -> c_
 /// Identical optional writable-output contract to obs_hotkeys_get_background_state.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn obs_hotkeys_get_background_state_rust(flags: *mut u32) -> c_int {
-    // SAFETY: NULL is checked before projecting the caller's optional output.
-    let flags = unsafe { flags.as_mut() }.map(|value| &*Cell::from_mut(value));
+    let flags = (!flags.is_null()).then_some(|value| {
+        // SAFETY: the checked output is writable. A raw write also accepts
+        // uninitialized C output storage, without first creating a reference.
+        unsafe { flags.write(value) };
+    });
     crate::background_state::query(&mut Native, flags)
 }
