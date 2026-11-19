@@ -603,6 +603,8 @@ and compares their exported symbols. `OBS_LIBOBS_BACKEND=C` is temporary rollbac
 
 | `libobs/obs-source-update-properties.c.h` | `obs-source::update_properties` | Swapped in hybrid libobs. Validate before one synchronous source-only notification with the exact source pointer, including private sources and repeated calls. C-owned validation and signal adapters preserve the NULL diagnostic and settings. The unchanged `test_source_update_properties` runs OFF/ON; original-C parity also covers calldata mutation and reentrancy. No intentional differences. |
 
+| `libobs/obs-source-get-weak.c.h` | `obs-source::get_weak` | #5228: NULL-safe acquisition returns the exact C-owned control and adds one native-width weak reference, preserving strong count and source bytes. Real private adapters share the demand-linked source support archive; unchanged Tier 2 runs OFF/ON and original-C Tier 3 checks identity, counters, complete state, NULL cases and no logging. No intentional differences or protocol surface. |
+
 ## obs-studio-rust
 
 `obs-studio-rust` is a small client for a running OBS (Tools → WebSocket

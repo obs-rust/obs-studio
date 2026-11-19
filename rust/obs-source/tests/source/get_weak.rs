@@ -65,14 +65,20 @@ fn test_source_get_weak_live_source() {
     assert_eq!(second, source.control);
     assert_eq!(source.strong.get(), 7);
     assert_eq!(source.weak.get(), 5);
-    assert!(!obs_source::weak_predicates::expired(Some(source.strong.get())));
+    assert!(!obs_source::weak_predicates::expired(Some(
+        source.strong.get()
+    )));
     // Source teardown belongs to the existing owner, not acquisition.
     source.strong.set(-1);
-    assert!(obs_source::weak_predicates::expired(Some(source.strong.get())));
+    assert!(obs_source::weak_predicates::expired(Some(
+        source.strong.get()
+    )));
     assert_eq!(first, Some(42));
     source.weak.set(source.weak.get() - 1);
     assert_eq!(second, Some(42));
-    assert!(obs_source::weak_predicates::expired(Some(source.strong.get())));
+    assert!(obs_source::weak_predicates::expired(Some(
+        source.strong.get()
+    )));
     source.weak.set(source.weak.get() - 1);
     assert_eq!(source.weak.get(), 3);
 }
