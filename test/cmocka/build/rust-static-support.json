@@ -33,6 +33,7 @@
     "test/cmocka/graphics-indexbuffer-maintenance-link-support.c",
     "test/cmocka/encoder-get-name-link-support.c",
     "test/cmocka/output-interleave-name-link-support.c",
+    "test/cmocka/graphics-device-queries-link-support.c",
     "test/cmocka/service-find-link-support.c"
   ],
   "platform_sources": {
