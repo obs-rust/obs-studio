@@ -1,10 +1,10 @@
 //! The original public query, with C owning background status and identifiers.
+use super::background_state::obs_hotkeys_get_background_state;
 use super::nix_hotkey_state::obs_key_combination;
-use core::ffi::{c_char, c_int};
+use core::ffi::c_char;
 use obs_util::ffi::darray::bfree;
 
 unsafe extern "C" {
-    fn obs_hotkeys_get_background_state(flags: *mut u32) -> c_int;
     fn obs_hotkey_combination_get_background_id(combo: obs_key_combination) -> *mut c_char;
 }
 

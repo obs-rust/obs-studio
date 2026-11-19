@@ -1,19 +1,19 @@
 #include "libobs/build/libobs.pch.h"
 
-/* Defined in obs-hotkey.c.h, later in the same unity group. */
-static inline bool lock(void);
-static inline void unlock(void);
+/* Same C-owned lock as the original unity-local helpers, via its existing seam. */
+extern bool obs_hotkey_seam_lock(void);
+extern void obs_hotkey_seam_unlock(void);
 
 enum obs_hotkeys_background_state obs_hotkeys_get_background_state(uint32_t *flags)
 {
 	if (flags)
 		*flags = 0;
-	if (!lock())
+	if (!obs_hotkey_seam_lock())
 		return OBS_HOTKEYS_BACKGROUND_NATIVE;
 
 	enum obs_hotkeys_background_state state = obs->hotkeys.background.state;
 	if (flags)
 		*flags = obs->hotkeys.background.flags;
-	unlock();
+	obs_hotkey_seam_unlock();
 	return state;
 }

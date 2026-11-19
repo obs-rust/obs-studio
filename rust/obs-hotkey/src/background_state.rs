@@ -10,6 +10,17 @@ pub trait Backend {
     fn unlock(&mut self);
 }
 
-pub fn query(_backend: &mut impl Backend, _flags: Option<&Cell<u32>>) -> i32 {
-    todo!("port background state query")
+pub fn query(backend: &mut impl Backend, flags: Option<&Cell<u32>>) -> i32 {
+    if let Some(flags) = flags {
+        flags.set(0);
+    }
+    if !backend.lock() {
+        return NATIVE;
+    }
+    let state = backend.state();
+    if let Some(flags) = flags {
+        flags.set(backend.flags());
+    }
+    backend.unlock();
+    state
 }

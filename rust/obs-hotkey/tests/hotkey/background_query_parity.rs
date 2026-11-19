@@ -13,19 +13,19 @@ use std::cell::RefCell;
 #[derive(Default)]
 struct World {
     state: i32,
+    state_queries: usize,
     present: bool,
     queries: Vec<Option<obs_key_combination>>,
     releases: usize,
 }
 thread_local! { static WORLD: RefCell<World> = RefCell::new(World::default()); }
 
-// The production shim resolves its two unported dependencies to these local
-// test hooks. They are per-thread; allocation-accounting parity re-execs first.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn obs_hotkeys_get_background_state(flags: *mut u32) -> c_int {
+// The original C query uses this state hook. The Rust caller reaches the real
+// ported query through recording adapters, avoiding an exact-name fake.
+unsafe extern "C" fn query_background_state(flags: *mut u32) -> c_int {
     assert!(flags.is_null());
     WORLD.with_borrow_mut(|world| {
-        world.queries.push(None);
+        world.state_queries += 1;
         world.state
     })
 }
@@ -48,7 +48,7 @@ unsafe extern "C" fn obs_hotkey_combination_get_background_id(
 
 unsafe extern "C" fn query_state(_: *mut c_void, flags: *mut u32) -> c_int {
     // SAFETY: the original query passes a null optional output.
-    unsafe { obs_hotkeys_get_background_state(flags) }
+    unsafe { query_background_state(flags) }
 }
 unsafe extern "C" fn query_id(_: *mut c_void, combo: obs_key_combination) -> *mut c_char {
     // SAFETY: the generated combination uses a valid real-header key value.
@@ -101,9 +101,24 @@ fn compare(state: i32, modifiers: u32, key: i32, present: bool) {
     // SAFETY: accounting is read only inside the isolated test process.
     let before = unsafe { bnum_allocs() };
     reset(state, present);
+    // SAFETY: this thread-local recorder owns the C core; the caller uses NULL flags.
+    unsafe {
+        super::background_state_parity::oracle_hotkey_state_prepare(
+            true,
+            state,
+            0,
+            core::ptr::null_mut(),
+        )
+    };
     // SAFETY: combo contains a valid key; our hooks provide all C dependencies.
     let rust = unsafe { obs_hotkey_combination_is_background(combo) };
     let rust_queries = WORLD.with_borrow(|world| world.queries.clone());
+    let mut state_counts = [0; 3];
+    // SAFETY: the recorder writes three size_t counters to our array.
+    unsafe {
+        super::background_state_parity::oracle_hotkey_state_counts(state_counts.as_mut_ptr())
+    };
+    assert_eq!(state_counts, [1, 1, 1]);
     // SAFETY: the returned identifier must have been released by the shim.
     assert_eq!(
         unsafe { bnum_allocs() },
@@ -118,11 +133,12 @@ fn compare(state: i32, modifiers: u32, key: i32, present: bool) {
     assert_eq!(rust, c);
     WORLD.with_borrow(|world| {
         assert_eq!(world.queries, rust_queries);
+        assert_eq!(world.state_queries, 1);
         assert_eq!(world.releases, usize::from(state != NATIVE));
     });
     // SAFETY: the oracle callback returns the identifier to the same allocator.
     assert_eq!(unsafe { bnum_allocs() }, before, "C leaked the identifier");
-    assert_eq!(rust_queries.len(), if state == NATIVE { 1 } else { 2 });
+    assert_eq!(rust_queries.len(), if state == NATIVE { 0 } else { 1 });
 }
 
 #[test]

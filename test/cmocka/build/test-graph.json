@@ -5877,7 +5877,7 @@
         "libobs/obs-hotkey-register.c.h",
         "libobs/obs-hotkey-background-control-fields.c.h",
         "libobs/obs-hotkey-unregister.c.h",
-        "libobs/obs-hotkey-background-state.c.h",
+        "test/cmocka/hotkey-background-state-link-support.c",
         "libobs/obs-hotkey.c.h",
         "libobs/obs-hotkey-unregister-entry-fields.c.h",
         "libobs/obs-hotkey-inject-entry-fields.c.h",
@@ -5903,7 +5903,8 @@
         "obs_hotkey_enable_background_press=obs_hotkey_background_press_request",
         "obs_hotkey_inject_event=obs_hotkey_inject_entry_request",
         "obs_hotkey_unregister=obs_hotkey_unregister_entry_request",
-        "obs_hotkey_pair_unregister=obs_hotkey_pair_unregister_entry_request"
+        "obs_hotkey_pair_unregister=obs_hotkey_pair_unregister_entry_request",
+        "obs_hotkeys_get_background_state=obs_hotkeys_get_background_state_rust"
       ],
       "libraries": [
         "OBS::libobs",
@@ -5928,7 +5929,7 @@
         ],
         "hotkey_registration": [
           "libobs/obs-hotkey-register.c.h",
-          "libobs/obs-hotkey-background-state.c.h",
+          "test/cmocka/hotkey-background-state-link-support.c",
           "libobs/obs-hotkey.c.h"
         ],
         "hotkey_unregister": [
@@ -6028,7 +6029,7 @@
         "libobs/obs-hotkey-register.c.h",
         "libobs/obs-hotkey-background-control-fields.c.h",
         "libobs/obs-hotkey-unregister.c.h",
-        "libobs/obs-hotkey-background-state.c.h",
+        "test/cmocka/hotkey-background-state-link-support.c",
         "libobs/obs-hotkey.c.h",
         "libobs/obs-hotkey-unregister-entry-fields.c.h",
         "libobs/obs-hotkey-inject-entry-fields.c.h",
@@ -6054,7 +6055,8 @@
         "obs_hotkey_enable_background_press=obs_hotkey_background_press_request",
         "obs_hotkey_inject_event=obs_hotkey_inject_entry_request",
         "obs_hotkey_unregister=obs_hotkey_unregister_entry_request",
-        "obs_hotkey_pair_unregister=obs_hotkey_pair_unregister_entry_request"
+        "obs_hotkey_pair_unregister=obs_hotkey_pair_unregister_entry_request",
+        "obs_hotkeys_get_background_state=obs_hotkeys_get_background_state_rust"
       ],
       "libraries": [
         "OBS::libobs",
@@ -6079,7 +6081,7 @@
         ],
         "hotkey_registration": [
           "libobs/obs-hotkey-register.c.h",
-          "libobs/obs-hotkey-background-state.c.h",
+          "test/cmocka/hotkey-background-state-link-support.c",
           "libobs/obs-hotkey.c.h"
         ],
         "hotkey_unregister": [
@@ -6168,11 +6170,31 @@
         }
       ],
       "sources": [
-        "test/cmocka/test_hotkey_background_state.c"
+        "test/cmocka/hotkey-background-state-c.c"
       ],
       "header_libraries": [
         "SIMDe::SIMDe"
       ]
+    },
+    "test_hotkey_background_state_rust": {
+      "libraries": [
+        "OBS::libobs",
+        "OBS::caption",
+        "Uthash::Uthash",
+        "OBS::native-test-cmocka",
+        {
+          "name": "OBS::w32-pthreads",
+          "requires": "OS_WINDOWS"
+        },
+        "libobs_rust-static"
+      ],
+      "sources": [
+        "test/cmocka/hotkey-background-state-rust.c"
+      ],
+      "header_libraries": [
+        "SIMDe::SIMDe"
+      ],
+      "requires": "HAVE_LIBOBS_RUST_STATIC"
     },
     "test_hotkey_background_trigger": {
       "sources": [
@@ -6182,7 +6204,7 @@
         "libobs/obs-hotkey-register.c.h",
         "libobs/obs-hotkey-background-control-fields.c.h",
         "libobs/obs-hotkey-unregister.c.h",
-        "libobs/obs-hotkey-background-state.c.h",
+        "test/cmocka/hotkey-background-state-link-support.c",
         "libobs/obs-hotkey.c.h",
         "libobs/obs-hotkey-unregister-entry-fields.c.h",
         "libobs/obs-hotkey-inject-entry-fields.c.h",
@@ -6208,7 +6230,8 @@
         "obs_hotkey_enable_background_press=obs_hotkey_background_press_request",
         "obs_hotkey_inject_event=obs_hotkey_inject_entry_request",
         "obs_hotkey_unregister=obs_hotkey_unregister_entry_request",
-        "obs_hotkey_pair_unregister=obs_hotkey_pair_unregister_entry_request"
+        "obs_hotkey_pair_unregister=obs_hotkey_pair_unregister_entry_request",
+        "obs_hotkeys_get_background_state=obs_hotkeys_get_background_state_rust"
       ],
       "libraries": [
         "OBS::libobs",
@@ -6233,7 +6256,7 @@
         ],
         "hotkey_registration": [
           "libobs/obs-hotkey-register.c.h",
-          "libobs/obs-hotkey-background-state.c.h",
+          "test/cmocka/hotkey-background-state-link-support.c",
           "libobs/obs-hotkey.c.h"
         ],
         "hotkey_unregister": [
@@ -6379,7 +6402,7 @@
         "libobs/obs-hotkey-register.c.h",
         "libobs/obs-hotkey-background-control-fields.c.h",
         "libobs/obs-hotkey-unregister.c.h",
-        "libobs/obs-hotkey-background-state.c.h",
+        "test/cmocka/hotkey-background-state-link-support.c",
         "libobs/obs-hotkey.c.h",
         "libobs/obs-hotkey-unregister-entry-fields.c.h",
         "libobs/obs-hotkey-inject-entry-fields.c.h",
@@ -6416,7 +6439,8 @@
         "obs_hotkey_enable_background_press=obs_hotkey_background_press_request",
         "obs_hotkey_inject_event=obs_hotkey_inject_entry_request",
         "obs_hotkey_unregister=obs_hotkey_unregister_entry_request",
-        "obs_hotkey_pair_unregister=obs_hotkey_pair_unregister_entry_request"
+        "obs_hotkey_pair_unregister=obs_hotkey_pair_unregister_entry_request",
+        "obs_hotkeys_get_background_state=obs_hotkeys_get_background_state_rust"
       ],
       "includes": [
         "libobs",
@@ -6434,7 +6458,7 @@
         ],
         "hotkey_registration": [
           "libobs/obs-hotkey-register.c.h",
-          "libobs/obs-hotkey-background-state.c.h",
+          "test/cmocka/hotkey-background-state-link-support.c",
           "libobs/obs-hotkey.c.h"
         ],
         "hotkey_unregister": [
@@ -6565,7 +6589,7 @@
         "libobs/obs-hotkey-register.c.h",
         "libobs/obs-hotkey-background-control-fields.c.h",
         "libobs/obs-hotkey-unregister.c.h",
-        "libobs/obs-hotkey-background-state.c.h",
+        "test/cmocka/hotkey-background-state-link-support.c",
         "libobs/obs-hotkey.c.h",
         "libobs/obs-hotkey-unregister-entry-fields.c.h",
         "libobs/obs-hotkey-inject-entry-fields.c.h",
@@ -6592,7 +6616,8 @@
         "obs_hotkey_enable_background_press=obs_hotkey_background_press_request",
         "obs_hotkey_inject_event=obs_hotkey_inject_entry_request",
         "obs_hotkey_unregister=obs_hotkey_unregister_entry_request",
-        "obs_hotkey_pair_unregister=obs_hotkey_pair_unregister_entry_request"
+        "obs_hotkey_pair_unregister=obs_hotkey_pair_unregister_entry_request",
+        "obs_hotkeys_get_background_state=obs_hotkeys_get_background_state_rust"
       ],
       "libraries": [
         "OBS::libobs",
@@ -6617,7 +6642,7 @@
         ],
         "hotkey_registration": [
           "libobs/obs-hotkey-register.c.h",
-          "libobs/obs-hotkey-background-state.c.h",
+          "test/cmocka/hotkey-background-state-link-support.c",
           "libobs/obs-hotkey.c.h"
         ],
         "hotkey_unregister": [
@@ -6736,7 +6761,7 @@
         "libobs/obs-hotkey-register.c.h",
         "libobs/obs-hotkey-background-control-fields.c.h",
         "libobs/obs-hotkey-unregister.c.h",
-        "libobs/obs-hotkey-background-state.c.h",
+        "test/cmocka/hotkey-background-state-link-support.c",
         "libobs/obs-hotkey.c.h",
         "libobs/obs-hotkey-unregister-entry-fields.c.h",
         "libobs/obs-hotkey-inject-entry-fields.c.h",
@@ -6762,7 +6787,8 @@
         "obs_hotkey_enable_background_press=obs_hotkey_background_press_request",
         "obs_hotkey_inject_event=obs_hotkey_inject_entry_request",
         "obs_hotkey_unregister=obs_hotkey_unregister_entry_request",
-        "obs_hotkey_pair_unregister=obs_hotkey_pair_unregister_entry_request"
+        "obs_hotkey_pair_unregister=obs_hotkey_pair_unregister_entry_request",
+        "obs_hotkeys_get_background_state=obs_hotkeys_get_background_state_rust"
       ],
       "libraries": [
         "OBS::libobs",
@@ -6787,7 +6813,7 @@
         ],
         "hotkey_registration": [
           "libobs/obs-hotkey-register.c.h",
-          "libobs/obs-hotkey-background-state.c.h",
+          "test/cmocka/hotkey-background-state-link-support.c",
           "libobs/obs-hotkey.c.h"
         ],
         "hotkey_unregister": [
@@ -6913,7 +6939,7 @@
         "libobs/obs-hotkey-register.c.h",
         "libobs/obs-hotkey-background-control-fields.c.h",
         "libobs/obs-hotkey-unregister.c.h",
-        "libobs/obs-hotkey-background-state.c.h",
+        "test/cmocka/hotkey-background-state-link-support.c",
         "libobs/obs-hotkey.c.h",
         "libobs/obs-hotkey-unregister-entry-fields.c.h",
         "libobs/obs-hotkey-inject-entry-fields.c.h",
@@ -6950,7 +6976,8 @@
         "obs_hotkey_enable_background_press=obs_hotkey_background_press_request",
         "obs_hotkey_inject_event=obs_hotkey_inject_entry_request",
         "obs_hotkey_unregister=obs_hotkey_unregister_entry_request",
-        "obs_hotkey_pair_unregister=obs_hotkey_pair_unregister_entry_request"
+        "obs_hotkey_pair_unregister=obs_hotkey_pair_unregister_entry_request",
+        "obs_hotkeys_get_background_state=obs_hotkeys_get_background_state_rust"
       ],
       "includes": [
         "libobs",
@@ -6968,7 +6995,7 @@
         ],
         "hotkey_registration": [
           "libobs/obs-hotkey-register.c.h",
-          "libobs/obs-hotkey-background-state.c.h",
+          "test/cmocka/hotkey-background-state-link-support.c",
           "libobs/obs-hotkey.c.h"
         ],
         "hotkey_unregister": [
@@ -7034,7 +7061,7 @@
         "libobs/obs-hotkey-register.c.h",
         "libobs/obs-hotkey-background-control-fields.c.h",
         "libobs/obs-hotkey-unregister.c.h",
-        "libobs/obs-hotkey-background-state.c.h",
+        "test/cmocka/hotkey-background-state-link-support.c",
         "libobs/obs-hotkey.c.h",
         "libobs/obs-hotkey-unregister-entry-fields.c.h",
         "libobs/obs-hotkey-inject-entry-fields.c.h",
@@ -7071,7 +7098,8 @@
         "obs_hotkey_enable_background_press=obs_hotkey_background_press_request",
         "obs_hotkey_inject_event=obs_hotkey_inject_entry_request",
         "obs_hotkey_unregister=obs_hotkey_unregister_entry_request",
-        "obs_hotkey_pair_unregister=obs_hotkey_pair_unregister_entry_request"
+        "obs_hotkey_pair_unregister=obs_hotkey_pair_unregister_entry_request",
+        "obs_hotkeys_get_background_state=obs_hotkeys_get_background_state_rust"
       ],
       "includes": [
         "libobs",
@@ -7089,7 +7117,7 @@
         ],
         "hotkey_registration": [
           "libobs/obs-hotkey-register.c.h",
-          "libobs/obs-hotkey-background-state.c.h",
+          "test/cmocka/hotkey-background-state-link-support.c",
           "libobs/obs-hotkey.c.h"
         ],
         "hotkey_unregister": [
@@ -7169,7 +7197,7 @@
         "libobs/obs-hotkey-background-query.c.h",
         "libobs/obs-hotkey-register.c.h",
         "libobs/obs-hotkey-background-control-fields.c.h",
-        "libobs/obs-hotkey-background-state.c.h",
+        "test/cmocka/hotkey-background-state-link-support.c",
         "libobs/obs-hotkey.c.h",
         "libobs/obs-hotkey-unregister-entry-fields.c.h",
         "libobs/obs-hotkey-inject-entry-fields.c.h",
@@ -7198,7 +7226,8 @@
         "obs_hotkey_unregister_one=unregister_entry_remove_one",
         "obs_hotkey_inject_event=obs_hotkey_inject_entry_request",
         "obs_hotkey_unregister=obs_hotkey_unregister_entry_request",
-        "obs_hotkey_pair_unregister=obs_hotkey_pair_unregister_entry_request"
+        "obs_hotkey_pair_unregister=obs_hotkey_pair_unregister_entry_request",
+        "obs_hotkeys_get_background_state=obs_hotkeys_get_background_state_rust"
       ],
       "libraries": [
         "OBS::libobs",
@@ -7223,7 +7252,7 @@
         ],
         "hotkey_registration": [
           "libobs/obs-hotkey-register.c.h",
-          "libobs/obs-hotkey-background-state.c.h",
+          "test/cmocka/hotkey-background-state-link-support.c",
           "libobs/obs-hotkey.c.h"
         ],
         "hotkey_unregister_entry": [
@@ -12033,7 +12062,7 @@
         "libobs/obs-hotkey-register.c.h",
         "libobs/obs-hotkey-background-control-fields.c.h",
         "libobs/obs-hotkey-unregister.c.h",
-        "libobs/obs-hotkey-background-state.c.h",
+        "test/cmocka/hotkey-background-state-link-support.c",
         "libobs/obs-hotkey.c.h",
         "libobs/obs-hotkey-unregister-entry-fields.c.h",
         "libobs/obs-hotkey-inject-entry-fields.c.h",
@@ -12092,7 +12121,8 @@
         "obs_hotkey_enable_background_press=obs_hotkey_background_press_request",
         "obs_hotkey_inject_event=obs_hotkey_inject_entry_request",
         "obs_hotkey_unregister=obs_hotkey_unregister_entry_request",
-        "obs_hotkey_pair_unregister=obs_hotkey_pair_unregister_entry_request"
+        "obs_hotkey_pair_unregister=obs_hotkey_pair_unregister_entry_request",
+        "obs_hotkeys_get_background_state=obs_hotkeys_get_background_state_rust"
       ],
       "unity_groups": {
         "background-control": [
@@ -12106,7 +12136,7 @@
         ],
         "hotkey_registration": [
           "libobs/obs-hotkey-register.c.h",
-          "libobs/obs-hotkey-background-state.c.h",
+          "test/cmocka/hotkey-background-state-link-support.c",
           "libobs/obs-hotkey.c.h"
         ],
         "hotkey_unregister": [
@@ -20947,7 +20977,7 @@
         "libobs/obs-hotkey-register.c.h",
         "libobs/obs-hotkey-background-control-fields.c.h",
         "libobs/obs-hotkey-unregister.c.h",
-        "libobs/obs-hotkey-background-state.c.h",
+        "test/cmocka/hotkey-background-state-link-support.c",
         "libobs/obs-hotkey.c.h",
         "libobs/obs-hotkey-unregister-entry-fields.c.h",
         "libobs/obs-hotkey-inject-entry-fields.c.h",
@@ -20980,7 +21010,8 @@
         "obs_hotkey_enable_background_press=obs_hotkey_background_press_request",
         "obs_hotkey_inject_event=obs_hotkey_inject_entry_request",
         "obs_hotkey_unregister=obs_hotkey_unregister_entry_request",
-        "obs_hotkey_pair_unregister=obs_hotkey_pair_unregister_entry_request"
+        "obs_hotkey_pair_unregister=obs_hotkey_pair_unregister_entry_request",
+        "obs_hotkeys_get_background_state=obs_hotkeys_get_background_state_rust"
       ],
       "includes": [
         "libobs",
@@ -21013,7 +21044,7 @@
         ],
         "hotkey_registration": [
           "libobs/obs-hotkey-register.c.h",
-          "libobs/obs-hotkey-background-state.c.h",
+          "test/cmocka/hotkey-background-state-link-support.c",
           "libobs/obs-hotkey.c.h"
         ],
         "hotkey_unregister": [
@@ -24282,6 +24313,13 @@
         "${target}"
       ],
       "target": "test_hotkey_background_state"
+    },
+    "test_hotkey_background_state_rust": {
+      "command": [
+        "${target}"
+      ],
+      "target": "test_hotkey_background_state_rust",
+      "requires": "HAVE_LIBOBS_RUST_STATIC"
     },
     "test_hotkey_background_trigger": {
       "target": "test_hotkey_background_trigger",

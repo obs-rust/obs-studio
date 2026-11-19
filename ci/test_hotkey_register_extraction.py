@@ -46,7 +46,7 @@ class HotkeyRegistrationExtractionTest(unittest.TestCase):
                 self.assertEqual(target.get("pch"), "libobs/build/libobs.pch.h")
                 groups = list(target.get("unity_groups", {}).values())
                 self.assertIn(
-                    [EXTRACTED, "libobs/obs-hotkey-background-state.c.h", ORIGINAL], groups
+                    [EXTRACTED, "test/cmocka/hotkey-background-state-link-support.c", ORIGINAL], groups
                 )
                 self.assertCountEqual(
                     [source for group in groups for source in group], target["sources"]

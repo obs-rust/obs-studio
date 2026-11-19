@@ -45,14 +45,30 @@ impl Backend for Recording<'_> {
 fn compare(success: bool, with_flags: bool, state: i32, flags: u32) {
     let output = Cell::new(u32::MAX);
     let mut backend = Recording {
-        success, state, flags, output: with_flags.then_some(&output), events: Vec::new(), held: false,
+        success,
+        state,
+        flags,
+        output: with_flags.then_some(&output),
+        events: Vec::new(),
+        held: false,
     };
     let result = query(&mut backend, with_flags.then_some(&output));
     assert_eq!(result, if success { state } else { NATIVE });
-    assert_eq!(output.get(), if with_flags { if success { flags } else { 0 } } else { u32::MAX });
-    let expected = if !success { vec!["lock"] } else if with_flags {
+    assert_eq!(
+        output.get(),
+        if with_flags {
+            if success { flags } else { 0 }
+        } else {
+            u32::MAX
+        }
+    );
+    let expected = if !success {
+        vec!["lock"]
+    } else if with_flags {
         vec!["lock", "state", "flags", "unlock"]
-    } else { vec!["lock", "state", "unlock"] };
+    } else {
+        vec!["lock", "state", "unlock"]
+    };
     assert_eq!(backend.events, expected);
     assert!(!backend.held);
 }
