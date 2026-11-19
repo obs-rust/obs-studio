@@ -7,6 +7,9 @@ pub trait Source {
     fn weak_addref(&self, weak: Option<Self::Handle>);
 }
 
-pub fn get_weak<S: Source>(_source: Option<&S>) -> Option<S::Handle> {
-    todo!("source weak acquisition")
+pub fn get_weak<S: Source>(source: Option<&S>) -> Option<S::Handle> {
+    let source = source?;
+    let weak = source.control();
+    source.weak_addref(weak);
+    weak
 }
