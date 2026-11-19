@@ -103,7 +103,7 @@ fn compare(state: i32, modifiers: u32, key: i32, present: bool) {
     reset(state, present);
     // SAFETY: this thread-local recorder owns the C core; the caller uses NULL flags.
     unsafe {
-        super::background_state_parity::oracle_hotkey_state_prepare(
+        super::background_state_parity::oracle_hotkey_background_state_prepare(
             true,
             state,
             0,
@@ -116,7 +116,9 @@ fn compare(state: i32, modifiers: u32, key: i32, present: bool) {
     let mut state_counts = [0; 3];
     // SAFETY: the recorder writes three size_t counters to our array.
     unsafe {
-        super::background_state_parity::oracle_hotkey_state_counts(state_counts.as_mut_ptr())
+        super::background_state_parity::oracle_hotkey_background_state_counts(
+            state_counts.as_mut_ptr(),
+        )
     };
     assert_eq!(state_counts, [1, 1, 1]);
     // SAFETY: the returned identifier must have been released by the shim.

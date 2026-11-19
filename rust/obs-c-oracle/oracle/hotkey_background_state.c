@@ -54,8 +54,8 @@ enum obs_hotkeys_background_state oracle_obs_hotkeys_get_background_state(uint32
 #undef obs_hotkey_seam_lock
 #undef obs
 
-void oracle_hotkey_state_prepare(bool success, int state, uint32_t flags, uint32_t *output);
-void oracle_hotkey_state_prepare(bool success, int state, uint32_t flags, uint32_t *output)
+void oracle_hotkey_background_state_prepare(bool success, int state, uint32_t flags, uint32_t *output);
+void oracle_hotkey_background_state_prepare(bool success, int state, uint32_t flags, uint32_t *output)
 {
 	assert(!state_held);
 	state_success = success;
@@ -65,16 +65,16 @@ void oracle_hotkey_state_prepare(bool success, int state, uint32_t flags, uint32
 	state_counts[0] = state_counts[1] = state_counts[2] = 0;
 }
 
-void oracle_hotkey_state_counts(size_t *out);
-void oracle_hotkey_state_counts(size_t *out)
+void oracle_hotkey_background_state_counts(size_t *out);
+void oracle_hotkey_background_state_counts(size_t *out)
 {
 	assert(!state_held);
 	for (size_t i = 0; i < 3; i++)
 		out[i] = state_counts[i];
 }
 
-void oracle_hotkey_state_layout(size_t *out);
-void oracle_hotkey_state_layout(size_t *out)
+void oracle_hotkey_background_state_layout(size_t *out);
+void oracle_hotkey_background_state_layout(size_t *out)
 {
 	out[0] = sizeof(enum obs_hotkeys_background_state);
 	out[1] = _Alignof(enum obs_hotkeys_background_state);
