@@ -3514,8 +3514,14 @@ jobs:
           SOLDR_S3_CACHE_ACCESS_KEY: ${{ secrets.SOLDR_S3_CACHE_ACCESS_KEY }}
           SOLDR_S3_CACHE_SECRET_KEY: ${{ secrets.SOLDR_S3_CACHE_SECRET_KEY }}
 
+      - name: Install pinned fixture compiler cache
+        run: |
+          uv run --no-project rust/tools/linux-validate/install_zccache.py "$RUNNER_TEMP/tier2-tools"
+          echo "$RUNNER_TEMP/tier2-tools" >> "$GITHUB_PATH"
       - name: Cross-build full Darwin Tier 2 graph and native contracts
-        run: uv run --no-project ci/macos_tier2_produce.py
+        env:
+          ZCCACHE_CACHE_DIR: ${{ runner.temp }}/tier2-zccache
+        run: uv run --no-project ci/tier2_front_cache.py -- uv run --no-project ci/macos_tier2_produce.py
       - name: Seal complete Darwin packet
         id: packet
         run: |

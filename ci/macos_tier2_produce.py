@@ -61,11 +61,14 @@ def produce(root: Path = packet.COMMON) -> dict:
             flags = f" -ffile-prefix-map={prefix} -fdebug-prefix-map={prefix}"
             output.write(f"string(APPEND CMAKE_{language}_FLAGS_INIT {json.dumps(flags)})\n")
         output.write(f"string(APPEND CMAKE_Swift_FLAGS_INIT {json.dumps(' -debug-prefix-map ' + prefix)})\n")
+    launcher = env.get("OBS_TIER2_LAUNCHER", "")
+    launcher_args = [f"-DCMAKE_{language}_COMPILER_LAUNCHER={launcher}"
+                     for language in ("C", "CXX", "OBJC", "OBJCXX")]
     subprocess.run([
         "cmake", "-S", str(root), "-B", str(build), "-G", "Ninja",
         "-DOBS_CROSS_TARGET=mac-arm64", "-DOBS_CROSS_TIER2=ON", "-DOBS_CROSS_TIER2_RUN_ONLY=ON",
         f"-DCMAKE_TOOLCHAIN_FILE={cmake_toolchain}",
-        f"-DOBS_TIER2_DARWIN_RECEIPT={work / 'toolchain/darwin.json'}",
+        f"-DOBS_TIER2_DARWIN_RECEIPT={work / 'toolchain/darwin.json'}", *launcher_args,
     ], cwd=root, env=env, check=True)
     subprocess.run(["cmake", "--build", str(build), "--target", "tier2-cross", "--", "-j", "4"], cwd=root, env=env, check=True)
     host = subprocess.check_output(["soldr", "rustc", "-vV"], cwd=root, env=env, text=True)

@@ -33,6 +33,7 @@ class RunOnlyTest(unittest.TestCase):
         self.assertIn('common-root=', producer)
         self.assertIn("OBS_TIER2_ROOT: ${{ needs.rust-tier2-macos-build.outputs.common-root }}", consumer)
         self.assertIn("ci/macos_tier2_produce.py", producer)
+        self.assertIn("ci/tier2_front_cache.py --", producer)
         self.assertIn("ci/macos_tier2_packet.py stage", producer)
         self.assertIn("inputs.mq-heavy-labels", producer)
         self.assertIn("ubuntu-26.04", producer)

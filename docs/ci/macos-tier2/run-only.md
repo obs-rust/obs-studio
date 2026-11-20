@@ -3,7 +3,11 @@
 `rust-tier2-macos-build` cross-builds the complete selected Darwin Tier 2 graph
 on the existing heavy Linux runner route (Dell or hosted Ubuntu). It uses
 `soldr toolchain darwin` from soldr 0.9.54 for LLVM, SDK 26.5, Swift 6.3.2 and
-compiler-rt. The packet includes both CMake cores, the unchanged cmocka registry,
+compiler-rt. The producer reuses #4988's fresh, checksum-pinned C fixture front
+cache to deduplicate identical private-adapter compiles across test targets.
+Explicit launcher overrides retain their existing meaning. The cache is local to
+one job and never uploaded; Rust's compiler-cache bypass remains in force.
+The packet includes both CMake cores, the unchanged cmocka registry,
 fixtures, renderer/capture modules, Cargo-native reference/hybrid cores and the
 Application category contract executable. No new Rust test binary is introduced.
 
