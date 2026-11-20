@@ -313,13 +313,10 @@
         "test/cmocka/source-push-query-link-stubs.c",
         "test/cmocka/source-state-getter-link-stubs.c",
         "test/cmocka/source-update-properties-link-support.c",
-        "test/cmocka/video-info-query-link-support.c",
-        "test/cmocka/core-state-link-support.c",
         "test/cmocka/weak-encoder-identity-link-stub.c",
         "test/cmocka/weak-object-identity-link-stub.c",
         "libobs/build/libobs.image-decode-adapter+.h.c",
-        "test/cmocka/source-icon-type-link-support.c",
-        "test/cmocka/output-starting-queries-link-support.c"
+        "test/cmocka/source-icon-type-link-support.c"
       ],
       "requires": "HAVE_LIBOBS_RUST_STATIC",
       "includes": [
@@ -437,13 +434,10 @@
         "test/cmocka/source-push-query-link-stubs.c",
         "test/cmocka/source-state-getter-link-stubs.c",
         "test/cmocka/source-update-properties-link-support.c",
-        "test/cmocka/video-info-query-link-support.c",
-        "test/cmocka/core-state-link-support.c",
         "test/cmocka/weak-encoder-identity-link-stub.c",
         "test/cmocka/weak-object-identity-link-stub.c",
         "libobs/build/libobs.image-decode-adapter+.h.c",
-        "test/cmocka/source-icon-type-link-support.c",
-        "test/cmocka/output-starting-queries-link-support.c"
+        "test/cmocka/source-icon-type-link-support.c"
       ],
       "requires": "HAVE_LIBOBS_RUST_STATIC",
       "includes": [
@@ -549,13 +543,10 @@
         "test/cmocka/source-push-query-link-stubs.c",
         "test/cmocka/source-state-getter-link-stubs.c",
         "test/cmocka/source-update-properties-link-support.c",
-        "test/cmocka/video-info-query-link-support.c",
-        "test/cmocka/core-state-link-support.c",
         "test/cmocka/weak-encoder-identity-link-stub.c",
         "test/cmocka/weak-object-identity-link-stub.c",
         "libobs/build/libobs.image-decode-adapter+.h.c",
-        "test/cmocka/source-icon-type-link-support.c",
-        "test/cmocka/output-starting-queries-link-support.c"
+        "test/cmocka/source-icon-type-link-support.c"
       ],
       "includes": [
         "libobs",
@@ -761,11 +752,8 @@
         "test/cmocka/output-service-getter-link-stub.c",
         "test/cmocka/source-handler-getter-link-support.c",
         "test/cmocka/source-update-properties-link-support.c",
-        "test/cmocka/video-info-query-link-support.c",
-        "test/cmocka/core-state-link-support.c",
         "test/cmocka/weak-object-identity-link-stub.c",
-        "libobs/build/libobs.image-decode-adapter+.h.c",
-        "test/cmocka/output-starting-queries-link-support.c"
+        "libobs/build/libobs.image-decode-adapter+.h.c"
       ],
       "requires": {
         "all": [
@@ -1684,11 +1672,8 @@
         "test/cmocka/output-service-getter-link-stub.c",
         "test/cmocka/source-handler-getter-link-support.c",
         "test/cmocka/source-update-properties-link-support.c",
-        "test/cmocka/video-info-query-link-support.c",
-        "test/cmocka/core-state-link-support.c",
         "test/cmocka/weak-object-identity-link-stub.c",
-        "libobs/build/libobs.image-decode-adapter+.h.c",
-        "test/cmocka/output-starting-queries-link-support.c"
+        "libobs/build/libobs.image-decode-adapter+.h.c"
       ],
       "requires": {
         "all": [
@@ -1780,11 +1765,8 @@
         "test/cmocka/output-service-getter-link-stub.c",
         "test/cmocka/source-handler-getter-link-support.c",
         "test/cmocka/source-update-properties-link-support.c",
-        "test/cmocka/video-info-query-link-support.c",
-        "test/cmocka/core-state-link-support.c",
         "test/cmocka/weak-object-identity-link-stub.c",
-        "libobs/build/libobs.image-decode-adapter+.h.c",
-        "test/cmocka/output-starting-queries-link-support.c"
+        "libobs/build/libobs.image-decode-adapter+.h.c"
       ],
       "requires": {
         "all": [
@@ -2050,13 +2032,10 @@
         "test/cmocka/source-push-query-link-stubs.c",
         "test/cmocka/source-state-getter-link-stubs.c",
         "test/cmocka/source-update-properties-link-support.c",
-        "test/cmocka/video-info-query-link-support.c",
-        "test/cmocka/core-state-link-support.c",
         "test/cmocka/weak-encoder-identity-link-stub.c",
         "test/cmocka/weak-object-identity-link-stub.c",
         "libobs/build/libobs.image-decode-adapter+.h.c",
-        "test/cmocka/source-icon-type-link-support.c",
-        "test/cmocka/output-starting-queries-link-support.c"
+        "test/cmocka/source-icon-type-link-support.c"
       ],
       "includes": [
         "libobs",
@@ -2148,13 +2127,10 @@
         "test/cmocka/source-push-query-link-stubs.c",
         "test/cmocka/source-state-getter-link-stubs.c",
         "test/cmocka/source-update-properties-link-support.c",
-        "test/cmocka/video-info-query-link-support.c",
-        "test/cmocka/core-state-link-support.c",
         "test/cmocka/weak-encoder-identity-link-stub.c",
         "test/cmocka/weak-object-identity-link-stub.c",
         "libobs/build/libobs.image-decode-adapter+.h.c",
-        "test/cmocka/source-icon-type-link-support.c",
-        "test/cmocka/output-starting-queries-link-support.c"
+        "test/cmocka/source-icon-type-link-support.c"
       ],
       "requires": "HAVE_LIBOBS_RUST_STATIC",
       "includes": [
@@ -2223,13 +2199,10 @@
         "test/cmocka/source-push-query-link-stubs.c",
         "test/cmocka/source-state-getter-link-stubs.c",
         "test/cmocka/source-update-properties-link-support.c",
-        "test/cmocka/video-info-query-link-support.c",
-        "test/cmocka/core-state-link-support.c",
         "test/cmocka/weak-encoder-identity-link-stub.c",
         "test/cmocka/weak-object-identity-link-stub.c",
         "libobs/build/libobs.image-decode-adapter+.h.c",
-        "test/cmocka/source-icon-type-link-support.c",
-        "test/cmocka/output-starting-queries-link-support.c"
+        "test/cmocka/source-icon-type-link-support.c"
       ],
       "requires": "HAVE_LIBOBS_RUST_STATIC",
       "includes": [
@@ -2737,8 +2710,7 @@
         "libobs/obs-graphics-effect-file-fields.c.h",
         "test/cmocka/object-validity-query-link-stubs.c",
         "test/cmocka/source-update-properties-link-support.c",
-        "libobs/build/libobs.image-decode-adapter+.h.c",
-        "test/cmocka/output-starting-queries-link-support.c"
+        "libobs/build/libobs.image-decode-adapter+.h.c"
       ],
       "requires": "HAVE_LIBOBS_RUST_STATIC",
       "includes": [
@@ -2823,8 +2795,7 @@
         },
         "libobs/obs-graphics-effect-file-fields.c.h",
         "test/cmocka/source-update-properties-link-support.c",
-        "libobs/build/libobs.image-decode-adapter+.h.c",
-        "test/cmocka/output-starting-queries-link-support.c"
+        "libobs/build/libobs.image-decode-adapter+.h.c"
       ],
       "requires": "HAVE_LIBOBS_RUST_STATIC",
       "includes": [
@@ -2909,8 +2880,7 @@
         "libobs/graphics/graphics-linear-srgb-fields.c.h",
         "libobs/obs-graphics-effect-file-fields.c.h",
         "test/cmocka/source-update-properties-link-support.c",
-        "libobs/build/libobs.image-decode-adapter+.h.c",
-        "test/cmocka/output-starting-queries-link-support.c"
+        "libobs/build/libobs.image-decode-adapter+.h.c"
       ],
       "requires": "HAVE_LIBOBS_RUST_STATIC",
       "includes": [
@@ -3033,8 +3003,7 @@
         "libobs/obs-graphics-effect-file-fields.c.h",
         "test/cmocka/object-validity-query-link-stubs.c",
         "test/cmocka/source-update-properties-link-support.c",
-        "libobs/build/libobs.image-decode-adapter+.h.c",
-        "test/cmocka/output-starting-queries-link-support.c"
+        "libobs/build/libobs.image-decode-adapter+.h.c"
       ],
       "requires": "HAVE_LIBOBS_RUST_STATIC",
       "includes": [
@@ -3101,8 +3070,7 @@
         },
         "libobs/obs-graphics-effect-file-fields.c.h",
         "test/cmocka/source-update-properties-link-support.c",
-        "libobs/build/libobs.image-decode-adapter+.h.c",
-        "test/cmocka/output-starting-queries-link-support.c"
+        "libobs/build/libobs.image-decode-adapter+.h.c"
       ],
       "requires": "HAVE_LIBOBS_RUST_STATIC",
       "includes": [
@@ -3185,8 +3153,7 @@
         },
         "libobs/obs-graphics-effect-file-fields.c.h",
         "test/cmocka/source-update-properties-link-support.c",
-        "libobs/build/libobs.image-decode-adapter+.h.c",
-        "test/cmocka/output-starting-queries-link-support.c"
+        "libobs/build/libobs.image-decode-adapter+.h.c"
       ],
       "requires": "HAVE_LIBOBS_RUST_STATIC",
       "includes": [
@@ -3273,8 +3240,7 @@
         },
         "libobs/obs-graphics-effect-file-fields.c.h",
         "test/cmocka/source-update-properties-link-support.c",
-        "libobs/build/libobs.image-decode-adapter+.h.c",
-        "test/cmocka/output-starting-queries-link-support.c"
+        "libobs/build/libobs.image-decode-adapter+.h.c"
       ],
       "requires": "HAVE_LIBOBS_RUST_STATIC",
       "includes": [
@@ -3416,6 +3382,21 @@
       ],
       "watch_inputs": [
         "libobs-opengl/gl-egl-errors.h"
+      ]
+    },
+    "test_encoder_align_frame_rate_divisor": {
+      "sources": [
+        "test/cmocka/test_encoder_align_frame_rate_divisor.c"
+      ],
+      "libraries": [
+        "OBS::libobs",
+        "OBS::caption",
+        "Uthash::Uthash",
+        "OBS::native-test-cmocka",
+        {
+          "name": "OBS::w32-pthreads",
+          "requires": "OS_WINDOWS"
+        }
       ]
     },
     "test_encoder_audio_buffers_lifecycle": {
@@ -3761,6 +3742,26 @@
       "libraries": [
         "OBS::libobs",
         "OBS::native-test-cmocka"
+      ]
+    },
+    "test_encoder_group_num_started": {
+      "sources": [
+        "test/cmocka/test_encoder_group_num_started.c",
+        "libobs/obs-encoder-group-num-started.c.h"
+      ],
+      "definitions": [
+        "pthread_mutex_lock=encoder_group_count_record_lock",
+        "pthread_mutex_unlock=encoder_group_count_record_unlock"
+      ],
+      "libraries": [
+        "OBS::libobs",
+        "OBS::caption",
+        "Uthash::Uthash",
+        "OBS::native-test-cmocka",
+        {
+          "name": "OBS::w32-pthreads",
+          "requires": "OS_WINDOWS"
+        }
       ]
     },
     "test_encoder_group_reconfig_steps": {
@@ -4181,8 +4182,7 @@
     "test_encoder_video_tex_active_rust": {
       "sources": [
         "test/cmocka/test_encoder_video_tex_active.c",
-        "test/cmocka/encoder-video-tex-active-fields-link-support.c",
-        "test/cmocka/output-starting-queries-link-support.c"
+        "test/cmocka/encoder-video-tex-active-fields-link-support.c"
       ],
       "definitions": [
         "get_mix_for_video=tex_active_recording_mix_lookup",
@@ -5120,8 +5120,7 @@
         "libobs/obs-graphics-effect-file-fields.c.h",
         "test/cmocka/object-validity-query-link-stubs.c",
         "test/cmocka/source-update-properties-link-support.c",
-        "libobs/build/libobs.image-decode-adapter+.h.c",
-        "test/cmocka/output-starting-queries-link-support.c"
+        "libobs/build/libobs.image-decode-adapter+.h.c"
       ],
       "requires": "HAVE_LIBOBS_RUST_STATIC",
       "includes": [
@@ -5206,8 +5205,7 @@
         "libobs/obs-graphics-effect-file-fields.c.h",
         "test/cmocka/object-validity-query-link-stubs.c",
         "test/cmocka/source-update-properties-link-support.c",
-        "libobs/build/libobs.image-decode-adapter+.h.c",
-        "test/cmocka/output-starting-queries-link-support.c"
+        "libobs/build/libobs.image-decode-adapter+.h.c"
       ],
       "requires": "HAVE_LIBOBS_RUST_STATIC",
       "includes": [
@@ -5267,8 +5265,7 @@
         "libobs/obs-graphics-effect-file-fields.c.h",
         "test/cmocka/object-validity-query-link-stubs.c",
         "test/cmocka/source-update-properties-link-support.c",
-        "libobs/build/libobs.image-decode-adapter+.h.c",
-        "test/cmocka/output-starting-queries-link-support.c"
+        "libobs/build/libobs.image-decode-adapter+.h.c"
       ],
       "requires": "HAVE_LIBOBS_RUST_STATIC",
       "includes": [
@@ -5379,8 +5376,7 @@
         "libobs/graphics/graphics-linear-srgb-fields.c.h",
         "libobs/obs-graphics-effect-file-fields.c.h",
         "test/cmocka/source-update-properties-link-support.c",
-        "libobs/build/libobs.image-decode-adapter+.h.c",
-        "test/cmocka/output-starting-queries-link-support.c"
+        "libobs/build/libobs.image-decode-adapter+.h.c"
       ],
       "requires": "HAVE_LIBOBS_RUST_STATIC",
       "includes": [
@@ -5558,8 +5554,7 @@
         "libobs/graphics/graphics-linear-srgb-fields.c.h",
         "libobs/build/libobs.image-decode-adapter+.h.c",
         "libobs/obs-graphics-effect-file-fields.c.h",
-        "test/cmocka/source-update-properties-link-support.c",
-        "test/cmocka/output-starting-queries-link-support.c"
+        "test/cmocka/source-update-properties-link-support.c"
       ],
       "requires": "HAVE_LIBOBS_RUST_STATIC",
       "includes": [
@@ -5933,6 +5928,7 @@
         "libobs/obs-hotkey-binding-press.c.h",
         "test/cmocka/test_hotkey_background_enum.c",
         "libobs/obs-hotkey-background-query.c.h",
+        "libobs/obs-hotkey-key-translation.c.h",
         "libobs/obs-hotkey-register.c.h",
         "libobs/obs-hotkey-background-control-fields.c.h",
         "libobs/obs-hotkey-unregister.c.h",
@@ -5988,6 +5984,7 @@
           "libobs/obs-hotkey-inject-entry-fields.c.h"
         ],
         "hotkey_registration": [
+          "libobs/obs-hotkey-key-translation.c.h",
           "libobs/obs-hotkey-register.c.h",
           "libobs/obs-hotkey-background-state.c.h",
           "libobs/obs-hotkey-combination-background-id.c.h",
@@ -6088,6 +6085,7 @@
         "libobs/obs-hotkey-binding-press.c.h",
         "test/cmocka/test_hotkey_background_press.c",
         "libobs/obs-hotkey-background-query.c.h",
+        "libobs/obs-hotkey-key-translation.c.h",
         "libobs/obs-hotkey-register.c.h",
         "libobs/obs-hotkey-background-control-fields.c.h",
         "libobs/obs-hotkey-unregister.c.h",
@@ -6143,6 +6141,7 @@
           "libobs/obs-hotkey-inject-entry-fields.c.h"
         ],
         "hotkey_registration": [
+          "libobs/obs-hotkey-key-translation.c.h",
           "libobs/obs-hotkey-register.c.h",
           "libobs/obs-hotkey-background-state.c.h",
           "libobs/obs-hotkey-combination-background-id.c.h",
@@ -6246,6 +6245,7 @@
         "libobs/obs-hotkey-binding-press.c.h",
         "test/cmocka/test_hotkey_background_trigger.c",
         "libobs/obs-hotkey-background-query.c.h",
+        "libobs/obs-hotkey-key-translation.c.h",
         "libobs/obs-hotkey-register.c.h",
         "libobs/obs-hotkey-background-control-fields.c.h",
         "libobs/obs-hotkey-unregister.c.h",
@@ -6301,6 +6301,7 @@
           "libobs/obs-hotkey-inject-entry-fields.c.h"
         ],
         "hotkey_registration": [
+          "libobs/obs-hotkey-key-translation.c.h",
           "libobs/obs-hotkey-register.c.h",
           "libobs/obs-hotkey-background-state.c.h",
           "libobs/obs-hotkey-combination-background-id.c.h",
@@ -6447,6 +6448,7 @@
         "test/cmocka/test_hotkey_binding_press_steps.c",
         "libobs/obs-hotkey-binding-press.c.h",
         "libobs/obs-hotkey-background-query.c.h",
+        "libobs/obs-hotkey-key-translation.c.h",
         "libobs/obs-hotkey-register.c.h",
         "libobs/obs-hotkey-background-control-fields.c.h",
         "libobs/obs-hotkey-unregister.c.h",
@@ -6506,6 +6508,7 @@
           "libobs/obs-hotkey-inject-entry-fields.c.h"
         ],
         "hotkey_registration": [
+          "libobs/obs-hotkey-key-translation.c.h",
           "libobs/obs-hotkey-register.c.h",
           "libobs/obs-hotkey-background-state.c.h",
           "libobs/obs-hotkey-combination-background-id.c.h",
@@ -6655,6 +6658,7 @@
         "libobs/obs-hotkey-binding-press.c.h",
         "test/cmocka/test_hotkey_getters_characterization.c",
         "libobs/obs-hotkey-background-query.c.h",
+        "libobs/obs-hotkey-key-translation.c.h",
         "libobs/obs-hotkey-register.c.h",
         "libobs/obs-hotkey-background-control-fields.c.h",
         "libobs/obs-hotkey-unregister.c.h",
@@ -6711,6 +6715,7 @@
           "libobs/obs-hotkey-inject-entry-fields.c.h"
         ],
         "hotkey_registration": [
+          "libobs/obs-hotkey-key-translation.c.h",
           "libobs/obs-hotkey-register.c.h",
           "libobs/obs-hotkey-background-state.c.h",
           "libobs/obs-hotkey-combination-background-id.c.h",
@@ -6825,11 +6830,30 @@
         "libobs_rust-static"
       ]
     },
+    "test_hotkey_key_translation": {
+      "libraries": [
+        "OBS::libobs",
+        "OBS::caption",
+        "Uthash::Uthash",
+        "OBS::native-test-cmocka",
+        {
+          "name": "OBS::w32-pthreads",
+          "requires": "OS_WINDOWS"
+        }
+      ],
+      "sources": [
+        "test/cmocka/test_hotkey_key_translation.c"
+      ],
+      "header_libraries": [
+        "SIMDe::SIMDe"
+      ]
+    },
     "test_hotkey_load": {
       "sources": [
         "libobs/obs-hotkey-binding-press.c.h",
         "test/cmocka/test_hotkey_load.c",
         "libobs/obs-hotkey-background-query.c.h",
+        "libobs/obs-hotkey-key-translation.c.h",
         "libobs/obs-hotkey-register.c.h",
         "libobs/obs-hotkey-background-control-fields.c.h",
         "libobs/obs-hotkey-unregister.c.h",
@@ -6885,6 +6909,7 @@
           "libobs/obs-hotkey-inject-entry-fields.c.h"
         ],
         "hotkey_registration": [
+          "libobs/obs-hotkey-key-translation.c.h",
           "libobs/obs-hotkey-register.c.h",
           "libobs/obs-hotkey-background-state.c.h",
           "libobs/obs-hotkey-combination-background-id.c.h",
@@ -7011,6 +7036,7 @@
         "libobs/obs-hotkey-binding-press.c.h",
         "test/cmocka/test_hotkey_pair_steps.c",
         "libobs/obs-hotkey-background-query.c.h",
+        "libobs/obs-hotkey-key-translation.c.h",
         "libobs/obs-hotkey-register.c.h",
         "libobs/obs-hotkey-background-control-fields.c.h",
         "libobs/obs-hotkey-unregister.c.h",
@@ -7070,6 +7096,7 @@
           "libobs/obs-hotkey-inject-entry-fields.c.h"
         ],
         "hotkey_registration": [
+          "libobs/obs-hotkey-key-translation.c.h",
           "libobs/obs-hotkey-register.c.h",
           "libobs/obs-hotkey-background-state.c.h",
           "libobs/obs-hotkey-combination-background-id.c.h",
@@ -7136,6 +7163,7 @@
         "libobs/obs-hotkey-binding-press.c.h",
         "test/cmocka/test_hotkey_press_steps.c",
         "libobs/obs-hotkey-background-query.c.h",
+        "libobs/obs-hotkey-key-translation.c.h",
         "libobs/obs-hotkey-register.c.h",
         "libobs/obs-hotkey-background-control-fields.c.h",
         "libobs/obs-hotkey-unregister.c.h",
@@ -7195,6 +7223,7 @@
           "libobs/obs-hotkey-inject-entry-fields.c.h"
         ],
         "hotkey_registration": [
+          "libobs/obs-hotkey-key-translation.c.h",
           "libobs/obs-hotkey-register.c.h",
           "libobs/obs-hotkey-background-state.c.h",
           "libobs/obs-hotkey-combination-background-id.c.h",
@@ -7276,6 +7305,7 @@
         "libobs/obs-hotkey-binding-press.c.h",
         "test/cmocka/test_hotkey_unregister_entry.c",
         "libobs/obs-hotkey-background-query.c.h",
+        "libobs/obs-hotkey-key-translation.c.h",
         "libobs/obs-hotkey-register.c.h",
         "libobs/obs-hotkey-background-control-fields.c.h",
         "libobs/obs-hotkey-background-state.c.h",
@@ -7333,6 +7363,7 @@
           "libobs/obs-hotkey-inject-entry-fields.c.h"
         ],
         "hotkey_registration": [
+          "libobs/obs-hotkey-key-translation.c.h",
           "libobs/obs-hotkey-register.c.h",
           "libobs/obs-hotkey-background-state.c.h",
           "libobs/obs-hotkey-combination-background-id.c.h",
@@ -8985,11 +9016,8 @@
         "test/cmocka/output-service-getter-link-stub.c",
         "test/cmocka/source-handler-getter-link-support.c",
         "test/cmocka/source-update-properties-link-support.c",
-        "test/cmocka/video-info-query-link-support.c",
-        "test/cmocka/core-state-link-support.c",
         "test/cmocka/weak-object-identity-link-stub.c",
-        "libobs/build/libobs.image-decode-adapter+.h.c",
-        "test/cmocka/output-starting-queries-link-support.c"
+        "libobs/build/libobs.image-decode-adapter+.h.c"
       ],
       "requires": {
         "all": [
@@ -9047,11 +9075,8 @@
         "test/cmocka/output-service-getter-link-stub.c",
         "test/cmocka/source-handler-getter-link-support.c",
         "test/cmocka/source-update-properties-link-support.c",
-        "test/cmocka/video-info-query-link-support.c",
-        "test/cmocka/core-state-link-support.c",
         "test/cmocka/weak-object-identity-link-stub.c",
-        "libobs/build/libobs.image-decode-adapter+.h.c",
-        "test/cmocka/output-starting-queries-link-support.c"
+        "libobs/build/libobs.image-decode-adapter+.h.c"
       ],
       "requires": {
         "all": [
@@ -9110,11 +9135,8 @@
         "test/cmocka/output-service-getter-link-stub.c",
         "test/cmocka/source-handler-getter-link-support.c",
         "test/cmocka/source-update-properties-link-support.c",
-        "test/cmocka/video-info-query-link-support.c",
-        "test/cmocka/core-state-link-support.c",
         "test/cmocka/weak-object-identity-link-stub.c",
-        "libobs/build/libobs.image-decode-adapter+.h.c",
-        "test/cmocka/output-starting-queries-link-support.c"
+        "libobs/build/libobs.image-decode-adapter+.h.c"
       ],
       "requires": {
         "all": [
@@ -9445,8 +9467,7 @@
         "libobs/obs-graphics-effect-file-fields.c.h",
         "test/cmocka/object-validity-query-link-stubs.c",
         "test/cmocka/source-update-properties-link-support.c",
-        "libobs/build/libobs.image-decode-adapter+.h.c",
-        "test/cmocka/output-starting-queries-link-support.c"
+        "libobs/build/libobs.image-decode-adapter+.h.c"
       ],
       "requires": "HAVE_LIBOBS_RUST_STATIC",
       "includes": [
@@ -10378,6 +10399,24 @@
     "test_output_get_last_error": {
       "sources": [
         "test/cmocka/test_output_get_last_error.c"
+      ],
+      "libraries": [
+        "OBS::libobs",
+        "OBS::caption",
+        "Uthash::Uthash",
+        "OBS::native-test-cmocka",
+        {
+          "name": "OBS::w32-pthreads",
+          "requires": "OS_WINDOWS"
+        }
+      ]
+    },
+    "test_output_get_name": {
+      "sources": [
+        "test/cmocka/test_output_get_name.c"
+      ],
+      "includes": [
+        "libobs"
       ],
       "libraries": [
         "OBS::libobs",
@@ -12210,6 +12249,7 @@
         "test/cmocka/hotkey-background-error-link-support.c",
         "libobs/obs-hotkey-background-error.c.h",
         "libobs/obs-hotkey-background-query.c.h",
+        "libobs/obs-hotkey-key-translation.c.h",
         "libobs/obs-hotkey-register.c.h",
         "libobs/obs-hotkey-background-control-fields.c.h",
         "libobs/obs-hotkey-unregister.c.h",
@@ -12287,6 +12327,7 @@
           "libobs/obs-hotkey-inject-entry-fields.c.h"
         ],
         "hotkey_registration": [
+          "libobs/obs-hotkey-key-translation.c.h",
           "libobs/obs-hotkey-register.c.h",
           "libobs/obs-hotkey-background-state.c.h",
           "libobs/obs-hotkey-combination-background-id.c.h",
@@ -12977,11 +13018,8 @@
         "test/cmocka/output-service-getter-link-stub.c",
         "test/cmocka/source-handler-getter-link-support.c",
         "test/cmocka/source-update-properties-link-support.c",
-        "test/cmocka/video-info-query-link-support.c",
-        "test/cmocka/core-state-link-support.c",
         "test/cmocka/weak-object-identity-link-stub.c",
-        "libobs/build/libobs.image-decode-adapter+.h.c",
-        "test/cmocka/output-starting-queries-link-support.c"
+        "libobs/build/libobs.image-decode-adapter+.h.c"
       ],
       "requires": {
         "all": [
@@ -14243,8 +14281,7 @@
         "test/cmocka/source-handler-getter-link-support.c",
         "test/cmocka/source-update-properties-link-support.c",
         "test/cmocka/weak-object-identity-link-stub.c",
-        "libobs/build/libobs.image-decode-adapter+.h.c",
-        "test/cmocka/output-starting-queries-link-support.c"
+        "libobs/build/libobs.image-decode-adapter+.h.c"
       ],
       "requires": "HAVE_LIBOBS_RUST_STATIC",
       "includes": [
@@ -14343,8 +14380,7 @@
         "test/cmocka/scene-item-visible-link-support.c",
         "test/cmocka/scene-source-getter-link-stubs.c",
         "test/cmocka/source-update-properties-link-support.c",
-        "libobs/build/libobs.image-decode-adapter+.h.c",
-        "test/cmocka/output-starting-queries-link-support.c"
+        "libobs/build/libobs.image-decode-adapter+.h.c"
       ],
       "requires": "HAVE_LIBOBS_RUST_STATIC",
       "libraries": [
@@ -14687,8 +14723,7 @@
         "test/cmocka/scene-item-visible-link-support.c",
         "test/cmocka/scene-source-getter-link-support.c",
         "test/cmocka/source-update-properties-link-support.c",
-        "libobs/build/libobs.image-decode-adapter+.h.c",
-        "test/cmocka/output-starting-queries-link-support.c"
+        "libobs/build/libobs.image-decode-adapter+.h.c"
       ],
       "includes": [
         "libobs",
@@ -14802,8 +14837,7 @@
         "test/cmocka/scene-item-visible-link-support.c",
         "test/cmocka/scene-source-getter-link-stubs.c",
         "test/cmocka/source-update-properties-link-support.c",
-        "libobs/build/libobs.image-decode-adapter+.h.c",
-        "test/cmocka/output-starting-queries-link-support.c"
+        "libobs/build/libobs.image-decode-adapter+.h.c"
       ],
       "requires": "HAVE_LIBOBS_RUST_STATIC",
       "libraries": [
@@ -14861,8 +14895,7 @@
         "test/cmocka/scene-item-visible-link-support.c",
         "test/cmocka/scene-source-getter-link-stubs.c",
         "test/cmocka/source-update-properties-link-support.c",
-        "libobs/build/libobs.image-decode-adapter+.h.c",
-        "test/cmocka/output-starting-queries-link-support.c"
+        "libobs/build/libobs.image-decode-adapter+.h.c"
       ],
       "requires": "HAVE_LIBOBS_RUST_STATIC",
       "libraries": [
@@ -15018,8 +15051,7 @@
         "test/cmocka/scene-item-visible-link-support.c",
         "test/cmocka/scene-source-getter-link-stubs.c",
         "test/cmocka/source-update-properties-link-support.c",
-        "libobs/build/libobs.image-decode-adapter+.h.c",
-        "test/cmocka/output-starting-queries-link-support.c"
+        "libobs/build/libobs.image-decode-adapter+.h.c"
       ],
       "requires": "HAVE_LIBOBS_RUST_STATIC",
       "libraries": [
@@ -15162,8 +15194,7 @@
         "test/cmocka/source-handler-getter-link-support.c",
         "test/cmocka/source-update-properties-link-support.c",
         "test/cmocka/weak-object-identity-link-stub.c",
-        "libobs/build/libobs.image-decode-adapter+.h.c",
-        "test/cmocka/output-starting-queries-link-support.c"
+        "libobs/build/libobs.image-decode-adapter+.h.c"
       ],
       "includes": [
         "libobs",
@@ -15297,8 +15328,7 @@
         "test/cmocka/scene-item-visible-link-support.c",
         "test/cmocka/scene-source-getter-link-stubs.c",
         "test/cmocka/source-update-properties-link-support.c",
-        "libobs/build/libobs.image-decode-adapter+.h.c",
-        "test/cmocka/output-starting-queries-link-support.c"
+        "libobs/build/libobs.image-decode-adapter+.h.c"
       ],
       "requires": "HAVE_LIBOBS_RUST_STATIC",
       "includes": [
@@ -15391,6 +15421,28 @@
       ],
       "watch_inputs": [
         "libobs/obs-scene-item-matrix-getters.c.h"
+      ]
+    },
+    "test_sceneitem_order_position": {
+      "sources": [
+        "test/cmocka/test_sceneitem_order_position.c"
+      ],
+      "includes": [
+        "libobs",
+        "deps/libcaption"
+      ],
+      "libraries": [
+        "OBS::libobs",
+        "OBS::caption",
+        "Uthash::Uthash",
+        "OBS::native-test-cmocka",
+        {
+          "name": "OBS::w32-pthreads",
+          "requires": "OS_WINDOWS"
+        }
+      ],
+      "watch_inputs": [
+        "libobs/obs-scene-item-order-position.c.h"
       ]
     },
     "test_sceneitem_private_settings": {
@@ -15592,10 +15644,7 @@
         "test/cmocka/test_service_handler_getters.c",
         "test/cmocka/service-handler-getters-link-support.c",
         "libobs/util/base-variadic.c.h",
-        "test/cmocka/source-update-properties-link-support.c",
-        "test/cmocka/video-info-query-link-support.c",
-        "test/cmocka/core-state-link-support.c",
-        "test/cmocka/output-starting-queries-link-support.c"
+        "test/cmocka/source-update-properties-link-support.c"
       ],
       "requires": "HAVE_LIBOBS_RUST_STATIC",
       "includes": [
@@ -16261,13 +16310,10 @@
         "test/cmocka/source-push-query-link-stubs.c",
         "test/cmocka/source-state-getter-link-stubs.c",
         "test/cmocka/source-update-properties-link-support.c",
-        "test/cmocka/video-info-query-link-support.c",
-        "test/cmocka/core-state-link-support.c",
         "test/cmocka/weak-encoder-identity-link-stub.c",
         "test/cmocka/weak-object-identity-link-stub.c",
         "libobs/build/libobs.image-decode-adapter+.h.c",
-        "test/cmocka/source-icon-type-link-support.c",
-        "test/cmocka/output-starting-queries-link-support.c"
+        "test/cmocka/source-icon-type-link-support.c"
       ],
       "requires": "HAVE_LIBOBS_RUST_STATIC",
       "includes": [
@@ -16349,13 +16395,10 @@
         "test/cmocka/source-push-query-link-stubs.c",
         "test/cmocka/source-state-getter-link-stubs.c",
         "test/cmocka/source-update-properties-link-support.c",
-        "test/cmocka/video-info-query-link-support.c",
-        "test/cmocka/core-state-link-support.c",
         "test/cmocka/weak-encoder-identity-link-stub.c",
         "test/cmocka/weak-object-identity-link-stub.c",
         "libobs/build/libobs.image-decode-adapter+.h.c",
-        "test/cmocka/source-icon-type-link-support.c",
-        "test/cmocka/output-starting-queries-link-support.c"
+        "test/cmocka/source-icon-type-link-support.c"
       ],
       "includes": [
         "libobs",
@@ -16443,13 +16486,10 @@
         "test/cmocka/source-push-query-link-stubs.c",
         "test/cmocka/source-state-getter-link-stubs.c",
         "test/cmocka/source-update-properties-link-support.c",
-        "test/cmocka/video-info-query-link-support.c",
-        "test/cmocka/core-state-link-support.c",
         "test/cmocka/weak-encoder-identity-link-stub.c",
         "test/cmocka/weak-object-identity-link-stub.c",
         "libobs/build/libobs.image-decode-adapter+.h.c",
-        "test/cmocka/source-icon-type-link-support.c",
-        "test/cmocka/output-starting-queries-link-support.c"
+        "test/cmocka/source-icon-type-link-support.c"
       ],
       "requires": "HAVE_LIBOBS_RUST_STATIC",
       "includes": [
@@ -16550,13 +16590,10 @@
         "test/cmocka/source-push-query-link-stubs.c",
         "test/cmocka/source-state-getter-link-stubs.c",
         "test/cmocka/source-update-properties-link-support.c",
-        "test/cmocka/video-info-query-link-support.c",
-        "test/cmocka/core-state-link-support.c",
         "test/cmocka/weak-encoder-identity-link-stub.c",
         "test/cmocka/weak-object-identity-link-stub.c",
         "libobs/build/libobs.image-decode-adapter+.h.c",
-        "test/cmocka/source-icon-type-link-support.c",
-        "test/cmocka/output-starting-queries-link-support.c"
+        "test/cmocka/source-icon-type-link-support.c"
       ],
       "requires": "HAVE_LIBOBS_RUST_STATIC",
       "includes": [
@@ -16669,13 +16706,10 @@
         "test/cmocka/source-push-query-link-stubs.c",
         "test/cmocka/source-state-getter-link-stubs.c",
         "test/cmocka/source-update-properties-link-support.c",
-        "test/cmocka/video-info-query-link-support.c",
-        "test/cmocka/core-state-link-support.c",
         "test/cmocka/weak-encoder-identity-link-stub.c",
         "test/cmocka/weak-object-identity-link-stub.c",
         "libobs/build/libobs.image-decode-adapter+.h.c",
-        "test/cmocka/source-icon-type-link-support.c",
-        "test/cmocka/output-starting-queries-link-support.c"
+        "test/cmocka/source-icon-type-link-support.c"
       ],
       "requires": "HAVE_LIBOBS_RUST_STATIC",
       "includes": [
@@ -16828,13 +16862,10 @@
         "test/cmocka/source-push-query-link-stubs.c",
         "test/cmocka/source-state-getter-link-stubs.c",
         "test/cmocka/source-update-properties-link-support.c",
-        "test/cmocka/video-info-query-link-support.c",
-        "test/cmocka/core-state-link-support.c",
         "test/cmocka/weak-encoder-identity-link-stub.c",
         "test/cmocka/weak-object-identity-link-stub.c",
         "libobs/build/libobs.image-decode-adapter+.h.c",
-        "test/cmocka/source-icon-type-link-support.c",
-        "test/cmocka/output-starting-queries-link-support.c"
+        "test/cmocka/source-icon-type-link-support.c"
       ],
       "includes": [
         "libobs",
@@ -16899,8 +16930,7 @@
         "test/cmocka/source-state-getter-link-stubs.c",
         "test/cmocka/source-update-properties-link-support.c",
         "libobs/build/libobs.image-decode-adapter+.h.c",
-        "test/cmocka/source-icon-type-link-support.c",
-        "test/cmocka/output-starting-queries-link-support.c"
+        "test/cmocka/source-icon-type-link-support.c"
       ],
       "includes": [
         "libobs",
@@ -16975,8 +17005,7 @@
         "test/cmocka/source-state-getter-link-stubs.c",
         "test/cmocka/source-update-properties-link-support.c",
         "libobs/build/libobs.image-decode-adapter+.h.c",
-        "test/cmocka/source-icon-type-link-support.c",
-        "test/cmocka/output-starting-queries-link-support.c"
+        "test/cmocka/source-icon-type-link-support.c"
       ],
       "includes": [
         "libobs",
@@ -17059,13 +17088,10 @@
         "test/cmocka/source-push-query-link-stubs.c",
         "test/cmocka/source-state-getter-link-stubs.c",
         "test/cmocka/source-update-properties-link-support.c",
-        "test/cmocka/video-info-query-link-support.c",
-        "test/cmocka/core-state-link-support.c",
         "test/cmocka/weak-encoder-identity-link-stub.c",
         "test/cmocka/weak-object-identity-link-stub.c",
         "libobs/build/libobs.image-decode-adapter+.h.c",
-        "test/cmocka/source-icon-type-link-support.c",
-        "test/cmocka/output-starting-queries-link-support.c"
+        "test/cmocka/source-icon-type-link-support.c"
       ],
       "requires": "HAVE_LIBOBS_RUST_STATIC",
       "includes": [
@@ -17188,8 +17214,7 @@
         "test/cmocka/source-identity-getter-link-stubs.c",
         "test/cmocka/source-push-query-link-stubs.c",
         "test/cmocka/source-state-getter-link-stubs.c",
-        "test/cmocka/source-update-properties-link-support.c",
-        "test/cmocka/output-starting-queries-link-support.c"
+        "test/cmocka/source-update-properties-link-support.c"
       ],
       "header_libraries": [
         "OBS::source-init-context-rust-headers",
@@ -17319,13 +17344,10 @@
         "test/cmocka/source-push-query-link-stubs.c",
         "test/cmocka/source-state-getter-link-stubs.c",
         "test/cmocka/source-update-properties-link-support.c",
-        "test/cmocka/video-info-query-link-support.c",
-        "test/cmocka/core-state-link-support.c",
         "test/cmocka/weak-encoder-identity-link-stub.c",
         "test/cmocka/weak-object-identity-link-stub.c",
         "libobs/build/libobs.image-decode-adapter+.h.c",
-        "test/cmocka/source-icon-type-link-support.c",
-        "test/cmocka/output-starting-queries-link-support.c"
+        "test/cmocka/source-icon-type-link-support.c"
       ],
       "includes": [
         "libobs",
@@ -17447,13 +17469,10 @@
         "test/cmocka/source-push-query-link-stubs.c",
         "test/cmocka/source-state-getter-link-stubs.c",
         "test/cmocka/source-update-properties-link-support.c",
-        "test/cmocka/video-info-query-link-support.c",
-        "test/cmocka/core-state-link-support.c",
         "test/cmocka/weak-encoder-identity-link-stub.c",
         "test/cmocka/weak-object-identity-link-stub.c",
         "libobs/build/libobs.image-decode-adapter+.h.c",
-        "test/cmocka/source-icon-type-link-support.c",
-        "test/cmocka/output-starting-queries-link-support.c"
+        "test/cmocka/source-icon-type-link-support.c"
       ],
       "includes": [
         "libobs",
@@ -17612,13 +17631,10 @@
         "test/cmocka/source-push-query-link-stubs.c",
         "test/cmocka/source-state-getter-link-stubs.c",
         "test/cmocka/source-update-properties-link-support.c",
-        "test/cmocka/video-info-query-link-support.c",
-        "test/cmocka/core-state-link-support.c",
         "test/cmocka/weak-encoder-identity-link-stub.c",
         "test/cmocka/weak-object-identity-link-stub.c",
         "libobs/build/libobs.image-decode-adapter+.h.c",
-        "test/cmocka/source-icon-type-link-support.c",
-        "test/cmocka/output-starting-queries-link-support.c"
+        "test/cmocka/source-icon-type-link-support.c"
       ],
       "requires": "HAVE_LIBOBS_RUST_STATIC",
       "includes": [
@@ -17728,13 +17744,10 @@
         "test/cmocka/source-push-query-link-stubs.c",
         "test/cmocka/source-state-getter-link-stubs.c",
         "test/cmocka/source-update-properties-link-support.c",
-        "test/cmocka/video-info-query-link-support.c",
-        "test/cmocka/core-state-link-support.c",
         "test/cmocka/weak-encoder-identity-link-stub.c",
         "test/cmocka/weak-object-identity-link-stub.c",
         "libobs/build/libobs.image-decode-adapter+.h.c",
-        "test/cmocka/source-icon-type-link-support.c",
-        "test/cmocka/output-starting-queries-link-support.c"
+        "test/cmocka/source-icon-type-link-support.c"
       ],
       "includes": [
         "libobs",
@@ -17827,13 +17840,10 @@
         "test/cmocka/source-push-query-link-stubs.c",
         "test/cmocka/source-state-getter-link-stubs.c",
         "test/cmocka/source-update-properties-link-support.c",
-        "test/cmocka/video-info-query-link-support.c",
-        "test/cmocka/core-state-link-support.c",
         "test/cmocka/weak-encoder-identity-link-stub.c",
         "test/cmocka/weak-object-identity-link-stub.c",
         "libobs/build/libobs.image-decode-adapter+.h.c",
-        "test/cmocka/source-icon-type-link-support.c",
-        "test/cmocka/output-starting-queries-link-support.c"
+        "test/cmocka/source-icon-type-link-support.c"
       ],
       "requires": "HAVE_LIBOBS_RUST_STATIC",
       "includes": [
@@ -18206,13 +18216,10 @@
         "test/cmocka/source-push-query-link-stubs.c",
         "test/cmocka/source-state-getter-link-stubs.c",
         "test/cmocka/source-update-properties-link-support.c",
-        "test/cmocka/video-info-query-link-support.c",
-        "test/cmocka/core-state-link-support.c",
         "test/cmocka/weak-encoder-identity-link-stub.c",
         "test/cmocka/weak-object-identity-link-stub.c",
         "libobs/build/libobs.image-decode-adapter+.h.c",
-        "test/cmocka/source-icon-type-link-support.c",
-        "test/cmocka/output-starting-queries-link-support.c"
+        "test/cmocka/source-icon-type-link-support.c"
       ],
       "includes": [
         "libobs",
@@ -18284,13 +18291,10 @@
         "test/cmocka/source-push-query-link-stubs.c",
         "test/cmocka/source-state-getter-link-stubs.c",
         "test/cmocka/source-update-properties-link-support.c",
-        "test/cmocka/video-info-query-link-support.c",
-        "test/cmocka/core-state-link-support.c",
         "test/cmocka/weak-encoder-identity-link-stub.c",
         "test/cmocka/weak-object-identity-link-stub.c",
         "libobs/build/libobs.image-decode-adapter+.h.c",
-        "test/cmocka/source-icon-type-link-support.c",
-        "test/cmocka/output-starting-queries-link-support.c"
+        "test/cmocka/source-icon-type-link-support.c"
       ],
       "requires": "HAVE_LIBOBS_RUST_STATIC",
       "includes": [
@@ -18431,8 +18435,7 @@
         "libobs/graphics/graphics-linear-srgb-fields.c.h",
         "libobs/obs-graphics-effect-file-fields.c.h",
         "test/cmocka/source-update-properties-link-support.c",
-        "libobs/build/libobs.image-decode-adapter+.h.c",
-        "test/cmocka/output-starting-queries-link-support.c"
+        "libobs/build/libobs.image-decode-adapter+.h.c"
       ],
       "requires": "HAVE_LIBOBS_RUST_STATIC",
       "includes": [
@@ -19009,8 +19012,7 @@
         "test/cmocka/source-state-getter-link-stubs.c",
         "test/cmocka/source-update-properties-link-support.c",
         "libobs/build/libobs.image-decode-adapter+.h.c",
-        "test/cmocka/source-icon-type-link-support.c",
-        "test/cmocka/output-starting-queries-link-support.c"
+        "test/cmocka/source-icon-type-link-support.c"
       ],
       "includes": [
         "libobs",
@@ -19109,13 +19111,10 @@
         "test/cmocka/source-push-query-link-stubs.c",
         "test/cmocka/source-state-getter-link-stubs.c",
         "test/cmocka/source-update-properties-link-support.c",
-        "test/cmocka/video-info-query-link-support.c",
-        "test/cmocka/core-state-link-support.c",
         "test/cmocka/weak-encoder-identity-link-stub.c",
         "test/cmocka/weak-object-identity-link-stub.c",
         "libobs/build/libobs.image-decode-adapter+.h.c",
-        "test/cmocka/source-icon-type-link-support.c",
-        "test/cmocka/output-starting-queries-link-support.c"
+        "test/cmocka/source-icon-type-link-support.c"
       ],
       "includes": [
         "libobs",
@@ -19228,13 +19227,10 @@
         "test/cmocka/source-push-query-link-stubs.c",
         "test/cmocka/source-state-getter-link-stubs.c",
         "test/cmocka/source-update-properties-link-support.c",
-        "test/cmocka/video-info-query-link-support.c",
-        "test/cmocka/core-state-link-support.c",
         "test/cmocka/weak-encoder-identity-link-stub.c",
         "test/cmocka/weak-object-identity-link-stub.c",
         "libobs/build/libobs.image-decode-adapter+.h.c",
-        "test/cmocka/source-icon-type-link-support.c",
-        "test/cmocka/output-starting-queries-link-support.c"
+        "test/cmocka/source-icon-type-link-support.c"
       ],
       "requires": "HAVE_LIBOBS_RUST_STATIC",
       "includes": [
@@ -19310,8 +19306,7 @@
         "test/cmocka/source-state-getter-link-stubs.c",
         "test/cmocka/source-update-properties-link-support.c",
         "libobs/build/libobs.image-decode-adapter+.h.c",
-        "test/cmocka/source-icon-type-link-support.c",
-        "test/cmocka/output-starting-queries-link-support.c"
+        "test/cmocka/source-icon-type-link-support.c"
       ],
       "includes": [
         "libobs",
@@ -19445,13 +19440,10 @@
         "test/cmocka/source-push-query-link-stubs.c",
         "test/cmocka/source-state-getter-link-stubs.c",
         "test/cmocka/source-update-properties-link-support.c",
-        "test/cmocka/video-info-query-link-support.c",
-        "test/cmocka/core-state-link-support.c",
         "test/cmocka/weak-encoder-identity-link-stub.c",
         "test/cmocka/weak-object-identity-link-stub.c",
         "libobs/build/libobs.image-decode-adapter+.h.c",
-        "test/cmocka/source-icon-type-link-support.c",
-        "test/cmocka/output-starting-queries-link-support.c"
+        "test/cmocka/source-icon-type-link-support.c"
       ],
       "includes": [
         "libobs",
@@ -20395,8 +20387,7 @@
         "test/cmocka/test_video_info_query.c",
         "test/cmocka/video-info-query-link-support.c",
         "libobs/util/base-variadic.c.h",
-        "test/cmocka/source-update-properties-link-support.c",
-        "test/cmocka/output-starting-queries-link-support.c"
+        "test/cmocka/source-update-properties-link-support.c"
       ],
       "libraries": [
         "libobs_rust-static",
@@ -20746,8 +20737,7 @@
     "test_video_stop_requested_rust": {
       "sources": [
         "test/cmocka/test_video_stop_requested.c",
-        "test/cmocka/source-update-properties-link-support.c",
-        "test/cmocka/output-starting-queries-link-support.c"
+        "test/cmocka/source-update-properties-link-support.c"
       ],
       "compile_options": [
         {
@@ -20812,8 +20802,7 @@
     "test_video_unmap_last_surface_rust": {
       "sources": [
         "test/cmocka/test_video_unmap_last_surface.c",
-        "test/cmocka/source-update-properties-link-support.c",
-        "test/cmocka/output-starting-queries-link-support.c"
+        "test/cmocka/source-update-properties-link-support.c"
       ],
       "compile_options": [
         {
@@ -21193,6 +21182,7 @@
         "test/cmocka/test_wayland_hotkeys.c",
         "libobs/obs-hotkey-binding-press.c.h",
         "libobs/obs-hotkey-background-query.c.h",
+        "libobs/obs-hotkey-key-translation.c.h",
         "libobs/obs-hotkey-register.c.h",
         "libobs/obs-hotkey-background-control-fields.c.h",
         "libobs/obs-hotkey-unregister.c.h",
@@ -21263,6 +21253,7 @@
           "libobs/obs-hotkey-inject-entry-fields.c.h"
         ],
         "hotkey_registration": [
+          "libobs/obs-hotkey-key-translation.c.h",
           "libobs/obs-hotkey-register.c.h",
           "libobs/obs-hotkey-background-state.c.h",
           "libobs/obs-hotkey-combination-background-id.c.h",
@@ -21633,8 +21624,7 @@
         "test/cmocka/test_window_match_steps.c",
         "libobs/util/base-variadic.c.h",
         "libobs/build/libobs.image-decode-adapter+.h.c",
-        "test/cmocka/source-update-properties-link-support.c",
-        "test/cmocka/output-starting-queries-link-support.c"
+        "test/cmocka/source-update-properties-link-support.c"
       ],
       "includes": [
         ".",
@@ -21699,8 +21689,7 @@
         "test/cmocka/module-name-lookup-link-stubs.c",
         "test/cmocka/object-validity-query-link-stubs.c",
         "test/cmocka/source-update-properties-link-support.c",
-        "libobs/build/libobs.image-decode-adapter+.h.c",
-        "test/cmocka/output-starting-queries-link-support.c"
+        "libobs/build/libobs.image-decode-adapter+.h.c"
       ],
       "watch_inputs": [
         "Cargo.toml"
@@ -23633,6 +23622,13 @@
     "test_egl_init_error": {
       "target": "test_egl_init_error"
     },
+    "test_encoder_align_frame_rate_divisor": {
+      "target": "test_encoder_align_frame_rate_divisor",
+      "command": [
+        "${target}"
+      ],
+      "timeout_seconds": 30
+    },
     "test_encoder_audio_buffers_lifecycle": {
       "target": "test_encoder_audio_buffers_lifecycle",
       "command": [
@@ -23775,6 +23771,12 @@
         ]
       ],
       "optional_prefixes_requires": "OS_LINUX"
+    },
+    "test_encoder_group_num_started": {
+      "target": "test_encoder_group_num_started",
+      "command": [
+        "${target}"
+      ]
     },
     "test_encoder_group_reconfig_steps": {
       "target": "test_encoder_group_reconfig_steps",
@@ -24686,6 +24688,12 @@
       "command": [
         "${target}"
       ]
+    },
+    "test_hotkey_key_translation": {
+      "command": [
+        "${target}"
+      ],
+      "target": "test_hotkey_key_translation"
     },
     "test_hotkey_load": {
       "target": "test_hotkey_load"
@@ -25809,6 +25817,12 @@
         "${target}"
       ],
       "timeout_seconds": 30
+    },
+    "test_output_get_name": {
+      "target": "test_output_get_name",
+      "command": [
+        "${target}"
+      ]
     },
     "test_output_handler_getters": {
       "target": "test_output_handler_getters",
@@ -27553,6 +27567,14 @@
     },
     "test_sceneitem_matrix_getters": {
       "target": "test_sceneitem_matrix_getters",
+      "command": [
+        "${target}"
+      ],
+      "suite": "core",
+      "timeout_seconds": 30
+    },
+    "test_sceneitem_order_position": {
+      "target": "test_sceneitem_order_position",
       "command": [
         "${target}"
       ],
