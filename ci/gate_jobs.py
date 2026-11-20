@@ -158,7 +158,7 @@ def expected_jobs(selected: Scope, files: list[str] | tuple[str, ...] = ()) -> s
     if selected.qt:
         expected.add("Build 🧱 / Qt Frontend Linux 🐧")
     for enabled, runner, artifacts in (
-            (selected.macos, "macos-26", {"Build 🧱 / macOS Rust Artifacts 🐧"}),
+            (selected.macos, "macos-26", {"Build 🧱 / macOS Rust Artifacts 🐧", "Build 🧱 / macOS Tier 2 Artifacts 🐧"}),
             (selected.windows, "windows-2025-vs2026", set())):
         if enabled:
             expected.update(artifacts)

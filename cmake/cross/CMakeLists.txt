@@ -15,6 +15,22 @@
 
 cmake_minimum_required(VERSION 3.28...3.30)
 
+if(NOT OBS_CROSS_TARGET AND DEFINED ENV{OBS_CROSS_TARGET})
+  set(OBS_CROSS_TARGET "$ENV{OBS_CROSS_TARGET}" CACHE STRING "Cross target alias" FORCE)
+endif()
+
+option(OBS_CROSS_TIER2 "Build the macOS Tier 2 runtime prototype" OFF)
+if(OBS_CROSS_TIER2)
+  if(NOT OBS_CROSS_TARGET STREQUAL "mac-arm64")
+    message(FATAL_ERROR "OBS_CROSS_TIER2 requires mac-arm64")
+  endif()
+  if(NOT CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux")
+    message(FATAL_ERROR "The Tier 2 producer compiles only on Linux")
+  endif()
+  set(OBS_CROSS_LINK ON CACHE BOOL "Tier 2 needs linked artifacts" FORCE)
+  set(CMAKE_BUILD_TYPE RelWithDebInfo CACHE STRING "Match the native Tier 2 validator" FORCE)
+endif()
+
 # The Linux-side xwin SDK ships only the release CRT (there is no msvcrtd.lib),
 # so a link needs the release configuration while CMake's default here is
 # Debug. Set before project() so the configuration flags are computed for it.
@@ -23,15 +39,18 @@ if(OBS_CROSS_LINK AND (NOT CMAKE_BUILD_TYPE OR CMAKE_BUILD_TYPE STREQUAL "Debug"
 endif()
 
 get_filename_component(OBS_SOURCE_ROOT "${CMAKE_CURRENT_LIST_DIR}/../.." ABSOLUTE)
+if(OBS_CROSS_TIER2 AND NOT CMAKE_SOURCE_DIR STREQUAL OBS_SOURCE_ROOT)
+  message(
+    FATAL_ERROR
+    "Configure Tier 2 from the checkout root: cmake -S ${OBS_SOURCE_ROOT} -B <build> -DOBS_CROSS_TIER2=ON -DOBS_CROSS_TARGET=mac-arm64"
+  )
+endif()
 list(APPEND CMAKE_MODULE_PATH "${OBS_SOURCE_ROOT}/cmake/common")
 include(soldr)
 
 set(OBS_CROSS_TARGET "" CACHE STRING "Cross target alias: win-x64, mac-arm64 or mac-x64")
 # Also from the environment: when the toolchain changes the compiler, CMake
 # resets the cache and reconfigures without the -D options it was given.
-if(NOT OBS_CROSS_TARGET AND DEFINED ENV{OBS_CROSS_TARGET})
-  set(OBS_CROSS_TARGET "$ENV{OBS_CROSS_TARGET}" CACHE STRING "Cross target alias" FORCE)
-endif()
 if(NOT OBS_CROSS_TARGET)
   string(REPLACE ";" ", " _aliases "${OBS_CROSS_ALIASES}")
   message(FATAL_ERROR "Set -DOBS_CROSS_TARGET=<alias> (${_aliases})")
@@ -245,15 +264,16 @@ function(_obs_cross_shared_libobs name)
     set(_rust_triple "x86_64-apple-darwin")
     set(_rust_archive "${OBS_SOURCE_ROOT}/target/${_rust_triple}/release/liblibobs_rust.a")
   endif()
-  add_custom_command(
-    OUTPUT "${_rust_archive}"
-    COMMAND soldr cargo build --release --target "${_rust_triple}" -p libobs-rust
+  # Let Cargo decide freshness on every invocation: depending only on the root
+  # manifests leaves a stale archive after a port changes a workspace source.
+  add_custom_target(
+    ${name}-rust
+    BYPRODUCTS "${_rust_archive}"
+    COMMAND soldr cargo build --locked --release --target "${_rust_triple}" -p libobs-rust
     WORKING_DIRECTORY "${OBS_SOURCE_ROOT}"
     COMMENT "Building libobs-rust staticlib for ${_rust_triple}"
-    DEPENDS "${OBS_SOURCE_ROOT}/Cargo.toml" "${OBS_SOURCE_ROOT}/Cargo.lock"
     USES_TERMINAL
   )
-  add_custom_target(${name}-rust DEPENDS "${_rust_archive}")
   add_dependencies(${name} ${name}-rust)
   # Whole archive: libobs itself does not call every shim (plugins do), and the
   # DLL's export set must keep them.
@@ -382,8 +402,13 @@ if(OBS_CROSS_LINK)
   if(_host STREQUAL WINDOWS)
     target_sources(libobs-cross-generated PRIVATE "${CMAKE_CURRENT_LIST_DIR}/xwin-sse-shims.c")
   endif()
-  _obs_cross_shared_libobs(libobs-cross-shared)
-  target_link_libraries(libobs-cross-shared PRIVATE OBS::caption libobs-cross-generated)
+  if(OBS_CROSS_TIER2)
+    set(_hybrid_target libobs)
+  else()
+    set(_hybrid_target libobs-cross-shared)
+  endif()
+  _obs_cross_shared_libobs(${_hybrid_target})
+  target_link_libraries(${_hybrid_target} PRIVATE OBS::caption libobs-cross-generated)
   if(_host STREQUAL WINDOWS)
     target_link_libraries(libobs-cross-shared PRIVATE libobs-cross-obfuscate)
   endif()
@@ -1049,4 +1074,8 @@ if(_host STREQUAL WINDOWS)
     file(WRITE "${CMAKE_BINARY_DIR}/aja-case/${_header}.h" "#include <${_lower}.h>\n")
   endforeach()
   target_include_directories(aja-cross PRIVATE "${CMAKE_BINARY_DIR}/aja-case")
+endif()
+
+if(OBS_CROSS_TIER2)
+  include("${CMAKE_CURRENT_LIST_DIR}/macos-tier2.cmake")
 endif()

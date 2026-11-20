@@ -43,29 +43,12 @@ class MacosTier2CacheTest(unittest.TestCase):
     def test_validate_takes_the_cas_path_from_the_environment(self):
         self.assertIn('XCODE_CAS_PATH="${XCODE_CAS_PATH:-', VALIDATE.read_text(encoding="utf-8"))
 
-    def test_non_master_runs_restore_before_the_build(self):
-        restore = step(self.job, "key: macos-tier2-xcas-${{ github.sha }}")
-        self.assertRegex(restore, r"uses: (?:actions/cache/restore@|\./\.github/actions/cache)")
-        self.assertIn("runner.os == 'macOS'", restore)
-        self.assertIn("refs/heads/master", restore)
-        self.assertIn("restore-keys: macos-tier2-xcas-", restore)
-        self.assertLess(self.job.index("macos-tier2-xcas-"), self.job.index("Validate Tier 2 on macOS"))
-
-    def test_build_uses_the_restored_path(self):
-        build = step(self.job, "Validate Tier 2 on macOS")
-        self.assertIn("XCODE_CAS_PATH: ${{ github.workspace }}/.tier2-xcas", build)
-
-    def test_only_master_saves(self):
-        save = step(self.job, "Save Tier 2 Xcode Cache")
-        self.assertRegex(save, r"uses: (?:actions/cache/save@|\./\.github/actions/cache)")
-        self.assertIn("runner.os == 'macOS'", save)
-        self.assertIn("github.ref == 'refs/heads/master'", save)
-        # Scheduled and dispatched master runs too: master pushes run macOS
-        # Tier 2 only when their paths select it, so a push-only save rarely ran.
-        self.assertIn("github.event_name != 'pull_request'", save)
-        restore = step(self.job, "Restore Tier 2 Xcode Cache")
-        self.assertIn("!(github.event_name != 'pull_request' && github.ref == 'refs/heads/master')", restore)
-        self.assertIn("path: ${{ github.workspace }}/.tier2-xcas", save)
+    def test_hosted_consumer_has_no_compilation_cache(self):
+        consumer = job("rust-tier2-macos")
+        self.assertNotIn("Xcode Cache", consumer)
+        self.assertNotIn(".tier2-xcas", consumer)
+        self.assertNotIn("setup-soldr@", consumer)
+        self.assertIn("ci/macos_tier2_packet.py consume", consumer)
 
 
 if __name__ == "__main__":

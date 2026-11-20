@@ -43,7 +43,7 @@ class CookProfilesTest(unittest.TestCase):
             "rust-linux-tier2-build": None,
             # validate.sh/.ps1 build with --target <triple> --target-dir
             # build/cargo-native-* and Corrosion: no cook (#3034).
-            "rust-tier2-macos": None,
+            "rust-tier2-macos-build": None,
             "rust-tier2-windows": None,
             # Compile-only C/C++ lane; the opt-in Rust link uses a cross
             # release tree, never the host dev cook (#3767).

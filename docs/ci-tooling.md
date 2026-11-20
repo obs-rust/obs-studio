@@ -491,7 +491,7 @@ target executions for macOS. Analysis outside #4999's queue replacement runs on
 the Linux producer against the Darwin target. CI Gate requires the selected
 producer and the unchanged macOS check; failed/missing/corrupt artifacts or failed
 entries cannot satisfy it. Graph self-tests enforce these dependencies and the
-absence of compile steps. Tier 2 macOS remains separate work in #5009.
+absence of compile steps. Tier 2 macOS uses its own Linux producer and verified run-only packet (#5009); see [the Tier 2 root and transport contract](ci/macos-tier2/run-only.md).
 
 The supplied hosted baseline spent 288–294 seconds compiling/linking Rust tests
 and 42–61 seconds setting up soldr: **5.5–5.9 macOS minutes avoided per selected

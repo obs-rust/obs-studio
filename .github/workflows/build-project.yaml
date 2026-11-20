@@ -3453,24 +3453,39 @@ jobs:
           path: ${{ runner.temp }}/ffmpeg
           key: libs-ffmpeg-${{ env.FFMPEG_SHA256 }}-${{ github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || '' }}
 
-  rust-tier2-macos:
-    # 2x the 10-15 min the lane runs; bounds a dead runner at 25 (#2593 A).
-    timeout-minutes: 25
-    name: Rust Tier 2 (macos-26)
-    runs-on: macos-26
-    # Starts with Fast Gate (#2985), like the other platform lanes.
+  rust-tier2-macos-build:
+    name: macOS Tier 2 Artifacts 🐧
+    timeout-minutes: 45
+    runs-on: ${{ inputs.mq-heavy-labels != '' && fromJSON(inputs.mq-heavy-labels) || 'ubuntu-26.04' }}
     needs: [check-event, ci-mode]
-    # Only the platforms the change touches (#436); Linux Tier 2 always runs
-    # (rust-linux-tier2).
     if: ${{ always() && !cancelled() && (github.event_name == 'merge_group' || needs.ci-mode.outputs.skip_rust-tier2-macos != 'true') && needs.check-event.outputs.macos == 'true' }}
+    outputs:
+      common-root: ${{ steps.workspace.outputs.common-root }}
+      artifact-id: ${{ steps.bundle.outputs.artifact-id }}
+      sha256: ${{ steps.packet.outputs.sha256 }}
+    env:
+      OBS_TIER2_ROOT: /opt/obs-tier2-run-only/${{ github.run_id }}-${{ github.run_attempt }}/src
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           submodules: recursive
           fetch-depth: 0
-
-      # Production hybrid libobs builds Rust ports through Corrosion; shims select
-      # pinned soldr. Native C/C++ caches remain separate from the Rust bypass.
+      - name: Set Up uv 🐍
+        uses: astral-sh/setup-uv@bec219d24cd3e171d82865faccec33120bb574f4 # v10.1.0
+        with:
+          python-version: '3.14'
+          save-cache: ${{ github.ref == 'refs/heads/master' }}
+      - name: Place common checkout
+        id: workspace
+        run: |
+          sudo -n install -d -o "$(id -u)" -g "$(id -g)" "$(dirname "$OBS_TIER2_ROOT")"
+          uv run --no-project ci/macos_test_workspace.py place --source "$GITHUB_WORKSPACE" --destination "$OBS_TIER2_ROOT"
+          echo "common-root=$OBS_TIER2_ROOT" >> "$GITHUB_OUTPUT"
+      - name: Install Linux preparation dependencies
+        run: |
+          sudo -E "$(command -v uv)" run --no-project ci/host_apt_mirrors.py
+          sudo apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15 update
+          sudo apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15 install -y --no-install-recommends cmake ninja-build pkg-config uuid-dev libglib2.0-dev libxkbcommon-dev libncurses6 libtinfo6 libsqlite3-0
       - name: Set Up soldr 🦀
         uses: zackees/setup-soldr@db9aa035e488f4dde7d31d5c8cb4ec20ec99c6c1 # merge of forge-ci/setup-soldr#676: persistent-root cook store and recipes (#675)
         with:
@@ -3499,127 +3514,59 @@ jobs:
           SOLDR_S3_CACHE_ACCESS_KEY: ${{ secrets.SOLDR_S3_CACHE_ACCESS_KEY }}
           SOLDR_S3_CACHE_SECRET_KEY: ${{ secrets.SOLDR_S3_CACHE_SECRET_KEY }}
 
-      # validate.sh builds through the macos-ci preset's Xcode compilation
-      # cache; it started empty every run, so every build compiled cold
-      # (about 6.5 of 10 min in run 38908431573, #930). As for the macOS OBS
-      # build, PR and queue runs restore master's CAS; master runs (push,
-      # schedule, dispatch: a push runs this job only for macOS paths) build
-      # cold and save, so the CAS holds only what the tree uses (it cannot be
-      # pruned by age).
-      - name: Restore Tier 2 Xcode Cache 🗄️
-        if: runner.os == 'macOS' && !(github.event_name != 'pull_request' && github.ref == 'refs/heads/master')
-        uses: ./.github/actions/cache
+      - name: Cross-build full Darwin Tier 2 graph and native contracts
+        run: uv run --no-project ci/macos_tier2_produce.py
+      - name: Seal complete Darwin packet
+        id: packet
+        run: |
+          contract=$(uv run --no-project -c 'import json; print(json.load(open(".tier2/production.json"))["contract"])')
+          uv run --no-project ci/macos_tier2_packet.py stage --output "$RUNNER_TEMP/tier2-packet" \
+            --darwin-receipt .tier2/toolchain/darwin.json --contract "$OBS_TIER2_ROOT/$contract" \
+            --archive "$RUNNER_TEMP/macos-tier2.tar.zst"
+          echo "sha256=$(cat "$RUNNER_TEMP/macos-tier2.tar.zst.sha256")" >> "$GITHUB_OUTPUT"
+      - name: Upload complete Darwin packet
+        id: bundle
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          mode: restore
-          path: ${{ github.workspace }}/.tier2-xcas
-          key: macos-tier2-xcas-${{ github.sha }}
-          restore-keys: macos-tier2-xcas-
+          name: macos-tier2-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/macos-tier2.tar.zst
+            ${{ runner.temp }}/macos-tier2.tar.zst.sha256
+          compression-level: 0
+          if-no-files-found: error
+      - name: Restore Actions checkout
+        if: always() && steps.workspace.outcome == 'success'
+        run: uv run --no-project ci/macos_test_workspace.py restore --source "$GITHUB_WORKSPACE" --destination "$OBS_TIER2_ROOT"
 
+  rust-tier2-macos:
+    timeout-minutes: 25
+    name: Rust Tier 2 (macos-26)
+    runs-on: macos-26
+    needs: [check-event, ci-mode, rust-tier2-macos-build]
+    if: ${{ always() && !cancelled() && needs.rust-tier2-macos-build.result == 'success' && (github.event_name == 'merge_group' || needs.ci-mode.outputs.skip_rust-tier2-macos != 'true') && needs.check-event.outputs.macos == 'true' }}
+    env:
+      OBS_TIER2_ROOT: ${{ needs.rust-tier2-macos-build.outputs.common-root }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
       - name: Set Up uv 🐍
-        if: runner.os == 'macOS'
         uses: astral-sh/setup-uv@bec219d24cd3e171d82865faccec33120bb574f4 # v10.1.0
         with:
           python-version: '3.14'
           save-cache: ${{ github.ref == 'refs/heads/master' }}
-
+      - name: Prepare common runtime parent
+        run: sudo -n install -d -o "$(id -u)" -g "$(id -g)" "$(dirname "$OBS_TIER2_ROOT")"
       - name: Validate Tier 2 on macOS (libobs C vs with Rust) 🍏
-        if: runner.os == 'macOS'
-        shell: bash
         env:
-          XCODE_CAS_PATH: ${{ github.workspace }}/.tier2-xcas
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT_ID: ${{ needs.rust-tier2-macos-build.outputs.artifact-id }}
+          PACKET_SHA256: ${{ needs.rust-tier2-macos-build.outputs.sha256 }}
           OBS_CTEST_JOBS: 3
         run: |
-          "${GITHUB_WORKSPACE}/.github/scripts/retry" brew install cmocka
-          bash rust/tools/tier2-validate/validate.sh
-          du -sh "$XCODE_CAS_PATH"
+          uv run --no-project ci/macos_tier2_packet.py consume \
+            --repository "$GITHUB_REPOSITORY" --artifact-id "$ARTIFACT_ID" \
+            --sha256 "$PACKET_SHA256" --source-sha "$GITHUB_SHA" \
+            --scratch "$RUNNER_TEMP/macos-tier2"
 
-      - name: Save Tier 2 Xcode Cache 💾
-        if: runner.os == 'macOS' && github.event_name != 'pull_request' && github.ref == 'refs/heads/master'
-        uses: ./.github/actions/cache
-        with:
-          mode: save
-          path: ${{ github.workspace }}/.tier2-xcas
-          key: macos-tier2-xcas-${{ github.sha }}
-
-      # The windows-ci-x64 preset enables ccache (ENABLE_CCACHE) whenever it is
-      # on PATH, as the Windows OBS build does; without it both Tier 2 builds
-      # compiled cold, about 5.5 of 9.1 min (#1038). Only master pushes save.
-      - name: Restore Tier 2 ccache 🗄️
-        if: runner.os == 'Windows'
-        uses: ./.github/actions/cache
-        with:
-          mode: restore
-          path: ${{ github.workspace }}/.ccache
-          key: windows-tier2-ccache-${{ github.sha }}
-          restore-keys: windows-tier2-ccache-
-
-      - name: Set Up ccache 🗄️
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          # Set Up ccache 🗄️ (same pinned build as windows-build)
-          $Version = '4.14.1'
-          $Hash = '6219f3865ca59aec41ee4b678df171d5d35855ecb2b6dbbbd20690b3a68af7b4'
-          $Name = "ccache-${Version}-windows-x86_64"
-          $Zip = "${env:RUNNER_TEMP}/${Name}.zip"
-
-          Invoke-WebRequest -Uri "https://github.com/ccache/ccache/releases/download/v${Version}/${Name}.zip" -OutFile $Zip
-          if ( (Get-FileHash -Algorithm SHA256 -Path $Zip).Hash -ne $Hash ) { throw "${Name}.zip checksum mismatch" }
-          Expand-Archive -Path $Zip -DestinationPath $env:RUNNER_TEMP
-
-          $CcacheHome = Join-Path $env:RUNNER_TEMP $Name
-          $env:CCACHE_DIR = Join-Path $env:GITHUB_WORKSPACE '.ccache'
-          $CcacheHome >> $env:GITHUB_PATH
-          @(
-            "CCACHE_DIR=${env:CCACHE_DIR}"
-            'CCACHE_MAXSIZE=2G'
-            'CCACHE_COMPILERCHECK=content'
-            'CCACHE_SLOPPINESS=include_file_mtime,include_file_ctime'
-          ) >> $env:GITHUB_ENV
-          & (Join-Path $CcacheHome 'ccache.exe') --zero-stats
-
-      # cmocka took 37 s to build from source through vcpkg every run.
-      - name: Cache vcpkg Binaries 🗄️
-        id: cmocka-cache
-        if: runner.os == 'Windows'
-        uses: ./.github/actions/cache
-        with:
-          mode: restore
-          path: ${{ github.workspace }}/.vcpkg-bin
-          key: vcpkg-bin-cmocka-x64-windows-v1
-
-      - name: Validate Tier 2 on Windows (libobs C vs with Rust) 🪟
-        if: runner.os == 'Windows'
-        shell: pwsh
-        env:
-          VCPKG_BINARY_SOURCES: clear;files,${{ github.workspace }}/.vcpkg-bin,readwrite
-          OBS_CTEST_JOBS: 4
-        run: |
-          New-Item -ItemType Directory -Force -Path "$env:GITHUB_WORKSPACE/.vcpkg-bin" | Out-Null
-          vcpkg install cmocka:x64-windows
-          if ($LASTEXITCODE -ne 0) { throw "vcpkg install failed ($LASTEXITCODE)" }
-          ./rust/tools/tier2-validate/validate.ps1 -CMockaPrefix "$env:VCPKG_INSTALLATION_ROOT/installed/x64-windows"
-          ccache --show-stats
-
-      - name: Save Tier 2 ccache 💾
-        if: runner.os == 'Windows' && github.event_name != 'pull_request' && github.ref == 'refs/heads/master'
-        uses: ./.github/actions/cache
-        with:
-          mode: save
-          path: ${{ github.workspace }}/.ccache
-          key: windows-tier2-ccache-${{ github.sha }}
-
-      - name: Save vcpkg Binaries 💾
-        if: runner.os == 'Windows' && github.ref == 'refs/heads/master' && steps.cmocka-cache.outputs.cache-hit != 'true'
-        uses: ./.github/actions/cache
-        with:
-          mode: save
-          path: ${{ github.workspace }}/.vcpkg-bin
-          key: vcpkg-bin-cmocka-x64-windows-v1
-
-  # Manual candidate only. Existing application jobs keep read-only tokens.
-  # Use the job GITHUB_TOKEN: its release/tag writes do not recursively trigger
-  # product workflows. No PAT, Actions artifact cache transport or PR writer.
   rust-tier2-windows:
     # 2x the 10-15 min the lane runs; bounds a dead runner at 25 (#2593 A).
     timeout-minutes: 25

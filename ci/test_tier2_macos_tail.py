@@ -32,7 +32,7 @@ class MacosTailTest(unittest.TestCase):
         for name, job in zip(jobs[1::2], jobs[2::2]):
             steps = job.split("\n      - ")
             for index, step in enumerate(steps):
-                if "bash rust/tools/tier2-validate/validate.sh" not in step:
+                if not any(command in step for command in ("bash rust/tools/tier2-validate/validate.sh", "ci/macos_tier2_packet.py consume")):
                     continue
                 consumers.append(name)
                 with self.subTest(job=name):
