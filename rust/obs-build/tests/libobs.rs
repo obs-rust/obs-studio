@@ -1356,8 +1356,11 @@ fn macos_core_builds_from_the_canonical_manifest() {
                 .collect()
         } else {
             core_module_manifest::for_reference(
-                std::env::var_os("OBS_BUILD_MACOS_REFERENCE").as_deref().map(Path::new),
-            ).expect("read the CMake reference core-module manifest")
+                std::env::var_os("OBS_BUILD_MACOS_REFERENCE")
+                    .as_deref()
+                    .map(Path::new),
+            )
+            .expect("read the CMake reference core-module manifest")
         },
         hevc: std::env::var_os("OBS_BUILD_DISABLE_HEVC").is_none(),
         pulseaudio: false,
