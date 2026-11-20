@@ -93,7 +93,10 @@ def scan(root: Path, forbidden: list[str], common: Path | None = None) -> dict:
             # The intentionally shared root is valid even beneath a local home.
             # Ignore only this exact prefix; other producer-only paths still fail.
             for encoding in ("utf-8", "utf-16le"):
-                scanned = scanned.replace(str(common).encode(encoding), b"@OBS_TIER2_ROOT@")
+                delimiters = ["/", "\0", "\n", "\r", "\t", " ", '"', "'", ";", ")", "]", ","]
+                boundary = b"|".join(re.escape(value.encode(encoding)) for value in delimiters)
+                pattern = re.escape(str(common).encode(encoding)) + b"(?=" + boundary + b"|$)"
+                scanned = re.sub(pattern, b"@OBS_TIER2_ROOT@", scanned)
         for value, needle in needles:
             if needle in scanned:
                 raise ValueError(f"producer path survives in {path.relative_to(root)}: {value}")

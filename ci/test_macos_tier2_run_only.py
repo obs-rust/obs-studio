@@ -56,6 +56,10 @@ class RunOnlyTest(unittest.TestCase):
             resource.write_bytes(b"/home/worker/build/src/fixture")
             common = Path("/home/worker/build/src")
             self.assertEqual(packet.scan(root, ["/home/worker"], common)["producer_path_matches"], 0)
+            for encoding in ("utf-8", "utf-16le"):
+                resource.write_bytes("/home/worker/build/src-other/fixture".encode(encoding))
+                with self.assertRaisesRegex(ValueError, "producer path survives"):
+                    packet.scan(root, ["/home/worker"], common)
             resource.write_bytes(b"/home/worker/build/src/fixture /home/worker/.soldr/sdk")
             with self.assertRaisesRegex(ValueError, "producer path survives"):
                 packet.scan(root, ["/home/worker"], common)
