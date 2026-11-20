@@ -67,6 +67,8 @@ class MacosTailTest(unittest.TestCase):
         validator = root / "rust/tools/tier2-validate/validate.sh"
         validator.parent.mkdir(parents=True)
         validator.write_text(source.read_text())
+        for name in ("macos-assertions.sh", "macos-crash-stacks.sh"):
+            (validator.parent / name).write_text(source.with_name(name).read_text())
 
         def artifact(name, contents="", executable=False):
             path = root / name
