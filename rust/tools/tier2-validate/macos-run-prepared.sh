@@ -9,6 +9,9 @@ set -euo pipefail
 build=$OBS_TIER2_BUILD
 native_output=$OBS_TIER2_NATIVE_OUTPUT
 avcodec=$OBS_TIER2_DEPS/libavcodec.dylib
+# macOS strips inherited DYLD_* when starting its system bash. Recreate the
+# sealed dependency environment inside the shell before launching the contract.
+export DYLD_LIBRARY_PATH=$OBS_TIER2_DEPS
 c_lib=$build/cores/reference/libobs.framework/Versions/A/libobs
 probe=$build/test/cmocka/test_bitstream
 reference_opengl=${OBS_BUILD_MACOS_OPENGL_REFERENCE:?set the CMake OpenGL image}
