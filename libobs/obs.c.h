@@ -1135,8 +1135,8 @@ char *obs_find_data_file(const char *file)
 	if (obs_core_setup_rules_data_file_found(result != NULL))
 		return result;
 
-	for (size_t i = 0; i < core_module_paths.num; ++i) {
-		if (obs_core_setup_rules_data_file_found(check_path(file, core_module_paths.array[i].array, &path)))
+	for (size_t i = 0; i < obs_core_data_paths_count(); ++i) {
+		if (obs_core_setup_rules_data_file_found(check_path(file, obs_core_data_path_at(i), &path)))
 			return path.array;
 	}
 

@@ -5,6 +5,16 @@
  * after shutdown. */
 static DARRAY(struct dstr) core_module_paths = {0};
 
+size_t obs_core_data_paths_count(void)
+{
+	return core_module_paths.num;
+}
+
+const char *obs_core_data_path_at(size_t index)
+{
+	return core_module_paths.array[index].array;
+}
+
 void obs_add_data_path(const char *path)
 {
 	struct dstr *new_path = da_push_back_new(core_module_paths);

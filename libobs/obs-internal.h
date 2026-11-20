@@ -843,6 +843,11 @@ extern struct obs_core_texture_activity_fields obs_core_texture_activity_fields(
 /* Borrowed argument snapshot; setter/shutdown retain allocation ownership. */
 extern struct obs_cmdline_args *obs_core_cmdline_args_field(void);
 
+/* Process-global added data paths, independent of the initialized core.
+ * The caller keeps index below obs_core_data_paths_count(); entries are borrowed. */
+extern size_t obs_core_data_paths_count(void);
+extern const char *obs_core_data_path_at(size_t index);
+
 /* Core video-info seam: every owner must be checked before field access. */
 extern const struct obs_core *obs_video_info_query_core(void);
 extern graphics_t *const *obs_video_info_query_graphics_field(const struct obs_core *core);
