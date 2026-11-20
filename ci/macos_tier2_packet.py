@@ -237,6 +237,22 @@ def stage_images(source: Path, output: Path, receipt: Path, contract: Path, prep
         copy(compiler_rt / name, output / ".tier2/deps" / name, verify)
 
 
+def stage_test_data(build: Path, output: Path, verify) -> None:
+    """Preserve generated fixture data in addition to source-tree test data."""
+    root = build / "test/cmocka"
+    for path in root.rglob("*"):
+        if not path.is_file():
+            continue
+        relative_ = path.relative_to(root)
+        if any(part in {"CMakeFiles", "Testing", "core_module_manifest_source"} for part in relative_.parts):
+            continue
+        if path.suffix in {".c", ".h", ".cpp", ".hpp", ".inc", ".o", ".a", ".cmake", ".ninja", ".log"}:
+            continue
+        if path.name in {"CMakeCache.txt", "Makefile", ".ninja_deps", ".ninja_log"} or image(path):
+            continue
+        copy(path, output / BUILD / "test/cmocka" / relative_, verify)
+
+
 def stage_resources(source: Path, output: Path, prepared: dict, verify) -> None:
     build, native = source / BUILD, source / NATIVE
     for paths in prepared["artifacts"].values():
@@ -247,6 +263,7 @@ def stage_resources(source: Path, output: Path, prepared: dict, verify) -> None:
     copy(native / "macos-prepared.json", output / NATIVE / "macos-prepared.json", verify)
     copy(build / "tier2-modules.txt", output / BUILD / "tier2-modules.txt", verify)
     stage_fixture(source, output, verify)
+    stage_test_data(build, output, verify)
     for variant in ("obs", "obs-c-reference"):
         copy(native / variant / "libobs.framework", output / NATIVE / variant / "libobs.framework", verify)
     source_resources(source, output, verify)
@@ -422,13 +439,13 @@ def archive(root: Path, destination: Path, sha: str) -> dict:
     return result
 
 
-def download(repository: str, artifact_id: str, sha: str, destination: Path) -> Path:
-    if not re.fullmatch(r"[1-9][0-9]*", artifact_id) or not re.fullmatch(r"[0-9a-f]{40}", sha):
-        raise ValueError("immutable numeric artifact ID and full source SHA required")
+def download(repository: str, artifact_id: str, run_id: str, destination: Path) -> Path:
+    if not all(re.fullmatch(r"[1-9][0-9]*", value) for value in (artifact_id, run_id)):
+        raise ValueError("immutable numeric artifact ID and workflow run ID required")
     metadata = json.loads(subprocess.check_output(
         ["gh", "api", f"repos/{repository}/actions/artifacts/{artifact_id}"], text=True))
-    if metadata.get("expired") or metadata.get("workflow_run", {}).get("head_sha") != sha:
-        raise ValueError("artifact expired or belongs to another source SHA")
+    if metadata.get("expired") or str(metadata.get("workflow_run", {}).get("id")) != run_id:
+        raise ValueError("artifact expired or belongs to another workflow run")
     destination.mkdir(parents=True, exist_ok=True)
     zipped = destination / "artifact.zip"
     with zipped.open("xb") as output:
@@ -584,13 +601,14 @@ def main() -> int:
     consumer.add_argument("--artifact-id", required=True)
     consumer.add_argument("--sha256", required=True)
     consumer.add_argument("--source-sha", required=True)
+    consumer.add_argument("--run-id", required=True)
     consumer.add_argument("--scratch", type=Path, required=True)
     args = parser.parse_args()
     if args.command == "stage":
         manifest = stage(COMMON, args.output, args.darwin_receipt, args.contract, args.forbidden_root)
         print(json.dumps(archive(args.output, args.archive, manifest["source_sha"]), indent=2))
         return 0
-    archive_ = download(args.repository, args.artifact_id, args.source_sha, args.scratch)
+    archive_ = download(args.repository, args.artifact_id, args.run_id, args.scratch)
     return consume(archive_, args.sha256, args.source_sha, args.scratch / "packet")
 
 

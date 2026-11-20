@@ -3564,7 +3564,7 @@ jobs:
         run: |
           uv run --no-project ci/macos_tier2_packet.py consume \
             --repository "$GITHUB_REPOSITORY" --artifact-id "$ARTIFACT_ID" \
-            --sha256 "$PACKET_SHA256" --source-sha "$GITHUB_SHA" \
+            --sha256 "$PACKET_SHA256" --source-sha "$GITHUB_SHA" --run-id "$GITHUB_RUN_ID" \
             --scratch "$RUNNER_TEMP/macos-tier2"
 
   rust-tier2-windows:

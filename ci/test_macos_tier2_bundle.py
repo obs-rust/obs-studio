@@ -113,13 +113,13 @@ class PacketTest(unittest.TestCase):
                 packet.extract(archive, root / "output", bundle.digest(archive))
             self.assertFalse((root / "output").exists())
 
-    def test_immutable_artifact_must_match_exact_source_before_downloading(self):
+    def test_immutable_artifact_must_match_workflow_run_before_downloading(self):
         packet = importlib.import_module("macos_tier2_packet")
         with patch.object(packet.subprocess, "check_output", return_value=json.dumps({
-            "expired": False, "workflow_run": {"head_sha": "b" * 40}
+            "expired": False, "workflow_run": {"id": 987, "head_sha": "b" * 40}
         })), patch.object(packet.subprocess, "run") as execute:
-            with self.assertRaisesRegex(ValueError, "another source"):
-                packet.download("obs-rust/obs-studio", "12345", "a" * 40, Path("/unused"))
+            with self.assertRaisesRegex(ValueError, "another workflow run"):
+                packet.download("obs-rust/obs-studio", "12345", "456", Path("/unused"))
             execute.assert_not_called()
 
     def test_qt_inventory_requires_dynamic_platform_plugins(self):

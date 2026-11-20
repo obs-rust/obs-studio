@@ -74,6 +74,37 @@ class RunOnlyTest(unittest.TestCase):
             self.assertEqual(gate_jobs.blocking(broken, expected=expected), [producer])
         self.assertEqual(gate_jobs.blocking([record for record in records if record["name"] != producer], expected=expected), [producer])
 
+    def test_generated_corrupt_image_fixture_bytes_are_transported(self):
+        import macos_tier2_packet as packet
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            build = root / "build"
+            data = build / "test/cmocka"
+            data.mkdir(parents=True)
+            for name in ("texture-file-data2-corrupt.png", "ffmpeg-image-init-corrupt.png"):
+                (data / name).write_bytes(b"corrupt image, not a PNG\n")
+            output = root / "packet"
+            packet.stage_test_data(build, output, lambda path: self.fail("data was treated as Mach-O"))
+            for name in ("texture-file-data2-corrupt.png", "ffmpeg-image-init-corrupt.png"):
+                self.assertEqual((output / packet.BUILD / "test/cmocka" / name).read_bytes(), (data / name).read_bytes())
+
+    def test_pr_artifact_metadata_uses_run_identity_not_synthetic_merge_sha(self):
+        import macos_tier2_packet as packet
+        from unittest.mock import patch
+        import zipfile
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            def fetch(command, **kwargs):
+                with zipfile.ZipFile(kwargs["stdout"], "w") as archive:
+                    archive.writestr("macos-tier2.tar.zst", b"packet")
+                    archive.writestr("macos-tier2.tar.zst.sha256", b"digest")
+            metadata = {"expired": False, "workflow_run": {"id": 456, "head_sha": "a" * 40}}
+            # GITHUB_SHA is the synthetic merge commit, distinct from PR head.
+            with patch.object(packet.subprocess, "check_output", return_value=json.dumps(metadata)), patch.object(packet.subprocess, "run", side_effect=fetch):
+                self.assertEqual(packet.download("obs-rust/obs-studio", "123", "456", root).read_bytes(), b"packet")
+
 
 if __name__ == "__main__":
     unittest.main()
