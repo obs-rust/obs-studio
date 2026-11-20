@@ -3519,7 +3519,7 @@ jobs:
       - name: Seal complete Darwin packet
         id: packet
         run: |
-          contract=$(uv run --no-project -c 'import json; print(json.load(open(".tier2/production.json"))["contract"])')
+          contract=$(uv run --no-project python -c 'import json; print(json.load(open(".tier2/production.json"))["contract"])')
           uv run --no-project ci/macos_tier2_packet.py stage --output "$RUNNER_TEMP/tier2-packet" \
             --darwin-receipt .tier2/toolchain/darwin.json --contract "$OBS_TIER2_ROOT/$contract" \
             --archive "$RUNNER_TEMP/macos-tier2.tar.zst"

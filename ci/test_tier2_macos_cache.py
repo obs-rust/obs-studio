@@ -1,15 +1,5 @@
 #!/usr/bin/env -S uv run --script
-"""Tier 2 macOS reuses master's Xcode compilation cache (#930).
-
-    uv run python -m unittest ci/test_tier2_macos_cache.py
-
-rust/tools/tier2-validate/validate.sh already builds through the macos-ci
-preset's Xcode compilation cache (XCODE_CAS_PATH), but the CAS started empty
-every run: on queue runs the two cold builds took about 6.5 of the job's
-10 min on a macOS runner (run 38908431573). Like the macOS OBS build, non-
-master runs restore master's CAS; master builds cold and saves, so the CAS
-holds only what the current tree uses (it cannot be pruned by age).
-"""
+"""The local macOS validator retains Xcode CAS; hosted CI only runs packets."""
 
 from __future__ import annotations
 

@@ -107,7 +107,7 @@ class MergeQueue(unittest.TestCase):
 
     def test_queue_heavy_jobs_ignore_proofs_and_attestation(self):
         for name in ("rust-tests-linux", "rust-cross-lint", "rust-tests-macos", "rust-tests-macos-build",
-                     "rust-tests-windows", "rust-tier2-macos", "rust-tier2-windows",
+                     "rust-tests-windows", "rust-tier2-macos", "rust-tier2-macos-build", "rust-tier2-windows",
                      "rust-linux-tier2-build"):
             with self.subTest(job=name):
                 header = job_block(BUILD, name).split("    steps:", 1)[0]
@@ -125,6 +125,7 @@ class MergeQueue(unittest.TestCase):
                     expr = re.sub(r"needs\.ci-mode\.outputs\.[\w_-]+", repr("true"), expr)
                     expr = expr.replace("needs.rust-tests-linux.result", repr("success"))
                     expr = expr.replace("needs.rust-tests-macos-build.result", repr("success"))
+                    expr = expr.replace("needs.rust-tier2-macos-build.result", repr("success"))
                     expr = re.sub(r"inputs\.[\w_-]+", "False", expr)
                     expr = expr.replace("always()", "True").replace("cancelled()", "False")
                     expr = expr.replace("&&", " and ").replace("||", " or ")

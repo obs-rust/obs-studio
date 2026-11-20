@@ -19,7 +19,7 @@ reference_legacy_camera=${OBS_BUILD_MACOS_MAC_AVCAPTURE_LEGACY_REFERENCE:?set th
 ctest_jobs=(-j "${OBS_CTEST_JOBS:-3}")
 # Diagnostic replay is optional in the ordinary validator too; CTest failure
 # remains the result. Never turn a failed native contract into a successful run.
-show_crash_stacks() { return 0; }
+source "$(dirname "${BASH_SOURCE[0]}")/macos-crash-stacks.sh"
 export OBS_TIER2_FIXTURE_PREPARED=1
 export OBS_BUILD_MACOS_ASSERT_ONLY=1
 export OBS_BUILD_MACOS_OUTPUT=$native_output
@@ -40,7 +40,10 @@ for variant in reference shared; do
     DYLD_PRINT_LIBRARIES=1 "$probe" > "$loader_log" 2>&1
   grep -qF "$framework/libobs.framework/" "$loader_log"
   env DYLD_FRAMEWORK_PATH="$framework" DYLD_LIBRARY_PATH="$OBS_TIER2_DEPS" \
-    ctest --test-dir "$build" -C RelWithDebInfo --output-on-failure "${ctest_jobs[@]}" --no-tests=error
+    ctest --test-dir "$build" -C RelWithDebInfo --output-on-failure "${ctest_jobs[@]}" --no-tests=error || {
+      DYLD_FRAMEWORK_PATH="$framework" DYLD_LIBRARY_PATH="$OBS_TIER2_DEPS" show_crash_stacks "$build"
+      exit 1
+    }
 done
 "$OBS_TIER2_CONTRACT" native_libobs::macos_core_builds_from_the_canonical_manifest --exact
 source "$(dirname "${BASH_SOURCE[0]}")/macos-assertions.sh"

@@ -77,7 +77,7 @@ def verify_files(root: Path, manifest: dict) -> None:
         raise ValueError("changed/missing/unexpected packet inventory")
 
 
-def scan(root: Path, forbidden: list[str]) -> dict:
+def scan(root: Path, forbidden: list[str], common: Path | None = None) -> dict:
     """Scan every image and resource, not just load commands or CTest strings."""
     needles = [(value, value.encode(encoding)) for value in forbidden if value
                for encoding in ("utf-8", "utf-16le")]
@@ -88,8 +88,14 @@ def scan(root: Path, forbidden: list[str]) -> dict:
         data = path.read_bytes()
         files += 1
         images += int(data[:4] in (b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe"))
+        scanned = data
+        if common is not None:
+            # The intentionally shared root is valid even beneath a local home.
+            # Ignore only this exact prefix; other producer-only paths still fail.
+            for encoding in ("utf-8", "utf-16le"):
+                scanned = scanned.replace(str(common).encode(encoding), b"@OBS_TIER2_ROOT@")
         for value, needle in needles:
-            if needle in data:
+            if needle in scanned:
                 raise ValueError(f"producer path survives in {path.relative_to(root)}: {value}")
     return {"scanned_files": files, "macho_images": images, "producer_path_matches": 0}
 
@@ -244,7 +250,7 @@ def stage_resources(source: Path, output: Path, prepared: dict, verify) -> None:
     for variant in ("obs", "obs-c-reference"):
         copy(native / variant / "libobs.framework", output / NATIVE / variant / "libobs.framework", verify)
     source_resources(source, output, verify)
-    for script in ("macos-run-prepared.sh", "macos-assertions.sh"):
+    for script in ("macos-run-prepared.sh", "macos-assertions.sh", "macos-crash-stacks.sh"):
         copy(source / "rust/tools/tier2-validate" / script,
              output / "rust/tools/tier2-validate" / script, verify)
     # Preserve *all* configured working directories, including empty ones.
@@ -367,7 +373,7 @@ def stage(source: Path, output: Path, receipt: Path, contract: Path, forbidden: 
     copy(source / ".tier2/production.json", output / ".tier2/production.json", verify)
     runtime_tests, templates = stage_registry(source, output)
     forbidden = list(dict.fromkeys([*forbidden, str(Path.home())]))
-    result = scan(output, forbidden)
+    result = scan(output, forbidden, source)
     return seal(output, {
         "schema": 2, "target": "aarch64-apple-darwin", "complete": True,
         "common_root": str(COMMON), "source_sha": sha, "build": BUILD.as_posix(),
