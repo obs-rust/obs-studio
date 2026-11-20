@@ -118,7 +118,7 @@ def main() -> int:
         root = Path(__file__).resolve().parents[1]
         subprocess.run([
             "cmake", "-S", str(root), "-B", str(args.configure), "-G", "Ninja",
-            "-DOBS_CROSS_TARGET=mac-arm64", "-DOBS_CROSS_TIER2=ON",
+            "-DOBS_CROSS_TARGET=mac-arm64", "-DOBS_CROSS_TIER2=ON", "-DOBS_CROSS_TIER2_RUN_ONLY=ON",
             f"-DCMAKE_TOOLCHAIN_FILE={toolchain}",
             f"-DOBS_TIER2_DARWIN_RECEIPT={args.output.absolute() / 'darwin.json'}",
         ], check=True, env={**os.environ, **env})

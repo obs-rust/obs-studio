@@ -63,7 +63,7 @@ def produce(root: Path = packet.COMMON) -> dict:
         output.write(f"string(APPEND CMAKE_Swift_FLAGS_INIT {json.dumps(' -debug-prefix-map ' + prefix)})\n")
     subprocess.run([
         "cmake", "-S", str(root), "-B", str(build), "-G", "Ninja",
-        "-DOBS_CROSS_TARGET=mac-arm64", "-DOBS_CROSS_TIER2=ON",
+        "-DOBS_CROSS_TARGET=mac-arm64", "-DOBS_CROSS_TIER2=ON", "-DOBS_CROSS_TIER2_RUN_ONLY=ON",
         f"-DCMAKE_TOOLCHAIN_FILE={cmake_toolchain}",
         f"-DOBS_TIER2_DARWIN_RECEIPT={work / 'toolchain/darwin.json'}",
     ], cwd=root, env=env, check=True)
@@ -80,6 +80,10 @@ def produce(root: Path = packet.COMMON) -> dict:
                   "OBS_BUILD_MACOS_GRAPHICS": "1", "OBS_BUILD_MACOS_CAPTURE": "1", "OBS_BUILD_MACOS_PCH": "1"}
     subprocess.run([str(host_contract), "native_libobs::macos_core_builds_from_the_canonical_manifest", "--exact", "--nocapture"],
                    cwd=root, env=native_env, check=True)
+    subprocess.run(["soldr", "cargo", "check", "--locked", "-p", "obs-sys", "--features", "bundled",
+                    "--target", toolchain.TARGET], cwd=root,
+                   env={**env, "OBS_SYS_NATIVE_DEPENDENCIES": native_env["OBS_BUILD_MACOS_DEPENDENCIES"],
+                        "OBS_BUILD_RUST_ARCHIVE": str(archive)}, check=True)
     contract = executable(root, env, toolchain.TARGET)
     prepared = packet.prepared_artifacts(native)
     paths = bundle.selected_runtime(build, [Path(line) for line in (build / "tier2-runtime.txt").read_text().splitlines()])

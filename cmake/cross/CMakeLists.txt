@@ -19,8 +19,8 @@ if(NOT OBS_CROSS_TARGET AND DEFINED ENV{OBS_CROSS_TARGET})
   set(OBS_CROSS_TARGET "$ENV{OBS_CROSS_TARGET}" CACHE STRING "Cross target alias" FORCE)
 endif()
 
-option(OBS_CROSS_TIER2 "Build the macOS Tier 2 runtime prototype" OFF)
-if(OBS_CROSS_TIER2)
+option(OBS_CROSS_TIER2_RUN_ONLY "Build the complete macOS Tier 2 runtime packet" OFF)
+if(OBS_CROSS_TIER2_RUN_ONLY)
   if(NOT OBS_CROSS_TARGET STREQUAL "mac-arm64")
     message(FATAL_ERROR "OBS_CROSS_TIER2 requires mac-arm64")
   endif()
@@ -39,7 +39,7 @@ if(OBS_CROSS_LINK AND (NOT CMAKE_BUILD_TYPE OR CMAKE_BUILD_TYPE STREQUAL "Debug"
 endif()
 
 get_filename_component(OBS_SOURCE_ROOT "${CMAKE_CURRENT_LIST_DIR}/../.." ABSOLUTE)
-if(OBS_CROSS_TIER2 AND NOT CMAKE_SOURCE_DIR STREQUAL OBS_SOURCE_ROOT)
+if(OBS_CROSS_TIER2_RUN_ONLY AND NOT CMAKE_SOURCE_DIR STREQUAL OBS_SOURCE_ROOT)
   message(
     FATAL_ERROR
     "Configure Tier 2 from the checkout root: cmake -S ${OBS_SOURCE_ROOT} -B <build> -DOBS_CROSS_TIER2=ON -DOBS_CROSS_TARGET=mac-arm64"
@@ -402,7 +402,7 @@ if(OBS_CROSS_LINK)
   if(_host STREQUAL WINDOWS)
     target_sources(libobs-cross-generated PRIVATE "${CMAKE_CURRENT_LIST_DIR}/xwin-sse-shims.c")
   endif()
-  if(OBS_CROSS_TIER2)
+  if(OBS_CROSS_TIER2_RUN_ONLY)
     set(_hybrid_target libobs)
   else()
     set(_hybrid_target libobs-cross-shared)
@@ -432,6 +432,11 @@ endif()
 if(_host STREQUAL WINDOWS)
   _obs_cross_c_conversion_ratchet(libobs-cross)
   _obs_cross_c_conversion_ratchet(libobs-cross-rust-shims)
+endif()
+
+if(OBS_CROSS_TIER2_RUN_ONLY)
+  include("${CMAKE_CURRENT_LIST_DIR}/macos-tier2.cmake")
+  return()
 endif()
 
 if(OBS_CROSS_TIER2)
@@ -1076,6 +1081,3 @@ if(_host STREQUAL WINDOWS)
   target_include_directories(aja-cross PRIVATE "${CMAKE_BINARY_DIR}/aja-case")
 endif()
 
-if(OBS_CROSS_TIER2)
-  include("${CMAKE_CURRENT_LIST_DIR}/macos-tier2.cmake")
-endif()
