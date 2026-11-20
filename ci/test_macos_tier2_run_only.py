@@ -109,6 +109,22 @@ class RunOnlyTest(unittest.TestCase):
             with patch.object(packet.subprocess, "check_output", return_value=json.dumps(metadata)), patch.object(packet.subprocess, "run", side_effect=fetch):
                 self.assertEqual(packet.download("obs-rust/obs-studio", "123", "456", root).read_bytes(), b"packet")
 
+    def test_environment_wrapped_ctest_still_requires_the_signed_test_image(self):
+        import macos_tier2_packet as packet
+        import shutil
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            relative = packet.BUILD / "test/cmocka/test_wrapped"
+            manifest = {"files": {relative.as_posix(): {}}, "signed_images": [relative.as_posix()]}
+            command = [shutil.which("cmake"), "-E", "env", "--modify", "LD_LIBRARY_PATH=path_list_prepend:/prepared",
+                       str(root / relative)]
+            test = {"name": "wrapped", "command": command}
+            packet.verify_tests(root, manifest, [test])
+            command[-1] = "/bin/true"
+            with self.assertRaisesRegex(ValueError, "escapes artifact root"):
+                packet.verify_tests(root, manifest, [test])
+
 
 if __name__ == "__main__":
     unittest.main()

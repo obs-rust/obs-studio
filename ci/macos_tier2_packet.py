@@ -146,22 +146,40 @@ def normalized_tests(snapshot_: dict) -> list[dict]:
     return result
 
 
+def command_slots(command: list[str], tools: dict[str, str]) -> list[int]:
+    """Find executable slots through CMake's environment wrappers."""
+    identities = {alias: name for name, program in tools.items()
+                  for alias in (program, str(Path(program).resolve()))}
+    index, slots = 0, []
+    while index < len(command):
+        slots.append(index)
+        if identities.get(command[index]) != "cmake" or command[index + 1:index + 3] != ["-E", "env"]:
+            return slots
+        index += 3
+        while index < len(command):
+            token = command[index]
+            if token in ("--modify", "--unset"):
+                if index + 1 >= len(command):
+                    raise ValueError("incomplete CMake environment option")
+                index += 2
+            elif token == "--":
+                index += 1
+                break
+            elif "=" in token:
+                index += 1
+            else:
+                break
+    raise ValueError("missing CTest executable")
+
+
 def command_tokens(command: list[str], tools: dict[str, str]) -> list[str]:
     """Only executable slots have host-specific tool identities (#5019)."""
     result = command.copy()
     identities = {alias: f"@OBS_TIER2_TOOL_{name.upper()}@" for name, program in tools.items()
                   for alias in (program, str(Path(program).resolve()))}
-    index = 0
-    while index < len(command):
-        program = command[index]
-        if program not in identities:
-            break
-        result[index] = identities[program]
-        if identities[program] != "@OBS_TIER2_TOOL_CMAKE@" or command[index + 1:index + 3] != ["-E", "env"]:
-            break
-        index += 3
-        while index < len(command) and ("=" in command[index] or command[index] == "--"):
-            index += 1
+    for index in command_slots(command, tools):
+        if command[index] in identities:
+            result[index] = identities[command[index]]
     return result
 
 
@@ -499,7 +517,8 @@ def render(root: Path, manifest: dict) -> None:
 
 def verify_tests(root: Path, manifest: dict, expected: list[dict]) -> None:
     for test in expected:
-        executable = Path(test["command"][0])
+        tools = {name: shutil.which(name) for name in TOOLS}
+        executable = Path(test["command"][command_slots(test["command"], tools)[-1]])
         if test["name"] != "test_core_module_manifest_source":
             name = bundle.contained(root, executable).as_posix()
             if name not in manifest["files"] or name not in manifest["signed_images"]:
