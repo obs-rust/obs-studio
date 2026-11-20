@@ -125,6 +125,25 @@ class RunOnlyTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "escapes artifact root"):
                 packet.verify_tests(root, manifest, [test])
 
+    def test_fault_injection_cmake_runner_requires_its_script_and_signed_images(self):
+        import macos_tier2_packet as packet
+        import shutil
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            script = "test/cmocka/config-close-fault-run.cmake"
+            binary = packet.BUILD / "test/cmocka/test_config_close_fault"
+            shim = packet.BUILD / "test/cmocka/config_close_fault/config_close_fault.preload"
+            names = [binary.as_posix(), shim.as_posix()]
+            manifest = {"files": dict.fromkeys([script, *names], {}), "signed_images": names.copy()}
+            command = [shutil.which("cmake"), f"-DFAULT_TEST={root / binary}", f"-DFAULT_SHIM={root / shim}",
+                       "-P", str(root / script)]
+            test = {"name": "test_config_close_fault", "command": command}
+            packet.verify_tests(root, manifest, [test])
+            manifest["signed_images"].remove(shim.as_posix())
+            with self.assertRaisesRegex(ValueError, "unsealed CTest executable"):
+                packet.verify_tests(root, manifest, [test])
+
 
 if __name__ == "__main__":
     unittest.main()

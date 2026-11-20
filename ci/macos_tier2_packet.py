@@ -516,13 +516,32 @@ def render(root: Path, manifest: dict) -> None:
 
 
 def verify_tests(root: Path, manifest: dict, expected: list[dict]) -> None:
+    scripts = {
+        "test_core_module_manifest_source": ("test/cmocka/check_core_module_manifest_source.cmake", ()),
+        "test_config_close_fault": ("test/cmocka/config-close-fault-run.cmake", ("FAULT_TEST", "FAULT_SHIM")),
+    }
+    tools = {name: shutil.which(name) for name in TOOLS}
+
+    def signed(path: Path, test: str) -> None:
+        name = bundle.contained(root, path).as_posix()
+        if name not in manifest["files"] or name not in manifest["signed_images"]:
+            raise ValueError(f"unsealed CTest executable: {test}")
+
     for test in expected:
-        tools = {name: shutil.which(name) for name in TOOLS}
-        executable = Path(test["command"][command_slots(test["command"], tools)[-1]])
-        if test["name"] != "test_core_module_manifest_source":
-            name = bundle.contained(root, executable).as_posix()
-            if name not in manifest["files"] or name not in manifest["signed_images"]:
-                raise ValueError(f"unsealed CTest executable: {test['name']}")
+        command = test["command"]
+        executable = Path(command[command_slots(command, tools)[-1]])
+        if test["name"] in scripts:
+            script, images = scripts[test["name"]]
+            if (executable != Path(tools["cmake"]) or script not in manifest["files"]
+                    or command[-2:] != ["-P", str(root / script)]):
+                raise ValueError(f"unsealed CTest script: {test['name']}")
+            for key in images:
+                values = [argument.split("=", 1)[1] for argument in command if argument.startswith(f"-D{key}=")]
+                if len(values) != 1:
+                    raise ValueError(f"missing CTest script image: {key}")
+                signed(Path(values[0]), test["name"])
+        else:
+            signed(executable, test["name"])
         for prop in test.get("properties", []):
             if prop["name"] == "WORKING_DIRECTORY":
                 name = bundle.contained(root, Path(prop["value"])).as_posix()
