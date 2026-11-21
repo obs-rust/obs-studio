@@ -7,6 +7,10 @@
 #include <obs.h>
 #include <util/platform.h>
 
+/* These deprecated exports remain part of the compatibility contract. */
+PRAGMA_WARN_PUSH
+PRAGMA_DISABLE_DEPRECATION
+
 static void copied_bytes_and_duplicates_before_startup(void **state)
 {
 	(void)state;
@@ -104,3 +108,5 @@ int main(void)
 	};
 	return cmocka_run_group_tests(tests, NULL, NULL);
 }
+
+PRAGMA_WARN_POP

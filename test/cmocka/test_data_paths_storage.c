@@ -15,6 +15,10 @@
 #undef obs_remove_data_path
 #include "libobs/obs-core-setup-rules.c.h"
 
+/* These deprecated exports remain part of the compatibility contract. */
+PRAGMA_WARN_PUSH
+PRAGMA_DISABLE_DEPRECATION
+
 static void ordered_owned_storage(void **state)
 {
 	(void)state;
@@ -70,3 +74,5 @@ int main(void)
 	};
 	return cmocka_run_group_tests(tests, NULL, NULL);
 }
+
+PRAGMA_WARN_POP
