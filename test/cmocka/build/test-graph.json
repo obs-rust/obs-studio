@@ -5124,6 +5124,27 @@
         "frontend/api/obs-frontend-internal.hpp"
       ]
     },
+    "test_get_video": {
+      "sources": [
+        "test/cmocka/test_get_video.c"
+      ],
+      "includes": [
+        "."
+      ],
+      "libraries": [
+        "OBS::libobs",
+        "OBS::caption",
+        "Uthash::Uthash",
+        "OBS::native-test-cmocka",
+        {
+          "name": "OBS::w32-pthreads",
+          "requires": "OS_WINDOWS"
+        }
+      ],
+      "header_libraries": [
+        "SIMDe::SIMDe"
+      ]
+    },
     "test_gl_dynamic_texture": {
       "sources": [
         "test/cmocka/test_gl_dynamic_texture.c"
@@ -24725,6 +24746,9 @@
       "command": [
         "${target}"
       ]
+    },
+    "test_get_video": {
+      "target": "test_get_video"
     },
     "test_gl_dynamic_texture": {
       "target": "test_gl_dynamic_texture",
