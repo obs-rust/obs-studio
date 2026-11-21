@@ -4,9 +4,13 @@
 #include <setjmp.h>
 #include <cmocka.h>
 
+#define obs_core_data_paths_count fixture_data_paths_count
+#define obs_core_data_path_at fixture_data_path_at
 #define obs_add_data_path fixture_add_data_path
 #define obs_remove_data_path fixture_remove_data_path
 #include "libobs/obs-data-paths.c.h"
+#undef obs_core_data_paths_count
+#undef obs_core_data_path_at
 #undef obs_add_data_path
 #undef obs_remove_data_path
 #include "libobs/obs-core-setup-rules.c.h"
