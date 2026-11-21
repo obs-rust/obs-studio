@@ -18277,6 +18277,9 @@
           "name": "OBS::w32-pthreads",
           "requires": "OS_WINDOWS"
         }
+      ],
+      "header_libraries": [
+        "SIMDe::SIMDe"
       ]
     },
     "test_source_size_route_steps": {
