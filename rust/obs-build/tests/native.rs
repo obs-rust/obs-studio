@@ -49,6 +49,8 @@ mod canonical_source_configurable_swap_is_registered;
 mod canonical_source_enum_filters_swap_is_registered;
 #[path = "native/registration/canonical_source_flags_mixers_swap_is_registered.rs"]
 mod canonical_source_flags_mixers_swap_is_registered;
+#[path = "native/registration/canonical_source_get_color_space_swap_is_registered.rs"]
+mod canonical_source_get_color_space_swap_is_registered;
 #[path = "native/registration/canonical_source_get_weak_swap_is_registered.rs"]
 mod canonical_source_get_weak_swap_is_registered;
 #[path = "native/registration/canonical_source_media_controls_swap_is_registered.rs"]
