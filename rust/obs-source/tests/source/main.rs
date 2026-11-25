@@ -135,6 +135,7 @@ mod frame_init_parity;
 mod frame_wrappers;
 mod frame_wrappers_parity;
 mod get_color_space;
+mod get_color_space_parity;
 mod get_release_frame;
 mod get_release_frame_parity;
 mod get_size;

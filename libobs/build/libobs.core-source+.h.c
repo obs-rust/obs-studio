@@ -121,6 +121,7 @@
 #include "libobs/obs-source-frame-wrappers-fields.c.h"
 #include "libobs/obs-source-get-release-frame-fields.c.h"
 #include "libobs/obs-source-get-size-fields.c.h"
+#include "libobs/obs-source-get-color-space-fields.c.h"
 #include "libobs/obs-source-get-weak-fields.c.h"
 #include "libobs/obs-source-handler-getters-fields.c.h"
 #include "libobs/obs-source-hidden-setter-fields.c.h"
