@@ -78,6 +78,7 @@
 #include "libobs/obs-output-service-getter-fields.c.h"
 #include "libobs/obs-output-set-audio-encoder.c.h"
 #include "libobs/obs-output-set-media-fields.c.h"
+#include "libobs/obs-output-set-preferred-size2.c.h"
 #include "libobs/obs-output-set-service.c.h"
 #include "libobs/obs-output-set-video-encoder.c.h"
 #include "libobs/obs-output-settings-fields.c.h"
