@@ -84,6 +84,7 @@ mod flags_mixers;
 mod flags_mixers_parity;
 mod frame_copy;
 mod frame_copy_parity;
+mod get_color_space;
 mod get_weak;
 mod get_weak_parity;
 mod handler_getters;
