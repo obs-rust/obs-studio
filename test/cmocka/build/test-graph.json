@@ -18801,6 +18801,22 @@
       ],
       "requires": "HAVE_LIBOBS_RUST_STATIC"
     },
+    "test_source_reset_settings": {
+      "sources": [
+        "test/cmocka/test_source_reset_settings.c"
+      ],
+      "libraries": [
+        "OBS::libobs",
+        "SIMDe::SIMDe",
+        "OBS::caption",
+        "Uthash::Uthash",
+        "OBS::native-test-cmocka",
+        {
+          "name": "OBS::w32-pthreads",
+          "requires": "OS_WINDOWS"
+        }
+      ]
+    },
     "test_source_select_list": {
       "sources": [
         "test/cmocka/test_source_select_list.cpp",
@@ -30055,6 +30071,13 @@
     "test_source_render_route_steps_rust": {
       "target": "test_source_render_route_steps_rust",
       "requires": "HAVE_LIBOBS_RUST_STATIC"
+    },
+    "test_source_reset_settings": {
+      "target": "test_source_reset_settings",
+      "command": [
+        "${target}"
+      ],
+      "suite": "core"
     },
     "test_source_select_list": {
       "target": "test_source_select_list",
