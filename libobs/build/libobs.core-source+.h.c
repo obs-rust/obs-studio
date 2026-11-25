@@ -49,6 +49,7 @@
 #include "libobs/obs-scene-item-set-info2-fields.c.h"
 #include "libobs/obs-scene-item-set-order-fields.c.h"
 #include "libobs/obs-scene-item-set-visibility-fields.c.h"
+#include "libobs/obs-scene-item-set-visible.c.h"
 #include "libobs/obs-scene-item-transition-fields.c.h"
 #include "libobs/obs-scene-item-visible-fields.c.h"
 #include "libobs/obs-scene-ref-fields.c.h"
