@@ -24,10 +24,8 @@
           "-a"
         ]
       ],
-      "properties": {
-        "SKIP_RETURN_CODE": 77,
-        "TIMEOUT": 30
-      }
+      "skip_return_code": 77,
+      "timeout_seconds": 30
     }
   }
 }
