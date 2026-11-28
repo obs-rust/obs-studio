@@ -62,6 +62,10 @@ fn compare(case: &Case) {
     assert_eq!(rust, c, "{case:?}");
     assert_eq!(c[3], 1, "unrelated record bytes changed: {case:?}");
     assert!(!c[16..80].contains(&0xffff), "detached node called");
+    // Each callback ran with its module as the loading module (#5879).
+    for &event in c[16..80].iter().take_while(|&&e| e != 0) {
+        assert_ne!(event & (1 << 17), 0, "not the loading module: {case:?}");
+    }
     // Disabled-list records preserve every reported field, even when flags
     // characterize them as enabled. They never enter the callback trace.
     for &id in &case.order[case.enabled as usize..] {

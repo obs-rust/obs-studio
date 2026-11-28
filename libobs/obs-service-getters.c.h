@@ -288,6 +288,7 @@ static obs_service_t *obs_service_create_internal(const char *id, const char *na
 		return NULL;
 
 	obs_service_set_info(service, info);
+	obs_service_set_owner(service, id);
 	obs_service_set_plugin_data(service,
 				    service_info(service)->create(obs_service_get_context_settings(service), service));
 	if (!service_data(service))

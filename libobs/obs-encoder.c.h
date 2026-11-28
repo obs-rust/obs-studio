@@ -68,6 +68,10 @@ static struct obs_encoder *create_encoder(const char *id, enum obs_encoder_type 
 		return NULL;
 	}
 
+	/* The created type's module: a later reroute keeps it (#5879). */
+	if (ei)
+		encoder->context.owner = obs_encoder_get_module(ei->id);
+
 	obs_context_init_control(&encoder->context, encoder, (obs_destroy_cb)obs_encoder_destroy);
 	obs_context_data_insert(&encoder->context, &obs->data.encoders_mutex, &obs->data.first_encoder);
 

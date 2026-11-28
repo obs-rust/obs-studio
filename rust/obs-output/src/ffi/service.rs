@@ -654,6 +654,7 @@ unsafe extern "C" {
         private: bool,
     ) -> *mut c_void;
     fn obs_service_set_info(service: *mut c_void, info: *const ObsServiceInfo);
+    fn obs_service_set_owner(service: *mut c_void, id: *const c_char);
     fn obs_service_set_plugin_data(service: *mut c_void, data: *mut c_void);
     fn obs_service_context_insert(service: *mut c_void);
     fn obs_service_context_remove(service: *mut c_void);
@@ -718,6 +719,9 @@ impl service::Lifecycle for CLifecycle {
     }
     fn set_info(&self, service: *mut c_void, info: *const ObsServiceInfo) {
         unsafe { obs_service_set_info(service, info) }
+    }
+    fn set_owner(&self, service: *mut c_void, id: *const c_char) {
+        unsafe { obs_service_set_owner(service, id) }
     }
     fn call_create(&self, service: *mut c_void) -> Option<*mut c_void> {
         let create = unsafe { table(service) }

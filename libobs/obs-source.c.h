@@ -219,6 +219,10 @@ static obs_source_t *obs_source_create_internal(const char *id, const char *name
 	if (!obs_source_init_context(source, settings, name, uuid, hotkey_data, private))
 		goto fail;
 
+	/* The module's type list names the unversioned id (#5879). */
+	if (info)
+		source->context.owner = obs_source_get_module(info->unversioned_id);
+
 	if (info) {
 		if (info->get_defaults) {
 			info->get_defaults(source->context.settings);

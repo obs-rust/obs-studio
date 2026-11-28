@@ -2311,7 +2311,9 @@ jobs:
   rust-tests-windows-wine:
     timeout-minutes: 45
     name: Rust Tests 🦀 (windows, wine)
-    runs-on: ${{ inputs.mq-heavy-labels != '' && fromJSON(inputs.mq-heavy-labels) || 'ubuntu-26.04' }}
+    # Hosted only, in PRs and the queue (#5867): the Dell root filesystem is 1 GiB, so apt cannot
+    # install Wine there (forge-ci/gh-runner#294: preinstall it in the image).
+    runs-on: ubuntu-26.04
     needs: [check-event, ci-mode]
     if: ${{ (github.event_name != 'pull_request' || needs.ci-mode.outputs.fast_path != 'true') && !inputs.flatpak-measurement-only && !inputs.native-cache-measurement-only && needs.check-event.outputs.deferred == 'true' && needs.check-event.outputs.docs_only != 'true' && needs.check-event.outputs.windows == 'true' }}
     defaults:
@@ -2426,7 +2428,9 @@ jobs:
   rust-tier2-windows-wine:
     timeout-minutes: 45
     name: Rust Tier 2 (windows, wine)
-    runs-on: ${{ inputs.mq-heavy-labels != '' && fromJSON(inputs.mq-heavy-labels) || 'ubuntu-26.04' }}
+    # Hosted only, in PRs and the queue (#5867): the Dell root filesystem is 1 GiB, so apt cannot
+    # install Wine there (forge-ci/gh-runner#294: preinstall it in the image).
+    runs-on: ubuntu-26.04
     needs: [check-event, ci-mode]
     if: ${{ (github.event_name != 'pull_request' || needs.ci-mode.outputs.fast_path != 'true') && !inputs.flatpak-measurement-only && !inputs.native-cache-measurement-only && needs.check-event.outputs.deferred == 'true' && needs.check-event.outputs.docs_only != 'true' && needs.check-event.outputs.windows == 'true' }}
     defaults:

@@ -187,6 +187,7 @@ obs_output_t *obs_output_create(const char *id, const char *name, obs_data_t *se
 		output->owns_info_id = true;
 	} else {
 		output->info = *info;
+		output->context.owner = obs_output_get_module(info->id);
 	}
 	if (!flag_encoded(output)) {
 		output->video = obs_get_video();

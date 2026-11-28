@@ -53,6 +53,7 @@
 #include <obs.h>
 #include <util/base.h>
 #include <util/platform.h>
+#include <util/threading.h>
 
 #define CHILD_ID "test_tr_video_child"
 #define TRANSITION_ID "test_tr_video_transition"
@@ -330,23 +331,36 @@ static void check_slots(obs_source_t *tr, obs_source_t *a, obs_source_t *b, bool
 	assert_true(obs_transition_is_active(tr) == active);
 }
 
-static void frame_changes(void)
+static volatile long rendered_frames;
+
+/* Counts the main mix's renders. The video thread calls it under the
+ * graphics context, after that loop's tick_sources(). */
+static void on_rendered(void *param)
 {
-	uint64_t frame = obs_get_video_frame_time();
-	uint64_t deadline = os_gettime_ns() + WAIT_NS;
-	while (obs_get_video_frame_time() == frame && os_gettime_ns() < deadline)
-		os_sleep_ms(2);
-	assert_true(obs_get_video_frame_time() != frame);
+	UNUSED_PARAMETER(param);
+	os_atomic_inc_long(&rendered_frames);
 }
 
-/* Wait for a video tick: it resets the transition's texrenders, which draw
- * once until then, so each render2 renders its children again. The frame
- * time moves at the end of a loop, before its tick, so a tick has run once
- * it has moved twice. */
+static void frame_renders(void)
+{
+	long frame = os_atomic_load_long(&rendered_frames);
+	uint64_t deadline = os_gettime_ns() + WAIT_NS;
+	while (os_atomic_load_long(&rendered_frames) == frame && os_gettime_ns() < deadline)
+		os_sleep_ms(2);
+	assert_true(os_atomic_load_long(&rendered_frames) != frame);
+}
+
+/* Wait for a whole video tick: it resets the transition's texrenders, which
+ * draw once until then, so each render2 renders its children again. The
+ * tick also trylocks the texture lock render2 takes, so render2 must not run
+ * during one (#5883). Each loop ticks, then renders the main mix: once two
+ * renders have counted, the second one's tick started after the first render
+ * and has finished, and the next tick is a frame away. The frame time moves
+ * just before a loop starts its tick, so waiting for it raced that tick. */
 static void next_frame(void)
 {
-	frame_changes();
-	frame_changes();
+	frame_renders();
+	frame_renders();
 }
 
 static void render2(obs_source_t *tr, bool with_callback)
@@ -696,14 +710,17 @@ static int group_setup(void **state)
 
 	obs_register_source(&child_info);
 	obs_register_source(&transition_info);
+	obs_add_main_rendered_callback(on_rendered, NULL);
 	return 0;
 }
 
 static int group_teardown(void **state)
 {
 	UNUSED_PARAMETER(state);
-	if (obs_up)
+	if (obs_up) {
+		obs_remove_main_rendered_callback(on_rendered, NULL);
 		obs_shutdown();
+	}
 	return 0;
 }
 
