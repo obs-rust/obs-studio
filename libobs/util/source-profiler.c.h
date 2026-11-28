@@ -218,6 +218,16 @@ static void profiler_shutdown(void)
 	reset_gpu_timers();
 }
 
+/* At obs_shutdown(), while the graphics context still exists (#5892). */
+void source_profiler_free(void)
+{
+	sp_enabled = false;
+	gpu_enabled = false;
+	enable_next = false;
+	gpu_enable_next = false;
+	profiler_shutdown();
+}
+
 void source_profiler_enable(bool enable)
 {
 	enable_next = enable;

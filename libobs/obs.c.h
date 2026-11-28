@@ -1248,6 +1248,8 @@ void obs_shutdown(void)
 	obs_video_stats_destroy(&obs->video.stats);
 	os_task_queue_destroy(obs->destruction_task_thread);
 	obs_free_hotkeys();
+	/* Its GPU timers need the graphics subsystem (#5892). */
+	source_profiler_free();
 	obs_free_graphics();
 	pthread_mutex_destroy(&obs->video.mixes_mutex);
 	pthread_mutex_destroy(&obs->video.encoder_group_mutex);

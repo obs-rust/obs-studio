@@ -19,8 +19,6 @@
 //!
 //! - a source that is not ticked in a frame keeps its last tick in the
 //!   sample ring, and collection pushes that stale tick again;
-//! - GPU timers left over after GPU timing was disabled are destroyed
-//!   without the graphics context (the device ignores that);
 //! - sums and averages wrap like the C's `uint64_t`;
 //! - `gpu_enable(true)` while the profiler is not enabled is dropped.
 //!
@@ -32,7 +30,13 @@
 //!   under the read lock;
 //! - the graphics context is never waited for while the sample table is
 //!   locked: timers of destroyed samples are destroyed after the lock is
-//!   released, in one enter/leave instead of one per sample.
+//!   released, in one enter/leave instead of one per sample;
+//! - collection enters the graphics context before it destroys GPU timers,
+//!   also without a timer range (OpenGL has none) and after GPU timing was
+//!   turned off; the C destroyed them outside it, where
+//!   `gs_timer_destroy()` frees nothing, so they leaked (#5892);
+//! - [`SourceProfiler::free`] at `obs_shutdown()` destroys what is left; the
+//!   C freed nothing there.
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -552,6 +556,12 @@ impl SourceProfiler {
         }
         host.collect_scope_begin();
 
+        // The collected timers are destroyed below, and gs_timer_destroy()
+        // does nothing outside the graphics context, which the graphics
+        // thread has left by now. The C entered it only with a timer range
+        // (OpenGL has none), so its timers leaked (#5892), and so did the
+        // timers still held when GPU timing is turned off.
+        host.enter_graphics();
         let gpu_enabled = self.is_gpu_enabled();
         let mut gpu = RangeData::default();
         let mut gpu_ready = false;
@@ -563,7 +573,6 @@ impl SourceProfiler {
             };
             if range != 0 {
                 gpu_ready = true;
-                host.enter_graphics();
                 gpu = host.range_get_data(range);
             }
             if gpu.disjoint {
@@ -599,9 +608,7 @@ impl SourceProfiler {
             }
         }
 
-        if gpu_enabled && gpu_ready {
-            host.leave_graphics();
-        }
+        host.leave_graphics();
 
         if !self.enable_next.load(Ordering::Relaxed) {
             self.enabled.store(false, Ordering::Relaxed);
@@ -709,8 +716,11 @@ impl SourceProfiler {
     /// At `obs_shutdown()`, while the graphics context still exists: turns
     /// the profiler off and destroys every sample, timer and range (#5892).
     pub fn free<H: Host>(&self, host: &H) {
-        let _ = host;
-        todo!("#5892")
+        self.enable_next.store(false, Ordering::Relaxed);
+        self.gpu_enable_next.store(false, Ordering::Relaxed);
+        self.enabled.store(false, Ordering::Relaxed);
+        self.gpu_enabled.store(false, Ordering::Relaxed);
+        self.shutdown(host);
     }
 
     /// `source_profiler_remove_source`: whether to queue

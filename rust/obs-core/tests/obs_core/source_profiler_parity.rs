@@ -893,6 +893,10 @@ fn shim_runs_without_graphics() {
         for _ in 0..3 {
             source_profiler_frame_begin();
             let start = source_profiler_source_tick_start();
+            // os_gettime_ns() advances in steps of about 42 ns on Apple
+            // silicon (24 MHz), and a tick of 0 is "no data" to the
+            // collection: make the tick measurable.
+            std::thread::sleep(std::time::Duration::from_micros(1));
             source_profiler_source_tick_end(src, start);
             source_profiler_render_begin();
             let mut timer: *mut c_void = other;

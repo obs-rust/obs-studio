@@ -12,3 +12,4 @@ source_profiler_source_tick_end
 source_profiler_source_render_begin
 source_profiler_source_render_end
 source_profiler_remove_source
+source_profiler_free

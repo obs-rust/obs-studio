@@ -35,6 +35,7 @@
 #define source_profiler_source_render_begin oracle_source_profiler_source_render_begin
 #define source_profiler_source_render_end oracle_source_profiler_source_render_end
 #define source_profiler_remove_source oracle_source_profiler_remove_source
+#define source_profiler_free oracle_source_profiler_free
 #define ucirclebuf_init oracle_ucirclebuf_init
 #define ucirclebuf_free oracle_ucirclebuf_free
 #define ucirclebuf_push oracle_ucirclebuf_push

@@ -229,6 +229,16 @@ pub extern "C" fn source_profiler_gpu_enable(enable: bool) {
     PROFILER.gpu_enable(enable);
 }
 
+/// `source_profiler_free` (#5892): at `obs_shutdown()`, before the
+/// graphics subsystem is freed.
+///
+/// # Safety
+/// The core is live; called once the graphics thread has stopped.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn source_profiler_free() {
+    PROFILER.free(&LibobsHost);
+}
+
 /// Same contract as C `source_profiler_reset_video`.
 ///
 /// # Safety

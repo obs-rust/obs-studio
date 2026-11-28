@@ -9,16 +9,16 @@
 //! and teardown.
 //!
 //! Characterized, not endorsed (kept as the C has it): a source that is not
-//! ticked keeps its last tick and collection pushes it again; GPU timers
-//! left after GPU timing stopped are destroyed outside the graphics context;
-//! sums wrap; `gpu_enable(true)` while the profiler is not enabled is
+//! ticked keeps its last tick and collection pushes it again; sums wrap; `gpu_enable(true)` while the profiler is not enabled is
 //! dropped; a disjoint frame pushes no GPU sample at all.
 //!
 //! Intentional differences from the C (also in rust/README.md and #1886):
 //! a zero-capacity ring drops pushes and a GPU frequency of 0 converts to
 //! 0 ns (the C divides by zero); `delete_source` takes the entry write lock
 //! (the C uses the read lock); the timers of dropped samples are destroyed
-//! in one graphics context after the sample lock is released.
+//! in one graphics context after the sample lock is released; collection
+//! destroys GPU timers inside the graphics context, also without a timer
+//! range and after GPU timing stopped (the C leaked them there, #5892).
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -827,9 +827,11 @@ fn gpu_disable_destroys_ranges_and_leftover_timers() {
     assert_eq!(p.timer_ranges().1, [0, 0]);
 
     // the timer of the last GPU frame is destroyed at the next collect,
-    // outside a graphics context, and no GPU sample is pushed for it.
-    // Characterized, not endorsed: while GPU timing stays off, every
-    // collect enters the context again to reset the (empty) ranges.
+    // inside the graphics context (the C destroyed it outside one, where
+    // gs_timer_destroy() frees nothing: an intentional difference, #5892),
+    // and no GPU sample is pushed for it. Characterized, not endorsed:
+    // while GPU timing stays off, every collect enters the context again to
+    // reset the (empty) ranges.
     let before = p.entry(SYNC).expect("entry").render_gpu.len();
     frame(&p, &host, &[(SYNC, 10, &[1])]);
     let calls = host.take_calls();
@@ -838,7 +840,9 @@ fn gpu_disable_destroys_ranges_and_leftover_timers() {
             calls.as_slice(),
             [
                 Call::ScopeBegin,
+                Call::Enter,
                 Call::TimerDestroy(_),
+                Call::Leave,
                 Call::Enter,
                 Call::Leave,
                 Call::ScopeEnd
