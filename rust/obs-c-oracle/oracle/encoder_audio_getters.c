@@ -90,9 +90,17 @@ static void audio_capture(int level, const char *format, va_list args, void *par
 static void audio_capture(int level, const char *format, va_list args, void *param)
 {
 	struct audio_log *log = param;
+	char message[sizeof(log->message)];
+	vsnprintf(message, sizeof(message), format, args);
+	/* The audio thread of an open audio output logs its priority line one
+	 * tick after it starts, on its own thread and through the same global
+	 * handler. It is host noise (which of the Realtime portal or rtkit is
+	 * reachable), not a getter's log. */
+	if (strncmp(message, "audio thread: ", 14) == 0)
+		return;
 	log->count++;
 	log->level = level;
-	vsnprintf(log->message, sizeof(log->message), format, args);
+	memcpy(log->message, message, sizeof(message));
 }
 typedef size_t (*audio_size_getter)(const obs_encoder_t *);
 typedef uint32_t (*audio_public_rate_getter)(const obs_encoder_t *);
