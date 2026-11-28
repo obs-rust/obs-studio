@@ -14,6 +14,9 @@
 //! video upload decisions of `set_async_texture_size()`,
 //! `update_async_texrender()`, `update_async_textures()`,
 //! `check_to_swap_bgrx_bgra()` and `obs_source_update_async_video()`;
+//! `libobs/obs-source-audio-hotkeys.c.h`, `obs_source_init_audio_hotkeys()`
+//! (the source's flags and type, the core's descriptions, the registrations
+//! and the four hotkey fields stay in a C fields adapter);
 //! `libobs/obs-source-audio-input.c.h`, the audio
 //! input steps of `process_audio()` and `reset_resampler()`;
 //! `libobs/obs-source-audio-input-path.c.h`, the path that takes one audio packet
@@ -271,6 +274,7 @@ pub mod audio_active;
 pub mod audio_active_setter;
 pub mod audio_buffer_getters;
 pub mod audio_capture_callbacks;
+pub mod audio_hotkeys;
 pub mod audio_input;
 pub mod audio_input_path;
 pub mod audio_mixers_getter;

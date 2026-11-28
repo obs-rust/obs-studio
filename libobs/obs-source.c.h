@@ -160,31 +160,24 @@ static void obs_source_init_finalize(struct obs_source *source, obs_canvas_t *ca
 	obs_context_data_insert_uuid(&source->context, &obs->data.sources_mutex, &obs->data.sources);
 }
 
-static void obs_source_init_audio_hotkeys(struct obs_source *source)
+/* The hotkey callbacks obs_source_init_audio_hotkeys() registers
+ * (obs-source-audio-hotkeys.c.h), static in the registration files of this
+ * group. Hidden: no EXPORT. */
+obs_hotkey_active_func obs_source_audio_hotkeys_pair_func(bool monitor, bool on);
+obs_hotkey_active_func obs_source_audio_hotkeys_pair_func(bool monitor, bool on)
 {
-	if (!(source->info.output_flags & OBS_SOURCE_AUDIO) || source->info.type != OBS_SOURCE_TYPE_INPUT) {
-		source->mute_unmute_key = OBS_INVALID_HOTKEY_PAIR_ID;
-		source->monitor_on_off_key = OBS_INVALID_HOTKEY_PAIR_ID;
-		source->push_to_mute_key = OBS_INVALID_HOTKEY_ID;
-		source->push_to_talk_key = OBS_INVALID_HOTKEY_ID;
-		return;
-	}
-
-	source->mute_unmute_key = obs_hotkey_pair_register_source(source, "libobs.mute", obs->hotkeys.mute,
-								  "libobs.unmute", obs->hotkeys.unmute,
-								  obs_source_hotkey_mute, obs_source_hotkey_unmute,
-								  source, source);
-
-	source->monitor_on_off_key = obs_hotkey_pair_register_source(
-		source, "libobs.monitor-on", obs->hotkeys.monitor_on, "libobs.monitor-off", obs->hotkeys.monitor_off,
-		obs_source_hotkey_monitor_on, obs_source_hotkey_monitor_off, source, source);
-
-	source->push_to_mute_key = obs_hotkey_register_source(source, "libobs.push-to-mute", obs->hotkeys.push_to_mute,
-							      obs_source_hotkey_push_to_mute, source);
-
-	source->push_to_talk_key = obs_hotkey_register_source(source, "libobs.push-to-talk", obs->hotkeys.push_to_talk,
-							      obs_source_hotkey_push_to_talk, source);
+	if (monitor)
+		return on ? obs_source_hotkey_monitor_on : obs_source_hotkey_monitor_off;
+	return on ? obs_source_hotkey_mute : obs_source_hotkey_unmute;
 }
+
+obs_hotkey_func obs_source_audio_hotkeys_push_func(bool talk);
+obs_hotkey_func obs_source_audio_hotkeys_push_func(bool talk)
+{
+	return talk ? obs_source_hotkey_push_to_talk : obs_source_hotkey_push_to_mute;
+}
+
+void obs_source_init_audio_hotkeys(struct obs_source *source);
 
 static obs_source_t *obs_source_create_internal(const char *id, const char *name, const char *uuid,
 						obs_data_t *settings, obs_data_t *hotkey_data, bool private,
