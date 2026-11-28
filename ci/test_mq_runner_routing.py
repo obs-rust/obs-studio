@@ -131,6 +131,15 @@ class HostedRunnerRoutingTest(unittest.TestCase):
                 with self.subTest(workflow=workflow, job=name):
                     self.assert_runner(workflow, name, 'ubuntu-latest')
 
+    def test_wine_jobs_never_use_the_dell_pool(self):
+        # The Dell root filesystem is 1 GiB: apt cannot install Wine there, and an
+        # unpacked copy hangs in wineboot (forge-ci/gh-runner#294, #5867). Both
+        # Wine jobs stay on hosted ubuntu-26.04 in PRs and the queue alike.
+        for name in ('rust-tests-windows-wine', 'rust-tier2-windows-wine'):
+            with self.subTest(job=name):
+                self.assert_runner('build-project.yaml', name, 'ubuntu-26.04')
+                self.assertNotIn('mq-heavy-labels', self.job('build-project.yaml', name).split('steps:')[0])
+
     def test_host_package_jobs_keep_2604(self):
         for name in ('rust-tests-linux', 'cross-compile', 'linux-qt-frontend',
                      'rust-cross-lint', 'rust-cross-lint-release', 'rust-windows-link',
