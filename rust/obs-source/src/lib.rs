@@ -327,6 +327,7 @@ pub mod hidden_setter;
 pub mod info_lookup;
 pub mod init_context;
 pub mod interaction;
+pub mod media_actions;
 pub mod media_admission;
 pub mod media_controls;
 pub mod missing_files_getter;
