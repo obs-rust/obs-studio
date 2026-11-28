@@ -43,6 +43,8 @@ pub trait Source {
 /// `source_signal_audio_data(source, in, muted)`; the packet and the flag
 /// are the [`Locked::call`] implementation's.
 pub fn signal<S: Source>(source: &S) {
-    let _ = source;
-    todo!("source_signal_audio_data (#5880)")
+    let mut list = source.lock();
+    for index in (0..list.count()).rev() {
+        list.call(index);
+    }
 }

@@ -1,0 +1,5 @@
+# obs-source-signal-audio-data.c.h (obs-source): the audio output path's
+# last step, which hands each packet to the source's audio capture
+# callbacks. Declared in obs-internal.h without EXPORT, so the shim stays
+# hidden.
+source_signal_audio_data

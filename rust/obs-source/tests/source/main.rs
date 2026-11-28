@@ -182,6 +182,7 @@ mod show_preloaded_video_parity;
 mod showing_active;
 mod showing_active_parity;
 mod signal_audio_data;
+mod signal_audio_data_parity;
 mod size_route;
 mod size_route_parity;
 mod skip_video_filter;
