@@ -52,8 +52,11 @@
 
 use core::ffi::CStr;
 
-use crate::effect_parser::writer::VarType;
-use crate::shader_parser::Tokens;
+use crate::effect_parser::writer::{VarType, same_name, token_names};
+use crate::shader_parser::{
+    BlockError, CFTOKEN_NEWLINE, CFTOKEN_NONE, CFTOKEN_SPACETAB, PARSE_CONTINUE, PARSE_EOF,
+    PARSE_SUCCESS, Tokens, first_byte, get_name, next_name, next_token, next_valid_token, token_is,
+};
 
 /// The parser's structs, samplers, functions and params, by name: what the
 /// lookups read of `struct effect_parser`.
@@ -119,56 +122,278 @@ pub struct Func {
 
 /// `ep_getstruct`: the first struct named `name`.
 #[must_use]
-pub fn get_struct(_p: &(impl FuncNames + ?Sized), _name: &[u8]) -> Option<usize> {
-    todo!("ep_getstruct")
+pub fn get_struct(p: &(impl FuncNames + ?Sized), name: &[u8]) -> Option<usize> {
+    (0..p.struct_count()).find(|&i| same_name(name, p.struct_name(i)))
 }
 
 /// `ep_getsampler`: the first sampler named `name`.
 #[must_use]
-pub fn get_sampler(_p: &(impl FuncNames + ?Sized), _name: &[u8]) -> Option<usize> {
-    todo!("ep_getsampler")
+pub fn get_sampler(p: &(impl FuncNames + ?Sized), name: &[u8]) -> Option<usize> {
+    (0..p.sampler_count()).find(|&i| same_name(name, p.sampler_name(i)))
 }
 
 /// `ep_getfunc_strref`: the first function whose name the token's text is.
 #[must_use]
-pub fn get_func_token(_p: &(impl FuncNames + ?Sized), _text: &[u8]) -> Option<usize> {
-    todo!("ep_getfunc_strref")
+pub fn get_func_token(p: &(impl FuncNames + ?Sized), text: &[u8]) -> Option<usize> {
+    (0..p.func_count()).find(|&i| token_names(text, p.func_name(i)))
 }
 
 /// `ep_getstruct_strref`: the first struct whose name the token's text is.
 #[must_use]
-pub fn get_struct_token(_p: &(impl FuncNames + ?Sized), _text: &[u8]) -> Option<usize> {
-    todo!("ep_getstruct_strref")
+pub fn get_struct_token(p: &(impl FuncNames + ?Sized), text: &[u8]) -> Option<usize> {
+    (0..p.struct_count()).find(|&i| token_names(text, p.struct_name(i)))
 }
 
 /// `ep_getsampler_strref`: the first sampler whose name the token's text
 /// is.
 #[must_use]
-pub fn get_sampler_token(_p: &(impl FuncNames + ?Sized), _text: &[u8]) -> Option<usize> {
-    todo!("ep_getsampler_strref")
+pub fn get_sampler_token(p: &(impl FuncNames + ?Sized), text: &[u8]) -> Option<usize> {
+    (0..p.sampler_count()).find(|&i| token_names(text, p.sampler_name(i)))
 }
 
 /// `ep_getparam_strref`: the first param whose name the token's text is.
 #[must_use]
-pub fn get_param_token(_p: &(impl FuncNames + ?Sized), _text: &[u8]) -> Option<usize> {
-    todo!("ep_getparam_strref")
+pub fn get_param_token(p: &(impl FuncNames + ?Sized), text: &[u8]) -> Option<usize> {
+    (0..p.param_count()).find(|&i| token_names(text, p.param_name(i)))
 }
 
 /// `ep_check_for_keyword`: on `keyword`, steps to the next valid token,
 /// warns when `*val` was already set, sets it and returns
 /// `PARSE_CONTINUE`; on another token `PARSE_SUCCESS`; at the end of the
 /// text `PARSE_EOF`.
-pub fn check_for_keyword(_t: &mut impl Tokens, _keyword: &'static CStr, _val: &mut bool) -> i32 {
-    todo!("ep_check_for_keyword")
+pub fn check_for_keyword(t: &mut impl Tokens, keyword: &'static CStr, val: &mut bool) -> i32 {
+    if token_is(t, keyword) {
+        if !next_valid_token(t) {
+            return PARSE_EOF;
+        }
+
+        if *val {
+            t.add_error(BlockError::KeywordAlreadySpecified(keyword));
+        }
+        *val = true;
+
+        return PARSE_CONTINUE;
+    }
+
+    PARSE_SUCCESS
+}
+
+/// The four keywords a param may start with, in the order the C checks
+/// them.
+const VAR_TYPE_KEYWORDS: [(&CStr, VarType); 4] = [
+    (c"in", VarType::In),
+    (c"inout", VarType::InOut),
+    (c"out", VarType::Out),
+    (c"uniform", VarType::Uniform),
+];
+
+/// `ep_parse_func_param`: one param, from the `(` or `,` before it, into
+/// `var`, with its type's struct or sampler dependency pushed into `func`
+/// once the whole param parsed.
+fn parse_func_param<P: Tokens + FuncNames>(p: &mut P, func: &mut Func, var: &mut FuncVar) -> i32 {
+    let mut var_type_keyword = false;
+
+    if !next_valid_token(p) {
+        return PARSE_EOF;
+    }
+
+    for (keyword, var_type) in VAR_TYPE_KEYWORDS {
+        if var_type_keyword {
+            break;
+        }
+        let code = check_for_keyword(p, keyword, &mut var_type_keyword);
+        if code == PARSE_EOF {
+            return PARSE_EOF;
+        } else if var_type_keyword {
+            var.var_type = var_type;
+        }
+    }
+
+    match get_name(p, c"type", Some(c")")) {
+        Ok(type_name) => var.type_name = type_name,
+        Err(code) => return code,
+    }
+
+    match next_name(p, c"name", Some(c")")) {
+        Ok(name) => var.name = name,
+        Err(code) => return code,
+    }
+
+    if !next_valid_token(p) {
+        return PARSE_EOF;
+    }
+
+    if token_is(p, c":") {
+        match next_name(p, c"mapping specifier", Some(c")")) {
+            Ok(mapping) => var.mapping = Some(mapping),
+            Err(code) => return code,
+        }
+
+        if !next_valid_token(p) {
+            return PARSE_EOF;
+        }
+    }
+
+    // The var is pushed next, so this is its index.
+    let dep = DepName::VarType(func.param_vars.len());
+    if get_struct(p, &var.type_name).is_some() {
+        func.struct_deps.push(dep);
+    } else if get_sampler(p, &var.type_name).is_some() {
+        func.sampler_deps.push(dep);
+    }
+
+    PARSE_SUCCESS
+}
+
+/// `cf_peek_valid_token` for `*peek.str.array`: the first byte of the next
+/// token (0 for the terminator), or `None` at the end of the text, with the
+/// error at the token the cursor is put back on.
+fn peek_valid_first_byte(t: &mut impl Tokens) -> Option<u8> {
+    let saved = t.mark();
+    let success = next_token(t);
+    let first = first_byte(t);
+    t.reset(saved);
+    if !success {
+        t.add_error(BlockError::UnexpectedEof);
+        return None;
+    }
+    Some(first)
+}
+
+/// `ep_parse_func_params`: the params from the `(` to the `)`; `false` at
+/// the end of the text.
+fn parse_func_params<P: Tokens + FuncNames>(p: &mut P, func: &mut Func) -> bool {
+    let Some(first) = peek_valid_first_byte(p) else {
+        return false;
+    };
+
+    if first == b')' {
+        next_token(p);
+        return true;
+    }
+
+    loop {
+        let mut var = FuncVar::default();
+
+        if !token_is(p, c"(") && !token_is(p, c",") {
+            p.add_error(BlockError::SyntaxError);
+        }
+
+        let code = parse_func_param(p, func, &mut var);
+        if code == PARSE_CONTINUE {
+            return true;
+        } else if code == PARSE_EOF {
+            return false;
+        }
+        // The C pushes the var on any other code too, but the param parser
+        // returns only PARSE_SUCCESS, PARSE_CONTINUE and PARSE_EOF.
+
+        func.param_vars.push(var);
+
+        if token_is(p, c")") {
+            return true;
+        }
+    }
+}
+
+/// `ep_process_struct_dep`, `ep_process_func_dep`,
+/// `ep_process_sampler_dep` and `ep_process_param_dep`, in the order the
+/// body tries them: the first that names the token pushes its dependency.
+fn process_dep<P: Tokens + FuncNames>(p: &P, func: &mut Func) {
+    let text = p.text();
+    if let Some(i) = get_struct_token(p, text) {
+        func.struct_deps.push(DepName::Struct(i));
+    } else if let Some(i) = get_func_token(p, text) {
+        func.func_deps.push(DepName::Func(i));
+    } else if let Some(i) = get_sampler_token(p, text) {
+        func.sampler_deps.push(DepName::Sampler(i));
+    } else if let Some(i) = get_param_token(p, text) {
+        func.param_deps.push(DepName::Param(i));
+    }
+}
+
+/// `ep_parse_func_contents`, from the `{`: every token to its matching `}`
+/// copied into the contents; `false` at the end of the text, where the
+/// port stops on the terminator (the C steps past it).
+fn parse_func_contents<P: Tokens + FuncNames>(p: &mut P, func: &mut Func) -> bool {
+    let mut braces = 1;
+
+    func.contents.extend_from_slice(p.text());
+
+    while braces > 0 {
+        if p.kind() == CFTOKEN_NONE {
+            return false;
+        }
+        p.advance();
+
+        let kind = p.kind();
+        if kind == CFTOKEN_SPACETAB || kind == CFTOKEN_NEWLINE {
+        } else if token_is(p, c"{") {
+            braces += 1;
+        } else if token_is(p, c"}") {
+            braces -= 1;
+        } else {
+            process_dep(p, func);
+        }
+
+        func.contents.extend_from_slice(p.text());
+    }
+
+    true
 }
 
 /// `ep_parse_function`, from the `(` token, with the return type and name
 /// the caller allocated: the function `ep_parse()` pushes into
 /// `ep->funcs`, or `None` where the C frees it (`goto error`).
 pub fn parse_function<P: Tokens + FuncNames>(
-    _p: &mut P,
-    _type_name: Vec<u8>,
-    _name: Vec<u8>,
+    p: &mut P,
+    type_name: Vec<u8>,
+    name: Vec<u8>,
 ) -> Option<Func> {
-    todo!("ep_parse_function")
+    let mut func = Func {
+        name,
+        ret_type: type_name,
+        ..Func::default()
+    };
+    if get_struct(p, &func.ret_type).is_some() {
+        func.struct_deps.push(DepName::RetType);
+    }
+
+    if !parse_func_params(p, &mut func) {
+        return None;
+    }
+
+    if !next_valid_token(p) {
+        return None;
+    }
+
+    /* if function is mapped to something, for example COLOR */
+    if token_is(p, c":") {
+        match next_name(p, c"mapping specifier", Some(c"{")) {
+            Err(PARSE_EOF) => return None,
+            Err(PARSE_CONTINUE) => {}
+            result => {
+                if let Ok(mapping) = result {
+                    func.mapping = Some(mapping);
+                }
+                if !next_valid_token(p) {
+                    return None;
+                }
+            }
+        }
+    }
+
+    if !token_is(p, c"{") {
+        p.add_error(BlockError::Expecting(c"{"));
+        return None;
+    }
+
+    if !parse_func_contents(p, &mut func) {
+        return None;
+    }
+
+    /* it is established that the current token is '}' if we reach this */
+    next_token(p);
+
+    Some(func)
 }

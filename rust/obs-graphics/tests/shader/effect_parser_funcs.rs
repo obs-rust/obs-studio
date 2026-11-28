@@ -809,7 +809,10 @@ fn edge_lookups() {
     assert_eq!(get_param_token(&ep, b"b"), Some(1));
     // Only the unnamed param matches the empty text.
     assert_eq!(get_param_token(&ep, b""), Some(3));
-    assert_eq!(get_struct_token(&ep, b"a\0"), None);
+    // strref_cmp stops at the name's NUL, so a NUL after the name in the
+    // text still matches.
+    assert_eq!(get_struct_token(&ep, b"a\0"), Some(0));
+    assert_eq!(get_struct_token(&ep, b"a\0b"), Some(0));
 }
 
 /// Which string each dependency entry points at, for a shim to push the
