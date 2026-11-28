@@ -19086,6 +19086,21 @@
         }
       ]
     },
+    "test_source_push_to_enable_signal": {
+      "sources": [
+        "test/cmocka/test_source_push_to_enable_signal.c"
+      ],
+      "libraries": [
+        "OBS::libobs",
+        "OBS::caption",
+        "Uthash::Uthash",
+        "OBS::native-test-cmocka",
+        {
+          "name": "OBS::w32-pthreads",
+          "requires": "OS_WINDOWS"
+        }
+      ]
+    },
     "test_source_refs": {
       "sources": [
         "test/cmocka/test_source_refs.c"
@@ -30891,6 +30906,12 @@
     },
     "test_source_push_queries": {
       "target": "test_source_push_queries",
+      "command": [
+        "${target}"
+      ]
+    },
+    "test_source_push_to_enable_signal": {
+      "target": "test_source_push_to_enable_signal",
       "command": [
         "${target}"
       ]
