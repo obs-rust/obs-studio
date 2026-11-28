@@ -3048,6 +3048,11 @@ area.
   no longer reads the source's freed UUID. *All*, pending merge. Issue
   [#5809](https://github.com/obs-rust/obs-studio/issues/5809), upstream
   [obsproject/obs-studio#14262](https://github.com/obsproject/obs-studio/issues/14262).
+- GPU timing of the per-source profiler (for example from a source
+  profiler dock) no longer leaks memory on OpenGL, about four allocations
+  per frame while it ran, and the profiler's timers are freed at exit.
+  *Linux, macOS*, pending merge. Issue
+  [#5892](https://github.com/obs-rust/obs-studio/issues/5892).
 
 ### Security hardening
 

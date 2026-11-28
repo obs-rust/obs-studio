@@ -2946,6 +2946,10 @@ extern void source_profiler_render_end(void);
 /* Reset settings, buffers, and GPU timers when video settings change */
 extern void source_profiler_reset_video(struct obs_video_info *ovi);
 
+/* Turn the profiler off and free its samples, timers and ranges, at
+ * obs_shutdown() before the graphics subsystem goes (#5892) */
+extern void source_profiler_free(void);
+
 /* Signal that source received an async frame */
 extern void source_profiler_async_frame_received(obs_source_t *source);
 
