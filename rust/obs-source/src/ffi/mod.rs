@@ -13,6 +13,7 @@ pub mod source_audio_active;
 pub mod source_audio_active_setter;
 pub mod source_audio_buffer_getters;
 pub mod source_audio_capture_callbacks;
+pub mod source_audio_hotkeys;
 pub mod source_audio_input;
 pub mod source_audio_mixers_getter;
 pub mod source_audio_pause_callbacks;

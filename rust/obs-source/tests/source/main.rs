@@ -24,6 +24,8 @@ mod audio_buffer_getters;
 mod audio_buffer_getters_parity;
 mod audio_capture_callbacks;
 mod audio_capture_callbacks_parity;
+mod audio_hotkeys;
+mod audio_hotkeys_parity;
 mod audio_input;
 mod audio_input_parity;
 mod audio_input_path;
