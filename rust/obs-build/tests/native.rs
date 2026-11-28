@@ -101,6 +101,8 @@ mod canonical_source_preload_video_internal_swap_is_registered;
 mod canonical_source_process_filter_begin_swap_is_registered;
 #[path = "native/registration/canonical_source_process_filter_end_swap_is_registered.rs"]
 mod canonical_source_process_filter_end_swap_is_registered;
+#[path = "native/registration/canonical_source_push_to_enable_signal_swap_is_registered.rs"]
+mod canonical_source_push_to_enable_signal_swap_is_registered;
 #[path = "native/registration/canonical_source_refs_swap_is_registered.rs"]
 mod canonical_source_refs_swap_is_registered;
 #[path = "native/registration/canonical_source_remove_swap_is_registered.rs"]

@@ -86,6 +86,7 @@ pub mod source_push_delay;
 pub mod source_push_hotkeys;
 pub mod source_push_queries;
 pub mod source_push_to_enable;
+pub mod source_push_to_enable_signal;
 pub mod source_refs;
 pub mod source_remove;
 pub mod source_removed;

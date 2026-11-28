@@ -1,0 +1,4 @@
+# obs-source-push-to-enable-signal.c.h (obs-source): the signal step of the
+# push-to-mute and push-to-talk enable setters. Declared in
+# obs-source-push-to-enable.h without EXPORT, so the shim stays hidden.
+obs_source_push_to_enable_signal_changed

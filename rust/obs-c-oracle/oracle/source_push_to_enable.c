@@ -1,5 +1,9 @@
-/* Original setters and signal builder, over the real private source layout.
- * No intentional differences or excluded inputs. */
+/* Original setters and signal step, over the real private source layout.
+ * The signal step is compiled as oracle_obs_source_push_to_enable_signal_changed
+ * (#5899), and the original setters call it, so the setters' parity compares
+ * the whole original C chain with the Rust one: the production field adapter
+ * below names the real symbol, which is the Rust shim. No intentional
+ * differences or excluded inputs. */
 #include <stddef.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -12,6 +16,8 @@ uint32_t oracle_push_enable_get_flags(const obs_source_t *source);
 const char *oracle_push_enable_get_name(const obs_source_t *source);
 #define obs_source_get_output_flags oracle_push_enable_get_flags
 #define obs_source_get_name oracle_push_enable_get_name
+void oracle_obs_source_push_to_enable_signal_changed(obs_source_t *source, const char *signal, bool enabled);
+#define obs_source_push_to_enable_signal_changed oracle_obs_source_push_to_enable_signal_changed
 #include "source-push-to-enable-signal.inc"
 void oracle_obs_source_enable_push_to_mute(obs_source_t *source, bool enabled);
 void oracle_obs_source_enable_push_to_talk(obs_source_t *source, bool enabled);
@@ -20,6 +26,7 @@ void oracle_obs_source_enable_push_to_talk(obs_source_t *source, bool enabled);
 #include "source-push-to-enable.inc"
 #undef obs_source_enable_push_to_mute
 #undef obs_source_enable_push_to_talk
+#undef obs_source_push_to_enable_signal_changed
 #undef obs_source_get_output_flags
 #undef obs_source_get_name
 #include "source_push_to_enable_fields.inc"
@@ -184,5 +191,115 @@ bool oracle_push_enable_null(push_enable_setter mute, push_enable_setter talk)
 		ok &= strcmp(f.trace.message, "obs_source_enable_push_to_talk: Null 'source' parameter") == 0;
 	}
 	base_set_log_handler(old_handler, old_param);
+	return ok;
+}
+
+/* Tier 3 of the signal step alone (#5899): one real source with its own
+ * signal handler, the step called directly. Every emission seen by a global
+ * callback is recorded: the name, the calldata's bytes, size, capacity and
+ * fixed flag, the thread, and the source and value it carries. */
+#define PUSH_SIGNAL_MAX 4
+struct push_signal_seen {
+	char name[64];
+	unsigned char stack[128];
+	size_t size;
+	size_t capacity;
+	bool fixed;
+	bool same_thread;
+	bool source_ok;
+	bool enabled;
+	unsigned mute_calls;
+	unsigned talk_calls;
+};
+struct push_signal_trace {
+	unsigned count;
+	unsigned mute_calls;
+	unsigned talk_calls;
+	struct push_signal_seen seen[PUSH_SIGNAL_MAX];
+};
+struct push_signal_fixture {
+	struct obs_source source;
+	pthread_t caller;
+	struct push_signal_trace trace;
+};
+static void push_signal_global(void *param, const char *name, calldata_t *data)
+{
+	struct push_signal_fixture *f = param;
+	unsigned n = f->trace.count++;
+	if (n >= PUSH_SIGNAL_MAX)
+		return;
+	struct push_signal_seen *s = &f->trace.seen[n];
+	snprintf(s->name, sizeof(s->name), "%s", name ? name : "(null)");
+	s->size = data->size;
+	s->capacity = data->capacity;
+	s->fixed = data->fixed;
+	memcpy(s->stack, data->stack, data->size < sizeof(s->stack) ? data->size : sizeof(s->stack));
+	s->same_thread = pthread_equal(pthread_self(), f->caller) != 0;
+	void *source = NULL;
+	s->source_ok = calldata_get_ptr(data, "source", &source) && source == &f->source;
+	calldata_get_bool(data, "enabled", &s->enabled);
+	s->mute_calls = f->trace.mute_calls;
+	s->talk_calls = f->trace.talk_calls;
+}
+static void push_signal_mute(void *param, calldata_t *data)
+{
+	(void)data;
+	((struct push_signal_fixture *)param)->trace.mute_calls++;
+}
+static void push_signal_talk(void *param, calldata_t *data)
+{
+	(void)data;
+	((struct push_signal_fixture *)param)->trace.talk_calls++;
+}
+typedef void (*push_signal_fn)(obs_source_t *, const char *, bool);
+/* Runs the original step and `rust` on the same source, one after the other,
+ * for `signal` and `enabled`. `handler` 0 gives the source no handler, 1 a
+ * handler with the two push-to signals, 2 also `extra` declared as a signal.
+ * True when both recorded the same emissions, byte for byte; *count gets the
+ * number of emissions per run. */
+bool oracle_push_signal_compare(push_signal_fn rust, const char *signal, bool enabled, unsigned handler,
+				const char *extra, unsigned *count);
+bool oracle_push_signal_compare(push_signal_fn rust, const char *signal, bool enabled, unsigned handler,
+				const char *extra, unsigned *count)
+{
+	struct push_signal_fixture *f = calloc(1, sizeof(*f));
+	if (!f)
+		return false;
+	bool ok = true;
+	f->caller = pthread_self();
+	if (handler) {
+		f->source.context.signals = signal_handler_create();
+		if (!f->source.context.signals) {
+			free(f);
+			return false;
+		}
+		ok &= signal_handler_add(f->source.context.signals,
+					 "void push_to_mute_changed(ptr source, bool enabled)");
+		ok &= signal_handler_add(f->source.context.signals,
+					 "void push_to_talk_changed(ptr source, bool enabled)");
+		if (handler == 2 && extra) {
+			char decl[128];
+			snprintf(decl, sizeof(decl), "void %s(ptr source, bool enabled)", extra);
+			signal_handler_add(f->source.context.signals, decl);
+		}
+		signal_handler_connect(f->source.context.signals, "push_to_mute_changed", push_signal_mute, f);
+		signal_handler_connect(f->source.context.signals, "push_to_talk_changed", push_signal_talk, f);
+		signal_handler_connect_global(f->source.context.signals, push_signal_global, f);
+	}
+	struct push_signal_trace traces[2];
+	for (unsigned i = 0; i < 2; i++) {
+		memset(&f->trace, 0, sizeof(f->trace));
+		struct obs_source before;
+		memcpy(&before, &f->source, sizeof(before));
+		(i ? rust : oracle_obs_source_push_to_enable_signal_changed)(&f->source, signal, enabled);
+		/* the step changes nothing in the source */
+		ok &= memcmp(&before, &f->source, sizeof(before)) == 0;
+		memcpy(&traces[i], &f->trace, sizeof(traces[i]));
+	}
+	ok &= memcmp(&traces[0], &traces[1], sizeof(traces[0])) == 0;
+	*count = traces[0].count;
+	if (f->source.context.signals)
+		signal_handler_destroy(f->source.context.signals);
+	free(f);
 	return ok;
 }

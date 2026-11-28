@@ -1978,24 +1978,6 @@ obs_source_t *obs_source_get_filter_by_name(obs_source_t *source, const char *na
 	return filter;
 }
 
-static void source_signal_push_to_changed(obs_source_t *source, const char *signal, bool enabled)
-{
-	struct calldata data;
-	uint8_t stack[128];
-
-	calldata_init_fixed(&data, stack, sizeof(stack));
-	calldata_set_ptr(&data, "source", source);
-	calldata_set_bool(&data, "enabled", enabled);
-
-	signal_handler_signal(source->context.signals, signal, &data);
-}
-
-/* Keep signal construction in obs-source.c.h for the extracted setters. */
-void obs_source_push_to_enable_signal_changed(obs_source_t *source, const char *signal, bool enabled)
-{
-	source_signal_push_to_changed(source, signal, enabled);
-}
-
 /* The multiplies go through obs-source-volume-mul.c, on plain pointers and
  * counts. A mix's channel buffers are consecutive (allocate_audio_output_buffer()),
  * so multiply_output_audio() multiplies them as one block from channel 0. */
