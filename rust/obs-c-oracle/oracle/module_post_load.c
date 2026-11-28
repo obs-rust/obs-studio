@@ -25,6 +25,8 @@ static void module_post_load_event(unsigned id)
 	module_post_load_report[16 + module_post_load_events++] = id;
 }
 
+extern obs_module_t *loadingModule;
+
 static void module_post_load_callback(unsigned id)
 {
 	struct obs_module *module = &module_post_load_modules[id];
@@ -32,6 +34,9 @@ static void module_post_load_callback(unsigned id)
 	unsigned flags = 0;
 	for (unsigned i = 0; i < 9; ++i)
 		flags |= module_post_load_modules[i].loaded ? 1u << i : 0;
+	/* The calling module is the loading module during its callback (#5879). */
+	if (loadingModule == module)
+		flags |= 1u << 9;
 	module_post_load_event(1u + id + (flags << 8));
 	if (module_post_load_mutations & 1u)
 		module->loaded = !module->loaded;

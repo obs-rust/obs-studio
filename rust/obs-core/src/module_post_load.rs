@@ -6,7 +6,9 @@ pub trait PostLoad: Lists {
     type Callback;
     fn host(&mut self);
     fn callback(&self, module: Self::Module) -> Option<Self::Callback>;
-    fn call(&mut self, callback: Self::Callback);
+    /// Runs `module`'s callback while `module` is the loading module, so a
+    /// type it registers joins its type list (#5879).
+    fn call(&mut self, module: Self::Module, callback: Self::Callback);
 }
 
 /// Run the host hook before reading the enabled list, then dispatch in list order.
@@ -15,7 +17,7 @@ pub fn post_load<L: PostLoad>(lists: &mut L) {
     lists.host();
     crate::enum_modules::enumerate(lists, |lists, module| {
         if let Some(callback) = lists.callback(module) {
-            lists.call(callback);
+            lists.call(module, callback);
         }
     });
 }

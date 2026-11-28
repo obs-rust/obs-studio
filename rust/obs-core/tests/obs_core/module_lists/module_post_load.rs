@@ -14,8 +14,9 @@ impl PostLoad for Model {
         assert!(self.host_calls > 0, "host must precede traversal");
         self.modules[module].post_load
     }
-    fn call(&mut self, callback: u8) {
+    fn call(&mut self, module: usize, callback: u8) {
         assert!(self.post_load_visits.len() < 16);
+        assert_eq!(self.modules[module].post_load, Some(callback));
         self.post_load_visits.push(callback);
         match callback {
             1 => self.modules[0].loaded = false,

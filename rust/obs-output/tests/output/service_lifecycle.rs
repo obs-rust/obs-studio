@@ -113,6 +113,9 @@ impl Lifecycle for Fake {
     fn set_info(&self, service: usize, info: &'static str) {
         self.ev(format!("set_info {service} {info}"));
     }
+    fn set_owner(&self, service: usize, id: &'static str) {
+        self.ev(format!("set_owner {service} {id}"));
+    }
     fn call_create(&self, service: usize) -> Option<u32> {
         self.ev(format!("create {service}"));
         self.create_returns
@@ -273,6 +276,7 @@ fn create_runs_the_c_sequence() {
             "find rtmp_custom",
             "context_new main None None private=true",
             "set_info 0 rtmp_custom",
+            "set_owner 0 rtmp_custom",
             "create 0",
             "set_data 0 Some(7)",
             "insert 0",
@@ -291,7 +295,7 @@ fn create_keeps_a_service_whose_plugin_create_failed() {
     let s = service::create(&f, "rtmp_custom", "main", None, None, false);
     assert_eq!(s, Some(0));
     assert_eq!(
-        f.take()[3..],
+        f.take()[4..],
         [
             "create 0",
             "set_data 0 None",

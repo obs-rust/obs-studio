@@ -964,7 +964,20 @@ struct obs_context_data {
 	UT_hash_handle hh_uuid;
 
 	bool private;
+
+	/* The module that registered this object's type, set once at create
+	 * (#5879). NULL for libobs's own types, a type registered with no
+	 * loading module, and a type that is not registered. Borrowed:
+	 * obs_shutdown() frees the modules before obs_free_data() destroys the
+	 * objects still alive, so it must not be read from there on. */
+	obs_module_t *owner;
 };
+
+/* No string lookup: for timing and counters on hot paths (#4513). */
+static inline obs_module_t *obs_context_owner(const struct obs_context_data *context)
+{
+	return context->owner;
+}
 
 extern bool obs_context_data_init(struct obs_context_data *context, enum obs_obj_type type, obs_data_t *settings,
 				  const char *name, const char *uuid, obs_data_t *hotkey_data, bool private);
@@ -2892,6 +2905,7 @@ extern enum obs_module_load_state obs_service_module_load_state(obs_module_t *mo
 extern obs_service_t *obs_service_context_new(const char *name, obs_data_t *settings, obs_data_t *hotkey_data,
 					      bool private);
 extern void obs_service_set_info(obs_service_t *service, const struct obs_service_info *info);
+extern void obs_service_set_owner(obs_service_t *service, const char *id);
 extern void obs_service_set_plugin_data(obs_service_t *service, void *data);
 extern void obs_service_context_insert(obs_service_t *service);
 extern void obs_service_context_remove(obs_service_t *service);
