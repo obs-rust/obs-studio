@@ -2,15 +2,15 @@
   "app": {
     "by_dir": {
       "frontend": 83626,
-      "libobs": 102415,
+      "libobs": 102544,
       "plugins": 152821,
       "shared": 15968
     },
-    "percent": 17.98,
-    "ported_lines": 63815,
-    "total_lines": 354830
+    "percent": 17.99,
+    "ported_lines": 63872,
+    "total_lines": 354959
   },
-  "commit": "879e87b9",
+  "commit": "be687958",
   "date": "2026-11-28",
   "excluded": [
     "rust/obs-c-oracle/legacy/ (Tier 3 oracle copy of the original C)",
@@ -29,9 +29,9 @@
     "all": {
       "areas": {
         "core": {
-          "percent": 53.99,
-          "ported_lines": 37824,
-          "total_lines": 70062
+          "percent": 53.97,
+          "ported_lines": 37881,
+          "total_lines": 70191
         },
         "graphics": {
           "percent": 72.35,
@@ -49,19 +49,19 @@
           "total_lines": 13379
         }
       },
-      "files": 1065,
-      "hybrid_lines": 38600,
-      "percent": 62.31,
-      "ported_lines": 63815,
-      "total_lines": 102415
+      "files": 1067,
+      "hybrid_lines": 38672,
+      "percent": 62.29,
+      "ported_lines": 63872,
+      "total_lines": 102544
     },
     "hosts": {
       "linux": {
         "areas": {
           "core": {
-            "percent": 56.05,
-            "ported_lines": 36471,
-            "total_lines": 65073
+            "percent": 56.02,
+            "ported_lines": 36528,
+            "total_lines": 65202
           },
           "graphics": {
             "percent": 72.88,
@@ -79,9 +79,9 @@
             "total_lines": 10057
           }
         },
-        "files": 1030,
-        "hybrid_lines": 34281,
-        "percent": 63.5,
+        "files": 1032,
+        "hybrid_lines": 34353,
+        "percent": 63.47,
         "ported_files": [
           "audio-monitoring/null/null-audio-monitoring-reference.c.h",
           "audio-monitoring/pulse/pulseaudio-monitor-format.c.h",
@@ -615,6 +615,7 @@
           "obs-source-output-capture-device.c.h",
           "obs-source-output-cea708.c.h",
           "obs-source-output-flags.c.h",
+          "obs-source-output-video-internal.c.h",
           "obs-source-preload-video-internal.c.h",
           "obs-source-private-settings.c.h",
           "obs-source-process-filter-begin.c.h",
@@ -733,15 +734,15 @@
           "util/threading-posix.c.h",
           "util/utf8.c.h"
         ],
-        "ported_lines": 59629,
-        "total_lines": 93910
+        "ported_lines": 59686,
+        "total_lines": 94039
       },
       "macos": {
         "areas": {
           "core": {
-            "percent": 55.62,
-            "ported_lines": 32871,
-            "total_lines": 59099
+            "percent": 55.6,
+            "ported_lines": 32928,
+            "total_lines": 59228
           },
           "graphics": {
             "percent": 72.88,
@@ -759,9 +760,9 @@
             "total_lines": 9978
           }
         },
-        "files": 1008,
-        "hybrid_lines": 31907,
-        "percent": 63.68,
+        "files": 1010,
+        "hybrid_lines": 31979,
+        "percent": 63.65,
         "ported_files": [
           "audio-monitoring/osx/coreaudio-device-rules.c.h",
           "audio-monitoring/osx/coreaudio-pacing.c.h",
@@ -1280,6 +1281,7 @@
           "obs-source-output-capture-device.c.h",
           "obs-source-output-cea708.c.h",
           "obs-source-output-flags.c.h",
+          "obs-source-output-video-internal.c.h",
           "obs-source-preload-video-internal.c.h",
           "obs-source-private-settings.c.h",
           "obs-source-process-filter-begin.c.h",
@@ -1396,15 +1398,15 @@
           "util/threading-posix.c.h",
           "util/utf8.c.h"
         ],
-        "ported_lines": 55950,
-        "total_lines": 87857
+        "ported_lines": 56007,
+        "total_lines": 87986
       },
       "windows": {
         "areas": {
           "core": {
-            "percent": 55.68,
-            "ported_lines": 33812,
-            "total_lines": 60730
+            "percent": 55.65,
+            "ported_lines": 33869,
+            "total_lines": 60859
           },
           "graphics": {
             "percent": 72.42,
@@ -1422,9 +1424,9 @@
             "total_lines": 10704
           }
         },
-        "files": 1019,
-        "hybrid_lines": 33265,
-        "percent": 63.2,
+        "files": 1021,
+        "hybrid_lines": 33337,
+        "percent": 63.17,
         "ported_files": [
           "audio-monitoring/monitor-delay.c.h",
           "audio-monitoring/monitor-speaker-layout.c.h",
@@ -1945,6 +1947,7 @@
           "obs-source-output-capture-device.c.h",
           "obs-source-output-cea708.c.h",
           "obs-source-output-flags.c.h",
+          "obs-source-output-video-internal.c.h",
           "obs-source-preload-video-internal.c.h",
           "obs-source-private-settings.c.h",
           "obs-source-process-filter-begin.c.h",
@@ -2066,12 +2069,12 @@
           "util/utf8.c.h",
           "util/windows/window-match.c.h"
         ],
-        "ported_lines": 57128,
-        "total_lines": 90393
+        "ported_lines": 57185,
+        "total_lines": 90522
       }
     }
   },
   "rust": {
-    "lines": 251427
+    "lines": 251737
   }
 }
