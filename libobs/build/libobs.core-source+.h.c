@@ -123,6 +123,7 @@
 #include "libobs/obs-source-settings-getter-fields.c.h"
 #include "libobs/obs-source-show-preloaded-video-fields.c.h"
 #include "libobs/obs-source-showing-active-fields.c.h"
+#include "libobs/obs-source-signal-audio-data.c.h"
 #include "libobs/obs-source-skip-video-filter-fields.c.h"
 #include "libobs/obs-source-state-getter-fields.c.h"
 #include "libobs/obs-source-transition-seam.c.h"
