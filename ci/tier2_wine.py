@@ -56,6 +56,12 @@ QUARANTINE: dict[str, str] = {
 }
 
 
+# Tests that pass under Wine but need longer than the default per-test timeout.
+# test_startup_cycle_stress cycles obs_startup/obs_shutdown 2000 times; it takes
+# over 180 s under Wine and passes (#5870).
+SLOW_TESTS: dict[str, int] = {"test_startup_cycle_stress": 600}
+
+
 def wine_env(prefix: Path) -> dict[str, str]:
     env = {key: value for key, value in os.environ.items() if key not in ("DISPLAY", "WAYLAND_DISPLAY")}
     env.update(
@@ -108,6 +114,7 @@ def run_test(test: dict, build: Path, env: dict[str, str], timeout: int) -> tupl
         key, _, value = item.partition("=")
         if key != "PATH":
             run_env[key] = value
+    timeout = max(timeout, SLOW_TESTS.get(test["name"], 0))
     started = time.monotonic()
     # Own process group: a hung test leaves wine's helper processes behind.
     with subprocess.Popen([*wine_command(), *command], cwd=cwd, env=run_env, stdin=subprocess.DEVNULL,

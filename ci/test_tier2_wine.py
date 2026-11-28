@@ -54,6 +54,11 @@ class ScopeTest(unittest.TestCase):
                 self.assertTrue(scope([path], event="pull_request", ref="1/merge").windows)
 
 
+class SlowTestTest(unittest.TestCase):
+    def test_the_startup_stress_test_gets_a_longer_timeout(self):
+        self.assertGreaterEqual(tier2_wine.SLOW_TESTS["test_startup_cycle_stress"], 300)
+
+
 class PluginOwnerTest(unittest.TestCase):
     def test_windows_graph_configures_the_plugin_owners(self):
         # The unchanged registry gates librtmp, happy-eyeballs, media-playback,
