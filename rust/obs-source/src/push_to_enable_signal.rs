@@ -38,6 +38,7 @@ pub trait Calldata {
 
 /// `obs_source_push_to_enable_signal_changed(source, signal, enabled)`.
 pub fn signal_changed<C: Calldata>(data: &mut C, enabled: bool) {
-    let _ = (data, enabled);
-    todo!()
+    data.set_source(c"source");
+    data.set_bool(c"enabled", enabled);
+    data.emit();
 }

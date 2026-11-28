@@ -162,6 +162,7 @@ mod push_queries_parity;
 mod push_to_enable;
 mod push_to_enable_parity;
 mod push_to_enable_signal;
+mod push_to_enable_signal_parity;
 mod removed;
 mod removed_parity;
 mod render_route;
