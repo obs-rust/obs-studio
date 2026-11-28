@@ -8,11 +8,14 @@ a leader job's repository mounted under its workspace: `.git`, the sources and
 `target/`. `actions/checkout` wipes that by default: with `.git` present and
 `clean: true` it runs `git clean -ffdx`, which deletes `target/`. So each cargo
 job that can run on the pool (`runs-on` from `inputs.mq-heavy-labels`) first
-runs a `compiled-seed` step: on a seeded runner (`SOLDRIX_WORKSPACE` set and
-`.git` present) it removes the untracked files except `/target`, refreshes the
-index so checkout does not rewrite unchanged files (their mtimes keep cargo's
-fingerprints fresh) and outputs `clean=false`. The checkout right after it passes `clean:` from that output.
-Hosted runners and cold Dell slots have no output, so they keep `clean: true`.
+runs a `compiled-seed` step. When the workspace is under the stable
+`SOLDRIX_WORKSPACE` path and `.git` is present, it removes the untracked files
+except `/target`, refreshes the index so that checkout does not rewrite
+unchanged files (their mtimes keep cargo's fingerprints fresh), and outputs
+`clean=false`; the checkout right after it passes `clean:` from that output.
+Only the stable path qualifies: build scripts compile in absolute paths, so a
+`target/` built under another slot's path is not reusable. Hosted runners,
+cold Dell slots and per-slot paths have no output and keep `clean: true`.
 """
 
 from __future__ import annotations
@@ -87,7 +90,7 @@ def problems() -> list[str]:
             out.append(f"{job}: no compiled-seed step before the checkout")
             continue
         seed = "\n".join(step(lines, steps[-1]))
-        for needed in ("id: compiled-seed", "shell: bash", "SOLDRIX_WORKSPACE", "-d .git",
+        for needed in ("id: compiled-seed", "shell: bash", '"$GITHUB_WORKSPACE" == "$SOLDRIX_WORKSPACE"/*', "-d .git",
                        "git clean -ffdxq -e /target", "git update-index -q --refresh", 'echo clean=false >> "$GITHUB_OUTPUT"'):
             if needed not in seed:
                 out.append(f"{job}: the step before the checkout lacks `{needed}`")
