@@ -175,3 +175,22 @@ fn random_fields_match_c() {
         )
         .unwrap();
 }
+/// The audio thread logs its priority line one tick after it starts (#5770),
+/// on a thread of its own and whatever the host's D-Bus setup is. The probe's
+/// captured-log comparison must not take that line for a getter's log: keep
+/// probing across the first tick so the line lands inside a capture window.
+#[test]
+fn audio_thread_startup_log_is_not_a_getter_log() {
+    if !super::isolated(concat!(
+        module_path!(),
+        "::audio_thread_startup_log_is_not_a_getter_log"
+    )) {
+        return;
+    }
+    let audio = Audio::new(48000);
+    let end = std::time::Instant::now() + std::time::Duration::from_millis(300);
+    while std::time::Instant::now() < end {
+        probe(core::ptr::null());
+    }
+    drop(audio);
+}
