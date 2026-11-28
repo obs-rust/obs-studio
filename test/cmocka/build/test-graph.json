@@ -19297,6 +19297,17 @@
         }
       ]
     },
+    "test_source_signal_audio_data": {
+      "sources": [
+        "test/cmocka/test_source_signal_audio_data.c"
+      ],
+      "libraries": [
+        "OBS::libobs",
+        "OBS::caption",
+        "OBS::native-test-cmocka"
+      ],
+      "requires": "OS_LINUX"
+    },
     "test_source_signal_handler_getter": {
       "sources": [
         "test/cmocka/test_source_signal_handler_getter.c"
@@ -30967,6 +30978,19 @@
       "target": "test_source_showing_active",
       "command": [
         "${target}"
+      ]
+    },
+    "test_source_signal_audio_data": {
+      "target": "test_source_signal_audio_data",
+      "command": [
+        "${target}"
+      ],
+      "timeout_seconds": 120,
+      "optional_prefixes": [
+        [
+          "xvfb-run",
+          "-a"
+        ]
       ]
     },
     "test_source_signal_handler_getter": {
