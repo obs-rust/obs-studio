@@ -172,6 +172,17 @@ pub struct ProfilerResult {
     pub async_rendered_worst: u64,
 }
 
+/// Self time of a source's render passes (#5890): each pass's time minus
+/// the inclusive time of the sources rendered inside it, in ns. Like
+/// `render_avg`, `render_max` and `render_sum`: the first pass of each
+/// frame's average and maximum, and the average per-frame sum of passes.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SelfTime {
+    pub avg: u64,
+    pub max: u64,
+    pub sum: u64,
+}
+
 /// Average and maximum of `values` (`calculate_tick`): `None` for no
 /// values. The sum wraps like the C's.
 pub fn average_max(values: &[u64]) -> Option<(u64, u64)> {
@@ -756,6 +767,13 @@ impl SourceProfiler {
             }
         }
         Fill::Found(result)
+    }
+
+    /// A source's [`SelfTime`]: `None` while the profiler is not enabled
+    /// or the source has no entry.
+    pub fn fill_self_time(&self, source: Handle) -> Option<SelfTime> {
+        let _ = source;
+        todo!("#5890")
     }
 
     /// A copy of a source's entry, for tests and the differential check.
