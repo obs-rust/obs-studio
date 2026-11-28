@@ -251,6 +251,27 @@
       }
     ]
   },
+  "test_effect_parser_funcs_rust": {
+    "sources": [
+      "test/cmocka/source-update-properties-link-support.c"
+    ],
+    "includes": [
+      ".",
+      "libobs"
+    ],
+    "header_libraries": [
+      "OBS::libobs",
+      "SIMDe::SIMDe"
+    ],
+    "libraries": [
+      "OBS::caption",
+      "Uthash::Uthash",
+      {
+        "name": "OBS::w32-pthreads",
+        "requires": "OS_WINDOWS"
+      }
+    ]
+  },
   "test_effect_parser_lifecycle_rust": {
     "sources": [
       "test/cmocka/source-update-properties-link-support.c"

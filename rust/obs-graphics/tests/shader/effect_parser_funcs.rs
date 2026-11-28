@@ -309,7 +309,7 @@ fn run(text: &str) -> String {
     out + &dump(&ep)
 }
 
-const SIGNATURES: &[(&str, &str)] = &[
+pub(super) const SIGNATURES: &[(&str, &str)] = &[
     (
         "float4 f() { return 1; }",
         "func float4 f\n  body { return 1; }\n  deps struct= func= sampler= param=\nerror 1:1 0 Unexpected code segment\n",
@@ -437,7 +437,7 @@ const SIGNATURES: &[(&str, &str)] = &[
     ),
 ];
 
-const BODIES: &[(&str, &str)] = &[
+pub(super) const BODIES: &[(&str, &str)] = &[
     (
         "float4 f() { if (a) { b; } { } return c; }",
         "func float4 f\n  body { if (a) { b; } { } return c; }\n  deps struct= func= sampler= param=\nerror 1:1 0 Unexpected code segment\n",
@@ -465,7 +465,7 @@ const BODIES: &[(&str, &str)] = &[
     ),
 ];
 
-const DEPS: &[(&str, &str)] = &[
+pub(super) const DEPS: &[(&str, &str)] = &[
     // A struct return type, param type and body name are struct deps, each
     // time it appears.
     (
@@ -528,7 +528,7 @@ const DEPS: &[(&str, &str)] = &[
     ),
 ];
 
-const EOF: &[(&str, &str)] = &[
+pub(super) const EOF: &[(&str, &str)] = &[
     (
         "float4 f(",
         "error 1:1 0 Unexpected code segment\nerror 2:9 0 Unexpected EOF\nerror 2:9 0 Expected 'type'\nerror 2:10 0 Unexpected EOF\n",
@@ -599,7 +599,7 @@ const EOF: &[(&str, &str)] = &[
     ),
 ];
 
-const KEYWORDS: &[(&str, &str)] = &[
+pub(super) const KEYWORDS: &[(&str, &str)] = &[
     (
         "uniform uniform float x;",
         "param float x\nerror 1:1 0 Unexpected code segment\nerror 2:17 1 'uniform' keyword already specified\n",
@@ -638,7 +638,7 @@ const KEYWORDS: &[(&str, &str)] = &[
     ),
 ];
 
-const MIXED: &[(&str, &str)] = &[(
+pub(super) const MIXED: &[(&str, &str)] = &[(
     "uniform float4x4 ViewProj;\nuniform texture2d image;\nsampler_state def_sampler { Filter = Linear; AddressU = Clamp; AddressV = Clamp; };\nstruct VertInOut { float4 pos : POSITION; float2 uv : TEXCOORD0; };\nVertInOut VSDefault(VertInOut vert_in)\n{\n\tVertInOut vert_out;\n\tvert_out.pos = mul(float4(vert_in.pos.xyz, 1.0), ViewProj);\n\tvert_out.uv = vert_in.uv;\n\treturn vert_out;\n}\nfloat4 PSDrawBare(VertInOut vert_in) : TARGET\n{\n\treturn image.Sample(def_sampler, vert_in.uv);\n}\ntechnique Draw { pass { vertex_shader = VSDefault(vert_in); pixel_shader = PSDrawBare(vert_in); } }",
     "struct VertInOut\nsampler def_sampler\nparam float4x4 ViewProj\nparam texture2d image\nfunc VertInOut VSDefault\n  var in VertInOut vert_in\n  body {\\n\\tVertInOut vert_out;\\n\\tvert_out.pos = mul(float4(vert_in.pos.xyz, 1.0), ViewProj);\\n\\tvert_out.uv = vert_in.uv;\\n\\treturn vert_out;\\n}\n  deps struct=VertInOut,VertInOut,VertInOut func= sampler= param=ViewProj\nfunc float4 PSDrawBare : TARGET\n  var in VertInOut vert_in\n  body {\\n\\treturn image.Sample(def_sampler, vert_in.uv);\\n}\n  deps struct=VertInOut func= sampler=def_sampler param=image\nerror 1:1 0 Unexpected code segment\n",
 )];
