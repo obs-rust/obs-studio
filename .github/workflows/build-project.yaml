@@ -2013,6 +2013,14 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: uv run --no-project ci/local_gate.py --lane rust-test
 
+      # Compiled seed (forge-ci/gh-runner#301): on a seeded Dell runner the
+      # dispatcher publishes this workspace (target/) as the commit's layer
+      # as soon as this marker appears, so the rest of the commit's burst
+      # starts warm instead of waiting for this job to exit. A no-op elsewhere.
+      - name: Mark Compiled Seed Ready 🌱
+        if: success()
+        run: touch "$GITHUB_WORKSPACE/.soldrix-compiled-ready"
+
       # Publish the pass as a lane proof (ci/lane_proof.py), only for a lane
       # that ran here and passed; the name carries the lane's input key.
       - name: Mark Lane Proof 🧾
