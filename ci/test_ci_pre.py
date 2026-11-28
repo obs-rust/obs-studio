@@ -28,7 +28,7 @@ WORKFLOWS = ROOT / ".github" / "workflows"
 CI_PRE = WORKFLOWS / "ci-pre.yml"
 PULL = WORKFLOWS / "ci.yml"
 PUSH = WORKFLOWS / "push.yaml"
-PIN = "24362f3e60248ebe72ffd261e5585640228cbc5d"
+PIN = "2773dbfd8bb5affc633511e79a119d6461a782e9"
 
 
 def top_level(text: str, key: str) -> str:

@@ -5,7 +5,7 @@
 # cache family below. Add a family before adding a cache key.
 schema = 3
 profile = "obs-rust"
-linter = "zackees/ci.yml@24362f3e60248ebe72ffd261e5585640228cbc5d"
+linter = "zackees/ci.yml@2773dbfd8bb5affc633511e79a119d6461a782e9"
 
 # -- Platforms ----------------------------------------------------------------
 # The platforms PR CI builds and tests natively (build-project.yaml).

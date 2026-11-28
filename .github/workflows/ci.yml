@@ -632,4 +632,4 @@ jobs:
       - name: Sweep Caches 🧹
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: uvx --from git+https://github.com/zackees/ci.yml@24362f3e60248ebe72ffd261e5585640228cbc5d ci-lint cache janitor --repo . --default-branch master
+        run: uvx --from git+https://github.com/zackees/ci.yml@2773dbfd8bb5affc633511e79a119d6461a782e9 ci-lint cache janitor --repo . --default-branch master
