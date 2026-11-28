@@ -44,6 +44,11 @@ The canonical graph's independent-fragment migration is tracked separately in
 PR #4655. Until it lands, a graph conflict still needs source resolution before
 snapshot regeneration. README rows and unity groups also remain shared files.
 
+Crate `description`s in `rust/*/Cargo.toml` are fixed summaries. A port does
+not append its file there; the per-file record is `rust/README.md`'s table.
+`ci/test_crate_descriptions.py` fails a description longer than 300
+characters (on 2026-11-28, seven ports needed hand rebases for that line).
+
 Measurements for Refs #4896 were captured on 2026-11-17 UTC at master
 `21d62feeb8010da3a1b1de85206e71bd4018953e`, using
 `git log origin/master --since=2026-11-01 --format= --name-only` and
