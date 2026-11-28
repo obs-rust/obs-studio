@@ -29,12 +29,12 @@ if [[ ! -f "${root}/.obs-wine-ready" ]]; then
   touch "${root}/.obs-wine-ready"
 fi
 loader=""
-for c in "${root}/usr/lib/wine/wine64" "${root}/usr/lib/wine/wine"; do
+for c in "${root}/usr/lib/x86_64-linux-gnu/wine/wine" "${root}/usr/lib/wine/wine64" "${root}/usr/lib/wine/wine"; do
   [[ -x "${c}" ]] && loader="${c}" && break
 done
-[[ -n "${loader}" ]] || { echo "install-wine: no wine loader under ${root}/usr/lib/wine" >&2; exit 1; }
-server="${root}/usr/lib/wine/wineserver64"
-[[ -x "${server}" ]] || server="${root}/usr/lib/wine/wineserver"
+[[ -n "${loader}" ]] || { echo "install-wine: no wine loader under ${root}" >&2; find "${root}" -name "wine*" -type f -perm -u+x 2>/dev/null | head -20 >&2; exit 1; }
+server="${root}/usr/lib/x86_64-linux-gnu/wine/wineserver"
+[[ -x "${server}" ]] || server="${root}/usr/lib/wine/wineserver64"
 libs="${root}/usr/lib/x86_64-linux-gnu:${root}/lib/x86_64-linux-gnu"
 log_fs after
 echo "install-wine: loader=${loader} server=${server}"

@@ -14,10 +14,10 @@ wine_root="${OBS_WINE_ROOT:-${RUNNER_TEMP:+${RUNNER_TEMP}/obs-wine-root}}"
 if [[ -n "${wine_root}" && -f "${wine_root}/.obs-wine-ready" ]]; then
   export LD_LIBRARY_PATH="${wine_root}/usr/lib/x86_64-linux-gnu:${wine_root}/lib/x86_64-linux-gnu${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}"
   export WINEDLLPATH="${wine_root}/usr/lib/x86_64-linux-gnu/wine"
-  for c in "${wine_root}/usr/lib/wine/wine64" "${wine_root}/usr/lib/wine/wine"; do
+  for c in "${wine_root}/usr/lib/x86_64-linux-gnu/wine/wine" "${wine_root}/usr/lib/wine/wine64" "${wine_root}/usr/lib/wine/wine"; do
     [[ -x "$c" ]] && export WINELOADER="$c" && break
   done
-  for c in "${wine_root}/usr/lib/wine/wineserver64" "${wine_root}/usr/lib/wine/wineserver"; do
+  for c in "${wine_root}/usr/lib/x86_64-linux-gnu/wine/wineserver" "${wine_root}/usr/lib/wine/wineserver64" "${wine_root}/usr/lib/wine/wineserver"; do
     [[ -x "$c" ]] && export WINESERVER="$c" && break
   done
   wine() { "${WINELOADER}" "$@"; }
