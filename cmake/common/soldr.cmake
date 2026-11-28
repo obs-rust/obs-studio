@@ -17,14 +17,14 @@ include_guard(GLOBAL)
 
 # Keep in step with `version:` of zackees/setup-soldr in .github/workflows/
 # (ci/test_soldr_pin.py checks it).
-set(OBS_SOLDR_VERSION 0.9.54)
+set(OBS_SOLDR_VERSION 0.9.60)
 # From soldr-v${OBS_SOLDR_VERSION}-SHA256SUMS.txt on the release.
-set(_obs_soldr_sha256_x86_64-unknown-linux-gnu 81ff31b911a2d6abb8ba227edba820f73636df4f0738d40502c8a7ce9a5072aa)
-set(_obs_soldr_sha256_aarch64-unknown-linux-gnu 8e7712e70f574de744d461461a32fb0e1b042b9ab3faab592e2a1003d305b082)
-set(_obs_soldr_sha256_x86_64-apple-darwin c8e55affcaf9fcc88f56496c2d6308ac0fa9000299612bcc5608383acc7e442f)
-set(_obs_soldr_sha256_aarch64-apple-darwin e234d440b36369580d866f5fe73481524001e14700ee9681ad3219739c1f3d1e)
-set(_obs_soldr_sha256_x86_64-pc-windows-msvc 4fdb3923af0a3afac11a1d80e1fdd93e937eb54edd8dc5e412169be70e046f24)
-set(_obs_soldr_sha256_aarch64-pc-windows-msvc af0ab5ca21751e7ec6232725653c2b2bf7f7ee72a451d0ea94a05f5a927de6b7)
+set(_obs_soldr_sha256_x86_64-unknown-linux-gnu d30f828bc16df57d1d24776bfc8a2bea4ac23499701e2df7280b8e25f345cbda)
+set(_obs_soldr_sha256_aarch64-unknown-linux-gnu 503b67df2fb2d67f3ea4e2b452038cc9107166f92b59cdc6b174e59a32d5b77b)
+set(_obs_soldr_sha256_x86_64-apple-darwin 2e348bf9776d1a9346aa8bdbd2a775fd693145b010d8bf1c7b6582f6bfe99120)
+set(_obs_soldr_sha256_aarch64-apple-darwin 56b650f60e00e3ab560efd6a57af0f487bf6944fcc0b7467ef395e56611dba76)
+set(_obs_soldr_sha256_x86_64-pc-windows-msvc dc7eea3da92a644e52f42344f7422c6ed973a2c6db4b25202dfb1649a336f20a)
+set(_obs_soldr_sha256_aarch64-pc-windows-msvc 49f2869310025d4ea2e2c86fb9d8812129f197dbea3821c3265adefa59d8f224)
 
 # Cross aliases: Rust/LLVM triple, CMake system name and processor.
 set(_obs_cross_win-x64 x86_64-pc-windows-msvc Windows AMD64)
