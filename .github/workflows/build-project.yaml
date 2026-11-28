@@ -3860,6 +3860,7 @@ jobs:
             ${{ runner.temp }}/macos-tier2.tar.gz
             ${{ runner.temp }}/macos-tier2.tar.gz.sha256
           if-no-files-found: error
+          overwrite: true
           retention-days: 1
           compression-level: 0
 
