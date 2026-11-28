@@ -292,6 +292,9 @@ pub struct FrameSample {
     pub render_cpu: Vec<u64>,
     /// GPU timer of each render pass.
     pub render_timers: Vec<Handle>,
+    /// Self time of each render pass: its CPU time minus the sources
+    /// rendered inside it (#5890).
+    pub render_self: Vec<u64>,
 }
 
 impl FrameSample {
@@ -300,6 +303,7 @@ impl FrameSample {
             tick: 0,
             render_cpu: Vec::with_capacity(RENDER_TIMES_RESERVATION),
             render_timers: Vec::with_capacity(RENDER_TIMES_RESERVATION),
+            render_self: Vec::with_capacity(RENDER_TIMES_RESERVATION),
         }
     }
 }
@@ -343,6 +347,10 @@ pub struct Entry {
     /// Sum of all render passes of a frame.
     pub render_cpu_sum: CircleBuf,
     pub render_gpu_sum: CircleBuf,
+    /// Self time of the first render pass of a frame, and of all passes
+    /// (#5890).
+    pub render_self: CircleBuf,
+    pub render_self_sum: CircleBuf,
     /// Timestamps of async frame submissions.
     pub async_frame_ts: CircleBuf,
     /// Timestamps of the async frames rendered, one per frame.
@@ -357,6 +365,8 @@ impl Entry {
             render_gpu: CircleBuf::new(capacity),
             render_cpu_sum: CircleBuf::new(capacity),
             render_gpu_sum: CircleBuf::new(capacity),
+            render_self: CircleBuf::new(capacity),
+            render_self_sum: CircleBuf::new(capacity),
             async_frame_ts: CircleBuf::new(capacity),
             async_rendered_ts: CircleBuf::new(capacity),
         }
@@ -380,6 +390,9 @@ struct Graphics {
     samples: BTreeMap<Handle, SourceSamples>,
     timer_idx: usize,
     timer_ranges: [Handle; FRAME_BUFFER_SIZE],
+    /// One slot per render pass in progress, innermost last: the inclusive
+    /// time of the passes that ended inside it (#5890).
+    render_stack: Vec<u64>,
 }
 
 /// The profiler (the C file's statics).
@@ -412,6 +425,7 @@ impl SourceProfiler {
                 samples: BTreeMap::new(),
                 timer_idx: 0,
                 timer_ranges: [0; FRAME_BUFFER_SIZE],
+                render_stack: Vec::new(),
             }),
             entries: RwLock::new(BTreeMap::new()),
         }
@@ -544,6 +558,9 @@ impl SourceProfiler {
         if !self.is_enabled() && self.enable_next.load(Ordering::Relaxed) {
             self.enabled.store(true, Ordering::Relaxed);
         }
+        // A pass that never ended (a render hook without its end) must not
+        // charge the next frame.
+        self.graphics().render_stack.clear();
         if !self.is_gpu_enabled()
             && self.is_enabled()
             && self.gpu_enable_next.load(Ordering::Relaxed)
@@ -681,6 +698,7 @@ impl SourceProfiler {
         } else {
             0
         };
+        self.graphics().render_stack.push(0);
         Some((host.now_ns(), timer))
     }
 
@@ -697,6 +715,11 @@ impl SourceProfiler {
         let delta = host.now_ns().wrapping_sub(start);
         let kept = {
             let mut graphics = self.graphics();
+            let children = graphics.render_stack.pop().unwrap_or(0);
+            if let Some(parent) = graphics.render_stack.last_mut() {
+                *parent = parent.wrapping_add(delta);
+            }
+            let own = delta.saturating_sub(children);
             match graphics
                 .samples
                 .get_mut(&source)
@@ -704,6 +727,7 @@ impl SourceProfiler {
             {
                 Some(frame) => {
                     frame.render_cpu.push(delta);
+                    frame.render_self.push(own);
                     if timer != 0 {
                         frame.render_timers.push(timer);
                     }
@@ -772,8 +796,15 @@ impl SourceProfiler {
     /// A source's [`SelfTime`]: `None` while the profiler is not enabled
     /// or the source has no entry.
     pub fn fill_self_time(&self, source: Handle) -> Option<SelfTime> {
-        let _ = source;
-        todo!("#5890")
+        if !self.is_enabled() {
+            return None;
+        }
+        let entries = self.entries_read();
+        let entry = entries.get(&source)?;
+        let (avg, max, sum) =
+            render_stats(entry.render_self.values(), entry.render_self_sum.values())
+                .unwrap_or_default();
+        Some(SelfTime { avg, max, sum })
     }
 
     /// A copy of a source's entry, for tests and the differential check.
@@ -838,6 +869,19 @@ fn collect_sample<H: Host>(
     } else {
         entry.render_cpu.push(0);
         entry.render_cpu_sum.push(0);
+    }
+
+    if let Some(&first) = sample.render_self.first() {
+        let sum = sample
+            .render_self
+            .iter()
+            .fold(0u64, |acc, &v| acc.wrapping_add(v));
+        entry.render_self.push(first);
+        entry.render_self_sum.push(sum);
+        sample.render_self.clear();
+    } else {
+        entry.render_self.push(0);
+        entry.render_self_sum.push(0);
     }
 
     if sample.render_timers.is_empty() {
