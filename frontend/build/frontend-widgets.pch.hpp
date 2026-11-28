@@ -44,6 +44,7 @@
 #include "plugin-manager/PluginManager.hpp"
 
 #include <obs-module.h>
+#include <util/source-profiler.h>
 
 #ifdef YOUTUBE_ENABLED
 #include <docks/YouTubeAppDock.hpp>

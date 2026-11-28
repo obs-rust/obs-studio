@@ -861,6 +861,9 @@ void OBSBasic::OBSInit()
 		}
 	}
 
+	/* After the first video reset, which sizes the profiler (#5890). */
+	ApplySourceProfilerSettings();
+
 	GpuStatus::Init();
 
 	/* load audio monitoring */
@@ -1424,6 +1427,17 @@ static inline enum video_colorspace GetVideoColorSpaceFromName(const char *name)
 	}
 
 	return colorspace;
+}
+
+void OBSBasic::ApplySourceProfilerSettings()
+{
+	config_t *config = App()->GetUserConfig();
+	bool enable = config_get_bool(config, "General", "SourceProfiler");
+	/* Both apply at the next frame; GPU timing needs the profiler on. */
+	source_profiler_enable(enable);
+	bool gpu = enable && config_get_bool(config, "General", "SourceProfilerGPU");
+	source_profiler_gpu_enable(gpu);
+	blog(LOG_INFO, "Source profiler: %s", gpu ? "CPU and GPU" : enable ? "CPU" : "off");
 }
 
 int OBSBasic::ResetVideo()
