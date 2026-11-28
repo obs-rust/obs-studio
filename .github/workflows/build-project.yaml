@@ -1781,7 +1781,27 @@ jobs:
       run:
         shell: bash
     steps:
+      # Compiled seed (forge-ci/gh-runner#293): a seeded Dell runner mounts a
+      # leader's repository here (.git, sources, target/). Drop the other
+      # untracked files, refresh the index (the layer changed every file's
+      # inode, and checkout --force rewrites a file whose stat looks dirty)
+      # and check out with clean: false, so target/ and the unchanged
+      # sources' mtimes survive and cargo rebuilds only what changed.
+      # Only at the stable path: build scripts compile in absolute paths, so
+      # a target/ built under another slot's path fails. Hosted runners,
+      # cold slots and per-slot paths set no output and keep clean: true.
+      - name: Reuse Compiled Seed 🌱
+        id: compiled-seed
+        shell: bash
+        run: |
+          if [[ -n "${SOLDRIX_WORKSPACE:-}" && "$GITHUB_WORKSPACE" == "$SOLDRIX_WORKSPACE"/* && -d .git ]] &&
+            git clean -ffdxq -e /target && git update-index -q --refresh; then
+            echo clean=false >> "$GITHUB_OUTPUT"
+          fi
+
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          clean: ${{ steps.compiled-seed.outputs.clean != 'false' }}
 
       # Fast gate (#992): one runner for the PR path: format checks, rustfmt,
       # clippy, Dylint, then the unit tests of the crates the diff touches
@@ -2096,7 +2116,27 @@ jobs:
       run:
         shell: bash
     steps:
+      # Compiled seed (forge-ci/gh-runner#293): a seeded Dell runner mounts a
+      # leader's repository here (.git, sources, target/). Drop the other
+      # untracked files, refresh the index (the layer changed every file's
+      # inode, and checkout --force rewrites a file whose stat looks dirty)
+      # and check out with clean: false, so target/ and the unchanged
+      # sources' mtimes survive and cargo rebuilds only what changed.
+      # Only at the stable path: build scripts compile in absolute paths, so
+      # a target/ built under another slot's path fails. Hosted runners,
+      # cold slots and per-slot paths set no output and keep clean: true.
+      - name: Reuse Compiled Seed 🌱
+        id: compiled-seed
+        shell: bash
+        run: |
+          if [[ -n "${SOLDRIX_WORKSPACE:-}" && "$GITHUB_WORKSPACE" == "$SOLDRIX_WORKSPACE"/* && -d .git ]] &&
+            git clean -ffdxq -e /target && git update-index -q --refresh; then
+            echo clean=false >> "$GITHUB_OUTPUT"
+          fi
+
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          clean: ${{ steps.compiled-seed.outputs.clean != 'false' }}
 
       # win-dshow's groups include libdshowcapture; no other submodule is compiled.
       - name: Check Out libdshowcapture 📥
@@ -2179,7 +2219,27 @@ jobs:
       run:
         shell: bash
     steps:
+      # Compiled seed (forge-ci/gh-runner#293): a seeded Dell runner mounts a
+      # leader's repository here (.git, sources, target/). Drop the other
+      # untracked files, refresh the index (the layer changed every file's
+      # inode, and checkout --force rewrites a file whose stat looks dirty)
+      # and check out with clean: false, so target/ and the unchanged
+      # sources' mtimes survive and cargo rebuilds only what changed.
+      # Only at the stable path: build scripts compile in absolute paths, so
+      # a target/ built under another slot's path fails. Hosted runners,
+      # cold slots and per-slot paths set no output and keep clean: true.
+      - name: Reuse Compiled Seed 🌱
+        id: compiled-seed
+        shell: bash
+        run: |
+          if [[ -n "${SOLDRIX_WORKSPACE:-}" && "$GITHUB_WORKSPACE" == "$SOLDRIX_WORKSPACE"/* && -d .git ]] &&
+            git clean -ffdxq -e /target && git update-index -q --refresh; then
+            echo clean=false >> "$GITHUB_OUTPUT"
+          fi
+
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          clean: ${{ steps.compiled-seed.outputs.clean != 'false' }}
 
       - name: Set Up soldr 🦀
         uses: zackees/setup-soldr@dd26c92eb35c553b208bb741326b6d54cf611436 # setup-soldr#707
@@ -2266,8 +2326,27 @@ jobs:
       run:
         shell: bash
     steps:
+      # Compiled seed (forge-ci/gh-runner#293): a seeded Dell runner mounts a
+      # leader's repository here (.git, sources, target/). Drop the other
+      # untracked files, refresh the index (the layer changed every file's
+      # inode, and checkout --force rewrites a file whose stat looks dirty)
+      # and check out with clean: false, so target/ and the unchanged
+      # sources' mtimes survive and cargo rebuilds only what changed.
+      # Only at the stable path: build scripts compile in absolute paths, so
+      # a target/ built under another slot's path fails. Hosted runners,
+      # cold slots and per-slot paths set no output and keep clean: true.
+      - name: Reuse Compiled Seed 🌱
+        id: compiled-seed
+        shell: bash
+        run: |
+          if [[ -n "${SOLDRIX_WORKSPACE:-}" && "$GITHUB_WORKSPACE" == "$SOLDRIX_WORKSPACE"/* && -d .git ]] &&
+            git clean -ffdxq -e /target && git update-index -q --refresh; then
+            echo clean=false >> "$GITHUB_OUTPUT"
+          fi
+
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
+          clean: ${{ steps.compiled-seed.outputs.clean != 'false' }}
           persist-credentials: false
 
       - name: Set Up soldr 🦀
@@ -2380,8 +2459,27 @@ jobs:
       run:
         shell: bash
     steps:
+      # Compiled seed (forge-ci/gh-runner#293): a seeded Dell runner mounts a
+      # leader's repository here (.git, sources, target/). Drop the other
+      # untracked files, refresh the index (the layer changed every file's
+      # inode, and checkout --force rewrites a file whose stat looks dirty)
+      # and check out with clean: false, so target/ and the unchanged
+      # sources' mtimes survive and cargo rebuilds only what changed.
+      # Only at the stable path: build scripts compile in absolute paths, so
+      # a target/ built under another slot's path fails. Hosted runners,
+      # cold slots and per-slot paths set no output and keep clean: true.
+      - name: Reuse Compiled Seed 🌱
+        id: compiled-seed
+        shell: bash
+        run: |
+          if [[ -n "${SOLDRIX_WORKSPACE:-}" && "$GITHUB_WORKSPACE" == "$SOLDRIX_WORKSPACE"/* && -d .git ]] &&
+            git clean -ffdxq -e /target && git update-index -q --refresh; then
+            echo clean=false >> "$GITHUB_OUTPUT"
+          fi
+
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
+          clean: ${{ steps.compiled-seed.outputs.clean != 'false' }}
           persist-credentials: false
 
       # The registry gates the obs-websocket tests on that submodule's sources.
@@ -2501,7 +2599,27 @@ jobs:
       run:
         shell: bash
     steps:
+      # Compiled seed (forge-ci/gh-runner#293): a seeded Dell runner mounts a
+      # leader's repository here (.git, sources, target/). Drop the other
+      # untracked files, refresh the index (the layer changed every file's
+      # inode, and checkout --force rewrites a file whose stat looks dirty)
+      # and check out with clean: false, so target/ and the unchanged
+      # sources' mtimes survive and cargo rebuilds only what changed.
+      # Only at the stable path: build scripts compile in absolute paths, so
+      # a target/ built under another slot's path fails. Hosted runners,
+      # cold slots and per-slot paths set no output and keep clean: true.
+      - name: Reuse Compiled Seed 🌱
+        id: compiled-seed
+        shell: bash
+        run: |
+          if [[ -n "${SOLDRIX_WORKSPACE:-}" && "$GITHUB_WORKSPACE" == "$SOLDRIX_WORKSPACE"/* && -d .git ]] &&
+            git clean -ffdxq -e /target && git update-index -q --refresh; then
+            echo clean=false >> "$GITHUB_OUTPUT"
+          fi
+
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          clean: ${{ steps.compiled-seed.outputs.clean != 'false' }}
 
       - name: Set Up soldr 🦀
         uses: zackees/setup-soldr@dd26c92eb35c553b208bb741326b6d54cf611436 # setup-soldr#707
