@@ -82,6 +82,7 @@
 #include "libobs/obs-source-filter-add-fields.c.h"
 #include "libobs/obs-source-filter-backup-fields.c.h"
 #include "libobs/obs-source-filter-count-fields.c.h"
+#include "libobs/obs-source-filter-draw.c.h"
 #include "libobs/obs-source-filter-index-fields.c.h"
 #include "libobs/obs-source-filter-relationship-fields.c.h"
 #include "libobs/obs-source-filter-remove-fields.c.h"
