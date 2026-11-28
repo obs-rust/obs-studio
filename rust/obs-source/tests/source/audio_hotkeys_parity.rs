@@ -1,5 +1,5 @@
 //! Tier 3: the original C `obs_source_init_audio_hotkeys()` and the Rust
-//! core over the production adapters, on a noise-filled real-header source
+//! export, on a noise-filled real-header source
 //! and core (oracle/source_audio_hotkeys.c). Both reach the same recording
 //! stand-ins for the two hotkey registrations and the callback getters; the
 //! Rust side reaches them through the adapters, which read and write the
@@ -11,10 +11,9 @@
 use core::ffi::c_void;
 use core::ptr::NonNull;
 use obs_source::audio_hotkeys::{
-    AudioHotkeys, Description, INVALID_ID, Key, OBS_SOURCE_AUDIO, OBS_SOURCE_TYPE_INPUT, Pair,
-    Push, init_audio_hotkeys,
+    AudioHotkeys, Description, INVALID_ID, Key, OBS_SOURCE_AUDIO, OBS_SOURCE_TYPE_INPUT, Pair, Push,
 };
-use obs_source::ffi::source_audio_hotkeys::{Libobs, Source};
+use obs_source::ffi::source_audio_hotkeys::{Libobs, Source, obs_source_init_audio_hotkeys};
 use proptest::prelude::*;
 
 const EVENTS: usize = 8;
@@ -94,11 +93,6 @@ unsafe extern "C" {
     fn oracle_source_audio_hotkeys_set_key_reaches() -> bool;
 }
 
-/// The Rust core over the production adapters.
-unsafe extern "C" fn ported(source: *mut c_void) {
-    init_audio_hotkeys(&mut Libobs, Source::from_raw(NonNull::new(source).unwrap()));
-}
-
 /// Runs one side; panics when the oracle could not build the fixture or an
 /// adapter does not reach its field.
 fn run(init: InitFn, case: &Case) -> Outcome {
@@ -119,7 +113,7 @@ fn check_with(init: InitFn, case: &Case) -> Option<Outcome> {
 }
 
 fn check(case: &Case) -> Outcome {
-    check_with(ported, case)
+    check_with(obs_source_init_audio_hotkeys, case)
         .unwrap_or_else(|| panic!("the Rust port disagrees with the original C: {case:?}"))
 }
 

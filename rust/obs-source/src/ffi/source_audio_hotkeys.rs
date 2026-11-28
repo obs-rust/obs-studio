@@ -1,7 +1,10 @@
-//! C side of `obs_source_init_audio_hotkeys()` (hidden). Every read,
+//! C ABI of `obs_source_init_audio_hotkeys()` (hidden, in
+//! `libobs/cmake/rust-hidden.d`). Every read,
 //! registration and store stays behind the adapters of
 //! `obs-source-audio-hotkeys-fields.c.h`.
-use crate::audio_hotkeys::{AudioHotkeys, Description as Which, Key, Pair, Push};
+use crate::audio_hotkeys::{
+    AudioHotkeys, Description as Which, Key, Pair, Push, init_audio_hotkeys,
+};
 use core::ffi::{CStr, c_char, c_int, c_void};
 use core::ptr::NonNull;
 
@@ -127,4 +130,14 @@ impl AudioHotkeys for Libobs {
         // SAFETY: the new source, whose field the C writes.
         unsafe { obs_source_audio_hotkeys_set_key(source.0, field(key), id) }
     }
+}
+
+/// `obs_source_init_audio_hotkeys()`.
+///
+/// # Safety
+/// `source` is the live source `obs_source_create_internal()` is making (a
+/// NULL one is dereferenced, as in the C).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn obs_source_init_audio_hotkeys(source: *mut c_void) {
+    init_audio_hotkeys(&mut Libobs, Source(source));
 }

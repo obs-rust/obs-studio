@@ -114,9 +114,57 @@ pub trait AudioHotkeys {
     fn set_key(&mut self, source: Self::Source, key: Key, id: usize);
 }
 
-/// `obs_source_init_audio_hotkeys(source)`.
+/// `obs_source_init_audio_hotkeys(source)`: a source without
+/// `OBS_SOURCE_AUDIO` (its type is then not read), or one whose type is not
+/// `OBS_SOURCE_TYPE_INPUT`, stores the invalid ID in its four fields and
+/// registers nothing. An audio input registers the mute/unmute pair, the
+/// monitor-on/off pair, push-to-mute and push-to-talk, in that order, each
+/// with the core's descriptions, and stores each ID as it comes back
+/// (an invalid one from a failed registration too).
 pub fn init_audio_hotkeys<H: AudioHotkeys>(h: &mut H, source: H::Source) {
-    // RED: not ported yet.
-    let _ = (h, source);
-    todo!()
+    if h.output_flags(source) & OBS_SOURCE_AUDIO == 0
+        || h.source_type(source) != OBS_SOURCE_TYPE_INPUT
+    {
+        for key in [
+            Key::MuteUnmute,
+            Key::MonitorOnOff,
+            Key::PushToMute,
+            Key::PushToTalk,
+        ] {
+            h.set_key(source, key, INVALID_ID);
+        }
+        return;
+    }
+
+    let descriptions = [
+        h.description(Description::Mute),
+        h.description(Description::Unmute),
+    ];
+    let id = h.register_pair(
+        source,
+        Pair::MuteUnmute,
+        [c"libobs.mute", c"libobs.unmute"],
+        descriptions,
+    );
+    h.set_key(source, Key::MuteUnmute, id);
+
+    let descriptions = [
+        h.description(Description::MonitorOn),
+        h.description(Description::MonitorOff),
+    ];
+    let id = h.register_pair(
+        source,
+        Pair::MonitorOnOff,
+        [c"libobs.monitor-on", c"libobs.monitor-off"],
+        descriptions,
+    );
+    h.set_key(source, Key::MonitorOnOff, id);
+
+    let description = h.description(Description::PushToMute);
+    let id = h.register(source, Push::ToMute, c"libobs.push-to-mute", description);
+    h.set_key(source, Key::PushToMute, id);
+
+    let description = h.description(Description::PushToTalk);
+    let id = h.register(source, Push::ToTalk, c"libobs.push-to-talk", description);
+    h.set_key(source, Key::PushToTalk, id);
 }
