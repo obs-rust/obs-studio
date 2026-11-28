@@ -9,7 +9,7 @@ string(
   _push_enable_fields
   "${_push_enable_fields}"
 )
-file(READ "${CMAKE_SOURCE_DIR}/libobs/obs-source.c.h" _push_enable_source)
+file(READ "${CMAKE_SOURCE_DIR}/libobs/obs-source-push-to-enable-signal.c.h" _push_enable_source)
 set(_push_enable_support "${CMAKE_CURRENT_BINARY_DIR}/source-push-to-enable-link-support.c")
 set(_push_enable_content "#include \"obs-source-push-to-enable.h\"\n${_push_enable_fields}\n")
 foreach(_function source_signal_push_to_changed obs_source_push_to_enable_signal_changed)
