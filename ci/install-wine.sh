@@ -20,12 +20,16 @@ log_fs before
 if [[ ! -f "${root}/.obs-wine-ready" ]]; then
   # Download only: apt writes the debs to ${debs}, not /var/cache/apt/archives.
   sudo apt-get -o Acquire::Retries=3 -o "Dir::Cache::archives=${debs}" install --download-only -y \
-    --no-install-recommends wine wine64 libwine
+    --no-install-recommends --reinstall wine wine64 libwine wine-common
   sudo chown -R "$(id -u):$(id -g)" "${debs}"
   for deb in "${debs}"/*.deb; do
     dpkg -x "${deb}" "${root}"
     rm -f "${deb}" # keep the footprint to one copy
   done
+  # wineserver/ntdll find nls data relative to the binary using the build-time BINDIR; cover
+  # the Debian layouts so the relocated tree resolves usr/share/wine/nls.
+  ln -sfn ../share "${root}/usr/lib/share"
+  ln -sfn ../../share "${root}/usr/lib/x86_64-linux-gnu/share"
   touch "${root}/.obs-wine-ready"
 fi
 loader=""
@@ -37,6 +41,7 @@ server="${root}/usr/lib/x86_64-linux-gnu/wine/wineserver"
 [[ -x "${server}" ]] || server="${root}/usr/lib/wine/wineserver64"
 libs="${root}/usr/lib/x86_64-linux-gnu:${root}/lib/x86_64-linux-gnu"
 log_fs after
+ls "${root}/usr/share/wine/nls" 2> /dev/null | head -3 | sed "s|^|install-wine: nls: |" || true
 echo "install-wine: loader=${loader} server=${server}"
 if [[ -n "${GITHUB_ENV:-}" ]]; then
   {
