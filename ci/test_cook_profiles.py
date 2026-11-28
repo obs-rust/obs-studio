@@ -26,7 +26,7 @@ class CookProfilesTest(unittest.TestCase):
         self.assertEqual(len(host), 1, "Compatible host jobs must share the same namespace")
         self.assertNotIn(namespace("rust-linux-tier2-build"), host,
                          "Different archive-path versions must not share janitor identity")
-        for name in ("rust-tests-macos", "rust-tests-windows", "rust-tier2-macos", "rust-tier2-windows"):
+        for name in ("rust-tests-macos", "rust-tests-windows", "rust-tier2-macos", "rust-tier2-macos-asan", "rust-tier2-windows"):
             self.assertNotIn("cache-key-suffix:", workflow[name],
                              "Do not invalidate unrelated Windows/macOS caches")
 
@@ -43,7 +43,9 @@ class CookProfilesTest(unittest.TestCase):
             "rust-linux-tier2-build": None,
             # validate.sh/.ps1 build with --target <triple> --target-dir
             # build/cargo-native-* and Corrosion: no cook (#3034).
-            "rust-tier2-macos": None,
+            # The nightly ASan job keeps the native build; the run-only rust-tier2-macos
+            # job has no setup-soldr step at all (#5848).
+            "rust-tier2-macos-asan": None,
             "rust-tier2-windows": None,
             # Compile-only C/C++ lane; the opt-in Rust link uses a cross
             # release tree, never the host dev cook (#3767).
