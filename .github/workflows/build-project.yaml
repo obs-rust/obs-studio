@@ -1783,14 +1783,17 @@ jobs:
     steps:
       # Compiled seed (forge-ci/gh-runner#293): a seeded Dell runner mounts a
       # leader's repository here (.git, sources, target/). Drop the other
-      # untracked files and check out with clean: false, so target/ and the
-      # unchanged sources' mtimes survive and cargo rebuilds only what changed.
+      # untracked files, refresh the index (the layer changed every file's
+      # inode, and checkout --force rewrites a file whose stat looks dirty)
+      # and check out with clean: false, so target/ and the unchanged
+      # sources' mtimes survive and cargo rebuilds only what changed.
       # Hosted runners and cold slots set no output and keep clean: true.
       - name: Reuse Compiled Seed 🌱
         id: compiled-seed
         shell: bash
         run: |
-          if [[ -n "${SOLDRIX_WORKSPACE:-}" && -d .git ]] && git clean -ffdxq -e /target; then
+          if [[ -n "${SOLDRIX_WORKSPACE:-}" && -d .git ]] && git clean -ffdxq -e /target &&
+            git update-index -q --refresh; then
             echo clean=false >> "$GITHUB_OUTPUT"
           fi
 
@@ -2113,14 +2116,17 @@ jobs:
     steps:
       # Compiled seed (forge-ci/gh-runner#293): a seeded Dell runner mounts a
       # leader's repository here (.git, sources, target/). Drop the other
-      # untracked files and check out with clean: false, so target/ and the
-      # unchanged sources' mtimes survive and cargo rebuilds only what changed.
+      # untracked files, refresh the index (the layer changed every file's
+      # inode, and checkout --force rewrites a file whose stat looks dirty)
+      # and check out with clean: false, so target/ and the unchanged
+      # sources' mtimes survive and cargo rebuilds only what changed.
       # Hosted runners and cold slots set no output and keep clean: true.
       - name: Reuse Compiled Seed 🌱
         id: compiled-seed
         shell: bash
         run: |
-          if [[ -n "${SOLDRIX_WORKSPACE:-}" && -d .git ]] && git clean -ffdxq -e /target; then
+          if [[ -n "${SOLDRIX_WORKSPACE:-}" && -d .git ]] && git clean -ffdxq -e /target &&
+            git update-index -q --refresh; then
             echo clean=false >> "$GITHUB_OUTPUT"
           fi
 
@@ -2211,14 +2217,17 @@ jobs:
     steps:
       # Compiled seed (forge-ci/gh-runner#293): a seeded Dell runner mounts a
       # leader's repository here (.git, sources, target/). Drop the other
-      # untracked files and check out with clean: false, so target/ and the
-      # unchanged sources' mtimes survive and cargo rebuilds only what changed.
+      # untracked files, refresh the index (the layer changed every file's
+      # inode, and checkout --force rewrites a file whose stat looks dirty)
+      # and check out with clean: false, so target/ and the unchanged
+      # sources' mtimes survive and cargo rebuilds only what changed.
       # Hosted runners and cold slots set no output and keep clean: true.
       - name: Reuse Compiled Seed 🌱
         id: compiled-seed
         shell: bash
         run: |
-          if [[ -n "${SOLDRIX_WORKSPACE:-}" && -d .git ]] && git clean -ffdxq -e /target; then
+          if [[ -n "${SOLDRIX_WORKSPACE:-}" && -d .git ]] && git clean -ffdxq -e /target &&
+            git update-index -q --refresh; then
             echo clean=false >> "$GITHUB_OUTPUT"
           fi
 
@@ -2313,14 +2322,17 @@ jobs:
     steps:
       # Compiled seed (forge-ci/gh-runner#293): a seeded Dell runner mounts a
       # leader's repository here (.git, sources, target/). Drop the other
-      # untracked files and check out with clean: false, so target/ and the
-      # unchanged sources' mtimes survive and cargo rebuilds only what changed.
+      # untracked files, refresh the index (the layer changed every file's
+      # inode, and checkout --force rewrites a file whose stat looks dirty)
+      # and check out with clean: false, so target/ and the unchanged
+      # sources' mtimes survive and cargo rebuilds only what changed.
       # Hosted runners and cold slots set no output and keep clean: true.
       - name: Reuse Compiled Seed 🌱
         id: compiled-seed
         shell: bash
         run: |
-          if [[ -n "${SOLDRIX_WORKSPACE:-}" && -d .git ]] && git clean -ffdxq -e /target; then
+          if [[ -n "${SOLDRIX_WORKSPACE:-}" && -d .git ]] && git clean -ffdxq -e /target &&
+            git update-index -q --refresh; then
             echo clean=false >> "$GITHUB_OUTPUT"
           fi
 
@@ -2381,14 +2393,17 @@ jobs:
     steps:
       # Compiled seed (forge-ci/gh-runner#293): a seeded Dell runner mounts a
       # leader's repository here (.git, sources, target/). Drop the other
-      # untracked files and check out with clean: false, so target/ and the
-      # unchanged sources' mtimes survive and cargo rebuilds only what changed.
+      # untracked files, refresh the index (the layer changed every file's
+      # inode, and checkout --force rewrites a file whose stat looks dirty)
+      # and check out with clean: false, so target/ and the unchanged
+      # sources' mtimes survive and cargo rebuilds only what changed.
       # Hosted runners and cold slots set no output and keep clean: true.
       - name: Reuse Compiled Seed 🌱
         id: compiled-seed
         shell: bash
         run: |
-          if [[ -n "${SOLDRIX_WORKSPACE:-}" && -d .git ]] && git clean -ffdxq -e /target; then
+          if [[ -n "${SOLDRIX_WORKSPACE:-}" && -d .git ]] && git clean -ffdxq -e /target &&
+            git update-index -q --refresh; then
             echo clean=false >> "$GITHUB_OUTPUT"
           fi
 
@@ -2455,14 +2470,17 @@ jobs:
     steps:
       # Compiled seed (forge-ci/gh-runner#293): a seeded Dell runner mounts a
       # leader's repository here (.git, sources, target/). Drop the other
-      # untracked files and check out with clean: false, so target/ and the
-      # unchanged sources' mtimes survive and cargo rebuilds only what changed.
+      # untracked files, refresh the index (the layer changed every file's
+      # inode, and checkout --force rewrites a file whose stat looks dirty)
+      # and check out with clean: false, so target/ and the unchanged
+      # sources' mtimes survive and cargo rebuilds only what changed.
       # Hosted runners and cold slots set no output and keep clean: true.
       - name: Reuse Compiled Seed 🌱
         id: compiled-seed
         shell: bash
         run: |
-          if [[ -n "${SOLDRIX_WORKSPACE:-}" && -d .git ]] && git clean -ffdxq -e /target; then
+          if [[ -n "${SOLDRIX_WORKSPACE:-}" && -d .git ]] && git clean -ffdxq -e /target &&
+            git update-index -q --refresh; then
             echo clean=false >> "$GITHUB_OUTPUT"
           fi
 
@@ -2526,14 +2544,17 @@ jobs:
     steps:
       # Compiled seed (forge-ci/gh-runner#293): a seeded Dell runner mounts a
       # leader's repository here (.git, sources, target/). Drop the other
-      # untracked files and check out with clean: false, so target/ and the
-      # unchanged sources' mtimes survive and cargo rebuilds only what changed.
+      # untracked files, refresh the index (the layer changed every file's
+      # inode, and checkout --force rewrites a file whose stat looks dirty)
+      # and check out with clean: false, so target/ and the unchanged
+      # sources' mtimes survive and cargo rebuilds only what changed.
       # Hosted runners and cold slots set no output and keep clean: true.
       - name: Reuse Compiled Seed 🌱
         id: compiled-seed
         shell: bash
         run: |
-          if [[ -n "${SOLDRIX_WORKSPACE:-}" && -d .git ]] && git clean -ffdxq -e /target; then
+          if [[ -n "${SOLDRIX_WORKSPACE:-}" && -d .git ]] && git clean -ffdxq -e /target &&
+            git update-index -q --refresh; then
             echo clean=false >> "$GITHUB_OUTPUT"
           fi
 
@@ -2599,14 +2620,17 @@ jobs:
     steps:
       # Compiled seed (forge-ci/gh-runner#293): a seeded Dell runner mounts a
       # leader's repository here (.git, sources, target/). Drop the other
-      # untracked files and check out with clean: false, so target/ and the
-      # unchanged sources' mtimes survive and cargo rebuilds only what changed.
+      # untracked files, refresh the index (the layer changed every file's
+      # inode, and checkout --force rewrites a file whose stat looks dirty)
+      # and check out with clean: false, so target/ and the unchanged
+      # sources' mtimes survive and cargo rebuilds only what changed.
       # Hosted runners and cold slots set no output and keep clean: true.
       - name: Reuse Compiled Seed 🌱
         id: compiled-seed
         shell: bash
         run: |
-          if [[ -n "${SOLDRIX_WORKSPACE:-}" && -d .git ]] && git clean -ffdxq -e /target; then
+          if [[ -n "${SOLDRIX_WORKSPACE:-}" && -d .git ]] && git clean -ffdxq -e /target &&
+            git update-index -q --refresh; then
             echo clean=false >> "$GITHUB_OUTPUT"
           fi
 

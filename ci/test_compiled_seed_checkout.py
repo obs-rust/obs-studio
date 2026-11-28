@@ -9,8 +9,9 @@ a leader job's repository mounted under its workspace: `.git`, the sources and
 `clean: true` it runs `git clean -ffdx`, which deletes `target/`. So each cargo
 job that can run on the pool (`runs-on` from `inputs.mq-heavy-labels`) first
 runs a `compiled-seed` step: on a seeded runner (`SOLDRIX_WORKSPACE` set and
-`.git` present) it removes the untracked files except `/target` and outputs
-`clean=false`. The checkout right after it passes `clean:` from that output.
+`.git` present) it removes the untracked files except `/target`, refreshes the
+index so checkout does not rewrite unchanged files (their mtimes keep cargo's
+fingerprints fresh) and outputs `clean=false`. The checkout right after it passes `clean:` from that output.
 Hosted runners and cold Dell slots have no output, so they keep `clean: true`.
 """
 
@@ -87,7 +88,7 @@ def problems() -> list[str]:
             continue
         seed = "\n".join(step(lines, steps[-1]))
         for needed in ("id: compiled-seed", "shell: bash", "SOLDRIX_WORKSPACE", "-d .git",
-                       "git clean -ffdxq -e /target", 'echo clean=false >> "$GITHUB_OUTPUT"'):
+                       "git clean -ffdxq -e /target", "git update-index -q --refresh", 'echo clean=false >> "$GITHUB_OUTPUT"'):
             if needed not in seed:
                 out.append(f"{job}: the step before the checkout lacks `{needed}`")
     return out
