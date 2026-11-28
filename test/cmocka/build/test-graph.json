@@ -17752,6 +17752,27 @@
         "OBS::native-test-cmocka"
       ]
     },
+    "test_source_default_render": {
+      "sources": [
+        "test/cmocka/test_source_default_render.c"
+      ],
+      "libraries": [
+        "OBS::libobs",
+        "OBS::native-test-cmocka"
+      ],
+      "requires": {
+        "all": [
+          "OS_LINUX",
+          "HAVE_OBS_OPENGL"
+        ]
+      },
+      "artifact_definitions": {
+        "GRAPHICS_MODULE_PATH": "OBS::libobs-opengl"
+      },
+      "watch_inputs": [
+        "libobs/data"
+      ]
+    },
     "test_source_defaults": {
       "sources": [
         "test/cmocka/test_source_defaults.c"
@@ -30366,6 +30387,15 @@
           "-a"
         ]
       ]
+    },
+    "test_source_default_render": {
+      "target": "test_source_default_render",
+      "command": [
+        "${target}"
+      ],
+      "suite": "graphics",
+      "working_directory": "${runtime}",
+      "timeout_seconds": 120
     },
     "test_source_defaults": {
       "target": "test_source_defaults",
