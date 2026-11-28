@@ -138,6 +138,9 @@
 //! enable setters (`obs_source_enable_push_to_mute()` and
 //! `obs_source_enable_push_to_talk()`, generic over the source, under its
 //! `audio_mutex`);
+//! `libobs/obs-source-push-to-enable-signal.c.h`, their signal step
+//! `obs_source_push_to_enable_signal_changed()` (the calldata and the
+//! signal handler stay C);
 //! `libobs/obs-source-refs.c.h`, the strong-reference entries
 //! `obs_source_addref()`, `obs_source_release()`, `obs_source_get_ref()` and
 //! `obs_weak_source_get_source()` (the control, the core check and the
@@ -341,6 +344,7 @@ pub mod push_delay;
 pub mod push_hotkeys;
 pub mod push_queries;
 pub mod push_to_enable;
+pub mod push_to_enable_signal;
 pub mod removed;
 pub mod render_route;
 pub mod replace_missing_file;
