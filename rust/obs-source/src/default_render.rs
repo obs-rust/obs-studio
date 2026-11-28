@@ -52,6 +52,16 @@ pub trait DefaultRender {
 /// of its passes the pass begins, the source renders with the effect and
 /// the pass ends; then the technique ends, also when it had no passes.
 pub fn default_render<R: DefaultRender>(r: &mut R, source: R::Source) {
-    // RED: not ported yet.
-    let _ = (r, source);
+    if !r.has_data(source) {
+        return;
+    }
+    let effect = r.default_effect();
+    let tech = r.draw_technique(effect);
+    let passes = r.technique_begin(tech);
+    for pass in 0..passes {
+        r.begin_pass(tech, pass);
+        r.source_render(source, effect);
+        r.end_pass(tech);
+    }
+    r.technique_end(tech);
 }

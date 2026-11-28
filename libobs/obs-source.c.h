@@ -1273,7 +1273,9 @@ static void source_render(obs_source_t *source, gs_effect_t *effect)
 }
 
 /* The static draw obs_source_default_render() makes
- * (obs-source-default-render.c.h). Hidden: no EXPORT. */
+ * (obs-source-default-render.c.h, and its fields adapter
+ * obs-source-default-render-fields.c.h for the Rust port). Hidden: no
+ * EXPORT. */
 void obs_source_default_render_source_render(obs_source_t *source, gs_effect_t *effect);
 void obs_source_default_render_source_render(obs_source_t *source, gs_effect_t *effect)
 {
