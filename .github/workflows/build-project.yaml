@@ -540,7 +540,7 @@ jobs:
           # One scope for every caller (push.yaml, ci.yml), so PRs replay
           # the verdicts master publishes (forge-ci/setup-soldr#604).
           verdict-scope: build-project
-          version: 0.9.59
+          version: 0.9.60
           build-cache: false
           # Fleet cache (forge-ci/cache): the tier that a merge_group run may
           # publish to, which actions/cache structurally cannot. Inert unless
@@ -1514,7 +1514,7 @@ jobs:
           # One scope for every caller (push.yaml, ci.yml), so PRs replay
           # the verdicts master publishes (forge-ci/setup-soldr#604).
           verdict-scope: build-project
-          version: 0.9.59
+          version: 0.9.60
           build-cache: false
           # Cook the workspace dependencies the app build compiles anyway.
           prebuild-deps-flags: --release
@@ -1840,8 +1840,8 @@ jobs:
           # One scope for every caller (push.yaml, ci.yml), so PRs replay
           # the verdicts master publishes (forge-ci/setup-soldr#604).
           verdict-scope: build-project
-          # soldr 0.9.59 embeds zccache 1.15.18 (has zackees/zccache#1937).
-          version: 0.9.59
+          # soldr 0.9.54 embeds zccache 1.15.14+ (has zackees/zccache#1937).
+          version: 0.9.60
           build-cache: false
           # Fast Gate's consumer is `cargo test`, so cook the `test` profile
           # it compiles in: a `--release` cook on core runs left that build
@@ -2154,7 +2154,7 @@ jobs:
         uses: zackees/setup-soldr@dd26c92eb35c553b208bb741326b6d54cf611436 # setup-soldr#707
         with:
           verdict-scope: build-project
-          version: 0.9.59
+          version: 0.9.60
           build-cache: false
           # Compile-only C/C++ lane; opt-in Rust linking uses a cross-target
           # release tree, not this host dev cook (#3767).
@@ -2255,7 +2255,7 @@ jobs:
           # One scope for every caller (push.yaml, ci.yml), so PRs replay
           # the verdicts master publishes (forge-ci/setup-soldr#604).
           verdict-scope: build-project
-          version: 0.9.59
+          version: 0.9.60
           build-cache: false
           # One Linux layer with Fast Gate: a second profile is a second 1.2 GB
           # entry of the `deps` family (#2661).
@@ -2362,7 +2362,7 @@ jobs:
         with:
           # Same scope and layer as rust-cross-lint, so it replays master's cache.
           verdict-scope: build-project
-          version: 0.9.59
+          version: 0.9.60
           build-cache: false
           prebuild-deps-flags: --profile dev -- --tests
           cache-key-suffix: linux-host-v3
@@ -2416,7 +2416,7 @@ jobs:
         with:
           # Same scope and layer as rust-windows-link, so it replays its cache.
           verdict-scope: build-project
-          version: 0.9.59
+          version: 0.9.60
           build-cache: false
           prebuild-deps-flags: --profile dev -- --tests
           cache-key-suffix: linux-host-v3
@@ -2500,7 +2500,7 @@ jobs:
         with:
           # Same scope and layer as rust-cross-lint, so it replays master's cache.
           verdict-scope: build-project
-          version: 0.9.59
+          version: 0.9.60
           build-cache: false
           # Cross-release archives and Corrosion use separate target trees (#5224).
           prebuild-deps: none
@@ -2556,7 +2556,7 @@ jobs:
         uses: zackees/setup-soldr@dd26c92eb35c553b208bb741326b6d54cf611436 # setup-soldr#707
         with:
           verdict-scope: build-project
-          version: 0.9.59
+          version: 0.9.60
           build-cache: false
           # Cross target tree; no host Rust consumer reuses a cook (#5844).
           prebuild-deps: none
@@ -2635,7 +2635,7 @@ jobs:
           # One scope for every caller (push.yaml, ci.yml), so PRs replay
           # the verdicts master publishes (forge-ci/setup-soldr#604).
           verdict-scope: build-project
-          version: 0.9.59
+          version: 0.9.60
           build-cache: false
           # One Linux layer with Fast Gate: a second profile is a second 1.2 GB
           # entry of the `deps` family (#2661).
@@ -2712,7 +2712,7 @@ jobs:
         uses: zackees/setup-soldr@dd26c92eb35c553b208bb741326b6d54cf611436 # setup-soldr#707
         with:
           verdict-scope: build-project
-          version: 0.9.59
+          version: 0.9.60
           build-cache: false
           prebuild-deps-flags: --profile dev -- --tests
           cache-key-suffix: linux-host-v3
@@ -2916,8 +2916,8 @@ jobs:
           # One scope for every caller (push.yaml, ci.yml), so PRs replay
           # the verdicts master publishes (forge-ci/setup-soldr#604).
           verdict-scope: build-project
-          # soldr 0.9.59 embeds zccache 1.15.18 (has zackees/zccache#1937).
-          version: 0.9.59
+          # soldr 0.9.54 embeds zccache 1.15.14+ (has zackees/zccache#1937).
+          version: 0.9.60
           build-cache: false
           prebuild-deps-flags: --profile dev -- --tests
           save-cache-remote: ${{ github.ref == 'refs/heads/master' }}
@@ -3349,7 +3349,7 @@ jobs:
           # One scope for every caller (push.yaml, ci.yml), so PRs replay
           # the verdicts master publishes (forge-ci/setup-soldr#604).
           verdict-scope: build-project
-          version: 0.9.59
+          version: 0.9.60
           build-cache: false
           # Corrosion builds Rust in its own target dir under the CMake tree,
           # so a cooked workspace target/ is loaded (12 s) and never used
@@ -3953,7 +3953,7 @@ jobs:
         with:
           # Cross-release archives and Corrosion use separate target trees (#5224).
           verdict-scope: build-project
-          version: 0.9.59
+          version: 0.9.60
           build-cache: false
           prebuild-deps: none
           cargo-registry-cache: true
@@ -4130,7 +4130,7 @@ jobs:
           verdict-scope: build-project
           # soldr 0.9.59 embeds zccache 1.15.18, which names MSVC staticlib
           # outputs <crate>-<hash>.lib (zackees/zccache#1937).
-          version: 0.9.59
+          version: 0.9.60
           build-cache: false
           # validate.sh/.ps1 build Rust with --target <triple> into
           # build/cargo-native-* and through Corrosion, so a cooked workspace
@@ -4304,7 +4304,7 @@ jobs:
           verdict-scope: build-project
           # soldr 0.9.59 embeds zccache 1.15.18, which names MSVC staticlib
           # outputs <crate>-<hash>.lib (zackees/zccache#1937).
-          version: 0.9.59
+          version: 0.9.60
           build-cache: false
           # validate.sh/.ps1 build Rust with --target <triple> into
           # build/cargo-native-* and through Corrosion, so a cooked workspace
