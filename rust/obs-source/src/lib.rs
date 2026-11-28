@@ -285,6 +285,7 @@ pub mod configurable;
 pub mod conversion_plan;
 pub mod copy_filters;
 pub mod default_flags;
+pub mod default_render;
 pub mod defaults;
 pub mod deinterlace;
 pub mod deinterlace_draw;
