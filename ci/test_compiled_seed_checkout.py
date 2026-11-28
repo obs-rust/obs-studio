@@ -36,9 +36,7 @@ SEEDED_JOBS = (
     "cross-compile",
     "rust-cross-lint",
     "rust-windows-link",
-    "rust-tests-windows-wine",
     "cmocka-link",
-    "rust-tier2-windows-wine",
     "rust-cross-lint-release",
 )
 
