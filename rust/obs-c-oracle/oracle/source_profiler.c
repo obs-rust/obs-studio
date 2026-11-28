@@ -5,7 +5,10 @@
  * fills), GPU timers and ranges (numbered handles; a timer reports the ticks
  * set when it was created), the graphics context (a depth counter;
  * obs->video.graphics is a zeroed core), the graphics task queue (runs the
- * task at once), the async timestamp, the log line and the profiler scope.
+ * task at once), the async timestamp, the log lines (the late lines of
+ * #5903 are kept as text), the source's name and owner (a name the source
+ * gets here; an async source comes from "oracle-plugin") and the profiler
+ * scope.
  * Sources are zeroed struct obs_source blocks with info.output_flags set.
  * The test drives the same operations through the Rust core with a host
  * that answers alike, so whole sequences compare (Tier 3).
@@ -16,6 +19,7 @@
  * in oracle/source_profiler_host.c. */
 
 #include <stdarg.h>
+#include <stdio.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
@@ -62,6 +66,8 @@
 #define profile_start oracle_sp_profile_start
 #define profile_end oracle_sp_profile_end
 #define blog oracle_sp_blog
+#define obs_source_get_name oracle_sp_source_name
+#define obs_source_get_owner_mod_name oracle_sp_owner_mod_name
 #define obs oracle_sp_obs
 
 /* The C file defines these without a prototype (they are non-static but
@@ -95,6 +101,10 @@ uint64_t oracle_sp_last_async_ts(const obs_source_t *source);
 void oracle_sp_profile_start(const char *name);
 void oracle_sp_profile_end(const char *name);
 void oracle_sp_blog(int log_level, const char *format, ...);
+const char *oracle_sp_source_name(const obs_source_t *source);
+const char *oracle_sp_owner_mod_name(const obs_source_t *source);
+size_t oracle_sp_take_late_lines(char *out, size_t cap);
+bool oracle_sp_sample_self(const obs_source_t *source, size_t frame, uint64_t *out, size_t cap, size_t *num);
 void oracle_sp_reset(void);
 void oracle_sp_set_clock_step(uint64_t step);
 void oracle_sp_push_time(uint64_t t);
@@ -161,6 +171,9 @@ static uint64_t sp_range_frequency;
 static long sp_context_depth;
 static long sp_context_max_depth;
 static size_t sp_warnings;
+/* The late lines (#5903), each ended by a newline */
+static struct dstr sp_late_lines;
+static unsigned sp_source_count;
 static uintptr_t sp_destroyed_timers[SP_MAX_LOG];
 static size_t sp_destroyed_timers_num;
 static uintptr_t sp_destroyed_ranges[SP_MAX_LOG];
@@ -299,6 +312,42 @@ void oracle_sp_blog(int log_level, const char *format, ...)
 {
 	if (log_level == LOG_WARNING && strcmp(format, "GPU Timers were disjoint, discarding samples.") == 0)
 		sp_warnings++;
+	if (log_level == LOG_WARNING && strcmp(format, "%s") == 0) {
+		va_list args;
+		va_start(args, format);
+		dstr_cat(&sp_late_lines, va_arg(args, const char *));
+		dstr_cat(&sp_late_lines, "\n");
+		va_end(args);
+	}
+}
+
+/* The name oracle_sp_source_new gave the source. */
+const char *oracle_sp_source_name(const obs_source_t *source)
+{
+	return source ? source->context.name : NULL;
+}
+
+/* An async source comes from a plugin, the others from libobs. */
+const char *oracle_sp_owner_mod_name(const obs_source_t *source)
+{
+	return source && (source->info.output_flags & OBS_SOURCE_ASYNC_VIDEO) == OBS_SOURCE_ASYNC_VIDEO
+		       ? "oracle-plugin"
+		       : NULL;
+}
+
+/* The late lines written since the last call, as one string. The length is
+ * returned; out gets at most cap - 1 bytes and a NUL. */
+size_t oracle_sp_take_late_lines(char *out, size_t cap)
+{
+	const size_t len = sp_late_lines.len;
+	if (cap) {
+		const size_t n = len < cap - 1 ? len : cap - 1;
+		if (n)
+			memcpy(out, sp_late_lines.array, n);
+		out[n] = 0;
+	}
+	dstr_free(&sp_late_lines);
+	return len;
 }
 
 /* ------------------------------------------------------------------------- */
@@ -315,6 +364,8 @@ void oracle_sp_reset(void)
 	gpu_enable_next = false;
 	timer_idx = 0;
 	profiler_samples = 0;
+	frame_interval = late_window = collected = 0;
+	dstr_free(&sp_late_lines);
 
 	sp_times_head = sp_times_tail = 0;
 	sp_clock = sp_clock_step = 0;
@@ -394,6 +445,9 @@ obs_source_t *oracle_sp_source_new(uint32_t output_flags)
 {
 	obs_source_t *source = bzalloc(sizeof(struct obs_source));
 	source->info.output_flags = output_flags;
+	char name[32];
+	snprintf(name, sizeof(name), "Source %u", sp_source_count++);
+	source->context.name = bstrdup(name);
 	return source;
 }
 
@@ -404,6 +458,7 @@ void oracle_sp_source_set_last_async_ts(obs_source_t *source, uint64_t ts)
 
 void oracle_sp_source_free(obs_source_t *source)
 {
+	bfree(source->context.name);
 	bfree(source);
 }
 
@@ -442,6 +497,20 @@ bool oracle_sp_sample(const obs_source_t *source, size_t frame, uint8_t *frame_i
 	*timers_num = f->render_timers.num;
 	for (size_t i = 0; i < f->render_timers.num && i < timers_cap; i++)
 		timers[i] = (uintptr_t)f->render_timers.array[i];
+	return true;
+}
+
+/* A source's self times of one frame (#5890): false when it has none. */
+bool oracle_sp_sample_self(const obs_source_t *source, size_t frame, uint64_t *out, size_t cap, size_t *num)
+{
+	struct source_samples *smp = NULL;
+	HASH_FIND_PTR(hm_samples, &source, smp);
+	if (!smp)
+		return false;
+	struct frame_sample *f = smp->frames[frame % NUM_TEXTURES];
+	*num = f->render_self.num;
+	for (size_t i = 0; i < f->render_self.num && i < cap; i++)
+		out[i] = f->render_self.array[i];
 	return true;
 }
 

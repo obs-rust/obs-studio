@@ -30,3 +30,11 @@ gs_timer_range_t *gs_timer_range_create(void)
 {
 	return NULL;
 }
+
+/* The module of a source's type (#5903) is a field of its context, which
+ * libobs's C reads; cargo test has no modules. */
+const char *obs_source_get_owner_mod_name(const obs_source_t *source)
+{
+	(void)source;
+	return NULL;
+}

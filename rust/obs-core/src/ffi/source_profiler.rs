@@ -24,7 +24,9 @@ use core::ptr;
 
 use obs_util::ffi::bmem::{bfree, bmalloc};
 
-use crate::source_profiler::{Fill, Handle, Host, ProfilerResult, RangeData, SourceProfiler};
+use crate::source_profiler::{
+    Fill, Handle, Host, ProfilerResult, RangeData, SourceLabel, SourceProfiler,
+};
 
 /// `LOG_WARNING` in `util/base.h`.
 const LOG_WARNING: c_int = 200;
@@ -37,6 +39,7 @@ const OBS_TASK_GRAPHICS: c_int = 1;
 /// is one static string, as the C's.
 static COLLECT_NAME: &core::ffi::CStr = c"source_profiler_frame_collect";
 static DISJOINT_WARNING: &core::ffi::CStr = c"GPU Timers were disjoint, discarding samples.";
+static LINE_FORMAT: &core::ffi::CStr = c"%s";
 
 static PROFILER: SourceProfiler = SourceProfiler::new();
 
@@ -105,6 +108,8 @@ unsafe extern "C" {
     fn obs_queue_task(ty: c_int, task: ObsTask, param: *mut c_void, wait: bool);
     fn obs_source_get_output_flags(source: *const c_void) -> u32;
     fn obs_source_get_last_async_ts(source: *const c_void) -> u64;
+    fn obs_source_get_name(source: *const c_void) -> *const c_char;
+    fn obs_source_get_owner_mod_name(source: *const c_void) -> *const c_char;
     fn gs_timer_create() -> *mut c_void;
     fn gs_timer_destroy(timer: *mut c_void);
     fn gs_timer_begin(timer: *mut c_void);
@@ -127,6 +132,19 @@ fn handle<T>(p: *const T) -> Handle {
 
 fn pointer(h: Handle) -> *mut c_void {
     ptr::with_exposed_provenance_mut(h)
+}
+
+/// A C string as an owned string; NULL is `None`.
+///
+/// # Safety
+/// `s` is NULL or NUL-terminated and stays live for the call.
+unsafe fn owned(s: *const c_char) -> Option<String> {
+    // SAFETY: the caller's contract.
+    (!s.is_null()).then(|| {
+        unsafe { core::ffi::CStr::from_ptr(s) }
+            .to_string_lossy()
+            .into_owned()
+    })
 }
 
 /// libobs, for the safe core. Every handle it is given came from libobs
@@ -214,6 +232,23 @@ impl Host for LibobsHost {
     fn collect_scope_end(&self) {
         // SAFETY: the same static name.
         unsafe { profile_end(COLLECT_NAME.as_ptr()) }
+    }
+    fn source_label(&self, source: Handle) -> SourceLabel {
+        // SAFETY: the source libobs is ticking, so it is live; both getters
+        // return NULL or a string the source or its module owns.
+        unsafe {
+            SourceLabel {
+                name: owned(obs_source_get_name(pointer(source))).unwrap_or_default(),
+                plugin: owned(obs_source_get_owner_mod_name(pointer(source))),
+            }
+        }
+    }
+    fn warn_late(&self, line: &str) {
+        // A name with a NUL byte cannot come from C; the line is cut there.
+        let line =
+            std::ffi::CString::new(line.split('\0').next().unwrap_or_default()).unwrap_or_default();
+        // SAFETY: "%s" with one NUL-terminated string.
+        unsafe { blog(LOG_WARNING, LINE_FORMAT.as_ptr(), line.as_ptr()) }
     }
 }
 

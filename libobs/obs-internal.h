@@ -2966,6 +2966,10 @@ extern void source_profiler_source_render_end(obs_source_t *source, uint64_t sta
 /* Remove source from profiler hashmaps */
 extern void source_profiler_remove_source(obs_source_t *source);
 
+/* The mod_name of the module that registered the source's type, or NULL
+ * (#5903) */
+extern const char *obs_source_get_owner_mod_name(const obs_source_t *source);
+
 /* Borrowed callback seam for the Rust connect-time query. */
 struct obs_output_connect_time_fields {
 	void *data;

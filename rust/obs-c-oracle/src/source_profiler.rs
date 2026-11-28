@@ -67,6 +67,16 @@ unsafe extern "C" {
     pub fn oracle_sp_set_null_handles(null_handles: bool);
     pub fn oracle_sp_context_depth() -> core::ffi::c_long;
     pub fn oracle_sp_warnings() -> usize;
+    pub fn oracle_sp_take_late_lines(out: *mut core::ffi::c_char, cap: usize) -> usize;
+    pub fn oracle_sp_source_name(source: *const c_void) -> *const core::ffi::c_char;
+    pub fn oracle_sp_owner_mod_name(source: *const c_void) -> *const core::ffi::c_char;
+    pub fn oracle_sp_sample_self(
+        source: *const c_void,
+        frame: usize,
+        out: *mut u64,
+        cap: usize,
+        num: *mut usize,
+    ) -> bool;
     pub fn oracle_sp_take_destroyed_timers(out: *mut usize, cap: usize) -> usize;
     pub fn oracle_sp_take_destroyed_ranges(out: *mut usize, cap: usize) -> usize;
     pub fn oracle_sp_source_new(output_flags: u32) -> *mut c_void;

@@ -6,6 +6,7 @@
 
 #pragma once
 
+#include <inttypes.h>
 #include <math.h>
 
 #include "obs-internal.h"

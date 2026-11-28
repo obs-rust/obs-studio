@@ -21,7 +21,19 @@ struct frame_sample {
 	uint64_t tick;
 	DARRAY(uint64_t) render_cpu;
 	DARRAY(gs_timer_t *) render_timers;
+	/* Each pass's time minus the sources rendered inside it (#5890) */
+	DARRAY(uint64_t) render_self;
 };
+
+/* The rate limit of one late line (#5903): the collection that wrote the
+ * last line, and the frames over the limit since then. */
+struct late_state {
+	bool written;
+	uint64_t last;
+	uint64_t missed;
+};
+
+#define LATE_WINDOW_SECONDS 60
 
 /* Buffer frame data collection to give GPU time to finish rendering.
  * Set to the same as the rendering buffer (NUM_TEXTURES) */
@@ -33,6 +45,13 @@ struct source_samples {
 
 	uint8_t frame_idx;
 	struct frame_sample *frames[FRAME_BUFFER_SIZE];
+
+	/* What a late line names, read at the first tick, while the source
+	 * is alive (#5903) */
+	char *name;
+	char *plugin;
+	/* video_tick and video_render */
+	struct late_state late[2];
 
 	UT_hash_handle hh;
 };
@@ -82,6 +101,16 @@ static const size_t render_times_reservation = 2;
 
 pthread_rwlock_t hm_rwlock = PTHREAD_RWLOCK_INITIALIZER;
 
+/* One render slot per pass in progress, innermost last: the time of the
+ * passes that ended inside it (#5890) */
+static DARRAY(uint64_t) render_stack;
+
+/* One frame in ns, the limit of a late line (0 before reset_video), the
+ * window in frames, and the collections so far (#5903) */
+static uint64_t frame_interval = 0;
+static uint64_t late_window = 0;
+static uint64_t collected = 0;
+
 static bool sp_enabled = false;
 static bool gpu_enabled = false;
 /* These can be set from other threads, mark them volatile */
@@ -124,6 +153,7 @@ static struct frame_sample *frame_sample_create(void)
 	struct frame_sample *smp = bzalloc(sizeof(struct frame_sample));
 	da_reserve(smp->render_cpu, render_times_reservation);
 	da_reserve(smp->render_timers, render_times_reservation);
+	da_reserve(smp->render_self, render_times_reservation);
 	return smp;
 }
 
@@ -138,6 +168,7 @@ static void frame_sample_destroy(struct frame_sample *sample)
 
 	da_free(sample->render_cpu);
 	da_free(sample->render_timers);
+	da_free(sample->render_self);
 	bfree(sample);
 }
 
@@ -158,6 +189,8 @@ static void source_samples_destroy(struct source_samples *sample)
 	for (size_t i = 0; i < FRAME_BUFFER_SIZE; i++)
 		frame_sample_destroy(sample->frames[i]);
 
+	bfree(sample->name);
+	bfree(sample->plugin);
 	bfree(sample);
 }
 
@@ -201,6 +234,8 @@ static void reset_gpu_timers(void)
 
 static void profiler_shutdown(void)
 {
+	da_free(render_stack);
+
 	struct source_samples *smp, *tmp;
 	HASH_ITER (hh, hm_samples, smp, tmp) {
 		HASH_DEL(hm_samples, smp);
@@ -243,6 +278,15 @@ void source_profiler_reset_video(struct obs_video_info *ovi)
 	double fps = ceil((double)ovi->fps_num / (double)ovi->fps_den);
 	profiler_samples = (uint64_t)(fps * 5);
 
+	if (ovi->fps_num && ovi->fps_den) {
+		frame_interval = util_mul_div64(1000000000ULL, ovi->fps_den, ovi->fps_num);
+		late_window = (uint64_t)LATE_WINDOW_SECONDS * ovi->fps_num / ovi->fps_den;
+		if (!late_window)
+			late_window = 1;
+	} else {
+		frame_interval = late_window = 0;
+	}
+
 	/* This is fine because the video thread won't be running at this point */
 	profiler_shutdown();
 }
@@ -275,6 +319,9 @@ void source_profiler_frame_begin(void)
 	if (!sp_enabled && enable_next)
 		sp_enabled = true;
 
+	/* A pass that never ended must not charge the next frame */
+	da_clear(render_stack);
+
 	if (!gpu_enabled && sp_enabled && gpu_enable_next) {
 		gpu_enabled = true;
 	} else if (gpu_enabled) {
@@ -286,6 +333,60 @@ void source_profiler_frame_begin(void)
 static inline bool is_async_video_source(const struct obs_source *source)
 {
 	return (source->info.output_flags & OBS_SOURCE_ASYNC_VIDEO) == OBS_SOURCE_ASYNC_VIDEO;
+}
+
+/* The late line (#5903), in tenths of a millisecond rounded down */
+static char *late_line(const struct source_samples *smps, const char *phase, uint64_t ns, uint64_t missed)
+{
+	const uint64_t took = ns / 100000, limit = frame_interval / 100000;
+	char more[64] = "";
+
+	if (missed == 1)
+		snprintf(more, sizeof(more), " (1 more time since the last line)");
+	else if (missed)
+		snprintf(more, sizeof(more), " (%" PRIu64 " more times since the last line)", missed);
+
+#define LATE_LINE_ARGS                                                                                          \
+	"Source '%s' (plugin: %s) took %" PRIu64 ".%" PRIu64 " ms in %s (limit %" PRIu64 ".%" PRIu64 " ms)%s", \
+		smps->name ? smps->name : "", smps->plugin ? smps->plugin : "core", took / 10, took % 10, phase,   \
+		limit / 10, limit % 10, more
+	const int len = snprintf(NULL, 0, LATE_LINE_ARGS);
+	if (len < 0)
+		return NULL;
+	char *line = bmalloc((size_t)len + 1);
+	snprintf(line, (size_t)len + 1, LATE_LINE_ARGS);
+#undef LATE_LINE_ARGS
+	return line;
+}
+
+static const char *late_phases[2] = {"video_tick", "video_render"};
+
+struct late_lines {
+	DARRAY(char *) lines;
+};
+
+static void check_late(struct source_samples *smps, const uint64_t times[2], struct late_lines *out)
+{
+	if (!frame_interval)
+		return;
+
+	for (size_t i = 0; i < 2; i++) {
+		struct late_state *state = &smps->late[i];
+
+		if (times[i] <= frame_interval)
+			continue;
+		if (state->written && collected - state->last < late_window) {
+			state->missed++;
+			continue;
+		}
+
+		char *line = late_line(smps, late_phases[i], times[i], state->missed);
+		if (line)
+			da_push_back(out->lines, &line);
+		state->written = true;
+		state->last = collected;
+		state->missed = 0;
+	}
 }
 
 static const char *source_profiler_frame_collect_name = "source_profiler_frame_collect";
@@ -313,6 +414,11 @@ void source_profiler_frame_collect(void)
 		}
 	}
 
+	/* Written after the lock is released and the context is left: blog()
+	 * runs the frontend's log handler */
+	struct late_lines late = {0};
+	collected++;
+
 	pthread_rwlock_wrlock(&hm_rwlock);
 
 	struct source_samples *smps = hm_samples;
@@ -326,6 +432,11 @@ void source_profiler_frame_collect(void)
 			smps = smps->hh.next;
 			continue;
 		}
+
+		uint64_t late_times[2] = {smp->tick, 0};
+		for (size_t idx = 0; idx < smp->render_self.num; idx++)
+			late_times[1] += smp->render_self.array[idx];
+		da_clear(smp->render_self);
 
 		struct profiler_entry *ent;
 		HASH_FIND_PTR(hm_entries, &smps->key, ent);
@@ -383,6 +494,8 @@ void source_profiler_frame_collect(void)
 			ucirclebuf_push(&ent->async_rendered_ts, ts);
 		}
 
+		check_late(smps, late_times, &late);
+
 		smps = smps->hh.next;
 	}
 
@@ -390,6 +503,12 @@ void source_profiler_frame_collect(void)
 
 	if (gpu_enabled && gpu_ready)
 		gs_leave_context();
+
+	for (size_t i = 0; i < late.lines.num; i++) {
+		blog(LOG_WARNING, "%s", late.lines.array[i]);
+		bfree(late.lines.array[i]);
+	}
+	da_free(late.lines);
 
 	/* Apply updated states for next frame */
 	if (!enable_next) {
@@ -439,6 +558,8 @@ void source_profiler_source_tick_end(obs_source_t *source, uint64_t start)
 	HASH_FIND_PTR(hm_samples, &source, smp);
 	if (!smp) {
 		smp = source_samples_create((uintptr_t)source);
+		smp->name = bstrdup(obs_source_get_name(source));
+		smp->plugin = bstrdup(obs_source_get_owner_mod_name(source));
 		HASH_ADD_PTR(hm_samples, key, smp);
 	} else {
 		/* Advance index here since tick happens first and only once
@@ -461,6 +582,8 @@ uint64_t source_profiler_source_render_begin(gs_timer_t **timer)
 		*timer = NULL;
 	}
 
+	const uint64_t children = 0;
+	da_push_back(render_stack, &children);
 	return os_gettime_ns();
 }
 
@@ -473,11 +596,21 @@ void source_profiler_source_render_end(obs_source_t *source, uint64_t start, gs_
 
 	const uint64_t delta = os_gettime_ns() - start;
 
+	uint64_t children = 0;
+	if (render_stack.num) {
+		children = render_stack.array[render_stack.num - 1];
+		da_pop_back(render_stack);
+	}
+	if (render_stack.num)
+		render_stack.array[render_stack.num - 1] += delta;
+	const uint64_t own = delta > children ? delta - children : 0;
+
 	struct source_samples *smp;
 	HASH_FIND_PTR(hm_samples, &source, smp);
 
 	if (smp) {
 		da_push_back(smp->frames[smp->frame_idx]->render_cpu, &delta);
+		da_push_back(smp->frames[smp->frame_idx]->render_self, &own);
 		if (timer) {
 			da_push_back(smp->frames[smp->frame_idx]->render_timers, &timer);
 		}
@@ -639,3 +772,4 @@ profiler_result_t *source_profiler_get_result(obs_source_t *source)
 
 /* File-local macros (BUILD.md): out of the next file in the unity group. */
 #undef FRAME_BUFFER_SIZE
+#undef LATE_WINDOW_SECONDS
