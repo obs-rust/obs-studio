@@ -78,6 +78,22 @@ pub trait Source {
 
 /// `process_media_actions(source)`.
 pub fn process<S: Source>(source: &mut S) {
-    let _ = source;
-    todo!("process_media_actions")
+    loop {
+        let action = source.pop().unwrap_or(Action::NONE);
+        let dispatch = media_admission::dispatch(action.action_type);
+        match dispatch {
+            Dispatch::Return => return,
+            Dispatch::PlayPause => source.play_pause(action.pause),
+            Dispatch::Restart => source.restart(),
+            Dispatch::Stop => source.stop(),
+            Dispatch::Next => source.next(),
+            Dispatch::Previous => source.previous(),
+            Dispatch::SetTime => source.set_time(action.ms),
+            Dispatch::Skip => {}
+        }
+        let pause = media_admission::signal_reads_pause(Some(dispatch)) && action.pause;
+        if let Some(signal) = media_admission::signal(Some(dispatch), pause) {
+            source.signal(signal);
+        }
+    }
 }

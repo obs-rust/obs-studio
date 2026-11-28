@@ -66,6 +66,7 @@ pub mod source_icon_type;
 pub mod source_identity_getters;
 pub mod source_info_lookup;
 pub mod source_interaction;
+pub mod source_media_actions;
 pub mod source_media_admission;
 pub mod source_media_controls;
 pub mod source_missing_files_getter;
