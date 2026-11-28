@@ -518,9 +518,9 @@ not get a line.
   [#5769](https://github.com/obs-rust/obs-studio/issues/5769), PR
   [#5774](https://github.com/obs-rust/obs-studio/pull/5774).
 - **Source profiler setting.** Settings → Advanced → General can turn on
-  the per-source profiler ("Measure the render time of each source", and
-  optionally GPU time), with no restart; it is off by default. The log
-  records whether it is on. The profiler also keeps each source's own render
+  the per-source profiler ("Measure the render time of each source", CPU
+  time), with no restart; it is off by default. The log records whether it
+  is on. The profiler also keeps each source's own render
   time, without the sources drawn inside a scene or below a filter, for
   the plugin diagnostics of
   [#4513](https://github.com/obs-rust/obs-studio/discussions/4513). *All*,

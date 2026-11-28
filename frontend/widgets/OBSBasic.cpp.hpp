@@ -1431,13 +1431,11 @@ static inline enum video_colorspace GetVideoColorSpaceFromName(const char *name)
 
 void OBSBasic::ApplySourceProfilerSettings()
 {
-	config_t *config = App()->GetUserConfig();
-	bool enable = config_get_bool(config, "General", "SourceProfiler");
-	/* Both apply at the next frame; GPU timing needs the profiler on. */
+	bool enable = config_get_bool(App()->GetUserConfig(), "General", "SourceProfiler");
+	/* Applies at the next frame. CPU time only: GPU timing leaks while it
+	 * runs (#5892), so nothing turns it on. */
 	source_profiler_enable(enable);
-	bool gpu = enable && config_get_bool(config, "General", "SourceProfilerGPU");
-	source_profiler_gpu_enable(gpu);
-	blog(LOG_INFO, "Source profiler: %s", gpu ? "CPU and GPU" : enable ? "CPU" : "off");
+	blog(LOG_INFO, "Source profiler: %s", enable ? "on (CPU)" : "off");
 }
 
 int OBSBasic::ResetVideo()
