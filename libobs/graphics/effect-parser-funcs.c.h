@@ -15,7 +15,7 @@
     along with this program.  If not, see <http://www.gnu.org/licenses/>.
 ******************************************************************************/
 
-#include "libobs/build/libobs-effect-parser-funcs.pch.h"
+#include "libobs/build/libobs-ported-effect-parser-funcs.pch.h"
 
 struct ep_struct *ep_getstruct(struct effect_parser *ep, const char *name)
 {

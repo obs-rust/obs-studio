@@ -940,7 +940,7 @@ unsafe fn dstr_reserve(d: &mut dstr, new_size: usize) {
 /// # Safety
 ///
 /// As for [`dstr_reserve`]; `bytes` is not in `d`'s buffer.
-unsafe fn dstr_append(d: &mut dstr, bytes: &[u8]) {
+pub(crate) unsafe fn dstr_append(d: &mut dstr, bytes: &[u8]) {
     let new_len = d.len.saturating_add(bytes.len());
     // SAFETY: the caller's contract; the buffer then holds new_len + 1
     // bytes.

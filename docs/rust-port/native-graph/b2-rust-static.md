@@ -49,6 +49,7 @@ this is not a claim that their dependencies cannot be supported:
 - `test_deinterlace_select_steps_rust` — outside this eight-suite batch.
 - `test_effect_param_types_steps_rust` — outside this eight-suite batch.
 - `test_effect_parser_blocks_rust` — outside this eight-suite batch.
+- `test_effect_parser_funcs_rust` — outside this eight-suite batch.
 - `test_effect_parser_lifecycle_rust` — outside this eight-suite batch.
 - `test_effect_parser_params_rust` — outside this eight-suite batch.
 - `test_effect_parser_passes_rust` — outside this eight-suite batch.
