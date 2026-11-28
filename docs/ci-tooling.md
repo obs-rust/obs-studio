@@ -93,7 +93,7 @@ What not to do:
 Known pitfall: zccache has replayed stale Rust compiler output. Both the build
 and release workflows set `SOLDR_RUSTC_WRAPPER=none` for setup/cook and native
 Rust consumers; the local gate sets it too (`OBS_GATE_ZCCACHE=1` opts back in
-locally). Pinned soldr 0.9.58 defaults to the managed wrapper without this
+locally). Pinned soldr 0.9.59 defaults to the managed wrapper without this
 override, and [zccache#1943](https://github.com/zackees/zccache/issues/1943)
 remains unresolved. This safeguard preserves standalone C/C++ compiler
 caching and soldr cook/target archives. All seven setup-soldr callsites also
@@ -169,7 +169,7 @@ input header's recorded mtime before clang loads it; real content changes
 remain subject to clang's validation. This fixes `#pragma once` redefinitions
 after touches or checkouts without relaxing PCH validation.
 
-The pinned soldr 0.9.58 embeds zccache 1.15.18, including the wrapper
+The pinned soldr 0.9.59 embeds zccache 1.15.18, including the wrapper
 selected by the optional `ENABLE_ZCCACHE` CMake module. Updating the standalone
 installer alone does not update that embedded wrapper. Matching the versions
 does not establish Rust compiler-cache correctness: the Rust wrapper bypass
@@ -2065,7 +2065,7 @@ are unchanged.
 ### reld links the Linux test binaries (#5843)
 
 On a Linux host the gate sets `SOLDR_LINKER=reld` for the native test build
-(`local_gate.native_linker_env`); soldr 0.9.58 fetches its pinned reld 0.2.3.
+(`local_gate.native_linker_env`); soldr 0.9.59 fetches its pinned reld 0.2.3.
 Measured on the same objects (heavily loaded host, minimum of 6 relinks): the 189 MB
 `obs-tests-core` debug binary links in 0.89 s wall and 0.11 s CPU against
 rust-lld's 2.61 s and 2.32 s; the 3.7 MB `obs-tests-preflight` binary is a wash
