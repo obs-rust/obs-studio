@@ -68,14 +68,20 @@ pub trait FilterDraw {
 /// looked up (NULL for an unknown name, still handed on) and begun once; in
 /// each of its passes the target renders between the pass begin and end;
 /// then the technique ends, also with no passes.
-#[expect(clippy::todo, reason = "RED: the port lands in the next commit")]
 pub fn render_bypass<D: FilterDraw>(
-    _d: &mut D,
-    _target: D::Source,
-    _effect: D::Effect,
-    _tech_name: D::Name,
+    d: &mut D,
+    target: D::Source,
+    effect: D::Effect,
+    tech_name: D::Name,
 ) {
-    todo!()
+    let tech = d.technique(effect, tech_name);
+    let passes = d.technique_begin(tech);
+    for pass in 0..passes {
+        d.begin_pass(tech, pass);
+        d.video_render(target);
+        d.end_pass(tech);
+    }
+    d.technique_end(tech);
 }
 
 /// `render_filter_tex(tex, effect, width, height, tech_name)`: the technique
@@ -84,14 +90,35 @@ pub fn render_bypass<D: FilterDraw>(
 /// set as the image (the sRGB setter when linear), the technique is begun
 /// and each pass draws the texture as an unflipped `width` x `height`
 /// sprite; the technique ends and the framebuffer's sRGB state is put back.
-#[expect(clippy::todo, reason = "RED: the port lands in the next commit")]
 pub fn render_tex<D: FilterDraw>(
-    _d: &mut D,
-    _tex: D::Texture,
-    _effect: D::Effect,
-    _width: u32,
-    _height: u32,
-    _tech_name: D::Name,
+    d: &mut D,
+    tex: D::Texture,
+    effect: D::Effect,
+    width: u32,
+    height: u32,
+    tech_name: D::Name,
 ) {
-    todo!()
+    let tech = d.technique(effect, tech_name);
+    let image = d.image_param(effect);
+
+    let linear_srgb = d.linear_srgb();
+
+    let previous = d.framebuffer_srgb_enabled();
+    d.enable_framebuffer_srgb(linear_srgb);
+
+    if linear_srgb {
+        d.set_texture_srgb(image, tex);
+    } else {
+        d.set_texture(image, tex);
+    }
+
+    let passes = d.technique_begin(tech);
+    for pass in 0..passes {
+        d.begin_pass(tech, pass);
+        d.draw_sprite(tex, 0, width, height);
+        d.end_pass(tech);
+    }
+    d.technique_end(tech);
+
+    d.enable_framebuffer_srgb(previous);
 }
