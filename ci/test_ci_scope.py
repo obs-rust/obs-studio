@@ -317,6 +317,7 @@ class CiScopeTest(unittest.TestCase):
             "rust-cross-lint", "rust-cross-lint-release", "rust-tests-macos-build",
             "rust-linux-tier2-build", "rust-linux-tier2", "rust-windows-link", "cmocka-link",
             "rust-tests-linux", "cross-compile", "linux-qt-frontend",
+            "rust-tier2-macos-build",
         }
         routed = heavy  # the two Wine jobs are pinned hosted (#5867, test_mq_runner_routing.py)
         light = {
