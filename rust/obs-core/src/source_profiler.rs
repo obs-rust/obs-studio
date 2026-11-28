@@ -706,6 +706,13 @@ impl SourceProfiler {
         }
     }
 
+    /// At `obs_shutdown()`, while the graphics context still exists: turns
+    /// the profiler off and destroys every sample, timer and range (#5892).
+    pub fn free<H: Host>(&self, host: &H) {
+        let _ = host;
+        todo!("#5892")
+    }
+
     /// `source_profiler_remove_source`: whether to queue
     /// [`SourceProfiler::delete_source`] on the graphics thread.
     pub fn should_queue_removal(&self) -> bool {
