@@ -1272,21 +1272,14 @@ static void source_render(obs_source_t *source, gs_effect_t *effect)
 	source_profiler_source_render_end(source, start, timer);
 }
 
-void obs_source_default_render(obs_source_t *source)
+/* The static draw obs_source_default_render() makes
+ * (obs-source-default-render.c.h, and its fields adapter
+ * obs-source-default-render-fields.c.h for the Rust port). Hidden: no
+ * EXPORT. */
+void obs_source_default_render_source_render(obs_source_t *source, gs_effect_t *effect);
+void obs_source_default_render_source_render(obs_source_t *source, gs_effect_t *effect)
 {
-	if (source->context.data) {
-		gs_effect_t *effect = obs->video.default_effect;
-		gs_technique_t *tech = gs_effect_get_technique(effect, "Draw");
-		size_t passes, i;
-
-		passes = gs_technique_begin(tech);
-		for (i = 0; i < passes; i++) {
-			gs_technique_begin_pass(tech, i);
-			source_render(source, effect);
-			gs_technique_end_pass(tech);
-		}
-		gs_technique_end(tech);
-	}
+	source_render(source, effect);
 }
 
 _Static_assert(sizeof(enum obs_source_type) == sizeof(int), "enum obs_source_type is passed as int");

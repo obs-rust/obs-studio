@@ -51,6 +51,8 @@ mod canonical_source_canvas_getter_swap_is_registered;
 mod canonical_source_configurable_swap_is_registered;
 #[path = "native/registration/canonical_source_copy_filters_swap_is_registered.rs"]
 mod canonical_source_copy_filters_swap_is_registered;
+#[path = "native/registration/canonical_source_default_render_swap_is_registered.rs"]
+mod canonical_source_default_render_swap_is_registered;
 #[path = "native/registration/canonical_source_defaults_swap_is_registered.rs"]
 mod canonical_source_defaults_swap_is_registered;
 #[path = "native/registration/canonical_source_draw_swap_is_registered.rs"]

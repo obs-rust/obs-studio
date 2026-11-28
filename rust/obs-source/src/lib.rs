@@ -32,6 +32,9 @@
 //! colour space query routing of `obs_source_get_color_space()`;
 //! `libobs/obs-source-conversion-plan.c.h`, the async video GPU conversion
 //! plan (convert type, planes, technique and linear output);
+//! `libobs/obs-source-default-render.c.h`, `obs_source_default_render()`
+//! (the data check, the default effect, the technique and pass calls and
+//! the source's render stay in a C fields adapter);
 //! the rest of `libobs/obs-source-deinterlace.c.h`, the deinterlace of an
 //! async source (the frame take of `deinterlace_process_last_frame()`, the
 //! texture update, the render and the mode and field-order setters,
@@ -285,6 +288,7 @@ pub mod configurable;
 pub mod conversion_plan;
 pub mod copy_filters;
 pub mod default_flags;
+pub mod default_render;
 pub mod defaults;
 pub mod deinterlace;
 pub mod deinterlace_draw;

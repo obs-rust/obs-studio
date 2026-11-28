@@ -59,6 +59,8 @@ mod copy_filters;
 mod copy_filters_parity;
 mod default_flags;
 mod default_flags_parity;
+mod default_render;
+mod default_render_parity;
 mod defaults;
 mod defaults_parity;
 mod deinterlace;
