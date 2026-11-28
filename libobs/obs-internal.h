@@ -2905,6 +2905,7 @@ extern enum obs_module_load_state obs_service_module_load_state(obs_module_t *mo
 extern obs_service_t *obs_service_context_new(const char *name, obs_data_t *settings, obs_data_t *hotkey_data,
 					      bool private);
 extern void obs_service_set_info(obs_service_t *service, const struct obs_service_info *info);
+extern void obs_service_set_owner(obs_service_t *service, const char *id);
 extern void obs_service_set_plugin_data(obs_service_t *service, void *data);
 extern void obs_service_context_insert(obs_service_t *service);
 extern void obs_service_context_remove(obs_service_t *service);

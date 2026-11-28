@@ -2510,6 +2510,10 @@ area.
   (`<service>/DockSizes`, a new key that upstream OBS ignores). Before, each
   login started that layout without its dock sizes. *All*, 2026-11-22. Issue
   [#5455](https://github.com/obs-rust/obs-studio/issues/5455).
+- The Plugin Manager lists the sources, outputs, encoders and services that a
+  plugin registers after all plugins have loaded (in `obs_module_post_load`)
+  under that plugin. Before, they belonged to no plugin. *All*, 2026-11-28.
+  Issue [#5879](https://github.com/obs-rust/obs-studio/issues/5879).
 
 ### Scripting
 

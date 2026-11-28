@@ -399,6 +399,9 @@ pub trait Lifecycle {
     ) -> Option<Self::Svc>;
     /// Copies `info` into the service.
     fn set_info(&self, service: Self::Svc, info: Self::Info);
+    /// Records the module that registered `id` as the service's owner
+    /// (#5879).
+    fn set_owner(&self, service: Self::Svc, id: Self::Str);
     /// The type's `create(settings, service)`, required at registration.
     fn call_create(&self, service: Self::Svc) -> Option<Self::Ptr>;
     fn set_plugin_data(&self, service: Self::Svc, data: Option<Self::Ptr>);
@@ -479,6 +482,7 @@ pub fn create<L: Lifecycle>(
     };
     let service = o.context_new(name, settings, hotkey_data, private)?;
     o.set_info(service, info);
+    o.set_owner(service, id);
     let data = o.call_create(service);
     o.set_plugin_data(service, data);
     if data.is_none() {

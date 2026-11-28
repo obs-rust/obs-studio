@@ -37,6 +37,12 @@ obs_service_t *obs_service_context_new(const char *name, obs_data_t *settings, o
 	return service;
 }
 
+/* The module that registered the service's type (#5879). */
+void obs_service_set_owner(obs_service_t *service, const char *id)
+{
+	service->context.owner = obs_service_get_module(id);
+}
+
 void obs_service_context_insert(obs_service_t *service)
 {
 	obs_context_init_control(&service->context, service, (obs_destroy_cb)obs_service_destroy);

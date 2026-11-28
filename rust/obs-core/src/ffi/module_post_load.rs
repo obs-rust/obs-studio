@@ -1,4 +1,5 @@
 //! Thin ABI bridge using the existing opaque module-list seam.
+use super::module_init::loadingModule;
 use super::module_lists::{Libobs, Module, Seam};
 use crate::module_post_load::{PostLoad, post_load};
 use core::ffi::c_void;
@@ -20,9 +21,15 @@ impl PostLoad for Seam<Libobs> {
         // record reference or callback-field reference survives a callback.
         unsafe { obs_module_post_load_callback(module.as_ptr()) }
     }
-    fn call(&mut self, callback: Callback) {
-        // SAFETY: the adapter returned the live module's optional plugin hook.
-        unsafe { callback() };
+    fn call(&mut self, module: Module, callback: Callback) {
+        // SAFETY: OBS serializes module loading and post-load, and with them
+        // the loading-module global; the adapter returned the live module's
+        // optional plugin hook.
+        unsafe {
+            loadingModule = module.as_ptr();
+            callback();
+            loadingModule = core::ptr::null_mut();
+        }
     }
 }
 

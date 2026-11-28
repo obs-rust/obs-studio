@@ -130,6 +130,14 @@ obs_service_t *obs_service_context_new(const char *name, obs_data_t *settings, o
  * port's now (#3840); both sides call them, so the lifecycle trace no
  * longer records them. */
 
+/* libobs's hidden owner step (#5879), which both sides call after
+ * set_info: the module of the C original's registry lookup. Not traced,
+ * as set_info. */
+void obs_service_set_owner(obs_service_t *service, const char *id)
+{
+	service->context.owner = obs_service_get_module(id);
+}
+
 /* obs_context_init_control()'s control object, then the insert. */
 void obs_service_context_insert(obs_service_t *service)
 {
