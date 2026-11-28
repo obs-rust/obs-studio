@@ -94,6 +94,36 @@ pub trait Host {
     /// `profile_start` / `profile_end` of `source_profiler_frame_collect`.
     fn collect_scope_begin(&self);
     fn collect_scope_end(&self);
+
+    /// A source's name and the module that registered its type, read while
+    /// the source is alive: at its first profiled tick (#5903). The
+    /// collection runs a frame later, when the source can already be gone.
+    fn source_label(&self, _source: Handle) -> SourceLabel {
+        SourceLabel::default()
+    }
+    /// A [`late_line`] (`blog(LOG_WARNING, ...)`).
+    fn warn_late(&self, _line: &str) {}
+}
+
+/// Seconds between two lines about the same source and phase (#5903).
+pub const LATE_WINDOW_SECONDS: u64 = 60;
+
+/// What a [`late_line`] names: the source and its plugin, the module file
+/// name without the extension (`mod_name`). `None` is a type libobs itself
+/// registers.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SourceLabel {
+    pub name: String,
+    pub plugin: Option<String>,
+}
+
+/// The line for a source that took longer than one frame in `phase`
+/// (`video_tick` or `video_render`), times in ns, printed in tenths of a
+/// millisecond rounded down. `missed` counts the frames over the limit
+/// since the last line, which the rate limit did not write.
+pub fn late_line(label: &SourceLabel, phase: &str, ns: u64, limit_ns: u64, missed: u64) -> String {
+    let _ = (label, phase, ns, limit_ns, missed);
+    todo!("#5903")
 }
 
 /// `struct ucirclebuf`: the most recent `capacity` values; older ones are
