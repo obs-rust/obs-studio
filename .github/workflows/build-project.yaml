@@ -3827,7 +3827,7 @@ jobs:
         with:
           # Cross-release archives and Corrosion use separate target trees (#5224).
           verdict-scope: build-project
-          version: 0.9.54
+          version: 0.9.59
           build-cache: false
           prebuild-deps: none
           cargo-registry-cache: true
