@@ -24,6 +24,9 @@ if [[ ! -f "${root}/.obs-wine-ready" ]]; then
   sudo chown -R "$(id -u):$(id -g)" "${debs}"
   for deb in "${debs}"/*.deb; do
     dpkg -x "${deb}" "${root}"
+    # wineserver reads its nls tables only from absolute /usr/share/wine/nls (the relocated
+    # copy is not found, run 46143438975); they are 11 MB, so put just that package on /.
+    case "${deb##*/}" in wine-common_*) sudo dpkg -x "${deb}" / ;; esac
     rm -f "${deb}" # keep the footprint to one copy
   done
   # wineserver/ntdll find nls data relative to the binary using the build-time BINDIR; cover
