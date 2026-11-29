@@ -534,6 +534,13 @@ not get a line.
   line a minute for each source and phase, with a count of the others.
   *All*, pending merge. Issue
   [#5903](https://github.com/obs-rust/obs-studio/issues/5903).
+- **GPU time of each source on OpenGL.** The per-source profiler's GPU
+  timing (for example in a source profiler dock) now gives each source's
+  GPU render time with the OpenGL renderer too; before, it was always 0
+  there. Where the driver has no timestamp queries (macOS), OBS times with
+  chained elapsed-time queries; the log says which. *Linux, macOS*,
+  pending merge. Issue
+  [#5924](https://github.com/obs-rust/obs-studio/issues/5924).
 
 ### Stability
 

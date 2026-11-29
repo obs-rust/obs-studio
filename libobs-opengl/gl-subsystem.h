@@ -437,8 +437,32 @@ static inline void samplerstate_release(gs_samplerstate_t *ss)
 		bfree(ss);
 }
 
+/* GPU timers (#5924). The source profiler reads a frame's timers only when
+ * the frame has a timer range, so the module always creates ranges. A timer
+ * is two GL_TIMESTAMP queries, or, when the driver has no timestamp queries
+ * (GL_QUERY_COUNTER_BITS is 0, as on macOS) or OBS_GL_TIMER_ELAPSED is set, a
+ * pair of boundaries in its range's chain: from range begin to range end, one
+ * GL_TIME_ELAPSED query is always running, and every timer begin and end ends
+ * it and starts the next (elapsed queries cannot nest, timers do). A timer's
+ * time is the sum of the segments between its boundaries. */
 struct gs_timer {
+	gs_device_t *device;
 	GLuint queries[2];
+	/* Chained: the range run the timer belongs to (0: none) and the
+	 * segments its begin and end start; end is SIZE_MAX until it ends. */
+	uint64_t run;
+	size_t begin, end;
+};
+
+struct gs_timer_range {
+	gs_device_t *device;
+	/* Chained: one GL_TIME_ELAPSED query per segment, reused by each run */
+	DARRAY(GLuint) queries;
+	size_t segments;
+	uint64_t run;
+	/* sums.array[i]: ns of segments 0 to i - 1, after get_data */
+	DARRAY(uint64_t) sums;
+	bool resolved;
 };
 
 struct gs_shader_param {
@@ -657,6 +681,13 @@ struct gs_device {
 	DARRAY(struct matrix4) proj_stack;
 
 	struct fbo_info *cur_fbo;
+
+	/* GPU timers: chained time-elapsed queries instead of timestamps, the
+	 * range whose chain runs, the last run number, and the live ranges. */
+	bool timer_chain;
+	struct gs_timer_range *cur_timer_range;
+	uint64_t timer_run;
+	DARRAY(struct gs_timer_range *) timer_ranges;
 };
 
 typedef void *gs_sync;
