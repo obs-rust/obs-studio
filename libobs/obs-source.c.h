@@ -968,55 +968,10 @@ static inline void obs_source_draw_texture(struct obs_source *source, gs_effect_
 	gs_enable_framebuffer_srgb(previous);
 }
 
-static void recreate_async_texture(obs_source_t *source, enum gs_color_format format)
-{
-	uint32_t cx = gs_texture_get_width(source->async_textures[0]);
-	uint32_t cy = gs_texture_get_height(source->async_textures[0]);
-	gs_texture_destroy(source->async_textures[0]);
-	source->async_textures[0] = gs_texture_create(cx, cy, format, 1, NULL, GS_DYNAMIC);
-}
-
-static inline void check_to_swap_bgrx_bgra(obs_source_t *source, struct obs_source_frame *frame)
-{
-	enum gs_color_format format = gs_texture_get_color_format(source->async_textures[0]);
-	const int swap = obs_source_async_upload_bgr_swap((int)format, (int)frame->format);
-	if (swap != GS_UNKNOWN)
-		recreate_async_texture(source, (enum gs_color_format)swap);
-}
-
-static void obs_source_update_async_video(obs_source_t *source)
-{
-	if (!source->async_rendered) {
-		source->async_rendered = true;
-
-		struct obs_source_frame *frame = obs_source_get_frame(source);
-		if (frame) {
-			check_to_swap_bgrx_bgra(source, frame);
-
-			/* async_unbuffered is set without a lock: read it only
-			 * where it was, for a decoupled source */
-			const bool decoupled = source->async_decoupled;
-			const bool unbuffered = obs_source_async_upload_reanchor_reads_unbuffered(decoupled) &&
-						source->async_unbuffered;
-			if (obs_source_async_upload_reanchor(decoupled, unbuffered)) {
-				pthread_mutex_lock(&source->audio_buf_mutex);
-				source->timing_adjust =
-					obs_video_stats_frame_time(&obs->video.stats) - frame->timestamp;
-				source->timing_set = true;
-				pthread_mutex_unlock(&source->audio_buf_mutex);
-			}
-
-			if (source->async_update_texture) {
-				update_async_textures(source, frame, source->async_textures, source->async_texrender);
-				source->async_update_texture = false;
-				os_atomic_set_bool(&source->async_textures_stale, false);
-			}
-
-			source->async_last_rendered_ts = frame->timestamp;
-			obs_source_release_frame(source, frame);
-		}
-	}
-}
+/* obs_source_update_async_video(), run by source_render_video() below, and
+ * its check_to_swap_bgrx_bgra() and recreate_async_texture() steps are in
+ * obs-source-async-update.c.h (#5938); no EXPORT. */
+void obs_source_update_async_video(obs_source_t *source);
 
 static void rotate_async_video(obs_source_t *source, long rotation)
 {

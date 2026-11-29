@@ -1,0 +1,5 @@
+# obs-source-async-update.c.h (#5938): what source_render_video() runs once
+# per render for an async source before it draws, with its
+# check_to_swap_bgrx_bgra() and recreate_async_texture() steps. Declared in
+# obs-source.c.h without EXPORT, so the shim stays hidden.
+obs_source_update_async_video

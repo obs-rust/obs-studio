@@ -20,6 +20,8 @@ mod async_rotation;
 mod async_rotation_parity;
 mod async_tick;
 mod async_tick_parity;
+mod async_update;
+mod async_update_parity;
 mod async_upload;
 mod async_upload_parity;
 mod audio_active;
