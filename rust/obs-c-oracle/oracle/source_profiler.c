@@ -433,6 +433,8 @@ void oracle_sp_reset(void)
 	dstr_free(&sp_late_lines);
 	dstr_free(&sp_info_lines);
 	plugin_totals_clear();
+	setting_enable = setting_gpu = run_active = run_gpu = false;
+	video_fps_num = video_fps_den = 0;
 	sp_run_finished = 0;
 
 	sp_times_head = sp_times_tail = 0;

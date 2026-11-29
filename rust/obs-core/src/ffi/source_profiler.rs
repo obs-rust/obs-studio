@@ -24,8 +24,12 @@ use core::ptr;
 
 use obs_util::ffi::bmem::{bfree, bmalloc};
 
+use obs_callback::ffi::calldata::calldata;
+use obs_callback::ffi::signal::{signal_handler, signal_handler_signal};
+
 use crate::source_profiler::{
-    Fill, Handle, Host, ProfilerResult, RangeData, SourceLabel, SourceProfiler,
+    Fill, Handle, Host, ProfilerResult, RangeData, SourceLabel, SourceProfiler, results_json,
+    status_json,
 };
 
 /// `LOG_WARNING` in `util/base.h`.
@@ -252,6 +256,24 @@ impl Host for LibobsHost {
         // SAFETY: "%s" with one NUL-terminated string.
         unsafe { blog(LOG_WARNING, LINE_FORMAT.as_ptr(), line.as_ptr()) }
     }
+    fn run_finished(&self) {
+        let mut data = calldata {
+            stack: ptr::null_mut(),
+            size: 0,
+            capacity: 0,
+            fixed: false,
+        };
+        // SAFETY: the core's global signal handler, live while libobs runs
+        // (the graphics thread calls this); a signal without parameters.
+        unsafe {
+            let handler = super::global_getters::obs_get_signal_handler();
+            signal_handler_signal(
+                handler.cast::<signal_handler>(),
+                c"source_profiler_run_finished".as_ptr(),
+                &mut data,
+            );
+        }
+    }
     fn info(&self, line: &str) {
         // A plugin name with a NUL byte cannot come from C; cut there.
         let line =
@@ -426,4 +448,46 @@ pub unsafe extern "C" fn source_profiler_get_result(source: *mut c_void) -> *mut
         return ptr::null_mut();
     }
     ret
+}
+
+/// A `bmalloc`'d, NUL-terminated copy of a JSON text (it has no NUL).
+fn json_copy(text: &str) -> *mut c_char {
+    let bytes = text.as_bytes();
+    let Some(size) = bytes.len().checked_add(1) else {
+        return ptr::null_mut();
+    };
+    // SAFETY: `bmalloc` returns `size` writable bytes (it aborts on
+    // failure), which hold the copy and its NUL.
+    unsafe {
+        let out = bmalloc(size).cast::<u8>();
+        ptr::copy_nonoverlapping(bytes.as_ptr(), out, bytes.len());
+        *out.add(bytes.len()) = 0;
+        out.cast()
+    }
+}
+
+/// Same contract as C `source_profiler_run_start` (#5939).
+#[unsafe(no_mangle)]
+pub extern "C" fn source_profiler_run_start(gpu: bool, seconds: u32) -> bool {
+    PROFILER.run_start(gpu, seconds)
+}
+
+/// Same contract as C `source_profiler_run_stop` (#5939).
+#[unsafe(no_mangle)]
+pub extern "C" fn source_profiler_run_stop() {
+    PROFILER.run_stop();
+}
+
+/// Same contract as C `source_profiler_run_status_json` (#5939): a
+/// `bmalloc`'d JSON object the caller frees with `bfree`.
+#[unsafe(no_mangle)]
+pub extern "C" fn source_profiler_run_status_json() -> *mut c_char {
+    json_copy(&status_json(&PROFILER.run_status()))
+}
+
+/// Same contract as C `source_profiler_run_results_json` (#5939): a
+/// `bmalloc`'d JSON object the caller frees with `bfree`.
+#[unsafe(no_mangle)]
+pub extern "C" fn source_profiler_run_results_json() -> *mut c_char {
+    json_copy(&results_json(&PROFILER.run_results()))
 }

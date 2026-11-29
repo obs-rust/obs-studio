@@ -131,9 +131,56 @@ struct plugin_total {
 	bool frame_late;
 };
 
-static DARRAY(struct plugin_total) plugin_totals;
-static uint64_t totals_frames = 0;
+/* A set of plugin totals: the session's (#5936) and a run's (#5939) */
+struct totals_set {
+	DARRAY(struct plugin_total) slots;
+	uint64_t frames;
+};
+
+static struct totals_set session_totals;
 static void plugin_totals_write(void);
+
+/* A source's totals in a run (#5939), with the name it was profiled with */
+struct run_source {
+	char *name;
+	char *plugin;
+	uint64_t render_sum;
+	uint64_t render_max;
+	uint64_t tick_sum;
+	uint64_t late_frames;
+	/* The source was removed during the run */
+	bool removed;
+};
+
+/* The run slot of each source that has samples and is not removed */
+struct run_handle {
+	uintptr_t key;
+	size_t idx;
+	UT_hash_handle hh;
+};
+
+/* The active or last run (#5939). Other threads start, stop and read it,
+ * so it is under run_mutex. */
+static pthread_mutex_t run_mutex = PTHREAD_MUTEX_INITIALIZER;
+static bool run_is_active = false;
+static bool run_with_gpu = false;
+/* Profiled frames that end a timed run; 0 runs until stopped */
+static uint64_t run_target = 0;
+static struct totals_set run_totals;
+static DARRAY(struct run_source) run_sources;
+static struct run_handle *run_handles = NULL;
+static void run_clear(void);
+
+/* What the setting asks for (source_profiler_enable and _gpu_enable), and
+ * what an active run asks for (#5939). The profiler is on while either
+ * asks. */
+static volatile bool setting_enable = false;
+static volatile bool setting_gpu = false;
+static volatile bool run_active = false;
+static volatile bool run_gpu = false;
+/* The frame rate of the last reset_video, for a timed run */
+static uint32_t video_fps_num = 0;
+static uint32_t video_fps_den = 0;
 
 static bool sp_enabled = false;
 static bool gpu_enabled = false;
@@ -282,6 +329,14 @@ static void profiler_shutdown(void)
 void source_profiler_free(void)
 {
 	plugin_totals_write();
+	/* A run ends, and its strings are freed (#5939) */
+	pthread_mutex_lock(&run_mutex);
+	run_clear();
+	run_is_active = false;
+	run_with_gpu = false;
+	run_target = 0;
+	pthread_mutex_unlock(&run_mutex);
+	setting_enable = setting_gpu = run_active = run_gpu = false;
 	sp_enabled = false;
 	gpu_enabled = false;
 	enable_next = false;
@@ -289,40 +344,26 @@ void source_profiler_free(void)
 	profiler_shutdown();
 }
 
-/* RED stubs (#5939) */
-bool source_profiler_run_start(bool gpu, uint32_t seconds)
-{
-	UNUSED_PARAMETER(gpu);
-	UNUSED_PARAMETER(seconds);
-	return false;
-}
-
-void source_profiler_run_stop(void) {}
-
-char *source_profiler_run_status_json(void)
-{
-	return bstrdup("");
-}
-
-char *source_profiler_run_results_json(void)
-{
-	return bstrdup("");
-}
+static void update_next(void);
 
 void source_profiler_enable(bool enable)
 {
-	enable_next = enable;
+	setting_enable = enable;
+	update_next();
 }
 
 void source_profiler_gpu_enable(bool enable)
 {
-	gpu_enable_next = enable && enable_next;
+	setting_gpu = enable && setting_enable;
+	update_next();
 }
 
 void source_profiler_reset_video(struct obs_video_info *ovi)
 {
 	double fps = ceil((double)ovi->fps_num / (double)ovi->fps_den);
 	profiler_samples = (uint64_t)(fps * 5);
+	video_fps_num = ovi->fps_num;
+	video_fps_den = ovi->fps_den;
 
 	if (ovi->fps_num && ovi->fps_den) {
 		frame_interval = util_mul_div64(1000000000ULL, ovi->fps_den, ovi->fps_num);
@@ -386,35 +427,40 @@ static inline bool is_async_video_source(const struct obs_source *source)
 static size_t plugin_slot(const char *plugin)
 {
 	const char *name = plugin ? plugin : "core";
-	for (size_t i = 0; i < plugin_totals.num; i++) {
-		if (strcmp(plugin_totals.array[i].plugin, name) == 0)
+	for (size_t i = 0; i < session_totals.slots.num; i++) {
+		if (strcmp(session_totals.slots.array[i].plugin, name) == 0)
 			return i;
 	}
-	struct plugin_total *total = da_push_back_new(plugin_totals);
+	struct plugin_total *total = da_push_back_new(session_totals.slots);
 	total->plugin = bstrdup(name);
-	return plugin_totals.num - 1;
+	return session_totals.slots.num - 1;
 }
 
-static void plugin_totals_add(size_t slot, const uint64_t times[2])
+/* The same values and limit as the late line */
+static inline bool is_late(const uint64_t times[2])
 {
-	if (slot >= plugin_totals.num)
+	return frame_interval && (times[0] > frame_interval || times[1] > frame_interval);
+}
+
+static void plugin_totals_add(struct totals_set *set, size_t slot, const uint64_t times[2], bool late)
+{
+	if (slot >= set->slots.num)
 		return;
-	struct plugin_total *total = &plugin_totals.array[slot];
+	struct plugin_total *total = &set->slots.array[slot];
 	total->seen = true;
 	total->tick_sum += times[0];
 	total->render_sum += times[1];
 	total->frame_render += times[1];
-	/* The same values and limit as the late line */
-	if (frame_interval && (times[0] > frame_interval || times[1] > frame_interval))
+	if (late)
 		total->frame_late = true;
 }
 
-static void plugin_totals_end_frame(bool collected_any)
+static void plugin_totals_end_frame(struct totals_set *set, bool collected_any)
 {
 	if (collected_any)
-		totals_frames++;
-	for (size_t i = 0; i < plugin_totals.num; i++) {
-		struct plugin_total *total = &plugin_totals.array[i];
+		set->frames++;
+	for (size_t i = 0; i < set->slots.num; i++) {
+		struct plugin_total *total = &set->slots.array[i];
 		if (total->frame_render > total->render_max)
 			total->render_max = total->frame_render;
 		if (total->frame_late)
@@ -424,12 +470,83 @@ static void plugin_totals_end_frame(bool collected_any)
 	}
 }
 
+static void totals_set_clear(struct totals_set *set)
+{
+	for (size_t i = 0; i < set->slots.num; i++)
+		bfree(set->slots.array[i].plugin);
+	da_free(set->slots);
+	set->frames = 0;
+}
+
+/* The run's data, under run_mutex */
+static void run_clear(void)
+{
+	totals_set_clear(&run_totals);
+	for (size_t i = 0; i < run_sources.num; i++) {
+		bfree(run_sources.array[i].name);
+		bfree(run_sources.array[i].plugin);
+	}
+	da_free(run_sources);
+	struct run_handle *handle, *tmp;
+	HASH_ITER (hh, run_handles, handle, tmp) {
+		HASH_DEL(run_handles, handle);
+		bfree(handle);
+	}
+}
+
+/* The session totals and the run (the oracle's reset calls this too) */
 static void plugin_totals_clear(void)
 {
-	for (size_t i = 0; i < plugin_totals.num; i++)
-		bfree(plugin_totals.array[i].plugin);
-	da_free(plugin_totals);
-	totals_frames = 0;
+	totals_set_clear(&session_totals);
+	pthread_mutex_lock(&run_mutex);
+	run_clear();
+	run_is_active = false;
+	run_with_gpu = false;
+	run_target = 0;
+	pthread_mutex_unlock(&run_mutex);
+}
+
+/* The run's plugin slot of a session slot, under run_mutex */
+static size_t run_plugin_slot(size_t slot)
+{
+	while (run_totals.slots.num < session_totals.slots.num) {
+		const char *name = session_totals.slots.array[run_totals.slots.num].plugin;
+		struct plugin_total *total = da_push_back_new(run_totals.slots);
+		total->plugin = bstrdup(name);
+	}
+	return slot;
+}
+
+/* The run slot of a source, created at its first collected sample, under
+ * run_mutex */
+static size_t run_source_slot(const struct source_samples *smps)
+{
+	struct run_handle *handle = NULL;
+	HASH_FIND(hh, run_handles, &smps->key, sizeof(uintptr_t), handle);
+	if (handle)
+		return handle->idx;
+
+	struct run_source *src = da_push_back_new(run_sources);
+	src->name = bstrdup(smps->name ? smps->name : "");
+	src->plugin = bstrdup(smps->plugin ? smps->plugin : "core");
+	handle = bzalloc(sizeof(*handle));
+	handle->key = smps->key;
+	handle->idx = run_sources.num - 1;
+	HASH_ADD(hh, run_handles, key, sizeof(uintptr_t), handle);
+	return handle->idx;
+}
+
+static void run_source_add(size_t idx, const uint64_t times[2], bool late)
+{
+	if (idx >= run_sources.num)
+		return;
+	struct run_source *src = &run_sources.array[idx];
+	src->tick_sum += times[0];
+	src->render_sum += times[1];
+	if (times[1] > src->render_max)
+		src->render_max = times[1];
+	if (late)
+		src->late_frames++;
 }
 
 /* Highest render sum first, then by name */
@@ -440,36 +557,54 @@ static bool plugin_total_before(const struct plugin_total *a, const struct plugi
 	return strcmp(a->plugin, b->plugin) < 0;
 }
 
+static bool run_source_before(const struct run_source *a, const struct run_source *b)
+{
+	if (a->render_sum != b->render_sum)
+		return a->render_sum > b->render_sum;
+	const int name = strcmp(a->name, b->name);
+	if (name)
+		return name < 0;
+	return strcmp(a->plugin, b->plugin) < 0;
+}
+
+/* The plugins of a set that have a collected sample, in their order */
+static void sorted_plugins(const struct totals_set *set, void *order_darray)
+{
+	DARRAY(const struct plugin_total *) *order = order_darray;
+	for (size_t i = 0; i < set->slots.num; i++) {
+		const struct plugin_total *total = &set->slots.array[i];
+		if (!total->seen)
+			continue;
+		size_t at = order->num;
+		while (at > 0 && plugin_total_before(total, order->array[at - 1]))
+			at--;
+		da_insert(*order, at, &total);
+	}
+}
+
 /* Milliseconds with two decimals, rounded down */
 #define TOTALS_MS(ns) ((ns) / 10000) / 100, ((ns) / 10000) % 100
 
 /* The totals block, one blog() per line, then the totals are cleared. */
 static void plugin_totals_write(void)
 {
-	if (!totals_frames) {
-		plugin_totals_clear();
+	const uint64_t frames = session_totals.frames;
+	if (!frames) {
+		totals_set_clear(&session_totals);
 		return;
 	}
 
 	DARRAY(const struct plugin_total *) order = {0};
-	for (size_t i = 0; i < plugin_totals.num; i++) {
-		const struct plugin_total *total = &plugin_totals.array[i];
-		if (!total->seen)
-			continue;
-		size_t at = order.num;
-		while (at > 0 && plugin_total_before(total, order.array[at - 1]))
-			at--;
-		da_insert(order, at, &total);
-	}
+	sorted_plugins(&session_totals, &order);
 
 	char line[512];
 	snprintf(line, sizeof(line), "Source profiler: plugin totals over %" PRIu64 " profiled frame%s (CPU time)",
-		 totals_frames, totals_frames == 1 ? "" : "s");
+		 frames, frames == 1 ? "" : "s");
 	blog(LOG_INFO, "%s", line);
 	for (size_t i = 0; i < order.num; i++) {
 		const struct plugin_total *total = order.array[i];
-		const uint64_t render = total->render_sum / totals_frames;
-		const uint64_t tick = total->tick_sum / totals_frames;
+		const uint64_t render = total->render_sum / frames;
+		const uint64_t tick = total->tick_sum / frames;
 		snprintf(line, sizeof(line),
 			 "  %s: render %" PRIu64 ".%02" PRIu64 " ms per frame (max %" PRIu64 ".%02" PRIu64
 			 " ms), tick %" PRIu64 ".%02" PRIu64 " ms per frame, %" PRIu64 " late frame%s",
@@ -478,10 +613,174 @@ static void plugin_totals_write(void)
 		blog(LOG_INFO, "%s", line);
 	}
 	da_free(order);
-	plugin_totals_clear();
+	totals_set_clear(&session_totals);
 }
 
 #undef TOTALS_MS
+
+/* A JSON string literal, escaped as the Rust core escapes it (#5939) */
+static void json_cat_string(struct dstr *out, const char *text)
+{
+	dstr_cat_ch(out, '"');
+	for (const unsigned char *c = (const unsigned char *)text; *c; c++) {
+		switch (*c) {
+		case '"':
+			dstr_cat(out, "\\\"");
+			break;
+		case '\\':
+			dstr_cat(out, "\\\\");
+			break;
+		case '\n':
+			dstr_cat(out, "\\n");
+			break;
+		case '\r':
+			dstr_cat(out, "\\r");
+			break;
+		case '\t':
+			dstr_cat(out, "\\t");
+			break;
+		default:
+			if (*c < 0x20) {
+				char escaped[8];
+				snprintf(escaped, sizeof(escaped), "\\u%04x", (unsigned)*c);
+				dstr_cat(out, escaped);
+			} else {
+				dstr_cat_ch(out, (char)*c);
+			}
+		}
+	}
+	dstr_cat_ch(out, '"');
+}
+
+/* `"key":value` for a number, after a comma unless it is the first */
+static void json_cat_u64(struct dstr *out, const char *key, uint64_t value)
+{
+	char number[32];
+	snprintf(number, sizeof(number), "%" PRIu64, value);
+	dstr_cat(out, key);
+	dstr_cat(out, number);
+}
+
+static void json_cat_bool(struct dstr *out, const char *key, bool value)
+{
+	dstr_cat(out, key);
+	dstr_cat(out, value ? "true" : "false");
+}
+
+/* The profiler is on while the setting or a run asks for it, GPU timing
+ * likewise; the setting's GPU flag alone, as gpu_enable() already drops it
+ * without an enable (#5939). */
+static void update_next(void)
+{
+	enable_next = setting_enable || run_active;
+	gpu_enable_next = setting_gpu || (run_active && run_gpu);
+}
+
+bool source_profiler_run_start(bool gpu, uint32_t seconds)
+{
+	uint64_t target = 0;
+	if (seconds) {
+		if (!video_fps_num || !video_fps_den)
+			return false;
+		target = ((uint64_t)seconds * video_fps_num + video_fps_den - 1) / video_fps_den;
+		if (!target)
+			target = 1;
+	}
+
+	pthread_mutex_lock(&run_mutex);
+	run_clear();
+	run_is_active = true;
+	run_with_gpu = gpu;
+	run_target = target;
+	pthread_mutex_unlock(&run_mutex);
+
+	run_gpu = gpu;
+	run_active = true;
+	update_next();
+	return true;
+}
+
+void source_profiler_run_stop(void)
+{
+	pthread_mutex_lock(&run_mutex);
+	run_is_active = false;
+	pthread_mutex_unlock(&run_mutex);
+	run_active = false;
+	update_next();
+}
+
+char *source_profiler_run_status_json(void)
+{
+	struct dstr json = {0};
+	pthread_mutex_lock(&run_mutex);
+	json_cat_bool(&json, "{\"active\":", run_is_active);
+	json_cat_bool(&json, ",\"gpu\":", run_with_gpu);
+	json_cat_u64(&json, ",\"frames\":", run_totals.frames);
+	if (run_is_active && run_target && video_fps_num) {
+		const uint64_t left = run_target > run_totals.frames ? run_target - run_totals.frames : 0;
+		json_cat_u64(&json, ",\"seconds_left\":", (left * video_fps_den + video_fps_num - 1) / video_fps_num);
+	} else {
+		dstr_cat(&json, ",\"seconds_left\":null");
+	}
+	pthread_mutex_unlock(&run_mutex);
+	dstr_cat_ch(&json, '}');
+	return json.array;
+}
+
+char *source_profiler_run_results_json(void)
+{
+	struct dstr json = {0};
+	pthread_mutex_lock(&run_mutex);
+	const uint64_t frames = run_totals.frames;
+	json_cat_bool(&json, "{\"active\":", run_is_active);
+	json_cat_u64(&json, ",\"frames\":", frames);
+	dstr_cat(&json, ",\"plugins\":[");
+
+	DARRAY(const struct plugin_total *) plugins = {0};
+	sorted_plugins(&run_totals, &plugins);
+	for (size_t i = 0; i < plugins.num; i++) {
+		const struct plugin_total *total = plugins.array[i];
+		if (i)
+			dstr_cat_ch(&json, ',');
+		dstr_cat(&json, "{\"plugin\":");
+		json_cat_string(&json, total->plugin);
+		json_cat_u64(&json, ",\"render_avg_ns\":", frames ? total->render_sum / frames : 0);
+		json_cat_u64(&json, ",\"render_max_ns\":", total->render_max);
+		json_cat_u64(&json, ",\"tick_avg_ns\":", frames ? total->tick_sum / frames : 0);
+		json_cat_u64(&json, ",\"late_frames\":", total->late_frames);
+		dstr_cat_ch(&json, '}');
+	}
+	da_free(plugins);
+
+	dstr_cat(&json, "],\"sources\":[");
+	DARRAY(const struct run_source *) sources = {0};
+	for (size_t i = 0; i < run_sources.num; i++) {
+		const struct run_source *src = &run_sources.array[i];
+		size_t at = sources.num;
+		while (at > 0 && run_source_before(src, sources.array[at - 1]))
+			at--;
+		da_insert(sources, at, &src);
+	}
+	for (size_t i = 0; i < sources.num; i++) {
+		const struct run_source *src = sources.array[i];
+		if (i)
+			dstr_cat_ch(&json, ',');
+		dstr_cat(&json, "{\"name\":");
+		json_cat_string(&json, src->name);
+		dstr_cat(&json, ",\"plugin\":");
+		json_cat_string(&json, src->plugin);
+		json_cat_u64(&json, ",\"render_avg_ns\":", frames ? src->render_sum / frames : 0);
+		json_cat_u64(&json, ",\"render_max_ns\":", src->render_max);
+		json_cat_u64(&json, ",\"tick_avg_ns\":", frames ? src->tick_sum / frames : 0);
+		json_cat_u64(&json, ",\"late_frames\":", src->late_frames);
+		json_cat_bool(&json, ",\"removed\":", src->removed);
+		dstr_cat_ch(&json, '}');
+	}
+	da_free(sources);
+	pthread_mutex_unlock(&run_mutex);
+	dstr_cat(&json, "]}");
+	return json.array;
+}
 
 /* The late line (#5903), in tenths of a millisecond rounded down */
 static char *late_line(const struct source_samples *smps, const char *phase, uint64_t ns, uint64_t missed)
@@ -566,9 +865,11 @@ void source_profiler_frame_collect(void)
 	 * runs the frontend's log handler */
 	struct late_lines late = {0};
 	bool collected_any = false;
+	bool run_finished = false;
 	collected++;
 
 	pthread_rwlock_wrlock(&hm_rwlock);
+	pthread_mutex_lock(&run_mutex);
 
 	struct source_samples *smps = hm_samples;
 	while (smps) {
@@ -586,7 +887,12 @@ void source_profiler_frame_collect(void)
 		for (size_t idx = 0; idx < smp->render_self.num; idx++)
 			late_times[1] += smp->render_self.array[idx];
 		da_clear(smp->render_self);
-		plugin_totals_add(smps->plugin_slot, late_times);
+		const bool late_now = is_late(late_times);
+		plugin_totals_add(&session_totals, smps->plugin_slot, late_times, late_now);
+		if (run_is_active) {
+			plugin_totals_add(&run_totals, run_plugin_slot(smps->plugin_slot), late_times, late_now);
+			run_source_add(run_source_slot(smps), late_times, late_now);
+		}
 		collected_any = true;
 
 		struct profiler_entry *ent;
@@ -649,7 +955,15 @@ void source_profiler_frame_collect(void)
 
 		smps = smps->hh.next;
 	}
-	plugin_totals_end_frame(collected_any);
+	plugin_totals_end_frame(&session_totals, collected_any);
+	if (run_is_active) {
+		plugin_totals_end_frame(&run_totals, collected_any);
+		if (run_target && run_totals.frames >= run_target) {
+			run_is_active = false;
+			run_finished = true;
+		}
+	}
+	pthread_mutex_unlock(&run_mutex);
 
 	pthread_rwlock_unlock(&hm_rwlock);
 
@@ -661,6 +975,13 @@ void source_profiler_frame_collect(void)
 		bfree(late.lines.array[i]);
 	}
 	da_free(late.lines);
+
+	if (run_finished) {
+		run_active = false;
+		update_next();
+		calldata_t cd = {0};
+		signal_handler_signal(obs->signals, "source_profiler_run_finished", &cd);
+	}
 
 	/* Apply updated states for next frame */
 	if (!enable_next) {
@@ -774,6 +1095,19 @@ void source_profiler_source_render_end(obs_source_t *source, uint64_t start, gs_
 
 static void task_delete_source(void *key)
 {
+	/* A run keeps the removed source's line (#5939) */
+	pthread_mutex_lock(&run_mutex);
+	struct run_handle *handle = NULL;
+	const uintptr_t handle_key = (uintptr_t)key;
+	HASH_FIND(hh, run_handles, &handle_key, sizeof(uintptr_t), handle);
+	if (handle) {
+		if (handle->idx < run_sources.num)
+			run_sources.array[handle->idx].removed = true;
+		HASH_DEL(run_handles, handle);
+		bfree(handle);
+	}
+	pthread_mutex_unlock(&run_mutex);
+
 	struct source_samples *smp;
 	HASH_FIND_PTR(hm_samples, &key, smp);
 	if (smp) {

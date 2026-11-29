@@ -544,6 +544,14 @@ not get a line.
   made late, for example `distroav: render 1.24 ms per frame (max 41.20
   ms), tick 0.02 ms per frame, 3 late frames`. *All*, pending merge.
   Issue [#5936](https://github.com/obs-rust/obs-studio/issues/5936).
+- **Profiling runs for remote control.** A client can start the source
+  profiler for a set time or until it stops it, and read each plugin's
+  and source's render and tick time per frame and late frames as JSON,
+  through four procs on the global proc handler, with a signal when a
+  timed run ends (`docs/source-profiler.md`). This is the base for
+  obs-websocket and obs-mcp requests and the Plugin Manager view. *All*,
+  pending merge. Issue
+  [#5939](https://github.com/obs-rust/obs-studio/issues/5939).
 - **GPU time of each source on OpenGL.** The per-source profiler's GPU
   timing (for example in a source profiler dock) now gives each source's
   GPU render time with the OpenGL renderer too; before, it was always 0

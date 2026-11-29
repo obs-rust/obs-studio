@@ -23,6 +23,13 @@
 //! [`SourceProfiler::free`] writes them as one [`totals_lines`] block and
 //! clears them. The C reference does the same.
 //!
+//! A run (#5939) is a period of profiling that a client starts and stops
+//! ([`SourceProfiler::run_start`]): its own plugin and source totals, a
+//! timed end after a frame count with [`Host::run_finished`], and the
+//! profiler on while the setting or a run asks for it. Its status and
+//! results go out as [`status_json`] and [`results_json`]; the contract is
+//! in `docs/source-profiler.md`. The C reference does the same.
+//!
 //! Everything libobs supplies (the clock, GPU timers, the graphics context,
 //! a source's flags, name, owner and last rendered async timestamp, the log
 //! lines and the profiler scope of a collection) goes through [`Host`]. Sources and
@@ -161,14 +168,202 @@ pub struct RunResults {
 }
 
 /// [`RunStatus`] as the JSON object of `source_profiler_run_status`.
-pub fn status_json(_status: &RunStatus) -> String {
-    todo!("#5939")
+pub fn status_json(status: &RunStatus) -> String {
+    let left = status
+        .seconds_left
+        .map_or_else(|| "null".to_owned(), |s| s.to_string());
+    format!(
+        "{{\"active\":{},\"gpu\":{},\"frames\":{},\"seconds_left\":{left}}}",
+        status.active, status.gpu, status.frames
+    )
+}
+
+/// A JSON string literal.
+fn json_string(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() + 2);
+    out.push('"');
+    for c in text.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if u32::from(c) < 0x20 => out.push_str(&format!("\\u{:04x}", u32::from(c))),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
 }
 
 /// [`RunResults`] as the JSON object of `source_profiler_run_results`:
 /// averages over the run's frames, times in nanoseconds.
-pub fn results_json(_results: &RunResults) -> String {
-    todo!("#5939")
+pub fn results_json(results: &RunResults) -> String {
+    let avg = |sum: u64| sum.checked_div(results.frames).unwrap_or(0);
+    let plugins: Vec<String> = results
+        .plugins
+        .iter()
+        .map(|p| {
+            format!(
+                "{{\"plugin\":{},\"render_avg_ns\":{},\"render_max_ns\":{},\"tick_avg_ns\":{},\"late_frames\":{}}}",
+                json_string(&p.plugin),
+                avg(p.render_sum),
+                p.render_max,
+                avg(p.tick_sum),
+                p.late_frames
+            )
+        })
+        .collect();
+    let sources: Vec<String> = results
+        .sources
+        .iter()
+        .map(|s| {
+            format!(
+                "{{\"name\":{},\"plugin\":{},\"render_avg_ns\":{},\"render_max_ns\":{},\"tick_avg_ns\":{},\"late_frames\":{},\"removed\":{}}}",
+                json_string(&s.name),
+                json_string(&s.plugin),
+                avg(s.render_sum),
+                s.render_max,
+                avg(s.tick_sum),
+                s.late_frames,
+                s.removed
+            )
+        })
+        .collect();
+    format!(
+        "{{\"active\":{},\"frames\":{},\"plugins\":[{}],\"sources\":[{}]}}",
+        results.active,
+        results.frames,
+        plugins.join(","),
+        sources.join(",")
+    )
+}
+
+/// A collected frame's tick time and its self time summed over the passes:
+/// what the late line and the totals use.
+fn sample_times(sample: &FrameSample) -> [u64; 2] {
+    let render = sample
+        .render_self
+        .iter()
+        .fold(0u64, |acc, &v| acc.wrapping_add(v));
+    [sample.tick, render]
+}
+
+/// Adds one source's collected frame to the session's and the active run's
+/// totals (#5936, #5939).
+fn add_to_totals(
+    totals: &mut Totals,
+    run: &mut Run,
+    source: Handle,
+    samples: &SourceSamples,
+    times: [u64; 2],
+    late: bool,
+) {
+    totals.add(samples.plugin_slot, times[0], times[1], late);
+    if run.active {
+        let slot = run.plugin(totals, samples.plugin_slot);
+        run.plugins.add(slot, times[0], times[1], late);
+        let idx = run.source(source, &samples.label);
+        run.add_source(idx, times[0], times[1], late);
+    }
+}
+
+/// Ends a collection's totals; true when it ends a timed run.
+fn end_totals_frame(totals: &mut Totals, run: &mut Run, collected_any: bool) -> bool {
+    totals.end_frame(collected_any);
+    if !run.active {
+        return false;
+    }
+    run.plugins.end_frame(collected_any);
+    if run.target != 0 && run.plugins.frames >= run.target {
+        run.active = false;
+        return true;
+    }
+    false
+}
+
+/// A source's running totals in a run and the name it was profiled with.
+#[derive(Debug, Clone, Default)]
+struct RunSource {
+    total: SourceTotal,
+}
+
+/// The active or last run (#5939): its own plugin totals, slot for slot
+/// beside the session's, and each source's totals.
+#[derive(Debug, Default)]
+struct Run {
+    active: bool,
+    gpu: bool,
+    /// Profiled frames that end a timed run; 0 runs until stopped.
+    target: u64,
+    plugins: Totals,
+    sources: Vec<RunSource>,
+    /// The run slot of each source that has samples and is not removed.
+    by_handle: BTreeMap<Handle, usize>,
+}
+
+impl Run {
+    /// The run's plugin slot of a session slot.
+    fn plugin(&mut self, session: &Totals, slot: usize) -> usize {
+        while self.plugins.slots.len() < session.slots.len() {
+            let idx = self.plugins.slots.len();
+            self.plugins.slots.push(PluginSlot {
+                total: PluginTotal {
+                    plugin: session.slots[idx].total.plugin.clone(),
+                    ..PluginTotal::default()
+                },
+                ..PluginSlot::default()
+            });
+        }
+        slot
+    }
+
+    /// The run slot of a source, created at its first collected sample.
+    fn source(&mut self, source: Handle, label: &SourceLabel) -> usize {
+        if let Some(&idx) = self.by_handle.get(&source) {
+            return idx;
+        }
+        self.sources.push(RunSource {
+            total: SourceTotal {
+                name: label.name.clone(),
+                plugin: label.plugin.as_deref().unwrap_or("core").to_owned(),
+                ..SourceTotal::default()
+            },
+        });
+        let idx = self.sources.len() - 1;
+        self.by_handle.insert(source, idx);
+        idx
+    }
+
+    fn add_source(&mut self, idx: usize, tick: u64, render: u64, late: bool) {
+        if let Some(s) = self.sources.get_mut(idx) {
+            let t = &mut s.total;
+            t.tick_sum = t.tick_sum.wrapping_add(tick);
+            t.render_sum = t.render_sum.wrapping_add(render);
+            t.render_max = t.render_max.max(render);
+            if late {
+                t.late_frames = t.late_frames.wrapping_add(1);
+            }
+        }
+    }
+
+    fn results(&self) -> RunResults {
+        let (frames, plugins) = self.plugins.sorted();
+        let mut sources: Vec<SourceTotal> = self.sources.iter().map(|s| s.total.clone()).collect();
+        sources.sort_by(|a, b| {
+            b.render_sum
+                .cmp(&a.render_sum)
+                .then_with(|| a.name.cmp(&b.name))
+                .then_with(|| a.plugin.cmp(&b.plugin))
+        });
+        RunResults {
+            active: self.active,
+            frames,
+            plugins,
+            sources,
+        }
+    }
 }
 
 /// One plugin's totals over the profiled frames (#5936): the self time of
@@ -673,6 +868,8 @@ struct Graphics {
     collected: u64,
     /// Each plugin's totals (#5936).
     totals: Totals,
+    /// The active or last run (#5939).
+    run: Run,
 }
 
 /// The profiler (the C file's statics).
@@ -683,6 +880,16 @@ pub struct SourceProfiler {
     enable_next: AtomicBool,
     gpu_enable_next: AtomicBool,
     samples_per_entry: AtomicU64,
+    /// What the setting asks for (`source_profiler_enable` and
+    /// `_gpu_enable`), and what an active run asks for (#5939). The
+    /// profiler is on while either asks.
+    setting_enable: AtomicBool,
+    setting_gpu: AtomicBool,
+    run_active: AtomicBool,
+    run_gpu: AtomicBool,
+    /// The frame rate of the last `reset_video`, for a timed run.
+    fps_num: AtomicU64,
+    fps_den: AtomicU64,
     /// One frame in ns, the limit of a late line; 0 before `reset_video`.
     frame_interval: AtomicU64,
     /// [`LATE_WINDOW_SECONDS`] in frames.
@@ -705,6 +912,12 @@ impl SourceProfiler {
             enable_next: AtomicBool::new(false),
             gpu_enable_next: AtomicBool::new(false),
             samples_per_entry: AtomicU64::new(0),
+            setting_enable: AtomicBool::new(false),
+            setting_gpu: AtomicBool::new(false),
+            run_active: AtomicBool::new(false),
+            run_gpu: AtomicBool::new(false),
+            fps_num: AtomicU64::new(0),
+            fps_den: AtomicU64::new(0),
             frame_interval: AtomicU64::new(0),
             late_window: AtomicU64::new(0),
             graphics: Mutex::new(Graphics {
@@ -716,6 +929,17 @@ impl SourceProfiler {
                 totals: Totals {
                     frames: 0,
                     slots: Vec::new(),
+                },
+                run: Run {
+                    active: false,
+                    gpu: false,
+                    target: 0,
+                    plugins: Totals {
+                        frames: 0,
+                        slots: Vec::new(),
+                    },
+                    sources: Vec::new(),
+                    by_handle: BTreeMap::new(),
                 },
             }),
             entries: RwLock::new(BTreeMap::new()),
@@ -751,14 +975,29 @@ impl SourceProfiler {
 
     /// `source_profiler_enable`: applied at the next frame.
     pub fn enable(&self, enable: bool) {
-        self.enable_next.store(enable, Ordering::Relaxed);
+        self.setting_enable.store(enable, Ordering::Relaxed);
+        self.update_next();
     }
 
     /// `source_profiler_gpu_enable`: applied at the next frame, and only
-    /// while an enable is pending or applied.
+    /// while the setting's enable is pending or applied.
     pub fn gpu_enable(&self, enable: bool) {
-        let next = enable && self.enable_next.load(Ordering::Relaxed);
-        self.gpu_enable_next.store(next, Ordering::Relaxed);
+        let next = enable && self.setting_enable.load(Ordering::Relaxed);
+        self.setting_gpu.store(next, Ordering::Relaxed);
+        self.update_next();
+    }
+
+    /// The profiler is on while the setting or a run asks for it, GPU
+    /// timing likewise (#5939).
+    fn update_next(&self) {
+        let setting = self.setting_enable.load(Ordering::Relaxed);
+        let run = self.run_active.load(Ordering::Relaxed);
+        // The setting's GPU flag alone, as the C keeps a pending GPU enable
+        // after a disable: gpu_enable() already dropped it without an enable.
+        let gpu = self.setting_gpu.load(Ordering::Relaxed)
+            || (run && self.run_gpu.load(Ordering::Relaxed));
+        self.enable_next.store(setting || run, Ordering::Relaxed);
+        self.gpu_enable_next.store(gpu, Ordering::Relaxed);
     }
 
     /// `source_profiler_reset_video`: five seconds of frames at
@@ -769,6 +1008,8 @@ impl SourceProfiler {
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
         let samples = (fps * 5.0) as u64;
         self.samples_per_entry.store(samples, Ordering::Relaxed);
+        self.fps_num.store(u64::from(fps_num), Ordering::Relaxed);
+        self.fps_den.store(u64::from(fps_den), Ordering::Relaxed);
         let (num, den) = (u64::from(fps_num), u64::from(fps_den));
         let (interval, window) = if num == 0 || den == 0 {
             (0, 0)
@@ -909,6 +1150,7 @@ impl SourceProfiler {
         // Written after the locks are released and the context is left:
         // blog() runs the frontend's log handler.
         let mut late_lines = Vec::new();
+        let run_finished;
         {
             let limit = self.frame_interval.load(Ordering::Relaxed);
             let window = self.late_window.load(Ordering::Relaxed);
@@ -927,18 +1169,9 @@ impl SourceProfiler {
                 if sample.tick == 0 {
                     continue;
                 }
-                let times = [
-                    sample.tick,
-                    sample
-                        .render_self
-                        .iter()
-                        .fold(0u64, |acc, &v| acc.wrapping_add(v)),
-                ];
+                let times = sample_times(sample);
                 // The same values and limit as the late line (#5936).
                 let late = limit != 0 && times.iter().any(|&ns| ns > limit);
-                graphics
-                    .totals
-                    .add(samples.plugin_slot, times[0], times[1], late);
                 collected_any = true;
                 let entry = entries
                     .entry(source)
@@ -953,6 +1186,14 @@ impl SourceProfiler {
                 if host.is_async_video(source) {
                     entry.async_rendered_ts.push(host.last_async_ts(source));
                 }
+                add_to_totals(
+                    &mut graphics.totals,
+                    &mut graphics.run,
+                    source,
+                    samples,
+                    times,
+                    late,
+                );
                 if limit == 0 {
                     continue;
                 }
@@ -965,13 +1206,14 @@ impl SourceProfiler {
                     }
                 }
             }
-            graphics.totals.end_frame(collected_any);
+            run_finished = end_totals_frame(&mut graphics.totals, &mut graphics.run, collected_any);
         }
 
         host.leave_graphics();
         for line in &late_lines {
             host.warn_late(line);
         }
+        self.end_run(run_finished, host);
 
         if !self.enable_next.load(Ordering::Relaxed) {
             self.enabled.store(false, Ordering::Relaxed);
@@ -1093,22 +1335,74 @@ impl SourceProfiler {
     /// [`SourceProfiler::run_stop`]; a duration needs a frame rate
     /// (`reset_video`), else nothing starts and the result is false. The
     /// profiler is on while the setting or a run asks for it.
-    pub fn run_start(&self, _gpu: bool, _seconds: u32) -> bool {
-        false
+    pub fn run_start(&self, gpu: bool, seconds: u32) -> bool {
+        let (num, den) = (
+            self.fps_num.load(Ordering::Relaxed),
+            self.fps_den.load(Ordering::Relaxed),
+        );
+        let target = if seconds == 0 {
+            0
+        } else if num == 0 || den == 0 {
+            return false;
+        } else {
+            (u64::from(seconds) * num).div_ceil(den).max(1)
+        };
+        {
+            let mut graphics = self.graphics();
+            graphics.run = Run {
+                active: true,
+                gpu,
+                target,
+                ..Run::default()
+            };
+        }
+        self.run_gpu.store(gpu, Ordering::Relaxed);
+        self.run_active.store(true, Ordering::Relaxed);
+        self.update_next();
+        true
+    }
+
+    /// After a collection that ended a timed run: back to what the setting
+    /// asks for, and the signal (#5939).
+    fn end_run<H: Host>(&self, finished: bool, host: &H) {
+        if finished {
+            self.run_active.store(false, Ordering::Relaxed);
+            self.update_next();
+            host.run_finished();
+        }
     }
 
     /// `source_profiler_run_stop` (#5939): the results stay until the next
     /// start.
-    pub fn run_stop(&self) {}
+    pub fn run_stop(&self) {
+        self.graphics().run.active = false;
+        self.run_active.store(false, Ordering::Relaxed);
+        self.update_next();
+    }
 
     /// `source_profiler_run_status` (#5939).
     pub fn run_status(&self) -> RunStatus {
-        RunStatus::default()
+        let graphics = self.graphics();
+        let run = &graphics.run;
+        let (num, den) = (
+            self.fps_num.load(Ordering::Relaxed),
+            self.fps_den.load(Ordering::Relaxed),
+        );
+        let seconds_left = (run.active && run.target != 0 && num != 0).then(|| {
+            let left = run.target.saturating_sub(run.plugins.frames);
+            (left * den).div_ceil(num)
+        });
+        RunStatus {
+            active: run.active,
+            gpu: run.gpu,
+            frames: run.plugins.frames,
+            seconds_left,
+        }
     }
 
     /// `source_profiler_run_results` (#5939).
     pub fn run_results(&self) -> RunResults {
-        RunResults::default()
+        self.graphics().run.results()
     }
 
     /// The profiled frames and each plugin's totals since the start or the
@@ -1126,6 +1420,12 @@ impl SourceProfiler {
         for line in totals_lines(frames, &totals) {
             host.info(&line);
         }
+        // A run ends; its results go with it, as the C frees them.
+        self.graphics().run = Run::default();
+        self.setting_enable.store(false, Ordering::Relaxed);
+        self.setting_gpu.store(false, Ordering::Relaxed);
+        self.run_active.store(false, Ordering::Relaxed);
+        self.run_gpu.store(false, Ordering::Relaxed);
         self.enable_next.store(false, Ordering::Relaxed);
         self.gpu_enable_next.store(false, Ordering::Relaxed);
         self.enabled.store(false, Ordering::Relaxed);
@@ -1141,7 +1441,15 @@ impl SourceProfiler {
 
     /// `task_delete_source`: drops a source's samples and entry.
     pub fn delete_source<H: Host>(&self, source: Handle, host: &H) {
-        let removed = self.graphics().samples.remove(&source);
+        let removed = {
+            let mut graphics = self.graphics();
+            if let Some(idx) = graphics.run.by_handle.remove(&source)
+                && let Some(s) = graphics.run.sources.get_mut(idx)
+            {
+                s.total.removed = true;
+            }
+            graphics.samples.remove(&source)
+        };
         if let Some(mut samples) = removed {
             let mut timers = Vec::new();
             samples.take_timers(&mut timers);
