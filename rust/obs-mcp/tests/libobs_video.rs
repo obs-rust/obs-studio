@@ -20,6 +20,10 @@
 //!   of libobs's audio mixer (`host::fail_audio_mixer`, test builds only):
 //!   recording must still start, on the null audio path, and write a file
 //!   with video (#3491).
+//! - `mcp_profiler_run_over_real_video` needs the same graphics module and
+//!   `color_source_v3`: a 1 s source profiler run through the tools ends,
+//!   `wait_for profiler_run_ended` is satisfied and the results name the
+//!   solid colour source (#5944).
 
 use std::path::PathBuf;
 use std::process::Command;
@@ -66,6 +70,54 @@ fn mcp_video_failures_degrade_to_errors() {
 #[test]
 fn mcp_screenshot_and_record_over_real_video() {
     in_child("mcp_screenshot_and_record_over_real_video", real_video);
+}
+
+#[test]
+fn mcp_profiler_run_over_real_video() {
+    in_child("mcp_profiler_run_over_real_video", profiler_run);
+}
+
+fn profiler_run() {
+    let options = StartOptions::from_env(Some(scratch("profiler")));
+    let runtime = Runtime::start(&options).expect("libobs itself starts");
+    if let Some(reason) = runtime.video_error() {
+        return skip(&format!("no video: {reason}"));
+    }
+    let backend = Rc::new(runtime.backend());
+    let created = SourceBackend::create(
+        &*backend,
+        "color_source_v3",
+        "Solid",
+        &json!({"color": COLOR_ABGR, "width": 64, "height": 32}),
+    );
+    if let Err(error) = created {
+        return skip(&format!("no solid colour source: {error}"));
+    }
+    backend_scene(&backend);
+    add_item("Main", "Solid");
+
+    // Over MCP, as a client calls it: a 1 s run, a wait, the results.
+    let mut server = obs_mcp::backend::ObsBackend::server(&backend);
+    let started = tool(&mut server, "profiler_start", json!({"seconds": 1}));
+    assert_eq!(started["isError"], false, "{started}");
+    assert_eq!(started["structuredContent"]["active"], true, "{started}");
+    let waited = tool(
+        &mut server,
+        "wait_for",
+        json!({"condition": {"type": "profiler_run_ended"}, "timeout_ms": 15000}),
+    );
+    assert_eq!(waited["structuredContent"]["satisfied"], true, "{waited}");
+    let status = tool(&mut server, "profiler_status", json!({}));
+    assert_eq!(status["structuredContent"]["active"], false, "{status}");
+    let results = tool(&mut server, "profiler_results", json!({}));
+    let content = &results["structuredContent"];
+    assert!(content["frames"].as_u64().unwrap_or(0) > 0, "{results}");
+    let sources = content["sources"].as_array().expect("sources");
+    assert!(
+        sources.iter().any(|s| s["name"] == "Solid"),
+        "the solid colour source is in the results: {results}"
+    );
+    drop(server);
 }
 
 #[test]

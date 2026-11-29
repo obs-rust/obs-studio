@@ -181,6 +181,8 @@ impl ObsBackend {
         screenshot::register(&mut tools, &capture);
         let control: Rc<dyn crate::tools::control::ControlBackend> = Rc::clone(backend) as _;
         crate::tools::control::register(&mut tools, &control);
+        let profiler: Rc<dyn crate::tools::profiler::ProfilerBackend> = Rc::clone(backend) as _;
+        crate::tools::profiler::register(&mut tools, &profiler);
         let waiting: Rc<dyn crate::tools::waiting::WaitBackend> = Rc::clone(backend) as _;
         crate::tools::waiting::register(&mut tools, &waiting);
 
@@ -595,5 +597,7 @@ impl StatsBackend for ObsBackend {
 }
 
 mod control;
+
+mod profiler;
 
 mod waiting;

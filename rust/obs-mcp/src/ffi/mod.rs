@@ -688,3 +688,4 @@ pub fn log_warning(text: &str) {
 
 mod control;
 pub use control::render_stats;
+pub use control::{profiler_run_json, profiler_run_start, profiler_run_stop};
