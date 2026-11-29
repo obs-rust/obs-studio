@@ -66,23 +66,49 @@ pub trait Host {
 }
 
 /// `filter_async_video(source, frame)`.
-#[expect(clippy::todo, reason = "RED: the port lands in the next commit")]
 pub fn filter_async_video<H: Host>(
     host: &H,
     source: H::Source,
     frame: Option<H::Frame>,
 ) -> Option<H::Frame> {
-    let _ = (host, source, frame);
-    todo!()
+    let mut frame = frame;
+    host.lock_filters(source);
+    let mut i = host.filter_count(source);
+    while let Some(index) = i.checked_sub(1) {
+        i = index;
+        let filter = host.filter(source, index);
+        if !host.enabled(filter) {
+            continue;
+        }
+        if host.has_data(filter) && host.has_filter_video(filter) {
+            frame = host.filter_video(filter, frame);
+            if frame.is_none() {
+                break;
+            }
+        }
+    }
+    host.unlock_filters(source);
+    frame
 }
 
 /// `filter_async_audio(source, audio)`; the caller holds `filter_mutex`.
-#[expect(clippy::todo, reason = "RED: the port lands in the next commit")]
 pub fn filter_async_audio<H: Host>(
     host: &H,
     source: H::Source,
     audio: Option<H::Audio>,
 ) -> Option<H::Audio> {
-    let _ = (host, source, audio);
-    todo!()
+    let mut audio = audio;
+    let mut i = host.filter_count(source);
+    while let Some(index) = i.checked_sub(1) {
+        i = index;
+        let filter = host.filter(source, index);
+        if !host.enabled(filter) {
+            continue;
+        }
+        if host.has_data(filter) && host.has_filter_audio(filter) {
+            // A NULL returns at once.
+            audio = Some(host.filter_audio(filter, audio)?);
+        }
+    }
+    audio
 }
