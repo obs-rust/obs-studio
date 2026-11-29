@@ -270,6 +270,10 @@
 //! `copy_transition_state()`, `render_child()` and `mix_spaces()`, generic
 //! over the transition seam, the libobs calls and the graphics calls; its
 //! C shims are in `obs-source-seam` too);
+//! `libobs/obs-source-video-render.c.h`, `obs_source_video_render()` with
+//! `source_render_video()`, `source_draw_route()` and `get_type_format()`
+//! (the validity check, the reference, the fields, the skip, the updates
+//! and the draws stay in a C fields adapter);
 //! `libobs/obs-source-video-tick.c.h`, the per-frame decisions of
 //! `obs_source_video_tick()` and `async_tick()` (which steps run, the
 //! deferred update, the show and activate edges, the plugin callback and
@@ -295,7 +299,7 @@
 //! [`transition_slots`],
 //! [`transition_start`], [`transition_stop`], [`transition_switch`],
 //! [`transition_video`],
-//! [`video_tick`], [`video_tick_callbacks`], [`volume_apply`] and
+//! [`video_render`], [`video_tick`], [`video_tick_callbacks`], [`volume_apply`] and
 //! [`volume_mul`]; [`draw_technique`] holds the
 //! technique and colour space values [`deinterlace_draw`] and [`draw_plan`]
 //! share. The C
@@ -443,6 +447,7 @@ pub mod type_data;
 pub mod type_info;
 pub mod update;
 pub mod update_properties;
+pub mod video_render;
 pub mod video_tick;
 pub mod video_tick_callbacks;
 pub mod volume_apply;

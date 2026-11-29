@@ -789,115 +789,20 @@ static inline void obs_source_main_render(obs_source_t *source)
 		gs_set_linear_srgb(previous_srgb);
 }
 
-#if GS_USE_DEBUG_MARKERS
-static const char *get_type_format(enum obs_source_type type)
+/* The static draws obs_source_video_render() makes
+ * (obs-source-video-render.c.h). Hidden: no EXPORT. obs_source_video_render()
+ * and its source_render_video(), source_draw_route() and get_type_format()
+ * steps are there (#5962). */
+void obs_source_video_render_render_filters(obs_source_t *source);
+void obs_source_video_render_render_filters(obs_source_t *source)
 {
-	switch (type) {
-	case OBS_SOURCE_TYPE_INPUT:
-		return "Input: %s";
-	case OBS_SOURCE_TYPE_FILTER:
-		return "Filter: %s";
-	case OBS_SOURCE_TYPE_TRANSITION:
-		return "Transition: %s";
-	case OBS_SOURCE_TYPE_SCENE:
-		return "Scene: %s";
-	default:
-		return "[Unknown]: %s";
-	}
-}
-#endif
-
-/* The draw of source_render_video(): each READ_ step reads one value, in the
- * old order, and only when the route asks for it. */
-static inline enum obs_source_render_route_draw source_draw_route(obs_source_t *source)
-{
-	enum obs_source_render_route_draw route = obs_source_render_route_draw(source->filters.num != 0);
-
-	if (route == OBS_SOURCE_RENDER_ROUTE_DRAW_READ_RENDERING_FILTER)
-		route = obs_source_render_route_draw_next(route, source->rendering_filter);
-	if (route == OBS_SOURCE_RENDER_ROUTE_DRAW_READ_VIDEO_RENDER)
-		route = obs_source_render_route_draw_next(route, source->info.video_render != NULL);
-	if (route == OBS_SOURCE_RENDER_ROUTE_DRAW_READ_FILTER_TARGET)
-		route = obs_source_render_route_draw_next(route, source->filter_target != NULL);
-	if (route == OBS_SOURCE_RENDER_ROUTE_DRAW_READ_DEINTERLACING)
-		route = obs_source_render_route_draw_next(route, deinterlacing_enabled(source));
-
-	return route;
+	obs_source_render_filters(source);
 }
 
-static inline void source_render_video(obs_source_t *source)
+void obs_source_video_render_main_render(obs_source_t *source);
+void obs_source_video_render_main_render(obs_source_t *source)
 {
-	int type = (int)source->info.type;
-	uint32_t flags = obs_source_render_route_video_reads_flags(type) ? source->info.output_flags : 0;
-
-	if (obs_source_render_route_video_none(type, flags)) {
-		if (source->filter_parent)
-			obs_source_skip_video_filter(source);
-		return;
-	}
-
-	/* the async check reads the type and the flags again, as before */
-	type = (int)source->info.type;
-	flags = obs_source_render_route_async_reads_flags(type) ? source->info.output_flags : 0;
-	if (obs_source_render_route_async_update(type, flags,
-						 obs_source_render_route_async_reads_rendering_filter(type, flags) &&
-							 source->rendering_filter)) {
-		if (deinterlacing_enabled(source))
-			deinterlace_update_async_video(source);
-		obs_source_update_async_video(source);
-	}
-
-	const bool has_data = source->context.data != NULL;
-	if (obs_source_render_route_inactive(has_data,
-					     obs_source_render_route_reads_enabled(has_data) && source->enabled)) {
-		if (source->filter_parent)
-			obs_source_skip_video_filter(source);
-		return;
-	}
-
-	GS_DEBUG_MARKER_BEGIN_FORMAT(GS_DEBUG_COLOR_SOURCE, get_type_format(source->info.type),
-				     obs_source_get_name(source));
-
-	switch (source_draw_route(source)) {
-	case OBS_SOURCE_RENDER_ROUTE_DRAW_FILTERS:
-		obs_source_render_filters(source);
-		break;
-	case OBS_SOURCE_RENDER_ROUTE_DRAW_MAIN:
-		obs_source_main_render(source);
-		break;
-	case OBS_SOURCE_RENDER_ROUTE_DRAW_TARGET:
-		obs_source_video_render(source->filter_target);
-		break;
-	case OBS_SOURCE_RENDER_ROUTE_DRAW_DEINTERLACE:
-		deinterlace_render(source);
-		break;
-	case OBS_SOURCE_RENDER_ROUTE_DRAW_ASYNC:
-		obs_source_render_async_video(source);
-		break;
-	case OBS_SOURCE_RENDER_ROUTE_DRAW_DEFAULT:
-	case OBS_SOURCE_RENDER_ROUTE_DRAW_READ_RENDERING_FILTER:
-	case OBS_SOURCE_RENDER_ROUTE_DRAW_READ_VIDEO_RENDER:
-	case OBS_SOURCE_RENDER_ROUTE_DRAW_READ_FILTER_TARGET:
-	case OBS_SOURCE_RENDER_ROUTE_DRAW_READ_DEINTERLACING:
-	case OBS_SOURCE_RENDER_ROUTE_DRAW_READ_TARGET_VIDEO_RENDER:
-	case OBS_SOURCE_RENDER_ROUTE_DRAW_READ_TARGET_DEINTERLACING:
-		/* not a draw of source_render_video() */
-		break;
-	}
-
-	GS_DEBUG_MARKER_END();
-}
-
-void obs_source_video_render(obs_source_t *source)
-{
-	if (!obs_source_valid(source, "obs_source_video_render"))
-		return;
-
-	source = obs_source_get_ref(source);
-	if (source) {
-		source_render_video(source);
-		obs_source_release(source);
-	}
+	obs_source_main_render(source);
 }
 
 /* Where obs_source_get_width() and obs_source_get_height() start a source

@@ -41,11 +41,13 @@ fn canonical_source_async_update_swap_is_registered() {
     let hybrid = fs::read_to_string(root.join("libobs/build/libobs.core-source+.h.c")).unwrap();
     assert!(!hybrid.contains("#include \"libobs/obs-source-async-update.c.h\""));
     assert!(hybrid.contains("#include \"libobs/obs-source-async-update-fields.c.h\""));
-    // obs-source.c.h keeps the caller and its declaration, and no copy of
-    // the update or its steps.
+    // obs-source.c.h keeps the declaration, and no copy of the update or
+    // its steps; the caller, source_render_video(), is in
+    // obs-source-video-render.c.h (#5962).
     let source = fs::read_to_string(root.join("libobs/obs-source.c.h")).unwrap();
     assert!(source.contains("void obs_source_update_async_video(obs_source_t *source);"));
-    assert!(source.contains("\t\tobs_source_update_async_video(source);"));
+    let caller = fs::read_to_string(root.join("libobs/obs-source-video-render.c.h")).unwrap();
+    assert!(caller.contains("\t\tobs_source_update_async_video(source);"));
     for step in [
         "void obs_source_update_async_video(obs_source_t *source)\n{",
         "check_to_swap_bgrx_bgra(obs_source_t *source",
