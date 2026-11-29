@@ -329,6 +329,12 @@ pub fn build_graphics_tests(
         ("HAVE_RTMP_SERVICES_MODULE".into(), false),
         ("HAVE_STARTUP_X11".into(), false),
         ("HAVE_QT6_WIDGETS".into(), false),
+        // Lanes that check out without submodules have no obs-websocket API header.
+        (
+            "HAVE_WS_VENDOR_API_TEST_OWNER".into(),
+            root.join("plugins/obs-websocket/lib/obs-websocket-api.h")
+                .is_file(),
+        ),
     ]);
     compile_suite(build, &root, &graph, &facts, &interfaces)
 }
