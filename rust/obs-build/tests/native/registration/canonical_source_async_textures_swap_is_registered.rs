@@ -41,10 +41,11 @@ fn canonical_source_async_textures_swap_is_registered() {
     let hybrid = fs::read_to_string(root.join("libobs/build/libobs.core-source+.h.c")).unwrap();
     assert!(!hybrid.contains("#include \"libobs/obs-source-async-textures.c.h\""));
     assert!(hybrid.contains("#include \"libobs/obs-source-async-textures-fields.c.h\""));
-    // obs-source.c.h keeps get_convert_type() for set_async_texture_size(),
-    // and no copy of the upload or its steps.
+    // get_convert_type() went with set_async_texture_size() (#5951), and
+    // obs-source.c.h keeps no copy of the upload or its steps.
+    let size = fs::read_to_string(root.join("libobs/obs-source-async-texture-size.c.h")).unwrap();
+    assert!(size.contains("static inline enum convert_type get_convert_type("));
     let source = fs::read_to_string(root.join("libobs/obs-source.c.h")).unwrap();
-    assert!(source.contains("static inline enum convert_type get_convert_type("));
     for step in [
         "bool update_async_textures(struct obs_source *source",
         "bool update_async_texture(struct obs_source *source",
