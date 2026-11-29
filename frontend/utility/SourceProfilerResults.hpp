@@ -134,66 +134,78 @@ inline SourceProfilerStatus SourceProfilerParseStatus(const char *json)
 	return status;
 }
 
+namespace source_profiler_results_detail {
+
+/* The plugin's row, added at the end with its display name when it has none. */
+inline SourceProfilerPluginRow &PluginRow(SourceProfilerResults &results, const std::string &plugin,
+					  const std::map<std::string, std::string> &displayNames)
+{
+	for (SourceProfilerPluginRow &row : results.plugins) {
+		if (row.plugin == plugin) {
+			return row;
+		}
+	}
+	SourceProfilerPluginRow row;
+	row.plugin = plugin;
+	auto name = displayNames.find(plugin);
+	row.displayName = name != displayNames.end() && !name->second.empty() ? name->second : plugin;
+	results.plugins.push_back(std::move(row));
+	return results.plugins.back();
+}
+
+inline bool ReadPluginLines(const nlohmann::json &lines, SourceProfilerResults &results,
+			    const std::map<std::string, std::string> &displayNames)
+{
+	for (const nlohmann::json &line : lines) {
+		std::string plugin;
+		SourceProfilerTimes times;
+		if (!line.is_object() || !ReadString(line, "plugin", plugin) || !ReadTimes(line, times)) {
+			return false;
+		}
+		PluginRow(results, plugin, displayNames).times = times;
+	}
+	return true;
+}
+
+inline bool ReadSourceLines(const nlohmann::json &lines, SourceProfilerResults &results,
+			    const std::map<std::string, std::string> &displayNames)
+{
+	for (const nlohmann::json &line : lines) {
+		SourceProfilerSourceRow source;
+		std::string plugin;
+		if (!line.is_object() || !ReadString(line, "name", source.name) ||
+		    !ReadString(line, "plugin", plugin) || !ReadTimes(line, source.times) ||
+		    !ReadBool(line, "removed", source.removed)) {
+			return false;
+		}
+		PluginRow(results, plugin, displayNames).sources.push_back(std::move(source));
+	}
+	return true;
+}
+
+inline bool IsArray(const nlohmann::json &object, const char *key)
+{
+	auto it = object.find(key);
+	return it != object.end() && it->is_array();
+}
+
+} // namespace source_profiler_results_detail
+
 inline SourceProfilerResults SourceProfilerParseResults(const char *json,
 							const std::map<std::string, std::string> &displayNames)
 {
 	namespace d = source_profiler_results_detail;
 	SourceProfilerResults results;
 	nlohmann::json object = d::Parse(json);
-	if (!object.is_object()) {
+	if (!object.is_object() || !d::ReadBool(object, "active", results.active) ||
+	    !d::ReadU64(object, "frames", results.frames) || !d::IsArray(object, "plugins") ||
+	    !d::IsArray(object, "sources")) {
 		return {};
 	}
-	if (!d::ReadBool(object, "active", results.active) || !d::ReadU64(object, "frames", results.frames)) {
+	if (!d::ReadPluginLines(object["plugins"], results, displayNames) ||
+	    !d::ReadSourceLines(object["sources"], results, displayNames)) {
 		return {};
 	}
-
-	auto plugins = object.find("plugins");
-	auto sources = object.find("sources");
-	if (plugins == object.end() || !plugins->is_array() || sources == object.end() || !sources->is_array()) {
-		return {};
-	}
-
-	auto addPlugin = [&](const std::string &plugin) -> SourceProfilerPluginRow & {
-		SourceProfilerPluginRow row;
-		row.plugin = plugin;
-		auto name = displayNames.find(plugin);
-		row.displayName = name != displayNames.end() && !name->second.empty() ? name->second : plugin;
-		results.plugins.push_back(std::move(row));
-		return results.plugins.back();
-	};
-	auto findPlugin = [&](const std::string &plugin) -> SourceProfilerPluginRow * {
-		for (SourceProfilerPluginRow &row : results.plugins) {
-			if (row.plugin == plugin) {
-				return &row;
-			}
-		}
-		return nullptr;
-	};
-
-	for (const nlohmann::json &line : *plugins) {
-		std::string plugin;
-		SourceProfilerTimes times;
-		if (!line.is_object() || !d::ReadString(line, "plugin", plugin) || !d::ReadTimes(line, times)) {
-			return {};
-		}
-		addPlugin(plugin).times = times;
-	}
-
-	for (const nlohmann::json &line : *sources) {
-		SourceProfilerSourceRow source;
-		std::string plugin;
-		if (!line.is_object() || !d::ReadString(line, "name", source.name) ||
-		    !d::ReadString(line, "plugin", plugin) || !d::ReadTimes(line, source.times) ||
-		    !d::ReadBool(line, "removed", source.removed)) {
-			return {};
-		}
-		SourceProfilerPluginRow *row = findPlugin(plugin);
-		if (!row) {
-			row = &addPlugin(plugin);
-		}
-		row->sources.push_back(std::move(source));
-	}
-
 	results.valid = true;
 	return results;
 }
