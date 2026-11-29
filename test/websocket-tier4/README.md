@@ -35,6 +35,11 @@ obs-websocket port (Phase 5 item 3).
   T-Bar API outside Studio Mode, through the `tier4-tbar` test plugin's
   vendor requests (`--only tbar` runs just this; upstream
   obsproject/obs-studio PR #13128).
+- The source profiler's vendor requests (vendor `obs-studio-rust`,
+  obs-rust/obs-studio#5947): a 1 s run started over `CallVendorRequest`,
+  the `SourceProfilerRunFinished` vendor event, status, results naming a
+  colour source, and invalid request data (`--only profiler` runs just
+  this).
 - Request batches: serial, `haltOnFailure`, no-halt error propagation, and
   parallel execution acceptance.
 - Error codes for malformed JSON (close 4002), unknown opcode (4006),

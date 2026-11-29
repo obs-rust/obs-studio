@@ -1978,6 +1978,137 @@ async def run_tbar_phase(obs_bin, plugin_dir):
             pass  # OBS (and xvfb-run with it) already exited
 
 
+# ---------------------------------------------------------------------------
+# The source profiler's vendor requests (obs-rust/obs-studio#5947): the
+# frontend registers vendor "obs-studio-rust" over the global procs of #5939.
+
+PROFILER_VENDOR = "obs-studio-rust"
+PROFILER_LOG = "obs-websocket vendor 'obs-studio-rust': source profiler runs"
+
+
+async def profiler_vendor(c, request_type, data=None):
+    r = await c.request("CallVendorRequest", {
+        "vendorName": PROFILER_VENDOR, "requestType": request_type,
+        "requestData": data or {}}, timeout=10.0)
+    return (resp_status(r).get("code"),
+            r.get("d", {}).get("responseData", {}).get("responseData", {}))
+
+
+async def wait_profiler_finished(c, timeout):
+    """The event data of this vendor's SourceProfilerRunFinished, or None."""
+    deadline = asyncio.get_event_loop().time() + timeout
+    while asyncio.get_event_loop().time() < deadline:
+        for e in c.events("VendorEvent"):
+            data = e.get("d", {}).get("eventData", {})
+            if data.get("vendorName") == PROFILER_VENDOR and \
+                    data.get("eventType") == "SourceProfilerRunFinished":
+                return data.get("eventData", {})
+        await asyncio.sleep(0.05)
+    return None
+
+
+async def test_source_profiler_vendor(server):
+    c, _ = await new_identified_client()
+    try:
+        for req, data in [
+                ("CreateScene", {"sceneName": "T4Profiler"}),
+                ("CreateInput", {"sceneName": "T4Profiler",
+                                 "inputName": "T4ProfilerColor",
+                                 "inputKind": "color_source_v3"}),
+                ("SetCurrentProgramScene", {"sceneName": "T4Profiler"})]:
+            r = await c.request(req, data)
+            check(f"profiler:{req}", resp_status(r).get("code") == STATUS_SUCCESS,
+                  json.dumps(r)[:300])
+
+        code, data = await profiler_vendor(c, "GetSourceProfilerRunStatus")
+        check("profiler:status before a run",
+              code == STATUS_SUCCESS and data.get("active") is False
+              and data.get("frames") == 0, f"code={code} data={data}")
+
+        code, data = await profiler_vendor(c, "StartSourceProfilerRun",
+                                           {"seconds": 1})
+        check("profiler:a 1 s run starts",
+              code == STATUS_SUCCESS and data.get("started") is True
+              and data.get("status", {}).get("active") is True,
+              f"code={code} data={data}")
+
+        finished = await wait_profiler_finished(c, timeout=15.0)
+        check("profiler:SourceProfilerRunFinished vendor event",
+              finished is not None and finished.get("active") is False
+              and finished.get("frames", 0) > 0,
+              f"event data={finished} events={c.events('VendorEvent')}")
+
+        code, data = await profiler_vendor(c, "GetSourceProfilerRunStatus")
+        check("profiler:status after the run",
+              code == STATUS_SUCCESS and data.get("active") is False
+              and data.get("frames", 0) > 0 and data.get("seconds_left") is None,
+              f"code={code} data={data}")
+
+        code, data = await profiler_vendor(c, "GetSourceProfilerRunResults")
+        sources = data.get("sources", [])
+        check("profiler:results name the color source",
+              code == STATUS_SUCCESS and data.get("frames", 0) > 0
+              and any(s.get("name") == "T4ProfilerColor"
+                      and s.get("plugin") == "image-source" for s in sources),
+              f"code={code} data={json.dumps(data)[:600]}")
+
+        code, data = await profiler_vendor(c, "StartSourceProfilerRun",
+                                           {"seconds": -1})
+        check("profiler:invalid seconds do not start",
+              code == STATUS_SUCCESS and data.get("started") is False
+              and "seconds" in data.get("error", ""),
+              f"code={code} data={data}")
+
+        code, data = await profiler_vendor(c, "StopSourceProfilerRun")
+        check("profiler:stop without a run",
+              code == STATUS_SUCCESS
+              and data.get("status", {}).get("active") is False,
+              f"code={code} data={data}")
+    except (TimeoutError, ConnectionError, websockets.ConnectionClosed) as e:
+        check("profiler:OBS keeps answering", False,
+              f"{type(e).__name__}: {e} (OBS exit code {server.proc.poll()})")
+    finally:
+        await c.close_conn()
+
+
+async def run_profiler_phase(obs_bin):
+    home = tempfile.mkdtemp(prefix="obs-tier4-")
+    server = ObsServer(obs_bin, PORT, password=None, keep_home=home,
+                       profile={})
+    server.start()
+    try:
+        print("== source profiler vendor requests ==", flush=True)
+        deadline = time.time() + 30
+        log = ""
+        while time.time() < deadline and PROFILER_LOG not in log:
+            await asyncio.sleep(0.25)
+            with open(server.log, errors="replace") as f:
+                log = f.read()
+        check("profiler:vendor registered", PROFILER_LOG in log,
+              "the frontend did not register its vendor requests")
+        await test_source_profiler_vendor(server)
+        if server.proc.poll() is not None:
+            server.report_failure()
+    except BaseException:
+        server.report_failure()
+        raise
+    finally:
+        try:
+            server.stop()
+        except ProcessLookupError:
+            pass  # OBS (and xvfb-run with it) already exited
+
+
+async def run_profiler_only(obs_bin):
+    await run_profiler_phase(obs_bin)
+    failed = [n for n, ok, _ in RESULTS if not ok]
+    print("=" * 60)
+    print(f"checks: {len(RESULTS) - len(failed)}/{len(RESULTS)} passed")
+    for n in failed:
+        print(f"  FAIL {n}")
+    return 1 if failed else 0
+
+
 async def run_tbar_only(obs_bin, plugin_dir):
     await run_tbar_phase(obs_bin, plugin_dir)
     failed = [n for n, ok, _ in RESULTS if not ok]
@@ -2162,6 +2293,10 @@ async def run_all(obs_bin, skip_obs, skip_auth_phase, test_plugin_dir=None):  # 
         wait_for_port_closed(PORT)
         await run_tbar_phase(obs_bin, test_plugin_dir)
 
+    if not skip_obs:
+        wait_for_port_closed(PORT)
+        await run_profiler_phase(obs_bin)
+
     total = len(RESULTS)
     passed = sum(1 for _, ok, _ in RESULTS if ok)
     failed = [n for n, ok, _ in RESULTS if not ok]
@@ -2193,7 +2328,8 @@ def main():
     ap.add_argument("--skip-auth-phase", action="store_true",
                     help="with --no-spawn only: skip the auth-required phase")
     ap.add_argument("--only",
-                    choices=["gpu", "shutdown", "scripts", "srt", "tbar"],
+                    choices=["gpu", "shutdown", "scripts", "srt", "tbar",
+                             "profiler"],
                     help="run one group: gpu = GetStats.gpuAcceleration and the "
                          "startup warning with OpenGL forced onto llvmpipe; "
                          "shutdown = SIGTERM while recording and during a "
@@ -2201,7 +2337,8 @@ def main():
                          "scenes from a timer; srt = stopping an SRT listener "
                          "and quitting while one waits; tbar = the frontend's "
                          "T-Bar API outside Studio Mode (needs "
-                         "--test-plugin-dir)")
+                         "--test-plugin-dir); profiler = the source "
+                         "profiler's vendor requests")
     ap.add_argument("--test-plugin-dir",
                     default=os.environ.get("TIER4_TEST_PLUGIN_DIR"),
                     help="directory with the test plugins built from "
@@ -2212,6 +2349,8 @@ def main():
         if not args.test_plugin_dir:
             ap.error("--only tbar needs --test-plugin-dir")
         sys.exit(asyncio.run(run_tbar_only(args.obs, args.test_plugin_dir)))
+    if args.only == "profiler":
+        sys.exit(asyncio.run(run_profiler_only(args.obs)))
     if args.only == "gpu":
         sys.exit(asyncio.run(run_gpu_only(args.obs)))
     if args.only == "shutdown":
