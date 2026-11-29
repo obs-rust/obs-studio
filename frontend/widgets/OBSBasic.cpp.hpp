@@ -1220,6 +1220,10 @@ void OBSBasic::OnFirstLoad()
 {
 	OnEvent(OBS_FRONTEND_EVENT_FINISHED_LOADING);
 
+	/* obs-websocket has loaded by now: the source profiler's vendor requests
+	 * (#5947). Without obs-websocket nothing is registered. */
+	source_profiler_vendor_register();
+
 	/* Fallback warnings (#2218) waited for the main window; they run now. */
 	FallbackWarning::SetMainWindow(this, {QTStr("FallbackWarning.AcceptAnyway"), QTStr("Cancel"),
 					      QTStr("FallbackWarning.FutureError")});
@@ -1923,6 +1927,8 @@ void OBSBasic::closeWindow()
 	ClearSceneData();
 
 	OnEvent(OBS_FRONTEND_EVENT_EXIT);
+	/* Before obs-websocket unloads in obs_shutdown() (#5947) */
+	source_profiler_vendor_unregister();
 
 	// Destroys the frontend API so plugins can't continue calling it
 	obs_frontend_set_callbacks_internal(nullptr);

@@ -32,6 +32,19 @@ A run has its own totals. It does not change the session totals of the shutdown 
 
 obs-mcp calls these procs through the tools `profiler_start`, `profiler_stop`, `profiler_status` and `profiler_results`, and `wait_for` has the condition `profiler_run_ended` (#5944, `docs/rust-port/control-api.md`).
 
+### obs-websocket
+
+The frontend registers the obs-websocket vendor `obs-studio-rust` when it has finished loading, so a client calls the runs with `CallVendorRequest` (#5947):
+
+| `requestType` | `requestData` | `responseData` |
+|---|---|---|
+| `StartSourceProfilerRun` | `{"gpu": false, "seconds": 0}` (both optional) | `{"started": true, "status": {...}}`, with `"error"` when it did not start |
+| `StopSourceProfilerRun` | `{}` | `{"status": {...}}` |
+| `GetSourceProfilerRunStatus` | `{}` | the status below |
+| `GetSourceProfilerRunResults` | `{}` | the results below |
+
+At the end of a timed run the vendor emits the vendor event `SourceProfilerRunFinished` with the status (subscribe to `Vendors` events). `seconds` must be an integer from 0 to 4294967295 and `gpu` a boolean; other data gives `"started": false` and an `"error"`.
+
 ### Status
 
 ```json
