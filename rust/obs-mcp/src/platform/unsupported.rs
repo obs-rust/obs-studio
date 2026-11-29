@@ -1,4 +1,5 @@
-//! Windows named-pipe transport is tracked in obs-rust/obs-studio#4455.
+//! Fallback for platforms with no local control transport (not Unix, not
+//! Windows). `stdio` stays supported everywhere.
 use super::EndpointOptions;
 use std::io;
 pub struct Connection {
@@ -8,10 +9,10 @@ pub struct Connection {
 fn unavailable() -> io::Error {
     io::Error::new(
         io::ErrorKind::Unsupported,
-        "local control transport unavailable; Windows named pipe: https://github.com/obs-rust/obs-studio/issues/4455",
+        "local control transport unavailable on this platform; use stdio",
     )
 }
-pub fn endpoint(options: &EndpointOptions) -> io::Result<std.path::PathBuf> {
+pub fn endpoint(options: &EndpointOptions) -> io::Result<std::path::PathBuf> {
     options.socket.clone().ok_or_else(|| {
         io::Error::new(
             io::ErrorKind::NotFound,

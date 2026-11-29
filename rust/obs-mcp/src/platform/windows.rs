@@ -1,342 +1,743 @@
-//! Windows named-pipe transport; modeled on shared/ipc-util pipe-windows.
+//! Windows named-pipe transport for the local control endpoint (#4455).
+//!
+//! The pipe is a byte stream carrying the same newline-delimited JSON-RPC as
+//! the Unix socket (see [`super::unix`]), so framing, the typed client and the
+//! server do not differ by platform. Only the current user may attach:
+//! `CreateNamedPipeW` is given an owner-only DACL (`D:P(A;;GA;;;OW)`), and
+//! `PIPE_REJECT_REMOTE_CLIENTS` refuses connections from other machines.
+//!
+//! Win32 calls are declared against `kernel32` rather than going through
+//! `windows-sys`, as `obs-util`'s pipe port does: windows-sys adds its own
+//! import records for DLLs std already imports, which breaks the libobs link.
 #![allow(
     unsafe_code,
-    reason = "Win32 named-pipe and file handles are raw FFI calls"
+    reason = "Win32 named-pipe, security and event calls are raw FFI"
 )]
+
 use super::EndpointOptions;
 use crate::server::Server;
+use core::{ffi::c_void, ptr};
 use std::{
-    io::{self, BufReader, Write},
-    path::PathBuf,
+    io::{self, BufRead, BufReader, Read, Write},
+    path::{Path, PathBuf},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
+    time::Duration,
 };
+
 const MAX_FRAME: usize = 16 * 1024 * 1024;
-const PIPE_MSG: usize = 1024 * 1024;
-const PIPE_MSG32: u32 = 1024 * 1024;
-const CREATE_MODE: u32 = 0x40000003u32;
-const CREATE_FLAGS: u32 = 0x7u32;
-// Upstream pipe-windows.c.h passes 1: the creator handle is not counted against
-// the instance cap, so exactly one client may attach while the server handle is
-// open.
-const MAX_OPEN: u32 = 1u32;
-const ACCESS_RW: u32 = 0x40000000u32 | 0x80000000u32;
-const OPEN_EXISTING: u32 = 1u32;
-unsafe extern "C" {
-    fn CreateNamedPipeA(
-        path: *const u8,
-        mode: u32,
-        openFlags: u32,
-        reservedSize: u32,
-        maxPacketLen: u32,
-        inputBufSize: u32,
-        outputBufSize: u32,
-        sa: usize,
-    ) -> usize;
-    fn CreateFileA(
-        path: *const u8,
+const IO_CHUNK: usize = 64 * 1024;
+const POLL: Duration = Duration::from_millis(10);
+const CONNECT_WAIT_MS: u32 = 5_000;
+const IO_TIMEOUT_MS: u32 = 5_000;
+const DEFAULT_PIPE: &str = r"\\.\pipe\obs-rust-control";
+/// A protected DACL with one entry: generic-all to the object's owner, which
+/// is the user that created the pipe. `OW` is the owner-rights SID, so the
+/// entry follows the creator without reading the process token.
+const OWNER_ONLY_SDDL: &str = "D:P(A;;GA;;;OW)";
+
+const PIPE_ACCESS_DUPLEX: u32 = 0x0000_0003;
+const FILE_FLAG_FIRST_PIPE_INSTANCE: u32 = 0x0008_0000;
+const FILE_FLAG_OVERLAPPED: u32 = 0x4000_0000;
+const PIPE_TYPE_BYTE: u32 = 0x0000_0000;
+const PIPE_READMODE_BYTE: u32 = 0x0000_0000;
+const PIPE_WAIT: u32 = 0x0000_0000;
+const PIPE_REJECT_REMOTE_CLIENTS: u32 = 0x0000_0008;
+const GENERIC_READ: u32 = 0x8000_0000;
+const GENERIC_WRITE: u32 = 0x4000_0000;
+const OPEN_EXISTING: u32 = 3;
+const SDDL_REVISION_1: u32 = 1;
+const ERROR_ACCESS_DENIED: u32 = 5;
+const ERROR_BROKEN_PIPE: u32 = 109;
+const ERROR_PIPE_NOT_CONNECTED: u32 = 233;
+const ERROR_NO_DATA: u32 = 232;
+const ERROR_PIPE_BUSY: u32 = 231;
+const ERROR_PIPE_CONNECTED: u32 = 535;
+const ERROR_IO_PENDING: u32 = 997;
+const WAIT_OBJECT_0: u32 = 0;
+const WAIT_TIMEOUT: u32 = 258;
+const INVALID_HANDLE_VALUE: isize = -1;
+
+type Handle = *mut c_void;
+type Bool = i32;
+
+#[repr(C)]
+struct SecurityAttributes {
+    length: u32,
+    descriptor: *mut c_void,
+    inherit_handle: Bool,
+}
+
+#[repr(C)]
+struct Overlapped {
+    internal: usize,
+    internal_high: usize,
+    offset: u32,
+    offset_high: u32,
+    event: Handle,
+}
+
+// The sizes the Windows SDK gives these structs.
+#[cfg(target_pointer_width = "64")]
+const _: () = assert!(size_of::<SecurityAttributes>() == 24 && size_of::<Overlapped>() == 32);
+#[cfg(target_pointer_width = "32")]
+const _: () = assert!(size_of::<SecurityAttributes>() == 12 && size_of::<Overlapped>() == 20);
+
+#[link(name = "kernel32")]
+#[allow(non_snake_case)]
+unsafe extern "system" {
+    fn CreateNamedPipeW(
+        name: *const u16,
+        open_mode: u32,
+        pipe_mode: u32,
+        max_instances: u32,
+        out_buffer_size: u32,
+        in_buffer_size: u32,
+        default_timeout: u32,
+        attributes: *const SecurityAttributes,
+    ) -> Handle;
+    fn ConnectNamedPipe(pipe: Handle, overlapped: *const Overlapped) -> Bool;
+    fn DisconnectNamedPipe(pipe: Handle) -> Bool;
+    fn CreateFileW(
+        name: *const u16,
         access: u32,
-        reserved: u32,
-        sa: usize,
-        openFlags: u32,
-        mode: usize,
-        volInfo: usize,
-    ) -> usize;
-    fn ReadFile(handle: usize, buffer: *mut u8, size: u32, done: *mut u32, ov: usize) -> i32;
-    fn WriteFile(handle: usize, buffer: *const u8, size: u32, done: *mut u32, ov: usize) -> i32;
-    fn CloseHandle(handle: usize) -> i32;
+        share: u32,
+        attributes: *const SecurityAttributes,
+        disposition: u32,
+        flags: u32,
+        template: Handle,
+    ) -> Handle;
+    fn ReadFile(
+        file: Handle,
+        buffer: *mut u8,
+        to_read: u32,
+        read: *mut u32,
+        overlapped: *const Overlapped,
+    ) -> Bool;
+    fn WriteFile(
+        file: Handle,
+        buffer: *const u8,
+        to_write: u32,
+        written: *mut u32,
+        overlapped: *const Overlapped,
+    ) -> Bool;
+    fn PeekNamedPipe(
+        pipe: Handle,
+        buffer: *mut c_void,
+        buffer_size: u32,
+        read: *mut u32,
+        available: *mut u32,
+        left_this_message: *mut u32,
+    ) -> Bool;
+    fn GetOverlappedResult(
+        file: Handle,
+        overlapped: *const Overlapped,
+        transferred: *mut u32,
+        wait: Bool,
+    ) -> Bool;
+    fn CancelIoEx(file: Handle, overlapped: *const Overlapped) -> Bool;
+    fn WaitNamedPipeW(name: *const u16, timeout_ms: u32) -> Bool;
+    fn CreateEventW(
+        attributes: *const c_void,
+        manual_reset: Bool,
+        initial_state: Bool,
+        name: *const u16,
+    ) -> Handle;
+    fn WaitForSingleObject(object: Handle, milliseconds: u32) -> u32;
+    fn CloseHandle(object: Handle) -> Bool;
     fn GetLastError() -> u32;
+    fn LocalFree(memory: *mut c_void) -> *mut c_void;
 }
-/// NUL-terminated ASCII bytes for a Win32 ANSI entry point.
-fn cstr(path: &PathBuf) -> io::Result<Vec<u8>> {
-    let bytes = path.to_string_lossy();
-    let mut out = bytes.as_bytes().to_vec();
-    out.push(0);
-    Ok(out)
+
+#[link(name = "advapi32")]
+#[allow(non_snake_case)]
+unsafe extern "system" {
+    fn ConvertStringSecurityDescriptorToSecurityDescriptorW(
+        sddl: *const u16,
+        revision: u32,
+        descriptor: *mut *mut c_void,
+        descriptor_size: *mut u32,
+    ) -> Bool;
 }
-fn os_failure() -> io::Error {
-    io::Error::last_os_error()
+
+fn last_error() -> io::Error {
+    // SAFETY: reads the calling thread's last error.
+    io::Error::from_raw_os_error(unsafe { GetLastError() } as i32)
 }
-/// Attach to an existing pipe instance; absent names fail immediately.
-fn open_existing(name: &[u8]) -> usize {
-    unsafe {
-        CreateFileA(
-            name.as_ptr(),
-            ACCESS_RW,
-            0u32,
-            0usize,
-            OPEN_EXISTING,
-            0usize,
-            0usize,
-        )
-    }
+
+fn error(code: u32) -> io::Error {
+    io::Error::from_raw_os_error(code as i32)
 }
+
+fn disconnected(error: &io::Error) -> bool {
+    matches!(
+        error.raw_os_error().map(|code| code as u32),
+        Some(ERROR_BROKEN_PIPE | ERROR_PIPE_NOT_CONNECTED | ERROR_NO_DATA)
+    )
+}
+
+fn wide_str(text: &str) -> Vec<u16> {
+    text.encode_utf16().chain(core::iter::once(0)).collect()
+}
+
+fn wide_path(path: &Path) -> Vec<u16> {
+    use std::os::windows::ffi::OsStrExt;
+    path.as_os_str()
+        .encode_wide()
+        .chain(core::iter::once(0))
+        .collect()
+}
+
 /// Resolve an explicit endpoint or the fixed Windows control pipe.
 pub fn endpoint(options: &EndpointOptions) -> io::Result<PathBuf> {
     Ok(options
         .socket
         .clone()
-        .unwrap_or(PathBuf::from(r"\\.\pipe\obs-rust-control")))
+        .unwrap_or_else(|| PathBuf::from(DEFAULT_PIPE)))
 }
-/// A pipe handle read as whole messages; `buf` holds the undrained tail.
-struct PipeRead {
-    handle: usize,
-    buf: Vec<u8>,
-    start: usize,
-    end: usize,
-}
-impl PipeRead {
-    /// Blocking ReadFile of one message; 0 means the writer closed the pipe.
-    fn refill(&mut self) -> io::Result<usize> {
-        let mut bytes = Vec::new();
-        bytes.resize(PIPE_MSG, 0);
-        let mut done = [0u32; 1];
-        let ok = unsafe {
-            ReadFile(
-                self.handle,
-                bytes.as_mut_ptr(),
-                PIPE_MSG32,
-                done.as_mut_ptr(),
-                0usize,
-            )
-        };
-        if ok == 0 {
-            self.start = 0;
-            self.end = 0;
-            return Ok(0);
-        }
-        self.buf = bytes;
-        self.start = 0;
-        self.end = usize::try_from(done[0]).unwrap_or(0);
-        Ok(self.end)
-    }
-}
-impl io::Read for PipeRead {
-    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
-        if self.start == self.end && self.refill()? == 0 {
-            return Ok(0);
-        }
-        let avail = self.end - self.start;
-        let n = avail.min(buffer.len());
-        for i in 0..n {
-            buffer[i] = self.buf[self.start + i]
-        }
-        self.start = self.start + n;
-        Ok(n)
-    }
-}
-impl Drop for PipeRead {
+
+/// A Win32 handle closed exactly once, however many readers and writers share
+/// it.
+struct SharedHandle(Handle);
+
+// SAFETY: a Win32 handle is process-wide; the kernel serializes the calls this
+// type makes on it, and every user holds the `Arc` for the object's lifetime.
+unsafe impl Send for SharedHandle {}
+unsafe impl Sync for SharedHandle {}
+
+impl Drop for SharedHandle {
     fn drop(&mut self) {
+        // SAFETY: the handle came from CreateNamedPipeW or CreateFileW and is
+        // closed here once, when the last Arc drops.
         unsafe {
-            CloseHandle(self.handle);
+            CloseHandle(self.0);
         }
     }
 }
-/// A pipe handle written as whole messages; each `write` is one message.
-struct PipeWrite {
-    handle: usize,
+
+struct Event(Handle);
+
+impl Event {
+    fn new() -> io::Result<Self> {
+        // SAFETY: an anonymous, auto-reset, initially-unset event needs no
+        // attributes or name; every argument may be null.
+        let handle = unsafe { CreateEventW(ptr::null(), 0, 0, ptr::null()) };
+        if handle.is_null() {
+            Err(last_error())
+        } else {
+            Ok(Self(handle))
+        }
+    }
+
+    /// Wait up to `milliseconds`; true if the event was signalled.
+    fn wait(&self, milliseconds: u32) -> io::Result<bool> {
+        // SAFETY: the event handle is open for this object's lifetime.
+        match unsafe { WaitForSingleObject(self.0, milliseconds) } {
+            WAIT_OBJECT_0 => Ok(true),
+            WAIT_TIMEOUT => Ok(false),
+            _ => Err(last_error()),
+        }
+    }
 }
-impl io::Write for PipeWrite {
-    fn write(&mut self, buffer: &[u8]) -> io::Result<usize> {
-        let mut done = [0u32; 1];
-        let ok = unsafe {
-            WriteFile(
-                self.handle,
-                buffer.as_ptr(),
-                u32::try_from(buffer.len()).unwrap_or(0),
-                done.as_mut_ptr(),
-                0usize,
+
+impl Drop for Event {
+    fn drop(&mut self) {
+        // SAFETY: the event was created here and is closed once.
+        unsafe {
+            CloseHandle(self.0);
+        }
+    }
+}
+
+impl Overlapped {
+    fn new(event: Handle) -> Self {
+        Self {
+            internal: 0,
+            internal_high: 0,
+            offset: 0,
+            offset_high: 0,
+            event,
+        }
+    }
+}
+
+/// Finish one overlapped call. `Ok(None)` is an end of stream.
+fn complete(
+    handle: Handle,
+    event: &Event,
+    result: Bool,
+    overlapped: &Overlapped,
+) -> io::Result<Option<usize>> {
+    if result == 0 {
+        // SAFETY: reads the calling thread's last error.
+        let code = unsafe { GetLastError() };
+        if code != ERROR_IO_PENDING {
+            return Err(error(code));
+        }
+        if !event.wait(IO_TIMEOUT_MS)? {
+            // SAFETY: `overlapped` is a live, pending operation on `handle`.
+            // The wait below reaps it before the structure goes out of scope.
+            unsafe {
+                CancelIoEx(handle, overlapped);
+            }
+            let mut reaped = 0u32;
+            // SAFETY: as above; waiting guarantees the kernel is done with it.
+            unsafe {
+                GetOverlappedResult(handle, overlapped, &mut reaped, 1);
+            }
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "control pipe I/O timed out",
+            ));
+        }
+    }
+    let mut done = 0u32;
+    // SAFETY: the operation completed or was reaped; `done` is a valid local.
+    if unsafe { GetOverlappedResult(handle, overlapped, &mut done, 0) } == 0 {
+        return Err(last_error());
+    }
+    Ok((done > 0).then_some(usize::try_from(done).unwrap_or(0)))
+}
+
+fn create_pipe(path: &Path) -> io::Result<Handle> {
+    let name = wide_path(path);
+    let sddl = wide_str(OWNER_ONLY_SDDL);
+    let mut descriptor: *mut c_void = ptr::null_mut();
+    // SAFETY: `sddl` is NUL-terminated; `descriptor` is a valid out-pointer
+    // and is freed with LocalFree below, as the API documents.
+    if unsafe {
+        ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            sddl.as_ptr(),
+            SDDL_REVISION_1,
+            &mut descriptor,
+            ptr::null_mut(),
+        )
+    } == 0
+    {
+        return Err(last_error());
+    }
+    let attributes = SecurityAttributes {
+        length: size_of::<SecurityAttributes>() as u32,
+        descriptor,
+        inherit_handle: 0,
+    };
+    // SAFETY: `name` is NUL-terminated and `attributes` outlives the call.
+    let handle = unsafe {
+        CreateNamedPipeW(
+            name.as_ptr(),
+            PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED | FILE_FLAG_FIRST_PIPE_INSTANCE,
+            PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
+            1,
+            IO_CHUNK as u32,
+            IO_CHUNK as u32,
+            0,
+            &attributes,
+        )
+    };
+    // SAFETY: `descriptor` came from ConvertStringSecurityDescriptor... and is
+    // owned here; CreateNamedPipeW has copied what it needs.
+    unsafe {
+        LocalFree(descriptor);
+    }
+    if handle as isize == INVALID_HANDLE_VALUE {
+        // FILE_FLAG_FIRST_PIPE_INSTANCE reports an existing name this way.
+        let code = unsafe { GetLastError() };
+        if code == ERROR_ACCESS_DENIED {
+            return Err(io::Error::new(
+                io::ErrorKind::AddrInUse,
+                "control pipe already active",
+            ));
+        }
+        return Err(error(code));
+    }
+    Ok(handle)
+}
+
+/// Attach to an existing pipe instance; absent names fail immediately.
+fn open(path: &Path) -> io::Result<Handle> {
+    let name = wide_path(path);
+    let mut waited = 0u32;
+    loop {
+        // SAFETY: `name` is NUL-terminated and every optional pointer is null.
+        let handle = unsafe {
+            CreateFileW(
+                name.as_ptr(),
+                GENERIC_READ | GENERIC_WRITE,
+                0,
+                ptr::null(),
+                OPEN_EXISTING,
+                0,
+                ptr::null_mut(),
             )
         };
-        if ok == 0 {
-            return Err(os_failure());
+        if handle as isize != INVALID_HANDLE_VALUE {
+            return Ok(handle);
         }
-        Ok(usize::try_from(done[0]).unwrap_or(0))
+        // SAFETY: reads the calling thread's last error.
+        let code = unsafe { GetLastError() };
+        if code != ERROR_PIPE_BUSY {
+            return Err(error(code));
+        }
+        if waited >= CONNECT_WAIT_MS {
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "control pipe is busy",
+            ));
+        }
+        // A single instance is serving another client; wait for it.
+        // SAFETY: `name` is NUL-terminated.
+        unsafe {
+            WaitNamedPipeW(name.as_ptr(), u32::try_from(POLL.as_millis()).unwrap_or(0));
+        }
+        waited = waited.saturating_add(u32::try_from(POLL.as_millis()).unwrap_or(0));
     }
+}
+
+pub struct Connection {
+    pub reader: Box<dyn BufRead + Send>,
+    pub writer: Box<dyn Write + Send>,
+}
+
+struct PipeRead {
+    handle: Arc<SharedHandle>,
+}
+
+impl Read for PipeRead {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        if buffer.is_empty() {
+            return Ok(0);
+        }
+        let mut read = 0u32;
+        let size = u32::try_from(buffer.len()).unwrap_or(u32::MAX);
+        // SAFETY: `buffer` covers `size` bytes and `read` is a valid local.
+        if unsafe {
+            ReadFile(
+                self.handle.0,
+                buffer.as_mut_ptr(),
+                size,
+                &mut read,
+                ptr::null_mut(),
+            )
+        } == 0
+        {
+            return match last_error() {
+                e if disconnected(&e) => Ok(0),
+                e => Err(e),
+            };
+        }
+        Ok(usize::try_from(read).unwrap_or(0))
+    }
+}
+
+struct PipeWrite {
+    handle: Arc<SharedHandle>,
+}
+
+impl Write for PipeWrite {
+    fn write(&mut self, buffer: &[u8]) -> io::Result<usize> {
+        let mut written = 0u32;
+        let size = u32::try_from(buffer.len()).unwrap_or(u32::MAX);
+        // SAFETY: `buffer` covers `size` bytes and `written` is a valid local.
+        if unsafe {
+            WriteFile(
+                self.handle.0,
+                buffer.as_ptr(),
+                size,
+                &mut written,
+                ptr::null_mut(),
+            )
+        } == 0
+        {
+            return Err(last_error());
+        }
+        Ok(usize::try_from(written).unwrap_or(0))
+    }
+
     fn flush(&mut self) -> io::Result<()> {
         Ok(())
     }
 }
-impl Drop for PipeWrite {
-    fn drop(&mut self) {
-        unsafe {
-            CloseHandle(self.handle);
-        }
-    }
-}
-pub struct Connection {
-    pub reader: Box<dyn io::BufRead + Send>,
-    pub writer: Box<dyn io::Write + Send>,
-}
-/// Attach to the server's pipe instance; unknown names fail immediately.
+
+/// Connect to the control pipe; a busy pipe is retried until `CONNECT_WAIT_MS`.
+///
+/// # Errors
+/// Fails when the pipe is absent, busy past the budget, or open fails.
 pub fn connect(options: &EndpointOptions) -> io::Result<Connection> {
     let path = endpoint(options)?;
-    let name = cstr(&path)?;
-    let handle = open_existing(&name);
-    if handle as i64 == -1i64 {
-        return Err(os_failure());
-    }
+    let handle = Arc::new(SharedHandle(open(&path)?));
     Ok(Connection {
         reader: Box::new(BufReader::new(PipeRead {
-            handle,
-            buf: Vec::new(),
-            start: 0,
-            end: 0,
+            handle: Arc::clone(&handle),
         })),
         writer: Box::new(PipeWrite { handle }),
     })
 }
+
 pub struct SocketServer {
-    pub handle: usize,
-    pub path: PathBuf,
+    handle: Arc<SharedHandle>,
+    path: PathBuf,
 }
+
 impl SocketServer {
     /// Create a private control pipe, refusing names already in use.
+    ///
     /// # Errors
-    /// Fails when the name exists or CreateNamedPipeA fails.
+    /// Fails when the name exists or the pipe cannot be created.
     pub fn bind(options: &EndpointOptions) -> io::Result<Self> {
         let path = endpoint(options)?;
-        let name = cstr(&path)?;
-        // No pre-probe: an open Existing handle consumes a pipe instance that
-        // CloseHandle will not give back, and CreateNamedPipeA refuses a name
-        // while instances are attached (231) on its own, so a second bind
-        // fails without help.
-        let handle = unsafe {
-            CreateNamedPipeA(
-                name.as_ptr(),
-                CREATE_MODE,
-                CREATE_FLAGS,
-                MAX_OPEN,
-                PIPE_MSG32,
-                PIPE_MSG32,
-                0u32,
-                0usize,
-            )
-        };
-        if handle as i64 == -1i64 {
-            return Err(os_failure());
-        }
-        Ok(Self { handle, path })
+        Ok(Self {
+            handle: Arc::new(SharedHandle(create_pipe(&path)?)),
+            path,
+        })
     }
-    /// Serve one client over the pipe until it disconnects or `stop` is set.
+
+    #[must_use]
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// Serve clients one at a time on the owning backend thread, as the
+    /// single-instance upstream pipe does. A second client waits for the
+    /// first to disconnect.
+    ///
     /// # Errors
-    /// Returns pipe I/O failures.
+    /// Returns pipe failures; a dropped client is not an error.
     pub fn run(
         self,
         stop: &Arc<AtomicBool>,
         mut factory: impl FnMut() -> Server,
     ) -> io::Result<()> {
-        let mut message = Vec::new();
-        while !stop.load(Ordering::Acquire) {
-            let mut bytes = Vec::new();
-            bytes.resize(PIPE_MSG, 0);
-            let mut done = [0u32; 1];
-            let ok = unsafe {
-                ReadFile(
-                    self.handle,
-                    bytes.as_mut_ptr(),
-                    PIPE_MSG32,
-                    done.as_mut_ptr(),
-                    0usize,
-                )
-            };
-            if ok == 0 {
-                // Closing the creator handle removes the pipe name, so later
-                // attaches fail deterministically once the client disconnects.
-                unsafe {
-                    CloseHandle(self.handle);
-                }
+        let event = Event::new()?;
+        loop {
+            if stop.load(Ordering::Acquire) {
                 return Ok(());
             }
-            message.extend_from_slice(&bytes[..usize::try_from(done[0]).unwrap_or(0)]);
-            if message.len() > MAX_FRAME {
-                return Err(io::Error::other("request exceeds frame limit"));
+            if !accept(self.handle.0, &event, stop)? {
+                return Ok(());
             }
-            while let Some(n) = message.iter().position(|b| *b == b'\n').map(|n| n + 1) {
-                let line: Vec<_> = message.drain(..n).collect();
-                let mut response = Vec::new();
-                if factory().serve(line.as_slice(), &mut response).is_err() {
-                    return Err(io::Error::other("server rejected request"));
-                }
-                let mut sent = [0u32; 1];
-                let ok = unsafe {
-                    WriteFile(
-                        self.handle,
-                        response.as_ptr(),
-                        u32::try_from(response.len()).unwrap_or(0),
-                        sent.as_mut_ptr(),
-                        0usize,
-                    )
-                };
-                if ok == 0 {
-                    return Err(os_failure());
-                }
+            serve_client(self.handle.0, &event, stop, &mut factory)?;
+            // SAFETY: the instance is connected; disconnecting re-arms it for
+            // the next client. A client that already closed makes this fail
+            // with ERROR_PIPE_NOT_CONNECTED, which is the state we want.
+            unsafe {
+                DisconnectNamedPipe(self.handle.0);
             }
-        }
-        Ok(())
-    }
-}
-impl Drop for SocketServer {
-    fn drop(&mut self) {
-        unsafe {
-            CloseHandle(self.handle);
         }
     }
 }
-/// Relay one stdin line to the pipe and echo the reply to stdout.
-/// # Errors
-/// Returns connect or relay failures.
-pub fn proxy(options: &EndpointOptions) -> io::Result<()> {
-    let path = endpoint(options)?;
-    let name = cstr(&path)?;
-    let handle = open_existing(&name);
-    if handle as i64 == -1i64 {
-        return Err(os_failure());
+
+/// Wait for a client; false when `stop` was set instead.
+fn accept(handle: Handle, event: &Event, stop: &AtomicBool) -> io::Result<bool> {
+    let overlapped = Overlapped::new(event.0);
+    // SAFETY: `handle` is an open pipe instance and `overlapped` outlives the
+    // pending operation, which is reaped before this function returns.
+    let connected = unsafe { ConnectNamedPipe(handle, &overlapped) };
+    if connected != 0 {
+        return Ok(true);
     }
-    let mut stdin: Box<dyn io::BufRead + Send> = Box::new(io::BufReader::new(io::stdin()));
+    // SAFETY: reads the calling thread's last error.
+    let code = unsafe { GetLastError() };
+    if code == ERROR_PIPE_CONNECTED {
+        return Ok(true);
+    }
+    if code != ERROR_IO_PENDING {
+        return Err(error(code));
+    }
     loop {
-        let mut line = String::new();
-        if stdin.read_line(&mut line)? == 0 {
-            break;
+        if event.wait(u32::try_from(POLL.as_millis()).unwrap_or(0))? {
+            let mut done = 0u32;
+            // SAFETY: the operation completed; `done` is a valid local.
+            if unsafe { GetOverlappedResult(handle, &overlapped, &mut done, 0) } == 0 {
+                let code = unsafe { GetLastError() };
+                if code == ERROR_PIPE_CONNECTED {
+                    return Ok(true);
+                }
+                return Err(error(code));
+            }
+            return Ok(true);
         }
-        let request = line.as_bytes().to_vec();
-        let mut done = [0u32; 1];
-        let ok = unsafe {
-            WriteFile(
+        if stop.load(Ordering::Acquire) {
+            // SAFETY: cancel and reap the pending connect before `overlapped`
+            // goes out of scope.
+            unsafe {
+                CancelIoEx(handle, &overlapped);
+            }
+            let mut done = 0u32;
+            // SAFETY: as above; waiting guarantees the kernel is done.
+            unsafe {
+                GetOverlappedResult(handle, &overlapped, &mut done, 1);
+            }
+            return Ok(false);
+        }
+    }
+}
+
+/// Serve lines from one client until it disconnects or `stop` is set.
+fn serve_client(
+    handle: Handle,
+    event: &Event,
+    stop: &AtomicBool,
+    factory: &mut impl FnMut() -> Server,
+) -> io::Result<()> {
+    let mut server = factory();
+    let mut pending: Vec<u8> = Vec::new();
+    let mut buffer = vec![0u8; IO_CHUNK];
+    while !stop.load(Ordering::Acquire) {
+        let mut available = 0u32;
+        // Peek first so a read never blocks and `stop` is honoured every poll.
+        // SAFETY: a null buffer with size 0 only asks for the byte count.
+        if unsafe {
+            PeekNamedPipe(
                 handle,
-                request.as_ptr(),
-                u32::try_from(request.len()).unwrap_or(0),
-                done.as_mut_ptr(),
-                0usize,
+                ptr::null_mut(),
+                0,
+                ptr::null_mut(),
+                &mut available,
+                ptr::null_mut(),
             )
-        };
-        if ok == 0 {
-            break;
+        } == 0
+        {
+            let e = last_error();
+            if disconnected(&e) {
+                break;
+            }
+            return Err(e);
         }
-        let mut reply = Vec::new();
-        reply.resize(PIPE_MSG, 0);
-        let mut read = [0u32; 1];
-        let ok = unsafe {
+        if available == 0 {
+            std::thread::sleep(POLL);
+            continue;
+        }
+        let want = usize::try_from(available).unwrap_or(0).min(buffer.len());
+        let overlapped = Overlapped::new(event.0);
+        // SAFETY: `buffer` covers `want` bytes; `overlapped` outlives the call.
+        let result = unsafe {
             ReadFile(
                 handle,
-                reply.as_mut_ptr(),
-                PIPE_MSG32,
-                read.as_mut_ptr(),
-                0usize,
+                buffer.as_mut_ptr(),
+                want as u32,
+                ptr::null_mut(),
+                &overlapped,
             )
         };
-        if ok == 0 {
-            break;
+        match complete(handle, event, result, &overlapped) {
+            Ok(Some(n)) => pending.extend_from_slice(&buffer[..n]),
+            Ok(None) => break,
+            Err(e) if disconnected(&e) => break,
+            Err(e) => return Err(e),
         }
-        io::stdout().write_all(&reply[..usize::try_from(read[0]).unwrap_or(0)])?;
+        if pending.len() > MAX_FRAME {
+            // The Unix transport drops a peer that overruns the frame limit.
+            return Ok(());
+        }
+        if !serve_lines(&mut server, handle, event, &mut pending, false)? {
+            return Ok(());
+        }
     }
-    unsafe {
-        CloseHandle(handle);
+    // Like the Unix transport, a final line without its newline still runs.
+    if !stop.load(Ordering::Acquire)
+        && !pending.is_empty()
+        && !serve_lines(&mut server, handle, event, &mut pending, true)?
+    {
+        return Ok(());
     }
     Ok(())
 }
+
+/// Serve every complete line in `pending`; false when the server rejects one.
+fn serve_lines(
+    server: &mut Server,
+    handle: Handle,
+    event: &Event,
+    pending: &mut Vec<u8>,
+    flush_tail: bool,
+) -> io::Result<bool> {
+    loop {
+        let boundary = pending
+            .iter()
+            .position(|b| *b == b'\n')
+            .map(|n| n + 1)
+            .or_else(|| (flush_tail && !pending.is_empty()).then_some(pending.len()));
+        let Some(n) = boundary else {
+            return Ok(true);
+        };
+        let line: Vec<u8> = pending.drain(..n).collect();
+        let mut response = Vec::new();
+        if server.serve(line.as_slice(), &mut response).is_err() {
+            return Ok(false);
+        }
+        write_all(handle, event, &response)?;
+    }
+}
+
+fn write_all(handle: Handle, event: &Event, bytes: &[u8]) -> io::Result<()> {
+    for chunk in bytes.chunks(IO_CHUNK) {
+        let mut offset = 0usize;
+        while offset < chunk.len() {
+            let rest = &chunk[offset..];
+            let overlapped = Overlapped::new(event.0);
+            // SAFETY: `rest` covers its length; `overlapped` outlives the call.
+            let result = unsafe {
+                WriteFile(
+                    handle,
+                    rest.as_ptr(),
+                    rest.len() as u32,
+                    ptr::null_mut(),
+                    &overlapped,
+                )
+            };
+            match complete(handle, event, result, &overlapped)? {
+                Some(0) | None => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::WriteZero,
+                        "control pipe closed",
+                    ));
+                }
+                Some(n) => offset += n,
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Relay stdio lines to an existing instance, preserving newline framing.
+///
+/// # Errors
+/// Returns connect or relay failures.
+pub fn proxy(options: &EndpointOptions) -> io::Result<()> {
+    let stdin = io::stdin();
+    let stdout = io::stdout();
+    proxy_with(options, &mut stdin.lock(), &mut stdout.lock())
+}
+
+/// [`proxy`] over any reader and writer, so the relay is testable.
+///
+/// # Errors
+/// Returns connect or relay failures.
+pub fn proxy_with(
+    options: &EndpointOptions,
+    reader: &mut dyn BufRead,
+    writer: &mut dyn Write,
+) -> io::Result<()> {
+    let mut connection = connect(options)?;
+    let mut request = Vec::new();
+    loop {
+        request.clear();
+        if reader.read_until(b'\n', &mut request)? == 0 {
+            return Ok(());
+        }
+        connection.writer.write_all(&request)?;
+        connection.writer.flush()?;
+        let mut response = Vec::new();
+        if connection.reader.read_until(b'\n', &mut response)? == 0 {
+            return Ok(());
+        }
+        writer.write_all(&response)?;
+        writer.flush()?;
+    }
+}
+
 #[must_use]
 pub fn default_graphics_module() -> String {
     "libobs-d3d11".to_owned()
