@@ -1833,7 +1833,8 @@ extern void obs_source_preloaded_video_reset_timing(obs_source_t *source, uint64
 extern void obs_source_preloaded_video_reset_data(obs_source_t *source, uint64_t os_time);
 extern void obs_source_preloaded_video_unlock_audio(obs_source_t *source);
 
-/* obs-source.c, for obs_source_output_audio() */
+/* obs-source-async-filter.c.h (#5917), for obs_source_output_audio(), with
+ * filter_mutex held */
 extern struct obs_audio_data *filter_async_audio(obs_source_t *source, struct obs_audio_data *in);
 
 /* obs-source.c, for source_output_audio_data() */
@@ -1912,6 +1913,7 @@ extern void obs_source_audio_render(obs_source_t *source, uint32_t mixers, size_
 
 extern void add_alignment(struct vec2 *v, uint32_t align, int cx, int cy);
 
+/* obs-source-async-filter.c.h (#5917), for filter_frame() */
 extern struct obs_source_frame *filter_async_video(obs_source_t *source, struct obs_source_frame *in);
 extern bool update_async_texture(struct obs_source *source, const struct obs_source_frame *frame, gs_texture_t *tex,
 				 gs_texrender_t *texrender);

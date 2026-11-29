@@ -53,6 +53,7 @@
 #include "libobs/obs-source-active-child-fields.c.h"
 #include "libobs/obs-source-async-compensation-fields.c.h"
 #include "libobs/obs-source-async-decoupled-fields.c.h"
+#include "libobs/obs-source-async-filter.c.h"
 #include "libobs/obs-source-async-flag-fields.c.h"
 #include "libobs/obs-source-async-rotation-fields.c.h"
 #include "libobs/obs-source-audio-active-fields.c.h"
