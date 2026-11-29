@@ -1,16 +1,16 @@
 {
   "app": {
     "by_dir": {
-      "frontend": 83657,
-      "libobs": 103646,
+      "frontend": 84098,
+      "libobs": 105521,
       "plugins": 152821,
       "shared": 15968
     },
-    "percent": 18.18,
-    "ported_lines": 64721,
-    "total_lines": 356092
+    "percent": 18.39,
+    "ported_lines": 65928,
+    "total_lines": 358408
   },
-  "commit": "51ea895b",
+  "commit": "33c2d863",
   "date": "2026-11-29",
   "excluded": [
     "rust/obs-c-oracle/legacy/ (Tier 3 oracle copy of the original C)",
@@ -29,9 +29,9 @@
     "all": {
       "areas": {
         "core": {
-          "percent": 54.23,
-          "ported_lines": 38586,
-          "total_lines": 71149
+          "percent": 54.19,
+          "ported_lines": 39306,
+          "total_lines": 72537
         },
         "graphics": {
           "percent": 72.35,
@@ -44,24 +44,24 @@
           "total_lines": 3469
         },
         "util": {
-          "percent": 88.92,
-          "ported_lines": 12025,
-          "total_lines": 13523
+          "percent": 89.31,
+          "ported_lines": 12512,
+          "total_lines": 14010
         }
       },
-      "files": 1085,
-      "hybrid_lines": 38925,
-      "percent": 62.44,
-      "ported_lines": 64721,
-      "total_lines": 103646
+      "files": 1095,
+      "hybrid_lines": 39593,
+      "percent": 62.48,
+      "ported_lines": 65928,
+      "total_lines": 105521
     },
     "hosts": {
       "linux": {
         "areas": {
           "core": {
-            "percent": 56.28,
-            "ported_lines": 37233,
-            "total_lines": 66160
+            "percent": 56.19,
+            "ported_lines": 37953,
+            "total_lines": 67548
           },
           "graphics": {
             "percent": 72.88,
@@ -74,14 +74,14 @@
             "total_lines": 3469
           },
           "util": {
-            "percent": 90.7,
-            "ported_lines": 9252,
-            "total_lines": 10201
+            "percent": 91.12,
+            "ported_lines": 9739,
+            "total_lines": 10688
           }
         },
-        "files": 1050,
-        "hybrid_lines": 34606,
-        "percent": 63.63,
+        "files": 1060,
+        "hybrid_lines": 35274,
+        "percent": 63.64,
         "ported_files": [
           "audio-monitoring/null/null-audio-monitoring-reference.c.h",
           "audio-monitoring/pulse/pulseaudio-monitor-format.c.h",
@@ -533,6 +533,7 @@
           "obs-shutdown-detach-reference.c.h",
           "obs-source-activate.c.h",
           "obs-source-active-child.c.h",
+          "obs-source-async-cache.c.h",
           "obs-source-async-compensation-getter.c.h",
           "obs-source-async-compensation-setter.c.h",
           "obs-source-async-decoupled.c.h",
@@ -540,9 +541,13 @@
           "obs-source-async-flag-getters.c.h",
           "obs-source-async-last-ts-getter.c.h",
           "obs-source-async-pacing.c.h",
+          "obs-source-async-render.c.h",
           "obs-source-async-rotation.c.h",
+          "obs-source-async-texture-size.c.h",
+          "obs-source-async-textures.c.h",
           "obs-source-async-tick.c.h",
           "obs-source-async-unbuffered-setter.c.h",
+          "obs-source-async-update.c.h",
           "obs-source-async-upload.c.h",
           "obs-source-audio-active-setter.c.h",
           "obs-source-audio-active.c.h",
@@ -744,15 +749,15 @@
           "util/threading-posix.c.h",
           "util/utf8.c.h"
         ],
-        "ported_lines": 60535,
-        "total_lines": 95141
+        "ported_lines": 61742,
+        "total_lines": 97016
       },
       "macos": {
         "areas": {
           "core": {
-            "percent": 55.88,
-            "ported_lines": 33633,
-            "total_lines": 60186
+            "percent": 55.79,
+            "ported_lines": 34353,
+            "total_lines": 61574
           },
           "graphics": {
             "percent": 72.88,
@@ -765,14 +770,14 @@
             "total_lines": 3469
           },
           "util": {
-            "percent": 90.62,
-            "ported_lines": 9173,
-            "total_lines": 10122
+            "percent": 91.05,
+            "ported_lines": 9660,
+            "total_lines": 10609
           }
         },
-        "files": 1028,
-        "hybrid_lines": 32232,
-        "percent": 63.82,
+        "files": 1038,
+        "hybrid_lines": 32900,
+        "percent": 63.83,
         "ported_files": [
           "audio-monitoring/osx/coreaudio-device-rules.c.h",
           "audio-monitoring/osx/coreaudio-pacing.c.h",
@@ -1209,6 +1214,7 @@
           "obs-shutdown-detach-reference.c.h",
           "obs-source-activate.c.h",
           "obs-source-active-child.c.h",
+          "obs-source-async-cache.c.h",
           "obs-source-async-compensation-getter.c.h",
           "obs-source-async-compensation-setter.c.h",
           "obs-source-async-decoupled.c.h",
@@ -1216,9 +1222,13 @@
           "obs-source-async-flag-getters.c.h",
           "obs-source-async-last-ts-getter.c.h",
           "obs-source-async-pacing.c.h",
+          "obs-source-async-render.c.h",
           "obs-source-async-rotation.c.h",
+          "obs-source-async-texture-size.c.h",
+          "obs-source-async-textures.c.h",
           "obs-source-async-tick.c.h",
           "obs-source-async-unbuffered-setter.c.h",
+          "obs-source-async-update.c.h",
           "obs-source-async-upload.c.h",
           "obs-source-audio-active-setter.c.h",
           "obs-source-audio-active.c.h",
@@ -1418,15 +1428,15 @@
           "util/threading-posix.c.h",
           "util/utf8.c.h"
         ],
-        "ported_lines": 56856,
-        "total_lines": 89088
+        "ported_lines": 58063,
+        "total_lines": 90963
       },
       "windows": {
         "areas": {
           "core": {
-            "percent": 55.93,
-            "ported_lines": 34574,
-            "total_lines": 61817
+            "percent": 55.84,
+            "ported_lines": 35294,
+            "total_lines": 63205
           },
           "graphics": {
             "percent": 72.42,
@@ -1439,14 +1449,14 @@
             "total_lines": 3469
           },
           "util": {
-            "percent": 86.19,
-            "ported_lines": 9350,
-            "total_lines": 10848
+            "percent": 86.78,
+            "ported_lines": 9837,
+            "total_lines": 11335
           }
         },
-        "files": 1039,
-        "hybrid_lines": 33590,
-        "percent": 63.34,
+        "files": 1049,
+        "hybrid_lines": 34258,
+        "percent": 63.36,
         "ported_files": [
           "audio-monitoring/monitor-delay.c.h",
           "audio-monitoring/monitor-speaker-layout.c.h",
@@ -1885,6 +1895,7 @@
           "obs-shutdown-detach-reference.c.h",
           "obs-source-activate.c.h",
           "obs-source-active-child.c.h",
+          "obs-source-async-cache.c.h",
           "obs-source-async-compensation-getter.c.h",
           "obs-source-async-compensation-setter.c.h",
           "obs-source-async-decoupled.c.h",
@@ -1892,9 +1903,13 @@
           "obs-source-async-flag-getters.c.h",
           "obs-source-async-last-ts-getter.c.h",
           "obs-source-async-pacing.c.h",
+          "obs-source-async-render.c.h",
           "obs-source-async-rotation.c.h",
+          "obs-source-async-texture-size.c.h",
+          "obs-source-async-textures.c.h",
           "obs-source-async-tick.c.h",
           "obs-source-async-unbuffered-setter.c.h",
+          "obs-source-async-update.c.h",
           "obs-source-async-upload.c.h",
           "obs-source-audio-active-setter.c.h",
           "obs-source-audio-active.c.h",
@@ -2099,12 +2114,12 @@
           "util/utf8.c.h",
           "util/windows/window-match.c.h"
         ],
-        "ported_lines": 58034,
-        "total_lines": 91624
+        "ported_lines": 59241,
+        "total_lines": 93499
       }
     }
   },
   "rust": {
-    "lines": 255027
+    "lines": 258845
   }
 }
