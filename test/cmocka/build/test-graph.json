@@ -17614,6 +17614,34 @@
         "SIMDe::SIMDe"
       ]
     },
+    "test_source_audio_volume_apply": {
+      "sources": [
+        "test/cmocka/test_source_audio_volume_apply.c"
+      ],
+      "libraries": [
+        "OBS::libobs",
+        "OBS::caption",
+        {
+          "name": "m",
+          "requires": {
+            "not": "MSVC"
+          }
+        },
+        "OBS::native-test-cmocka"
+      ],
+      "requires": {
+        "all": [
+          "OS_LINUX",
+          "HAVE_OBS_OPENGL"
+        ]
+      },
+      "artifact_definitions": {
+        "GRAPHICS_MODULE_PATH": "OBS::libobs-opengl"
+      },
+      "watch_inputs": [
+        "libobs/data"
+      ]
+    },
     "test_source_base_size": {
       "sources": [
         "test/cmocka/test_source_base_size.c"
@@ -30369,6 +30397,23 @@
       "requires": "HAVE_LIBOBS_RUST_STATIC",
       "command": [
         "${target}"
+      ]
+    },
+    "test_source_audio_volume_apply": {
+      "target": "test_source_audio_volume_apply",
+      "command": [
+        "${target}"
+      ],
+      "suite": "graphics",
+      "working_directory": "${runtime}",
+      "timeout_seconds": 120,
+      "optional_prefixes": [
+        [
+          "xvfb-run",
+          "-a",
+          "-s",
+          "-screen 0 1280x1024x24 -noreset"
+        ]
       ]
     },
     "test_source_base_size": {
