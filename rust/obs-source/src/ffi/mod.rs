@@ -9,6 +9,7 @@ pub mod source_async_compensation;
 pub mod source_async_filter;
 pub mod source_async_flag_getters;
 pub mod source_async_pacing;
+pub mod source_async_render;
 pub mod source_async_rotation;
 pub mod source_async_tick;
 pub mod source_async_update;

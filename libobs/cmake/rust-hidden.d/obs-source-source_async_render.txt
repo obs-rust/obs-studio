@@ -1,0 +1,5 @@
+# obs-source-async-render.c.h (#5941): what source_render_video() and
+# obs_source_skip_video_filter() run to draw the frame of an async source,
+# with its rotate_async_video() and obs_source_draw_texture() steps.
+# Declared in obs-source.c.h without EXPORT, so the shim stays hidden.
+obs_source_render_async_video

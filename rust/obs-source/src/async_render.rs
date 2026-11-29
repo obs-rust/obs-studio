@@ -43,13 +43,14 @@
     clippy::unwrap_used,
     clippy::expect_used,
     clippy::panic,
+    clippy::todo,
     clippy::unimplemented,
     clippy::unreachable
 )]
 
 use core::ffi::c_long;
 
-use crate::draw_plan::Technique;
+use crate::draw_plan::{self, Technique};
 
 /// `GS_BLEND_ONE`.
 pub const GS_BLEND_ONE: i32 = 1;
@@ -180,26 +181,130 @@ pub trait Host {
     fn technique_end(&self, tech: Self::Technique);
 }
 
+/// `(float)rotation`: the nearest `f32`, as the C's conversion of a
+/// `long`.
+#[allow(clippy::as_conversions)]
+fn rotation_f32(rotation: c_long) -> f32 {
+    rotation as f32
+}
+
 /// `RAD((float)rotation)`: one `f32` multiply, as the C's.
 pub fn radians(rotation: c_long) -> f32 {
-    let _ = rotation;
-    todo!("RAD((float)rotation)")
+    rotation_f32(rotation) * RAD_PER_DEGREE
 }
 
 /// `obs_source_render_async_video(source)`.
 pub fn render_async_video<H: Host>(host: &H, source: H::Source) {
-    let _ = (host, source);
-    todo!("obs_source_render_async_video")
+    if host.first_texture(source).is_none()
+        || !host.async_active(source)
+        || host.async_textures_stale(source)
+    {
+        return;
+    }
+    let (start, timer) = host.render_begin();
+
+    let source_space = host.source_space(source);
+
+    let effect = host.default_effect();
+    let current_space = host.color_space();
+    let linear_srgb = draw_plan::async_linear_srgb(source_space, current_space, host.linear_srgb());
+    let nonlinear_alpha = draw_plan::async_nonlinear_alpha(
+        source_space,
+        linear_srgb,
+        host.async_linear_alpha(source),
+    );
+    let technique = draw_plan::technique(source_space, current_space, nonlinear_alpha);
+    let multiplier = if draw_plan::reads_white_level(source_space, current_space) {
+        draw_plan::multiplier(source_space, current_space, host.sdr_white_level())
+    } else {
+        1.0
+    };
+
+    let previous = host.set_linear_srgb(linear_srgb);
+
+    let tech = host.technique(effect, technique);
+    let param = host.param(effect, Param::Multiplier);
+    host.set_float(param, multiplier);
+    host.technique_begin(tech);
+    host.technique_begin_pass(tech, 0);
+
+    let rotation = host.async_rotation(source);
+    if rotation != 0 {
+        host.matrix_push();
+        rotate_async_video(host, source, rotation);
+    }
+
+    if nonlinear_alpha {
+        host.blend_state_push();
+        host.blend_function(GS_BLEND_ONE, GS_BLEND_INVSRCALPHA);
+    }
+
+    draw_texture(host, source, effect);
+
+    if nonlinear_alpha {
+        host.blend_state_pop();
+    }
+
+    if rotation != 0 {
+        host.matrix_pop();
+    }
+
+    host.technique_end_pass(tech);
+    host.technique_end(tech);
+
+    host.set_linear_srgb(previous);
+
+    host.render_end(source, start, timer);
 }
 
 /// `rotate_async_video(source, rotation)`.
 pub fn rotate_async_video<H: Host>(host: &H, source: H::Source, rotation: c_long) {
-    let _ = (host, source, rotation);
-    todo!("rotate_async_video")
+    let x = draw_plan::rotation_x(
+        rotation,
+        host.async_width(source),
+        host.async_height(source),
+    );
+    let y = draw_plan::rotation_y(
+        rotation,
+        host.async_width(source),
+        host.async_height(source),
+    );
+
+    host.matrix_translate3f(x, y, 0.0);
+    host.matrix_rotaa4f(0.0, 0.0, -1.0, radians(rotation));
 }
 
 /// `obs_source_draw_texture(source, effect)`.
 pub fn draw_texture<H: Host>(host: &H, source: H::Source, effect: H::Effect) {
-    let _ = (host, source, effect);
-    todo!("obs_source_draw_texture")
+    let mut tex = host.first_texture(source);
+
+    if let Some(texrender) = host.async_texrender(source) {
+        tex = host.texrender_texture(texrender);
+    }
+
+    let Some(tex) = tex else {
+        return;
+    };
+
+    let param = host.param(effect, Param::Image);
+
+    let linear_srgb = host.linear_srgb();
+
+    let previous = host.framebuffer_srgb_enabled();
+    host.enable_framebuffer_srgb(linear_srgb);
+
+    if linear_srgb {
+        host.set_texture_srgb(param, tex);
+    } else {
+        host.set_texture(param, tex);
+    }
+
+    let flip = if host.async_flip(source) {
+        GS_FLIP_V
+    } else {
+        0
+    };
+    host.draw_sprite(tex, flip, 0, 0);
+
+    host.enable_framebuffer_srgb(previous);
 }
