@@ -158,9 +158,9 @@ if(OS_MACOS)
     )
   endforeach()
 endif()
-# macOS registry parity only: the Windows graph keeps its own, smaller registry until
-# #5864's case-folding clang-cl driver lets the librtmp tests build there (#5870).
-if(OS_MACOS)
+# Registry parity with the native macOS and Windows runs. On win-x64 soldr's cl
+# driver supplies the case-correct SDK headers the librtmp tests need (Mstcpip.h).
+if(OS_MACOS OR OS_WINDOWS)
   # The shared owners the unchanged registry gates on (OBS::happy-eyeballs,
   # OBS::media-playback); their own recipes, not stand-ins.
   add_subdirectory("${OBS_SOURCE_ROOT}/shared/happy-eyeballs" "${CMAKE_BINARY_DIR}/shared/happy-eyeballs")
@@ -197,7 +197,7 @@ if(OS_MACOS)
     add_subdirectory("${OBS_SOURCE_ROOT}/plugins/${_plugin}" "${CMAKE_BINARY_DIR}/plugins/${_plugin}" EXCLUDE_FROM_ALL)
   endforeach()
   # The linked core-module manifest lists the modules configured here (the
-  # dispatcher's full macOS set needs every plugin's dependencies), as
+  # dispatcher's full platform set needs every plugin's dependencies), as
   # set_obs_core_modules() would from OBS_MODULES_ENABLED.
   list(LENGTH OBS_MODULES_CONFIGURED OBS_CORE_MODULE_COUNT)
   string(REPLACE ";" "\",\n\t\"" _core_modules_array "${OBS_MODULES_CONFIGURED}")
