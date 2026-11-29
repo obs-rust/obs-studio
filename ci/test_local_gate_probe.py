@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
+import io
 import os
 import shutil
 import subprocess
@@ -107,6 +109,21 @@ class ProbeScopeTest(unittest.TestCase):
         self.assertTrue(is_cross_step(
             ["soldr", "cargo", "test", "--workspace", "--locked", "--no-run", "--target", "x86_64-pc-windows-gnu"]))
         self.assertFalse(is_cross_step(["soldr", "cargo", "test", "--workspace", "--locked"]))
+
+    def test_a_timeout_prints_the_output_so_far(self):
+        # #5932: the probe timed out on loaded runners and the log had no
+        # cargo or soldr line from it.
+        child = [sys.executable, "-c", "import time; print('PROBE-PARTIAL', flush=True); time.sleep(60)"]
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), self.assertRaises(subprocess.TimeoutExpired):
+            run_scratch(child, cwd=CI, env=dict(os.environ), timeout=2)
+        self.assertIn("timed out after 2 s", err.getvalue())
+        self.assertIn("PROBE-PARTIAL", err.getvalue())
+
+    def test_the_timeout_only_stops_a_hang(self):
+        # A passing probe takes about 12 s; on a loaded runner the first
+        # scratch build waited more than 90 s (#5932).
+        self.assertGreaterEqual(PROBE_TIMEOUT_S, 300)
 
     def test_feature_set_steps_are_skipped_in_the_scratch_crate(self):
         # The scratch crate has no obs-util (#2056).
