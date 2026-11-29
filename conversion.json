@@ -1,16 +1,16 @@
 {
   "app": {
     "by_dir": {
-      "frontend": 83647,
-      "libobs": 102780,
+      "frontend": 83657,
+      "libobs": 103646,
       "plugins": 152821,
       "shared": 15968
     },
-    "percent": 18.02,
-    "ported_lines": 64001,
-    "total_lines": 355216
+    "percent": 18.18,
+    "ported_lines": 64721,
+    "total_lines": 356092
   },
-  "commit": "db3a5c86",
+  "commit": "51ea895b",
   "date": "2026-11-29",
   "excluded": [
     "rust/obs-c-oracle/legacy/ (Tier 3 oracle copy of the original C)",
@@ -29,9 +29,9 @@
     "all": {
       "areas": {
         "core": {
-          "percent": 53.96,
-          "ported_lines": 38000,
-          "total_lines": 70417
+          "percent": 54.23,
+          "ported_lines": 38586,
+          "total_lines": 71149
         },
         "graphics": {
           "percent": 72.35,
@@ -44,24 +44,24 @@
           "total_lines": 3469
         },
         "util": {
-          "percent": 88.81,
-          "ported_lines": 11891,
-          "total_lines": 13389
+          "percent": 88.92,
+          "ported_lines": 12025,
+          "total_lines": 13523
         }
       },
-      "files": 1073,
-      "hybrid_lines": 38779,
-      "percent": 62.27,
-      "ported_lines": 64001,
-      "total_lines": 102780
+      "files": 1085,
+      "hybrid_lines": 38925,
+      "percent": 62.44,
+      "ported_lines": 64721,
+      "total_lines": 103646
     },
     "hosts": {
       "linux": {
         "areas": {
           "core": {
-            "percent": 56.01,
-            "ported_lines": 36647,
-            "total_lines": 65428
+            "percent": 56.28,
+            "ported_lines": 37233,
+            "total_lines": 66160
           },
           "graphics": {
             "percent": 72.88,
@@ -74,14 +74,14 @@
             "total_lines": 3469
           },
           "util": {
-            "percent": 90.57,
-            "ported_lines": 9118,
-            "total_lines": 10067
+            "percent": 90.7,
+            "ported_lines": 9252,
+            "total_lines": 10201
           }
         },
-        "files": 1038,
-        "hybrid_lines": 34460,
-        "percent": 63.45,
+        "files": 1050,
+        "hybrid_lines": 34606,
+        "percent": 63.63,
         "ported_files": [
           "audio-monitoring/null/null-audio-monitoring-reference.c.h",
           "audio-monitoring/pulse/pulseaudio-monitor-format.c.h",
@@ -536,10 +536,12 @@
           "obs-source-async-compensation-getter.c.h",
           "obs-source-async-compensation-setter.c.h",
           "obs-source-async-decoupled.c.h",
+          "obs-source-async-filter.c.h",
           "obs-source-async-flag-getters.c.h",
           "obs-source-async-last-ts-getter.c.h",
           "obs-source-async-pacing.c.h",
           "obs-source-async-rotation.c.h",
+          "obs-source-async-tick.c.h",
           "obs-source-async-unbuffered-setter.c.h",
           "obs-source-async-upload.c.h",
           "obs-source-audio-active-setter.c.h",
@@ -554,9 +556,11 @@
           "obs-source-audio-pause-callbacks.c.h",
           "obs-source-audio-pending-speaker-layout.c.h",
           "obs-source-audio-place.c.h",
+          "obs-source-audio-render-steps.c.h",
           "obs-source-audio-render.c.h",
           "obs-source-audio-settings.c.h",
           "obs-source-audio-timing.c.h",
+          "obs-source-audio-volume-apply.c.h",
           "obs-source-base-size.c.h",
           "obs-source-boolean-queries.c.h",
           "obs-source-canvas-getter.c.h",
@@ -585,6 +589,7 @@
           "obs-source-filter-backup.c.h",
           "obs-source-filter-chain.c.h",
           "obs-source-filter-count.c.h",
+          "obs-source-filter-draw.c.h",
           "obs-source-filter-index.c.h",
           "obs-source-filter-relationship-getters.c.h",
           "obs-source-filter-remove.c.h",
@@ -605,6 +610,7 @@
           "obs-source-init-context.c.h",
           "obs-source-interaction.c.h",
           "obs-source-load.c.h",
+          "obs-source-media-actions.c.h",
           "obs-source-media-admission.c.h",
           "obs-source-media-controls.c.h",
           "obs-source-media-getters.c.h",
@@ -738,15 +744,15 @@
           "util/threading-posix.c.h",
           "util/utf8.c.h"
         ],
-        "ported_lines": 59815,
-        "total_lines": 94275
+        "ported_lines": 60535,
+        "total_lines": 95141
       },
       "macos": {
         "areas": {
           "core": {
-            "percent": 55.58,
-            "ported_lines": 33047,
-            "total_lines": 59454
+            "percent": 55.88,
+            "ported_lines": 33633,
+            "total_lines": 60186
           },
           "graphics": {
             "percent": 72.88,
@@ -759,14 +765,14 @@
             "total_lines": 3469
           },
           "util": {
-            "percent": 90.5,
-            "ported_lines": 9039,
-            "total_lines": 9988
+            "percent": 90.62,
+            "ported_lines": 9173,
+            "total_lines": 10122
           }
         },
-        "files": 1016,
-        "hybrid_lines": 32086,
-        "percent": 63.63,
+        "files": 1028,
+        "hybrid_lines": 32232,
+        "percent": 63.82,
         "ported_files": [
           "audio-monitoring/osx/coreaudio-device-rules.c.h",
           "audio-monitoring/osx/coreaudio-pacing.c.h",
@@ -1206,10 +1212,12 @@
           "obs-source-async-compensation-getter.c.h",
           "obs-source-async-compensation-setter.c.h",
           "obs-source-async-decoupled.c.h",
+          "obs-source-async-filter.c.h",
           "obs-source-async-flag-getters.c.h",
           "obs-source-async-last-ts-getter.c.h",
           "obs-source-async-pacing.c.h",
           "obs-source-async-rotation.c.h",
+          "obs-source-async-tick.c.h",
           "obs-source-async-unbuffered-setter.c.h",
           "obs-source-async-upload.c.h",
           "obs-source-audio-active-setter.c.h",
@@ -1224,9 +1232,11 @@
           "obs-source-audio-pause-callbacks.c.h",
           "obs-source-audio-pending-speaker-layout.c.h",
           "obs-source-audio-place.c.h",
+          "obs-source-audio-render-steps.c.h",
           "obs-source-audio-render.c.h",
           "obs-source-audio-settings.c.h",
           "obs-source-audio-timing.c.h",
+          "obs-source-audio-volume-apply.c.h",
           "obs-source-base-size.c.h",
           "obs-source-boolean-queries.c.h",
           "obs-source-canvas-getter.c.h",
@@ -1255,6 +1265,7 @@
           "obs-source-filter-backup.c.h",
           "obs-source-filter-chain.c.h",
           "obs-source-filter-count.c.h",
+          "obs-source-filter-draw.c.h",
           "obs-source-filter-index.c.h",
           "obs-source-filter-relationship-getters.c.h",
           "obs-source-filter-remove.c.h",
@@ -1275,6 +1286,7 @@
           "obs-source-init-context.c.h",
           "obs-source-interaction.c.h",
           "obs-source-load.c.h",
+          "obs-source-media-actions.c.h",
           "obs-source-media-admission.c.h",
           "obs-source-media-controls.c.h",
           "obs-source-media-getters.c.h",
@@ -1406,15 +1418,15 @@
           "util/threading-posix.c.h",
           "util/utf8.c.h"
         ],
-        "ported_lines": 56136,
-        "total_lines": 88222
+        "ported_lines": 56856,
+        "total_lines": 89088
       },
       "windows": {
         "areas": {
           "core": {
-            "percent": 55.64,
-            "ported_lines": 33988,
-            "total_lines": 61085
+            "percent": 55.93,
+            "ported_lines": 34574,
+            "total_lines": 61817
           },
           "graphics": {
             "percent": 72.42,
@@ -1427,14 +1439,14 @@
             "total_lines": 3469
           },
           "util": {
-            "percent": 86.02,
-            "ported_lines": 9216,
-            "total_lines": 10714
+            "percent": 86.19,
+            "ported_lines": 9350,
+            "total_lines": 10848
           }
         },
-        "files": 1027,
-        "hybrid_lines": 33444,
-        "percent": 63.15,
+        "files": 1039,
+        "hybrid_lines": 33590,
+        "percent": 63.34,
         "ported_files": [
           "audio-monitoring/monitor-delay.c.h",
           "audio-monitoring/monitor-speaker-layout.c.h",
@@ -1876,10 +1888,12 @@
           "obs-source-async-compensation-getter.c.h",
           "obs-source-async-compensation-setter.c.h",
           "obs-source-async-decoupled.c.h",
+          "obs-source-async-filter.c.h",
           "obs-source-async-flag-getters.c.h",
           "obs-source-async-last-ts-getter.c.h",
           "obs-source-async-pacing.c.h",
           "obs-source-async-rotation.c.h",
+          "obs-source-async-tick.c.h",
           "obs-source-async-unbuffered-setter.c.h",
           "obs-source-async-upload.c.h",
           "obs-source-audio-active-setter.c.h",
@@ -1894,9 +1908,11 @@
           "obs-source-audio-pause-callbacks.c.h",
           "obs-source-audio-pending-speaker-layout.c.h",
           "obs-source-audio-place.c.h",
+          "obs-source-audio-render-steps.c.h",
           "obs-source-audio-render.c.h",
           "obs-source-audio-settings.c.h",
           "obs-source-audio-timing.c.h",
+          "obs-source-audio-volume-apply.c.h",
           "obs-source-base-size.c.h",
           "obs-source-boolean-queries.c.h",
           "obs-source-canvas-getter.c.h",
@@ -1925,6 +1941,7 @@
           "obs-source-filter-backup.c.h",
           "obs-source-filter-chain.c.h",
           "obs-source-filter-count.c.h",
+          "obs-source-filter-draw.c.h",
           "obs-source-filter-index.c.h",
           "obs-source-filter-relationship-getters.c.h",
           "obs-source-filter-remove.c.h",
@@ -1945,6 +1962,7 @@
           "obs-source-init-context.c.h",
           "obs-source-interaction.c.h",
           "obs-source-load.c.h",
+          "obs-source-media-actions.c.h",
           "obs-source-media-admission.c.h",
           "obs-source-media-controls.c.h",
           "obs-source-media-getters.c.h",
@@ -2081,12 +2099,12 @@
           "util/utf8.c.h",
           "util/windows/window-match.c.h"
         ],
-        "ported_lines": 57314,
-        "total_lines": 90758
+        "ported_lines": 58034,
+        "total_lines": 91624
       }
     }
   },
   "rust": {
-    "lines": 252620
+    "lines": 255027
   }
 }
