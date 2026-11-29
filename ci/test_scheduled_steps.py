@@ -105,6 +105,12 @@ def record(
 ) -> Recorded:
     """Run one subcommand with the stub `gh` first on `PATH`."""
 
+    if os.name == 'nt':
+        # The stub is a `#!/bin/sh` script, which Windows cannot execute:
+        # `subprocess` resolves the real `gh` further down `PATH`, and
+        # `report-nightly-failure` then files live issues (#5970). POSIX hosts
+        # keep the coverage; Windows never reaches the real binary.
+        raise unittest.SkipTest('the gh stub is a POSIX shell script (#5970)')
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         bin_directory = root / 'bin'
@@ -210,6 +216,16 @@ class ReportNightlyFailureTest(unittest.TestCase):
         run = record('report-nightly-failure', gh_status=1, SHA='deadbeef', RUN_URL='u')
         self.assertEqual(run.status, 1)
         self.assertEqual(len(run.calls), 1)
+
+
+class HermeticStubTest(unittest.TestCase):
+    """The stub `gh` must never fall through to the real binary (#5970)."""
+
+    def test_record_refuses_a_stub_that_cannot_execute(self):
+        if os.name != 'nt':
+            self.skipTest('POSIX hosts execute the stub')
+        with self.assertRaises(unittest.SkipTest):
+            record('report-nightly-failure', '\n', SHA='deadbeef', RUN_URL='u')
 
 
 class WorkflowTest(unittest.TestCase):
