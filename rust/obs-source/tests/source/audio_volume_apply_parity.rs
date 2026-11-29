@@ -14,7 +14,11 @@
 //! kernels are compiled), over a grid of source states, queues, tick and source
 //! mixers, channel counts and sample rates, and a proptest. Six mutants,
 //! built on the same adapters and the same safe core, must not.
-//! No intentional differences or exclusions.
+//! No intentional differences. One exclusion: on MSVC x64, where
+//! `util_mul_div64()` is `_umul128()` and `_udiv128()`, the C's division
+//! faults (the process dies) when an action's frame does not fit in 64 bits,
+//! which takes a rate above 1e9 Hz; a random case that would reach one runs
+//! at 1e9 Hz there instead (`audio_place_parity` has the same exclusion).
 use core::ffi::{c_int, c_void};
 use obs_source::audio_volume_apply::{self, Action, ActionKind, FRAMES, Host};
 use obs_source::ffi::{source_audio_volume_apply as rust, source_muted_volume, source_volume_mul};
@@ -135,6 +139,10 @@ const PTM: c_int = 3;
 const MS: u64 = 1_000_000;
 const T: u64 = 10_000 * MS;
 const TICK: u64 = 21_333_333;
+const SEC: u64 = 1_000_000_000;
+
+/// Whether `util_mul_div64()` is the 128-bit math that faults on overflow.
+const UDIV128: bool = cfg!(all(target_env = "msvc", target_arch = "x86_64"));
 
 /// The exports' core on the adapters, with one change each.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -711,14 +719,24 @@ fn any_actions(audio_ts: u64) -> impl Strategy<Value = Vec<CAction>> {
     )
 }
 
-#[test]
-fn matches_c_on_random_cases() {
-    let mut runner = proptest::test_runner::TestRunner::new(ProptestConfig {
-        cases: obs_c_oracle::parity::cases(512),
-        failure_persistence: None,
-        ..ProptestConfig::default()
-    });
-    let strategy = any_fields().prop_flat_map(|fields| {
+/// Whether the C can fault on `case` when `udiv128`: an action not older
+/// than `audio_ts` whose frame, `util_mul_div64(timestamp - audio_ts,
+/// sample_rate, 1e9)`, passes 64 bits. Whether the loop stops before
+/// reaching it does not matter; such a case is not run as drawn.
+fn c_faults(case: &Case, udiv128: bool) -> bool {
+    let audio_ts = case.fields.audio_ts;
+    let rate = u128::try_from(case.sample_rate).unwrap();
+    udiv128
+        && case.actions.iter().any(|a| {
+            a.timestamp >= audio_ts
+                && u128::from(a.timestamp - audio_ts) * rate / u128::from(SEC)
+                    > u128::from(u64::MAX)
+        })
+}
+
+/// The random cases; with `udiv128`, one the C would fault on runs at 1e9 Hz.
+fn random_cases(udiv128: bool) -> impl Strategy<Value = Case> {
+    any_fields().prop_flat_map(move |fields| {
         (
             Just(fields),
             any_actions(fields.audio_ts),
@@ -730,31 +748,60 @@ fn matches_c_on_random_cases() {
             ],
             any::<u32>(),
         )
+            .prop_map(
+                move |(fields, actions, mixers, channels, sample_rate, seed)| {
+                    let case = Case {
+                        fields,
+                        actions,
+                        mixers,
+                        channels,
+                        sample_rate,
+                        seed,
+                    };
+                    case
+                },
+            )
+    })
+}
+
+/// No random case reaches a fault on MSVC x64, checked on every host: PR CI
+/// does not run the MSVC lane, so a fault would show first on master (where
+/// `obs-tests-core` died with `STATUS_INTEGER_OVERFLOW`).
+#[test]
+fn random_cases_never_fault_the_c_on_udiv128() {
+    let mut runner = proptest::test_runner::TestRunner::new(ProptestConfig {
+        cases: 4096,
+        failure_persistence: None,
+        ..ProptestConfig::default()
     });
     runner
-        .run(
-            &strategy,
-            |(fields, actions, mixers, channels, sample_rate, seed)| {
-                let case = Case {
-                    fields,
-                    actions,
-                    mixers,
-                    channels,
-                    sample_rate,
-                    seed,
-                };
-                let (c, c_source) = run(&case, Side::C);
-                let (r, r_source) = run(&case, Side::Rust);
-                // SAFETY: both live, then freed once each.
-                let bytes = unsafe { oracle_avap_same(c_source, r_source) };
-                unsafe {
-                    oracle_avap_source_free(c_source);
-                    oracle_avap_source_free(r_source);
-                }
-                prop_assert!(c == r, "{}\n{case:?}", summary(&c, &r));
-                prop_assert!(bytes);
-                Ok(())
-            },
-        )
+        .run(&random_cases(true), |case| {
+            prop_assert!(!c_faults(&case, true), "{case:?}");
+            Ok(())
+        })
+        .unwrap();
+}
+
+#[test]
+fn matches_c_on_random_cases() {
+    let mut runner = proptest::test_runner::TestRunner::new(ProptestConfig {
+        cases: obs_c_oracle::parity::cases(512),
+        failure_persistence: None,
+        ..ProptestConfig::default()
+    });
+    runner
+        .run(&random_cases(UDIV128), |case| {
+            let (c, c_source) = run(&case, Side::C);
+            let (r, r_source) = run(&case, Side::Rust);
+            // SAFETY: both live, then freed once each.
+            let bytes = unsafe { oracle_avap_same(c_source, r_source) };
+            unsafe {
+                oracle_avap_source_free(c_source);
+                oracle_avap_source_free(r_source);
+            }
+            prop_assert!(c == r, "{}\n{case:?}", summary(&c, &r));
+            prop_assert!(bytes);
+            Ok(())
+        })
         .unwrap();
 }
