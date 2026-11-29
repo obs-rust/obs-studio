@@ -392,6 +392,7 @@ void oracle_sp_reset(void)
 	frame_interval = late_window = collected = 0;
 	dstr_free(&sp_late_lines);
 	dstr_free(&sp_info_lines);
+	plugin_totals_clear();
 
 	sp_times_head = sp_times_tail = 0;
 	sp_clock = sp_clock_step = 0;

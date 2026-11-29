@@ -30,6 +30,8 @@ use crate::source_profiler::{
 
 /// `LOG_WARNING` in `util/base.h`.
 const LOG_WARNING: c_int = 200;
+/// `LOG_INFO` in `util/base.h`.
+const LOG_INFO: c_int = 300;
 /// `OBS_SOURCE_ASYNC_VIDEO` in `obs-source.h`.
 const OBS_SOURCE_ASYNC_VIDEO: u32 = (1 << 2) | (1 << 0);
 /// `OBS_TASK_GRAPHICS` in `obs.h`.
@@ -249,6 +251,13 @@ impl Host for LibobsHost {
             std::ffi::CString::new(line.split('\0').next().unwrap_or_default()).unwrap_or_default();
         // SAFETY: "%s" with one NUL-terminated string.
         unsafe { blog(LOG_WARNING, LINE_FORMAT.as_ptr(), line.as_ptr()) }
+    }
+    fn info(&self, line: &str) {
+        // A plugin name with a NUL byte cannot come from C; cut there.
+        let line =
+            std::ffi::CString::new(line.split('\0').next().unwrap_or_default()).unwrap_or_default();
+        // SAFETY: "%s" with one NUL-terminated string.
+        unsafe { blog(LOG_INFO, LINE_FORMAT.as_ptr(), line.as_ptr()) }
     }
 }
 

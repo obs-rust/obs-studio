@@ -52,6 +52,8 @@ struct source_samples {
 	char *plugin;
 	/* video_tick and video_render */
 	struct late_state late[2];
+	/* The source's plugin in plugin_totals (#5936) */
+	size_t plugin_slot;
 
 	UT_hash_handle hh;
 };
@@ -110,6 +112,28 @@ static DARRAY(uint64_t) render_stack;
 static uint64_t frame_interval = 0;
 static uint64_t late_window = 0;
 static uint64_t collected = 0;
+
+/* Each plugin's totals since the start or the last source_profiler_free()
+ * (#5936): the self time of its sources' render passes and their ticks
+ * summed over the frames, the highest render sum of one frame, and the
+ * frames in which one of its sources was over one frame. A reset or a
+ * disable drops the samples and entries, not these. */
+struct plugin_total {
+	char *plugin;
+	uint64_t render_sum;
+	uint64_t render_max;
+	uint64_t tick_sum;
+	uint64_t late_frames;
+	/* A sample of the plugin was collected: it gets a line */
+	bool seen;
+	/* The sums of the frame being collected */
+	uint64_t frame_render;
+	bool frame_late;
+};
+
+static DARRAY(struct plugin_total) plugin_totals;
+static uint64_t totals_frames = 0;
+static void plugin_totals_write(void);
 
 static bool sp_enabled = false;
 static bool gpu_enabled = false;
@@ -253,9 +277,11 @@ static void profiler_shutdown(void)
 	reset_gpu_timers();
 }
 
-/* At obs_shutdown(), while the graphics context still exists (#5892). */
+/* At obs_shutdown(), while the graphics context still exists (#5892): the
+ * plugin totals block (#5936), then everything is freed. */
 void source_profiler_free(void)
 {
+	plugin_totals_write();
 	sp_enabled = false;
 	gpu_enabled = false;
 	enable_next = false;
@@ -334,6 +360,108 @@ static inline bool is_async_video_source(const struct obs_source *source)
 {
 	return (source->info.output_flags & OBS_SOURCE_ASYNC_VIDEO) == OBS_SOURCE_ASYNC_VIDEO;
 }
+
+/* The slot of a source's plugin, found once when its samples are created,
+ * so a collection allocates nothing (#5936). */
+static size_t plugin_slot(const char *plugin)
+{
+	const char *name = plugin ? plugin : "core";
+	for (size_t i = 0; i < plugin_totals.num; i++) {
+		if (strcmp(plugin_totals.array[i].plugin, name) == 0)
+			return i;
+	}
+	struct plugin_total *total = da_push_back_new(plugin_totals);
+	total->plugin = bstrdup(name);
+	return plugin_totals.num - 1;
+}
+
+static void plugin_totals_add(size_t slot, const uint64_t times[2])
+{
+	if (slot >= plugin_totals.num)
+		return;
+	struct plugin_total *total = &plugin_totals.array[slot];
+	total->seen = true;
+	total->tick_sum += times[0];
+	total->render_sum += times[1];
+	total->frame_render += times[1];
+	/* The same values and limit as the late line */
+	if (frame_interval && (times[0] > frame_interval || times[1] > frame_interval))
+		total->frame_late = true;
+}
+
+static void plugin_totals_end_frame(bool collected_any)
+{
+	if (collected_any)
+		totals_frames++;
+	for (size_t i = 0; i < plugin_totals.num; i++) {
+		struct plugin_total *total = &plugin_totals.array[i];
+		if (total->frame_render > total->render_max)
+			total->render_max = total->frame_render;
+		if (total->frame_late)
+			total->late_frames++;
+		total->frame_render = 0;
+		total->frame_late = false;
+	}
+}
+
+static void plugin_totals_clear(void)
+{
+	for (size_t i = 0; i < plugin_totals.num; i++)
+		bfree(plugin_totals.array[i].plugin);
+	da_free(plugin_totals);
+	totals_frames = 0;
+}
+
+/* Highest render sum first, then by name */
+static bool plugin_total_before(const struct plugin_total *a, const struct plugin_total *b)
+{
+	if (a->render_sum != b->render_sum)
+		return a->render_sum > b->render_sum;
+	return strcmp(a->plugin, b->plugin) < 0;
+}
+
+/* Milliseconds with two decimals, rounded down */
+#define TOTALS_MS(ns) ((ns) / 10000) / 100, ((ns) / 10000) % 100
+
+/* The totals block, one blog() per line, then the totals are cleared. */
+static void plugin_totals_write(void)
+{
+	if (!totals_frames) {
+		plugin_totals_clear();
+		return;
+	}
+
+	DARRAY(const struct plugin_total *) order = {0};
+	for (size_t i = 0; i < plugin_totals.num; i++) {
+		const struct plugin_total *total = &plugin_totals.array[i];
+		if (!total->seen)
+			continue;
+		size_t at = order.num;
+		while (at > 0 && plugin_total_before(total, order.array[at - 1]))
+			at--;
+		da_insert(order, at, &total);
+	}
+
+	char line[512];
+	snprintf(line, sizeof(line), "Source profiler: plugin totals over %" PRIu64 " profiled frame%s (CPU time)",
+		 totals_frames, totals_frames == 1 ? "" : "s");
+	blog(LOG_INFO, "%s", line);
+	for (size_t i = 0; i < order.num; i++) {
+		const struct plugin_total *total = order.array[i];
+		const uint64_t render = total->render_sum / totals_frames;
+		const uint64_t tick = total->tick_sum / totals_frames;
+		snprintf(line, sizeof(line),
+			 "  %s: render %" PRIu64 ".%02" PRIu64 " ms per frame (max %" PRIu64 ".%02" PRIu64
+			 " ms), tick %" PRIu64 ".%02" PRIu64 " ms per frame, %" PRIu64 " late frame%s",
+			 total->plugin, TOTALS_MS(render), TOTALS_MS(total->render_max), TOTALS_MS(tick),
+			 total->late_frames, total->late_frames == 1 ? "" : "s");
+		blog(LOG_INFO, "%s", line);
+	}
+	da_free(order);
+	plugin_totals_clear();
+}
+
+#undef TOTALS_MS
 
 /* The late line (#5903), in tenths of a millisecond rounded down */
 static char *late_line(const struct source_samples *smps, const char *phase, uint64_t ns, uint64_t missed)
@@ -417,6 +545,7 @@ void source_profiler_frame_collect(void)
 	/* Written after the lock is released and the context is left: blog()
 	 * runs the frontend's log handler */
 	struct late_lines late = {0};
+	bool collected_any = false;
 	collected++;
 
 	pthread_rwlock_wrlock(&hm_rwlock);
@@ -437,6 +566,8 @@ void source_profiler_frame_collect(void)
 		for (size_t idx = 0; idx < smp->render_self.num; idx++)
 			late_times[1] += smp->render_self.array[idx];
 		da_clear(smp->render_self);
+		plugin_totals_add(smps->plugin_slot, late_times);
+		collected_any = true;
 
 		struct profiler_entry *ent;
 		HASH_FIND_PTR(hm_entries, &smps->key, ent);
@@ -498,6 +629,7 @@ void source_profiler_frame_collect(void)
 
 		smps = smps->hh.next;
 	}
+	plugin_totals_end_frame(collected_any);
 
 	pthread_rwlock_unlock(&hm_rwlock);
 
@@ -560,6 +692,7 @@ void source_profiler_source_tick_end(obs_source_t *source, uint64_t start)
 		smp = source_samples_create((uintptr_t)source);
 		smp->name = bstrdup(obs_source_get_name(source));
 		smp->plugin = bstrdup(obs_source_get_owner_mod_name(source));
+		smp->plugin_slot = plugin_slot(smp->plugin);
 		HASH_ADD_PTR(hm_samples, key, smp);
 	} else {
 		/* Advance index here since tick happens first and only once
