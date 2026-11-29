@@ -56,7 +56,7 @@
 #include "libobs/obs-source-async-filter-fields.c.h"
 #include "libobs/obs-source-async-flag-fields.c.h"
 #include "libobs/obs-source-async-rotation-fields.c.h"
-#include "libobs/obs-source-async-tick.c.h"
+#include "libobs/obs-source-async-tick-fields.c.h"
 #include "libobs/obs-source-audio-active-fields.c.h"
 #include "libobs/obs-source-audio-active-setter-fields.c.h"
 #include "libobs/obs-source-audio-buffer-getters-fields.c.h"

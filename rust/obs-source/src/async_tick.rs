@@ -49,6 +49,9 @@
     clippy::unreachable
 )]
 
+use crate::async_pacing::{self, State};
+use crate::video_tick::{self, AsyncRoute};
+
 /// `MAX_ASYNC_FRAMES` (`obs-source.c.h`): the stack array's length.
 pub const MAX_ASYNC_FRAMES: usize = 30;
 
@@ -121,19 +124,96 @@ pub trait Host {
 
 /// `async_tick(source)`.
 pub fn async_tick<H: Host>(host: &H, source: H::Source) {
-    let _ = (host, source);
-    todo!("port async_tick")
+    let sys_time = host.frame_time();
+
+    host.lock(source);
+
+    if video_tick::async_route(host.deinterlacing_enabled(source)) == AsyncRoute::Deinterlace {
+        host.deinterlace_process_last_frame(source, sys_time);
+    } else {
+        // The C reads cur_async_frame for the check and again for the call.
+        if host.frame(source, Slot::Cur).is_some()
+            && let Some(cur) = host.frame(source, Slot::Cur)
+        {
+            host.remove_async_frame(source, cur);
+            host.set_frame(source, Slot::Cur, None);
+        }
+
+        let closest = get_closest_frame(host, source, sys_time);
+        host.set_frame(source, Slot::Cur, closest);
+    }
+
+    host.set_last_sys_timestamp(source, sys_time);
+
+    if video_tick::async_route(host.deinterlacing_enabled(source)) == AsyncRoute::Deinterlace {
+        filter_frame(host, source, Slot::Prev);
+    }
+    filter_frame(host, source, Slot::Cur);
+
+    if host.frame(source, Slot::Cur).is_some()
+        && let Some(cur) = host.frame(source, Slot::Cur)
+    {
+        let update = host.set_async_texture_size(source, cur);
+        host.set_async_update_texture(source, update);
+    }
+
+    host.unlock(source);
 }
 
 /// `filter_frame(source, &source->prev_async_frame)` or
 /// `filter_frame(source, &source->cur_async_frame)`.
 pub fn filter_frame<H: Host>(host: &H, source: H::Source, slot: Slot) {
-    let _ = (host, source, slot);
-    todo!("port filter_frame")
+    let mut frame = host.frame(source, slot);
+    if let Some(input) = frame {
+        host.add_ref(input);
+        frame = host.filter_async_video(source, input);
+        if let Some(output) = frame {
+            host.drop_ref(output);
+        }
+    }
+
+    host.set_frame(source, slot, frame);
 }
 
 /// `get_closest_frame(source, sys_time)`, with `async_mutex` held.
 pub fn get_closest_frame<H: Host>(host: &H, source: H::Source, sys_time: u64) -> Option<H::Frame> {
-    let _ = (host, source, sys_time);
-    todo!("port get_closest_frame")
+    let num = host.queued(source);
+    if num == 0 {
+        return None;
+    }
+
+    let mut stack = [0_u64; MAX_ASYNC_FRAMES];
+    let mut heap = Vec::new();
+    let timestamps: &mut [u64] = if num > MAX_ASYNC_FRAMES {
+        heap.resize(num, 0);
+        &mut heap
+    } else {
+        stack.get_mut(..num).unwrap_or_default()
+    };
+    for (index, ts) in timestamps.iter_mut().enumerate() {
+        *ts = host.timestamp(host.queued_frame(source, index));
+    }
+
+    let state = State {
+        last_frame_ts: host.last_frame_ts(source),
+        last_sys_timestamp: host.last_sys_timestamp(source),
+        async_unbuffered: host.async_unbuffered(source),
+    };
+    let pacing = async_pacing::pace(timestamps, sys_time, state);
+
+    for _ in 0..pacing.drop_front {
+        let dropped = host.queued_frame(source, 0);
+        host.erase_front(source);
+        host.remove_async_frame(source, dropped);
+    }
+
+    host.set_last_frame_ts(source, pacing.last_frame_ts);
+
+    if pacing.take_first {
+        let frame = host.queued_frame(source, 0);
+        host.erase_front(source);
+        return Some(frame);
+    }
+
+    None
 }

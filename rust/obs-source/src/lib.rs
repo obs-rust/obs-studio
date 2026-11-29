@@ -13,7 +13,10 @@
 //! and `filter_async_audio()` (the filter list, the fields, `filter_mutex`
 //! and the callbacks stay in a C fields adapter);
 //! `libobs/obs-source-async-pacing.c.h`, the async video frame pacing of
-//! `get_closest_frame()`; `libobs/obs-source-async-upload.c.h`, the async
+//! `get_closest_frame()`; `libobs/obs-source-async-tick.c.h`, the hidden
+//! `async_tick()` with `filter_frame()` and `get_closest_frame()` (the
+//! fields, `async_mutex`, the queue, the frames' refs and the calls stay in
+//! a C fields adapter); `libobs/obs-source-async-upload.c.h`, the async
 //! video upload decisions of `set_async_texture_size()`,
 //! `update_async_texrender()`, `update_async_textures()`,
 //! `check_to_swap_bgrx_bgra()` and `obs_source_update_async_video()`;
@@ -260,7 +263,7 @@
 //! and `libobs/obs-source-volume-mul.c.h`, the volume multiply kernels of
 //! `multiply_output_audio()` and `multiply_vol_data()`.
 //!
-//! The safe cores are [`async_filter`], [`async_pacing`], [`async_upload`], [`audio_input`],
+//! The safe cores are [`async_filter`], [`async_pacing`], [`async_tick`], [`async_upload`], [`audio_input`],
 //! [`audio_input_path`],
 //! [`audio_output`], [`audio_place`],
 //! [`audio_render_plan`], [`audio_render_steps`], [`audio_timing`], [`audio_volume_apply`],
