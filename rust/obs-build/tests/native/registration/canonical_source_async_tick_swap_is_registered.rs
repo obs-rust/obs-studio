@@ -40,11 +40,12 @@ fn canonical_source_async_tick_swap_is_registered() {
     let hybrid = fs::read_to_string(root.join("libobs/build/libobs.core-source+.h.c")).unwrap();
     assert!(!hybrid.contains("#include \"libobs/obs-source-async-tick.c.h\""));
     assert!(hybrid.contains("#include \"libobs/obs-source-async-tick-fields.c.h\""));
-    // obs-source.c.h keeps the caller and its declaration, and no copy of
-    // the tick or its steps.
+    // The caller and its declaration are in obs-source-video-tick-entry.c.h
+    // (#5964); obs-source.c.h keeps no copy of the tick or its steps.
+    let caller = fs::read_to_string(root.join("libobs/obs-source-video-tick-entry.c.h")).unwrap();
+    assert!(caller.contains("void async_tick(obs_source_t *source);"));
+    assert!(caller.contains("\t\tasync_tick(source);"));
     let source = fs::read_to_string(root.join("libobs/obs-source.c.h")).unwrap();
-    assert!(source.contains("void async_tick(obs_source_t *source);"));
-    assert!(source.contains("\t\tasync_tick(source);"));
     for step in [
         "void async_tick(obs_source_t *source)\n{",
         "filter_frame(obs_source_t *source",

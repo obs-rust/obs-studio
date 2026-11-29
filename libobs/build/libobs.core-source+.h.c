@@ -146,6 +146,7 @@
 #include "libobs/obs-source-update-properties-fields.c.h"
 #include "libobs/obs-source-video-render-fields.c.h"
 #include "libobs/obs-source-video-tick-callbacks-fields.c.h"
+#include "libobs/obs-source-video-tick-entry-fields.c.h"
 #include "libobs/obs-source-weak-predicates-fields.c.h"
 #include "libobs/obs-source-weak-refs-fields.c.h"
 #include "libobs/obs-source.c.h"

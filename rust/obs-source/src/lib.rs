@@ -278,6 +278,9 @@
 //! `obs_source_video_tick()` and `async_tick()` (which steps run, the
 //! deferred update, the show and activate edges, the plugin callback and
 //! the async route);
+//! `libobs/obs-source-video-tick-entry.c.h`, the hidden
+//! `obs_source_video_tick()` itself (the validity check, the fields, the
+//! counts and every step it dispatches to stay in a C fields adapter);
 //! `libobs/obs-source-video-tick-callbacks.c.h`, the per-source callback
 //! steps of `obs_source_video_tick()` (`obs_source_deferred_update()`,
 //! `activate_source()`, `deactivate_source()`, `show_source()` and
@@ -299,7 +302,7 @@
 //! [`transition_slots`],
 //! [`transition_start`], [`transition_stop`], [`transition_switch`],
 //! [`transition_video`],
-//! [`video_render`], [`video_tick`], [`video_tick_callbacks`], [`volume_apply`] and
+//! [`video_render`], [`video_tick`], [`video_tick_callbacks`], [`video_tick_entry`], [`volume_apply`] and
 //! [`volume_mul`]; [`draw_technique`] holds the
 //! technique and colour space values [`deinterlace_draw`] and [`draw_plan`]
 //! share. The C
@@ -450,6 +453,7 @@ pub mod update_properties;
 pub mod video_render;
 pub mod video_tick;
 pub mod video_tick_callbacks;
+pub mod video_tick_entry;
 pub mod volume_apply;
 pub mod volume_mul;
 pub mod weak_predicates;
