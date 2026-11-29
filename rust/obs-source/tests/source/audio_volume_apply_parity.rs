@@ -750,7 +750,7 @@ fn random_cases(udiv128: bool) -> impl Strategy<Value = Case> {
         )
             .prop_map(
                 move |(fields, actions, mixers, channels, sample_rate, seed)| {
-                    let case = Case {
+                    let mut case = Case {
                         fields,
                         actions,
                         mixers,
@@ -758,6 +758,10 @@ fn random_cases(udiv128: bool) -> impl Strategy<Value = Case> {
                         sample_rate,
                         seed,
                     };
+                    if c_faults(&case, udiv128) {
+                        // 1e9 Hz: every frame is at most its offset, so fits.
+                        case.sample_rate = usize::try_from(SEC).unwrap();
+                    }
                     case
                 },
             )
