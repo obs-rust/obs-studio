@@ -139,7 +139,7 @@ static bool vte_valid(const void *obj, const char *func)
 
 static void vte_transition_tick(obs_source_t *source, float seconds)
 {
-	double s = seconds;
+	double s = (double)seconds;
 	int64_t bits;
 	memcpy(&bits, &s, sizeof(bits));
 	vte_record(VTE_TRANSITION, vte_token(source), bits, 0);
@@ -218,7 +218,7 @@ static void vte_deactivate(obs_source_t *source)
 
 static void vte_plugin_tick(void *data, float seconds)
 {
-	double s = seconds;
+	double s = (double)seconds;
 	int64_t bits;
 	memcpy(&bits, &s, sizeof(bits));
 	obs_source_t *source = vte_watched ? vte_watched->source : NULL;
