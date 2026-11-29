@@ -4,6 +4,7 @@ mod activate;
 mod activate_parity;
 mod active_child;
 mod active_child_parity;
+mod async_cache;
 mod async_compensation;
 mod async_compensation_parity;
 mod async_decoupled;
