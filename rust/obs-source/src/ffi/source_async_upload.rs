@@ -2,9 +2,10 @@
 //! decisions, declared in `libobs/obs-source-async-upload.h` without
 //! `EXPORT`.
 //!
-//! `set_async_texture_size()`, `update_async_texrender()`,
-//! `update_async_textures()`, `check_to_swap_bgrx_bgra()` and
-//! `obs_source_update_async_video()` in `obs-source.c.h` (still C) make every
+//! `set_async_texture_size()`, `update_async_texrender()` and
+//! `update_async_textures()` in `obs-source.c.h` (still C), and the Rust
+//! `check_to_swap_bgrx_bgra()` and `obs_source_update_async_video()`
+//! (`crate::async_update`, through their own adapters), make every
 //! `gs_*` call in its order, call `get_convert_type()`,
 //! `init_gpu_conversion()` and `log10f()`, read the source's and the frame's
 //! fields and the video levels where they did before, pass the values in and

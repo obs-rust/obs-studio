@@ -39,6 +39,8 @@
     clippy::unreachable
 )]
 
+use crate::async_upload;
+
 /// The source's fields, `audio_buf_mutex`, its first texture, the frame and
 /// the calls the update makes, in the C's terms.
 pub trait Host {
@@ -99,18 +101,52 @@ pub trait Host {
 
 /// `obs_source_update_async_video(source)`.
 pub fn update_async_video<H: Host>(host: &H, source: H::Source) {
-    let _ = (host, source);
-    todo!("obs_source_update_async_video")
+    if host.async_rendered(source) {
+        return;
+    }
+    host.set_async_rendered(source, true);
+
+    let Some(frame) = host.get_frame(source) else {
+        return;
+    };
+    check_to_swap_bgrx_bgra(host, source, frame);
+
+    // async_unbuffered is set without a lock: read it only where it was,
+    // for a decoupled source.
+    let decoupled = host.async_decoupled(source);
+    let unbuffered =
+        async_upload::reanchor_reads_unbuffered(decoupled) && host.async_unbuffered(source);
+    if async_upload::reanchor(decoupled, unbuffered) {
+        host.lock_audio(source);
+        let adjust = host.frame_time().wrapping_sub(host.timestamp(frame));
+        host.set_timing_adjust(source, adjust);
+        host.set_timing_set(source, true);
+        host.unlock_audio(source);
+    }
+
+    if host.async_update_texture(source) {
+        host.update_async_textures(source, frame);
+        host.set_async_update_texture(source, false);
+        host.set_async_textures_stale(source, false);
+    }
+
+    let ts = host.timestamp(frame);
+    host.set_async_last_rendered_ts(source, ts);
+    host.release_frame(source, frame);
 }
 
 /// `check_to_swap_bgrx_bgra(source, frame)`.
 pub fn check_to_swap_bgrx_bgra<H: Host>(host: &H, source: H::Source, frame: H::Frame) {
-    let _ = (host, source, frame);
-    todo!("check_to_swap_bgrx_bgra")
+    let format = host.texture_color_format(source);
+    if let Some(swap) = async_upload::bgr_swap(format, host.frame_format(frame)) {
+        recreate_async_texture(host, source, swap);
+    }
 }
 
 /// `recreate_async_texture(source, format)`, `format` a `gs_color_format`.
 pub fn recreate_async_texture<H: Host>(host: &H, source: H::Source, format: i32) {
-    let _ = (host, source, format);
-    todo!("recreate_async_texture")
+    let cx = host.texture_width(source);
+    let cy = host.texture_height(source);
+    host.destroy_texture(source);
+    host.create_texture(source, cx, cy, format);
 }
