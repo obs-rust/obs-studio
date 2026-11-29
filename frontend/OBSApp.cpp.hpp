@@ -1867,7 +1867,16 @@ void OBSApp::handlePluginLoadState()
 
 void OBSApp::pluginManagerOpenDialog()
 {
-	pluginManager_->open();
+	OBS::PluginManagerWindow *window = pluginManager_->open();
+
+	// Performance (#5952) after Installed. The page calls libobs, so the app
+	// adds it, not the window (the window's C test builds it with stubs).
+	std::map<std::string, std::string> displayNames;
+	for (const OBS::ModuleInfo &module : window->getModules()) {
+		displayNames[module.module_name] = module.display_name;
+	}
+	window->addPage(QTStr("PluginManager.Section.Performance"),
+			new OBS::SourceProfilerPage(std::move(displayNames), window), 2);
 }
 
 /* File-local macros (BUILD.md): out of the next file in the unity group. */

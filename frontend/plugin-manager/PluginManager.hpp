@@ -42,6 +42,8 @@ struct ModuleInfo {
 	std::vector<std::string> servicesLoaded;
 };
 
+class PluginManagerWindow;
+
 class PluginManager {
 public:
 	using ModuleList = std::vector<std::string>;
@@ -78,7 +80,7 @@ public:
 	void preLoad();
 	void postLoad();
 	void loadAllPlugins(bool usePortableMode);
-	void open();
+	PluginManagerWindow *open();
 
 	friend void addModuleToPluginManagerImpl(void *param, obs_module_t *newModule);
 };

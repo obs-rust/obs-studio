@@ -1,0 +1,251 @@
+#include "frontend/build/frontend-plugin-manager-sourceprofilerpage.pch.hpp"
+
+namespace {
+
+enum Column { ColumnName, ColumnRenderAvg, ColumnRenderMax, ColumnTickAvg, ColumnLate, ColumnCount };
+
+/* A proc of docs/source-profiler.md with an "out string json". */
+std::string ProfilerJson(const char *proc)
+{
+	std::string out;
+	calldata_t cd = {};
+	const char *json = nullptr;
+	if (proc_handler_call(obs_get_proc_handler(), proc, &cd) && calldata_get_string(&cd, "json", &json) && json) {
+		out = json;
+	}
+	calldata_free(&cd);
+	return out;
+}
+
+void SetTimes(QTreeWidgetItem *item, const SourceProfilerTimes &times)
+{
+	item->setText(ColumnRenderAvg, QString::fromStdString(SourceProfilerMsText(times.renderAvgNs)));
+	item->setText(ColumnRenderMax, QString::fromStdString(SourceProfilerMsText(times.renderMaxNs)));
+	item->setText(ColumnTickAvg, QString::fromStdString(SourceProfilerMsText(times.tickAvgNs)));
+	item->setText(ColumnLate, QLocale().toString(static_cast<qulonglong>(times.lateFrames)));
+	for (int column = ColumnRenderAvg; column < ColumnCount; column++) {
+		item->setTextAlignment(column, Qt::AlignRight | Qt::AlignVCenter);
+	}
+}
+
+} // namespace
+
+namespace OBS {
+
+SourceProfilerPage::SourceProfilerPage(std::map<std::string, std::string> names, QWidget *parent)
+	: QWidget(parent),
+	  displayNames(std::move(names))
+{
+	auto *layout = new QVBoxLayout(this);
+
+	// 1. The header, like "Installed".
+	auto *headerList = new idian::RowList(this);
+	headerList->addHeader(new idian::ListHeader(headerList, QTStr("PluginManager.Section.Performance.Title"),
+						    QTStr("PluginManager.Section.Performance.Description")));
+	layout->addWidget(headerList);
+
+	// 2. and 3. The duration and the Start / Stop button in one row.
+	auto *controls = new QHBoxLayout();
+	duration = new QComboBox(this);
+	duration->addItem(QTStr("PluginManager.Performance.Duration.UntilStopped"));
+	duration->addItem(QTStr("PluginManager.Performance.Duration.Minute"));
+	duration->addItem(QTStr("PluginManager.Performance.Duration.Minutes").arg(5));
+	duration->addItem(QTStr("PluginManager.Performance.Duration.Minutes").arg(10));
+	duration->addItem(QTStr("PluginManager.Performance.Duration.Minutes").arg(30));
+	duration->setCurrentIndex(SourceProfilerDefaultDuration);
+	duration->setToolTip(QTStr("PluginManager.Performance.Duration.ToolTip"));
+	controls->addWidget(duration);
+
+	startStop = new QPushButton(this);
+	connect(startStop, &QPushButton::clicked, this, &SourceProfilerPage::startOrStop);
+	controls->addWidget(startStop);
+	controls->addStretch();
+	layout->addLayout(controls);
+
+	// 4. The status line.
+	status = new QLabel(this);
+	status->setWordWrap(true);
+	layout->addWidget(status);
+
+	// 5. and 6. Plugins, with their sources as child rows.
+	table = new QTreeWidget(this);
+	table->setColumnCount(ColumnCount);
+	table->setHeaderLabels(
+		{QTStr("PluginManager.Performance.Column.Plugin"), QTStr("PluginManager.Performance.Column.RenderAvg"),
+		 QTStr("PluginManager.Performance.Column.RenderMax"), QTStr("PluginManager.Performance.Column.TickAvg"),
+		 QTStr("PluginManager.Performance.Column.Late")});
+	QTreeWidgetItem *header = table->headerItem();
+	header->setToolTip(ColumnRenderAvg, QTStr("PluginManager.Performance.Column.RenderAvg.ToolTip"));
+	header->setToolTip(ColumnRenderMax, QTStr("PluginManager.Performance.Column.RenderMax.ToolTip"));
+	header->setToolTip(ColumnTickAvg, QTStr("PluginManager.Performance.Column.TickAvg.ToolTip"));
+	header->setToolTip(ColumnLate, QTStr("PluginManager.Performance.Column.Late.ToolTip"));
+	for (int column = ColumnRenderAvg; column < ColumnCount; column++) {
+		header->setTextAlignment(column, Qt::AlignRight | Qt::AlignVCenter);
+	}
+	table->setRootIsDecorated(true);
+	table->setUniformRowHeights(true);
+	table->setSelectionMode(QAbstractItemView::NoSelection);
+	table->header()->setStretchLastSection(false);
+	table->header()->setSectionResizeMode(ColumnName, QHeaderView::Stretch);
+	for (int column = ColumnRenderAvg; column < ColumnCount; column++) {
+		table->header()->setSectionResizeMode(column, QHeaderView::ResizeToContents);
+	}
+	layout->addWidget(table, 1);
+
+	// 7. The cost notice.
+	auto *notice = new QFrame(this);
+	notice->setLayout(new QVBoxLayout);
+	notice->layout()->setContentsMargins(0, 0, 0, 0);
+	notice->setProperty("class", "frame-notice");
+	auto *noticeLabel = new QLabel(QTStr("PluginManager.Performance.Cost"), notice);
+	noticeLabel->setAlignment(Qt::AlignCenter);
+	notice->layout()->addWidget(noticeLabel);
+	layout->addWidget(notice);
+
+	timer = new QTimer(this);
+	timer->setInterval(1000);
+	connect(timer, &QTimer::timeout, this, &SourceProfilerPage::refresh);
+
+	signal_handler_connect(obs_get_signal_handler(), "source_profiler_run_finished", runFinished, this);
+
+	updateButton();
+}
+
+SourceProfilerPage::~SourceProfilerPage()
+{
+	/* The signal's mutex is held while a handler runs, so no handler is
+	 * still inside runFinished() once this returns. */
+	signal_handler_disconnect(obs_get_signal_handler(), "source_profiler_run_finished", runFinished, this);
+}
+
+void SourceProfilerPage::runFinished(void *data, calldata_t *)
+{
+	/* Graphics thread: read the results on the UI thread. */
+	QMetaObject::invokeMethod(static_cast<SourceProfilerPage *>(data), "refresh", Qt::QueuedConnection);
+}
+
+void SourceProfilerPage::showEvent(QShowEvent *event)
+{
+	QWidget::showEvent(event);
+	/* Every second while the page shows, so a run that obs-websocket or
+	 * obs-mcp starts shows here too. */
+	timer->start();
+	shownValid = false;
+	refresh();
+}
+
+void SourceProfilerPage::hideEvent(QHideEvent *event)
+{
+	QWidget::hideEvent(event);
+	timer->stop();
+}
+
+void SourceProfilerPage::startOrStop()
+{
+	startError.clear();
+	if (active) {
+		calldata_t cd = {};
+		proc_handler_call(obs_get_proc_handler(), "source_profiler_run_stop", &cd);
+		calldata_free(&cd);
+	} else {
+		calldata_t cd = {};
+		calldata_set_bool(&cd, "gpu", false);
+		calldata_set_int(&cd, "seconds", SourceProfilerDurationSeconds(duration->currentIndex()));
+		bool started = proc_handler_call(obs_get_proc_handler(), "source_profiler_run_start", &cd) &&
+			       calldata_bool(&cd, "started");
+		calldata_free(&cd);
+		if (!started) {
+			startError = QTStr("PluginManager.Performance.Status.StartFailed");
+		}
+	}
+	refresh();
+}
+
+void SourceProfilerPage::refresh()
+{
+	if (!isVisible()) {
+		return;
+	}
+
+	SourceProfilerStatus runStatus = SourceProfilerParseStatus(ProfilerJson("source_profiler_run_status").c_str());
+	bool wasActive = active;
+	active = runStatus.valid && runStatus.active;
+	showStatus(runStatus);
+
+	/* Between runs the results do not change: keep the table as it is. */
+	if (active || wasActive || !shownValid || runStatus.frames != shownFrames) {
+		showResults(
+			SourceProfilerParseResults(ProfilerJson("source_profiler_run_results").c_str(), displayNames));
+		shownValid = true;
+		shownFrames = runStatus.frames;
+	}
+	updateButton();
+}
+
+void SourceProfilerPage::showStatus(const SourceProfilerStatus &runStatus)
+{
+	QString frames = QLocale().toString(static_cast<qulonglong>(runStatus.frames));
+	if (!startError.isEmpty()) {
+		status->setText(startError);
+	} else if (!runStatus.valid) {
+		status->setText(QTStr("PluginManager.Performance.Status.Unavailable"));
+	} else if (runStatus.active && runStatus.secondsLeft) {
+		status->setText(QTStr("PluginManager.Performance.Status.Running")
+					.arg(QString::fromStdString(SourceProfilerTimeLeftText(*runStatus.secondsLeft)),
+					     frames));
+	} else if (runStatus.active) {
+		status->setText(QTStr("PluginManager.Performance.Status.RunningUntilStopped").arg(frames));
+	} else if (runStatus.frames > 0) {
+		status->setText(QTStr("PluginManager.Performance.Status.Finished").arg(frames));
+	} else {
+		status->setText(QTStr("PluginManager.Performance.Status.None"));
+	}
+}
+
+void SourceProfilerPage::showResults(const SourceProfilerResults &results)
+{
+	// Keep the rows the user opened.
+	QSet<QString> expanded;
+	for (int i = 0; i < table->topLevelItemCount(); i++) {
+		QTreeWidgetItem *item = table->topLevelItem(i);
+		if (item->isExpanded()) {
+			expanded.insert(item->data(ColumnName, Qt::UserRole).toString());
+		}
+	}
+
+	int scroll = table->verticalScrollBar()->value();
+	table->clear();
+	if (!results.valid) {
+		return;
+	}
+
+	for (const SourceProfilerPluginRow &plugin : results.plugins) {
+		auto *item = new QTreeWidgetItem(table);
+		QString key = QString::fromStdString(plugin.plugin);
+		item->setData(ColumnName, Qt::UserRole, key);
+		item->setText(ColumnName, QString::fromStdString(plugin.displayName));
+		SetTimes(item, plugin.times);
+
+		for (const SourceProfilerSourceRow &source : plugin.sources) {
+			auto *child = new QTreeWidgetItem(item);
+			QString name = QString::fromStdString(source.name);
+			if (source.removed) {
+				name = QTStr("PluginManager.Performance.Removed").arg(name);
+			}
+			child->setText(ColumnName, name);
+			SetTimes(child, source.times);
+		}
+		item->setExpanded(expanded.contains(key));
+	}
+	table->verticalScrollBar()->setValue(scroll);
+}
+
+void SourceProfilerPage::updateButton()
+{
+	startStop->setText(QTStr(active ? "PluginManager.Performance.Stop" : "PluginManager.Performance.Start"));
+	startStop->setToolTip(
+		QTStr(active ? "PluginManager.Performance.Stop.ToolTip" : "PluginManager.Performance.Start.ToolTip"));
+	duration->setEnabled(!active);
+}
+
+} // namespace OBS

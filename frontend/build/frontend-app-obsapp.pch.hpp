@@ -15,6 +15,8 @@
 #include <components/Multiview.hpp>
 #include <dialogs/LogUploadDialog.hpp>
 #include <plugin-manager/PluginManager.hpp>
+#include <plugin-manager/PluginManagerWindow.hpp>
+#include <plugin-manager/SourceProfilerPage.hpp>
 #include <utility/CrashHandler.hpp>
 #include <utility/ConfigMigration.hpp>
 #include <utility/OBSEventFilter.hpp>

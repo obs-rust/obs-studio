@@ -316,6 +316,13 @@ bool PluginManagerWindow::isEnabledPluginsChanged()
 	return result;
 }
 
+void PluginManagerWindow::addPage(const QString &sidebarName, QWidget *page, int position)
+{
+	ui->sectionList->insertItem(position, new QListWidgetItem(sidebarName));
+	ui->stackedContents->insertWidget(position, page);
+	setSection(activeSectionIndex.row());
+}
+
 void PluginManagerWindow::setPage(Page page)
 {
 	switch (page) {
