@@ -131,6 +131,28 @@ pub trait Host {
     fn run_finished(&self) {}
 }
 
+/// How a run ended, for its [`run_ended_line`] (#5956).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RunEnd {
+    /// `source_profiler_run_stop`.
+    Stopped,
+    /// A timed run reached its frames.
+    Finished,
+    /// `obs_shutdown()` with a run active.
+    Shutdown,
+}
+
+/// The info line at a run's start (#5956): the duration (or "until
+/// stopped") and what it measures.
+pub fn run_started_line(_gpu: bool, _seconds: u32) -> String {
+    String::new()
+}
+
+/// The info line at a run's end (#5956), with its profiled frames.
+pub fn run_ended_line(_end: RunEnd, _frames: u64) -> String {
+    String::new()
+}
+
 /// What `source_profiler_run_status` reports (#5939).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RunStatus {
@@ -1335,7 +1357,7 @@ impl SourceProfiler {
     /// [`SourceProfiler::run_stop`]; a duration needs a frame rate
     /// (`reset_video`), else nothing starts and the result is false. The
     /// profiler is on while the setting or a run asks for it.
-    pub fn run_start(&self, gpu: bool, seconds: u32) -> bool {
+    pub fn run_start<H: Host>(&self, gpu: bool, seconds: u32, _host: &H) -> bool {
         let (num, den) = (
             self.fps_num.load(Ordering::Relaxed),
             self.fps_den.load(Ordering::Relaxed),
@@ -1374,7 +1396,7 @@ impl SourceProfiler {
 
     /// `source_profiler_run_stop` (#5939): the results stay until the next
     /// start.
-    pub fn run_stop(&self) {
+    pub fn run_stop<H: Host>(&self, _host: &H) {
         self.graphics().run.active = false;
         self.run_active.store(false, Ordering::Relaxed);
         self.update_next();
