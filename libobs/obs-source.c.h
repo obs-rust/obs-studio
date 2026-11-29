@@ -497,21 +497,6 @@ void obs_source_reset_settings(obs_source_t *source, obs_data_t *settings)
 	obs_source_update(source, settings);
 }
 
-static inline struct obs_source_frame *get_closest_frame(obs_source_t *source, uint64_t sys_time);
-
-static void filter_frame(obs_source_t *source, struct obs_source_frame **ref_frame)
-{
-	struct obs_source_frame *frame = *ref_frame;
-	if (frame) {
-		os_atomic_inc_long(&frame->refs);
-		frame = filter_async_video(source, frame);
-		if (frame)
-			os_atomic_dec_long(&frame->refs);
-	}
-
-	*ref_frame = frame;
-}
-
 _Static_assert(MEDIA_ACTION_NONE == OBS_SOURCE_MEDIA_ACTION_NONE, "MEDIA_ACTION_NONE");
 _Static_assert(MEDIA_ACTION_PLAY_PAUSE == OBS_SOURCE_MEDIA_ACTION_PLAY_PAUSE, "MEDIA_ACTION_PLAY_PAUSE");
 _Static_assert(MEDIA_ACTION_RESTART == OBS_SOURCE_MEDIA_ACTION_RESTART, "MEDIA_ACTION_RESTART");
@@ -525,35 +510,10 @@ _Static_assert(sizeof(enum media_action_type) == sizeof(int), "enum media_action
  * obs-source-media-actions.c.h (#5902); no EXPORT. */
 void process_media_actions(obs_source_t *source);
 
-static void async_tick(obs_source_t *source)
-{
-	uint64_t sys_time = obs_video_stats_frame_time(&obs->video.stats);
-
-	pthread_mutex_lock(&source->async_mutex);
-
-	if (obs_source_video_tick_async_route(deinterlacing_enabled(source)) ==
-	    OBS_SOURCE_VIDEO_TICK_ASYNC_DEINTERLACE) {
-		deinterlace_process_last_frame(source, sys_time);
-	} else {
-		if (source->cur_async_frame) {
-			remove_async_frame(source, source->cur_async_frame);
-			source->cur_async_frame = NULL;
-		}
-
-		source->cur_async_frame = get_closest_frame(source, sys_time);
-	}
-
-	source->last_sys_timestamp = sys_time;
-
-	if (obs_source_video_tick_async_route(deinterlacing_enabled(source)) == OBS_SOURCE_VIDEO_TICK_ASYNC_DEINTERLACE)
-		filter_frame(source, &source->prev_async_frame);
-	filter_frame(source, &source->cur_async_frame);
-
-	if (source->cur_async_frame)
-		source->async_update_texture = set_async_texture_size(source, source->cur_async_frame);
-
-	pthread_mutex_unlock(&source->async_mutex);
-}
+/* async_tick(), run by obs_source_video_tick() below, and its
+ * filter_frame() and get_closest_frame() steps are in
+ * obs-source-async-tick.c.h (#5929); no EXPORT. */
+void async_tick(obs_source_t *source);
 
 _Static_assert(OBS_SOURCE_VIDEO_TICK_TYPE_TRANSITION == OBS_SOURCE_TYPE_TRANSITION, "OBS_SOURCE_TYPE_TRANSITION");
 _Static_assert(OBS_SOURCE_VIDEO_TICK_ASYNC == OBS_SOURCE_ASYNC, "OBS_SOURCE_ASYNC");
@@ -1668,52 +1628,6 @@ _Static_assert(sizeof(enum speaker_layout) == sizeof(int), "enum speaker_layout 
 
 /* obs-source-async-pacing.c decides with the same threshold */
 _Static_assert(OBS_SOURCE_ASYNC_PACING_MAX_TS_VAR == MAX_TS_VAR, "MAX_TS_VAR");
-
-/* async_mutex is held (async_tick()). obs-source-async-pacing.c decides from
- * the queue's timestamps; this applies the result in the order
- * ready_async_frame() and get_closest_frame() did: the dropped frames off the
- * front, each erased and then released to the cache, the new last_frame_ts,
- * and the front frame taken. */
-static inline struct obs_source_frame *get_closest_frame(obs_source_t *source, uint64_t sys_time)
-{
-	uint64_t stack_timestamps[MAX_ASYNC_FRAMES];
-	uint64_t *timestamps = stack_timestamps;
-	const size_t num = source->async_frames.num;
-	struct obs_source_async_pacing_result pacing;
-	struct obs_source_frame *frame = NULL;
-
-	if (!num)
-		return NULL;
-
-	/* cache_video() stops at MAX_ASYNC_FRAMES, but it unlocks async_mutex
-	 * before obs_source_output_video_internal() queues the frame, so
-	 * sources that output from more than one thread can queue a few more. */
-	if (num > MAX_ASYNC_FRAMES)
-		timestamps = bmalloc(num * sizeof(*timestamps));
-	for (size_t i = 0; i < num; i++)
-		timestamps[i] = source->async_frames.array[i]->timestamp;
-
-	pacing = obs_source_async_pacing(timestamps, num, sys_time, source->last_frame_ts, source->last_sys_timestamp,
-					 source->async_unbuffered);
-
-	if (timestamps != stack_timestamps)
-		bfree(timestamps);
-
-	for (size_t i = 0; i < pacing.drop_front; i++) {
-		struct obs_source_frame *dropped = source->async_frames.array[0];
-		da_erase(source->async_frames, 0);
-		remove_async_frame(source, dropped);
-	}
-
-	source->last_frame_ts = pacing.last_frame_ts;
-
-	if (pacing.take_first) {
-		frame = source->async_frames.array[0];
-		da_erase(source->async_frames, 0);
-	}
-
-	return frame;
-}
 
 /* The static draws obs_source_skip_video_filter() makes
  * (obs-source-skip-video-filter.c.h). Hidden: no EXPORT. */

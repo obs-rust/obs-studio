@@ -41,10 +41,12 @@ fn canonical_source_async_filter_swap_is_registered() {
     let hybrid = fs::read_to_string(root.join("libobs/build/libobs.core-source+.h.c")).unwrap();
     assert!(!hybrid.contains("#include \"libobs/obs-source-async-filter.c.h\""));
     assert!(hybrid.contains("#include \"libobs/obs-source-async-filter-fields.c.h\""));
-    // obs-source.c.h keeps the video caller and no copy of the walks; the
-    // audio callers are the input path and its seam.
+    // obs-source.c.h keeps no copy of the walks; the video caller is
+    // filter_frame() in obs-source-async-tick.c.h (#5929), and the audio
+    // callers are the input path and its seam.
     let source = fs::read_to_string(root.join("libobs/obs-source.c.h")).unwrap();
-    assert!(source.contains("frame = filter_async_video(source, frame);"));
+    let tick = fs::read_to_string(root.join("libobs/obs-source-async-tick.c.h")).unwrap();
+    assert!(tick.contains("frame = filter_async_video(source, frame);"));
     let seam =
         fs::read_to_string(root.join("libobs/obs-source-audio-input-path-seam.c.h")).unwrap();
     assert!(seam.contains("return filter_async_audio(source, &source->audio_data);"));
