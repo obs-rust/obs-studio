@@ -11,6 +11,7 @@ pub mod source_async_flag_getters;
 pub mod source_async_pacing;
 pub mod source_async_render;
 pub mod source_async_rotation;
+pub mod source_async_textures;
 pub mod source_async_tick;
 pub mod source_async_update;
 pub mod source_async_upload;

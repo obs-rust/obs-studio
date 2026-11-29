@@ -58,6 +58,7 @@
 #include "libobs/obs-source-async-flag-fields.c.h"
 #include "libobs/obs-source-async-render-fields.c.h"
 #include "libobs/obs-source-async-rotation-fields.c.h"
+#include "libobs/obs-source-async-textures-fields.c.h"
 #include "libobs/obs-source-async-tick-fields.c.h"
 #include "libobs/obs-source-async-update-fields.c.h"
 #include "libobs/obs-source-audio-active-fields.c.h"
