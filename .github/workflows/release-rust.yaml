@@ -255,7 +255,7 @@ jobs:
 
       # Corrosion runs cargo inside the CMake build; same soldr as build-project.yaml.
       - name: Set up soldr 🦀
-        uses: zackees/setup-soldr@db9aa035e488f4dde7d31d5c8cb4ec20ec99c6c1 # merge of forge-ci/setup-soldr#676: persistent-root cook store and recipes (#675)
+        uses: zackees/setup-soldr@f856ba74fca02cf914c99d69a8e06c5fa6b6ce9c # merge of forge-ci/setup-soldr#718: persistent-root keeps host mount points on recovery (#716)
         with:
           version: 0.9.61
           build-cache: false
