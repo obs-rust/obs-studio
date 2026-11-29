@@ -9,6 +9,9 @@
 //! `libobs/obs-source-async-decoupled.c.h`, the async decoupled setter
 //! `obs_source_set_async_decoupled()` (generic over the source; its C shim
 //! is in `obs-source-seam`);
+//! `libobs/obs-source-async-filter.c.h`, the hidden `filter_async_video()`
+//! and `filter_async_audio()` (the filter list, the fields, `filter_mutex`
+//! and the callbacks stay in a C fields adapter);
 //! `libobs/obs-source-async-pacing.c.h`, the async video frame pacing of
 //! `get_closest_frame()`; `libobs/obs-source-async-upload.c.h`, the async
 //! video upload decisions of `set_async_texture_size()`,
@@ -243,7 +246,7 @@
 //! and `libobs/obs-source-volume-mul.c.h`, the volume multiply kernels of
 //! `multiply_output_audio()` and `multiply_vol_data()`.
 //!
-//! The safe cores are [`async_pacing`], [`async_upload`], [`audio_input`],
+//! The safe cores are [`async_filter`], [`async_pacing`], [`async_upload`], [`audio_input`],
 //! [`audio_input_path`],
 //! [`audio_output`], [`audio_place`],
 //! [`audio_render_plan`], [`audio_timing`],
@@ -266,6 +269,7 @@ pub mod activate;
 pub mod active_child;
 pub mod async_compensation;
 pub mod async_decoupled;
+pub mod async_filter;
 pub mod async_flag_getters;
 pub mod async_pacing;
 pub mod async_rotation;
