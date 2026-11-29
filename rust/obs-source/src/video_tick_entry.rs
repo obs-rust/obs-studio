@@ -1,0 +1,135 @@
+//! Safe core of `libobs/obs-source-video-tick-entry.c.h`:
+//! `obs_source_video_tick()` (declared in `obs-internal.h` without
+//! `EXPORT`), which the video thread runs once a frame for every source.
+//!
+//! [`video_tick`] keeps the C's reads and calls in their order:
+//!
+//! - `obs_source_valid()` with the name `obs_source_video_tick`; NULL
+//!   returns.
+//! - `info.type` for [`video_tick::transition_tick`], then
+//!   `obs_transition_tick()`.
+//! - `info.output_flags` for [`video_tick::async_tick`], then
+//!   `async_tick()`; `info.output_flags` read **again**, after it, for
+//!   [`video_tick::media_actions`], then `process_media_actions()`.
+//! - `defer_update_count` loaded, [`video_tick::deferred_update`], then
+//!   `obs_source_deferred_update()`.
+//! - `filter_texrender` read, and when set read again for
+//!   `gs_texrender_reset()`.
+//! - `show_refs` loaded and [`video_tick::edge`] against `showing`; on an
+//!   edge, `show_source()` or `hide_source()` on the source, then
+//!   `filters.num` read (for the check, and again for the walk) and each
+//!   filter from the last to the first, then `showing` stored.
+//! - `activate_refs` loaded only then, after the show edge ran (a show
+//!   callback can change it), and the same walk with `activate_source()` or
+//!   `deactivate_source()` and `active`.
+//! - `context.data` and `info.video_tick` read for
+//!   [`video_tick::calls_tick`], then the plugin's `video_tick(data,
+//!   seconds)`.
+//! - `async_rendered` and then `deinterlace_rendered` cleared, last.
+//!
+//! Every decision is [`video_tick`]'s. The fields, the counts and every call
+//! stay C, reached through the [`Host`] trait one access at a time.
+//!
+//! No intentional differences from C.
+
+#![deny(
+    clippy::arithmetic_side_effects,
+    clippy::indexing_slicing,
+    clippy::as_conversions,
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unimplemented,
+    clippy::unreachable
+)]
+
+use crate::video_tick::{self, Edge};
+
+/// The source's fields, its counts and the calls the tick makes, in the C's
+/// terms.
+pub trait Host {
+    /// A non-null source as the C passes it.
+    type Source: Copy;
+
+    /// `obs_source_valid(source, "obs_source_video_tick")`: false (and its
+    /// `LOG_DEBUG` line) for NULL (`None`).
+    fn valid(&self, source: Option<Self::Source>) -> bool;
+    /// `(int)source->info.type`.
+    fn source_type(&self, source: Self::Source) -> i32;
+    /// `obs_transition_tick(source, seconds)`.
+    fn transition_tick(&self, source: Self::Source, seconds: f32);
+    /// `source->info.output_flags`.
+    fn output_flags(&self, source: Self::Source) -> u32;
+    /// `async_tick(source)`.
+    fn async_tick(&self, source: Self::Source);
+    /// `process_media_actions(source)`.
+    fn process_media_actions(&self, source: Self::Source);
+    /// `os_atomic_load_long(&source->defer_update_count)`.
+    fn defer_update_count(&self, source: Self::Source) -> i64;
+    /// `obs_source_deferred_update(source)`.
+    fn deferred_update(&self, source: Self::Source);
+    /// `source->filter_texrender != NULL`.
+    fn has_filter_texrender(&self, source: Self::Source) -> bool;
+    /// `gs_texrender_reset(source->filter_texrender)`, the field read
+    /// again.
+    fn reset_filter_texrender(&self, source: Self::Source);
+    /// `os_atomic_load_long(&source->show_refs)`.
+    fn show_refs(&self, source: Self::Source) -> i64;
+    /// `source->showing`.
+    fn showing(&self, source: Self::Source) -> bool;
+    /// `show_source(source)`.
+    fn show_source(&self, source: Self::Source);
+    /// `hide_source(source)`.
+    fn hide_source(&self, source: Self::Source);
+    /// `source->showing = showing`.
+    fn set_showing(&self, source: Self::Source, showing: bool);
+    /// `os_atomic_load_long(&source->activate_refs)`.
+    fn activate_refs(&self, source: Self::Source) -> i64;
+    /// `source->active`.
+    fn active(&self, source: Self::Source) -> bool;
+    /// `activate_source(source)`.
+    fn activate_source(&self, source: Self::Source);
+    /// `deactivate_source(source)`.
+    fn deactivate_source(&self, source: Self::Source);
+    /// `source->active = active`.
+    fn set_active(&self, source: Self::Source, active: bool);
+    /// `source->filters.num`.
+    fn filter_count(&self, source: Self::Source) -> usize;
+    /// `source->filters.array[index]`, `index` below the count read last.
+    fn filter(&self, source: Self::Source, index: usize) -> Self::Source;
+    /// `source->context.data != NULL`.
+    fn has_data(&self, source: Self::Source) -> bool;
+    /// `source->info.video_tick != NULL`.
+    fn has_video_tick(&self, source: Self::Source) -> bool;
+    /// `source->info.video_tick(source->context.data, seconds)`, both read
+    /// again.
+    fn call_video_tick(&self, source: Self::Source, seconds: f32);
+    /// `source->async_rendered = false`.
+    fn clear_async_rendered(&self, source: Self::Source);
+    /// `source->deinterlace_rendered = false`.
+    fn clear_deinterlace_rendered(&self, source: Self::Source);
+}
+
+/// The two edges [`video_tick`] runs, in its order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Pass {
+    /// `show_refs` against `showing`: `show_source()` or `hide_source()`.
+    Show,
+    /// `activate_refs` against `active`: `activate_source()` or
+    /// `deactivate_source()`.
+    Activate,
+}
+
+/// `obs_source_video_tick(source, seconds)`.
+pub fn video_tick<H: Host>(host: &H, source: Option<H::Source>, seconds: f32) {
+    let _ = (host, source, seconds);
+    todo!("obs_source_video_tick")
+}
+
+/// One edge of `pass`: the count loaded, the edge against the stored flag,
+/// and on an edge the step on the source, then on its filters from the last
+/// to the first, then the flag stored.
+pub fn edge_pass<H: Host>(host: &H, source: H::Source, pass: Pass) {
+    let _ = (host, source, pass, video_tick::edge(0, false) == Edge::None);
+    todo!("obs_source_video_tick edge")
+}
