@@ -6,6 +6,10 @@
 //! `obs_source_deactivate()` with their tree callbacks (the counters' atomic
 //! steps stay in a C fields adapter, the walk in
 //! `obs_source_enum_active_tree()`);
+//! `libobs/obs-source-async-cache.c.h`, the hidden `cache_video()` and
+//! `free_async_cache()` with `clean_cache()` (the fields, `async_mutex`, the
+//! cache array, the queue, the frames' refs and the frame calls stay in a C
+//! fields adapter);
 //! `libobs/obs-source-async-decoupled.c.h`, the async decoupled setter
 //! `obs_source_set_async_decoupled()` (generic over the source; its C shim
 //! is in `obs-source-seam`);
@@ -263,7 +267,7 @@
 //! and `libobs/obs-source-volume-mul.c.h`, the volume multiply kernels of
 //! `multiply_output_audio()` and `multiply_vol_data()`.
 //!
-//! The safe cores are [`async_filter`], [`async_pacing`], [`async_tick`], [`async_upload`], [`audio_input`],
+//! The safe cores are [`async_cache`], [`async_filter`], [`async_pacing`], [`async_tick`], [`async_upload`], [`audio_input`],
 //! [`audio_input_path`],
 //! [`audio_output`], [`audio_place`],
 //! [`audio_render_plan`], [`audio_render_steps`], [`audio_timing`], [`audio_volume_apply`],
@@ -284,6 +288,7 @@
 
 pub mod activate;
 pub mod active_child;
+pub mod async_cache;
 pub mod async_compensation;
 pub mod async_decoupled;
 pub mod async_filter;

@@ -1493,129 +1493,15 @@ void obs_source_filter_set_index(obs_source_t *source, obs_source_t *filter, siz
 		obs_source_dosignal(source, NULL, "reorder_filters");
 }
 
-/* What async_texture_changed() compared: the cache's size and convert type,
- * and the frame's. */
-static inline struct obs_source_frame_copy_key async_cache_key(const struct obs_source *source)
-{
-	const struct obs_source_frame_copy_key key = {
-		.width = source->async_cache_width,
-		.height = source->async_cache_height,
-		.convert_type = (int)get_convert_type(source->async_cache_format, source->async_cache_full_range,
-						      source->async_cache_trc),
-	};
-	return key;
-}
-
-static inline struct obs_source_frame_copy_key async_frame_key(const struct obs_source_frame *frame)
-{
-	const struct obs_source_frame_copy_key key = {
-		.width = frame->width,
-		.height = frame->height,
-		.convert_type = (int)get_convert_type(frame->format, frame->full_range, frame->trc),
-	};
-	return key;
-}
-
-void free_async_cache(struct obs_source *source)
-{
-	for (size_t i = 0; i < source->async_cache.num; i++)
-		obs_source_frame_decref(source->async_cache.array[i].frame);
-
-	da_resize(source->async_cache, 0);
-	da_resize(source->async_frames, 0);
-	source->cur_async_frame = NULL;
-	source->prev_async_frame = NULL;
-}
-
+/* cache_video() and free_async_cache() (obs-internal.h, no EXPORT), with
+ * clean_cache() and the async_cache_key() and async_frame_key() helpers, are
+ * in obs-source-async-cache.c.h (#5934). The limits they decide by stay
+ * checked here. */
 #define MAX_UNUSED_FRAME_DURATION 5
 _Static_assert(MAX_UNUSED_FRAME_DURATION == OBS_SOURCE_FRAME_COPY_MAX_UNUSED, "MAX_UNUSED_FRAME_DURATION");
 
-/* frees frame allocations if they haven't been used for a specific period
- * of time */
-static void clean_cache(obs_source_t *source)
-{
-	for (size_t i = source->async_cache.num; i > 0; i--) {
-		struct async_frame *af = &source->async_cache.array[i - 1];
-		const struct obs_source_frame_cache_age age =
-			obs_source_frame_copy_cache_clean(af->used, af->unused_count);
-		if (age.counted) {
-			af->unused_count = age.unused_count;
-			if (age.drop) {
-				obs_source_frame_destroy(af->frame);
-				da_erase(source->async_cache, i - 1);
-			}
-		}
-	}
-}
-
 #define MAX_ASYNC_FRAMES 30
 _Static_assert(MAX_ASYNC_FRAMES == OBS_SOURCE_FRAME_COPY_MAX_ASYNC_FRAMES, "MAX_ASYNC_FRAMES");
-//if return value is not null then do (os_atomic_dec_long(&output->refs) == 0) && obs_source_frame_destroy(output)
-struct obs_source_frame *cache_video(struct obs_source *source, const struct obs_source_frame *frame)
-{
-	struct obs_source_frame *new_frame = NULL;
-
-	pthread_mutex_lock(&source->async_mutex);
-
-	const enum obs_source_frame_cache_step step = obs_source_frame_copy_cache_step(
-		source->async_frames.num, async_cache_key(source), async_frame_key(frame));
-
-	if (step == OBS_SOURCE_FRAME_CACHE_OVERFLOW) {
-		free_async_cache(source);
-		/* Overflow drops queued pictures, not source time. Keep the
-		 * running clock so the next tick catches up after a graphics
-		 * stall instead of anchoring audio to the leftover backlog. */
-		pthread_mutex_unlock(&source->async_mutex);
-		return NULL;
-	}
-
-	if (step == OBS_SOURCE_FRAME_CACHE_RESET) {
-		free_async_cache(source);
-		source->async_cache_width = frame->width;
-		source->async_cache_height = frame->height;
-	}
-
-	const enum video_format format = frame->format;
-	source->async_cache_format = format;
-	source->async_cache_full_range = frame->full_range;
-	source->async_cache_trc = frame->trc;
-
-	for (size_t i = 0; i < source->async_cache.num; i++) {
-		struct async_frame *af = &source->async_cache.array[i];
-		if (!af->used) {
-			new_frame = af->frame;
-			new_frame->format = format;
-			/* A frame from the cache starts unpaired, whatever its
-			 * last use left on it (#2009). */
-			new_frame->prev_frame = false;
-			af->used = true;
-			af->unused_count = 0;
-			break;
-		}
-	}
-
-	clean_cache(source);
-
-	if (!new_frame) {
-		struct async_frame new_af;
-
-		new_frame = obs_source_frame_create(format, frame->width, frame->height);
-		new_af.frame = new_frame;
-		new_af.used = true;
-		new_af.unused_count = 0;
-		new_frame->refs = 1;
-
-		da_push_back(source->async_cache, &new_af);
-	}
-
-	os_atomic_inc_long(&new_frame->refs);
-
-	pthread_mutex_unlock(&source->async_mutex);
-
-	obs_source_frame_copy(new_frame, frame);
-
-	return new_frame;
-}
 
 _Static_assert(OBS_SOURCE_AUDIO_INPUT_SMOOTHING_THRESHOLD == TS_SMOOTHING_THRESHOLD, "TS_SMOOTHING_THRESHOLD");
 _Static_assert(OBS_SOURCE_AUDIO_INPUT_SPEAKERS_STEREO == SPEAKERS_STEREO, "SPEAKERS_STEREO");

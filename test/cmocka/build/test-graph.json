@@ -17117,6 +17117,21 @@
         }
       ]
     },
+    "test_source_async_cache": {
+      "sources": [
+        "test/cmocka/test_source_async_cache.c"
+      ],
+      "libraries": [
+        "OBS::libobs",
+        "OBS::caption",
+        "Uthash::Uthash",
+        "OBS::native-test-cmocka",
+        {
+          "name": "OBS::w32-pthreads",
+          "requires": "OS_WINDOWS"
+        }
+      ]
+    },
     "test_source_async_filter": {
       "sources": [
         "test/cmocka/test_source_async_filter.c"
@@ -30373,6 +30388,13 @@
           "-a"
         ]
       ]
+    },
+    "test_source_async_cache": {
+      "target": "test_source_async_cache",
+      "command": [
+        "${target}"
+      ],
+      "timeout_seconds": 30
     },
     "test_source_async_filter": {
       "target": "test_source_async_filter",
