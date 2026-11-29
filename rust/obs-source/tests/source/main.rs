@@ -43,6 +43,7 @@ mod audio_render_plan_parity;
 mod audio_settings;
 mod audio_timing;
 mod audio_timing_parity;
+mod audio_volume_apply;
 mod base_size;
 mod base_size_parity;
 mod boolean_queries;
