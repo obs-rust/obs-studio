@@ -20,6 +20,7 @@ mod async_render;
 mod async_render_parity;
 mod async_rotation;
 mod async_rotation_parity;
+mod async_textures;
 mod async_tick;
 mod async_tick_parity;
 mod async_update;
