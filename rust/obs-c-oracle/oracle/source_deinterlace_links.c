@@ -5,8 +5,11 @@
  * are oracle/source_deinterlace_getters.c's), and do-nothing definitions
  * of the libobs calls the deinterlace shims
  * (rust/obs-source-seam/src/ffi/source_deinterlace.rs) name under libobs's
- * own names: the async texture upload, the effect load and the
- * framebuffer sRGB calls. The frame release (obs_source_release_frame()) is
+ * own names: the async texture size, the effect load and the
+ * framebuffer sRGB calls. The texture upload (update_async_textures()) is
+ * obs-source's own Rust export (rust/obs-source/src/ffi/
+ * source_async_textures.rs), over the production adapters that
+ * oracle/source_async_textures.c compiles (#5948). The frame release (obs_source_release_frame()) is
  * obs-source's own Rust export (rust/obs-source/src/ffi/
  * source_get_release_frame.rs), over the production adapters and
  * remove_async_frame() that oracle/source_get_release_frame.c compiles
@@ -42,16 +45,6 @@ bool set_async_texture_size(struct obs_source *source, const struct obs_source_f
 {
 	UNUSED_PARAMETER(source);
 	UNUSED_PARAMETER(frame);
-	return false;
-}
-
-bool update_async_textures(struct obs_source *source, const struct obs_source_frame *frame,
-			   gs_texture_t *tex[MAX_AV_PLANES], gs_texrender_t *texrender)
-{
-	UNUSED_PARAMETER(source);
-	UNUSED_PARAMETER(frame);
-	UNUSED_PARAMETER(tex);
-	UNUSED_PARAMETER(texrender);
 	return false;
 }
 

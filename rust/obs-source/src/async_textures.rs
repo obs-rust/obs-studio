@@ -53,11 +53,15 @@
     clippy::unwrap_used,
     clippy::expect_used,
     clippy::panic,
+    clippy::todo,
     clippy::unimplemented,
     clippy::unreachable
 )]
 
 use core::ffi::CStr;
+
+use crate::async_upload;
+use crate::conversion_plan::{self, ConvertType};
 
 /// `MAX_AV_PLANES`: the planes of a frame and the source's textures.
 pub const MAX_AV_PLANES: usize = 8;
@@ -134,6 +138,12 @@ impl Param {
         }
     }
 }
+
+/// The texture params of planes 0 to 3, in the C's order.
+const IMAGES: [Param; 4] = [Param::Image, Param::Image1, Param::Image2, Param::Image3];
+
+/// The colour vectors of matrix rows 0 to 2, in the C's order.
+const COLOR_VECS: [Param; 3] = [Param::ColorVec0, Param::ColorVec1, Param::ColorVec2];
 
 /// The source's fields, the frame, the effect and the graphics calls the
 /// upload makes, in the C's terms.
@@ -243,10 +253,32 @@ pub trait Host {
     fn texrender_end(&self, texrender: Self::Texrender);
 }
 
+/// `get_convert_type(frame->format, frame->full_range, frame->trc)`: the
+/// three reads, in that order.
+fn frame_convert_type<H: Host>(host: &H, frame: H::Frame) -> ConvertType {
+    let format = host.frame_format(frame);
+    let full_range = host.frame_full_range(frame);
+    let trc = host.frame_trc(frame);
+    conversion_plan::convert_type(format, full_range, trc)
+}
+
+/// `set_eparam(effect, name, value)`: the lookup, then the set.
+fn set_eparam<H: Host>(host: &H, effect: H::Effect, param: Param, value: f32) {
+    let param = host.param(effect, param);
+    host.set_float(param, value);
+}
+
 /// `upload_raw_frame(tex, frame)`.
 pub fn upload_raw_frame<H: Host>(host: &H, textures: H::Textures, frame: H::Frame) {
-    let _ = (host, textures, frame);
-    todo!("upload_raw_frame")
+    // CONVERT_NONE asserts in the C, compiled out of the release builds.
+    if frame_convert_type(host, frame) == ConvertType::None {
+        return;
+    }
+    for plane in 0..MAX_AV_PLANES {
+        if let Some(tex) = host.texture(textures, plane) {
+            host.set_image(Some(tex), frame, plane);
+        }
+    }
 }
 
 /// `update_async_texrender(source, frame, tex, texrender)`.
@@ -257,8 +289,92 @@ pub fn update_async_texrender<H: Host>(
     textures: H::Textures,
     texrender: H::Texrender,
 ) -> bool {
-    let _ = (host, source, frame, textures, texrender);
-    todo!("update_async_texrender")
+    host.marker_begin();
+
+    host.texrender_reset(texrender);
+
+    upload_raw_frame(host, textures, frame);
+
+    let cx = host.async_width(source);
+    let cy = host.async_height(source);
+
+    // select_conversion_technique(): the full-range RGB assert is compiled
+    // out of the release builds.
+    let format = host.frame_format(frame);
+    let full_range = host.frame_full_range(frame);
+    let trc = host.frame_trc(frame);
+    let tech_name = conversion_plan::technique(format, full_range, trc);
+    let conv = host.conversion_effect();
+    let tech = host.technique(conv, tech_name);
+    let linear = conversion_plan::linear(host.frame_format(frame));
+
+    let success = host.texrender_begin(texrender, cx, cy);
+
+    if success {
+        let previous = host.framebuffer_srgb_enabled();
+        host.enable_framebuffer_srgb(linear);
+
+        host.enable_blending(false);
+
+        host.technique_begin(tech);
+        host.technique_begin_pass(tech, 0);
+
+        for (plane, image) in IMAGES.into_iter().enumerate() {
+            if let Some(tex) = host.texture(textures, plane) {
+                let param = host.param(conv, image);
+                host.set_texture(param, tex);
+            }
+        }
+        let size = async_upload::size_uniforms(cx, cy);
+        set_eparam(host, conv, Param::Width, size.width);
+        set_eparam(host, conv, Param::Height, size.height);
+        set_eparam(host, conv, Param::WidthD2, size.width_d2);
+        set_eparam(host, conv, Param::HeightD2, size.height_d2);
+        set_eparam(host, conv, Param::WidthX2I, size.width_x2_i);
+        set_eparam(host, conv, Param::HeightX2I, size.height_x2_i);
+
+        let hlg_peak_level = async_upload::hlg_peak(host.hdr_nominal_peak_level_field());
+
+        let maximum_nits = async_upload::maximum_nits(host.frame_trc(frame), hlg_peak_level);
+        let over_sdr_white = async_upload::over_sdr_white(maximum_nits, host.sdr_white_level());
+        set_eparam(host, conv, Param::MaximumOverSdrWhiteNits, over_sdr_white);
+        let hlg_exponent = host.hlg_exponent(hlg_peak_level);
+        set_eparam(host, conv, Param::HlgExponent, hlg_exponent);
+        let hdr_lw = async_upload::hdr_lw(host.frame_max_luminance(frame));
+        set_eparam(host, conv, Param::HdrLw, hdr_lw);
+        let hdr_lmax = host.hdr_nominal_peak_level();
+        set_eparam(host, conv, Param::HdrLmax, hdr_lmax);
+
+        let vecs = [
+            host.frame_color_row(frame, 0),
+            host.frame_color_row(frame, 1),
+            host.frame_color_row(frame, 2),
+        ];
+        for (param, vec) in COLOR_VECS.into_iter().zip(vecs) {
+            let param = host.param(conv, param);
+            host.set_vec4(param, vec);
+        }
+        if async_upload::sets_range(host.frame_full_range(frame)) {
+            let min_param = host.param(conv, Param::ColorRangeMin);
+            host.set_range_min(min_param, frame);
+            let max_param = host.param(conv, Param::ColorRangeMax);
+            host.set_range_max(max_param, frame);
+        }
+
+        host.draw(GS_TRIS, 0, 3);
+
+        host.technique_end_pass(tech);
+        host.technique_end(tech);
+
+        host.enable_blending(true);
+
+        host.enable_framebuffer_srgb(previous);
+
+        host.texrender_end(texrender);
+    }
+
+    host.marker_end();
+    success
 }
 
 /// `update_async_textures(source, frame, tex, texrender)`; `None` is a
@@ -270,8 +386,22 @@ pub fn update_async_textures<H: Host>(
     textures: H::Textures,
     texrender: Option<H::Texrender>,
 ) -> bool {
-    let _ = (host, source, frame, textures, texrender);
-    todo!("update_async_textures")
+    host.set_async_flip(source, host.frame_flip(frame));
+    host.set_async_linear_alpha(source, async_upload::linear_alpha(host.frame_flags(frame)));
+
+    if async_upload::uses_texrender(host.async_gpu_conversion(source), texrender.is_some())
+        && let Some(texrender) = texrender
+    {
+        return update_async_texrender(host, source, frame, textures, texrender);
+    }
+
+    let convert_type = frame_convert_type(host, frame);
+    if async_upload::plain(convert_type.to_c()) {
+        host.set_image(host.texture(textures, 0), frame, 0);
+        return true;
+    }
+
+    false
 }
 
 /// `update_async_texture(source, frame, tex, texrender)`: `textures` is the
@@ -283,6 +413,5 @@ pub fn update_async_texture<H: Host>(
     textures: H::Textures,
     texrender: Option<H::Texrender>,
 ) -> bool {
-    let _ = (host, source, frame, textures, texrender);
-    todo!("update_async_texture")
+    update_async_textures(host, source, frame, textures, texrender)
 }
