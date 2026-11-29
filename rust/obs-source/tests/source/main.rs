@@ -92,6 +92,8 @@ mod filter_backup;
 mod filter_backup_parity;
 mod filter_count;
 mod filter_count_parity;
+mod filter_draw;
+mod filter_draw_parity;
 mod filter_index;
 mod filter_index_parity;
 mod filter_relationship_getters;

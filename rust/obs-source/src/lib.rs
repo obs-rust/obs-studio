@@ -87,6 +87,9 @@
 //! `obs_source_filter_remove_refless()`, `move_filter_dir()` and
 //! `obs_source_restore_filters()` (compatibility, the add gates and
 //! targets, the moves and the restore match);
+//! `libobs/obs-source-filter-draw.c.h`, `render_filter_bypass()` and
+//! `render_filter_tex()` behind their hidden wrappers (every graphics call
+//! and the target's render stay in a C fields adapter);
 //! `libobs/obs-source-filter-remove.c.h`, `obs_source_filter_remove()` and
 //! its hidden step `obs_source_filter_remove_refless()` (the lock, signals,
 //! callback and release stay in a C fields adapter);
@@ -319,6 +322,7 @@ pub mod enum_full_tree;
 pub mod filter_add;
 pub mod filter_backup;
 pub mod filter_count;
+pub mod filter_draw;
 pub mod filter_index;
 pub mod filter_relationship_getters;
 pub mod filter_remove;
