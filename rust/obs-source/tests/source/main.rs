@@ -8,6 +8,8 @@ mod async_compensation;
 mod async_compensation_parity;
 mod async_decoupled;
 mod async_decoupled_parity;
+mod async_filter;
+mod async_filter_parity;
 mod async_flag_getters;
 mod async_flag_getters_parity;
 mod async_pacing;

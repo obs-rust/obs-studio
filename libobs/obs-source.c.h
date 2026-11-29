@@ -1533,30 +1533,6 @@ void obs_source_filter_set_index(obs_source_t *source, obs_source_t *filter, siz
 		obs_source_dosignal(source, NULL, "reorder_filters");
 }
 
-struct obs_source_frame *filter_async_video(obs_source_t *source, struct obs_source_frame *in)
-{
-	size_t i;
-
-	pthread_mutex_lock(&source->filter_mutex);
-
-	for (i = source->filters.num; i > 0; i--) {
-		struct obs_source *filter = source->filters.array[i - 1];
-
-		if (!filter->enabled)
-			continue;
-
-		if (filter->context.data && filter->info.filter_video) {
-			in = filter->info.filter_video(filter->context.data, in);
-			if (!in)
-				break;
-		}
-	}
-
-	pthread_mutex_unlock(&source->filter_mutex);
-
-	return in;
-}
-
 /* What async_texture_changed() compared: the cache's size and convert type,
  * and the frame's. */
 static inline struct obs_source_frame_copy_key async_cache_key(const struct obs_source *source)
@@ -1679,25 +1655,6 @@ struct obs_source_frame *cache_video(struct obs_source *source, const struct obs
 	obs_source_frame_copy(new_frame, frame);
 
 	return new_frame;
-}
-
-struct obs_audio_data *filter_async_audio(obs_source_t *source, struct obs_audio_data *in)
-{
-	size_t i;
-	for (i = source->filters.num; i > 0; i--) {
-		struct obs_source *filter = source->filters.array[i - 1];
-
-		if (!filter->enabled)
-			continue;
-
-		if (filter->context.data && filter->info.filter_audio) {
-			in = filter->info.filter_audio(filter->context.data, in);
-			if (!in)
-				return NULL;
-		}
-	}
-
-	return in;
 }
 
 _Static_assert(OBS_SOURCE_AUDIO_INPUT_SMOOTHING_THRESHOLD == TS_SMOOTHING_THRESHOLD, "TS_SMOOTHING_THRESHOLD");

@@ -1,0 +1,5 @@
+# obs-source-async-filter.c.h (#5917): the walk of an async source's filters
+# over a frame and an audio packet. Declared in obs-internal.h without
+# EXPORT, so the shims stay hidden.
+filter_async_video
+filter_async_audio
