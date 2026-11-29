@@ -20149,6 +20149,34 @@
         }
       ]
     },
+    "test_source_video_render": {
+      "sources": [
+        "test/cmocka/test_source_video_render.c"
+      ],
+      "libraries": [
+        "OBS::libobs",
+        "OBS::caption",
+        {
+          "name": "m",
+          "requires": {
+            "not": "MSVC"
+          }
+        },
+        "OBS::native-test-cmocka"
+      ],
+      "requires": {
+        "all": [
+          "OS_LINUX",
+          "HAVE_OBS_OPENGL"
+        ]
+      },
+      "artifact_definitions": {
+        "GRAPHICS_MODULE_PATH": "OBS::libobs-opengl"
+      },
+      "watch_inputs": [
+        "libobs/data"
+      ]
+    },
     "test_source_video_tick_callbacks": {
       "sources": [
         "test/cmocka/test_source_video_tick_callbacks.c"
@@ -31801,6 +31829,15 @@
         "${target}"
       ],
       "suite": "core"
+    },
+    "test_source_video_render": {
+      "target": "test_source_video_render",
+      "command": [
+        "${target}"
+      ],
+      "suite": "graphics",
+      "working_directory": "${runtime}",
+      "timeout_seconds": 120
     },
     "test_source_video_tick_callbacks": {
       "target": "test_source_video_tick_callbacks",
