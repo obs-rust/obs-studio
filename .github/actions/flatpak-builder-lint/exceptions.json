@@ -3,6 +3,7 @@
     "finish-args-flatpak-spawn-access",
     "external-gitmodule-url-found",
     "finish-args-host-filesystem-access",
+    "appstream-flathub-manifest-key-not-allowed",
     "appstream-flathub-manifest-url-not-reachable",
     "appid-url-not-reachable"
   ]

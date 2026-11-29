@@ -45,6 +45,15 @@ class FlatpakIdentity(unittest.TestCase):
         self.assertNotIn(UPSTREAM, workflow)
         self.assertIn(f"metainfo/{APP_ID}.metainfo.xml", workflow)
 
+    def test_flathub_manifest_key_is_waived_for_our_app_id(self):
+        # flatpak-builder-lint only allows the flathub::manifest key in builds
+        # uploaded straight to Flathub (#5960); we never publish there.
+        metainfo = (ROOT / "frontend/cmake/linux/com.obsproject.Studio.metainfo.xml.in").read_text()
+        if 'key="flathub::manifest"' not in metainfo:
+            return
+        exceptions = json.loads((ROOT / ".github/actions/flatpak-builder-lint/exceptions.json").read_text())
+        self.assertIn("appstream-flathub-manifest-key-not-allowed", exceptions.get(APP_ID, []))
+
 
 if __name__ == "__main__":
     unittest.main()
