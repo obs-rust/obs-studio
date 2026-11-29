@@ -19192,6 +19192,28 @@
         "frontend/utility/SourceProfilerSettings.hpp"
       ]
     },
+    "test_source_profiler_totals": {
+      "sources": [
+        "test/cmocka/test_source_profiler_totals.c"
+      ],
+      "libraries": [
+        "OBS::libobs",
+        "OBS::native-test-cmocka"
+      ],
+      "requires": {
+        "all": [
+          "OS_LINUX",
+          "HAVE_OBS_OPENGL"
+        ]
+      },
+      "artifact_definitions": {
+        "GRAPHICS_MODULE_PATH": "OBS::libobs-opengl",
+        "LATE_STUB_PATH": "late_source_stub"
+      },
+      "watch_inputs": [
+        "libobs/data"
+      ]
+    },
     "test_source_properties": {
       "sources": [
         "test/cmocka/test_source_properties.c"
@@ -31209,6 +31231,15 @@
       "command": [
         "${target}"
       ]
+    },
+    "test_source_profiler_totals": {
+      "target": "test_source_profiler_totals",
+      "command": [
+        "${target}"
+      ],
+      "suite": "graphics",
+      "working_directory": "${runtime}",
+      "timeout_seconds": 120
     },
     "test_source_properties": {
       "target": "test_source_properties",

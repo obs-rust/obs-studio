@@ -537,6 +537,13 @@ not get a line.
   line a minute for each source and phase, with a count of the others.
   *All*, pending merge. Issue
   [#5903](https://github.com/obs-rust/obs-studio/issues/5903).
+- **Each plugin's render time at the end of the log.** When OBS quits
+  after the source profiler was on, the log gets one block with a line
+  for each plugin: its sources' render and tick time per frame (CPU
+  time), the highest render time of one frame, and how many frames it
+  made late, for example `distroav: render 1.24 ms per frame (max 41.20
+  ms), tick 0.02 ms per frame, 3 late frames`. *All*, pending merge.
+  Issue [#5936](https://github.com/obs-rust/obs-studio/issues/5936).
 - **GPU time of each source on OpenGL.** The per-source profiler's GPU
   timing (for example in a source profiler dock) now gives each source's
   GPU render time with the OpenGL renderer too; before, it was always 0

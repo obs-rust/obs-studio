@@ -85,6 +85,8 @@ struct Fake {
     destroyed_ranges: RefCell<Vec<Handle>>,
     warnings: Cell<usize>,
     late_lines: RefCell<String>,
+    /// The plugin totals block (#5936).
+    info_lines: RefCell<String>,
     /// Late lines written, and those with a count (#5903).
     late_written: Cell<(usize, usize)>,
     depth: Cell<i64>,
@@ -108,6 +110,7 @@ impl Fake {
             destroyed_ranges: RefCell::new(Vec::new()),
             warnings: Cell::new(0),
             late_lines: RefCell::new(String::new()),
+            info_lines: RefCell::new(String::new()),
             late_written: Cell::new((0, 0)),
             depth: Cell::new(0),
         }
@@ -197,6 +200,11 @@ impl Host for Fake {
         let counted = counted + usize::from(line.contains("since the last line"));
         self.late_written.set((all + 1, counted));
         let mut lines = self.late_lines.borrow_mut();
+        lines.push_str(line);
+        lines.push('\n');
+    }
+    fn info(&self, line: &str) {
+        let mut lines = self.info_lines.borrow_mut();
         lines.push_str(line);
         lines.push('\n');
     }
@@ -517,6 +525,25 @@ impl Pair {
         }
     }
 
+    /// `source_profiler_free()` on both sides: the plugin totals block
+    /// (#5936) must be the same text, in the same order.
+    fn free_and_compare(&self, step: &str) -> String {
+        let h = &self.host;
+        // SAFETY: oracle calls under ORACLE, into a local.
+        let c = unsafe {
+            oracle_source_profiler_free();
+            let mut text = vec![0u8; 1 << 16];
+            let n = oracle_sp_take_info_lines(text.as_mut_ptr().cast(), text.len());
+            assert!(n < text.len(), "info lines fit");
+            text.truncate(n);
+            String::from_utf8_lossy(&text).into_owned()
+        };
+        self.p.free(h);
+        let rust = std::mem::take(&mut *h.info_lines.borrow_mut());
+        assert_eq!(c, rust, "plugin totals block after {step}");
+        rust
+    }
+
     /// The late lines and the self times (#5890, #5903).
     fn compare_late_and_self(&self, step: &str) {
         let h = &self.host;
@@ -747,9 +774,15 @@ fn rust_fill(fill: Fill) -> FillView {
     }
 }
 
-/// Runs `ops` on both sides; the late lines written, and those with a
-/// count.
+/// Runs `ops` on both sides, then frees both; the late lines written,
+/// and those with a count.
 fn run_sequence(reset: (u32, u32), ops: &[Op]) -> (usize, usize) {
+    run_sequence_with_totals(reset, ops).0
+}
+
+/// As [`run_sequence`], also returning the plugin totals block that
+/// `source_profiler_free()` wrote on both sides (#5936).
+fn run_sequence_with_totals(reset: (u32, u32), ops: &[Op]) -> ((usize, usize), String) {
     let _guard = ORACLE.lock().unwrap_or_else(|e| e.into_inner());
     let mut pair = Pair::new(reset.0, reset.1);
     pair.compare("the first video reset");
@@ -757,7 +790,9 @@ fn run_sequence(reset: (u32, u32), ops: &[Op]) -> (usize, usize) {
         pair.run(op);
         pair.compare(&format!("op {n}: {op:?}"));
     }
-    pair.host.late_written.get()
+    let late = pair.host.late_written.get();
+    let block = pair.free_and_compare("the last op");
+    (late, block)
 }
 
 // ---------------------------------------------------------------------------
@@ -852,6 +887,50 @@ fn parity_late_lines_and_their_rate_limit() {
         (3 * 3 + 2 + 4, 3 * 2),
         "{lines} lines, {counted} counted"
     );
+}
+
+#[test]
+fn parity_plugin_totals_block() {
+    // Source 2 is async, so it comes from "oracle-plugin"; 0 and 1 are
+    // core. At 1 fps, the slow frames are late; a disable, a removal and a
+    // new frame rate keep the totals.
+    let slow = || {
+        Op::Frame(FrameOp {
+            ticks: [Some(1_100_000_000), Some(2), Some(5)],
+            renders: [vec![600_000_000, 600_000_000], vec![7], vec![300_000_000]],
+            gpu_ticks: None,
+            disjoint: false,
+            frequency: 1_000_000_000,
+            null_handles: false,
+        })
+    };
+    let mut ops = vec![Op::Enable(true)];
+    for n in 0..9 {
+        ops.push(if n % 3 == 0 {
+            slow()
+        } else {
+            frame_all(3, 40, None)
+        });
+    }
+    ops.push(Op::Enable(false));
+    ops.push(frame_all(3, 40, None));
+    ops.push(frame_all(3, 40, None));
+    ops.push(Op::Enable(true));
+    ops.push(slow());
+    ops.push(Op::Remove(1));
+    ops.push(frame_all(3, 40, None));
+    ops.push(Op::Reset(30, 1));
+    ops.push(slow());
+    ops.push(frame_all(3, 40, None));
+    let (_, block) = run_sequence_with_totals((1, 1), &ops);
+    let lines: Vec<&str> = block.lines().collect();
+    assert_eq!(lines.len(), 3, "a header and two plugins: {block}");
+    assert!(
+        lines[0].starts_with("Source profiler: plugin totals over "),
+        "{block}"
+    );
+    assert!(lines[1].starts_with("  core: "), "{block}");
+    assert!(lines[2].starts_with("  oracle-plugin: "), "{block}");
 }
 
 proptest! {

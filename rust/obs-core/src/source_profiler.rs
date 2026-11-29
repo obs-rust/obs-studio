@@ -16,6 +16,13 @@
 //! phase, with a count of the frames in between, after the locks are
 //! released. The C reference does the same.
 //!
+//! Each collected sample also adds to its plugin's totals (#5936): self
+//! time and tick summed, the highest render sum of one frame, and the
+//! frames in which one of the plugin's sources was over one frame. A
+//! disable, a video reset and a removed source keep them;
+//! [`SourceProfiler::free`] writes them as one [`totals_lines`] block and
+//! clears them. The C reference does the same.
+//!
 //! Everything libobs supplies (the clock, GPU timers, the graphics context,
 //! a source's flags, name, owner and last rendered async timestamp, the log
 //! lines and the profiler scope of a collection) goes through [`Host`]. Sources and
@@ -109,6 +116,134 @@ pub trait Host {
     }
     /// A [`late_line`] (`blog(LOG_WARNING, ...)`).
     fn warn_late(&self, _line: &str) {}
+    /// A line of the [`totals_lines`] block (`blog(LOG_INFO, ...)`), written
+    /// by [`SourceProfiler::free`] (#5936).
+    fn info(&self, _line: &str) {}
+}
+
+/// One plugin's totals over the profiled frames (#5936): the self time of
+/// its sources' render passes and their tick times, summed over the
+/// frames, the highest render sum of one frame, and the frames in which
+/// one of its sources was over one frame in its tick or render.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PluginTotal {
+    /// `mod_name` of the module, `core` for a type libobs registers.
+    pub plugin: String,
+    pub render_sum: u64,
+    pub render_max: u64,
+    pub tick_sum: u64,
+    pub late_frames: u64,
+}
+
+/// The block [`SourceProfiler::free`] writes at `obs_shutdown()`: a header
+/// and one line per plugin, in the order given, times per frame in
+/// milliseconds with two decimals, rounded down. No lines without frames.
+pub fn totals_lines(frames: u64, totals: &[PluginTotal]) -> Vec<String> {
+    if frames == 0 {
+        return Vec::new();
+    }
+    let ms = |ns: u64| {
+        let hundredths = ns / 10_000;
+        format!("{}.{:02}", hundredths / 100, hundredths % 100)
+    };
+    let mut lines = Vec::with_capacity(totals.len() + 1);
+    lines.push(format!(
+        "Source profiler: plugin totals over {frames} profiled frame{} (CPU time)",
+        if frames == 1 { "" } else { "s" }
+    ));
+    for total in totals {
+        lines.push(format!(
+            "  {}: render {} ms per frame (max {} ms), tick {} ms per frame, {} late frame{}",
+            total.plugin,
+            ms(total.render_sum / frames),
+            ms(total.render_max),
+            ms(total.tick_sum / frames),
+            total.late_frames,
+            if total.late_frames == 1 { "" } else { "s" },
+        ));
+    }
+    lines
+}
+
+/// A plugin's running totals and the sums of the frame being collected.
+#[derive(Debug, Clone, Default)]
+struct PluginSlot {
+    total: PluginTotal,
+    /// A sample of the plugin was collected: it gets a line.
+    seen: bool,
+    frame_render: u64,
+    frame_late: bool,
+}
+
+/// The totals of every plugin since the start or the last
+/// [`SourceProfiler::free`] (#5936). A reset or a disable drops the
+/// samples and entries, not these.
+#[derive(Debug, Default)]
+struct Totals {
+    frames: u64,
+    slots: Vec<PluginSlot>,
+}
+
+impl Totals {
+    /// The slot of a source's plugin, found once when its samples are
+    /// created, so a collection allocates nothing.
+    fn slot(&mut self, label: &SourceLabel) -> usize {
+        let plugin = label.plugin.as_deref().unwrap_or("core");
+        if let Some(idx) = self.slots.iter().position(|s| s.total.plugin == plugin) {
+            return idx;
+        }
+        self.slots.push(PluginSlot {
+            total: PluginTotal {
+                plugin: plugin.to_owned(),
+                ..PluginTotal::default()
+            },
+            ..PluginSlot::default()
+        });
+        self.slots.len() - 1
+    }
+
+    /// Adds one source's collected frame to its plugin.
+    fn add(&mut self, slot: usize, tick: u64, render: u64, late: bool) {
+        if let Some(s) = self.slots.get_mut(slot) {
+            s.seen = true;
+            s.total.tick_sum = s.total.tick_sum.wrapping_add(tick);
+            s.total.render_sum = s.total.render_sum.wrapping_add(render);
+            s.frame_render = s.frame_render.wrapping_add(render);
+            s.frame_late |= late;
+        }
+    }
+
+    /// Ends a collection: a frame when any sample was collected.
+    fn end_frame(&mut self, collected_any: bool) {
+        if collected_any {
+            self.frames = self.frames.wrapping_add(1);
+        }
+        for s in &mut self.slots {
+            s.total.render_max = s.total.render_max.max(s.frame_render);
+            if s.frame_late {
+                s.total.late_frames = s.total.late_frames.wrapping_add(1);
+            }
+            s.frame_render = 0;
+            s.frame_late = false;
+        }
+    }
+
+    /// The frames and the totals of the plugins with a collected sample,
+    /// highest render sum first, then by name.
+    fn sorted(&self) -> (u64, Vec<PluginTotal>) {
+        let mut totals: Vec<PluginTotal> = self
+            .slots
+            .iter()
+            .filter(|s| s.seen)
+            .map(|s| s.total.clone())
+            .collect();
+        totals.sort_by(|a, b| {
+            b.render_sum
+                .cmp(&a.render_sum)
+                .then_with(|| a.plugin.cmp(&b.plugin))
+        });
+        (self.frames, totals)
+    }
 }
 
 /// Seconds between two lines about the same source and phase (#5903).
@@ -400,15 +535,18 @@ pub struct SourceSamples {
     pub label: SourceLabel,
     /// The rate limit of the tick and the render line (#5903).
     pub late: [LateState; 2],
+    /// The source's plugin in the totals (#5936).
+    pub plugin_slot: usize,
 }
 
 impl SourceSamples {
-    fn new(label: SourceLabel) -> Self {
+    fn new(label: SourceLabel, plugin_slot: usize) -> Self {
         Self {
             frame_idx: 0,
             frames: [FrameSample::new(), FrameSample::new()],
             label,
             late: [LateState::default(); 2],
+            plugin_slot,
         }
     }
 
@@ -483,6 +621,8 @@ struct Graphics {
     render_stack: Vec<u64>,
     /// Collections so far: the clock of the late-line rate limit (#5903).
     collected: u64,
+    /// Each plugin's totals (#5936).
+    totals: Totals,
 }
 
 /// The profiler (the C file's statics).
@@ -523,6 +663,10 @@ impl SourceProfiler {
                 timer_ranges: [0; FRAME_BUFFER_SIZE],
                 render_stack: Vec::new(),
                 collected: 0,
+                totals: Totals {
+                    frames: 0,
+                    slots: Vec::new(),
+                },
             }),
             entries: RwLock::new(BTreeMap::new()),
         }
@@ -719,10 +863,12 @@ impl SourceProfiler {
             let limit = self.frame_interval.load(Ordering::Relaxed);
             let window = self.late_window.load(Ordering::Relaxed);
             let mut graphics = self.graphics();
+            let graphics = &mut *graphics;
             graphics.collected = graphics.collected.wrapping_add(1);
             let collected = graphics.collected;
             let mut entries = self.entries_write();
             let capacity = usize::try_from(self.samples_per_entry()).unwrap_or(usize::MAX);
+            let mut collected_any = false;
             for (&source, samples) in &mut graphics.samples {
                 let frame_idx = samples.frame_idx.wrapping_add(1) % FRAME_BUFFER_SIZE;
                 let Some(sample) = samples.frames.get_mut(frame_idx) else {
@@ -738,6 +884,12 @@ impl SourceProfiler {
                         .iter()
                         .fold(0u64, |acc, &v| acc.wrapping_add(v)),
                 ];
+                // The same values and limit as the late line (#5936).
+                let late = limit != 0 && times.iter().any(|&ns| ns > limit);
+                graphics
+                    .totals
+                    .add(samples.plugin_slot, times[0], times[1], late);
+                collected_any = true;
                 let entry = entries
                     .entry(source)
                     .or_insert_with(|| Entry::new(capacity));
@@ -763,6 +915,7 @@ impl SourceProfiler {
                     }
                 }
             }
+            graphics.totals.end_frame(collected_any);
         }
 
         host.leave_graphics();
@@ -810,9 +963,12 @@ impl SourceProfiler {
         }
         let delta = host.now_ns().wrapping_sub(start);
         let mut graphics = self.graphics();
+        let graphics = &mut *graphics;
         let samples = match graphics.samples.entry(source) {
             std::collections::btree_map::Entry::Vacant(slot) => {
-                slot.insert(SourceSamples::new(host.source_label(source)))
+                let label = host.source_label(source);
+                let plugin_slot = graphics.totals.slot(&label);
+                slot.insert(SourceSamples::new(label, plugin_slot))
             }
             std::collections::btree_map::Entry::Occupied(slot) => {
                 let samples = slot.into_mut();
@@ -882,9 +1038,21 @@ impl SourceProfiler {
         }
     }
 
+    /// The profiled frames and each plugin's totals since the start or the
+    /// last [`SourceProfiler::free`], highest render sum first, then by
+    /// name (#5936).
+    pub fn plugin_totals(&self) -> (u64, Vec<PluginTotal>) {
+        self.graphics().totals.sorted()
+    }
+
     /// At `obs_shutdown()`, while the graphics context still exists: turns
     /// the profiler off and destroys every sample, timer and range (#5892).
     pub fn free<H: Host>(&self, host: &H) {
+        // The totals block (#5936), written after the lock is released.
+        let (frames, totals) = std::mem::take(&mut self.graphics().totals).sorted();
+        for line in totals_lines(frames, &totals) {
+            host.info(&line);
+        }
         self.enable_next.store(false, Ordering::Relaxed);
         self.gpu_enable_next.store(false, Ordering::Relaxed);
         self.enabled.store(false, Ordering::Relaxed);

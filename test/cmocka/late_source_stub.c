@@ -1,6 +1,7 @@
-/* Module fixture for test_source_profiler_late (obs-rust/obs-studio#5903): a
- * source whose video_render busy-waits for longer than one frame, so the
- * source profiler's late line names this module as its plugin. */
+/* Module fixture for test_source_profiler_late (obs-rust/obs-studio#5903) and
+ * test_source_profiler_totals (#5936): a source whose video_render busy-waits
+ * for longer than one frame, so the source profiler's late line and its
+ * plugin totals name this module as its plugin. */
 #include <obs-module.h>
 #include <util/platform.h>
 
