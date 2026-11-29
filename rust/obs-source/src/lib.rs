@@ -297,6 +297,7 @@ pub mod audio_pause_callbacks;
 pub mod audio_pending_speaker_layout;
 pub mod audio_place;
 pub mod audio_render_plan;
+pub mod audio_render_steps;
 pub mod audio_settings;
 pub mod audio_timing;
 pub mod audio_volume_apply;
