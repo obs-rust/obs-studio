@@ -10,9 +10,15 @@
 //! seconds of frames. [`SourceProfiler::fill_result`] turns an entry into a
 //! [`ProfilerResult`] for any thread.
 //!
+//! A collection also writes a [`late_line`] for a source whose tick, or
+//! whose self time summed over the frame's passes, is over one frame
+//! (#5903): at most once a [`LATE_WINDOW_SECONDS`] for each source and
+//! phase, with a count of the frames in between, after the locks are
+//! released. The C reference does the same.
+//!
 //! Everything libobs supplies (the clock, GPU timers, the graphics context,
-//! a source's flags and last rendered async timestamp, the log line and
-//! the profiler scope of a collection) goes through [`Host`]. Sources and
+//! a source's flags, name, owner and last rendered async timestamp, the log
+//! lines and the profiler scope of a collection) goes through [`Host`]. Sources and
 //! GPU timers are opaque [`Handle`]s; 0 is NULL.
 //!
 //! Kept as the C has it, characterized and not endorsed:
@@ -94,7 +100,79 @@ pub trait Host {
     /// `profile_start` / `profile_end` of `source_profiler_frame_collect`.
     fn collect_scope_begin(&self);
     fn collect_scope_end(&self);
+
+    /// A source's name and the module that registered its type, read while
+    /// the source is alive: at its first profiled tick (#5903). The
+    /// collection runs a frame later, when the source can already be gone.
+    fn source_label(&self, _source: Handle) -> SourceLabel {
+        SourceLabel::default()
+    }
+    /// A [`late_line`] (`blog(LOG_WARNING, ...)`).
+    fn warn_late(&self, _line: &str) {}
 }
+
+/// Seconds between two lines about the same source and phase (#5903).
+pub const LATE_WINDOW_SECONDS: u64 = 60;
+
+/// What a [`late_line`] names: the source and its plugin, the module file
+/// name without the extension (`mod_name`). `None` is a type libobs itself
+/// registers.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SourceLabel {
+    pub name: String,
+    pub plugin: Option<String>,
+}
+
+/// The line for a source that took longer than one frame in `phase`
+/// (`video_tick` or `video_render`), times in ns, printed in tenths of a
+/// millisecond rounded down. `missed` counts the frames over the limit
+/// since the last line, which the rate limit did not write.
+pub fn late_line(label: &SourceLabel, phase: &str, ns: u64, limit_ns: u64, missed: u64) -> String {
+    let (took, limit) = (ns / 100_000, limit_ns / 100_000);
+    let mut line = format!(
+        "Source '{}' (plugin: {}) took {}.{} ms in {phase} (limit {}.{} ms)",
+        label.name,
+        label.plugin.as_deref().unwrap_or("core"),
+        took / 10,
+        took % 10,
+        limit / 10,
+        limit % 10,
+    );
+    match missed {
+        0 => {}
+        1 => line.push_str(" (1 more time since the last line)"),
+        n => line.push_str(&format!(" ({n} more times since the last line)")),
+    }
+    line
+}
+
+/// The rate limit of one source and phase: the collection that wrote the
+/// last line, and the frames over the limit since then.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct LateState {
+    pub last: Option<u64>,
+    pub missed: u64,
+}
+
+impl LateState {
+    /// A frame over the limit at collection `frame`: the count to write
+    /// with the line, or `None` inside the window of the last line.
+    fn note(&mut self, frame: u64, window: u64) -> Option<u64> {
+        match self.last {
+            Some(last) if frame.wrapping_sub(last) < window => {
+                self.missed = self.missed.wrapping_add(1);
+                None
+            }
+            _ => {
+                self.last = Some(frame);
+                Some(std::mem::take(&mut self.missed))
+            }
+        }
+    }
+}
+
+/// The phases a [`late_line`] names, in the order of [`SourceSamples::late`].
+const LATE_PHASES: [&str; 2] = ["video_tick", "video_render"];
 
 /// `struct ucirclebuf`: the most recent `capacity` values; older ones are
 /// overwritten. [`CircleBuf::values`] is the storage order, as the C walks
@@ -318,13 +396,19 @@ pub struct SourceSamples {
     /// The frame being written.
     pub frame_idx: usize,
     pub frames: [FrameSample; FRAME_BUFFER_SIZE],
+    /// What a late line names, read at the first tick (#5903).
+    pub label: SourceLabel,
+    /// The rate limit of the tick and the render line (#5903).
+    pub late: [LateState; 2],
 }
 
 impl SourceSamples {
-    fn new() -> Self {
+    fn new(label: SourceLabel) -> Self {
         Self {
             frame_idx: 0,
             frames: [FrameSample::new(), FrameSample::new()],
+            label,
+            late: [LateState::default(); 2],
         }
     }
 
@@ -397,6 +481,8 @@ struct Graphics {
     /// One slot per render pass in progress, innermost last: the inclusive
     /// time of the passes that ended inside it (#5890).
     render_stack: Vec<u64>,
+    /// Collections so far: the clock of the late-line rate limit (#5903).
+    collected: u64,
 }
 
 /// The profiler (the C file's statics).
@@ -407,6 +493,10 @@ pub struct SourceProfiler {
     enable_next: AtomicBool,
     gpu_enable_next: AtomicBool,
     samples_per_entry: AtomicU64,
+    /// One frame in ns, the limit of a late line; 0 before `reset_video`.
+    frame_interval: AtomicU64,
+    /// [`LATE_WINDOW_SECONDS`] in frames.
+    late_window: AtomicU64,
     graphics: Mutex<Graphics>,
     entries: RwLock<BTreeMap<Handle, Entry>>,
 }
@@ -425,11 +515,14 @@ impl SourceProfiler {
             enable_next: AtomicBool::new(false),
             gpu_enable_next: AtomicBool::new(false),
             samples_per_entry: AtomicU64::new(0),
+            frame_interval: AtomicU64::new(0),
+            late_window: AtomicU64::new(0),
             graphics: Mutex::new(Graphics {
                 samples: BTreeMap::new(),
                 timer_idx: 0,
                 timer_ranges: [0; FRAME_BUFFER_SIZE],
                 render_stack: Vec::new(),
+                collected: 0,
             }),
             entries: RwLock::new(BTreeMap::new()),
         }
@@ -482,6 +575,17 @@ impl SourceProfiler {
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
         let samples = (fps * 5.0) as u64;
         self.samples_per_entry.store(samples, Ordering::Relaxed);
+        let (num, den) = (u64::from(fps_num), u64::from(fps_den));
+        let (interval, window) = if num == 0 || den == 0 {
+            (0, 0)
+        } else {
+            (
+                mul_div64(1_000_000_000, den, num),
+                (LATE_WINDOW_SECONDS * num / den).max(1),
+            )
+        };
+        self.frame_interval.store(interval, Ordering::Relaxed);
+        self.late_window.store(window, Ordering::Relaxed);
         self.shutdown(host);
     }
 
@@ -608,8 +712,15 @@ impl SourceProfiler {
             }
         }
 
+        // Written after the locks are released and the context is left:
+        // blog() runs the frontend's log handler.
+        let mut late_lines = Vec::new();
         {
+            let limit = self.frame_interval.load(Ordering::Relaxed);
+            let window = self.late_window.load(Ordering::Relaxed);
             let mut graphics = self.graphics();
+            graphics.collected = graphics.collected.wrapping_add(1);
+            let collected = graphics.collected;
             let mut entries = self.entries_write();
             let capacity = usize::try_from(self.samples_per_entry()).unwrap_or(usize::MAX);
             for (&source, samples) in &mut graphics.samples {
@@ -620,6 +731,13 @@ impl SourceProfiler {
                 if sample.tick == 0 {
                     continue;
                 }
+                let times = [
+                    sample.tick,
+                    sample
+                        .render_self
+                        .iter()
+                        .fold(0u64, |acc, &v| acc.wrapping_add(v)),
+                ];
                 let entry = entries
                     .entry(source)
                     .or_insert_with(|| Entry::new(capacity));
@@ -633,10 +751,24 @@ impl SourceProfiler {
                 if host.is_async_video(source) {
                     entry.async_rendered_ts.push(host.last_async_ts(source));
                 }
+                if limit == 0 {
+                    continue;
+                }
+                for ((state, phase), ns) in samples.late.iter_mut().zip(LATE_PHASES).zip(times) {
+                    if ns <= limit {
+                        continue;
+                    }
+                    if let Some(missed) = state.note(collected, window) {
+                        late_lines.push(late_line(&samples.label, phase, ns, limit, missed));
+                    }
+                }
             }
         }
 
         host.leave_graphics();
+        for line in &late_lines {
+            host.warn_late(line);
+        }
 
         if !self.enable_next.load(Ordering::Relaxed) {
             self.enabled.store(false, Ordering::Relaxed);
@@ -679,7 +811,9 @@ impl SourceProfiler {
         let delta = host.now_ns().wrapping_sub(start);
         let mut graphics = self.graphics();
         let samples = match graphics.samples.entry(source) {
-            std::collections::btree_map::Entry::Vacant(slot) => slot.insert(SourceSamples::new()),
+            std::collections::btree_map::Entry::Vacant(slot) => {
+                slot.insert(SourceSamples::new(host.source_label(source)))
+            }
             std::collections::btree_map::Entry::Occupied(slot) => {
                 let samples = slot.into_mut();
                 samples.frame_idx = samples.frame_idx.wrapping_add(1) % FRAME_BUFFER_SIZE;

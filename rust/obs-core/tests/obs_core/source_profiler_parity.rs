@@ -18,8 +18,11 @@
 //! source's samples and every ring of its entry (values, `num`, `idx`,
 //! capacity), `fill_result` for every source and an unknown one (result
 //! bytes, or untouched / zeroed), which timers and ranges were destroyed,
-//! the disjoint warnings, how many clock readings were taken, and that the
-//! graphics context is left as entered. Also the ring on its own, and the
+//! the disjoint warnings, the self time of every render pass (#5890), the
+//! text of every late line (#5903, sorted: the C writes them in hash
+//! order; the oracle's sources are named "Source N", and an async one comes
+//! from a plugin), how many clock readings were
+//! taken, and that the graphics context is left as entered. Also the ring on its own, and the
 //! tick/render/fps math over any values.
 //!
 //! Excluded inputs, the intentional differences (#1886): a ring capacity of
@@ -49,8 +52,8 @@ use obs_core::ffi::source_profiler::{
     source_profiler_source_tick_start,
 };
 use obs_core::source_profiler::{
-    CircleBuf, Entry, FRAME_BUFFER_SIZE, Fill, Handle, Host, ProfilerResult, RangeData,
-    SourceProfiler, calculate_fps, calculate_render, calculate_tick,
+    CircleBuf, Entry, FRAME_BUFFER_SIZE, Fill, Handle, Host, LATE_WINDOW_SECONDS, ProfilerResult,
+    RangeData, SourceLabel, SourceProfiler, calculate_fps, calculate_render, calculate_tick,
 };
 use proptest::prelude::*;
 
@@ -81,6 +84,9 @@ struct Fake {
     destroyed_timers: RefCell<Vec<Handle>>,
     destroyed_ranges: RefCell<Vec<Handle>>,
     warnings: Cell<usize>,
+    late_lines: RefCell<String>,
+    /// Late lines written, and those with a count (#5903).
+    late_written: Cell<(usize, usize)>,
     depth: Cell<i64>,
 }
 
@@ -101,6 +107,8 @@ impl Fake {
             destroyed_timers: RefCell::new(Vec::new()),
             destroyed_ranges: RefCell::new(Vec::new()),
             warnings: Cell::new(0),
+            late_lines: RefCell::new(String::new()),
+            late_written: Cell::new((0, 0)),
             depth: Cell::new(0),
         }
     }
@@ -166,6 +174,32 @@ impl Host for Fake {
     }
     fn collect_scope_begin(&self) {}
     fn collect_scope_end(&self) {}
+    fn source_label(&self, source: Handle) -> SourceLabel {
+        let text = |s: *const core::ffi::c_char| {
+            // SAFETY: NULL or a string the oracle source or stand-in owns.
+            (!s.is_null()).then(|| {
+                unsafe { core::ffi::CStr::from_ptr(s) }
+                    .to_string_lossy()
+                    .into_owned()
+            })
+        };
+        let source: *const c_void = ptr::with_exposed_provenance(source);
+        // SAFETY: an oracle source, live while the test holds it.
+        unsafe {
+            SourceLabel {
+                name: text(oracle_sp_source_name(source)).unwrap_or_default(),
+                plugin: text(oracle_sp_owner_mod_name(source)),
+            }
+        }
+    }
+    fn warn_late(&self, line: &str) {
+        let (all, counted) = self.late_written.get();
+        let counted = counted + usize::from(line.contains("since the last line"));
+        self.late_written.set((all + 1, counted));
+        let mut lines = self.late_lines.borrow_mut();
+        lines.push_str(line);
+        lines.push('\n');
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -193,8 +227,10 @@ enum Op {
 }
 
 fn frame_op() -> impl Strategy<Value = FrameOp> {
-    let tick = prop::option::weighted(0.8, 0u64..1_000_000);
-    let renders = prop::collection::vec(0u64..1_000_000, 0..3);
+    // Mostly short; now and then longer than a frame, for the late line.
+    let time = || prop_oneof![9 => 0u64..1_000_000, 1 => 1_000_000u64..1_500_000_000];
+    let tick = prop::option::weighted(0.8, time());
+    let renders = prop::collection::vec(time(), 0..3);
     (
         [tick.clone(), tick.clone(), tick],
         [renders.clone(), renders.clone(), renders],
@@ -466,6 +502,7 @@ impl Pair {
                 h.warnings.get(),
                 "warnings after {step}"
             );
+            self.compare_late_and_self(step);
             assert_eq!(oracle_sp_context_depth(), 0, "C context after {step}");
             assert_eq!(h.depth.get(), 0, "Rust context after {step}");
             assert_eq!(
@@ -477,6 +514,39 @@ impl Pair {
                 oracle_sp_gettime_ns();
             }
             h.times.borrow_mut().clear();
+        }
+    }
+
+    /// The late lines and the self times (#5890, #5903).
+    fn compare_late_and_self(&self, step: &str) {
+        let h = &self.host;
+        // SAFETY (whole function): oracle reads under ORACLE, into locals.
+        unsafe {
+            let mut text = vec![0u8; 1 << 16];
+            let n = oracle_sp_take_late_lines(text.as_mut_ptr().cast(), text.len());
+            assert!(n < text.len(), "late lines fit");
+            text.truncate(n);
+            // Sources come in hash order in the C and in address order in
+            // the port; within a source, the tick line comes first in both.
+            let sorted = |text: &str| {
+                let mut lines: Vec<String> = text.lines().map(str::to_owned).collect();
+                lines.sort();
+                lines
+            };
+            assert_eq!(
+                sorted(&String::from_utf8_lossy(&text)),
+                sorted(&std::mem::take(&mut *h.late_lines.borrow_mut())),
+                "late lines after {step}"
+            );
+            for (i, &src) in self.sources.iter().enumerate() {
+                assert_eq!(
+                    oracle_self_times(src),
+                    self.p
+                        .samples(src.addr())
+                        .map(|s| s.frames.map(|f| f.render_self).to_vec()),
+                    "self times of source {i} after {step}"
+                );
+            }
         }
     }
 }
@@ -494,6 +564,25 @@ impl Drop for Pair {
 }
 
 type SampleView = (usize, Vec<(u64, Vec<u64>, Vec<Handle>)>);
+
+/// # Safety
+///
+/// Under ORACLE.
+unsafe fn oracle_self_times(src: *mut c_void) -> Option<Vec<Vec<u64>>> {
+    let mut frames = Vec::new();
+    for frame in 0..FRAME_BUFFER_SIZE {
+        let mut out = vec![0u64; 64];
+        let mut num = 0usize;
+        // SAFETY: locals sized as passed.
+        if !unsafe { oracle_sp_sample_self(src, frame, out.as_mut_ptr(), out.len(), &raw mut num) }
+        {
+            return None;
+        }
+        out.truncate(num);
+        frames.push(out);
+    }
+    Some(frames)
+}
 type RingView = (Vec<u64>, usize, usize);
 
 /// # Safety
@@ -658,7 +747,9 @@ fn rust_fill(fill: Fill) -> FillView {
     }
 }
 
-fn run_sequence(reset: (u32, u32), ops: &[Op]) {
+/// Runs `ops` on both sides; the late lines written, and those with a
+/// count.
+fn run_sequence(reset: (u32, u32), ops: &[Op]) -> (usize, usize) {
     let _guard = ORACLE.lock().unwrap_or_else(|e| e.into_inner());
     let mut pair = Pair::new(reset.0, reset.1);
     pair.compare("the first video reset");
@@ -666,6 +757,7 @@ fn run_sequence(reset: (u32, u32), ops: &[Op]) {
         pair.run(op);
         pair.compare(&format!("op {n}: {op:?}"));
     }
+    pair.host.late_written.get()
 }
 
 // ---------------------------------------------------------------------------
@@ -719,6 +811,47 @@ fn parity_gpu_frames() {
     ops.push(Op::Remove(0));
     ops.push(Op::Reset(30, 1));
     run_sequence((30, 1), &ops);
+}
+
+#[test]
+fn parity_late_lines_and_their_rate_limit() {
+    // 1 fps: a limit of 1 s and a window of 60 frames. Every source is
+    // late in its tick and render on most frames, so the window runs out
+    // twice with counts; a removal and a new frame rate restart it.
+    let window = LATE_WINDOW_SECONDS;
+    let slow = || {
+        Op::Frame(FrameOp {
+            ticks: [Some(1_100_000_000), Some(2), Some(1_000_000_001)],
+            renders: [vec![600_000_000, 600_000_000], vec![1_000_000_000], vec![3]],
+            gpu_ticks: None,
+            disjoint: false,
+            frequency: 1_000_000_000,
+            null_handles: false,
+        })
+    };
+    let mut ops = vec![Op::Enable(true)];
+    for n in 0..2 * window + 5 {
+        ops.push(slow());
+        if n % 7 == 0 {
+            ops.push(frame_all(1, 1, None));
+        }
+    }
+    ops.push(Op::Remove(0));
+    ops.push(slow());
+    ops.push(slow());
+    ops.push(Op::Reset(2, 1));
+    ops.push(slow());
+    ops.push(slow());
+    let (lines, counted) = run_sequence((1, 1), &ops);
+    // Three phases late in three windows, the last two with a count; then
+    // a new window for source 0 after its removal (tick and render), and
+    // for every source after the reset, where the limit is 0.5 s and the
+    // render of source 1 is late too.
+    assert_eq!(
+        (lines, counted),
+        (3 * 3 + 2 + 4, 3 * 2),
+        "{lines} lines, {counted} counted"
+    );
 }
 
 proptest! {

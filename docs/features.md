@@ -526,6 +526,14 @@ not get a line.
   [#4513](https://github.com/obs-rust/obs-studio/discussions/4513). *All*,
   2026-11-28. Issue
   [#5890](https://github.com/obs-rust/obs-studio/issues/5890).
+- **Slow sources named in the log.** While the source profiler is on, a
+  source that takes longer than one frame in its tick or in its own render
+  writes a warning that names the source and its plugin, for example
+  `Source 'Camera 2' (plugin: distroav) took 41.2 ms in video_render
+  (limit 16.6 ms)`. A scene with a slow item names the item. At most one
+  line a minute for each source and phase, with a count of the others.
+  *All*, pending merge. Issue
+  [#5903](https://github.com/obs-rust/obs-studio/issues/5903).
 
 ### Stability
 

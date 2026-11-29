@@ -398,6 +398,15 @@ void obs_source_destroy(struct obs_source *source)
 	os_task_queue_queue_task(obs->destruction_task_thread, (os_task_t)obs_source_destroy_defer, source);
 }
 
+/* The file name, without the extension, of the module that registered the
+ * source's type; NULL for a type libobs registers itself. The source
+ * profiler names it in its late line (#5903). */
+const char *obs_source_get_owner_mod_name(const obs_source_t *source)
+{
+	const obs_module_t *owner = source ? obs_context_owner(&source->context) : NULL;
+	return owner ? owner->mod_name : NULL;
+}
+
 static void obs_source_destroy_defer(struct obs_source *source)
 {
 	size_t i;
