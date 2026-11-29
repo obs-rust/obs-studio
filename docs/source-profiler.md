@@ -4,15 +4,15 @@ The source profiler measures how long each source takes to tick and to render, o
 
 ## Turning it on
 
-- **Settings → Advanced → General:** "Measure the render time of each source" and "Also measure GPU time" (`General/SourceProfiler` and `General/SourceProfilerGPU` in the app config). The frontend calls `source_profiler_enable()` and `source_profiler_gpu_enable()`.
-- **A run** (below): a client starts and stops a period of profiling.
+The app turns it on only with a **run** (below): Plugin Manager → Performance, obs-websocket or obs-mcp starts and stops a period of profiling. A run with no duration measures until it is stopped. Each run says whether it measures GPU time; the app saves no profiler setting (#5956).
+
 - **Plugin Manager → Performance:** starts and stops a run, and shows its results by plugin with the sources under each one (#5952). It shows a run that a client started too. It starts runs without GPU timing, because the results have no GPU time.
 
-The profiler is on while the setting or an active run asks for it, and GPU timing likewise. A run does not change the setting. When a run ends, the profiler goes back to what the setting asks for. A change applies at the next frame.
+libobs also keeps `source_profiler_enable()` and `source_profiler_gpu_enable()` (the upstream API) for code that turns the profiler on for the whole session. The profiler is on while that setting or an active run asks for it, and GPU timing likewise. A run does not change the setting. When a run ends, the profiler goes back to what the setting asks for. A change applies at the next frame.
 
 ## What it writes to the log
 
-- `Source profiler: on (CPU and GPU)`, `on (CPU)` or `off` when the setting changes (#5925).
+- One line when a run starts and one when it ends (#5956): `Source profiler run: started (300 s, CPU)` (or `until stopped`, `CPU and GPU`), then `… stopped after N profiled frames`, `… finished after N profiled frames` or `… stopped at shutdown after N profiled frames`. A start that fails, or a stop without an active run, writes nothing.
 - A warning when a source takes longer than one frame in its tick or its own render, at most once a minute for each source and phase (#5903).
 - At `obs_shutdown()`, one block with each plugin's totals over the profiled frames of the session (#5936).
 
