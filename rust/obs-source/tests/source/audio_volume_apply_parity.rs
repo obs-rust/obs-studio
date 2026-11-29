@@ -422,7 +422,25 @@ fn summary(c: &Outcome, r: &Outcome) -> String {
     )
 }
 
+/// Whether the oracle can be asked `case` on this target. Each action's
+/// frame is `util_mul_div64(timestamp - audio_ts, sample_rate, 10^9)`
+/// (`obs_source_audio_place_action_frame`), and on MSVC x64 its
+/// `_udiv128()` raises `STATUS_INTEGER_OVERFLOW` when the quotient does not
+/// fit in 64 bits, as `raw_audio_trim_parity.rs` found. Elsewhere the C
+/// wraps like the port, so every case is compared there.
+fn fits(case: &Case) -> bool {
+    !obs_util::platform::MUL_DIV64_IS_UDIV128
+        || case.actions.iter().all(|action| {
+            let since = action.timestamp.max(case.fields.audio_ts) - case.fields.audio_ts;
+            let rate = u128::try_from(case.sample_rate).expect("usize fits in u128");
+            u128::from(since) * rate / 1_000_000_000 <= u128::from(u64::MAX)
+        })
+}
+
 fn check(case: &Case) {
+    if !fits(case) {
+        return;
+    }
     let (c, c_source) = run(case, Side::C);
     let (r, r_source) = run(case, Side::Rust);
     // SAFETY: both sources are live, then freed once each.
