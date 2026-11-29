@@ -30,6 +30,10 @@
 //! `libobs/obs-source-audio-render.c.h`, the audio render mix plan of
 //! `obs_source_audio_render()`, `custom_audio_render()` and
 //! `process_audio_source_tick()`;
+//! `libobs/obs-source-audio-volume-apply.c.h`, the hidden
+//! `obs_source_apply_audio_volume()` and `apply_audio_actions()` (every
+//! field, the action queue and its mutex and the buffers stay in a C fields
+//! adapter);
 //! `libobs/obs-source-audio-timing.c.h`, the audio timestamp placement of
 //! `source_output_audio_data()`; `libobs/obs-source-color-space.c.h`, the
 //! colour space query routing of `obs_source_get_color_space()`;
@@ -246,7 +250,7 @@
 //! The safe cores are [`async_pacing`], [`async_upload`], [`audio_input`],
 //! [`audio_input_path`],
 //! [`audio_output`], [`audio_place`],
-//! [`audio_render_plan`], [`audio_timing`],
+//! [`audio_render_plan`], [`audio_timing`], [`audio_volume_apply`],
 //! [`color_space`], [`conversion_plan`], [`deinterlace`], [`deinterlace_draw`],
 //! [`deinterlace_pacing`], [`deinterlace_select`], [`draw_plan`], [`source_draw`], [`filter_backup`], [`frame_copy`], [`media_admission`], [`monitoring`], [`muted_volume`], [`own_clock_drift`] (new code with no C original, #4182), [`ptm_gate`], [`render_route`], [`set_name`], [`size_route`], [`source_duplicate`], [`source_filter_chain`],
 //! [`transition_access`], [`transition_audio`], [`transition_clock`], [`transition_load`], [`transition_render`],
@@ -285,6 +289,7 @@ pub mod audio_place;
 pub mod audio_render_plan;
 pub mod audio_settings;
 pub mod audio_timing;
+pub mod audio_volume_apply;
 pub mod base_size;
 pub mod boolean_queries;
 pub mod callback_registry;

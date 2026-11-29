@@ -1841,6 +1841,9 @@ extern void source_signal_audio_data(obs_source_t *source, const struct audio_da
 extern bool source_muted(obs_source_t *source, uint64_t os_time);
 /* obs-source-muted-volume.c.h, for apply_audio_volume() and apply_audio_actions() */
 extern float get_source_volume(obs_source_t *source, uint64_t os_time);
+/* obs-source-audio-volume-apply.c.h, for custom_audio_render() and
+ * process_audio_source_tick(): the volume and the queued audio actions */
+extern void obs_source_apply_audio_volume(obs_source_t *source, uint32_t mixers, size_t channels, size_t sample_rate);
 
 static inline bool frame_out_of_bounds(const obs_source_t *source, uint64_t ts)
 {
