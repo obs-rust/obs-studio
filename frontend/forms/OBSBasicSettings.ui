@@ -8054,6 +8054,13 @@
                      </property>
                     </widget>
                    </item>
+                   <item row="4" column="1">
+                    <widget class="QCheckBox" name="sourceProfilerGPU">
+                     <property name="text">
+                      <string>Basic.Settings.Advanced.General.SourceProfilerGPU</string>
+                     </property>
+                    </widget>
+                   </item>
                   </layout>
                  </widget>
                 </item>
@@ -9068,6 +9075,7 @@
   <tabstop>processPriority</tabstop>
   <tabstop>confirmOnExit</tabstop>
   <tabstop>sourceProfiler</tabstop>
+  <tabstop>sourceProfilerGPU</tabstop>
   <tabstop>renderer</tabstop>
   <tabstop>adapter</tabstop>
   <tabstop>colorFormat</tabstop>

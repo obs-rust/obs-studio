@@ -519,13 +519,16 @@ not get a line.
   [#5774](https://github.com/obs-rust/obs-studio/pull/5774).
 - **Source profiler setting.** Settings → Advanced → General can turn on
   the per-source profiler ("Measure the render time of each source", CPU
-  time), with no restart; it is off by default. The log records whether it
-  is on. The profiler also keeps each source's own render
+  time, and "Also measure GPU time"), with no restart; both are off by
+  default. The log records which are on. GPU time comes from Direct3D 11
+  and OpenGL; the Metal renderer gives none yet. The profiler also keeps
+  each source's own render
   time, without the sources drawn inside a scene or below a filter, for
   the plugin diagnostics of
   [#4513](https://github.com/obs-rust/obs-studio/discussions/4513). *All*,
-  2026-11-28. Issue
-  [#5890](https://github.com/obs-rust/obs-studio/issues/5890).
+  2026-11-28; GPU time pending merge. Issues
+  [#5890](https://github.com/obs-rust/obs-studio/issues/5890) and
+  [#5925](https://github.com/obs-rust/obs-studio/issues/5925).
 - **Slow sources named in the log.** While the source profiler is on, a
   source that takes longer than one frame in its tick or in its own render
   writes a warning that names the source and its plugin, for example

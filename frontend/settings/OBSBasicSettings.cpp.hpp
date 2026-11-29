@@ -576,6 +576,7 @@ OBSBasicSettings::OBSBasicSettings(QWidget *parent)
 	HookWidget(ui->processPriority,      COMBO_CHANGED,  ADV_CHANGED);
 	HookWidget(ui->confirmOnExit,        CHECK_CHANGED,  ADV_CHANGED);
 	HookWidget(ui->sourceProfiler,       CHECK_CHANGED,  ADV_CHANGED);
+	HookWidget(ui->sourceProfilerGPU,    CHECK_CHANGED,  ADV_CHANGED);
 	HookWidget(ui->bindToIP,             COMBO_CHANGED,  ADV_CHANGED);
 	HookWidget(ui->ipFamily,             COMBO_CHANGED,  ADV_CHANGED);
 	HookWidget(ui->enableNewSocketLoop,  CHECK_CHANGED,  ADV_CHANGED);
@@ -776,6 +777,7 @@ OBSBasicSettings::OBSBasicSettings(QWidget *parent)
 	connect(ui->simpleOutputABitrate, &QComboBox::currentIndexChanged, this,
 		&OBSBasicSettings::SimpleRecordingEncoderChanged);
 	connect(ui->simpleOutAdvanced, &QCheckBox::toggled, this, &OBSBasicSettings::SimpleRecordingEncoderChanged);
+	connect(ui->sourceProfiler, &QCheckBox::toggled, ui->sourceProfilerGPU, &QWidget::setEnabled);
 	connect(ui->ignoreRecommended, &QCheckBox::toggled, this, &OBSBasicSettings::SimpleRecordingEncoderChanged);
 	connect(ui->simpleReplayBuf, &QGroupBox::toggled, this, &OBSBasicSettings::SimpleReplayBufferChanged);
 	connect(ui->simpleOutputVBitrate, &QSpinBox::valueChanged, this, &OBSBasicSettings::SimpleReplayBufferChanged);
@@ -2671,6 +2673,7 @@ void OBSBasicSettings::LoadAdvancedSettings()
 	const char *ipFamily = config_get_string(main->Config(), "Output", "IPFamily");
 	bool confirmOnExit = config_get_bool(App()->GetUserConfig(), "General", "ConfirmOnExit");
 	bool sourceProfiler = config_get_bool(App()->GetUserConfig(), "General", "SourceProfiler");
+	bool sourceProfilerGPU = config_get_bool(App()->GetUserConfig(), "General", "SourceProfilerGPU");
 
 	loading = true;
 
@@ -2682,6 +2685,8 @@ void OBSBasicSettings::LoadAdvancedSettings()
 
 	ui->confirmOnExit->setChecked(confirmOnExit);
 	ui->sourceProfiler->setChecked(sourceProfiler);
+	ui->sourceProfilerGPU->setChecked(sourceProfilerGPU);
+	ui->sourceProfilerGPU->setEnabled(sourceProfiler);
 
 	ui->filenameFormatting->setText(filename);
 	ui->overwriteIfExists->setChecked(overwriteIfExists);
@@ -3479,8 +3484,10 @@ void OBSBasicSettings::SaveAdvancedSettings()
 		config_set_bool(App()->GetUserConfig(), "General", "ConfirmOnExit", ui->confirmOnExit->isChecked());
 	}
 
-	if (WidgetChanged(ui->sourceProfiler)) {
+	if (WidgetChanged(ui->sourceProfiler) || WidgetChanged(ui->sourceProfilerGPU)) {
 		config_set_bool(App()->GetUserConfig(), "General", "SourceProfiler", ui->sourceProfiler->isChecked());
+		config_set_bool(App()->GetUserConfig(), "General", "SourceProfilerGPU",
+				ui->sourceProfilerGPU->isChecked());
 		OBSBasic::ApplySourceProfilerSettings();
 	}
 

@@ -7,16 +7,14 @@ struct SourceProfilerMode {
 	bool gpu;
 };
 
-/* RED stub (#5925). */
+/* GPU timing needs the profiler: the dialog greys "Also measure GPU time"
+ * out while the profiler is off, but keeps its saved value. */
 inline SourceProfilerMode SourceProfilerModeFromSaved(bool profiler, bool gpu)
 {
-	(void)profiler;
-	(void)gpu;
-	return {false, false};
+	return {profiler, profiler && gpu};
 }
 
 inline const char *SourceProfilerLogState(SourceProfilerMode mode)
 {
-	(void)mode;
-	return "";
+	return mode.gpu ? "on (CPU and GPU)" : mode.cpu ? "on (CPU)" : "off";
 }
