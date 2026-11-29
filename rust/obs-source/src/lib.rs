@@ -298,6 +298,7 @@ pub mod async_decoupled;
 pub mod async_filter;
 pub mod async_flag_getters;
 pub mod async_pacing;
+pub mod async_render;
 pub mod async_rotation;
 pub mod async_tick;
 pub mod async_update;
