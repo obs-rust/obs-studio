@@ -1,0 +1,4 @@
+# obs-source-video-tick-entry.c.h (#5964): obs_source_video_tick(), which the
+# video thread runs once a frame for every source. Declared in
+# obs-internal.h without EXPORT, so the shim stays hidden.
+obs_source_video_tick

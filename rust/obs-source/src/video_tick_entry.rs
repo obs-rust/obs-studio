@@ -39,6 +39,7 @@
     clippy::unwrap_used,
     clippy::expect_used,
     clippy::panic,
+    clippy::todo,
     clippy::unimplemented,
     clippy::unreachable
 )]
@@ -122,14 +123,86 @@ pub enum Pass {
 
 /// `obs_source_video_tick(source, seconds)`.
 pub fn video_tick<H: Host>(host: &H, source: Option<H::Source>, seconds: f32) {
-    let _ = (host, source, seconds);
-    todo!("obs_source_video_tick")
+    if !host.valid(source) {
+        return;
+    }
+    let Some(source) = source else {
+        return;
+    };
+
+    if video_tick::transition_tick(host.source_type(source)) {
+        host.transition_tick(source, seconds);
+    }
+
+    if video_tick::async_tick(host.output_flags(source)) {
+        host.async_tick(source);
+    }
+
+    // Read again: async_tick() runs between the two.
+    if video_tick::media_actions(host.output_flags(source)) {
+        host.process_media_actions(source);
+    }
+
+    if video_tick::deferred_update(host.defer_update_count(source)) {
+        host.deferred_update(source);
+    }
+
+    // reset the filter render texture information once every frame
+    if host.has_filter_texrender(source) {
+        host.reset_filter_texrender(source);
+    }
+
+    // The activate refs are loaded only after the show edge has run.
+    edge_pass(host, source, Pass::Show);
+    edge_pass(host, source, Pass::Activate);
+
+    let has_data = host.has_data(source);
+    let has_callback = host.has_video_tick(source);
+    if video_tick::calls_tick(has_data, has_callback) {
+        host.call_video_tick(source, seconds);
+    }
+
+    host.clear_async_rendered(source);
+    host.clear_deinterlace_rendered(source);
 }
 
 /// One edge of `pass`: the count loaded, the edge against the stored flag,
 /// and on an edge the step on the source, then on its filters from the last
 /// to the first, then the flag stored.
 pub fn edge_pass<H: Host>(host: &H, source: H::Source, pass: Pass) {
-    let _ = (host, source, pass, video_tick::edge(0, false) == Edge::None);
-    todo!("obs_source_video_tick edge")
+    let (refs, was) = match pass {
+        Pass::Show => (host.show_refs(source), host.showing(source)),
+        Pass::Activate => (host.activate_refs(source), host.active(source)),
+    };
+    let now = match video_tick::edge(refs, was) {
+        Edge::None => return,
+        Edge::On => true,
+        Edge::Off => false,
+    };
+
+    step(host, source, pass, now);
+
+    if host.filter_count(source) != 0 {
+        let mut i = host.filter_count(source);
+        while let Some(index) = i.checked_sub(1) {
+            let filter = host.filter(source, index);
+            step(host, filter, pass, now);
+            i = index;
+        }
+    }
+
+    match pass {
+        Pass::Show => host.set_showing(source, now),
+        Pass::Activate => host.set_active(source, now),
+    }
+}
+
+/// The step of `pass` on one source: on (`now`) or off.
+fn step<H: Host>(host: &H, source: H::Source, pass: Pass, now: bool) {
+    match (pass, now) {
+        (Pass::Show, true) => host.show_source(source),
+        (Pass::Show, false) => host.hide_source(source),
+        (Pass::Activate, true) => host.activate_source(source),
+        (Pass::Activate, false) => host.deactivate_source(source),
+    }
 }
