@@ -19239,6 +19239,18 @@
         "libobs/data"
       ]
     },
+    "test_source_profiler_results": {
+      "sources": [
+        "frontend/tests/test_source_profiler_results.cpp"
+      ],
+      "requires": "HAVE_FRONTEND_PLAIN_TEST_OWNER",
+      "libraries": [
+        "nlohmann_json::nlohmann_json"
+      ],
+      "watch_inputs": [
+        "frontend/utility/SourceProfilerResults.hpp"
+      ]
+    },
     "test_source_profiler_run": {
       "sources": [
         "test/cmocka/test_source_profiler_run.c"
@@ -31353,6 +31365,13 @@
       "suite": "graphics",
       "working_directory": "${runtime}",
       "timeout_seconds": 120
+    },
+    "test_source_profiler_results": {
+      "target": "test_source_profiler_results",
+      "requires": "HAVE_FRONTEND_PLAIN_TEST_OWNER",
+      "command": [
+        "${target}"
+      ]
     },
     "test_source_profiler_run": {
       "target": "test_source_profiler_run",
