@@ -52,6 +52,10 @@ public:
 
 	void setPage(Page page);
 
+	/* Adds a sidebar section and its page at position (a sidebar row), for
+	 * pages that the app builds, such as Performance (#5952). */
+	void addPage(const QString &sidebarName, QWidget *page, int position);
+
 private:
 	std::vector<ModuleInfo> modules_;
 	std::vector<Entry> installedPluginEntries;

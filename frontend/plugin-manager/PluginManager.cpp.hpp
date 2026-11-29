@@ -310,7 +310,7 @@ void PluginManager::disableModules_()
 	}
 }
 
-void PluginManager::open()
+PluginManagerWindow *PluginManager::open()
 {
 	auto main = OBSBasic::Get();
 	auto *pluginManagerWindow = new PluginManagerWindow(modules_, failedModules_, main);
@@ -338,6 +338,7 @@ void PluginManager::open()
 
 	pluginManagerWindow->setModal(true);
 	pluginManagerWindow->show();
+	return pluginManagerWindow;
 }
 
 }; // namespace OBS

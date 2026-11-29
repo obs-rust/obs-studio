@@ -8059,6 +8059,9 @@
                      <property name="text">
                       <string>Basic.Settings.Advanced.General.SourceProfilerGPU</string>
                      </property>
+                     <property name="toolTip">
+                      <string>Basic.Settings.Advanced.General.SourceProfilerGPU.ToolTip</string>
+                     </property>
                     </widget>
                    </item>
                   </layout>

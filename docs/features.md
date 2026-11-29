@@ -565,6 +565,13 @@ not get a line.
   the obs-websocket plugin (`docs/source-profiler.md`). *All*, pending
   merge. Issue
   [#5947](https://github.com/obs-rust/obs-studio/issues/5947).
+- **Performance page in the Plugin Manager.** Plugin Manager → Performance
+  measures for a set time or until Stop, and shows each plugin's render
+  and tick time per frame and late frames, with its sources under it. A
+  run that obs-websocket or obs-mcp started shows there too. Each option
+  and column has a tooltip, and so does "Also measure GPU time" in
+  Settings. *All*, pending merge. Issue
+  [#5952](https://github.com/obs-rust/obs-studio/issues/5952).
 - **GPU time of each source on OpenGL.** The per-source profiler's GPU
   timing (for example in a source profiler dock) now gives each source's
   GPU render time with the OpenGL renderer too; before, it was always 0

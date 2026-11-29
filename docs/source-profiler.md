@@ -6,6 +6,7 @@ The source profiler measures how long each source takes to tick and to render, o
 
 - **Settings → Advanced → General:** "Measure the render time of each source" and "Also measure GPU time" (`General/SourceProfiler` and `General/SourceProfilerGPU` in the app config). The frontend calls `source_profiler_enable()` and `source_profiler_gpu_enable()`.
 - **A run** (below): a client starts and stops a period of profiling.
+- **Plugin Manager → Performance:** starts and stops a run, and shows its results by plugin with the sources under each one (#5952). It shows a run that a client started too. It starts runs without GPU timing, because the results have no GPU time.
 
 The profiler is on while the setting or an active run asks for it, and GPU timing likewise. A run does not change the setting. When a run ends, the profiler goes back to what the setting asks for. A change applies at the next frame.
 
