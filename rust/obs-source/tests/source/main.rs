@@ -124,6 +124,8 @@ mod init_context;
 mod init_context_parity;
 mod interaction;
 mod interaction_parity;
+mod media_actions;
+mod media_actions_parity;
 mod media_admission;
 mod media_admission_parity;
 mod media_controls;
