@@ -21,6 +21,10 @@
 //! `obs_source_render_async_video()` with `rotate_async_video()` and
 //! `obs_source_draw_texture()` (the fields, the profiler, the effect and
 //! the graphics calls stay in a C fields adapter);
+//! `libobs/obs-source-async-texture-size.c.h`, the hidden
+//! `set_async_texture_size()` with `init_gpu_conversion()` (the fields, the
+//! frame, the graphics context, the deinterlace texture size and the
+//! graphics calls stay in a C fields adapter);
 //! `libobs/obs-source-async-textures.c.h`, the hidden
 //! `update_async_textures()` and `update_async_texture()` with
 //! `update_async_texrender()` and `upload_raw_frame()` (the fields, the
@@ -280,7 +284,7 @@
 //! and `libobs/obs-source-volume-mul.c.h`, the volume multiply kernels of
 //! `multiply_output_audio()` and `multiply_vol_data()`.
 //!
-//! The safe cores are [`async_cache`], [`async_filter`], [`async_pacing`], [`async_render`], [`async_textures`], [`async_tick`], [`async_update`], [`async_upload`], [`audio_input`],
+//! The safe cores are [`async_cache`], [`async_filter`], [`async_pacing`], [`async_render`], [`async_texture_size`], [`async_textures`], [`async_tick`], [`async_update`], [`async_upload`], [`audio_input`],
 //! [`audio_input_path`],
 //! [`audio_output`], [`audio_place`],
 //! [`audio_render_plan`], [`audio_render_steps`], [`audio_timing`], [`audio_volume_apply`],
@@ -309,6 +313,7 @@ pub mod async_flag_getters;
 pub mod async_pacing;
 pub mod async_render;
 pub mod async_rotation;
+pub mod async_texture_size;
 pub mod async_textures;
 pub mod async_tick;
 pub mod async_update;
