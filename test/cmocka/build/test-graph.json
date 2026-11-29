@@ -19297,6 +19297,7 @@
         "test/cmocka/test_source_profiler_vendor.c",
         "frontend/utility/source-profiler-vendor.c.h"
       ],
+      "requires": "HAVE_WS_VENDOR_API_TEST_OWNER",
       "libraries": [
         "OBS::libobs",
         "OBS::native-test-cmocka"

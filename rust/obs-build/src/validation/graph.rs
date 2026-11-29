@@ -64,6 +64,7 @@ impl Requirement {
                             | "HAVE_WS_REMOVE_INPUT_TEST_OWNER"
                             | "HAVE_WS_TRANSFORM_BOUNDS_TEST_OWNER"
                             | "HAVE_WS_FILTER_SETTINGS_EVENT_TEST_OWNER"
+                            | "HAVE_WS_VENDOR_API_TEST_OWNER"
                     )
                     .then_some(false)
                 })

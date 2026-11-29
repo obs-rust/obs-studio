@@ -95,6 +95,7 @@ function(_obs_test_graph_requirement output json)
       HAVE_WS_FILTER_SETTINGS_EVENT_TEST_OWNER
       HAVE_WS_REMOVE_INPUT_TEST_OWNER
       HAVE_WS_TRANSFORM_BOUNDS_TEST_OWNER
+      HAVE_WS_VENDOR_API_TEST_OWNER
     )
     if(NOT DEFINED ${value} AND NOT value IN_LIST platform_facts AND NOT value IN_LIST host_options)
       message(FATAL_ERROR "Unknown native test requirement ${value}")
@@ -286,6 +287,10 @@ function(obs_native_test_graph path root)
   set(HAVE_WS_IMAGE_MIME_TEST_OWNER FALSE)
   if(EXISTS "${root}/plugins/obs-websocket/src/utils/ImageFormat.cpp")
     set(HAVE_WS_IMAGE_MIME_TEST_OWNER TRUE)
+  endif()
+  set(HAVE_WS_VENDOR_API_TEST_OWNER FALSE)
+  if(EXISTS "${root}/plugins/obs-websocket/lib/obs-websocket-api.h")
+    set(HAVE_WS_VENDOR_API_TEST_OWNER TRUE)
   endif()
   set(HAVE_WS_SESSION_DURATION_TEST_OWNER FALSE)
   if(TARGET Qt6::Core AND EXISTS "${root}/plugins/obs-websocket/src/forms/SessionDuration.h")
