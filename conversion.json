@@ -1,17 +1,17 @@
 {
   "app": {
     "by_dir": {
-      "frontend": 83626,
-      "libobs": 102544,
+      "frontend": 83647,
+      "libobs": 102780,
       "plugins": 152821,
       "shared": 15968
     },
-    "percent": 17.99,
-    "ported_lines": 63872,
-    "total_lines": 354959
+    "percent": 18.02,
+    "ported_lines": 64001,
+    "total_lines": 355216
   },
-  "commit": "be687958",
-  "date": "2026-11-28",
+  "commit": "db3a5c86",
+  "date": "2026-11-29",
   "excluded": [
     "rust/obs-c-oracle/legacy/ (Tier 3 oracle copy of the original C)",
     "test/ and any tests/ or test/ directory (tests, not product code)",
@@ -29,9 +29,9 @@
     "all": {
       "areas": {
         "core": {
-          "percent": 53.97,
-          "ported_lines": 37881,
-          "total_lines": 70191
+          "percent": 53.96,
+          "ported_lines": 38000,
+          "total_lines": 70417
         },
         "graphics": {
           "percent": 72.35,
@@ -44,24 +44,24 @@
           "total_lines": 3469
         },
         "util": {
-          "percent": 88.8,
-          "ported_lines": 11881,
-          "total_lines": 13379
+          "percent": 88.81,
+          "ported_lines": 11891,
+          "total_lines": 13389
         }
       },
-      "files": 1067,
-      "hybrid_lines": 38672,
-      "percent": 62.29,
-      "ported_lines": 63872,
-      "total_lines": 102544
+      "files": 1073,
+      "hybrid_lines": 38779,
+      "percent": 62.27,
+      "ported_lines": 64001,
+      "total_lines": 102780
     },
     "hosts": {
       "linux": {
         "areas": {
           "core": {
-            "percent": 56.02,
-            "ported_lines": 36528,
-            "total_lines": 65202
+            "percent": 56.01,
+            "ported_lines": 36647,
+            "total_lines": 65428
           },
           "graphics": {
             "percent": 72.88,
@@ -74,14 +74,14 @@
             "total_lines": 3469
           },
           "util": {
-            "percent": 90.56,
-            "ported_lines": 9108,
-            "total_lines": 10057
+            "percent": 90.57,
+            "ported_lines": 9118,
+            "total_lines": 10067
           }
         },
-        "files": 1032,
-        "hybrid_lines": 34353,
-        "percent": 63.47,
+        "files": 1038,
+        "hybrid_lines": 34460,
+        "percent": 63.45,
         "ported_files": [
           "audio-monitoring/null/null-audio-monitoring-reference.c.h",
           "audio-monitoring/pulse/pulseaudio-monitor-format.c.h",
@@ -546,6 +546,7 @@
           "obs-source-audio-active.c.h",
           "obs-source-audio-buffer-getters.c.h",
           "obs-source-audio-capture-callbacks.c.h",
+          "obs-source-audio-hotkeys.c.h",
           "obs-source-audio-input-path.c.h",
           "obs-source-audio-input.c.h",
           "obs-source-audio-mixers-getter.c.h",
@@ -565,6 +566,7 @@
           "obs-source-conversion-plan.c.h",
           "obs-source-copy-filters.c.h",
           "obs-source-default-flags.c.h",
+          "obs-source-default-render.c.h",
           "obs-source-defaults.c.h",
           "obs-source-deinterlace-draw.c.h",
           "obs-source-deinterlace-getters.c.h",
@@ -625,6 +627,7 @@
           "obs-source-push-hotkeys.c.h",
           "obs-source-push-queries.c.h",
           "obs-source-push-to-delay.c.h",
+          "obs-source-push-to-enable-signal.c.h",
           "obs-source-push-to-enable.c.h",
           "obs-source-refs.c.h",
           "obs-source-remove.c.h",
@@ -639,6 +642,7 @@
           "obs-source-show-active-counters.c.h",
           "obs-source-show-preloaded-video.c.h",
           "obs-source-showing-active.c.h",
+          "obs-source-signal-audio-data.c.h",
           "obs-source-signal-handler.c.h",
           "obs-source-size.c.h",
           "obs-source-skip-video-filter.c.h",
@@ -734,15 +738,15 @@
           "util/threading-posix.c.h",
           "util/utf8.c.h"
         ],
-        "ported_lines": 59686,
-        "total_lines": 94039
+        "ported_lines": 59815,
+        "total_lines": 94275
       },
       "macos": {
         "areas": {
           "core": {
-            "percent": 55.6,
-            "ported_lines": 32928,
-            "total_lines": 59228
+            "percent": 55.58,
+            "ported_lines": 33047,
+            "total_lines": 59454
           },
           "graphics": {
             "percent": 72.88,
@@ -755,14 +759,14 @@
             "total_lines": 3469
           },
           "util": {
-            "percent": 90.49,
-            "ported_lines": 9029,
-            "total_lines": 9978
+            "percent": 90.5,
+            "ported_lines": 9039,
+            "total_lines": 9988
           }
         },
-        "files": 1010,
-        "hybrid_lines": 31979,
-        "percent": 63.65,
+        "files": 1016,
+        "hybrid_lines": 32086,
+        "percent": 63.63,
         "ported_files": [
           "audio-monitoring/osx/coreaudio-device-rules.c.h",
           "audio-monitoring/osx/coreaudio-pacing.c.h",
@@ -1212,6 +1216,7 @@
           "obs-source-audio-active.c.h",
           "obs-source-audio-buffer-getters.c.h",
           "obs-source-audio-capture-callbacks.c.h",
+          "obs-source-audio-hotkeys.c.h",
           "obs-source-audio-input-path.c.h",
           "obs-source-audio-input.c.h",
           "obs-source-audio-mixers-getter.c.h",
@@ -1231,6 +1236,7 @@
           "obs-source-conversion-plan.c.h",
           "obs-source-copy-filters.c.h",
           "obs-source-default-flags.c.h",
+          "obs-source-default-render.c.h",
           "obs-source-defaults.c.h",
           "obs-source-deinterlace-draw.c.h",
           "obs-source-deinterlace-getters.c.h",
@@ -1291,6 +1297,7 @@
           "obs-source-push-hotkeys.c.h",
           "obs-source-push-queries.c.h",
           "obs-source-push-to-delay.c.h",
+          "obs-source-push-to-enable-signal.c.h",
           "obs-source-push-to-enable.c.h",
           "obs-source-refs.c.h",
           "obs-source-remove.c.h",
@@ -1305,6 +1312,7 @@
           "obs-source-show-active-counters.c.h",
           "obs-source-show-preloaded-video.c.h",
           "obs-source-showing-active.c.h",
+          "obs-source-signal-audio-data.c.h",
           "obs-source-signal-handler.c.h",
           "obs-source-size.c.h",
           "obs-source-skip-video-filter.c.h",
@@ -1398,15 +1406,15 @@
           "util/threading-posix.c.h",
           "util/utf8.c.h"
         ],
-        "ported_lines": 56007,
-        "total_lines": 87986
+        "ported_lines": 56136,
+        "total_lines": 88222
       },
       "windows": {
         "areas": {
           "core": {
-            "percent": 55.65,
-            "ported_lines": 33869,
-            "total_lines": 60859
+            "percent": 55.64,
+            "ported_lines": 33988,
+            "total_lines": 61085
           },
           "graphics": {
             "percent": 72.42,
@@ -1419,14 +1427,14 @@
             "total_lines": 3469
           },
           "util": {
-            "percent": 86.01,
-            "ported_lines": 9206,
-            "total_lines": 10704
+            "percent": 86.02,
+            "ported_lines": 9216,
+            "total_lines": 10714
           }
         },
-        "files": 1021,
-        "hybrid_lines": 33337,
-        "percent": 63.17,
+        "files": 1027,
+        "hybrid_lines": 33444,
+        "percent": 63.15,
         "ported_files": [
           "audio-monitoring/monitor-delay.c.h",
           "audio-monitoring/monitor-speaker-layout.c.h",
@@ -1878,6 +1886,7 @@
           "obs-source-audio-active.c.h",
           "obs-source-audio-buffer-getters.c.h",
           "obs-source-audio-capture-callbacks.c.h",
+          "obs-source-audio-hotkeys.c.h",
           "obs-source-audio-input-path.c.h",
           "obs-source-audio-input.c.h",
           "obs-source-audio-mixers-getter.c.h",
@@ -1897,6 +1906,7 @@
           "obs-source-conversion-plan.c.h",
           "obs-source-copy-filters.c.h",
           "obs-source-default-flags.c.h",
+          "obs-source-default-render.c.h",
           "obs-source-defaults.c.h",
           "obs-source-deinterlace-draw.c.h",
           "obs-source-deinterlace-getters.c.h",
@@ -1957,6 +1967,7 @@
           "obs-source-push-hotkeys.c.h",
           "obs-source-push-queries.c.h",
           "obs-source-push-to-delay.c.h",
+          "obs-source-push-to-enable-signal.c.h",
           "obs-source-push-to-enable.c.h",
           "obs-source-refs.c.h",
           "obs-source-remove.c.h",
@@ -1971,6 +1982,7 @@
           "obs-source-show-active-counters.c.h",
           "obs-source-show-preloaded-video.c.h",
           "obs-source-showing-active.c.h",
+          "obs-source-signal-audio-data.c.h",
           "obs-source-signal-handler.c.h",
           "obs-source-size.c.h",
           "obs-source-skip-video-filter.c.h",
@@ -2069,12 +2081,12 @@
           "util/utf8.c.h",
           "util/windows/window-match.c.h"
         ],
-        "ported_lines": 57185,
-        "total_lines": 90522
+        "ported_lines": 57314,
+        "total_lines": 90758
       }
     }
   },
   "rust": {
-    "lines": 251737
+    "lines": 252620
   }
 }
