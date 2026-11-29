@@ -41,9 +41,12 @@ fn canonical_source_muted_volume_swap_is_registered() {
     let hybrid = fs::read_to_string(root.join("libobs/build/libobs.core-source+.h.c")).unwrap();
     assert!(!hybrid.contains("#include \"libobs/obs-source-muted-volume.c.h\""));
     assert!(hybrid.contains("#include \"libobs/obs-source-muted-volume-fields.c.h\""));
-    // obs-source.c.h keeps the callers and no copy of the steps.
+    // obs-source.c.h keeps no copy of the steps. The callers' original C
+    // moved to obs-source-audio-volume-apply.c.h (#5915).
     let source = fs::read_to_string(root.join("libobs/obs-source.c.h")).unwrap();
-    assert!(source.contains("get_source_volume(source, source->audio_ts)"));
+    let callers =
+        fs::read_to_string(root.join("libobs/obs-source-audio-volume-apply.c.h")).unwrap();
+    assert!(callers.contains("get_source_volume(source, source->audio_ts)"));
     let hidden = fs::read_to_string(
         root.join("libobs/cmake/rust-hidden.d/obs-source-source_muted_volume.txt"),
     )

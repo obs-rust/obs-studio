@@ -47,6 +47,8 @@ mod canonical_source_audio_buffer_getters_swap_is_registered;
 mod canonical_source_audio_hotkeys_swap_is_registered;
 #[path = "native/registration/canonical_source_audio_pending_speaker_layout_swap_is_registered.rs"]
 mod canonical_source_audio_pending_speaker_layout_swap_is_registered;
+#[path = "native/registration/canonical_source_audio_volume_apply_swap_is_registered.rs"]
+mod canonical_source_audio_volume_apply_swap_is_registered;
 #[path = "native/registration/canonical_source_canvas_getter_swap_is_registered.rs"]
 mod canonical_source_canvas_getter_swap_is_registered;
 #[path = "native/registration/canonical_source_configurable_swap_is_registered.rs"]

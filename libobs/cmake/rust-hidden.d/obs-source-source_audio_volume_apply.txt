@@ -1,0 +1,4 @@
+# obs-source-audio-volume-apply.c.h (#5915): the volume and queued audio
+# actions custom_audio_render() and process_audio_source_tick() apply.
+# Declared in obs-internal.h without EXPORT, so the shim stays hidden.
+obs_source_apply_audio_volume

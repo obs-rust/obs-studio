@@ -21,6 +21,7 @@ pub mod source_audio_pending_speaker_layout;
 pub mod source_audio_place;
 pub mod source_audio_render;
 pub mod source_audio_timing;
+pub mod source_audio_volume_apply;
 pub mod source_base_size;
 pub mod source_boolean_queries;
 pub mod source_canvas_getter;

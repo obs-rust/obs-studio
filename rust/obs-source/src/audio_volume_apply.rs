@@ -44,6 +44,11 @@
     clippy::unreachable
 )]
 
+use core::num::NonZeroU64;
+
+use crate::audio_place;
+use crate::volume_apply::{self, Step};
+
 /// `AUDIO_OUTPUT_FRAMES`: the frames of one tick.
 pub const FRAMES: usize = crate::audio_place::FRAMES;
 
@@ -114,36 +119,109 @@ pub trait Host {
     fn mul_data(&self, source: Self::Source, mix: usize, channel: usize, vol_data: &[f32; FRAMES]);
 }
 
+/// `NSEC_PER_SEC` times `AUDIO_OUTPUT_FRAMES`: the numerator of
+/// `conv_frames_to_time()` for one tick. It fits, so `util_mul_div64()`'s
+/// wide product is this exact value on every platform.
+const TICK_NUMERATOR: u64 = 1_024_000_000_000;
+
+/// The front of the queue. The C walks it with `i`, but every pass either
+/// stops or erases element `i` and steps back (`da_erase(..., i--)`), so
+/// `i` is 0 on every pass.
+const FRONT: usize = 0;
+
 /// `conv_frames_to_time(sample_rate, AUDIO_OUTPUT_FRAMES)`: the tick's
 /// length in nanoseconds, rounded down; 0 for no sample rate.
-#[expect(clippy::todo, reason = "RED: the port lands in the next commit")]
 #[must_use]
 pub fn duration(sample_rate: usize) -> u64 {
-    let _ = sample_rate;
-    todo!()
+    // A `size_t` above `u64::MAX` (none on a supported target) would make
+    // the quotient 0 too.
+    let rate = u64::try_from(sample_rate).unwrap_or(u64::MAX);
+    match NonZeroU64::new(rate) {
+        Some(rate) => TICK_NUMERATOR / rate,
+        None => 0,
+    }
 }
 
 /// `apply_audio_action(source, action)`.
-#[expect(clippy::todo, reason = "RED: the port lands in the next commit")]
 pub fn apply_audio_action<H: Host>(host: &H, source: H::Source, action: &Action) {
-    let _ = (host, source, action);
-    todo!()
+    match action.kind {
+        ActionKind::Volume(vol) => host.set_volume(source, vol),
+        ActionKind::Mute(set) => host.set_muted(source, set),
+        ActionKind::PushToTalk(set) => host.set_push_to_talk_pressed(source, set),
+        ActionKind::PushToMute(set) => host.set_push_to_mute_pressed(source, set),
+        ActionKind::Other => {}
+    }
+}
+
+/// `multiply_vol_data(source, mix, channels, vol_data)`.
+fn multiply_vol_data<H: Host>(
+    host: &H,
+    source: H::Source,
+    mix: usize,
+    channels: usize,
+    vol_data: &[f32; FRAMES],
+) {
+    for channel in 0..channels {
+        host.mul_data(source, mix, channel, vol_data);
+    }
 }
 
 /// `apply_audio_actions(source, channels, sample_rate)`.
-#[expect(clippy::todo, reason = "RED: the port lands in the next commit")]
 pub fn apply_audio_actions<H: Host>(
     host: &H,
     source: H::Source,
     channels: usize,
     sample_rate: usize,
 ) {
-    let _ = (host, source, channels, sample_rate);
-    todo!()
+    let mut vol_data = [0.0_f32; FRAMES];
+    let mut cur_vol = host.source_volume(source, host.audio_ts(source));
+    let mut frame_num: usize = 0;
+
+    host.lock_actions(source);
+
+    while FRONT < host.action_count(source) {
+        let action = host.action(source, FRONT);
+        let mut timestamp = action.timestamp;
+
+        if audio_place::older(timestamp, host.audio_ts(source)) {
+            timestamp = host.audio_ts(source);
+        }
+
+        let new_frame_num =
+            audio_place::action_frame(timestamp, host.audio_ts(source), sample_rate);
+
+        if audio_place::action_stops(new_frame_num) {
+            break;
+        }
+
+        host.erase_action(source, FRONT);
+
+        apply_audio_action(host, source, &action);
+
+        let fill_end = audio_place::fill_end(frame_num, new_frame_num);
+        if let Some(frames) = vol_data.get_mut(frame_num..fill_end) {
+            frames.fill(cur_vol);
+            frame_num = fill_end;
+        }
+
+        cur_vol = host.source_volume(source, timestamp);
+    }
+
+    if let Some(frames) = vol_data.get_mut(frame_num..) {
+        frames.fill(cur_vol);
+    }
+
+    host.unlock_actions(source);
+
+    // audio_mixers is read once per mix, as in the C.
+    for mix in 0..MAX_AUDIO_MIXES {
+        if audio_place::mix_on(host.audio_mixers(source), mix) {
+            multiply_vol_data(host, source, mix, channels, &vol_data);
+        }
+    }
 }
 
 /// `obs_source_apply_audio_volume(source, mixers, channels, sample_rate)`.
-#[expect(clippy::todo, reason = "RED: the port lands in the next commit")]
 pub fn apply_audio_volume<H: Host>(
     host: &H,
     source: H::Source,
@@ -151,6 +229,44 @@ pub fn apply_audio_volume<H: Host>(
     channels: usize,
     sample_rate: usize,
 ) {
-    let _ = (host, source, mixers, channels, sample_rate);
-    todo!()
+    host.lock_actions(source);
+
+    let first = if host.action_count(source) > 0 {
+        Some(host.action(source, FRONT))
+    } else {
+        None
+    };
+
+    host.unlock_actions(source);
+
+    if let Some(action) = first {
+        let duration = duration(sample_rate);
+
+        if volume_apply::action_due(action.timestamp, host.audio_ts(source), duration) {
+            apply_audio_actions(host, source, channels, sample_rate);
+            return;
+        }
+    }
+
+    let vol = host.source_volume(source, host.audio_ts(source));
+
+    match volume_apply::step(vol, mixers) {
+        Step::Skip => return,
+        Step::Clear => {
+            host.clear_output(source);
+            return;
+        }
+        Step::Multiply => {}
+    }
+
+    // multiply_output_audio(): a mix's channel buffers are consecutive, one
+    // block of AUDIO_OUTPUT_FRAMES * channels samples from channel 0,
+    // wrapping as the C's size_t.
+    let samples = FRAMES.wrapping_mul(channels);
+    // audio_mixers is read once per mix, as in the C.
+    for mix in 0..MAX_AUDIO_MIXES {
+        if volume_apply::mixes(host.audio_mixers(source), mixers, mix) {
+            host.mul_block(source, mix, samples, vol);
+        }
+    }
 }
