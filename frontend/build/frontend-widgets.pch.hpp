@@ -63,6 +63,7 @@
 #include <utility/SceneRenameDelegate.hpp>
 #include <utility/ScreenshotObj.hpp>
 #include <utility/SourceProfilerSettings.hpp>
+#include <utility/source-profiler-vendor.h>
 #if defined(_WIN32) || defined(WHATSNEW_ENABLED)
 #include <utility/WhatsNewInfoThread.hpp>
 #endif

@@ -558,6 +558,13 @@ not get a line.
   plugin's and source's CPU time and late frames (`profiler_results`),
   in the running app or a headless instance. *All*, pending merge. Issue
   [#5944](https://github.com/obs-rust/obs-studio/issues/5944).
+- **Source profiler runs over obs-websocket.** A websocket client can start
+  a profiling run, get an event when a timed run ends, and read each
+  plugin's and source's CPU time and late frames, through vendor requests
+  of the vendor `obs-studio-rust` (`CallVendorRequest`), with no change to
+  the obs-websocket plugin (`docs/source-profiler.md`). *All*, pending
+  merge. Issue
+  [#5947](https://github.com/obs-rust/obs-studio/issues/5947).
 - **GPU time of each source on OpenGL.** The per-source profiler's GPU
   timing (for example in a source profiler dock) now gives each source's
   GPU render time with the OpenGL renderer too; before, it was always 0
