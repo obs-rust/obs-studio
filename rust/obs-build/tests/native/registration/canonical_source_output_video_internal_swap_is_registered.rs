@@ -33,12 +33,14 @@ fn canonical_source_output_video_internal_swap_is_registered() {
     let hybrid = fs::read_to_string(root.join("libobs/build/libobs.core-source+.h.c")).unwrap();
     assert!(!hybrid.contains("#include \"libobs/obs-source-output-video-internal.c.h\""));
     assert!(hybrid.contains("#include \"libobs/obs-source-output-video-internal-fields.c.h\""));
-    // obs-source.c.h keeps no copy of the worker, but keeps the async
-    // frame cache the adapters call (live in both libraries).
+    // obs-source.c.h keeps no copy of the worker; the async frame cache
+    // the adapters call is obs-source-async-cache.c.h (#5934), live in
+    // both libraries.
     let source = fs::read_to_string(root.join("libobs/obs-source.c.h")).unwrap();
     assert!(!source.contains("void obs_source_output_video_internal("));
-    assert!(source.contains("\nstruct obs_source_frame *cache_video("));
-    assert!(source.contains("\nvoid free_async_cache("));
+    let cache = fs::read_to_string(root.join("libobs/obs-source-async-cache.c.h")).unwrap();
+    assert!(cache.contains("\nstruct obs_source_frame *cache_video("));
+    assert!(cache.contains("\nvoid free_async_cache("));
     let hidden = fs::read_to_string(
         root.join("libobs/cmake/rust-hidden.d/obs-source-source_output_video_internal.txt"),
     )
