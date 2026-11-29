@@ -119,6 +119,56 @@ pub trait Host {
     /// A line of the [`totals_lines`] block (`blog(LOG_INFO, ...)`), written
     /// by [`SourceProfiler::free`] (#5936).
     fn info(&self, _line: &str) {}
+    /// A timed run ended (#5939): the global `source_profiler_run_finished`
+    /// signal, emitted after the locks are released.
+    fn run_finished(&self) {}
+}
+
+/// What `source_profiler_run_status` reports (#5939).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RunStatus {
+    pub active: bool,
+    pub gpu: bool,
+    /// Profiled frames of the active or the last run.
+    pub frames: u64,
+    /// Whole seconds left, rounded up; `None` without a duration or when
+    /// no run is active.
+    pub seconds_left: Option<u64>,
+}
+
+/// One source's totals over a run (#5939), as a [`PluginTotal`] with the
+/// name it had at its first profiled tick.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SourceTotal {
+    pub name: String,
+    pub plugin: String,
+    pub render_sum: u64,
+    pub render_max: u64,
+    pub tick_sum: u64,
+    pub late_frames: u64,
+    /// The source was removed during the run.
+    pub removed: bool,
+}
+
+/// What `source_profiler_run_results` reports (#5939): the active or the
+/// last run, plugins and sources highest render sum first, then by name.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RunResults {
+    pub active: bool,
+    pub frames: u64,
+    pub plugins: Vec<PluginTotal>,
+    pub sources: Vec<SourceTotal>,
+}
+
+/// [`RunStatus`] as the JSON object of `source_profiler_run_status`.
+pub fn status_json(_status: &RunStatus) -> String {
+    todo!("#5939")
+}
+
+/// [`RunResults`] as the JSON object of `source_profiler_run_results`:
+/// averages over the run's frames, times in nanoseconds.
+pub fn results_json(_results: &RunResults) -> String {
+    todo!("#5939")
 }
 
 /// One plugin's totals over the profiled frames (#5936): the self time of
@@ -1036,6 +1086,29 @@ impl SourceProfiler {
         if !kept && timer != 0 {
             host.timer_destroy(timer);
         }
+    }
+
+    /// `source_profiler_run_start` (#5939): starts a run, or restarts the
+    /// active one and drops its results. `seconds` 0 runs until
+    /// [`SourceProfiler::run_stop`]; a duration needs a frame rate
+    /// (`reset_video`), else nothing starts and the result is false. The
+    /// profiler is on while the setting or a run asks for it.
+    pub fn run_start(&self, _gpu: bool, _seconds: u32) -> bool {
+        false
+    }
+
+    /// `source_profiler_run_stop` (#5939): the results stay until the next
+    /// start.
+    pub fn run_stop(&self) {}
+
+    /// `source_profiler_run_status` (#5939).
+    pub fn run_status(&self) -> RunStatus {
+        RunStatus::default()
+    }
+
+    /// `source_profiler_run_results` (#5939).
+    pub fn run_results(&self) -> RunResults {
+        RunResults::default()
     }
 
     /// The profiled frames and each plugin's totals since the start or the

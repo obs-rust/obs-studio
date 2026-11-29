@@ -289,6 +289,26 @@ void source_profiler_free(void)
 	profiler_shutdown();
 }
 
+/* RED stubs (#5939) */
+bool source_profiler_run_start(bool gpu, uint32_t seconds)
+{
+	UNUSED_PARAMETER(gpu);
+	UNUSED_PARAMETER(seconds);
+	return false;
+}
+
+void source_profiler_run_stop(void) {}
+
+char *source_profiler_run_status_json(void)
+{
+	return bstrdup("");
+}
+
+char *source_profiler_run_results_json(void)
+{
+	return bstrdup("");
+}
+
 void source_profiler_enable(bool enable)
 {
 	enable_next = enable;

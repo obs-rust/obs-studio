@@ -70,6 +70,10 @@ unsafe extern "C" {
     pub fn oracle_sp_take_late_lines(out: *mut core::ffi::c_char, cap: usize) -> usize;
     pub fn oracle_sp_take_info_lines(out: *mut core::ffi::c_char, cap: usize) -> usize;
     pub fn oracle_source_profiler_free();
+    pub fn oracle_source_profiler_run_start(gpu: bool, seconds: u32) -> bool;
+    pub fn oracle_source_profiler_run_stop();
+    pub fn oracle_sp_run_finished() -> usize;
+    pub fn oracle_sp_run_json(results: bool, out: *mut core::ffi::c_char, cap: usize) -> usize;
     pub fn oracle_sp_source_name(source: *const c_void) -> *const core::ffi::c_char;
     pub fn oracle_sp_owner_mod_name(source: *const c_void) -> *const core::ffi::c_char;
     pub fn oracle_sp_sample_self(
