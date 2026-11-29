@@ -26,7 +26,11 @@
  * source's name, and the stand-in hands back a scratch control that refuses
  * a dying source and never reaches a destroy, so both behave as the doubles
  * that stood here did. A NULL source returns before any adapter, so neither
- * traces it any more, on either side. */
+ * traces it any more, on either side.
+ *
+ * obs_source_video_render() is obs-source's Rust export as well (#5962):
+ * its validity stand-in in oracle/source_video_render.c traces "render"
+ * through oracle_view_render_step() below and stops the export there. */
 #ifndef _WIN32
 #define _GNU_SOURCE
 #endif
@@ -305,7 +309,14 @@ bool oracle_view_ref_step(const obs_source_t *source, bool release)
 	return ((const struct oracle_view_source *)(const void *)source)->dying;
 }
 
-void obs_source_video_render(obs_source_t *source)
+/* One obs_source_video_render() of a source, which is obs-source's Rust
+ * export too (#5962). For a source no oracle/source_video_render.c fixture
+ * holds, its validity adapter is the stand-in there, which calls this: it
+ * traces "render" with the source's name, and the stand-in fails the check
+ * so the export reads nothing of the source, as the double that stood here
+ * did. */
+void oracle_view_render_step(const obs_source_t *source);
+void oracle_view_render_step(const obs_source_t *source)
 {
 	trace("render", src_name(source), 0);
 }

@@ -481,11 +481,18 @@ fn a_disabled_source_draws_nothing_and_a_disabled_filter_skips() {
 
 // --- source_draw_route() and the draw --------------------------------------
 
+/// (filters, rendering_filter, video_render, filter target, deinterlacing),
+/// the reads and the draw.
+type RouteCase = (bool, bool, bool, bool, bool, &'static [Event], Draw);
+
+/// How to set node 0 up, and the events after `active_input()`.
+type DrawCase = (fn(&mut Node), &'static [Event]);
+
 #[test]
 fn the_route_reads_each_value_only_when_asked() {
     // (filters, rendering_filter, video_render, filter target,
     // deinterlacing) -> the reads and the draw
-    let cases: [(bool, bool, bool, bool, bool, &[Event], Draw); 7] = [
+    let cases: [RouteCase; 7] = [
         (
             true,
             false,
@@ -581,7 +588,7 @@ fn the_route_reads_each_value_only_when_asked() {
 
 #[test]
 fn each_route_makes_its_one_draw() {
-    let draws: [(fn(&mut Node), &[Event]); 5] = [
+    let draws: [DrawCase; 5] = [
         (
             |n| n.first_filter = Some(1),
             &[HasFilters(0), RenderingFilter(0), RenderFilters(0)],
@@ -636,7 +643,7 @@ fn each_route_makes_its_one_draw() {
 
 #[test]
 fn the_marker_is_off_as_in_the_c() {
-    assert!(!DEBUG_MARKERS);
+    const { assert!(!DEBUG_MARKERS) };
 }
 
 #[test]

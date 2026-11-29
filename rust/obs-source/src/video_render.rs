@@ -36,6 +36,7 @@
     clippy::unwrap_used,
     clippy::expect_used,
     clippy::panic,
+    clippy::todo,
     clippy::unimplemented,
     clippy::unreachable
 )]
@@ -113,26 +114,117 @@ pub trait Host {
 
 /// `get_type_format(type)`: the debug marker's format for a source type.
 pub fn type_format(source_type: i32) -> &'static CStr {
-    let _ = source_type;
-    todo!("get_type_format")
+    match source_type {
+        render_route::TYPE_INPUT => c"Input: %s",
+        render_route::TYPE_FILTER => c"Filter: %s",
+        render_route::TYPE_TRANSITION => c"Transition: %s",
+        render_route::TYPE_SCENE => c"Scene: %s",
+        _ => c"[Unknown]: %s",
+    }
 }
 
-/// `obs_source_video_render(source)`.
+/// `obs_source_video_render(source)`: the validity check, then
+/// [`render_video`] on a reference, given back after; nothing when no
+/// reference can be taken.
 pub fn video_render<H: Host>(host: &H, source: Option<H::Source>) {
-    let _ = (host, source);
-    todo!("obs_source_video_render")
+    if !host.valid(source) {
+        return;
+    }
+    let Some(source) = source else {
+        return;
+    };
+
+    if let Some(source) = host.get_ref(source) {
+        render_video(host, source);
+        host.release(source);
+    }
 }
 
 /// `source_render_video(source)`, on the reference
 /// [`video_render`] took.
 pub fn render_video<H: Host>(host: &H, source: H::Source) {
-    let _ = (host, source);
-    todo!("source_render_video")
+    let source_type = host.source_type(source);
+    let flags = if render_route::video_reads_flags(source_type) {
+        host.output_flags(source)
+    } else {
+        0
+    };
+
+    if render_route::video_none(source_type, flags) {
+        if host.has_filter_parent(source) {
+            host.skip_video_filter(source);
+        }
+        return;
+    }
+
+    // the async check reads the type and the flags again, as before
+    let source_type = host.source_type(source);
+    let flags = if render_route::async_reads_flags(source_type) {
+        host.output_flags(source)
+    } else {
+        0
+    };
+    let rendering_filter = render_route::async_reads_rendering_filter(source_type, flags)
+        && host.rendering_filter(source);
+    if render_route::async_update(source_type, flags, rendering_filter) {
+        if host.deinterlacing(source) {
+            host.deinterlace_update_async_video(source);
+        }
+        host.update_async_video(source);
+    }
+
+    let has_data = host.has_data(source);
+    let enabled = render_route::reads_enabled(has_data) && host.enabled(source);
+    if render_route::inactive(has_data, enabled) {
+        if host.has_filter_parent(source) {
+            host.skip_video_filter(source);
+        }
+        return;
+    }
+
+    let markers = host.debug_markers();
+    if markers {
+        host.marker_begin(type_format(host.source_type(source)), source);
+    }
+
+    match draw_route(host, source) {
+        Draw::Filters => host.render_filters(source),
+        Draw::Main => host.main_render(source),
+        Draw::Target => host.video_render(host.filter_target(source)),
+        Draw::Deinterlace => host.deinterlace_render(source),
+        Draw::Async => host.render_async_video(source),
+        // not a draw of source_render_video()
+        Draw::Default
+        | Draw::ReadRenderingFilter
+        | Draw::ReadVideoRender
+        | Draw::ReadFilterTarget
+        | Draw::ReadDeinterlacing
+        | Draw::ReadTargetVideoRender
+        | Draw::ReadTargetDeinterlacing => {}
+    }
+
+    if markers {
+        host.marker_end();
+    }
 }
 
 /// `source_draw_route(source)`: the draw, each `Read*` step reading one
 /// value in the old order, only when the route asks for it.
 pub fn draw_route<H: Host>(host: &H, source: H::Source) -> Draw {
-    let _ = (host, source, render_route::draw(false));
-    todo!("source_draw_route")
+    let mut route = render_route::draw(host.has_filters(source));
+
+    if route == Draw::ReadRenderingFilter {
+        route = render_route::draw_next(route, host.rendering_filter(source));
+    }
+    if route == Draw::ReadVideoRender {
+        route = render_route::draw_next(route, host.has_video_render(source));
+    }
+    if route == Draw::ReadFilterTarget {
+        route = render_route::draw_next(route, host.filter_target(source).is_some());
+    }
+    if route == Draw::ReadDeinterlacing {
+        route = render_route::draw_next(route, host.deinterlacing(source));
+    }
+
+    route
 }
