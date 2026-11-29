@@ -109,6 +109,30 @@ pub trait Host {
     }
     /// A [`late_line`] (`blog(LOG_WARNING, ...)`).
     fn warn_late(&self, _line: &str) {}
+    /// A line of the [`totals_lines`] block (`blog(LOG_INFO, ...)`), written
+    /// by [`SourceProfiler::free`] (#5936).
+    fn info(&self, _line: &str) {}
+}
+
+/// One plugin's totals over the profiled frames (#5936): the self time of
+/// its sources' render passes and their tick times, summed over the
+/// frames, the highest render sum of one frame, and the frames in which
+/// one of its sources was over one frame in its tick or render.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PluginTotal {
+    /// `mod_name` of the module, `core` for a type libobs registers.
+    pub plugin: String,
+    pub render_sum: u64,
+    pub render_max: u64,
+    pub tick_sum: u64,
+    pub late_frames: u64,
+}
+
+/// The block [`SourceProfiler::free`] writes at `obs_shutdown()`: a header
+/// and one line per plugin, in the order given, times per frame in
+/// milliseconds with two decimals, rounded down. No lines without frames.
+pub fn totals_lines(_frames: u64, _totals: &[PluginTotal]) -> Vec<String> {
+    todo!("#5936")
 }
 
 /// Seconds between two lines about the same source and phase (#5903).
@@ -880,6 +904,13 @@ impl SourceProfiler {
         if !kept && timer != 0 {
             host.timer_destroy(timer);
         }
+    }
+
+    /// The profiled frames and each plugin's totals since the start or the
+    /// last [`SourceProfiler::free`], highest render sum first, then by
+    /// name (#5936).
+    pub fn plugin_totals(&self) -> (u64, Vec<PluginTotal>) {
+        (0, Vec::new())
     }
 
     /// At `obs_shutdown()`, while the graphics context still exists: turns

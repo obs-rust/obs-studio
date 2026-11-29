@@ -6,7 +6,7 @@
  * set when it was created), the graphics context (a depth counter;
  * obs->video.graphics is a zeroed core), the graphics task queue (runs the
  * task at once), the async timestamp, the log lines (the late lines of
- * #5903 are kept as text), the source's name and owner (a name the source
+ * #5903 and the plugin totals of #5936 are kept as text), the source's name and owner (a name the source
  * gets here; an async source comes from "oracle-plugin") and the profiler
  * scope.
  * Sources are zeroed struct obs_source blocks with info.output_flags set.
@@ -104,6 +104,7 @@ void oracle_sp_blog(int log_level, const char *format, ...);
 const char *oracle_sp_source_name(const obs_source_t *source);
 const char *oracle_sp_owner_mod_name(const obs_source_t *source);
 size_t oracle_sp_take_late_lines(char *out, size_t cap);
+size_t oracle_sp_take_info_lines(char *out, size_t cap);
 bool oracle_sp_sample_self(const obs_source_t *source, size_t frame, uint64_t *out, size_t cap, size_t *num);
 void oracle_sp_reset(void);
 void oracle_sp_set_clock_step(uint64_t step);
@@ -173,6 +174,8 @@ static long sp_context_max_depth;
 static size_t sp_warnings;
 /* The late lines (#5903), each ended by a newline */
 static struct dstr sp_late_lines;
+/* The info lines: the plugin totals block (#5936) */
+static struct dstr sp_info_lines;
 static unsigned sp_source_count;
 static uintptr_t sp_destroyed_timers[SP_MAX_LOG];
 static size_t sp_destroyed_timers_num;
@@ -319,6 +322,13 @@ void oracle_sp_blog(int log_level, const char *format, ...)
 		dstr_cat(&sp_late_lines, "\n");
 		va_end(args);
 	}
+	if (log_level == LOG_INFO && strcmp(format, "%s") == 0) {
+		va_list args;
+		va_start(args, format);
+		dstr_cat(&sp_info_lines, va_arg(args, const char *));
+		dstr_cat(&sp_info_lines, "\n");
+		va_end(args);
+	}
 }
 
 /* The name oracle_sp_source_new gave the source. */
@@ -350,6 +360,21 @@ size_t oracle_sp_take_late_lines(char *out, size_t cap)
 	return len;
 }
 
+/* The info lines written since the last call, as oracle_sp_take_late_lines
+ * returns the late lines. */
+size_t oracle_sp_take_info_lines(char *out, size_t cap)
+{
+	const size_t len = sp_info_lines.len;
+	if (cap) {
+		const size_t n = len < cap - 1 ? len : cap - 1;
+		if (n)
+			memcpy(out, sp_info_lines.array, n);
+		out[n] = 0;
+	}
+	dstr_free(&sp_info_lines);
+	return len;
+}
+
 /* ------------------------------------------------------------------------- */
 /* test controls */
 
@@ -366,6 +391,7 @@ void oracle_sp_reset(void)
 	profiler_samples = 0;
 	frame_interval = late_window = collected = 0;
 	dstr_free(&sp_late_lines);
+	dstr_free(&sp_info_lines);
 
 	sp_times_head = sp_times_tail = 0;
 	sp_clock = sp_clock_step = 0;

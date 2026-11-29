@@ -68,6 +68,8 @@ unsafe extern "C" {
     pub fn oracle_sp_context_depth() -> core::ffi::c_long;
     pub fn oracle_sp_warnings() -> usize;
     pub fn oracle_sp_take_late_lines(out: *mut core::ffi::c_char, cap: usize) -> usize;
+    pub fn oracle_sp_take_info_lines(out: *mut core::ffi::c_char, cap: usize) -> usize;
+    pub fn oracle_source_profiler_free();
     pub fn oracle_sp_source_name(source: *const c_void) -> *const core::ffi::c_char;
     pub fn oracle_sp_owner_mod_name(source: *const c_void) -> *const core::ffi::c_char;
     pub fn oracle_sp_sample_self(
