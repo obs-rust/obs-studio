@@ -2971,6 +2971,15 @@ extern void source_profiler_source_render_end(obs_source_t *source, uint64_t sta
 /* Remove source from profiler hashmaps */
 extern void source_profiler_remove_source(obs_source_t *source);
 
+/* A profiling run that a client starts and stops (#5939), behind the global
+ * procs source_profiler_run_start, _stop, _status and _results. A duration
+ * of 0 runs until stopped; a duration needs a frame rate. The JSON strings
+ * are bmalloc'd. */
+extern bool source_profiler_run_start(bool gpu, uint32_t seconds);
+extern void source_profiler_run_stop(void);
+extern char *source_profiler_run_status_json(void);
+extern char *source_profiler_run_results_json(void);
+
 /* The mod_name of the module that registered the source's type, or NULL
  * (#5903) */
 extern const char *obs_source_get_owner_mod_name(const obs_source_t *source);

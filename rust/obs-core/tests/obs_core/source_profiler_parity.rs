@@ -54,6 +54,7 @@ use obs_core::ffi::source_profiler::{
 use obs_core::source_profiler::{
     CircleBuf, Entry, FRAME_BUFFER_SIZE, Fill, Handle, Host, LATE_WINDOW_SECONDS, ProfilerResult,
     RangeData, SourceLabel, SourceProfiler, calculate_fps, calculate_render, calculate_tick,
+    results_json, status_json,
 };
 use proptest::prelude::*;
 
@@ -90,6 +91,8 @@ struct Fake {
     /// Late lines written, and those with a count (#5903).
     late_written: Cell<(usize, usize)>,
     depth: Cell<i64>,
+    /// `source_profiler_run_finished` signals (#5939).
+    run_finished: Cell<usize>,
 }
 
 impl Fake {
@@ -113,6 +116,7 @@ impl Fake {
             info_lines: RefCell::new(String::new()),
             late_written: Cell::new((0, 0)),
             depth: Cell::new(0),
+            run_finished: Cell::new(0),
         }
     }
 
@@ -203,6 +207,9 @@ impl Host for Fake {
         lines.push_str(line);
         lines.push('\n');
     }
+    fn run_finished(&self) {
+        self.run_finished.set(self.run_finished.get() + 1);
+    }
     fn info(&self, line: &str) {
         let mut lines = self.info_lines.borrow_mut();
         lines.push_str(line);
@@ -232,6 +239,9 @@ enum Op {
     Async(usize, u64),
     LastAsync(usize, u64),
     Remove(usize),
+    /// A run with GPU timing or not, and its seconds (#5939).
+    RunStart(bool, u32),
+    RunStop,
 }
 
 fn frame_op() -> impl Strategy<Value = FrameOp> {
@@ -271,6 +281,8 @@ fn op() -> impl Strategy<Value = Op> {
         2 => (0usize..3, 1u64..u64::MAX).prop_map(|(s, t)| Op::Async(s, t)),
         1 => (0usize..3, 0u64..1_000).prop_map(|(s, t)| Op::LastAsync(s, t)),
         1 => (0usize..3).prop_map(Op::Remove),
+        1 => (any::<bool>(), 0u32..3).prop_map(|(g, s)| Op::RunStart(g, s)),
+        1 => Just(Op::RunStop),
     ]
 }
 
@@ -355,6 +367,17 @@ impl Pair {
                     if self.p.should_queue_removal() {
                         self.p.delete_source(self.sources[i].addr(), h);
                     }
+                }
+                Op::RunStart(gpu, seconds) => {
+                    assert_eq!(
+                        oracle_source_profiler_run_start(gpu, seconds),
+                        self.p.run_start(gpu, seconds),
+                        "run started"
+                    );
+                }
+                Op::RunStop => {
+                    oracle_source_profiler_run_stop();
+                    self.p.run_stop();
                 }
                 Op::Frame(_) => unreachable!("frames go through frame()"),
             }
@@ -511,6 +534,7 @@ impl Pair {
                 "warnings after {step}"
             );
             self.compare_late_and_self(step);
+            self.compare_run(step);
             assert_eq!(oracle_sp_context_depth(), 0, "C context after {step}");
             assert_eq!(h.depth.get(), 0, "Rust context after {step}");
             assert_eq!(
@@ -523,6 +547,32 @@ impl Pair {
             }
             h.times.borrow_mut().clear();
         }
+    }
+
+    /// The run's status and results JSON and its signals (#5939).
+    fn compare_run(&self, step: &str) {
+        let h = &self.host;
+        // SAFETY: oracle reads under ORACLE, into locals.
+        let c_json = |results: bool| unsafe {
+            let mut text = vec![0u8; 1 << 16];
+            let n = oracle_sp_run_json(results, text.as_mut_ptr().cast(), text.len());
+            assert!(n < text.len(), "run JSON fits");
+            text.truncate(n);
+            String::from_utf8_lossy(&text).into_owned()
+        };
+        assert_eq!(
+            c_json(false),
+            status_json(&self.p.run_status()),
+            "run status after {step}"
+        );
+        assert_eq!(
+            c_json(true),
+            results_json(&self.p.run_results()),
+            "run results after {step}"
+        );
+        // SAFETY: an oracle counter under ORACLE.
+        let c_finished = unsafe { oracle_sp_run_finished() };
+        assert_eq!(c_finished, h.run_finished.get(), "run signals after {step}");
     }
 
     /// `source_profiler_free()` on both sides: the plugin totals block
@@ -931,6 +981,45 @@ fn parity_plugin_totals_block() {
     );
     assert!(lines[1].starts_with("  core: "), "{block}");
     assert!(lines[2].starts_with("  oracle-plugin: "), "{block}");
+}
+
+#[test]
+fn parity_runs_and_their_json() {
+    // At 2 fps a 1 s run is 2 profiled frames. A timed run ends and
+    // signals, a restart drops its results, a removed source keeps its
+    // line, and the setting and a run overlap (#5939).
+    let mut ops = vec![
+        Op::RunStart(false, 1),
+        frame_all(3, 40, None),
+        frame_all(3, 40, None),
+        frame_all(3, 40, None),
+        frame_all(3, 40, None),
+        Op::Enable(true),
+        Op::RunStart(true, 0),
+    ];
+    for _ in 0..4 {
+        ops.push(frame_all(5, 900_000_000, Some(7)));
+    }
+    ops.push(Op::Remove(1));
+    ops.push(frame_all(5, 30, Some(7)));
+    ops.push(Op::Enable(false));
+    ops.push(frame_all(5, 30, Some(7)));
+    ops.push(Op::RunStop);
+    ops.push(frame_all(5, 30, None));
+    ops.push(frame_all(5, 30, None));
+    let _guard = ORACLE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut pair = Pair::new(2, 1);
+    pair.compare("the first video reset");
+    for (n, op) in ops.iter().enumerate() {
+        pair.run(op);
+        pair.compare(&format!("op {n}: {op:?}"));
+    }
+    assert_eq!(pair.host.run_finished.get(), 1, "one timed run ended");
+    let results = pair.p.run_results();
+    assert!(!results.active);
+    assert!(results.frames > 0);
+    assert!(results.sources.iter().any(|s| s.removed), "{results:?}");
+    pair.free_and_compare("the last op");
 }
 
 proptest! {

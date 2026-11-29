@@ -1,0 +1,294 @@
+/* The source profiler's run procs (obs-rust/obs-studio#5939): a client starts
+ * a run through the global proc handler, the run ends after its seconds with
+ * the global source_profiler_run_finished signal, and the status and results
+ * procs return its JSON, per plugin and per source.
+ *
+ * Core video runs with the OpenGL module at 30 fps (a limit of 33.3 ms). A
+ * scene holds a quick source of this test, which signals each tick, and a
+ * source of the late_source_stub module, whose video_render busy-waits for
+ * 45 ms. The Settings checkbox (source_profiler_enable) stays off.
+ *
+ * Core video needs a graphics module, and libobs needs an X display on Linux,
+ * so the cases skip without one (run under xvfb-run).
+ */
+#include <stdarg.h>
+#include <stddef.h>
+#include <setjmp.h>
+#include <cmocka.h>
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include <obs.h>
+#include <util/base.h>
+#include <util/platform.h>
+#include <util/source-profiler.h>
+#include <util/threading.h>
+
+#define TICKER_ID "test_source_profiler_run_ticker"
+#define TIMEOUT_MS 5000
+/* A 1 s run at 30 fps ends after 30 profiled frames; time to wait for it */
+#define RUN_TIMEOUT_MS 10000
+
+static int obs_up;
+static os_event_t *tick_event;
+static obs_module_t *module;
+static obs_scene_t *scene;
+static obs_source_t *ticker;
+static obs_source_t *slow;
+
+static os_event_t *finished_event;
+
+static void run_finished(void *data, calldata_t *cd)
+{
+	(void)data;
+	(void)cd;
+	os_event_signal(finished_event);
+}
+
+/* A proc of the global handler that returns a JSON string, copied. */
+static void call_json(const char *proc, char *out, size_t size)
+{
+	calldata_t cd = {0};
+	assert_true(proc_handler_call(obs_get_proc_handler(), proc, &cd));
+	const char *json = calldata_string(&cd, "json");
+	snprintf(out, size, "%s", json ? json : "");
+	calldata_free(&cd);
+}
+
+/* The number after `key` in `text`, or -1. */
+static long long number_after(const char *text, const char *key)
+{
+	const char *at = strstr(text, key);
+	return at ? strtoll(at + strlen(key), NULL, 10) : -1;
+}
+
+/* ------------------------------------------------------------------------- */
+/* the ticker */
+
+static const char *ticker_name(void *type_data)
+{
+	(void)type_data;
+	return "run ticker";
+}
+
+static void *ticker_create(obs_data_t *settings, obs_source_t *source)
+{
+	(void)settings;
+	return source;
+}
+
+static void ticker_destroy(void *data)
+{
+	(void)data;
+}
+
+static uint32_t ticker_size(void *data)
+{
+	(void)data;
+	return 8;
+}
+
+static void ticker_render(void *data, gs_effect_t *effect)
+{
+	(void)data;
+	(void)effect;
+}
+
+static void ticker_tick(void *data, float seconds)
+{
+	(void)data;
+	(void)seconds;
+	os_event_signal(tick_event);
+}
+
+static void wait_frames(int frames)
+{
+	for (int i = 0; i < frames; i++) {
+		if (os_event_timedwait(tick_event, TIMEOUT_MS) != 0) {
+			fprintf(stderr, "no video tick within %d ms\n", TIMEOUT_MS);
+			fail();
+		}
+	}
+}
+
+static obs_source_t *slow_source(void)
+{
+	return slow;
+}
+
+/* ------------------------------------------------------------------------- */
+/* cases */
+
+static void status_before_a_run(void **state)
+{
+	(void)state;
+	if (!obs_up)
+		skip();
+
+	char status[512];
+	call_json("source_profiler_run_status", status, sizeof(status));
+	fprintf(stderr, "%s\n", status);
+	assert_string_equal(status, "{\"active\":false,\"gpu\":false,\"frames\":0,\"seconds_left\":null}");
+}
+
+static void a_timed_run_ends_and_names_the_slow_plugin(void **state)
+{
+	(void)state;
+	if (!obs_up)
+		skip();
+
+	calldata_t cd = {0};
+	calldata_set_bool(&cd, "gpu", false);
+	calldata_set_int(&cd, "seconds", 1);
+	assert_true(proc_handler_call(obs_get_proc_handler(), "source_profiler_run_start", &cd));
+	assert_true(calldata_bool(&cd, "started"));
+	calldata_free(&cd);
+
+	assert_int_equal(os_event_timedwait(finished_event, RUN_TIMEOUT_MS), 0);
+
+	char status[512];
+	call_json("source_profiler_run_status", status, sizeof(status));
+	fprintf(stderr, "%s\n", status);
+	assert_non_null(strstr(status, "\"active\":false"));
+	assert_int_equal(number_after(status, "\"frames\":"), 30);
+
+	char results[4096];
+	call_json("source_profiler_run_results", results, sizeof(results));
+	fprintf(stderr, "%s\n", results);
+	assert_int_equal(number_after(results, "\"frames\":"), 30);
+	/* The stub's 45 ms source comes first and is late on its frames */
+	const char *stub = strstr(results, "{\"plugin\":\"late_source_stub\"");
+	assert_non_null(stub);
+	assert_true(stub == strstr(results, "{\"plugin\":"));
+	assert_true(number_after(stub, "\"render_max_ns\":") >= 45000000);
+	assert_true(number_after(stub, "\"late_frames\":") >= 1);
+	const char *slow = strstr(results, "{\"name\":\"run slow item\",\"plugin\":\"late_source_stub\"");
+	assert_non_null(slow);
+	assert_non_null(strstr(slow, "\"removed\":false"));
+	assert_non_null(strstr(results, "{\"name\":\"run ticker\",\"plugin\":\"core\""));
+
+	/* The setting is off: the profiler went off with the run */
+	profiler_result_t r;
+	assert_false(source_profiler_fill_result(slow_source(), &r));
+}
+
+static void stop_ends_an_open_run(void **state)
+{
+	(void)state;
+	if (!obs_up)
+		skip();
+
+	calldata_t cd = {0};
+	calldata_set_bool(&cd, "gpu", false);
+	calldata_set_int(&cd, "seconds", 0);
+	assert_true(proc_handler_call(obs_get_proc_handler(), "source_profiler_run_start", &cd));
+	assert_true(calldata_bool(&cd, "started"));
+	calldata_free(&cd);
+	wait_frames(6);
+	calldata_t stop = {0};
+	assert_true(proc_handler_call(obs_get_proc_handler(), "source_profiler_run_stop", &stop));
+	calldata_free(&stop);
+
+	char status[512];
+	call_json("source_profiler_run_status", status, sizeof(status));
+	fprintf(stderr, "%s\n", status);
+	assert_non_null(strstr(status, "\"active\":false"));
+	assert_true(number_after(status, "\"frames\":") >= 3);
+	assert_non_null(strstr(status, "\"seconds_left\":null"));
+}
+
+/* ------------------------------------------------------------------------- */
+
+static int group_setup(void **state)
+{
+	(void)state;
+	if (os_event_init(&tick_event, OS_EVENT_TYPE_AUTO) != 0 ||
+	    os_event_init(&finished_event, OS_EVENT_TYPE_AUTO) != 0)
+		return -1;
+
+	obs_up = obs_startup("en-US", NULL, NULL);
+	if (!obs_up)
+		return 0;
+	struct obs_audio_info oai = {.samples_per_sec = 48000, .speakers = SPEAKERS_STEREO};
+	if (!obs_reset_audio(&oai))
+		return -1;
+	struct obs_video_info ovi = {
+		.graphics_module = GRAPHICS_MODULE_PATH,
+		.fps_num = 30,
+		.fps_den = 1,
+		.base_width = 64,
+		.base_height = 64,
+		.output_width = 64,
+		.output_height = 64,
+		.output_format = VIDEO_FORMAT_NV12,
+		.colorspace = VIDEO_CS_709,
+		.range = VIDEO_RANGE_PARTIAL,
+		.scale_type = OBS_SCALE_BICUBIC,
+	};
+	int ret = obs_reset_video(&ovi);
+	if (ret != OBS_VIDEO_SUCCESS) {
+		fprintf(stderr, "obs_reset_video failed: %d\n", ret);
+		obs_shutdown();
+		obs_up = 0;
+		return 0;
+	}
+
+	if (obs_open_module(&module, LATE_STUB_PATH, "") != MODULE_SUCCESS || !obs_init_module(module))
+		return -1;
+
+	struct obs_source_info info = {
+		.id = TICKER_ID,
+		.type = OBS_SOURCE_TYPE_INPUT,
+		.output_flags = OBS_SOURCE_VIDEO,
+		.get_name = ticker_name,
+		.create = ticker_create,
+		.destroy = ticker_destroy,
+		.get_width = ticker_size,
+		.get_height = ticker_size,
+		.video_render = ticker_render,
+		.video_tick = ticker_tick,
+	};
+	obs_register_source(&info);
+
+	signal_handler_connect(obs_get_signal_handler(), "source_profiler_run_finished", run_finished, NULL);
+
+	ticker = obs_source_create(TICKER_ID, "run ticker", NULL, NULL);
+	slow = obs_source_create("late_stub_slow", "run slow item", NULL, NULL);
+	scene = obs_scene_create("run scene");
+	if (!ticker || !slow || !scene)
+		return -1;
+	obs_scene_add(scene, ticker);
+	obs_scene_add(scene, slow);
+	obs_set_output_source(0, obs_scene_get_source(scene));
+	return 0;
+}
+
+static int group_teardown(void **state)
+{
+	(void)state;
+	if (obs_up) {
+		signal_handler_disconnect(obs_get_signal_handler(), "source_profiler_run_finished", run_finished, NULL);
+		obs_set_output_source(0, NULL);
+		obs_scene_release(scene);
+		obs_wait_for_destroy_queue();
+		obs_source_release(slow);
+		obs_source_release(ticker);
+		obs_wait_for_destroy_queue();
+		obs_shutdown();
+	}
+	os_event_destroy(tick_event);
+	os_event_destroy(finished_event);
+	return 0;
+}
+
+int main(void)
+{
+	const struct CMUnitTest tests[] = {
+		cmocka_unit_test(status_before_a_run),
+		cmocka_unit_test(a_timed_run_ends_and_names_the_slow_plugin),
+		cmocka_unit_test(stop_ends_an_open_run),
+	};
+	return cmocka_run_group_tests(tests, group_setup, group_teardown);
+}

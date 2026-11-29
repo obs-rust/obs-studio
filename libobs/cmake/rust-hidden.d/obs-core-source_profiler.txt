@@ -13,3 +13,9 @@ source_profiler_source_render_begin
 source_profiler_source_render_end
 source_profiler_remove_source
 source_profiler_free
+# The run functions behind the global procs of obs.c (#5939), also in
+# obs-internal.h without EXPORT.
+source_profiler_run_start
+source_profiler_run_stop
+source_profiler_run_status_json
+source_profiler_run_results_json

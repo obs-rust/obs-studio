@@ -40,6 +40,10 @@
 #define source_profiler_source_render_end oracle_source_profiler_source_render_end
 #define source_profiler_remove_source oracle_source_profiler_remove_source
 #define source_profiler_free oracle_source_profiler_free
+#define source_profiler_run_start oracle_source_profiler_run_start
+#define source_profiler_run_stop oracle_source_profiler_run_stop
+#define source_profiler_run_status_json oracle_source_profiler_run_status_json
+#define source_profiler_run_results_json oracle_source_profiler_run_results_json
 #define ucirclebuf_init oracle_ucirclebuf_init
 #define ucirclebuf_free oracle_ucirclebuf_free
 #define ucirclebuf_push oracle_ucirclebuf_push
@@ -68,6 +72,7 @@
 #define blog oracle_sp_blog
 #define obs_source_get_name oracle_sp_source_name
 #define obs_source_get_owner_mod_name oracle_sp_owner_mod_name
+#define signal_handler_signal oracle_sp_signal
 #define obs oracle_sp_obs
 
 /* The C file defines these without a prototype (they are non-static but
@@ -102,6 +107,9 @@ void oracle_sp_profile_start(const char *name);
 void oracle_sp_profile_end(const char *name);
 void oracle_sp_blog(int log_level, const char *format, ...);
 const char *oracle_sp_source_name(const obs_source_t *source);
+void oracle_sp_signal(signal_handler_t *handler, const char *signal, calldata_t *params);
+size_t oracle_sp_run_finished(void);
+size_t oracle_sp_run_json(bool results, char *out, size_t cap);
 const char *oracle_sp_owner_mod_name(const obs_source_t *source);
 size_t oracle_sp_take_late_lines(char *out, size_t cap);
 size_t oracle_sp_take_info_lines(char *out, size_t cap);
@@ -176,6 +184,8 @@ static size_t sp_warnings;
 static struct dstr sp_late_lines;
 /* The info lines: the plugin totals block (#5936) */
 static struct dstr sp_info_lines;
+/* source_profiler_run_finished signals (#5939) */
+static size_t sp_run_finished;
 static unsigned sp_source_count;
 static uintptr_t sp_destroyed_timers[SP_MAX_LOG];
 static size_t sp_destroyed_timers_num;
@@ -331,6 +341,36 @@ void oracle_sp_blog(int log_level, const char *format, ...)
 	}
 }
 
+/* The global signal: the run-finished signal is counted (#5939). */
+void oracle_sp_signal(signal_handler_t *handler, const char *signal, calldata_t *params)
+{
+	UNUSED_PARAMETER(handler);
+	UNUSED_PARAMETER(params);
+	if (signal && strcmp(signal, "source_profiler_run_finished") == 0)
+		sp_run_finished++;
+}
+
+size_t oracle_sp_run_finished(void)
+{
+	return sp_run_finished;
+}
+
+/* The run's status or results JSON, copied as oracle_sp_take_late_lines
+ * copies, and freed. */
+size_t oracle_sp_run_json(bool results, char *out, size_t cap)
+{
+	char *json = results ? oracle_source_profiler_run_results_json() : oracle_source_profiler_run_status_json();
+	const size_t len = json ? strlen(json) : 0;
+	if (cap) {
+		const size_t n = len < cap - 1 ? len : cap - 1;
+		if (n)
+			memcpy(out, json, n);
+		out[n] = 0;
+	}
+	bfree(json);
+	return len;
+}
+
 /* The name oracle_sp_source_new gave the source. */
 const char *oracle_sp_source_name(const obs_source_t *source)
 {
@@ -393,6 +433,9 @@ void oracle_sp_reset(void)
 	dstr_free(&sp_late_lines);
 	dstr_free(&sp_info_lines);
 	plugin_totals_clear();
+	setting_enable = setting_gpu = run_active = run_gpu = false;
+	video_fps_num = video_fps_den = 0;
+	sp_run_finished = 0;
 
 	sp_times_head = sp_times_tail = 0;
 	sp_clock = sp_clock_step = 0;

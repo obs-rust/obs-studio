@@ -1,0 +1,55 @@
+# Source profiler
+
+The source profiler measures how long each source takes to tick and to render, on the CPU and, when GPU timing is on, on the GPU. It is off by default. This page is the contract for the code that controls it and reads its data.
+
+## Turning it on
+
+- **Settings → Advanced → General:** "Measure the render time of each source" and "Also measure GPU time" (`General/SourceProfiler` and `General/SourceProfilerGPU` in the app config). The frontend calls `source_profiler_enable()` and `source_profiler_gpu_enable()`.
+- **A run** (below): a client starts and stops a period of profiling.
+
+The profiler is on while the setting or an active run asks for it, and GPU timing likewise. A run does not change the setting. When a run ends, the profiler goes back to what the setting asks for. A change applies at the next frame.
+
+## What it writes to the log
+
+- `Source profiler: on (CPU and GPU)`, `on (CPU)` or `off` when the setting changes (#5925).
+- A warning when a source takes longer than one frame in its tick or its own render, at most once a minute for each source and phase (#5903).
+- At `obs_shutdown()`, one block with each plugin's totals over the profiled frames of the session (#5936).
+
+## Runs
+
+libobs registers these procs on the global proc handler (`obs_get_proc_handler()`) (#5939):
+
+| Proc | Does |
+|---|---|
+| `void source_profiler_run_start(in bool gpu, in int seconds, out bool started)` | Starts a run, or restarts the active one and drops its results. `seconds` 0 runs until `source_profiler_run_stop`. A duration needs a frame rate (a video reset); without one, nothing starts and `started` is false. |
+| `void source_profiler_run_stop()` | Ends the active run at once. Its results stay until the next start. |
+| `void source_profiler_run_status(out string json)` | The status of the active or the last run. |
+| `void source_profiler_run_results(out string json)` | The results of the active or the last run. |
+
+A timed run ends after `seconds` × the frame rate at its start of profiled frames. A frame is profiled when the profiler collects a sample in it. At the end, libobs emits the global signal `void source_profiler_run_finished()` on the graphics thread.
+
+A run has its own totals. It does not change the session totals of the shutdown block. `obs_shutdown()` ends a run and frees its results.
+
+### Status
+
+```json
+{"active":true,"gpu":false,"frames":120,"seconds_left":6}
+```
+
+`seconds_left` is the whole seconds left, rounded up, and `null` without a duration or when no run is active.
+
+### Results
+
+```json
+{"active":false,"frames":18000,
+ "plugins":[{"plugin":"distroav","render_avg_ns":1240000,"render_max_ns":41200000,"tick_avg_ns":20000,"late_frames":3}],
+ "sources":[{"name":"Camera 2","plugin":"distroav","render_avg_ns":1180000,"render_max_ns":41200000,"tick_avg_ns":20000,"late_frames":3,"removed":false}]}
+```
+
+- Times are integer nanoseconds of CPU time. The averages are over the run's profiled frames.
+- `render` is the self time of the source's render passes in a frame: its time without the sources drawn inside it (#5890). For a plugin, it is the sum over its sources in a frame. `render_max_ns` is the highest such value of one frame.
+- `late_frames` counts the frames in which the source, or one of the plugin's sources, was over one frame interval in its tick or render.
+- `plugin` is the `mod_name` of the module that registered the source's type, or `core` for a type that libobs registers. Script sources show as `frontend-tools` (#5906).
+- `name` is the name the source had at its first profiled tick. A source removed during the run keeps its line with `"removed":true`.
+- Plugins and sources come highest render time first, then by name.
+- GPU time is not in the results: a GPU timer covers everything drawn inside a source.

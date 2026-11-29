@@ -1,5 +1,5 @@
 # Module fixture of test_source_profiler_late (obs-rust/obs-studio#5903) and
-# test_source_profiler_totals (#5936),
+# test_source_profiler_totals (#5936) and test_source_profiler_run (#5939),
 # defined in build/test-graph.json: a source that renders for longer than one
 # frame, registered by a module so the profiler's late line names a plugin.
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
