@@ -47,6 +47,8 @@ mod canonical_source_async_filter_swap_is_registered;
 mod canonical_source_async_flag_pair_swap_is_registered;
 #[path = "native/registration/canonical_source_async_render_swap_is_registered.rs"]
 mod canonical_source_async_render_swap_is_registered;
+#[path = "native/registration/canonical_source_async_texture_size_swap_is_registered.rs"]
+mod canonical_source_async_texture_size_swap_is_registered;
 #[path = "native/registration/canonical_source_async_textures_swap_is_registered.rs"]
 mod canonical_source_async_textures_swap_is_registered;
 #[path = "native/registration/canonical_source_async_tick_swap_is_registered.rs"]

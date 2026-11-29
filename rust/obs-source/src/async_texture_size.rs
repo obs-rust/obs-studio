@@ -52,6 +52,9 @@
     clippy::unreachable
 )]
 
+use crate::async_upload::{self, Format};
+use crate::conversion_plan::{self, ConvertType};
+
 /// `MAX_AV_PLANES`: the source's textures and previous textures.
 pub const MAX_AV_PLANES: usize = 8;
 
@@ -167,12 +170,119 @@ pub trait Host {
 
 /// `init_gpu_conversion(source, frame)`.
 pub fn init_gpu_conversion<H: Host>(host: &H, source: H::Source, frame: H::Frame) -> bool {
-    let _ = (host, source, frame);
-    todo!("init_gpu_conversion")
+    let format = host.frame_format(frame);
+    let full_range = host.frame_full_range(frame);
+    let trc = host.frame_trc(frame);
+    let width = host.frame_width(frame);
+    let height = host.frame_height(frame);
+    let plan = conversion_plan::plan(format, full_range, i32::from(trc), width, height);
+
+    // CONVERT_NONE asserts in the C, compiled out of the release builds.
+    if plan.convert_type == ConvertType::None {
+        return false;
+    }
+
+    let planes = plan.planes.iter().take(plan.channel_count);
+    for (c, plane) in planes.clone().enumerate() {
+        host.set_async_convert_width(source, c, plane.width);
+    }
+    for (c, plane) in planes.clone().enumerate() {
+        host.set_async_convert_height(source, c, plane.height);
+    }
+    for (c, plane) in planes.enumerate() {
+        host.set_async_texture_format(source, c, plane.format);
+    }
+    // at most conversion_plan::PLANES
+    host.set_async_channel_count(
+        source,
+        i32::try_from(plan.channel_count).unwrap_or(i32::MAX),
+    );
+    true
+}
+
+/// Whether channel `c` is below the source's `async_channel_count`, read
+/// once.
+fn below_channel_count<H: Host>(host: &H, source: H::Source, c: usize) -> bool {
+    usize::try_from(host.async_channel_count(source)).is_ok_and(|count| c < count)
 }
 
 /// `set_async_texture_size(source, frame)`.
 pub fn set_async_texture_size<H: Host>(host: &H, source: H::Source, frame: H::Frame) -> bool {
-    let _ = (host, source, frame);
-    todo!("set_async_texture_size")
+    let cur = conversion_plan::convert_type(
+        host.frame_format(frame),
+        host.frame_full_range(frame),
+        host.frame_trc(frame),
+    );
+
+    let cur_format = Format {
+        width: host.async_width(source),
+        height: host.async_height(source),
+        format: host.async_format(source),
+        full_range: host.async_full_range(source),
+        trc: host.async_trc(source),
+    };
+    let frame_format = Format {
+        width: host.frame_width(frame),
+        height: host.frame_height(frame),
+        format: host.frame_format(frame),
+        full_range: host.frame_full_range(frame),
+        trc: host.frame_trc(frame),
+    };
+    if !async_upload::texture_changed(cur_format, frame_format) {
+        return true;
+    }
+
+    host.set_async_width(source, host.frame_width(frame));
+    host.set_async_height(source, host.frame_height(frame));
+    host.set_async_format(source, host.frame_format(frame));
+    host.set_async_full_range(source, host.frame_full_range(frame));
+    host.set_async_trc(source, host.frame_trc(frame));
+
+    host.enter_context();
+
+    for c in 0..MAX_AV_PLANES {
+        host.texture_destroy(host.texture(source, c));
+        host.set_texture(source, c, None);
+        host.texture_destroy(host.prev_texture(source, c));
+        host.set_prev_texture(source, c, None);
+    }
+
+    host.texrender_destroy(host.texrender(source));
+    host.texrender_destroy(host.prev_texrender(source));
+    host.set_texrender(source, None);
+    host.set_prev_texrender(source, None);
+
+    let format = host.convert_video_format(host.frame_format(frame), host.frame_trc(frame));
+    let async_gpu_conversion =
+        async_upload::tries_gpu(cur.to_c()) && init_gpu_conversion(host, source, frame);
+    host.set_async_gpu_conversion(source, async_gpu_conversion);
+    if async_gpu_conversion {
+        host.set_texrender(source, host.texrender_create(format, GS_ZS_NONE));
+
+        // The C reads the count before each texture; a count past the
+        // source's arrays (the plan has at most four) stops at the last slot.
+        for c in 0..=MAX_AV_PLANES {
+            if !below_channel_count(host, source, c) || c == MAX_AV_PLANES {
+                break;
+            }
+            let width = host.async_convert_width(source, c);
+            let height = host.async_convert_height(source, c);
+            let texture_format = host.async_texture_format(source, c);
+            let tex = host.texture_create(width, height, texture_format, 1, GS_DYNAMIC);
+            host.set_texture(source, c, tex);
+        }
+    } else {
+        let width = host.frame_width(frame);
+        let height = host.frame_height(frame);
+        let tex = host.texture_create(width, height, format, 1, GS_DYNAMIC);
+        host.set_texture(source, 0, tex);
+    }
+
+    if host.deinterlacing_enabled(source) {
+        host.set_deinterlace_texture_size(source);
+    }
+
+    host.leave_context();
+
+    host.texture(source, 0).is_some()
 }

@@ -5,11 +5,13 @@
  * are oracle/source_deinterlace_getters.c's), and do-nothing definitions
  * of the libobs calls the deinterlace shims
  * (rust/obs-source-seam/src/ffi/source_deinterlace.rs) name under libobs's
- * own names: the async texture size, the effect load and the
- * framebuffer sRGB calls. The texture upload (update_async_textures()) is
- * obs-source's own Rust export (rust/obs-source/src/ffi/
- * source_async_textures.rs), over the production adapters that
- * oracle/source_async_textures.c compiles (#5948). The frame release (obs_source_release_frame()) is
+ * own names: the effect load and the framebuffer sRGB calls. The texture
+ * upload (update_async_textures()) is obs-source's own Rust export
+ * (rust/obs-source/src/ffi/source_async_textures.rs), over the production
+ * adapters that oracle/source_async_textures.c compiles (#5948), and so is
+ * the async texture size (set_async_texture_size(),
+ * rust/obs-source/src/ffi/source_async_texture_size.rs, over the adapters
+ * oracle/source_async_texture_size.c compiles, #5951). The frame release (obs_source_release_frame()) is
  * obs-source's own Rust export (rust/obs-source/src/ffi/
  * source_get_release_frame.rs), over the production adapters and
  * remove_async_frame() that oracle/source_get_release_frame.c compiles
@@ -40,13 +42,6 @@
 #undef obs
 
 struct obs_core *oracle_deinterlace_obs;
-
-bool set_async_texture_size(struct obs_source *source, const struct obs_source_frame *frame)
-{
-	UNUSED_PARAMETER(source);
-	UNUSED_PARAMETER(frame);
-	return false;
-}
 
 gs_effect_t *obs_load_effect(gs_effect_t **effect, const char *file)
 {

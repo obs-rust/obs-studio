@@ -1,0 +1,6 @@
+# obs-source-async-texture-size.c.h (#5951): what async_tick(), the
+# deinterlace update, obs_source_set_video_frame_internal() and
+# obs_source_show_preloaded_video() run to decide whether an async frame needs
+# new textures and rebuild them, with its init_gpu_conversion() step. Declared
+# in obs-internal.h without EXPORT, so the shim stays hidden.
+set_async_texture_size
