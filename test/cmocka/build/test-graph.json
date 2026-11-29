@@ -19069,6 +19069,27 @@
         "libobs/data"
       ]
     },
+    "test_source_profiler_gpu": {
+      "sources": [
+        "test/cmocka/test_source_profiler_gpu.c"
+      ],
+      "libraries": [
+        "OBS::libobs",
+        "OBS::native-test-cmocka"
+      ],
+      "requires": {
+        "all": [
+          "OS_LINUX",
+          "HAVE_OBS_OPENGL"
+        ]
+      },
+      "artifact_definitions": {
+        "GRAPHICS_MODULE_PATH": "OBS::libobs-opengl"
+      },
+      "watch_inputs": [
+        "libobs/data"
+      ]
+    },
     "test_source_profiler_late": {
       "sources": [
         "test/cmocka/test_source_profiler_late.c"
@@ -31030,6 +31051,27 @@
       "suite": "graphics",
       "working_directory": "${runtime}",
       "timeout_seconds": 120
+    },
+    "test_source_profiler_gpu": {
+      "target": "test_source_profiler_gpu",
+      "command": [
+        "${target}"
+      ],
+      "suite": "graphics",
+      "working_directory": "${runtime}",
+      "timeout_seconds": 120
+    },
+    "test_source_profiler_gpu_elapsed": {
+      "target": "test_source_profiler_gpu",
+      "command": [
+        "${target}"
+      ],
+      "suite": "graphics",
+      "working_directory": "${runtime}",
+      "timeout_seconds": 120,
+      "environment": {
+        "OBS_GL_TIMER_ELAPSED": "1"
+      }
     },
     "test_source_profiler_late": {
       "target": "test_source_profiler_late",
