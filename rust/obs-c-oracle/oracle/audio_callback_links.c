@@ -1,10 +1,12 @@
-/* Test-only link stand-in: obs_source_audio_render() under libobs's own
- * name, for the test binaries that link the obs-core shims without libobs.
+/* Test-only link notes for the test binaries that link the obs-core shims
+ * without libobs.
  *
  * The audio tick's shim (rust/obs-core/src/ffi/audio_callback.rs) exports
  * audio_callback(), whose libobs calls name it. The MSVC, MinGW and macOS
  * linkers want every symbol an object names resolved, used or not, so
- * obs-tests-core needs a definition; libobs has the real ones.
+ * obs-tests-core needs a definition of each; libobs has the real ones.
+ * obs_source_audio_render() is the real Rust export of obs-source (#5923),
+ * whose adapters oracle/source_audio_render_steps.c compiles.
  * obs_source_active() is the real Rust export of obs-source (#5401), whose
  * counter adapters oracle/source_showing_active.c compiles, and
  * obs_source_removed() is its export too (#5587), whose flag adapter
@@ -21,12 +23,3 @@
 
 #include "obs.h"
 #include "obs-internal.h"
-
-void obs_source_audio_render(obs_source_t *source, uint32_t mixers, size_t channels, size_t sample_rate, size_t size)
-{
-	UNUSED_PARAMETER(source);
-	UNUSED_PARAMETER(mixers);
-	UNUSED_PARAMETER(channels);
-	UNUSED_PARAMETER(sample_rate);
-	UNUSED_PARAMETER(size);
-}

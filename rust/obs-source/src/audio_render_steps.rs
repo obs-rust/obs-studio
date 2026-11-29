@@ -47,7 +47,7 @@
     clippy::unreachable
 )]
 
-use crate::audio_render_plan as plan;
+use crate::audio_render_plan::{self as plan, Route};
 
 /// `MAX_AUDIO_MIXES`.
 pub const MAX_AUDIO_MIXES: usize = plan::MAX_AUDIO_MIXES;
@@ -157,14 +157,62 @@ pub fn custom_audio_render<H: Host>(
     channels: usize,
     sample_rate: usize,
 ) {
-    let _ = (host, source, mixers, channels, sample_rate);
-    todo!()
+    let mut data = host.new_mix();
+    let bytes = CHANNEL_BYTES.wrapping_mul(channels);
+
+    for mix in 0..MAX_AUDIO_MIXES {
+        for channel in 0..channels {
+            host.point_output(source, &mut data, mix, channel);
+        }
+
+        if plan::custom_clear_before(host.audio_mixers(source), mixers, mix) {
+            host.clear_output(source, mix, bytes);
+        }
+    }
+
+    let (success, ts) = host.audio_render(source, &mut data, mixers, channels, sample_rate);
+    // The callback may render other sources or submit capture audio.
+    host.lock(source);
+    // ts is passed but not used when the callback failed.
+    host.set_audio_ts(source, plan::custom_ts(success, ts));
+    host.set_audio_pending(source, plan::custom_pending(success));
+
+    if plan::custom_pending(success) || plan::custom_unmixed(host.audio_ts(source), mixers) {
+        host.unlock(source);
+        return;
+    }
+
+    for mix in 0..MAX_AUDIO_MIXES {
+        if !plan::custom_in_tick(mixers, mix) {
+            continue;
+        }
+
+        if plan::custom_clear_after(host.audio_mixers(source), mix) {
+            host.clear_output(source, mix, bytes);
+        }
+    }
+
+    host.apply_volume(source, mixers, channels, sample_rate);
+    host.unlock(source);
 }
 
 /// `audio_submix(source, channels, sample_rate)`.
 pub fn audio_submix<H: Host>(host: &H, source: H::Source, channels: usize, sample_rate: usize) {
-    let _ = (host, source, channels, sample_rate);
-    todo!()
+    let mut data = host.new_planes();
+
+    for channel in 0..channels {
+        host.point_plane(source, &mut data, channel);
+    }
+
+    host.clear_mix_buffer(source, CHANNEL_BYTES.wrapping_mul(channels));
+
+    let (success, ts) = host.audio_mix(source, &mut data, channels, sample_rate);
+
+    if !success {
+        return;
+    }
+
+    host.output_audio(source, &data, channels, sample_rate, ts);
 }
 
 /// `process_audio_source_tick(source, mixers, channels, sample_rate, size)`.
@@ -176,8 +224,50 @@ pub fn process_audio_source_tick<H: Host>(
     sample_rate: usize,
     size: usize,
 ) {
-    let _ = (host, source, mixers, channels, sample_rate, size);
-    todo!()
+    let submix = host.is_submix(source);
+    let bytes = size.wrapping_mul(channels);
+
+    host.lock(source);
+
+    // The input size is read only with a timestamp, as the C's `||` does.
+    if plan::tick_unset(host.audio_ts(source)) || plan::tick_short(host.input_size(source), size) {
+        host.set_audio_pending(source, true);
+        host.unlock(source);
+        return;
+    }
+
+    for channel in 0..channels {
+        host.peek_input(source, channel, size);
+    }
+
+    for mix in 1..MAX_AUDIO_MIXES {
+        if plan::tick_stop(submix, mix) {
+            break;
+        }
+
+        if !plan::tick_copy(submix, host.audio_mixers(source), mixers, mix) {
+            host.clear_output(source, mix, bytes);
+            continue;
+        }
+
+        for channel in 0..channels {
+            host.copy_output(source, mix, channel, size);
+        }
+    }
+
+    if !plan::tick_volume(submix) {
+        host.set_audio_pending(source, false);
+        host.unlock(source);
+        return;
+    }
+
+    if plan::tick_clear_main(host.audio_mixers(source), mixers) {
+        host.clear_output(source, 0, bytes);
+    }
+
+    host.apply_volume(source, mixers, channels, sample_rate);
+    host.set_audio_pending(source, false);
+    host.unlock(source);
 }
 
 /// `obs_source_audio_render(source, mixers, channels, sample_rate, size)`.
@@ -189,6 +279,25 @@ pub fn audio_render<H: Host>(
     sample_rate: usize,
     size: usize,
 ) {
-    let _ = (host, source, mixers, channels, sample_rate, size);
-    todo!()
+    let has_buffer = host.has_output_buffer(source);
+    let custom = has_buffer && host.has_audio_render(source);
+    let has_data = custom && host.has_context_data(source);
+
+    match plan::route(has_buffer, custom, has_data) {
+        Route::Pending => {
+            host.set_audio_pending(source, true);
+            return;
+        }
+        Route::Custom => {
+            custom_audio_render(host, source, mixers, channels, sample_rate);
+            return;
+        }
+        Route::Tick => {}
+    }
+
+    if host.has_audio_mix(source) {
+        audio_submix(host, source, channels, sample_rate);
+    }
+
+    process_audio_source_tick(host, source, mixers, channels, sample_rate, size);
 }

@@ -43,6 +43,7 @@ mod audio_place_parity;
 mod audio_render_plan;
 mod audio_render_plan_parity;
 mod audio_render_steps;
+mod audio_render_steps_parity;
 mod audio_settings;
 mod audio_timing;
 mod audio_timing_parity;
