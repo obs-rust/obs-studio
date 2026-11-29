@@ -7,6 +7,10 @@
  * core signal handlers. A private core keeps this fixture from sharing
  * another oracle's global; Rust runs each parity test in an isolated
  * child. */
+/* The MSVC UCRT headers define snprintf and friends inline in every object
+ * that includes them, which lets a COFF link pull this member into an
+ * unrelated test; keep them declarations only. */
+#define _NO_CRT_STDIO_INLINE
 #define obs source_video_tick_callbacks_oracle_core
 #include "obs-internal.h"
 #include <stddef.h>

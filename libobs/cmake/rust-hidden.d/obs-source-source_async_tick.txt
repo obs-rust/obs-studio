@@ -1,0 +1,5 @@
+# obs-source-async-tick.c.h (#5929): what obs_source_video_tick() runs once
+# a tick for an async source, with its filter_frame() and
+# get_closest_frame() steps. Declared in obs-source.c.h without EXPORT, so
+# the shim stays hidden.
+async_tick
