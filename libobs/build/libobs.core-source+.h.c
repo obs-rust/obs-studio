@@ -65,6 +65,7 @@
 #include "libobs/obs-source-audio-mixers-fields.c.h"
 #include "libobs/obs-source-audio-output-seam.c.h"
 #include "libobs/obs-source-audio-pending-speaker-layout-fields.c.h"
+#include "libobs/obs-source-audio-render-steps-fields.c.h"
 #include "libobs/obs-source-audio-settings-seam.c.h"
 #include "libobs/obs-source-audio-volume-apply-fields.c.h"
 #include "libobs/obs-source-base-size-fields.c.h"

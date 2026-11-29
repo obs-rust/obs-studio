@@ -17461,6 +17461,34 @@
       ],
       "requires": "OS_LINUX"
     },
+    "test_source_audio_render_entry": {
+      "sources": [
+        "test/cmocka/test_source_audio_render_entry.c"
+      ],
+      "libraries": [
+        "OBS::libobs",
+        "OBS::caption",
+        {
+          "name": "m",
+          "requires": {
+            "not": "MSVC"
+          }
+        },
+        "OBS::native-test-cmocka"
+      ],
+      "requires": {
+        "all": [
+          "OS_LINUX",
+          "HAVE_OBS_OPENGL"
+        ]
+      },
+      "artifact_definitions": {
+        "GRAPHICS_MODULE_PATH": "OBS::libobs-opengl"
+      },
+      "watch_inputs": [
+        "libobs/data"
+      ]
+    },
     "test_source_audio_render_steps": {
       "sources": [
         "test/cmocka/test_source_audio_render_steps.c",
@@ -30421,6 +30449,23 @@
       "target": "test_source_audio_ranges",
       "command": [
         "${target}"
+      ]
+    },
+    "test_source_audio_render_entry": {
+      "target": "test_source_audio_render_entry",
+      "command": [
+        "${target}"
+      ],
+      "suite": "graphics",
+      "working_directory": "${runtime}",
+      "timeout_seconds": 120,
+      "optional_prefixes": [
+        [
+          "xvfb-run",
+          "-a",
+          "-s",
+          "-screen 0 1280x1024x24 -noreset"
+        ]
       ]
     },
     "test_source_audio_render_steps": {
