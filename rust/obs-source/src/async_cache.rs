@@ -49,6 +49,9 @@
 
 use core::ffi::c_long;
 
+use crate::conversion_plan;
+use crate::frame_copy::{self, CacheAge, CacheStep, Key};
+
 /// The source's fields, `async_mutex`, the cache array, the frame queue,
 /// the references and the frame calls of the cache, in the C's terms.
 pub trait Host {
@@ -141,18 +144,137 @@ pub trait Host {
     fn copy(&self, dst: Self::Frame, src: Self::Frame);
 }
 
+/// `get_convert_type()` as the `int` the key holds.
+fn convert_type(format: i32, full_range: bool, trc: u8) -> i32 {
+    conversion_plan::convert_type(format, full_range, trc).to_c()
+}
+
+/// `async_cache_key(source)`.
+fn cache_key<H: Host>(host: &H, source: H::Source) -> Key {
+    let width = host.cache_width(source);
+    let height = host.cache_height(source);
+    let format = host.cache_format(source);
+    let full_range = host.cache_full_range(source);
+    let trc = host.cache_trc(source);
+    Key {
+        width,
+        height,
+        convert_type: convert_type(format, full_range, trc),
+    }
+}
+
+/// `async_frame_key(frame)`.
+fn frame_key<H: Host>(host: &H, frame: H::Frame) -> Key {
+    let width = host.width(frame);
+    let height = host.height(frame);
+    let format = host.format(frame);
+    let full_range = host.full_range(frame);
+    let trc = host.trc(frame);
+    Key {
+        width,
+        height,
+        convert_type: convert_type(format, full_range, trc),
+    }
+}
+
 /// `free_async_cache(source)`.
-pub fn free_async_cache<H: Host>(_host: &H, _source: H::Source) {
-    todo!("port free_async_cache")
+pub fn free_async_cache<H: Host>(host: &H, source: H::Source) {
+    let mut index = 0_usize;
+    while index < host.cache_len(source) {
+        // obs_source_frame_decref()
+        let frame = host.entry_frame(source, index);
+        if host.drop_ref(frame) == 0 {
+            host.destroy(frame);
+        }
+        index = index.wrapping_add(1);
+    }
+
+    host.clear_cache(source);
+    host.clear_queue(source);
+    host.clear_cur_async_frame(source);
+    host.clear_prev_async_frame(source);
 }
 
 /// `clean_cache(source)`, with `async_mutex` held.
-pub fn clean_cache<H: Host>(_host: &H, _source: H::Source) {
-    todo!("port clean_cache")
+pub fn clean_cache<H: Host>(host: &H, source: H::Source) {
+    let mut index = host.cache_len(source);
+    while let Some(entry) = index.checked_sub(1) {
+        let used = host.entry_used(source, entry);
+        let unused_count = host.entry_unused_count(source, entry);
+        match frame_copy::clean(used, unused_count) {
+            CacheAge::InUse => {}
+            CacheAge::Counted(count) => host.set_entry_unused_count(source, entry, count),
+            CacheAge::Drop(count) => {
+                host.set_entry_unused_count(source, entry, count);
+                host.destroy(host.entry_frame(source, entry));
+                host.erase_entry(source, entry);
+            }
+        }
+        index = entry;
+    }
 }
 
 /// `cache_video(source, frame)`: the cached copy with one more reference,
 /// or `None` (NULL) when the queue is full.
-pub fn cache_video<H: Host>(_host: &H, _source: H::Source, _frame: H::Frame) -> Option<H::Frame> {
-    todo!("port cache_video")
+pub fn cache_video<H: Host>(host: &H, source: H::Source, frame: H::Frame) -> Option<H::Frame> {
+    host.lock(source);
+
+    let queued = host.queued(source);
+    let cache = cache_key(host, source);
+    let key = frame_key(host, frame);
+    let step = frame_copy::cache_step(queued, cache, key);
+
+    if step == CacheStep::Overflow {
+        free_async_cache(host, source);
+        host.unlock(source);
+        return None;
+    }
+
+    if step == CacheStep::Reset {
+        free_async_cache(host, source);
+        host.set_cache_width(source, host.width(frame));
+        host.set_cache_height(source, host.height(frame));
+    }
+
+    let format = host.format(frame);
+    host.set_cache_format(source, format);
+    host.set_cache_full_range(source, host.full_range(frame));
+    host.set_cache_trc(source, host.trc(frame));
+
+    let mut new_frame = None;
+    let mut index = 0_usize;
+    while index < host.cache_len(source) {
+        if !host.entry_used(source, index) {
+            let reused = host.entry_frame(source, index);
+            host.set_format(reused, format);
+            host.clear_prev_frame(reused);
+            host.set_entry_used(source, index, true);
+            host.set_entry_unused_count(source, index, 0);
+            new_frame = Some(reused);
+            break;
+        }
+        index = index.wrapping_add(1);
+    }
+
+    clean_cache(host, source);
+
+    let new_frame = match new_frame {
+        Some(reused) => reused,
+        None => {
+            let width = host.width(frame);
+            let height = host.height(frame);
+            let made = host.create(format, width, height);
+            host.set_refs(made, 1);
+            host.push_entry(source, made);
+            made
+        }
+    };
+
+    host.add_ref(new_frame);
+
+    host.unlock(source);
+
+    host.copy(new_frame, frame);
+
+    Some(new_frame)
 }

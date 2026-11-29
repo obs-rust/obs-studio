@@ -425,10 +425,9 @@ impl Host for Model {
         );
         self.push(Copy(dst, src));
         let from = self.live(src);
+        // the metadata obs_source_frame_copy() copies; the format and the
+        // size stay the cache's
         self.frame_mut(dst, |f| {
-            f.width = from.width;
-            f.height = from.height;
-            f.format = from.format;
             f.full_range = from.full_range;
             f.trc = from.trc;
         });
