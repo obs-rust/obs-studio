@@ -438,6 +438,7 @@ pub mod type_data;
 pub mod type_info;
 pub mod update;
 pub mod update_properties;
+pub mod video_render;
 pub mod video_tick;
 pub mod video_tick_callbacks;
 pub mod volume_apply;
