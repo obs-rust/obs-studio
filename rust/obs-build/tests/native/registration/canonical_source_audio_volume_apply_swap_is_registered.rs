@@ -42,10 +42,13 @@ fn canonical_source_audio_volume_apply_swap_is_registered() {
     let hybrid = fs::read_to_string(root.join("libobs/build/libobs.core-source+.h.c")).unwrap();
     assert!(!hybrid.contains("#include \"libobs/obs-source-audio-volume-apply.c.h\""));
     assert!(hybrid.contains("#include \"libobs/obs-source-audio-volume-apply-fields.c.h\""));
-    // obs-source.c.h keeps the two callers and no copy of the steps.
+    // obs-source.c.h keeps no copy of the steps. The two callers' original
+    // C moved to obs-source-audio-render-steps.c.h (#5923).
     let source = fs::read_to_string(root.join("libobs/obs-source.c.h")).unwrap();
+    let callers =
+        fs::read_to_string(root.join("libobs/obs-source-audio-render-steps.c.h")).unwrap();
     assert_eq!(
-        source
+        callers
             .matches("obs_source_apply_audio_volume(source, mixers, channels, sample_rate);")
             .count(),
         2
