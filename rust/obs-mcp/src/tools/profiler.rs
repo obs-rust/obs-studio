@@ -105,21 +105,29 @@ pub trait ProfilerBackend {
 /// The status proc's JSON.
 /// # Errors
 /// 702 when the JSON does not have the fields of `docs/source-profiler.md`.
-pub fn parse_status(_json: &str) -> Result<ProfilerStatus, ToolError> {
-    todo!("#5944")
+pub fn parse_status(json: &str) -> Result<ProfilerStatus, ToolError> {
+    serde_json::from_str(json)
+        .map_err(|e| ToolError::processing(format!("source profiler status: {e}")))
 }
 
 /// The results proc's JSON.
 /// # Errors
 /// 702 when the JSON does not have the fields of `docs/source-profiler.md`.
-pub fn parse_results(_json: &str) -> Result<ProfilerResults, ToolError> {
-    todo!("#5944")
+pub fn parse_results(json: &str) -> Result<ProfilerResults, ToolError> {
+    serde_json::from_str(json)
+        .map_err(|e| ToolError::processing(format!("source profiler results: {e}")))
 }
 
 /// `wait_for ProfilerRunEnded`: satisfied when no run is active.
 #[must_use]
-pub fn run_ended(_status: &ProfilerStatus) -> Observation {
-    todo!("#5944")
+pub fn run_ended(status: &ProfilerStatus) -> Observation {
+    Observation {
+        satisfied: !status.active,
+        value: LastValue::Profiler {
+            active: status.active,
+            frames: status.frames,
+        },
+    }
 }
 
 typed_tool!(

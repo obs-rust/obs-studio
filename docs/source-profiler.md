@@ -30,6 +30,8 @@ A timed run ends after `seconds` × the frame rate at its start of profiled fram
 
 A run has its own totals. It does not change the session totals of the shutdown block. `obs_shutdown()` ends a run and frees its results.
 
+obs-mcp calls these procs through the tools `profiler_start`, `profiler_stop`, `profiler_status` and `profiler_results`, and `wait_for` has the condition `profiler_run_ended` (#5944, `docs/rust-port/control-api.md`).
+
 ### Status
 
 ```json

@@ -552,6 +552,12 @@ not get a line.
   obs-websocket and obs-mcp requests and the Plugin Manager view. *All*,
   pending merge. Issue
   [#5939](https://github.com/obs-rust/obs-studio/issues/5939).
+- **Source profiler tools in obs-mcp.** An agent can start a profiling
+  run (`profiler_start`, for a set time or until `profiler_stop`), wait
+  for it to end (`wait_for` with `profiler_run_ended`) and read each
+  plugin's and source's CPU time and late frames (`profiler_results`),
+  in the running app or a headless instance. *All*, pending merge. Issue
+  [#5944](https://github.com/obs-rust/obs-studio/issues/5944).
 - **GPU time of each source on OpenGL.** The per-source profiler's GPU
   timing (for example in a source profiler dock) now gives each source's
   GPU render time with the OpenGL renderer too; before, it was always 0
