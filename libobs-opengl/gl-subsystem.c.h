@@ -289,6 +289,18 @@ int device_create(gs_device_t **p_device, uint32_t adapter)
 	     "language %s",
 	     glVersion, glShadingLanguage);
 
+	GLint timestamp_bits = 0;
+	glGetQueryiv(GL_TIMESTAMP, GL_QUERY_COUNTER_BITS, &timestamp_bits);
+	gl_success("glGetQueryiv(GL_TIMESTAMP)");
+	const char *force_chain = getenv("OBS_GL_TIMER_ELAPSED");
+	const bool forced = force_chain && *force_chain && strcmp(force_chain, "0") != 0;
+	device->timer_chain = forced || timestamp_bits <= 0;
+	if (device->timer_chain)
+		blog(LOG_INFO, "OpenGL GPU timers: chained time-elapsed queries (%s)",
+		     forced ? "OBS_GL_TIMER_ELAPSED is set" : "the driver has no timestamp queries");
+	else
+		blog(LOG_INFO, "OpenGL GPU timers: timestamp queries (%d bits)", timestamp_bits);
+
 	GLint max_texture_size = 0;
 	glGetIntegerv(GL_MAX_TEXTURE_SIZE, &max_texture_size);
 	if (gl_success("glGetIntegerv(GL_MAX_TEXTURE_SIZE)") && max_texture_size > 0)
@@ -338,6 +350,7 @@ void device_destroy(gs_device_t *device)
 		gl_delete_vertex_arrays(1, &device->empty_vao);
 
 		da_free(device->proj_stack);
+		da_free(device->timer_ranges);
 		gl_platform_destroy(device->plat);
 		bfree(device);
 	}
@@ -435,27 +448,30 @@ gs_samplerstate_t *device_samplerstate_create(gs_device_t *device, const struct 
 
 gs_timer_t *device_timer_create(gs_device_t *device)
 {
-	UNUSED_PARAMETER(device);
-
 	struct gs_timer *timer;
 
-	GLuint queries[2];
-	glGenQueries(2, queries);
-	if (!gl_success("glGenQueries"))
-		return NULL;
+	GLuint queries[2] = {0, 0};
+	if (!device->timer_chain) {
+		glGenQueries(2, queries);
+		if (!gl_success("glGenQueries"))
+			return NULL;
+	}
 
 	timer = bzalloc(sizeof(struct gs_timer));
+	timer->device = device;
 	timer->queries[0] = queries[0];
 	timer->queries[1] = queries[1];
+	timer->end = SIZE_MAX;
 
 	return timer;
 }
 
 gs_timer_range_t *device_timer_range_create(gs_device_t *device)
 {
-	UNUSED_PARAMETER(device);
-
-	return NULL;
+	struct gs_timer_range *range = bzalloc(sizeof(struct gs_timer_range));
+	range->device = device;
+	da_push_back(device->timer_ranges, &range);
+	return range;
 }
 
 enum gs_texture_type device_get_texture_type(const gs_texture_t *texture)
@@ -1573,31 +1589,103 @@ void gs_samplerstate_destroy(gs_samplerstate_t *samplerstate)
 	samplerstate_release(samplerstate);
 }
 
+/* Ends the running segment of the range's chain, if any, and starts the
+ * next. On a GL error the chain stops and the run's timers give no data. */
+static void timer_chain_next(struct gs_timer_range *range)
+{
+	if (range->segments)
+		glEndQuery(GL_TIME_ELAPSED);
+
+	if (range->segments == range->queries.num) {
+		GLuint query = 0;
+		glGenQueries(1, &query);
+		if (!gl_success("glGenQueries")) {
+			range->device->cur_timer_range = NULL;
+			range->run = 0;
+			return;
+		}
+		da_push_back(range->queries, &query);
+	}
+
+	glBeginQuery(GL_TIME_ELAPSED, range->queries.array[range->segments]);
+	if (!gl_success("glBeginQuery")) {
+		range->device->cur_timer_range = NULL;
+		range->run = 0;
+		return;
+	}
+	range->segments++;
+}
+
 void gs_timer_destroy(gs_timer_t *timer)
 {
 	if (!timer)
 		return;
 
-	glDeleteQueries(2, timer->queries);
-	gl_success("glDeleteQueries");
+	if (!timer->device->timer_chain) {
+		glDeleteQueries(2, timer->queries);
+		gl_success("glDeleteQueries");
+	}
 
 	bfree(timer);
 }
 
 void gs_timer_begin(gs_timer_t *timer)
 {
+	if (timer->device->timer_chain) {
+		struct gs_timer_range *range = timer->device->cur_timer_range;
+		timer->run = 0;
+		timer->end = SIZE_MAX;
+		if (!range)
+			return;
+		timer_chain_next(range);
+		if (!range->run)
+			return;
+		timer->run = range->run;
+		timer->begin = range->segments - 1;
+		return;
+	}
+
 	glQueryCounter(timer->queries[0], GL_TIMESTAMP);
 	gl_success("glQueryCounter");
 }
 
 void gs_timer_end(gs_timer_t *timer)
 {
+	if (timer->device->timer_chain) {
+		struct gs_timer_range *range = timer->device->cur_timer_range;
+		if (!range || !timer->run || range->run != timer->run) {
+			timer->run = 0;
+			return;
+		}
+		timer_chain_next(range);
+		if (range->run != timer->run) {
+			timer->run = 0;
+			return;
+		}
+		timer->end = range->segments - 1;
+		return;
+	}
+
 	glQueryCounter(timer->queries[1], GL_TIMESTAMP);
 	gl_success("glQueryCounter");
 }
 
 bool gs_timer_get_data(gs_timer_t *timer, uint64_t *ticks)
 {
+	if (timer->device->timer_chain) {
+		if (!timer->run || timer->end == SIZE_MAX || timer->end < timer->begin)
+			return false;
+		struct gs_device *device = timer->device;
+		for (size_t i = 0; i < device->timer_ranges.num; i++) {
+			struct gs_timer_range *range = device->timer_ranges.array[i];
+			if (range->run != timer->run || !range->resolved || timer->end >= range->sums.num)
+				continue;
+			*ticks = range->sums.array[timer->end] - range->sums.array[timer->begin];
+			return true;
+		}
+		return false;
+	}
+
 	GLint available = 0;
 	glGetQueryObjectiv(timer->queries[1], GL_QUERY_RESULT_AVAILABLE, &available);
 
@@ -1613,24 +1701,80 @@ bool gs_timer_get_data(gs_timer_t *timer, uint64_t *ticks)
 
 void gs_timer_range_destroy(gs_timer_range_t *range)
 {
-	UNUSED_PARAMETER(range);
+	if (!range)
+		return;
+
+	struct gs_device *device = range->device;
+	if (device->cur_timer_range == range) {
+		glEndQuery(GL_TIME_ELAPSED);
+		gl_success("glEndQuery");
+		device->cur_timer_range = NULL;
+	}
+	if (range->queries.num) {
+		glDeleteQueries((GLsizei)range->queries.num, range->queries.array);
+		gl_success("glDeleteQueries");
+	}
+	da_erase_item(device->timer_ranges, &range);
+	da_free(range->queries);
+	da_free(range->sums);
+	bfree(range);
 }
 
 void gs_timer_range_begin(gs_timer_range_t *range)
 {
-	UNUSED_PARAMETER(range);
+	struct gs_device *device = range->device;
+	if (!device->timer_chain)
+		return;
+
+	if (device->cur_timer_range)
+		gs_timer_range_end(device->cur_timer_range);
+
+	range->segments = 0;
+	range->resolved = false;
+	range->run = ++device->timer_run;
+	device->cur_timer_range = range;
+	timer_chain_next(range);
 }
 
 void gs_timer_range_end(gs_timer_range_t *range)
 {
-	UNUSED_PARAMETER(range);
+	struct gs_device *device = range->device;
+	if (!device->timer_chain || device->cur_timer_range != range)
+		return;
+
+	glEndQuery(GL_TIME_ELAPSED);
+	gl_success("glEndQuery");
+	device->cur_timer_range = NULL;
 }
 
 bool gs_timer_range_get_data(gs_timer_range_t *range, bool *disjoint, uint64_t *frequency)
 {
-	UNUSED_PARAMETER(range);
-
 	*disjoint = false;
 	*frequency = 1000000000;
+
+	struct gs_device *device = range->device;
+	if (!device->timer_chain)
+		return true;
+
+	/* A chain that still runs or stopped on an error has no data */
+	if (device->cur_timer_range == range || !range->run) {
+		*disjoint = true;
+		return true;
+	}
+
+	if (!range->resolved) {
+		da_resize(range->sums, range->segments + 1);
+		range->sums.array[0] = 0;
+		for (size_t i = 0; i < range->segments; i++) {
+			GLuint64 ns = 0;
+			glGetQueryObjectui64v(range->queries.array[i], GL_QUERY_RESULT, &ns);
+			if (!gl_success("glGetQueryObjectui64v")) {
+				*disjoint = true;
+				return true;
+			}
+			range->sums.array[i + 1] = range->sums.array[i] + ns;
+		}
+		range->resolved = true;
+	}
 	return true;
 }
