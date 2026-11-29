@@ -16,6 +16,8 @@ mod async_flag_getters;
 mod async_flag_getters_parity;
 mod async_pacing;
 mod async_pacing_parity;
+mod async_render;
+mod async_render_parity;
 mod async_rotation;
 mod async_rotation_parity;
 mod async_tick;
