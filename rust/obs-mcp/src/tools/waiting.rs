@@ -82,6 +82,8 @@ pub enum Condition {
         /// Maximum acceptable value, in the metric's units.
         value: f64,
     },
+    /// Wait until no source profiler run is active (#5944).
+    ProfilerRunEnded {},
 }
 /// One wait request.
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
@@ -120,6 +122,13 @@ pub enum LastValue {
         metric: Metric,
         /// Null if unavailable; never satisfies a threshold.
         value: Option<f64>,
+    },
+    /// Source profiler run observation.
+    Profiler {
+        /// A run is active.
+        active: bool,
+        /// Profiled frames of the run.
+        frames: u64,
     },
 }
 /// Result of one observation.

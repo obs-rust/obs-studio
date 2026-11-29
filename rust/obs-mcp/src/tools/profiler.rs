@@ -1,0 +1,202 @@
+//! Source profiler runs (#5944): start, stop, status and results over the
+//! global procs of libobs (#5939, `docs/source-profiler.md`).
+use std::rc::Rc;
+
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+use crate::server::{ToolError, ToolRegistry};
+use crate::tools::EmptyInput;
+use crate::tools::waiting::{LastValue, Observation};
+
+/// A run to start.
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ProfilerStartInput {
+    /// Also measure GPU time.
+    #[serde(default)]
+    pub gpu: bool,
+    /// Seconds to run; 0 runs until `profiler_stop`.
+    #[serde(default)]
+    pub seconds: u32,
+}
+
+/// The status of the active or the last run.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ProfilerStatus {
+    /// A run is active.
+    pub active: bool,
+    /// The run measures GPU time.
+    pub gpu: bool,
+    /// Profiled frames of the run.
+    pub frames: u64,
+    /// Whole seconds left, rounded up; null without a duration or when no
+    /// run is active.
+    pub seconds_left: Option<u64>,
+}
+
+/// One plugin's values over a run, CPU time in nanoseconds.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ProfilerPlugin {
+    /// The module's `mod_name`, or `core`.
+    pub plugin: String,
+    /// Self time of its sources' render passes per frame.
+    pub render_avg_ns: u64,
+    /// The highest such value of one frame.
+    pub render_max_ns: u64,
+    /// Tick time per frame.
+    pub tick_avg_ns: u64,
+    /// Frames in which one of its sources was over one frame interval.
+    pub late_frames: u64,
+}
+
+/// One source's values over a run, CPU time in nanoseconds.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ProfilerSource {
+    /// The name at its first profiled tick.
+    pub name: String,
+    /// The module's `mod_name`, or `core`.
+    pub plugin: String,
+    /// Self time of its render passes per frame.
+    pub render_avg_ns: u64,
+    /// The highest such value of one frame.
+    pub render_max_ns: u64,
+    /// Tick time per frame.
+    pub tick_avg_ns: u64,
+    /// Frames in which it was over one frame interval.
+    pub late_frames: u64,
+    /// The source was removed during the run.
+    pub removed: bool,
+}
+
+/// The results of the active or the last run, highest render time first.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ProfilerResults {
+    /// A run is active.
+    pub active: bool,
+    /// Profiled frames of the run.
+    pub frames: u64,
+    /// Per plugin.
+    pub plugins: Vec<ProfilerPlugin>,
+    /// Per source.
+    pub sources: Vec<ProfilerSource>,
+}
+
+/// Backend seam over libobs's run procs.
+pub trait ProfilerBackend {
+    /// Starts or restarts a run and returns its status.
+    /// # Errors
+    /// Reports a duration without a frame rate (207) or a missing proc.
+    fn profiler_start(&self, request: ProfilerStartInput) -> Result<ProfilerStatus, ToolError>;
+    /// Stops the active run and returns its status.
+    /// # Errors
+    /// Reports a missing proc.
+    fn profiler_stop(&self, request: EmptyInput) -> Result<ProfilerStatus, ToolError>;
+    /// The status of the active or last run.
+    /// # Errors
+    /// Reports a missing proc or unreadable JSON.
+    fn profiler_status(&self, request: EmptyInput) -> Result<ProfilerStatus, ToolError>;
+    /// The results of the active or last run.
+    /// # Errors
+    /// Reports a missing proc or unreadable JSON.
+    fn profiler_results(&self, request: EmptyInput) -> Result<ProfilerResults, ToolError>;
+}
+
+/// The status proc's JSON.
+/// # Errors
+/// 702 when the JSON does not have the fields of `docs/source-profiler.md`.
+pub fn parse_status(json: &str) -> Result<ProfilerStatus, ToolError> {
+    serde_json::from_str(json)
+        .map_err(|e| ToolError::processing(format!("source profiler status: {e}")))
+}
+
+/// The results proc's JSON.
+/// # Errors
+/// 702 when the JSON does not have the fields of `docs/source-profiler.md`.
+pub fn parse_results(json: &str) -> Result<ProfilerResults, ToolError> {
+    serde_json::from_str(json)
+        .map_err(|e| ToolError::processing(format!("source profiler results: {e}")))
+}
+
+/// `wait_for ProfilerRunEnded`: satisfied when no run is active.
+#[must_use]
+pub fn run_ended(status: &ProfilerStatus) -> Observation {
+    Observation {
+        satisfied: !status.active,
+        value: LastValue::Profiler {
+            active: status.active,
+            frames: status.frames,
+        },
+    }
+}
+
+typed_tool!(
+    ProfilerStart,
+    "profiler_start",
+    ProfilerBackend,
+    ProfilerStartInput,
+    ProfilerStatus,
+    IDEMPOTENT,
+    "profiler start: start a source profiler run (seconds 0 runs until profiler_stop); a start restarts the active run.",
+    |backend, input| { backend.profiler_start(input) }
+);
+
+typed_tool!(
+    ProfilerStop,
+    "profiler_stop",
+    ProfilerBackend,
+    EmptyInput,
+    ProfilerStatus,
+    IDEMPOTENT,
+    "profiler stop: end the active source profiler run; its results stay.",
+    |backend, input| { backend.profiler_stop(input) }
+);
+
+typed_tool!(
+    ProfilerGetStatus,
+    "profiler_status",
+    ProfilerBackend,
+    EmptyInput,
+    ProfilerStatus,
+    READ_ONLY,
+    "profiler status: the active or last source profiler run.",
+    |backend, input| { backend.profiler_status(input) }
+);
+
+typed_tool!(
+    ProfilerGetResults,
+    "profiler_results",
+    ProfilerBackend,
+    EmptyInput,
+    ProfilerResults,
+    READ_ONLY,
+    "profiler results: per plugin and per source CPU time of the active or last run.",
+    |backend, input| { backend.profiler_results(input) }
+);
+
+/// Registers the profiler tools.
+pub fn register(registry: &mut ToolRegistry, backend: &Rc<dyn ProfilerBackend>) {
+    registry.register(Box::new(ProfilerStart {
+        backend: Rc::clone(backend),
+    }));
+    registry.register(Box::new(ProfilerStop {
+        backend: Rc::clone(backend),
+    }));
+    registry.register(Box::new(ProfilerGetStatus {
+        backend: Rc::clone(backend),
+    }));
+    registry.register(Box::new(ProfilerGetResults {
+        backend: Rc::clone(backend),
+    }));
+}
+
+/// Generated tool contracts.
+#[must_use]
+pub fn schemas() -> Vec<serde_json::Value> {
+    vec![
+        crate::server::tool_schema::<ProfilerStart>(),
+        crate::server::tool_schema::<ProfilerStop>(),
+        crate::server::tool_schema::<ProfilerGetStatus>(),
+        crate::server::tool_schema::<ProfilerGetResults>(),
+    ]
+}

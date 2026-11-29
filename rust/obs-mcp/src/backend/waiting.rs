@@ -53,6 +53,12 @@ impl WaitBackend for ObsBackend {
                     },
                 )
             }
+            Condition::ProfilerRunEnded {} => {
+                let status =
+                    crate::tools::profiler::ProfilerBackend::profiler_status(self, EmptyInput {})?;
+                let observation = crate::tools::profiler::run_ended(&status);
+                (observation.satisfied, observation.value)
+            }
             Condition::MediaState { name, state } => {
                 let current = Source::by_name(name).map(|source| source.media().state);
                 (current == Some(*state), LastValue::Media { state: current })

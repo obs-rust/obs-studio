@@ -1,0 +1,178 @@
+//! Source profiler run tools (#5944) over a fake backend; no additional
+//! test executable.
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+
+use obs_mcp::server::{Server, ToolError, ToolRegistry};
+use obs_mcp::tools::EmptyInput;
+use obs_mcp::tools::profiler::{
+    ProfilerBackend, ProfilerPlugin, ProfilerResults, ProfilerSource, ProfilerStartInput,
+    ProfilerStatus, parse_results, parse_status, register, run_ended,
+};
+use obs_mcp::tools::waiting::LastValue;
+use serde_json::{Value, json};
+
+/// The JSON the procs of #5939 return (`docs/source-profiler.md`).
+const STATUS: &str = r#"{"active":true,"gpu":false,"frames":120,"seconds_left":6}"#;
+const RESULTS: &str = concat!(
+    r#"{"active":false,"frames":2,"plugins":[{"plugin":"distroav","render_avg_ns":3000000,"#,
+    r#""render_max_ns":4000000,"tick_avg_ns":100000,"late_frames":1}],"sources":[{"name":"Cam \"2\"","#,
+    r#""plugin":"distroav","render_avg_ns":3000000,"render_max_ns":4000000,"tick_avg_ns":100000,"#,
+    r#""late_frames":1,"removed":true}]}"#
+);
+
+#[derive(Default)]
+struct Fake {
+    no_frame_rate: bool,
+    started: RefCell<Vec<(bool, u32)>>,
+    active: Cell<bool>,
+}
+
+impl ProfilerBackend for Fake {
+    fn profiler_start(&self, request: ProfilerStartInput) -> Result<ProfilerStatus, ToolError> {
+        if self.no_frame_rate && request.seconds != 0 {
+            return Err(ToolError::not_ready("no frame rate"));
+        }
+        self.started
+            .borrow_mut()
+            .push((request.gpu, request.seconds));
+        self.active.set(true);
+        self.profiler_status(EmptyInput {})
+    }
+    fn profiler_stop(&self, request: EmptyInput) -> Result<ProfilerStatus, ToolError> {
+        self.active.set(false);
+        self.profiler_status(request)
+    }
+    fn profiler_status(&self, _: EmptyInput) -> Result<ProfilerStatus, ToolError> {
+        Ok(ProfilerStatus {
+            active: self.active.get(),
+            ..ProfilerStatus::default()
+        })
+    }
+    fn profiler_results(&self, _: EmptyInput) -> Result<ProfilerResults, ToolError> {
+        parse_results(RESULTS)
+    }
+}
+
+fn rpc(server: &mut Server, name: &str, arguments: Value) -> Value {
+    let request = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":name,"arguments":arguments}}).to_string()+"\n";
+    let mut output = Vec::new();
+    server.serve(request.as_bytes(), &mut output).unwrap();
+    serde_json::from_slice(&output).unwrap()
+}
+
+fn server(fake: Fake) -> (Server, Rc<Fake>) {
+    let fake = Rc::new(fake);
+    let backend: Rc<dyn ProfilerBackend> = Rc::clone(&fake) as _;
+    let mut tools = ToolRegistry::new();
+    register(&mut tools, &backend);
+    assert_eq!(tools.list()["tools"].as_array().unwrap().len(), 4);
+    (Server::with_tools(tools), fake)
+}
+
+#[test]
+fn the_procs_json_parses_into_typed_values() {
+    assert_eq!(
+        parse_status(STATUS).unwrap(),
+        ProfilerStatus {
+            active: true,
+            gpu: false,
+            frames: 120,
+            seconds_left: Some(6),
+        }
+    );
+    assert_eq!(
+        parse_status(r#"{"active":false,"gpu":false,"frames":0,"seconds_left":null}"#)
+            .unwrap()
+            .seconds_left,
+        None
+    );
+    assert_eq!(
+        parse_results(RESULTS).unwrap(),
+        ProfilerResults {
+            active: false,
+            frames: 2,
+            plugins: vec![ProfilerPlugin {
+                plugin: "distroav".into(),
+                render_avg_ns: 3_000_000,
+                render_max_ns: 4_000_000,
+                tick_avg_ns: 100_000,
+                late_frames: 1,
+            }],
+            sources: vec![ProfilerSource {
+                name: "Cam \"2\"".into(),
+                plugin: "distroav".into(),
+                render_avg_ns: 3_000_000,
+                render_max_ns: 4_000_000,
+                tick_avg_ns: 100_000,
+                late_frames: 1,
+                removed: true,
+            }],
+        }
+    );
+    // A proc that changed its fields is a processing failure (702).
+    assert_eq!(parse_status(r#"{"running":true}"#).unwrap_err().code, 702);
+}
+
+#[test]
+fn the_tools_start_stop_and_read_a_run() {
+    let (mut server, fake) = server(Fake::default());
+    let started = rpc(&mut server, "profiler_start", json!({}));
+    assert_eq!(started["result"]["isError"], false);
+    assert_eq!(started["result"]["structuredContent"]["active"], true);
+    rpc(
+        &mut server,
+        "profiler_start",
+        json!({"gpu": true, "seconds": 600}),
+    );
+    assert_eq!(
+        *fake.started.borrow(),
+        [(false, 0), (true, 600)],
+        "defaults, then both"
+    );
+    let stopped = rpc(&mut server, "profiler_stop", json!({}));
+    assert_eq!(stopped["result"]["structuredContent"]["active"], false);
+    let results = rpc(&mut server, "profiler_results", json!({}));
+    let content = &results["result"]["structuredContent"];
+    assert_eq!(content["frames"], 2);
+    assert_eq!(content["plugins"][0]["plugin"], "distroav");
+    assert_eq!(content["sources"][0]["removed"], true);
+    assert_eq!(
+        rpc(&mut server, "profiler_start", json!({"typo": 1}))["error"]["code"],
+        -32602,
+        "unknown fields are rejected"
+    );
+}
+
+#[test]
+fn a_duration_without_a_frame_rate_is_not_ready() {
+    let (mut server, _) = server(Fake {
+        no_frame_rate: true,
+        ..Fake::default()
+    });
+    let response = rpc(&mut server, "profiler_start", json!({"seconds": 10}));
+    assert_eq!(response["result"]["isError"], true);
+    assert_eq!(response["result"]["structuredContent"]["code"], 207);
+}
+
+#[test]
+fn wait_for_a_run_end_is_satisfied_when_no_run_is_active() {
+    let running = run_ended(&ProfilerStatus {
+        active: true,
+        frames: 40,
+        ..ProfilerStatus::default()
+    });
+    assert!(!running.satisfied);
+    assert!(matches!(
+        running.value,
+        LastValue::Profiler {
+            active: true,
+            frames: 40
+        }
+    ));
+    let ended = run_ended(&ProfilerStatus {
+        frames: 300,
+        ..ProfilerStatus::default()
+    });
+    assert!(ended.satisfied);
+}
