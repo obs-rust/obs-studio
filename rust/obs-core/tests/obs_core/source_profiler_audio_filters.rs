@@ -191,7 +191,10 @@ fn a_run_counts_the_time_in_each_audio_filter() {
         calls: 30,
         max_ns: 400_000,
     });
-    assert_eq!(plugin(&r.plugins, "obs-filters").audio_filter, plugin_filters);
+    assert_eq!(
+        plugin(&r.plugins, "obs-filters").audio_filter,
+        plugin_filters
+    );
     assert_eq!(plugin(&r.plugins, "browser").audio_filter, None);
     let (_, totals) = p.plugin_totals();
     assert_eq!(plugin(&totals, "obs-filters").audio_filter, plugin_filters);
@@ -260,7 +263,10 @@ fn a_removed_filter_keeps_its_audio_filter_time() {
     let noise = source(&r, "Noise Suppression");
     assert!(noise.removed);
     assert_eq!(noise.audio_filter.map(|f| f.calls), Some(20));
-    assert_eq!(source(&r, "Compressor").audio_filter.map(|f| f.calls), Some(10));
+    assert_eq!(
+        source(&r, "Compressor").audio_filter.map(|f| f.calls),
+        Some(10)
+    );
 }
 
 #[test]

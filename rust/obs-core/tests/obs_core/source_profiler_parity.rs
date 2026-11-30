@@ -52,9 +52,9 @@ use obs_core::ffi::source_profiler::{
     source_profiler_source_tick_start,
 };
 use obs_core::source_profiler::{
-    AsyncCounters, AudioCounters, AudioFilterCounters, CircleBuf, Entry, FRAME_BUFFER_SIZE, Fill, Handle, Host,
-    LATE_WINDOW_SECONDS, ProfilerResult, RangeData, SourceLabel, SourceProfiler, calculate_fps,
-    calculate_render, calculate_tick, results_json, status_json,
+    AsyncCounters, AudioCounters, AudioFilterCounters, CircleBuf, Entry, FRAME_BUFFER_SIZE, Fill,
+    Handle, Host, LATE_WINDOW_SECONDS, ProfilerResult, RangeData, SourceLabel, SourceProfiler,
+    calculate_fps, calculate_render, calculate_tick, results_json, status_json,
 };
 use proptest::prelude::*;
 
