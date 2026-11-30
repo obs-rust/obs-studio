@@ -63,32 +63,11 @@ extern char *find_libobs_data_file(const char *file);
  * obs_source_create_internal_init() (no EXPORT). */
 bool obs_source_create_internal_init(struct obs_source *source);
 
-static void obs_source_init_finalize(struct obs_source *source, obs_canvas_t *canvas)
-{
-	if (is_audio_source(source)) {
-		pthread_mutex_lock(&obs->data.audio_sources_mutex);
-
-		source->next_audio_source = obs->data.first_audio_source;
-		source->prev_next_audio_source = &obs->data.first_audio_source;
-		if (obs->data.first_audio_source)
-			obs->data.first_audio_source->prev_next_audio_source = &source->next_audio_source;
-		obs->data.first_audio_source = source;
-
-		pthread_mutex_unlock(&obs->data.audio_sources_mutex);
-	}
-
-	if (!source->context.private) {
-		if (requires_canvas(source)) {
-			obs_canvas_insert_source(canvas, source);
-		} else {
-			obs_context_data_insert_name(&source->context, &obs->data.sources_mutex,
-						     &obs->data.public_sources);
-		}
-	} else if (requires_canvas(source)) {
-		source->canvas = obs_canvas_get_weak_canvas(canvas);
-	}
-	obs_context_data_insert_uuid(&source->context, &obs->data.sources_mutex, &obs->data.sources);
-}
+/* obs_source_init_finalize(), which puts a created source in the audio
+ * source list, the public name list or its canvas, and the UUID list, is
+ * in obs-source-init-finalize.c.h (#5990), reached through the hidden
+ * wrapper obs_source_create_internal_finalize() (no EXPORT). */
+void obs_source_create_internal_finalize(struct obs_source *source, obs_canvas_t *canvas);
 
 /* The hotkey callbacks obs_source_init_audio_hotkeys() registers
  * (obs-source-audio-hotkeys.c.h), static in the registration files of this
@@ -188,7 +167,7 @@ static obs_source_t *obs_source_create_internal(const char *id, const char *name
 	/* audio deduplication initialization */
 	source->audio_is_duplicated = false;
 
-	obs_source_init_finalize(source, canvas);
+	obs_source_create_internal_finalize(source, canvas);
 	if (!private) {
 		if (canvas)
 			obs_source_dosignal_canvas(source, canvas, "source_create_canvas", NULL);
