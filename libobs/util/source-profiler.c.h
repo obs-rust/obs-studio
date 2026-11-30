@@ -537,6 +537,11 @@ void source_profiler_render_end(void)
 	gs_leave_context();
 }
 
+bool source_profiler_measures_filters(void)
+{
+	return os_atomic_load_bool(&enable_next);
+}
+
 void source_profiler_frame_begin(void)
 {
 	if (!sp_enabled && enable_next)

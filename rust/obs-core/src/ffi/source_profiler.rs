@@ -434,6 +434,12 @@ pub extern "C" fn source_profiler_frame_collect() {
     PROFILER.frame_collect(&LibobsHost);
 }
 
+/// Same contract as C `source_profiler_measures_filters` (#6015).
+#[unsafe(no_mangle)]
+pub extern "C" fn source_profiler_measures_filters() -> bool {
+    PROFILER.measures_filters()
+}
+
 /// Same contract as C `source_profiler_async_frame_received`.
 #[unsafe(no_mangle)]
 pub extern "C" fn source_profiler_async_frame_received(source: *mut c_void) {

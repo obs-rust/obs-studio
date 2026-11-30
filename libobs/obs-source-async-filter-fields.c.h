@@ -64,7 +64,7 @@ struct obs_source_frame *obs_source_async_filter_video(obs_source_t *filter, str
 struct obs_audio_data *obs_source_async_filter_audio(obs_source_t *filter, struct obs_audio_data *in);
 struct obs_audio_data *obs_source_async_filter_audio(obs_source_t *filter, struct obs_audio_data *in)
 {
-	return filter->info.filter_audio(filter->context.data, in);
+	return obs_source_call_filter_audio(filter, in);
 }
 
 /* The source profiler's reader of a filter's audio filter counters (#6015),

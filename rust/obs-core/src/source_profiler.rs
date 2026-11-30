@@ -1616,6 +1616,13 @@ impl SourceProfiler {
         self.enabled.load(Ordering::Relaxed)
     }
 
+    /// `source_profiler_measures_filters` (#6015): the profiler is on or
+    /// turns on at the next frame, so `filter_audio` calls are timed. Any
+    /// thread.
+    pub fn measures_filters(&self) -> bool {
+        self.enable_next.load(Ordering::Relaxed)
+    }
+
     /// GPU timing is on (`gpu_enabled`).
     pub fn is_gpu_enabled(&self) -> bool {
         self.gpu_enabled.load(Ordering::Relaxed)
