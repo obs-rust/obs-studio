@@ -18,9 +18,8 @@
     clippy::unreachable
 )]
 
-use crate::source_filter_chain::{
-    Route, Target, edge_move, move_route, same_kind, target_of, walk_step,
-};
+use crate::filter_targets::{FilterTargets, reorder_filter_targets};
+use crate::source_filter_chain::{Route, edge_move, move_route, same_kind, walk_step};
 use core::ffi::CStr;
 
 /// The public function named in the NULL diagnostics.
@@ -135,16 +134,25 @@ fn walk<C: FilterChain>(source: &C, filter: C::Filter, idx: usize, up: bool) -> 
     }
 }
 
-/// The retarget of `reorder_filter_targets()`: each filter, from the first,
-/// targets the next one, the last one the source.
+/// The retarget of `reorder_filter_targets()` ([`crate::filter_targets`]):
+/// each filter, from the first, targets the next one, the last one the
+/// source.
 fn retarget<C: FilterChain>(source: &C) {
-    let mut i = 0;
-    while i < source.count() {
-        let target = match target_of(i, source.count()) {
-            Target::Source => None,
-            Target::Filter => Some(source.filter(i.wrapping_add(1))),
-        };
-        source.set_target(source.filter(i), target);
-        i = i.wrapping_add(1);
+    reorder_filter_targets(&Targets(source));
+}
+
+/// A [`FilterChain`]'s list as [`FilterTargets`].
+struct Targets<'a, C>(&'a C);
+
+impl<C: FilterChain> FilterTargets for Targets<'_, C> {
+    type Filter = C::Filter;
+    fn count(&self) -> usize {
+        self.0.count()
+    }
+    fn filter(&self, index: usize) -> C::Filter {
+        self.0.filter(index)
+    }
+    fn set_target(&self, filter: C::Filter, target: Option<C::Filter>) {
+        self.0.set_target(filter, target);
     }
 }

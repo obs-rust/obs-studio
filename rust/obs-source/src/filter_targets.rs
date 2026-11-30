@@ -20,6 +20,8 @@
     clippy::unreachable
 )]
 
+use crate::source_filter_chain::{Target, target_of};
+
 /// What the retarget reads and writes of a live source's filter list, in
 /// the order it asks.
 pub trait FilterTargets {
@@ -40,6 +42,13 @@ pub trait FilterTargets {
 /// filter it is written to. No filters: nothing is read past the count or
 /// written.
 pub fn reorder_filter_targets<C: FilterTargets + ?Sized>(source: &C) {
-    let _ = source;
-    todo!("#6021 GREEN")
+    let mut i: usize = 0;
+    while i < source.count() {
+        let target = match target_of(i, source.count()) {
+            Target::Source => None,
+            Target::Filter => Some(source.filter(i.wrapping_add(1))),
+        };
+        source.set_target(source.filter(i), target);
+        i = i.wrapping_add(1);
+    }
 }
