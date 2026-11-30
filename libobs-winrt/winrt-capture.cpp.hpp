@@ -458,7 +458,14 @@ try {
 }
 
 extern "C" EXPORT struct winrt_capture *winrt_capture_init_window(BOOL cursor, HWND window, BOOL client_area,
-								  BOOL include_secondary_windows, BOOL force_sdr)
+								  BOOL force_sdr)
+{
+	/* The 4-argument ABI existing plugins resolve: no secondary windows. */
+	return winrt_capture_init_internal(cursor, window, client_area, false, force_sdr, NULL);
+}
+
+extern "C" EXPORT struct winrt_capture *winrt_capture_init_window_ex(BOOL cursor, HWND window, BOOL client_area,
+								     BOOL force_sdr, BOOL include_secondary_windows)
 {
 	return winrt_capture_init_internal(cursor, window, client_area, include_secondary_windows, force_sdr, NULL);
 }

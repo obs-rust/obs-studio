@@ -29,7 +29,9 @@ typedef BOOL (*PFN_winrt_capture_supported)();
 typedef BOOL (*PFN_winrt_capture_cursor_toggle_supported)();
 typedef BOOL (*PFN_winrt_capture_secondary_windows_supported)();
 typedef struct winrt_capture *(*PFN_winrt_capture_init_window)(BOOL cursor, HWND window, BOOL client_area,
-							       BOOL include_secondary_windows, BOOL force_sdr);
+							       BOOL force_sdr);
+typedef struct winrt_capture *(*PFN_winrt_capture_init_window_ex)(BOOL cursor, HWND window, BOOL client_area,
+								  BOOL force_sdr, BOOL include_secondary_windows);
 typedef void (*PFN_winrt_capture_free)(struct winrt_capture *capture);
 
 typedef BOOL (*PFN_winrt_capture_active)(const struct winrt_capture *capture);
@@ -44,6 +46,7 @@ struct winrt_exports {
 	PFN_winrt_capture_cursor_toggle_supported winrt_capture_cursor_toggle_supported;
 	PFN_winrt_capture_secondary_windows_supported winrt_capture_secondary_windows_supported;
 	PFN_winrt_capture_init_window winrt_capture_init_window;
+	PFN_winrt_capture_init_window_ex winrt_capture_init_window_ex;
 	PFN_winrt_capture_free winrt_capture_free;
 	PFN_winrt_capture_active winrt_capture_active;
 	PFN_winrt_capture_show_cursor winrt_capture_show_cursor;
@@ -282,6 +285,11 @@ static bool load_winrt_imports(struct winrt_exports *exports, void *module, cons
 	WINRT_IMPORT(winrt_capture_cursor_toggle_supported);
 	WINRT_IMPORT(winrt_capture_secondary_windows_supported);
 	WINRT_IMPORT(winrt_capture_init_window);
+	/* Optional, added with the secondary-windows option (#5945): older
+	 * libobs-winrt builds do not export it, and the 4-argument call above
+	 * stays the fallback. */
+	exports->winrt_capture_init_window_ex =
+		(PFN_winrt_capture_init_window_ex)os_dlsym(module, "winrt_capture_init_window_ex");
 	WINRT_IMPORT(winrt_capture_free);
 	WINRT_IMPORT(winrt_capture_active);
 	WINRT_IMPORT(winrt_capture_show_cursor);
@@ -443,7 +451,8 @@ static void update_settings_visibility(obs_properties_t *props, struct window_ca
 	const bool wgc_options = method == METHOD_WGC;
 
 	const bool wgc_cursor_toggle = wgc_options && wc->exports.winrt_capture_cursor_toggle_supported();
-	const bool wgc_secondary_windows = wgc_options && wc->exports.winrt_capture_secondary_windows_supported();
+	const bool wgc_secondary_windows = wgc_options && wc->exports.winrt_capture_init_window_ex &&
+					   wc->exports.winrt_capture_secondary_windows_supported();
 
 	obs_property_t *p = obs_properties_get(props, "cursor");
 	obs_property_set_visible(p, bitblt_options || wgc_cursor_toggle);
@@ -767,10 +776,13 @@ static void wc_tick(void *data, float seconds)
 	} else if (wc->method == METHOD_WGC) {
 		if (wc->window && (wc->capture_winrt == NULL)) {
 			if (!wc->previously_failed) {
-				wc->capture_winrt = wc->exports.winrt_capture_init_window(wc->cursor, wc->window,
-											  wc->client_area,
-											  wc->include_secondary_windows,
-											  wc->force_sdr);
+				wc->capture_winrt =
+					wc->exports.winrt_capture_init_window_ex
+						? wc->exports.winrt_capture_init_window_ex(
+							  wc->cursor, wc->window, wc->client_area, wc->force_sdr,
+							  wc->include_secondary_windows)
+						: wc->exports.winrt_capture_init_window(wc->cursor, wc->window,
+											wc->client_area, wc->force_sdr);
 
 				if (!wc->capture_winrt) {
 					wc->previously_failed = true;
@@ -890,6 +902,7 @@ struct obs_source_info window_capture_info = {
 #undef TEXT_MATCH_CLASS
 #undef TEXT_MATCH_EXE
 #undef TEXT_CAPTURE_CURSOR
+#undef TEXT_INCLUDE_SECONDARY_WINDOWS
 #undef TEXT_COMPATIBILITY
 #undef TEXT_CLIENT_AREA
 #undef TEXT_FORCE_SDR
