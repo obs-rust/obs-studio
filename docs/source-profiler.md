@@ -6,7 +6,7 @@ The source profiler measures how long each source takes to tick and to render, o
 
 The app turns it on only with a **run** (below): Plugin Manager → Performance, obs-websocket or obs-mcp starts and stops a period of profiling. A run with no duration measures until it is stopped. Each run says whether it measures GPU time; the app saves no profiler setting (#5956).
 
-- **Plugin Manager → Performance:** starts and stops a run, and shows its results by plugin with the sources under each one (#5952). It shows a run that a client started too. **Also measure GPU time** starts the run with GPU timing; the **Avg GPU** column shows when the results have GPU time (#5957). The **Max queued** and **Dropped** columns show when a source has a frame queue, and a source row's tooltip has its frame rates (#5992).
+- **Plugin Manager → Performance:** starts and stops a run, and shows its results by plugin with the sources under each one (#5952). It shows a run that a client started too. **Also measure GPU time** starts the run with GPU timing; the **Avg GPU** column shows when the results have GPU time (#5957). The **Max queued** and **Dropped** columns show when a source has a frame queue, and a source row's tooltip has its frame rates (#5992). The **Max audio** and **Audio issues** columns show when a source has audio (#5996).
 
 libobs also keeps `source_profiler_enable()` and `source_profiler_gpu_enable()` (the upstream API) for code that turns the profiler on for the whole session. The profiler is on while that setting or an active run asks for it, and GPU timing likewise. A run does not change the setting. When a run ends, the profiler goes back to what the setting asks for. A change applies at the next frame.
 
@@ -14,7 +14,7 @@ libobs also keeps `source_profiler_enable()` and `source_profiler_gpu_enable()` 
 
 - One line when a run starts and one when it ends (#5956): `Source profiler run: started (300 s, CPU)` (or `until stopped`, `CPU and GPU`), then `… stopped after N profiled frames`, `… finished after N profiled frames` or `… stopped at shutdown after N profiled frames`. A start that fails, or a stop without an active run, writes nothing.
 - A warning when a source takes longer than one frame in its tick or its own render, at most once a minute for each source and phase (#5903).
-- At `obs_shutdown()`, one block with each plugin's totals over the profiled frames of the session (#5936). A plugin with GPU frames also gets `gpu render X ms per frame (max Y ms) over N frames`, and the header says `GPU time where measured` (#5957). A plugin whose async sources dropped or refused frames gets `N dropped and M refused frames` (#5992).
+- At `obs_shutdown()`, one block with each plugin's totals over the profiled frames of the session (#5936). A plugin with GPU frames also gets `gpu render X ms per frame (max Y ms) over N frames`, and the header says `GPU time where measured` (#5957). A plugin whose async sources dropped or refused frames gets `N dropped and M refused frames` (#5992). A plugin whose sources needed audio buffering, dropped audio or restarted gets `audio: X ms buffering added, Y ms dropped, N restarts` (#5996).
 
 ## Runs
 
@@ -77,3 +77,8 @@ At the end of a timed run the vendor emits the vendor event `SourceProfilerRunFi
   - `input_fps_milli` and `rendered_fps_milli`: frames the source sent, and frames drawn (a new frame on screen), per second in thousandths, over the source's profiled frames at the run's frame rate.
   - A plugin row has `queue_max`, `dropped_frames` and `refused_frames` of its async sources: the highest queue, and the sums.
   - The averages and rates are integer thousandths, so every value in the JSON is an integer.
+- **Audio queue (#5996)**, on the rows of input sources with their own audio only (not scenes or transitions), and only with an audio output:
+  - `audio_queued_avg_ns` (source rows) and `audio_queued_max_ns`: the audio that waited in the source's input buffer after each mix, read after each tick.
+  - `audio_buffering_added_ns`: the audio buffering libobs added because this source's audio came late (the source the log line "adding N milliseconds of audio buffering" names). Buffering delays all audio.
+  - `audio_dropped_ns`: audio libobs dropped because the source lagged beyond the buffering. `audio_restarts`: the times libobs restarted the source's audio ("audio is lagging … Restarting source audio").
+  - A plugin row has the highest buffered audio of its sources and the sums of the rest.

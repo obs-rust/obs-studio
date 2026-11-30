@@ -2028,8 +2028,9 @@ async def profiler_queue_run(c, server):
     clip = os.path.join(server.home, "profiler-clip.mkv")
     subprocess.run([ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
                     "-f", "lavfi", "-i", "testsrc2=s=320x180:r=30:d=10",
+                    "-f", "lavfi", "-i", "sine=frequency=1000:sample_rate=48000:duration=10",
                     "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p",
-                    clip], check=True)
+                    "-c:a", "aac", "-b:a", "128k", clip], check=True)
     r = await c.request("CreateInput", {
         "sceneName": "T4Profiler", "inputName": "T4ProfilerClip",
         "inputKind": "ffmpeg_source",
@@ -2053,6 +2054,12 @@ async def profiler_queue_run(c, server):
     check("profiler:the media source has its frame queue",
           code == STATUS_SUCCESS and all(isinstance(clip_row.get(k), int) for k in keys)
           and clip_row.get("input_fps_milli", 0) > 0,
+          json.dumps(clip_row)[:600])
+    # The audio queue (obs-rust/obs-studio#5996): the clip has sound.
+    audio_keys = ("audio_queued_avg_ns", "audio_queued_max_ns", "audio_buffering_added_ns",
+                  "audio_dropped_ns", "audio_restarts")
+    check("profiler:the media source has its audio queue",
+          all(isinstance(clip_row.get(k), int) for k in audio_keys),
           json.dumps(clip_row)[:600])
     check("profiler:the color source has no frame queue",
           bool(color_row) and "queue_max" not in color_row, json.dumps(color_row)[:400])
