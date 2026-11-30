@@ -35,7 +35,7 @@ pub struct ProfilerStatus {
     pub seconds_left: Option<u64>,
 }
 
-/// One plugin's values over a run, CPU time in nanoseconds.
+/// One plugin's values over a run, times in nanoseconds.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ProfilerPlugin {
     /// The module's `mod_name`, or `core`.
@@ -44,13 +44,21 @@ pub struct ProfilerPlugin {
     pub render_avg_ns: u64,
     /// The highest such value of one frame.
     pub render_max_ns: u64,
+    /// GPU self time per frame (#5957), over the frames with a GPU value;
+    /// absent when the run had none (no GPU timing, or a renderer without
+    /// GPU timers).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gpu_render_avg_ns: Option<u64>,
+    /// The highest such value of one frame.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gpu_render_max_ns: Option<u64>,
     /// Tick time per frame.
     pub tick_avg_ns: u64,
     /// Frames in which one of its sources was over one frame interval.
     pub late_frames: u64,
 }
 
-/// One source's values over a run, CPU time in nanoseconds.
+/// One source's values over a run, times in nanoseconds.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ProfilerSource {
     /// The name at its first profiled tick.
@@ -61,6 +69,14 @@ pub struct ProfilerSource {
     pub render_avg_ns: u64,
     /// The highest such value of one frame.
     pub render_max_ns: u64,
+    /// GPU self time per frame (#5957), over the frames with a GPU value;
+    /// absent when the run had none (no GPU timing, or a renderer without
+    /// GPU timers).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gpu_render_avg_ns: Option<u64>,
+    /// The highest such value of one frame.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gpu_render_max_ns: Option<u64>,
     /// Tick time per frame.
     pub tick_avg_ns: u64,
     /// Frames in which it was over one frame interval.
