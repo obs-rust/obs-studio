@@ -84,6 +84,7 @@ mod item_alignment_setter;
 mod item_bounds_setters;
 mod item_crop_getter;
 mod item_crop_setter;
+mod item_set_info2;
 #[allow(unsafe_code)]
 mod item_transform_getters_parity;
 
