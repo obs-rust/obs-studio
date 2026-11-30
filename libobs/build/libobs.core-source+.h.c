@@ -108,6 +108,7 @@
 #include "libobs/obs-source-identity-getter-fields.c.h"
 #include "libobs/obs-source-info-lookup-fields.c.h"
 #include "libobs/obs-source-init-context-fields.c.h"
+#include "libobs/obs-source-init.c.h"
 #include "libobs/obs-source-interaction-fields.c.h"
 #include "libobs/obs-source-media-actions-fields.c.h"
 #include "libobs/obs-source-media-controls-fields.c.h"
