@@ -114,6 +114,27 @@ pub struct AudioTotal {
     pub restarts: u64,
 }
 
+/// The audio filter counters of a filter with `filter_audio` (#6015), as
+/// `struct obs_source_audio_filter_counters`: running totals that wrap at
+/// 2^32 of the ns its `filter_audio` calls took and of the calls, and the
+/// slowest call since the counters were read before.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct AudioFilterCounters {
+    pub ns: u32,
+    pub calls: u32,
+    pub max_ns: u32,
+}
+
+/// The time in a filter's `filter_audio` calls over a run, or of a
+/// plugin's filters over a run or a session (#6015): the ns summed, the
+/// calls, and the slowest call in ns.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct AudioFilterTotal {
+    pub ns: u64,
+    pub calls: u64,
+    pub max_ns: u64,
+}
+
 /// The frame queue of an async video source over a run or a session
 /// (#5992): the frames it was collected in, the queued frames summed and
 /// the highest, the frames it output and that were drawn, and the frames
@@ -176,6 +197,12 @@ pub trait Host {
     /// `obs_source_profiler_audio_counters` (#5996): the audio queue
     /// counters of an input source with audio, `None` for any other source.
     fn audio_counters(&self, _source: Handle) -> Option<AudioCounters> {
+        None
+    }
+    /// `obs_source_profiler_audio_filter_counters` (#6015): the audio
+    /// filter counters of a filter with `filter_audio`, `None` for any
+    /// other source.
+    fn audio_filter_counters(&self, _source: Handle) -> Option<AudioFilterCounters> {
         None
     }
     /// The "GPU Timers were disjoint, discarding samples." warning.
@@ -266,6 +293,9 @@ pub struct SourceTotal {
     pub queue: Option<QueueTotal>,
     /// The audio queue (#5996); `None` without a source with audio.
     pub audio: Option<AudioTotal>,
+    /// The time in `filter_audio` (#6015); `None` without a filter with
+    /// `filter_audio`.
+    pub audio_filter: Option<AudioFilterTotal>,
     /// The source was removed during the run.
     pub removed: bool,
 }
@@ -756,6 +786,9 @@ pub struct PluginTotal {
     pub queue: Option<QueueTotal>,
     /// The audio queue (#5996); `None` without a source with audio.
     pub audio: Option<AudioTotal>,
+    /// The time in `filter_audio` (#6015); `None` without a filter with
+    /// `filter_audio`.
+    pub audio_filter: Option<AudioFilterTotal>,
 }
 
 /// The block [`SourceProfiler::free`] writes at `obs_shutdown()`: a header

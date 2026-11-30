@@ -95,6 +95,12 @@ unsafe extern "C" {
         restarts: u32,
     );
     pub fn oracle_sp_set_audio_rate(sample_rate: u32);
+    pub fn oracle_sp_source_set_audio_filter_counters(
+        source: *mut c_void,
+        ns: u32,
+        calls: u32,
+        max_ns: u32,
+    );
     pub fn oracle_sp_source_set_async_counters(
         source: *mut c_void,
         queued: u32,
