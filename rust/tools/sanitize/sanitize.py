@@ -83,8 +83,15 @@ FFMPEG_LIBRARY = re.compile(r"FFmpeg::\w+|OBS::media-playback")
 # unwinder, 24 of 30 runs failing in XOpenDisplay during hotkey
 # initialization (#3249).
 SLOW_UNWIND_TESTS = frozenset({"test_core_module_load"})
+# valgrind suppressions for leaks wholly inside a library OBS uses (#6012).
+# --keep-debuginfo=yes keeps the names of unloaded objects (Mesa,
+# libobs-opengl, the plugins) for the leak check at exit: a suppression
+# cannot match a ??? frame, and a report is easier to read.
+VALGRIND_SUPPRESSIONS = Path(__file__).resolve().parent / "valgrind.supp"
 VALGRIND = (
     "valgrind",
+    f"--suppressions={VALGRIND_SUPPRESSIONS}",
+    "--keep-debuginfo=yes",
     "--error-exitcode=99",
     "--child-silent-after-fork=yes",
     "--errors-for-leak-kinds=definite",

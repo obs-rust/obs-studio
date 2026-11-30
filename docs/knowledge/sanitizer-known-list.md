@@ -32,6 +32,14 @@ FFmpeg 8.0.1's leak in `avformat_find_stream_info` on a VP9-alpha WebM that star
 between keyframes, which `test_media_alpha_network` hit (#3365); FFmpeg 9.0.2 does
 not leak there. Take a line out when the library is updated past the fix.
 
+The valgrind pass has the same thing in `rust/tools/sanitize/valgrind.supp`,
+which `sanitize.py` passes as `--suppressions=...` together with
+`--keep-debuginfo=yes`: the libraries are unloaded before the leak check at
+exit, and a suppression cannot match a `???` frame. The first entry is Mesa
+26.0.8 llvmpipe's block from the first draw call, anchored below `device_draw`
+under `obs_graphics_present_draw`, which made about 40 tests exit 99 every
+night (#6012).
+
 ## The trap
 
 A `bug` or `third-party` entry whose test ran clean is reported under "Known bugs that ran clean:

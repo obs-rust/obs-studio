@@ -1,0 +1,23 @@
+# valgrind suppressions for the valgrind pass: leaks wholly inside a library
+# OBS uses, with no OBS frame between the allocation and the library's entry
+# point. sanitize.py passes this file as --suppressions=... with
+# --keep-debuginfo=yes: the libraries are unloaded before the leak check at
+# exit, and a suppression cannot match a ??? frame. Match one entry point,
+# never a whole module, as lsan.supp does (#3365).
+#
+# Mesa 26.0.8 llvmpipe (libgallium): the first draw call allocates one 56-byte
+# block (and 56 bytes it points to) that Mesa does not free before exit. The
+# stack is calloc, Mesa's own frames, then OBS's draw call into Mesa. It
+# matches only allocations under device_draw, never a GL object that OBS
+# creates and does not free (#6012).
+{
+   mesa-llvmpipe-draw-allocation
+   Memcheck:Leak
+   match-leak-kinds: definite
+   fun:calloc
+   ...
+   obj:*/libgallium-*.so
+   ...
+   fun:device_draw
+   fun:obs_graphics_present_draw
+}
