@@ -18136,6 +18136,21 @@
       ],
       "sanitizers": "address,undefined"
     },
+    "test_source_destroy_state": {
+      "sources": [
+        "test/cmocka/test_source_destroy_state.c"
+      ],
+      "libraries": [
+        "OBS::libobs",
+        "OBS::caption",
+        "Uthash::Uthash",
+        "OBS::native-test-cmocka",
+        {
+          "name": "OBS::w32-pthreads",
+          "requires": "OS_WINDOWS"
+        }
+      ]
+    },
     "test_source_draw": {
       "sources": [
         "test/cmocka/test_source_draw.c"
@@ -31167,6 +31182,18 @@
       "target": "test_source_deinterlace_seam",
       "command": [
         "${target}"
+      ]
+    },
+    "test_source_destroy_state": {
+      "target": "test_source_destroy_state",
+      "command": [
+        "${target}"
+      ],
+      "optional_prefixes": [
+        [
+          "xvfb-run",
+          "-a"
+        ]
       ]
     },
     "test_source_draw": {
