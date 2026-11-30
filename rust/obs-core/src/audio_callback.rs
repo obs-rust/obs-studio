@@ -359,6 +359,10 @@ pub fn ignore_audio<T: Tick + ?Sized>(
     if step.no_timestamp {
         return false;
     }
+    // The source profiler's audio counters (#5996).
+    if step.dropped != 0 || step.warn {
+        t.count_ignored(source, step.dropped, step.warn);
+    }
     if step.buffered != 0 {
         t.log_ts_lag(name, step.lag);
     }
@@ -377,22 +381,23 @@ fn set_fixed_buffering<T: Tick + ?Sized>(t: &mut T, sample_rate: usize, ts: &mut
     t.log_fixed(c_int(step.total_ms));
 }
 
-/// `add_audio_buffering`.
+/// `add_audio_buffering`: the ms of buffering added, 0 for none (#5996).
 fn add_buffering<T: Tick + ?Sized>(
     t: &mut T,
     sample_rate: usize,
     ts: &mut TsInfo,
     min_ts: u64,
     buffering_name: Option<T::Name>,
-) {
+) -> usize {
     let step = t.buffering_add(sample_rate, ts, min_ts);
     if !step.added {
-        return;
+        return 0;
     }
     if step.max_reached {
         t.log_max_reached();
     }
     t.log_adding(c_int(step.ms), c_int(step.total_ms), buffering_name);
+    step.ms
 }
 
 /// The C's `(int)` cast of a `size_t`: the low 32 bits.
@@ -429,9 +434,10 @@ fn buffer_insufficient<T: Tick + ?Sized>(
     insufficient
 }
 
-/// `find_min_ts`: lowers `min_ts` to the earliest audio source; the name of
-/// the last source that lowered it.
-fn find_min_ts<T: Tick + ?Sized>(t: &mut T, min_ts: &mut u64) -> Option<T::Name> {
+/// `find_min_ts`: lowers `min_ts` to the earliest audio source; the last
+/// source that lowered it (#5996: the source, so its buffering counts on
+/// it; `add_buffering` reads its name).
+fn find_min_ts<T: Tick + ?Sized>(t: &mut T, min_ts: &mut u64) -> Option<T::Source> {
     let mut buffering_source = None;
     let mut source = t.first_audio_source();
     while let Some(s) = source {
@@ -445,7 +451,7 @@ fn find_min_ts<T: Tick + ?Sized>(t: &mut T, min_ts: &mut u64) -> Option<T::Name>
 
         source = t.next_audio_source(s);
     }
-    buffering_source.map(|s| t.name(s))
+    buffering_source
 }
 
 /// `mark_invalid_sources`: marks the short sources pending; whether any
@@ -461,18 +467,18 @@ fn mark_invalid_sources<T: Tick + ?Sized>(t: &mut T, sample_rate: usize, min_ts:
 }
 
 /// `calc_min_ts`: the minimum timestamp of the audio sources, marking the
-/// short ones pending, and the name of the source that set it, if the last
-/// search found one. The caller holds `audio_sources_mutex`.
+/// short ones pending, and the source that set it, if the last search found
+/// one. The caller holds `audio_sources_mutex`.
 pub fn calc_min_ts<T: Tick + ?Sized>(
     t: &mut T,
     sample_rate: usize,
     min_ts: &mut u64,
-) -> Option<T::Name> {
-    let mut buffering_name = find_min_ts(t, min_ts);
+) -> Option<T::Source> {
+    let mut buffering_source = find_min_ts(t, min_ts);
     if mark_invalid_sources(t, sample_rate, *min_ts) {
-        buffering_name = find_min_ts(t, min_ts);
+        buffering_source = find_min_ts(t, min_ts);
     }
-    buffering_name
+    buffering_source
 }
 
 /// `release_audio_sources`.
@@ -543,6 +549,8 @@ pub fn discard_audio<T: Tick + ?Sized>(
 ) {
     let audio_render = t.has_audio_render(source);
     t.discard_tick(source, audio_render, channels, sample_rate, ts);
+    // The source profiler's snapshot of the buffered audio (#5996).
+    t.count_queue(source);
 }
 
 /// The render order and root nodes over the views of the mixes, under
@@ -692,7 +700,8 @@ pub fn audio_callback<T: Tick>(t: &mut T, start_ts: u64, end_ts: u64, mixers: u3
 
     /* get minimum audio timestamp */
     t.lock_audio_sources();
-    let buffering_name = calc_min_ts(t, sample_rate, &mut min_ts);
+    let buffering_source = calc_min_ts(t, sample_rate, &mut min_ts);
+    let buffering_name = buffering_source.map(|s| t.name(s));
     t.unlock_audio_sources();
 
     /* if a source has gone backward in time, buffer */
@@ -700,7 +709,14 @@ pub fn audio_callback<T: Tick>(t: &mut T, start_ts: u64, end_ts: u64, mixers: u3
     let maxed = t.fixed_buffer() && t.buffering_maxed();
     match audio_min_ts::buffering(fixed_buffer, maxed, min_ts, ts.start) {
         BufferingChoice::Fixed => set_fixed_buffering(t, sample_rate, &mut ts),
-        BufferingChoice::Add => add_buffering(t, sample_rate, &mut ts, min_ts, buffering_name),
+        BufferingChoice::Add => {
+            // The source profiler's audio counters (#5996): on the source
+            // that caused it.
+            let added_ms = add_buffering(t, sample_rate, &mut ts, min_ts, buffering_name);
+            if let Some(source) = buffering_source.filter(|_| added_ms != 0) {
+                t.count_buffering(source, added_ms);
+            }
+        }
         BufferingChoice::None => {}
     }
 
