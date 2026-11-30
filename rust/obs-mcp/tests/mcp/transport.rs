@@ -101,6 +101,114 @@ fn refuses_non_socket_and_symlink() {
     assert!(SocketServer::bind(&EndpointOptions { socket: Some(link) }).is_err());
     assert_eq!(std::fs::read(file).unwrap(), b"keep");
 }
+/// A bound pipe serving `Server::new` on its own thread until it is dropped.
+#[cfg(windows)]
+struct Serving {
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+#[cfg(windows)]
+fn serve(options: &EndpointOptions) -> Serving {
+    use obs_mcp::{platform::SocketServer, server::Server};
+    use std::{
+        sync::{Arc, atomic::AtomicBool},
+        thread,
+    };
+    let pipe = SocketServer::bind(options).unwrap();
+    let stop = Arc::new(AtomicBool::new(false));
+    let flag = Arc::clone(&stop);
+    let thread = thread::spawn(move || {
+        pipe.run(&flag, Server::new).unwrap();
+    });
+    Serving {
+        stop,
+        thread: Some(thread),
+    }
+}
+#[cfg(windows)]
+impl Drop for Serving {
+    fn drop(&mut self) {
+        use std::sync::atomic::Ordering;
+        self.stop.store(true, Ordering::Release);
+        if let Some(thread) = self.thread.take() {
+            thread.join().unwrap();
+        }
+    }
+}
+/// One request, one response, over a fresh client connection.
+#[cfg(windows)]
+fn roundtrip(options: &EndpointOptions, id: u64) {
+    use std::io::{BufRead, Write};
+    let mut client = obs_mcp::platform::connect(options).unwrap();
+    writeln!(
+        client.writer,
+        "{{\"jsonrpc\":\"2.0\",\"id\":{id},\"method\":\"ping\"}}"
+    )
+    .unwrap();
+    let mut line = String::new();
+    client.reader.read_line(&mut line).unwrap();
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&line).unwrap()["id"],
+        id
+    );
+}
+#[cfg(windows)]
+#[test]
+fn named_pipe_serves_a_client_and_removes_the_name() {
+    use obs_mcp::platform::{SocketServer, connect};
+    let options = EndpointOptions {
+        socket: Some(std::path::PathBuf::from(r"\\.\pipe\obs-rust-4455-client")),
+    };
+    let serving = serve(&options);
+    // FILE_FLAG_FIRST_PIPE_INSTANCE: the name is taken while the server lives.
+    assert!(SocketServer::bind(&options).is_err());
+    roundtrip(&options, 7);
+    drop(serving);
+    // Closing the last server handle removes the name.
+    assert!(connect(&options).is_err());
+}
+#[cfg(windows)]
+#[test]
+fn named_pipe_serves_clients_one_after_another() {
+    let options = EndpointOptions {
+        socket: Some(std::path::PathBuf::from(
+            r"\\.\pipe\obs-rust-4455-sequential",
+        )),
+    };
+    let _serving = serve(&options);
+    // The single instance recycles: the second `connect` waits through
+    // ERROR_PIPE_BUSY until the server disconnects the first client.
+    roundtrip(&options, 1);
+    roundtrip(&options, 2);
+}
+#[cfg(windows)]
+#[test]
+fn named_pipe_proxy_relays_requests_and_responses() {
+    use obs_mcp::platform::proxy_with;
+    use std::io::Cursor;
+    let options = EndpointOptions {
+        socket: Some(std::path::PathBuf::from(r"\\.\pipe\obs-rust-4455-proxy")),
+    };
+    let _serving = serve(&options);
+    let mut requests =
+        Cursor::new(b"{\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"ping\"}\n".to_vec());
+    let mut responses = Vec::new();
+    proxy_with(&options, &mut requests, &mut responses).unwrap();
+    let line = String::from_utf8(responses).unwrap();
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(line.trim_end()).unwrap()["id"],
+        9
+    );
+}
+#[cfg(windows)]
+#[test]
+fn named_pipe_rejects_unknown_name() {
+    use obs_mcp::platform::connect;
+    let options = EndpointOptions {
+        socket: Some(std::path::PathBuf::from(r"\\.\pipe\obs-rust-4455-absent")),
+    };
+    assert!(connect(&options).is_err());
+}
 
 #[cfg(unix)]
 #[test]
