@@ -23,6 +23,11 @@ struct frame_sample {
 	DARRAY(gs_timer_t *) render_timers;
 	/* Each pass's time minus the sources rendered inside it (#5890) */
 	DARRAY(uint64_t) render_self;
+	/* An async video source's frame queue counters after this frame's
+	 * tick, with its last drawn frame's timestamp (#5992) */
+	bool has_queue;
+	struct obs_source_async_counters queue;
+	uint64_t queue_drawn;
 };
 
 /* The rate limit of one late line (#5903): the collection that wrote the
@@ -54,6 +59,12 @@ struct source_samples {
 	struct late_state late[2];
 	/* The source's plugin in plugin_totals (#5936) */
 	size_t plugin_slot;
+	/* The frame queue counters of the last collected frame, or of the
+	 * first tick: what the next collection takes its differences from
+	 * (#5992) */
+	bool has_queue_last;
+	struct obs_source_async_counters queue_last;
+	uint64_t queue_last_drawn;
 
 	UT_hash_handle hh;
 };
@@ -167,6 +178,12 @@ struct plugin_total {
 	uint64_t gpu_frames;
 	uint64_t gpu_sum;
 	uint64_t gpu_max;
+	/* The frame queue (#5992): an async video source was collected, its
+	 * highest queue, and the dropped and refused frames */
+	bool has_queue;
+	uint64_t queue_max;
+	uint64_t queue_dropped;
+	uint64_t queue_refused;
 	/* A sample of the plugin was collected: it gets a line */
 	bool seen;
 	/* The sums of the frame being collected */
@@ -198,6 +215,17 @@ struct run_source {
 	uint64_t gpu_frames;
 	uint64_t gpu_sum;
 	uint64_t gpu_max;
+	/* The frame queue (#5992): the frames it was collected in, the queued
+	 * frames summed and the highest, and the frames output, drawn, dropped
+	 * and refused */
+	bool has_queue;
+	uint64_t queue_frames;
+	uint64_t queue_sum;
+	uint64_t queue_max;
+	uint64_t queue_received;
+	uint64_t queue_rendered;
+	uint64_t queue_dropped;
+	uint64_t queue_refused;
 	/* The source was removed during the run */
 	bool removed;
 };
@@ -216,6 +244,9 @@ static bool run_is_active = false;
 static bool run_with_gpu = false;
 /* Profiled frames that end a timed run; 0 runs until stopped */
 static uint64_t run_target = 0;
+/* The frame rate at the run's start, for the fps of a frame queue (#5992) */
+static uint64_t run_fps_num = 0;
+static uint64_t run_fps_den = 0;
 static struct totals_set run_totals;
 static DARRAY(struct run_source) run_sources;
 static struct run_handle *run_handles = NULL;
@@ -395,6 +426,7 @@ void source_profiler_free(void)
 	run_is_active = false;
 	run_with_gpu = false;
 	run_target = 0;
+	run_fps_num = run_fps_den = 0;
 	pthread_mutex_unlock(&run_mutex);
 	setting_enable = setting_gpu = run_active = run_gpu = false;
 	sp_enabled = false;
@@ -523,6 +555,51 @@ static void plugin_totals_add(struct totals_set *set, size_t slot, const uint64_
 		total->frame_gpu_missing = true;
 }
 
+/* One collected frame of an async video source's frame queue (#5992): the
+ * frames queued, and the frames output, drawn, dropped and refused since
+ * the frame before. */
+struct queue_frame {
+	uint64_t queued;
+	uint64_t received;
+	uint64_t rendered;
+	uint64_t dropped;
+	uint64_t refused;
+};
+
+/* The queue frame of a collected sample: the differences to the last one,
+ * which it then replaces. The totals wrap at 2^32. False for a source
+ * without a frame queue. */
+static bool queue_frame_take(struct source_samples *smps, const struct frame_sample *smp, struct queue_frame *out)
+{
+	if (!smp->has_queue)
+		return false;
+	const struct obs_source_async_counters now = smp->queue;
+	const struct obs_source_async_counters before = smps->has_queue_last ? smps->queue_last : now;
+	const uint64_t drawn_before = smps->has_queue_last ? smps->queue_last_drawn : smp->queue_drawn;
+	out->queued = now.queued;
+	out->received = (uint32_t)(now.received - before.received);
+	out->rendered = smp->queue_drawn != drawn_before;
+	out->dropped = (uint32_t)(now.dropped - before.dropped);
+	out->refused = (uint32_t)(now.refused - before.refused);
+	smps->has_queue_last = true;
+	smps->queue_last = now;
+	smps->queue_last_drawn = smp->queue_drawn;
+	return true;
+}
+
+/* A plugin's frame queue: the highest queue, the dropped and refused frames */
+static void plugin_totals_add_queue(struct totals_set *set, size_t slot, const struct queue_frame *queue)
+{
+	if (!queue || slot >= set->slots.num)
+		return;
+	struct plugin_total *total = &set->slots.array[slot];
+	total->has_queue = true;
+	if (queue->queued > total->queue_max)
+		total->queue_max = queue->queued;
+	total->queue_dropped += queue->dropped;
+	total->queue_refused += queue->refused;
+}
+
 static void plugin_totals_end_frame(struct totals_set *set, bool collected_any)
 {
 	if (collected_any)
@@ -580,6 +657,7 @@ static void plugin_totals_clear(void)
 	run_is_active = false;
 	run_with_gpu = false;
 	run_target = 0;
+	run_fps_num = run_fps_den = 0;
 	pthread_mutex_unlock(&run_mutex);
 }
 
@@ -611,6 +689,22 @@ static size_t run_source_slot(const struct source_samples *smps)
 	handle->idx = run_sources.num - 1;
 	HASH_ADD(hh, run_handles, key, sizeof(uintptr_t), handle);
 	return handle->idx;
+}
+
+static void run_source_add_queue(size_t idx, const struct queue_frame *queue)
+{
+	if (!queue || idx >= run_sources.num)
+		return;
+	struct run_source *src = &run_sources.array[idx];
+	src->has_queue = true;
+	src->queue_frames++;
+	src->queue_sum += queue->queued;
+	if (queue->queued > src->queue_max)
+		src->queue_max = queue->queued;
+	src->queue_received += queue->received;
+	src->queue_rendered += queue->rendered;
+	src->queue_dropped += queue->dropped;
+	src->queue_refused += queue->refused;
 }
 
 static void run_source_add(size_t idx, const uint64_t times[2], bool late, bool has_gpu, uint64_t gpu)
@@ -702,11 +796,16 @@ static void plugin_totals_write(void)
 				 TOTALS_MS(avg), TOTALS_MS(total->gpu_max), total->gpu_frames,
 				 total->gpu_frames == 1 ? "" : "s");
 		}
+		/* The frame queue (#5992), when a frame was dropped or refused */
+		char queue[96] = "";
+		if (total->has_queue && (total->queue_dropped || total->queue_refused))
+			snprintf(queue, sizeof(queue), ", %" PRIu64 " dropped and %" PRIu64 " refused frames",
+				 total->queue_dropped, total->queue_refused);
 		snprintf(line, sizeof(line),
 			 "  %s: render %" PRIu64 ".%02" PRIu64 " ms per frame (max %" PRIu64 ".%02" PRIu64
-			 " ms)%s, tick %" PRIu64 ".%02" PRIu64 " ms per frame, %" PRIu64 " late frame%s",
+			 " ms)%s, tick %" PRIu64 ".%02" PRIu64 " ms per frame, %" PRIu64 " late frame%s%s",
 			 total->plugin, TOTALS_MS(render), TOTALS_MS(total->render_max), gpu, TOTALS_MS(tick),
-			 total->late_frames, total->late_frames == 1 ? "" : "s");
+			 total->late_frames, total->late_frames == 1 ? "" : "s", queue);
 		blog(LOG_INFO, "%s", line);
 	}
 	da_free(order);
@@ -768,6 +867,25 @@ static void json_cat_gpu(struct dstr *out, uint64_t frames, uint64_t sum, uint64
 	json_cat_u64(out, ",\"gpu_render_max_ns\":", max);
 }
 
+/* Frames per second in thousandths over a source's collected frames at the
+ * run's frame rate (#5992) */
+static uint64_t queue_rate_milli(uint64_t count, uint64_t frames)
+{
+	const uint64_t per = run_fps_den * frames;
+	return per ? util_mul_div64(count * 1000, run_fps_num, per) : 0;
+}
+
+/* A source's frame queue fields (#5992), integer thousandths as in Rust */
+static void json_cat_source_queue(struct dstr *out, const struct run_source *src)
+{
+	json_cat_u64(out, ",\"queue_avg_milli\":", src->queue_frames ? src->queue_sum * 1000 / src->queue_frames : 0);
+	json_cat_u64(out, ",\"queue_max\":", src->queue_max);
+	json_cat_u64(out, ",\"dropped_frames\":", src->queue_dropped);
+	json_cat_u64(out, ",\"refused_frames\":", src->queue_refused);
+	json_cat_u64(out, ",\"input_fps_milli\":", queue_rate_milli(src->queue_received, src->queue_frames));
+	json_cat_u64(out, ",\"rendered_fps_milli\":", queue_rate_milli(src->queue_rendered, src->queue_frames));
+}
+
 static void json_cat_bool(struct dstr *out, const char *key, bool value)
 {
 	dstr_cat(out, key);
@@ -820,6 +938,8 @@ bool source_profiler_run_start(bool gpu, uint32_t seconds)
 	run_is_active = true;
 	run_with_gpu = gpu;
 	run_target = target;
+	run_fps_num = video_fps_num;
+	run_fps_den = video_fps_den;
 	pthread_mutex_unlock(&run_mutex);
 
 	run_gpu = gpu;
@@ -882,6 +1002,11 @@ char *source_profiler_run_results_json(void)
 		json_cat_gpu(&json, total->gpu_frames, total->gpu_sum, total->gpu_max);
 		json_cat_u64(&json, ",\"tick_avg_ns\":", frames ? total->tick_sum / frames : 0);
 		json_cat_u64(&json, ",\"late_frames\":", total->late_frames);
+		if (total->has_queue) {
+			json_cat_u64(&json, ",\"queue_max\":", total->queue_max);
+			json_cat_u64(&json, ",\"dropped_frames\":", total->queue_dropped);
+			json_cat_u64(&json, ",\"refused_frames\":", total->queue_refused);
+		}
 		dstr_cat_ch(&json, '}');
 	}
 	da_free(plugins);
@@ -908,6 +1033,8 @@ char *source_profiler_run_results_json(void)
 		json_cat_gpu(&json, src->gpu_frames, src->gpu_sum, src->gpu_max);
 		json_cat_u64(&json, ",\"tick_avg_ns\":", frames ? src->tick_sum / frames : 0);
 		json_cat_u64(&json, ",\"late_frames\":", src->late_frames);
+		if (src->has_queue)
+			json_cat_source_queue(&json, src);
 		json_cat_bool(&json, ",\"removed\":", src->removed);
 		dstr_cat_ch(&json, '}');
 	}
@@ -1094,11 +1221,16 @@ void source_profiler_frame_collect(void)
 		const bool late_now = is_late(late_times);
 		uint64_t gpu_ns = 0;
 		const bool has_gpu = gpu_valid && source_gpu(smps->key, smp, &gpu_ns);
+		struct queue_frame queue_frame;
+		const struct queue_frame *queue = queue_frame_take(smps, smp, &queue_frame) ? &queue_frame : NULL;
 		plugin_totals_add(&session_totals, smps->plugin_slot, late_times, late_now, has_gpu, gpu_ns);
+		plugin_totals_add_queue(&session_totals, smps->plugin_slot, queue);
 		if (run_is_active) {
 			plugin_totals_add(&run_totals, run_plugin_slot(smps->plugin_slot), late_times, late_now,
 					  has_gpu, gpu_ns);
+			plugin_totals_add_queue(&run_totals, run_plugin_slot(smps->plugin_slot), queue);
 			run_source_add(run_source_slot(smps), late_times, late_now, has_gpu, gpu_ns);
+			run_source_add_queue(run_source_slot(smps), queue);
 		}
 		collected_any = true;
 
@@ -1238,6 +1370,15 @@ void source_profiler_source_tick_end(obs_source_t *source, uint64_t start)
 
 	const uint64_t delta = os_gettime_ns() - start;
 
+	/* After the tick, which paced the frame queue (#5992) */
+	struct obs_source_async_counters queue = {0};
+	uint64_t queue_drawn = 0;
+	const bool has_queue = is_async_video_source(source);
+	if (has_queue) {
+		obs_source_profiler_async_counters(source, &queue);
+		queue_drawn = obs_source_get_last_async_ts(source);
+	}
+
 	struct source_samples *smp = NULL;
 	HASH_FIND_PTR(hm_samples, &source, smp);
 	if (!smp) {
@@ -1245,6 +1386,9 @@ void source_profiler_source_tick_end(obs_source_t *source, uint64_t start)
 		smp->name = bstrdup(obs_source_get_name(source));
 		smp->plugin = bstrdup(obs_source_get_owner_mod_name(source));
 		smp->plugin_slot = plugin_slot(smp->plugin);
+		smp->has_queue_last = has_queue;
+		smp->queue_last = queue;
+		smp->queue_last_drawn = queue_drawn;
 		HASH_ADD_PTR(hm_samples, key, smp);
 	} else {
 		/* Advance index here since tick happens first and only once
@@ -1252,7 +1396,11 @@ void source_profiler_source_tick_end(obs_source_t *source, uint64_t start)
 		smp->frame_idx = (uint8_t)((smp->frame_idx + 1) % FRAME_BUFFER_SIZE);
 	}
 
-	smp->frames[smp->frame_idx]->tick = delta;
+	struct frame_sample *frame = smp->frames[smp->frame_idx];
+	frame->tick = delta;
+	frame->has_queue = has_queue;
+	frame->queue = queue;
+	frame->queue_drawn = queue_drawn;
 }
 
 uint64_t source_profiler_source_render_begin(gs_timer_t **timer)

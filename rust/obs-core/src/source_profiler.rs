@@ -286,13 +286,14 @@ pub fn results_json(results: &RunResults) -> String {
         .iter()
         .map(|p| {
             format!(
-                "{{\"plugin\":{},\"render_avg_ns\":{},\"render_max_ns\":{}{},\"tick_avg_ns\":{},\"late_frames\":{}}}",
+                "{{\"plugin\":{},\"render_avg_ns\":{},\"render_max_ns\":{}{},\"tick_avg_ns\":{},\"late_frames\":{}{}}}",
                 json_string(&p.plugin),
                 avg(p.render_sum),
                 p.render_max,
                 gpu_json(p.gpu_frames, p.gpu_sum, p.gpu_max),
                 avg(p.tick_sum),
-                p.late_frames
+                p.late_frames,
+                p.queue.map_or_else(String::new, |q| plugin_queue_json(&q))
             )
         })
         .collect();
@@ -301,7 +302,7 @@ pub fn results_json(results: &RunResults) -> String {
         .iter()
         .map(|s| {
             format!(
-                "{{\"name\":{},\"plugin\":{},\"render_avg_ns\":{},\"render_max_ns\":{}{},\"tick_avg_ns\":{},\"late_frames\":{},\"removed\":{}}}",
+                "{{\"name\":{},\"plugin\":{},\"render_avg_ns\":{},\"render_max_ns\":{}{},\"tick_avg_ns\":{},\"late_frames\":{}{},\"removed\":{}}}",
                 json_string(&s.name),
                 json_string(&s.plugin),
                 avg(s.render_sum),
@@ -309,6 +310,9 @@ pub fn results_json(results: &RunResults) -> String {
                 gpu_json(s.gpu_frames, s.gpu_sum, s.gpu_max),
                 avg(s.tick_sum),
                 s.late_frames,
+                s.queue.map_or_else(String::new, |q| {
+                    source_queue_json(&q, results.fps_num, results.fps_den)
+                }),
                 s.removed
             )
         })
@@ -319,6 +323,41 @@ pub fn results_json(results: &RunResults) -> String {
         results.frames,
         plugins.join(","),
         sources.join(",")
+    )
+}
+
+/// A plugin's frame queue fields (#5992): its sources' highest queue and
+/// their dropped and refused frames.
+fn plugin_queue_json(q: &QueueTotal) -> String {
+    format!(
+        ",\"queue_max\":{},\"dropped_frames\":{},\"refused_frames\":{}",
+        q.queued_max, q.dropped, q.refused
+    )
+}
+
+/// A source's frame queue fields (#5992). The average queue and the rates
+/// are integer thousandths, so Rust and the C give the same text: frames
+/// per second over the source's collected frames at the run's frame rate.
+fn source_queue_json(q: &QueueTotal, fps_num: u64, fps_den: u64) -> String {
+    let milli = |count: u64| {
+        let per = fps_den.wrapping_mul(q.frames);
+        if per == 0 {
+            0
+        } else {
+            mul_div64(count.wrapping_mul(1000), fps_num, per)
+        }
+    };
+    format!(
+        ",\"queue_avg_milli\":{},\"queue_max\":{},\"dropped_frames\":{},\"refused_frames\":{},\"input_fps_milli\":{},\"rendered_fps_milli\":{}",
+        q.queued_sum
+            .wrapping_mul(1000)
+            .checked_div(q.frames)
+            .unwrap_or(0),
+        q.queued_max,
+        q.dropped,
+        q.refused,
+        milli(q.received),
+        milli(q.rendered)
     )
 }
 
@@ -406,6 +445,17 @@ fn sample_times(sample: &FrameSample) -> [u64; 2] {
     [sample.tick, render]
 }
 
+/// What a collection takes from one source's sample: its tick and render
+/// self time, whether it was late (#5936), its GPU self time (#5957) and
+/// its frame queue (#5992).
+#[derive(Debug, Clone, Copy)]
+struct Collected {
+    times: [u64; 2],
+    late: bool,
+    gpu: Option<u64>,
+    queue: Option<QueueFrame>,
+}
+
 /// Adds one source's collected frame to the session's and the active run's
 /// totals (#5936, #5939).
 fn add_to_totals(
@@ -413,17 +463,50 @@ fn add_to_totals(
     run: &mut Run,
     source: Handle,
     samples: &SourceSamples,
-    times: [u64; 2],
-    late: bool,
-    gpu: Option<u64>,
+    c: Collected,
 ) {
-    totals.add(samples.plugin_slot, times[0], times[1], late, gpu);
+    let [tick, render] = c.times;
+    totals.add(samples.plugin_slot, tick, render, c.late, c.gpu);
+    totals.add_queue(samples.plugin_slot, c.queue);
     if run.active {
         let slot = run.plugin(totals, samples.plugin_slot);
-        run.plugins.add(slot, times[0], times[1], late, gpu);
+        run.plugins.add(slot, tick, render, c.late, c.gpu);
+        run.plugins.add_queue(slot, c.queue);
         let idx = run.source(source, &samples.label);
-        run.add_source(idx, times[0], times[1], late, gpu);
+        run.add_source(idx, tick, render, c.late, c.gpu);
+        run.add_source_queue(idx, c.queue);
     }
+}
+
+/// One collected frame of an async video source's frame queue (#5992):
+/// the frames queued, and the frames output, drawn, dropped and refused
+/// since the frame before.
+#[derive(Debug, Clone, Copy)]
+struct QueueFrame {
+    queued: u64,
+    received: u64,
+    rendered: u64,
+    dropped: u64,
+    refused: u64,
+}
+
+/// The queue frame of a collected sample: the differences to `last`,
+/// which it then replaces. The totals wrap at 2^32. `None` for a source
+/// without a frame queue.
+fn queue_frame(
+    last: &mut Option<(AsyncCounters, u64)>,
+    now: Option<(AsyncCounters, u64)>,
+) -> Option<QueueFrame> {
+    let (counters, drawn) = now?;
+    let (before, drawn_before) = last.unwrap_or((counters, drawn));
+    *last = Some((counters, drawn));
+    Some(QueueFrame {
+        queued: u64::from(counters.queued),
+        received: u64::from(counters.received.wrapping_sub(before.received)),
+        rendered: u64::from(drawn != drawn_before),
+        dropped: u64::from(counters.dropped.wrapping_sub(before.dropped)),
+        refused: u64::from(counters.refused.wrapping_sub(before.refused)),
+    })
 }
 
 /// Ends a collection's totals; true when it ends a timed run.
@@ -513,6 +596,19 @@ impl Run {
         }
     }
 
+    fn add_source_queue(&mut self, idx: usize, queue: Option<QueueFrame>) {
+        if let (Some(s), Some(q)) = (self.sources.get_mut(idx), queue) {
+            let total = s.total.queue.get_or_insert_with(QueueTotal::default);
+            total.frames = total.frames.wrapping_add(1);
+            total.queued_sum = total.queued_sum.wrapping_add(q.queued);
+            total.queued_max = total.queued_max.max(q.queued);
+            total.received = total.received.wrapping_add(q.received);
+            total.rendered = total.rendered.wrapping_add(q.rendered);
+            total.dropped = total.dropped.wrapping_add(q.dropped);
+            total.refused = total.refused.wrapping_add(q.refused);
+        }
+    }
+
     fn results(&self) -> RunResults {
         let (frames, plugins) = self.plugins.sorted();
         let mut sources: Vec<SourceTotal> = self.sources.iter().map(|s| s.total.clone()).collect();
@@ -592,8 +688,15 @@ pub fn totals_lines(frames: u64, totals: &[PluginTotal]) -> Vec<String> {
                     plural(total.gpu_frames)
                 )
             });
+        // The frame queue (#5992), when a frame was dropped or refused.
+        let queue = total
+            .queue
+            .filter(|q| q.dropped != 0 || q.refused != 0)
+            .map_or_else(String::new, |q| {
+                format!(", {} dropped and {} refused frames", q.dropped, q.refused)
+            });
         lines.push(format!(
-            "  {}: render {} ms per frame (max {} ms){gpu}, tick {} ms per frame, {} late frame{}",
+            "  {}: render {} ms per frame (max {} ms){gpu}, tick {} ms per frame, {} late frame{}{queue}",
             total.plugin,
             ms(total.render_sum / frames),
             ms(total.render_max),
@@ -660,6 +763,17 @@ impl Totals {
             s.total.render_sum = s.total.render_sum.wrapping_add(render);
             s.frame_render = s.frame_render.wrapping_add(render);
             s.frame_late |= late;
+        }
+    }
+
+    /// Adds one collected frame of a source's frame queue to its plugin
+    /// (#5992): the highest queue, and the dropped and refused frames.
+    fn add_queue(&mut self, slot: usize, queue: Option<QueueFrame>) {
+        if let (Some(s), Some(q)) = (self.slots.get_mut(slot), queue) {
+            let total = s.total.queue.get_or_insert_with(QueueTotal::default);
+            total.queued_max = total.queued_max.max(q.queued);
+            total.dropped = total.dropped.wrapping_add(q.dropped);
+            total.refused = total.refused.wrapping_add(q.refused);
         }
     }
 
@@ -971,6 +1085,9 @@ pub struct FrameSample {
     /// Self time of each render pass: its CPU time minus the sources
     /// rendered inside it (#5890).
     pub render_self: Vec<u64>,
+    /// An async video source's frame queue counters after this frame's
+    /// tick, with its last drawn frame's timestamp (#5992).
+    pub queue: Option<(AsyncCounters, u64)>,
 }
 
 impl FrameSample {
@@ -980,6 +1097,7 @@ impl FrameSample {
             render_cpu: Vec::with_capacity(RENDER_TIMES_RESERVATION),
             render_timers: Vec::with_capacity(RENDER_TIMES_RESERVATION),
             render_self: Vec::with_capacity(RENDER_TIMES_RESERVATION),
+            queue: None,
         }
     }
 }
@@ -996,6 +1114,9 @@ pub struct SourceSamples {
     pub late: [LateState; 2],
     /// The source's plugin in the totals (#5936).
     pub plugin_slot: usize,
+    /// The frame queue counters of the last collected frame, or of the first
+    /// tick: what the next collection takes its differences from (#5992).
+    pub queue_last: Option<(AsyncCounters, u64)>,
 }
 
 impl SourceSamples {
@@ -1006,6 +1127,7 @@ impl SourceSamples {
             label,
             late: [LateState::default(); 2],
             plugin_slot,
+            queue_last: None,
         }
     }
 
@@ -1443,11 +1565,15 @@ impl SourceProfiler {
                     continue;
                 }
                 let times = sample_times(sample);
-                // The same values and limit as the late line (#5936).
-                let late = limit != 0 && times.iter().any(|&ns| ns > limit);
-                let gpu_ns = gpu_valid
-                    .then(|| source_gpu(&graphics.gpu_sources, source, sample))
-                    .flatten();
+                let c = Collected {
+                    times,
+                    // The same values and limit as the late line (#5936).
+                    late: limit != 0 && times.iter().any(|&ns| ns > limit),
+                    gpu: gpu_valid
+                        .then(|| source_gpu(&graphics.gpu_sources, source, sample))
+                        .flatten(),
+                    queue: queue_frame(&mut samples.queue_last, sample.queue),
+                };
                 collected_any = true;
                 let entry = entries
                     .entry(source)
@@ -1462,15 +1588,7 @@ impl SourceProfiler {
                 if host.is_async_video(source) {
                     entry.async_rendered_ts.push(host.last_async_ts(source));
                 }
-                add_to_totals(
-                    &mut graphics.totals,
-                    &mut graphics.run,
-                    source,
-                    samples,
-                    times,
-                    late,
-                    gpu_ns,
-                );
+                add_to_totals(&mut graphics.totals, &mut graphics.run, source, samples, c);
                 if limit == 0 {
                     continue;
                 }
@@ -1531,13 +1649,19 @@ impl SourceProfiler {
             return;
         }
         let delta = host.now_ns().wrapping_sub(start);
+        // After the tick, which paced the frame queue (#5992).
+        let queue = host
+            .async_counters(source)
+            .map(|counters| (counters, host.last_async_ts(source)));
         let mut graphics = self.graphics();
         let graphics = &mut *graphics;
         let samples = match graphics.samples.entry(source) {
             std::collections::btree_map::Entry::Vacant(slot) => {
                 let label = host.source_label(source);
                 let plugin_slot = graphics.totals.slot(&label);
-                slot.insert(SourceSamples::new(label, plugin_slot))
+                let samples = slot.insert(SourceSamples::new(label, plugin_slot));
+                samples.queue_last = queue;
+                samples
             }
             std::collections::btree_map::Entry::Occupied(slot) => {
                 let samples = slot.into_mut();
@@ -1547,6 +1671,7 @@ impl SourceProfiler {
         };
         if let Some(frame) = samples.current() {
             frame.tick = delta;
+            frame.queue = queue;
         }
     }
 
