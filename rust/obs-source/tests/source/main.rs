@@ -264,6 +264,8 @@ mod update_parity;
 mod update_properties;
 mod update_properties_parity;
 mod video_render;
+mod video_render_draws;
+mod video_render_draws_parity;
 mod video_render_parity;
 mod video_tick;
 mod video_tick_callbacks;
