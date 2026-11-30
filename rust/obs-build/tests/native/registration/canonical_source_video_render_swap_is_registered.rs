@@ -36,13 +36,19 @@ fn canonical_source_video_render_swap_is_registered() {
     let hybrid = fs::read_to_string(root.join("libobs/build/libobs.core-source+.h.c")).unwrap();
     assert!(!hybrid.contains("#include \"libobs/obs-source-video-render.c.h\""));
     assert!(hybrid.contains("#include \"libobs/obs-source-video-render-fields.c.h\""));
-    // obs-source.c.h keeps the two hidden draw wrappers, and no copy of the
-    // render or its steps.
+    // The two hidden draw wrappers moved with their draws into
+    // obs-source-video-render-draws.c.h (#5972); obs-source.c.h keeps no
+    // copy of them, the render or its steps.
+    let draws = fs::read_to_string(root.join("libobs/obs-source-video-render-draws.c.h")).unwrap();
+    assert!(draws.contains("void obs_source_video_render_render_filters(obs_source_t *source)\n{"));
+    assert!(draws.contains("void obs_source_video_render_main_render(obs_source_t *source)\n{"));
     let source = fs::read_to_string(root.join("libobs/obs-source.c.h")).unwrap();
-    assert!(
-        source.contains("void obs_source_video_render_render_filters(obs_source_t *source)\n{")
-    );
-    assert!(source.contains("void obs_source_video_render_main_render(obs_source_t *source)\n{"));
+    for wrapper in [
+        "void obs_source_video_render_render_filters(obs_source_t *source)\n{",
+        "void obs_source_video_render_main_render(obs_source_t *source)\n{",
+    ] {
+        assert!(!source.contains(wrapper), "{wrapper}");
+    }
     for step in [
         "void obs_source_video_render(obs_source_t *source)\n{",
         "source_render_video(obs_source_t *source)",

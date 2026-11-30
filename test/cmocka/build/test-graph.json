@@ -20205,6 +20205,34 @@
         "libobs/data"
       ]
     },
+    "test_source_video_render_draws": {
+      "sources": [
+        "test/cmocka/test_source_video_render_draws.c"
+      ],
+      "libraries": [
+        "OBS::libobs",
+        "OBS::caption",
+        {
+          "name": "m",
+          "requires": {
+            "not": "MSVC"
+          }
+        },
+        "OBS::native-test-cmocka"
+      ],
+      "requires": {
+        "all": [
+          "OS_LINUX",
+          "HAVE_OBS_OPENGL"
+        ]
+      },
+      "artifact_definitions": {
+        "GRAPHICS_MODULE_PATH": "OBS::libobs-opengl"
+      },
+      "watch_inputs": [
+        "libobs/data"
+      ]
+    },
     "test_source_video_tick_callbacks": {
       "sources": [
         "test/cmocka/test_source_video_tick_callbacks.c"
@@ -31911,6 +31939,23 @@
       "suite": "graphics",
       "working_directory": "${runtime}",
       "timeout_seconds": 120
+    },
+    "test_source_video_render_draws": {
+      "target": "test_source_video_render_draws",
+      "command": [
+        "${target}"
+      ],
+      "suite": "graphics",
+      "working_directory": "${runtime}",
+      "timeout_seconds": 120,
+      "optional_prefixes": [
+        [
+          "xvfb-run",
+          "-a",
+          "-s",
+          "-screen 0 1280x1024x24 -noreset"
+        ]
+      ]
     },
     "test_source_video_tick_callbacks": {
       "target": "test_source_video_tick_callbacks",
