@@ -40,30 +40,6 @@ struct obs_source_info *get_source_info2(const char *unversioned_id, uint32_t ve
 	return NULL;
 }
 
-static void allocate_audio_output_buffer(struct obs_source *source)
-{
-	size_t size = sizeof(float) * AUDIO_OUTPUT_FRAMES * MAX_AUDIO_CHANNELS * MAX_AUDIO_MIXES;
-	float *ptr = bzalloc(size);
-
-	for (size_t mix = 0; mix < MAX_AUDIO_MIXES; mix++) {
-		size_t mix_pos = mix * AUDIO_OUTPUT_FRAMES * MAX_AUDIO_CHANNELS;
-
-		for (size_t i = 0; i < MAX_AUDIO_CHANNELS; i++) {
-			source->audio_output_buf[mix][i] = ptr + mix_pos + AUDIO_OUTPUT_FRAMES * i;
-		}
-	}
-}
-
-static void allocate_audio_mix_buffer(struct obs_source *source)
-{
-	size_t size = sizeof(float) * AUDIO_OUTPUT_FRAMES * MAX_AUDIO_CHANNELS;
-	float *ptr = bzalloc(size);
-
-	for (size_t i = 0; i < MAX_AUDIO_CHANNELS; i++) {
-		source->audio_mix_buf[i] = ptr + AUDIO_OUTPUT_FRAMES * i;
-	}
-}
-
 static inline bool is_audio_source(const struct obs_source *source)
 {
 	return source->info.output_flags & OBS_SOURCE_AUDIO;
@@ -81,57 +57,11 @@ static inline bool requires_canvas(const struct obs_source *source)
 
 extern char *find_libobs_data_file(const char *file);
 
-/* internal initialization */
-static bool obs_source_init(struct obs_source *source)
-{
-	source->user_volume = 1.0f;
-	source->volume = 1.0f;
-	source->sync_offset = 0;
-	source->balance = 0.5f;
-	source->audio_active = true;
-	pthread_mutex_init_value(&source->filter_mutex);
-	pthread_mutex_init_value(&source->async_mutex);
-	pthread_mutex_init_value(&source->audio_mutex);
-	pthread_mutex_init_value(&source->audio_buf_mutex);
-	pthread_mutex_init_value(&source->audio_cb_mutex);
-	pthread_mutex_init_value(&source->caption_cb_mutex);
-	pthread_mutex_init_value(&source->media_actions_mutex);
-
-	if (pthread_mutex_init_recursive(&source->filter_mutex) != 0)
-		return false;
-	if (pthread_mutex_init(&source->audio_buf_mutex, NULL) != 0)
-		return false;
-	if (pthread_mutex_init(&source->audio_actions_mutex, NULL) != 0)
-		return false;
-	if (pthread_mutex_init(&source->audio_cb_mutex, NULL) != 0)
-		return false;
-	if (pthread_mutex_init(&source->audio_mutex, NULL) != 0)
-		return false;
-	if (pthread_mutex_init_recursive(&source->async_mutex) != 0)
-		return false;
-	if (pthread_mutex_init(&source->caption_cb_mutex, NULL) != 0)
-		return false;
-	if (pthread_mutex_init(&source->media_actions_mutex, NULL) != 0)
-		return false;
-
-	if (is_audio_source(source) || is_composite_source(source))
-		allocate_audio_output_buffer(source);
-	if (source->info.audio_mix)
-		allocate_audio_mix_buffer(source);
-
-	if (source->info.type == OBS_SOURCE_TYPE_TRANSITION) {
-		if (!obs_transition_init(source))
-			return false;
-	}
-
-	obs_context_init_control(&source->context, source, (obs_destroy_cb)obs_source_destroy);
-
-	source->deinterlace_top_first = true;
-	source->audio_mixers = 0xFF;
-
-	source->private_settings = obs_data_create();
-	return true;
-}
+/* obs_source_init(), the internal initialization of a new source, and its
+ * allocate_audio_output_buffer() and allocate_audio_mix_buffer() steps are
+ * in obs-source-init.c.h (#5986), reached through the hidden wrapper
+ * obs_source_create_internal_init() (no EXPORT). */
+bool obs_source_create_internal_init(struct obs_source *source);
 
 static void obs_source_init_finalize(struct obs_source *source, obs_canvas_t *canvas)
 {
@@ -225,7 +155,7 @@ static obs_source_t *obs_source_create_internal(const char *id, const char *name
 		}
 	}
 
-	if (!obs_source_init(source))
+	if (!obs_source_create_internal_init(source))
 		goto fail;
 
 	/* Scenes need canvases, fall back to using default canvas if none provided here. */

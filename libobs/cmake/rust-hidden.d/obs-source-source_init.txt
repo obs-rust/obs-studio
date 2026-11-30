@@ -1,0 +1,4 @@
+# obs-source-init.c.h (#5986): obs_source_init(), the internal
+# initialization obs_source_create_internal() runs on a new source, through
+# its wrapper. Declared without EXPORT, so the shim stays hidden.
+obs_source_create_internal_init
