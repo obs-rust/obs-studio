@@ -29,16 +29,9 @@ static inline bool deinterlacing_enabled(const struct obs_source *source)
 	return source->deinterlace_mode != OBS_DEINTERLACE_MODE_DISABLE;
 }
 
-struct obs_source_info *get_source_info2(const char *unversioned_id, uint32_t ver)
-{
-	for (size_t i = 0; i < obs->source_types.num; i++) {
-		struct obs_source_info *info = &obs->source_types.array[i];
-		if (strcmp(info->unversioned_id, unversioned_id) == 0 && info->version == ver)
-			return info;
-	}
-
-	return NULL;
-}
+/* get_source_info2(), the versioned source type lookup, and the hidden
+ * export obs_enable_source_type() are in obs-source-info-versioned.c.h
+ * (#6014). */
 
 static inline bool is_composite_source(const struct obs_source *source)
 {
@@ -534,21 +527,6 @@ obs_source_t *obs_source_get_filter_by_name(obs_source_t *source, const char *na
 	pthread_mutex_unlock(&source->filter_mutex);
 
 	return filter;
-}
-
-/* hidden/undocumented export to allow source type redefinition for scripts */
-
-EXPORT void obs_enable_source_type(const char *name, bool enable);
-EXPORT void obs_enable_source_type(const char *name, bool enable)
-{
-	struct obs_source_info *info = get_source_info(name);
-	if (!info)
-		return;
-
-	if (enable)
-		info->output_flags &= ~(uint32_t)OBS_SOURCE_CAP_DISABLED;
-	else
-		info->output_flags |= OBS_SOURCE_CAP_DISABLED;
 }
 
 _Static_assert(OBS_SOURCE_MEDIA_CONTROLLABLE == OBS_SOURCE_CONTROLLABLE_MEDIA, "OBS_SOURCE_CONTROLLABLE_MEDIA");
