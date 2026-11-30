@@ -17,4 +17,5 @@ test = false
 [dependencies]
 obs-media-io = { path = "../obs-media-io" }
 obs-callback = { path = "../obs-callback" }
+obs-core = { path = "../obs-core" }
 obs-util = { path = "../obs-util" }

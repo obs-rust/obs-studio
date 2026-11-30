@@ -34,8 +34,11 @@ fn canonical_source_create_internal_swap_is_registered() {
     assert!(hybrid.contains("#include \"libobs/obs-source-create-internal-fields.c.h\""));
     let original = fs::read_to_string(root.join("libobs/obs-source.c.h")).unwrap();
     assert!(!original.contains("static obs_source_t *obs_source_create_internal("));
+    // The five public constructors moved to their own file (#6010).
+    let constructors =
+        fs::read_to_string(root.join("libobs/obs-source-public-constructors.c.h")).unwrap();
     assert_eq!(
-        original
+        constructors
             .matches("return obs_source_create_internal_entry(")
             .count(),
         5
