@@ -233,6 +233,7 @@ mod source_identity_getters;
 mod source_identity_getters_parity;
 mod source_init;
 mod source_init_finalize;
+mod source_init_finalize_parity;
 mod source_init_parity;
 mod source_name;
 mod source_name_parity;

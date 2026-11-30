@@ -78,6 +78,7 @@ pub mod source_icon_type;
 pub mod source_identity_getters;
 pub mod source_info_lookup;
 pub mod source_init;
+pub mod source_init_finalize;
 pub mod source_interaction;
 pub mod source_media_actions;
 pub mod source_media_admission;

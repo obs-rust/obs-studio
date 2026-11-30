@@ -77,9 +77,39 @@ pub trait SourceInitFinalize {
     fn insert_uuid(&mut self);
 }
 
+/// `is_audio_source(source)`: the flags read now.
+fn is_audio_source<H: SourceInitFinalize>(host: &mut H) -> bool {
+    host.output_flags() & OBS_SOURCE_AUDIO != 0
+}
+
+/// `requires_canvas(source)`: the flags read now.
+fn requires_canvas<H: SourceInitFinalize>(host: &mut H) -> bool {
+    host.output_flags() & OBS_SOURCE_REQUIRES_CANVAS != 0
+}
+
 /// `obs_source_init_finalize(source, canvas)`.
-#[expect(clippy::todo, reason = "RED: the port follows")]
 pub fn finalize<H: SourceInitFinalize>(host: &mut H) {
-    let _ = host;
-    todo!("obs_source_init_finalize")
+    if is_audio_source(host) {
+        host.lock_audio_sources();
+
+        host.set_next_to_first();
+        host.set_prev_next_to_head();
+        if host.has_first() {
+            host.link_first_back();
+        }
+        host.set_first();
+
+        host.unlock_audio_sources();
+    }
+
+    if !host.is_private() {
+        if requires_canvas(host) {
+            host.canvas_insert();
+        } else {
+            host.insert_name();
+        }
+    } else if requires_canvas(host) {
+        host.set_weak_canvas();
+    }
+    host.insert_uuid();
 }
