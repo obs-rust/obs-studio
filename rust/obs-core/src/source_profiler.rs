@@ -469,11 +469,14 @@ fn add_to_totals(
     totals.add(samples.plugin_slot, tick, render, c.late, c.gpu);
     totals.add_queue(samples.plugin_slot, c.queue);
     if run.active {
+        // GPU time only in a run with GPU timing: after a GPU run, timing
+        // ends a collection late, and that one counts for the next run.
+        let gpu = c.gpu.filter(|_| run.gpu);
         let slot = run.plugin(totals, samples.plugin_slot);
-        run.plugins.add(slot, tick, render, c.late, c.gpu);
+        run.plugins.add(slot, tick, render, c.late, gpu);
         run.plugins.add_queue(slot, c.queue);
         let idx = run.source(source, &samples.label);
-        run.add_source(idx, tick, render, c.late, c.gpu);
+        run.add_source(idx, tick, render, c.late, gpu);
         run.add_source_queue(idx, c.queue);
     }
 }

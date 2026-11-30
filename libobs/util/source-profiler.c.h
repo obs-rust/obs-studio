@@ -1226,10 +1226,14 @@ void source_profiler_frame_collect(void)
 		plugin_totals_add(&session_totals, smps->plugin_slot, late_times, late_now, has_gpu, gpu_ns);
 		plugin_totals_add_queue(&session_totals, smps->plugin_slot, queue);
 		if (run_is_active) {
+			/* GPU time only in a run with GPU timing: after a GPU run,
+			 * timing ends a collection late, and that one counts for
+			 * the next run */
+			const bool run_has_gpu = run_with_gpu && has_gpu;
 			plugin_totals_add(&run_totals, run_plugin_slot(smps->plugin_slot), late_times, late_now,
-					  has_gpu, gpu_ns);
+					  run_has_gpu, gpu_ns);
 			plugin_totals_add_queue(&run_totals, run_plugin_slot(smps->plugin_slot), queue);
-			run_source_add(run_source_slot(smps), late_times, late_now, has_gpu, gpu_ns);
+			run_source_add(run_source_slot(smps), late_times, late_now, run_has_gpu, gpu_ns);
 			run_source_add_queue(run_source_slot(smps), queue);
 		}
 		collected_any = true;
