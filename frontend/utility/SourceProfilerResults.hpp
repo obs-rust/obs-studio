@@ -25,6 +25,9 @@ struct SourceProfilerTimes {
 	uint64_t renderMaxNs = 0;
 	uint64_t tickAvgNs = 0;
 	uint64_t lateFrames = 0;
+	/* GPU self time (#5957): only on a row with GPU frames. */
+	std::optional<uint64_t> gpuAvgNs;
+	std::optional<uint64_t> gpuMaxNs;
 };
 
 struct SourceProfilerSourceRow {
@@ -44,6 +47,8 @@ struct SourceProfilerResults {
 	bool valid = false;
 	bool active = false;
 	uint64_t frames = 0;
+	/* A row has GPU time: the page shows the GPU column. */
+	bool hasGpu = false;
 	std::vector<SourceProfilerPluginRow> plugins;
 };
 

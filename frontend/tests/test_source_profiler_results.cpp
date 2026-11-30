@@ -103,6 +103,49 @@ static void results_cases()
 	      "a plugin line needs a name");
 }
 
+static const char *gpu_json = R"({"active":true,"frames":4,
+ "plugins":[
+  {"plugin":"distroav","render_avg_ns":2000000,"render_max_ns":3000000,"gpu_render_avg_ns":1500000,"gpu_render_max_ns":2500000,"tick_avg_ns":100000,"late_frames":0},
+  {"plugin":"core","render_avg_ns":5,"render_max_ns":5,"tick_avg_ns":5,"late_frames":0}],
+ "sources":[
+  {"name":"Camera 2","plugin":"distroav","render_avg_ns":2000000,"render_max_ns":3000000,"gpu_render_avg_ns":1500000,"gpu_render_max_ns":2500000,"tick_avg_ns":100000,"late_frames":0,"removed":false}]})";
+
+static void gpu_cases()
+{
+	std::map<std::string, std::string> names;
+	// GPU time (#5957) on the rows that have it.
+	SourceProfilerResults r = SourceProfilerParseResults(gpu_json, names);
+	check(r.valid, "results with GPU time are valid");
+	check(r.hasGpu, "a row with GPU time shows the GPU column");
+	if (r.plugins.size() == 2) {
+		const SourceProfilerTimes &av = r.plugins[0].times;
+		check(av.gpuAvgNs && *av.gpuAvgNs == 1500000, "the plugin's GPU average is read");
+		check(av.gpuMaxNs && *av.gpuMaxNs == 2500000, "the plugin's GPU maximum is read");
+		check(!r.plugins[1].times.gpuAvgNs && !r.plugins[1].times.gpuMaxNs, "a row without GPU time has none");
+		check(r.plugins[0].sources.size() == 1 && r.plugins[0].sources[0].times.gpuAvgNs &&
+			      *r.plugins[0].sources[0].times.gpuAvgNs == 1500000,
+		      "the source's GPU average is read");
+	} else {
+		check(false, "two plugins");
+	}
+
+	// Without GPU time anywhere the column is hidden.
+	SourceProfilerResults cpu = SourceProfilerParseResults(results_json, names);
+	check(cpu.valid && !cpu.hasGpu, "results without GPU time hide the column");
+
+	// One GPU field without the other, or a wrong type, is not valid.
+	check(!SourceProfilerParseResults(
+		       R"({"active":false,"frames":1,"plugins":[{"plugin":"a","render_avg_ns":1,"render_max_ns":1,"gpu_render_avg_ns":1,"tick_avg_ns":1,"late_frames":0}],"sources":[]})",
+		       names)
+		       .valid,
+	      "both GPU fields or none");
+	check(!SourceProfilerParseResults(
+		       R"({"active":false,"frames":1,"plugins":[{"plugin":"a","render_avg_ns":1,"render_max_ns":1,"gpu_render_avg_ns":"1","gpu_render_max_ns":1,"tick_avg_ns":1,"late_frames":0}],"sources":[]})",
+		       names)
+		       .valid,
+	      "GPU fields are numbers");
+}
+
 static void text_cases()
 {
 	check(SourceProfilerMsText(1240000) == "1.24", "ns to ms with 2 decimals");
@@ -132,6 +175,7 @@ int main()
 {
 	status_cases();
 	results_cases();
+	gpu_cases();
 	text_cases();
 	return failures == 0 ? 0 : 1;
 }
