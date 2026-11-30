@@ -2247,39 +2247,6 @@ void obs_sceneitem_set_order_position(obs_sceneitem_t *item, int position)
 	obs_scene_release(scene);
 }
 
-static inline void scene_item_set_info_internal(obs_sceneitem_t *item, const struct obs_transform_info *info)
-{
-	if (!item->absolute_coordinates) {
-		pos_from_absolute(&item->pos, &info->pos, item);
-		size_from_absolute(&item->bounds, &info->bounds, item);
-		if (isfinite(info->scale.x) && isfinite(info->scale.y)) {
-			item_relative_scale(&item->scale, &info->scale, item);
-		}
-	} else {
-		item->pos = info->pos;
-		item->bounds = info->bounds;
-		if (isfinite(info->scale.x) && isfinite(info->scale.y)) {
-			item->scale = info->scale;
-		}
-	}
-
-	item->rot = info->rot;
-	item->align = info->alignment;
-	item->bounds_type = valid_bounds_type(info->bounds_type);
-	item->bounds_align = info->bounds_alignment;
-}
-
-void obs_sceneitem_set_info2(obs_sceneitem_t *item, const struct obs_transform_info *info)
-{
-	if (item && info) {
-		obs_scene_t *scene = item_fields_lock(item);
-		scene_item_set_info_internal(item, info);
-		item->crop_to_bounds = info->crop_to_bounds;
-		item_fields_unlock(scene);
-		do_update_transform(item);
-	}
-}
-
 static bool group_item_transition(obs_scene_t *scene, obs_sceneitem_t *item, void *param)
 {
 	if (!param || !item)
