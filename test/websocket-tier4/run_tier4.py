@@ -1994,15 +1994,25 @@ async def profiler_vendor(c, request_type, data=None):
             r.get("d", {}).get("responseData", {}).get("responseData", {}))
 
 
-async def wait_profiler_finished(c, timeout):
-    """The event data of this vendor's SourceProfilerRunFinished, or None."""
+def profiler_finished_events(c):
+    """The event data of this vendor's SourceProfilerRunFinished events."""
+    found = []
+    for e in c.events("VendorEvent"):
+        data = e.get("d", {}).get("eventData", {})
+        if data.get("vendorName") == PROFILER_VENDOR and \
+                data.get("eventType") == "SourceProfilerRunFinished":
+            found.append(data.get("eventData", {}))
+    return found
+
+
+async def wait_profiler_finished(c, timeout, seen=0):
+    """The event data of the first SourceProfilerRunFinished after the first
+    `seen` ones, or None."""
     deadline = asyncio.get_event_loop().time() + timeout
     while asyncio.get_event_loop().time() < deadline:
-        for e in c.events("VendorEvent"):
-            data = e.get("d", {}).get("eventData", {})
-            if data.get("vendorName") == PROFILER_VENDOR and \
-                    data.get("eventType") == "SourceProfilerRunFinished":
-                return data.get("eventData", {})
+        found = profiler_finished_events(c)
+        if len(found) > seen:
+            return found[seen]
         await asyncio.sleep(0.05)
     return None
 
@@ -2051,6 +2061,36 @@ async def test_source_profiler_vendor(server):
               and any(s.get("name") == "T4ProfilerColor"
                       and s.get("plugin") == "image-source" for s in sources),
               f"code={code} data={json.dumps(data)[:600]}")
+        check("profiler:a run without GPU timing has no GPU time",
+              "gpu_render" not in json.dumps(data), json.dumps(data)[:600])
+
+        # GPU self time (obs-rust/obs-studio#5957): OpenGL and D3D11 have GPU
+        # timers, the Metal renderer has none, so its rows have no GPU time.
+        seen = len(profiler_finished_events(c))
+        code, data = await profiler_vendor(c, "StartSourceProfilerRun",
+                                           {"seconds": 1, "gpu": True})
+        check("profiler:a 1 s GPU run starts",
+              code == STATUS_SUCCESS and data.get("started") is True
+              and data.get("status", {}).get("gpu") is True,
+              f"code={code} data={data}")
+        finished = await wait_profiler_finished(c, timeout=15.0, seen=seen)
+        check("profiler:the GPU run finishes", finished is not None,
+              f"events={c.events('VendorEvent')}")
+        code, data = await profiler_vendor(c, "GetSourceProfilerRunResults")
+        color = next((s for s in data.get("sources", [])
+                      if s.get("name") == "T4ProfilerColor"), {})
+        if sys.platform == "darwin":
+            check("profiler:Metal gives no GPU time",
+                  code == STATUS_SUCCESS and "gpu_render_avg_ns" not in color,
+                  json.dumps(color))
+        else:
+            avg = color.get("gpu_render_avg_ns")
+            peak = color.get("gpu_render_max_ns")
+            check("profiler:the color source has GPU time",
+                  code == STATUS_SUCCESS and isinstance(avg, int)
+                  and isinstance(peak, int) and avg <= peak,
+                  json.dumps(data)[:800])
+            print(f"profiler: GPU run results {json.dumps(data)}")
 
         code, data = await profiler_vendor(c, "StartSourceProfilerRun",
                                            {"seconds": -1})

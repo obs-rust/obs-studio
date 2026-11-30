@@ -199,6 +199,59 @@ static void stop_ends_an_open_run(void **state)
 	assert_non_null(strstr(status, "\"seconds_left\":null"));
 }
 
+/* GPU self time (obs-rust/obs-studio#5957) with the real OpenGL timers: the
+ * scene draws both sources inside its own pass, so its self time leaves
+ * theirs out and is not over the inclusive GPU time that
+ * source_profiler_fill_result() keeps for upstream. */
+static void a_gpu_run_gives_each_row_gpu_self_time(void **state)
+{
+	(void)state;
+	if (!obs_up)
+		skip();
+
+	calldata_t cd = {0};
+	calldata_set_bool(&cd, "gpu", true);
+	calldata_set_int(&cd, "seconds", 0);
+	assert_true(proc_handler_call(obs_get_proc_handler(), "source_profiler_run_start", &cd));
+	assert_true(calldata_bool(&cd, "started"));
+	calldata_free(&cd);
+	wait_frames(20);
+
+	profiler_result_t inclusive;
+	assert_true(source_profiler_fill_result(obs_scene_get_source(scene), &inclusive));
+
+	char results[4096];
+	call_json("source_profiler_run_results", results, sizeof(results));
+	fprintf(stderr, "%s\n", results);
+	fprintf(stderr, "scene inclusive GPU avg %llu ns, max %llu ns\n", (unsigned long long)inclusive.render_gpu_avg,
+		(unsigned long long)inclusive.render_gpu_max);
+
+	calldata_t stop = {0};
+	assert_true(proc_handler_call(obs_get_proc_handler(), "source_profiler_run_stop", &stop));
+	calldata_free(&stop);
+
+	const char *names[] = {"{\"name\":\"run scene\"", "{\"name\":\"run ticker\"", "{\"name\":\"run slow item\""};
+	for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
+		const char *row = strstr(results, names[i]);
+		assert_non_null(row);
+		const char *end = strchr(row, '}');
+		assert_non_null(end);
+		const char *avg = strstr(row, "\"gpu_render_avg_ns\":");
+		const char *max = strstr(row, "\"gpu_render_max_ns\":");
+		/* Both fields, in this row */
+		assert_true(avg && avg < end);
+		assert_true(max && max < end);
+		assert_true(number_after(row, "\"gpu_render_avg_ns\":") <= number_after(row, "\"gpu_render_max_ns\":"));
+	}
+	const char *scene_row = strstr(results, names[0]);
+	assert_true((unsigned long long)number_after(scene_row, "\"gpu_render_max_ns\":") <=
+		    (unsigned long long)inclusive.render_gpu_max);
+	/* The plugin rows too */
+	const char *core = strstr(results, "{\"plugin\":\"core\"");
+	assert_non_null(core);
+	assert_non_null(strstr(core, "\"gpu_render_avg_ns\":"));
+}
+
 /* ------------------------------------------------------------------------- */
 
 static int group_setup(void **state)
@@ -289,6 +342,7 @@ int main(void)
 		cmocka_unit_test(status_before_a_run),
 		cmocka_unit_test(a_timed_run_ends_and_names_the_slow_plugin),
 		cmocka_unit_test(stop_ends_an_open_run),
+		cmocka_unit_test(a_gpu_run_gives_each_row_gpu_self_time),
 	};
 	return cmocka_run_group_tests(tests, group_setup, group_teardown);
 }

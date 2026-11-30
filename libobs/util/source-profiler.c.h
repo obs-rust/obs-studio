@@ -103,9 +103,47 @@ static const size_t render_times_reservation = 2;
 
 pthread_rwlock_t hm_rwlock = PTHREAD_RWLOCK_INITIALIZER;
 
-/* One render slot per pass in progress, innermost last: the time of the
- * passes that ended inside it (#5890) */
-static DARRAY(uint64_t) render_stack;
+/* A render pass in progress, innermost last: the time of the passes that
+ * ended inside it (#5890), and its entry in the frame's gpu_passes when it
+ * has a GPU timer (#5957) */
+#define NO_PASS SIZE_MAX
+struct render_slot {
+	uint64_t children;
+	size_t pass;
+};
+static DARRAY(struct render_slot) render_stack;
+
+/* A render pass with a GPU timer, in the frame it was drawn (#5957) */
+struct gpu_pass {
+	uintptr_t source;
+	gs_timer_t *timer;
+	/* The pass drawn around it in the same frame, or NO_PASS */
+	size_t parent;
+	/* Its timer may not be read: the pass did not end, or its timer was
+	 * destroyed (a source without samples, a removed source) */
+	bool dropped;
+	/* Its timer in ns, read at collection */
+	bool has_ns;
+	uint64_t ns;
+	/* The timers of the passes drawn directly inside it, and whether one
+	 * of them has no value */
+	uint64_t inner_ns;
+	bool inner_missing;
+};
+
+/* The passes of the frame being drawn (pass_idx) and of the frame being
+ * collected (#5957) */
+static DARRAY(struct gpu_pass) gpu_passes[FRAME_BUFFER_SIZE];
+static uint8_t pass_idx = 0;
+
+/* The collected frame's GPU self time per source (#5957): the sum over its
+ * passes; not valid when one of them has no value */
+struct source_gpu {
+	uintptr_t source;
+	bool valid;
+	uint64_t ns;
+};
+static DARRAY(struct source_gpu) gpu_sources;
 
 /* One frame in ns, the limit of a late line (0 before reset_video), the
  * window in frames, and the collections so far (#5903) */
@@ -124,11 +162,19 @@ struct plugin_total {
 	uint64_t render_max;
 	uint64_t tick_sum;
 	uint64_t late_frames;
+	/* GPU self time (#5957): the frames with a value, their sum and the
+	 * highest one */
+	uint64_t gpu_frames;
+	uint64_t gpu_sum;
+	uint64_t gpu_max;
 	/* A sample of the plugin was collected: it gets a line */
 	bool seen;
 	/* The sums of the frame being collected */
 	uint64_t frame_render;
 	bool frame_late;
+	uint64_t frame_gpu;
+	bool frame_any;
+	bool frame_gpu_missing;
 };
 
 /* A set of plugin totals: the session's (#5936) and a run's (#5939) */
@@ -148,6 +194,10 @@ struct run_source {
 	uint64_t render_max;
 	uint64_t tick_sum;
 	uint64_t late_frames;
+	/* GPU self time (#5957), as in plugin_total */
+	uint64_t gpu_frames;
+	uint64_t gpu_sum;
+	uint64_t gpu_max;
 	/* The source was removed during the run */
 	bool removed;
 };
@@ -307,6 +357,9 @@ static void reset_gpu_timers(void)
 static void profiler_shutdown(void)
 {
 	da_free(render_stack);
+	for (size_t i = 0; i < FRAME_BUFFER_SIZE; i++)
+		da_free(gpu_passes[i]);
+	da_free(gpu_sources);
 
 	struct source_samples *smp, *tmp;
 	HASH_ITER (hh, hm_samples, smp, tmp) {
@@ -415,6 +468,8 @@ void source_profiler_frame_begin(void)
 
 	/* A pass that never ended must not charge the next frame */
 	da_clear(render_stack);
+	pass_idx = (uint8_t)((pass_idx + 1) % FRAME_BUFFER_SIZE);
+	da_clear(gpu_passes[pass_idx]);
 
 	if (!gpu_enabled && sp_enabled && gpu_enable_next) {
 		gpu_enabled = true;
@@ -449,17 +504,23 @@ static inline bool is_late(const uint64_t times[2])
 	return frame_interval && (times[0] > frame_interval || times[1] > frame_interval);
 }
 
-static void plugin_totals_add(struct totals_set *set, size_t slot, const uint64_t times[2], bool late)
+static void plugin_totals_add(struct totals_set *set, size_t slot, const uint64_t times[2], bool late, bool has_gpu,
+			      uint64_t gpu)
 {
 	if (slot >= set->slots.num)
 		return;
 	struct plugin_total *total = &set->slots.array[slot];
 	total->seen = true;
+	total->frame_any = true;
 	total->tick_sum += times[0];
 	total->render_sum += times[1];
 	total->frame_render += times[1];
 	if (late)
 		total->frame_late = true;
+	if (has_gpu)
+		total->frame_gpu += gpu;
+	else
+		total->frame_gpu_missing = true;
 }
 
 static void plugin_totals_end_frame(struct totals_set *set, bool collected_any)
@@ -472,8 +533,17 @@ static void plugin_totals_end_frame(struct totals_set *set, bool collected_any)
 			total->render_max = total->frame_render;
 		if (total->frame_late)
 			total->late_frames++;
+		if (total->frame_any && !total->frame_gpu_missing) {
+			total->gpu_frames++;
+			total->gpu_sum += total->frame_gpu;
+			if (total->frame_gpu > total->gpu_max)
+				total->gpu_max = total->frame_gpu;
+		}
 		total->frame_render = 0;
 		total->frame_late = false;
+		total->frame_gpu = 0;
+		total->frame_any = false;
+		total->frame_gpu_missing = false;
 	}
 }
 
@@ -543,7 +613,7 @@ static size_t run_source_slot(const struct source_samples *smps)
 	return handle->idx;
 }
 
-static void run_source_add(size_t idx, const uint64_t times[2], bool late)
+static void run_source_add(size_t idx, const uint64_t times[2], bool late, bool has_gpu, uint64_t gpu)
 {
 	if (idx >= run_sources.num)
 		return;
@@ -554,6 +624,12 @@ static void run_source_add(size_t idx, const uint64_t times[2], bool late)
 		src->render_max = times[1];
 	if (late)
 		src->late_frames++;
+	if (has_gpu) {
+		src->gpu_frames++;
+		src->gpu_sum += gpu;
+		if (gpu > src->gpu_max)
+			src->gpu_max = gpu;
+	}
 }
 
 /* Highest render sum first, then by name */
@@ -604,18 +680,32 @@ static void plugin_totals_write(void)
 	DARRAY(const struct plugin_total *) order = {0};
 	sorted_plugins(&session_totals, &order);
 
-	char line[512];
-	snprintf(line, sizeof(line), "Source profiler: plugin totals over %" PRIu64 " profiled frame%s (CPU time)",
-		 frames, frames == 1 ? "" : "s");
+	bool any_gpu = false;
+	for (size_t i = 0; i < order.num; i++)
+		any_gpu = any_gpu || order.array[i]->gpu_frames;
+
+	char line[640];
+	snprintf(line, sizeof(line), "Source profiler: plugin totals over %" PRIu64 " profiled frame%s (CPU time%s)",
+		 frames, frames == 1 ? "" : "s", any_gpu ? ", GPU time where measured" : "");
 	blog(LOG_INFO, "%s", line);
 	for (size_t i = 0; i < order.num; i++) {
 		const struct plugin_total *total = order.array[i];
 		const uint64_t render = total->render_sum / frames;
 		const uint64_t tick = total->tick_sum / frames;
+		/* GPU self time (#5957), over the frames that have a value */
+		char gpu[160] = "";
+		if (total->gpu_frames) {
+			const uint64_t avg = total->gpu_sum / total->gpu_frames;
+			snprintf(gpu, sizeof(gpu),
+				 ", gpu render %" PRIu64 ".%02" PRIu64 " ms per frame (max %" PRIu64 ".%02" PRIu64
+				 " ms) over %" PRIu64 " frame%s",
+				 TOTALS_MS(avg), TOTALS_MS(total->gpu_max), total->gpu_frames,
+				 total->gpu_frames == 1 ? "" : "s");
+		}
 		snprintf(line, sizeof(line),
 			 "  %s: render %" PRIu64 ".%02" PRIu64 " ms per frame (max %" PRIu64 ".%02" PRIu64
-			 " ms), tick %" PRIu64 ".%02" PRIu64 " ms per frame, %" PRIu64 " late frame%s",
-			 total->plugin, TOTALS_MS(render), TOTALS_MS(total->render_max), TOTALS_MS(tick),
+			 " ms)%s, tick %" PRIu64 ".%02" PRIu64 " ms per frame, %" PRIu64 " late frame%s",
+			 total->plugin, TOTALS_MS(render), TOTALS_MS(total->render_max), gpu, TOTALS_MS(tick),
 			 total->late_frames, total->late_frames == 1 ? "" : "s");
 		blog(LOG_INFO, "%s", line);
 	}
@@ -666,6 +756,16 @@ static void json_cat_u64(struct dstr *out, const char *key, uint64_t value)
 	snprintf(number, sizeof(number), "%" PRIu64, value);
 	dstr_cat(out, key);
 	dstr_cat(out, number);
+}
+
+/* The GPU fields of a results row (#5957): averaged over the frames with a
+ * GPU value, and only on a row that has one */
+static void json_cat_gpu(struct dstr *out, uint64_t frames, uint64_t sum, uint64_t max)
+{
+	if (!frames)
+		return;
+	json_cat_u64(out, ",\"gpu_render_avg_ns\":", sum / frames);
+	json_cat_u64(out, ",\"gpu_render_max_ns\":", max);
 }
 
 static void json_cat_bool(struct dstr *out, const char *key, bool value)
@@ -779,6 +879,7 @@ char *source_profiler_run_results_json(void)
 		json_cat_string(&json, total->plugin);
 		json_cat_u64(&json, ",\"render_avg_ns\":", frames ? total->render_sum / frames : 0);
 		json_cat_u64(&json, ",\"render_max_ns\":", total->render_max);
+		json_cat_gpu(&json, total->gpu_frames, total->gpu_sum, total->gpu_max);
 		json_cat_u64(&json, ",\"tick_avg_ns\":", frames ? total->tick_sum / frames : 0);
 		json_cat_u64(&json, ",\"late_frames\":", total->late_frames);
 		dstr_cat_ch(&json, '}');
@@ -804,6 +905,7 @@ char *source_profiler_run_results_json(void)
 		json_cat_string(&json, src->plugin);
 		json_cat_u64(&json, ",\"render_avg_ns\":", frames ? src->render_sum / frames : 0);
 		json_cat_u64(&json, ",\"render_max_ns\":", src->render_max);
+		json_cat_gpu(&json, src->gpu_frames, src->gpu_sum, src->gpu_max);
 		json_cat_u64(&json, ",\"tick_avg_ns\":", frames ? src->tick_sum / frames : 0);
 		json_cat_u64(&json, ",\"late_frames\":", src->late_frames);
 		json_cat_bool(&json, ",\"removed\":", src->removed);
@@ -869,6 +971,72 @@ static void check_late(struct source_samples *smps, const uint64_t times[2], str
 	}
 }
 
+/* Reads the timers of the frame being collected and works out each pass's
+ * GPU self time (#5957): its timer minus the timers of the passes drawn
+ * directly inside it, clamped at 0, and no value when it or one of them has
+ * none. Fills gpu_sources and clears the frame's passes. Nothing is read
+ * when the frame's GPU data is not valid (no range, disjoint). */
+static void gpu_self_times(bool valid, uint64_t freq)
+{
+	const uint8_t idx = (uint8_t)((pass_idx + 1) % FRAME_BUFFER_SIZE);
+	da_clear(gpu_sources);
+	if (valid) {
+		struct gpu_pass *passes = gpu_passes[idx].array;
+		const size_t num = gpu_passes[idx].num;
+		for (size_t i = 0; i < num; i++) {
+			uint64_t ticks = 0;
+			passes[i].has_ns = !passes[i].dropped && gs_timer_get_data(passes[i].timer, &ticks);
+			passes[i].ns = passes[i].has_ns ? util_mul_div64(ticks, 1000000000ULL, freq) : 0;
+		}
+		for (size_t i = 0; i < num; i++) {
+			const size_t parent = passes[i].parent;
+			if (parent >= num)
+				continue;
+			if (passes[i].has_ns)
+				passes[parent].inner_ns += passes[i].ns;
+			else
+				passes[parent].inner_missing = true;
+		}
+		for (size_t i = 0; i < num; i++) {
+			const struct gpu_pass *pass = &passes[i];
+			if (pass->dropped)
+				continue;
+			const bool has = pass->has_ns && !pass->inner_missing;
+			const uint64_t own = has && pass->ns > pass->inner_ns ? pass->ns - pass->inner_ns : 0;
+			struct source_gpu *found = NULL;
+			for (size_t j = 0; j < gpu_sources.num; j++) {
+				if (gpu_sources.array[j].source == pass->source) {
+					found = &gpu_sources.array[j];
+					break;
+				}
+			}
+			if (!found) {
+				found = da_push_back_new(gpu_sources);
+				found->source = pass->source;
+				found->valid = true;
+			}
+			found->valid = found->valid && has;
+			found->ns = found->valid ? found->ns + own : 0;
+		}
+	}
+	da_clear(gpu_passes[idx]);
+}
+
+/* The GPU self time of a collected source (#5957): the sum over its passes
+ * with a timer; 0 when it was not drawn; false when one pass has no value
+ * or it was drawn without timers. */
+static bool source_gpu(uintptr_t key, const struct frame_sample *smp, uint64_t *ns)
+{
+	for (size_t i = 0; i < gpu_sources.num; i++) {
+		if (gpu_sources.array[i].source == key) {
+			*ns = gpu_sources.array[i].ns;
+			return gpu_sources.array[i].valid;
+		}
+	}
+	*ns = 0;
+	return smp->render_cpu.num == 0;
+}
+
 static const char *source_profiler_frame_collect_name = "source_profiler_frame_collect";
 void source_profiler_frame_collect(void)
 {
@@ -893,6 +1061,9 @@ void source_profiler_frame_collect(void)
 			blog(LOG_WARNING, "GPU Timers were disjoint, discarding samples.");
 		}
 	}
+
+	const bool gpu_valid = gpu_ready && !gpu_disjoint;
+	gpu_self_times(gpu_valid, freq);
 
 	/* Written after the lock is released and the context is left: blog()
 	 * runs the frontend's log handler */
@@ -921,10 +1092,13 @@ void source_profiler_frame_collect(void)
 			late_times[1] += smp->render_self.array[idx];
 		da_clear(smp->render_self);
 		const bool late_now = is_late(late_times);
-		plugin_totals_add(&session_totals, smps->plugin_slot, late_times, late_now);
+		uint64_t gpu_ns = 0;
+		const bool has_gpu = gpu_valid && source_gpu(smps->key, smp, &gpu_ns);
+		plugin_totals_add(&session_totals, smps->plugin_slot, late_times, late_now, has_gpu, gpu_ns);
 		if (run_is_active) {
-			plugin_totals_add(&run_totals, run_plugin_slot(smps->plugin_slot), late_times, late_now);
-			run_source_add(run_source_slot(smps), late_times, late_now);
+			plugin_totals_add(&run_totals, run_plugin_slot(smps->plugin_slot), late_times, late_now,
+					  has_gpu, gpu_ns);
+			run_source_add(run_source_slot(smps), late_times, late_now, has_gpu, gpu_ns);
 		}
 		collected_any = true;
 
@@ -1093,8 +1267,20 @@ uint64_t source_profiler_source_render_begin(gs_timer_t **timer)
 		*timer = NULL;
 	}
 
-	const uint64_t children = 0;
-	da_push_back(render_stack, &children);
+	struct render_slot slot = {0, NO_PASS};
+	const size_t parent = render_stack.num ? render_stack.array[render_stack.num - 1].pass : NO_PASS;
+	if (*timer) {
+		struct gpu_pass *pass = da_push_back_new(gpu_passes[pass_idx]);
+		pass->timer = *timer;
+		pass->parent = parent;
+		pass->dropped = true;
+		slot.pass = gpu_passes[pass_idx].num - 1;
+	} else if (parent < gpu_passes[pass_idx].num) {
+		/* A pass without a timer inside a timed one: the outer pass
+		 * cannot take its time off (#5957) */
+		gpu_passes[pass_idx].array[parent].inner_missing = true;
+	}
+	da_push_back(render_stack, &slot);
 	return os_gettime_ns();
 }
 
@@ -1107,13 +1293,14 @@ void source_profiler_source_render_end(obs_source_t *source, uint64_t start, gs_
 
 	const uint64_t delta = os_gettime_ns() - start;
 
-	uint64_t children = 0;
+	struct render_slot slot = {0, NO_PASS};
 	if (render_stack.num) {
-		children = render_stack.array[render_stack.num - 1];
+		slot = render_stack.array[render_stack.num - 1];
 		da_pop_back(render_stack);
 	}
+	const uint64_t children = slot.children;
 	if (render_stack.num)
-		render_stack.array[render_stack.num - 1] += delta;
+		render_stack.array[render_stack.num - 1].children += delta;
 	const uint64_t own = delta > children ? delta - children : 0;
 
 	struct source_samples *smp;
@@ -1124,6 +1311,15 @@ void source_profiler_source_render_end(obs_source_t *source, uint64_t start, gs_
 		da_push_back(smp->frames[smp->frame_idx]->render_self, &own);
 		if (timer) {
 			da_push_back(smp->frames[smp->frame_idx]->render_timers, &timer);
+		}
+		/* The pass's timer can be read at collection only when it is
+		 * kept with the samples (#5957) */
+		if (slot.pass < gpu_passes[pass_idx].num) {
+			struct gpu_pass *pass = &gpu_passes[pass_idx].array[slot.pass];
+			if (pass->timer == timer) {
+				pass->source = (uintptr_t)source;
+				pass->dropped = false;
+			}
 		}
 	} else if (timer) {
 		gs_timer_destroy(timer);
@@ -1144,6 +1340,14 @@ static void task_delete_source(void *key)
 		bfree(handle);
 	}
 	pthread_mutex_unlock(&run_mutex);
+
+	/* Its timers are destroyed below: they must not be read (#5957) */
+	for (size_t i = 0; i < FRAME_BUFFER_SIZE; i++) {
+		for (size_t j = 0; j < gpu_passes[i].num; j++) {
+			if (gpu_passes[i].array[j].source == (uintptr_t)key)
+				gpu_passes[i].array[j].dropped = true;
+		}
+	}
 
 	struct source_samples *smp;
 	HASH_FIND_PTR(hm_samples, &key, smp);
@@ -1297,3 +1501,4 @@ profiler_result_t *source_profiler_get_result(obs_source_t *source)
 /* File-local macros (BUILD.md): out of the next file in the unity group. */
 #undef FRAME_BUFFER_SIZE
 #undef LATE_WINDOW_SECONDS
+#undef NO_PASS

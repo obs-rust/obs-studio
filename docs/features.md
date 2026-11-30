@@ -580,6 +580,15 @@ not get a line.
   GPU) and one when it ends (stopped, finished, or stopped at shutdown,
   with its profiled frames), whoever started it. *All*, pending merge.
   Issue [#5956](https://github.com/obs-rust/obs-studio/issues/5956).
+- **GPU time per plugin and source.** A profiler run with GPU timing
+  gives each plugin's and source's own GPU time per frame, without the
+  sources drawn inside a scene, group, filter or transition, so the plugin
+  rows add up to the frame. Plugin Manager → Performance has "Also measure
+  GPU time" and an Avg GPU column; obs-websocket and obs-mcp results have
+  `gpu_render_avg_ns` and `gpu_render_max_ns`; the plugin totals at exit
+  add a GPU part. OpenGL and Direct3D 11; the Metal renderer has no GPU
+  timers. *All*, pending merge. Issue
+  [#5957](https://github.com/obs-rust/obs-studio/issues/5957).
 - **GPU time of each source on OpenGL.** The per-source profiler's GPU
   timing (for example in a source profiler dock) now gives each source's
   GPU render time with the OpenGL renderer too; before, it was always 0

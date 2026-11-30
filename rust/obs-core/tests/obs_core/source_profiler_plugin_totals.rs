@@ -162,6 +162,7 @@ fn total(
         render_max,
         tick_sum,
         late_frames,
+        ..PluginTotal::default()
     }
 }
 

@@ -21,8 +21,21 @@ const RESULTS: &str = concat!(
     r#""late_frames":1,"removed":true}]}"#
 );
 
+/// A run with GPU time (#5957): the fields are on the rows that have GPU
+/// frames only.
+const RESULTS_GPU: &str = concat!(
+    r#"{"active":false,"frames":2,"plugins":[{"plugin":"distroav","render_avg_ns":3000000,"#,
+    r#""render_max_ns":4000000,"gpu_render_avg_ns":1500000,"gpu_render_max_ns":2000000,"#,
+    r#""tick_avg_ns":100000,"late_frames":1},{"plugin":"core","render_avg_ns":5,"render_max_ns":5,"#,
+    r#""tick_avg_ns":5,"late_frames":0}],"sources":[{"name":"Cam","plugin":"distroav","#,
+    r#""render_avg_ns":3000000,"render_max_ns":4000000,"gpu_render_avg_ns":1500000,"#,
+    r#""gpu_render_max_ns":2000000,"tick_avg_ns":100000,"late_frames":1,"removed":false}]}"#
+);
+
 #[derive(Default)]
 struct Fake {
+    /// The results JSON; [`RESULTS`] when unset.
+    results: Option<&'static str>,
     no_frame_rate: bool,
     started: RefCell<Vec<(bool, u32)>>,
     active: Cell<bool>,
@@ -50,7 +63,7 @@ impl ProfilerBackend for Fake {
         })
     }
     fn profiler_results(&self, _: EmptyInput) -> Result<ProfilerResults, ToolError> {
-        parse_results(RESULTS)
+        parse_results(self.results.unwrap_or(RESULTS))
     }
 }
 
@@ -96,6 +109,8 @@ fn the_procs_json_parses_into_typed_values() {
                 plugin: "distroav".into(),
                 render_avg_ns: 3_000_000,
                 render_max_ns: 4_000_000,
+                gpu_render_avg_ns: None,
+                gpu_render_max_ns: None,
                 tick_avg_ns: 100_000,
                 late_frames: 1,
             }],
@@ -104,6 +119,8 @@ fn the_procs_json_parses_into_typed_values() {
                 plugin: "distroav".into(),
                 render_avg_ns: 3_000_000,
                 render_max_ns: 4_000_000,
+                gpu_render_avg_ns: None,
+                gpu_render_max_ns: None,
                 tick_avg_ns: 100_000,
                 late_frames: 1,
                 removed: true,
@@ -175,4 +192,33 @@ fn wait_for_a_run_end_is_satisfied_when_no_run_is_active() {
         ..ProfilerStatus::default()
     });
     assert!(ended.satisfied);
+}
+
+#[test]
+fn gpu_time_reaches_the_client_only_where_measured() {
+    let (mut with_gpu, _) = server(Fake {
+        results: Some(RESULTS_GPU),
+        ..Fake::default()
+    });
+    let results = rpc(&mut with_gpu, "profiler_results", json!({}));
+    let content = &results["result"]["structuredContent"];
+    let distroav = &content["plugins"][0];
+    assert_eq!(distroav["gpu_render_avg_ns"], 1_500_000, "{results}");
+    assert_eq!(distroav["gpu_render_max_ns"], 2_000_000, "{results}");
+    let core = content["plugins"][1].as_object().expect("core");
+    assert!(!core.contains_key("gpu_render_avg_ns"), "{results}");
+    assert_eq!(
+        content["sources"][0]["gpu_render_avg_ns"], 1_500_000,
+        "{results}"
+    );
+    assert_eq!(
+        content["sources"][0]["gpu_render_max_ns"], 2_000_000,
+        "{results}"
+    );
+
+    // Without GPU time the rows have no GPU fields.
+    let (mut without, _) = server(Fake::default());
+    let results = rpc(&mut without, "profiler_results", json!({}));
+    let text = results["result"]["structuredContent"].to_string();
+    assert!(!text.contains("gpu_render"), "{text}");
 }

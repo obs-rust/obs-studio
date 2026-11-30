@@ -6,7 +6,7 @@ The source profiler measures how long each source takes to tick and to render, o
 
 The app turns it on only with a **run** (below): Plugin Manager → Performance, obs-websocket or obs-mcp starts and stops a period of profiling. A run with no duration measures until it is stopped. Each run says whether it measures GPU time; the app saves no profiler setting (#5956).
 
-- **Plugin Manager → Performance:** starts and stops a run, and shows its results by plugin with the sources under each one (#5952). It shows a run that a client started too. It starts runs without GPU timing, because the results have no GPU time.
+- **Plugin Manager → Performance:** starts and stops a run, and shows its results by plugin with the sources under each one (#5952). It shows a run that a client started too. **Also measure GPU time** starts the run with GPU timing; the **Avg GPU** column shows when the results have GPU time (#5957).
 
 libobs also keeps `source_profiler_enable()` and `source_profiler_gpu_enable()` (the upstream API) for code that turns the profiler on for the whole session. The profiler is on while that setting or an active run asks for it, and GPU timing likewise. A run does not change the setting. When a run ends, the profiler goes back to what the setting asks for. A change applies at the next frame.
 
@@ -14,7 +14,7 @@ libobs also keeps `source_profiler_enable()` and `source_profiler_gpu_enable()` 
 
 - One line when a run starts and one when it ends (#5956): `Source profiler run: started (300 s, CPU)` (or `until stopped`, `CPU and GPU`), then `… stopped after N profiled frames`, `… finished after N profiled frames` or `… stopped at shutdown after N profiled frames`. A start that fails, or a stop without an active run, writes nothing.
 - A warning when a source takes longer than one frame in its tick or its own render, at most once a minute for each source and phase (#5903).
-- At `obs_shutdown()`, one block with each plugin's totals over the profiled frames of the session (#5936).
+- At `obs_shutdown()`, one block with each plugin's totals over the profiled frames of the session (#5936). A plugin with GPU frames also gets `gpu render X ms per frame (max Y ms) over N frames`, and the header says `GPU time where measured` (#5957).
 
 ## Runs
 
@@ -58,14 +58,16 @@ At the end of a timed run the vendor emits the vendor event `SourceProfilerRunFi
 
 ```json
 {"active":false,"frames":18000,
- "plugins":[{"plugin":"distroav","render_avg_ns":1240000,"render_max_ns":41200000,"tick_avg_ns":20000,"late_frames":3}],
- "sources":[{"name":"Camera 2","plugin":"distroav","render_avg_ns":1180000,"render_max_ns":41200000,"tick_avg_ns":20000,"late_frames":3,"removed":false}]}
+ "plugins":[{"plugin":"distroav","render_avg_ns":1240000,"render_max_ns":41200000,"gpu_render_avg_ns":830000,"gpu_render_max_ns":2100000,"tick_avg_ns":20000,"late_frames":3}],
+ "sources":[{"name":"Camera 2","plugin":"distroav","render_avg_ns":1180000,"render_max_ns":41200000,"gpu_render_avg_ns":800000,"gpu_render_max_ns":2100000,"tick_avg_ns":20000,"late_frames":3,"removed":false}]}
 ```
 
-- Times are integer nanoseconds of CPU time. The averages are over the run's profiled frames.
+- Times are integer nanoseconds. The CPU averages are over the run's profiled frames.
 - `render` is the self time of the source's render passes in a frame: its time without the sources drawn inside it (#5890). For a plugin, it is the sum over its sources in a frame. `render_max_ns` is the highest such value of one frame.
 - `late_frames` counts the frames in which the source, or one of the plugin's sources, was over one frame interval in its tick or render.
 - `plugin` is the `mod_name` of the module that registered the source's type, or `core` for a type that libobs registers. Script sources show as `frontend-tools` (#5906).
 - `name` is the name the source had at its first profiled tick. A source removed during the run keeps its line with `"removed":true`.
 - Plugins and sources come highest render time first, then by name.
-- GPU time is not in the results: a GPU timer covers everything drawn inside a source.
+- `gpu_render_avg_ns` and `gpu_render_max_ns` are the GPU self time (#5957), on a row with GPU frames only: a run with GPU timing on a renderer with GPU timers (OpenGL, D3D11; the Metal renderer has none). A GPU timer covers everything drawn inside its pass, so the self time of a pass is its timer minus the timers of the passes drawn directly inside it, at least 0. For a source it is the sum over its passes in a frame, and for a plugin the sum over its sources.
+- The GPU average is over the frames with a GPU value, which are fewer than the profiled frames: GPU timing starts one frame late, and a frame has no value when a timer has no data, the GPU timers were disjoint, or a pass drawn inside has no value. A plugin frame has a value only when each of its sources has one.
+- `source_profiler_fill_result()` (the upstream API) keeps the inclusive GPU time of a source.

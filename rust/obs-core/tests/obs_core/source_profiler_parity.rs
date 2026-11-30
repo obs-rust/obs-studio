@@ -225,6 +225,13 @@ struct FrameOp {
     ticks: [Option<u64>; 3],
     renders: [Vec<u64>; 3],
     gpu_ticks: Option<u64>,
+    /// Pass `k` of the frame reports `gpu_ticks + k * gpu_step` (#5957).
+    gpu_step: u64,
+    /// Every `gpu_gap`-th pass (from the first) reports no data; 0 none.
+    gpu_gap: usize,
+    /// Source 0's first pass draws the passes of sources 1 and 2 inside
+    /// it, as a scene does (#5957).
+    nest: bool,
     disjoint: bool,
     frequency: u64,
     null_handles: bool,
@@ -257,12 +264,24 @@ fn frame_op() -> impl Strategy<Value = FrameOp> {
         // frequency 0 is excluded: the C divides by zero
         prop_oneof![Just(1_000_000_000u64), 1u64..=1_000_000_000],
         prop::bool::weighted(0.05),
+        (0u64..400_000, 0usize..4, prop::bool::weighted(0.5)),
     )
         .prop_map(
-            |(ticks, renders, gpu_ticks, disjoint, frequency, null_handles)| FrameOp {
+            |(
                 ticks,
                 renders,
                 gpu_ticks,
+                disjoint,
+                frequency,
+                null_handles,
+                (gpu_step, gpu_gap, nest),
+            )| FrameOp {
+                ticks,
+                renders,
+                gpu_ticks,
+                gpu_step,
+                gpu_gap,
+                nest,
                 disjoint,
                 frequency,
                 null_handles,
@@ -284,6 +303,15 @@ fn op() -> impl Strategy<Value = Op> {
         1 => (any::<bool>(), 0u32..3).prop_map(|(g, s)| Op::RunStart(g, s)),
         1 => Just(Op::RunStop),
     ]
+}
+
+/// A render pass started on both sides.
+struct PassStart {
+    c_start: u64,
+    c_timer: *mut c_void,
+    start: u64,
+    timer: Handle,
+    clock: u64,
 }
 
 /// One sequence on both sides.
@@ -417,18 +445,26 @@ impl Pair {
         // SAFETY: as apply.
         unsafe { oracle_source_profiler_render_begin() };
         self.p.render_begin(&self.host);
-        for i in 0..3 {
-            for &delta in &f.renders[i] {
-                self.timed(delta);
-                let src = self.sources[i];
-                // SAFETY: as apply; the timer out-pointer is a local.
-                unsafe {
-                    let mut timer: *mut c_void = ptr::null_mut();
-                    let s = oracle_source_profiler_source_render_begin(&raw mut timer);
-                    oracle_source_profiler_source_render_end(src, s, timer);
+        let mut pass = 0usize;
+        if f.nest && !f.renders[0].is_empty() {
+            let outer = self.pass_begin(f, &mut pass);
+            for i in 1..3 {
+                for &delta in &f.renders[i] {
+                    let inner = self.pass_begin(f, &mut pass);
+                    self.pass_end(i, delta, inner);
                 }
-                let (s, timer) = self.p.source_render_begin(&self.host).unwrap_or((0, 0));
-                self.p.source_render_end(src.addr(), s, timer, &self.host);
+            }
+            self.pass_end(0, f.renders[0][0], outer);
+            for &delta in &f.renders[0][1..] {
+                let p = self.pass_begin(f, &mut pass);
+                self.pass_end(0, delta, p);
+            }
+        } else {
+            for i in 0..3 {
+                for &delta in &f.renders[i] {
+                    let p = self.pass_begin(f, &mut pass);
+                    self.pass_end(i, delta, p);
+                }
             }
         }
         // SAFETY: as apply.
@@ -437,6 +473,45 @@ impl Pair {
         // SAFETY: as apply.
         unsafe { oracle_source_profiler_frame_collect() };
         self.p.frame_collect(&self.host);
+    }
+
+    /// Starts a render pass on both sides; its timer reports pass `pass`'s
+    /// ticks. The CPU time is pushed at [`Pair::pass_end`].
+    fn pass_begin(&mut self, f: &FrameOp, pass: &mut usize) -> PassStart {
+        let k = *pass;
+        *pass += 1;
+        let gap = f.gpu_gap != 0 && k.is_multiple_of(f.gpu_gap);
+        let ticks = f
+            .gpu_ticks
+            .filter(|_| !gap)
+            .map(|t| t.wrapping_add(f.gpu_step.wrapping_mul(u64::try_from(k).unwrap_or(0))));
+        // SAFETY: as apply.
+        unsafe { oracle_sp_set_next_ticks(ticks.is_some(), ticks.unwrap_or(0)) };
+        self.host.next_ticks.set(ticks);
+        // The begin hooks read the clock first: push the start now.
+        self.push_time(self.clock);
+        let mut c_timer: *mut c_void = ptr::null_mut();
+        // SAFETY: as apply; the timer out-pointer is a local.
+        let c_start = unsafe { oracle_source_profiler_source_render_begin(&raw mut c_timer) };
+        let (start, timer) = self.p.source_render_begin(&self.host).unwrap_or((0, 0));
+        PassStart {
+            c_start,
+            c_timer,
+            start,
+            timer,
+            clock: self.clock,
+        }
+    }
+
+    /// Ends a pass of source `i` that took `delta` on the CPU.
+    fn pass_end(&mut self, i: usize, delta: u64, s: PassStart) {
+        self.push_time(s.clock.wrapping_add(delta));
+        self.clock = self.clock.wrapping_add(1_000_000_007);
+        let src = self.sources[i];
+        // SAFETY: as apply.
+        unsafe { oracle_source_profiler_source_render_end(src, s.c_start, s.c_timer) };
+        self.p
+            .source_render_end(src.addr(), s.start, s.timer, &self.host);
     }
 
     fn run(&mut self, op: &Op) {
@@ -867,6 +942,9 @@ fn frame_all(tick: u64, render: u64, gpu_ticks: Option<u64>) -> Op {
         disjoint: false,
         frequency: 1_000_000,
         null_handles: false,
+        gpu_step: 0,
+        gpu_gap: 0,
+        nest: false,
     })
 }
 
@@ -899,6 +977,9 @@ fn parity_gpu_frames() {
         disjoint: true,
         frequency: 1,
         null_handles: false,
+        gpu_step: 0,
+        gpu_gap: 0,
+        nest: false,
     }));
     ops.push(frame_all(10, 100, Some(7)));
     ops.push(Op::GpuEnable(false));
@@ -923,6 +1004,9 @@ fn parity_late_lines_and_their_rate_limit() {
             disjoint: false,
             frequency: 1_000_000_000,
             null_handles: false,
+            gpu_step: 0,
+            gpu_gap: 0,
+            nest: false,
         })
     };
     let mut ops = vec![Op::Enable(true)];
@@ -963,6 +1047,9 @@ fn parity_plugin_totals_block() {
             disjoint: false,
             frequency: 1_000_000_000,
             null_handles: false,
+            gpu_step: 0,
+            gpu_gap: 0,
+            nest: false,
         })
     };
     let mut ops = vec![Op::Enable(true)];
@@ -1030,6 +1117,61 @@ fn parity_runs_and_their_json() {
     assert!(!results.active);
     assert!(results.frames > 0);
     assert!(results.sources.iter().any(|s| s.removed), "{results:?}");
+    pair.free_and_compare("the last op");
+}
+
+#[test]
+fn parity_gpu_self_time_of_nested_passes() {
+    // Source 0 draws sources 1 and 2 inside its first pass, as a scene
+    // does (#5957). Each pass reports other ticks; a gap, a frame without
+    // data, a disjoint frame, a removal and a run without GPU timing come
+    // in between. Both sides must give the same GPU self times in the run
+    // results and the totals block.
+    let nested = |gpu_ticks: Option<u64>, gpu_step: u64, gpu_gap: usize, disjoint: bool| {
+        Op::Frame(FrameOp {
+            ticks: [Some(5); 3],
+            renders: [vec![40, 20], vec![30], vec![10, 10]],
+            gpu_ticks,
+            gpu_step,
+            gpu_gap,
+            nest: true,
+            disjoint,
+            frequency: 1_000_000,
+            null_handles: false,
+        })
+    };
+    let mut ops = vec![Op::RunStart(true, 0)];
+    for n in 0..6u64 {
+        // The outer pass is created first, so it reports the least: the
+        // self time of source 0 is clamped at 0 when the step is large.
+        ops.push(nested(Some(9_000 + n), 100 * (n % 3), 0, false));
+    }
+    ops.push(nested(Some(9_000), 50, 2, false));
+    ops.push(nested(None, 0, 0, false));
+    ops.push(nested(Some(9_000), 50, 0, true));
+    ops.push(nested(Some(9_000), 50, 0, false));
+    ops.push(Op::Remove(2));
+    ops.push(nested(Some(9_000), 50, 0, false));
+    ops.push(nested(Some(9_000), 50, 0, false));
+    ops.push(Op::RunStop);
+    ops.push(Op::RunStart(false, 0));
+    ops.push(nested(Some(9_000), 50, 0, false));
+    ops.push(nested(Some(9_000), 50, 0, false));
+    let _guard = ORACLE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut pair = Pair::new(30, 1);
+    pair.compare("the first video reset");
+    let mut gpu_seen = false;
+    for (n, op) in ops.iter().enumerate() {
+        pair.run(op);
+        pair.compare(&format!("op {n}: {op:?}"));
+        gpu_seen |= pair
+            .p
+            .run_results()
+            .sources
+            .iter()
+            .any(|s| s.gpu_frames > 0);
+    }
+    assert!(gpu_seen, "a run had GPU self times");
     pair.free_and_compare("the last op");
 }
 

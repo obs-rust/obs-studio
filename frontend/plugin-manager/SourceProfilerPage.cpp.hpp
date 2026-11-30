@@ -2,7 +2,7 @@
 
 namespace {
 
-enum Column { ColumnName, ColumnRenderAvg, ColumnRenderMax, ColumnTickAvg, ColumnLate, ColumnCount };
+enum Column { ColumnName, ColumnRenderAvg, ColumnRenderMax, ColumnGpuAvg, ColumnTickAvg, ColumnLate, ColumnCount };
 
 /* A proc of docs/source-profiler.md with an "out string json". */
 std::string ProfilerJson(const char *proc)
@@ -21,6 +21,9 @@ void SetTimes(QTreeWidgetItem *item, const SourceProfilerTimes &times)
 {
 	item->setText(ColumnRenderAvg, QString::fromStdString(SourceProfilerMsText(times.renderAvgNs)));
 	item->setText(ColumnRenderMax, QString::fromStdString(SourceProfilerMsText(times.renderMaxNs)));
+	/* A row without GPU frames, in a run where other rows have them */
+	item->setText(ColumnGpuAvg, times.gpuAvgNs ? QString::fromStdString(SourceProfilerMsText(*times.gpuAvgNs))
+						   : QString::fromUtf8("\u2013"));
 	item->setText(ColumnTickAvg, QString::fromStdString(SourceProfilerMsText(times.tickAvgNs)));
 	item->setText(ColumnLate, QLocale().toString(static_cast<qulonglong>(times.lateFrames)));
 	for (int column = ColumnRenderAvg; column < ColumnCount; column++) {
@@ -56,6 +59,10 @@ SourceProfilerPage::SourceProfilerPage(std::map<std::string, std::string> names,
 	duration->setToolTip(QTStr("PluginManager.Performance.Duration.ToolTip"));
 	controls->addWidget(duration);
 
+	gpu = new QCheckBox(QTStr("PluginManager.Performance.Gpu"), this);
+	gpu->setToolTip(QTStr("PluginManager.Performance.Gpu.ToolTip"));
+	controls->addWidget(gpu);
+
 	startStop = new QPushButton(this);
 	connect(startStop, &QPushButton::clicked, this, &SourceProfilerPage::startOrStop);
 	controls->addWidget(startStop);
@@ -72,11 +79,12 @@ SourceProfilerPage::SourceProfilerPage(std::map<std::string, std::string> names,
 	table->setColumnCount(ColumnCount);
 	table->setHeaderLabels(
 		{QTStr("PluginManager.Performance.Column.Plugin"), QTStr("PluginManager.Performance.Column.RenderAvg"),
-		 QTStr("PluginManager.Performance.Column.RenderMax"), QTStr("PluginManager.Performance.Column.TickAvg"),
-		 QTStr("PluginManager.Performance.Column.Late")});
+		 QTStr("PluginManager.Performance.Column.RenderMax"), QTStr("PluginManager.Performance.Column.GpuAvg"),
+		 QTStr("PluginManager.Performance.Column.TickAvg"), QTStr("PluginManager.Performance.Column.Late")});
 	QTreeWidgetItem *header = table->headerItem();
 	header->setToolTip(ColumnRenderAvg, QTStr("PluginManager.Performance.Column.RenderAvg.ToolTip"));
 	header->setToolTip(ColumnRenderMax, QTStr("PluginManager.Performance.Column.RenderMax.ToolTip"));
+	header->setToolTip(ColumnGpuAvg, QTStr("PluginManager.Performance.Column.GpuAvg.ToolTip"));
 	header->setToolTip(ColumnTickAvg, QTStr("PluginManager.Performance.Column.TickAvg.ToolTip"));
 	header->setToolTip(ColumnLate, QTStr("PluginManager.Performance.Column.Late.ToolTip"));
 	for (int column = ColumnRenderAvg; column < ColumnCount; column++) {
@@ -90,6 +98,7 @@ SourceProfilerPage::SourceProfilerPage(std::map<std::string, std::string> names,
 	for (int column = ColumnRenderAvg; column < ColumnCount; column++) {
 		table->header()->setSectionResizeMode(column, QHeaderView::ResizeToContents);
 	}
+	table->setColumnHidden(ColumnGpuAvg, true);
 	layout->addWidget(table, 1);
 
 	// 7. The cost notice.
@@ -149,7 +158,7 @@ void SourceProfilerPage::startOrStop()
 		calldata_free(&cd);
 	} else {
 		calldata_t cd = {};
-		calldata_set_bool(&cd, "gpu", false);
+		calldata_set_bool(&cd, "gpu", gpu->isChecked());
 		calldata_set_int(&cd, "seconds", SourceProfilerDurationSeconds(duration->currentIndex()));
 		bool started = proc_handler_call(obs_get_proc_handler(), "source_profiler_run_start", &cd) &&
 			       calldata_bool(&cd, "started");
@@ -170,6 +179,10 @@ void SourceProfilerPage::refresh()
 	SourceProfilerStatus runStatus = SourceProfilerParseStatus(ProfilerJson("source_profiler_run_status").c_str());
 	bool wasActive = active;
 	active = runStatus.valid && runStatus.active;
+	/* A run shows what it measures, also one a client started */
+	if (active) {
+		gpu->setChecked(runStatus.gpu);
+	}
 	showStatus(runStatus);
 
 	/* Between runs the results do not change: keep the table as it is. */
@@ -215,6 +228,7 @@ void SourceProfilerPage::showResults(const SourceProfilerResults &results)
 
 	int scroll = table->verticalScrollBar()->value();
 	table->clear();
+	table->setColumnHidden(ColumnGpuAvg, !results.valid || !results.hasGpu);
 	if (!results.valid) {
 		return;
 	}
@@ -246,6 +260,7 @@ void SourceProfilerPage::updateButton()
 	startStop->setToolTip(
 		QTStr(active ? "PluginManager.Performance.Stop.ToolTip" : "PluginManager.Performance.Start.ToolTip"));
 	duration->setEnabled(!active);
+	gpu->setEnabled(!active);
 }
 
 } // namespace OBS

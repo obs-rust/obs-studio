@@ -7,6 +7,7 @@
 #include <map>
 #include <string>
 
+class QCheckBox;
 class QComboBox;
 class QLabel;
 class QPushButton;
@@ -41,6 +42,7 @@ private slots:
 private:
 	std::map<std::string, std::string> displayNames;
 	QComboBox *duration = nullptr;
+	QCheckBox *gpu = nullptr;
 	QPushButton *startStop = nullptr;
 	QLabel *status = nullptr;
 	QTreeWidget *table = nullptr;

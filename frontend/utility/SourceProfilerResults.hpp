@@ -25,6 +25,9 @@ struct SourceProfilerTimes {
 	uint64_t renderMaxNs = 0;
 	uint64_t tickAvgNs = 0;
 	uint64_t lateFrames = 0;
+	/* GPU self time (#5957): only on a row with GPU frames. */
+	std::optional<uint64_t> gpuAvgNs;
+	std::optional<uint64_t> gpuMaxNs;
 };
 
 struct SourceProfilerSourceRow {
@@ -44,6 +47,8 @@ struct SourceProfilerResults {
 	bool valid = false;
 	bool active = false;
 	uint64_t frames = 0;
+	/* A row has GPU time: the page shows the GPU column. */
+	bool hasGpu = false;
 	std::vector<SourceProfilerPluginRow> plugins;
 };
 
@@ -92,11 +97,31 @@ inline bool ReadString(const nlohmann::json &object, const char *key, std::strin
 	return true;
 }
 
+/* GPU self time (#5957): both fields or none. */
+inline bool ReadGpu(const nlohmann::json &object, SourceProfilerTimes &times)
+{
+	const bool hasAvg = object.contains("gpu_render_avg_ns");
+	if (hasAvg != object.contains("gpu_render_max_ns")) {
+		return false;
+	}
+	if (!hasAvg) {
+		return true;
+	}
+	uint64_t avg = 0;
+	uint64_t max = 0;
+	if (!ReadU64(object, "gpu_render_avg_ns", avg) || !ReadU64(object, "gpu_render_max_ns", max)) {
+		return false;
+	}
+	times.gpuAvgNs = avg;
+	times.gpuMaxNs = max;
+	return true;
+}
+
 inline bool ReadTimes(const nlohmann::json &object, SourceProfilerTimes &times)
 {
 	return ReadU64(object, "render_avg_ns", times.renderAvgNs) &&
 	       ReadU64(object, "render_max_ns", times.renderMaxNs) && ReadU64(object, "tick_avg_ns", times.tickAvgNs) &&
-	       ReadU64(object, "late_frames", times.lateFrames);
+	       ReadU64(object, "late_frames", times.lateFrames) && ReadGpu(object, times);
 }
 
 inline nlohmann::json Parse(const char *json)
@@ -162,6 +187,7 @@ inline bool ReadPluginLines(const nlohmann::json &lines, SourceProfilerResults &
 		if (!line.is_object() || !ReadString(line, "plugin", plugin) || !ReadTimes(line, times)) {
 			return false;
 		}
+		results.hasGpu = results.hasGpu || times.gpuAvgNs.has_value();
 		PluginRow(results, plugin, displayNames).times = times;
 	}
 	return true;
@@ -178,6 +204,7 @@ inline bool ReadSourceLines(const nlohmann::json &lines, SourceProfilerResults &
 		    !ReadBool(line, "removed", source.removed)) {
 			return false;
 		}
+		results.hasGpu = results.hasGpu || source.times.gpuAvgNs.has_value();
 		PluginRow(results, plugin, displayNames).sources.push_back(std::move(source));
 	}
 	return true;

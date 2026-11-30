@@ -117,6 +117,44 @@ fn profiler_run() {
         sources.iter().any(|s| s["name"] == "Solid"),
         "the solid colour source is in the results: {results}"
     );
+    assert!(
+        !results.to_string().contains("gpu_render"),
+        "a run without GPU timing has no GPU time: {results}"
+    );
+
+    // A run with GPU timing (#5957): the GPU fields come with the rows that
+    // have GPU frames. A renderer without GPU timers (Metal) has none, so
+    // the check is on the values where they are.
+    let started = tool(
+        &mut server,
+        "profiler_start",
+        json!({"gpu": true, "seconds": 1}),
+    );
+    assert_eq!(started["structuredContent"]["gpu"], true, "{started}");
+    let waited = tool(
+        &mut server,
+        "wait_for",
+        json!({"condition": {"type": "profiler_run_ended"}, "timeout_ms": 15000}),
+    );
+    assert_eq!(waited["structuredContent"]["satisfied"], true, "{waited}");
+    let results = tool(&mut server, "profiler_results", json!({}));
+    let content = &results["structuredContent"];
+    let rows = content["plugins"]
+        .as_array()
+        .into_iter()
+        .chain(content["sources"].as_array())
+        .flatten();
+    for row in rows {
+        match (row.get("gpu_render_avg_ns"), row.get("gpu_render_max_ns")) {
+            (Some(avg), Some(max)) => assert!(
+                avg.as_u64() <= max.as_u64(),
+                "the average is not over the maximum: {row}"
+            ),
+            (None, None) => {}
+            _ => panic!("both GPU fields or none: {row}"),
+        }
+    }
+    eprintln!("profiler GPU run results: {results}");
     drop(server);
 }
 
