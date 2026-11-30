@@ -52,9 +52,9 @@ use obs_core::ffi::source_profiler::{
     source_profiler_source_tick_start,
 };
 use obs_core::source_profiler::{
-    AsyncCounters, CircleBuf, Entry, FRAME_BUFFER_SIZE, Fill, Handle, Host, LATE_WINDOW_SECONDS,
-    ProfilerResult, RangeData, SourceLabel, SourceProfiler, calculate_fps, calculate_render,
-    calculate_tick, results_json, status_json,
+    AsyncCounters, AudioCounters, CircleBuf, Entry, FRAME_BUFFER_SIZE, Fill, Handle, Host,
+    LATE_WINDOW_SECONDS, ProfilerResult, RangeData, SourceLabel, SourceProfiler, calculate_fps,
+    calculate_render, calculate_tick, results_json, status_json,
 };
 use proptest::prelude::*;
 
@@ -63,7 +63,13 @@ static ORACLE: Mutex<()> = Mutex::new(());
 
 const OBS_SOURCE_VIDEO: u32 = 1;
 const OBS_SOURCE_ASYNC_VIDEO: u32 = 5;
-const SOURCE_FLAGS: [u32; 3] = [OBS_SOURCE_VIDEO, OBS_SOURCE_ASYNC_VIDEO, OBS_SOURCE_VIDEO];
+/// `OBS_SOURCE_AUDIO`: source 0 also has audio (#5996).
+const OBS_SOURCE_AUDIO: u32 = 2;
+const SOURCE_FLAGS: [u32; 3] = [
+    OBS_SOURCE_VIDEO | OBS_SOURCE_AUDIO,
+    OBS_SOURCE_ASYNC_VIDEO,
+    OBS_SOURCE_VIDEO,
+];
 const RINGS: usize = 7;
 
 unsafe extern "C" {
@@ -84,6 +90,11 @@ struct Fake {
     last_async: RefCell<HashMap<Handle, u64>>,
     /// The frame queue counters of each source (#5992).
     queues: RefCell<HashMap<Handle, AsyncCounters>>,
+    /// The sources with audio, their audio counters and the audio sample
+    /// rate (#5996); 0 stands for no audio output.
+    audio_sources: RefCell<Vec<Handle>>,
+    audio: RefCell<HashMap<Handle, AudioCounters>>,
+    audio_rate: Cell<u32>,
     destroyed_timers: RefCell<Vec<Handle>>,
     destroyed_ranges: RefCell<Vec<Handle>>,
     warnings: Cell<usize>,
@@ -112,6 +123,9 @@ impl Fake {
             async_flags: RefCell::new(HashMap::new()),
             last_async: RefCell::new(HashMap::new()),
             queues: RefCell::new(HashMap::new()),
+            audio_sources: RefCell::new(Vec::new()),
+            audio: RefCell::new(HashMap::new()),
+            audio_rate: Cell::new(0),
             destroyed_timers: RefCell::new(Vec::new()),
             destroyed_ranges: RefCell::new(Vec::new()),
             warnings: Cell::new(0),
@@ -178,6 +192,21 @@ impl Host for Fake {
     }
     fn last_async_ts(&self, source: Handle) -> u64 {
         self.last_async.borrow().get(&source).copied().unwrap_or(0)
+    }
+    fn audio_counters(&self, source: Handle) -> Option<AudioCounters> {
+        // As the libobs host: a source with audio, with an audio output.
+        let rate = self.audio_rate.get();
+        if rate == 0 || !self.audio_sources.borrow().contains(&source) {
+            return None;
+        }
+        let mut counters = self
+            .audio
+            .borrow()
+            .get(&source)
+            .copied()
+            .unwrap_or_default();
+        counters.sample_rate = rate;
+        Some(counters)
     }
     fn async_counters(&self, source: Handle) -> Option<AsyncCounters> {
         // As the libobs host: only an async video source has them.
@@ -261,6 +290,9 @@ enum Op {
     /// A source's frame queue counters: queued, received, dropped, refused
     /// (#5992).
     Queue(usize, [u32; 4]),
+    /// A source's audio counters: queued frames, buffering ms, dropped
+    /// frames, restarts (#5996).
+    Audio(usize, [u32; 4]),
     Remove(usize),
     /// A run with GPU timing or not, and its seconds (#5939).
     RunStart(bool, u32),
@@ -324,6 +356,14 @@ fn op() -> impl Strategy<Value = Op> {
             0u32..100,
         )
             .prop_map(|(s, q, r, d, f)| Op::Queue(s, [q, r, d, f])),
+        2 => (
+            0usize..3,
+            0u32..4800,
+            prop_oneof![0u32..100, (u32::MAX - 5)..=u32::MAX],
+            0u32..5000,
+            0u32..4,
+        )
+            .prop_map(|(s, q, b, d, r)| Op::Audio(s, [q, b, d, r])),
         1 => (0usize..3).prop_map(Op::Remove),
         1 => (any::<bool>(), 0u32..3).prop_map(|(g, s)| Op::RunStart(g, s)),
         1 => Just(Op::RunStop),
@@ -356,7 +396,14 @@ impl Pair {
             SOURCE_FLAGS.map(|f| oracle_sp_source_new(f))
         };
         let host = Fake::new();
+        // A 48 kHz audio output on both sides (#5996).
+        host.audio_rate.set(48_000);
+        // SAFETY: an oracle setting under ORACLE.
+        unsafe { oracle_sp_set_audio_rate(48_000) };
         for (i, &s) in sources.iter().enumerate() {
+            if SOURCE_FLAGS[i] & OBS_SOURCE_AUDIO != 0 {
+                host.audio_sources.borrow_mut().push(s.addr());
+            }
             host.async_flags
                 .borrow_mut()
                 .insert(s.addr(), SOURCE_FLAGS[i] == OBS_SOURCE_ASYNC_VIDEO);
@@ -414,6 +461,25 @@ impl Pair {
                 Op::LastAsync(i, ts) => {
                     oracle_sp_source_set_last_async_ts(self.sources[i], ts);
                     h.last_async.borrow_mut().insert(self.sources[i].addr(), ts);
+                }
+                Op::Audio(i, [queued, buffering, dropped, restarts]) => {
+                    oracle_sp_source_set_audio_counters(
+                        self.sources[i],
+                        queued,
+                        buffering,
+                        dropped,
+                        restarts,
+                    );
+                    h.audio.borrow_mut().insert(
+                        self.sources[i].addr(),
+                        AudioCounters {
+                            queued,
+                            sample_rate: 0,
+                            buffering_ms: buffering,
+                            dropped,
+                            restarts,
+                        },
+                    );
                 }
                 Op::Queue(i, [queued, received, dropped, refused]) => {
                     oracle_sp_source_set_async_counters(
@@ -1254,6 +1320,41 @@ fn parity_video_queues_in_a_run_and_the_totals() {
             .any(|s| s.queue.is_some());
     }
     assert!(queue_seen, "a run had a frame queue");
+    pair.free_and_compare("the last op");
+}
+
+#[test]
+fn parity_audio_queues_in_a_run_and_the_totals() {
+    // Source 0 has audio (#5996): its counters move between frames, the
+    // totals wrap at 2^32, the source is removed and comes back.
+    let mut ops = vec![Op::RunStart(false, 0)];
+    let mut buffering = u32::MAX - 20;
+    for n in 0..12u32 {
+        buffering = buffering.wrapping_add(10 * (n % 3));
+        ops.push(Op::Audio(0, [480 * (n % 4), buffering, 96 * n, n / 5]));
+        ops.push(frame_all(3, 40, None));
+    }
+    ops.push(Op::Remove(0));
+    ops.push(frame_all(3, 40, None));
+    ops.push(Op::Audio(0, [7, 9, 9, 9]));
+    ops.push(frame_all(3, 40, None));
+    ops.push(frame_all(3, 40, None));
+    ops.push(Op::RunStop);
+    let _guard = ORACLE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut pair = Pair::new(30, 1);
+    pair.compare("the first video reset");
+    let mut audio_seen = false;
+    for (n, op) in ops.iter().enumerate() {
+        pair.run(op);
+        pair.compare(&format!("op {n}: {op:?}"));
+        audio_seen |= pair
+            .p
+            .run_results()
+            .sources
+            .iter()
+            .any(|s| s.audio.is_some());
+    }
+    assert!(audio_seen, "a run had an audio queue");
     pair.free_and_compare("the last op");
 }
 

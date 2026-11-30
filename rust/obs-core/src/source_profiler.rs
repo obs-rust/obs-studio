@@ -84,6 +84,36 @@ pub struct AsyncCounters {
     pub refused: u32,
 }
 
+/// The audio queue counters of an input source with audio (#5996), as
+/// `struct obs_source_audio_counters`: the sample frames buffered after the
+/// last mix, the audio sample rate, and running totals that wrap at 2^32
+/// of the ms of audio buffering libobs added because of the source, the
+/// sample frames it dropped, and the times it restarted the source's audio.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct AudioCounters {
+    pub queued: u32,
+    pub sample_rate: u32,
+    pub buffering_ms: u32,
+    pub dropped: u32,
+    pub restarts: u32,
+}
+
+/// The audio queue of a source over a run, or of a plugin over a run or a
+/// session (#5996), times in ns: the frames it was collected in, the
+/// buffered audio summed and the highest, the buffering added, the audio
+/// dropped and the restarts. A plugin's has the highest buffered audio of
+/// its sources and the sums of the rest; its `frames` and `queued_sum`
+/// stay 0.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct AudioTotal {
+    pub frames: u64,
+    pub queued_sum: u64,
+    pub queued_max: u64,
+    pub buffering_added: u64,
+    pub dropped: u64,
+    pub restarts: u64,
+}
+
 /// The frame queue of an async video source over a run or a session
 /// (#5992): the frames it was collected in, the queued frames summed and
 /// the highest, the frames it output and that were drawn, and the frames
@@ -141,6 +171,11 @@ pub trait Host {
     /// `obs_source_profiler_async_counters` (#5992): the frame queue
     /// counters of an async video source, `None` for any other source.
     fn async_counters(&self, _source: Handle) -> Option<AsyncCounters> {
+        None
+    }
+    /// `obs_source_profiler_audio_counters` (#5996): the audio queue
+    /// counters of an input source with audio, `None` for any other source.
+    fn audio_counters(&self, _source: Handle) -> Option<AudioCounters> {
         None
     }
     /// The "GPU Timers were disjoint, discarding samples." warning.
@@ -229,6 +264,8 @@ pub struct SourceTotal {
     pub gpu_max: u64,
     /// The frame queue (#5992); `None` without an async video source.
     pub queue: Option<QueueTotal>,
+    /// The audio queue (#5996); `None` without a source with audio.
+    pub audio: Option<AudioTotal>,
     /// The source was removed during the run.
     pub removed: bool,
 }
@@ -652,6 +689,8 @@ pub struct PluginTotal {
     pub gpu_max: u64,
     /// The frame queue (#5992); `None` without an async video source.
     pub queue: Option<QueueTotal>,
+    /// The audio queue (#5996); `None` without a source with audio.
+    pub audio: Option<AudioTotal>,
 }
 
 /// The block [`SourceProfiler::free`] writes at `obs_shutdown()`: a header

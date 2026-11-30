@@ -87,6 +87,14 @@ unsafe extern "C" {
     pub fn oracle_sp_take_destroyed_ranges(out: *mut usize, cap: usize) -> usize;
     pub fn oracle_sp_source_new(output_flags: u32) -> *mut c_void;
     pub fn oracle_sp_source_set_last_async_ts(source: *mut c_void, ts: u64);
+    pub fn oracle_sp_source_set_audio_counters(
+        source: *mut c_void,
+        queued: u32,
+        buffering_ms: u32,
+        dropped: u32,
+        restarts: u32,
+    );
+    pub fn oracle_sp_set_audio_rate(sample_rate: u32);
     pub fn oracle_sp_source_set_async_counters(
         source: *mut c_void,
         queued: u32,
