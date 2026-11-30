@@ -138,6 +138,9 @@ pub trait Source {
     fn frame(&self, idx: usize) -> Self::Frame;
     /// `da_erase(async_frames, 0)`.
     fn erase_front(&self);
+    /// `obs_source_async_count_queue(source, queued, dropped)`: the source
+    /// profiler's queue counters (#5992). Nothing by default.
+    fn count_queue(&self, _queued: usize, _dropped: usize) {}
     /// Locks `async_mutex`.
     fn lock(&self);
     /// Unlocks `async_mutex`.

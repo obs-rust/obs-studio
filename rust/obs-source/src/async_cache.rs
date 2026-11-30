@@ -66,6 +66,9 @@ pub trait Host {
     fn unlock(&self, source: Self::Source);
     /// `source->async_frames.num`.
     fn queued(&self, source: Self::Source) -> usize;
+    /// `obs_source_async_count_received(source, refused)`: the source
+    /// profiler's queue counters (#5992). Nothing by default.
+    fn count_received(&self, _source: Self::Source, _refused: bool) {}
 
     /// `source->async_cache_width`.
     fn cache_width(&self, source: Self::Source) -> u32;

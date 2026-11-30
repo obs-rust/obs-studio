@@ -65,6 +65,7 @@ unsafe extern "C" {
     fn obs_source_deinterlace_fields(source: *const c_void) -> DeinterlaceFields;
 
     fn obs_source_deinterlace_seam_get_async_frames_num(source: *const c_void) -> usize;
+    fn obs_source_async_tick_count_queue(source: *mut c_void, queued: usize, dropped: usize);
     fn obs_source_deinterlace_seam_get_async_frame(
         source: *const c_void,
         idx: usize,
@@ -500,6 +501,10 @@ impl<L: Calls> Source for Seam<L> {
     fn erase_front(&self) {
         // SAFETY: see the impl.
         unsafe { obs_source_deinterlace_seam_erase_async_frame_front(self.0) }
+    }
+    fn count_queue(&self, queued: usize, dropped: usize) {
+        // SAFETY: see the impl; the counters are atomic.
+        unsafe { obs_source_async_tick_count_queue(self.0, queued, dropped) }
     }
     fn lock(&self) {
         // SAFETY: see the impl. The C ignores the result too.

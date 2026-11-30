@@ -104,6 +104,8 @@ struct State {
     prev: Option<u32>,
     next_id: u32,
     events: Vec<Event>,
+    /// The source profiler's counts (#5992): one per frame, refused or not.
+    received: Vec<bool>,
 }
 
 struct Model {
@@ -230,6 +232,10 @@ impl Host for Model {
         self.held("async_frames.num");
         self.push(Queued);
         self.s.borrow().queue.len()
+    }
+    fn count_received(&self, (): (), refused: bool) {
+        self.held("the queue counters");
+        self.s.borrow_mut().received.push(refused);
     }
     fn cache_width(&self, (): ()) -> u32 {
         self.held("async_cache_width");
@@ -906,4 +912,21 @@ fn clean_cache_on_an_empty_cache() {
     let m = Model::new(BGRA_KEY, frame(vf::BGRA, 2, 2)).with(|s| s.locked = true);
     clean_cache(&m, ());
     assert_eq!(m.events(), [CacheLen]);
+}
+
+/// The source profiler's counters (#5992): every frame counts as output,
+/// and one that a full queue refuses also as refused.
+#[test]
+fn each_frame_is_counted_and_a_refused_one_as_refused() {
+    let m = Model::new(BGRA_KEY, frame(vf::BGRA, 2, 2))
+        .entries(&[(1, false, 0)])
+        .with(|s| s.queue = vec![1; MAX_ASYNC_FRAMES - 1]);
+    assert_eq!(cache_video(&m, (), INPUT), Some(1));
+    assert_eq!(m.s.borrow().received, [false]);
+
+    let m = Model::new(BGRA_KEY, frame(vf::BGRA, 2, 2))
+        .entries(&[(1, false, 0)])
+        .with(|s| s.queue = vec![1; MAX_ASYNC_FRAMES]);
+    assert_eq!(cache_video(&m, (), INPUT), None);
+    assert_eq!(m.s.borrow().received, [true]);
 }

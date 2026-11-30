@@ -108,6 +108,9 @@ pub trait Host {
     fn queued_frame(&self, source: Self::Source, index: usize) -> Self::Frame;
     /// `da_erase(source->async_frames, 0)`.
     fn erase_front(&self, source: Self::Source);
+    /// `obs_source_async_count_queue(source, queued, dropped)`: the source
+    /// profiler's queue counters (#5992). Nothing by default.
+    fn count_queue(&self, _source: Self::Source, _queued: usize, _dropped: usize) {}
     /// `frame->timestamp`.
     fn timestamp(&self, frame: Self::Frame) -> u64;
     /// `os_atomic_inc_long(&frame->refs)`.

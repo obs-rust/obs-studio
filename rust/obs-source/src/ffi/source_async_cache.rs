@@ -24,6 +24,7 @@ unsafe extern "C" {
     fn obs_source_async_cache_lock(source: *mut c_void);
     fn obs_source_async_cache_unlock(source: *mut c_void);
     fn obs_source_async_cache_queued(source: *const c_void) -> usize;
+    fn obs_source_async_tick_count_received(source: *mut c_void, refused: bool);
     fn obs_source_async_cache_width(source: *const c_void) -> u32;
     fn obs_source_async_cache_height(source: *const c_void) -> u32;
     fn obs_source_async_cache_format(source: *const c_void) -> c_int;
@@ -101,6 +102,10 @@ impl Host for Libobs {
     fn queued(&self, source: Source) -> usize {
         // SAFETY: a live source.
         unsafe { obs_source_async_cache_queued(source.0) }
+    }
+    fn count_received(&self, source: Source, refused: bool) {
+        // SAFETY: a live source; the counters are atomic.
+        unsafe { obs_source_async_tick_count_received(source.0, refused) }
     }
     fn cache_width(&self, source: Source) -> u32 {
         // SAFETY: a live source.
