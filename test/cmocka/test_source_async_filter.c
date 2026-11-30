@@ -133,9 +133,13 @@ static struct obs_source_frame *filter_video(void *data, struct obs_source_frame
 	struct rule *rule = data;
 
 	record(rule, frame);
-	if (rule->drop)
-		return NULL;
-	return rule->replace_frame ? rule->replace_frame : frame;
+	if (!rule->drop && !rule->replace_frame)
+		return frame;
+	/* A filter that keeps the frame (NULL) or returns another one owns
+	 * the frame it was given and hands it back, as the async delay
+	 * filter does. Otherwise its cached copy leaks (#5984). */
+	obs_source_release_frame(rule->parent, frame);
+	return rule->drop ? NULL : rule->replace_frame;
 }
 
 static struct obs_audio_data *filter_audio(void *data, struct obs_audio_data *audio)
