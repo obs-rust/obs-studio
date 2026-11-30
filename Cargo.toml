@@ -93,8 +93,12 @@ codegen-units = 256
 # Standalone source-step fixtures must not pull module lookup's core-global
 # adapter merely because release codegen groups unrelated source FFI modules.
 # Keep the source modules separate, matching the other standalone consumers.
+# obs-source has more than 256 modules, so at 256 rustc merges small ones: the
+# source_render port (#5976) put obs_source_get_private_settings in the
+# push-to-enable signal's member, and every standalone source fixture then
+# failed to link obs_source_private_settings_fields. 1024 leaves headroom.
 [profile.release.package.obs-source]
-codegen-units = 256
+codegen-units = 1024
 
 # Output module lookup also reaches the core global. Keep unrelated standalone
 # Rust-static output/encoder consumers in separate optimized archive members.
