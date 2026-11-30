@@ -40,19 +40,9 @@ struct obs_source_info *get_source_info2(const char *unversioned_id, uint32_t ve
 	return NULL;
 }
 
-static inline bool is_audio_source(const struct obs_source *source)
-{
-	return source->info.output_flags & OBS_SOURCE_AUDIO;
-}
-
 static inline bool is_composite_source(const struct obs_source *source)
 {
 	return source->info.output_flags & OBS_SOURCE_COMPOSITE;
-}
-
-static inline bool requires_canvas(const struct obs_source *source)
-{
-	return source->info.output_flags & OBS_SOURCE_REQUIRES_CANVAS;
 }
 
 extern char *find_libobs_data_file(const char *file);
@@ -125,66 +115,10 @@ static inline void obs_source_frame_decref(struct obs_source_frame *frame)
 		obs_source_frame_destroy(frame);
 }
 
-static void obs_source_destroy_defer(struct obs_source *source);
-
-void obs_source_destroy(struct obs_source *source)
-{
-	if (!obs_source_valid(source, "obs_source_destroy"))
-		return;
-
-	if (os_atomic_set_long(&source->destroying, true) == true) {
-		blog(LOG_ERROR, "Double destroy just occurred. "
-				"Something called addref on a source "
-				"after it was already fully released, "
-				"I guess.");
-		return;
-	}
-
-	if (is_audio_source(source)) {
-		pthread_mutex_lock(&source->audio_cb_mutex);
-		da_free(source->audio_cb_list);
-		pthread_mutex_unlock(&source->audio_cb_mutex);
-	}
-
-	pthread_mutex_lock(&source->caption_cb_mutex);
-	da_free(source->caption_cb_list);
-	pthread_mutex_unlock(&source->caption_cb_mutex);
-
-	if (source->info.type == OBS_SOURCE_TYPE_TRANSITION)
-		obs_transition_clear(source);
-
-	pthread_mutex_lock(&obs->data.audio_sources_mutex);
-	if (source->prev_next_audio_source) {
-		*source->prev_next_audio_source = source->next_audio_source;
-		if (source->next_audio_source)
-			source->next_audio_source->prev_next_audio_source = source->prev_next_audio_source;
-	}
-	pthread_mutex_unlock(&obs->data.audio_sources_mutex);
-
-	if (source->filter_parent)
-		obs_source_filter_remove_refless(source->filter_parent, source);
-
-	while (source->filters.num)
-		obs_source_filter_remove(source, source->filters.array[0]);
-
-	obs_context_data_remove_uuid(&source->context, &obs->data.sources_mutex, &obs->data.sources);
-	if (!source->context.private) {
-		if (requires_canvas(source)) {
-			obs_canvas_remove_source(source);
-		} else {
-			obs_context_data_remove_name(&source->context, &obs->data.sources_mutex,
-						     &obs->data.public_sources);
-		}
-	} else if (source->canvas) {
-		obs_weak_canvas_release(source->canvas);
-		source->canvas = NULL;
-	}
-
-	source_profiler_remove_source(source);
-
-	/* defer source destroy */
-	os_task_queue_queue_task(obs->destruction_task_thread, (os_task_t)obs_source_destroy_defer, source);
-}
+/* obs_source_destroy(), with is_audio_source() and requires_canvas(), is in
+ * obs-source-destroy.c.h (#5998). It queues obs_source_destroy_defer() on
+ * the destruction thread, so that is not static. Hidden: no EXPORT. */
+void obs_source_destroy_defer(struct obs_source *source);
 
 /* The file name, without the extension, of the module that registered the
  * source's type; NULL for a type libobs registers itself. The source
@@ -195,7 +129,7 @@ const char *obs_source_get_owner_mod_name(const obs_source_t *source)
 	return owner ? owner->mod_name : NULL;
 }
 
-static void obs_source_destroy_defer(struct obs_source *source)
+void obs_source_destroy_defer(struct obs_source *source)
 {
 	size_t i;
 

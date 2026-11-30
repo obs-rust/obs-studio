@@ -6,9 +6,9 @@
  * the UUID list. Moved verbatim out of obs-source.c.h (#5990); it is static
  * and reached through the hidden wrapper
  * obs_source_create_internal_finalize() (no EXPORT). is_audio_source() and
- * requires_canvas() stay in obs-source.c.h for its other callers; this file
- * reads the flags through its own copies, mapped onto the original names
- * for the moved code. */
+ * requires_canvas() are in obs-source-destroy.c.h with obs_source_destroy()
+ * (#5998); this file reads the flags through its own copies, mapped onto
+ * the original names for the moved code. */
 
 static inline bool source_init_finalize_is_audio_source(const struct obs_source *source)
 {

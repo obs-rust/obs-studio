@@ -6,8 +6,9 @@
  * obs_source_create_set_last_ver()) runs. Moved verbatim out of
  * obs-source.c.h (#5994); it is static and reached through the hidden
  * wrapper obs_source_create_internal_entry() (no EXPORT). requires_canvas()
- * stays in obs-source.c.h for its other callers; this file reads the flags
- * through its own copy, mapped onto the original name for the moved code.
+ * is in obs-source-destroy.c.h with obs_source_destroy() (#5998); this file
+ * reads the flags through its own copy, mapped onto the original name for
+ * the moved code.
  * The hidden steps it calls: obs_source_create_internal_init() (#5986),
  * obs_source_create_internal_finalize() (#5990) and
  * obs_source_init_audio_hotkeys(). */
