@@ -3086,6 +3086,10 @@ EXPORT void obs_register_source_owner(const char *type_id, const char *owner);
 extern const char *obs_source_get_registered_owner(const char *type_id);
 /* Frees the registrations; obs_shutdown() only. */
 extern void obs_source_owners_free(void);
+/* Private view for the Rust obs_source_get_owner_mod_name()
+ * (obs-source-owners-fields.c.h, #6018). */
+extern const char *obs_source_owners_unversioned_id(const obs_source_t *source);
+extern const char *obs_source_owners_module_name(const obs_source_t *source);
 
 /* Borrowed callback seam for the Rust connect-time query. */
 struct obs_output_connect_time_fields {

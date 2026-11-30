@@ -19295,6 +19295,21 @@
         }
       ]
     },
+    "test_source_owner_registry": {
+      "sources": [
+        "test/cmocka/test_source_owner_registry.c"
+      ],
+      "libraries": [
+        "OBS::libobs",
+        "OBS::caption",
+        "Uthash::Uthash",
+        "OBS::native-test-cmocka",
+        {
+          "name": "OBS::w32-pthreads",
+          "requires": "OS_WINDOWS"
+        }
+      ]
+    },
     "test_source_preload_video_internal": {
       "sources": [
         "test/cmocka/test_source_preload_video_internal.c"
@@ -31686,6 +31701,18 @@
         "${target}"
       ],
       "timeout_seconds": 30
+    },
+    "test_source_owner_registry": {
+      "target": "test_source_owner_registry",
+      "command": [
+        "${target}"
+      ],
+      "optional_prefixes": [
+        [
+          "xvfb-run",
+          "-a"
+        ]
+      ]
     },
     "test_source_preload_video_internal": {
       "target": "test_source_preload_video_internal",
