@@ -29,8 +29,10 @@ static inline struct obs_source_frame *get_closest_frame(obs_source_t *source, u
 	struct obs_source_async_pacing_result pacing;
 	struct obs_source_frame *frame = NULL;
 
-	if (!num)
+	if (!num) {
+		obs_source_async_count_queue(source, 0, 0);
 		return NULL;
+	}
 
 	/* cache_video() stops at MAX_ASYNC_FRAMES, but it unlocks async_mutex
 	 * before obs_source_output_video_internal() queues the frame, so
@@ -51,6 +53,8 @@ static inline struct obs_source_frame *get_closest_frame(obs_source_t *source, u
 		da_erase(source->async_frames, 0);
 		remove_async_frame(source, dropped);
 	}
+	/* The source profiler's queue counters (#5992) */
+	obs_source_async_count_queue(source, num, pacing.drop_front);
 
 	source->last_frame_ts = pacing.last_frame_ts;
 

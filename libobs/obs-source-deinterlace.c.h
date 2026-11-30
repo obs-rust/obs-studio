@@ -52,6 +52,7 @@ static bool ready_deinterlace_frames(obs_source_t *source, uint64_t sys_time)
 		da_erase(source->async_frames, 0);
 		remove_async_frame(source, dropped);
 	}
+	obs_source_async_count_queue(source, num, walk.drop_front);
 
 	if (walk.pairs) {
 		const uint64_t offset = source->async_unbuffered ? source->deinterlace_offset : 0;
@@ -98,6 +99,8 @@ static inline void deinterlace_get_closest_frames(obs_source_t *s, uint64_t sys_
 			return;
 	}
 
+	/* The source profiler's queue counters (#5992); the walk adds its drops */
+	obs_source_async_count_queue(s, s->async_frames.num, 0);
 	if (!s->async_frames.num)
 		return;
 

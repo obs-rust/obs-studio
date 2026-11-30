@@ -226,6 +226,7 @@ pub fn cache_video<H: Host>(host: &H, source: H::Source, frame: H::Frame) -> Opt
     let cache = cache_key(host, source);
     let key = frame_key(host, frame);
     let step = frame_copy::cache_step(queued, cache, key);
+    host.count_received(source, step == CacheStep::Overflow);
 
     if step == CacheStep::Overflow {
         free_async_cache(host, source);

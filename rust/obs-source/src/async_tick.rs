@@ -182,6 +182,7 @@ pub fn filter_frame<H: Host>(host: &H, source: H::Source, slot: Slot) {
 pub fn get_closest_frame<H: Host>(host: &H, source: H::Source, sys_time: u64) -> Option<H::Frame> {
     let num = host.queued(source);
     if num == 0 {
+        host.count_queue(source, 0, 0);
         return None;
     }
 
@@ -209,6 +210,7 @@ pub fn get_closest_frame<H: Host>(host: &H, source: H::Source, sys_time: u64) ->
         host.erase_front(source);
         host.remove_async_frame(source, dropped);
     }
+    host.count_queue(source, num, pacing.drop_front);
 
     host.set_last_frame_ts(source, pacing.last_frame_ts);
 
