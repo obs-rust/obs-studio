@@ -122,6 +122,7 @@ mod filter_remove;
 mod filter_remove_parity;
 mod filter_set_order;
 mod filter_set_order_parity;
+mod filter_targets;
 mod flags_mixers;
 mod flags_mixers_parity;
 mod frame_copy;
