@@ -2982,7 +2982,10 @@ extern char *source_profiler_run_results_json(void);
 
 /* The mod_name of the module that registered the source's type, or NULL
  * (#5903) */
-extern const char *obs_source_get_owner_mod_name(const obs_source_t *source);
+/* EXPORTed for in-tree consumers that link the shared libobs: the Rust source
+ * profiler through FFI, and the cmocka test of the script owner (#5906). Not
+ * public API; obs.h stays upstream's. */
+EXPORT const char *obs_source_get_owner_mod_name(const obs_source_t *source);
 /* The name a script registered for the type, or NULL (#5906). Declared off
  * the public header: it stays a fork-internal entry point, and obs-scripting
  * is a shared library that still needs the symbol exported. */
