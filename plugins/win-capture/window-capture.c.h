@@ -13,6 +13,7 @@
 #define TEXT_MATCH_CLASS    obs_module_text("WindowCapture.Priority.Class")
 #define TEXT_MATCH_EXE      obs_module_text("WindowCapture.Priority.Exe")
 #define TEXT_CAPTURE_CURSOR obs_module_text("CaptureCursor")
+#define TEXT_INCLUDE_SECONDARY_WINDOWS obs_module_text("IncludeSecondaryWindows")
 #define TEXT_COMPATIBILITY  obs_module_text("Compatibility")
 #define TEXT_CLIENT_AREA    obs_module_text("ClientArea")
 #define TEXT_FORCE_SDR      obs_module_text("ForceSdr")
@@ -26,8 +27,11 @@
 
 typedef BOOL (*PFN_winrt_capture_supported)();
 typedef BOOL (*PFN_winrt_capture_cursor_toggle_supported)();
+typedef BOOL (*PFN_winrt_capture_secondary_windows_supported)();
 typedef struct winrt_capture *(*PFN_winrt_capture_init_window)(BOOL cursor, HWND window, BOOL client_area,
 							       BOOL force_sdr);
+typedef struct winrt_capture *(*PFN_winrt_capture_init_window_ex)(BOOL cursor, HWND window, BOOL client_area,
+								  BOOL force_sdr, BOOL include_secondary_windows);
 typedef void (*PFN_winrt_capture_free)(struct winrt_capture *capture);
 
 typedef BOOL (*PFN_winrt_capture_active)(const struct winrt_capture *capture);
@@ -40,7 +44,9 @@ typedef uint32_t (*PFN_winrt_capture_height)(const struct winrt_capture *capture
 struct winrt_exports {
 	PFN_winrt_capture_supported winrt_capture_supported;
 	PFN_winrt_capture_cursor_toggle_supported winrt_capture_cursor_toggle_supported;
+	PFN_winrt_capture_secondary_windows_supported winrt_capture_secondary_windows_supported;
 	PFN_winrt_capture_init_window winrt_capture_init_window;
+	PFN_winrt_capture_init_window_ex winrt_capture_init_window_ex;
 	PFN_winrt_capture_free winrt_capture_free;
 	PFN_winrt_capture_active winrt_capture_active;
 	PFN_winrt_capture_show_cursor winrt_capture_show_cursor;
@@ -72,6 +78,7 @@ struct window_capture {
 	enum window_capture_method method;
 	enum window_priority priority;
 	bool cursor;
+	bool include_secondary_windows;
 	bool compatibility;
 	bool client_area;
 	bool force_sdr;
@@ -210,6 +217,7 @@ static void window_update_settings(struct window_capture *wc, obs_data_t *s)
 	wc->method = window_choose_method(method, wgc_supported, wc->class);
 	wc->priority = (enum window_priority)priority;
 	wc->cursor = obs_data_get_bool(s, "cursor");
+	wc->include_secondary_windows = obs_data_get_bool(s, "include_secondary_windows");
 	wc->capture_audio = obs_data_get_bool(s, "capture_audio");
 	wc->force_sdr = obs_data_get_bool(s, "force_sdr");
 	wc->compatibility = obs_data_get_bool(s, "compatibility");
@@ -275,7 +283,13 @@ static bool load_winrt_imports(struct winrt_exports *exports, void *module, cons
 
 	WINRT_IMPORT(winrt_capture_supported);
 	WINRT_IMPORT(winrt_capture_cursor_toggle_supported);
+	WINRT_IMPORT(winrt_capture_secondary_windows_supported);
 	WINRT_IMPORT(winrt_capture_init_window);
+	/* Optional, added with the secondary-windows option (#5945): older
+	 * libobs-winrt builds do not export it, and the 4-argument call above
+	 * stays the fallback. */
+	exports->winrt_capture_init_window_ex =
+		(PFN_winrt_capture_init_window_ex)os_dlsym(module, "winrt_capture_init_window_ex");
 	WINRT_IMPORT(winrt_capture_free);
 	WINRT_IMPORT(winrt_capture_active);
 	WINRT_IMPORT(winrt_capture_show_cursor);
@@ -421,6 +435,7 @@ static void wc_defaults(obs_data_t *defaults)
 {
 	obs_data_set_default_int(defaults, "method", METHOD_AUTO);
 	obs_data_set_default_bool(defaults, "cursor", true);
+	obs_data_set_default_bool(defaults, "include_secondary_windows", true);
 	obs_data_set_default_bool(defaults, "force_sdr", false);
 	obs_data_set_default_bool(defaults, "compatibility", false);
 	obs_data_set_default_bool(defaults, "client_area", true);
@@ -436,9 +451,14 @@ static void update_settings_visibility(obs_properties_t *props, struct window_ca
 	const bool wgc_options = method == METHOD_WGC;
 
 	const bool wgc_cursor_toggle = wgc_options && wc->exports.winrt_capture_cursor_toggle_supported();
+	const bool wgc_secondary_windows = wgc_options && wc->exports.winrt_capture_init_window_ex &&
+					   wc->exports.winrt_capture_secondary_windows_supported();
 
 	obs_property_t *p = obs_properties_get(props, "cursor");
 	obs_property_set_visible(p, bitblt_options || wgc_cursor_toggle);
+
+	p = obs_properties_get(props, "include_secondary_windows");
+	obs_property_set_visible(p, wgc_secondary_windows);
 
 	p = obs_properties_get(props, "compatibility");
 	obs_property_set_visible(p, bitblt_options);
@@ -565,6 +585,9 @@ static obs_properties_t *wc_properties(void *data)
 	}
 
 	obs_properties_add_bool(ppts, "cursor", TEXT_CAPTURE_CURSOR);
+
+	p = obs_properties_add_bool(ppts, "include_secondary_windows", TEXT_INCLUDE_SECONDARY_WINDOWS);
+	obs_property_set_long_description(p, obs_module_text("IncludeSecondaryWindows.TT"));
 
 	obs_properties_add_bool(ppts, "compatibility", TEXT_COMPATIBILITY);
 
@@ -753,8 +776,13 @@ static void wc_tick(void *data, float seconds)
 	} else if (wc->method == METHOD_WGC) {
 		if (wc->window && (wc->capture_winrt == NULL)) {
 			if (!wc->previously_failed) {
-				wc->capture_winrt = wc->exports.winrt_capture_init_window(
-					wc->cursor, wc->window, wc->client_area, wc->force_sdr);
+				wc->capture_winrt =
+					wc->exports.winrt_capture_init_window_ex
+						? wc->exports.winrt_capture_init_window_ex(
+							  wc->cursor, wc->window, wc->client_area, wc->force_sdr,
+							  wc->include_secondary_windows)
+						: wc->exports.winrt_capture_init_window(wc->cursor, wc->window,
+											wc->client_area, wc->force_sdr);
 
 				if (!wc->capture_winrt) {
 					wc->previously_failed = true;
@@ -874,6 +902,7 @@ struct obs_source_info window_capture_info = {
 #undef TEXT_MATCH_CLASS
 #undef TEXT_MATCH_EXE
 #undef TEXT_CAPTURE_CURSOR
+#undef TEXT_INCLUDE_SECONDARY_WINDOWS
 #undef TEXT_COMPATIBILITY
 #undef TEXT_CLIENT_AREA
 #undef TEXT_FORCE_SDR

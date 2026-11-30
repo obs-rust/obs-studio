@@ -1235,6 +1235,12 @@ area.
   the properties show when the source's settings have no format yet, and it
   lists each frame rate once. *Linux*, 2026-10-30. Issue
   [#1068](https://github.com/obs-rust/obs-studio/issues/1068).
+- **Window Capture includes secondary windows.** Window Capture's Modern (WGC)
+  method has an "Include Secondary Windows" option (on by default) that also
+  captures menus, dialogs and other windows owned by the captured window, on
+  Windows 11 24H2 and later; where the system does not offer it, the option is
+  hidden. *Windows*, 2026-11-30. Issue
+  [#5945](https://github.com/obs-rust/obs-studio/issues/5945).
 - Window Capture has a "List OBS windows" option (off by default) that adds
   OBS's own windows, such as projectors, to the window list so OBS can capture
   itself. *Windows*, 2026-10-24. Issue
