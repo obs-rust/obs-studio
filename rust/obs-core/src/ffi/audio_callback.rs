@@ -108,6 +108,9 @@ unsafe extern "C" {
     fn obs_audio_seam_source_get_audio_ts(source: *const c_void) -> u64;
     fn obs_audio_seam_source_get_input_size(source: *const c_void) -> usize;
     fn obs_audio_seam_source_get_input(source: *mut c_void) -> obs_audio_input;
+    fn obs_audio_seam_count_queue(source: *mut c_void);
+    fn obs_audio_seam_count_buffering(source: *mut c_void, ms: usize);
+    fn obs_audio_seam_count_ignored(source: *mut c_void, dropped: usize, restart: bool);
     fn obs_audio_seam_source_get_type(source: *const c_void) -> c_int;
     fn obs_audio_seam_source_get_output_flags(source: *const c_void) -> u32;
     fn obs_audio_seam_source_has_audio_render(source: *const c_void) -> bool;
@@ -601,6 +604,7 @@ impl<L: Calls> Tick for Seam<L> {
             rerender: step.rerender,
             no_timestamp: step.no_timestamp,
             buffered: step.buffered,
+            dropped: step.dropped,
             lag: step.lag,
             warn: step.warn,
             warn_lag: step.warn_lag,
@@ -663,6 +667,19 @@ impl<L: Calls> Tick for Seam<L> {
     fn name(&mut self, source: Source) -> Name {
         // SAFETY: see the impl.
         Name(unsafe { L::get_name(source.0) })
+    }
+    fn count_queue(&mut self, source: Source) {
+        // SAFETY: see the impl; under the source's audio_buf_mutex, the
+        // counters are atomic.
+        unsafe { obs_audio_seam_count_queue(source.0) }
+    }
+    fn count_buffering(&mut self, source: Source, ms: usize) {
+        // SAFETY: see the impl; the counters are atomic.
+        unsafe { obs_audio_seam_count_buffering(source.0, ms) }
+    }
+    fn count_ignored(&mut self, source: Source, dropped: usize, restart: bool) {
+        // SAFETY: see the impl; the counters are atomic.
+        unsafe { obs_audio_seam_count_ignored(source.0, dropped, restart) }
     }
     fn removed(&mut self, source: Source) -> bool {
         // SAFETY: see the impl.

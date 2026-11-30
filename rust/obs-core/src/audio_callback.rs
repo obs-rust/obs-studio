@@ -66,6 +66,8 @@ pub struct Ignored {
     pub no_timestamp: bool,
     /// Bytes buffered in channel 0 before the drop.
     pub buffered: usize,
+    /// Sample frames dropped (#5996).
+    pub dropped: usize,
     /// The lag left after the drop, in ns.
     pub lag: u64,
     /// The "lagging" warning is logged.
@@ -282,6 +284,17 @@ pub trait Tick {
     /// audio buffering is now %d milliseconds (source: %s)\n", ms,
     /// total_ms, name)`, with NULL for `None`.
     fn log_adding(&mut self, ms: i32, total_ms: i32, name: Option<Self::Name>);
+    /// `obs_source_audio_count_queue()`: the source profiler's snapshot of
+    /// the source's buffered audio (#5996), under its buffer lock. Nothing
+    /// by default.
+    fn count_queue(&mut self, _source: Self::Source) {}
+    /// `obs_source_audio_count_buffering()`: the ms of buffering added
+    /// because of the source (#5996). Nothing by default.
+    fn count_buffering(&mut self, _source: Self::Source, _ms: usize) {}
+    /// `obs_source_audio_count_ignored()`: the sample frames dropped and
+    /// whether the source's audio restarts (#5996), under its buffer lock.
+    /// Nothing by default.
+    fn count_ignored(&mut self, _source: Self::Source, _dropped: usize, _restart: bool) {}
 }
 
 /// `push_audio_tree`: a source not yet in the render order is added, with a

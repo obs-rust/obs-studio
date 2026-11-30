@@ -369,10 +369,11 @@ void obs_source_profiler_audio_counters(const obs_source_t *source, struct obs_s
 	out->restarts = (uint32_t)os_atomic_load_long(&source->audio_restarts);
 }
 
-void obs_audio_seam_count_queue(obs_source_t *source, size_t frames);
-void obs_audio_seam_count_queue(obs_source_t *source, size_t frames)
+/* discard_audio(): the buffered frames of channel 0, under audio_buf_mutex */
+void obs_audio_seam_count_queue(obs_source_t *source);
+void obs_audio_seam_count_queue(obs_source_t *source)
 {
-	obs_source_audio_count_queue(source, frames);
+	obs_source_audio_count_queue(source, source->audio_input_buf[0].size / sizeof(float));
 }
 
 void obs_audio_seam_count_buffering(obs_source_t *source, size_t ms);
