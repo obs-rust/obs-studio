@@ -145,15 +145,111 @@ pub trait SourceCreateInternal {
     fn destroy(&mut self);
 }
 
+/// `requires_canvas(source)`: the flags read now.
+fn requires_canvas<H: SourceCreateInternal>(host: &mut H) -> bool {
+    host.output_flags() & OBS_SOURCE_REQUIRES_CANVAS != 0
+}
+
 /// `obs_source_create_internal(...)` with the caller's `private` and
 /// `canvas`: true when it returns the source, false when it destroyed it
 /// and returns NULL.
-#[expect(clippy::todo, reason = "RED: the port follows")]
 pub fn create<H: SourceCreateInternal>(
     host: &mut H,
-    private: bool,
-    canvas: Option<H::Canvas>,
+    mut private: bool,
+    mut canvas: Option<H::Canvas>,
 ) -> bool {
-    let _ = (host, private, canvas);
-    todo!("obs_source_create_internal")
+    host.alloc();
+
+    let known = host.find_info();
+    if !known {
+        host.log_not_found();
+
+        host.set_unknown_id();
+        host.set_owns_info_id();
+        host.set_unknown_unversioned_id();
+    } else {
+        host.copy_info();
+
+        // Always mark filters as private so they aren't found by source
+        // enum/search functions.
+        if host.info_type() == OBS_SOURCE_TYPE_FILTER {
+            private = true;
+        }
+    }
+
+    host.set_mute_unmute_key();
+    host.set_monitor_on_off_key();
+    host.set_push_to_mute_key();
+    host.set_push_to_talk_key();
+    host.set_last_obs_ver();
+
+    if !host.init_context(private) {
+        return fail(host);
+    }
+
+    if known {
+        host.set_owner();
+    }
+
+    if known {
+        if host.has_get_defaults() {
+            host.get_defaults();
+        }
+        if host.has_get_defaults2() {
+            host.get_defaults2();
+        }
+    }
+
+    if !host.init() {
+        return fail(host);
+    }
+
+    // Scenes need canvases: fall back to the main canvas if none is given.
+    if requires_canvas(host) && canvas.is_none() {
+        host.log_no_canvas();
+        canvas = host.main_canvas();
+    }
+
+    if !private {
+        host.init_audio_hotkeys();
+    }
+
+    host.set_flags_to_default();
+    host.set_enabled();
+
+    // The source is kept even if creation fails, so that the user's data
+    // is not lost.
+    if known && host.has_create() {
+        host.call_create();
+    }
+    if (!known || host.has_create()) && !host.has_data() {
+        host.log_create_failed();
+    }
+
+    host.log_created(private);
+
+    if host.flags_changed() {
+        host.set_flags_to_default();
+    }
+
+    host.clear_audio_is_duplicated();
+
+    host.finalize(canvas);
+    if !private {
+        if let Some(canvas) = canvas {
+            host.signal_create_canvas(canvas);
+        }
+        if canvas.is_none() || canvas == host.main_canvas() {
+            host.signal_create();
+        }
+    }
+
+    true
+}
+
+/// The C's `fail:` label.
+fn fail<H: SourceCreateInternal>(host: &mut H) -> bool {
+    host.log_failed();
+    host.destroy();
+    false
 }

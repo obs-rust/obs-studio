@@ -1,0 +1,4 @@
+# obs-source-create-internal.c.h (#5994): obs_source_create_internal(), the
+# creation every public source constructor runs, through its wrapper.
+# Declared without EXPORT, so the shim stays hidden.
+obs_source_create_internal_entry

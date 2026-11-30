@@ -39,6 +39,7 @@ pub mod source_configurable;
 pub mod source_conversion_plan;
 pub mod source_convert_render;
 pub mod source_copy_filters;
+pub mod source_create_internal;
 pub mod source_default_flags;
 pub mod source_default_render;
 pub mod source_defaults;

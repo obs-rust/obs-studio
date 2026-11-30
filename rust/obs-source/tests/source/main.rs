@@ -220,6 +220,7 @@ mod size_route_parity;
 mod skip_video_filter;
 mod skip_video_filter_parity;
 mod source_create_internal;
+mod source_create_internal_parity;
 mod source_draw;
 mod source_draw_parity;
 mod source_duplicate;
