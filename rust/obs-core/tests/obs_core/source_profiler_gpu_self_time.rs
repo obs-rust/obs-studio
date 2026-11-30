@@ -545,3 +545,25 @@ fn the_totals_block_adds_gpu_time_where_it_was_measured() {
         "Source profiler: plugin totals over 4 profiled frames (CPU time)"
     );
 }
+
+/// A run without GPU timing right after a GPU run: GPU timing ends at the
+/// next collection, which already counts for the new run. That run must
+/// have no GPU time (#5957, found on #5992).
+#[test]
+fn a_cpu_run_after_a_gpu_run_has_no_gpu_time() {
+    let host = Sim::new();
+    let p = gpu_run(&host);
+    for _ in 0..3 {
+        frame(&p, &host, &ALL, &scene_ab());
+    }
+    p.run_stop(&host);
+    assert!(p.run_start(false, 0, &host));
+    for _ in 0..3 {
+        frame(&p, &host, &ALL, &scene_ab());
+    }
+    let r = p.run_results();
+    assert!(r.frames > 0);
+    assert_eq!(source_gpu(&r, "Camera 2"), (0, 0, 0));
+    assert_eq!(plugin_gpu(&r.plugins, "distroav"), (0, 0, 0));
+    assert!(!results_json(&r).contains("gpu_render"));
+}
