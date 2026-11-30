@@ -299,8 +299,6 @@ bool OBSApp::InitGlobalLocationDefaults()
 void OBSApp::InitUserConfigDefaults()
 {
 	config_set_default_bool(userConfig, "General", "ConfirmOnExit", true);
-	config_set_default_bool(userConfig, "General", "SourceProfiler", false);
-	config_set_default_bool(userConfig, "General", "SourceProfilerGPU", false);
 
 	config_set_default_string(userConfig, "General", "HotkeyFocusType", "NeverDisableHotkeys");
 

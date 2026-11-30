@@ -19357,15 +19357,6 @@
         "libobs/data"
       ]
     },
-    "test_source_profiler_settings": {
-      "sources": [
-        "frontend/tests/test_source_profiler_settings.cpp"
-      ],
-      "requires": "HAVE_FRONTEND_PLAIN_TEST_OWNER",
-      "watch_inputs": [
-        "frontend/utility/SourceProfilerSettings.hpp"
-      ]
-    },
     "test_source_profiler_totals": {
       "sources": [
         "test/cmocka/test_source_profiler_totals.c"
@@ -31601,13 +31592,6 @@
       "suite": "graphics",
       "working_directory": "${runtime}",
       "timeout_seconds": 120
-    },
-    "test_source_profiler_settings": {
-      "target": "test_source_profiler_settings",
-      "requires": "HAVE_FRONTEND_PLAIN_TEST_OWNER",
-      "command": [
-        "${target}"
-      ]
     },
     "test_source_profiler_totals": {
       "target": "test_source_profiler_totals",

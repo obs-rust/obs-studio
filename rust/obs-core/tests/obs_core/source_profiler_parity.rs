@@ -371,13 +371,13 @@ impl Pair {
                 Op::RunStart(gpu, seconds) => {
                     assert_eq!(
                         oracle_source_profiler_run_start(gpu, seconds),
-                        self.p.run_start(gpu, seconds),
+                        self.p.run_start(gpu, seconds, &self.host),
                         "run started"
                     );
                 }
                 Op::RunStop => {
                     oracle_source_profiler_run_stop();
-                    self.p.run_stop();
+                    self.p.run_stop(&self.host);
                 }
                 Op::Frame(_) => unreachable!("frames go through frame()"),
             }
@@ -573,6 +573,17 @@ impl Pair {
         // SAFETY: an oracle counter under ORACLE.
         let c_finished = unsafe { oracle_sp_run_finished() };
         assert_eq!(c_finished, h.run_finished.get(), "run signals after {step}");
+        // The run's start and end lines (#5956), the same text in order.
+        // SAFETY: oracle reads under ORACLE, into a local.
+        let c_info = unsafe {
+            let mut text = vec![0u8; 1 << 16];
+            let n = oracle_sp_take_info_lines(text.as_mut_ptr().cast(), text.len());
+            assert!(n < text.len(), "info lines fit");
+            text.truncate(n);
+            String::from_utf8_lossy(&text).into_owned()
+        };
+        let rust_info = std::mem::take(&mut *h.info_lines.borrow_mut());
+        assert_eq!(c_info, rust_info, "run info lines after {step}");
     }
 
     /// `source_profiler_free()` on both sides: the plugin totals block

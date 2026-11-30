@@ -320,8 +320,6 @@ public:
 
 	int ResetVideo();
 	bool ResetAudio();
-	/* Advanced > General > the source profiler settings (#5890). */
-	static void ApplySourceProfilerSettings();
 
 	void UpdateTitleBar();
 

@@ -517,10 +517,12 @@ not get a line.
   log shows when audio ran late. *All*, 2026-11-26. Issue
   [#5769](https://github.com/obs-rust/obs-studio/issues/5769), PR
   [#5774](https://github.com/obs-rust/obs-studio/pull/5774).
-- **Source profiler setting.** Settings → Advanced → General can turn on
+- **Source profiler setting.** Settings → Advanced → General could turn on
   the per-source profiler ("Measure the render time of each source", CPU
-  time, and "Also measure GPU time"), with no restart; both are off by
-  default. The log records which are on. GPU time comes from Direct3D 11
+  time, and "Also measure GPU time"), with no restart; both were off by
+  default. Removed again in #5956: a run (Plugin Manager → Performance,
+  obs-websocket or obs-mcp) turns the profiler on, and the log names each
+  run's start and end. GPU time comes from Direct3D 11
   and OpenGL; the Metal renderer gives none yet. The profiler also keeps
   each source's own render
   time, without the sources drawn inside a scene or below a filter, for
@@ -528,7 +530,9 @@ not get a line.
   [#4513](https://github.com/obs-rust/obs-studio/discussions/4513). *All*,
   2026-11-28; GPU time pending merge. Issues
   [#5890](https://github.com/obs-rust/obs-studio/issues/5890) and
-  [#5925](https://github.com/obs-rust/obs-studio/issues/5925).
+  [#5925](https://github.com/obs-rust/obs-studio/issues/5925); removed
+  pending merge, issue
+  [#5956](https://github.com/obs-rust/obs-studio/issues/5956).
 - **Slow sources named in the log.** While the source profiler is on, a
   source that takes longer than one frame in its tick or in its own render
   writes a warning that names the source and its plugin, for example
@@ -569,9 +573,13 @@ not get a line.
   measures for a set time or until Stop, and shows each plugin's render
   and tick time per frame and late frames, with its sources under it. A
   run that obs-websocket or obs-mcp started shows there too. Each option
-  and column has a tooltip, and so does "Also measure GPU time" in
-  Settings. *All*, pending merge. Issue
+  and column has a tooltip. *All*, pending merge. Issue
   [#5952](https://github.com/obs-rust/obs-studio/issues/5952).
+- **Profiler runs in the log.** Each source profiler run writes one line
+  when it starts (its duration or "until stopped", and CPU or CPU and
+  GPU) and one when it ends (stopped, finished, or stopped at shutdown,
+  with its profiled frames), whoever started it. *All*, pending merge.
+  Issue [#5956](https://github.com/obs-rust/obs-studio/issues/5956).
 - **GPU time of each source on OpenGL.** The per-source profiler's GPU
   timing (for example in a source profiler dock) now gives each source's
   GPU render time with the OpenGL renderer too; before, it was always 0

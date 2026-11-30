@@ -170,6 +170,7 @@ static struct totals_set run_totals;
 static DARRAY(struct run_source) run_sources;
 static struct run_handle *run_handles = NULL;
 static void run_clear(void);
+static void run_log_ended(const char *how, uint64_t frames);
 
 /* What the setting asks for (source_profiler_enable and _gpu_enable), and
  * what an active run asks for (#5939). The profiler is on while either
@@ -328,6 +329,12 @@ static void profiler_shutdown(void)
  * plugin totals block (#5936), then everything is freed. */
 void source_profiler_free(void)
 {
+	pthread_mutex_lock(&run_mutex);
+	const bool was_active = run_is_active;
+	const uint64_t frames = run_totals.frames;
+	pthread_mutex_unlock(&run_mutex);
+	if (was_active)
+		run_log_ended("stopped at shutdown", frames);
 	plugin_totals_write();
 	/* A run ends, and its strings are freed (#5939) */
 	pthread_mutex_lock(&run_mutex);
@@ -676,6 +683,27 @@ static void update_next(void)
 	gpu_enable_next = setting_gpu || (run_active && run_gpu);
 }
 
+/* A run's start and end lines (#5956), one blog() each, written after the
+ * run mutex is released. */
+static void run_log_started(bool gpu, uint32_t seconds)
+{
+	char duration[32];
+	if (seconds)
+		snprintf(duration, sizeof(duration), "%" PRIu32 " s", seconds);
+	else
+		snprintf(duration, sizeof(duration), "until stopped");
+	char line[96];
+	snprintf(line, sizeof(line), "Source profiler run: started (%s, %s)", duration, gpu ? "CPU and GPU" : "CPU");
+	blog(LOG_INFO, "%s", line);
+}
+
+static void run_log_ended(const char *how, uint64_t frames)
+{
+	char line[128];
+	snprintf(line, sizeof(line), "Source profiler run: %s after %" PRIu64 " profiled frames", how, frames);
+	blog(LOG_INFO, "%s", line);
+}
+
 bool source_profiler_run_start(bool gpu, uint32_t seconds)
 {
 	uint64_t target = 0;
@@ -697,16 +725,21 @@ bool source_profiler_run_start(bool gpu, uint32_t seconds)
 	run_gpu = gpu;
 	run_active = true;
 	update_next();
+	run_log_started(gpu, seconds);
 	return true;
 }
 
 void source_profiler_run_stop(void)
 {
 	pthread_mutex_lock(&run_mutex);
+	const bool was_active = run_is_active;
+	const uint64_t frames = run_totals.frames;
 	run_is_active = false;
 	pthread_mutex_unlock(&run_mutex);
 	run_active = false;
 	update_next();
+	if (was_active)
+		run_log_ended("stopped", frames);
 }
 
 char *source_profiler_run_status_json(void)
@@ -979,6 +1012,10 @@ void source_profiler_frame_collect(void)
 	if (run_finished) {
 		run_active = false;
 		update_next();
+		pthread_mutex_lock(&run_mutex);
+		const uint64_t frames = run_totals.frames;
+		pthread_mutex_unlock(&run_mutex);
+		run_log_ended("finished", frames);
 		calldata_t cd = {0};
 		signal_handler_signal(obs->signals, "source_profiler_run_finished", &cd);
 	}

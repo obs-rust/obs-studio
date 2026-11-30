@@ -10,8 +10,8 @@ use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, VecDeque};
 
 use obs_core::source_profiler::{
-    Handle, Host, PluginTotal, RangeData, RunResults, RunStatus, SourceLabel, SourceProfiler,
-    SourceTotal, results_json, status_json,
+    Handle, Host, PluginTotal, RangeData, RunEnd, RunResults, RunStatus, SourceLabel,
+    SourceProfiler, SourceTotal, results_json, run_ended_line, run_started_line, status_json,
 };
 
 const SCENE: Handle = 0x1000;
@@ -243,7 +243,7 @@ fn the_json_has_the_keys_of_the_issue() {
 fn a_run_turns_the_profiler_on_and_has_its_own_totals() {
     let host = Sim::new();
     let p = profiler(&host);
-    assert!(p.run_start(false, 0));
+    assert!(p.run_start(false, 0, &host));
     for _ in 0..4 {
         ab(&p, &host);
     }
@@ -272,11 +272,11 @@ fn a_run_turns_the_profiler_on_and_has_its_own_totals() {
 fn stop_keeps_the_results_and_a_restart_drops_them() {
     let host = Sim::new();
     let p = profiler(&host);
-    p.run_start(false, 0);
+    p.run_start(false, 0, &host);
     for _ in 0..3 {
         ab(&p, &host);
     }
-    p.run_stop();
+    p.run_stop(&host);
     ab(&p, &host);
     let stopped = p.run_results();
     assert!(!stopped.active);
@@ -285,7 +285,7 @@ fn stop_keeps_the_results_and_a_restart_drops_them() {
     ab(&p, &host);
     assert_eq!(p.run_results(), stopped, "results stay after the stop");
 
-    assert!(p.run_start(false, 0));
+    assert!(p.run_start(false, 0, &host));
     assert_eq!(
         p.run_results(),
         RunResults {
@@ -304,7 +304,7 @@ fn stop_keeps_the_results_and_a_restart_drops_them() {
 fn a_timed_run_ends_after_its_frames_and_signals() {
     let host = Sim::new();
     let p = profiler(&host);
-    assert!(p.run_start(false, 1));
+    assert!(p.run_start(false, 1, &host));
     assert_eq!(
         p.run_status(),
         RunStatus {
@@ -342,7 +342,7 @@ fn a_timed_run_ends_after_its_frames_and_signals() {
 fn seconds_left_rounds_up() {
     let host = Sim::new();
     let p = profiler(&host);
-    p.run_start(false, 2);
+    p.run_start(false, 2, &host);
     for _ in 0..62 {
         ab(&p, &host);
     }
@@ -352,10 +352,11 @@ fn seconds_left_rounds_up() {
 
 #[test]
 fn a_duration_needs_a_frame_rate() {
+    let host = Sim::new();
     let p = SourceProfiler::new();
-    assert!(!p.run_start(false, 10));
+    assert!(!p.run_start(false, 10, &host));
     assert!(!p.run_status().active);
-    assert!(p.run_start(false, 0), "without a duration it starts");
+    assert!(p.run_start(false, 0, &host), "without a duration it starts");
 }
 
 #[test]
@@ -364,18 +365,18 @@ fn the_setting_and_a_run_keep_the_profiler_on_together() {
     let p = profiler(&host);
     p.enable(true);
     ab(&p, &host);
-    p.run_start(false, 0);
+    p.run_start(false, 0, &host);
     ab(&p, &host);
-    p.run_stop();
+    p.run_stop(&host);
     ab(&p, &host);
     assert!(p.is_enabled(), "the setting still asks for it");
 
-    p.run_start(false, 0);
+    p.run_start(false, 0, &host);
     p.enable(false);
     ab(&p, &host);
     ab(&p, &host);
     assert!(p.is_enabled(), "the run still asks for it");
-    p.run_stop();
+    p.run_stop(&host);
     ab(&p, &host);
     assert!(!p.is_enabled(), "back to the setting");
 }
@@ -387,11 +388,11 @@ fn a_run_can_ask_for_gpu_time() {
     p.enable(true);
     ab(&p, &host);
     assert!(!p.is_gpu_enabled());
-    p.run_start(true, 0);
+    p.run_start(true, 0, &host);
     ab(&p, &host);
     assert!(p.is_gpu_enabled());
     assert!(p.run_status().gpu);
-    p.run_stop();
+    p.run_stop(&host);
     ab(&p, &host);
     ab(&p, &host);
     assert!(p.is_enabled(), "the setting keeps the CPU profiler");
@@ -402,7 +403,7 @@ fn a_run_can_ask_for_gpu_time() {
 fn a_removed_source_keeps_its_line() {
     let host = Sim::new();
     let p = profiler(&host);
-    p.run_start(false, 0);
+    p.run_start(false, 0, &host);
     ab(&p, &host);
     ab(&p, &host);
     p.delete_source(A, &host);
@@ -422,10 +423,102 @@ fn a_removed_source_keeps_its_line() {
 fn free_ends_a_run() {
     let host = Sim::new();
     let p = profiler(&host);
-    p.run_start(false, 0);
+    p.run_start(false, 0, &host);
     ab(&p, &host);
     ab(&p, &host);
     p.free(&host);
     assert!(!p.run_status().active);
     assert!(!p.is_enabled());
+}
+
+// The run's start and end lines in the log (#5956): with the setting gone,
+// they show when the profiler ran and what it measured.
+
+#[test]
+fn the_run_lines_name_the_duration_and_what_is_measured() {
+    assert_eq!(
+        run_started_line(false, 0),
+        "Source profiler run: started (until stopped, CPU)"
+    );
+    assert_eq!(
+        run_started_line(true, 300),
+        "Source profiler run: started (300 s, CPU and GPU)"
+    );
+    assert_eq!(
+        run_ended_line(RunEnd::Stopped, 120),
+        "Source profiler run: stopped after 120 profiled frames"
+    );
+    assert_eq!(
+        run_ended_line(RunEnd::Finished, 60),
+        "Source profiler run: finished after 60 profiled frames"
+    );
+    assert_eq!(
+        run_ended_line(RunEnd::Shutdown, 5),
+        "Source profiler run: stopped at shutdown after 5 profiled frames"
+    );
+}
+
+#[test]
+fn start_and_stop_write_their_lines_once() {
+    let host = Sim::new();
+    let p = profiler(&host);
+    assert!(p.run_start(false, 0, &host));
+    ab(&p, &host);
+    ab(&p, &host);
+    p.run_stop(&host);
+    p.run_stop(&host);
+    assert_eq!(
+        *host.info.borrow(),
+        [
+            "Source profiler run: started (until stopped, CPU)",
+            "Source profiler run: stopped after 1 profiled frames",
+        ],
+        "a second stop writes nothing"
+    );
+}
+
+#[test]
+fn a_start_that_fails_writes_nothing() {
+    let host = Sim::new();
+    let p = SourceProfiler::new();
+    assert!(!p.run_start(true, 10, &host), "no frame rate");
+    assert!(host.info.borrow().is_empty());
+}
+
+#[test]
+fn a_timed_run_writes_its_finished_line() {
+    let host = Sim::new();
+    let p = profiler(&host);
+    assert!(p.run_start(true, 1, &host));
+    while p.run_status().active {
+        ab(&p, &host);
+    }
+    assert_eq!(
+        *host.info.borrow(),
+        [
+            "Source profiler run: started (1 s, CPU and GPU)",
+            "Source profiler run: finished after 60 profiled frames",
+        ]
+    );
+}
+
+#[test]
+fn shutdown_ends_an_active_run_before_the_totals_block() {
+    let host = Sim::new();
+    let p = profiler(&host);
+    p.run_start(false, 0, &host);
+    ab(&p, &host);
+    ab(&p, &host);
+    host.info.borrow_mut().clear();
+    p.free(&host);
+    let info = host.info.borrow();
+    assert_eq!(
+        info.first().map(String::as_str),
+        Some("Source profiler run: stopped at shutdown after 1 profiled frames")
+    );
+    assert!(
+        info.get(1)
+            .is_some_and(|l| l.starts_with("Source profiler: plugin totals")),
+        "then the totals block: {info:?}"
+    );
 }

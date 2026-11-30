@@ -469,13 +469,13 @@ fn json_copy(text: &str) -> *mut c_char {
 /// Same contract as C `source_profiler_run_start` (#5939).
 #[unsafe(no_mangle)]
 pub extern "C" fn source_profiler_run_start(gpu: bool, seconds: u32) -> bool {
-    PROFILER.run_start(gpu, seconds)
+    PROFILER.run_start(gpu, seconds, &LibobsHost)
 }
 
 /// Same contract as C `source_profiler_run_stop` (#5939).
 #[unsafe(no_mangle)]
 pub extern "C" fn source_profiler_run_stop() {
-    PROFILER.run_stop();
+    PROFILER.run_stop(&LibobsHost);
 }
 
 /// Same contract as C `source_profiler_run_status_json` (#5939): a

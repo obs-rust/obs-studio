@@ -124,11 +124,45 @@ pub trait Host {
     /// A [`late_line`] (`blog(LOG_WARNING, ...)`).
     fn warn_late(&self, _line: &str) {}
     /// A line of the [`totals_lines`] block (`blog(LOG_INFO, ...)`), written
-    /// by [`SourceProfiler::free`] (#5936).
+    /// by [`SourceProfiler::free`] (#5936), or a run's start or end line
+    /// (#5956).
     fn info(&self, _line: &str) {}
     /// A timed run ended (#5939): the global `source_profiler_run_finished`
     /// signal, emitted after the locks are released.
     fn run_finished(&self) {}
+}
+
+/// How a run ended, for its [`run_ended_line`] (#5956).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RunEnd {
+    /// `source_profiler_run_stop`.
+    Stopped,
+    /// A timed run reached its frames.
+    Finished,
+    /// `obs_shutdown()` with a run active.
+    Shutdown,
+}
+
+/// The info line at a run's start (#5956): the duration (or "until
+/// stopped") and what it measures.
+pub fn run_started_line(gpu: bool, seconds: u32) -> String {
+    let duration = if seconds == 0 {
+        "until stopped".to_owned()
+    } else {
+        format!("{seconds} s")
+    };
+    let measures = if gpu { "CPU and GPU" } else { "CPU" };
+    format!("Source profiler run: started ({duration}, {measures})")
+}
+
+/// The info line at a run's end (#5956), with its profiled frames.
+pub fn run_ended_line(end: RunEnd, frames: u64) -> String {
+    let how = match end {
+        RunEnd::Stopped => "stopped",
+        RunEnd::Finished => "finished",
+        RunEnd::Shutdown => "stopped at shutdown",
+    };
+    format!("Source profiler run: {how} after {frames} profiled frames")
 }
 
 /// What `source_profiler_run_status` reports (#5939).
@@ -1335,7 +1369,7 @@ impl SourceProfiler {
     /// [`SourceProfiler::run_stop`]; a duration needs a frame rate
     /// (`reset_video`), else nothing starts and the result is false. The
     /// profiler is on while the setting or a run asks for it.
-    pub fn run_start(&self, gpu: bool, seconds: u32) -> bool {
+    pub fn run_start<H: Host>(&self, gpu: bool, seconds: u32, host: &H) -> bool {
         let (num, den) = (
             self.fps_num.load(Ordering::Relaxed),
             self.fps_den.load(Ordering::Relaxed),
@@ -1359,6 +1393,7 @@ impl SourceProfiler {
         self.run_gpu.store(gpu, Ordering::Relaxed);
         self.run_active.store(true, Ordering::Relaxed);
         self.update_next();
+        host.info(&run_started_line(gpu, seconds));
         true
     }
 
@@ -1368,16 +1403,26 @@ impl SourceProfiler {
         if finished {
             self.run_active.store(false, Ordering::Relaxed);
             self.update_next();
+            let frames = self.graphics().run.plugins.frames;
+            host.info(&run_ended_line(RunEnd::Finished, frames));
             host.run_finished();
         }
     }
 
     /// `source_profiler_run_stop` (#5939): the results stay until the next
     /// start.
-    pub fn run_stop(&self) {
-        self.graphics().run.active = false;
+    pub fn run_stop<H: Host>(&self, host: &H) {
+        let stopped = {
+            let mut graphics = self.graphics();
+            let run = &mut graphics.run;
+            let active = std::mem::replace(&mut run.active, false);
+            active.then_some(run.plugins.frames)
+        };
         self.run_active.store(false, Ordering::Relaxed);
         self.update_next();
+        if let Some(frames) = stopped {
+            host.info(&run_ended_line(RunEnd::Stopped, frames));
+        }
     }
 
     /// `source_profiler_run_status` (#5939).
@@ -1415,7 +1460,15 @@ impl SourceProfiler {
     /// At `obs_shutdown()`, while the graphics context still exists: turns
     /// the profiler off and destroys every sample, timer and range (#5892).
     pub fn free<H: Host>(&self, host: &H) {
-        // The totals block (#5936), written after the lock is released.
+        // An active run's end line (#5956), then the totals block (#5936),
+        // written after the lock is released.
+        let running = {
+            let graphics = self.graphics();
+            graphics.run.active.then_some(graphics.run.plugins.frames)
+        };
+        if let Some(frames) = running {
+            host.info(&run_ended_line(RunEnd::Shutdown, frames));
+        }
         let (frames, totals) = std::mem::take(&mut self.graphics().totals).sorted();
         for line in totals_lines(frames, &totals) {
             host.info(&line);

@@ -8044,26 +8044,6 @@
                      </property>
                     </widget>
                    </item>
-                   <item row="3" column="1">
-                    <widget class="QCheckBox" name="sourceProfiler">
-                     <property name="text">
-                      <string>Basic.Settings.Advanced.General.SourceProfiler</string>
-                     </property>
-                     <property name="toolTip">
-                      <string>Basic.Settings.Advanced.General.SourceProfiler.ToolTip</string>
-                     </property>
-                    </widget>
-                   </item>
-                   <item row="4" column="1">
-                    <widget class="QCheckBox" name="sourceProfilerGPU">
-                     <property name="text">
-                      <string>Basic.Settings.Advanced.General.SourceProfilerGPU</string>
-                     </property>
-                     <property name="toolTip">
-                      <string>Basic.Settings.Advanced.General.SourceProfilerGPU.ToolTip</string>
-                     </property>
-                    </widget>
-                   </item>
                   </layout>
                  </widget>
                 </item>
@@ -9077,8 +9057,6 @@
   <tabstop>scrollArea</tabstop>
   <tabstop>processPriority</tabstop>
   <tabstop>confirmOnExit</tabstop>
-  <tabstop>sourceProfiler</tabstop>
-  <tabstop>sourceProfilerGPU</tabstop>
   <tabstop>renderer</tabstop>
   <tabstop>adapter</tabstop>
   <tabstop>colorFormat</tabstop>
