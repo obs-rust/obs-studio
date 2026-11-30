@@ -41,27 +41,35 @@ impl Owners {
     /// `owner`, or `None` for NULL, in place of its old owner; a new ID with
     /// an owner is appended with copies of both; a new ID with no owner adds
     /// nothing. IDs compare bytewise, as `strcmp` does.
-    #[expect(clippy::todo, reason = "RED: the port lands in the next commit")]
     pub fn register(&mut self, type_id: &[u8], owner: Option<&CStr>) {
-        let _ = (type_id, owner, &mut self.entries);
-        todo!("obs_register_source_owner")
+        if type_id.is_empty() {
+            return;
+        }
+        let owner = owner.map(CStr::to_owned);
+        if let Some(entry) = self.entries.iter_mut().find(|entry| *entry.id == *type_id) {
+            entry.owner = owner;
+        } else if owner.is_some() {
+            self.entries.push(Entry {
+                id: type_id.into(),
+                owner,
+            });
+        }
     }
 
     /// `obs_source_get_registered_owner(type_id)`: the owner of the first
     /// entry whose ID equals `type_id`, `None` when there is none or it was
     /// cleared.
     #[must_use]
-    #[expect(clippy::todo, reason = "RED: the port lands in the next commit")]
     pub fn get(&self, type_id: &[u8]) -> Option<&CStr> {
-        let _ = (type_id, &self.entries);
-        todo!("obs_source_get_registered_owner")
+        self.entries
+            .iter()
+            .find(|entry| *entry.id == *type_id)
+            .and_then(|entry| entry.owner.as_deref())
     }
 
     /// `obs_source_owners_free()`: drops every registration.
-    #[expect(clippy::todo, reason = "RED: the port lands in the next commit")]
     pub fn clear(&mut self) {
-        let _ = &mut self.entries;
-        todo!("obs_source_owners_free")
+        self.entries = Vec::new();
     }
 }
 
@@ -71,12 +79,10 @@ impl Owners {
 /// the source's context, `None` for a type libobs registers itself). A NULL
 /// ID finds no registration, and `module` is asked only when nothing was
 /// registered.
-#[expect(clippy::todo, reason = "RED: the port lands in the next commit")]
 pub fn owner_mod_name<T>(
     unversioned_id: Option<&[u8]>,
     registered: impl FnOnce(&[u8]) -> Option<T>,
     module: impl FnOnce() -> Option<T>,
 ) -> Option<T> {
-    let _ = (unversioned_id, registered, module);
-    todo!("obs_source_get_owner_mod_name")
+    unversioned_id.and_then(registered).or_else(module)
 }

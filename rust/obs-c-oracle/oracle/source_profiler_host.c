@@ -15,7 +15,10 @@
  * obs_source_get_output_flags, which is Rust in obs-source (#5340) and
  * reads a real zeroed source of oracle/source_profiler.c, nor
  * obs_source_get_last_async_ts, which is Rust in obs-source (#5766) and
- * reads the same source's async_last_rendered_ts. The C
+ * reads the same source's async_last_rendered_ts, nor
+ * obs_source_get_owner_mod_name, which is Rust in obs-source (#6018) and
+ * reads the zeroed source's NULL type ID and owner module through the
+ * production adapter that oracle/source_owners.c builds. The C
  * oracle of source-profiler.c (oracle/source_profiler.c) uses its own
  * renamed stand-ins, not these. */
 
@@ -28,13 +31,5 @@ gs_timer_t *gs_timer_create(void)
 
 gs_timer_range_t *gs_timer_range_create(void)
 {
-	return NULL;
-}
-
-/* The module of a source's type (#5903) is a field of its context, which
- * libobs's C reads; cargo test has no modules. */
-const char *obs_source_get_owner_mod_name(const obs_source_t *source)
-{
-	(void)source;
 	return NULL;
 }

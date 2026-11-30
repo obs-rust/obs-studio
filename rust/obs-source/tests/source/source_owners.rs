@@ -5,7 +5,9 @@ use std::cell::Cell;
 use std::ffi::CStr;
 
 fn get<'a>(owners: &'a Owners, id: &str) -> Option<&'a str> {
-    owners.get(id.as_bytes()).map(|owner| owner.to_str().unwrap())
+    owners
+        .get(id.as_bytes())
+        .map(|owner| owner.to_str().unwrap())
 }
 
 #[test]
