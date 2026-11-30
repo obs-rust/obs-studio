@@ -1322,6 +1322,8 @@ void obs_shutdown(void)
 	}
 	da_free(obs->disabled_modules);
 
+	obs_source_owners_free();
+
 	if (obs->name_store_owned)
 		profiler_name_store_free(obs->name_store);
 

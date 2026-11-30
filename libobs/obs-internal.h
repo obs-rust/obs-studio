@@ -2983,6 +2983,10 @@ extern char *source_profiler_run_results_json(void);
 /* The mod_name of the module that registered the source's type, or NULL
  * (#5903) */
 extern const char *obs_source_get_owner_mod_name(const obs_source_t *source);
+/* The name a script registered for the type, or NULL (#5906). */
+extern const char *obs_source_get_registered_owner(const char *type_id);
+/* Frees the registrations; obs_shutdown() only. */
+extern void obs_source_owners_free(void);
 
 /* Borrowed callback seam for the Rust connect-time query. */
 struct obs_output_connect_time_fields {
