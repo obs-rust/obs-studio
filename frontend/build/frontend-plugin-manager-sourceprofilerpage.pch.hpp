@@ -15,6 +15,7 @@
 #include <Idian/ListHeader.hpp>
 #include <Idian/RowList.hpp>
 
+#include <QCheckBox>
 #include <QComboBox>
 #include <QFrame>
 #include <QHBoxLayout>
