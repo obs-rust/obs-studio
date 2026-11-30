@@ -26,11 +26,11 @@
 //!   name list; a private source with a canvas releases its weak canvas and
 //!   clears it;
 //! - `source_profiler_remove_source()`, then `obs_source_destroy_defer()`
-//!   is queued on the destruction task thread.
+//!   (the Rust export of [`crate::source_destroy_defer`], #6001) is queued
+//!   on the destruction task thread.
 //!
 //! Every read, store, lock, free, log line and call stays C, reached
-//! through [`SourceDestroy`] one access at a time; `obs_source_destroy_defer()`
-//! stays C.
+//! through [`SourceDestroy`] one access at a time.
 //!
 //! No intentional differences from C.
 

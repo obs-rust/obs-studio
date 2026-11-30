@@ -223,6 +223,7 @@ mod source_create_internal;
 mod source_create_internal_parity;
 mod source_destroy;
 mod source_destroy_defer;
+mod source_destroy_defer_parity;
 mod source_destroy_parity;
 mod source_draw;
 mod source_draw_parity;

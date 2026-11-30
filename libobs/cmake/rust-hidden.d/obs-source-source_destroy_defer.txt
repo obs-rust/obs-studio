@@ -1,0 +1,5 @@
+# obs-source-destroy-defer.c.h (#6001): obs_source_destroy_defer(), the
+# deferred half of a source's destroy that obs_source_destroy() queues on
+# the destruction thread. Not in a public header (no EXPORT), so the shim
+# stays hidden.
+obs_source_destroy_defer

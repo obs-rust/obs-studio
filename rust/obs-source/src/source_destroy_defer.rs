@@ -165,8 +165,90 @@ pub trait SourceDestroyDefer {
 }
 
 /// `obs_source_destroy_defer(source)`.
-#[expect(clippy::todo, reason = "RED: the port follows")]
 pub fn destroy_defer<H: SourceDestroyDefer>(host: &mut H) {
-    let _ = host;
-    todo!("obs_source_destroy_defer")
+    // prevents the destruction of sources if destroy triggered inside of
+    // a video tick call
+    host.context_wait();
+
+    host.signal_destroy();
+
+    if host.has_data() {
+        host.type_destroy();
+        host.clear_data();
+    }
+
+    host.log_destroyed();
+
+    host.monitor_destroy();
+
+    host.unregister_push_to_talk();
+    host.unregister_push_to_mute();
+    host.unregister_mute_pair();
+    host.unregister_monitor_pair();
+
+    let mut index: usize = 0;
+    while index < host.async_cache_num() {
+        host.decref_cached_frame(index);
+        index = index.wrapping_add(1);
+    }
+
+    host.enter_graphics();
+    if host.has_async_texrender() {
+        host.destroy_async_texrender();
+    }
+    if host.has_async_prev_texrender() {
+        host.destroy_async_prev_texrender();
+    }
+    for plane in 0..MAX_AV_PLANES {
+        host.destroy_async_texture(plane);
+        host.destroy_async_prev_texture(plane);
+    }
+    if host.has_filter_texrender() {
+        host.destroy_filter_texrender();
+    }
+    if host.has_color_space_texrender() {
+        host.destroy_color_space_texrender();
+    }
+    host.leave_graphics();
+
+    for plane in 0..MAX_AV_PLANES {
+        host.free_audio_data(plane);
+    }
+    for channel in 0..MAX_AUDIO_CHANNELS {
+        host.free_audio_input(channel);
+    }
+    host.destroy_resampler();
+    host.free_audio_output();
+    host.free_audio_mix();
+
+    host.destroy_preload_frame();
+
+    if host.info_type() == OBS_SOURCE_TYPE_TRANSITION {
+        host.transition_free();
+    }
+
+    host.free_audio_actions();
+    host.free_audio_cb_list();
+    host.free_caption_cb_list();
+    host.free_async_cache();
+    host.free_async_frames();
+    host.free_filters();
+    host.free_media_actions();
+    host.destroy_filter_mutex();
+    host.destroy_audio_actions_mutex();
+    host.destroy_audio_buf_mutex();
+    host.destroy_audio_cb_mutex();
+    host.destroy_audio_mutex();
+    host.destroy_caption_cb_mutex();
+    host.destroy_async_mutex();
+    host.destroy_media_actions_mutex();
+    host.release_private_settings();
+    host.context_data_free();
+
+    if host.owns_info_id() {
+        host.free_info_id();
+        host.free_unversioned_id();
+    }
+
+    host.free_source();
 }

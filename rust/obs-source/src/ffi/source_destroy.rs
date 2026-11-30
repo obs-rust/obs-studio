@@ -2,7 +2,8 @@
 //! runs when its last strong reference goes (declared in `obs-internal.h`
 //! without `EXPORT`; hidden through `rust-hidden.d`). Every read, store,
 //! lock, list free, log line and libobs call stays behind the adapters of
-//! `obs-source-destroy-fields.c.h`; `obs_source_destroy_defer()` stays C.
+//! `obs-source-destroy-fields.c.h`, whose queue adapter names the hidden
+//! export `obs_source_destroy_defer()` of `ffi::source_destroy_defer`.
 use core::ffi::c_void;
 
 use crate::source_destroy::{self, SourceDestroy};
