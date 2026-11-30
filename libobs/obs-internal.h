@@ -1738,10 +1738,15 @@ struct obs_source_type_info_fields {
 	bool has_properties2;
 };
 struct obs_source_type_info_fields obs_source_type_info_fields(const struct obs_source_info *info);
-/* Private registry view for the Rust get_source_info (obs-source-info-lookup-fields.c.h). */
+/* Private registry view for the Rust get_source_info, get_source_info2 and
+ * obs_enable_source_type (obs-source-info-lookup-fields.c.h). */
 extern size_t obs_source_info_lookup_count(void);
 extern struct obs_source_info *obs_source_info_lookup_entry(size_t index);
 extern const char *obs_source_info_lookup_id(const struct obs_source_info *info);
+extern const char *obs_source_info_lookup_unversioned_id(const struct obs_source_info *info);
+extern uint32_t obs_source_info_lookup_version(const struct obs_source_info *info);
+extern uint32_t obs_source_info_lookup_output_flags(const struct obs_source_info *info);
+extern void obs_source_info_lookup_set_output_flags(struct obs_source_info *info, uint32_t flags);
 extern struct obs_source_info *get_source_info2(const char *unversioned_id, uint32_t ver);
 extern bool obs_source_context_initialize(obs_source_t *source, obs_data_t *settings, const char *name,
 					  const char *uuid, obs_data_t *hotkeys, bool private);
