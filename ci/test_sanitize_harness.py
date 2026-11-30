@@ -322,6 +322,34 @@ class SanitizeHarnessTest(unittest.TestCase):
             lines = [line for line in path.read_text().splitlines() if line and not line.startswith("#")]
             self.assertEqual(lines, ["leak:avformat_find_stream_info"])
 
+    def test_valgrind_suppressions_are_the_mesa_draw_leak_only(self):
+        """Mesa's llvmpipe keeps one block it allocates during the first draw
+        call, with no OBS frame between calloc and OBS's draw call into Mesa
+        (#6012). The suppression matches only allocations under device_draw,
+        never a GL object OBS creates and does not free. Mesa and
+        libobs-opengl are unloaded before the leak check at exit, so valgrind
+        keeps their debug info: a suppression cannot match a ??? frame."""
+        self.assertIn("--keep-debuginfo=yes", self.module.VALGRIND)
+        paths = [o.split("=", 1)[1] for o in self.module.VALGRIND if o.startswith("--suppressions=")]
+        self.assertEqual(len(paths), 1)
+        lines = [line.strip() for line in Path(paths[0]).read_text().splitlines()]
+        lines = [line for line in lines if line and not line.startswith("#")]
+        self.assertEqual(lines.count("{"), 1)
+        entry = lines[lines.index("{") + 2 : lines.index("}")]
+        self.assertEqual(
+            entry,
+            [
+                "Memcheck:Leak",
+                "match-leak-kinds: definite",
+                "fun:calloc",
+                "...",
+                "obj:*/libgallium-*.so",
+                "...",
+                "fun:device_draw",
+                "fun:obs_graphics_present_draw",
+            ],
+        )
+
     def test_configure_names_zccache_and_the_libobs_backend(self):
         command = self.module.configure_command(
             src=Path("/src"),
