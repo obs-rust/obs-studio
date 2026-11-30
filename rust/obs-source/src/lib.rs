@@ -301,7 +301,10 @@
 //! `libobs/obs-source-destroy.c.h`, `obs_source_destroy()`, the destroy
 //! callback a source's context control runs when its last strong reference
 //! goes (the reads, stores, locks, list frees, log line and calls stay in a
-//! C fields adapter; `obs_source_destroy_defer()` stays C);
+//! C fields adapter);
+//! `libobs/obs-source-destroy-defer.c.h`, `obs_source_destroy_defer()`, the
+//! deferred half of a source's destroy on the destruction thread (the
+//! reads, stores, frees, log line and calls stay in a C fields adapter);
 //! `libobs/obs-source-video-tick.c.h`, the per-frame decisions of
 //! `obs_source_video_tick()` and `async_tick()` (which steps run, the
 //! deferred update, the show and activate edges, the plugin callback and
@@ -324,7 +327,7 @@
 //! [`audio_output`], [`audio_place`],
 //! [`audio_render_plan`], [`audio_render_steps`], [`audio_timing`], [`audio_volume_apply`],
 //! [`color_space`], [`conversion_plan`], [`convert_render`], [`deinterlace`], [`deinterlace_draw`],
-//! [`deinterlace_pacing`], [`deinterlace_select`], [`draw_plan`], [`source_draw`], [`filter_backup`], [`filter_name`], [`frame_copy`], [`media_admission`], [`monitoring`], [`muted_volume`], [`own_clock_drift`] (new code with no C original, #4182), [`ptm_gate`], [`render_route`], [`set_name`], [`size_route`], [`source_duplicate`], [`source_filter_chain`], [`source_create_internal`], [`source_destroy`], [`source_init`], [`source_init_finalize`],
+//! [`deinterlace_pacing`], [`deinterlace_select`], [`draw_plan`], [`source_draw`], [`filter_backup`], [`filter_name`], [`frame_copy`], [`media_admission`], [`monitoring`], [`muted_volume`], [`own_clock_drift`] (new code with no C original, #4182), [`ptm_gate`], [`render_route`], [`set_name`], [`size_route`], [`source_duplicate`], [`source_filter_chain`], [`source_create_internal`], [`source_destroy`], [`source_destroy_defer`], [`source_init`], [`source_init_finalize`],
 //! [`transition_access`], [`transition_audio`], [`transition_clock`], [`transition_load`], [`transition_render`],
 //! [`transition_sample_time`], [`transition_settings`], [`transition_size`],
 //! [`transition_slots`],
@@ -454,6 +457,7 @@ pub mod size_route;
 pub mod skip_video_filter;
 pub mod source_create_internal;
 pub mod source_destroy;
+pub mod source_destroy_defer;
 pub mod source_draw;
 pub mod source_duplicate;
 pub mod source_duplicate_entry;

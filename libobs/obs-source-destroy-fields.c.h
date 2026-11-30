@@ -3,8 +3,8 @@
 /* What obs_source_destroy() reads, stores, locks, frees, logs and calls (the
  * hidden obs-source export of obs_source_destroy(), #5998): each is one field
  * read or store, one mutex call, one list free, one log line or one call.
- * obs_source_destroy_defer() stays C in obs-source.c.h (hidden, no
- * EXPORT). */
+ * obs_source_destroy_defer() is the hidden obs-source export of the same
+ * name (#6001; no EXPORT). */
 
 void obs_source_destroy_defer(struct obs_source *source);
 

@@ -49,6 +49,7 @@ pub mod source_deinterlace_pacing;
 pub mod source_deinterlace_select;
 pub mod source_deinterlace_texture;
 pub mod source_destroy;
+pub mod source_destroy_defer;
 pub mod source_draw;
 pub mod source_draw_plan;
 pub mod source_draw_technique;

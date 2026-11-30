@@ -5,8 +5,8 @@
  * path of obs_source_create_internal(). Moved verbatim out of obs-source.c.h
  * (#5998), with is_audio_source() and requires_canvas(), which only it
  * used; declared in obs-internal.h without EXPORT. It queues
- * obs_source_destroy_defer(), which stays in obs-source.c.h (hidden, no
- * EXPORT), on the destruction thread. */
+ * obs_source_destroy_defer(), which is in obs-source-destroy-defer.c.h
+ * (#6001; hidden, no EXPORT), on the destruction thread. */
 
 static inline bool is_audio_source(const struct obs_source *source)
 {

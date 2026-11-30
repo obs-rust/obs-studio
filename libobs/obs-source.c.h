@@ -109,16 +109,10 @@ _Static_assert(OBS_SOURCE_DUPLICATE_DUP_COPY == OBS_SCENE_DUP_COPY, "OBS_SCENE_D
 _Static_assert(OBS_SOURCE_DUPLICATE_DUP_PRIVATE_REFS == OBS_SCENE_DUP_PRIVATE_REFS, "OBS_SCENE_DUP_PRIVATE_REFS");
 _Static_assert(OBS_SOURCE_DUPLICATE_DUP_PRIVATE_COPY == OBS_SCENE_DUP_PRIVATE_COPY, "OBS_SCENE_DUP_PRIVATE_COPY");
 
-static inline void obs_source_frame_decref(struct obs_source_frame *frame)
-{
-	if (os_atomic_dec_long(&frame->refs) == 0)
-		obs_source_frame_destroy(frame);
-}
-
 /* obs_source_destroy(), with is_audio_source() and requires_canvas(), is in
- * obs-source-destroy.c.h (#5998). It queues obs_source_destroy_defer() on
- * the destruction thread, so that is not static. Hidden: no EXPORT. */
-void obs_source_destroy_defer(struct obs_source *source);
+ * obs-source-destroy.c.h (#5998); obs_source_destroy_defer(), which it
+ * queues on the destruction thread, with obs_source_frame_decref(), in
+ * obs-source-destroy-defer.c.h (#6001). */
 
 /* The file name, without the extension, of the module that registered the
  * source's type; NULL for a type libobs registers itself. The source
@@ -127,87 +121,6 @@ const char *obs_source_get_owner_mod_name(const obs_source_t *source)
 {
 	const obs_module_t *owner = source ? obs_context_owner(&source->context) : NULL;
 	return owner ? owner->mod_name : NULL;
-}
-
-void obs_source_destroy_defer(struct obs_source *source)
-{
-	size_t i;
-
-	/* prevents the destruction of sources if destroy triggered inside of
-	 * a video tick call */
-	obs_context_wait(&source->context);
-
-	obs_source_dosignal(source, "source_destroy", "destroy");
-
-	if (source->context.data) {
-		source->info.destroy(source->context.data);
-		source->context.data = NULL;
-	}
-
-	blog(LOG_DEBUG, "%ssource '%s' destroyed", source->context.private ? "private " : "", source->context.name);
-
-	audio_monitor_destroy(source->monitor);
-
-	obs_hotkey_unregister(source->push_to_talk_key);
-	obs_hotkey_unregister(source->push_to_mute_key);
-	obs_hotkey_pair_unregister(source->mute_unmute_key);
-	obs_hotkey_pair_unregister(source->monitor_on_off_key);
-
-	for (i = 0; i < source->async_cache.num; i++)
-		obs_source_frame_decref(source->async_cache.array[i].frame);
-
-	gs_enter_context(obs->video.graphics);
-	if (source->async_texrender)
-		gs_texrender_destroy(source->async_texrender);
-	if (source->async_prev_texrender)
-		gs_texrender_destroy(source->async_prev_texrender);
-	for (size_t c = 0; c < MAX_AV_PLANES; c++) {
-		gs_texture_destroy(source->async_textures[c]);
-		gs_texture_destroy(source->async_prev_textures[c]);
-	}
-	if (source->filter_texrender)
-		gs_texrender_destroy(source->filter_texrender);
-	if (source->color_space_texrender)
-		gs_texrender_destroy(source->color_space_texrender);
-	gs_leave_context();
-
-	for (i = 0; i < MAX_AV_PLANES; i++)
-		bfree(source->audio_data.data[i]);
-	for (i = 0; i < MAX_AUDIO_CHANNELS; i++)
-		deque_free(&source->audio_input_buf[i]);
-	audio_resampler_destroy(source->resampler);
-	bfree(source->audio_output_buf[0][0]);
-	bfree(source->audio_mix_buf[0]);
-
-	obs_source_frame_destroy(source->async_preload_frame);
-
-	if (source->info.type == OBS_SOURCE_TYPE_TRANSITION)
-		obs_transition_free(source);
-
-	da_free(source->audio_actions);
-	da_free(source->audio_cb_list);
-	da_free(source->caption_cb_list);
-	da_free(source->async_cache);
-	da_free(source->async_frames);
-	da_free(source->filters);
-	da_free(source->media_actions);
-	pthread_mutex_destroy(&source->filter_mutex);
-	pthread_mutex_destroy(&source->audio_actions_mutex);
-	pthread_mutex_destroy(&source->audio_buf_mutex);
-	pthread_mutex_destroy(&source->audio_cb_mutex);
-	pthread_mutex_destroy(&source->audio_mutex);
-	pthread_mutex_destroy(&source->caption_cb_mutex);
-	pthread_mutex_destroy(&source->async_mutex);
-	pthread_mutex_destroy(&source->media_actions_mutex);
-	obs_data_release(source->private_settings);
-	obs_context_data_free(&source->context);
-
-	if (source->owns_info_id) {
-		bfree((void *)(uintptr_t)source->info.id);
-		bfree((void *)(uintptr_t)source->info.unversioned_id);
-	}
-
-	bfree(source);
 }
 
 void obs_source_reset_settings(obs_source_t *source, obs_data_t *settings)
