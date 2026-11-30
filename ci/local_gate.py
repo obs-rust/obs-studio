@@ -304,6 +304,12 @@ def self_test() -> None:  # noqa: C901
     164 s of ./lint (#949). Each file's result prints as it finishes;
     failures are repeated with their full output at the end.
     """
+    if os.name == "nt":
+        # The ci/ self-tests are POSIX-only: several shell out to `sh` stubs,
+        # and the one that stubs `gh` falls through to the real binary here,
+        # which filed live issues (#5970). The Checks job runs them on Linux.
+        print("+ ci/ self-tests: skipped on Windows (POSIX-only; #5970)", flush=True)
+        return
     if os.environ.get("OBS_GATE_SKIP_SELF_TEST") == "1":
         # Only the tests that need this runner's soldr; the rest run in ci-self-test.
         print("+ ci/ self-tests: soldr-dependent only (OBS_GATE_SKIP_SELF_TEST=1; the Checks job runs the rest)", flush=True)
@@ -447,7 +453,24 @@ def gersemi(files: list[str], fix: bool) -> None:
     ]
     exe = uvx_tool(GERSEMI, "gersemi")
     print(f"+ gersemi {'-i' if fix else '-c'} <{len(sources)} files>", flush=True)
-    subprocess.run([exe, "-i" if fix else "-c", "--no-cache", *sources], cwd=ROOT, check=True)
+
+    def one(chunk: list[str]) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            [exe, "-i" if fix else "-c", "--no-cache", *chunk],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+        )
+
+    # Batched like clang-format: a Windows command line stops near 32 KiB, and
+    # the whole CMake tree is 1300+ paths when the gate itself changed (#5970).
+    with ThreadPoolExecutor(max_workers=os.cpu_count() or 4) as pool:
+        results = list(pool.map(one, batches(sources, 50)))
+    failed = [r for r in results if r.returncode != 0]
+    for r in failed:
+        sys.stderr.write(r.stderr)
+    if failed:
+        sys.exit("local_gate: gersemi check failed (fix with: uv run ci/local_gate.py --lane lint --fix)")
 
 
 def ruff_ratchet(files: list[str]) -> None:
