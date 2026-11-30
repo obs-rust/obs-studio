@@ -33,7 +33,9 @@ fn canonical_source_init_finalize_swap_is_registered() {
     assert!(hybrid.contains("#include \"libobs/obs-source-init-finalize-fields.c.h\""));
     let original = fs::read_to_string(root.join("libobs/obs-source.c.h")).unwrap();
     assert!(!original.contains("static void obs_source_init_finalize("));
-    assert!(original.contains("\tobs_source_create_internal_finalize(source, canvas);"));
+    // The caller, obs_source_create_internal(), moved to its own file (#5994).
+    let caller = fs::read_to_string(root.join("libobs/obs-source-create-internal.c.h")).unwrap();
+    assert!(caller.contains("\tobs_source_create_internal_finalize(source, canvas);"));
     let hidden = fs::read_to_string(
         root.join("libobs/cmake/rust-hidden.d/obs-source-source_init_finalize.txt"),
     )

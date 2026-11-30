@@ -80,6 +80,7 @@
 #include "libobs/obs-source-caption-callback-fields.c.h"
 #include "libobs/obs-source-convert-render-fields.c.h"
 #include "libobs/obs-source-copy-filters-fields.c.h"
+#include "libobs/obs-source-create-internal.c.h"
 #include "libobs/obs-source-default-flags-fields.c.h"
 #include "libobs/obs-source-default-render-fields.c.h"
 #include "libobs/obs-source-deinterlace-fields.c.h"
