@@ -2618,6 +2618,11 @@ area.
 
 ### Scripting
 
+- A source type a Lua script registers is named after the script in the source
+  profiler's late line and plugin totals, instead of after `frontend-tools`.
+  *All*, 2026-11-30. Issue
+  [#5906](https://github.com/obs-rust/obs-studio/issues/5906).
+
 - A busy Lua source no longer makes the graphics thread poll its locks. OBS
   uses cached dimensions or skips that source's render call until the lock is
   available, allowing the rest of the frame to proceed. All; pending merge.

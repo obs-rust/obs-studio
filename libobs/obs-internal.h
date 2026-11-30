@@ -3069,7 +3069,18 @@ extern char *source_profiler_run_results_json(void);
 
 /* The mod_name of the module that registered the source's type, or NULL
  * (#5903) */
-extern const char *obs_source_get_owner_mod_name(const obs_source_t *source);
+/* EXPORTed for in-tree consumers that link the shared libobs: the Rust source
+ * profiler through FFI, and the cmocka test of the script owner (#5906). Not
+ * public API; obs.h stays upstream's. */
+EXPORT const char *obs_source_get_owner_mod_name(const obs_source_t *source);
+/* The name a script registered for the type, or NULL (#5906). Declared off
+ * the public header: it stays a fork-internal entry point, and obs-scripting
+ * is a shared library that still needs the symbol exported. */
+EXPORT void obs_register_source_owner(const char *type_id, const char *owner);
+/* The registered owner for a type, or NULL. */
+extern const char *obs_source_get_registered_owner(const char *type_id);
+/* Frees the registrations; obs_shutdown() only. */
+extern void obs_source_owners_free(void);
 
 /* Borrowed callback seam for the Rust connect-time query. */
 struct obs_output_connect_time_fields {
