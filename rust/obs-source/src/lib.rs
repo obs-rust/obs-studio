@@ -274,6 +274,10 @@
 //! `source_render_video()`, `source_draw_route()` and `get_type_format()`
 //! (the validity check, the reference, the fields, the skip, the updates
 //! and the draws stay in a C fields adapter);
+//! `libobs/obs-source-convert-render.c.h`, `source_render()`, the draw
+//! behind `obs_source_default_render()` and `obs_source_main_render()`,
+//! through its hidden wrapper (the profiler, the fields, the texrender cache
+//! and the graphics calls stay in a C fields adapter);
 //! `libobs/obs-source-video-render-draws.c.h`, its two draws
 //! `obs_source_render_filters()` and `obs_source_main_render()`, through
 //! their hidden wrappers (the lock, the fields, the references and the
@@ -299,7 +303,7 @@
 //! [`audio_input_path`],
 //! [`audio_output`], [`audio_place`],
 //! [`audio_render_plan`], [`audio_render_steps`], [`audio_timing`], [`audio_volume_apply`],
-//! [`color_space`], [`conversion_plan`], [`deinterlace`], [`deinterlace_draw`],
+//! [`color_space`], [`conversion_plan`], [`convert_render`], [`deinterlace`], [`deinterlace_draw`],
 //! [`deinterlace_pacing`], [`deinterlace_select`], [`draw_plan`], [`source_draw`], [`filter_backup`], [`frame_copy`], [`media_admission`], [`monitoring`], [`muted_volume`], [`own_clock_drift`] (new code with no C original, #4182), [`ptm_gate`], [`render_route`], [`set_name`], [`size_route`], [`source_duplicate`], [`source_filter_chain`],
 //! [`transition_access`], [`transition_audio`], [`transition_clock`], [`transition_load`], [`transition_render`],
 //! [`transition_sample_time`], [`transition_settings`], [`transition_size`],
@@ -354,6 +358,7 @@ pub mod caption_callbacks;
 pub mod color_space;
 pub mod configurable;
 pub mod conversion_plan;
+pub mod convert_render;
 pub mod copy_filters;
 pub mod default_flags;
 pub mod default_render;
