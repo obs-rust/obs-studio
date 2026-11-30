@@ -482,6 +482,13 @@ class CiTomlTest(unittest.TestCase):
         self.assertNotIn("via", deps, "ci-lint's schema makes `via` and `prefix` mutually exclusive")
         self.assertEqual(deps["prefix"], SETUP_SOLDR_COOK_PREFIX)
 
+    def test_setup_soldr_passes_job_status(self):
+        # The post action publishes node-cache warm markers only on success.
+        for path in WORKFLOWS.glob("*.y*ml"):
+            for step in setup_soldr_steps(path):
+                with self.subTest(workflow=path.name, step=step.splitlines()[0]):
+                    self.assertRegex(step, r"(?m)^          job-status: \$\{\{ job\.status \}\}$")
+
     def test_workflows_declare_their_triggers(self):
         allowed = load()["allow"]["workflows"]
         files = {p.name: p for p in WORKFLOWS.glob("*.y*ml")}
