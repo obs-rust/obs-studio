@@ -419,6 +419,7 @@ pub mod get_weak;
 pub mod handler_getters;
 pub mod hidden_setter;
 pub mod info_lookup;
+pub mod info_versioned;
 pub mod init_context;
 pub mod interaction;
 pub mod media_actions;
