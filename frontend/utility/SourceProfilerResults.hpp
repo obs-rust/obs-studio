@@ -43,6 +43,15 @@ struct SourceProfilerAudio {
 	uint64_t restarts = 0;
 };
 
+/* The time in an audio filter's filter_audio (#6015): per frame and the
+ * slowest call in ns, and the calls. A plugin row has the sums of its
+ * filters and the slowest call. */
+struct SourceProfilerAudioFilter {
+	uint64_t ns = 0;
+	uint64_t maxNs = 0;
+	uint64_t calls = 0;
+};
+
 struct SourceProfilerTimes {
 	uint64_t renderAvgNs = 0;
 	uint64_t renderMaxNs = 0;
@@ -55,6 +64,8 @@ struct SourceProfilerTimes {
 	std::optional<SourceProfilerQueue> queue;
 	/* Only on a row of a source with audio, or its plugin's. */
 	std::optional<SourceProfilerAudio> audio;
+	/* Only on a row of an audio filter, or its plugin's. */
+	std::optional<SourceProfilerAudioFilter> audioFilter;
 };
 
 struct SourceProfilerSourceRow {
@@ -80,6 +91,8 @@ struct SourceProfilerResults {
 	bool hasQueue = false;
 	/* A row has an audio queue: the page shows the audio columns. */
 	bool hasAudio = false;
+	/* A row has audio filter time: the page shows the audio filter column. */
+	bool hasAudioFilter = false;
 	std::vector<SourceProfilerPluginRow> plugins;
 };
 
