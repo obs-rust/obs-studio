@@ -92,6 +92,7 @@ mod item_alignment_setter_parity;
 mod item_bounds_setters_parity;
 mod item_crop_getter_parity;
 mod item_crop_setter_parity;
+mod item_set_info2_parity;
 
 mod item_transition_getters;
 

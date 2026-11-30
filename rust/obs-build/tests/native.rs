@@ -621,6 +621,8 @@ mod canonical_scene_info_getters_is_registered;
 mod canonical_scene_item_crop_getter_is_registered;
 #[path = "native/registration/canonical_scene_item_crop_load_is_registered.rs"]
 mod canonical_scene_item_crop_load_is_registered;
+#[path = "native/registration/canonical_scene_item_set_info2_is_registered.rs"]
+mod canonical_scene_item_set_info2_is_registered;
 #[path = "native/registration/canonical_scene_scale_getter_is_registered.rs"]
 mod canonical_scene_scale_getter_is_registered;
 #[path = "native/registration/canonical_scene_transform_getters_are_registered.rs"]
