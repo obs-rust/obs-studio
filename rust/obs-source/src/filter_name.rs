@@ -67,16 +67,40 @@ pub trait OutputFlags {
     fn output_flags(&self, source: Self::Source) -> u32;
 }
 
+/// What a NULL `%s` prints as: glibc, the macOS libc and the MSVC CRT
+/// all print `(null)`.
+const NULL_TEXT: &[u8] = b"(null)";
+
+/// `"%s %d"` of `name` and `number`.
+fn numbered(name: Option<&CStr>, number: i32) -> CString {
+    let mut text = name.map_or(NULL_TEXT, CStr::to_bytes).to_vec();
+    text.push(b' ');
+    text.extend_from_slice(number.to_string().as_bytes());
+    // The name is a C string and the number is digits: no NUL inside.
+    CString::new(text).unwrap_or_default()
+}
+
 /// `get_new_filter_name()`.
-#[allow(clippy::todo)]
 pub fn new_filter_name<H: NewName>(host: &mut H) -> Option<H::Name> {
-    let _ = host;
-    todo!("get_new_filter_name")
+    // dstr_copy(): NULL and "" leave the string NULL.
+    let mut candidate = host.name().filter(|name| !name.is_empty());
+    let mut inc: i32 = 0;
+    while let Some(existing) = host.lookup(candidate.as_deref()) {
+        host.release(existing);
+        // ++inc; an int would overflow only after INT_MAX lookups.
+        inc = inc.saturating_add(1);
+        let name = host.name();
+        candidate = Some(numbered(
+            name.as_deref(),
+            crate::source_duplicate::filter_number(inc),
+        ));
+    }
+    candidate.map(|name| host.alloc(&name))
 }
 
 /// `filter_compatible(source, filter)`.
-#[allow(clippy::todo)]
 pub fn filter_compatible<H: OutputFlags>(host: &H, source: H::Source, filter: H::Source) -> bool {
-    let _ = (host, source, filter);
-    todo!("filter_compatible")
+    let source_flags = host.output_flags(source);
+    let filter_flags = host.output_flags(filter);
+    crate::source_filter_chain::compatible(source_flags, filter_flags)
 }
