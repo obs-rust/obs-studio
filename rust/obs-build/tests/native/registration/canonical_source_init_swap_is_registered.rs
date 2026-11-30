@@ -32,7 +32,9 @@ fn canonical_source_init_swap_is_registered() {
     assert!(!original.contains("static bool obs_source_init("));
     assert!(!original.contains("static void allocate_audio_output_buffer("));
     assert!(!original.contains("static void allocate_audio_mix_buffer("));
-    assert!(original.contains("if (!obs_source_create_internal_init(source))"));
+    // The caller, obs_source_create_internal(), moved to its own file (#5994).
+    let caller = fs::read_to_string(root.join("libobs/obs-source-create-internal.c.h")).unwrap();
+    assert!(caller.contains("if (!obs_source_create_internal_init(source))"));
     let hidden =
         fs::read_to_string(root.join("libobs/cmake/rust-hidden.d/obs-source-source_init.txt"))
             .unwrap();

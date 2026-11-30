@@ -18022,6 +18022,21 @@
         "OBS::native-test-cmocka"
       ]
     },
+    "test_source_create_internal_state": {
+      "sources": [
+        "test/cmocka/test_source_create_internal_state.c"
+      ],
+      "libraries": [
+        "OBS::libobs",
+        "OBS::caption",
+        "Uthash::Uthash",
+        "OBS::native-test-cmocka",
+        {
+          "name": "OBS::w32-pthreads",
+          "requires": "OS_WINDOWS"
+        }
+      ]
+    },
     "test_source_create_state": {
       "sources": [
         "test/cmocka/test_source_create_state.c"
@@ -31079,6 +31094,18 @@
     },
     "test_source_copy_filters": {
       "target": "test_source_copy_filters",
+      "command": [
+        "${target}"
+      ],
+      "optional_prefixes": [
+        [
+          "xvfb-run",
+          "-a"
+        ]
+      ]
+    },
+    "test_source_create_internal_state": {
+      "target": "test_source_create_internal_state",
       "command": [
         "${target}"
       ],
