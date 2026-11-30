@@ -168,6 +168,7 @@ class Scope:
 # the lane is proven by the lane itself (#5844).
 WINDOWS_TIER2_WINE_FILES = frozenset((
     "ci/tier2_wine.py", "ci/cmocka_link_check.py", "ci/test_tier2_wine.py",
+    "ci/install_wine.py",
 ))
 
 
