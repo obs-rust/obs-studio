@@ -470,6 +470,7 @@ pub mod source_identity_getters;
 pub mod source_init;
 pub mod source_init_finalize;
 pub mod source_name;
+pub mod source_owners;
 pub mod source_public_constructors;
 pub mod source_remove;
 pub mod state_getters;
