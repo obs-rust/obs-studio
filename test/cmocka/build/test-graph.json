@@ -10065,6 +10065,12 @@
       "sources": [
         "test/cmocka/test_nsgif_decode.c"
       ],
+      "compile_options": [
+        {
+          "name": "/O1",
+          "requires": "MSVC"
+        }
+      ],
       "includes": [
         "libobs"
       ],
@@ -10076,6 +10082,12 @@
       ]
     },
     "test_nsgif_decode_rust": {
+      "compile_options": [
+        {
+          "name": "/O1",
+          "requires": "MSVC"
+        }
+      ],
       "sources": [
         "test/cmocka/test_nsgif_decode.c",
         "libobs/graphics/effect-parser-lifecycle-adapter.c.h",
@@ -18487,6 +18499,12 @@
     "test_source_filter_set_order": {
       "sources": [
         "test/cmocka/test_source_filter_set_order.c"
+      ],
+      "compile_options": [
+        {
+          "name": "/O1",
+          "requires": "MSVC"
+        }
       ],
       "libraries": [
         "OBS::libobs",
