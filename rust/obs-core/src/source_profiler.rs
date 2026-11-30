@@ -114,6 +114,27 @@ pub struct AudioTotal {
     pub restarts: u64,
 }
 
+/// The audio filter counters of a filter with `filter_audio` (#6015), as
+/// `struct obs_source_audio_filter_counters`: running totals that wrap at
+/// 2^32 of the ns its `filter_audio` calls took and of the calls, and the
+/// slowest call since the counters were read before.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct AudioFilterCounters {
+    pub ns: u32,
+    pub calls: u32,
+    pub max_ns: u32,
+}
+
+/// The time in a filter's `filter_audio` calls over a run, or of a
+/// plugin's filters over a run or a session (#6015): the ns summed, the
+/// calls, and the slowest call in ns.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct AudioFilterTotal {
+    pub ns: u64,
+    pub calls: u64,
+    pub max_ns: u64,
+}
+
 /// The frame queue of an async video source over a run or a session
 /// (#5992): the frames it was collected in, the queued frames summed and
 /// the highest, the frames it output and that were drawn, and the frames
@@ -176,6 +197,12 @@ pub trait Host {
     /// `obs_source_profiler_audio_counters` (#5996): the audio queue
     /// counters of an input source with audio, `None` for any other source.
     fn audio_counters(&self, _source: Handle) -> Option<AudioCounters> {
+        None
+    }
+    /// `obs_source_profiler_audio_filter_counters` (#6015): the audio
+    /// filter counters of a filter with `filter_audio`, `None` for any
+    /// other source.
+    fn audio_filter_counters(&self, _source: Handle) -> Option<AudioFilterCounters> {
         None
     }
     /// The "GPU Timers were disjoint, discarding samples." warning.
@@ -266,6 +293,9 @@ pub struct SourceTotal {
     pub queue: Option<QueueTotal>,
     /// The audio queue (#5996); `None` without a source with audio.
     pub audio: Option<AudioTotal>,
+    /// The time in `filter_audio` (#6015); `None` without a filter with
+    /// `filter_audio`.
+    pub audio_filter: Option<AudioFilterTotal>,
     /// The source was removed during the run.
     pub removed: bool,
 }
@@ -323,7 +353,7 @@ pub fn results_json(results: &RunResults) -> String {
         .iter()
         .map(|p| {
             format!(
-                "{{\"plugin\":{},\"render_avg_ns\":{},\"render_max_ns\":{}{},\"tick_avg_ns\":{},\"late_frames\":{}{}{}}}",
+                "{{\"plugin\":{},\"render_avg_ns\":{},\"render_max_ns\":{}{},\"tick_avg_ns\":{},\"late_frames\":{}{}{}{}}}",
                 json_string(&p.plugin),
                 avg(p.render_sum),
                 p.render_max,
@@ -331,7 +361,9 @@ pub fn results_json(results: &RunResults) -> String {
                 avg(p.tick_sum),
                 p.late_frames,
                 p.queue.map_or_else(String::new, |q| plugin_queue_json(&q)),
-                p.audio.map_or_else(String::new, |a| audio_json(&a, false))
+                p.audio.map_or_else(String::new, |a| audio_json(&a, false)),
+                p.audio_filter
+                    .map_or_else(String::new, |f| audio_filter_json(&f, results.frames))
             )
         })
         .collect();
@@ -340,7 +372,7 @@ pub fn results_json(results: &RunResults) -> String {
         .iter()
         .map(|s| {
             format!(
-                "{{\"name\":{},\"plugin\":{},\"render_avg_ns\":{},\"render_max_ns\":{}{},\"tick_avg_ns\":{},\"late_frames\":{}{}{},\"removed\":{}}}",
+                "{{\"name\":{},\"plugin\":{},\"render_avg_ns\":{},\"render_max_ns\":{}{},\"tick_avg_ns\":{},\"late_frames\":{}{}{}{},\"removed\":{}}}",
                 json_string(&s.name),
                 json_string(&s.plugin),
                 avg(s.render_sum),
@@ -352,6 +384,8 @@ pub fn results_json(results: &RunResults) -> String {
                     source_queue_json(&q, results.fps_num, results.fps_den)
                 }),
                 s.audio.map_or_else(String::new, |a| audio_json(&a, true)),
+                s.audio_filter
+                    .map_or_else(String::new, |f| audio_filter_json(&f, results.frames)),
                 s.removed
             )
         })
@@ -362,6 +396,17 @@ pub fn results_json(results: &RunResults) -> String {
         results.frames,
         plugins.join(","),
         sources.join(",")
+    )
+}
+
+/// The audio filter fields (#6015): the time per profiled frame, the
+/// slowest call in ns, and the calls.
+fn audio_filter_json(f: &AudioFilterTotal, frames: u64) -> String {
+    format!(
+        ",\"audio_filter_ns\":{},\"audio_filter_max_ns\":{},\"audio_filter_calls\":{}",
+        f.ns.checked_div(frames).unwrap_or(0),
+        f.max_ns,
+        f.calls
     )
 }
 
@@ -512,6 +557,7 @@ struct Collected {
     gpu: Option<u64>,
     queue: Option<QueueFrame>,
     audio: Option<AudioFrame>,
+    audio_filter: Option<AudioFilterFrame>,
 }
 
 /// Adds one source's collected frame to the session's and the active run's
@@ -527,6 +573,7 @@ fn add_to_totals(
     totals.add(samples.plugin_slot, tick, render, c.late, c.gpu);
     totals.add_queue(samples.plugin_slot, c.queue);
     totals.add_audio(samples.plugin_slot, c.audio);
+    totals.add_audio_filter(samples.plugin_slot, c.audio_filter);
     if run.active {
         // GPU time only in a run with GPU timing: after a GPU run, timing
         // ends a collection late, and that one counts for the next run.
@@ -535,11 +582,48 @@ fn add_to_totals(
         run.plugins.add(slot, tick, render, c.late, gpu);
         run.plugins.add_queue(slot, c.queue);
         run.plugins.add_audio(slot, c.audio);
+        run.plugins.add_audio_filter(slot, c.audio_filter);
         let idx = run.source(source, &samples.label);
         run.add_source(idx, tick, render, c.late, gpu);
         run.add_source_queue(idx, c.queue);
         run.add_source_audio(idx, c.audio);
+        run.add_source_audio_filter(idx, c.audio_filter);
     }
+}
+
+/// One collected frame of a filter's audio filter time (#6015): the ns and
+/// the calls since the frame before, and the slowest call since the read
+/// before.
+#[derive(Debug, Clone, Copy)]
+struct AudioFilterFrame {
+    ns: u64,
+    calls: u64,
+    max_ns: u64,
+}
+
+/// The audio filter frame of a collected sample: the differences to
+/// `last`, which it then replaces. The totals wrap at 2^32. `None` for a
+/// source that is not a filter with `filter_audio`.
+fn filter_frame(
+    last: &mut Option<AudioFilterCounters>,
+    now: Option<AudioFilterCounters>,
+) -> Option<AudioFilterFrame> {
+    let counters = now?;
+    let before = last.unwrap_or(counters);
+    *last = Some(counters);
+    Some(AudioFilterFrame {
+        ns: u64::from(counters.ns.wrapping_sub(before.ns)),
+        calls: u64::from(counters.calls.wrapping_sub(before.calls)),
+        max_ns: u64::from(counters.max_ns),
+    })
+}
+
+/// Adds one collected frame to a filter's or a plugin's audio filter time
+/// (#6015): the ns and the calls summed, the slowest call.
+fn add_audio_filter(total: &mut AudioFilterTotal, f: AudioFilterFrame) {
+    total.ns = total.ns.wrapping_add(f.ns);
+    total.calls = total.calls.wrapping_add(f.calls);
+    total.max_ns = total.max_ns.max(f.max_ns);
 }
 
 /// One collected frame of a source's audio queue (#5996), in ns: the audio
@@ -702,6 +786,17 @@ impl Run {
         }
     }
 
+    fn add_source_audio_filter(&mut self, idx: usize, filter: Option<AudioFilterFrame>) {
+        if let (Some(s), Some(f)) = (self.sources.get_mut(idx), filter) {
+            add_audio_filter(
+                s.total
+                    .audio_filter
+                    .get_or_insert_with(AudioFilterTotal::default),
+                f,
+            );
+        }
+    }
+
     fn add_source_audio(&mut self, idx: usize, audio: Option<AudioFrame>) {
         if let (Some(s), Some(a)) = (self.sources.get_mut(idx), audio) {
             let total = s.total.audio.get_or_insert_with(AudioTotal::default);
@@ -756,6 +851,9 @@ pub struct PluginTotal {
     pub queue: Option<QueueTotal>,
     /// The audio queue (#5996); `None` without a source with audio.
     pub audio: Option<AudioTotal>,
+    /// The time in `filter_audio` (#6015); `None` without a filter with
+    /// `filter_audio`.
+    pub audio_filter: Option<AudioFilterTotal>,
 }
 
 /// The block [`SourceProfiler::free`] writes at `obs_shutdown()`: a header
@@ -816,8 +914,19 @@ pub fn totals_lines(frames: u64, totals: &[PluginTotal]) -> Vec<String> {
                     plural(a.restarts)
                 )
             });
+        // The audio filter time (#6015), when a filter had calls.
+        let filters = total
+            .audio_filter
+            .filter(|f| f.calls != 0)
+            .map_or_else(String::new, |f| {
+                format!(
+                    ", audio filters: {} ms per frame (max {} ms)",
+                    ms(f.ns / frames),
+                    ms(f.max_ns)
+                )
+            });
         lines.push(format!(
-            "  {}: render {} ms per frame (max {} ms){gpu}, tick {} ms per frame, {} late frame{}{queue}{audio}",
+            "  {}: render {} ms per frame (max {} ms){gpu}, tick {} ms per frame, {} late frame{}{queue}{audio}{filters}",
             total.plugin,
             ms(total.render_sum / frames),
             ms(total.render_max),
@@ -895,6 +1004,19 @@ impl Totals {
             total.queued_max = total.queued_max.max(q.queued);
             total.dropped = total.dropped.wrapping_add(q.dropped);
             total.refused = total.refused.wrapping_add(q.refused);
+        }
+    }
+
+    /// Adds one collected frame of a filter's audio filter time to its
+    /// plugin (#6015).
+    fn add_audio_filter(&mut self, slot: usize, filter: Option<AudioFilterFrame>) {
+        if let (Some(s), Some(f)) = (self.slots.get_mut(slot), filter) {
+            add_audio_filter(
+                s.total
+                    .audio_filter
+                    .get_or_insert_with(AudioFilterTotal::default),
+                f,
+            );
         }
     }
 
@@ -1224,6 +1346,9 @@ pub struct FrameSample {
     /// A source with audio's audio counters after this frame's tick
     /// (#5996).
     pub audio: Option<AudioCounters>,
+    /// A filter with `filter_audio`'s audio filter counters after this
+    /// frame's tick (#6015).
+    pub audio_filter: Option<AudioFilterCounters>,
 }
 
 impl FrameSample {
@@ -1235,6 +1360,7 @@ impl FrameSample {
             render_self: Vec::with_capacity(RENDER_TIMES_RESERVATION),
             queue: None,
             audio: None,
+            audio_filter: None,
         }
     }
 }
@@ -1257,6 +1383,9 @@ pub struct SourceSamples {
     /// The audio counters of the last collected frame, or of the first
     /// tick (#5996).
     pub audio_last: Option<AudioCounters>,
+    /// The audio filter counters of the last collected frame, or of the
+    /// first tick (#6015).
+    pub audio_filter_last: Option<AudioFilterCounters>,
 }
 
 impl SourceSamples {
@@ -1269,6 +1398,7 @@ impl SourceSamples {
             plugin_slot,
             queue_last: None,
             audio_last: None,
+            audio_filter_last: None,
         }
     }
 
@@ -1484,6 +1614,13 @@ impl SourceProfiler {
     /// The profiler collects (`sp_enabled`).
     pub fn is_enabled(&self) -> bool {
         self.enabled.load(Ordering::Relaxed)
+    }
+
+    /// `source_profiler_measures_filters` (#6015): the profiler is on or
+    /// turns on at the next frame, so `filter_audio` calls are timed. Any
+    /// thread.
+    pub fn measures_filters(&self) -> bool {
+        self.enable_next.load(Ordering::Relaxed)
     }
 
     /// GPU timing is on (`gpu_enabled`).
@@ -1715,6 +1852,7 @@ impl SourceProfiler {
                         .flatten(),
                     queue: queue_frame(&mut samples.queue_last, sample.queue),
                     audio: audio_frame(&mut samples.audio_last, sample.audio),
+                    audio_filter: filter_frame(&mut samples.audio_filter_last, sample.audio_filter),
                 };
                 collected_any = true;
                 let entry = entries
@@ -1799,6 +1937,8 @@ impl SourceProfiler {
         let audio = host
             .audio_counters(source)
             .filter(|counters| counters.sample_rate != 0);
+        // The audio filter time (#6015), on a filter with filter_audio.
+        let audio_filter = host.audio_filter_counters(source);
         let mut graphics = self.graphics();
         let graphics = &mut *graphics;
         let samples = match graphics.samples.entry(source) {
@@ -1808,6 +1948,7 @@ impl SourceProfiler {
                 let samples = slot.insert(SourceSamples::new(label, plugin_slot));
                 samples.queue_last = queue;
                 samples.audio_last = audio;
+                samples.audio_filter_last = audio_filter;
                 samples
             }
             std::collections::btree_map::Entry::Occupied(slot) => {
@@ -1820,6 +1961,7 @@ impl SourceProfiler {
             frame.tick = delta;
             frame.queue = queue;
             frame.audio = audio;
+            frame.audio_filter = audio_filter;
         }
     }
 

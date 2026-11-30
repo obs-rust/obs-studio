@@ -310,3 +310,47 @@ fn the_audio_queue_reaches_the_client_only_for_sources_with_audio() {
     let text = results["result"]["structuredContent"].to_string();
     assert!(!text.contains("audio_"), "{text}");
 }
+
+/// A run with an audio filter (#6015): the audio filter fields are on the
+/// filter's and its plugin's rows only.
+const RESULTS_AUDIO_FILTER: &str = concat!(
+    r#"{"active":false,"frames":3,"plugins":[{"plugin":"obs-filters","render_avg_ns":0,"render_max_ns":0,"#,
+    r#""tick_avg_ns":1,"late_frames":0,"audio_filter_ns":1333333,"audio_filter_max_ns":400000,"#,
+    r#""audio_filter_calls":30},{"plugin":"core","render_avg_ns":1,"render_max_ns":1,"#,
+    r#""tick_avg_ns":1,"late_frames":0}],"sources":[{"name":"Noise Suppression","plugin":"obs-filters","#,
+    r#""render_avg_ns":0,"render_max_ns":0,"tick_avg_ns":1,"late_frames":0,"audio_filter_ns":833333,"#,
+    r#""audio_filter_max_ns":300000,"audio_filter_calls":20,"removed":false}]}"#
+);
+
+#[test]
+fn the_audio_filter_time_reaches_the_client_only_for_filters() {
+    let (mut with_filter, _) = server(Fake {
+        results: Some(RESULTS_AUDIO_FILTER),
+        ..Fake::default()
+    });
+    let results = rpc(&mut with_filter, "profiler_results", json!({}));
+    let content = &results["result"]["structuredContent"];
+    let plugin = &content["plugins"][0];
+    for (key, value) in [
+        ("audio_filter_ns", 1_333_333),
+        ("audio_filter_max_ns", 400_000),
+        ("audio_filter_calls", 30),
+    ] {
+        assert_eq!(plugin[key], value, "{key}: {results}");
+    }
+    let core = content["plugins"][1].as_object().expect("core");
+    assert!(!core.contains_key("audio_filter_ns"), "{results}");
+    let filter = &content["sources"][0];
+    for (key, value) in [
+        ("audio_filter_ns", 833_333),
+        ("audio_filter_max_ns", 300_000),
+        ("audio_filter_calls", 20),
+    ] {
+        assert_eq!(filter[key], value, "{key}: {results}");
+    }
+
+    let (mut without, _) = server(Fake::default());
+    let results = rpc(&mut without, "profiler_results", json!({}));
+    let text = results["result"]["structuredContent"].to_string();
+    assert!(!text.contains("audio_filter"), "{text}");
+}

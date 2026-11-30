@@ -605,6 +605,12 @@ not get a line.
   obs-websocket and obs-mcp results have the fields, and the plugin totals
   at exit name them. *All*, pending merge. Issue
   [#5996](https://github.com/obs-rust/obs-studio/issues/5996).
+- **Time in audio filters per plugin and source.** A profiler run shows,
+  for each audio filter, how long its audio processing took per frame,
+  its slowest call and its calls. Plugin Manager → Performance has an
+  Audio filter column; obs-websocket and obs-mcp results have the fields,
+  and the plugin totals at exit name them. *All*, pending merge. Issue
+  [#6015](https://github.com/obs-rust/obs-studio/issues/6015).
 - **GPU time of each source on OpenGL.** The per-source profiler's GPU
   timing (for example in a source profiler dock) now gives each source's
   GPU render time with the OpenGL renderer too; before, it was always 0

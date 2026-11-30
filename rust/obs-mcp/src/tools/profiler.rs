@@ -79,6 +79,16 @@ pub struct ProfilerPlugin {
     /// Times libobs restarted the audio of its sources.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub audio_restarts: Option<u64>,
+    /// Time in its audio filters' `filter_audio` per frame, in ns (#6015);
+    /// the audio filter fields are absent without an audio filter.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audio_filter_ns: Option<u64>,
+    /// The slowest `filter_audio` call of its filters, in ns.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audio_filter_max_ns: Option<u64>,
+    /// The `filter_audio` calls of its filters.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audio_filter_calls: Option<u64>,
 }
 
 /// One source's values over a run, times in nanoseconds.
@@ -139,6 +149,16 @@ pub struct ProfilerSource {
     /// Times libobs restarted this source's audio.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub audio_restarts: Option<u64>,
+    /// Time in its `filter_audio` per frame, in ns (#6015); the audio filter
+    /// fields are absent for a source that is not an audio filter.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audio_filter_ns: Option<u64>,
+    /// The slowest `filter_audio` call, in ns.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audio_filter_max_ns: Option<u64>,
+    /// The `filter_audio` calls.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audio_filter_calls: Option<u64>,
     /// The source was removed during the run.
     pub removed: bool,
 }

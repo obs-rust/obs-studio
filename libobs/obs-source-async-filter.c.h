@@ -41,7 +41,7 @@ struct obs_audio_data *filter_async_audio(obs_source_t *source, struct obs_audio
 			continue;
 
 		if (filter->context.data && filter->info.filter_audio) {
-			in = filter->info.filter_audio(filter->context.data, in);
+			in = obs_source_call_filter_audio(filter, in);
 			if (!in)
 				return NULL;
 		}

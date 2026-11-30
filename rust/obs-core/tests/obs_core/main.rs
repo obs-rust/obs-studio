@@ -195,6 +195,7 @@ mod shutdown_detach_parity;
 mod source_load;
 mod source_load_parity;
 mod source_profiler;
+mod source_profiler_audio_filters;
 mod source_profiler_audio_queues;
 mod source_profiler_gpu_self_time;
 mod source_profiler_gpu_timers;

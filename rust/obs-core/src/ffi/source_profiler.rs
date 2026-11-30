@@ -28,8 +28,8 @@ use obs_callback::ffi::calldata::calldata;
 use obs_callback::ffi::signal::{signal_handler, signal_handler_signal};
 
 use crate::source_profiler::{
-    AsyncCounters, AudioCounters, Fill, Handle, Host, ProfilerResult, RangeData, SourceLabel,
-    SourceProfiler, results_json, status_json,
+    AsyncCounters, AudioCounters, AudioFilterCounters, Fill, Handle, Host, ProfilerResult,
+    RangeData, SourceLabel, SourceProfiler, results_json, status_json,
 };
 
 /// `LOG_WARNING` in `util/base.h`.
@@ -38,6 +38,8 @@ const LOG_WARNING: c_int = 200;
 const LOG_INFO: c_int = 300;
 /// `OBS_SOURCE_ASYNC_VIDEO` in `obs-source.h`.
 const OBS_SOURCE_ASYNC_VIDEO: u32 = (1 << 2) | (1 << 0);
+/// `OBS_SOURCE_TYPE_INPUT` in `obs-source.h`.
+const OBS_SOURCE_TYPE_INPUT: c_int = 0;
 /// `OBS_SOURCE_AUDIO` and `OBS_SOURCE_COMPOSITE` in `obs-source.h`.
 const OBS_SOURCE_AUDIO: u32 = 1 << 1;
 const OBS_SOURCE_COMPOSITE: u32 = 1 << 6;
@@ -107,6 +109,15 @@ pub struct obs_video_info_head {
 
 type ObsTask = unsafe extern "C" fn(param: *mut c_void);
 
+/// `struct obs_source_audio_filter_counters` (obs-internal.h, #6015).
+#[repr(C)]
+#[derive(Debug, Default, Clone, Copy)]
+struct AudioFilterCountersC {
+    ns: u32,
+    calls: u32,
+    max_ns: u32,
+}
+
 /// `struct obs_source_audio_counters` (obs-internal.h, #5996).
 #[repr(C)]
 #[derive(Debug, Default, Clone, Copy)]
@@ -137,9 +148,14 @@ unsafe extern "C" {
     fn obs_leave_graphics();
     fn obs_queue_task(ty: c_int, task: ObsTask, param: *mut c_void, wait: bool);
     fn obs_source_get_output_flags(source: *const c_void) -> u32;
+    fn obs_source_get_type(source: *const c_void) -> c_int;
     fn obs_source_get_last_async_ts(source: *const c_void) -> u64;
     fn obs_source_profiler_async_counters(source: *const c_void, out: *mut AsyncCountersC);
     fn obs_source_profiler_audio_counters(source: *const c_void, out: *mut AudioCountersC);
+    fn obs_source_profiler_audio_filter_counters(
+        source: *mut c_void,
+        out: *mut AudioFilterCountersC,
+    ) -> bool;
     fn obs_get_audio() -> *mut c_void;
     fn audio_output_get_sample_rate(audio: *const c_void) -> u32;
     fn obs_source_get_name(source: *const c_void) -> *const c_char;
@@ -255,10 +271,32 @@ impl Host for LibobsHost {
         // SAFETY: as is_async_video.
         unsafe { obs_source_get_last_async_ts(pointer(source)) }
     }
+    fn audio_filter_counters(&self, source: Handle) -> Option<AudioFilterCounters> {
+        let mut out = AudioFilterCountersC::default();
+        // SAFETY: as is_async_video; `out` is a local of the C layout. The
+        // reader sets the slowest call back to 0 with an atomic exchange.
+        let filter =
+            unsafe { obs_source_profiler_audio_filter_counters(pointer(source), &raw mut out) };
+        filter.then_some(AudioFilterCounters {
+            ns: out.ns,
+            calls: out.calls,
+            max_ns: out.max_ns,
+        })
+    }
     fn audio_counters(&self, source: Handle) -> Option<AudioCounters> {
         // SAFETY: as is_async_video.
-        let flags = unsafe { obs_source_get_output_flags(pointer(source)) };
-        if flags & OBS_SOURCE_AUDIO == 0 || flags & OBS_SOURCE_COMPOSITE != 0 {
+        let (kind, flags) = unsafe {
+            (
+                obs_source_get_type(pointer(source)),
+                obs_source_get_output_flags(pointer(source)),
+            )
+        };
+        // An input source only: a filter's audio waits in its source's
+        // buffer (#6015).
+        if kind != OBS_SOURCE_TYPE_INPUT
+            || flags & OBS_SOURCE_AUDIO == 0
+            || flags & OBS_SOURCE_COMPOSITE != 0
+        {
             return None;
         }
         let mut out = AudioCountersC::default();
@@ -407,6 +445,12 @@ pub extern "C" fn source_profiler_frame_begin() {
 #[unsafe(no_mangle)]
 pub extern "C" fn source_profiler_frame_collect() {
     PROFILER.frame_collect(&LibobsHost);
+}
+
+/// Same contract as C `source_profiler_measures_filters` (#6015).
+#[unsafe(no_mangle)]
+pub extern "C" fn source_profiler_measures_filters() -> bool {
+    PROFILER.measures_filters()
 }
 
 /// Same contract as C `source_profiler_async_frame_received`.

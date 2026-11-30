@@ -29,6 +29,9 @@
 #define TICKER_ID "test_source_profiler_run_ticker"
 #define ASYNC_ID "test_source_profiler_run_async"
 #define AUDIO_ID "test_source_profiler_run_audio"
+#define FILTER_ID "test_source_profiler_run_audio_filter"
+/* What the test filter's filter_audio busy-waits (#6015) */
+#define FILTER_WAIT_NS 2000000ULL
 #define TIMEOUT_MS 5000
 /* A 1 s run at 30 fps ends after 30 profiled frames; time to wait for it */
 #define RUN_TIMEOUT_MS 10000
@@ -165,6 +168,24 @@ static void output_audio_packet(uint64_t start, int n)
 		.timestamp = start + (uint64_t)n * 1024 * 1000000000ULL / 48000,
 	};
 	obs_source_output_audio(audio_src, &audio);
+}
+
+/* ------------------------------------------------------------------------- */
+/* an audio filter that takes a known time (#6015) */
+
+static const char *filter_name(void *type_data)
+{
+	(void)type_data;
+	return "run audio filter";
+}
+
+static struct obs_audio_data *filter_audio(void *data, struct obs_audio_data *audio)
+{
+	(void)data;
+	const uint64_t until = os_gettime_ns() + FILTER_WAIT_NS;
+	while (os_gettime_ns() < until)
+		;
+	return audio;
 }
 
 static void wait_frames(int frames)
@@ -412,6 +433,61 @@ static void a_run_counts_the_audio_queue_of_a_late_source(void **state)
 	assert_true(!ticker_audio || ticker_audio > ticker_end);
 }
 
+static void a_run_counts_the_time_in_an_audio_filter(void **state)
+{
+	(void)state;
+	if (!obs_up)
+		skip();
+
+	obs_source_t *filter = obs_source_create(FILTER_ID, "run audio filter", NULL, NULL);
+	assert_non_null(filter);
+	obs_source_filter_add(audio_src, filter);
+
+	calldata_t cd = {0};
+	calldata_set_bool(&cd, "gpu", false);
+	calldata_set_int(&cd, "seconds", 0);
+	assert_true(proc_handler_call(obs_get_proc_handler(), "source_profiler_run_start", &cd));
+	assert_true(calldata_bool(&cd, "started"));
+	calldata_free(&cd);
+	wait_frames(3);
+	const uint64_t start = os_gettime_ns();
+	for (int i = 0; i < 10; i++) {
+		output_audio_packet(start, i);
+		wait_frames(1);
+	}
+	wait_frames(5);
+
+	char results[8192];
+	call_json("source_profiler_run_results", results, sizeof(results));
+	fprintf(stderr, "%s\n", results);
+	calldata_t stop = {0};
+	assert_true(proc_handler_call(obs_get_proc_handler(), "source_profiler_run_stop", &stop));
+	calldata_free(&stop);
+	obs_source_filter_remove(audio_src, filter);
+	obs_source_release(filter);
+
+	/* Each packet went through the filter, which waited 2 ms each time */
+	const char *row = strstr(results, "{\"name\":\"run audio filter\"");
+	assert_non_null(row);
+	const char *end = strchr(row, '}');
+	assert_non_null(end);
+	const char *calls = strstr(row, "\"audio_filter_calls\":");
+	assert_true(calls && calls < end);
+	assert_true(number_after(row, "\"audio_filter_calls\":") >= 1);
+	assert_true(number_after(row, "\"audio_filter_max_ns\":") >= (long long)FILTER_WAIT_NS);
+	assert_true(number_after(row, "\"audio_filter_ns\":") > 0);
+	/* A filter has no audio queue of its own: the source's audio waits in
+	 * the source's buffer (#6015) */
+	const char *queue = strstr(row, "\"audio_queued_max_ns\":");
+	assert_true(!queue || queue > end);
+	/* A source that is not a filter has no audio filter fields */
+	const char *item_row = strstr(results, "{\"name\":\"run audio item\"");
+	assert_non_null(item_row);
+	const char *item_end = strchr(item_row, '}');
+	const char *item_filter = strstr(item_row, "\"audio_filter_ns\":");
+	assert_true(!item_filter || item_filter > item_end);
+}
+
 /* ------------------------------------------------------------------------- */
 
 static int group_setup(void **state)
@@ -485,6 +561,17 @@ static int group_setup(void **state)
 	};
 	obs_register_source(&audio_info);
 
+	struct obs_source_info filter_info = {
+		.id = FILTER_ID,
+		.type = OBS_SOURCE_TYPE_FILTER,
+		.output_flags = OBS_SOURCE_AUDIO,
+		.get_name = filter_name,
+		.create = ticker_create,
+		.destroy = ticker_destroy,
+		.filter_audio = filter_audio,
+	};
+	obs_register_source(&filter_info);
+
 	signal_handler_connect(obs_get_signal_handler(), "source_profiler_run_finished", run_finished, NULL);
 
 	ticker = obs_source_create(TICKER_ID, "run ticker", NULL, NULL);
@@ -531,6 +618,7 @@ int main(void)
 		cmocka_unit_test(a_gpu_run_gives_each_row_gpu_self_time),
 		cmocka_unit_test(a_run_counts_the_frame_queue_of_an_async_source),
 		cmocka_unit_test(a_run_counts_the_audio_queue_of_a_late_source),
+		cmocka_unit_test(a_run_counts_the_time_in_an_audio_filter),
 	};
 	return cmocka_run_group_tests(tests, group_setup, group_teardown);
 }

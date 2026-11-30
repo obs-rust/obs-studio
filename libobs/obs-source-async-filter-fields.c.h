@@ -64,5 +64,19 @@ struct obs_source_frame *obs_source_async_filter_video(obs_source_t *filter, str
 struct obs_audio_data *obs_source_async_filter_audio(obs_source_t *filter, struct obs_audio_data *in);
 struct obs_audio_data *obs_source_async_filter_audio(obs_source_t *filter, struct obs_audio_data *in)
 {
-	return filter->info.filter_audio(filter->context.data, in);
+	return obs_source_call_filter_audio(filter, in);
+}
+
+/* The source profiler's reader of a filter's audio filter counters (#6015),
+ * for the Rust profiler and the C reference: false for a source that is not
+ * a filter with filter_audio. The slowest call goes back to 0, so each read
+ * has the slowest call since the read before. */
+bool obs_source_profiler_audio_filter_counters(obs_source_t *source, struct obs_source_audio_filter_counters *out)
+{
+	if (source->info.type != OBS_SOURCE_TYPE_FILTER || !source->info.filter_audio)
+		return false;
+	out->ns = (uint32_t)os_atomic_load_long(&source->audio_filter_ns);
+	out->calls = (uint32_t)os_atomic_load_long(&source->audio_filter_calls);
+	out->max_ns = (uint32_t)os_atomic_exchange_long(&source->audio_filter_max_ns, 0);
+	return true;
 }

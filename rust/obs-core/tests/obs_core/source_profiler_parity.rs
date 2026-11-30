@@ -52,9 +52,9 @@ use obs_core::ffi::source_profiler::{
     source_profiler_source_tick_start,
 };
 use obs_core::source_profiler::{
-    AsyncCounters, AudioCounters, CircleBuf, Entry, FRAME_BUFFER_SIZE, Fill, Handle, Host,
-    LATE_WINDOW_SECONDS, ProfilerResult, RangeData, SourceLabel, SourceProfiler, calculate_fps,
-    calculate_render, calculate_tick, results_json, status_json,
+    AsyncCounters, AudioCounters, AudioFilterCounters, CircleBuf, Entry, FRAME_BUFFER_SIZE, Fill,
+    Handle, Host, LATE_WINDOW_SECONDS, ProfilerResult, RangeData, SourceLabel, SourceProfiler,
+    calculate_fps, calculate_render, calculate_tick, results_json, status_json,
 };
 use proptest::prelude::*;
 
@@ -95,6 +95,9 @@ struct Fake {
     audio_sources: RefCell<Vec<Handle>>,
     audio: RefCell<HashMap<Handle, AudioCounters>>,
     audio_rate: Cell<u32>,
+    /// The audio filter counters of the sources the ops made filters with
+    /// `filter_audio` (#6015).
+    audio_filters: RefCell<HashMap<Handle, AudioFilterCounters>>,
     destroyed_timers: RefCell<Vec<Handle>>,
     destroyed_ranges: RefCell<Vec<Handle>>,
     warnings: Cell<usize>,
@@ -126,6 +129,7 @@ impl Fake {
             audio_sources: RefCell::new(Vec::new()),
             audio: RefCell::new(HashMap::new()),
             audio_rate: Cell::new(0),
+            audio_filters: RefCell::new(HashMap::new()),
             destroyed_timers: RefCell::new(Vec::new()),
             destroyed_ranges: RefCell::new(Vec::new()),
             warnings: Cell::new(0),
@@ -193,10 +197,22 @@ impl Host for Fake {
     fn last_async_ts(&self, source: Handle) -> u64 {
         self.last_async.borrow().get(&source).copied().unwrap_or(0)
     }
+    fn audio_filter_counters(&self, source: Handle) -> Option<AudioFilterCounters> {
+        // As the libobs reader: the slowest call goes back to 0.
+        let mut filters = self.audio_filters.borrow_mut();
+        let counters = filters.get_mut(&source)?;
+        let read = *counters;
+        counters.max_ns = 0;
+        Some(read)
+    }
     fn audio_counters(&self, source: Handle) -> Option<AudioCounters> {
-        // As the libobs host: a source with audio, with an audio output.
+        // As the libobs host: an input source with audio, with an audio
+        // output; a filter has none (#6015).
         let rate = self.audio_rate.get();
-        if rate == 0 || !self.audio_sources.borrow().contains(&source) {
+        if rate == 0
+            || !self.audio_sources.borrow().contains(&source)
+            || self.audio_filters.borrow().contains_key(&source)
+        {
             return None;
         }
         let mut counters = self
@@ -293,6 +309,9 @@ enum Op {
     /// A source's audio counters: queued frames, buffering ms, dropped
     /// frames, restarts (#5996).
     Audio(usize, [u32; 4]),
+    /// A filter's audio filter counters: ns, calls, slowest call; the
+    /// source is a filter with `filter_audio` from then on (#6015).
+    AudioFilter(usize, [u32; 3]),
     Remove(usize),
     /// A run with GPU timing or not, and its seconds (#5939).
     RunStart(bool, u32),
@@ -364,6 +383,13 @@ fn op() -> impl Strategy<Value = Op> {
             0u32..4,
         )
             .prop_map(|(s, q, b, d, r)| Op::Audio(s, [q, b, d, r])),
+        2 => (
+            0usize..3,
+            prop_oneof![0u32..5_000_000, (u32::MAX - 1_000)..=u32::MAX],
+            0u32..100,
+            0u32..400_000,
+        )
+            .prop_map(|(s, n, c, m)| Op::AudioFilter(s, [n, c, m])),
         1 => (0usize..3).prop_map(Op::Remove),
         1 => (any::<bool>(), 0u32..3).prop_map(|(g, s)| Op::RunStart(g, s)),
         1 => Just(Op::RunStop),
@@ -461,6 +487,13 @@ impl Pair {
                 Op::LastAsync(i, ts) => {
                     oracle_sp_source_set_last_async_ts(self.sources[i], ts);
                     h.last_async.borrow_mut().insert(self.sources[i].addr(), ts);
+                }
+                Op::AudioFilter(i, [ns, calls, max_ns]) => {
+                    oracle_sp_source_set_audio_filter_counters(self.sources[i], ns, calls, max_ns);
+                    h.audio_filters.borrow_mut().insert(
+                        self.sources[i].addr(),
+                        AudioFilterCounters { ns, calls, max_ns },
+                    );
                 }
                 Op::Audio(i, [queued, buffering, dropped, restarts]) => {
                     oracle_sp_source_set_audio_counters(
@@ -1320,6 +1353,69 @@ fn parity_video_queues_in_a_run_and_the_totals() {
             .any(|s| s.queue.is_some());
     }
     assert!(queue_seen, "a run had a frame queue");
+    pair.free_and_compare("the last op");
+}
+
+#[test]
+fn parity_audio_filters_in_a_run_and_the_totals() {
+    // Source 2 becomes a filter with filter_audio (#6015): its counters
+    // move between frames, the totals wrap at 2^32, the slowest call goes
+    // back to 0 at each read, the filter is removed and comes back.
+    let mut ops = vec![Op::RunStart(false, 0)];
+    let mut ns = u32::MAX - 2_000_000;
+    for n in 0..12u32 {
+        ns = ns.wrapping_add(250_000 * (n % 3));
+        ops.push(Op::AudioFilter(2, [ns, 10 * n, 20_000 * (n % 4)]));
+        ops.push(frame_all(3, 40, None));
+    }
+    ops.push(Op::Remove(2));
+    ops.push(frame_all(3, 40, None));
+    ops.push(Op::AudioFilter(2, [7, 9, 9]));
+    ops.push(frame_all(3, 40, None));
+    ops.push(frame_all(3, 40, None));
+    ops.push(Op::RunStop);
+    let _guard = ORACLE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut pair = Pair::new(30, 1);
+    pair.compare("the first video reset");
+    let mut filter_seen = false;
+    for (n, op) in ops.iter().enumerate() {
+        pair.run(op);
+        pair.compare(&format!("op {n}: {op:?}"));
+        filter_seen |= pair
+            .p
+            .run_results()
+            .sources
+            .iter()
+            .any(|s| s.audio_filter.is_some_and(|f| f.calls != 0));
+    }
+    assert!(filter_seen, "a run had audio filter time");
+    pair.free_and_compare("the last op");
+}
+
+#[test]
+fn parity_a_filter_with_audio_has_no_audio_queue() {
+    // Source 0 has audio and becomes a filter with filter_audio (#6015):
+    // from then on it has audio filter time and no audio queue.
+    let ops = vec![
+        Op::RunStart(false, 0),
+        Op::Audio(0, [480, 0, 0, 0]),
+        frame_all(3, 40, None),
+        frame_all(3, 40, None),
+        Op::AudioFilter(0, [1_000, 2, 500]),
+        frame_all(3, 40, None),
+        Op::Audio(0, [960, 10, 96, 1]),
+        Op::AudioFilter(0, [3_000, 4, 900]),
+        frame_all(3, 40, None),
+        frame_all(3, 40, None),
+        Op::RunStop,
+    ];
+    let _guard = ORACLE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut pair = Pair::new(30, 1);
+    pair.compare("the first video reset");
+    for (n, op) in ops.iter().enumerate() {
+        pair.run(op);
+        pair.compare(&format!("op {n}: {op:?}"));
+    }
     pair.free_and_compare("the last op");
 }
 

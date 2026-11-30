@@ -43,6 +43,15 @@ struct SourceProfilerAudio {
 	uint64_t restarts = 0;
 };
 
+/* The time in an audio filter's filter_audio (#6015): per frame and the
+ * slowest call in ns, and the calls. A plugin row has the sums of its
+ * filters and the slowest call. */
+struct SourceProfilerAudioFilter {
+	uint64_t ns = 0;
+	uint64_t maxNs = 0;
+	uint64_t calls = 0;
+};
+
 struct SourceProfilerTimes {
 	uint64_t renderAvgNs = 0;
 	uint64_t renderMaxNs = 0;
@@ -55,6 +64,8 @@ struct SourceProfilerTimes {
 	std::optional<SourceProfilerQueue> queue;
 	/* Only on a row of a source with audio, or its plugin's. */
 	std::optional<SourceProfilerAudio> audio;
+	/* Only on a row of an audio filter, or its plugin's. */
+	std::optional<SourceProfilerAudioFilter> audioFilter;
 };
 
 struct SourceProfilerSourceRow {
@@ -80,6 +91,8 @@ struct SourceProfilerResults {
 	bool hasQueue = false;
 	/* A row has an audio queue: the page shows the audio columns. */
 	bool hasAudio = false;
+	/* A row has audio filter time: the page shows the audio filter column. */
+	bool hasAudioFilter = false;
 	std::vector<SourceProfilerPluginRow> plugins;
 };
 
@@ -205,6 +218,31 @@ inline bool ReadAudio(const nlohmann::json &object, bool sourceRow, SourceProfil
 	return true;
 }
 
+/* The audio filter time (#6015): all its fields or none, on plugin and
+ * source rows alike. */
+inline bool ReadAudioFilter(const nlohmann::json &object, SourceProfilerTimes &times)
+{
+	const char *keys[] = {"audio_filter_ns", "audio_filter_max_ns", "audio_filter_calls"};
+	size_t present = 0;
+	for (const char *key : keys) {
+		if (object.contains(key)) {
+			present++;
+		}
+	}
+	if (present == 0) {
+		return true;
+	}
+	SourceProfilerAudioFilter filter;
+	uint64_t *values[] = {&filter.ns, &filter.maxNs, &filter.calls};
+	for (size_t i = 0; i < 3; i++) {
+		if (!ReadU64(object, keys[i], *values[i])) {
+			return false;
+		}
+	}
+	times.audioFilter = filter;
+	return true;
+}
+
 inline bool ReadTimes(const nlohmann::json &object, SourceProfilerTimes &times)
 {
 	return ReadU64(object, "render_avg_ns", times.renderAvgNs) &&
@@ -273,12 +311,13 @@ inline bool ReadPluginLines(const nlohmann::json &lines, SourceProfilerResults &
 		std::string plugin;
 		SourceProfilerTimes times;
 		if (!line.is_object() || !ReadString(line, "plugin", plugin) || !ReadTimes(line, times) ||
-		    !ReadQueue(line, false, times) || !ReadAudio(line, false, times)) {
+		    !ReadQueue(line, false, times) || !ReadAudio(line, false, times) || !ReadAudioFilter(line, times)) {
 			return false;
 		}
 		results.hasGpu = results.hasGpu || times.gpuAvgNs.has_value();
 		results.hasQueue = results.hasQueue || times.queue.has_value();
 		results.hasAudio = results.hasAudio || times.audio.has_value();
+		results.hasAudioFilter = results.hasAudioFilter || times.audioFilter.has_value();
 		PluginRow(results, plugin, displayNames).times = times;
 	}
 	return true;
@@ -293,12 +332,13 @@ inline bool ReadSourceLines(const nlohmann::json &lines, SourceProfilerResults &
 		if (!line.is_object() || !ReadString(line, "name", source.name) ||
 		    !ReadString(line, "plugin", plugin) || !ReadTimes(line, source.times) ||
 		    !ReadQueue(line, true, source.times) || !ReadAudio(line, true, source.times) ||
-		    !ReadBool(line, "removed", source.removed)) {
+		    !ReadAudioFilter(line, source.times) || !ReadBool(line, "removed", source.removed)) {
 			return false;
 		}
 		results.hasGpu = results.hasGpu || source.times.gpuAvgNs.has_value();
 		results.hasQueue = results.hasQueue || source.times.queue.has_value();
 		results.hasAudio = results.hasAudio || source.times.audio.has_value();
+		results.hasAudioFilter = results.hasAudioFilter || source.times.audioFilter.has_value();
 		PluginRow(results, plugin, displayNames).sources.push_back(std::move(source));
 	}
 	return true;

@@ -1370,6 +1370,13 @@ struct obs_source {
 	volatile long audio_buffering_added_ms;
 	volatile long audio_frames_dropped;
 	volatile long audio_restarts;
+	/* The audio filter counters the source profiler reads (#6015), atomic,
+	 * on a filter with filter_audio: running totals of the ns its
+	 * filter_audio calls took and of the calls, and the slowest call since
+	 * the profiler read them. See obs_source_profiler_audio_filter_counters(). */
+	volatile long audio_filter_ns;
+	volatile long audio_filter_calls;
+	volatile long audio_filter_max_ns;
 	DARRAY(struct audio_action) audio_actions;
 	float *audio_output_buf[MAX_AUDIO_MIXES][MAX_AUDIO_CHANNELS];
 	float *audio_mix_buf[MAX_AUDIO_CHANNELS];
@@ -1959,6 +1966,53 @@ struct obs_source_audio_counters {
 /* Reads them without the sample rate, for the source profiler
  * (obs-audio-seam.c.h). */
 extern void obs_source_profiler_audio_counters(const obs_source_t *source, struct obs_source_audio_counters *out);
+
+/* The audio filter counters of a filter with filter_audio (#6015). The
+ * totals wrap at 2^32: a reader takes differences. max_ns is the slowest
+ * call since the read before: the reader sets it back to 0. */
+struct obs_source_audio_filter_counters {
+	uint32_t ns;
+	uint32_t calls;
+	uint32_t max_ns;
+};
+
+/* Reads them, for the source profiler (obs-source-async-filter-fields.c.h);
+ * false for a source that is not a filter with filter_audio. */
+extern bool obs_source_profiler_audio_filter_counters(obs_source_t *source,
+						      struct obs_source_audio_filter_counters *out);
+
+/* The source profiler is on or turns on at the next frame: only then are
+ * filter_audio calls timed (#6015). An atomic load, any thread. */
+extern bool source_profiler_measures_filters(void);
+
+/* The writer: one filter_audio call that took ns, on the calling thread.
+ * The totals wrap at 2^32; a call over 2^32 ns counts as 2^32 - 1. */
+static inline void obs_source_audio_filter_count(obs_source_t *filter, uint64_t ns)
+{
+	const unsigned long add = (unsigned long)(ns > UINT32_MAX ? UINT32_MAX : ns);
+	long total = os_atomic_load_long(&filter->audio_filter_ns);
+	while (!os_atomic_compare_exchange_long(&filter->audio_filter_ns, &total,
+						(long)(uint32_t)((unsigned long)total + add)))
+		;
+	os_atomic_inc_long(&filter->audio_filter_calls);
+	long max = os_atomic_load_long(&filter->audio_filter_max_ns);
+	while ((unsigned long)(uint32_t)max < add &&
+	       !os_atomic_compare_exchange_long(&filter->audio_filter_max_ns, &max, (long)(uint32_t)add))
+		;
+}
+
+/* The call of an audio filter's filter_audio, in the C reference's walk and
+ * in the adapter of the Rust walk (#6015): timed while the source profiler
+ * is on, with the clock of its render time. */
+static inline struct obs_audio_data *obs_source_call_filter_audio(obs_source_t *filter, struct obs_audio_data *in)
+{
+	if (!source_profiler_measures_filters())
+		return filter->info.filter_audio(filter->context.data, in);
+	const uint64_t start = os_gettime_ns();
+	struct obs_audio_data *out = filter->info.filter_audio(filter->context.data, in);
+	obs_source_audio_filter_count(filter, os_gettime_ns() - start);
+	return out;
+}
 
 /* The writers, on the audio thread: the buffered frames after a mix, the
  * buffering added because of the source, and the frames ignore_audio()
