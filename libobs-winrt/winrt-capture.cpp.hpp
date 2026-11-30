@@ -27,6 +27,20 @@ try {
 	return false;
 }
 
+extern "C" EXPORT BOOL winrt_capture_secondary_windows_supported()
+try {
+	/* Windows 11 24H2; window capture only. */
+	return winrt::Windows::Foundation::Metadata::ApiInformation::IsPropertyPresent(
+		L"Windows.Graphics.Capture.GraphicsCaptureSession", L"IncludeSecondaryWindows");
+} catch (const winrt::hresult_error &err) {
+	blog(LOG_ERROR, "winrt_capture_secondary_windows_supported (0x%08X): %s", err.code().value,
+	     winrt::to_string(err.message()).c_str());
+	return false;
+} catch (...) {
+	blog(LOG_ERROR, "winrt_capture_secondary_windows_supported (0x%08X)", winrt::to_hresult().value);
+	return false;
+}
+
 template<typename T>
 static winrt::com_ptr<T> GetDXGIInterfaceFromObject(winrt::Windows::Foundation::IInspectable const &object)
 {
@@ -100,6 +114,7 @@ struct winrt_capture {
 
 	bool capture_cursor;
 	BOOL cursor_visible;
+	bool include_secondary_windows;
 
 	gs_texture_t *texture;
 	bool texture_written;
@@ -324,6 +339,10 @@ static void winrt_capture_device_loss_rebuild(void *device_void, void *data)
 		session.IsCursorCaptureEnabled(capture->capture_cursor && capture->cursor_visible);
 	}
 
+	if (winrt_capture_secondary_windows_supported()) {
+		session.IncludeSecondaryWindows(capture->include_secondary_windows);
+	}
+
 	capture->item = item;
 	capture->device = device;
 	d3d_device->GetImmediateContext(&capture->context);
@@ -342,7 +361,8 @@ static void winrt_capture_device_loss_rebuild(void *device_void, void *data)
 	}
 }
 
-static struct winrt_capture *winrt_capture_init_internal(BOOL cursor, HWND window, BOOL client_area, BOOL force_sdr,
+static struct winrt_capture *winrt_capture_init_internal(BOOL cursor, HWND window, BOOL client_area,
+							 BOOL include_secondary_windows, BOOL force_sdr,
 							 HMONITOR monitor)
 try {
 	ID3D11Device *const d3d_device = (ID3D11Device *)gs_get_device_obj();
@@ -392,6 +412,11 @@ try {
 		session.IsCursorCaptureEnabled(cursor);
 	}
 
+	/* window capture only: secondary windows are not part of a monitor. */
+	if (window && winrt_capture_secondary_windows_supported()) {
+		session.IncludeSecondaryWindows(include_secondary_windows);
+	}
+
 	struct winrt_capture *capture = new winrt_capture{};
 	capture->window = window;
 	capture->client_area = client_area;
@@ -400,6 +425,7 @@ try {
 	capture->format = format;
 	capture->capture_cursor = cursor && cursor_toggle_supported;
 	capture->cursor_visible = cursor;
+	capture->include_secondary_windows = include_secondary_windows != FALSE;
 	capture->item = item;
 	capture->device = device;
 	d3d_device->GetImmediateContext(&capture->context);
@@ -432,14 +458,14 @@ try {
 }
 
 extern "C" EXPORT struct winrt_capture *winrt_capture_init_window(BOOL cursor, HWND window, BOOL client_area,
-								  BOOL force_sdr)
+								  BOOL include_secondary_windows, BOOL force_sdr)
 {
-	return winrt_capture_init_internal(cursor, window, client_area, force_sdr, NULL);
+	return winrt_capture_init_internal(cursor, window, client_area, include_secondary_windows, force_sdr, NULL);
 }
 
 extern "C" EXPORT struct winrt_capture *winrt_capture_init_monitor(BOOL cursor, HMONITOR monitor, BOOL force_sdr)
 {
-	return winrt_capture_init_internal(cursor, NULL, false, force_sdr, monitor);
+	return winrt_capture_init_internal(cursor, NULL, false, false, force_sdr, monitor);
 }
 
 extern "C" EXPORT void winrt_capture_free(struct winrt_capture *capture)
