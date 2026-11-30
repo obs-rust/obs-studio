@@ -118,6 +118,15 @@ static double number_after(const char *line, const char *key)
 	return at ? strtod(at + strlen(key), NULL) : -1.0;
 }
 
+/* The late frames of a plugin line: the number after its tick time. */
+static long late_frames(const char *line)
+{
+	const char *tick = strstr(line, ", tick ");
+	const char *at = tick ? strstr(tick, " ms per frame, ") : NULL;
+	assert_non_null(at);
+	return strtol(at + strlen(" ms per frame, "), NULL, 10);
+}
+
 /* ------------------------------------------------------------------------- */
 /* the case */
 
@@ -208,12 +217,14 @@ static void shutdown_writes_the_plugin_totals(void **state)
 
 	/* Its 45 ms renders are over the 33.3 ms limit. */
 	assert_true(number_after(stub, "(max ") >= 45.0);
-	const char *late = strstr(stub, " ms per frame, ");
-	assert_non_null(late);
-	assert_true(strtol(late + strlen(" ms per frame, "), NULL, 10) >= 1);
-	/* The scene and the ticker are core and quick. */
-	assert_true(number_after(core, "(max ") < 33.3);
-	assert_non_null(strstr(core, ", 0 late frames\n"));
+	long stub_late = late_frames(stub);
+	assert_true(stub_late >= 1);
+	/* The scene and the ticker are core and quick: the stub's time is not
+	 * counted for core. Compared with the stub, not with fixed limits: a
+	 * slow host or valgrind can make one core render take longer than a
+	 * frame (#6008). */
+	assert_true(number_after(core, "render ") * 4.0 < number_after(stub, "render "));
+	assert_true(late_frames(core) < stub_late);
 }
 
 int main(void)
