@@ -127,9 +127,71 @@ pub trait SourceDestroy {
     fn queue_defer(&mut self);
 }
 
+/// `is_audio_source(source)`: the flags read now.
+fn is_audio_source<H: SourceDestroy>(host: &mut H) -> bool {
+    host.output_flags() & OBS_SOURCE_AUDIO != 0
+}
+
+/// `requires_canvas(source)`: the flags read now.
+fn requires_canvas<H: SourceDestroy>(host: &mut H) -> bool {
+    host.output_flags() & OBS_SOURCE_REQUIRES_CANVAS != 0
+}
+
 /// `obs_source_destroy(source)`.
-#[expect(clippy::todo, reason = "RED: the port follows")]
 pub fn destroy<H: SourceDestroy>(host: &mut H) {
-    let _ = host;
-    todo!("obs_source_destroy")
+    if !host.valid() {
+        return;
+    }
+
+    if host.set_destroying() {
+        host.log_double_destroy();
+        return;
+    }
+
+    if is_audio_source(host) {
+        host.lock_audio_cb();
+        host.free_audio_cb_list();
+        host.unlock_audio_cb();
+    }
+
+    host.lock_caption_cb();
+    host.free_caption_cb_list();
+    host.unlock_caption_cb();
+
+    if host.info_type() == OBS_SOURCE_TYPE_TRANSITION {
+        host.transition_clear();
+    }
+
+    host.lock_audio_sources();
+    if host.has_prev_next() {
+        host.unlink();
+        if host.has_next() {
+            host.link_next_back();
+        }
+    }
+    host.unlock_audio_sources();
+
+    if host.has_filter_parent() {
+        host.remove_from_parent();
+    }
+
+    while host.has_filters() {
+        host.remove_first_filter();
+    }
+
+    host.remove_uuid();
+    if !host.is_private() {
+        if requires_canvas(host) {
+            host.canvas_remove();
+        } else {
+            host.remove_name();
+        }
+    } else if host.has_canvas() {
+        host.release_weak_canvas();
+        host.clear_canvas();
+    }
+
+    host.profiler_remove();
+
+    host.queue_defer();
 }
