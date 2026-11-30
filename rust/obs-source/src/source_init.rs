@@ -95,6 +95,22 @@ pub enum Mutex {
     MediaActions = 7,
 }
 
+impl Mutex {
+    /// The value that crosses the C ABI.
+    pub const fn value(self) -> i32 {
+        match self {
+            Self::Filter => 0,
+            Self::Async => 1,
+            Self::Audio => 2,
+            Self::AudioBuf => 3,
+            Self::AudioActions => 4,
+            Self::AudioCb => 5,
+            Self::CaptionCb => 6,
+            Self::MediaActions => 7,
+        }
+    }
+}
+
 /// What `obs_source_init(source)` does to the source, in the order it does
 /// it. The source is the host's.
 pub trait SourceInit {
@@ -141,8 +157,95 @@ pub trait SourceInit {
     fn create_private_settings(&mut self);
 }
 
+/// The mutexes set to their init value first, in the C's order (not
+/// `audio_actions_mutex`).
+const INIT_VALUES: [Mutex; 7] = [
+    Mutex::Filter,
+    Mutex::Async,
+    Mutex::Audio,
+    Mutex::AudioBuf,
+    Mutex::AudioCb,
+    Mutex::CaptionCb,
+    Mutex::MediaActions,
+];
+
+/// The inits in the C's order, true for a recursive one.
+const INITS: [(Mutex, bool); 8] = [
+    (Mutex::Filter, true),
+    (Mutex::AudioBuf, false),
+    (Mutex::AudioActions, false),
+    (Mutex::AudioCb, false),
+    (Mutex::Audio, false),
+    (Mutex::Async, true),
+    (Mutex::CaptionCb, false),
+    (Mutex::MediaActions, false),
+];
+
+/// `allocate_audio_output_buffer()`.
+fn allocate_audio_output_buffer<H: SourceInit>(host: &mut H) {
+    let buffer = host.alloc_zeroed(OUTPUT_BUFFER_SIZE);
+    let mut mix_pos = 0;
+    for mix in 0..MAX_AUDIO_MIXES {
+        let mut offset = mix_pos;
+        for ch in 0..MAX_AUDIO_CHANNELS {
+            host.set_output_buf(mix, ch, buffer, offset);
+            offset = offset.saturating_add(AUDIO_OUTPUT_FRAMES);
+        }
+        mix_pos = mix_pos.saturating_add(MIX_FLOATS);
+    }
+}
+
+/// `allocate_audio_mix_buffer()`.
+fn allocate_audio_mix_buffer<H: SourceInit>(host: &mut H) {
+    let buffer = host.alloc_zeroed(MIX_BUFFER_SIZE);
+    let mut offset = 0;
+    for ch in 0..MAX_AUDIO_CHANNELS {
+        host.set_mix_buf(ch, buffer, offset);
+        offset = offset.saturating_add(AUDIO_OUTPUT_FRAMES);
+    }
+}
+
 /// `obs_source_init(source)`.
 pub fn init<H: SourceInit>(host: &mut H) -> bool {
-    let _ = host;
-    todo!("obs_source_init")
+    host.set_user_volume(1.0);
+    host.set_volume(1.0);
+    host.set_sync_offset(0);
+    host.set_balance(0.5);
+    host.set_audio_active(true);
+    for mutex in INIT_VALUES {
+        host.mutex_init_value(mutex);
+    }
+
+    for (mutex, recursive) in INITS {
+        let ok = if recursive {
+            host.mutex_init_recursive(mutex)
+        } else {
+            host.mutex_init(mutex)
+        };
+        if !ok {
+            return false;
+        }
+    }
+
+    // is_audio_source() || is_composite_source(): the flags read again.
+    if host.output_flags() & OBS_SOURCE_AUDIO != 0
+        || host.output_flags() & OBS_SOURCE_COMPOSITE != 0
+    {
+        allocate_audio_output_buffer(host);
+    }
+    if host.has_audio_mix() {
+        allocate_audio_mix_buffer(host);
+    }
+
+    if host.source_type() == OBS_SOURCE_TYPE_TRANSITION && !host.transition_init() {
+        return false;
+    }
+
+    host.init_control();
+
+    host.set_deinterlace_top_first(true);
+    host.set_audio_mixers(ALL_MIXERS);
+
+    host.create_private_settings();
+    true
 }
