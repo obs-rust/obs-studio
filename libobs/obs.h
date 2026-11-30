@@ -1077,16 +1077,6 @@ EXPORT obs_module_t *obs_source_get_module(const char *id);
 EXPORT enum obs_module_load_state obs_source_load_state(const char *id);
 
 /**
- * Registers the name a source type is attributed to, instead of the module
- * that provides it.
- *
- *   Scripting passes "script <file>" for the types a script registers, so
- *   the source profiler names the script rather than frontend-tools. A NULL
- *   owner removes an earlier registration.
- */
-EXPORT void obs_register_source_owner(const char *type_id, const char *owner);
-
-/**
  * Creates a source of the specified type with the specified settings.
  *
  *   The "source" context is used for anything related to presenting

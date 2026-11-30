@@ -17,6 +17,9 @@
 
 #include "shared/obs-scripting/build/obs-scripting-lua.pch.h"
 
+/* Defined in libobs, declared off its public header (#5906). */
+extern void obs_register_source_owner(const char *type_id, const char *owner);
+
 /* ========================================================================= */
 
 static inline const char *get_table_string_(lua_State *script, int idx, const char *name, const char *func)
