@@ -23,8 +23,14 @@ obs_scene_t *obs_sceneitem_fields_lock(const obs_sceneitem_t *item)
 {
 	return item_fields_lock(item);
 }
+/* A probe may watch the unlock on its own thread (the set_info2 oracle,
+ * #6027): the hook runs just before it, while the lock is still held. */
+extern _Thread_local void (*oracle_fields_unlock_hook)(obs_scene_t *scene);
+_Thread_local void (*oracle_fields_unlock_hook)(obs_scene_t *scene);
 void obs_sceneitem_fields_unlock(obs_scene_t *scene)
 {
+	if (oracle_fields_unlock_hook)
+		oracle_fields_unlock_hook(scene);
 	item_fields_unlock(scene);
 }
 
