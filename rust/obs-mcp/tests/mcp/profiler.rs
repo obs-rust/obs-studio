@@ -267,3 +267,46 @@ fn the_frame_queue_reaches_the_client_only_for_async_sources() {
     let text = results["result"]["structuredContent"].to_string();
     assert!(!text.contains("queue"), "{text}");
 }
+
+/// A run with sources with audio (#5996): the audio queue fields are on
+/// their rows only.
+const RESULTS_AUDIO: &str = concat!(
+    r#"{"active":false,"frames":3,"plugins":[{"plugin":"linux-alsa","render_avg_ns":0,"render_max_ns":0,"#,
+    r#""tick_avg_ns":1,"late_frames":0,"audio_queued_max_ns":20000000,"audio_buffering_added_ns":30000000,"#,
+    r#""audio_dropped_ns":12000000,"audio_restarts":1},{"plugin":"core","render_avg_ns":1,"render_max_ns":1,"#,
+    r#""tick_avg_ns":1,"late_frames":0}],"sources":[{"name":"Mic","plugin":"linux-alsa","render_avg_ns":0,"#,
+    r#""render_max_ns":0,"tick_avg_ns":1,"late_frames":0,"audio_queued_avg_ns":11666666,"#,
+    r#""audio_queued_max_ns":20000000,"audio_buffering_added_ns":30000000,"audio_dropped_ns":12000000,"#,
+    r#""audio_restarts":1,"removed":false}]}"#
+);
+
+#[test]
+fn the_audio_queue_reaches_the_client_only_for_sources_with_audio() {
+    let (mut with_audio, _) = server(Fake {
+        results: Some(RESULTS_AUDIO),
+        ..Fake::default()
+    });
+    let results = rpc(&mut with_audio, "profiler_results", json!({}));
+    let content = &results["result"]["structuredContent"];
+    let plugin = &content["plugins"][0];
+    for (key, value) in [
+        ("audio_queued_max_ns", 20_000_000),
+        ("audio_buffering_added_ns", 30_000_000),
+        ("audio_dropped_ns", 12_000_000),
+        ("audio_restarts", 1),
+    ] {
+        assert_eq!(plugin[key], value, "{key}: {results}");
+    }
+    let core = content["plugins"][1].as_object().expect("core");
+    assert!(!core.contains_key("audio_restarts"), "{results}");
+    assert_eq!(
+        content["sources"][0]["audio_queued_avg_ns"], 11_666_666,
+        "{results}"
+    );
+    assert_eq!(content["sources"][0]["audio_restarts"], 1, "{results}");
+
+    let (mut without, _) = server(Fake::default());
+    let results = rpc(&mut without, "profiler_results", json!({}));
+    let text = results["result"]["structuredContent"].to_string();
+    assert!(!text.contains("audio_"), "{text}");
+}
