@@ -2,7 +2,7 @@
 # frontend-tools module that owns its list entry (#5906).
 add_executable(test_source_owner_script test_source_owner_script.c)
 target_include_directories(test_source_owner_script PRIVATE ${CMOCKA_INCLUDE_DIR})
-target_link_libraries(test_source_owner_script PRIVATE OBS::libobs Uthash::Uthash ${CMOCKA_LIBRARIES})
+target_link_libraries(test_source_owner_script PRIVATE OBS::libobs OBS::caption Uthash::Uthash ${CMOCKA_LIBRARIES})
 if(TARGET OBS::w32-pthreads)
   target_link_libraries(test_source_owner_script PRIVATE OBS::w32-pthreads)
 endif()
