@@ -101,6 +101,7 @@ pub mod source_process_filter_begin;
 pub mod source_process_filter_end;
 pub mod source_properties;
 pub mod source_ptm_gate;
+pub mod source_public_constructors;
 pub mod source_push_delay;
 pub mod source_push_hotkeys;
 pub mod source_push_queries;

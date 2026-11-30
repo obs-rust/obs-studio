@@ -1,0 +1,5 @@
+# obs-source-public-constructors.c.h (#6010): the three public source
+# constructors obs-internal.h declares without EXPORT, so the shims stay hidden.
+obs_source_create_canvas
+obs_source_create_private_with_canvas
+obs_source_create_set_last_ver

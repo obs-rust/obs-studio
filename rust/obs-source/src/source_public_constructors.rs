@@ -62,8 +62,17 @@ pub fn create<H: SourcePublicConstructors>(
     settings: H::Data,
     hotkey_data: H::Data,
 ) -> H::Source {
-    let _ = (host, id, name, settings, hotkey_data);
-    todo!("obs_source_create")
+    create_set_last_ver(
+        host,
+        H::Canvas::default(),
+        id,
+        name,
+        H::Str::default(),
+        settings,
+        hotkey_data,
+        LIBOBS_API_VER,
+        false,
+    )
 }
 
 /// `obs_source_create_private()`: a private source on the main canvas, with
@@ -74,8 +83,17 @@ pub fn create_private<H: SourcePublicConstructors>(
     name: H::Str,
     settings: H::Data,
 ) -> H::Source {
-    let _ = (host, id, name, settings);
-    todo!("obs_source_create_private")
+    create_set_last_ver(
+        host,
+        H::Canvas::default(),
+        id,
+        name,
+        H::Str::default(),
+        settings,
+        H::Data::default(),
+        LIBOBS_API_VER,
+        true,
+    )
 }
 
 /// `obs_source_create_canvas()`: a public source on the caller's canvas.
@@ -87,8 +105,17 @@ pub fn create_canvas<H: SourcePublicConstructors>(
     settings: H::Data,
     hotkey_data: H::Data,
 ) -> H::Source {
-    let _ = (host, canvas, id, name, settings, hotkey_data);
-    todo!("obs_source_create_canvas")
+    create_set_last_ver(
+        host,
+        canvas,
+        id,
+        name,
+        H::Str::default(),
+        settings,
+        hotkey_data,
+        LIBOBS_API_VER,
+        false,
+    )
 }
 
 /// `obs_source_create_private_with_canvas()`: a private source on the
@@ -100,8 +127,17 @@ pub fn create_private_with_canvas<H: SourcePublicConstructors>(
     name: H::Str,
     settings: H::Data,
 ) -> H::Source {
-    let _ = (host, canvas, id, name, settings);
-    todo!("obs_source_create_private_with_canvas")
+    create_set_last_ver(
+        host,
+        canvas,
+        id,
+        name,
+        H::Str::default(),
+        settings,
+        H::Data::default(),
+        LIBOBS_API_VER,
+        true,
+    )
 }
 
 /// `obs_source_create_set_last_ver()`: the load path, every argument passed
@@ -118,16 +154,14 @@ pub fn create_set_last_ver<H: SourcePublicConstructors>(
     last_obs_ver: u32,
     is_private: bool,
 ) -> H::Source {
-    let _ = (
-        host,
-        canvas,
+    host.create_internal(CreateInternalArgs {
         id,
         name,
         uuid,
         settings,
         hotkey_data,
+        private: is_private,
         last_obs_ver,
-        is_private,
-    );
-    todo!("obs_source_create_set_last_ver")
+        canvas,
+    })
 }
