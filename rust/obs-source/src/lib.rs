@@ -289,6 +289,10 @@
 //! `allocate_audio_output_buffer()` and `allocate_audio_mix_buffer()`,
 //! through its hidden wrapper (the field stores and reads, the mutexes, the
 //! allocations and the calls stay in a C fields adapter);
+//! `libobs/obs-source-init-finalize.c.h`, `obs_source_init_finalize()`,
+//! through its hidden wrapper (the flag and privacy reads, the audio list
+//! links under their mutex, and the name, canvas and UUID insertions stay
+//! in a C fields adapter);
 //! `libobs/obs-source-video-tick.c.h`, the per-frame decisions of
 //! `obs_source_video_tick()` and `async_tick()` (which steps run, the
 //! deferred update, the show and activate edges, the plugin callback and
@@ -311,7 +315,7 @@
 //! [`audio_output`], [`audio_place`],
 //! [`audio_render_plan`], [`audio_render_steps`], [`audio_timing`], [`audio_volume_apply`],
 //! [`color_space`], [`conversion_plan`], [`convert_render`], [`deinterlace`], [`deinterlace_draw`],
-//! [`deinterlace_pacing`], [`deinterlace_select`], [`draw_plan`], [`source_draw`], [`filter_backup`], [`filter_name`], [`frame_copy`], [`media_admission`], [`monitoring`], [`muted_volume`], [`own_clock_drift`] (new code with no C original, #4182), [`ptm_gate`], [`render_route`], [`set_name`], [`size_route`], [`source_duplicate`], [`source_filter_chain`], [`source_init`],
+//! [`deinterlace_pacing`], [`deinterlace_select`], [`draw_plan`], [`source_draw`], [`filter_backup`], [`filter_name`], [`frame_copy`], [`media_admission`], [`monitoring`], [`muted_volume`], [`own_clock_drift`] (new code with no C original, #4182), [`ptm_gate`], [`render_route`], [`set_name`], [`size_route`], [`source_duplicate`], [`source_filter_chain`], [`source_init`], [`source_init_finalize`],
 //! [`transition_access`], [`transition_audio`], [`transition_clock`], [`transition_load`], [`transition_render`],
 //! [`transition_sample_time`], [`transition_settings`], [`transition_size`],
 //! [`transition_slots`],
@@ -446,6 +450,7 @@ pub mod source_filter_chain;
 pub mod source_icon_type;
 pub mod source_identity_getters;
 pub mod source_init;
+pub mod source_init_finalize;
 pub mod source_name;
 pub mod source_remove;
 pub mod state_getters;

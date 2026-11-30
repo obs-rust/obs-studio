@@ -1,0 +1,5 @@
+# obs-source-init-finalize.c.h (#5990): obs_source_init_finalize(), which
+# puts a created source in the audio list, the public name list or its
+# canvas, and the UUID list, through its wrapper. Declared without EXPORT,
+# so the shim stays hidden.
+obs_source_create_internal_finalize
