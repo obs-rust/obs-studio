@@ -32,6 +32,17 @@ struct SourceProfilerQueue {
 	uint64_t renderedFpsMilli = 0;
 };
 
+/* The audio queue of a source with audio (#5996), in ns. A plugin row has
+ * the highest buffered audio of its sources and the sums of the rest; the
+ * average is on source rows only. */
+struct SourceProfilerAudio {
+	uint64_t queuedAvgNs = 0;
+	uint64_t queuedMaxNs = 0;
+	uint64_t bufferingNs = 0;
+	uint64_t droppedNs = 0;
+	uint64_t restarts = 0;
+};
+
 struct SourceProfilerTimes {
 	uint64_t renderAvgNs = 0;
 	uint64_t renderMaxNs = 0;
@@ -42,6 +53,8 @@ struct SourceProfilerTimes {
 	std::optional<uint64_t> gpuMaxNs;
 	/* Only on a row of an async video source, or its plugin's. */
 	std::optional<SourceProfilerQueue> queue;
+	/* Only on a row of a source with audio, or its plugin's. */
+	std::optional<SourceProfilerAudio> audio;
 };
 
 struct SourceProfilerSourceRow {
@@ -65,6 +78,8 @@ struct SourceProfilerResults {
 	bool hasGpu = false;
 	/* A row has a frame queue: the page shows the queue columns. */
 	bool hasQueue = false;
+	/* A row has an audio queue: the page shows the audio columns. */
+	bool hasAudio = false;
 	std::vector<SourceProfilerPluginRow> plugins;
 };
 
