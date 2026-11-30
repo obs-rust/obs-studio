@@ -20,6 +20,18 @@ struct SourceProfilerStatus {
 	std::optional<uint64_t> secondsLeft;
 };
 
+/* The frame queue of an async video source (#5992). A plugin row has the
+ * highest queue and the dropped and refused frames of its sources; the
+ * average and the rates are integer thousandths, on source rows only. */
+struct SourceProfilerQueue {
+	uint64_t avgMilli = 0;
+	uint64_t max = 0;
+	uint64_t dropped = 0;
+	uint64_t refused = 0;
+	uint64_t inputFpsMilli = 0;
+	uint64_t renderedFpsMilli = 0;
+};
+
 struct SourceProfilerTimes {
 	uint64_t renderAvgNs = 0;
 	uint64_t renderMaxNs = 0;
@@ -28,6 +40,8 @@ struct SourceProfilerTimes {
 	/* GPU self time (#5957): only on a row with GPU frames. */
 	std::optional<uint64_t> gpuAvgNs;
 	std::optional<uint64_t> gpuMaxNs;
+	/* Only on a row of an async video source, or its plugin's. */
+	std::optional<SourceProfilerQueue> queue;
 };
 
 struct SourceProfilerSourceRow {
@@ -49,6 +63,8 @@ struct SourceProfilerResults {
 	uint64_t frames = 0;
 	/* A row has GPU time: the page shows the GPU column. */
 	bool hasGpu = false;
+	/* A row has a frame queue: the page shows the queue columns. */
+	bool hasQueue = false;
 	std::vector<SourceProfilerPluginRow> plugins;
 };
 

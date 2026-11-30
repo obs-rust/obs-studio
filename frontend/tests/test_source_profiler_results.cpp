@@ -146,6 +146,47 @@ static void gpu_cases()
 	      "GPU fields are numbers");
 }
 
+static const char *queue_json = R"({"active":false,"frames":3,
+ "plugins":[
+  {"plugin":"distroav","render_avg_ns":1,"render_max_ns":1,"tick_avg_ns":1,"late_frames":0,"queue_max":4,"dropped_frames":3,"refused_frames":1},
+  {"plugin":"core","render_avg_ns":1,"render_max_ns":1,"tick_avg_ns":1,"late_frames":0}],
+ "sources":[
+  {"name":"Cam","plugin":"distroav","render_avg_ns":1,"render_max_ns":1,"tick_avg_ns":1,"late_frames":0,"queue_avg_milli":2333,"queue_max":4,"dropped_frames":3,"refused_frames":1,"input_fps_milli":60000,"rendered_fps_milli":20000,"removed":false},
+  {"name":"Text","plugin":"core","render_avg_ns":1,"render_max_ns":1,"tick_avg_ns":1,"late_frames":0,"removed":false}]})";
+
+static void queue_cases()
+{
+	std::map<std::string, std::string> names;
+	// The frame queue (#5992) on the rows of async sources.
+	SourceProfilerResults r = SourceProfilerParseResults(queue_json, names);
+	check(r.valid, "results with a frame queue are valid");
+	check(r.hasQueue, "a row with a frame queue shows the queue columns");
+	if (r.plugins.size() == 2 && r.plugins[0].sources.size() == 1 && r.plugins[1].sources.size() == 1) {
+		const auto &plugin = r.plugins[0].times.queue;
+		check(plugin && plugin->max == 4 && plugin->dropped == 3 && plugin->refused == 1,
+		      "the plugin's queue is read");
+		const auto &source = r.plugins[0].sources[0].times.queue;
+		check(source && source->avgMilli == 2333 && source->max == 4 && source->dropped == 3 &&
+			      source->refused == 1 && source->inputFpsMilli == 60000 &&
+			      source->renderedFpsMilli == 20000,
+		      "the source's queue is read");
+		check(!r.plugins[1].times.queue && !r.plugins[1].sources[0].times.queue,
+		      "rows without a frame queue have none");
+	} else {
+		check(false, "two plugins with one source each");
+	}
+
+	SourceProfilerResults cpu = SourceProfilerParseResults(results_json, names);
+	check(cpu.valid && !cpu.hasQueue, "results without a frame queue hide the columns");
+
+	// A source row with only some queue fields is not valid.
+	check(!SourceProfilerParseResults(
+		       R"({"active":false,"frames":1,"plugins":[],"sources":[{"name":"a","plugin":"p","render_avg_ns":1,"render_max_ns":1,"tick_avg_ns":1,"late_frames":0,"queue_max":2,"removed":false}]})",
+		       names)
+		       .valid,
+	      "all queue fields or none");
+}
+
 static void text_cases()
 {
 	check(SourceProfilerMsText(1240000) == "1.24", "ns to ms with 2 decimals");
@@ -176,6 +217,7 @@ int main()
 	status_cases();
 	results_cases();
 	gpu_cases();
+	queue_cases();
 	text_cases();
 	return failures == 0 ? 0 : 1;
 }
