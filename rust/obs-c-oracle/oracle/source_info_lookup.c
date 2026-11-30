@@ -190,7 +190,13 @@ void oracle_obs_enable_source_type(const char *name, bool enable);
 #define get_source_info oracle_get_source_info
 #define get_source_info2 oracle_get_source_info2
 #define obs_enable_source_type oracle_obs_enable_source_type
+/* The original marks obs_enable_source_type() EXPORT; the renamed copy is
+ * not an export, and clang-cl refuses dllexport on a redeclaration. */
+#pragma push_macro("EXPORT")
+#undef EXPORT
+#define EXPORT
 #include "libobs/obs-source-info-versioned.c.h"
+#pragma pop_macro("EXPORT")
 #undef obs_enable_source_type
 #undef get_source_info2
 #undef get_source_info
