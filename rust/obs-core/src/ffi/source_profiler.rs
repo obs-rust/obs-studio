@@ -28,8 +28,8 @@ use obs_callback::ffi::calldata::calldata;
 use obs_callback::ffi::signal::{signal_handler, signal_handler_signal};
 
 use crate::source_profiler::{
-    AsyncCounters, AudioCounters, Fill, Handle, Host, ProfilerResult, RangeData, SourceLabel,
-    SourceProfiler, results_json, status_json,
+    AsyncCounters, AudioCounters, AudioFilterCounters, Fill, Handle, Host, ProfilerResult,
+    RangeData, SourceLabel, SourceProfiler, results_json, status_json,
 };
 
 /// `LOG_WARNING` in `util/base.h`.
@@ -107,6 +107,15 @@ pub struct obs_video_info_head {
 
 type ObsTask = unsafe extern "C" fn(param: *mut c_void);
 
+/// `struct obs_source_audio_filter_counters` (obs-internal.h, #6015).
+#[repr(C)]
+#[derive(Debug, Default, Clone, Copy)]
+struct AudioFilterCountersC {
+    ns: u32,
+    calls: u32,
+    max_ns: u32,
+}
+
 /// `struct obs_source_audio_counters` (obs-internal.h, #5996).
 #[repr(C)]
 #[derive(Debug, Default, Clone, Copy)]
@@ -140,6 +149,10 @@ unsafe extern "C" {
     fn obs_source_get_last_async_ts(source: *const c_void) -> u64;
     fn obs_source_profiler_async_counters(source: *const c_void, out: *mut AsyncCountersC);
     fn obs_source_profiler_audio_counters(source: *const c_void, out: *mut AudioCountersC);
+    fn obs_source_profiler_audio_filter_counters(
+        source: *mut c_void,
+        out: *mut AudioFilterCountersC,
+    ) -> bool;
     fn obs_get_audio() -> *mut c_void;
     fn audio_output_get_sample_rate(audio: *const c_void) -> u32;
     fn obs_source_get_name(source: *const c_void) -> *const c_char;
@@ -254,6 +267,18 @@ impl Host for LibobsHost {
     fn last_async_ts(&self, source: Handle) -> u64 {
         // SAFETY: as is_async_video.
         unsafe { obs_source_get_last_async_ts(pointer(source)) }
+    }
+    fn audio_filter_counters(&self, source: Handle) -> Option<AudioFilterCounters> {
+        let mut out = AudioFilterCountersC::default();
+        // SAFETY: as is_async_video; `out` is a local of the C layout. The
+        // reader sets the slowest call back to 0 with an atomic exchange.
+        let filter =
+            unsafe { obs_source_profiler_audio_filter_counters(pointer(source), &raw mut out) };
+        filter.then_some(AudioFilterCounters {
+            ns: out.ns,
+            calls: out.calls,
+            max_ns: out.max_ns,
+        })
     }
     fn audio_counters(&self, source: Handle) -> Option<AudioCounters> {
         // SAFETY: as is_async_video.
