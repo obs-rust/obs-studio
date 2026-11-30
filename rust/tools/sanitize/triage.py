@@ -65,6 +65,11 @@ def obs_frame(line):
     return m.group(1) if m else None
 
 
+# A frame in a library built from this tree, printed by module only: ASan gives
+# a ported Rust function in libobs.so no source line (#6025).
+OBS_MODULE = re.compile(r"\((?!/usr/|/nix/store/)[^()\s]*/(?:libobs|frontend|plugins|shared|deps|test)/[^()\s]*\+0x[0-9a-f]+\)")
+
+
 def frames(lines):
     return [line for line in lines if re.match(r"\s+(#\d+ |at 0x|by 0x)", line)]
 
@@ -113,12 +118,13 @@ def leaks(lines):
 def unloaded_init_leak(lines):
     """A leak allocated in a library's one-time init that was unloaded before
     LeakSanitizer ran (the OpenGL driver under gs_create): every frame between
-    the allocator and OBS's first is `<unknown module>` or pthread_once."""
+    the allocator and OBS's first is `<unknown module>` or pthread_once. OBS's
+    first frame may be a Rust function in libobs.so, printed by module only."""
     if not any("ERROR: LeakSanitizer" in line for line in lines):
         return False
     above = []
     for line in frames(lines)[1:]:
-        if obs_frame(line):
+        if obs_frame(line) or OBS_MODULE.search(line):
             break
         above.append(line)
     else:
