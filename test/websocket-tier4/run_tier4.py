@@ -2037,6 +2037,12 @@ async def profiler_queue_run(c, server):
         "inputSettings": {"is_local_file": True, "local_file": clip, "looping": True}})
     check("profiler:media clip added", resp_status(r).get("code") == STATUS_SUCCESS,
           json.dumps(r)[:300])
+    # An audio filter on the clip (obs-rust/obs-studio#6015).
+    r = await c.request("CreateSourceFilter", {
+        "sourceName": "T4ProfilerClip", "filterName": "T4ProfilerGain",
+        "filterKind": "gain_filter", "filterSettings": {"db": 0.0}})
+    check("profiler:gain filter added", resp_status(r).get("code") == STATUS_SUCCESS,
+          json.dumps(r)[:300])
     await asyncio.sleep(1.0)
     seen = len(profiler_finished_events(c))
     code, data = await profiler_vendor(c, "StartSourceProfilerRun", {"seconds": 2})
@@ -2061,6 +2067,16 @@ async def profiler_queue_run(c, server):
     check("profiler:the media source has its audio queue",
           all(isinstance(clip_row.get(k), int) for k in audio_keys),
           json.dumps(clip_row)[:600])
+    # The audio filter time (obs-rust/obs-studio#6015): the gain filter
+    # processed the clip's sound.
+    gain_row = next((s for s in sources if s.get("name") == "T4ProfilerGain"), {})
+    filter_keys = ("audio_filter_ns", "audio_filter_max_ns", "audio_filter_calls")
+    check("profiler:the gain filter has its audio filter time",
+          all(isinstance(gain_row.get(k), int) for k in filter_keys)
+          and gain_row.get("audio_filter_calls", 0) > 0,
+          json.dumps(gain_row)[:600])
+    check("profiler:the media source has no audio filter time",
+          "audio_filter_ns" not in clip_row, json.dumps(clip_row)[:600])
     check("profiler:the color source has no frame queue",
           bool(color_row) and "queue_max" not in color_row, json.dumps(color_row)[:400])
     plugin = next((p for p in data.get("plugins", [])

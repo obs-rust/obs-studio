@@ -218,6 +218,31 @@ inline bool ReadAudio(const nlohmann::json &object, bool sourceRow, SourceProfil
 	return true;
 }
 
+/* The audio filter time (#6015): all its fields or none, on plugin and
+ * source rows alike. */
+inline bool ReadAudioFilter(const nlohmann::json &object, SourceProfilerTimes &times)
+{
+	const char *keys[] = {"audio_filter_ns", "audio_filter_max_ns", "audio_filter_calls"};
+	size_t present = 0;
+	for (const char *key : keys) {
+		if (object.contains(key)) {
+			present++;
+		}
+	}
+	if (present == 0) {
+		return true;
+	}
+	SourceProfilerAudioFilter filter;
+	uint64_t *values[] = {&filter.ns, &filter.maxNs, &filter.calls};
+	for (size_t i = 0; i < 3; i++) {
+		if (!ReadU64(object, keys[i], *values[i])) {
+			return false;
+		}
+	}
+	times.audioFilter = filter;
+	return true;
+}
+
 inline bool ReadTimes(const nlohmann::json &object, SourceProfilerTimes &times)
 {
 	return ReadU64(object, "render_avg_ns", times.renderAvgNs) &&
@@ -286,12 +311,13 @@ inline bool ReadPluginLines(const nlohmann::json &lines, SourceProfilerResults &
 		std::string plugin;
 		SourceProfilerTimes times;
 		if (!line.is_object() || !ReadString(line, "plugin", plugin) || !ReadTimes(line, times) ||
-		    !ReadQueue(line, false, times) || !ReadAudio(line, false, times)) {
+		    !ReadQueue(line, false, times) || !ReadAudio(line, false, times) || !ReadAudioFilter(line, times)) {
 			return false;
 		}
 		results.hasGpu = results.hasGpu || times.gpuAvgNs.has_value();
 		results.hasQueue = results.hasQueue || times.queue.has_value();
 		results.hasAudio = results.hasAudio || times.audio.has_value();
+		results.hasAudioFilter = results.hasAudioFilter || times.audioFilter.has_value();
 		PluginRow(results, plugin, displayNames).times = times;
 	}
 	return true;
@@ -306,12 +332,13 @@ inline bool ReadSourceLines(const nlohmann::json &lines, SourceProfilerResults &
 		if (!line.is_object() || !ReadString(line, "name", source.name) ||
 		    !ReadString(line, "plugin", plugin) || !ReadTimes(line, source.times) ||
 		    !ReadQueue(line, true, source.times) || !ReadAudio(line, true, source.times) ||
-		    !ReadBool(line, "removed", source.removed)) {
+		    !ReadAudioFilter(line, source.times) || !ReadBool(line, "removed", source.removed)) {
 			return false;
 		}
 		results.hasGpu = results.hasGpu || source.times.gpuAvgNs.has_value();
 		results.hasQueue = results.hasQueue || source.times.queue.has_value();
 		results.hasAudio = results.hasAudio || source.times.audio.has_value();
+		results.hasAudioFilter = results.hasAudioFilter || source.times.audioFilter.has_value();
 		PluginRow(results, plugin, displayNames).sources.push_back(std::move(source));
 	}
 	return true;
