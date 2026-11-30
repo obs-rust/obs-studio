@@ -43,14 +43,22 @@ pub trait VersionedRegistry {
 /// (`None`) finds nothing and reads nothing. The asked ID is read
 /// (`unversioned_id` is called) only where the C compares it: once, at the
 /// first entry, so with nothing registered it is never read.
-#[expect(clippy::todo, reason = "RED: the port lands in the next commit")]
 pub fn find<'a, R: VersionedRegistry + ?Sized>(
     registry: &mut R,
     unversioned_id: Option<impl FnOnce() -> &'a [u8]>,
     version: u32,
 ) -> Option<usize> {
-    let _ = (registry, unversioned_id, version);
-    todo!("get_source_info2")
+    let mut read = Some(unversioned_id?);
+    let mut asked = None;
+    let mut index = 0;
+    while index < registry.count() {
+        let id: &[u8] = asked.get_or_insert_with(|| read.take().map_or(&[][..], |read| read()));
+        if registry.unversioned_id(index) == Some(id) && registry.version(index) == version {
+            return Some(index);
+        }
+        index += 1;
+    }
+    None
 }
 
 /// The output flags of one registered source type.
@@ -63,8 +71,11 @@ pub trait TypeFlags {
 
 /// `obs_enable_source_type()` once the type is found: read its flags once,
 /// then store them with [`CAP_DISABLED`] cleared (`enable`) or set.
-#[expect(clippy::todo, reason = "RED: the port lands in the next commit")]
 pub fn set_enabled<T: TypeFlags + ?Sized>(info: &mut T, enable: bool) {
-    let _ = (info, enable);
-    todo!("obs_enable_source_type")
+    let flags = info.output_flags();
+    info.set_output_flags(if enable {
+        flags & !CAP_DISABLED
+    } else {
+        flags | CAP_DISABLED
+    });
 }

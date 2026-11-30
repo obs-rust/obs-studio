@@ -110,7 +110,6 @@
 #include "libobs/obs-source-icon-type-fields.c.h"
 #include "libobs/obs-source-identity-getter-fields.c.h"
 #include "libobs/obs-source-info-lookup-fields.c.h"
-#include "libobs/obs-source-info-versioned.c.h"
 #include "libobs/obs-source-init-context-fields.c.h"
 #include "libobs/obs-source-init-fields.c.h"
 #include "libobs/obs-source-init-finalize-fields.c.h"
