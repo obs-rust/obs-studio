@@ -28,8 +28,8 @@ use obs_callback::ffi::calldata::calldata;
 use obs_callback::ffi::signal::{signal_handler, signal_handler_signal};
 
 use crate::source_profiler::{
-    Fill, Handle, Host, ProfilerResult, RangeData, SourceLabel, SourceProfiler, results_json,
-    status_json,
+    AsyncCounters, Fill, Handle, Host, ProfilerResult, RangeData, SourceLabel, SourceProfiler,
+    results_json, status_json,
 };
 
 /// `LOG_WARNING` in `util/base.h`.
@@ -104,6 +104,16 @@ pub struct obs_video_info_head {
 
 type ObsTask = unsafe extern "C" fn(param: *mut c_void);
 
+/// `struct obs_source_async_counters` (obs-internal.h, #5992).
+#[repr(C)]
+#[derive(Debug, Default, Clone, Copy)]
+struct AsyncCountersC {
+    queued: u32,
+    received: u32,
+    dropped: u32,
+    refused: u32,
+}
+
 unsafe extern "C" {
     fn blog(level: c_int, fmt: *const c_char, ...);
     fn os_gettime_ns() -> u64;
@@ -114,6 +124,7 @@ unsafe extern "C" {
     fn obs_queue_task(ty: c_int, task: ObsTask, param: *mut c_void, wait: bool);
     fn obs_source_get_output_flags(source: *const c_void) -> u32;
     fn obs_source_get_last_async_ts(source: *const c_void) -> u64;
+    fn obs_source_profiler_async_counters(source: *const c_void, out: *mut AsyncCountersC);
     fn obs_source_get_name(source: *const c_void) -> *const c_char;
     fn obs_source_get_owner_mod_name(source: *const c_void) -> *const c_char;
     fn gs_timer_create() -> *mut c_void;
@@ -226,6 +237,20 @@ impl Host for LibobsHost {
     fn last_async_ts(&self, source: Handle) -> u64 {
         // SAFETY: as is_async_video.
         unsafe { obs_source_get_last_async_ts(pointer(source)) }
+    }
+    fn async_counters(&self, source: Handle) -> Option<AsyncCounters> {
+        if !self.is_async_video(source) {
+            return None;
+        }
+        let mut out = AsyncCountersC::default();
+        // SAFETY: as is_async_video; `out` is a local of the C layout.
+        unsafe { obs_source_profiler_async_counters(pointer(source), &raw mut out) };
+        Some(AsyncCounters {
+            queued: out.queued,
+            received: out.received,
+            dropped: out.dropped,
+            refused: out.refused,
+        })
     }
     fn warn_disjoint(&self) {
         // SAFETY: a static format with no conversions.

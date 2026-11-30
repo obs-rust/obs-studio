@@ -113,6 +113,7 @@ fn the_procs_json_parses_into_typed_values() {
                 gpu_render_max_ns: None,
                 tick_avg_ns: 100_000,
                 late_frames: 1,
+                ..ProfilerPlugin::default()
             }],
             sources: vec![ProfilerSource {
                 name: "Cam \"2\"".into(),
@@ -124,6 +125,7 @@ fn the_procs_json_parses_into_typed_values() {
                 tick_avg_ns: 100_000,
                 late_frames: 1,
                 removed: true,
+                ..ProfilerSource::default()
             }],
         }
     );
@@ -221,4 +223,47 @@ fn gpu_time_reaches_the_client_only_where_measured() {
     let results = rpc(&mut without, "profiler_results", json!({}));
     let text = results["result"]["structuredContent"].to_string();
     assert!(!text.contains("gpu_render"), "{text}");
+}
+
+/// A run with an async video source (#5992): the frame queue fields are on
+/// its rows only.
+const RESULTS_QUEUE: &str = concat!(
+    r#"{"active":false,"frames":3,"plugins":[{"plugin":"distroav","render_avg_ns":1,"render_max_ns":1,"#,
+    r#""tick_avg_ns":1,"late_frames":0,"queue_max":4,"dropped_frames":3,"refused_frames":1},"#,
+    r#"{"plugin":"core","render_avg_ns":1,"render_max_ns":1,"tick_avg_ns":1,"late_frames":0}],"#,
+    r#""sources":[{"name":"Cam","plugin":"distroav","render_avg_ns":1,"render_max_ns":1,"#,
+    r#""tick_avg_ns":1,"late_frames":0,"queue_avg_milli":2333,"queue_max":4,"dropped_frames":3,"#,
+    r#""refused_frames":1,"input_fps_milli":60000,"rendered_fps_milli":20000,"removed":false}]}"#
+);
+
+#[test]
+fn the_frame_queue_reaches_the_client_only_for_async_sources() {
+    let (mut with_queue, _) = server(Fake {
+        results: Some(RESULTS_QUEUE),
+        ..Fake::default()
+    });
+    let results = rpc(&mut with_queue, "profiler_results", json!({}));
+    let content = &results["result"]["structuredContent"];
+    let plugin = &content["plugins"][0];
+    assert_eq!(plugin["queue_max"], 4, "{results}");
+    assert_eq!(plugin["dropped_frames"], 3, "{results}");
+    assert_eq!(plugin["refused_frames"], 1, "{results}");
+    let core = content["plugins"][1].as_object().expect("core");
+    assert!(!core.contains_key("queue_max"), "{results}");
+    let source = &content["sources"][0];
+    for (key, value) in [
+        ("queue_avg_milli", 2333),
+        ("queue_max", 4),
+        ("dropped_frames", 3),
+        ("refused_frames", 1),
+        ("input_fps_milli", 60000),
+        ("rendered_fps_milli", 20000),
+    ] {
+        assert_eq!(source[key], value, "{key}: {results}");
+    }
+
+    let (mut without, _) = server(Fake::default());
+    let results = rpc(&mut without, "profiler_results", json!({}));
+    let text = results["result"]["structuredContent"].to_string();
+    assert!(!text.contains("queue"), "{text}");
 }

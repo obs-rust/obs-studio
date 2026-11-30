@@ -6,7 +6,7 @@ The source profiler measures how long each source takes to tick and to render, o
 
 The app turns it on only with a **run** (below): Plugin Manager → Performance, obs-websocket or obs-mcp starts and stops a period of profiling. A run with no duration measures until it is stopped. Each run says whether it measures GPU time; the app saves no profiler setting (#5956).
 
-- **Plugin Manager → Performance:** starts and stops a run, and shows its results by plugin with the sources under each one (#5952). It shows a run that a client started too. **Also measure GPU time** starts the run with GPU timing; the **Avg GPU** column shows when the results have GPU time (#5957).
+- **Plugin Manager → Performance:** starts and stops a run, and shows its results by plugin with the sources under each one (#5952). It shows a run that a client started too. **Also measure GPU time** starts the run with GPU timing; the **Avg GPU** column shows when the results have GPU time (#5957). The **Max queued** and **Dropped** columns show when a source has a frame queue, and a source row's tooltip has its frame rates (#5992).
 
 libobs also keeps `source_profiler_enable()` and `source_profiler_gpu_enable()` (the upstream API) for code that turns the profiler on for the whole session. The profiler is on while that setting or an active run asks for it, and GPU timing likewise. A run does not change the setting. When a run ends, the profiler goes back to what the setting asks for. A change applies at the next frame.
 
@@ -14,7 +14,7 @@ libobs also keeps `source_profiler_enable()` and `source_profiler_gpu_enable()` 
 
 - One line when a run starts and one when it ends (#5956): `Source profiler run: started (300 s, CPU)` (or `until stopped`, `CPU and GPU`), then `… stopped after N profiled frames`, `… finished after N profiled frames` or `… stopped at shutdown after N profiled frames`. A start that fails, or a stop without an active run, writes nothing.
 - A warning when a source takes longer than one frame in its tick or its own render, at most once a minute for each source and phase (#5903).
-- At `obs_shutdown()`, one block with each plugin's totals over the profiled frames of the session (#5936). A plugin with GPU frames also gets `gpu render X ms per frame (max Y ms) over N frames`, and the header says `GPU time where measured` (#5957).
+- At `obs_shutdown()`, one block with each plugin's totals over the profiled frames of the session (#5936). A plugin with GPU frames also gets `gpu render X ms per frame (max Y ms) over N frames`, and the header says `GPU time where measured` (#5957). A plugin whose async sources dropped or refused frames gets `N dropped and M refused frames` (#5992).
 
 ## Runs
 
@@ -71,3 +71,9 @@ At the end of a timed run the vendor emits the vendor event `SourceProfilerRunFi
 - `gpu_render_avg_ns` and `gpu_render_max_ns` are the GPU self time (#5957), on a row with GPU frames only: a run with GPU timing on a renderer with GPU timers (OpenGL, D3D11; the Metal renderer has none). A GPU timer covers everything drawn inside its pass, so the self time of a pass is its timer minus the timers of the passes drawn directly inside it, at least 0. For a source it is the sum over its passes in a frame, and for a plugin the sum over its sources.
 - The GPU average is over the frames with a GPU value, which are fewer than the profiled frames: GPU timing starts one frame late, and a frame has no value when a timer has no data, the GPU timers were disjoint, or a pass drawn inside has no value. A plugin frame has a value only when each of its sources has one.
 - `source_profiler_fill_result()` (the upstream API) keeps the inclusive GPU time of a source.
+- **Frame queue (#5992)**, on the rows of async video sources only (NDI, media, capture cards: sources that send their own frames):
+  - `queue_avg_milli`: frames waiting to be drawn per frame, in thousandths; `queue_max`: the most in one frame. The queue is read after each tick's pacing.
+  - `dropped_frames`: frames pacing skipped because they came too late or in a burst. `refused_frames`: frames the source sent while 30 were already waiting, so libobs turned them away.
+  - `input_fps_milli` and `rendered_fps_milli`: frames the source sent, and frames drawn (a new frame on screen), per second in thousandths, over the source's profiled frames at the run's frame rate.
+  - A plugin row has `queue_max`, `dropped_frames` and `refused_frames` of its async sources: the highest queue, and the sums.
+  - The averages and rates are integer thousandths, so every value in the JSON is an integer.

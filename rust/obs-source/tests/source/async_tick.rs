@@ -89,6 +89,8 @@ struct State {
     deinterlace: Deinterlace,
     /// remove_async_frame() switches the mode to this.
     remove_sets_mode: Option<bool>,
+    /// The source profiler's queue counts (#5992): queued, dropped.
+    counted: Vec<(usize, usize)>,
 }
 
 struct Model {
@@ -240,6 +242,10 @@ impl Host for Model {
         self.held("async_frames");
         self.push(Event::EraseFront);
         self.s.borrow_mut().queue.remove(0);
+    }
+    fn count_queue(&self, (): (), queued: usize, dropped: usize) {
+        self.held("the queue counters");
+        self.s.borrow_mut().counted.push((queued, dropped));
     }
     fn timestamp(&self, frame: u32) -> u64 {
         self.held("a frame's timestamp");
@@ -711,4 +717,22 @@ fn without_deinterlacing_prev_is_left_alone() {
     );
     assert_eq!(m.s.borrow().prev, Some(5));
     assert_eq!(m.refs(5), 1);
+}
+
+/// The source profiler's counters (#5992): each pacing gives the queue it
+/// saw and the frames it dropped, an empty queue too.
+#[test]
+fn pacing_counts_the_queue_and_its_drops_for_the_profiler() {
+    let m = Model::new()
+        .queue(&[(1, T - 100 * MS), (2, T - 50 * MS), (3, T + 500 * MS)])
+        .with(|s| {
+            s.last_frame_ts = T;
+            s.locked = true;
+        });
+    assert_eq!(get_closest_frame(&m, (), NOW), Some(2));
+    assert_eq!(m.s.borrow().counted, [(3, 1)]);
+
+    let m = Model::new().with(|s| s.locked = true);
+    assert_eq!(get_closest_frame(&m, (), NOW), None);
+    assert_eq!(m.s.borrow().counted, [(0, 0)]);
 }

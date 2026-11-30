@@ -56,6 +56,16 @@ pub struct ProfilerPlugin {
     pub tick_avg_ns: u64,
     /// Frames in which one of its sources was over one frame interval.
     pub late_frames: u64,
+    /// The highest frame queue of its async video sources (#5992); absent
+    /// without one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub queue_max: Option<u64>,
+    /// Frames pacing dropped from those queues.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dropped_frames: Option<u64>,
+    /// Frames those sources output into a full queue (30 queued).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refused_frames: Option<u64>,
 }
 
 /// One source's values over a run, times in nanoseconds.
@@ -81,6 +91,25 @@ pub struct ProfilerSource {
     pub tick_avg_ns: u64,
     /// Frames in which it was over one frame interval.
     pub late_frames: u64,
+    /// Frames queued per frame, in thousandths (#5992); the frame queue
+    /// fields are absent for a source that is not async video.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub queue_avg_milli: Option<u64>,
+    /// The most frames queued in one frame.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub queue_max: Option<u64>,
+    /// Frames pacing dropped from the queue.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dropped_frames: Option<u64>,
+    /// Frames output into a full queue (30 queued).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refused_frames: Option<u64>,
+    /// Frames output per second, in thousandths.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input_fps_milli: Option<u64>,
+    /// Frames drawn per second, in thousandths.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rendered_fps_milli: Option<u64>,
     /// The source was removed during the run.
     pub removed: bool,
 }

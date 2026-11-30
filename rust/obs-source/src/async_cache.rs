@@ -66,6 +66,9 @@ pub trait Host {
     fn unlock(&self, source: Self::Source);
     /// `source->async_frames.num`.
     fn queued(&self, source: Self::Source) -> usize;
+    /// `obs_source_async_count_received(source, refused)`: the source
+    /// profiler's queue counters (#5992). Nothing by default.
+    fn count_received(&self, _source: Self::Source, _refused: bool) {}
 
     /// `source->async_cache_width`.
     fn cache_width(&self, source: Self::Source) -> u32;
@@ -223,6 +226,7 @@ pub fn cache_video<H: Host>(host: &H, source: H::Source, frame: H::Frame) -> Opt
     let cache = cache_key(host, source);
     let key = frame_key(host, frame);
     let step = frame_copy::cache_step(queued, cache, key);
+    host.count_received(source, step == CacheStep::Overflow);
 
     if step == CacheStep::Overflow {
         free_async_cache(host, source);

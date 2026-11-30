@@ -108,6 +108,9 @@ pub trait Host {
     fn queued_frame(&self, source: Self::Source, index: usize) -> Self::Frame;
     /// `da_erase(source->async_frames, 0)`.
     fn erase_front(&self, source: Self::Source);
+    /// `obs_source_async_count_queue(source, queued, dropped)`: the source
+    /// profiler's queue counters (#5992). Nothing by default.
+    fn count_queue(&self, _source: Self::Source, _queued: usize, _dropped: usize) {}
     /// `frame->timestamp`.
     fn timestamp(&self, frame: Self::Frame) -> u64;
     /// `os_atomic_inc_long(&frame->refs)`.
@@ -179,6 +182,7 @@ pub fn filter_frame<H: Host>(host: &H, source: H::Source, slot: Slot) {
 pub fn get_closest_frame<H: Host>(host: &H, source: H::Source, sys_time: u64) -> Option<H::Frame> {
     let num = host.queued(source);
     if num == 0 {
+        host.count_queue(source, 0, 0);
         return None;
     }
 
@@ -206,6 +210,7 @@ pub fn get_closest_frame<H: Host>(host: &H, source: H::Source, sys_time: u64) ->
         host.erase_front(source);
         host.remove_async_frame(source, dropped);
     }
+    host.count_queue(source, num, pacing.drop_front);
 
     host.set_last_frame_ts(source, pacing.last_frame_ts);
 

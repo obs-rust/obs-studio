@@ -27,6 +27,7 @@
 #include <util/threading.h>
 
 #define TICKER_ID "test_source_profiler_run_ticker"
+#define ASYNC_ID "test_source_profiler_run_async"
 #define TIMEOUT_MS 5000
 /* A 1 s run at 30 fps ends after 30 profiled frames; time to wait for it */
 #define RUN_TIMEOUT_MS 10000
@@ -37,6 +38,7 @@ static obs_module_t *module;
 static obs_scene_t *scene;
 static obs_source_t *ticker;
 static obs_source_t *slow;
+static obs_source_t *async_src;
 
 static os_event_t *finished_event;
 
@@ -101,6 +103,38 @@ static void ticker_tick(void *data, float seconds)
 	(void)data;
 	(void)seconds;
 	os_event_signal(tick_event);
+}
+
+/* ------------------------------------------------------------------------- */
+/* an async video source that the test feeds (#5992) */
+
+static const char *async_name(void *type_data)
+{
+	(void)type_data;
+	return "run async";
+}
+
+/* frames a burst outputs: more than the 30 the queue holds */
+#define BURST_FRAMES 45
+
+/* A burst of BGRA frames, one millisecond apart, faster than the graphics
+ * thread draws them: the queue fills and refuses the rest. */
+static void output_burst(void)
+{
+	static uint8_t pixels[8 * 8 * 4];
+	const uint64_t now = os_gettime_ns();
+	for (int i = 0; i < BURST_FRAMES; i++) {
+		struct obs_source_frame frame = {
+			.data = {pixels},
+			.linesize = {8 * 4},
+			.width = 8,
+			.height = 8,
+			.timestamp = now + (uint64_t)i * 1000000,
+			.format = VIDEO_FORMAT_BGRA,
+			.full_range = true,
+		};
+		obs_source_output_video(async_src, &frame);
+	}
 }
 
 static void wait_frames(int frames)
@@ -252,6 +286,49 @@ static void a_gpu_run_gives_each_row_gpu_self_time(void **state)
 	assert_non_null(strstr(core, "\"gpu_render_avg_ns\":"));
 }
 
+/* The frame queue of an async source (obs-rust/obs-studio#5992): a burst
+ * over the queue's 30 frames shows as queued and refused frames, and the
+ * source's output as a frame rate. */
+static void a_run_counts_the_frame_queue_of_an_async_source(void **state)
+{
+	(void)state;
+	if (!obs_up)
+		skip();
+
+	calldata_t cd = {0};
+	calldata_set_bool(&cd, "gpu", false);
+	calldata_set_int(&cd, "seconds", 0);
+	assert_true(proc_handler_call(obs_get_proc_handler(), "source_profiler_run_start", &cd));
+	assert_true(calldata_bool(&cd, "started"));
+	calldata_free(&cd);
+	wait_frames(3);
+	output_burst();
+	wait_frames(10);
+
+	char results[8192];
+	call_json("source_profiler_run_results", results, sizeof(results));
+	fprintf(stderr, "%s\n", results);
+	calldata_t stop = {0};
+	assert_true(proc_handler_call(obs_get_proc_handler(), "source_profiler_run_stop", &stop));
+	calldata_free(&stop);
+
+	const char *row = strstr(results, "{\"name\":\"run async item\"");
+	assert_non_null(row);
+	const char *end = strchr(row, '}');
+	assert_non_null(end);
+	const char *queue = strstr(row, "\"queue_max\":");
+	assert_true(queue && queue < end);
+	assert_true(number_after(row, "\"queue_max\":") >= 1);
+	assert_true(number_after(row, "\"refused_frames\":") >= 1);
+	assert_true(number_after(row, "\"input_fps_milli\":") > 0);
+	/* A source without a frame queue has no queue fields */
+	const char *ticker_row = strstr(results, "{\"name\":\"run ticker\"");
+	assert_non_null(ticker_row);
+	const char *ticker_end = strchr(ticker_row, '}');
+	const char *ticker_queue = strstr(ticker_row, "\"queue_max\":");
+	assert_true(!ticker_queue || ticker_queue > ticker_end);
+}
+
 /* ------------------------------------------------------------------------- */
 
 static int group_setup(void **state)
@@ -305,15 +382,27 @@ static int group_setup(void **state)
 	};
 	obs_register_source(&info);
 
+	struct obs_source_info async_info = {
+		.id = ASYNC_ID,
+		.type = OBS_SOURCE_TYPE_INPUT,
+		.output_flags = OBS_SOURCE_ASYNC_VIDEO,
+		.get_name = async_name,
+		.create = ticker_create,
+		.destroy = ticker_destroy,
+	};
+	obs_register_source(&async_info);
+
 	signal_handler_connect(obs_get_signal_handler(), "source_profiler_run_finished", run_finished, NULL);
 
 	ticker = obs_source_create(TICKER_ID, "run ticker", NULL, NULL);
 	slow = obs_source_create("late_stub_slow", "run slow item", NULL, NULL);
+	async_src = obs_source_create(ASYNC_ID, "run async item", NULL, NULL);
 	scene = obs_scene_create("run scene");
-	if (!ticker || !slow || !scene)
+	if (!ticker || !slow || !async_src || !scene)
 		return -1;
 	obs_scene_add(scene, ticker);
 	obs_scene_add(scene, slow);
+	obs_scene_add(scene, async_src);
 	obs_set_output_source(0, obs_scene_get_source(scene));
 	return 0;
 }
@@ -326,6 +415,7 @@ static int group_teardown(void **state)
 		obs_set_output_source(0, NULL);
 		obs_scene_release(scene);
 		obs_wait_for_destroy_queue();
+		obs_source_release(async_src);
 		obs_source_release(slow);
 		obs_source_release(ticker);
 		obs_wait_for_destroy_queue();
@@ -343,6 +433,7 @@ int main(void)
 		cmocka_unit_test(a_timed_run_ends_and_names_the_slow_plugin),
 		cmocka_unit_test(stop_ends_an_open_run),
 		cmocka_unit_test(a_gpu_run_gives_each_row_gpu_self_time),
+		cmocka_unit_test(a_run_counts_the_frame_queue_of_an_async_source),
 	};
 	return cmocka_run_group_tests(tests, group_setup, group_teardown);
 }

@@ -36,6 +36,7 @@ unsafe extern "C" {
     fn obs_source_async_tick_queued(source: *const c_void) -> usize;
     fn obs_source_async_tick_queued_frame(source: *const c_void, index: usize) -> *mut c_void;
     fn obs_source_async_tick_erase_front(source: *mut c_void);
+    fn obs_source_async_tick_count_queue(source: *mut c_void, queued: usize, dropped: usize);
     fn obs_source_async_tick_timestamp(frame: *const c_void) -> u64;
     fn obs_source_async_tick_add_ref(frame: *mut c_void);
     fn obs_source_async_tick_drop_ref(frame: *mut c_void);
@@ -142,6 +143,10 @@ impl Host for Libobs {
     fn erase_front(&self, source: Source) {
         // SAFETY: a live source with a queued frame.
         unsafe { obs_source_async_tick_erase_front(source.0) }
+    }
+    fn count_queue(&self, source: Source, queued: usize, dropped: usize) {
+        // SAFETY: a live source; the counters are atomic.
+        unsafe { obs_source_async_tick_count_queue(source.0, queued, dropped) }
     }
     fn timestamp(&self, value: Frame) -> u64 {
         // SAFETY: a queued frame.

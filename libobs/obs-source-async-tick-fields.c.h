@@ -145,3 +145,26 @@ void obs_source_async_tick_set_update_texture(obs_source_t *source, bool update)
 {
 	source->async_update_texture = update;
 }
+
+/* The frame queue counters (#5992): the source profiler reads them, the
+ * Rust ports of async_tick(), the deinterlace walk and cache_video() count
+ * through these. */
+void obs_source_profiler_async_counters(const obs_source_t *source, struct obs_source_async_counters *out)
+{
+	out->queued = (uint32_t)os_atomic_load_long(&source->async_queue_seen);
+	out->received = (uint32_t)os_atomic_load_long(&source->async_frames_received);
+	out->dropped = (uint32_t)os_atomic_load_long(&source->async_frames_dropped);
+	out->refused = (uint32_t)os_atomic_load_long(&source->async_frames_refused);
+}
+
+void obs_source_async_tick_count_queue(obs_source_t *source, size_t queued, size_t dropped);
+void obs_source_async_tick_count_queue(obs_source_t *source, size_t queued, size_t dropped)
+{
+	obs_source_async_count_queue(source, queued, dropped);
+}
+
+void obs_source_async_tick_count_received(obs_source_t *source, bool refused);
+void obs_source_async_tick_count_received(obs_source_t *source, bool refused)
+{
+	obs_source_async_count_received(source, refused);
+}

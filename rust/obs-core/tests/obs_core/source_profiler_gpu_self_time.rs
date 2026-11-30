@@ -473,6 +473,7 @@ fn the_json_has_gpu_fields_only_on_rows_with_gpu_frames() {
                 gpu_frames: 3,
                 gpu_sum: 9 * MS,
                 gpu_max: 4 * MS,
+                queue: None,
             },
             PluginTotal {
                 plugin: "core".to_owned(),
@@ -493,6 +494,7 @@ fn the_json_has_gpu_fields_only_on_rows_with_gpu_frames() {
             gpu_max: 4 * MS,
             ..SourceTotal::default()
         }],
+        ..RunResults::default()
     };
     assert_eq!(
         results_json(&results),
@@ -519,6 +521,7 @@ fn the_totals_block_adds_gpu_time_where_it_was_measured() {
             gpu_frames: 3,
             gpu_sum: 9 * MS,
             gpu_max: 4_567 * US,
+            queue: None,
         },
         PluginTotal {
             plugin: "core".to_owned(),
@@ -541,4 +544,26 @@ fn the_totals_block_adds_gpu_time_where_it_was_measured() {
         totals_lines(4, &totals[1..])[0],
         "Source profiler: plugin totals over 4 profiled frames (CPU time)"
     );
+}
+
+/// A run without GPU timing right after a GPU run: GPU timing ends at the
+/// next collection, which already counts for the new run. That run must
+/// have no GPU time (#5957, found on #5992).
+#[test]
+fn a_cpu_run_after_a_gpu_run_has_no_gpu_time() {
+    let host = Sim::new();
+    let p = gpu_run(&host);
+    for _ in 0..3 {
+        frame(&p, &host, &ALL, &scene_ab());
+    }
+    p.run_stop(&host);
+    assert!(p.run_start(false, 0, &host));
+    for _ in 0..3 {
+        frame(&p, &host, &ALL, &scene_ab());
+    }
+    let r = p.run_results();
+    assert!(r.frames > 0);
+    assert_eq!(source_gpu(&r, "Camera 2"), (0, 0, 0));
+    assert_eq!(plugin_gpu(&r.plugins, "distroav"), (0, 0, 0));
+    assert!(!results_json(&r).contains("gpu_render"));
 }

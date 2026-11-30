@@ -20,6 +20,18 @@ struct SourceProfilerStatus {
 	std::optional<uint64_t> secondsLeft;
 };
 
+/* The frame queue of an async video source (#5992). A plugin row has the
+ * highest queue and the dropped and refused frames of its sources; the
+ * average and the rates are integer thousandths, on source rows only. */
+struct SourceProfilerQueue {
+	uint64_t avgMilli = 0;
+	uint64_t max = 0;
+	uint64_t dropped = 0;
+	uint64_t refused = 0;
+	uint64_t inputFpsMilli = 0;
+	uint64_t renderedFpsMilli = 0;
+};
+
 struct SourceProfilerTimes {
 	uint64_t renderAvgNs = 0;
 	uint64_t renderMaxNs = 0;
@@ -28,6 +40,8 @@ struct SourceProfilerTimes {
 	/* GPU self time (#5957): only on a row with GPU frames. */
 	std::optional<uint64_t> gpuAvgNs;
 	std::optional<uint64_t> gpuMaxNs;
+	/* Only on a row of an async video source, or its plugin's. */
+	std::optional<SourceProfilerQueue> queue;
 };
 
 struct SourceProfilerSourceRow {
@@ -49,6 +63,8 @@ struct SourceProfilerResults {
 	uint64_t frames = 0;
 	/* A row has GPU time: the page shows the GPU column. */
 	bool hasGpu = false;
+	/* A row has a frame queue: the page shows the queue columns. */
+	bool hasQueue = false;
 	std::vector<SourceProfilerPluginRow> plugins;
 };
 
@@ -114,6 +130,35 @@ inline bool ReadGpu(const nlohmann::json &object, SourceProfilerTimes &times)
 	}
 	times.gpuAvgNs = avg;
 	times.gpuMaxNs = max;
+	return true;
+}
+
+/* The frame queue (#5992): all its fields or none. A plugin row has the
+ * highest queue and the dropped and refused frames; a source row also the
+ * average and the rates. */
+inline bool ReadQueue(const nlohmann::json &object, bool sourceRow, SourceProfilerTimes &times)
+{
+	const char *keys[] = {"queue_max",       "dropped_frames",  "refused_frames",
+			      "queue_avg_milli", "input_fps_milli", "rendered_fps_milli"};
+	const size_t count = sourceRow ? 6 : 3;
+	size_t present = 0;
+	for (size_t i = 0; i < count; i++) {
+		if (object.contains(keys[i])) {
+			present++;
+		}
+	}
+	if (present == 0) {
+		return true;
+	}
+	SourceProfilerQueue queue;
+	uint64_t *values[] = {&queue.max,      &queue.dropped,       &queue.refused,
+			      &queue.avgMilli, &queue.inputFpsMilli, &queue.renderedFpsMilli};
+	for (size_t i = 0; i < count; i++) {
+		if (!ReadU64(object, keys[i], *values[i])) {
+			return false;
+		}
+	}
+	times.queue = queue;
 	return true;
 }
 
@@ -184,10 +229,12 @@ inline bool ReadPluginLines(const nlohmann::json &lines, SourceProfilerResults &
 	for (const nlohmann::json &line : lines) {
 		std::string plugin;
 		SourceProfilerTimes times;
-		if (!line.is_object() || !ReadString(line, "plugin", plugin) || !ReadTimes(line, times)) {
+		if (!line.is_object() || !ReadString(line, "plugin", plugin) || !ReadTimes(line, times) ||
+		    !ReadQueue(line, false, times)) {
 			return false;
 		}
 		results.hasGpu = results.hasGpu || times.gpuAvgNs.has_value();
+		results.hasQueue = results.hasQueue || times.queue.has_value();
 		PluginRow(results, plugin, displayNames).times = times;
 	}
 	return true;
@@ -201,10 +248,11 @@ inline bool ReadSourceLines(const nlohmann::json &lines, SourceProfilerResults &
 		std::string plugin;
 		if (!line.is_object() || !ReadString(line, "name", source.name) ||
 		    !ReadString(line, "plugin", plugin) || !ReadTimes(line, source.times) ||
-		    !ReadBool(line, "removed", source.removed)) {
+		    !ReadQueue(line, true, source.times) || !ReadBool(line, "removed", source.removed)) {
 			return false;
 		}
 		results.hasGpu = results.hasGpu || source.times.gpuAvgNs.has_value();
+		results.hasQueue = results.hasQueue || source.times.queue.has_value();
 		PluginRow(results, plugin, displayNames).sources.push_back(std::move(source));
 	}
 	return true;
@@ -241,6 +289,17 @@ inline SourceProfilerResults SourceProfilerParseResults(const char *json,
 inline std::string SourceProfilerMsText(uint64_t ns)
 {
 	uint64_t hundredths = ns / 10000 + (ns % 10000 >= 5000 ? 1 : 0);
+	std::string fraction = std::to_string(hundredths % 100);
+	if (fraction.size() < 2) {
+		fraction.insert(0, 1, '0');
+	}
+	return std::to_string(hundredths / 100) + "." + fraction;
+}
+
+/* Integer thousandths with 2 decimals, half up: 59940 -> "59.94". */
+inline std::string SourceProfilerMilliText(uint64_t milli)
+{
+	uint64_t hundredths = milli / 10 + (milli % 10 >= 5 ? 1 : 0);
 	std::string fraction = std::to_string(hundredths % 100);
 	if (fraction.size() < 2) {
 		fraction.insert(0, 1, '0');

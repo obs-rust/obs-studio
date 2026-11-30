@@ -86,6 +86,8 @@ struct obs_source_frame *cache_video(struct obs_source *source, const struct obs
 
 	const enum obs_source_frame_cache_step step = obs_source_frame_copy_cache_step(
 		source->async_frames.num, async_cache_key(source), async_frame_key(frame));
+	/* The source profiler's queue counters (#5992) */
+	obs_source_async_count_received(source, step == OBS_SOURCE_FRAME_CACHE_OVERFLOW);
 
 	if (step == OBS_SOURCE_FRAME_CACHE_OVERFLOW) {
 		free_async_cache(source);

@@ -226,6 +226,7 @@ fn the_json_has_the_keys_of_the_issue() {
             removed: true,
             ..SourceTotal::default()
         }],
+        ..RunResults::default()
     };
     assert_eq!(
         results_json(&results),
@@ -293,6 +294,8 @@ fn stop_keeps_the_results_and_a_restart_drops_them() {
         p.run_results(),
         RunResults {
             active: true,
+            fps_num: 60,
+            fps_den: 1,
             ..RunResults::default()
         }
     );

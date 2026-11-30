@@ -138,6 +138,9 @@ pub trait Source {
     fn frame(&self, idx: usize) -> Self::Frame;
     /// `da_erase(async_frames, 0)`.
     fn erase_front(&self);
+    /// `obs_source_async_count_queue(source, queued, dropped)`: the source
+    /// profiler's queue counters (#5992). Nothing by default.
+    fn count_queue(&self, _queued: usize, _dropped: usize) {}
     /// Locks `async_mutex`.
     fn lock(&self);
     /// Unlocks `async_mutex`.
@@ -328,6 +331,7 @@ fn ready_frames<S: Source>(s: &S, sys_time: u64) -> bool {
         s.erase_front();
         s.remove_async_frame(dropped);
     }
+    s.count_queue(num, walk.drop_front);
 
     if walk.pairs {
         let offset = if s.async_unbuffered() { s.offset() } else { 0 };
@@ -376,6 +380,8 @@ fn get_closest_frames<S: Source>(s: &S, sys_time: u64) {
         return;
     }
 
+    // The source profiler's queue counters; the walk adds its drops.
+    s.count_queue(s.frames_num(), 0);
     if s.frames_num() == 0 {
         return;
     }
