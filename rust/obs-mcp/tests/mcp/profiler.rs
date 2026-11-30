@@ -113,6 +113,7 @@ fn the_procs_json_parses_into_typed_values() {
                 gpu_render_max_ns: None,
                 tick_avg_ns: 100_000,
                 late_frames: 1,
+                ..ProfilerPlugin::default()
             }],
             sources: vec![ProfilerSource {
                 name: "Cam \"2\"".into(),
@@ -124,6 +125,7 @@ fn the_procs_json_parses_into_typed_values() {
                 tick_avg_ns: 100_000,
                 late_frames: 1,
                 removed: true,
+                ..ProfilerSource::default()
             }],
         }
     );
