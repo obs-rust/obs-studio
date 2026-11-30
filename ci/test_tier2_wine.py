@@ -72,15 +72,77 @@ class PluginOwnerTest(unittest.TestCase):
                 self.assertIn("OS_WINDOWS", guard)
 
 
+def wine_step(job: str) -> str:
+    block = job_block(BUILD, job)
+    start = block.index("- name: Install Wine")
+    end = block.find("\n      - name:", start + 1)
+    return block[start:] if end < 0 else block[start:end]
+
+
 class WineInstallTest(unittest.TestCase):
-    def test_install_downloads_first_and_unpacks_without_fsync(self):
-        # dpkg unpack of the ~250 MB wine set timed out at 300 s with the download
-        # sharing that budget (run 46119458518, Rust Tier 2 and Rust Tests).
-        for job in ("rust-tier2-windows-wine", "rust-tests-windows-wine"):
-            block = job_block(BUILD, job)
+    JOBS = ("rust-tier2-windows-wine", "rust-tests-windows-wine")
+
+    def test_both_jobs_install_through_the_resuming_script(self):
+        # One 150 s download attempt ended inside the 206 MB libwine and failed
+        # the job (#6002); both jobs share the script that resumes it.
+        for job in self.JOBS:
+            step = wine_step(job)
             with self.subTest(job=job):
-                self.assertIn("install --download-only", block)
-                self.assertIn("Dpkg::Options::=--force-unsafe-io", block)
+                self.assertIn("ci/install_wine.py", step)
+                self.assertNotIn("apt-get", step)
+
+    def test_the_step_timeout_covers_every_attempt(self):
+        import install_wine
+        for job in self.JOBS:
+            minutes = int(re.search(r"timeout-minutes: (\d+)", wine_step(job)).group(1))
+            with self.subTest(job=job):
+                self.assertGreaterEqual(minutes * 60, install_wine.STEP_BUDGET_SECONDS + 60)
+
+    def run_install(self, results):
+        import install_wine
+        calls = []
+
+        def bounded(seconds, *command):
+            calls.append(command)
+            return results.pop(0)
+
+        with mock.patch.object(install_wine.shutil, "which", return_value=None), \
+                mock.patch.object(install_wine.host_apt_mirrors, "main", return_value=0), \
+                mock.patch.object(install_wine, "bounded", side_effect=bounded):
+            code = install_wine.main()
+        return code, calls
+
+    def test_a_timed_out_download_is_resumed(self):
+        # update, two downloads cut off by timeout (124), a finished one, unpack.
+        code, calls = self.run_install([0, 124, 124, 0, 0])
+        self.assertEqual(code, 0)
+        downloads = [c for c in calls if "--download-only" in c]
+        self.assertEqual(len(downloads), 3)
+        self.assertIn("Dpkg::Options::=--force-unsafe-io", calls[-1])
+        self.assertNotIn("--download-only", calls[-1])
+
+    def test_no_unpack_after_every_download_failed(self):
+        import install_wine
+        code, calls = self.run_install([0] + [124] * install_wine.DOWNLOAD_ATTEMPTS)
+        self.assertEqual(code, 124)
+        self.assertTrue(all("Dpkg::Options::=--force-unsafe-io" not in c for c in calls))
+
+    def test_the_lists_are_refreshed_before_the_download(self):
+        code, calls = self.run_install([0, 0, 0])
+        self.assertEqual(code, 0)
+        self.assertEqual(calls[0][-1], "update")
+        self.assertIn("--download-only", calls[1])
+
+    def test_an_installed_wine_is_left_alone(self):
+        import install_wine
+        with mock.patch.object(install_wine.shutil, "which", return_value="/usr/bin/wine"), \
+                mock.patch.object(install_wine, "bounded") as bounded:
+            self.assertEqual(install_wine.main(), 0)
+        bounded.assert_not_called()
+
+    def test_the_script_starts_the_windows_lane(self):
+        from ci_scope import scope
+        self.assertTrue(scope(["ci/install_wine.py"], event="pull_request", ref="1/merge").windows)
 
 
 class ExecutableTest(unittest.TestCase):
