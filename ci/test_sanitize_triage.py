@@ -18,6 +18,11 @@ listed, and the known list comes first in the summary.
 A frame in valgrind's own replacement functions
 (`/usr/src/valgrind*/memcheck/../shared/vg_replace_strmem.c`) is not an OBS
 frame, although its path has `shared/` in it (#4045).
+
+A ported Rust function in libobs.so has no source line in an ASan stack, only
+its module (`libobs/libobs.so.30+0x...`). It is still OBS's first frame: a
+driver allocation under it (`<unknown module>` frames only) is external, as it
+is under gs_create (#6025).
 """
 
 import contextlib
@@ -50,6 +55,26 @@ Direct leak of 64 byte(s) in 1 object(s) allocated from:
     #0 0x7b7254b29ddf in malloc ../../../../src/libsanitizer/asan/asan_malloc_linux.cpp:67
     #1 0x7b725428f712 in bmalloc (/build/libobs/libobs.so.30+0x68f712)
     #2 0x7b72540e7b16 in obs_canvas_insert_source /home/runner/work/obs-studio/obs-studio/libobs/obs-canvas.c.h:330
+
+"""
+# The OpenGL driver allocating while a ported Rust function uploads a frame:
+# the first OBS frame has no source line, only libobs.so's path (#6025).
+RUST_DRIVER_LEAK = """\
+Indirect leak of 56 byte(s) in 1 object(s) allocated from:
+    #0 0x784546d29bdf in calloc ../../../../src/libsanitizer/asan/asan_malloc_linux.cpp:74
+    #1 0x74452e5007a0  (<unknown module>)
+    #2 0x74452df7c5cb  (<unknown module>)
+    #3 0x744530565687  (<unknown module>)
+    #4 0x7845463df163 in _RINvNtCsl2CA9roJFVj_10obs_source14async_textures21update_async_texturesNtNtNtB4_3ffi21source_async_textures6LibobsEB4_ (/build/.sanitize/build-asan/libobs/libobs.so.30+0x3df163)
+    #5 0x57103e5e6e8b in ffmpeg_source_activate /build/plugins/obs-ffmpeg/obs-ffmpeg-source.c.h:674
+
+"""
+# A real leak whose allocator sits under a Rust frame in libobs.so.
+RUST_OBS_LEAK = """\
+Direct leak of 32 byte(s) in 1 object(s) allocated from:
+    #0 0x784546d29bdf in malloc ../../../../src/libsanitizer/asan/asan_malloc_linux.cpp:67
+    #1 0x7845463df163 in _RNvNtCsl2CA9roJFVj_10obs_source5frame9new_frame (/build/.sanitize/build-asan/libobs/libobs.so.30+0x3df163)
+    #2 0x57103e5e6e8b in ffmpeg_source_activate /build/plugins/obs-ffmpeg/obs-ffmpeg-source.c.h:674
 
 """
 HEADER = "=================================================================\n==1==ERROR: LeakSanitizer: detected memory leaks\n\n"
@@ -145,6 +170,16 @@ class LeakTriageTest(unittest.TestCase):
         code, md = triage(DRIVER_LEAK, OBS_LEAK)
         self.assertEqual(code, 1, md)
         self.assertIn("libobs/obs-canvas.c.h:330", md)
+
+    def test_driver_leak_under_a_rust_frame_is_external(self):
+        code, md = triage(RUST_DRIVER_LEAK)
+        self.assertEqual(code, 0, md)
+        self.assertIn("External", md)
+
+    def test_leak_allocated_by_a_rust_frame_still_counts(self):
+        code, md = triage(RUST_DRIVER_LEAK, RUST_OBS_LEAK)
+        self.assertEqual(code, 1, md)
+        self.assertIn("Sanitizer reports in unit tests", md)
 
 
 class RaceTriageTest(unittest.TestCase):
