@@ -565,12 +565,14 @@ static inline bool is_async_video_source(const struct obs_source *source)
 	return (source->info.output_flags & OBS_SOURCE_ASYNC_VIDEO) == OBS_SOURCE_ASYNC_VIDEO;
 }
 
-/* A source with its own audio, not a scene or a transition that mixes
- * others' (#5996) */
+/* An input source with its own audio, not a scene or a transition that
+ * mixes others' (#5996), nor a filter, whose audio waits in its source's
+ * buffer (#6015) */
 static inline bool is_audio_input_source(const struct obs_source *source)
 {
 	const uint32_t flags = source->info.output_flags;
-	return (flags & OBS_SOURCE_AUDIO) != 0 && (flags & OBS_SOURCE_COMPOSITE) == 0;
+	return source->info.type == OBS_SOURCE_TYPE_INPUT && (flags & OBS_SOURCE_AUDIO) != 0 &&
+	       (flags & OBS_SOURCE_COMPOSITE) == 0;
 }
 
 /* The audio output's sample rate, 0 without one (#5996) */

@@ -38,6 +38,8 @@ const LOG_WARNING: c_int = 200;
 const LOG_INFO: c_int = 300;
 /// `OBS_SOURCE_ASYNC_VIDEO` in `obs-source.h`.
 const OBS_SOURCE_ASYNC_VIDEO: u32 = (1 << 2) | (1 << 0);
+/// `OBS_SOURCE_TYPE_INPUT` in `obs-source.h`.
+const OBS_SOURCE_TYPE_INPUT: c_int = 0;
 /// `OBS_SOURCE_AUDIO` and `OBS_SOURCE_COMPOSITE` in `obs-source.h`.
 const OBS_SOURCE_AUDIO: u32 = 1 << 1;
 const OBS_SOURCE_COMPOSITE: u32 = 1 << 6;
@@ -146,6 +148,7 @@ unsafe extern "C" {
     fn obs_leave_graphics();
     fn obs_queue_task(ty: c_int, task: ObsTask, param: *mut c_void, wait: bool);
     fn obs_source_get_output_flags(source: *const c_void) -> u32;
+    fn obs_source_get_type(source: *const c_void) -> c_int;
     fn obs_source_get_last_async_ts(source: *const c_void) -> u64;
     fn obs_source_profiler_async_counters(source: *const c_void, out: *mut AsyncCountersC);
     fn obs_source_profiler_audio_counters(source: *const c_void, out: *mut AudioCountersC);
@@ -282,8 +285,18 @@ impl Host for LibobsHost {
     }
     fn audio_counters(&self, source: Handle) -> Option<AudioCounters> {
         // SAFETY: as is_async_video.
-        let flags = unsafe { obs_source_get_output_flags(pointer(source)) };
-        if flags & OBS_SOURCE_AUDIO == 0 || flags & OBS_SOURCE_COMPOSITE != 0 {
+        let (kind, flags) = unsafe {
+            (
+                obs_source_get_type(pointer(source)),
+                obs_source_get_output_flags(pointer(source)),
+            )
+        };
+        // An input source only: a filter's audio waits in its source's
+        // buffer (#6015).
+        if kind != OBS_SOURCE_TYPE_INPUT
+            || flags & OBS_SOURCE_AUDIO == 0
+            || flags & OBS_SOURCE_COMPOSITE != 0
+        {
             return None;
         }
         let mut out = AudioCountersC::default();

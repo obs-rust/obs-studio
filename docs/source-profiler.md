@@ -77,7 +77,7 @@ At the end of a timed run the vendor emits the vendor event `SourceProfilerRunFi
   - `input_fps_milli` and `rendered_fps_milli`: frames the source sent, and frames drawn (a new frame on screen), per second in thousandths, over the source's profiled frames at the run's frame rate.
   - A plugin row has `queue_max`, `dropped_frames` and `refused_frames` of its async sources: the highest queue, and the sums.
   - The averages and rates are integer thousandths, so every value in the JSON is an integer.
-- **Audio queue (#5996)**, on the rows of input sources with their own audio only (not scenes or transitions), and only with an audio output:
+- **Audio queue (#5996)**, on the rows of input sources with their own audio only (not scenes, transitions or filters), and only with an audio output:
   - `audio_queued_avg_ns` (source rows) and `audio_queued_max_ns`: the audio that waited in the source's input buffer after each mix, read after each tick.
   - `audio_buffering_added_ns`: the audio buffering libobs added because this source's audio came late (the source the log line "adding N milliseconds of audio buffering" names). Buffering delays all audio.
   - `audio_dropped_ns`: audio libobs dropped because the source lagged beyond the buffering. `audio_restarts`: the times libobs restarted the source's audio ("audio is lagging … Restarting source audio").
