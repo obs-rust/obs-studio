@@ -66,6 +66,19 @@ pub struct ProfilerPlugin {
     /// Frames those sources output into a full queue (30 queued).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub refused_frames: Option<u64>,
+    /// The most audio buffered in one frame by one of its sources with audio,
+    /// in ns (#5996); the audio fields are absent without one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audio_queued_max_ns: Option<u64>,
+    /// Audio buffering libobs added because of its sources, in ns.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audio_buffering_added_ns: Option<u64>,
+    /// Audio its sources dropped, in ns.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audio_dropped_ns: Option<u64>,
+    /// Times libobs restarted the audio of its sources.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audio_restarts: Option<u64>,
 }
 
 /// One source's values over a run, times in nanoseconds.
@@ -110,6 +123,22 @@ pub struct ProfilerSource {
     /// Frames drawn per second, in thousandths.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rendered_fps_milli: Option<u64>,
+    /// Audio buffered per frame, in ns (#5996); the audio fields are absent
+    /// for a source without audio.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audio_queued_avg_ns: Option<u64>,
+    /// The most audio buffered in one frame, in ns.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audio_queued_max_ns: Option<u64>,
+    /// Audio buffering libobs added because of this source, in ns.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audio_buffering_added_ns: Option<u64>,
+    /// Audio this source dropped, in ns.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audio_dropped_ns: Option<u64>,
+    /// Times libobs restarted this source's audio.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audio_restarts: Option<u64>,
     /// The source was removed during the run.
     pub removed: bool,
 }
