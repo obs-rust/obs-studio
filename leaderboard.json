@@ -1,24 +1,24 @@
 {
   "repo": "obs-rust/obs-studio",
-  "generated_at": "2026-11-29T22:48:03Z",
-  "generated_pacific": "Nov 29, 2026 02:48 PM PST",
-  "since": "2026-11-29T08:00:00Z",
+  "generated_at": "2026-11-30T08:50:29Z",
+  "generated_pacific": "Nov 30, 2026 12:50 AM PST",
+  "since": "2026-11-30T08:00:00Z",
   "since_caption": "new since 12:00 AM Pacific (America/Los_Angeles)",
-  "today_total": 17,
+  "today_total": 0,
   "ranked_by": "merged_prs",
-  "merged_pr_total": 3259,
+  "merged_pr_total": 3269,
   "unattributed_prs": [],
   "contributors": [
     {
       "login": "zackees",
       "avatar_url": "https://github.com/zackees.png?size=200",
-      "merged_prs": 2109,
+      "merged_prs": 2110,
       "issues_filed": 1493,
       "today_prs": 0,
       "today_badge": "<span class=\"delta delta-none\" title=\"none since midnight Pacific\">&ndash;</span>",
-      "score": 2109,
+      "score": 2110,
       "first_contribution": "2026-10-08T20:57:49Z",
-      "last_contribution": "2026-11-29T03:41:15Z",
+      "last_contribution": "2026-11-30T00:55:50Z",
       "pr_numbers": [
         2,
         3,
@@ -2128,7 +2128,8 @@
         5901,
         5911,
         5912,
-        5914
+        5914,
+        5973
       ],
       "issue_numbers": [
         5928,
@@ -3630,13 +3631,13 @@
     {
       "login": "rdoupe",
       "avatar_url": "https://github.com/rdoupe.png?size=200",
-      "merged_prs": 760,
-      "issues_filed": 661,
-      "today_prs": 9,
-      "today_badge": "<span class=\"delta delta-up\" title=\"+9 new since 12:00 AM Pacific (America/Los_Angeles)\"><svg viewBox=\"0 0 10 9\" width=\"14\" height=\"12\" aria-label=\"up\"><polygon points=\"5,0 10,9 0,9\"/></svg>+9</span>",
-      "score": 760,
+      "merged_prs": 767,
+      "issues_filed": 667,
+      "today_prs": 0,
+      "today_badge": "<span class=\"delta delta-none\" title=\"none since midnight Pacific\">&ndash;</span>",
+      "score": 767,
       "first_contribution": "2026-10-10T22:17:15Z",
-      "last_contribution": "2026-11-29T21:49:23Z",
+      "last_contribution": "2026-11-30T07:48:55Z",
       "pr_numbers": [
         109,
         193,
@@ -4397,9 +4398,22 @@
         5950,
         5954,
         5959,
-        5961
+        5961,
+        5963,
+        5968,
+        5974,
+        5977,
+        5983,
+        5985,
+        5988
       ],
       "issue_numbers": [
+        5990,
+        5986,
+        5984,
+        5978,
+        5976,
+        5972,
         5964,
         5962,
         5960,
@@ -5067,13 +5081,13 @@
     {
       "login": "vpacher",
       "avatar_url": "https://github.com/vpacher.png?size=200",
-      "merged_prs": 214,
-      "issues_filed": 219,
-      "today_prs": 8,
-      "today_badge": "<span class=\"delta delta-up\" title=\"+8 new since 12:00 AM Pacific (America/Los_Angeles)\"><svg viewBox=\"0 0 10 9\" width=\"14\" height=\"12\" aria-label=\"up\"><polygon points=\"5,0 10,9 0,9\"/></svg>+8</span>",
-      "score": 214,
+      "merged_prs": 215,
+      "issues_filed": 220,
+      "today_prs": 0,
+      "today_badge": "<span class=\"delta delta-none\" title=\"none since midnight Pacific\">&ndash;</span>",
+      "score": 215,
       "first_contribution": "2026-10-15T10:25:47Z",
-      "last_contribution": "2026-11-29T21:26:06Z",
+      "last_contribution": "2026-11-30T07:43:20Z",
       "pr_numbers": [
         810,
         812,
@@ -5288,9 +5302,11 @@
         5942,
         5946,
         5949,
-        5953
+        5953,
+        5989
       ],
       "issue_numbers": [
+        5992,
         5958,
         5957,
         5956,
@@ -5975,6 +5991,30 @@
       ],
       "issue_numbers": [],
       "rank": 17
+    },
+    {
+      "login": "KelboLive",
+      "avatar_url": "https://github.com/KelboLive.png?size=200",
+      "merged_prs": 1,
+      "issues_filed": 7,
+      "today_prs": 0,
+      "today_badge": "<span class=\"delta delta-none\" title=\"none since midnight Pacific\">&ndash;</span>",
+      "score": 1,
+      "first_contribution": "2026-11-30T07:54:22Z",
+      "last_contribution": "2026-11-30T07:54:22Z",
+      "pr_numbers": [
+        5971
+      ],
+      "issue_numbers": [
+        5981,
+        5980,
+        5979,
+        5970,
+        5967,
+        5966,
+        5965
+      ],
+      "rank": 18
     }
   ]
 }
