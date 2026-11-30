@@ -31,8 +31,10 @@ fn canonical_source_destroy_swap_is_registered() {
     assert!(hybrid.contains("#include \"libobs/obs-source-destroy-fields.c.h\""));
     let original = fs::read_to_string(root.join("libobs/obs-source.c.h")).unwrap();
     assert!(!original.contains("void obs_source_destroy(struct obs_source *source)\n{"));
-    // The deferred half stays C, reached by the queue adapter.
-    assert!(original.contains("void obs_source_destroy_defer(struct obs_source *source)\n{"));
+    // The deferred half, reached by the queue adapter, is its own file (#6001).
+    assert!(!original.contains("void obs_source_destroy_defer(struct obs_source *source)\n{"));
+    let defer = fs::read_to_string(root.join("libobs/obs-source-destroy-defer.c.h")).unwrap();
+    assert!(defer.contains("void obs_source_destroy_defer(struct obs_source *source)\n{"));
     let fields = fs::read_to_string(root.join("libobs/obs-source-destroy-fields.c.h")).unwrap();
     assert!(fields.contains("(os_task_t)obs_source_destroy_defer, source)"));
     let hidden =
