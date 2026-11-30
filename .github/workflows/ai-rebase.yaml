@@ -169,9 +169,10 @@ jobs:
         with:
           save-cache: ${{ github.ref == 'refs/heads/master' }}
       # rustfmt for resolved Rust files (the agent runs `soldr cargo fmt`).
-      - uses: zackees/setup-soldr@f856ba74fca02cf914c99d69a8e06c5fa6b6ce9c # merge of forge-ci/setup-soldr#718: persistent-root keeps host mount points on recovery (#716)
+      - uses: zackees/setup-soldr@4e3a44497eb88880af87296957204db23452c2fe # merge of forge-ci/setup-soldr#729: reuse warm node-local Actions cache layers
         if: env.HAS_TOKEN == 'true'
         with:
+          job-status: ${{ job.status }}
           version: 0.9.61
           build-cache: false
           save-cache-remote: ${{ github.ref == 'refs/heads/master' }}
