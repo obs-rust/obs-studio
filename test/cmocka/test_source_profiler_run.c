@@ -399,9 +399,9 @@ static void a_run_counts_the_audio_queue_of_a_late_source(void **state)
 	assert_non_null(end);
 	const char *audio = strstr(row, "\"audio_queued_max_ns\":");
 	assert_true(audio && audio < end);
-	/* The source's audio shows: buffered, buffering added or dropped. The
-	 * two libraries treat the late audio differently (the C keeps it
-	 * buffered, the Rust audio callback adds buffering), so either counts. */
+	/* The source's audio shows: buffered, buffering added or dropped.
+	 * Which one depends on when the packets land against the audio ticks,
+	 * in both libraries (traced on the check machine), so either counts. */
 	assert_true(number_after(row, "\"audio_queued_max_ns\":") + number_after(row, "\"audio_buffering_added_ns\":") +
 			    number_after(row, "\"audio_dropped_ns\":") >
 		    0);
