@@ -428,6 +428,7 @@ void oracle_sp_reset(void)
 	enable_next = false;
 	gpu_enable_next = false;
 	timer_idx = 0;
+	pass_idx = 0;
 	profiler_samples = 0;
 	frame_interval = late_window = collected = 0;
 	dstr_free(&sp_late_lines);

@@ -246,10 +246,11 @@ pub fn results_json(results: &RunResults) -> String {
         .iter()
         .map(|p| {
             format!(
-                "{{\"plugin\":{},\"render_avg_ns\":{},\"render_max_ns\":{},\"tick_avg_ns\":{},\"late_frames\":{}}}",
+                "{{\"plugin\":{},\"render_avg_ns\":{},\"render_max_ns\":{}{},\"tick_avg_ns\":{},\"late_frames\":{}}}",
                 json_string(&p.plugin),
                 avg(p.render_sum),
                 p.render_max,
+                gpu_json(p.gpu_frames, p.gpu_sum, p.gpu_max),
                 avg(p.tick_sum),
                 p.late_frames
             )
@@ -260,11 +261,12 @@ pub fn results_json(results: &RunResults) -> String {
         .iter()
         .map(|s| {
             format!(
-                "{{\"name\":{},\"plugin\":{},\"render_avg_ns\":{},\"render_max_ns\":{},\"tick_avg_ns\":{},\"late_frames\":{},\"removed\":{}}}",
+                "{{\"name\":{},\"plugin\":{},\"render_avg_ns\":{},\"render_max_ns\":{}{},\"tick_avg_ns\":{},\"late_frames\":{},\"removed\":{}}}",
                 json_string(&s.name),
                 json_string(&s.plugin),
                 avg(s.render_sum),
                 s.render_max,
+                gpu_json(s.gpu_frames, s.gpu_sum, s.gpu_max),
                 avg(s.tick_sum),
                 s.late_frames,
                 s.removed
@@ -278,6 +280,80 @@ pub fn results_json(results: &RunResults) -> String {
         plugins.join(","),
         sources.join(",")
     )
+}
+
+/// The GPU fields of a results row (#5957): averaged over the frames with
+/// a GPU value, and only on a row that has one.
+fn gpu_json(frames: u64, sum: u64, max: u64) -> String {
+    match sum.checked_div(frames) {
+        Some(avg) => format!(",\"gpu_render_avg_ns\":{avg},\"gpu_render_max_ns\":{max}"),
+        None => String::new(),
+    }
+}
+
+/// Reads the timers of the frame being collected and works out each pass's
+/// GPU self time (#5957): its timer minus the timers of the passes drawn
+/// directly inside it, clamped at 0, and no value when it or one of them
+/// has none. Fills `gpu_sources` and clears the frame's table. Nothing is
+/// read when the frame's GPU data is not valid (no range, disjoint).
+fn gpu_self_times<H: Host>(graphics: &mut Graphics, valid: bool, frequency: u64, host: &H) {
+    let idx = graphics.pass_idx.wrapping_add(1) % FRAME_BUFFER_SIZE;
+    let sources = &mut graphics.gpu_sources;
+    sources.clear();
+    let Some(table) = graphics.gpu_passes.get_mut(idx) else {
+        return;
+    };
+    if valid {
+        for pass in table.iter_mut() {
+            pass.ns = if pass.dropped {
+                None
+            } else {
+                host.timer_get_data(pass.timer)
+                    .map(|ticks| ticks_to_ns(ticks, frequency))
+            };
+        }
+        for i in 0..table.len() {
+            let Some(&GpuPass { parent, ns, .. }) = table.get(i) else {
+                continue;
+            };
+            if let Some(outer) = parent.and_then(|p| table.get_mut(p)) {
+                match ns {
+                    Some(ns) => outer.inner_ns = outer.inner_ns.wrapping_add(ns),
+                    None => outer.inner_missing = true,
+                }
+            }
+        }
+        for pass in table.iter().filter(|pass| !pass.dropped) {
+            let ns = pass
+                .ns
+                .filter(|_| !pass.inner_missing)
+                .map(|ns| ns.saturating_sub(pass.inner_ns));
+            sources.push(SourceGpu {
+                source: pass.source,
+                ns,
+            });
+        }
+        sources.sort_by_key(|s| s.source);
+        sources.dedup_by(|later, kept| {
+            if later.source != kept.source {
+                return false;
+            }
+            kept.ns = kept.ns.zip(later.ns).map(|(a, b)| a.wrapping_add(b));
+            true
+        });
+    }
+    table.clear();
+}
+
+/// The GPU self time of a collected source (#5957): the sum over its passes
+/// with a timer; 0 when it was not drawn; `None` when one pass has no value
+/// or a pass of it had no timer.
+fn source_gpu(sources: &[SourceGpu], source: Handle, sample: &FrameSample) -> Option<u64> {
+    match sources.binary_search_by_key(&source, |s| s.source) {
+        Ok(i) => sources.get(i).and_then(|s| s.ns),
+        Err(_) if sample.render_cpu.is_empty() => Some(0),
+        Err(_) => None,
+    }
 }
 
 /// A collected frame's tick time and its self time summed over the passes:
@@ -299,13 +375,14 @@ fn add_to_totals(
     samples: &SourceSamples,
     times: [u64; 2],
     late: bool,
+    gpu: Option<u64>,
 ) {
-    totals.add(samples.plugin_slot, times[0], times[1], late);
+    totals.add(samples.plugin_slot, times[0], times[1], late, gpu);
     if run.active {
         let slot = run.plugin(totals, samples.plugin_slot);
-        run.plugins.add(slot, times[0], times[1], late);
+        run.plugins.add(slot, times[0], times[1], late, gpu);
         let idx = run.source(source, &samples.label);
-        run.add_source(idx, times[0], times[1], late);
+        run.add_source(idx, times[0], times[1], late, gpu);
     }
 }
 
@@ -376,7 +453,7 @@ impl Run {
         idx
     }
 
-    fn add_source(&mut self, idx: usize, tick: u64, render: u64, late: bool) {
+    fn add_source(&mut self, idx: usize, tick: u64, render: u64, late: bool, gpu: Option<u64>) {
         if let Some(s) = self.sources.get_mut(idx) {
             let t = &mut s.total;
             t.tick_sum = t.tick_sum.wrapping_add(tick);
@@ -384,6 +461,11 @@ impl Run {
             t.render_max = t.render_max.max(render);
             if late {
                 t.late_frames = t.late_frames.wrapping_add(1);
+            }
+            if let Some(gpu) = gpu {
+                t.gpu_frames = t.gpu_frames.wrapping_add(1);
+                t.gpu_sum = t.gpu_sum.wrapping_add(gpu);
+                t.gpu_max = t.gpu_max.max(gpu);
             }
         }
     }
@@ -437,14 +519,34 @@ pub fn totals_lines(frames: u64, totals: &[PluginTotal]) -> Vec<String> {
         let hundredths = ns / 10_000;
         format!("{}.{:02}", hundredths / 100, hundredths % 100)
     };
+    let plural = |n: u64| if n == 1 { "" } else { "s" };
+    let any_gpu = totals.iter().any(|t| t.gpu_frames != 0);
     let mut lines = Vec::with_capacity(totals.len() + 1);
     lines.push(format!(
-        "Source profiler: plugin totals over {frames} profiled frame{} (CPU time)",
-        if frames == 1 { "" } else { "s" }
+        "Source profiler: plugin totals over {frames} profiled frame{} (CPU time{})",
+        plural(frames),
+        if any_gpu {
+            ", GPU time where measured"
+        } else {
+            ""
+        }
     ));
     for total in totals {
+        // GPU self time (#5957), over the frames that have a value.
+        let gpu = total
+            .gpu_sum
+            .checked_div(total.gpu_frames)
+            .map_or_else(String::new, |avg| {
+                format!(
+                    ", gpu render {} ms per frame (max {} ms) over {} frame{}",
+                    ms(avg),
+                    ms(total.gpu_max),
+                    total.gpu_frames,
+                    plural(total.gpu_frames)
+                )
+            });
         lines.push(format!(
-            "  {}: render {} ms per frame (max {} ms), tick {} ms per frame, {} late frame{}",
+            "  {}: render {} ms per frame (max {} ms){gpu}, tick {} ms per frame, {} late frame{}",
             total.plugin,
             ms(total.render_sum / frames),
             ms(total.render_max),
@@ -464,6 +566,11 @@ struct PluginSlot {
     seen: bool,
     frame_render: u64,
     frame_late: bool,
+    /// The GPU self time of the frame being collected (#5957): its sum, a
+    /// collected source of the plugin, and a source without a value.
+    frame_gpu: u64,
+    frame_any: bool,
+    frame_gpu_missing: bool,
 }
 
 /// The totals of every plugin since the start or the last
@@ -494,9 +601,14 @@ impl Totals {
     }
 
     /// Adds one source's collected frame to its plugin.
-    fn add(&mut self, slot: usize, tick: u64, render: u64, late: bool) {
+    fn add(&mut self, slot: usize, tick: u64, render: u64, late: bool, gpu: Option<u64>) {
         if let Some(s) = self.slots.get_mut(slot) {
             s.seen = true;
+            s.frame_any = true;
+            match gpu {
+                Some(gpu) => s.frame_gpu = s.frame_gpu.wrapping_add(gpu),
+                None => s.frame_gpu_missing = true,
+            }
             s.total.tick_sum = s.total.tick_sum.wrapping_add(tick);
             s.total.render_sum = s.total.render_sum.wrapping_add(render);
             s.frame_render = s.frame_render.wrapping_add(render);
@@ -514,8 +626,17 @@ impl Totals {
             if s.frame_late {
                 s.total.late_frames = s.total.late_frames.wrapping_add(1);
             }
+            if s.frame_any && !s.frame_gpu_missing {
+                let t = &mut s.total;
+                t.gpu_frames = t.gpu_frames.wrapping_add(1);
+                t.gpu_sum = t.gpu_sum.wrapping_add(s.frame_gpu);
+                t.gpu_max = t.gpu_max.max(s.frame_gpu);
+            }
             s.frame_render = 0;
             s.frame_late = false;
+            s.frame_gpu = 0;
+            s.frame_any = false;
+            s.frame_gpu_missing = false;
         }
     }
 
@@ -901,15 +1022,56 @@ pub enum Fill {
     Found(ProfilerResult),
 }
 
+/// A render pass with a GPU timer, in the frame it was drawn (#5957).
+#[derive(Debug, Clone, Copy)]
+struct GpuPass {
+    source: Handle,
+    timer: Handle,
+    /// The pass drawn around it in the same frame.
+    parent: Option<usize>,
+    /// Its timer may not be read: the pass did not end, or its timer was
+    /// destroyed (a source without samples, a removed source).
+    dropped: bool,
+    /// Its timer in ns, read at collection.
+    ns: Option<u64>,
+    /// The timers of the passes drawn directly inside it.
+    inner_ns: u64,
+    /// A pass drawn inside it has no value.
+    inner_missing: bool,
+}
+
+/// A render pass in progress (#5890, #5957).
+#[derive(Debug, Clone, Copy)]
+struct StackSlot {
+    /// The inclusive CPU time of the passes that ended inside it.
+    children: u64,
+    /// Its entry in the frame's [`GpuPass`] table, when it has a timer.
+    pass: Option<usize>,
+}
+
+/// The GPU self time of one source in the collected frame (#5957): the sum
+/// over its passes, `None` when one of them has no value.
+#[derive(Debug, Clone, Copy)]
+struct SourceGpu {
+    source: Handle,
+    ns: Option<u64>,
+}
+
 /// The graphics thread's state: `hm_samples` and the GPU timer ranges.
 #[derive(Debug)]
 struct Graphics {
     samples: BTreeMap<Handle, SourceSamples>,
     timer_idx: usize,
     timer_ranges: [Handle; FRAME_BUFFER_SIZE],
-    /// One slot per render pass in progress, innermost last: the inclusive
-    /// time of the passes that ended inside it (#5890).
-    render_stack: Vec<u64>,
+    /// One slot per render pass in progress, innermost last.
+    render_stack: Vec<StackSlot>,
+    /// The passes with a GPU timer of the frame being drawn and of the
+    /// frame being collected (#5957); `pass_idx` is the one being drawn.
+    gpu_passes: [Vec<GpuPass>; FRAME_BUFFER_SIZE],
+    pass_idx: usize,
+    /// The collected frame's GPU self time per source, sorted by source;
+    /// kept so a collection allocates nothing.
+    gpu_sources: Vec<SourceGpu>,
     /// Collections so far: the clock of the late-line rate limit (#5903).
     collected: u64,
     /// Each plugin's totals (#5936).
@@ -971,6 +1133,9 @@ impl SourceProfiler {
                 timer_idx: 0,
                 timer_ranges: [0; FRAME_BUFFER_SIZE],
                 render_stack: Vec::new(),
+                gpu_passes: [Vec::new(), Vec::new()],
+                pass_idx: 0,
+                gpu_sources: Vec::new(),
                 collected: 0,
                 totals: Totals {
                     frames: 0,
@@ -1079,6 +1244,9 @@ impl SourceProfiler {
             for (_, mut samples) in std::mem::take(&mut graphics.samples) {
                 samples.take_timers(&mut timers);
             }
+            for table in &mut graphics.gpu_passes {
+                table.clear();
+            }
         }
         destroy_timers(&timers, host);
         self.entries_write().clear();
@@ -1149,7 +1317,15 @@ impl SourceProfiler {
         }
         // A pass that never ended (a render hook without its end) must not
         // charge the next frame.
-        self.graphics().render_stack.clear();
+        {
+            let mut graphics = self.graphics();
+            graphics.render_stack.clear();
+            graphics.pass_idx = graphics.pass_idx.wrapping_add(1) % FRAME_BUFFER_SIZE;
+            let idx = graphics.pass_idx;
+            if let Some(table) = graphics.gpu_passes.get_mut(idx) {
+                table.clear();
+            }
+        }
         if !self.is_gpu_enabled()
             && self.is_enabled()
             && self.gpu_enable_next.load(Ordering::Relaxed)
@@ -1202,6 +1378,8 @@ impl SourceProfiler {
             let window = self.late_window.load(Ordering::Relaxed);
             let mut graphics = self.graphics();
             let graphics = &mut *graphics;
+            let gpu_valid = gpu_ready && !gpu.disjoint;
+            gpu_self_times(graphics, gpu_valid, gpu.frequency, host);
             graphics.collected = graphics.collected.wrapping_add(1);
             let collected = graphics.collected;
             let mut entries = self.entries_write();
@@ -1218,6 +1396,9 @@ impl SourceProfiler {
                 let times = sample_times(sample);
                 // The same values and limit as the late line (#5936).
                 let late = limit != 0 && times.iter().any(|&ns| ns > limit);
+                let gpu_ns = gpu_valid
+                    .then(|| source_gpu(&graphics.gpu_sources, source, sample))
+                    .flatten();
                 collected_any = true;
                 let entry = entries
                     .entry(source)
@@ -1239,6 +1420,7 @@ impl SourceProfiler {
                     samples,
                     times,
                     late,
+                    gpu_ns,
                 );
                 if limit == 0 {
                     continue;
@@ -1333,7 +1515,36 @@ impl SourceProfiler {
         } else {
             0
         };
-        self.graphics().render_stack.push(0);
+        {
+            let mut graphics = self.graphics();
+            let graphics = &mut *graphics;
+            let parent = graphics.render_stack.last().and_then(|slot| slot.pass);
+            let table = graphics.gpu_passes.get_mut(graphics.pass_idx);
+            let pass = match table {
+                Some(table) if timer != 0 => {
+                    table.push(GpuPass {
+                        source: 0,
+                        timer,
+                        parent,
+                        dropped: true,
+                        ns: None,
+                        inner_ns: 0,
+                        inner_missing: false,
+                    });
+                    Some(table.len() - 1)
+                }
+                // A pass without a timer inside a timed one: the outer pass
+                // cannot take its time off.
+                Some(table) => {
+                    if let Some(outer) = parent.and_then(|idx| table.get_mut(idx)) {
+                        outer.inner_missing = true;
+                    }
+                    None
+                }
+                None => None,
+            };
+            graphics.render_stack.push(StackSlot { children: 0, pass });
+        }
         Some((host.now_ns(), timer))
     }
 
@@ -1350,12 +1561,13 @@ impl SourceProfiler {
         let delta = host.now_ns().wrapping_sub(start);
         let kept = {
             let mut graphics = self.graphics();
-            let children = graphics.render_stack.pop().unwrap_or(0);
+            let slot = graphics.render_stack.pop();
+            let children = slot.map_or(0, |slot| slot.children);
             if let Some(parent) = graphics.render_stack.last_mut() {
-                *parent = parent.wrapping_add(delta);
+                parent.children = parent.children.wrapping_add(delta);
             }
             let own = delta.saturating_sub(children);
-            match graphics
+            let kept = match graphics
                 .samples
                 .get_mut(&source)
                 .and_then(SourceSamples::current)
@@ -1369,7 +1581,20 @@ impl SourceProfiler {
                     true
                 }
                 None => false,
+            };
+            // The pass's timer can be read at collection only when it is
+            // kept with the samples.
+            let idx = graphics.pass_idx;
+            if kept
+                && let Some(pass) = slot
+                    .and_then(|slot| slot.pass)
+                    .and_then(|pass| graphics.gpu_passes.get_mut(idx)?.get_mut(pass))
+                && pass.timer == timer
+            {
+                pass.source = source;
+                pass.dropped = false;
             }
+            kept
         };
         if !kept && timer != 0 {
             host.timer_destroy(timer);
@@ -1512,6 +1737,12 @@ impl SourceProfiler {
                 && let Some(s) = graphics.run.sources.get_mut(idx)
             {
                 s.total.removed = true;
+            }
+            // Its timers are destroyed below: they must not be read (#5957).
+            for pass in graphics.gpu_passes.iter_mut().flatten() {
+                if pass.source == source {
+                    pass.dropped = true;
+                }
             }
             graphics.samples.remove(&source)
         };
