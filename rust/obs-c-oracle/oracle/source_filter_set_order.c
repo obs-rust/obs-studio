@@ -6,15 +6,15 @@
  * The original calls the filter chain rules by their libobs names, so it
  * runs on the rules hybrid libobs ships (obs-source's
  * source_filter_chain; their own parity is source_filter_chain_parity). Its
- * retarget, reorder_filter_targets(), stays in obs-source.c.h, which the
- * oracle does not compile: sfo_reorder_filter_targets() below is that
- * function's body. */
+ * retarget is the original reorder_filter_targets() too, which
+ * oracle/source_reorder_filter_targets.c compiles as
+ * oracle_reorder_filter_targets() (#6021). */
 #define _NO_CRT_STDIO_INLINE
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
 #define obs_source_filter_set_order oracle_obs_source_filter_set_order
-#define reorder_filter_targets sfo_reorder_filter_targets
+#define reorder_filter_targets oracle_reorder_filter_targets
 #include "libobs/build/libobs.pch.h"
 
 /* obs_source_dosignal() (obs-internal.h) for both sides, without the core
@@ -40,20 +40,6 @@ static void sfo_dosignal(struct obs_source *source, const char *signal_obs, cons
 #undef reorder_filter_targets
 #include "source_filter_set_order_fields.inc"
 #undef obs_source_dosignal
-
-/* obs-source.c.h's reorder_filter_targets(), unchanged. */
-void sfo_reorder_filter_targets(obs_source_t *source)
-{
-	/* reorder filter targets, not the nicest way of dealing with things */
-	for (size_t i = 0; i < source->filters.num; i++) {
-		obs_source_t *next_filter = obs_source_filter_chain_target_of(i, source->filters.num) ==
-							    OBS_SOURCE_FILTER_CHAIN_TARGET_SOURCE
-						    ? source
-						    : source->filters.array[i + 1];
-
-		source->filters.array[i]->filter_target = next_filter;
-	}
-}
 
 #define SFO_FILTERS 7
 

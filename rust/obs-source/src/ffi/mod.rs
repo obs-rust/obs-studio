@@ -113,6 +113,7 @@ pub mod source_refs;
 pub mod source_remove;
 pub mod source_removed;
 pub mod source_render_route;
+pub mod source_reorder_filter_targets;
 pub mod source_replace_missing_file;
 pub mod source_restore_filters;
 pub mod source_save_load;

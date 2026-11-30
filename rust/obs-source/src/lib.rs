@@ -409,6 +409,7 @@ pub mod filter_name;
 pub mod filter_relationship_getters;
 pub mod filter_remove;
 pub mod filter_set_order;
+pub mod filter_targets;
 pub mod flags_mixers;
 pub mod frame_copy;
 pub mod frame_copy_data;
