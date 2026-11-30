@@ -243,6 +243,7 @@ mod source_init_finalize_parity;
 mod source_init_parity;
 mod source_name;
 mod source_name_parity;
+mod source_public_constructors;
 mod source_remove;
 mod source_remove_parity;
 mod state_getters;
