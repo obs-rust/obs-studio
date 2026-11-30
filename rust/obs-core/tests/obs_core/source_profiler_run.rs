@@ -163,6 +163,7 @@ fn plugin(
         render_max,
         tick_sum,
         late_frames,
+        ..PluginTotal::default()
     }
 }
 
@@ -182,6 +183,7 @@ fn source(
         tick_sum,
         late_frames: 0,
         removed,
+        ..SourceTotal::default()
     }
 }
 
@@ -222,6 +224,7 @@ fn the_json_has_the_keys_of_the_issue() {
             tick_sum: 2 * QUICK,
             late_frames: 1,
             removed: true,
+            ..SourceTotal::default()
         }],
     };
     assert_eq!(

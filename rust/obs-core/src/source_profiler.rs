@@ -187,6 +187,12 @@ pub struct SourceTotal {
     pub render_max: u64,
     pub tick_sum: u64,
     pub late_frames: u64,
+    /// GPU self time (#5957): the frames with a GPU value, their sum and
+    /// the highest one, in ns. A frame counts only when every render pass
+    /// counted has timer data and so do the passes drawn inside it.
+    pub gpu_frames: u64,
+    pub gpu_sum: u64,
+    pub gpu_max: u64,
     /// The source was removed during the run.
     pub removed: bool,
 }
@@ -412,6 +418,12 @@ pub struct PluginTotal {
     pub render_max: u64,
     pub tick_sum: u64,
     pub late_frames: u64,
+    /// GPU self time (#5957): the frames with a GPU value, their sum and
+    /// the highest one, in ns. A frame counts only when every render pass
+    /// counted has timer data and so do the passes drawn inside it.
+    pub gpu_frames: u64,
+    pub gpu_sum: u64,
+    pub gpu_max: u64,
 }
 
 /// The block [`SourceProfiler::free`] writes at `obs_shutdown()`: a header
