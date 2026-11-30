@@ -138,6 +138,7 @@
 #include "libobs/obs-source-refs-fields.c.h"
 #include "libobs/obs-source-remove-fields.c.h"
 #include "libobs/obs-source-removed-fields.c.h"
+#include "libobs/obs-source-reorder-filter-targets.c.h"
 #include "libobs/obs-source-restore-filters-fields.c.h"
 #include "libobs/obs-source-save-load-fields.c.h"
 #include "libobs/obs-source-set-name-fields.c.h"
