@@ -76,6 +76,7 @@ mod configurable_parity;
 mod conversion_plan;
 mod conversion_plan_parity;
 mod convert_render;
+mod convert_render_parity;
 mod copy_filters;
 mod copy_filters_parity;
 mod default_flags;

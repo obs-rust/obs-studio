@@ -78,7 +78,7 @@
 #include "libobs/obs-source-boolean-query-fields.c.h"
 #include "libobs/obs-source-canvas-getter-fields.c.h"
 #include "libobs/obs-source-caption-callback-fields.c.h"
-#include "libobs/obs-source-convert-render.c.h"
+#include "libobs/obs-source-convert-render-fields.c.h"
 #include "libobs/obs-source-copy-filters-fields.c.h"
 #include "libobs/obs-source-default-flags-fields.c.h"
 #include "libobs/obs-source-default-render-fields.c.h"

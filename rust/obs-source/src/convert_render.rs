@@ -127,8 +127,13 @@ pub trait Host {
     fn base_height(&self, source: Self::Source) -> u32;
     /// `gs_texrender_begin_with_color_space(texrender, cx, cy, space)`,
     /// NULL included.
-    fn texrender_begin(&self, texrender: Option<Self::Texrender>, cx: u32, cy: u32, space: i32)
-    -> bool;
+    fn texrender_begin(
+        &self,
+        texrender: Option<Self::Texrender>,
+        cx: u32,
+        cy: u32,
+        space: i32,
+    ) -> bool;
     /// `gs_enable_blending(enable)`.
     fn enable_blending(&self, enable: bool);
     /// `gs_clear(flags, &color, depth, stencil)`.
@@ -183,8 +188,76 @@ pub fn size_f32(size: u32) -> f32 {
 }
 
 /// `source_render(source, effect)`.
-#[allow(clippy::todo)]
 pub fn source_render<H: Host>(host: &H, source: H::Source, effect: H::Effect) {
-    let _ = (host, source, effect);
-    todo!("source_render")
+    let (start, timer) = host.render_begin();
+
+    let data = host.data(source);
+    let current_space = host.color_space();
+    let source_space = host.source_color_space(source, current_space);
+
+    let format = host.format_from_space(source_space);
+    let convert = draw_plan::convert(source_space, current_space);
+    let technique = draw_plan::technique(source_space, current_space, false);
+    let multiplier = if draw_plan::reads_white_level(source_space, current_space) {
+        draw_plan::multiplier(source_space, current_space, host.sdr_white_level())
+    } else {
+        1.0
+    };
+
+    if convert {
+        if host.texrender(source).is_some()
+            && host.texrender_format(host.texrender(source)) != format
+        {
+            host.texrender_destroy(host.texrender(source));
+            host.set_texrender(source, None);
+        }
+
+        if host.texrender(source).is_none() {
+            host.set_texrender(source, host.texrender_create(format, GS_ZS_NONE));
+        }
+
+        host.texrender_reset(host.texrender(source));
+        let cx = host.base_width(source);
+        let cy = host.base_height(source);
+        if host.texrender_begin(host.texrender(source), cx, cy, source_space) {
+            host.enable_blending(false);
+
+            host.clear(GS_CLEAR_COLOR, [0.0; 4], 0.0, 0);
+            host.ortho(0.0, size_f32(cx), 0.0, size_f32(cy), -100.0, 100.0);
+
+            host.video_render(source, data, effect);
+
+            host.enable_blending(true);
+
+            host.texrender_end(host.texrender(source));
+
+            let default_effect = host.default_effect();
+            let tech = host.technique(default_effect, technique);
+
+            let previous = host.framebuffer_srgb_enabled();
+            host.enable_framebuffer_srgb(true);
+
+            let tex = host.texrender_texture(host.texrender(source));
+            host.set_texture_srgb(host.param(default_effect, Param::Image), tex);
+            host.set_float(host.param(default_effect, Param::Multiplier), multiplier);
+
+            host.blend_state_push();
+            host.blend_function(GS_BLEND_ONE, GS_BLEND_INVSRCALPHA);
+
+            let passes = host.technique_begin(tech);
+            for pass in 0..passes {
+                host.technique_begin_pass(tech, pass);
+                host.draw_sprite(tex, 0, 0, 0);
+                host.technique_end_pass(tech);
+            }
+            host.technique_end(tech);
+
+            host.blend_state_pop();
+
+            host.enable_framebuffer_srgb(previous);
+        }
+    } else {
+        host.video_render(source, data, effect);
+    }
+    host.render_end(source, start, timer);
 }
