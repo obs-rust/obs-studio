@@ -55,7 +55,7 @@ VIA_PREFIXES = {
 # table (and ci.toml) moves the layers from "kept" to "deleted on the next
 # merge-queue run": #3061 pinned this commit on 2026-10-30 and v2 keys stopped
 # being written, while `deps` still resolved to cook-base-v2- (#3166).
-SETUP_SOLDR_PIN = "f856ba74fca02cf914c99d69a8e06c5fa6b6ce9c"  # merge of forge-ci/setup-soldr#718: persistent-root keeps host mount points on recovery (#716); preserves cook-base-v4
+SETUP_SOLDR_PIN = "4e3a44497eb88880af87296957204db23452c2fe"  # merge of forge-ci/setup-soldr#729: reuse warm node-local Actions cache layers; preserves cook-base-v4
 SETUP_SOLDR_COOK_PREFIX = "cook-base-v4-"  # src/lib/cook-cache.ts: COOK_BASE_KEY_PREFIX = "cook-base-v4"
 
 
@@ -481,6 +481,13 @@ class CiTomlTest(unittest.TestCase):
         deps = load()["cache"]["family"]["deps"]
         self.assertNotIn("via", deps, "ci-lint's schema makes `via` and `prefix` mutually exclusive")
         self.assertEqual(deps["prefix"], SETUP_SOLDR_COOK_PREFIX)
+
+    def test_setup_soldr_passes_job_status(self):
+        # The post action publishes node-cache warm markers only on success.
+        for path in WORKFLOWS.glob("*.y*ml"):
+            for step in setup_soldr_steps(path):
+                with self.subTest(workflow=path.name, step=step.splitlines()[0]):
+                    self.assertRegex(step, r"(?m)^          job-status: \$\{\{ job\.status \}\}$")
 
     def test_workflows_declare_their_triggers(self):
         allowed = load()["allow"]["workflows"]
