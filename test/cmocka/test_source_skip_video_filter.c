@@ -134,8 +134,11 @@ struct pixel_count {
 };
 
 /* Renders the source into a CANVAS_SIZE texture on the calling thread and
- * counts its green, red and other drawn (not transparent) pixels. */
-static struct pixel_count render_and_count(obs_source_t *source)
+ * counts its green, red and other drawn (not transparent) pixels. *rendered
+ * is how much *counter grew during that one render. Both reads sit inside the
+ * graphics context: the video thread renders channel 0 under the same
+ * context, so none of its frames can land between them (#6023). */
+static struct pixel_count render_and_count(obs_source_t *source, volatile long *counter, long *rendered)
 {
 	struct pixel_count count = {0, 0, 0};
 	uint8_t *data;
@@ -152,7 +155,9 @@ static struct pixel_count render_and_count(obs_source_t *source)
 		gs_ortho(0.0f, (float)CANVAS_SIZE, 0.0f, (float)CANVAS_SIZE, -100.0f, 100.0f);
 		gs_blend_state_push();
 		gs_reset_blend_state();
+		const long before = os_atomic_load_long(counter);
 		obs_source_video_render(source);
+		*rendered = os_atomic_load_long(counter) - before;
 		gs_blend_state_pop();
 		gs_texrender_end(tr);
 
@@ -225,9 +230,7 @@ static struct pixel_count skip_over_async(const char *parent_id, enum obs_deinte
 			break;
 	}
 
-	long before = os_atomic_load_long(&fd->renders);
-	struct pixel_count count = render_and_count(parent);
-	*renders = os_atomic_load_long(&fd->renders) - before;
+	struct pixel_count count = render_and_count(parent, &fd->renders, renders);
 
 	obs_set_output_source(0, NULL);
 	obs_source_output_video(parent, NULL);
