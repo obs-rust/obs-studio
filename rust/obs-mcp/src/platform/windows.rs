@@ -48,6 +48,14 @@ const PIPE_REJECT_REMOTE_CLIENTS: u32 = 0x0000_0008;
 const GENERIC_READ: u32 = 0x8000_0000;
 const GENERIC_WRITE: u32 = 0x4000_0000;
 const OPEN_EXISTING: u32 = 3;
+/// Let the server only identify this client, never impersonate it (#5982).
+const SECURITY_SQOS_PRESENT: u32 = 0x0010_0000;
+const SECURITY_IDENTIFICATION: u32 = 0x0001_0000;
+const OWNER_SECURITY_INFORMATION: u32 = 0x0000_0001;
+const SE_KERNEL_OBJECT: u32 = 6;
+const TOKEN_QUERY: u32 = 0x0008;
+const TOKEN_USER_CLASS: u32 = 1;
+const TOKEN_OWNER_CLASS: u32 = 4;
 const SDDL_REVISION_1: u32 = 1;
 const ERROR_ACCESS_DENIED: u32 = 5;
 const ERROR_BROKEN_PIPE: u32 = 109;
@@ -138,6 +146,7 @@ unsafe extern "system" {
         wait: Bool,
     ) -> Bool;
     fn CancelIoEx(file: Handle, overlapped: *const Overlapped) -> Bool;
+    fn GetCurrentProcess() -> Handle;
     fn WaitNamedPipeW(name: *const u16, timeout_ms: u32) -> Bool;
     fn CreateEventW(
         attributes: *const c_void,
@@ -160,6 +169,25 @@ unsafe extern "system" {
         descriptor: *mut *mut c_void,
         descriptor_size: *mut u32,
     ) -> Bool;
+    fn GetSecurityInfo(
+        handle: Handle,
+        object_type: u32,
+        info: u32,
+        owner: *mut *mut c_void,
+        group: *mut *mut c_void,
+        dacl: *mut *mut c_void,
+        sacl: *mut *mut c_void,
+        descriptor: *mut *mut c_void,
+    ) -> u32;
+    fn OpenProcessToken(process: Handle, access: u32, token: *mut Handle) -> Bool;
+    fn GetTokenInformation(
+        token: Handle,
+        class: u32,
+        info: *mut c_void,
+        len: u32,
+        returned: *mut u32,
+    ) -> Bool;
+    fn EqualSid(first: *mut c_void, second: *mut c_void) -> Bool;
 }
 
 fn last_error() -> io::Error {
@@ -355,6 +383,79 @@ fn create_pipe(path: &Path) -> io::Result<Handle> {
     Ok(handle)
 }
 
+/// Whether the pipe instance belongs to the current user. The name is fixed and
+/// well known, so another local user can create it before OBS starts (#5982).
+///
+/// An object's owner is the creating token's default owner (`TokenOwner`), which
+/// is the Administrators group for an elevated token, while `TokenUser` is the
+/// interactive user; accept either, so a normal and an elevated run both pass.
+fn server_owned_by_current_user(handle: Handle) -> io::Result<bool> {
+    let mut owner: *mut c_void = ptr::null_mut();
+    let mut descriptor: *mut c_void = ptr::null_mut();
+    // SAFETY: `handle` is open and every out-pointer is a valid local.
+    let result = unsafe {
+        GetSecurityInfo(
+            handle,
+            SE_KERNEL_OBJECT,
+            OWNER_SECURITY_INFORMATION,
+            &mut owner,
+            ptr::null_mut(),
+            ptr::null_mut(),
+            ptr::null_mut(),
+            &mut descriptor,
+        )
+    };
+    if result != 0 {
+        return Err(error(result));
+    }
+    let outcome = (|| {
+        if owner.is_null() {
+            return Err(io::Error::other("control pipe owner is not readable"));
+        }
+        let mut token: Handle = ptr::null_mut();
+        // SAFETY: the current process is a valid pseudo-handle.
+        if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) } == 0 {
+            return Err(last_error());
+        }
+        let mut buffer = vec![0u8; 256];
+        let mut matches = false;
+        for class in [TOKEN_USER_CLASS, TOKEN_OWNER_CLASS] {
+            let mut returned = 0u32;
+            // SAFETY: `buffer` is writable for the length passed.
+            let ok = unsafe {
+                GetTokenInformation(
+                    token,
+                    class,
+                    buffer.as_mut_ptr().cast(),
+                    u32::try_from(buffer.len()).unwrap_or(0),
+                    &mut returned,
+                )
+            };
+            if ok == 0 {
+                continue;
+            }
+            // SAFETY: both TOKEN_USER and TOKEN_OWNER start with the SID pointer,
+            // and the API filled the buffer.
+            let sid = unsafe { *buffer.as_ptr().cast::<*mut c_void>() };
+            // SAFETY: both pointers are valid SIDs.
+            if !sid.is_null() && unsafe { EqualSid(owner, sid) } != 0 {
+                matches = true;
+                break;
+            }
+        }
+        // SAFETY: `token` came from OpenProcessToken and is closed once here.
+        unsafe {
+            CloseHandle(token);
+        }
+        Ok(matches)
+    })();
+    // SAFETY: GetSecurityInfo allocated `descriptor` with LocalAlloc.
+    unsafe {
+        LocalFree(descriptor);
+    }
+    outcome
+}
+
 /// Attach to an existing pipe instance; absent names fail immediately.
 fn open(path: &Path) -> io::Result<Handle> {
     let name = wide_path(path);
@@ -368,11 +469,21 @@ fn open(path: &Path) -> io::Result<Handle> {
                 0,
                 ptr::null(),
                 OPEN_EXISTING,
-                0,
+                SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION,
                 ptr::null_mut(),
             )
         };
         if handle as isize != INVALID_HANDLE_VALUE {
+            if !server_owned_by_current_user(handle)? {
+                // SAFETY: the handle has no other owner yet.
+                unsafe {
+                    CloseHandle(handle);
+                }
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "control pipe is owned by another user",
+                ));
+            }
             return Ok(handle);
         }
         // SAFETY: reads the calling thread's last error.
