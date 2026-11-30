@@ -1413,6 +1413,14 @@ struct obs_source {
 	struct obs_source_frame *async_preload_frame;
 	DARRAY(struct async_frame) async_cache;
 	DARRAY(struct obs_source_frame *) async_frames;
+	/* The frame queue counters the source profiler reads (#5992), atomic:
+	 * the frames queued when pacing last looked, and running totals of the
+	 * frames the source output, pacing dropped, and cache_video() refused
+	 * with a full queue. See obs_source_profiler_async_counters(). */
+	volatile long async_queue_seen;
+	volatile long async_frames_received;
+	volatile long async_frames_dropped;
+	volatile long async_frames_refused;
 	pthread_mutex_t async_mutex;
 	uint32_t async_width;
 	uint32_t async_height;
@@ -1910,6 +1918,36 @@ extern void obs_source_deactivate(obs_source_t *source, enum view_type type);
 extern void obs_source_video_tick(obs_source_t *source, float seconds);
 extern float obs_source_get_target_volume(obs_source_t *source, obs_source_t *target);
 extern uint64_t obs_source_get_last_async_ts(const obs_source_t *source);
+
+/* The frame queue counters of an async video source (#5992). The totals
+ * wrap at 2^32: a reader takes differences. */
+struct obs_source_async_counters {
+	uint32_t queued;
+	uint32_t received;
+	uint32_t dropped;
+	uint32_t refused;
+};
+
+/* Reads them, for the source profiler (obs-source-async-tick-fields.c.h). */
+extern void obs_source_profiler_async_counters(const obs_source_t *source, struct obs_source_async_counters *out);
+
+/* The writers: pacing (async_tick(), the deinterlace walk) and
+ * cache_video(), in the C and through the adapters of the Rust ports. */
+static inline void obs_source_async_count_queue(obs_source_t *source, size_t queued, size_t dropped)
+{
+	os_atomic_set_long(&source->async_queue_seen, (long)queued);
+	/* At most the queue (about 30 frames) a tick; util/threading.h has no
+	 * atomic add */
+	for (size_t i = 0; i < dropped; i++)
+		os_atomic_inc_long(&source->async_frames_dropped);
+}
+
+static inline void obs_source_async_count_received(obs_source_t *source, bool refused)
+{
+	os_atomic_inc_long(&source->async_frames_received);
+	if (refused)
+		os_atomic_inc_long(&source->async_frames_refused);
+}
 
 extern void obs_source_audio_render(obs_source_t *source, uint32_t mixers, size_t channels, size_t sample_rate,
 				    size_t size);

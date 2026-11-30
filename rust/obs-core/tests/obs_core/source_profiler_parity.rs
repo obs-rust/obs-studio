@@ -52,9 +52,9 @@ use obs_core::ffi::source_profiler::{
     source_profiler_source_tick_start,
 };
 use obs_core::source_profiler::{
-    CircleBuf, Entry, FRAME_BUFFER_SIZE, Fill, Handle, Host, LATE_WINDOW_SECONDS, ProfilerResult,
-    RangeData, SourceLabel, SourceProfiler, calculate_fps, calculate_render, calculate_tick,
-    results_json, status_json,
+    AsyncCounters, CircleBuf, Entry, FRAME_BUFFER_SIZE, Fill, Handle, Host, LATE_WINDOW_SECONDS,
+    ProfilerResult, RangeData, SourceLabel, SourceProfiler, calculate_fps, calculate_render,
+    calculate_tick, results_json, status_json,
 };
 use proptest::prelude::*;
 
@@ -82,6 +82,8 @@ struct Fake {
     range: Cell<RangeData>,
     async_flags: RefCell<HashMap<Handle, bool>>,
     last_async: RefCell<HashMap<Handle, u64>>,
+    /// The frame queue counters of each source (#5992).
+    queues: RefCell<HashMap<Handle, AsyncCounters>>,
     destroyed_timers: RefCell<Vec<Handle>>,
     destroyed_ranges: RefCell<Vec<Handle>>,
     warnings: Cell<usize>,
@@ -109,6 +111,7 @@ impl Fake {
             }),
             async_flags: RefCell::new(HashMap::new()),
             last_async: RefCell::new(HashMap::new()),
+            queues: RefCell::new(HashMap::new()),
             destroyed_timers: RefCell::new(Vec::new()),
             destroyed_ranges: RefCell::new(Vec::new()),
             warnings: Cell::new(0),
@@ -175,6 +178,16 @@ impl Host for Fake {
     }
     fn last_async_ts(&self, source: Handle) -> u64 {
         self.last_async.borrow().get(&source).copied().unwrap_or(0)
+    }
+    fn async_counters(&self, source: Handle) -> Option<AsyncCounters> {
+        // As the libobs host: only an async video source has them.
+        self.is_async_video(source).then(|| {
+            self.queues
+                .borrow()
+                .get(&source)
+                .copied()
+                .unwrap_or_default()
+        })
     }
     fn warn_disjoint(&self) {
         self.warnings.set(self.warnings.get() + 1);
@@ -245,6 +258,9 @@ enum Op {
     Frame(FrameOp),
     Async(usize, u64),
     LastAsync(usize, u64),
+    /// A source's frame queue counters: queued, received, dropped, refused
+    /// (#5992).
+    Queue(usize, [u32; 4]),
     Remove(usize),
     /// A run with GPU timing or not, and its seconds (#5939).
     RunStart(bool, u32),
@@ -299,6 +315,15 @@ fn op() -> impl Strategy<Value = Op> {
         10 => frame_op().prop_map(Op::Frame),
         2 => (0usize..3, 1u64..u64::MAX).prop_map(|(s, t)| Op::Async(s, t)),
         1 => (0usize..3, 0u64..1_000).prop_map(|(s, t)| Op::LastAsync(s, t)),
+        // Counters that also wrap at 2^32.
+        2 => (
+            0usize..3,
+            0u32..40,
+            prop_oneof![0u32..100, (u32::MAX - 5)..=u32::MAX],
+            0u32..100,
+            0u32..100,
+        )
+            .prop_map(|(s, q, r, d, f)| Op::Queue(s, [q, r, d, f])),
         1 => (0usize..3).prop_map(Op::Remove),
         1 => (any::<bool>(), 0u32..3).prop_map(|(g, s)| Op::RunStart(g, s)),
         1 => Just(Op::RunStop),
@@ -389,6 +414,24 @@ impl Pair {
                 Op::LastAsync(i, ts) => {
                     oracle_sp_source_set_last_async_ts(self.sources[i], ts);
                     h.last_async.borrow_mut().insert(self.sources[i].addr(), ts);
+                }
+                Op::Queue(i, [queued, received, dropped, refused]) => {
+                    oracle_sp_source_set_async_counters(
+                        self.sources[i],
+                        queued,
+                        received,
+                        dropped,
+                        refused,
+                    );
+                    h.queues.borrow_mut().insert(
+                        self.sources[i].addr(),
+                        AsyncCounters {
+                            queued,
+                            received,
+                            dropped,
+                            refused,
+                        },
+                    );
                 }
                 Op::Remove(i) => {
                     oracle_source_profiler_remove_source(self.sources[i]);
@@ -1172,6 +1215,45 @@ fn parity_gpu_self_time_of_nested_passes() {
             .any(|s| s.gpu_frames > 0);
     }
     assert!(gpu_seen, "a run had GPU self times");
+    pair.free_and_compare("the last op");
+}
+
+#[test]
+fn parity_video_queues_in_a_run_and_the_totals() {
+    // Source 1 is the async one (#5992): its counters move between frames,
+    // drops and refusals wrap at 2^32, the source is removed and comes back
+    // with new samples, and a run with the frame queue ends.
+    let mut ops = vec![Op::RunStart(false, 0)];
+    let mut received = u32::MAX - 3;
+    for n in 0..12u32 {
+        received = received.wrapping_add(n % 3);
+        ops.push(Op::Queue(1, [n % 5, received, 2 * n, n / 4]));
+        if n % 2 == 0 {
+            ops.push(Op::LastAsync(1, 100 + u64::from(n)));
+        }
+        ops.push(frame_all(3, 40, None));
+    }
+    ops.push(Op::Remove(1));
+    ops.push(frame_all(3, 40, None));
+    ops.push(Op::Queue(1, [7, 9, 9, 9]));
+    ops.push(frame_all(3, 40, None));
+    ops.push(frame_all(3, 40, None));
+    ops.push(Op::RunStop);
+    let _guard = ORACLE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut pair = Pair::new(30, 1);
+    pair.compare("the first video reset");
+    let mut queue_seen = false;
+    for (n, op) in ops.iter().enumerate() {
+        pair.run(op);
+        pair.compare(&format!("op {n}: {op:?}"));
+        queue_seen |= pair
+            .p
+            .run_results()
+            .sources
+            .iter()
+            .any(|s| s.queue.is_some());
+    }
+    assert!(queue_seen, "a run had a frame queue");
     pair.free_and_compare("the last op");
 }
 

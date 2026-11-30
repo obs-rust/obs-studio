@@ -67,6 +67,7 @@
 #define gs_timer_range_get_data oracle_sp_range_get_data
 #define obs_queue_task oracle_sp_queue_task
 #define obs_source_get_last_async_ts oracle_sp_last_async_ts
+#define obs_source_profiler_async_counters oracle_sp_async_counters
 #define profile_start oracle_sp_profile_start
 #define profile_end oracle_sp_profile_end
 #define blog oracle_sp_blog
@@ -103,6 +104,7 @@ void oracle_sp_range_end(gs_timer_range_t *range);
 bool oracle_sp_range_get_data(gs_timer_range_t *range, bool *disjoint, uint64_t *frequency);
 void oracle_sp_queue_task(enum obs_task_type type, obs_task_t task, void *param, bool wait);
 uint64_t oracle_sp_last_async_ts(const obs_source_t *source);
+void oracle_sp_async_counters(const obs_source_t *source, struct obs_source_async_counters *out);
 void oracle_sp_profile_start(const char *name);
 void oracle_sp_profile_end(const char *name);
 void oracle_sp_blog(int log_level, const char *format, ...);
@@ -127,6 +129,8 @@ size_t oracle_sp_take_destroyed_timers(uintptr_t *out, size_t cap);
 size_t oracle_sp_take_destroyed_ranges(uintptr_t *out, size_t cap);
 obs_source_t *oracle_sp_source_new(uint32_t output_flags);
 void oracle_sp_source_set_last_async_ts(obs_source_t *source, uint64_t ts);
+void oracle_sp_source_set_async_counters(obs_source_t *source, uint32_t queued, uint32_t received, uint32_t dropped,
+					 uint32_t refused);
 void oracle_sp_source_free(obs_source_t *source);
 void oracle_sp_state(bool *enabled, bool *gpu, uint8_t *idx, uintptr_t ranges[NUM_TEXTURES], uint64_t *samples);
 size_t oracle_sp_frame_buffer_size(void);
@@ -309,6 +313,15 @@ void oracle_sp_queue_task(enum obs_task_type type, obs_task_t task, void *param,
 uint64_t oracle_sp_last_async_ts(const obs_source_t *source)
 {
 	return source->async_last_rendered_ts;
+}
+
+/* The source's frame queue counters (#5992), as the test set them */
+void oracle_sp_async_counters(const obs_source_t *source, struct obs_source_async_counters *out)
+{
+	out->queued = (uint32_t)source->async_queue_seen;
+	out->received = (uint32_t)source->async_frames_received;
+	out->dropped = (uint32_t)source->async_frames_dropped;
+	out->refused = (uint32_t)source->async_frames_refused;
 }
 
 void oracle_sp_profile_start(const char *name)
@@ -525,6 +538,15 @@ obs_source_t *oracle_sp_source_new(uint32_t output_flags)
 void oracle_sp_source_set_last_async_ts(obs_source_t *source, uint64_t ts)
 {
 	source->async_last_rendered_ts = ts;
+}
+
+void oracle_sp_source_set_async_counters(obs_source_t *source, uint32_t queued, uint32_t received, uint32_t dropped,
+					 uint32_t refused)
+{
+	source->async_queue_seen = (long)queued;
+	source->async_frames_received = (long)received;
+	source->async_frames_dropped = (long)dropped;
+	source->async_frames_refused = (long)refused;
 }
 
 void oracle_sp_source_free(obs_source_t *source)

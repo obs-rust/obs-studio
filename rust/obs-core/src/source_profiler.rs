@@ -72,6 +72,35 @@ pub const FRAME_BUFFER_SIZE: usize = 2;
 /// passes is kept per frame sample.
 const RENDER_TIMES_RESERVATION: usize = 2;
 
+/// The frame queue counters of an async video source (#5992), as
+/// `struct obs_source_async_counters`: the frames queued when pacing last
+/// looked, and running totals that wrap at 2^32 of the frames the source
+/// output, pacing dropped, and `cache_video()` refused with a full queue.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct AsyncCounters {
+    pub queued: u32,
+    pub received: u32,
+    pub dropped: u32,
+    pub refused: u32,
+}
+
+/// The frame queue of an async video source over a run or a session
+/// (#5992): the frames it was collected in, the queued frames summed and
+/// the highest, the frames it output and that were drawn, and the frames
+/// dropped and refused. A plugin's has the highest queue of its sources
+/// and the sums of their dropped and refused frames; its other fields
+/// stay 0.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct QueueTotal {
+    pub frames: u64,
+    pub queued_sum: u64,
+    pub queued_max: u64,
+    pub received: u64,
+    pub rendered: u64,
+    pub dropped: u64,
+    pub refused: u64,
+}
+
 /// An opaque libobs pointer (a source, a `gs_timer_t`, a
 /// `gs_timer_range_t`) as an address. 0 is NULL.
 pub type Handle = usize;
@@ -109,6 +138,11 @@ pub trait Host {
     fn is_async_video(&self, source: Handle) -> bool;
     /// `obs_source_get_last_async_ts`.
     fn last_async_ts(&self, source: Handle) -> u64;
+    /// `obs_source_profiler_async_counters` (#5992): the frame queue
+    /// counters of an async video source, `None` for any other source.
+    fn async_counters(&self, _source: Handle) -> Option<AsyncCounters> {
+        None
+    }
     /// The "GPU Timers were disjoint, discarding samples." warning.
     fn warn_disjoint(&self);
     /// `profile_start` / `profile_end` of `source_profiler_frame_collect`.
@@ -193,6 +227,8 @@ pub struct SourceTotal {
     pub gpu_frames: u64,
     pub gpu_sum: u64,
     pub gpu_max: u64,
+    /// The frame queue (#5992); `None` without an async video source.
+    pub queue: Option<QueueTotal>,
     /// The source was removed during the run.
     pub removed: bool,
 }
@@ -205,6 +241,10 @@ pub struct RunResults {
     pub frames: u64,
     pub plugins: Vec<PluginTotal>,
     pub sources: Vec<SourceTotal>,
+    /// The frame rate at the run's start, for the fps of a source's frame
+    /// queue (#5992); 0/0 before a video reset.
+    pub fps_num: u64,
+    pub fps_den: u64,
 }
 
 /// [`RunStatus`] as the JSON object of `source_profiler_run_status`.
@@ -414,6 +454,9 @@ struct Run {
     gpu: bool,
     /// Profiled frames that end a timed run; 0 runs until stopped.
     target: u64,
+    /// The frame rate at the start (#5992).
+    fps_num: u64,
+    fps_den: u64,
     plugins: Totals,
     sources: Vec<RunSource>,
     /// The run slot of each source that has samples and is not removed.
@@ -484,6 +527,8 @@ impl Run {
             frames,
             plugins,
             sources,
+            fps_num: self.fps_num,
+            fps_den: self.fps_den,
         }
     }
 }
@@ -506,6 +551,8 @@ pub struct PluginTotal {
     pub gpu_frames: u64,
     pub gpu_sum: u64,
     pub gpu_max: u64,
+    /// The frame queue (#5992); `None` without an async video source.
+    pub queue: Option<QueueTotal>,
 }
 
 /// The block [`SourceProfiler::free`] writes at `obs_shutdown()`: a header
@@ -1145,6 +1192,8 @@ impl SourceProfiler {
                     active: false,
                     gpu: false,
                     target: 0,
+                    fps_num: 0,
+                    fps_den: 0,
                     plugins: Totals {
                         frames: 0,
                         slots: Vec::new(),
@@ -1624,6 +1673,8 @@ impl SourceProfiler {
                 active: true,
                 gpu,
                 target,
+                fps_num: num,
+                fps_den: den,
                 ..Run::default()
             };
         }
