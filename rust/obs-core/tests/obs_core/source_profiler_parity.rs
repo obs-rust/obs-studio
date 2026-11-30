@@ -206,9 +206,13 @@ impl Host for Fake {
         Some(read)
     }
     fn audio_counters(&self, source: Handle) -> Option<AudioCounters> {
-        // As the libobs host: a source with audio, with an audio output.
+        // As the libobs host: an input source with audio, with an audio
+        // output; a filter has none (#6015).
         let rate = self.audio_rate.get();
-        if rate == 0 || !self.audio_sources.borrow().contains(&source) {
+        if rate == 0
+            || !self.audio_sources.borrow().contains(&source)
+            || self.audio_filters.borrow().contains_key(&source)
+        {
             return None;
         }
         let mut counters = self
@@ -1385,6 +1389,33 @@ fn parity_audio_filters_in_a_run_and_the_totals() {
             .any(|s| s.audio_filter.is_some_and(|f| f.calls != 0));
     }
     assert!(filter_seen, "a run had audio filter time");
+    pair.free_and_compare("the last op");
+}
+
+#[test]
+fn parity_a_filter_with_audio_has_no_audio_queue() {
+    // Source 0 has audio and becomes a filter with filter_audio (#6015):
+    // from then on it has audio filter time and no audio queue.
+    let ops = vec![
+        Op::RunStart(false, 0),
+        Op::Audio(0, [480, 0, 0, 0]),
+        frame_all(3, 40, None),
+        frame_all(3, 40, None),
+        Op::AudioFilter(0, [1_000, 2, 500]),
+        frame_all(3, 40, None),
+        Op::Audio(0, [960, 10, 96, 1]),
+        Op::AudioFilter(0, [3_000, 4, 900]),
+        frame_all(3, 40, None),
+        frame_all(3, 40, None),
+        Op::RunStop,
+    ];
+    let _guard = ORACLE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut pair = Pair::new(30, 1);
+    pair.compare("the first video reset");
+    for (n, op) in ops.iter().enumerate() {
+        pair.run(op);
+        pair.compare(&format!("op {n}: {op:?}"));
+    }
     pair.free_and_compare("the last op");
 }
 

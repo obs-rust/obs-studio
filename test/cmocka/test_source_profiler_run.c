@@ -476,6 +476,10 @@ static void a_run_counts_the_time_in_an_audio_filter(void **state)
 	assert_true(number_after(row, "\"audio_filter_calls\":") >= 1);
 	assert_true(number_after(row, "\"audio_filter_max_ns\":") >= (long long)FILTER_WAIT_NS);
 	assert_true(number_after(row, "\"audio_filter_ns\":") > 0);
+	/* A filter has no audio queue of its own: the source's audio waits in
+	 * the source's buffer (#6015) */
+	const char *queue = strstr(row, "\"audio_queued_max_ns\":");
+	assert_true(!queue || queue > end);
 	/* A source that is not a filter has no audio filter fields */
 	const char *item_row = strstr(results, "{\"name\":\"run audio item\"");
 	assert_non_null(item_row);
