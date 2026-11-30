@@ -127,6 +127,7 @@ pub mod source_type_lookup;
 pub mod source_update;
 pub mod source_update_properties;
 pub mod source_video_render;
+pub mod source_video_render_draws;
 pub mod source_video_tick;
 pub mod source_video_tick_callbacks;
 pub mod source_video_tick_entry;

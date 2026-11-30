@@ -144,7 +144,7 @@
 #include "libobs/obs-source-type-info-fields.c.h"
 #include "libobs/obs-source-update-fields.c.h"
 #include "libobs/obs-source-update-properties-fields.c.h"
-#include "libobs/obs-source-video-render-draws.c.h"
+#include "libobs/obs-source-video-render-draws-fields.c.h"
 #include "libobs/obs-source-video-render-fields.c.h"
 #include "libobs/obs-source-video-tick-callbacks-fields.c.h"
 #include "libobs/obs-source-video-tick-entry-fields.c.h"
