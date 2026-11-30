@@ -589,6 +589,14 @@ not get a line.
   add a GPU part. OpenGL and Direct3D 11; the Metal renderer has no GPU
   timers. *All*, pending merge. Issue
   [#5957](https://github.com/obs-rust/obs-studio/issues/5957).
+- **Video frame queues per plugin and source.** A profiler run shows, for
+  each source that sends its own frames (NDI, media, capture cards), how
+  many frames waited to be drawn, how many were skipped or turned away
+  because the queue was full, and the frame rates it sent and that were
+  drawn. Plugin Manager → Performance has Max queued and Dropped columns;
+  obs-websocket and obs-mcp results have the fields, and the plugin totals
+  at exit name dropped and refused frames. *All*, pending merge. Issue
+  [#5992](https://github.com/obs-rust/obs-studio/issues/5992).
 - **GPU time of each source on OpenGL.** The per-source profiler's GPU
   timing (for example in a source profiler dock) now gives each source's
   GPU render time with the OpenGL renderer too; before, it was always 0

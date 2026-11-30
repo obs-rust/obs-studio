@@ -2017,6 +2017,54 @@ async def wait_profiler_finished(c, timeout, seen=0):
     return None
 
 
+async def profiler_queue_run(c, server):
+    """The frame queue of an async video source (obs-rust/obs-studio#5992):
+    a media source playing a short clip has the queue fields; the color
+    source has none. Needs a host ffmpeg to make the clip."""
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        print("  (no ffmpeg: profiler frame queue check skipped)", flush=True)
+        return
+    clip = os.path.join(server.home, "profiler-clip.mkv")
+    subprocess.run([ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
+                    "-f", "lavfi", "-i", "testsrc2=s=320x180:r=30:d=10",
+                    "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p",
+                    clip], check=True)
+    r = await c.request("CreateInput", {
+        "sceneName": "T4Profiler", "inputName": "T4ProfilerClip",
+        "inputKind": "ffmpeg_source",
+        "inputSettings": {"is_local_file": True, "local_file": clip, "looping": True}})
+    check("profiler:media clip added", resp_status(r).get("code") == STATUS_SUCCESS,
+          json.dumps(r)[:300])
+    await asyncio.sleep(1.0)
+    seen = len(profiler_finished_events(c))
+    code, data = await profiler_vendor(c, "StartSourceProfilerRun", {"seconds": 2})
+    check("profiler:a 2 s run with the clip starts",
+          code == STATUS_SUCCESS and data.get("started") is True, f"code={code} data={data}")
+    finished = await wait_profiler_finished(c, timeout=15.0, seen=seen)
+    check("profiler:the clip run finishes", finished is not None,
+          f"events={c.events('VendorEvent')}")
+    code, data = await profiler_vendor(c, "GetSourceProfilerRunResults")
+    sources = data.get("sources", [])
+    clip_row = next((s for s in sources if s.get("name") == "T4ProfilerClip"), {})
+    color_row = next((s for s in sources if s.get("name") == "T4ProfilerColor"), {})
+    keys = ("queue_avg_milli", "queue_max", "dropped_frames", "refused_frames",
+            "input_fps_milli", "rendered_fps_milli")
+    check("profiler:the media source has its frame queue",
+          code == STATUS_SUCCESS and all(isinstance(clip_row.get(k), int) for k in keys)
+          and clip_row.get("input_fps_milli", 0) > 0,
+          json.dumps(clip_row)[:600])
+    check("profiler:the color source has no frame queue",
+          bool(color_row) and "queue_max" not in color_row, json.dumps(color_row)[:400])
+    plugin = next((p for p in data.get("plugins", [])
+                   if p.get("plugin") == clip_row.get("plugin")), {})
+    check("profiler:the media plugin has its queue",
+          all(isinstance(plugin.get(k), int)
+              for k in ("queue_max", "dropped_frames", "refused_frames")),
+          json.dumps(plugin)[:400])
+    print(f"profiler: clip run results {json.dumps(clip_row)}")
+
+
 async def test_source_profiler_vendor(server):
     c, _ = await new_identified_client()
     try:
@@ -2091,6 +2139,8 @@ async def test_source_profiler_vendor(server):
                   and isinstance(peak, int) and avg <= peak,
                   json.dumps(data)[:800])
             print(f"profiler: GPU run results {json.dumps(data)}")
+
+        await profiler_queue_run(c, server)
 
         code, data = await profiler_vendor(c, "StartSourceProfilerRun",
                                            {"seconds": -1})

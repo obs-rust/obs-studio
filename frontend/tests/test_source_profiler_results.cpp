@@ -195,6 +195,10 @@ static void text_cases()
 	check(SourceProfilerMsText(1245000) == "1.25", "half rounds up");
 	check(SourceProfilerMsText(4999) == "0.00", "below half a hundredth");
 
+	check(SourceProfilerMilliText(59940) == "59.94", "thousandths with 2 decimals");
+	check(SourceProfilerMilliText(2335) == "2.34", "thousandths: half rounds up");
+	check(SourceProfilerMilliText(0) == "0.00", "thousandths: zero");
+
 	check(SourceProfilerTimeLeftText(252) == "4:12", "minutes and seconds");
 	check(SourceProfilerTimeLeftText(5) == "0:05", "seconds padded");
 	check(SourceProfilerTimeLeftText(1800) == "30:00", "whole minutes");

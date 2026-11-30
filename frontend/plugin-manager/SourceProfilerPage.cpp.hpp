@@ -2,7 +2,17 @@
 
 namespace {
 
-enum Column { ColumnName, ColumnRenderAvg, ColumnRenderMax, ColumnGpuAvg, ColumnTickAvg, ColumnLate, ColumnCount };
+enum Column {
+	ColumnName,
+	ColumnRenderAvg,
+	ColumnRenderMax,
+	ColumnGpuAvg,
+	ColumnQueueMax,
+	ColumnDropped,
+	ColumnTickAvg,
+	ColumnLate,
+	ColumnCount
+};
 
 /* A proc of docs/source-profiler.md with an "out string json". */
 std::string ProfilerJson(const char *proc)
@@ -24,10 +34,47 @@ void SetTimes(QTreeWidgetItem *item, const SourceProfilerTimes &times)
 	/* A row without GPU frames, in a run where other rows have them */
 	item->setText(ColumnGpuAvg, times.gpuAvgNs ? QString::fromStdString(SourceProfilerMsText(*times.gpuAvgNs))
 						   : QString::fromUtf8("\u2013"));
+	/* The frame queue (#5992): a row that is not an async source shows a dash */
+	const QString dash = QString::fromUtf8("\u2013");
+	item->setText(ColumnQueueMax,
+		      times.queue ? QLocale().toString(static_cast<qulonglong>(times.queue->max)) : dash);
+	if (times.queue) {
+		const qulonglong dropped = qulonglong{times.queue->dropped} + qulonglong{times.queue->refused};
+		item->setText(ColumnDropped, QLocale().toString(dropped));
+	} else {
+		item->setText(ColumnDropped, dash);
+	}
 	item->setText(ColumnTickAvg, QString::fromStdString(SourceProfilerMsText(times.tickAvgNs)));
 	item->setText(ColumnLate, QLocale().toString(static_cast<qulonglong>(times.lateFrames)));
 	for (int column = ColumnRenderAvg; column < ColumnCount; column++) {
 		item->setTextAlignment(column, Qt::AlignRight | Qt::AlignVCenter);
+	}
+}
+
+/* A source row's frame queue in detail (#5992) */
+QString QueueToolTip(const SourceProfilerQueue &queue)
+{
+	return QTStr("PluginManager.Performance.Queue.ToolTip")
+		.arg(QString::fromStdString(SourceProfilerMilliText(queue.inputFpsMilli)),
+		     QString::fromStdString(SourceProfilerMilliText(queue.renderedFpsMilli)),
+		     QString::fromStdString(SourceProfilerMilliText(queue.avgMilli)),
+		     QLocale().toString(static_cast<qulonglong>(queue.dropped)),
+		     QLocale().toString(static_cast<qulonglong>(queue.refused)));
+}
+
+/* A source's row under its plugin: "(removed)" for a removed source, and
+ * the frame queue in detail as the name's tooltip (#5992). */
+void AddSourceRow(QTreeWidgetItem *parent, const SourceProfilerSourceRow &source)
+{
+	auto *child = new QTreeWidgetItem(parent);
+	QString name = QString::fromStdString(source.name);
+	if (source.removed) {
+		name = QTStr("PluginManager.Performance.Removed").arg(name);
+	}
+	child->setText(ColumnName, name);
+	SetTimes(child, source.times);
+	if (source.times.queue) {
+		child->setToolTip(ColumnName, QueueToolTip(*source.times.queue));
 	}
 }
 
@@ -80,11 +127,14 @@ SourceProfilerPage::SourceProfilerPage(std::map<std::string, std::string> names,
 	table->setHeaderLabels(
 		{QTStr("PluginManager.Performance.Column.Plugin"), QTStr("PluginManager.Performance.Column.RenderAvg"),
 		 QTStr("PluginManager.Performance.Column.RenderMax"), QTStr("PluginManager.Performance.Column.GpuAvg"),
+		 QTStr("PluginManager.Performance.Column.QueueMax"), QTStr("PluginManager.Performance.Column.Dropped"),
 		 QTStr("PluginManager.Performance.Column.TickAvg"), QTStr("PluginManager.Performance.Column.Late")});
 	QTreeWidgetItem *header = table->headerItem();
 	header->setToolTip(ColumnRenderAvg, QTStr("PluginManager.Performance.Column.RenderAvg.ToolTip"));
 	header->setToolTip(ColumnRenderMax, QTStr("PluginManager.Performance.Column.RenderMax.ToolTip"));
 	header->setToolTip(ColumnGpuAvg, QTStr("PluginManager.Performance.Column.GpuAvg.ToolTip"));
+	header->setToolTip(ColumnQueueMax, QTStr("PluginManager.Performance.Column.QueueMax.ToolTip"));
+	header->setToolTip(ColumnDropped, QTStr("PluginManager.Performance.Column.Dropped.ToolTip"));
 	header->setToolTip(ColumnTickAvg, QTStr("PluginManager.Performance.Column.TickAvg.ToolTip"));
 	header->setToolTip(ColumnLate, QTStr("PluginManager.Performance.Column.Late.ToolTip"));
 	for (int column = ColumnRenderAvg; column < ColumnCount; column++) {
@@ -99,6 +149,8 @@ SourceProfilerPage::SourceProfilerPage(std::map<std::string, std::string> names,
 		table->header()->setSectionResizeMode(column, QHeaderView::ResizeToContents);
 	}
 	table->setColumnHidden(ColumnGpuAvg, true);
+	table->setColumnHidden(ColumnQueueMax, true);
+	table->setColumnHidden(ColumnDropped, true);
 	layout->addWidget(table, 1);
 
 	// 7. The cost notice.
@@ -229,6 +281,8 @@ void SourceProfilerPage::showResults(const SourceProfilerResults &results)
 	int scroll = table->verticalScrollBar()->value();
 	table->clear();
 	table->setColumnHidden(ColumnGpuAvg, !results.valid || !results.hasGpu);
+	table->setColumnHidden(ColumnQueueMax, !results.valid || !results.hasQueue);
+	table->setColumnHidden(ColumnDropped, !results.valid || !results.hasQueue);
 	if (!results.valid) {
 		return;
 	}
@@ -241,13 +295,7 @@ void SourceProfilerPage::showResults(const SourceProfilerResults &results)
 		SetTimes(item, plugin.times);
 
 		for (const SourceProfilerSourceRow &source : plugin.sources) {
-			auto *child = new QTreeWidgetItem(item);
-			QString name = QString::fromStdString(source.name);
-			if (source.removed) {
-				name = QTStr("PluginManager.Performance.Removed").arg(name);
-			}
-			child->setText(ColumnName, name);
-			SetTimes(child, source.times);
+			AddSourceRow(item, source);
 		}
 		item->setExpanded(expanded.contains(key));
 	}
