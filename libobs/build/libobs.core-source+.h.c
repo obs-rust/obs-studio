@@ -94,6 +94,7 @@
 #include "libobs/obs-source-filter-count-fields.c.h"
 #include "libobs/obs-source-filter-draw-fields.c.h"
 #include "libobs/obs-source-filter-index-fields.c.h"
+#include "libobs/obs-source-filter-name-fields.c.h"
 #include "libobs/obs-source-filter-relationship-fields.c.h"
 #include "libobs/obs-source-filter-remove-fields.c.h"
 #include "libobs/obs-source-filter-set-order-fields.c.h"

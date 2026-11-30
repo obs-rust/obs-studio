@@ -311,26 +311,6 @@ _Static_assert(OBS_SOURCE_DUPLICATE_DUP_COPY == OBS_SCENE_DUP_COPY, "OBS_SCENE_D
 _Static_assert(OBS_SOURCE_DUPLICATE_DUP_PRIVATE_REFS == OBS_SCENE_DUP_PRIVATE_REFS, "OBS_SCENE_DUP_PRIVATE_REFS");
 _Static_assert(OBS_SOURCE_DUPLICATE_DUP_PRIVATE_COPY == OBS_SCENE_DUP_PRIVATE_COPY, "OBS_SCENE_DUP_PRIVATE_COPY");
 
-char *get_new_filter_name(obs_source_t *dst, const char *name)
-{
-	struct dstr new_name = {0};
-	int inc = 0;
-
-	dstr_copy(&new_name, name);
-
-	for (;;) {
-		obs_source_t *existing_filter = obs_source_get_filter_by_name(dst, new_name.array);
-		if (!existing_filter)
-			break;
-
-		obs_source_release(existing_filter);
-
-		dstr_printf(&new_name, "%s %d", name, obs_source_duplicate_filter_number(++inc));
-	}
-
-	return new_name.array;
-}
-
 static inline void obs_source_frame_decref(struct obs_source_frame *frame)
 {
 	if (os_atomic_dec_long(&frame->refs) == 0)
@@ -683,11 +663,6 @@ _Static_assert(OBS_SOURCE_FILTER_CHAIN_MOVE_UP == OBS_ORDER_MOVE_UP, "OBS_ORDER_
 _Static_assert(OBS_SOURCE_FILTER_CHAIN_MOVE_DOWN == OBS_ORDER_MOVE_DOWN, "OBS_ORDER_MOVE_DOWN");
 _Static_assert(OBS_SOURCE_FILTER_CHAIN_MOVE_TOP == OBS_ORDER_MOVE_TOP, "OBS_ORDER_MOVE_TOP");
 _Static_assert(OBS_SOURCE_FILTER_CHAIN_MOVE_BOTTOM == OBS_ORDER_MOVE_BOTTOM, "OBS_ORDER_MOVE_BOTTOM");
-
-bool filter_compatible(obs_source_t *source, obs_source_t *filter)
-{
-	return obs_source_filter_chain_compatible(source->info.output_flags, filter->info.output_flags);
-}
 
 void reorder_filter_targets(obs_source_t *source)
 {

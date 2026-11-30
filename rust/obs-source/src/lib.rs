@@ -118,6 +118,9 @@
 //! `obs_source_filter_remove_refless()`, `move_filter_dir()` and
 //! `obs_source_restore_filters()` (compatibility, the add gates and
 //! targets, the moves and the restore match);
+//! `libobs/obs-source-filter-name.c.h`, `get_new_filter_name()` and
+//! `filter_compatible()` (the by-name lookups, their releases and the
+//! field reads stay in a C fields adapter);
 //! `libobs/obs-source-filter-draw.c.h`, `render_filter_bypass()` and
 //! `render_filter_tex()` behind their hidden wrappers (every graphics call
 //! and the target's render stay in a C fields adapter);
@@ -304,7 +307,7 @@
 //! [`audio_output`], [`audio_place`],
 //! [`audio_render_plan`], [`audio_render_steps`], [`audio_timing`], [`audio_volume_apply`],
 //! [`color_space`], [`conversion_plan`], [`convert_render`], [`deinterlace`], [`deinterlace_draw`],
-//! [`deinterlace_pacing`], [`deinterlace_select`], [`draw_plan`], [`source_draw`], [`filter_backup`], [`frame_copy`], [`media_admission`], [`monitoring`], [`muted_volume`], [`own_clock_drift`] (new code with no C original, #4182), [`ptm_gate`], [`render_route`], [`set_name`], [`size_route`], [`source_duplicate`], [`source_filter_chain`],
+//! [`deinterlace_pacing`], [`deinterlace_select`], [`draw_plan`], [`source_draw`], [`filter_backup`], [`filter_name`], [`frame_copy`], [`media_admission`], [`monitoring`], [`muted_volume`], [`own_clock_drift`] (new code with no C original, #4182), [`ptm_gate`], [`render_route`], [`set_name`], [`size_route`], [`source_duplicate`], [`source_filter_chain`],
 //! [`transition_access`], [`transition_audio`], [`transition_clock`], [`transition_load`], [`transition_render`],
 //! [`transition_sample_time`], [`transition_settings`], [`transition_size`],
 //! [`transition_slots`],
@@ -379,6 +382,7 @@ pub mod filter_backup;
 pub mod filter_count;
 pub mod filter_draw;
 pub mod filter_index;
+pub mod filter_name;
 pub mod filter_relationship_getters;
 pub mod filter_remove;
 pub mod filter_set_order;

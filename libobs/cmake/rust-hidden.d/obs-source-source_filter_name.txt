@@ -1,0 +1,6 @@
+# obs-source-filter-name.c.h (#5978): get_new_filter_name() and
+# filter_compatible(), called by the filter copies and obs_source_filter_add()
+# inside libobs. Declared in obs-internal.h without EXPORT, so the shims stay
+# hidden.
+filter_compatible
+get_new_filter_name

@@ -114,6 +114,8 @@ mod filter_draw;
 mod filter_draw_parity;
 mod filter_index;
 mod filter_index_parity;
+mod filter_name;
+mod filter_name_parity;
 mod filter_relationship_getters;
 mod filter_relationship_getters_parity;
 mod filter_remove;
