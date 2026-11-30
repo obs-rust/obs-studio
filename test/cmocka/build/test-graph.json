@@ -19770,6 +19770,21 @@
       ],
       "requires": "HAVE_LIBOBS_RUST_STATIC"
     },
+    "test_source_reorder_filter_targets": {
+      "sources": [
+        "test/cmocka/test_source_reorder_filter_targets.c"
+      ],
+      "libraries": [
+        "OBS::libobs",
+        "OBS::caption",
+        "Uthash::Uthash",
+        "OBS::native-test-cmocka",
+        {
+          "name": "OBS::w32-pthreads",
+          "requires": "OS_WINDOWS"
+        }
+      ]
+    },
     "test_source_replace_missing_file": {
       "sources": [
         "test/cmocka/test_source_replace_missing_file.c"
@@ -31917,6 +31932,12 @@
     "test_source_render_route_steps_rust": {
       "target": "test_source_render_route_steps_rust",
       "requires": "HAVE_LIBOBS_RUST_STATIC"
+    },
+    "test_source_reorder_filter_targets": {
+      "target": "test_source_reorder_filter_targets",
+      "command": [
+        "${target}"
+      ]
     },
     "test_source_replace_missing_file": {
       "target": "test_source_replace_missing_file",
