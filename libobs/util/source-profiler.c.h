@@ -28,6 +28,9 @@ struct frame_sample {
 	bool has_queue;
 	struct obs_source_async_counters queue;
 	uint64_t queue_drawn;
+	/* A source with audio's audio counters after this frame's tick (#5996) */
+	bool has_audio;
+	struct obs_source_audio_counters audio;
 };
 
 /* The rate limit of one late line (#5903): the collection that wrote the
@@ -65,6 +68,10 @@ struct source_samples {
 	bool has_queue_last;
 	struct obs_source_async_counters queue_last;
 	uint64_t queue_last_drawn;
+	/* The audio counters of the last collected frame, or of the first
+	 * tick (#5996) */
+	bool has_audio_last;
+	struct obs_source_audio_counters audio_last;
 
 	UT_hash_handle hh;
 };
@@ -184,6 +191,14 @@ struct plugin_total {
 	uint64_t queue_max;
 	uint64_t queue_dropped;
 	uint64_t queue_refused;
+	/* The audio queue (#5996), in ns: a source with audio was collected,
+	 * its highest buffered audio, and the buffering added, the audio
+	 * dropped and the restarts */
+	bool has_audio;
+	uint64_t audio_queued_max;
+	uint64_t audio_buffering;
+	uint64_t audio_dropped;
+	uint64_t audio_restarts;
 	/* A sample of the plugin was collected: it gets a line */
 	bool seen;
 	/* The sums of the frame being collected */
@@ -226,6 +241,16 @@ struct run_source {
 	uint64_t queue_rendered;
 	uint64_t queue_dropped;
 	uint64_t queue_refused;
+	/* The audio queue (#5996), in ns: the frames it was collected in, the
+	 * buffered audio summed and the highest, and the rest as in
+	 * plugin_total */
+	bool has_audio;
+	uint64_t audio_frames;
+	uint64_t audio_queued_sum;
+	uint64_t audio_queued_max;
+	uint64_t audio_buffering;
+	uint64_t audio_dropped;
+	uint64_t audio_restarts;
 	/* The source was removed during the run */
 	bool removed;
 };
@@ -516,6 +541,21 @@ static inline bool is_async_video_source(const struct obs_source *source)
 	return (source->info.output_flags & OBS_SOURCE_ASYNC_VIDEO) == OBS_SOURCE_ASYNC_VIDEO;
 }
 
+/* A source with its own audio, not a scene or a transition that mixes
+ * others' (#5996) */
+static inline bool is_audio_input_source(const struct obs_source *source)
+{
+	const uint32_t flags = source->info.output_flags;
+	return (flags & OBS_SOURCE_AUDIO) != 0 && (flags & OBS_SOURCE_COMPOSITE) == 0;
+}
+
+/* The audio output's sample rate, 0 without one (#5996) */
+static inline uint32_t audio_sample_rate(void)
+{
+	audio_t *audio = obs_get_audio();
+	return audio ? audio_output_get_sample_rate(audio) : 0;
+}
+
 /* The slot of a source's plugin, found once when its samples are created,
  * so a collection allocates nothing (#5936). */
 static size_t plugin_slot(const char *plugin)
@@ -585,6 +625,49 @@ static bool queue_frame_take(struct source_samples *smps, const struct frame_sam
 	smps->queue_last = now;
 	smps->queue_last_drawn = smp->queue_drawn;
 	return true;
+}
+
+/* One collected frame of a source's audio queue (#5996), in ns: the audio
+ * buffered, and the buffering added, the audio dropped and the restarts
+ * since the frame before. */
+struct audio_frame {
+	uint64_t queued;
+	uint64_t buffering;
+	uint64_t dropped;
+	uint64_t restarts;
+};
+
+/* The audio frame of a collected sample: the differences to the last one,
+ * which it then replaces, at the sample rate. The totals wrap at 2^32.
+ * False for a source without audio. */
+static bool audio_frame_take(struct source_samples *smps, const struct frame_sample *smp, struct audio_frame *out)
+{
+	if (!smp->has_audio)
+		return false;
+	const struct obs_source_audio_counters now = smp->audio;
+	const struct obs_source_audio_counters before = smps->has_audio_last ? smps->audio_last : now;
+	const uint64_t rate = now.sample_rate;
+	out->queued = util_mul_div64(now.queued, 1000000000ULL, rate);
+	out->buffering = (uint64_t)(uint32_t)(now.buffering_ms - before.buffering_ms) * 1000000ULL;
+	out->dropped = util_mul_div64((uint32_t)(now.dropped - before.dropped), 1000000000ULL, rate);
+	out->restarts = (uint32_t)(now.restarts - before.restarts);
+	smps->has_audio_last = true;
+	smps->audio_last = now;
+	return true;
+}
+
+/* A plugin's audio queue: the highest buffered audio, the rest summed */
+static void plugin_totals_add_audio(struct totals_set *set, size_t slot, const struct audio_frame *audio)
+{
+	if (!audio || slot >= set->slots.num)
+		return;
+	struct plugin_total *total = &set->slots.array[slot];
+	total->has_audio = true;
+	if (audio->queued > total->audio_queued_max)
+		total->audio_queued_max = audio->queued;
+	total->audio_buffering += audio->buffering;
+	total->audio_dropped += audio->dropped;
+	total->audio_restarts += audio->restarts;
 }
 
 /* A plugin's frame queue: the highest queue, the dropped and refused frames */
@@ -691,6 +774,21 @@ static size_t run_source_slot(const struct source_samples *smps)
 	return handle->idx;
 }
 
+static void run_source_add_audio(size_t idx, const struct audio_frame *audio)
+{
+	if (!audio || idx >= run_sources.num)
+		return;
+	struct run_source *src = &run_sources.array[idx];
+	src->has_audio = true;
+	src->audio_frames++;
+	src->audio_queued_sum += audio->queued;
+	if (audio->queued > src->audio_queued_max)
+		src->audio_queued_max = audio->queued;
+	src->audio_buffering += audio->buffering;
+	src->audio_dropped += audio->dropped;
+	src->audio_restarts += audio->restarts;
+}
+
 static void run_source_add_queue(size_t idx, const struct queue_frame *queue)
 {
 	if (!queue || idx >= run_sources.num)
@@ -778,7 +876,7 @@ static void plugin_totals_write(void)
 	for (size_t i = 0; i < order.num; i++)
 		any_gpu = any_gpu || order.array[i]->gpu_frames;
 
-	char line[640];
+	char line[800];
 	snprintf(line, sizeof(line), "Source profiler: plugin totals over %" PRIu64 " profiled frame%s (CPU time%s)",
 		 frames, frames == 1 ? "" : "s", any_gpu ? ", GPU time where measured" : "");
 	blog(LOG_INFO, "%s", line);
@@ -801,11 +899,20 @@ static void plugin_totals_write(void)
 		if (total->has_queue && (total->queue_dropped || total->queue_refused))
 			snprintf(queue, sizeof(queue), ", %" PRIu64 " dropped and %" PRIu64 " refused frames",
 				 total->queue_dropped, total->queue_refused);
+		/* The audio queue (#5996), when buffering was added, audio dropped
+		 * or restarted */
+		char audio[160] = "";
+		if (total->has_audio && (total->audio_buffering || total->audio_dropped || total->audio_restarts))
+			snprintf(audio, sizeof(audio),
+				 ", audio: %" PRIu64 ".%02" PRIu64 " ms buffering added, %" PRIu64 ".%02" PRIu64
+				 " ms dropped, %" PRIu64 " restart%s",
+				 TOTALS_MS(total->audio_buffering), TOTALS_MS(total->audio_dropped),
+				 total->audio_restarts, total->audio_restarts == 1 ? "" : "s");
 		snprintf(line, sizeof(line),
 			 "  %s: render %" PRIu64 ".%02" PRIu64 " ms per frame (max %" PRIu64 ".%02" PRIu64
-			 " ms)%s, tick %" PRIu64 ".%02" PRIu64 " ms per frame, %" PRIu64 " late frame%s%s",
+			 " ms)%s, tick %" PRIu64 ".%02" PRIu64 " ms per frame, %" PRIu64 " late frame%s%s%s",
 			 total->plugin, TOTALS_MS(render), TOTALS_MS(total->render_max), gpu, TOTALS_MS(tick),
-			 total->late_frames, total->late_frames == 1 ? "" : "s", queue);
+			 total->late_frames, total->late_frames == 1 ? "" : "s", queue, audio);
 		blog(LOG_INFO, "%s", line);
 	}
 	da_free(order);
@@ -884,6 +991,19 @@ static void json_cat_source_queue(struct dstr *out, const struct run_source *src
 	json_cat_u64(out, ",\"refused_frames\":", src->queue_refused);
 	json_cat_u64(out, ",\"input_fps_milli\":", queue_rate_milli(src->queue_received, src->queue_frames));
 	json_cat_u64(out, ",\"rendered_fps_milli\":", queue_rate_milli(src->queue_rendered, src->queue_frames));
+}
+
+/* The audio queue fields (#5996), in ns: a source's average and highest
+ * buffered audio, a plugin's highest only, and both the rest */
+static void json_cat_audio(struct dstr *out, bool source, uint64_t avg, uint64_t max, uint64_t buffering,
+			   uint64_t dropped, uint64_t restarts)
+{
+	if (source)
+		json_cat_u64(out, ",\"audio_queued_avg_ns\":", avg);
+	json_cat_u64(out, ",\"audio_queued_max_ns\":", max);
+	json_cat_u64(out, ",\"audio_buffering_added_ns\":", buffering);
+	json_cat_u64(out, ",\"audio_dropped_ns\":", dropped);
+	json_cat_u64(out, ",\"audio_restarts\":", restarts);
 }
 
 static void json_cat_bool(struct dstr *out, const char *key, bool value)
@@ -1007,6 +1127,9 @@ char *source_profiler_run_results_json(void)
 			json_cat_u64(&json, ",\"dropped_frames\":", total->queue_dropped);
 			json_cat_u64(&json, ",\"refused_frames\":", total->queue_refused);
 		}
+		if (total->has_audio)
+			json_cat_audio(&json, false, 0, total->audio_queued_max, total->audio_buffering,
+				       total->audio_dropped, total->audio_restarts);
 		dstr_cat_ch(&json, '}');
 	}
 	da_free(plugins);
@@ -1035,6 +1158,10 @@ char *source_profiler_run_results_json(void)
 		json_cat_u64(&json, ",\"late_frames\":", src->late_frames);
 		if (src->has_queue)
 			json_cat_source_queue(&json, src);
+		if (src->has_audio)
+			json_cat_audio(&json, true, src->audio_frames ? src->audio_queued_sum / src->audio_frames : 0,
+				       src->audio_queued_max, src->audio_buffering, src->audio_dropped,
+				       src->audio_restarts);
 		json_cat_bool(&json, ",\"removed\":", src->removed);
 		dstr_cat_ch(&json, '}');
 	}
@@ -1223,8 +1350,11 @@ void source_profiler_frame_collect(void)
 		const bool has_gpu = gpu_valid && source_gpu(smps->key, smp, &gpu_ns);
 		struct queue_frame queue_frame;
 		const struct queue_frame *queue = queue_frame_take(smps, smp, &queue_frame) ? &queue_frame : NULL;
+		struct audio_frame audio_frame;
+		const struct audio_frame *audio = audio_frame_take(smps, smp, &audio_frame) ? &audio_frame : NULL;
 		plugin_totals_add(&session_totals, smps->plugin_slot, late_times, late_now, has_gpu, gpu_ns);
 		plugin_totals_add_queue(&session_totals, smps->plugin_slot, queue);
+		plugin_totals_add_audio(&session_totals, smps->plugin_slot, audio);
 		if (run_is_active) {
 			/* GPU time only in a run with GPU timing: after a GPU run,
 			 * timing ends a collection late, and that one counts for
@@ -1233,8 +1363,10 @@ void source_profiler_frame_collect(void)
 			plugin_totals_add(&run_totals, run_plugin_slot(smps->plugin_slot), late_times, late_now,
 					  run_has_gpu, gpu_ns);
 			plugin_totals_add_queue(&run_totals, run_plugin_slot(smps->plugin_slot), queue);
+			plugin_totals_add_audio(&run_totals, run_plugin_slot(smps->plugin_slot), audio);
 			run_source_add(run_source_slot(smps), late_times, late_now, run_has_gpu, gpu_ns);
 			run_source_add_queue(run_source_slot(smps), queue);
+			run_source_add_audio(run_source_slot(smps), audio);
 		}
 		collected_any = true;
 
@@ -1383,6 +1515,15 @@ void source_profiler_source_tick_end(obs_source_t *source, uint64_t start)
 		queue_drawn = obs_source_get_last_async_ts(source);
 	}
 
+	/* The audio queue (#5996); without an audio output none */
+	struct obs_source_audio_counters audio = {0};
+	bool has_audio = false;
+	if (is_audio_input_source(source)) {
+		obs_source_profiler_audio_counters(source, &audio);
+		audio.sample_rate = audio_sample_rate();
+		has_audio = audio.sample_rate != 0;
+	}
+
 	struct source_samples *smp = NULL;
 	HASH_FIND_PTR(hm_samples, &source, smp);
 	if (!smp) {
@@ -1393,6 +1534,8 @@ void source_profiler_source_tick_end(obs_source_t *source, uint64_t start)
 		smp->has_queue_last = has_queue;
 		smp->queue_last = queue;
 		smp->queue_last_drawn = queue_drawn;
+		smp->has_audio_last = has_audio;
+		smp->audio_last = audio;
 		HASH_ADD_PTR(hm_samples, key, smp);
 	} else {
 		/* Advance index here since tick happens first and only once
@@ -1405,6 +1548,8 @@ void source_profiler_source_tick_end(obs_source_t *source, uint64_t start)
 	frame->has_queue = has_queue;
 	frame->queue = queue;
 	frame->queue_drawn = queue_drawn;
+	frame->has_audio = has_audio;
+	frame->audio = audio;
 }
 
 uint64_t source_profiler_source_render_begin(gs_timer_t **timer)

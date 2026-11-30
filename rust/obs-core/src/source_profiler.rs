@@ -323,14 +323,15 @@ pub fn results_json(results: &RunResults) -> String {
         .iter()
         .map(|p| {
             format!(
-                "{{\"plugin\":{},\"render_avg_ns\":{},\"render_max_ns\":{}{},\"tick_avg_ns\":{},\"late_frames\":{}{}}}",
+                "{{\"plugin\":{},\"render_avg_ns\":{},\"render_max_ns\":{}{},\"tick_avg_ns\":{},\"late_frames\":{}{}{}}}",
                 json_string(&p.plugin),
                 avg(p.render_sum),
                 p.render_max,
                 gpu_json(p.gpu_frames, p.gpu_sum, p.gpu_max),
                 avg(p.tick_sum),
                 p.late_frames,
-                p.queue.map_or_else(String::new, |q| plugin_queue_json(&q))
+                p.queue.map_or_else(String::new, |q| plugin_queue_json(&q)),
+                p.audio.map_or_else(String::new, |a| audio_json(&a, false))
             )
         })
         .collect();
@@ -339,7 +340,7 @@ pub fn results_json(results: &RunResults) -> String {
         .iter()
         .map(|s| {
             format!(
-                "{{\"name\":{},\"plugin\":{},\"render_avg_ns\":{},\"render_max_ns\":{}{},\"tick_avg_ns\":{},\"late_frames\":{}{},\"removed\":{}}}",
+                "{{\"name\":{},\"plugin\":{},\"render_avg_ns\":{},\"render_max_ns\":{}{},\"tick_avg_ns\":{},\"late_frames\":{}{}{},\"removed\":{}}}",
                 json_string(&s.name),
                 json_string(&s.plugin),
                 avg(s.render_sum),
@@ -350,6 +351,7 @@ pub fn results_json(results: &RunResults) -> String {
                 s.queue.map_or_else(String::new, |q| {
                     source_queue_json(&q, results.fps_num, results.fps_den)
                 }),
+                s.audio.map_or_else(String::new, |a| audio_json(&a, true)),
                 s.removed
             )
         })
@@ -360,6 +362,24 @@ pub fn results_json(results: &RunResults) -> String {
         results.frames,
         plugins.join(","),
         sources.join(",")
+    )
+}
+
+/// The audio queue fields (#5996), in ns: a source's average and highest
+/// buffered audio, a plugin's highest only, and both the buffering added,
+/// the audio dropped and the restarts.
+fn audio_json(a: &AudioTotal, source: bool) -> String {
+    let avg = if source {
+        format!(
+            ",\"audio_queued_avg_ns\":{}",
+            a.queued_sum.checked_div(a.frames).unwrap_or(0)
+        )
+    } else {
+        String::new()
+    };
+    format!(
+        "{avg},\"audio_queued_max_ns\":{},\"audio_buffering_added_ns\":{},\"audio_dropped_ns\":{},\"audio_restarts\":{}",
+        a.queued_max, a.buffering_added, a.dropped, a.restarts
     )
 }
 
@@ -491,6 +511,7 @@ struct Collected {
     late: bool,
     gpu: Option<u64>,
     queue: Option<QueueFrame>,
+    audio: Option<AudioFrame>,
 }
 
 /// Adds one source's collected frame to the session's and the active run's
@@ -505,6 +526,7 @@ fn add_to_totals(
     let [tick, render] = c.times;
     totals.add(samples.plugin_slot, tick, render, c.late, c.gpu);
     totals.add_queue(samples.plugin_slot, c.queue);
+    totals.add_audio(samples.plugin_slot, c.audio);
     if run.active {
         // GPU time only in a run with GPU timing: after a GPU run, timing
         // ends a collection late, and that one counts for the next run.
@@ -512,10 +534,41 @@ fn add_to_totals(
         let slot = run.plugin(totals, samples.plugin_slot);
         run.plugins.add(slot, tick, render, c.late, gpu);
         run.plugins.add_queue(slot, c.queue);
+        run.plugins.add_audio(slot, c.audio);
         let idx = run.source(source, &samples.label);
         run.add_source(idx, tick, render, c.late, gpu);
         run.add_source_queue(idx, c.queue);
+        run.add_source_audio(idx, c.audio);
     }
+}
+
+/// One collected frame of a source's audio queue (#5996), in ns: the audio
+/// buffered, and the buffering added, the audio dropped and the restarts
+/// since the frame before.
+#[derive(Debug, Clone, Copy)]
+struct AudioFrame {
+    queued: u64,
+    buffering_added: u64,
+    dropped: u64,
+    restarts: u64,
+}
+
+/// The audio frame of a collected sample: the differences to `last`, which
+/// it then replaces, at the sample rate. The totals wrap at 2^32. `None`
+/// for a source without audio.
+fn audio_frame(last: &mut Option<AudioCounters>, now: Option<AudioCounters>) -> Option<AudioFrame> {
+    let counters = now?;
+    let before = last.unwrap_or(counters);
+    *last = Some(counters);
+    let rate = u64::from(counters.sample_rate);
+    let ns = |frames: u32| mul_div64(u64::from(frames), 1_000_000_000, rate);
+    Some(AudioFrame {
+        queued: ns(counters.queued),
+        buffering_added: u64::from(counters.buffering_ms.wrapping_sub(before.buffering_ms))
+            .wrapping_mul(1_000_000),
+        dropped: ns(counters.dropped.wrapping_sub(before.dropped)),
+        restarts: u64::from(counters.restarts.wrapping_sub(before.restarts)),
+    })
 }
 
 /// One collected frame of an async video source's frame queue (#5992):
@@ -649,6 +702,18 @@ impl Run {
         }
     }
 
+    fn add_source_audio(&mut self, idx: usize, audio: Option<AudioFrame>) {
+        if let (Some(s), Some(a)) = (self.sources.get_mut(idx), audio) {
+            let total = s.total.audio.get_or_insert_with(AudioTotal::default);
+            total.frames = total.frames.wrapping_add(1);
+            total.queued_sum = total.queued_sum.wrapping_add(a.queued);
+            total.queued_max = total.queued_max.max(a.queued);
+            total.buffering_added = total.buffering_added.wrapping_add(a.buffering_added);
+            total.dropped = total.dropped.wrapping_add(a.dropped);
+            total.restarts = total.restarts.wrapping_add(a.restarts);
+        }
+    }
+
     fn results(&self) -> RunResults {
         let (frames, plugins) = self.plugins.sorted();
         let mut sources: Vec<SourceTotal> = self.sources.iter().map(|s| s.total.clone()).collect();
@@ -737,8 +802,22 @@ pub fn totals_lines(frames: u64, totals: &[PluginTotal]) -> Vec<String> {
             .map_or_else(String::new, |q| {
                 format!(", {} dropped and {} refused frames", q.dropped, q.refused)
             });
+        // The audio queue (#5996), when buffering was added, audio dropped
+        // or restarted.
+        let audio = total
+            .audio
+            .filter(|a| a.buffering_added != 0 || a.dropped != 0 || a.restarts != 0)
+            .map_or_else(String::new, |a| {
+                format!(
+                    ", audio: {} ms buffering added, {} ms dropped, {} restart{}",
+                    ms(a.buffering_added),
+                    ms(a.dropped),
+                    a.restarts,
+                    plural(a.restarts)
+                )
+            });
         lines.push(format!(
-            "  {}: render {} ms per frame (max {} ms){gpu}, tick {} ms per frame, {} late frame{}{queue}",
+            "  {}: render {} ms per frame (max {} ms){gpu}, tick {} ms per frame, {} late frame{}{queue}{audio}",
             total.plugin,
             ms(total.render_sum / frames),
             ms(total.render_max),
@@ -816,6 +895,18 @@ impl Totals {
             total.queued_max = total.queued_max.max(q.queued);
             total.dropped = total.dropped.wrapping_add(q.dropped);
             total.refused = total.refused.wrapping_add(q.refused);
+        }
+    }
+
+    /// Adds one collected frame of a source's audio queue to its plugin
+    /// (#5996): the highest buffered audio, and the rest summed.
+    fn add_audio(&mut self, slot: usize, audio: Option<AudioFrame>) {
+        if let (Some(s), Some(a)) = (self.slots.get_mut(slot), audio) {
+            let total = s.total.audio.get_or_insert_with(AudioTotal::default);
+            total.queued_max = total.queued_max.max(a.queued);
+            total.buffering_added = total.buffering_added.wrapping_add(a.buffering_added);
+            total.dropped = total.dropped.wrapping_add(a.dropped);
+            total.restarts = total.restarts.wrapping_add(a.restarts);
         }
     }
 
@@ -1130,6 +1221,9 @@ pub struct FrameSample {
     /// An async video source's frame queue counters after this frame's
     /// tick, with its last drawn frame's timestamp (#5992).
     pub queue: Option<(AsyncCounters, u64)>,
+    /// A source with audio's audio counters after this frame's tick
+    /// (#5996).
+    pub audio: Option<AudioCounters>,
 }
 
 impl FrameSample {
@@ -1140,6 +1234,7 @@ impl FrameSample {
             render_timers: Vec::with_capacity(RENDER_TIMES_RESERVATION),
             render_self: Vec::with_capacity(RENDER_TIMES_RESERVATION),
             queue: None,
+            audio: None,
         }
     }
 }
@@ -1159,6 +1254,9 @@ pub struct SourceSamples {
     /// The frame queue counters of the last collected frame, or of the first
     /// tick: what the next collection takes its differences from (#5992).
     pub queue_last: Option<(AsyncCounters, u64)>,
+    /// The audio counters of the last collected frame, or of the first
+    /// tick (#5996).
+    pub audio_last: Option<AudioCounters>,
 }
 
 impl SourceSamples {
@@ -1170,6 +1268,7 @@ impl SourceSamples {
             late: [LateState::default(); 2],
             plugin_slot,
             queue_last: None,
+            audio_last: None,
         }
     }
 
@@ -1615,6 +1714,7 @@ impl SourceProfiler {
                         .then(|| source_gpu(&graphics.gpu_sources, source, sample))
                         .flatten(),
                     queue: queue_frame(&mut samples.queue_last, sample.queue),
+                    audio: audio_frame(&mut samples.audio_last, sample.audio),
                 };
                 collected_any = true;
                 let entry = entries
@@ -1695,6 +1795,10 @@ impl SourceProfiler {
         let queue = host
             .async_counters(source)
             .map(|counters| (counters, host.last_async_ts(source)));
+        // The audio queue (#5996), without an audio output none.
+        let audio = host
+            .audio_counters(source)
+            .filter(|counters| counters.sample_rate != 0);
         let mut graphics = self.graphics();
         let graphics = &mut *graphics;
         let samples = match graphics.samples.entry(source) {
@@ -1703,6 +1807,7 @@ impl SourceProfiler {
                 let plugin_slot = graphics.totals.slot(&label);
                 let samples = slot.insert(SourceSamples::new(label, plugin_slot));
                 samples.queue_last = queue;
+                samples.audio_last = audio;
                 samples
             }
             std::collections::btree_map::Entry::Occupied(slot) => {
@@ -1714,6 +1819,7 @@ impl SourceProfiler {
         if let Some(frame) = samples.current() {
             frame.tick = delta;
             frame.queue = queue;
+            frame.audio = audio;
         }
     }
 
