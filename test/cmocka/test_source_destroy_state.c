@@ -99,7 +99,7 @@ static unsigned logged(int level, const char *message)
  * thread alike. */
 static struct {
 	unsigned count;
-	char text[MAX_EVENTS][64];
+	char text[MAX_EVENTS][128];
 } events;
 static pthread_mutex_t events_mutex;
 
