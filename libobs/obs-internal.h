@@ -1361,6 +1361,15 @@ struct obs_source {
 	uint64_t audio_ts;
 	struct deque audio_input_buf[MAX_AUDIO_CHANNELS];
 	size_t last_audio_input_buf_size;
+	/* The audio queue counters the source profiler reads (#5996), atomic:
+	 * the sample frames buffered after the last mix, and running totals of
+	 * the ms of audio buffering libobs added because of the source, the
+	 * sample frames it dropped and its audio restarts. See
+	 * obs_source_profiler_audio_counters(). */
+	volatile long audio_queue_frames;
+	volatile long audio_buffering_added_ms;
+	volatile long audio_frames_dropped;
+	volatile long audio_restarts;
 	DARRAY(struct audio_action) audio_actions;
 	float *audio_output_buf[MAX_AUDIO_MIXES][MAX_AUDIO_CHANNELS];
 	float *audio_mix_buf[MAX_AUDIO_CHANNELS];
@@ -1930,6 +1939,46 @@ struct obs_source_async_counters {
 
 /* Reads them, for the source profiler (obs-source-async-tick-fields.c.h). */
 extern void obs_source_profiler_async_counters(const obs_source_t *source, struct obs_source_async_counters *out);
+
+/* The audio queue counters of a source with audio (#5996). The totals wrap
+ * at 2^32: a reader takes differences. sample_rate is the audio output's,
+ * which the reader fills in (0 without audio output). */
+struct obs_source_audio_counters {
+	uint32_t queued;
+	uint32_t sample_rate;
+	uint32_t buffering_ms;
+	uint32_t dropped;
+	uint32_t restarts;
+};
+
+/* Reads them without the sample rate, for the source profiler
+ * (obs-audio-seam.c.h). */
+extern void obs_source_profiler_audio_counters(const obs_source_t *source, struct obs_source_audio_counters *out);
+
+/* The writers, on the audio thread: the buffered frames after a mix, the
+ * buffering added because of the source, and the frames ignore_audio()
+ * dropped with its restart, in the C and through the adapters of the Rust
+ * audio callback. */
+static inline void obs_source_audio_count_queue(obs_source_t *source, size_t frames)
+{
+	os_atomic_set_long(&source->audio_queue_frames, (long)frames);
+}
+
+static inline void obs_source_audio_count_buffering(obs_source_t *source, size_t ms)
+{
+	/* At most the max buffering (about 1 s) once; no atomic add */
+	long total = os_atomic_load_long(&source->audio_buffering_added_ms);
+	os_atomic_set_long(&source->audio_buffering_added_ms, (long)((unsigned long)total + (unsigned long)ms));
+}
+
+static inline void obs_source_audio_count_ignored(obs_source_t *source, size_t dropped, bool restart)
+{
+	/* Only the audio thread writes these totals */
+	long total = os_atomic_load_long(&source->audio_frames_dropped);
+	os_atomic_set_long(&source->audio_frames_dropped, (long)((unsigned long)total + (unsigned long)dropped));
+	if (restart)
+		os_atomic_inc_long(&source->audio_restarts);
+}
 
 /* The writers: pacing (async_tick(), the deinterlace walk) and
  * cache_video(), in the C and through the adapters of the Rust ports. */

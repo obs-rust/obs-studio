@@ -28,8 +28,8 @@ use obs_callback::ffi::calldata::calldata;
 use obs_callback::ffi::signal::{signal_handler, signal_handler_signal};
 
 use crate::source_profiler::{
-    AsyncCounters, Fill, Handle, Host, ProfilerResult, RangeData, SourceLabel, SourceProfiler,
-    results_json, status_json,
+    AsyncCounters, AudioCounters, Fill, Handle, Host, ProfilerResult, RangeData, SourceLabel,
+    SourceProfiler, results_json, status_json,
 };
 
 /// `LOG_WARNING` in `util/base.h`.
@@ -38,6 +38,9 @@ const LOG_WARNING: c_int = 200;
 const LOG_INFO: c_int = 300;
 /// `OBS_SOURCE_ASYNC_VIDEO` in `obs-source.h`.
 const OBS_SOURCE_ASYNC_VIDEO: u32 = (1 << 2) | (1 << 0);
+/// `OBS_SOURCE_AUDIO` and `OBS_SOURCE_COMPOSITE` in `obs-source.h`.
+const OBS_SOURCE_AUDIO: u32 = 1 << 1;
+const OBS_SOURCE_COMPOSITE: u32 = 1 << 6;
 /// `OBS_TASK_GRAPHICS` in `obs.h`.
 const OBS_TASK_GRAPHICS: c_int = 1;
 
@@ -104,6 +107,17 @@ pub struct obs_video_info_head {
 
 type ObsTask = unsafe extern "C" fn(param: *mut c_void);
 
+/// `struct obs_source_audio_counters` (obs-internal.h, #5996).
+#[repr(C)]
+#[derive(Debug, Default, Clone, Copy)]
+struct AudioCountersC {
+    queued: u32,
+    sample_rate: u32,
+    buffering_ms: u32,
+    dropped: u32,
+    restarts: u32,
+}
+
 /// `struct obs_source_async_counters` (obs-internal.h, #5992).
 #[repr(C)]
 #[derive(Debug, Default, Clone, Copy)]
@@ -125,6 +139,9 @@ unsafe extern "C" {
     fn obs_source_get_output_flags(source: *const c_void) -> u32;
     fn obs_source_get_last_async_ts(source: *const c_void) -> u64;
     fn obs_source_profiler_async_counters(source: *const c_void, out: *mut AsyncCountersC);
+    fn obs_source_profiler_audio_counters(source: *const c_void, out: *mut AudioCountersC);
+    fn obs_get_audio() -> *mut c_void;
+    fn audio_output_get_sample_rate(audio: *const c_void) -> u32;
     fn obs_source_get_name(source: *const c_void) -> *const c_char;
     fn obs_source_get_owner_mod_name(source: *const c_void) -> *const c_char;
     fn gs_timer_create() -> *mut c_void;
@@ -237,6 +254,32 @@ impl Host for LibobsHost {
     fn last_async_ts(&self, source: Handle) -> u64 {
         // SAFETY: as is_async_video.
         unsafe { obs_source_get_last_async_ts(pointer(source)) }
+    }
+    fn audio_counters(&self, source: Handle) -> Option<AudioCounters> {
+        // SAFETY: as is_async_video.
+        let flags = unsafe { obs_source_get_output_flags(pointer(source)) };
+        if flags & OBS_SOURCE_AUDIO == 0 || flags & OBS_SOURCE_COMPOSITE != 0 {
+            return None;
+        }
+        let mut out = AudioCountersC::default();
+        // SAFETY: as is_async_video; `out` is a local of the C layout. The
+        // audio output lives as long as libobs.
+        let sample_rate = unsafe {
+            obs_source_profiler_audio_counters(pointer(source), &raw mut out);
+            let audio = obs_get_audio();
+            if audio.is_null() {
+                0
+            } else {
+                audio_output_get_sample_rate(audio)
+            }
+        };
+        Some(AudioCounters {
+            queued: out.queued,
+            sample_rate,
+            buffering_ms: out.buffering_ms,
+            dropped: out.dropped,
+            restarts: out.restarts,
+        })
     }
     fn async_counters(&self, source: Handle) -> Option<AsyncCounters> {
         if !self.is_async_video(source) {

@@ -9,6 +9,8 @@ enum Column {
 	ColumnGpuAvg,
 	ColumnQueueMax,
 	ColumnDropped,
+	ColumnAudioMax,
+	ColumnAudioIssues,
 	ColumnTickAvg,
 	ColumnLate,
 	ColumnCount
@@ -25,6 +27,29 @@ std::string ProfilerJson(const char *proc)
 	}
 	calldata_free(&cd);
 	return out;
+}
+
+/* The audio queue (#5996): the most audio buffered, and the buffering
+ * added, the audio dropped and the restarts; a row without audio shows a
+ * dash. A source row's tooltip has the average buffered audio. */
+void SetAudio(QTreeWidgetItem *item, const std::optional<SourceProfilerAudio> &audio, bool sourceRow)
+{
+	const QString dash = QString::fromUtf8("\u2013");
+	if (!audio) {
+		item->setText(ColumnAudioMax, dash);
+		item->setText(ColumnAudioIssues, dash);
+		return;
+	}
+	item->setText(ColumnAudioMax, QString::fromStdString(SourceProfilerMsText(audio->queuedMaxNs)));
+	item->setText(ColumnAudioIssues, QTStr("PluginManager.Performance.AudioIssues")
+						 .arg(QString::fromStdString(SourceProfilerMsText(audio->bufferingNs)),
+						      QString::fromStdString(SourceProfilerMsText(audio->droppedNs)),
+						      QLocale().toString(static_cast<qulonglong>(audio->restarts))));
+	if (sourceRow) {
+		item->setToolTip(ColumnAudioMax,
+				 QTStr("PluginManager.Performance.AudioMax.SourceToolTip")
+					 .arg(QString::fromStdString(SourceProfilerMsText(audio->queuedAvgNs))));
+	}
 }
 
 void SetTimes(QTreeWidgetItem *item, const SourceProfilerTimes &times)
@@ -73,6 +98,7 @@ void AddSourceRow(QTreeWidgetItem *parent, const SourceProfilerSourceRow &source
 	}
 	child->setText(ColumnName, name);
 	SetTimes(child, source.times);
+	SetAudio(child, source.times.audio, true);
 	if (source.times.queue) {
 		child->setToolTip(ColumnName, QueueToolTip(*source.times.queue));
 	}
@@ -128,6 +154,8 @@ SourceProfilerPage::SourceProfilerPage(std::map<std::string, std::string> names,
 		{QTStr("PluginManager.Performance.Column.Plugin"), QTStr("PluginManager.Performance.Column.RenderAvg"),
 		 QTStr("PluginManager.Performance.Column.RenderMax"), QTStr("PluginManager.Performance.Column.GpuAvg"),
 		 QTStr("PluginManager.Performance.Column.QueueMax"), QTStr("PluginManager.Performance.Column.Dropped"),
+		 QTStr("PluginManager.Performance.Column.AudioMax"),
+		 QTStr("PluginManager.Performance.Column.AudioIssues"),
 		 QTStr("PluginManager.Performance.Column.TickAvg"), QTStr("PluginManager.Performance.Column.Late")});
 	QTreeWidgetItem *header = table->headerItem();
 	header->setToolTip(ColumnRenderAvg, QTStr("PluginManager.Performance.Column.RenderAvg.ToolTip"));
@@ -135,6 +163,8 @@ SourceProfilerPage::SourceProfilerPage(std::map<std::string, std::string> names,
 	header->setToolTip(ColumnGpuAvg, QTStr("PluginManager.Performance.Column.GpuAvg.ToolTip"));
 	header->setToolTip(ColumnQueueMax, QTStr("PluginManager.Performance.Column.QueueMax.ToolTip"));
 	header->setToolTip(ColumnDropped, QTStr("PluginManager.Performance.Column.Dropped.ToolTip"));
+	header->setToolTip(ColumnAudioMax, QTStr("PluginManager.Performance.Column.AudioMax.ToolTip"));
+	header->setToolTip(ColumnAudioIssues, QTStr("PluginManager.Performance.Column.AudioIssues.ToolTip"));
 	header->setToolTip(ColumnTickAvg, QTStr("PluginManager.Performance.Column.TickAvg.ToolTip"));
 	header->setToolTip(ColumnLate, QTStr("PluginManager.Performance.Column.Late.ToolTip"));
 	for (int column = ColumnRenderAvg; column < ColumnCount; column++) {
@@ -151,6 +181,8 @@ SourceProfilerPage::SourceProfilerPage(std::map<std::string, std::string> names,
 	table->setColumnHidden(ColumnGpuAvg, true);
 	table->setColumnHidden(ColumnQueueMax, true);
 	table->setColumnHidden(ColumnDropped, true);
+	table->setColumnHidden(ColumnAudioMax, true);
+	table->setColumnHidden(ColumnAudioIssues, true);
 	layout->addWidget(table, 1);
 
 	// 7. The cost notice.
@@ -283,6 +315,8 @@ void SourceProfilerPage::showResults(const SourceProfilerResults &results)
 	table->setColumnHidden(ColumnGpuAvg, !results.valid || !results.hasGpu);
 	table->setColumnHidden(ColumnQueueMax, !results.valid || !results.hasQueue);
 	table->setColumnHidden(ColumnDropped, !results.valid || !results.hasQueue);
+	table->setColumnHidden(ColumnAudioMax, !results.valid || !results.hasAudio);
+	table->setColumnHidden(ColumnAudioIssues, !results.valid || !results.hasAudio);
 	if (!results.valid) {
 		return;
 	}
@@ -293,6 +327,7 @@ void SourceProfilerPage::showResults(const SourceProfilerResults &results)
 		item->setData(ColumnName, Qt::UserRole, key);
 		item->setText(ColumnName, QString::fromStdString(plugin.displayName));
 		SetTimes(item, plugin.times);
+		SetAudio(item, plugin.times.audio, false);
 
 		for (const SourceProfilerSourceRow &source : plugin.sources) {
 			AddSourceRow(item, source);

@@ -597,6 +597,14 @@ not get a line.
   obs-websocket and obs-mcp results have the fields, and the plugin totals
   at exit name dropped and refused frames. *All*, pending merge. Issue
   [#5992](https://github.com/obs-rust/obs-studio/issues/5992).
+- **Audio queues per plugin and source.** A profiler run shows, for each
+  source with its own audio, how much audio waited to be mixed, how much
+  audio buffering OBS added because the source's audio came late, how
+  much audio it dropped, and how often it restarted the source's audio.
+  Plugin Manager → Performance has Max audio and Audio issues columns;
+  obs-websocket and obs-mcp results have the fields, and the plugin totals
+  at exit name them. *All*, pending merge. Issue
+  [#5996](https://github.com/obs-rust/obs-studio/issues/5996).
 - **GPU time of each source on OpenGL.** The per-source profiler's GPU
   timing (for example in a source profiler dock) now gives each source's
   GPU render time with the OpenGL renderer too; before, it was always 0

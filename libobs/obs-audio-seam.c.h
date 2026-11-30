@@ -355,3 +355,35 @@ bool obs_audio_seam_source_get_monitoring_enabled(obs_source_t *source)
 {
 	return os_atomic_load_bool(&source->monitoring_enabled);
 }
+
+/* ------------------------------------------------------------------------- */
+/* The source profiler's audio queue counters (#5996): the reader, and the
+ * writers the Rust audio callback calls (obs-internal.h). */
+
+void obs_source_profiler_audio_counters(const obs_source_t *source, struct obs_source_audio_counters *out)
+{
+	out->queued = (uint32_t)os_atomic_load_long(&source->audio_queue_frames);
+	out->sample_rate = 0;
+	out->buffering_ms = (uint32_t)os_atomic_load_long(&source->audio_buffering_added_ms);
+	out->dropped = (uint32_t)os_atomic_load_long(&source->audio_frames_dropped);
+	out->restarts = (uint32_t)os_atomic_load_long(&source->audio_restarts);
+}
+
+/* discard_audio(): the buffered frames of channel 0, under audio_buf_mutex */
+void obs_audio_seam_count_queue(obs_source_t *source);
+void obs_audio_seam_count_queue(obs_source_t *source)
+{
+	obs_source_audio_count_queue(source, source->audio_input_buf[0].size / sizeof(float));
+}
+
+void obs_audio_seam_count_buffering(obs_source_t *source, size_t ms);
+void obs_audio_seam_count_buffering(obs_source_t *source, size_t ms)
+{
+	obs_source_audio_count_buffering(source, ms);
+}
+
+void obs_audio_seam_count_ignored(obs_source_t *source, size_t dropped, bool restart);
+void obs_audio_seam_count_ignored(obs_source_t *source, size_t dropped, bool restart)
+{
+	obs_source_audio_count_ignored(source, dropped, restart);
+}

@@ -187,6 +187,45 @@ static void queue_cases()
 	      "all queue fields or none");
 }
 
+static const char *audio_json = R"({"active":false,"frames":3,
+ "plugins":[
+  {"plugin":"linux-alsa","render_avg_ns":0,"render_max_ns":0,"tick_avg_ns":1,"late_frames":0,"audio_queued_max_ns":20000000,"audio_buffering_added_ns":30000000,"audio_dropped_ns":12000000,"audio_restarts":1},
+  {"plugin":"core","render_avg_ns":1,"render_max_ns":1,"tick_avg_ns":1,"late_frames":0}],
+ "sources":[
+  {"name":"Mic","plugin":"linux-alsa","render_avg_ns":0,"render_max_ns":0,"tick_avg_ns":1,"late_frames":0,"audio_queued_avg_ns":11666666,"audio_queued_max_ns":20000000,"audio_buffering_added_ns":30000000,"audio_dropped_ns":12000000,"audio_restarts":1,"removed":false},
+  {"name":"Text","plugin":"core","render_avg_ns":1,"render_max_ns":1,"tick_avg_ns":1,"late_frames":0,"removed":false}]})";
+
+static void audio_cases()
+{
+	std::map<std::string, std::string> names;
+	// The audio queue (#5996) on the rows of sources with audio.
+	SourceProfilerResults r = SourceProfilerParseResults(audio_json, names);
+	check(r.valid, "results with an audio queue are valid");
+	check(r.hasAudio, "a row with an audio queue shows the audio columns");
+	if (r.plugins.size() == 2 && r.plugins[0].sources.size() == 1 && r.plugins[1].sources.size() == 1) {
+		const auto &plugin = r.plugins[0].times.audio;
+		check(plugin && plugin->queuedMaxNs == 20000000 && plugin->bufferingNs == 30000000 &&
+			      plugin->droppedNs == 12000000 && plugin->restarts == 1,
+		      "the plugin's audio queue is read");
+		const auto &source = r.plugins[0].sources[0].times.audio;
+		check(source && source->queuedAvgNs == 11666666 && source->queuedMaxNs == 20000000,
+		      "the source's audio queue is read");
+		check(!r.plugins[1].times.audio && !r.plugins[1].sources[0].times.audio,
+		      "rows without audio have no audio queue");
+	} else {
+		check(false, "two plugins with one source each");
+	}
+
+	SourceProfilerResults none = SourceProfilerParseResults(results_json, names);
+	check(none.valid && !none.hasAudio, "results without audio hide the audio columns");
+
+	check(!SourceProfilerParseResults(
+		       R"({"active":false,"frames":1,"plugins":[{"plugin":"p","render_avg_ns":1,"render_max_ns":1,"tick_avg_ns":1,"late_frames":0,"audio_restarts":2}],"sources":[]})",
+		       names)
+		       .valid,
+	      "all audio fields or none");
+}
+
 static void text_cases()
 {
 	check(SourceProfilerMsText(1240000) == "1.24", "ns to ms with 2 decimals");
@@ -222,6 +261,7 @@ int main()
 	results_cases();
 	gpu_cases();
 	queue_cases();
+	audio_cases();
 	text_cases();
 	return failures == 0 ? 0 : 1;
 }
