@@ -212,6 +212,22 @@ static void fill_item(struct obs_scene_item *item, long initial, unsigned char f
 	item->toggle_visibility = (obs_hotkey_pair_id)(0x1234u + fields);
 }
 
+/* Field by field: an entry has padding after `op`, which a compound literal
+ * assignment may fill with stack bytes (MSVC does, #6035), so memcmp() over
+ * entries compares garbage. */
+static bool logs_equal(const struct release_log *a, const struct release_log *b)
+{
+	if (a->count != b->count)
+		return false;
+	unsigned count = a->count < RELEASE_LOG_MAX ? a->count : RELEASE_LOG_MAX;
+	for (unsigned i = 0; i < count; i++) {
+		const struct release_entry *x = &a->entries[i], *y = &b->entries[i];
+		if (x->op != y->op || x->arg != y->arg || x->extra != y->extra)
+			return false;
+	}
+	return true;
+}
+
 /* Run the original on one item and the port on a byte copy, logging each.
  * Bit 0: the logs differ; bit 1: the items' bytes differ afterwards; bit 2:
  * the original's count is not `initial - 1`; bit 3: the original destroyed
@@ -240,9 +256,7 @@ unsigned oracle_sceneitem_release_probe(long initial, unsigned char fill, unsign
 
 	if (logs[0].count > RELEASE_LOG_MAX || logs[1].count > RELEASE_LOG_MAX)
 		result |= 16;
-	if (logs[0].count != logs[1].count ||
-	    memcmp(logs[0].entries, logs[1].entries,
-		   sizeof(logs[0].entries[0]) * (logs[0].count < RELEASE_LOG_MAX ? logs[0].count : RELEASE_LOG_MAX)))
+	if (!logs_equal(&logs[0], &logs[1]))
 		result |= 1;
 	if (memcmp(original, candidate, sizeof(*original)))
 		result |= 2;
