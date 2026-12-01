@@ -57,6 +57,16 @@ pub trait Transition {
 /// The duration of a transition whose item duration is 0, in ms.
 pub const DEFAULT_DURATION_MS: u32 = 300;
 
+/// `stop_item_transition(transition)`: a running transition is
+/// force-stopped, then cleared.
+fn stop_item_transition<T: Transition>(item: &T, transition: T::Source) {
+    if !item.running(transition) {
+        return;
+    }
+    item.force_stop(transition);
+    item.clear(transition);
+}
+
 /// `obs_sceneitem_do_transition(item, visible)` for a non-NULL item: stops
 /// the item's running show and hide transitions, then, when the item has a
 /// transition for `visible`, sizes it to the item's source, centers and
@@ -65,6 +75,37 @@ pub const DEFAULT_DURATION_MS: u32 = 300;
 /// item's source to nothing, show from nothing to the item's source, for the
 /// item's duration (300 ms for 0).
 pub fn do_transition<T: Transition>(item: &T, visible: bool) {
-    let _ = (item, visible);
-    todo!("#6037 GREEN")
+    stop_item_transition(item, item.slot(true));
+    stop_item_transition(item, item.slot(false));
+
+    let Some(transition) = item.transition(visible) else {
+        return;
+    };
+
+    let mut duration = item.duration(visible);
+
+    let cx = item.width(item.source());
+    let cy = item.height(item.source());
+    item.set_size(transition, cx, cy);
+    item.center(transition);
+    item.scale_aspect(transition);
+
+    if duration == 0 {
+        duration = DEFAULT_DURATION_MS;
+    }
+
+    let parent = item.parent();
+    item.add_active_child(parent, transition);
+
+    if let Some(handler) = item.signal_handler(transition) {
+        item.connect(handler, parent);
+    }
+
+    if visible {
+        item.set(transition, None);
+        item.start(transition, duration, Some(item.source()));
+    } else {
+        item.set(transition, Some(item.source()));
+        item.start(transition, duration, None);
+    }
 }

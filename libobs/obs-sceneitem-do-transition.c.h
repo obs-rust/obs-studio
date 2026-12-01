@@ -1,7 +1,13 @@
 #include "libobs/build/libobs.pch.h"
 
 /* obs_sceneitem_do_transition() and its helper stop_item_transition(), moved
- * verbatim from obs-scene.c.h (#6037). */
+ * verbatim from obs-scene.c.h (#6037); the C reference compiles them in their
+ * own group. scene_transition_active() is static in obs-scene.c.h, in
+ * libobs.core-source, which obs-sceneitem-do-transition-fields.c.h hands
+ * over. */
+bool obs_sceneitem_do_transition_running(obs_source_t *transition);
+
+#define scene_transition_active obs_sceneitem_do_transition_running
 
 /* The "transition_stop" handler obs_sceneitem_do_transition() connects, in
  * obs-sceneitem-transition-stop.c.h (#6031). */
@@ -58,3 +64,5 @@ void obs_sceneitem_do_transition(obs_sceneitem_t *item, bool visible)
 		obs_transition_start(transition, OBS_TRANSITION_MODE_AUTO, duration, item->source);
 	}
 }
+
+#undef scene_transition_active
