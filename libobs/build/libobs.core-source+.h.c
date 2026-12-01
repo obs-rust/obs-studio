@@ -27,6 +27,7 @@
 #include "libobs/obs-scene-add-group-fields.c.h"
 #include "libobs/obs-scene-color-space-fields.c.h"
 #include "libobs/obs-scene-create-fields.c.h"
+#include "libobs/obs-scene-duplicate.c.h"
 #include "libobs/obs-scene-enum-items-fields.c.h"
 #include "libobs/obs-scene-from-source-fields.c.h"
 #include "libobs/obs-scene-group-query-fields.c.h"
