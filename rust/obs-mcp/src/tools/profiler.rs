@@ -99,6 +99,16 @@ pub struct ProfilerPlugin {
     /// The encode calls of its encoders.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub encode_calls: Option<u64>,
+    /// Time in its outputs' data calls per frame, in ns (#6057); the
+    /// output fields are absent without an output call.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_ns: Option<u64>,
+    /// The slowest data call of its outputs, in ns.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_max_ns: Option<u64>,
+    /// The data calls of its outputs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_calls: Option<u64>,
 }
 
 /// One source's values over a run, times in nanoseconds.
@@ -193,6 +203,27 @@ pub struct ProfilerEncoder {
     pub removed: bool,
 }
 
+/// One output's values over a run (#6057), times in nanoseconds.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ProfilerOutput {
+    /// The output's name when the run first saw a call.
+    pub name: String,
+    /// The `mod_name` of the module that registered its type.
+    pub plugin: String,
+    /// `raw` or `encoded`.
+    #[serde(rename = "type")]
+    pub kind: String,
+    /// Time in its data calls (`raw_video`, `raw_audio`, `encoded_packet`)
+    /// per profiled frame.
+    pub output_ns: u64,
+    /// The slowest data call.
+    pub output_max_ns: u64,
+    /// The data calls.
+    pub output_calls: u64,
+    /// The output was destroyed during the run.
+    pub removed: bool,
+}
+
 /// The results of the active or the last run, highest render time first.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ProfilerResults {
@@ -208,6 +239,10 @@ pub struct ProfilerResults {
     /// (#6046); absent without one.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub encoders: Vec<ProfilerEncoder>,
+    /// The outputs with data calls in the run, highest output time first
+    /// (#6057); absent without one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub outputs: Vec<ProfilerOutput>,
 }
 
 /// Backend seam over libobs's run procs.
