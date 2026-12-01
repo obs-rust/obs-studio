@@ -1125,7 +1125,9 @@ bool do_encode(struct obs_encoder *encoder, struct encoder_frame *frame, const u
 	fer_ts = os_gettime_ns();
 
 	profile_start(encoder->profile_encoder_encode_name);
+	const uint64_t profiler_start = obs_encoder_profiler_begin();
 	success = encoder->info.encode(encoder->context.data, frame, &pkt, &received);
+	obs_encoder_profiler_end(encoder, profiler_start);
 	profile_end(encoder->profile_encoder_encode_name);
 
 	/* Generate and enqueue the frame timing metrics, namely
