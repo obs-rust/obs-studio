@@ -2023,22 +2023,6 @@ release_source_and_fail:
 	return NULL;
 }
 
-obs_sceneitem_t *obs_scene_add(obs_scene_t *scene, obs_source_t *source)
-{
-	obs_sceneitem_t *item = obs_scene_add_internal(scene, source, NULL, 0);
-	struct calldata params;
-	uint8_t stack[128];
-
-	if (!item)
-		return NULL;
-
-	calldata_init_fixed(&params, stack, sizeof(stack));
-	calldata_set_ptr(&params, "scene", scene);
-	calldata_set_ptr(&params, "item", item);
-	signal_handler_signal(scene->source->context.signals, "item_add", &params);
-	return item;
-}
-
 static void obs_sceneitem_remove_internal(obs_sceneitem_t *item)
 {
 	obs_scene_t *parent = item->parent;
