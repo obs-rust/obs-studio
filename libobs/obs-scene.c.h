@@ -2054,25 +2054,6 @@ static void obs_sceneitem_remove_internal(obs_sceneitem_t *item)
 	obs_sceneitem_set_transition(item, false, NULL);
 }
 
-void obs_sceneitem_remove(obs_sceneitem_t *item)
-{
-	obs_scene_t *scene;
-
-	if (!item || item->removed)
-		return;
-
-	scene = item->parent;
-
-	assert(scene != NULL);
-	assert(scene->source != NULL);
-
-	full_lock(scene);
-	obs_sceneitem_remove_internal(item);
-	full_unlock(scene);
-
-	obs_sceneitem_release(item);
-}
-
 void obs_sceneitem_save(obs_sceneitem_t *item, obs_data_array_t *arr)
 {
 	scene_save_item(arr, item, NULL);
