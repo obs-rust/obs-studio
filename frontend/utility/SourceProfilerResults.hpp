@@ -52,6 +52,15 @@ struct SourceProfilerAudioFilter {
 	uint64_t calls = 0;
 };
 
+/* The time in encode calls (#6046): per frame and the slowest call in ns,
+ * and the calls. A plugin row has the sums of its encoders and the slowest
+ * call. */
+struct SourceProfilerEncode {
+	uint64_t ns = 0;
+	uint64_t maxNs = 0;
+	uint64_t calls = 0;
+};
+
 struct SourceProfilerTimes {
 	uint64_t renderAvgNs = 0;
 	uint64_t renderMaxNs = 0;
@@ -66,11 +75,17 @@ struct SourceProfilerTimes {
 	std::optional<SourceProfilerAudio> audio;
 	/* Only on a row of an audio filter, or its plugin's. */
 	std::optional<SourceProfilerAudioFilter> audioFilter;
+	/* Only on an encoder's row, or its plugin's. */
+	std::optional<SourceProfilerEncode> encode;
 };
 
+/* A source's row, or an encoder's (#6046), under its plugin */
 struct SourceProfilerSourceRow {
 	std::string name;
 	bool removed = false;
+	/* An encoder's row: its times have only the encode time. */
+	bool encoder = false;
+	bool video = false;
 	SourceProfilerTimes times;
 };
 
@@ -93,6 +108,8 @@ struct SourceProfilerResults {
 	bool hasAudio = false;
 	/* A row has audio filter time: the page shows the audio filter column. */
 	bool hasAudioFilter = false;
+	/* A row has encode time: the page shows the encode column. */
+	bool hasEncode = false;
 	std::vector<SourceProfilerPluginRow> plugins;
 };
 
