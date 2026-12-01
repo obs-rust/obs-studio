@@ -9,6 +9,7 @@ pub mod item_addref;
 pub mod item_audio_actions;
 pub mod item_defer_update;
 pub mod item_do_transition;
+pub mod item_group_add_remove;
 pub mod item_id;
 pub mod item_parent_getter;
 pub mod item_private_settings;
