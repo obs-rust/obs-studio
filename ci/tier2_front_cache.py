@@ -18,19 +18,45 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
+import urllib.error
 import urllib.request
 
 VERSION = '4.14.3'
 NAME = f'ccache-{VERSION}-linux-x86_64-musl-static'
 SHA256 = 'd553fac006ed93a37342cee9228cf4e13dd66690fa1a8075c54c7bace9b72ae6'
 URL = f'https://github.com/ccache/ccache/releases/download/v{VERSION}/{NAME}.tar.xz'
+ATTEMPTS = 4
+BACKOFF_SECONDS = 0.5
+
+
+def download_with_retry(url: str, destination: Path) -> None:
+    """Fetch the asset, re-requesting the URL so each attempt gets a fresh redirect.
+
+    GitHub serves release assets by redirecting to a short-lived signed URL.
+    That hop intermittently expires before the transfer starts (`HTTP Error
+    618: jwt:expired`, #6062), so a retry must ask the original download URL
+    again rather than reuse the expired redirect. Other failures are fatal.
+    """
+    for attempt in range(1, ATTEMPTS + 1):
+        try:
+            urllib.request.urlretrieve(url, destination)
+            return
+        except urllib.error.HTTPError as error:
+            if error.code != 618 or attempt == ATTEMPTS:
+                raise
+            error.close()
+            delay = BACKOFF_SECONDS * 2 ** (attempt - 1)
+            print(f'+ ccache download attempt {attempt}/{ATTEMPTS} hit HTTP 618 (expired signed URL); '
+                  f'retry in {delay:.1f} s', flush=True)
+            time.sleep(delay)
 
 
 def install(work: Path) -> Path:
     """Install only the checksum-pinned binary, before executing it."""
     work.mkdir(parents=True, exist_ok=True)
     archive = work / 'ccache.tar.xz'
-    urllib.request.urlretrieve(URL, archive)
+    download_with_retry(URL, archive)
     if hashlib.sha256(archive.read_bytes()).hexdigest() != SHA256:
         raise RuntimeError('Tier 2 front cache SHA-256 mismatch')
     binary = work / 'ccache'
