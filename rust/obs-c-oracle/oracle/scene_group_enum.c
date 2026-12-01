@@ -1,8 +1,10 @@
-/* Original wrapper over real private layouts. The dependency records exactly
- * which scene/callback/param it receives; Tier 2 exercises the real enumerator. */
+/* Original wrapper over real private layouts. The enumeration's steps record
+ * which scene the walk locks; the callback records the param it gets. Tier 2
+ * exercises the real enumerator. */
 #include <string.h>
 #include "obs-internal.h"
 #include "obs-scene.h"
+#include "scene_enum_items.h"
 
 void oracle_obs_sceneitem_group_enum_items(obs_sceneitem_t *, bool (*)(obs_scene_t *, obs_sceneitem_t *, void *),
 					   void *);
@@ -16,7 +18,6 @@ struct group_enum_trace {
 	unsigned calls;
 	unsigned visits;
 	obs_scene_t *scene;
-	group_enum_callback callback;
 	void *param;
 	long ids[3];
 	bool valid;
@@ -45,29 +46,67 @@ static bool group_enum_record(obs_scene_t *scene, obs_sceneitem_t *item, void *p
 	}
 	f->trace.valid = f->trace.valid && scene == f->trace.scene && param == f->expected_param &&
 			 item == &f->children[i];
+	f->trace.param = param;
 	f->trace.ids[i] = (long)item->id; /* fixture ids originate from a long */
 	return f->trace.visits != f->stop;
 }
 
-/* Instrumented dependency, shared by the original wrapper and Rust FFI, reached
- * through the shared obs_scene_enum_items() stand-in (oracle/scene_enum_items.c).
- * It is not a second implementation of scene snapshot/lifetime management.
- * False when no group-enumeration probe is running. */
-bool oracle_group_enum_enum_items(obs_scene_t *scene, group_enum_callback callback, void *param);
-bool oracle_group_enum_enum_items(obs_scene_t *scene, group_enum_callback callback, void *param)
+/* The scene enumeration's steps (oracle/scene_enum_items.h), shared by the
+ * original wrapper and the Rust FFI, which both reach the Rust
+ * obs_scene_enum_items(): the group's scene lists the first `count`
+ * children. Only the lock is traced (the walks and the scene); references
+ * are not counted here. It is not a second implementation of scene
+ * snapshot/lifetime management. A NULL callback never reaches the lock. */
+static void group_enum_lock(obs_scene_t *scene)
 {
 	struct group_enum_fixture *f = group_enum_current;
-	if (!f)
-		return false;
 	f->trace.calls++;
 	f->trace.scene = scene;
-	f->trace.callback = callback;
-	f->trace.param = param;
-	if (callback)
-		for (unsigned i = 0; i < f->count; i++)
-			if (!callback(scene, &f->children[i], param))
-				break;
-	return true;
+}
+
+static void group_enum_unlock(obs_scene_t *scene)
+{
+	(void)scene;
+}
+
+static obs_sceneitem_t *group_enum_first(obs_scene_t *scene)
+{
+	(void)scene;
+	struct group_enum_fixture *f = group_enum_current;
+	return f->count ? &f->children[0] : NULL;
+}
+
+static obs_sceneitem_t *group_enum_next(obs_sceneitem_t *item)
+{
+	struct group_enum_fixture *f = group_enum_current;
+	unsigned next = (unsigned)(item - f->children) + 1;
+	return next < f->count ? &f->children[next] : NULL;
+}
+
+static void group_enum_ref(obs_sceneitem_t *item)
+{
+	(void)item;
+}
+
+static bool group_enum_removed(obs_sceneitem_t *item)
+{
+	(void)item;
+	return false;
+}
+
+static const struct oracle_scene_enum_ops group_enum_ops = {
+	.lock = group_enum_lock,
+	.unlock = group_enum_unlock,
+	.first = group_enum_first,
+	.next = group_enum_next,
+	.addref = group_enum_ref,
+	.release = group_enum_ref,
+	.removed = group_enum_removed,
+};
+
+const struct oracle_scene_enum_ops *oracle_group_enum_enum_ops(void)
+{
+	return group_enum_current ? &group_enum_ops : NULL;
 }
 
 unsigned oracle_scene_group_enum_probe(unsigned bits, long id, group_enum_port port);
@@ -104,8 +143,7 @@ unsigned oracle_scene_group_enum_probe(unsigned bits, long id, group_enum_port p
 		f.trace = (struct group_enum_trace){.valid = true};
 		port(item, callback, f.expected_param);
 		if (f.trace.calls != expected.calls || f.trace.visits != expected.visits ||
-		    f.trace.scene != expected.scene || f.trace.callback != expected.callback ||
-		    f.trace.param != expected.param || !f.trace.valid ||
+		    f.trace.scene != expected.scene || f.trace.param != expected.param || !f.trace.valid ||
 		    memcmp(f.trace.ids, expected.ids, sizeof(expected.ids)))
 			result |= 1;
 		if (memcmp(before_group, &group, sizeof(group)) || memcmp(before_source, &source, sizeof(source)) ||

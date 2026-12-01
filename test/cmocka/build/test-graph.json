@@ -15380,6 +15380,26 @@
         "libobs/data"
       ]
     },
+    "test_scene_enum_items": {
+      "sources": [
+        "test/cmocka/test_scene_enum_items.c"
+      ],
+      "includes": [
+        "libobs",
+        "deps/libcaption"
+      ],
+      "libraries": [
+        "OBS::libobs",
+        "OBS::caption",
+        "Uthash::Uthash",
+        "OBS::native-test-cmocka",
+        {
+          "name": "OBS::w32-pthreads",
+          "requires": "OS_WINDOWS"
+        },
+        "SIMDe::SIMDe"
+      ]
+    },
     "test_scene_enum_items_removal": {
       "sources": [
         "test/cmocka/test_scene_enum_items_removal.c"
@@ -30337,6 +30357,22 @@
       "suite": "graphics",
       "working_directory": "${runtime}",
       "timeout_seconds": 120
+    },
+    "test_scene_enum_items": {
+      "target": "test_scene_enum_items",
+      "command": [
+        "${target}"
+      ],
+      "suite": "core",
+      "timeout_seconds": 30,
+      "skip_return_code": 77,
+      "optional_prefixes": [
+        [
+          "xvfb-run",
+          "-a"
+        ]
+      ],
+      "optional_prefixes_requires": "OS_LINUX"
     },
     "test_scene_enum_items_removal": {
       "target": "test_scene_enum_items_removal",
