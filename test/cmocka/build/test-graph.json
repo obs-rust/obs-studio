@@ -15433,6 +15433,26 @@
         "Threads::Threads"
       ]
     },
+    "test_scene_enum_sources": {
+      "sources": [
+        "test/cmocka/test_scene_enum_sources.c"
+      ],
+      "includes": [
+        "libobs",
+        "deps/libcaption"
+      ],
+      "libraries": [
+        "OBS::libobs",
+        "OBS::caption",
+        "Uthash::Uthash",
+        "OBS::native-test-cmocka",
+        {
+          "name": "OBS::w32-pthreads",
+          "requires": "OS_WINDOWS"
+        },
+        "SIMDe::SIMDe"
+      ]
+    },
     "test_scene_group_queries": {
       "sources": [
         "test/cmocka/test_scene_group_queries.c"
@@ -30437,6 +30457,22 @@
       "requires": {
         "not": "OS_WINDOWS"
       },
+      "optional_prefixes": [
+        [
+          "xvfb-run",
+          "-a"
+        ]
+      ],
+      "optional_prefixes_requires": "OS_LINUX"
+    },
+    "test_scene_enum_sources": {
+      "target": "test_scene_enum_sources",
+      "command": [
+        "${target}"
+      ],
+      "suite": "core",
+      "timeout_seconds": 30,
+      "skip_return_code": 77,
       "optional_prefixes": [
         [
           "xvfb-run",
