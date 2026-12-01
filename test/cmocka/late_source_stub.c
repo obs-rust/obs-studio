@@ -108,10 +108,14 @@ static bool texture_encode(void *data, struct encoder_texture *texture, int64_t 
 static bool audio_encode(void *data, struct encoder_frame *frame, struct encoder_packet *packet, bool *received)
 {
 	(void)data;
-	(void)frame;
-	(void)packet;
 	busy_wait(ENCODE_NS / 4);
-	*received = false;
+	/* A packet for each frame, so an interleaving output gets audio (#6057) */
+	packet->data = &packet_byte;
+	packet->size = 1;
+	packet->pts = frame->pts;
+	packet->dts = frame->pts;
+	packet->type = OBS_ENCODER_AUDIO;
+	*received = true;
 	return true;
 }
 

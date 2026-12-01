@@ -229,7 +229,7 @@ static void expect_output(const char *results, const char *name, const char *typ
 {
 	const char *row = output_row(results, name, type);
 	if (!row)
-		fprintf(stderr, "no %s row for %s\n", type, name);
+		fprintf(stderr, "no %s row for %s; the output counted %lld calls\n", type, name, stub);
 	assert_non_null(row);
 	const long long calls = number_after(row, "\"output_calls\":");
 	fprintf(stderr, "%s: profiler %lld calls, the output %lld\n", name, calls, stub);
