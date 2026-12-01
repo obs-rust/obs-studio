@@ -127,6 +127,7 @@ fn the_procs_json_parses_into_typed_values() {
                 removed: true,
                 ..ProfilerSource::default()
             }],
+            encoders: Vec::new(),
         }
     );
     // A proc that changed its fields is a processing failure (702).
