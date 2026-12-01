@@ -99,6 +99,128 @@ pub fn reorder_items2<T: Reorder>(
     has_order: bool,
     size: usize,
 ) -> bool {
-    let _ = (t, scene, has_order, size);
-    todo!("obs_scene_reorder_items2 (#6064)")
+    let Some(scene) = scene else {
+        return false;
+    };
+    if size == 0 || !has_order {
+        return false;
+    }
+
+    // Refuse a move into a group the item contains (obsproject/obs-studio
+    // #10466) before anything is locked.
+    for index in 0..size {
+        let (Some(group), Some(item)) = (t.entry_group(index), t.entry_item(index)) else {
+            continue;
+        };
+        if !t.is_group(group) {
+            continue;
+        }
+        let group_scene = t.group_scene(group);
+        if t.parent(item) != Some(group_scene) && t.would_recurse(group_scene, item) {
+            t.warn_recursion(item, group);
+            return false;
+        }
+    }
+
+    let Some(scene) = t.get_ref(scene) else {
+        return false;
+    };
+
+    t.lock(scene);
+
+    if !t.order_applies(scene) {
+        t.unlock(scene);
+        t.release(scene);
+        return false;
+    }
+
+    // The check let through only the scene's own items, each once, so every
+    // entry's item is set from here on (the C reads through it unchecked).
+    for index in 0..size {
+        let Some(item) = t.entry_item(index) else {
+            continue;
+        };
+        if !t.is_group(item) {
+            let group = t.parent_group(scene, item);
+            t.remove_group_transform(group, item);
+        }
+    }
+
+    t.set_first_item(scene, t.entry_item(0));
+
+    let mut prev = None;
+    let mut index = 0;
+    while index < size {
+        let Some(item) = t.entry_item(index) else {
+            index = index.saturating_add(1);
+            continue;
+        };
+
+        if t.is_group(item) {
+            let mut sub_prev = None;
+            let sub_scene = t.group_scene(item);
+            let head = index;
+
+            t.set_first_item(sub_scene, None);
+
+            t.addref(sub_scene);
+            t.lock(sub_scene);
+
+            index = index.saturating_add(1);
+            while t.in_group_run(head, index) {
+                if let Some(sub_item) = t.entry_item(index) {
+                    if t.first_item(sub_scene).is_none() {
+                        t.set_first_item(sub_scene, Some(sub_item));
+                    }
+
+                    // Move hotkeys into group
+                    t.move_hotkeys(sub_scene, sub_item);
+
+                    t.set_prev(sub_item, sub_prev);
+                    t.set_next(sub_item, None);
+                    t.move_active_child(t.parent(sub_item), sub_scene, sub_item);
+                    t.set_parent(sub_item, sub_scene);
+
+                    if let Some(sub_prev) = sub_prev {
+                        t.set_next(sub_prev, Some(sub_item));
+                    }
+
+                    t.apply_group_transform(sub_item, t.entry_group(index));
+
+                    sub_prev = Some(sub_item);
+                }
+                index = index.saturating_add(1);
+            }
+            index = index.saturating_sub(1);
+
+            t.resize_group(item);
+            t.unlock(sub_scene);
+            t.release(sub_scene);
+        }
+
+        // Move item hotkeys out of group
+        if let Some(parent) = t.parent(item)
+            && t.scene_is_group(parent)
+        {
+            t.move_hotkeys(scene, item);
+        }
+
+        t.set_prev(item, prev);
+        t.set_next(item, None);
+        t.move_active_child(t.parent(item), scene, item);
+        t.set_parent(item, scene);
+
+        if let Some(prev) = prev {
+            t.set_next(prev, Some(item));
+        }
+
+        prev = Some(item);
+        index = index.saturating_add(1);
+    }
+
+    t.unlock(scene);
+
+    t.signal_reorder(scene);
+    t.release(scene);
+    true
 }
