@@ -201,6 +201,9 @@ unsafe extern "C" {
         index: *mut usize,
     ) -> bool;
     fn obs_output_interleave_add_caption(output: *mut c_void, out: *mut encoder_packet) -> bool;
+    // The output's encoded_packet call, timed for the source profiler
+    // (#6057).
+    fn obs_output_interleave_encoded_packet(output: *mut c_void, packet: *mut encoder_packet);
     fn obs_encoder_interleave_info(encoder: *const c_void) -> obs_encoder_interleave_info;
     fn obs_encoder_group_num_started(group: *mut c_void) -> u32;
     fn obs_encoder_packet_create_instance(dst: *mut encoder_packet, src: *const encoder_packet);
@@ -818,11 +821,9 @@ impl InterleaveOutput for COutput {
     }
 
     fn encoded_packet(&mut self, packet: &mut encoder_packet) {
-        // SAFETY: the output's `info.encoded_packet` and `context.data`.
-        unsafe {
-            let encoded = (*self.f.encoded_packet).expect("an encoded output's encoded_packet");
-            encoded(*self.f.data, packet);
-        }
+        // SAFETY: the output and a packet of it; libobs makes the output's
+        // `info.encoded_packet` call with `context.data` (#6057).
+        unsafe { obs_output_interleave_encoded_packet(self.output, packet) };
     }
 
     fn now(&self) -> u64 {

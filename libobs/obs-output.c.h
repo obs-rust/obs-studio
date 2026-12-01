@@ -419,6 +419,13 @@ struct obs_output_caption_track_fields obs_output_caption_track_fields(obs_outpu
 	return f;
 }
 
+void obs_output_interleave_encoded_packet(obs_output_t *output, struct encoder_packet *packet)
+{
+	const uint64_t profiler_start = obs_output_profiler_begin();
+	output->info.encoded_packet(output->context.data, packet);
+	obs_output_profiler_end(output, profiler_start);
+}
+
 bool obs_output_interleave_active(const obs_output_t *output)
 {
 	return active(output);
@@ -1362,7 +1369,9 @@ static void default_encoded_callback(void *param, struct encoder_packet *packet,
 		packet->track_idx = get_encoder_index(output, packet);
 
 		os_atomic_set_bool(&output->delivered_packet, true);
+		const uint64_t profiler_start = obs_output_profiler_begin();
 		output->info.encoded_packet(output->context.data, packet);
+		obs_output_profiler_end(output, profiler_start);
 
 		if (packet->type == OBS_ENCODER_VIDEO)
 			os_atomic_inc_long(&output->total_frames);
@@ -1379,8 +1388,11 @@ static void default_raw_video_callback(void *param, struct video_data *frame)
 	if (video_pause_check(&output->pause, frame->timestamp))
 		return;
 
-	if (data_active(output))
+	if (data_active(output)) {
+		const uint64_t profiler_start = obs_output_profiler_begin();
 		output->info.raw_video(output->context.data, frame);
+		obs_output_profiler_end(output, profiler_start);
+	}
 	os_atomic_inc_long(&output->total_frames);
 }
 
@@ -1471,10 +1483,12 @@ static void default_raw_audio_callback(void *param, size_t mix_idx, struct audio
 
 		output->total_audio_frames = obs_output_raw_audio_next_frames(output->total_audio_frames);
 
+		const uint64_t profiler_start = obs_output_profiler_begin();
 		if (output->info.raw_audio2)
 			output->info.raw_audio2(output->context.data, mix_idx, &out);
 		else
 			output->info.raw_audio(output->context.data, &out);
+		obs_output_profiler_end(output, profiler_start);
 	}
 }
 

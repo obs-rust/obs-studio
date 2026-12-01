@@ -770,6 +770,25 @@ pub unsafe extern "C" fn obs_output_interleave_fields(
     }
 }
 
+/// libobs's `obs_output_interleave_encoded_packet` (#6057), over a
+/// [`Fixture`]: its `encoded_packet` with its data, the call it wraps.
+///
+/// # Safety
+///
+/// `output` is a live [`Fixture`] and `packet` a valid packet.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn obs_output_interleave_encoded_packet(
+    output: *mut c_void,
+    packet: *mut encoder_packet,
+) {
+    // SAFETY: caller contract.
+    unsafe {
+        let o = fixture(output);
+        let encoded = o.encoded_packet.expect("an encoded output's encoded_packet");
+        encoded(o.data, packet);
+    }
+}
+
 /// libobs's `obs_output_caption_track_fields`, over a [`Fixture`].
 ///
 /// # Safety

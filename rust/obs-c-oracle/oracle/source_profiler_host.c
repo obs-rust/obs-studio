@@ -34,6 +34,13 @@ gs_timer_range_t *gs_timer_range_create(void)
 	return NULL;
 }
 
+/* No outputs (#6057): cargo test has no output list. */
+void obs_output_profiler_enum(void (*cb)(void *param, const struct obs_output_profiler_info *info), void *param)
+{
+	UNUSED_PARAMETER(cb);
+	UNUSED_PARAMETER(param);
+}
+
 /* No encoders (#6046): cargo test has no encoder list. */
 void obs_encoder_profiler_enum(void (*cb)(void *param, const struct obs_encoder_profiler_info *info), void *param)
 {

@@ -2326,6 +2326,31 @@ struct obs_output_profiler_info {
  * caller holds no profiler lock and is outside the graphics context. */
 extern void obs_output_profiler_enum(void (*cb)(void *param, const struct obs_output_profiler_info *info), void *param);
 
+/* The timing of one raw_video, raw_audio, raw_audio2 or encoded_packet call
+ * (#6057), as obs_encoder_profiler_begin() and _end() time an encode call:
+ * only while the source profiler is on or turns on at the next frame. */
+static inline uint64_t obs_output_profiler_begin(void)
+{
+	return source_profiler_measures_filters() ? os_gettime_ns() : 0;
+}
+
+static inline void obs_output_profiler_end(struct obs_output *output, uint64_t start)
+{
+	if (!start)
+		return;
+	const uint64_t ns = os_gettime_ns() - start;
+	const unsigned long add = (unsigned long)(ns > UINT32_MAX ? UINT32_MAX : ns);
+	long total = os_atomic_load_long(&output->profiler_ns);
+	while (!os_atomic_compare_exchange_long(&output->profiler_ns, &total,
+						(long)(uint32_t)((unsigned long)total + add)))
+		;
+	os_atomic_inc_long(&output->profiler_calls);
+	long max = os_atomic_load_long(&output->profiler_max_ns);
+	while ((unsigned long)(uint32_t)max < add &&
+	       !os_atomic_compare_exchange_long(&output->profiler_max_ns, &max, (long)(uint32_t)add))
+		;
+}
+
 /* Private field address; reject NULL before calling this adapter. */
 struct obs_output_flags_fields {
 	const uint32_t *flags;
@@ -2536,6 +2561,9 @@ extern bool obs_output_interleave_active(const obs_output_t *output);
 extern bool obs_output_interleave_first_audio_encoder_index(const obs_output_t *output, size_t *index);
 extern bool obs_output_interleave_first_video_encoder_index(const obs_output_t *output, size_t *index);
 extern bool obs_output_interleave_add_caption(obs_output_t *output, struct encoder_packet *out);
+/* The output's encoded_packet call for a packet the interleaver sends, timed
+ * for the source profiler (#6057); also the Rust interleaver's call. */
+extern void obs_output_interleave_encoded_packet(obs_output_t *output, struct encoder_packet *packet);
 
 /* The encoded packet interleaver, in obs-output-interleave.c. Not EXPORT. */
 extern void interleave_packets(void *data, struct encoder_packet *packet, struct encoder_packet_time *packet_time);
