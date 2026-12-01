@@ -16238,6 +16238,26 @@
         }
       ]
     },
+    "test_sceneitem_group_ungroup": {
+      "sources": [
+        "test/cmocka/test_sceneitem_group_ungroup.c"
+      ],
+      "includes": [
+        "libobs",
+        "deps/libcaption"
+      ],
+      "libraries": [
+        "OBS::libobs",
+        "OBS::caption",
+        "Uthash::Uthash",
+        "OBS::native-test-cmocka",
+        {
+          "name": "OBS::w32-pthreads",
+          "requires": "OS_WINDOWS"
+        },
+        "SIMDe::SIMDe"
+      ]
+    },
     "test_sceneitem_matrix_getters": {
       "sources": [
         "test/cmocka/test_sceneitem_matrix_getters.c"
@@ -30543,6 +30563,22 @@
       "command": [
         "${target}"
       ]
+    },
+    "test_sceneitem_group_ungroup": {
+      "target": "test_sceneitem_group_ungroup",
+      "command": [
+        "${target}"
+      ],
+      "suite": "core",
+      "timeout_seconds": 30,
+      "skip_return_code": 77,
+      "optional_prefixes": [
+        [
+          "xvfb-run",
+          "-a"
+        ]
+      ],
+      "optional_prefixes_requires": "OS_LINUX"
     },
     "test_sceneitem_matrix_getters": {
       "target": "test_sceneitem_matrix_getters",

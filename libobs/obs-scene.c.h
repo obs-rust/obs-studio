@@ -2569,61 +2569,6 @@ obs_sceneitem_t *obs_scene_insert_group2(obs_scene_t *scene, const char *name, o
 	return item;
 }
 
-void obs_sceneitem_group_ungroup(obs_sceneitem_t *item)
-{
-	if (!item || !item->is_group)
-		return;
-
-	obs_scene_t *scene = item->parent;
-	obs_scene_t *subscene = item->source->context.data;
-	obs_sceneitem_t *insert_after = item;
-	obs_sceneitem_t *first;
-	obs_sceneitem_t *last;
-
-	signal_item_remove(scene, item);
-
-	full_lock(scene);
-
-	/* ------------------------- */
-
-	full_lock(subscene);
-	first = subscene->first_item;
-	last = first;
-	while (last) {
-		obs_sceneitem_t *dst;
-
-		remove_group_transform(item, last);
-		dst = obs_scene_add_internal(scene, last->source, insert_after, 0);
-		duplicate_item_data(dst, last, true, true);
-		apply_group_transform(last, item);
-
-		if (!last->next)
-			break;
-
-		insert_after = dst;
-		last = last->next;
-	}
-	full_unlock(subscene);
-
-	/* ------------------------- */
-
-	detach_sceneitem(item);
-	full_unlock(scene);
-
-	obs_sceneitem_release(item);
-}
-
-void obs_sceneitem_group_ungroup2(obs_sceneitem_t *item, bool signal)
-{
-	if (!obs_scene_item_order_item_attached(item != NULL, item && item->parent))
-		return;
-
-	obs_scene_t *scene = item->parent;
-	obs_sceneitem_group_ungroup(item);
-	if (signal)
-		signal_refresh(scene);
-}
-
 void obs_sceneitem_group_add_item(obs_sceneitem_t *group, obs_sceneitem_t *item)
 {
 	if (!group || !group->is_group || !item)
