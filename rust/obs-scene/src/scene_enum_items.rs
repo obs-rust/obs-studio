@@ -34,12 +34,52 @@ pub trait Walk {
 /// `scene_has_item(scene, item)`: whether `item` is in the scene's list,
 /// comparing pointers and following the links of the scene's own items only.
 /// Called with the scene locked.
-pub fn scene_has_item<T: Walk>(_walk: &mut T, _item: T::Item) -> bool {
-    todo!("#6066 GREEN")
+pub fn scene_has_item<T: Walk>(walk: &mut T, item: T::Item) -> bool {
+    let mut cur = walk.first();
+    while let Some(listed) = cur {
+        if listed == item {
+            return true;
+        }
+        cur = walk.next(listed);
+    }
+    false
 }
 
 /// `obs_scene_enum_items(scene, callback, param)`; `None` is a NULL scene or
 /// callback, which calls nothing.
-pub fn enum_items<T: Walk>(_walk: Option<&mut T>) {
-    todo!("#6066 GREEN")
+pub fn enum_items<T: Walk>(walk: Option<&mut T>) {
+    let Some(walk) = walk else {
+        return;
+    };
+
+    walk.lock();
+
+    // The callback may remove items other than the current one, or move them
+    // to another scene (a group), so walk a snapshot that holds a reference
+    // to every item and skip the ones no longer in this scene, deciding
+    // membership by the scene's own list before reading anything else of the
+    // item.
+    let mut items = Vec::new();
+    let mut item = walk.first();
+    while let Some(listed) = item {
+        walk.addref(listed);
+        items.push(listed);
+        item = walk.next(listed);
+    }
+
+    for &item in &items {
+        if !scene_has_item(walk, item) || walk.removed(item) {
+            continue;
+        }
+        if !walk.visit(item) {
+            break;
+        }
+    }
+
+    for &item in &items {
+        walk.release(item);
+    }
+    drop(items);
+
+    walk.unlock();
 }
