@@ -1,17 +1,17 @@
 {
   "app": {
     "by_dir": {
-      "frontend": 84067,
-      "libobs": 106601,
-      "plugins": 152821,
-      "shared": 15968
+      "frontend": 84185,
+      "libobs": 108611,
+      "plugins": 152850,
+      "shared": 15981
     },
-    "percent": 18.51,
-    "ported_lines": 66535,
-    "total_lines": 359457
+    "percent": 18.76,
+    "ported_lines": 67841,
+    "total_lines": 361627
   },
-  "commit": "a8adee18",
-  "date": "2026-11-30",
+  "commit": "5ad55265",
+  "date": "2026-12-01",
   "excluded": [
     "rust/obs-c-oracle/legacy/ (Tier 3 oracle copy of the original C)",
     "test/ and any tests/ or test/ directory (tests, not product code)",
@@ -29,9 +29,9 @@
     "all": {
       "areas": {
         "core": {
-          "percent": 54.19,
-          "ported_lines": 39876,
-          "total_lines": 73580
+          "percent": 54.11,
+          "ported_lines": 40565,
+          "total_lines": 74973
         },
         "graphics": {
           "percent": 72.35,
@@ -44,24 +44,24 @@
           "total_lines": 3469
         },
         "util": {
-          "percent": 89.34,
-          "ported_lines": 12549,
-          "total_lines": 14047
+          "percent": 89.78,
+          "ported_lines": 13166,
+          "total_lines": 14664
         }
       },
-      "files": 1107,
-      "hybrid_lines": 40066,
-      "percent": 62.41,
-      "ported_lines": 66535,
-      "total_lines": 106601
+      "files": 1125,
+      "hybrid_lines": 40770,
+      "percent": 62.46,
+      "ported_lines": 67841,
+      "total_lines": 108611
     },
     "hosts": {
       "linux": {
         "areas": {
           "core": {
-            "percent": 56.16,
-            "ported_lines": 38523,
-            "total_lines": 68591
+            "percent": 56.03,
+            "ported_lines": 39212,
+            "total_lines": 69984
           },
           "graphics": {
             "percent": 72.88,
@@ -74,14 +74,14 @@
             "total_lines": 3469
           },
           "util": {
-            "percent": 91.15,
-            "ported_lines": 9776,
-            "total_lines": 10725
+            "percent": 91.63,
+            "ported_lines": 10393,
+            "total_lines": 11342
           }
         },
-        "files": 1072,
-        "hybrid_lines": 35747,
-        "percent": 63.56,
+        "files": 1090,
+        "hybrid_lines": 36451,
+        "percent": 63.59,
         "ported_files": [
           "audio-monitoring/null/null-audio-monitoring-reference.c.h",
           "audio-monitoring/pulse/pulseaudio-monitor-format.c.h",
@@ -496,6 +496,7 @@
           "obs-scene-item-select-reference-signal.c.h",
           "obs-scene-item-select.c.h",
           "obs-scene-item-set-id.c.h",
+          "obs-scene-item-set-info2.c.h",
           "obs-scene-item-set-order-support.c.h",
           "obs-scene-item-set-order.c.h",
           "obs-scene-item-set-visibility.c.h",
@@ -517,6 +518,7 @@
           "obs-sceneitem-addref.c.h",
           "obs-sceneitem-defer-update.c.h",
           "obs-sceneitem-private-settings.c.h",
+          "obs-sceneitem-release.c.h",
           "obs-service-context-getters.c.h",
           "obs-service-find.c.h",
           "obs-service-getters.c.h",
@@ -575,6 +577,7 @@
           "obs-source-conversion-plan.c.h",
           "obs-source-convert-render.c.h",
           "obs-source-copy-filters.c.h",
+          "obs-source-create-internal.c.h",
           "obs-source-default-flags.c.h",
           "obs-source-default-render.c.h",
           "obs-source-defaults.c.h",
@@ -584,6 +587,8 @@
           "obs-source-deinterlace-select.c.h",
           "obs-source-deinterlace-texture.c.h",
           "obs-source-deinterlace.c.h",
+          "obs-source-destroy-defer.c.h",
+          "obs-source-destroy.c.h",
           "obs-source-draw-plan.c.h",
           "obs-source-draw.c.h",
           "obs-source-duplicate-entry.c.h",
@@ -614,7 +619,9 @@
           "obs-source-icon-type-getter.c.h",
           "obs-source-identity-getters.c.h",
           "obs-source-info-lookup.c.h",
+          "obs-source-info-versioned.c.h",
           "obs-source-init-context.c.h",
+          "obs-source-init-finalize.c.h",
           "obs-source-init.c.h",
           "obs-source-interaction.c.h",
           "obs-source-load.c.h",
@@ -632,12 +639,14 @@
           "obs-source-output-cea708.c.h",
           "obs-source-output-flags.c.h",
           "obs-source-output-video-internal.c.h",
+          "obs-source-owners.c.h",
           "obs-source-preload-video-internal.c.h",
           "obs-source-private-settings.c.h",
           "obs-source-process-filter-begin.c.h",
           "obs-source-process-filter-end.c.h",
           "obs-source-properties.c.h",
           "obs-source-ptm-gate.c.h",
+          "obs-source-public-constructors.c.h",
           "obs-source-push-hotkeys.c.h",
           "obs-source-push-queries.c.h",
           "obs-source-push-to-delay.c.h",
@@ -647,6 +656,7 @@
           "obs-source-remove.c.h",
           "obs-source-removed.c.h",
           "obs-source-render-route.c.h",
+          "obs-source-reorder-filter-targets.c.h",
           "obs-source-replace-missing-file.c.h",
           "obs-source-restore-filters.c.h",
           "obs-source-save-load.c.h",
@@ -755,15 +765,15 @@
           "util/threading-posix.c.h",
           "util/utf8.c.h"
         ],
-        "ported_lines": 62349,
-        "total_lines": 98096
+        "ported_lines": 63655,
+        "total_lines": 100106
       },
       "macos": {
         "areas": {
           "core": {
-            "percent": 55.77,
-            "ported_lines": 34923,
-            "total_lines": 62617
+            "percent": 55.64,
+            "ported_lines": 35612,
+            "total_lines": 64010
           },
           "graphics": {
             "percent": 72.88,
@@ -776,14 +786,14 @@
             "total_lines": 3469
           },
           "util": {
-            "percent": 91.09,
-            "ported_lines": 9697,
-            "total_lines": 10646
+            "percent": 91.57,
+            "ported_lines": 10314,
+            "total_lines": 11263
           }
         },
-        "files": 1050,
-        "hybrid_lines": 33373,
-        "percent": 63.74,
+        "files": 1068,
+        "hybrid_lines": 34077,
+        "percent": 63.77,
         "ported_files": [
           "audio-monitoring/osx/coreaudio-device-rules.c.h",
           "audio-monitoring/osx/coreaudio-pacing.c.h",
@@ -1183,6 +1193,7 @@
           "obs-scene-item-select-reference-signal.c.h",
           "obs-scene-item-select.c.h",
           "obs-scene-item-set-id.c.h",
+          "obs-scene-item-set-info2.c.h",
           "obs-scene-item-set-order-support.c.h",
           "obs-scene-item-set-order.c.h",
           "obs-scene-item-set-visibility.c.h",
@@ -1204,6 +1215,7 @@
           "obs-sceneitem-addref.c.h",
           "obs-sceneitem-defer-update.c.h",
           "obs-sceneitem-private-settings.c.h",
+          "obs-sceneitem-release.c.h",
           "obs-service-context-getters.c.h",
           "obs-service-find.c.h",
           "obs-service-getters.c.h",
@@ -1262,6 +1274,7 @@
           "obs-source-conversion-plan.c.h",
           "obs-source-convert-render.c.h",
           "obs-source-copy-filters.c.h",
+          "obs-source-create-internal.c.h",
           "obs-source-default-flags.c.h",
           "obs-source-default-render.c.h",
           "obs-source-defaults.c.h",
@@ -1271,6 +1284,8 @@
           "obs-source-deinterlace-select.c.h",
           "obs-source-deinterlace-texture.c.h",
           "obs-source-deinterlace.c.h",
+          "obs-source-destroy-defer.c.h",
+          "obs-source-destroy.c.h",
           "obs-source-draw-plan.c.h",
           "obs-source-draw.c.h",
           "obs-source-duplicate-entry.c.h",
@@ -1301,7 +1316,9 @@
           "obs-source-icon-type-getter.c.h",
           "obs-source-identity-getters.c.h",
           "obs-source-info-lookup.c.h",
+          "obs-source-info-versioned.c.h",
           "obs-source-init-context.c.h",
+          "obs-source-init-finalize.c.h",
           "obs-source-init.c.h",
           "obs-source-interaction.c.h",
           "obs-source-load.c.h",
@@ -1319,12 +1336,14 @@
           "obs-source-output-cea708.c.h",
           "obs-source-output-flags.c.h",
           "obs-source-output-video-internal.c.h",
+          "obs-source-owners.c.h",
           "obs-source-preload-video-internal.c.h",
           "obs-source-private-settings.c.h",
           "obs-source-process-filter-begin.c.h",
           "obs-source-process-filter-end.c.h",
           "obs-source-properties.c.h",
           "obs-source-ptm-gate.c.h",
+          "obs-source-public-constructors.c.h",
           "obs-source-push-hotkeys.c.h",
           "obs-source-push-queries.c.h",
           "obs-source-push-to-delay.c.h",
@@ -1334,6 +1353,7 @@
           "obs-source-remove.c.h",
           "obs-source-removed.c.h",
           "obs-source-render-route.c.h",
+          "obs-source-reorder-filter-targets.c.h",
           "obs-source-replace-missing-file.c.h",
           "obs-source-restore-filters.c.h",
           "obs-source-save-load.c.h",
@@ -1440,15 +1460,15 @@
           "util/threading-posix.c.h",
           "util/utf8.c.h"
         ],
-        "ported_lines": 58670,
-        "total_lines": 92043
+        "ported_lines": 59976,
+        "total_lines": 94053
       },
       "windows": {
         "areas": {
           "core": {
-            "percent": 55.82,
-            "ported_lines": 35864,
-            "total_lines": 64248
+            "percent": 55.69,
+            "ported_lines": 36553,
+            "total_lines": 65641
           },
           "graphics": {
             "percent": 72.42,
@@ -1461,14 +1481,14 @@
             "total_lines": 3469
           },
           "util": {
-            "percent": 86.83,
-            "ported_lines": 9874,
-            "total_lines": 11372
+            "percent": 87.51,
+            "ported_lines": 10491,
+            "total_lines": 11989
           }
         },
-        "files": 1061,
-        "hybrid_lines": 34731,
-        "percent": 63.28,
+        "files": 1079,
+        "hybrid_lines": 35435,
+        "percent": 63.31,
         "ported_files": [
           "audio-monitoring/monitor-delay.c.h",
           "audio-monitoring/monitor-speaker-layout.c.h",
@@ -1870,6 +1890,7 @@
           "obs-scene-item-select-reference-signal.c.h",
           "obs-scene-item-select.c.h",
           "obs-scene-item-set-id.c.h",
+          "obs-scene-item-set-info2.c.h",
           "obs-scene-item-set-order-support.c.h",
           "obs-scene-item-set-order.c.h",
           "obs-scene-item-set-visibility.c.h",
@@ -1891,6 +1912,7 @@
           "obs-sceneitem-addref.c.h",
           "obs-sceneitem-defer-update.c.h",
           "obs-sceneitem-private-settings.c.h",
+          "obs-sceneitem-release.c.h",
           "obs-service-context-getters.c.h",
           "obs-service-find.c.h",
           "obs-service-getters.c.h",
@@ -1949,6 +1971,7 @@
           "obs-source-conversion-plan.c.h",
           "obs-source-convert-render.c.h",
           "obs-source-copy-filters.c.h",
+          "obs-source-create-internal.c.h",
           "obs-source-default-flags.c.h",
           "obs-source-default-render.c.h",
           "obs-source-defaults.c.h",
@@ -1958,6 +1981,8 @@
           "obs-source-deinterlace-select.c.h",
           "obs-source-deinterlace-texture.c.h",
           "obs-source-deinterlace.c.h",
+          "obs-source-destroy-defer.c.h",
+          "obs-source-destroy.c.h",
           "obs-source-draw-plan.c.h",
           "obs-source-draw.c.h",
           "obs-source-duplicate-entry.c.h",
@@ -1988,7 +2013,9 @@
           "obs-source-icon-type-getter.c.h",
           "obs-source-identity-getters.c.h",
           "obs-source-info-lookup.c.h",
+          "obs-source-info-versioned.c.h",
           "obs-source-init-context.c.h",
+          "obs-source-init-finalize.c.h",
           "obs-source-init.c.h",
           "obs-source-interaction.c.h",
           "obs-source-load.c.h",
@@ -2006,12 +2033,14 @@
           "obs-source-output-cea708.c.h",
           "obs-source-output-flags.c.h",
           "obs-source-output-video-internal.c.h",
+          "obs-source-owners.c.h",
           "obs-source-preload-video-internal.c.h",
           "obs-source-private-settings.c.h",
           "obs-source-process-filter-begin.c.h",
           "obs-source-process-filter-end.c.h",
           "obs-source-properties.c.h",
           "obs-source-ptm-gate.c.h",
+          "obs-source-public-constructors.c.h",
           "obs-source-push-hotkeys.c.h",
           "obs-source-push-queries.c.h",
           "obs-source-push-to-delay.c.h",
@@ -2021,6 +2050,7 @@
           "obs-source-remove.c.h",
           "obs-source-removed.c.h",
           "obs-source-render-route.c.h",
+          "obs-source-reorder-filter-targets.c.h",
           "obs-source-replace-missing-file.c.h",
           "obs-source-restore-filters.c.h",
           "obs-source-save-load.c.h",
@@ -2132,12 +2162,12 @@
           "util/utf8.c.h",
           "util/windows/window-match.c.h"
         ],
-        "ported_lines": 59848,
-        "total_lines": 94579
+        "ported_lines": 61154,
+        "total_lines": 96589
       }
     }
   },
   "rust": {
-    "lines": 261252
+    "lines": 266111
   }
 }
