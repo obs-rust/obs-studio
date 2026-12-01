@@ -17,7 +17,7 @@
 //! releases, `obs_scene_add()`, `duplicate_item_data()` (ungroup shares it)
 //! and `resize_scene()` behind [`Duplicate`], so no layout is mirrored.
 
-use obs_source::source_duplicate::{self as decide, Reuse};
+use obs_source::source_duplicate::{self as decide, ItemRoute, Reuse};
 
 /// The steps of `obs_scene_duplicate()`.
 pub trait Duplicate {
@@ -99,6 +99,56 @@ pub trait Duplicate {
     }
 }
 
+/// `get_child_at_idx(new_scene, index)`: the source of the new scene's item
+/// at `index`, `None` past the last item.
+fn child_at<T: Duplicate>(call: &mut T, scene: T::Scene, index: usize) -> Option<T::Source> {
+    let mut item = call.first(scene);
+    for _ in 0..index {
+        item = call.next(item?);
+    }
+    item.map(|item| call.item_source(item))
+}
+
+/// `dup_child()`: the source for the snapshot item at `index`, a new
+/// reference to an earlier item's copy of the same source, or a new copy.
+fn dup_child<T: Duplicate>(
+    call: &mut T,
+    items: &[T::Item],
+    copies: &[Option<T::Source>],
+    index: usize,
+    new_scene: T::Scene,
+    private: bool,
+) -> Option<T::Source> {
+    let item = items.get(index).copied()?;
+    let source = call.item_source(item);
+
+    // A source used by several items of the old scene is used by their items
+    // of the new scene the same way, which also saves loading it again.
+    for (earlier_index, (&earlier, copy)) in items.iter().zip(copies).take(index).enumerate() {
+        let earlier = call.item_source(earlier);
+        match call.reuse(earlier, source, copy.is_some()) {
+            Reuse::None => {}
+            Reuse::AtIndex => {
+                let child = child_at(call, new_scene, earlier_index)?;
+                return call.get_ref(child);
+            }
+            Reuse::Copy => return call.get_ref((*copy)?),
+        }
+    }
+
+    let name = decide::keeps_name(private).then(|| call.source_name(source));
+    call.duplicate_source(source, name, private)
+}
+
+/// `dup_group()`: a copy of the group item's scene with the same type, named
+/// after the group, as its source.
+fn dup_group<T: Duplicate>(call: &mut T, group: T::Source, dup_type: i32) -> Option<T::Source> {
+    let group_scene = call.group_scene(group);
+    let name = call.source_name(group);
+    let new_group = duplicate(call, group_scene, name, dup_type)?;
+    call.scene_source(new_group)
+}
+
 /// `obs_scene_duplicate(scene, name, type)`: the new scene, or `None` (NULL)
 /// for a NULL scene. `dup_type` is the `enum obs_scene_duplicate_type`
 /// value.
@@ -108,6 +158,76 @@ pub fn duplicate<T: Duplicate>(
     name: T::Name,
     dup_type: i32,
 ) -> Option<T::Scene> {
-    let _ = (call, scene, name, dup_type);
-    todo!("#6069 GREEN")
+    let make_unique = decide::unique(dup_type);
+    let make_private = decide::private(dup_type);
+
+    let Some(scene) = scene else {
+        call.null_scene();
+        return None;
+    };
+
+    call.lock(scene);
+    let mut items = Vec::new();
+    let mut item = call.first(scene);
+    while let Some(listed) = item {
+        items.push(listed);
+        call.item_addref(listed);
+        item = call.next(listed);
+    }
+    call.unlock(scene);
+
+    let new_scene = call.create(scene, name, make_private);
+    call.copy_fields(new_scene, scene);
+    call.copy_filters(new_scene, scene);
+    call.copy_private_settings(new_scene, scene);
+
+    // A group's items are copied only for a private copy (Studio Mode with
+    // "Duplicate Sources"); a public copy of a group keeps its sources.
+    let is_group = call.is_group(scene);
+    let make_unique = decide::keeps_unique(make_unique, is_group, dup_type);
+
+    // Each new source is held until the end, as a handler of the new scene's
+    // signals can remove its item before a later item reuses it.
+    let mut copies: Vec<Option<T::Source>> = Vec::with_capacity(items.len());
+    for (index, &item) in items.iter().enumerate() {
+        let item_is_group = call.item_is_group(item);
+        let source = match decide::item_route(item_is_group, make_unique) {
+            ItemRoute::Group => {
+                let group = call.item_source(item);
+                dup_group(call, group, dup_type)
+            }
+            ItemRoute::Child => dup_child(call, &items, &copies, index, new_scene, make_private),
+            ItemRoute::Ref => {
+                let source = call.item_source(item);
+                call.get_ref(source)
+            }
+        };
+
+        let mut copy = None;
+        if let Some(source) = source {
+            let Some(new_item) = call.add(new_scene, source) else {
+                call.release_source(Some(source));
+                copies.push(None);
+                continue;
+            };
+            call.copy_item_data(new_item, item);
+            copy = call.get_ref(source);
+            call.release_source(Some(source));
+        }
+        copies.push(copy);
+    }
+
+    for &item in &items {
+        call.item_release(item);
+    }
+
+    let new_is_group = call.is_group(new_scene);
+    if decide::resizes(new_is_group) {
+        call.resize(new_scene);
+    }
+
+    for copy in copies {
+        call.release_source(copy);
+    }
+    Some(new_scene)
 }

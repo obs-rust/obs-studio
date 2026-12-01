@@ -2,22 +2,32 @@
 
 /* obs_scene_duplicate() and the static get_child_at_idx(), dup_child(),
  * dup_group() and new_ref() only it calls, moved verbatim from obs-scene.c.h
- * (#6069). It comes before obs-scene.c.h in libobs.core-source, which defines
- * the static full_lock(), full_unlock(), create_id(), create_private_id(),
- * scene_load_cx(), scene_load_cy(), scene_store_size(), duplicate_item_data()
- * and resize_scene() it calls (the scene's other paths, ungroup and the group
- * insert call them too). obs_scene_item_ptr_array_t is a typedef of
- * obs-scene.c.h too, spelled out here under its own name. */
-static inline void full_lock(struct obs_scene *scene);
-static inline void full_unlock(struct obs_scene *scene);
-static inline obs_scene_t *create_id(obs_canvas_t *canvas, const char *id, const char *name);
-static inline obs_scene_t *create_private_id(obs_canvas_t *canvas, const char *id, const char *name);
-static inline uint32_t scene_load_cx(const struct obs_scene *scene);
-static inline uint32_t scene_load_cy(const struct obs_scene *scene);
-static inline void scene_store_size(struct obs_scene *scene, uint32_t cx, uint32_t cy);
-static inline void duplicate_item_data(struct obs_scene_item *dst, struct obs_scene_item *src,
-				       bool defer_texture_update, bool duplicate_hotkeys);
-static void resize_scene(obs_scene_t *scene);
+ * (#6069); the C reference compiles them in their own group. full_lock(),
+ * full_unlock(), create_id(), create_private_id(), scene_load_cx(),
+ * scene_load_cy(), scene_store_size(), duplicate_item_data() and
+ * resize_scene() are static in obs-scene.c.h, in libobs.core-source, which
+ * obs-scene-duplicate-fields.c.h hands over. obs_scene_item_ptr_array_t is a
+ * typedef of obs-scene.c.h too, spelled out here under its own name. */
+void obs_scene_duplicate_lock(obs_scene_t *scene);
+void obs_scene_duplicate_unlock(obs_scene_t *scene);
+obs_scene_t *obs_scene_duplicate_create_id(obs_canvas_t *canvas, const char *id, const char *name);
+obs_scene_t *obs_scene_duplicate_create_private_id(obs_canvas_t *canvas, const char *id, const char *name);
+uint32_t obs_scene_duplicate_load_cx(const struct obs_scene *scene);
+uint32_t obs_scene_duplicate_load_cy(const struct obs_scene *scene);
+void obs_scene_duplicate_store_size(struct obs_scene *scene, uint32_t cx, uint32_t cy);
+void obs_scene_duplicate_item_data(struct obs_scene_item *dst, struct obs_scene_item *src, bool defer_texture_update,
+				   bool duplicate_hotkeys);
+void obs_scene_duplicate_resize(obs_scene_t *scene);
+
+#define full_lock obs_scene_duplicate_lock
+#define full_unlock obs_scene_duplicate_unlock
+#define create_id obs_scene_duplicate_create_id
+#define create_private_id obs_scene_duplicate_create_private_id
+#define scene_load_cx obs_scene_duplicate_load_cx
+#define scene_load_cy obs_scene_duplicate_load_cy
+#define scene_store_size obs_scene_duplicate_store_size
+#define duplicate_item_data obs_scene_duplicate_item_data
+#define resize_scene obs_scene_duplicate_resize
 
 typedef DARRAY(struct obs_scene_item *) obs_scene_duplicate_items_t;
 
@@ -173,3 +183,12 @@ obs_scene_t *obs_scene_duplicate(obs_scene_t *scene, const char *name, enum obs_
 }
 
 #undef obs_scene_item_ptr_array_t
+#undef resize_scene
+#undef duplicate_item_data
+#undef scene_store_size
+#undef scene_load_cy
+#undef scene_load_cx
+#undef create_private_id
+#undef create_id
+#undef full_unlock
+#undef full_lock

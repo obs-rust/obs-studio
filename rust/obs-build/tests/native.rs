@@ -617,6 +617,8 @@ mod canonical_scene_add_is_registered;
 mod canonical_scene_bounds_place_is_registered;
 #[path = "native/registration/canonical_scene_crop_steps_is_registered.rs"]
 mod canonical_scene_crop_steps_is_registered;
+#[path = "native/registration/canonical_scene_duplicate_is_registered.rs"]
+mod canonical_scene_duplicate_is_registered;
 #[path = "native/registration/canonical_scene_enum_items_is_registered.rs"]
 mod canonical_scene_enum_items_is_registered;
 #[path = "native/registration/canonical_scene_enum_items_removal_is_registered.rs"]
