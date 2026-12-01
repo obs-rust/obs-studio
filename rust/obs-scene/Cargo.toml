@@ -16,3 +16,4 @@ test = false
 
 [dependencies]
 obs-graphics = { path = "../obs-graphics" }
+obs-source = { path = "../obs-source" }
