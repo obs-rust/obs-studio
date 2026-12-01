@@ -2565,6 +2565,16 @@ area.
   [#5362](https://github.com/obs-rust/obs-studio/pull/5362),
   [#5411](https://github.com/obs-rust/obs-studio/pull/5411).
 
+- A layout saved before the dock sizes existed (a `BasicWindow/DockState`
+  with no `BasicWindow/DockSizes` next to it) that hides every dock is what
+  OBS wrote while it was still starting, not a layout you chose: OBS now
+  shows the default docks instead of restoring a window with no docks at
+  all. A layout you made that hides every dock keeps a `DockSizes` record
+  and is left alone. The same guard stops OBS from saving its startup
+  layout before it has restored the docks. Issue
+  [#5230](https://github.com/obs-rust/obs-studio/issues/5230), PR
+  [#6075](https://github.com/obs-rust/obs-studio/pull/6075).
+
 - Importing a profile from a folder path that ends in a slash (as the
   macOS folder dialog returns it) creates the profile in a folder of its
   own; before, its files were copied into the profiles folder itself and no
