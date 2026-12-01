@@ -109,8 +109,13 @@ static void ticker_tick(void *data, float seconds)
 	os_event_signal(tick_event);
 }
 
+/* Waits for `frames` ticks that come after the call. tick_event is an auto
+ * event that every tick signals, so a tick nobody waited for (one between
+ * cases, say) leaves it set; clear that first, or the first wait returns at
+ * once without a frame having passed (#6043, #6047). */
 static void wait_frames(int frames)
 {
+	os_event_reset(tick_event);
 	for (int i = 0; i < frames; i++) {
 		if (os_event_timedwait(tick_event, TIMEOUT_MS) != 0) {
 			fprintf(stderr, "no video tick within %d ms\n", TIMEOUT_MS);
