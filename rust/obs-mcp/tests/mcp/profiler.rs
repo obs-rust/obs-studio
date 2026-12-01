@@ -336,6 +336,55 @@ const RESULTS_ENCODERS: &str = concat!(
     r#""encode_calls":10,"removed":true}]}"#
 );
 
+/// A run with a raw and an encoded output (#6057): obs-avip has outputs
+/// only, so its row has no source time.
+const RESULTS_OUTPUTS: &str = concat!(
+    r#"{"active":false,"frames":3,"plugins":[{"plugin":"core","render_avg_ns":1,"render_max_ns":1,"#,
+    r#""tick_avg_ns":1,"late_frames":0},{"plugin":"obs-avip","render_avg_ns":0,"render_max_ns":0,"#,
+    r#""tick_avg_ns":0,"late_frames":0,"output_ns":833333,"output_max_ns":300000,"output_calls":20}],"#,
+    r#""sources":[{"name":"Scene","plugin":"core","render_avg_ns":1,"render_max_ns":1,"tick_avg_ns":1,"#,
+    r#""late_frames":0,"removed":false}],"outputs":[{"name":"NDI","plugin":"obs-avip","type":"raw","#,
+    r#""output_ns":833333,"output_max_ns":300000,"output_calls":20,"removed":false},"#,
+    r#"{"name":"Recording","plugin":"obs-ffmpeg","type":"encoded","output_ns":500000,"#,
+    r#""output_max_ns":400000,"output_calls":10,"removed":true}]}"#
+);
+
+#[test]
+fn the_output_time_reaches_the_client() {
+    let (mut with_outputs, _) = server(Fake {
+        results: Some(RESULTS_OUTPUTS),
+        ..Fake::default()
+    });
+    let results = rpc(&mut with_outputs, "profiler_results", json!({}));
+    let content = &results["result"]["structuredContent"];
+    let avip = &content["plugins"][1];
+    for (key, value) in [
+        ("output_ns", 833_333),
+        ("output_max_ns", 300_000),
+        ("output_calls", 20),
+    ] {
+        assert_eq!(avip[key], value, "{key}: {results}");
+    }
+    let core = content["plugins"][0].as_object().expect("core");
+    assert!(!core.contains_key("output_ns"), "{results}");
+    assert_eq!(
+        content["outputs"],
+        json!([
+            {"name": "NDI", "plugin": "obs-avip", "type": "raw", "output_ns": 833_333,
+             "output_max_ns": 300_000, "output_calls": 20, "removed": false},
+            {"name": "Recording", "plugin": "obs-ffmpeg", "type": "encoded", "output_ns": 500_000,
+             "output_max_ns": 400_000, "output_calls": 10, "removed": true}
+        ]),
+        "{results}"
+    );
+
+    let (mut without, _) = server(Fake::default());
+    let results = rpc(&mut without, "profiler_results", json!({}));
+    let text = results["result"]["structuredContent"].to_string();
+    assert!(!text.contains("output_"), "{text}");
+    assert!(!text.contains("\"outputs\""), "{text}");
+}
+
 #[test]
 fn the_encoder_time_reaches_the_client() {
     let (mut with_encoders, _) = server(Fake {
