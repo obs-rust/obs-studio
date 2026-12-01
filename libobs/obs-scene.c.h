@@ -2483,16 +2483,6 @@ static void resize_group(obs_sceneitem_t *group, bool scene_resize)
 	update_item_transform(group, false);
 }
 
-obs_sceneitem_t *obs_scene_add_group(obs_scene_t *scene, const char *name)
-{
-	return obs_scene_insert_group(scene, name, NULL, 0);
-}
-
-obs_sceneitem_t *obs_scene_add_group2(obs_scene_t *scene, const char *name, bool signal)
-{
-	return obs_scene_insert_group2(scene, name, NULL, 0, signal);
-}
-
 obs_sceneitem_t *obs_scene_insert_group(obs_scene_t *scene, const char *name, obs_sceneitem_t **items, size_t count)
 {
 	if (!scene)
@@ -2557,15 +2547,6 @@ obs_sceneitem_t *obs_scene_insert_group(obs_scene_t *scene, const char *name, ob
 	/* ------------------------- */
 
 	obs_scene_release(sub_scene);
-	return item;
-}
-
-obs_sceneitem_t *obs_scene_insert_group2(obs_scene_t *scene, const char *name, obs_sceneitem_t **items, size_t count,
-					 bool signal)
-{
-	obs_sceneitem_t *item = obs_scene_insert_group(scene, name, items, count);
-	if (signal && item)
-		signal_refresh(scene);
 	return item;
 }
 
