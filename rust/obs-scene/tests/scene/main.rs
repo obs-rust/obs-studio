@@ -61,6 +61,7 @@ mod scene_add_group_parity;
 mod scene_add_parity;
 mod scene_insert_group;
 mod scene_insert_group_parity;
+mod scene_reorder_items2;
 mod sceneitem_save_add;
 mod sceneitem_save_add_parity;
 mod source_getters;
