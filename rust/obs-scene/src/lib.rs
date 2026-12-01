@@ -66,6 +66,7 @@ pub mod item_order;
 pub mod item_parent_getter;
 pub mod item_private_settings;
 pub mod item_release;
+pub mod item_remove;
 pub mod item_set_visibility;
 pub mod item_transform;
 pub mod kind;
