@@ -1,16 +1,16 @@
 {
   "app": {
     "by_dir": {
-      "frontend": 84185,
-      "libobs": 108611,
+      "frontend": 84265,
+      "libobs": 110609,
       "plugins": 152850,
       "shared": 15981
     },
-    "percent": 18.76,
-    "ported_lines": 67841,
-    "total_lines": 361627
+    "percent": 19.04,
+    "ported_lines": 69253,
+    "total_lines": 363705
   },
-  "commit": "5ad55265",
+  "commit": "a6435003",
   "date": "2026-12-01",
   "excluded": [
     "rust/obs-c-oracle/legacy/ (Tier 3 oracle copy of the original C)",
@@ -29,9 +29,9 @@
     "all": {
       "areas": {
         "core": {
-          "percent": 54.11,
-          "ported_lines": 40565,
-          "total_lines": 74973
+          "percent": 54.31,
+          "ported_lines": 41596,
+          "total_lines": 76590
         },
         "graphics": {
           "percent": 72.35,
@@ -44,24 +44,24 @@
           "total_lines": 3469
         },
         "util": {
-          "percent": 89.78,
-          "ported_lines": 13166,
-          "total_lines": 14664
+          "percent": 90.04,
+          "ported_lines": 13547,
+          "total_lines": 15045
         }
       },
-      "files": 1125,
-      "hybrid_lines": 40770,
-      "percent": 62.46,
-      "ported_lines": 67841,
-      "total_lines": 108611
+      "files": 1151,
+      "hybrid_lines": 41356,
+      "percent": 62.61,
+      "ported_lines": 69253,
+      "total_lines": 110609
     },
     "hosts": {
       "linux": {
         "areas": {
           "core": {
-            "percent": 56.03,
-            "ported_lines": 39212,
-            "total_lines": 69984
+            "percent": 56.2,
+            "ported_lines": 40243,
+            "total_lines": 71601
           },
           "graphics": {
             "percent": 72.88,
@@ -74,14 +74,14 @@
             "total_lines": 3469
           },
           "util": {
-            "percent": 91.63,
-            "ported_lines": 10393,
-            "total_lines": 11342
+            "percent": 91.9,
+            "ported_lines": 10774,
+            "total_lines": 11723
           }
         },
-        "files": 1090,
-        "hybrid_lines": 36451,
-        "percent": 63.59,
+        "files": 1116,
+        "hybrid_lines": 37037,
+        "percent": 63.73,
         "ported_files": [
           "audio-monitoring/null/null-audio-monitoring-reference.c.h",
           "audio-monitoring/pulse/pulseaudio-monitor-format.c.h",
@@ -451,6 +451,8 @@
           "obs-reset-audio2.c.h",
           "obs-reset-source-uuids.c.h",
           "obs-save-sources.c.h",
+          "obs-scene-add-group.c.h",
+          "obs-scene-add.c.h",
           "obs-scene-atomic-update.c.h",
           "obs-scene-audio-actions.c.h",
           "obs-scene-audio-mix.c.h",
@@ -463,11 +465,15 @@
           "obs-scene-create-reference-helpers.c.h",
           "obs-scene-create.c.h",
           "obs-scene-crop.c.h",
+          "obs-scene-duplicate.c.h",
+          "obs-scene-enum-items.c.h",
+          "obs-scene-enum-sources.c.h",
           "obs-scene-extent.c.h",
           "obs-scene-from-source.c.h",
           "obs-scene-group-enum.c.h",
           "obs-scene-group-queries.c.h",
           "obs-scene-group-transform.c.h",
+          "obs-scene-insert-group.c.h",
           "obs-scene-item-alignment-setter.c.h",
           "obs-scene-item-audio-actions.c.h",
           "obs-scene-item-blending-method.c.h",
@@ -511,14 +517,21 @@
           "obs-scene-lookup.c.h",
           "obs-scene-ref.c.h",
           "obs-scene-render-plan.c.h",
+          "obs-scene-reorder-items2.c.h",
           "obs-scene-source-getters.c.h",
           "obs-scene-source-type-queries.c.h",
           "obs-scene-transform-states.c.h",
           "obs-scene-transform-update.c.h",
           "obs-sceneitem-addref.c.h",
           "obs-sceneitem-defer-update.c.h",
+          "obs-sceneitem-do-transition.c.h",
+          "obs-sceneitem-group-add-remove.c.h",
+          "obs-sceneitem-group-ungroup.c.h",
           "obs-sceneitem-private-settings.c.h",
           "obs-sceneitem-release.c.h",
+          "obs-sceneitem-remove.c.h",
+          "obs-sceneitem-save-add.c.h",
+          "obs-sceneitem-transition-stop.c.h",
           "obs-service-context-getters.c.h",
           "obs-service-find.c.h",
           "obs-service-getters.c.h",
@@ -765,15 +778,15 @@
           "util/threading-posix.c.h",
           "util/utf8.c.h"
         ],
-        "ported_lines": 63655,
-        "total_lines": 100106
+        "ported_lines": 65067,
+        "total_lines": 102104
       },
       "macos": {
         "areas": {
           "core": {
-            "percent": 55.64,
-            "ported_lines": 35612,
-            "total_lines": 64010
+            "percent": 55.84,
+            "ported_lines": 36643,
+            "total_lines": 65627
           },
           "graphics": {
             "percent": 72.88,
@@ -786,14 +799,14 @@
             "total_lines": 3469
           },
           "util": {
-            "percent": 91.57,
-            "ported_lines": 10314,
-            "total_lines": 11263
+            "percent": 91.85,
+            "ported_lines": 10695,
+            "total_lines": 11644
           }
         },
-        "files": 1068,
-        "hybrid_lines": 34077,
-        "percent": 63.77,
+        "files": 1094,
+        "hybrid_lines": 34663,
+        "percent": 63.91,
         "ported_files": [
           "audio-monitoring/osx/coreaudio-device-rules.c.h",
           "audio-monitoring/osx/coreaudio-pacing.c.h",
@@ -1148,6 +1161,8 @@
           "obs-reset-audio2.c.h",
           "obs-reset-source-uuids.c.h",
           "obs-save-sources.c.h",
+          "obs-scene-add-group.c.h",
+          "obs-scene-add.c.h",
           "obs-scene-atomic-update.c.h",
           "obs-scene-audio-actions.c.h",
           "obs-scene-audio-mix.c.h",
@@ -1160,11 +1175,15 @@
           "obs-scene-create-reference-helpers.c.h",
           "obs-scene-create.c.h",
           "obs-scene-crop.c.h",
+          "obs-scene-duplicate.c.h",
+          "obs-scene-enum-items.c.h",
+          "obs-scene-enum-sources.c.h",
           "obs-scene-extent.c.h",
           "obs-scene-from-source.c.h",
           "obs-scene-group-enum.c.h",
           "obs-scene-group-queries.c.h",
           "obs-scene-group-transform.c.h",
+          "obs-scene-insert-group.c.h",
           "obs-scene-item-alignment-setter.c.h",
           "obs-scene-item-audio-actions.c.h",
           "obs-scene-item-blending-method.c.h",
@@ -1208,14 +1227,21 @@
           "obs-scene-lookup.c.h",
           "obs-scene-ref.c.h",
           "obs-scene-render-plan.c.h",
+          "obs-scene-reorder-items2.c.h",
           "obs-scene-source-getters.c.h",
           "obs-scene-source-type-queries.c.h",
           "obs-scene-transform-states.c.h",
           "obs-scene-transform-update.c.h",
           "obs-sceneitem-addref.c.h",
           "obs-sceneitem-defer-update.c.h",
+          "obs-sceneitem-do-transition.c.h",
+          "obs-sceneitem-group-add-remove.c.h",
+          "obs-sceneitem-group-ungroup.c.h",
           "obs-sceneitem-private-settings.c.h",
           "obs-sceneitem-release.c.h",
+          "obs-sceneitem-remove.c.h",
+          "obs-sceneitem-save-add.c.h",
+          "obs-sceneitem-transition-stop.c.h",
           "obs-service-context-getters.c.h",
           "obs-service-find.c.h",
           "obs-service-getters.c.h",
@@ -1460,15 +1486,15 @@
           "util/threading-posix.c.h",
           "util/utf8.c.h"
         ],
-        "ported_lines": 59976,
-        "total_lines": 94053
+        "ported_lines": 61388,
+        "total_lines": 96051
       },
       "windows": {
         "areas": {
           "core": {
-            "percent": 55.69,
-            "ported_lines": 36553,
-            "total_lines": 65641
+            "percent": 55.88,
+            "ported_lines": 37584,
+            "total_lines": 67258
           },
           "graphics": {
             "percent": 72.42,
@@ -1481,14 +1507,14 @@
             "total_lines": 3469
           },
           "util": {
-            "percent": 87.51,
-            "ported_lines": 10491,
-            "total_lines": 11989
+            "percent": 87.89,
+            "ported_lines": 10872,
+            "total_lines": 12370
           }
         },
-        "files": 1079,
-        "hybrid_lines": 35435,
-        "percent": 63.31,
+        "files": 1105,
+        "hybrid_lines": 36021,
+        "percent": 63.46,
         "ported_files": [
           "audio-monitoring/monitor-delay.c.h",
           "audio-monitoring/monitor-speaker-layout.c.h",
@@ -1845,6 +1871,8 @@
           "obs-reset-audio2.c.h",
           "obs-reset-source-uuids.c.h",
           "obs-save-sources.c.h",
+          "obs-scene-add-group.c.h",
+          "obs-scene-add.c.h",
           "obs-scene-atomic-update.c.h",
           "obs-scene-audio-actions.c.h",
           "obs-scene-audio-mix.c.h",
@@ -1857,11 +1885,15 @@
           "obs-scene-create-reference-helpers.c.h",
           "obs-scene-create.c.h",
           "obs-scene-crop.c.h",
+          "obs-scene-duplicate.c.h",
+          "obs-scene-enum-items.c.h",
+          "obs-scene-enum-sources.c.h",
           "obs-scene-extent.c.h",
           "obs-scene-from-source.c.h",
           "obs-scene-group-enum.c.h",
           "obs-scene-group-queries.c.h",
           "obs-scene-group-transform.c.h",
+          "obs-scene-insert-group.c.h",
           "obs-scene-item-alignment-setter.c.h",
           "obs-scene-item-audio-actions.c.h",
           "obs-scene-item-blending-method.c.h",
@@ -1905,14 +1937,21 @@
           "obs-scene-lookup.c.h",
           "obs-scene-ref.c.h",
           "obs-scene-render-plan.c.h",
+          "obs-scene-reorder-items2.c.h",
           "obs-scene-source-getters.c.h",
           "obs-scene-source-type-queries.c.h",
           "obs-scene-transform-states.c.h",
           "obs-scene-transform-update.c.h",
           "obs-sceneitem-addref.c.h",
           "obs-sceneitem-defer-update.c.h",
+          "obs-sceneitem-do-transition.c.h",
+          "obs-sceneitem-group-add-remove.c.h",
+          "obs-sceneitem-group-ungroup.c.h",
           "obs-sceneitem-private-settings.c.h",
           "obs-sceneitem-release.c.h",
+          "obs-sceneitem-remove.c.h",
+          "obs-sceneitem-save-add.c.h",
+          "obs-sceneitem-transition-stop.c.h",
           "obs-service-context-getters.c.h",
           "obs-service-find.c.h",
           "obs-service-getters.c.h",
@@ -2162,12 +2201,12 @@
           "util/utf8.c.h",
           "util/windows/window-match.c.h"
         ],
-        "ported_lines": 61154,
-        "total_lines": 96589
+        "ported_lines": 62566,
+        "total_lines": 98587
       }
     }
   },
   "rust": {
-    "lines": 266111
+    "lines": 270121
   }
 }
