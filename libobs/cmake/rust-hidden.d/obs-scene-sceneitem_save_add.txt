@@ -1,0 +1,3 @@
+# The callback obs_sceneitems_add() hands obs_data_array_enum(); not EXPORT
+# in C.
+sceneitem_restore

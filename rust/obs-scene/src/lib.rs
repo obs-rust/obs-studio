@@ -74,6 +74,7 @@ pub mod kind;
 mod platform;
 pub mod render_plan;
 pub mod scene_add;
+pub mod sceneitem_save_add;
 pub mod source_getters;
 pub mod source_type_queries;
 pub mod transform_update;

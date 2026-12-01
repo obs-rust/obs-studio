@@ -2038,23 +2038,6 @@ static void obs_sceneitem_remove_internal(obs_sceneitem_t *item)
 	obs_sceneitem_set_transition(item, false, NULL);
 }
 
-void obs_sceneitem_save(obs_sceneitem_t *item, obs_data_array_t *arr)
-{
-	scene_save_item(arr, item, NULL);
-}
-
-void sceneitem_restore(obs_data_t *data, void *vp);
-void sceneitem_restore(obs_data_t *data, void *vp)
-{
-	obs_scene_t *scene = (obs_scene_t *)vp;
-	scene_load_item(scene, data);
-}
-
-void obs_sceneitems_add(obs_scene_t *scene, obs_data_array_t *data)
-{
-	obs_data_array_enum(data, sceneitem_restore, scene);
-}
-
 static void signal_parent(obs_scene_t *parent, const char *command, calldata_t *params)
 {
 	calldata_set_ptr(params, "scene", parent);
