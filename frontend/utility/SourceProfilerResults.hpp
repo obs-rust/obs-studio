@@ -77,6 +77,9 @@ struct SourceProfilerTimes {
 	std::optional<SourceProfilerAudioFilter> audioFilter;
 	/* Only on an encoder's row, or its plugin's. */
 	std::optional<SourceProfilerEncode> encode;
+	/* The time in an output's data calls (#6057), as the encode time: only
+	 * on an output's row, or its plugin's. */
+	std::optional<SourceProfilerEncode> output;
 };
 
 /* A source's row, or an encoder's (#6046), under its plugin */
@@ -86,6 +89,9 @@ struct SourceProfilerSourceRow {
 	/* An encoder's row: its times have only the encode time. */
 	bool encoder = false;
 	bool video = false;
+	/* An output's row (#6057): its times have only the output time. */
+	bool output = false;
+	bool encoded = false;
 	SourceProfilerTimes times;
 };
 
@@ -110,6 +116,8 @@ struct SourceProfilerResults {
 	bool hasAudioFilter = false;
 	/* A row has encode time: the page shows the encode column. */
 	bool hasEncode = false;
+	/* A row has output time: the page shows the output column. */
+	bool hasOutput = false;
 	std::vector<SourceProfilerPluginRow> plugins;
 };
 
