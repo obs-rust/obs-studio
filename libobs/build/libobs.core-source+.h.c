@@ -49,6 +49,7 @@
 #include "libobs/obs-scene.c.h"
 #include "libobs/obs-sceneitem-addref-fields.c.h"
 #include "libobs/obs-sceneitem-defer-update-fields.c.h"
+#include "libobs/obs-sceneitem-do-transition.c.h"
 #include "libobs/obs-sceneitem-release-fields.c.h"
 #include "libobs/obs-sceneitem-transition-stop-fields.c.h"
 #include "libobs/obs-shader-param-introspection-fields.c.h"
