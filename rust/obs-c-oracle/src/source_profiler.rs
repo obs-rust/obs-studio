@@ -101,6 +101,21 @@ unsafe extern "C" {
         calls: u32,
         max_ns: u32,
     );
+    /// Entry `i` of the oracle's encoder list (#6046): `name` and `plugin`
+    /// index its tables (`Video`, `Audio`, `Stream`, `Record`; `obs-x264`,
+    /// `obs-ffmpeg`, `obs-nvenc`, NULL).
+    #[allow(clippy::too_many_arguments)]
+    pub fn oracle_sp_set_encoder(
+        i: usize,
+        serial: u64,
+        name: u32,
+        plugin: u32,
+        video: bool,
+        ns: u32,
+        calls: u32,
+        max_ns: u32,
+    );
+    pub fn oracle_sp_set_encoder_count(num: usize);
     pub fn oracle_sp_source_set_async_counters(
         source: *mut c_void,
         queued: u32,

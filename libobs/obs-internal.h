@@ -1982,7 +1982,8 @@ extern bool obs_source_profiler_audio_filter_counters(obs_source_t *source,
 						      struct obs_source_audio_filter_counters *out);
 
 /* The source profiler is on or turns on at the next frame: only then are
- * filter_audio calls timed (#6015). An atomic load, any thread. */
+ * filter_audio calls (#6015) and encode calls (#6046) timed. An atomic
+ * load, any thread. */
 extern bool source_profiler_measures_filters(void);
 
 /* The writer: one filter_audio call that took ns, on the calling thread.
@@ -2687,7 +2688,68 @@ struct obs_encoder {
 
 	/* reconfigure encoder at next possible opportunity */
 	bool reconfigure_requested;
+
+	/* The source profiler's view of the encode calls (#6046): a serial
+	 * number given at create (a new encoder can get the address of a
+	 * destroyed one), and the time of the encode, encode_texture and
+	 * encode_texture2 calls, as the audio filter counters of obs_source.
+	 * See obs_encoder_profiler_enum(). */
+	uint64_t profiler_serial;
+	volatile long profiler_ns;
+	volatile long profiler_calls;
+	volatile long profiler_max_ns;
 };
+
+/* One encoder as the source profiler reads it (#6046). The strings are the
+ * encoder's own and valid only during the callback. ns and calls are
+ * totals that wrap at 2^32; max_ns is the slowest call since the read
+ * before, which sets it back to 0. */
+struct obs_encoder_profiler_info {
+	uint64_t serial;
+	const char *name;
+	/* mod_name of the module that registered the encoder's type */
+	const char *plugin;
+	bool video;
+	uint32_t ns;
+	uint32_t calls;
+	uint32_t max_ns;
+};
+
+/* Calls cb for every encoder in the encoder list, under encoders_mutex and
+ * without a reference: an encoder leaves the list under that mutex before
+ * it is freed. The caller holds no profiler lock and is outside the
+ * graphics context (#6046). */
+extern void obs_encoder_profiler_enum(void (*cb)(void *param, const struct obs_encoder_profiler_info *info),
+				      void *param);
+
+/* The timing of one encode, encode_texture or encode_texture2 call (#6046),
+ * as obs_source_call_filter_audio() times filter_audio: only while the
+ * source profiler is on or turns on at the next frame (no clock read
+ * otherwise), with the clock of its render time. obs_encoder_profiler_begin()
+ * is the start, 0 when not timed; obs_encoder_profiler_end() adds the call
+ * on the encoder's thread. The totals wrap at 2^32; a call over 2^32 ns
+ * counts as 2^32 - 1. */
+static inline uint64_t obs_encoder_profiler_begin(void)
+{
+	return source_profiler_measures_filters() ? os_gettime_ns() : 0;
+}
+
+static inline void obs_encoder_profiler_end(struct obs_encoder *encoder, uint64_t start)
+{
+	if (!start)
+		return;
+	const uint64_t ns = os_gettime_ns() - start;
+	const unsigned long add = (unsigned long)(ns > UINT32_MAX ? UINT32_MAX : ns);
+	long total = os_atomic_load_long(&encoder->profiler_ns);
+	while (!os_atomic_compare_exchange_long(&encoder->profiler_ns, &total,
+						(long)(uint32_t)((unsigned long)total + add)))
+		;
+	os_atomic_inc_long(&encoder->profiler_calls);
+	long max = os_atomic_load_long(&encoder->profiler_max_ns);
+	while ((unsigned long)(uint32_t)max < add &&
+	       !os_atomic_compare_exchange_long(&encoder->profiler_max_ns, &max, (long)(uint32_t)add))
+		;
+}
 
 /* Borrowed atomic state addresses; callers reject NULL before this adapter. */
 /* Borrowed field address; callers reject NULL before this accessor. */

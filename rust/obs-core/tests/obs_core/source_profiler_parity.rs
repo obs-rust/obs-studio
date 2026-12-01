@@ -52,9 +52,10 @@ use obs_core::ffi::source_profiler::{
     source_profiler_source_tick_start,
 };
 use obs_core::source_profiler::{
-    AsyncCounters, AudioCounters, AudioFilterCounters, CircleBuf, Entry, FRAME_BUFFER_SIZE, Fill,
-    Handle, Host, LATE_WINDOW_SECONDS, ProfilerResult, RangeData, SourceLabel, SourceProfiler,
-    calculate_fps, calculate_render, calculate_tick, results_json, status_json,
+    AsyncCounters, AudioCounters, AudioFilterCounters, CircleBuf, EncoderSample, Entry,
+    FRAME_BUFFER_SIZE, Fill, Handle, Host, LATE_WINDOW_SECONDS, ProfilerResult, RangeData,
+    SourceLabel, SourceProfiler, calculate_fps, calculate_render, calculate_tick, results_json,
+    status_json,
 };
 use proptest::prelude::*;
 
@@ -98,6 +99,8 @@ struct Fake {
     /// The audio filter counters of the sources the ops made filters with
     /// `filter_audio` (#6015).
     audio_filters: RefCell<HashMap<Handle, AudioFilterCounters>>,
+    /// The encoder list (#6046), as the oracle's.
+    encoders: RefCell<Vec<EncoderSample>>,
     destroyed_timers: RefCell<Vec<Handle>>,
     destroyed_ranges: RefCell<Vec<Handle>>,
     warnings: Cell<usize>,
@@ -130,6 +133,7 @@ impl Fake {
             audio: RefCell::new(HashMap::new()),
             audio_rate: Cell::new(0),
             audio_filters: RefCell::new(HashMap::new()),
+            encoders: RefCell::new(Vec::new()),
             destroyed_timers: RefCell::new(Vec::new()),
             destroyed_ranges: RefCell::new(Vec::new()),
             warnings: Cell::new(0),
@@ -204,6 +208,15 @@ impl Host for Fake {
         let read = *counters;
         counters.max_ns = 0;
         Some(read)
+    }
+    fn encoders(&self, out: &mut Vec<EncoderSample>) {
+        // As the libobs walk: each read puts the slowest call back to 0.
+        let mut list = self.encoders.borrow_mut();
+        out.clear();
+        out.extend(list.iter().cloned());
+        for e in list.iter_mut() {
+            e.max_ns = 0;
+        }
     }
     fn audio_counters(&self, source: Handle) -> Option<AudioCounters> {
         // As the libobs host: an input source with audio, with an audio
@@ -312,10 +325,66 @@ enum Op {
     /// A filter's audio filter counters: ns, calls, slowest call; the
     /// source is a filter with `filter_audio` from then on (#6015).
     AudioFilter(usize, [u32; 3]),
+    /// The encoder list from now on (#6046).
+    Encoders(Vec<EncOp>),
     Remove(usize),
     /// A run with GPU timing or not, and its seconds (#5939).
     RunStart(bool, u32),
     RunStop,
+}
+
+/// One encoder of an [`Op::Encoders`] list (#6046): its serial number, the
+/// indexes of its name and plugin in the oracle's tables, video, and its
+/// counters (ns, calls, slowest call).
+#[derive(Debug, Clone)]
+struct EncOp {
+    serial: u64,
+    name: u32,
+    plugin: u32,
+    video: bool,
+    counters: [u32; 3],
+}
+
+/// The oracle's encoder tables (`sp_encoder_names`, `sp_encoder_plugins`).
+const ENCODER_NAMES: [&str; 4] = ["Video", "Audio", "Stream", "Record"];
+const ENCODER_PLUGINS: [Option<&str>; 4] = [
+    Some("obs-x264"),
+    Some("obs-ffmpeg"),
+    Some("obs-nvenc"),
+    None,
+];
+
+fn enc(serial: u64, name: u32, plugin: u32, video: bool, counters: [u32; 3]) -> EncOp {
+    EncOp {
+        serial,
+        name,
+        plugin,
+        video,
+        counters,
+    }
+}
+
+fn encoders_op() -> impl Strategy<Value = Op> {
+    let one = (
+        1u64..6,
+        0u32..4,
+        0u32..4,
+        any::<bool>(),
+        prop_oneof![0u32..5_000_000, (u32::MAX - 1_000)..=u32::MAX],
+        0u32..100,
+        0u32..400_000,
+    )
+        .prop_map(|(s, n, p, v, ns, c, m)| enc(s, n, p, v, [ns, c, m]));
+    prop::collection::vec(one, 0..4).prop_map(|mut list| {
+        // A serial number is one encoder's.
+        let mut seen = Vec::new();
+        list.retain(|e| {
+            let new = !seen.contains(&e.serial);
+            seen.push(e.serial);
+            new
+        });
+        Op::Encoders(list)
+    })
 }
 
 fn frame_op() -> impl Strategy<Value = FrameOp> {
@@ -390,6 +459,7 @@ fn op() -> impl Strategy<Value = Op> {
             0u32..400_000,
         )
             .prop_map(|(s, n, c, m)| Op::AudioFilter(s, [n, c, m])),
+        2 => encoders_op(),
         1 => (0usize..3).prop_map(Op::Remove),
         1 => (any::<bool>(), 0u32..3).prop_map(|(g, s)| Op::RunStart(g, s)),
         1 => Just(Op::RunStop),
@@ -495,6 +565,7 @@ impl Pair {
                         AudioFilterCounters { ns, calls, max_ns },
                     );
                 }
+                Op::Encoders(ref list) => self.set_encoders(list),
                 Op::Audio(i, [queued, buffering, dropped, restarts]) => {
                     oracle_sp_source_set_audio_counters(
                         self.sources[i],
@@ -552,6 +623,31 @@ impl Pair {
                 Op::Frame(_) => unreachable!("frames go through frame()"),
             }
         }
+    }
+
+    /// The encoder list on both sides (#6046).
+    fn set_encoders(&self, list: &[EncOp]) {
+        for (i, e) in list.iter().enumerate() {
+            let [ns, calls, max_ns] = e.counters;
+            // SAFETY: an oracle setting under ORACLE.
+            unsafe {
+                oracle_sp_set_encoder(i, e.serial, e.name, e.plugin, e.video, ns, calls, max_ns);
+            }
+        }
+        // SAFETY: as above.
+        unsafe { oracle_sp_set_encoder_count(list.len()) };
+        *self.host.encoders.borrow_mut() = list
+            .iter()
+            .map(|e| EncoderSample {
+                serial: e.serial,
+                name: ENCODER_NAMES[e.name as usize].to_owned(),
+                plugin: ENCODER_PLUGINS[e.plugin as usize].map(str::to_owned),
+                video: e.video,
+                ns: e.counters[0],
+                calls: e.counters[1],
+                max_ns: e.counters[2],
+            })
+            .collect();
     }
 
     fn frame(&mut self, f: &FrameOp) {
@@ -1389,6 +1485,44 @@ fn parity_audio_filters_in_a_run_and_the_totals() {
             .any(|s| s.audio_filter.is_some_and(|f| f.calls != 0));
     }
     assert!(filter_seen, "a run had audio filter time");
+    pair.free_and_compare("the last op");
+}
+
+#[test]
+fn parity_encoders_in_a_run_and_the_totals() {
+    // Two encoders of two plugins and one with no plugin (#6046): the
+    // counters move between frames and wrap at 2^32, the slowest call goes
+    // back to 0 at each read, an encoder is destroyed and a new one with
+    // the same name gets a new serial number, one never has a call.
+    let mut ops = vec![Op::RunStart(false, 0)];
+    let mut ns = u32::MAX - 2_000_000;
+    for n in 0..12u32 {
+        ns = ns.wrapping_add(250_000 * (n % 3));
+        let mut list = vec![
+            enc(1, 0, 0, true, [ns, 10 * n, 20_000 * (n % 4)]),
+            enc(4, 3, 3, false, [5, 5, 0]),
+        ];
+        if n < 6 {
+            list.push(enc(2, 1, 1, false, [3_000 * n, n, 1_000 * (n % 2)]));
+        } else {
+            list.push(enc(3, 1, 1, false, [7_000 * (n - 6), 2 * (n - 6), 900]));
+        }
+        ops.push(Op::Encoders(list));
+        ops.push(frame_all(3, 40, None));
+    }
+    ops.push(Op::Encoders(vec![enc(3, 1, 1, false, [99_000, 20, 50])]));
+    ops.push(frame_all(3, 40, None));
+    ops.push(Op::RunStop);
+    let _guard = ORACLE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut pair = Pair::new(30, 1);
+    pair.compare("the first video reset");
+    let mut encoders_seen = false;
+    for (n, op) in ops.iter().enumerate() {
+        pair.run(op);
+        pair.compare(&format!("op {n}: {op:?}"));
+        encoders_seen |= pair.p.run_results().encoders.len() >= 3;
+    }
+    assert!(encoders_seen, "a run had encoder time");
     pair.free_and_compare("the last op");
 }
 

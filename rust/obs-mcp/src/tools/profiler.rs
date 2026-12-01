@@ -89,6 +89,16 @@ pub struct ProfilerPlugin {
     /// The `filter_audio` calls of its filters.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub audio_filter_calls: Option<u64>,
+    /// Time in its encoders' encode calls per frame, in ns (#6046); the
+    /// encode fields are absent without an encoder call.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub encode_ns: Option<u64>,
+    /// The slowest encode call of its encoders, in ns.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub encode_max_ns: Option<u64>,
+    /// The encode calls of its encoders.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub encode_calls: Option<u64>,
 }
 
 /// One source's values over a run, times in nanoseconds.
@@ -163,6 +173,26 @@ pub struct ProfilerSource {
     pub removed: bool,
 }
 
+/// One encoder's values over a run (#6046), times in nanoseconds.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ProfilerEncoder {
+    /// The encoder's name when the run first saw a call.
+    pub name: String,
+    /// The `mod_name` of the module that registered its type.
+    pub plugin: String,
+    /// `video` or `audio`.
+    #[serde(rename = "type")]
+    pub kind: String,
+    /// Time in its encode calls per profiled frame.
+    pub encode_ns: u64,
+    /// The slowest encode call.
+    pub encode_max_ns: u64,
+    /// The encode calls.
+    pub encode_calls: u64,
+    /// The encoder was destroyed during the run.
+    pub removed: bool,
+}
+
 /// The results of the active or the last run, highest render time first.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ProfilerResults {
@@ -174,6 +204,10 @@ pub struct ProfilerResults {
     pub plugins: Vec<ProfilerPlugin>,
     /// Per source.
     pub sources: Vec<ProfilerSource>,
+    /// The encoders with calls in the run, highest encode time first
+    /// (#6046); absent without one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub encoders: Vec<ProfilerEncoder>,
 }
 
 /// Backend seam over libobs's run procs.

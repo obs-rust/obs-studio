@@ -72,6 +72,11 @@ static struct obs_encoder *create_encoder(const char *id, enum obs_encoder_type 
 	if (ei)
 		encoder->context.owner = obs_encoder_get_module(ei->id);
 
+	/* The source profiler knows an encoder by its serial number, not its
+	 * address, which a new encoder can reuse (#6046). */
+	static volatile long encoder_serials = 0;
+	encoder->profiler_serial = (uint64_t)(unsigned long)os_atomic_inc_long(&encoder_serials);
+
 	obs_context_init_control(&encoder->context, encoder, (obs_destroy_cb)obs_encoder_destroy);
 	obs_context_data_insert(&encoder->context, &obs->data.encoders_mutex, &obs->data.first_encoder);
 
@@ -1120,7 +1125,9 @@ bool do_encode(struct obs_encoder *encoder, struct encoder_frame *frame, const u
 	fer_ts = os_gettime_ns();
 
 	profile_start(encoder->profile_encoder_encode_name);
+	const uint64_t profiler_start = obs_encoder_profiler_begin();
 	success = encoder->info.encode(encoder->context.data, frame, &pkt, &received);
+	obs_encoder_profiler_end(encoder, profiler_start);
 	profile_end(encoder->profile_encoder_encode_name);
 
 	/* Generate and enqueue the frame timing metrics, namely
@@ -1485,6 +1492,32 @@ static void receive_audio(void *param, size_t mix_idx, struct audio_data *in)
 
 end:
 	profile_end(receive_audio_name);
+}
+
+/* The source profiler's walk of the encoder list (#6046): under
+ * encoders_mutex, without a reference. obs_encoder_destroy() takes an
+ * encoder off the list (obs_context_data_free()) only after its plugin's
+ * destroy, so every encoder seen here is whole. Each read puts the slowest
+ * call back to 0. */
+void obs_encoder_profiler_enum(void (*cb)(void *param, const struct obs_encoder_profiler_info *info), void *param)
+{
+	pthread_mutex_lock(&obs->data.encoders_mutex);
+	/* context is an encoder's first member: next points at the next encoder */
+	for (struct obs_encoder *encoder = obs->data.first_encoder; encoder;
+	     encoder = (struct obs_encoder *)encoder->context.next) {
+		const obs_module_t *owner = obs_context_owner(&encoder->context);
+		const struct obs_encoder_profiler_info info = {
+			.serial = encoder->profiler_serial,
+			.name = encoder->context.name,
+			.plugin = owner ? owner->mod_name : NULL,
+			.video = encoder->info.type == OBS_ENCODER_VIDEO,
+			.ns = (uint32_t)os_atomic_load_long(&encoder->profiler_ns),
+			.calls = (uint32_t)os_atomic_load_long(&encoder->profiler_calls),
+			.max_ns = (uint32_t)os_atomic_exchange_long(&encoder->profiler_max_ns, 0),
+		};
+		cb(param, &info);
+	}
+	pthread_mutex_unlock(&obs->data.encoders_mutex);
 }
 
 void obs_encoder_release(obs_encoder_t *encoder)

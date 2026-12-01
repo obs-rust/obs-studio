@@ -264,6 +264,66 @@ static void audio_filter_cases()
 	      "all audio filter fields or none");
 }
 
+static const char *encoder_json = R"({"active":false,"frames":3,
+ "plugins":[
+  {"plugin":"core","render_avg_ns":1,"render_max_ns":1,"tick_avg_ns":1,"late_frames":0},
+  {"plugin":"obs-x264","render_avg_ns":0,"render_max_ns":0,"tick_avg_ns":0,"late_frames":0,"encode_ns":833333,"encode_max_ns":300000,"encode_calls":20}],
+ "sources":[
+  {"name":"Scene","plugin":"core","render_avg_ns":1,"render_max_ns":1,"tick_avg_ns":1,"late_frames":0,"removed":false}],
+ "encoders":[
+  {"name":"Video","plugin":"obs-x264","type":"video","encode_ns":833333,"encode_max_ns":300000,"encode_calls":20,"removed":false},
+  {"name":"Audio","plugin":"obs-ffmpeg","type":"audio","encode_ns":500000,"encode_max_ns":400000,"encode_calls":10,"removed":true}]})";
+
+static void encoder_cases()
+{
+	std::map<std::string, std::string> names;
+	// The encoder time (#6046) on plugin rows and the encoders' rows.
+	SourceProfilerResults r = SourceProfilerParseResults(encoder_json, names);
+	check(r.valid, "results with encoders are valid");
+	check(r.hasEncode, "a row with encode time shows the encode column");
+	if (r.plugins.size() == 3 && r.plugins[1].sources.size() == 1 && r.plugins[2].sources.size() == 1) {
+		check(!r.plugins[0].times.encode, "a plugin without encoders has no encode time");
+		const auto &x264 = r.plugins[1];
+		check(x264.times.encode && x264.times.encode->ns == 833333 && x264.times.encode->maxNs == 300000 &&
+			      x264.times.encode->calls == 20,
+		      "the plugin's encode time is read");
+		const auto &video = x264.sources[0];
+		check(video.encoder && video.video && !video.removed && video.name == "Video",
+		      "a video encoder is a row under its plugin");
+		check(video.times.encode && video.times.encode->ns == 833333 && video.times.encode->calls == 20,
+		      "the encoder's encode time is read");
+		const auto &audio = r.plugins[2];
+		check(audio.plugin == "obs-ffmpeg" && audio.sources[0].encoder && !audio.sources[0].video &&
+			      audio.sources[0].removed,
+		      "an audio encoder of a plugin without a line gets the plugin's row, removed kept");
+	} else {
+		check(false, "three plugins, the encoders under theirs");
+	}
+
+	SourceProfilerResults none = SourceProfilerParseResults(results_json, names);
+	check(none.valid && !none.hasEncode, "results without encoders hide the encode column");
+
+	check(!SourceProfilerParseResults(
+		       R"({"active":false,"frames":1,"plugins":[{"plugin":"p","render_avg_ns":1,"render_max_ns":1,"tick_avg_ns":1,"late_frames":0,"encode_calls":2}],"sources":[]})",
+		       names)
+		       .valid,
+	      "all encode fields or none");
+	check(!SourceProfilerParseResults(R"({"active":false,"frames":1,"plugins":[],"sources":[],"encoders":{}})",
+					  names)
+		       .valid,
+	      "encoders is a list");
+	check(!SourceProfilerParseResults(
+		       R"({"active":false,"frames":1,"plugins":[],"sources":[],"encoders":[{"name":"V","plugin":"p","type":"video","encode_ns":1,"encode_max_ns":1,"removed":false}]})",
+		       names)
+		       .valid,
+	      "an encoder row has all its fields");
+	check(!SourceProfilerParseResults(
+		       R"({"active":false,"frames":1,"plugins":[],"sources":[],"encoders":[{"name":"V","plugin":"p","type":"subtitle","encode_ns":1,"encode_max_ns":1,"encode_calls":1,"removed":false}]})",
+		       names)
+		       .valid,
+	      "an encoder is video or audio");
+}
+
 static void text_cases()
 {
 	check(SourceProfilerMsText(1240000) == "1.24", "ns to ms with 2 decimals");
@@ -301,6 +361,7 @@ int main()
 	queue_cases();
 	audio_cases();
 	audio_filter_cases();
+	encoder_cases();
 	text_cases();
 	return failures == 0 ? 0 : 1;
 }

@@ -163,6 +163,7 @@ static void *gpu_encode_thread(void *data)
 			fer_ts = os_gettime_ns();
 
 			profile_start(gpu_encode_frame_name);
+			const uint64_t profiler_start = obs_encoder_profiler_begin();
 			if (encoder->info.encode_texture2) {
 				struct encoder_texture tex = {0};
 
@@ -177,6 +178,7 @@ static void *gpu_encode_thread(void *data)
 								       encoder->cur_pts, lock_key, &next_key, &pkt,
 								       &received);
 			}
+			obs_encoder_profiler_end(encoder, profiler_start);
 			profile_end(gpu_encode_frame_name);
 
 			/* Generate and enqueue the frame timing metrics, namely

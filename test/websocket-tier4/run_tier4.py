@@ -2088,6 +2088,54 @@ async def profiler_queue_run(c, server):
     print(f"profiler: clip run results {json.dumps(clip_row)}")
 
 
+async def profiler_encoder_run(c, server):
+    """The time in encoders (obs-rust/obs-studio#6046): a recording during
+    a run gives the run an encoders list with the recording's video and
+    audio encoder, each with calls, under the plugin that registered it,
+    and that plugin's row the encode time."""
+    rec_dir = tempfile.mkdtemp(prefix="obs-tier4-profiler-rec-", dir=server.home)
+    r = await c.request("SetRecordDirectory", {"recordDirectory": rec_dir})
+    check("profiler:record directory set", resp_status(r).get("code") == STATUS_SUCCESS,
+          json.dumps(r)[:300])
+    code, data = await profiler_vendor(c, "StartSourceProfilerRun", {"seconds": 0})
+    check("profiler:an open run for the recording starts",
+          code == STATUS_SUCCESS and data.get("started") is True, f"code={code} data={data}")
+    r = await c.request("StartRecord")
+    check("profiler:recording starts", resp_status(r).get("code") == STATUS_SUCCESS,
+          json.dumps(r)[:300])
+    # Until both encoders have a row, for at most 15 s: the audio encoder
+    # starts when the audio reaches the video.
+    encoders = []
+    deadline = time.time() + 15
+    while time.time() < deadline:
+        await asyncio.sleep(0.5)
+        code, data = await profiler_vendor(c, "GetSourceProfilerRunResults")
+        encoders = data.get("encoders", [])
+        types = {e.get("type") for e in encoders if e.get("encode_calls", 0) > 0}
+        if {"video", "audio"} <= types:
+            break
+    await c.request("StopRecord", timeout=60.0)
+    deadline = time.time() + 30
+    while time.time() < deadline:
+        r = await c.request("GetRecordStatus")
+        if not r.get("d", {}).get("responseData", {}).get("outputActive"):
+            break
+        await asyncio.sleep(0.25)
+    await profiler_vendor(c, "StopSourceProfilerRun")
+    keys = ("name", "plugin", "type", "encode_ns", "encode_max_ns", "encode_calls", "removed")
+    for kind in ("video", "audio"):
+        row = next((e for e in encoders if e.get("type") == kind), {})
+        check(f"profiler:the recording's {kind} encoder has its encode time",
+              all(k in row for k in keys) and row.get("encode_calls", 0) > 0
+              and row.get("encode_ns", 0) > 0 and row.get("plugin") not in (None, "", "core"),
+              json.dumps(encoders)[:600])
+    video = next((e for e in encoders if e.get("type") == "video"), {})
+    plugin = next((p for p in data.get("plugins", []) if p.get("plugin") == video.get("plugin")), {})
+    check("profiler:the video encoder's plugin has the encode time",
+          plugin.get("encode_calls", 0) > 0, json.dumps(plugin)[:400])
+    print(f"profiler: recording run encoders {json.dumps(encoders)}")
+
+
 async def test_source_profiler_vendor(server):
     c, _ = await new_identified_client()
     try:
@@ -2164,6 +2212,7 @@ async def test_source_profiler_vendor(server):
             print(f"profiler: GPU run results {json.dumps(data)}")
 
         await profiler_queue_run(c, server)
+        await profiler_encoder_run(c, server)
 
         code, data = await profiler_vendor(c, "StartSourceProfilerRun",
                                            {"seconds": -1})
