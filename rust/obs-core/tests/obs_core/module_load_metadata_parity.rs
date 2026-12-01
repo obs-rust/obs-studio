@@ -69,6 +69,27 @@ unsafe fn snapshot(module: *mut c_void) -> Option<([Vec<u8>; 10], bool, bool)> {
     }
 }
 
+/// Temp cleanup can race a holder that outlives the load (Windows Defender,
+/// the indexer or a sync client). Both loaders close the manifest before they
+/// return, so this is not our handle. Retry briefly, then leave the directory
+/// behind: cleanup must not fail a parity assertion.
+fn remove_dir_all_with_retry(dir: &std::path::Path) {
+    let mut delay = std::time::Duration::from_millis(10);
+    for attempt in 0..12 {
+        match std::fs::remove_dir_all(dir) {
+            Ok(()) => return,
+            Err(_) if attempt < 11 => {
+                std::thread::sleep(delay);
+                delay = (delay * 2).min(std::time::Duration::from_millis(250));
+            }
+            Err(error) => {
+                eprintln!("leaving {} behind: {error}", dir.display());
+                return;
+            }
+        }
+    }
+}
+
 fn compare(document: Option<&str>) {
     static NEXT: AtomicUsize = AtomicUsize::new(0);
     let dir = std::env::temp_dir().join(format!(
@@ -98,7 +119,7 @@ fn compare(document: Option<&str>) {
             oracle_module_load_metadata_free(r);
         }
     }
-    std::fs::remove_dir_all(dir).unwrap();
+    remove_dir_all_with_retry(&dir);
 }
 
 #[test]
