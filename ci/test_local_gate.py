@@ -68,6 +68,21 @@ class SoldrCacheTest(unittest.TestCase):
         for cmd, env in self.cargo_calls(local_gate.lane_rust_test, {"OBS_GATE_ZCCACHE": "1"}):
             self.assertNotEqual((env or {}).get("SOLDR_RUSTC_WRAPPER"), "none", " ".join(cmd))
 
+    def test_soldr_jobs_pinned_to_the_fixed_default(self):
+        # soldr 0.9.62+ grows its compile budget from host-wide PSI only
+        # (forge-ci/soldr#4464), which cannot see a job cgroup's memory.max
+        # (forge-ci/soldr#4484). An explicit SOLDR_JOBS keeps the budget at
+        # soldr's own fixed default until that fix ships. Remove with #6033.
+        cases = [(16, 10), (8, 6), (4, 3), (2, 1), (1, 1)]
+        for logical, jobs in cases:
+            with self.subTest(logical=logical), mock.patch.object(local_gate.os, "cpu_count", return_value=logical):
+                os.environ.pop("SOLDR_JOBS", None)
+                self.assertEqual(local_gate.soldr_env().get("SOLDR_JOBS"), str(jobs))
+
+    def test_callers_soldr_jobs_wins(self):
+        with mock.patch.dict(os.environ, {"SOLDR_JOBS": "3"}):
+            self.assertEqual(local_gate.soldr_env().get("SOLDR_JOBS"), "3")
+
     def host_test_links(self, linux, env=None):
         """The `SOLDR_LINKER` each native `soldr cargo test` link step gets."""
         base = {"OBS_LINKER": "", "SOLDR_LINKER": ""}
