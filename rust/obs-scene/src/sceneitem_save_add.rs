@@ -19,8 +19,7 @@ pub trait Save {
 
 /// `obs_sceneitem_save(item, arr)`.
 pub fn save<T: Save>(call: &T) {
-    let _ = call;
-    todo!("#6045 GREEN")
+    call.save_item();
 }
 
 /// The step of `sceneitem_restore()`, for the scene passed as its `vp`.
@@ -36,8 +35,7 @@ pub trait Restore {
 /// `sceneitem_restore(data, vp)`, the callback `obs_sceneitems_add()` hands
 /// `obs_data_array_enum()`.
 pub fn restore<T: Restore>(call: &T, data: T::Data) {
-    let _ = (call, data);
-    todo!("#6045 GREEN")
+    call.load_item(data);
 }
 
 /// The step of `obs_sceneitems_add()`, for one scene and array as the caller
@@ -50,6 +48,5 @@ pub trait AddItems {
 
 /// `obs_sceneitems_add(scene, data)`.
 pub fn add_items<T: AddItems>(call: &T) {
-    let _ = call;
-    todo!("#6045 GREEN")
+    call.enum_restore();
 }

@@ -635,6 +635,8 @@ mod canonical_sceneitem_do_transition_is_registered;
 mod canonical_sceneitem_release_is_registered;
 #[path = "native/registration/canonical_sceneitem_remove_is_registered.rs"]
 mod canonical_sceneitem_remove_is_registered;
+#[path = "native/registration/canonical_sceneitem_save_add_is_registered.rs"]
+mod canonical_sceneitem_save_add_is_registered;
 #[path = "native/registration/canonical_sceneitem_transition_stop_is_registered.rs"]
 mod canonical_sceneitem_transition_stop_is_registered;
 #[path = "native/registration/canonical_sck_vaapi_helpers_are_registered.rs"]
