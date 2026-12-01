@@ -79,6 +79,7 @@ pub mod scene_add;
 pub mod scene_add_group;
 pub mod scene_duplicate;
 pub mod scene_enum_items;
+pub mod scene_enum_sources;
 pub mod scene_insert_group;
 pub mod scene_reorder_items2;
 pub mod sceneitem_save_add;
