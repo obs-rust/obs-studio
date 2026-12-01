@@ -2949,17 +2949,9 @@ void obs_sceneitem_force_update_transform(obs_sceneitem_t *item)
 		update_item_transform(item, false);
 }
 
+/* The "transition_stop" handler obs_sceneitem_do_transition() connects, in
+ * obs-sceneitem-transition-stop.c.h (#6031). */
 void obs_sceneitem_transition_stop(void *data, calldata_t *calldata);
-void obs_sceneitem_transition_stop(void *data, calldata_t *calldata)
-{
-	obs_source_t *parent = data;
-	obs_source_t *transition;
-	calldata_get_ptr(calldata, "source", &transition);
-	obs_source_remove_active_child(parent, transition);
-	signal_handler_t *sh = obs_source_get_signal_handler(transition);
-	if (sh)
-		signal_handler_disconnect(sh, "transition_stop", obs_sceneitem_transition_stop, parent);
-}
 
 /* Stop a running item transition for good. The transition_stop signal takes it
  * out of the scene's active children while it still holds its sources; the

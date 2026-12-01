@@ -95,6 +95,7 @@ pub mod item_transform_getters;
 
 pub mod item_transition_getters;
 pub mod item_transition_setters;
+pub mod item_transition_stop;
 
 pub mod item_get_group;
 pub mod item_group_scene;
