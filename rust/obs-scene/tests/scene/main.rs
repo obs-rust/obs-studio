@@ -102,6 +102,7 @@ mod item_transition_getters_parity;
 mod item_transition_setters;
 mod item_transition_setters_parity;
 mod item_transition_stop;
+mod item_transition_stop_parity;
 
 mod item_get_group;
 mod item_get_group_parity;

@@ -31,6 +31,9 @@ pub trait Stop {
 /// handler, this handler disconnects itself from it, so it runs once per
 /// `obs_sceneitem_do_transition()`.
 pub fn transition_stop<S: Stop>(stop: &S, parent: S::Source) {
-    let _ = (stop, parent);
-    todo!("#6031 GREEN")
+    let transition = stop.transition();
+    stop.remove_active_child(parent, transition);
+    if let Some(handler) = stop.signal_handler(transition) {
+        stop.disconnect(handler, parent);
+    }
 }
