@@ -29,6 +29,7 @@
 #include "libobs/obs-scene-create-fields.c.h"
 #include "libobs/obs-scene-duplicate-fields.c.h"
 #include "libobs/obs-scene-enum-items-fields.c.h"
+#include "libobs/obs-scene-enum-sources.c.h"
 #include "libobs/obs-scene-from-source-fields.c.h"
 #include "libobs/obs-scene-group-query-fields.c.h"
 #include "libobs/obs-scene-group-resize-defer-fields.c.h"
