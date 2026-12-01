@@ -438,7 +438,7 @@ pub fn results_json(results: &RunResults) -> String {
         .iter()
         .map(|p| {
             format!(
-                "{{\"plugin\":{},\"render_avg_ns\":{},\"render_max_ns\":{}{},\"tick_avg_ns\":{},\"late_frames\":{}{}{}{}{}}}",
+                "{{\"plugin\":{},\"render_avg_ns\":{},\"render_max_ns\":{}{},\"tick_avg_ns\":{},\"late_frames\":{}{}{}{}{}{}}}",
                 json_string(&p.plugin),
                 avg(p.render_sum),
                 p.render_max,
@@ -450,7 +450,9 @@ pub fn results_json(results: &RunResults) -> String {
                 p.audio_filter
                     .map_or_else(String::new, |f| audio_filter_json(&f, results.frames)),
                 p.encode
-                    .map_or_else(String::new, |e| encode_json(&e, results.frames))
+                    .map_or_else(String::new, |e| encode_json(&e, results.frames)),
+                p.output
+                    .map_or_else(String::new, |o| output_json(&o, results.frames))
             )
         })
         .collect();
@@ -497,12 +499,43 @@ pub fn results_json(results: &RunResults) -> String {
             .collect();
         format!(",\"encoders\":[{}]", rows.join(","))
     };
+    // The outputs (#6057), only when one had calls in the run.
+    let outputs = if results.outputs.is_empty() {
+        String::new()
+    } else {
+        let rows: Vec<String> = results
+            .outputs
+            .iter()
+            .map(|o| {
+                format!(
+                    "{{\"name\":{},\"plugin\":{},\"type\":\"{}\"{},\"removed\":{}}}",
+                    json_string(&o.name),
+                    json_string(&o.plugin),
+                    if o.encoded { "encoded" } else { "raw" },
+                    output_json(&o.output, results.frames),
+                    o.removed
+                )
+            })
+            .collect();
+        format!(",\"outputs\":[{}]", rows.join(","))
+    };
     format!(
-        "{{\"active\":{},\"frames\":{},\"plugins\":[{}],\"sources\":[{}]{encoders}}}",
+        "{{\"active\":{},\"frames\":{},\"plugins\":[{}],\"sources\":[{}]{encoders}{outputs}}}",
         results.active,
         results.frames,
         plugins.join(","),
         sources.join(",")
+    )
+}
+
+/// The output fields (#6057): the time per profiled frame, the slowest call
+/// in ns, and the calls.
+fn output_json(o: &EncodeTotal, frames: u64) -> String {
+    format!(
+        ",\"output_ns\":{},\"output_max_ns\":{},\"output_calls\":{}",
+        o.ns.checked_div(frames).unwrap_or(0),
+        o.max_ns,
+        o.calls
     )
 }
 
@@ -841,6 +874,8 @@ struct Run {
     by_handle: BTreeMap<Handle, usize>,
     /// The encoders with calls in the run (#6046).
     encoders: RunCalls,
+    /// The outputs with data calls in the run (#6057).
+    outputs: RunCalls,
 }
 
 impl Run {
@@ -880,6 +915,7 @@ impl Run {
     fn calls(&mut self, kind: CallKind) -> &mut RunCalls {
         match kind {
             CallKind::Encoder => &mut self.encoders,
+            CallKind::Output => &mut self.outputs,
         }
     }
 
@@ -962,7 +998,18 @@ impl Run {
                     removed: c.removed,
                 })
                 .collect(),
-            outputs: Vec::new(),
+            outputs: self
+                .outputs
+                .sorted()
+                .into_iter()
+                .map(|c| OutputTotal {
+                    name: c.name,
+                    plugin: c.plugin,
+                    encoded: c.flag,
+                    output: c.total,
+                    removed: c.removed,
+                })
+                .collect(),
             fps_num: self.fps_num,
             fps_den: self.fps_den,
         }
@@ -1082,8 +1129,19 @@ pub fn totals_lines(frames: u64, totals: &[PluginTotal]) -> Vec<String> {
                     ms(e.max_ns)
                 )
             });
+        // The output time (#6057), when an output had calls.
+        let outputs = total
+            .output
+            .filter(|o| o.calls != 0)
+            .map_or_else(String::new, |o| {
+                format!(
+                    ", outputs: {} ms per frame (max {} ms)",
+                    ms(o.ns / frames),
+                    ms(o.max_ns)
+                )
+            });
         lines.push(format!(
-            "  {}: render {} ms per frame (max {} ms){gpu}, tick {} ms per frame, {} late frame{}{queue}{audio}{filters}{encoders}",
+            "  {}: render {} ms per frame (max {} ms){gpu}, tick {} ms per frame, {} late frame{}{queue}{audio}{filters}{encoders}{outputs}",
             total.plugin,
             ms(total.render_sum / frames),
             ms(total.render_max),
@@ -1691,25 +1749,31 @@ struct Graphics {
     run: Run,
     /// Each encoder seen at a collection, by serial number (#6046).
     encoders: BTreeMap<u64, CallState>,
+    /// Each output seen at a collection, by serial number (#6057).
+    outputs: BTreeMap<u64, CallState>,
 }
 
 /// A list of libobs objects whose calls the profiler counts: encoders
-/// (#6046). The kind picks the plugin total the calls add to.
+/// (#6046) and outputs (#6057). The kind picks the plugin total the calls
+/// add to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum CallKind {
     Encoder,
+    Output,
 }
 
 impl CallKind {
     fn plugin_total(self, total: &mut PluginTotal) -> &mut Option<EncodeTotal> {
         match self {
             Self::Encoder => &mut total.encode,
+            Self::Output => &mut total.output,
         }
     }
 }
 
 /// One object of a list as a collection reads it: its serial number, name,
-/// plugin, its kind's flag (an encoder: video), and its counters.
+/// plugin, its kind's flag (an encoder: video; an output: encoded), and its
+/// counters.
 #[derive(Debug, Clone, Copy)]
 struct CallSample<'a> {
     serial: u64,
@@ -1897,6 +1961,27 @@ fn collect_encoders(graphics: &mut Graphics, list: &[EncoderSample]) {
     );
 }
 
+/// Counts the output list of one collection (#6057).
+fn collect_outputs(graphics: &mut Graphics, list: &[OutputSample]) {
+    let Graphics {
+        outputs,
+        totals,
+        run,
+        collected,
+        ..
+    } = graphics;
+    let samples = list.iter().map(|o| CallSample {
+        serial: o.serial,
+        name: &o.name,
+        plugin: o.plugin.as_deref(),
+        flag: o.encoded,
+        ns: o.ns,
+        calls: o.calls,
+        max_ns: o.max_ns,
+    });
+    collect_calls(outputs, totals, run, CallKind::Output, samples, *collected);
+}
+
 /// The profiler (the C file's statics).
 #[derive(Debug)]
 pub struct SourceProfiler {
@@ -1924,6 +2009,8 @@ pub struct SourceProfiler {
     /// The encoder list read at a collection (#6046), kept so a collection
     /// allocates only when the list grows. Only the collection uses it.
     encoder_list: Mutex<Vec<EncoderSample>>,
+    /// The output list read at a collection (#6057), as `encoder_list`.
+    output_list: Mutex<Vec<OutputSample>>,
 }
 
 impl Default for SourceProfiler {
@@ -1974,11 +2061,14 @@ impl SourceProfiler {
                     sources: Vec::new(),
                     by_handle: BTreeMap::new(),
                     encoders: RunCalls::new(),
+                    outputs: RunCalls::new(),
                 },
                 encoders: BTreeMap::new(),
+                outputs: BTreeMap::new(),
             }),
             entries: RwLock::new(BTreeMap::new()),
             encoder_list: Mutex::new(Vec::new()),
+            output_list: Mutex::new(Vec::new()),
         }
     }
 
@@ -2079,8 +2169,10 @@ impl SourceProfiler {
             for table in &mut graphics.gpu_passes {
                 table.clear();
             }
-            // A new start reads each encoder's counters as its start (#6046).
+            // A new start reads each encoder's and output's counters as its
+            // start (#6046, #6057).
             graphics.encoders.clear();
+            graphics.outputs.clear();
         }
         destroy_timers(&timers, host);
         self.entries_write().clear();
@@ -2178,8 +2270,8 @@ impl SourceProfiler {
             return;
         }
         host.collect_scope_begin();
-        // Before any lock and outside the graphics context (#6046).
-        let encoders = self.read_encoders(host);
+        // Before any lock and outside the graphics context (#6046, #6057).
+        let (encoders, outputs) = self.read_lists(host);
 
         // The collected timers are destroyed below, and gs_timer_destroy()
         // does nothing outside the graphics context, which the graphics
@@ -2253,9 +2345,10 @@ impl SourceProfiler {
                 }
             }
             collect_encoders(graphics, &encoders);
+            collect_outputs(graphics, &outputs);
             run_finished = end_totals_frame(&mut graphics.totals, &mut graphics.run, collected_any);
         }
-        self.keep_encoder_list(encoders);
+        self.keep_lists(encoders, outputs);
 
         host.leave_graphics();
         for line in &late_lines {
@@ -2297,23 +2390,35 @@ impl SourceProfiler {
         (gpu, gpu_ready)
     }
 
-    /// The encoder list of a collection (#6046), in the kept buffer.
-    fn read_encoders<H: Host>(&self, host: &H) -> Vec<EncoderSample> {
-        let mut list = std::mem::take(
+    /// The encoder (#6046) and output (#6057) lists of a collection, in the
+    /// kept buffers.
+    fn read_lists<H: Host>(&self, host: &H) -> (Vec<EncoderSample>, Vec<OutputSample>) {
+        let mut encoders = std::mem::take(
             &mut *self
                 .encoder_list
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner),
         );
-        host.encoders(&mut list);
-        list
+        let mut outputs = std::mem::take(
+            &mut *self
+                .output_list
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner),
+        );
+        host.encoders(&mut encoders);
+        host.outputs(&mut outputs);
+        (encoders, outputs)
     }
 
-    fn keep_encoder_list(&self, list: Vec<EncoderSample>) {
+    fn keep_lists(&self, encoders: Vec<EncoderSample>, outputs: Vec<OutputSample>) {
         *self
             .encoder_list
             .lock()
-            .unwrap_or_else(PoisonError::into_inner) = list;
+            .unwrap_or_else(PoisonError::into_inner) = encoders;
+        *self
+            .output_list
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = outputs;
     }
 
     /// `source_profiler_async_frame_received`.

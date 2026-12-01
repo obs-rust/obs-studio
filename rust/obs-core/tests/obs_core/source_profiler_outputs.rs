@@ -135,7 +135,7 @@ struct Enc {
 const REC: Enc = Enc {
     serial: 1,
     name: "Recording",
-    plugin: "obs-avip",
+    plugin: "obs-ffmpeg",
     encoded: true,
 };
 const NDI: Enc = Enc {

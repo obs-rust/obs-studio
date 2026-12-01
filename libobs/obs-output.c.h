@@ -206,6 +206,11 @@ obs_output_t *obs_output_create(const char *id, const char *name, obs_data_t *se
 	output->valid = true;
 
 	obs_context_init_control(&output->context, output, (obs_destroy_cb)obs_output_destroy);
+	/* The source profiler knows an output by its serial number, not its
+	 * address, which a new output can reuse (#6057). */
+	static volatile long output_serials = 0;
+	output->profiler_serial = (uint64_t)(unsigned long)os_atomic_inc_long(&output_serials);
+
 	obs_context_data_insert(&output->context, &obs->data.outputs_mutex, &obs->data.first_output);
 
 	if (info)
@@ -252,6 +257,32 @@ static void destroy_caption_track(struct caption_track_data **ctrack_ptr)
 	deque_free(&ctrack->caption_data);
 	bfree(ctrack);
 	*ctrack_ptr = NULL;
+}
+
+/* The source profiler's walk of the output list (#6057): under
+ * outputs_mutex, without a reference. obs_output_destroy() takes an output
+ * off the list (obs_context_data_remove()) before its plugin's destroy, so
+ * every output seen here is whole. Each read puts the slowest call back to
+ * 0. */
+void obs_output_profiler_enum(void (*cb)(void *param, const struct obs_output_profiler_info *info), void *param)
+{
+	pthread_mutex_lock(&obs->data.outputs_mutex);
+	/* context is an output's first member: next points at the next output */
+	for (struct obs_output *output = obs->data.first_output; output;
+	     output = (struct obs_output *)output->context.next) {
+		const obs_module_t *owner = obs_context_owner(&output->context);
+		const struct obs_output_profiler_info info = {
+			.serial = output->profiler_serial,
+			.name = output->context.name,
+			.plugin = owner ? owner->mod_name : NULL,
+			.encoded = (output->info.flags & OBS_OUTPUT_ENCODED) != 0,
+			.ns = (uint32_t)os_atomic_load_long(&output->profiler_ns),
+			.calls = (uint32_t)os_atomic_load_long(&output->profiler_calls),
+			.max_ns = (uint32_t)os_atomic_exchange_long(&output->profiler_max_ns, 0),
+		};
+		cb(param, &info);
+	}
+	pthread_mutex_unlock(&obs->data.outputs_mutex);
 }
 
 void obs_output_destroy(obs_output_t *output)

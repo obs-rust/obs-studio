@@ -219,8 +219,13 @@ struct plugin_total {
 	uint64_t encode_ns;
 	uint64_t encode_calls;
 	uint64_t encode_max_ns;
-	/* A sample of the plugin was collected, or one of its encoders had
-	 * calls: it gets a line */
+	/* The time in its outputs' data calls (#6057), as the encoder time */
+	bool has_output;
+	uint64_t output_ns;
+	uint64_t output_calls;
+	uint64_t output_max_ns;
+	/* A sample of the plugin was collected, or one of its encoders or
+	 * outputs had calls: it gets a line */
 	bool seen;
 	/* The sums of the frame being collected */
 	uint64_t frame_render;
@@ -302,31 +307,80 @@ static struct totals_set run_totals;
 static DARRAY(struct run_source) run_sources;
 static struct run_handle *run_handles = NULL;
 
-/* An encoder with calls in a run (#6046), with the name and plugin it had
- * when the run first saw a call */
-struct run_encoder {
+/* A list of objects whose calls the profiler counts: encoders (#6046) and
+ * outputs (#6057). The kind picks the plugin total the calls add to. */
+enum call_kind {
+	CALL_ENCODER,
+	CALL_OUTPUT,
+};
+
+/* An object as obs_encoder_profiler_enum() or obs_output_profiler_enum()
+ * reported it at this collection, its strings copied: the list is read
+ * before any lock. flag is the kind's flag (an encoder: video; an output:
+ * encoded). */
+struct call_item {
+	uint64_t serial;
+	struct dstr name;
+	struct dstr plugin;
+	bool has_plugin;
+	bool flag;
+	uint32_t ns;
+	uint32_t calls;
+	uint32_t max_ns;
+};
+
+/* An object as the profiler knows it: its label and flag from the
+ * collection that first saw it, its plugin's slot, its totals at the last
+ * read, and the collection that last saw it. */
+struct call_state {
+	uint64_t serial;
 	char *name;
 	char *plugin;
-	bool video;
-	uint64_t encode_ns;
-	uint64_t encode_calls;
-	uint64_t encode_max_ns;
-	/* The encoder was destroyed during the run */
+	bool flag;
+	size_t plugin_slot;
+	uint32_t last_ns;
+	uint32_t last_calls;
+	uint64_t seen;
+	UT_hash_handle hh;
+};
+
+/* An object with calls in a run, with the name and plugin it had when the
+ * run first saw a call */
+struct run_call {
+	char *name;
+	char *plugin;
+	bool flag;
+	uint64_t ns;
+	uint64_t calls;
+	uint64_t max_ns;
+	/* The object was destroyed during the run */
 	bool removed;
 };
 
-/* The run row of each encoder that is not destroyed, by serial number */
-struct run_encoder_handle {
+/* The run row of each object that is not destroyed, by serial number */
+struct run_call_handle {
 	uint64_t serial;
 	size_t idx;
 	UT_hash_handle hh;
 };
 
-static DARRAY(struct run_encoder) run_encoders;
-static struct run_encoder_handle *run_encoder_handles = NULL;
+/* One list: the collection's read (kept so a collection allocates only when
+ * the list grows; only the collection uses it), the states, and the run's
+ * rows (under run_mutex) */
+struct call_list {
+	enum call_kind kind;
+	DARRAY(struct call_item) items;
+	size_t num;
+	struct call_state *states;
+	DARRAY(struct run_call) run_rows;
+	struct run_call_handle *run_handles;
+};
+
+static struct call_list encoder_calls = {.kind = CALL_ENCODER};
+static struct call_list output_calls = {.kind = CALL_OUTPUT};
 static void run_clear(void);
-static void encoder_states_clear(void);
-static void encoder_list_free(void);
+static void call_states_clear(struct call_list *list);
+static void call_items_free(struct call_list *list);
 static void run_log_ended(const char *how, uint64_t frames);
 
 /* What the setting asks for (source_profiler_enable and _gpu_enable), and
@@ -482,9 +536,12 @@ static void profiler_shutdown(void)
 	}
 	pthread_rwlock_unlock(&hm_rwlock);
 
-	/* A new start reads each encoder's counters as its start (#6046) */
-	encoder_states_clear();
-	encoder_list_free();
+	/* A new start reads each encoder's and output's counters as its start
+	 * (#6046, #6057) */
+	call_states_clear(&encoder_calls);
+	call_items_free(&encoder_calls);
+	call_states_clear(&output_calls);
+	call_items_free(&output_calls);
 
 	reset_gpu_timers();
 }
@@ -832,15 +889,19 @@ static void run_clear(void)
 		HASH_DEL(run_handles, handle);
 		bfree(handle);
 	}
-	for (size_t i = 0; i < run_encoders.num; i++) {
-		bfree(run_encoders.array[i].name);
-		bfree(run_encoders.array[i].plugin);
-	}
-	da_free(run_encoders);
-	struct run_encoder_handle *enc, *etmp;
-	HASH_ITER (hh, run_encoder_handles, enc, etmp) {
-		HASH_DEL(run_encoder_handles, enc);
-		bfree(enc);
+	struct call_list *lists[] = {&encoder_calls, &output_calls};
+	for (size_t l = 0; l < sizeof(lists) / sizeof(*lists); l++) {
+		struct call_list *list = lists[l];
+		for (size_t i = 0; i < list->run_rows.num; i++) {
+			bfree(list->run_rows.array[i].name);
+			bfree(list->run_rows.array[i].plugin);
+		}
+		da_free(list->run_rows);
+		struct run_call_handle *call, *ctmp;
+		HASH_ITER (hh, list->run_handles, call, ctmp) {
+			HASH_DEL(list->run_handles, call);
+			bfree(call);
+		}
 	}
 }
 
@@ -949,163 +1010,152 @@ static void run_source_add(size_t idx, const uint64_t times[2], bool late, bool 
 	}
 }
 
-/* An encoder as obs_encoder_profiler_enum() reported it at this collection
- * (#6046), its strings copied: the list is read before any lock. */
-struct encoder_item {
-	uint64_t serial;
-	struct dstr name;
-	struct dstr plugin;
-	bool has_plugin;
-	bool video;
-	uint32_t ns;
-	uint32_t calls;
-	uint32_t max_ns;
-};
-
-/* The list of the collection, kept so a collection allocates only when the
- * list grows; only the collection uses it. */
-static DARRAY(struct encoder_item) encoder_list;
-static size_t encoder_list_num = 0;
-
-/* An encoder as the profiler knows it (#6046): its label and video flag from
- * the collection that first saw it, its plugin's slot, its totals at the
- * last read, and the collection that last saw it. */
-struct encoder_state {
-	uint64_t serial;
-	char *name;
-	char *plugin;
-	bool video;
-	size_t plugin_slot;
-	uint32_t last_ns;
-	uint32_t last_calls;
-	uint64_t seen;
-	UT_hash_handle hh;
-};
-
-static struct encoder_state *encoder_states = NULL;
+static void call_item_add(struct call_list *list, uint64_t serial, const char *name, const char *plugin, bool flag,
+			  uint32_t ns, uint32_t calls, uint32_t max_ns)
+{
+	if (list->num == list->items.num)
+		da_push_back_new(list->items);
+	struct call_item *item = &list->items.array[list->num++];
+	item->serial = serial;
+	dstr_copy(&item->name, name ? name : "");
+	item->has_plugin = plugin != NULL;
+	dstr_copy(&item->plugin, plugin ? plugin : "");
+	item->flag = flag;
+	item->ns = ns;
+	item->calls = calls;
+	item->max_ns = max_ns;
+}
 
 static void encoder_list_add(void *param, const struct obs_encoder_profiler_info *info)
 {
-	UNUSED_PARAMETER(param);
-	if (encoder_list_num == encoder_list.num)
-		da_push_back_new(encoder_list);
-	struct encoder_item *item = &encoder_list.array[encoder_list_num++];
-	item->serial = info->serial;
-	dstr_copy(&item->name, info->name ? info->name : "");
-	item->has_plugin = info->plugin != NULL;
-	dstr_copy(&item->plugin, info->plugin ? info->plugin : "");
-	item->video = info->video;
-	item->ns = info->ns;
-	item->calls = info->calls;
-	item->max_ns = info->max_ns;
+	call_item_add(param, info->serial, info->name, info->plugin, info->video, info->ns, info->calls, info->max_ns);
 }
 
-/* The encoder list of a collection, read before any lock and outside the
- * graphics context: the walk takes the encoder list's mutex (#6046). */
-static void encoders_read(void)
+static void output_list_add(void *param, const struct obs_output_profiler_info *info)
 {
-	encoder_list_num = 0;
-	obs_encoder_profiler_enum(encoder_list_add, NULL);
+	call_item_add(param, info->serial, info->name, info->plugin, info->encoded, info->ns, info->calls,
+		      info->max_ns);
 }
 
-static void encoder_states_clear(void)
+/* The encoder and output lists of a collection, read before any lock and
+ * outside the graphics context: the walks take the lists' mutexes (#6046,
+ * #6057). */
+static void lists_read(void)
 {
-	struct encoder_state *state, *tmp;
-	HASH_ITER (hh, encoder_states, state, tmp) {
-		HASH_DEL(encoder_states, state);
-		bfree(state->name);
-		bfree(state->plugin);
-		bfree(state);
+	encoder_calls.num = 0;
+	obs_encoder_profiler_enum(encoder_list_add, &encoder_calls);
+	output_calls.num = 0;
+	obs_output_profiler_enum(output_list_add, &output_calls);
+}
+
+static void call_state_free(struct call_state *state)
+{
+	bfree(state->name);
+	bfree(state->plugin);
+	bfree(state);
+}
+
+static void call_states_clear(struct call_list *list)
+{
+	struct call_state *state, *tmp;
+	HASH_ITER (hh, list->states, state, tmp) {
+		HASH_DEL(list->states, state);
+		call_state_free(state);
 	}
 }
 
-static void encoder_list_free(void)
+static void call_items_free(struct call_list *list)
 {
-	for (size_t i = 0; i < encoder_list.num; i++) {
-		dstr_free(&encoder_list.array[i].name);
-		dstr_free(&encoder_list.array[i].plugin);
+	for (size_t i = 0; i < list->items.num; i++) {
+		dstr_free(&list->items.array[i].name);
+		dstr_free(&list->items.array[i].plugin);
 	}
-	da_free(encoder_list);
-	encoder_list_num = 0;
+	da_free(list->items);
+	list->num = 0;
 }
 
-/* One collection's encoder time of an encoder: the ns and the calls since
- * the read before, and the slowest call since then */
-struct encode_frame {
+/* One collection's time of an object: the ns and the calls since the read
+ * before, and the slowest call since then */
+struct call_frame {
 	uint64_t ns;
 	uint64_t calls;
 	uint64_t max_ns;
 };
 
-static void plugin_totals_add_encode(struct totals_set *set, size_t slot, const struct encode_frame *f)
+static void plugin_totals_add_calls(struct totals_set *set, size_t slot, enum call_kind kind,
+				    const struct call_frame *f)
 {
 	if (slot >= set->slots.num)
 		return;
 	struct plugin_total *total = &set->slots.array[slot];
 	total->seen = true;
-	total->has_encode = true;
-	total->encode_ns += f->ns;
-	total->encode_calls += f->calls;
-	if (f->max_ns > total->encode_max_ns)
-		total->encode_max_ns = f->max_ns;
+	bool *has = kind == CALL_ENCODER ? &total->has_encode : &total->has_output;
+	uint64_t *ns = kind == CALL_ENCODER ? &total->encode_ns : &total->output_ns;
+	uint64_t *calls = kind == CALL_ENCODER ? &total->encode_calls : &total->output_calls;
+	uint64_t *max_ns = kind == CALL_ENCODER ? &total->encode_max_ns : &total->output_max_ns;
+	*has = true;
+	*ns += f->ns;
+	*calls += f->calls;
+	if (f->max_ns > *max_ns)
+		*max_ns = f->max_ns;
 }
 
-/* The run row of an encoder, created at its first call in the run, under
+/* The run row of an object, created at its first call in the run, under
  * run_mutex */
-static size_t run_encoder_slot(const struct encoder_state *state)
+static size_t run_call_slot(struct call_list *list, const struct call_state *state)
 {
-	struct run_encoder_handle *handle = NULL;
-	HASH_FIND(hh, run_encoder_handles, &state->serial, sizeof(uint64_t), handle);
+	struct run_call_handle *handle = NULL;
+	HASH_FIND(hh, list->run_handles, &state->serial, sizeof(uint64_t), handle);
 	if (handle)
 		return handle->idx;
 
-	struct run_encoder *enc = da_push_back_new(run_encoders);
-	enc->name = bstrdup(state->name);
-	enc->plugin = bstrdup(state->plugin ? state->plugin : "core");
-	enc->video = state->video;
+	struct run_call *row = da_push_back_new(list->run_rows);
+	row->name = bstrdup(state->name);
+	row->plugin = bstrdup(state->plugin ? state->plugin : "core");
+	row->flag = state->flag;
 	handle = bzalloc(sizeof(*handle));
 	handle->serial = state->serial;
-	handle->idx = run_encoders.num - 1;
-	HASH_ADD(hh, run_encoder_handles, serial, sizeof(uint64_t), handle);
+	handle->idx = list->run_rows.num - 1;
+	HASH_ADD(hh, list->run_handles, serial, sizeof(uint64_t), handle);
 	return handle->idx;
 }
 
-/* A destroyed encoder keeps its row, marked removed, under run_mutex */
-static void run_encoder_remove(uint64_t serial)
+/* A destroyed object keeps its row, marked removed, under run_mutex */
+static void run_call_remove(struct call_list *list, uint64_t serial)
 {
-	struct run_encoder_handle *handle = NULL;
-	HASH_FIND(hh, run_encoder_handles, &serial, sizeof(uint64_t), handle);
+	struct run_call_handle *handle = NULL;
+	HASH_FIND(hh, list->run_handles, &serial, sizeof(uint64_t), handle);
 	if (!handle)
 		return;
-	if (handle->idx < run_encoders.num)
-		run_encoders.array[handle->idx].removed = true;
-	HASH_DEL(run_encoder_handles, handle);
+	if (handle->idx < list->run_rows.num)
+		list->run_rows.array[handle->idx].removed = true;
+	HASH_DEL(list->run_handles, handle);
 	bfree(handle);
 }
 
-/* Counts the encoder list of one collection (#6046), under run_mutex: the
- * differences to each encoder's last read (the totals wrap at 2^32; an
- * encoder's first read is its start) go to its plugin's session totals and
- * to the active run, when it had calls. An encoder that left the list was
- * destroyed: its run row is marked removed, and its state goes. */
-static void collect_encoders(void)
+/* Counts one list of one collection, under run_mutex: the differences to
+ * each object's last read (the totals wrap at 2^32; an object's first read
+ * is its start) go to its plugin's session totals and to the active run,
+ * when it had calls. An object that left the list was destroyed: its run
+ * row is marked removed, and its state goes. */
+static void collect_calls(struct call_list *list)
 {
-	for (size_t i = 0; i < encoder_list_num; i++) {
-		const struct encoder_item *item = &encoder_list.array[i];
-		struct encoder_state *state = NULL;
-		HASH_FIND(hh, encoder_states, &item->serial, sizeof(uint64_t), state);
+	for (size_t i = 0; i < list->num; i++) {
+		const struct call_item *item = &list->items.array[i];
+		struct call_state *state = NULL;
+		HASH_FIND(hh, list->states, &item->serial, sizeof(uint64_t), state);
 		if (!state) {
 			state = bzalloc(sizeof(*state));
 			state->serial = item->serial;
 			state->name = bstrdup(item->name.array ? item->name.array : "");
 			state->plugin = item->has_plugin ? bstrdup(item->plugin.array ? item->plugin.array : "") : NULL;
-			state->video = item->video;
+			state->flag = item->flag;
 			state->plugin_slot = plugin_slot(state->plugin);
 			state->last_ns = item->ns;
 			state->last_calls = item->calls;
-			HASH_ADD(hh, encoder_states, serial, sizeof(uint64_t), state);
+			HASH_ADD(hh, list->states, serial, sizeof(uint64_t), state);
 		}
-		const struct encode_frame f = {
+		const struct call_frame f = {
 			.ns = (uint32_t)(item->ns - state->last_ns),
 			.calls = (uint32_t)(item->calls - state->last_calls),
 			.max_ns = item->max_ns,
@@ -1115,29 +1165,27 @@ static void collect_encoders(void)
 		state->seen = collected;
 		if (!f.calls)
 			continue;
-		plugin_totals_add_encode(&session_totals, state->plugin_slot, &f);
+		plugin_totals_add_calls(&session_totals, state->plugin_slot, list->kind, &f);
 		if (run_is_active) {
-			plugin_totals_add_encode(&run_totals, run_plugin_slot(state->plugin_slot), &f);
-			const size_t idx = run_encoder_slot(state);
-			if (idx < run_encoders.num) {
-				struct run_encoder *enc = &run_encoders.array[idx];
-				enc->encode_ns += f.ns;
-				enc->encode_calls += f.calls;
-				if (f.max_ns > enc->encode_max_ns)
-					enc->encode_max_ns = f.max_ns;
+			plugin_totals_add_calls(&run_totals, run_plugin_slot(state->plugin_slot), list->kind, &f);
+			const size_t idx = run_call_slot(list, state);
+			if (idx < list->run_rows.num) {
+				struct run_call *row = &list->run_rows.array[idx];
+				row->ns += f.ns;
+				row->calls += f.calls;
+				if (f.max_ns > row->max_ns)
+					row->max_ns = f.max_ns;
 			}
 		}
 	}
 
-	struct encoder_state *state, *tmp;
-	HASH_ITER (hh, encoder_states, state, tmp) {
+	struct call_state *state, *tmp;
+	HASH_ITER (hh, list->states, state, tmp) {
 		if (state->seen == collected)
 			continue;
-		run_encoder_remove(state->serial);
-		HASH_DEL(encoder_states, state);
-		bfree(state->name);
-		bfree(state->plugin);
-		bfree(state);
+		run_call_remove(list, state->serial);
+		HASH_DEL(list->states, state);
+		call_state_free(state);
 	}
 }
 
@@ -1239,11 +1287,18 @@ static void plugin_totals_write(void)
 				 ", encoders: %" PRIu64 ".%02" PRIu64 " ms per frame (max %" PRIu64 ".%02" PRIu64
 				 " ms)",
 				 TOTALS_MS(total->encode_ns / frames), TOTALS_MS(total->encode_max_ns));
+		/* The output time (#6057), when an output had calls */
+		char outputs[96] = "";
+		if (total->has_output && total->output_calls)
+			snprintf(outputs, sizeof(outputs),
+				 ", outputs: %" PRIu64 ".%02" PRIu64 " ms per frame (max %" PRIu64 ".%02" PRIu64 " ms)",
+				 TOTALS_MS(total->output_ns / frames), TOTALS_MS(total->output_max_ns));
 		snprintf(line, sizeof(line),
 			 "  %s: render %" PRIu64 ".%02" PRIu64 " ms per frame (max %" PRIu64 ".%02" PRIu64
-			 " ms)%s, tick %" PRIu64 ".%02" PRIu64 " ms per frame, %" PRIu64 " late frame%s%s%s%s%s",
+			 " ms)%s, tick %" PRIu64 ".%02" PRIu64 " ms per frame, %" PRIu64 " late frame%s%s%s%s%s%s",
 			 total->plugin, TOTALS_MS(render), TOTALS_MS(total->render_max), gpu, TOTALS_MS(tick),
-			 total->late_frames, total->late_frames == 1 ? "" : "s", queue, audio, filters, encoders);
+			 total->late_frames, total->late_frames == 1 ? "" : "s", queue, audio, filters, encoders,
+			 outputs);
 		blog(LOG_INFO, "%s", line);
 	}
 	da_free(order);
@@ -1355,11 +1410,20 @@ static void json_cat_encode(struct dstr *out, uint64_t ns, uint64_t frames, uint
 	json_cat_u64(out, ",\"encode_calls\":", calls);
 }
 
-/* Highest encode time first, then by name and plugin (#6046) */
-static bool run_encoder_before(const struct run_encoder *a, const struct run_encoder *b)
+/* The output fields (#6057): the time per profiled frame, the slowest call
+ * in ns, and the calls */
+static void json_cat_output(struct dstr *out, uint64_t ns, uint64_t frames, uint64_t max_ns, uint64_t calls)
 {
-	if (a->encode_ns != b->encode_ns)
-		return a->encode_ns > b->encode_ns;
+	json_cat_u64(out, ",\"output_ns\":", frames ? ns / frames : 0);
+	json_cat_u64(out, ",\"output_max_ns\":", max_ns);
+	json_cat_u64(out, ",\"output_calls\":", calls);
+}
+
+/* Highest time first, then by name and plugin (#6046, #6057) */
+static bool run_call_before(const struct run_call *a, const struct run_call *b)
+{
+	if (a->ns != b->ns)
+		return a->ns > b->ns;
 	const int name = strcmp(a->name, b->name);
 	if (name)
 		return name < 0;
@@ -1460,6 +1524,44 @@ char *source_profiler_run_status_json(void)
 	return json.array;
 }
 
+/* A list's rows (#6046, #6057), sorted, under run_mutex; nothing without
+ * a row */
+static void json_cat_calls(struct dstr *json, const struct call_list *list, uint64_t frames)
+{
+	if (!list->run_rows.num)
+		return;
+	const bool encoder = list->kind == CALL_ENCODER;
+	dstr_cat(json, encoder ? ",\"encoders\":[" : ",\"outputs\":[");
+	DARRAY(const struct run_call *) rows = {0};
+	for (size_t i = 0; i < list->run_rows.num; i++) {
+		const struct run_call *row = &list->run_rows.array[i];
+		size_t at = rows.num;
+		while (at > 0 && run_call_before(row, rows.array[at - 1]))
+			at--;
+		da_insert(rows, at, &row);
+	}
+	for (size_t i = 0; i < rows.num; i++) {
+		const struct run_call *row = rows.array[i];
+		if (i)
+			dstr_cat_ch(json, ',');
+		dstr_cat(json, "{\"name\":");
+		json_cat_string(json, row->name);
+		dstr_cat(json, ",\"plugin\":");
+		json_cat_string(json, row->plugin);
+		if (encoder) {
+			dstr_cat(json, row->flag ? ",\"type\":\"video\"" : ",\"type\":\"audio\"");
+			json_cat_encode(json, row->ns, frames, row->max_ns, row->calls);
+		} else {
+			dstr_cat(json, row->flag ? ",\"type\":\"encoded\"" : ",\"type\":\"raw\"");
+			json_cat_output(json, row->ns, frames, row->max_ns, row->calls);
+		}
+		json_cat_bool(json, ",\"removed\":", row->removed);
+		dstr_cat_ch(json, '}');
+	}
+	da_free(rows);
+	dstr_cat_ch(json, ']');
+}
+
 char *source_profiler_run_results_json(void)
 {
 	struct dstr json = {0};
@@ -1495,6 +1597,8 @@ char *source_profiler_run_results_json(void)
 					      total->audio_filter_calls);
 		if (total->has_encode)
 			json_cat_encode(&json, total->encode_ns, frames, total->encode_max_ns, total->encode_calls);
+		if (total->has_output)
+			json_cat_output(&json, total->output_ns, frames, total->output_max_ns, total->output_calls);
 		dstr_cat_ch(&json, '}');
 	}
 	da_free(plugins);
@@ -1536,33 +1640,10 @@ char *source_profiler_run_results_json(void)
 	da_free(sources);
 	dstr_cat_ch(&json, ']');
 
-	/* The encoders (#6046), only when one had calls in the run */
-	if (run_encoders.num) {
-		dstr_cat(&json, ",\"encoders\":[");
-		DARRAY(const struct run_encoder *) encoders = {0};
-		for (size_t i = 0; i < run_encoders.num; i++) {
-			const struct run_encoder *enc = &run_encoders.array[i];
-			size_t at = encoders.num;
-			while (at > 0 && run_encoder_before(enc, encoders.array[at - 1]))
-				at--;
-			da_insert(encoders, at, &enc);
-		}
-		for (size_t i = 0; i < encoders.num; i++) {
-			const struct run_encoder *enc = encoders.array[i];
-			if (i)
-				dstr_cat_ch(&json, ',');
-			dstr_cat(&json, "{\"name\":");
-			json_cat_string(&json, enc->name);
-			dstr_cat(&json, ",\"plugin\":");
-			json_cat_string(&json, enc->plugin);
-			dstr_cat(&json, enc->video ? ",\"type\":\"video\"" : ",\"type\":\"audio\"");
-			json_cat_encode(&json, enc->encode_ns, frames, enc->encode_max_ns, enc->encode_calls);
-			json_cat_bool(&json, ",\"removed\":", enc->removed);
-			dstr_cat_ch(&json, '}');
-		}
-		da_free(encoders);
-		dstr_cat_ch(&json, ']');
-	}
+	/* The encoders (#6046) and the outputs (#6057), each only when one had
+	 * calls in the run */
+	json_cat_calls(&json, &encoder_calls, frames);
+	json_cat_calls(&json, &output_calls, frames);
 	pthread_mutex_unlock(&run_mutex);
 	dstr_cat_ch(&json, '}');
 	return json.array;
@@ -1696,7 +1777,7 @@ void source_profiler_frame_collect(void)
 
 	profile_start(source_profiler_frame_collect_name);
 	/* Before any lock and outside the graphics context (#6046) */
-	encoders_read();
+	lists_read();
 	bool gpu_disjoint = false;
 	bool gpu_ready = false;
 	uint64_t freq = 0;
@@ -1835,7 +1916,8 @@ void source_profiler_frame_collect(void)
 
 		smps = smps->hh.next;
 	}
-	collect_encoders();
+	collect_calls(&encoder_calls);
+	collect_calls(&output_calls);
 	plugin_totals_end_frame(&session_totals, collected_any);
 	if (run_is_active) {
 		plugin_totals_end_frame(&run_totals, collected_any);
