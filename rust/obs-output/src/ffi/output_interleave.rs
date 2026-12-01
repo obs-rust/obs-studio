@@ -157,6 +157,9 @@ pub struct obs_output_interleave_fields {
     pub name: *const *mut c_char,
     /// `volatile bool *`: set before each packet reaches the output (#3739).
     pub delivered_packet: *mut bool,
+    /// The output's data call counters (#6057), read only by the C
+    /// interleaver; NULL: not timed.
+    pub profiler: *mut c_void,
 }
 
 /// `struct obs_output_caption_track_fields` (`obs-internal.h`).

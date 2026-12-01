@@ -276,9 +276,9 @@ void obs_output_profiler_enum(void (*cb)(void *param, const struct obs_output_pr
 			.name = output->context.name,
 			.plugin = owner ? owner->mod_name : NULL,
 			.encoded = (output->info.flags & OBS_OUTPUT_ENCODED) != 0,
-			.ns = (uint32_t)os_atomic_load_long(&output->profiler_ns),
-			.calls = (uint32_t)os_atomic_load_long(&output->profiler_calls),
-			.max_ns = (uint32_t)os_atomic_exchange_long(&output->profiler_max_ns, 0),
+			.ns = (uint32_t)os_atomic_load_long(&output->profiler.ns),
+			.calls = (uint32_t)os_atomic_load_long(&output->profiler.calls),
+			.max_ns = (uint32_t)os_atomic_exchange_long(&output->profiler.max_ns, 0),
 		};
 		cb(param, &info);
 	}
@@ -400,6 +400,9 @@ struct obs_output_interleave_fields obs_output_interleave_fields(const obs_outpu
 		.data = &o->context.data,
 		.name = &o->context.name,
 		.delivered_packet = &o->delivered_packet,
+		/* Only while the source profiler times the data calls (#6057): the
+		 * interleaver then needs only the clock */
+		.profiler = source_profiler_measures_filters() ? &o->profiler : NULL,
 	};
 
 	return f;
@@ -423,7 +426,7 @@ void obs_output_interleave_encoded_packet(obs_output_t *output, struct encoder_p
 {
 	const uint64_t profiler_start = obs_output_profiler_begin();
 	output->info.encoded_packet(output->context.data, packet);
-	obs_output_profiler_end(output, profiler_start);
+	obs_output_profiler_end(&output->profiler, profiler_start);
 }
 
 bool obs_output_interleave_active(const obs_output_t *output)
@@ -1371,7 +1374,7 @@ static void default_encoded_callback(void *param, struct encoder_packet *packet,
 		os_atomic_set_bool(&output->delivered_packet, true);
 		const uint64_t profiler_start = obs_output_profiler_begin();
 		output->info.encoded_packet(output->context.data, packet);
-		obs_output_profiler_end(output, profiler_start);
+		obs_output_profiler_end(&output->profiler, profiler_start);
 
 		if (packet->type == OBS_ENCODER_VIDEO)
 			os_atomic_inc_long(&output->total_frames);
@@ -1391,7 +1394,7 @@ static void default_raw_video_callback(void *param, struct video_data *frame)
 	if (data_active(output)) {
 		const uint64_t profiler_start = obs_output_profiler_begin();
 		output->info.raw_video(output->context.data, frame);
-		obs_output_profiler_end(output, profiler_start);
+		obs_output_profiler_end(&output->profiler, profiler_start);
 	}
 	os_atomic_inc_long(&output->total_frames);
 }
@@ -1488,7 +1491,7 @@ static void default_raw_audio_callback(void *param, size_t mix_idx, struct audio
 			output->info.raw_audio2(output->context.data, mix_idx, &out);
 		else
 			output->info.raw_audio(output->context.data, &out);
-		obs_output_profiler_end(output, profiler_start);
+		obs_output_profiler_end(&output->profiler, profiler_start);
 	}
 }
 

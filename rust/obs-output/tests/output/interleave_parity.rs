@@ -169,6 +169,7 @@ fn layout_matches_c() {
         offset_of!(F, data),
         offset_of!(F, name),
         offset_of!(F, delivered_packet),
+        offset_of!(F, profiler),
         size_of::<R>(),
         align_of::<R>(),
         offset_of!(R, caption_mutex),
@@ -766,6 +767,7 @@ pub unsafe extern "C" fn obs_output_interleave_fields(
             data: &raw const (*o).data,
             name: &raw const (*o).name,
             delivered_packet: &raw mut (*o).delivered,
+            profiler: ptr::null_mut(),
         }
     }
 }
