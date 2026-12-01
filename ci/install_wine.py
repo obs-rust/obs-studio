@@ -25,6 +25,7 @@ import sys
 import host_apt_mirrors
 
 PACKAGES = ("wine", "wine64", "libwine")
+MIRRORS = host_apt_mirrors.DEFAULT_MIRRORS
 APT = ("apt-get", "-o", "Acquire::Retries=3")
 UPDATE_BOUND = 60
 UPDATE_ATTEMPTS = 2
