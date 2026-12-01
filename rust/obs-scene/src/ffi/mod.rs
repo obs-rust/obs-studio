@@ -19,6 +19,7 @@ pub mod item_ungroup;
 pub mod kind;
 
 pub mod scene_add;
+pub mod scene_add_group;
 pub mod scene_audio_actions;
 pub mod scene_audio_mix;
 pub mod scene_audio_window;

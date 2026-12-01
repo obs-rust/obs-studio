@@ -55,6 +55,7 @@ mod render_plan;
 mod render_plan_parity;
 mod scene_add;
 mod scene_add_group;
+mod scene_add_group_parity;
 mod scene_add_parity;
 mod sceneitem_save_add;
 mod sceneitem_save_add_parity;

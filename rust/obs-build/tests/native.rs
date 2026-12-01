@@ -609,6 +609,8 @@ mod canonical_rust_static_private_steps_are_registered;
 mod canonical_rust_static_source_steps_are_registered;
 #[path = "native/registration/canonical_rust_static_transition_start_are_registered.rs"]
 mod canonical_rust_static_transition_start_are_registered;
+#[path = "native/registration/canonical_scene_add_group_is_registered.rs"]
+mod canonical_scene_add_group_is_registered;
 #[path = "native/registration/canonical_scene_add_is_registered.rs"]
 mod canonical_scene_add_is_registered;
 #[path = "native/registration/canonical_scene_bounds_place_is_registered.rs"]

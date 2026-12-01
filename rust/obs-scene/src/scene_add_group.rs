@@ -30,15 +30,13 @@ pub trait InsertGroup {
 /// `obs_scene_add_group(scene, name)`: `obs_scene_insert_group(scene, name,
 /// NULL, 0)`, never followed by `"refresh"`.
 pub fn add_group<T: InsertGroup>(call: &T) -> Option<T::Item> {
-    let _ = call;
-    todo!("#6049 GREEN")
+    call.insert_group(None)
 }
 
 /// `obs_scene_add_group2(scene, name, signal)`:
 /// `obs_scene_insert_group2(scene, name, NULL, 0, signal)`.
 pub fn add_group2<T: InsertGroup>(call: &T, signal: bool) -> Option<T::Item> {
-    let _ = (call, signal);
-    todo!("#6049 GREEN")
+    insert_group2(call, None, signal)
 }
 
 /// `obs_scene_insert_group2(scene, name, items, count, signal)`: the group
@@ -49,6 +47,9 @@ pub fn insert_group2<T: InsertGroup>(
     items: Option<T::Items>,
     signal: bool,
 ) -> Option<T::Item> {
-    let _ = (call, items, signal);
-    todo!("#6049 GREEN")
+    let item = call.insert_group(items);
+    if signal && item.is_some() {
+        call.signal_refresh();
+    }
+    item
 }
