@@ -98,19 +98,78 @@ class WineInstallTest(unittest.TestCase):
             with self.subTest(job=job):
                 self.assertGreaterEqual(minutes * 60, install_wine.STEP_BUDGET_SECONDS + 60)
 
-    def run_install(self, results):
+    # The hosted runner's list on run 46670449177: its region's mirror first.
+    RUNNER_MIRRORS = ("http://us-west-2.ec2.archive.ubuntu.com/ubuntu/\tpriority:1\n"
+                      "https://archive.ubuntu.com/ubuntu/\tpriority:2\n"
+                      "https://security.ubuntu.com/ubuntu/\tpriority:3\n")
+
+    def run_install(self, results, mirrors=None):
+        """main() with apt mocked; each call records its command and, for a
+        download, the mirror list apt reads at that moment."""
         import install_wine
-        calls = []
+        calls, lists = [], []
 
-        def bounded(seconds, *command):
-            calls.append(command)
-            return results.pop(0)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "apt-mirrors.txt"
+            if mirrors is not None:
+                path.write_text(mirrors)
 
-        with mock.patch.object(install_wine.shutil, "which", return_value=None), \
-                mock.patch.object(install_wine.host_apt_mirrors, "main", return_value=0), \
-                mock.patch.object(install_wine, "bounded", side_effect=bounded):
-            code = install_wine.main()
+            def bounded(seconds, *command):
+                calls.append(command)
+                if "--download-only" in command:
+                    lists.append(path.read_text() if path.exists() else None)
+                return results.pop(0)
+
+            with mock.patch.object(install_wine.shutil, "which", return_value=None), \
+                    mock.patch.object(install_wine.host_apt_mirrors, "main", return_value=0), \
+                    mock.patch.object(install_wine, "MIRRORS", path), \
+                    mock.patch.object(install_wine, "bounded", side_effect=bounded):
+                code = install_wine.main()
+            self.after = path.read_text() if path.exists() else None
+        self.lists = lists
         return code, calls
+
+    @staticmethod
+    def first_mirror(text):
+        entries = [line.split() for line in text.splitlines() if line.strip()]
+        return min(entries, key=lambda f: int(next(x for x in f if x.startswith("priority:"))[9:]))[0]
+
+    def test_each_download_attempt_starts_on_another_mirror(self):
+        # Run 46670449177: the runner's region mirror stalled on the same Wine
+        # files in every attempt, and every attempt started on it again, so
+        # all four ran out on that one mirror (#6002).
+        import install_wine
+        code, _ = self.run_install([0] + [124] * (install_wine.DOWNLOAD_ATTEMPTS - 1) + [0, 0],
+                                   self.RUNNER_MIRRORS)
+        self.assertEqual(code, 0)
+        firsts = [self.first_mirror(text) for text in self.lists]
+        self.assertEqual(firsts[0], "http://us-west-2.ec2.archive.ubuntu.com/ubuntu/")
+        self.assertEqual(len(set(firsts)), len(firsts), firsts)
+
+    def test_the_rotation_reaches_a_mirror_outside_the_runner_list(self):
+        # The archive and security hosts stalled in the same minute; a CDN
+        # mirror outside Canonical and the runner's cloud is in the rotation.
+        self.run_install([0, 0, 0], self.RUNNER_MIRRORS)
+        self.assertIn("http://mirrors.edge.kernel.org/ubuntu/", self.lists[0])
+
+    def test_the_runner_mirror_list_is_restored(self):
+        self.run_install([0, 124, 124, 0, 0], self.RUNNER_MIRRORS)
+        self.assertEqual(self.after, self.RUNNER_MIRRORS)
+
+    def test_a_host_without_a_mirror_list_keeps_its_sources(self):
+        code, _ = self.run_install([0, 124, 0, 0])
+        self.assertEqual(code, 0)
+        self.assertEqual(self.lists, [None, None])
+        self.assertIsNone(self.after)
+
+    def test_a_stalled_file_fails_over_within_half_a_minute(self):
+        # apt tried a stalled file four times for 30 s each (Acquire::Retries=3)
+        # before its mirror method moved on: two minutes of a 150 s attempt.
+        _, calls = self.run_install([0, 0, 0], self.RUNNER_MIRRORS)
+        download = " ".join(next(c for c in calls if "--download-only" in c))
+        timeout = int(re.search(r"Acquire::http::Timeout=(\d+)", download).group(1))
+        retries = int(re.search(r"Acquire::Retries=(\d+)", download).group(1))
+        self.assertLessEqual(timeout * (retries + 1), 30)
 
     def test_a_timed_out_download_is_resumed(self):
         # update, two downloads cut off by timeout (124), a finished one, unpack.
