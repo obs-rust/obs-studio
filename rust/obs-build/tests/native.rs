@@ -627,6 +627,8 @@ mod canonical_scene_item_set_info2_is_registered;
 mod canonical_scene_scale_getter_is_registered;
 #[path = "native/registration/canonical_scene_transform_getters_are_registered.rs"]
 mod canonical_scene_transform_getters_are_registered;
+#[path = "native/registration/canonical_sceneitem_do_transition_is_registered.rs"]
+mod canonical_sceneitem_do_transition_is_registered;
 #[path = "native/registration/canonical_sceneitem_release_is_registered.rs"]
 mod canonical_sceneitem_release_is_registered;
 #[path = "native/registration/canonical_sceneitem_transition_stop_is_registered.rs"]
