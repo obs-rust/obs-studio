@@ -188,8 +188,13 @@ static struct obs_audio_data *filter_audio(void *data, struct obs_audio_data *au
 	return audio;
 }
 
+/* Waits for `frames` ticks that come after the call. tick_event is an auto
+ * event that every tick signals, so a tick nobody waited for (one during a
+ * timed run, say) leaves it set; clear that first, or the first wait returns
+ * at once without a frame having passed. */
 static void wait_frames(int frames)
 {
+	os_event_reset(tick_event);
 	for (int i = 0; i < frames; i++) {
 		if (os_event_timedwait(tick_event, TIMEOUT_MS) != 0) {
 			fprintf(stderr, "no video tick within %d ms\n", TIMEOUT_MS);
