@@ -35,6 +35,7 @@ pub mod scene_item_names;
 pub mod scene_item_order;
 pub mod scene_item_transform;
 pub mod scene_render_plan;
+pub mod scene_reorder_items2;
 pub mod scene_transform_update;
 pub mod sceneitem_save_add;
 pub mod source_getters;
