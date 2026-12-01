@@ -53,6 +53,7 @@
 #include "libobs/obs-sceneitem-do-transition-fields.c.h"
 #include "libobs/obs-sceneitem-release-fields.c.h"
 #include "libobs/obs-sceneitem-remove-fields.c.h"
+#include "libobs/obs-sceneitem-save-add.c.h"
 #include "libobs/obs-sceneitem-transition-stop-fields.c.h"
 #include "libobs/obs-shader-param-introspection-fields.c.h"
 #include "libobs/obs-source-activate-fields.c.h"
