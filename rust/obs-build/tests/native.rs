@@ -629,6 +629,8 @@ mod canonical_scene_scale_getter_is_registered;
 mod canonical_scene_transform_getters_are_registered;
 #[path = "native/registration/canonical_sceneitem_release_is_registered.rs"]
 mod canonical_sceneitem_release_is_registered;
+#[path = "native/registration/canonical_sceneitem_remove_is_registered.rs"]
+mod canonical_sceneitem_remove_is_registered;
 #[path = "native/registration/canonical_sceneitem_transition_stop_is_registered.rs"]
 mod canonical_sceneitem_transition_stop_is_registered;
 #[path = "native/registration/canonical_sck_vaapi_helpers_are_registered.rs"]

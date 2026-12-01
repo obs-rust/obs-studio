@@ -29,6 +29,16 @@ pub trait Remove {
 /// `obs_sceneitem_remove(item)` for a non-NULL item: an item already removed
 /// is left alone; otherwise it is removed under its scene's full lock and the
 /// scene's reference is released after the unlock.
-pub fn remove<T: Remove>(_item: &T) {
-    todo!("#6039 GREEN")
+pub fn remove<T: Remove>(item: &T) {
+    if item.removed() {
+        return;
+    }
+
+    let scene = item.parent();
+
+    item.lock(scene);
+    item.remove_internal();
+    item.unlock(scene);
+
+    item.release();
 }
