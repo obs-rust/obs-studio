@@ -135,6 +135,46 @@ pub struct AudioFilterTotal {
     pub max_ns: u64,
 }
 
+/// One encoder as `obs_encoder_profiler_enum()` reports it at a collection
+/// (#6046): the serial number libobs gave it at create (an address can come
+/// back for a new encoder), its name, the `mod_name` of the module that
+/// registered its type, video or audio, and its counters: running totals
+/// that wrap at 2^32 of the ns its `encode`, `encode_texture` and
+/// `encode_texture2` calls took and of the calls, and the slowest call
+/// since the read before.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct EncoderSample {
+    pub serial: u64,
+    pub name: String,
+    pub plugin: Option<String>,
+    pub video: bool,
+    pub ns: u32,
+    pub calls: u32,
+    pub max_ns: u32,
+}
+
+/// The time in an encoder's encode calls over a run, or of a plugin's
+/// encoders over a run or a session (#6046): the ns summed, the calls, and
+/// the slowest call in ns.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct EncodeTotal {
+    pub ns: u64,
+    pub calls: u64,
+    pub max_ns: u64,
+}
+
+/// One encoder's totals over a run (#6046), with the name and plugin it had
+/// when the run first saw a call.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct EncoderTotal {
+    pub name: String,
+    pub plugin: String,
+    pub video: bool,
+    pub encode: EncodeTotal,
+    /// The encoder was destroyed during the run.
+    pub removed: bool,
+}
+
 /// The frame queue of an async video source over a run or a session
 /// (#5992): the frames it was collected in, the queued frames summed and
 /// the highest, the frames it output and that were drawn, and the frames
@@ -204,6 +244,13 @@ pub trait Host {
     /// other source.
     fn audio_filter_counters(&self, _source: Handle) -> Option<AudioFilterCounters> {
         None
+    }
+    /// `obs_encoder_profiler_enum` (#6046): every encoder in the encoder
+    /// list into `out`, which it clears first. Each read puts an encoder's
+    /// slowest call back to 0. Called with no profiler lock held and outside
+    /// the graphics context: the walk takes the encoder list's mutex.
+    fn encoders(&self, out: &mut Vec<EncoderSample>) {
+        out.clear();
     }
     /// The "GPU Timers were disjoint, discarding samples." warning.
     fn warn_disjoint(&self);
@@ -308,6 +355,9 @@ pub struct RunResults {
     pub frames: u64,
     pub plugins: Vec<PluginTotal>,
     pub sources: Vec<SourceTotal>,
+    /// The encoders with encode calls in the run (#6046), highest encode
+    /// time first, then by name.
+    pub encoders: Vec<EncoderTotal>,
     /// The frame rate at the run's start, for the fps of a source's frame
     /// queue (#5992); 0/0 before a video reset.
     pub fps_num: u64,
@@ -823,6 +873,7 @@ impl Run {
             frames,
             plugins,
             sources,
+            encoders: Vec::new(),
             fps_num: self.fps_num,
             fps_den: self.fps_den,
         }
@@ -854,6 +905,9 @@ pub struct PluginTotal {
     /// The time in `filter_audio` (#6015); `None` without a filter with
     /// `filter_audio`.
     pub audio_filter: Option<AudioFilterTotal>,
+    /// The time in its encoders' encode calls (#6046); `None` without an
+    /// encoder call.
+    pub encode: Option<EncodeTotal>,
 }
 
 /// The block [`SourceProfiler::free`] writes at `obs_shutdown()`: a header

@@ -71,6 +71,7 @@
 #define obs_source_profiler_async_counters oracle_sp_async_counters
 #define obs_source_profiler_audio_counters oracle_sp_audio_counters
 #define obs_source_profiler_audio_filter_counters oracle_sp_audio_filter_counters
+#define obs_encoder_profiler_enum oracle_sp_encoder_profiler_enum
 #define obs_get_audio oracle_sp_get_audio
 #define audio_output_get_sample_rate oracle_sp_audio_sample_rate
 #define profile_start oracle_sp_profile_start
@@ -112,6 +113,11 @@ uint64_t oracle_sp_last_async_ts(const obs_source_t *source);
 void oracle_sp_async_counters(const obs_source_t *source, struct obs_source_async_counters *out);
 void oracle_sp_audio_counters(const obs_source_t *source, struct obs_source_audio_counters *out);
 bool oracle_sp_audio_filter_counters(obs_source_t *source, struct obs_source_audio_filter_counters *out);
+void oracle_sp_encoder_profiler_enum(void (*cb)(void *param, const struct obs_encoder_profiler_info *info),
+				     void *param);
+void oracle_sp_set_encoder(size_t i, uint64_t serial, uint32_t name, uint32_t plugin, bool video, uint32_t ns,
+			   uint32_t calls, uint32_t max_ns);
+void oracle_sp_set_encoder_count(size_t num);
 audio_t *oracle_sp_get_audio(void);
 uint32_t oracle_sp_audio_sample_rate(const audio_t *audio);
 void oracle_sp_profile_start(const char *name);
@@ -388,6 +394,43 @@ bool oracle_sp_audio_filter_counters(obs_source_t *source, struct obs_source_aud
 	return true;
 }
 
+/* The encoder list (#6046), as the test set it. A name or plugin is an index
+ * into these tables; the last plugin is NULL. */
+#define SP_MAX_ENCODERS 16
+static const char *const sp_encoder_names[] = {"Video", "Audio", "Stream", "Record"};
+static const char *const sp_encoder_plugins[] = {"obs-x264", "obs-ffmpeg", "obs-nvenc", NULL};
+static struct obs_encoder_profiler_info sp_encoders[SP_MAX_ENCODERS];
+static size_t sp_encoders_num;
+
+/* As the libobs walk: each read puts an encoder's slowest call back to 0. */
+void oracle_sp_encoder_profiler_enum(void (*cb)(void *param, const struct obs_encoder_profiler_info *info), void *param)
+{
+	for (size_t i = 0; i < sp_encoders_num; i++) {
+		cb(param, &sp_encoders[i]);
+		sp_encoders[i].max_ns = 0;
+	}
+}
+
+void oracle_sp_set_encoder(size_t i, uint64_t serial, uint32_t name, uint32_t plugin, bool video, uint32_t ns,
+			   uint32_t calls, uint32_t max_ns)
+{
+	if (i >= SP_MAX_ENCODERS)
+		return;
+	struct obs_encoder_profiler_info *e = &sp_encoders[i];
+	e->serial = serial;
+	e->name = sp_encoder_names[name % (sizeof(sp_encoder_names) / sizeof(*sp_encoder_names))];
+	e->plugin = sp_encoder_plugins[plugin % (sizeof(sp_encoder_plugins) / sizeof(*sp_encoder_plugins))];
+	e->video = video;
+	e->ns = ns;
+	e->calls = calls;
+	e->max_ns = max_ns;
+}
+
+void oracle_sp_set_encoder_count(size_t num)
+{
+	sp_encoders_num = num < SP_MAX_ENCODERS ? num : SP_MAX_ENCODERS;
+}
+
 void oracle_sp_source_set_audio_filter_counters(obs_source_t *source, uint32_t ns, uint32_t calls, uint32_t max_ns)
 {
 	source->info.type = OBS_SOURCE_TYPE_FILTER;
@@ -547,6 +590,7 @@ void oracle_sp_reset(void)
 	sp_destroyed_timers_num = 0;
 	sp_destroyed_ranges_num = 0;
 	sp_created_ranges_num = 0;
+	sp_encoders_num = 0;
 }
 
 void oracle_sp_set_clock_step(uint64_t step)

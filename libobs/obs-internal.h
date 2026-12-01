@@ -2687,7 +2687,39 @@ struct obs_encoder {
 
 	/* reconfigure encoder at next possible opportunity */
 	bool reconfigure_requested;
+
+	/* The source profiler's view of the encode calls (#6046): a serial
+	 * number given at create (a new encoder can get the address of a
+	 * destroyed one), and the time of the encode, encode_texture and
+	 * encode_texture2 calls, as the audio filter counters of obs_source.
+	 * See obs_encoder_profiler_enum(). */
+	uint64_t profiler_serial;
+	volatile long profiler_ns;
+	volatile long profiler_calls;
+	volatile long profiler_max_ns;
 };
+
+/* One encoder as the source profiler reads it (#6046). The strings are the
+ * encoder's own and valid only during the callback. ns and calls are
+ * totals that wrap at 2^32; max_ns is the slowest call since the read
+ * before, which sets it back to 0. */
+struct obs_encoder_profiler_info {
+	uint64_t serial;
+	const char *name;
+	/* mod_name of the module that registered the encoder's type */
+	const char *plugin;
+	bool video;
+	uint32_t ns;
+	uint32_t calls;
+	uint32_t max_ns;
+};
+
+/* Calls cb for every encoder in the encoder list, under encoders_mutex and
+ * without a reference: an encoder leaves the list under that mutex before
+ * it is freed. The caller holds no profiler lock and is outside the
+ * graphics context (#6046). */
+extern void obs_encoder_profiler_enum(void (*cb)(void *param, const struct obs_encoder_profiler_info *info),
+				      void *param);
 
 /* Borrowed atomic state addresses; callers reject NULL before this adapter. */
 /* Borrowed field address; callers reject NULL before this accessor. */
