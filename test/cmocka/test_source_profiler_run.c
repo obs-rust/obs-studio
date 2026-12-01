@@ -35,7 +35,8 @@
 /* What each encode call of the stub module's video encoders busy-waits
  * (late_source_stub.c, #6046) */
 #define ENCODE_WAIT_NS 2000000ULL
-#define OUTPUT_ID "test_source_profiler_run_output"
+#define VIDEO_OUTPUT_ID "test_source_profiler_run_video_output"
+#define AUDIO_OUTPUT_ID "test_source_profiler_run_audio_output"
 #define TIMEOUT_MS 5000
 /* A 1 s run at 30 fps ends after 30 profiled frames; time to wait for it */
 #define RUN_TIMEOUT_MS 10000
@@ -553,26 +554,70 @@ static void output_stopped(void *data, calldata_t *cd)
 	os_event_signal(data);
 }
 
-/* A recording with a video encoder of the stub module (`venc_id`) and its
- * audio encoder, 20 frames long inside a run; the run's results in
- * `results`. False when the output did not start (a texture encoder
- * without a texture path). */
-static bool record_in_a_run(const char *venc_id, char *results, size_t size)
-{
-	obs_encoder_t *venc = obs_video_encoder_create(venc_id, "run video encoder", NULL, NULL);
-	obs_encoder_t *aenc = obs_audio_encoder_create("late_stub_audio_encoder", "run audio encoder", NULL, 0, NULL);
-	obs_output_t *output = obs_output_create(OUTPUT_ID, "run output", NULL, NULL);
-	assert_non_null(venc);
-	assert_non_null(aenc);
-	assert_non_null(output);
-	obs_encoder_set_video(venc, obs_get_video());
-	obs_encoder_set_audio(aenc, obs_get_audio());
-	obs_output_set_video_encoder(output, venc);
-	obs_output_set_audio_encoder(output, aenc, 0);
-	os_event_t *stopped;
-	assert_int_equal(os_event_init(&stopped, OS_EVENT_TYPE_MANUAL), 0);
-	signal_handler_connect(obs_output_get_signal_handler(output), "stop", output_stopped, stopped);
+/* The longest wait for the encoders' rows, in frames. The audio encoder
+ * starts when audio arrives, and the audio queue case before leaves up to
+ * 960 ms of audio buffering. */
+#define ENCODER_ROW_FRAMES 300
 
+/* Whether `results` has an encoder row that starts with name and type */
+static bool has_encoder_row(const char *results, const char *name, const char *type)
+{
+	char prefix[128];
+	snprintf(prefix, sizeof(prefix), "{\"name\":\"%s\",\"plugin\":\"late_source_stub\",\"type\":\"%s\"", name,
+		 type);
+	return strstr(results, prefix) != NULL;
+}
+
+/* One output with one encoder, and the event its stop signal sets */
+struct recording {
+	obs_encoder_t *encoder;
+	obs_output_t *output;
+	os_event_t *stopped;
+	bool started;
+};
+
+static void recording_start(struct recording *rec, obs_encoder_t *encoder, bool video)
+{
+	rec->encoder = encoder;
+	assert_non_null(encoder);
+	rec->output = obs_output_create(video ? VIDEO_OUTPUT_ID : AUDIO_OUTPUT_ID,
+					video ? "run video output" : "run audio output", NULL, NULL);
+	assert_non_null(rec->output);
+	if (video) {
+		obs_encoder_set_video(encoder, obs_get_video());
+		obs_output_set_video_encoder(rec->output, encoder);
+	} else {
+		obs_encoder_set_audio(encoder, obs_get_audio());
+		obs_output_set_audio_encoder(rec->output, encoder, 0);
+	}
+	assert_int_equal(os_event_init(&rec->stopped, OS_EVENT_TYPE_MANUAL), 0);
+	signal_handler_connect(obs_output_get_signal_handler(rec->output), "stop", output_stopped, rec->stopped);
+	rec->started = obs_output_start(rec->output);
+	if (!rec->started)
+		fprintf(stderr, "%s did not start: %s\n", obs_encoder_get_id(encoder),
+			obs_output_get_last_error(rec->output));
+}
+
+static void recording_stop(struct recording *rec)
+{
+	if (rec->started) {
+		obs_output_stop(rec->output);
+		assert_int_equal(os_event_timedwait(rec->stopped, TIMEOUT_MS), 0);
+	}
+	signal_handler_disconnect(obs_output_get_signal_handler(rec->output), "stop", output_stopped, rec->stopped);
+	obs_output_release(rec->output);
+	obs_encoder_release(rec->encoder);
+	os_event_destroy(rec->stopped);
+}
+
+/* Recordings with a video encoder of the stub module (`venc_id`) and, with
+ * `audio`, its audio encoder inside a run, until the run has a row for each
+ * (at most ENCODER_ROW_FRAMES frames); the run's results in `results`. The
+ * two encoders have an output each: an output with both starts them as a
+ * pair, which waits for the audio to reach the video. False when the video
+ * output did not start (a texture encoder without a texture path). */
+static bool record_in_a_run(const char *venc_id, bool audio, char *results, size_t size)
+{
 	calldata_t cd = {0};
 	calldata_set_bool(&cd, "gpu", false);
 	calldata_set_int(&cd, "seconds", 0);
@@ -580,28 +625,32 @@ static bool record_in_a_run(const char *venc_id, char *results, size_t size)
 	assert_true(calldata_bool(&cd, "started"));
 	calldata_free(&cd);
 
-	const bool started = obs_output_start(output);
-	if (started) {
-		wait_frames(20);
-	} else {
-		fprintf(stderr, "%s did not start: %s\n", venc_id, obs_output_get_last_error(output));
+	struct recording video = {0}, sound = {0};
+	recording_start(&video, obs_video_encoder_create(venc_id, "run video encoder", NULL, NULL), true);
+	if (audio) {
+		recording_start(&sound,
+				obs_audio_encoder_create("late_stub_audio_encoder", "run audio encoder", NULL, 0, NULL),
+				false);
+		assert_true(sound.started);
 	}
+	int frames = 0;
 	call_json("source_profiler_run_results", results, size);
-	fprintf(stderr, "%s\n", results);
-	if (started) {
-		obs_output_stop(output);
-		assert_int_equal(os_event_timedwait(stopped, TIMEOUT_MS), 0);
+	while (video.started && frames < ENCODER_ROW_FRAMES &&
+	       !(has_encoder_row(results, "run video encoder", "video") &&
+		 (!audio || has_encoder_row(results, "run audio encoder", "audio")))) {
+		wait_frames(1);
+		frames++;
+		call_json("source_profiler_run_results", results, size);
 	}
+	fprintf(stderr, "after %d frames: %s\n", frames, results);
+	recording_stop(&video);
+	if (audio)
+		recording_stop(&sound);
+
 	calldata_t stop = {0};
 	assert_true(proc_handler_call(obs_get_proc_handler(), "source_profiler_run_stop", &stop));
 	calldata_free(&stop);
-
-	signal_handler_disconnect(obs_output_get_signal_handler(output), "stop", output_stopped, stopped);
-	obs_output_release(output);
-	obs_encoder_release(aenc);
-	obs_encoder_release(venc);
-	os_event_destroy(stopped);
-	return started;
+	return video.started;
 }
 
 /* The encoder row named `name` in `results`, checked: its plugin, its type,
@@ -628,7 +677,7 @@ static void a_run_counts_the_time_in_encoders(void **state)
 		skip();
 
 	char results[8192];
-	assert_true(record_in_a_run("late_stub_raw_encoder", results, sizeof(results)));
+	assert_true(record_in_a_run("late_stub_raw_encoder", true, results, sizeof(results)));
 	/* Each raw frame and each audio packet went through an encode call */
 	expect_encoder(results, "run video encoder", "video", (long long)ENCODE_WAIT_NS);
 	expect_encoder(results, "run audio encoder", "audio", 1);
@@ -647,7 +696,7 @@ static void a_run_counts_the_time_in_a_texture_encoder(void **state)
 		skip();
 
 	char results[8192];
-	if (!record_in_a_run("late_stub_texture_encoder", results, sizeof(results))) {
+	if (!record_in_a_run("late_stub_texture_encoder", false, results, sizeof(results))) {
 		/* libobs refuses a texture-only encoder without a texture path */
 		skip();
 	}
@@ -739,8 +788,8 @@ static int group_setup(void **state)
 	obs_register_source(&filter_info);
 
 	struct obs_output_info output_info = {
-		.id = OUTPUT_ID,
-		.flags = OBS_OUTPUT_AV | OBS_OUTPUT_ENCODED,
+		.id = VIDEO_OUTPUT_ID,
+		.flags = OBS_OUTPUT_VIDEO | OBS_OUTPUT_ENCODED,
 		.get_name = output_name,
 		.create = output_create,
 		.destroy = output_destroy,
@@ -748,6 +797,9 @@ static int group_setup(void **state)
 		.stop = output_stop,
 		.encoded_packet = output_packet,
 	};
+	obs_register_output(&output_info);
+	output_info.id = AUDIO_OUTPUT_ID;
+	output_info.flags = OBS_OUTPUT_AUDIO | OBS_OUTPUT_ENCODED;
 	obs_register_output(&output_info);
 
 	signal_handler_connect(obs_get_signal_handler(), "source_profiler_run_finished", run_finished, NULL);
