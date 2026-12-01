@@ -1,6 +1,6 @@
 /* A scene's Image source decodes its picture on its own thread, so loading
- * a scene collection does not wait for every picture (DROBS startup: seven
- * Image sources held the window back 570 ms on the reference PC).
+ * a scene collection does not wait for every picture (seven
+ * Image sources held the window back 570 ms on an i7-8700K).
  *
  * obs_source_create() of a public Image source returns before a large
  * picture is decoded and reports 0x0 until then; the size and the texture
