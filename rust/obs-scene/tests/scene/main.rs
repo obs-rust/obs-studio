@@ -53,6 +53,7 @@ mod render_plan;
 mod render_plan_parity;
 mod scene_add;
 mod scene_add_parity;
+mod sceneitem_save_add;
 mod source_getters;
 mod source_getters_parity;
 mod source_type_queries;
