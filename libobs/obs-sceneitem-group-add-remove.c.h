@@ -1,11 +1,33 @@
 #include "libobs/build/libobs.pch.h"
 
 /* obs_sceneitem_group_add_item() and obs_sceneitem_group_remove_item(), moved
- * verbatim from obs-scene.c.h (#6055). They come after obs-scene.c.h in
- * libobs.core-source, which defines the static full_lock(), full_unlock(),
- * move_would_recurse(), remove_group_transform(), detach_sceneitem(),
- * attach_sceneitem(), move_active_child(), apply_group_transform(),
- * resize_group() and signal_refresh() they call. */
+ * verbatim from obs-scene.c.h (#6055); the C reference compiles them in their
+ * own group. full_lock(), full_unlock(), move_would_recurse(),
+ * remove_group_transform(), detach_sceneitem(), attach_sceneitem(),
+ * move_active_child(), apply_group_transform(), resize_group() and
+ * signal_refresh() are static in obs-scene.c.h, in libobs.core-source, which
+ * obs-sceneitem-group-add-remove-fields.c.h hands over. */
+void obs_sceneitem_group_add_remove_lock(obs_scene_t *scene);
+void obs_sceneitem_group_add_remove_unlock(obs_scene_t *scene);
+bool obs_sceneitem_group_add_remove_would_recurse(obs_scene_t *to, obs_sceneitem_t *item);
+void obs_sceneitem_group_add_remove_remove_transform(obs_sceneitem_t *group, obs_sceneitem_t *item);
+void obs_sceneitem_group_add_remove_detach(obs_sceneitem_t *item);
+void obs_sceneitem_group_add_remove_attach(obs_scene_t *parent, obs_sceneitem_t *item, obs_sceneitem_t *prev);
+void obs_sceneitem_group_add_remove_move_active_child(obs_scene_t *from, obs_scene_t *to, obs_sceneitem_t *item);
+void obs_sceneitem_group_add_remove_apply_transform(obs_sceneitem_t *item, obs_sceneitem_t *group);
+void obs_sceneitem_group_add_remove_resize(obs_sceneitem_t *group, bool scene_resize);
+void obs_sceneitem_group_add_remove_refresh(obs_scene_t *scene);
+
+#define full_lock obs_sceneitem_group_add_remove_lock
+#define full_unlock obs_sceneitem_group_add_remove_unlock
+#define move_would_recurse obs_sceneitem_group_add_remove_would_recurse
+#define remove_group_transform obs_sceneitem_group_add_remove_remove_transform
+#define detach_sceneitem obs_sceneitem_group_add_remove_detach
+#define attach_sceneitem obs_sceneitem_group_add_remove_attach
+#define move_active_child obs_sceneitem_group_add_remove_move_active_child
+#define apply_group_transform obs_sceneitem_group_add_remove_apply_transform
+#define resize_group obs_sceneitem_group_add_remove_resize
+#define signal_refresh obs_sceneitem_group_add_remove_refresh
 
 void obs_sceneitem_group_add_item(obs_sceneitem_t *group, obs_sceneitem_t *item)
 {
@@ -78,3 +100,14 @@ void obs_sceneitem_group_remove_item(obs_sceneitem_t *group, obs_sceneitem_t *it
 
 	signal_refresh(scene);
 }
+
+#undef signal_refresh
+#undef resize_group
+#undef apply_group_transform
+#undef move_active_child
+#undef attach_sceneitem
+#undef detach_sceneitem
+#undef remove_group_transform
+#undef move_would_recurse
+#undef full_unlock
+#undef full_lock

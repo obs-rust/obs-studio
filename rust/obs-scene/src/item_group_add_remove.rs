@@ -8,6 +8,8 @@
 //! warning, the group transforms, the detach and attach, the active-child
 //! move, the group resize and the signal behind [`GroupMove`].
 
+use crate::item_order::{add_item_allowed, remove_item_allowed};
+
 /// The steps of `obs_sceneitem_group_add_item()` and
 /// `obs_sceneitem_group_remove_item()`, for non-NULL items.
 pub trait GroupMove {
@@ -58,8 +60,45 @@ pub trait GroupMove {
 /// checks; so is an item that is not in the group's scene, or that contains
 /// the group (with a warning).
 pub fn add_item<T: GroupMove>(t: &T, group: Option<T::Item>, item: Option<T::Item>) {
-    let _ = (t, group, item);
-    todo!("#6055 GREEN")
+    let Some(group) = group else {
+        return;
+    };
+    if !t.is_group(group) {
+        return;
+    }
+    let Some(item) = item else {
+        return;
+    };
+
+    let scene = t.parent(group);
+    let group_scene = t.group_scene(group);
+
+    if !add_item_allowed(&t.parent(item), &scene, &group_scene) {
+        return;
+    }
+
+    if t.would_recurse(group_scene, item) {
+        t.warn_recurse(item, group);
+        return;
+    }
+
+    t.lock(scene);
+    t.lock(group_scene);
+
+    t.remove_group_transform(group, item);
+
+    t.detach(item);
+    t.attach(group_scene, item);
+    t.move_active_child(scene, group_scene, item);
+
+    t.apply_group_transform(item, group);
+
+    t.resize_group(group);
+
+    t.unlock(group_scene);
+    t.unlock(scene);
+
+    t.signal_refresh(scene);
 }
 
 /// `obs_sceneitem_group_remove_item(group, item)`: a NULL item, a NULL
@@ -68,6 +107,36 @@ pub fn add_item<T: GroupMove>(t: &T, group: Option<T::Item>, item: Option<T::Ite
 /// `obs-scene-item-order.c.h`; the C moved it anyway, an intentional
 /// difference there).
 pub fn remove_item<T: GroupMove>(t: &T, group: Option<T::Item>, item: Option<T::Item>) {
-    let _ = (t, group, item);
-    todo!("#6055 GREEN")
+    let Some(item) = item else {
+        return;
+    };
+    let Some(group) = group else {
+        return;
+    };
+    if !t.is_group(group) {
+        return;
+    }
+
+    let group_scene = t.parent(item);
+    let scene = t.parent(group);
+
+    if !remove_item_allowed(t.parent(item) == t.group_scene(group)) {
+        return;
+    }
+
+    t.lock(scene);
+    t.lock(group_scene);
+
+    t.remove_group_transform(group, item);
+
+    t.detach(item);
+    t.attach(scene, item);
+    t.move_active_child(group_scene, scene, item);
+
+    t.resize_group(group);
+
+    t.unlock(group_scene);
+    t.unlock(scene);
+
+    t.signal_refresh(scene);
 }
