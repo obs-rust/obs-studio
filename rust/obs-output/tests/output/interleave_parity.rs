@@ -786,7 +786,9 @@ pub unsafe extern "C" fn obs_output_interleave_encoded_packet(
     // SAFETY: caller contract.
     unsafe {
         let o = fixture(output);
-        let encoded = o.encoded_packet.expect("an encoded output's encoded_packet");
+        let encoded = o
+            .encoded_packet
+            .expect("an encoded output's encoded_packet");
         encoded(o.data, packet);
     }
 }
