@@ -16257,6 +16257,26 @@
         }
       ]
     },
+    "test_sceneitem_release": {
+      "sources": [
+        "test/cmocka/test_sceneitem_release.c"
+      ],
+      "includes": [
+        "libobs",
+        "deps/libcaption"
+      ],
+      "libraries": [
+        "OBS::libobs",
+        "OBS::caption",
+        "Uthash::Uthash",
+        "OBS::native-test-cmocka",
+        {
+          "name": "OBS::w32-pthreads",
+          "requires": "OS_WINDOWS"
+        },
+        "SIMDe::SIMDe"
+      ]
+    },
     "test_sceneitem_xform_setters": {
       "sources": [
         "test/cmocka/test_sceneitem_xform_setters.c"
@@ -30413,6 +30433,22 @@
       "command": [
         "${target}"
       ]
+    },
+    "test_sceneitem_release": {
+      "target": "test_sceneitem_release",
+      "command": [
+        "${target}"
+      ],
+      "suite": "core",
+      "timeout_seconds": 30,
+      "skip_return_code": 77,
+      "optional_prefixes": [
+        [
+          "xvfb-run",
+          "-a"
+        ]
+      ],
+      "optional_prefixes_requires": "OS_LINUX"
     },
     "test_sceneitem_xform_setters": {
       "target": "test_sceneitem_xform_setters",
