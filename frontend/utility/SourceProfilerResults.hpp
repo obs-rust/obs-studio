@@ -260,6 +260,31 @@ inline bool ReadAudioFilter(const nlohmann::json &object, SourceProfilerTimes &t
 	return true;
 }
 
+/* The encode time (#6046): all its fields or none, on plugin and encoder
+ * rows alike. */
+inline bool ReadEncode(const nlohmann::json &object, SourceProfilerTimes &times)
+{
+	const char *keys[] = {"encode_ns", "encode_max_ns", "encode_calls"};
+	size_t present = 0;
+	for (const char *key : keys) {
+		if (object.contains(key)) {
+			present++;
+		}
+	}
+	if (present == 0) {
+		return true;
+	}
+	SourceProfilerEncode encode;
+	uint64_t *values[] = {&encode.ns, &encode.maxNs, &encode.calls};
+	for (size_t i = 0; i < 3; i++) {
+		if (!ReadU64(object, keys[i], *values[i])) {
+			return false;
+		}
+	}
+	times.encode = encode;
+	return true;
+}
+
 inline bool ReadTimes(const nlohmann::json &object, SourceProfilerTimes &times)
 {
 	return ReadU64(object, "render_avg_ns", times.renderAvgNs) &&
@@ -328,13 +353,15 @@ inline bool ReadPluginLines(const nlohmann::json &lines, SourceProfilerResults &
 		std::string plugin;
 		SourceProfilerTimes times;
 		if (!line.is_object() || !ReadString(line, "plugin", plugin) || !ReadTimes(line, times) ||
-		    !ReadQueue(line, false, times) || !ReadAudio(line, false, times) || !ReadAudioFilter(line, times)) {
+		    !ReadQueue(line, false, times) || !ReadAudio(line, false, times) || !ReadAudioFilter(line, times) ||
+		    !ReadEncode(line, times)) {
 			return false;
 		}
 		results.hasGpu = results.hasGpu || times.gpuAvgNs.has_value();
 		results.hasQueue = results.hasQueue || times.queue.has_value();
 		results.hasAudio = results.hasAudio || times.audio.has_value();
 		results.hasAudioFilter = results.hasAudioFilter || times.audioFilter.has_value();
+		results.hasEncode = results.hasEncode || times.encode.has_value();
 		PluginRow(results, plugin, displayNames).times = times;
 	}
 	return true;
@@ -361,6 +388,30 @@ inline bool ReadSourceLines(const nlohmann::json &lines, SourceProfilerResults &
 	return true;
 }
 
+/* The encoders (#6046), each a row under its plugin with only the encode
+ * time: name, plugin, type (video or audio), the encode fields and
+ * removed, all required. */
+inline bool ReadEncoderLines(const nlohmann::json &lines, SourceProfilerResults &results,
+			     const std::map<std::string, std::string> &displayNames)
+{
+	for (const nlohmann::json &line : lines) {
+		SourceProfilerSourceRow encoder;
+		encoder.encoder = true;
+		std::string plugin;
+		std::string type;
+		if (!line.is_object() || !ReadString(line, "name", encoder.name) ||
+		    !ReadString(line, "plugin", plugin) || !ReadString(line, "type", type) ||
+		    (type != "video" && type != "audio") || !line.contains("encode_calls") ||
+		    !ReadEncode(line, encoder.times) || !ReadBool(line, "removed", encoder.removed)) {
+			return false;
+		}
+		encoder.video = type == "video";
+		results.hasEncode = true;
+		PluginRow(results, plugin, displayNames).sources.push_back(std::move(encoder));
+	}
+	return true;
+}
+
 inline bool IsArray(const nlohmann::json &object, const char *key)
 {
 	auto it = object.find(key);
@@ -382,6 +433,11 @@ inline SourceProfilerResults SourceProfilerParseResults(const char *json,
 	}
 	if (!d::ReadPluginLines(object["plugins"], results, displayNames) ||
 	    !d::ReadSourceLines(object["sources"], results, displayNames)) {
+		return {};
+	}
+	/* The encoders (#6046) are there only when one had calls */
+	if (object.contains("encoders") &&
+	    (!d::IsArray(object, "encoders") || !d::ReadEncoderLines(object["encoders"], results, displayNames))) {
 		return {};
 	}
 	results.valid = true;
