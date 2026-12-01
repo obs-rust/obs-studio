@@ -48,6 +48,7 @@ mod item_set_visibility_parity;
 mod item_transform;
 mod item_transform_parity;
 mod item_ungroup;
+mod item_ungroup_parity;
 mod kind;
 mod kind_parity;
 mod render_plan;

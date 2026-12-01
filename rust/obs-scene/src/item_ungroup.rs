@@ -9,6 +9,8 @@
 //! item add and copy, the detach, the signals and the release behind
 //! [`Ungroup`].
 
+use crate::item_order::item_attached;
+
 /// The steps of `obs_sceneitem_group_ungroup()` and
 /// `obs_sceneitem_group_ungroup2()`, for non-NULL items.
 pub trait Ungroup {
@@ -68,14 +70,52 @@ pub trait Ungroup {
 /// `obs_sceneitem_group_ungroup(item)` for a non-NULL item: an item that is
 /// not a group is left alone.
 pub fn ungroup<T: Ungroup>(t: &T, item: T::Item) {
-    let _ = (t, item);
-    todo!("#6053 GREEN")
+    if !t.is_group(item) {
+        return;
+    }
+
+    let scene = t.parent(item);
+    let subscene = t.group_scene(item);
+    let mut insert_after = item;
+
+    t.signal_item_remove(scene, item);
+
+    t.lock(scene);
+
+    t.lock(subscene);
+    let mut last = t.first_item(subscene);
+    while let Some(src) = last {
+        t.remove_group_transform(item, src);
+        let dst = t.add_internal(scene, t.source(src), insert_after);
+        t.duplicate_item_data(dst, src);
+        t.apply_group_transform(src, item);
+
+        // `next` is read after the transform is back, as in the original.
+        last = t.next(src);
+        insert_after = dst;
+    }
+    t.unlock(subscene);
+
+    t.detach(item);
+    t.unlock(scene);
+
+    t.release(item);
 }
 
 /// `obs_sceneitem_group_ungroup2(item, signal)`: a NULL item, or one with no
 /// parent, is left alone; otherwise [`ungroup`], then `"refresh"` on the
 /// item's scene when `signal` is true.
 pub fn ungroup2<T: Ungroup>(t: &T, item: Option<T::Item>, signal: bool) {
-    let _ = (t, item, signal);
-    todo!("#6053 GREEN")
+    // The item check of obs-scene-item-order.c.h: a NULL or detached item
+    // returns here (the C read through it, an intentional difference there).
+    let attached = item_attached(item.is_some(), item.is_some_and(|item| t.has_parent(item)));
+    let Some(item) = item.filter(|_| attached) else {
+        return;
+    };
+
+    let scene = t.parent(item);
+    ungroup(t, item);
+    if signal {
+        t.signal_refresh(scene);
+    }
 }

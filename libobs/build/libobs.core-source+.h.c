@@ -51,7 +51,7 @@
 #include "libobs/obs-sceneitem-addref-fields.c.h"
 #include "libobs/obs-sceneitem-defer-update-fields.c.h"
 #include "libobs/obs-sceneitem-do-transition-fields.c.h"
-#include "libobs/obs-sceneitem-group-ungroup.c.h"
+#include "libobs/obs-sceneitem-group-ungroup-fields.c.h"
 #include "libobs/obs-sceneitem-release-fields.c.h"
 #include "libobs/obs-sceneitem-remove-fields.c.h"
 #include "libobs/obs-sceneitem-save-add-fields.c.h"
