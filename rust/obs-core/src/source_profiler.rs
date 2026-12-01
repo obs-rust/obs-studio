@@ -153,6 +153,33 @@ pub struct EncoderSample {
     pub max_ns: u32,
 }
 
+/// One output as `obs_output_profiler_enum()` reports it at a collection
+/// (#6057): as an [`EncoderSample`], with encoded or raw for the kind, and
+/// the counters of its `raw_video`, `raw_audio`, `raw_audio2` and
+/// `encoded_packet` calls.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct OutputSample {
+    pub serial: u64,
+    pub name: String,
+    pub plugin: Option<String>,
+    pub encoded: bool,
+    pub ns: u32,
+    pub calls: u32,
+    pub max_ns: u32,
+}
+
+/// One output's totals over a run (#6057), with the name and plugin it had
+/// when the run first saw a call.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct OutputTotal {
+    pub name: String,
+    pub plugin: String,
+    pub encoded: bool,
+    pub output: EncodeTotal,
+    /// The output was destroyed during the run.
+    pub removed: bool,
+}
+
 /// The time in an encoder's encode calls over a run, or of a plugin's
 /// encoders over a run or a session (#6046): the ns summed, the calls, and
 /// the slowest call in ns.
@@ -250,6 +277,11 @@ pub trait Host {
     /// slowest call back to 0. Called with no profiler lock held and outside
     /// the graphics context: the walk takes the encoder list's mutex.
     fn encoders(&self, out: &mut Vec<EncoderSample>) {
+        out.clear();
+    }
+    /// `obs_output_profiler_enum` (#6057): every output in the output list
+    /// into `out`, as [`Host::encoders`].
+    fn outputs(&self, out: &mut Vec<OutputSample>) {
         out.clear();
     }
     /// The "GPU Timers were disjoint, discarding samples." warning.
@@ -358,6 +390,9 @@ pub struct RunResults {
     /// The encoders with encode calls in the run (#6046), highest encode
     /// time first, then by name.
     pub encoders: Vec<EncoderTotal>,
+    /// The outputs with data calls in the run (#6057), highest output time
+    /// first, then by name.
+    pub outputs: Vec<OutputTotal>,
     /// The frame rate at the run's start, for the fps of a source's frame
     /// queue (#5992); 0/0 before a video reset.
     pub fps_num: u64,
@@ -927,6 +962,7 @@ impl Run {
                     removed: c.removed,
                 })
                 .collect(),
+            outputs: Vec::new(),
             fps_num: self.fps_num,
             fps_den: self.fps_den,
         }
@@ -961,6 +997,9 @@ pub struct PluginTotal {
     /// The time in its encoders' encode calls (#6046); `None` without an
     /// encoder call.
     pub encode: Option<EncodeTotal>,
+    /// The time in its outputs' data calls (#6057); `None` without an
+    /// output call.
+    pub output: Option<EncodeTotal>,
 }
 
 /// The block [`SourceProfiler::free`] writes at `obs_shutdown()`: a header

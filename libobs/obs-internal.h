@@ -2296,7 +2296,35 @@ struct obs_output {
 	char *last_error_message;
 
 	float audio_data[MAX_AUDIO_CHANNELS][AUDIO_OUTPUT_FRAMES];
+	/* The source profiler's view of the data calls (#6057): a serial number
+	 * given at create (a new output can get the address of a destroyed
+	 * one), and the time of the raw_video, raw_audio, raw_audio2 and
+	 * encoded_packet calls, as the encoder counters (#6046). See
+	 * obs_output_profiler_enum(). */
+	uint64_t profiler_serial;
+	volatile long profiler_ns;
+	volatile long profiler_calls;
+	volatile long profiler_max_ns;
 };
+
+/* One output as the source profiler reads it (#6057), as
+ * obs_encoder_profiler_info: encoded for an OBS_OUTPUT_ENCODED output, else
+ * raw. */
+struct obs_output_profiler_info {
+	uint64_t serial;
+	const char *name;
+	const char *plugin;
+	bool encoded;
+	uint32_t ns;
+	uint32_t calls;
+	uint32_t max_ns;
+};
+
+/* Calls cb for every output in the output list, under outputs_mutex and
+ * without a reference: obs_output_destroy() takes an output off the list
+ * before its plugin's destroy, so every output seen here is whole. The
+ * caller holds no profiler lock and is outside the graphics context. */
+extern void obs_output_profiler_enum(void (*cb)(void *param, const struct obs_output_profiler_info *info), void *param);
 
 /* Private field address; reject NULL before calling this adapter. */
 struct obs_output_flags_fields {

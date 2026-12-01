@@ -477,6 +477,7 @@ fn the_json_has_gpu_fields_only_on_rows_with_gpu_frames() {
                 audio: None,
                 audio_filter: None,
                 encode: None,
+                output: None,
             },
             PluginTotal {
                 plugin: "core".to_owned(),
@@ -528,6 +529,7 @@ fn the_totals_block_adds_gpu_time_where_it_was_measured() {
             audio: None,
             audio_filter: None,
             encode: None,
+            output: None,
         },
         PluginTotal {
             plugin: "core".to_owned(),
