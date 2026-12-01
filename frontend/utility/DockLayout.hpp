@@ -69,6 +69,13 @@ public:
 	/* The last Start() got sizes that belong to its blob. */
 	bool HasSizes() const { return hasSizes; }
 
+	/* The restored layout hides every dock of the default layout and has no
+	 * sizes for it: a save from before OBSBasic restored its docks, not a
+	 * layout the user chose (obs-rust/obs-studio#5230). OBSBasic then
+	 * restores the default layout; the check logs why it says yes. False
+	 * without the frontend's Rust. */
+	bool NeedsDefaultLayout() const;
+
 	/* The BasicWindow/DockState to save now. */
 	QByteArray StateToSave() const;
 

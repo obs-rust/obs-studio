@@ -88,6 +88,13 @@ bool DockLayout::Load(config_t *config, const char *section)
 	return true;
 }
 
+/* TODO(#5230): the pre-rewrite migration check is not written yet: every
+ * loaded layout is kept. */
+bool DockLayout::NeedsDefaultLayout() const
+{
+	return false;
+}
+
 void DockLayout::Save(config_t *config, const char *section) const
 {
 	const QByteArray blob = StateToSave();
