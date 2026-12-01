@@ -30,6 +30,7 @@ pub mod scene_coords;
 pub mod scene_crop;
 pub mod scene_duplicate;
 pub mod scene_enum_items;
+pub mod scene_enum_sources;
 pub mod scene_extent;
 pub mod scene_group_transform;
 pub mod scene_insert_group;

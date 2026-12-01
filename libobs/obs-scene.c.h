@@ -240,56 +240,6 @@ static inline bool scene_transition_active(obs_source_t *transition)
 			      os_atomic_load_bool(&transition->transitioning_video));
 }
 
-static void scene_enum_sources(void *data, obs_source_enum_proc_t enum_callback, void *param, bool active)
-{
-	struct obs_scene *scene = data;
-	struct obs_scene_item *item;
-	struct obs_scene_item *next;
-
-	full_lock(scene);
-	item = scene->first_item;
-
-	while (item) {
-		next = item->next;
-
-		obs_sceneitem_addref(item);
-		if (active) {
-			/* A running item transition is an active child of the
-			 * scene (obs_sceneitem_do_transition), whatever the
-			 * item's visibility: hiding a group starts the hide
-			 * transitions of children that stay visible. */
-			if (scene_transition_active(item->show_transition))
-				enum_callback(scene->source, item->show_transition, param);
-			else if (scene_transition_active(item->hide_transition))
-				enum_callback(scene->source, item->hide_transition, param);
-			if (os_atomic_load_long(&item->active_refs) > 0)
-				enum_callback(scene->source, item->source, param);
-		} else {
-			if (item->show_transition)
-				enum_callback(scene->source, item->show_transition, param);
-			if (item->hide_transition)
-				enum_callback(scene->source, item->hide_transition, param);
-			enum_callback(scene->source, item->source, param);
-		}
-
-		obs_sceneitem_release(item);
-
-		item = next;
-	}
-
-	full_unlock(scene);
-}
-
-static void scene_enum_active_sources(void *data, obs_source_enum_proc_t enum_callback, void *param)
-{
-	scene_enum_sources(data, enum_callback, param, true);
-}
-
-static void scene_enum_all_sources(void *data, obs_source_enum_proc_t enum_callback, void *param)
-{
-	scene_enum_sources(data, enum_callback, param, false);
-}
-
 static inline void detach_sceneitem(struct obs_scene_item *item)
 {
 	if (item->prev)
@@ -1529,6 +1479,10 @@ static bool scene_audio_render(void *data, uint64_t *ts_out, struct obs_source_a
 	return true;
 }
 
+/* The enum_active_sources and enum_all_sources callbacks, in
+ * obs-scene-enum-sources.c.h (#6071). */
+void scene_enum_active_sources(void *data, obs_source_enum_proc_t enum_callback, void *param);
+void scene_enum_all_sources(void *data, obs_source_enum_proc_t enum_callback, void *param);
 enum gs_color_space scene_video_get_color_space(void *data, size_t count, const enum gs_color_space *preferred_spaces);
 
 const struct obs_source_info scene_info = {

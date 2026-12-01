@@ -1,0 +1,4 @@
+# The enum_active_sources and enum_all_sources callbacks of scene_info and
+# group_info; not EXPORT in C.
+scene_enum_active_sources
+scene_enum_all_sources

@@ -623,6 +623,8 @@ mod canonical_scene_duplicate_is_registered;
 mod canonical_scene_enum_items_is_registered;
 #[path = "native/registration/canonical_scene_enum_items_removal_is_registered.rs"]
 mod canonical_scene_enum_items_removal_is_registered;
+#[path = "native/registration/canonical_scene_enum_sources_is_registered.rs"]
+mod canonical_scene_enum_sources_is_registered;
 #[path = "native/registration/canonical_scene_info_getters_is_registered.rs"]
 mod canonical_scene_info_getters_is_registered;
 #[path = "native/registration/canonical_scene_insert_group_is_registered.rs"]
