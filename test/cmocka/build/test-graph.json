@@ -15358,6 +15358,26 @@
         "libobs/data"
       ]
     },
+    "test_scene_duplicate": {
+      "sources": [
+        "test/cmocka/test_scene_duplicate.c"
+      ],
+      "includes": [
+        "libobs",
+        "deps/libcaption"
+      ],
+      "libraries": [
+        "OBS::libobs",
+        "OBS::caption",
+        "Uthash::Uthash",
+        "OBS::native-test-cmocka",
+        {
+          "name": "OBS::w32-pthreads",
+          "requires": "OS_WINDOWS"
+        },
+        "SIMDe::SIMDe"
+      ]
+    },
     "test_scene_duplicate_scale_ref": {
       "sources": [
         "test/cmocka/test_scene_duplicate_scale_ref.c"
@@ -30370,6 +30390,22 @@
       "suite": "graphics",
       "working_directory": "${runtime}",
       "timeout_seconds": 180
+    },
+    "test_scene_duplicate": {
+      "target": "test_scene_duplicate",
+      "command": [
+        "${target}"
+      ],
+      "suite": "core",
+      "timeout_seconds": 30,
+      "skip_return_code": 77,
+      "optional_prefixes": [
+        [
+          "xvfb-run",
+          "-a"
+        ]
+      ],
+      "optional_prefixes_requires": "OS_LINUX"
     },
     "test_scene_duplicate_scale_ref": {
       "target": "test_scene_duplicate_scale_ref",
