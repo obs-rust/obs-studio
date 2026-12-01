@@ -291,6 +291,9 @@ static const char *rec_get_name(const obs_source_t *source)
 	return index >= 20 && index < 20 + RI_SOURCES ? names[index - 20] : NULL;
 }
 
+#ifdef __GNUC__
+__attribute__((format(printf, 2, 3)))
+#endif
 static void rec_blog(int level, const char *format, ...)
 {
 	char text[256];
