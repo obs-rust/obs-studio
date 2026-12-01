@@ -565,27 +565,7 @@ impl Pair {
                         AudioFilterCounters { ns, calls, max_ns },
                     );
                 }
-                Op::Encoders(ref list) => {
-                    for (i, e) in list.iter().enumerate() {
-                        let [ns, calls, max_ns] = e.counters;
-                        oracle_sp_set_encoder(
-                            i, e.serial, e.name, e.plugin, e.video, ns, calls, max_ns,
-                        );
-                    }
-                    oracle_sp_set_encoder_count(list.len());
-                    *h.encoders.borrow_mut() = list
-                        .iter()
-                        .map(|e| EncoderSample {
-                            serial: e.serial,
-                            name: ENCODER_NAMES[e.name as usize].to_owned(),
-                            plugin: ENCODER_PLUGINS[e.plugin as usize].map(str::to_owned),
-                            video: e.video,
-                            ns: e.counters[0],
-                            calls: e.counters[1],
-                            max_ns: e.counters[2],
-                        })
-                        .collect();
-                }
+                Op::Encoders(ref list) => self.set_encoders(list),
                 Op::Audio(i, [queued, buffering, dropped, restarts]) => {
                     oracle_sp_source_set_audio_counters(
                         self.sources[i],
@@ -643,6 +623,31 @@ impl Pair {
                 Op::Frame(_) => unreachable!("frames go through frame()"),
             }
         }
+    }
+
+    /// The encoder list on both sides (#6046).
+    fn set_encoders(&self, list: &[EncOp]) {
+        for (i, e) in list.iter().enumerate() {
+            let [ns, calls, max_ns] = e.counters;
+            // SAFETY: an oracle setting under ORACLE.
+            unsafe {
+                oracle_sp_set_encoder(i, e.serial, e.name, e.plugin, e.video, ns, calls, max_ns);
+            }
+        }
+        // SAFETY: as above.
+        unsafe { oracle_sp_set_encoder_count(list.len()) };
+        *self.host.encoders.borrow_mut() = list
+            .iter()
+            .map(|e| EncoderSample {
+                serial: e.serial,
+                name: ENCODER_NAMES[e.name as usize].to_owned(),
+                plugin: ENCODER_PLUGINS[e.plugin as usize].map(str::to_owned),
+                video: e.video,
+                ns: e.counters[0],
+                calls: e.counters[1],
+                max_ns: e.counters[2],
+            })
+            .collect();
     }
 
     fn frame(&mut self, f: &FrameOp) {
