@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QByteArray>
+#include <QList>
 #include <QObject>
 
 #include <string>
@@ -95,6 +96,9 @@ private:
 	void Observe();
 	void Apply();
 
+	/* The five docks of the default layout. */
+	QList<QDockWidget *> DefaultDockWidgets() const;
+
 	QMainWindow *window;
 	DefaultDocks defaultDocks;
 	/* The default layout, from SetDefault(). */
@@ -103,4 +107,7 @@ private:
 	 * started blob, when to take a snapshot. */
 	obs_dock_layout *model = nullptr;
 	bool hasSizes = false;
+	/* Start() ran: the window has a layout to save. Before it, the window is
+	 * the one OBSBasic's construction leaves, its main docks hidden. */
+	bool started = false;
 };

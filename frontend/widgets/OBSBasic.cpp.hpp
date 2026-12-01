@@ -1083,6 +1083,11 @@ void OBSBasic::OBSInit()
 	 * (obs-rust/obs-studio#5230); none saved or not valid: the default. */
 	if (!dockLayout->Load(App()->GetUserConfig(), "BasicWindow")) {
 		on_resetDocks_triggered(true);
+	} else if (dockLayout->NeedsDefaultLayout()) {
+		/* A save from before this version restored its docks kept them
+		 * all hidden with no sizes for that layout (logged by the
+		 * check): it is not a layout the user chose (#5230). */
+		on_resetDocks_triggered(true);
 	}
 
 	bool pre23Defaults = config_get_bool(App()->GetUserConfig(), "General", "Pre23Defaults");

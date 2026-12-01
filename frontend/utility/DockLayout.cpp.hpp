@@ -25,6 +25,7 @@ QByteArray DockLayout::Hash(const QByteArray &blob)
 
 void DockLayout::Start(const char *record, const QByteArray &blob)
 {
+	started = true;
 #ifdef OBS_FRONTEND_RUST
 	const bool known = obs_dock_layout_start(model, record && *record ? record : nullptr, Hash(blob).constData(),
 						 blob.constData(), static_cast<size_t>(blob.size()));
@@ -48,7 +49,7 @@ void DockLayout::Reset()
 {
 	const DefaultDocks &d = defaultDocks;
 	window->restoreState(defaultLayout);
-	for (QDockWidget *dock : {d.scenes, d.sources, d.mixer, d.transitions, d.controls}) {
+	for (QDockWidget *dock : DefaultDockWidgets()) {
 		dock->setVisible(true);
 	}
 
@@ -88,15 +89,46 @@ bool DockLayout::Load(config_t *config, const char *section)
 	return true;
 }
 
-/* TODO(#5230): the pre-rewrite migration check is not written yet: every
- * loaded layout is kept. */
 bool DockLayout::NeedsDefaultLayout() const
 {
+#ifdef OBS_FRONTEND_RUST
+	if (hasSizes) {
+		return false;
+	}
+	const QList<QDockWidget *> docks = DefaultDockWidgets();
+	int shown = 0;
+	for (QDockWidget *dock : docks) {
+		/* Not visible because the window is hidden in the tray: the
+		 * dock's own state is what the saved layout says. */
+		shown += dock && !dock->isHidden() ? 1 : 0;
+	}
+	if (shown > 0) {
+		return false;
+	}
+	blog(LOG_INFO,
+	     "Dock layout: the saved layout (%lld bytes) has no sizes and %d/%d default docks are shown: "
+	     "a construction state, restoring the default layout (obs-rust/obs-studio#5230)",
+	     static_cast<long long>(StateToSave().size()), shown, static_cast<int>(docks.size()));
+	return true;
+#else
 	return false;
+#endif
+}
+
+QList<QDockWidget *> DockLayout::DefaultDockWidgets() const
+{
+	const DefaultDocks &d = defaultDocks;
+	return {d.scenes, d.sources, d.mixer, d.transitions, d.controls};
 }
 
 void DockLayout::Save(config_t *config, const char *section) const
 {
+	/* Before Start() the window is the layout OBSBasic's construction
+	 * leaves (its main docks hidden), never the user's: write nothing
+	 * (obs-rust/obs-studio#5230). */
+	if (!started) {
+		return;
+	}
 	const QByteArray blob = StateToSave();
 	config_set_string(config, section, "DockState", blob.toBase64().constData());
 	const std::string sizes = SizesRecord(blob);
