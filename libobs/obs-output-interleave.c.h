@@ -190,7 +190,11 @@ static inline void send_interleaved(struct obs_output *output)
 	/* NULL where the fields come from elsewhere: not tracked */
 	if (f.delivered_packet)
 		os_atomic_set_bool(f.delivered_packet, true);
+	/* Timed for the source profiler when the fields have counters, which
+	 * they have only while it is on (#6057) */
+	const uint64_t profiler_start = f.profiler ? os_gettime_ns() : 0;
 	(*f.encoded_packet)(*f.data, &out);
+	obs_output_profiler_end(f.profiler, profiler_start);
 	obs_encoder_packet_release(&out);
 }
 

@@ -324,6 +324,62 @@ static void encoder_cases()
 	      "an encoder is video or audio");
 }
 
+static const char *output_json = R"({"active":false,"frames":3,
+ "plugins":[
+  {"plugin":"core","render_avg_ns":1,"render_max_ns":1,"tick_avg_ns":1,"late_frames":0},
+  {"plugin":"obs-avip","render_avg_ns":0,"render_max_ns":0,"tick_avg_ns":0,"late_frames":0,"output_ns":833333,"output_max_ns":300000,"output_calls":20}],
+ "sources":[
+  {"name":"Scene","plugin":"core","render_avg_ns":1,"render_max_ns":1,"tick_avg_ns":1,"late_frames":0,"removed":false}],
+ "outputs":[
+  {"name":"NDI","plugin":"obs-avip","type":"raw","output_ns":833333,"output_max_ns":300000,"output_calls":20,"removed":false},
+  {"name":"Recording","plugin":"obs-ffmpeg","type":"encoded","output_ns":500000,"output_max_ns":400000,"output_calls":10,"removed":true}]})";
+
+static void output_cases()
+{
+	std::map<std::string, std::string> names;
+	// The output time (#6057) on plugin rows and the outputs' rows.
+	SourceProfilerResults r = SourceProfilerParseResults(output_json, names);
+	check(r.valid, "results with outputs are valid");
+	check(r.hasOutput, "a row with output time shows the output column");
+	check(!r.hasEncode, "output time is not encode time");
+	if (r.plugins.size() == 3 && r.plugins[1].sources.size() == 1 && r.plugins[2].sources.size() == 1) {
+		check(!r.plugins[0].times.output, "a plugin without outputs has no output time");
+		const auto &avip = r.plugins[1];
+		check(avip.times.output && avip.times.output->ns == 833333 && avip.times.output->maxNs == 300000 &&
+			      avip.times.output->calls == 20,
+		      "the plugin's output time is read");
+		const auto &ndi = avip.sources[0];
+		check(ndi.output && !ndi.encoded && !ndi.encoder && !ndi.removed && ndi.name == "NDI",
+		      "a raw output is a row under its plugin");
+		check(ndi.times.output && ndi.times.output->ns == 833333 && ndi.times.output->calls == 20,
+		      "the output's output time is read");
+		const auto &rec = r.plugins[2];
+		check(rec.plugin == "obs-ffmpeg" && rec.sources[0].output && rec.sources[0].encoded &&
+			      rec.sources[0].removed,
+		      "an encoded output of a plugin without a line gets the plugin's row, removed kept");
+	} else {
+		check(false, "three plugins, the outputs under theirs");
+	}
+
+	SourceProfilerResults none = SourceProfilerParseResults(results_json, names);
+	check(none.valid && !none.hasOutput, "results without outputs hide the output column");
+
+	check(!SourceProfilerParseResults(
+		       R"({"active":false,"frames":1,"plugins":[{"plugin":"p","render_avg_ns":1,"render_max_ns":1,"tick_avg_ns":1,"late_frames":0,"output_calls":2}],"sources":[]})",
+		       names)
+		       .valid,
+	      "all output fields or none");
+	check(!SourceProfilerParseResults(R"({"active":false,"frames":1,"plugins":[],"sources":[],"outputs":{}})",
+					  names)
+		       .valid,
+	      "outputs is a list");
+	check(!SourceProfilerParseResults(
+		       R"({"active":false,"frames":1,"plugins":[],"sources":[],"outputs":[{"name":"O","plugin":"p","type":"video","output_ns":1,"output_max_ns":1,"output_calls":1,"removed":false}]})",
+		       names)
+		       .valid,
+	      "an output is raw or encoded");
+}
+
 static void text_cases()
 {
 	check(SourceProfilerMsText(1240000) == "1.24", "ns to ms with 2 decimals");
@@ -362,6 +418,7 @@ int main()
 	audio_cases();
 	audio_filter_cases();
 	encoder_cases();
+	output_cases();
 	text_cases();
 	return failures == 0 ? 0 : 1;
 }

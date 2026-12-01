@@ -2089,10 +2089,11 @@ async def profiler_queue_run(c, server):
 
 
 async def profiler_encoder_run(c, server):
-    """The time in encoders (obs-rust/obs-studio#6046): a recording during
-    a run gives the run an encoders list with the recording's video and
-    audio encoder, each with calls, under the plugin that registered it,
-    and that plugin's row the encode time."""
+    """The time in encoders (obs-rust/obs-studio#6046) and outputs (#6057):
+    a recording during a run gives the run an encoders list with the
+    recording's video and audio encoder, each with calls, under the plugin
+    that registered it, and that plugin's row the encode time; and an
+    outputs list with the recording output, encoded, with calls."""
     rec_dir = tempfile.mkdtemp(prefix="obs-tier4-profiler-rec-", dir=server.home)
     r = await c.request("SetRecordDirectory", {"recordDirectory": rec_dir})
     check("profiler:record directory set", resp_status(r).get("code") == STATUS_SUCCESS,
@@ -2105,14 +2106,16 @@ async def profiler_encoder_run(c, server):
           json.dumps(r)[:300])
     # Until both encoders have a row, for at most 15 s: the audio encoder
     # starts when the audio reaches the video.
-    encoders = []
+    encoders, outputs = [], []
     deadline = time.time() + 15
     while time.time() < deadline:
         await asyncio.sleep(0.5)
         code, data = await profiler_vendor(c, "GetSourceProfilerRunResults")
         encoders = data.get("encoders", [])
+        outputs = data.get("outputs", [])
         types = {e.get("type") for e in encoders if e.get("encode_calls", 0) > 0}
-        if {"video", "audio"} <= types:
+        recording = any(o.get("type") == "encoded" and o.get("output_calls", 0) > 0 for o in outputs)
+        if {"video", "audio"} <= types and recording:
             break
     await c.request("StopRecord", timeout=60.0)
     deadline = time.time() + 30
@@ -2134,6 +2137,14 @@ async def profiler_encoder_run(c, server):
     check("profiler:the video encoder's plugin has the encode time",
           plugin.get("encode_calls", 0) > 0, json.dumps(plugin)[:400])
     print(f"profiler: recording run encoders {json.dumps(encoders)}")
+    # The recording output (obs-rust/obs-studio#6057): its packets.
+    out_keys = ("name", "plugin", "type", "output_ns", "output_max_ns", "output_calls", "removed")
+    rec = next((o for o in outputs if o.get("type") == "encoded"), {})
+    check("profiler:the recording output has its output time",
+          all(k in rec for k in out_keys) and rec.get("output_calls", 0) > 0
+          and rec.get("plugin") not in (None, "", "core"),
+          json.dumps(outputs)[:600])
+    print(f"profiler: recording run outputs {json.dumps(outputs)}")
 
 
 async def test_source_profiler_vendor(server):

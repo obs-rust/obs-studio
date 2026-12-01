@@ -29,7 +29,8 @@ use obs_callback::ffi::signal::{signal_handler, signal_handler_signal};
 
 use crate::source_profiler::{
     AsyncCounters, AudioCounters, AudioFilterCounters, EncoderSample, Fill, Handle, Host,
-    ProfilerResult, RangeData, SourceLabel, SourceProfiler, results_json, status_json,
+    OutputSample, ProfilerResult, RangeData, SourceLabel, SourceProfiler, results_json,
+    status_json,
 };
 
 /// `LOG_WARNING` in `util/base.h`.
@@ -158,6 +159,44 @@ unsafe extern "C" fn encoder_list_add(param: *mut c_void, info: *const EncoderPr
     });
 }
 
+/// `struct obs_output_profiler_info` (obs-internal.h, #6057).
+#[repr(C)]
+struct OutputProfilerInfoC {
+    serial: u64,
+    name: *const c_char,
+    plugin: *const c_char,
+    encoded: bool,
+    ns: u32,
+    calls: u32,
+    max_ns: u32,
+}
+
+type OutputProfilerCb = unsafe extern "C" fn(param: *mut c_void, info: *const OutputProfilerInfoC);
+
+/// The output walk's callback, as [`encoder_list_add`].
+///
+/// # Safety
+/// `param` is the `Vec` [`LibobsHost::outputs`] passes, `info` NULL or a
+/// live info whose strings are NULL or NUL-terminated.
+unsafe extern "C" fn output_list_add(param: *mut c_void, info: *const OutputProfilerInfoC) {
+    // SAFETY: the caller's contract.
+    let (list, info) = unsafe { (&mut *param.cast::<Vec<OutputSample>>(), info.as_ref()) };
+    let Some(info) = info else {
+        return;
+    };
+    list.push(OutputSample {
+        serial: info.serial,
+        // SAFETY: the info's strings, live for this call.
+        name: unsafe { owned(info.name) }.unwrap_or_default(),
+        // SAFETY: as above.
+        plugin: unsafe { owned(info.plugin) },
+        encoded: info.encoded,
+        ns: info.ns,
+        calls: info.calls,
+        max_ns: info.max_ns,
+    });
+}
+
 /// `struct obs_source_audio_counters` (obs-internal.h, #5996).
 #[repr(C)]
 #[derive(Debug, Default, Clone, Copy)]
@@ -197,6 +236,7 @@ unsafe extern "C" {
         out: *mut AudioFilterCountersC,
     ) -> bool;
     fn obs_encoder_profiler_enum(cb: EncoderProfilerCb, param: *mut c_void);
+    fn obs_output_profiler_enum(cb: OutputProfilerCb, param: *mut c_void);
     fn obs_get_audio() -> *mut c_void;
     fn audio_output_get_sample_rate(audio: *const c_void) -> u32;
     fn obs_source_get_name(source: *const c_void) -> *const c_char;
@@ -329,6 +369,12 @@ impl Host for LibobsHost {
         // SAFETY: the walk calls encoder_list_add with `out` under
         // encoders_mutex and returns before `out` is used again.
         unsafe { obs_encoder_profiler_enum(encoder_list_add, ptr::from_mut(out).cast()) };
+    }
+    fn outputs(&self, out: &mut Vec<OutputSample>) {
+        out.clear();
+        // SAFETY: the walk calls output_list_add with `out` under
+        // outputs_mutex and returns before `out` is used again.
+        unsafe { obs_output_profiler_enum(output_list_add, ptr::from_mut(out).cast()) };
     }
     fn audio_counters(&self, source: Handle) -> Option<AudioCounters> {
         // SAFETY: as is_async_video.

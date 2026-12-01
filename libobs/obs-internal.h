@@ -2195,6 +2195,15 @@ typedef DARRAY(struct encoder_packet_time) obs_encoder_packet_time_array_t;
 typedef DARRAY(struct keyframe_group_data) obs_keyframe_group_array_t;
 typedef DARRAY(struct packet_callback) obs_packet_callback_array_t;
 
+/* The time of an output's data calls (#6057), for the source profiler: totals
+ * that wrap at 2^32 of the ns the calls took and of the calls, and the
+ * slowest call since the profiler's read before, which sets it back to 0. */
+struct obs_output_profiler_counters {
+	volatile long ns;
+	volatile long calls;
+	volatile long max_ns;
+};
+
 struct obs_output {
 	struct obs_context_data context;
 	struct obs_output_info info;
@@ -2296,7 +2305,57 @@ struct obs_output {
 	char *last_error_message;
 
 	float audio_data[MAX_AUDIO_CHANNELS][AUDIO_OUTPUT_FRAMES];
+	/* The source profiler's view of the data calls (#6057): a serial number
+	 * given at create (a new output can get the address of a destroyed
+	 * one), and the time of the raw_video, raw_audio, raw_audio2 and
+	 * encoded_packet calls, as the encoder counters (#6046). See
+	 * obs_output_profiler_enum(). */
+	uint64_t profiler_serial;
+	struct obs_output_profiler_counters profiler;
 };
+
+/* One output as the source profiler reads it (#6057), as
+ * obs_encoder_profiler_info: encoded for an OBS_OUTPUT_ENCODED output, else
+ * raw. */
+struct obs_output_profiler_info {
+	uint64_t serial;
+	const char *name;
+	const char *plugin;
+	bool encoded;
+	uint32_t ns;
+	uint32_t calls;
+	uint32_t max_ns;
+};
+
+/* Calls cb for every output in the output list, under outputs_mutex and
+ * without a reference: obs_output_destroy() takes an output off the list
+ * before its plugin's destroy, so every output seen here is whole. The
+ * caller holds no profiler lock and is outside the graphics context. */
+extern void obs_output_profiler_enum(void (*cb)(void *param, const struct obs_output_profiler_info *info), void *param);
+
+/* The timing of one raw_video, raw_audio, raw_audio2 or encoded_packet call
+ * (#6057), as obs_encoder_profiler_begin() and _end() time an encode call:
+ * only while the source profiler is on or turns on at the next frame. */
+static inline uint64_t obs_output_profiler_begin(void)
+{
+	return source_profiler_measures_filters() ? os_gettime_ns() : 0;
+}
+
+static inline void obs_output_profiler_end(struct obs_output_profiler_counters *counters, uint64_t start)
+{
+	if (!start || !counters)
+		return;
+	const uint64_t ns = os_gettime_ns() - start;
+	const unsigned long add = (unsigned long)(ns > UINT32_MAX ? UINT32_MAX : ns);
+	long total = os_atomic_load_long(&counters->ns);
+	while (!os_atomic_compare_exchange_long(&counters->ns, &total, (long)(uint32_t)((unsigned long)total + add)))
+		;
+	os_atomic_inc_long(&counters->calls);
+	long max = os_atomic_load_long(&counters->max_ns);
+	while ((unsigned long)(uint32_t)max < add &&
+	       !os_atomic_compare_exchange_long(&counters->max_ns, &max, (long)(uint32_t)add))
+		;
+}
 
 /* Private field address; reject NULL before calling this adapter. */
 struct obs_output_flags_fields {
@@ -2485,6 +2544,9 @@ struct obs_output_interleave_fields {
 	char *const *name;
 	/* NULL: not tracked */
 	volatile bool *delivered_packet;
+	/* The output's data call counters while the source profiler times the
+	 * data calls (#6057); NULL: not timed */
+	struct obs_output_profiler_counters *profiler;
 };
 
 /* The caption state of one video track of an output, as pointers into its
@@ -2508,6 +2570,10 @@ extern bool obs_output_interleave_active(const obs_output_t *output);
 extern bool obs_output_interleave_first_audio_encoder_index(const obs_output_t *output, size_t *index);
 extern bool obs_output_interleave_first_video_encoder_index(const obs_output_t *output, size_t *index);
 extern bool obs_output_interleave_add_caption(obs_output_t *output, struct encoder_packet *out);
+/* The output's encoded_packet call for a packet the Rust interleaver sends,
+ * timed for the source profiler (#6057); the C interleaver times its call
+ * through the fields' profiler counters. */
+extern void obs_output_interleave_encoded_packet(obs_output_t *output, struct encoder_packet *packet);
 
 /* The encoded packet interleaver, in obs-output-interleave.c. Not EXPORT. */
 extern void interleave_packets(void *data, struct encoder_packet *packet, struct encoder_packet_time *packet_time);

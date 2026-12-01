@@ -53,9 +53,9 @@ use obs_core::ffi::source_profiler::{
 };
 use obs_core::source_profiler::{
     AsyncCounters, AudioCounters, AudioFilterCounters, CircleBuf, EncoderSample, Entry,
-    FRAME_BUFFER_SIZE, Fill, Handle, Host, LATE_WINDOW_SECONDS, ProfilerResult, RangeData,
-    SourceLabel, SourceProfiler, calculate_fps, calculate_render, calculate_tick, results_json,
-    status_json,
+    FRAME_BUFFER_SIZE, Fill, Handle, Host, LATE_WINDOW_SECONDS, OutputSample, ProfilerResult,
+    RangeData, SourceLabel, SourceProfiler, calculate_fps, calculate_render, calculate_tick,
+    results_json, status_json,
 };
 use proptest::prelude::*;
 
@@ -101,6 +101,8 @@ struct Fake {
     audio_filters: RefCell<HashMap<Handle, AudioFilterCounters>>,
     /// The encoder list (#6046), as the oracle's.
     encoders: RefCell<Vec<EncoderSample>>,
+    /// The output list (#6057), as the oracle's.
+    outputs: RefCell<Vec<OutputSample>>,
     destroyed_timers: RefCell<Vec<Handle>>,
     destroyed_ranges: RefCell<Vec<Handle>>,
     warnings: Cell<usize>,
@@ -134,6 +136,7 @@ impl Fake {
             audio_rate: Cell::new(0),
             audio_filters: RefCell::new(HashMap::new()),
             encoders: RefCell::new(Vec::new()),
+            outputs: RefCell::new(Vec::new()),
             destroyed_timers: RefCell::new(Vec::new()),
             destroyed_ranges: RefCell::new(Vec::new()),
             warnings: Cell::new(0),
@@ -216,6 +219,15 @@ impl Host for Fake {
         out.extend(list.iter().cloned());
         for e in list.iter_mut() {
             e.max_ns = 0;
+        }
+    }
+    fn outputs(&self, out: &mut Vec<OutputSample>) {
+        // As the libobs walk: each read puts the slowest call back to 0.
+        let mut list = self.outputs.borrow_mut();
+        out.clear();
+        out.extend(list.iter().cloned());
+        for o in list.iter_mut() {
+            o.max_ns = 0;
         }
     }
     fn audio_counters(&self, source: Handle) -> Option<AudioCounters> {
@@ -327,6 +339,8 @@ enum Op {
     AudioFilter(usize, [u32; 3]),
     /// The encoder list from now on (#6046).
     Encoders(Vec<EncOp>),
+    /// The output list from now on (#6057); `video` is encoded.
+    Outputs(Vec<EncOp>),
     Remove(usize),
     /// A run with GPU timing or not, and its seconds (#5939).
     RunStart(bool, u32),
@@ -362,6 +376,22 @@ fn enc(serial: u64, name: u32, plugin: u32, video: bool, counters: [u32; 3]) -> 
         video,
         counters,
     }
+}
+
+/// The oracle's output tables (`sp_output_names`, `sp_output_plugins`).
+const OUTPUT_NAMES: [&str; 4] = ["Recording", "NDI", "Stream", "Virtual Camera"];
+const OUTPUT_PLUGINS: [Option<&str>; 4] = [
+    Some("obs-ffmpeg"),
+    Some("obs-avip"),
+    Some("obs-outputs"),
+    None,
+];
+
+fn outputs_op() -> impl Strategy<Value = Op> {
+    encoders_op().prop_map(|op| match op {
+        Op::Encoders(list) => Op::Outputs(list),
+        other => other,
+    })
 }
 
 fn encoders_op() -> impl Strategy<Value = Op> {
@@ -460,6 +490,7 @@ fn op() -> impl Strategy<Value = Op> {
         )
             .prop_map(|(s, n, c, m)| Op::AudioFilter(s, [n, c, m])),
         2 => encoders_op(),
+        2 => outputs_op(),
         1 => (0usize..3).prop_map(Op::Remove),
         1 => (any::<bool>(), 0u32..3).prop_map(|(g, s)| Op::RunStart(g, s)),
         1 => Just(Op::RunStop),
@@ -566,6 +597,7 @@ impl Pair {
                     );
                 }
                 Op::Encoders(ref list) => self.set_encoders(list),
+                Op::Outputs(ref list) => self.set_outputs(list),
                 Op::Audio(i, [queued, buffering, dropped, restarts]) => {
                     oracle_sp_source_set_audio_counters(
                         self.sources[i],
@@ -646,6 +678,31 @@ impl Pair {
                 ns: e.counters[0],
                 calls: e.counters[1],
                 max_ns: e.counters[2],
+            })
+            .collect();
+    }
+
+    /// The output list on both sides (#6057).
+    fn set_outputs(&self, list: &[EncOp]) {
+        for (i, o) in list.iter().enumerate() {
+            let [ns, calls, max_ns] = o.counters;
+            // SAFETY: an oracle setting under ORACLE.
+            unsafe {
+                oracle_sp_set_output(i, o.serial, o.name, o.plugin, o.video, ns, calls, max_ns);
+            }
+        }
+        // SAFETY: as above.
+        unsafe { oracle_sp_set_output_count(list.len()) };
+        *self.host.outputs.borrow_mut() = list
+            .iter()
+            .map(|o| OutputSample {
+                serial: o.serial,
+                name: OUTPUT_NAMES[o.name as usize].to_owned(),
+                plugin: OUTPUT_PLUGINS[o.plugin as usize].map(str::to_owned),
+                encoded: o.video,
+                ns: o.counters[0],
+                calls: o.counters[1],
+                max_ns: o.counters[2],
             })
             .collect();
     }
@@ -1523,6 +1580,50 @@ fn parity_encoders_in_a_run_and_the_totals() {
         encoders_seen |= pair.p.run_results().encoders.len() >= 3;
     }
     assert!(encoders_seen, "a run had encoder time");
+    pair.free_and_compare("the last op");
+}
+
+#[test]
+fn parity_outputs_in_a_run_and_the_totals() {
+    // An encoded and a raw output of two plugins and one with no plugin
+    // (#6057), as parity_encoders_in_a_run_and_the_totals, with encoders of
+    // the same plugin beside them: the two lists add to their own fields.
+    let mut ops = vec![Op::RunStart(false, 0)];
+    let mut ns = u32::MAX - 2_000_000;
+    for n in 0..12u32 {
+        ns = ns.wrapping_add(250_000 * (n % 3));
+        let mut list = vec![
+            enc(1, 0, 0, true, [ns, 10 * n, 20_000 * (n % 4)]),
+            enc(4, 3, 3, false, [5, 5, 0]),
+        ];
+        if n < 6 {
+            list.push(enc(2, 1, 1, false, [3_000 * n, n, 1_000 * (n % 2)]));
+        } else {
+            list.push(enc(3, 1, 1, false, [7_000 * (n - 6), 2 * (n - 6), 900]));
+        }
+        ops.push(Op::Outputs(list));
+        ops.push(Op::Encoders(vec![enc(
+            9,
+            1,
+            1,
+            false,
+            [4_000 * n, 3 * n, 700],
+        )]));
+        ops.push(frame_all(3, 40, None));
+    }
+    ops.push(Op::Outputs(vec![enc(3, 1, 1, false, [99_000, 20, 50])]));
+    ops.push(frame_all(3, 40, None));
+    ops.push(Op::RunStop);
+    let _guard = ORACLE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut pair = Pair::new(30, 1);
+    pair.compare("the first video reset");
+    let mut outputs_seen = false;
+    for (n, op) in ops.iter().enumerate() {
+        pair.run(op);
+        pair.compare(&format!("op {n}: {op:?}"));
+        outputs_seen |= pair.p.run_results().outputs.len() >= 3;
+    }
+    assert!(outputs_seen, "a run had output time");
     pair.free_and_compare("the last op");
 }
 
