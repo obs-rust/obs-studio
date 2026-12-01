@@ -16,6 +16,7 @@ pub mod item_release;
 pub mod item_set_visibility;
 pub mod kind;
 
+pub mod scene_add;
 pub mod scene_audio_actions;
 pub mod scene_audio_mix;
 pub mod scene_audio_window;

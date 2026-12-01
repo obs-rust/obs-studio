@@ -24,6 +24,8 @@ pub trait Add {
 /// `obs_scene_add(scene, source)`: the new item, announced with
 /// `"item_add"`, or `None` (NULL) with no signal when the add failed.
 pub fn add<T: Add>(call: &T) -> Option<T::Item> {
-    let _ = call;
-    todo!("#6041 GREEN")
+    let item = call.add_internal()?;
+
+    call.signal_item_add(item);
+    Some(item)
 }

@@ -23,7 +23,7 @@
 #include "libobs/obs-display-size-fields.c.h"
 #include "libobs/obs-object-query-fields.c.h"
 #include "libobs/obs-object-validity-fields.c.h"
-#include "libobs/obs-scene-add.c.h"
+#include "libobs/obs-scene-add-fields.c.h"
 #include "libobs/obs-scene-color-space-fields.c.h"
 #include "libobs/obs-scene-create-fields.c.h"
 #include "libobs/obs-scene-from-source-fields.c.h"
