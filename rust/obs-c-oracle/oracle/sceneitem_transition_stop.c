@@ -249,10 +249,20 @@ static unsigned run(struct stop_log *log, signal_callback_t handler, uintptr_t p
 	return log->count;
 }
 
+/* Field by field: an entry has padding after `op`, which a compound literal
+ * assignment may fill with stack bytes (MSVC does, #6035), so memcmp() over
+ * entries compares garbage. */
 static bool logs_equal(const struct stop_log *a, const struct stop_log *b)
 {
+	if (a->count != b->count)
+		return false;
 	unsigned count = a->count < STOP_LOG_MAX ? a->count : STOP_LOG_MAX;
-	return a->count == b->count && memcmp(a->entries, b->entries, sizeof(a->entries[0]) * count) == 0;
+	for (unsigned i = 0; i < count; i++) {
+		const struct stop_entry *x = &a->entries[i], *y = &b->entries[i];
+		if (x->op != y->op || x->a != y->a || x->b != y->b || x->c != y->c)
+			return false;
+	}
+	return true;
 }
 
 /* Run `expected` and `actual` on the same signal and compare their logs.
