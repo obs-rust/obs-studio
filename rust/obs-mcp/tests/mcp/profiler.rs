@@ -322,6 +322,54 @@ const RESULTS_AUDIO_FILTER: &str = concat!(
     r#""audio_filter_max_ns":300000,"audio_filter_calls":20,"removed":false}]}"#
 );
 
+/// A run with a video and an audio encoder (#6046): obs-x264 has encoders
+/// only, so its row has no source time.
+const RESULTS_ENCODERS: &str = concat!(
+    r#"{"active":false,"frames":3,"plugins":[{"plugin":"core","render_avg_ns":1,"render_max_ns":1,"#,
+    r#""tick_avg_ns":1,"late_frames":0},{"plugin":"obs-x264","render_avg_ns":0,"render_max_ns":0,"#,
+    r#""tick_avg_ns":0,"late_frames":0,"encode_ns":833333,"encode_max_ns":300000,"encode_calls":20}],"#,
+    r#""sources":[{"name":"Scene","plugin":"core","render_avg_ns":1,"render_max_ns":1,"tick_avg_ns":1,"#,
+    r#""late_frames":0,"removed":false}],"encoders":[{"name":"Video","plugin":"obs-x264","type":"video","#,
+    r#""encode_ns":833333,"encode_max_ns":300000,"encode_calls":20,"removed":false},"#,
+    r#"{"name":"Audio","plugin":"obs-ffmpeg","type":"audio","encode_ns":500000,"encode_max_ns":400000,"#,
+    r#""encode_calls":10,"removed":true}]}"#
+);
+
+#[test]
+fn the_encoder_time_reaches_the_client() {
+    let (mut with_encoders, _) = server(Fake {
+        results: Some(RESULTS_ENCODERS),
+        ..Fake::default()
+    });
+    let results = rpc(&mut with_encoders, "profiler_results", json!({}));
+    let content = &results["result"]["structuredContent"];
+    let x264 = &content["plugins"][1];
+    for (key, value) in [
+        ("encode_ns", 833_333),
+        ("encode_max_ns", 300_000),
+        ("encode_calls", 20),
+    ] {
+        assert_eq!(x264[key], value, "{key}: {results}");
+    }
+    let core = content["plugins"][0].as_object().expect("core");
+    assert!(!core.contains_key("encode_ns"), "{results}");
+    assert_eq!(
+        content["encoders"],
+        json!([
+            {"name": "Video", "plugin": "obs-x264", "type": "video", "encode_ns": 833_333,
+             "encode_max_ns": 300_000, "encode_calls": 20, "removed": false},
+            {"name": "Audio", "plugin": "obs-ffmpeg", "type": "audio", "encode_ns": 500_000,
+             "encode_max_ns": 400_000, "encode_calls": 10, "removed": true}
+        ]),
+        "{results}"
+    );
+
+    let (mut without, _) = server(Fake::default());
+    let results = rpc(&mut without, "profiler_results", json!({}));
+    let text = results["result"]["structuredContent"].to_string();
+    assert!(!text.contains("encode"), "{text}");
+}
+
 #[test]
 fn the_audio_filter_time_reaches_the_client_only_for_filters() {
     let (mut with_filter, _) = server(Fake {
