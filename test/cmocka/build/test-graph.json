@@ -16337,6 +16337,26 @@
         "SIMDe::SIMDe"
       ]
     },
+    "test_sceneitem_save_add": {
+      "sources": [
+        "test/cmocka/test_sceneitem_save_add.c"
+      ],
+      "includes": [
+        "libobs",
+        "deps/libcaption"
+      ],
+      "libraries": [
+        "OBS::libobs",
+        "OBS::caption",
+        "Uthash::Uthash",
+        "OBS::native-test-cmocka",
+        {
+          "name": "OBS::w32-pthreads",
+          "requires": "OS_WINDOWS"
+        },
+        "SIMDe::SIMDe"
+      ]
+    },
     "test_sceneitem_transition_stop": {
       "sources": [
         "test/cmocka/test_sceneitem_transition_stop.c"
@@ -30564,6 +30584,22 @@
     },
     "test_sceneitem_remove": {
       "target": "test_sceneitem_remove",
+      "command": [
+        "${target}"
+      ],
+      "suite": "core",
+      "timeout_seconds": 30,
+      "skip_return_code": 77,
+      "optional_prefixes": [
+        [
+          "xvfb-run",
+          "-a"
+        ]
+      ],
+      "optional_prefixes_requires": "OS_LINUX"
+    },
+    "test_sceneitem_save_add": {
+      "target": "test_sceneitem_save_add",
       "command": [
         "${target}"
       ],
