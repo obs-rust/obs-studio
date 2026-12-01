@@ -49,6 +49,7 @@ mod kind;
 mod kind_parity;
 mod render_plan;
 mod render_plan_parity;
+mod scene_add;
 mod source_getters;
 mod source_getters_parity;
 mod source_type_queries;
