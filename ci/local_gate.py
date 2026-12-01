@@ -230,8 +230,23 @@ def soldr_env(extra_env: dict[str, str] | None = None) -> dict[str, str]:
     env = dict(os.environ)
     if env.get("OBS_GATE_ZCCACHE") != "1":
         env["SOLDR_RUSTC_WRAPPER"] = "none"
+    if not env.get("SOLDR_JOBS", "").strip():
+        env["SOLDR_JOBS"] = str(fixed_soldr_jobs())
     env.update(extra_env or {})
     return env
+
+
+def fixed_soldr_jobs() -> int:
+    """soldr's default compile limit, made explicit (temporary, #6033).
+
+    soldr 0.9.62+ grows its budget from host-wide PSI only (forge-ci/soldr#4464)
+    and cannot see a job cgroup's memory.max, so memory-limited jobs can OOM
+    (forge-ci/soldr#4484). An explicit SOLDR_JOBS keeps the fixed budget. This
+    mirrors soldr's `default_compile_jobs_from` for SMT hosts: one CPU free,
+    at most half the threads plus two.
+    """
+    logical = os.cpu_count() or 4
+    return max(1, min(logical - 1, logical // 2 + 2))
 
 
 def soldr_dylint(args: list[str], buffer: list[str] | None = None, beside_clippy: bool = False) -> None:
