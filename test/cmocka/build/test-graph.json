@@ -14925,6 +14925,26 @@
         ]
       }
     },
+    "test_scene_add": {
+      "sources": [
+        "test/cmocka/test_scene_add.c"
+      ],
+      "includes": [
+        "libobs",
+        "deps/libcaption"
+      ],
+      "libraries": [
+        "OBS::libobs",
+        "OBS::caption",
+        "Uthash::Uthash",
+        "OBS::native-test-cmocka",
+        {
+          "name": "OBS::w32-pthreads",
+          "requires": "OS_WINDOWS"
+        },
+        "SIMDe::SIMDe"
+      ]
+    },
     "test_scene_audio_action_steps": {
       "sources": [
         "test/cmocka/test_scene_audio_action_steps.c",
@@ -30006,6 +30026,22 @@
         ]
       },
       "suite": "graphics"
+    },
+    "test_scene_add": {
+      "target": "test_scene_add",
+      "command": [
+        "${target}"
+      ],
+      "suite": "core",
+      "timeout_seconds": 30,
+      "skip_return_code": 77,
+      "optional_prefixes": [
+        [
+          "xvfb-run",
+          "-a"
+        ]
+      ],
+      "optional_prefixes_requires": "OS_LINUX"
     },
     "test_scene_audio_action_steps": {
       "target": "test_scene_audio_action_steps",
