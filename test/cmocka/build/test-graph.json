@@ -16183,6 +16183,26 @@
         "libobs/obs-scene-item-alignment-setter.c.h"
       ]
     },
+    "test_sceneitem_do_transition": {
+      "sources": [
+        "test/cmocka/test_sceneitem_do_transition.c"
+      ],
+      "includes": [
+        "libobs",
+        "deps/libcaption"
+      ],
+      "libraries": [
+        "OBS::libobs",
+        "OBS::caption",
+        "Uthash::Uthash",
+        "OBS::native-test-cmocka",
+        {
+          "name": "OBS::w32-pthreads",
+          "requires": "OS_WINDOWS"
+        },
+        "SIMDe::SIMDe"
+      ]
+    },
     "test_sceneitem_get_group": {
       "sources": [
         "test/cmocka/test_sceneitem_get_group.c"
@@ -30425,6 +30445,22 @@
       ],
       "suite": "core",
       "timeout_seconds": 30
+    },
+    "test_sceneitem_do_transition": {
+      "target": "test_sceneitem_do_transition",
+      "command": [
+        "${target}"
+      ],
+      "suite": "core",
+      "timeout_seconds": 30,
+      "skip_return_code": 77,
+      "optional_prefixes": [
+        [
+          "xvfb-run",
+          "-a"
+        ]
+      ],
+      "optional_prefixes_requires": "OS_LINUX"
     },
     "test_sceneitem_get_group": {
       "target": "test_sceneitem_get_group",
