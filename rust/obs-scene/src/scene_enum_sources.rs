@@ -47,7 +47,51 @@ pub trait Walk {
 }
 
 /// `scene_enum_sources(data, enum_callback, param, active)`.
+/// `active` is the `enum_active_sources` walk: a running show transition,
+/// else a running hide transition, whatever the item's visibility, then the
+/// item's source only when the item is active. Otherwise the
+/// `enum_all_sources` walk: the show transition, the hide transition (each
+/// when set) and the item's source, always.
 pub fn enum_sources<T: Walk>(walk: &mut T, active: bool) {
-    let _ = (walk, active);
-    todo!("#6071 GREEN")
+    walk.lock();
+
+    let mut item = walk.first();
+    while let Some(current) = item {
+        // The callback may remove the current item: read its successor
+        // first, and hold the item until its last callback returns.
+        item = walk.next(current);
+
+        walk.addref(current);
+        if active {
+            // A running item transition is an active child of the scene
+            // (obs_sceneitem_do_transition), whatever the item's visibility.
+            let show = walk.show_transition(current);
+            if walk.running(show) {
+                walk.visit(show);
+            } else {
+                let hide = walk.hide_transition(current);
+                if walk.running(hide) {
+                    walk.visit(hide);
+                }
+            }
+            if walk.active(current) {
+                let source = walk.source(current);
+                walk.visit(source);
+            }
+        } else {
+            let show = walk.show_transition(current);
+            if show.is_some() {
+                walk.visit(show);
+            }
+            let hide = walk.hide_transition(current);
+            if hide.is_some() {
+                walk.visit(hide);
+            }
+            let source = walk.source(current);
+            walk.visit(source);
+        }
+        walk.release(current);
+    }
+
+    walk.unlock();
 }
