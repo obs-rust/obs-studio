@@ -618,6 +618,13 @@ not get a line.
   encoders under their plugins; obs-websocket and obs-mcp results have
   the fields, and the plugin totals at exit name them. *All*, pending
   merge. Issue [#6046](https://github.com/obs-rust/obs-studio/issues/6046).
+- **Time in outputs per plugin and output.** A profiler run shows, for
+  each output, how long it took to take its video, audio or encoded
+  packets per frame (sending NDI, writing a recording), its slowest call
+  and its calls. Plugin Manager → Performance has an Output column with
+  the outputs under their plugins; obs-websocket and obs-mcp results have
+  the fields, and the plugin totals at exit name them. *All*, pending
+  merge. Issue [#6057](https://github.com/obs-rust/obs-studio/issues/6057).
 - **GPU time of each source on OpenGL.** The per-source profiler's GPU
   timing (for example in a source profiler dock) now gives each source's
   GPU render time with the OpenGL renderer too; before, it was always 0
