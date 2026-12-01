@@ -93,6 +93,9 @@ class FrontCacheTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             work = Path(directory)
             failure = urllib.error.HTTPError(mod.URL, 618, 'jwt:expired', None, None)
+            # HTTPError owns a temporary file wrapper; its last re-raise stays
+            # unclosed by the helper, so close the shared object after the test.
+            self.addCleanup(failure.close)
             with patch.object(mod.urllib.request, 'urlretrieve', side_effect=failure) as download:
                 with patch('time.sleep') as sleep:
                     with self.assertRaisesRegex(urllib.error.HTTPError, '618'):
@@ -106,6 +109,8 @@ class FrontCacheTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             work = Path(directory)
             failure = urllib.error.HTTPError(mod.URL, 404, 'Not Found', None, None)
+            # The helper re-raises this one immediately; the test owns it.
+            self.addCleanup(failure.close)
             with patch.object(mod.urllib.request, 'urlretrieve', side_effect=failure) as download:
                 with patch('time.sleep') as sleep:
                     with self.assertRaises(urllib.error.HTTPError):
