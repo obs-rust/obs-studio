@@ -92,6 +92,56 @@ pub fn insert_group<T: GroupInsert>(
     has_items: bool,
     count: usize,
 ) -> Option<T::Item> {
-    let _ = (t, scene, name, has_items, count);
-    todo!("#6058 GREEN")
+    let scene = scene?;
+
+    // An item of another scene (a group's included) or a group refuses the
+    // call; the array is walked from its last item back.
+    for index in (0..count).rev() {
+        let item = t.item_at(index);
+        if t.parent(item) != scene || t.is_group(item) {
+            return None;
+        }
+    }
+
+    let canvas = t.canvas(scene);
+    let group_scene = t.create_group_scene(canvas, name);
+    t.canvas_release(canvas);
+
+    let last = count.checked_sub(1).filter(|_| has_items);
+    let group = t.add_internal(scene, group_scene, last.map(|index| t.item_at(index)));
+
+    let Some(last) = last else {
+        t.scene_release(group_scene);
+        return Some(group);
+    };
+
+    t.lock(scene);
+    t.lock(group_scene);
+    t.set_first_item(group_scene, t.item_at(0));
+
+    for index in (0..count).rev() {
+        t.remove_group_transform(group, t.item_at(index));
+        t.detach(t.item_at(index));
+    }
+    for index in 0..count {
+        match index.checked_add(1).filter(|&next| next <= last) {
+            Some(next) => {
+                t.set_next(t.item_at(index), Some(t.item_at(next)));
+                t.set_prev(t.item_at(next), Some(t.item_at(index)));
+            }
+            None => t.set_next(t.item_at(index), None),
+        }
+        t.set_parent(t.item_at(index), group_scene);
+        t.move_active_child(scene, group_scene, t.item_at(index));
+        t.apply_group_transform(t.item_at(index), group);
+    }
+    t.set_prev(t.item_at(0), None);
+    t.resize_group(group);
+    t.unlock(group_scene);
+    t.unlock(scene);
+
+    t.signal_item_add(scene, group);
+
+    t.scene_release(group_scene);
+    Some(group)
 }

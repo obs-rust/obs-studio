@@ -1,21 +1,34 @@
 #include "libobs/build/libobs.pch.h"
 
 /* obs_scene_insert_group(), moved verbatim from obs-scene.c.h (#6058); the C
- * reference compiles it in its own group. It sorts before obs-scene.c.h in
- * libobs.core-source, so it declares the static helpers and group_info it
- * calls there. */
+ * reference compiles it in its own group. full_lock(), full_unlock(),
+ * detach_sceneitem(), create_id(), obs_scene_add_internal(),
+ * move_active_child(), remove_group_transform(), apply_group_transform() and
+ * resize_group() are static in obs-scene.c.h, in libobs.core-source, which
+ * obs-scene-insert-group-fields.c.h hands over; group_info is defined there
+ * too. */
 extern const struct obs_source_info group_info;
 
-static inline void full_lock(struct obs_scene *scene);
-static inline void full_unlock(struct obs_scene *scene);
-static inline void detach_sceneitem(struct obs_scene_item *item);
-static inline obs_scene_t *create_id(obs_canvas_t *canvas, const char *id, const char *name);
-static obs_sceneitem_t *obs_scene_add_internal(obs_scene_t *scene, obs_source_t *source, obs_sceneitem_t *insert_after,
-					       int64_t id);
-static void move_active_child(obs_scene_t *from, obs_scene_t *to, obs_sceneitem_t *item);
-static void remove_group_transform(obs_sceneitem_t *group, obs_sceneitem_t *item);
-static void apply_group_transform(obs_sceneitem_t *item, obs_sceneitem_t *group);
-static void resize_group(obs_sceneitem_t *group, bool scene_resize);
+void obs_scene_insert_group_lock(obs_scene_t *scene);
+void obs_scene_insert_group_unlock(obs_scene_t *scene);
+void obs_scene_insert_group_detach(obs_sceneitem_t *item);
+obs_scene_t *obs_scene_insert_group_create_id(obs_canvas_t *canvas, const char *id, const char *name);
+obs_sceneitem_t *obs_scene_insert_group_add_internal(obs_scene_t *scene, obs_source_t *source,
+						     obs_sceneitem_t *insert_after, int64_t id);
+void obs_scene_insert_group_move_active_child(obs_scene_t *from, obs_scene_t *to, obs_sceneitem_t *item);
+void obs_scene_insert_group_remove_transform(obs_sceneitem_t *group, obs_sceneitem_t *item);
+void obs_scene_insert_group_apply_transform(obs_sceneitem_t *item, obs_sceneitem_t *group);
+void obs_scene_insert_group_resize(obs_sceneitem_t *group, bool scene_resize);
+
+#define full_lock obs_scene_insert_group_lock
+#define full_unlock obs_scene_insert_group_unlock
+#define detach_sceneitem obs_scene_insert_group_detach
+#define create_id obs_scene_insert_group_create_id
+#define obs_scene_add_internal obs_scene_insert_group_add_internal
+#define move_active_child obs_scene_insert_group_move_active_child
+#define remove_group_transform obs_scene_insert_group_remove_transform
+#define apply_group_transform obs_scene_insert_group_apply_transform
+#define resize_group obs_scene_insert_group_resize
 
 obs_sceneitem_t *obs_scene_insert_group(obs_scene_t *scene, const char *name, obs_sceneitem_t **items, size_t count)
 {
@@ -83,3 +96,13 @@ obs_sceneitem_t *obs_scene_insert_group(obs_scene_t *scene, const char *name, ob
 	obs_scene_release(sub_scene);
 	return item;
 }
+
+#undef resize_group
+#undef apply_group_transform
+#undef remove_group_transform
+#undef move_active_child
+#undef obs_scene_add_internal
+#undef create_id
+#undef detach_sceneitem
+#undef full_unlock
+#undef full_lock
