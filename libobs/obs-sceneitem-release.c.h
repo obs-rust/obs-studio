@@ -1,9 +1,13 @@
 #include "libobs/build/libobs.pch.h"
 
 /* obs_sceneitem_release() and the destroy it runs at the last reference,
- * moved verbatim from obs-scene.c.h (#6029). obs_sceneitem_hotkey_renamed()
- * is the static rename handler of obs-scene-item-hotkey-bridge.c.h, earlier
- * in this unity group. */
+ * moved verbatim from obs-scene.c.h (#6029); the C reference compiles them in
+ * their own group. obs_sceneitem_hotkey_renamed() is the static rename
+ * handler of obs-scene-item-hotkey-bridge.c.h, in libobs.core-source, which
+ * obs-sceneitem-release-fields.c.h hands over. */
+signal_callback_t obs_sceneitem_release_renamed_handler(void);
+
+#define obs_sceneitem_hotkey_renamed obs_sceneitem_release_renamed_handler()
 
 static void obs_sceneitem_destroy(obs_sceneitem_t *item)
 {
@@ -37,3 +41,5 @@ void obs_sceneitem_release(obs_sceneitem_t *item)
 	if (os_atomic_dec_long(&item->ref) == 0)
 		obs_sceneitem_destroy(item);
 }
+
+#undef obs_sceneitem_hotkey_renamed

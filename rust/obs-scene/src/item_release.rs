@@ -51,9 +51,11 @@ impl Step {
     ];
 
     /// Whether the C runs this step only when its field is set.
-    pub fn conditional(self) -> bool {
-        let _ = self;
-        todo!("#6029 GREEN")
+    pub const fn conditional(self) -> bool {
+        matches!(
+            self,
+            Self::Texrender | Self::ShowTransition | Self::HideTransition | Self::Source
+        )
     }
 }
 
@@ -71,6 +73,21 @@ pub trait Item {
 /// the destroy only when it takes the count to exactly 0. A count already at
 /// or below 0 goes on down without a destroy (characterized, not endorsed).
 pub fn release(item: Option<&impl Item>) {
-    let _ = item;
-    todo!("#6029 GREEN")
+    let Some(item) = item else {
+        return;
+    };
+    if item.decrement() == 0 {
+        destroy(item);
+    }
+}
+
+/// `obs_sceneitem_destroy`: each step in order, a conditional one only when
+/// its field is set, asked right before it. The C's own `if (item)` is
+/// always true here: the release has already used the item.
+fn destroy(item: &impl Item) {
+    for step in Step::ORDER {
+        if !step.conditional() || item.has(step) {
+            item.run(step);
+        }
+    }
 }
