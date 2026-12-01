@@ -16059,6 +16059,26 @@
       ],
       "requires": "HAVE_LIBOBS_RUST_STATIC"
     },
+    "test_scene_reorder_items2": {
+      "sources": [
+        "test/cmocka/test_scene_reorder_items2.c"
+      ],
+      "includes": [
+        "libobs",
+        "deps/libcaption"
+      ],
+      "libraries": [
+        "OBS::libobs",
+        "OBS::caption",
+        "Uthash::Uthash",
+        "OBS::native-test-cmocka",
+        {
+          "name": "OBS::w32-pthreads",
+          "requires": "OS_WINDOWS"
+        },
+        "SIMDe::SIMDe"
+      ]
+    },
     "test_scene_rotated_scale_filter": {
       "sources": [
         "test/cmocka/test_scene_rotated_scale_filter.c"
@@ -30550,6 +30570,22 @@
     "test_scene_render_plan_steps_rust": {
       "target": "test_scene_render_plan_steps_rust",
       "requires": "HAVE_LIBOBS_RUST_STATIC"
+    },
+    "test_scene_reorder_items2": {
+      "target": "test_scene_reorder_items2",
+      "command": [
+        "${target}"
+      ],
+      "suite": "core",
+      "timeout_seconds": 30,
+      "skip_return_code": 77,
+      "optional_prefixes": [
+        [
+          "xvfb-run",
+          "-a"
+        ]
+      ],
+      "optional_prefixes_requires": "OS_LINUX"
     },
     "test_scene_rotated_scale_filter": {
       "target": "test_scene_rotated_scale_filter",
