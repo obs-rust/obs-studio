@@ -1195,6 +1195,10 @@ char *obs_find_data_file(const char *file)
 }
 
 static const char *obs_startup_name = "obs_startup";
+/* The source profiler for the properties field adapters (#6085) */
+static const struct obs_settings_profiler_hook settings_profiler_hook = {source_profiler_measures_filters,
+									 source_profiler_settings_call};
+
 bool obs_startup(const char *locale, const char *module_config_path, profiler_name_store_t *store)
 {
 	bool success;
@@ -1207,6 +1211,9 @@ bool obs_startup(const char *locale, const char *module_config_path, profiler_na
 	}
 
 	obs_host_startup();
+	obs_source_properties_fields_set_profiler(&settings_profiler_hook);
+	obs_encoder_properties_fields_set_profiler(&settings_profiler_hook);
+	obs_output_properties_fields_set_profiler(&settings_profiler_hook);
 
 	success = obs_init(locale, module_config_path, store);
 	profile_end(obs_startup_name);

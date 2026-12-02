@@ -80,6 +80,11 @@ struct SourceProfilerTimes {
 	/* The time in an output's data calls (#6057), as the encode time: only
 	 * on an output's row, or its plugin's. */
 	std::optional<SourceProfilerEncode> output;
+	/* The time in update and get_properties calls (#6085): over the run,
+	 * not per frame, the slowest call and the calls; only on a settings
+	 * row, or its plugin's, and only for a callback with calls. */
+	std::optional<SourceProfilerEncode> update;
+	std::optional<SourceProfilerEncode> properties;
 };
 
 /* A source's row, or an encoder's (#6046), under its plugin */
@@ -92,6 +97,10 @@ struct SourceProfilerSourceRow {
 	/* An output's row (#6057): its times have only the output time. */
 	bool output = false;
 	bool encoded = false;
+	/* A settings row (#6085): its times have only the settings time; kind
+	 * is "source", "encoder" or "output". */
+	bool settings = false;
+	std::string kind;
 	SourceProfilerTimes times;
 };
 
@@ -118,6 +127,8 @@ struct SourceProfilerResults {
 	bool hasEncode = false;
 	/* A row has output time: the page shows the output column. */
 	bool hasOutput = false;
+	/* A row has settings time: the page shows the settings column. */
+	bool hasSettings = false;
 	std::vector<SourceProfilerPluginRow> plugins;
 };
 
@@ -305,6 +316,13 @@ inline bool ReadOutput(const nlohmann::json &object, SourceProfilerTimes &times)
 	return ReadCalls(object, "output", times.output);
 }
 
+/* The settings time (#6085) of a plugin row: each callback's fields only
+ * when it had calls. */
+inline bool ReadSettings(const nlohmann::json &object, SourceProfilerTimes &times)
+{
+	return ReadCalls(object, "update", times.update) && ReadCalls(object, "properties", times.properties);
+}
+
 inline bool ReadTimes(const nlohmann::json &object, SourceProfilerTimes &times)
 {
 	return ReadU64(object, "render_avg_ns", times.renderAvgNs) &&
@@ -374,7 +392,7 @@ inline bool ReadPluginLines(const nlohmann::json &lines, SourceProfilerResults &
 		SourceProfilerTimes times;
 		if (!line.is_object() || !ReadString(line, "plugin", plugin) || !ReadTimes(line, times) ||
 		    !ReadQueue(line, false, times) || !ReadAudio(line, false, times) || !ReadAudioFilter(line, times) ||
-		    !ReadEncode(line, times) || !ReadOutput(line, times)) {
+		    !ReadEncode(line, times) || !ReadOutput(line, times) || !ReadSettings(line, times)) {
 			return false;
 		}
 		results.hasGpu = results.hasGpu || times.gpuAvgNs.has_value();
@@ -383,6 +401,7 @@ inline bool ReadPluginLines(const nlohmann::json &lines, SourceProfilerResults &
 		results.hasAudioFilter = results.hasAudioFilter || times.audioFilter.has_value();
 		results.hasEncode = results.hasEncode || times.encode.has_value();
 		results.hasOutput = results.hasOutput || times.output.has_value();
+		results.hasSettings = results.hasSettings || times.update.has_value() || times.properties.has_value();
 		PluginRow(results, plugin, displayNames).times = times;
 	}
 	return true;
@@ -443,6 +462,44 @@ inline bool ReadCallLines(const nlohmann::json &lines, bool encoders, SourceProf
 	return true;
 }
 
+/* The objects with settings calls (#6085), each a row under its plugin with
+ * only its settings time: name, plugin, type (source, encoder or output)
+ * and both callbacks' fields, all required; a callback without calls has
+ * no time on the row. */
+inline bool ReadSettingsLines(const nlohmann::json &lines, SourceProfilerResults &results,
+			      const std::map<std::string, std::string> &displayNames)
+{
+	for (const nlohmann::json &line : lines) {
+		SourceProfilerSourceRow row;
+		std::string plugin;
+		if (!line.is_object() || !ReadString(line, "name", row.name) || !ReadString(line, "plugin", plugin) ||
+		    !ReadString(line, "type", row.kind) ||
+		    (row.kind != "source" && row.kind != "encoder" && row.kind != "output") ||
+		    !line.contains("update_calls") || !line.contains("properties_calls") ||
+		    !ReadSettings(line, row.times)) {
+			return false;
+		}
+		if (row.times.update && !row.times.update->calls) {
+			row.times.update.reset();
+		}
+		if (row.times.properties && !row.times.properties->calls) {
+			row.times.properties.reset();
+		}
+		row.settings = true;
+		results.hasSettings = true;
+		PluginRow(results, plugin, displayNames).sources.push_back(std::move(row));
+	}
+	return true;
+}
+
+/* The slowest settings call of a row (#6085), update or get_properties */
+inline uint64_t SettingsMaxNs(const SourceProfilerTimes &times)
+{
+	const uint64_t update = times.update ? times.update->maxNs : 0;
+	const uint64_t properties = times.properties ? times.properties->maxNs : 0;
+	return update > properties ? update : properties;
+}
+
 inline bool IsArray(const nlohmann::json &object, const char *key)
 {
 	auto it = object.find(key);
@@ -474,6 +531,11 @@ inline SourceProfilerResults SourceProfilerParseResults(const char *json,
 	}
 	if (object.contains("outputs") &&
 	    (!d::IsArray(object, "outputs") || !d::ReadCallLines(object["outputs"], false, results, displayNames))) {
+		return {};
+	}
+	/* The settings rows (#6085), only when an object had a call */
+	if (object.contains("settings") &&
+	    (!d::IsArray(object, "settings") || !d::ReadSettingsLines(object["settings"], results, displayNames))) {
 		return {};
 	}
 	results.valid = true;

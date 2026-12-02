@@ -109,6 +109,26 @@ pub struct ProfilerPlugin {
     /// The data calls of its outputs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub output_calls: Option<u64>,
+    /// Time in its objects' `update` calls over the run, in ns (#6085);
+    /// the update fields are absent without an update call.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub update_ns: Option<u64>,
+    /// The slowest `update` call of its objects, in ns.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub update_max_ns: Option<u64>,
+    /// The `update` calls of its objects.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub update_calls: Option<u64>,
+    /// Time in its objects' `get_properties` calls over the run, in ns
+    /// (#6085); the properties fields are absent without a call.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub properties_ns: Option<u64>,
+    /// The slowest `get_properties` call of its objects, in ns.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub properties_max_ns: Option<u64>,
+    /// The `get_properties` calls of its objects.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub properties_calls: Option<u64>,
 }
 
 /// One source's values over a run, times in nanoseconds.
@@ -224,6 +244,31 @@ pub struct ProfilerOutput {
     pub removed: bool,
 }
 
+/// One object's settings callbacks over a run (#6085), times in
+/// nanoseconds over the run, not per frame.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ProfilerSettings {
+    /// The object's name when the run first saw a call.
+    pub name: String,
+    /// The `mod_name` of the module that registered its type.
+    pub plugin: String,
+    /// `source`, `encoder` or `output`.
+    #[serde(rename = "type")]
+    pub kind: String,
+    /// Time in its `update` calls.
+    pub update_ns: u64,
+    /// The slowest `update` call.
+    pub update_max_ns: u64,
+    /// The `update` calls.
+    pub update_calls: u64,
+    /// Time in its `get_properties` calls.
+    pub properties_ns: u64,
+    /// The slowest `get_properties` call.
+    pub properties_max_ns: u64,
+    /// The `get_properties` calls.
+    pub properties_calls: u64,
+}
+
 /// The results of the active or the last run, highest render time first.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ProfilerResults {
@@ -243,6 +288,10 @@ pub struct ProfilerResults {
     /// (#6057); absent without one.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub outputs: Vec<ProfilerOutput>,
+    /// The objects with `update` or `get_properties` calls in the run,
+    /// highest time in both first (#6085); absent without one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub settings: Vec<ProfilerSettings>,
 }
 
 /// Backend seam over libobs's run procs.

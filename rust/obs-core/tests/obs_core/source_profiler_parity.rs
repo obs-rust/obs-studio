@@ -54,8 +54,8 @@ use obs_core::ffi::source_profiler::{
 use obs_core::source_profiler::{
     AsyncCounters, AudioCounters, AudioFilterCounters, CircleBuf, EncoderSample, Entry,
     FRAME_BUFFER_SIZE, Fill, Handle, Host, LATE_WINDOW_SECONDS, OutputSample, ProfilerResult,
-    RangeData, SourceLabel, SourceProfiler, calculate_fps, calculate_render, calculate_tick,
-    results_json, status_json,
+    RangeData, SettingsCall, SettingsObject, SourceLabel, SourceProfiler, calculate_fps,
+    calculate_render, calculate_tick, results_json, status_json,
 };
 use proptest::prelude::*;
 
@@ -345,6 +345,10 @@ enum Op {
     /// A run with GPU timing or not, and its seconds (#5939).
     RunStart(bool, u32),
     RunStop,
+    /// One settings call (#6085): properties or update, the object kind
+    /// (0 source, 1 encoder, 2 output), the indexes of its name and plugin
+    /// in [`ENCODER_NAMES`] and [`ENCODER_PLUGINS`], and its time.
+    Settings(bool, u8, u32, u32, u64),
 }
 
 /// One encoder of an [`Op::Encoders`] list (#6046): its serial number, the
@@ -494,6 +498,15 @@ fn op() -> impl Strategy<Value = Op> {
         1 => (0usize..3).prop_map(Op::Remove),
         1 => (any::<bool>(), 0u32..3).prop_map(|(g, s)| Op::RunStart(g, s)),
         1 => Just(Op::RunStop),
+        // Calls over 2^32 ns too: the settings totals are u64 (#6085).
+        2 => (
+            any::<bool>(),
+            0u8..3,
+            0u32..4,
+            0u32..4,
+            prop_oneof![0u64..50_000_000, (1u64 << 32)..(1u64 << 34)],
+        )
+            .prop_map(|(p, o, n, g, ns)| Op::Settings(p, o, n, g, ns)),
     ]
 }
 
@@ -652,6 +665,9 @@ impl Pair {
                     oracle_source_profiler_run_stop();
                     self.p.run_stop(&self.host);
                 }
+                Op::Settings(properties, object, name, plugin, ns) => {
+                    self.settings(properties, object, name, plugin, ns);
+                }
                 Op::Frame(_) => unreachable!("frames go through frame()"),
             }
         }
@@ -683,6 +699,41 @@ impl Pair {
     }
 
     /// The output list on both sides (#6057).
+    /// One settings call (#6085) on both sides: `object` 1 is an encoder,
+    /// 2 an output, anything else a source.
+    fn settings(&self, properties: bool, object: u8, name: u32, plugin: u32, ns: u64) {
+        let name_text = ENCODER_NAMES[name as usize];
+        let plugin_text = ENCODER_PLUGINS[plugin as usize];
+        let c_name = std::ffi::CString::new(name_text).unwrap();
+        let c_plugin = plugin_text.map(|p| std::ffi::CString::new(p).unwrap());
+        // SAFETY: the oracle copies both strings before it returns; called
+        // under ORACLE like every op.
+        unsafe {
+            oracle_source_profiler_settings_call(
+                i32::from(properties),
+                i32::from(object),
+                c_name.as_ptr(),
+                c_plugin.as_ref().map_or(ptr::null(), |p| p.as_ptr()),
+                ns,
+            );
+        }
+        self.p.settings_call(
+            if properties {
+                SettingsCall::Properties
+            } else {
+                SettingsCall::Update
+            },
+            match object {
+                1 => SettingsObject::Encoder,
+                2 => SettingsObject::Output,
+                _ => SettingsObject::Source,
+            },
+            name_text,
+            plugin_text,
+            ns,
+        );
+    }
+
     fn set_outputs(&self, list: &[EncOp]) {
         for (i, o) in list.iter().enumerate() {
             let [ns, calls, max_ns] = o.counters;
@@ -1374,6 +1425,38 @@ fn parity_plugin_totals_block() {
     );
     assert!(lines[1].starts_with("  core: "), "{block}");
     assert!(lines[2].starts_with("  oracle-plugin: "), "{block}");
+}
+
+#[test]
+fn parity_settings_calls() {
+    // Settings calls (#6085): none while the profiler is off, the session
+    // totals while it is on, a run's rows per object kind, name and plugin,
+    // a plugin with only settings calls, and a call over 2^32 ns.
+    let ops = vec![
+        Op::Settings(false, 0, 0, 0, 5_000_000),
+        Op::Enable(true),
+        frame_all(3, 40, None),
+        Op::Settings(false, 0, 0, 0, 1_000_000),
+        Op::RunStart(false, 0),
+        Op::Settings(false, 0, 0, 0, 2_000_000),
+        Op::Settings(true, 0, 0, 0, 30_000_000),
+        Op::Settings(false, 1, 0, 0, 2_000_000),
+        Op::Settings(false, 2, 1, 2, 3_000_000),
+        Op::Settings(true, 2, 2, 3, (1u64 << 32) + 7),
+        frame_all(3, 40, None),
+        Op::RunStop,
+        Op::Settings(false, 0, 3, 1, 9_000_000),
+        frame_all(3, 40, None),
+    ];
+    let (_, block) = run_sequence_with_totals((30, 1), &ops);
+    assert!(
+        block.contains("settings: update 1 call, max 3.00 ms"),
+        "{block}"
+    );
+    assert!(
+        block.contains("properties 1 call, max 4294.96 ms"),
+        "{block}"
+    );
 }
 
 #[test]

@@ -380,6 +380,75 @@ static void output_cases()
 	      "an output is raw or encoded");
 }
 
+static const char *settings_json = R"({"active":false,"frames":3,
+ "plugins":[
+  {"plugin":"core","render_avg_ns":1,"render_max_ns":1,"tick_avg_ns":1,"late_frames":0},
+  {"plugin":"obs-x264","render_avg_ns":0,"render_max_ns":0,"tick_avg_ns":0,"late_frames":0,"update_ns":3000000,"update_max_ns":2000000,"update_calls":2,"properties_ns":5000000,"properties_max_ns":5000000,"properties_calls":1}],
+ "sources":[
+  {"name":"Scene","plugin":"core","render_avg_ns":1,"render_max_ns":1,"tick_avg_ns":1,"late_frames":0,"removed":false}],
+ "settings":[
+  {"name":"x264","plugin":"obs-x264","type":"encoder","update_ns":3000000,"update_max_ns":2000000,"update_calls":2,"properties_ns":5000000,"properties_max_ns":5000000,"properties_calls":1},
+  {"name":"Mic","plugin":"linux-pulseaudio","type":"source","update_ns":1000000,"update_max_ns":1000000,"update_calls":1,"properties_ns":0,"properties_max_ns":0,"properties_calls":0}]})";
+
+static void settings_cases()
+{
+	std::map<std::string, std::string> names;
+	// The settings time (#6085) on plugin rows and the settings rows.
+	SourceProfilerResults r = SourceProfilerParseResults(settings_json, names);
+	check(r.valid, "results with settings are valid");
+	check(r.hasSettings, "a row with settings time shows the settings column");
+	check(!r.hasEncode && !r.hasOutput, "settings time is not encode or output time");
+	if (r.plugins.size() == 3 && r.plugins[1].sources.size() == 1 && r.plugins[2].sources.size() == 1) {
+		check(!r.plugins[0].times.update && !r.plugins[0].times.properties,
+		      "a plugin without settings calls has no settings time");
+		const auto &x264 = r.plugins[1];
+		check(x264.times.update && x264.times.update->ns == 3000000 && x264.times.update->maxNs == 2000000 &&
+			      x264.times.update->calls == 2,
+		      "the plugin's update time is read");
+		check(x264.times.properties && x264.times.properties->maxNs == 5000000 &&
+			      x264.times.properties->calls == 1,
+		      "the plugin's properties time is read");
+		const auto &encoder = x264.sources[0];
+		check(encoder.settings && encoder.kind == "encoder" && !encoder.encoder && !encoder.output &&
+			      encoder.name == "x264",
+		      "an encoder's settings row is under its plugin");
+		check(source_profiler_results_detail::SettingsMaxNs(encoder.times) == 5000000,
+		      "the column shows the slower callback");
+		const auto &mic = r.plugins[2];
+		check(mic.plugin == "linux-pulseaudio" && mic.sources[0].settings && mic.sources[0].kind == "source",
+		      "a settings row of a plugin without a line gets the plugin's row");
+		check(mic.sources[0].times.update && !mic.sources[0].times.properties,
+		      "a callback without calls has no time");
+		check(source_profiler_results_detail::SettingsMaxNs(mic.sources[0].times) == 1000000,
+		      "the column shows the only callback");
+	} else {
+		check(false, "three plugins, the settings rows under theirs");
+	}
+
+	SourceProfilerResults none = SourceProfilerParseResults(results_json, names);
+	check(none.valid && !none.hasSettings, "results without settings hide the settings column");
+
+	check(!SourceProfilerParseResults(
+		       R"({"active":false,"frames":1,"plugins":[{"plugin":"p","render_avg_ns":1,"render_max_ns":1,"tick_avg_ns":1,"late_frames":0,"update_calls":2}],"sources":[]})",
+		       names)
+		       .valid,
+	      "all update fields or none");
+	check(!SourceProfilerParseResults(R"({"active":false,"frames":1,"plugins":[],"sources":[],"settings":{}})",
+					  names)
+		       .valid,
+	      "settings is a list");
+	check(!SourceProfilerParseResults(
+		       R"({"active":false,"frames":1,"plugins":[],"sources":[],"settings":[{"name":"S","plugin":"p","type":"filter","update_ns":1,"update_max_ns":1,"update_calls":1,"properties_ns":0,"properties_max_ns":0,"properties_calls":0}]})",
+		       names)
+		       .valid,
+	      "a settings row is a source, encoder or output");
+	check(!SourceProfilerParseResults(
+		       R"({"active":false,"frames":1,"plugins":[],"sources":[],"settings":[{"name":"S","plugin":"p","type":"source","update_ns":1,"update_max_ns":1,"update_calls":1}]})",
+		       names)
+		       .valid,
+	      "a settings row has both callbacks");
+}
+
 static void text_cases()
 {
 	check(SourceProfilerMsText(1240000) == "1.24", "ns to ms with 2 decimals");
@@ -419,6 +488,7 @@ int main()
 	audio_filter_cases();
 	encoder_cases();
 	output_cases();
+	settings_cases();
 	text_cases();
 	return failures == 0 ? 0 : 1;
 }

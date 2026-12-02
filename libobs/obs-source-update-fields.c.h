@@ -29,7 +29,10 @@ bool obs_source_update_can_update(const obs_source_t *source)
 void obs_source_update_call(obs_source_t *source);
 void obs_source_update_call(obs_source_t *source)
 {
+	/* Timed for the source profiler (#6085) */
+	const uint64_t start = obs_settings_profiler_begin();
 	source->info.update(source->context.data, source->context.settings);
+	obs_source_settings_profiler_end(source, SOURCE_PROFILER_SETTINGS_UPDATE, start);
 }
 
 void obs_source_update_signal(obs_source_t *source);

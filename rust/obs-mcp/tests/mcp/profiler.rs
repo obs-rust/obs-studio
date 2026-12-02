@@ -129,6 +129,7 @@ fn the_procs_json_parses_into_typed_values() {
             }],
             encoders: Vec::new(),
             outputs: Vec::new(),
+            settings: Vec::new(),
         }
     );
     // A proc that changed its fields is a processing failure (702).
@@ -349,6 +350,64 @@ const RESULTS_OUTPUTS: &str = concat!(
     r#"{"name":"Recording","plugin":"obs-ffmpeg","type":"encoded","output_ns":500000,"#,
     r#""output_max_ns":400000,"output_calls":10,"removed":true}]}"#
 );
+
+/// A run with settings calls (#6085): obs-x264 has an encoder update only,
+/// so its row has no source time and no properties fields.
+const RESULTS_SETTINGS: &str = concat!(
+    r#"{"active":false,"frames":3,"plugins":[{"plugin":"core","render_avg_ns":1,"render_max_ns":1,"#,
+    r#""tick_avg_ns":1,"late_frames":0,"update_ns":5000000,"update_max_ns":3000000,"update_calls":2,"#,
+    r#""properties_ns":30000000,"properties_max_ns":30000000,"properties_calls":1},"#,
+    r#"{"plugin":"obs-x264","render_avg_ns":0,"render_max_ns":0,"tick_avg_ns":0,"late_frames":0,"#,
+    r#""update_ns":1000000,"update_max_ns":1000000,"update_calls":1}],"#,
+    r#""sources":[{"name":"Scene","plugin":"core","render_avg_ns":1,"render_max_ns":1,"tick_avg_ns":1,"#,
+    r#""late_frames":0,"removed":false}],"settings":[{"name":"Browser","plugin":"core","type":"source","#,
+    r#""update_ns":5000000,"update_max_ns":3000000,"update_calls":2,"properties_ns":30000000,"#,
+    r#""properties_max_ns":30000000,"properties_calls":1},{"name":"Stream","plugin":"obs-x264","#,
+    r#""type":"encoder","update_ns":1000000,"update_max_ns":1000000,"update_calls":1,"#,
+    r#""properties_ns":0,"properties_max_ns":0,"properties_calls":0}]}"#
+);
+
+#[test]
+fn the_settings_time_reaches_the_client() {
+    let (mut with_settings, _) = server(Fake {
+        results: Some(RESULTS_SETTINGS),
+        ..Fake::default()
+    });
+    let results = rpc(&mut with_settings, "profiler_results", json!({}));
+    let content = &results["result"]["structuredContent"];
+    let core = &content["plugins"][0];
+    for (key, value) in [
+        ("update_ns", 5_000_000),
+        ("update_max_ns", 3_000_000),
+        ("update_calls", 2),
+        ("properties_ns", 30_000_000),
+        ("properties_max_ns", 30_000_000),
+        ("properties_calls", 1),
+    ] {
+        assert_eq!(core[key], value, "{key}: {results}");
+    }
+    let x264 = content["plugins"][1].as_object().expect("obs-x264");
+    assert_eq!(x264["update_calls"], 1, "{results}");
+    assert!(!x264.contains_key("properties_ns"), "{results}");
+    assert_eq!(
+        content["settings"],
+        json!([
+            {"name": "Browser", "plugin": "core", "type": "source", "update_ns": 5_000_000,
+             "update_max_ns": 3_000_000, "update_calls": 2, "properties_ns": 30_000_000,
+             "properties_max_ns": 30_000_000, "properties_calls": 1},
+            {"name": "Stream", "plugin": "obs-x264", "type": "encoder", "update_ns": 1_000_000,
+             "update_max_ns": 1_000_000, "update_calls": 1, "properties_ns": 0,
+             "properties_max_ns": 0, "properties_calls": 0}
+        ]),
+        "{results}"
+    );
+
+    let (mut without, _) = server(Fake::default());
+    let results = rpc(&mut without, "profiler_results", json!({}));
+    let text = results["result"]["structuredContent"].to_string();
+    assert!(!text.contains("update_"), "{text}");
+    assert!(!text.contains("\"settings\""), "{text}");
+}
 
 #[test]
 fn the_output_time_reaches_the_client() {

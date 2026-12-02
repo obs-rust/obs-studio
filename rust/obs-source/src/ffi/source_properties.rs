@@ -26,9 +26,13 @@ unsafe extern "C" {
     fn obs_data_release(settings: *mut c_void);
     fn obs_properties_apply_settings(props: *mut c_void, settings: *mut c_void);
     fn blog(level: c_int, format: *const c_char, ...);
+    fn obs_source_properties_profiler_start() -> u64;
+    fn obs_source_properties_profiler_end(source: *const c_void, start: u64);
 }
 
-struct Callbacks(Fields);
+/// The callbacks, and the source whose `get_properties` call the source
+/// profiler times (#6085); null for a query by type.
+struct Callbacks(Fields, *const c_void);
 
 impl Host for Callbacks {
     type Properties = *mut c_void;
@@ -53,8 +57,14 @@ impl Host for Callbacks {
     }
     fn construct(&mut self, modern: bool) -> Self::Properties {
         // SAFETY: the safe core selects only a present callback; C owns its arguments.
+        // A non-null source is live for the call (#6085).
         unsafe {
-            if modern {
+            let start = if self.1.is_null() {
+                0
+            } else {
+                obs_source_properties_profiler_start()
+            };
+            let props = if modern {
                 self.0
                     .modern
                     .map_or(core::ptr::null_mut(), |f| f(self.0.data, self.0.type_data))
@@ -62,7 +72,11 @@ impl Host for Callbacks {
                 self.0
                     .legacy
                     .map_or(core::ptr::null_mut(), |f| f(self.0.data))
+            };
+            if start != 0 {
+                obs_source_properties_profiler_end(self.1, start);
             }
+            props
         }
     }
     fn apply(&mut self, props: &Self::Properties, defaults: Option<&Self::Settings>) {
@@ -93,9 +107,10 @@ pub unsafe extern "C" fn obs_get_source_properties(id: *const c_char) -> *mut c_
     }
     // SAFETY: null was rejected before C member access; registry owns the info.
     properties::construct(
-        Some(&mut Callbacks(unsafe {
-            obs_source_properties_info_fields(info)
-        })),
+        Some(&mut Callbacks(
+            unsafe { obs_source_properties_info_fields(info) },
+            core::ptr::null(),
+        )),
         true,
     )
 }
@@ -121,5 +136,5 @@ pub unsafe extern "C" fn obs_source_properties(source: *const c_void) -> *mut c_
     if fields.data.is_null() {
         return core::ptr::null_mut();
     }
-    properties::construct(Some(&mut Callbacks(fields)), false)
+    properties::construct(Some(&mut Callbacks(fields, source)), false)
 }

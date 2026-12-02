@@ -29,8 +29,8 @@ use obs_callback::ffi::signal::{signal_handler, signal_handler_signal};
 
 use crate::source_profiler::{
     AsyncCounters, AudioCounters, AudioFilterCounters, EncoderSample, Fill, Handle, Host,
-    OutputSample, ProfilerResult, RangeData, SourceLabel, SourceProfiler, results_json,
-    status_json,
+    OutputSample, ProfilerResult, RangeData, SettingsCall, SettingsObject, SourceLabel,
+    SourceProfiler, results_json, status_json,
 };
 
 /// `LOG_WARNING` in `util/base.h`.
@@ -544,6 +544,45 @@ pub extern "C" fn source_profiler_frame_collect() {
 #[unsafe(no_mangle)]
 pub extern "C" fn source_profiler_measures_filters() -> bool {
     PROFILER.measures_filters()
+}
+
+/// Same contract as C `source_profiler_settings_call` (#6085): `call` is
+/// `SOURCE_PROFILER_SETTINGS_UPDATE` (0) or `_PROPERTIES` (1); `object` is
+/// `SOURCE_PROFILER_SETTINGS_SOURCE` (0), `_ENCODER` (1) or `_OUTPUT` (2).
+/// Any thread.
+///
+/// # Safety
+/// `name` and `plugin` are NULL or NUL-terminated and live for the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn source_profiler_settings_call(
+    call: c_int,
+    object: c_int,
+    name: *const c_char,
+    plugin: *const c_char,
+    ns: u64,
+) {
+    if !PROFILER.measures_filters() {
+        return;
+    }
+    let call = if call == 0 {
+        SettingsCall::Update
+    } else {
+        SettingsCall::Properties
+    };
+    let object = match object {
+        1 => SettingsObject::Encoder,
+        2 => SettingsObject::Output,
+        _ => SettingsObject::Source,
+    };
+    // SAFETY: the caller's contract.
+    let (name, plugin) = unsafe { (owned(name), owned(plugin)) };
+    PROFILER.settings_call(
+        call,
+        object,
+        name.as_deref().unwrap_or(""),
+        plugin.as_deref(),
+        ns,
+    );
 }
 
 /// Same contract as C `source_profiler_async_frame_received`.

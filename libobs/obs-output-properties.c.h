@@ -36,7 +36,10 @@ obs_properties_t *obs_output_properties(const obs_output_t *output)
 
 	if (output && output->info.get_properties) {
 		obs_properties_t *props;
+		/* Timed for the source profiler (#6085) */
+		const uint64_t start = obs_settings_profiler_begin();
 		props = output->info.get_properties(output->context.data);
+		obs_output_settings_profiler_end(output, SOURCE_PROFILER_SETTINGS_PROPERTIES, start);
 		obs_properties_apply_settings(props, output->context.settings);
 		return props;
 	}

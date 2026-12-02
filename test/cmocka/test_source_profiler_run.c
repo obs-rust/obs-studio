@@ -38,6 +38,12 @@
 #define VIDEO_OUTPUT_ID "test_source_profiler_run_video_output"
 #define AUDIO_OUTPUT_ID "test_source_profiler_run_audio_output"
 #define TIMEOUT_MS 5000
+/* The settings callbacks of this test's types (#6085) busy-wait this long */
+#define SETTINGS_WAIT_NS 2000000ULL
+#define SETTINGS_SOURCE_ID "test_source_profiler_run_settings_source"
+#define SETTINGS_VIDEO_ID "test_source_profiler_run_settings_video"
+#define SETTINGS_OUTPUT_ID "test_source_profiler_run_settings_output"
+#define SETTINGS_ENCODER_ID "test_source_profiler_run_settings_encoder"
 /* A 1 s run at 30 fps ends after 30 profiled frames; time to wait for it */
 #define RUN_TIMEOUT_MS 10000
 
@@ -704,6 +710,205 @@ static void a_run_counts_the_time_in_a_texture_encoder(void **state)
 }
 
 /* ------------------------------------------------------------------------- */
+/* the settings callbacks (obs-rust/obs-studio#6085) */
+
+static void settings_wait(void)
+{
+	const uint64_t until = os_gettime_ns() + SETTINGS_WAIT_NS;
+	while (os_gettime_ns() < until)
+		;
+}
+
+static const char *settings_name(void *type_data)
+{
+	(void)type_data;
+	return "run settings";
+}
+
+static void settings_update(void *data, obs_data_t *settings)
+{
+	(void)data;
+	(void)settings;
+	settings_wait();
+}
+
+/* An encoder's update returns whether it took the settings */
+static bool settings_encoder_update(void *data, obs_data_t *settings)
+{
+	settings_update(data, settings);
+	return true;
+}
+
+static obs_properties_t *settings_properties(void *data)
+{
+	(void)data;
+	settings_wait();
+	return obs_properties_create();
+}
+
+static void *settings_output_create(obs_data_t *settings, obs_output_t *output)
+{
+	(void)settings;
+	return output;
+}
+
+static void settings_output_destroy(void *data)
+{
+	(void)data;
+}
+
+static bool settings_output_start(void *data)
+{
+	(void)data;
+	return false;
+}
+
+static void settings_output_stop(void *data, uint64_t ts)
+{
+	(void)data;
+	(void)ts;
+}
+
+static void settings_raw_video(void *data, struct video_data *frame)
+{
+	(void)data;
+	(void)frame;
+}
+
+static void *settings_encoder_create(obs_data_t *settings, obs_encoder_t *encoder)
+{
+	(void)settings;
+	return encoder;
+}
+
+static void settings_encoder_destroy(void *data)
+{
+	(void)data;
+}
+
+static bool settings_encode(void *data, struct encoder_frame *frame, struct encoder_packet *packet, bool *received)
+{
+	(void)data;
+	(void)frame;
+	(void)packet;
+	*received = false;
+	return true;
+}
+
+/* The settings row of `name` and `type` (kind) under core in `results` */
+static const char *settings_row(const char *results, const char *name, const char *type)
+{
+	char prefix[160];
+	snprintf(prefix, sizeof(prefix), "{\"name\":\"%s\",\"plugin\":\"core\",\"type\":\"%s\"", name, type);
+	return strstr(results, prefix);
+}
+
+/* A row's calls and slowest call of one callback, checked */
+static void expect_settings(const char *row, const char *callback, long long calls)
+{
+	char key[48];
+	snprintf(key, sizeof(key), "\"%s_calls\":", callback);
+	assert_int_equal(number_after(row, key), calls);
+	snprintf(key, sizeof(key), "\"%s_max_ns\":", callback);
+	if (calls)
+		assert_true(number_after(row, key) >= (long long)SETTINGS_WAIT_NS);
+	else
+		assert_int_equal(number_after(row, key), 0);
+}
+
+/* Every update and get_properties call of a source, an output and an
+ * encoder in a run is timed: the immediate source update, the deferred one
+ * of a video source (on the video thread), the output update, the encoder
+ * update a running encoder applies on its own thread, and each object's
+ * get_properties. A query by type (obs_get_source_properties) has no object
+ * and is not counted. */
+static void a_run_counts_the_time_in_settings_callbacks(void **state)
+{
+	(void)state;
+	if (!obs_up)
+		skip();
+
+	obs_source_t *audio_item = obs_source_create(SETTINGS_SOURCE_ID, "settings audio item", NULL, NULL);
+	obs_source_t *video_item = obs_source_create(SETTINGS_VIDEO_ID, "settings video item", NULL, NULL);
+	obs_output_t *output = obs_output_create(SETTINGS_OUTPUT_ID, "settings output", NULL, NULL);
+	assert_non_null(audio_item);
+	assert_non_null(video_item);
+	assert_non_null(output);
+	wait_frames(2);
+
+	calldata_t cd = {0};
+	calldata_set_bool(&cd, "gpu", false);
+	calldata_set_int(&cd, "seconds", 0);
+	assert_true(proc_handler_call(obs_get_proc_handler(), "source_profiler_run_start", &cd));
+	assert_true(calldata_bool(&cd, "started"));
+	calldata_free(&cd);
+
+	obs_data_t *change = obs_data_create();
+	obs_source_update(audio_item, change);
+	obs_properties_destroy(obs_source_properties(audio_item));
+	obs_properties_destroy(obs_get_source_properties(SETTINGS_SOURCE_ID));
+	obs_source_update(video_item, change);
+	obs_output_update(output, change);
+	obs_properties_destroy(obs_output_properties(output));
+
+	struct recording rec = {0};
+	recording_start(&rec, obs_video_encoder_create(SETTINGS_ENCODER_ID, "settings encoder", NULL, NULL), true);
+	assert_true(rec.started);
+	obs_encoder_update(rec.encoder, change);
+	obs_properties_destroy(obs_encoder_properties(rec.encoder));
+	obs_data_release(change);
+
+	/* The deferred source update and the encoder update come on later
+	 * frames */
+	char results[16384];
+	int frames = 0;
+	call_json("source_profiler_run_results", results, sizeof(results));
+	while (frames < ENCODER_ROW_FRAMES) {
+		const char *video_row = settings_row(results, "settings video item", "source");
+		const char *encoder_row = settings_row(results, "settings encoder", "encoder");
+		if (video_row && number_after(video_row, "\"update_calls\":") == 1 && encoder_row &&
+		    number_after(encoder_row, "\"update_calls\":") == 1)
+			break;
+		wait_frames(1);
+		frames++;
+		call_json("source_profiler_run_results", results, sizeof(results));
+	}
+	fprintf(stderr, "after %d frames: %s\n", frames, results);
+	recording_stop(&rec);
+	calldata_t stop = {0};
+	assert_true(proc_handler_call(obs_get_proc_handler(), "source_profiler_run_stop", &stop));
+	calldata_free(&stop);
+
+	const char *row = settings_row(results, "settings audio item", "source");
+	assert_non_null(row);
+	expect_settings(row, "update", 1);
+	expect_settings(row, "properties", 1);
+	row = settings_row(results, "settings video item", "source");
+	assert_non_null(row);
+	expect_settings(row, "update", 1);
+	expect_settings(row, "properties", 0);
+	row = settings_row(results, "settings output", "output");
+	assert_non_null(row);
+	expect_settings(row, "update", 1);
+	expect_settings(row, "properties", 1);
+	row = settings_row(results, "settings encoder", "encoder");
+	assert_non_null(row);
+	expect_settings(row, "update", 1);
+	expect_settings(row, "properties", 1);
+
+	/* The core plugin row has the sums */
+	const char *plugin = strstr(results, "{\"plugin\":\"core\"");
+	assert_non_null(plugin);
+	assert_true(number_after(plugin, "\"update_calls\":") >= 4);
+	assert_true(number_after(plugin, "\"properties_calls\":") >= 3);
+
+	obs_output_release(output);
+	obs_source_release(video_item);
+	obs_source_release(audio_item);
+	obs_wait_for_destroy_queue();
+}
+
+/* ------------------------------------------------------------------------- */
 
 static int group_setup(void **state)
 {
@@ -802,6 +1007,52 @@ static int group_setup(void **state)
 	output_info.flags = OBS_OUTPUT_AUDIO | OBS_OUTPUT_ENCODED;
 	obs_register_output(&output_info);
 
+	struct obs_source_info settings_info = {
+		.id = SETTINGS_SOURCE_ID,
+		.type = OBS_SOURCE_TYPE_INPUT,
+		.output_flags = OBS_SOURCE_AUDIO,
+		.get_name = settings_name,
+		.create = ticker_create,
+		.destroy = ticker_destroy,
+		.update = settings_update,
+		.get_properties = settings_properties,
+	};
+	obs_register_source(&settings_info);
+	/* A video source defers its update to the video thread */
+	settings_info.id = SETTINGS_VIDEO_ID;
+	settings_info.output_flags = OBS_SOURCE_VIDEO;
+	settings_info.get_width = ticker_size;
+	settings_info.get_height = ticker_size;
+	settings_info.video_render = ticker_render;
+	obs_register_source(&settings_info);
+
+	struct obs_output_info settings_output = {
+		.id = SETTINGS_OUTPUT_ID,
+		.flags = OBS_OUTPUT_VIDEO,
+		.get_name = settings_name,
+		.create = settings_output_create,
+		.destroy = settings_output_destroy,
+		.start = settings_output_start,
+		.stop = settings_output_stop,
+		.raw_video = settings_raw_video,
+		.update = settings_update,
+		.get_properties = settings_properties,
+	};
+	obs_register_output(&settings_output);
+
+	struct obs_encoder_info settings_encoder = {
+		.id = SETTINGS_ENCODER_ID,
+		.type = OBS_ENCODER_VIDEO,
+		.codec = "h264",
+		.get_name = settings_name,
+		.create = settings_encoder_create,
+		.destroy = settings_encoder_destroy,
+		.encode = settings_encode,
+		.update = settings_encoder_update,
+		.get_properties = settings_properties,
+	};
+	obs_register_encoder(&settings_encoder);
+
 	signal_handler_connect(obs_get_signal_handler(), "source_profiler_run_finished", run_finished, NULL);
 
 	ticker = obs_source_create(TICKER_ID, "run ticker", NULL, NULL);
@@ -851,6 +1102,7 @@ int main(void)
 		cmocka_unit_test(a_run_counts_the_time_in_an_audio_filter),
 		cmocka_unit_test(a_run_counts_the_time_in_encoders),
 		cmocka_unit_test(a_run_counts_the_time_in_a_texture_encoder),
+		cmocka_unit_test(a_run_counts_the_time_in_settings_callbacks),
 	};
 	return cmocka_run_group_tests(tests, group_setup, group_teardown);
 }

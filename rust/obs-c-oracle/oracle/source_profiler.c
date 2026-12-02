@@ -45,6 +45,7 @@
 #define source_profiler_run_stop oracle_source_profiler_run_stop
 #define source_profiler_run_status_json oracle_source_profiler_run_status_json
 #define source_profiler_run_results_json oracle_source_profiler_run_results_json
+#define source_profiler_settings_call oracle_source_profiler_settings_call
 #define ucirclebuf_init oracle_ucirclebuf_init
 #define ucirclebuf_free oracle_ucirclebuf_free
 #define ucirclebuf_push oracle_ucirclebuf_push
