@@ -21,6 +21,7 @@ mod gif_frame;
 mod gif_frame_parity;
 mod gif_parity;
 mod gpu_metadata;
+mod gpu_metadata_parity;
 mod image_decode;
 mod image_decode_parity;
 mod image_file;

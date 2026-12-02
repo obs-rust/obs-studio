@@ -1,0 +1,4 @@
+gs_get_driver_version
+gs_get_gpu_dmem
+gs_get_gpu_smem
+gs_get_renderer

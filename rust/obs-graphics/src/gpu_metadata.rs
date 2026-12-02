@@ -47,21 +47,53 @@ pub trait Host {
 }
 
 /// The backend's borrowed driver-version string, or NULL.
-pub fn get_driver_version<H: Host>(_host: &mut H) -> H::Text {
-    todo!()
+pub fn get_driver_version<H: Host>(host: &mut H) -> H::Text {
+    if !host.has_context() {
+        host.debug(Entry::DriverVersion);
+        return H::Text::default();
+    }
+    if host.has_driver_version() {
+        host.driver_version()
+    } else {
+        H::Text::default()
+    }
 }
 
 /// The backend's borrowed renderer string, or NULL.
-pub fn get_renderer<H: Host>(_host: &mut H) -> H::Text {
-    todo!()
+pub fn get_renderer<H: Host>(host: &mut H) -> H::Text {
+    if !host.has_context() {
+        host.debug(Entry::Renderer);
+        return H::Text::default();
+    }
+    if host.has_renderer() {
+        host.renderer()
+    } else {
+        H::Text::default()
+    }
 }
 
 /// The backend's dedicated GPU memory in megabytes, or zero.
-pub fn get_gpu_dmem<H: Host>(_host: &mut H) -> H::Memory {
-    todo!()
+pub fn get_gpu_dmem<H: Host>(host: &mut H) -> H::Memory {
+    if !host.has_context() {
+        host.debug(Entry::Dmem);
+        return H::Memory::default();
+    }
+    if host.has_dmem() {
+        host.dmem()
+    } else {
+        H::Memory::default()
+    }
 }
 
 /// The backend's shared GPU memory in megabytes, or zero.
-pub fn get_gpu_smem<H: Host>(_host: &mut H) -> H::Memory {
-    todo!()
+pub fn get_gpu_smem<H: Host>(host: &mut H) -> H::Memory {
+    if !host.has_context() {
+        host.debug(Entry::Smem);
+        return H::Memory::default();
+    }
+    if host.has_smem() {
+        host.smem()
+    } else {
+        H::Memory::default()
+    }
 }
