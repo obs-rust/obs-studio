@@ -346,9 +346,11 @@ static void package_update_frees_its_etags(void **state)
 	assert_non_null(info);
 	/* Joins the update thread: the package, then a.json and b.json. */
 	update_info_destroy(info);
-	const long after = bnum_allocs();
-
+	/* The server thread frees each response after sending it, so the
+	 * update can end while it still holds the last one: count after it
+	 * has finished too (#6082). */
 	pthread_join(server, NULL);
+	const long after = bnum_allocs();
 	close(s.fd);
 
 	assert_int_equal(downloads, 2);
