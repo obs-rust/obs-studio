@@ -472,6 +472,27 @@ fn json_string(text: &str) -> String {
     out
 }
 
+/// The objects with settings calls (#6085), only when one had a call.
+fn settings_list_json(settings: &[SettingsTotal]) -> String {
+    if settings.is_empty() {
+        return String::new();
+    }
+    let rows: Vec<String> = settings
+        .iter()
+        .map(|s| {
+            format!(
+                "{{\"name\":{},\"plugin\":{},\"type\":\"{}\"{}{}}}",
+                json_string(&s.name),
+                json_string(&s.plugin),
+                s.object.json_name(),
+                settings_json("update", &s.update),
+                settings_json("properties", &s.properties)
+            )
+        })
+        .collect();
+    format!(",\"settings\":[{}]", rows.join(","))
+}
+
 /// [`RunResults`] as the JSON object of `source_profiler_run_results`:
 /// averages over the run's frames, times in nanoseconds.
 pub fn results_json(results: &RunResults) -> String {
@@ -481,7 +502,7 @@ pub fn results_json(results: &RunResults) -> String {
         .iter()
         .map(|p| {
             format!(
-                "{{\"plugin\":{},\"render_avg_ns\":{},\"render_max_ns\":{}{},\"tick_avg_ns\":{},\"late_frames\":{}{}{}{}{}{}}}",
+                "{{\"plugin\":{},\"render_avg_ns\":{},\"render_max_ns\":{}{},\"tick_avg_ns\":{},\"late_frames\":{}{}{}{}{}{}{}{}}}",
                 json_string(&p.plugin),
                 avg(p.render_sum),
                 p.render_max,
@@ -495,7 +516,11 @@ pub fn results_json(results: &RunResults) -> String {
                 p.encode
                     .map_or_else(String::new, |e| encode_json(&e, results.frames)),
                 p.output
-                    .map_or_else(String::new, |o| output_json(&o, results.frames))
+                    .map_or_else(String::new, |o| output_json(&o, results.frames)),
+                p.update
+                    .map_or_else(String::new, |u| settings_json("update", &u)),
+                p.properties
+                    .map_or_else(String::new, |t| settings_json("properties", &t))
             )
         })
         .collect();
@@ -562,8 +587,9 @@ pub fn results_json(results: &RunResults) -> String {
             .collect();
         format!(",\"outputs\":[{}]", rows.join(","))
     };
+    let settings = settings_list_json(&results.settings);
     format!(
-        "{{\"active\":{},\"frames\":{},\"plugins\":[{}],\"sources\":[{}]{encoders}{outputs}}}",
+        "{{\"active\":{},\"frames\":{},\"plugins\":[{}],\"sources\":[{}]{encoders}{outputs}{settings}}}",
         results.active,
         results.frames,
         plugins.join(","),
@@ -573,6 +599,30 @@ pub fn results_json(results: &RunResults) -> String {
 
 /// The output fields (#6057): the time per profiled frame, the slowest call
 /// in ns, and the calls.
+/// One settings callback's fields (#6085): the time in ns over the run
+/// (not per frame: the calls are rare), the slowest call, and the calls.
+fn settings_json(prefix: &str, t: &EncodeTotal) -> String {
+    format!(
+        ",\"{prefix}_ns\":{},\"{prefix}_max_ns\":{},\"{prefix}_calls\":{}",
+        t.ns, t.max_ns, t.calls
+    )
+}
+
+/// Adds one settings call of `ns` to a total (#6085).
+fn add_settings_call(total: &mut EncodeTotal, ns: u64) {
+    total.ns = total.ns.wrapping_add(ns);
+    total.calls = total.calls.wrapping_add(1);
+    total.max_ns = total.max_ns.max(ns);
+}
+
+/// The total of a settings callback in a plugin's totals (#6085).
+const fn settings_total(total: &mut PluginTotal, call: SettingsCall) -> &mut Option<EncodeTotal> {
+    match call {
+        SettingsCall::Update => &mut total.update,
+        SettingsCall::Properties => &mut total.properties,
+    }
+}
+
 fn output_json(o: &EncodeTotal, frames: u64) -> String {
     format!(
         ",\"output_ns\":{},\"output_max_ns\":{},\"output_calls\":{}",
@@ -919,6 +969,10 @@ struct Run {
     encoders: RunCalls,
     /// The outputs with data calls in the run (#6057).
     outputs: RunCalls,
+    /// The objects with settings calls in the run (#6085), and the row of
+    /// each by kind, name and plugin.
+    settings: Vec<SettingsTotal>,
+    settings_by_key: BTreeMap<(SettingsObject, String, String), usize>,
 }
 
 impl Run {
@@ -952,6 +1006,35 @@ impl Run {
         let idx = self.sources.len() - 1;
         self.by_handle.insert(source, idx);
         idx
+    }
+
+    /// Adds one settings call to the row of its object (#6085), created at
+    /// its first call in the run.
+    fn add_settings(
+        &mut self,
+        object: SettingsObject,
+        label: &SourceLabel,
+        call: SettingsCall,
+        ns: u64,
+    ) {
+        let plugin = label.plugin.as_deref().unwrap_or("core");
+        let key = (object, label.name.clone(), plugin.to_owned());
+        let idx = *self.settings_by_key.entry(key).or_insert_with(|| {
+            self.settings.push(SettingsTotal {
+                name: label.name.clone(),
+                plugin: plugin.to_owned(),
+                object,
+                ..SettingsTotal::default()
+            });
+            self.settings.len() - 1
+        });
+        if let Some(row) = self.settings.get_mut(idx) {
+            let total = match call {
+                SettingsCall::Update => &mut row.update,
+                SettingsCall::Properties => &mut row.properties,
+            };
+            add_settings_call(total, ns);
+        }
     }
 
     /// The run rows of a list of counted calls.
@@ -1053,7 +1136,18 @@ impl Run {
                     removed: c.removed,
                 })
                 .collect(),
-            settings: Vec::new(),
+            settings: {
+                let mut rows = self.settings.clone();
+                rows.sort_by(|a, b| {
+                    let time = |s: &SettingsTotal| s.update.ns.wrapping_add(s.properties.ns);
+                    time(b)
+                        .cmp(&time(a))
+                        .then_with(|| a.name.cmp(&b.name))
+                        .then_with(|| a.plugin.cmp(&b.plugin))
+                        .then_with(|| a.object.cmp(&b.object))
+                });
+                rows
+            },
             fps_num: self.fps_num,
             fps_den: self.fps_den,
         }
@@ -1097,6 +1191,31 @@ pub struct PluginTotal {
     /// The time in its objects' `get_properties` calls (#6085); `None`
     /// without a call.
     pub properties: Option<EncodeTotal>,
+}
+
+/// The settings part of a totals line (#6085): calls and the slowest call,
+/// not per frame; each callback only when it had calls.
+fn settings_part(total: &PluginTotal) -> String {
+    let parts: Vec<String> = [("update", total.update), ("properties", total.properties)]
+        .into_iter()
+        .filter_map(|(what, t)| {
+            t.filter(|t| t.calls != 0).map(|t| {
+                let hundredths = t.max_ns / 10_000;
+                format!(
+                    "{what} {} call{}, max {}.{:02} ms",
+                    t.calls,
+                    if t.calls == 1 { "" } else { "s" },
+                    hundredths / 100,
+                    hundredths % 100
+                )
+            })
+        })
+        .collect();
+    if parts.is_empty() {
+        String::new()
+    } else {
+        format!(", settings: {}", parts.join("; "))
+    }
 }
 
 /// The block [`SourceProfiler::free`] writes at `obs_shutdown()`: a header
@@ -1190,8 +1309,9 @@ pub fn totals_lines(frames: u64, totals: &[PluginTotal]) -> Vec<String> {
                     ms(o.max_ns)
                 )
             });
+        let settings = settings_part(total);
         lines.push(format!(
-            "  {}: render {} ms per frame (max {} ms){gpu}, tick {} ms per frame, {} late frame{}{queue}{audio}{filters}{encoders}{outputs}",
+            "  {}: render {} ms per frame (max {} ms){gpu}, tick {} ms per frame, {} late frame{}{queue}{audio}{filters}{encoders}{outputs}{settings}",
             total.plugin,
             ms(total.render_sum / frames),
             ms(total.render_max),
@@ -1295,6 +1415,18 @@ impl Totals {
                 kind.plugin_total(&mut s.total)
                     .get_or_insert_with(EncodeTotal::default),
                 f,
+            );
+        }
+    }
+
+    /// Adds one settings call to its plugin (#6085): the plugin gets a
+    /// line, also without sources.
+    fn add_settings(&mut self, slot: usize, call: SettingsCall, ns: u64) {
+        if let Some(s) = self.slots.get_mut(slot) {
+            s.seen = true;
+            add_settings_call(
+                settings_total(&mut s.total, call).get_or_insert_with(EncodeTotal::default),
+                ns,
             );
         }
     }
@@ -2112,6 +2244,8 @@ impl SourceProfiler {
                     by_handle: BTreeMap::new(),
                     encoders: RunCalls::new(),
                     outputs: RunCalls::new(),
+                    settings: Vec::new(),
+                    settings_by_key: BTreeMap::new(),
                 },
                 encoders: BTreeMap::new(),
                 outputs: BTreeMap::new(),
@@ -2729,8 +2863,22 @@ impl SourceProfiler {
         plugin: Option<&str>,
         ns: u64,
     ) {
-        let _ = (call, object, name, plugin, ns);
-        todo!("#6085")
+        if !self.measures_filters() {
+            return;
+        }
+        let label = SourceLabel {
+            name: name.to_owned(),
+            plugin: plugin.map(str::to_owned),
+        };
+        let mut graphics = self.graphics();
+        let Graphics { totals, run, .. } = &mut *graphics;
+        let slot = totals.slot(&label);
+        totals.add_settings(slot, call, ns);
+        if run.active {
+            let run_slot = run.plugin(totals, slot);
+            run.plugins.add_settings(run_slot, call, ns);
+            run.add_settings(object, &label, call, ns);
+        }
     }
 
     /// `source_profiler_run_results` (#5939).
