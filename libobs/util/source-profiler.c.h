@@ -3028,3 +3028,4 @@ profiler_result_t *source_profiler_get_result(obs_source_t *source)
 #undef FRAME_BUFFER_SIZE
 #undef LATE_WINDOW_SECONDS
 #undef NO_PASS
+#undef GPU_CORE_OWNER
