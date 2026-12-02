@@ -1,7 +1,6 @@
 #pragma once
 
 #include <QByteArray>
-#include <QList>
 #include <QObject>
 
 #include <string>
@@ -95,9 +94,6 @@ private:
 	void Post(bool due);
 	void Observe();
 	void Apply();
-
-	/* The five docks of the default layout. */
-	QList<QDockWidget *> DefaultDockWidgets() const;
 
 	QMainWindow *window;
 	DefaultDocks defaultDocks;

@@ -49,7 +49,7 @@ void DockLayout::Reset()
 {
 	const DefaultDocks &d = defaultDocks;
 	window->restoreState(defaultLayout);
-	for (QDockWidget *dock : DefaultDockWidgets()) {
+	for (QDockWidget *dock : {d.scenes, d.sources, d.mixer, d.transitions, d.controls}) {
 		dock->setVisible(true);
 	}
 
@@ -95,12 +95,14 @@ bool DockLayout::NeedsDefaultLayout() const
 	if (hasSizes) {
 		return false;
 	}
-	const QList<QDockWidget *> docks = DefaultDockWidgets();
+	const DefaultDocks &d = defaultDocks;
 	int shown = 0;
-	for (QDockWidget *dock : docks) {
+	int total = 0;
+	for (QDockWidget *dock : {d.scenes, d.sources, d.mixer, d.transitions, d.controls}) {
 		/* Not visible because the window is hidden in the tray: the
 		 * dock's own state is what the saved layout says. */
 		shown += dock && !dock->isHidden() ? 1 : 0;
+		total++;
 	}
 	if (shown > 0) {
 		return false;
@@ -108,17 +110,11 @@ bool DockLayout::NeedsDefaultLayout() const
 	blog(LOG_INFO,
 	     "Dock layout: the saved layout (%lld bytes) has no sizes and %d/%d default docks are shown: "
 	     "a construction state, restoring the default layout (obs-rust/obs-studio#5230)",
-	     static_cast<long long>(StateToSave().size()), shown, static_cast<int>(docks.size()));
+	     static_cast<long long>(StateToSave().size()), shown, total);
 	return true;
 #else
 	return false;
 #endif
-}
-
-QList<QDockWidget *> DockLayout::DefaultDockWidgets() const
-{
-	const DefaultDocks &d = defaultDocks;
-	return {d.scenes, d.sources, d.mixer, d.transitions, d.controls};
 }
 
 void DockLayout::Save(config_t *config, const char *section) const
