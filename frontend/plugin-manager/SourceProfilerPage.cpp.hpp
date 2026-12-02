@@ -14,6 +14,7 @@ enum Column {
 	ColumnAudioFilter,
 	ColumnEncode,
 	ColumnOutput,
+	ColumnSettings,
 	ColumnTickAvg,
 	ColumnLate,
 	ColumnCount
@@ -94,11 +95,33 @@ void SetOutput(QTreeWidgetItem *item, const std::optional<SourceProfilerEncode> 
 	SetCalls(item, ColumnOutput, output);
 }
 
+/* The settings time (#6085): the slowest update or get_properties call,
+ * with both callbacks' slowest call and calls in the tooltip; a row without
+ * settings calls shows a dash. */
+void SetSettings(QTreeWidgetItem *item, const SourceProfilerTimes &times)
+{
+	if (!times.update && !times.properties) {
+		item->setText(ColumnSettings, QString::fromUtf8("\u2013"));
+		return;
+	}
+	const SourceProfilerEncode none;
+	const SourceProfilerEncode &update = times.update ? *times.update : none;
+	const SourceProfilerEncode &properties = times.properties ? *times.properties : none;
+	item->setText(ColumnSettings, QString::fromStdString(SourceProfilerMsText(
+					      source_profiler_results_detail::SettingsMaxNs(times))));
+	item->setToolTip(ColumnSettings, QTStr("PluginManager.Performance.Settings.ToolTip")
+						 .arg(QString::fromStdString(SourceProfilerMsText(update.maxNs)),
+						      QLocale().toString(static_cast<qulonglong>(update.calls)),
+						      QString::fromStdString(SourceProfilerMsText(properties.maxNs)),
+						      QLocale().toString(static_cast<qulonglong>(properties.calls))));
+}
+
 void SetTimes(QTreeWidgetItem *item, const SourceProfilerTimes &times)
 {
 	SetAudioFilter(item, times.audioFilter);
 	SetEncode(item, times.encode);
 	SetOutput(item, times.output);
+	SetSettings(item, times);
 	item->setText(ColumnRenderAvg, QString::fromStdString(SourceProfilerMsText(times.renderAvgNs)));
 	item->setText(ColumnRenderMax, QString::fromStdString(SourceProfilerMsText(times.renderMaxNs)));
 	/* A row without GPU frames, in a run where other rows have them */
@@ -167,6 +190,24 @@ void SetOutputRow(QTreeWidgetItem *child, const SourceProfilerSourceRow &output,
 	SetOutput(child, output.times.output);
 }
 
+/* A settings row under its plugin (#6085): "(source settings)", "(encoder
+ * settings)" or "(output settings)" after its name, its settings time, and
+ * a dash in the other columns. */
+void SetSettingsRow(QTreeWidgetItem *child, const SourceProfilerSourceRow &row, QString name)
+{
+	const char *key = row.kind == "encoder"  ? "PluginManager.Performance.EncoderSettings"
+			  : row.kind == "output" ? "PluginManager.Performance.OutputSettings"
+						 : "PluginManager.Performance.SourceSettings";
+	child->setText(ColumnName, QTStr(key).arg(name));
+	child->setToolTip(ColumnName, QTStr("PluginManager.Performance.Settings.RowToolTip"));
+	const QString dash = QString::fromUtf8("\u2013");
+	for (int column = ColumnRenderAvg; column < ColumnCount; column++) {
+		child->setText(column, dash);
+		child->setTextAlignment(column, Qt::AlignRight | Qt::AlignVCenter);
+	}
+	SetSettings(child, row.times);
+}
+
 /* A source's row under its plugin: "(removed)" for a removed source, and
  * the frame queue in detail as the name's tooltip (#5992). An encoder's row
  * (#6046) has its encode time only. */
@@ -183,6 +224,10 @@ void AddSourceRow(QTreeWidgetItem *parent, const SourceProfilerSourceRow &source
 	}
 	if (source.output) {
 		SetOutputRow(child, source, name);
+		return;
+	}
+	if (source.settings) {
+		SetSettingsRow(child, source, name);
 		return;
 	}
 	child->setText(ColumnName, name);
@@ -247,7 +292,8 @@ SourceProfilerPage::SourceProfilerPage(std::map<std::string, std::string> names,
 		 QTStr("PluginManager.Performance.Column.AudioIssues"),
 		 QTStr("PluginManager.Performance.Column.AudioFilter"),
 		 QTStr("PluginManager.Performance.Column.Encode"), QTStr("PluginManager.Performance.Column.Output"),
-		 QTStr("PluginManager.Performance.Column.TickAvg"), QTStr("PluginManager.Performance.Column.Late")});
+		 QTStr("PluginManager.Performance.Column.Settings"), QTStr("PluginManager.Performance.Column.TickAvg"),
+		 QTStr("PluginManager.Performance.Column.Late")});
 	QTreeWidgetItem *header = table->headerItem();
 	header->setToolTip(ColumnRenderAvg, QTStr("PluginManager.Performance.Column.RenderAvg.ToolTip"));
 	header->setToolTip(ColumnRenderMax, QTStr("PluginManager.Performance.Column.RenderMax.ToolTip"));
@@ -259,6 +305,7 @@ SourceProfilerPage::SourceProfilerPage(std::map<std::string, std::string> names,
 	header->setToolTip(ColumnAudioFilter, QTStr("PluginManager.Performance.Column.AudioFilter.ToolTip"));
 	header->setToolTip(ColumnEncode, QTStr("PluginManager.Performance.Column.Encode.ToolTip"));
 	header->setToolTip(ColumnOutput, QTStr("PluginManager.Performance.Column.Output.ToolTip"));
+	header->setToolTip(ColumnSettings, QTStr("PluginManager.Performance.Column.Settings.ToolTip"));
 	header->setToolTip(ColumnTickAvg, QTStr("PluginManager.Performance.Column.TickAvg.ToolTip"));
 	header->setToolTip(ColumnLate, QTStr("PluginManager.Performance.Column.Late.ToolTip"));
 	for (int column = ColumnRenderAvg; column < ColumnCount; column++) {
@@ -280,6 +327,7 @@ SourceProfilerPage::SourceProfilerPage(std::map<std::string, std::string> names,
 	table->setColumnHidden(ColumnAudioFilter, true);
 	table->setColumnHidden(ColumnEncode, true);
 	table->setColumnHidden(ColumnOutput, true);
+	table->setColumnHidden(ColumnSettings, true);
 	layout->addWidget(table, 1);
 
 	// 7. The cost notice.
@@ -417,6 +465,7 @@ void SourceProfilerPage::showResults(const SourceProfilerResults &results)
 	table->setColumnHidden(ColumnAudioFilter, !results.valid || !results.hasAudioFilter);
 	table->setColumnHidden(ColumnEncode, !results.valid || !results.hasEncode);
 	table->setColumnHidden(ColumnOutput, !results.valid || !results.hasOutput);
+	table->setColumnHidden(ColumnSettings, !results.valid || !results.hasSettings);
 	if (!results.valid) {
 		return;
 	}
