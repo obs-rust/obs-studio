@@ -68,19 +68,14 @@ class SoldrCacheTest(unittest.TestCase):
         for cmd, env in self.cargo_calls(local_gate.lane_rust_test, {"OBS_GATE_ZCCACHE": "1"}):
             self.assertNotEqual((env or {}).get("SOLDR_RUSTC_WRAPPER"), "none", " ".join(cmd))
 
-    def test_soldr_jobs_pinned_to_the_fixed_default(self):
-        # soldr 0.9.62+ grows its compile budget from host-wide PSI only
-        # (forge-ci/soldr#4464), which cannot see a job cgroup's memory.max
-        # (forge-ci/soldr#4484). An explicit SOLDR_JOBS keeps the budget at
-        # soldr's own fixed default until that fix ships. Remove with #6033.
-        cases = [(16, 10), (8, 6), (4, 3), (2, 1), (1, 1)]
-        for logical, jobs in cases:
-            with self.subTest(logical=logical), mock.patch.object(local_gate.os, "cpu_count", return_value=logical):
-                os.environ.pop("SOLDR_JOBS", None)
-                self.assertEqual(local_gate.soldr_env().get("SOLDR_JOBS"), str(jobs))
-
-    def test_callers_soldr_jobs_wins(self):
-        with mock.patch.dict(os.environ, {"SOLDR_JOBS": "3"}):
+    def test_soldr_env_leaves_soldr_jobs_to_soldr(self):
+        # soldr 0.9.65+ throttles compile concurrency automatically from cgroup
+        # and host memory headroom/pressure (forge-ci/soldr#4520, #4526), so the
+        # gate does not inject SOLDR_JOBS (closes #6033).
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("SOLDR_JOBS", None)
+            self.assertNotIn("SOLDR_JOBS", local_gate.soldr_env())
+        with mock.patch.dict(os.environ, {"SOLDR_JOBS": "3"}, clear=False):
             self.assertEqual(local_gate.soldr_env().get("SOLDR_JOBS"), "3")
 
     def host_test_links(self, linux, env=None):
