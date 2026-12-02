@@ -44,6 +44,10 @@
 #define SETTINGS_VIDEO_ID "test_source_profiler_run_settings_video"
 #define SETTINGS_OUTPUT_ID "test_source_profiler_run_settings_output"
 #define SETTINGS_ENCODER_ID "test_source_profiler_run_settings_encoder"
+/* GPU memory (#6087): the stub's GPU source keeps 64 x 64 RGBA */
+#define GPU_FILTER_ID "test_source_profiler_run_gpu_filter"
+#define GPU_KEPT_BYTES 16384LL
+#define GPU_UPDATE_BYTES 4096LL
 /* A 1 s run at 30 fps ends after 30 profiled frames; time to wait for it */
 #define RUN_TIMEOUT_MS 10000
 
@@ -909,6 +913,127 @@ static void a_run_counts_the_time_in_settings_callbacks(void **state)
 }
 
 /* ------------------------------------------------------------------------- */
+/* GPU memory (obs-rust/obs-studio#6087) */
+
+static const char *gpu_filter_name(void *type_data)
+{
+	(void)type_data;
+	return "run gpu filter";
+}
+
+/* Renders its target through the filter's own texture (no direct
+ * rendering), which libobs makes in this callback, so it is the filter's */
+static void gpu_filter_render(void *data, gs_effect_t *effect)
+{
+	obs_source_t *filter = data;
+	(void)effect;
+	if (obs_source_process_filter_begin(filter, GS_RGBA, OBS_NO_DIRECT_RENDERING))
+		obs_source_process_filter_end(filter, obs_get_base_effect(OBS_EFFECT_DEFAULT), 64, 64);
+}
+
+/* The source `name` of `plugin` in the run's GPU memory list */
+static const char *gpu_row(const char *results, const char *name, const char *plugin)
+{
+	const char *list = strstr(results, "\"gpu_memory\":[");
+	char prefix[160];
+	snprintf(prefix, sizeof(prefix), "{\"name\":\"%s\",\"plugin\":\"%s\"", name, plugin);
+	return list ? strstr(list, prefix) : NULL;
+}
+
+/* GPU resources made through libobs are counted for the source whose
+ * callback made them: the stub's GPU source keeps a texture from create,
+ * makes one in its (deferred) update that its next render frees, and makes
+ * and frees one in each render; the filter on it renders through libobs'
+ * filter texture. A source destroyed with its texture alive keeps it as not
+ * freed, its row marked removed. The destroys run on the destruction
+ * thread, not where the textures were made. */
+static void a_run_counts_gpu_memory_per_source(void **state)
+{
+	(void)state;
+	if (!obs_up)
+		skip();
+
+	obs_source_t *keep = obs_source_create("late_stub_gpu", "run gpu keep", NULL, NULL);
+	obs_source_t *filter = obs_source_create_private(GPU_FILTER_ID, "run gpu filter", NULL);
+	assert_non_null(keep);
+	assert_non_null(filter);
+	obs_source_filter_add(keep, filter);
+	obs_sceneitem_t *keep_item = obs_scene_add(scene, keep);
+	assert_non_null(keep_item);
+	wait_frames(2);
+
+	calldata_t cd = {0};
+	calldata_set_bool(&cd, "gpu", false);
+	calldata_set_int(&cd, "seconds", 0);
+	assert_true(proc_handler_call(obs_get_proc_handler(), "source_profiler_run_start", &cd));
+	assert_true(calldata_bool(&cd, "started"));
+	calldata_free(&cd);
+
+	obs_data_t *change = obs_data_create();
+	obs_source_update(keep, change);
+	obs_data_release(change);
+	obs_data_t *leaky = obs_data_create();
+	obs_data_set_bool(leaky, "leak", true);
+	obs_source_t *leak = obs_source_create("late_stub_gpu", "run gpu leak", leaky, NULL);
+	obs_data_release(leaky);
+	assert_non_null(leak);
+	obs_sceneitem_t *leak_item = obs_scene_add(scene, leak);
+	assert_non_null(leak_item);
+	wait_frames(3);
+	obs_sceneitem_remove(leak_item);
+	obs_source_release(leak);
+	obs_wait_for_destroy_queue();
+	wait_frames(1);
+
+	char results[32768];
+	call_json("source_profiler_run_results", results, sizeof(results));
+	fprintf(stderr, "%s\n", results);
+	calldata_t stop = {0};
+	assert_true(proc_handler_call(obs_get_proc_handler(), "source_profiler_run_stop", &stop));
+	calldata_free(&stop);
+
+	/* Kept: one texture live; the update's and the renders' are freed */
+	const char *row = gpu_row(results, "run gpu keep", "late_source_stub");
+	assert_non_null(row);
+	assert_int_equal(number_after(row, "\"bytes\":"), GPU_KEPT_BYTES);
+	assert_int_equal(number_after(row, "\"resources\":"), 1);
+	assert_true(number_after(row, "\"peak_bytes\":") >= GPU_KEPT_BYTES + GPU_UPDATE_BYTES);
+	assert_true(number_after(row, "\"destroys\":") >= 2);
+	assert_int_equal(number_after(row, "\"creates\":"), number_after(row, "\"destroys\":"));
+	assert_non_null(strstr(row, "\"removed\":false}"));
+
+	/* Leaked: destroyed with its texture alive */
+	row = gpu_row(results, "run gpu leak", "late_source_stub");
+	assert_non_null(row);
+	assert_int_equal(number_after(row, "\"bytes\":"), GPU_KEPT_BYTES);
+	assert_int_equal(number_after(row, "\"resources\":"), 1);
+	assert_int_equal(number_after(row, "\"creates\":") - number_after(row, "\"destroys\":"), 1);
+	assert_non_null(strstr(row, "\"removed\":true}"));
+
+	/* The filter's texture, made in its render: 64 x 64 RGBA */
+	row = gpu_row(results, "run gpu filter", "core");
+	assert_non_null(row);
+	assert_true(number_after(row, "\"bytes\":") >= GPU_KEPT_BYTES);
+	assert_true(number_after(row, "\"resources\":") >= 1);
+
+	/* The plugin row has the sum of its sources */
+	const char *plugin = strstr(results, "{\"plugin\":\"late_source_stub\"");
+	assert_non_null(plugin);
+	assert_int_equal(number_after(plugin, "\"gpu_mem_bytes\":"), 2 * GPU_KEPT_BYTES);
+	assert_int_equal(number_after(plugin, "\"gpu_mem_resources\":"), 2);
+
+	calldata_t freed = {0};
+	assert_true(proc_handler_call(obs_get_proc_handler(), "late_stub_gpu_free_leaked", &freed));
+	assert_int_equal(calldata_int(&freed, "freed"), 1);
+	calldata_free(&freed);
+	obs_sceneitem_remove(keep_item);
+	obs_source_filter_remove(keep, filter);
+	obs_source_release(filter);
+	obs_source_release(keep);
+	obs_wait_for_destroy_queue();
+}
+
+/* ------------------------------------------------------------------------- */
 
 static int group_setup(void **state)
 {
@@ -1007,6 +1132,17 @@ static int group_setup(void **state)
 	output_info.flags = OBS_OUTPUT_AUDIO | OBS_OUTPUT_ENCODED;
 	obs_register_output(&output_info);
 
+	struct obs_source_info gpu_filter_info = {
+		.id = GPU_FILTER_ID,
+		.type = OBS_SOURCE_TYPE_FILTER,
+		.output_flags = OBS_SOURCE_VIDEO,
+		.get_name = gpu_filter_name,
+		.create = ticker_create,
+		.destroy = ticker_destroy,
+		.video_render = gpu_filter_render,
+	};
+	obs_register_source(&gpu_filter_info);
+
 	struct obs_source_info settings_info = {
 		.id = SETTINGS_SOURCE_ID,
 		.type = OBS_SOURCE_TYPE_INPUT,
@@ -1103,6 +1239,7 @@ int main(void)
 		cmocka_unit_test(a_run_counts_the_time_in_encoders),
 		cmocka_unit_test(a_run_counts_the_time_in_a_texture_encoder),
 		cmocka_unit_test(a_run_counts_the_time_in_settings_callbacks),
+		cmocka_unit_test(a_run_counts_gpu_memory_per_source),
 	};
 	return cmocka_run_group_tests(tests, group_setup, group_teardown);
 }
