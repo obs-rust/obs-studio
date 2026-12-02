@@ -342,8 +342,7 @@ static void package_update_frees_its_etags(void **state)
 
 	int downloads = 0;
 	const long before = bnum_allocs();
-	update_info_t *info =
-		update_info_create("[test] ", "obs-test", url, local, cache, count_download, &downloads);
+	update_info_t *info = update_info_create("[test] ", "obs-test", url, local, cache, count_download, &downloads);
 	assert_non_null(info);
 	/* Joins the update thread: the package, then a.json and b.json. */
 	update_info_destroy(info);
