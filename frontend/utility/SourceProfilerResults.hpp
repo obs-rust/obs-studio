@@ -61,6 +61,17 @@ struct SourceProfilerEncode {
 	uint64_t calls = 0;
 };
 
+/* The GPU resources made through libobs (#6087): bytes and resources live
+ * at the end of the run, the highest live bytes during it, and the creates
+ * and destroys in it. A plugin row has the sums of its sources. */
+struct SourceProfilerGpuMemory {
+	uint64_t bytes = 0;
+	uint64_t peakBytes = 0;
+	uint64_t resources = 0;
+	uint64_t creates = 0;
+	uint64_t destroys = 0;
+};
+
 struct SourceProfilerTimes {
 	uint64_t renderAvgNs = 0;
 	uint64_t renderMaxNs = 0;
@@ -85,6 +96,9 @@ struct SourceProfilerTimes {
 	 * row, or its plugin's, and only for a callback with calls. */
 	std::optional<SourceProfilerEncode> update;
 	std::optional<SourceProfilerEncode> properties;
+	/* GPU memory (#6087): only on a row with GPU resources in the run, or
+	 * its plugin's. */
+	std::optional<SourceProfilerGpuMemory> gpuMemory;
 };
 
 /* A source's row, or an encoder's (#6046), under its plugin */
@@ -101,6 +115,9 @@ struct SourceProfilerSourceRow {
 	 * is "source", "encoder" or "output". */
 	bool settings = false;
 	std::string kind;
+	/* A source with GPU memory but no other values in the run (#6087):
+	 * its times have only the GPU memory. */
+	bool gpuMemoryOnly = false;
 	SourceProfilerTimes times;
 };
 
@@ -129,6 +146,8 @@ struct SourceProfilerResults {
 	bool hasOutput = false;
 	/* A row has settings time: the page shows the settings column. */
 	bool hasSettings = false;
+	/* A row has GPU memory: the page shows the GPU memory column. */
+	bool hasGpuMemory = false;
 	std::vector<SourceProfilerPluginRow> plugins;
 };
 
@@ -323,6 +342,32 @@ inline bool ReadSettings(const nlohmann::json &object, SourceProfilerTimes &time
 	return ReadCalls(object, "update", times.update) && ReadCalls(object, "properties", times.properties);
 }
 
+/* GPU memory (#6087): the five fields after `prefix`, all or none. */
+inline bool ReadGpuMemory(const nlohmann::json &object, const std::string &prefix,
+			  std::optional<SourceProfilerGpuMemory> &out)
+{
+	const char *names[] = {"bytes", "peak_bytes", "resources", "creates", "destroys"};
+	size_t present = 0;
+	for (const char *name : names) {
+		if (object.contains(prefix + name)) {
+			present++;
+		}
+	}
+	if (present == 0) {
+		return true;
+	}
+	SourceProfilerGpuMemory memory;
+	if (present != 5 || !ReadU64(object, (prefix + "bytes").c_str(), memory.bytes) ||
+	    !ReadU64(object, (prefix + "peak_bytes").c_str(), memory.peakBytes) ||
+	    !ReadU64(object, (prefix + "resources").c_str(), memory.resources) ||
+	    !ReadU64(object, (prefix + "creates").c_str(), memory.creates) ||
+	    !ReadU64(object, (prefix + "destroys").c_str(), memory.destroys)) {
+		return false;
+	}
+	out = memory;
+	return true;
+}
+
 inline bool ReadTimes(const nlohmann::json &object, SourceProfilerTimes &times)
 {
 	return ReadU64(object, "render_avg_ns", times.renderAvgNs) &&
@@ -392,9 +437,11 @@ inline bool ReadPluginLines(const nlohmann::json &lines, SourceProfilerResults &
 		SourceProfilerTimes times;
 		if (!line.is_object() || !ReadString(line, "plugin", plugin) || !ReadTimes(line, times) ||
 		    !ReadQueue(line, false, times) || !ReadAudio(line, false, times) || !ReadAudioFilter(line, times) ||
-		    !ReadEncode(line, times) || !ReadOutput(line, times) || !ReadSettings(line, times)) {
+		    !ReadEncode(line, times) || !ReadOutput(line, times) || !ReadSettings(line, times) ||
+		    !ReadGpuMemory(line, "gpu_mem_", times.gpuMemory)) {
 			return false;
 		}
+		results.hasGpuMemory = results.hasGpuMemory || times.gpuMemory.has_value();
 		results.hasGpu = results.hasGpu || times.gpuAvgNs.has_value();
 		results.hasQueue = results.hasQueue || times.queue.has_value();
 		results.hasAudio = results.hasAudio || times.audio.has_value();
@@ -492,6 +539,46 @@ inline bool ReadSettingsLines(const nlohmann::json &lines, SourceProfilerResults
 	return true;
 }
 
+/* The sources with GPU memory in the run (#6087): name, plugin, the five
+ * values and removed, all required. Each goes on its source's row under
+ * its plugin, or a row of its own when the run has no other values of
+ * it. */
+inline bool ReadGpuMemoryLines(const nlohmann::json &lines, SourceProfilerResults &results,
+			       const std::map<std::string, std::string> &displayNames)
+{
+	for (const nlohmann::json &line : lines) {
+		std::string name;
+		std::string plugin;
+		std::optional<SourceProfilerGpuMemory> memory;
+		bool removed = false;
+		if (!line.is_object() || !ReadString(line, "name", name) || !ReadString(line, "plugin", plugin) ||
+		    !line.contains("bytes") || !ReadGpuMemory(line, "", memory) ||
+		    !ReadBool(line, "removed", removed)) {
+			return false;
+		}
+		results.hasGpuMemory = true;
+		SourceProfilerPluginRow &row = PluginRow(results, plugin, displayNames);
+		SourceProfilerSourceRow *source = nullptr;
+		for (SourceProfilerSourceRow &candidate : row.sources) {
+			if (candidate.name == name && !candidate.encoder && !candidate.output && !candidate.settings &&
+			    !candidate.times.gpuMemory) {
+				source = &candidate;
+				break;
+			}
+		}
+		if (!source) {
+			SourceProfilerSourceRow own;
+			own.name = name;
+			own.gpuMemoryOnly = true;
+			row.sources.push_back(std::move(own));
+			source = &row.sources.back();
+		}
+		source->removed = source->removed || removed;
+		source->times.gpuMemory = memory;
+	}
+	return true;
+}
+
 /* The slowest settings call of a row (#6085), update or get_properties */
 inline uint64_t SettingsMaxNs(const SourceProfilerTimes &times)
 {
@@ -538,6 +625,11 @@ inline SourceProfilerResults SourceProfilerParseResults(const char *json,
 	    (!d::IsArray(object, "settings") || !d::ReadSettingsLines(object["settings"], results, displayNames))) {
 		return {};
 	}
+	/* GPU memory (#6087), only when a source had a resource */
+	if (object.contains("gpu_memory") && (!d::IsArray(object, "gpu_memory") ||
+					      !d::ReadGpuMemoryLines(object["gpu_memory"], results, displayNames))) {
+		return {};
+	}
 	results.valid = true;
 	return results;
 }
@@ -546,6 +638,18 @@ inline SourceProfilerResults SourceProfilerParseResults(const char *json,
 inline std::string SourceProfilerMsText(uint64_t ns)
 {
 	uint64_t hundredths = ns / 10000 + (ns % 10000 >= 5000 ? 1 : 0);
+	std::string fraction = std::to_string(hundredths % 100);
+	if (fraction.size() < 2) {
+		fraction.insert(0, 1, '0');
+	}
+	return std::to_string(hundredths / 100) + "." + fraction;
+}
+
+/* Bytes as MB (1,000,000 bytes) with 2 decimals, rounded down as the exit
+ * totals' "gpu memory" part (#6087): 1048576 -> "1.04". */
+inline std::string SourceProfilerMbText(uint64_t bytes)
+{
+	const uint64_t hundredths = bytes / 10000;
 	std::string fraction = std::to_string(hundredths % 100);
 	if (fraction.size() < 2) {
 		fraction.insert(0, 1, '0');

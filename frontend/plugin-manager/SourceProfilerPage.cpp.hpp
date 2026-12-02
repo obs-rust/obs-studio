@@ -7,6 +7,7 @@ enum Column {
 	ColumnRenderAvg,
 	ColumnRenderMax,
 	ColumnGpuAvg,
+	ColumnGpuMemory,
 	ColumnQueueMax,
 	ColumnDropped,
 	ColumnAudioMax,
@@ -116,12 +117,30 @@ void SetSettings(QTreeWidgetItem *item, const SourceProfilerTimes &times)
 						      QLocale().toString(static_cast<qulonglong>(properties.calls))));
 }
 
+/* GPU memory (#6087): the peak in the run, with the live value, the
+ * resources and the creates and destroys in the tooltip; a row without GPU
+ * resources shows a dash. */
+void SetGpuMemory(QTreeWidgetItem *item, const std::optional<SourceProfilerGpuMemory> &memory)
+{
+	if (!memory) {
+		item->setText(ColumnGpuMemory, QString::fromUtf8("\u2013"));
+		return;
+	}
+	item->setText(ColumnGpuMemory, QString::fromStdString(SourceProfilerMbText(memory->peakBytes)));
+	item->setToolTip(ColumnGpuMemory, QTStr("PluginManager.Performance.GpuMemory.ToolTip")
+						  .arg(QString::fromStdString(SourceProfilerMbText(memory->bytes)),
+						       QLocale().toString(static_cast<qulonglong>(memory->resources)),
+						       QLocale().toString(static_cast<qulonglong>(memory->creates)),
+						       QLocale().toString(static_cast<qulonglong>(memory->destroys))));
+}
+
 void SetTimes(QTreeWidgetItem *item, const SourceProfilerTimes &times)
 {
 	SetAudioFilter(item, times.audioFilter);
 	SetEncode(item, times.encode);
 	SetOutput(item, times.output);
 	SetSettings(item, times);
+	SetGpuMemory(item, times.gpuMemory);
 	item->setText(ColumnRenderAvg, QString::fromStdString(SourceProfilerMsText(times.renderAvgNs)));
 	item->setText(ColumnRenderMax, QString::fromStdString(SourceProfilerMsText(times.renderMaxNs)));
 	/* A row without GPU frames, in a run where other rows have them */
@@ -204,6 +223,21 @@ void ShowFilledColumns(QTreeWidget *table, const SourceProfilerResults &results)
 	table->setColumnHidden(ColumnEncode, !valid || !results.hasEncode);
 	table->setColumnHidden(ColumnOutput, !valid || !results.hasOutput);
 	table->setColumnHidden(ColumnSettings, !valid || !results.hasSettings);
+	table->setColumnHidden(ColumnGpuMemory, !valid || !results.hasGpuMemory);
+}
+
+/* A source with GPU memory but no other values in the run (#6087): its GPU
+ * memory, and a dash in the other columns. */
+void SetGpuMemoryRow(QTreeWidgetItem *child, const SourceProfilerSourceRow &row, const QString &name)
+{
+	child->setText(ColumnName, name);
+	child->setToolTip(ColumnName, QTStr("PluginManager.Performance.GpuMemory.RowToolTip"));
+	const QString dash = QString::fromUtf8("\u2013");
+	for (int column = ColumnRenderAvg; column < ColumnCount; column++) {
+		child->setText(column, dash);
+		child->setTextAlignment(column, Qt::AlignRight | Qt::AlignVCenter);
+	}
+	SetGpuMemory(child, row.times.gpuMemory);
 }
 
 /* A settings row under its plugin (#6085): "(source settings)", "(encoder
@@ -244,6 +278,10 @@ void AddSourceRow(QTreeWidgetItem *parent, const SourceProfilerSourceRow &source
 	}
 	if (source.settings) {
 		SetSettingsRow(child, source, name);
+		return;
+	}
+	if (source.gpuMemoryOnly) {
+		SetGpuMemoryRow(child, source, name);
 		return;
 	}
 	child->setText(ColumnName, name);
@@ -303,6 +341,7 @@ SourceProfilerPage::SourceProfilerPage(std::map<std::string, std::string> names,
 	table->setHeaderLabels(
 		{QTStr("PluginManager.Performance.Column.Plugin"), QTStr("PluginManager.Performance.Column.RenderAvg"),
 		 QTStr("PluginManager.Performance.Column.RenderMax"), QTStr("PluginManager.Performance.Column.GpuAvg"),
+		 QTStr("PluginManager.Performance.Column.GpuMemory"),
 		 QTStr("PluginManager.Performance.Column.QueueMax"), QTStr("PluginManager.Performance.Column.Dropped"),
 		 QTStr("PluginManager.Performance.Column.AudioMax"),
 		 QTStr("PluginManager.Performance.Column.AudioIssues"),
@@ -314,6 +353,7 @@ SourceProfilerPage::SourceProfilerPage(std::map<std::string, std::string> names,
 	header->setToolTip(ColumnRenderAvg, QTStr("PluginManager.Performance.Column.RenderAvg.ToolTip"));
 	header->setToolTip(ColumnRenderMax, QTStr("PluginManager.Performance.Column.RenderMax.ToolTip"));
 	header->setToolTip(ColumnGpuAvg, QTStr("PluginManager.Performance.Column.GpuAvg.ToolTip"));
+	header->setToolTip(ColumnGpuMemory, QTStr("PluginManager.Performance.Column.GpuMemory.ToolTip"));
 	header->setToolTip(ColumnQueueMax, QTStr("PluginManager.Performance.Column.QueueMax.ToolTip"));
 	header->setToolTip(ColumnDropped, QTStr("PluginManager.Performance.Column.Dropped.ToolTip"));
 	header->setToolTip(ColumnAudioMax, QTStr("PluginManager.Performance.Column.AudioMax.ToolTip"));
@@ -336,6 +376,7 @@ SourceProfilerPage::SourceProfilerPage(std::map<std::string, std::string> names,
 		table->header()->setSectionResizeMode(column, QHeaderView::ResizeToContents);
 	}
 	table->setColumnHidden(ColumnGpuAvg, true);
+	table->setColumnHidden(ColumnGpuMemory, true);
 	table->setColumnHidden(ColumnQueueMax, true);
 	table->setColumnHidden(ColumnDropped, true);
 	table->setColumnHidden(ColumnAudioMax, true);
