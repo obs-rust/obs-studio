@@ -173,7 +173,7 @@ jobs:
         if: env.HAS_TOKEN == 'true'
         with:
           job-status: ${{ job.status }}
-          version: 0.9.61
+          version: 0.9.65
           build-cache: false
           save-cache-remote: ${{ github.ref == 'refs/heads/master' }}
       # The conflict resolver: the clud agent, unattended, on DeepSeek Flash
