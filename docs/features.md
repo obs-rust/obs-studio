@@ -485,6 +485,11 @@ not get a line.
   pictures decode side by side and appear a moment after the window. On an
   i7-8700K, seven Image sources used to hold startup back 570 ms. Slideshow
   pictures still load as before. *All*, 2026-12-01.
+- **Themes build the main window faster.** The theme's base font is set
+  once for the whole app instead of on every widget through the
+  stylesheet, and the window looks the same. With Yami Grey on an
+  i7-8700K the main window is built in about 35 ms instead of 330 to
+  700 ms. *All*, 2026-12-01.
 
 - **Volume meters repaint only when they change.** The audio mixer's meters
   no longer repaint 60 times a second while the mixer is hidden, OBS is
