@@ -19,7 +19,7 @@ Plugin Manager → Performance says: "Measuring adds about 2% CPU time, about 5%
 | CPU run | +1.5 % | the graphics thread: 0.7 ms per frame for 104 profiled sources and filters |
 | CPU and GPU run | +4.7 % | the same, plus the GPU encode thread |
 
-No window had late frames. The cost grows with the number of sources and filters: on a scene with 10 sources and no filters, it was below what 5-minute windows can show. On macOS (Metal), GPU timing makes the measured CPU render times about three times those of a CPU run.
+No window had late frames. The cost grows with the number of sources and filters: on a scene with 10 sources and no filters, it was below what 5-minute windows can show. On macOS (OpenGL on Apple silicon), GPU timing makes the measured CPU render times about three times those of a CPU run.
 
 ## What it writes to the log
 
