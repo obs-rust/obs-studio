@@ -10,6 +10,17 @@ The app turns it on only with a **run** (below): Plugin Manager → Performance,
 
 libobs also keeps `source_profiler_enable()` and `source_profiler_gpu_enable()` (the upstream API) for code that turns the profiler on for the whole session. The profiler is on while that setting or an active run asks for it, and GPU timing likewise. A run does not change the setting. When a run ends, the profiler goes back to what the setting asks for. A change applies at the next frame.
 
+## Cost
+
+Plugin Manager → Performance says: "Measuring adds about 2% CPU time, about 5% with GPU time" (#6089). The numbers come from one measurement on Linux (OpenGL, NVIDIA RTX 3060, master e95279b9cf): one OBS start, 5 minutes per window, profiler off, CPU run, CPU and GPU run, profiler off again. The scene had 26 sources (media, image, text, color, NDI) with 76 video and audio filters, an NVENC recording, a 4K canvas and 1080p25 output.
+
+| Window | Added CPU (of OBS's total) | Where |
+|---|---|---|
+| CPU run | +1.5 % | the graphics thread: 0.7 ms per frame for 104 profiled sources and filters |
+| CPU and GPU run | +4.7 % | the same, plus the GPU encode thread |
+
+No window had late frames. The cost grows with the number of sources and filters: on a scene with 10 sources and no filters, it was below what 5-minute windows can show. On macOS (OpenGL on Apple silicon), GPU timing makes the measured CPU render times about three times those of a CPU run.
+
 ## What it writes to the log
 
 - One line when a run starts and one when it ends (#5956): `Source profiler run: started (300 s, CPU)` (or `until stopped`, `CPU and GPU`), then `… stopped after N profiled frames`, `… finished after N profiled frames` or `… stopped at shutdown after N profiled frames`. A start that fails, or a stop without an active run, writes nothing.

@@ -584,7 +584,8 @@ not get a line.
   measures for a set time or until Stop, and shows each plugin's render
   and tick time per frame and late frames, with its sources under it. A
   run that obs-websocket or obs-mcp started shows there too. Each option
-  and column has a tooltip. *All*, pending merge. Issue
+  and column has a tooltip. The page says what measuring costs: about 2 %
+  CPU time, about 5 % with GPU time (#6089). *All*, pending merge. Issue
   [#5952](https://github.com/obs-rust/obs-studio/issues/5952).
 - **Profiler runs in the log.** Each source profiler run writes one line
   when it starts (its duration or "until stopped", and CPU or CPU and
