@@ -3260,6 +3260,76 @@ extern char *source_profiler_run_results_json(void);
  * profiler through FFI, and the cmocka test of the script owner (#5906). Not
  * public API; obs.h stays upstream's. */
 EXPORT const char *obs_source_get_owner_mod_name(const obs_source_t *source);
+
+/* The time in the update and get_properties callbacks (#6085) */
+enum source_profiler_settings_call {
+	SOURCE_PROFILER_SETTINGS_UPDATE,
+	SOURCE_PROFILER_SETTINGS_PROPERTIES,
+};
+
+/* The object kind of a settings call, in the order the run results sort
+ * them */
+enum source_profiler_settings_object {
+	SOURCE_PROFILER_SETTINGS_SOURCE,
+	SOURCE_PROFILER_SETTINGS_ENCODER,
+	SOURCE_PROFILER_SETTINGS_OUTPUT,
+};
+
+/* One update or get_properties call of an object took ns. While the source
+ * profiler measures, it goes to the plugin's session totals and to the
+ * active run. plugin NULL is libobs ("core"). Any thread. */
+extern void source_profiler_settings_call(enum source_profiler_settings_call call,
+					  enum source_profiler_settings_object object, const char *name,
+					  const char *plugin, uint64_t ns);
+
+/* The start of a timed settings call: 0 while the source profiler does not
+ * measure, so the end does nothing */
+static inline uint64_t obs_settings_profiler_begin(void)
+{
+	return source_profiler_measures_filters() ? os_gettime_ns() : 0;
+}
+
+/* The end of a timed settings call of a source, an encoder or an output */
+static inline void obs_source_settings_profiler_end(const obs_source_t *source,
+						    enum source_profiler_settings_call call, uint64_t start)
+{
+	if (start)
+		source_profiler_settings_call(call, SOURCE_PROFILER_SETTINGS_SOURCE, source->context.name,
+					      obs_source_get_owner_mod_name(source), os_gettime_ns() - start);
+}
+
+static inline const char *obs_settings_profiler_plugin(const struct obs_context_data *context)
+{
+	const obs_module_t *owner = obs_context_owner(context);
+	return owner ? owner->mod_name : NULL;
+}
+
+static inline void obs_encoder_settings_profiler_end(const obs_encoder_t *encoder,
+						     enum source_profiler_settings_call call, uint64_t start)
+{
+	if (start)
+		source_profiler_settings_call(call, SOURCE_PROFILER_SETTINGS_ENCODER, encoder->context.name,
+					      obs_settings_profiler_plugin(&encoder->context),
+					      os_gettime_ns() - start);
+}
+
+static inline void obs_output_settings_profiler_end(const obs_output_t *output,
+						    enum source_profiler_settings_call call, uint64_t start)
+{
+	if (start)
+		source_profiler_settings_call(call, SOURCE_PROFILER_SETTINGS_OUTPUT, output->context.name,
+					      obs_settings_profiler_plugin(&output->context),
+					      os_gettime_ns() - start);
+}
+
+/* The timing of the get_properties calls of the Rust properties exports
+ * (#6085), in the properties field adapters: the start is 0 while the
+ * profiler does not measure */
+extern uint64_t obs_settings_profiler_start(void);
+extern void obs_source_properties_profiler_end(const obs_source_t *source, uint64_t start);
+extern void obs_encoder_properties_profiler_end(const obs_encoder_t *encoder, uint64_t start);
+extern void obs_output_properties_profiler_end(const obs_output_t *output, uint64_t start);
+
 /* The name a script registered for the type, or NULL (#5906). Declared off
  * the public header: it stays a fork-internal entry point, and obs-scripting
  * is a shared library that still needs the symbol exported. */

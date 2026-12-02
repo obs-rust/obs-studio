@@ -486,7 +486,10 @@ void obs_encoder_update(obs_encoder_t *encoder, obs_data_t *settings)
 		return;
 
 	if (!encoder_active(encoder)) {
+		/* Timed for the source profiler (#6085) */
+		const uint64_t start = obs_settings_profiler_begin();
 		encoder->info.update(encoder->context.data, encoder->context.settings);
+		obs_encoder_settings_profiler_end(encoder, SOURCE_PROFILER_SETTINGS_UPDATE, start);
 		return;
 	}
 
@@ -1110,7 +1113,11 @@ bool do_encode(struct obs_encoder *encoder, struct encoder_frame *frame, const u
 
 	if (encoder->reconfigure_requested) {
 		encoder->reconfigure_requested = false;
+		/* Timed for the source profiler (#6085), outside the encode
+		 * time */
+		const uint64_t start = obs_settings_profiler_begin();
 		encoder->info.update(encoder->context.data, encoder->context.settings);
+		obs_encoder_settings_profiler_end(encoder, SOURCE_PROFILER_SETTINGS_UPDATE, start);
 	}
 
 	struct obs_encoder_packet_timebase timebase = obs_encoder_packet_ts_timebase(

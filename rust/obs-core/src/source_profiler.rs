@@ -597,8 +597,6 @@ pub fn results_json(results: &RunResults) -> String {
     )
 }
 
-/// The output fields (#6057): the time per profiled frame, the slowest call
-/// in ns, and the calls.
 /// One settings callback's fields (#6085): the time in ns over the run
 /// (not per frame: the calls are rare), the slowest call, and the calls.
 fn settings_json(prefix: &str, t: &EncodeTotal) -> String {
@@ -623,6 +621,8 @@ const fn settings_total(total: &mut PluginTotal, call: SettingsCall) -> &mut Opt
     }
 }
 
+/// The output fields (#6057): the time per profiled frame, the slowest call
+/// in ns, and the calls.
 fn output_json(o: &EncodeTotal, frames: u64) -> String {
     format!(
         ",\"output_ns\":{},\"output_max_ns\":{},\"output_calls\":{}",

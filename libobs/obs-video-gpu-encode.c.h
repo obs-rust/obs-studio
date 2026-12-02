@@ -147,7 +147,11 @@ static void *gpu_encode_thread(void *data)
 
 			if (encoder->reconfigure_requested) {
 				encoder->reconfigure_requested = false;
+				/* Timed for the source profiler (#6085), outside
+				 * the encode time */
+				const uint64_t start = obs_settings_profiler_begin();
 				encoder->info.update(encoder->context.data, encoder->context.settings);
+				obs_encoder_settings_profiler_end(encoder, SOURCE_PROFILER_SETTINGS_UPDATE, start);
 			}
 
 			if (!encoder->start_ts) {

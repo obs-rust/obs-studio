@@ -26,10 +26,34 @@ unsafe extern "C" {
     fn obs_data_release(settings: *mut c_void);
     fn obs_properties_apply_settings(props: *mut c_void, settings: *mut c_void);
     fn blog(level: i32, format: *const c_char, ...);
+    fn obs_settings_profiler_start() -> u64;
+    fn obs_encoder_properties_profiler_end(encoder: *const c_void, start: u64);
 }
 
 // Private borrowed host; only the unsafe constructors below can create it.
-struct CProperties(PropertiesFields);
+// The encoder is the one whose get_properties call the source profiler
+// times (#6085); null for a query by type.
+struct CProperties(PropertiesFields, *const c_void);
+
+impl CProperties {
+    /// The start of a timed instance call (#6085): 0 for a query by type or
+    /// while the profiler does not measure.
+    fn profiler_start(&self, instance: bool) -> u64 {
+        if instance && !self.1.is_null() {
+            // SAFETY: plain C call, no arguments.
+            unsafe { obs_settings_profiler_start() }
+        } else {
+            0
+        }
+    }
+
+    fn profiler_end(&self, start: u64) {
+        if start != 0 {
+            // SAFETY: the encoder is live for the properties call.
+            unsafe { obs_encoder_properties_profiler_end(self.1, start) };
+        }
+    }
+}
 impl Host for CProperties {
     type Settings = *mut c_void;
     type Properties = *mut c_void;
@@ -67,8 +91,11 @@ impl Host for CProperties {
         } else {
             core::ptr::null_mut()
         };
+        let start = self.profiler_start(instance);
         // SAFETY: core dispatch checks presence and the host borrows live plugin data.
-        unsafe { self.0.properties.expect("selected callback")(data) }
+        let props = unsafe { self.0.properties.expect("selected callback")(data) };
+        self.profiler_end(start);
+        props
     }
     fn properties2(&self, instance: bool) -> *mut c_void {
         let data = if instance {
@@ -76,8 +103,12 @@ impl Host for CProperties {
         } else {
             core::ptr::null_mut()
         };
+        let start = self.profiler_start(instance);
         // SAFETY: core dispatch checks presence and these pointers belong to the table.
-        unsafe { self.0.properties2.expect("selected callback")(data, self.0.type_data) }
+        let props =
+            unsafe { self.0.properties2.expect("selected callback")(data, self.0.type_data) };
+        self.profiler_end(start);
+        props
     }
     fn apply(&self, props: &*mut c_void, settings: *mut c_void) {
         // SAFETY: callback result and settings obey the libobs contract, including NULL.
@@ -99,9 +130,10 @@ pub unsafe extern "C" fn obs_get_encoder_properties(id: *const c_char) -> *mut c
         None
     } else {
         // SAFETY: lookup returned a live info table; the adapter only projects fields.
-        Some(CProperties(unsafe {
-            obs_encoder_properties_type_fields(info)
-        }))
+        Some(CProperties(
+            unsafe { obs_encoder_properties_type_fields(info) },
+            core::ptr::null(),
+        ))
     };
     construct(host.as_ref(), false)
 }
@@ -121,9 +153,10 @@ pub unsafe extern "C" fn obs_encoder_properties(encoder: *const c_void) -> *mut 
         None
     } else {
         // SAFETY: caller guarantees a live encoder; NULL was checked before field access.
-        Some(CProperties(unsafe {
-            obs_encoder_properties_instance_fields(encoder)
-        }))
+        Some(CProperties(
+            unsafe { obs_encoder_properties_instance_fields(encoder) },
+            encoder,
+        ))
     };
     construct(host.as_ref(), true)
 }

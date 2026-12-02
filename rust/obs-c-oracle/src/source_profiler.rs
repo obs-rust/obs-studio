@@ -72,6 +72,15 @@ unsafe extern "C" {
     pub fn oracle_source_profiler_free();
     pub fn oracle_source_profiler_run_start(gpu: bool, seconds: u32) -> bool;
     pub fn oracle_source_profiler_run_stop();
+    /// One settings call (#6085): `call` 0 update, 1 properties; `object`
+    /// 0 source, 1 encoder, 2 output.
+    pub fn oracle_source_profiler_settings_call(
+        call: core::ffi::c_int,
+        object: core::ffi::c_int,
+        name: *const core::ffi::c_char,
+        plugin: *const core::ffi::c_char,
+        ns: u64,
+    );
     pub fn oracle_sp_run_finished() -> usize;
     pub fn oracle_sp_run_json(results: bool, out: *mut core::ffi::c_char, cap: usize) -> usize;
     pub fn oracle_sp_source_name(source: *const c_void) -> *const core::ffi::c_char;

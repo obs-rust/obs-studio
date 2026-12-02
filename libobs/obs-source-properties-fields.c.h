@@ -18,3 +18,13 @@ struct obs_source_properties_fields obs_source_properties_instance_fields(const 
 	fields.settings = &source->context.settings;
 	return fields;
 }
+
+uint64_t obs_settings_profiler_start(void)
+{
+	return obs_settings_profiler_begin();
+}
+
+void obs_source_properties_profiler_end(const obs_source_t *source, uint64_t start)
+{
+	obs_source_settings_profiler_end(source, SOURCE_PROFILER_SETTINGS_PROPERTIES, start);
+}

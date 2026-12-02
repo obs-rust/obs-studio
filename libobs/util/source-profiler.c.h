@@ -224,8 +224,18 @@ struct plugin_total {
 	uint64_t output_ns;
 	uint64_t output_calls;
 	uint64_t output_max_ns;
-	/* A sample of the plugin was collected, or one of its encoders or
-	 * outputs had calls: it gets a line */
+	/* The time in its objects' update and get_properties calls (#6085):
+	 * the ns and the calls summed, the slowest call; a callback with
+	 * calls has fields */
+	uint64_t update_ns;
+	uint64_t update_calls;
+	uint64_t update_max_ns;
+	uint64_t properties_ns;
+	uint64_t properties_calls;
+	uint64_t properties_max_ns;
+	/* A sample of the plugin was collected, one of its encoders or
+	 * outputs had calls, or one of its objects had a settings call: it
+	 * gets a line */
 	bool seen;
 	/* The sums of the frame being collected */
 	uint64_t frame_render;
@@ -378,6 +388,38 @@ struct call_list {
 
 static struct call_list encoder_calls = {.kind = CALL_ENCODER};
 static struct call_list output_calls = {.kind = CALL_OUTPUT};
+
+/* One settings callback's calls (#6085): the ns summed, the calls, the
+ * slowest call */
+struct settings_time {
+	uint64_t ns;
+	uint64_t calls;
+	uint64_t max_ns;
+};
+
+/* A plugin's settings calls (#6085). They come from any thread, so they are
+ * kept apart from the collection's totals (the video thread's), under
+ * run_mutex, and merged into the plugin lists when those are written. */
+struct settings_plugin {
+	char *plugin;
+	struct settings_time update;
+	struct settings_time properties;
+};
+
+/* An object with settings calls in a run (#6085), by kind, name and plugin */
+struct run_settings {
+	enum source_profiler_settings_object object;
+	char *name;
+	char *plugin;
+	struct settings_time update;
+	struct settings_time properties;
+};
+
+/* The session's and the run's plugins, and the run's objects, under
+ * run_mutex */
+static DARRAY(struct settings_plugin) settings_session;
+static DARRAY(struct settings_plugin) settings_run;
+static DARRAY(struct run_settings) run_settings_rows;
 static void run_clear(void);
 static void call_states_clear(struct call_list *list);
 static void call_items_free(struct call_list *list);
@@ -635,6 +677,64 @@ bool source_profiler_measures_filters(void)
 	return os_atomic_load_bool(&enable_next);
 }
 
+static void settings_time_add(struct settings_time *time, uint64_t ns)
+{
+	time->ns += ns;
+	time->calls++;
+	if (ns > time->max_ns)
+		time->max_ns = ns;
+}
+
+/* The plugin's entry in a list of settings_plugin, created at its first
+ * call (#6085) */
+static struct settings_plugin *settings_plugin_slot(void *plugins_darray, const char *plugin)
+{
+	DARRAY(struct settings_plugin) *plugins = plugins_darray;
+	for (size_t i = 0; i < plugins->num; i++) {
+		if (strcmp(plugins->array[i].plugin, plugin) == 0)
+			return &plugins->array[i];
+	}
+	struct settings_plugin *slot = da_push_back_new(*plugins);
+	slot->plugin = bstrdup(plugin);
+	return slot;
+}
+
+/* One update or get_properties call of an object took ns (#6085). While the
+ * profiler measures, it goes to the plugin's session totals and to the
+ * active run. Any thread. */
+void source_profiler_settings_call(enum source_profiler_settings_call call,
+				   enum source_profiler_settings_object object, const char *name, const char *plugin,
+				   uint64_t ns)
+{
+	if (!source_profiler_measures_filters())
+		return;
+	const char *mod = plugin ? plugin : "core";
+	const char *label = name ? name : "";
+	const bool update = call == SOURCE_PROFILER_SETTINGS_UPDATE;
+
+	pthread_mutex_lock(&run_mutex);
+	struct settings_plugin *total = settings_plugin_slot(&settings_session, mod);
+	settings_time_add(update ? &total->update : &total->properties, ns);
+	if (run_is_active) {
+		total = settings_plugin_slot(&settings_run, mod);
+		settings_time_add(update ? &total->update : &total->properties, ns);
+		struct run_settings *row = NULL;
+		for (size_t i = 0; i < run_settings_rows.num && !row; i++) {
+			struct run_settings *r = &run_settings_rows.array[i];
+			if (r->object == object && strcmp(r->name, label) == 0 && strcmp(r->plugin, mod) == 0)
+				row = r;
+		}
+		if (!row) {
+			row = da_push_back_new(run_settings_rows);
+			row->object = object;
+			row->name = bstrdup(label);
+			row->plugin = bstrdup(mod);
+		}
+		settings_time_add(update ? &row->update : &row->properties, ns);
+	}
+	pthread_mutex_unlock(&run_mutex);
+}
+
 void source_profiler_frame_begin(void)
 {
 	if (!sp_enabled && enable_next)
@@ -875,6 +975,15 @@ static void totals_set_clear(struct totals_set *set)
 	set->frames = 0;
 }
 
+/* A list of settings_plugin, freed (#6085) */
+static void settings_plugins_free(void *plugins_darray)
+{
+	DARRAY(struct settings_plugin) *plugins = plugins_darray;
+	for (size_t i = 0; i < plugins->num; i++)
+		bfree(plugins->array[i].plugin);
+	da_free(*plugins);
+}
+
 /* The run's data, under run_mutex */
 static void run_clear(void)
 {
@@ -903,6 +1012,12 @@ static void run_clear(void)
 			bfree(call);
 		}
 	}
+	settings_plugins_free(&settings_run);
+	for (size_t i = 0; i < run_settings_rows.num; i++) {
+		bfree(run_settings_rows.array[i].name);
+		bfree(run_settings_rows.array[i].plugin);
+	}
+	da_free(run_settings_rows);
 }
 
 /* The session totals and the run (the oracle's reset calls this too) */
@@ -910,6 +1025,7 @@ static void plugin_totals_clear(void)
 {
 	totals_set_clear(&session_totals);
 	pthread_mutex_lock(&run_mutex);
+	settings_plugins_free(&settings_session);
 	run_clear();
 	run_is_active = false;
 	run_with_gpu = false;
@@ -1222,20 +1338,79 @@ static void sorted_plugins(const struct totals_set *set, void *order_darray)
 	}
 }
 
+/* A set's slots with a list of settings_plugin merged in by plugin
+ * (#6085): a plugin with settings calls is seen, also without sources. The
+ * slots borrow the strings; free them with da_free(out->slots). */
+static void settings_merge(const struct totals_set *set, const void *plugins_darray, struct totals_set *out)
+{
+	const DARRAY(struct settings_plugin) *plugins = plugins_darray;
+	out->frames = set->frames;
+	da_copy(out->slots, set->slots);
+	for (size_t i = 0; i < plugins->num; i++) {
+		const struct settings_plugin *settings = &plugins->array[i];
+		struct plugin_total *total = NULL;
+		for (size_t j = 0; j < out->slots.num && !total; j++) {
+			if (strcmp(out->slots.array[j].plugin, settings->plugin) == 0)
+				total = &out->slots.array[j];
+		}
+		if (!total) {
+			total = da_push_back_new(out->slots);
+			total->plugin = settings->plugin;
+		}
+		total->seen = true;
+		total->update_ns = settings->update.ns;
+		total->update_calls = settings->update.calls;
+		total->update_max_ns = settings->update.max_ns;
+		total->properties_ns = settings->properties.ns;
+		total->properties_calls = settings->properties.calls;
+		total->properties_max_ns = settings->properties.max_ns;
+	}
+}
+
 /* Milliseconds with two decimals, rounded down */
 #define TOTALS_MS(ns) ((ns) / 10000) / 100, ((ns) / 10000) % 100
+
+/* The settings part of a totals line (#6085): calls and the slowest call,
+ * not per frame; each callback only when it had calls */
+static void settings_part(char *out, size_t size, const struct plugin_total *total)
+{
+	out[0] = 0;
+	char update[64] = "";
+	char properties[64] = "";
+	if (total->update_calls)
+		snprintf(update, sizeof(update), "update %" PRIu64 " call%s, max %" PRIu64 ".%02" PRIu64 " ms",
+			 total->update_calls, total->update_calls == 1 ? "" : "s", TOTALS_MS(total->update_max_ns));
+	if (total->properties_calls)
+		snprintf(properties, sizeof(properties),
+			 "properties %" PRIu64 " call%s, max %" PRIu64 ".%02" PRIu64 " ms", total->properties_calls,
+			 total->properties_calls == 1 ? "" : "s", TOTALS_MS(total->properties_max_ns));
+	if (update[0] || properties[0])
+		snprintf(out, size, ", settings: %s%s%s", update, update[0] && properties[0] ? "; " : "",
+			 properties);
+}
 
 /* The totals block, one blog() per line, then the totals are cleared. */
 static void plugin_totals_write(void)
 {
+	/* The settings calls (#6085), taken under run_mutex: they come from
+	 * any thread */
+	DARRAY(struct settings_plugin) settings = {0};
+	pthread_mutex_lock(&run_mutex);
+	settings.da = settings_session.da;
+	memset(&settings_session, 0, sizeof(settings_session));
+	pthread_mutex_unlock(&run_mutex);
+
 	const uint64_t frames = session_totals.frames;
 	if (!frames) {
+		settings_plugins_free(&settings);
 		totals_set_clear(&session_totals);
 		return;
 	}
 
+	struct totals_set merged = {0};
+	settings_merge(&session_totals, &settings, &merged);
 	DARRAY(const struct plugin_total *) order = {0};
-	sorted_plugins(&session_totals, &order);
+	sorted_plugins(&merged, &order);
 
 	bool any_gpu = false;
 	for (size_t i = 0; i < order.num; i++)
@@ -1293,15 +1468,20 @@ static void plugin_totals_write(void)
 			snprintf(outputs, sizeof(outputs),
 				 ", outputs: %" PRIu64 ".%02" PRIu64 " ms per frame (max %" PRIu64 ".%02" PRIu64 " ms)",
 				 TOTALS_MS(total->output_ns / frames), TOTALS_MS(total->output_max_ns));
+		/* The settings calls (#6085), when an object had one */
+		char settings_text[160];
+		settings_part(settings_text, sizeof(settings_text), total);
 		snprintf(line, sizeof(line),
 			 "  %s: render %" PRIu64 ".%02" PRIu64 " ms per frame (max %" PRIu64 ".%02" PRIu64
-			 " ms)%s, tick %" PRIu64 ".%02" PRIu64 " ms per frame, %" PRIu64 " late frame%s%s%s%s%s%s",
+			 " ms)%s, tick %" PRIu64 ".%02" PRIu64 " ms per frame, %" PRIu64 " late frame%s%s%s%s%s%s%s",
 			 total->plugin, TOTALS_MS(render), TOTALS_MS(total->render_max), gpu, TOTALS_MS(tick),
 			 total->late_frames, total->late_frames == 1 ? "" : "s", queue, audio, filters, encoders,
-			 outputs);
+			 outputs, settings_text);
 		blog(LOG_INFO, "%s", line);
 	}
 	da_free(order);
+	da_free(merged.slots);
+	settings_plugins_free(&settings);
 	totals_set_clear(&session_totals);
 }
 
@@ -1417,6 +1597,36 @@ static void json_cat_output(struct dstr *out, uint64_t ns, uint64_t frames, uint
 	json_cat_u64(out, ",\"output_ns\":", frames ? ns / frames : 0);
 	json_cat_u64(out, ",\"output_max_ns\":", max_ns);
 	json_cat_u64(out, ",\"output_calls\":", calls);
+}
+
+/* One settings callback's fields (#6085): the time in ns over the run (not
+ * per frame: the calls are rare), the slowest call, and the calls */
+static void json_cat_settings(struct dstr *out, const char *prefix, uint64_t ns, uint64_t max_ns, uint64_t calls)
+{
+	char key[48];
+	snprintf(key, sizeof(key), ",\"%s_ns\":", prefix);
+	json_cat_u64(out, key, ns);
+	snprintf(key, sizeof(key), ",\"%s_max_ns\":", prefix);
+	json_cat_u64(out, key, max_ns);
+	snprintf(key, sizeof(key), ",\"%s_calls\":", prefix);
+	json_cat_u64(out, key, calls);
+}
+
+/* Highest time in both callbacks first, then by name, plugin and kind
+ * (#6085) */
+static bool run_settings_before(const struct run_settings *a, const struct run_settings *b)
+{
+	const uint64_t a_ns = a->update.ns + a->properties.ns;
+	const uint64_t b_ns = b->update.ns + b->properties.ns;
+	if (a_ns != b_ns)
+		return a_ns > b_ns;
+	const int name = strcmp(a->name, b->name);
+	if (name)
+		return name < 0;
+	const int plugin = strcmp(a->plugin, b->plugin);
+	if (plugin)
+		return plugin < 0;
+	return a->object < b->object;
 }
 
 /* Highest time first, then by name and plugin (#6046, #6057) */
@@ -1562,6 +1772,42 @@ static void json_cat_calls(struct dstr *json, const struct call_list *list, uint
 	dstr_cat_ch(json, ']');
 }
 
+/* The objects with settings calls in the run (#6085), sorted, under
+ * run_mutex; nothing without one */
+static void json_cat_settings_rows(struct dstr *json)
+{
+	static const char *const kinds[] = {"source", "encoder", "output"};
+	if (!run_settings_rows.num)
+		return;
+	DARRAY(const struct run_settings *) rows = {0};
+	for (size_t i = 0; i < run_settings_rows.num; i++) {
+		const struct run_settings *row = &run_settings_rows.array[i];
+		size_t at = rows.num;
+		while (at > 0 && run_settings_before(row, rows.array[at - 1]))
+			at--;
+		da_insert(rows, at, &row);
+	}
+	dstr_cat(json, ",\"settings\":[");
+	for (size_t i = 0; i < rows.num; i++) {
+		const struct run_settings *row = rows.array[i];
+		if (i)
+			dstr_cat_ch(json, ',');
+		dstr_cat(json, "{\"name\":");
+		json_cat_string(json, row->name);
+		dstr_cat(json, ",\"plugin\":");
+		json_cat_string(json, row->plugin);
+		dstr_cat(json, ",\"type\":\"");
+		dstr_cat(json, kinds[row->object]);
+		dstr_cat_ch(json, '"');
+		json_cat_settings(json, "update", row->update.ns, row->update.max_ns, row->update.calls);
+		json_cat_settings(json, "properties", row->properties.ns, row->properties.max_ns,
+				  row->properties.calls);
+		dstr_cat_ch(json, '}');
+	}
+	da_free(rows);
+	dstr_cat_ch(json, ']');
+}
+
 char *source_profiler_run_results_json(void)
 {
 	struct dstr json = {0};
@@ -1571,8 +1817,11 @@ char *source_profiler_run_results_json(void)
 	json_cat_u64(&json, ",\"frames\":", frames);
 	dstr_cat(&json, ",\"plugins\":[");
 
+	/* With the run's settings calls (#6085) */
+	struct totals_set merged = {0};
+	settings_merge(&run_totals, &settings_run, &merged);
 	DARRAY(const struct plugin_total *) plugins = {0};
-	sorted_plugins(&run_totals, &plugins);
+	sorted_plugins(&merged, &plugins);
 	for (size_t i = 0; i < plugins.num; i++) {
 		const struct plugin_total *total = plugins.array[i];
 		if (i)
@@ -1599,9 +1848,16 @@ char *source_profiler_run_results_json(void)
 			json_cat_encode(&json, total->encode_ns, frames, total->encode_max_ns, total->encode_calls);
 		if (total->has_output)
 			json_cat_output(&json, total->output_ns, frames, total->output_max_ns, total->output_calls);
+		if (total->update_calls)
+			json_cat_settings(&json, "update", total->update_ns, total->update_max_ns,
+					  total->update_calls);
+		if (total->properties_calls)
+			json_cat_settings(&json, "properties", total->properties_ns, total->properties_max_ns,
+					  total->properties_calls);
 		dstr_cat_ch(&json, '}');
 	}
 	da_free(plugins);
+	da_free(merged.slots);
 
 	dstr_cat(&json, "],\"sources\":[");
 	DARRAY(const struct run_source *) sources = {0};
@@ -1644,6 +1900,7 @@ char *source_profiler_run_results_json(void)
 	 * calls in the run */
 	json_cat_calls(&json, &encoder_calls, frames);
 	json_cat_calls(&json, &output_calls, frames);
+	json_cat_settings_rows(&json);
 	pthread_mutex_unlock(&run_mutex);
 	dstr_cat_ch(&json, '}');
 	return json.array;

@@ -17,8 +17,12 @@ unsafe extern "C" {
     fn obs_data_release(data: *mut c_void);
     fn obs_properties_apply_settings(props: *mut c_void, data: *mut c_void);
     fn blog(level: c_int, format: *const c_char, ...);
+    fn obs_settings_profiler_start() -> u64;
+    fn obs_output_properties_profiler_end(output: *const c_void, start: u64);
 }
-struct CHost;
+/// The output whose get_properties call the source profiler times (#6085);
+/// null for a query by type.
+struct CHost(*const c_void);
 impl Host for CHost {
     type Info = Fields;
     type Data = *mut c_void;
@@ -37,9 +41,21 @@ impl Host for CHost {
         info.properties.is_some()
     }
     fn properties(&self, info: Fields, data: Option<Self::Data>) -> Self::Props {
+        let timed = data.is_some() && !self.0.is_null();
+        let start = if timed {
+            // SAFETY: plain C call, no arguments.
+            unsafe { obs_settings_profiler_start() }
+        } else {
+            0
+        };
         // SAFETY: safe orchestration calls this only after has_properties; plugin
         // data is borrowed from the live instance, or null for type queries.
-        unsafe { info.properties.unwrap()(data.unwrap_or_default()) }
+        let props = unsafe { info.properties.unwrap()(data.unwrap_or_default()) };
+        if start != 0 {
+            // SAFETY: the output is live for the properties call (#6085).
+            unsafe { obs_output_properties_profiler_end(self.0, start) };
+        }
+        props
     }
     fn apply(&self, props: &Self::Props, data: Self::Data) {
         // SAFETY: libobs permits a null properties result and borrows settings.
@@ -71,14 +87,15 @@ unsafe fn find(id: *const c_char) -> Option<Fields> {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn obs_output_defaults(id: *const c_char) -> *mut c_void {
     // SAFETY: forwards the caller's readable identifier.
-    properties_core::defaults(&CHost, unsafe { find(id) }).unwrap_or_default()
+    properties_core::defaults(&CHost(core::ptr::null()), unsafe { find(id) }).unwrap_or_default()
 }
 /// # Safety
 /// `id` is null or a readable NUL-terminated output identifier.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn obs_get_output_properties(id: *const c_char) -> *mut c_void {
     // SAFETY: forwards the caller's readable identifier.
-    properties_core::type_properties(&CHost, unsafe { find(id) }).unwrap_or_default()
+    properties_core::type_properties(&CHost(core::ptr::null()), unsafe { find(id) })
+        .unwrap_or_default()
 }
 /// # Safety
 /// `output` is null or a live output with live plugin data and settings.
@@ -91,5 +108,5 @@ pub unsafe extern "C" fn obs_output_properties(output: *const c_void) -> *mut c_
         let fields = unsafe { obs_output_properties_instance_fields(output) };
         Some((fields, fields.data, fields.settings))
     };
-    properties_core::properties(&CHost, fields).unwrap_or_default()
+    properties_core::properties(&CHost(output), fields).unwrap_or_default()
 }
