@@ -91,6 +91,10 @@ static size_t http_header(char *buffer, size_t size, size_t nitems, void *info_p
 			if (p)
 				*p = 0;
 
+			/* A redirect or an interim response handles the header
+			 * more than once: the last one wins, the earlier ones
+			 * must not leak (#6076). */
+			bfree(info->etag_remote);
 			info->etag_remote = etag_clean;
 		}
 	}
@@ -126,6 +130,13 @@ static bool do_http_request(struct update_info *info, const char *url, long *res
 		// We only care about headers from the main package file
 		curl_easy_setopt(info->curl, CURLOPT_HEADERFUNCTION, http_header);
 		curl_easy_setopt(info->curl, CURLOPT_HEADERDATA, info);
+	} else {
+		/* A payload file's response is not the package: its ETag
+		 * must not replace the one the package request saved (nor
+		 * leak on the way there, #6076). The option stays set on
+		 * the curl handle between requests. */
+		curl_easy_setopt(info->curl, CURLOPT_HEADERFUNCTION, NULL);
+		curl_easy_setopt(info->curl, CURLOPT_HEADERDATA, NULL);
 	}
 
 	code = curl_easy_perform(info->curl);

@@ -9,6 +9,8 @@
 #include <setjmp.h>
 #include <cmocka.h>
 
+#include <stdlib.h>
+#include <stdio.h>
 #include <string.h>
 #include <unistd.h>
 #include <netinet/in.h>
@@ -232,12 +234,134 @@ static void successful_download_reaches_confirm(void **state)
 	assert_true(u.done_success);
 	bfree(u.data);
 }
+/* #6076: a package update downloads one file per entry, each response with
+ * its own ETag. The header handler only belongs to the package request; when
+ * it stayed installed for the payloads, each payload ETag replaced the
+ * package's and the previous string was lost. */
+struct package_server {
+	int fd;
+	unsigned short port;
+};
+
+static bool request_path(const char *req, char *path, size_t size)
+{
+	const char *start = strstr(req, "GET ");
+	if (!start)
+		return false;
+	start += 4;
+	const char *end = strchr(start, ' ');
+	if (!end)
+		return false;
+	size_t len = (size_t)(end - start);
+	if (len >= size)
+		return false;
+	memcpy(path, start, len);
+	path[len] = 0;
+	return true;
+}
+
+static void *serve_package(void *data)
+{
+	struct package_server *s = data;
+
+	/* The package, then its two files, one connection each. */
+	for (int i = 0; i < 3; i++) {
+		int client = accept(s->fd, NULL, NULL);
+		if (client < 0)
+			return NULL;
+
+		char req[4096];
+		size_t got = 0;
+		while (got < sizeof(req) - 1) {
+			ssize_t n = recv(client, req + got, sizeof(req) - 1 - got, 0);
+			if (n <= 0)
+				break;
+			got += (size_t)n;
+			req[got] = 0;
+			if (strstr(req, "\r\n\r\n"))
+				break;
+		}
+		req[got] = 0;
+
+		char path[128];
+		char body[512];
+		bool known = request_path(req, path, sizeof(path));
+		if (known && strcmp(path, "/package.json") == 0) {
+			snprintf(body, sizeof(body),
+				 "{\"version\":2,\"url\":\"http://127.0.0.1:%u/\",\"files\":"
+				 "[{\"name\":\"a.json\",\"version\":1},{\"name\":\"b.json\",\"version\":1}]}",
+				 (unsigned)s->port);
+		} else if (known && strcmp(path, "/a.json") == 0) {
+			snprintf(body, sizeof(body), "{\"a\":1}");
+		} else {
+			snprintf(body, sizeof(body), "{\"b\":1}");
+		}
+
+		struct dstr resp = {0};
+		dstr_printf(&resp,
+			    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: %zu\r\n"
+			    "ETag: \"v1\"\r\nConnection: close\r\n\r\n%s",
+			    strlen(body), body);
+		size_t sent = 0;
+		while (sent < resp.len) {
+			ssize_t n = send(client, resp.array + sent, resp.len - sent, 0);
+			if (n <= 0)
+				break;
+			sent += (size_t)n;
+		}
+		dstr_free(&resp);
+		close(client);
+	}
+	return NULL;
+}
+
+static bool count_download(void *param, struct file_download_data *file)
+{
+	(void)file;
+	(*(int *)param)++;
+	return true;
+}
+
+static void package_update_frees_its_etags(void **state)
+{
+	(void)state;
+
+	struct package_server s = {0};
+	s.fd = listen_socket(&s.port);
+	assert_int_equal(listen(s.fd, 8), 0);
+	pthread_t server;
+	assert_int_equal(pthread_create(&server, NULL, serve_package, &s), 0);
+
+	char cache[] = "etag-cache-XXXXXX";
+	char local[] = "etag-local-XXXXXX";
+	assert_non_null(mkdtemp(cache));
+	assert_non_null(mkdtemp(local));
+
+	char url[128];
+	snprintf(url, sizeof(url), "http://127.0.0.1:%u", (unsigned)s.port);
+
+	int downloads = 0;
+	const long before = bnum_allocs();
+	update_info_t *info = update_info_create("[test] ", "obs-test", url, local, cache, count_download, &downloads);
+	assert_non_null(info);
+	/* Joins the update thread: the package, then a.json and b.json. */
+	update_info_destroy(info);
+	const long after = bnum_allocs();
+
+	pthread_join(server, NULL);
+	close(s.fd);
+
+	assert_int_equal(downloads, 2);
+	print_message("etag package update: allocations before %ld after %ld\n", before, after);
+	assert_int_equal(after, before);
+}
 
 int main(void)
 {
 	const struct CMUnitTest tests[] = {
 		cmocka_unit_test(failed_download_ends_wait),
 		cmocka_unit_test(successful_download_reaches_confirm),
+		cmocka_unit_test(package_update_frees_its_etags),
 	};
 	return cmocka_run_group_tests(tests, NULL, NULL);
 }
