@@ -34,8 +34,11 @@ bool gs_texture_create_nv12(gs_texture_t **tex_y, gs_texture_t **tex_uv, uint32_
 	if (graphics->exports.device_texture_create_nv12) {
 		success = graphics->exports.device_texture_create_nv12(graphics->device, tex_y, tex_uv, width, height,
 								       flags);
-		if (success)
+		if (success) {
+			/* The source profiler's GPU memory table (#6087). */
+			gs_memory_planar_created(graphics, *tex_y, *tex_uv, width, height, false);
 			return true;
+		}
 	}
 
 	*tex_y = gs_texture_create(width, height, GS_R8, 1, NULL, flags);
@@ -72,8 +75,11 @@ bool gs_texture_create_p010(gs_texture_t **tex_y, gs_texture_t **tex_uv, uint32_
 	if (graphics->exports.device_texture_create_p010) {
 		success = graphics->exports.device_texture_create_p010(graphics->device, tex_y, tex_uv, width, height,
 								       flags);
-		if (success)
+		if (success) {
+			/* The source profiler's GPU memory table (#6087). */
+			gs_memory_planar_created(graphics, *tex_y, *tex_uv, width, height, true);
 			return true;
+		}
 	}
 
 	*tex_y = gs_texture_create(width, height, GS_R16, 1, NULL, flags);

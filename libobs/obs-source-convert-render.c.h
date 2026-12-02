@@ -50,7 +50,9 @@ static void source_render(obs_source_t *source, gs_effect_t *effect)
 			gs_clear(GS_CLEAR_COLOR, &clear_color, 0.0f, 0);
 			gs_ortho(0.0f, (float)cx, 0.0f, (float)cy, -100.0f, 100.0f);
 
+			obs_source_t *gpu_previous = obs_gpu_owner_push(source); /* #6087 */
 			source->info.video_render(data, effect);
+			obs_gpu_owner_pop(gpu_previous);
 
 			gs_enable_blending(true);
 
@@ -82,7 +84,9 @@ static void source_render(obs_source_t *source, gs_effect_t *effect)
 			gs_enable_framebuffer_srgb(previous);
 		}
 	} else {
+		obs_source_t *gpu_previous = obs_gpu_owner_push(source); /* #6087 */
 		source->info.video_render(data, effect);
+		obs_gpu_owner_pop(gpu_previous);
 	}
 	source_profiler_source_render_end(source, start, timer);
 }

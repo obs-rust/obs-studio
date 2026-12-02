@@ -929,3 +929,15 @@ size_t oracle_sp_ovi_fps_den_offset(void)
 {
 	return offsetof(struct obs_video_info, fps_den);
 }
+
+/* The GPU memory size helper the libobs create paths share (#6087):
+ * rust/obs-core's texture_bytes() is the same arithmetic. */
+#include "graphics/gs-memory-size.h"
+
+uint64_t oracle_gs_memory_texture_bytes(uint32_t width, uint32_t height, uint32_t depth, uint32_t bits_per_pixel,
+					uint32_t levels);
+uint64_t oracle_gs_memory_texture_bytes(uint32_t width, uint32_t height, uint32_t depth, uint32_t bits_per_pixel,
+					uint32_t levels)
+{
+	return gs_memory_texture_bytes(width, height, depth, bits_per_pixel, levels);
+}

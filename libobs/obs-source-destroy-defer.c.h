@@ -26,7 +26,9 @@ void obs_source_destroy_defer(struct obs_source *source)
 	obs_source_dosignal(source, "source_destroy", "destroy");
 
 	if (source->context.data) {
+		obs_source_t *gpu_previous = obs_gpu_owner_push(source); /* #6087 */
 		source->info.destroy(source->context.data);
+		obs_gpu_owner_pop(gpu_previous);
 		source->context.data = NULL;
 	}
 
@@ -93,5 +95,7 @@ void obs_source_destroy_defer(struct obs_source *source)
 		bfree((void *)(uintptr_t)source->info.unversioned_id);
 	}
 
+	/* Its GPU resources still alive stay with it as not freed (#6087). */
+	source_profiler_gpu_owner_gone(source);
 	bfree(source);
 }

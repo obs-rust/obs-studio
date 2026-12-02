@@ -3289,6 +3289,11 @@ extern void source_profiler_settings_call(enum source_profiler_settings_call cal
 extern void source_profiler_gpu_create(const void *resource, const void *owner, const char *name, const char *plugin,
 				       uint64_t bytes);
 extern void source_profiler_gpu_destroy(const void *resource);
+/* Set the thread's GPU memory owner around a source callback (#6087), in
+ * obs.c.h; pop restores what push returned, so nested callbacks (a filter
+ * rendering its target) credit the inner source. */
+extern obs_source_t *obs_gpu_owner_push(obs_source_t *source);
+extern void obs_gpu_owner_pop(obs_source_t *previous);
 extern void source_profiler_gpu_owner_gone(const void *source);
 
 /* The start of a timed settings call: 0 while the source profiler does not

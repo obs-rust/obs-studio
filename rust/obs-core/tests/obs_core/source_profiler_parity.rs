@@ -55,7 +55,7 @@ use obs_core::source_profiler::{
     AsyncCounters, AudioCounters, AudioFilterCounters, CircleBuf, EncoderSample, Entry,
     FRAME_BUFFER_SIZE, Fill, GpuOwner, Handle, Host, LATE_WINDOW_SECONDS, OutputSample,
     ProfilerResult, RangeData, SettingsCall, SettingsObject, SourceLabel, SourceProfiler,
-    calculate_fps, calculate_render, calculate_tick, results_json, status_json,
+    calculate_fps, calculate_render, calculate_tick, results_json, status_json, texture_bytes,
 };
 use proptest::prelude::*;
 
@@ -1922,6 +1922,24 @@ proptest! {
         ops in prop::collection::vec(op(), 0..60),
     ) {
         run_sequence(reset, &ops);
+    }
+
+    /// libobs sizes each GPU resource with gs_memory_texture_bytes() in
+    /// libobs/graphics/gs-memory-size.h (#6087); `texture_bytes` is the
+    /// Rust twin, saturation and the 1x1 levels included.
+    #[test]
+    fn parity_texture_bytes(
+        width in prop_oneof![0u32..=4, 1u32..=8192, Just(u32::MAX)],
+        height in prop_oneof![0u32..=4, 1u32..=8192, Just(u32::MAX)],
+        depth in prop_oneof![0u32..=8, Just(u32::MAX)],
+        bits_per_pixel in 0u32..=128,
+        levels in prop_oneof![0u32..=16, Just(u32::MAX)],
+    ) {
+        // SAFETY: plain arithmetic, no state.
+        let c = unsafe {
+            oracle_gs_memory_texture_bytes(width, height, depth, bits_per_pixel, levels)
+        };
+        prop_assert_eq!(texture_bytes(width, height, depth, bits_per_pixel, levels), c);
     }
 
     #[test]

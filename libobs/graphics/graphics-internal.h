@@ -23,6 +23,7 @@
 #include "matrix3.h"
 #include "matrix4.h"
 #include "graphics-state-stacks.h"
+#include "gs-memory-size.h"
 
 /* ========================================================================= *
  * Exports                                                                   *
@@ -232,6 +233,17 @@ struct gs_exports {
 
 /* struct blend_state is in graphics-state-stacks.h. */
 
+/* Where libobs reports the GPU resources it makes and frees through the
+ * gs_* functions, for the source profiler's GPU memory table (#6087).
+ * obs_init_graphics() sets it after gs_create(); a context without one
+ * (graphics tests, the C oracle) reports nothing. `created` runs after the
+ * device made the resource, `destroyed` before the device frees it, so
+ * a new resource at the same address is never removed by mistake. */
+struct gs_memory_hook {
+	void (*created)(const void *resource, uint64_t bytes);
+	void (*destroyed)(const void *resource);
+};
+
 struct graphics_subsystem {
 	void *module;
 	gs_device_t *device;
@@ -269,7 +281,99 @@ struct graphics_subsystem {
 	DARRAY(struct blend_state) blend_state_stack;
 
 	bool linear_srgb;
+
+	/* Last, so the layout above stays as it was (#6087). */
+	const struct gs_memory_hook *memory_hook;
 };
+
+static inline void gs_memory_created(const struct graphics_subsystem *graphics, const void *resource, uint64_t bytes)
+{
+	if (graphics && resource && graphics->memory_hook)
+		graphics->memory_hook->created(resource, bytes);
+}
+
+static inline void gs_memory_destroyed(const struct graphics_subsystem *graphics, const void *resource)
+{
+	if (graphics && resource && graphics->memory_hook)
+		graphics->memory_hook->destroyed(resource);
+}
+
+/* A 2D, cube (6 faces) or volume texture; 0 levels is the full mip chain,
+ * as the devices read it. */
+static inline uint64_t gs_memory_texture(uint32_t width, uint32_t height, uint32_t depth, enum gs_color_format format,
+					 uint32_t levels)
+{
+	if (!levels)
+		levels = gs_get_total_levels(width, height, 1);
+	return gs_memory_texture_bytes(width, height, depth, gs_get_format_bpp(format), levels);
+}
+
+static inline uint64_t gs_memory_zstencil(uint32_t width, uint32_t height, enum gs_zstencil_format format)
+{
+	uint32_t bits = 0;
+
+	switch (format) {
+	case GS_Z16:
+		bits = 16;
+		break;
+	case GS_Z24_S8:
+	case GS_Z32F:
+		bits = 32;
+		break;
+	case GS_Z32F_S8X24:
+		bits = 64;
+		break;
+	case GS_ZS_NONE:
+		break;
+	}
+	return gs_memory_texture_bytes(width, height, 1, bits, 1);
+}
+
+/* 16 bytes per vec3 (points, normals, tangents), 4 per color, and the
+ * texture coordinate arrays' width floats per vertex. */
+static inline uint64_t gs_memory_vertexbuffer(const struct gs_vb_data *data)
+{
+	uint64_t per_vertex = 0;
+
+	if (!data)
+		return 0;
+	if (data->points)
+		per_vertex += 16;
+	if (data->normals)
+		per_vertex += 16;
+	if (data->tangents)
+		per_vertex += 16;
+	if (data->colors)
+		per_vertex += 4;
+	for (size_t i = 0; data->tvarray && i < data->num_tex; i++)
+		per_vertex = gs_memory_add(per_vertex, gs_memory_mul(data->tvarray[i].width, 4));
+	return gs_memory_mul(per_vertex, data->num);
+}
+
+/* `resource` after reporting it: for the platform creators, which return
+ * the device's result directly. An imported texture (a shared handle, an
+ * IOSurface, a DMA-BUF, a pixmap, a wrapped object) counts 0 bytes: its
+ * memory belongs to another process or API. */
+static inline void *gs_memory_counted(const struct graphics_subsystem *graphics, void *resource, uint64_t bytes)
+{
+	gs_memory_created(graphics, resource, bytes);
+	return resource;
+}
+
+/* The two planes of a device's own NV12 (8-bit) or P010 (16-bit) texture
+ * pair: luma width x height, chroma half the size with two channels. */
+static inline void gs_memory_planar_created(const struct graphics_subsystem *graphics, const void *tex_y,
+					    const void *tex_uv, uint32_t width, uint32_t height, bool p010)
+{
+	const uint32_t bits = p010 ? 16 : 8;
+	gs_memory_created(graphics, tex_y, gs_memory_texture_bytes(width, height, 1, bits, 1));
+	gs_memory_created(graphics, tex_uv, gs_memory_texture_bytes(width / 2, height / 2, 1, bits * 2, 1));
+}
+
+static inline uint64_t gs_memory_indexbuffer(enum gs_index_type type, size_t num)
+{
+	return gs_memory_mul(num, type == GS_UNSIGNED_LONG ? 4 : 2);
+}
 
 /* The largest width or height of a 2D texture the current graphics device
  * creates, 0 while there is none or when it is not known. Any thread may call

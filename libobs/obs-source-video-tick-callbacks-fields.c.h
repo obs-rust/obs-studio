@@ -37,7 +37,9 @@ void obs_source_tick_callbacks_update(obs_source_t *source)
 {
 	/* Timed for the source profiler (#6085); also in the tick time */
 	const uint64_t start = obs_settings_profiler_begin();
+	obs_source_t *gpu_previous = obs_gpu_owner_push(source); /* #6087 */
 	source->info.update(source->context.data, source->context.settings);
+	obs_gpu_owner_pop(gpu_previous);
 	obs_source_settings_profiler_end(source, SOURCE_PROFILER_SETTINGS_UPDATE, start);
 }
 

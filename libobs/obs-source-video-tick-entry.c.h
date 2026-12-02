@@ -106,8 +106,11 @@ void obs_source_video_tick(obs_source_t *source, float seconds)
 	 * without data reads the same value it always has */
 	has_data = source->context.data != NULL;
 	has_callback = source->info.video_tick != NULL;
-	if (obs_source_video_tick_calls_tick(has_data, has_callback))
+	if (obs_source_video_tick_calls_tick(has_data, has_callback)) {
+		obs_source_t *gpu_previous = obs_gpu_owner_push(source); /* #6087 */
 		source->info.video_tick(source->context.data, seconds);
+		obs_gpu_owner_pop(gpu_previous);
+	}
 
 	source->async_rendered = false;
 	source->deinterlace_rendered = false;

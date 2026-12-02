@@ -88,8 +88,11 @@ static obs_source_t *obs_source_create_internal(const char *id, const char *name
 
 	/* allow the source to be created even if creation fails so that the
 	 * user's data doesn't become lost */
-	if (info && info->create)
+	if (info && info->create) {
+		obs_source_t *gpu_previous = obs_gpu_owner_push(source); /* #6087 */
 		source->context.data = info->create(source->context.settings, source);
+		obs_gpu_owner_pop(gpu_previous);
+	}
 	if ((!info || info->create) && !source->context.data)
 		blog(LOG_ERROR, "Failed to create source '%s'!", name);
 

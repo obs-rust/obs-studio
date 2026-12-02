@@ -35,6 +35,7 @@ void gs_cubetexture_destroy(gs_texture_t *cubetex)
 	if (!cubetex)
 		return;
 
+	gs_memory_destroyed(graphics, cubetex); /* #6087 */
 	graphics->exports.gs_cubetexture_destroy(cubetex);
 }
 

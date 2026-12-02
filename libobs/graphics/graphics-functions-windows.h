@@ -120,7 +120,9 @@ gs_texture_t *gs_texture_create_gdi(uint32_t width, uint32_t height)
 		return NULL;
 
 	if (graphics->exports.device_texture_create_gdi)
-		return graphics->exports.device_texture_create_gdi(graphics->device, width, height);
+		return gs_memory_counted(graphics,
+					 graphics->exports.device_texture_create_gdi(graphics->device, width, height),
+					 gs_memory_texture(width, height, 1, GS_BGRA, 1)); /* #6087 */
 	return NULL;
 }
 
@@ -150,7 +152,9 @@ gs_texture_t *gs_texture_open_shared(uint32_t handle)
 		return NULL;
 
 	if (graphics->exports.device_texture_open_shared)
-		return graphics->exports.device_texture_open_shared(graphics->device, handle);
+		return gs_memory_counted(graphics,
+					 graphics->exports.device_texture_open_shared(graphics->device, handle),
+					 0); /* imported, #6087 */
 	return NULL;
 }
 
@@ -161,7 +165,9 @@ gs_texture_t *gs_texture_open_nt_shared(uint32_t handle)
 		return NULL;
 
 	if (graphics->exports.device_texture_open_nt_shared)
-		return graphics->exports.device_texture_open_nt_shared(graphics->device, handle);
+		return gs_memory_counted(graphics,
+					 graphics->exports.device_texture_open_nt_shared(graphics->device, handle),
+					 0); /* imported, #6087 */
 	return NULL;
 }
 
@@ -183,7 +189,8 @@ gs_texture_t *gs_texture_wrap_obj(void *obj)
 		return NULL;
 
 	if (graphics->exports.device_texture_wrap_obj)
-		return graphics->exports.device_texture_wrap_obj(graphics->device, obj);
+		return gs_memory_counted(graphics, graphics->exports.device_texture_wrap_obj(graphics->device, obj),
+					 0); /* imported, #6087 */
 	return NULL;
 }
 
@@ -223,7 +230,9 @@ gs_stagesurf_t *gs_stagesurface_create_nv12(uint32_t width, uint32_t height)
 	}
 
 	if (graphics->exports.device_stagesurface_create_nv12)
-		return graphics->exports.device_stagesurface_create_nv12(graphics->device, width, height);
+		return gs_memory_counted(
+			graphics, graphics->exports.device_stagesurface_create_nv12(graphics->device, width, height),
+			gs_memory_texture_bytes(width, height, 1, 12, 1)); /* #6087 */
 
 	return NULL;
 }
@@ -242,7 +251,9 @@ gs_stagesurf_t *gs_stagesurface_create_p010(uint32_t width, uint32_t height)
 	}
 
 	if (graphics->exports.device_stagesurface_create_p010)
-		return graphics->exports.device_stagesurface_create_p010(graphics->device, width, height);
+		return gs_memory_counted(
+			graphics, graphics->exports.device_stagesurface_create_p010(graphics->device, width, height),
+			gs_memory_texture_bytes(width, height, 1, 24, 1)); /* #6087 */
 
 	return NULL;
 }
