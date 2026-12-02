@@ -1080,13 +1080,11 @@ void OBSBasic::OBSInit()
 #endif
 
 	/* The layout and the sizes the user gave its docks
-	 * (obs-rust/obs-studio#5230); none saved or not valid: the default. */
-	if (!dockLayout->Load(App()->GetUserConfig(), "BasicWindow")) {
-		on_resetDocks_triggered(true);
-	} else if (dockLayout->NeedsDefaultLayout()) {
-		/* A save from before this version restored its docks kept them
-		 * all hidden with no sizes for that layout (logged by the
-		 * check): it is not a layout the user chose (#5230). */
+	 * (obs-rust/obs-studio#5230); none saved or not valid: the default.
+	 * A save from before this version restored its docks kept them all
+	 * hidden with no sizes for that layout (logged by the check): it is
+	 * not a layout the user chose, so it gets the default too (#5230). */
+	if (!dockLayout->Load(App()->GetUserConfig(), "BasicWindow") || dockLayout->NeedsDefaultLayout()) {
 		on_resetDocks_triggered(true);
 	}
 
