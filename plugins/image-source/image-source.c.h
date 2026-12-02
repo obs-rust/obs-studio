@@ -22,6 +22,14 @@ struct image_source {
 	volatile bool file_decoded;
 	volatile bool texture_loaded;
 
+	/* A scene's Image source decodes its picture on this thread, so
+	 * loading a scene collection doesn't wait for every picture.
+	 * decode_mutex guards decoding: show and hide can come from the UI
+	 * thread while the video thread ticks. */
+	pthread_mutex_t decode_mutex;
+	pthread_t decode_thread;
+	bool decoding;
+
 	gs_image_file_ex_t image;
 };
 
@@ -76,9 +84,41 @@ void image_source_ready_slide(void *data)
 	image_source_load_texture(context);
 }
 
+static void *image_source_decode_thread(void *data)
+{
+	struct image_source *context = data;
+	os_set_thread_name("image_source: decode");
+	image_source_preload_image(context);
+	return NULL;
+}
+
+/* Waits for a background decode to end. */
+static void image_source_join_decode(struct image_source *context)
+{
+	pthread_mutex_lock(&context->decode_mutex);
+	if (context->decoding) {
+		pthread_join(context->decode_thread, NULL);
+		context->decoding = false;
+	}
+	pthread_mutex_unlock(&context->decode_mutex);
+}
+
+/* Starts a background decode; false if no thread could be started. */
+static bool image_source_start_decode(struct image_source *context)
+{
+	pthread_mutex_lock(&context->decode_mutex);
+	const bool started = !context->decoding &&
+			     pthread_create(&context->decode_thread, NULL, image_source_decode_thread, context) == 0;
+	if (started)
+		context->decoding = true;
+	pthread_mutex_unlock(&context->decode_mutex);
+	return started;
+}
+
 static void image_source_unload(void *data)
 {
 	struct image_source *context = data;
+	image_source_join_decode(context);
 	os_atomic_set_bool(&context->file_decoded, false);
 	os_atomic_set_bool(&context->texture_loaded, false);
 
@@ -91,10 +131,21 @@ static void image_source_load(struct image_source *context)
 {
 	image_source_unload(context);
 
-	if (context->file && *context->file) {
-		image_source_preload_image(context);
-		image_source_load_texture(context);
-	}
+	if (!context->file || !*context->file)
+		return;
+
+	/* A scene's Image source decodes on its own thread and gets its
+	 * texture on the first tick after the decode ends (image_source_tick).
+	 * A slideshow's slides (private sources) must have their size as soon
+	 * as they exist, and Windows decodes JPEG XR through COM, which a new
+	 * thread hasn't set up: those still decode here. */
+	const char *ext = os_get_path_extension(context->file);
+	const bool jxr = ext && astrcmpi(ext, ".jxr") == 0;
+	if (!jxr && !obs_obj_is_private(context->source) && image_source_start_decode(context))
+		return;
+
+	image_source_preload_image(context);
+	image_source_load_texture(context);
 }
 
 static void image_source_update(void *data, obs_data_t *settings)
@@ -172,6 +223,7 @@ static void *image_source_create(obs_data_t *settings, obs_source_t *source)
 {
 	struct image_source *context = bzalloc(sizeof(struct image_source));
 	context->source = source;
+	pthread_mutex_init(&context->decode_mutex, NULL);
 
 	image_source_update(context, settings);
 	return context;
@@ -182,6 +234,7 @@ static void image_source_destroy(void *data)
 	struct image_source *context = data;
 
 	image_source_unload(context);
+	pthread_mutex_destroy(&context->decode_mutex);
 
 	if (context->file)
 		bfree(context->file);
@@ -189,16 +242,17 @@ static void image_source_destroy(void *data)
 	bfree(context);
 }
 
+/* 0 until the picture is decoded: the decode thread is still writing it. */
 static uint32_t image_source_getwidth(void *data)
 {
 	struct image_source *context = data;
-	return context->image.cx;
+	return os_atomic_load_bool(&context->file_decoded) ? context->image.cx : 0;
 }
 
 static uint32_t image_source_getheight(void *data)
 {
 	struct image_source *context = data;
-	return context->image.cy;
+	return os_atomic_load_bool(&context->file_decoded) ? context->image.cy : 0;
 }
 
 static void image_source_render(void *data, gs_effect_t *effect)
@@ -232,10 +286,12 @@ static void image_source_tick(void *data, float seconds)
 {
 	struct image_source *context = data;
 	if (!os_atomic_load_bool(&context->texture_loaded)) {
-		if (os_atomic_load_bool(&context->file_decoded))
+		if (os_atomic_load_bool(&context->file_decoded)) {
+			image_source_join_decode(context);
 			image_source_load_texture(context);
-		else
+		} else {
 			return;
+		}
 	}
 
 	uint64_t frame_time = obs_get_video_frame_time();

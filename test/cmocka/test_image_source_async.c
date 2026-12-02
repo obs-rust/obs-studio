@@ -1,0 +1,297 @@
+/* A scene's Image source decodes its picture on its own thread, so loading
+ * a scene collection does not wait for every picture (seven
+ * Image sources held the window back 570 ms on an i7-8700K).
+ *
+ * obs_source_create() of a public Image source returns before a large
+ * picture is decoded and reports 0x0 until then; the size and the texture
+ * follow within a few ticks. A slideshow's slides are private sources and
+ * still have their size as soon as they exist. Releasing a source while its
+ * picture is still decoding must wait for the decode and not crash.
+ *
+ * The test loads the real image-source module with core video running and
+ * generates one 4096x4096 PNG (64 MiB once decoded, far more than the
+ * microseconds between create and the first check).
+ *
+ * Core video needs a graphics module and libobs needs an X display on Linux,
+ * so the cases skip without one (run under xvfb-run). */
+#include <stdarg.h>
+#include <stddef.h>
+#include <setjmp.h>
+#include <cmocka.h>
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+#include <zlib.h>
+
+#include <obs.h>
+#include <obs-module.h>
+#include <util/platform.h>
+
+#define SIDE 4096
+#define PIC_CY (SIDE + 8)
+
+static bool obs_up;
+static obs_module_t *image_module;
+static char dir[512];
+static char pic_path[600];
+
+/* ------------------------------------------------------------------------- */
+/* PNG writer (RGB, 8 bits per channel, one colour), one row at a time */
+
+static void put_be32(uint8_t *p, uint32_t v)
+{
+	p[0] = (uint8_t)(v >> 24);
+	p[1] = (uint8_t)(v >> 16);
+	p[2] = (uint8_t)(v >> 8);
+	p[3] = (uint8_t)v;
+}
+
+static bool write_chunk(FILE *f, const char *type, const uint8_t *data, uint32_t size)
+{
+	uint8_t be[4];
+	put_be32(be, size);
+	if (fwrite(be, 1, 4, f) != 4 || fwrite(type, 1, 4, f) != 4)
+		return false;
+	if (size && fwrite(data, 1, size, f) != size)
+		return false;
+	uLong crc = crc32(0L, (const Bytef *)type, 4);
+	if (size)
+		crc = crc32(crc, data, size);
+	put_be32(be, (uint32_t)crc);
+	return fwrite(be, 1, 4, f) == 4;
+}
+
+static bool write_png(const char *path, uint32_t cx, uint32_t cy, uint8_t shade)
+{
+	FILE *f = fopen(path, "wb");
+	if (!f)
+		return false;
+
+	static const uint8_t sig[8] = {0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'};
+	bool ok = fwrite(sig, 1, sizeof(sig), f) == sizeof(sig);
+
+	uint8_t ihdr[13] = {0};
+	put_be32(ihdr, cx);
+	put_be32(ihdr + 4, cy);
+	ihdr[8] = 8; /* bit depth */
+	ihdr[9] = 2; /* colour type: RGB */
+	ok = ok && write_chunk(f, "IHDR", ihdr, sizeof(ihdr));
+
+	const size_t row_size = 1 + (size_t)cx * 3;
+	uint8_t *row = malloc(row_size);
+	const size_t out_size = 1 << 16;
+	uint8_t *out = malloc(out_size);
+	ok = ok && row && out;
+
+	z_stream z = {0};
+	ok = ok && deflateInit(&z, 9) == Z_OK;
+	if (ok) {
+		row[0] = 0; /* filter: none */
+		memset(row + 1, shade, row_size - 1);
+	}
+	for (uint32_t y = 0; ok && y <= cy; y++) {
+		const bool last = y == cy;
+		if (!last) {
+			z.next_in = row;
+			z.avail_in = (uInt)row_size;
+		}
+		int ret;
+		do {
+			z.next_out = out;
+			z.avail_out = (uInt)out_size;
+			ret = deflate(&z, last ? Z_FINISH : Z_NO_FLUSH);
+			ok = ok && (ret == Z_OK || ret == Z_STREAM_END || ret == Z_BUF_ERROR);
+			const uint32_t have = (uint32_t)(out_size - z.avail_out);
+			if (ok && have)
+				ok = write_chunk(f, "IDAT", out, have);
+		} while (ok && (z.avail_out == 0 || (last && ret != Z_STREAM_END)));
+	}
+	deflateEnd(&z);
+	ok = ok && write_chunk(f, "IEND", NULL, 0);
+
+	free(out);
+	free(row);
+	return fclose(f) == 0 && ok;
+}
+
+/* ------------------------------------------------------------------------- */
+
+static obs_source_t *create_image(const char *name, bool private_source)
+{
+	obs_data_t *settings = obs_data_create();
+	obs_data_set_string(settings, "file", pic_path);
+	obs_source_t *source = private_source ? obs_source_create_private("image_source", name, settings)
+					      : obs_source_create("image_source", name, settings, NULL);
+	obs_data_release(settings);
+	assert_non_null(source);
+	return source;
+}
+
+static bool wait_for_size(obs_source_t *source)
+{
+	for (int i = 0; i < 500; i++) {
+		if (obs_source_get_width(source) == SIDE && obs_source_get_height(source) == PIC_CY)
+			return true;
+		os_sleep_ms(20);
+	}
+	return false;
+}
+
+/* create returns before the picture is decoded; the size follows. */
+static void scene_image_decodes_in_background(void **state)
+{
+	(void)state;
+	if (!obs_up)
+		skip();
+
+	uint64_t start = os_gettime_ns();
+	obs_source_t *source = create_image("scene image", false);
+	uint64_t create_ns = os_gettime_ns() - start;
+	uint32_t cx = obs_source_get_width(source);
+	uint32_t cy = obs_source_get_height(source);
+	printf("create took %.1f ms, size right after create %ux%u\n", (double)create_ns / 1e6, cx, cy);
+
+	assert_int_equal(cx, 0);
+	assert_int_equal(cy, 0);
+
+	/* on the program output, so it ticks and loads its texture */
+	obs_set_output_source(0, source);
+	start = os_gettime_ns();
+	bool sized = wait_for_size(source);
+	printf("decoded after %.1f ms\n", (double)(os_gettime_ns() - start) / 1e6);
+	assert_true(sized);
+
+	obs_set_output_source(0, NULL);
+	obs_source_release(source);
+}
+
+/* A slideshow's slide (a private source) has its size as soon as it exists. */
+static void private_image_decodes_at_create(void **state)
+{
+	(void)state;
+	if (!obs_up)
+		skip();
+
+	obs_source_t *source = create_image(NULL, true);
+	assert_int_equal(obs_source_get_width(source), SIDE);
+	assert_int_equal(obs_source_get_height(source), PIC_CY);
+	obs_source_release(source);
+}
+
+/* Released mid-decode: destroy waits for the decode thread. */
+static void release_while_decoding(void **state)
+{
+	(void)state;
+	if (!obs_up)
+		skip();
+
+	for (int i = 0; i < 3; i++) {
+		obs_source_t *source = create_image("released image", false);
+		obs_source_release(source);
+	}
+	/* sources are destroyed off the caller's thread */
+	os_sleep_ms(1000);
+}
+
+/* Changing the file restarts the decode; the new size arrives. */
+static void update_while_decoding(void **state)
+{
+	(void)state;
+	if (!obs_up)
+		skip();
+
+	obs_source_t *source = create_image("updated image", false);
+	obs_set_output_source(0, source);
+
+	obs_data_t *settings = obs_data_create();
+	obs_data_set_string(settings, "file", pic_path);
+	obs_data_set_bool(settings, "linear_alpha", true);
+	obs_source_update(source, settings);
+	obs_data_release(settings);
+
+	assert_true(wait_for_size(source));
+
+	obs_set_output_source(0, NULL);
+	obs_source_release(source);
+}
+
+/* ------------------------------------------------------------------------- */
+
+static int group_setup(void **state)
+{
+	(void)state;
+
+	const char *display = getenv("DISPLAY");
+	if (!display || !*display)
+		return 0;
+
+	if (!obs_startup("en-US", NULL, NULL))
+		return 0;
+
+	struct obs_video_info ovi = {
+		.graphics_module = GRAPHICS_MODULE_PATH,
+		.fps_num = 30,
+		.fps_den = 1,
+		.base_width = 64,
+		.base_height = 64,
+		.output_width = 64,
+		.output_height = 64,
+		.output_format = VIDEO_FORMAT_NV12,
+		.colorspace = VIDEO_CS_709,
+		.range = VIDEO_RANGE_PARTIAL,
+		.scale_type = OBS_SCALE_BICUBIC,
+	};
+	int ret = obs_reset_video(&ovi);
+	if (ret != OBS_VIDEO_SUCCESS) {
+		fprintf(stderr, "obs_reset_video failed: %d\n", ret);
+		obs_shutdown();
+		return 0;
+	}
+
+	if (obs_open_module(&image_module, IMAGE_SOURCE_MODULE_PATH, IMAGE_SOURCE_DATA_PATH) != MODULE_SUCCESS ||
+	    !obs_init_module(image_module)) {
+		fprintf(stderr, "could not load the image-source module\n");
+		obs_shutdown();
+		return -1;
+	}
+
+	const char *tmp = getenv("TMPDIR") ? getenv("TMPDIR") : "/tmp";
+	snprintf(dir, sizeof(dir), "%s/obs-image-async-%d", tmp, (int)getpid());
+	snprintf(pic_path, sizeof(pic_path), "%s/picture.png", dir);
+	if (os_mkdirs(dir) == MKDIR_ERROR || !write_png(pic_path, SIDE, PIC_CY, 90)) {
+		fprintf(stderr, "could not write the picture %s\n", pic_path);
+		obs_shutdown();
+		return -1;
+	}
+
+	obs_up = true;
+	return 0;
+}
+
+static int group_teardown(void **state)
+{
+	(void)state;
+	if (*pic_path)
+		unlink(pic_path);
+	if (*dir)
+		rmdir(dir);
+	if (obs_up) {
+		obs_set_output_source(0, NULL);
+		obs_shutdown();
+		obs_up = false;
+	}
+	return 0;
+}
+
+int main(void)
+{
+	const struct CMUnitTest tests[] = {
+		cmocka_unit_test(scene_image_decodes_in_background),
+		cmocka_unit_test(private_image_decodes_at_create),
+		cmocka_unit_test(release_while_decoding),
+		cmocka_unit_test(update_while_decoding),
+	};
+	return cmocka_run_group_tests(tests, group_setup, group_teardown);
+}

@@ -480,6 +480,12 @@ not get a line.
 
 ### Performance
 
+- **Image sources load in the background.** A scene collection with
+  Image sources opens without waiting for each picture to decode: the
+  pictures decode side by side and appear a moment after the window. On an
+  i7-8700K, seven Image sources used to hold startup back 570 ms. Slideshow
+  pictures still load as before. *All*, 2026-12-01.
+
 - **Volume meters repaint only when they change.** The audio mixer's meters
   no longer repaint 60 times a second while the mixer is hidden, OBS is
   minimized or every source is silent; a meter stops about 20 s after its
