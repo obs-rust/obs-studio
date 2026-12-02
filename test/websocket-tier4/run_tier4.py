@@ -1845,6 +1845,42 @@ async def test_live_recquality_still_records(c, rec_dir):
           f"files={sizes}")
 
 
+async def test_live_streamencoder_keeps_its_preset(c, rec_dir, log_path):
+    """StreamEncoder changed while OBS runs: the streaming encoder object was
+    built at startup, so the new value applies at the next start and its
+    preset key must not be applied to the old encoder
+    (obs-rust/obs-studio#6091)."""
+    r, active = await record_once(c)
+    check("live-encoder:the x264 recording starts before the change", active,
+          json.dumps(r)[:300])
+
+    for name, value in (("StreamEncoder", "nvenc"), ("NVENCPreset2", "p5")):
+        r = await c.request("SetProfileParameter", request_data={
+            "parameterCategory": "SimpleOutput", "parameterName": name,
+            "parameterValue": value})
+        check(f"live-encoder:{name} set to {value} while OBS runs",
+              resp_status(r).get("code") == STATUS_SUCCESS,
+              json.dumps(r)[:300])
+
+    before = set(record_dir_files(rec_dir))
+    r, active = await record_once(c)
+    new = [f for f in record_dir_files(rec_dir) if f not in before]
+    check("live-encoder:the recording starts after the change", active,
+          json.dumps(r)[:300])
+    check("live-encoder:a non-empty file is written",
+          len(new) == 1 and
+          os.path.getsize(os.path.join(rec_dir, new[0])) > 0,
+          f"files={new}")
+
+    with open(log_path, errors="replace") as f:
+        log = f.read()
+    check("live-encoder:the old encoder is not fed the new encoder's preset",
+          "Invalid preset: p5" not in log, "log has Invalid preset: p5")
+    check("live-encoder:the change is reported as applying after a restart",
+          "Streaming encoder 'nvenc' applies after OBS restarts" in log,
+          "log has no restart notice")
+
+
 VIDEO_640X360 = {"BaseCX": "640", "BaseCY": "360", "OutputCX": "640",
                  "OutputCY": "360", "FPSType": "0", "FPSCommon": "30"}
 
@@ -1906,7 +1942,7 @@ async def run_live_output_phase(obs_bin):
         "Output": {"Mode": "Simple"},
         "SimpleOutput": {"FilePath": rec_dir, "RecFormat2": "mkv",
                          "RecQuality": "Stream", "RecEncoder": "x264",
-                         "RecTracks": "1"},
+                         "StreamEncoder": "x264", "RecTracks": "1"},
     }
     wait_for_port_closed(PORT)
     server = ObsServer(obs_bin, PORT, password=None, keep_home=home,
@@ -1917,6 +1953,8 @@ async def run_live_output_phase(obs_bin):
         c, _ = await new_identified_client(subscriptions=SUB_NONE)
         try:
             await test_live_recquality_still_records(c, rec_dir)
+            await test_live_streamencoder_keeps_its_preset(c, rec_dir,
+                                                           server.log)
         finally:
             await c.close_conn()
     except BaseException:

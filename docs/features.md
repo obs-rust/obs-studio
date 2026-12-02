@@ -1959,6 +1959,12 @@ area.
   restart. *All*, 2026-12-01. Issue
   [#6078](https://github.com/obs-rust/obs-studio/issues/6078).
 
+- Changing the streaming encoder while OBS runs now waits for the next start
+  instead of feeding the old encoder the new encoder's preset (which logged
+  `Invalid preset`); OBS says which encoder it is still using. Issue
+  [#6091](https://github.com/obs-rust/obs-studio/issues/6091), PR
+  [#6092](https://github.com/obs-rust/obs-studio/pull/6092).
+
 ### Sources and filters
 
 - The color grade filter loads 1D .cube LUTs correctly, and a .cube file
