@@ -258,7 +258,7 @@ jobs:
         uses: zackees/setup-soldr@4e3a44497eb88880af87296957204db23452c2fe # merge of forge-ci/setup-soldr#729: reuse warm node-local Actions cache layers
         with:
           job-status: ${{ job.status }}
-          version: 0.9.61
+          version: 0.9.65
           build-cache: false
           prebuild-deps-flags: --release
           cache-key-suffix: ${{ matrix.os == 'linux' && 'linux-host-v3' || '' }}

@@ -211,7 +211,7 @@ def soldr_cargo(args: list[str], extra_env: dict[str, str] | None = None) -> Non
 def native_linker_env() -> dict[str, str]:
     """Link the Linux host's Rust test binaries with reld (forge-ci/reld, #5843).
 
-    soldr 0.9.61 fetches reld 0.2.3 on first use. Its native ELF engine links
+    soldr 0.9.65 fetches reld 0.2.3 on first use. Its native ELF engine links
     the 189 MB obs-tests-core binary in 0.9 s (0.1 s CPU) against rust-lld's
     2.6 s (2.3 s CPU). This covers the native Linux build only. Since 0.9.58
     soldr also honours `SOLDR_LINKER=reld` for Windows MSVC and, on glibc
