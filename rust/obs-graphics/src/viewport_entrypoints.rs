@@ -97,15 +97,27 @@ fn valid(host: &mut impl Host, entry: Entry) -> bool {
 }
 
 pub fn set_viewport(host: &mut impl Host, x: i32, y: i32, width: i32, height: i32) {
-    todo!()
+    if valid(host, Entry::SetViewport) {
+        host.set_viewport(x, y, width, height);
+    }
 }
 
+/// A NULL rect inside a context is the pointer check's own line: no dispatch.
 pub fn get_viewport<H: Host>(host: &mut H, rect: Option<H::Rect>) {
-    todo!()
+    if !valid(host, Entry::GetViewport) {
+        return;
+    }
+    match rect {
+        Some(rect) => host.get_viewport(rect),
+        None => host.debug(Entry::GetViewport, Problem::NullRect),
+    }
 }
 
+/// The scissor rect is passed by identity: NULL is the device's to check.
 pub fn set_scissor_rect<H: Host>(host: &mut H, rect: Option<H::Rect>) {
-    todo!()
+    if valid(host, Entry::SetScissorRect) {
+        host.set_scissor_rect(rect);
+    }
 }
 
 pub fn ortho(
@@ -117,7 +129,9 @@ pub fn ortho(
     znear: f32,
     zfar: f32,
 ) {
-    todo!()
+    if valid(host, Entry::Ortho) {
+        host.ortho(left, right, top, bottom, znear, zfar);
+    }
 }
 
 pub fn frustum(
@@ -129,13 +143,19 @@ pub fn frustum(
     znear: f32,
     zfar: f32,
 ) {
-    todo!()
+    if valid(host, Entry::Frustum) {
+        host.frustum(left, right, top, bottom, znear, zfar);
+    }
 }
 
 pub fn projection_push(host: &mut impl Host) {
-    todo!()
+    if valid(host, Entry::ProjectionPush) {
+        host.projection_push();
+    }
 }
 
 pub fn projection_pop(host: &mut impl Host) {
-    todo!()
+    if valid(host, Entry::ProjectionPop) {
+        host.projection_pop();
+    }
 }

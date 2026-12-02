@@ -6,6 +6,8 @@
 //! ([`texture_planar_creators`]), and `indexbuffer-create.c.h`, the index
 //! buffer create ([`indexbuffer_create`]), and `present-entrypoints.c.h`,
 //! the frame and present calls ([`present_entrypoints`]), and
+//! `viewport-entrypoints.c.h`, the viewport, scissor and projection calls
+//! ([`viewport_entrypoints`]), and
 //! `raster-state-entrypoints.c.h`, the cull and colour calls
 //! ([`raster_entrypoints`]), and `graphics-perspective.c.h`, the
 //! perspective frustum ([`perspective`]), and `state-blend-setters.c.h`, the blend

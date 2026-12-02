@@ -218,15 +218,9 @@ void gs_viewport_pop(void)
 	record("vp_pop");
 }
 
-void gs_projection_push(void)
-{
-	record("proj_push");
-}
-
-void gs_projection_pop(void)
-{
-	record("proj_pop");
-}
+/* gs_projection_push(), gs_projection_pop() and gs_set_viewport() are the
+ * Rust viewport entrypoints now: without a context they reach this log as
+ * nothing through oracle/viewport_entrypoints.c. */
 
 /* gs_matrix_push(), gs_matrix_pop() and gs_matrix_identity() are the Rust
  * matrix calls now: without a context they reach this log as "mat_push",
@@ -257,11 +251,6 @@ void gs_set_render_target_with_color_space(gs_texture_t *tex, gs_zstencil_t *zst
 	device_target = tex;
 	device_zs = zstencil;
 	device_space = space;
-}
-
-void gs_set_viewport(int x, int y, int width, int height)
-{
-	record("vp_set %d %d %d %d", x, y, width, height);
 }
 
 /* image-file.c.h's other graphics calls (obs-rust/obs-studio#1907). */
