@@ -177,7 +177,9 @@ bool obs_source_create_internal_has_create(const struct obs_source_info *info)
 void obs_source_create_internal_create(obs_source_t *source, const struct obs_source_info *info);
 void obs_source_create_internal_create(obs_source_t *source, const struct obs_source_info *info)
 {
+	obs_source_t *gpu_previous = obs_gpu_owner_push(source); /* #6087 */
 	source->context.data = info->create(source->context.settings, source);
+	obs_gpu_owner_pop(gpu_previous);
 }
 
 bool obs_source_create_internal_has_data(const obs_source_t *source);

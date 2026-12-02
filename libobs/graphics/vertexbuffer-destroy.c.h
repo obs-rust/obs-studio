@@ -15,6 +15,7 @@ void gs_vertexbuffer_destroy(gs_vertbuffer_t *vertbuffer)
 	if (!vertbuffer)
 		return;
 
+	gs_memory_destroyed(graphics, vertbuffer); /* #6087 */
 	graphics->exports.gs_vertexbuffer_destroy(vertbuffer);
 }
 

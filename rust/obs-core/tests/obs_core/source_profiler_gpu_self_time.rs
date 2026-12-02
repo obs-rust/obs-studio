@@ -480,6 +480,7 @@ fn the_json_has_gpu_fields_only_on_rows_with_gpu_frames() {
                 output: None,
                 update: None,
                 properties: None,
+                gpu_memory: None,
             },
             PluginTotal {
                 plugin: "core".to_owned(),
@@ -534,6 +535,7 @@ fn the_totals_block_adds_gpu_time_where_it_was_measured() {
             output: None,
             update: None,
             properties: None,
+            gpu_memory: None,
         },
         PluginTotal {
             plugin: "core".to_owned(),

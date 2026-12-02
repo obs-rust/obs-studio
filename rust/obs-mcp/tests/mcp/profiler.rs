@@ -130,6 +130,7 @@ fn the_procs_json_parses_into_typed_values() {
             encoders: Vec::new(),
             outputs: Vec::new(),
             settings: Vec::new(),
+            gpu_memory: Vec::new(),
         }
     );
     // A proc that changed its fields is a processing failure (702).
@@ -366,6 +367,59 @@ const RESULTS_SETTINGS: &str = concat!(
     r#""type":"encoder","update_ns":1000000,"update_max_ns":1000000,"update_calls":1,"#,
     r#""properties_ns":0,"properties_max_ns":0,"properties_calls":0}]}"#
 );
+
+/// A run with GPU memory (#6087): a source of obs-image-source that was
+/// removed with a texture alive, and a core filter.
+const RESULTS_GPU_MEMORY: &str = concat!(
+    r#"{"active":false,"frames":3,"plugins":[{"plugin":"core","render_avg_ns":1,"render_max_ns":1,"#,
+    r#""tick_avg_ns":1,"late_frames":0,"gpu_mem_bytes":16384,"gpu_mem_peak_bytes":32768,"#,
+    r#""gpu_mem_resources":1,"gpu_mem_creates":4,"gpu_mem_destroys":4},"#,
+    r#"{"plugin":"image-source","render_avg_ns":1,"render_max_ns":1,"tick_avg_ns":1,"late_frames":0,"#,
+    r#""gpu_mem_bytes":8294400,"gpu_mem_peak_bytes":8294400,"gpu_mem_resources":1,"#,
+    r#""gpu_mem_creates":1,"gpu_mem_destroys":0}],"#,
+    r#""sources":[{"name":"Scene","plugin":"core","render_avg_ns":1,"render_max_ns":1,"tick_avg_ns":1,"#,
+    r#""late_frames":0,"removed":false}],"gpu_memory":[{"name":"Logo","plugin":"image-source","#,
+    r#""bytes":8294400,"peak_bytes":8294400,"resources":1,"creates":1,"destroys":0,"removed":true},"#,
+    r#"{"name":"Blur","plugin":"core","bytes":16384,"peak_bytes":32768,"resources":1,"creates":4,"#,
+    r#""destroys":4,"removed":false}]}"#
+);
+
+#[test]
+fn the_gpu_memory_reaches_the_client() {
+    let (mut with_gpu, _) = server(Fake {
+        results: Some(RESULTS_GPU_MEMORY),
+        ..Fake::default()
+    });
+    let results = rpc(&mut with_gpu, "profiler_results", json!({}));
+    let content = &results["result"]["structuredContent"];
+    let core = &content["plugins"][0];
+    for (key, value) in [
+        ("gpu_mem_bytes", 16_384),
+        ("gpu_mem_peak_bytes", 32_768),
+        ("gpu_mem_resources", 1),
+        ("gpu_mem_creates", 4),
+        ("gpu_mem_destroys", 4),
+    ] {
+        assert_eq!(core[key], value, "{key}: {results}");
+    }
+    assert_eq!(
+        content["gpu_memory"],
+        json!([
+            {"name": "Logo", "plugin": "image-source", "bytes": 8_294_400,
+             "peak_bytes": 8_294_400, "resources": 1, "creates": 1, "destroys": 0,
+             "removed": true},
+            {"name": "Blur", "plugin": "core", "bytes": 16_384, "peak_bytes": 32_768,
+             "resources": 1, "creates": 4, "destroys": 4, "removed": false}
+        ]),
+        "{results}"
+    );
+
+    let (mut without, _) = server(Fake::default());
+    let results = rpc(&mut without, "profiler_results", json!({}));
+    let text = results["result"]["structuredContent"].to_string();
+    assert!(!text.contains("gpu_mem"), "{text}");
+    assert!(!text.contains("\"gpu_memory\""), "{text}");
+}
 
 #[test]
 fn the_settings_time_reaches_the_client() {

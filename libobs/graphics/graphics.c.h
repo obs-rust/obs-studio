@@ -867,8 +867,11 @@ gs_texture_t *gs_voltexture_create(uint32_t width, uint32_t height, uint32_t dep
 	if (!gs_valid("gs_voltexture_create"))
 		return NULL;
 
-	return graphics->exports.device_voltexture_create(graphics->device, width, height, depth, color_format, levels,
-							  data, flags);
+	gs_texture_t *texture = graphics->exports.device_voltexture_create(graphics->device, width, height, depth,
+									   color_format, levels, data, flags);
+	/* The source profiler's GPU memory table (#6087). */
+	gs_memory_created(graphics, texture, gs_memory_texture(width, height, depth, color_format, levels));
+	return texture;
 }
 
 gs_zstencil_t *gs_zstencil_create(uint32_t width, uint32_t height, enum gs_zstencil_format format)
@@ -878,7 +881,9 @@ gs_zstencil_t *gs_zstencil_create(uint32_t width, uint32_t height, enum gs_zsten
 	if (!gs_valid("gs_zstencil_create"))
 		return NULL;
 
-	return graphics->exports.device_zstencil_create(graphics->device, width, height, format);
+	gs_zstencil_t *zstencil = graphics->exports.device_zstencil_create(graphics->device, width, height, format);
+	gs_memory_created(graphics, zstencil, gs_memory_zstencil(width, height, format)); /* #6087 */
+	return zstencil;
 }
 
 gs_stagesurf_t *gs_stagesurface_create(uint32_t width, uint32_t height, enum gs_color_format color_format)
@@ -888,7 +893,10 @@ gs_stagesurf_t *gs_stagesurface_create(uint32_t width, uint32_t height, enum gs_
 	if (!gs_valid("gs_stagesurface_create"))
 		return NULL;
 
-	return graphics->exports.device_stagesurface_create(graphics->device, width, height, color_format);
+	gs_stagesurf_t *stagesurf =
+		graphics->exports.device_stagesurface_create(graphics->device, width, height, color_format);
+	gs_memory_created(graphics, stagesurf, gs_memory_texture(width, height, 1, color_format, 1)); /* #6087 */
+	return stagesurf;
 }
 
 gs_shader_t *gs_vertexshader_create(const char *shader, const char *file, char **error_string)
@@ -1104,6 +1112,7 @@ void gs_texture_destroy(gs_texture_t *tex)
 	if (!tex)
 		return;
 
+	gs_memory_destroyed(graphics, tex); /* #6087 */
 	graphics->exports.gs_texture_destroy(tex);
 }
 
@@ -1159,6 +1168,7 @@ void gs_voltexture_destroy(gs_texture_t *voltex)
 	if (!voltex)
 		return;
 
+	gs_memory_destroyed(graphics, voltex); /* #6087 */
 	graphics->exports.gs_voltexture_destroy(voltex);
 }
 
@@ -1171,6 +1181,7 @@ void gs_stagesurface_destroy(gs_stagesurf_t *stagesurf)
 	if (!stagesurf)
 		return;
 
+	gs_memory_destroyed(graphics, stagesurf); /* #6087 */
 	graphics->exports.gs_stagesurface_destroy(stagesurf);
 }
 
@@ -1201,6 +1212,7 @@ void gs_zstencil_destroy(gs_zstencil_t *zstencil)
 	if (!zstencil)
 		return;
 
+	gs_memory_destroyed(thread_graphics, zstencil); /* #6087 */
 	thread_graphics->exports.gs_zstencil_destroy(zstencil);
 }
 

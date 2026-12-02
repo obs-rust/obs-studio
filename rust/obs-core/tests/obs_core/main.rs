@@ -198,6 +198,7 @@ mod source_profiler;
 mod source_profiler_audio_filters;
 mod source_profiler_audio_queues;
 mod source_profiler_encoders;
+mod source_profiler_gpu_memory;
 mod source_profiler_gpu_self_time;
 mod source_profiler_gpu_timers;
 mod source_profiler_late_line;

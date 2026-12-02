@@ -53,9 +53,9 @@ use obs_core::ffi::source_profiler::{
 };
 use obs_core::source_profiler::{
     AsyncCounters, AudioCounters, AudioFilterCounters, CircleBuf, EncoderSample, Entry,
-    FRAME_BUFFER_SIZE, Fill, Handle, Host, LATE_WINDOW_SECONDS, OutputSample, ProfilerResult,
-    RangeData, SettingsCall, SettingsObject, SourceLabel, SourceProfiler, calculate_fps,
-    calculate_render, calculate_tick, results_json, status_json,
+    FRAME_BUFFER_SIZE, Fill, GpuOwner, Handle, Host, LATE_WINDOW_SECONDS, OutputSample,
+    ProfilerResult, RangeData, SettingsCall, SettingsObject, SourceLabel, SourceProfiler,
+    calculate_fps, calculate_render, calculate_tick, results_json, status_json, texture_bytes,
 };
 use proptest::prelude::*;
 
@@ -349,6 +349,30 @@ enum Op {
     /// (0 source, 1 encoder, 2 output), the indexes of its name and plugin
     /// in [`ENCODER_NAMES`] and [`ENCODER_PLUGINS`], and its time.
     Settings(bool, u8, u32, u32, u64),
+    /// GPU memory (#6087).
+    Gpu(GpuOp),
+}
+
+/// A GPU memory call (#6087): resources and owners are small indexes, the
+/// owner's name and plugin indexes in [`ENCODER_NAMES`] and
+/// [`ENCODER_PLUGINS`].
+#[derive(Debug, Clone, Copy)]
+enum GpuOp {
+    /// A create of a resource of bytes, for an owner (name, plugin) or
+    /// for core.
+    Create(u8, Option<(u8, u32, u32)>, u64),
+    Destroy(u8),
+    OwnerGone(u8),
+}
+
+/// The keys of the GPU resources and owners (#6087): only keys, never
+/// read.
+const fn gpu_resource(i: u8) -> usize {
+    0x9000 + i as usize * 0x10
+}
+
+const fn gpu_owner(i: u8) -> usize {
+    0x7000 + i as usize * 0x10
 }
 
 /// One encoder of an [`Op::Encoders`] list (#6046): its serial number, the
@@ -507,6 +531,21 @@ fn op() -> impl Strategy<Value = Op> {
             prop_oneof![0u64..50_000_000, (1u64 << 32)..(1u64 << 34)],
         )
             .prop_map(|(p, o, n, g, ns)| Op::Settings(p, o, n, g, ns)),
+        // GPU memory (#6087): sizes near u64::MAX too (the totals saturate).
+        3 => gpu_op().prop_map(Op::Gpu),
+    ]
+}
+
+fn gpu_op() -> impl Strategy<Value = GpuOp> {
+    prop_oneof![
+        4 => (
+            0u8..6,
+            proptest::option::weighted(0.8, (0u8..3, 0u32..4, 0u32..4)),
+            prop_oneof![9 => 0u64..50_000_000, 1 => (u64::MAX - 100)..=u64::MAX],
+        )
+            .prop_map(|(r, o, b)| GpuOp::Create(r, o, b)),
+        3 => (0u8..7).prop_map(GpuOp::Destroy),
+        1 => (0u8..4).prop_map(GpuOp::OwnerGone),
     ]
 }
 
@@ -668,6 +707,7 @@ impl Pair {
                 Op::Settings(properties, object, name, plugin, ns) => {
                     self.settings(properties, object, name, plugin, ns);
                 }
+                Op::Gpu(gpu) => self.gpu(gpu),
                 Op::Frame(_) => unreachable!("frames go through frame()"),
             }
         }
@@ -732,6 +772,68 @@ impl Pair {
             plugin_text,
             ns,
         );
+    }
+
+    /// A GPU memory call (#6087) on both sides.
+    fn gpu(&self, op: GpuOp) {
+        match op {
+            GpuOp::Create(resource, owner, bytes) => {
+                let key = gpu_resource(resource);
+                let texts = owner.map(|(_, name, plugin)| {
+                    (
+                        ENCODER_NAMES[name as usize],
+                        ENCODER_PLUGINS[plugin as usize],
+                    )
+                });
+                let c_texts = texts.map(|(name, plugin)| {
+                    (
+                        std::ffi::CString::new(name).unwrap(),
+                        plugin.map(|p| std::ffi::CString::new(p).unwrap()),
+                    )
+                });
+                let owner_key = owner.map_or(0, |(o, _, _)| gpu_owner(o));
+                // SAFETY: keys only; the oracle copies the strings. Under
+                // ORACLE like every op.
+                unsafe {
+                    oracle_source_profiler_gpu_create(
+                        ptr::without_provenance(key),
+                        ptr::without_provenance(owner_key),
+                        c_texts.as_ref().map_or(ptr::null(), |(n, _)| n.as_ptr()),
+                        c_texts
+                            .as_ref()
+                            .and_then(|(_, p)| p.as_ref())
+                            .map_or(ptr::null(), |p| p.as_ptr()),
+                        bytes,
+                    );
+                }
+                let owner = owner
+                    .zip(texts)
+                    .map(|((o, _, _), (name, plugin))| GpuOwner {
+                        source: gpu_owner(o),
+                        name,
+                        plugin,
+                    });
+                self.p.gpu_create(key, owner, bytes);
+            }
+            GpuOp::Destroy(resource) => {
+                // SAFETY: a key only.
+                unsafe {
+                    oracle_source_profiler_gpu_destroy(ptr::without_provenance(gpu_resource(
+                        resource,
+                    )));
+                }
+                self.p.gpu_destroy(gpu_resource(resource));
+            }
+            GpuOp::OwnerGone(owner) => {
+                // SAFETY: a key only.
+                unsafe {
+                    oracle_source_profiler_gpu_owner_gone(ptr::without_provenance(gpu_owner(
+                        owner,
+                    )));
+                }
+                self.p.gpu_owner_gone(gpu_owner(owner));
+            }
+        }
     }
 
     fn set_outputs(&self, list: &[EncOp]) {
@@ -1460,6 +1562,45 @@ fn parity_settings_calls() {
 }
 
 #[test]
+fn parity_gpu_memory() {
+    // GPU memory (#6087): resources before a run, sources and core, a
+    // missed destroy, a source gone with a leak and a new owner at its
+    // address, a late destroy, an unknown destroy, a run's end, and the
+    // totals block with what was not freed.
+    let cam = Some((0, 0, 0));
+    let overlay = Some((1, 1, 0));
+    let ops = vec![
+        Op::Gpu(GpuOp::Create(0, cam, 8_000_000)),
+        Op::Gpu(GpuOp::Create(1, None, 2_000_000)),
+        Op::Enable(true),
+        frame_all(3, 40, None),
+        Op::RunStart(false, 0),
+        Op::Gpu(GpuOp::Create(2, cam, 3_000_000)),
+        Op::Gpu(GpuOp::Create(2, cam, 1_000_000)),
+        Op::Gpu(GpuOp::Create(3, overlay, 6_000_000)),
+        Op::Gpu(GpuOp::Destroy(3)),
+        Op::Gpu(GpuOp::Destroy(6)),
+        Op::Gpu(GpuOp::OwnerGone(0)),
+        Op::Gpu(GpuOp::Create(4, Some((0, 2, 3)), 1_234_567)),
+        Op::Gpu(GpuOp::Destroy(2)),
+        Op::Gpu(GpuOp::OwnerGone(3)),
+        frame_all(3, 40, None),
+        Op::RunStop,
+        Op::Gpu(GpuOp::Create(5, overlay, 500_000)),
+        frame_all(3, 40, None),
+    ];
+    let (_, block) = run_sequence_with_totals((30, 1), &ops);
+    assert!(
+        block.contains("gpu memory: peak 15.00 MB, 2 resources (8.50 MB) not freed"),
+        "Cam and Overlay are obs-x264: {block}"
+    );
+    assert!(
+        block.contains("  core: ") && block.contains("gpu memory: peak 3.23 MB\n"),
+        "core and the owner without a plugin: {block}"
+    );
+}
+
+#[test]
 fn parity_runs_and_their_json() {
     // At 2 fps a 1 s run is 2 profiled frames. A timed run ends and
     // signals, a restart drops its results, a removed source keeps its
@@ -1781,6 +1922,24 @@ proptest! {
         ops in prop::collection::vec(op(), 0..60),
     ) {
         run_sequence(reset, &ops);
+    }
+
+    /// libobs sizes each GPU resource with gs_memory_texture_bytes() in
+    /// libobs/graphics/gs-memory-size.h (#6087); `texture_bytes` is the
+    /// Rust twin, saturation and the 1x1 levels included.
+    #[test]
+    fn parity_texture_bytes(
+        width in prop_oneof![0u32..=4, 1u32..=8192, Just(u32::MAX)],
+        height in prop_oneof![0u32..=4, 1u32..=8192, Just(u32::MAX)],
+        depth in prop_oneof![0u32..=8, Just(u32::MAX)],
+        bits_per_pixel in 0u32..=128,
+        levels in prop_oneof![0u32..=16, Just(u32::MAX)],
+    ) {
+        // SAFETY: plain arithmetic, no state.
+        let c = unsafe {
+            oracle_gs_memory_texture_bytes(width, height, depth, bits_per_pixel, levels)
+        };
+        prop_assert_eq!(texture_bytes(width, height, depth, bits_per_pixel, levels), c);
     }
 
     #[test]

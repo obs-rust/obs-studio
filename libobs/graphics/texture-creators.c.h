@@ -35,8 +35,11 @@ gs_texture_t *gs_texture_create(uint32_t width, uint32_t height, enum gs_color_f
 		break;
 	}
 
-	return graphics->exports.device_texture_create(graphics->device, width, height, color_format, plan.levels, data,
-						       plan.flags);
+	gs_texture_t *texture = graphics->exports.device_texture_create(graphics->device, width, height, color_format,
+									plan.levels, data, plan.flags);
+	/* The source profiler's GPU memory table (#6087). */
+	gs_memory_created(graphics, texture, gs_memory_texture(width, height, 1, color_format, plan.levels));
+	return texture;
 }
 
 gs_texture_t *gs_cubetexture_create(uint32_t size, enum gs_color_format color_format, uint32_t levels,
@@ -68,8 +71,11 @@ gs_texture_t *gs_cubetexture_create(uint32_t size, enum gs_color_format color_fo
 		break;
 	}
 
-	return graphics->exports.device_cubetexture_create(graphics->device, size, color_format, plan.levels, data,
-							   plan.flags);
+	gs_texture_t *texture = graphics->exports.device_cubetexture_create(graphics->device, size, color_format,
+									    plan.levels, data, plan.flags);
+	/* The source profiler's GPU memory table (#6087). */
+	gs_memory_created(graphics, texture, gs_memory_texture(size, size, 6, color_format, plan.levels));
+	return texture;
 }
 
 #undef thread_graphics

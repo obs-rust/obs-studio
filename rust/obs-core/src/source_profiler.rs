@@ -419,6 +419,367 @@ pub struct SettingsTotal {
     pub properties: EncodeTotal,
 }
 
+/// GPU memory that libobs made for an owner (#6087): textures, depth and
+/// stage surfaces, vertex and index buffers made through `gs_*`, with the
+/// logical size of each (see [`texture_bytes`]), not the driver's.
+///
+/// In a run: `bytes` and `resources` are live now (an active run) or at
+/// the run's end; `peak_bytes` is the highest live value during the run,
+/// from the value at its start; `creates` and `destroys` count the run's
+/// calls. In the session totals at `obs_shutdown()`: `peak_bytes` over the
+/// session, and `bytes` and `resources` the sources' resources that are
+/// still alive (not freed); libobs' own (`core`) are freed later and not
+/// reported.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct GpuMemoryTotal {
+    pub bytes: u64,
+    pub peak_bytes: u64,
+    pub resources: u64,
+    pub creates: u64,
+    pub destroys: u64,
+}
+
+/// The source a GPU resource is made for (#6087): libobs sets it around
+/// the source callbacks that can make one (`create`, `destroy`, `update`,
+/// `video_tick`, `video_render` and filter renders). Its name and plugin
+/// are read while the source is alive.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GpuOwner<'a> {
+    pub source: Handle,
+    pub name: &'a str,
+    pub plugin: Option<&'a str>,
+}
+
+/// One source's GPU memory over a run (#6087). A removed source with live
+/// resources leaked them.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct GpuMemorySource {
+    pub name: String,
+    pub plugin: String,
+    pub memory: GpuMemoryTotal,
+    pub removed: bool,
+}
+
+/// The logical size of a texture (#6087): `depth` layers of `width` ×
+/// `height` pixels of `bits_per_pixel` (`gs_get_format_bpp`), summed over
+/// `levels` mip levels. Each level halves width and height (at least 1
+/// pixel), not the layers, and is rounded up to whole bytes. `levels` 0
+/// counts as 1. A cube texture is `depth` 6; a volume texture its depth.
+/// Saturates at `u64::MAX`.
+pub fn texture_bytes(width: u32, height: u32, depth: u32, bits_per_pixel: u32, levels: u32) -> u64 {
+    if width == 0 || height == 0 {
+        return 0;
+    }
+    let levels = levels.max(1);
+    let (mut w, mut h) = (u128::from(width), u128::from(height));
+    let mut layer: u128 = 0;
+    for level in 0..levels {
+        let bytes = (w * h * u128::from(bits_per_pixel)).div_ceil(8);
+        if w == 1 && h == 1 {
+            // The rest of the levels are 1x1 too.
+            layer = layer.saturating_add(bytes.saturating_mul(u128::from(levels - level)));
+            break;
+        }
+        layer = layer.saturating_add(bytes);
+        w = (w / 2).max(1);
+        h = (h / 2).max(1);
+    }
+    u64::try_from(layer.saturating_mul(u128::from(depth))).unwrap_or(u64::MAX)
+}
+
+/// What one owner or plugin holds now (#6087).
+#[derive(Debug, Clone, Copy, Default)]
+struct GpuLive {
+    bytes: u64,
+    resources: u64,
+}
+
+impl GpuLive {
+    fn add(&mut self, bytes: u64) {
+        self.bytes = self.bytes.saturating_add(bytes);
+        self.resources = self.resources.saturating_add(1);
+    }
+
+    fn sub(&mut self, bytes: u64) {
+        self.bytes = self.bytes.saturating_sub(bytes);
+        self.resources = self.resources.saturating_sub(1);
+    }
+
+    /// A total that starts from this value: no calls yet.
+    const fn start(self) -> GpuMemoryTotal {
+        GpuMemoryTotal {
+            bytes: self.bytes,
+            peak_bytes: self.bytes,
+            resources: self.resources,
+            creates: 0,
+            destroys: 0,
+        }
+    }
+}
+
+/// Moves a total to the live value after one create or destroy (#6087).
+fn gpu_change(total: &mut GpuMemoryTotal, live: GpuLive, created: bool) {
+    total.bytes = live.bytes;
+    total.resources = live.resources;
+    total.peak_bytes = total.peak_bytes.max(live.bytes);
+    if created {
+        total.creates = total.creates.saturating_add(1);
+    } else {
+        total.destroys = total.destroys.saturating_add(1);
+    }
+}
+
+/// The source (or libobs, `source` `None`) that made GPU resources
+/// (#6087). It stays while it has live resources, also after the source
+/// is gone.
+#[derive(Debug)]
+struct GpuOwnerState {
+    source: Option<Handle>,
+    name: String,
+    plugin: String,
+    live: GpuLive,
+    gone: bool,
+}
+
+/// One live GPU resource: its owner and size.
+#[derive(Debug, Clone, Copy)]
+struct GpuResource {
+    owner: u64,
+    bytes: u64,
+}
+
+/// A run's GPU memory (#6087): per owner (a source row) and per plugin.
+#[derive(Debug, Default)]
+struct GpuRun {
+    active: bool,
+    sources: BTreeMap<u64, GpuMemorySource>,
+    plugins: BTreeMap<String, GpuMemoryTotal>,
+}
+
+/// The table of live GPU resources (#6087), from startup to
+/// [`SourceProfiler::free`], with the session's and the run's totals. In
+/// its own lock: `gs_*` creates and destroys never wait on the graphics
+/// state.
+#[derive(Debug, Default)]
+struct GpuMemory {
+    resources: BTreeMap<Handle, GpuResource>,
+    /// Owner 0 is libobs (`core`).
+    owners: BTreeMap<u64, GpuOwnerState>,
+    next_owner: u64,
+    /// The owner of each source that is alive.
+    by_source: BTreeMap<Handle, u64>,
+    plugins: BTreeMap<String, GpuLive>,
+    session: BTreeMap<String, GpuMemoryTotal>,
+    run: GpuRun,
+}
+
+const GPU_CORE_OWNER: u64 = 0;
+
+impl GpuMemory {
+    const fn new() -> Self {
+        Self {
+            resources: BTreeMap::new(),
+            owners: BTreeMap::new(),
+            next_owner: GPU_CORE_OWNER + 1,
+            by_source: BTreeMap::new(),
+            plugins: BTreeMap::new(),
+            session: BTreeMap::new(),
+            run: GpuRun {
+                active: false,
+                sources: BTreeMap::new(),
+                plugins: BTreeMap::new(),
+            },
+        }
+    }
+
+    /// The owner of a create: the source's, made at its first resource.
+    fn owner(&mut self, owner: Option<GpuOwner<'_>>) -> u64 {
+        let Some(owner) = owner else {
+            self.owners
+                .entry(GPU_CORE_OWNER)
+                .or_insert_with(|| GpuOwnerState {
+                    source: None,
+                    name: String::new(),
+                    plugin: "core".to_owned(),
+                    live: GpuLive::default(),
+                    gone: false,
+                });
+            return GPU_CORE_OWNER;
+        };
+        if let Some(&id) = self.by_source.get(&owner.source) {
+            return id;
+        }
+        let id = self.next_owner;
+        self.next_owner = self.next_owner.wrapping_add(1).max(GPU_CORE_OWNER + 1);
+        self.owners.insert(
+            id,
+            GpuOwnerState {
+                source: Some(owner.source),
+                name: owner.name.to_owned(),
+                plugin: owner.plugin.unwrap_or("core").to_owned(),
+                live: GpuLive::default(),
+                gone: false,
+            },
+        );
+        self.by_source.insert(owner.source, id);
+        id
+    }
+
+    fn create(&mut self, resource: Handle, owner: Option<GpuOwner<'_>>, bytes: u64) {
+        if self.resources.contains_key(&resource) {
+            self.destroy(resource);
+        }
+        let id = self.owner(owner);
+        self.resources
+            .insert(resource, GpuResource { owner: id, bytes });
+        self.change(id, bytes, true);
+    }
+
+    fn destroy(&mut self, resource: Handle) {
+        if let Some(r) = self.resources.remove(&resource) {
+            self.change(r.owner, r.bytes, false);
+            self.drop_if_done(r.owner);
+        }
+    }
+
+    fn owner_gone(&mut self, source: Handle) {
+        let Some(id) = self.by_source.remove(&source) else {
+            return;
+        };
+        if let Some(owner) = self.owners.get_mut(&id) {
+            owner.gone = true;
+        }
+        if let Some(row) = self.run.sources.get_mut(&id) {
+            row.removed = true;
+        }
+        self.drop_if_done(id);
+    }
+
+    /// Forgets a gone owner without live resources.
+    fn drop_if_done(&mut self, id: u64) {
+        if self
+            .owners
+            .get(&id)
+            .is_some_and(|o| o.gone && o.live.resources == 0)
+        {
+            self.owners.remove(&id);
+        }
+    }
+
+    /// One create or destroy of `bytes` for owner `id`: its live value, its
+    /// plugin's, the session totals and the run.
+    fn change(&mut self, id: u64, bytes: u64, created: bool) {
+        let Some(owner) = self.owners.get_mut(&id) else {
+            return;
+        };
+        if created {
+            owner.live.add(bytes);
+        } else {
+            owner.live.sub(bytes);
+        }
+        let live = owner.live;
+        let plugin_live = self.plugins.entry(owner.plugin.clone()).or_default();
+        if created {
+            plugin_live.add(bytes);
+        } else {
+            plugin_live.sub(bytes);
+        }
+        let plugin_live = *plugin_live;
+        gpu_change(
+            self.session.entry(owner.plugin.clone()).or_default(),
+            plugin_live,
+            created,
+        );
+        if !self.run.active {
+            return;
+        }
+        gpu_change(
+            self.run.plugins.entry(owner.plugin.clone()).or_default(),
+            plugin_live,
+            created,
+        );
+        if owner.source.is_some() {
+            let row = self
+                .run
+                .sources
+                .entry(id)
+                .or_insert_with(|| GpuMemorySource {
+                    name: owner.name.clone(),
+                    plugin: owner.plugin.clone(),
+                    memory: GpuMemoryTotal::default(),
+                    removed: owner.gone,
+                });
+            gpu_change(&mut row.memory, live, created);
+        }
+    }
+
+    /// A run starts from what is live now.
+    fn run_start(&mut self) {
+        self.run = GpuRun {
+            active: true,
+            sources: self
+                .owners
+                .iter()
+                .filter(|(_, o)| o.source.is_some() && o.live.resources != 0)
+                .map(|(&id, o)| {
+                    (
+                        id,
+                        GpuMemorySource {
+                            name: o.name.clone(),
+                            plugin: o.plugin.clone(),
+                            memory: o.live.start(),
+                            removed: o.gone,
+                        },
+                    )
+                })
+                .collect(),
+            plugins: self
+                .plugins
+                .iter()
+                .filter(|(_, l)| l.resources != 0)
+                .map(|(p, l)| (p.clone(), l.start()))
+                .collect(),
+        };
+    }
+
+    /// The run's source rows, highest peak first, then by name and plugin.
+    fn run_sources(&self) -> Vec<GpuMemorySource> {
+        let mut rows: Vec<GpuMemorySource> = self.run.sources.values().cloned().collect();
+        rows.sort_by(|a, b| {
+            b.memory
+                .peak_bytes
+                .cmp(&a.memory.peak_bytes)
+                .then_with(|| a.name.cmp(&b.name))
+                .then_with(|| a.plugin.cmp(&b.plugin))
+        });
+        rows
+    }
+}
+
+/// Sets each plugin's GPU memory (#6087), adding the plugins that have
+/// only GPU memory, and sorts them again as [`Totals::sorted`] does.
+fn merge_gpu_plugins(plugins: &mut Vec<PluginTotal>, gpu: &BTreeMap<String, GpuMemoryTotal>) {
+    if gpu.is_empty() {
+        return;
+    }
+    for (name, total) in gpu {
+        if let Some(p) = plugins.iter_mut().find(|p| &p.plugin == name) {
+            p.gpu_memory = Some(*total);
+        } else {
+            plugins.push(PluginTotal {
+                plugin: name.clone(),
+                gpu_memory: Some(*total),
+                ..PluginTotal::default()
+            });
+        }
+    }
+    plugins.sort_by(|a, b| {
+        b.render_sum
+            .cmp(&a.render_sum)
+            .then_with(|| a.plugin.cmp(&b.plugin))
+    });
+}
+
 /// What `source_profiler_run_results` reports (#5939): the active or the
 /// last run, plugins and sources highest render sum first, then by name.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -436,6 +797,10 @@ pub struct RunResults {
     /// The objects whose settings callbacks ran in the run (#6085),
     /// highest time first, then by name, plugin and kind.
     pub settings: Vec<SettingsTotal>,
+    /// The sources with GPU memory in the run (#6087): live at its start,
+    /// or with a create or a destroy in it; highest peak first, then by
+    /// name and plugin.
+    pub gpu_memory: Vec<GpuMemorySource>,
     /// The frame rate at the run's start, for the fps of a source's frame
     /// queue (#5992); 0/0 before a video reset.
     pub fps_num: u64,
@@ -502,7 +867,7 @@ pub fn results_json(results: &RunResults) -> String {
         .iter()
         .map(|p| {
             format!(
-                "{{\"plugin\":{},\"render_avg_ns\":{},\"render_max_ns\":{}{},\"tick_avg_ns\":{},\"late_frames\":{}{}{}{}{}{}{}{}}}",
+                "{{\"plugin\":{},\"render_avg_ns\":{},\"render_max_ns\":{}{},\"tick_avg_ns\":{},\"late_frames\":{}{}{}{}{}{}{}{}{}}}",
                 json_string(&p.plugin),
                 avg(p.render_sum),
                 p.render_max,
@@ -520,7 +885,8 @@ pub fn results_json(results: &RunResults) -> String {
                 p.update
                     .map_or_else(String::new, |u| settings_json("update", &u)),
                 p.properties
-                    .map_or_else(String::new, |t| settings_json("properties", &t))
+                    .map_or_else(String::new, |t| settings_json("properties", &t)),
+                p.gpu_memory.map_or_else(String::new, |m| gpu_memory_json(&m))
             )
         })
         .collect();
@@ -588,13 +954,47 @@ pub fn results_json(results: &RunResults) -> String {
         format!(",\"outputs\":[{}]", rows.join(","))
     };
     let settings = settings_list_json(&results.settings);
+    let gpu_memory = gpu_memory_list_json(&results.gpu_memory);
     format!(
-        "{{\"active\":{},\"frames\":{},\"plugins\":[{}],\"sources\":[{}]{encoders}{outputs}{settings}}}",
+        "{{\"active\":{},\"frames\":{},\"plugins\":[{}],\"sources\":[{}]{encoders}{outputs}{settings}{gpu_memory}}}",
         results.active,
         results.frames,
         plugins.join(","),
         sources.join(",")
     )
+}
+
+/// A plugin's GPU memory fields (#6087).
+fn gpu_memory_json(m: &GpuMemoryTotal) -> String {
+    format!(
+        ",\"gpu_mem_bytes\":{},\"gpu_mem_peak_bytes\":{},\"gpu_mem_resources\":{},\"gpu_mem_creates\":{},\"gpu_mem_destroys\":{}",
+        m.bytes, m.peak_bytes, m.resources, m.creates, m.destroys
+    )
+}
+
+/// The sources with GPU memory in the run (#6087), only when one had.
+fn gpu_memory_list_json(rows: &[GpuMemorySource]) -> String {
+    if rows.is_empty() {
+        return String::new();
+    }
+    let rows: Vec<String> = rows
+        .iter()
+        .map(|r| {
+            let m = &r.memory;
+            format!(
+                "{{\"name\":{},\"plugin\":{},\"bytes\":{},\"peak_bytes\":{},\"resources\":{},\"creates\":{},\"destroys\":{},\"removed\":{}}}",
+                json_string(&r.name),
+                json_string(&r.plugin),
+                m.bytes,
+                m.peak_bytes,
+                m.resources,
+                m.creates,
+                m.destroys,
+                r.removed
+            )
+        })
+        .collect();
+    format!(",\"gpu_memory\":[{}]", rows.join(","))
 }
 
 /// One settings callback's fields (#6085): the time in ns over the run
@@ -1148,6 +1548,7 @@ impl Run {
                 });
                 rows
             },
+            gpu_memory: Vec::new(),
             fps_num: self.fps_num,
             fps_den: self.fps_den,
         }
@@ -1191,6 +1592,9 @@ pub struct PluginTotal {
     /// The time in its objects' `get_properties` calls (#6085); `None`
     /// without a call.
     pub properties: Option<EncodeTotal>,
+    /// The GPU memory of its sources (#6087), or of libobs itself for
+    /// `core`; `None` without a GPU resource.
+    pub gpu_memory: Option<GpuMemoryTotal>,
 }
 
 /// The settings part of a totals line (#6085): calls and the slowest call,
@@ -1216,6 +1620,31 @@ fn settings_part(total: &PluginTotal) -> String {
     } else {
         format!(", settings: {}", parts.join("; "))
     }
+}
+
+/// The GPU memory part of a totals line (#6087): the session peak, and
+/// the resources of the plugin's sources that are still alive. libobs'
+/// own (`core`) are freed later in shutdown and not reported. MB is
+/// 1,000,000 bytes, two decimals, rounded down.
+fn gpu_memory_part(total: &PluginTotal) -> String {
+    let Some(m) = total.gpu_memory else {
+        return String::new();
+    };
+    let mb = |bytes: u64| {
+        let hundredths = bytes / 10_000;
+        format!("{}.{:02} MB", hundredths / 100, hundredths % 100)
+    };
+    let leaked = if total.plugin != "core" && m.resources != 0 {
+        format!(
+            ", {} resource{} ({}) not freed",
+            m.resources,
+            if m.resources == 1 { "" } else { "s" },
+            mb(m.bytes)
+        )
+    } else {
+        String::new()
+    };
+    format!(", gpu memory: peak {}{leaked}", mb(m.peak_bytes))
 }
 
 /// The block [`SourceProfiler::free`] writes at `obs_shutdown()`: a header
@@ -1310,8 +1739,9 @@ pub fn totals_lines(frames: u64, totals: &[PluginTotal]) -> Vec<String> {
                 )
             });
         let settings = settings_part(total);
+        let gpu_memory = gpu_memory_part(total);
         lines.push(format!(
-            "  {}: render {} ms per frame (max {} ms){gpu}, tick {} ms per frame, {} late frame{}{queue}{audio}{filters}{encoders}{outputs}{settings}",
+            "  {}: render {} ms per frame (max {} ms){gpu}, tick {} ms per frame, {} late frame{}{queue}{audio}{filters}{encoders}{outputs}{settings}{gpu_memory}",
             total.plugin,
             ms(total.render_sum / frames),
             ms(total.render_max),
@@ -2193,6 +2623,8 @@ pub struct SourceProfiler {
     encoder_list: Mutex<Vec<EncoderSample>>,
     /// The output list read at a collection (#6057), as `encoder_list`.
     output_list: Mutex<Vec<OutputSample>>,
+    /// The live GPU resources (#6087).
+    gpu_memory: Mutex<GpuMemory>,
 }
 
 impl Default for SourceProfiler {
@@ -2253,11 +2685,18 @@ impl SourceProfiler {
             entries: RwLock::new(BTreeMap::new()),
             encoder_list: Mutex::new(Vec::new()),
             output_list: Mutex::new(Vec::new()),
+            gpu_memory: Mutex::new(GpuMemory::new()),
         }
     }
 
     fn graphics(&self) -> MutexGuard<'_, Graphics> {
         self.graphics.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn gpu_memory(&self) -> MutexGuard<'_, GpuMemory> {
+        self.gpu_memory
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
     }
 
     fn entries_read(&self) -> RwLockReadGuard<'_, BTreeMap<Handle, Entry>> {
@@ -2796,6 +3235,8 @@ impl SourceProfiler {
                 ..Run::default()
             };
         }
+        // The GPU memory starts from the resources that are live (#6087).
+        self.gpu_memory().run_start();
         self.run_gpu.store(gpu, Ordering::Relaxed);
         self.run_active.store(true, Ordering::Relaxed);
         self.update_next();
@@ -2807,6 +3248,7 @@ impl SourceProfiler {
     /// asks for, and the signal (#5939).
     fn end_run<H: Host>(&self, finished: bool, host: &H) {
         if finished {
+            self.gpu_memory().run.active = false;
             self.run_active.store(false, Ordering::Relaxed);
             self.update_next();
             let frames = self.graphics().run.plugins.frames;
@@ -2824,6 +3266,7 @@ impl SourceProfiler {
             let active = std::mem::replace(&mut run.active, false);
             active.then_some(run.plugins.frames)
         };
+        self.gpu_memory().run.active = false;
         self.run_active.store(false, Ordering::Relaxed);
         self.update_next();
         if let Some(frames) = stopped {
@@ -2881,16 +3324,45 @@ impl SourceProfiler {
         }
     }
 
+    /// `source_profiler_gpu_create` (#6087): libobs made the GPU resource
+    /// `resource` of `bytes` for `owner`, or for itself (`core`) with no
+    /// owner. Always counted, not only while the profiler measures, so a
+    /// run sees the resources made before it. A `resource` that is still
+    /// live (its destroy was missed) is replaced. Any thread.
+    pub fn gpu_create(&self, resource: Handle, owner: Option<GpuOwner<'_>>, bytes: u64) {
+        self.gpu_memory().create(resource, owner, bytes);
+    }
+
+    /// `source_profiler_gpu_destroy` (#6087): libobs destroyed `resource`;
+    /// it is credited to its owner at create, whatever thread or callback
+    /// destroys it. An unknown resource is ignored. Any thread.
+    pub fn gpu_destroy(&self, resource: Handle) {
+        self.gpu_memory().destroy(resource);
+    }
+
+    /// `source_profiler_gpu_owner_gone` (#6087): the source `source` is
+    /// destroyed. Its live resources stay with it, marked removed (a
+    /// leak), and a new source at the same address is a new owner.
+    pub fn gpu_owner_gone(&self, source: Handle) {
+        self.gpu_memory().owner_gone(source);
+    }
+
     /// `source_profiler_run_results` (#5939).
     pub fn run_results(&self) -> RunResults {
-        self.graphics().run.results()
+        let mut results = self.graphics().run.results();
+        let gpu = self.gpu_memory();
+        merge_gpu_plugins(&mut results.plugins, &gpu.run.plugins);
+        results.gpu_memory = gpu.run_sources();
+        results
     }
 
     /// The profiled frames and each plugin's totals since the start or the
     /// last [`SourceProfiler::free`], highest render sum first, then by
     /// name (#5936).
     pub fn plugin_totals(&self) -> (u64, Vec<PluginTotal>) {
-        self.graphics().totals.sorted()
+        let (frames, mut totals) = self.graphics().totals.sorted();
+        merge_gpu_plugins(&mut totals, &self.gpu_memory().session);
+        (frames, totals)
     }
 
     /// At `obs_shutdown()`, while the graphics context still exists: turns
@@ -2905,7 +3377,11 @@ impl SourceProfiler {
         if let Some(frames) = running {
             host.info(&run_ended_line(RunEnd::Shutdown, frames));
         }
-        let (frames, totals) = std::mem::take(&mut self.graphics().totals).sorted();
+        let (frames, mut totals) = std::mem::take(&mut self.graphics().totals).sorted();
+        // The GPU memory (#6087) goes too: libobs frees its own resources
+        // later in shutdown, and the next startup starts a new table.
+        let gpu = std::mem::replace(&mut *self.gpu_memory(), GpuMemory::new());
+        merge_gpu_plugins(&mut totals, &gpu.session);
         for line in totals_lines(frames, &totals) {
             host.info(&line);
         }

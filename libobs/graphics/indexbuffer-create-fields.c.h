@@ -15,5 +15,9 @@ gs_indexbuffer_t *obs_graphics_indexbuffer_dispatch(graphics_t *graphics, enum g
 gs_indexbuffer_t *obs_graphics_indexbuffer_dispatch(graphics_t *graphics, enum gs_index_type type, void *indices,
 						    size_t num, uint32_t flags)
 {
-	return graphics->exports.device_indexbuffer_create(graphics->device, type, indices, num, flags);
+	gs_indexbuffer_t *buffer =
+		graphics->exports.device_indexbuffer_create(graphics->device, type, indices, num, flags);
+	/* The source profiler's GPU memory table (#6087). */
+	gs_memory_created(graphics, buffer, gs_memory_indexbuffer(type, num));
+	return buffer;
 }

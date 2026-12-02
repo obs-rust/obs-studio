@@ -81,6 +81,24 @@ unsafe extern "C" {
         plugin: *const core::ffi::c_char,
         ns: u64,
     );
+    /// GPU memory (#6087): a create for `owner` (NULL: core), a destroy,
+    /// and a source that is gone.
+    pub fn oracle_source_profiler_gpu_create(
+        resource: *const c_void,
+        owner: *const c_void,
+        name: *const core::ffi::c_char,
+        plugin: *const core::ffi::c_char,
+        bytes: u64,
+    );
+    pub fn oracle_source_profiler_gpu_destroy(resource: *const c_void);
+    pub fn oracle_source_profiler_gpu_owner_gone(source: *const c_void);
+    pub fn oracle_gs_memory_texture_bytes(
+        width: u32,
+        height: u32,
+        depth: u32,
+        bits_per_pixel: u32,
+        levels: u32,
+    ) -> u64;
     pub fn oracle_sp_run_finished() -> usize;
     pub fn oracle_sp_run_json(results: bool, out: *mut core::ffi::c_char, cap: usize) -> usize;
     pub fn oracle_sp_source_name(source: *const c_void) -> *const core::ffi::c_char;

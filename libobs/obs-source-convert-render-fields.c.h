@@ -142,7 +142,9 @@ void obs_source_convert_render_ortho(float left, float right, float top, float b
 void obs_source_convert_render_video_render(obs_source_t *source, void *data, gs_effect_t *effect);
 void obs_source_convert_render_video_render(obs_source_t *source, void *data, gs_effect_t *effect)
 {
+	obs_source_t *gpu_previous = obs_gpu_owner_push(source); /* #6087 */
 	source->info.video_render(data, effect);
+	obs_gpu_owner_pop(gpu_previous);
 }
 
 void obs_source_convert_render_texrender_end(gs_texrender_t *texrender);

@@ -4,7 +4,12 @@
  * source profiler's late line, its plugin totals and its runs name this
  * module as its plugin. Its encoders (#6046) busy-wait in each encode call,
  * and its outputs (#6057) in each data call, so a run names them and this
- * module; the outputs count their calls (the proc late_stub_output_calls). */
+ * module; the outputs count their calls (the proc late_stub_output_calls).
+ * Its GPU source (#6087) keeps a texture from create to destroy, makes one
+ * in update that its next video_render frees on the graphics thread, and
+ * makes and frees one in each video_render; with the setting "leak" its
+ * destroy leaves its texture alive, until the proc late_stub_gpu_free_leaked
+ * frees it. */
 #include <obs-module.h>
 #include <util/platform.h>
 #include <util/threading.h>
@@ -285,6 +290,149 @@ static void register_outputs(void)
 			 output_calls_proc, NULL);
 }
 
+/* ------------------------------------------------------------------------- */
+/* the GPU source (#6087) */
+
+/* 64 x 64 RGBA: 16384 bytes */
+#define GPU_KEPT_SIZE 64
+/* 32 x 32 RGBA: 4096 bytes */
+#define GPU_UPDATE_SIZE 32
+/* 16 x 16 RGBA: 1024 bytes */
+#define GPU_RENDER_SIZE 16
+/* At most this many sources leak at a time */
+#define GPU_LEAKED_MAX 8
+
+struct gpu_source {
+	gs_texture_t *kept;
+	/* made in update (any thread), freed by the next render */
+	gs_texture_t *pending;
+	bool leak;
+};
+
+/* Guards each source's pending texture and the leaked list */
+static pthread_mutex_t gpu_leaked_mutex = PTHREAD_MUTEX_INITIALIZER;
+static gs_texture_t *gpu_leaked[GPU_LEAKED_MAX];
+
+/* Puts `texture` as the pending one; returns what was pending. */
+static gs_texture_t *gpu_swap_pending(struct gpu_source *gpu, gs_texture_t *texture)
+{
+	pthread_mutex_lock(&gpu_leaked_mutex);
+	gs_texture_t *previous = gpu->pending;
+	gpu->pending = texture;
+	pthread_mutex_unlock(&gpu_leaked_mutex);
+	return previous;
+}
+
+static const char *gpu_name(void *type_data)
+{
+	(void)type_data;
+	return "late stub gpu";
+}
+
+static gs_texture_t *gpu_texture(uint32_t size)
+{
+	obs_enter_graphics();
+	gs_texture_t *texture = gs_texture_create(size, size, GS_RGBA, 1, NULL, 0);
+	obs_leave_graphics();
+	return texture;
+}
+
+static void gpu_update(void *data, obs_data_t *settings)
+{
+	struct gpu_source *gpu = data;
+	gpu->leak = obs_data_get_bool(settings, "leak");
+	gs_texture_t *texture = gpu_texture(GPU_UPDATE_SIZE);
+	gs_texture_t *previous = gpu_swap_pending(gpu, texture);
+	if (previous) {
+		obs_enter_graphics();
+		gs_texture_destroy(previous);
+		obs_leave_graphics();
+	}
+}
+
+static void *gpu_create(obs_data_t *settings, obs_source_t *source)
+{
+	(void)source;
+	struct gpu_source *gpu = bzalloc(sizeof(*gpu));
+	gpu->kept = gpu_texture(GPU_KEPT_SIZE);
+	gpu->leak = obs_data_get_bool(settings, "leak");
+	return gpu;
+}
+
+static void gpu_destroy(void *data)
+{
+	struct gpu_source *gpu = data;
+	obs_enter_graphics();
+	gs_texture_destroy(gpu_swap_pending(gpu, NULL));
+	if (!gpu->leak) {
+		gs_texture_destroy(gpu->kept);
+	} else {
+		pthread_mutex_lock(&gpu_leaked_mutex);
+		size_t i = 0;
+		while (i < GPU_LEAKED_MAX && gpu_leaked[i])
+			i++;
+		if (i < GPU_LEAKED_MAX)
+			gpu_leaked[i] = gpu->kept;
+		else
+			gs_texture_destroy(gpu->kept);
+		pthread_mutex_unlock(&gpu_leaked_mutex);
+	}
+	obs_leave_graphics();
+	bfree(gpu);
+}
+
+static uint32_t gpu_size(void *data)
+{
+	(void)data;
+	return GPU_KEPT_SIZE;
+}
+
+static void gpu_render(void *data, gs_effect_t *effect)
+{
+	struct gpu_source *gpu = data;
+	(void)effect;
+	gs_texture_destroy(gpu_swap_pending(gpu, NULL));
+	gs_texture_destroy(gs_texture_create(GPU_RENDER_SIZE, GPU_RENDER_SIZE, GS_RGBA, 1, NULL, 0));
+}
+
+/* Frees what destroyed "leak" sources left alive; returns how many. */
+static void gpu_free_leaked_proc(void *data, calldata_t *cd)
+{
+	(void)data;
+	long long freed = 0;
+	obs_enter_graphics();
+	pthread_mutex_lock(&gpu_leaked_mutex);
+	for (size_t i = 0; i < GPU_LEAKED_MAX; i++) {
+		if (gpu_leaked[i]) {
+			gs_texture_destroy(gpu_leaked[i]);
+			gpu_leaked[i] = NULL;
+			freed++;
+		}
+	}
+	pthread_mutex_unlock(&gpu_leaked_mutex);
+	obs_leave_graphics();
+	calldata_set_int(cd, "freed", freed);
+}
+
+static void register_gpu_source(void)
+{
+	struct obs_source_info info = {
+		.id = "late_stub_gpu",
+		.type = OBS_SOURCE_TYPE_INPUT,
+		.output_flags = OBS_SOURCE_VIDEO,
+		.get_name = gpu_name,
+		.create = gpu_create,
+		.destroy = gpu_destroy,
+		.update = gpu_update,
+		.get_width = gpu_size,
+		.get_height = gpu_size,
+		.video_render = gpu_render,
+	};
+	obs_register_source(&info);
+	proc_handler_add(obs_get_proc_handler(), "void late_stub_gpu_free_leaked(out int freed)", gpu_free_leaked_proc,
+			 NULL);
+}
+
 bool obs_module_load(void)
 {
 	struct obs_source_info info = {
@@ -301,5 +449,6 @@ bool obs_module_load(void)
 	obs_register_source(&info);
 	register_encoders();
 	register_outputs();
+	register_gpu_source();
 	return true;
 }

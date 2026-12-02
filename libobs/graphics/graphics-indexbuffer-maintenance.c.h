@@ -40,6 +40,7 @@ void gs_indexbuffer_destroy(gs_indexbuffer_t *indexbuffer)
 	if (!indexbuffer)
 		return;
 
+	gs_memory_destroyed(graphics, indexbuffer); /* #6087 */
 	graphics->exports.gs_indexbuffer_destroy(indexbuffer);
 }
 

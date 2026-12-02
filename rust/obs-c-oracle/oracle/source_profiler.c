@@ -46,6 +46,9 @@
 #define source_profiler_run_status_json oracle_source_profiler_run_status_json
 #define source_profiler_run_results_json oracle_source_profiler_run_results_json
 #define source_profiler_settings_call oracle_source_profiler_settings_call
+#define source_profiler_gpu_create oracle_source_profiler_gpu_create
+#define source_profiler_gpu_destroy oracle_source_profiler_gpu_destroy
+#define source_profiler_gpu_owner_gone oracle_source_profiler_gpu_owner_gone
 #define ucirclebuf_init oracle_ucirclebuf_init
 #define ucirclebuf_free oracle_ucirclebuf_free
 #define ucirclebuf_push oracle_ucirclebuf_push
@@ -925,4 +928,16 @@ size_t oracle_sp_ovi_fps_num_offset(void)
 size_t oracle_sp_ovi_fps_den_offset(void)
 {
 	return offsetof(struct obs_video_info, fps_den);
+}
+
+/* The GPU memory size helper the libobs create paths share (#6087):
+ * rust/obs-core's texture_bytes() is the same arithmetic. */
+#include "graphics/gs-memory-size.h"
+
+uint64_t oracle_gs_memory_texture_bytes(uint32_t width, uint32_t height, uint32_t depth, uint32_t bits_per_pixel,
+					uint32_t levels);
+uint64_t oracle_gs_memory_texture_bytes(uint32_t width, uint32_t height, uint32_t depth, uint32_t bits_per_pixel,
+					uint32_t levels)
+{
+	return gs_memory_texture_bytes(width, height, depth, bits_per_pixel, levels);
 }

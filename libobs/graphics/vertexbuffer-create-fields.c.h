@@ -15,5 +15,9 @@ gs_vertbuffer_t *obs_graphics_vertexbuffer_create_dispatch(graphics_t *graphics,
 gs_vertbuffer_t *obs_graphics_vertexbuffer_create_dispatch(graphics_t *graphics, struct gs_vb_data *data,
 							   uint32_t flags)
 {
-	return graphics->exports.device_vertexbuffer_create(graphics->device, data, flags);
+	/* The size first: the device owns `data` from here on (#6087). */
+	const uint64_t bytes = gs_memory_vertexbuffer(data);
+	gs_vertbuffer_t *buffer = graphics->exports.device_vertexbuffer_create(graphics->device, data, flags);
+	gs_memory_created(graphics, buffer, bytes);
+	return buffer;
 }

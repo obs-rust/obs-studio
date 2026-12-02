@@ -16,6 +16,7 @@ void obs_graphics_indexbuffer_maintenance_debug(const char *function, const char
 void obs_graphics_indexbuffer_maintenance_destroy(graphics_t *graphics, gs_indexbuffer_t *buffer);
 void obs_graphics_indexbuffer_maintenance_destroy(graphics_t *graphics, gs_indexbuffer_t *buffer)
 {
+	gs_memory_destroyed(graphics, buffer); /* #6087 */
 	graphics->exports.gs_indexbuffer_destroy(buffer);
 }
 

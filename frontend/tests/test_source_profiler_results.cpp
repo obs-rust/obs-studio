@@ -449,6 +449,65 @@ static void settings_cases()
 	      "a settings row has both callbacks");
 }
 
+static const char *gpu_memory_json = R"({"active":false,"frames":3,
+ "plugins":[
+  {"plugin":"core","render_avg_ns":1,"render_max_ns":1,"tick_avg_ns":1,"late_frames":0,"gpu_mem_bytes":16384,"gpu_mem_peak_bytes":32768,"gpu_mem_resources":1,"gpu_mem_creates":4,"gpu_mem_destroys":4},
+  {"plugin":"image-source","render_avg_ns":1,"render_max_ns":1,"tick_avg_ns":1,"late_frames":0,"gpu_mem_bytes":8294400,"gpu_mem_peak_bytes":8294400,"gpu_mem_resources":1,"gpu_mem_creates":1,"gpu_mem_destroys":0}],
+ "sources":[
+  {"name":"Scene","plugin":"core","render_avg_ns":1,"render_max_ns":1,"tick_avg_ns":1,"late_frames":0,"removed":false},
+  {"name":"Blur","plugin":"core","render_avg_ns":1,"render_max_ns":1,"tick_avg_ns":1,"late_frames":0,"removed":false}],
+ "gpu_memory":[
+  {"name":"Logo","plugin":"image-source","bytes":8294400,"peak_bytes":8294400,"resources":1,"creates":1,"destroys":0,"removed":true},
+  {"name":"Blur","plugin":"core","bytes":16384,"peak_bytes":32768,"resources":1,"creates":4,"destroys":4,"removed":false}]})";
+
+static void gpu_memory_cases()
+{
+	std::map<std::string, std::string> names;
+	// GPU memory (#6087) on plugin rows, on source rows and on own rows.
+	SourceProfilerResults r = SourceProfilerParseResults(gpu_memory_json, names);
+	check(r.valid, "results with GPU memory are valid");
+	check(r.hasGpuMemory, "a row with GPU memory shows the GPU memory column");
+	if (r.plugins.size() == 2 && r.plugins[0].sources.size() == 2 && r.plugins[1].sources.size() == 1) {
+		const auto &core = r.plugins[0];
+		check(core.times.gpuMemory && core.times.gpuMemory->bytes == 16384 &&
+			      core.times.gpuMemory->peakBytes == 32768 && core.times.gpuMemory->resources == 1 &&
+			      core.times.gpuMemory->creates == 4 && core.times.gpuMemory->destroys == 4,
+		      "the plugin's GPU memory is read");
+		check(!core.sources[0].times.gpuMemory, "a source without GPU resources has no GPU memory");
+		const auto &blur = core.sources[1];
+		check(blur.name == "Blur" && !blur.gpuMemoryOnly && blur.times.gpuMemory &&
+			      blur.times.gpuMemory->peakBytes == 32768,
+		      "GPU memory goes on the source's own row");
+		const auto &logo = r.plugins[1].sources[0];
+		check(logo.name == "Logo" && logo.gpuMemoryOnly && logo.removed && logo.times.gpuMemory &&
+			      logo.times.gpuMemory->bytes == 8294400 && logo.times.gpuMemory->destroys == 0,
+		      "a source with GPU memory only gets a row, removed");
+	} else {
+		check(false, "two plugins, the GPU memory on the sources' rows");
+	}
+
+	SourceProfilerResults none = SourceProfilerParseResults(results_json, names);
+	check(none.valid && !none.hasGpuMemory, "results without GPU memory hide the GPU memory column");
+
+	check(!SourceProfilerParseResults(
+		       R"({"active":false,"frames":1,"plugins":[{"plugin":"p","render_avg_ns":1,"render_max_ns":1,"tick_avg_ns":1,"late_frames":0,"gpu_mem_bytes":2}],"sources":[]})",
+		       names)
+		       .valid,
+	      "all GPU memory fields or none");
+	check(!SourceProfilerParseResults(R"({"active":false,"frames":1,"plugins":[],"sources":[],"gpu_memory":{}})",
+					  names)
+		       .valid,
+	      "gpu_memory is a list");
+	check(!SourceProfilerParseResults(
+		       R"({"active":false,"frames":1,"plugins":[],"sources":[],"gpu_memory":[{"name":"S","plugin":"p","bytes":1,"peak_bytes":1,"resources":1,"creates":1,"destroys":0}]})",
+		       names)
+		       .valid,
+	      "a GPU memory row has removed");
+	check(SourceProfilerMbText(1048576) == "1.04" && SourceProfilerMbText(9999) == "0.00" &&
+		      SourceProfilerMbText(8294400) == "8.29",
+	      "bytes to MB with 2 decimals, rounded down");
+}
+
 static void text_cases()
 {
 	check(SourceProfilerMsText(1240000) == "1.24", "ns to ms with 2 decimals");
@@ -489,6 +548,7 @@ int main()
 	encoder_cases();
 	output_cases();
 	settings_cases();
+	gpu_memory_cases();
 	text_cases();
 	return failures == 0 ? 0 : 1;
 }

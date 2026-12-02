@@ -177,6 +177,16 @@ static uint64_t frame_interval = 0;
 static uint64_t late_window = 0;
 static uint64_t collected = 0;
 
+/* GPU memory (#6087): bytes and resources live now (an active run) or at
+ * the end; the highest live bytes; the creates and destroys */
+struct gpu_total {
+	uint64_t bytes;
+	uint64_t peak_bytes;
+	uint64_t resources;
+	uint64_t creates;
+	uint64_t destroys;
+};
+
 /* Each plugin's totals since the start or the last source_profiler_free()
  * (#5936): the self time of its sources' render passes and their ticks
  * summed over the frames, the highest render sum of one frame, and the
@@ -233,6 +243,9 @@ struct plugin_total {
 	uint64_t properties_ns;
 	uint64_t properties_calls;
 	uint64_t properties_max_ns;
+	/* The GPU memory of its sources, or of libobs for core (#6087) */
+	bool has_gpu_memory;
+	struct gpu_total gpu_memory;
 	/* A sample of the plugin was collected, one of its encoders or
 	 * outputs had calls, or one of its objects had a settings call: it
 	 * gets a line */
@@ -424,6 +437,7 @@ static void run_clear(void);
 static void call_states_clear(struct call_list *list);
 static void call_items_free(struct call_list *list);
 static void run_log_ended(const char *how, uint64_t frames);
+static void gpu_clear(void);
 
 /* What the setting asks for (source_profiler_enable and _gpu_enable), and
  * what an active run asks for (#5939). The profiler is on while either
@@ -599,6 +613,7 @@ void source_profiler_free(void)
 	if (was_active)
 		run_log_ended("stopped at shutdown", frames);
 	plugin_totals_write();
+	gpu_clear();
 	/* A run ends, and its strings are freed (#5939) */
 	pthread_mutex_lock(&run_mutex);
 	run_clear();
@@ -732,6 +747,385 @@ void source_profiler_settings_call(enum source_profiler_settings_call call, enum
 		settings_time_add(update ? &row->update : &row->properties, ns);
 	}
 	pthread_mutex_unlock(&run_mutex);
+}
+
+/* GPU memory (#6087). The table of live GPU resources runs from startup to
+ * source_profiler_free(): each resource's owner (a source, or libobs as
+ * core) and size, each owner's and plugin's live value, the session's
+ * totals and a run's. In its own lock: gs_* creates and destroys come from
+ * any thread and never wait on the collection. */
+struct gpu_live {
+	uint64_t bytes;
+	uint64_t resources;
+};
+
+/* The source (or libobs, is_source false) that made GPU resources. It stays
+ * while it has live resources, also after the source is gone. Owner 0 is
+ * libobs. */
+struct gpu_owner {
+	uint64_t id;
+	bool is_source;
+	char *name;
+	char *plugin;
+	struct gpu_live live;
+	bool gone;
+	UT_hash_handle hh;
+};
+
+struct gpu_resource {
+	uintptr_t key;
+	uint64_t owner;
+	uint64_t bytes;
+	UT_hash_handle hh;
+};
+
+/* The owner of each source that is alive */
+struct gpu_source {
+	uintptr_t key;
+	uint64_t owner;
+	UT_hash_handle hh;
+};
+
+/* A plugin's live value, session totals and run totals */
+struct gpu_plugin {
+	char *plugin;
+	struct gpu_live live;
+	bool has_session;
+	struct gpu_total session;
+	bool has_run;
+	struct gpu_total run;
+};
+
+/* A source's row in a run */
+struct gpu_run_row {
+	uint64_t owner;
+	char *name;
+	char *plugin;
+	struct gpu_total total;
+	bool removed;
+};
+
+#define GPU_CORE_OWNER 0
+
+static pthread_mutex_t gpu_mutex = PTHREAD_MUTEX_INITIALIZER;
+static struct gpu_owner *gpu_owners = NULL;
+static struct gpu_resource *gpu_resources = NULL;
+static struct gpu_source *gpu_sources_alive = NULL;
+static uint64_t gpu_next_owner = GPU_CORE_OWNER + 1;
+static DARRAY(struct gpu_plugin) gpu_plugins;
+static bool gpu_run_is_active = false;
+static DARRAY(struct gpu_run_row) gpu_run_rows;
+
+static void gpu_live_add(struct gpu_live *live, uint64_t bytes, bool created)
+{
+	if (created) {
+		live->bytes = bytes > UINT64_MAX - live->bytes ? UINT64_MAX : live->bytes + bytes;
+		if (live->resources != UINT64_MAX)
+			live->resources++;
+	} else {
+		live->bytes = bytes > live->bytes ? 0 : live->bytes - bytes;
+		if (live->resources)
+			live->resources--;
+	}
+}
+
+/* A total that starts from a live value: no calls yet */
+static struct gpu_total gpu_total_start(struct gpu_live live)
+{
+	return (struct gpu_total){.bytes = live.bytes, .peak_bytes = live.bytes, .resources = live.resources};
+}
+
+/* Moves a total to the live value after one create or destroy */
+static void gpu_total_change(struct gpu_total *total, struct gpu_live live, bool created)
+{
+	total->bytes = live.bytes;
+	total->resources = live.resources;
+	if (live.bytes > total->peak_bytes)
+		total->peak_bytes = live.bytes;
+	if (created) {
+		if (total->creates != UINT64_MAX)
+			total->creates++;
+	} else if (total->destroys != UINT64_MAX) {
+		total->destroys++;
+	}
+}
+
+static struct gpu_plugin *gpu_plugin_slot(const char *plugin)
+{
+	for (size_t i = 0; i < gpu_plugins.num; i++) {
+		if (strcmp(gpu_plugins.array[i].plugin, plugin) == 0)
+			return &gpu_plugins.array[i];
+	}
+	struct gpu_plugin *slot = da_push_back_new(gpu_plugins);
+	slot->plugin = bstrdup(plugin);
+	return slot;
+}
+
+static struct gpu_owner *gpu_owner_find(uint64_t id)
+{
+	struct gpu_owner *owner = NULL;
+	HASH_FIND(hh, gpu_owners, &id, sizeof(id), owner);
+	return owner;
+}
+
+/* The owner of a create: the source's, made at its first resource */
+static struct gpu_owner *gpu_owner_for(const void *source, const char *name, const char *plugin)
+{
+	if (!source) {
+		struct gpu_owner *core = gpu_owner_find(GPU_CORE_OWNER);
+		if (!core) {
+			core = bzalloc(sizeof(*core));
+			core->id = GPU_CORE_OWNER;
+			core->name = bstrdup("");
+			core->plugin = bstrdup("core");
+			HASH_ADD(hh, gpu_owners, id, sizeof(core->id), core);
+		}
+		return core;
+	}
+	const uintptr_t key = (uintptr_t)source;
+	struct gpu_source *alive = NULL;
+	HASH_FIND(hh, gpu_sources_alive, &key, sizeof(key), alive);
+	if (alive)
+		return gpu_owner_find(alive->owner);
+
+	struct gpu_owner *owner = bzalloc(sizeof(*owner));
+	owner->id = gpu_next_owner++;
+	if (gpu_next_owner == GPU_CORE_OWNER)
+		gpu_next_owner++;
+	owner->is_source = true;
+	owner->name = bstrdup(name ? name : "");
+	owner->plugin = bstrdup(plugin ? plugin : "core");
+	HASH_ADD(hh, gpu_owners, id, sizeof(owner->id), owner);
+	alive = bzalloc(sizeof(*alive));
+	alive->key = key;
+	alive->owner = owner->id;
+	HASH_ADD(hh, gpu_sources_alive, key, sizeof(alive->key), alive);
+	return owner;
+}
+
+static void gpu_owner_free(struct gpu_owner *owner)
+{
+	HASH_DEL(gpu_owners, owner);
+	bfree(owner->name);
+	bfree(owner->plugin);
+	bfree(owner);
+}
+
+/* Forgets a gone owner without live resources */
+static void gpu_owner_drop_if_done(struct gpu_owner *owner)
+{
+	if (owner && owner->gone && !owner->live.resources)
+		gpu_owner_free(owner);
+}
+
+/* One create or destroy of bytes for an owner: its live value, its
+ * plugin's, the session totals and the run, under gpu_mutex */
+static void gpu_change(struct gpu_owner *owner, uint64_t bytes, bool created)
+{
+	gpu_live_add(&owner->live, bytes, created);
+	struct gpu_plugin *plugin = gpu_plugin_slot(owner->plugin);
+	gpu_live_add(&plugin->live, bytes, created);
+	plugin->has_session = true;
+	gpu_total_change(&plugin->session, plugin->live, created);
+	if (!gpu_run_is_active)
+		return;
+	plugin->has_run = true;
+	gpu_total_change(&plugin->run, plugin->live, created);
+	if (!owner->is_source)
+		return;
+	struct gpu_run_row *row = NULL;
+	for (size_t i = 0; i < gpu_run_rows.num && !row; i++) {
+		if (gpu_run_rows.array[i].owner == owner->id)
+			row = &gpu_run_rows.array[i];
+	}
+	if (!row) {
+		row = da_push_back_new(gpu_run_rows);
+		row->owner = owner->id;
+		row->name = bstrdup(owner->name);
+		row->plugin = bstrdup(owner->plugin);
+		row->removed = owner->gone;
+	}
+	gpu_total_change(&row->total, owner->live, created);
+}
+
+static void gpu_destroy_locked(uintptr_t key)
+{
+	struct gpu_resource *resource = NULL;
+	HASH_FIND(hh, gpu_resources, &key, sizeof(key), resource);
+	if (!resource)
+		return;
+	HASH_DEL(gpu_resources, resource);
+	struct gpu_owner *owner = gpu_owner_find(resource->owner);
+	if (owner) {
+		gpu_change(owner, resource->bytes, false);
+		gpu_owner_drop_if_done(owner);
+	}
+	bfree(resource);
+}
+
+/* libobs made the GPU resource `resource` of `bytes` for the source `owner`
+ * (named `name`, of the plugin `plugin`), or for itself with `owner` NULL.
+ * Always counted, so a run sees the resources made before it; a resource
+ * that is still live (its destroy was missed) is replaced. Any thread. */
+void source_profiler_gpu_create(const void *resource, const void *owner, const char *name, const char *plugin,
+				uint64_t bytes)
+{
+	const uintptr_t key = (uintptr_t)resource;
+	pthread_mutex_lock(&gpu_mutex);
+	gpu_destroy_locked(key);
+	struct gpu_owner *o = gpu_owner_for(owner, name, plugin);
+	struct gpu_resource *r = bzalloc(sizeof(*r));
+	r->key = key;
+	r->owner = o->id;
+	r->bytes = bytes;
+	HASH_ADD(hh, gpu_resources, key, sizeof(r->key), r);
+	gpu_change(o, bytes, true);
+	pthread_mutex_unlock(&gpu_mutex);
+}
+
+/* libobs destroyed `resource`: credited to its owner at create. An unknown
+ * resource is ignored. Any thread. */
+void source_profiler_gpu_destroy(const void *resource)
+{
+	pthread_mutex_lock(&gpu_mutex);
+	gpu_destroy_locked((uintptr_t)resource);
+	pthread_mutex_unlock(&gpu_mutex);
+}
+
+/* The source is destroyed: its live resources stay with it, marked removed
+ * (a leak), and a new source at the same address is a new owner. */
+void source_profiler_gpu_owner_gone(const void *source)
+{
+	const uintptr_t key = (uintptr_t)source;
+	pthread_mutex_lock(&gpu_mutex);
+	struct gpu_source *alive = NULL;
+	HASH_FIND(hh, gpu_sources_alive, &key, sizeof(key), alive);
+	if (alive) {
+		const uint64_t id = alive->owner;
+		HASH_DEL(gpu_sources_alive, alive);
+		bfree(alive);
+		struct gpu_owner *owner = gpu_owner_find(id);
+		if (owner)
+			owner->gone = true;
+		for (size_t i = 0; i < gpu_run_rows.num; i++) {
+			if (gpu_run_rows.array[i].owner == id)
+				gpu_run_rows.array[i].removed = true;
+		}
+		gpu_owner_drop_if_done(owner);
+	}
+	pthread_mutex_unlock(&gpu_mutex);
+}
+
+/* The run's rows and plugin totals, under gpu_mutex */
+static void gpu_run_clear(void)
+{
+	for (size_t i = 0; i < gpu_run_rows.num; i++) {
+		bfree(gpu_run_rows.array[i].name);
+		bfree(gpu_run_rows.array[i].plugin);
+	}
+	da_free(gpu_run_rows);
+	for (size_t i = 0; i < gpu_plugins.num; i++) {
+		gpu_plugins.array[i].has_run = false;
+		memset(&gpu_plugins.array[i].run, 0, sizeof(gpu_plugins.array[i].run));
+	}
+}
+
+/* A run starts from what is live now */
+static void gpu_run_start(void)
+{
+	pthread_mutex_lock(&gpu_mutex);
+	gpu_run_clear();
+	gpu_run_is_active = true;
+	struct gpu_owner *owner, *tmp;
+	HASH_ITER (hh, gpu_owners, owner, tmp) {
+		if (!owner->is_source || !owner->live.resources)
+			continue;
+		struct gpu_run_row *row = da_push_back_new(gpu_run_rows);
+		row->owner = owner->id;
+		row->name = bstrdup(owner->name);
+		row->plugin = bstrdup(owner->plugin);
+		row->total = gpu_total_start(owner->live);
+		row->removed = owner->gone;
+	}
+	for (size_t i = 0; i < gpu_plugins.num; i++) {
+		struct gpu_plugin *plugin = &gpu_plugins.array[i];
+		if (!plugin->live.resources)
+			continue;
+		plugin->has_run = true;
+		plugin->run = gpu_total_start(plugin->live);
+	}
+	pthread_mutex_unlock(&gpu_mutex);
+}
+
+static void gpu_run_end(void)
+{
+	pthread_mutex_lock(&gpu_mutex);
+	gpu_run_is_active = false;
+	pthread_mutex_unlock(&gpu_mutex);
+}
+
+/* Everything: the table, the owners, the plugins and the run, at
+ * source_profiler_free() (libobs frees its own resources later in
+ * shutdown; the next startup starts a new table) */
+static void gpu_clear(void)
+{
+	pthread_mutex_lock(&gpu_mutex);
+	gpu_run_clear();
+	gpu_run_is_active = false;
+	struct gpu_resource *resource, *rtmp;
+	HASH_ITER (hh, gpu_resources, resource, rtmp) {
+		HASH_DEL(gpu_resources, resource);
+		bfree(resource);
+	}
+	struct gpu_source *alive, *atmp;
+	HASH_ITER (hh, gpu_sources_alive, alive, atmp) {
+		HASH_DEL(gpu_sources_alive, alive);
+		bfree(alive);
+	}
+	struct gpu_owner *owner, *otmp;
+	HASH_ITER (hh, gpu_owners, owner, otmp) {
+		gpu_owner_free(owner);
+	}
+	for (size_t i = 0; i < gpu_plugins.num; i++)
+		bfree(gpu_plugins.array[i].plugin);
+	da_free(gpu_plugins);
+	gpu_next_owner = GPU_CORE_OWNER + 1;
+	pthread_mutex_unlock(&gpu_mutex);
+}
+
+/* A merged set's slots with the GPU memory of each plugin (#6087), the
+ * session's or the run's, under gpu_mutex: a plugin with GPU memory is
+ * seen, also without sources. The slots borrow the strings. */
+static void gpu_merge(struct totals_set *out, bool run)
+{
+	for (size_t i = 0; i < gpu_plugins.num; i++) {
+		const struct gpu_plugin *gpu = &gpu_plugins.array[i];
+		if (run ? !gpu->has_run : !gpu->has_session)
+			continue;
+		struct plugin_total *total = NULL;
+		for (size_t j = 0; j < out->slots.num && !total; j++) {
+			if (out->slots.array[j].seen && strcmp(out->slots.array[j].plugin, gpu->plugin) == 0)
+				total = &out->slots.array[j];
+		}
+		if (!total) {
+			total = da_push_back_new(out->slots);
+			total->plugin = gpu->plugin;
+		}
+		total->seen = true;
+		total->has_gpu_memory = true;
+		total->gpu_memory = run ? gpu->run : gpu->session;
+	}
+}
+
+/* Highest peak first, then by name and plugin */
+static bool gpu_run_row_before(const struct gpu_run_row *a, const struct gpu_run_row *b)
+{
+	if (a->total.peak_bytes != b->total.peak_bytes)
+		return a->total.peak_bytes > b->total.peak_bytes;
+	const int name = strcmp(a->name, b->name);
+	if (name)
+		return name < 0;
+	return strcmp(a->plugin, b->plugin) < 0;
 }
 
 void source_profiler_frame_begin(void)
@@ -1031,6 +1425,7 @@ static void plugin_totals_clear(void)
 	run_target = 0;
 	run_fps_num = run_fps_den = 0;
 	pthread_mutex_unlock(&run_mutex);
+	gpu_clear();
 }
 
 /* The run's plugin slot of a session slot, under run_mutex */
@@ -1387,6 +1782,27 @@ static void settings_part(char *out, size_t size, const struct plugin_total *tot
 		snprintf(out, size, ", settings: %s%s%s", update, update[0] && properties[0] ? "; " : "", properties);
 }
 
+/* Megabytes (1,000,000 bytes) with two decimals, rounded down */
+#define TOTALS_MB(bytes) ((bytes) / 10000) / 100, ((bytes) / 10000) % 100
+
+/* The GPU memory part of a totals line (#6087): the session peak, and the
+ * resources of the plugin's sources that are still alive. libobs' own
+ * (core) are freed later in shutdown and not reported. */
+static void gpu_memory_part(char *out, size_t size, const struct plugin_total *total)
+{
+	out[0] = 0;
+	if (!total->has_gpu_memory)
+		return;
+	const struct gpu_total *m = &total->gpu_memory;
+	char leaked[80] = "";
+	if (strcmp(total->plugin, "core") != 0 && m->resources)
+		snprintf(leaked, sizeof(leaked), ", %" PRIu64 " resource%s (%" PRIu64 ".%02" PRIu64 " MB) not freed",
+			 m->resources, m->resources == 1 ? "" : "s", TOTALS_MB(m->bytes));
+	snprintf(out, size, ", gpu memory: peak %" PRIu64 ".%02" PRIu64 " MB%s", TOTALS_MB(m->peak_bytes), leaked);
+}
+
+#undef TOTALS_MB
+
 /* The totals block, one blog() per line, then the totals are cleared. */
 static void plugin_totals_write(void)
 {
@@ -1407,6 +1823,10 @@ static void plugin_totals_write(void)
 
 	struct totals_set merged = {0};
 	settings_merge(&session_totals, &settings, &merged);
+	/* The GPU memory (#6087): gpu_clear() frees it after this block */
+	pthread_mutex_lock(&gpu_mutex);
+	gpu_merge(&merged, false);
+	pthread_mutex_unlock(&gpu_mutex);
 	DARRAY(const struct plugin_total *) order = {0};
 	sorted_plugins(&merged, &order);
 
@@ -1414,7 +1834,7 @@ static void plugin_totals_write(void)
 	for (size_t i = 0; i < order.num; i++)
 		any_gpu = any_gpu || order.array[i]->gpu_frames;
 
-	char line[1280];
+	char line[1408];
 	snprintf(line, sizeof(line), "Source profiler: plugin totals over %" PRIu64 " profiled frame%s (CPU time%s)",
 		 frames, frames == 1 ? "" : "s", any_gpu ? ", GPU time where measured" : "");
 	blog(LOG_INFO, "%s", line);
@@ -1469,12 +1889,15 @@ static void plugin_totals_write(void)
 		/* The settings calls (#6085), when an object had one */
 		char settings_text[160];
 		settings_part(settings_text, sizeof(settings_text), total);
+		/* The GPU memory (#6087) */
+		char gpu_memory[128];
+		gpu_memory_part(gpu_memory, sizeof(gpu_memory), total);
 		snprintf(line, sizeof(line),
 			 "  %s: render %" PRIu64 ".%02" PRIu64 " ms per frame (max %" PRIu64 ".%02" PRIu64
-			 " ms)%s, tick %" PRIu64 ".%02" PRIu64 " ms per frame, %" PRIu64 " late frame%s%s%s%s%s%s%s",
+			 " ms)%s, tick %" PRIu64 ".%02" PRIu64 " ms per frame, %" PRIu64 " late frame%s%s%s%s%s%s%s%s",
 			 total->plugin, TOTALS_MS(render), TOTALS_MS(total->render_max), gpu, TOTALS_MS(tick),
 			 total->late_frames, total->late_frames == 1 ? "" : "s", queue, audio, filters, encoders,
-			 outputs, settings_text);
+			 outputs, settings_text, gpu_memory);
 		blog(LOG_INFO, "%s", line);
 	}
 	da_free(order);
@@ -1693,6 +2116,8 @@ bool source_profiler_run_start(bool gpu, uint32_t seconds)
 	run_fps_num = video_fps_num;
 	run_fps_den = video_fps_den;
 	pthread_mutex_unlock(&run_mutex);
+	/* The GPU memory starts from the resources that are live (#6087) */
+	gpu_run_start();
 
 	run_gpu = gpu;
 	run_active = true;
@@ -1708,6 +2133,7 @@ void source_profiler_run_stop(void)
 	const uint64_t frames = run_totals.frames;
 	run_is_active = false;
 	pthread_mutex_unlock(&run_mutex);
+	gpu_run_end();
 	run_active = false;
 	update_next();
 	if (was_active)
@@ -1806,6 +2232,51 @@ static void json_cat_settings_rows(struct dstr *json)
 	dstr_cat_ch(json, ']');
 }
 
+/* A plugin's GPU memory fields (#6087) */
+static void json_cat_gpu_memory(struct dstr *json, const struct gpu_total *total)
+{
+	json_cat_u64(json, ",\"gpu_mem_bytes\":", total->bytes);
+	json_cat_u64(json, ",\"gpu_mem_peak_bytes\":", total->peak_bytes);
+	json_cat_u64(json, ",\"gpu_mem_resources\":", total->resources);
+	json_cat_u64(json, ",\"gpu_mem_creates\":", total->creates);
+	json_cat_u64(json, ",\"gpu_mem_destroys\":", total->destroys);
+}
+
+/* The sources with GPU memory in the run (#6087), sorted, under gpu_mutex;
+ * nothing without one */
+static void json_cat_gpu_rows(struct dstr *json)
+{
+	if (!gpu_run_rows.num)
+		return;
+	DARRAY(const struct gpu_run_row *) rows = {0};
+	for (size_t i = 0; i < gpu_run_rows.num; i++) {
+		const struct gpu_run_row *row = &gpu_run_rows.array[i];
+		size_t at = rows.num;
+		while (at > 0 && gpu_run_row_before(row, rows.array[at - 1]))
+			at--;
+		da_insert(rows, at, &row);
+	}
+	dstr_cat(json, ",\"gpu_memory\":[");
+	for (size_t i = 0; i < rows.num; i++) {
+		const struct gpu_run_row *row = rows.array[i];
+		if (i)
+			dstr_cat_ch(json, ',');
+		dstr_cat(json, "{\"name\":");
+		json_cat_string(json, row->name);
+		dstr_cat(json, ",\"plugin\":");
+		json_cat_string(json, row->plugin);
+		json_cat_u64(json, ",\"bytes\":", row->total.bytes);
+		json_cat_u64(json, ",\"peak_bytes\":", row->total.peak_bytes);
+		json_cat_u64(json, ",\"resources\":", row->total.resources);
+		json_cat_u64(json, ",\"creates\":", row->total.creates);
+		json_cat_u64(json, ",\"destroys\":", row->total.destroys);
+		json_cat_bool(json, ",\"removed\":", row->removed);
+		dstr_cat_ch(json, '}');
+	}
+	da_free(rows);
+	dstr_cat_ch(json, ']');
+}
+
 char *source_profiler_run_results_json(void)
 {
 	struct dstr json = {0};
@@ -1815,9 +2286,11 @@ char *source_profiler_run_results_json(void)
 	json_cat_u64(&json, ",\"frames\":", frames);
 	dstr_cat(&json, ",\"plugins\":[");
 
-	/* With the run's settings calls (#6085) */
+	/* With the run's settings calls (#6085) and GPU memory (#6087) */
 	struct totals_set merged = {0};
 	settings_merge(&run_totals, &settings_run, &merged);
+	pthread_mutex_lock(&gpu_mutex);
+	gpu_merge(&merged, true);
 	DARRAY(const struct plugin_total *) plugins = {0};
 	sorted_plugins(&merged, &plugins);
 	for (size_t i = 0; i < plugins.num; i++) {
@@ -1851,6 +2324,8 @@ char *source_profiler_run_results_json(void)
 		if (total->properties_calls)
 			json_cat_settings(&json, "properties", total->properties_ns, total->properties_max_ns,
 					  total->properties_calls);
+		if (total->has_gpu_memory)
+			json_cat_gpu_memory(&json, &total->gpu_memory);
 		dstr_cat_ch(&json, '}');
 	}
 	da_free(plugins);
@@ -1898,6 +2373,8 @@ char *source_profiler_run_results_json(void)
 	json_cat_calls(&json, &encoder_calls, frames);
 	json_cat_calls(&json, &output_calls, frames);
 	json_cat_settings_rows(&json);
+	json_cat_gpu_rows(&json);
+	pthread_mutex_unlock(&gpu_mutex);
 	pthread_mutex_unlock(&run_mutex);
 	dstr_cat_ch(&json, '}');
 	return json.array;
@@ -2181,6 +2658,8 @@ void source_profiler_frame_collect(void)
 		}
 	}
 	pthread_mutex_unlock(&run_mutex);
+	if (run_finished)
+		gpu_run_end();
 
 	pthread_rwlock_unlock(&hm_rwlock);
 
@@ -2549,3 +3028,4 @@ profiler_result_t *source_profiler_get_result(obs_source_t *source)
 #undef FRAME_BUFFER_SIZE
 #undef LATE_WINDOW_SECONDS
 #undef NO_PASS
+#undef GPU_CORE_OWNER

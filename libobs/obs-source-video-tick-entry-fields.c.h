@@ -171,7 +171,9 @@ bool obs_source_video_tick_entry_has_video_tick(const obs_source_t *source)
 void obs_source_video_tick_entry_call_video_tick(obs_source_t *source, float seconds);
 void obs_source_video_tick_entry_call_video_tick(obs_source_t *source, float seconds)
 {
+	obs_source_t *gpu_previous = obs_gpu_owner_push(source); /* #6087 */
 	source->info.video_tick(source->context.data, seconds);
+	obs_gpu_owner_pop(gpu_previous);
 }
 
 void obs_source_video_tick_entry_clear_async_rendered(obs_source_t *source);

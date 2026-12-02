@@ -8,8 +8,12 @@ gs_texture_t *gs_texture_create_from_dmabuf(unsigned int width, unsigned int hei
 {
 	graphics_t *graphics = thread_graphics;
 
-	return graphics->exports.device_texture_create_from_dmabuf(
-		graphics->device, width, height, drm_format, color_format, n_planes, fds, strides, offsets, modifiers);
+	/* Imported: 0 bytes in the source profiler's GPU memory table (#6087). */
+	return gs_memory_counted(graphics,
+				 graphics->exports.device_texture_create_from_dmabuf(graphics->device, width, height,
+										     drm_format, color_format, n_planes,
+										     fds, strides, offsets, modifiers),
+				 0);
 }
 
 bool gs_query_dmabuf_capabilities(enum gs_dmabuf_flags *dmabuf_flags, uint32_t **drm_formats, size_t *n_formats)
@@ -33,8 +37,11 @@ gs_texture_t *gs_texture_create_from_pixmap(uint32_t width, uint32_t height, enu
 {
 	graphics_t *graphics = thread_graphics;
 
-	return graphics->exports.device_texture_create_from_pixmap(graphics->device, width, height, color_format,
-								   target, pixmap);
+	/* Imported: 0 bytes in the source profiler's GPU memory table (#6087). */
+	return gs_memory_counted(graphics,
+				 graphics->exports.device_texture_create_from_pixmap(graphics->device, width, height,
+										     color_format, target, pixmap),
+				 0);
 }
 
 bool gs_query_sync_capabilities(void)
