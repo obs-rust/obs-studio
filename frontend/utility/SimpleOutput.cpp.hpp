@@ -771,7 +771,13 @@ void SimpleOutput::UpdateRecording()
 	int tracks = static_cast<int>(config_get_int(main->Config(), "SimpleOutput", "RecTracks"));
 	size_t idx = 0;
 	size_t idx2 = 0;
-	const char *quality = config_get_string(main->Config(), "SimpleOutput", "RecQuality");
+
+	/* The recording audio is wired from the quality the output was built
+	 * with (videoQuality, set in the constructor), never from the live
+	 * RecQuality: the encoders for a changed quality do not exist yet, and
+	 * obs_output_can_begin_data_capture would refuse to start the recording
+	 * (#6078). The changed value applies at the next start. */
+	bool streamQuality = videoQuality == "Stream";
 
 	if (replayBufferActive || recordingActive) {
 		return;
@@ -791,7 +797,7 @@ void SimpleOutput::UpdateRecording()
 
 	if (!ffmpegOutput) {
 		obs_output_set_video_encoder(fileOutput, videoRecording);
-		if (flv || strcmp(quality, "Stream") == 0) {
+		if (flv || streamQuality) {
 			obs_output_set_audio_encoder(fileOutput, audioRecording, 0);
 		} else {
 			for (int i = 0; i < MAX_AUDIO_MIXES; i++) {
@@ -803,7 +809,7 @@ void SimpleOutput::UpdateRecording()
 	}
 	if (replayBuffer) {
 		obs_output_set_video_encoder(replayBuffer, videoRecording);
-		if (flv || strcmp(quality, "Stream") == 0) {
+		if (flv || streamQuality) {
 			obs_output_set_audio_encoder(replayBuffer, audioRecording, 0);
 		} else {
 			for (int i = 0; i < MAX_AUDIO_MIXES; i++) {
@@ -824,13 +830,13 @@ void SimpleOutput::UpdateReplayBufferNaming()
 	}
 
 	const char *path = config_get_string(main->Config(), "SimpleOutput", "FilePath");
-	const char *format = config_get_string(main->Config(), "SimpleOutput", "RecFormat2");
+	const char *configuredFormat = config_get_string(main->Config(), "SimpleOutput", "RecFormat2");
 	bool noSpace = config_get_bool(main->Config(), "SimpleOutput", "FileNameWithoutSpace");
 	const char *filenameFormat = config_get_string(main->Config(), "Output", "FilenameFormatting");
 	const char *rbPrefix = config_get_string(main->Config(), "SimpleOutput", "RecRBPrefix");
 	const char *rbSuffix = config_get_string(main->Config(), "SimpleOutput", "RecRBSuffix");
 
-	string ext = GetFormatExt(format);
+	string ext = GetFormatExt(RecordingContainer(replayBuffer, configuredFormat));
 	struct replay_buffer_naming naming = {path, filenameFormat, rbPrefix, rbSuffix, ext.c_str(), !noSpace};
 	replay_buffer_naming_refresh(replayBuffer, &naming);
 }
@@ -852,19 +858,44 @@ bool SimpleOutput::ConfigureRecording(bool updateReplayBuffer)
 	bool is_fragmented = strncmp(format, "fragmented", 10) == 0;
 	bool is_lossless = videoQuality == "Lossless";
 
+	/* Name the file for the muxer the output was built with: a format changed
+	 * since (SetProfileParameter, #6078) applies at the next start. Lossless
+	 * records avi through ffmpeg_output. */
+	const char *configured = ffmpegOutput ? "avi" : format;
+	const obs_output_t *output = updateReplayBuffer ? replayBuffer.Get() : fileOutput.Get();
+	const char *container = RecordingContainer(output, configured);
+	/* AutoRemux records the ffmpeg muxer's mp4 as mkv and remuxes after the
+	 * recording; a hybrid MP4/MOV output writes its container itself, so only
+	 * the configured value may be renamed. */
+	bool containerFromProfile = strcmp(container, configured) == 0;
+
+	if (!ffmpegOutput && !containerFromProfile && strcmp(GetFormatExt(format).c_str(), container) != 0) {
+		blog(LOG_WARNING, "Recording format '%s' applies after OBS restarts; writing %s for this session",
+		     format, container);
+	}
+
+	const char *configuredQuality = config_get_string(main->Config(), "SimpleOutput", "RecQuality");
+	if (configuredQuality && configuredQuality != videoQuality) {
+		blog(LOG_WARNING, "Recording quality '%s' applies after OBS restarts; recording as %s for this session",
+		     configuredQuality, videoQuality.c_str());
+	}
+
 	string f;
 
 	OBSDataAutoRelease settings = obs_data_create();
 	if (updateReplayBuffer) {
-		string ext = GetFormatExt(format);
+		string ext = GetFormatExt(container);
 		struct replay_buffer_naming naming = {path, filenameFormat, rbPrefix, rbSuffix, ext.c_str(), !noSpace};
 		replay_buffer_naming_set(settings, &naming);
 		obs_data_set_int(settings, "max_time_sec", rbTime);
 		obs_data_set_int(settings, "max_size_mb", usingRecordingPreset ? rbSize : 0);
 	} else {
 		f = GetFormatString(filenameFormat, nullptr, nullptr);
-		string strPath = GetRecordingFilename(path, ffmpegOutput ? "avi" : format, noSpace, overwriteIfExists,
-						      f.c_str(), ffmpegOutput, &reservedRecordingPath);
+		/* The container above is the output's own for a hybrid MP4/MOV
+		 * output, so the mp4->mkv auto-remux rename must not apply to it. */
+		bool noAutoRemux = ffmpegOutput || !containerFromProfile;
+		string strPath = GetRecordingFilename(path, container, noSpace, overwriteIfExists, f.c_str(),
+						      noAutoRemux, &reservedRecordingPath);
 		obs_data_set_string(settings, ffmpegOutput ? "url" : "path", strPath.c_str());
 		if (ffmpegOutput) {
 			obs_output_set_mixers(fileOutput, static_cast<uint32_t>(tracks));
