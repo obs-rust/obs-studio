@@ -129,6 +129,23 @@ pub struct ProfilerPlugin {
     /// The `get_properties` calls of its objects.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub properties_calls: Option<u64>,
+    /// Bytes of the GPU resources its sources made through libobs, live at
+    /// the end of the run (#6087): the logical size, not the driver's;
+    /// the GPU memory fields are absent while it never had one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gpu_mem_bytes: Option<u64>,
+    /// The highest live value during the run, in bytes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gpu_mem_peak_bytes: Option<u64>,
+    /// Its sources' GPU resources live at the end of the run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gpu_mem_resources: Option<u64>,
+    /// GPU resources its sources made in the run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gpu_mem_creates: Option<u64>,
+    /// GPU resources of its sources freed in the run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gpu_mem_destroys: Option<u64>,
 }
 
 /// One source's values over a run, times in nanoseconds.
@@ -269,6 +286,29 @@ pub struct ProfilerSettings {
     pub properties_calls: u64,
 }
 
+/// One source's GPU resources over a run (#6087), made through libobs:
+/// textures, render targets, depth/stencil and stage surfaces, vertex and
+/// index buffers, at their logical size. `core` is libobs itself.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ProfilerGpuMemory {
+    /// The source's name when it made its first resource.
+    pub name: String,
+    /// The `mod_name` of the module that registered its type, or `core`.
+    pub plugin: String,
+    /// Bytes live at the end of the run.
+    pub bytes: u64,
+    /// The highest live value during the run, in bytes.
+    pub peak_bytes: u64,
+    /// Resources live at the end of the run.
+    pub resources: u64,
+    /// Resources made in the run.
+    pub creates: u64,
+    /// Resources freed in the run.
+    pub destroys: u64,
+    /// The source was destroyed; what is live was never freed.
+    pub removed: bool,
+}
+
 /// The results of the active or the last run, highest render time first.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ProfilerResults {
@@ -292,6 +332,10 @@ pub struct ProfilerResults {
     /// highest time in both first (#6085); absent without one.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub settings: Vec<ProfilerSettings>,
+    /// The sources with GPU resources in the run, highest peak first
+    /// (#6087); absent without one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub gpu_memory: Vec<ProfilerGpuMemory>,
 }
 
 /// Backend seam over libobs's run procs.
