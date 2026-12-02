@@ -379,6 +379,46 @@ pub struct SourceTotal {
     pub removed: bool,
 }
 
+/// A settings callback the profiler times (#6085): `update`, or
+/// `get_properties`/`get_properties2`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SettingsCall {
+    Update,
+    Properties,
+}
+
+/// The kind of object whose settings callback ran (#6085).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum SettingsObject {
+    #[default]
+    Source,
+    Encoder,
+    Output,
+}
+
+impl SettingsObject {
+    /// The `type` of its row in the run results JSON.
+    pub const fn json_name(self) -> &'static str {
+        match self {
+            Self::Source => "source",
+            Self::Encoder => "encoder",
+            Self::Output => "output",
+        }
+    }
+}
+
+/// One object's settings callbacks over a run (#6085), known by its kind,
+/// name and plugin: the time in its `update` calls and in its
+/// `get_properties` calls, in ns, not per frame (they are rare).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SettingsTotal {
+    pub name: String,
+    pub plugin: String,
+    pub object: SettingsObject,
+    pub update: EncodeTotal,
+    pub properties: EncodeTotal,
+}
+
 /// What `source_profiler_run_results` reports (#5939): the active or the
 /// last run, plugins and sources highest render sum first, then by name.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -393,6 +433,9 @@ pub struct RunResults {
     /// The outputs with data calls in the run (#6057), highest output time
     /// first, then by name.
     pub outputs: Vec<OutputTotal>,
+    /// The objects whose settings callbacks ran in the run (#6085),
+    /// highest time first, then by name, plugin and kind.
+    pub settings: Vec<SettingsTotal>,
     /// The frame rate at the run's start, for the fps of a source's frame
     /// queue (#5992); 0/0 before a video reset.
     pub fps_num: u64,
@@ -1010,6 +1053,7 @@ impl Run {
                     removed: c.removed,
                 })
                 .collect(),
+            settings: Vec::new(),
             fps_num: self.fps_num,
             fps_den: self.fps_den,
         }
@@ -1047,6 +1091,12 @@ pub struct PluginTotal {
     /// The time in its outputs' data calls (#6057); `None` without an
     /// output call.
     pub output: Option<EncodeTotal>,
+    /// The time in its objects' `update` calls (#6085); `None` without
+    /// a call.
+    pub update: Option<EncodeTotal>,
+    /// The time in its objects' `get_properties` calls (#6085); `None`
+    /// without a call.
+    pub properties: Option<EncodeTotal>,
 }
 
 /// The block [`SourceProfiler::free`] writes at `obs_shutdown()`: a header
@@ -2665,6 +2715,22 @@ impl SourceProfiler {
             frames: run.plugins.frames,
             seconds_left,
         }
+    }
+
+    /// `source_profiler_settings_call` (#6085): one `update` or
+    /// `get_properties` call of an object took `ns`. While the profiler
+    /// measures, it goes to the plugin's session totals and to the active
+    /// run. Any thread.
+    pub fn settings_call(
+        &self,
+        call: SettingsCall,
+        object: SettingsObject,
+        name: &str,
+        plugin: Option<&str>,
+        ns: u64,
+    ) {
+        let _ = (call, object, name, plugin, ns);
+        todo!("#6085")
     }
 
     /// `source_profiler_run_results` (#5939).
