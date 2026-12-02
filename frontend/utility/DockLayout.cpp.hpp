@@ -25,6 +25,7 @@ QByteArray DockLayout::Hash(const QByteArray &blob)
 
 void DockLayout::Start(const char *record, const QByteArray &blob)
 {
+	started = true;
 #ifdef OBS_FRONTEND_RUST
 	const bool known = obs_dock_layout_start(model, record && *record ? record : nullptr, Hash(blob).constData(),
 						 blob.constData(), static_cast<size_t>(blob.size()));
@@ -88,8 +89,42 @@ bool DockLayout::Load(config_t *config, const char *section)
 	return true;
 }
 
+bool DockLayout::NeedsDefaultLayout() const
+{
+#ifdef OBS_FRONTEND_RUST
+	if (hasSizes) {
+		return false;
+	}
+	const DefaultDocks &d = defaultDocks;
+	int shown = 0;
+	int total = 0;
+	for (QDockWidget *dock : {d.scenes, d.sources, d.mixer, d.transitions, d.controls}) {
+		/* Not visible because the window is hidden in the tray: the
+		 * dock's own state is what the saved layout says. */
+		shown += dock && !dock->isHidden() ? 1 : 0;
+		total++;
+	}
+	if (shown > 0) {
+		return false;
+	}
+	blog(LOG_INFO,
+	     "Dock layout: the saved layout (%lld bytes) has no sizes and %d/%d default docks are shown: "
+	     "a construction state, restoring the default layout (obs-rust/obs-studio#5230)",
+	     static_cast<long long>(StateToSave().size()), shown, total);
+	return true;
+#else
+	return false;
+#endif
+}
+
 void DockLayout::Save(config_t *config, const char *section) const
 {
+	/* Before Start() the window is the layout OBSBasic's construction
+	 * leaves (its main docks hidden), never the user's: write nothing
+	 * (obs-rust/obs-studio#5230). */
+	if (!started) {
+		return;
+	}
 	const QByteArray blob = StateToSave();
 	config_set_string(config, section, "DockState", blob.toBase64().constData());
 	const std::string sizes = SizesRecord(blob);

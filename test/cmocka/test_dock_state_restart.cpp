@@ -15,7 +15,10 @@
 #include "frontend/utility/ExtraDocks.hpp"
 #include <util/config-file.h>
 
+#include <util/base.h>
+
 #include <cstdio>
+#include <cstring>
 #include <map>
 #include <optional>
 #include <string>
@@ -83,6 +86,19 @@ static QByteArray persist(const QByteArray &state, const std::string &sizes = {}
 	config_close(config);
 	assert_true(reopened == state);
 	return reopened;
+}
+
+/* The migration check logs why it sends the user back to the default layout
+ * (#5230): keep the line it writes. */
+static std::string last_log_line;
+
+static void capture_log(int level, const char *format, va_list args, void *param)
+{
+	UNUSED_PARAMETER(level);
+	UNUSED_PARAMETER(param);
+	char buffer[1024];
+	vsnprintf(buffer, sizeof(buffer), format, args);
+	last_log_line = buffer;
 }
 
 struct Window {
@@ -166,6 +182,19 @@ struct Window {
 		assert_true(docks.first()->height() > before + 100);
 	}
 };
+
+/* The layout OBSBasic's construction leaves in the window: its five main docks
+ * in their default areas, hidden, before Load() or Reset() shows them
+ * (frontend/widgets/OBSBasic.cpp, "hide all docks before restoring parent
+ * geometry"). */
+static QByteArray hidden_construction_layout()
+{
+	Window constructing;
+	for (auto *dock : constructing.docks) {
+		dock->setVisible(false);
+	}
+	return constructing.window.saveState();
+}
 
 static void assert_sizes(const QList<QSize> &expected, const QList<QSize> &actual)
 {
@@ -703,6 +732,9 @@ static void service_layout_keeps_its_sizes(void **)
 		first.show();
 		first.narrow_controls();
 		expected = first.sizes();
+		/* The session started (OBSBasic::Load() or Reset Docks ran):
+		 * Save() writes nothing before that (#5230). */
+		first.layout.Start(nullptr, first.window.saveState());
 		first.layout.Save(file.config, "Twitch");
 	}
 	file.reopen();
@@ -747,6 +779,9 @@ static void main_layout_loads_and_saves_through_one_path(void **)
 		first.show();
 		first.narrow_controls();
 		expected = first.sizes();
+		/* The session started (OBSBasic::Load() or Reset Docks ran):
+		 * Save() writes nothing before that (#5230). */
+		first.layout.Start(nullptr, first.window.saveState());
 		first.layout.Save(file.config, "BasicWindow");
 	}
 	file.reopen();
@@ -767,6 +802,98 @@ static void main_layout_loads_and_saves_through_one_path(void **)
 	assert_true(loaded);
 	assert_true(known);
 	assert_sizes(expected, actual);
+}
+
+/* #5230: a save before Load() or Reset() started the layout is the layout
+ * OBSBasic's construction leaves (the five main docks hidden), never the
+ * user's: it must write nothing. */
+static void save_before_a_start_writes_nothing(void **)
+{
+	ConfigFile file;
+	{
+		Window constructing;
+		for (auto *dock : constructing.docks) {
+			dock->setVisible(false);
+		}
+		constructing.layout.Save(file.config, "BasicWindow");
+	}
+	file.reopen();
+	const bool has_state = config_get_string(file.config, "BasicWindow", "DockState") != nullptr;
+	const bool has_sizes = config_get_string(file.config, "BasicWindow", "DockSizes") != nullptr;
+	print_message("before a start: DockState %d DockSizes %d (expected 0 0)\n", has_state, has_sizes);
+	assert_false(has_state);
+	assert_false(has_sizes);
+}
+
+/* #5230: a pre-rewrite save could hold that construction layout with no
+ * DockSizes for it. It is not a layout the user chose: Load() says so, and
+ * OBSBasic then restores the default layout, as Reset Docks does. */
+static void pre_rewrite_all_hidden_layout_is_reset(void **)
+{
+	const QByteArray hidden = hidden_construction_layout();
+	ConfigFile file;
+	config_set_string(file.config, "BasicWindow", "DockState", hidden.toBase64().constData());
+	file.reopen();
+
+	Window next;
+	next.show();
+	const bool loaded = next.layout.Load(file.config, "BasicWindow");
+	assert_true(loaded);
+	assert_false(next.layout.HasSizes());
+
+	log_handler_t previous = nullptr;
+	void *previous_param = nullptr;
+	base_get_log_handler(&previous, &previous_param);
+	base_set_log_handler(capture_log, nullptr);
+	last_log_line.clear();
+	const bool needs_default = next.layout.NeedsDefaultLayout();
+	base_set_log_handler(previous, previous_param);
+	print_message("all-hidden layout without sizes: needs the default %d, log: %s\n", needs_default,
+		      last_log_line.c_str());
+	assert_true(needs_default);
+	assert_non_null(strstr(last_log_line.c_str(), "default layout"));
+	assert_non_null(strstr(last_log_line.c_str(), "0/5"));
+
+	/* OBSBasic::on_resetDocks_triggered(true) after the Load(). */
+	next.layout.Reset();
+	settle(next.window);
+	int visible = 0;
+	for (auto *dock : next.docks) {
+		print_message("after the reset: dock %s area=%d visible=%d\n", dock->objectName().toUtf8().constData(),
+			      int(next.window.dockWidgetArea(dock)), dock->isVisible());
+		assert_int_equal(next.window.dockWidgetArea(dock), Qt::BottomDockWidgetArea);
+		visible += dock->isVisible() ? 1 : 0;
+	}
+	assert_int_equal(visible, next.docks.size());
+}
+
+/* #5230: an all-hidden layout WITH its DockSizes record is the user's (the
+ * rewrite writes one, e11_all_docks_hidden): Load() keeps it and OBSBasic
+ * must not reset it. */
+static void all_hidden_layout_with_its_sizes_is_kept(void **)
+{
+	const QByteArray hidden = hidden_construction_layout();
+	const std::string sizes = ("v1;" + DockLayout::Hash(hidden) + ";aB=450").toStdString();
+	ConfigFile file;
+	config_set_string(file.config, "BasicWindow", "DockState", hidden.toBase64().constData());
+	config_set_string(file.config, "BasicWindow", "DockSizes", sizes.c_str());
+	file.reopen();
+
+	Window next;
+	next.show();
+	const bool loaded = next.layout.Load(file.config, "BasicWindow");
+	const bool needs_default = next.layout.NeedsDefaultLayout();
+	int visible = 0;
+	for (auto *dock : next.docks) {
+		visible += dock->isVisible() ? 1 : 0;
+	}
+	print_message("all-hidden layout with its sizes: loaded %d sizes %d needs the default %d visible %d "
+		      "(expected 1 1 0 0)\n",
+		      loaded, next.layout.HasSizes(), needs_default, visible);
+	assert_true(loaded);
+	assert_true(next.layout.HasSizes());
+	assert_false(needs_default);
+	assert_int_equal(visible, 0);
 }
 
 /* Two window-manager profiles (#5230, W2). Every case below runs once under a
@@ -1550,6 +1677,9 @@ int main(int argc, char **argv)
 		cmocka_unit_test(extra_docks_keep_the_custom_name),
 		cmocka_unit_test(service_layout_keeps_its_sizes),
 		cmocka_unit_test(main_layout_loads_and_saves_through_one_path),
+		cmocka_unit_test(save_before_a_start_writes_nothing),
+		cmocka_unit_test(pre_rewrite_all_hidden_layout_is_reset),
+		cmocka_unit_test(all_hidden_layout_with_its_sizes_is_kept),
 		cmocka_unit_test(e1_unchanged_layout_both),
 		cmocka_unit_test(e2_narrow_then_wide_both),
 		cmocka_unit_test(e3_quit_narrow_both),
