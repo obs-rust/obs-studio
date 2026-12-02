@@ -42,6 +42,10 @@ obs-websocket port (Phase 5 item 3).
   this).
 - Request batches: serial, `haltOnFailure`, no-halt error propagation, and
   parallel execution acceptance.
+- `RecFormat2` and `RecQuality` changed while OBS runs (`SetProfileParameter`):
+  the file matches the muxer the recording output was built with, and the
+  recording still starts (obs-rust/obs-studio#6078; `--only live` runs just
+  this).
 - Error codes for malformed JSON (close 4002), unknown opcode (4006),
   missing `requestType` (4003), missing/invalid fields (300/401), unknown
   request types (204) and not-found resources (600).

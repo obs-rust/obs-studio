@@ -1722,6 +1722,210 @@ async def run_shutdown_phase(obs_bin):
         server.stop()
 
 
+def record_dir_files(rec_dir):
+    return sorted(f for f in os.listdir(rec_dir)
+                  if os.path.isfile(os.path.join(rec_dir, f)))
+
+
+def ffprobe_format_name(path):
+    """The container ffprobe reports for a file, or None without ffprobe."""
+    probe = shutil.which("ffprobe")
+    if probe is None:
+        return None
+    out = subprocess.run([probe, "-v", "error", "-show_entries",
+                          "format=format_name", "-of", "csv=p=0", path],
+                         capture_output=True, text=True)
+    return out.stdout.strip()
+
+
+async def record_status_data(c):
+    r = await c.request("GetRecordStatus")
+    return r.get("d", {}).get("responseData", {})
+
+
+async def start_recording(c):
+    """StartRecord, waiting out 207 NotReady while the frontend loads."""
+    r = None
+    for _ in range(120):
+        r = await c.request("StartRecord")
+        if resp_status(r).get("code") != 207:
+            break
+        await asyncio.sleep(0.5)
+    return r
+
+
+async def record_once(c, seconds=2.0):
+    """StartRecord, wait until it is active, record a moment, StopRecord and
+    wait until it is inactive. Returns (StartRecord response, became active)."""
+    r = await start_recording(c)
+    active = False
+    deadline = time.time() + 15
+    while time.time() < deadline and not active:
+        active = bool((await record_status_data(c)).get("outputActive"))
+        await asyncio.sleep(0.25)
+    if not active:
+        return r, False
+    await asyncio.sleep(seconds)
+    await c.request("StopRecord", timeout=60.0)
+    deadline = time.time() + 30
+    while time.time() < deadline:
+        if not (await record_status_data(c)).get("outputActive"):
+            break
+        await asyncio.sleep(0.25)
+    return r, True
+
+
+async def test_live_recformat_matches_container(c, rec_dir):
+    """RecFormat2 changed while OBS runs (v5 SetProfileParameter) only takes
+    effect at the next start: the recording output was built then, and
+    mp4_output (hybrid_mp4) writes MP4 whatever the profile says now. The
+    file must be named and written for the muxer in use, not for the new
+    value (obs-rust/obs-studio#6078)."""
+    before = set(record_dir_files(rec_dir))
+    r = await c.request("SetProfileParameter", request_data={
+        "parameterCategory": "SimpleOutput", "parameterName": "RecFormat2",
+        "parameterValue": "mkv"})
+    check("live-format:RecFormat2 set to mkv while OBS runs",
+          resp_status(r).get("code") == STATUS_SUCCESS, json.dumps(r)[:300])
+    r, active = await record_once(c)
+    new = [f for f in record_dir_files(rec_dir) if f not in before]
+    check("live-format:the recording starts",
+          resp_status(r).get("code") == STATUS_SUCCESS and active,
+          json.dumps(r)[:300])
+    check("live-format:the file is named for the muxer in use (mp4)",
+          len(new) == 1 and new[0].endswith(".mp4"), f"files={new}")
+    fmt = (ffprobe_format_name(os.path.join(rec_dir, new[0]))
+           if len(new) == 1 else None)
+    check("live-format:the file is an MP4",
+          (fmt is not None and "mp4" in fmt)
+          or (fmt is None and shutil.which("ffprobe") is None),
+          f"format_name={fmt}")
+
+
+async def test_persisted_recformat_container(c, rec_dir):
+    """Positive control: the mkv RecFormat2 the live change saved applies
+    once OBS restarts. ffmpeg_muxer picks its muxer from the extension, so
+    the file is Matroska (obs-rust/obs-studio#6078)."""
+    before = set(record_dir_files(rec_dir))
+    r, active = await record_once(c)
+    new = [f for f in record_dir_files(rec_dir) if f not in before]
+    check("persisted-format:the recording starts", active, json.dumps(r)[:300])
+    check("persisted-format:the file is named mkv",
+          len(new) == 1 and new[0].endswith(".mkv"), f"files={new}")
+    fmt = (ffprobe_format_name(os.path.join(rec_dir, new[0]))
+           if len(new) == 1 else None)
+    check("persisted-format:the file is Matroska",
+          (fmt is not None and "matroska" in fmt)
+          or (fmt is None and shutil.which("ffprobe") is None),
+          f"format_name={fmt}")
+
+
+async def test_live_recquality_still_records(c, rec_dir):
+    """RecQuality Stream -> HQ while OBS runs: the HQ recording encoders only
+    exist when the output was built for a non-Stream quality, so wiring the
+    live value made obs_output_can_begin_data_capture refuse and recording
+    never started, while StartRecord still answered 100
+    (obs-rust/obs-studio#6078)."""
+    r, active = await record_once(c)
+    check("live-quality:the Stream-quality recording starts", active,
+          json.dumps(r)[:300])
+    before = set(record_dir_files(rec_dir))
+    r = await c.request("SetProfileParameter", request_data={
+        "parameterCategory": "SimpleOutput", "parameterName": "RecQuality",
+        "parameterValue": "HQ"})
+    check("live-quality:RecQuality set to HQ while OBS runs",
+          resp_status(r).get("code") == STATUS_SUCCESS, json.dumps(r)[:300])
+    r, active = await record_once(c)
+    new = [f for f in record_dir_files(rec_dir) if f not in before]
+    sizes = {f: os.path.getsize(os.path.join(rec_dir, f)) for f in new}
+    check("live-quality:the recording starts after the change", active,
+          json.dumps(r)[:300])
+    check("live-quality:a non-empty file is written",
+          len(new) == 1 and all(size > 0 for size in sizes.values()),
+          f"files={sizes}")
+
+
+VIDEO_640X360 = {"BaseCX": "640", "BaseCY": "360", "OutputCX": "640",
+                 "OutputCY": "360", "FPSType": "0", "FPSCommon": "30"}
+
+
+async def run_live_output_phase(obs_bin):
+    """RecFormat2 and RecQuality changed while OBS runs (v5
+    SetProfileParameter): the recording output was built at startup, so the
+    file must match the muxer it really uses, and a quality change must not
+    keep the recording from starting (obs-rust/obs-studio#6078)."""
+    home = tempfile.mkdtemp(prefix="obs-tier4-")
+    rec_dir = os.path.join(home, "recordings")
+    os.makedirs(rec_dir)
+    profile = {
+        "Video": dict(VIDEO_640X360),
+        "Output": {"Mode": "Simple"},
+        "SimpleOutput": {"FilePath": rec_dir, "RecFormat2": "hybrid_mp4",
+                         "RecQuality": "Small", "RecEncoder": "x264",
+                         "RecTracks": "1"},
+    }
+    server = ObsServer(obs_bin, PORT, password=None, keep_home=home,
+                       profile=profile)
+    server.start()
+    try:
+        print("== live RecFormat2 change ==", flush=True)
+        c, _ = await new_identified_client(subscriptions=SUB_NONE)
+        try:
+            await test_live_recformat_matches_container(c, rec_dir)
+        finally:
+            await c.close_conn()
+    except BaseException:
+        server.report_failure()
+        raise
+    finally:
+        server.stop()
+
+    # Restart on the same home: the profile now holds the mkv RecFormat2 that
+    # the live change saved, and the output is built for it.
+    wait_for_port_closed(PORT)
+    server = ObsServer(obs_bin, PORT, password=None, keep_home=home)
+    server.start()
+    try:
+        print("== RecFormat2 after a restart ==", flush=True)
+        c, _ = await new_identified_client(subscriptions=SUB_NONE)
+        try:
+            await test_persisted_recformat_container(c, rec_dir)
+        finally:
+            await c.close_conn()
+    except BaseException:
+        server.report_failure()
+        raise
+    finally:
+        server.stop()
+
+    home = tempfile.mkdtemp(prefix="obs-tier4-")
+    rec_dir = os.path.join(home, "recordings")
+    os.makedirs(rec_dir)
+    profile = {
+        "Video": dict(VIDEO_640X360),
+        "Output": {"Mode": "Simple"},
+        "SimpleOutput": {"FilePath": rec_dir, "RecFormat2": "mkv",
+                         "RecQuality": "Stream", "RecEncoder": "x264",
+                         "RecTracks": "1"},
+    }
+    wait_for_port_closed(PORT)
+    server = ObsServer(obs_bin, PORT, password=None, keep_home=home,
+                       profile=profile)
+    server.start()
+    try:
+        print("== live RecQuality change ==", flush=True)
+        c, _ = await new_identified_client(subscriptions=SUB_NONE)
+        try:
+            await test_live_recquality_still_records(c, rec_dir)
+        finally:
+            await c.close_conn()
+    except BaseException:
+        server.report_failure()
+        raise
+    finally:
+        server.stop()
+
+
 # A Lua script that switches scenes from a timer while it also has a frontend
 # event callback (obsproject/obs-studio#3385, obs-rust/obs-studio#1416).
 # Script timers run on libobs's graphics thread, holding the scripting
@@ -1838,6 +2042,16 @@ async def run_shutdown_only(obs_bin):
 
 async def run_scripts_only(obs_bin):
     await run_scripts_phase(obs_bin)
+    failed = [n for n, ok, _ in RESULTS if not ok]
+    print("=" * 60)
+    print(f"checks: {len(RESULTS) - len(failed)}/{len(RESULTS)} passed")
+    for n, _, detail in (r for r in RESULTS if not r[1]):
+        print(f"  - {n}: {detail}")
+    return 1 if failed else 0
+
+
+async def run_live_output_only(obs_bin):
+    await run_live_output_phase(obs_bin)
     failed = [n for n, ok, _ in RESULTS if not ok]
     print("=" * 60)
     print(f"checks: {len(RESULTS) - len(failed)}/{len(RESULTS)} passed")
@@ -2460,6 +2674,10 @@ async def run_all(obs_bin, skip_obs, skip_auth_phase, test_plugin_dir=None):  # 
 
     if not skip_obs:
         wait_for_port_closed(PORT)
+        await run_live_output_phase(obs_bin)
+
+    if not skip_obs:
+        wait_for_port_closed(PORT)
         await run_srt_phase(obs_bin)
 
     if not skip_obs and test_plugin_dir:
@@ -2502,7 +2720,7 @@ def main():
                     help="with --no-spawn only: skip the auth-required phase")
     ap.add_argument("--only",
                     choices=["gpu", "shutdown", "scripts", "srt", "tbar",
-                             "profiler"],
+                             "profiler", "live"],
                     help="run one group: gpu = GetStats.gpuAcceleration and the "
                          "startup warning with OpenGL forced onto llvmpipe; "
                          "shutdown = SIGTERM while recording and during a "
@@ -2511,7 +2729,8 @@ def main():
                          "and quitting while one waits; tbar = the frontend's "
                          "T-Bar API outside Studio Mode (needs "
                          "--test-plugin-dir); profiler = the source "
-                         "profiler's vendor requests")
+                         "profiler's vendor requests; live = RecFormat2 and "
+                         "RecQuality changed while OBS runs")
     ap.add_argument("--test-plugin-dir",
                     default=os.environ.get("TIER4_TEST_PLUGIN_DIR"),
                     help="directory with the test plugins built from "
@@ -2532,6 +2751,8 @@ def main():
         sys.exit(asyncio.run(run_scripts_only(args.obs)))
     if args.only == "srt":
         sys.exit(asyncio.run(run_srt_only(args.obs)))
+    if args.only == "live":
+        sys.exit(asyncio.run(run_live_output_only(args.obs)))
     sys.exit(asyncio.run(
         run_all(args.obs, args.no_spawn, args.skip_auth_phase,
                 args.test_plugin_dir)))
