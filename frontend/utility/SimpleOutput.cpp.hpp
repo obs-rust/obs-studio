@@ -188,6 +188,7 @@ SimpleOutput::SimpleOutput(OBSBasic *main_) : BasicOutputHandler(main_)
 	const char *encoder = config_get_string(main->Config(), "SimpleOutput", "StreamEncoder");
 	const char *audio_encoder = config_get_string(main->Config(), "SimpleOutput", "StreamAudioEncoder");
 
+	streamEncoder = encoder ? encoder : "";
 	LoadStreamingPreset_Lossy(get_simple_output_encoder(encoder));
 
 	bool success = false;
@@ -275,7 +276,19 @@ void SimpleOutput::Update()
 	bool advanced = config_get_bool(main->Config(), "SimpleOutput", "UseAdvanced");
 	bool enforceBitrate = !config_get_bool(main->Config(), "Stream1", "IgnoreRecommended");
 	const char *custom = config_get_string(main->Config(), "SimpleOutput", "x264Settings");
-	const char *encoder = config_get_string(main->Config(), "SimpleOutput", "StreamEncoder");
+	/* The encoder object was built at startup from the StreamEncoder of that
+	 * moment (LoadStreamingPreset_Lossy): its preset key must come from that
+	 * value, not from a live profile change, which applies at the next start
+	 * (obs-rust/obs-studio#6091). */
+	const char *encoder = streamEncoder.c_str();
+	const char *configuredEncoder = config_get_string(main->Config(), "SimpleOutput", "StreamEncoder");
+	if (configuredEncoder && strcmp(configuredEncoder, streamEncoder.c_str()) != 0 &&
+	    warnedStreamEncoder != configuredEncoder) {
+		warnedStreamEncoder = configuredEncoder;
+		blog(LOG_WARNING,
+		     "Streaming encoder '%s' applies after OBS restarts; streaming with %s for this session",
+		     configuredEncoder, streamEncoder.c_str());
+	}
 	const char *encoder_id = obs_encoder_get_id(videoStreaming);
 	const char *presetType;
 	const char *preset;
