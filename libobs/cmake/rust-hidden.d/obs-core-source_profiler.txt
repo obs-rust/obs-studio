@@ -22,3 +22,7 @@ source_profiler_run_status_json
 source_profiler_run_results_json
 # The settings call timing (#6085), in obs-internal.h without EXPORT.
 source_profiler_settings_call
+# The GPU memory table (#6087), in obs-internal.h without EXPORT.
+source_profiler_gpu_create
+source_profiler_gpu_destroy
+source_profiler_gpu_owner_gone

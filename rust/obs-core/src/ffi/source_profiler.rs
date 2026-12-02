@@ -28,7 +28,7 @@ use obs_callback::ffi::calldata::calldata;
 use obs_callback::ffi::signal::{signal_handler, signal_handler_signal};
 
 use crate::source_profiler::{
-    AsyncCounters, AudioCounters, AudioFilterCounters, EncoderSample, Fill, Handle, Host,
+    AsyncCounters, AudioCounters, AudioFilterCounters, EncoderSample, Fill, GpuOwner, Handle, Host,
     OutputSample, ProfilerResult, RangeData, SettingsCall, SettingsObject, SourceLabel,
     SourceProfiler, results_json, status_json,
 };
@@ -650,6 +650,45 @@ pub unsafe extern "C" fn source_profiler_remove_source(source: *mut c_void) {
     }
     // SAFETY: a static task; the source pointer is only a key to it.
     unsafe { obs_queue_task(OBS_TASK_GRAPHICS, task_delete_source, source, false) };
+}
+
+/// Same contract as C `source_profiler_gpu_create` (#6087): libobs made
+/// the GPU resource `resource` of `bytes` for the source `owner` (named
+/// `name`, of the plugin `plugin`), or for itself with `owner` NULL. Any
+/// thread, also while the profiler is off.
+///
+/// # Safety
+/// `name` and `plugin` are NULL or NUL-terminated and live for the call;
+/// `resource` and `owner` are only keys.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn source_profiler_gpu_create(
+    resource: *const c_void,
+    owner: *const c_void,
+    name: *const c_char,
+    plugin: *const c_char,
+    bytes: u64,
+) {
+    // SAFETY: the caller's contract.
+    let (name, plugin) = unsafe { (owned(name), owned(plugin)) };
+    let owner = (!owner.is_null()).then(|| GpuOwner {
+        source: handle(owner),
+        name: name.as_deref().unwrap_or(""),
+        plugin: plugin.as_deref(),
+    });
+    PROFILER.gpu_create(handle(resource), owner, bytes);
+}
+
+/// Same contract as C `source_profiler_gpu_destroy` (#6087). Any thread.
+#[unsafe(no_mangle)]
+pub extern "C" fn source_profiler_gpu_destroy(resource: *const c_void) {
+    PROFILER.gpu_destroy(handle(resource));
+}
+
+/// Same contract as C `source_profiler_gpu_owner_gone` (#6087): the source
+/// `source` is destroyed. Any thread.
+#[unsafe(no_mangle)]
+pub extern "C" fn source_profiler_gpu_owner_gone(source: *const c_void) {
+    PROFILER.gpu_owner_gone(handle(source));
 }
 
 /// Same contract as C `source_profiler_fill_result`.

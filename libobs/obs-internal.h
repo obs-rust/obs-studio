@@ -3282,6 +3282,15 @@ extern void source_profiler_settings_call(enum source_profiler_settings_call cal
 					  enum source_profiler_settings_object object, const char *name,
 					  const char *plugin, uint64_t ns);
 
+/* GPU memory (#6087): libobs made the GPU resource `resource` of `bytes`
+ * for the source `owner` (its name and plugin; NULL plugin is core), or for
+ * itself with `owner` NULL; destroyed it; or the source is gone. Always
+ * counted, from any thread. */
+extern void source_profiler_gpu_create(const void *resource, const void *owner, const char *name, const char *plugin,
+				       uint64_t bytes);
+extern void source_profiler_gpu_destroy(const void *resource);
+extern void source_profiler_gpu_owner_gone(const void *source);
+
 /* The start of a timed settings call: 0 while the source profiler does not
  * measure, so the end does nothing */
 static inline uint64_t obs_settings_profiler_begin(void)
