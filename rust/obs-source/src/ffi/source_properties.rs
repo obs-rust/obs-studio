@@ -26,7 +26,7 @@ unsafe extern "C" {
     fn obs_data_release(settings: *mut c_void);
     fn obs_properties_apply_settings(props: *mut c_void, settings: *mut c_void);
     fn blog(level: c_int, format: *const c_char, ...);
-    fn obs_settings_profiler_start() -> u64;
+    fn obs_source_properties_profiler_start() -> u64;
     fn obs_source_properties_profiler_end(source: *const c_void, start: u64);
 }
 
@@ -62,7 +62,7 @@ impl Host for Callbacks {
             let start = if self.1.is_null() {
                 0
             } else {
-                obs_settings_profiler_start()
+                obs_source_properties_profiler_start()
             };
             let props = if modern {
                 self.0

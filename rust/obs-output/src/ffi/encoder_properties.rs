@@ -26,7 +26,7 @@ unsafe extern "C" {
     fn obs_data_release(settings: *mut c_void);
     fn obs_properties_apply_settings(props: *mut c_void, settings: *mut c_void);
     fn blog(level: i32, format: *const c_char, ...);
-    fn obs_settings_profiler_start() -> u64;
+    fn obs_encoder_properties_profiler_start() -> u64;
     fn obs_encoder_properties_profiler_end(encoder: *const c_void, start: u64);
 }
 
@@ -41,7 +41,7 @@ impl CProperties {
     fn profiler_start(&self, instance: bool) -> u64 {
         if instance && !self.1.is_null() {
             // SAFETY: plain C call, no arguments.
-            unsafe { obs_settings_profiler_start() }
+            unsafe { obs_encoder_properties_profiler_start() }
         } else {
             0
         }

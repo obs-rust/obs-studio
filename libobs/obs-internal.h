@@ -3320,12 +3320,28 @@ static inline void obs_output_settings_profiler_end(const obs_output_t *output, 
 					      obs_settings_profiler_plugin(&output->context), os_gettime_ns() - start);
 }
 
+/* The source profiler as the properties field adapters reach it (#6085).
+ * Standalone link tests include those adapters, so each adapter holds the
+ * profiler as a pointer that obs_startup sets, not as a link-time
+ * reference. NULL: the calls are not timed. */
+struct obs_settings_profiler_hook {
+	bool (*measures)(void);
+	void (*call)(enum source_profiler_settings_call call, enum source_profiler_settings_object object,
+		     const char *name, const char *plugin, uint64_t ns);
+};
+
+extern void obs_source_properties_fields_set_profiler(const struct obs_settings_profiler_hook *hook);
+extern void obs_encoder_properties_fields_set_profiler(const struct obs_settings_profiler_hook *hook);
+extern void obs_output_properties_fields_set_profiler(const struct obs_settings_profiler_hook *hook);
+
 /* The timing of the get_properties calls of the Rust properties exports
  * (#6085), in the properties field adapters: the start is 0 while the
  * profiler does not measure */
-extern uint64_t obs_settings_profiler_start(void);
+extern uint64_t obs_source_properties_profiler_start(void);
 extern void obs_source_properties_profiler_end(const obs_source_t *source, uint64_t start);
+extern uint64_t obs_encoder_properties_profiler_start(void);
 extern void obs_encoder_properties_profiler_end(const obs_encoder_t *encoder, uint64_t start);
+extern uint64_t obs_output_properties_profiler_start(void);
 extern void obs_output_properties_profiler_end(const obs_output_t *output, uint64_t start);
 
 /* The name a script registered for the type, or NULL (#5906). Declared off

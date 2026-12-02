@@ -17,7 +17,7 @@ unsafe extern "C" {
     fn obs_data_release(data: *mut c_void);
     fn obs_properties_apply_settings(props: *mut c_void, data: *mut c_void);
     fn blog(level: c_int, format: *const c_char, ...);
-    fn obs_settings_profiler_start() -> u64;
+    fn obs_output_properties_profiler_start() -> u64;
     fn obs_output_properties_profiler_end(output: *const c_void, start: u64);
 }
 /// The output whose get_properties call the source profiler times (#6085);
@@ -44,7 +44,7 @@ impl Host for CHost {
         let timed = data.is_some() && !self.0.is_null();
         let start = if timed {
             // SAFETY: plain C call, no arguments.
-            unsafe { obs_settings_profiler_start() }
+            unsafe { obs_output_properties_profiler_start() }
         } else {
             0
         };

@@ -19,7 +19,25 @@ struct obs_encoder_properties_fields obs_encoder_properties_instance_fields(cons
 		encoder->context.settings};
 }
 
+/* The source profiler for the get_properties timing (#6085), set by
+ * obs_startup; NULL: not timed */
+static const struct obs_settings_profiler_hook *encoder_properties_profiler;
+
+void obs_encoder_properties_fields_set_profiler(const struct obs_settings_profiler_hook *hook)
+{
+	encoder_properties_profiler = hook;
+}
+
+uint64_t obs_encoder_properties_profiler_start(void)
+{
+	return encoder_properties_profiler && encoder_properties_profiler->measures() ? os_gettime_ns() : 0;
+}
+
 void obs_encoder_properties_profiler_end(const obs_encoder_t *encoder, uint64_t start)
 {
-	obs_encoder_settings_profiler_end(encoder, SOURCE_PROFILER_SETTINGS_PROPERTIES, start);
+	if (start && encoder_properties_profiler)
+		encoder_properties_profiler->call(SOURCE_PROFILER_SETTINGS_PROPERTIES, SOURCE_PROFILER_SETTINGS_ENCODER,
+						  encoder->context.name,
+						  obs_settings_profiler_plugin(&encoder->context),
+						  os_gettime_ns() - start);
 }
