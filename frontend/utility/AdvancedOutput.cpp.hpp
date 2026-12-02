@@ -788,16 +788,36 @@ bool AdvancedOutput::StartRecording()
 
 	if (!ffmpegOutput || ffmpegRecording) {
 		path = config_get_string(main->Config(), "AdvOut", ffmpegRecording ? "FFFilePath" : "RecFilePath");
-		recFormat = config_get_string(main->Config(), "AdvOut", ffmpegRecording ? "FFExtension" : "RecFormat2");
+		const char *configuredFormat =
+			config_get_string(main->Config(), "AdvOut", ffmpegRecording ? "FFExtension" : "RecFormat2");
+		/* Name the file for the muxer the recording output was built with: a
+		 * format changed since (SetProfileParameter, #6078) applies at the
+		 * next start. */
+		recFormat = RecordingContainer(fileOutput, configuredFormat);
+		/* AutoRemux records the ffmpeg muxer's mp4 as mkv and remuxes after
+		 * the recording; a hybrid MP4/MOV output writes its container
+		 * itself, so only the configured value may be renamed. */
+		bool containerFromProfile = strcmp(recFormat, configuredFormat) == 0;
+
 		filenameFormat = config_get_string(main->Config(), "Output", "FilenameFormatting");
 		overwriteIfExists = config_get_bool(main->Config(), "Output", "OverwriteIfExists");
 		noSpace = config_get_bool(main->Config(), "AdvOut",
 					  ffmpegRecording ? "FFFileNameWithoutSpace" : "RecFileNameWithoutSpace");
 		splitFile = config_get_bool(main->Config(), "AdvOut", "RecSplitFile");
 
+		if (!ffmpegRecording && !containerFromProfile &&
+		    strcmp(GetFormatExt(configuredFormat).c_str(), recFormat) != 0) {
+			blog(LOG_WARNING,
+			     "Recording format '%s' applies after OBS restarts; writing %s for this session",
+			     configuredFormat, recFormat);
+		}
+
 		string f = GetFormatString(filenameFormat, nullptr, nullptr);
+		/* The container above is the output's own for a hybrid MP4/MOV
+		 * output, so the mp4->mkv auto-remux rename must not apply to it. */
+		bool noAutoRemux = ffmpegRecording || !containerFromProfile;
 		string strPath = GetRecordingFilename(path, recFormat, noSpace, overwriteIfExists, f.c_str(),
-						      ffmpegRecording, &reservedRecordingPath);
+						      noAutoRemux, &reservedRecordingPath);
 
 		OBSDataAutoRelease settings = obs_data_create();
 		obs_data_set_string(settings, ffmpegRecording ? "url" : "path", strPath.c_str());
@@ -849,7 +869,7 @@ void AdvancedOutput::UpdateReplayBufferNaming()
 	}
 
 	const char *path = config_get_string(main->Config(), "AdvOut", ffmpegRecording ? "FFFilePath" : "RecFilePath");
-	const char *recFormat =
+	const char *configuredFormat =
 		config_get_string(main->Config(), "AdvOut", ffmpegRecording ? "FFExtension" : "RecFormat2");
 	const char *filenameFormat = config_get_string(main->Config(), "Output", "FilenameFormatting");
 	bool noSpace = config_get_bool(main->Config(), "AdvOut",
@@ -857,7 +877,7 @@ void AdvancedOutput::UpdateReplayBufferNaming()
 	const char *rbPrefix = config_get_string(main->Config(), "SimpleOutput", "RecRBPrefix");
 	const char *rbSuffix = config_get_string(main->Config(), "SimpleOutput", "RecRBSuffix");
 
-	string ext = GetFormatExt(recFormat);
+	string ext = GetFormatExt(RecordingContainer(replayBuffer, configuredFormat));
 	struct replay_buffer_naming naming = {path, filenameFormat, rbPrefix, rbSuffix, ext.c_str(), !noSpace};
 	replay_buffer_naming_refresh(replayBuffer, &naming);
 }
@@ -890,7 +910,9 @@ bool AdvancedOutput::StartReplayBuffer()
 
 	if (!ffmpegOutput || ffmpegRecording) {
 		path = config_get_string(main->Config(), "AdvOut", ffmpegRecording ? "FFFilePath" : "RecFilePath");
-		recFormat = config_get_string(main->Config(), "AdvOut", ffmpegRecording ? "FFExtension" : "RecFormat2");
+		const char *configuredFormat =
+			config_get_string(main->Config(), "AdvOut", ffmpegRecording ? "FFExtension" : "RecFormat2");
+		recFormat = RecordingContainer(replayBuffer, configuredFormat);
 		filenameFormat = config_get_string(main->Config(), "Output", "FilenameFormatting");
 		overwriteIfExists = config_get_bool(main->Config(), "Output", "OverwriteIfExists");
 		noSpace = config_get_bool(main->Config(), "AdvOut",

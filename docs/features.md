@@ -1923,6 +1923,13 @@ area.
   to a server that does not answer. The stop now finishes at once.
   *All*, 2026-11-07. Issue
   [#3739](https://github.com/obs-rust/obs-studio/issues/3739).
+- A recording format or quality changed while OBS runs, such as an
+  obs-websocket `SetProfileParameter`, now applies at the next start instead
+  of half-applying: the file is named for the muxer the recording output was
+  built with, and a Stream to HQ change no longer leaves the recording
+  unable to start. OBS logs one line per start when the change waits for a
+  restart. *All*, 2026-12-01. Issue
+  [#6078](https://github.com/obs-rust/obs-studio/issues/6078).
 
 ### Sources and filters
 
