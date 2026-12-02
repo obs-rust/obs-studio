@@ -419,6 +419,58 @@ pub struct SettingsTotal {
     pub properties: EncodeTotal,
 }
 
+/// GPU memory that libobs made for an owner (#6087): textures, depth and
+/// stage surfaces, vertex and index buffers made through `gs_*`, with the
+/// logical size of each (see [`texture_bytes`]), not the driver's.
+///
+/// In a run: `bytes` and `resources` are live now (an active run) or at
+/// the run's end; `peak_bytes` is the highest live value during the run,
+/// from the value at its start; `creates` and `destroys` count the run's
+/// calls. In the session totals at `obs_shutdown()`: `peak_bytes` over the
+/// session, and `bytes` and `resources` the sources' resources that are
+/// still alive (not freed); libobs' own (`core`) are freed later and not
+/// reported.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct GpuMemoryTotal {
+    pub bytes: u64,
+    pub peak_bytes: u64,
+    pub resources: u64,
+    pub creates: u64,
+    pub destroys: u64,
+}
+
+/// The source a GPU resource is made for (#6087): libobs sets it around
+/// the source callbacks that can make one (`create`, `destroy`, `update`,
+/// `video_tick`, `video_render` and filter renders). Its name and plugin
+/// are read while the source is alive.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GpuOwner<'a> {
+    pub source: Handle,
+    pub name: &'a str,
+    pub plugin: Option<&'a str>,
+}
+
+/// One source's GPU memory over a run (#6087). A removed source with live
+/// resources leaked them.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct GpuMemorySource {
+    pub name: String,
+    pub plugin: String,
+    pub memory: GpuMemoryTotal,
+    pub removed: bool,
+}
+
+/// The logical size of a texture (#6087): `depth` layers of `width` ×
+/// `height` pixels of `bits_per_pixel` (`gs_get_format_bpp`), summed over
+/// `levels` mip levels. Each level halves width and height (at least 1
+/// pixel), not the layers, and is rounded up to whole bytes. `levels` 0
+/// counts as 1. A cube texture is `depth` 6; a volume texture its depth.
+/// Saturates at `u64::MAX`.
+pub fn texture_bytes(width: u32, height: u32, depth: u32, bits_per_pixel: u32, levels: u32) -> u64 {
+    let _ = (width, height, depth, bits_per_pixel, levels);
+    todo!("#6087")
+}
+
 /// What `source_profiler_run_results` reports (#5939): the active or the
 /// last run, plugins and sources highest render sum first, then by name.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -436,6 +488,10 @@ pub struct RunResults {
     /// The objects whose settings callbacks ran in the run (#6085),
     /// highest time first, then by name, plugin and kind.
     pub settings: Vec<SettingsTotal>,
+    /// The sources with GPU memory in the run (#6087): live at its start,
+    /// or with a create or a destroy in it; highest peak first, then by
+    /// name and plugin.
+    pub gpu_memory: Vec<GpuMemorySource>,
     /// The frame rate at the run's start, for the fps of a source's frame
     /// queue (#5992); 0/0 before a video reset.
     pub fps_num: u64,
@@ -1148,6 +1204,7 @@ impl Run {
                 });
                 rows
             },
+            gpu_memory: Vec::new(),
             fps_num: self.fps_num,
             fps_den: self.fps_den,
         }
@@ -1191,6 +1248,9 @@ pub struct PluginTotal {
     /// The time in its objects' `get_properties` calls (#6085); `None`
     /// without a call.
     pub properties: Option<EncodeTotal>,
+    /// The GPU memory of its sources (#6087), or of libobs itself for
+    /// `core`; `None` without a GPU resource.
+    pub gpu_memory: Option<GpuMemoryTotal>,
 }
 
 /// The settings part of a totals line (#6085): calls and the slowest call,
@@ -2879,6 +2939,32 @@ impl SourceProfiler {
             run.plugins.add_settings(run_slot, call, ns);
             run.add_settings(object, &label, call, ns);
         }
+    }
+
+    /// `source_profiler_gpu_create` (#6087): libobs made the GPU resource
+    /// `resource` of `bytes` for `owner`, or for itself (`core`) with no
+    /// owner. Always counted, not only while the profiler measures, so a
+    /// run sees the resources made before it. A `resource` that is still
+    /// live (its destroy was missed) is replaced. Any thread.
+    pub fn gpu_create(&self, resource: Handle, owner: Option<GpuOwner<'_>>, bytes: u64) {
+        let _ = (resource, owner, bytes);
+        todo!("#6087")
+    }
+
+    /// `source_profiler_gpu_destroy` (#6087): libobs destroyed `resource`;
+    /// it is credited to its owner at create, whatever thread or callback
+    /// destroys it. An unknown resource is ignored. Any thread.
+    pub fn gpu_destroy(&self, resource: Handle) {
+        let _ = resource;
+        todo!("#6087")
+    }
+
+    /// `source_profiler_gpu_owner_gone` (#6087): the source `source` is
+    /// destroyed. Its live resources stay with it, marked removed (a
+    /// leak), and a new source at the same address is a new owner.
+    pub fn gpu_owner_gone(&self, source: Handle) {
+        let _ = source;
+        todo!("#6087")
     }
 
     /// `source_profiler_run_results` (#5939).
