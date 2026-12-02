@@ -666,32 +666,7 @@ impl Pair {
                     self.p.run_stop(&self.host);
                 }
                 Op::Settings(properties, object, name, plugin, ns) => {
-                    let name_text = ENCODER_NAMES[name as usize];
-                    let plugin_text = ENCODER_PLUGINS[plugin as usize];
-                    let c_name = std::ffi::CString::new(name_text).unwrap();
-                    let c_plugin = plugin_text.map(|p| std::ffi::CString::new(p).unwrap());
-                    oracle_source_profiler_settings_call(
-                        i32::from(properties),
-                        i32::from(object),
-                        c_name.as_ptr(),
-                        c_plugin.as_ref().map_or(ptr::null(), |p| p.as_ptr()),
-                        ns,
-                    );
-                    self.p.settings_call(
-                        if properties {
-                            SettingsCall::Properties
-                        } else {
-                            SettingsCall::Update
-                        },
-                        match object {
-                            1 => SettingsObject::Encoder,
-                            2 => SettingsObject::Output,
-                            _ => SettingsObject::Source,
-                        },
-                        name_text,
-                        plugin_text,
-                        ns,
-                    );
+                    self.settings(properties, object, name, plugin, ns);
                 }
                 Op::Frame(_) => unreachable!("frames go through frame()"),
             }
@@ -724,6 +699,41 @@ impl Pair {
     }
 
     /// The output list on both sides (#6057).
+    /// One settings call (#6085) on both sides: `object` 1 is an encoder,
+    /// 2 an output, anything else a source.
+    fn settings(&self, properties: bool, object: u8, name: u32, plugin: u32, ns: u64) {
+        let name_text = ENCODER_NAMES[name as usize];
+        let plugin_text = ENCODER_PLUGINS[plugin as usize];
+        let c_name = std::ffi::CString::new(name_text).unwrap();
+        let c_plugin = plugin_text.map(|p| std::ffi::CString::new(p).unwrap());
+        // SAFETY: the oracle copies both strings before it returns; called
+        // under ORACLE like every op.
+        unsafe {
+            oracle_source_profiler_settings_call(
+                i32::from(properties),
+                i32::from(object),
+                c_name.as_ptr(),
+                c_plugin.as_ref().map_or(ptr::null(), |p| p.as_ptr()),
+                ns,
+            );
+        }
+        self.p.settings_call(
+            if properties {
+                SettingsCall::Properties
+            } else {
+                SettingsCall::Update
+            },
+            match object {
+                1 => SettingsObject::Encoder,
+                2 => SettingsObject::Output,
+                _ => SettingsObject::Source,
+            },
+            name_text,
+            plugin_text,
+            ns,
+        );
+    }
+
     fn set_outputs(&self, list: &[EncOp]) {
         for (i, o) in list.iter().enumerate() {
             let [ns, calls, max_ns] = o.counters;
