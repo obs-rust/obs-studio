@@ -593,6 +593,29 @@ inline bool IsArray(const nlohmann::json &object, const char *key)
 	return it != object.end() && it->is_array();
 }
 
+/* The lists that are there only when an object had something to report:
+ * encoders (#6046) and outputs (#6057) with calls, settings rows (#6085)
+ * with a call, GPU memory (#6087) with a resource. Absent is fine; present
+ * must be a valid list. */
+inline bool ReadOptionalLists(const nlohmann::json &object, SourceProfilerResults &results,
+			      const std::map<std::string, std::string> &displayNames)
+{
+	if (object.contains("encoders") &&
+	    (!IsArray(object, "encoders") || !ReadCallLines(object["encoders"], true, results, displayNames))) {
+		return false;
+	}
+	if (object.contains("outputs") &&
+	    (!IsArray(object, "outputs") || !ReadCallLines(object["outputs"], false, results, displayNames))) {
+		return false;
+	}
+	if (object.contains("settings") &&
+	    (!IsArray(object, "settings") || !ReadSettingsLines(object["settings"], results, displayNames))) {
+		return false;
+	}
+	return !object.contains("gpu_memory") ||
+	       (IsArray(object, "gpu_memory") && ReadGpuMemoryLines(object["gpu_memory"], results, displayNames));
+}
+
 } // namespace source_profiler_results_detail
 
 inline SourceProfilerResults SourceProfilerParseResults(const char *json,
@@ -610,24 +633,7 @@ inline SourceProfilerResults SourceProfilerParseResults(const char *json,
 	    !d::ReadSourceLines(object["sources"], results, displayNames)) {
 		return {};
 	}
-	/* The encoders (#6046) and outputs (#6057) are there only when one had
-	 * calls */
-	if (object.contains("encoders") &&
-	    (!d::IsArray(object, "encoders") || !d::ReadCallLines(object["encoders"], true, results, displayNames))) {
-		return {};
-	}
-	if (object.contains("outputs") &&
-	    (!d::IsArray(object, "outputs") || !d::ReadCallLines(object["outputs"], false, results, displayNames))) {
-		return {};
-	}
-	/* The settings rows (#6085), only when an object had a call */
-	if (object.contains("settings") &&
-	    (!d::IsArray(object, "settings") || !d::ReadSettingsLines(object["settings"], results, displayNames))) {
-		return {};
-	}
-	/* GPU memory (#6087), only when a source had a resource */
-	if (object.contains("gpu_memory") && (!d::IsArray(object, "gpu_memory") ||
-					      !d::ReadGpuMemoryLines(object["gpu_memory"], results, displayNames))) {
+	if (!d::ReadOptionalLists(object, results, displayNames)) {
 		return {};
 	}
 	results.valid = true;
