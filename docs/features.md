@@ -636,6 +636,14 @@ not get a line.
   the outputs under their plugins; obs-websocket and obs-mcp results have
   the fields, and the plugin totals at exit name them. *All*, pending
   merge. Issue [#6057](https://github.com/obs-rust/obs-studio/issues/6057).
+- **Time in settings calls per plugin and object.** A profiler run shows,
+  for each source, encoder and output, how long its `update` (apply
+  settings) and `get_properties` (build the Properties window) calls took,
+  the slowest call and the calls. Plugin Manager → Performance has a
+  Settings column with the objects under their plugins; obs-websocket and
+  obs-mcp results have the fields, and the plugin totals at exit name
+  them. *All*, pending merge. Issue
+  [#6085](https://github.com/obs-rust/obs-studio/issues/6085).
 - **GPU time of each source on OpenGL.** The per-source profiler's GPU
   timing (for example in a source profiler dock) now gives each source's
   GPU render time with the OpenGL renderer too; before, it was always 0
