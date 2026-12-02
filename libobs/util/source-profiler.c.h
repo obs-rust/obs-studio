@@ -702,9 +702,8 @@ static struct settings_plugin *settings_plugin_slot(void *plugins_darray, const 
 /* One update or get_properties call of an object took ns (#6085). While the
  * profiler measures, it goes to the plugin's session totals and to the
  * active run. Any thread. */
-void source_profiler_settings_call(enum source_profiler_settings_call call,
-				   enum source_profiler_settings_object object, const char *name, const char *plugin,
-				   uint64_t ns)
+void source_profiler_settings_call(enum source_profiler_settings_call call, enum source_profiler_settings_object object,
+				   const char *name, const char *plugin, uint64_t ns)
 {
 	if (!source_profiler_measures_filters())
 		return;
@@ -1385,8 +1384,7 @@ static void settings_part(char *out, size_t size, const struct plugin_total *tot
 			 "properties %" PRIu64 " call%s, max %" PRIu64 ".%02" PRIu64 " ms", total->properties_calls,
 			 total->properties_calls == 1 ? "" : "s", TOTALS_MS(total->properties_max_ns));
 	if (update[0] || properties[0])
-		snprintf(out, size, ", settings: %s%s%s", update, update[0] && properties[0] ? "; " : "",
-			 properties);
+		snprintf(out, size, ", settings: %s%s%s", update, update[0] && properties[0] ? "; " : "", properties);
 }
 
 /* The totals block, one blog() per line, then the totals are cleared. */
@@ -1849,8 +1847,7 @@ char *source_profiler_run_results_json(void)
 		if (total->has_output)
 			json_cat_output(&json, total->output_ns, frames, total->output_max_ns, total->output_calls);
 		if (total->update_calls)
-			json_cat_settings(&json, "update", total->update_ns, total->update_max_ns,
-					  total->update_calls);
+			json_cat_settings(&json, "update", total->update_ns, total->update_max_ns, total->update_calls);
 		if (total->properties_calls)
 			json_cat_settings(&json, "properties", total->properties_ns, total->properties_max_ns,
 					  total->properties_calls);

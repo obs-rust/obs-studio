@@ -3290,8 +3290,8 @@ static inline uint64_t obs_settings_profiler_begin(void)
 }
 
 /* The end of a timed settings call of a source, an encoder or an output */
-static inline void obs_source_settings_profiler_end(const obs_source_t *source,
-						    enum source_profiler_settings_call call, uint64_t start)
+static inline void obs_source_settings_profiler_end(const obs_source_t *source, enum source_profiler_settings_call call,
+						    uint64_t start)
 {
 	if (start)
 		source_profiler_settings_call(call, SOURCE_PROFILER_SETTINGS_SOURCE, source->context.name,
@@ -3309,17 +3309,15 @@ static inline void obs_encoder_settings_profiler_end(const obs_encoder_t *encode
 {
 	if (start)
 		source_profiler_settings_call(call, SOURCE_PROFILER_SETTINGS_ENCODER, encoder->context.name,
-					      obs_settings_profiler_plugin(&encoder->context),
-					      os_gettime_ns() - start);
+					      obs_settings_profiler_plugin(&encoder->context), os_gettime_ns() - start);
 }
 
-static inline void obs_output_settings_profiler_end(const obs_output_t *output,
-						    enum source_profiler_settings_call call, uint64_t start)
+static inline void obs_output_settings_profiler_end(const obs_output_t *output, enum source_profiler_settings_call call,
+						    uint64_t start)
 {
 	if (start)
 		source_profiler_settings_call(call, SOURCE_PROFILER_SETTINGS_OUTPUT, output->context.name,
-					      obs_settings_profiler_plugin(&output->context),
-					      os_gettime_ns() - start);
+					      obs_settings_profiler_plugin(&output->context), os_gettime_ns() - start);
 }
 
 /* The timing of the get_properties calls of the Rust properties exports
