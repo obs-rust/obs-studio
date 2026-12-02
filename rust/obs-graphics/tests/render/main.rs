@@ -102,6 +102,7 @@ mod vertexbuffer_create_parity;
 mod vertexbuffer_destroy;
 mod vertexbuffer_destroy_parity;
 mod viewport;
+mod viewport_entrypoints;
 mod viewport_parity;
 mod voltexture_metadata;
 mod voltexture_metadata_parity;
