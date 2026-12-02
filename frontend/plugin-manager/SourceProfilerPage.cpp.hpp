@@ -190,10 +190,26 @@ void SetOutputRow(QTreeWidgetItem *child, const SourceProfilerSourceRow &output,
 	SetOutput(child, output.times.output);
 }
 
+/* The optional columns show only when the results have their data; all of
+ * them hide when there are no valid results. */
+void ShowFilledColumns(QTreeWidget *table, const SourceProfilerResults &results)
+{
+	const bool valid = results.valid;
+	table->setColumnHidden(ColumnGpuAvg, !valid || !results.hasGpu);
+	table->setColumnHidden(ColumnQueueMax, !valid || !results.hasQueue);
+	table->setColumnHidden(ColumnDropped, !valid || !results.hasQueue);
+	table->setColumnHidden(ColumnAudioMax, !valid || !results.hasAudio);
+	table->setColumnHidden(ColumnAudioIssues, !valid || !results.hasAudio);
+	table->setColumnHidden(ColumnAudioFilter, !valid || !results.hasAudioFilter);
+	table->setColumnHidden(ColumnEncode, !valid || !results.hasEncode);
+	table->setColumnHidden(ColumnOutput, !valid || !results.hasOutput);
+	table->setColumnHidden(ColumnSettings, !valid || !results.hasSettings);
+}
+
 /* A settings row under its plugin (#6085): "(source settings)", "(encoder
  * settings)" or "(output settings)" after its name, its settings time, and
  * a dash in the other columns. */
-void SetSettingsRow(QTreeWidgetItem *child, const SourceProfilerSourceRow &row, QString name)
+void SetSettingsRow(QTreeWidgetItem *child, const SourceProfilerSourceRow &row, const QString &name)
 {
 	const char *key = row.kind == "encoder"  ? "PluginManager.Performance.EncoderSettings"
 			  : row.kind == "output" ? "PluginManager.Performance.OutputSettings"
@@ -457,15 +473,7 @@ void SourceProfilerPage::showResults(const SourceProfilerResults &results)
 
 	int scroll = table->verticalScrollBar()->value();
 	table->clear();
-	table->setColumnHidden(ColumnGpuAvg, !results.valid || !results.hasGpu);
-	table->setColumnHidden(ColumnQueueMax, !results.valid || !results.hasQueue);
-	table->setColumnHidden(ColumnDropped, !results.valid || !results.hasQueue);
-	table->setColumnHidden(ColumnAudioMax, !results.valid || !results.hasAudio);
-	table->setColumnHidden(ColumnAudioIssues, !results.valid || !results.hasAudio);
-	table->setColumnHidden(ColumnAudioFilter, !results.valid || !results.hasAudioFilter);
-	table->setColumnHidden(ColumnEncode, !results.valid || !results.hasEncode);
-	table->setColumnHidden(ColumnOutput, !results.valid || !results.hasOutput);
-	table->setColumnHidden(ColumnSettings, !results.valid || !results.hasSettings);
+	ShowFilledColumns(table, results);
 	if (!results.valid) {
 		return;
 	}

@@ -1414,7 +1414,7 @@ static void plugin_totals_write(void)
 	for (size_t i = 0; i < order.num; i++)
 		any_gpu = any_gpu || order.array[i]->gpu_frames;
 
-	char line[960];
+	char line[1280];
 	snprintf(line, sizeof(line), "Source profiler: plugin totals over %" PRIu64 " profiled frame%s (CPU time%s)",
 		 frames, frames == 1 ? "" : "s", any_gpu ? ", GPU time where measured" : "");
 	blog(LOG_INFO, "%s", line);
