@@ -45,9 +45,7 @@
 #define OBS_EXTERNAL_DEPRECATED OBS_DEPRECATED
 #endif
 
-#if defined(OBS_STATIC_TEST_NO_EXPORT)
-#define EXPORT
-#elif defined(_MSC_VER) || defined(__MINGW32__)
+#if defined(_MSC_VER) || defined(__MINGW32__)
 #define EXPORT __declspec(dllexport)
 #else
 #define EXPORT __attribute__((visibility("default")))

@@ -198,7 +198,14 @@ function(_obs_finalize_rust_static_dead_stripping)
           list(APPEND _obs_ns_targets "${target}-rust-static-support")
         endif()
         foreach(_ns_target IN LISTS _obs_ns_targets)
-          if(_obs_real_msvc)
+          get_target_property(_ns_pch "${_ns_target}" PRECOMPILE_HEADERS)
+          if(_obs_real_msvc AND _ns_pch)
+            # The VS generator parses the unity PCH (which declares the hotkey
+            # functions via obs-internal.h) before a /FI header, leaving the
+            # renamed calls undeclared (C4013, #6102). Put the renames first
+            # inside the PCH itself.
+            set_property(TARGET "${_ns_target}" PROPERTY PRECOMPILE_HEADERS "${_obs_hotkey_ns_header}" ${_ns_pch})
+          elseif(_obs_real_msvc)
             target_compile_options("${_ns_target}" PRIVATE "/FI${_obs_hotkey_ns_header}")
           else()
             target_compile_options("${_ns_target}" PRIVATE -include "${_obs_hotkey_ns_header}")
@@ -209,12 +216,18 @@ function(_obs_finalize_rust_static_dead_stripping)
   endif()
 
   if(_obs_real_msvc)
+    # The public util/c99defs.h stays untouched: a test-only force-included
+    # header redefines EXPORT as empty for these standalone links (#6102).
+    set(_obs_no_export_header "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/static-test-no-export.h")
+    # Define UCRT's inline snprintf in a linked object so cmocka.lib's import
+    # never claims it ahead of jansson's COMDAT copies (LNK2005, #6102).
+    set(_obs_snprintf_anchor "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/msvc-snprintf-anchor.c")
     # Emit per-function COMDATs (/Gy) and suppress DLL /EXPORT directives in
     # standalone test executables and their C support archives so /OPT:REF
     # discards unreachable siblings cleanly (#5975).
     foreach(lib IN LISTS _obs_all_static_libs)
       target_compile_options("${lib}" PRIVATE /Gy)
-      target_compile_definitions("${lib}" PRIVATE OBS_STATIC_TEST_NO_EXPORT)
+      target_compile_options("${lib}" PRIVATE "/FI${_obs_no_export_header}")
     endforeach()
     set(_obs_guard_target "")
     set(_obs_guard_script "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/windows_dead_seam_guard.py")
@@ -262,13 +275,15 @@ function(_obs_finalize_rust_static_dead_stripping)
     foreach(target IN LISTS _obs_consumers)
       get_target_property(uses_rust "${target}" _OBS_USES_RUST_STATIC_COND)
       target_compile_options("${target}" PRIVATE /Gy)
-      target_compile_definitions("${target}" PRIVATE OBS_STATIC_TEST_NO_EXPORT)
+      target_compile_options("${target}" PRIVATE "/FI${_obs_no_export_header}")
       if(uses_rust STREQUAL "1")
+        target_sources("${target}" PRIVATE "${_obs_snprintf_anchor}")
         target_link_options("${target}" PRIVATE /INCREMENTAL:NO /OPT:REF)
         if(_obs_guard_target)
           target_link_libraries("${target}" PRIVATE "${_obs_guard_target}")
         endif()
       else()
+        target_sources("${target}" PRIVATE "$<${uses_rust}:${_obs_snprintf_anchor}>")
         target_link_options("${target}" PRIVATE "$<${uses_rust}:/INCREMENTAL:NO>" "$<${uses_rust}:/OPT:REF>")
         if(_obs_guard_target)
           target_link_libraries("${target}" PRIVATE "$<${uses_rust}:${_obs_guard_target}>")
