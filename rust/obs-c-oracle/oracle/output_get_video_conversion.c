@@ -22,6 +22,8 @@
 #include "output-get-video-conversion-support.inc"
 #include "output-get-video-conversion-fields.inc"
 
+const struct video_scale_info *oracle_obs_output_get_video_conversion(struct obs_output *output);
+
 #define obs_output_get_video_conversion oracle_obs_output_get_video_conversion
 #include "output-get-video-conversion.inc"
 #undef obs_output_get_video_conversion
