@@ -198,7 +198,14 @@ function(_obs_finalize_rust_static_dead_stripping)
           list(APPEND _obs_ns_targets "${target}-rust-static-support")
         endif()
         foreach(_ns_target IN LISTS _obs_ns_targets)
-          if(_obs_real_msvc)
+          get_target_property(_ns_pch "${_ns_target}" PRECOMPILE_HEADERS)
+          if(_obs_real_msvc AND _ns_pch)
+            # The VS generator parses the unity PCH (which declares the hotkey
+            # functions via obs-internal.h) before a /FI header, leaving the
+            # renamed calls undeclared (C4013, #6102). Put the renames first
+            # inside the PCH itself.
+            set_property(TARGET "${_ns_target}" PROPERTY PRECOMPILE_HEADERS "${_obs_hotkey_ns_header}" ${_ns_pch})
+          elseif(_obs_real_msvc)
             target_compile_options("${_ns_target}" PRIVATE "/FI${_obs_hotkey_ns_header}")
           else()
             target_compile_options("${_ns_target}" PRIVATE -include "${_obs_hotkey_ns_header}")
