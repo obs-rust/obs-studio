@@ -133,24 +133,6 @@ impl Fixture {
         }
     }
 
-    /// A canvas the caller already owns (as the C tests have after a release,
-    /// before the destroy callback runs).
-    fn add_canvas(&mut self, flags: u32, private: bool) -> usize {
-        let index = self.canvases.len();
-        let uuid = self.generate_uuid();
-        self.canvases.push(Canvas {
-            flags,
-            name: None,
-            uuid: Some(uuid),
-            private,
-            mix: None,
-            sources: Vec::new(),
-            alive: true,
-        });
-        self.uuid_table.push(Some(index));
-        index
-    }
-
     fn generate_uuid(&mut self) -> &'static str {
         self.next_uuid += 1;
         let text = format!("00000000-0000-4000-8000-{:012x}", self.next_uuid);
@@ -181,7 +163,7 @@ impl Fixture {
     }
 
     fn in_uuid_table(&self, index: usize) -> bool {
-        self.uuid_table.iter().any(|entry| *entry == Some(index))
+        self.uuid_table.contains(&Some(index))
     }
 
     fn in_name_table(&self, index: usize) -> bool {
@@ -756,10 +738,11 @@ fn destroy_releases_scene_refs_only_for_scene_ref() {
 #[test]
 fn destroy_empties_the_list_first_and_hands_the_mutex_over() {
     let mut f = Fixture::new();
-    let canvas = canvas_lifecycle::create(&mut f, Some("destroy handoff"), None, 0).unwrap();
-    f.add_source(canvas, false);
-    f.add_source(canvas, false);
-    f.add_source(canvas, false);
+    let canvas =
+        canvas_lifecycle::create(&mut f, Some("destroy handoff"), None, SCENE_REF).unwrap();
+    f.add_source(canvas, true);
+    f.add_source(canvas, true);
+    f.add_source(canvas, true);
     canvas_lifecycle::destroy(&mut f, canvas);
     let events = f.take_events();
     let head = events

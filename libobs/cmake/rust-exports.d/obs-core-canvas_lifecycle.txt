@@ -1,0 +1,4 @@
+obs_canvas_create
+obs_canvas_create_private
+obs_load_canvas
+obs_save_canvas

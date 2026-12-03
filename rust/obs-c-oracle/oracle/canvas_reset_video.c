@@ -9,8 +9,11 @@
 #include <string.h>
 
 bool oracle_obs_canvas_reset_video(obs_canvas_t *canvas, struct obs_video_info *ovi);
+bool obs_canvas_reset_video_internal_entry(obs_canvas_t *canvas, struct obs_video_info *ovi);
 #define obs_canvas_reset_video oracle_obs_canvas_reset_video
+#define obs_canvas_reset_video_internal obs_canvas_reset_video_internal_entry
 #include "canvas-reset-video-entry.inc"
+#undef obs_canvas_reset_video_internal
 #undef obs_canvas_reset_video
 
 void oracle_video_active_arm_one(long raw_count);
@@ -23,7 +26,7 @@ static _Thread_local struct {
 	bool result;
 } reset_double;
 
-bool obs_canvas_reset_video_internal(obs_canvas_t *canvas, struct obs_video_info *ovi)
+bool obs_canvas_reset_video_internal_entry(obs_canvas_t *canvas, struct obs_video_info *ovi)
 {
 	reset_double.calls++;
 	reset_double.canvas = canvas;
