@@ -272,6 +272,9 @@ mod output_enum_types_with_protocol_parity;
 mod output_update;
 mod output_update_parity;
 
+mod output_video_conversion;
+mod output_video_conversion_parity;
+
 mod service_handler_getters;
 
 mod service_handler_getters_parity;
