@@ -8,8 +8,8 @@ const ORIGINAL: &str = "libobs/obs-encoder-outputs.c.h";
 #[test]
 fn canonical_encoder_outputs_original_has_one_consumer() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let graph: serde_json::Value = serde_json::from_str(
-        &fs::read_to_string(root.join("test/cmocka/build/test-graph.json")).unwrap(),
+    let graph: serde_json::Value = obs_build::validation::graph::Graph::read_value(
+        &root.join("test/cmocka/build/test-graph.d"),
     )
     .unwrap();
     let consumers: Vec<_> = graph["targets"]
@@ -41,7 +41,7 @@ fn canonical_encoder_outputs_original_has_one_consumer() {
 fn canonical_encoder_outputs_swap_is_registered() {
     use obs_build::validation::graph::{Graph, Source};
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let mut graph = Graph::load(&root.join("test/cmocka/build/test-graph.json")).unwrap();
+    let mut graph = Graph::load(&root.join("test/cmocka/build/test-graph.d")).unwrap();
     let c_test = "test_encoder_outputs";
     let rust_test = "test_encoder_outputs_rust";
     graph

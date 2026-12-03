@@ -92,7 +92,8 @@ def stubbed_archive_consumers(graph):
 
 class NativeB2Portability(unittest.TestCase):
     def test_service_handler_getters_use_real_adapter_and_logging(self):
-        graph = json.loads((ROOT / "test/cmocka/build/test-graph.json").read_text())
+        from native_test_graph import load_graph
+        graph = load_graph(ROOT / "test/cmocka/build/test-graph.d")
         name = "test_service_handler_getters_rust"
         target = graph["targets"][name]
         self.assertIn("libobs_rust-static", target["libraries"])

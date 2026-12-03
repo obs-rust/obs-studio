@@ -36,7 +36,8 @@ class HotkeyBackgroundControlExtractionTest(unittest.TestCase):
         self.assertEqual(source_set["LIBOBS_PORTED_SOURCES"], [reference_group])
 
     def test_isolated_cores_compile_the_real_control_source(self):
-        graph = json.loads((ROOT / "test/cmocka/build/test-graph.json").read_text())
+        from native_test_graph import load_graph
+        graph = load_graph(ROOT / "test/cmocka/build/test-graph.d")
         consumers = {
             name: target
             for name, target in graph["targets"].items()

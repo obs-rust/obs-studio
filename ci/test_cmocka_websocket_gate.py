@@ -18,7 +18,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-GRAPH = ROOT / "test" / "cmocka" / "build" / "test-graph.json"
+GRAPH = ROOT / "test" / "cmocka" / "build" / "test-graph.d"
 SUBMODULE = "plugins/obs-websocket"
 
 
@@ -36,7 +36,8 @@ def ungated(graph: dict) -> list[str]:
 
 class CmockaWebsocketGateTest(unittest.TestCase):
     def test_websocket_targets_require_the_submodule(self):
-        self.assertEqual(ungated(json.loads(GRAPH.read_text())), [])
+        from native_test_graph import load_graph
+        self.assertEqual(ungated(load_graph(GRAPH)), [])
 
     def test_check_sees_an_ungated_target(self):
         graph = {"targets": {"t": {"sources": ["t.c"], "watch_inputs": [f"{SUBMODULE}/lib"]}}}

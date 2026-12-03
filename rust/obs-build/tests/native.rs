@@ -557,10 +557,6 @@ fn canonical_frontend_product_and_meter_tests_run_unchanged() {
     use obs_build::validation::graph::{Dependency, Graph};
     let root = dunce::canonicalize(Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")).unwrap();
     let directory = qt_contract_artifacts::directory();
-    let raw: serde_json::Value =
-        serde_json::from_slice(&fs::read(root.join("test/cmocka/build/test-graph.json")).unwrap())
-            .unwrap();
-    let directory = tempfile::tempdir().unwrap();
     let raw: serde_json::Value = obs_build::validation::graph::Graph::read_value(
         &root.join("test/cmocka/build/test-graph.d"),
     )
@@ -765,9 +761,6 @@ fn canonical_remux_queue_runs_unchanged() {
         );
     }
     qt_contract_artifacts::relocatable(&mut interfaces);
-    let graph: serde_json::Value =
-        serde_json::from_slice(&fs::read(root.join("test/cmocka/build/test-graph.json")).unwrap())
-            .unwrap();
     let graph: serde_json::Value = obs_build::validation::graph::Graph::read_value(
         &root.join("test/cmocka/build/test-graph.d"),
     )
@@ -4346,10 +4339,6 @@ fn run_standalone_configuration_contract(names: &[&str]) {
     use obs_build::validation::graph::{Dependency, Graph};
     let root = dunce::canonicalize(Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")).unwrap();
     let directory = qt_contract_artifacts::directory();
-    let raw: serde_json::Value =
-        serde_json::from_slice(&fs::read(root.join("test/cmocka/build/test-graph.json")).unwrap())
-            .unwrap();
-    let directory = tempfile::tempdir().unwrap();
     let raw: serde_json::Value = obs_build::validation::graph::Graph::read_value(
         &root.join("test/cmocka/build/test-graph.d"),
     )
