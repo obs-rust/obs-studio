@@ -26,6 +26,19 @@ import subprocess
 import sys
 import time
 
+try:
+    import apt_fast
+except ImportError:
+    import importlib.util
+
+    _apt_fast_spec = importlib.util.spec_from_file_location(
+        'apt_fast', Path(__file__).resolve().with_name('apt_fast.py')
+    )
+    assert _apt_fast_spec is not None and _apt_fast_spec.loader is not None
+    apt_fast = importlib.util.module_from_spec(_apt_fast_spec)
+    sys.modules['apt_fast'] = apt_fast
+    _apt_fast_spec.loader.exec_module(apt_fast)
+
 ROOT = Path(__file__).resolve().parent.parent
 PACKAGES = ROOT / 'rust' / 'tools' / 'linux-validate' / 'apt-packages.txt'
 
@@ -94,6 +107,15 @@ def seed(directory: Path, packages: list[str], budget: int, attempts: int) -> in
             print(f'attempt {attempt}: {remaining}s left, stopping', flush=True)
             break
         bounded(['sudo', 'apt-get', 'update', '-qq'], min(UPDATE_BOUND, remaining))
+        remaining = budget - int(time.monotonic() - started)
+        if remaining > 0:
+            apt_fast.prefetch_apt_uris(
+                ['install', '--download-only', '-y', '--no-install-recommends',
+                 '-o', f'Dir::Cache::archives={directory}', *packages],
+                bootstrap_aria2=True,
+                use_sudo=(os.geteuid() != 0),
+                timeout=min(INSTALL_BOUND, remaining),
+            )
         remaining = budget - int(time.monotonic() - started)
         bounded(['sudo', 'apt-get', 'install', '--download-only', '-y',
                  '--no-install-recommends', '--fix-missing',

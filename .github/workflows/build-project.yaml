@@ -1385,11 +1385,17 @@ jobs:
       - name: Install Runtime Test Infrastructure
         run: |
           sudo -E "$(command -v uv)" run --no-project ci/host_apt_mirrors.py
-          sudo apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15 update -qq
-          sudo apt-get install -o Acquire::Retries=1 -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15 -y --no-install-recommends flatpak xvfb dbus-daemon pipewire wireplumber \
-            pipewire-pulse pipewire-bin pulseaudio-utils gstreamer1.0-tools gstreamer1.0-plugins-base \
-            gstreamer1.0-pipewire libgl1-mesa-dri gcc pkg-config libglib2.0-dev libpipewire-0.3-dev \
+          apt_options=(-o Acquire::Retries=1 -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15)
+          runtime_packages=(
+            flatpak xvfb dbus-daemon pipewire wireplumber
+            pipewire-pulse pipewire-bin pulseaudio-utils gstreamer1.0-tools gstreamer1.0-plugins-base
+            gstreamer1.0-pipewire libgl1-mesa-dri gcc pkg-config libglib2.0-dev libpipewire-0.3-dev
             libpulse-dev libcurl4-openssl-dev ffmpeg gdb binutils
+          )
+          sudo apt-get "${apt_options[@]}" update -qq
+          sudo -E "$(command -v uv)" run --no-project ci/apt_fast.py --prefetch-only --bootstrap-aria2 \
+            "${apt_options[@]}" install -y --no-install-recommends "${runtime_packages[@]}" || true
+          sudo apt-get install "${apt_options[@]}" -y --no-install-recommends "${runtime_packages[@]}"
       - name: Run Installed Flatpak with Saved Capture Profile
         run: |
           tar -xf "$RUNNER_TEMP/flatpak-runtime-input/flatpak-runtime-repo.tar" -C "$RUNNER_TEMP/flatpak-runtime-input"
@@ -3814,19 +3820,23 @@ jobs:
           # Preserve the runner's fallback routes, but bound each failed acquire
           # before fallback. Installation errors still fail the job (#1269).
           apt_options=(-o Acquire::Retries=1 -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15)
-          sudo apt-get "${apt_options[@]}" update
-          sudo apt-get install "${apt_options[@]}" -y --no-install-recommends \
-            build-essential cmake ninja-build pkg-config ccache git curl zstd \
-            libcurl4-openssl-dev libjansson-dev libx11-dev libx11-xcb-dev libxcb1-dev \
-            libxcb-randr0-dev libxcb-shm0-dev libxcb-xinerama0-dev libxcb-composite0-dev \
-            libxcb-xfixes0-dev libxcb-xinput-dev libxinerama-dev libxcomposite-dev libxdamage-dev \
-            libgl-dev libglvnd-dev libgles2-mesa-dev libwayland-dev libxkbcommon-dev \
-            libpulse-dev libasound2-dev libpipewire-0.3-dev libpci-dev libdrm-dev libudev-dev \
-            libv4l-dev libva-dev libfontconfig-dev libfreetype-dev libspeexdsp-dev libsimde-dev \
-            uthash-dev nlohmann-json3-dev libwebsocketpp-dev libasio-dev libqrcodegencpp-dev \
-            libcmocka-dev libxss-dev extra-cmake-modules xvfb xauth weston libdbus-1-dev \
-            libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-render-util0 \
+          qt_packages=(
+            build-essential cmake ninja-build pkg-config ccache git curl zstd
+            libcurl4-openssl-dev libjansson-dev libx11-dev libx11-xcb-dev libxcb1-dev
+            libxcb-randr0-dev libxcb-shm0-dev libxcb-xinerama0-dev libxcb-composite0-dev
+            libxcb-xfixes0-dev libxcb-xinput-dev libxinerama-dev libxcomposite-dev libxdamage-dev
+            libgl-dev libglvnd-dev libgles2-mesa-dev libwayland-dev libxkbcommon-dev
+            libpulse-dev libasound2-dev libpipewire-0.3-dev libpci-dev libdrm-dev libudev-dev
+            libv4l-dev libva-dev libfontconfig-dev libfreetype-dev libspeexdsp-dev libsimde-dev
+            uthash-dev nlohmann-json3-dev libwebsocketpp-dev libasio-dev libqrcodegencpp-dev
+            libcmocka-dev libxss-dev extra-cmake-modules xvfb xauth weston libdbus-1-dev
+            libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-render-util0
             libxcb-xkb1 libxkbcommon-x11-0 libxcb-shape0 libxcb-sync1 libegl1
+          )
+          sudo apt-get "${apt_options[@]}" update
+          sudo -E "$(command -v uv)" run --no-project ci/apt_fast.py --prefetch-only --bootstrap-aria2 \
+            "${apt_options[@]}" install -y --no-install-recommends "${qt_packages[@]}" || true
+          sudo apt-get install "${apt_options[@]}" -y --no-install-recommends "${qt_packages[@]}"
 
       # Publication identity only: ccache still validates every compilation,
       # and the build/tests always run. Ignore docs and unrelated CI metadata,
