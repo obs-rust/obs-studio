@@ -10,8 +10,8 @@ unsafe extern "C" {
     fn obs_encoder_refcounts_release_strong(control: *mut c_void) -> bool;
     fn obs_encoder_refcounts_get_ref(control: *mut c_void) -> bool;
     fn obs_encoder_refcounts_encoder(control: *mut c_void) -> *mut c_void;
-    fn obs_encoder_destroy(encoder: *mut c_void);
-    fn obs_weak_encoder_release(control: *mut c_void);
+    fn obs_encoder_refcounts_destroy(encoder: *mut c_void);
+    fn obs_encoder_refcounts_release_weak(control: *mut c_void);
 }
 
 struct Native;
@@ -35,13 +35,13 @@ impl Host for Native {
     fn destroy(&mut self, encoder: Self::Encoder) {
         // SAFETY: the last strong owner destroys the encoder exactly once; it
         // may free the encoder, which is never read again afterwards.
-        unsafe { obs_encoder_destroy(encoder) };
+        unsafe { obs_encoder_refcounts_destroy(encoder) };
     }
 
     fn release_weak(&mut self, control: Self::Control) {
         // SAFETY: the encoder's own weak reference keeps the control alive
         // across destroy; this releases exactly that reference, as C does.
-        unsafe { obs_weak_encoder_release(control) };
+        unsafe { obs_encoder_refcounts_release_weak(control) };
     }
 
     fn promote(&mut self, control: Self::Control) -> bool {

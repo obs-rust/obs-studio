@@ -4,8 +4,10 @@
  * and obs_weak_encoder_get_encoder(). The context control, the weak control's
  * counts and its stored encoder stay C-owned; no layout crosses the seam. The
  * static inline count helpers in obs-internal.h can only be called from C, so
- * they are exposed here with their exact semantics. Callers reject NULL before
- * calling any of these. */
+ * they are exposed here with their exact semantics. The destroy and weak-release
+ * globals are C for now, so the Rust shim calls them through here too, leaving
+ * this translation unit the only owner of those production symbols.
+ * Callers reject NULL before calling any of these. */
 obs_weak_encoder_t *obs_encoder_refcounts_control(obs_encoder_t *encoder);
 obs_weak_encoder_t *obs_encoder_refcounts_control(obs_encoder_t *encoder)
 {
@@ -28,4 +30,16 @@ obs_encoder_t *obs_encoder_refcounts_encoder(obs_weak_encoder_t *weak);
 obs_encoder_t *obs_encoder_refcounts_encoder(obs_weak_encoder_t *weak)
 {
 	return weak->encoder;
+}
+
+void obs_encoder_refcounts_destroy(obs_encoder_t *encoder);
+void obs_encoder_refcounts_destroy(obs_encoder_t *encoder)
+{
+	obs_encoder_destroy(encoder);
+}
+
+void obs_encoder_refcounts_release_weak(obs_weak_encoder_t *weak);
+void obs_encoder_refcounts_release_weak(obs_weak_encoder_t *weak)
+{
+	obs_weak_encoder_release(weak);
 }
