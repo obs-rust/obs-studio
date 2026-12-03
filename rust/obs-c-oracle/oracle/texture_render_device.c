@@ -58,6 +58,10 @@ void oracle_texrender_device_quiet(bool on);
 void oracle_texrender_device_fail_creates(uint32_t mask);
 void oracle_texrender_device_note(const char *text);
 void oracle_graphics_set_context_present(bool present);
+void oracle_viewport_entry_use_texture_device(void);
+void oracle_texrender_device_set_viewport(int x, int y, int width, int height);
+void oracle_texrender_device_projection_push(void);
+void oracle_texrender_device_projection_pop(void);
 gs_texture_t *oracle_texrender_texture_create(uint32_t width, uint32_t height, enum gs_color_format color_format,
 					      uint32_t levels, const uint8_t **data, uint32_t flags);
 
@@ -110,6 +114,7 @@ int oracle_texrender_device_handle(const void *ptr)
 void oracle_texrender_device_reset(void)
 {
 	oracle_graphics_set_context_present(true);
+	oracle_viewport_entry_use_texture_device();
 	next_texture = 0;
 	next_zstencil = 0;
 	fail_texture = false;
@@ -219,8 +224,25 @@ void gs_viewport_pop(void)
 }
 
 /* gs_projection_push(), gs_projection_pop() and gs_set_viewport() are the
- * Rust viewport entrypoints now: without a context they reach this log as
- * nothing through oracle/viewport_entrypoints.c. */
+ * Rust viewport entrypoints now. They dispatch through
+ * obs_graphics_viewport_entry_context() from oracle/viewport_entrypoints.c;
+ * that fixture's texture-device mode, installed by
+ * oracle_texrender_device_reset(), points the three exports back here so the
+ * calls land in this one log for the C reference and the Rust shim alike. */
+void oracle_texrender_device_set_viewport(int x, int y, int width, int height)
+{
+	record("vp_set %d %d %d %d", x, y, width, height);
+}
+
+void oracle_texrender_device_projection_push(void)
+{
+	record("proj_push");
+}
+
+void oracle_texrender_device_projection_pop(void)
+{
+	record("proj_pop");
+}
 
 /* gs_matrix_push(), gs_matrix_pop() and gs_matrix_identity() are the Rust
  * matrix calls now: without a context they reach this log as "mat_push",

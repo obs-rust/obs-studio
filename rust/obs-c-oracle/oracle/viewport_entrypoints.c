@@ -19,6 +19,10 @@ void oracle_gs_ortho(float left, float right, float top, float bottom, float zne
 void oracle_gs_frustum(float left, float right, float top, float bottom, float znear, float zfar);
 void oracle_gs_projection_push(void);
 void oracle_gs_projection_pop(void);
+void oracle_texrender_device_set_viewport(int x, int y, int width, int height);
+void oracle_texrender_device_projection_push(void);
+void oracle_texrender_device_projection_pop(void);
+void oracle_viewport_entry_use_texture_device(void);
 
 /* One device call; `call` is 0..6 in the order of the C file. */
 struct oracle_viewport_event {
@@ -133,6 +137,40 @@ static void vp_projection_push(gs_device_t *device)
 static void vp_projection_pop(gs_device_t *device)
 {
 	vp_record(6, device);
+}
+
+/* The texture-render fixture shares this file's adapter: in its mode the viewport
+ * and projection calls land in texture_render_device.c's one call log, which
+ * the C reference and the Rust shim of texture-render.c.h both write to. */
+static void vp_texture_set_viewport(gs_device_t *device, int x, int y, int width, int height)
+{
+	(void)device;
+	oracle_texrender_device_set_viewport(x, y, width, height);
+}
+
+static void vp_texture_projection_push(gs_device_t *device)
+{
+	(void)device;
+	oracle_texrender_device_projection_push();
+}
+
+static void vp_texture_projection_pop(gs_device_t *device)
+{
+	(void)device;
+	oracle_texrender_device_projection_pop();
+}
+
+/* Installed by oracle_texrender_device_reset(): the texture-render parity
+ * fixture's context records the viewport and projection calls it makes, in
+ * order, beside its texture and matrix calls. */
+void oracle_viewport_entry_use_texture_device(void)
+{
+	memset(&vp_graphics, 0, sizeof(vp_graphics));
+	vp_graphics.device = NULL;
+	vp_graphics.exports.device_set_viewport = vp_texture_set_viewport;
+	vp_graphics.exports.device_projection_push = vp_texture_projection_push;
+	vp_graphics.exports.device_projection_pop = vp_texture_projection_pop;
+	vp_has_context = true;
 }
 
 #define gs_get_context vp_context
