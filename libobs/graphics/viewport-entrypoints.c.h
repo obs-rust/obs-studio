@@ -1,5 +1,33 @@
 #include "libobs/build/libobs-graphics.pch.h"
 
+/* Standalone C reference: read the private context through its accessor;
+ * retain graphics.c.h's validation, which it undefines at its end
+ * (BUILD.md). */
+#define thread_graphics gs_get_context()
+
+static inline bool viewport_ref_obj_valid(const void *obj, const char *f, const char *name)
+{
+	if (!obj) {
+		blog(LOG_DEBUG, "%s: Null '%s' parameter", f, name);
+		return false;
+	}
+
+	return true;
+}
+
+static inline bool viewport_ref_valid(const char *f)
+{
+	if (!thread_graphics) {
+		blog(LOG_DEBUG, "%s: called while not in a graphics context", f);
+		return false;
+	}
+
+	return true;
+}
+
+#define gs_obj_valid viewport_ref_obj_valid
+#define gs_valid viewport_ref_valid
+
 /* File-local copies of graphics.c.h's pointer checks, which it undefines
  * at its end (BUILD.md). */
 #define ptr_valid(ptr, func) gs_obj_valid(ptr, func, #ptr)
@@ -77,3 +105,6 @@ void gs_projection_pop(void)
 
 #undef ptr_valid
 #undef gs_valid_p
+#undef gs_valid
+#undef gs_obj_valid
+#undef thread_graphics
