@@ -162,6 +162,29 @@ class HostedRunnerRoutingTest(unittest.TestCase):
                     job,
                 )
 
+    def test_master_push_routes_heavy_linux_jobs_through_pool_select(self):
+        job = self.job('push.yaml', 'select-push-runner')
+        self.assertIn(
+            "heavy-labels: ${{ steps.select.outputs.pool == 'true' && steps.select.outputs.runs-on || '' }}\n", job)
+        self.assert_runner('push.yaml', 'select-push-runner',
+            "${{ github.ref == 'refs/heads/master' && github.repository == 'obs-rust/obs-studio' "
+            "&& vars.FORGE_QUICK_LABELS != '' && fromJSON(vars.FORGE_QUICK_LABELS) || 'ubuntu-latest' }}")
+        self.assertIn('    timeout-minutes: 2\n', job)
+        self.assertIn('    permissions: {}\n', job)
+        self.assertNotIn('secrets.', job)
+        self.assertNotIn('token:', job)
+        self.assertNotIn('actions/checkout', job)
+        step = job.split('      - name: Select Pool or Hosted\n', 1)[1]
+        self.assertIn('        continue-on-error: true\n', step)
+        self.assertIn('          source: signal\n', step)
+        self.assertIn('          labels: ${{ vars.FORGE_POOL_LABELS }}\n', step)
+        uses = re.findall(r'^\s+(?:- )?uses: ([^@\s]+)@(\S+)', job, re.M)
+        self.assertEqual(uses, [(POOL_SELECT, POOL_SELECT_SHA)])
+        caller = self.job('push.yaml', 'build-project')
+        self.assertIn('    needs: select-push-runner\n', caller)
+        self.assertIn('    if: ${{ !cancelled() }}\n', caller)
+        self.assertIn('      mq-heavy-labels: ${{ needs.select-push-runner.outputs.heavy-labels }}\n', caller)
+
     def test_packaging_and_setup_probes_keep_2604(self):
         for workflow, names in (
             ('build-project.yaml', ('flatpak-build', 'flatpak-compiler-consumer', 'flatpak-runtime-test')),

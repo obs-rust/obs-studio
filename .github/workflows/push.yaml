@@ -66,8 +66,29 @@ jobs:
     permissions:
       contents: read
 
+  select-push-runner:
+    name: Select Push Runner
+    permissions: {}
+    runs-on: ${{ github.ref == 'refs/heads/master' && github.repository == 'obs-rust/obs-studio' && vars.FORGE_QUICK_LABELS != '' && fromJSON(vars.FORGE_QUICK_LABELS) || 'ubuntu-latest' }}
+    timeout-minutes: 2
+    outputs:
+      heavy-labels: ${{ steps.select.outputs.pool == 'true' && steps.select.outputs.runs-on || '' }}
+    steps:
+      - name: Select Pool or Hosted
+        id: select
+        continue-on-error: true
+        if: github.ref == 'refs/heads/master' && github.repository == 'obs-rust/obs-studio' && vars.FORGE_POOL_LABELS != ''
+        uses: forge-ci/ci.yml/actions/pool-select@82945f807590d469a2833f2a421a0a7861bc37d1 # ci.yml#564: signal source, counts Dell dispatcher room (gh-runner#67)
+        with:
+          source: signal
+          labels: ${{ vars.FORGE_POOL_LABELS }}
+          fallback: ubuntu-26.04
+          min-idle: ${{ vars.FORGE_POOL_MIN_IDLE || '1' }}
+
   build-project:
     name: Build 🧱
+    needs: select-push-runner
+    if: ${{ !cancelled() }}
     # Preserve one active cache-warming build and only the latest pending
     # master snapshot. Burst merges must not flood the runner pool (#1286).
     # Other refs remain independent; pre-work lives outside this group.
@@ -75,6 +96,8 @@ jobs:
       group: push-build-${{ github.ref == 'refs/heads/master' && 'master' || github.run_id }}
       cancel-in-progress: false
     uses: ./.github/workflows/build-project.yaml
+    with:
+      mq-heavy-labels: ${{ needs.select-push-runner.outputs.heavy-labels }}
     secrets: inherit
     permissions:
       actions: read
