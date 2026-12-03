@@ -124,20 +124,22 @@ jobs:
     name: Cancel Superseded Queue Runs 🧹
     needs: select-mq-runner
     if: ${{ !cancelled() && github.event_name == 'merge_group' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
+    runs-on: ${{ github.event_name == 'merge_group' && vars.FORGE_QUICK_LABELS != '' && fromJSON(vars.FORGE_QUICK_LABELS) || 'ubuntu-latest' }}
+    timeout-minutes: 2
     permissions:
       actions: write
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          filter: tree:0
           sparse-checkout: ci
           persist-credentials: false
       - name: Set Up uv 🐍
-        uses: astral-sh/setup-uv@bec219d24cd3e171d82865faccec33120bb574f4 # v10.1.0
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
+          version: "0.13.7"
           save-cache: ${{ github.ref == 'refs/heads/master' }}
-          cache-suffix: ${{ github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || '' }}
+          enable-cache: false
       - name: Cancel 🧹
         env:
           GH_TOKEN: ${{ github.token }}
@@ -526,26 +528,41 @@ jobs:
           if-no-files-found: warn
 
   ci-gate:
-    timeout-minutes: 10
+    timeout-minutes: 2
     name: CI Gate ✅
     if: always()
     needs: [select-mq-runner, cancel-superseded, check-format, check-format-queue, build-project, validate-data, update-documentation, tier2-setup-producer, tier2-setup-consumer, native-cache-consumer, flatpak-runtime-reuse]
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event_name == 'merge_group' && vars.FORGE_QUICK_LABELS != '' && fromJSON(vars.FORGE_QUICK_LABELS) || 'ubuntu-latest' }}
     permissions:
       actions: read
       contents: read
     steps:
       # Queue wall time, runner time and rebuilds in the job summary (#930
       # E1), so a regression or a bypass that rebuilt the queue shows up.
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      # Treeless sparse checkout keeps full commit history (fetch-depth: 0)
+      # while checking out only the files ci_scope/gate_jobs read (~38 MiB),
+      # fitting inside forge-quick's 256 MiB RAM/tmpfs budget.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          filter: tree:0
+          sparse-checkout: |
+            ci/**
+            test/cmocka/CMakeLists.txt
+            test/cmocka/tests.d/**
+            test/cmocka/*.cpp
+            test/cmocka/*.hpp
+            cmake/cross/CMakeLists.txt
+            libobs/build/**
+            rust/*/Cargo.toml
+          sparse-checkout-cone-mode: false
           persist-credentials: false
       - name: Set Up uv 🐍
-        uses: astral-sh/setup-uv@bec219d24cd3e171d82865faccec33120bb574f4 # v10.1.0
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
+          version: "0.13.7"
           save-cache: ${{ github.ref == 'refs/heads/master' }}
-          cache-suffix: ${{ github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || '' }}
+          enable-cache: false
       - name: Report Queue Run 📊
         if: github.event_name == 'merge_group'
         env:
