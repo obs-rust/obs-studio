@@ -5,8 +5,8 @@
  * ported obs_output_conversion_plan().
  *
  * The probe runs both getters from the same starting fields, records the
- * returned pointer, the whole output bytes and every warning, and reports the
- * first difference. The C call's own name ("oracle_obs_output_get_video_conversion")
+ * returned pointer, every conversion field, the bytes outside them and every
+ * warning, and reports the first difference. The C call's own name ("oracle_obs_output_get_video_conversion")
  * is stripped from its diagnostics so both sides compare on the function name
  * the public API uses. */
 #include <stdarg.h>
@@ -91,6 +91,14 @@ static bool output_conversion_outside_unchanged(const struct obs_output *after, 
 		      sizeof(*after) - offset - size) == 0;
 }
 
+static bool output_conversion_fields_equal(const struct video_scale_info *a, const struct video_scale_info *b)
+{
+	/* Compared field by field: the struct's padding bytes are not part of the
+	 * contract and are left unspecified. */
+	return a->format == b->format && a->width == b->width && a->height == b->height && a->range == b->range &&
+	       a->colorspace == b->colorspace;
+}
+
 static bool output_conversion_same_log(const struct output_conversion_log *a, const struct output_conversion_log *b)
 {
 	return a->count == b->count && a->level == b->level && strcmp(a->message, b->message) == 0;
@@ -139,8 +147,8 @@ bool oracle_output_conversion_probe(void *handle, output_conversion_getter gette
 		why = "original C did not return the output's video_conversion";
 	else if ((rust == NULL) != (c == NULL))
 		why = "the ports disagree on NULL";
-	else if (memcmp(&rust_after, &c_after, sizeof(rust_after)) != 0)
-		why = "the outputs differ after the call";
+	else if (!output_conversion_fields_equal(&rust_after.video_conversion, &c_after.video_conversion))
+		why = "the conversions differ";
 	else if (!output_conversion_outside_unchanged(&rust_after, &f->initial))
 		why = "rust wrote outside video_conversion";
 	else if (!output_conversion_outside_unchanged(&c_after, &f->initial))
