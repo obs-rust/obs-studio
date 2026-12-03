@@ -17,14 +17,20 @@ Lower priority numbers are tried first (obs-rust/obs-studio#962).
 
 from __future__ import annotations
 
+from collections.abc import Callable
+import os
 import re
 import subprocess
 import sys
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 DEFAULT_MIRRORS = Path("/etc/apt/apt-mirrors.txt")
 AZURE = r"http://azure\.archive\.ubuntu\.com/ubuntu/"
 ARCHIVE = r"https://archive\.ubuntu\.com/ubuntu/"
+ARCHIVE_URL = "https://archive.ubuntu.com/ubuntu/"
+PROBE_TIMEOUT_SECONDS = 3.0
 BLANK = r"[ \t]"  # Python's spelling of the shell's [[:blank:]]
 SED_BLANK = "[[:blank:]]"
 
@@ -119,13 +125,51 @@ def promote_archive(path: Path) -> int:
     return result.returncode
 
 
-def configure(mirrors: Path) -> int:
+def probe_archive_reachable(
+    url: str = ARCHIVE_URL,
+    timeout: float = PROBE_TIMEOUT_SECONDS,
+    opener: urllib.request.OpenerDirector | None = None,
+) -> tuple[bool, str]:
+    """Quick HTTPS HEAD check respecting HTTPS_PROXY/https_proxy."""
+    request = urllib.request.Request(url, method="HEAD")
+    director = opener if opener is not None else urllib.request.build_opener()
+    try:
+        with director.open(request, timeout=timeout) as response:
+            status = getattr(response, "status", None)
+            if status is not None and status >= 400:
+                return False, f"HTTP {status}"
+            return True, ""
+    except urllib.error.HTTPError as exc:
+        code = exc.code
+        exc.close()
+        return False, f"HTTP {code}"
+    except urllib.error.URLError as exc:
+        return False, str(exc.reason)
+    except OSError as exc:
+        return False, str(exc)
+
+
+def configure(
+    mirrors: Path,
+    *,
+    probe: Callable[[], tuple[bool, str]] | None = None,
+    github_actions: bool | None = None,
+) -> int:
     if not mirrors.is_file() or mirrors.is_symlink():
         print("host apt: keeping missing or linked mirror configuration")
         return 0
     lines = lines_of(mirrors.read_text(encoding="utf-8", errors="surrogateescape"))
     if not recognized(lines):
         print("host apt: keeping existing or unrecognized mirror priorities")
+        return 0
+    reachable, reason = (probe or probe_archive_reachable)()
+    if not reachable:
+        detail = f" ({reason})" if reason else ""
+        message = f"host apt: {ARCHIVE_URL} unreachable{detail}; keeping existing mirror priority"
+        print(message)
+        is_gha = (os.environ.get("GITHUB_ACTIONS") == "true") if github_actions is None else github_actions
+        if is_gha:
+            print(f"::warning::{message}")
         return 0
     code = promote_archive(mirrors)
     if code != 0:

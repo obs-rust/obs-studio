@@ -70,12 +70,16 @@ def dependency_script(job: str) -> str:
 
 
 class HostAptFailoverTest(unittest.TestCase):
-    def execute(self, job: str, fail: str = "") -> tuple[int, list[list[str]]]:
+    def execute(self, job: str, fail: str = "", installed: bool = False) -> tuple[int, list[list[str]]]:
         script = dependency_script(job)
         if PORTED_CALL in script:
             return self.execute_module(fail)
         mock = r'''
 : > "$APT_TRACE"
+dpkg() {
+    if [[ "$APT_INSTALLED" == 1 ]]; then return 0; fi
+    return 1
+}
 sudo() {
     if [[ "$*" == *host_apt_mirrors.py* ]]; then
         # Mirror rewriting is separately executed on isolated fixture files.
@@ -98,7 +102,12 @@ apt-get() {
             trace = Path(tmp) / "calls"
             result = subprocess.run(
                 ["bash", "--noprofile", "--norc", "-e", "-o", "pipefail", "-c", mock + dependency_script(job)],
-                env={**os.environ, "APT_TRACE": str(trace), "APT_FAIL": fail},
+                env={
+                    **os.environ,
+                    "APT_TRACE": str(trace),
+                    "APT_FAIL": fail,
+                    "APT_INSTALLED": "1" if installed else "0",
+                },
                 capture_output=True, text=True, timeout=10,
             )
             calls = [line.rstrip(b"\0").decode().split("\0") for line in trace.read_bytes().splitlines()]
@@ -160,6 +169,11 @@ apt-get() {
                     code, calls = self.execute(job, action)
                     self.assertEqual(code, 42)
                     self.assertEqual(len(calls), count)
+
+    def test_preinstalled_packages_skip_mirror_and_apt(self):
+        code, calls = self.execute("rust-tests-linux", fail="mirror", installed=True)
+        self.assertEqual(code, 0)
+        self.assertEqual(calls, [])
 
 
 if __name__ == "__main__":
