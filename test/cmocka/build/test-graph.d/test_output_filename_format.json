@@ -4,9 +4,19 @@
     "test_output_filename_format": {
       "sources": [
         "test/cmocka/test_output_filename_format.c",
-        "frontend/utility/output-filename-format.c.h"
+        {
+          "path": "frontend/utility/output-filename-format.c.h",
+          "requires": {
+            "not": "HAVE_LIBOBS_RUST_STATIC"
+          }
+        }
       ],
       "libraries": [
+        "OBS::libobs",
+        {
+          "name": "libobs_rust-static",
+          "requires": "HAVE_LIBOBS_RUST_STATIC"
+        },
         "OBS::native-test-cmocka"
       ],
       "includes": [

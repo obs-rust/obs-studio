@@ -143,14 +143,12 @@ fn same_second_processes_get_distinct_files() {
     let dir = TempDir::new("processes");
     let candidate = dir.join(&format!("{ISSUE_NAME}.mkv"));
     let exe = std::env::current_exe().expect("path of the test binary");
-    let filter = format!(
-        "{}::same_second_processes_get_distinct_files",
-        module_path!()
-    );
+    // The name this case has in obs-tests-gpu, the frontend category binary.
+    let filter = "output_filename::reserve::same_second_processes_get_distinct_files";
     let children: Vec<_> = (0..PROCESSES)
         .map(|_| {
             Command::new(&exe)
-                .args(["--exact", &filter, "--nocapture"])
+                .args(["--exact", filter, "--nocapture"])
                 .env(HELPER, &candidate)
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
@@ -286,7 +284,7 @@ fn release_removes_only_unwritten_reservations() {
     let (path, _) = reserve(&RealFiles, candidate.as_bytes(), false, false);
     release(&RealFiles, Some(&path));
     assert!(
-        !fs::exists(&text(&path)).unwrap(),
+        !fs::exists(text(&path)).unwrap(),
         "release left the empty reservation {}",
         text(&path)
     );
@@ -295,7 +293,7 @@ fn release_removes_only_unwritten_reservations() {
     fs::write(text(&path), "recorded").unwrap();
     release(&RealFiles, Some(&path));
     assert_eq!(
-        fs::metadata(&text(&path)).unwrap().len(),
+        fs::metadata(text(&path)).unwrap().len(),
         8,
         "release removed the written file {}",
         text(&path)
@@ -335,7 +333,7 @@ fn failed_go_live_removes_dump_file() {
     let path = reserve_dump(&mut reservation, &candidate);
     reservation.cancel(&RealFiles);
     assert!(
-        !fs::exists(&text(&path)).unwrap(),
+        !fs::exists(text(&path)).unwrap(),
         "a failed go-live left the empty stream dump {}",
         text(&path)
     );
@@ -375,12 +373,12 @@ fn new_go_live_replaces_an_unsettled_reservation() {
     let first = reserve_dump(&mut reservation, &candidate);
     let second = reserve_dump(&mut reservation, &candidate);
     assert!(
-        !fs::exists(&text(&first)).unwrap(),
+        !fs::exists(text(&first)).unwrap(),
         "the earlier empty reservation {} was left behind",
         text(&first)
     );
     assert!(
-        fs::exists(&text(&second)).unwrap(),
+        fs::exists(text(&second)).unwrap(),
         "the new reservation {} is missing",
         text(&second)
     );
@@ -400,7 +398,7 @@ fn started_dump_keeps_its_file() {
     // The frontend cancels on every later failure; nothing is held now.
     reservation.cancel(&RealFiles);
     assert!(
-        fs::exists(&text(&path)).unwrap(),
+        fs::exists(text(&path)).unwrap(),
         "the started stream dump's file {} was removed",
         text(&path)
     );
@@ -410,7 +408,7 @@ fn started_dump_keeps_its_file() {
     fs::write(text(&written), "FLV").unwrap();
     reservation.cancel(&RealFiles);
     assert_eq!(
-        fs::metadata(&text(&written)).unwrap().len(),
+        fs::metadata(text(&written)).unwrap().len(),
         3,
         "cancel removed the written stream dump {}",
         text(&written)

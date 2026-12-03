@@ -71,6 +71,15 @@ pub struct OutputFilenameReservation {
     path: *mut c_char,
 }
 
+// The C header's `struct output_filename_reservation` is one `char *path`.
+const _: () = {
+    assert!(std::mem::size_of::<OutputFilenameReservation>() == std::mem::size_of::<*mut c_char>());
+    assert!(
+        std::mem::align_of::<OutputFilenameReservation>() == std::mem::align_of::<*mut c_char>()
+    );
+    assert!(std::mem::offset_of!(OutputFilenameReservation, path) == 0);
+};
+
 /// A C string as bytes; null is none.
 ///
 /// # Safety

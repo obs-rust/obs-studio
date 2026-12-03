@@ -68,6 +68,7 @@ One name per thing, so releases, crates and tags can't be confused (#320).
 | `plugins/obs-nvenc/` (CUDA/NVENC loader) | `rust/obs-nvenc`, linked through `rust/obs-nvenc-plugin` |
 | GPU acceleration status (frontend, #846) | `rust/obs-gpu-status`, linked through `rust/obs-frontend` |
 | Dock layout model (frontend, #5230) | `rust/obs-dock-layout`, linked through `rust/obs-frontend` |
+| Output filename format and reservation (frontend, #6114) | `rust/obs-output-filename`, with its C ABI in `rust/obs-output-filename-ffi`, linked through `rust/obs-frontend` |
 | all libobs ports, as one C ABI drop-in | `rust/libobs-rust` |
 
 A new libobs area gets a new `obs-<area>` row here in the PR that starts it.
@@ -81,6 +82,7 @@ A new libobs area gets a new `obs-<area>` row here in the PR that starts it.
 | Plugin staticlib | `obs-<plugin>-plugin` | `obs-nvenc-plugin` |
 | Frontend staticlib (the C ABI of the frontend's Rust crates) | `obs-frontend` | |
 | C shims of a port that call back into libobs (linked only through `libobs-rust`) | `obs-<area>-seam` | `obs-source-seam` |
+| C ABI of a port whose shims reference C symbols the safe core's test binary must not resolve | `obs-<area>-ffi` | `obs-preflight-ffi`, `obs-output-filename-ffi` |
 | Test oracle (dev-only) | `obs-c-oracle` | |
 | Product binary | `obs-studio-rust` | |
 
