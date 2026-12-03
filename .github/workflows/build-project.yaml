@@ -1770,9 +1770,11 @@ jobs:
           fi
 
   rust-tests-linux:
-    # Fast Gate runs 7.7-11.3 min; 2x bounds a dead runner at 20 instead of
-    # letting it hold the queue for an hour (#2593 A).
-    timeout-minutes: 20
+    # Fast Gate runs 7.7-11.3 min; hosted runners keep a 20m hard bound (#2593 A).
+    # Dell/self-hosted pool runs get 35m headroom so transient network/cold-slot
+    # slowdowns don't fail a healthy job, while the soft-budget check below still
+    # emits a ::warning:: whenever elapsed time exceeds 20m.
+    timeout-minutes: ${{ inputs.mq-heavy-labels != '' && 35 || 20 }}
     name: Fast Gate ⚡
     runs-on: ${{ inputs.mq-heavy-labels != '' && fromJSON(inputs.mq-heavy-labels) || 'ubuntu-26.04' }}
     needs: [check-event, ci-mode]
@@ -1783,6 +1785,10 @@ jobs:
       run:
         shell: bash
     steps:
+      - name: Record Fast Gate Start Time ⏱️
+        shell: bash
+        run: echo "FAST_GATE_START_EPOCH=$(date +%s)" >> "$GITHUB_ENV"
+
       # Compiled seed (forge-ci/gh-runner#293): a seeded Dell runner mounts a
       # leader's repository here (.git, sources, target/). Drop the other
       # untracked files, refresh the index (the layer changed every file's
@@ -1823,12 +1829,16 @@ jobs:
 
       - name: Install libuuid and GIO
         run: |
-          sudo -E "$(command -v uv)" run --no-project ci/host_apt_mirrors.py
-          # Match runner-images' bounded mirror failover (#1269). CLI options
-          # take precedence over older images' late apt.conf.d overrides.
-          apt_options=(-o Acquire::Retries=1 -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15)
-          sudo apt-get "${apt_options[@]}" update
-          sudo apt-get install "${apt_options[@]}" -y uuid-dev libglib2.0-dev libxkbcommon-dev
+          if dpkg -s uuid-dev libglib2.0-dev libxkbcommon-dev >/dev/null 2>&1; then
+            echo "uuid-dev, libglib2.0-dev, and libxkbcommon-dev already installed"
+          else
+            sudo -E "$(command -v uv)" run --no-project ci/host_apt_mirrors.py
+            # Match runner-images' bounded mirror failover (#1269). CLI options
+            # take precedence over older images' late apt.conf.d overrides.
+            apt_options=(-o Acquire::Retries=1 -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15)
+            sudo apt-get "${apt_options[@]}" update
+            sudo apt-get install "${apt_options[@]}" -y uuid-dev libglib2.0-dev libxkbcommon-dev
+          fi
 
       # Same soldr-wrapped commands as docs/rust-port/testing-policy.md.
       # setup-soldr provisions the toolchain (with the clippy/rustfmt
@@ -2113,6 +2123,24 @@ jobs:
           lane: fast-gate
           setup-phase-summary: ${{ steps.setup-soldr.outputs.setup-phase-summary }}
 
+      # Soft-budget diagnostic: Dell runs have a 35m hard timeout so transient
+      # apt/setup-soldr/cold-slot slowdowns do not fail healthy jobs, while
+      # exceeding the 20m soft budget still surfaces a loud warning.
+      - name: Check Fast Gate Soft Budget ⏱️
+        if: always()
+        shell: bash
+        run: |
+          if [[ "${FAST_GATE_START_EPOCH:-}" =~ ^[0-9]+$ ]]; then
+            elapsed=$(( $(date +%s) - FAST_GATE_START_EPOCH ))
+            echo "Fast Gate elapsed: ${elapsed}s (soft budget: 1200s)"
+            if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
+              echo "Fast Gate elapsed: ${elapsed}s (soft budget: 1200s)" >> "$GITHUB_STEP_SUMMARY"
+            fi
+            if (( elapsed > 1200 )); then
+              echo "::warning::Fast Gate exceeded 20m soft budget (${elapsed}s) — inspect apt/setup-soldr/network step timings"
+            fi
+          fi
+
   # Compile-only cross check (cmake/cross/, #1294) of the Windows and macOS
   # host groups a change touches, on Linux with soldr's LLVM and SDKs. PR CI
   # builds no Windows or macOS app, so without it a broken host group first
@@ -2189,12 +2217,16 @@ jobs:
 
       - name: Install Build Dependencies 📦
         run: |
-          sudo -E "$(command -v uv)" run --no-project ci/host_apt_mirrors.py
-          apt_options=(-o Acquire::Retries=1 -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15)
-          sudo apt-get "${apt_options[@]}" update
-          # The cross SDK's host Qt uic links GLib. Hosted images include it;
-          # minimal self-hosted queue runners need the runtime explicitly.
-          sudo apt-get install "${apt_options[@]}" -y --no-install-recommends cmake ninja-build libglib2.0-0t64
+          if dpkg -s cmake ninja-build libglib2.0-0t64 >/dev/null 2>&1; then
+            echo "cmake, ninja-build, and libglib2.0-0t64 already installed"
+          else
+            sudo -E "$(command -v uv)" run --no-project ci/host_apt_mirrors.py
+            apt_options=(-o Acquire::Retries=1 -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15)
+            sudo apt-get "${apt_options[@]}" update
+            # The cross SDK's host Qt uic links GLib. Hosted images include it;
+            # minimal self-hosted queue runners need the runtime explicitly.
+            sudo apt-get install "${apt_options[@]}" -y --no-install-recommends cmake ninja-build libglib2.0-0t64
+          fi
 
       - name: Cross Compile 🧰
         env:
@@ -2703,9 +2735,13 @@ jobs:
 
       - name: Install Linux preparation dependencies
         run: |
-          sudo -E "$(command -v uv)" run --no-project ci/host_apt_mirrors.py
-          sudo apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15 update
-          sudo apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15 install -y --no-install-recommends cmake ninja-build pkg-config uuid-dev libglib2.0-dev libxkbcommon-dev libncurses6 libtinfo6 libsqlite3-0
+          if dpkg -s cmake ninja-build pkg-config uuid-dev libglib2.0-dev libxkbcommon-dev libncurses6 libtinfo6 libsqlite3-0 >/dev/null 2>&1; then
+            echo "Linux preparation dependencies already installed"
+          else
+            sudo -E "$(command -v uv)" run --no-project ci/host_apt_mirrors.py
+            sudo apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15 update
+            sudo apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15 install -y --no-install-recommends cmake ninja-build pkg-config uuid-dev libglib2.0-dev libxkbcommon-dev libncurses6 libtinfo6 libsqlite3-0
+          fi
 
       - name: Set Up soldr 🦀
         uses: zackees/setup-soldr@4e3a44497eb88880af87296957204db23452c2fe # merge of forge-ci/setup-soldr#729: reuse warm node-local Actions cache layers
