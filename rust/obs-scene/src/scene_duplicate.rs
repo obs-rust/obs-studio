@@ -136,7 +136,9 @@ fn dup_child<T: Duplicate>(
         }
     }
 
-    let name = decide::keeps_name(private).then(|| call.source_name(source));
+    // A copy keeps the old source's name; libobs makes the taken name unique
+    // for a public copy and keeps it exactly for a private one.
+    let name = Some(call.source_name(source));
     call.duplicate_source(source, name, private)
 }
 
