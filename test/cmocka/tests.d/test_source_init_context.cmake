@@ -17,11 +17,7 @@ string(
   ${_source_init_context_length}
   _source_init_context_body
 )
-file(REMOVE "${CMAKE_CURRENT_BINARY_DIR}/source-init-context-characterization.inc")
-file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/source-init-context-reference")
-obs_test_write_file("${CMAKE_CURRENT_BINARY_DIR}/source-init-context-reference/source-init-context-characterization.inc"
-  "${_source_init_context_body}"
-)
+obs_test_write_file("${CMAKE_CURRENT_BINARY_DIR}/source-init-context-characterization.inc" "${_source_init_context_body}")
 include("${CMAKE_CURRENT_LIST_DIR}/../characterization-headers.cmake")
 
 file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/source-init-context-rust")
@@ -45,13 +41,3 @@ set_target_properties(
   OBS::source-init-context-rust-headers
   PROPERTIES INTERFACE_INCLUDE_DIRECTORIES "${CMAKE_CURRENT_BINARY_DIR}/source-init-context-rust"
 )
-function(_obs_source_init_context_include_dirs)
-  if(TARGET test_source_init_context)
-    target_include_directories(
-      test_source_init_context
-      BEFORE
-      PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/source-init-context-reference"
-    )
-  endif()
-endfunction()
-cmake_language(DEFER CALL _obs_source_init_context_include_dirs)

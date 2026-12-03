@@ -50,6 +50,13 @@ struct obs_hotkey_binding_count_fields obs_hotkey_binding_count_fields(obs_hotke
 	abort();
 }
 
+void obs_hotkey_dispatch(obs_hotkey_t *hotkey, bool pressed)
+{
+	(void)hotkey;
+	(void)pressed;
+	abort();
+}
+
 struct obs_hotkey_pair_fields obs_hotkey_pair_fields(obs_hotkey_pair_t *pair)
 {
 	(void)pair;
@@ -126,6 +133,14 @@ void obs_hotkey_seam_signal(const char *signal, obs_hotkey_t *hotkey)
 
 void obs_hotkey_seam_enum_bindings(obs_hotkey_binding_internal_enum_func func, void *data)
 {
+	(void)func;
+	(void)data;
+	abort();
+}
+
+void obs_hotkey_seam_enum_context(struct obs_context_data *context, obs_hotkey_internal_enum_func func, void *data)
+{
+	(void)context;
 	(void)func;
 	(void)data;
 	abort();
