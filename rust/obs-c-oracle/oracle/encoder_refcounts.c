@@ -11,7 +11,9 @@
 void oracle_obs_encoder_release(obs_encoder_t *encoder);
 obs_encoder_t *oracle_obs_encoder_get_ref(obs_encoder_t *encoder);
 obs_encoder_t *oracle_obs_weak_encoder_get_encoder(obs_weak_encoder_t *weak);
+static void encoder_refcounts_weak_release(obs_weak_encoder_t *weak);
 
+#define obs_weak_encoder_release encoder_refcounts_weak_release
 #define obs_encoder_release oracle_obs_encoder_release
 #define obs_encoder_get_ref oracle_obs_encoder_get_ref
 #define obs_weak_encoder_get_encoder oracle_obs_weak_encoder_get_encoder
@@ -21,6 +23,7 @@ obs_encoder_t *oracle_obs_weak_encoder_get_encoder(obs_weak_encoder_t *weak);
 #undef obs_encoder_release
 
 #include "encoder-refcounts-fields.inc"
+#undef obs_weak_encoder_release
 
 typedef void (*release_fn)(obs_encoder_t *);
 typedef obs_encoder_t *(*get_ref_fn)(obs_encoder_t *);
@@ -50,7 +53,7 @@ void obs_encoder_destroy(obs_encoder_t *encoder)
 		seams->destroy(encoder, seams->param);
 }
 
-void obs_weak_encoder_release(obs_weak_encoder_t *weak)
+static void encoder_refcounts_weak_release(obs_weak_encoder_t *weak)
 {
 	struct encoder_refcounts_seams *seams = encoder_refcounts_current;
 	if (seams)
