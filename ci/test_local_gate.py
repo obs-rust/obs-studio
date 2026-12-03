@@ -98,9 +98,10 @@ class SoldrCacheTest(unittest.TestCase):
             self.assertEqual(linker, "reld", cmd)
 
     def test_reld_is_linux_only_and_can_be_declined(self):
-        # soldr links Windows MSVC through lld-link and macOS through ld64.lld
-        # whatever SOLDR_LINKER says; reld's COFF engine needs libllvm_ld.so,
-        # which soldr's managed install omits (forge-ci/soldr#4281).
+        # native_linker_env() enables reld for native Linux host tests only;
+        # macOS Mach-O is a bridge to ld64.lld, and Windows cross-links do not
+        # opt in even though soldr 0.9.65 installs libllvm_ld.so on glibc >= 2.39
+        # hosts (forge-ci/soldr#4281, forge-ci/reld#255).
         self.assertEqual(set(self.host_test_links(linux=False).values()), {""})
         self.assertEqual(set(self.host_test_links(linux=True, env={"OBS_LINKER": "default"}).values()), {""})
         self.assertEqual(set(self.host_test_links(linux=True, env={"SOLDR_LINKER": "mold"}).values()), {"mold"})
