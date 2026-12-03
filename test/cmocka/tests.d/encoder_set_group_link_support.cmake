@@ -10,7 +10,7 @@ function(_encoder_set_group_link_support)
         add_library(obs-encoder-set-group-link-support STATIC encoder-set-group-link-support.c)
         target_include_directories(
           obs-encoder-set-group-link-support
-          PRIVATE "${CMAKE_SOURCE_DIR}" "${CMAKE_SOURCE_DIR}/libobs"
+          PRIVATE "${CMAKE_SOURCE_DIR}" "${CMAKE_SOURCE_DIR}/libobs" "${CMAKE_BINARY_DIR}/config"
         )
         target_link_libraries(
           obs-encoder-set-group-link-support
