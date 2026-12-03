@@ -529,6 +529,27 @@ fn items_keep_order_and_data() {
     }
 }
 
+/// A copied source keeps the source's name, public or private. libobs makes
+/// the copy's taken name unique in the context ("A" becomes "A 2"), not here.
+/// Before #6115 a public copy was given no name and showed up as
+/// `__unnamedNNNN` (obsproject/obs-studio#14149).
+#[test]
+fn a_copy_keeps_the_source_name() {
+    for dup_type in [DUP_COPY, DUP_PRIVATE_COPY] {
+        let mut model = Model::new();
+        let a = model.input();
+        model.put(OLD, a, false);
+
+        let new = model.run(dup_type).unwrap();
+        let sources = model.sources_of(new);
+        assert_eq!(model.sources[&sources[0]].copy_of, Some(a));
+        assert_eq!(
+            model.count(Call::DuplicateSource(a, Some(a), private(dup_type))),
+            1
+        );
+    }
+}
+
 /// Items A, B, A: a COPY copies A once and its two items share the copy; a
 /// REFS shares A itself.
 #[test]
