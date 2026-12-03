@@ -26,6 +26,10 @@ static _Thread_local struct obs_output_info oetp_types[OETP_MAX_OUTPUTS];
 
 void oracle_output_protocol_registry_bind(struct obs_core *core);
 bool oracle_obs_is_output_protocol_registered(const char *protocol);
+/* The extract defines this under the renamed symbol: declare it first, as
+ * obs.h declares the original (-Wmissing-prototypes is an error on macOS). */
+void oracle_obs_enum_output_types_with_protocol(const char *protocol, void *data,
+						bool (*enum_cb)(void *data, const char *id));
 
 #define obs output_enum_types_with_protocol_core
 #define obs_enum_output_types_with_protocol oracle_obs_enum_output_types_with_protocol
@@ -147,21 +151,15 @@ static bool oetp_run(output_enum_types_with_protocol_fn fn, const char *protocol
 	return log->data_ok && !log->overflow;
 }
 
-bool oracle_output_enum_types_with_protocol_check(output_enum_types_with_protocol_fn candidate,
-						  const char *protocol,
-						  const struct oracle_enum_output *outputs,
-						  size_t output_count,
-						  const struct oracle_enum_output *reentry,
-						  char **registered, size_t registered_count,
-						  size_t stop_after, const char **observed,
+bool oracle_output_enum_types_with_protocol_check(output_enum_types_with_protocol_fn candidate, const char *protocol,
+						  const struct oracle_enum_output *outputs, size_t output_count,
+						  const struct oracle_enum_output *reentry, char **registered,
+						  size_t registered_count, size_t stop_after, const char **observed,
 						  size_t observed_capacity, size_t *observed_num);
-bool oracle_output_enum_types_with_protocol_check(output_enum_types_with_protocol_fn candidate,
-						  const char *protocol,
-						  const struct oracle_enum_output *outputs,
-						  size_t output_count,
-						  const struct oracle_enum_output *reentry,
-						  char **registered, size_t registered_count,
-						  size_t stop_after, const char **observed,
+bool oracle_output_enum_types_with_protocol_check(output_enum_types_with_protocol_fn candidate, const char *protocol,
+						  const struct oracle_enum_output *outputs, size_t output_count,
+						  const struct oracle_enum_output *reentry, char **registered,
+						  size_t registered_count, size_t stop_after, const char **observed,
 						  size_t observed_capacity, size_t *observed_num)
 {
 	unsigned char original_after[sizeof(oetp_types)];
@@ -169,15 +167,14 @@ bool oracle_output_enum_types_with_protocol_check(output_enum_types_with_protoco
 	struct oetp_log original, tested;
 	size_t original_num = 0, tested_num = 0;
 
-	if (!candidate || !protocol || output_count > OETP_MAX_OUTPUTS ||
-	    (output_count && !outputs) || (registered_count && !registered))
+	if (!candidate || !protocol || output_count > OETP_MAX_OUTPUTS || (output_count && !outputs) ||
+	    (registered_count && !registered))
 		return false;
-	if (!oetp_run(oracle_obs_enum_output_types_with_protocol, protocol, outputs, output_count,
-		      reentry, registered, registered_count, stop_after, &original, original_after,
-		      &original_num))
+	if (!oetp_run(oracle_obs_enum_output_types_with_protocol, protocol, outputs, output_count, reentry, registered,
+		      registered_count, stop_after, &original, original_after, &original_num))
 		return false;
-	if (!oetp_run(candidate, protocol, outputs, output_count, reentry, registered,
-		      registered_count, stop_after, &tested, candidate_after, &tested_num))
+	if (!oetp_run(candidate, protocol, outputs, output_count, reentry, registered, registered_count, stop_after,
+		      &tested, candidate_after, &tested_num))
 		return false;
 	if (original.num != tested.num)
 		return false;
