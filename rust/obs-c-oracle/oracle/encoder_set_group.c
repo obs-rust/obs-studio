@@ -60,15 +60,28 @@ struct osg_fixture {
 	char log_text[OSG_MAX_LOGS][OSG_LOG_SIZE];
 };
 
+#include <stdlib.h>
+
+/* Keep per-thread storage behind a single TLS pointer so .tbss does not cut
+ * into glibc's 2 MiB test thread stacks. */
 #ifdef _MSC_VER
 static __declspec(thread) struct osg_config osg_config;
-static __declspec(thread) struct osg_fixture osg_fixture;
+static __declspec(thread) struct osg_fixture *osg_fixture_ptr;
 static __declspec(thread) bool osg_built;
 #else
 static _Thread_local struct osg_config osg_config;
-static _Thread_local struct osg_fixture osg_fixture;
+static _Thread_local struct osg_fixture *osg_fixture_ptr;
 static _Thread_local bool osg_built;
 #endif
+
+static struct osg_fixture *osg_state(void)
+{
+	if (!osg_fixture_ptr)
+		osg_fixture_ptr = calloc(1, sizeof(*osg_fixture_ptr));
+	return osg_fixture_ptr;
+}
+
+#define osg_fixture (*osg_state())
 
 typedef bool (*osg_fn)(obs_encoder_t *encoder, obs_encoder_group_t *group);
 
