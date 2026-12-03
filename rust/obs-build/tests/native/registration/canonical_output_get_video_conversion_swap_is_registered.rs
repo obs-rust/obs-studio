@@ -32,7 +32,7 @@ fn canonical_output_get_video_conversion_swap_is_registered() {
 }
 
 /// The extracted original, the ported group, the hybrid group's adapter, the
-/// export fragment and the oracle.
+/// export fragment, the standalone Rust-static link support and the oracle.
 fn files_are_wired(root: &Path) {
     let original = format!("#include \"{ORIGINAL}\"");
     let ported = fs::read_to_string(
@@ -87,6 +87,15 @@ fn files_are_wired(root: &Path) {
         .filter(|line| !line.starts_with('#') && !line.trim().is_empty())
         .collect();
     assert_eq!(names, [SHIM]);
+    let link = fs::read_to_string(root.join("test/cmocka/output-video-conversion-link-support.c"))
+        .unwrap();
+    assert!(link.contains(&fields));
+    let fragment = fs::read_to_string(
+        root.join("test/cmocka/tests.d/output_video_conversion_link_support.cmake"),
+    )
+    .unwrap();
+    assert!(fragment.contains("libobs_rust-static"));
+    assert!(fragment.contains("output-video-conversion-link-support.c"));
     let shim =
         fs::read_to_string(root.join("rust/obs-output/src/ffi/get_video_conversion.rs")).unwrap();
     assert!(shim.contains(SHIM));
