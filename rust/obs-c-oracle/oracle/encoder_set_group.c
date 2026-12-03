@@ -85,12 +85,12 @@ static struct osg_fixture *osg_state(void)
 
 typedef bool (*osg_fn)(obs_encoder_t *encoder, obs_encoder_group_t *group);
 
-obs_encoder_t *oracle_obs_encoder_get_ref(obs_encoder_t *encoder);
-void oracle_obs_encoder_release(obs_encoder_t *encoder);
+static obs_encoder_t *osg_encoder_get_ref(obs_encoder_t *encoder);
+static void osg_encoder_release(obs_encoder_t *encoder);
 bool oracle_obs_encoder_set_group(obs_encoder_t *encoder, obs_encoder_group_t *group);
 
-#define obs_encoder_release oracle_obs_encoder_release
-#define obs_encoder_get_ref oracle_obs_encoder_get_ref
+#define obs_encoder_release osg_encoder_release
+#define obs_encoder_get_ref osg_encoder_get_ref
 #define obs_encoder_set_group oracle_obs_encoder_set_group
 #include "encoder_set_group_fields.inc"
 #include "encoder-set-group.inc"
@@ -102,8 +102,7 @@ bool oracle_obs_encoder_set_group(obs_encoder_t *encoder, obs_encoder_group_t *g
  * obs_ref_release(): a live borrowed encoder starts at 0, one get_ref adds
  * one, and a release that reaches -1 ends it. The encoder storage itself is
  * the fixture's, so the release never frees it. */
-obs_encoder_t *oracle_obs_encoder_get_ref(obs_encoder_t *encoder);
-obs_encoder_t *oracle_obs_encoder_get_ref(obs_encoder_t *encoder)
+static obs_encoder_t *osg_encoder_get_ref(obs_encoder_t *encoder)
 {
 	if (!encoder || encoder->context.control->ref.refs < 0)
 		return NULL;
@@ -111,8 +110,7 @@ obs_encoder_t *oracle_obs_encoder_get_ref(obs_encoder_t *encoder)
 	return encoder;
 }
 
-void oracle_obs_encoder_release(obs_encoder_t *encoder);
-void oracle_obs_encoder_release(obs_encoder_t *encoder)
+static void osg_encoder_release(obs_encoder_t *encoder)
 {
 	if (!encoder)
 		return;
