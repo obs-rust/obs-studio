@@ -8,7 +8,7 @@ function(_graphics_device_dispatch_link_support)
         add_library(obs-graphics-device-dispatch-link-support STATIC graphics-device-dispatch-link-support.c)
         target_include_directories(
           obs-graphics-device-dispatch-link-support
-          PRIVATE "${CMAKE_SOURCE_DIR}" "${CMAKE_SOURCE_DIR}/libobs"
+          PRIVATE "${CMAKE_SOURCE_DIR}" "${CMAKE_SOURCE_DIR}/libobs" "${CMAKE_BINARY_DIR}/config"
         )
         target_link_libraries(
           obs-graphics-device-dispatch-link-support
