@@ -9,7 +9,9 @@
 //! both groups' membership and order, and every log line's level and exact
 //! text. The fixed cases mirror `test_encoder_set_group.c`,
 //! `test_encoder_group_move.c` and `test_encoder_group_null.c`; the property
-//! test sweeps arbitrary small fixtures. No intentional differences.
+//! test sweeps arbitrary small fixtures. No intentional differences. The
+//! oracle swaps the process-wide log handler, so every run and probe holds the
+//! encoder test binary's `LOG_HANDLER` mutex.
 use core::ffi::{c_char, c_int, c_long, c_uint, c_void};
 use obs_c_oracle as _;
 use obs_encoder::ffi::set_group::obs_encoder_set_group;
@@ -134,6 +136,8 @@ impl Case {
     }
 
     fn run(&self) -> Observed {
+        // The oracle swaps the process-wide log handler; serialize the runs.
+        let _guard = super::LOG_HANDLER.lock().unwrap_or_else(|e| e.into_inner());
         let names = self.configure();
         // SAFETY: the fixture is configured and the call is single-threaded.
         unsafe { oracle_encoder_set_group_original(self.encoder, self.group) };
@@ -192,6 +196,8 @@ impl Case {
     }
 
     fn probe(&self) -> c_uint {
+        // The oracle swaps the process-wide log handler; serialize the probes.
+        let _guard = super::LOG_HANDLER.lock().unwrap_or_else(|e| e.into_inner());
         let names = self.configure();
         // SAFETY: same fixture and single-threaded contract as `run`.
         let diff = unsafe {

@@ -13,6 +13,13 @@ mod refcounts_parity;
 mod set_group;
 mod set_group_parity;
 
+use std::sync::Mutex;
+
+/// Held by every test here that runs the C oracle, which swaps the process-wide
+/// log handler (`base_set_log_handler`), so two runs never interleave their
+/// save and restore.
+pub(crate) static LOG_HANDLER: Mutex<()> = Mutex::new(());
+
 pub(crate) use super::output::isolated;
 mod encoder_module;
 mod encoder_module_parity;

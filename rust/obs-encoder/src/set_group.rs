@@ -92,10 +92,9 @@ pub fn set_group<H: Host>(
         return false;
     }
 
-    let old_group = host.group_of(encoder);
-
-    // Already in this group: nothing to leave or join.
-    if group.is_some() && group == old_group {
+    // Already in this group: nothing to leave or join. Like the C, read the
+    // encoder's group only when a destination is given.
+    if group.is_some() && host.group_of(encoder) == group {
         return true;
     }
 
@@ -108,7 +107,9 @@ pub fn set_group<H: Host>(
         return false;
     }
 
-    if let Some(old_group) = old_group {
+    // The C reads `encoder->encoder_group` again here, after the destination
+    // check: a refused move must still leave the encoder where it was.
+    if let Some(old_group) = host.group_of(encoder) {
         host.lock(old_group);
         if host.started(old_group) != 0 {
             host.unlock(old_group);

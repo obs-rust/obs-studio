@@ -32,6 +32,9 @@ struct World {
     groups: Vec<Group>,
     locked: Option<usize>,
     events: Vec<Event>,
+    // How many times the core has read `encoder->encoder_group`, so the C's
+    // two separate reads are observable.
+    group_of_reads: usize,
 }
 
 impl World {
@@ -52,6 +55,7 @@ impl World {
             groups: vec![Group::default(); groups],
             locked: None,
             events: Vec::new(),
+            group_of_reads: 0,
         }
     }
 
@@ -114,6 +118,7 @@ impl Host for World {
 
     fn group_of(&mut self, encoder: Self::Encoder) -> Option<Self::Group> {
         assert_eq!(self.locked, None);
+        self.group_of_reads += 1;
         self.encoders[encoder].group
     }
 
@@ -472,6 +477,36 @@ fn test_encoder_set_group_get_ref_failure_unlocks_and_returns_false() {
     assert_eq!(world.encoders[0].group, None);
     assert!(world.groups[0].members.is_empty());
     assert!(world.logs().is_empty());
+}
+
+#[test]
+fn test_encoder_set_group_reads_the_group_again_for_the_leave_block() {
+    let mut world = World::new(1, 2);
+    assert!(join(&mut world, 0, 0));
+
+    // Leaving has no destination, so the same-group test does not read the
+    // encoder's group; the leave block reads it once.
+    world.group_of_reads = 0;
+    assert!(leave(&mut world, 0));
+    assert_eq!(world.group_of_reads, 1);
+
+    // A move reads it once for the same-group test and again for the leave
+    // block, matching the C's second `encoder->encoder_group` read.
+    assert!(join(&mut world, 0, 0));
+    world.group_of_reads = 0;
+    assert!(join(&mut world, 0, 1));
+    assert_eq!(world.group_of_reads, 2);
+    assert_eq!(world.encoders[0].group, Some(1));
+
+    // A refused destination is checked after the first read and before the
+    // leave block, so the second read never happens and the encoder stays.
+    world.groups[0].started = 1;
+    world.group_of_reads = 0;
+    assert!(!join(&mut world, 0, 0));
+    assert_eq!(world.group_of_reads, 1);
+    assert_eq!(world.encoders[0].group, Some(1));
+    assert!(world.groups[0].members.is_empty());
+    assert_eq!(world.groups[1].members, [0]);
 }
 
 #[test]
