@@ -9,6 +9,7 @@ mod cubetexture_access_parity;
 mod depth_dispatch;
 mod depth_dispatch_parity;
 mod device_dispatch;
+mod device_dispatch_parity;
 mod device_identity;
 mod device_identity_parity;
 mod device_load;

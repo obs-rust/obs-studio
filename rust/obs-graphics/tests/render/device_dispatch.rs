@@ -283,6 +283,7 @@ fn test_graphics_device_dispatch_enum_adapter_paths() {
 }
 
 #[test]
+#[expect(clippy::too_many_lines, reason = "one block per characterized export")]
 fn test_graphics_device_dispatch_forwarding() {
     let mut host = context_fixture();
 

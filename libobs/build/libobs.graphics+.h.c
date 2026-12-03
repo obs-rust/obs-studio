@@ -5,7 +5,7 @@
 #include "libobs/graphics/blend-entrypoints-fields.c.h"
 #include "libobs/graphics/effect-parser-lifecycle-adapter.c.h"
 #include "libobs/graphics/effect-parser.c.h"
-#include "libobs/graphics/graphics-device-dispatch.c.h"
+#include "libobs/graphics/graphics-device-dispatch-fields.c.h"
 #include "libobs/graphics/graphics-device-load-fields.c.h"
 #include "libobs/graphics/graphics-device-queries-fields.c.h"
 #include "libobs/graphics/graphics-gpu-metadata-fields.c.h"

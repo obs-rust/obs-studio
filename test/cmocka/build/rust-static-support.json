@@ -25,6 +25,7 @@
     "test/cmocka/get-main-texture-link-support.c",
     "test/cmocka/get-video-frame-counts-link-support.c",
     "test/cmocka/get-video-link-support.c",
+    "test/cmocka/graphics-device-dispatch-link-support.c",
     "test/cmocka/graphics-device-queries-link-support.c",
     "test/cmocka/graphics-image-convert-link-support.c",
     "test/cmocka/graphics-image-deps-link-support.c",

@@ -21,6 +21,8 @@ gs_texture_t *oracle_gs_cubetexture_create(uint32_t s, enum gs_color_format f, u
 					   uint32_t flags);
 
 static THREAD_LOCAL struct graphics_subsystem creator_context;
+static THREAD_LOCAL graphics_t *creator_context_override;
+static THREAD_LOCAL bool creator_context_override_active;
 static THREAD_LOCAL bool creator_override;
 static THREAD_LOCAL bool creator_present = true;
 static THREAD_LOCAL bool creator_fail;
@@ -62,8 +64,27 @@ void oracle_graphics_set_context_present(bool present)
 	creator_present = present;
 }
 
+/* A test that owns its own graphics struct (device dispatch, effect passes)
+ * makes it the current context for this thread; NULL while active is a
+ * deliberately absent context. */
+void oracle_graphics_set_context_override(graphics_t *graphics);
+void oracle_graphics_set_context_override(graphics_t *graphics)
+{
+	creator_context_override = graphics;
+	creator_context_override_active = true;
+}
+
+void oracle_graphics_clear_context_override(void);
+void oracle_graphics_clear_context_override(void)
+{
+	creator_context_override = NULL;
+	creator_context_override_active = false;
+}
+
 graphics_t *gs_get_context(void)
 {
+	if (creator_context_override_active)
+		return creator_context_override;
 	if (!creator_present)
 		return NULL;
 	creator_context.exports.device_texture_create = creator_texture;

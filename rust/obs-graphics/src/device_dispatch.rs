@@ -134,32 +134,37 @@ fn valid<H: Host>(host: &mut H, entry: Entry) -> bool {
 
 /// `None` means no context; otherwise the backend answer decides the fallback.
 pub fn enum_adapters<H: Host>(host: &mut H, callback: Option<H::Callback>, param: H::Param) {
-    let _ = (host, callback, param);
-    todo!()
+    if !valid(host, Entry::EnumAdapters) {
+        return;
+    }
+    let Some(callback) = callback else {
+        host.debug(Entry::EnumAdapters, Problem::NullAdapterCallback);
+        return;
+    };
+    if host.has_enum_adapters() && host.enum_adapters(callback, param) {
+        return;
+    }
+    host.default_adapter(callback, param);
 }
 
 /// `None` means no context; the backend's bool is returned unchanged.
 pub fn framebuffer_srgb_enabled<H: Host>(host: &mut H) -> Option<bool> {
-    let _ = host;
-    todo!()
+    valid(host, Entry::FramebufferSrgbEnabled).then(|| host.framebuffer_srgb_enabled())
 }
 
 /// `None` means no context; the backend's bool is returned unchanged.
 pub fn is_monitor_hdr<H: Host>(host: &mut H, monitor: H::Monitor) -> Option<bool> {
-    let _ = (host, monitor);
-    todo!()
+    valid(host, Entry::IsMonitorHdr).then(|| host.is_monitor_hdr(monitor))
 }
 
 /// `None` means no context; a backend NULL is `Some(NULL)`.
 pub fn get_render_target<H: Host>(host: &mut H) -> Option<H::Texture> {
-    let _ = host;
-    todo!()
+    valid(host, Entry::GetRenderTarget).then(|| host.render_target())
 }
 
 /// `None` means no context; a backend NULL is `Some(NULL)`.
 pub fn get_zstencil_target<H: Host>(host: &mut H) -> Option<H::Zstencil> {
-    let _ = host;
-    todo!()
+    valid(host, Entry::GetZstencilTarget).then(|| host.zstencil_target())
 }
 
 /// No wrapper-side pointer validation: every argument is forwarded as given.
@@ -169,44 +174,47 @@ pub fn set_render_target_with_color_space<H: Host>(
     zstencil: H::Zstencil,
     space: i32,
 ) {
-    let _ = (host, texture, zstencil, space);
-    todo!()
+    if valid(host, Entry::SetRenderTargetWithColorSpace) {
+        host.set_render_target_with_color_space(texture, zstencil, space);
+    }
 }
 
 /// Forward the flag unchanged.
 pub fn enable_framebuffer_srgb<H: Host>(host: &mut H, enable: bool) {
-    let _ = (host, enable);
-    todo!()
+    if valid(host, Entry::EnableFramebufferSrgb) {
+        host.enable_framebuffer_srgb(enable);
+    }
 }
 
 /// No wrapper-side pointer validation: both handles are forwarded as given.
 pub fn stage_texture<H: Host>(host: &mut H, dst: H::StageSurface, src: H::Texture) {
-    let _ = (host, dst, src);
-    todo!()
+    if valid(host, Entry::StageTexture) {
+        host.stage_texture(dst, src);
+    }
 }
 
 /// `None` means no context; the backend enum is returned unchanged, even out
 /// of range.
 pub fn get_color_space<H: Host>(host: &mut H) -> Option<i32> {
-    let _ = host;
-    todo!()
+    valid(host, Entry::GetColorSpace).then(|| host.color_space())
 }
 
 /// A NULL name becomes `"(null)"`; the color pointer is forwarded unchanged.
 pub fn debug_marker_begin<H: Host>(host: &mut H, markername: Option<&CStr>, color: H::Color) {
-    let _ = (host, markername, color);
-    todo!()
+    if valid(host, Entry::DebugMarkerBegin) {
+        host.debug_marker_begin(markername.unwrap_or(NULL_MARKER_NAME), color);
+    }
 }
 
 /// Forward without arguments.
 pub fn debug_marker_end<H: Host>(host: &mut H) {
-    let _ = host;
-    todo!()
+    if valid(host, Entry::DebugMarkerEnd) {
+        host.debug_marker_end();
+    }
 }
 
 /// `None` means no context; otherwise the current effect is returned by
 /// identity, with no device call.
 pub fn get_effect<H: Host>(host: &mut H) -> Option<H::Effect> {
-    let _ = host;
-    todo!()
+    valid(host, Entry::GetEffect).then(|| host.current_effect())
 }
