@@ -231,6 +231,7 @@ pub mod service_weak_acquire;
 pub mod service_weak_release;
 pub mod stop_stats;
 pub mod video_checks;
+pub mod video_conversion;
 
 #[allow(unsafe_code)]
 pub mod ffi;
