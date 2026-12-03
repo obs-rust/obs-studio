@@ -269,7 +269,7 @@ fn installed_libobs_offenders(directory: &Path) -> Vec<String> {
 #[test]
 fn installed_libobs_guard_checks_nested_rust_helpers() {
     let root = tempfile::tempdir().unwrap();
-    let nested = root.path().join("support/deeper");
+    let nested = root.path().join("support").join("deeper");
     fs::create_dir_all(&nested).unwrap();
     fs::write(nested.join("clean.rs"), "fn clean_helper() {}\n").unwrap();
     assert!(installed_libobs_offenders(root.path()).is_empty());

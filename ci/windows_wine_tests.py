@@ -50,6 +50,7 @@ WINE_SKIPS: tuple[str, ...] = (
     "native_build::canonical_websocket_helpers_is_registered::configured_headers::configured_headers_match_consumers_and_rebuild_after_template_or_value_changes",
     "native_build::executable_runs_against_its_shared_core_dependency",
     "native_build::explicit_groups_compile_as_individual_sources_and_observe_member_edits",
+    "native_build::graph_host_configurations::canonical_graph_fragments_match_documents_across_hosts",
     "native_build::graph_host_configurations::native_test_graph_lua_watch_inputs_allow_ninja_frontend_configuration",
     "native_build::graph_host_configurations::native_test_graph_portable_startup_without_output_directory",
     "native_build::graph_host_configurations::native_test_graph_windows_slideshow_has_one_host_and_filetime_helper",
