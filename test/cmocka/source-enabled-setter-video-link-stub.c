@@ -6,6 +6,9 @@
 struct obs_video_info;
 bool obs_get_video_info(struct obs_video_info *info);
 
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((weak))
+#endif
 bool obs_get_video_info(struct obs_video_info *info)
 {
 	(void)info;

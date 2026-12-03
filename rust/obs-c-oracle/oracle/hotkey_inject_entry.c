@@ -89,9 +89,13 @@ void oracle_obs_hotkey_inject_event(obs_key_combination_t hotkey, bool pressed);
 #undef obs_hotkey_seam_lock
 #undef obs
 
+#define obs_hotkey_binding_inject oracle_hotkey_inject_entry_binding
 #define obs_hotkey_inject_entry_strict oracle_hotkey_inject_entry_strict
+#define obs_hotkey_inject_entry_binding_inject oracle_hotkey_inject_entry_binding_inject
 #include "hotkey-inject-entry-fields.inc"
+#undef obs_hotkey_inject_entry_binding_inject
 #undef obs_hotkey_inject_entry_strict
+#undef obs_hotkey_binding_inject
 
 void oracle_hotkey_inject_entry_reset(bool present, bool strict, size_t count, bool mutate);
 void oracle_hotkey_inject_entry_reset(bool present, bool strict, size_t count, bool mutate)
