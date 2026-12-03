@@ -37,18 +37,18 @@ void obs_graphics_viewport_entry_scissor(graphics_t *graphics, const struct gs_r
 	graphics->exports.device_set_scissor_rect(graphics->device, rect);
 }
 
-void obs_graphics_viewport_entry_ortho(graphics_t *graphics, float left, float right, float top,
-				       float bottom, float znear, float zfar);
-void obs_graphics_viewport_entry_ortho(graphics_t *graphics, float left, float right, float top,
-				       float bottom, float znear, float zfar)
+void obs_graphics_viewport_entry_ortho(graphics_t *graphics, float left, float right, float top, float bottom,
+				       float znear, float zfar);
+void obs_graphics_viewport_entry_ortho(graphics_t *graphics, float left, float right, float top, float bottom,
+				       float znear, float zfar)
 {
 	graphics->exports.device_ortho(graphics->device, left, right, top, bottom, znear, zfar);
 }
 
-void obs_graphics_viewport_entry_frustum(graphics_t *graphics, float left, float right, float top,
-					 float bottom, float znear, float zfar);
-void obs_graphics_viewport_entry_frustum(graphics_t *graphics, float left, float right, float top,
-					 float bottom, float znear, float zfar)
+void obs_graphics_viewport_entry_frustum(graphics_t *graphics, float left, float right, float top, float bottom,
+					 float znear, float zfar);
+void obs_graphics_viewport_entry_frustum(graphics_t *graphics, float left, float right, float top, float bottom,
+					 float znear, float zfar)
 {
 	graphics->exports.device_frustum(graphics->device, left, right, top, bottom, znear, zfar);
 }

@@ -77,8 +77,8 @@ static struct oracle_viewport_event *vp_record(int call, const void *device)
 	return event;
 }
 
-static void vp_planes(struct oracle_viewport_event *event, float left, float right, float top,
-		      float bottom, float znear, float zfar)
+static void vp_planes(struct oracle_viewport_event *event, float left, float right, float top, float bottom,
+		      float znear, float zfar)
 {
 	const float values[6] = {left, right, top, bottom, znear, zfar};
 	memcpy(event->planes, values, sizeof(values));
@@ -115,14 +115,12 @@ static void vp_set_scissor_rect(gs_device_t *device, const struct gs_rect *rect)
 	}
 }
 
-static void vp_ortho(gs_device_t *device, float left, float right, float top, float bottom,
-		     float znear, float zfar)
+static void vp_ortho(gs_device_t *device, float left, float right, float top, float bottom, float znear, float zfar)
 {
 	vp_planes(vp_record(3, device), left, right, top, bottom, znear, zfar);
 }
 
-static void vp_frustum(gs_device_t *device, float left, float right, float top, float bottom,
-		       float znear, float zfar)
+static void vp_frustum(gs_device_t *device, float left, float right, float top, float bottom, float znear, float zfar)
 {
 	vp_planes(vp_record(4, device), left, right, top, bottom, znear, zfar);
 }
