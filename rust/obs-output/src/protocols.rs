@@ -1,11 +1,13 @@
 //! Safe core of `libobs/obs-output-protocols.c.h`: the output protocol-list
-//! match.
+//! match, and the walk of `libobs/obs-output-enum-types-with-protocol.c.h`
+//! that uses it.
 //!
-//! `obs_enum_output_types_with_protocol()` (still C) walks the registered
-//! service outputs and calls its callback once for each segment of an
-//! output's `;`-separated `protocols` string that equals the protocol;
-//! [`count_matches`] is that count. The frontend picks the stream output
-//! for a protocol from it.
+//! [`count_matches`] counts the segments of an output's `;`-separated
+//! `protocols` string that equal the protocol.
+//! [`enumerate_with_protocol`] is that walk: it asks the registered-protocol
+//! gate once, then visits the registered service outputs in order and calls
+//! its callback once per matching segment, stopping when it returns false.
+//! The frontend picks the stream output for a protocol from it.
 //!
 //! Both inputs are untrusted bytes: the lists come from output plugins and
 //! the protocol from the stream service (`services.json`, or derived from a
@@ -53,4 +55,32 @@ pub fn count_matches(list: &[u8], protocol: &[u8]) -> usize {
         .split(|&b| b == SEPARATOR)
         .filter(|segment| *segment == protocol)
         .count()
+}
+
+/// Walk the registered outputs and deliver the id of each service output
+/// whose protocol list holds `protocol`, once per matching segment.
+///
+/// The live registry is read through the closures, as the C body reads
+/// `obs->output_types` on each step: `count` is asked again before every
+/// entry, so an output a callback registers during the walk can be visited;
+/// `flags` is read first for an entry and only a service entry has its
+/// `protocols` read; `id` is read once per delivered call. `registered` is
+/// the gate and runs once, before any output is read.
+///
+/// `protocol` is the bytes before the NUL: `None` is the C's NULL, which is
+/// not a registered protocol, so nothing is read and no callback runs.
+/// `call` is the C's `enum_cb`: `None` is the C's NULL callback, which the C
+/// would dereference; here it returns before any read (the one intentional
+/// difference). A `false` return stops the walk at once, also between two
+/// matches of one entry.
+pub fn enumerate_with_protocol<'p, 'l, Id>(
+    protocol: Option<&'p [u8]>,
+    registered: impl FnOnce(&'p [u8]) -> bool,
+    count: impl Fn() -> usize,
+    flags: impl Fn(usize) -> u32,
+    protocols: impl Fn(usize) -> Option<&'l [u8]>,
+    id: impl Fn(usize) -> Id,
+    call: Option<impl FnMut(Id) -> bool>,
+) {
+    todo!()
 }
