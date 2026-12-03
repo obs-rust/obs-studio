@@ -13,8 +13,9 @@ pub trait Host {
     type Encoder: Copy;
     type Control: Copy;
 
-    /// The encoder's own weak control (`encoder->context.control`).
-    fn control(&mut self, encoder: Self::Encoder) -> Option<Self::Control>;
+    /// The encoder's own weak control (`encoder->context.control`). A live
+    /// encoder has one, as in C.
+    fn control(&mut self, encoder: Self::Encoder) -> Self::Control;
     /// Drop a strong count; `true` only on the exact step to -1.
     fn release_strong(&mut self, control: Self::Control) -> bool;
     /// Destroy the encoder exactly once, after the final release.
@@ -29,21 +30,29 @@ pub trait Host {
 
 /// Release one strong encoder owner; `None` is a silent no-op.
 pub fn release<H: Host>(host: &mut H, encoder: Option<H::Encoder>) {
-    let _ = host;
-    let _ = encoder;
-    todo!()
+    let Some(encoder) = encoder else {
+        return;
+    };
+    let control = host.control(encoder);
+    if host.release_strong(control) {
+        host.destroy(encoder);
+        host.release_weak(control);
+    }
 }
 
 /// Retain the encoder behind an existing strong reference; `None` is NULL.
 pub fn get_ref<H: Host>(host: &mut H, encoder: Option<H::Encoder>) -> Option<H::Encoder> {
-    let _ = host;
-    let _ = encoder;
-    todo!()
+    let encoder = encoder?;
+    let control = host.control(encoder);
+    get_encoder(host, Some(control))
 }
 
 /// Promote a weak control to a strong reference; `None` is a NULL handle.
 pub fn get_encoder<H: Host>(host: &mut H, control: Option<H::Control>) -> Option<H::Encoder> {
-    let _ = host;
-    let _ = control;
-    todo!()
+    let control = control?;
+    if host.promote(control) {
+        host.encoder(control)
+    } else {
+        None
+    }
 }

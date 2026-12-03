@@ -20,8 +20,6 @@
 #define encoder_active(encoder) os_atomic_load_bool(&encoder->active)
 #define set_encoder_active(encoder, val) os_atomic_set_bool(&encoder->active, val)
 
-#define get_weak(encoder) ((obs_weak_encoder_t *)encoder->context.control)
-
 static void encoder_set_video(obs_encoder_t *encoder, video_t *video);
 
 struct obs_encoder_info *find_encoder(const char *id)
@@ -1526,43 +1524,6 @@ void obs_encoder_profiler_enum(void (*cb)(void *param, const struct obs_encoder_
 	}
 	pthread_mutex_unlock(&obs->data.encoders_mutex);
 }
-
-void obs_encoder_release(obs_encoder_t *encoder)
-{
-	if (!encoder)
-		return;
-
-	obs_weak_encoder_t *control = get_weak(encoder);
-	if (obs_ref_release(&control->ref)) {
-		// The order of operations is important here since
-		// get_context_by_name in obs.c relies on weak refs
-		// being alive while the context is listed
-		obs_encoder_destroy(encoder);
-		obs_weak_encoder_release(control);
-	}
-}
-
-obs_encoder_t *obs_encoder_get_ref(obs_encoder_t *encoder)
-{
-	if (!encoder)
-		return NULL;
-
-	return obs_weak_encoder_get_encoder(get_weak(encoder));
-}
-
-obs_encoder_t *obs_weak_encoder_get_encoder(obs_weak_encoder_t *weak)
-{
-	if (!weak)
-		return NULL;
-
-	if (obs_weak_ref_get_ref(&weak->ref))
-		return weak->encoder;
-
-	return NULL;
-}
-
-/* File-local macros: keep them out of the next source of a unity build. */
-#undef get_weak
 
 /* File-local macros (BUILD.md): out of the next file in the unity group. */
 #undef encoder_active

@@ -31,6 +31,7 @@
 #include "libobs/obs-encoder-preferred-format-fields.c.h"
 #include "libobs/obs-encoder-preferred-range-fields.c.h"
 #include "libobs/obs-encoder-properties-fields.c.h"
+#include "libobs/obs-encoder-refcounts-fields.c.h"
 #include "libobs/obs-encoder-registry-query-fields.c.h"
 #include "libobs/obs-encoder-reroute-fields.c.h"
 #include "libobs/obs-encoder-roi-list.c.h"

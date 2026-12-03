@@ -51,10 +51,10 @@ impl Host for Model {
     type Encoder = u32;
     type Control = u8;
 
-    fn control(&mut self, encoder: Self::Encoder) -> Option<Self::Control> {
+    fn control(&mut self, encoder: Self::Encoder) -> Self::Control {
         assert_eq!(encoder, ENCODER, "a live encoder is the fixture's");
         self.trace.push(Op::Control);
-        Some(CONTROL)
+        CONTROL
     }
 
     fn release_strong(&mut self, control: Self::Control) -> bool {
@@ -208,11 +208,15 @@ fn edge_destroy_strictly_precedes_the_weak_release() {
 
 #[test]
 fn edge_the_calling_sequence_matches_the_c_counts() {
-    // Two owners: the first release only decrements; the second reaches -1
-    // and destroys then releases the control's weak reference.
+    // Counts are biased by one: 2 is three owners, so the first two releases
+    // only decrement, 0 is the last owner, and the third reaches -1 and
+    // destroys then releases the control's weak reference.
     let mut model = Model::new(2, 2, Some(ENCODER));
     refcounts::release(&mut model, Some(ENCODER));
     assert_eq!((model.refs, model.weak_refs), (1, 2));
+    assert!(!model.destroyed);
+    refcounts::release(&mut model, Some(ENCODER));
+    assert_eq!((model.refs, model.weak_refs), (0, 2));
     assert!(!model.destroyed);
     refcounts::release(&mut model, Some(ENCODER));
     assert_eq!((model.refs, model.weak_refs), (-1, 1));
@@ -220,6 +224,8 @@ fn edge_the_calling_sequence_matches_the_c_counts() {
     assert_eq!(
         model.trace,
         [
+            Op::Control,
+            Op::ReleaseStrong,
             Op::Control,
             Op::ReleaseStrong,
             Op::Control,

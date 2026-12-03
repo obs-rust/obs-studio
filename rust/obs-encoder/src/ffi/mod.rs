@@ -4,6 +4,7 @@ pub mod last_error;
 pub mod media_getters;
 pub mod output_list;
 pub mod packet_ownership;
+pub mod refcounts;
 pub mod type_info;
 pub mod video_tex_active;
 pub mod weak_refs;
