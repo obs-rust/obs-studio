@@ -69,6 +69,16 @@
     "utility/models/whatsnew.hpp",
     "utility/update-helpers.hpp"
   ],
+  "OUTPUT_FILENAME_REFERENCE": [
+    "build/frontend.utility-output-filename-format+.h.c",
+    "utility/output-filename-format.h",
+    "build/frontend.utility-output-filename-reserve+.h.c",
+    "utility/output-filename-reserve.h"
+  ],
+  "OUTPUT_FILENAME_RUST_HEADER": [
+    "utility/output-filename-format.h",
+    "utility/output-filename-reserve.h"
+  ],
   "PLUGIN_MANAGER": [
     "build/frontend.plugin-manager-installedpluginrow+.hpp.cpp",
     "plugin-manager/InstalledPluginRow.hpp",
@@ -368,14 +378,10 @@
     "build/frontend.utility-multitrack-encoder-override+.h.c",
     "utility/multitrack-encoder-override.h",
     "utility/NativeEventFilter.hpp",
-    "build/frontend.utility-output-filename-format+.h.c",
-    "utility/output-filename-format.h",
     "build/frontend.utility-replay-buffer-estimate+.hpp.cpp",
     "utility/replay-buffer-estimate.hpp",
     "build/frontend.utility-replay-buffer-naming+.h.c",
     "utility/replay-buffer-naming.h",
-    "build/frontend.utility-output-filename-reserve+.h.c",
-    "utility/output-filename-reserve.h",
     "build/frontend.utility-output-rescale+.h.c",
     "utility/output-rescale.h",
     "build/frontend.utility-menu-text+.h.c",

@@ -107,6 +107,7 @@ include(cmake/feature-dock-layout.cmake)
 include(cmake/feature-exit-watchdog.cmake)
 include(cmake/feature-fallback-warning.cmake)
 include(cmake/feature-gpu-status.cmake)
+include(cmake/feature-output-filename.cmake)
 
 configure_file(cmake/templates/ui-config.h.in ui-config.h)
 

@@ -1,0 +1,21 @@
+[package]
+autotests = false
+name = "obs-output-filename-ffi"
+version = "0.1.0"
+description = "The C ABI of rust/obs-output-filename, kept apart from its safe core (obs-rust/obs-studio#6114)"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+obs-output-filename = { path = "../obs-output-filename" }
+
+# The C ABI returns strings the C callers free with free()/bfree(), so its
+# object code references libobs; a separate crate keeps those references out
+# of the safe core's Rust test binary (obs-preflight-ffi does the same).
+[lib]
+test = false

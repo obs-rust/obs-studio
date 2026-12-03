@@ -1,0 +1,13 @@
+# output-filename-format.c and output-filename-reserve.c (frontend/utility,
+# obs-rust/obs-studio#6114). The frontend owns these C symbols (its Rust is
+# linked through rust/obs-frontend), so production libobs does not export
+# them. The archive carries them anyway because the unchanged Tier 2 C tests,
+# which run with ENABLE_FRONTEND=OFF, link libobs_rust-static to reach the
+# Rust instead of compiling the C units; libobs/cmake/rust-hidden.* keeps
+# every name local so the exported symbol set matches the C reference.
+output_filename_format
+output_filename_release
+output_filename_reservation_cancel
+output_filename_reservation_hand_over
+output_filename_reservation_hold
+output_filename_reserve

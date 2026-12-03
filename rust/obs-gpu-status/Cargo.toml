@@ -19,6 +19,7 @@ obs-camera-busy = { path = "../obs-camera-busy" }
 obs-dock-layout = { path = "../obs-dock-layout" }
 obs-exit-watchdog = { path = "../obs-exit-watchdog" }
 obs-fallback-warning = { path = "../obs-fallback-warning" }
+obs-output-filename = { path = "../obs-output-filename" }
 
 [lib]
 test = false
