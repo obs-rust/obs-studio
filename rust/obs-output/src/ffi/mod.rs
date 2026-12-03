@@ -41,6 +41,7 @@ pub mod encoder_set_preferred_format;
 pub mod encoder_settings;
 pub mod encoder_size;
 pub mod encoder_state_queries;
+pub mod get_video_conversion;
 pub mod output_active;
 pub mod output_begin;
 pub mod output_can_pause;

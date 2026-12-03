@@ -19,6 +19,17 @@
 //! `video_output_get_width()`, `_height()` and `_info()` come from
 //! `obs-media-io`. This core takes values and decides, in the C's order.
 
+#![deny(
+    clippy::arithmetic_side_effects,
+    clippy::indexing_slicing,
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::todo,
+    clippy::unimplemented,
+    clippy::unreachable
+)]
+
 use crate::video_checks::{self, Conversion, ConversionSizes};
 use core::ffi::CStr;
 use core::fmt::Debug;
@@ -74,6 +85,34 @@ pub trait Host {
 /// without a video writes nothing. A plan of none writes nothing. Every
 /// success is the output's own `video_conversion` address.
 pub fn get_video_conversion<H: Host>(host: &mut H, function: &'static CStr) -> Option<H::Pointer> {
-    let _ = (host, function);
-    todo!()
+    if host.log_flag_encoded(function) || !host.log_flag_video(function) {
+        return None;
+    }
+
+    let set = host.set();
+    let (set_width, set_height) = host.set_size();
+    let (scaled_width, scaled_height) = host.scaled_size();
+    let (video_width, video_height) = host.video_size();
+    let sizes = ConversionSizes {
+        set,
+        set_width,
+        set_height,
+        scaled_width,
+        scaled_height,
+        video_width,
+        video_height,
+    };
+
+    match video_checks::video_conversion(&sizes) {
+        Conversion::None => None,
+        Conversion::UseSet { width, height } => {
+            host.write_set(width, height);
+            Some(host.conversion())
+        }
+        Conversion::Scaled { width, height } => {
+            let format = host.video_format()?;
+            host.write_scaled(format, VIDEO_CS_DEFAULT, VIDEO_RANGE_DEFAULT, width, height);
+            Some(host.conversion())
+        }
+    }
 }
