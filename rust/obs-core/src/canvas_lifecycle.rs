@@ -196,57 +196,174 @@ pub trait Host {
 /// `obs_canvas_create_internal()`: flags, context, signals, mutex, view,
 /// control, optional video info and mix, UUID, public name and signal, log.
 pub fn create_internal<H: Host>(
-    _host: &mut H,
-    _name: H::Str,
-    _uuid: H::Str,
-    _info: Option<H::Info>,
-    _flags: u32,
-    _private: bool,
+    host: &mut H,
+    name: H::Str,
+    uuid: H::Str,
+    info: Option<H::Info>,
+    flags: u32,
+    private: bool,
 ) -> Option<H::Canvas> {
-    todo!()
+    let canvas = host.allocate();
+    host.set_flags(canvas, flags);
+
+    if !host.context_init(canvas, name, uuid, private) {
+        // obs_context_data_init() already freed the context.
+        host.free(canvas);
+        return None;
+    }
+
+    if !host.add_signals(canvas) {
+        host.context_free(canvas);
+        host.free(canvas);
+        return None;
+    }
+
+    if !host.init_mutex(canvas) {
+        host.context_free(canvas);
+        host.free(canvas);
+        return None;
+    }
+
+    host.view_init(canvas, crate::canvas_rules::main_view(flags));
+    host.init_control(canvas);
+
+    // A canvas can be created without a mix.
+    if let Some(info) = info {
+        host.store_info(canvas, info);
+        host.create_mix(canvas);
+    }
+
+    host.insert_uuid(canvas);
+    if crate::canvas_rules::is_public(private) {
+        host.insert_name(canvas);
+        host.signal_create(canvas);
+    }
+
+    host.log_created(canvas, private);
+
+    Some(canvas)
 }
 
 /// `obs_create_main_canvas()`.
-pub fn create_main<H: Host>(_host: &mut H) -> Option<H::Canvas> {
-    todo!()
+pub fn create_main<H: Host>(host: &mut H) -> Option<H::Canvas> {
+    let flags = crate::canvas_rules::main_flags();
+    let name = host.main_name();
+    let uuid = host.main_uuid();
+    create_internal(host, name, uuid, None, flags, false)
 }
 
 /// `obs_canvas_create()`.
 pub fn create<H: Host>(
-    _host: &mut H,
-    _name: H::Str,
-    _info: Option<H::Info>,
-    _flags: u32,
+    host: &mut H,
+    name: H::Str,
+    info: Option<H::Info>,
+    flags: u32,
 ) -> Option<H::Canvas> {
-    todo!()
+    // Prevent user from creating a MAIN or removed canvas.
+    let flags = crate::canvas_rules::public_flags(flags);
+    let uuid = host.null_str();
+    create_internal(host, name, uuid, info, flags, false)
 }
 
 /// `obs_canvas_create_private()`.
 pub fn create_private<H: Host>(
-    _host: &mut H,
-    _name: H::Str,
-    _info: Option<H::Info>,
-    _flags: u32,
+    host: &mut H,
+    name: H::Str,
+    info: Option<H::Info>,
+    flags: u32,
 ) -> Option<H::Canvas> {
-    todo!()
+    // Prevent user from creating a MAIN or removed canvas.
+    let flags = crate::canvas_rules::public_flags(flags);
+    let uuid = host.null_str();
+    create_internal(host, name, uuid, info, flags, true)
 }
 
 /// `obs_canvas_destroy()`.
-pub fn destroy<H: Host>(_host: &mut H, _canvas: H::Canvas) {
-    todo!()
+pub fn destroy<H: Host>(host: &mut H, canvas: H::Canvas) {
+    host.signal_destroy(canvas);
+
+    host.clear_mix(canvas);
+
+    // Empty the list before releasing anything: HASH_CLEAR reads the table
+    // through the list head, and a release can free the head on the
+    // destruction task thread (#2038, #2049).
+    let mut source = host.source_head(canvas);
+    host.hash_clear_sources(canvas);
+
+    while let Some(current) = source {
+        // The release can free the source; take the next one first.
+        let next = host.source_next(current);
+
+        // This canvas mutex is freed below; a source still in the list may
+        // have a deferred destroy that waits on it (#2547).
+        if host.source_waits_on_canvas(current, canvas) {
+            host.source_wait_on_global(current);
+        }
+
+        // Canvases can hold strong refs to scene sources, release them here.
+        if crate::canvas_rules::holds_scenes(host.flags(canvas)) && host.source_is_scene(current) {
+            host.release_source(current);
+        }
+
+        source = next;
+    }
+
+    host.remove_uuid(canvas);
+    if crate::canvas_rules::is_public(host.is_private(canvas)) {
+        host.remove_name(canvas);
+    }
+
+    host.log_destroyed(canvas);
+
+    host.destroy_mutex(canvas);
+    host.context_free(canvas);
+    host.view_free(canvas);
+    host.free(canvas);
 }
 
 /// `obs_canvas_reset_video_internal()`.
-pub fn reset_video_internal<H: Host>(_host: &mut H, _canvas: H::Canvas, _info: H::Info) -> bool {
-    todo!()
+pub fn reset_video_internal<H: Host>(host: &mut H, canvas: H::Canvas, info: H::Info) -> bool {
+    host.clear_mix(canvas);
+
+    host.store_info(canvas, info);
+    host.create_mix(canvas);
+
+    host.signal_video_reset(canvas);
+
+    host.has_mix(canvas)
 }
 
 /// `obs_save_canvas()`.
-pub fn save<H: Host>(_host: &mut H, _canvas: H::Canvas) -> Option<H::Data> {
-    todo!()
+pub fn save<H: Host>(host: &mut H, canvas: H::Canvas) -> Option<H::Data> {
+    if !crate::canvas_rules::saves(host.flags(canvas)) {
+        return None;
+    }
+
+    let data = host.data_create()?;
+
+    host.save_name(canvas, data);
+    host.save_uuid(canvas, data);
+    host.save_private(canvas, data);
+    host.save_flags(canvas, data);
+
+    Some(data)
+}
+
+/// `(uint32_t)value`: the low 32 bits of the saved `int64`, the C's
+/// truncation before the mask (characterized, not endorsed).
+fn truncate(value: i64) -> u32 {
+    let [low, low_high, high_low, high, ..] = value.to_le_bytes();
+    u32::from_le_bytes([low, low_high, high_low, high])
 }
 
 /// `obs_load_canvas()`.
-pub fn load<H: Host>(_host: &mut H, _data: H::Data) -> Option<H::Canvas> {
-    todo!()
+pub fn load<H: Host>(host: &mut H, data: H::Data) -> Option<H::Canvas> {
+    let name = host.load_name(data);
+    let uuid = host.load_uuid(data);
+    let private = host.load_private(data);
+    let flags = truncate(host.load_flags(data));
+
+    // Prevent user from creating a MAIN or removed canvas.
+    let flags = crate::canvas_rules::public_flags(flags);
+    create_internal(host, name, uuid, None, flags, private)
 }

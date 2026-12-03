@@ -12,11 +12,14 @@ static struct obs_core *canvas_release_core;
 void oracle_core_initialized_set(void *core);
 void oracle_obs_weak_canvas_release(obs_weak_canvas_t *weak);
 void oracle_obs_canvas_release(obs_canvas_t *canvas);
+void obs_canvas_release_destroy(obs_canvas_t *canvas);
 
 #define obs canvas_release_core
 #define obs_weak_canvas_release oracle_obs_weak_canvas_release
 #define obs_canvas_release oracle_obs_canvas_release
+#define obs_canvas_destroy obs_canvas_release_destroy
 #include "obs-canvas-release.c.h"
+#undef obs_canvas_destroy
 #undef obs_canvas_release
 #undef obs_weak_canvas_release
 #undef obs
@@ -42,9 +45,11 @@ static __declspec(thread) struct canvas_release_fixture *canvas_release_current;
 static _Thread_local struct canvas_release_fixture *canvas_release_current;
 #endif
 
-/* The real destroy frees the canvas context. Record the counts it sees, then
- * clear the context's control so any later read of the context is caught. */
-void obs_canvas_destroy(obs_canvas_t *canvas)
+/* The release's destroy seam, as obs-canvas-release-fields.c.h names it: the
+ * Rust release shim reaches this double here, the original C release through
+ * the macro above. Record the counts it sees, then clear the context's
+ * control so any later read of the context is caught. */
+void obs_canvas_release_destroy(obs_canvas_t *canvas)
 {
 	struct canvas_release_fixture *f = canvas_release_current;
 	if (!f)
