@@ -11,7 +11,7 @@ function(_output_video_conversion_link_support)
         add_library(obs-output-video-conversion-link-support STATIC output-video-conversion-link-support.c)
         target_include_directories(
           obs-output-video-conversion-link-support
-          PRIVATE "${CMAKE_SOURCE_DIR}" "${CMAKE_SOURCE_DIR}/libobs"
+          PRIVATE "${CMAKE_SOURCE_DIR}" "${CMAKE_SOURCE_DIR}/libobs" "${CMAKE_BINARY_DIR}/config"
         )
         target_link_libraries(
           obs-output-video-conversion-link-support
