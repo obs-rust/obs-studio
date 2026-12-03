@@ -42,7 +42,10 @@ impl World {
                     name: format!("encoder{index}"),
                     active: false,
                     group: None,
-                    refs: 1,
+                    // A live encoder's control starts at 0: the caller's own
+                    // reference is the borrowed state, and the first release
+                    // that reaches -1 destroys it, as obs_ref_release does.
+                    refs: 0,
                     alive: true,
                 })
                 .collect(),
@@ -71,9 +74,7 @@ impl World {
     fn drop_reference(&mut self, encoder: usize) {
         let encoder = &mut self.encoders[encoder];
         encoder.refs -= 1;
-        if encoder.refs <= 0 {
-            encoder.alive = false;
-        }
+        encoder.alive = encoder.refs >= 0;
     }
 
     fn name(&self, encoder: usize) -> String {
@@ -331,7 +332,7 @@ fn test_encoder_set_group_started_destination_is_refused_before_leaving() {
     assert!(world.lock_events().is_empty());
     assert_eq!(world.encoders[0].group, None);
     assert!(world.groups[1].members.is_empty());
-    assert_eq!(world.encoders[0].refs, 1);
+    assert_eq!(world.encoders[0].refs, 0);
 
     // From an idle group: still in the old one.
     assert!(join(&mut world, 0, 0));
@@ -347,7 +348,7 @@ fn test_encoder_set_group_started_destination_is_refused_before_leaving() {
     assert!(world.lock_events().is_empty());
     assert_eq!(world.encoders[0].group, Some(0));
     assert_eq!(world.groups[0].members, [0]);
-    assert_eq!(world.encoders[0].refs, 2);
+    assert_eq!(world.encoders[0].refs, 1);
 
     // Destination checked first, so a started old group is not even reached.
     world.groups[0].started = 1;
@@ -425,12 +426,12 @@ fn test_encoder_set_group_leaving_keeps_the_other_members() {
     assert_eq!(world.encoders[0].group, Some(0));
     assert_eq!(world.encoders[1].group, None);
     assert_eq!(world.encoders[2].group, Some(0));
-    assert_eq!(world.encoders[1].refs, 1);
+    assert_eq!(world.encoders[1].refs, 0);
 
     // Rejoining appends at the end.
     assert!(join(&mut world, 1, 0));
     assert_eq!(world.groups[0].members, [0, 2, 1]);
-    assert_eq!(world.encoders[1].refs, 2);
+    assert_eq!(world.encoders[1].refs, 1);
 }
 
 #[test]
@@ -441,9 +442,19 @@ fn test_encoder_set_group_refused_move_keeps_old_group_and_order() {
     world.events.clear();
 
     assert!(!join(&mut world, 0, 1));
-    // The destination's started check is the only access: the encoder is
-    // never erased from its old group first (#2932).
-    assert_eq!(world.events, [Event::NumStarted(1)]);
+    // The destination's started check is the only group access: the encoder
+    // is never erased from its old group first (#2932), and no mutex is held.
+    assert_eq!(
+        world.events,
+        [
+            Event::NumStarted(1),
+            Event::Log(
+                100,
+                "obs_encoder_set_group: specified group has started encoders".into()
+            ),
+        ]
+    );
+    assert!(world.lock_events().is_empty());
     assert_eq!(world.encoders[0].group, Some(0));
     assert_eq!(world.groups[0].members, [0]);
 }

@@ -68,10 +68,79 @@ pub trait Host {
     fn set_group(&mut self, encoder: Self::Encoder, group: Self::Group);
 }
 
+/// Put `encoder` into `group`, move it from its current group, or take it out
+/// with a NULL group. Returns whether the encoder belongs to the group
+/// afterwards.
+///
+/// The destination is checked before the old group is left, so a refused move
+/// leaves the encoder where it was (#2932). The join checks the destination
+/// again under its mutex; the two group mutexes are never held together.
 pub fn set_group<H: Host>(
-    _host: &mut H,
-    _encoder: Option<H::Encoder>,
-    _group: Option<H::Group>,
+    host: &mut H,
+    encoder: Option<H::Encoder>,
+    group: Option<H::Group>,
 ) -> bool {
-    todo!("port obs_encoder_set_group")
+    if !host.valid(encoder) {
+        return false;
+    }
+    let Some(encoder) = encoder else {
+        return false;
+    };
+
+    if host.active(encoder) {
+        host.log_already_active(encoder);
+        return false;
+    }
+
+    let old_group = host.group_of(encoder);
+
+    // Already in this group: nothing to leave or join.
+    if group.is_some() && group == old_group {
+        return true;
+    }
+
+    // Check the new group before leaving the old one. The join below checks
+    // again under the new group's mutex.
+    if let Some(group) = group
+        && host.num_started(group) != 0
+    {
+        host.log_specified_started();
+        return false;
+    }
+
+    if let Some(old_group) = old_group {
+        host.lock(old_group);
+        if host.started(old_group) != 0 {
+            host.unlock(old_group);
+            host.log_old_started(encoder);
+            return false;
+        }
+        host.erase(old_group, encoder);
+        host.clear_group(encoder);
+        host.release(encoder);
+        host.unlock(old_group);
+    }
+
+    let Some(group) = group else {
+        return true;
+    };
+
+    host.lock(group);
+
+    if host.started(group) != 0 {
+        host.unlock(group);
+        host.log_specified_started();
+        return false;
+    }
+
+    let Some(reference) = host.get_ref(encoder) else {
+        host.unlock(group);
+        return false;
+    };
+    host.push_back(group, reference);
+    host.set_group(encoder, group);
+
+    host.unlock(group);
+
+    true
 }

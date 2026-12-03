@@ -11,6 +11,7 @@ mod packet_ownership_parity;
 mod refcounts;
 mod refcounts_parity;
 mod set_group;
+mod set_group_parity;
 
 pub(crate) use super::output::isolated;
 mod encoder_module;
