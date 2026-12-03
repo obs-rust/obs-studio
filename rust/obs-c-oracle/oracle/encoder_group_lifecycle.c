@@ -11,7 +11,8 @@ struct group_observer {
 	bool fail_init;
 	struct obs_encoder_group *group;
 	struct obs_encoder *encoders;
-	size_t count, released, length;
+	struct obs_weak_encoder *controls;
+	size_t count, released, current, length;
 	uint32_t events[512];
 	bool valid;
 };
@@ -86,13 +87,29 @@ static void group_free(void *ptr)
 	bfree(ptr);
 }
 
-/* Test dependency seam, never linked into libobs. */
-void obs_encoder_release(obs_encoder_t *encoder)
+/* Test dependency seams, never linked into libobs: the encoder refcounts
+ * oracle owns the production names and forwards them here. Both the original
+ * C group body and the Rust group shim reach them through the production
+ * obs_encoder_release(). */
+void oracle_encoder_refcounts_install(void (*destroy)(obs_encoder_t *, void *),
+				      void (*weak_release)(obs_weak_encoder_t *, void *), void *param);
+void oracle_encoder_refcounts_clear(void);
+
+static void group_destroy_seam(obs_encoder_t *encoder, void *param)
 {
-	size_t index = group_observer.released++;
-	group_observer.valid &= index < group_observer.count && encoder == &group_observer.encoders[index] &&
-				!encoder->encoder_group && pthread_mutex_trylock(&group_observer.group->mutex) == EBUSY;
+	struct group_observer *observer = param;
+	size_t index = observer->released++;
+	observer->current = index;
+	observer->valid &= index < observer->count && observer->controls && encoder == &observer->encoders[index] &&
+			   !encoder->encoder_group && pthread_mutex_trylock(&observer->group->mutex) == EBUSY;
 	group_event(100 + (uint32_t)index);
+}
+
+static void group_weak_release_seam(obs_weak_encoder_t *weak, void *param)
+{
+	struct group_observer *observer = param;
+	size_t index = observer->current;
+	observer->valid &= observer->controls && index < observer->count && weak == &observer->controls[index];
 	group_event(200 + (uint32_t)index);
 }
 
@@ -158,14 +175,21 @@ size_t oracle_encoder_group_lifecycle_run(group_create_fn create, group_destroy_
 	if (!group_observer.valid)
 		return SIZE_MAX;
 	group_observer.fail_init = fail_init;
+	oracle_encoder_refcounts_install(group_destroy_seam, group_weak_release_seam, &group_observer);
 	obs_encoder_group_t *group = create();
 	if (fail_init) {
 		group_observer.valid &= group == NULL && group_observer.group == NULL;
 	} else {
 		group_observer.encoders = calloc(count ? count : 1, sizeof(struct obs_encoder));
+		group_observer.controls = calloc(count ? count : 1, sizeof(struct obs_weak_encoder));
 		group_observer.count = count;
 		for (size_t i = 0; i < count; i++) {
 			obs_encoder_t *encoder = &group_observer.encoders[i];
+			/* One strong owner, released once: the production release shim
+			 * destroys and then drops the control's weak reference. */
+			group_observer.controls[i].ref.refs = 0;
+			group_observer.controls[i].ref.weak_refs = 1;
+			encoder->context.control = (struct obs_weak_object *)&group_observer.controls[i];
 			encoder->encoder_group = group;
 			da_push_back(group->encoders, &encoder);
 		}
@@ -189,9 +213,11 @@ size_t oracle_encoder_group_lifecycle_run(group_create_fn create, group_destroy_
 			destroy(group);
 		}
 		group_observer.valid &= !group_observer.group && group_observer.released == count;
+		free(group_observer.controls);
 		free(group_observer.encoders);
 	}
 	destroy(NULL);
+	oracle_encoder_refcounts_clear();
 	memcpy(events, group_observer.events, group_observer.length * sizeof(uint32_t));
 	return group_observer.valid ? group_observer.length : SIZE_MAX;
 }

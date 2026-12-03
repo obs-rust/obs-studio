@@ -8,6 +8,8 @@ mod output_list;
 mod output_list_parity;
 mod packet_ownership;
 mod packet_ownership_parity;
+mod refcounts;
+mod refcounts_parity;
 
 pub(crate) use super::output::isolated;
 mod encoder_module;
