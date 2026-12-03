@@ -266,6 +266,9 @@ mod output_weak_lifetime_parity;
 mod output_encoder_getters;
 mod output_encoder_getters_parity;
 
+mod output_enum_types_with_protocol;
+mod output_enum_types_with_protocol_parity;
+
 mod output_update;
 mod output_update_parity;
 
