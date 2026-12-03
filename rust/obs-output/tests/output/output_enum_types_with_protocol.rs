@@ -68,7 +68,7 @@ const REGISTERED: [&[u8]; 8] = [
 ];
 
 fn registered(protocol: &[u8]) -> bool {
-    REGISTERED.iter().any(|known| *known == protocol)
+    REGISTERED.contains(&protocol)
 }
 
 #[derive(Default)]
@@ -126,10 +126,8 @@ where
             assert_eq!(reads.data.get(), data, "data is unchanged per callback");
             let first = reads.calls.borrow().is_empty();
             reads.calls.borrow_mut().push(id);
-            if first {
-                if let Some(output) = reenter {
-                    outputs.borrow_mut().push(output);
-                }
+            if first && let Some(output) = reenter {
+                outputs.borrow_mut().push(output);
             }
             stop_after == 0 || reads.calls.borrow().len() < stop_after
         }),

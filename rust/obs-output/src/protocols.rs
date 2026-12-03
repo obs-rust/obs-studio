@@ -82,5 +82,27 @@ pub fn enumerate_with_protocol<'p, 'l, Id>(
     id: impl Fn(usize) -> Id,
     call: Option<impl FnMut(Id) -> bool>,
 ) {
-    todo!()
+    let Some(mut call) = call else {
+        return;
+    };
+    let Some(protocol) = protocol else {
+        return;
+    };
+    if !registered(protocol) {
+        return;
+    }
+    let mut index = 0usize;
+    while index < count() {
+        if flags(index) & crate::video_checks::OBS_OUTPUT_SERVICE != 0 {
+            let matches = protocols(index).map_or(0, |list| count_matches(list, protocol));
+            let mut delivered = 0usize;
+            while delivered < matches {
+                if !call(id(index)) {
+                    return;
+                }
+                delivered = delivered.wrapping_add(1);
+            }
+        }
+        index = index.wrapping_add(1);
+    }
 }

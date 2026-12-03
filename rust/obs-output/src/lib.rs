@@ -44,7 +44,8 @@
 //! started, starts the tracks together at timestamp 0 and sends the packets
 //! in `dts` order; [`caption_text`] wraps caption text into rows of 32
 //! characters and pages of 15 rows; [`protocols`] counts the segments of a
-//! service output's `;`-separated protocol list that equal a protocol;
+//! service output's `;`-separated protocol list that equal a protocol and
+//! walks the registered outputs to deliver each match's id;
 //! [`encoder_roi`] decides which regions of interest an encoder stores and
 //! scales them to its scaled size; [`video_checks`] picks an output's first
 //! mixer, where its size comes from and its video conversion, checks that
