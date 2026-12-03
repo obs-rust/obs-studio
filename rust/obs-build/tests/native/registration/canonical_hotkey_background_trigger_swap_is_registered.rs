@@ -3,8 +3,8 @@ use super::*;
 #[test]
 fn canonical_hotkey_background_trigger_swap_is_registered() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let graph: serde_json::Value = serde_json::from_str(
-        &fs::read_to_string(root.join("test/cmocka/build/test-graph.json")).unwrap(),
+    let graph: serde_json::Value = obs_build::validation::graph::Graph::read_value(
+        &root.join("test/cmocka/build/test-graph.d"),
     )
     .unwrap();
     let mut consumers = Vec::new();

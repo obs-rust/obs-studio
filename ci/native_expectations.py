@@ -10,10 +10,19 @@ The Rust registration tests retain their independent host/count assertions.
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+
+
+def _load_graph(path: Path) -> dict:
+    spec = importlib.util.spec_from_file_location("native_test_graph", Path(__file__).resolve().parent / "native_test_graph.py")
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.load_graph(path)
 DIRECTORY = "rust/obs-build/tests/native/registration/"
 CASES = {
     DIRECTORY + "headless_characterizations_expected.json": (
@@ -29,8 +38,7 @@ CASES = {
 
 def rendered(root: Path, paths: list[str]) -> dict[str, str]:
     """Validate every selected slice before writing any file."""
-    graph_path = root / "test/cmocka/build/test-graph.json"
-    graph = json.loads(graph_path.read_text(encoding="utf-8"))
+    graph = _load_graph(root / "test/cmocka/build/test-graph.d")
     outputs = {}
     for path in paths:
         names = CASES[path]

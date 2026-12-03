@@ -23,14 +23,21 @@ def load(name):
     return module
 
 
+def write_fragment(root: Path, name: str, target: dict, test: dict) -> Path:
+    path = root / "test/cmocka/build/test-graph.d" / f"{name}.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"schema": 1, "targets": {name: target}, "tests": {name: test}}, indent=2) + "\n")
+    return path
+
+
 @contextlib.contextmanager
 def fixture():
+    import shutil
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
-        graph = json.loads((ROOT / "test/cmocka/build/test-graph.json").read_text())
-        path = root / "test/cmocka/build/test-graph.json"
-        path.parent.mkdir(parents=True)
-        path.write_text(json.dumps(graph))
+        graph_dir = root / "test/cmocka/build/test-graph.d"
+        shutil.copytree(ROOT / "test/cmocka/build/test-graph.d", graph_dir)
+        graph = load("native_test_graph").load_graph(graph_dir)
         for name in GENERATED:
             output = root / name
             output.parent.mkdir(parents=True, exist_ok=True)
@@ -53,24 +60,25 @@ class GeneratedConflicts(unittest.TestCase):
     def test_fixer_reconstructs_both_corrupt_snapshots_without_changing_graph(self):
         fixer = load("native_expectations")
         with fixture() as (root, graph):
-            original = (root / "test/cmocka/build/test-graph.json").read_bytes()
+            frag_path = root / "test/cmocka/build/test-graph.d/test_service_state.json"
+            original = frag_path.read_bytes()
             fixer.regenerate(root, GENERATED)
             for name in GENERATED:
                 self.assertEqual(json.loads((root / name).read_text()),
                                  json.loads((ROOT / name).read_text()))
-            self.assertEqual((root / "test/cmocka/build/test-graph.json").read_bytes(), original)
+            self.assertEqual(frag_path.read_bytes(), original)
             # New link support is propagated; nested lists retain their order.
             graph["targets"]["test_service_state"]["sources"].append("new-support.c")
-            (root / "test/cmocka/build/test-graph.json").write_text(json.dumps(graph))
+            write_fragment(root, "test_service_state",
+                           graph["targets"]["test_service_state"], graph["tests"]["test_service_state"])
             fixer.regenerate(root, GENERATED)
             actual = json.loads((root / GENERATED[0]).read_text())
             self.assertEqual(actual["targets"]["test_service_state"]["sources"][-1], "new-support.c")
 
     def test_missing_canonical_entry_refuses_before_writing(self):
         fixer = load("native_expectations")
-        with fixture() as (root, graph):
-            del graph["targets"]["test_service_state"]
-            (root / "test/cmocka/build/test-graph.json").write_text(json.dumps(graph))
+        with fixture() as (root, _graph):
+            (root / "test/cmocka/build/test-graph.d/test_service_state.json").unlink()
             before = [(root / name).read_bytes() for name in GENERATED]
             with self.assertRaises((KeyError, ValueError)):
                 fixer.regenerate(root, GENERATED)
@@ -91,13 +99,14 @@ class GeneratedConflicts(unittest.TestCase):
     def test_canonical_conflict_is_resolved_before_snapshots(self):
         bot = load("ai_rebase")
         with fixture() as (root, graph):
-            path = root / "test/cmocka/build/test-graph.json"
+            path = root / "test/cmocka/build/test-graph.d/test_service_state.json"
             path.write_text("<<<<<<< unresolved graph\n")
 
             def resolve(name, _subject):
-                self.assertEqual(name, "test/cmocka/build/test-graph.json")
+                self.assertEqual(name, "test/cmocka/build/test-graph.d/test_service_state.json")
                 graph["targets"]["test_service_state"]["sources"].append("both-ports.c")
-                path.write_text(json.dumps(graph))
+                write_fragment(root, "test_service_state",
+                               graph["targets"]["test_service_state"], graph["tests"]["test_service_state"])
 
             with patch.object(bot, "stage", return_value=""), \
                     patch.object(bot, "clud_cmd", return_value=None), \
@@ -113,7 +122,7 @@ class GeneratedConflicts(unittest.TestCase):
                 patch.object(bot, "stage", return_value=""), \
                 patch.object(bot, "clud_cmd", return_value=None), \
                 patch.object(bot, "run", return_value="") as run:
-            (root / "test/cmocka/build/test-graph.json").write_text("<<<<<<< invalid\n")
+            (root / "test/cmocka/build/test-graph.d/test_service_state.json").write_text("<<<<<<< invalid\n")
             self.assertIn("regenerat", bot.resolve_step(GENERATED, "port").lower())
             self.assertFalse(any(call.args[:2] == ("git", "add") for call in run.call_args_list))
 

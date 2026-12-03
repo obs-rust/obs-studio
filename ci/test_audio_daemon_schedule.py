@@ -14,10 +14,13 @@ FRAGMENTS = ("test_pulse_default_follow", "test_pulse_stream_restart", "test_pip
              "test_pipewire_screencast_resume", "test_pipewire_screencast_shm")
 
 
+from native_test_graph import load_graph
+
+
 @unittest.skipUnless(all(shutil.which(tool) for tool in ("cmake", "ctest", "cc")), "requires CMake/CTest/cc")
 class AudioDaemonScheduling(unittest.TestCase):
     def test_private_daemons_share_a_lock_with_or_without_a_display_wrapper(self):
-        graph = json.loads((CMOCKA / "build/test-graph.json").read_text())
+        graph = load_graph(CMOCKA / "build/test-graph.d")
         tests = {name: test for name, test in graph["tests"].items()
                  if any(Path(arg).name in WRAPPERS for arg in test.get("command", []))
                  or name == "test_v4l2_vmic_server"}
@@ -97,7 +100,7 @@ add_test(NAME unrelated COMMAND "${CMAKE_COMMAND}" -E true)
         cmake = (CMOCKA / "CMakeLists.txt").read_text()
         policy = cmake.index('include("${CMAKE_CURRENT_SOURCE_DIR}/parallel-environment.cmake")')
         self.assertGreater(policy, cmake.index('include("${_fragment}")'))
-        self.assertGreater(policy, cmake.index('obs_native_test_graph("${CMAKE_CURRENT_SOURCE_DIR}/build/test-graph.json"'))
+        self.assertGreater(policy, cmake.index('obs_native_test_graph("${CMAKE_CURRENT_SOURCE_DIR}/build/test-graph.d"'))
 
 
 if __name__ == "__main__":

@@ -7,7 +7,7 @@ fn canonical_source_init_swap_is_registered() {
     // Tier 2 is test_source_init_state: it compiles no copy of the C and
     // reaches obs_source_init() through obs_source_create() in the real
     // libobs (Rust in hybrid, the original C in the reference).
-    let mut graph = Graph::load(&root.join("test/cmocka/build/test-graph.json")).unwrap();
+    let mut graph = Graph::load(&root.join("test/cmocka/build/test-graph.d")).unwrap();
     let name = "test_source_init_state";
     graph.targets.retain(|key, _| key == name);
     graph.tests.retain(|key, _| key == name);

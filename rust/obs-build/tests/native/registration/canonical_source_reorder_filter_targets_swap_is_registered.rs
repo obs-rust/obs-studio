@@ -8,7 +8,7 @@ fn canonical_source_reorder_filter_targets_swap_is_registered() {
     // the C and reaches the retarget through obs_source_filter_set_index()
     // and obs_source_filter_set_order() in the real libobs (Rust in hybrid,
     // the original C in the reference).
-    let mut graph = Graph::load(&root.join("test/cmocka/build/test-graph.json")).unwrap();
+    let mut graph = Graph::load(&root.join("test/cmocka/build/test-graph.d")).unwrap();
     let name = "test_source_reorder_filter_targets";
     graph.targets.retain(|key, _| key == name);
     graph.tests.retain(|key, _| key == name);

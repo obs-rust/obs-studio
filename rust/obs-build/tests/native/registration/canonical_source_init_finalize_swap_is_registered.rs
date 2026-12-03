@@ -8,7 +8,7 @@ fn canonical_source_init_finalize_swap_is_registered() {
     // C and reaches obs_source_init_finalize() through the source and scene
     // constructors in the real libobs (Rust in hybrid, the original C in the
     // reference).
-    let mut graph = Graph::load(&root.join("test/cmocka/build/test-graph.json")).unwrap();
+    let mut graph = Graph::load(&root.join("test/cmocka/build/test-graph.d")).unwrap();
     let name = "test_source_init_finalize_state";
     graph.targets.retain(|key, _| key == name);
     graph.tests.retain(|key, _| key == name);

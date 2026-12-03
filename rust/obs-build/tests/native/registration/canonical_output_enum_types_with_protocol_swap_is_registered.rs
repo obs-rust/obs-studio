@@ -11,7 +11,7 @@ const SHIM: &str = "obs_enum_output_types_with_protocol";
 fn canonical_output_enum_types_with_protocol_swap_is_registered() {
     use obs_build::validation::graph::{Graph, Source};
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let mut graph = Graph::load(&root.join("test/cmocka/build/test-graph.json")).unwrap();
+    let mut graph = Graph::load(&root.join("test/cmocka/build/test-graph.d")).unwrap();
     let name = "test_output_protocols";
     let target = &graph.targets[name];
     assert_eq!(target.sources.len(), 1);

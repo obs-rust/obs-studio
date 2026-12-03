@@ -32,7 +32,8 @@ class HotkeyRegistrationExtractionTest(unittest.TestCase):
         self.assertEqual(group.count(f'#include "{EXTRACTED}"'), 1)
 
     def test_isolated_cores_compile_registration_in_the_same_translation_unit(self):
-        graph = json.loads((ROOT / "test/cmocka/build/test-graph.json").read_text())
+        from native_test_graph import load_graph
+        graph = load_graph(ROOT / "test/cmocka/build/test-graph.d")
         consumers = {
             name: target
             for name, target in graph["targets"].items()

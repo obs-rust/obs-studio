@@ -19,7 +19,8 @@ TARGETS = ("test_video_stop_requested", "test_video_stop_requested_rust")
 
 class VideoStopRequestedMsvc(unittest.TestCase):
     def test_both_targets_build_with_o1_on_msvc(self):
-        graph = json.loads((ROOT / "test/cmocka/build/test-graph.json").read_text())
+        from native_test_graph import load_graph
+        graph = load_graph(ROOT / "test/cmocka/build/test-graph.d")
         for name in TARGETS:
             with self.subTest(target=name):
                 options = graph["targets"][name].get("compile_options", [])

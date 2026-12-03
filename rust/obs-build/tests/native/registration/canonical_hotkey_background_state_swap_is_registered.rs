@@ -9,7 +9,7 @@ const REQUEST: &str = "obs_hotkeys_get_background_state=obs_hotkeys_background_s
 fn canonical_hotkey_background_state_swap_is_registered() {
     use obs_build::validation::graph::{Graph, Source};
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let mut graph = Graph::load(&root.join("test/cmocka/build/test-graph.json")).unwrap();
+    let mut graph = Graph::load(&root.join("test/cmocka/build/test-graph.d")).unwrap();
     let c_test = "test_hotkey_background_state";
     let rust_test = "test_hotkey_background_state_rust";
     graph

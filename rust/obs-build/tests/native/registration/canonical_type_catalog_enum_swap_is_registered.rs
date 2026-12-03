@@ -4,7 +4,7 @@ use super::*;
 fn canonical_type_catalog_enum_swap_is_registered() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let graph =
-        obs_build::validation::graph::Graph::load(&root.join("test/cmocka/build/test-graph.json"))
+        obs_build::validation::graph::Graph::load(&root.join("test/cmocka/build/test-graph.d"))
             .unwrap();
     let characterization = &graph.targets["test_type_catalog_enum"];
     assert!(
