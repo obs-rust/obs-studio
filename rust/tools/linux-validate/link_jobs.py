@@ -1,5 +1,5 @@
 #!/usr/bin/env -S uv run --script
-"""Print the Tier 2 Ninja link pool size (obs-rust/obs-studio#6125).
+"""Print the Tier 2 Ninja link pool size and cargo job cap (obs-rust/obs-studio#6125).
 
     uv run --no-project rust/tools/linux-validate/link_jobs.py
 
@@ -9,6 +9,11 @@ with exit 137. The pool is half the memory still available (MemAvailable,
 bounded by every enclosing cgroup v2 memory.max) divided by one link's peak,
 at least 1 and at most the CPU count. OBS_TIER2_LINK_JOBS overrides it;
 OBS_TIER2_LINK_PEAK_MB overrides the per-link peak.
+
+The cargo job cap (CARGO_BUILD_JOBS for the Tier 2 build only) is the same
+available memory divided by a per-rustc budget, at least 1 and at most the
+CPU count; OBS_TIER2_CARGO_JOBS overrides it. Output is one line:
+`<link jobs> <cargo jobs>`.
 """
 from __future__ import annotations
 
@@ -21,10 +26,16 @@ MIB = 1024 * 1024
 # (no debuginfo, thin LTO, 37 MB) measured 57-92 MB, whole-archive included;
 # 1024 leaves ~10x for the C test objects and libobs DSO (#6125).
 PEAK_MB = 1024
+# Per-rustc memory budget for the release (thin LTO) Corrosion build.
+CARGO_BUDGET_MB = 2048
 
 
 def link_jobs(available: int, peak: int, cpus: int) -> int:
     return max(1, min(cpus, available // 2 // max(peak, 1)))
+
+
+def cargo_jobs(available: int, budget: int, cpus: int) -> int:
+    return max(1, min(cpus, available // max(budget, 1)))
 
 
 def cgroup_dirs() -> list[Path]:
@@ -51,18 +62,33 @@ def available_bytes(meminfo: Path = Path('/proc/meminfo'), cgroups: list[Path] |
     return max(avail, 0)
 
 
+def _override(env, name: str) -> int | None:
+    value = env.get(name, '')
+    if not value:
+        return None
+    if not value.isdigit() or int(value) < 1:
+        sys.exit(f'{name} must be a positive integer, got {value!r}')
+    return int(value)
+
+
+def resolve_cargo(env=os.environ) -> int:
+    override = _override(env, 'OBS_TIER2_CARGO_JOBS')
+    if override is not None:
+        return override
+    return cargo_jobs(available_bytes(), CARGO_BUDGET_MB * MIB, os.cpu_count() or 1)
+
+
 def resolve(env=os.environ) -> int:
-    override = env.get('OBS_TIER2_LINK_JOBS', '')
-    if override:
-        if not override.isdigit() or int(override) < 1:
-            sys.exit(f'OBS_TIER2_LINK_JOBS must be a positive integer, got {override!r}')
-        return int(override)
+    override = _override(env, 'OBS_TIER2_LINK_JOBS')
+    if override is not None:
+        return override
     peak = int(env.get('OBS_TIER2_LINK_PEAK_MB') or PEAK_MB) * MIB
     return link_jobs(available_bytes(), peak, os.cpu_count() or 1)
 
 
 if __name__ == '__main__':
-    jobs = resolve()
-    print(f'== Tier 2 link pool: {jobs} (available {available_bytes() // MIB} MiB, '
-          f'per-link peak {os.environ.get("OBS_TIER2_LINK_PEAK_MB") or PEAK_MB} MiB)', file=sys.stderr)
-    print(jobs)
+    jobs, cargo = resolve(), resolve_cargo()
+    print(f'== Tier 2 link pool: {jobs}, cargo jobs: {cargo} (available {available_bytes() // MIB} MiB, '
+          f'per-link peak {os.environ.get("OBS_TIER2_LINK_PEAK_MB") or PEAK_MB} MiB, '
+          f'per-rustc budget {CARGO_BUDGET_MB} MiB)', file=sys.stderr)
+    print(jobs, cargo)
