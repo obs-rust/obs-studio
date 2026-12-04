@@ -136,7 +136,7 @@ bool oracle_source_get_color_space_run(get_cs_fn fn, get_cs_get_log get, get_cs_
 		s->filter_parent = get_cs_node(f, c->parent[i]);
 		s->filter_target = get_cs_node(f, c->target[i]);
 		s->async_format = (enum video_format)c->format[i];
-		s->async_trc = (enum video_trc)c->trc[i];
+		s->async_trc = (uint8_t)c->trc[i];
 		s->info.video_get_color_space = c->has_callback[i] ? get_cs_callback : NULL;
 	}
 	memcpy(before, f->nodes, sizeof(f->nodes));
