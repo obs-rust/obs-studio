@@ -29,6 +29,7 @@ if(OS_LINUX)
       test_pipewire_screencast_shm
       test_pipewire_wrapper
       test_v4l2_vmic_libpulse
+      test_v4l2_vmic_pipewire
       test_v4l2_vmic_server
   )
     if(TEST ${_audio_daemon_test})
