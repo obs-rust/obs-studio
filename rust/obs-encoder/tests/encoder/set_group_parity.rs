@@ -51,6 +51,20 @@ unsafe extern "C" {
 const MAX_ENCODERS: usize = 4;
 const MAX_GROUPS: usize = 3;
 
+/// Every probe captures log lines through the process-wide log handler. The
+/// encoder `LOG_HANDLER` mutex only orders this module's tests; other modules
+/// of the shared test binary swap the same handler under their own locks, and
+/// a swap between the original and the candidate run loses a line on one side
+/// only (diff bit 32). Run each test alone in a child process, as the other
+/// log-capturing encoder parity tests do.
+macro_rules! isolate {
+    ($name:literal) => {
+        if !super::isolated(concat!(module_path!(), "::", $name)) {
+            return;
+        }
+    };
+}
+
 #[derive(Clone, Debug)]
 struct Case {
     encoders: usize,
@@ -241,6 +255,7 @@ fn real_header_layout() {
 
 #[test]
 fn test_encoder_set_group_null_encoder() {
+    isolate!("test_encoder_set_group_null_encoder");
     let no_encoder = Case::new(0, 1).call(-1, -1);
     let null_message = log(400, "obs_encoder_set_group: Null 'encoder' parameter");
     assert_eq!(
@@ -272,6 +287,7 @@ fn test_encoder_set_group_null_encoder() {
 
 #[test]
 fn test_encoder_set_group_active_encoder_is_refused_first() {
+    isolate!("test_encoder_set_group_active_encoder_is_refused_first");
     let base = Case::new(1, 2)
         .name(0, "active")
         .in_group(0, 0)
@@ -313,6 +329,7 @@ fn test_encoder_set_group_active_encoder_is_refused_first() {
 
 #[test]
 fn test_encoder_set_group_null_group_without_a_group_is_a_noop() {
+    isolate!("test_encoder_set_group_null_group_without_a_group_is_a_noop");
     let case = Case::new(1, 0).call(0, -1);
     let before = case.run();
     assert_eq!(
@@ -332,6 +349,7 @@ fn test_encoder_set_group_null_group_without_a_group_is_a_noop() {
 
 #[test]
 fn test_encoder_set_group_join_takes_one_reference() {
+    isolate!("test_encoder_set_group_join_takes_one_reference");
     let join = Case::new(1, 1).name(0, "joiner").call(0, 0);
     assert_eq!(
         join.run(),
@@ -377,6 +395,7 @@ fn test_encoder_set_group_join_takes_one_reference() {
 
 #[test]
 fn test_encoder_set_group_same_group_wins_over_started() {
+    isolate!("test_encoder_set_group_same_group_wins_over_started");
     let case = Case::new(1, 1)
         .in_group(0, 0)
         .refs(0, 1)
@@ -398,6 +417,7 @@ fn test_encoder_set_group_same_group_wins_over_started() {
 
 #[test]
 fn test_encoder_set_group_started_destination_is_refused_before_leaving() {
+    isolate!("test_encoder_set_group_started_destination_is_refused_before_leaving");
     let message = log(
         100,
         "obs_encoder_set_group: specified group has started encoders",
@@ -456,6 +476,7 @@ fn test_encoder_set_group_started_destination_is_refused_before_leaving() {
 
 #[test]
 fn test_encoder_set_group_started_old_group_is_refused() {
+    isolate!("test_encoder_set_group_started_old_group_is_refused");
     let message = log(
         100,
         "obs_encoder_set_group: encoder 'stuck' existing group has started encoders",
@@ -501,6 +522,7 @@ fn test_encoder_set_group_started_old_group_is_refused() {
 
 #[test]
 fn test_encoder_set_group_leaving_keeps_the_other_members() {
+    isolate!("test_encoder_set_group_leaving_keeps_the_other_members");
     let all = Case::new(3, 1)
         .in_group(0, 0)
         .in_group(1, 0)
@@ -548,6 +570,7 @@ fn test_encoder_set_group_leaving_keeps_the_other_members() {
 
 #[test]
 fn test_encoder_set_group_move_between_idle_groups() {
+    isolate!("test_encoder_set_group_move_between_idle_groups");
     let case = Case::new(1, 2).in_group(0, 0).refs(0, 1).call(0, 1);
     assert_eq!(
         case.run(),
@@ -605,10 +628,15 @@ fn config() -> impl Strategy<Value = Case> {
 
 proptest! {
     #![proptest_config(ProptestConfig { cases: obs_c_oracle::parity::cases(256), failure_persistence: None, ..ProptestConfig::default() })]
-    #[test]
-    fn any_case_matches_c(case in config()) {
+    fn any_case_matches_c_cases(case in config()) {
         prop_assert_eq!(case.probe(), 0, "case {:?}", case);
     }
+}
+
+#[test]
+fn any_case_matches_c() {
+    isolate!("any_case_matches_c");
+    any_case_matches_c_cases();
 }
 
 // ---------------------------------------------------------------------------
@@ -652,6 +680,7 @@ unsafe extern "C" fn extra_log(encoder: *mut c_void, group: *mut c_void) -> bool
 
 #[test]
 fn mutants_are_caught() {
+    isolate!("mutants_are_caught");
     // A case where every branch is meaningful: a join, a move out of a
     // started group, and a destination refusal.
     let cases = [
