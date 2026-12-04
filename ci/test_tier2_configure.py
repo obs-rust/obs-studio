@@ -130,6 +130,7 @@ class ConfigureTest(unittest.TestCase):
     def test_validate_shell_uses_exact_arguments_and_skip_decision(self):
         # Run the real shell block and helper against a small CMake project.
         (self.src / 'ci').symlink_to(ROOT / 'ci', target_is_directory=True)
+        (self.src / 'rust').symlink_to(ROOT / 'rust', target_is_directory=True)
         binary = self.root / 'bin'
         binary.mkdir()
         dpkg = binary / 'dpkg-query'
@@ -145,6 +146,8 @@ class ConfigureTest(unittest.TestCase):
         for expected in ('configure required', 'matching kept tree'):
             subprocess.run(['bash', '-euo', 'pipefail', '-c', script], env=env, check=True, capture_output=True, text=True)
             self.assertIn(expected, self.build.with_suffix('.configure.log').read_text())
+            # The kept tree keeps the #6125 link pool, configured or reused.
+            self.assertRegex((self.build / 'CMakeCache.txt').read_text(), r'CMAKE_JOB_POOLS:\w+=link=[1-9]')
         env['OBS_EXTRA_CMAKE_ARGS'] = '-DENABLE_UNIT_TESTS=OFF'
         # The later ON in this script still wins, but changed argv must configure.
         subprocess.run(['bash', '-euo', 'pipefail', '-c', script], env=env, check=True, capture_output=True, text=True)

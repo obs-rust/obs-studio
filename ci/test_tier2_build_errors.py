@@ -71,7 +71,8 @@ class BuildErrorsTest(unittest.TestCase):
     def recovery_script() -> str:
         source = (TOOLS / 'validate.sh').read_text()
         recovery = source.split('  tier2_targets=', 1)[1].split('  if [ -n "${OBS_EXTRA_CFLAGS:-}"', 1)[0]
-        recovery = 'tier2_targets=' + recovery
+        # validate.sh sizes cargo_jobs before this block (#6125).
+        recovery = 'cargo_jobs=1\ntier2_targets=' + recovery
         # Run the ported helper with the interpreter running this suite: the
         # recovery block is extracted from validate.sh, which reaches the module
         # through `uv run --no-project`.
