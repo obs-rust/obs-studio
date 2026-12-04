@@ -5,14 +5,17 @@
 
 Without a pool Ninja runs nproc+2 links of the large static Rust test
 binaries at once (66 on a 64-CPU Dell slot) and the OOM killer ends the build
-with exit 137. The pool is half the memory still available (MemAvailable,
-bounded by every enclosing cgroup v2 memory.max) divided by one link's peak,
-at least 1 and at most the CPU count. OBS_TIER2_LINK_JOBS overrides it;
-OBS_TIER2_LINK_PEAK_MB overrides the per-link peak.
+with exit 137. Both counts default to fixed caps: min(nproc, 4) links and
+min(nproc, 8) cargo jobs (CARGO_BUILD_JOBS for the Tier 2 build only).
 
-The cargo job cap (CARGO_BUILD_JOBS for the Tier 2 build only) is the same
-available memory divided by a per-rustc budget, at least 1 and at most the
-CPU count; OBS_TIER2_CARGO_JOBS overrides it. Output is one line:
+Memory is only an upper bound, never the default: on the Dell pool a slot's
+MemAvailable is the whole host's free memory, shared by ~30 slots with no
+per-slot cgroup, so sizing from it gave 39 links and 39 cargo jobs and the
+build was OOM-killed again (run 47267088084). The bound is half the available
+memory (MemAvailable, capped by every enclosing cgroup v2 memory.max) over one
+link's peak, and the whole of it over a per-rustc budget; each count is at
+least 1. OBS_TIER2_LINK_JOBS and OBS_TIER2_CARGO_JOBS override the counts;
+OBS_TIER2_LINK_PEAK_MB overrides the per-link peak. Output is one line:
 `<link jobs> <cargo jobs>`.
 """
 from __future__ import annotations
@@ -28,14 +31,17 @@ MIB = 1024 * 1024
 PEAK_MB = 1024
 # Per-rustc memory budget for the release (thin LTO) Corrosion build.
 CARGO_BUDGET_MB = 2048
+# Fixed default caps: host memory on shared runners says nothing about a slot.
+LINK_CAP = 4
+CARGO_CAP = 8
 
 
 def link_jobs(available: int, peak: int, cpus: int) -> int:
-    return max(1, min(cpus, available // 2 // max(peak, 1)))
+    return max(1, min(cpus, LINK_CAP, available // 2 // max(peak, 1)))
 
 
 def cargo_jobs(available: int, budget: int, cpus: int) -> int:
-    return max(1, min(cpus, available // max(budget, 1)))
+    return max(1, min(cpus, CARGO_CAP, available // max(budget, 1)))
 
 
 def cgroup_dirs() -> list[Path]:
