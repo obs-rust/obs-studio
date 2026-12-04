@@ -33,7 +33,27 @@ class LinkPoolTest(unittest.TestCase):
         self.assertIn('"-DCMAKE_JOB_POOLS=link=$link_jobs"', configure)
         self.assertIn('-DCMAKE_JOB_POOL_LINK=link', configure)
         before = text[:start]
-        self.assertRegex(before, r'link_jobs=\$\(uv run --no-project "\$SRC"/rust/tools/linux-validate/link_jobs\.py\)')
+        self.assertRegex(before, r'read -r link_jobs cargo_jobs < <\(uv run --no-project "\$SRC"/rust/tools/linux-validate/link_jobs\.py\)')
+
+    def test_cargo_jobs_scope_only_the_tier2_build(self):
+        text = VALIDATE.read_text()
+        builds = re.findall(r'^\s*(?:if ! )?(.*)cmake --build "\$build" --target "\$\{tier2_targets\[@\]\}"', text, re.M)
+        self.assertEqual(len(builds), 2, builds)
+        for prefix in builds:
+            self.assertIn('CARGO_BUILD_JOBS="$cargo_jobs" ', prefix)
+        self.assertNotRegex(text, r'export CARGO_BUILD_JOBS')
+
+    def test_cargo_jobs_from_memory(self):
+        mod = load_helper()
+        gib = 1024 * 1024 * 1024
+        self.assertEqual(mod.cargo_jobs(available=64 * gib, budget=2 * gib, cpus=64), 32)
+        self.assertEqual(mod.cargo_jobs(available=1 * gib, budget=2 * gib, cpus=64), 1)
+        self.assertEqual(mod.cargo_jobs(available=4096 * gib, budget=2 * gib, cpus=16), 16)
+        self.assertEqual(mod.CARGO_BUDGET_MB, 2048)
+        self.assertEqual(mod.resolve_cargo({'OBS_TIER2_CARGO_JOBS': '5'}), 5)
+        for bad in ('0', '-1', 'x'):
+            with self.subTest(bad=bad), self.assertRaises(SystemExit):
+                mod.resolve_cargo({'OBS_TIER2_CARGO_JOBS': bad})
 
     def test_pool_size_from_memory(self):
         mod = load_helper()
@@ -64,10 +84,10 @@ class LinkPoolTest(unittest.TestCase):
             (cg / 'memory.max').write_text('max\n')
             self.assertEqual(mod.available_bytes(meminfo, [cg]), 96 * 1024**3)
 
-    def test_cli_prints_a_positive_integer(self):
+    def test_cli_prints_link_and_cargo_jobs(self):
         out = subprocess.run(['uv', 'run', '--no-project', str(HELPER)], check=True, capture_output=True, text=True).stdout
-        self.assertRegex(out.strip(), r'^[1-9][0-9]*$')
-        self.assertTrue(re.fullmatch(r'[1-9][0-9]*', out.strip()))
+        # One line: the link pool, then the cargo job count.
+        self.assertRegex(out.strip(), r'^[1-9][0-9]* [1-9][0-9]*$')
 
 
 if __name__ == '__main__':
