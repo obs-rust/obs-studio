@@ -1,0 +1,29 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_source_replace_missing_file": {
+      "sources": [
+        "test/cmocka/test_source_replace_missing_file.c"
+      ],
+      "libraries": [
+        "OBS::libobs",
+        "OBS::caption",
+        "Uthash::Uthash",
+        "OBS::native-test-cmocka",
+        {
+          "name": "OBS::w32-pthreads",
+          "requires": "OS_WINDOWS"
+        }
+      ]
+    }
+  },
+  "tests": {
+    "test_source_replace_missing_file": {
+      "target": "test_source_replace_missing_file",
+      "command": [
+        "${target}"
+      ],
+      "timeout_seconds": 30
+    }
+  }
+}

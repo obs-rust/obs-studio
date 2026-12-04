@@ -9,8 +9,8 @@ const REQUEST: &str = "obs_hotkeys_background_status_changed=obs_hotkeys_backgro
 #[test]
 fn canonical_hotkeys_background_status_consumers_are_switched() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let graph: serde_json::Value = serde_json::from_str(
-        &fs::read_to_string(root.join("test/cmocka/build/test-graph.json")).unwrap(),
+    let graph: serde_json::Value = obs_build::validation::graph::Graph::read_value(
+        &root.join("test/cmocka/build/test-graph.d"),
     )
     .unwrap();
     let mut consumers = Vec::new();
@@ -88,7 +88,7 @@ fn canonical_hotkeys_background_status_consumers_are_switched() {
 fn canonical_hotkeys_background_status_swap_is_registered() {
     use obs_build::validation::graph::{Graph, Source};
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let mut graph = Graph::load(&root.join("test/cmocka/build/test-graph.json")).unwrap();
+    let mut graph = Graph::load(&root.join("test/cmocka/build/test-graph.d")).unwrap();
     let c_test = "test_hotkeys_background_status_changed";
     let rust_test = "test_hotkeys_background_status_changed_rust";
     graph

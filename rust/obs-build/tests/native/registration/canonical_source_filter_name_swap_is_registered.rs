@@ -7,7 +7,7 @@ fn canonical_source_filter_name_swap_is_registered() {
     // Tier 2 is test_source_copy_filters: it compiles no copy of the C and
     // reaches get_new_filter_name() and filter_compatible() through the real
     // libobs (Rust in hybrid, the original C in the reference).
-    let mut graph = Graph::load(&root.join("test/cmocka/build/test-graph.json")).unwrap();
+    let mut graph = Graph::load(&root.join("test/cmocka/build/test-graph.d")).unwrap();
     let name = "test_source_copy_filters";
     graph.targets.retain(|key, _| key == name);
     graph.tests.retain(|key, _| key == name);

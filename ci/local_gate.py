@@ -743,6 +743,14 @@ def check_feature_sets() -> None:
     print(f"+ Cargo feature sets: {len(FEATURE_SETS)} runs, every feature built on and off", flush=True)
 
 
+def native_registration_fmt(fix: bool) -> None:
+    """Cargo fmt cannot follow the OUT_DIR include used for module discovery."""
+    directory = ROOT / "rust/obs-build/tests/native/registration"
+    sources = sorted(str(path.relative_to(ROOT)) for path in directory.rglob("*.rs"))
+    run(["soldr", "rustfmt", "--edition", "2024", "--config", "skip_children=true",
+         *([] if fix else ["--check"]), *sources], env=soldr_env())
+
+
 def lane_lint(fix: bool, *, self_tests: bool = True, clippy: bool = True) -> None:
     files = tracked_files()
     in_ci = bool(os.environ.get("GITHUB_ACTIONS"))
@@ -761,6 +769,7 @@ def lane_lint(fix: bool, *, self_tests: bool = True, clippy: bool = True) -> Non
     knowledge_lint(fix)
     cpp_lint()
     soldr_cargo(["fmt", "--all"] + ([] if fix else ["--check"]))
+    native_registration_fmt(fix)
     if clippy:
         soldr_cargo(["clippy", "--workspace", "--all-targets", "--locked", "--", "-D", "warnings"])
         for args in FEATURE_SETS:
@@ -1014,6 +1023,7 @@ def native_rust_checks() -> None:
     soldr_cargo(["test", "--workspace", "--locked"], native_linker_env())
     soldr_cargo(["clippy", "--locked", "--workspace", "--all-targets", "--", "-D", "warnings"])
     soldr_cargo(["fmt", "--all", "--check"])
+    native_registration_fmt(False)
 
 
 def lane_macos_native(fix: bool) -> None:

@@ -8,7 +8,7 @@ fn canonical_source_owners_swap_is_registered() {
     // reaches the registry through obs_register_source_owner(),
     // obs_source_get_owner_mod_name() and obs_shutdown() in the real libobs
     // (Rust in hybrid, the original C in the reference).
-    let mut graph = Graph::load(&root.join("test/cmocka/build/test-graph.json")).unwrap();
+    let mut graph = Graph::load(&root.join("test/cmocka/build/test-graph.d")).unwrap();
     let name = "test_source_owner_registry";
     graph.targets.retain(|key, _| key == name);
     graph.tests.retain(|key, _| key == name);

@@ -4,7 +4,7 @@ use super::*;
 fn canonical_scene_item_set_info2_is_registered() {
     use obs_build::validation::graph::{ConditionalValue, Graph, Requirement, Source};
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let mut graph = Graph::load(&root.join("test/cmocka/build/test-graph.json")).unwrap();
+    let mut graph = Graph::load(&root.join("test/cmocka/build/test-graph.d")).unwrap();
     let name = "test_scene_item_set_info2";
     let target = &graph.targets[name];
     assert!(matches!(target.sources.as_slice(), [Source::Path(path)]
