@@ -206,6 +206,7 @@ test_graphics_active_shader_queries
 test_graphics_alias_ordinary
 test_graphics_alias_rest
 test_graphics_blend_entrypoints
+test_graphics_device_dispatch
 test_graphics_device_identity
 test_graphics_device_load
 test_graphics_device_queries

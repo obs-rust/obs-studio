@@ -5396,6 +5396,19 @@
         }
       ]
     },
+    "test_graphics_device_dispatch": {
+      "sources": [
+        "test/cmocka/test_graphics_device_dispatch.c"
+      ],
+      "libraries": [
+        "OBS::libobs",
+        "OBS::native-test-cmocka",
+        {
+          "name": "OBS::w32-pthreads",
+          "requires": "OS_WINDOWS"
+        }
+      ]
+    },
     "test_graphics_device_identity": {
       "sources": [
         "test/cmocka/test_graphics_device_identity.c"
@@ -27187,6 +27200,12 @@
     },
     "test_graphics_alias_rest": {
       "target": "test_graphics_alias_rest",
+      "command": [
+        "${target}"
+      ]
+    },
+    "test_graphics_device_dispatch": {
+      "target": "test_graphics_device_dispatch",
       "command": [
         "${target}"
       ]
