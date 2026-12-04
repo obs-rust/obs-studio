@@ -190,11 +190,19 @@ long oracle_sceneitem_release_frees(void);
 long oracle_sceneitem_release_count(const obs_sceneitem_t *item);
 void oracle_sceneitem_release_free(obs_sceneitem_t *item);
 void oracle_sceneitem_release_original(obs_sceneitem_t *item);
+bool oracle_sceneitem_release_standin_is_static(unsigned n);
 
 /* Stand-in addresses outside any item: distinct, never dereferenced. */
 static void *standin(uintptr_t n)
 {
 	return (void *)(uintptr_t)(0x10000 + n * 0x100);
+}
+
+/* Whether stand-in `n` lies in the oracle's static storage. */
+bool oracle_sceneitem_release_standin_is_static(unsigned n)
+{
+	(void)n;
+	return false;
 }
 
 /* `fields` bits: 0 texrender, 1 show transition, 2 hide transition, 3 source,
