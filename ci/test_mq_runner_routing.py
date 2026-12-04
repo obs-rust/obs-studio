@@ -185,6 +185,30 @@ class HostedRunnerRoutingTest(unittest.TestCase):
         self.assertIn('    if: ${{ !cancelled() }}\n', caller)
         self.assertIn('      mq-heavy-labels: ${{ needs.select-push-runner.outputs.heavy-labels }}\n', caller)
 
+    def test_queue_decision_jobs_use_forge_quick_with_hosted_fallback(self):
+        expected_runner = (
+            "${{ github.event_name == 'merge_group' && vars.FORGE_QUICK_LABELS != '' && "
+            "fromJSON(vars.FORGE_QUICK_LABELS) || 'ubuntu-latest' }}"
+        )
+        allowlisted = {
+            'actions/checkout': '3d3c42e5aac5ba805825da76410c181273ba90b1',
+            'astral-sh/setup-uv': '1db35dd8eee11c5894872e0b383ae6c406cf738d',
+        }
+        for name in ('cancel-superseded', 'ci-gate'):
+            with self.subTest(job=name):
+                self.assert_runner('ci.yml', name, expected_runner)
+                job = self.job('ci.yml', name)
+                self.assertIn('    timeout-minutes: 2\n', job)
+                self.assertNotIn('container:', job)
+                self.assertNotIn('services:', job)
+                self.assertIn('filter: tree:0', job)
+                self.assertIn('version: "0.13.7"', job)
+                self.assertIn('enable-cache: false', job)
+                uses = re.findall(r'^\s+(?:- )?uses: ([^@\s]+)@(\S+)', job, re.M)
+                self.assertEqual(sorted(action for action, _ in uses), sorted(allowlisted))
+                for action, sha in uses:
+                    self.assertEqual(sha, allowlisted[action])
+
     def test_packaging_and_setup_probes_keep_2604(self):
         for workflow, names in (
             ('build-project.yaml', ('flatpak-build', 'flatpak-compiler-consumer', 'flatpak-runtime-test')),

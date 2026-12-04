@@ -322,7 +322,8 @@ class CiScopeTest(unittest.TestCase):
         routed = heavy  # the two Wine jobs are pinned hosted (#5867, test_mq_runner_routing.py)
         light = {
             "ci.yml": {
-                "cancel-superseded": "ubuntu-latest", "ci-gate": "ubuntu-latest",
+                "cancel-superseded": "${{ github.event_name == 'merge_group' && vars.FORGE_QUICK_LABELS != '' && fromJSON(vars.FORGE_QUICK_LABELS) || 'ubuntu-latest' }}",
+                "ci-gate": "${{ github.event_name == 'merge_group' && vars.FORGE_QUICK_LABELS != '' && fromJSON(vars.FORGE_QUICK_LABELS) || 'ubuntu-latest' }}",
                 "cache-janitor": "ubuntu-latest",
                 "tier2-lane-proof": "ubuntu-latest",
             },
