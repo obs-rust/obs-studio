@@ -457,6 +457,8 @@ dependencies = [
  "obs-media-io",
  "obs-missing-files",
  "obs-output",
+ "obs-output-filename",
+ "obs-output-filename-ffi",
  "obs-properties",
  "obs-scene",
  "obs-source",
@@ -653,6 +655,7 @@ dependencies = [
  "obs-exit-watchdog",
  "obs-fallback-warning",
  "obs-gpu-status",
+ "obs-output-filename-ffi",
 ]
 
 [[package]]
@@ -664,6 +667,7 @@ dependencies = [
  "obs-dock-layout",
  "obs-exit-watchdog",
  "obs-fallback-warning",
+ "obs-output-filename",
 ]
 
 [[package]]
@@ -750,6 +754,17 @@ version = "0.1.0"
 dependencies = [
  "obs-media-io",
  "obs-util",
+]
+
+[[package]]
+name = "obs-output-filename"
+version = "0.1.0"
+
+[[package]]
+name = "obs-output-filename-ffi"
+version = "0.1.0"
+dependencies = [
+ "obs-output-filename",
 ]
 
 [[package]]

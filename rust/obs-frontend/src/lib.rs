@@ -17,3 +17,6 @@ pub use obs_exit_watchdog::ffi as exit_watchdog;
 pub use obs_fallback_warning::ffi as fallback_warning;
 /// GPU acceleration status (#846): `frontend/utility/obs-gpu-status.h`.
 pub use obs_gpu_status::ffi as gpu_status;
+/// The output file names (#6114): `frontend/utility/output-filename-format.h`
+/// and `frontend/utility/output-filename-reserve.h`.
+pub use obs_output_filename_ffi::ffi as output_filename;

@@ -91,6 +91,7 @@ rust/obs-mcp-module/src/platform/mod.rs # Control transport/platform selector; n
 rust/obs-mcp/src/platform/mod.rs # Control transport/platform selector; native module ABI requires cross-platform checks (#4448).
 rust/obs-media-io/src/platform/mod.rs
 rust/obs-nvenc/src/platform/mod.rs
+rust/obs-output-filename/src/platform/mod.rs # new crate's platform boundary (#6114)
 rust/obs-preflight/src/platform/mod.rs
 rust/obs-scene/src/platform/mod.rs
 rust/obs-source/src/platform/mod.rs

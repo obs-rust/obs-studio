@@ -40,7 +40,12 @@
     "test_output_filename_reserve": {
       "sources": [
         "test/cmocka/test_output_filename_reserve.c",
-        "frontend/utility/output-filename-reserve.c.h",
+        {
+          "path": "frontend/utility/output-filename-reserve.c.h",
+          "requires": {
+            "not": "HAVE_LIBOBS_RUST_STATIC"
+          }
+        },
         {
           "path": "plugins/obs-ffmpeg/obs-ffmpeg-mux.c.h",
           "requires": {
@@ -67,6 +72,10 @@
       "libraries": [
         "OBS::libobs",
         "OBS::native-test-cmocka",
+        {
+          "name": "libobs_rust-static",
+          "requires": "HAVE_LIBOBS_RUST_STATIC"
+        },
         {
           "name": "FFmpeg::avformat",
           "requires": {

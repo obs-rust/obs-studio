@@ -19,6 +19,10 @@ pub use obs_hotkey::ffi as hotkey_ffi;
 pub use obs_media_io::ffi as media_io_ffi;
 pub use obs_missing_files::ffi as missing_files_ffi;
 pub use obs_output::ffi as output_ffi;
+/// The frontend's output file names (#6114). Their C symbols are in
+/// `libobs/cmake/rust-hidden.d/obs-output-filename-mod.txt`: the frontend owns
+/// them, and the unchanged Tier 2 C tests reach them through this archive.
+pub use obs_output_filename_ffi::ffi as output_filename_ffi;
 pub use obs_properties::ffi as properties_ffi;
 pub use obs_scene::ffi as scene_ffi;
 pub use obs_source::ffi as source_ffi;
