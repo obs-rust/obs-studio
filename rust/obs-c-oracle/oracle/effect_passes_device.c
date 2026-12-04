@@ -1,9 +1,10 @@
 /* Test-only stand-in for the graphics functions effect-passes.c.h calls:
  * gs_load_vertexshader, gs_load_pixelshader, gs_shader_set_val,
  * gs_shader_set_next_sampler, gs_shader_get_param_info,
- * gs_shader_set_texture and gs_get_effect (the Rust shim's
- * obs_graphics_set_cur_effect is the adapter, which oracle/image_file.c
- * builds into the test binary). Each
+ * gs_shader_set_texture (the Rust shim's obs_graphics_set_cur_effect is the
+ * adapter, which oracle/image_file.c builds into the test binary).
+ * gs_get_effect is the Rust device-dispatch shim now; this file points the
+ * shared thread-local context at the subsystem under test. Each
  * call is recorded as a line, so the C oracle and the shim can be compared
  * call by call. Shaders, shader parameters, samplers and textures are tags
  * (small integers as pointers); a shader parameter tag of 100 or more is a
@@ -83,11 +84,6 @@ void gs_shader_set_texture(gs_sparam_t *param, gs_texture_t *val)
 	passes_record("set_texture %u %u", PASSES_TAG(param), PASSES_TAG(val));
 }
 
-gs_effect_t *gs_get_effect(void)
-{
-	return passes_graphics ? passes_graphics->cur_effect : NULL;
-}
-
 /* The layout of struct gs_shader_param_info, for the shim's mirror. */
 size_t oracle_passes_shader_param_info_layout(size_t which);
 size_t oracle_passes_shader_param_info_layout(size_t which)
@@ -122,9 +118,16 @@ void oracle_passes_graphics_free(graphics_t *graphics)
 	bfree(graphics);
 }
 
+void oracle_graphics_set_context_override(graphics_t *graphics);
+void oracle_graphics_clear_context_override(void);
+
 void oracle_passes_set_graphics(graphics_t *graphics)
 {
 	passes_graphics = graphics;
+	if (graphics)
+		oracle_graphics_set_context_override(graphics);
+	else
+		oracle_graphics_clear_context_override();
 }
 
 void *oracle_passes_cur_effect(graphics_t *graphics)

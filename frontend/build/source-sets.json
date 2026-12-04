@@ -76,7 +76,9 @@
     "plugin-manager/PluginManager.hpp",
     "build/frontend.plugin-manager-pluginmanagerwindow+.hpp.cpp",
     "plugin-manager/PluginManagerWindow.hpp",
-    "plugin-manager/PluginModuleLoader.hpp"
+    "plugin-manager/PluginModuleLoader.hpp",
+    "build/frontend.plugin-manager-sourceprofilerpage+.hpp.cpp",
+    "plugin-manager/SourceProfilerPage.hpp"
   ],
   "RESTREAM": [
     "build/frontend.restream+.hpp.cpp",
@@ -409,6 +411,8 @@
     "utility/studio-mode-swap.h",
     "build/frontend.utility-tbar-position+.h.c",
     "utility/tbar-position.h",
+    "build/frontend.utility-source-profiler-vendor+.h.c",
+    "utility/source-profiler-vendor.h",
     "build/frontend.utility-transform-clipboard+.h.c",
     "utility/transform-clipboard.h",
     "build/frontend.utility-visibility-transition+.h.c",

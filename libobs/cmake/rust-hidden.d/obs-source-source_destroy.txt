@@ -1,0 +1,4 @@
+# obs-source-destroy.c.h (#5998): obs_source_destroy(), the destroy callback
+# of a source's context control. Declared in obs-internal.h without EXPORT,
+# so the shim stays hidden.
+obs_source_destroy

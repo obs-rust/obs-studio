@@ -6,6 +6,8 @@
 //! ([`texture_planar_creators`]), and `indexbuffer-create.c.h`, the index
 //! buffer create ([`indexbuffer_create`]), and `present-entrypoints.c.h`,
 //! the frame and present calls ([`present_entrypoints`]), and
+//! `viewport-entrypoints.c.h`, the viewport, scissor and projection calls
+//! ([`viewport_entrypoints`]), and
 //! `raster-state-entrypoints.c.h`, the cull and colour calls
 //! ([`raster_entrypoints`]), and `graphics-perspective.c.h`, the
 //! perspective frustum ([`perspective`]), and `state-blend-setters.c.h`, the blend
@@ -49,6 +51,7 @@ pub mod blend_entrypoints;
 pub mod bounds;
 pub mod cubetexture_access;
 pub mod depth_dispatch;
+pub mod device_dispatch;
 pub mod device_identity;
 pub mod device_load;
 pub mod device_queries;
@@ -65,6 +68,7 @@ pub mod ffi;
 pub mod gif;
 pub mod gif_blocks;
 pub mod gif_frame;
+pub mod gpu_metadata;
 pub mod image_decode;
 pub mod image_file;
 pub mod image_init;
@@ -124,4 +128,5 @@ pub mod vertexbuffer_access;
 pub mod vertexbuffer_create;
 pub mod vertexbuffer_destroy;
 pub mod viewport;
+pub mod viewport_entrypoints;
 pub mod voltexture_metadata;

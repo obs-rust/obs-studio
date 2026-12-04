@@ -12,7 +12,9 @@ gs_texture_t *gs_texture_create_from_iosurface(void *iosurf)
 	if (!graphics->exports.device_texture_create_from_iosurface)
 		return NULL;
 
-	return graphics->exports.device_texture_create_from_iosurface(graphics->device, iosurf);
+	/* Imported: 0 bytes in the source profiler's GPU memory table (#6087). */
+	return gs_memory_counted(graphics,
+				 graphics->exports.device_texture_create_from_iosurface(graphics->device, iosurf), 0);
 }
 
 bool gs_texture_rebind_iosurface(gs_texture_t *texture, void *iosurf)
@@ -42,7 +44,9 @@ gs_texture_t *gs_texture_open_shared(uint32_t handle)
 		return NULL;
 
 	if (graphics->exports.device_texture_open_shared)
-		return graphics->exports.device_texture_open_shared(graphics->device, handle);
+		return gs_memory_counted(graphics,
+					 graphics->exports.device_texture_open_shared(graphics->device, handle),
+					 0); /* imported, #6087 */
 	return NULL;
 }
 

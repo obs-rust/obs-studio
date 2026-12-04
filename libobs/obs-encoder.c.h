@@ -20,8 +20,6 @@
 #define encoder_active(encoder) os_atomic_load_bool(&encoder->active)
 #define set_encoder_active(encoder, val) os_atomic_set_bool(&encoder->active, val)
 
-#define get_weak(encoder) ((obs_weak_encoder_t *)encoder->context.control)
-
 static void encoder_set_video(obs_encoder_t *encoder, video_t *video);
 
 struct obs_encoder_info *find_encoder(const char *id)
@@ -71,6 +69,11 @@ static struct obs_encoder *create_encoder(const char *id, enum obs_encoder_type 
 	/* The created type's module: a later reroute keeps it (#5879). */
 	if (ei)
 		encoder->context.owner = obs_encoder_get_module(ei->id);
+
+	/* The source profiler knows an encoder by its serial number, not its
+	 * address, which a new encoder can reuse (#6046). */
+	static volatile long encoder_serials = 0;
+	encoder->profiler_serial = (uint64_t)(unsigned long)os_atomic_inc_long(&encoder_serials);
 
 	obs_context_init_control(&encoder->context, encoder, (obs_destroy_cb)obs_encoder_destroy);
 	obs_context_data_insert(&encoder->context, &obs->data.encoders_mutex, &obs->data.first_encoder);
@@ -481,7 +484,10 @@ void obs_encoder_update(obs_encoder_t *encoder, obs_data_t *settings)
 		return;
 
 	if (!encoder_active(encoder)) {
+		/* Timed for the source profiler (#6085) */
+		const uint64_t start = obs_settings_profiler_begin();
 		encoder->info.update(encoder->context.data, encoder->context.settings);
+		obs_encoder_settings_profiler_end(encoder, SOURCE_PROFILER_SETTINGS_UPDATE, start);
 		return;
 	}
 
@@ -1105,7 +1111,11 @@ bool do_encode(struct obs_encoder *encoder, struct encoder_frame *frame, const u
 
 	if (encoder->reconfigure_requested) {
 		encoder->reconfigure_requested = false;
+		/* Timed for the source profiler (#6085), outside the encode
+		 * time */
+		const uint64_t start = obs_settings_profiler_begin();
 		encoder->info.update(encoder->context.data, encoder->context.settings);
+		obs_encoder_settings_profiler_end(encoder, SOURCE_PROFILER_SETTINGS_UPDATE, start);
 	}
 
 	struct obs_encoder_packet_timebase timebase = obs_encoder_packet_ts_timebase(
@@ -1120,7 +1130,9 @@ bool do_encode(struct obs_encoder *encoder, struct encoder_frame *frame, const u
 	fer_ts = os_gettime_ns();
 
 	profile_start(encoder->profile_encoder_encode_name);
+	const uint64_t profiler_start = obs_encoder_profiler_begin();
 	success = encoder->info.encode(encoder->context.data, frame, &pkt, &received);
+	obs_encoder_profiler_end(encoder, profiler_start);
 	profile_end(encoder->profile_encoder_encode_name);
 
 	/* Generate and enqueue the frame timing metrics, namely
@@ -1487,42 +1499,31 @@ end:
 	profile_end(receive_audio_name);
 }
 
-void obs_encoder_release(obs_encoder_t *encoder)
+/* The source profiler's walk of the encoder list (#6046): under
+ * encoders_mutex, without a reference. obs_encoder_destroy() takes an
+ * encoder off the list (obs_context_data_free()) only after its plugin's
+ * destroy, so every encoder seen here is whole. Each read puts the slowest
+ * call back to 0. */
+void obs_encoder_profiler_enum(void (*cb)(void *param, const struct obs_encoder_profiler_info *info), void *param)
 {
-	if (!encoder)
-		return;
-
-	obs_weak_encoder_t *control = get_weak(encoder);
-	if (obs_ref_release(&control->ref)) {
-		// The order of operations is important here since
-		// get_context_by_name in obs.c relies on weak refs
-		// being alive while the context is listed
-		obs_encoder_destroy(encoder);
-		obs_weak_encoder_release(control);
+	pthread_mutex_lock(&obs->data.encoders_mutex);
+	/* context is an encoder's first member: next points at the next encoder */
+	for (struct obs_encoder *encoder = obs->data.first_encoder; encoder;
+	     encoder = (struct obs_encoder *)encoder->context.next) {
+		const obs_module_t *owner = obs_context_owner(&encoder->context);
+		const struct obs_encoder_profiler_info info = {
+			.serial = encoder->profiler_serial,
+			.name = encoder->context.name,
+			.plugin = owner ? owner->mod_name : NULL,
+			.video = encoder->info.type == OBS_ENCODER_VIDEO,
+			.ns = (uint32_t)os_atomic_load_long(&encoder->profiler_ns),
+			.calls = (uint32_t)os_atomic_load_long(&encoder->profiler_calls),
+			.max_ns = (uint32_t)os_atomic_exchange_long(&encoder->profiler_max_ns, 0),
+		};
+		cb(param, &info);
 	}
+	pthread_mutex_unlock(&obs->data.encoders_mutex);
 }
-
-obs_encoder_t *obs_encoder_get_ref(obs_encoder_t *encoder)
-{
-	if (!encoder)
-		return NULL;
-
-	return obs_weak_encoder_get_encoder(get_weak(encoder));
-}
-
-obs_encoder_t *obs_weak_encoder_get_encoder(obs_weak_encoder_t *weak)
-{
-	if (!weak)
-		return NULL;
-
-	if (obs_weak_ref_get_ref(&weak->ref))
-		return weak->encoder;
-
-	return NULL;
-}
-
-/* File-local macros: keep them out of the next source of a unity build. */
-#undef get_weak
 
 /* File-local macros (BUILD.md): out of the next file in the unity group. */
 #undef encoder_active

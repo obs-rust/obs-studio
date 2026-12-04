@@ -12,6 +12,11 @@ struct SimpleOutput : BasicOutputHandler {
 
 	std::string videoEncoder;
 	std::string videoQuality;
+	/* The StreamEncoder the streaming encoder object was built from. A
+	 * profile change while OBS runs applies at the next start (#6091). */
+	std::string streamEncoder;
+	/* The live value already reported as waiting for a restart. */
+	std::string warnedStreamEncoder;
 	bool usingRecordingPreset = false;
 	bool recordingConfigured = false;
 	bool ffmpegOutput = false;

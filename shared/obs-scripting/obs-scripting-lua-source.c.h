@@ -17,6 +17,9 @@
 
 #include "shared/obs-scripting/build/obs-scripting-lua.pch.h"
 
+/* Defined in libobs, declared off its public header (#5906). */
+extern void obs_register_source_owner(const char *type_id, const char *owner);
+
 /* ========================================================================= */
 
 static inline const char *get_table_string_(lua_State *script, int idx, const char *name, const char *func)
@@ -682,6 +685,16 @@ static int obs_lua_register_source(lua_State *script)
 		info.get_defaults2 = obs_lua_source_get_defaults;
 		obs_register_source(&info);
 		obs_module_add_source(obs_current_module(), info.id);
+
+		/* Name the script in the source profiler instead of
+		 * frontend-tools, which owns the module list entry (#5906). */
+		if (current_lua_script && current_lua_script->base.file.array[0]) {
+			struct dstr owner = {0};
+			dstr_cat(&owner, "script ");
+			dstr_cat(&owner, current_lua_script->base.file.array);
+			obs_register_source_owner(info.id, owner.array);
+			dstr_free(&owner);
+		}
 
 		pthread_mutex_lock(&lua_source_def_mutex);
 		v = info.type_data;

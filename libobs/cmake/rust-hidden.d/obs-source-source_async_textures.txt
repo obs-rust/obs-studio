@@ -1,0 +1,8 @@
+# obs-source-async-textures.c.h (#5948): what obs_source_update_async_video(),
+# the deinterlace update, obs_source_set_video_frame_internal() and
+# obs_source_show_preloaded_video() run to upload an async frame into the
+# source's textures, with their update_async_texrender() and
+# upload_raw_frame() steps. Declared in obs-internal.h without EXPORT, so the
+# shims stay hidden.
+update_async_texture
+update_async_textures

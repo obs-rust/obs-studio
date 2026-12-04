@@ -4,7 +4,8 @@ Extend obs-mcp; preserve existing tool names, successful text/image payloads,
 headless stdio and the unchanged C++ obs-websocket plugin. New tools use
 `domain_verb`: `vcam_start`, `vcam_stop`, `vcam_status`, `vmic_status`,
 `media_restart`, `media_status`, `stats_get`, `stats_reset`, `wait_for`,
-`pipeline_dump`.
+`pipeline_dump`, `profiler_start`, `profiler_stop`, `profiler_status`,
+`profiler_results`.
 
 ## Contract
 
@@ -26,13 +27,23 @@ Read operations have readOnlyHint; start/stop are idempotent.
 `wait_for {condition, timeout_ms}` first checks, then waits within the deadline;
 it returns {satisfied, elapsed_ms, last_value}. Condition is a typed enum:
 OutputState {output,state}, SourceActive {name}, MediaState {name,state},
-StatAtMost {metric,value}. Start accepts optional wait for bounded auto-wait.
+StatAtMost {metric,value}, ProfilerRunEnded {}. Start accepts optional wait for bounded auto-wait.
 Media uses obs_source_media_*; vcam uses virtualcam_output and its private
 proc_handler. stats_get reports per-stage render/vcam/vmic {live,
 latency_min_ns, latency_max_ns, frames_total, frames_dropped, xruns}, render
 counters and {av_offset_ms, measured_from}. Unmeasured values remain unavailable;
 queue estimates never masquerade as end-to-end measurements. stats_reset defines
 a new counter baseline. pipeline_dump reports the current graph.
+
+## Source profiler runs
+
+`profiler_start {gpu, seconds}` (defaults false and 0, which runs until
+`profiler_stop`), `profiler_stop`, `profiler_status` and `profiler_results`
+call libobs's global run procs (#5939, `docs/source-profiler.md`) and return
+typed values parsed from their JSON. A duration without a frame rate is 207.
+A run longer than `wait_for`'s limit is a start, `wait_for
+{"condition":{"type":"profiler_run_ended"}}` until it is satisfied, then the
+results (#5944).
 
 ## Attachment
 

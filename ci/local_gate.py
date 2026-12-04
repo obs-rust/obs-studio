@@ -211,9 +211,9 @@ def soldr_cargo(args: list[str], extra_env: dict[str, str] | None = None) -> Non
 def native_linker_env() -> dict[str, str]:
     """Link the Linux host's Rust test binaries with reld (forge-ci/reld, #5843).
 
-    soldr 0.9.59 fetches reld 0.2.3 on first use. Its native ELF engine links
+    soldr 0.9.65 fetches reld 0.2.3 on first use. Its native ELF engine links
     the 189 MB obs-tests-core binary in 0.9 s (0.1 s CPU) against rust-lld's
-    2.6 s (2.3 s CPU). This covers the native Linux build only. Since 0.9.59
+    2.6 s (2.3 s CPU). This covers the native Linux build only. Since 0.9.58
     soldr also honours `SOLDR_LINKER=reld` for Windows MSVC and, on glibc
     >= 2.39 hosts, installs reld's in-process COFF engine (libllvm_ld.so;
     forge-ci/soldr#4281), but this gate does not select it for cross links.
@@ -304,6 +304,12 @@ def self_test() -> None:  # noqa: C901
     164 s of ./lint (#949). Each file's result prints as it finishes;
     failures are repeated with their full output at the end.
     """
+    if os.name == "nt":
+        # The ci/ self-tests are POSIX-only: several shell out to `sh` stubs,
+        # and the one that stubs `gh` falls through to the real binary here,
+        # which filed live issues (#5970). The Checks job runs them on Linux.
+        print("+ ci/ self-tests: skipped on Windows (POSIX-only; #5970)", flush=True)
+        return
     if os.environ.get("OBS_GATE_SKIP_SELF_TEST") == "1":
         # Only the tests that need this runner's soldr; the rest run in ci-self-test.
         print("+ ci/ self-tests: soldr-dependent only (OBS_GATE_SKIP_SELF_TEST=1; the Checks job runs the rest)", flush=True)
@@ -447,7 +453,24 @@ def gersemi(files: list[str], fix: bool) -> None:
     ]
     exe = uvx_tool(GERSEMI, "gersemi")
     print(f"+ gersemi {'-i' if fix else '-c'} <{len(sources)} files>", flush=True)
-    subprocess.run([exe, "-i" if fix else "-c", "--no-cache", *sources], cwd=ROOT, check=True)
+
+    def one(chunk: list[str]) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            [exe, "-i" if fix else "-c", "--no-cache", *chunk],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+        )
+
+    # Batched like clang-format: a Windows command line stops near 32 KiB, and
+    # the whole CMake tree is 1300+ paths when the gate itself changed (#5970).
+    with ThreadPoolExecutor(max_workers=os.cpu_count() or 4) as pool:
+        results = list(pool.map(one, batches(sources, 50)))
+    failed = [r for r in results if r.returncode != 0]
+    for r in failed:
+        sys.stderr.write(r.stderr)
+    if failed:
+        sys.exit("local_gate: gersemi check failed (fix with: uv run ci/local_gate.py --lane lint --fix)")
 
 
 def ruff_ratchet(files: list[str]) -> None:
@@ -720,6 +743,14 @@ def check_feature_sets() -> None:
     print(f"+ Cargo feature sets: {len(FEATURE_SETS)} runs, every feature built on and off", flush=True)
 
 
+def native_registration_fmt(fix: bool) -> None:
+    """Cargo fmt cannot follow the OUT_DIR include used for module discovery."""
+    directory = ROOT / "rust/obs-build/tests/native/registration"
+    sources = sorted(str(path.relative_to(ROOT)) for path in directory.rglob("*.rs"))
+    run(["soldr", "rustfmt", "--edition", "2024", "--config", "skip_children=true",
+         *([] if fix else ["--check"]), *sources], env=soldr_env())
+
+
 def lane_lint(fix: bool, *, self_tests: bool = True, clippy: bool = True) -> None:
     files = tracked_files()
     in_ci = bool(os.environ.get("GITHUB_ACTIONS"))
@@ -738,6 +769,7 @@ def lane_lint(fix: bool, *, self_tests: bool = True, clippy: bool = True) -> Non
     knowledge_lint(fix)
     cpp_lint()
     soldr_cargo(["fmt", "--all"] + ([] if fix else ["--check"]))
+    native_registration_fmt(fix)
     if clippy:
         soldr_cargo(["clippy", "--workspace", "--all-targets", "--locked", "--", "-D", "warnings"])
         for args in FEATURE_SETS:
@@ -991,6 +1023,7 @@ def native_rust_checks() -> None:
     soldr_cargo(["test", "--workspace", "--locked"], native_linker_env())
     soldr_cargo(["clippy", "--locked", "--workspace", "--all-targets", "--", "-D", "warnings"])
     soldr_cargo(["fmt", "--all", "--check"])
+    native_registration_fmt(False)
 
 
 def lane_macos_native(fix: bool) -> None:

@@ -10,14 +10,20 @@ When a CI runner dies, the job stays `in_progress` until its
 bounds at about 2x the measured duration: Fast Gate (`rust-tests-linux`) 20;
 `rust-tests-windows` 30 / `rust-tests-macos` 25; `rust-tier2-windows` 25 /
 `rust-tier2-macos` 25. The macOS Tier 2 lane grew to 17-24 min and timed out
-on master at 25, so the same 2x rule now sets it at 45 (#5415). The Windows
+on master at 25, so the same 2x rule set it at 45 (#5415); since #5848 `rust-tier2-macos`
+is run-only (2.8 min measured, 30 minutes) and the nightly `rust-tier2-macos-asan` keeps the 45. The Windows
 Tier 2 lane grew to 15-24.5 min and was cancelled at 25 in merge groups while
 its required Cargo-native ABI tests still passed, so 2x sets it at 40 (#5608).
 """
 
 from __future__ import annotations
 
+import os
 import re
+import subprocess
+import tempfile
+import textwrap
+import time
 import unittest
 from pathlib import Path
 
@@ -43,9 +49,53 @@ class JobTimeoutTest(unittest.TestCase):
     def setUp(self):
         self.text = WORKFLOW.read_text(encoding="utf-8")
 
-    def test_fast_gate_times_out_at_20(self):
-        """Fast Gate (`rust-tests-linux`) runs 7.7-11.3 min; 2x is 20 (#2593 A)."""
-        self.assertEqual(timeout_line(job_block(self.text, "rust-tests-linux")), "20")
+    def test_fast_gate_has_hosted_20m_bound_dell_headroom_and_soft_budget(self):
+        """Fast Gate keeps 20m on hosted runners (#2593 A) and gives Dell/self-hosted
+        runs 35m headroom with a 20m (1200s) soft-budget ::warning::."""
+        block = job_block(self.text, "rust-tests-linux")
+        self.assertEqual(
+            timeout_line(block),
+            "${{ inputs.mq-heavy-labels != '' && 35 || 20 }}",
+        )
+        self.assertIn("FAST_GATE_START_EPOCH=$(date +%s)", block)
+        self.assertLess(
+            block.index("FAST_GATE_START_EPOCH=$(date +%s)"),
+            block.index("actions/checkout@"),
+        )
+        step = block.split("      - name: Check Fast Gate Soft Budget ⏱️\n", 1)[1]
+        self.assertIn("        if: always()\n", step)
+        run = re.search(r"^        run: \|\n((?:          [^\n]*\n|\n)*)", step, re.M)
+        self.assertIsNotNone(run)
+        script = textwrap.dedent(run.group(1))
+        now = int(time.time())
+        with tempfile.TemporaryDirectory() as tmp:
+            summary = Path(tmp) / "summary.md"
+            fast = subprocess.run(
+                ["bash", "--noprofile", "--norc", "-e", "-o", "pipefail", "-c", script],
+                env={**os.environ, "FAST_GATE_START_EPOCH": str(now - 300), "GITHUB_STEP_SUMMARY": str(summary)},
+                capture_output=True, text=True, timeout=10, check=False,
+            )
+            self.assertEqual(fast.returncode, 0, fast.stderr)
+            self.assertNotIn("::warning::", fast.stdout)
+            self.assertIn("Fast Gate elapsed:", summary.read_text(encoding="utf-8"))
+
+            summary.write_text("", encoding="utf-8")
+            slow = subprocess.run(
+                ["bash", "--noprofile", "--norc", "-e", "-o", "pipefail", "-c", script],
+                env={**os.environ, "FAST_GATE_START_EPOCH": str(now - 1300), "GITHUB_STEP_SUMMARY": str(summary)},
+                capture_output=True, text=True, timeout=10, check=False,
+            )
+            self.assertEqual(slow.returncode, 0, slow.stderr)
+            self.assertIn("::warning::Fast Gate exceeded 20m soft budget", slow.stdout)
+            self.assertIn("Fast Gate elapsed:", summary.read_text(encoding="utf-8"))
+
+            unset = subprocess.run(
+                ["bash", "--noprofile", "--norc", "-e", "-o", "pipefail", "-c", script],
+                env={k: v for k, v in os.environ.items() if k != "FAST_GATE_START_EPOCH"},
+                capture_output=True, text=True, timeout=10, check=False,
+            )
+            self.assertEqual(unset.returncode, 0, unset.stderr)
+            self.assertEqual(unset.stdout, "")
 
     def test_rust_tests_time_out_per_os(self):
         """`rust-tests` runs 9-14.3 min; macos-26 25, windows 30 (#2593 A)."""
@@ -56,9 +106,13 @@ class JobTimeoutTest(unittest.TestCase):
         """`rust-tier2-windows` runs 15-24.5 min and was cancelled at 25 in merge groups; 2x is 40 (#5608)."""
         self.assertEqual(timeout_line(job_block(self.text, "rust-tier2-windows")), "40")
 
-    def test_rust_tier2_macos_times_out_at_45(self):
-        """`rust-tier2-macos` runs 17-24 min and timed out at 25 on master; 2x is 45 (#5415)."""
-        self.assertEqual(timeout_line(job_block(self.text, "rust-tier2-macos")), "45")
+    def test_rust_tier2_macos_is_run_only_with_a_short_timeout(self):
+        """`rust-tier2-macos` only executes the Linux bundle: measured 2.8 min, 30 is 10x (#5848)."""
+        self.assertEqual(timeout_line(job_block(self.text, "rust-tier2-macos")), "30")
+
+    def test_rust_tier2_macos_asan_keeps_the_native_build_timeout_of_45(self):
+        """The nightly ASan job still builds libobs natively: the old lane ran 17-24 min, 2x is 45 (#5415)."""
+        self.assertEqual(timeout_line(job_block(self.text, "rust-tier2-macos-asan")), "45")
 
 
 class Tier2AptTimeoutTest(unittest.TestCase):

@@ -214,6 +214,39 @@ gs_effect_t *obs_load_effect(gs_effect_t **effect, const char *file)
 	return *effect;
 }
 
+/* The source profiler's GPU memory table (#6087): the source whose callback
+ * runs on this thread owns what the callback makes. None is libobs itself
+ * (core): canvases, mixes, outputs, encoders, the frontend. */
+static THREAD_LOCAL obs_source_t *gpu_owner = NULL;
+
+obs_source_t *obs_gpu_owner_push(obs_source_t *source)
+{
+	obs_source_t *previous = gpu_owner;
+	gpu_owner = source;
+	return previous;
+}
+
+void obs_gpu_owner_pop(obs_source_t *previous)
+{
+	gpu_owner = previous;
+}
+
+static void gpu_memory_created(const void *resource, uint64_t bytes)
+{
+	const obs_source_t *owner = gpu_owner;
+
+	if (owner)
+		source_profiler_gpu_create(resource, owner, owner->context.name, obs_source_get_owner_mod_name(owner),
+					   bytes);
+	else
+		source_profiler_gpu_create(resource, NULL, NULL, NULL, bytes);
+}
+
+static const struct gs_memory_hook gpu_memory_hook = {
+	.created = gpu_memory_created,
+	.destroyed = source_profiler_gpu_destroy,
+};
+
 static const char *shader_comp_name = "shader compilation";
 static const char *obs_init_graphics_name = "obs_init_graphics";
 static int obs_init_graphics(struct obs_video_info *ovi)
@@ -240,6 +273,10 @@ static int obs_init_graphics(struct obs_video_info *ovi)
 			return OBS_VIDEO_FAIL;
 		}
 	}
+
+	/* From here on libobs reports its GPU resources (#6087); the ones
+	 * gs_create() made are never counted. */
+	video->graphics->memory_hook = &gpu_memory_hook;
 
 	/* The levels obs_get_video_sdr_white_level() and
 	 * obs_get_video_hdr_nominal_peak_level() report until
@@ -923,9 +960,56 @@ static const char *obs_signals[] = {
 
 	"void core_video_release()",
 	"void video_reset()",
+	/* A timed source profiler run ended (#5939) */
+	"void source_profiler_run_finished()",
 
 	NULL,
 };
+
+/* The source profiler's run procs on the global proc handler (#5939), for
+ * obs-websocket vendor requests, obs-mcp and the frontend */
+static void proc_source_profiler_run_start(void *data, calldata_t *cd)
+{
+	UNUSED_PARAMETER(data);
+	const bool gpu = calldata_bool(cd, "gpu");
+	const long long seconds = calldata_int(cd, "seconds");
+	const uint32_t s = seconds < 0 ? 0 : seconds > UINT32_MAX ? UINT32_MAX : (uint32_t)seconds;
+	calldata_set_bool(cd, "started", source_profiler_run_start(gpu, s));
+}
+
+static void proc_source_profiler_run_stop(void *data, calldata_t *cd)
+{
+	UNUSED_PARAMETER(data);
+	UNUSED_PARAMETER(cd);
+	source_profiler_run_stop();
+}
+
+static void proc_source_profiler_run_status(void *data, calldata_t *cd)
+{
+	UNUSED_PARAMETER(data);
+	char *json = source_profiler_run_status_json();
+	calldata_set_string(cd, "json", json);
+	bfree(json);
+}
+
+static void proc_source_profiler_run_results(void *data, calldata_t *cd)
+{
+	UNUSED_PARAMETER(data);
+	char *json = source_profiler_run_results_json();
+	calldata_set_string(cd, "json", json);
+	bfree(json);
+}
+
+static void add_source_profiler_procs(proc_handler_t *procs)
+{
+	proc_handler_add(procs, "void source_profiler_run_start(in bool gpu, in int seconds, out bool started)",
+			 proc_source_profiler_run_start, NULL);
+	proc_handler_add(procs, "void source_profiler_run_stop()", proc_source_profiler_run_stop, NULL);
+	proc_handler_add(procs, "void source_profiler_run_status(out string json)", proc_source_profiler_run_status,
+			 NULL);
+	proc_handler_add(procs, "void source_profiler_run_results(out string json)", proc_source_profiler_run_results,
+			 NULL);
+}
 
 static inline bool obs_init_handlers(void)
 {
@@ -936,6 +1020,7 @@ static inline bool obs_init_handlers(void)
 	obs->procs = proc_handler_create();
 	if (!obs->procs)
 		return false;
+	add_source_profiler_procs(obs->procs);
 
 	return signal_handler_add_array(obs->signals, obs_signals);
 }
@@ -1147,6 +1232,10 @@ char *obs_find_data_file(const char *file)
 }
 
 static const char *obs_startup_name = "obs_startup";
+/* The source profiler for the properties field adapters (#6085) */
+static const struct obs_settings_profiler_hook settings_profiler_hook = {source_profiler_measures_filters,
+									 source_profiler_settings_call};
+
 bool obs_startup(const char *locale, const char *module_config_path, profiler_name_store_t *store)
 {
 	bool success;
@@ -1159,6 +1248,9 @@ bool obs_startup(const char *locale, const char *module_config_path, profiler_na
 	}
 
 	obs_host_startup();
+	obs_source_properties_fields_set_profiler(&settings_profiler_hook);
+	obs_encoder_properties_fields_set_profiler(&settings_profiler_hook);
+	obs_output_properties_fields_set_profiler(&settings_profiler_hook);
 
 	success = obs_init(locale, module_config_path, store);
 	profile_end(obs_startup_name);
@@ -1273,6 +1365,8 @@ void obs_shutdown(void)
 		bfree(obs->disabled_modules.array[i]);
 	}
 	da_free(obs->disabled_modules);
+
+	obs_source_owners_free();
 
 	if (obs->name_store_owned)
 		profiler_name_store_free(obs->name_store);

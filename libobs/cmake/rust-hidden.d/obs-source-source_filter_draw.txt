@@ -1,0 +1,5 @@
+# obs-source-filter-draw.c.h (#5909): the two filter-end draws, which
+# obs-source-process-filter-end-fields.c.h calls inside libobs. Declared
+# there without EXPORT, so the shims stay hidden.
+obs_source_process_filter_end_render_bypass
+obs_source_process_filter_end_render_tex

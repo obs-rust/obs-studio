@@ -130,6 +130,10 @@ static bool ignore_audio(obs_source_t *source, size_t channels, size_t sample_ra
 		return false;
 	}
 
+	/* The source profiler's audio counters (#5996) */
+	if (step.dropped || step.warn)
+		obs_source_audio_count_ignored(source, step.dropped, step.warn);
+
 	if (step.buffered) {
 #if DEBUG_LAGGED_AUDIO == 1
 		blog(LOG_DEBUG, "[src: %s] ignored %" PRIu64 "/%" PRIu64 " samples", name, (uint64_t)step.dropped,
@@ -158,6 +162,8 @@ static inline void discard_audio(struct obs_core_audio *audio, obs_source_t *sou
 	struct obs_audio_input in = audio_input(source);
 	struct obs_audio_discard_step step =
 		obs_audio_discard_tick(&in, source->info.audio_render != NULL, channels, sample_rate, ts);
+	/* The source profiler's snapshot of the buffered audio (#5996) */
+	obs_source_audio_count_queue(source, source->audio_input_buf[0].size / sizeof(float));
 	/* debug assert only */
 	UNUSED_PARAMETER(audio);
 
@@ -247,15 +253,17 @@ static void set_fixed_audio_buffering(struct obs_core_audio *audio, size_t sampl
 	     (int)step.total_ms);
 }
 
-static void add_audio_buffering(struct obs_core_audio *audio, size_t sample_rate, struct ts_info *ts, uint64_t min_ts,
-				const char *buffering_name)
+/* The ms of buffering added, 0 for none: the source profiler counts them on
+ * the source that caused them (#5996) */
+static size_t add_audio_buffering(struct obs_core_audio *audio, size_t sample_rate, struct ts_info *ts, uint64_t min_ts,
+				  const char *buffering_name)
 {
 	struct obs_audio_buffering buffering = audio_buffering(audio);
 	const struct ts_info old_ts = *ts;
 	struct obs_audio_buffering_step step = obs_audio_buffering_add(&buffering, sample_rate, ts, min_ts);
 
 	if (!step.added)
-		return;
+		return 0;
 
 	if (step.max_reached)
 		blog(LOG_WARNING, "Max audio buffering reached!");
@@ -275,6 +283,7 @@ static void add_audio_buffering(struct obs_core_audio *audio, size_t sample_rate
 #else
 	UNUSED_PARAMETER(old_ts);
 #endif
+	return step.ms;
 }
 
 /* The per-source decisions are the core in obs-audio-min-ts.c, on these
@@ -293,7 +302,9 @@ static bool audio_buffer_insufficient(struct obs_source *source, size_t sample_r
 	return insufficient;
 }
 
-static inline const char *find_min_ts(struct obs_core_data *data, uint64_t *min_ts)
+/* The last source that lowered min_ts (#5996: the source, so its buffering
+ * counts on it) */
+static inline obs_source_t *find_min_ts_source(struct obs_core_data *data, uint64_t *min_ts)
 {
 	obs_source_t *buffering_source = NULL;
 	struct obs_source *source = data->first_audio_source;
@@ -305,7 +316,7 @@ static inline const char *find_min_ts(struct obs_core_data *data, uint64_t *min_
 
 		source = (struct obs_source *)source->next_audio_source;
 	}
-	return buffering_source ? obs_source_get_name(buffering_source) : NULL;
+	return buffering_source;
 }
 
 static inline bool mark_invalid_sources(struct obs_core_data *data, size_t sample_rate, uint64_t min_ts)
@@ -321,12 +332,25 @@ static inline bool mark_invalid_sources(struct obs_core_data *data, size_t sampl
 	return recalculate;
 }
 
+static inline const char *find_min_ts(struct obs_core_data *data, uint64_t *min_ts)
+{
+	obs_source_t *buffering_source = find_min_ts_source(data, min_ts);
+	return buffering_source ? obs_source_get_name(buffering_source) : NULL;
+}
+
+/* The source that set min_ts, if the last search found one (#5996) */
+static inline obs_source_t *calc_min_ts_source(struct obs_core_data *data, size_t sample_rate, uint64_t *min_ts)
+{
+	obs_source_t *buffering_source = find_min_ts_source(data, min_ts);
+	if (mark_invalid_sources(data, sample_rate, *min_ts))
+		buffering_source = find_min_ts_source(data, min_ts);
+	return buffering_source;
+}
+
 static inline const char *calc_min_ts(struct obs_core_data *data, size_t sample_rate, uint64_t *min_ts)
 {
-	const char *buffering_name = find_min_ts(data, min_ts);
-	if (mark_invalid_sources(data, sample_rate, *min_ts))
-		buffering_name = find_min_ts(data, min_ts);
-	return buffering_name;
+	obs_source_t *buffering_source = calc_min_ts_source(data, sample_rate, min_ts);
+	return buffering_source ? obs_source_get_name(buffering_source) : NULL;
 }
 
 static inline void release_audio_sources(struct obs_core_audio *audio)
@@ -518,7 +542,8 @@ bool audio_callback(void *param, uint64_t start_ts_in, uint64_t end_ts_in, uint6
 	/* ------------------------------------------------ */
 	/* get minimum audio timestamp */
 	pthread_mutex_lock(&data->audio_sources_mutex);
-	const char *buffering_name = calc_min_ts(data, sample_rate, &min_ts);
+	obs_source_t *buffering_source = calc_min_ts_source(data, sample_rate, &min_ts);
+	const char *buffering_name = buffering_source ? obs_source_get_name(buffering_source) : NULL;
 	pthread_mutex_unlock(&data->audio_sources_mutex);
 
 	/* ------------------------------------------------ */
@@ -528,9 +553,14 @@ bool audio_callback(void *param, uint64_t start_ts_in, uint64_t end_ts_in, uint6
 	case OBS_AUDIO_BUFFERING_FIXED:
 		set_fixed_audio_buffering(audio, sample_rate, &ts);
 		break;
-	case OBS_AUDIO_BUFFERING_ADD:
-		add_audio_buffering(audio, sample_rate, &ts, min_ts, buffering_name);
+	case OBS_AUDIO_BUFFERING_ADD: {
+		/* The source profiler's audio counters (#5996): on the source
+		 * that caused it */
+		const size_t added_ms = add_audio_buffering(audio, sample_rate, &ts, min_ts, buffering_name);
+		if (added_ms && buffering_source)
+			obs_source_audio_count_buffering(buffering_source, added_ms);
 		break;
+	}
 	case OBS_AUDIO_BUFFERING_NONE:
 		break;
 	}

@@ -1,0 +1,4 @@
+# obs-source-audio-hotkeys.c.h (#5897): obs_source_create_internal() calls
+# it for every source that is not private. Declared only in obs-source.c.h,
+# without EXPORT, so the shim stays hidden.
+obs_source_init_audio_hotkeys

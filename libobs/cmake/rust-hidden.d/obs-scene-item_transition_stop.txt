@@ -1,0 +1,3 @@
+# The "transition_stop" handler obs_sceneitem_do_transition() connects; not
+# EXPORT in C.
+obs_sceneitem_transition_stop

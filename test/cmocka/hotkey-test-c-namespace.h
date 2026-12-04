@@ -1,0 +1,287 @@
+/* Force-included by standalone C hotkey world tests that compile C
+ * `libobs/obs-hotkey-*.c.h` sources alongside `libobs_rust-static` (#5975).
+ *
+ * With Cargo's default release codegen-units, a single `obs-hotkey` archive
+ * member can hold both a `*_request` Rust shim the test links and unrelated
+ * ported `obs_hotkey_*` functions that the test also compiles from C under its
+ * private `-Dobs=...` core. Prefixing the un-redirected C hotkey symbols keeps
+ * every C-to-C call inside the test's C harness while preventing duplicate
+ * symbol collisions across ELF, Mach-O, and COFF linkers.
+ *
+ * Every entry is `#ifndef`-guarded so command-line `-Dfoo=foo_request`
+ * redirections into Rust remain untouched. */
+#pragma once
+
+#ifndef load_bindings
+#define load_bindings obs_test_c_load_bindings
+#endif
+#ifndef obs_enum_hotkey_bindings
+#define obs_enum_hotkey_bindings obs_test_c_obs_enum_hotkey_bindings
+#endif
+#ifndef obs_enum_hotkeys
+#define obs_enum_hotkeys obs_test_c_obs_enum_hotkeys
+#endif
+#ifndef obs_get_hotkey_translation
+#define obs_get_hotkey_translation obs_test_c_obs_get_hotkey_translation
+#endif
+#ifndef obs_hotkey_binding_inject
+#define obs_hotkey_binding_inject obs_test_c_obs_hotkey_binding_inject
+#endif
+#ifndef obs_hotkey_binding_press
+#define obs_hotkey_binding_press obs_test_c_obs_hotkey_binding_press
+#endif
+#ifndef obs_hotkey_binding_query
+#define obs_hotkey_binding_query obs_test_c_obs_hotkey_binding_query
+#endif
+#ifndef obs_hotkey_binding_release
+#define obs_hotkey_binding_release obs_test_c_obs_hotkey_binding_release
+#endif
+#ifndef obs_hotkey_combination_bindable
+#define obs_hotkey_combination_bindable obs_test_c_obs_hotkey_combination_bindable
+#endif
+#ifndef obs_hotkey_combination_from_data
+#define obs_hotkey_combination_from_data obs_test_c_obs_hotkey_combination_from_data
+#endif
+#ifndef obs_hotkey_combination_get_background_id
+#define obs_hotkey_combination_get_background_id obs_test_c_obs_hotkey_combination_get_background_id
+#endif
+#ifndef obs_hotkey_combination_get_background_trigger
+#define obs_hotkey_combination_get_background_trigger obs_test_c_obs_hotkey_combination_get_background_trigger
+#endif
+#ifndef obs_hotkey_combination_is_background
+#define obs_hotkey_combination_is_background obs_test_c_obs_hotkey_combination_is_background
+#endif
+#ifndef obs_hotkey_combination_to_data
+#define obs_hotkey_combination_to_data obs_test_c_obs_hotkey_combination_to_data
+#endif
+#ifndef obs_hotkey_dispatch
+#define obs_hotkey_dispatch obs_test_c_obs_hotkey_dispatch
+#endif
+#ifndef obs_hotkey_enable_background_press
+#define obs_hotkey_enable_background_press obs_test_c_obs_hotkey_enable_background_press
+#endif
+#ifndef obs_hotkey_enable_callback_rerouting
+#define obs_hotkey_enable_callback_rerouting obs_test_c_obs_hotkey_enable_callback_rerouting
+#endif
+#ifndef obs_hotkey_inject_event
+#define obs_hotkey_inject_event obs_test_c_obs_hotkey_inject_event
+#endif
+#ifndef obs_hotkey_load
+#define obs_hotkey_load obs_test_c_obs_hotkey_load
+#endif
+#ifndef obs_hotkey_load_bindings
+#define obs_hotkey_load_bindings obs_test_c_obs_hotkey_load_bindings
+#endif
+#ifndef obs_hotkey_name_map_free
+#define obs_hotkey_name_map_free obs_test_c_obs_hotkey_name_map_free
+#endif
+#ifndef obs_hotkey_pair_first_func
+#define obs_hotkey_pair_first_func obs_test_c_obs_hotkey_pair_first_func
+#endif
+#ifndef obs_hotkey_pair_load
+#define obs_hotkey_pair_load obs_test_c_obs_hotkey_pair_load
+#endif
+#ifndef obs_hotkey_pair_register_encoder
+#define obs_hotkey_pair_register_encoder obs_test_c_obs_hotkey_pair_register_encoder
+#endif
+#ifndef obs_hotkey_pair_register_output
+#define obs_hotkey_pair_register_output obs_test_c_obs_hotkey_pair_register_output
+#endif
+#ifndef obs_hotkey_pair_register_service
+#define obs_hotkey_pair_register_service obs_test_c_obs_hotkey_pair_register_service
+#endif
+#ifndef obs_hotkey_pair_register_source
+#define obs_hotkey_pair_register_source obs_test_c_obs_hotkey_pair_register_source
+#endif
+#ifndef obs_hotkey_pair_save
+#define obs_hotkey_pair_save obs_test_c_obs_hotkey_pair_save
+#endif
+#ifndef obs_hotkey_pair_second_func
+#define obs_hotkey_pair_second_func obs_test_c_obs_hotkey_pair_second_func
+#endif
+#ifndef obs_hotkey_pair_set_descriptions
+#define obs_hotkey_pair_set_descriptions obs_test_c_obs_hotkey_pair_set_descriptions
+#endif
+#ifndef obs_hotkey_pair_set_names
+#define obs_hotkey_pair_set_names obs_test_c_obs_hotkey_pair_set_names
+#endif
+#ifndef obs_hotkey_pair_unregister
+#define obs_hotkey_pair_unregister obs_test_c_obs_hotkey_pair_unregister
+#endif
+#ifndef obs_hotkey_register_encoder
+#define obs_hotkey_register_encoder obs_test_c_obs_hotkey_register_encoder
+#endif
+#ifndef obs_hotkey_register_frontend
+#define obs_hotkey_register_frontend obs_test_c_obs_hotkey_register_frontend
+#endif
+#ifndef obs_hotkey_register_output
+#define obs_hotkey_register_output obs_test_c_obs_hotkey_register_output
+#endif
+#ifndef obs_hotkey_register_service
+#define obs_hotkey_register_service obs_test_c_obs_hotkey_register_service
+#endif
+#ifndef obs_hotkey_register_source
+#define obs_hotkey_register_source obs_test_c_obs_hotkey_register_source
+#endif
+#ifndef obs_hotkey_save
+#define obs_hotkey_save obs_test_c_obs_hotkey_save
+#endif
+#ifndef obs_hotkey_seam_enum_context
+#define obs_hotkey_seam_enum_context obs_test_c_obs_hotkey_seam_enum_context
+#endif
+#ifndef obs_hotkey_set_callback_routing_func
+#define obs_hotkey_set_callback_routing_func obs_test_c_obs_hotkey_set_callback_routing_func
+#endif
+#ifndef obs_hotkey_set_description
+#define obs_hotkey_set_description obs_test_c_obs_hotkey_set_description
+#endif
+#ifndef obs_hotkey_set_name
+#define obs_hotkey_set_name obs_test_c_obs_hotkey_set_name
+#endif
+#ifndef obs_hotkey_trigger_routed_callback
+#define obs_hotkey_trigger_routed_callback obs_test_c_obs_hotkey_trigger_routed_callback
+#endif
+#ifndef obs_hotkey_unregister
+#define obs_hotkey_unregister obs_test_c_obs_hotkey_unregister
+#endif
+#ifndef obs_hotkey_unregister_one
+#define obs_hotkey_unregister_one obs_test_c_obs_hotkey_unregister_one
+#endif
+#ifndef obs_hotkey_unregister_release_registerer
+#define obs_hotkey_unregister_release_registerer obs_test_c_obs_hotkey_unregister_release_registerer
+#endif
+#ifndef obs_hotkey_update_atomic
+#define obs_hotkey_update_atomic obs_test_c_obs_hotkey_update_atomic
+#endif
+#ifndef obs_hotkeys_configure_background
+#define obs_hotkeys_configure_background obs_test_c_obs_hotkeys_configure_background
+#endif
+#ifndef obs_hotkeys_enum_background_shortcuts
+#define obs_hotkeys_enum_background_shortcuts obs_test_c_obs_hotkeys_enum_background_shortcuts
+#endif
+#ifndef obs_hotkeys_get_background_app_id
+#define obs_hotkeys_get_background_app_id obs_test_c_obs_hotkeys_get_background_app_id
+#endif
+#ifndef obs_hotkeys_get_background_error
+#define obs_hotkeys_get_background_error obs_test_c_obs_hotkeys_get_background_error
+#endif
+#ifndef obs_hotkeys_get_background_state
+#define obs_hotkeys_get_background_state obs_test_c_obs_hotkeys_get_background_state
+#endif
+#ifndef obs_hotkeys_load_encoder
+#define obs_hotkeys_load_encoder obs_test_c_obs_hotkeys_load_encoder
+#endif
+#ifndef obs_hotkeys_load_output
+#define obs_hotkeys_load_output obs_test_c_obs_hotkeys_load_output
+#endif
+#ifndef obs_hotkeys_load_service
+#define obs_hotkeys_load_service obs_test_c_obs_hotkeys_load_service
+#endif
+#ifndef obs_hotkeys_load_source
+#define obs_hotkeys_load_source obs_test_c_obs_hotkeys_load_source
+#endif
+#ifndef obs_hotkeys_query_modifiers
+#define obs_hotkeys_query_modifiers obs_test_c_obs_hotkeys_query_modifiers
+#endif
+#ifndef obs_hotkeys_retry_background
+#define obs_hotkeys_retry_background obs_test_c_obs_hotkeys_retry_background
+#endif
+#ifndef obs_hotkeys_save_encoder
+#define obs_hotkeys_save_encoder obs_test_c_obs_hotkeys_save_encoder
+#endif
+#ifndef obs_hotkeys_save_output
+#define obs_hotkeys_save_output obs_test_c_obs_hotkeys_save_output
+#endif
+#ifndef obs_hotkeys_save_service
+#define obs_hotkeys_save_service obs_test_c_obs_hotkeys_save_service
+#endif
+#ifndef obs_hotkeys_save_source
+#define obs_hotkeys_save_source obs_test_c_obs_hotkeys_save_source
+#endif
+#ifndef obs_hotkeys_set_audio_hotkeys_translations
+#define obs_hotkeys_set_audio_hotkeys_translations obs_test_c_obs_hotkeys_set_audio_hotkeys_translations
+#endif
+#ifndef obs_hotkeys_set_background_probe
+#define obs_hotkeys_set_background_probe obs_test_c_obs_hotkeys_set_background_probe
+#endif
+#ifndef obs_hotkeys_set_sceneitem_hotkeys_translations
+#define obs_hotkeys_set_sceneitem_hotkeys_translations obs_test_c_obs_hotkeys_set_sceneitem_hotkeys_translations
+#endif
+#ifndef obs_hotkeys_set_translations_s
+#define obs_hotkeys_set_translations_s obs_test_c_obs_hotkeys_set_translations_s
+#endif
+#ifndef obs_hotkeys_store_key_translation
+#define obs_hotkeys_store_key_translation obs_test_c_obs_hotkeys_store_key_translation
+#endif
+#ifndef obs_nix_hotkey_state_clear_keys
+#define obs_nix_hotkey_state_clear_keys obs_test_c_obs_nix_hotkey_state_clear_keys
+#endif
+#ifndef obs_nix_hotkey_state_flush
+#define obs_nix_hotkey_state_flush obs_test_c_obs_nix_hotkey_state_flush
+#endif
+#ifndef obs_nix_hotkey_state_free
+#define obs_nix_hotkey_state_free obs_test_c_obs_nix_hotkey_state_free
+#endif
+#ifndef obs_nix_hotkey_state_is_pressed
+#define obs_nix_hotkey_state_is_pressed obs_test_c_obs_nix_hotkey_state_is_pressed
+#endif
+#ifndef obs_nix_hotkey_state_set_key
+#define obs_nix_hotkey_state_set_key obs_test_c_obs_nix_hotkey_state_set_key
+#endif
+#ifndef obs_nix_hotkey_state_set_modifiers
+#define obs_nix_hotkey_state_set_modifiers obs_test_c_obs_nix_hotkey_state_set_modifiers
+#endif
+#ifndef obs_nix_hotkey_state_set_shortcut
+#define obs_nix_hotkey_state_set_shortcut obs_test_c_obs_nix_hotkey_state_set_shortcut
+#endif
+#ifndef obs_nix_portal_sets_has
+#define obs_nix_portal_sets_has obs_test_c_obs_nix_portal_sets_has
+#endif
+#ifndef obs_nix_portal_sets_partition
+#define obs_nix_portal_sets_partition obs_test_c_obs_nix_portal_sets_partition
+#endif
+#ifndef obs_nix_portal_sets_request
+#define obs_nix_portal_sets_request obs_test_c_obs_nix_portal_sets_request
+#endif
+#ifndef obs_nix_portal_sets_unchanged
+#define obs_nix_portal_sets_unchanged obs_test_c_obs_nix_portal_sets_unchanged
+#endif
+#ifndef obs_nix_portal_shortcut_combo
+#define obs_nix_portal_shortcut_combo obs_test_c_obs_nix_portal_shortcut_combo
+#endif
+#ifndef obs_nix_portal_shortcut_id
+#define obs_nix_portal_shortcut_id obs_test_c_obs_nix_portal_shortcut_id
+#endif
+#ifndef obs_nix_portal_shortcut_trigger
+#define obs_nix_portal_shortcut_trigger obs_test_c_obs_nix_portal_shortcut_trigger
+#endif
+#ifndef obs_nix_portal_status_action
+#define obs_nix_portal_status_action obs_test_c_obs_nix_portal_status_action
+#endif
+#ifndef obs_nix_portal_status_after_bind
+#define obs_nix_portal_status_after_bind obs_test_c_obs_nix_portal_status_after_bind
+#endif
+#ifndef obs_nix_portal_status_bound
+#define obs_nix_portal_status_bound obs_test_c_obs_nix_portal_status_bound
+#endif
+#ifndef obs_nix_portal_status_can_configure
+#define obs_nix_portal_status_can_configure obs_test_c_obs_nix_portal_status_can_configure
+#endif
+#ifndef obs_nix_portal_status_declined
+#define obs_nix_portal_status_declined obs_test_c_obs_nix_portal_status_declined
+#endif
+#ifndef obs_nix_portal_status_desktop_triggers
+#define obs_nix_portal_status_desktop_triggers obs_test_c_obs_nix_portal_status_desktop_triggers
+#endif
+#ifndef obs_nix_portal_status_has_description
+#define obs_nix_portal_status_has_description obs_test_c_obs_nix_portal_status_has_description
+#endif
+#ifndef obs_nix_portal_status_keep_approved
+#define obs_nix_portal_status_keep_approved obs_test_c_obs_nix_portal_status_keep_approved
+#endif
+#ifndef obs_nix_portal_status_more
+#define obs_nix_portal_status_more obs_test_c_obs_nix_portal_status_more
+#endif
+#ifndef obs_nix_portal_status_rebind
+#define obs_nix_portal_status_rebind obs_test_c_obs_nix_portal_status_rebind
+#endif

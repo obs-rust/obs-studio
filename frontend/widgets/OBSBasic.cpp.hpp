@@ -861,9 +861,6 @@ void OBSBasic::OBSInit()
 		}
 	}
 
-	/* After the first video reset, which sizes the profiler (#5890). */
-	ApplySourceProfilerSettings();
-
 	GpuStatus::Init();
 
 	/* load audio monitoring */
@@ -1083,8 +1080,11 @@ void OBSBasic::OBSInit()
 #endif
 
 	/* The layout and the sizes the user gave its docks
-	 * (obs-rust/obs-studio#5230); none saved or not valid: the default. */
-	if (!dockLayout->Load(App()->GetUserConfig(), "BasicWindow")) {
+	 * (obs-rust/obs-studio#5230); none saved or not valid: the default.
+	 * A save from before this version restored its docks kept them all
+	 * hidden with no sizes for that layout (logged by the check): it is
+	 * not a layout the user chose, so it gets the default too (#5230). */
+	if (!dockLayout->Load(App()->GetUserConfig(), "BasicWindow") || dockLayout->NeedsDefaultLayout()) {
 		on_resetDocks_triggered(true);
 	}
 
@@ -1219,6 +1219,10 @@ void OBSBasic::OBSInit()
 void OBSBasic::OnFirstLoad()
 {
 	OnEvent(OBS_FRONTEND_EVENT_FINISHED_LOADING);
+
+	/* obs-websocket has loaded by now: the source profiler's vendor requests
+	 * (#5947). Without obs-websocket nothing is registered. */
+	source_profiler_vendor_register();
 
 	/* Fallback warnings (#2218) waited for the main window; they run now. */
 	FallbackWarning::SetMainWindow(this, {QTStr("FallbackWarning.AcceptAnyway"), QTStr("Cancel"),
@@ -1427,15 +1431,6 @@ static inline enum video_colorspace GetVideoColorSpaceFromName(const char *name)
 	}
 
 	return colorspace;
-}
-
-void OBSBasic::ApplySourceProfilerSettings()
-{
-	bool enable = config_get_bool(App()->GetUserConfig(), "General", "SourceProfiler");
-	/* Applies at the next frame. CPU time only: GPU timing leaks while it
-	 * runs (#5892), so nothing turns it on. */
-	source_profiler_enable(enable);
-	blog(LOG_INFO, "Source profiler: %s", enable ? "on (CPU)" : "off");
 }
 
 int OBSBasic::ResetVideo()
@@ -1921,6 +1916,8 @@ void OBSBasic::closeWindow()
 	ClearSceneData();
 
 	OnEvent(OBS_FRONTEND_EVENT_EXIT);
+	/* Before obs-websocket unloads in obs_shutdown() (#5947) */
+	source_profiler_vendor_unregister();
 
 	// Destroys the frontend API so plugins can't continue calling it
 	obs_frontend_set_callbacks_internal(nullptr);

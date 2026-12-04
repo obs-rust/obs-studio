@@ -8,7 +8,7 @@ const ORIGINAL: &str = "libobs/obs-hotkey-dispatch.c.h";
 fn canonical_hotkey_dispatch_swap_is_registered() {
     use obs_build::validation::graph::{Graph, Source};
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let mut graph = Graph::load(&root.join("test/cmocka/build/test-graph.json")).unwrap();
+    let mut graph = Graph::load(&root.join("test/cmocka/build/test-graph.d")).unwrap();
     let c_test = "test_hotkey_dispatch";
     let rust_test = "test_hotkey_dispatch_rust";
     graph

@@ -54,15 +54,154 @@ class ScopeTest(unittest.TestCase):
                 self.assertTrue(scope([path], event="pull_request", ref="1/merge").windows)
 
 
+class SlowTestTest(unittest.TestCase):
+    def test_the_startup_stress_test_gets_a_longer_timeout(self):
+        self.assertGreaterEqual(tier2_wine.SLOW_TESTS["test_startup_cycle_stress"], 300)
+
+
+class PluginOwnerTest(unittest.TestCase):
+    def test_windows_graph_configures_the_plugin_owners(self):
+        # The unchanged registry gates librtmp, happy-eyeballs, media-playback,
+        # file-updater, opts-parser and bpm tests on these owners (#5870).
+        lines = (ROOT / "cmake/cross/tier2.cmake").read_text().splitlines()
+        for owner in ("shared/happy-eyeballs", "shared/media-playback", "shared/opts-parser",
+                      "shared/file-updater", "shared/bpm", "plugins/${_plugin}"):
+            index = next(i for i, line in enumerate(lines) if f"${{OBS_SOURCE_ROOT}}/{owner}" in line)
+            guard = next(line for line in reversed(lines[:index]) if line.startswith("if("))
+            with self.subTest(owner=owner):
+                self.assertIn("OS_WINDOWS", guard)
+
+
+def wine_step(job: str) -> str:
+    block = job_block(BUILD, job)
+    start = block.index("- name: Install Wine")
+    end = block.find("\n      - name:", start + 1)
+    return block[start:] if end < 0 else block[start:end]
+
+
 class WineInstallTest(unittest.TestCase):
-    def test_install_downloads_first_and_unpacks_without_fsync(self):
-        # dpkg unpack of the ~250 MB wine set timed out at 300 s with the download
-        # sharing that budget (run 46119458518, Rust Tier 2 and Rust Tests).
-        for job in ("rust-tier2-windows-wine", "rust-tests-windows-wine"):
-            block = job_block(BUILD, job)
+    JOBS = ("rust-tier2-windows-wine", "rust-tests-windows-wine")
+
+    def test_both_jobs_install_through_the_resuming_script(self):
+        # One 150 s download attempt ended inside the 206 MB libwine and failed
+        # the job (#6002); both jobs share the script that resumes it.
+        for job in self.JOBS:
+            step = wine_step(job)
             with self.subTest(job=job):
-                self.assertIn("install --download-only", block)
-                self.assertIn("Dpkg::Options::=--force-unsafe-io", block)
+                self.assertIn("ci/install_wine.py", step)
+                self.assertNotIn("apt-get", step)
+
+    def test_the_step_timeout_covers_every_attempt(self):
+        import install_wine
+        for job in self.JOBS:
+            minutes = int(re.search(r"timeout-minutes: (\d+)", wine_step(job)).group(1))
+            with self.subTest(job=job):
+                self.assertGreaterEqual(minutes * 60, install_wine.STEP_BUDGET_SECONDS + 60)
+
+    # The hosted runner's list on run 46670449177: its region's mirror first.
+    RUNNER_MIRRORS = ("http://us-west-2.ec2.archive.ubuntu.com/ubuntu/\tpriority:1\n"
+                      "https://archive.ubuntu.com/ubuntu/\tpriority:2\n"
+                      "https://security.ubuntu.com/ubuntu/\tpriority:3\n")
+
+    def run_install(self, results, mirrors=None):
+        """main() with apt mocked; each call records its command and, for a
+        download, the mirror list apt reads at that moment."""
+        import install_wine
+        calls, lists = [], []
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "apt-mirrors.txt"
+            if mirrors is not None:
+                path.write_text(mirrors)
+
+            def bounded(seconds, *command):
+                calls.append(command)
+                if "--download-only" in command:
+                    lists.append(path.read_text() if path.exists() else None)
+                return results.pop(0)
+
+            with mock.patch.object(install_wine.shutil, "which", return_value=None), \
+                    mock.patch.object(install_wine.host_apt_mirrors, "main", return_value=0), \
+                    mock.patch.object(install_wine, "MIRRORS", path), \
+                    mock.patch.object(install_wine, "bounded", side_effect=bounded):
+                code = install_wine.main()
+            self.after = path.read_text() if path.exists() else None
+        self.lists = lists
+        return code, calls
+
+    @staticmethod
+    def first_mirror(text):
+        entries = [line.split() for line in text.splitlines() if line.strip()]
+        return min(entries, key=lambda f: int(next(x for x in f if x.startswith("priority:"))[9:]))[0]
+
+    def test_each_download_attempt_starts_on_another_mirror(self):
+        # Run 46670449177: the runner's region mirror stalled on the same Wine
+        # files in every attempt, and every attempt started on it again, so
+        # all four ran out on that one mirror (#6002).
+        import install_wine
+        code, _ = self.run_install([0] + [124] * (install_wine.DOWNLOAD_ATTEMPTS - 1) + [0, 0],
+                                   self.RUNNER_MIRRORS)
+        self.assertEqual(code, 0)
+        firsts = [self.first_mirror(text) for text in self.lists]
+        self.assertEqual(firsts[0], "http://us-west-2.ec2.archive.ubuntu.com/ubuntu/")
+        self.assertEqual(len(set(firsts)), len(firsts), firsts)
+
+    def test_the_rotation_reaches_a_mirror_outside_the_runner_list(self):
+        # The archive and security hosts stalled in the same minute; a CDN
+        # mirror outside Canonical and the runner's cloud is in the rotation.
+        self.run_install([0, 0, 0], self.RUNNER_MIRRORS)
+        self.assertIn("http://mirrors.edge.kernel.org/ubuntu/", self.lists[0])
+
+    def test_the_runner_mirror_list_is_restored(self):
+        self.run_install([0, 124, 124, 0, 0], self.RUNNER_MIRRORS)
+        self.assertEqual(self.after, self.RUNNER_MIRRORS)
+
+    def test_a_host_without_a_mirror_list_keeps_its_sources(self):
+        code, _ = self.run_install([0, 124, 0, 0])
+        self.assertEqual(code, 0)
+        self.assertEqual(self.lists, [None, None])
+        self.assertIsNone(self.after)
+
+    def test_a_stalled_file_fails_over_within_half_a_minute(self):
+        # apt tried a stalled file four times for 30 s each (Acquire::Retries=3)
+        # before its mirror method moved on: two minutes of a 150 s attempt.
+        _, calls = self.run_install([0, 0, 0], self.RUNNER_MIRRORS)
+        download = " ".join(next(c for c in calls if "--download-only" in c))
+        timeout = int(re.search(r"Acquire::http::Timeout=(\d+)", download).group(1))
+        retries = int(re.search(r"Acquire::Retries=(\d+)", download).group(1))
+        self.assertLessEqual(timeout * (retries + 1), 30)
+
+    def test_a_timed_out_download_is_resumed(self):
+        # update, two downloads cut off by timeout (124), a finished one, unpack.
+        code, calls = self.run_install([0, 124, 124, 0, 0])
+        self.assertEqual(code, 0)
+        downloads = [c for c in calls if "--download-only" in c]
+        self.assertEqual(len(downloads), 3)
+        self.assertIn("Dpkg::Options::=--force-unsafe-io", calls[-1])
+        self.assertNotIn("--download-only", calls[-1])
+
+    def test_no_unpack_after_every_download_failed(self):
+        import install_wine
+        code, calls = self.run_install([0] + [124] * install_wine.DOWNLOAD_ATTEMPTS)
+        self.assertEqual(code, 124)
+        self.assertTrue(all("Dpkg::Options::=--force-unsafe-io" not in c for c in calls))
+
+    def test_the_lists_are_refreshed_before_the_download(self):
+        code, calls = self.run_install([0, 0, 0])
+        self.assertEqual(code, 0)
+        self.assertEqual(calls[0][-1], "update")
+        self.assertIn("--download-only", calls[1])
+
+    def test_an_installed_wine_is_left_alone(self):
+        import install_wine
+        with mock.patch.object(install_wine.shutil, "which", return_value="/usr/bin/wine"), \
+                mock.patch.object(install_wine, "bounded") as bounded:
+            self.assertEqual(install_wine.main(), 0)
+        bounded.assert_not_called()
+
+    def test_the_script_starts_the_windows_lane(self):
+        from ci_scope import scope
+        self.assertTrue(scope(["ci/install_wine.py"], event="pull_request", ref="1/merge").windows)
 
 
 class ExecutableTest(unittest.TestCase):

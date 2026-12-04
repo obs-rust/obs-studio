@@ -152,6 +152,8 @@ struct Model {
     queues: Vec<(usize, usize)>,
     ev: Vec<String>,
     held: BTreeSet<String>,
+    /// The source profiler's audio counts (#5996), apart from the events.
+    counted: Vec<String>,
 }
 
 impl Model {
@@ -458,6 +460,7 @@ impl Tick for Model {
             rerender: step.rerender,
             no_timestamp: step.no_timestamp,
             buffered: step.buffered,
+            dropped: step.dropped,
             lag: step.lag,
             warn: step.warn,
             warn_lag: step.warn_lag,
@@ -503,6 +506,18 @@ impl Tick for Model {
     }
     fn name(&mut self, source: usize) -> usize {
         source
+    }
+    fn count_queue(&mut self, source: usize) {
+        assert!(self.holds(&format!("buf{source}")));
+        self.counted.push(format!("queue {source}"));
+    }
+    fn count_buffering(&mut self, source: usize, ms: usize) {
+        self.counted.push(format!("buffering {source} {ms}"));
+    }
+    fn count_ignored(&mut self, source: usize, dropped: usize, restart: bool) {
+        assert!(self.holds(&format!("buf{source}")));
+        self.counted
+            .push(format!("ignored {source} {dropped} {restart}"));
     }
     fn removed(&mut self, source: usize) -> bool {
         self.src[source].removed
@@ -1230,4 +1245,92 @@ fn silence_wrappers_use_the_source_fields() {
 
     m.src[capture].active = false;
     assert!(!should_silence_monitored_source(&mut m, monitored));
+}
+
+/// The source profiler's audio counters (#5996): the buffering added counts
+/// on the source that caused it.
+#[test]
+fn the_profiler_counts_buffering_on_the_source_that_caused_it() {
+    let mut m = Model::new(vec![input(), input()]);
+    m.src[1].audio_ts = START - TICK;
+    m.audio_list(&[0, 1]);
+    m.add_step = Step {
+        added: true,
+        max_reached: false,
+        ticks: 1,
+        ms: 21,
+        total_ms: 42,
+    };
+    m.add_shift = TICK;
+    let view = m.view(&[Some(1)]);
+    m.mixes.push((Some(view), true));
+    m.run(0x1);
+    assert!(
+        m.counted.contains(&"buffering 1 21".to_owned()),
+        "{:?}",
+        m.counted
+    );
+    assert_eq!(
+        m.counted
+            .iter()
+            .filter(|c| c.starts_with("buffering"))
+            .count(),
+        1
+    );
+}
+
+/// Dropped audio and a restart count on the source; an ignore without a
+/// timestamp counts nothing.
+#[test]
+fn the_profiler_counts_dropped_audio_and_restarts() {
+    let mut m = Model::new(vec![input()]);
+    m.src[0].audio_ts = START - 1;
+    m.src[0].ignore = Some(Ignored {
+        rerender: true,
+        buffered: 960,
+        dropped: 480,
+        lag: 77,
+        warn: true,
+        warn_lag: 1_500_000,
+        ..Ignored::default()
+    });
+    m.maxed = true;
+    m.audio_list(&[0]);
+    m.run(0x1);
+    assert!(
+        m.counted.contains(&"ignored 0 480 true".to_owned()),
+        "{:?}",
+        m.counted
+    );
+
+    let mut m = Model::new(vec![input()]);
+    m.src[0].audio_ts = START - 1;
+    m.src[0].ignore = Some(Ignored {
+        no_timestamp: true,
+        buffered: 8,
+        dropped: 8,
+        warn: true,
+        ..Ignored::default()
+    });
+    m.maxed = true;
+    m.audio_list(&[0]);
+    m.run(0x1);
+    assert!(
+        !m.counted.iter().any(|c| c.starts_with("ignored")),
+        "{:?}",
+        m.counted
+    );
+}
+
+/// Each discard is followed by the snapshot of the buffered audio, under
+/// the source's buffer lock.
+#[test]
+fn the_profiler_counts_the_buffered_audio_after_each_discard() {
+    let mut m = Model::new(vec![input(), input()]);
+    m.audio_list(&[0, 1]);
+    m.run(0x1);
+    let discards = m.count("discard ");
+    assert!(discards >= 2, "{:?}", m.ev);
+    let queued = m.counted.iter().filter(|c| c.starts_with("queue ")).count();
+    assert_eq!(queued, discards, "{:?}", m.counted);
 }

@@ -342,6 +342,12 @@
     ]
   },
   "test_nsgif_decode_rust": {
+    "compile_options": [
+      {
+        "name": "/O1",
+        "requires": "MSVC"
+      }
+    ],
     "sources": [
       "libobs/build/libobs.image-decode-adapter+.h.c"
     ],

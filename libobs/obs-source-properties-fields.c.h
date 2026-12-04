@@ -18,3 +18,25 @@ struct obs_source_properties_fields obs_source_properties_instance_fields(const 
 	fields.settings = &source->context.settings;
 	return fields;
 }
+
+/* The source profiler for the get_properties timing (#6085), set by
+ * obs_startup; NULL: not timed */
+static const struct obs_settings_profiler_hook *source_properties_profiler;
+
+void obs_source_properties_fields_set_profiler(const struct obs_settings_profiler_hook *hook)
+{
+	source_properties_profiler = hook;
+}
+
+uint64_t obs_source_properties_profiler_start(void)
+{
+	return source_properties_profiler && source_properties_profiler->measures() ? os_gettime_ns() : 0;
+}
+
+void obs_source_properties_profiler_end(const obs_source_t *source, uint64_t start)
+{
+	if (start && source_properties_profiler)
+		source_properties_profiler->call(SOURCE_PROFILER_SETTINGS_PROPERTIES, SOURCE_PROFILER_SETTINGS_SOURCE,
+						 source->context.name, obs_source_get_owner_mod_name(source),
+						 os_gettime_ns() - start);
+}

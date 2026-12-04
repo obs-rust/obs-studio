@@ -169,6 +169,7 @@ fn layout_matches_c() {
         offset_of!(F, data),
         offset_of!(F, name),
         offset_of!(F, delivered_packet),
+        offset_of!(F, profiler),
         size_of::<R>(),
         align_of::<R>(),
         offset_of!(R, caption_mutex),
@@ -766,7 +767,29 @@ pub unsafe extern "C" fn obs_output_interleave_fields(
             data: &raw const (*o).data,
             name: &raw const (*o).name,
             delivered_packet: &raw mut (*o).delivered,
+            profiler: ptr::null_mut(),
         }
+    }
+}
+
+/// libobs's `obs_output_interleave_encoded_packet` (#6057), over a
+/// [`Fixture`]: its `encoded_packet` with its data, the call it wraps.
+///
+/// # Safety
+///
+/// `output` is a live [`Fixture`] and `packet` a valid packet.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn obs_output_interleave_encoded_packet(
+    output: *mut c_void,
+    packet: *mut encoder_packet,
+) {
+    // SAFETY: caller contract.
+    unsafe {
+        let o = fixture(output);
+        let encoded = o
+            .encoded_packet
+            .expect("an encoded output's encoded_packet");
+        encoded(o.data, packet);
     }
 }
 

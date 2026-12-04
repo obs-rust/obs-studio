@@ -575,7 +575,6 @@ OBSBasicSettings::OBSBasicSettings(QWidget *parent)
 	HookWidget(ui->reconnectMaxRetries,  SCROLL_CHANGED, ADV_CHANGED);
 	HookWidget(ui->processPriority,      COMBO_CHANGED,  ADV_CHANGED);
 	HookWidget(ui->confirmOnExit,        CHECK_CHANGED,  ADV_CHANGED);
-	HookWidget(ui->sourceProfiler,       CHECK_CHANGED,  ADV_CHANGED);
 	HookWidget(ui->bindToIP,             COMBO_CHANGED,  ADV_CHANGED);
 	HookWidget(ui->ipFamily,             COMBO_CHANGED,  ADV_CHANGED);
 	HookWidget(ui->enableNewSocketLoop,  CHECK_CHANGED,  ADV_CHANGED);
@@ -2670,7 +2669,6 @@ void OBSBasicSettings::LoadAdvancedSettings()
 	bool dynBitrate = config_get_bool(main->Config(), "Output", "DynamicBitrate");
 	const char *ipFamily = config_get_string(main->Config(), "Output", "IPFamily");
 	bool confirmOnExit = config_get_bool(App()->GetUserConfig(), "General", "ConfirmOnExit");
-	bool sourceProfiler = config_get_bool(App()->GetUserConfig(), "General", "SourceProfiler");
 
 	loading = true;
 
@@ -2681,7 +2679,6 @@ void OBSBasicSettings::LoadAdvancedSettings()
 	}
 
 	ui->confirmOnExit->setChecked(confirmOnExit);
-	ui->sourceProfiler->setChecked(sourceProfiler);
 
 	ui->filenameFormatting->setText(filename);
 	ui->overwriteIfExists->setChecked(overwriteIfExists);
@@ -3477,11 +3474,6 @@ void OBSBasicSettings::SaveAdvancedSettings()
 
 	if (WidgetChanged(ui->confirmOnExit)) {
 		config_set_bool(App()->GetUserConfig(), "General", "ConfirmOnExit", ui->confirmOnExit->isChecked());
-	}
-
-	if (WidgetChanged(ui->sourceProfiler)) {
-		config_set_bool(App()->GetUserConfig(), "General", "SourceProfiler", ui->sourceProfiler->isChecked());
-		OBSBasic::ApplySourceProfilerSettings();
 	}
 
 	SaveEdit(ui->filenameFormatting, "Output", "FilenameFormatting");

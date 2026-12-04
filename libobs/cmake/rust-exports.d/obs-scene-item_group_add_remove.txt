@@ -1,0 +1,2 @@
+obs_sceneitem_group_add_item
+obs_sceneitem_group_remove_item

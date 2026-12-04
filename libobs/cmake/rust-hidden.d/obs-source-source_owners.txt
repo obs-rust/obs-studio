@@ -1,0 +1,4 @@
+# obs-source-owners.c.h (#6018): declared in obs-internal.h without EXPORT;
+# obs_source_get_owner_mod_name() and obs_shutdown() call them inside libobs.
+obs_source_get_registered_owner
+obs_source_owners_free

@@ -28,6 +28,8 @@ mod typed;
 
 mod control;
 
+mod profiler;
+
 mod waiting;
 
 mod client;

@@ -5,7 +5,10 @@
  * fills), GPU timers and ranges (numbered handles; a timer reports the ticks
  * set when it was created), the graphics context (a depth counter;
  * obs->video.graphics is a zeroed core), the graphics task queue (runs the
- * task at once), the async timestamp, the log line and the profiler scope.
+ * task at once), the async timestamp, the log lines (the late lines of
+ * #5903 and the plugin totals of #5936 are kept as text), the source's name and owner (a name the source
+ * gets here; an async source comes from "oracle-plugin") and the profiler
+ * scope.
  * Sources are zeroed struct obs_source blocks with info.output_flags set.
  * The test drives the same operations through the Rust core with a host
  * that answers alike, so whole sequences compare (Tier 3).
@@ -16,6 +19,7 @@
  * in oracle/source_profiler_host.c. */
 
 #include <stdarg.h>
+#include <stdio.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
@@ -30,12 +34,21 @@
 #define source_profiler_frame_begin oracle_source_profiler_frame_begin
 #define source_profiler_frame_collect oracle_source_profiler_frame_collect
 #define source_profiler_async_frame_received oracle_source_profiler_async_frame_received
+#define source_profiler_measures_filters oracle_source_profiler_measures_filters
 #define source_profiler_source_tick_start oracle_source_profiler_source_tick_start
 #define source_profiler_source_tick_end oracle_source_profiler_source_tick_end
 #define source_profiler_source_render_begin oracle_source_profiler_source_render_begin
 #define source_profiler_source_render_end oracle_source_profiler_source_render_end
 #define source_profiler_remove_source oracle_source_profiler_remove_source
 #define source_profiler_free oracle_source_profiler_free
+#define source_profiler_run_start oracle_source_profiler_run_start
+#define source_profiler_run_stop oracle_source_profiler_run_stop
+#define source_profiler_run_status_json oracle_source_profiler_run_status_json
+#define source_profiler_run_results_json oracle_source_profiler_run_results_json
+#define source_profiler_settings_call oracle_source_profiler_settings_call
+#define source_profiler_gpu_create oracle_source_profiler_gpu_create
+#define source_profiler_gpu_destroy oracle_source_profiler_gpu_destroy
+#define source_profiler_gpu_owner_gone oracle_source_profiler_gpu_owner_gone
 #define ucirclebuf_init oracle_ucirclebuf_init
 #define ucirclebuf_free oracle_ucirclebuf_free
 #define ucirclebuf_push oracle_ucirclebuf_push
@@ -59,9 +72,19 @@
 #define gs_timer_range_get_data oracle_sp_range_get_data
 #define obs_queue_task oracle_sp_queue_task
 #define obs_source_get_last_async_ts oracle_sp_last_async_ts
+#define obs_source_profiler_async_counters oracle_sp_async_counters
+#define obs_source_profiler_audio_counters oracle_sp_audio_counters
+#define obs_source_profiler_audio_filter_counters oracle_sp_audio_filter_counters
+#define obs_encoder_profiler_enum oracle_sp_encoder_profiler_enum
+#define obs_output_profiler_enum oracle_sp_output_profiler_enum
+#define obs_get_audio oracle_sp_get_audio
+#define audio_output_get_sample_rate oracle_sp_audio_sample_rate
 #define profile_start oracle_sp_profile_start
 #define profile_end oracle_sp_profile_end
 #define blog oracle_sp_blog
+#define obs_source_get_name oracle_sp_source_name
+#define obs_source_get_owner_mod_name oracle_sp_owner_mod_name
+#define signal_handler_signal oracle_sp_signal
 #define obs oracle_sp_obs
 
 /* The C file defines these without a prototype (they are non-static but
@@ -92,9 +115,31 @@ void oracle_sp_range_end(gs_timer_range_t *range);
 bool oracle_sp_range_get_data(gs_timer_range_t *range, bool *disjoint, uint64_t *frequency);
 void oracle_sp_queue_task(enum obs_task_type type, obs_task_t task, void *param, bool wait);
 uint64_t oracle_sp_last_async_ts(const obs_source_t *source);
+void oracle_sp_async_counters(const obs_source_t *source, struct obs_source_async_counters *out);
+void oracle_sp_audio_counters(const obs_source_t *source, struct obs_source_audio_counters *out);
+bool oracle_sp_audio_filter_counters(obs_source_t *source, struct obs_source_audio_filter_counters *out);
+void oracle_sp_encoder_profiler_enum(void (*cb)(void *param, const struct obs_encoder_profiler_info *info),
+				     void *param);
+void oracle_sp_set_encoder(size_t i, uint64_t serial, uint32_t name, uint32_t plugin, bool video, uint32_t ns,
+			   uint32_t calls, uint32_t max_ns);
+void oracle_sp_set_encoder_count(size_t num);
+void oracle_sp_output_profiler_enum(void (*cb)(void *param, const struct obs_output_profiler_info *info), void *param);
+void oracle_sp_set_output(size_t i, uint64_t serial, uint32_t name, uint32_t plugin, bool encoded, uint32_t ns,
+			  uint32_t calls, uint32_t max_ns);
+void oracle_sp_set_output_count(size_t num);
+audio_t *oracle_sp_get_audio(void);
+uint32_t oracle_sp_audio_sample_rate(const audio_t *audio);
 void oracle_sp_profile_start(const char *name);
 void oracle_sp_profile_end(const char *name);
 void oracle_sp_blog(int log_level, const char *format, ...);
+const char *oracle_sp_source_name(const obs_source_t *source);
+void oracle_sp_signal(signal_handler_t *handler, const char *signal, calldata_t *params);
+size_t oracle_sp_run_finished(void);
+size_t oracle_sp_run_json(bool results, char *out, size_t cap);
+const char *oracle_sp_owner_mod_name(const obs_source_t *source);
+size_t oracle_sp_take_late_lines(char *out, size_t cap);
+size_t oracle_sp_take_info_lines(char *out, size_t cap);
+bool oracle_sp_sample_self(const obs_source_t *source, size_t frame, uint64_t *out, size_t cap, size_t *num);
 void oracle_sp_reset(void);
 void oracle_sp_set_clock_step(uint64_t step);
 void oracle_sp_push_time(uint64_t t);
@@ -108,6 +153,12 @@ size_t oracle_sp_take_destroyed_timers(uintptr_t *out, size_t cap);
 size_t oracle_sp_take_destroyed_ranges(uintptr_t *out, size_t cap);
 obs_source_t *oracle_sp_source_new(uint32_t output_flags);
 void oracle_sp_source_set_last_async_ts(obs_source_t *source, uint64_t ts);
+void oracle_sp_source_set_async_counters(obs_source_t *source, uint32_t queued, uint32_t received, uint32_t dropped,
+					 uint32_t refused);
+void oracle_sp_source_set_audio_counters(obs_source_t *source, uint32_t queued, uint32_t buffering_ms, uint32_t dropped,
+					 uint32_t restarts);
+void oracle_sp_set_audio_rate(uint32_t sample_rate);
+void oracle_sp_source_set_audio_filter_counters(obs_source_t *source, uint32_t ns, uint32_t calls, uint32_t max_ns);
 void oracle_sp_source_free(obs_source_t *source);
 void oracle_sp_state(bool *enabled, bool *gpu, uint8_t *idx, uintptr_t ranges[NUM_TEXTURES], uint64_t *samples);
 size_t oracle_sp_frame_buffer_size(void);
@@ -161,6 +212,13 @@ static uint64_t sp_range_frequency;
 static long sp_context_depth;
 static long sp_context_max_depth;
 static size_t sp_warnings;
+/* The late lines (#5903), each ended by a newline */
+static struct dstr sp_late_lines;
+/* The info lines: the plugin totals block (#5936) */
+static struct dstr sp_info_lines;
+/* source_profiler_run_finished signals (#5939) */
+static size_t sp_run_finished;
+static unsigned sp_source_count;
 static uintptr_t sp_destroyed_timers[SP_MAX_LOG];
 static size_t sp_destroyed_timers_num;
 static uintptr_t sp_destroyed_ranges[SP_MAX_LOG];
@@ -285,6 +343,158 @@ uint64_t oracle_sp_last_async_ts(const obs_source_t *source)
 	return source->async_last_rendered_ts;
 }
 
+/* The audio output's sample rate (#5996); 0 stands for no audio output */
+static uint32_t sp_audio_rate;
+
+audio_t *oracle_sp_get_audio(void)
+{
+	return sp_audio_rate ? (audio_t *)(uintptr_t)1 : NULL;
+}
+
+uint32_t oracle_sp_audio_sample_rate(const audio_t *audio)
+{
+	UNUSED_PARAMETER(audio);
+	return sp_audio_rate;
+}
+
+void oracle_sp_set_audio_rate(uint32_t sample_rate)
+{
+	sp_audio_rate = sample_rate;
+}
+
+/* The source's audio queue counters (#5996), as the test set them; the
+ * profiler fills in the sample rate */
+void oracle_sp_audio_counters(const obs_source_t *source, struct obs_source_audio_counters *out)
+{
+	out->queued = (uint32_t)source->audio_queue_frames;
+	out->sample_rate = 0;
+	out->buffering_ms = (uint32_t)source->audio_buffering_added_ms;
+	out->dropped = (uint32_t)source->audio_frames_dropped;
+	out->restarts = (uint32_t)source->audio_restarts;
+}
+
+void oracle_sp_source_set_audio_counters(obs_source_t *source, uint32_t queued, uint32_t buffering_ms, uint32_t dropped,
+					 uint32_t restarts)
+{
+	source->audio_queue_frames = (long)queued;
+	source->audio_buffering_added_ms = (long)buffering_ms;
+	source->audio_frames_dropped = (long)dropped;
+	source->audio_restarts = (long)restarts;
+}
+
+/* A stand-in filter_audio: a source the test gave audio filter counters
+ * is a filter with filter_audio (#6015) */
+static struct obs_audio_data *sp_filter_audio(void *data, struct obs_audio_data *audio)
+{
+	UNUSED_PARAMETER(data);
+	return audio;
+}
+
+/* The filter's counters (#6015), as the test set them; the slowest call
+ * goes back to 0, as in the libobs reader */
+bool oracle_sp_audio_filter_counters(obs_source_t *source, struct obs_source_audio_filter_counters *out)
+{
+	if (source->info.type != OBS_SOURCE_TYPE_FILTER || !source->info.filter_audio)
+		return false;
+	out->ns = (uint32_t)source->audio_filter_ns;
+	out->calls = (uint32_t)source->audio_filter_calls;
+	out->max_ns = (uint32_t)source->audio_filter_max_ns;
+	source->audio_filter_max_ns = 0;
+	return true;
+}
+
+/* The encoder list (#6046), as the test set it. A name or plugin is an index
+ * into these tables; the last plugin is NULL. */
+#define SP_MAX_ENCODERS 16
+static const char *const sp_encoder_names[] = {"Video", "Audio", "Stream", "Record"};
+static const char *const sp_encoder_plugins[] = {"obs-x264", "obs-ffmpeg", "obs-nvenc", NULL};
+static struct obs_encoder_profiler_info sp_encoders[SP_MAX_ENCODERS];
+static size_t sp_encoders_num;
+
+/* As the libobs walk: each read puts an encoder's slowest call back to 0. */
+void oracle_sp_encoder_profiler_enum(void (*cb)(void *param, const struct obs_encoder_profiler_info *info), void *param)
+{
+	for (size_t i = 0; i < sp_encoders_num; i++) {
+		cb(param, &sp_encoders[i]);
+		sp_encoders[i].max_ns = 0;
+	}
+}
+
+void oracle_sp_set_encoder(size_t i, uint64_t serial, uint32_t name, uint32_t plugin, bool video, uint32_t ns,
+			   uint32_t calls, uint32_t max_ns)
+{
+	if (i >= SP_MAX_ENCODERS)
+		return;
+	struct obs_encoder_profiler_info *e = &sp_encoders[i];
+	e->serial = serial;
+	e->name = sp_encoder_names[name % (sizeof(sp_encoder_names) / sizeof(*sp_encoder_names))];
+	e->plugin = sp_encoder_plugins[plugin % (sizeof(sp_encoder_plugins) / sizeof(*sp_encoder_plugins))];
+	e->video = video;
+	e->ns = ns;
+	e->calls = calls;
+	e->max_ns = max_ns;
+}
+
+void oracle_sp_set_encoder_count(size_t num)
+{
+	sp_encoders_num = num < SP_MAX_ENCODERS ? num : SP_MAX_ENCODERS;
+}
+
+/* The output list (#6057), as the test set it, with its own name and plugin
+ * tables; the last plugin is NULL. */
+#define SP_MAX_OUTPUTS 16
+static const char *const sp_output_names[] = {"Recording", "NDI", "Stream", "Virtual Camera"};
+static const char *const sp_output_plugins[] = {"obs-ffmpeg", "obs-avip", "obs-outputs", NULL};
+static struct obs_output_profiler_info sp_outputs[SP_MAX_OUTPUTS];
+static size_t sp_outputs_num;
+
+/* As the libobs walk: each read puts an output's slowest call back to 0. */
+void oracle_sp_output_profiler_enum(void (*cb)(void *param, const struct obs_output_profiler_info *info), void *param)
+{
+	for (size_t i = 0; i < sp_outputs_num; i++) {
+		cb(param, &sp_outputs[i]);
+		sp_outputs[i].max_ns = 0;
+	}
+}
+
+void oracle_sp_set_output(size_t i, uint64_t serial, uint32_t name, uint32_t plugin, bool encoded, uint32_t ns,
+			  uint32_t calls, uint32_t max_ns)
+{
+	if (i >= SP_MAX_OUTPUTS)
+		return;
+	struct obs_output_profiler_info *o = &sp_outputs[i];
+	o->serial = serial;
+	o->name = sp_output_names[name % (sizeof(sp_output_names) / sizeof(*sp_output_names))];
+	o->plugin = sp_output_plugins[plugin % (sizeof(sp_output_plugins) / sizeof(*sp_output_plugins))];
+	o->encoded = encoded;
+	o->ns = ns;
+	o->calls = calls;
+	o->max_ns = max_ns;
+}
+
+void oracle_sp_set_output_count(size_t num)
+{
+	sp_outputs_num = num < SP_MAX_OUTPUTS ? num : SP_MAX_OUTPUTS;
+}
+
+void oracle_sp_source_set_audio_filter_counters(obs_source_t *source, uint32_t ns, uint32_t calls, uint32_t max_ns)
+{
+	source->info.type = OBS_SOURCE_TYPE_FILTER;
+	source->info.filter_audio = sp_filter_audio;
+	source->audio_filter_ns = (long)ns;
+	source->audio_filter_calls = (long)calls;
+	source->audio_filter_max_ns = (long)max_ns;
+}
+
+/* The source's frame queue counters (#5992), as the test set them */
+void oracle_sp_async_counters(const obs_source_t *source, struct obs_source_async_counters *out)
+{
+	out->queued = (uint32_t)source->async_queue_seen;
+	out->received = (uint32_t)source->async_frames_received;
+	out->dropped = (uint32_t)source->async_frames_dropped;
+	out->refused = (uint32_t)source->async_frames_refused;
+}
+
 void oracle_sp_profile_start(const char *name)
 {
 	UNUSED_PARAMETER(name);
@@ -299,6 +509,94 @@ void oracle_sp_blog(int log_level, const char *format, ...)
 {
 	if (log_level == LOG_WARNING && strcmp(format, "GPU Timers were disjoint, discarding samples.") == 0)
 		sp_warnings++;
+	if (log_level == LOG_WARNING && strcmp(format, "%s") == 0) {
+		va_list args;
+		va_start(args, format);
+		dstr_cat(&sp_late_lines, va_arg(args, const char *));
+		dstr_cat(&sp_late_lines, "\n");
+		va_end(args);
+	}
+	if (log_level == LOG_INFO && strcmp(format, "%s") == 0) {
+		va_list args;
+		va_start(args, format);
+		dstr_cat(&sp_info_lines, va_arg(args, const char *));
+		dstr_cat(&sp_info_lines, "\n");
+		va_end(args);
+	}
+}
+
+/* The global signal: the run-finished signal is counted (#5939). */
+void oracle_sp_signal(signal_handler_t *handler, const char *signal, calldata_t *params)
+{
+	UNUSED_PARAMETER(handler);
+	UNUSED_PARAMETER(params);
+	if (signal && strcmp(signal, "source_profiler_run_finished") == 0)
+		sp_run_finished++;
+}
+
+size_t oracle_sp_run_finished(void)
+{
+	return sp_run_finished;
+}
+
+/* The run's status or results JSON, copied as oracle_sp_take_late_lines
+ * copies, and freed. */
+size_t oracle_sp_run_json(bool results, char *out, size_t cap)
+{
+	char *json = results ? oracle_source_profiler_run_results_json() : oracle_source_profiler_run_status_json();
+	const size_t len = json ? strlen(json) : 0;
+	if (cap) {
+		const size_t n = len < cap - 1 ? len : cap - 1;
+		if (n)
+			memcpy(out, json, n);
+		out[n] = 0;
+	}
+	bfree(json);
+	return len;
+}
+
+/* The name oracle_sp_source_new gave the source. */
+const char *oracle_sp_source_name(const obs_source_t *source)
+{
+	return source ? source->context.name : NULL;
+}
+
+/* An async source comes from a plugin, the others from libobs. */
+const char *oracle_sp_owner_mod_name(const obs_source_t *source)
+{
+	return source && (source->info.output_flags & OBS_SOURCE_ASYNC_VIDEO) == OBS_SOURCE_ASYNC_VIDEO
+		       ? "oracle-plugin"
+		       : NULL;
+}
+
+/* The late lines written since the last call, as one string. The length is
+ * returned; out gets at most cap - 1 bytes and a NUL. */
+size_t oracle_sp_take_late_lines(char *out, size_t cap)
+{
+	const size_t len = sp_late_lines.len;
+	if (cap) {
+		const size_t n = len < cap - 1 ? len : cap - 1;
+		if (n)
+			memcpy(out, sp_late_lines.array, n);
+		out[n] = 0;
+	}
+	dstr_free(&sp_late_lines);
+	return len;
+}
+
+/* The info lines written since the last call, as oracle_sp_take_late_lines
+ * returns the late lines. */
+size_t oracle_sp_take_info_lines(char *out, size_t cap)
+{
+	const size_t len = sp_info_lines.len;
+	if (cap) {
+		const size_t n = len < cap - 1 ? len : cap - 1;
+		if (n)
+			memcpy(out, sp_info_lines.array, n);
+		out[n] = 0;
+	}
+	dstr_free(&sp_info_lines);
+	return len;
 }
 
 /* ------------------------------------------------------------------------- */
@@ -314,7 +612,15 @@ void oracle_sp_reset(void)
 	enable_next = false;
 	gpu_enable_next = false;
 	timer_idx = 0;
+	pass_idx = 0;
 	profiler_samples = 0;
+	frame_interval = late_window = collected = 0;
+	dstr_free(&sp_late_lines);
+	dstr_free(&sp_info_lines);
+	plugin_totals_clear();
+	setting_enable = setting_gpu = run_active = run_gpu = false;
+	video_fps_num = video_fps_den = 0;
+	sp_run_finished = 0;
 
 	sp_times_head = sp_times_tail = 0;
 	sp_clock = sp_clock_step = 0;
@@ -330,6 +636,8 @@ void oracle_sp_reset(void)
 	sp_destroyed_timers_num = 0;
 	sp_destroyed_ranges_num = 0;
 	sp_created_ranges_num = 0;
+	sp_encoders_num = 0;
+	sp_outputs_num = 0;
 }
 
 void oracle_sp_set_clock_step(uint64_t step)
@@ -394,6 +702,9 @@ obs_source_t *oracle_sp_source_new(uint32_t output_flags)
 {
 	obs_source_t *source = bzalloc(sizeof(struct obs_source));
 	source->info.output_flags = output_flags;
+	char name[32];
+	snprintf(name, sizeof(name), "Source %u", sp_source_count++);
+	source->context.name = bstrdup(name);
 	return source;
 }
 
@@ -402,8 +713,18 @@ void oracle_sp_source_set_last_async_ts(obs_source_t *source, uint64_t ts)
 	source->async_last_rendered_ts = ts;
 }
 
+void oracle_sp_source_set_async_counters(obs_source_t *source, uint32_t queued, uint32_t received, uint32_t dropped,
+					 uint32_t refused)
+{
+	source->async_queue_seen = (long)queued;
+	source->async_frames_received = (long)received;
+	source->async_frames_dropped = (long)dropped;
+	source->async_frames_refused = (long)refused;
+}
+
 void oracle_sp_source_free(obs_source_t *source)
 {
+	bfree(source->context.name);
 	bfree(source);
 }
 
@@ -442,6 +763,20 @@ bool oracle_sp_sample(const obs_source_t *source, size_t frame, uint8_t *frame_i
 	*timers_num = f->render_timers.num;
 	for (size_t i = 0; i < f->render_timers.num && i < timers_cap; i++)
 		timers[i] = (uintptr_t)f->render_timers.array[i];
+	return true;
+}
+
+/* A source's self times of one frame (#5890): false when it has none. */
+bool oracle_sp_sample_self(const obs_source_t *source, size_t frame, uint64_t *out, size_t cap, size_t *num)
+{
+	struct source_samples *smp = NULL;
+	HASH_FIND_PTR(hm_samples, &source, smp);
+	if (!smp)
+		return false;
+	struct frame_sample *f = smp->frames[frame % NUM_TEXTURES];
+	*num = f->render_self.num;
+	for (size_t i = 0; i < f->render_self.num && i < cap; i++)
+		out[i] = f->render_self.array[i];
 	return true;
 }
 
@@ -593,4 +928,16 @@ size_t oracle_sp_ovi_fps_num_offset(void)
 size_t oracle_sp_ovi_fps_den_offset(void)
 {
 	return offsetof(struct obs_video_info, fps_den);
+}
+
+/* The GPU memory size helper the libobs create paths share (#6087):
+ * rust/obs-core's texture_bytes() is the same arithmetic. */
+#include "graphics/gs-memory-size.h"
+
+uint64_t oracle_gs_memory_texture_bytes(uint32_t width, uint32_t height, uint32_t depth, uint32_t bits_per_pixel,
+					uint32_t levels);
+uint64_t oracle_gs_memory_texture_bytes(uint32_t width, uint32_t height, uint32_t depth, uint32_t bits_per_pixel,
+					uint32_t levels)
+{
+	return gs_memory_texture_bytes(width, height, depth, bits_per_pixel, levels);
 }

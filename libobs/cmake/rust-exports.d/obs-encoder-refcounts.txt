@@ -1,0 +1,3 @@
+obs_encoder_release
+obs_encoder_get_ref
+obs_weak_encoder_get_encoder

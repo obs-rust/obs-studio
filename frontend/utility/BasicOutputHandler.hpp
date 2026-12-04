@@ -155,6 +155,12 @@ inline bool can_use_output(const char *prot, const char *output, const char *pro
 
 const char *GetStreamOutputType(const obs_service_t *service);
 
+/* The container a recording output writes, for naming and for the auto-remux
+ * decision: mp4_output and mov_output write that container themselves, while
+ * ffmpeg_muxer and ffmpeg_output pick their muxer from the file extension, so
+ * there the configured value (RecFormat2, FFExtension) wins. */
+const char *RecordingContainer(const obs_output_t *output, const char *configured);
+
 inline bool ServiceSupportsVodTrack(const char *service)
 {
 	static const char *vodTrackServices[] = {"Twitch"};

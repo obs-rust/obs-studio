@@ -24,12 +24,26 @@ use core::ptr;
 
 use obs_util::ffi::bmem::{bfree, bmalloc};
 
-use crate::source_profiler::{Fill, Handle, Host, ProfilerResult, RangeData, SourceProfiler};
+use obs_callback::ffi::calldata::calldata;
+use obs_callback::ffi::signal::{signal_handler, signal_handler_signal};
+
+use crate::source_profiler::{
+    AsyncCounters, AudioCounters, AudioFilterCounters, EncoderSample, Fill, GpuOwner, Handle, Host,
+    OutputSample, ProfilerResult, RangeData, SettingsCall, SettingsObject, SourceLabel,
+    SourceProfiler, results_json, status_json,
+};
 
 /// `LOG_WARNING` in `util/base.h`.
 const LOG_WARNING: c_int = 200;
+/// `LOG_INFO` in `util/base.h`.
+const LOG_INFO: c_int = 300;
 /// `OBS_SOURCE_ASYNC_VIDEO` in `obs-source.h`.
 const OBS_SOURCE_ASYNC_VIDEO: u32 = (1 << 2) | (1 << 0);
+/// `OBS_SOURCE_TYPE_INPUT` in `obs-source.h`.
+const OBS_SOURCE_TYPE_INPUT: c_int = 0;
+/// `OBS_SOURCE_AUDIO` and `OBS_SOURCE_COMPOSITE` in `obs-source.h`.
+const OBS_SOURCE_AUDIO: u32 = 1 << 1;
+const OBS_SOURCE_COMPOSITE: u32 = 1 << 6;
 /// `OBS_TASK_GRAPHICS` in `obs.h`.
 const OBS_TASK_GRAPHICS: c_int = 1;
 
@@ -37,6 +51,7 @@ const OBS_TASK_GRAPHICS: c_int = 1;
 /// is one static string, as the C's.
 static COLLECT_NAME: &core::ffi::CStr = c"source_profiler_frame_collect";
 static DISJOINT_WARNING: &core::ffi::CStr = c"GPU Timers were disjoint, discarding samples.";
+static LINE_FORMAT: &core::ffi::CStr = c"%s";
 
 static PROFILER: SourceProfiler = SourceProfiler::new();
 
@@ -95,6 +110,114 @@ pub struct obs_video_info_head {
 
 type ObsTask = unsafe extern "C" fn(param: *mut c_void);
 
+/// `struct obs_source_audio_filter_counters` (obs-internal.h, #6015).
+#[repr(C)]
+#[derive(Debug, Default, Clone, Copy)]
+struct AudioFilterCountersC {
+    ns: u32,
+    calls: u32,
+    max_ns: u32,
+}
+
+/// `struct obs_encoder_profiler_info` (obs-internal.h, #6046).
+#[repr(C)]
+struct EncoderProfilerInfoC {
+    serial: u64,
+    name: *const c_char,
+    plugin: *const c_char,
+    video: bool,
+    ns: u32,
+    calls: u32,
+    max_ns: u32,
+}
+
+type EncoderProfilerCb =
+    unsafe extern "C" fn(param: *mut c_void, info: *const EncoderProfilerInfoC);
+
+/// The walk's callback: one encoder into the `Vec<EncoderSample>` behind
+/// `param`, its strings copied (they live only during the call).
+///
+/// # Safety
+/// `param` is the `Vec` [`LibobsHost::encoders`] passes, `info` NULL or a
+/// live info whose strings are NULL or NUL-terminated.
+unsafe extern "C" fn encoder_list_add(param: *mut c_void, info: *const EncoderProfilerInfoC) {
+    // SAFETY: the caller's contract.
+    let (list, info) = unsafe { (&mut *param.cast::<Vec<EncoderSample>>(), info.as_ref()) };
+    let Some(info) = info else {
+        return;
+    };
+    list.push(EncoderSample {
+        serial: info.serial,
+        // SAFETY: the info's strings, live for this call.
+        name: unsafe { owned(info.name) }.unwrap_or_default(),
+        // SAFETY: as above.
+        plugin: unsafe { owned(info.plugin) },
+        video: info.video,
+        ns: info.ns,
+        calls: info.calls,
+        max_ns: info.max_ns,
+    });
+}
+
+/// `struct obs_output_profiler_info` (obs-internal.h, #6057).
+#[repr(C)]
+struct OutputProfilerInfoC {
+    serial: u64,
+    name: *const c_char,
+    plugin: *const c_char,
+    encoded: bool,
+    ns: u32,
+    calls: u32,
+    max_ns: u32,
+}
+
+type OutputProfilerCb = unsafe extern "C" fn(param: *mut c_void, info: *const OutputProfilerInfoC);
+
+/// The output walk's callback, as [`encoder_list_add`].
+///
+/// # Safety
+/// `param` is the `Vec` [`LibobsHost::outputs`] passes, `info` NULL or a
+/// live info whose strings are NULL or NUL-terminated.
+unsafe extern "C" fn output_list_add(param: *mut c_void, info: *const OutputProfilerInfoC) {
+    // SAFETY: the caller's contract.
+    let (list, info) = unsafe { (&mut *param.cast::<Vec<OutputSample>>(), info.as_ref()) };
+    let Some(info) = info else {
+        return;
+    };
+    list.push(OutputSample {
+        serial: info.serial,
+        // SAFETY: the info's strings, live for this call.
+        name: unsafe { owned(info.name) }.unwrap_or_default(),
+        // SAFETY: as above.
+        plugin: unsafe { owned(info.plugin) },
+        encoded: info.encoded,
+        ns: info.ns,
+        calls: info.calls,
+        max_ns: info.max_ns,
+    });
+}
+
+/// `struct obs_source_audio_counters` (obs-internal.h, #5996).
+#[repr(C)]
+#[derive(Debug, Default, Clone, Copy)]
+struct AudioCountersC {
+    queued: u32,
+    sample_rate: u32,
+    buffering_ms: u32,
+    dropped: u32,
+    restarts: u32,
+}
+
+/// `struct obs_source_async_counters` (obs-internal.h, #5992).
+#[repr(C)]
+#[derive(Debug, Default, Clone, Copy)]
+struct AsyncCountersC {
+    queued: u32,
+    received: u32,
+    dropped: u32,
+    refused: u32,
+}
+
 unsafe extern "C" {
     fn blog(level: c_int, fmt: *const c_char, ...);
     fn os_gettime_ns() -> u64;
@@ -104,7 +227,20 @@ unsafe extern "C" {
     fn obs_leave_graphics();
     fn obs_queue_task(ty: c_int, task: ObsTask, param: *mut c_void, wait: bool);
     fn obs_source_get_output_flags(source: *const c_void) -> u32;
+    fn obs_source_get_type(source: *const c_void) -> c_int;
     fn obs_source_get_last_async_ts(source: *const c_void) -> u64;
+    fn obs_source_profiler_async_counters(source: *const c_void, out: *mut AsyncCountersC);
+    fn obs_source_profiler_audio_counters(source: *const c_void, out: *mut AudioCountersC);
+    fn obs_source_profiler_audio_filter_counters(
+        source: *mut c_void,
+        out: *mut AudioFilterCountersC,
+    ) -> bool;
+    fn obs_encoder_profiler_enum(cb: EncoderProfilerCb, param: *mut c_void);
+    fn obs_output_profiler_enum(cb: OutputProfilerCb, param: *mut c_void);
+    fn obs_get_audio() -> *mut c_void;
+    fn audio_output_get_sample_rate(audio: *const c_void) -> u32;
+    fn obs_source_get_name(source: *const c_void) -> *const c_char;
+    fn obs_source_get_owner_mod_name(source: *const c_void) -> *const c_char;
     fn gs_timer_create() -> *mut c_void;
     fn gs_timer_destroy(timer: *mut c_void);
     fn gs_timer_begin(timer: *mut c_void);
@@ -127,6 +263,19 @@ fn handle<T>(p: *const T) -> Handle {
 
 fn pointer(h: Handle) -> *mut c_void {
     ptr::with_exposed_provenance_mut(h)
+}
+
+/// A C string as an owned string; NULL is `None`.
+///
+/// # Safety
+/// `s` is NULL or NUL-terminated and stays live for the call.
+unsafe fn owned(s: *const c_char) -> Option<String> {
+    // SAFETY: the caller's contract.
+    (!s.is_null()).then(|| {
+        unsafe { core::ffi::CStr::from_ptr(s) }
+            .to_string_lossy()
+            .into_owned()
+    })
 }
 
 /// libobs, for the safe core. Every handle it is given came from libobs
@@ -203,6 +352,80 @@ impl Host for LibobsHost {
         // SAFETY: as is_async_video.
         unsafe { obs_source_get_last_async_ts(pointer(source)) }
     }
+    fn audio_filter_counters(&self, source: Handle) -> Option<AudioFilterCounters> {
+        let mut out = AudioFilterCountersC::default();
+        // SAFETY: as is_async_video; `out` is a local of the C layout. The
+        // reader sets the slowest call back to 0 with an atomic exchange.
+        let filter =
+            unsafe { obs_source_profiler_audio_filter_counters(pointer(source), &raw mut out) };
+        filter.then_some(AudioFilterCounters {
+            ns: out.ns,
+            calls: out.calls,
+            max_ns: out.max_ns,
+        })
+    }
+    fn encoders(&self, out: &mut Vec<EncoderSample>) {
+        out.clear();
+        // SAFETY: the walk calls encoder_list_add with `out` under
+        // encoders_mutex and returns before `out` is used again.
+        unsafe { obs_encoder_profiler_enum(encoder_list_add, ptr::from_mut(out).cast()) };
+    }
+    fn outputs(&self, out: &mut Vec<OutputSample>) {
+        out.clear();
+        // SAFETY: the walk calls output_list_add with `out` under
+        // outputs_mutex and returns before `out` is used again.
+        unsafe { obs_output_profiler_enum(output_list_add, ptr::from_mut(out).cast()) };
+    }
+    fn audio_counters(&self, source: Handle) -> Option<AudioCounters> {
+        // SAFETY: as is_async_video.
+        let (kind, flags) = unsafe {
+            (
+                obs_source_get_type(pointer(source)),
+                obs_source_get_output_flags(pointer(source)),
+            )
+        };
+        // An input source only: a filter's audio waits in its source's
+        // buffer (#6015).
+        if kind != OBS_SOURCE_TYPE_INPUT
+            || flags & OBS_SOURCE_AUDIO == 0
+            || flags & OBS_SOURCE_COMPOSITE != 0
+        {
+            return None;
+        }
+        let mut out = AudioCountersC::default();
+        // SAFETY: as is_async_video; `out` is a local of the C layout. The
+        // audio output lives as long as libobs.
+        let sample_rate = unsafe {
+            obs_source_profiler_audio_counters(pointer(source), &raw mut out);
+            let audio = obs_get_audio();
+            if audio.is_null() {
+                0
+            } else {
+                audio_output_get_sample_rate(audio)
+            }
+        };
+        Some(AudioCounters {
+            queued: out.queued,
+            sample_rate,
+            buffering_ms: out.buffering_ms,
+            dropped: out.dropped,
+            restarts: out.restarts,
+        })
+    }
+    fn async_counters(&self, source: Handle) -> Option<AsyncCounters> {
+        if !self.is_async_video(source) {
+            return None;
+        }
+        let mut out = AsyncCountersC::default();
+        // SAFETY: as is_async_video; `out` is a local of the C layout.
+        unsafe { obs_source_profiler_async_counters(pointer(source), &raw mut out) };
+        Some(AsyncCounters {
+            queued: out.queued,
+            received: out.received,
+            dropped: out.dropped,
+            refused: out.refused,
+        })
+    }
     fn warn_disjoint(&self) {
         // SAFETY: a static format with no conversions.
         unsafe { blog(LOG_WARNING, DISJOINT_WARNING.as_ptr()) }
@@ -214,6 +437,48 @@ impl Host for LibobsHost {
     fn collect_scope_end(&self) {
         // SAFETY: the same static name.
         unsafe { profile_end(COLLECT_NAME.as_ptr()) }
+    }
+    fn source_label(&self, source: Handle) -> SourceLabel {
+        // SAFETY: the source libobs is ticking, so it is live; both getters
+        // return NULL or a string the source or its module owns.
+        unsafe {
+            SourceLabel {
+                name: owned(obs_source_get_name(pointer(source))).unwrap_or_default(),
+                plugin: owned(obs_source_get_owner_mod_name(pointer(source))),
+            }
+        }
+    }
+    fn warn_late(&self, line: &str) {
+        // A name with a NUL byte cannot come from C; the line is cut there.
+        let line =
+            std::ffi::CString::new(line.split('\0').next().unwrap_or_default()).unwrap_or_default();
+        // SAFETY: "%s" with one NUL-terminated string.
+        unsafe { blog(LOG_WARNING, LINE_FORMAT.as_ptr(), line.as_ptr()) }
+    }
+    fn run_finished(&self) {
+        let mut data = calldata {
+            stack: ptr::null_mut(),
+            size: 0,
+            capacity: 0,
+            fixed: false,
+        };
+        // SAFETY: the core's global signal handler, live while libobs runs
+        // (the graphics thread calls this); a signal without parameters.
+        unsafe {
+            let handler = super::global_getters::obs_get_signal_handler();
+            signal_handler_signal(
+                handler.cast::<signal_handler>(),
+                c"source_profiler_run_finished".as_ptr(),
+                &mut data,
+            );
+        }
+    }
+    fn info(&self, line: &str) {
+        // A plugin name with a NUL byte cannot come from C; cut there.
+        let line =
+            std::ffi::CString::new(line.split('\0').next().unwrap_or_default()).unwrap_or_default();
+        // SAFETY: "%s" with one NUL-terminated string.
+        unsafe { blog(LOG_INFO, LINE_FORMAT.as_ptr(), line.as_ptr()) }
     }
 }
 
@@ -273,6 +538,51 @@ pub extern "C" fn source_profiler_frame_begin() {
 #[unsafe(no_mangle)]
 pub extern "C" fn source_profiler_frame_collect() {
     PROFILER.frame_collect(&LibobsHost);
+}
+
+/// Same contract as C `source_profiler_measures_filters` (#6015).
+#[unsafe(no_mangle)]
+pub extern "C" fn source_profiler_measures_filters() -> bool {
+    PROFILER.measures_filters()
+}
+
+/// Same contract as C `source_profiler_settings_call` (#6085): `call` is
+/// `SOURCE_PROFILER_SETTINGS_UPDATE` (0) or `_PROPERTIES` (1); `object` is
+/// `SOURCE_PROFILER_SETTINGS_SOURCE` (0), `_ENCODER` (1) or `_OUTPUT` (2).
+/// Any thread.
+///
+/// # Safety
+/// `name` and `plugin` are NULL or NUL-terminated and live for the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn source_profiler_settings_call(
+    call: c_int,
+    object: c_int,
+    name: *const c_char,
+    plugin: *const c_char,
+    ns: u64,
+) {
+    if !PROFILER.measures_filters() {
+        return;
+    }
+    let call = if call == 0 {
+        SettingsCall::Update
+    } else {
+        SettingsCall::Properties
+    };
+    let object = match object {
+        1 => SettingsObject::Encoder,
+        2 => SettingsObject::Output,
+        _ => SettingsObject::Source,
+    };
+    // SAFETY: the caller's contract.
+    let (name, plugin) = unsafe { (owned(name), owned(plugin)) };
+    PROFILER.settings_call(
+        call,
+        object,
+        name.as_deref().unwrap_or(""),
+        plugin.as_deref(),
+        ns,
+    );
 }
 
 /// Same contract as C `source_profiler_async_frame_received`.
@@ -342,6 +652,45 @@ pub unsafe extern "C" fn source_profiler_remove_source(source: *mut c_void) {
     unsafe { obs_queue_task(OBS_TASK_GRAPHICS, task_delete_source, source, false) };
 }
 
+/// Same contract as C `source_profiler_gpu_create` (#6087): libobs made
+/// the GPU resource `resource` of `bytes` for the source `owner` (named
+/// `name`, of the plugin `plugin`), or for itself with `owner` NULL. Any
+/// thread, also while the profiler is off.
+///
+/// # Safety
+/// `name` and `plugin` are NULL or NUL-terminated and live for the call;
+/// `resource` and `owner` are only keys.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn source_profiler_gpu_create(
+    resource: *const c_void,
+    owner: *const c_void,
+    name: *const c_char,
+    plugin: *const c_char,
+    bytes: u64,
+) {
+    // SAFETY: the caller's contract.
+    let (name, plugin) = unsafe { (owned(name), owned(plugin)) };
+    let owner = (!owner.is_null()).then(|| GpuOwner {
+        source: handle(owner),
+        name: name.as_deref().unwrap_or(""),
+        plugin: plugin.as_deref(),
+    });
+    PROFILER.gpu_create(handle(resource), owner, bytes);
+}
+
+/// Same contract as C `source_profiler_gpu_destroy` (#6087). Any thread.
+#[unsafe(no_mangle)]
+pub extern "C" fn source_profiler_gpu_destroy(resource: *const c_void) {
+    PROFILER.gpu_destroy(handle(resource));
+}
+
+/// Same contract as C `source_profiler_gpu_owner_gone` (#6087): the source
+/// `source` is destroyed. Any thread.
+#[unsafe(no_mangle)]
+pub extern "C" fn source_profiler_gpu_owner_gone(source: *const c_void) {
+    PROFILER.gpu_owner_gone(handle(source));
+}
+
 /// Same contract as C `source_profiler_fill_result`.
 ///
 /// # Safety
@@ -382,4 +731,46 @@ pub unsafe extern "C" fn source_profiler_get_result(source: *mut c_void) -> *mut
         return ptr::null_mut();
     }
     ret
+}
+
+/// A `bmalloc`'d, NUL-terminated copy of a JSON text (it has no NUL).
+fn json_copy(text: &str) -> *mut c_char {
+    let bytes = text.as_bytes();
+    let Some(size) = bytes.len().checked_add(1) else {
+        return ptr::null_mut();
+    };
+    // SAFETY: `bmalloc` returns `size` writable bytes (it aborts on
+    // failure), which hold the copy and its NUL.
+    unsafe {
+        let out = bmalloc(size).cast::<u8>();
+        ptr::copy_nonoverlapping(bytes.as_ptr(), out, bytes.len());
+        *out.add(bytes.len()) = 0;
+        out.cast()
+    }
+}
+
+/// Same contract as C `source_profiler_run_start` (#5939).
+#[unsafe(no_mangle)]
+pub extern "C" fn source_profiler_run_start(gpu: bool, seconds: u32) -> bool {
+    PROFILER.run_start(gpu, seconds, &LibobsHost)
+}
+
+/// Same contract as C `source_profiler_run_stop` (#5939).
+#[unsafe(no_mangle)]
+pub extern "C" fn source_profiler_run_stop() {
+    PROFILER.run_stop(&LibobsHost);
+}
+
+/// Same contract as C `source_profiler_run_status_json` (#5939): a
+/// `bmalloc`'d JSON object the caller frees with `bfree`.
+#[unsafe(no_mangle)]
+pub extern "C" fn source_profiler_run_status_json() -> *mut c_char {
+    json_copy(&status_json(&PROFILER.run_status()))
+}
+
+/// Same contract as C `source_profiler_run_results_json` (#5939): a
+/// `bmalloc`'d JSON object the caller frees with `bfree`.
+#[unsafe(no_mangle)]
+pub extern "C" fn source_profiler_run_results_json() -> *mut c_char {
+    json_copy(&results_json(&PROFILER.run_results()))
 }

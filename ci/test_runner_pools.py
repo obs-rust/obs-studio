@@ -32,7 +32,10 @@ def job(path: Path, name: str) -> str:
 class PoolTest(unittest.TestCase):
     def test_cheap_jobs_use_the_standard_pool(self):
         self.assertIn("runs-on: ubuntu-latest\n", job(FORMAT, "checks"))
-        self.assertIn("runs-on: ubuntu-latest\n", job(PULL, "cancel-superseded"))
+        self.assertIn(
+            "runs-on: ${{ github.event_name == 'merge_group' && vars.FORGE_QUICK_LABELS != '' && fromJSON(vars.FORGE_QUICK_LABELS) || 'ubuntu-latest' }}\n",
+            job(PULL, "cancel-superseded"),
+        )
 
 
 class SwiftGateTest(unittest.TestCase):

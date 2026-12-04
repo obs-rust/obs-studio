@@ -6,6 +6,7 @@ import subprocess
 import tarfile
 import tempfile
 import unittest
+import urllib.error
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -59,6 +60,63 @@ class FrontCacheTest(unittest.TestCase):
                     with self.assertRaisesRegex(RuntimeError, 'SHA-256'):
                         mod.install(work)
                     extract.assert_not_called()
+
+    def test_expired_signed_redirect_is_retried_against_the_original_url(self):
+        mod = load()
+        import hashlib
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            binary = work / 'ccache'
+            binary.write_bytes(b'version-pinned fixture')
+            archive = work / 'fixture.tar.xz'
+            with tarfile.open(archive, 'w:xz') as tar:
+                tar.add(binary, arcname=mod.NAME + '/ccache')
+            data = archive.read_bytes()
+            requested = []
+            def download(url, path):
+                requested.append(url)
+                if len(requested) == 1:
+                    raise urllib.error.HTTPError(url, 618, 'jwt:expired', None, None)
+                Path(path).write_bytes(data)
+            with patch.object(mod, 'SHA256', hashlib.sha256(data).hexdigest()):
+                with patch.object(mod.urllib.request, 'urlretrieve', side_effect=download):
+                    with patch('time.sleep') as sleep:
+                        target = mod.install(work / 'install')
+            # A stale signed redirect must be replaced by a fresh one, so every
+            # attempt asks for the original release URL, not the expired hop.
+            self.assertEqual(requested, [mod.URL, mod.URL])
+            sleep.assert_called_once_with(0.5)
+            self.assertEqual(target.read_bytes(), binary.read_bytes())
+
+    def test_a_persistent_expired_redirect_reports_the_original_http_error(self):
+        mod = load()
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            failure = urllib.error.HTTPError(mod.URL, 618, 'jwt:expired', None, None)
+            # HTTPError owns a temporary file wrapper; its last re-raise stays
+            # unclosed by the helper, so close the shared object after the test.
+            self.addCleanup(failure.close)
+            with patch.object(mod.urllib.request, 'urlretrieve', side_effect=failure) as download:
+                with patch('time.sleep') as sleep:
+                    with self.assertRaisesRegex(urllib.error.HTTPError, '618'):
+                        mod.install(work)
+                    self.assertEqual(download.call_count, mod.ATTEMPTS)
+                    self.assertEqual([call.args for call in sleep.call_args_list],
+                                     [(0.5,), (1.0,), (2.0,)])
+
+    def test_a_non_transient_download_failure_is_not_retried(self):
+        mod = load()
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            failure = urllib.error.HTTPError(mod.URL, 404, 'Not Found', None, None)
+            # The helper re-raises this one immediately; the test owns it.
+            self.addCleanup(failure.close)
+            with patch.object(mod.urllib.request, 'urlretrieve', side_effect=failure) as download:
+                with patch('time.sleep') as sleep:
+                    with self.assertRaises(urllib.error.HTTPError):
+                        mod.install(work)
+                    self.assertEqual(download.call_count, 1)
+                    sleep.assert_not_called()
 
     def test_installs_only_the_verified_binary(self):
         mod = load()

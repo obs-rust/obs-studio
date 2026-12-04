@@ -70,32 +70,6 @@ _Static_assert(sizeof(((struct graphics_subsystem *)0)->texverts) /
 		       GS_IMMEDIATE_TEX_ARRAYS,
 	       "graphics-immediate.h counts the texture arrays");
 
-void gs_enum_adapters(bool (*callback)(void *param, const char *name, uint32_t id), void *param)
-{
-	/* ISO C forbids passing a function pointer where gs_valid_p() takes an
-	 * object pointer, and -Wpedantic rejects the cast (#2623); pass the value
-	 * through a union instead. */
-	union {
-		void *obj;
-		__typeof__(callback) fn;
-	} callback_obj = {.fn = callback};
-	graphics_t *graphics = thread_graphics;
-
-	if (!gs_valid_p("gs_enum_adapters", callback_obj.obj))
-		return;
-
-	if (graphics->exports.device_enum_adapters) {
-		if (graphics->exports.device_enum_adapters(graphics->device, callback, param)) {
-			return;
-		}
-	}
-
-	/* If the subsystem does not currently support device enumeration of
-	 * adapters or fails to enumerate adapters, just set it to one adapter
-	 * named "Default" */
-	callback(param, "Default", 0);
-}
-
 extern void gs_init_image_deps(void);
 extern void gs_free_image_deps(void);
 
@@ -552,14 +526,6 @@ input_t *gs_get_input(void)
 	return NULL;
 }
 
-gs_effect_t *gs_get_effect(void)
-{
-	if (!gs_valid("gs_get_effect"))
-		return NULL;
-
-	return thread_graphics ? thread_graphics->cur_effect : NULL;
-}
-
 gs_effect_t *gs_effect_create(const char *effect_string, const char *filename, char **error_string)
 {
 	if (!gs_valid_p("gs_effect_create", effect_string))
@@ -867,8 +833,11 @@ gs_texture_t *gs_voltexture_create(uint32_t width, uint32_t height, uint32_t dep
 	if (!gs_valid("gs_voltexture_create"))
 		return NULL;
 
-	return graphics->exports.device_voltexture_create(graphics->device, width, height, depth, color_format, levels,
-							  data, flags);
+	gs_texture_t *texture = graphics->exports.device_voltexture_create(graphics->device, width, height, depth,
+									   color_format, levels, data, flags);
+	/* The source profiler's GPU memory table (#6087). */
+	gs_memory_created(graphics, texture, gs_memory_texture(width, height, depth, color_format, levels));
+	return texture;
 }
 
 gs_zstencil_t *gs_zstencil_create(uint32_t width, uint32_t height, enum gs_zstencil_format format)
@@ -878,7 +847,9 @@ gs_zstencil_t *gs_zstencil_create(uint32_t width, uint32_t height, enum gs_zsten
 	if (!gs_valid("gs_zstencil_create"))
 		return NULL;
 
-	return graphics->exports.device_zstencil_create(graphics->device, width, height, format);
+	gs_zstencil_t *zstencil = graphics->exports.device_zstencil_create(graphics->device, width, height, format);
+	gs_memory_created(graphics, zstencil, gs_memory_zstencil(width, height, format)); /* #6087 */
+	return zstencil;
 }
 
 gs_stagesurf_t *gs_stagesurface_create(uint32_t width, uint32_t height, enum gs_color_format color_format)
@@ -888,7 +859,10 @@ gs_stagesurf_t *gs_stagesurface_create(uint32_t width, uint32_t height, enum gs_
 	if (!gs_valid("gs_stagesurface_create"))
 		return NULL;
 
-	return graphics->exports.device_stagesurface_create(graphics->device, width, height, color_format);
+	gs_stagesurf_t *stagesurf =
+		graphics->exports.device_stagesurface_create(graphics->device, width, height, color_format);
+	gs_memory_created(graphics, stagesurf, gs_memory_texture(width, height, 1, color_format, 1)); /* #6087 */
+	return stagesurf;
 }
 
 gs_shader_t *gs_vertexshader_create(const char *shader, const char *file, char **error_string)
@@ -959,76 +933,6 @@ void gs_load_pixelshader(gs_shader_t *pixelshader)
 		return;
 
 	graphics->exports.device_load_pixelshader(graphics->device, pixelshader);
-}
-
-enum gs_color_space gs_get_color_space(void)
-{
-	graphics_t *graphics = thread_graphics;
-
-	if (!gs_valid("gs_get_color_space"))
-		return GS_CS_SRGB;
-
-	return graphics->exports.device_get_color_space(graphics->device);
-}
-
-gs_texture_t *gs_get_render_target(void)
-{
-	graphics_t *graphics = thread_graphics;
-
-	if (!gs_valid("gs_get_render_target"))
-		return NULL;
-
-	return graphics->exports.device_get_render_target(graphics->device);
-}
-
-gs_zstencil_t *gs_get_zstencil_target(void)
-{
-	graphics_t *graphics = thread_graphics;
-
-	if (!gs_valid("gs_get_zstencil_target"))
-		return NULL;
-
-	return graphics->exports.device_get_zstencil_target(graphics->device);
-}
-
-void gs_set_render_target_with_color_space(gs_texture_t *tex, gs_zstencil_t *zstencil, enum gs_color_space space)
-{
-	graphics_t *graphics = thread_graphics;
-
-	if (!gs_valid("gs_set_render_target_with_color_space"))
-		return;
-
-	graphics->exports.device_set_render_target_with_color_space(graphics->device, tex, zstencil, space);
-}
-
-void gs_enable_framebuffer_srgb(bool enable)
-{
-	graphics_t *graphics = thread_graphics;
-
-	if (!gs_valid("gs_enable_framebuffer_srgb"))
-		return;
-
-	graphics->exports.device_enable_framebuffer_srgb(graphics->device, enable);
-}
-
-bool gs_framebuffer_srgb_enabled(void)
-{
-	graphics_t *graphics = thread_graphics;
-
-	if (!gs_valid("gs_framebuffer_srgb_enabled"))
-		return false;
-
-	return graphics->exports.device_framebuffer_srgb_enabled(graphics->device);
-}
-
-void gs_stage_texture(gs_stagesurf_t *dst, gs_texture_t *src)
-{
-	graphics_t *graphics = thread_graphics;
-
-	if (!gs_valid("gs_stage_texture"))
-		return;
-
-	graphics->exports.device_stage_texture(graphics->device, dst, src);
 }
 
 void gs_swapchain_destroy(gs_swapchain_t *swapchain)
@@ -1104,6 +1008,7 @@ void gs_texture_destroy(gs_texture_t *tex)
 	if (!tex)
 		return;
 
+	gs_memory_destroyed(graphics, tex); /* #6087 */
 	graphics->exports.gs_texture_destroy(tex);
 }
 
@@ -1159,6 +1064,7 @@ void gs_voltexture_destroy(gs_texture_t *voltex)
 	if (!voltex)
 		return;
 
+	gs_memory_destroyed(graphics, voltex); /* #6087 */
 	graphics->exports.gs_voltexture_destroy(voltex);
 }
 
@@ -1171,6 +1077,7 @@ void gs_stagesurface_destroy(gs_stagesurf_t *stagesurf)
 	if (!stagesurf)
 		return;
 
+	gs_memory_destroyed(graphics, stagesurf); /* #6087 */
 	graphics->exports.gs_stagesurface_destroy(stagesurf);
 }
 
@@ -1201,6 +1108,7 @@ void gs_zstencil_destroy(gs_zstencil_t *zstencil)
 	if (!zstencil)
 		return;
 
+	gs_memory_destroyed(thread_graphics, zstencil); /* #6087 */
 	thread_graphics->exports.gs_zstencil_destroy(zstencil);
 }
 
@@ -1210,25 +1118,6 @@ void gs_vertexbuffer_flush_direct(gs_vertbuffer_t *vertbuffer, const struct gs_v
 		return;
 
 	thread_graphics->exports.gs_vertexbuffer_flush_direct(vertbuffer, data);
-}
-
-bool gs_is_monitor_hdr(void *monitor)
-{
-	if (!gs_valid("gs_is_monitor_hdr"))
-		return false;
-
-	return thread_graphics->exports.device_is_monitor_hdr(thread_graphics->device, monitor);
-}
-
-void gs_debug_marker_begin(const float color[4], const char *markername)
-{
-	if (!gs_valid("gs_debug_marker_begin"))
-		return;
-
-	if (!markername)
-		markername = "(null)";
-
-	thread_graphics->exports.device_debug_marker_begin(thread_graphics->device, markername, color);
 }
 
 void gs_debug_marker_begin_format(const float color[4], const char *format, ...)
@@ -1256,14 +1145,6 @@ void gs_debug_marker_begin_format(const float color[4], const char *format, ...)
 	} else {
 		gs_debug_marker_begin(color, NULL);
 	}
-}
-
-void gs_debug_marker_end(void)
-{
-	if (!gs_valid("gs_debug_marker_end"))
-		return;
-
-	thread_graphics->exports.device_debug_marker_end(thread_graphics->device);
 }
 
 /* The host's own entry points (#872): each list guards itself. */

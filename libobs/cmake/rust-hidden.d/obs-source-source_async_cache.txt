@@ -1,0 +1,5 @@
+# obs-source-async-cache.c.h (#5934): the async frame cache every frame an
+# async source outputs goes through, with its clean_cache() step. Declared
+# in obs-internal.h without EXPORT, so the shims stay hidden.
+cache_video
+free_async_cache

@@ -1,0 +1,5 @@
+# obs-source-video-render-draws.c.h (#5972): obs_source_render_filters() and
+# obs_source_main_render(), the two draws obs_source_video_render() makes,
+# through their wrappers. Declared without EXPORT, so the shims stay hidden.
+obs_source_video_render_render_filters
+obs_source_video_render_main_render

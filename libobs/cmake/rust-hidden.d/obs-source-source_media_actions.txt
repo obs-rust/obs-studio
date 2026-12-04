@@ -1,0 +1,4 @@
+# obs-source-media-actions.c.h (obs-source): the drain of a source's media
+# action queue that obs_source_video_tick() runs. Declared in obs-source.c.h
+# without EXPORT, so the shim stays hidden.
+process_media_actions

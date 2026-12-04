@@ -20,6 +20,10 @@
 //!   of libobs's audio mixer (`host::fail_audio_mixer`, test builds only):
 //!   recording must still start, on the null audio path, and write a file
 //!   with video (#3491).
+//! - `mcp_profiler_run_over_real_video` needs the same graphics module and
+//!   `color_source_v3`: a 1 s source profiler run through the tools ends,
+//!   `wait_for profiler_run_ended` is satisfied and the results name the
+//!   solid colour source (#5944).
 
 use std::path::PathBuf;
 use std::process::Command;
@@ -66,6 +70,92 @@ fn mcp_video_failures_degrade_to_errors() {
 #[test]
 fn mcp_screenshot_and_record_over_real_video() {
     in_child("mcp_screenshot_and_record_over_real_video", real_video);
+}
+
+#[test]
+fn mcp_profiler_run_over_real_video() {
+    in_child("mcp_profiler_run_over_real_video", profiler_run);
+}
+
+fn profiler_run() {
+    let options = StartOptions::from_env(Some(scratch("profiler")));
+    let runtime = Runtime::start(&options).expect("libobs itself starts");
+    if let Some(reason) = runtime.video_error() {
+        return skip(&format!("no video: {reason}"));
+    }
+    let backend = Rc::new(runtime.backend());
+    let created = SourceBackend::create(
+        &*backend,
+        "color_source_v3",
+        "Solid",
+        &json!({"color": COLOR_ABGR, "width": 64, "height": 32}),
+    );
+    if let Err(error) = created {
+        return skip(&format!("no solid colour source: {error}"));
+    }
+    backend_scene(&backend);
+    add_item("Main", "Solid");
+
+    // Over MCP, as a client calls it: a 1 s run, a wait, the results.
+    let mut server = obs_mcp::backend::ObsBackend::server(&backend);
+    let started = tool(&mut server, "profiler_start", json!({"seconds": 1}));
+    assert_eq!(started["isError"], false, "{started}");
+    assert_eq!(started["structuredContent"]["active"], true, "{started}");
+    let waited = tool(
+        &mut server,
+        "wait_for",
+        json!({"condition": {"type": "profiler_run_ended"}, "timeout_ms": 15000}),
+    );
+    assert_eq!(waited["structuredContent"]["satisfied"], true, "{waited}");
+    let status = tool(&mut server, "profiler_status", json!({}));
+    assert_eq!(status["structuredContent"]["active"], false, "{status}");
+    let results = tool(&mut server, "profiler_results", json!({}));
+    let content = &results["structuredContent"];
+    assert!(content["frames"].as_u64().unwrap_or(0) > 0, "{results}");
+    let sources = content["sources"].as_array().expect("sources");
+    assert!(
+        sources.iter().any(|s| s["name"] == "Solid"),
+        "the solid colour source is in the results: {results}"
+    );
+    assert!(
+        !results.to_string().contains("gpu_render"),
+        "a run without GPU timing has no GPU time: {results}"
+    );
+
+    // A run with GPU timing (#5957): the GPU fields come with the rows that
+    // have GPU frames. A renderer without GPU timers (Metal) has none, so
+    // the check is on the values where they are.
+    let started = tool(
+        &mut server,
+        "profiler_start",
+        json!({"gpu": true, "seconds": 1}),
+    );
+    assert_eq!(started["structuredContent"]["gpu"], true, "{started}");
+    let waited = tool(
+        &mut server,
+        "wait_for",
+        json!({"condition": {"type": "profiler_run_ended"}, "timeout_ms": 15000}),
+    );
+    assert_eq!(waited["structuredContent"]["satisfied"], true, "{waited}");
+    let results = tool(&mut server, "profiler_results", json!({}));
+    let content = &results["structuredContent"];
+    let rows = content["plugins"]
+        .as_array()
+        .into_iter()
+        .chain(content["sources"].as_array())
+        .flatten();
+    for row in rows {
+        match (row.get("gpu_render_avg_ns"), row.get("gpu_render_max_ns")) {
+            (Some(avg), Some(max)) => assert!(
+                avg.as_u64() <= max.as_u64(),
+                "the average is not over the maximum: {row}"
+            ),
+            (None, None) => {}
+            _ => panic!("both GPU fields or none: {row}"),
+        }
+    }
+    eprintln!("profiler GPU run results: {results}");
+    drop(server);
 }
 
 #[test]

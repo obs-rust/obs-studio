@@ -6,14 +6,44 @@
 //! `obs_source_deactivate()` with their tree callbacks (the counters' atomic
 //! steps stay in a C fields adapter, the walk in
 //! `obs_source_enum_active_tree()`);
+//! `libobs/obs-source-async-cache.c.h`, the hidden `cache_video()` and
+//! `free_async_cache()` with `clean_cache()` (the fields, `async_mutex`, the
+//! cache array, the queue, the frames' refs and the frame calls stay in a C
+//! fields adapter);
 //! `libobs/obs-source-async-decoupled.c.h`, the async decoupled setter
 //! `obs_source_set_async_decoupled()` (generic over the source; its C shim
 //! is in `obs-source-seam`);
+//! `libobs/obs-source-async-filter.c.h`, the hidden `filter_async_video()`
+//! and `filter_async_audio()` (the filter list, the fields, `filter_mutex`
+//! and the callbacks stay in a C fields adapter);
 //! `libobs/obs-source-async-pacing.c.h`, the async video frame pacing of
-//! `get_closest_frame()`; `libobs/obs-source-async-upload.c.h`, the async
+//! `get_closest_frame()`; `libobs/obs-source-async-render.c.h`, the hidden
+//! `obs_source_render_async_video()` with `rotate_async_video()` and
+//! `obs_source_draw_texture()` (the fields, the profiler, the effect and
+//! the graphics calls stay in a C fields adapter);
+//! `libobs/obs-source-async-texture-size.c.h`, the hidden
+//! `set_async_texture_size()` with `init_gpu_conversion()` (the fields, the
+//! frame, the graphics context, the deinterlace texture size and the
+//! graphics calls stay in a C fields adapter);
+//! `libobs/obs-source-async-textures.c.h`, the hidden
+//! `update_async_textures()` and `update_async_texture()` with
+//! `update_async_texrender()` and `upload_raw_frame()` (the fields, the
+//! frame, the effect, the HLG exponent and the graphics calls stay in a C
+//! fields adapter);
+//! `libobs/obs-source-async-tick.c.h`, the hidden
+//! `async_tick()` with `filter_frame()` and `get_closest_frame()` (the
+//! fields, `async_mutex`, the queue, the frames' refs and the calls stay in
+//! a C fields adapter); `libobs/obs-source-async-update.c.h`, the hidden
+//! `obs_source_update_async_video()` with `check_to_swap_bgrx_bgra()` and
+//! `recreate_async_texture()` (the fields, `audio_buf_mutex`, the first
+//! texture, the frame and the calls stay in a C fields adapter);
+//! `libobs/obs-source-async-upload.c.h`, the async
 //! video upload decisions of `set_async_texture_size()`,
 //! `update_async_texrender()`, `update_async_textures()`,
 //! `check_to_swap_bgrx_bgra()` and `obs_source_update_async_video()`;
+//! `libobs/obs-source-audio-hotkeys.c.h`, `obs_source_init_audio_hotkeys()`
+//! (the source's flags and type, the core's descriptions, the registrations
+//! and the four hotkey fields stay in a C fields adapter);
 //! `libobs/obs-source-audio-input.c.h`, the audio
 //! input steps of `process_audio()` and `reset_resampler()`;
 //! `libobs/obs-source-audio-input-path.c.h`, the path that takes one audio packet
@@ -27,6 +57,14 @@
 //! `libobs/obs-source-audio-render.c.h`, the audio render mix plan of
 //! `obs_source_audio_render()`, `custom_audio_render()` and
 //! `process_audio_source_tick()`;
+//! `libobs/obs-source-audio-render-steps.c.h`, the hidden
+//! `obs_source_audio_render()` with `custom_audio_render()`,
+//! `audio_submix()` and `process_audio_source_tick()` (every field, the
+//! lock, the buffers and the callbacks stay in a C fields adapter);
+//! `libobs/obs-source-audio-volume-apply.c.h`, the hidden
+//! `obs_source_apply_audio_volume()` and `apply_audio_actions()` (every
+//! field, the action queue and its mutex and the buffers stay in a C fields
+//! adapter);
 //! `libobs/obs-source-audio-timing.c.h`, the audio timestamp placement of
 //! `source_output_audio_data()`; `libobs/obs-source-color-space.c.h`, the
 //! colour space query routing of `obs_source_get_color_space()`;
@@ -80,6 +118,12 @@
 //! `obs_source_filter_remove_refless()`, `move_filter_dir()` and
 //! `obs_source_restore_filters()` (compatibility, the add gates and
 //! targets, the moves and the restore match);
+//! `libobs/obs-source-filter-name.c.h`, `get_new_filter_name()` and
+//! `filter_compatible()` (the by-name lookups, their releases and the
+//! field reads stay in a C fields adapter);
+//! `libobs/obs-source-filter-draw.c.h`, `render_filter_bypass()` and
+//! `render_filter_tex()` behind their hidden wrappers (every graphics call
+//! and the target's render stay in a C fields adapter);
 //! `libobs/obs-source-filter-remove.c.h`, `obs_source_filter_remove()` and
 //! its hidden step `obs_source_filter_remove_refless()` (the lock, signals,
 //! callback and release stay in a C fields adapter);
@@ -92,6 +136,9 @@
 //! `libobs/obs-source-info-lookup.c.h`, the source type lookup of
 //! `get_source_info()` (the first registered type with the asked ID; a NULL
 //! ID finds nothing, an intentional difference);
+//! `libobs/obs-source-media-actions.c.h`, `process_media_actions()`, the
+//! drain of a source's media action queue in the video tick (the queue, its
+//! mutex, the callbacks and the signal stay C);
 //! `libobs/obs-source-media-admission.c.h`, the media action admission
 //! decisions of the `obs_source_media_*()` functions and
 //! `process_media_actions()` (whether a call is accepted, the getters'
@@ -226,10 +273,48 @@
 //! `copy_transition_state()`, `render_child()` and `mix_spaces()`, generic
 //! over the transition seam, the libobs calls and the graphics calls; its
 //! C shims are in `obs-source-seam` too);
+//! `libobs/obs-source-video-render.c.h`, `obs_source_video_render()` with
+//! `source_render_video()`, `source_draw_route()` and `get_type_format()`
+//! (the validity check, the reference, the fields, the skip, the updates
+//! and the draws stay in a C fields adapter);
+//! `libobs/obs-source-convert-render.c.h`, `source_render()`, the draw
+//! behind `obs_source_default_render()` and `obs_source_main_render()`,
+//! through its hidden wrapper (the profiler, the fields, the texrender cache
+//! and the graphics calls stay in a C fields adapter);
+//! `libobs/obs-source-video-render-draws.c.h`, its two draws
+//! `obs_source_render_filters()` and `obs_source_main_render()`, through
+//! their hidden wrappers (the lock, the fields, the references and the
+//! calls stay in a C fields adapter);
+//! `libobs/obs-source-init.c.h`, `obs_source_init()` with
+//! `allocate_audio_output_buffer()` and `allocate_audio_mix_buffer()`,
+//! through its hidden wrapper (the field stores and reads, the mutexes, the
+//! allocations and the calls stay in a C fields adapter);
+//! `libobs/obs-source-init-finalize.c.h`, `obs_source_init_finalize()`,
+//! through its hidden wrapper (the flag and privacy reads, the audio list
+//! links under their mutex, and the name, canvas and UUID insertions stay
+//! in a C fields adapter);
+//! `libobs/obs-source-create-internal.c.h`, `obs_source_create_internal()`,
+//! the creation behind every public source constructor, through its hidden
+//! wrapper (the allocation, the type lookup, the stores and reads, the log
+//! lines, the type callbacks and the creation steps stay in a C fields
+//! adapter);
+//! `libobs/obs-source-public-constructors.c.h`, the five public source
+//! constructors, each one call of the creation's hidden wrapper with its
+//! arguments mapped (the call stays in a C fields adapter);
+//! `libobs/obs-source-destroy.c.h`, `obs_source_destroy()`, the destroy
+//! callback a source's context control runs when its last strong reference
+//! goes (the reads, stores, locks, list frees, log line and calls stay in a
+//! C fields adapter);
+//! `libobs/obs-source-destroy-defer.c.h`, `obs_source_destroy_defer()`, the
+//! deferred half of a source's destroy on the destruction thread (the
+//! reads, stores, frees, log line and calls stay in a C fields adapter);
 //! `libobs/obs-source-video-tick.c.h`, the per-frame decisions of
 //! `obs_source_video_tick()` and `async_tick()` (which steps run, the
 //! deferred update, the show and activate edges, the plugin callback and
 //! the async route);
+//! `libobs/obs-source-video-tick-entry.c.h`, the hidden
+//! `obs_source_video_tick()` itself (the validity check, the fields, the
+//! counts and every step it dispatches to stay in a C fields adapter);
 //! `libobs/obs-source-video-tick-callbacks.c.h`, the per-source callback
 //! steps of `obs_source_video_tick()` (`obs_source_deferred_update()`,
 //! `activate_source()`, `deactivate_source()`, `show_source()` and
@@ -240,18 +325,18 @@
 //! and `libobs/obs-source-volume-mul.c.h`, the volume multiply kernels of
 //! `multiply_output_audio()` and `multiply_vol_data()`.
 //!
-//! The safe cores are [`async_pacing`], [`async_upload`], [`audio_input`],
+//! The safe cores are [`async_cache`], [`async_filter`], [`async_pacing`], [`async_render`], [`async_texture_size`], [`async_textures`], [`async_tick`], [`async_update`], [`async_upload`], [`audio_input`],
 //! [`audio_input_path`],
 //! [`audio_output`], [`audio_place`],
-//! [`audio_render_plan`], [`audio_timing`],
-//! [`color_space`], [`conversion_plan`], [`deinterlace`], [`deinterlace_draw`],
-//! [`deinterlace_pacing`], [`deinterlace_select`], [`draw_plan`], [`source_draw`], [`filter_backup`], [`frame_copy`], [`media_admission`], [`monitoring`], [`muted_volume`], [`own_clock_drift`] (new code with no C original, #4182), [`ptm_gate`], [`render_route`], [`set_name`], [`size_route`], [`source_duplicate`], [`source_filter_chain`],
+//! [`audio_render_plan`], [`audio_render_steps`], [`audio_timing`], [`audio_volume_apply`],
+//! [`color_space`], [`conversion_plan`], [`convert_render`], [`deinterlace`], [`deinterlace_draw`],
+//! [`deinterlace_pacing`], [`deinterlace_select`], [`draw_plan`], [`source_draw`], [`filter_backup`], [`filter_name`], [`frame_copy`], [`media_admission`], [`monitoring`], [`muted_volume`], [`own_clock_drift`] (new code with no C original, #4182), [`ptm_gate`], [`render_route`], [`set_name`], [`size_route`], [`source_duplicate`], [`source_filter_chain`], [`source_create_internal`], [`source_destroy`], [`source_destroy_defer`], [`source_init`], [`source_init_finalize`], [`source_public_constructors`],
 //! [`transition_access`], [`transition_audio`], [`transition_clock`], [`transition_load`], [`transition_render`],
 //! [`transition_sample_time`], [`transition_settings`], [`transition_size`],
 //! [`transition_slots`],
 //! [`transition_start`], [`transition_stop`], [`transition_switch`],
 //! [`transition_video`],
-//! [`video_tick`], [`video_tick_callbacks`], [`volume_apply`] and
+//! [`video_render`], [`video_render_draws`], [`video_tick`], [`video_tick_callbacks`], [`video_tick_entry`], [`volume_apply`] and
 //! [`volume_mul`]; [`draw_technique`] holds the
 //! technique and colour space values [`deinterlace_draw`] and [`draw_plan`]
 //! share. The C
@@ -261,16 +346,24 @@
 
 pub mod activate;
 pub mod active_child;
+pub mod async_cache;
 pub mod async_compensation;
 pub mod async_decoupled;
+pub mod async_filter;
 pub mod async_flag_getters;
 pub mod async_pacing;
+pub mod async_render;
 pub mod async_rotation;
+pub mod async_texture_size;
+pub mod async_textures;
+pub mod async_tick;
+pub mod async_update;
 pub mod async_upload;
 pub mod audio_active;
 pub mod audio_active_setter;
 pub mod audio_buffer_getters;
 pub mod audio_capture_callbacks;
+pub mod audio_hotkeys;
 pub mod audio_input;
 pub mod audio_input_path;
 pub mod audio_mixers_getter;
@@ -279,8 +372,10 @@ pub mod audio_pause_callbacks;
 pub mod audio_pending_speaker_layout;
 pub mod audio_place;
 pub mod audio_render_plan;
+pub mod audio_render_steps;
 pub mod audio_settings;
 pub mod audio_timing;
+pub mod audio_volume_apply;
 pub mod base_size;
 pub mod boolean_queries;
 pub mod callback_registry;
@@ -289,6 +384,7 @@ pub mod caption_callbacks;
 pub mod color_space;
 pub mod configurable;
 pub mod conversion_plan;
+pub mod convert_render;
 pub mod copy_filters;
 pub mod default_flags;
 pub mod default_render;
@@ -307,22 +403,28 @@ pub mod enum_full_tree;
 pub mod filter_add;
 pub mod filter_backup;
 pub mod filter_count;
+pub mod filter_draw;
 pub mod filter_index;
+pub mod filter_name;
 pub mod filter_relationship_getters;
 pub mod filter_remove;
 pub mod filter_set_order;
+pub mod filter_targets;
 pub mod flags_mixers;
 pub mod frame_copy;
 pub mod frame_copy_data;
 pub mod frame_init;
 pub mod frame_wrappers;
 pub mod get_release_frame;
+pub mod get_size;
 pub mod get_weak;
 pub mod handler_getters;
 pub mod hidden_setter;
 pub mod info_lookup;
+pub mod info_versioned;
 pub mod init_context;
 pub mod interaction;
+pub mod media_actions;
 pub mod media_admission;
 pub mod media_controls;
 pub mod missing_files_getter;
@@ -359,13 +461,20 @@ pub mod showing_active;
 pub mod signal_audio_data;
 pub mod size_route;
 pub mod skip_video_filter;
+pub mod source_create_internal;
+pub mod source_destroy;
+pub mod source_destroy_defer;
 pub mod source_draw;
 pub mod source_duplicate;
 pub mod source_duplicate_entry;
 pub mod source_filter_chain;
 pub mod source_icon_type;
 pub mod source_identity_getters;
+pub mod source_init;
+pub mod source_init_finalize;
 pub mod source_name;
+pub mod source_owners;
+pub mod source_public_constructors;
 pub mod source_remove;
 pub mod state_getters;
 pub mod strong_refs;
@@ -387,8 +496,11 @@ pub mod type_data;
 pub mod type_info;
 pub mod update;
 pub mod update_properties;
+pub mod video_render;
+pub mod video_render_draws;
 pub mod video_tick;
 pub mod video_tick_callbacks;
+pub mod video_tick_entry;
 pub mod volume_apply;
 pub mod volume_mul;
 pub mod weak_predicates;

@@ -32,6 +32,8 @@ from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
+from native_test_graph import load_graph
+
 ROOT = Path(__file__).resolve().parent.parent
 SANITIZE = ROOT / "rust" / "tools" / "sanitize"
 MODULE = SANITIZE / "sanitize.py"
@@ -133,24 +135,32 @@ ZCCACHE_RESET = (
 # others; in Tier 2, ctest only keeps them from overlapping each other.
 TIMING_TESTS_D = (
     "test_slideshow_mem_cap",
+    "test_image_source_async",
 )
 TIMING_TESTS_GRAPH = ("test_media_cover_art_monitor", "test_media_sync_offset_restart", "test_async_delay_audio", "test_dock_proportions", "test_dock_state_restart", "test_deinterlace_mode_load", "test_source_deinterlace", "test_hotkey_capture_mnemonic", "test_volume_meter_ticker", "test_source_transition_video")
-TEST_GRAPH = ROOT / "test" / "cmocka" / "build" / "test-graph.json"
+TEST_GRAPH = ROOT / "test" / "cmocka" / "build" / "test-graph.d"
 
 
 class TimingLockTest(unittest.TestCase):
+    def test_graph_reader_load_preserves_import_path(self):
+        before = list(sys.path)
+        module = load_module()
+        self.assertEqual(sys.path, before)
+        graph = ROOT / "test/cmocka/build/test-graph.d"
+        self.assertEqual(module.load_graph(graph), load_graph(graph))
+
     def test_timing_tests_hold_the_timing_lock(self):
         for name in TIMING_TESTS_D:
             text = (ROOT / "test" / "cmocka" / "tests.d" / f"{name}.cmake").read_text(encoding="utf-8")
             self.assertRegex(text, rf"set_tests_properties\(\s*{name}\s[^)]*RESOURCE_LOCK\s+timing", name)
-        tests = json.loads(TEST_GRAPH.read_text(encoding="utf-8"))["tests"]
+        tests = load_graph(TEST_GRAPH)["tests"]
         for name in TIMING_TESTS_GRAPH:
             self.assertIn("timing", tests[name].get("resource_locks", []), name)
 
     def test_transition_video_has_exclusive_ctest_scheduling(self):
         # Its frame-bound callback assertions race a background texture trylock
         # under competing native-graphics load (#4468).
-        test = json.loads(TEST_GRAPH.read_text(encoding="utf-8"))["tests"]["test_source_transition_video"]
+        test = load_graph(TEST_GRAPH)["tests"]["test_source_transition_video"]
         self.assertTrue(test.get("run_serial"), "transition video must not compete with other CTest processes")
 
     def test_a_resource_lock_runs_alone_in_the_pool(self):
@@ -321,6 +331,34 @@ class SanitizeHarnessTest(unittest.TestCase):
             path = Path(next(o.split("=", 1)[1] for o in lsan.split(":") if o.startswith("suppressions=")))
             lines = [line for line in path.read_text().splitlines() if line and not line.startswith("#")]
             self.assertEqual(lines, ["leak:avformat_find_stream_info"])
+
+    def test_valgrind_suppressions_are_the_mesa_draw_leak_only(self):
+        """Mesa's llvmpipe keeps one block it allocates during the first draw
+        call, with no OBS frame between calloc and OBS's draw call into Mesa
+        (#6012). The suppression matches only allocations under device_draw,
+        never a GL object OBS creates and does not free. Mesa and
+        libobs-opengl are unloaded before the leak check at exit, so valgrind
+        keeps their debug info: a suppression cannot match a ??? frame."""
+        self.assertIn("--keep-debuginfo=yes", self.module.VALGRIND)
+        paths = [o.split("=", 1)[1] for o in self.module.VALGRIND if o.startswith("--suppressions=")]
+        self.assertEqual(len(paths), 1)
+        lines = [line.strip() for line in Path(paths[0]).read_text().splitlines()]
+        lines = [line for line in lines if line and not line.startswith("#")]
+        self.assertEqual(lines.count("{"), 1)
+        entry = lines[lines.index("{") + 2 : lines.index("}")]
+        self.assertEqual(
+            entry,
+            [
+                "Memcheck:Leak",
+                "match-leak-kinds: definite",
+                "fun:calloc",
+                "...",
+                "obj:*/libgallium-*.so",
+                "...",
+                "fun:device_draw",
+                "fun:obs_graphics_present_draw",
+            ],
+        )
 
     def test_configure_names_zccache_and_the_libobs_backend(self):
         command = self.module.configure_command(
@@ -807,7 +845,7 @@ class UnwindPolicyTest(unittest.TestCase):
     def test_ffmpeg_linked_tests_keep_the_slow_unwinder(self):
         policy = self.module.unwind_policy()
         # Declared with FFmpeg:: or OBS::media-playback in tests.d/*.cmake and
-        # build/test-graph.json: a leak inside FFmpeg must still name its OBS
+        # build/test-graph.d: a leak inside FFmpeg must still name its OBS
         # caller, which the fast unwinder cannot (#2035).
         for name in ("test_media_alpha_network", "test_media_remux", "test_svt_av1", "test_ffmpeg_mux_helper"):
             self.assertIn(name, policy.ffmpeg, name)

@@ -217,7 +217,14 @@ else
       cmake "$@"
     fi
   }
+  # A Ninja link pool sized from memory: unpooled, 66 concurrent ld.lld links
+  # of the static Rust test binaries OOM-killed the Dell slots (#6125).
+  # Passed through tier2_configure, so a kept tree re-configures when it changes.
+  # The same memory sizes CARGO_BUILD_JOBS for the build below only: unpinned
+  # (#6094), cargo ran nproc rustc processes beside the C compiles.
+  read -r link_jobs cargo_jobs < <(uv run --no-project "$SRC"/rust/tools/linux-validate/link_jobs.py)
   tier2_configure -S "$SRC" -B "$build" -G Ninja \
+    "-DCMAKE_JOB_POOLS=link=$link_jobs" -DCMAKE_JOB_POOL_LINK=link \
     -DCMAKE_BUILD_TYPE=RelWithDebInfo \
     -DENABLE_UNIT_TESTS=ON -DOBS_BUILD_C_REFERENCE=ON -DOBS_LIBOBS_BACKEND=HYBRID \
     "${launcher_args[@]}" \
@@ -251,7 +258,7 @@ else
   fi
   tier2_targets=(libobs libobs-c-reference cmocka-tests decklink obs-nvenc obs-nvenc-c-reference)
   uv run --script "$SRC/rust/tools/linux-validate/drop_depless_objects.py" "$build"
-  if ! cmake --build "$build" --target "${tier2_targets[@]}" -- -k 0 >"$build.build.log" 2>&1; then
+  if ! CARGO_BUILD_JOBS="$cargo_jobs" cmake --build "$build" --target "${tier2_targets[@]}" -- -k 0 >"$build.build.log" 2>&1; then
     # Ninja colors its log (\e[31mFAILED: ...), so strip the escapes first.
     launcher_failed=$(sed 's/\x1b\[[0-9;]*m//g' "$build.build.log" | grep -c '^FAILED: \[code=125\]' || true)
     # A lost request ("daemon response failure") and a connection the daemon
@@ -292,7 +299,7 @@ else
       # Later MCP plugin builds run in a child shell too: keep the bypass
       # in this validation process when the daemon cannot be recovered.
       if [ "$daemon_unavailable" = 1 ]; then export ZCCACHE_DISABLE=1; fi
-      cmake --build "$build" --target "${tier2_targets[@]}" -- -k 0 >"$build.build.log" 2>&1 ||
+      CARGO_BUILD_JOBS="$cargo_jobs" cmake --build "$build" --target "${tier2_targets[@]}" -- -k 0 >"$build.build.log" 2>&1 ||
         { uv run --no-project "$SRC"/rust/tools/linux-validate/build_errors.py "$build.build.log"; exit 1; }
     else
       uv run --no-project "$SRC"/rust/tools/linux-validate/build_errors.py "$build.build.log"

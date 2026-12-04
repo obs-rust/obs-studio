@@ -2,7 +2,7 @@
 type: concept
 title: Timing tests wait for the result
 description: Wait for the frame or packet you check, not a frame count or a fixed sleep; when a test needs the `timing` resource lock.
-sources: ["#3389", "#3390", "#3421", "#3290"]
+sources: ["#3389", "#3390", "#3421", "#3290", "#6043", "#6047"]
 status: active
 ---
 
@@ -39,13 +39,33 @@ sleeps: synchronize on events"; a frame count is a sleep measured in frames.
    tone, a dock layout settling), add it to the `timing` resource lock:
    `set_tests_properties(<test> PROPERTIES RESOURCE_LOCK timing)` in its
    `test/cmocka/tests.d/<test>.cmake`, or `resource_locks: ["timing"]` in
-   `test/cmocka/build/test-graph.json`. The sanitizer pool then runs it alone
+   `test/cmocka/build/test-graph.d/`. The sanitizer pool then runs it alone
    after the others; in Tier 2 ctest only keeps such tests from overlapping.
    Add the name to `TIMING_TESTS_D`/`TIMING_TESTS_GRAPH` in
    `ci/test_sanitize_harness.py`.
 
 The lock is a mitigation, not a fix: a test that waits for its result
 does not need it.
+
+## Waiting for frames on an auto event
+
+A helper like `wait_frames(n)` that waits `n` times on an auto event, which
+every tick signals, counts a tick from before the call: a tick that nobody
+waited for (between cases, during a timed run) leaves the event set, and the
+first wait returns at once. `wait_frames(1)` then lets no frame pass. Call
+`os_event_reset()` on the event before the loop, so the helper waits for ticks
+that come after the call.
+
+- #6043: `test_source_profiler_run` waited one frame after a run's
+  `source_profiler_run_finished` signal for the profiler to turn off; the
+  stale tick let it read the profiler while the video thread was still between
+  the signal and the store that turns it off (fixed in #6044).
+- #6047: the other profiler tests had the same helper. Their calls did not get
+  a stale tick (they remove their sources between cases and wait right after
+  the previous wait), so the reset there is defensive. To see whether a wait
+  got a stale tick, time its first wait: about one frame interval is fresh,
+  under 1 ms is stale. Counting ticks or rendered frames does not show it,
+  because the stale tick's frame is still being drawn.
 
 ## Checks
 

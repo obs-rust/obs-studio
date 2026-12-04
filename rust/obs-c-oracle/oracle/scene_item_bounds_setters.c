@@ -57,18 +57,27 @@ size_t oracle_scene_bounds_setters_layout(unsigned field)
 
 /* Every item the setters see is the `item` of one of these, so the stand-ins
  * find their log without any shared state. */
-enum { BOUNDS_EVENTS = 4 };
+enum { BOUNDS_EVENTS = 6 };
 struct bounds_event {
-	unsigned kind;      /* 1: size_from_absolute, 2: update_transform */
+	unsigned kind;      /* 1: size_from_absolute, 2: update_transform,
+			     * 3: pos_canvas_write, 4: scale_canvas_write,
+			     * 5: fields_unlock (set_info2 probes only) */
 	unsigned held;      /* the parent's video mutex, seen from another thread */
-	unsigned dst;       /* 1: &item->bounds */
-	unsigned src;       /* 1: the caller's size */
+	unsigned dst;       /* 1: &item->bounds, 2: &item->pos, 3: &item->scale */
+	unsigned src;       /* 1: the caller's size; an info's 2: pos, 3: bounds,
+			     * 4: scale */
 	uint32_t alignment; /* Stored alignment at the dependency call. */
 	struct vec2 value;
+	/* The fields obs_sceneitem_set_info2() stores, at the call. */
+	struct vec2 pos, scale, bounds;
+	float rot;
+	uint32_t bounds_type, bounds_align;
+	bool crop_to_bounds;
 };
 struct bounds_item {
 	struct obs_scene_item item;
 	const struct vec2 *src;
+	const struct obs_transform_info *info;
 	unsigned count;
 	struct bounds_event events[BOUNDS_EVENTS];
 };
@@ -108,8 +117,30 @@ static struct bounds_event *bounds_record(const obs_sceneitem_t *item, unsigned 
 	struct bounds_event *event = &owner->events[owner->count++];
 	event->kind = kind;
 	event->alignment = item->align;
+	event->pos = item->pos;
+	event->scale = item->scale;
+	event->bounds = item->bounds;
+	event->rot = item->rot;
+	event->bounds_type = item->bounds_type;
+	event->bounds_align = item->bounds_align;
+	event->crop_to_bounds = item->crop_to_bounds;
 	event->held = bounds_held(item);
 	return event;
+}
+
+/* Which item field a conversion writes, and which input it reads. */
+static void bounds_args(struct bounds_event *event, const struct vec2 *dst, const struct vec2 *v,
+			const obs_sceneitem_t *item)
+{
+	const struct bounds_item *owner = bounds_item_of(item);
+	event->dst = dst == &item->bounds ? 1 : dst == &item->pos ? 2 : dst == &item->scale ? 3 : 0;
+	event->src = v == owner->src ? 1 : 0;
+	if (owner->info && !event->src)
+		event->src = v == &owner->info->pos      ? 2
+			     : v == &owner->info->bounds ? 3
+			     : v == &owner->info->scale  ? 4
+							 : 0;
+	event->value = *v;
 }
 
 void obs_sceneitem_bounds_size_from_absolute(struct vec2 *dst, const struct vec2 *v, const obs_sceneitem_t *item);
@@ -118,10 +149,8 @@ void obs_sceneitem_bounds_update_transform(obs_sceneitem_t *item);
 void obs_sceneitem_bounds_size_from_absolute(struct vec2 *dst, const struct vec2 *v, const obs_sceneitem_t *item)
 {
 	struct bounds_event *event = bounds_record(item, 1);
-	event->dst = dst == &item->bounds;
-	event->src = v == bounds_item_of(item)->src;
-	event->value = *v;
-	/* Any conversion will do: both setters go through this one. */
+	bounds_args(event, dst, v, item);
+	/* Any conversion will do: every setter goes through this one. */
 	dst->x = v->x * 0.5f - 3.0f;
 	dst->y = v->y / 1080.0f;
 }
@@ -137,6 +166,7 @@ static void bounds_item_init(struct bounds_item *probe, struct obs_scene *parent
 	probe->item.parent = parent;
 	probe->item.absolute_coordinates = (flags & 2) != 0;
 	probe->src = NULL;
+	probe->info = NULL;
 	probe->count = 0;
 	memset(probe->events, 0, sizeof(probe->events));
 }
@@ -463,6 +493,214 @@ unsigned oracle_scene_bounds_defer_probe(long initial, unsigned flags, const uns
 		}
 	}
 	pthread_mutex_unlock(&scene.video_mutex);
+	if (pthread_mutex_destroy(&scene.video_mutex))
+		abort();
+	return result;
+}
+
+/* obs_sceneitem_set_info2() (#6027) shares the lock, the size conversion and
+ * the update recorder above, and adds the position and scale conversions of
+ * obs-scene-item-set-info2-fields.c.h. Any conversion will do; each is its
+ * own function of the input. */
+void obs_sceneitem_pos_canvas_write(struct vec2 *dst, const struct vec2 *v, const obs_sceneitem_t *item);
+void obs_sceneitem_scale_canvas_write(struct vec2 *dst, const struct vec2 *v, const obs_sceneitem_t *item);
+
+void obs_sceneitem_pos_canvas_write(struct vec2 *dst, const struct vec2 *v, const obs_sceneitem_t *item)
+{
+	struct bounds_event *event = bounds_record(item, 3);
+	bounds_args(event, dst, v, item);
+	dst->x = v->x * 2.0f + 1.0f;
+	dst->y = v->y - 5.0f;
+}
+
+void obs_sceneitem_scale_canvas_write(struct vec2 *dst, const struct vec2 *v, const obs_sceneitem_t *item)
+{
+	struct bounds_event *event = bounds_record(item, 4);
+	bounds_args(event, dst, v, item);
+	dst->x = v->x * 0.25f;
+	dst->y = -v->y;
+}
+
+typedef void (*info_setter)(obs_sceneitem_t *, const struct obs_transform_info *);
+
+/* The real fields unlock (oracle/scene_item_bounds_getters.c) calls this
+ * thread's hook while still locked: the set_info2 probes log it as one more
+ * call, so a store after the unlock shows. */
+extern _Thread_local void (*oracle_fields_unlock_hook)(obs_scene_t *scene);
+static _Thread_local struct bounds_item *unlock_owner;
+static void set_info2_unlock(obs_scene_t *scene)
+{
+	UNUSED_PARAMETER(scene);
+	if (unlock_owner)
+		bounds_record(&unlock_owner->item, 5);
+}
+
+static void set_info2_call(info_setter setter, struct bounds_item *owner, const struct obs_transform_info *info)
+{
+	unlock_owner = owner;
+	oracle_fields_unlock_hook = set_info2_unlock;
+	setter(&owner->item, info);
+	oracle_fields_unlock_hook = NULL;
+	unlock_owner = NULL;
+}
+
+unsigned oracle_scene_bounds_set_info2_probe(info_setter original, info_setter rust,
+					     const struct obs_transform_info *info, unsigned flags);
+unsigned oracle_scene_bounds_set_info2_null(info_setter original, info_setter rust);
+unsigned oracle_scene_bounds_set_info2_concurrent(info_setter setter);
+
+/* flags bit 0: a parent scene; bit 1: absolute coordinates; bit 2: the
+ * caller already holds the parent's (recursive) video mutex; bit 3: the
+ * parent is a group. Returns 0 when the whole items, the logs (each call
+ * with the lock state and every stored field at it) and the info match. */
+unsigned oracle_scene_bounds_set_info2_probe(info_setter original, info_setter rust,
+					     const struct obs_transform_info *info, unsigned flags)
+{
+	struct obs_scene scene = {0};
+	if (pthread_mutex_init_recursive(&scene.video_mutex))
+		abort();
+	scene.is_group = (flags & 8) != 0;
+	struct obs_scene *parent = (flags & 1) ? &scene : NULL;
+	struct bounds_item *expected = malloc(sizeof(*expected));
+	struct bounds_item *actual = malloc(sizeof(*actual));
+	if (!expected || !actual)
+		abort();
+	bounds_item_init(expected, parent, flags);
+	bounds_item_init(actual, parent, flags);
+	struct obs_transform_info info_e, info_a;
+	memcpy(&info_e, info, sizeof(info_e));
+	memcpy(&info_a, info, sizeof(info_a));
+	expected->info = &info_e;
+	actual->info = &info_a;
+
+	if ((flags & 4) && pthread_mutex_lock(&scene.video_mutex))
+		abort();
+	set_info2_call(original, expected, &info_e);
+	set_info2_call(rust, actual, &info_a);
+	if ((flags & 4) && pthread_mutex_unlock(&scene.video_mutex))
+		abort();
+
+	unsigned result = 0;
+	if (memcmp(&expected->item, &actual->item, sizeof(expected->item)))
+		result |= 1;
+	if (expected->count != actual->count ||
+	    memcmp(expected->events, actual->events, sizeof(expected->events[0]) * expected->count))
+		result |= 2;
+	if (memcmp(&info_e, info, sizeof(info_e)) || memcmp(&info_a, info, sizeof(info_a)))
+		result |= 4;
+	if (parent && bounds_held(&expected->item) == 1) {
+		result |= 8;
+		pthread_mutex_unlock(&scene.video_mutex);
+	}
+	free(actual);
+	free(expected);
+	if (pthread_mutex_destroy(&scene.video_mutex))
+		abort();
+	return result;
+}
+
+/* A NULL item or info: nothing is read, written, called or logged, and the
+ * lock stays free. Bit 0 for the original, bit 1 for the port. */
+unsigned oracle_scene_bounds_set_info2_null(info_setter original, info_setter rust)
+{
+	log_handler_t previous;
+	void *param;
+	base_get_log_handler(&previous, &param);
+	struct obs_scene scene = {0};
+	if (pthread_mutex_init_recursive(&scene.video_mutex))
+		abort();
+	unsigned result = 0;
+	for (unsigned side = 0; side < 2; side++) {
+		info_setter setter = side ? rust : original;
+		struct bounds_log log = {0};
+		struct obs_transform_info info;
+		memset(&info, 0x5a, sizeof(info));
+		struct obs_transform_info before;
+		memcpy(&before, &info, sizeof(info));
+		base_set_log_handler(bounds_capture, &log);
+		setter(NULL, NULL);
+		setter(NULL, &info);
+		for (unsigned flags = 0; flags < 4; flags++) {
+			struct bounds_item *probe = malloc(sizeof(*probe));
+			if (!probe)
+				abort();
+			bounds_item_init(probe, (flags & 1) ? &scene : NULL, flags);
+			unsigned char item_before[sizeof(probe->item)];
+			memcpy(item_before, &probe->item, sizeof(item_before));
+			setter(&probe->item, NULL);
+			if (memcmp(item_before, &probe->item, sizeof(item_before)) || probe->count)
+				result |= 1U << side;
+			if ((flags & 1) && bounds_held(&probe->item))
+				result |= 1U << side;
+			free(probe);
+		}
+		base_set_log_handler(previous, param);
+		if (log.count || memcmp(&info, &before, sizeof(info)))
+			result |= 1U << side;
+	}
+	if (pthread_mutex_destroy(&scene.video_mutex))
+		abort();
+	return result;
+}
+
+struct set_info2_write {
+	struct obs_scene_item *item;
+	const struct obs_transform_info *info;
+	os_event_t *entered;
+	os_event_t *finished;
+	info_setter setter;
+};
+static void *set_info2_thread(void *data)
+{
+	struct set_info2_write *job = data;
+	os_event_signal(job->entered);
+	job->setter(job->item, job->info);
+	os_event_signal(job->finished);
+	return NULL;
+}
+
+/* While the parent's video mutex is taken, the setter stores and updates
+ * nothing; once it is released, it stores, then updates outside the lock. */
+unsigned oracle_scene_bounds_set_info2_concurrent(info_setter setter)
+{
+	struct obs_scene scene = {0};
+	if (pthread_mutex_init_recursive(&scene.video_mutex))
+		abort();
+	struct bounds_item *probe = malloc(sizeof(*probe));
+	if (!probe)
+		abort();
+	bounds_item_init(probe, &scene, 2);
+	struct obs_scene_item before;
+	memcpy(&before, &probe->item, sizeof(before));
+	struct obs_transform_info info = {0};
+	vec2_set(&info.pos, -3.0f, 5.0f);
+	vec2_set(&info.scale, 2.0f, 2.0f);
+	vec2_set(&info.bounds, 7.0f, -9.0f);
+	info.rot = 11.0f;
+	info.bounds_type = OBS_BOUNDS_STRETCH;
+	info.crop_to_bounds = true;
+	probe->info = &info;
+	struct set_info2_write job = {.item = &probe->item, .info = &info, .setter = setter};
+	if (os_event_init(&job.entered, OS_EVENT_TYPE_AUTO) || os_event_init(&job.finished, OS_EVENT_TYPE_AUTO) ||
+	    pthread_mutex_lock(&scene.video_mutex))
+		abort();
+	pthread_t thread;
+	if (pthread_create(&thread, NULL, set_info2_thread, &job) || os_event_timedwait(job.entered, 10000))
+		abort();
+	int blocked = os_event_timedwait(job.finished, 20);
+	bool early = memcmp(&before, &probe->item, sizeof(before)) || probe->count;
+	if (pthread_mutex_unlock(&scene.video_mutex) || pthread_join(thread, NULL))
+		abort();
+	unsigned result = blocked != ETIMEDOUT ? 1U : 0U;
+	if (early)
+		result |= 2;
+	if (memcmp(&probe->item.pos, &info.pos, sizeof(info.pos)) || probe->item.rot != 11.0f ||
+	    probe->item.bounds_type != OBS_BOUNDS_STRETCH || !probe->item.crop_to_bounds || probe->count != 1 ||
+	    probe->events[0].kind != 2 || probe->events[0].held)
+		result |= 4;
+	os_event_destroy(job.finished);
+	os_event_destroy(job.entered);
+	free(probe);
 	if (pthread_mutex_destroy(&scene.video_mutex))
 		abort();
 	return result;

@@ -22,6 +22,18 @@ unsafe extern "C" {
     fn obs_get_total_frames() -> u32;
     fn obs_get_average_frame_time_ns() -> u64;
     fn obs_output_get_proc_handler(output: *const sys::obs_output_t) -> *mut c_void;
+    fn obs_get_proc_handler() -> *mut c_void;
+    fn calldata_set_data(
+        data: *mut Calldata,
+        name: *const c_char,
+        input: *const c_void,
+        size: usize,
+    );
+    fn calldata_get_string(
+        data: *const Calldata,
+        name: *const c_char,
+        out: *mut *const c_char,
+    ) -> bool;
     fn proc_handler_call(handler: *mut c_void, name: *const c_char, params: *mut Calldata) -> bool;
     fn calldata_get_data(
         data: *const Calldata,
@@ -67,6 +79,55 @@ impl Params {
         }
         .then_some(value)
     }
+}
+impl Params {
+    fn set<T: Copy>(&mut self, name: &CStr, value: T) {
+        // SAFETY: live calldata, terminated key, a plain value of its size.
+        unsafe {
+            calldata_set_data(
+                &raw mut self.0,
+                name.as_ptr(),
+                (&raw const value).cast(),
+                size_of::<T>(),
+            );
+        }
+    }
+    fn string(&self, name: &CStr) -> Option<String> {
+        let mut out: *const c_char = std::ptr::null();
+        // SAFETY: live calldata and terminated key; the string lives in it.
+        let found = unsafe { calldata_get_string(&raw const self.0, name.as_ptr(), &raw mut out) };
+        // SAFETY: a found string is NUL-terminated and alive while self is.
+        (found && !out.is_null()).then(|| {
+            unsafe { CStr::from_ptr(out) }
+                .to_string_lossy()
+                .into_owned()
+        })
+    }
+}
+/// A global proc (`obs_get_proc_handler()`); `None` when libobs has none.
+fn global_procedure(name: &CStr, mut params: Params) -> Option<Params> {
+    // SAFETY: the core's global handler lives while libobs runs; params owns
+    // its calldata until the values are copied.
+    let found = unsafe {
+        let handler = obs_get_proc_handler();
+        !handler.is_null() && proc_handler_call(handler, name.as_ptr(), &raw mut params.0)
+    };
+    found.then_some(params)
+}
+/// `source_profiler_run_start` (#5939): `started`, or `None` without the proc.
+pub fn profiler_run_start(gpu: bool, seconds: u32) -> Option<bool> {
+    let mut params = Params::new();
+    params.set(c"gpu", gpu);
+    params.set(c"seconds", i64::from(seconds));
+    global_procedure(c"source_profiler_run_start", params)?.boolean(c"started")
+}
+/// `source_profiler_run_stop` (#5939): false without the proc.
+pub fn profiler_run_stop() -> bool {
+    global_procedure(c"source_profiler_run_stop", Params::new()).is_some()
+}
+/// The JSON of `source_profiler_run_status` or `_results` (#5939).
+pub fn profiler_run_json(proc_name: &CStr) -> Option<String> {
+    global_procedure(proc_name, Params::new())?.string(c"json")
 }
 impl Drop for Params {
     fn drop(&mut self) {

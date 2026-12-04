@@ -14,5 +14,6 @@ graphics_t *obs_graphics_vertexbuffer_destroy_context(void)
 
 void obs_graphics_vertexbuffer_destroy_dispatch(graphics_t *graphics, gs_vertbuffer_t *buffer)
 {
+	gs_memory_destroyed(graphics, buffer); /* #6087 */
 	graphics->exports.gs_vertexbuffer_destroy(buffer);
 }

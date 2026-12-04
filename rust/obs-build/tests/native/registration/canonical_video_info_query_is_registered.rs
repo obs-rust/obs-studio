@@ -4,7 +4,7 @@ use super::*;
 fn canonical_video_info_query_is_registered() {
     use obs_build::validation::graph::{Graph, Source};
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let mut graph = Graph::load(&root.join("test/cmocka/build/test-graph.json")).unwrap();
+    let mut graph = Graph::load(&root.join("test/cmocka/build/test-graph.d")).unwrap();
     let c = &graph.targets["test_video_info_query"];
     let rust = &graph.targets["test_video_info_query_rust"];
     assert!(

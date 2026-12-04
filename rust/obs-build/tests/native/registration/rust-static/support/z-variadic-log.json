@@ -1,0 +1,7 @@
+{
+  "test_effect_parser_compile_rust": {
+    "sources": [
+      "libobs/util/base-variadic.c.h"
+    ]
+  }
+}

@@ -156,11 +156,58 @@ class HostedRunnerRoutingTest(unittest.TestCase):
                      'rust-tests-macos-build', 'rust-linux-tier2-build', 'rust-tier2-macos-build'):
             with self.subTest(job=name):
                 job = self.job(workflow, name)
-                self.assertIn('uses: zackees/setup-soldr@dd26c92eb35c553b208bb741326b6d54cf611436', job)
+                self.assertIn('uses: zackees/setup-soldr@4e3a44497eb88880af87296957204db23452c2fe', job)
                 self.assertIn(
                     "SETUP_SOLDR_PERSISTENT_CHECKPOINT: ${{ runner.environment == 'self-hosted' && 'boot' || '' }}",
                     job,
                 )
+
+    def test_master_push_routes_heavy_linux_jobs_through_pool_select(self):
+        job = self.job('push.yaml', 'select-push-runner')
+        self.assertIn(
+            "heavy-labels: ${{ steps.select.outputs.pool == 'true' && steps.select.outputs.runs-on || '' }}\n", job)
+        self.assert_runner('push.yaml', 'select-push-runner',
+            "${{ github.ref == 'refs/heads/master' && github.repository == 'obs-rust/obs-studio' "
+            "&& vars.FORGE_QUICK_LABELS != '' && fromJSON(vars.FORGE_QUICK_LABELS) || 'ubuntu-latest' }}")
+        self.assertIn('    timeout-minutes: 2\n', job)
+        self.assertIn('    permissions: {}\n', job)
+        self.assertNotIn('secrets.', job)
+        self.assertNotIn('token:', job)
+        self.assertNotIn('actions/checkout', job)
+        step = job.split('      - name: Select Pool or Hosted\n', 1)[1]
+        self.assertIn('        continue-on-error: true\n', step)
+        self.assertIn('          source: signal\n', step)
+        self.assertIn('          labels: ${{ vars.FORGE_POOL_LABELS }}\n', step)
+        uses = re.findall(r'^\s+(?:- )?uses: ([^@\s]+)@(\S+)', job, re.M)
+        self.assertEqual(uses, [(POOL_SELECT, POOL_SELECT_SHA)])
+        caller = self.job('push.yaml', 'build-project')
+        self.assertIn('    needs: select-push-runner\n', caller)
+        self.assertIn('    if: ${{ !cancelled() }}\n', caller)
+        self.assertIn('      mq-heavy-labels: ${{ needs.select-push-runner.outputs.heavy-labels }}\n', caller)
+
+    def test_queue_decision_jobs_use_forge_quick_with_hosted_fallback(self):
+        expected_runner = (
+            "${{ github.event_name == 'merge_group' && vars.FORGE_QUICK_LABELS != '' && "
+            "fromJSON(vars.FORGE_QUICK_LABELS) || 'ubuntu-latest' }}"
+        )
+        allowlisted = {
+            'actions/checkout': '3d3c42e5aac5ba805825da76410c181273ba90b1',
+            'astral-sh/setup-uv': '1db35dd8eee11c5894872e0b383ae6c406cf738d',
+        }
+        for name in ('cancel-superseded', 'ci-gate'):
+            with self.subTest(job=name):
+                self.assert_runner('ci.yml', name, expected_runner)
+                job = self.job('ci.yml', name)
+                self.assertIn('    timeout-minutes: 2\n', job)
+                self.assertNotIn('container:', job)
+                self.assertNotIn('services:', job)
+                self.assertIn('filter: tree:0', job)
+                self.assertIn('version: "0.13.7"', job)
+                self.assertIn('enable-cache: false', job)
+                uses = re.findall(r'^\s+(?:- )?uses: ([^@\s]+)@(\S+)', job, re.M)
+                self.assertEqual(sorted(action for action, _ in uses), sorted(allowlisted))
+                for action, sha in uses:
+                    self.assertEqual(sha, allowlisted[action])
 
     def test_packaging_and_setup_probes_keep_2604(self):
         for workflow, names in (

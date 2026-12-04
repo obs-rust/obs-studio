@@ -1,0 +1,26 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_source_profiler_results": {
+      "sources": [
+        "frontend/tests/test_source_profiler_results.cpp"
+      ],
+      "requires": "HAVE_FRONTEND_PLAIN_TEST_OWNER",
+      "libraries": [
+        "nlohmann_json::nlohmann_json"
+      ],
+      "watch_inputs": [
+        "frontend/utility/SourceProfilerResults.hpp"
+      ]
+    }
+  },
+  "tests": {
+    "test_source_profiler_results": {
+      "target": "test_source_profiler_results",
+      "requires": "HAVE_FRONTEND_PLAIN_TEST_OWNER",
+      "command": [
+        "${target}"
+      ]
+    }
+  }
+}

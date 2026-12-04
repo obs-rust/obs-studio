@@ -1,0 +1,514 @@
+//! Tier 1 mirrors test_sceneitem_group_ungroup.c through the safe core. The
+//! model is a scene and a group's own scene (their item lists and the lock
+//! depth of each), items (group flag, parent, source, a transform offset,
+//! visibility, lock and references), and the `"item_remove"` and `"refresh"`
+//! signals; the real scenes, transforms, locks and signals stay Tier 2 and
+//! Tier 3.
+use obs_scene::item_ungroup::{Ungroup, ungroup, ungroup2};
+use std::cell::RefCell;
+
+/// Model ids: 0 is NULL.
+const NULL: u32 = 0;
+const SCENE: u32 = 1;
+const GROUP_SCENE: u32 = 2;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Call {
+    IsGroup(u32),
+    HasParent(u32),
+    Parent(u32),
+    GroupScene(u32),
+    SignalItemRemove(u32, u32),
+    Lock(u32),
+    Unlock(u32),
+    FirstItem(u32),
+    Next(u32),
+    Source(u32),
+    RemoveGroupTransform(u32, u32),
+    AddInternal(u32, u32, u32),
+    DuplicateItemData(u32, u32),
+    ApplyGroupTransform(u32, u32),
+    Detach(u32),
+    Release(u32),
+    SignalRefresh(u32),
+}
+
+#[derive(Clone, Debug, Default)]
+struct Item {
+    is_group: bool,
+    parent: u32,
+    source: u32,
+    /// The item's position: in its scene, or relative to its group.
+    pos: i32,
+    visible: bool,
+    locked: bool,
+    refs: u32,
+    /// For a group item: its own scene and its offset in the scene.
+    group_scene: u32,
+}
+
+/// What a signal saw: its kind, scene and item, the scene's list then and
+/// the lock depths of the scene and the group's scene.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Seen {
+    refresh: bool,
+    scene: u32,
+    item: u32,
+    listed: Vec<u32>,
+    locks: [u32; 2],
+}
+
+#[derive(Debug, Default)]
+struct Model {
+    /// Index 0 is the NULL item, never used.
+    items: RefCell<Vec<Item>>,
+    /// Lists of SCENE and GROUP_SCENE (index 0 unused).
+    lists: RefCell<[Vec<u32>; 3]>,
+    depth: RefCell<[u32; 3]>,
+    calls: RefCell<Vec<(Call, [u32; 2])>>,
+    signals: RefCell<Vec<Seen>>,
+    /// Whether `add_internal()` refuses (returns NULL).
+    refuse_add: bool,
+}
+
+impl Model {
+    /// SCENE holds `a`, then a group of `count` items, then `b`. Returns
+    /// (a, group, b, the group's items).
+    fn with_group(count: u32) -> (Self, u32, u32, u32, Vec<u32>) {
+        let model = Self::default();
+        model.items.borrow_mut().push(Item::default());
+        let a = model.new_item(SCENE, 100, 0);
+        let group = model.new_item(SCENE, 200, 40);
+        {
+            let mut items = model.items.borrow_mut();
+            let g = &mut items[group as usize];
+            g.is_group = true;
+            g.group_scene = GROUP_SCENE;
+        }
+        let b = model.new_item(SCENE, 300, 0);
+        let inner: Vec<u32> = (0..count)
+            .map(|i| {
+                let i = i32::try_from(i).unwrap();
+                model.new_item(GROUP_SCENE, u32::try_from(1000 + i).unwrap(), 5 * i)
+            })
+            .collect();
+        model.lists.borrow_mut()[SCENE as usize] = vec![a, group, b];
+        model.lists.borrow_mut()[GROUP_SCENE as usize].clone_from(&inner);
+        (model, a, group, b, inner)
+    }
+
+    fn new_item(&self, parent: u32, source: u32, pos: i32) -> u32 {
+        let mut items = self.items.borrow_mut();
+        items.push(Item {
+            parent,
+            source,
+            pos,
+            visible: true,
+            refs: 1,
+            ..Item::default()
+        });
+        u32::try_from(items.len() - 1).unwrap()
+    }
+
+    fn item(&self, id: u32) -> Item {
+        self.items.borrow()[id as usize].clone()
+    }
+
+    fn list(&self, scene: u32) -> Vec<u32> {
+        self.lists.borrow()[scene as usize].clone()
+    }
+
+    fn locks(&self) -> [u32; 2] {
+        let depth = self.depth.borrow();
+        [depth[SCENE as usize], depth[GROUP_SCENE as usize]]
+    }
+
+    fn log(&self, call: Call) {
+        let locks = self.locks();
+        self.calls.borrow_mut().push((call, locks));
+    }
+
+    fn calls(&self) -> Vec<Call> {
+        self.calls.borrow().iter().map(|(call, _)| *call).collect()
+    }
+
+    fn signals(&self) -> Vec<Seen> {
+        self.signals.borrow().clone()
+    }
+
+    fn see(&self, refresh: bool, scene: u32, item: u32) {
+        let seen = Seen {
+            refresh,
+            scene,
+            item,
+            listed: self.list(scene),
+            locks: self.locks(),
+        };
+        self.signals.borrow_mut().push(seen);
+    }
+
+    /// The offset of the group item `group` in its scene.
+    fn offset(&self, group: u32) -> i32 {
+        self.item(group).pos
+    }
+}
+
+impl Ungroup for Model {
+    type Item = u32;
+    type Scene = u32;
+    type Source = u32;
+
+    fn is_group(&self, item: u32) -> bool {
+        self.log(Call::IsGroup(item));
+        self.item(item).is_group
+    }
+
+    fn has_parent(&self, item: u32) -> bool {
+        self.log(Call::HasParent(item));
+        self.item(item).parent != NULL
+    }
+
+    fn parent(&self, item: u32) -> u32 {
+        self.log(Call::Parent(item));
+        self.item(item).parent
+    }
+
+    fn group_scene(&self, item: u32) -> u32 {
+        self.log(Call::GroupScene(item));
+        self.item(item).group_scene
+    }
+
+    fn signal_item_remove(&self, scene: u32, item: u32) {
+        self.log(Call::SignalItemRemove(scene, item));
+        self.see(false, scene, item);
+    }
+
+    fn lock(&self, scene: u32) {
+        self.log(Call::Lock(scene));
+        self.depth.borrow_mut()[scene as usize] += 1;
+    }
+
+    fn unlock(&self, scene: u32) {
+        self.log(Call::Unlock(scene));
+        let mut depth = self.depth.borrow_mut();
+        assert!(depth[scene as usize] > 0, "unlocked before it was locked");
+        depth[scene as usize] -= 1;
+    }
+
+    fn first_item(&self, scene: u32) -> Option<u32> {
+        self.log(Call::FirstItem(scene));
+        self.list(scene).first().copied()
+    }
+
+    fn next(&self, item: u32) -> Option<u32> {
+        self.log(Call::Next(item));
+        let list = self.list(self.item(item).parent);
+        let index = list.iter().position(|&i| i == item).unwrap();
+        list.get(index + 1).copied()
+    }
+
+    fn source(&self, item: u32) -> u32 {
+        self.log(Call::Source(item));
+        self.item(item).source
+    }
+
+    fn remove_group_transform(&self, group: u32, item: u32) {
+        self.log(Call::RemoveGroupTransform(group, item));
+        let offset = self.offset(group);
+        self.items.borrow_mut()[item as usize].pos += offset;
+    }
+
+    fn add_internal(&self, scene: u32, source: u32, insert_after: u32) -> u32 {
+        self.log(Call::AddInternal(scene, source, insert_after));
+        if self.refuse_add {
+            return NULL;
+        }
+        let item = self.new_item(scene, source, 0);
+        let mut lists = self.lists.borrow_mut();
+        let list = &mut lists[scene as usize];
+        match list.iter().position(|&i| i == insert_after) {
+            Some(index) if insert_after != NULL => list.insert(index + 1, item),
+            _ => list.push(item),
+        }
+        item
+    }
+
+    fn duplicate_item_data(&self, dst: u32, src: u32) {
+        self.log(Call::DuplicateItemData(dst, src));
+        if dst == NULL {
+            return;
+        }
+        let src = self.item(src);
+        let mut items = self.items.borrow_mut();
+        let dst = &mut items[dst as usize];
+        dst.pos = src.pos;
+        dst.visible = src.visible;
+        dst.locked = src.locked;
+    }
+
+    fn apply_group_transform(&self, item: u32, group: u32) {
+        self.log(Call::ApplyGroupTransform(item, group));
+        let offset = self.offset(group);
+        self.items.borrow_mut()[item as usize].pos -= offset;
+    }
+
+    fn detach(&self, item: u32) {
+        self.log(Call::Detach(item));
+        let parent = self.item(item).parent;
+        self.lists.borrow_mut()[parent as usize].retain(|&i| i != item);
+        self.items.borrow_mut()[item as usize].parent = NULL;
+    }
+
+    fn release(&self, item: u32) {
+        self.log(Call::Release(item));
+        let mut items = self.items.borrow_mut();
+        items[item as usize].refs -= 1;
+    }
+
+    fn signal_refresh(&self, scene: u32) {
+        self.log(Call::SignalRefresh(scene));
+        self.see(true, scene, NULL);
+    }
+}
+
+/// A plain item and a NULL item: nothing but the checks; through ungroup2 a
+/// plain item still gets "refresh" when asked.
+#[test]
+fn null_and_plain_items() {
+    let (model, a, _group, _b, _inner) = Model::with_group(1);
+    let before = model.list(SCENE);
+
+    ungroup(&model, a);
+    assert_eq!(model.calls(), [Call::IsGroup(a)]);
+    model.calls.borrow_mut().clear();
+
+    ungroup2(&model, None, true);
+    ungroup2(&model, None, false);
+    assert!(model.calls().is_empty());
+
+    ungroup2(&model, Some(a), false);
+    assert_eq!(
+        model.calls(),
+        [Call::HasParent(a), Call::Parent(a), Call::IsGroup(a)]
+    );
+    model.calls.borrow_mut().clear();
+
+    ungroup2(&model, Some(a), true);
+    assert_eq!(
+        model.calls(),
+        [
+            Call::HasParent(a),
+            Call::Parent(a),
+            Call::IsGroup(a),
+            Call::SignalRefresh(SCENE)
+        ]
+    );
+    assert_eq!(model.signals().len(), 1);
+    assert!(model.signals()[0].refresh);
+    assert_eq!(model.list(SCENE), before);
+    assert_eq!(model.item(a).refs, 1);
+}
+
+/// The group's items come back in order where the group was, as new items
+/// of the same sources with their scene transform, visibility and lock;
+/// one "item_remove" before anything moves; the group detached and released.
+#[test]
+fn items_return_in_order() {
+    let (model, a, group, b, inner) = Model::with_group(3);
+    model.items.borrow_mut()[inner[1] as usize].visible = false;
+    model.items.borrow_mut()[inner[2] as usize].locked = true;
+
+    ungroup(&model, group);
+
+    let list = model.list(SCENE);
+    assert_eq!(list.len(), 5);
+    assert_eq!(list[0], a);
+    assert_eq!(list[4], b);
+    for (i, &original) in inner.iter().enumerate() {
+        let new = model.item(list[i + 1]);
+        let old = model.item(original);
+        assert!(!inner.contains(&list[i + 1]));
+        assert_eq!(new.parent, SCENE);
+        assert_eq!(new.source, old.source);
+        assert_eq!(new.pos, old.pos + model.offset(group));
+        assert_eq!(new.visible, old.visible);
+        assert_eq!(new.locked, old.locked);
+        assert_eq!(new.refs, 1);
+        // The original is back in the group's coordinates, still there.
+        assert_eq!(old.pos, 5 * i32::try_from(i).unwrap());
+        assert_eq!(old.parent, GROUP_SCENE);
+    }
+    assert_eq!(model.list(GROUP_SCENE), inner);
+    assert_eq!(model.item(group).parent, NULL);
+    assert_eq!(model.item(group).refs, 0);
+    assert_eq!(
+        model.signals(),
+        [Seen {
+            refresh: false,
+            scene: SCENE,
+            item: group,
+            listed: vec![a, group, b],
+            locks: [0, 0],
+        }]
+    );
+    assert_eq!(model.locks(), [0, 0]);
+}
+
+/// An empty group just goes.
+#[test]
+fn empty_group() {
+    let (model, a, group, b, _inner) = Model::with_group(0);
+
+    ungroup(&model, group);
+
+    assert_eq!(model.list(SCENE), [a, b]);
+    assert_eq!(
+        model.calls(),
+        [
+            Call::IsGroup(group),
+            Call::Parent(group),
+            Call::GroupScene(group),
+            Call::SignalItemRemove(SCENE, group),
+            Call::Lock(SCENE),
+            Call::Lock(GROUP_SCENE),
+            Call::FirstItem(GROUP_SCENE),
+            Call::Unlock(GROUP_SCENE),
+            Call::Detach(group),
+            Call::Unlock(SCENE),
+            Call::Release(group),
+        ]
+    );
+    assert_eq!(model.item(group).refs, 0);
+    assert_eq!(model.signals().len(), 1);
+}
+
+/// The original's calls in order, each with the lock depths of the scene and
+/// the group's scene when it starts: the walk runs under both, the detach
+/// under the scene's only, the signal and the release under none.
+#[test]
+fn call_order_and_locks() {
+    let (model, _a, group, _b, inner) = Model::with_group(2);
+    let (g1, g2) = (inner[0], inner[1]);
+    let (s1, s2) = (model.item(g1).source, model.item(g2).source);
+
+    ungroup(&model, group);
+
+    let list = model.list(SCENE);
+    let (n1, n2) = (list[1], list[2]);
+    let calls = model.calls.borrow().clone();
+    assert_eq!(
+        calls,
+        [
+            (Call::IsGroup(group), [0, 0]),
+            (Call::Parent(group), [0, 0]),
+            (Call::GroupScene(group), [0, 0]),
+            (Call::SignalItemRemove(SCENE, group), [0, 0]),
+            (Call::Lock(SCENE), [0, 0]),
+            (Call::Lock(GROUP_SCENE), [1, 0]),
+            (Call::FirstItem(GROUP_SCENE), [1, 1]),
+            (Call::RemoveGroupTransform(group, g1), [1, 1]),
+            (Call::Source(g1), [1, 1]),
+            (Call::AddInternal(SCENE, s1, group), [1, 1]),
+            (Call::DuplicateItemData(n1, g1), [1, 1]),
+            (Call::ApplyGroupTransform(g1, group), [1, 1]),
+            (Call::Next(g1), [1, 1]),
+            (Call::RemoveGroupTransform(group, g2), [1, 1]),
+            (Call::Source(g2), [1, 1]),
+            (Call::AddInternal(SCENE, s2, n1), [1, 1]),
+            (Call::DuplicateItemData(n2, g2), [1, 1]),
+            (Call::ApplyGroupTransform(g2, group), [1, 1]),
+            (Call::Next(g2), [1, 1]),
+            (Call::Unlock(GROUP_SCENE), [1, 1]),
+            (Call::Detach(group), [1, 0]),
+            (Call::Unlock(SCENE), [1, 0]),
+            (Call::Release(group), [0, 0]),
+        ]
+    );
+}
+
+/// ungroup2: the same ungroup, then "refresh" on the scene, after the
+/// release, only when `signal` is true; the parent is read before.
+#[test]
+fn ungroup2_refreshes_only_when_asked() {
+    for signal in [false, true] {
+        let (model, a, group, b, inner) = Model::with_group(2);
+
+        ungroup2(&model, Some(group), signal);
+
+        let calls = model.calls();
+        assert_eq!(
+            calls[..4],
+            [
+                Call::HasParent(group),
+                Call::Parent(group),
+                Call::IsGroup(group),
+                Call::Parent(group),
+            ]
+        );
+        let list = model.list(SCENE);
+        assert_eq!(list.len(), 4);
+        assert_eq!((list[0], list[3]), (a, b));
+        let signals = model.signals();
+        if signal {
+            assert_eq!(
+                calls[calls.len() - 2..],
+                [Call::Release(group), Call::SignalRefresh(SCENE)]
+            );
+            assert_eq!(signals.len(), 2);
+            assert_eq!(
+                signals[1],
+                Seen {
+                    refresh: true,
+                    scene: SCENE,
+                    item: NULL,
+                    listed: list,
+                    locks: [0, 0],
+                }
+            );
+        } else {
+            assert_eq!(calls.last(), Some(&Call::Release(group)));
+            assert_eq!(signals.len(), 1);
+        }
+        assert!(!signals[0].refresh);
+        assert_eq!(model.list(GROUP_SCENE), inner);
+    }
+}
+
+/// ungroup2 on a group with no parent (already removed): nothing after the
+/// check, `signal` or not.
+#[test]
+fn ungroup2_detached_group() {
+    let (model, a, group, b, inner) = Model::with_group(2);
+    model.detach(group);
+    model.calls.borrow_mut().clear();
+
+    ungroup2(&model, Some(group), true);
+    ungroup2(&model, Some(group), false);
+
+    assert_eq!(
+        model.calls(),
+        [Call::HasParent(group), Call::HasParent(group)]
+    );
+    assert_eq!(model.list(SCENE), [a, b]);
+    assert_eq!(model.list(GROUP_SCENE), inner);
+    assert!(model.signals().is_empty());
+    assert_eq!(model.item(group).refs, 1);
+}
+
+/// An add that gives NULL is passed on unchecked, as the original does: to
+/// the copy, and as the next item's `insert_after`.
+#[test]
+fn refused_add_is_passed_on() {
+    let (mut model, _a, group, _b, inner) = Model::with_group(2);
+    model.refuse_add = true;
+    let (g1, g2) = (inner[0], inner[1]);
+    let s2 = model.item(g2).source;
+
+    ungroup(&model, group);
+
+    let calls = model.calls();
+    assert!(calls.contains(&Call::DuplicateItemData(NULL, g1)));
+    assert!(calls.contains(&Call::AddInternal(SCENE, s2, NULL)));
+    assert!(calls.contains(&Call::DuplicateItemData(NULL, g2)));
+    assert_eq!(calls.last(), Some(&Call::Release(group)));
+}

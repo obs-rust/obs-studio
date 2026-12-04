@@ -33,18 +33,20 @@
 //! setters and packet callback registration,
 //! `libobs/obs-output-encoder-getters.c.h`, the output's first video and
 //! indexed audio encoder getters, and `libobs/obs-output-update.c.h`, the
-//! output settings update.
+//! output settings update, and `libobs/obs-output-get-video-conversion.c.h`,
+//! the output video conversion getter.
 //!
 //! [`delay`], [`interleave`], [`caption_text`], [`protocols`],
 //! [`encoder_roi`], [`video_checks`], [`encoder_size`],
-//! [`encoder_audio_start`], [`stop_stats`], [`raw_audio`], [`output_slots`], [`encoder_gpu_gates`], [`encoder_bind`], [`encoder_lifecycle`], [`encoder_packet_ts`], [`encoder_group_reconfig`], [`encoder_group_lifecycle`], [`encoder_init`], [`encoder_gpu_rescale`], [`output_start`], [`output_begin`], [`output_stop`], [`output_reconnect`], [`output_pause`], [`encoder_pause`], [`output_caption`], [`raw_audio_trim`], [`encoder_audio_start_frames`], [`output_conversion_callbacks`], [`output_reconnect_callback`], [`output_encoder_getters`], [`output_update`] and [`encoder_audio_buffers`] are the safe cores: [`delay`] decides when a held
+//! [`encoder_audio_start`], [`stop_stats`], [`raw_audio`], [`output_slots`], [`encoder_gpu_gates`], [`encoder_bind`], [`encoder_lifecycle`], [`encoder_packet_ts`], [`encoder_group_reconfig`], [`encoder_group_lifecycle`], [`encoder_init`], [`encoder_gpu_rescale`], [`output_start`], [`output_begin`], [`output_stop`], [`output_reconnect`], [`output_pause`], [`encoder_pause`], [`output_caption`], [`raw_audio_trim`], [`encoder_audio_start_frames`], [`output_conversion_callbacks`], [`output_reconnect_callback`], [`output_encoder_getters`], [`output_update`], [`video_conversion`] and [`encoder_audio_buffers`] are the safe cores: [`delay`] decides when a held
 //! packet, start or stop leaves the delay queue, and what start, stop and
 //! cleanup do to the output;
 //! [`interleave`] queues an output's encoded packets until every track has
 //! started, starts the tracks together at timestamp 0 and sends the packets
 //! in `dts` order; [`caption_text`] wraps caption text into rows of 32
 //! characters and pages of 15 rows; [`protocols`] counts the segments of a
-//! service output's `;`-separated protocol list that equal a protocol;
+//! service output's `;`-separated protocol list that equal a protocol and
+//! walks the registered outputs to deliver each match's id;
 //! [`encoder_roi`] decides which regions of interest an encoder stores and
 //! scales them to its scaled size; [`video_checks`] picks an output's first
 //! mixer, where its size comes from and its video conversion, checks that
@@ -136,6 +138,11 @@
 //! slots and picks the first occupied one, and bounds the audio index;
 //! [`output_update`] merges the incoming settings before the type's update
 //! callback, which runs only when the type has one;
+//! [`video_conversion`] refuses an encoded or non-video output with that
+//! flag's warning, then answers the set conversion with its missing axes
+//! filled, the scaled conversion with the video's format, the default colour
+//! space and range, or none (also for a scaled size without a video, #2127),
+//! always as the output's own `video_conversion` address;
 //! [`encoder_audio_buffers`] frees every one of an encoder's audio input
 //! and output planes, allocates the active output planes, and sizes them
 //! from the negotiated format and the plugin's frame size.
@@ -180,6 +187,7 @@ pub mod encoder_properties;
 pub mod encoder_registry_queries;
 pub mod encoder_reroute;
 pub mod encoder_roi;
+pub mod encoder_roi_list;
 pub mod encoder_roi_state;
 pub mod encoder_scaling_enabled;
 pub mod encoder_set_name;
@@ -230,6 +238,7 @@ pub mod service_weak_acquire;
 pub mod service_weak_release;
 pub mod stop_stats;
 pub mod video_checks;
+pub mod video_conversion;
 
 #[allow(unsafe_code)]
 pub mod ffi;

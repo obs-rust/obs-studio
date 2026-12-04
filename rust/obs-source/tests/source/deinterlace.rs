@@ -114,6 +114,8 @@ struct Fake {
     state: RefCell<State>,
     log: RefCell<Vec<Call>>,
     locked: RefCell<bool>,
+    /// The source profiler's queue counts (#5992): queued, dropped.
+    counted: RefCell<Vec<(usize, usize)>>,
 }
 
 impl Fake {
@@ -122,6 +124,7 @@ impl Fake {
             state: RefCell::new(state),
             log: RefCell::new(Vec::new()),
             locked: RefCell::new(false),
+            counted: RefCell::new(Vec::new()),
         }
     }
 
@@ -170,6 +173,9 @@ impl Source for Fake {
     }
     fn frame(&self, idx: usize) -> u32 {
         self.st().queue[idx]
+    }
+    fn count_queue(&self, queued: usize, dropped: usize) {
+        self.counted.borrow_mut().push((queued, dropped));
     }
     fn erase_front(&self) {
         let front = self.st_mut().queue.remove(0);
@@ -1126,4 +1132,32 @@ fn field_order_is_top_first_only_for_top() {
         assert_eq!(s.take_log(), [Call::Valid(true, SET_FIELD_ORDER_LOG_NAME)]);
         assert_eq!(s.st().top_first, top_first);
     }
+}
+
+/// The source profiler's counters (#5992): the take gives the queue it
+/// found, the walk the queue again with its drops; a hold counts nothing.
+#[test]
+fn the_take_counts_the_queue_and_the_walk_its_drops() {
+    let ts = [T, T + FIELD, T + 2 * FIELD, T + 3 * FIELD, T + 4 * FIELD];
+    let mut st = queued(&ts);
+    st.unbuffered = true;
+    st.last_frame_ts = T;
+    st.offset = 0;
+    let s = Fake::new(st);
+    deinterlace::process_last_frame(&s, T + 4 * FIELD);
+    assert_eq!(*s.counted.borrow(), [(5, 0), (5, 3)]);
+
+    let s = Fake::new(queued(&[]));
+    deinterlace::process_last_frame(&s, T);
+    assert_eq!(*s.counted.borrow(), [(0, 0)]);
+
+    let mut st = queued(&[T, T + FIELD]);
+    st.unbuffered = true;
+    st.offset = 3 * MS;
+    st.frame_ts = T;
+    st.half_duration = 8 * MS as u32;
+    st.last_frame_ts = T;
+    let s = Fake::new(st);
+    deinterlace::process_last_frame(&s, T + 4 * MS);
+    assert!(s.counted.borrow().is_empty());
 }

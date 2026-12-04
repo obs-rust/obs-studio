@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
+import io
 import os
 import shutil
 import subprocess
@@ -40,6 +42,29 @@ def is_feature_set_step(cmd: list[str]) -> bool:
     )
 
 
+# A passing probe takes about 12 s. On a loaded runner the first scratch
+# build waited more than 90 s (#5932), so the timeout only stops a hang.
+PROBE_TIMEOUT_S = 300
+
+
+def _text(data) -> str:
+    if data is None:
+        return ""
+    return data.decode(errors="replace") if isinstance(data, bytes) else data
+
+
+def run_scratch(cmd: list[str], *, cwd: Path, env: dict[str, str], timeout: int = PROBE_TIMEOUT_S):
+    """Run one probe step. On a timeout, print the command and the output
+    captured so far before the error, so the log shows what the step waited
+    for (#5932)."""
+    try:
+        return subprocess.run(cmd, cwd=cwd, env=env, capture_output=True, text=True, timeout=timeout, check=False)
+    except subprocess.TimeoutExpired as error:
+        captured = _text(error.stdout) + _text(error.stderr)
+        print(f"$ {' '.join(cmd)}\ntimed out after {timeout} s; output so far:\n{captured[-8000:]}", file=sys.stderr)
+        raise
+
+
 # Needs soldr: CI runs it in the lint step on the soldr runner, not in the
 # ubuntu-latest ci-self-test job (#427).
 @unittest.skipUnless(shutil.which("soldr"), "soldr not on PATH")
@@ -71,9 +96,7 @@ class RustSourceProbeTest(unittest.TestCase):
             # crate on none of its files (forge-ci/soldr#3913, #2293).
             env = dict(kw.get("env") or os.environ)
             env["SOLDR_VERDICTS"] = "off"
-            result = subprocess.run(
-                cmd, cwd=scratch, env=env, capture_output=True, text=True, timeout=90, check=False
-            )
+            result = run_scratch(cmd, cwd=scratch, env=env)
             output.append(result.stdout + result.stderr)
             if result.returncode != 0:
                 # Without this the lane's failure is just "exit status 101".
@@ -107,6 +130,21 @@ class ProbeScopeTest(unittest.TestCase):
         self.assertTrue(is_cross_step(
             ["soldr", "cargo", "test", "--workspace", "--locked", "--no-run", "--target", "x86_64-pc-windows-gnu"]))
         self.assertFalse(is_cross_step(["soldr", "cargo", "test", "--workspace", "--locked"]))
+
+    def test_a_timeout_prints_the_output_so_far(self):
+        # #5932: the probe timed out on loaded runners and the log had no
+        # cargo or soldr line from it.
+        child = [sys.executable, "-c", "import time; print('PROBE-PARTIAL', flush=True); time.sleep(60)"]
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), self.assertRaises(subprocess.TimeoutExpired):
+            run_scratch(child, cwd=CI, env=dict(os.environ), timeout=2)
+        self.assertIn("timed out after 2 s", err.getvalue())
+        self.assertIn("PROBE-PARTIAL", err.getvalue())
+
+    def test_the_timeout_only_stops_a_hang(self):
+        # A passing probe takes about 12 s; on a loaded runner the first
+        # scratch build waited more than 90 s (#5932).
+        self.assertGreaterEqual(PROBE_TIMEOUT_S, 300)
 
     def test_feature_set_steps_are_skipped_in_the_scratch_crate(self):
         # The scratch crate has no obs-util (#2056).

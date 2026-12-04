@@ -1,0 +1,4 @@
+# obs-source-info-versioned.c.h (#6014): get_source_info2() is declared in
+# obs-internal.h without EXPORT; obs_register_source_s() calls it inside
+# libobs.
+get_source_info2

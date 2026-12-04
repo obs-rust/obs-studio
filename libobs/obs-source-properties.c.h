@@ -41,13 +41,18 @@ obs_properties_t *obs_source_properties(const obs_source_t *source)
 
 	if (source->info.get_properties2) {
 		obs_properties_t *props;
+		/* Timed for the source profiler (#6085) */
+		const uint64_t start = obs_settings_profiler_begin();
 		props = source->info.get_properties2(source->context.data, source->info.type_data);
+		obs_source_settings_profiler_end(source, SOURCE_PROFILER_SETTINGS_PROPERTIES, start);
 		obs_properties_apply_settings(props, source->context.settings);
 		return props;
 
 	} else if (source->info.get_properties) {
 		obs_properties_t *props;
+		const uint64_t start = obs_settings_profiler_begin();
 		props = source->info.get_properties(source->context.data);
+		obs_source_settings_profiler_end(source, SOURCE_PROFILER_SETTINGS_PROPERTIES, start);
 		obs_properties_apply_settings(props, source->context.settings);
 		return props;
 	}

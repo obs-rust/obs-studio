@@ -1,0 +1,12 @@
+gs_debug_marker_begin
+gs_debug_marker_end
+gs_enable_framebuffer_srgb
+gs_enum_adapters
+gs_framebuffer_srgb_enabled
+gs_get_color_space
+gs_get_effect
+gs_get_render_target
+gs_get_zstencil_target
+gs_is_monitor_hdr
+gs_set_render_target_with_color_space
+gs_stage_texture

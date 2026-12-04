@@ -1722,6 +1722,248 @@ async def run_shutdown_phase(obs_bin):
         server.stop()
 
 
+def record_dir_files(rec_dir):
+    return sorted(f for f in os.listdir(rec_dir)
+                  if os.path.isfile(os.path.join(rec_dir, f)))
+
+
+def ffprobe_format_name(path):
+    """The container ffprobe reports for a file, or None without ffprobe."""
+    probe = shutil.which("ffprobe")
+    if probe is None:
+        return None
+    out = subprocess.run([probe, "-v", "error", "-show_entries",
+                          "format=format_name", "-of", "csv=p=0", path],
+                         capture_output=True, text=True)
+    return out.stdout.strip()
+
+
+async def record_status_data(c):
+    r = await c.request("GetRecordStatus")
+    return r.get("d", {}).get("responseData", {})
+
+
+async def start_recording(c):
+    """StartRecord, waiting out 207 NotReady while the frontend loads."""
+    r = None
+    for _ in range(120):
+        r = await c.request("StartRecord")
+        if resp_status(r).get("code") != 207:
+            break
+        await asyncio.sleep(0.5)
+    return r
+
+
+async def record_once(c, seconds=2.0):
+    """StartRecord, wait until it is active, record a moment, StopRecord and
+    wait until it is inactive. Returns (StartRecord response, became active)."""
+    r = await start_recording(c)
+    active = False
+    deadline = time.time() + 15
+    while time.time() < deadline and not active:
+        active = bool((await record_status_data(c)).get("outputActive"))
+        await asyncio.sleep(0.25)
+    if not active:
+        return r, False
+    await asyncio.sleep(seconds)
+    await c.request("StopRecord", timeout=60.0)
+    deadline = time.time() + 30
+    while time.time() < deadline:
+        if not (await record_status_data(c)).get("outputActive"):
+            break
+        await asyncio.sleep(0.25)
+    return r, True
+
+
+async def test_live_recformat_matches_container(c, rec_dir):
+    """RecFormat2 changed while OBS runs (v5 SetProfileParameter) only takes
+    effect at the next start: the recording output was built then, and
+    mp4_output (hybrid_mp4) writes MP4 whatever the profile says now. The
+    file must be named and written for the muxer in use, not for the new
+    value (obs-rust/obs-studio#6078)."""
+    before = set(record_dir_files(rec_dir))
+    r = await c.request("SetProfileParameter", request_data={
+        "parameterCategory": "SimpleOutput", "parameterName": "RecFormat2",
+        "parameterValue": "mkv"})
+    check("live-format:RecFormat2 set to mkv while OBS runs",
+          resp_status(r).get("code") == STATUS_SUCCESS, json.dumps(r)[:300])
+    r, active = await record_once(c)
+    new = [f for f in record_dir_files(rec_dir) if f not in before]
+    check("live-format:the recording starts",
+          resp_status(r).get("code") == STATUS_SUCCESS and active,
+          json.dumps(r)[:300])
+    check("live-format:the file is named for the muxer in use (mp4)",
+          len(new) == 1 and new[0].endswith(".mp4"), f"files={new}")
+    fmt = (ffprobe_format_name(os.path.join(rec_dir, new[0]))
+           if len(new) == 1 else None)
+    check("live-format:the file is an MP4",
+          (fmt is not None and "mp4" in fmt)
+          or (fmt is None and shutil.which("ffprobe") is None),
+          f"format_name={fmt}")
+
+
+async def test_persisted_recformat_container(c, rec_dir):
+    """Positive control: the mkv RecFormat2 the live change saved applies
+    once OBS restarts. ffmpeg_muxer picks its muxer from the extension, so
+    the file is Matroska (obs-rust/obs-studio#6078)."""
+    before = set(record_dir_files(rec_dir))
+    r, active = await record_once(c)
+    new = [f for f in record_dir_files(rec_dir) if f not in before]
+    check("persisted-format:the recording starts", active, json.dumps(r)[:300])
+    check("persisted-format:the file is named mkv",
+          len(new) == 1 and new[0].endswith(".mkv"), f"files={new}")
+    fmt = (ffprobe_format_name(os.path.join(rec_dir, new[0]))
+           if len(new) == 1 else None)
+    check("persisted-format:the file is Matroska",
+          (fmt is not None and "matroska" in fmt)
+          or (fmt is None and shutil.which("ffprobe") is None),
+          f"format_name={fmt}")
+
+
+async def test_live_recquality_still_records(c, rec_dir):
+    """RecQuality Stream -> HQ while OBS runs: the HQ recording encoders only
+    exist when the output was built for a non-Stream quality, so wiring the
+    live value made obs_output_can_begin_data_capture refuse and recording
+    never started, while StartRecord still answered 100
+    (obs-rust/obs-studio#6078)."""
+    r, active = await record_once(c)
+    check("live-quality:the Stream-quality recording starts", active,
+          json.dumps(r)[:300])
+    before = set(record_dir_files(rec_dir))
+    r = await c.request("SetProfileParameter", request_data={
+        "parameterCategory": "SimpleOutput", "parameterName": "RecQuality",
+        "parameterValue": "HQ"})
+    check("live-quality:RecQuality set to HQ while OBS runs",
+          resp_status(r).get("code") == STATUS_SUCCESS, json.dumps(r)[:300])
+    r, active = await record_once(c)
+    new = [f for f in record_dir_files(rec_dir) if f not in before]
+    sizes = {f: os.path.getsize(os.path.join(rec_dir, f)) for f in new}
+    check("live-quality:the recording starts after the change", active,
+          json.dumps(r)[:300])
+    check("live-quality:a non-empty file is written",
+          len(new) == 1 and all(size > 0 for size in sizes.values()),
+          f"files={sizes}")
+
+
+async def test_live_streamencoder_keeps_its_preset(c, rec_dir, log_path):
+    """StreamEncoder changed while OBS runs: the streaming encoder object was
+    built at startup, so the new value applies at the next start and its
+    preset key must not be applied to the old encoder
+    (obs-rust/obs-studio#6091)."""
+    r, active = await record_once(c)
+    check("live-encoder:the x264 recording starts before the change", active,
+          json.dumps(r)[:300])
+
+    for name, value in (("StreamEncoder", "nvenc"), ("NVENCPreset2", "p5")):
+        r = await c.request("SetProfileParameter", request_data={
+            "parameterCategory": "SimpleOutput", "parameterName": name,
+            "parameterValue": value})
+        check(f"live-encoder:{name} set to {value} while OBS runs",
+              resp_status(r).get("code") == STATUS_SUCCESS,
+              json.dumps(r)[:300])
+
+    before = set(record_dir_files(rec_dir))
+    r, active = await record_once(c)
+    new = [f for f in record_dir_files(rec_dir) if f not in before]
+    check("live-encoder:the recording starts after the change", active,
+          json.dumps(r)[:300])
+    check("live-encoder:a non-empty file is written",
+          len(new) == 1 and
+          os.path.getsize(os.path.join(rec_dir, new[0])) > 0,
+          f"files={new}")
+
+    with open(log_path, errors="replace") as f:
+        log = f.read()
+    check("live-encoder:the old encoder is not fed the new encoder's preset",
+          "Invalid preset: p5" not in log, "log has Invalid preset: p5")
+    check("live-encoder:the change is reported as applying after a restart",
+          "Streaming encoder 'nvenc' applies after OBS restarts" in log,
+          "log has no restart notice")
+
+
+VIDEO_640X360 = {"BaseCX": "640", "BaseCY": "360", "OutputCX": "640",
+                 "OutputCY": "360", "FPSType": "0", "FPSCommon": "30"}
+
+
+async def run_live_output_phase(obs_bin):
+    """RecFormat2 and RecQuality changed while OBS runs (v5
+    SetProfileParameter): the recording output was built at startup, so the
+    file must match the muxer it really uses, and a quality change must not
+    keep the recording from starting (obs-rust/obs-studio#6078)."""
+    home = tempfile.mkdtemp(prefix="obs-tier4-")
+    rec_dir = os.path.join(home, "recordings")
+    os.makedirs(rec_dir)
+    profile = {
+        "Video": dict(VIDEO_640X360),
+        "Output": {"Mode": "Simple"},
+        "SimpleOutput": {"FilePath": rec_dir, "RecFormat2": "hybrid_mp4",
+                         "RecQuality": "Small", "RecEncoder": "x264",
+                         "RecTracks": "1"},
+    }
+    server = ObsServer(obs_bin, PORT, password=None, keep_home=home,
+                       profile=profile)
+    server.start()
+    try:
+        print("== live RecFormat2 change ==", flush=True)
+        c, _ = await new_identified_client(subscriptions=SUB_NONE)
+        try:
+            await test_live_recformat_matches_container(c, rec_dir)
+        finally:
+            await c.close_conn()
+    except BaseException:
+        server.report_failure()
+        raise
+    finally:
+        server.stop()
+
+    # Restart on the same home: the profile now holds the mkv RecFormat2 that
+    # the live change saved, and the output is built for it.
+    wait_for_port_closed(PORT)
+    server = ObsServer(obs_bin, PORT, password=None, keep_home=home)
+    server.start()
+    try:
+        print("== RecFormat2 after a restart ==", flush=True)
+        c, _ = await new_identified_client(subscriptions=SUB_NONE)
+        try:
+            await test_persisted_recformat_container(c, rec_dir)
+        finally:
+            await c.close_conn()
+    except BaseException:
+        server.report_failure()
+        raise
+    finally:
+        server.stop()
+
+    home = tempfile.mkdtemp(prefix="obs-tier4-")
+    rec_dir = os.path.join(home, "recordings")
+    os.makedirs(rec_dir)
+    profile = {
+        "Video": dict(VIDEO_640X360),
+        "Output": {"Mode": "Simple"},
+        "SimpleOutput": {"FilePath": rec_dir, "RecFormat2": "mkv",
+                         "RecQuality": "Stream", "RecEncoder": "x264",
+                         "StreamEncoder": "x264", "RecTracks": "1"},
+    }
+    wait_for_port_closed(PORT)
+    server = ObsServer(obs_bin, PORT, password=None, keep_home=home,
+                       profile=profile)
+    server.start()
+    try:
+        print("== live RecQuality change ==", flush=True)
+        c, _ = await new_identified_client(subscriptions=SUB_NONE)
+        try:
+            await test_live_recquality_still_records(c, rec_dir)
+            await test_live_streamencoder_keeps_its_preset(c, rec_dir,
+                                                           server.log)
+        finally:
+            await c.close_conn()
+    except BaseException:
+        server.report_failure()
+        raise
+    finally:
+        server.stop()
+
+
 # A Lua script that switches scenes from a timer while it also has a frontend
 # event callback (obsproject/obs-studio#3385, obs-rust/obs-studio#1416).
 # Script timers run on libobs's graphics thread, holding the scripting
@@ -1838,6 +2080,16 @@ async def run_shutdown_only(obs_bin):
 
 async def run_scripts_only(obs_bin):
     await run_scripts_phase(obs_bin)
+    failed = [n for n, ok, _ in RESULTS if not ok]
+    print("=" * 60)
+    print(f"checks: {len(RESULTS) - len(failed)}/{len(RESULTS)} passed")
+    for n, _, detail in (r for r in RESULTS if not r[1]):
+        print(f"  - {n}: {detail}")
+    return 1 if failed else 0
+
+
+async def run_live_output_only(obs_bin):
+    await run_live_output_phase(obs_bin)
     failed = [n for n, ok, _ in RESULTS if not ok]
     print("=" * 60)
     print(f"checks: {len(RESULTS) - len(failed)}/{len(RESULTS)} passed")
@@ -1976,6 +2228,310 @@ async def run_tbar_phase(obs_bin, plugin_dir):
             server.stop()
         except ProcessLookupError:
             pass  # OBS (and xvfb-run with it) already exited
+
+
+# ---------------------------------------------------------------------------
+# The source profiler's vendor requests (obs-rust/obs-studio#5947): the
+# frontend registers vendor "obs-studio-rust" over the global procs of #5939.
+
+PROFILER_VENDOR = "obs-studio-rust"
+PROFILER_LOG = "obs-websocket vendor 'obs-studio-rust': source profiler runs"
+
+
+async def profiler_vendor(c, request_type, data=None):
+    r = await c.request("CallVendorRequest", {
+        "vendorName": PROFILER_VENDOR, "requestType": request_type,
+        "requestData": data or {}}, timeout=10.0)
+    return (resp_status(r).get("code"),
+            r.get("d", {}).get("responseData", {}).get("responseData", {}))
+
+
+def profiler_finished_events(c):
+    """The event data of this vendor's SourceProfilerRunFinished events."""
+    found = []
+    for e in c.events("VendorEvent"):
+        data = e.get("d", {}).get("eventData", {})
+        if data.get("vendorName") == PROFILER_VENDOR and \
+                data.get("eventType") == "SourceProfilerRunFinished":
+            found.append(data.get("eventData", {}))
+    return found
+
+
+async def wait_profiler_finished(c, timeout, seen=0):
+    """The event data of the first SourceProfilerRunFinished after the first
+    `seen` ones, or None."""
+    deadline = asyncio.get_event_loop().time() + timeout
+    while asyncio.get_event_loop().time() < deadline:
+        found = profiler_finished_events(c)
+        if len(found) > seen:
+            return found[seen]
+        await asyncio.sleep(0.05)
+    return None
+
+
+async def profiler_queue_run(c, server):
+    """The frame queue of an async video source (obs-rust/obs-studio#5992):
+    a media source playing a short clip has the queue fields; the color
+    source has none. Needs a host ffmpeg to make the clip."""
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        print("  (no ffmpeg: profiler frame queue check skipped)", flush=True)
+        return
+    clip = os.path.join(server.home, "profiler-clip.mkv")
+    subprocess.run([ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
+                    "-f", "lavfi", "-i", "testsrc2=s=320x180:r=30:d=10",
+                    "-f", "lavfi", "-i", "sine=frequency=1000:sample_rate=48000:duration=10",
+                    "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p",
+                    "-c:a", "aac", "-b:a", "128k", clip], check=True)
+    r = await c.request("CreateInput", {
+        "sceneName": "T4Profiler", "inputName": "T4ProfilerClip",
+        "inputKind": "ffmpeg_source",
+        "inputSettings": {"is_local_file": True, "local_file": clip, "looping": True}})
+    check("profiler:media clip added", resp_status(r).get("code") == STATUS_SUCCESS,
+          json.dumps(r)[:300])
+    # An audio filter on the clip (obs-rust/obs-studio#6015).
+    r = await c.request("CreateSourceFilter", {
+        "sourceName": "T4ProfilerClip", "filterName": "T4ProfilerGain",
+        "filterKind": "gain_filter", "filterSettings": {"db": 0.0}})
+    check("profiler:gain filter added", resp_status(r).get("code") == STATUS_SUCCESS,
+          json.dumps(r)[:300])
+    await asyncio.sleep(1.0)
+    seen = len(profiler_finished_events(c))
+    code, data = await profiler_vendor(c, "StartSourceProfilerRun", {"seconds": 2})
+    check("profiler:a 2 s run with the clip starts",
+          code == STATUS_SUCCESS and data.get("started") is True, f"code={code} data={data}")
+    finished = await wait_profiler_finished(c, timeout=15.0, seen=seen)
+    check("profiler:the clip run finishes", finished is not None,
+          f"events={c.events('VendorEvent')}")
+    code, data = await profiler_vendor(c, "GetSourceProfilerRunResults")
+    sources = data.get("sources", [])
+    clip_row = next((s for s in sources if s.get("name") == "T4ProfilerClip"), {})
+    color_row = next((s for s in sources if s.get("name") == "T4ProfilerColor"), {})
+    keys = ("queue_avg_milli", "queue_max", "dropped_frames", "refused_frames",
+            "input_fps_milli", "rendered_fps_milli")
+    check("profiler:the media source has its frame queue",
+          code == STATUS_SUCCESS and all(isinstance(clip_row.get(k), int) for k in keys)
+          and clip_row.get("input_fps_milli", 0) > 0,
+          json.dumps(clip_row)[:600])
+    # The audio queue (obs-rust/obs-studio#5996): the clip has sound.
+    audio_keys = ("audio_queued_avg_ns", "audio_queued_max_ns", "audio_buffering_added_ns",
+                  "audio_dropped_ns", "audio_restarts")
+    check("profiler:the media source has its audio queue",
+          all(isinstance(clip_row.get(k), int) for k in audio_keys),
+          json.dumps(clip_row)[:600])
+    # The audio filter time (obs-rust/obs-studio#6015): the gain filter
+    # processed the clip's sound.
+    gain_row = next((s for s in sources if s.get("name") == "T4ProfilerGain"), {})
+    filter_keys = ("audio_filter_ns", "audio_filter_max_ns", "audio_filter_calls")
+    check("profiler:the gain filter has its audio filter time",
+          all(isinstance(gain_row.get(k), int) for k in filter_keys)
+          and gain_row.get("audio_filter_calls", 0) > 0,
+          json.dumps(gain_row)[:600])
+    check("profiler:the media source has no audio filter time",
+          "audio_filter_ns" not in clip_row, json.dumps(clip_row)[:600])
+    check("profiler:the color source has no frame queue",
+          bool(color_row) and "queue_max" not in color_row, json.dumps(color_row)[:400])
+    plugin = next((p for p in data.get("plugins", [])
+                   if p.get("plugin") == clip_row.get("plugin")), {})
+    check("profiler:the media plugin has its queue",
+          all(isinstance(plugin.get(k), int)
+              for k in ("queue_max", "dropped_frames", "refused_frames")),
+          json.dumps(plugin)[:400])
+    print(f"profiler: clip run results {json.dumps(clip_row)}")
+
+
+async def profiler_encoder_run(c, server):
+    """The time in encoders (obs-rust/obs-studio#6046) and outputs (#6057):
+    a recording during a run gives the run an encoders list with the
+    recording's video and audio encoder, each with calls, under the plugin
+    that registered it, and that plugin's row the encode time; and an
+    outputs list with the recording output, encoded, with calls."""
+    rec_dir = tempfile.mkdtemp(prefix="obs-tier4-profiler-rec-", dir=server.home)
+    r = await c.request("SetRecordDirectory", {"recordDirectory": rec_dir})
+    check("profiler:record directory set", resp_status(r).get("code") == STATUS_SUCCESS,
+          json.dumps(r)[:300])
+    code, data = await profiler_vendor(c, "StartSourceProfilerRun", {"seconds": 0})
+    check("profiler:an open run for the recording starts",
+          code == STATUS_SUCCESS and data.get("started") is True, f"code={code} data={data}")
+    r = await c.request("StartRecord")
+    check("profiler:recording starts", resp_status(r).get("code") == STATUS_SUCCESS,
+          json.dumps(r)[:300])
+    # Until both encoders have a row, for at most 15 s: the audio encoder
+    # starts when the audio reaches the video.
+    encoders, outputs = [], []
+    deadline = time.time() + 15
+    while time.time() < deadline:
+        await asyncio.sleep(0.5)
+        code, data = await profiler_vendor(c, "GetSourceProfilerRunResults")
+        encoders = data.get("encoders", [])
+        outputs = data.get("outputs", [])
+        types = {e.get("type") for e in encoders if e.get("encode_calls", 0) > 0}
+        recording = any(o.get("type") == "encoded" and o.get("output_calls", 0) > 0 for o in outputs)
+        if {"video", "audio"} <= types and recording:
+            break
+    await c.request("StopRecord", timeout=60.0)
+    deadline = time.time() + 30
+    while time.time() < deadline:
+        r = await c.request("GetRecordStatus")
+        if not r.get("d", {}).get("responseData", {}).get("outputActive"):
+            break
+        await asyncio.sleep(0.25)
+    await profiler_vendor(c, "StopSourceProfilerRun")
+    keys = ("name", "plugin", "type", "encode_ns", "encode_max_ns", "encode_calls", "removed")
+    for kind in ("video", "audio"):
+        row = next((e for e in encoders if e.get("type") == kind), {})
+        check(f"profiler:the recording's {kind} encoder has its encode time",
+              all(k in row for k in keys) and row.get("encode_calls", 0) > 0
+              and row.get("encode_ns", 0) > 0 and row.get("plugin") not in (None, "", "core"),
+              json.dumps(encoders)[:600])
+    video = next((e for e in encoders if e.get("type") == "video"), {})
+    plugin = next((p for p in data.get("plugins", []) if p.get("plugin") == video.get("plugin")), {})
+    check("profiler:the video encoder's plugin has the encode time",
+          plugin.get("encode_calls", 0) > 0, json.dumps(plugin)[:400])
+    print(f"profiler: recording run encoders {json.dumps(encoders)}")
+    # The recording output (obs-rust/obs-studio#6057): its packets.
+    out_keys = ("name", "plugin", "type", "output_ns", "output_max_ns", "output_calls", "removed")
+    rec = next((o for o in outputs if o.get("type") == "encoded"), {})
+    check("profiler:the recording output has its output time",
+          all(k in rec for k in out_keys) and rec.get("output_calls", 0) > 0
+          and rec.get("plugin") not in (None, "", "core"),
+          json.dumps(outputs)[:600])
+    print(f"profiler: recording run outputs {json.dumps(outputs)}")
+
+
+async def test_source_profiler_vendor(server):
+    c, _ = await new_identified_client()
+    try:
+        for req, data in [
+                ("CreateScene", {"sceneName": "T4Profiler"}),
+                ("CreateInput", {"sceneName": "T4Profiler",
+                                 "inputName": "T4ProfilerColor",
+                                 "inputKind": "color_source_v3"}),
+                ("SetCurrentProgramScene", {"sceneName": "T4Profiler"})]:
+            r = await c.request(req, data)
+            check(f"profiler:{req}", resp_status(r).get("code") == STATUS_SUCCESS,
+                  json.dumps(r)[:300])
+
+        code, data = await profiler_vendor(c, "GetSourceProfilerRunStatus")
+        check("profiler:status before a run",
+              code == STATUS_SUCCESS and data.get("active") is False
+              and data.get("frames") == 0, f"code={code} data={data}")
+
+        code, data = await profiler_vendor(c, "StartSourceProfilerRun",
+                                           {"seconds": 1})
+        check("profiler:a 1 s run starts",
+              code == STATUS_SUCCESS and data.get("started") is True
+              and data.get("status", {}).get("active") is True,
+              f"code={code} data={data}")
+
+        finished = await wait_profiler_finished(c, timeout=15.0)
+        check("profiler:SourceProfilerRunFinished vendor event",
+              finished is not None and finished.get("active") is False
+              and finished.get("frames", 0) > 0,
+              f"event data={finished} events={c.events('VendorEvent')}")
+
+        code, data = await profiler_vendor(c, "GetSourceProfilerRunStatus")
+        check("profiler:status after the run",
+              code == STATUS_SUCCESS and data.get("active") is False
+              and data.get("frames", 0) > 0 and data.get("seconds_left") is None,
+              f"code={code} data={data}")
+
+        code, data = await profiler_vendor(c, "GetSourceProfilerRunResults")
+        sources = data.get("sources", [])
+        check("profiler:results name the color source",
+              code == STATUS_SUCCESS and data.get("frames", 0) > 0
+              and any(s.get("name") == "T4ProfilerColor"
+                      and s.get("plugin") == "image-source" for s in sources),
+              f"code={code} data={json.dumps(data)[:600]}")
+        check("profiler:a run without GPU timing has no GPU time",
+              "gpu_render" not in json.dumps(data), json.dumps(data)[:600])
+
+        # GPU self time (obs-rust/obs-studio#5957): OpenGL and D3D11 have GPU
+        # timers, the Metal renderer has none, so its rows have no GPU time.
+        seen = len(profiler_finished_events(c))
+        code, data = await profiler_vendor(c, "StartSourceProfilerRun",
+                                           {"seconds": 1, "gpu": True})
+        check("profiler:a 1 s GPU run starts",
+              code == STATUS_SUCCESS and data.get("started") is True
+              and data.get("status", {}).get("gpu") is True,
+              f"code={code} data={data}")
+        finished = await wait_profiler_finished(c, timeout=15.0, seen=seen)
+        check("profiler:the GPU run finishes", finished is not None,
+              f"events={c.events('VendorEvent')}")
+        code, data = await profiler_vendor(c, "GetSourceProfilerRunResults")
+        color = next((s for s in data.get("sources", [])
+                      if s.get("name") == "T4ProfilerColor"), {})
+        if sys.platform == "darwin":
+            check("profiler:Metal gives no GPU time",
+                  code == STATUS_SUCCESS and "gpu_render_avg_ns" not in color,
+                  json.dumps(color))
+        else:
+            avg = color.get("gpu_render_avg_ns")
+            peak = color.get("gpu_render_max_ns")
+            check("profiler:the color source has GPU time",
+                  code == STATUS_SUCCESS and isinstance(avg, int)
+                  and isinstance(peak, int) and avg <= peak,
+                  json.dumps(data)[:800])
+            print(f"profiler: GPU run results {json.dumps(data)}")
+
+        await profiler_queue_run(c, server)
+        await profiler_encoder_run(c, server)
+
+        code, data = await profiler_vendor(c, "StartSourceProfilerRun",
+                                           {"seconds": -1})
+        check("profiler:invalid seconds do not start",
+              code == STATUS_SUCCESS and data.get("started") is False
+              and "seconds" in data.get("error", ""),
+              f"code={code} data={data}")
+
+        code, data = await profiler_vendor(c, "StopSourceProfilerRun")
+        check("profiler:stop without a run",
+              code == STATUS_SUCCESS
+              and data.get("status", {}).get("active") is False,
+              f"code={code} data={data}")
+    except (TimeoutError, ConnectionError, websockets.ConnectionClosed) as e:
+        check("profiler:OBS keeps answering", False,
+              f"{type(e).__name__}: {e} (OBS exit code {server.proc.poll()})")
+    finally:
+        await c.close_conn()
+
+
+async def run_profiler_phase(obs_bin):
+    home = tempfile.mkdtemp(prefix="obs-tier4-")
+    server = ObsServer(obs_bin, PORT, password=None, keep_home=home,
+                       profile={})
+    server.start()
+    try:
+        print("== source profiler vendor requests ==", flush=True)
+        deadline = time.time() + 30
+        log = ""
+        while time.time() < deadline and PROFILER_LOG not in log:
+            await asyncio.sleep(0.25)
+            with open(server.log, errors="replace") as f:
+                log = f.read()
+        check("profiler:vendor registered", PROFILER_LOG in log,
+              "the frontend did not register its vendor requests")
+        await test_source_profiler_vendor(server)
+        if server.proc.poll() is not None:
+            server.report_failure()
+    except BaseException:
+        server.report_failure()
+        raise
+    finally:
+        try:
+            server.stop()
+        except ProcessLookupError:
+            pass  # OBS (and xvfb-run with it) already exited
+
+
+async def run_profiler_only(obs_bin):
+    await run_profiler_phase(obs_bin)
+    failed = [n for n, ok, _ in RESULTS if not ok]
+    print("=" * 60)
+    print(f"checks: {len(RESULTS) - len(failed)}/{len(RESULTS)} passed")
+    for n in failed:
+        print(f"  FAIL {n}")
+    return 1 if failed else 0
 
 
 async def run_tbar_only(obs_bin, plugin_dir):
@@ -2156,11 +2712,19 @@ async def run_all(obs_bin, skip_obs, skip_auth_phase, test_plugin_dir=None):  # 
 
     if not skip_obs:
         wait_for_port_closed(PORT)
+        await run_live_output_phase(obs_bin)
+
+    if not skip_obs:
+        wait_for_port_closed(PORT)
         await run_srt_phase(obs_bin)
 
     if not skip_obs and test_plugin_dir:
         wait_for_port_closed(PORT)
         await run_tbar_phase(obs_bin, test_plugin_dir)
+
+    if not skip_obs:
+        wait_for_port_closed(PORT)
+        await run_profiler_phase(obs_bin)
 
     total = len(RESULTS)
     passed = sum(1 for _, ok, _ in RESULTS if ok)
@@ -2193,7 +2757,8 @@ def main():
     ap.add_argument("--skip-auth-phase", action="store_true",
                     help="with --no-spawn only: skip the auth-required phase")
     ap.add_argument("--only",
-                    choices=["gpu", "shutdown", "scripts", "srt", "tbar"],
+                    choices=["gpu", "shutdown", "scripts", "srt", "tbar",
+                             "profiler", "live"],
                     help="run one group: gpu = GetStats.gpuAcceleration and the "
                          "startup warning with OpenGL forced onto llvmpipe; "
                          "shutdown = SIGTERM while recording and during a "
@@ -2201,7 +2766,9 @@ def main():
                          "scenes from a timer; srt = stopping an SRT listener "
                          "and quitting while one waits; tbar = the frontend's "
                          "T-Bar API outside Studio Mode (needs "
-                         "--test-plugin-dir)")
+                         "--test-plugin-dir); profiler = the source "
+                         "profiler's vendor requests; live = RecFormat2 and "
+                         "RecQuality changed while OBS runs")
     ap.add_argument("--test-plugin-dir",
                     default=os.environ.get("TIER4_TEST_PLUGIN_DIR"),
                     help="directory with the test plugins built from "
@@ -2212,6 +2779,8 @@ def main():
         if not args.test_plugin_dir:
             ap.error("--only tbar needs --test-plugin-dir")
         sys.exit(asyncio.run(run_tbar_only(args.obs, args.test_plugin_dir)))
+    if args.only == "profiler":
+        sys.exit(asyncio.run(run_profiler_only(args.obs)))
     if args.only == "gpu":
         sys.exit(asyncio.run(run_gpu_only(args.obs)))
     if args.only == "shutdown":
@@ -2220,6 +2789,8 @@ def main():
         sys.exit(asyncio.run(run_scripts_only(args.obs)))
     if args.only == "srt":
         sys.exit(asyncio.run(run_srt_only(args.obs)))
+    if args.only == "live":
+        sys.exit(asyncio.run(run_live_output_only(args.obs)))
     sys.exit(asyncio.run(
         run_all(args.obs, args.no_spawn, args.skip_auth_phase,
                 args.test_plugin_dir)))

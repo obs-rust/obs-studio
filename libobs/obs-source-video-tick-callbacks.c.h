@@ -11,7 +11,12 @@ void obs_source_deferred_update(obs_source_t *source)
 {
 	if (source->context.data && source->info.update) {
 		long count = os_atomic_load_long(&source->defer_update_count);
+		/* Timed for the source profiler (#6085); also in the tick time */
+		const uint64_t start = obs_settings_profiler_begin();
+		obs_source_t *gpu_previous = obs_gpu_owner_push(source); /* #6087 */
 		source->info.update(source->context.data, source->context.settings);
+		obs_gpu_owner_pop(gpu_previous);
+		obs_source_settings_profiler_end(source, SOURCE_PROFILER_SETTINGS_UPDATE, start);
 		os_atomic_compare_swap_long(&source->defer_update_count, count, 0);
 		obs_source_dosignal(source, "source_update", "update");
 	}

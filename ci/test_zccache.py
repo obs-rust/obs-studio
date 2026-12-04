@@ -235,7 +235,7 @@ class RecoveryTest(unittest.TestCase):
                 [
                     "bash",
                     "-c",
-                    'set -euo pipefail\nbuild="$STATE"\ntier2_targets=(fixture)\n'
+                    'set -euo pipefail\nbuild="$STATE"\ncargo_jobs=1\ntier2_targets=(fixture)\n'
                     + block,
                 ],
                 env=env,

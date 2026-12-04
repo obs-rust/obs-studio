@@ -7,6 +7,7 @@ void oracle_obs_canvas_move_scene(obs_scene_t *scene, obs_canvas_t *dst);
 #include "libobs/obs-canvas-move.c.h"
 #undef obs_canvas_move_scene
 #include "canvas_move_fields.inc"
+#include "scene_enum_items.h"
 
 enum { CANVAS_MOVE_ITEMS = 8, CANVAS_MOVE_SOURCES = CANVAS_MOVE_ITEMS + 2 };
 struct canvas_move_fixture {
@@ -17,6 +18,9 @@ struct canvas_move_fixture {
 	struct obs_scene_item items[CANVAS_MOVE_ITEMS];
 	bool present[CANVAS_MOVE_ITEMS];
 	bool observer[CANVAS_MOVE_ITEMS];
+	/* The enumeration's snapshot, and the items it asked the removed flag of. */
+	bool snapshot[CANVAS_MOVE_ITEMS];
+	bool checked[CANVAS_MOVE_ITEMS];
 	unsigned events[128];
 	unsigned count;
 	unsigned length;
@@ -77,25 +81,85 @@ void obs_canvas_insert_source(obs_canvas_t *canvas, obs_source_t *source)
 	canvas_move_event(2, source, index);
 }
 
-/* Called by the shared obs_scene_enum_items() stand-in
- * (oracle/scene_enum_items.c); false when no canvas-move probe is running. */
-bool oracle_canvas_move_enum_items(obs_scene_t *scene, bool (*callback)(obs_scene_t *, obs_sceneitem_t *, void *),
-				   void *param);
-bool oracle_canvas_move_enum_items(obs_scene_t *scene, bool (*callback)(obs_scene_t *, obs_sceneitem_t *, void *),
-				   void *param)
+/* The scene enumeration's steps (oracle/scene_enum_items.h), for both
+ * sides: the scene's list is the items still present, in order. The lock
+ * checks the scene and records the enumeration; a walk that stopped before
+ * an item still present at the end (the callback returned false) is
+ * invalid. References are not counted here. */
+static unsigned canvas_move_item_index(obs_sceneitem_t *item)
+{
+	return (unsigned)(item - canvas_move_current->items);
+}
+
+static obs_sceneitem_t *canvas_move_present_from(unsigned index)
 {
 	struct canvas_move_fixture *f = canvas_move_current;
-	if (!f)
-		return false;
+	for (unsigned i = index; i < f->length; ++i) {
+		if (f->present[i])
+			return &f->items[i];
+	}
+	return NULL;
+}
+
+static void canvas_move_enum_lock(obs_scene_t *scene)
+{
+	struct canvas_move_fixture *f = canvas_move_current;
 	f->valid = f->valid && scene == &f->scene;
 	canvas_move_event(3, NULL, 0);
+	memset(f->snapshot, 0, sizeof(f->snapshot));
+	memset(f->checked, 0, sizeof(f->checked));
+}
+
+static void canvas_move_enum_unlock(obs_scene_t *scene)
+{
+	struct canvas_move_fixture *f = canvas_move_current;
+	f->valid = f->valid && scene == &f->scene;
 	for (unsigned i = 0; i < f->length; ++i) {
-		if (f->present[i] && !callback(scene, &f->items[i], param)) {
+		if (f->snapshot[i] && f->present[i] && !f->checked[i])
 			f->valid = false;
-			break;
-		}
 	}
-	return true;
+}
+
+static obs_sceneitem_t *canvas_move_enum_first(obs_scene_t *scene)
+{
+	(void)scene;
+	return canvas_move_present_from(0);
+}
+
+static obs_sceneitem_t *canvas_move_enum_next(obs_sceneitem_t *item)
+{
+	return canvas_move_present_from(canvas_move_item_index(item) + 1);
+}
+
+static void canvas_move_enum_addref(obs_sceneitem_t *item)
+{
+	canvas_move_current->snapshot[canvas_move_item_index(item)] = true;
+}
+
+static void canvas_move_enum_release(obs_sceneitem_t *item)
+{
+	(void)item;
+}
+
+static bool canvas_move_enum_removed(obs_sceneitem_t *item)
+{
+	canvas_move_current->checked[canvas_move_item_index(item)] = true;
+	return false;
+}
+
+static const struct oracle_scene_enum_ops canvas_move_enum_ops = {
+	.lock = canvas_move_enum_lock,
+	.unlock = canvas_move_enum_unlock,
+	.first = canvas_move_enum_first,
+	.next = canvas_move_enum_next,
+	.addref = canvas_move_enum_addref,
+	.release = canvas_move_enum_release,
+	.removed = canvas_move_enum_removed,
+};
+
+const struct oracle_scene_enum_ops *oracle_canvas_move_enum_ops(void)
+{
+	return canvas_move_current ? &canvas_move_enum_ops : NULL;
 }
 
 typedef void (*canvas_move_fn)(obs_scene_t *, obs_canvas_t *);

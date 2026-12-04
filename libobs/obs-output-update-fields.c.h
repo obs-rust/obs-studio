@@ -17,5 +17,8 @@ bool obs_output_update_has_callback(const obs_output_t *output)
 void obs_output_update_call(obs_output_t *output);
 void obs_output_update_call(obs_output_t *output)
 {
+	/* Timed for the source profiler (#6085) */
+	const uint64_t start = obs_settings_profiler_begin();
 	output->info.update(output->context.data, output->context.settings);
+	obs_output_settings_profiler_end(output, SOURCE_PROFILER_SETTINGS_UPDATE, start);
 }

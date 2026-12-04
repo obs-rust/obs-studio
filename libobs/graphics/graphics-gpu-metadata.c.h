@@ -1,8 +1,20 @@
 #include "libobs/build/libobs-graphics.pch.h"
 
-/* Private dependencies defined in graphics.c.h, later in the unity group. */
-static THREAD_LOCAL graphics_t *thread_graphics;
-static inline bool gs_valid(const char *f);
+/* Reference-only group: preserve the original context validator and bodies
+ * over the existing TLS context getter. */
+#define thread_graphics gs_get_context()
+
+static inline bool gpu_metadata_ref_valid(const char *f)
+{
+	if (!thread_graphics) {
+		blog(LOG_DEBUG, "%s: called while not in a graphics context", f);
+		return false;
+	}
+
+	return true;
+}
+
+#define gs_valid gpu_metadata_ref_valid
 
 const char *gs_get_driver_version(void)
 {
@@ -55,3 +67,6 @@ uint64_t gs_get_gpu_smem(void)
 	else
 		return 0;
 }
+
+#undef gs_valid
+#undef thread_graphics

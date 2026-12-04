@@ -7,9 +7,22 @@ source_profiler_render_end
 source_profiler_frame_begin
 source_profiler_frame_collect
 source_profiler_async_frame_received
+source_profiler_measures_filters
 source_profiler_source_tick_start
 source_profiler_source_tick_end
 source_profiler_source_render_begin
 source_profiler_source_render_end
 source_profiler_remove_source
 source_profiler_free
+# The run functions behind the global procs of obs.c (#5939), also in
+# obs-internal.h without EXPORT.
+source_profiler_run_start
+source_profiler_run_stop
+source_profiler_run_status_json
+source_profiler_run_results_json
+# The settings call timing (#6085), in obs-internal.h without EXPORT.
+source_profiler_settings_call
+# The GPU memory table (#6087), in obs-internal.h without EXPORT.
+source_profiler_gpu_create
+source_profiler_gpu_destroy
+source_profiler_gpu_owner_gone

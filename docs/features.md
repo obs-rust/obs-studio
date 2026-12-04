@@ -480,6 +480,17 @@ not get a line.
 
 ### Performance
 
+- **Image sources load in the background.** A scene collection with
+  Image sources opens without waiting for each picture to decode: the
+  pictures decode side by side and appear a moment after the window. On an
+  i7-8700K, seven Image sources used to hold startup back 570 ms. Slideshow
+  pictures still load as before. *All*, 2026-12-01.
+- **Themes build the main window faster.** The theme's base font is set
+  once for the whole app instead of on every widget through the
+  stylesheet, and the window looks the same. With Yami Grey on an
+  i7-8700K the main window is built in about 35 ms instead of 330 to
+  700 ms. *All*, 2026-12-01.
+
 - **Volume meters repaint only when they change.** The audio mixer's meters
   no longer repaint 60 times a second while the mixer is hidden, OBS is
   minimized or every source is silent; a meter stops about 20 s after its
@@ -517,15 +528,138 @@ not get a line.
   log shows when audio ran late. *All*, 2026-11-26. Issue
   [#5769](https://github.com/obs-rust/obs-studio/issues/5769), PR
   [#5774](https://github.com/obs-rust/obs-studio/pull/5774).
-- **Source profiler setting.** Settings → Advanced → General can turn on
+- **Source profiler setting.** Settings → Advanced → General could turn on
   the per-source profiler ("Measure the render time of each source", CPU
-  time), with no restart; it is off by default. The log records whether it
-  is on. The profiler also keeps each source's own render
+  time, and "Also measure GPU time"), with no restart; both were off by
+  default. Removed again in #5956: a run (Plugin Manager → Performance,
+  obs-websocket or obs-mcp) turns the profiler on, and the log names each
+  run's start and end. GPU time comes from Direct3D 11
+  and OpenGL; the Metal renderer gives none yet. The profiler also keeps
+  each source's own render
   time, without the sources drawn inside a scene or below a filter, for
   the plugin diagnostics of
   [#4513](https://github.com/obs-rust/obs-studio/discussions/4513). *All*,
-  2026-11-28. Issue
-  [#5890](https://github.com/obs-rust/obs-studio/issues/5890).
+  2026-11-28; GPU time pending merge. Issues
+  [#5890](https://github.com/obs-rust/obs-studio/issues/5890) and
+  [#5925](https://github.com/obs-rust/obs-studio/issues/5925); removed
+  pending merge, issue
+  [#5956](https://github.com/obs-rust/obs-studio/issues/5956).
+- **Slow sources named in the log.** While the source profiler is on, a
+  source that takes longer than one frame in its tick or in its own render
+  writes a warning that names the source and its plugin, for example
+  `Source 'Camera 2' (plugin: distroav) took 41.2 ms in video_render
+  (limit 16.6 ms)`. A scene with a slow item names the item. At most one
+  line a minute for each source and phase, with a count of the others.
+  *All*, pending merge. Issue
+  [#5903](https://github.com/obs-rust/obs-studio/issues/5903).
+- **Each plugin's render time at the end of the log.** When OBS quits
+  after the source profiler was on, the log gets one block with a line
+  for each plugin: its sources' render and tick time per frame (CPU
+  time), the highest render time of one frame, and how many frames it
+  made late, for example `distroav: render 1.24 ms per frame (max 41.20
+  ms), tick 0.02 ms per frame, 3 late frames`. *All*, pending merge.
+  Issue [#5936](https://github.com/obs-rust/obs-studio/issues/5936).
+- **Profiling runs for remote control.** A client can start the source
+  profiler for a set time or until it stops it, and read each plugin's
+  and source's render and tick time per frame and late frames as JSON,
+  through four procs on the global proc handler, with a signal when a
+  timed run ends (`docs/source-profiler.md`). This is the base for
+  obs-websocket and obs-mcp requests and the Plugin Manager view. *All*,
+  pending merge. Issue
+  [#5939](https://github.com/obs-rust/obs-studio/issues/5939).
+- **Source profiler tools in obs-mcp.** An agent can start a profiling
+  run (`profiler_start`, for a set time or until `profiler_stop`), wait
+  for it to end (`wait_for` with `profiler_run_ended`) and read each
+  plugin's and source's CPU time and late frames (`profiler_results`),
+  in the running app or a headless instance. *All*, pending merge. Issue
+  [#5944](https://github.com/obs-rust/obs-studio/issues/5944).
+- **Source profiler runs over obs-websocket.** A websocket client can start
+  a profiling run, get an event when a timed run ends, and read each
+  plugin's and source's CPU time and late frames, through vendor requests
+  of the vendor `obs-studio-rust` (`CallVendorRequest`), with no change to
+  the obs-websocket plugin (`docs/source-profiler.md`). *All*, pending
+  merge. Issue
+  [#5947](https://github.com/obs-rust/obs-studio/issues/5947).
+- **Performance page in the Plugin Manager.** Plugin Manager → Performance
+  measures for a set time or until Stop, and shows each plugin's render
+  and tick time per frame and late frames, with its sources under it. A
+  run that obs-websocket or obs-mcp started shows there too. Each option
+  and column has a tooltip. The page says what measuring costs: about 2 %
+  CPU time, about 5 % with GPU time (#6089). *All*, pending merge. Issue
+  [#5952](https://github.com/obs-rust/obs-studio/issues/5952).
+- **Profiler runs in the log.** Each source profiler run writes one line
+  when it starts (its duration or "until stopped", and CPU or CPU and
+  GPU) and one when it ends (stopped, finished, or stopped at shutdown,
+  with its profiled frames), whoever started it. *All*, pending merge.
+  Issue [#5956](https://github.com/obs-rust/obs-studio/issues/5956).
+- **GPU time per plugin and source.** A profiler run with GPU timing
+  gives each plugin's and source's own GPU time per frame, without the
+  sources drawn inside a scene, group, filter or transition, so the plugin
+  rows add up to the frame. Plugin Manager → Performance has "Also measure
+  GPU time" and an Avg GPU column; obs-websocket and obs-mcp results have
+  `gpu_render_avg_ns` and `gpu_render_max_ns`; the plugin totals at exit
+  add a GPU part. OpenGL and Direct3D 11; the Metal renderer has no GPU
+  timers. *All*, pending merge. Issue
+  [#5957](https://github.com/obs-rust/obs-studio/issues/5957).
+- **Video frame queues per plugin and source.** A profiler run shows, for
+  each source that sends its own frames (NDI, media, capture cards), how
+  many frames waited to be drawn, how many were skipped or turned away
+  because the queue was full, and the frame rates it sent and that were
+  drawn. Plugin Manager → Performance has Max queued and Dropped columns;
+  obs-websocket and obs-mcp results have the fields, and the plugin totals
+  at exit name dropped and refused frames. *All*, pending merge. Issue
+  [#5992](https://github.com/obs-rust/obs-studio/issues/5992).
+- **Audio queues per plugin and source.** A profiler run shows, for each
+  source with its own audio, how much audio waited to be mixed, how much
+  audio buffering OBS added because the source's audio came late, how
+  much audio it dropped, and how often it restarted the source's audio.
+  Plugin Manager → Performance has Max audio and Audio issues columns;
+  obs-websocket and obs-mcp results have the fields, and the plugin totals
+  at exit name them. *All*, pending merge. Issue
+  [#5996](https://github.com/obs-rust/obs-studio/issues/5996).
+- **Time in audio filters per plugin and source.** A profiler run shows,
+  for each audio filter, how long its audio processing took per frame,
+  its slowest call and its calls. Plugin Manager → Performance has an
+  Audio filter column; obs-websocket and obs-mcp results have the fields,
+  and the plugin totals at exit name them. *All*, pending merge. Issue
+  [#6015](https://github.com/obs-rust/obs-studio/issues/6015).
+- **Time in encoders per plugin and encoder.** A profiler run shows, for
+  each video and audio encoder, how long its encode calls took per frame,
+  its slowest call and its calls, also for a plugin with encoders and no
+  sources. Plugin Manager → Performance has an Encode column with the
+  encoders under their plugins; obs-websocket and obs-mcp results have
+  the fields, and the plugin totals at exit name them. *All*, pending
+  merge. Issue [#6046](https://github.com/obs-rust/obs-studio/issues/6046).
+- **Time in outputs per plugin and output.** A profiler run shows, for
+  each output, how long it took to take its video, audio or encoded
+  packets per frame (sending NDI, writing a recording), its slowest call
+  and its calls. Plugin Manager → Performance has an Output column with
+  the outputs under their plugins; obs-websocket and obs-mcp results have
+  the fields, and the plugin totals at exit name them. *All*, pending
+  merge. Issue [#6057](https://github.com/obs-rust/obs-studio/issues/6057).
+- **Time in settings calls per plugin and object.** A profiler run shows,
+  for each source, encoder and output, how long its `update` (apply
+  settings) and `get_properties` (build the Properties window) calls took,
+  the slowest call and the calls. Plugin Manager → Performance has a
+  Settings column with the objects under their plugins; obs-websocket and
+  obs-mcp results have the fields, and the plugin totals at exit name
+  them. *All*, pending merge. Issue
+  [#6085](https://github.com/obs-rust/obs-studio/issues/6085).
+- **GPU memory per plugin and source.** A profiler run shows, for each
+  source, the GPU memory of the textures and buffers it made through OBS:
+  live at the end, the peak during the run, and how many it made and
+  freed. A source destroyed with resources still alive is marked removed
+  (a leak). Plugin Manager → Performance has a GPU memory column;
+  obs-websocket and obs-mcp results have the fields, and the plugin totals
+  at exit give the peak and any resources not freed. *All*, pending
+  merge. Issue [#6087](https://github.com/obs-rust/obs-studio/issues/6087).
+- **GPU time of each source on OpenGL.** The per-source profiler's GPU
+  timing (for example in a source profiler dock) now gives each source's
+  GPU render time with the OpenGL renderer too; before, it was always 0
+  there. Where the driver has no timestamp queries (macOS), OBS times with
+  chained elapsed-time queries; the log says which. *Linux, macOS*,
+  pending merge. Issue
+  [#5924](https://github.com/obs-rust/obs-studio/issues/5924).
 
 ### Stability
 
@@ -1165,6 +1299,12 @@ area.
   the properties show when the source's settings have no format yet, and it
   lists each frame rate once. *Linux*, 2026-10-30. Issue
   [#1068](https://github.com/obs-rust/obs-studio/issues/1068).
+- **Window Capture includes secondary windows.** Window Capture's Modern (WGC)
+  method has an "Include Secondary Windows" option (on by default) that also
+  captures menus, dialogs and other windows owned by the captured window, on
+  Windows 11 24H2 and later; where the system does not offer it, the option is
+  hidden. *Windows*, 2026-11-30. Issue
+  [#5945](https://github.com/obs-rust/obs-studio/issues/5945).
 - Window Capture has a "List OBS windows" option (off by default) that adds
   OBS's own windows, such as projectors, to the window list so OBS can capture
   itself. *Windows*, 2026-10-24. Issue
@@ -1811,6 +1951,19 @@ area.
   to a server that does not answer. The stop now finishes at once.
   *All*, 2026-11-07. Issue
   [#3739](https://github.com/obs-rust/obs-studio/issues/3739).
+- A recording format or quality changed while OBS runs, such as an
+  obs-websocket `SetProfileParameter`, now applies at the next start instead
+  of half-applying: the file is named for the muxer the recording output was
+  built with, and a Stream to HQ change no longer leaves the recording
+  unable to start. OBS logs one line per start when the change waits for a
+  restart. *All*, 2026-12-01. Issue
+  [#6078](https://github.com/obs-rust/obs-studio/issues/6078).
+
+- Changing the streaming encoder while OBS runs now waits for the next start
+  instead of feeding the old encoder the new encoder's preset (which logged
+  `Invalid preset`); OBS says which encoder it is still using. Issue
+  [#6091](https://github.com/obs-rust/obs-studio/issues/6091), PR
+  [#6092](https://github.com/obs-rust/obs-studio/pull/6092).
 
 ### Sources and filters
 
@@ -2453,6 +2606,16 @@ area.
   [#5362](https://github.com/obs-rust/obs-studio/pull/5362),
   [#5411](https://github.com/obs-rust/obs-studio/pull/5411).
 
+- A layout saved before the dock sizes existed (a `BasicWindow/DockState`
+  with no `BasicWindow/DockSizes` next to it) that hides every dock is what
+  OBS wrote while it was still starting, not a layout you chose: OBS now
+  shows the default docks instead of restoring a window with no docks at
+  all. A layout you made that hides every dock keeps a `DockSizes` record
+  and is left alone. The same guard stops OBS from saving its startup
+  layout before it has restored the docks. Issue
+  [#5230](https://github.com/obs-rust/obs-studio/issues/5230), PR
+  [#6075](https://github.com/obs-rust/obs-studio/pull/6075).
+
 - Importing a profile from a folder path that ends in a slash (as the
   macOS folder dialog returns it) creates the profile in a folder of its
   own; before, its files were copied into the profiles folder itself and no
@@ -2525,6 +2688,11 @@ area.
   Issue [#5879](https://github.com/obs-rust/obs-studio/issues/5879).
 
 ### Scripting
+
+- A source type a Lua script registers is named after the script in the source
+  profiler's late line and plugin totals, instead of after `frontend-tools`.
+  *All*, 2026-11-30. Issue
+  [#5906](https://github.com/obs-rust/obs-studio/issues/5906).
 
 - A busy Lua source no longer makes the graphics thread poll its locks. OBS
   uses cached dimensions or skips that source's render call until the lock is
@@ -3268,8 +3436,15 @@ area.
   `ci/vcam_av_sync.py --transport mcp` with automatic fallback when the websocket
   service is absent, bounded capture shutdown, typed waits and probe cleanup.
 
+- **Windows control pipe** (#4455): MCP attachment on Windows reaches the server
+  over a named pipe (`\\.\pipe\obs-rust-control` by default) with the same
+  newline JSON-RPC as Unix sockets; attachment works instead of returning an
+  unsupported error, and stdio stays supported.
+
 - MCP: `./mcp` builds and launches an isolated libobs-enabled control server, automatically provisioning the native SDK on NixOS (#4507).
 
 - MCP: `./mcp` builds and locates EGL graphics, Virtual Camera/virtual mic, FFmpeg media/AAC and x264 runtime modules automatically (#4521).
 
 - **Bounded automatic conflict retries.** AI rebases wait six hours before retrying an unchanged PR, preserve capacity recovery, and limit attempts to three per sweep and six per hour. Issue [#5497](https://github.com/obs-rust/obs-studio/issues/5497).
+
+- **Delay preserve keeps every packet through a reconnect.** With "Preserve cutoff point when reconnecting", a delayed packet that came due just as a reconnect began was dropped; the output is now marked reconnecting before its capture ends (an intentional difference from upstream OBS). Issue [#5722](https://github.com/obs-rust/obs-studio/issues/5722).

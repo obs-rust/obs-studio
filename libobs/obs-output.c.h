@@ -206,6 +206,11 @@ obs_output_t *obs_output_create(const char *id, const char *name, obs_data_t *se
 	output->valid = true;
 
 	obs_context_init_control(&output->context, output, (obs_destroy_cb)obs_output_destroy);
+	/* The source profiler knows an output by its serial number, not its
+	 * address, which a new output can reuse (#6057). */
+	static volatile long output_serials = 0;
+	output->profiler_serial = (uint64_t)(unsigned long)os_atomic_inc_long(&output_serials);
+
 	obs_context_data_insert(&output->context, &obs->data.outputs_mutex, &obs->data.first_output);
 
 	if (info)
@@ -252,6 +257,32 @@ static void destroy_caption_track(struct caption_track_data **ctrack_ptr)
 	deque_free(&ctrack->caption_data);
 	bfree(ctrack);
 	*ctrack_ptr = NULL;
+}
+
+/* The source profiler's walk of the output list (#6057): under
+ * outputs_mutex, without a reference. obs_output_destroy() takes an output
+ * off the list (obs_context_data_remove()) before its plugin's destroy, so
+ * every output seen here is whole. Each read puts the slowest call back to
+ * 0. */
+void obs_output_profiler_enum(void (*cb)(void *param, const struct obs_output_profiler_info *info), void *param)
+{
+	pthread_mutex_lock(&obs->data.outputs_mutex);
+	/* context is an output's first member: next points at the next output */
+	for (struct obs_output *output = obs->data.first_output; output;
+	     output = (struct obs_output *)output->context.next) {
+		const obs_module_t *owner = obs_context_owner(&output->context);
+		const struct obs_output_profiler_info info = {
+			.serial = output->profiler_serial,
+			.name = output->context.name,
+			.plugin = owner ? owner->mod_name : NULL,
+			.encoded = (output->info.flags & OBS_OUTPUT_ENCODED) != 0,
+			.ns = (uint32_t)os_atomic_load_long(&output->profiler.ns),
+			.calls = (uint32_t)os_atomic_load_long(&output->profiler.calls),
+			.max_ns = (uint32_t)os_atomic_exchange_long(&output->profiler.max_ns, 0),
+		};
+		cb(param, &info);
+	}
+	pthread_mutex_unlock(&obs->data.outputs_mutex);
 }
 
 void obs_output_destroy(obs_output_t *output)
@@ -369,6 +400,9 @@ struct obs_output_interleave_fields obs_output_interleave_fields(const obs_outpu
 		.data = &o->context.data,
 		.name = &o->context.name,
 		.delivered_packet = &o->delivered_packet,
+		/* Only while the source profiler times the data calls (#6057): the
+		 * interleaver then needs only the clock */
+		.profiler = source_profiler_measures_filters() ? &o->profiler : NULL,
 	};
 
 	return f;
@@ -386,6 +420,13 @@ struct obs_output_caption_track_fields obs_output_caption_track_fields(obs_outpu
 	};
 
 	return f;
+}
+
+void obs_output_interleave_encoded_packet(obs_output_t *output, struct encoder_packet *packet)
+{
+	const uint64_t profiler_start = obs_output_profiler_begin();
+	output->info.encoded_packet(output->context.data, packet);
+	obs_output_profiler_end(&output->profiler, profiler_start);
 }
 
 bool obs_output_interleave_active(const obs_output_t *output)
@@ -1100,46 +1141,6 @@ static bool can_begin_data_capture(const struct obs_output *output)
 	return obs_output_capture_ready(&presence);
 }
 
-const struct video_scale_info *obs_output_get_video_conversion(struct obs_output *output)
-{
-	if (log_flag_encoded(output, __func__, true) || !log_flag_video(output, __func__))
-		return NULL;
-
-	struct obs_output_conversion_sizes sizes = {
-		.set = output->video_conversion_set,
-		.set_width = output->video_conversion.width,
-		.set_height = output->video_conversion.height,
-		.scaled_width = output->scaled_width,
-		.scaled_height = output->scaled_height,
-		.video_width = video_output_get_width(output->video),
-		.video_height = video_output_get_height(output->video),
-	};
-	struct obs_output_conversion_choice plan = obs_output_conversion_plan(&sizes);
-
-	if (plan.kind == OBS_OUTPUT_CONVERSION_SET) {
-		output->video_conversion.width = plan.width;
-		output->video_conversion.height = plan.height;
-		return &output->video_conversion;
-
-	} else if (plan.kind == OBS_OUTPUT_CONVERSION_SCALED) {
-		const struct video_output_info *info = video_output_get_info(output->video);
-
-		/* A scaled size but no video (obs_output_set_media() with NULL
-		 * video): nothing to convert from. */
-		if (!info)
-			return NULL;
-
-		output->video_conversion.format = info->format;
-		output->video_conversion.colorspace = VIDEO_CS_DEFAULT;
-		output->video_conversion.range = VIDEO_RANGE_DEFAULT;
-		output->video_conversion.width = plan.width;
-		output->video_conversion.height = plan.height;
-		return &output->video_conversion;
-	}
-
-	return NULL;
-}
-
 static inline struct audio_convert_info *get_audio_conversion(struct obs_output *output)
 {
 	return output->audio_conversion_set ? &output->audio_conversion : NULL;
@@ -1331,7 +1332,9 @@ static void default_encoded_callback(void *param, struct encoder_packet *packet,
 		packet->track_idx = get_encoder_index(output, packet);
 
 		os_atomic_set_bool(&output->delivered_packet, true);
+		const uint64_t profiler_start = obs_output_profiler_begin();
 		output->info.encoded_packet(output->context.data, packet);
+		obs_output_profiler_end(&output->profiler, profiler_start);
 
 		if (packet->type == OBS_ENCODER_VIDEO)
 			os_atomic_inc_long(&output->total_frames);
@@ -1348,8 +1351,11 @@ static void default_raw_video_callback(void *param, struct video_data *frame)
 	if (video_pause_check(&output->pause, frame->timestamp))
 		return;
 
-	if (data_active(output))
+	if (data_active(output)) {
+		const uint64_t profiler_start = obs_output_profiler_begin();
 		output->info.raw_video(output->context.data, frame);
+		obs_output_profiler_end(&output->profiler, profiler_start);
+	}
 	os_atomic_inc_long(&output->total_frames);
 }
 
@@ -1440,10 +1446,12 @@ static void default_raw_audio_callback(void *param, size_t mix_idx, struct audio
 
 		output->total_audio_frames = obs_output_raw_audio_next_frames(output->total_audio_frames);
 
+		const uint64_t profiler_start = obs_output_profiler_begin();
 		if (output->info.raw_audio2)
 			output->info.raw_audio2(output->context.data, mix_idx, &out);
 		else
 			output->info.raw_audio(output->context.data, &out);
+		obs_output_profiler_end(&output->profiler, profiler_start);
 	}
 }
 
@@ -2085,16 +2093,18 @@ static void *reconnect_thread(void *param)
 	return NULL;
 }
 
-static void output_reconnect(struct obs_output *output)
+/* was_reconnecting: reconnecting as obs_output_signal_stop() found it,
+ * before it may have set it to hold the delay queue (#5722). */
+static void output_reconnect(struct obs_output *output, bool was_reconnecting)
 {
 	int ret;
 
-	if (reconnecting(output) && os_event_try(output->reconnect_stop_event) != EAGAIN) {
+	if (was_reconnecting && os_event_try(output->reconnect_stop_event) != EAGAIN) {
 		os_atomic_set_bool(&output->reconnecting, false);
 		return;
 	}
 
-	if (!reconnecting(output)) {
+	if (!was_reconnecting) {
 		output->reconnect_retry_cur_msec = obs_output_reconnect_first_delay(output->reconnect_retry_sec);
 		output->reconnect_retries = 0;
 	}
@@ -2108,7 +2118,7 @@ static void output_reconnect(struct obs_output *output)
 		return;
 	}
 
-	if (!reconnecting(output)) {
+	if (!was_reconnecting) {
 		os_atomic_set_bool(&output->reconnecting, true);
 		os_event_reset(output->reconnect_stop_event);
 	}
@@ -2159,10 +2169,19 @@ void obs_output_signal_stop(obs_output_t *output, int code)
 	output->stop_code = code;
 
 	if (can_reconnect(output, code)) {
+		bool was_reconnecting = reconnecting(output);
+
 		if (delay_active(output))
 			os_atomic_inc_long(&output->delay_restart_refs);
+		/* Intentional difference from upstream (#5722): mark the output
+		 * reconnecting before the capture ends, or a delayed packet that
+		 * comes due in between is released instead of held by
+		 * OBS_OUTPUT_DELAY_PRESERVE. output_reconnect() still sees the
+		 * state from before. */
+		if (obs_output_reconnect_hold_first(delay_active(output)))
+			os_atomic_set_bool(&output->reconnecting, true);
 		obs_output_end_data_capture_internal(output, false);
-		output_reconnect(output);
+		output_reconnect(output, was_reconnecting);
 	} else {
 		/* Ending the data capture below clears delay_capturing only
 		 * while the delay is active, so clear both here, as a stop

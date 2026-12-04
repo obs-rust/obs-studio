@@ -2,12 +2,12 @@
  * (rust/obs-hotkey/src/ffi/unregister.rs), under libobs's own names.
  *
  * The shims name the private field accessors of
- * libobs/obs-hotkey-unregister-fields.c.h and a weak release that lives in
- * libobs. The MSVC, MinGW and macOS linkers want every symbol an object names
- * resolved, used or not, so obs-tests-core needs a definition; libobs has the
- * real ones. obs_weak_output_release() and obs_weak_service_release() come
- * from obs-output, obs_weak_source_release() from obs-source, the seam signal
- * and binding removal from the hotkey tests.
+ * libobs/obs-hotkey-unregister-fields.c.h. The MSVC, MinGW and macOS linkers
+ * want every symbol an object names resolved, used or not, so obs-tests-core
+ * needs a definition; libobs has the real ones. obs_weak_output_release() and
+ * obs_weak_service_release() come from obs-output, obs_weak_source_release()
+ * from obs-source, obs_weak_encoder_release() from obs-encoder, and the seam
+ * signal and binding removal from the hotkey tests.
  *
  * The tests never reach these: they run the safe core with a Registry of
  * their own, and the parity cases go through oracle/hotkey_unregister.c. */
@@ -66,9 +66,4 @@ void *obs_hotkey_unregister_description(obs_hotkey_t *key)
 {
 	UNUSED_PARAMETER(key);
 	return NULL;
-}
-
-void obs_weak_encoder_release(obs_weak_encoder_t *weak)
-{
-	UNUSED_PARAMETER(weak);
 }

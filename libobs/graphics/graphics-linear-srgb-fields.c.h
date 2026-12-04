@@ -73,13 +73,39 @@ gs_device_t *obs_texture_planar_device(graphics_t *graphics)
 {
 	return graphics->device;
 }
+/* Rust calls the creator it gets here; these report the two planes to the
+ * source profiler's GPU memory table after the device made them (#6087). */
+static bool obs_texture_planar_nv12(gs_device_t *device, gs_texture_t **tex_y, gs_texture_t **tex_uv, uint32_t width,
+				    uint32_t height, uint32_t flags)
+{
+	graphics_t *graphics = gs_get_context();
+	if (!graphics->exports.device_texture_create_nv12(device, tex_y, tex_uv, width, height, flags))
+		return false;
+	gs_memory_planar_created(graphics, *tex_y, *tex_uv, width, height, false);
+	return true;
+}
+static bool obs_texture_planar_p010(gs_device_t *device, gs_texture_t **tex_y, gs_texture_t **tex_uv, uint32_t width,
+				    uint32_t height, uint32_t flags)
+{
+	graphics_t *graphics = gs_get_context();
+	if (!graphics->exports.device_texture_create_p010(device, tex_y, tex_uv, width, height, flags))
+		return false;
+	gs_memory_planar_created(graphics, *tex_y, *tex_uv, width, height, true);
+	return true;
+}
 obs_texture_planar_create_t obs_texture_planar_nv12_field(graphics_t *graphics);
 obs_texture_planar_create_t obs_texture_planar_nv12_field(graphics_t *graphics)
 {
-	return graphics->exports.device_texture_create_nv12;
+	/* The device's own while nothing counts (no hook, as in the oracle). */
+	if (!graphics->memory_hook || !graphics->exports.device_texture_create_nv12)
+		return graphics->exports.device_texture_create_nv12;
+	return obs_texture_planar_nv12;
 }
 obs_texture_planar_create_t obs_texture_planar_p010_field(graphics_t *graphics);
 obs_texture_planar_create_t obs_texture_planar_p010_field(graphics_t *graphics)
 {
-	return graphics->exports.device_texture_create_p010;
+	/* The device's own while nothing counts (no hook, as in the oracle). */
+	if (!graphics->memory_hook || !graphics->exports.device_texture_create_p010)
+		return graphics->exports.device_texture_create_p010;
+	return obs_texture_planar_p010;
 }

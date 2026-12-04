@@ -1,0 +1,4 @@
+# obs-source-audio-render-steps.c.h (#5923): what the audio mix thread
+# calls for each source on every tick, with its custom, submix and tick
+# steps. Declared in obs-internal.h without EXPORT, so the shim stays hidden.
+obs_source_audio_render

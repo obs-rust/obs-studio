@@ -19,7 +19,7 @@ unsafe extern "C" {
     fn obs_hotkey_inject_entry_strict(core: *const c_void) -> bool;
     fn obs_hotkey_seam_enum_bindings(visitor: Visitor, data: *mut c_void);
     fn obs_hotkey_seam_unlock();
-    fn obs_hotkey_binding_inject(
+    fn obs_hotkey_inject_entry_binding_inject(
         binding: *mut obs_hotkey_binding,
         hotkey: obs_key_combination,
         pressed: bool,
@@ -102,7 +102,7 @@ pub extern "C" fn obs_hotkey_inject_entry_request(hotkey: obs_key_combination, p
             obs_hotkey_background_press_lock,
             obs_hotkey_inject_entry_strict,
             obs_hotkey_seam_enum_bindings,
-            obs_hotkey_binding_inject,
+            obs_hotkey_inject_entry_binding_inject,
             obs_hotkey_seam_unlock,
         );
     }

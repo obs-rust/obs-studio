@@ -1,0 +1,29 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_source_frame_copy": {
+      "sources": [
+        "test/cmocka/test_source_frame_copy.c"
+      ],
+      "libraries": [
+        "OBS::libobs",
+        "OBS::caption",
+        "Uthash::Uthash",
+        "OBS::native-test-cmocka",
+        {
+          "name": "OBS::w32-pthreads",
+          "requires": "OS_WINDOWS"
+        }
+      ]
+    }
+  },
+  "tests": {
+    "test_source_frame_copy": {
+      "target": "test_source_frame_copy",
+      "command": [
+        "${target}"
+      ],
+      "timeout_seconds": 30
+    }
+  }
+}

@@ -4,7 +4,7 @@ use super::*;
 fn canonical_source_video_tick_callbacks_swap_is_registered() {
     use obs_build::validation::graph::{Graph, Source};
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let mut graph = Graph::load(&root.join("test/cmocka/build/test-graph.json")).unwrap();
+    let mut graph = Graph::load(&root.join("test/cmocka/build/test-graph.d")).unwrap();
     let name = "test_source_video_tick_callbacks";
     graph.targets.retain(|key, _| key == name);
     graph.tests.retain(|key, _| key == name);
@@ -43,9 +43,11 @@ fn canonical_source_video_tick_callbacks_swap_is_registered() {
     let hybrid = fs::read_to_string(root.join("libobs/build/libobs.core-source+.h.c")).unwrap();
     assert!(!hybrid.contains("#include \"libobs/obs-source-video-tick-callbacks.c.h\""));
     assert!(hybrid.contains("#include \"libobs/obs-source-video-tick-callbacks-fields.c.h\""));
-    // obs-source.c.h keeps the caller and no copy of the steps.
+    // The caller is in obs-source-video-tick-entry.c.h (#5964);
+    // obs-source.c.h keeps no copy of the steps.
+    let caller = fs::read_to_string(root.join("libobs/obs-source-video-tick-entry.c.h")).unwrap();
+    assert!(caller.contains("void obs_source_video_tick("));
     let source = fs::read_to_string(root.join("libobs/obs-source.c.h")).unwrap();
-    assert!(source.contains("void obs_source_video_tick("));
     for step in [
         "obs_source_deferred_update",
         "activate_source",

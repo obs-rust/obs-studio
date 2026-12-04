@@ -71,6 +71,8 @@ mod encoder_registry_queries;
 mod encoder_reroute;
 mod encoder_reroute_parity;
 mod encoder_roi;
+mod encoder_roi_list;
+mod encoder_roi_list_parity;
 mod encoder_roi_parity;
 mod encoder_roi_state;
 mod encoder_roi_state_parity;
@@ -266,8 +268,14 @@ mod output_weak_lifetime_parity;
 mod output_encoder_getters;
 mod output_encoder_getters_parity;
 
+mod output_enum_types_with_protocol;
+mod output_enum_types_with_protocol_parity;
+
 mod output_update;
 mod output_update_parity;
+
+mod output_video_conversion;
+mod output_video_conversion_parity;
 
 mod service_handler_getters;
 

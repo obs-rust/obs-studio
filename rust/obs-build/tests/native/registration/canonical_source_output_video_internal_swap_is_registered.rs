@@ -4,7 +4,7 @@ use super::*;
 fn canonical_source_output_video_internal_swap_is_registered() {
     use obs_build::validation::graph::{Graph, Source};
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let mut graph = Graph::load(&root.join("test/cmocka/build/test-graph.json")).unwrap();
+    let mut graph = Graph::load(&root.join("test/cmocka/build/test-graph.d")).unwrap();
     let name = "test_source_output_video_internal";
     graph.targets.retain(|key, _| key == name);
     graph.tests.retain(|key, _| key == name);
@@ -33,12 +33,19 @@ fn canonical_source_output_video_internal_swap_is_registered() {
     let hybrid = fs::read_to_string(root.join("libobs/build/libobs.core-source+.h.c")).unwrap();
     assert!(!hybrid.contains("#include \"libobs/obs-source-output-video-internal.c.h\""));
     assert!(hybrid.contains("#include \"libobs/obs-source-output-video-internal-fields.c.h\""));
-    // obs-source.c.h keeps no copy of the worker, but keeps the async
-    // frame cache the adapters call (live in both libraries).
+    // obs-source.c.h keeps no copy of the worker; the async frame cache
+    // the adapters call is the hidden cache_video() and free_async_cache()
+    // (#5934): Rust in hybrid, obs-source-async-cache.c.h in the reference.
     let source = fs::read_to_string(root.join("libobs/obs-source.c.h")).unwrap();
     assert!(!source.contains("void obs_source_output_video_internal("));
-    assert!(source.contains("\nstruct obs_source_frame *cache_video("));
-    assert!(source.contains("\nvoid free_async_cache("));
+    let cache = fs::read_to_string(root.join("libobs/obs-source-async-cache.c.h")).unwrap();
+    assert!(cache.contains("\nstruct obs_source_frame *cache_video("));
+    assert!(cache.contains("\nvoid free_async_cache("));
+    let fields =
+        fs::read_to_string(root.join("libobs/obs-source-output-video-internal-fields.c.h"))
+            .unwrap();
+    assert!(fields.contains("return cache_video(source, frame);"));
+    assert!(fields.contains("\tfree_async_cache(source);"));
     let hidden = fs::read_to_string(
         root.join("libobs/cmake/rust-hidden.d/obs-source-source_output_video_internal.txt"),
     )

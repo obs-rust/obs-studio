@@ -68,6 +68,16 @@ class SoldrCacheTest(unittest.TestCase):
         for cmd, env in self.cargo_calls(local_gate.lane_rust_test, {"OBS_GATE_ZCCACHE": "1"}):
             self.assertNotEqual((env or {}).get("SOLDR_RUSTC_WRAPPER"), "none", " ".join(cmd))
 
+    def test_soldr_env_leaves_soldr_jobs_to_soldr(self):
+        # soldr 0.9.65+ throttles compile concurrency automatically from cgroup
+        # and host memory headroom/pressure (forge-ci/soldr#4520, #4526), so the
+        # gate does not inject SOLDR_JOBS (closes #6033).
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("SOLDR_JOBS", None)
+            self.assertNotIn("SOLDR_JOBS", local_gate.soldr_env())
+        with mock.patch.dict(os.environ, {"SOLDR_JOBS": "3"}, clear=False):
+            self.assertEqual(local_gate.soldr_env().get("SOLDR_JOBS"), "3")
+
     def host_test_links(self, linux, env=None):
         """The `SOLDR_LINKER` each native `soldr cargo test` link step gets."""
         base = {"OBS_LINKER": "", "SOLDR_LINKER": ""}
@@ -88,9 +98,10 @@ class SoldrCacheTest(unittest.TestCase):
             self.assertEqual(linker, "reld", cmd)
 
     def test_reld_is_linux_only_and_can_be_declined(self):
-        # soldr links Windows MSVC through lld-link and macOS through ld64.lld
-        # whatever SOLDR_LINKER says; reld's COFF engine needs libllvm_ld.so,
-        # which soldr's managed install omits (forge-ci/soldr#4281).
+        # native_linker_env() enables reld for native Linux host tests only;
+        # macOS Mach-O is a bridge to ld64.lld, and Windows cross-links do not
+        # opt in even though soldr 0.9.65 installs libllvm_ld.so on glibc >= 2.39
+        # hosts (forge-ci/soldr#4281, forge-ci/reld#255).
         self.assertEqual(set(self.host_test_links(linux=False).values()), {""})
         self.assertEqual(set(self.host_test_links(linux=True, env={"OBS_LINKER": "default"}).values()), {""})
         self.assertEqual(set(self.host_test_links(linux=True, env={"SOLDR_LINKER": "mold"}).values()), {"mold"})

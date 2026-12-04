@@ -5,8 +5,13 @@
  * are oracle/source_deinterlace_getters.c's), and do-nothing definitions
  * of the libobs calls the deinterlace shims
  * (rust/obs-source-seam/src/ffi/source_deinterlace.rs) name under libobs's
- * own names: the async texture upload, the effect load and the
- * framebuffer sRGB calls. The frame release (obs_source_release_frame()) is
+ * own names: the effect load. The texture
+ * upload (update_async_textures()) is obs-source's own Rust export
+ * (rust/obs-source/src/ffi/source_async_textures.rs), over the production
+ * adapters that oracle/source_async_textures.c compiles (#5948), and so is
+ * the async texture size (set_async_texture_size(),
+ * rust/obs-source/src/ffi/source_async_texture_size.rs, over the adapters
+ * oracle/source_async_texture_size.c compiles, #5951). The frame release (obs_source_release_frame()) is
  * obs-source's own Rust export (rust/obs-source/src/ffi/
  * source_get_release_frame.rs), over the production adapters and
  * remove_async_frame() that oracle/source_get_release_frame.c compiles
@@ -26,7 +31,8 @@
  * resolved, used or not, so the test binaries need a definition; libobs has
  * the real ones. obs_enter_graphics(), obs_leave_graphics()
  * (oracle/source_profiler_host.c), gs_get_color_space(), gs_draw_sprite(),
- * gs_texture_destroy(), and the effect, linear sRGB and texrender calls
+ * gs_texture_destroy(), gs_framebuffer_srgb_enabled(),
+ * gs_enable_framebuffer_srgb(), and the effect, linear sRGB and texrender calls
  * (obs-graphics) already have theirs. The tests never reach the do-nothing
  * ones: they run the shims with Calls of their own. */
 
@@ -38,35 +44,8 @@
 
 struct obs_core *oracle_deinterlace_obs;
 
-bool set_async_texture_size(struct obs_source *source, const struct obs_source_frame *frame)
-{
-	UNUSED_PARAMETER(source);
-	UNUSED_PARAMETER(frame);
-	return false;
-}
-
-bool update_async_textures(struct obs_source *source, const struct obs_source_frame *frame,
-			   gs_texture_t *tex[MAX_AV_PLANES], gs_texrender_t *texrender)
-{
-	UNUSED_PARAMETER(source);
-	UNUSED_PARAMETER(frame);
-	UNUSED_PARAMETER(tex);
-	UNUSED_PARAMETER(texrender);
-	return false;
-}
-
 gs_effect_t *obs_load_effect(gs_effect_t **effect, const char *file)
 {
 	UNUSED_PARAMETER(file);
 	return *effect;
-}
-
-bool gs_framebuffer_srgb_enabled(void)
-{
-	return false;
-}
-
-void gs_enable_framebuffer_srgb(bool enable)
-{
-	UNUSED_PARAMETER(enable);
 }

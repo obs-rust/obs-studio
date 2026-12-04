@@ -434,6 +434,24 @@ void BasicOutputHandler::SetupAutoRemux(const char *&container)
 	}
 }
 
+const char *RecordingContainer(const obs_output_t *output, const char *configured)
+{
+	const char *id = output ? obs_output_get_id(output) : nullptr;
+
+	/* The muxer the output was built with cannot change while it runs: a
+	 * RecFormat2 changed since (SetProfileParameter, #6078) applies at the
+	 * next start. */
+	if (id) {
+		if (strcmp(id, "mp4_output") == 0) {
+			return "mp4";
+		} else if (strcmp(id, "mov_output") == 0) {
+			return "mov";
+		}
+	}
+
+	return configured;
+}
+
 std::string BasicOutputHandler::GetRecordingFilename(const char *path, const char *container, bool noSpace,
 						     bool overwrite, const char *format, bool ffmpeg,
 						     std::string *reservedPath)

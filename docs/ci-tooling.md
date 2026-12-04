@@ -93,7 +93,7 @@ What not to do:
 Known pitfall: zccache has replayed stale Rust compiler output. Both the build
 and release workflows set `SOLDR_RUSTC_WRAPPER=none` for setup/cook and native
 Rust consumers; the local gate sets it too (`OBS_GATE_ZCCACHE=1` opts back in
-locally). Pinned soldr 0.9.59 defaults to the managed wrapper without this
+locally). Pinned soldr 0.9.65 defaults to the managed wrapper without this
 override, and [zccache#1943](https://github.com/zackees/zccache/issues/1943)
 remains unresolved. This safeguard preserves standalone C/C++ compiler
 caching and soldr cook/target archives. All seven setup-soldr callsites also
@@ -169,7 +169,7 @@ input header's recorded mtime before clang loads it; real content changes
 remain subject to clang's validation. This fixes `#pragma once` redefinitions
 after touches or checkouts without relaxing PCH validation.
 
-The pinned soldr 0.9.59 embeds zccache 1.15.18, including the wrapper
+The pinned soldr 0.9.65 embeds zccache 1.15.26, including the wrapper
 selected by the optional `ENABLE_ZCCACHE` CMake module. Updating the standalone
 installer alone does not update that embedded wrapper. Matching the versions
 does not establish Rust compiler-cache correctness: the Rust wrapper bypass
@@ -2042,9 +2042,13 @@ serial retries; it must fail three times to fail the lane.
 
 The local gate's Linux Rust test commands use a checksum-pinned nextest
 0.9.143 binary to schedule the existing category tests globally, with at most
-four concurrent tests. A host with more cores can raise that bound with
+six concurrent tests. A host with more cores can raise that bound with
 `OBS_GATE_TEST_THREADS` (a positive integer); CI sets nothing, so CI keeps
-four. The tool is installed in a local cache only when scope
+six. Native-build and pipe-parity tests start ahead of the bulk queue so their
+slow tail overlaps ordinary tests (#4896). Native builds still run at most two
+at a time; priority changes neither test selection nor concurrency, retries or
+time budgets. The full profile inherits the same priority. The tool is installed
+in a local cache only when scope
 selects Rust tests; there is no new Actions-cache writer. Other hosts keep the
 existing Cargo runner. All commands still go through `soldr cargo`, with the
 existing Rust wrapper bypass.

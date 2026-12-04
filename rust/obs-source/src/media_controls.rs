@@ -1,7 +1,7 @@
 //! The eight public `obs_source_media_*()` control calls the media controls
 //! dock, obs-websocket and the media sources use. Play/pause, restart, stop,
 //! next, previous and set-time queue an action for the video thread
-//! (`process_media_actions()`, still C, runs it in the tick); started and
+//! ([`crate::media_actions`], `process_media_actions()`, runs it in the tick); started and
 //! ended emit a signal on the source. Whether a call is accepted is
 //! [`crate::media_admission`]'s, one step at a time in the C's order, each
 //! value read only when the step before asked for it.

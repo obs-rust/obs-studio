@@ -49,6 +49,18 @@ class CargoReleaseProfileTest(unittest.TestCase):
                 stack.extend((f"{where}.package.{pkg}", sub) for pkg, sub in table.get("package", {}).items())
         self.assertEqual(errors, [], "\n".join(errors))
 
+    def test_no_release_package_overrides_codegen_units(self):
+        """Standalone Rust-static tests dead-strip unreachable sections instead
+        of pinning per-crate codegen-units (#5975)."""
+        manifest = tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))
+        packages = manifest.get("profile", {}).get("release", {}).get("package", {})
+        errors = [
+            f"Cargo.toml [profile.release.package.{pkg}] sets codegen-units = {table['codegen-units']!r}"
+            for pkg, table in sorted(packages.items())
+            if "codegen-units" in table
+        ]
+        self.assertEqual(errors, [], "\n".join(errors))
+
 
 if __name__ == "__main__":
     unittest.main()

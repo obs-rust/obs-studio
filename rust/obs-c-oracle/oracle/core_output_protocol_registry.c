@@ -13,6 +13,14 @@ static const struct obs_core *output_protocol_registry_current_core(void)
 	return output_protocol_registry_core;
 }
 
+/* Another oracle unit builds a real-core fixture and has this original
+ * registered-protocol check read it. */
+void oracle_output_protocol_registry_bind(struct obs_core *core);
+void oracle_output_protocol_registry_bind(struct obs_core *core)
+{
+	output_protocol_registry_core = core;
+}
+
 bool oracle_obs_is_output_protocol_registered(const char *protocol);
 bool oracle_obs_enum_output_protocols(size_t idx, char **protocol);
 #define obs output_protocol_registry_core

@@ -1,0 +1,5 @@
+# obs-source-convert-render.c.h (#5976): source_render(), the draw behind
+# obs_source_default_render() and obs_source_main_render(), through its
+# wrapper. Declared in obs-source.c.h without EXPORT, so the shim stays
+# hidden.
+obs_source_default_render_source_render
