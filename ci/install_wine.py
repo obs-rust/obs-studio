@@ -33,6 +33,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+import apt_fast
 import host_apt_mirrors
 
 PACKAGES = ("wine", "wine64", "libwine")
@@ -93,6 +94,11 @@ def rotated(order: list[tuple[str, list[str]]], start: int) -> str:
 
 def download() -> int:
     command = (*DOWNLOAD_APT, "install", "--download-only", "-y", "--no-install-recommends", *PACKAGES)
+    apt_fast.prefetch_apt_uris(
+        [*DOWNLOAD_APT[1:], "install", "--download-only", "-y", "--no-install-recommends", *PACKAGES],
+        bootstrap_aria2=True,
+        timeout=DOWNLOAD_BOUND,
+    )
     if not MIRRORS.is_file() or MIRRORS.is_symlink():
         return attempt("download", DOWNLOAD_ATTEMPTS, DOWNLOAD_BOUND, *command)
     original = MIRRORS.read_text(encoding="utf-8", errors="surrogateescape")

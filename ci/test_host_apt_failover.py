@@ -23,6 +23,7 @@ SUDO_STUB = """#!/bin/sh
 for argument in "$@"; do
     case "$argument" in
         *host_apt_mirrors.py) [ "$APT_FAIL" = mirror ] && exit 42; exit 0 ;;
+        *apt_fast.py) exit 0 ;;
     esac
 done
 exec "$@"
@@ -84,6 +85,10 @@ sudo() {
     if [[ "$*" == *host_apt_mirrors.py* ]]; then
         # Mirror rewriting is separately executed on isolated fixture files.
         if [[ "$APT_FAIL" == mirror ]]; then return 42; fi
+        return 0
+    fi
+    if [[ "$*" == *apt_fast.py* ]]; then
+        # Parallel .deb prefetch is fail-open and tested in ci/test_apt_fast.py.
         return 0
     fi
     "$@"

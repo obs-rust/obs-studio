@@ -160,6 +160,29 @@ def install_runtime_deps() -> int:
     for argv in (
         ['sudo', '-E', uv, 'run', '--no-project', str(CI / 'host_apt_mirrors.py')],
         ['sudo', 'apt-get', *APT_OPTIONS, 'update', '-qq'],
+    ):
+        status = run(argv)
+        if status:
+            return status
+    # Fail-open parallel .deb prefetch into /var/cache/apt/archives before apt-get install.
+    run(
+        [
+            'sudo',
+            '-E',
+            uv,
+            'run',
+            '--no-project',
+            str(CI / 'apt_fast.py'),
+            '--prefetch-only',
+            '--bootstrap-aria2',
+            *APT_OPTIONS,
+            'install',
+            '-y',
+            '--no-install-recommends',
+            *PACKAGES,
+        ]
+    )
+    return run(
         [
             'sudo',
             'apt-get',
@@ -168,12 +191,8 @@ def install_runtime_deps() -> int:
             '-y',
             '--no-install-recommends',
             *PACKAGES,
-        ],
-    ):
-        status = run(argv)
-        if status:
-            return status
-    return 0
+        ]
+    )
 
 
 def run_saved_capture_profile() -> int:
