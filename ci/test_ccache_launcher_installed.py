@@ -49,8 +49,13 @@ def installs_ccache(run: str) -> bool:
     ]
     # An apt-get install command (with its continuation lines) naming ccache.
     joined = run.replace("\\\n", " ")
+    # Bash arrays (`name=( ... )`) the install line may expand as "${name[@]}".
+    arrays = {m.group(1): m.group(2) for m in re.finditer(r"^\s*(\w+)=\((.*?)^\s*\)", run, re.M | re.S)}
     for line in joined.splitlines():
-        if "apt-get install" in line and re.search(r"(?<![\w-])ccache(?![\w-])", line):
+        if "apt-get install" not in line:
+            continue
+        expanded = line + " " + " ".join(arrays.get(name, "") for name in re.findall(r"\$\{(\w+)\[@\]\}", line))
+        if re.search(r"(?<![\w-])ccache(?![\w-])", expanded):
             return True
     return "apt-packages.txt" in run and "ccache" in apt_list
 
