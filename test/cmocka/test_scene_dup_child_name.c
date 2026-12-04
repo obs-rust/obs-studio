@@ -66,7 +66,8 @@ static obs_source_t *first_item_source(obs_scene_t *scene)
 	return item ? obs_sceneitem_get_source(item) : NULL;
 }
 
-/* The canvas holds a public copy until it is removed. */
+/* The canvas holds a public scene until it is removed, which would keep its
+ * input alive (and its name taken) into the next case. */
 static void release_copy(obs_scene_t *copy)
 {
 	obs_source_remove(obs_scene_get_source(copy));
@@ -126,14 +127,12 @@ static void check_child_name(enum obs_scene_duplicate_type type, const char *wan
 	}
 
 	release_copy(dup);
-	obs_scene_release(scene);
-	drain();
+	release_copy(scene);
 	return;
 
 fail:
 	release_copy(dup);
-	obs_scene_release(scene);
-	drain();
+	release_copy(scene);
 	fail();
 }
 
