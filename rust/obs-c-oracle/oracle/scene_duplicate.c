@@ -536,7 +536,7 @@ struct mutant_shape {
 	bool always_resize;
 	bool skip_null_release;
 	bool hotkeys;
-	bool public_keeps_name;
+	bool private_keeps_name;
 	bool group_as_refs;
 	bool group_name_given;
 	bool resize_after_release;
@@ -560,7 +560,7 @@ static obs_source_t *m_dup_child(obs_scene_duplicate_items_t *old_items, obs_sou
 			return obs_source_get_ref(copies[i]);
 	}
 
-	bool keep = m->public_keeps_name || obs_scene_duplicate_keeps_name(private);
+	bool keep = m->private_keeps_name ? private : true;
 	return obs_source_duplicate(source, keep ? obs_source_get_name(source) : NULL, private);
 }
 
@@ -703,7 +703,7 @@ static const struct mutant_shape shapes[SD_MUTANTS] = {
 	{.always_resize = true},
 	{.skip_null_release = true},
 	{.hotkeys = true},
-	{.public_keeps_name = true},
+	{.private_keeps_name = true},
 	{.group_as_refs = true},
 	{.group_name_given = true},
 	{.resize_after_release = true},

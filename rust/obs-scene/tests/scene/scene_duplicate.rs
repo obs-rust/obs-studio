@@ -488,8 +488,8 @@ fn empty_scene_copies_the_scene() {
 }
 
 /// Items A, B, C: the new scene lists theirs in order, each with the data
-/// of its old item. REFS types share each source, COPY types copy it; a
-/// private copy keeps the source's name, a public one is given none.
+/// of its old item. REFS types share each source, COPY types copy it; a copy
+/// keeps the source's name, which libobs makes unique when it is public.
 #[test]
 fn items_keep_order_and_data() {
     for dup_type in ALL_TYPES {
@@ -512,7 +512,7 @@ fn items_keep_order_and_data() {
                 assert_eq!(
                     model.count(Call::DuplicateSource(
                         inputs[i],
-                        private(dup_type).then_some(inputs[i]),
+                        Some(inputs[i]),
                         private(dup_type)
                     )),
                     1
@@ -526,6 +526,27 @@ fn items_keep_order_and_data() {
             }
         }
         assert_eq!(model.item_refs(OLD), [1, 1, 1]);
+    }
+}
+
+/// A copied source keeps the source's name, public or private. libobs makes
+/// the copy's taken name unique in the context ("A" becomes "A 2"), not here.
+/// Before #6115 a public copy was given no name and showed up as
+/// `__unnamedNNNN` (obsproject/obs-studio#14149).
+#[test]
+fn a_copy_keeps_the_source_name() {
+    for dup_type in [DUP_COPY, DUP_PRIVATE_COPY] {
+        let mut model = Model::new();
+        let a = model.input();
+        model.put(OLD, a, false);
+
+        let new = model.run(dup_type).unwrap();
+        let sources = model.sources_of(new);
+        assert_eq!(model.sources[&sources[0]].copy_of, Some(a));
+        assert_eq!(
+            model.count(Call::DuplicateSource(a, Some(a), private(dup_type))),
+            1
+        );
     }
 }
 
@@ -549,7 +570,7 @@ fn a_source_used_twice_is_copied_once() {
         assert_ne!(sources[0], sources[1]);
         if copies(dup_type) {
             let p = private(dup_type);
-            assert_eq!(model.count(Call::DuplicateSource(a, p.then_some(a), p)), 1);
+            assert_eq!(model.count(Call::DuplicateSource(a, Some(a), p)), 1);
             assert_eq!(model.refs(sources[0]), 2);
             assert_eq!(model.refs(sources[1]), 1);
             assert_eq!((model.refs(a), model.refs(b)), (a_refs, b_refs));
@@ -844,7 +865,8 @@ fn call_order() {
             // A
             Call::ItemIsGroup(i0),
             Call::ItemSource(i0),
-            Call::DuplicateSource(a, None, false),
+            Call::SourceName(a),
+            Call::DuplicateSource(a, Some(a), false),
             Call::Add(new, ca),
             Call::CopyItemData(items[0], i0),
             Call::GetRef(ca),
@@ -853,7 +875,8 @@ fn call_order() {
             Call::ItemIsGroup(i1),
             Call::ItemSource(i1),
             Call::ItemSource(i0),
-            Call::DuplicateSource(b, None, false),
+            Call::SourceName(b),
+            Call::DuplicateSource(b, Some(b), false),
             Call::Add(new, cb),
             Call::CopyItemData(items[1], i1),
             Call::GetRef(cb),

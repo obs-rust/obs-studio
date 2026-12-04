@@ -2686,6 +2686,11 @@ area.
   plugin registers after all plugins have loaded (in `obs_module_post_load`)
   under that plugin. Before, they belonged to no plugin. *All*, 2026-11-28.
   Issue [#5879](https://github.com/obs-rust/obs-studio/issues/5879).
+- Duplicating a scene gives each copied source the original's name, made
+  unique (`Mic` becomes `Mic 2`), instead of `__unnamedNNNN`. *All*,
+  2026-12-03. Issue
+  [#6115](https://github.com/obs-rust/obs-studio/issues/6115), upstream
+  [obsproject/obs-studio#14149](https://github.com/obsproject/obs-studio/issues/14149).
 
 ### Scripting
 

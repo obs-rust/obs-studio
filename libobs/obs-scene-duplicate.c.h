@@ -63,8 +63,9 @@ static inline obs_source_t *dup_child(obs_scene_item_ptr_array_t *old_items, obs
 		}
 	}
 
-	return obs_source_duplicate(
-		source, obs_scene_duplicate_keeps_name(private) ? obs_source_get_name(source) : NULL, private);
+	/* A copy keeps the old source's name; libobs makes the taken name unique
+	 * for a public copy and keeps it exactly for a private one. */
+	return obs_source_duplicate(source, obs_source_get_name(source), private);
 }
 
 /* A group is copied with the duplicate type asked for, so that a private copy
