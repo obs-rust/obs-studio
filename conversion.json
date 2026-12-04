@@ -2,16 +2,16 @@
   "app": {
     "by_dir": {
       "frontend": 84568,
-      "libobs": 112029,
-      "plugins": 152906,
+      "libobs": 112369,
+      "plugins": 153079,
       "shared": 15992
     },
-    "percent": 19.26,
-    "ported_lines": 70396,
-    "total_lines": 365495
+    "percent": 19.32,
+    "ported_lines": 70716,
+    "total_lines": 366008
   },
-  "commit": "7e56a881",
-  "date": "2026-12-03",
+  "commit": "f4b266b7",
+  "date": "2026-12-04",
   "excluded": [
     "rust/obs-c-oracle/legacy/ (Tier 3 oracle copy of the original C)",
     "test/ and any tests/ or test/ directory (tests, not product code)",
@@ -29,14 +29,14 @@
     "all": {
       "areas": {
         "core": {
-          "percent": 54.27,
-          "ported_lines": 41800,
-          "total_lines": 77023
+          "percent": 54.33,
+          "ported_lines": 41951,
+          "total_lines": 77210
         },
         "graphics": {
-          "percent": 72.49,
-          "ported_lines": 11423,
-          "total_lines": 15758
+          "percent": 72.86,
+          "ported_lines": 11592,
+          "total_lines": 15911
         },
         "media-io": {
           "percent": 83.37,
@@ -49,24 +49,24 @@
           "total_lines": 15779
         }
       },
-      "files": 1161,
-      "hybrid_lines": 41633,
-      "percent": 62.84,
-      "ported_lines": 70396,
-      "total_lines": 112029
+      "files": 1168,
+      "hybrid_lines": 41653,
+      "percent": 62.93,
+      "ported_lines": 70716,
+      "total_lines": 112369
     },
     "hosts": {
       "linux": {
         "areas": {
           "core": {
-            "percent": 56.15,
-            "ported_lines": 40447,
-            "total_lines": 72034
+            "percent": 56.21,
+            "ported_lines": 40598,
+            "total_lines": 72221
           },
           "graphics": {
-            "percent": 73.01,
-            "ported_lines": 11363,
-            "total_lines": 15564
+            "percent": 73.37,
+            "ported_lines": 11532,
+            "total_lines": 15717
           },
           "media-io": {
             "percent": 83.37,
@@ -79,9 +79,9 @@
             "total_lines": 12457
           }
         },
-        "files": 1126,
-        "hybrid_lines": 37314,
-        "percent": 63.96,
+        "files": 1133,
+        "hybrid_lines": 37334,
+        "percent": 64.05,
         "ported_files": [
           "audio-monitoring/null/null-audio-monitoring-reference.c.h",
           "audio-monitoring/pulse/pulseaudio-monitor-format.c.h",
@@ -107,6 +107,7 @@
           "graphics/effect-passes.c.h",
           "graphics/effect.c.h",
           "graphics/graphics-active-shader-queries.c.h",
+          "graphics/graphics-device-dispatch.c.h",
           "graphics/graphics-device-identity.c.h",
           "graphics/graphics-device-load.c.h",
           "graphics/graphics-device-queries.c.h",
@@ -281,9 +282,11 @@
           "obs-encoder-reference-init.c.h",
           "obs-encoder-registry-queries.c.h",
           "obs-encoder-reroute.c.h",
+          "obs-encoder-roi-list.c.h",
           "obs-encoder-roi-state.c.h",
           "obs-encoder-roi.c.h",
           "obs-encoder-scaling-enabled.c.h",
+          "obs-encoder-set-group.c.h",
           "obs-encoder-set-name.c.h",
           "obs-encoder-set-preferred-format.c.h",
           "obs-encoder-settings.c.h",
@@ -633,6 +636,7 @@
           "obs-source-frame-wrappers.c.h",
           "obs-source-get-name.c.h",
           "obs-source-get-release-frame.c.h",
+          "obs-source-get-size.c.h",
           "obs-source-get-weak.c.h",
           "obs-source-handler-getters.c.h",
           "obs-source-hidden-setter.c.h",
@@ -785,20 +789,20 @@
           "util/threading-posix.c.h",
           "util/utf8.c.h"
         ],
-        "ported_lines": 66210,
-        "total_lines": 103524
+        "ported_lines": 66530,
+        "total_lines": 103864
       },
       "macos": {
         "areas": {
           "core": {
-            "percent": 55.78,
-            "ported_lines": 36847,
-            "total_lines": 66060
+            "percent": 55.85,
+            "ported_lines": 36998,
+            "total_lines": 66247
           },
           "graphics": {
-            "percent": 73.01,
-            "ported_lines": 11363,
-            "total_lines": 15564
+            "percent": 73.37,
+            "ported_lines": 11532,
+            "total_lines": 15717
           },
           "media-io": {
             "percent": 83.37,
@@ -811,9 +815,9 @@
             "total_lines": 12378
           }
         },
-        "files": 1104,
-        "hybrid_lines": 34940,
-        "percent": 64.15,
+        "files": 1111,
+        "hybrid_lines": 34960,
+        "percent": 64.26,
         "ported_files": [
           "audio-monitoring/osx/coreaudio-device-rules.c.h",
           "audio-monitoring/osx/coreaudio-pacing.c.h",
@@ -837,6 +841,7 @@
           "graphics/effect-passes.c.h",
           "graphics/effect.c.h",
           "graphics/graphics-active-shader-queries.c.h",
+          "graphics/graphics-device-dispatch.c.h",
           "graphics/graphics-device-identity.c.h",
           "graphics/graphics-device-load.c.h",
           "graphics/graphics-device-queries.c.h",
@@ -1012,9 +1017,11 @@
           "obs-encoder-reference-init.c.h",
           "obs-encoder-registry-queries.c.h",
           "obs-encoder-reroute.c.h",
+          "obs-encoder-roi-list.c.h",
           "obs-encoder-roi-state.c.h",
           "obs-encoder-roi.c.h",
           "obs-encoder-scaling-enabled.c.h",
+          "obs-encoder-set-group.c.h",
           "obs-encoder-set-name.c.h",
           "obs-encoder-set-preferred-format.c.h",
           "obs-encoder-settings.c.h",
@@ -1350,6 +1357,7 @@
           "obs-source-frame-wrappers.c.h",
           "obs-source-get-name.c.h",
           "obs-source-get-release-frame.c.h",
+          "obs-source-get-size.c.h",
           "obs-source-get-weak.c.h",
           "obs-source-handler-getters.c.h",
           "obs-source-hidden-setter.c.h",
@@ -1500,20 +1508,20 @@
           "util/threading-posix.c.h",
           "util/utf8.c.h"
         ],
-        "ported_lines": 62531,
-        "total_lines": 97471
+        "ported_lines": 62851,
+        "total_lines": 97811
       },
       "windows": {
         "areas": {
           "core": {
-            "percent": 55.82,
-            "ported_lines": 37788,
-            "total_lines": 67691
+            "percent": 55.89,
+            "ported_lines": 37939,
+            "total_lines": 67878
           },
           "graphics": {
-            "percent": 72.56,
-            "ported_lines": 11423,
-            "total_lines": 15743
+            "percent": 72.92,
+            "ported_lines": 11592,
+            "total_lines": 15896
           },
           "media-io": {
             "percent": 83.37,
@@ -1526,9 +1534,9 @@
             "total_lines": 13104
           }
         },
-        "files": 1115,
-        "hybrid_lines": 36298,
-        "percent": 63.7,
+        "files": 1122,
+        "hybrid_lines": 36318,
+        "percent": 63.81,
         "ported_files": [
           "audio-monitoring/monitor-delay.c.h",
           "audio-monitoring/monitor-speaker-layout.c.h",
@@ -1553,6 +1561,7 @@
           "graphics/effect-passes.c.h",
           "graphics/effect.c.h",
           "graphics/graphics-active-shader-queries.c.h",
+          "graphics/graphics-device-dispatch.c.h",
           "graphics/graphics-device-identity.c.h",
           "graphics/graphics-device-load.c.h",
           "graphics/graphics-device-queries.c.h",
@@ -1729,9 +1738,11 @@
           "obs-encoder-reference-init.c.h",
           "obs-encoder-registry-queries.c.h",
           "obs-encoder-reroute.c.h",
+          "obs-encoder-roi-list.c.h",
           "obs-encoder-roi-state.c.h",
           "obs-encoder-roi.c.h",
           "obs-encoder-scaling-enabled.c.h",
+          "obs-encoder-set-group.c.h",
           "obs-encoder-set-name.c.h",
           "obs-encoder-set-preferred-format.c.h",
           "obs-encoder-settings.c.h",
@@ -2067,6 +2078,7 @@
           "obs-source-frame-wrappers.c.h",
           "obs-source-get-name.c.h",
           "obs-source-get-release-frame.c.h",
+          "obs-source-get-size.c.h",
           "obs-source-get-weak.c.h",
           "obs-source-handler-getters.c.h",
           "obs-source-hidden-setter.c.h",
@@ -2222,12 +2234,12 @@
           "util/utf8.c.h",
           "util/windows/window-match.c.h"
         ],
-        "ported_lines": 63709,
-        "total_lines": 100007
+        "ported_lines": 64029,
+        "total_lines": 100347
       }
     }
   },
   "rust": {
-    "lines": 272333
+    "lines": 274383
   }
 }
