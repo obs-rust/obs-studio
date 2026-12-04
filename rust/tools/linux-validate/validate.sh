@@ -217,7 +217,12 @@ else
       cmake "$@"
     fi
   }
+  # A Ninja link pool sized from memory: unpooled, 66 concurrent ld.lld links
+  # of the static Rust test binaries OOM-killed the Dell slots (#6125).
+  # Passed through tier2_configure, so a kept tree re-configures when it changes.
+  link_jobs=$(uv run --no-project "$SRC"/rust/tools/linux-validate/link_jobs.py)
   tier2_configure -S "$SRC" -B "$build" -G Ninja \
+    "-DCMAKE_JOB_POOLS=link=$link_jobs" -DCMAKE_JOB_POOL_LINK=link \
     -DCMAKE_BUILD_TYPE=RelWithDebInfo \
     -DENABLE_UNIT_TESTS=ON -DOBS_BUILD_C_REFERENCE=ON -DOBS_LIBOBS_BACKEND=HYBRID \
     "${launcher_args[@]}" \
