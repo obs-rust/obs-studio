@@ -3,10 +3,12 @@
 /* Private adapters of the Rust obs_source_apply_audio_volume()
  * (obs-internal.h, no EXPORT; obs-source::ffi::source_audio_volume_apply,
  * #5915), each one access of obs-source-audio-volume-apply.c.h: the action
- * queue and its mutex, audio_ts and audio_mixers, the four fields an action
- * sets, the memset of every mix and a channel's output buffer. The callers
- * pass a live source; the queue adapters run with audio_actions_mutex held,
- * and an action's index is below the queue's count. */
+ * queue and its mutex, audio_ts and audio_mixers, whether a custom
+ * audio_render is the caller (#3194), the four fields an action sets, the
+ * memset of every mix or of one mix and a channel's output buffer. The
+ * callers pass a live source; the queue adapters run with
+ * audio_actions_mutex held, and an action's index is below the queue's
+ * count. */
 
 /* The action types cross as int. */
 _Static_assert(AUDIO_ACTION_VOL == 0, "AUDIO_ACTION_VOL");

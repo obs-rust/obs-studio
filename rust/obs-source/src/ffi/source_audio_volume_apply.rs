@@ -6,16 +6,21 @@
 //! so the shim stays hidden (`rust-hidden.d`).
 //!
 //! Runs the safe core ([`crate::audio_volume_apply`]) over the C-owned
-//! source: the queue, its mutex, `audio_ts`, `audio_mixers`, the four
-//! fields an action sets, the memset and the output buffers are one access
-//! each through the adapters of `obs-source-audio-volume-apply-fields.c.h`.
-//! `get_source_volume()` is the Rust export of
-//! [`super::source_muted_volume`] and the multiplies the shims of
-//! [`super::source_volume_mul`], called as the C called them. Like the C,
+//! source: the queue, its mutex, `audio_ts`, `audio_mixers`, whether a
+//! custom `audio_render` is the caller, the four fields an action sets, the
+//! memsets and the output buffers are one access each through the adapters of
+//! `obs-source-audio-volume-apply-fields.c.h`. `get_source_volume()` is the
+//! Rust export of [`super::source_muted_volume`] and the multiplies the shims
+//! of [`super::source_volume_mul`], called as the C called them. Like the C,
 //! nothing checks the source: the callers pass a live one with its output
 //! buffers.
 //!
-//! No intentional differences from C.
+//! Intentional difference (#3194): a clear on the tick path memsets only the
+//! mixes in both `audio_mixers` and the tick's `mixers`, the sample count
+//! `AUDIO_OUTPUT_FRAMES * channels` of each, because
+//! `process_audio_source_tick()` left every other mix zero and the mix add
+//! reads only tick mixes. A custom render keeps the full-buffer clear. The C
+//! reference keeps the full clear for both; Tier 3 models the tick's buffer.
 
 use core::ffi::{c_int, c_void};
 

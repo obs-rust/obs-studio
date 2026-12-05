@@ -9,10 +9,14 @@
 //!   ([`crate::volume_apply::action_due`] of its timestamp, `audio_ts` and
 //!   the tick's [`duration`]), [`apply_audio_actions`] and nothing else.
 //!   Otherwise `get_source_volume()` at `audio_ts`, then
-//!   [`crate::volume_apply::step`]: skip, clear every mix and channel (one
-//!   memset), or multiply each mix [`crate::volume_apply::mixes`] chooses
-//!   as one block from its first channel. `audio_mixers` is read once per
-//!   mix.
+//!   [`crate::volume_apply::step`]: skip, clear, or multiply each mix
+//!   [`crate::volume_apply::mixes`] chooses as one block from its first
+//!   channel. A clear on the tick path (#3194) memsets only the mixes in
+//!   both `audio_mixers` and the tick's `mixers`, `AUDIO_OUTPUT_FRAMES *
+//!   channels` floats each: `process_audio_source_tick()` has just cleared
+//!   every other mix and the mix add reads only tick mixes. A custom
+//!   `audio_render` callback can write every mix and channel, so its clear
+//!   stays the one full-buffer memset. `audio_mixers` is read once per mix.
 //! - [`apply_audio_actions`]: `get_source_volume()` at `audio_ts`, then
 //!   under the mutex, for the front action until one falls past the tick:
 //!   its timestamp clamped to `audio_ts` when older
@@ -267,7 +271,28 @@ pub fn apply_audio_volume<H: Host>(
     match volume_apply::step(vol, mixers) {
         Step::Skip => return,
         Step::Clear => {
-            host.clear_output(source);
+            // #3194: the tick path (process_audio_source_tick()) has just
+            // written mix 0 and copied it into, or cleared, every mix 1 to
+            // MAX_AUDIO_MIXES - 1, for the tick's `channels`. Only the mixes
+            // in both `audio_mixers` and the tick's `mixers` can be nonzero,
+            // and mix_add / obs_audio_mix_add_mixers() read only tick mixes
+            // and those channels, so clearing those mixes is the full
+            // observable clear. A custom audio_render callback receives all
+            // six mixes of every channel and can write any of them; keep its
+            // full clear. The C reference in
+            // obs-source-audio-volume-apply.c.h keeps the full clear for
+            // both; Tier 3 models the tick's post-render buffer.
+            if host.has_audio_render(source) {
+                host.clear_output(source);
+                return;
+            }
+            let samples = FRAMES.wrapping_mul(channels);
+            // audio_mixers is read once per mix, as in the multiply below.
+            for mix in 0..MAX_AUDIO_MIXES {
+                if volume_apply::mixes(host.audio_mixers(source), mixers, mix) {
+                    host.clear_output_mix(source, mix, samples);
+                }
+            }
             return;
         }
         Step::Multiply => {}

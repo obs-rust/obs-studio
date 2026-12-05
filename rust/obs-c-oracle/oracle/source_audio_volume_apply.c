@@ -122,7 +122,22 @@ struct oracle_avap_fields {
 	bool muted;
 	bool key_enabled[2];
 	bool pressed[2];
+	/* a custom audio_render callback: the full clear path (#3194) */
+	bool custom;
 };
+
+/* A non-NULL callback: the apply step only checks whether one exists. */
+static bool avap_audio_render(void *data, uint64_t *ts_out, struct obs_source_audio_mix *audio, uint32_t mixers,
+			      size_t channels, size_t sample_rate)
+{
+	UNUSED_PARAMETER(data);
+	UNUSED_PARAMETER(ts_out);
+	UNUSED_PARAMETER(audio);
+	UNUSED_PARAMETER(mixers);
+	UNUSED_PARAMETER(channels);
+	UNUSED_PARAMETER(sample_rate);
+	return false;
+}
 
 /* One queued action: `vol` for AUDIO_ACTION_VOL and any unknown type, `set`
  * for the other three. */
@@ -187,6 +202,7 @@ void oracle_avap_set(struct obs_source *source, const struct oracle_avap_fields 
 	source->push_to_talk_enabled = f->key_enabled[1];
 	source->push_to_mute_pressed = f->pressed[0];
 	source->push_to_talk_pressed = f->pressed[1];
+	source->info.audio_render = f->custom ? avap_audio_render : NULL;
 
 	da_resize(source->audio_actions, 0);
 	for (size_t i = 0; i < num_actions; i++) {
@@ -231,6 +247,7 @@ size_t oracle_avap_get(const struct obs_source *source, struct oracle_avap_field
 	f->key_enabled[1] = source->push_to_talk_enabled;
 	f->pressed[0] = source->push_to_mute_pressed;
 	f->pressed[1] = source->push_to_talk_pressed;
+	f->custom = source->info.audio_render != NULL;
 
 	for (size_t i = 0; i < source->audio_actions.num && i < cap; i++) {
 		const struct audio_action *action = &source->audio_actions.array[i];

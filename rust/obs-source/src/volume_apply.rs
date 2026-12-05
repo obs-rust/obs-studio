@@ -12,8 +12,9 @@
 //!   mutes the source (through [`crate::ptm_gate`]) or the volume is within
 //!   [`SNAP_EPSILON`] of 0, `1.0` within it of 1, else the volume itself,
 //!   bit for bit;
-//! - [`step`]: skip at exactly `1.0`, clear every mix at exactly `0.0` (so
-//!   `-0.0` too) or with no mixers, else multiply; NaN multiplies;
+//! - [`step`]: skip at exactly `1.0`, the clear step at exactly `0.0` (so
+//!   `-0.0` too) or with no mixers, else multiply; NaN multiplies. The
+//!   apply port decides which mixes the clear covers (#3194);
 //! - [`mixes`]: the multiply touches a mix only when it is in the source's
 //!   mixers and the tick's.
 //!

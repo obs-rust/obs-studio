@@ -14,7 +14,16 @@
 //! kernels are compiled), over a grid of source states, queues, tick and source
 //! mixers, channel counts and sample rates, and a proptest. Six mutants,
 //! built on the same adapters and the same safe core, must not.
-//! No intentional differences. One exclusion: on MSVC x64, where
+//!
+//! Intentional difference (#3194): the Rust tick clear memsets only the
+//! mixes in both `audio_mixers` and the tick's `mixers`, with a sample count
+//! of `AUDIO_OUTPUT_FRAMES * channels` each; the C reference keeps the full
+//! clear. The cases offer a non-custom source the buffer
+//! `process_audio_source_tick()` leaves it (only those mixes and channels can
+//! be nonzero, everything else zero), so the comparison stays bit-exact. A
+//! custom `audio_render` source has no tick: both sides keep its full clear.
+//!
+//! One exclusion: on MSVC x64, where
 //! `util_mul_div64()` is `_umul128()` and `_udiv128()`, the C's division
 //! faults (the process dies) when an action's frame does not fit in 64 bits,
 //! which takes a rate above 1e9 Hz; a random case that would reach one runs
@@ -36,6 +45,8 @@ struct Fields {
     muted: bool,
     key_enabled: [bool; 2],
     pressed: [bool; 2],
+    /// `info.audio_render != NULL`: the custom full-clear path (#3194).
+    custom: bool,
 }
 
 /// [`Fields`] with the volume by its bits.
@@ -49,6 +60,7 @@ type FieldsKey = (
     bool,
     [bool; 2],
     [bool; 2],
+    bool,
 );
 
 impl Fields {
@@ -64,9 +76,14 @@ impl Fields {
             self.muted,
             self.key_enabled,
             self.pressed,
+            self.custom,
         )
     }
 }
+
+/// `MAX_AUDIO_MIXES` and `MAX_AUDIO_CHANNELS` (`media-io/audio-io.h`).
+const MIXES: usize = 6;
+const CHANNELS_ALL: usize = 8;
 
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Default)]
@@ -120,11 +137,13 @@ unsafe extern "C" {
     fn obs_source_audio_volume_apply_erase_action(source: *mut c_void, index: usize);
     fn obs_source_audio_volume_apply_audio_ts(source: *const c_void) -> u64;
     fn obs_source_audio_volume_apply_audio_mixers(source: *const c_void) -> u32;
+    fn obs_source_audio_volume_apply_has_audio_render(source: *const c_void) -> bool;
     fn obs_source_audio_volume_apply_set_volume(source: *mut c_void, volume: f32);
     fn obs_source_audio_volume_apply_set_muted(source: *mut c_void, muted: bool);
     fn obs_source_audio_volume_apply_set_push_to_talk_pressed(source: *mut c_void, pressed: bool);
     fn obs_source_audio_volume_apply_set_push_to_mute_pressed(source: *mut c_void, pressed: bool);
     fn obs_source_audio_volume_apply_clear(source: *mut c_void);
+    fn obs_source_audio_volume_apply_clear_mix(source: *mut c_void, mix: usize, samples: usize);
     fn obs_source_audio_volume_apply_output(
         source: *mut c_void,
         mix: usize,
@@ -147,8 +166,8 @@ const UDIV128: bool = cfg!(all(target_env = "msvc", target_arch = "x86_64"));
 /// The exports' core on the adapters, with one change each.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Mutant {
-    /// `audio_mixers` reads as every mix.
-    AllMixers,
+    /// An active mix 0 is left uncleared.
+    SkipsMixZero,
     /// A mute action sets push-to-mute.
     MuteSetsPtm,
     /// The queue is read and written without the mutex.
@@ -162,7 +181,7 @@ enum Mutant {
 }
 
 const MUTANTS: [Mutant; 6] = [
-    Mutant::AllMixers,
+    Mutant::SkipsMixZero,
     Mutant::MuteSetsPtm,
     Mutant::NoLock,
     Mutant::ClearsMixZero,
@@ -219,10 +238,10 @@ impl Host for MutantHost {
         unsafe { obs_source_audio_volume_apply_audio_ts(s.0) }
     }
     fn audio_mixers(&self, s: Src) -> u32 {
-        if self.0 == Mutant::AllMixers {
-            return 0x3f;
-        }
         unsafe { obs_source_audio_volume_apply_audio_mixers(s.0) }
+    }
+    fn has_audio_render(&self, s: Src) -> bool {
+        unsafe { obs_source_audio_volume_apply_has_audio_render(s.0) }
     }
     fn source_volume(&self, s: Src, os_time: u64) -> f32 {
         let os_time = if self.0 == Mutant::VolumeAtAudioTs {
@@ -257,6 +276,18 @@ impl Host for MutantHost {
                 source_volume_mul::obs_source_volume_mul_block(out, FRAMES * 8, 0.0);
             } else {
                 obs_source_audio_volume_apply_clear(s.0);
+            }
+        }
+    }
+    fn clear_output_mix(&self, s: Src, mix: usize, samples: usize) {
+        unsafe {
+            if self.0 == Mutant::ClearsMixZero {
+                if mix == 0 {
+                    let out = obs_source_audio_volume_apply_output(s.0, 0, 0);
+                    source_volume_mul::obs_source_volume_mul_block(out, FRAMES * 8, 0.0);
+                }
+            } else if !(self.0 == Mutant::SkipsMixZero && mix == 0) {
+                obs_source_audio_volume_apply_clear_mix(s.0, mix, samples);
             }
         }
     }
@@ -317,13 +348,38 @@ fn samples(seed: u32, n: usize) -> Vec<f32> {
         .collect()
 }
 
+/// The buffer a non-custom source reaches the apply step with:
+/// `process_audio_source_tick()` wrote mix 0, copied or cleared mixes 1 to 5
+/// for the tick's `channels`, and left every other mix and channel zero. The
+/// C reference clears the whole buffer; zeroing what the tick already left
+/// zero keeps the comparison bit-exact (#3194). A custom source skips the
+/// tick, so its samples stay as generated.
+fn tick_precondition(case: &Case, mut samples: Vec<f32>) -> Vec<f32> {
+    if case.fields.custom {
+        return samples;
+    }
+    let active = case.fields.audio_mixers & case.mixers;
+    for mix in 0..MIXES {
+        for channel in 0..CHANNELS_ALL {
+            if channel < case.channels && active & (1 << mix) != 0 {
+                continue;
+            }
+            let base = (mix * CHANNELS_ALL + channel) * FRAMES;
+            if let Some(plane) = samples.get_mut(base..base + FRAMES) {
+                plane.fill(0.0);
+            }
+        }
+    }
+    samples
+}
+
 /// Runs one side on a fresh source; returns what it left and the source.
 fn run(case: &Case, side: Side) -> (Outcome, *mut c_void) {
     // SAFETY: the oracle's fixtures, freed by the caller.
     unsafe {
         let n = oracle_avap_samples();
         let source = oracle_avap_source_new();
-        let start = samples(case.seed, n);
+        let start = tick_precondition(case, samples(case.seed, n));
         oracle_avap_set(
             source,
             &case.fields,
@@ -502,6 +558,11 @@ fn states() -> Vec<Fields> {
             s.stop = [T + 5 * MS, T + 15 * MS];
             s.volume = 0.25;
         }),
+        with(&|s| s.custom = true),
+        with(&|s| {
+            s.custom = true;
+            s.muted = true;
+        }),
     ]
 }
 
@@ -642,7 +703,10 @@ fn rejects_each_mutant() {
         }
     };
     let witnesses = [
-        (Mutant::AllMixers, case(states[1], &queues[0], 0x3f, 0x01)),
+        (
+            Mutant::SkipsMixZero,
+            case(states[8], &queues[0], 0x3f, 0x01),
+        ),
         (Mutant::MuteSetsPtm, case(states[0], &queues[6], 0x3f, 0x3f)),
         (Mutant::NoLock, case(states[1], &queues[0], 0x3f, 0x3f)),
         (
@@ -685,7 +749,7 @@ fn any_fields() -> impl Strategy<Value = Fields> {
             prop::sample::select(vec![0.0_f32, -0.0, 1.0, 0.5, 2.0, 1.000_05, f32::NAN]),
             any::<u32>().prop_map(f32::from_bits),
         ],
-        any::<[bool; 6]>(),
+        any::<[bool; 7]>(),
     )
         .prop_map(
             |((audio_ts, delay, stop), audio_mixers, volume, b)| Fields {
@@ -698,6 +762,7 @@ fn any_fields() -> impl Strategy<Value = Fields> {
                 muted: b[1],
                 key_enabled: [b[2], b[3]],
                 pressed: [b[4], b[5]],
+                custom: b[6],
             },
         )
 }

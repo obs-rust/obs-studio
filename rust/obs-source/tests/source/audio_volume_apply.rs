@@ -2,7 +2,9 @@
 //! source's fields, queue, mutex and buffers, mirroring the
 //! `test_source_audio_volume_apply` cases one access at a time: the first
 //! action copied under the mutex, the due check against the tick's length,
-//! skip, clear or multiply with `audio_mixers` read once per mix, and for
+//! skip, clear or multiply with `audio_mixers` read once per mix (a tick
+//! clear covers only the active mixes, a custom render the full buffer,
+//! #3194), and for
 //! due actions the clamp, frame and stop, the erase before the apply, the
 //! volume per frame and `get_source_volume()` at each applied action's
 //! (clamped) timestamp under the mutex, then the multiply of the source's
@@ -273,32 +275,32 @@ fn nan_multiplies() {
 }
 
 #[test]
-fn zero_volume_or_no_tick_mixers_clears_every_mix() {
-    for (volume, mixers) in [(0.0, 0x3f), (-0.0, 0x3f), (0.5, 0)] {
-        let m = Model::new(state(volume, 0x3f, vec![]));
+fn zero_volume_or_no_tick_mixers_clears_only_the_active_mixes() {
+    for (volume, mixers, audio_mixers) in [
+        (0.0, 0x3f, 0x3f),
+        (-0.0, 0x3f, 0x3f),
+        (0.5, 0, 0x3f),
+        (0.0, 0x15, 0x2a),
+    ] {
+        let m = Model::new(state(volume, audio_mixers, vec![]));
         apply_audio_volume(&m, (), mixers, 2, RATE);
-        assert_eq!(
-            m.events(),
-            [
-                Event::Lock,
-                Event::Count,
-                Event::Unlock,
-                Event::AudioTs,
-                Event::SourceVolume(TS),
-                Event::Clear
-            ],
-            "{volume} {mixers}"
-        );
+        let active = audio_mixers & mixers;
+        let mut want = vec![
+            Event::Lock,
+            Event::Count,
+            Event::Unlock,
+            Event::AudioTs,
+            Event::SourceVolume(TS),
+        ];
+        want.extend(per_mix(|mix| {
+            if active & (1 << mix) != 0 {
+                vec![Event::ClearMix(mix, 2 * FRAMES)]
+            } else {
+                vec![]
+            }
+        }));
+        assert_eq!(m.events(), want, "{volume} {mixers} {audio_mixers:#x}");
     }
-}
-
-#[test]
-fn muted_clears() {
-    let mut s = state(0.5, 0x3f, vec![]);
-    s.muted = true;
-    let m = Model::new(s);
-    apply_audio_volume(&m, (), 0x15, 2, RATE);
-    assert_eq!(m.events().last(), Some(&Event::Clear));
 }
 
 /// #3194: the tick path already cleared every mix it left inactive, so a
@@ -322,6 +324,18 @@ fn muted_tick_clears_only_the_mixes_it_is_on() {
         _ => vec![],
     }));
     assert_eq!(m.events(), want);
+}
+
+#[test]
+fn muted_tick_clear_covers_only_the_ticks_channels() {
+    for channels in [1, 2, 6, 8] {
+        let m = Model::new(state(0.0, 0b1, vec![]));
+        apply_audio_volume(&m, (), 0b1, channels, RATE);
+        assert!(
+            m.events().contains(&Event::ClearMix(0, FRAMES * channels)),
+            "{channels}"
+        );
+    }
 }
 
 #[test]
