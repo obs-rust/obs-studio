@@ -40,6 +40,9 @@ struct event {
 	int space;
 	bool flag;
 	const char *markername;
+	/* gs_debug_marker_begin_format() passes a name on its own stack, gone
+	 * once it returns: keep a copy to compare (#6135). */
+	char markername_text[64];
 	const float *color;
 	bool (*adapter)(void *param, const char *name, uint32_t id);
 	void *param;
@@ -172,6 +175,8 @@ static void backend_debug_marker_begin(gs_device_t *device, const char *markerna
 {
 	struct event *event = record(CALL_DEBUG_MARKER_BEGIN, device);
 	event->markername = markername;
+	if (markername)
+		snprintf(event->markername_text, sizeof(event->markername_text), "%s", markername);
 	event->color = color;
 }
 
@@ -503,7 +508,7 @@ static void forwarding(void **state)
 	/* A NULL markername becomes the literal "(null)"; the color is kept. */
 	gs_debug_marker_begin(color, NULL);
 	event = expect_only(CALL_DEBUG_MARKER_BEGIN);
-	assert_string_equal(event->markername, "(null)");
+	assert_string_equal(event->markername_text, "(null)");
 	assert_ptr_equal(event->color, color);
 
 	/* A NULL color is passed through as NULL. */
@@ -513,17 +518,17 @@ static void forwarding(void **state)
 	assert_null(event->color);
 	gs_debug_marker_begin(NULL, NULL);
 	event = expect_only(CALL_DEBUG_MARKER_BEGIN);
-	assert_string_equal(event->markername, "(null)");
+	assert_string_equal(event->markername_text, "(null)");
 	assert_null(event->color);
 
 	/* gs_debug_marker_begin_format keeps its two paths in graphics.c.h. */
 	gs_debug_marker_begin_format(color, "marker %d", 42);
 	event = expect_only(CALL_DEBUG_MARKER_BEGIN);
-	assert_string_equal(event->markername, "marker 42");
+	assert_string_equal(event->markername_text, "marker 42");
 	assert_ptr_equal(event->color, color);
 	gs_debug_marker_begin_format(color, NULL);
 	event = expect_only(CALL_DEBUG_MARKER_BEGIN);
-	assert_string_equal(event->markername, "(null)");
+	assert_string_equal(event->markername_text, "(null)");
 	assert_ptr_equal(event->color, color);
 
 	gs_debug_marker_end();
