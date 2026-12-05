@@ -1466,8 +1466,8 @@ On merge groups, Event Data uses a bounded Forge build-runner reservation
 when the pool is selected and a lease class is configured. With no ready
 lease it runs hosted. Its full history checkout needs a build-sized runner. CI Mode uses the quick runner when configured and
 skips PR-only admission steps. Both use hosted runners when their routing
-inputs are absent. Format, Fast Gate, Cross Compile, Qt, app builds, proof
-publication, queue cancellation and CI Gate use hosted runners.
+inputs are absent. Format, Fast Gate, Cross Compile, Qt and app builds use
+hosted (or pool) runners; the light jobs listed below use forge-quick.
 
 On `merge_group` the selector job itself runs on the org's `forge-quick` admin
 runners when the repository variable `FORGE_QUICK_LABELS` holds their labels
@@ -1475,8 +1475,26 @@ runners when the repository variable `FORGE_QUICK_LABELS` holds their labels
 in the hosted queue (#5376). forge-quick runs one job per ephemeral container
 with a 120-second wall clock, 256 MiB (its tmpfs workspace included), half a CPU,
 no Docker and no LAN; the job therefore checks out `ci/` blobless and pins
-`setup-uv` to the image's cached uv 0.13.7. PR, push and scheduled runs keep
-`ubuntu-latest`. Kill switch: delete the variable
+`setup-uv` to the image's cached uv 0.13.7. Jobs on forge-quick, each with the
+hosted `ubuntu-latest` fallback:
+
+| Job | Events on forge-quick | Fork PRs |
+| --- | --- | --- |
+| Select Merge Queue Runner (`ci.yml`) | `merge_group`, same-repo `pull_request` | job skipped |
+| Cancel Superseded Queue Runs (`ci.yml`) | `merge_group` | not run |
+| CI Gate ✅ (`ci.yml`, required check) | `merge_group`, same-repo `pull_request` | `ubuntu-latest` |
+| CI Mode (`build-project.yaml`) | `merge_group` | `ubuntu-latest` |
+| Reserve Event Data / Tier 2 Linux Build Runner | `merge_group` | not run |
+| Select Push Runner (`push.yaml`) | master push | not run |
+
+Jobs that stay hosted on purpose: Format (about 2.5 min), Event Data and PR
+CI Mode (full-history checkout), Validate Data (full checkout and
+validators), the lane-proof jobs (`actions/upload-artifact` is not on the
+forge-quick action allowlist, RUN-004), the queue Cache Janitor (#4847), and
+`welcome.yaml` (fork-triggered `pull_request_target`). `claim-bot.yaml` calls
+the org reusable workflow `obs-rust/.github`, whose runner is set there.
+`ci/test_mq_runner_routing.py` pins this routing. Push and scheduled runs
+otherwise keep hosted runners. Kill switch: delete the variable
 (`gh variable delete FORGE_QUICK_LABELS -R obs-rust/obs-studio`) and the next
 run selects on hosted again.
 
