@@ -109,6 +109,13 @@ static const char *cl_text(const char *text)
 	return text ? text : "<null>";
 }
 
+/* The context owns its name, as obs_context_data_init() does; the fixture
+ * copies it and frees it where the C's context teardown would. */
+static char *cl_own(const char *text)
+{
+	return text ? bstrdup(text) : NULL;
+}
+
 /* The source's index in the fixture, or -1. */
 static int cl_source_index(const void *pointer)
 {
@@ -122,6 +129,54 @@ static int cl_source_index(const void *pointer)
 
 /* --- the fixture adapters, under the real names of
  * obs-canvas-lifecycle-fields.c.h --- */
+
+/* The production adapters declare these; the oracle defines them against
+ * its fixture with the same signatures, so the Rust shims and the original
+ * C reach identical prototypes under -Wmissing-prototypes. */
+void *obs_canvas_lifecycle_alloc(void);
+void obs_canvas_lifecycle_free(void *canvas);
+void obs_canvas_lifecycle_set_flags(obs_canvas_t *canvas, uint32_t flags);
+uint32_t obs_canvas_lifecycle_flags(const obs_canvas_t *canvas);
+bool obs_canvas_lifecycle_context_init(obs_canvas_t *canvas, const char *name, const char *uuid, bool private);
+void obs_canvas_lifecycle_context_free(obs_canvas_t *canvas);
+bool obs_canvas_lifecycle_add_signals(obs_canvas_t *canvas);
+bool obs_canvas_lifecycle_init_mutex(obs_canvas_t *canvas);
+void obs_canvas_lifecycle_view_init(obs_canvas_t *canvas, bool main_view);
+void obs_canvas_lifecycle_init_control(obs_canvas_t *canvas);
+void obs_canvas_lifecycle_store_info(obs_canvas_t *canvas, const struct obs_video_info *ovi);
+void obs_canvas_lifecycle_create_mix(obs_canvas_t *canvas);
+void obs_canvas_lifecycle_insert_uuid(obs_canvas_t *canvas);
+void obs_canvas_lifecycle_insert_name(obs_canvas_t *canvas);
+void obs_canvas_lifecycle_signal_create(obs_canvas_t *canvas);
+void obs_canvas_lifecycle_log_created(obs_canvas_t *canvas, bool private);
+void obs_canvas_lifecycle_signal_destroy(obs_canvas_t *canvas);
+void obs_canvas_lifecycle_clear_mix(obs_canvas_t *canvas);
+void *obs_canvas_lifecycle_source_head(obs_canvas_t *canvas);
+void obs_canvas_lifecycle_hash_clear_sources(obs_canvas_t *canvas);
+void *obs_canvas_lifecycle_source_next(void *source);
+bool obs_canvas_lifecycle_source_waits_on_canvas(void *source, const obs_canvas_t *canvas);
+void obs_canvas_lifecycle_source_wait_on_global(void *source);
+bool obs_canvas_lifecycle_source_is_scene(void *source);
+void obs_canvas_lifecycle_source_release(void *source);
+void obs_canvas_lifecycle_remove_uuid(obs_canvas_t *canvas);
+bool obs_canvas_lifecycle_is_private(const obs_canvas_t *canvas);
+void obs_canvas_lifecycle_remove_name(obs_canvas_t *canvas);
+void obs_canvas_lifecycle_log_destroyed(obs_canvas_t *canvas);
+void obs_canvas_lifecycle_destroy_mutex(obs_canvas_t *canvas);
+void obs_canvas_lifecycle_view_free(obs_canvas_t *canvas);
+void obs_canvas_lifecycle_signal_video_reset(obs_canvas_t *canvas);
+bool obs_canvas_lifecycle_has_mix(const obs_canvas_t *canvas);
+void *obs_canvas_lifecycle_data_create(void);
+void obs_canvas_lifecycle_save_name(obs_canvas_t *canvas, obs_data_t *data);
+void obs_canvas_lifecycle_save_uuid(obs_canvas_t *canvas, obs_data_t *data);
+void obs_canvas_lifecycle_save_private(obs_canvas_t *canvas, obs_data_t *data);
+void obs_canvas_lifecycle_save_flags(obs_canvas_t *canvas, obs_data_t *data);
+const char *obs_canvas_lifecycle_load_name(obs_data_t *data);
+const char *obs_canvas_lifecycle_load_uuid(obs_data_t *data);
+bool obs_canvas_lifecycle_load_private(obs_data_t *data);
+long long obs_canvas_lifecycle_load_flags(obs_data_t *data);
+const char *obs_canvas_lifecycle_main_name(void);
+const char *obs_canvas_lifecycle_main_uuid(void);
 
 /* 'A': one allocation of the real canvas layout. */
 void *obs_canvas_lifecycle_alloc(void)
@@ -151,6 +206,7 @@ void obs_canvas_lifecycle_free(void *canvas)
 		cl_put_u(c->mix ? 1 : 0);
 	}
 	cl_put(");");
+	bfree(c->context.name);
 	free(c);
 	f->canvas = NULL;
 }
@@ -175,7 +231,7 @@ bool obs_canvas_lifecycle_context_init(obs_canvas_t *canvas, const char *name, c
 	cl_put(",private=");
 	cl_put_u(private ? 1 : 0);
 	cl_put(");");
-	canvas->context.name = (char *)name;
+	canvas->context.name = cl_own(name);
 	canvas->context.uuid = uuid;
 	canvas->context.private = private;
 	return !f->c.context_fails;
@@ -547,36 +603,53 @@ const char *obs_canvas_lifecycle_main_uuid(void)
 #undef pthread_mutex_unlock
 #undef da_push_back
 #undef HASH_CLEAR
+/* Every macro references the arguments it does not pass on, so the oracle's
+ * -Wall -Wextra -Werror build sees no argument-only variable as unused
+ * (canvas_signals is the one such value). */
 #define pthread_mutex_lock(m) ((void)(m))
 #define pthread_mutex_unlock(m) ((void)(m))
-#define da_push_back(a, v) cl_push()
-#define HASH_CLEAR(hh, head) cl_hash_clear()
+#define da_push_back(a, v) ((void)(a), (void)(v), cl_push())
+#define HASH_CLEAR(hh, head) ((head) = NULL, cl_hash_clear())
 #define obs (&cl_f()->core)
-#define bzalloc(size) obs_canvas_lifecycle_alloc()
+#define bzalloc(size) ((void)(size), obs_canvas_lifecycle_alloc())
 #define bfree(pointer) obs_canvas_lifecycle_free(pointer)
-#define obs_context_data_init(ctx, type, settings, name, uuid, hotkey, private) \
-	obs_canvas_lifecycle_context_init((obs_canvas_t *)(void *)(ctx), name, uuid, private)
+#define obs_context_data_init(ctx, type, settings, name, uuid, hotkey, private)                 \
+	((void)(type), (void)(settings), (void)(hotkey),                                          \
+	 obs_canvas_lifecycle_context_init((obs_canvas_t *)(void *)(ctx), name, uuid, private))
 #define obs_context_data_free(ctx) obs_canvas_lifecycle_context_free((obs_canvas_t *)(void *)(ctx))
-#define obs_context_init_control(ctx, object, destroy) obs_canvas_lifecycle_init_control((obs_canvas_t *)(void *)(ctx))
-#define obs_context_data_insert_uuid(ctx, mutex, head) obs_canvas_lifecycle_insert_uuid((obs_canvas_t *)(void *)(ctx))
-#define obs_context_data_insert_name(ctx, mutex, head) obs_canvas_lifecycle_insert_name((obs_canvas_t *)(void *)(ctx))
-#define obs_context_data_remove_uuid(ctx, mutex, head) obs_canvas_lifecycle_remove_uuid((obs_canvas_t *)(void *)(ctx))
-#define obs_context_data_remove_name(ctx, mutex, head) obs_canvas_lifecycle_remove_name((obs_canvas_t *)(void *)(ctx))
-#define signal_handler_add_array(handler, array) obs_canvas_lifecycle_add_signals(NULL)
-#define pthread_mutex_init_recursive(mutex) (obs_canvas_lifecycle_init_mutex(NULL) ? 0 : 1)
-#define pthread_mutex_destroy(mutex) obs_canvas_lifecycle_destroy_mutex(NULL)
-#define obs_view_init(view, type) obs_canvas_lifecycle_view_init(NULL, (type) == MAIN_VIEW)
-#define obs_view_free(view) obs_canvas_lifecycle_view_free(NULL)
-#define obs_create_video_mix(ovi) cl_new_mix()
-#define canvas_dosignal(canvas, global, local) cl_signal(global, local)
-#define blog(level, format, ...) cl_blog(format, __VA_ARGS__)
+#define obs_context_init_control(ctx, object, destroy)                                            \
+	((void)(object), (void)(destroy),                                                         \
+	 obs_canvas_lifecycle_init_control((obs_canvas_t *)(void *)(ctx)))
+#define obs_context_data_insert_uuid(ctx, mutex, head)                                            \
+	((void)(mutex), (void)(head),                                                             \
+	 obs_canvas_lifecycle_insert_uuid((obs_canvas_t *)(void *)(ctx)))
+#define obs_context_data_insert_name(ctx, mutex, head)                                            \
+	((void)(mutex), (void)(head),                                                             \
+	 obs_canvas_lifecycle_insert_name((obs_canvas_t *)(void *)(ctx)))
+#define obs_context_data_remove_uuid(ctx, mutex, head)                                            \
+	((void)(mutex), (void)(head),                                                             \
+	 obs_canvas_lifecycle_remove_uuid((obs_canvas_t *)(void *)(ctx)))
+#define obs_context_data_remove_name(ctx, mutex, head)                                            \
+	((void)(mutex), (void)(head),                                                             \
+	 obs_canvas_lifecycle_remove_name((obs_canvas_t *)(void *)(ctx)))
+#define signal_handler_add_array(handler, array)                                                  \
+	((void)(handler), (void)(array), obs_canvas_lifecycle_add_signals(NULL))
+#define pthread_mutex_init_recursive(mutex)                                                       \
+	((void)(mutex), obs_canvas_lifecycle_init_mutex(NULL) ? 0 : 1)
+#define pthread_mutex_destroy(mutex) ((void)(mutex), obs_canvas_lifecycle_destroy_mutex(NULL))
+#define obs_view_init(view, type)                                                                 \
+	((void)(view), obs_canvas_lifecycle_view_init(NULL, (type) == MAIN_VIEW))
+#define obs_view_free(view) ((void)(view), obs_canvas_lifecycle_view_free(NULL))
+#define obs_create_video_mix(ovi) ((void)(ovi), cl_new_mix())
+#define canvas_dosignal(canvas, global, local) ((void)(canvas), cl_signal(global, local))
+#define blog(level, format, ...) ((void)(level), cl_blog(format, __VA_ARGS__))
 #define obs_canvas_clear_mix(canvas) obs_canvas_lifecycle_clear_mix(canvas)
 #define obs_source_is_scene(source) obs_canvas_lifecycle_source_is_scene(source)
 #define obs_source_release(source) obs_canvas_lifecycle_source_release(source)
 #define obs_data_create() obs_canvas_lifecycle_data_create()
-#define obs_data_set_string(data, key, value) cl_save_string(key, value)
-#define obs_data_set_bool(data, key, value) cl_save_bool(key, value)
-#define obs_data_set_int(data, key, value) cl_save_int(key, value)
+#define obs_data_set_string(data, key, value) ((void)(data), cl_save_string(key, value))
+#define obs_data_set_bool(data, key, value) ((void)(data), cl_save_bool(key, value))
+#define obs_data_set_int(data, key, value) ((void)(data), cl_save_int(key, value))
 #define obs_data_get_string(data, key) ((void)(data), cl_load_text(key))
 #define obs_data_get_bool(data, key) ((void)(data), cl_load_bool(key))
 #define obs_data_get_int(data, key) ((void)(data), cl_load_int(key))
@@ -659,7 +732,9 @@ static void cl_finish(void)
 	struct cl_fixture *f = cl_f();
 	if (f->canvas) {
 		/* The caller already observed it (create/destroy record it at the
-		 * free); free a canvas a probe still holds. */
+		 * free); free a canvas a probe still holds, with the name its
+		 * context owns. */
+		bfree(f->canvas->context.name);
 		free(f->canvas);
 	}
 	free(f);
@@ -702,7 +777,7 @@ static void cl_seed_canvas(void)
 	struct cl_fixture *f = cl_f();
 	obs_canvas_t *canvas = obs_canvas_lifecycle_alloc();
 	canvas->flags = f->c.flags;
-	canvas->context.name = (char *)cl_text(f->c.name);
+	canvas->context.name = cl_own(f->c.name);
 	canvas->context.uuid = f->c.uuid;
 	canvas->context.private = f->c.private_canvas;
 	if (f->c.has_ovi) {
