@@ -767,6 +767,42 @@ static void video_waits_for_pipewire_audio(void **state)
 #endif
 }
 
+/* With only the PipeWire node (no FIFO), the statistics count what the node's
+ * ring takes as sent, and only a packet the full ring refuses as dropped. */
+static void pipewire_audio_counts_as_sent(void **state)
+{
+	(void)state;
+#ifdef HAVE_PIPEWIRE
+	int dev[2], mic[2];
+	struct virtualcam_data *vcam = sync_vcam(dev, mic);
+	close(vcam->mic_fifo);
+	vcam->mic_fifo = -1;
+	struct vmic_pw *pw = bzalloc(sizeof(*pw));
+	spa_ringbuffer_init(&pw->ring);
+	vcam->mic_pw = pw;
+
+	/* VMIC_PW_RING (1 << 18 bytes, #undef at the end of v4l2-output.c.h)
+	 * holds 32 packets of 1024 stereo float frames. */
+	const uint32_t packets = (1u << 18) / (1024 * 2 * (uint32_t)sizeof(float));
+	for (uint32_t n = 0; n < packets; n++)
+		send_audio(vcam, MS(1000) + n * MS(21), 1024);
+	assert_int_equal(vcam->stats_audio_frames, (uint64_t)packets * 1024);
+	assert_int_equal(vcam->stats_audio_dropped, 0);
+	assert_int_equal(vcam->stats_audio_measured, packets);
+
+	/* The ring is full now: the next packet is dropped whole. */
+	send_audio(vcam, MS(1000) + packets * MS(21), 1024);
+	assert_int_equal(vcam->stats_audio_dropped, 1024);
+	assert_int_equal(vcam->stats_audio_measured, packets);
+
+	vcam->mic_pw = NULL;
+	bfree(pw);
+	sync_done(vcam, dev, mic);
+#else
+	skip();
+#endif
+}
+
 #ifdef HAVE_PIPEWIRE
 struct pw_capture {
 	struct pw_stream *stream;
@@ -883,6 +919,7 @@ int main(void)
 		cmocka_unit_test(video_waits_for_the_tunnel),
 		cmocka_unit_test(pipewire_reader_is_a_jitter_buffer),
 		cmocka_unit_test(video_waits_for_pipewire_audio),
+		cmocka_unit_test(pipewire_audio_counts_as_sent),
 		cmocka_unit_test(pipewire_node_carries_audio),
 	};
 	return cmocka_run_group_tests(tests, NULL, NULL);
