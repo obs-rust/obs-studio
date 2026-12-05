@@ -17,12 +17,13 @@
 
 #include "libobs/build/libobs.pch.h"
 
-/* struct obs_view's side of the views (#1933). The view functions moved to
- * obs-view-api.c, which the Rust port (obs-core's view module) replaces;
- * struct obs_view stays here, embedded in struct obs_canvas, and these
- * hidden accessors (declared in obs-internal.h) are all that the C file and
- * the Rust shims see of it, of a source's removed flag and of the video
- * mixes list. Each does one step on the struct and nothing else. */
+/* struct obs_view's shared side of the views (#1933, #6149). The view
+ * functions moved to obs-view-api.c, which the Rust port (obs-core's view
+ * module) replaces. struct obs_view stays here, embedded in struct
+ * obs_canvas. The mutex, the video mixes list and the appended state slot are
+ * shared by both builds; the channel and type accessors are the C reference's
+ * obs-view-state.c and, in the hybrid, Rust exports over ViewState. Each
+ * helper does one step on the struct and nothing else. */
 
 size_t obs_view_struct_size(void)
 {
@@ -50,29 +51,11 @@ void obs_view_unlock(struct obs_view *view)
 	pthread_mutex_unlock(&view->channels_mutex);
 }
 
-enum view_type obs_view_get_type(const struct obs_view *view)
+/* The appended state slot. The hybrid stores a Box<ViewState> here; the C
+ * reference leaves it NULL and keeps its own channels and type fields. */
+void **obs_view_state_ref(struct obs_view *view)
 {
-	return view->type;
-}
-
-void obs_view_set_type(struct obs_view *view, enum view_type type)
-{
-	view->type = type;
-}
-
-obs_source_t *obs_view_channel(const struct obs_view *view, size_t channel)
-{
-	return view->channels[channel];
-}
-
-void obs_view_set_channel(struct obs_view *view, size_t channel, obs_source_t *source)
-{
-	view->channels[channel] = source;
-}
-
-void obs_view_clear_channels(struct obs_view *view)
-{
-	memset(view->channels, 0, sizeof(view->channels));
+	return &view->state;
 }
 
 bool obs_view_source_removed(const obs_source_t *source)

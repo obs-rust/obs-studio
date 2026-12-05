@@ -28,15 +28,15 @@ void obs_canvas_set_channel(obs_canvas_t *canvas, uint32_t channel, obs_source_t
 
 	struct obs_view *view = &canvas->view;
 
-	pthread_mutex_lock(&view->channels_mutex);
+	obs_view_lock(view);
 
 	source = obs_source_get_ref(source);
 
-	obs_source_t *prev_source = view->channels[channel];
+	obs_source_t *prev_source = obs_view_channel(view, channel);
 
 	if (source == prev_source) {
 		obs_source_release(source);
-		pthread_mutex_unlock(&view->channels_mutex);
+		obs_view_unlock(view);
 		return;
 	}
 
@@ -53,16 +53,16 @@ void obs_canvas_set_channel(obs_canvas_t *canvas, uint32_t channel, obs_source_t
 	/* For some reason the original implementation allows overriding the source from the callback,
 	 * so just in case support that here as well. This isn't used anywhere in OBS itself. */
 	calldata_get_ptr(&params, "source", &source);
-	view->channels[channel] = source;
+	obs_view_set_channel(view, channel, source);
 
 	calldata_free(&params);
-	pthread_mutex_unlock(&view->channels_mutex);
+	obs_view_unlock(view);
 
 	if (source)
-		obs_source_activate(source, view->type);
+		obs_source_activate(source, obs_view_get_type(view));
 
 	if (prev_source) {
-		obs_source_deactivate(prev_source, view->type);
+		obs_source_deactivate(prev_source, obs_view_get_type(view));
 		obs_source_release(prev_source);
 	}
 }

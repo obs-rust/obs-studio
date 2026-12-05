@@ -813,10 +813,14 @@ void obs_main_view_free(struct obs_view *view)
 		return;
 
 	for (size_t i = 0; i < MAX_CHANNELS; i++)
-		obs_source_release(view->channels[i]);
+		obs_source_release(obs_view_channel(view, i));
 
-	memset(view->channels, 0, sizeof(view->channels));
-	pthread_mutex_destroy(&view->channels_mutex);
+	obs_view_clear_channels(view);
+	obs_view_mutex_destroy(view);
+	/* The hybrid's ViewState is Rust-owned (#6149): free it here too, so a
+	 * caller that bfree()s the main view after this cannot leak or dangle
+	 * it. The C reference has no state and frees nothing. */
+	obs_view_state_free(view);
 }
 
 #define FREE_OBS_HASH_TABLE(handle, table, type)                                     \

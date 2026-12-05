@@ -24,15 +24,13 @@
 //! [`LOCK`].
 
 use std::ffi::{c_char, c_int, c_void};
-use std::sync::Mutex;
 
+use super::view_parity::LOCK;
 use obs_c_oracle::audio_callback::{self as c, CoreInit, SourceInit};
 use obs_core::audio_render::{SOURCE_AUDIO, SOURCE_COMPOSITE, TYPE_INPUT};
 use obs_core::ffi::audio_callback::{self as rs, Blog, Calls, EnumProc};
 use obs_core::ffi::audio_mix::audio_output_data;
 use proptest::prelude::*;
-
-static LOCK: Mutex<()> = Mutex::new(());
 
 const RATE: u32 = 48_000;
 const START: u64 = 10_000_000_000;
