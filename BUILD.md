@@ -333,6 +333,25 @@ covers the files outside those crates that their build scripts read. On a hit,
 libobs links the cached archive with Corrosion's link libraries and cargo
 does not run.
 
+## Building against a system CEF
+
+Our packages bundle the CEF branch `CMakePresets.json` pins for each
+platform (`dependencies.cef`). A distribution package can build obs-browser
+against the distribution's own CEF instead, for example Arch's `cef`, but CI
+never tests that version. Configure checks it after obs-browser's
+`find_package(CEF)` (`cmake/cef-version.cmake`, #3834):
+
+- The pinned branch configures without a message.
+- Any other CEF older than 154.0.34 fails configure. 152.0.6 compiles but
+  hangs in `CefInitialize()` (#3833); 154.0.34 is the oldest system CEF seen
+  working. Configure with `-DENABLE_BROWSER=OFF` to build without obs-browser.
+- Any other CEF at or above 154.0.34 configures with a warning that it is not
+  tested. The pinned CEF stays the recommended choice.
+
+The minimum is about function only: it does not say that a CEF version still
+gets security updates. Review it (`OBS_CEF_MINIMUM_VERSION`) when the pin
+changes, or when a newer CEF turns out to be incompatible.
+
 ## Verifying a change
 
 - Linux: `./unittest` and the local gate as usual; `./lint` runs

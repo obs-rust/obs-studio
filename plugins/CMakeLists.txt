@@ -22,6 +22,15 @@ macro(check_obs_browser)
       message(FATAL_ERROR "Required submodule 'obs-browser' not available.")
     else()
       add_core_module(obs-browser)
+      # A package built against a system CEF gets a version CI never tests
+      # (#3834): fail below the minimum, warn for anything but the pin. The
+      # submodule's find_package(CEF) set CEF_INCLUDE_DIR in its own scope.
+      if(ENABLE_BROWSER)
+        include("${CMAKE_SOURCE_DIR}/cmake/cef-version.cmake")
+        get_directory_property(obs_cef_include_dir DIRECTORY obs-browser DEFINITION CEF_INCLUDE_DIR)
+        obs_cef_platform(obs_cef_platform)
+        obs_check_cef_version("${obs_cef_include_dir}" "${CMAKE_SOURCE_DIR}/CMakePresets.json" ${obs_cef_platform})
+      endif()
       # The submodule's C++ sources include libobs/graphics/vec{2,3,4}.h and
       # libobs/util/profiler.h, whose nameless unions C4201 flags; the target is
       # defined by the submodule's own CMakeLists, so the exemption is applied
