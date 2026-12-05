@@ -190,11 +190,25 @@ long oracle_sceneitem_release_frees(void);
 long oracle_sceneitem_release_count(const obs_sceneitem_t *item);
 void oracle_sceneitem_release_free(obs_sceneitem_t *item);
 void oracle_sceneitem_release_original(obs_sceneitem_t *item);
+bool oracle_sceneitem_release_standin_is_static(unsigned n);
 
-/* Stand-in addresses outside any item: distinct, never dereferenced. */
+/* Stand-in addresses outside any item: distinct, never dereferenced. They
+ * point into static storage, so no heap item can contain one: fixed low
+ * addresses (0x10100...) could lie inside a heap item under Wine, where
+ * normalize() then rewrote the original's copy only (#6129). */
+#define RELEASE_STANDINS 8
+static unsigned char standin_storage[RELEASE_STANDINS];
+
 static void *standin(uintptr_t n)
 {
-	return (void *)(uintptr_t)(0x10000 + n * 0x100);
+	return &standin_storage[n];
+}
+
+/* Whether stand-in `n` lies in the oracle's static storage. */
+bool oracle_sceneitem_release_standin_is_static(unsigned n)
+{
+	uintptr_t address = (uintptr_t)standin(n), base = (uintptr_t)standin_storage;
+	return n < RELEASE_STANDINS && address >= base && address < base + RELEASE_STANDINS;
 }
 
 /* `fields` bits: 0 texrender, 1 show transition, 2 hide transition, 3 source,

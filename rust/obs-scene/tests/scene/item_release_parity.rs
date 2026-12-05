@@ -22,6 +22,7 @@ unsafe extern "C" {
     fn oracle_sceneitem_release_count(item: *const c_void) -> c_long;
     fn oracle_sceneitem_release_free(item: *mut c_void);
     fn oracle_sceneitem_release_original(item: *mut c_void);
+    fn oracle_sceneitem_release_standin_is_static(n: u32) -> bool;
 }
 
 /// `fields` as the oracle's: texrender, show and hide transitions, source,
@@ -34,6 +35,19 @@ fn check(initial: c_long, fill: u8, fields: u32) {
         result, 0,
         "initial={initial}, fill={fill:#x}, fields={fields:#08b}"
     );
+}
+
+/// The stand-ins the probe stores in items point into static storage, never
+/// at fixed low addresses a heap item could cover (Wine, #6129).
+#[test]
+fn standins_are_static_storage() {
+    for n in 1..=6 {
+        // SAFETY: compares addresses only.
+        assert!(
+            unsafe { oracle_sceneitem_release_standin_is_static(n) },
+            "n={n}"
+        );
+    }
 }
 
 #[test]
