@@ -1388,6 +1388,12 @@ area.
   holds the VA-API encoder's GPU device either. *Linux*, pending merge.
   Issue [#2278](https://github.com/obs-rust/obs-studio/issues/2278), upstream
   [obsproject/obs-studio#14054](https://github.com/obsproject/obs-studio/issues/14054).
+- A Windows DirectShow capture device whose audio runs at a different rate
+  (for example 44.1 kHz) no longer feeds OBS at the wrong rate or has to be
+  muted: OBS asks the device for its own audio sample rate, and the log
+  reports both rates when they differ. *Windows*, pending merge. Issue
+  [#6178](https://github.com/obs-rust/obs-studio/issues/6178), upstream
+  [obsproject/obs-studio#13867](https://github.com/obsproject/obs-studio/issues/13867).
 
 ### Audio
 

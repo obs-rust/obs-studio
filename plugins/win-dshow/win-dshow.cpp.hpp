@@ -1012,6 +1012,9 @@ bool DShowInput::UpdateAudioConfig(obs_data_t *settings)
 
 	audioConfig.mode = (AudioMode)obs_data_get_int(settings, AUDIO_OUTPUT_MODE);
 
+	const uint32_t obs_sample_rate = audio_output_get_sample_rate(obs_get_audio());
+	audioConfig.sampleRate = dshow_audio_sample_rate(obs_sample_rate);
+
 	bool success = device.SetAudioConfig(&audioConfig);
 	if (!success) {
 		obs_source_set_audio_active(source, false);
@@ -1048,10 +1051,10 @@ bool DShowInput::UpdateAudioConfig(obs_data_t *settings)
 	}
 
 	blog(LOG_INFO,
-	     "\tsample rate: %d\n"
+	     "\tsample rate: %d (OBS: %u)\n"
 	     "\tchannels: %d\n"
 	     "\taudio type: %s",
-	     audioConfig.sampleRate, audioConfig.channels, mode);
+	     audioConfig.sampleRate, obs_sample_rate, audioConfig.channels, mode);
 	return true;
 }
 
