@@ -1,0 +1,6 @@
+# graphics/graphics-image-max-size.c.h: gs_image_max_texture_size() and
+# gs_image_set_max_texture_size() are the private seam the graphics lifecycle
+# and CPU image loading share. Declared in graphics-internal.h without EXPORT,
+# so the shims stay hidden as the C reference does.
+gs_image_max_texture_size
+gs_image_set_max_texture_size

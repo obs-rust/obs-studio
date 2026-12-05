@@ -30,7 +30,6 @@
     "test/cmocka/graphics-device-queries-link-support.c",
     "test/cmocka/graphics-image-convert-link-support.c",
     "test/cmocka/graphics-image-deps-link-support.c",
-    "test/cmocka/graphics-image-max-size-link-support.c",
     "test/cmocka/graphics-indexbuffer-maintenance-link-support.c",
     "test/cmocka/graphics-preprocessor-link-support.c",
     "test/cmocka/graphics-runtime-link-support.c",

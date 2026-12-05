@@ -3,7 +3,7 @@
 add_executable(
   test_image_max_texture_size
   test_image_max_texture_size.c
-  "${CMAKE_SOURCE_DIR}/libobs/build/libobs.graphics-image-max-size+.h.c"
+  "${CMAKE_SOURCE_DIR}/libobs/build/libobs.ported-graphics-image-max-size+.h.c"
 )
 target_include_directories(
   test_image_max_texture_size

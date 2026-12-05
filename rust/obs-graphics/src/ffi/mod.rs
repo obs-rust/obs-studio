@@ -26,6 +26,7 @@ pub mod gpu_metadata;
 pub mod image_decode;
 pub mod image_file;
 pub mod image_init;
+pub mod image_max_size;
 pub mod image_orient;
 pub mod image_orientation;
 pub mod image_pq_scrgb;
