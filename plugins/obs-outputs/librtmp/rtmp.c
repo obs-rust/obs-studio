@@ -3127,6 +3127,20 @@ static const AVal av_NetStream_Publish_Start = AVC("NetStream.Publish.Start");
 static const AVal av_NetStream_Publish_Rejected = AVC("NetStream.Publish.Rejected");
 static const AVal av_NetStream_Publish_Denied = AVC("NetStream.Publish.Denied");
 static const AVal av_NetStream_Publish_BadName = AVC("NetStream.Publish.BadName");
+static const AVal av_status_level_error = AVC("error");
+
+/* Keep a failing onStatus for the output's error message. */
+static void
+SetLastStatus(RTMP *r, const AVal *code, const AVal *description)
+{
+    if (!code->av_len)
+        return;
+    if (description->av_len)
+        snprintf(r->last_status, sizeof(r->last_status), "%.*s: %.*s", code->av_len, code->av_val,
+                 description->av_len, description->av_val);
+    else
+        snprintf(r->last_status, sizeof(r->last_status), "%.*s", code->av_len, code->av_val);
+}
 
 
 /* Returns 0 for OK/Failed/error, 1 for 'Stop or Complete' */
@@ -3398,6 +3412,9 @@ HandleInvoke(RTMP *r, const char *body, unsigned int nBodySize)
         AMFProp_GetString(AMF_GetProp(&obj2, &av_description, -1), &description);
 
         RTMP_Log(RTMP_LOGDEBUG, "%s, onStatus: %s", __func__, code.av_val);
+        if (AVMATCH(&level, &av_status_level_error))
+            SetLastStatus(r, &code, &description);
+
         if (AVMATCH(&code, &av_NetStream_Failed)
                 || AVMATCH(&code, &av_NetStream_Play_Failed)
                 || AVMATCH(&code, &av_NetStream_Play_StreamNotFound)
@@ -3407,6 +3424,7 @@ HandleInvoke(RTMP *r, const char *body, unsigned int nBodySize)
                 || AVMATCH(&code, &av_NetStream_Publish_BadName))
         {
             r->m_stream_id = -1;
+            SetLastStatus(r, &code, &description);
             RTMP_Close(r);
 
             if (description.av_len)

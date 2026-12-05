@@ -454,6 +454,9 @@ extern "C"
         RTMP_LNK Link;
         int connect_time_ms;
         int last_error_code;
+        /* The server's last failing onStatus code, with its description,
+         * so the output can tell the user why the stream was rejected. */
+        char last_status[256];
 
 #ifdef CRYPTO
         TLS_CTX RTMP_TLS_ctx;

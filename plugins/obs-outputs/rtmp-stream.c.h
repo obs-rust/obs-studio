@@ -537,6 +537,22 @@ static void set_output_error(struct rtmp_stream *stream)
 		obs_output_set_last_error(stream->output, msg);
 }
 
+/* The server refused to publish, for example TikTok's
+ * NetStream.Publish.InvalidSign for a stream key from an earlier stream. */
+static void set_rejected_error(struct rtmp_stream *stream)
+{
+	const char *status = stream->rtmp.last_status;
+	if (!*status)
+		return;
+
+	warn("The server rejected the stream: %s", status);
+
+	struct dstr msg = {0};
+	dstr_printf(&msg, "%s\n\n%s", obs_module_text("StreamRejected"), status);
+	obs_output_set_last_error(stream->output, msg.array);
+	dstr_free(&msg);
+}
+
 static void dbr_add_frame(struct rtmp_stream *stream, struct dbr_frame *back)
 {
 	struct dbr_frame front;
@@ -1069,8 +1085,10 @@ static int try_connect(struct rtmp_stream *stream)
 		return OBS_OUTPUT_CONNECT_FAILED;
 	}
 
-	if (!RTMP_ConnectStream(&stream->rtmp, 0))
+	if (!RTMP_ConnectStream(&stream->rtmp, 0)) {
+		set_rejected_error(stream);
 		return OBS_OUTPUT_INVALID_STREAM;
+	}
 
 	char ip_address[INET6_ADDRSTRLEN] = {0};
 	netif_addr_to_str(&stream->rtmp.m_sb.sb_addr, ip_address, INET6_ADDRSTRLEN);

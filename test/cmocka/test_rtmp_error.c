@@ -179,6 +179,65 @@ static void unmatched_transaction_is_ignored(void **state)
 	assert_true(RTMP_IsConnected(rtmp));
 }
 
+/* An onStatus reply, as a server sends it after publish. */
+static void receive_status(RTMP *rtmp, const char *level, const char *code, const char *description)
+{
+	char body[512] = {0};
+	char *end = body + sizeof(body);
+	AVal method = AVC("onStatus");
+	AVal level_name = AVC("level");
+	AVal code_name = AVC("code");
+	AVal description_name = AVC("description");
+	AVal level_value = {(char *)level, (int)strlen(level)};
+	AVal code_value = {(char *)code, (int)strlen(code)};
+	char *p = AMF_EncodeString(body, end, &method);
+	assert_non_null(p);
+	p = AMF_EncodeNumber(p, end, 0);
+	assert_non_null(p);
+	*p++ = AMF_NULL;
+	*p++ = AMF_OBJECT;
+	p = AMF_EncodeNamedString(p, end, &level_name, &level_value);
+	assert_non_null(p);
+	p = AMF_EncodeNamedString(p, end, &code_name, &code_value);
+	assert_non_null(p);
+	if (description) {
+		AVal description_value = {(char *)description, (int)strlen(description)};
+		p = AMF_EncodeNamedString(p, end, &description_name, &description_value);
+		assert_non_null(p);
+	}
+	*p++ = 0;
+	*p++ = 0;
+	*p++ = AMF_OBJECT_END;
+	RTMPPacket packet = {0};
+	packet.m_packetType = RTMP_PACKET_TYPE_INVOKE;
+	packet.m_body = body;
+	packet.m_nBodySize = (uint32_t)(p - body);
+	RTMP_ClientPacket(rtmp, &packet);
+}
+
+/* TikTok answers publish with a stream key it doesn't accept (expired, or
+ * from an earlier stream) with a code librtmp doesn't know. */
+static void unknown_publish_error_is_kept(void **state)
+{
+	RTMP *rtmp = *state;
+	receive_status(rtmp, "error", "NetStream.Publish.InvalidSign", NULL);
+	assert_string_equal(rtmp->last_status, "NetStream.Publish.InvalidSign");
+}
+
+static void known_rejection_keeps_its_description(void **state)
+{
+	RTMP *rtmp = *state;
+	receive_status(rtmp, "error", "NetStream.Publish.BadName", "Stream key already in use");
+	assert_string_equal(rtmp->last_status, "NetStream.Publish.BadName: Stream key already in use");
+}
+
+static void publish_start_is_not_an_error(void **state)
+{
+	RTMP *rtmp = *state;
+	receive_status(rtmp, "status", "NetStream.Publish.Start", "Publishing");
+	assert_string_equal(rtmp->last_status, "");
+}
+
 int main(void)
 {
 	const struct CMUnitTest tests[] = {
@@ -191,6 +250,9 @@ int main(void)
 		cmocka_unit_test_setup_teardown(adobe_authentication_error_still_recognized, setup, teardown),
 		cmocka_unit_test_setup_teardown(llnw_authentication_error_still_recognized, setup, teardown),
 		cmocka_unit_test_setup_teardown(unmatched_transaction_is_ignored, setup, teardown),
+		cmocka_unit_test_setup_teardown(unknown_publish_error_is_kept, setup, teardown),
+		cmocka_unit_test_setup_teardown(known_rejection_keeps_its_description, setup, teardown),
+		cmocka_unit_test_setup_teardown(publish_start_is_not_an_error, setup, teardown),
 	};
 	return cmocka_run_group_tests(tests, NULL, NULL);
 }
