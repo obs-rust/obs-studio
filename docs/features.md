@@ -2727,6 +2727,11 @@ area.
   2026-12-03. Issue
   [#6115](https://github.com/obs-rust/obs-studio/issues/6115), upstream
   [obsproject/obs-studio#14149](https://github.com/obsproject/obs-studio/issues/14149).
+- A saved fullscreen projector draws after OBS restarts, including on a large
+  monitor; before, the display was created before it was ready and could stay
+  blank. *All*, 2026-12-05. Issue
+  [#6179](https://github.com/obs-rust/obs-studio/issues/6179), upstream
+  [obsproject/obs-studio#14045](https://github.com/obsproject/obs-studio/issues/14045).
 
 ### Scripting
 
