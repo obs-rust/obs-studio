@@ -22,6 +22,7 @@ target_sources(
     whip-service.h
     whip-utils.h
     whip-host.h
+    whip-link-header.h
     whip-rtp-timestamp.h
 )
 

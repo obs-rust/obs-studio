@@ -791,6 +791,7 @@ test_weak_encoder_identity
 test_weak_object_expired
 test_weak_object_identity
 test_weak_object_refs
+test_whip_link_header
 test_whip_rtp_timestamp
 test_win_crash_report_steps
 test_window_match_steps
