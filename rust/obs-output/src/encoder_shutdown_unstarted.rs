@@ -44,6 +44,25 @@ pub trait Encoder {
 
 /// `obs_encoder_shutdown_unstarted(encoder)`.
 pub fn shutdown_unstarted<E: Encoder>(encoder: &mut E) {
-    let _ = encoder;
-    todo!("#6193 GREEN")
+    if !crate::encoder_bind::locked(encoder.try_lock_outputs()) {
+        return;
+    }
+    if !crate::encoder_bind::locked(encoder.try_lock_init()) {
+        encoder.unlock_outputs();
+        return;
+    }
+
+    let mut needed = encoder.active();
+    let mut index = 0;
+    while !needed && index < encoder.output_count() {
+        needed = encoder.output_needs_encoders(index);
+        index += 1;
+    }
+
+    if crate::encoder_bind::shutdown_unstarted(encoder.initialized(), needed) {
+        encoder.shut_down();
+    }
+
+    encoder.unlock_init();
+    encoder.unlock_outputs();
 }

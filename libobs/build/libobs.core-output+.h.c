@@ -42,7 +42,7 @@
 #include "libobs/obs-encoder-set-preferred-format-fields.c.h"
 #include "libobs/obs-encoder-set-video-fields.c.h"
 #include "libobs/obs-encoder-settings-fields.c.h"
-#include "libobs/obs-encoder-shutdown-unstarted.c.h"
+#include "libobs/obs-encoder-shutdown-unstarted-fields.c.h"
 #include "libobs/obs-encoder-state-queries-fields.c.h"
 #include "libobs/obs-encoder-type-info-fields.c.h"
 #include "libobs/obs-encoder-unbind-video-fields.c.h"
