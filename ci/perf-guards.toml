@@ -135,3 +135,11 @@ require = ["write_unaligned"]
 forbid = ["copy_from_slice"]
 reason = "the C writes the I420 U and V bytes as two 16-bit stores; per-lane slice stores made uyvx_to_i420 1.35x the C after #6164 (#6195)"
 bench = "soldr cargo bench -p obs-c-oracle --bench port_comparison -- 'format/uyvx_to_'"
+
+[[guard]]
+issue = 6195
+file = "rust/obs-media-io/src/platform/format_conversion_x86.rs"
+function = "shifted_byte_mask"
+require = ["black_box"]
+reason = "the mask must stay opaque: a known 0x000000FF lets LLVM replace the mask/shift/pack chain with a longer byte-unpack/shuffle sequence, the 1.35-1.69x form (#6195)"
+bench = "soldr cargo bench -p obs-c-oracle --bench port_comparison -- 'format/uyvx_to_'"
