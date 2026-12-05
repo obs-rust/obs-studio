@@ -86,6 +86,8 @@ mod encoder_set_video;
 mod encoder_set_video_parity;
 mod encoder_settings;
 mod encoder_settings_parity;
+mod encoder_shutdown_unstarted;
+mod encoder_shutdown_unstarted_parity;
 mod encoder_size;
 mod encoder_size_parity;
 mod encoder_state_queries;

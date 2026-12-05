@@ -194,6 +194,7 @@ pub mod encoder_set_name;
 pub mod encoder_set_preferred_format;
 pub mod encoder_set_video;
 pub mod encoder_settings;
+pub mod encoder_shutdown_unstarted;
 pub mod encoder_size;
 pub mod encoder_state_queries;
 pub mod encoder_unbind_video;
