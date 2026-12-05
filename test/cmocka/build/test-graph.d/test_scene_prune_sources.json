@@ -1,0 +1,36 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_scene_prune_sources": {
+      "sources": [
+        "test/cmocka/test_scene_prune_sources.c"
+      ],
+      "libraries": [
+        "OBS::libobs",
+        "OBS::native-test-cmocka",
+        {
+          "name": "OBS::w32-pthreads",
+          "requires": "OS_WINDOWS"
+        }
+      ]
+    }
+  },
+  "tests": {
+    "test_scene_prune_sources": {
+      "target": "test_scene_prune_sources",
+      "command": [
+        "${target}"
+      ],
+      "optional_prefixes": [
+        [
+          "xvfb-run",
+          "-a",
+          "-s",
+          "-screen 0 1280x1024x24 -noreset"
+        ]
+      ],
+      "suite": "core",
+      "timeout_seconds": 30
+    }
+  }
+}
