@@ -1,0 +1,29 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_whip_link_header": {
+      "sources": [
+        "test/cmocka/test_whip_link_header.cpp"
+      ],
+      "libraries": [
+        "OBS::native-test-cmocka"
+      ],
+      "includes": [
+        "plugins/obs-webrtc"
+      ],
+      "watch_inputs": [
+        "test/cmocka",
+        "plugins/obs-webrtc"
+      ]
+    }
+  },
+  "tests": {
+    "test_whip_link_header": {
+      "target": "test_whip_link_header",
+      "command": [
+        "${target}"
+      ],
+      "suite": "webrtc"
+    }
+  }
+}

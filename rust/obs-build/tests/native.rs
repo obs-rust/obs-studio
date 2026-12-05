@@ -2040,6 +2040,7 @@ fn native_test_graph_replaces_legacy_utility_definitions() {
         "test_utf8_insize0",
         "test_whip_rtp_timestamp",
         "test_whip_host_os_name",
+        "test_whip_link_header",
         "test_group_hide_transition_audio",
         "test_vlc_drain_gate",
         "test_vlc_host_path",

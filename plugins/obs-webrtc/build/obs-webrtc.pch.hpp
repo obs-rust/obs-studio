@@ -13,5 +13,6 @@
 
 /* whip-output.cpp */
 #include "whip-utils.h"
+#include "whip-link-header.h"
 
 #include <obs.hpp>

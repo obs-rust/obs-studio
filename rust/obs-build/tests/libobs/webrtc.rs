@@ -13,7 +13,7 @@ fn original_whip_clock_and_host_tests_pass_without_a_core_or_sdk() {
         output: directory.path().join("native"),
     };
     let tests = validation::build_webrtc_tests(&build, &root).unwrap();
-    assert_eq!(tests.len(), 2);
+    assert_eq!(tests.len(), 3);
     for test in tests {
         assert!(test.dependencies.is_empty());
         assert!(test.runtime.is_some());
@@ -49,6 +49,7 @@ fn original_whip_clock_and_host_tests_pass_without_a_core_or_sdk() {
         let cases = match test.name.as_str() {
             "test_whip_rtp_timestamp" => 6,
             "test_whip_host_os_name" => 2,
+            "test_whip_link_header" => 4,
             other => panic!("unexpected WHIP target {other}"),
         };
         assert!(

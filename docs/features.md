@@ -1971,6 +1971,11 @@ area.
   `Invalid preset`); OBS says which encoder it is still using. Issue
   [#6091](https://github.com/obs-rust/obs-studio/issues/6091), PR
   [#6092](https://github.com/obs-rust/obs-studio/pull/6092).
+- WHIP uses the TURN over TLS (`turns:`) servers a WHIP server offers,
+  instead of dropping them with `Invalid ICE server URL`. *All*, pending
+  merge. Issue [#6139](https://github.com/obs-rust/obs-studio/issues/6139),
+  upstream
+  [obsproject/obs-studio#14283](https://github.com/obsproject/obs-studio/issues/14283).
 
 ### Sources and filters
 
