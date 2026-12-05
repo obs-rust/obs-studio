@@ -55,11 +55,14 @@ void pulseaudio_unref(void);
  */
 bool pulseaudio_context_good(void);
 
+typedef void (*pulseaudio_context_failed_cb)(void);
+
 /**
- * Called on the mainloop thread, which must not block, when the shared
- * context fails (the server went away). Defined by pulseaudio-output.c.
+ * Register the function called when the shared context fails (the server
+ * went away), or NULL for none. It runs on the mainloop thread and must not
+ * block.
  */
-void pulseaudio_monitor_context_failed(void);
+void pulseaudio_set_context_failed_callback(pulseaudio_context_failed_cb cb);
 
 /**
  * Lock the mainloop

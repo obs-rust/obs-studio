@@ -460,7 +460,7 @@ static void handle_server_lost(void *param)
 	}
 }
 
-void pulseaudio_monitor_context_failed(void)
+static void on_context_failed(void)
 {
 	pthread_mutex_lock(&sink_event_mutex);
 	if (sink_event_queue && !server_lost_queued) {
@@ -477,6 +477,7 @@ static void sink_events_start(void)
 		sink_event_queue = os_task_queue_create();
 	pthread_mutex_unlock(&sink_event_mutex);
 
+	pulseaudio_set_context_failed_callback(on_context_failed);
 	pulseaudio_subscribe_sinks(on_sink_event, NULL);
 }
 
