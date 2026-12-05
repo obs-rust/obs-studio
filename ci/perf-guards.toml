@@ -108,3 +108,30 @@ function = "calldata_set_data"
 require = ["Calldata::in_place("]
 reason = "a set that fits edits the C buffer in place; the copy (from_copy and commit, two copies of the capacity) is only for a new stack, a heap stack that grows, or an input inside the stack"
 bench = "soldr cargo bench -p obs-c-oracle --bench port_comparison -- calldata/ (needs the callback benches of #1746)"
+
+[[guard]]
+issue = 6195
+file = "rust/obs-media-io/src/platform/format_conversion_x86.rs"
+function = "store_low32"
+require = ["write_unaligned"]
+forbid = ["copy_from_slice"]
+reason = "the C writes each packed 32-bit luma run with one unaligned store; a bounds-checked slice store per block left uyvx_to_i420 / uyvx_to_nv12 / uyvx_to_i444 at 1.30-1.69x the C after #6164 (Ryzen 9 7950X3D, MSVC /O2, 1080p)"
+bench = "soldr cargo bench -p obs-c-oracle --bench port_comparison -- 'format/uyvx_to_'"
+
+[[guard]]
+issue = 6195
+file = "rust/obs-media-io/src/platform/format_conversion_x86.rs"
+function = "store_high32"
+require = ["write_unaligned"]
+forbid = ["copy_from_slice"]
+reason = "the second luma row of each block is the same single unaligned 32-bit store in the C; a slice store here costs the same 35-75% as store_low32 (#6195)"
+bench = "soldr cargo bench -p obs-c-oracle --bench port_comparison -- 'format/uyvx_to_'"
+
+[[guard]]
+issue = 6195
+file = "rust/obs-media-io/src/platform/format_conversion_x86.rs"
+function = "pack_ch_2plane"
+require = ["write_unaligned"]
+forbid = ["copy_from_slice"]
+reason = "the C writes the I420 U and V bytes as two 16-bit stores; per-lane slice stores made uyvx_to_i420 1.35x the C after #6164 (#6195)"
+bench = "soldr cargo bench -p obs-c-oracle --bench port_comparison -- 'format/uyvx_to_'"

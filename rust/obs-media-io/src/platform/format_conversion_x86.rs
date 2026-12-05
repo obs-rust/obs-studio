@@ -38,6 +38,7 @@ fn load(line: &[u8], at: usize) -> __m128i {
 }
 
 /// Stores the low 32 bits of `value` at `out[at..at + 4]`, native order.
+// PERF GUARD #6195: see ci/perf-guards.toml.
 #[inline]
 fn store_low32(out: &mut [u8], at: usize, value: __m128i) {
     // SAFETY: SSE2 is part of the x86_64 baseline.
@@ -46,6 +47,7 @@ fn store_low32(out: &mut [u8], at: usize, value: __m128i) {
 }
 
 /// Stores the second 32 bits of `value` at `out[at..at + 4]`.
+// PERF GUARD #6195: see ci/perf-guards.toml.
 #[inline]
 fn store_high32(out: &mut [u8], at: usize, value: __m128i) {
     // SAFETY: SSE2 is part of the x86_64 baseline.
@@ -123,6 +125,7 @@ fn pack_ch_1plane(chroma: &mut [u8], pos: usize, line1: __m128i, line2: __m128i,
 }
 
 /// The C `pack_ch_2plane`: the two chroma bytes the I420 planes take.
+// PERF GUARD #6195: see ci/perf-guards.toml.
 #[inline]
 fn pack_ch_2plane(
     u: &mut [u8],
