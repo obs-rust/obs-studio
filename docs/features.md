@@ -1988,6 +1988,10 @@ area.
   merge. Issue [#6139](https://github.com/obs-rust/obs-studio/issues/6139),
   upstream
   [obsproject/obs-studio#14283](https://github.com/obsproject/obs-studio/issues/14283).
+- When a streaming server rejects the stream (for example TikTok after a
+  stale stream key), the output error now gives the server's reason and says
+  to check the stream key, instead of failing without one. *All*, pending
+  merge. Issue [#6158](https://github.com/obs-rust/obs-studio/issues/6158).
 
 ### Sources and filters
 
