@@ -73,13 +73,15 @@ bool devices_match(const char *id1, const char *id2)
 /**
  * context status change callback
  *
- * @todo this is currently a noop, we want to reconnect here if the connection
- *       is lost ...
+ * A failed context means the server is gone (it restarted or crashed): the
+ * monitoring code reconnects (obs-rust/obs-studio#6146).
  */
 static void pulseaudio_context_state_changed(pa_context *c, void *userdata)
 {
 	UNUSED_PARAMETER(userdata);
-	UNUSED_PARAMETER(c);
+
+	if (pa_context_get_state(c) == PA_CONTEXT_FAILED)
+		pulseaudio_monitor_context_failed();
 
 	pulseaudio_signal(0);
 }
@@ -139,8 +141,15 @@ static int_fast32_t pulseaudio_context_ready(void)
 		return -1;
 	}
 
-	while (pa_context_get_state(pulseaudio_context) != PA_CONTEXT_READY)
+	/* A context can fail while it connects (the server went away again). */
+	pa_context_state_t state;
+	while ((state = pa_context_get_state(pulseaudio_context)) != PA_CONTEXT_READY) {
+		if (!PA_CONTEXT_IS_GOOD(state)) {
+			pulseaudio_unlock();
+			return -1;
+		}
 		pulseaudio_wait();
+	}
 
 	pulseaudio_unlock();
 	return 0;
@@ -184,6 +193,21 @@ void pulseaudio_unref(void)
 	}
 
 	pthread_mutex_unlock(&pulseaudio_mutex);
+}
+
+bool pulseaudio_context_good(void)
+{
+	pthread_mutex_lock(&pulseaudio_mutex);
+
+	bool good = false;
+	if (pulseaudio_mainloop && pulseaudio_context) {
+		pulseaudio_lock();
+		good = PA_CONTEXT_IS_GOOD(pa_context_get_state(pulseaudio_context));
+		pulseaudio_unlock();
+	}
+
+	pthread_mutex_unlock(&pulseaudio_mutex);
+	return good;
 }
 
 void pulseaudio_lock(void)

@@ -47,6 +47,17 @@ struct sink_event {
 	uint32_t idx;
 };
 
+/* The server went away (obs-rust/obs-studio#6146): its context failed, and
+ * every monitoring stream and the sink subscription went with it. A failure
+ * queues one reconnect pass, which resets every monitor; resetting rebuilds
+ * the context. While the server is still down the new context fails too and
+ * queues the next pass, each one waiting longer. */
+#define SERVER_LOST_FIRST_DELAY_MS 250
+#define SERVER_LOST_MAX_DELAY_MS 8000
+#define SERVER_LOST_SLEEP_MS 50
+static bool server_lost_queued = false;
+static uint32_t server_lost_delay_ms = SERVER_LOST_FIRST_DELAY_MS;
+
 static void sink_events_start(void);
 
 static uint64_t bytes_per_sec(const struct audio_monitor *data)
@@ -411,6 +422,54 @@ static void on_sink_event(pa_context *c, pa_subscription_event_type_t t, uint32_
 	pthread_mutex_unlock(&sink_event_mutex);
 }
 
+static bool sink_events_stopped(void)
+{
+	pthread_mutex_lock(&sink_event_mutex);
+	bool stopped = sink_event_queue == NULL;
+	pthread_mutex_unlock(&sink_event_mutex);
+	return stopped;
+}
+
+/* Runs on the sink event queue. */
+static void handle_server_lost(void *param)
+{
+	UNUSED_PARAMETER(param);
+
+	/* Short sleeps, so that stopping the queue does not wait for the delay. */
+	for (uint32_t waited = 0; waited < server_lost_delay_ms; waited += SERVER_LOST_SLEEP_MS) {
+		if (sink_events_stopped())
+			return;
+		os_sleep_ms(SERVER_LOST_SLEEP_MS);
+	}
+	if (sink_events_stopped())
+		return;
+
+	pthread_mutex_lock(&sink_event_mutex);
+	server_lost_queued = false;
+	pthread_mutex_unlock(&sink_event_mutex);
+
+	blog(LOG_INFO, "Lost the connection to the sound server, reconnecting monitoring");
+	obs_reset_audio_monitoring();
+
+	if (pulseaudio_context_good()) {
+		server_lost_delay_ms = SERVER_LOST_FIRST_DELAY_MS;
+	} else {
+		server_lost_delay_ms *= 2;
+		if (server_lost_delay_ms > SERVER_LOST_MAX_DELAY_MS)
+			server_lost_delay_ms = SERVER_LOST_MAX_DELAY_MS;
+	}
+}
+
+void pulseaudio_monitor_context_failed(void)
+{
+	pthread_mutex_lock(&sink_event_mutex);
+	if (sink_event_queue && !server_lost_queued) {
+		server_lost_queued = true;
+		os_task_queue_queue_task(sink_event_queue, handle_server_lost, NULL);
+	}
+	pthread_mutex_unlock(&sink_event_mutex);
+}
+
 static void sink_events_start(void)
 {
 	pthread_mutex_lock(&sink_event_mutex);
@@ -429,6 +488,12 @@ static void sink_events_stop(void)
 	pthread_mutex_unlock(&sink_event_mutex);
 
 	os_task_queue_destroy(queue);
+
+	/* A pass that never ran must not keep the next queue from getting one. */
+	pthread_mutex_lock(&sink_event_mutex);
+	server_lost_queued = false;
+	server_lost_delay_ms = SERVER_LOST_FIRST_DELAY_MS;
+	pthread_mutex_unlock(&sink_event_mutex);
 }
 
 static void audio_monitor_init_final(struct audio_monitor *monitor)
@@ -525,6 +590,9 @@ void audio_monitor_destroy(struct audio_monitor *monitor)
 
 /* File-local macros: keep them out of the next source of a unity build. */
 #undef blog
+#undef SERVER_LOST_FIRST_DELAY_MS
+#undef SERVER_LOST_MAX_DELAY_MS
+#undef SERVER_LOST_SLEEP_MS
 
 /* File-local macros (BUILD.md): out of the next file in the unity group. */
 #undef PULSE_DATA

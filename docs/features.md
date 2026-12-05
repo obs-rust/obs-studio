@@ -1102,9 +1102,11 @@ area.
   sources reconnect automatically; the screen shows its last frame until
   capture returns. An audio source whose device comes back only after the
   server does starts once, without a second restart and audio gap a moment
-  later. *Linux*, 2026-10-10. Issues
+  later. Audio monitoring reconnects too, instead of staying silent for every
+  source until the monitoring device is changed. *Linux*, 2026-10-10. Issues
   [#108](https://github.com/obs-rust/obs-studio/issues/108),
-  [#6144](https://github.com/obs-rust/obs-studio/issues/6144), PRs
+  [#6144](https://github.com/obs-rust/obs-studio/issues/6144),
+  [#6146](https://github.com/obs-rust/obs-studio/issues/6146), PRs
   [#109](https://github.com/obs-rust/obs-studio/pull/109),
   [#6145](https://github.com/obs-rust/obs-studio/pull/6145).
 - A capture device that reports more audio buffers than OBS supports no
