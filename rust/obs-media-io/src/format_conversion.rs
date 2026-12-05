@@ -113,6 +113,82 @@ fn average(line1: &[u8], line2: &[u8], at: usize, c: usize) -> [u8; 2] {
     [avg(0), avg(8)]
 }
 
+/// The scalar body of [`compress_uyvx_to_i420`] for one pair of rows.
+///
+/// Non-x86 hosts run this directly; on x86_64 the SSE2 block path in
+/// [`crate::platform`] must produce the same bytes (#6151). It stays
+/// compiled on every host so the Tier 1 pin can run it there too.
+#[allow(dead_code, reason = "the x86_64 build dispatches to the SSE2 path")]
+pub(crate) fn compress_uyvx_to_i420_scalar(
+    line1: &[u8],
+    line2: &[u8],
+    luma: &mut [u8],
+    u_row: &mut [u8],
+    v_row: &mut [u8],
+    blocks: usize,
+    lum_stride: usize,
+) {
+    for i in 0..blocks {
+        let (pixel, block) = (i * 4, i * BLOCK_BYTES);
+        luma[pixel..pixel + 4].copy_from_slice(&channel(line1, block, UYVX_Y));
+        luma[lum_stride + pixel..lum_stride + pixel + 4]
+            .copy_from_slice(&channel(line2, block, UYVX_Y));
+        let [u01, u23] = average(line1, line2, block, UYVX_U);
+        let [v01, v23] = average(line1, line2, block, UYVX_V);
+        u_row[i * 2..i * 2 + 2].copy_from_slice(&[u01, u23]);
+        v_row[i * 2..i * 2 + 2].copy_from_slice(&[v01, v23]);
+    }
+}
+
+/// The scalar body of [`compress_uyvx_to_nv12`] for one pair of rows.
+///
+/// See [`compress_uyvx_to_i420_scalar`] for why it stays compiled everywhere.
+#[allow(dead_code, reason = "the x86_64 build dispatches to the SSE2 path")]
+pub(crate) fn compress_uyvx_to_nv12_scalar(
+    line1: &[u8],
+    line2: &[u8],
+    luma: &mut [u8],
+    chroma_row: &mut [u8],
+    blocks: usize,
+    lum_stride: usize,
+) {
+    for i in 0..blocks {
+        let (pixel, block) = (i * 4, i * BLOCK_BYTES);
+        luma[pixel..pixel + 4].copy_from_slice(&channel(line1, block, UYVX_Y));
+        luma[lum_stride + pixel..lum_stride + pixel + 4]
+            .copy_from_slice(&channel(line2, block, UYVX_Y));
+        let [u01, u23] = average(line1, line2, block, UYVX_U);
+        let [v01, v23] = average(line1, line2, block, UYVX_V);
+        chroma_row[pixel..pixel + 4].copy_from_slice(&[u01, v01, u23, v23]);
+    }
+}
+
+/// The scalar body of [`convert_uyvx_to_i444`] for one pair of rows.
+///
+/// See [`compress_uyvx_to_i420_scalar`] for why it stays compiled everywhere.
+#[allow(dead_code, reason = "the x86_64 build dispatches to the SSE2 path")]
+pub(crate) fn convert_uyvx_to_i444_scalar(
+    line1: &[u8],
+    line2: &[u8],
+    luma: &mut [u8],
+    u_row: &mut [u8],
+    v_row: &mut [u8],
+    blocks: usize,
+    stride: usize,
+) {
+    for i in 0..blocks {
+        let (pixel, block) = (i * 4, i * BLOCK_BYTES);
+        for (rows, c) in [
+            (&mut *luma, UYVX_Y),
+            (&mut *u_row, UYVX_U),
+            (&mut *v_row, UYVX_V),
+        ] {
+            rows[pixel..pixel + 4].copy_from_slice(&channel(line1, block, c));
+            rows[stride + pixel..stride + pixel + 4].copy_from_slice(&channel(line2, block, c));
+        }
+    }
+}
+
 /// Packs UYVX rows `start_y..end_y`, two at a time, into planar I420:
 /// full-size luma in `output[0]`, and U and V averaged over each 2x2 block
 /// in `output[1]` and `output[2]`.
@@ -158,17 +234,9 @@ pub fn compress_uyvx_to_i420<S, D>(
         let chroma_pos = (y >> 1).wrapping_mul(chroma_linesize) as usize;
         let u_row = u.bytes_mut(chroma_pos, blocks * 2);
         let v_row = v.bytes_mut(chroma_pos, blocks * 2);
-        for i in 0..blocks {
-            let (pixel, block) = (i * 4, i * BLOCK_BYTES);
-            let luma_at = pixel;
-            luma[luma_at..luma_at + 4].copy_from_slice(&channel(line1, block, UYVX_Y));
-            luma[lum_stride + luma_at..lum_stride + luma_at + 4]
-                .copy_from_slice(&channel(line2, block, UYVX_Y));
-            let [u01, u23] = average(line1, line2, block, UYVX_U);
-            let [v01, v23] = average(line1, line2, block, UYVX_V);
-            u_row[i * 2..i * 2 + 2].copy_from_slice(&[u01, u23]);
-            v_row[i * 2..i * 2 + 2].copy_from_slice(&[v01, v23]);
-        }
+        crate::platform::compress_uyvx_to_i420_rows(
+            line1, line2, luma, u_row, v_row, blocks, lum_stride,
+        );
         y = y.wrapping_add(2);
     }
 }
@@ -210,15 +278,9 @@ pub fn compress_uyvx_to_nv12<S, D>(
         let luma = lum.bytes_mut(lum_pos, lum_stride + bytes);
         let chroma_pos = (y >> 1).wrapping_mul(chroma_linesize) as usize;
         let chroma_row = chroma.bytes_mut(chroma_pos, blocks * 4);
-        for i in 0..blocks {
-            let (pixel, block) = (i * 4, i * BLOCK_BYTES);
-            luma[pixel..pixel + 4].copy_from_slice(&channel(line1, block, UYVX_Y));
-            luma[lum_stride + pixel..lum_stride + pixel + 4]
-                .copy_from_slice(&channel(line2, block, UYVX_Y));
-            let [u01, u23] = average(line1, line2, block, UYVX_U);
-            let [v01, v23] = average(line1, line2, block, UYVX_V);
-            chroma_row[pixel..pixel + 4].copy_from_slice(&[u01, v01, u23, v23]);
-        }
+        crate::platform::compress_uyvx_to_nv12_rows(
+            line1, line2, luma, chroma_row, blocks, lum_stride,
+        );
         y = y.wrapping_add(2);
     }
 }
@@ -260,17 +322,9 @@ pub fn convert_uyvx_to_i444<S, D>(
         let luma = lum.bytes_mut(pos, stride + bytes);
         let u_row = u.bytes_mut(pos, stride + bytes);
         let v_row = v.bytes_mut(pos, stride + bytes);
-        for i in 0..blocks {
-            let (pixel, block) = (i * 4, i * BLOCK_BYTES);
-            for (rows, c) in [
-                (&mut *luma, UYVX_Y),
-                (&mut *u_row, UYVX_U),
-                (&mut *v_row, UYVX_V),
-            ] {
-                rows[pixel..pixel + 4].copy_from_slice(&channel(line1, block, c));
-                rows[stride + pixel..stride + pixel + 4].copy_from_slice(&channel(line2, block, c));
-            }
-        }
+        crate::platform::convert_uyvx_to_i444_rows(
+            line1, line2, luma, u_row, v_row, blocks, stride,
+        );
         y = y.wrapping_add(2);
     }
 }
