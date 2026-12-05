@@ -532,7 +532,11 @@ jobs:
     name: CI Gate ✅
     if: always()
     needs: [select-mq-runner, cancel-superseded, check-format, check-format-queue, build-project, validate-data, update-documentation, tier2-setup-producer, tier2-setup-consumer, native-cache-consumer, flatpak-runtime-reuse]
-    runs-on: ${{ github.event_name == 'merge_group' && vars.FORGE_QUICK_LABELS != '' && fromJSON(vars.FORGE_QUICK_LABELS) || 'ubuntu-latest' }}
+    # forge-quick on merge groups and same-repo PRs, so the gate never waits
+    # in the hosted queue behind GitHub's concurrent-job cap. Fork PRs still
+    # get this required check, on ubuntu-latest, never on a self-hosted runner.
+    # Kill switch: unset FORGE_QUICK_LABELS.
+    runs-on: ${{ (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && vars.FORGE_QUICK_LABELS != '' && fromJSON(vars.FORGE_QUICK_LABELS) || 'ubuntu-latest' }}
     permissions:
       actions: read
       contents: read
