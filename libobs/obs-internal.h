@@ -441,21 +441,28 @@ enum view_type {
 
 struct obs_view {
 	pthread_mutex_t channels_mutex;
-	obs_source_t *channels[MAX_CHANNELS];
-	enum view_type type;
+	obs_source_t *channels[MAX_CHANNELS]; /* C-reference store; hybrid mirror */
+	enum view_type type;                  /* C-reference store; hybrid mirror */
+	void *state;                          /* appended: Rust-owned ViewState (#6149) */
 };
 
 extern bool obs_view_init(struct obs_view *view, enum view_type type);
 extern void obs_view_free(struct obs_view *view);
 
-/* Hidden accessors (obs-view.c) for obs-view-api.c and its Rust port
- * (obs-core's view module, #1933): struct obs_view, a source's removed flag
- * and the video mixes list, one step each. */
+/* Hidden accessors for obs-view-api.c and its Rust port (obs-core's view
+ * module, #1933), and the state slot appended for the Phase 6 ownership step
+ * (#6149): struct obs_view, a source's removed flag and the video mixes list,
+ * one step each. obs-view.c keeps the mutex, the mixes and the state slot
+ * (obs_view_state_ref()); the field accessors below are the reference C's
+ * obs-view-state.c or the hybrid's Rust exports, and obs_view_state_free()
+ * frees the Rust state when a view is torn down outside obs_view_free(). */
 extern size_t obs_view_struct_size(void);
 extern bool obs_view_mutex_init(struct obs_view *view);
 extern void obs_view_mutex_destroy(struct obs_view *view);
 extern void obs_view_lock(struct obs_view *view);
 extern void obs_view_unlock(struct obs_view *view);
+extern void **obs_view_state_ref(struct obs_view *view);
+extern void obs_view_state_free(struct obs_view *view);
 extern enum view_type obs_view_get_type(const struct obs_view *view);
 extern void obs_view_set_type(struct obs_view *view, enum view_type type);
 extern obs_source_t *obs_view_channel(const struct obs_view *view, size_t channel);
@@ -470,6 +477,16 @@ extern size_t obs_view_mix_count(void);
 extern struct obs_view *obs_view_mix_view(size_t i);
 extern void obs_view_mix_clear_view(size_t i);
 extern struct obs_video_info *obs_view_mix_info(size_t i);
+
+/* The legacy fields' compatibility mirror (#6149), in obs-view-mirror.c for
+ * both builds: the hybrid's accessors keep the fields in step with
+ * ViewState, and read them here for a view with no state (a stack or foreign
+ * view, or after obs_view_free). The C reference never calls them. */
+extern enum view_type obs_view_mirror_type(const struct obs_view *view);
+extern void obs_view_mirror_set_type(struct obs_view *view, enum view_type type);
+extern obs_source_t *obs_view_mirror_channel(const struct obs_view *view, size_t channel);
+extern void obs_view_mirror_set_channel(struct obs_view *view, size_t channel, obs_source_t *source);
+extern void obs_view_mirror_clear_channels(struct obs_view *view);
 
 /* ------------------------------------------------------------------------- */
 /* displays */

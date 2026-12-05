@@ -522,6 +522,12 @@ void oracle_tick_free(void *opaque)
 	struct oracle_tick_world *world = opaque;
 	struct obs_core *core = &world->core;
 
+	/* Views before sources: obs_view_free() releases the channels' sources.
+	 * Its mutex-destroy stand-in only traces, so destroy the real mutex too. */
+	for (size_t i = 0; i < world->view_len; i++) {
+		obs_view_free(&world->views[i]);
+		pthread_mutex_destroy(&world->views[i].channels_mutex);
+	}
 	for (size_t i = 0; i < world->src_len; i++) {
 		obs_source_t *source = world->src[i];
 		for (size_t ch = 0; ch < MAX_AUDIO_CHANNELS; ch++)
@@ -533,8 +539,6 @@ void oracle_tick_free(void *opaque)
 		bfree(source->context.data);
 		bfree(source);
 	}
-	for (size_t i = 0; i < world->view_len; i++)
-		pthread_mutex_destroy(&world->views[i].channels_mutex);
 	for (size_t i = 0; i < core->video.mixes.num; i++)
 		bfree(core->video.mixes.array[i]);
 	da_free(core->video.mixes);
@@ -626,15 +630,22 @@ int oracle_tick_add_view(void *opaque)
 	struct oracle_tick_world *world = opaque;
 	int view = (int)world->view_len++;
 
+	/* The original C audio tick takes the real mutex directly, and
+	 * obs_view_init's stand-in only traces it; initialise the mutex here and
+	 * let obs_view_init allocate the Rust ViewState (#6149). */
 	pthread_mutex_init(&world->views[view].channels_mutex, NULL);
+	obs_view_init(&world->views[view], AUX_VIEW);
+	world->views[view].type = AUX_VIEW;
 	return view;
 }
 
 void oracle_tick_set_channel(void *opaque, int view, uint32_t channel, int source)
 {
 	struct oracle_tick_world *world = opaque;
+	obs_source_t *channel_source = source < 0 ? NULL : world->src[source];
 
-	world->views[view].channels[channel] = source < 0 ? NULL : world->src[source];
+	world->views[view].channels[channel] = channel_source;
+	obs_view_set_channel(&world->views[view], channel, channel_source);
 }
 
 void oracle_tick_add_mix(void *opaque, int view, bool mix_audio)

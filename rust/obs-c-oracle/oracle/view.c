@@ -51,6 +51,13 @@
 #define obs_view_add2 oracle_obs_view_add2
 #define obs_view_remove oracle_obs_view_remove
 #define obs_view_enum_video_info oracle_obs_view_enum_video_info
+/* The C reference's field accessors (#6149): the hybrid exports these names
+ * from Rust over ViewState, so the oracle's own copies are renamed. */
+#define obs_view_get_type oracle_obs_view_get_type
+#define obs_view_set_type oracle_obs_view_set_type
+#define obs_view_channel oracle_obs_view_channel
+#define obs_view_set_channel oracle_obs_view_set_channel
+#define obs_view_clear_channels oracle_obs_view_clear_channels
 
 #include "obs-view-api.c.h"
 
@@ -65,6 +72,11 @@
 #undef obs_view_add2
 #undef obs_view_remove
 #undef obs_view_enum_video_info
+#undef obs_view_get_type
+#undef obs_view_set_type
+#undef obs_view_channel
+#undef obs_view_set_channel
+#undef obs_view_clear_channels
 
 #include <stddef.h>
 #include <stdint.h>
@@ -185,6 +197,31 @@ int oracle_view_type_of(struct obs_view *view)
 	return (int)view->type;
 }
 
+/* The slot in struct obs_view that holds the Rust-owned state. The hybrid's
+ * shared obs-view.c helper is the real one; here it lets the Rust shims find
+ * the state they allocate. */
+void **obs_view_state_ref(struct obs_view *view);
+void **obs_view_state_ref(struct obs_view *view)
+{
+	return &view->state;
+}
+
+/* The real struct obs_view's layout, for the Rust layout test. */
+size_t oracle_view_layout(size_t index);
+size_t oracle_view_layout(size_t index)
+{
+	const size_t layout[] = {
+		sizeof(struct obs_view),
+		_Alignof(struct obs_view),
+		offsetof(struct obs_view, channels_mutex),
+		offsetof(struct obs_view, channels),
+		offsetof(struct obs_view, type),
+		offsetof(struct obs_view, state),
+		sizeof(pthread_mutex_t),
+	};
+	return index < sizeof(layout) / sizeof(layout[0]) ? layout[index] : SIZE_MAX;
+}
+
 /* obs-view.c accessors */
 
 size_t obs_view_struct_size(void)
@@ -217,31 +254,63 @@ void obs_view_unlock(struct obs_view *view)
 	trace("unlock", NULL, 0);
 }
 
-enum view_type obs_view_get_type(const struct obs_view *view)
+/* The C reference's field accessors. The channel/type/clear steps are no
+ * longer traced: the hybrid keeps the same values in ViewState and reaches
+ * them without these calls, so tracing them on one side only would compare
+ * test instrumentation instead of behavior (the parity harness compares the
+ * resulting channel table and type after every step). */
+enum view_type oracle_obs_view_get_type(const struct obs_view *view)
 {
 	return view->type;
 }
 
-void obs_view_set_type(struct obs_view *view, enum view_type type)
+void oracle_obs_view_set_type(struct obs_view *view, enum view_type type)
 {
-	trace("type", NULL, (long long)type);
 	view->type = type;
 }
 
-obs_source_t *obs_view_channel(const struct obs_view *view, size_t channel)
+obs_source_t *oracle_obs_view_channel(const struct obs_view *view, size_t channel)
 {
 	return view->channels[channel];
 }
 
-void obs_view_set_channel(struct obs_view *view, size_t channel, obs_source_t *source)
+void oracle_obs_view_set_channel(struct obs_view *view, size_t channel, obs_source_t *source)
 {
-	trace("set", src_name(source), (long long)channel);
 	view->channels[channel] = source;
 }
 
-void obs_view_clear_channels(struct obs_view *view)
+void oracle_obs_view_clear_channels(struct obs_view *view)
 {
-	trace("clear", NULL, 0);
+	memset(view->channels, 0, sizeof(view->channels));
+}
+
+/* struct obs_view's legacy fields' compatibility mirror (#6149). The real
+ * helpers are libobs/obs-view-mirror.c.h, shared by the hybrid and the C
+ * reference; these are the same one-field steps, so a Rust shim driven through
+ * the oracle touches the real struct exactly as it does in libobs: it writes
+ * both stores, and a view with no Rust state reads the legacy fields. */
+enum view_type obs_view_mirror_type(const struct obs_view *view)
+{
+	return view->type;
+}
+
+void obs_view_mirror_set_type(struct obs_view *view, enum view_type type)
+{
+	view->type = type;
+}
+
+obs_source_t *obs_view_mirror_channel(const struct obs_view *view, size_t channel)
+{
+	return view->channels[channel];
+}
+
+void obs_view_mirror_set_channel(struct obs_view *view, size_t channel, obs_source_t *source)
+{
+	view->channels[channel] = source;
+}
+
+void obs_view_mirror_clear_channels(struct obs_view *view)
+{
 	memset(view->channels, 0, sizeof(view->channels));
 }
 

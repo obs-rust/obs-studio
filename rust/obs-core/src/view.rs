@@ -1,11 +1,15 @@
 //! Port of `libobs/obs-view-api.c.h` (#1933): a view's channel table, the
 //! activation of the sources it holds, and its video mixes.
 //!
+//! The channel table and view type are [`State`], owned here behind the
+//! `state` slot appended to `struct obs_view` (#6149); the C reference keeps
+//! the same values in legacy fields, and the hybrid mirrors them there so a
+//! view built without a state still reads and writes what it always did.
 //! `struct obs_view` stays C, embedded in `struct obs_canvas`; so do the
-//! sources and the video mixes list. The core reaches all of them through a
-//! [`Host`], one step per call, so every lock, reference and activation
-//! happens in the C's order. Handles are the C pointers as addresses; 0 is
-//! NULL.
+//! mutex, the sources and the video mixes list. The core reaches all of them
+//! through a [`Host`], one step per call, so every lock, reference and
+//! activation happens in the C's order. Handles are the C pointers as
+//! addresses; 0 is NULL.
 //!
 //! The C asserts `channel < MAX_CHANNELS` before it checks the view; release
 //! builds then return. The port has no assert: an out-of-range channel
@@ -22,6 +26,58 @@ pub const MAIN_VIEW: u32 = 1;
 /// `enum view_type` in `obs-internal.h`.
 pub const AUX_VIEW: u32 = 2;
 
+/// A view's state, behind the `state` slot appended to `struct obs_view`.
+///
+/// The C reference keeps the same channels and type in its own fields; the
+/// hybrid allocates this [`State`] with `obs_view_init` and frees it with
+/// `obs_view_free`. The mutex stays C: it is shared by both builds and is not
+/// part of this state.
+#[derive(Debug)]
+pub struct State {
+    channels: [Handle; MAX_CHANNELS],
+    view_type: u32,
+}
+
+impl Default for State {
+    fn default() -> Self {
+        Self {
+            channels: [0; MAX_CHANNELS],
+            view_type: 0,
+        }
+    }
+}
+
+impl State {
+    /// The view's `enum view_type` (`INVALID_VIEW` until `obs_view_init`).
+    pub fn view_type(&self) -> u32 {
+        self.view_type
+    }
+
+    /// Sets the view's `enum view_type`.
+    pub fn set_view_type(&mut self, view_type: u32) {
+        self.view_type = view_type;
+    }
+
+    /// The source in `channel`, 0 for an empty channel or one past
+    /// `MAX_CHANNELS` (the C's release-build check).
+    pub fn channel(&self, channel: usize) -> Handle {
+        self.channels.get(channel).copied().unwrap_or(0)
+    }
+
+    /// Stores `source` in `channel`; past `MAX_CHANNELS` does nothing, as the
+    /// C's release-build check does.
+    pub fn set_channel(&mut self, channel: usize, source: Handle) {
+        if let Some(slot) = self.channels.get_mut(channel) {
+            *slot = source;
+        }
+    }
+
+    /// `memset(view->channels, 0, ...)`.
+    pub fn clear_channels(&mut self) {
+        self.channels.fill(0);
+    }
+}
+
 /// The C steps a view takes. libobs implements them in `obs-view.c` and
 /// `obs-source.c`; the tests record them.
 pub trait Host {
@@ -32,6 +88,10 @@ pub trait Host {
     /// Initialises the channel mutex; false when `pthread_mutex_init` fails.
     fn mutex_init(&self, view: Handle) -> bool;
     fn mutex_destroy(&self, view: Handle);
+    /// Allocates the view's [`State`] behind `struct obs_view.state`.
+    fn state_init(&self, view: Handle);
+    /// Frees it; a view whose mutex never initialised has no state.
+    fn state_free(&self, view: Handle);
     fn lock(&self, view: Handle);
     fn unlock(&self, view: Handle);
     fn view_type(&self, view: Handle) -> u32;
@@ -74,6 +134,7 @@ pub fn init<H: Host>(host: &H, view: Handle, view_type: u32) -> bool {
         host.log_mutex_failed();
         return false;
     }
+    host.state_init(view);
     host.set_view_type(view, view_type);
     true
 }
@@ -103,6 +164,7 @@ pub fn free<H: Host>(host: &H, view: Handle) {
     }
     host.clear_channels(view);
     host.mutex_destroy(view);
+    host.state_free(view);
 }
 
 /// `obs_view_destroy`: [`free`], then the allocation.

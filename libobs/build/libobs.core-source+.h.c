@@ -180,5 +180,6 @@
 #include "libobs/obs-texture-metadata-fields.c.h"
 #include "libobs/obs-timer-dispatch-fields.c.h"
 #include "libobs/obs-timer-range-dispatch-fields.c.h"
+#include "libobs/obs-view-mirror.c.h"
 #include "libobs/obs-view.c.h"
 #include "libobs/obs-voltexture-metadata-fields.c.h"
