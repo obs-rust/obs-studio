@@ -1,8 +1,7 @@
 /* Test-only oracle for libobs/media-io/video-io.c. The exported names are
  * renamed oracle_* around the include so they do not collide with the Rust
- * shims. profile_store_name and obs_get_profiler_name_store stay public
- * after the include: weak on Unix, where the audio oracle's strong copies
- * win, and strong on Windows, where the audio oracle is not built.
+ * shims. profile_store_name stays public after the include: weak on Unix,
+ * strong on Windows, where the audio oracle is not built.
  *
  * video_scaler_* is one stub for this file and for the Rust shim. libobs
  * still calls the real FFmpeg scaler; this stand-in is cargo-test only.
@@ -80,24 +79,18 @@ profiler_name_store_t *oracle_vio_obs_get_profiler_name_store(void)
 	return NULL;
 }
 
-/* Strong on every Windows target: the audio oracle (the Unix copy) is not
- * built there, and MinGW drops weak-only definitions from static archives
- * (#291). */
+/* Strong on every Windows target: MinGW drops weak-only definitions from
+ * static archives (#291). */
 #if defined(_WIN32)
 #define VIO_STUB
 #else
 #define VIO_STUB __attribute__((weak))
 #endif
 
-VIO_STUB
-/* Test-only exports called from Rust over FFI. */
-profiler_name_store_t *obs_get_profiler_name_store(void);
+/* Test-only export called from Rust over FFI. obs_get_profiler_name_store is
+ * the obs-core Rust shim now, so its fallback lives in its own member
+ * (profiler_name_store_stub.c), pulled only by test links without obs-core. */
 const char *profile_store_name(profiler_name_store_t *store, const char *format, ...);
-
-profiler_name_store_t *obs_get_profiler_name_store(void)
-{
-	return NULL;
-}
 
 VIO_STUB
 const char *profile_store_name(profiler_name_store_t *store, const char *format, ...)

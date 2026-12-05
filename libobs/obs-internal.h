@@ -876,6 +876,9 @@ extern struct obs_core *const *obs_core_initialized_field(void);
 /* Address of the OBS_VERSION global, for the Rust obs_get_version_string. */
 extern const char *const *obs_version_string_field(void);
 
+/* Address of the global profiler name store field; the core keeps ownership. */
+extern profiler_name_store_t *const *obs_core_profiler_name_store_field(void);
+
 /* Private field-pointer seam: core initialization remains a caller precondition. */
 extern char *const *obs_core_global_locale_field(void);
 extern signal_handler_t *const *obs_core_global_signals_field(void);

@@ -81,6 +81,7 @@ pub mod object_ref;
 pub mod object_validity_query;
 pub mod output_protocol_registry;
 pub mod private_data;
+pub mod profiler_name_store;
 pub mod raw_audio_add;
 pub mod raw_audio_remove;
 pub mod raw_video_callbacks;
