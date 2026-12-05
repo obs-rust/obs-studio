@@ -1,0 +1,3 @@
+# obs_reset_video() calls both; declared in obs-internal.h, not EXPORT in C.
+obs_encoder_unbind_video
+obs_encoder_rebind_video
