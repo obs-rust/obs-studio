@@ -92,6 +92,17 @@ int main(int argc, char **argv)
 		if (mode == "existing") {
 			write(destination / "global.ini", "existing Rust");
 		}
+		// CEF leaves these in plugin_config/obs-browser: two dangling links and
+		// one to a socket in the temp directory (/dev/null, a device that is
+		// neither a file nor a directory, stands in for it here).
+		const auto browser = source / "plugin_config/obs-browser";
+		if (mode == "cef-singletons") {
+			fs::create_directories(browser);
+			fs::create_symlink("host-12345", browser / "SingletonLock");
+			fs::create_symlink("15133158860440262736", browser / "SingletonCookie");
+			fs::create_symlink("/dev/null", browser / "SingletonSocket");
+			write(browser / "Cookies", "browser cookies");
+		}
 		const auto custom = root / "custom/obs-studio/basic/scenes";
 		if (mode == "custom") {
 			write(custom / "chosen.json", "custom scene");
@@ -139,6 +150,15 @@ int main(int argc, char **argv)
 			} else {
 				require(read(destination / "basic/scenes/original.json") == "upstream scene",
 					"scene missing");
+			}
+			if (mode == "cef-singletons") {
+				require(read(destination / "plugin_config/obs-browser/Cookies") == "browser cookies",
+					"browser settings missing");
+				for (const char *name : {"SingletonLock", "SingletonCookie", "SingletonSocket"}) {
+					require(fs::symlink_status(destination / "plugin_config/obs-browser" / name)
+								.type() == fs::file_type::not_found,
+						"CEF runtime link was imported");
+				}
 			}
 			write(destination / "user.ini", "Rust changed");
 		}

@@ -24,6 +24,12 @@ inline void CopyConfigSnapshot(const std::filesystem::path &source, const std::f
 			       std::set<std::filesystem::path> &active)
 {
 	namespace fs = std::filesystem;
+	// A link that resolves to neither a file nor a directory (dangling, or a
+	// socket) is runtime state of the other app, not a setting: CEF leaves
+	// SingletonLock/SingletonCookie/SingletonSocket in plugin_config/obs-browser.
+	if (fs::is_symlink(source) && !fs::is_regular_file(source) && !fs::is_directory(source)) {
+		return;
+	}
 	const auto canonical = fs::canonical(source);
 	const auto target = fs::weakly_canonical(destination);
 	const auto relative = target.lexically_relative(canonical);
