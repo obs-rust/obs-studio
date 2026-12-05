@@ -88,6 +88,8 @@ impl Host for LibobsHost {
     fn mutex_destroy(&self, view: Handle) {
         unsafe { obs_view_mutex_destroy(p(view)) }
     }
+    fn state_init(&self, _view: Handle) {}
+    fn state_free(&self, _view: Handle) {}
     fn lock(&self, view: Handle) {
         unsafe { obs_view_lock(p(view)) }
     }

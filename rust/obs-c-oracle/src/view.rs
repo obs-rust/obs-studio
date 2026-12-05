@@ -52,5 +52,8 @@ unsafe extern "C" {
     pub fn oracle_view_mix_at(i: usize) -> *mut c_void;
     pub fn oracle_view_channel_at(view: *mut c_void, channel: usize) -> *mut c_void;
     pub fn oracle_view_type_of(view: *mut c_void) -> c_int;
+    /// `sizeof`, `_Alignof` and the offsets of `struct obs_view`: size, align,
+    /// `channels_mutex`, `channels`, `type`, `state`, then `pthread_mutex_t`.
+    pub fn oracle_view_layout(index: usize) -> usize;
     pub fn obs_view_struct_size() -> usize;
 }

@@ -185,6 +185,32 @@ int oracle_view_type_of(struct obs_view *view)
 	return (int)view->type;
 }
 
+/* The slot in struct obs_view that holds the Rust-owned state. The hybrid's
+ * shared obs-view.c helper is the real one; RED has no state field yet, so
+ * this stand-in says the view has none. */
+void **obs_view_state_ref(struct obs_view *view);
+void **obs_view_state_ref(struct obs_view *view)
+{
+	(void)view;
+	return NULL;
+}
+
+/* The real struct obs_view's layout, for the Rust layout test. */
+size_t oracle_view_layout(size_t index);
+size_t oracle_view_layout(size_t index)
+{
+	const size_t layout[] = {
+		sizeof(struct obs_view),
+		_Alignof(struct obs_view),
+		offsetof(struct obs_view, channels_mutex),
+		offsetof(struct obs_view, channels),
+		offsetof(struct obs_view, type),
+		SIZE_MAX, /* RED: no state field yet */
+		sizeof(pthread_mutex_t),
+	};
+	return index < sizeof(layout) / sizeof(layout[0]) ? layout[index] : SIZE_MAX;
+}
+
 /* obs-view.c accessors */
 
 size_t obs_view_struct_size(void)

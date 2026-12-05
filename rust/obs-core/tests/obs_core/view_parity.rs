@@ -33,6 +33,14 @@ use obs_core::ffi::view as shim;
 use obs_core::view::MAX_CHANNELS;
 use proptest::prelude::*;
 
+// The state accessors: the C reference's doubles in RED, the hybrid Rust
+// exports in GREEN. The parity harness reads a side's own state through them.
+unsafe extern "C" {
+    fn obs_view_get_type(view: *const c_void) -> u32;
+    fn obs_view_channel(view: *const c_void, channel: usize) -> *mut c_void;
+    fn obs_view_state_ref(view: *mut c_void) -> *mut *mut c_void;
+}
+
 /// The doubles' state (trace hook, mixes) is process-wide.
 pub(super) static LOCK: Mutex<()> = Mutex::new(());
 static TRACE: Mutex<Vec<String>> = Mutex::new(Vec::new());
@@ -128,6 +136,7 @@ struct Step {
     trace: Vec<String>,
     result: String,
     channels: Vec<String>,
+    view_type: i32,
     mixes: Vec<bool>,
 }
 
@@ -137,6 +146,9 @@ struct Run {
     view: *mut c_void,
     ovi: Box<[u8; 8]>,
     main: Box<[u8; 8]>,
+    /// True for the Rust side, whose channels and type live in `ViewState`;
+    /// false for the C reference's legacy fields.
+    rust: bool,
     fns: Fns,
     enum_fn: unsafe extern "C" fn(
         *mut c_void,
@@ -232,14 +244,28 @@ impl Run {
         }
     }
 
-    fn snapshot(&self) -> (Vec<String>, Vec<bool>) {
+    fn snapshot(&self) -> (Vec<String>, i32, Vec<bool>) {
         let channels = if self.view.is_null() {
             Vec::new()
         } else {
             (0..MAX_CHANNELS)
-                // SAFETY: a live view from this run.
-                .map(|i| self.name_of(unsafe { oracle_view_channel_at(self.view, i) }))
+                // SAFETY: a live view from this run, read through its own
+                // side's accessors (the C legacy fields or the Rust state).
+                .map(|i| {
+                    let source = if self.rust {
+                        unsafe { obs_view_channel(self.view.cast_const(), i) }
+                    } else {
+                        unsafe { oracle_view_channel_at(self.view, i) }
+                    };
+                    self.name_of(source)
+                })
                 .collect()
+        };
+        // SAFETY: a live view from this run.
+        let view_type = if self.rust {
+            unsafe { obs_view_get_type(self.view.cast_const()) as i32 }
+        } else {
+            unsafe { oracle_view_type_of(self.view) }
         };
         // SAFETY: the doubles' mixes list, under LOCK.
         let mixes = unsafe {
@@ -247,7 +273,7 @@ impl Run {
                 .map(|i| ptr::eq(oracle_view_mix_at(i), self.view))
                 .collect()
         };
-        (channels, mixes)
+        (channels, view_type, mixes)
     }
 }
 
@@ -261,6 +287,7 @@ fn run_side(
     ops: &[Op],
     mutex_fails: bool,
     main_mix: bool,
+    rust: bool,
 ) -> Vec<Step> {
     let mut run = Run {
         sources: NAMES
@@ -274,6 +301,7 @@ fn run_side(
         view: ptr::null_mut(),
         ovi: Box::new([0; 8]),
         main: Box::new([0; 8]),
+        rust,
         fns,
         enum_fn,
     };
@@ -288,11 +316,20 @@ fn run_side(
         oracle_view_reset(mutex_fails, main);
         take_trace();
         run.view = (run.fns.0)();
-        let (channels, mixes) = run.snapshot();
+        // The hybrid owns its state in Rust: after a successful create, the
+        // appended slot holds an allocation. (The C reference leaves it NULL
+        // and keeps its legacy fields.)
+        if rust && !run.view.is_null() {
+            let slot = obs_view_state_ref(run.view);
+            assert!(!slot.is_null(), "the view has no state slot");
+            assert!(!(*slot).is_null(), "the Rust view allocated no state");
+        }
+        let (channels, view_type, mixes) = run.snapshot();
         steps.push(Step {
             trace: take_trace(),
             result: format!("{}", run.view.is_null()),
             channels,
+            view_type,
             mixes,
         });
         oracle_view_reset(mutex_fails, main);
@@ -301,11 +338,12 @@ fn run_side(
                 continue;
             }
             let result = run.apply(op, mutex_fails);
-            let (channels, mixes) = run.snapshot();
+            let (channels, view_type, mixes) = run.snapshot();
             steps.push(Step {
                 trace: take_trace(),
                 result,
                 channels,
+                view_type,
                 mixes,
             });
         }
@@ -314,6 +352,7 @@ fn run_side(
             trace: take_trace(),
             result: "destroy".into(),
             channels: Vec::new(),
+            view_type: 0,
             mixes: Vec::new(),
         });
     }
@@ -330,6 +369,7 @@ fn compare(ops: &[Op], mutex_fails: bool, main_mix: bool) {
         ops,
         mutex_fails,
         main_mix,
+        false,
     );
     let r = run_side(
         rust_fns(),
@@ -337,6 +377,7 @@ fn compare(ops: &[Op], mutex_fails: bool, main_mix: bool) {
         ops,
         mutex_fails,
         main_mix,
+        true,
     );
     // SAFETY: as above.
     unsafe { oracle_view_set_trace(None) };
@@ -444,11 +485,37 @@ fn view_parity_init_and_free() {
             };
             assert!(!init(ptr::null_mut(), 1));
             assert!(init(view, 1));
-            assert_eq!(oracle_view_type_of(view), 1);
+            // Each side's own accessors: the C legacy fields, or the Rust
+            // state `obs_view_init` allocated in the appended slot.
+            let view_type = if side == 0 {
+                oracle_view_type_of(view)
+            } else {
+                let slot = obs_view_state_ref(view);
+                assert!(!slot.is_null());
+                assert!(!(*slot).is_null(), "obs_view_init allocated no state");
+                obs_view_get_type(view.cast_const()) as i32
+            };
+            assert_eq!(view_type, 1);
             set(view, 7, a);
+            let channel = if side == 0 {
+                oracle_view_channel_at(view, 7)
+            } else {
+                obs_view_channel(view.cast_const(), 7)
+            };
+            assert_eq!(channel, a);
             free(view);
             free(ptr::null_mut());
-            assert!(oracle_view_channel_at(view, 7).is_null());
+            let channel = if side == 0 {
+                oracle_view_channel_at(view, 7)
+            } else {
+                obs_view_channel(view.cast_const(), 7)
+            };
+            assert!(channel.is_null());
+            if side == 1 {
+                let slot = obs_view_state_ref(view);
+                assert!(!slot.is_null());
+                assert!((*slot).is_null(), "obs_view_free left the state allocated");
+            }
             traces.push(take_trace());
         }
         oracle_view_set_trace(None);
