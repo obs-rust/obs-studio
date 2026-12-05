@@ -23,7 +23,10 @@ KNOWN, a limitation of the tool or a failure an open issue tracks, is listed
 but not counted: its exit and its sanitizer reports. A KNOWN test that ran
 clean is listed too, so its entry can go.
 
-Exit status is 0, or 1 with --fail-on-findings when there is a finding.
+Exit status is 0, or 1 with --fail-on-findings when there is a finding. A
+failing run also prints one titled `::error` line to stderr naming the first
+findings, so the job's check-run says what went red (#6128); stderr rather than
+stdout, because `sanitizers_step.py` copies stdout into the step summary.
 """
 
 import re
@@ -224,6 +227,29 @@ def group(entries):
     return [(n, label, detail) for (label, detail), n in counts.items()]
 
 
+def _annotation_escape(text: str) -> str:
+    """Escape a value for a GitHub Actions ``::error`` command."""
+    return text.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+
+
+def error_annotation(tool: str, subjects: list[str], count: int) -> str:
+    """The ``::error`` line a failing triage emits, naming what it found.
+
+    The check-run is the only thing most people see; a red ``asan 🧪`` without
+    this line says nothing (#6128). ``subjects`` is one line per counted
+    finding, in the order the report lists them; ``count`` is the finding count
+    even if a future finding adds no subject line.
+    """
+    noun = "finding" if count == 1 else "findings"
+    title = f"{tool}: {count} {noun}"
+    shown = subjects[:3]
+    message = "; ".join(shown) if shown else f"{count} counted finding(s)"
+    if count > len(shown):
+        message += f"; +{count - len(shown)} more"
+    message += ". See the step summary and uploaded logs."
+    return f"::error title={_annotation_escape(title)}::{_annotation_escape(message)}"
+
+
 def main():  # noqa: C901
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
     if len(args) != 1:
@@ -232,6 +258,7 @@ def main():  # noqa: C901
     tool = next((a.split("=", 1)[1] for a in sys.argv[1:] if a.startswith("--tool=")), out.name)
     md = [f"### {tool}", ""]
     findings = 0
+    subjects = []
 
     summary = out / "tests" / "summary.txt"
     if summary.exists():
@@ -284,6 +311,9 @@ def main():  # noqa: C901
         if [n for n in clean if n not in fixed]:
             md += ["#### Known entries that ran clean", "", ", ".join(n for n in clean if n not in fixed), ""]
         findings += len(failed) + len(test_reports) + len(fixed)
+        subjects += [f"{n} exited {code}" for n, code in failed]
+        subjects += [f"{label} at {detail}" if detail else label for label, detail in test_reports]
+        subjects += [f"known {n} ran clean; drop its entry" for n in fixed]
         md += section("Unit tests with a non-zero exit", [(1, n, code) for n, code in failed])
         md += section("Sanitizer reports in unit tests", group(test_reports))
         if test_ext:
@@ -303,6 +333,7 @@ def main():  # noqa: C901
     if "(killed)" in launch:
         # A shutdown hang is an OBS finding (#462).
         findings += 1
+        subjects.append("app launch hung (killed)")
         if hang.exists():
             lines = hang.read_text(errors="replace").splitlines()
             md += ["<details><summary>Threads when it hung (gdb)</summary>", "", "```", *lines[:400], "```", "</details>", ""]
@@ -318,6 +349,7 @@ def main():  # noqa: C901
                 if OBS_FRAME.search(crash[1]):
                     items.insert(0, ("crash (" + re.sub(r".*signal \d+ \((\w+)\).*", r"\1", crash[0]) + ")", crash[1]))
             findings += len(items)
+            subjects += [f"{kind} at {loc}" if loc else kind for kind, loc in items]
             md += section("OBS memory errors and leaks", group(items))
     else:
         obs, ext = [], []
@@ -338,12 +370,16 @@ def main():  # noqa: C901
                 seen.add((kind, detail))
                 (obs if is_obs else ext).append((kind, detail))
         findings += len(obs)
+        subjects += [f"{kind} at {detail}" if detail else kind for kind, detail in obs]
         md += section("OBS findings", group(obs))
         if ext:
             md += section("External / uninstrumented (not counted)", group(ext), limit=8)
 
     print("\n".join(md))
     if findings and "--fail-on-findings" in sys.argv:
+        # stderr, not stdout: sanitizers_step.py copies stdout into the step
+        # summary, where a workflow command would be shown literally.
+        print(error_annotation(tool, subjects, findings), file=sys.stderr, flush=True)
         sys.exit(1)
 
 
