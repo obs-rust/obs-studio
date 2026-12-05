@@ -48,12 +48,31 @@ pub trait Encoder {
 /// `obs_encoder_unbind_video(encoder, videos, num)`: the video the encoder
 /// was bound to, or `None` when it was left alone.
 pub fn unbind<E: Encoder>(encoder: &mut E, videos: &[E::Video]) -> Option<E::Video> {
-    let _ = (encoder, videos);
-    todo!("#6166 GREEN")
+    if crate::encoder_audio_start::not_video(encoder.kind()) {
+        return None;
+    }
+
+    encoder.lock();
+    let bound = encoder.media().is_some_and(|media| videos.contains(&media));
+
+    let mut video = None;
+    if bound && !encoder.active() {
+        if encoder.initialized() {
+            encoder.shut_down();
+        }
+        video = encoder.media();
+        encoder.set_video(None);
+        encoder.clear_original();
+    }
+    encoder.unlock();
+    video
 }
 
 /// `obs_encoder_rebind_video(encoder, video)`.
 pub fn rebind<E: Encoder>(encoder: &mut E, video: Option<E::Video>) {
-    let _ = (encoder, video);
-    todo!("#6166 GREEN")
+    encoder.lock();
+    if encoder.media().is_none() && !encoder.initialized() && !encoder.active() {
+        encoder.set_video(video);
+    }
+    encoder.unlock();
 }
