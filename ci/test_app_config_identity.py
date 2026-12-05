@@ -209,6 +209,23 @@ class AppConfigIdentityTest(unittest.TestCase):
                     "/chosen/storage/" + ("obs-studio-rust" if rust else "obs-studio"),
                 )
 
+    def test_import_drops_the_upstream_permissions_dialog_marker(self):
+        # macOS grants permissions per app identity, so the imported marker
+        # would hide OBS-Studio-Rust's own permissions dialog (#6155).
+        source = (ROOT / "frontend/OBSApp.cpp.hpp").read_text()
+        migration = source.split("bool OBSApp::MigrateRustConfiguration()", 1)[1].split(
+            "bool OBSApp::InitGlobalConfig()", 1
+        )[0]
+        finalize = migration.split("MigrateAppConfigLocations(base, roots,", 1)[1]
+        self.assertIn(
+            'config_remove_value(isolated, "General", "MacOSPermissionsDialogLastShown")',
+            finalize,
+        )
+        self.assertLess(
+            finalize.index("MacOSPermissionsDialogLastShown"),
+            finalize.index("isolated.SaveSafe"),
+        )
+
     def test_default_migration_root_has_no_redundant_separator(self):
         source = (ROOT / "frontend/OBSApp.cpp.hpp").read_text()
         migration = source.split("bool OBSApp::MigrateRustConfiguration()", 1)[1].split(
