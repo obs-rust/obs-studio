@@ -1091,35 +1091,6 @@ void obs_output_set_service(obs_output_t *output, obs_service_t *service)
 	service->output = output;
 }
 
-void obs_output_set_preferred_size2(obs_output_t *output, uint32_t width, uint32_t height, size_t idx)
-{
-	if (!obs_output_valid(output, "obs_output_set_preferred_size2"))
-		return;
-	if (!log_flag_video(output, __func__))
-		return;
-	if (!obs_output_slots_video_slot(idx))
-		return;
-
-	if (active(output)) {
-		blog(LOG_WARNING,
-		     "output '%s': Cannot set the preferred "
-		     "resolution while the output is active",
-		     obs_output_get_name(output));
-		return;
-	}
-
-	// Used for raw video output
-	if (obs_output_slots_default_index(idx)) {
-		output->scaled_width = width;
-		output->scaled_height = height;
-	}
-
-	if (flag_encoded(output)) {
-		if (output->video_encoders[idx])
-			obs_encoder_set_scaled_size(output->video_encoders[idx], width, height);
-	}
-}
-
 /* The flags and limits obs-output-video-checks.h copies. */
 _Static_assert(OBS_OUTPUT_VIDEO_CHECKS_VIDEO == OBS_OUTPUT_VIDEO, "OBS_OUTPUT_VIDEO");
 _Static_assert(OBS_OUTPUT_VIDEO_CHECKS_AUDIO == OBS_OUTPUT_AUDIO, "OBS_OUTPUT_AUDIO");
@@ -1656,34 +1627,6 @@ bool obs_output_can_begin_data_capture(const obs_output_t *output, uint32_t flag
 	return can_begin_data_capture(output);
 }
 
-static inline bool initialize_audio_encoders(obs_output_t *output)
-{
-	for (size_t i = 0; i < MAX_OUTPUT_AUDIO_ENCODERS; i++) {
-		obs_encoder_t *audio = output->audio_encoders[i];
-
-		if (audio && !obs_encoder_initialize(audio)) {
-			obs_output_set_last_error(output, obs_encoder_get_last_error(audio));
-			return false;
-		}
-	}
-
-	return true;
-}
-
-static inline bool initialize_video_encoders(obs_output_t *output)
-{
-	for (size_t i = 0; i < MAX_OUTPUT_VIDEO_ENCODERS; i++) {
-		obs_encoder_t *video = output->video_encoders[i];
-
-		if (video && !obs_encoder_initialize(video)) {
-			obs_output_set_last_error(output, obs_encoder_get_last_error(video));
-			return false;
-		}
-	}
-
-	return true;
-}
-
 static inline void pair_encoders(obs_output_t *output)
 {
 	size_t first_venc_idx;
@@ -1712,25 +1655,6 @@ static inline void pair_encoders(obs_output_t *output)
 		pthread_mutex_unlock(&audio->init_mutex);
 	}
 	pthread_mutex_unlock(&video->init_mutex);
-}
-
-bool obs_output_initialize_encoders(obs_output_t *output, uint32_t flags)
-{
-	UNUSED_PARAMETER(flags);
-
-	if (!obs_output_valid(output, "obs_output_initialize_encoders"))
-		return false;
-	if (!log_flag_encoded(output, __func__, false))
-		return false;
-	if (active(output))
-		return delay_active(output);
-
-	if (obs_output_start_init_video(output->info.flags) && !initialize_video_encoders(output))
-		return false;
-	if (obs_output_start_init_audio(output->info.flags) && !initialize_audio_encoders(output))
-		return false;
-
-	return true;
 }
 
 static bool begin_delayed_capture(obs_output_t *output)
