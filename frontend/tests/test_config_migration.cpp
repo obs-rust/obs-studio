@@ -5,10 +5,6 @@
 #include <stdexcept>
 #include <string>
 
-#ifndef _WIN32
-#include <sys/stat.h>
-#endif
-
 namespace fs = std::filesystem;
 
 static void write(const fs::path &path, const std::string &text)
@@ -96,19 +92,17 @@ int main(int argc, char **argv)
 		if (mode == "existing") {
 			write(destination / "global.ini", "existing Rust");
 		}
-#ifndef _WIN32
 		// CEF leaves these in plugin_config/obs-browser: two dangling links and
-		// one to a socket in the temp directory (a FIFO stands in for it here).
+		// one to a socket in the temp directory (/dev/null, a device that is
+		// neither a file nor a directory, stands in for it here).
 		const auto browser = source / "plugin_config/obs-browser";
 		if (mode == "cef-singletons") {
 			fs::create_directories(browser);
 			fs::create_symlink("host-12345", browser / "SingletonLock");
 			fs::create_symlink("15133158860440262736", browser / "SingletonCookie");
-			require(mkfifo((root / "socket").c_str(), 0600) == 0, "could not create the socket stand-in");
-			fs::create_symlink(root / "socket", browser / "SingletonSocket");
+			fs::create_symlink("/dev/null", browser / "SingletonSocket");
 			write(browser / "Cookies", "browser cookies");
 		}
-#endif
 		const auto custom = root / "custom/obs-studio/basic/scenes";
 		if (mode == "custom") {
 			write(custom / "chosen.json", "custom scene");
@@ -157,7 +151,6 @@ int main(int argc, char **argv)
 				require(read(destination / "basic/scenes/original.json") == "upstream scene",
 					"scene missing");
 			}
-#ifndef _WIN32
 			if (mode == "cef-singletons") {
 				require(read(destination / "plugin_config/obs-browser/Cookies") == "browser cookies",
 					"browser settings missing");
@@ -167,7 +160,6 @@ int main(int argc, char **argv)
 						"CEF runtime link was imported");
 				}
 			}
-#endif
 			write(destination / "user.ini", "Rust changed");
 		}
 		if (mode != "absent") {
