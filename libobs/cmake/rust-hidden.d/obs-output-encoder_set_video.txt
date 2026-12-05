@@ -1,0 +1,3 @@
+# encoder_set_video(): the video mix and rebinding paths of obs-encoder.c.h
+# call it; not EXPORT in C.
+encoder_set_video

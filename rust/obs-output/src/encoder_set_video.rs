@@ -14,6 +14,7 @@
 //!
 //! Every read and write of the encoder goes through [`Encoder`], in the
 //! original's order, so the private layout stays in C.
+use crate::encoder_bind::{divisor_override, video_timebase};
 use core::ffi::CStr;
 
 /// The type refusal.
@@ -61,12 +62,41 @@ pub trait Encoder {
 
 /// `obs_encoder_set_video(encoder, video)`.
 pub fn set_video<E: Encoder>(encoder: &mut E, video: Option<E::Video>) {
-    let _ = (encoder, video);
-    todo!("#6153 GREEN")
+    if !encoder.valid() {
+        return;
+    }
+    if crate::encoder_audio_start::not_video(encoder.kind()) {
+        encoder.warn(NOT_VIDEO);
+        return;
+    }
+    if encoder.active() {
+        encoder.warn(ACTIVE);
+        return;
+    }
+    if encoder.initialized() {
+        encoder.warn(INITIALIZED);
+        return;
+    }
+    bind(encoder, video);
 }
 
 /// `encoder_set_video(encoder, video)`.
 pub fn bind<E: Encoder>(encoder: &mut E, video: Option<E::Video>) {
-    let _ = (encoder, video);
-    todo!("#6153 GREEN")
+    if encoder.has_override() {
+        encoder.free_override();
+    }
+    if let Some(video) = video {
+        let (fps_num, fps_den) = encoder.fps(video);
+        encoder.set_media(Some(video));
+        let timebase = video_timebase(true, fps_num, fps_den);
+        encoder.set_timebase(timebase.num, timebase.den);
+        let divisor = encoder.divisor();
+        if divisor_override(divisor) {
+            encoder.create_override(video, divisor);
+        }
+    } else {
+        encoder.set_media(None);
+        let timebase = video_timebase(false, 0, 0);
+        encoder.set_timebase(timebase.num, timebase.den);
+    }
 }
