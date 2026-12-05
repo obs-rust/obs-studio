@@ -38,6 +38,7 @@
 #include "plugins/win-dshow/ffmpeg-decode.h"
 #include "plugins/win-dshow/encode-dstr.hpp"
 #include "plugins/win-dshow/dshow-rotation.h"
+#include "plugins/win-dshow/dshow-audio-rate.h"
 
 #include <algorithm>
 #include <limits>

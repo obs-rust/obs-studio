@@ -1,0 +1,27 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_dshow_audio_rate": {
+      "sources": [
+        "test/cmocka/test_dshow_audio_rate.c"
+      ],
+      "libraries": [
+        "OBS::native-test-cmocka"
+      ],
+      "includes": [
+        "plugins/win-dshow"
+      ],
+      "watch_inputs": [
+        "plugins/win-dshow/dshow-audio-rate.h"
+      ]
+    }
+  },
+  "tests": {
+    "test_dshow_audio_rate": {
+      "target": "test_dshow_audio_rate",
+      "command": [
+        "${target}"
+      ]
+    }
+  }
+}
