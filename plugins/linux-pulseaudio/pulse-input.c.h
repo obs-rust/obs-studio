@@ -465,12 +465,27 @@ static void pulse_restart_recording(struct pulse_data *data, bool after_reconnec
 }
 
 /**
- * Restart recording on the new connection after the server came back.
+ * Whether the source's stream exists and has not failed. Runs on the UI
+ * thread.
+ */
+static bool pulse_stream_running(struct pulse_data *data)
+{
+	if (!data->stream)
+		return false;
+
+	pulse_lock();
+	bool running = PA_STREAM_IS_GOOD(pa_stream_get_state(data->stream));
+	pulse_unlock();
+	return running;
+}
+
+/**
+ * Restart recording on the new connection after the server came back. A
+ * retry leaves a stream alone that its device's return started meanwhile.
  * Runs on the UI thread.
  */
-static void pulse_restart_recording_task(void *param)
+static void pulse_reconnect_restart(obs_weak_source_t *weak_source, bool retry)
 {
-	obs_weak_source_t *weak_source = param;
 	obs_source_t *source = obs_weak_source_get_source(weak_source);
 
 	obs_weak_source_release(weak_source);
@@ -478,7 +493,7 @@ static void pulse_restart_recording_task(void *param)
 		return;
 
 	struct pulse_data *data = obs_obj_get_data(source);
-	if (data) {
+	if (data && !(retry && pulse_stream_running(data))) {
 		data->reconnected = true;
 		pulse_restart_recording(data, true);
 	}
@@ -486,12 +501,22 @@ static void pulse_restart_recording_task(void *param)
 	obs_source_release(source);
 }
 
+static void pulse_restart_recording_task(void *param)
+{
+	pulse_reconnect_restart(param, false);
+}
+
+static void pulse_retry_restart_task(void *param)
+{
+	pulse_reconnect_restart(param, true);
+}
+
 /**
  * Retry timer fired; called on the pulse mainloop thread, owns a weak ref
  */
 static void pulse_retry_restart(void *userdata)
 {
-	obs_queue_task(OBS_TASK_UI, pulse_restart_recording_task, userdata, false);
+	obs_queue_task(OBS_TASK_UI, pulse_retry_restart_task, userdata, false);
 }
 
 /**
@@ -508,17 +533,9 @@ static void pulse_retry_stream_task(void *param)
 		return;
 
 	struct pulse_data *data = obs_obj_get_data(source);
-	if (data) {
-		/* A device that appeared meanwhile may have started it. */
-		bool running = false;
-		if (data->stream) {
-			pulse_lock();
-			running = PA_STREAM_IS_GOOD(pa_stream_get_state(data->stream));
-			pulse_unlock();
-		}
-		if (!running)
-			pulse_restart_recording(data, false);
-	}
+	/* A device that appeared meanwhile may have started it. */
+	if (data && !pulse_stream_running(data))
+		pulse_restart_recording(data, false);
 
 	obs_source_release(source);
 }
