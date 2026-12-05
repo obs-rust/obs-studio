@@ -160,13 +160,13 @@ fn plan_forced_delay_ends_the_delayed_capture() {
         ));
         // forced and delayed: end the delay, and the plugin's stop only if
         // the delay was capturing
-        assert_eq!(got.0, false);
-        assert_eq!(got.1, true);
+        assert!(!got.0);
+        assert!(got.1);
         assert_eq!(got.2, delay_capturing);
         // delay_active is still the captured value: #3739 needs it cleared,
         // which the caller does before it asks again after the plugin stop
-        assert_eq!(got.3, false);
-        assert_eq!(got.4, false);
+        assert!(!got.3);
+        assert!(!got.4);
     }
 
     // not forced: the delay is left alone and the plugin stop runs
@@ -175,11 +175,12 @@ fn plan_forced_delay_ends_the_delayed_capture() {
     ));
     assert_eq!(got, (false, false, true, false, false));
 
-    // forced without a delay: the plugin stop runs
+    // forced without a delay: the plugin stop runs, and #3739 ends the
+    // capture of an encoded output with data active and no delivered packet
     let got = flat(plan(
         false, true, true, true, false, true, false, false, true, true,
     ));
-    assert_eq!(got, (false, false, true, false, false));
+    assert_eq!(got, (false, false, true, true, false));
 }
 
 #[test]
@@ -203,12 +204,11 @@ fn plan_without_context_data_finishes_a_reconnect() {
                         false,
                     ));
                     if stopping && !force {
-                        assert_eq!(got.0, true);
+                        assert!(got.0);
                     } else {
-                        let want = !(force && delay_active);
-                        // without a context, the else-if only tests
-                        // was_reconnecting; a forced delay clears it
-                        assert_eq!(got.4, want);
+                        // without a context, the else-if tests only
+                        // was_reconnecting, which this case passes as true
+                        assert!(got.4);
                     }
                 }
             }
@@ -220,7 +220,7 @@ fn plan_without_context_data_finishes_a_reconnect() {
     let got = flat(plan(
         false, true, true, true, true, false, false, false, true, true,
     ));
-    assert_eq!(got.4, false);
+    assert!(!got.4);
 }
 
 #[test]
@@ -231,7 +231,7 @@ fn plan_with_context_data_finishes_a_reconnect_only_when_stopped_and_inactive() 
             for was_reconnecting in [false, true] {
                 let got = flat(plan(
                     stopping,
-                    false,
+                    true,
                     active,
                     true,
                     false,
@@ -253,7 +253,7 @@ fn plan_ends_the_capture_of_a_packetless_encoded_output() {
     let got = flat(plan(
         false, false, true, true, false, false, false, false, true, true,
     ));
-    assert_eq!(got.3, true);
+    assert!(got.3);
 
     // each guard alone disables it
     for (data_active, stop_encoded, delivered_packet, delay_active) in [
@@ -274,14 +274,14 @@ fn plan_ends_the_capture_of_a_packetless_encoded_output() {
             stop_encoded,
             true,
         ));
-        assert_eq!(got.3, false);
+        assert!(!got.3);
     }
 
     // no context data, no plugin stop: no end capture
     let got = flat(plan(
         false, false, true, true, false, false, false, false, true, false,
     ));
-    assert_eq!(got.3, false);
+    assert!(!got.3);
 }
 
 #[test]
@@ -293,8 +293,8 @@ fn plan_does_not_signal_stop_twice() {
     let got = flat(plan(
         true, true, true, false, false, false, false, false, true, true,
     ));
-    assert_eq!(got.3, false);
-    assert_eq!(got.4, false);
+    assert!(!got.3);
+    assert!(!got.4);
 
     // a second stop of a reconnecting output that its plugin already
     // stopped (stopping set by info.stop, output inactive) does not signal
@@ -302,7 +302,7 @@ fn plan_does_not_signal_stop_twice() {
     let got = flat(plan(
         false, true, false, false, false, false, true, true, true, true,
     ));
-    assert_eq!(got.4, false);
+    assert!(!got.4);
 }
 
 #[test]

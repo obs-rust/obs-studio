@@ -571,10 +571,11 @@ _Static_assert(OBS_OUTPUT_STOP_SERVICE == OBS_OUTPUT_SERVICE, "OBS_OUTPUT_SERVIC
 
 void obs_output_actual_stop(obs_output_t *output, bool force, uint64_t ts)
 {
-	bool call_stop = true;
+	const bool was_stopping = stopping(output);
 	bool was_reconnecting = false;
+	struct obs_output_stop_plan plan;
 
-	if (stopping(output) && !force)
+	if (was_stopping && !force)
 		return;
 
 	obs_output_pause(output, false);
@@ -588,23 +589,32 @@ void obs_output_actual_stop(obs_output_t *output, bool force, uint64_t ts)
 			pthread_join(output->reconnect_thread, NULL);
 	}
 
-	if (force) {
-		if (delay_active(output)) {
-			call_stop = delay_capturing(output);
-			os_atomic_set_bool(&output->delay_active, false);
-			os_atomic_set_bool(&output->delay_capturing, false);
-			output->stop_code = OBS_OUTPUT_SUCCESS;
-			obs_output_end_data_capture(output);
-			os_event_signal(output->stopping_event);
-		} else {
-			call_stop = true;
-		}
-	} else {
-		call_stop = true;
+	/* The route and whether the plugin's stop runs. The stopping event is
+	 * the one read before its reset, so the refusal keeps its place; the
+	 * delay flags are the values the forced stop and info.stop see. */
+	plan = obs_output_stop_plan(was_stopping, force, active(output), data_active(output), delay_active(output),
+				    delay_capturing(output), os_atomic_load_bool(&output->delivered_packet),
+				    was_reconnecting, obs_output_stop_encoded(output->info.flags),
+				    output->context.data != NULL);
+
+	if (plan.end_delay) {
+		os_atomic_set_bool(&output->delay_active, false);
+		os_atomic_set_bool(&output->delay_capturing, false);
+		output->stop_code = OBS_OUTPUT_SUCCESS;
+		obs_output_end_data_capture(output);
+		os_event_signal(output->stopping_event);
 	}
 
-	if (output->context.data && call_stop) {
+	if (output->context.data && plan.call_stop) {
 		output->info.stop(output->context.data, ts);
+
+		/* Ask again on the state the plugin's stop left: it may have ended
+		 * the capture or signalled the stop itself (#3739, #3799). `force`
+		 * and the delay-capturing flag are pinned so the plan reports the
+		 * branch where info.stop ran; its route fields are not used. */
+		plan = obs_output_stop_plan(stopping(output), true, active(output), data_active(output),
+					    delay_active(output), true, os_atomic_load_bool(&output->delivered_packet),
+					    was_reconnecting, obs_output_stop_encoded(output->info.flags), true);
 
 		/* An encoded output that never got a packet cannot finish a stop
 		 * that waits for its next packet (ffmpeg_muxer): its encoders may
@@ -616,8 +626,7 @@ void obs_output_actual_stop(obs_output_t *output, bool force, uint64_t ts)
 		 * send the stop signal again, and a handler that frees its data
 		 * on the first one (source-record before 0.5.0) runs on freed
 		 * data (#3799). */
-		if (obs_output_stop_encoded(output->info.flags) && !delay_active(output) &&
-		    !os_atomic_load_bool(&output->delivered_packet) && data_active(output))
+		if (plan.end_capture)
 			obs_output_end_data_capture(output);
 
 		/* Stopped while it waited to reconnect: its data capture ended
@@ -626,13 +635,13 @@ void obs_output_actual_stop(obs_output_t *output, bool force, uint64_t ts)
 		 * obs_output_destroy() would wait forever (#3739). Finish the
 		 * stop as for a delayed output, unless the output's stop did
 		 * (rtmp_output signals its own stop when it is not active). */
-		if (was_reconnecting && stopping(output) && !active(output)) {
+		if (plan.reconnect_finish) {
 			output->stop_code = OBS_OUTPUT_SUCCESS;
 			signal_stop(output);
 			os_event_signal(output->stopping_event);
 		}
 
-	} else if (was_reconnecting) {
+	} else if (plan.reconnect_finish) {
 		output->stop_code = OBS_OUTPUT_SUCCESS;
 		signal_stop(output);
 		os_event_signal(output->stopping_event);

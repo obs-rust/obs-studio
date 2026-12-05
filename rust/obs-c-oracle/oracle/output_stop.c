@@ -11,9 +11,11 @@
 #define obs_output_stop_service oracle_obs_output_stop_service
 #define obs_output_stop_end_delay oracle_obs_output_stop_end_delay
 #define obs_output_stop_thread_failed oracle_obs_output_stop_thread_failed
+#define obs_output_stop_plan oracle_obs_output_stop_plan
 
 #include "obs-output-stop.c.h"
 
+#undef obs_output_stop_plan
 #undef obs_output_stop_thread_failed
 #undef obs_output_stop_end_delay
 #undef obs_output_stop_service

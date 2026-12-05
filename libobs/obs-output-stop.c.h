@@ -51,3 +51,25 @@ bool obs_output_stop_thread_failed(int ret)
 {
 	return ret != 0;
 }
+
+struct obs_output_stop_plan obs_output_stop_plan(bool stopping, bool force, bool active, bool data_active,
+						 bool delay_active, bool delay_capturing, bool delivered_packet,
+						 bool was_reconnecting, bool stop_encoded, bool has_context_data)
+{
+	struct obs_output_stop_plan plan = {0};
+
+	if (stopping && !force) {
+		plan.refuse = true;
+		return plan;
+	}
+
+	plan.end_delay = force && delay_active;
+	plan.call_stop = plan.end_delay ? delay_capturing : true;
+	if (has_context_data && plan.call_stop) {
+		plan.end_capture = stop_encoded && !delay_active && !delivered_packet && data_active;
+		plan.reconnect_finish = was_reconnecting && stopping && !active;
+	} else if (was_reconnecting) {
+		plan.reconnect_finish = true;
+	}
+	return plan;
+}

@@ -2,6 +2,9 @@
 //! end-capture decisions of `obs-output.c`.
 //!
 //! One function per decision, each asked where the C makes it.
+//! `obs_output_actual_stop()` is the one exception: [`plan`] returns the
+//! whole [`StopPlan`], and the C asks it twice, once for the route and once
+//! after `info.stop` on the state the plugin left (#3739, #3799).
 //! `obs-output.c` keeps `obs_output_valid()`, the `context.data` and
 //! `raw_audio2` tests, every atomic load and store (`active`,
 //! `data_active`, `reconnecting`, `starting`, `delay_active`,
@@ -20,6 +23,9 @@
 //! nothing in libobs.
 //!
 //! - `obs_output_stop()`: [`encoded`] and [`delay_on`] (the delayed stop);
+//! - `obs_output_actual_stop()`: [`plan`], the [`StopPlan`] of the refusal, the
+//!   forced delayed stop, whether `info.stop` runs, the #3739 end capture
+//!   and the reconnect finish (#3799);
 //! - `end_data_capture_thread()`: [`has_video`] and [`has_audio`],
 //!   [`encoded`] (the encoders, or the raw video and audio), [`delay_on`]
 //!   (the `process_delay()` callback, and the delay cleanup), then
@@ -150,6 +156,13 @@ pub enum StopPlan {
 /// `obs_output_actual_stop()`: the plan for `stopping`, `force`, `active`,
 /// `data_active`, `delay_active`, `delay_capturing`, `delivered_packet`,
 /// `was_reconnecting`, `stop_encoded` and `has_context_data`.
+///
+/// The caller asks it twice where the C re-reads: once for the route (the
+/// refusal, the forced delayed stop, and whether `info.stop` runs) and once
+/// after `info.stop` for the end-capture and reconnect decisions, on the
+/// state the plugin left. The second ask pins `force` and `delay_capturing`
+/// because the refusal and the capture are already decided, so the plan
+/// reports the branch where `info.stop` ran; its route fields are not used.
 #[must_use]
 #[allow(clippy::too_many_arguments)]
 pub fn plan(
@@ -164,17 +177,25 @@ pub fn plan(
     stop_encoded: bool,
     has_context_data: bool,
 ) -> StopPlan {
-    let _ = (
-        stopping,
-        force,
-        active,
-        data_active,
-        delay_active,
-        delay_capturing,
-        delivered_packet,
-        was_reconnecting,
-        stop_encoded,
-        has_context_data,
-    );
-    todo!("the output stop plan")
+    if stopping && !force {
+        return StopPlan::Refuse;
+    }
+
+    let end_delay = force && delay_active;
+    let call_stop = if end_delay { delay_capturing } else { true };
+    let plugin_stop = has_context_data && call_stop;
+    let end_capture =
+        plugin_stop && stop_encoded && !delay_active && !delivered_packet && data_active;
+    let reconnect_finish = if plugin_stop {
+        was_reconnecting && stopping && !active
+    } else {
+        was_reconnecting
+    };
+
+    StopPlan::Stop {
+        end_delay,
+        call_stop,
+        end_capture,
+        reconnect_finish,
+    }
 }
