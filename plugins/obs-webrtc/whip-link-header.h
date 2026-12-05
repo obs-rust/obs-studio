@@ -49,7 +49,10 @@ static inline whip_link_ice_server whip_parse_link_header(std::string &val)
 			token = val.substr(0, pos);
 		}
 
-		if ((token.find("<stun:", 0) == 0) || (token.find("<turn:", 0) == 0)) {
+		/* turns: is TURN over TLS (RFC 7065), which libdatachannel
+		 * supports. */
+		if ((token.find("<stun:", 0) == 0) || (token.find("<turn:", 0) == 0) ||
+		    (token.find("<turns:", 0) == 0)) {
 			server.url = extractUrl(token);
 		} else if (token.find("username=") != std::string::npos) {
 			server.username = extractValue(token);
