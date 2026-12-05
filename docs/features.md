@@ -760,6 +760,12 @@ not get a line.
 
 ### Platforms and packages
 
+- **Configure checks a system CEF.** A package built against the
+  distribution's own CEF instead of the bundled one now fails configure
+  below CEF 154.0.34 (older ones compile but browser sources stay blank and
+  quit hangs) and warns that any CEF other than the pinned one is untested.
+  *All*, pending merge. Issue
+  [#3834](https://github.com/obs-rust/obs-studio/issues/3834).
 - **Signed Windows releases.** Every executable, DLL and Python module in the
   Windows release ZIP, and the MSI installer once it ships, is signed with the
   project's Azure Artifact Signing certificate; stable releases fail rather
