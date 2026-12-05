@@ -17,6 +17,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 
 #include <inttypes.h>
+#include <stdbool.h>
 #include <pulse/stream.h>
 #include <pulse/context.h>
 #include <pulse/introspect.h>
@@ -48,6 +49,20 @@ int_fast32_t pulseaudio_init(void);
  * zero the mainloop will automatically be destroyed
  */
 void pulseaudio_unref(void);
+
+/**
+ * Whether the shared context exists and is connecting or connected
+ */
+bool pulseaudio_context_good(void);
+
+typedef void (*pulseaudio_context_failed_cb)(void);
+
+/**
+ * Register the function called when the shared context fails (the server
+ * went away), or NULL for none. It runs on the mainloop thread and must not
+ * block.
+ */
+void pulseaudio_set_context_failed_callback(pulseaudio_context_failed_cb cb);
 
 /**
  * Lock the mainloop
