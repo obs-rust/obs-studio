@@ -81,6 +81,8 @@ struct API_AVAILABLE(macos(12.5)) screen_capture {
 
 bool is_screen_capture_available(void);
 
+OSType sck_get_preferred_pixel_format(void);
+
 API_AVAILABLE(macos(12.5)) void screen_capture_build_content_list(struct screen_capture *sc, bool display_capture);
 
 API_AVAILABLE(macos(12.5)) bool build_display_list(struct screen_capture *sc, obs_properties_t *props);
