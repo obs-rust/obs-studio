@@ -1,0 +1,20 @@
+[package]
+autotests = false
+name = "obs-happy-eyeballs-plugin"
+version = "0.1.0"
+description = "The Rust staticlib plugins/obs-outputs links for happy-eyeballs; see rust/README.md"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[lib]
+crate-type = ["staticlib"]
+test = false
+doctest = false
+
+[dependencies]
+obs-happy-eyeballs = { path = "../obs-happy-eyeballs" }
