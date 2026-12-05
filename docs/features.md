@@ -1100,9 +1100,13 @@ area.
   [#1366](https://github.com/obs-rust/obs-studio/pull/1366).
 - After a PipeWire restart, PipeWire screen capture and PulseAudio audio
   sources reconnect automatically; the screen shows its last frame until
-  capture returns. *Linux*, 2026-10-10. Issue
-  [#108](https://github.com/obs-rust/obs-studio/issues/108), PR
-  [#109](https://github.com/obs-rust/obs-studio/pull/109).
+  capture returns. An audio source whose device comes back only after the
+  server does starts once, without a second restart and audio gap a moment
+  later. *Linux*, 2026-10-10. Issues
+  [#108](https://github.com/obs-rust/obs-studio/issues/108),
+  [#6144](https://github.com/obs-rust/obs-studio/issues/6144), PRs
+  [#109](https://github.com/obs-rust/obs-studio/pull/109),
+  [#6145](https://github.com/obs-rust/obs-studio/pull/6145).
 - A capture device that reports more audio buffers than OBS supports no
   longer corrupts the audio frame; the extra buffers are dropped with a log
   warning. *macOS*, 2026-10-11. Issue
