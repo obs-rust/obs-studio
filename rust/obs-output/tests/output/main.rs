@@ -90,6 +90,7 @@ mod encoder_size;
 mod encoder_size_parity;
 mod encoder_state_queries;
 mod encoder_state_queries_parity;
+mod encoder_unbind_video;
 mod interleave;
 mod interleave_parity;
 mod output_active;
