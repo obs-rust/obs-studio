@@ -82,6 +82,7 @@ mod encoder_set_name;
 mod encoder_set_name_parity;
 mod encoder_set_preferred_format;
 mod encoder_set_preferred_format_parity;
+mod encoder_set_video;
 mod encoder_settings;
 mod encoder_settings_parity;
 mod encoder_size;
