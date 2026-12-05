@@ -102,6 +102,20 @@ static void free_rtmp_streams(RTMP *r)
 	r->Link.curStreamIdx = 0;
 }
 
+/* Join a connect thread that was started and not joined yet. It never
+ * detaches itself: after a failed connection it reports the failure with
+ * obs_output_signal_stop() while connecting is still true, and a plugin that
+ * releases the output from that "stop" signal (Aitum Multistream) reaches
+ * rtmp_stream_destroy() right then. Joining a thread that detached itself
+ * crashed upstream OBS in _pthread_join and froze this app's UI. */
+static void join_connect_thread(struct rtmp_stream *stream)
+{
+	if (!stream->connect_thread_joinable || pthread_equal(pthread_self(), stream->connect_thread))
+		return;
+	pthread_join(stream->connect_thread, NULL);
+	stream->connect_thread_joinable = false;
+}
+
 static void rtmp_stream_destroy(void *data)
 {
 	struct rtmp_stream *stream = data;
@@ -110,8 +124,7 @@ static void rtmp_stream_destroy(void *data)
 		pthread_join(stream->send_thread, NULL);
 
 	} else if (connecting(stream) || active(stream)) {
-		if (stream->connecting)
-			pthread_join(stream->connect_thread, NULL);
+		join_connect_thread(stream);
 
 		stream->stop_ts = 0;
 		os_event_signal(stream->stop_event);
@@ -122,6 +135,12 @@ static void rtmp_stream_destroy(void *data)
 			pthread_join(stream->send_thread, NULL);
 		}
 	}
+
+	/* A connect thread that already finished is joined here; one that
+	 * destroys its own output from the "stop" signal can't join itself. */
+	join_connect_thread(stream);
+	if (stream->connect_thread_joinable)
+		pthread_detach(stream->connect_thread);
 
 	free_rtmp_streams(&stream->rtmp);
 	RTMP_TLS_Free(&stream->rtmp);
@@ -259,8 +278,7 @@ static void rtmp_stream_stop(void *data, uint64_t ts)
 	if (stopping(stream) && ts != 0)
 		return;
 
-	if (connecting(stream))
-		pthread_join(stream->connect_thread, NULL);
+	join_connect_thread(stream);
 
 	stream->stop_ts = ts / 1000ULL;
 
@@ -1395,9 +1413,6 @@ static void *connect_thread(void *data)
 		info("Connection to %s failed: %d", stream->path.array, ret);
 	}
 
-	if (!stopping(stream))
-		pthread_detach(stream->connect_thread);
-
 	os_atomic_set_bool(&stream->connecting, false);
 	return NULL;
 }
@@ -1411,8 +1426,15 @@ static bool rtmp_stream_start(void *data)
 	if (!obs_output_initialize_encoders(stream->output, 0))
 		return false;
 
+	join_connect_thread(stream);
+
 	os_atomic_set_bool(&stream->connecting, true);
-	return pthread_create(&stream->connect_thread, NULL, connect_thread, stream) == 0;
+	if (pthread_create(&stream->connect_thread, NULL, connect_thread, stream) != 0) {
+		os_atomic_set_bool(&stream->connecting, false);
+		return false;
+	}
+	stream->connect_thread_joinable = true;
+	return true;
 }
 
 static inline bool add_packet(struct rtmp_stream *stream, struct encoder_packet *packet)

@@ -74,6 +74,9 @@ struct rtmp_stream {
 
 	volatile bool connecting;
 	pthread_t connect_thread;
+	/* Set when connect_thread is created; cleared once it is joined. The
+	 * thread never detaches itself (join_connect_thread()). */
+	bool connect_thread_joinable;
 
 	volatile bool active;
 	volatile bool disconnected;
