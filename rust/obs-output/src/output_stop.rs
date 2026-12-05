@@ -122,3 +122,59 @@ pub fn end_delay(delay_restart_refs: i64) -> bool {
 pub fn thread_failed(ret: i32) -> bool {
     ret != 0
 }
+
+/// `obs_output_actual_stop()`: the whole stop plan, from the values the C
+/// reads where it makes each decision, and the end-capture and reconnect
+/// finish it composes with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StopPlan {
+    /// `stopping && !force`: the stop returns before any side effect.
+    Refuse,
+    /// The stop goes on.
+    Stop {
+        /// `force && delay_active`: end the delayed capture first, set the
+        /// stop code to success and signal the stopping event.
+        end_delay: bool,
+        /// `call_stop`: with context data, the caller calls `info.stop`.
+        call_stop: bool,
+        /// #3739: after `info.stop`, an encoded output with no delivered
+        /// packet, no delay and its data still active ends the capture.
+        end_capture: bool,
+        /// The reconnect finish: success, `signal_stop` and the stopping
+        /// event. After `info.stop` it also needs `stopping && !active`;
+        /// without context data it only needs `was_reconnecting`.
+        reconnect_finish: bool,
+    },
+}
+
+/// `obs_output_actual_stop()`: the plan for `stopping`, `force`, `active`,
+/// `data_active`, `delay_active`, `delay_capturing`, `delivered_packet`,
+/// `was_reconnecting`, `stop_encoded` and `has_context_data`.
+#[must_use]
+#[allow(clippy::too_many_arguments)]
+pub fn plan(
+    stopping: bool,
+    force: bool,
+    active: bool,
+    data_active: bool,
+    delay_active: bool,
+    delay_capturing: bool,
+    delivered_packet: bool,
+    was_reconnecting: bool,
+    stop_encoded: bool,
+    has_context_data: bool,
+) -> StopPlan {
+    let _ = (
+        stopping,
+        force,
+        active,
+        data_active,
+        delay_active,
+        delay_capturing,
+        delivered_packet,
+        was_reconnecting,
+        stop_encoded,
+        has_context_data,
+    );
+    todo!("the output stop plan")
+}
