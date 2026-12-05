@@ -87,6 +87,10 @@ pub enum BlockError {
     /// variable specifier: `"'$1' keyword cannot be used with a function"`
     /// with the specifier.
     KeywordWithFunction(&'static CStr),
+    /// The effect parser's specifier check, at the token after a repeated
+    /// specifier: `"'$1' keyword already specified"` with the specifier, a
+    /// warning.
+    KeywordAlreadySpecified(&'static CStr),
 }
 
 impl BlockError {
@@ -105,15 +109,19 @@ impl BlockError {
                 c"'$1' keyword cannot be used with a function",
                 Some(keyword),
             ),
+            Self::KeywordAlreadySpecified(keyword) => {
+                (c"'$1' keyword already specified", Some(keyword))
+            }
         }
     }
 
     /// The `level` the C passes `cf_adderror`: `LEX_ERROR` (0), or
-    /// `LEX_WARNING` (1) for [`Self::CompileNotNecessary`].
+    /// `LEX_WARNING` (1) for [`Self::CompileNotNecessary`] and
+    /// [`Self::KeywordAlreadySpecified`].
     #[must_use]
     pub fn level(self) -> i32 {
         match self {
-            Self::CompileNotNecessary => LEX_WARNING,
+            Self::CompileNotNecessary | Self::KeywordAlreadySpecified(_) => LEX_WARNING,
             Self::Expecting(_)
             | Self::UnexpectedEof
             | Self::SyntaxError

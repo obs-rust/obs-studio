@@ -6,10 +6,13 @@
 //! the same text, file name and graphics backend name, and parses it: the
 //! oracle with the original C `ep_parse()` (on the C block, technique and
 //! parameter parsers, cf-parser inlines, lexer and preprocessor), the shim
-//! with the Rust one (on the Rust block, technique and parameter shims and
-//! obs-util's lexer). Both reach the same C specifier check, function
-//! parser and preprocessor, the same backend name stand-in, and the
-//! production compile step over the same recording graphics stand-in
+//! with the Rust one (on the Rust block, technique, parameter and function
+//! parser shims and obs-util's lexer). The oracle's specifier check and
+//! function parser are the original C (`oracle/effect_parser_funcs.c`),
+//! the shim's the Rust port (#3623), so every function either keeps is
+//! compared too. Both reach the same C preprocessor, the same backend name
+//! stand-in, and the production compile step over the same recording
+//! graphics stand-in
 //! (`oracle/effect_parser_compile_device.c`), which fails create calls and
 //! hands back error texts as the case says. The result, the backend name
 //! calls, every device call and log line in order, and everything left in

@@ -4,13 +4,13 @@
  * block, technique and parameter parsers of oracle/effect_parser_blocks.c,
  * oracle/effect_parser_passes.c and oracle/effect_parser_params.c, and on
  * the C cf-parser inlines with the C cf_adderror, cf_pass_pair, lexer and
- * preprocessor of oracle/decl.c and the C strref_cmp of oracle/lexer.c,
+ * preprocessor of oracle/decl.c, the C strref_cmp of oracle/lexer.c and the
+ * C specifier check and function parser of oracle/effect_parser_funcs.c,
  * under their oracle_* names, so the whole walk is the original C. The
  * calls the Rust shim makes under their real names go to the same code:
- * the backend name stand-in, ep_check_for_keyword() and the C function
- * parser (oracle/effect_parser_entry_links.c), and the compile step (the
- * production ep_compile, over the recording graphics stand-in of
- * oracle/effect_parser_compile_device.c). bmalloc stays the real symbol:
+ * the backend name stand-in (oracle/effect_parser_entry_links.c) and the
+ * compile step (the production ep_compile, over the recording graphics
+ * stand-in of oracle/effect_parser_compile_device.c). bmalloc stays the real symbol:
  * the Rust port and this oracle share it.
  *
  * The helpers below set up a parser and its effect (ep_init() and
@@ -23,6 +23,8 @@
 #define ep_parse_sampler_state oracle_ep_parse_sampler_state
 #define ep_parse_technique oracle_ep_parse_technique
 #define ep_parse_param oracle_ep_parse_param
+#define ep_check_for_keyword oracle_funcs_ep_check_for_keyword
+#define ep_parse_function oracle_funcs_ep_parse_function
 
 #define cf_adderror oracle_cf_adderror
 #define cf_pass_pair oracle_cf_pass_pair
