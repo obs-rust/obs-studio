@@ -1,16 +1,16 @@
 {
   "app": {
     "by_dir": {
-      "frontend": 84568,
-      "libobs": 112370,
-      "plugins": 153079,
+      "frontend": 84606,
+      "libobs": 112475,
+      "plugins": 153053,
       "shared": 15992
     },
-    "percent": 19.32,
+    "percent": 19.31,
     "ported_lines": 70717,
-    "total_lines": 366009
+    "total_lines": 366126
   },
-  "commit": "4aa7c536",
+  "commit": "0ea8b7dc",
   "date": "2026-12-05",
   "excluded": [
     "rust/obs-c-oracle/legacy/ (Tier 3 oracle copy of the original C)",
@@ -29,9 +29,9 @@
     "all": {
       "areas": {
         "core": {
-          "percent": 54.33,
+          "percent": 54.26,
           "ported_lines": 41952,
-          "total_lines": 77211
+          "total_lines": 77316
         },
         "graphics": {
           "percent": 72.86,
@@ -50,18 +50,18 @@
         }
       },
       "files": 1168,
-      "hybrid_lines": 41653,
-      "percent": 62.93,
+      "hybrid_lines": 41758,
+      "percent": 62.87,
       "ported_lines": 70717,
-      "total_lines": 112370
+      "total_lines": 112475
     },
     "hosts": {
       "linux": {
         "areas": {
           "core": {
-            "percent": 56.21,
+            "percent": 56.13,
             "ported_lines": 40599,
-            "total_lines": 72222
+            "total_lines": 72327
           },
           "graphics": {
             "percent": 73.37,
@@ -80,8 +80,8 @@
           }
         },
         "files": 1133,
-        "hybrid_lines": 37334,
-        "percent": 64.06,
+        "hybrid_lines": 37439,
+        "percent": 63.99,
         "ported_files": [
           "audio-monitoring/null/null-audio-monitoring-reference.c.h",
           "audio-monitoring/pulse/pulseaudio-monitor-format.c.h",
@@ -790,7 +790,7 @@
           "util/utf8.c.h"
         ],
         "ported_lines": 66531,
-        "total_lines": 103865
+        "total_lines": 103970
       },
       "macos": {
         "areas": {
