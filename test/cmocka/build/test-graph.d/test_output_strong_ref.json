@@ -1,0 +1,30 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_output_strong_ref": {
+      "sources": [
+        "test/cmocka/test_output_strong_ref.c"
+      ],
+      "libraries": [
+        "OBS::libobs",
+        "OBS::caption",
+        "Uthash::Uthash",
+        "SIMDe::SIMDe",
+        "OBS::native-test-cmocka",
+        {
+          "name": "OBS::w32-pthreads",
+          "requires": "OS_WINDOWS"
+        }
+      ]
+    }
+  },
+  "tests": {
+    "test_output_strong_ref": {
+      "target": "test_output_strong_ref",
+      "command": [
+        "${target}"
+      ],
+      "timeout_seconds": 30
+    }
+  }
+}
