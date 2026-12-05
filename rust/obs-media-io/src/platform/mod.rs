@@ -98,8 +98,7 @@ cfg_select! {
 
 cfg_select! {
     target_arch = "x86_64" => {
-        /// The SSE2 UYVX block kernels (#6151).
-        #[allow(unsafe_code)] // SSE2 intrinsics, baseline on x86_64; see the module docs
+        /// The SSE2 UYVX block kernels (#6151); the module allows unsafe SSE2.
         mod format_conversion_x86;
         pub(crate) use format_conversion_x86::{
             compress_uyvx_to_i420_rows, compress_uyvx_to_nv12_rows, convert_uyvx_to_i444_rows,

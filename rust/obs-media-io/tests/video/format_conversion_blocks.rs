@@ -167,9 +167,9 @@ fn four_rows() -> Vec<u8> {
 #[test]
 fn public_i420_places_row_pair_at_start_y() {
     let input = four_rows();
-    let mut lum = vec![CANARY; 4 * 8];
-    let mut u = vec![CANARY; 2 * 4];
-    let mut v = vec![CANARY; 2 * 4];
+    let mut lum = [CANARY; 4 * 8];
+    let mut u = [CANARY; 2 * 4];
+    let mut v = [CANARY; 2 * 4];
     compress_uyvx_to_i420(
         &input[..],
         32,
@@ -191,8 +191,8 @@ fn public_i420_places_row_pair_at_start_y() {
 #[test]
 fn public_nv12_places_row_pair_at_start_y() {
     let input = four_rows();
-    let mut lum = vec![CANARY; 4 * 8];
-    let mut chroma = vec![CANARY; 2 * 8];
+    let mut lum = [CANARY; 4 * 8];
+    let mut chroma = [CANARY; 2 * 8];
     compress_uyvx_to_nv12(
         &input[..],
         32,
@@ -212,9 +212,9 @@ fn public_nv12_places_row_pair_at_start_y() {
 #[test]
 fn public_i444_places_row_pair_at_start_y() {
     let input = four_rows();
-    let mut lum = vec![CANARY; 4 * 8];
-    let mut u = vec![CANARY; 4 * 8];
-    let mut v = vec![CANARY; 4 * 8];
+    let mut lum = [CANARY; 4 * 8];
+    let mut u = [CANARY; 4 * 8];
+    let mut v = [CANARY; 4 * 8];
     convert_uyvx_to_i444(
         &input[..],
         32,
