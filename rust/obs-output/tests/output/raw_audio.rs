@@ -703,7 +703,7 @@ fn master_callback(o: &mut StandIn, timestamp: u64, frames: u32) -> Option<Packe
     Some(out)
 }
 
-fn arb_start() -> impl Strategy<Value = StandIn> {
+fn arb_start() -> BoxedStrategy<StandIn> {
     (
         any::<u32>(),
         prop_oneof![Just(0u64), V - 3 * PKT..V + 3 * PKT, any::<u64>()],
@@ -745,9 +745,10 @@ fn arb_start() -> impl Strategy<Value = StandIn> {
                 ..StandIn::default()
             },
         )
+        .boxed()
 }
 
-fn arb_packets() -> impl Strategy<Value = Vec<(u64, u32)>> {
+fn arb_packets() -> BoxedStrategy<Vec<(u64, u32)>> {
     prop::collection::vec(
         (
             prop_oneof![
@@ -760,6 +761,7 @@ fn arb_packets() -> impl Strategy<Value = Vec<(u64, u32)>> {
         ),
         0..6,
     )
+    .boxed()
 }
 
 proptest! {

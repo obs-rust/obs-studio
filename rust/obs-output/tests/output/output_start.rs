@@ -1236,12 +1236,13 @@ pub(crate) enum Call {
     Flip(u8, i64),
 }
 
-pub(crate) fn step() -> impl Strategy<Value = Call> {
+pub(crate) fn step() -> BoxedStrategy<Call> {
     prop_oneof![
         3 => (0u8..7).prop_map(Call::Caller),
         2 => (0u8..16, prop_oneof![Just(0i64), Just(1), Just(-1), any::<i64>()])
             .prop_map(|(w, v)| Call::Flip(w, v)),
     ]
+    .boxed()
 }
 
 pub(crate) fn apply(s: &mut Stand, g: &Gates, c: &Call) -> Option<bool> {
@@ -1267,7 +1268,7 @@ pub(crate) fn apply(s: &mut Stand, g: &Gates, c: &Call) -> Option<bool> {
     None
 }
 
-pub(crate) fn audio_fill() -> impl Strategy<Value = AudioFill> {
+pub(crate) fn audio_fill() -> BoxedStrategy<AudioFill> {
     (
         prop_oneof![Just(FORMAT_UNKNOWN), 0..10i32, any::<i32>()],
         prop_oneof![Just(0u32), Just(48000), any::<u32>()],
@@ -1278,6 +1279,7 @@ pub(crate) fn audio_fill() -> impl Strategy<Value = AudioFill> {
             samples_per_sec,
             speakers,
         })
+        .boxed()
 }
 
 proptest! {

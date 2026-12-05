@@ -1015,7 +1015,7 @@ enum Call {
     SetActive(bool),
 }
 
-fn encoder() -> impl Strategy<Value = Option<Encoder>> {
+fn encoder() -> BoxedStrategy<Option<Encoder>> {
     prop_oneof![
         Just(None),
         Just(Some(V1)),
@@ -1025,21 +1025,23 @@ fn encoder() -> impl Strategy<Value = Option<Encoder>> {
         Just(Some(X5)),
         Just(Some(D6)),
     ]
+    .boxed()
 }
 
-fn index() -> impl Strategy<Value = usize> {
+fn index() -> BoxedStrategy<usize> {
     prop_oneof![
         4 => 0usize..12,
         1 => Just(usize::MAX),
         1 => any::<usize>(),
     ]
+    .boxed()
 }
 
-fn size() -> impl Strategy<Value = u32> {
-    prop_oneof![Just(0u32), Just(1280u32), any::<u32>()]
+fn size() -> BoxedStrategy<u32> {
+    prop_oneof![Just(0u32), Just(1280u32), any::<u32>()].boxed()
 }
 
-fn call() -> impl Strategy<Value = Call> {
+fn call() -> BoxedStrategy<Call> {
     prop_oneof![
         (encoder(), index()).prop_map(|(e, i)| Call::SetVideo(e, i)),
         (encoder(), index()).prop_map(|(e, i)| Call::SetAudio(e, i)),
@@ -1052,6 +1054,7 @@ fn call() -> impl Strategy<Value = Call> {
         (size(), size(), index()).prop_map(|(w, h, i)| Call::PreferredSize(w, h, i)),
         any::<bool>().prop_map(Call::SetActive),
     ]
+    .boxed()
 }
 
 fn apply(o: &mut StandIn, c: &Call) {

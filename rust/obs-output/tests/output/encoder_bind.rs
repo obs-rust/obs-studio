@@ -762,16 +762,17 @@ pub(crate) enum Call {
     Flip(u8, u32),
 }
 
-fn video() -> impl Strategy<Value = Video> {
+fn video() -> BoxedStrategy<Video> {
     prop_oneof![
         Just(V_NTSC),
         Just(V_60),
         Just(V_FPS0),
         (any::<u32>(), any::<u32>()).prop_map(|(fps_num, fps_den)| Video { fps_num, fps_den }),
     ]
+    .boxed()
 }
 
-pub(crate) fn call() -> impl Strategy<Value = Call> {
+pub(crate) fn call() -> BoxedStrategy<Call> {
     prop_oneof![
         proptest::option::of(video()).prop_map(Call::SetVideo),
         proptest::option::of(any::<u32>()).prop_map(Call::SetAudio),
@@ -787,6 +788,7 @@ pub(crate) fn call() -> impl Strategy<Value = Call> {
         proptest::option::of(video()).prop_map(Call::Rebind),
         (0u8..3, any::<u32>()).prop_map(|(w, v)| Call::Flip(w, v)),
     ]
+    .boxed()
 }
 
 pub(crate) fn apply(e: &mut Stand, g: &Gates, c: &Call) -> Option<Media> {
