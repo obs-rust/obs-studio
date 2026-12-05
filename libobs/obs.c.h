@@ -1210,27 +1210,6 @@ static bool obs_init(const char *locale, const char *module_config_path, profile
 	return true;
 }
 
-char *obs_find_data_file(const char *file)
-{
-	struct dstr path = {0};
-
-	/* The libobs data directory first, then each added path in order:
-	 * the first hit wins (obs_core_setup_rules_data_file_found()). */
-	char *result = find_libobs_data_file(file);
-	if (obs_core_setup_rules_data_file_found(result != NULL))
-		return result;
-
-	for (size_t i = 0; i < core_module_paths.num; ++i) {
-		if (obs_core_setup_rules_data_file_found(check_path(file, core_module_paths.array[i].array, &path)))
-			return path.array;
-	}
-
-	blog(LOG_ERROR, "Failed to find file '%s' in libobs data directory", file);
-
-	dstr_free(&path);
-	return NULL;
-}
-
 static const char *obs_startup_name = "obs_startup";
 /* The source profiler for the properties field adapters (#6085) */
 static const struct obs_settings_profiler_hook settings_profiler_hook = {source_profiler_measures_filters,
@@ -1779,18 +1758,6 @@ obs_source_t *obs_get_transition_by_name(const char *name)
 
 	pthread_mutex_unlock(&obs->data.sources_mutex);
 	return source;
-}
-
-obs_source_t *obs_get_transition_by_uuid(const char *uuid)
-{
-	obs_source_t *source = obs_get_source_by_uuid(uuid);
-
-	if (source && source->info.type == OBS_SOURCE_TYPE_TRANSITION)
-		return source;
-	else if (source)
-		obs_source_release(source);
-
-	return NULL;
 }
 
 obs_output_t *obs_get_output_by_name(const char *name)
