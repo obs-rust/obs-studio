@@ -1,0 +1,38 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_registry_by_name": {
+      "sources": [
+        "test/cmocka/test_registry_by_name.c"
+      ],
+      "libraries": [
+        "OBS::libobs",
+        "OBS::caption",
+        "Uthash::Uthash",
+        "SIMDe::SIMDe",
+        "OBS::native-test-cmocka",
+        {
+          "name": "OBS::w32-pthreads",
+          "requires": "OS_WINDOWS"
+        }
+      ]
+    }
+  },
+  "tests": {
+    "test_registry_by_name": {
+      "target": "test_registry_by_name",
+      "command": [
+        "${target}"
+      ],
+      "optional_prefixes": [
+        [
+          "xvfb-run",
+          "-a",
+          "-s",
+          "-screen 0 1280x1024x24 -noreset"
+        ]
+      ],
+      "timeout_seconds": 30
+    }
+  }
+}
