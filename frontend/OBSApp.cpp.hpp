@@ -536,6 +536,9 @@ bool OBSApp::MigrateRustConfiguration()
 				config_set_string(isolated, "Locations", key, root.u8string().c_str());
 			}
 			config_set_string(isolated, "General", "RustConfigImportedFrom", source.u8string().c_str());
+			// macOS grants permissions per app identity, and this one has none
+			// yet: show its own permissions dialog on its first start (#6155).
+			config_remove_value(isolated, "General", "MacOSPermissionsDialogLastShown");
 			if (isolated.SaveSafe("tmp") != CONFIG_SUCCESS) {
 				throw std::runtime_error("Unable to save the independent settings locations");
 			}
