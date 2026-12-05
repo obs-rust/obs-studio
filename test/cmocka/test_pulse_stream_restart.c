@@ -1129,6 +1129,56 @@ static void server_restart_restarts_once(void **state)
 	unload_module(&mic_b);
 }
 
+/* The sound server restarts and the devices come back only after the plugin
+ * has reconnected (a virtual source loaded by a script, a late USB device):
+ * the reconnection's restart retries until they do. A device's return starts
+ * its stream, and the pending retry must leave that stream running (#6144). */
+static void late_devices_after_server_restart_start_once(void **state)
+{
+	(void)state;
+	int mic_a = load_source(MIC_A);
+	int mic_b = load_source(MIC_B);
+	struct test_source *a = create_capture("capture A", MIC_A);
+	struct test_source *b = create_capture("capture B", MIC_B);
+	expect_audio(a, 3000, "after start");
+	expect_audio(b, 3000, "after start");
+	int reconnects_before = count(&reconnects);
+
+	restart_pulse_server();
+	for (int t = 0; t < 5000 && count(&reconnects) == reconnects_before; t += 20)
+		usleep(20000);
+	if (count(&reconnects) == reconnects_before) {
+		fprintf(stderr, "no reconnection after the server restarted\n");
+		fail();
+	}
+	/* Both sources are retrying their missing devices. */
+	int gone_before = count(&attempts_gone);
+	for (int t = 0; t < 5000 && count(&attempts_gone) - gone_before < 4; t += 20)
+		usleep(20000);
+	if (count(&attempts_gone) - gone_before < 4) {
+		fprintf(stderr, "no restart retries while the devices were missing\n");
+		fail();
+	}
+
+	int a_starts = count(&starts_a), b_starts = count(&starts_b);
+	mic_a = load_source(MIC_A);
+	mic_b = load_source(MIC_B);
+	expect_audio(a, 5000, "after the devices came back");
+	expect_audio(b, 5000, "after the devices came back");
+	usleep(500000);
+	drain_ui_tasks();
+	if (count(&starts_a) - a_starts != 1 || count(&starts_b) - b_starts != 1) {
+		fprintf(stderr, "starts after the devices came back: A %d, B %d, expected 1 each\n",
+			count(&starts_a) - a_starts, count(&starts_b) - b_starts);
+		fail();
+	}
+
+	destroy_capture(a);
+	destroy_capture(b);
+	unload_module(&mic_a);
+	unload_module(&mic_b);
+}
+
 /* ------------------------------------------------------------------------ */
 
 /* Also runs after a failed case: destroy what it left behind. */
@@ -1196,6 +1246,7 @@ int main(void)
 		cmocka_unit_test_teardown(source_destroyed_after_connection_drop, case_teardown),
 		cmocka_unit_test_teardown(lost_shared_connection_restarts_once, case_teardown),
 		cmocka_unit_test_teardown(server_restart_restarts_once, case_teardown),
+		cmocka_unit_test_teardown(late_devices_after_server_restart_start_once, case_teardown),
 	};
 
 	return cmocka_run_group_tests(tests, setup, teardown);
