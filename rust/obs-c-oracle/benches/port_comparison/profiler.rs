@@ -68,11 +68,13 @@ pub fn benchmarks(criterion: &mut Criterion) {
         let name = format!("profiler/disabled/{depth}");
         pair(criterion, &name, || nested(&rust, depth), || nested(&c, depth));
     }
-    // SAFETY: as above; recorded roots are dropped.
+    // SAFETY: as above; recorded roots are dropped. Reenable first: the
+    // profiler's free destroys the mutex that re-enable locks, and on Windows
+    // w32-pthreads faults on the destroyed lock.
     unsafe {
-        rs_prof::profiler_free();
-        c_prof::oracle_profiler_free();
         rs_prof::profile_reenable_thread();
         c_prof::oracle_profile_reenable_thread();
+        rs_prof::profiler_free();
+        c_prof::oracle_profiler_free();
     }
 }

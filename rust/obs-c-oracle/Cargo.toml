@@ -24,6 +24,9 @@ obs-graphics = { path = "../obs-graphics" }
 obs-codec = { path = "../obs-codec" }
 obs-callback = { path = "../obs-callback" }
 obs-core = { path = "../obs-core" }
+# The missing-files shims the source missing-files oracle calls by name
+# (port_comparison.rs, #6150).
+obs-missing-files = { path = "../obs-missing-files" }
 obs-output = { path = "../obs-output" }
 # The output oracles call its packet copy and release (port_comparison.rs).
 obs-encoder = { path = "../obs-encoder" }

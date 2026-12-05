@@ -3,13 +3,20 @@
 
     uv run python -m unittest ci/test_bench_libobs_stand_ins.py
 
-The C ABI shims of obs-output and obs-hotkey, and the output interleave
-oracle (rust/obs-c-oracle/oracle/output_interleave.c), call these libobs
-functions by their libobs names; the cargo tests that link them define
-stand-ins. The bench links the same shims and oracle. On Linux and macOS
-the linker leaves the unused callers out, but lld-link on Windows reports
-each name as an undefined symbol, so the bench did not build there. No bench
-calls them: the bench's stand-ins only abort.
+The C ABI shims of obs-output, obs-hotkey, obs-source and obs-core, and the
+oracles (rust/obs-c-oracle/oracle/), call these libobs functions by their
+libobs names; the cargo tests that link them define stand-ins. The bench links
+the same shims and oracle. On Linux and macOS the linker leaves the unused
+callers out, but lld-link on Windows reports each name as an undefined symbol,
+so the bench did not build there (#3025, #6150). No bench calls them: the
+bench's stand-ins only abort.
+
+A stand-in is only safe while nothing else in the bench binary defines the
+name. Some of these names are exported by workspace crates the bench does not
+link (obs-source-seam needs libobs's hidden seams, so it cannot be linked);
+those still need the stand-in. A name exported by a crate the bench *does*
+link would be a duplicate definition, so the check follows the bench's actual
+dependency graph rather than every workspace crate.
 
 Linux CI cannot link for Windows, so this test checks the source; the
 Windows build (`soldr cargo bench -p obs-c-oracle --bench port_comparison
@@ -19,11 +26,20 @@ Windows build (`soldr cargo bench -p obs-c-oracle --bench port_comparison
 from __future__ import annotations
 
 import re
+import tomllib
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 BENCH = ROOT / "rust/obs-c-oracle/benches/port_comparison.rs"
+
+# The missing-files Rust shims are cheap to link (obs-util's allocator only),
+# so the bench anchors that real unit instead of standing in for it (#6150).
+LINKED_REAL_EXPORTS = (
+    "obs_missing_files_count",
+    "obs_missing_files_create",
+    "obs_missing_files_destroy",
+)
 
 # The undefined symbols lld-link reported for the bench with /ERRORLIMIT:0 (#3025).
 # obs_hotkey_binding_press() and _release() are absent: #3075 exports the real
@@ -79,7 +95,93 @@ SYMBOLS = (
     "obs_output_interleave_first_audio_encoder_index",
     "obs_output_interleave_first_video_encoder_index",
     "obs_output_interleave_output_name",
+    # #6150: the obs-source audio-settings shims, the transition slots, the
+    # hotkey binding/identity accessors and obs-core's module search. Their
+    # real Rust units are not in the bench's link graph (obs-source-seam needs
+    # libobs's hidden seams) or the accessors are C-side, so the bench stands
+    # in for each. The missing-files names are absent: that Rust crate is
+    # cheap to link and the bench anchors the real unit (LINKED_REAL_EXPORTS).
+    "get_module_extension",
+    "obs_host_add_module_extension",
+    "obs_hotkey_binding_count_fields",
+    "obs_hotkey_identity_slot",
+    "obs_source_get_volume",
+    "obs_source_muted",
+    "obs_source_set_volume",
+    "obs_transition_enum_sources",
 )
+
+
+def _workspace_packages() -> dict[Path, tuple[str, dict]]:
+    """Every workspace member, keyed by its resolved directory."""
+    packages = {}
+    for path in sorted(ROOT.glob("rust/*/Cargo.toml")):
+        manifest = tomllib.loads(path.read_text())
+        packages[path.parent.resolve()] = (manifest["package"]["name"], manifest)
+    return packages
+
+
+def _path_dependencies(
+    directory: Path, manifest: dict, include_dev: bool
+) -> set[Path]:
+    """The workspace directories this manifest's path dependencies name."""
+    sections = ["dependencies", "build-dependencies"]
+    if include_dev:
+        sections.append("dev-dependencies")
+    tables = [manifest, *manifest.get("target", {}).values()]
+    resolved = set()
+    for table in tables:
+        for section in sections:
+            for spec in table.get(section, {}).values():
+                if isinstance(spec, dict) and "path" in spec:
+                    resolved.add((directory / spec["path"]).resolve())
+    return resolved
+
+
+def _linked_workspace_crates() -> set[str]:
+    """The workspace crates in the bench binary, by package name.
+
+    A bench is a dev target of obs-c-oracle, so its own dependencies, build
+    dependencies and dev-dependencies are linked; a dependency crate adds only
+    its normal and build dependencies. The dev-dependencies of a dependency
+    (obs-data's, for example) never reach the bench binary.
+    """
+    packages = _workspace_packages()
+    root = next(
+        (directory, manifest)
+        for directory, (name, manifest) in packages.items()
+        if name == "obs-c-oracle"
+    )
+    seen: set[str] = set()
+    todo = [root]
+    while todo:
+        directory, manifest = todo.pop()
+        name = manifest["package"]["name"]
+        if name in seen:
+            continue
+        seen.add(name)
+        include_dev = name == "obs-c-oracle"
+        for dep in _path_dependencies(directory, manifest, include_dev):
+            if dep in packages:
+                todo.append((dep, packages[dep][1]))
+    return seen
+
+
+def _exports_by_crate() -> dict[str, set[str]]:
+    """Every `#[unsafe(no_mangle)] extern "C"` function each crate exports."""
+    exports = {}
+    for path in sorted(ROOT.glob("rust/*/Cargo.toml")):
+        name = tomllib.loads(path.read_text())["package"]["name"]
+        found = set()
+        for source in sorted((path.parent / "src").rglob("*.rs")):
+            found.update(
+                re.findall(
+                    r"#\[unsafe\(no_mangle\)\]\s*(?:pub\s+)?(?:unsafe\s+)?extern \"C\" fn (\w+)\(",
+                    source.read_text(),
+                )
+            )
+        exports[name] = found
+    return exports
 
 
 class BenchStandInsTest(unittest.TestCase):
@@ -98,27 +200,51 @@ class BenchStandInsTest(unittest.TestCase):
             with self.subTest(symbol=symbol):
                 self.assertRegex(shims, rf"\bfn {symbol}\(")
 
-    def test_no_symbol_is_exported_by_a_workspace_crate(self):
-        # A stand-in is a definition of a name nothing else defines. Once a
-        # port ships the real `#[no_mangle]` shim for one of these names, the
-        # bench binary holds two definitions of it, and `rust-lld` (Linux and
-        # macOS) and `lld-link` (Windows) both refuse to link: #3075 exported
-        # obs_hotkey_binding_press()/_release() and the bench stopped building
-        # (#3112). No bench build runs in PR CI, so this test is the gate.
-        exported = set()
-        for path in sorted(ROOT.glob("rust/*/src/**/*.rs")):
-            exported.update(
-                re.findall(
-                    r"#\[unsafe\(no_mangle\)\]\s*(?:pub\s+)?(?:unsafe\s+)?extern \"C\" fn (\w+)\(",
-                    path.read_text(),
-                )
-            )
+    def test_no_symbol_is_exported_by_a_linked_crate(self):
+        # A stand-in is a definition of a name nothing else in the binary
+        # defines. Once a port ships the real `#[no_mangle]` shim in a crate
+        # the bench links, the binary holds two definitions of it, and
+        # `rust-lld` (Linux and macOS) and `lld-link` (Windows) both refuse to
+        # link: #3075 exported obs_hotkey_binding_press()/_release() and the
+        # bench stopped building (#3112). No bench build runs in PR CI, so
+        # this test is the gate. Exports of crates the bench does not link
+        # (obs-source-seam) are not duplicates and keep their stand-in.
+        linked = _linked_workspace_crates()
+        exports = _exports_by_crate()
         for symbol in SYMBOLS:
             with self.subTest(symbol=symbol):
-                self.assertFalse(
-                    symbol in exported,
-                    f"{symbol} is exported by a workspace crate; drop its stand-in from "
-                    f"{BENCH.relative_to(ROOT)} and from SYMBOLS",
+                owners = sorted(
+                    name for name in linked if symbol in exports.get(name, set())
+                )
+                self.assertEqual(
+                    owners,
+                    [],
+                    f"{symbol} is exported by linked crate(s) {', '.join(owners)}; "
+                    f"drop its stand-in from {BENCH.relative_to(ROOT)} and from SYMBOLS",
+                )
+
+    def test_every_linked_real_unit_is_anchored(self):
+        # #6150: the missing-files shims are cheap enough to link for real, so
+        # they have no stand-in. Their crate must stay in the bench's link
+        # graph and the bench must reference each export, or lld-link reports
+        # the name undefined again.
+        text = BENCH.read_text()
+        linked = _linked_workspace_crates()
+        exports = _exports_by_crate()
+        for symbol in LINKED_REAL_EXPORTS:
+            with self.subTest(symbol=symbol):
+                self.assertRegex(
+                    text,
+                    rf"=\s*{symbol};",
+                    f"{symbol} is not anchored in {BENCH.relative_to(ROOT)}",
+                )
+                owners = sorted(
+                    name for name in linked if symbol in exports.get(name, set())
+                )
+                self.assertEqual(
+                    len(owners),
+                    1,
+                    f"{symbol} must come from one linked workspace crate, not {owners}",
                 )
 
 

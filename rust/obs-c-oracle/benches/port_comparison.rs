@@ -76,16 +76,49 @@ mod obs_encoder_exports {
     static RELEASE: unsafe extern "C" fn(*mut encoder_packet) = obs_encoder_packet_release;
 }
 
-/// libobs functions the obs-output and obs-hotkey shims and the output
-/// interleave oracle call by their libobs names (#3025). The cargo tests that
-/// link them define recording stand-ins; no bench calls them, so here they
-/// only have to exist: on Linux and macOS the linker leaves the unused callers
-/// out, but lld-link on Windows reports every name as undefined. They take no
-/// parameters and abort, so a bench that starts to call one fails at once.
+/// The missing-files Rust shims of `libobs/obs-missing-files.c.h` that the
+/// source missing-files oracle calls by their libobs names (#6150). The crate
+/// only needs obs-util's allocator, so the bench links the real unit instead
+/// of standing in for it.
+mod obs_missing_files_exports {
+    use obs_missing_files::ffi::missing_files::{
+        obs_missing_files_count, obs_missing_files_create, obs_missing_files_destroy,
+    };
+    use std::ffi::c_void;
+
+    #[used]
+    static CREATE: unsafe extern "C" fn() -> *mut c_void = obs_missing_files_create;
+    #[used]
+    static COUNT: unsafe extern "C" fn(*mut c_void) -> usize = obs_missing_files_count;
+    #[used]
+    static DESTROY: unsafe extern "C" fn(*mut c_void) = obs_missing_files_destroy;
+}
+
+/// libobs functions the obs-output, obs-hotkey, obs-source, obs-core and
+/// oracle objects call by their libobs names (#3025, #6150). The cargo tests
+/// that link them define recording stand-ins; no bench calls them, so here
+/// they only have to exist: on Linux and macOS the linker leaves the unused
+/// callers out, but lld-link on Windows reports every name as undefined. They
+/// abort, so a bench that starts to call one fails at once.
 mod libobs_stand_ins {
+    use std::ffi::{c_char, c_int, c_void};
+
     fn called(name: &str) -> ! {
         eprintln!("port_comparison: {name} is a link stand-in (#3025) and was called");
         std::process::abort()
+    }
+
+    /// `struct obs_hotkey_binding_count_fields` (`obs-internal.h`), whose
+    /// accessor stays C-side.
+    #[repr(C)]
+    #[allow(
+        dead_code,
+        reason = "the C caller reads the fields; the stand-in never returns"
+    )]
+    pub struct BindingCountFields {
+        pressed: *mut bool,
+        count: *mut c_int,
+        hotkey: *mut c_void,
     }
 
     #[unsafe(no_mangle)]
@@ -281,6 +314,56 @@ mod libobs_stand_ins {
     #[unsafe(no_mangle)]
     pub extern "C" fn obs_output_interleave_first_video_encoder_index() -> ! {
         called("obs_output_interleave_first_video_encoder_index")
+    }
+
+    // #6150: the obs-source audio-settings shims, the source transition
+    // slots, the hotkey binding and identity accessors, and obs-core's module
+    // search name these libobs functions. Their real Rust units are not
+    // linkable here (obs-source-seam needs libobs's hidden seams) or are
+    // C-side, so the bench defines the names they call.
+
+    #[unsafe(no_mangle)]
+    pub extern "C" fn obs_source_set_volume(_source: *mut c_void, _volume: f32) {
+        called("obs_source_set_volume")
+    }
+
+    #[unsafe(no_mangle)]
+    pub extern "C" fn obs_source_get_volume(_source: *const c_void) -> f32 {
+        called("obs_source_get_volume")
+    }
+
+    #[unsafe(no_mangle)]
+    pub extern "C" fn obs_source_muted(_source: *const c_void) -> bool {
+        called("obs_source_muted")
+    }
+
+    #[unsafe(no_mangle)]
+    pub extern "C" fn obs_transition_enum_sources(
+        _transition: *mut c_void,
+        _cb: unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void),
+        _param: *mut c_void,
+    ) {
+        called("obs_transition_enum_sources")
+    }
+
+    #[unsafe(no_mangle)]
+    pub extern "C" fn obs_hotkey_binding_count_fields(_binding: *mut c_void) -> BindingCountFields {
+        called("obs_hotkey_binding_count_fields")
+    }
+
+    #[unsafe(no_mangle)]
+    pub extern "C" fn obs_hotkey_identity_slot(_id: usize, _description: bool) -> *mut *mut c_char {
+        called("obs_hotkey_identity_slot")
+    }
+
+    #[unsafe(no_mangle)]
+    pub extern "C" fn get_module_extension() -> *const c_char {
+        called("get_module_extension")
+    }
+
+    #[unsafe(no_mangle)]
+    pub extern "C" fn obs_host_add_module_extension(_path: *mut c_void) {
+        called("obs_host_add_module_extension")
     }
 }
 
