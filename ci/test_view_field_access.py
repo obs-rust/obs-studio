@@ -15,6 +15,11 @@ view after `obs_view_free`). That mirror is why the fields stay in the struct:
   only through the accessors above.
 - `libobs/obs-audio.c.h` is the reference-only audio tick (the hybrid runs
   `obs-audio-seam.c.h` on the Rust port).
+- `libobs/obs-audio-seam.c.h` is the seam the Rust audio callback and the
+  unchanged `test_audio_seam` both compile. The test compiles it into its own
+  object and links the shared libobs, so the seam cannot call the hidden view
+  accessors: it reads the legacy fields the hybrid mirrors, which is exactly
+  the compatibility contract the mirror exists for.
 - `libobs/obs-view.c.h` is shared but keeps only the mutex
   (`channels_mutex`) and the state slot; it must not read `channels` or
   `type` again.
@@ -42,6 +47,7 @@ TEST_FIELD = re.compile(r"\bview(?:->|\.)(?:channels|channels_mutex|type)\b")
 # file: the only accesses it may make.
 ALLOWED = {
     "libobs/obs-audio.c.h": FIELD,
+    "libobs/obs-audio-seam.c.h": FIELD,
     "libobs/obs-view-mirror.c.h": FIELD,
     "libobs/obs-view-state.c.h": FIELD,
     "libobs/obs-view.c.h": MUTEX,

@@ -215,27 +215,22 @@ bool obs_audio_seam_mix_get_mix_audio(size_t idx)
 	return obs->video.mixes.array[idx]->mix_audio;
 }
 
-/* audio_callback(): pthread_mutex_lock(&view->channels_mutex).
- * The seam keeps the pthread result; a view mutex is a normal, non
- * error-checking mutex, so the lock always succeeds and obs_view_lock()
- * reports nothing. */
+/* audio_callback(): pthread_mutex_lock(&view->channels_mutex) */
 int obs_audio_seam_view_lock_channels(struct obs_view *view)
 {
-	obs_view_lock(view);
-	return 0;
+	return pthread_mutex_lock(&view->channels_mutex);
 }
 
 /* audio_callback(): pthread_mutex_unlock(&view->channels_mutex) */
 int obs_audio_seam_view_unlock_channels(struct obs_view *view)
 {
-	obs_view_unlock(view);
-	return 0;
+	return pthread_mutex_unlock(&view->channels_mutex);
 }
 
 /* audio_callback(): view->channels[i] */
 obs_source_t *obs_audio_seam_view_get_channel(const struct obs_view *view, uint32_t idx)
 {
-	return obs_view_channel(view, idx);
+	return view->channels[idx];
 }
 
 /* ------------------------------------------------------------------------- */
