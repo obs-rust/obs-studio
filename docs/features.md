@@ -427,6 +427,13 @@ not get a line.
 
 - The remux queue updates its insertion row consistently when processing starts and finishes. *All*.
 
+- **Remux warns about a shared target file.** When two recordings in one
+  Remux Recordings batch would be written to the same file (for example
+  `capture.flv` and `capture.mkv` both to `capture.mp4`), the dialog names
+  the file and doesn't start, instead of keeping only the last result.
+  Fixes upstream obsproject/obs-studio#14297. *All*, pending merge. Issue
+  [#6137](https://github.com/obs-rust/obs-studio/issues/6137).
+
 - **Wayland global hotkeys.** On Wayland, hotkeys and push-to-talk work
   while another window has focus, through the desktop's GlobalShortcuts
   portal. Each shortcut is named by its actions in the desktop's shortcut

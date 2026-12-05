@@ -254,6 +254,35 @@ QFileInfoList RemuxQueueModel::checkForOverwrites() const
 	return list;
 }
 
+/* Target paths that more than one ready entry would write. Targets don't
+ * exist yet, so QFileInfo equality (canonical paths, empty for a missing file)
+ * can't tell them apart; compare cleaned absolute paths. Case is ignored, as
+ * Windows and macOS do by default: on a case-sensitive filesystem two targets
+ * that differ only in case get a needless warning rather than a lost file. */
+QStringList RemuxQueueModel::checkForDuplicateTargets() const
+{
+	QStringList list;
+	QStringList seen;
+
+	for (const RemuxQueueEntry &entry : queue) {
+		if (entry.state != RemuxEntryState::Ready || entry.targetPath.isEmpty()) {
+			continue;
+		}
+
+		const QString target = QDir::cleanPath(QFileInfo(entry.targetPath).absoluteFilePath());
+		if (!seen.contains(target, Qt::CaseInsensitive)) {
+			seen.append(target);
+		} else if (!list.contains(target, Qt::CaseInsensitive)) {
+			list.append(target);
+		}
+	}
+
+	for (QString &path : list) {
+		path = QDir::toNativeSeparators(path);
+	}
+	return list;
+}
+
 bool RemuxQueueModel::checkForErrors() const
 {
 	bool hasErrors = false;
