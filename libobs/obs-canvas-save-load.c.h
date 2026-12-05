@@ -1,6 +1,6 @@
 #include "libobs/build/libobs.pch.h"
 
-/* Defined later by obs-canvas.c.h in the core-source unity group. */
+/* Defined by obs-canvas-lifecycle.c.h earlier in this unity group. */
 static obs_canvas_t *obs_canvas_create_internal(const char *name, const char *uuid, struct obs_video_info *ovi,
 						uint32_t flags, bool private);
 

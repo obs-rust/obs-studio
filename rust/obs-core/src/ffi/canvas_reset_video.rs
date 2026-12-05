@@ -4,7 +4,7 @@ use crate::canvas_reset_video::{self, Host};
 use core::ffi::c_void;
 
 unsafe extern "C" {
-    fn obs_canvas_reset_video_internal(canvas: *mut c_void, ovi: *mut c_void) -> bool;
+    fn obs_canvas_reset_video_internal_entry(canvas: *mut c_void, ovi: *mut c_void) -> bool;
 }
 
 struct CanvasHost;
@@ -21,7 +21,7 @@ impl Host for CanvasHost {
     }
     fn reset_internal(&mut self, canvas: Self::Canvas, info: Self::Info) -> bool {
         // SAFETY: the same live canvas and non-null caller-owned info the C entry passed.
-        unsafe { obs_canvas_reset_video_internal(canvas, info) }
+        unsafe { obs_canvas_reset_video_internal_entry(canvas, info) }
     }
 }
 

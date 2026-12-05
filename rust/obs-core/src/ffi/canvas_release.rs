@@ -9,7 +9,7 @@ use obs_util::platform::CLongAtomic;
 
 unsafe extern "C" {
     fn obs_canvas_ref_control(canvas: *const c_void) -> *mut WeakCanvas;
-    fn obs_canvas_destroy(canvas: *mut c_void);
+    fn obs_canvas_release_destroy(canvas: *mut c_void);
     fn blog(level: c_int, format: *const c_char, ...);
 }
 
@@ -45,7 +45,7 @@ impl Host for Canvas {
     fn destroy(&mut self) {
         // SAFETY: the last strong owner destroys the canvas exactly once.
         // It frees self.0, which is never read again afterwards.
-        unsafe { obs_canvas_destroy(self.0) };
+        unsafe { obs_canvas_release_destroy(self.0) };
     }
     fn release_weak(&mut self, control: Self::Control) {
         // SAFETY: the canvas's own weak reference retained control across
