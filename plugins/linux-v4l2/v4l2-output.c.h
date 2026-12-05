@@ -780,9 +780,10 @@ static void vmic_pw_stop(struct virtualcam_data *vcam)
 	bfree(pw);
 }
 
-/* Drops the packet when the ring is full, which only happens while no app
- * reads the node; the reader then starts from the newest audio. */
-static void vmic_pw_write(struct vmic_pw *pw, const uint8_t *data, size_t size)
+/* Drops the packet and returns false when the ring is full, which only
+ * happens while no app reads the node; the reader then starts from the
+ * newest audio. */
+static bool vmic_pw_write(struct vmic_pw *pw, const uint8_t *data, size_t size)
 {
 	uint64_t now = os_gettime_ns();
 	if (now >= pw->next_report) {
@@ -796,9 +797,10 @@ static void vmic_pw_write(struct vmic_pw *pw, const uint8_t *data, size_t size)
 	uint32_t index;
 	int32_t filled = spa_ringbuffer_get_write_index(&pw->ring, &index);
 	if (filled < 0 || (size_t)filled + size > VMIC_PW_RING)
-		return;
+		return false;
 	spa_ringbuffer_write_data(&pw->ring, pw->data, VMIC_PW_RING, index % VMIC_PW_RING, data, (uint32_t)size);
 	spa_ringbuffer_write_update(&pw->ring, (int32_t)(index + (uint32_t)size));
+	return true;
 }
 #else
 static bool vmic_pw_start(struct virtualcam_data *vcam, const char *name, const char *description, uint32_t rate)
@@ -815,11 +817,12 @@ static void vmic_pw_stop(struct virtualcam_data *vcam)
 	UNUSED_PARAMETER(vcam);
 }
 
-static void vmic_pw_write(struct vmic_pw *pw, const uint8_t *data, size_t size)
+static bool vmic_pw_write(struct vmic_pw *pw, const uint8_t *data, size_t size)
 {
 	UNUSED_PARAMETER(pw);
 	UNUSED_PARAMETER(data);
 	UNUSED_PARAMETER(size);
+	return false;
 }
 #endif
 
@@ -1195,11 +1198,12 @@ static void vmic_stop(struct virtualcam_data *vcam)
 	UNUSED_PARAMETER(vcam);
 }
 
-static void vmic_pw_write(struct vmic_pw *pw, const uint8_t *data, size_t size)
+static bool vmic_pw_write(struct vmic_pw *pw, const uint8_t *data, size_t size)
 {
 	UNUSED_PARAMETER(pw);
 	UNUSED_PARAMETER(data);
 	UNUSED_PARAMETER(size);
+	return false;
 }
 #endif
 
@@ -1529,8 +1533,12 @@ static void virtual_audio(void *param, struct audio_data *frames)
 	uint64_t end = frames->timestamp + util_mul_div64(frames->frames, 1000000000ULL, vcam->mic_rate);
 	pthread_mutex_lock(&vcam->sync.mutex);
 	/* Under the mutex: vmic_pw_stop clears mic_pw under it before freeing. */
-	if (vcam->mic_pw)
-		vmic_pw_write(vcam->mic_pw, frames->data[0], size);
+	if (vcam->mic_pw) {
+		bool written = vmic_pw_write(vcam->mic_pw, frames->data[0], size);
+		/* Without a FIFO the node is the only reader: its ring decides. */
+		if (vcam->mic_fifo < 0)
+			accepted = written;
+	}
 	vcam->stats_audio_frames += frames->frames;
 	vcam->stats_audio_dropped += discarded / (VMIC_CHANNELS * sizeof(float));
 	if (!accepted)
