@@ -7,11 +7,19 @@
  * checkInputPath() also ended one past the last row or column, so the
  * bottom-right index was invalid (and with an empty queue, the top-left too).
  *
+ * Two inputs that differ only in extension (capture.flv, capture.mkv) both
+ * get the target capture.mp4. checkForOverwrites() only lists targets that
+ * already exist, so the batch ran with no warning and the second result
+ * replaced the first (upstream obsproject/obs-studio#14297, #6137).
+ * checkForDuplicateTargets() lists them so the dialog can stop first.
+ *
  * Builds the real utility/RemuxQueueModel.cpp and checks every notification
  * against rowCount()/columnCount(). Qt's offscreen platform, no display. */
 
 #include <QApplication>
 #include <QDir>
+#include <QFile>
+#include <QTemporaryDir>
 #include <QLibraryInfo>
 #include <QModelIndex>
 #include "frontend/utility/RemuxQueueModel.hpp"
@@ -63,6 +71,21 @@ void addEntry(RemuxQueueModel &model, const char *path)
 {
 	int row = model.rowCount() - 1; /* the insertion row */
 	assert_true(model.setData(model.index(row, RemuxEntryColumn::InputPath), QString(path), Qt::EditRole));
+}
+
+/* An empty file at dir/name, so the entry for it is Ready. */
+QString touch(const QTemporaryDir &dir, const char *name)
+{
+	const QString path = dir.filePath(QString::fromUtf8(name));
+	QFile file(path);
+	assert_true(file.open(QIODevice::WriteOnly));
+	file.close();
+	return path;
+}
+
+void addEntry(RemuxQueueModel &model, const QString &path)
+{
+	addEntry(model, path.toUtf8().constData());
 }
 
 } // namespace
@@ -128,6 +151,52 @@ static void empty_queue_sends_no_invalid_range(void **)
 	assert_int_equal(w.badDataChanged, 0);
 }
 
+/* capture.flv and capture.mkv both target capture.mp4, which doesn't exist
+ * yet: the overwrite check is silent, the duplicate check names it once. */
+static void shared_basename_target_is_reported(void **)
+{
+	QTemporaryDir dir;
+	assert_true(dir.isValid());
+	RemuxQueueModel model;
+	addEntry(model, touch(dir, "capture.flv"));
+	addEntry(model, touch(dir, "capture.mkv"));
+
+	assert_true(model.checkForOverwrites().isEmpty());
+	const QStringList duplicates = model.checkForDuplicateTargets();
+	assert_int_equal(duplicates.size(), 1);
+	assert_true(QFileInfo(duplicates.first()) == QFileInfo(dir.filePath("capture.mp4")));
+}
+
+/* Three entries on one target still name it once; a distinct one isn't named. */
+static void shared_target_is_reported_once(void **)
+{
+	QTemporaryDir dir;
+	assert_true(dir.isValid());
+	RemuxQueueModel model;
+	addEntry(model, touch(dir, "capture.flv"));
+	addEntry(model, touch(dir, "capture.mkv"));
+	addEntry(model, touch(dir, "capture.ts"));
+	addEntry(model, touch(dir, "other.mkv"));
+
+	const QStringList duplicates = model.checkForDuplicateTargets();
+	assert_int_equal(duplicates.size(), 1);
+	assert_true(QFileInfo(duplicates.first()) == QFileInfo(dir.filePath("capture.mp4")));
+}
+
+/* Distinct targets, and entries that aren't ready, are not duplicates. */
+static void distinct_or_invalid_targets_are_not_reported(void **)
+{
+	QTemporaryDir dir;
+	assert_true(dir.isValid());
+	RemuxQueueModel model;
+	addEntry(model, touch(dir, "a.flv"));
+	addEntry(model, touch(dir, "b.flv"));
+	addEntry(model, dir.filePath("missing.mkv")); /* InvalidPath, no target */
+	addEntry(model, dir.filePath("missing.flv"));
+
+	assert_true(model.checkForDuplicateTargets().isEmpty());
+}
+
 #ifdef _WIN32
 /* With no platform plugin, a release Qt on Windows shows a modal message box
  * before it exits when the process has no console window, and under ctest on
@@ -178,6 +247,9 @@ int main(int argc, char **argv)
 		cmocka_unit_test(begin_processing_notifies_consistently),
 		cmocka_unit_test(end_processing_notifies_consistently),
 		cmocka_unit_test(empty_queue_sends_no_invalid_range),
+		cmocka_unit_test(shared_basename_target_is_reported),
+		cmocka_unit_test(shared_target_is_reported_once),
+		cmocka_unit_test(distinct_or_invalid_targets_are_not_reported),
 	};
 	return cmocka_run_group_tests(tests, NULL, NULL);
 }

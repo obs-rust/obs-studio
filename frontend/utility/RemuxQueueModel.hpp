@@ -19,6 +19,7 @@
 
 #include <QAbstractTableModel>
 #include <QFileInfoList>
+#include <QStringList>
 
 enum RemuxEntryState { Empty, Ready, Pending, InProgress, Complete, InvalidPath, Error };
 
@@ -56,6 +57,7 @@ public:
 	bool setData(const QModelIndex &index, const QVariant &value, int role);
 
 	QFileInfoList checkForOverwrites() const;
+	QStringList checkForDuplicateTargets() const;
 	bool checkForErrors() const;
 	void beginProcessing();
 	void endProcessing();

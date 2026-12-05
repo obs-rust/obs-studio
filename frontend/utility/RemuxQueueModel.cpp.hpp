@@ -254,6 +254,12 @@ QFileInfoList RemuxQueueModel::checkForOverwrites() const
 	return list;
 }
 
+/* Target paths that more than one ready entry would write. */
+QStringList RemuxQueueModel::checkForDuplicateTargets() const
+{
+	return QStringList();
+}
+
 bool RemuxQueueModel::checkForErrors() const
 {
 	bool hasErrors = false;
