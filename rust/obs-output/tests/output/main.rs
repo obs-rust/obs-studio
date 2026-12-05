@@ -191,6 +191,30 @@ use std::sync::Mutex;
 /// parity tests on both sides.
 pub(crate) static SERVICE_GLOBALS: Mutex<()> = Mutex::new(());
 
+/// Stack, in bytes, that each stand-in property test runs on (#6163).
+///
+/// The default test thread has 2 MiB. Proptest builds a strategy's whole
+/// value tree in a few unoptimized frames, so a large strategy can use most
+/// of that without any recursion, and an unrelated change to this binary's
+/// codegen then tips it over. The runner itself needs up to 1 MiB in a
+/// debug build whatever the strategy, so 1.5 MiB keeps half a MiB for the
+/// strategy and another half below the default: a strategy that outgrows
+/// it fails on the change that grew it, not on the next unrelated one.
+pub(crate) const PROPTEST_STACK: usize = 3 << 19;
+
+/// Runs a `proptest!` body on a thread with [`PROPTEST_STACK`] bytes of
+/// stack and passes its failure on to the calling test.
+pub(crate) fn on_proptest_stack(body: fn()) {
+    let thread = std::thread::Builder::new()
+        .name("proptest-stack".into())
+        .stack_size(PROPTEST_STACK)
+        .spawn(body)
+        .expect("spawn the property test thread");
+    if let Err(panic) = thread.join() {
+        std::panic::resume_unwind(panic);
+    }
+}
+
 const MARKER_ENV: &str = "OBS_OUTPUT_ISOLATED_TEST";
 
 /// Runs `test` (its `module_path!()`-based name) alone in a child process

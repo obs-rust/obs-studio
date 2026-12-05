@@ -832,8 +832,7 @@ proptest! {
         prop_assert_eq!(shutdown_unstarted(init, needed), (ORIGIN.shutdown_unstarted)(init, needed));
     }
 
-    #[test]
-    fn edge_proptest_stand_in(
+    fn edge_proptest_stand_in_body(
         encoder_type in prop_oneof![Just(TYPE_AUDIO), Just(TYPE_VIDEO), any::<i32>()],
         active in any::<bool>(),
         init in any::<bool>(),
@@ -850,4 +849,11 @@ proptest! {
             prop_assert_eq!(&a, &b);
         }
     }
+}
+
+/// `edge_proptest_stand_in_body` on [`super::PROPTEST_STACK`] bytes of
+/// stack, so its strategy keeps headroom (#6163).
+#[test]
+fn edge_proptest_stand_in() {
+    super::on_proptest_stack(edge_proptest_stand_in_body);
 }

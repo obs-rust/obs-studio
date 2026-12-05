@@ -1305,8 +1305,7 @@ proptest! {
         prop_assert_eq!(audio_defaults(conv, mix), (ORIGIN.audio_defaults)(conv, mix));
     }
 
-    #[test]
-    fn edge_proptest_stand_in(
+    fn edge_proptest_stand_in_body(
         flags in prop_oneof![0u32..16, any::<u32>()],
         bits in 0u32..64,
         refs in prop_oneof![Just(0i64), Just(1), Just(2), any::<i64>()],
@@ -1324,4 +1323,11 @@ proptest! {
             prop_assert_eq!(&a, &b);
         }
     }
+}
+
+/// `edge_proptest_stand_in_body` on [`super::PROPTEST_STACK`] bytes of
+/// stack, so its strategy keeps headroom (#6163).
+#[test]
+fn edge_proptest_stand_in() {
+    super::on_proptest_stack(edge_proptest_stand_in_body);
 }

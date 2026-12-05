@@ -1119,8 +1119,7 @@ proptest! {
         prop_assert_eq!(prepend_sei(got, has, n), (ORIGIN.prepend_sei)(got, has, n));
     }
 
-    #[test]
-    fn edge_proptest_stand_in(
+    fn edge_proptest_stand_in_body(
         (e, g) in stand(),
         calls in proptest::collection::vec(call(), 1..12),
     ) {
@@ -1133,4 +1132,11 @@ proptest! {
             prop_assert_eq!(&ga, &gb);
         }
     }
+}
+
+/// `edge_proptest_stand_in_body` on [`super::PROPTEST_STACK`] bytes of
+/// stack, so its strategy keeps headroom (#6163).
+#[test]
+fn edge_proptest_stand_in() {
+    super::on_proptest_stack(edge_proptest_stand_in_body);
 }

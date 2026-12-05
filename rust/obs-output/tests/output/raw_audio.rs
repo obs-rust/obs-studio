@@ -801,8 +801,7 @@ proptest! {
     }
 
     /// The stand-in over packet sequences against origin/master's code.
-    #[test]
-    fn edge_proptest_stand_in(start in arb_start(), packets in arb_packets()) {
+    fn edge_proptest_stand_in_body(start in arb_start(), packets in arb_packets()) {
         let mut port = start.clone();
         let mut master = start;
         for (ts, frames) in packets {
@@ -812,4 +811,11 @@ proptest! {
             prop_assert_eq!(&port, &master);
         }
     }
+}
+
+/// `edge_proptest_stand_in_body` on [`super::PROPTEST_STACK`] bytes of
+/// stack, so its strategy keeps headroom (#6163).
+#[test]
+fn edge_proptest_stand_in() {
+    super::on_proptest_stack(edge_proptest_stand_in_body);
 }

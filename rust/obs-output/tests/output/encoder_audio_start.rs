@@ -691,8 +691,7 @@ proptest! {
 
     /// The stand-in over packet sequences against the same code written with
     /// the C's comparisons inline.
-    #[test]
-    fn edge_proptest_stand_in(
+    fn edge_proptest_stand_in_body(
         samplerate in prop_oneof![Just(48000u32), Just(44100), Just(8000), 1u32..400_000],
         blocksize in prop_oneof![Just(4usize), Just(8), 1usize..64],
         paired in any::<bool>(),
@@ -712,6 +711,13 @@ proptest! {
             ts = ts.wrapping_add(gap);
         }
     }
+}
+
+/// `edge_proptest_stand_in_body` on [`super::PROPTEST_STACK`] bytes of
+/// stack, so its strategy keeps headroom (#6163).
+#[test]
+fn edge_proptest_stand_in() {
+    super::on_proptest_stack(edge_proptest_stand_in_body);
 }
 
 /// `buffer_audio()` and its helpers as `obs-encoder.c` wrote them on

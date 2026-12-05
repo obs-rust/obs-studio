@@ -1095,8 +1095,7 @@ proptest! {
 
     /// The stand-in on the core against the same stand-in with
     /// origin/master's expressions inline, from any start.
-    #[test]
-    fn edge_proptest_stand_in(
+    fn edge_proptest_stand_in_body(
         flags in prop_oneof![0u32..0x80, any::<u32>()],
         video in proptest::array::uniform10(encoder()),
         audio in proptest::array::uniform6(encoder()),
@@ -1116,4 +1115,11 @@ proptest! {
         inline.inline = false;
         prop_assert_eq!(core, inline);
     }
+}
+
+/// `edge_proptest_stand_in_body` on [`super::PROPTEST_STACK`] bytes of
+/// stack, so its strategy keeps headroom (#6163).
+#[test]
+fn edge_proptest_stand_in() {
+    super::on_proptest_stack(edge_proptest_stand_in_body);
 }
