@@ -7,6 +7,11 @@
 #include <string.h>
 #include <setjmp.h>
 #include <unistd.h>
+#include <dirent.h>
+#include <fcntl.h>
+#include <signal.h>
+#include <sys/prctl.h>
+#include <sys/wait.h>
 #include <cmocka.h>
 
 #include <pulse/pulseaudio.h>
@@ -23,7 +28,11 @@
  * test_pulse_monitor_device.py (no hardware, its own runtime dir and D-Bus),
  * with two null sinks this test loads itself. The monitoring stream is the
  * only sink input on that server; pactl reports which sink it plays on.
- * Without that stack the wrapper exits 77 and ctest reports a skip. */
+ * Without that stack the wrapper exits 77 and ctest reports a skip.
+ *
+ * obs-rust/obs-studio#6146: a restart of the sound server kills the shared
+ * monitoring context and every monitoring stream with it; monitoring must
+ * come back by itself, without a change of the monitoring device. */
 
 #define SOURCE_ID "pulse_monitor_device_test_source"
 
@@ -198,11 +207,11 @@ static void stream_sink(char *name, size_t size)
 	pclose(p);
 }
 
-/* Waits up to 3 s for the monitoring stream to play on `expected`. */
-static void expect_stream_on(const char *expected, const char *when)
+/* Waits up to timeout_ms for the monitoring stream to play on `expected`. */
+static void expect_stream_on_within(const char *expected, const char *when, int timeout_ms)
 {
 	char name[128] = "";
-	for (int i = 0; i < 60; i++) {
+	for (int i = 0; i < timeout_ms / 50; i++) {
 		stream_sink(name, sizeof(name));
 		if (strcmp(name, expected) == 0)
 			return;
@@ -210,6 +219,119 @@ static void expect_stream_on(const char *expected, const char *when)
 	}
 	fprintf(stderr, "%s: monitoring plays on '%s', expected '%s'\n", when, *name ? name : "(no stream)", expected);
 	fail();
+}
+
+/* Waits up to 3 s for the monitoring stream to play on `expected`. */
+static void expect_stream_on(const char *expected, const char *when)
+{
+	expect_stream_on_within(expected, when, 3000);
+}
+
+/* The pipewire-pulse that test_pulse_monitor_device.py started (our sibling),
+ * or the one this test started instead; 0 if none. */
+static pid_t own_pulse_server;
+
+static pid_t pulse_server_pid(void)
+{
+	if (own_pulse_server)
+		return own_pulse_server;
+
+	DIR *d = opendir("/proc");
+	if (!d)
+		return 0;
+	pid_t found = 0;
+	struct dirent *e;
+	while (!found && (e = readdir(d))) {
+		char path[300], buf[512];
+		int pid = atoi(e->d_name);
+		if (pid <= 0)
+			continue;
+		snprintf(path, sizeof(path), "/proc/%d/stat", pid);
+		FILE *f = fopen(path, "r");
+		if (!f)
+			continue;
+		size_t len = fread(buf, 1, sizeof(buf) - 1, f);
+		fclose(f);
+		buf[len] = 0;
+		/* pid (comm) state ppid ... */
+		char *close_paren = strrchr(buf, ')');
+		char st;
+		int ppid;
+		if (!close_paren || sscanf(close_paren + 1, " %c %d", &st, &ppid) != 2)
+			continue;
+		if (ppid == getppid() && st != 'Z' && strstr(buf, "(pipewire-pulse)"))
+			found = pid;
+	}
+	closedir(d);
+	return found;
+}
+
+static bool process_gone(pid_t pid)
+{
+	char path[64], buf[512];
+	snprintf(path, sizeof(path), "/proc/%d/stat", (int)pid);
+	FILE *f = fopen(path, "r");
+	if (!f)
+		return true;
+	size_t len = fread(buf, 1, sizeof(buf) - 1, f);
+	fclose(f);
+	buf[len] = 0;
+	char *close_paren = strrchr(buf, ')');
+	return !close_paren || close_paren[2] == 'Z';
+}
+
+static void stop_own_pulse_server(void)
+{
+	if (!own_pulse_server)
+		return;
+	kill(own_pulse_server, SIGTERM);
+	waitpid(own_pulse_server, NULL, 0);
+	own_pulse_server = 0;
+}
+
+/* Stops pipewire-pulse and starts a new one on the same socket, as when the
+ * user restarts the sound server: every connection is lost, and the null
+ * sinks it held go with it. Loads them again afterwards. */
+static void restart_pulse_server(void)
+{
+	pid_t old = pulse_server_pid();
+	if (!old) {
+		fprintf(stderr, "could not find pipewire-pulse\n");
+		fail();
+	}
+	observer_disconnect();
+	assert_int_equal(kill(old, SIGTERM), 0);
+	if (old == own_pulse_server) {
+		waitpid(old, NULL, 0);
+		own_pulse_server = 0;
+	}
+	for (int t = 0; t < 5000 && !process_gone(old); t += 20)
+		usleep(20000);
+	assert_true(process_gone(old));
+	module_a = -1;
+	module_b = -1;
+
+	pid_t pid = fork();
+	assert_true(pid >= 0);
+	if (pid == 0) {
+		prctl(PR_SET_PDEATHSIG, SIGTERM);
+		int null_fd = open("/dev/null", O_WRONLY);
+		if (null_fd >= 0) {
+			dup2(null_fd, STDOUT_FILENO);
+			dup2(null_fd, STDERR_FILENO);
+		}
+		execlp("pipewire-pulse", "pipewire-pulse", (char *)NULL);
+		_exit(127);
+	}
+	own_pulse_server = pid;
+	for (int t = 0; t < 5000 && !run("pactl info >/dev/null 2>&1", NULL, 0); t += 100)
+		usleep(100000);
+
+	module_a = load_sink("obs_test_sink_a");
+	module_b = load_sink("obs_test_sink_b");
+	assert_true(module_a >= 0);
+	assert_true(module_b >= 0);
+	assert_true(observer_connect());
 }
 
 static obs_source_t *start_monitoring(const char *device_name, const char *device_id)
@@ -274,6 +396,22 @@ static void unplugged_device_falls_back_and_returns(void **state)
 	obs_source_release(source);
 }
 
+static void server_restart_restores_monitoring(void **state)
+{
+	(void)state;
+	if (!obs_up)
+		skip();
+	set_default_sink("obs_test_sink_b");
+	obs_source_t *source = start_monitoring("Sink A", "obs_test_sink_a");
+	expect_stream_on("obs_test_sink_a", "monitoring started on the chosen sink");
+
+	/* No device change afterwards: monitoring has to reconnect by itself. */
+	restart_pulse_server();
+	expect_stream_on_within("obs_test_sink_a", "after the sound server restarted", 10000);
+
+	obs_source_release(source);
+}
+
 static int setup(void **state)
 {
 	(void)state;
@@ -322,6 +460,7 @@ static int teardown(void **state)
 	observer_disconnect();
 	unload_module(&module_a);
 	unload_module(&module_b);
+	stop_own_pulse_server();
 	return 0;
 }
 
@@ -336,6 +475,7 @@ int main(void)
 		cmocka_unit_test(chosen_device_stays_when_default_changes),
 		cmocka_unit_test(default_device_follows_default_output),
 		cmocka_unit_test(unplugged_device_falls_back_and_returns),
+		cmocka_unit_test(server_restart_restores_monitoring),
 	};
 
 	return cmocka_run_group_tests(tests, setup, teardown);
