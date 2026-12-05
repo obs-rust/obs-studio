@@ -548,6 +548,7 @@ dependencies = [
  "obs-graphics",
  "obs-hotkey",
  "obs-media-io",
+ "obs-missing-files",
  "obs-output",
  "obs-properties",
  "obs-scene",

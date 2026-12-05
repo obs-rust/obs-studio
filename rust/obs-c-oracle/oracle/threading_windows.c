@@ -17,6 +17,10 @@
 
 #define os_event_init oracle_os_event_init
 #define os_utf8_to_wcs_ptr oracle_os_utf8_to_wcs_ptr
+/* os_set_thread_name() frees the wide name with bfree; it must be the oracle's
+ * bfree because os_utf8_to_wcs_ptr allocated it through oracle_bmalloc, not the
+ * Rust allocator (#6150). */
+#define bfree oracle_bfree
 #define os_event_destroy oracle_os_event_destroy
 #define os_event_wait oracle_os_event_wait
 #define os_event_timedwait oracle_os_event_timedwait
