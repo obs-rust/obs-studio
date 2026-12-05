@@ -1,5 +1,9 @@
 #include "libobs-winrt/build/winrt.pch.hpp"
 
+#if defined(WDK_NTDDI_VERSION) && (WDK_NTDDI_VERSION >= 0x0A000010)
+#define WINRT_MIN_UPDATE_INTERVAL
+#endif
+
 extern "C" EXPORT BOOL winrt_capture_supported()
 try {
 	/* no contract for IGraphicsCaptureItemInterop, verify 10.0.18362.0 */
@@ -40,6 +44,31 @@ try {
 	blog(LOG_ERROR, "winrt_capture_secondary_windows_supported (0x%08X)", winrt::to_hresult().value);
 	return false;
 }
+
+#ifdef WINRT_MIN_UPDATE_INTERVAL
+/* The session's default pacing is 1/60 s; half the OBS frame interval lets
+ * frames arrive at the OBS rate. The stored interval is in nanoseconds and
+ * the session wants 100 ns units, so half of it is ns / 200 (0 when the core
+ * has no interval). */
+static void
+winrt_capture_set_min_update_interval(const winrt::Windows::Graphics::Capture::GraphicsCaptureSession &session)
+{
+	if (!winrt::Windows::Foundation::Metadata::ApiInformation::IsPropertyPresent(
+		    L"Windows.Graphics.Capture.GraphicsCaptureSession", L"MinUpdateInterval")) {
+		return;
+	}
+
+	try {
+		session.MinUpdateInterval(
+			winrt::Windows::Foundation::TimeSpan{static_cast<int64_t>(obs_get_frame_interval_ns() / 200)});
+	} catch (const winrt::hresult_error &err) {
+		blog(LOG_WARNING, "GraphicsCaptureSession::MinUpdateInterval (0x%08X): %s", err.code().value,
+		     winrt::to_string(err.message()).c_str());
+	} catch (...) {
+		blog(LOG_WARNING, "GraphicsCaptureSession::MinUpdateInterval (0x%08X)", winrt::to_hresult().value);
+	}
+}
+#endif
 
 template<typename T>
 static winrt::com_ptr<T> GetDXGIInterfaceFromObject(winrt::Windows::Foundation::IInspectable const &object)
@@ -328,6 +357,10 @@ static void winrt_capture_device_loss_rebuild(void *device_void, void *data)
 			capture->last_size);
 	const winrt::Windows::Graphics::Capture::GraphicsCaptureSession session = frame_pool.CreateCaptureSession(item);
 
+#ifdef WINRT_MIN_UPDATE_INTERVAL
+	winrt_capture_set_min_update_interval(session);
+#endif
+
 	if (winrt_capture_border_toggle_supported()) {
 		winrt::Windows::Graphics::Capture::GraphicsCaptureAccess::RequestAccessAsync(
 			winrt::Windows::Graphics::Capture::GraphicsCaptureAccessKind::Borderless)
@@ -398,6 +431,10 @@ try {
 		winrt::Windows::Graphics::Capture::Direct3D11CaptureFramePool::Create(
 			device, static_cast<winrt::Windows::Graphics::DirectX::DirectXPixelFormat>(format), 2, size);
 	const winrt::Windows::Graphics::Capture::GraphicsCaptureSession session = frame_pool.CreateCaptureSession(item);
+
+#ifdef WINRT_MIN_UPDATE_INTERVAL
+	winrt_capture_set_min_update_interval(session);
+#endif
 
 	if (winrt_capture_border_toggle_supported()) {
 		winrt::Windows::Graphics::Capture::GraphicsCaptureAccess::RequestAccessAsync(

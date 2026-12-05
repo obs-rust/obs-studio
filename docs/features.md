@@ -1074,6 +1074,13 @@ area.
 
 ### Video capture
 
+- Windows Graphics Capture is no longer capped at 60 fps: on Windows 11 24H2
+  and later, when the capture session exposes it, a WGC source's minimum
+  update interval is set to half the OBS frame interval, so frames can arrive
+  at the OBS rate. *Windows*, pending merge. Issue
+  [#6174](https://github.com/obs-rust/obs-studio/issues/6174), upstream
+  [obsproject/obs-studio#12759](https://github.com/obsproject/obs-studio/issues/12759).
+
 - I420 recordings and raw video output no longer have sheared chroma when
   the output width is four pixels past a multiple of eight (for example 1364)
   with the OpenGL renderer. *Linux, macOS*, pending merge. Issue
