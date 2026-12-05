@@ -20,9 +20,9 @@
 /* The C reference's channel and type accessors (#6149). The hybrid drops this
  * file: obs-core's view module owns the same fields in its ViewState behind
  * struct obs_view.state, and exports these hidden accessors over it. The C
- * reference keeps them in the struct's legacy fields, which the hybrid zeroes
- * and ignores, so rolling back to OBS_LIBOBS_BACKEND=C is byte-for-byte the
- * old view. */
+ * reference keeps them in the struct's legacy fields, which the hybrid also
+ * mirrors (obs-view-mirror.c) so a view with no state still works, so rolling
+ * back to OBS_LIBOBS_BACKEND=C is byte-for-byte the old view. */
 
 enum view_type obs_view_get_type(const struct obs_view *view)
 {
@@ -47,4 +47,12 @@ void obs_view_set_channel(struct obs_view *view, size_t channel, obs_source_t *s
 void obs_view_clear_channels(struct obs_view *view)
 {
 	memset(view->channels, 0, sizeof(view->channels));
+}
+
+/* The C reference has no ViewState: view->state stays NULL and there is
+ * nothing to free. The hybrid exports this over its state, and obs.c's
+ * obs_main_view_free() calls it before the caller frees the view. */
+void obs_view_state_free(struct obs_view *view)
+{
+	(void)view;
 }

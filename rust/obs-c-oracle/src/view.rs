@@ -52,6 +52,13 @@ unsafe extern "C" {
     pub fn oracle_view_mix_at(i: usize) -> *mut c_void;
     pub fn oracle_view_channel_at(view: *mut c_void, channel: usize) -> *mut c_void;
     pub fn oracle_view_type_of(view: *mut c_void) -> c_int;
+    /// The C reference's field accessors (oracle/view.c), over the legacy
+    /// `channels` and `type` fields of a real `struct obs_view`.
+    pub fn oracle_obs_view_get_type(view: *const c_void) -> c_int;
+    pub fn oracle_obs_view_set_type(view: *mut c_void, view_type: u32);
+    pub fn oracle_obs_view_channel(view: *const c_void, channel: usize) -> *mut c_void;
+    pub fn oracle_obs_view_set_channel(view: *mut c_void, channel: usize, source: *mut c_void);
+    pub fn oracle_obs_view_clear_channels(view: *mut c_void);
     /// `sizeof`, `_Alignof` and the offsets of `struct obs_view`: size, align,
     /// `channels_mutex`, `channels`, `type`, `state`, then `pthread_mutex_t`.
     pub fn oracle_view_layout(index: usize) -> usize;

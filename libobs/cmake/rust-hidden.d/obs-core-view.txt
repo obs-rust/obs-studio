@@ -9,3 +9,5 @@ obs_view_set_type
 obs_view_channel
 obs_view_set_channel
 obs_view_clear_channels
+# obs.c's obs_main_view_free() frees the Rust state a main view would leak.
+obs_view_state_free

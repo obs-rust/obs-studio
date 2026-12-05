@@ -284,6 +284,36 @@ void oracle_obs_view_clear_channels(struct obs_view *view)
 	memset(view->channels, 0, sizeof(view->channels));
 }
 
+/* struct obs_view's legacy fields' compatibility mirror (#6149). The real
+ * helpers are libobs/obs-view-mirror.c.h, shared by the hybrid and the C
+ * reference; these are the same one-field steps, so a Rust shim driven through
+ * the oracle touches the real struct exactly as it does in libobs: it writes
+ * both stores, and a view with no Rust state reads the legacy fields. */
+enum view_type obs_view_mirror_type(const struct obs_view *view)
+{
+	return view->type;
+}
+
+void obs_view_mirror_set_type(struct obs_view *view, enum view_type type)
+{
+	view->type = type;
+}
+
+obs_source_t *obs_view_mirror_channel(const struct obs_view *view, size_t channel)
+{
+	return view->channels[channel];
+}
+
+void obs_view_mirror_set_channel(struct obs_view *view, size_t channel, obs_source_t *source)
+{
+	view->channels[channel] = source;
+}
+
+void obs_view_mirror_clear_channels(struct obs_view *view)
+{
+	memset(view->channels, 0, sizeof(view->channels));
+}
+
 bool obs_view_source_removed(const obs_source_t *source)
 {
 	return ((const struct oracle_view_source *)(const void *)source)->removed;

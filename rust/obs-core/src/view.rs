@@ -3,11 +3,13 @@
 //!
 //! The channel table and view type are [`State`], owned here behind the
 //! `state` slot appended to `struct obs_view` (#6149); the C reference keeps
-//! the same values in legacy fields. `struct obs_view` stays C, embedded in
-//! `struct obs_canvas`; so do the mutex, the sources and the video mixes
-//! list. The core reaches all of them through a [`Host`], one step per call,
-//! so every lock, reference and activation happens in the C's order. Handles
-//! are the C pointers as addresses; 0 is NULL.
+//! the same values in legacy fields, and the hybrid mirrors them there so a
+//! view built without a state still reads and writes what it always did.
+//! `struct obs_view` stays C, embedded in `struct obs_canvas`; so do the
+//! mutex, the sources and the video mixes list. The core reaches all of them
+//! through a [`Host`], one step per call, so every lock, reference and
+//! activation happens in the C's order. Handles are the C pointers as
+//! addresses; 0 is NULL.
 //!
 //! The C asserts `channel < MAX_CHANNELS` before it checks the view; release
 //! builds then return. The port has no assert: an out-of-range channel

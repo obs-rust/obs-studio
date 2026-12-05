@@ -11,12 +11,17 @@
 //! allocates it in `obs_view_init`, frees it in `obs_view_free`, and exports
 //! `obs_view_get_type`, `obs_view_set_type`, `obs_view_channel`,
 //! `obs_view_set_channel` and `obs_view_clear_channels` over it; these are
-//! hidden, so only libobs's C files call them. [`LibobsHost`] reaches the
-//! struct, a source's removed flag and the video mixes list through the
-//! shared C helpers in `obs-view.c` (`obs_view_lock()`,
-//! `obs_view_state_ref()`, `obs_view_mix_*()`, ...), and the sources through
-//! the `obs_source_*` calls the C makes. Cargo tests link stand-ins for those
-//! (`obs-c-oracle/oracle/view.c`).
+//! hidden, so only libobs's C files call them. The struct's legacy `channels`
+//! and `type` fields stay as a compatibility mirror: every setter writes both
+//! stores, and a view with no state (a stack or foreign view built by a test,
+//! or a view after `obs_view_free`) reads the legacy fields, through the
+//! shared one-field helpers in `obs-view-mirror.c` (also exported here as
+//! `obs_view_state_free`, which `obs_main_view_free()` calls before a main
+//! view is freed). [`LibobsHost`] reaches the struct, a source's removed flag
+//! and the video mixes list through the shared C helpers in `obs-view.c`
+//! (`obs_view_lock()`, `obs_view_state_ref()`, `obs_view_mix_*()`, ...), and
+//! the sources through the `obs_source_*` calls the C makes. Cargo tests link
+//! stand-ins for those (`obs-c-oracle/oracle/view.c`).
 
 use core::ffi::{c_char, c_int, c_void};
 use core::ptr;
@@ -41,6 +46,11 @@ unsafe extern "C" {
     fn obs_view_lock(view: *mut c_void);
     fn obs_view_unlock(view: *mut c_void);
     fn obs_view_state_ref(view: *mut c_void) -> *mut *mut c_void;
+    fn obs_view_mirror_type(view: *const c_void) -> u32;
+    fn obs_view_mirror_set_type(view: *mut c_void, view_type: u32);
+    fn obs_view_mirror_channel(view: *const c_void, channel: usize) -> *mut c_void;
+    fn obs_view_mirror_set_channel(view: *mut c_void, channel: usize, source: *mut c_void);
+    fn obs_view_mirror_clear_channels(view: *mut c_void);
     fn obs_view_source_removed(source: *const c_void) -> bool;
     fn obs_view_main_mix_info() -> *mut c_void;
     fn obs_view_mix_add(view: *mut c_void, ovi: *mut c_void) -> *mut c_void;
@@ -80,25 +90,43 @@ unsafe fn state(view: *const c_void) -> *mut State {
 
 /// `obs_view_get_type` over [`State`] (hybrid; hidden).
 ///
+/// A view with no [`State`] (a stack or foreign view built by a test, or a
+/// view after `obs_view_free`) answers from the legacy field, which the
+/// accessors below keep in step with the state.
+///
 /// # Safety
 /// `view` is NULL or a live `struct obs_view`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn obs_view_get_type(view: *const c_void) -> u32 {
     let state = unsafe { state(view) };
-    if state.is_null() {
-        0
-    } else {
+    if !state.is_null() {
         // SAFETY: a live state allocation from `obs_view_init`.
-        unsafe { (*state).view_type() }
+        return unsafe { (*state).view_type() };
     }
+    if view.is_null() {
+        return 0;
+    }
+    // SAFETY: `view` is a live `struct obs_view`; the mirror reads its
+    // legacy `type` field.
+    unsafe { obs_view_mirror_type(view) }
 }
 
 /// `obs_view_set_type` over [`State`] (hybrid; hidden).
+///
+/// Writes the legacy field too, the compatibility mirror (#6149) the
+/// state-less views above read.
 ///
 /// # Safety
 /// `view` is NULL or a live `struct obs_view`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn obs_view_set_type(view: *mut c_void, view_type: u32) {
+    if view.is_null() {
+        return;
+    }
+    // SAFETY: `view` is a live `struct obs_view`; the mirror writes its
+    // legacy `type` field. Doing it first keeps the two stores in step even
+    // when the view has no state to write.
+    unsafe { obs_view_mirror_set_type(view, view_type) };
     let state = unsafe { state(view) };
     if !state.is_null() {
         // SAFETY: as above; the channel lock is the caller's.
@@ -108,13 +136,20 @@ pub unsafe extern "C" fn obs_view_set_type(view: *mut c_void, view_type: u32) {
 
 /// `obs_view_channel` over [`State`] (hybrid; hidden).
 ///
+/// A view with no [`State`] answers from the legacy channel table, as above.
+///
 /// # Safety
 /// `view` is NULL or a live `struct obs_view`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn obs_view_channel(view: *const c_void, channel: usize) -> *mut c_void {
+    if view.is_null() || channel >= view::MAX_CHANNELS {
+        return ptr::null_mut();
+    }
     let state = unsafe { state(view) };
     if state.is_null() {
-        ptr::null_mut()
+        // SAFETY: `view` is a live `struct obs_view`, and the mirror indexes
+        // its legacy table only with the channel checked above.
+        unsafe { obs_view_mirror_channel(view, channel) }
     } else {
         // SAFETY: as above; the channel lock is the caller's.
         p(unsafe { (*state).channel(channel) })
@@ -122,6 +157,9 @@ pub unsafe extern "C" fn obs_view_channel(view: *const c_void, channel: usize) -
 }
 
 /// `obs_view_set_channel` over [`State`] (hybrid; hidden).
+///
+/// Writes the legacy channel too, the compatibility mirror (#6149). Out of
+/// range is the C's release-build no-op, as for [`State`].
 ///
 /// # Safety
 /// `view` is NULL or a live `struct obs_view`; `source` is NULL or a live
@@ -132,6 +170,12 @@ pub unsafe extern "C" fn obs_view_set_channel(
     channel: usize,
     source: *mut c_void,
 ) {
+    if view.is_null() || channel >= view::MAX_CHANNELS {
+        return;
+    }
+    // SAFETY: a live `struct obs_view`, indexed with the channel checked
+    // above; the mirror writes its legacy table.
+    unsafe { obs_view_mirror_set_channel(view, channel, source) };
     let state = unsafe { state(view) };
     if !state.is_null() {
         // SAFETY: as above; the channel lock is the caller's.
@@ -141,14 +185,39 @@ pub unsafe extern "C" fn obs_view_set_channel(
 
 /// `obs_view_clear_channels` over [`State`] (hybrid; hidden).
 ///
+/// Clears the legacy channel table too, the compatibility mirror (#6149), so
+/// a `obs_view_free`d view does not answer from channels it left behind.
+///
 /// # Safety
 /// `view` is NULL or a live `struct obs_view`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn obs_view_clear_channels(view: *mut c_void) {
+    if view.is_null() {
+        return;
+    }
+    // SAFETY: a live `struct obs_view`; the mirror clears its legacy table.
+    unsafe { obs_view_mirror_clear_channels(view) };
     let state = unsafe { state(view) };
     if !state.is_null() {
         // SAFETY: as above; the channel lock is the caller's.
         unsafe { (*state).clear_channels() };
+    }
+}
+
+/// `obs_view_state_free` (hybrid; hidden).
+///
+/// Frees the [`State`] `obs_view_init` allocated and leaves the slot NULL.
+/// `obs_main_view_free()` calls it before the caller frees a main view, so
+/// that teardown cannot leak or dangle the Rust state. A view with no state
+/// (a NULL view, or the C reference) has nothing to free.
+///
+/// # Safety
+/// `view` is NULL or a live `struct obs_view` whose state slot holds `NULL`
+/// or the allocation `obs_view_init` made.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn obs_view_state_free(view: *mut c_void) {
+    if !view.is_null() {
+        LibobsHost.state_free(h(view));
     }
 }
 
