@@ -39,6 +39,7 @@ enum Event {
     SetPtt(bool),
     SetPtm(bool),
     Clear,
+    ClearMix(usize, usize),
     MulBlock(usize, usize, f32),
     MulData(usize, usize),
 }
@@ -53,6 +54,8 @@ struct State {
     ptt: bool,
     ptm: bool,
     locked: bool,
+    /// `source->info.audio_render != NULL`: the custom render path.
+    custom: bool,
 }
 
 struct Model {
@@ -116,6 +119,9 @@ impl Host for Model {
         self.push(Event::AudioMixers);
         self.state.borrow().audio_mixers
     }
+    fn has_audio_render(&self, (): ()) -> bool {
+        self.state.borrow().custom
+    }
     /// A stand-in for `get_source_volume()`: 0 when muted or push-to-mute
     /// is pressed, else the volume.
     fn source_volume(&self, (): (), os_time: u64) -> f32 {
@@ -142,6 +148,10 @@ impl Host for Model {
     fn clear_output(&self, (): ()) {
         assert!(!self.locked(), "cleared under the actions mutex");
         self.push(Event::Clear);
+    }
+    fn clear_output_mix(&self, (): (), mix: usize, samples: usize) {
+        assert!(!self.locked(), "cleared under the actions mutex");
+        self.push(Event::ClearMix(mix, samples));
     }
     fn mul_block(&self, (): (), mix: usize, samples: usize, vol: f32) {
         assert!(!self.locked(), "multiplied under the actions mutex");
@@ -288,6 +298,39 @@ fn muted_clears() {
     s.muted = true;
     let m = Model::new(s);
     apply_audio_volume(&m, (), 0x15, 2, RATE);
+    assert_eq!(m.events().last(), Some(&Event::Clear));
+}
+
+/// #3194: the tick path already cleared every mix it left inactive, so a
+/// muted source only has to clear the mixes it is on. A custom render keeps
+/// the full clear: its callback can write every mix.
+#[test]
+fn muted_tick_clears_only_the_mixes_it_is_on() {
+    let mut s = state(0.0, 0b10_0101, vec![]);
+    s.muted = true;
+    let m = Model::new(s);
+    apply_audio_volume(&m, (), 0b00_0111, 2, RATE);
+    let mut want = vec![
+        Event::Lock,
+        Event::Count,
+        Event::Unlock,
+        Event::AudioTs,
+        Event::SourceVolume(TS),
+    ];
+    want.extend(per_mix(|mix| match mix {
+        0 | 2 => vec![Event::ClearMix(mix, 2 * FRAMES)],
+        _ => vec![],
+    }));
+    assert_eq!(m.events(), want);
+}
+
+#[test]
+fn muted_custom_render_clears_every_mix() {
+    let mut s = state(0.0, 0b10_0101, vec![]);
+    s.muted = true;
+    s.custom = true;
+    let m = Model::new(s);
+    apply_audio_volume(&m, (), 0b00_0111, 2, RATE);
     assert_eq!(m.events().last(), Some(&Event::Clear));
 }
 

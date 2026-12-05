@@ -99,6 +99,13 @@ pub trait Host {
     fn audio_ts(&self, source: Self::Source) -> u64;
     /// `source->audio_mixers`.
     fn audio_mixers(&self, source: Self::Source) -> u32;
+    /// `source->info.audio_render != NULL`: the caller is
+    /// `custom_audio_render()`. Its callback can write every mix, so a clear
+    /// there stays the full buffer. The tick path is the default.
+    fn has_audio_render(&self, source: Self::Source) -> bool {
+        let _ = source;
+        false
+    }
     /// `get_source_volume(source, os_time)`.
     fn source_volume(&self, source: Self::Source, os_time: u64) -> f32;
     /// `source->volume = volume`.
@@ -111,6 +118,13 @@ pub trait Host {
     fn set_push_to_mute_pressed(&self, source: Self::Source, pressed: bool);
     /// The memset of every mix and channel of `source->audio_output_buf`.
     fn clear_output(&self, source: Self::Source);
+    /// `memset(source->audio_output_buf[mix][0], 0, samples * sizeof(float))`:
+    /// the mixes the tick path already knows are the only nonzero ones
+    /// (#3194). `mix < MAX_AUDIO_MIXES` and `samples` stay inside the mix.
+    fn clear_output_mix(&self, source: Self::Source, mix: usize, samples: usize) {
+        let _ = (mix, samples);
+        self.clear_output(source);
+    }
     /// `obs_source_volume_mul_block(source->audio_output_buf[mix][0],
     /// samples, vol)`: `multiply_output_audio()`.
     fn mul_block(&self, source: Self::Source, mix: usize, samples: usize, vol: f32);

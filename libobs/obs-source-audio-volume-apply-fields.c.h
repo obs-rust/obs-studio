@@ -77,6 +77,14 @@ uint32_t obs_source_audio_volume_apply_audio_mixers(const obs_source_t *source)
 	return source->audio_mixers;
 }
 
+/* Whether custom_audio_render() is the caller whose callback can write every
+ * mix and channel (#3194). */
+bool obs_source_audio_volume_apply_has_audio_render(const obs_source_t *source);
+bool obs_source_audio_volume_apply_has_audio_render(const obs_source_t *source)
+{
+	return source->info.audio_render != NULL;
+}
+
 void obs_source_audio_volume_apply_set_volume(obs_source_t *source, float volume);
 void obs_source_audio_volume_apply_set_volume(obs_source_t *source, float volume)
 {
@@ -107,6 +115,15 @@ void obs_source_audio_volume_apply_clear(obs_source_t *source)
 {
 	memset(source->audio_output_buf[0][0], 0,
 	       AUDIO_OUTPUT_FRAMES * sizeof(float) * MAX_AUDIO_CHANNELS * MAX_AUDIO_MIXES);
+}
+
+/* One mix's first `samples` floats: the tick path's clear (#3194). A mix's
+ * channels follow each other and `samples` is AUDIO_OUTPUT_FRAMES * channels,
+ * so it stays inside the mix. */
+void obs_source_audio_volume_apply_clear_mix(obs_source_t *source, size_t mix, size_t samples);
+void obs_source_audio_volume_apply_clear_mix(obs_source_t *source, size_t mix, size_t samples)
+{
+	memset(source->audio_output_buf[mix][0], 0, sizeof(float) * samples);
 }
 
 /* source->audio_output_buf[mix][channel]: AUDIO_OUTPUT_FRAMES samples, and

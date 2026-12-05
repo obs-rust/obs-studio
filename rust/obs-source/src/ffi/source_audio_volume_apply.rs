@@ -33,11 +33,13 @@ unsafe extern "C" {
     fn obs_source_audio_volume_apply_erase_action(source: *mut c_void, index: usize);
     fn obs_source_audio_volume_apply_audio_ts(source: *const c_void) -> u64;
     fn obs_source_audio_volume_apply_audio_mixers(source: *const c_void) -> u32;
+    fn obs_source_audio_volume_apply_has_audio_render(source: *const c_void) -> bool;
     fn obs_source_audio_volume_apply_set_volume(source: *mut c_void, volume: f32);
     fn obs_source_audio_volume_apply_set_muted(source: *mut c_void, muted: bool);
     fn obs_source_audio_volume_apply_set_push_to_talk_pressed(source: *mut c_void, pressed: bool);
     fn obs_source_audio_volume_apply_set_push_to_mute_pressed(source: *mut c_void, pressed: bool);
     fn obs_source_audio_volume_apply_clear(source: *mut c_void);
+    fn obs_source_audio_volume_apply_clear_mix(source: *mut c_void, mix: usize, samples: usize);
     fn obs_source_audio_volume_apply_output(
         source: *mut c_void,
         mix: usize,
@@ -110,6 +112,10 @@ impl Host for Libobs {
         // SAFETY: a live source; read without a lock, as in the C.
         unsafe { obs_source_audio_volume_apply_audio_mixers(source.0) }
     }
+    fn has_audio_render(&self, source: Source) -> bool {
+        // SAFETY: a live source; the callback pointer is read only.
+        unsafe { obs_source_audio_volume_apply_has_audio_render(source.0) }
+    }
     fn source_volume(&self, source: Source, os_time: u64) -> f32 {
         // SAFETY: a live source.
         unsafe { source_muted_volume::get_source_volume(source.0, os_time) }
@@ -133,6 +139,12 @@ impl Host for Libobs {
     fn clear_output(&self, source: Source) {
         // SAFETY: a live source with its output buffers.
         unsafe { obs_source_audio_volume_apply_clear(source.0) }
+    }
+    fn clear_output_mix(&self, source: Source, mix: usize, samples: usize) {
+        // SAFETY: a live source with its output buffers; `mix` is below
+        // MAX_AUDIO_MIXES and `samples` (AUDIO_OUTPUT_FRAMES * channels)
+        // stays inside that mix's MAX_AUDIO_CHANNELS planes.
+        unsafe { obs_source_audio_volume_apply_clear_mix(source.0, mix, samples) }
     }
     fn mul_block(&self, source: Source, mix: usize, samples: usize, vol: f32) {
         // SAFETY: a live source with its output buffers; a mix's channels
