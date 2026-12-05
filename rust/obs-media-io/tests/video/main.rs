@@ -1,6 +1,7 @@
 //! obs-media-io integration tests: video (one module per former tests/*.rs file, #968).
 
 mod format_conversion;
+mod format_conversion_blocks;
 mod format_conversion_parity;
 mod video_fourcc;
 mod video_fourcc_layout;
