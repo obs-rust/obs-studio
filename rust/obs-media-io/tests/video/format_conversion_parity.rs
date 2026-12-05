@@ -496,6 +496,61 @@ fn decompress_422_one_row() {
     }
 }
 
+/// Word-pair edges for the three decompress kernels (#3111): an odd number
+/// of words per row and an `out_linesize` that is not a multiple of eight,
+/// so the C's two adjacent `uint32_t` stores cross into the next row. The
+/// proptests reach these too; naming them makes a kernel that changes the
+/// write width fail here first.
+#[test]
+fn decompress_word_edges() {
+    for (in_words, out_dwords, leading_lum) in
+        [(1, 7, false), (3, 5, false), (5, 3, true), (7, 9, true)]
+    {
+        Packed {
+            in_linesize: 4 * in_words,
+            out_linesize: 4 * out_dwords,
+            start_y: 0,
+            end_y: 3,
+            leading_lum,
+            seed: 0x3111_0000 | u64::from(in_words),
+        }
+        .check();
+    }
+
+    for (in_linesize, out_linesize) in [
+        ([2, 1, 1], 12),
+        ([6, 3, 5], 20),
+        ([7, 3, 5], 20),
+        ([10, 7, 9], 12),
+        ([18, 5, 7], 28),
+    ] {
+        Planar {
+            in_linesize,
+            out_linesize,
+            start_y: 1,
+            end_y: 5,
+            seed: 0x3111_4200,
+        }
+        .check_420();
+    }
+
+    for (in_linesize, out_linesize) in [
+        ([6, 2, 0], 20),
+        ([7, 4, 0], 20),
+        ([10, 4, 0], 12),
+        ([18, 8, 0], 28),
+    ] {
+        Planar {
+            in_linesize,
+            out_linesize,
+            start_y: 1,
+            end_y: 5,
+            seed: 0x3111_4E12,
+        }
+        .check_nv12();
+    }
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(obs_c_oracle::parity::cases(512)))]
 
