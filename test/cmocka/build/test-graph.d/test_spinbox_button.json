@@ -1,0 +1,60 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_spinbox_button": {
+      "sources": [
+        "test/cmocka/test_spinbox_button.cpp",
+        "shared/qt/obs-spinbox/build/qt-obs-spinbox.core+.hpp.cpp"
+      ],
+      "cpp_standard": "17",
+      "requires": {
+        "all": [
+          "OS_LINUX",
+          "HAVE_QT_WIDGETS_TEST_OWNER",
+          "HAVE_QT_WIDGETS_TESTLIB_OWNER"
+        ]
+      },
+      "libraries": [
+        "Qt6::Widgets",
+        "Qt6::Test",
+        "OBS::native-test-cmocka"
+      ],
+      "qt": {
+        "moc": [
+          "shared/qt/obs-spinbox/AutoSelectLineEdit.hpp",
+          "shared/qt/obs-spinbox/DoubleSpinBox.hpp",
+          "shared/qt/obs-spinbox/SpinBox.hpp"
+        ]
+      },
+      "sanitizers": "address,undefined",
+      "watch_inputs": [
+        "test/cmocka/test_spinbox_button.cpp",
+        "shared/qt/obs-spinbox/build/qt-obs-spinbox.pch.hpp",
+        "shared/qt/obs-spinbox/AutoSelectLineEdit.cpp.hpp",
+        "shared/qt/obs-spinbox/AutoSelectLineEdit.hpp",
+        "shared/qt/obs-spinbox/DoubleSpinBox.cpp.hpp",
+        "shared/qt/obs-spinbox/DoubleSpinBox.hpp",
+        "shared/qt/obs-spinbox/SpinBox.cpp.hpp",
+        "shared/qt/obs-spinbox/SpinBox.hpp"
+      ]
+    }
+  },
+  "tests": {
+    "test_spinbox_button": {
+      "target": "test_spinbox_button",
+      "requires": {
+        "all": [
+          "OS_LINUX",
+          "HAVE_QT_WIDGETS_TEST_OWNER",
+          "HAVE_QT_WIDGETS_TESTLIB_OWNER"
+        ]
+      },
+      "command": [
+        "${target}"
+      ],
+      "environment": {
+        "ASAN_OPTIONS": "detect_leaks=0"
+      }
+    }
+  }
+}
