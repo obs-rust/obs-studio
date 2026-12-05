@@ -11,7 +11,7 @@ use obs_output::output_slots::SlotKind;
 
 const AUDIO: i32 = 0;
 const VIDEO: i32 = 1;
-const ENCODED: u32 = 1 << 3;
+const ENCODED: u32 = 1 << 2;
 const VIDEO_FLAG: u32 = 1 << 0;
 const AUDIO_FLAG: u32 = 1 << 1;
 const MULTI_AUDIO: u32 = 1 << 4;

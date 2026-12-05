@@ -29,7 +29,7 @@
 //! Every read and write of the output and the encoders goes through
 //! [`Output`], in the original's order, so the private layout, the
 //! reference counting and the caption tracks stay in C.
-use crate::output_slots::SlotKind;
+use crate::output_slots::{SlotKind, default_index, index_ok, scaled_axis_set, type_ok};
 use core::ffi::CStr;
 
 /// `obs_output_set_video_encoder`: the name its NULL check logs.
@@ -104,18 +104,89 @@ pub trait Output {
 
 /// `obs_output_set_video_encoder(output, encoder)`.
 pub fn set_video_encoder<O: Output>(output: &mut O, encoder: Option<O::Encoder>) {
-    let _ = (output, encoder);
-    todo!("#6200 GREEN")
+    if !output.valid(SET_VIDEO) {
+        return;
+    }
+    set_video_encoder2(output, encoder, 0);
 }
 
 /// `obs_output_set_video_encoder2(output, encoder, idx)`.
 pub fn set_video_encoder2<O: Output>(output: &mut O, encoder: Option<O::Encoder>, idx: usize) {
-    let _ = (output, encoder, idx);
-    todo!("#6200 GREEN")
+    let Some(stored) = replace(output, SlotKind::Video, encoder, idx) else {
+        return;
+    };
+
+    // Decided on the stored slot, not the argument: the reference fails for
+    // an encoder that is being destroyed, and the slot stays empty.
+    output.destroy_caption(idx);
+    if stored.is_some() {
+        output.create_caption(idx);
+    } else {
+        output.clear_caption(idx);
+    }
+
+    if let Some(stored) = stored.filter(|_| default_index(idx)) {
+        let width = output.scaled_width();
+        if !scaled_axis_set(width) {
+            return;
+        }
+        let height = output.scaled_height();
+        if scaled_axis_set(height) {
+            output.set_scaled_size(stored, width, height);
+        }
+    }
 }
 
 /// `obs_output_set_audio_encoder(output, encoder, idx)`.
 pub fn set_audio_encoder<O: Output>(output: &mut O, encoder: Option<O::Encoder>, idx: usize) {
-    let _ = (output, encoder, idx);
-    todo!("#6200 GREEN")
+    let _ = replace(output, SlotKind::Audio, encoder, idx);
+}
+
+/// The steps both setters share, up to `obs_encoder_add_output()`: `None`
+/// when a check refused the call or the slot already held the encoder, else
+/// what the slot now holds (`Some(None)` for an empty slot).
+fn replace<O: Output>(
+    output: &mut O,
+    kind: SlotKind,
+    encoder: Option<O::Encoder>,
+    idx: usize,
+) -> Option<Option<O::Encoder>> {
+    let (func, not_kind) = match kind {
+        SlotKind::Video => (SET_VIDEO2, NOT_VIDEO),
+        SlotKind::Audio => (SET_AUDIO, NOT_AUDIO),
+    };
+    if !output.valid(func) {
+        return None;
+    }
+    if !output.flag_encoded(func) || !output.flag_kind(kind, func) {
+        return None;
+    }
+    if let Some(encoder) = encoder
+        && !type_ok(kind, output.encoder_type(encoder))
+    {
+        output.warn(not_kind);
+        return None;
+    }
+    if output.active() {
+        output.warn_active(kind, func, idx);
+        return None;
+    }
+
+    let flags = output.flags();
+    if !index_ok(kind, flags, idx) {
+        return None;
+    }
+
+    let old = output.slot(kind, idx);
+    if old == encoder {
+        return None;
+    }
+
+    output.remove_output(old);
+    output.release(old);
+
+    let stored = output.get_ref(encoder);
+    output.store(kind, idx, stored);
+    output.add_output(stored);
+    Some(stored)
 }
