@@ -6,18 +6,24 @@
 //! canvas, are declared in `obs-internal.h` without `EXPORT`, so their shims
 //! stay hidden (`libobs/cmake/rust-hidden.d`).
 //!
-//! `struct obs_view` stays C. [`LibobsHost`] reaches it, a source's removed
-//! flag and the video mixes list only through the hidden accessors in
-//! `obs-view.c` (`obs_view_lock()`, `obs_view_channel()`, `obs_view_mix_*()`,
-//! ...), and the sources through the `obs_source_*` calls the C makes. Cargo
-//! tests link stand-ins for all of them (`obs-c-oracle/oracle/view.c`).
+//! `struct obs_view` stays C, but its channel table and type are now the
+//! Rust-owned [`State`] behind the appended `void *state` (#6149). The hybrid
+//! allocates it in `obs_view_init`, frees it in `obs_view_free`, and exports
+//! `obs_view_get_type`, `obs_view_set_type`, `obs_view_channel`,
+//! `obs_view_set_channel` and `obs_view_clear_channels` over it; these are
+//! hidden, so only libobs's C files call them. [`LibobsHost`] reaches the
+//! struct, a source's removed flag and the video mixes list through the
+//! shared C helpers in `obs-view.c` (`obs_view_lock()`,
+//! `obs_view_state_ref()`, `obs_view_mix_*()`, ...), and the sources through
+//! the `obs_source_*` calls the C makes. Cargo tests link stand-ins for those
+//! (`obs-c-oracle/oracle/view.c`).
 
 use core::ffi::{c_char, c_int, c_void};
 use core::ptr;
 
 use obs_util::ffi::bmem::{bfree, bmalloc};
 
-use crate::view::{self, Handle, Host};
+use crate::view::{self, Handle, Host, State};
 
 /// `LOG_ERROR` in `util/base.h`.
 const LOG_ERROR: c_int = 100;
@@ -34,11 +40,7 @@ unsafe extern "C" {
     fn obs_view_mutex_destroy(view: *mut c_void);
     fn obs_view_lock(view: *mut c_void);
     fn obs_view_unlock(view: *mut c_void);
-    fn obs_view_get_type(view: *const c_void) -> u32;
-    fn obs_view_set_type(view: *mut c_void, view_type: u32);
-    fn obs_view_channel(view: *const c_void, channel: usize) -> *mut c_void;
-    fn obs_view_set_channel(view: *mut c_void, channel: usize, source: *mut c_void);
-    fn obs_view_clear_channels(view: *mut c_void);
+    fn obs_view_state_ref(view: *mut c_void) -> *mut *mut c_void;
     fn obs_view_source_removed(source: *const c_void) -> bool;
     fn obs_view_main_mix_info() -> *mut c_void;
     fn obs_view_mix_add(view: *mut c_void, ovi: *mut c_void) -> *mut c_void;
@@ -62,6 +64,92 @@ fn p(h: Handle) -> *mut c_void {
 
 fn h(p: *const c_void) -> Handle {
     p.expose_provenance()
+}
+
+/// The [`State`] behind `struct obs_view.state`, or NULL for a view that has
+/// none (a NULL view, or one whose mutex initialisation failed).
+unsafe fn state(view: *const c_void) -> *mut State {
+    if view.is_null() {
+        return ptr::null_mut();
+    }
+    // SAFETY: `view` is a `struct obs_view`; `obs_view_state_ref()` returns
+    // the address of its appended state slot, which this module owns.
+    let slot = unsafe { obs_view_state_ref(view.cast_mut()) };
+    unsafe { *slot }.cast()
+}
+
+/// `obs_view_get_type` over [`State`] (hybrid; hidden).
+///
+/// # Safety
+/// `view` is NULL or a live `struct obs_view`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn obs_view_get_type(view: *const c_void) -> u32 {
+    let state = unsafe { state(view) };
+    if state.is_null() {
+        0
+    } else {
+        // SAFETY: a live state allocation from `obs_view_init`.
+        unsafe { (*state).view_type() }
+    }
+}
+
+/// `obs_view_set_type` over [`State`] (hybrid; hidden).
+///
+/// # Safety
+/// `view` is NULL or a live `struct obs_view`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn obs_view_set_type(view: *mut c_void, view_type: u32) {
+    let state = unsafe { state(view) };
+    if !state.is_null() {
+        // SAFETY: as above; the channel lock is the caller's.
+        unsafe { (*state).set_view_type(view_type) };
+    }
+}
+
+/// `obs_view_channel` over [`State`] (hybrid; hidden).
+///
+/// # Safety
+/// `view` is NULL or a live `struct obs_view`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn obs_view_channel(view: *const c_void, channel: usize) -> *mut c_void {
+    let state = unsafe { state(view) };
+    if state.is_null() {
+        ptr::null_mut()
+    } else {
+        // SAFETY: as above; the channel lock is the caller's.
+        p(unsafe { (*state).channel(channel) })
+    }
+}
+
+/// `obs_view_set_channel` over [`State`] (hybrid; hidden).
+///
+/// # Safety
+/// `view` is NULL or a live `struct obs_view`; `source` is NULL or a live
+/// source.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn obs_view_set_channel(
+    view: *mut c_void,
+    channel: usize,
+    source: *mut c_void,
+) {
+    let state = unsafe { state(view) };
+    if !state.is_null() {
+        // SAFETY: as above; the channel lock is the caller's.
+        unsafe { (*state).set_channel(channel, h(source)) };
+    }
+}
+
+/// `obs_view_clear_channels` over [`State`] (hybrid; hidden).
+///
+/// # Safety
+/// `view` is NULL or a live `struct obs_view`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn obs_view_clear_channels(view: *mut c_void) {
+    let state = unsafe { state(view) };
+    if !state.is_null() {
+        // SAFETY: as above; the channel lock is the caller's.
+        unsafe { (*state).clear_channels() };
+    }
 }
 
 /// libobs, for the view core: each method is one C call.
@@ -88,8 +176,32 @@ impl Host for LibobsHost {
     fn mutex_destroy(&self, view: Handle) {
         unsafe { obs_view_mutex_destroy(p(view)) }
     }
-    fn state_init(&self, _view: Handle) {}
-    fn state_free(&self, _view: Handle) {}
+    fn state_init(&self, view: Handle) {
+        if view == 0 {
+            return;
+        }
+        // SAFETY: a live `struct obs_view`; its slot is the appended state
+        // field. `Box` aborts on OOM, where the C reference's bzalloc would
+        // have no view to initialise.
+        unsafe {
+            let slot = obs_view_state_ref(p(view));
+            *slot = Box::into_raw(Box::new(State::default())).cast();
+        }
+    }
+    fn state_free(&self, view: Handle) {
+        if view == 0 {
+            return;
+        }
+        // SAFETY: the slot holds the allocation `state_init` made, or NULL.
+        unsafe {
+            let slot = obs_view_state_ref(p(view));
+            let state = *slot;
+            if !state.is_null() {
+                drop(Box::from_raw(state.cast::<State>()));
+                *slot = ptr::null_mut();
+            }
+        }
+    }
     fn lock(&self, view: Handle) {
         unsafe { obs_view_lock(p(view)) }
     }
@@ -97,13 +209,13 @@ impl Host for LibobsHost {
         unsafe { obs_view_unlock(p(view)) }
     }
     fn view_type(&self, view: Handle) -> u32 {
-        unsafe { obs_view_get_type(p(view)) }
+        unsafe { obs_view_get_type(p(view).cast_const()) }
     }
     fn set_view_type(&self, view: Handle, view_type: u32) {
         unsafe { obs_view_set_type(p(view), view_type) }
     }
     fn channel(&self, view: Handle, channel: usize) -> Handle {
-        unsafe { h(obs_view_channel(p(view), channel)) }
+        unsafe { h(obs_view_channel(p(view).cast_const(), channel)) }
     }
     fn set_channel(&self, view: Handle, channel: usize, source: Handle) {
         unsafe { obs_view_set_channel(p(view), channel, p(source)) }

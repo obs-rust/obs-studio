@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc da9dbdb2d799d288513a0dd3b396c333ca34c24288c67b17d94381da4aa8c4d0 # shrinks to (spec, steps) = (Spec { channels: 1, core: CoreInit { buffered_ts: 0, buffering_wait_ticks: 0, total_buffering_ticks: 0, max_buffering_ticks: 0, fixed_buffer: false }, sources: [Src { init: SourceInit { kind: 0, output_flags: 2, audio_render: false, removed: false, active: false, dead: false, pending: false, pending_stop: false, timing_set: false, duplicated: false, muted: false, monitoring: false, audio_ts: 0, frames: 0, out_mixes: 0, audio_mixers: 0, volume: 1.0 }, tree: [] }], audio_list: [], views: [[], [(0, 0)]], mixes: [(1, false)], dedup: -1, tasks: [] }, [Step { mixers: 63, feeds: [] }])

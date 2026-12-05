@@ -6,9 +6,13 @@
 //! sequence of operations runs once through the C and once through the Rust,
 //! each on its own view and its own copies of four sources, and compares,
 //! after every operation: the trace (lock, references, activations,
-//! renders, channel writes, mix steps, in order), the return value (a
-//! source by name, a `video_t`, or the enumerated video infos), every
-//! channel of the view and the mixes list.
+//! renders, mix steps, in order), the return value (a source by name, a
+//! `video_t`, or the enumerated video infos), the view type, every channel
+//! of the view and the mixes list. The C side keeps those values in the
+//! legacy fields; the Rust side keeps them in `ViewState` behind the appended
+//! state slot (#6149), each read through its own accessors. The internal
+//! `set`/`type`/`clear` accessor traces are dropped as test instrumentation:
+//! the hybrid does not make those calls.
 //!
 //! Fixed sequences cover each function's cases; a proptest (512 cases)
 //! covers random sequences, including channels past `MAX_CHANNELS`, sources
@@ -261,8 +265,11 @@ impl Run {
                 })
                 .collect()
         };
-        // SAFETY: a live view from this run.
-        let view_type = if self.rust {
+        // SAFETY: a live view from this run; a failed create left it null and
+        // has no type to read.
+        let view_type = if self.view.is_null() {
+            0
+        } else if self.rust {
             unsafe { obs_view_get_type(self.view.cast_const()) as i32 }
         } else {
             unsafe { oracle_view_type_of(self.view) }

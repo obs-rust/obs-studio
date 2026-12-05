@@ -14,6 +14,7 @@ unsafe extern "C" {
     fn oracle_canvas_render_new() -> *mut c_void;
     fn oracle_canvas_render_free(data: *mut c_void);
     fn oracle_canvas_render_reset(data: *mut c_void, channels: *const u8, removed: u32, flags: u32);
+    fn oracle_canvas_render_sync(data: *mut c_void, selected: u32, from_state: bool);
     fn oracle_canvas_render_canvas(data: *mut c_void, selected: u32) -> *mut c_void;
     fn oracle_canvas_render_view(data: *mut c_void, selected: u32) -> *mut c_void;
     fn oracle_canvas_render_effect(data: *mut c_void, selected: u32, change: bool);
@@ -89,7 +90,10 @@ fn check(
         let fixture = Fixture(oracle_canvas_render_new());
         assert!(!fixture.0.is_null());
         let mut results = Vec::new();
-        for renderer in [oracle_obs_canvas_render, obs_canvas_render] {
+        for (side, renderer) in [oracle_obs_canvas_render, obs_canvas_render]
+            .into_iter()
+            .enumerate()
+        {
             oracle_canvas_render_reset(fixture.0, channels.as_ptr(), removed, flags);
             let canvas = oracle_canvas_render_canvas(fixture.0, selected);
             assert_eq!(
@@ -109,6 +113,10 @@ fn check(
             oracle_view_set_trace(Some(record));
             renderer(canvas);
             oracle_view_set_trace(None);
+            // The C body left the legacy fields authoritative; the Rust seam
+            // left ViewState authoritative (#6149). Copy the run's own store
+            // to the other so the byte snapshot compares the same shape.
+            oracle_canvas_render_sync(fixture.0, selected, side == 1);
             let mut bytes = vec![0; oracle_canvas_render_size()];
             oracle_canvas_render_snapshot(fixture.0, bytes.as_mut_ptr());
             let (trace, srgb) = STATE

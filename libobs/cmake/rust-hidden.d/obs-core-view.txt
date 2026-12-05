@@ -2,3 +2,10 @@
 # canvas; the C has no EXPORT.
 obs_view_init
 obs_view_free
+# obs-view-state.c (#6149): the hybrid's ViewState accessors. The C reference
+# defines the same names; libobs's C files call them, no EXPORT.
+obs_view_get_type
+obs_view_set_type
+obs_view_channel
+obs_view_set_channel
+obs_view_clear_channels

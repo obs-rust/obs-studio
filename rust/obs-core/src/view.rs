@@ -1,11 +1,13 @@
 //! Port of `libobs/obs-view-api.c.h` (#1933): a view's channel table, the
 //! activation of the sources it holds, and its video mixes.
 //!
-//! `struct obs_view` stays C, embedded in `struct obs_canvas`; so do the
-//! sources and the video mixes list. The core reaches all of them through a
-//! [`Host`], one step per call, so every lock, reference and activation
-//! happens in the C's order. Handles are the C pointers as addresses; 0 is
-//! NULL.
+//! The channel table and view type are [`State`], owned here behind the
+//! `state` slot appended to `struct obs_view` (#6149); the C reference keeps
+//! the same values in legacy fields. `struct obs_view` stays C, embedded in
+//! `struct obs_canvas`; so do the mutex, the sources and the video mixes
+//! list. The core reaches all of them through a [`Host`], one step per call,
+//! so every lock, reference and activation happens in the C's order. Handles
+//! are the C pointers as addresses; 0 is NULL.
 //!
 //! The C asserts `channel < MAX_CHANNELS` before it checks the view; release
 //! builds then return. The port has no assert: an out-of-range channel
@@ -51,23 +53,26 @@ impl State {
 
     /// Sets the view's `enum view_type`.
     pub fn set_view_type(&mut self, view_type: u32) {
-        let _ = view_type;
+        self.view_type = view_type;
     }
 
     /// The source in `channel`, 0 for an empty channel or one past
     /// `MAX_CHANNELS` (the C's release-build check).
     pub fn channel(&self, channel: usize) -> Handle {
-        let _ = channel;
-        self.channels[0]
+        self.channels.get(channel).copied().unwrap_or(0)
     }
 
     /// Stores `source` in `channel`; past `MAX_CHANNELS` does nothing, as the
     /// C's release-build check does.
-    pub fn set_channel(&mut self, _channel: usize, _source: Handle) {}
+    pub fn set_channel(&mut self, channel: usize, source: Handle) {
+        if let Some(slot) = self.channels.get_mut(channel) {
+            *slot = source;
+        }
+    }
 
     /// `memset(view->channels, 0, ...)`.
     pub fn clear_channels(&mut self) {
-        self.channels = [0; MAX_CHANNELS];
+        self.channels.fill(0);
     }
 }
 
