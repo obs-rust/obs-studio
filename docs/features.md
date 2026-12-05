@@ -1332,6 +1332,10 @@ area.
   OBS's own windows, such as projectors, to the window list so OBS can capture
   itself. *Windows*, 2026-10-24. Issue
   [#2226](https://github.com/obs-rust/obs-studio/issues/2226).
+- A newly created Window Capture source starts capturing right away instead of
+  waiting for a settings change. *Windows*, pending merge. Issue
+  [#6183](https://github.com/obs-rust/obs-studio/issues/6183), upstream
+  [obsproject/obs-studio#13858](https://github.com/obsproject/obs-studio/pull/13858).
 - Screen Capture (XSHM) follows a change of the screen's resolution: the
   capture is resized instead of freezing (screen made smaller) or staying
   cropped to the old size (screen made larger). *Linux*, 2026-10-20. Issue
