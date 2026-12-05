@@ -122,7 +122,15 @@ class HostedRunnerRoutingTest(unittest.TestCase):
         for step in steps[1:]:
             self.assertIn("if: github.event_name == 'pull_request' && !inputs.full\n", step)
 
+    def test_ci_gate_keeps_required_name_and_runs_for_forks(self):
+        job = self.job('ci.yml', 'ci-gate')
+        self.assertIn('    name: CI Gate \u2705\n', job)
+        # No fork-excluding job guard: forks still get the required check.
+        self.assertIn('    if: always()\n', job)
+
     def test_light_jobs_use_latest(self):
+        # The proof jobs upload artifacts with actions/upload-artifact, which is
+        # not on the forge-quick allowlist (RUN-004), so they stay hosted.
         for workflow, names in (
             ('build-project.yaml', ('rust-cross-proof',)),
             ('ci.yml', ('update-documentation', 'native-cache-consumer', 'tier2-lane-proof')),
@@ -194,9 +202,16 @@ class HostedRunnerRoutingTest(unittest.TestCase):
             'actions/checkout': '3d3c42e5aac5ba805825da76410c181273ba90b1',
             'astral-sh/setup-uv': '1db35dd8eee11c5894872e0b383ae6c406cf738d',
         }
-        for name in ('cancel-superseded', 'ci-gate'):
+        # CI Gate also leaves the hosted queue on same-repo PRs; a fork PR's
+        # gate (still required) routes to ubuntu-latest, never self-hosted.
+        pr_gate_runner = (
+            "${{ (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && "
+            "github.event.pull_request.head.repo.full_name == github.repository)) && "
+            "vars.FORGE_QUICK_LABELS != '' && fromJSON(vars.FORGE_QUICK_LABELS) || 'ubuntu-latest' }}"
+        )
+        for name, runner in (('cancel-superseded', expected_runner), ('ci-gate', pr_gate_runner)):
             with self.subTest(job=name):
-                self.assert_runner('ci.yml', name, expected_runner)
+                self.assert_runner('ci.yml', name, runner)
                 job = self.job('ci.yml', name)
                 self.assertIn('    timeout-minutes: 2\n', job)
                 self.assertNotIn('container:', job)
