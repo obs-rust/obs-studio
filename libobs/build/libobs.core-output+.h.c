@@ -40,6 +40,7 @@
 #include "libobs/obs-encoder-set-group-fields.c.h"
 #include "libobs/obs-encoder-set-name-fields.c.h"
 #include "libobs/obs-encoder-set-preferred-format-fields.c.h"
+#include "libobs/obs-encoder-set-video-fields.c.h"
 #include "libobs/obs-encoder-settings-fields.c.h"
 #include "libobs/obs-encoder-state-queries-fields.c.h"
 #include "libobs/obs-encoder-type-info-fields.c.h"
