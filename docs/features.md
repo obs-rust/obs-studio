@@ -2832,6 +2832,12 @@ area.
 
 ### Stability
 
+- **Signal handlers restart interrupted calls.** The frontend's POSIX
+  signal handlers install with `SA_RESTART`, so a handled signal (for
+  example a child exiting) no longer makes an in-progress file or socket
+  call fail with `EINTR`. *Linux, macOS*, pending merge. Issue
+  [#6189](https://github.com/obs-rust/obs-studio/issues/6189), upstream
+  [obsproject/obs-studio#14168](https://github.com/obsproject/obs-studio/pull/14168).
 - **Video reset keeps its locks.** Changing the base or output resolution
   or the FPS in Settings > Video while audio runs no longer risks a crash:
   the video reset no longer destroys and re-creates locks that the audio
