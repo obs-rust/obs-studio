@@ -43,7 +43,10 @@ fn check(initial: c_long, fill: u8, fields: u32) {
 fn standins_are_static_storage() {
     for n in 1..=6 {
         // SAFETY: compares addresses only.
-        assert!(unsafe { oracle_sceneitem_release_standin_is_static(n) }, "n={n}");
+        assert!(
+            unsafe { oracle_sceneitem_release_standin_is_static(n) },
+            "n={n}"
+        );
     }
 }
 
