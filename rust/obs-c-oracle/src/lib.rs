@@ -99,6 +99,7 @@ pub mod graphics_immediate;
 pub mod graphics_math;
 pub mod graphics_sprite;
 pub mod graphics_state_stacks;
+pub mod happy_eyeballs;
 pub mod hevc;
 pub mod hotkey_binding_press;
 pub mod hotkey_bindings;

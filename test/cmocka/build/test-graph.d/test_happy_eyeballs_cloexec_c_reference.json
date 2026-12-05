@@ -1,0 +1,35 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_happy_eyeballs_cloexec_c_reference": {
+      "sources": [
+        "test/cmocka/test_happy_eyeballs_cloexec.c"
+      ],
+      "requires": {
+        "all": [
+          "HAVE_HAPPY_EYEBALLS_C_REFERENCE",
+          {
+            "not": "OS_WINDOWS"
+          }
+        ]
+      },
+      "libraries": [
+        "OBS::libobs",
+        "OBS::happy-eyeballs-c-reference",
+        "OBS::native-test-cmocka"
+      ],
+      "watch_inputs": [
+        "shared/happy-eyeballs"
+      ]
+    }
+  },
+  "tests": {
+    "test_happy_eyeballs_cloexec_c_reference": {
+      "target": "test_happy_eyeballs_cloexec_c_reference",
+      "command": [
+        "${target}"
+      ],
+      "timeout_seconds": 60
+    }
+  }
+}
