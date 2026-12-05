@@ -109,18 +109,22 @@ SUMMARY: ThreadSanitizer: data race libobs/obs-source.c.h:1409 in obs_source_vid
 """
 
 
-def triage(*leaks, tool="asan", text=None, test="test_x", summary=None):
+def triage_run(*leaks, tool="asan", text=None, test="test_x", summary=None):
     with tempfile.TemporaryDirectory() as tmp:
         out = Path(tmp) / tool
         (out / "tests").mkdir(parents=True)
         (out / "tests" / "summary.txt").write_text(summary if summary is not None else f"{test} exit=0\n")
         if leaks or text is not None:
             (out / "tests" / f"{test}.{tool}.1").write_text(text if text is not None else HEADER + "".join(leaks))
-        run = subprocess.run(
+        return subprocess.run(
             ["uv", "run", "--no-project", str(TRIAGE), str(out), "--fail-on-findings"],
             capture_output=True, text=True,
         )
-        return run.returncode, run.stdout
+
+
+def triage(*leaks, tool="asan", text=None, test="test_x", summary=None):
+    run = triage_run(*leaks, tool=tool, text=text, test=test, summary=summary)
+    return run.returncode, run.stdout
 
 
 # Entries of each tracked kind, so their rules stay tested whatever the real
@@ -157,6 +161,35 @@ def triage_with(known, *leaks, tool="asan", test="test_x", summary=None):
             except SystemExit as exit_:
                 code = exit_.code
         return code, stdout.getvalue()
+
+
+class AnnotationTest(unittest.TestCase):
+    """A failing triage names the report it acted on (#6128)."""
+
+    def test_a_finding_gets_a_titled_error(self):
+        run = triage_run(OBS_LEAK)
+        self.assertEqual(run.returncode, 1, run.stdout)
+        self.assertIn("::error title=asan: 1 finding::", run.stderr)
+        self.assertIn("LeakSanitizer", run.stderr)
+        self.assertIn("libobs/obs-canvas.c.h:330", run.stderr)
+
+    def test_a_failed_unit_test_gets_a_titled_error(self):
+        run = triage_run(summary="test_canvas exit=1\n")
+        self.assertEqual(run.returncode, 1)
+        self.assertIn("::error title=asan: 1 finding::", run.stderr)
+        self.assertIn("test_canvas exited 1", run.stderr)
+
+    def test_the_title_names_the_tool_and_count(self):
+        module = load_triage()
+        self.assertEqual(
+            module.error_annotation("tsan", ["a", "b"], 2),
+            "::error title=tsan: 2 findings::a; b. See the step summary and uploaded logs.",
+        )
+
+    def test_clean_triage_has_no_annotation(self):
+        run = triage_run()
+        self.assertEqual(run.returncode, 0, run.stdout)
+        self.assertNotIn("::error", run.stderr)
 
 
 class LeakTriageTest(unittest.TestCase):

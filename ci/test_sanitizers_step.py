@@ -23,7 +23,9 @@ did not exist; every test here failed then (nothing to import, and the GEN-005
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
+import io
 import os
 from pathlib import Path
 import subprocess
@@ -31,6 +33,7 @@ import sys
 import tempfile
 import tomllib
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 MODULE = ROOT / "ci" / "sanitizers_step.py"
@@ -101,7 +104,7 @@ class SelectTest(unittest.TestCase):
 class TriageTest(unittest.TestCase):
     """`triage` keeps the step's miss handling and its report plumbing."""
 
-    def run_triage(self, out: Path, fail_on_findings: bool) -> tuple[int, str, str]:
+    def run_triage(self, out: Path, fail_on_findings: bool) -> tuple[int, str, str, str]:
         with tempfile.TemporaryDirectory() as tmp:
             summary = Path(tmp) / "summary"
             summary.touch()
@@ -117,7 +120,7 @@ class TriageTest(unittest.TestCase):
                 env=env,
                 check=False,
             )
-            return done.returncode, done.stdout, summary.read_text()
+            return done.returncode, done.stdout, done.stderr, summary.read_text()
 
     def results(self, root: Path, summary: str, tool: str = "asan") -> Path:
         """A pass directory the way sanitize.py leaves one: <out>/<tool>/tests/."""
@@ -128,43 +131,70 @@ class TriageTest(unittest.TestCase):
 
     def test_missing_results_fail_with_a_summary_line(self):
         with tempfile.TemporaryDirectory() as tmp:
-            code, stdout, summary = self.run_triage(Path(tmp) / "asan", False)
+            code, stdout, stderr, summary = self.run_triage(Path(tmp) / "asan", False)
         self.assertEqual(code, 1)
         # The step says nothing on stdout, exactly as the shell did.
         self.assertEqual(stdout, "")
         self.assertEqual(summary, NO_RESULTS + "\n")
+        self.assertIn("::error title=asan: no sanitizer finding::", stderr)
+        self.assertIn("no sanitizer finding; the lane failed earlier (setup/build/OOM)", stderr)
+        self.assertIn("'Build, test and launch under asan'", stderr)
 
     def test_report_reaches_stdout_and_the_summary(self):
         with tempfile.TemporaryDirectory() as tmp:
             out = self.results(Path(tmp), "test_canvas exit=1\n", tool="tsan")
-            code, stdout, summary = self.run_triage(out, False)
+            code, stdout, stderr, summary = self.run_triage(out, False)
         self.assertEqual(code, 0)
         self.assertIn("### tsan", stdout)
         self.assertIn("0/1 clean", stdout)
         self.assertEqual(summary, stdout)
+        self.assertEqual(stderr, "")
 
     def test_fail_on_findings_takes_the_failing_status(self):
         with tempfile.TemporaryDirectory() as tmp:
             out = self.results(Path(tmp), "test_canvas exit=1\n")
-            code, stdout, summary = self.run_triage(out, True)
+            code, stdout, stderr, summary = self.run_triage(out, True)
         self.assertEqual(code, 1)
         self.assertIn("0/1 clean", stdout)
         self.assertEqual(summary, stdout)
+        self.assertIn("::error title=asan: 1 finding::", stderr)
+        self.assertIn("test_canvas exited 1", stderr)
 
     def test_asan_fails_on_findings_without_the_input(self):
         """asan gates on its findings (#3238); tsan and valgrind still need
         fail_on_findings until their backlog is triaged."""
         with tempfile.TemporaryDirectory() as tmp:
             out = self.results(Path(tmp), "test_canvas exit=1\n")
-            code, stdout, _ = self.run_triage(out, False)
+            code, stdout, stderr, _ = self.run_triage(out, False)
         self.assertEqual(code, 1)
         self.assertIn("0/1 clean", stdout)
+        self.assertIn("::error title=asan: 1 finding::", stderr)
 
     def test_clean_pass_succeeds(self):
         with tempfile.TemporaryDirectory() as tmp:
             out = self.results(Path(tmp), "test_canvas exit=0\n")
-            code, _, _ = self.run_triage(out, True)
+            code, _, stderr, _ = self.run_triage(out, True)
         self.assertEqual(code, 0)
+        self.assertEqual(stderr, "")
+
+    def test_unexpected_triage_failure_is_named(self):
+        module = load_module()
+        with tempfile.TemporaryDirectory() as tmp:
+            out = self.results(Path(tmp), "test_canvas exit=0\n")
+            fake = Path(tmp) / "triage.py"
+            fake.write_text("import sys\nprint('triage broke', file=sys.stderr)\nsys.exit(3)\n")
+            summary = Path(tmp) / "summary"
+            summary.touch()
+            stderr = io.StringIO()
+            with mock.patch.object(module, "TRIAGE", fake), \
+                    mock.patch.dict(os.environ, {"GITHUB_STEP_SUMMARY": str(summary)}), \
+                    contextlib.redirect_stderr(stderr):
+                code = module.triage(out)
+        self.assertEqual(code, 3)
+        message = stderr.getvalue()
+        self.assertIn("::error title=asan: triage failed::", message)
+        self.assertIn("no sanitizer finding; the lane failed earlier (setup/build/OOM)", message)
+        self.assertIn("triage broke", message)
 
 
 class WorkflowTest(unittest.TestCase):

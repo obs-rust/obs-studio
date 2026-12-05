@@ -19,6 +19,12 @@ runs `triage.py` over the directory, echoes its report to the log and appends
 it to `$GITHUB_STEP_SUMMARY`, and returns the child's status -- what the
 `| tee -a` under `bash -e -o pipefail` propagated. `FAIL_ON_FINDINGS=true` (the
 workflow's `fail_on_findings` input) adds `--fail-on-findings`.
+
+Every failing path also prints one titled `::error` line to stderr, so the
+check-run names its subject instead of carrying an empty title and summary
+(#6128): the first sanitizer findings when `triage.py` fails, or
+`no sanitizer finding; the lane failed earlier (setup/build/OOM)` with the
+build step when no results directory exists.
 """
 
 from __future__ import annotations
@@ -36,6 +42,7 @@ TRIAGE = ROOT / "rust" / "tools" / "sanitize" / "triage.py"
 PASSES = ("asan", "tsan", "valgrind")
 
 NO_RESULTS = "No results (build failed?)"
+NO_FINDING = "no sanitizer finding; the lane failed earlier (setup/build/OOM)"
 
 USAGE = "usage: sanitizers_step.py select --tools <all|asan|tsan|valgrind> | triage <out>/<tool>"
 
@@ -47,6 +54,16 @@ def append(path: str, text: str) -> bool:
     with open(path, "a", encoding="utf-8") as handle:
         handle.write(text)
     return True
+
+
+def _escape(text: str) -> str:
+    """Escape a value for a GitHub Actions ``::error`` command."""
+    return text.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+
+
+def error(title: str, message: str) -> None:
+    """Name the subject of a failing triage step on the check-run (#6128)."""
+    print(f"::error title={_escape(title)}::{_escape(message)}", file=sys.stderr, flush=True)
 
 
 def select(tools: str) -> int:
@@ -72,16 +89,26 @@ def wants_fail_on_findings(tool: str) -> bool:
 
 def triage(out: Path) -> int:
     """The `Triage 🩺` step: report the pass, or the missing results."""
+    tool = out.name
     if not out.is_dir():
         append(os.environ.get("GITHUB_STEP_SUMMARY", ""), NO_RESULTS + "\n")
+        error(
+            f"{tool}: no sanitizer finding",
+            f"{NO_FINDING}: no results directory at {out}; see the "
+            f"'Build, test and launch under {tool}' step's log.",
+        )
         return 1
     argv = [sys.executable, str(TRIAGE), str(out)]
-    if wants_fail_on_findings(out.name):
+    if wants_fail_on_findings(tool):
         argv.append("--fail-on-findings")
     done = subprocess.run(argv, capture_output=True, text=True, check=False)
     sys.stdout.write(done.stdout)
     sys.stderr.write(done.stderr)
     append(os.environ.get("GITHUB_STEP_SUMMARY", ""), done.stdout)
+    if done.returncode != 0 and "::error" not in done.stderr and "::error" not in done.stdout:
+        last = (done.stderr.strip().splitlines() or done.stdout.strip().splitlines() or [""])[-1]
+        message = f"{NO_FINDING}: triage.py exited {done.returncode} without a finding report"
+        error(f"{tool}: triage failed", message + (f": {last}" if last else "."))
     return done.returncode
 
 
