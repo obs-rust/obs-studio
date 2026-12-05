@@ -1090,30 +1090,56 @@ fn apply(o: &mut StandIn, c: &Call) {
     }
 }
 
-proptest! {
-    #![proptest_config(ProptestConfig::with_cases(4096))]
-
-    /// The stand-in on the core against the same stand-in with
-    /// origin/master's expressions inline, from any start.
-    #[test]
-    fn edge_proptest_stand_in(
-        flags in prop_oneof![0u32..0x80, any::<u32>()],
-        video in proptest::array::uniform10(encoder()),
-        audio in proptest::array::uniform6(encoder()),
-        scaled in (size(), size()),
-        calls in proptest::collection::vec(call(), 1..12),
-    ) {
-        let mut core = StandIn::new(flags);
-        core.video = video;
-        core.audio = audio;
-        (core.scaled_width, core.scaled_height) = scaled;
-        let mut inline = core.clone();
-        inline.inline = true;
-        for c in &calls {
-            apply(&mut core, c);
-            apply(&mut inline, c);
-        }
-        inline.inline = false;
-        prop_assert_eq!(core, inline);
-    }
+/// The stand-in on the core against the same stand-in with origin/master's
+/// expressions inline, from any start.
+///
+/// It is spelled out instead of using `proptest!` so the whole runner can run
+/// on a thread with a known stack: the generated strategies and
+/// `TestRunner::run` together need between CI's 512 KiB test stack and the
+/// default 2 MiB, and overflowed the Fast Gate's test thread (#6165). The
+/// cases, strategies and assertions are the ones the macro would build, and a
+/// failure still goes through proptest's report and shrinking before the
+/// thread's panic reaches `join`, so nothing is swallowed.
+#[test]
+fn edge_proptest_stand_in() {
+    std::thread::Builder::new()
+        .name("edge_proptest_stand_in".into())
+        .stack_size(8 * 1024 * 1024)
+        .spawn(|| {
+            let mut runner = proptest::test_runner::TestRunner::new(ProptestConfig {
+                cases: 4096,
+                source_file: Some(file!()),
+                ..ProptestConfig::default()
+            });
+            match runner.run(
+                &(
+                    prop_oneof![0u32..0x80, any::<u32>()],
+                    proptest::array::uniform10(encoder()),
+                    proptest::array::uniform6(encoder()),
+                    (size(), size()),
+                    proptest::collection::vec(call(), 1..12),
+                ),
+                |(flags, video, audio, scaled, calls)| {
+                    let mut core = StandIn::new(flags);
+                    core.video = video;
+                    core.audio = audio;
+                    (core.scaled_width, core.scaled_height) = scaled;
+                    let mut inline = core.clone();
+                    inline.inline = true;
+                    for c in &calls {
+                        apply(&mut core, c);
+                        apply(&mut inline, c);
+                    }
+                    inline.inline = false;
+                    prop_assert_eq!(core, inline);
+                    Ok(())
+                },
+            ) {
+                Ok(()) => (),
+                Err(e) => panic!("{e}\n{runner}"),
+            }
+        })
+        .expect("spawn the edge_proptest_stand_in thread")
+        .join()
+        .expect("the edge_proptest_stand_in thread panicked");
 }
