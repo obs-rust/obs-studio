@@ -83,6 +83,12 @@ QString touch(const QTemporaryDir &dir, const char *name)
 	return path;
 }
 
+/* Targets don't exist, so compare paths, not QFileInfo (equal when both are missing). */
+bool samePath(const QString &a, const QString &b)
+{
+	return QDir::cleanPath(QDir::fromNativeSeparators(a)) == QDir::cleanPath(QDir::fromNativeSeparators(b));
+}
+
 void addEntry(RemuxQueueModel &model, const QString &path)
 {
 	addEntry(model, path.toUtf8().constData());
@@ -164,7 +170,7 @@ static void shared_basename_target_is_reported(void **)
 	assert_true(model.checkForOverwrites().isEmpty());
 	const QStringList duplicates = model.checkForDuplicateTargets();
 	assert_int_equal(duplicates.size(), 1);
-	assert_true(QFileInfo(duplicates.first()) == QFileInfo(dir.filePath("capture.mp4")));
+	assert_true(samePath(duplicates.first(), dir.filePath("capture.mp4")));
 }
 
 /* Three entries on one target still name it once; a distinct one isn't named. */
@@ -180,7 +186,7 @@ static void shared_target_is_reported_once(void **)
 
 	const QStringList duplicates = model.checkForDuplicateTargets();
 	assert_int_equal(duplicates.size(), 1);
-	assert_true(QFileInfo(duplicates.first()) == QFileInfo(dir.filePath("capture.mp4")));
+	assert_true(samePath(duplicates.first(), dir.filePath("capture.mp4")));
 }
 
 /* Distinct targets, and entries that aren't ready, are not duplicates. */

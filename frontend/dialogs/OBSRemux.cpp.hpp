@@ -188,6 +188,15 @@ void OBSRemux::beginRemux()
 		return;
 	}
 
+	/* Two entries writing one file would lose the first result. */
+	QStringList duplicateTargets = queueModel->checkForDuplicateTargets();
+	if (!duplicateTargets.empty()) {
+		QString message = QTStr("Remux.DuplicateTargets");
+		message += "\n\n" + duplicateTargets.join("\n");
+		OBSMessageBox::warning(this, QTStr("Remux.DuplicateTargetsTitle"), message);
+		return;
+	}
+
 	bool proceedWithRemux = true;
 	QFileInfoList overwriteFiles = queueModel->checkForOverwrites();
 
