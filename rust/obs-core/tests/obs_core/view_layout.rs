@@ -104,6 +104,7 @@ fn a_state_less_view_reads_the_legacy_fields() {
         assert_eq!(shim::obs_view_get_type(view), MAIN_VIEW);
         assert_eq!(shim::obs_view_channel(view, 5), source);
         assert!(shim::obs_view_channel(view, 6).is_null());
+        assert!(shim::obs_view_channel(view, 7).is_null());
         assert!(shim::obs_view_channel(view, MAX_CHANNELS).is_null());
         assert_eq!(shim::obs_view_get_type(ptr::null()), 0);
         assert!(shim::obs_view_channel(ptr::null(), 0).is_null());
@@ -152,6 +153,9 @@ fn a_hybrid_view_mirrors_type_and_channels_into_the_legacy_fields() {
         assert_eq!(c::oracle_obs_view_channel(view, 3), source);
         assert_eq!(c::oracle_view_channel_at(view, 3), source);
         assert_eq!(shim::obs_view_channel(view, 3), source);
+        // An unset in-range channel stays NULL (the old oracle assertion).
+        assert!(c::oracle_view_channel_at(view, 7).is_null());
+        assert!(shim::obs_view_channel(view, 7).is_null());
 
         // A clear reaches both stores; after it the view is safe to free (no
         // source is deactivated or released).
