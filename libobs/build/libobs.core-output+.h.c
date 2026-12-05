@@ -44,6 +44,7 @@
 #include "libobs/obs-encoder-settings-fields.c.h"
 #include "libobs/obs-encoder-state-queries-fields.c.h"
 #include "libobs/obs-encoder-type-info-fields.c.h"
+#include "libobs/obs-encoder-unbind-video.c.h"
 #include "libobs/obs-encoder-video-tex-active-fields.c.h"
 #include "libobs/obs-encoder-weak-refs-fields.c.h"
 #include "libobs/obs-encoder.c.h"
