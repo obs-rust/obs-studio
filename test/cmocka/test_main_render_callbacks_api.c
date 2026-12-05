@@ -67,6 +67,9 @@ static int setup_with(void **state, bool seeded)
 				   offsetof(struct obs_core_data, canvases_mutex));
 	assert_ptr_equal(core->data.main_canvas, canvas);
 	assert_ptr_equal(core->signals, obs_get_signal_handler());
+	/* obs_get_main_canvas() returned a reference; the core keeps the
+	 * main canvas, so core stays valid after releasing it (#6142). */
+	obs_canvas_release(canvas);
 	seeded_tail = false;
 	draw_calls = 0;
 	expect_list(NULL, 0);
