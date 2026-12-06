@@ -137,11 +137,6 @@ mod libobs_stand_ins {
     }
 
     #[unsafe(no_mangle)]
-    pub extern "C" fn obs_output_actual_start() -> ! {
-        called("obs_output_actual_start")
-    }
-
-    #[unsafe(no_mangle)]
     pub extern "C" fn obs_output_actual_stop() -> ! {
         called("obs_output_actual_stop")
     }
