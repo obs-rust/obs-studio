@@ -203,6 +203,23 @@ def cache_env(work: Path, tools: Path | None = None) -> dict[str, str]:
     return env
 
 
+def windows_plugin_targets(reply: Path) -> list[str]:
+    """The Windows plugin OBJECT targets the win-x64 cross link must compile.
+
+    `cmake/cross/CMakeLists.txt` defines one OBJECT library per Windows plugin
+    unity group; building it compiles the group without linking. The cross
+    project only configures Windows targets for win-x64, so every `-cross`
+    OBJECT target here is Windows-only.
+    """
+    try:
+        targets = configured_targets(reply)
+    except FileNotFoundError:
+        # A unit test with no configured tree has no reply to read.
+        return []
+    return sorted(t["name"] for t in targets
+                  if t["name"].endswith("-cross") and t["type"] == "OBJECT_LIBRARY")
+
+
 def build_targets(alias: str, work: Path, jobs: int, env: dict[str, str], all_tests: bool = False) -> None:
     reply = work / ".cmake/api/v1/reply"
     targets = discover_targets(reply)
@@ -213,6 +230,11 @@ def build_targets(alias: str, work: Path, jobs: int, env: dict[str, str], all_te
         # LLD and native LINK resolve late archive members differently. Enforce
         # the component boundary even when LLD happens to accept an import mix.
         validate_msvc_providers(reply)
+        if not all_tests:
+            # Compile every Windows plugin unity group the cross project
+            # defines, so a Windows-only compile break fails the PR lane
+            # instead of the nightly (#6213).
+            targets = [*targets, *windows_plugin_targets(reply)]
     if alias == "mac-arm64":
         targets = [*targets, *MAC_CLOSURE_TARGETS]
     (work / "link-targets.json").write_text(json.dumps(targets, indent=2) + "\n")
