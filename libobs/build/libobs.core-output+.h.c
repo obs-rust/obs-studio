@@ -59,7 +59,7 @@
 #include "libobs/obs-output-encoder-setters-fields.c.h"
 #include "libobs/obs-output-enum-types-with-protocol-fields.c.h"
 #include "libobs/obs-output-flags-fields.c.h"
-#include "libobs/obs-output-force-stop.c.h"
+#include "libobs/obs-output-force-stop-fields.c.h"
 #include "libobs/obs-output-frames-dropped-fields.c.h"
 #include "libobs/obs-output-get-name-fields.c.h"
 #include "libobs/obs-output-get-video-conversion-fields.c.h"

@@ -31,6 +31,12 @@ pub trait Output {
 
 /// `obs_output_force_stop(output)`.
 pub fn force_stop<O: Output>(output: &mut O) {
-    let _ = output;
-    todo!("obs_output_force_stop (#6221)")
+    if !output.valid(FORCE_STOP) {
+        return;
+    }
+    if !output.stopping() {
+        output.clear_stop_code();
+        output.signal_stopping();
+    }
+    output.actual_stop(true, 0);
 }
