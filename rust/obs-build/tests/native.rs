@@ -2116,6 +2116,7 @@ fn native_test_graph_replaces_legacy_utility_definitions() {
         ("HAVE_VLC_MODULE".into(), false),
         ("HAVE_OBS_OUTPUTS".into(), false),
         ("HAVE_HAPPY_EYEBALLS".into(), false),
+        ("HAVE_HAPPY_EYEBALLS_C_REFERENCE".into(), false),
         ("HAVE_OBS_FILTERS".into(), false),
         ("HAVE_RTMP_SERVICES_MODULE".into(), false),
         ("HAVE_SLIDESHOW_TEST_OWNER".into(), false),

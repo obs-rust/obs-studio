@@ -1,0 +1,30 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_happy_eyeballs_c_reference": {
+      "sources": [
+        "test/cmocka/test_happy_eyeballs.c"
+      ],
+      "requires": "HAVE_HAPPY_EYEBALLS_C_REFERENCE",
+      "libraries": [
+        "OBS::libobs",
+        "OBS::happy-eyeballs-c-reference",
+        "OBS::native-test-cmocka",
+        {
+          "name": "ws2_32",
+          "requires": "OS_WINDOWS"
+        }
+      ],
+      "watch_inputs": [
+        "shared/happy-eyeballs"
+      ]
+    }
+  },
+  "tests": {
+    "test_happy_eyeballs_c_reference": {
+      "target": "test_happy_eyeballs_c_reference",
+      "suite": "core",
+      "requires": "HAVE_HAPPY_EYEBALLS_C_REFERENCE"
+    }
+  }
+}

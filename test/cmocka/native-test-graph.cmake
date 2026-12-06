@@ -78,6 +78,8 @@ function(_obs_test_graph_requirement output json)
       host_options
       ENABLE_WAYLAND
       HAVE_X11_DISPLAY
+      HAVE_HAPPY_EYEBALLS
+      HAVE_HAPPY_EYEBALLS_C_REFERENCE
       HAVE_QT_CORE_TEST_OWNER
       HAVE_CRASH_LOG_TEST_OWNER
       HAVE_QT_WIDGETS_TEST_OWNER
@@ -439,6 +441,12 @@ function(obs_native_test_graph path root)
   set(HAVE_HAPPY_EYEBALLS FALSE)
   if(TARGET OBS::happy-eyeballs)
     set(HAVE_HAPPY_EYEBALLS TRUE)
+  endif()
+  # The unchanged C tests also run against the explicit C object in the
+  # hybrid test build, so Tier 2 covers both implementations.
+  set(HAVE_HAPPY_EYEBALLS_C_REFERENCE FALSE)
+  if(OBS_LIBOBS_BACKEND STREQUAL HYBRID AND OBS_BUILD_C_REFERENCE AND TARGET OBS::happy-eyeballs-c-reference)
+    set(HAVE_HAPPY_EYEBALLS_C_REFERENCE TRUE)
   endif()
   set(HAVE_LIBOBS_RUST_STATIC FALSE)
   if(TARGET libobs_rust-static)

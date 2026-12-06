@@ -10,6 +10,8 @@ mod callback;
 mod data;
 #[path = "../../obs-encoder/tests/encoder/main.rs"]
 mod encoder;
+#[path = "../../obs-happy-eyeballs/tests/happy_eyeballs/main.rs"]
+mod happy_eyeballs;
 #[path = "../../obs-hotkey/tests/hotkey/main.rs"]
 mod hotkey;
 #[path = "../../obs-mcp/tests/mcp/main.rs"]
