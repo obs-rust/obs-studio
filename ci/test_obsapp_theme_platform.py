@@ -300,7 +300,7 @@ int main() {
   OBSApp app;notifiers.clear();ConnectPlatformAppSignals(&app);assert(notifiers.size()==4);
   for(int k=0;k<4;++k){notifiers[k]->setEnabled(false);assert(!ConsumePlatformAppSignal(PlatformAppSignal(k)));notifiers[k]->setEnabled(true);}
   for(int i=0;i<5;++i) {
-   struct sigaction action{};sigaction(signals[i],nullptr,&action);assert(action.sa_handler!=SIG_DFL);assert(!(action.sa_flags&SA_RESTART));
+   struct sigaction action{};sigaction(signals[i],nullptr,&action);assert(action.sa_handler!=SIG_DFL);assert(action.sa_flags&SA_RESTART);
    raise(signals[i]);int kind=kinds[i];pollfd fd{notifiers[kind]->descriptor,POLLIN,0};
    assert(poll(&fd,1,0)==1);notifiers[kind]->callback();assert(notifiers[kind]->isEnabled());
    fd.revents=0;assert(poll(&fd,1,0)==0);
