@@ -15,6 +15,37 @@ pub type SockLen = u32;
 #[cfg(windows)]
 pub type SockLen = c_int;
 
+/// `socklen_t` as the byte count [`platform::addr_from_storage`] takes.
+/// Winsock's `socklen_t` is a signed `int`, so a malformed caller could pass
+/// a negative length; that saturates to 0 (no bind address). On unix
+/// `socklen_t` is already `u32`, so the value passes through unchanged.
+#[cfg(unix)]
+fn storage_byte_len(len: SockLen) -> u32 {
+    len
+}
+/// `socklen_t` as the byte count [`platform::addr_from_storage`] takes.
+/// Winsock's `socklen_t` is a signed `int`, so a malformed caller could pass
+/// a negative length; that saturates to 0 (no bind address).
+#[cfg(windows)]
+fn storage_byte_len(len: SockLen) -> u32 {
+    u32::try_from(len).unwrap_or(0)
+}
+
+/// The C `unsigned long` timeout as the `u64` `Duration::from_millis()`
+/// takes. Every unix target this workspace builds for is 64-bit, where
+/// `c_ulong` is already `u64`; Winsock's `unsigned long` is 32-bit and
+/// widens.
+#[cfg(unix)]
+fn timeout_millis(millis: std::ffi::c_ulong) -> u64 {
+    millis
+}
+/// The C `unsigned long` timeout as the `u64` `Duration::from_millis()`
+/// takes. Winsock's `unsigned long` is 32-bit and widens to `u64`.
+#[cfg(windows)]
+fn timeout_millis(millis: std::ffi::c_ulong) -> u64 {
+    u64::from(millis)
+}
+
 /// `struct happy_eyeballs_ctx` on the C side is this boxed connector.
 pub type Context = HappyEyeballs;
 
@@ -79,7 +110,7 @@ pub unsafe extern "C" fn happy_eyeballs_set_bind_addr(
     let context = unsafe { &mut *context };
     let address = if !addr.is_null() && addr_len > 0 {
         // SAFETY: the caller promises `addr_len` readable bytes.
-        unsafe { platform::addr_from_storage(addr.cast(), u32::try_from(addr_len).unwrap_or(0)) }
+        unsafe { platform::addr_from_storage(addr.cast(), storage_byte_len(addr_len)) }
     } else {
         None
     };
@@ -205,7 +236,9 @@ pub unsafe extern "C" fn happy_eyeballs_timedwait(
         return -EINVAL;
     }
     // SAFETY: the caller guarantees a live context.
-    unsafe { &mut *context }.timedwait(std::time::Duration::from_millis(u64::from(time_in_millis)))
+    unsafe { &mut *context }.timedwait(std::time::Duration::from_millis(timeout_millis(
+        time_in_millis,
+    )))
 }
 
 /// `happy_eyeballs_timedwait_default()`.
