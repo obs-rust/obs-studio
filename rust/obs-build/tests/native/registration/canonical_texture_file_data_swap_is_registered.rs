@@ -75,7 +75,11 @@ fn standalone_texture_file_data_adapters_supply_private_max_size_callback() {
     let hidden =
         fs::read_to_string(root.join("libobs/cmake/rust-hidden.d/obs-graphics-image_max_size.txt"))
             .unwrap();
-    assert!(hidden.lines().any(|line| line.trim() == "gs_image_max_texture_size"));
+    assert!(
+        hidden
+            .lines()
+            .any(|line| line.trim() == "gs_image_max_texture_size")
+    );
     for (name, target) in graph["targets"].as_object().unwrap() {
         let sources = target["sources"].as_array().unwrap();
         assert!(
