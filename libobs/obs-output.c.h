@@ -690,18 +690,6 @@ void obs_output_stop(obs_output_t *output)
 	}
 }
 
-void obs_output_force_stop(obs_output_t *output)
-{
-	if (!obs_output_valid(output, "obs_output_force_stop"))
-		return;
-
-	if (!stopping(output)) {
-		output->stop_code = 0;
-		do_output_signal(output, "stopping");
-	}
-	obs_output_actual_stop(output, true, 0);
-}
-
 /* The flag and limits obs-output-pause.h copies. */
 _Static_assert(OBS_OUTPUT_PAUSE_CAN_PAUSE == OBS_OUTPUT_CAN_PAUSE, "OBS_OUTPUT_CAN_PAUSE");
 _Static_assert(OBS_OUTPUT_PAUSE_MAX_VIDEO_ENCODERS == MAX_OUTPUT_VIDEO_ENCODERS, "MAX_OUTPUT_VIDEO_ENCODERS");
