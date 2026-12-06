@@ -21,6 +21,7 @@
 #include "plugins/mac-capture/window-utils.h"
 
 /* mac-sck-audio-capture.m */
+#include <sys/sysctl.h>
 #include "plugins/mac-capture/mac-sck-common.h"
 #include "plugins/mac-capture/mac-sck-stall.h"
 #include "plugins/mac-capture/mac-sck-stop.h"

@@ -1405,6 +1405,12 @@ area.
   reports both rates when they differ. *Windows*, pending merge. Issue
   [#6178](https://github.com/obs-rust/obs-studio/issues/6178), upstream
   [obsproject/obs-studio#13867](https://github.com/obsproject/obs-studio/issues/13867).
+- macOS Screen Capture on an Intel Mac running macOS 15 no longer requests
+  the `64RGBAHalf` pixel format, which those machines cannot deliver, and
+  captures correctly with `32BGRA` instead; Apple Silicon keeps `64RGBAHalf`.
+  *macOS*, pending merge. Issue
+  [#6188](https://github.com/obs-rust/obs-studio/issues/6188), upstream
+  [obsproject/obs-studio#14124](https://github.com/obsproject/obs-studio/issues/14124).
 
 ### Audio
 
