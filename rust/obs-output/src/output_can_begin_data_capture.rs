@@ -13,6 +13,7 @@
 //! Every read and write of the output goes through [`Output`], in the
 //! original's order, so the private layout, the join and the presence check
 //! stay in C.
+use crate::video_checks::{BeginGate, begin_gate};
 use core::ffi::CStr;
 
 /// `obs_output_can_begin_data_capture`: the name its NULL check logs.
@@ -38,6 +39,20 @@ pub trait Output {
 /// `obs_output_can_begin_data_capture(output, flags)`; `flags` is ignored,
 /// as in C.
 pub fn can_begin_data_capture<O: Output>(output: &mut O, flags: u32) -> bool {
-    let _ = (output, flags);
-    todo!("obs_output_can_begin_data_capture (#6231)")
+    let _ = flags;
+    if !output.valid(CAN_BEGIN_DATA_CAPTURE) {
+        return false;
+    }
+    // The C passes both loads as arguments, in an unspecified order; both
+    // are plain atomic loads, read here delay first.
+    let delay_active = output.delay_active();
+    let active = output.active();
+    match begin_gate(delay_active, active) {
+        BeginGate::Ready => true,
+        BeginGate::Refuse => false,
+        BeginGate::Check => {
+            output.join_end_data_capture_thread();
+            output.ready()
+        }
+    }
 }

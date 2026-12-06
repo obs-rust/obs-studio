@@ -2531,6 +2531,10 @@ extern void obs_output_delay_signal(obs_output_t *output, const char *signal);
  * (#6212), so its tests stand in for the step without the export. Not
  * EXPORT. */
 extern bool obs_output_delay_initialize_encoders(obs_output_t *output);
+/* obs_output_can_begin_data_capture(output, 0), for the Rust stream delay
+ * (#6231), so its tests stand in for the step without the export. Not
+ * EXPORT. */
+extern bool obs_output_delay_can_begin_data_capture(const obs_output_t *output);
 
 extern void process_delay(void *data, struct encoder_packet *packet, struct encoder_packet_time *packet_time);
 

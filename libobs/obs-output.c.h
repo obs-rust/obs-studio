@@ -378,6 +378,11 @@ bool obs_output_delay_initialize_encoders(obs_output_t *output)
 	return obs_output_initialize_encoders(output, 0);
 }
 
+bool obs_output_delay_can_begin_data_capture(const obs_output_t *output)
+{
+	return obs_output_can_begin_data_capture(output, 0);
+}
+
 struct obs_output_interleave_fields obs_output_interleave_fields(const obs_output_t *output)
 {
 	struct obs_output *o = (struct obs_output *)(uintptr_t)output;

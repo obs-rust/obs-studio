@@ -275,9 +275,10 @@ mod output_conversion_callbacks_parity;
 mod output_weak_lifetime;
 mod output_weak_lifetime_parity;
 
+mod output_can_begin_data_capture;
+mod output_can_begin_data_capture_parity;
 mod output_force_stop;
 mod output_force_stop_parity;
-mod output_can_begin_data_capture;
 
 mod output_encoder_getters;
 mod output_encoder_getters_parity;
