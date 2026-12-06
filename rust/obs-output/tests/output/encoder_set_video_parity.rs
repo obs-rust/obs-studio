@@ -9,7 +9,6 @@ use core::ffi::c_void;
 use obs_c_oracle::parity::cases;
 use obs_output::ffi::encoder_set_video::{encoder_set_video, obs_encoder_set_video};
 use proptest::prelude::*;
-use std::sync::{Mutex, MutexGuard};
 
 type SetFn = unsafe extern "C" fn(*mut c_void, *mut c_void);
 
@@ -34,16 +33,10 @@ unsafe extern "C" {
     fn oracle_encoder_set_video_mutant_probe(index: u32, script: *const Script) -> u32;
 }
 
-/// The probes swap the process-wide log handler around each call, so this
-/// module's tests run them one at a time.
-static ORACLE: Mutex<()> = Mutex::new(());
-
-fn serial() -> MutexGuard<'static, ()> {
-    ORACLE.lock().unwrap_or_else(|e| e.into_inner())
-}
-
+// The probes swap the process-wide log handler, which a probe in any other
+// module of this binary can swap back mid-call, so every test here runs
+// alone in its own process (`super::isolated`).
 fn probe(script: &Script) -> u32 {
-    let _serial = serial();
     // SAFETY: the oracle owns the real-layout encoder and the stand-in
     // videos it passes; the stand-ins never touch a real video output.
     unsafe { oracle_encoder_set_video_probe(obs_encoder_set_video, encoder_set_video, script) }
@@ -82,6 +75,9 @@ fn grid() -> impl Iterator<Item = Script> {
 
 #[test]
 fn every_call_matches_c() {
+    if !super::isolated(concat!(module_path!(), "::every_call_matches_c")) {
+        return;
+    }
     for script in grid() {
         assert_eq!(probe(&script), 0, "{script:?}");
     }
@@ -91,13 +87,15 @@ fn every_call_matches_c() {
 /// grid.
 #[test]
 fn planted_mutants_are_caught() {
+    if !super::isolated(concat!(module_path!(), "::planted_mutants_are_caught")) {
+        return;
+    }
     // SAFETY: reads a constant.
     let count = unsafe { oracle_encoder_set_video_mutants() };
     assert_eq!(count, 10);
     for index in 0..count {
         assert!(
             grid().any(|script| {
-                let _serial = serial();
                 // SAFETY: as in `probe`; the index is in range.
                 let result = unsafe { oracle_encoder_set_video_mutant_probe(index, &script) };
                 result & 1 != 0
@@ -107,13 +105,15 @@ fn planted_mutants_are_caught() {
     }
 }
 
-proptest! {
-    #![proptest_config(ProptestConfig {
+#[test]
+fn random_calls_match_c() {
+    if !super::isolated(concat!(module_path!(), "::random_calls_match_c")) {
+        return;
+    }
+    proptest!(ProptestConfig {
         cases: cases(256), failure_persistence: None,
         ..ProptestConfig::default()
-    })]
-    #[test]
-    fn random_calls_match_c(
+    }, |(
         bind in 0u8..2,
         null in 0u8..2,
         kind in any::<i32>(),
@@ -123,7 +123,7 @@ proptest! {
         next in 0u8..3,
         has_override in 0u8..2,
         divisor in any::<u32>(),
-    ) {
+    )| {
         let script = Script {
             bind,
             null,
@@ -136,5 +136,5 @@ proptest! {
             divisor,
         };
         prop_assert_eq!(probe(&script), 0, "{:?}", script);
-    }
+    });
 }
