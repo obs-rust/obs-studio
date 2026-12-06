@@ -202,6 +202,12 @@ static int ed_pthread_create(pthread_t *thread, const pthread_attr_t *attr, void
 	return current_run->script->create_ret;
 }
 
+/* The mingw build renames every pthread function on the command line
+ * (w32-pthreads): keep that name outside the original's copy. */
+#pragma push_macro("pthread_join")
+#pragma push_macro("pthread_create")
+#undef pthread_join
+#undef pthread_create
 #define pthread_join ed_pthread_join
 #define pthread_create ed_pthread_create
 
@@ -400,6 +406,8 @@ static void mutant_internal(obs_output_t *output, bool signal)
 
 #undef pthread_create
 #undef pthread_join
+#pragma pop_macro("pthread_create")
+#pragma pop_macro("pthread_join")
 
 #define ED_MUTANTS 20
 
