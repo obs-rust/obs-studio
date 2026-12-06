@@ -1,0 +1,55 @@
+//! `obs_output_stop()` (`libobs/obs-output-stop-entry.c.h`, #6239).
+//!
+//! A NULL output stops at the `obs_output_valid()` diagnostic, and an output
+//! without plugin data is refused. An output that is neither active nor
+//! reconnecting is left alone. A reconnecting output goes to
+//! `obs_output_force_stop()`. Otherwise an encoded output
+//! ([`encoded`](crate::output_stop::encoded)) with a running delay
+//! ([`delay_on`](crate::output_stop::delay_on)) starts the delayed stop,
+//! and any other output, when no stop is already in progress, sends the
+//! "stopping" signal and then runs its stop, not forced, with the current
+//! time.
+//!
+//! Every read and write of the output goes through [`Output`], in the
+//! original's order, so the private layout, the forced and delayed stops,
+//! the signal and the stop itself stay in C.
+use core::ffi::CStr;
+
+/// `obs_output_stop`: the name its NULL check logs.
+pub const STOP: &CStr = c"obs_output_stop";
+
+/// One output, as `obs_output_stop()` sees it.
+pub trait Output {
+    /// `obs_output_valid(output, func)`: false, after its debug log, for a
+    /// NULL output.
+    fn valid(&mut self, func: &'static CStr) -> bool;
+    /// `output->context.data` is not NULL.
+    fn has_data(&mut self) -> bool;
+    /// `active(output)`: the loaded `active` atomic.
+    fn active(&mut self) -> bool;
+    /// `reconnecting(output)`: the loaded `reconnecting` atomic.
+    fn reconnecting(&mut self) -> bool;
+    /// `obs_output_force_stop(output)`.
+    fn force_stop(&mut self);
+    /// `output->info.flags`.
+    fn flags(&mut self) -> u32;
+    /// `output->active_delay_ns`.
+    fn active_delay_ns(&mut self) -> u64;
+    /// `obs_output_delay_stop(output)`.
+    fn delay_stop(&mut self);
+    /// `stopping(output)`: a stop is in progress (the stopping event is
+    /// unsignaled).
+    fn stopping(&mut self) -> bool;
+    /// `do_output_signal(output, "stopping")`.
+    fn signal_stopping(&mut self);
+    /// `os_gettime_ns()`.
+    fn now(&mut self) -> u64;
+    /// `obs_output_actual_stop(output, force, ts)`.
+    fn actual_stop(&mut self, force: bool, ts: u64);
+}
+
+/// `obs_output_stop(output)`.
+pub fn stop<O: Output>(output: &mut O) {
+    let _ = output;
+    todo!("obs_output_stop (#6239)")
+}
