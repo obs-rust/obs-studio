@@ -79,9 +79,8 @@ def manifest_digest(tag: str, *, token: str | None = None) -> str | None:
 
 
 def select_image(labels: str, root: Path) -> str:
+    del labels
     stock = base_image(root)
-    if not labels:
-        return stock
     try:
         digest = manifest_digest(identity(root))
         if isinstance(digest, str) and DIGEST.fullmatch(digest):

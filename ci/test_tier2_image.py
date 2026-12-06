@@ -53,22 +53,26 @@ class ImageTest(unittest.TestCase):
             dockerfile.write_text(dockerfile.read_text().replace('f144425f', 'a144425f'))
             self.assertNotEqual(original, image.identity(root))
 
-    def test_dell_selects_digest_and_hosted_never_probes(self):
+    def test_hosted_and_self_hosted_select_digest(self):
         image = self.image
         digest = 'sha256:' + 'a' * 64
         with patch.object(image, 'manifest_digest', return_value=digest) as probe:
-            self.assertEqual(image.select_image('', ROOT), image.base_image(ROOT))
-            probe.assert_not_called()
+            self.assertEqual(image.select_image('', ROOT), image.REPOSITORY + '@' + digest)
             self.assertEqual(image.select_image('["self-hosted"]', ROOT), image.REPOSITORY + '@' + digest)
-            probe.assert_called_once_with(image.identity(ROOT))
+            self.assertEqual(probe.call_count, 2)
+            probe.assert_called_with(image.identity(ROOT))
 
     def test_missing_or_error_or_invalid_digest_falls_back(self):
-        for result in (None, '', 'latest', 'sha256:bad'):
-            with self.subTest(result=result), patch.object(self.image, 'manifest_digest', return_value=result):
-                self.assertEqual(self.image.select_image('["self-hosted"]', ROOT), self.image.base_image(ROOT))
-        for error in (urllib.error.URLError('offline'), TimeoutError(), ValueError('bad response'), OSError('offline'), RuntimeError('protocol failure')):
-            with self.subTest(error=error), patch.object(self.image, 'manifest_digest', side_effect=error):
-                self.assertEqual(self.image.select_image('["self-hosted"]', ROOT), self.image.base_image(ROOT))
+        for labels in ('', '["self-hosted"]'):
+            for result in (None, '', 'latest', 'sha256:bad'):
+                with self.subTest(labels=labels, result=result), \
+                        patch.object(self.image, 'manifest_digest', return_value=result):
+                    self.assertEqual(self.image.select_image(labels, ROOT), self.image.base_image(ROOT))
+            for error in (urllib.error.URLError('offline'), TimeoutError(), ValueError('bad response'),
+                          OSError('offline'), RuntimeError('protocol failure')):
+                with self.subTest(labels=labels, error=error), \
+                        patch.object(self.image, 'manifest_digest', side_effect=error):
+                    self.assertEqual(self.image.select_image(labels, ROOT), self.image.base_image(ROOT))
 
     def test_manifest_probe_uses_anonymous_token_and_verifies_digest(self):
         body = b'{"schemaVersion":2}'
