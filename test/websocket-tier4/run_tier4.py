@@ -1743,15 +1743,21 @@ async def record_status_data(c):
     return r.get("d", {}).get("responseData", {})
 
 
-async def start_recording(c):
-    """StartRecord, waiting out 207 NotReady while the frontend loads."""
+async def request_when_ready(c, request_type, request_data=None):
+    """A request, waiting out 207 NotReady while the frontend loads. Use it
+    for the first request on a freshly started OBS (#6224)."""
     r = None
     for _ in range(120):
-        r = await c.request("StartRecord")
+        r = await c.request(request_type, request_data=request_data)
         if resp_status(r).get("code") != 207:
             break
         await asyncio.sleep(0.5)
     return r
+
+
+async def start_recording(c):
+    """StartRecord, waiting out 207 NotReady while the frontend loads."""
+    return await request_when_ready(c, "StartRecord")
 
 
 async def record_once(c, seconds=2.0):
@@ -1782,7 +1788,8 @@ async def test_live_recformat_matches_container(c, rec_dir):
     file must be named and written for the muxer in use, not for the new
     value (obs-rust/obs-studio#6078)."""
     before = set(record_dir_files(rec_dir))
-    r = await c.request("SetProfileParameter", request_data={
+    # The first request on a freshly started OBS (#6224).
+    r = await request_when_ready(c, "SetProfileParameter", request_data={
         "parameterCategory": "SimpleOutput", "parameterName": "RecFormat2",
         "parameterValue": "mkv"})
     check("live-format:RecFormat2 set to mkv while OBS runs",
