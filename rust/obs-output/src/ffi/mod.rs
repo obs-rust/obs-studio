@@ -122,6 +122,7 @@ pub mod output_force_stop;
 pub mod output_stop_entry;
 
 pub mod output_pause_entry;
+pub mod output_start_entry;
 
 pub mod output_weak_lifetime;
 

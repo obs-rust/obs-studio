@@ -12,6 +12,8 @@
 //! Every read and write of the output goes through [`Output`], in the
 //! original's order, so the private layout, the warning, the service, the
 //! delayed and actual starts and the signal stay in C.
+use crate::output_start::service;
+use crate::raw_audio::delay_on;
 use core::ffi::CStr;
 
 /// `obs_output_start`: the name its NULL check logs.
@@ -48,6 +50,33 @@ pub trait Output {
 
 /// `obs_output_start(output)`.
 pub fn start<O: Output>(output: &mut O) -> bool {
-    let _ = output;
-    todo!("obs_output_start (#6242)")
+    if !output.valid(START) {
+        return false;
+    }
+    if !output.has_data() {
+        return false;
+    }
+
+    // A start still in progress would run the plugin's start on data the
+    // first start is still using; a delayed output handles its own
+    // restarts.
+    if output.starting() && !output.delay_active() {
+        output.warn_already_starting();
+        return false;
+    }
+
+    let flags = output.flags();
+    if service(flags) && !(output.service_can_try_to_connect() && output.service_initialize()) {
+        return false;
+    }
+
+    let delay_sec = output.delay_sec();
+    if delay_on(delay_sec) {
+        output.delay_start()
+    } else if output.actual_start() {
+        output.signal_starting();
+        true
+    } else {
+        false
+    }
 }
