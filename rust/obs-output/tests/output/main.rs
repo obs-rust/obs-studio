@@ -281,6 +281,7 @@ mod output_force_stop;
 mod output_force_stop_parity;
 mod output_pause_entry;
 mod output_pause_entry_parity;
+mod output_signal_stop;
 
 mod output_encoder_getters;
 mod output_encoder_getters_parity;
