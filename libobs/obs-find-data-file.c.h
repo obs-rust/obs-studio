@@ -2,6 +2,11 @@
 
 extern char *find_libobs_data_file(const char *file);
 
+/* The list is obs-data-paths-fields.c.h's (#5397), in the core group;
+ * this original, in its reference-only group (#6207), reaches it through
+ * its accessor. */
+#define core_module_paths (*obs_data_paths_list())
+
 char *obs_find_data_file(const char *file)
 {
 	struct dstr path = {0};
@@ -22,3 +27,5 @@ char *obs_find_data_file(const char *file)
 	dstr_free(&path);
 	return NULL;
 }
+
+#undef core_module_paths

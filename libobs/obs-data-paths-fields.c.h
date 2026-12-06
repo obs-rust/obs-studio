@@ -8,7 +8,8 @@
  *
  * Separate from actual context initialization since this can be set before
  * startup and persist after shutdown. obs_find_data_file() (obs.c.h, same
- * group) reads core_module_paths directly. */
+ * group) reads it through obs_data_paths_count() and
+ * obs_data_paths_entry() (obs-find-data-file-fields.c.h, #6207). */
 static obs_data_path_list_t core_module_paths = {0};
 
 obs_data_path_list_t *obs_data_paths_list(void)

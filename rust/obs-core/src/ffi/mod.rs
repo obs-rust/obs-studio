@@ -40,6 +40,7 @@ pub mod enum_contexts;
 pub mod enum_modules;
 pub mod enum_scenes;
 pub mod enum_sources;
+pub mod find_data_file;
 pub mod find_modules;
 pub mod get_audio;
 pub mod get_main_canvas;

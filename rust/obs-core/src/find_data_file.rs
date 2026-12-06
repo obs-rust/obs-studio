@@ -27,6 +27,8 @@
     clippy::unreachable
 )]
 
+use crate::core_setup_rules::data_file_found;
+
 /// One `obs_find_data_file(file)` call's view of libobs: `file` is fixed for
 /// the call and known to the implementation.
 pub trait DataFiles {
@@ -52,7 +54,21 @@ pub trait DataFiles {
 /// `obs_find_data_file(file)`: the libobs data directory's string, else the
 /// first added path's scratch string whose file exists, else `None` after
 /// the error log and the scratch string's free.
-#[allow(clippy::todo, reason = "RED stub, #6207 GREEN")]
-pub fn find<D: DataFiles>(_files: &mut D) -> Option<D::Found> {
-    todo!("#6207 GREEN")
+pub fn find<D: DataFiles>(files: &mut D) -> Option<D::Found> {
+    let result = files.libobs();
+    if data_file_found(result.is_some()) {
+        return result;
+    }
+
+    let mut index = 0;
+    while index < files.count() {
+        if data_file_found(files.check(index)) {
+            return Some(files.take());
+        }
+        index = index.wrapping_add(1);
+    }
+
+    files.log_missing();
+    files.free();
+    None
 }
