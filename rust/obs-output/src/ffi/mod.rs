@@ -119,6 +119,7 @@ pub mod output_preferred_size;
 
 pub mod output_conversion_callbacks;
 pub mod output_force_stop;
+pub mod output_stop_entry;
 
 pub mod output_pause_entry;
 

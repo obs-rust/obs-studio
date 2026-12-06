@@ -87,7 +87,7 @@
 #include "libobs/obs-output-settings-fields.c.h"
 #include "libobs/obs-output-size-getters-fields.c.h"
 #include "libobs/obs-output-starting-queries-fields.c.h"
-#include "libobs/obs-output-stop-entry.c.h"
+#include "libobs/obs-output-stop-entry-fields.c.h"
 #include "libobs/obs-output-strong-ref-fields.c.h"
 #include "libobs/obs-output-supported-codecs-fields.c.h"
 #include "libobs/obs-output-total-bytes-fields.c.h"

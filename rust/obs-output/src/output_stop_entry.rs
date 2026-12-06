@@ -13,6 +13,7 @@
 //! Every read and write of the output goes through [`Output`], in the
 //! original's order, so the private layout, the forced and delayed stops,
 //! the signal and the stop itself stay in C.
+use crate::output_stop::{delay_on, encoded};
 use core::ffi::CStr;
 
 /// `obs_output_stop`: the name its NULL check logs.
@@ -50,6 +51,26 @@ pub trait Output {
 
 /// `obs_output_stop(output)`.
 pub fn stop<O: Output>(output: &mut O) {
-    let _ = output;
-    todo!("obs_output_stop (#6239)")
+    if !output.valid(STOP) {
+        return;
+    }
+    if !output.has_data() {
+        return;
+    }
+    if !output.active() && !output.reconnecting() {
+        return;
+    }
+    if output.reconnecting() {
+        output.force_stop();
+        return;
+    }
+
+    let flags = output.flags();
+    if encoded(flags) && delay_on(output.active_delay_ns()) {
+        output.delay_stop();
+    } else if !output.stopping() {
+        output.signal_stopping();
+        let ts = output.now();
+        output.actual_stop(false, ts);
+    }
 }
