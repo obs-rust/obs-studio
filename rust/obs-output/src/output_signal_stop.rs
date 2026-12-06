@@ -4,14 +4,14 @@
 //! code is stored as the stop code, and the output either reconnects or
 //! stops:
 //!
-//! - It reconnects when reconnecting is on ([`active`](crate::output_reconnect::active)) and the reconnect
+//! - It reconnects when reconnecting is on ([`active`]), the reconnect
 //!   callback, if any, agrees (asked only while reconnecting is on), and
-//!   then [`can`](crate::output_reconnect::can) says the code reconnects (`reconnecting` is loaded after
-//!   the callback). The reconnecting state before anything changes is kept
-//!   for the reconnect; an active delay gets one more restart reference;
-//!   while the delay is active ([`hold_first`](crate::output_reconnect::hold_first), #5722) the output is marked
-//!   reconnecting before the capture ends; the capture then ends without
-//!   the "stop" signal and the reconnect starts.
+//!   then [`can`] says the code reconnects (`reconnecting` is loaded after
+//!   the callback). The reconnecting state from before is kept for the
+//!   reconnect; an active delay gets one more restart reference; while the
+//!   delay is active ([`hold_first`], #5722) the output is marked
+//!   reconnecting before the capture ends; the capture then ends without the
+//!   "stop" signal and the reconnect starts.
 //! - Otherwise both delay flags are cleared while the delay is active,
 //!   reconnecting is cleared while set, and the capture ends with the
 //!   "stop" signal.
@@ -19,7 +19,7 @@
 //! Every read and write of the output goes through [`Output`], in the
 //! original's order, so the private layout, the callback, the atomics, the
 //! capture end and the reconnect stay in C.
-
+use crate::output_reconnect::{active, can, hold_first};
 use core::ffi::CStr;
 
 /// `obs_output_signal_stop`: the name its NULL check logs.
@@ -57,8 +57,45 @@ pub trait Output {
     fn end_data_capture(&mut self);
 }
 
+/// `can_reconnect(output, code)`.
+fn can_reconnect<O: Output>(output: &mut O, code: i32) -> bool {
+    let reconnect_active = active(output.reconnect_retry_max());
+    if reconnect_active && !output.check_reconnect_cb(code) {
+        return false;
+    }
+    can(output.reconnecting(), reconnect_active, code)
+}
+
 /// `obs_output_signal_stop(output, code)`.
 pub fn signal_stop<O: Output>(output: &mut O, code: i32) {
-    let _ = (output, code);
-    todo!("obs_output_signal_stop (#6244)")
+    if !output.valid(SIGNAL_STOP) {
+        return;
+    }
+
+    output.set_stop_code(code);
+
+    if can_reconnect(output, code) {
+        let was_reconnecting = output.reconnecting();
+        if output.delay_active() {
+            output.add_delay_restart_ref();
+        }
+        // Reconnecting before the capture ends, or a delayed packet that
+        // comes due in between is released instead of held (#5722).
+        if hold_first(output.delay_active()) {
+            output.set_reconnecting(true);
+        }
+        output.end_capture_for_reconnect();
+        output.reconnect(was_reconnecting);
+    } else {
+        // A set delay_capturing would make the next delayed start skip its
+        // "start" signal; the capture end clears it only while the delay is
+        // active, so both are cleared here, as a stop does.
+        if output.delay_active() {
+            output.clear_delay();
+        }
+        if output.reconnecting() {
+            output.set_reconnecting(false);
+        }
+        output.end_data_capture();
+    }
 }
