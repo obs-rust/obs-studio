@@ -584,6 +584,72 @@ class MigrationFixtureTest(unittest.TestCase):
                 fixture.cleanup()
 
 
+class MacPermissionsDialogTest(unittest.TestCase):
+    """#6251: the macOS first-run import shows the permissions dialog on purpose
+    (#6155), so the migrate modes must press its Continue button and prove it."""
+
+    def test_only_macos_migration_expects_the_dialog(self):
+        self.assertTrue(smoke.expects_permissions_dialog("macos", "migrate-default"))
+        self.assertTrue(smoke.expects_permissions_dialog("macos", "migrate-custom"))
+        self.assertFalse(smoke.expects_permissions_dialog("macos", "fresh"))
+        self.assertFalse(smoke.expects_permissions_dialog("macos", "existing"))
+        self.assertFalse(
+            smoke.expects_permissions_dialog("windows", "migrate-default")
+        )
+
+    def result(self, stdout="", returncode=0, stderr=""):
+        return Mock(stdout=stdout, returncode=returncode, stderr=stderr)
+
+    def test_polls_until_continue_is_pressed_in_the_owned_process(self):
+        runner = Mock(side_effect=[self.result("waiting\n"), self.result("clicked\n")])
+        dismisser = smoke.PermissionsDialogDismisser(
+            4242, runner=runner, interval=0, descendants=lambda pid: [4243]
+        )
+        dismisser.run()
+        self.assertTrue(dismisser.clicked)
+        self.assertEqual(runner.call_count, 2)
+        command = runner.call_args.args[0]
+        self.assertEqual(command[:2], ["osascript", "-e"])
+        self.assertIn('button "Continue"', command[2])
+        self.assertEqual(command[3:], ["4242", "4243"])
+
+    def test_an_osascript_error_is_kept_for_the_startup_failure(self):
+        runner = Mock(
+            return_value=self.result(
+                returncode=1,
+                stderr="osascript is not allowed assistive access. (-1719)",
+            )
+        )
+        dismisser = smoke.PermissionsDialogDismisser(
+            4242, runner=runner, interval=0, descendants=lambda pid: []
+        )
+        dismisser.stop()
+        dismisser.run()
+        self.assertFalse(dismisser.clicked)
+        self.assertEqual(runner.call_count, 1)
+        self.assertIn("assistive access", dismisser.describe())
+
+    def write_global(self, root, text):
+        (root / "global.ini").write_text(text, encoding="utf-8")
+
+    def test_the_imported_config_records_the_dialog_was_continued(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write_global(root, "[General]\nMacOSPermissionsDialogLastShown=1\n")
+            smoke.require_permissions_dialog_continued(root)
+
+    def test_a_seed_that_survived_the_import_or_a_missing_value_fails(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for text in (
+                "[General]\nMacOSPermissionsDialogLastShown=2147483647\n",
+                "[General]\nLastVersion=1\n",
+            ):
+                self.write_global(root, text)
+                with self.assertRaisesRegex(RuntimeError, "permissions dialog"):
+                    smoke.require_permissions_dialog_continued(root)
+
+
 class GpuStatusTest(unittest.TestCase):
     """obs-rust/obs-studio#941: the packaged app reports a real adapter in
     GetStats.gpuAcceleration and logs its GPU state at startup."""
