@@ -2316,15 +2316,6 @@ static void obs_sceneitem_move_hotkeys(obs_scene_t *parent, obs_sceneitem_t *ite
 	obs_data_array_release(data1);
 }
 
-void obs_sceneitem_force_update_transform(obs_sceneitem_t *item)
-{
-	if (!item)
-		return;
-
-	if (os_atomic_set_bool(&item->update_transform, false))
-		update_item_transform(item, false);
-}
-
 /* stop_item_transition() and obs_sceneitem_do_transition() are in
  * obs-sceneitem-do-transition.c.h (#6037). */
 
