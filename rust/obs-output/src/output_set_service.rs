@@ -47,6 +47,23 @@ pub trait Output {
 
 /// `obs_output_set_service(output, service)`.
 pub fn set_service<O: Output>(output: &mut O, service: Option<O::Service>) {
-    let _ = (output, service);
-    todo!("#6210 GREEN")
+    if !output.valid(SET_SERVICE) {
+        return;
+    }
+    if !output.flag_service(SET_SERVICE) || output.active() {
+        return;
+    }
+    let Some(service) = service else {
+        return;
+    };
+    if output.service_active(service) {
+        return;
+    }
+
+    if let Some(former) = output.former(service) {
+        output.detach(former);
+    }
+
+    output.store_service(service);
+    output.link_service(service);
 }
