@@ -85,6 +85,8 @@ mod enum_scenes;
 mod enum_scenes_parity;
 mod enum_sources;
 mod enum_sources_parity;
+mod find_data_file;
+mod find_data_file_parity;
 mod find_modules;
 mod find_modules_parity;
 mod get_audio;

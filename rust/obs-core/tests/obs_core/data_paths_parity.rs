@@ -40,8 +40,9 @@ unsafe extern "C" {
     fn obs_data_paths_erase(index: usize);
 }
 
-/// The list is process-global: one run at a time.
-static LIST: Mutex<()> = Mutex::new(());
+/// The list is process-global: one run at a time (shared with
+/// find_data_file_parity, which searches it).
+pub(crate) static LIST: Mutex<()> = Mutex::new(());
 
 /// One step: `true` adds, `false` removes; `None` is NULL.
 type Step = (bool, Option<&'static [u8]>);
