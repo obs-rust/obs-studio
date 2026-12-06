@@ -4,10 +4,9 @@ use super::*;
 #[test]
 fn canonical_profiler_name_store_swap_is_registered() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let ported = fs::read_to_string(
-        root.join("libobs/build/ported-source-sets/profiler-name-store.json"),
-    )
-    .unwrap();
+    let ported =
+        fs::read_to_string(root.join("libobs/build/ported-source-sets/profiler-name-store.json"))
+            .unwrap();
     assert!(ported.contains("build/libobs.ported-profiler-name-store+.h.c"));
     let group =
         fs::read_to_string(root.join("libobs/build/libobs.ported-profiler-name-store+.h.c"))
