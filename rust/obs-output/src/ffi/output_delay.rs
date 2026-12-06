@@ -169,8 +169,10 @@ unsafe extern "C" {
     // obs_output_initialize_encoders(output, 0), hidden in libobs
     // (obs-internal.h): the tests stand in for it without the export.
     fn obs_output_delay_initialize_encoders(output: *mut c_void) -> bool;
+    // obs_output_can_begin_data_capture(output, 0), hidden in libobs
+    // (obs-internal.h): the tests stand in for it without the export.
+    fn obs_output_delay_can_begin_data_capture(output: *const c_void) -> bool;
     // obs-output.c, EXPORT.
-    fn obs_output_can_begin_data_capture(output: *const c_void, flags: u32) -> bool;
     fn obs_output_begin_data_capture(output: *mut c_void, flags: u32) -> bool;
     // obs-encoder.c: create_instance is hidden in libobs, release EXPORT.
     fn obs_encoder_packet_create_instance(dst: *mut encoder_packet, src: *const encoder_packet);
@@ -393,7 +395,7 @@ impl DelayOutput for COutput {
 
     fn can_begin_data_capture(&mut self) -> bool {
         // SAFETY: a live output.
-        unsafe { obs_output_can_begin_data_capture(self.output, 0) }
+        unsafe { obs_output_delay_can_begin_data_capture(self.output) }
     }
 
     fn initialize_encoders(&mut self) -> bool {
