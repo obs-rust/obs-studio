@@ -26,4 +26,12 @@ fn canonical_profiler_name_store_swap_is_registered() {
         ["obs_get_profiler_name_store"],
         "the accessor is public EXPORT, not hidden"
     );
+    // The stale C link-support member for Rust-static consumers is gone: the
+    // Rust archive supplies the accessor, and a second C definition of it in
+    // the demand-linked support archive duplicates the symbol on the
+    // mac-arm64 Tier 2 link (#6192 CI).
+    let manifest =
+        fs::read_to_string(root.join("test/cmocka/build/rust-static-support.json")).unwrap();
+    assert!(!manifest.contains("profiler-name-store-link-support.c"));
+    assert!(!root.join("test/cmocka/profiler-name-store-link-support.c").exists());
 }
