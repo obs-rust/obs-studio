@@ -150,6 +150,10 @@ static int as_unlock(pthread_mutex_t *mutex)
 #undef os_event_wait
 #define os_event_wait(event) as_event_wait(event)
 #define obs_video_stats_frame_counts(stats, drawn, lagged) as_frame_counts(drawn, lagged)
+#pragma push_macro("pthread_mutex_lock")
+#pragma push_macro("pthread_mutex_unlock")
+#undef pthread_mutex_lock
+#undef pthread_mutex_unlock
 #define pthread_mutex_lock(mutex) as_lock(mutex)
 #define pthread_mutex_unlock(mutex) as_unlock(mutex)
 
@@ -375,6 +379,8 @@ static bool mutant_actual_start(obs_output_t *output)
 
 #undef pthread_mutex_unlock
 #undef pthread_mutex_lock
+#pragma pop_macro("pthread_mutex_unlock")
+#pragma pop_macro("pthread_mutex_lock")
 #undef obs_video_stats_frame_counts
 #undef os_event_wait
 #define os_event_wait oracle_os_event_wait
