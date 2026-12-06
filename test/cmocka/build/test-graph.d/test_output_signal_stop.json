@@ -1,0 +1,30 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_output_signal_stop": {
+      "sources": [
+        "test/cmocka/test_output_signal_stop.c"
+      ],
+      "libraries": [
+        "OBS::libobs",
+        "OBS::caption",
+        "Uthash::Uthash",
+        "SIMDe::SIMDe",
+        "OBS::native-test-cmocka",
+        {
+          "name": "OBS::w32-pthreads",
+          "requires": "OS_WINDOWS"
+        }
+      ]
+    }
+  },
+  "tests": {
+    "test_output_signal_stop": {
+      "target": "test_output_signal_stop",
+      "command": [
+        "${target}"
+      ],
+      "timeout_seconds": 30
+    }
+  }
+}
