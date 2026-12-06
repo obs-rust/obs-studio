@@ -8,6 +8,9 @@ use obs_output::output_slots::SlotKind;
 /// A video encoder: its index into [`Model::encoders`].
 type Enc = u8;
 
+/// The output's scaled size, its slots and each encoder's scaled size.
+type State = ((u32, u32), Vec<Option<Enc>>, Vec<(u32, u32)>);
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Call {
     Valid(&'static CStr),
@@ -60,7 +63,7 @@ impl Model {
         core::mem::take(&mut self.calls)
     }
 
-    fn state(&self) -> ((u32, u32), Vec<Option<Enc>>, Vec<(u32, u32)>) {
+    fn state(&self) -> State {
         (self.scaled, self.slots.clone(), self.encoders.clone())
     }
 }

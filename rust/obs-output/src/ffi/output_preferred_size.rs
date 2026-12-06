@@ -1,13 +1,13 @@
 //! Thin ABI shim for the legacy preferred-size wrapper. Private fields come
-//! through the output size getters' opaque adapters; the indexed setter stays
-//! the C `obs_output_set_preferred_size2`.
+//! through the output size getters' opaque adapters; the indexed setter is
+//! the Rust export `obs_output_set_preferred_size2` (#6218).
+use super::output_set_preferred_size2::obs_output_set_preferred_size2;
 use crate::output_preferred_size::{DEFAULT_SLOT, Decision, decide};
 use core::ffi::{c_char, c_int, c_void};
 
 unsafe extern "C" {
     fn obs_output_size_getters_flags(output: *const c_void) -> u32;
     fn obs_output_size_getters_name(output: *const c_void) -> *const c_char;
-    fn obs_output_set_preferred_size2(output: *mut c_void, width: u32, height: u32, idx: usize);
     fn blog(level: c_int, format: *const c_char, ...);
 }
 
@@ -18,7 +18,7 @@ pub trait Calls {
     unsafe fn set_preferred_size2(&self, output: *mut c_void, width: u32, height: u32, idx: usize);
 }
 
-/// The production delegate: libobs's own `obs_output_set_preferred_size2`.
+/// The production delegate: libobs's `obs_output_set_preferred_size2`.
 pub struct Libobs;
 impl Calls for Libobs {
     unsafe fn set_preferred_size2(&self, output: *mut c_void, width: u32, height: u32, idx: usize) {

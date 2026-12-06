@@ -12,6 +12,7 @@
 //! The slot decisions are [`crate::output_slots`]'. Every read and write of
 //! the output and the encoder goes through [`Output`], in the original's
 //! order, so the private layout stays in C.
+use crate::output_slots::{SlotKind, default_index, slot_exists};
 use core::ffi::CStr;
 
 /// `obs_output_set_preferred_size2`: the name its checks log.
@@ -45,6 +46,25 @@ pub trait Output {
 
 /// `obs_output_set_preferred_size2(output, width, height, idx)`.
 pub fn set_preferred_size2<O: Output>(output: &mut O, width: u32, height: u32, idx: usize) {
-    let _ = (output, width, height, idx);
-    todo!("obs_output_set_preferred_size2 (#6218)")
+    if !output.valid(SET_PREFERRED_SIZE2) || !output.flag_video(SET_PREFERRED_SIZE2) {
+        return;
+    }
+    if !slot_exists(SlotKind::Video, idx) {
+        return;
+    }
+    if output.active() {
+        output.warn_active();
+        return;
+    }
+
+    // Used for raw video output.
+    if default_index(idx) {
+        output.store_scaled(width, height);
+    }
+
+    if output.flag_encoded()
+        && let Some(encoder) = output.slot(idx)
+    {
+        output.set_scaled_size(encoder, width, height);
+    }
 }
