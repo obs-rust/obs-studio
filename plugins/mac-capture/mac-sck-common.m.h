@@ -1,5 +1,4 @@
 #include "plugins/mac-capture/build/mac-capture-objc.pch.h"
-#include <sys/sysctl.h>
 
 bool is_screen_capture_available(void)
 {
