@@ -277,6 +277,8 @@ mod output_weak_lifetime_parity;
 
 mod output_can_begin_data_capture;
 mod output_can_begin_data_capture_parity;
+mod output_end_data_capture;
+mod output_end_data_capture_parity;
 mod output_force_stop;
 mod output_force_stop_parity;
 mod output_pause_entry;
