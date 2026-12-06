@@ -271,6 +271,11 @@ impl HappyEyeballs {
         let index = self.candidates.len();
         match socket.connect(&address) {
             Ok(true) => {
+                if let Err(error) = socket.set_blocking() {
+                    let code = error.raw_os_error().unwrap_or(0);
+                    self.set_error(code, &error.to_string());
+                    return None;
+                }
                 self.winner = Some(socket);
                 self.winner_addr = Some(address);
                 self.candidates.push(Candidate {
@@ -348,6 +353,11 @@ impl HappyEyeballs {
             match socket.finish_connect() {
                 Ok(()) => {
                     if !self.race_completed {
+                        if let Err(error) = socket.set_blocking() {
+                            candidate.error = error.raw_os_error().unwrap_or(0);
+                            candidate.completed = true;
+                            continue;
+                        }
                         candidate.completed = true;
                         self.winner = candidate.socket.take();
                         self.winner_addr = Some(candidate.address);

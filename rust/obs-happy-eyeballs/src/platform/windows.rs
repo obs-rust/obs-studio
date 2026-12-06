@@ -168,6 +168,18 @@ impl Socket {
         Ok(socket)
     }
 
+    /// Return the winning socket to blocking mode, as the C connector leaves
+    /// it: the TLS handshake and the block reads that follow expect a
+    /// blocking socket.
+    pub fn set_blocking(&self) -> io::Result<()> {
+        let mut nonblocking: u32 = 0;
+        // SAFETY: a live socket and a writable mode word.
+        if unsafe { ioctlsocket(self.0, FIONBIO, &mut nonblocking) } != 0 {
+            return Err(last_error());
+        }
+        Ok(())
+    }
+
     /// Start a non-blocking connect. `Ok(true)` means connected already,
     /// `Ok(false)` means the connect is pending.
     pub fn connect(&self, address: &SocketAddr) -> io::Result<bool> {

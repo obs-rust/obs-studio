@@ -69,6 +69,23 @@ impl Socket {
         Ok(socket)
     }
 
+    /// Return the winning socket to blocking mode, as the C connector leaves
+    /// it: the TLS handshake and the block reads that follow expect a
+    /// blocking socket.
+    pub fn set_blocking(&self) -> io::Result<()> {
+        // SAFETY: fd is live and owned by `self`; F_GETFL/F_SETFL do not take
+        // ownership.
+        let flags = unsafe { libc::fcntl(self.0, libc::F_GETFL) };
+        if flags < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: as above.
+        if unsafe { libc::fcntl(self.0, libc::F_SETFL, flags & !libc::O_NONBLOCK) } < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(())
+    }
+
     /// Start a non-blocking connect. `Ok(true)` means connected already,
     /// `Ok(false)` means the connect is pending.
     pub fn connect(&self, address: &SocketAddr) -> io::Result<bool> {
