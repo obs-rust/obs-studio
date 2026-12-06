@@ -282,6 +282,7 @@ pub mod output_encoder_getters;
 pub mod output_encoder_setters;
 
 pub mod output_set_service;
+pub mod output_strong_ref;
 pub mod output_update;
 
 pub mod service_handler_getters;

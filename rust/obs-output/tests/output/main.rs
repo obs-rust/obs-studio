@@ -285,6 +285,7 @@ mod output_enum_types_with_protocol_parity;
 
 mod output_set_service;
 mod output_set_service_parity;
+mod output_strong_ref;
 mod output_update;
 mod output_update_parity;
 
