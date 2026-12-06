@@ -1,0 +1,4 @@
+# obs-output-actual-stop.c.h (obs-output): the stop that obs_output_stop(),
+# obs_output_force_stop(), a delayed stop and obs_output_destroy() end in.
+# Declared in obs-internal.h without EXPORT, so the shim stays hidden.
+obs_output_actual_stop

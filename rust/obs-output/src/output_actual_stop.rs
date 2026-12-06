@@ -19,6 +19,8 @@
 //! original's order, so the private layout, the events, the reconnect
 //! thread, the plugin call, the capture end, the signal, the atomics and the
 //! caption mutexes stay in C.
+use crate::output_slots::MAX_OUTPUT_VIDEO_ENCODERS;
+use crate::output_stop::{StopPlan, encoded, plan};
 
 /// One output, as `obs_output_actual_stop()` sees it.
 pub trait Output {
@@ -76,8 +78,115 @@ pub trait Output {
     fn clear_keyframe_tracking(&mut self);
 }
 
+/// The plan's four steps; a refusal (which the caller rules out first, as
+/// the C does) takes none.
+fn steps(plan: StopPlan) -> (bool, bool, bool, bool) {
+    match plan {
+        StopPlan::Refuse => (false, false, false, false),
+        StopPlan::Stop {
+            end_delay,
+            call_stop,
+            end_capture,
+            reconnect_finish,
+        } => (end_delay, call_stop, end_capture, reconnect_finish),
+    }
+}
+
+/// Success, the "stop" signal and the stopping event: the finish of a stop
+/// made while the output waited to reconnect.
+fn finish_reconnect<O: Output>(output: &mut O) {
+    output.set_stop_success();
+    output.signal_stop();
+    output.signal_stopping();
+}
+
 /// `obs_output_actual_stop(output, force, ts)`.
 pub fn actual_stop<O: Output>(output: &mut O, force: bool, ts: u64) {
-    let _ = (output, force, ts);
-    todo!("obs_output_actual_stop")
+    let was_stopping = output.stopping();
+    if was_stopping && !force {
+        return;
+    }
+
+    output.unpause();
+    output.reset_stopping();
+
+    let was_reconnecting = output.reconnecting() && !output.delay_active();
+    if output.reconnecting() {
+        output.signal_reconnect_stop();
+        if output.reconnect_thread_active() {
+            output.join_reconnect_thread();
+        }
+    }
+
+    let active = output.active();
+    let data_active = output.data_active();
+    let delay_active = output.delay_active();
+    let delay_capturing = output.delay_capturing();
+    let delivered_packet = output.delivered_packet();
+    let stop_encoded = encoded(output.flags());
+    let has_data = output.has_data();
+    let (end_delay, call_stop, _, reconnect_finish) = steps(plan(
+        was_stopping,
+        force,
+        active,
+        data_active,
+        delay_active,
+        delay_capturing,
+        delivered_packet,
+        was_reconnecting,
+        stop_encoded,
+        has_data,
+    ));
+
+    if end_delay {
+        output.clear_delay_active();
+        output.clear_delay_capturing();
+        output.set_stop_success();
+        output.end_data_capture();
+        output.signal_stopping();
+    }
+
+    if output.has_data() && call_stop {
+        output.plugin_stop(ts);
+
+        // Asked again on the state the plugin's stop left (#3739, #3799);
+        // `force` and `delay_capturing` pinned, as the C does.
+        let stopping = output.stopping();
+        let active = output.active();
+        let data_active = output.data_active();
+        let delay_active = output.delay_active();
+        let delivered_packet = output.delivered_packet();
+        let stop_encoded = encoded(output.flags());
+        let (_, _, end_capture, reconnect_finish) = steps(plan(
+            stopping,
+            true,
+            active,
+            data_active,
+            delay_active,
+            true,
+            delivered_packet,
+            was_reconnecting,
+            stop_encoded,
+            true,
+        ));
+
+        if end_capture {
+            output.end_data_capture();
+        }
+        if reconnect_finish {
+            finish_reconnect(output);
+        }
+    } else if reconnect_finish {
+        finish_reconnect(output);
+    }
+
+    output.clear_starting();
+
+    for idx in 0..MAX_OUTPUT_VIDEO_ENCODERS {
+        if output.has_caption_track(idx) {
+            output.free_captions(idx);
+        }
+    }
+
+    output.clear_keyframe_tracking();
 }
