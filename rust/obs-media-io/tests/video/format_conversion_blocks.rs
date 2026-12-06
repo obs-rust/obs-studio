@@ -234,3 +234,63 @@ fn public_i444_places_row_pair_at_start_y() {
         assert_eq!(&plane[24..32], row2);
     }
 }
+
+/// The C advances four pixels per block, so a width that is not a multiple of
+/// four still converts the whole last block and writes up to three bytes past
+/// the width. Compare the x86 kernel with the scalar for every small block
+/// count and an odd linesize; both are given slices that cover exactly the
+/// bytes the C writes, and the canaries outside them must stay untouched.
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn odd_width_and_linesize_match_scalar() {
+    let line = |len: usize, seed: u32| -> Vec<u8> {
+        (0..len)
+            .map(|i| (i as u32).wrapping_mul(seed).wrapping_add(7) as u8)
+            .collect()
+    };
+
+    for blocks in 1..=4 {
+        let line_len = blocks * 16;
+        let (line1, line2) = (line(line_len, 37), line(line_len, 53));
+
+        for stride in [1usize, 2, 3, 5, 6, 7, 9, 12, 13] {
+            let run420 = |f: Rows420| {
+                let mut luma = vec![CANARY; stride + blocks * 4];
+                let mut u = vec![CANARY; blocks * 2];
+                let mut v = vec![CANARY; blocks * 2];
+                f(&line1, &line2, &mut luma, &mut u, &mut v, blocks, stride);
+                (luma, u, v)
+            };
+            assert_eq!(
+                run420(compress_uyvx_to_i420_scalar),
+                run420(crate::platform::compress_uyvx_to_i420_rows),
+                "i420, {blocks} blocks, stride {stride}"
+            );
+
+            let run_nv12 = |f: RowsNv12| {
+                let mut luma = vec![CANARY; stride + blocks * 4];
+                let mut chroma = vec![CANARY; blocks * 4];
+                f(&line1, &line2, &mut luma, &mut chroma, blocks, stride);
+                (luma, chroma)
+            };
+            assert_eq!(
+                run_nv12(compress_uyvx_to_nv12_scalar),
+                run_nv12(crate::platform::compress_uyvx_to_nv12_rows),
+                "nv12, {blocks} blocks, stride {stride}"
+            );
+
+            let run_444 = |f: Rows420| {
+                let mut luma = vec![CANARY; stride + blocks * 4];
+                let mut u = vec![CANARY; stride + blocks * 4];
+                let mut v = vec![CANARY; stride + blocks * 4];
+                f(&line1, &line2, &mut luma, &mut u, &mut v, blocks, stride);
+                (luma, u, v)
+            };
+            assert_eq!(
+                run_444(convert_uyvx_to_i444_scalar),
+                run_444(crate::platform::convert_uyvx_to_i444_rows),
+                "i444, {blocks} blocks, stride {stride}"
+            );
+        }
+    }
+}
