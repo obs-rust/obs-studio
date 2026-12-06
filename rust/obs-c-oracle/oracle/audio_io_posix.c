@@ -25,6 +25,7 @@
 #define profile_start oracle_aio_profile_start
 #define profile_end oracle_aio_profile_end
 #define profile_reenable_thread oracle_aio_profile_reenable_thread
+#define obs_get_profiler_name_store oracle_aio_obs_get_profiler_name_store
 /* audio-io.c calls os_gettime_ns. Keep that clock under a private name
  * so it does not collide with the Rust shim, or with the zero stub
  * macOS and Windows cargo tests link. */

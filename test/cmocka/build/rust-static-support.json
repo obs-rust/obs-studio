@@ -41,7 +41,6 @@
     "test/cmocka/output-get-name-link-support.c",
     "test/cmocka/output-interleave-name-link-support.c",
     "test/cmocka/output-starting-queries-link-support.c",
-    "test/cmocka/profiler-name-store-link-support.c",
     "test/cmocka/profiler-variadic-link-support.c",
     "test/cmocka/render-canvas-texture-link-support.c",
     "test/cmocka/save-sources-link-support.c",
