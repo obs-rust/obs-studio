@@ -281,10 +281,10 @@ mod output_force_stop;
 mod output_force_stop_parity;
 mod output_pause_entry;
 mod output_pause_entry_parity;
-mod output_start_entry;
-mod output_start_entry_parity;
 mod output_signal_stop;
 mod output_signal_stop_parity;
+mod output_start_entry;
+mod output_start_entry_parity;
 mod output_stop_entry;
 mod output_stop_entry_parity;
 
