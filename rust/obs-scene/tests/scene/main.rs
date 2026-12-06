@@ -166,3 +166,6 @@ mod refs_parity;
 
 mod transform_states;
 mod transform_states_parity;
+
+mod item_xform_setters;
+mod item_xform_setters_parity;
