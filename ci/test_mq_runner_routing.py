@@ -133,7 +133,9 @@ class HostedRunnerRoutingTest(unittest.TestCase):
         # not on the forge-quick allowlist (RUN-004), so they stay hosted.
         for workflow, names in (
             ('build-project.yaml', ('rust-cross-proof',)),
+            ('ci-pre.yml', ('cache-janitor',)),
             ('ci.yml', ('update-documentation', 'native-cache-consumer', 'tier2-lane-proof')),
+            ('push.yaml', ('tier2-image', 'asan-cache-state', 'compatibility-validation', 'services-validation')),
         ):
             for name in names:
                 with self.subTest(workflow=workflow, job=name):

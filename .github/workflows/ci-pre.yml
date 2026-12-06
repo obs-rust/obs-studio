@@ -20,7 +20,7 @@ jobs:
     name: Cache Janitor 🧹
     # The merge queue sweeps at the end of ci.yml instead (#1854).
     if: github.event_name == 'push' && github.ref == 'refs/heads/master'
-    runs-on: ubuntu-26.04
+    runs-on: ubuntu-latest
     timeout-minutes: 5
     # One sweep at a time, repo-wide; a running sweep is never cancelled.
     concurrency:
