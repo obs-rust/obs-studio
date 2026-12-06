@@ -24,11 +24,11 @@
 //! - the struct, sampler-state, technique and parameter parsers are the
 //!   obs-graphics shims ([`ep_parse_struct`], [`ep_parse_sampler_state`],
 //!   [`ep_parse_technique`], [`ep_parse_param`]), the compile step
-//!   [`ep_compile`]; the specifier check and the function parser are the
-//!   hidden C `ep_check_for_keyword()` and `ep_parse_function()`
-//!   (`effect-parser-funcs.c`, #3623). The type and name a declaration
-//!   hands over are `bstrdup_n` copies on libobs's allocator, which those
-//!   parsers own, as the C's are;
+//!   [`ep_compile`]; the specifier check is the function parser's core
+//!   ([`crate::effect_parser::funcs::check_for_keyword`]) on the same
+//!   tokens, and the function parser its shim ([`ep_parse_function`],
+//!   #3623). The type and name a declaration hands over are `bstrdup_n`
+//!   copies on libobs's allocator, which those parsers own, as the C's are;
 //! - errors go to the exported `cf_adderror()` and the brace skip to
 //!   `cf_pass_pair()`, at the same tokens, through the shader parser's
 //!   adapters; `error_data_has_errors()` (a `util/lexer.h` inline) reads
@@ -36,7 +36,7 @@
 //!
 //! A null `ep` returns false (the C dereferences it).
 
-use core::ffi::{CStr, c_char, c_int, c_void};
+use core::ffi::{CStr, c_char, c_void};
 
 use obs_util::ffi::cf_parser::cf_preprocessor;
 use obs_util::ffi::cf_tokenizer::{cf_lexer, cf_token};
@@ -44,9 +44,11 @@ use obs_util::ffi::darray::darray;
 use obs_util::ffi::lexer::{error_data, error_item, strref};
 
 use crate::effect_parser::entry::{self, EntryModel, Specifiers};
+use crate::effect_parser::funcs;
 use crate::ffi::effect_parser::{
     ep_compile, ep_parse_param, ep_parse_sampler_state, ep_parse_struct, ep_parse_technique,
 };
+use crate::ffi::effect_parser_funcs::ep_parse_function;
 use crate::ffi::effect_parser_lifecycle::effect_parser;
 use crate::ffi::shader_parser::{RawTokens, dup};
 use crate::shader_parser::{BlockError, LEX_ERROR, Tokens};
@@ -76,12 +78,6 @@ unsafe extern "C" {
     fn cf_preprocessor_add_def(pp: *mut cf_preprocessor, def: *mut cf_def);
     #[link_name = "obs_graphics_cf_preprocess"]
     fn cf_preprocess(pp: *mut cf_preprocessor, lex: *mut cf_lexer, ed: *mut error_data) -> bool;
-    fn ep_check_for_keyword(
-        ep: *mut effect_parser,
-        keyword: *const c_char,
-        val: *mut bool,
-    ) -> c_int;
-    fn ep_parse_function(ep: *mut effect_parser, r#type: *mut c_char, name: *mut c_char);
 }
 
 /// The parser `ep_parse()` was handed, with its arguments.
@@ -193,8 +189,7 @@ impl EntryModel for Entry {
     }
 
     fn check_for_keyword(&mut self, keyword: &'static CStr, val: &mut bool) -> i32 {
-        // SAFETY: as for parse_struct, with a static keyword.
-        unsafe { ep_check_for_keyword(self.ep, keyword.as_ptr(), val) }
+        funcs::check_for_keyword(&mut self.tokens, keyword, val)
     }
 
     fn parse_function(&mut self, type_name: Vec<u8>, name: Vec<u8>) {

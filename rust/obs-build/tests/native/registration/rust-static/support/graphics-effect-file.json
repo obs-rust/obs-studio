@@ -14,6 +14,11 @@
       "libobs/obs-graphics-effect-file-fields.c.h"
     ]
   },
+  "test_effect_parser_funcs_rust": {
+    "sources": [
+      "libobs/obs-graphics-effect-file-fields.c.h"
+    ]
+  },
   "test_effect_parser_lifecycle_rust": {
     "sources": [
       "libobs/obs-graphics-effect-file-fields.c.h"

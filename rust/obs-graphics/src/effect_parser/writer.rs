@@ -424,12 +424,12 @@ impl CallTokens for [CallToken<'_>] {
 }
 
 /// `strcmp(a, b) == 0` of two C strings.
-fn same_name(a: &[u8], b: &[u8]) -> bool {
+pub(crate) fn same_name(a: &[u8], b: &[u8]) -> bool {
     a == b
 }
 
 /// `strref_cmp(token, name) == 0`, with `name` a C string (no NUL).
-fn token_names(text: &[u8], name: &[u8]) -> bool {
+pub(crate) fn token_names(text: &[u8], name: &[u8]) -> bool {
     // strref_is_empty: no bytes, or a NUL first.
     if text.first().is_none_or(|&b| b == 0) {
         return name.is_empty();

@@ -2,14 +2,17 @@
 //! `libobs/graphics/effect-parser-passes.c.h`,
 //! `libobs/graphics/effect-parser-params.c.h`,
 //! `libobs/graphics/effect-parser-writer.c.h`,
-//! `libobs/graphics/effect-parser-compile.c.h` and
-//! `libobs/graphics/effect-parser-entry.c.h`: the effect parser's struct
+//! `libobs/graphics/effect-parser-compile.c.h`,
+//! `libobs/graphics/effect-parser-entry.c.h` and
+//! `libobs/graphics/effect-parser-funcs.c.h`: the effect parser's struct
 //! and sampler-state blocks, its passes and techniques, its parameter
 //! declarations, its shader writer ([`writer`]: the shader text the compile
 //! step builds for each pass call), its compile step ([`compile`]: the
-//! effect `ep_parse()` fills from the parser once the text parsed), and its
+//! effect `ep_parse()` fills from the parser once the text parsed), its
 //! entry point ([`entry`]: `ep_parse()` itself, which walks the text's
-//! top-level tokens and hands each to the parsers below).
+//! top-level tokens and hands each to the parsers below), and its function
+//! parser ([`funcs`]: a function after its type and name, with the
+//! specifier check and the lookups it shares with the writer).
 //!
 //! - [`parse_struct`] (`ep_parse_struct`, with `ep_parse_struct_var`):
 //!   `struct name { type name [: MAPPING]; ... };`;
@@ -101,6 +104,7 @@
 
 pub mod compile;
 pub mod entry;
+pub mod funcs;
 pub mod writer;
 
 use crate::effect_param_types::{self, Route};

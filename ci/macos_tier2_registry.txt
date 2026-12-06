@@ -120,6 +120,7 @@ test_effect_parser_compile
 test_effect_parser_compile_rust
 test_effect_parser_entry
 test_effect_parser_funcs
+test_effect_parser_funcs_rust
 test_effect_parser_lifecycle
 test_effect_parser_lifecycle_rust
 test_effect_parser_params

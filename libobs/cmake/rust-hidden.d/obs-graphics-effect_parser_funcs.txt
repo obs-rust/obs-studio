@@ -1,0 +1,10 @@
+# graphics/effect-parser-funcs.c: the effect parser's function parser and its
+# lookups. ep_parse() calls the specifier check and the function parser inside
+# libobs. Declared in effect-parser-funcs.h without EXPORT, so the shims stay
+# hidden the same way.
+ep_getstruct
+ep_getsampler
+ep_getfunc_strref
+ep_getparam_strref
+ep_check_for_keyword
+ep_parse_function
