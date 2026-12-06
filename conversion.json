@@ -1,17 +1,17 @@
 {
   "app": {
     "by_dir": {
-      "frontend": 84606,
-      "libobs": 112475,
-      "plugins": 153053,
+      "frontend": 84609,
+      "libobs": 112863,
+      "plugins": 153096,
       "shared": 15992
     },
-    "percent": 19.31,
-    "ported_lines": 70717,
-    "total_lines": 366126
+    "percent": 19.36,
+    "ported_lines": 70961,
+    "total_lines": 366560
   },
-  "commit": "0ea8b7dc",
-  "date": "2026-12-05",
+  "commit": "2c807a6e",
+  "date": "2026-12-06",
   "excluded": [
     "rust/obs-c-oracle/legacy/ (Tier 3 oracle copy of the original C)",
     "test/ and any tests/ or test/ directory (tests, not product code)",
@@ -29,9 +29,9 @@
     "all": {
       "areas": {
         "core": {
-          "percent": 54.26,
-          "ported_lines": 41952,
-          "total_lines": 77316
+          "percent": 54.3,
+          "ported_lines": 42196,
+          "total_lines": 77704
         },
         "graphics": {
           "percent": 72.86,
@@ -49,19 +49,19 @@
           "total_lines": 15779
         }
       },
-      "files": 1168,
-      "hybrid_lines": 41758,
+      "files": 1182,
+      "hybrid_lines": 41902,
       "percent": 62.87,
-      "ported_lines": 70717,
-      "total_lines": 112475
+      "ported_lines": 70961,
+      "total_lines": 112863
     },
     "hosts": {
       "linux": {
         "areas": {
           "core": {
-            "percent": 56.13,
-            "ported_lines": 40599,
-            "total_lines": 72327
+            "percent": 56.17,
+            "ported_lines": 40843,
+            "total_lines": 72715
           },
           "graphics": {
             "percent": 73.37,
@@ -79,8 +79,8 @@
             "total_lines": 12457
           }
         },
-        "files": 1133,
-        "hybrid_lines": 37439,
+        "files": 1147,
+        "hybrid_lines": 37583,
         "percent": 63.99,
         "ported_files": [
           "audio-monitoring/null/null-audio-monitoring-reference.c.h",
@@ -289,10 +289,13 @@
           "obs-encoder-set-group.c.h",
           "obs-encoder-set-name.c.h",
           "obs-encoder-set-preferred-format.c.h",
+          "obs-encoder-set-video.c.h",
           "obs-encoder-settings.c.h",
+          "obs-encoder-shutdown-unstarted.c.h",
           "obs-encoder-size.c.h",
           "obs-encoder-state-queries.c.h",
           "obs-encoder-type-info.c.h",
+          "obs-encoder-unbind-video.c.h",
           "obs-encoder-video-tex-active.c.h",
           "obs-encoder-weak-refs.c.h",
           "obs-enter-leave-graphics.c.h",
@@ -748,6 +751,7 @@
           "obs-video-stop-requested-reference.c.h",
           "obs-video-unmap-last-surface-reference.c.h",
           "obs-view-api.c.h",
+          "obs-view-state.c.h",
           "obs-weak-encoder-identity.c.h",
           "obs-weak-object-expired.c.h",
           "obs-weak-object-identity.c.h",
@@ -789,15 +793,15 @@
           "util/threading-posix.c.h",
           "util/utf8.c.h"
         ],
-        "ported_lines": 66531,
-        "total_lines": 103970
+        "ported_lines": 66775,
+        "total_lines": 104358
       },
       "macos": {
         "areas": {
           "core": {
-            "percent": 55.85,
-            "ported_lines": 36999,
-            "total_lines": 66248
+            "percent": 55.89,
+            "ported_lines": 37243,
+            "total_lines": 66636
           },
           "graphics": {
             "percent": 73.37,
@@ -815,9 +819,9 @@
             "total_lines": 12378
           }
         },
-        "files": 1111,
-        "hybrid_lines": 34960,
-        "percent": 64.26,
+        "files": 1125,
+        "hybrid_lines": 35104,
+        "percent": 64.25,
         "ported_files": [
           "audio-monitoring/osx/coreaudio-device-rules.c.h",
           "audio-monitoring/osx/coreaudio-pacing.c.h",
@@ -1024,10 +1028,13 @@
           "obs-encoder-set-group.c.h",
           "obs-encoder-set-name.c.h",
           "obs-encoder-set-preferred-format.c.h",
+          "obs-encoder-set-video.c.h",
           "obs-encoder-settings.c.h",
+          "obs-encoder-shutdown-unstarted.c.h",
           "obs-encoder-size.c.h",
           "obs-encoder-state-queries.c.h",
           "obs-encoder-type-info.c.h",
+          "obs-encoder-unbind-video.c.h",
           "obs-encoder-video-tex-active.c.h",
           "obs-encoder-weak-refs.c.h",
           "obs-enter-leave-graphics.c.h",
@@ -1469,6 +1476,7 @@
           "obs-video-stop-requested-reference.c.h",
           "obs-video-unmap-last-surface-reference.c.h",
           "obs-view-api.c.h",
+          "obs-view-state.c.h",
           "obs-weak-encoder-identity.c.h",
           "obs-weak-object-expired.c.h",
           "obs-weak-object-identity.c.h",
@@ -1508,15 +1516,15 @@
           "util/threading-posix.c.h",
           "util/utf8.c.h"
         ],
-        "ported_lines": 62852,
-        "total_lines": 97812
+        "ported_lines": 63096,
+        "total_lines": 98200
       },
       "windows": {
         "areas": {
           "core": {
-            "percent": 55.89,
-            "ported_lines": 37940,
-            "total_lines": 67879
+            "percent": 55.93,
+            "ported_lines": 38184,
+            "total_lines": 68267
           },
           "graphics": {
             "percent": 72.92,
@@ -1534,9 +1542,9 @@
             "total_lines": 13104
           }
         },
-        "files": 1122,
-        "hybrid_lines": 36318,
-        "percent": 63.81,
+        "files": 1136,
+        "hybrid_lines": 36462,
+        "percent": 63.8,
         "ported_files": [
           "audio-monitoring/monitor-delay.c.h",
           "audio-monitoring/monitor-speaker-layout.c.h",
@@ -1745,10 +1753,13 @@
           "obs-encoder-set-group.c.h",
           "obs-encoder-set-name.c.h",
           "obs-encoder-set-preferred-format.c.h",
+          "obs-encoder-set-video.c.h",
           "obs-encoder-settings.c.h",
+          "obs-encoder-shutdown-unstarted.c.h",
           "obs-encoder-size.c.h",
           "obs-encoder-state-queries.c.h",
           "obs-encoder-type-info.c.h",
+          "obs-encoder-unbind-video.c.h",
           "obs-encoder-video-tex-active.c.h",
           "obs-encoder-weak-refs.c.h",
           "obs-enter-leave-graphics.c.h",
@@ -2190,6 +2201,7 @@
           "obs-video-stop-requested-reference.c.h",
           "obs-video-unmap-last-surface-reference.c.h",
           "obs-view-api.c.h",
+          "obs-view-state.c.h",
           "obs-weak-encoder-identity.c.h",
           "obs-weak-object-expired.c.h",
           "obs-weak-object-identity.c.h",
@@ -2234,12 +2246,12 @@
           "util/utf8.c.h",
           "util/windows/window-match.c.h"
         ],
-        "ported_lines": 64030,
-        "total_lines": 100348
+        "ported_lines": 64274,
+        "total_lines": 100736
       }
     }
   },
   "rust": {
-    "lines": 274969
+    "lines": 276396
   }
 }
