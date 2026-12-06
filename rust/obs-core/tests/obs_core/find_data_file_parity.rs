@@ -16,6 +16,10 @@
 //! Mutants show the probe catches a last-hit search, a search that skips
 //! the libobs directory, a miss that does not log and a miss that does not
 //! free the scratch string.
+//!
+//! The log handler is process-wide and so is `bnum_allocs`: any other test
+//! in this binary that allocates moves it. Each test here re-runs itself
+//! alone in a child process and measures there.
 use core::ffi::{CStr, c_char};
 use core::ptr;
 use std::ffi::CString;
@@ -83,6 +87,29 @@ fn entries() -> Vec<Entry> {
     ]
 }
 
+/// Runs `test` alone in a child process. Returns true in the child, where
+/// the caller measures.
+fn isolated(test: &str) -> bool {
+    const CHILD: &str = "OBS_FIND_DATA_FILE_ISOLATED";
+    if std::env::var(CHILD).as_deref() == Ok(test) {
+        return true;
+    }
+    let name = format!("{}::{test}", module_path!().split_once("::").unwrap().1);
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", &name, "--test-threads=1", "--nocapture"])
+        .env(CHILD, test)
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success(),
+        "isolated {test} failed:\n{stdout}\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(stdout.contains("1 passed"), "isolated {test}:\n{stdout}");
+    false
+}
+
 fn run(find: Option<Find>, answer: Option<&str>, paths: &[Entry], file: &str) -> String {
     let answer = answer.map(|a| CString::new(a).unwrap());
     let strings: Vec<Option<CString>> = paths
@@ -135,6 +162,9 @@ fn differs(find: Find, answer: Option<&str>, paths: &[Entry], file: &str) -> boo
 
 #[test]
 fn c_test_cases() {
+    if !isolated("c_test_cases") {
+        return;
+    }
     let root = root();
     let first = format!("{root}first/");
     let second = format!("{root}second/");
@@ -170,6 +200,9 @@ fn c_test_cases() {
 
 #[test]
 fn every_short_list() {
+    if !isolated("every_short_list") {
+        return;
+    }
     let entries = entries();
     let files = [PROBE, ONLY_SECOND, MISSING, "probe.txt", ""];
     let answers = [None, Some("builtin/x")];
@@ -269,6 +302,9 @@ unsafe extern "C" fn faithful(file: *const c_char) -> *mut c_char {
 
 #[test]
 fn mutants_are_caught() {
+    if !isolated("mutants_are_caught") {
+        return;
+    }
     let root = root();
     let both = [
         Some(format!("{root}first/")),
@@ -283,16 +319,19 @@ fn mutants_are_caught() {
     assert!(!differs(faithful, None, &both, MISSING));
 }
 
-proptest! {
-    #[test]
-    fn any_list(
+#[test]
+fn any_list() {
+    if !isolated("any_list") {
+        return;
+    }
+    proptest!(|(
         picks in proptest::collection::vec(0usize..6, 0..6),
         file in 0usize..4,
         answer in any::<bool>(),
-    ) {
+    )| {
         let entries = entries();
         let list: Vec<Entry> = picks.into_iter().map(|i| entries[i].clone()).collect();
         let file = [PROBE, ONLY_SECOND, MISSING, "probe.txt"][file];
         check(answer.then_some("builtin/y"), &list, file);
-    }
+    });
 }

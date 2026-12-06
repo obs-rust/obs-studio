@@ -45,6 +45,10 @@ struct find_data_file_log {
 	char last[512];
 };
 
+#if defined(__GNUC__) || defined(__clang__)
+static void find_data_file_capture(int level, const char *format, va_list args, void *param)
+	__attribute__((format(printf, 2, 0)));
+#endif
 static void find_data_file_capture(int level, const char *format, va_list args, void *param)
 {
 	struct find_data_file_log *log = param;
