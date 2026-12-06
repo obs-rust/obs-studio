@@ -116,15 +116,3 @@ bool oracle_output_preferred_size_compare(preferred_size_fn set, bool present, u
 	       r.record.last.width == c.record.last.width && r.record.last.height == c.record.last.height &&
 	       r.record.last.idx == c.record.last.idx && r.unchanged && c.unchanged;
 }
-
-/* Test-only link stand-in: the Rust export names libobs's indexed setter,
- * which the MSVC, MinGW and macOS linkers want resolved in the test binaries
- * that link obs-output without libobs. The tests never reach it: they run
- * the wrapper with the recorder above as its delegate. */
-void obs_output_set_preferred_size2(obs_output_t *output, uint32_t width, uint32_t height, size_t idx)
-{
-	UNUSED_PARAMETER(output);
-	UNUSED_PARAMETER(width);
-	UNUSED_PARAMETER(height);
-	UNUSED_PARAMETER(idx);
-}

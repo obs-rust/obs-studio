@@ -283,6 +283,8 @@ mod output_encoder_setters_parity;
 mod output_enum_types_with_protocol;
 mod output_enum_types_with_protocol_parity;
 
+mod output_set_preferred_size2;
+mod output_set_preferred_size2_parity;
 mod output_set_service;
 mod output_set_service_parity;
 mod output_strong_ref;

@@ -48,5 +48,13 @@ fn canonical_output_preferred_size_is_registered() {
     let indexed =
         fs::read_to_string(root.join("libobs/obs-output-set-preferred-size2.c.h")).unwrap();
     assert!(indexed.contains("void obs_output_set_preferred_size2("));
-    assert!(live.contains("#include \"libobs/obs-output-set-preferred-size2.c.h\""));
+    // The indexed setter is Rust too (#6218): hybrid libobs keeps only its
+    // adapter, and the C reference the original.
+    let indexed_include = "#include \"libobs/obs-output-set-preferred-size2.c.h\"";
+    assert!(!live.contains(indexed_include));
+    assert!(live.contains("#include \"libobs/obs-output-set-preferred-size2-fields.c.h\""));
+    let indexed_group =
+        fs::read_to_string(root.join("libobs/build/libobs.ported-output-set-preferred-size2+.h.c"))
+            .unwrap();
+    assert!(indexed_group.contains(indexed_include));
 }
