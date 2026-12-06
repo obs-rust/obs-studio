@@ -279,6 +279,8 @@ mod output_can_begin_data_capture;
 mod output_can_begin_data_capture_parity;
 mod output_force_stop;
 mod output_force_stop_parity;
+mod output_pause_entry;
+mod output_pause_entry_parity;
 
 mod output_encoder_getters;
 mod output_encoder_getters_parity;

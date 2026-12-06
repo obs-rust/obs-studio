@@ -277,6 +277,8 @@ pub mod output_preferred_size;
 pub mod output_conversion_callbacks;
 pub mod output_force_stop;
 
+pub mod output_pause_entry;
+
 pub mod output_weak_lifetime;
 
 pub mod output_can_begin_data_capture;
