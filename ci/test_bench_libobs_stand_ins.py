@@ -87,7 +87,7 @@ SYMBOLS = (
     "obs_output_caption_track_fields",
     "obs_output_delay_fields",
     "obs_output_delay_signal",
-    "obs_output_initialize_encoders",
+    "obs_output_delay_initialize_encoders",
     "obs_output_interleave_active",
     "obs_output_interleave_add_caption",
     "obs_output_interleave_encoder_name",

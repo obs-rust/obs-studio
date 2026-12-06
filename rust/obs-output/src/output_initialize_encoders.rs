@@ -51,6 +51,49 @@ pub trait Output {
 
 /// `obs_output_initialize_encoders(output, flags)`.
 pub fn initialize_encoders<O: Output>(output: &mut O, flags: u32) -> bool {
-    let _ = (output, flags, init_video, init_audio);
-    todo!("#6212 GREEN")
+    let _ = flags;
+    if !output.valid(INITIALIZE_ENCODERS) {
+        return false;
+    }
+    if !output.flag_encoded(INITIALIZE_ENCODERS) {
+        return false;
+    }
+    if output.active() {
+        return output.delay_active();
+    }
+
+    if init_video(output.flags()) && !initialize_video(output) {
+        return false;
+    }
+    if init_audio(output.flags()) && !initialize_audio(output) {
+        return false;
+    }
+
+    true
+}
+
+/// `initialize_video_encoders(output)`.
+fn initialize_video<O: Output>(output: &mut O) -> bool {
+    for index in 0..output.video_slots() {
+        if let Some(video) = output.video_encoder(index)
+            && !output.initialize(video)
+        {
+            output.take_last_error(video);
+            return false;
+        }
+    }
+    true
+}
+
+/// `initialize_audio_encoders(output)`.
+fn initialize_audio<O: Output>(output: &mut O) -> bool {
+    for index in 0..output.audio_slots() {
+        if let Some(audio) = output.audio_encoder(index)
+            && !output.initialize(audio)
+        {
+            output.take_last_error(audio);
+            return false;
+        }
+    }
+    true
 }

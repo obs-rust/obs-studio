@@ -177,8 +177,8 @@ mod libobs_stand_ins {
     }
 
     #[unsafe(no_mangle)]
-    pub extern "C" fn obs_output_initialize_encoders() -> ! {
-        called("obs_output_initialize_encoders")
+    pub extern "C" fn obs_output_delay_initialize_encoders() -> ! {
+        called("obs_output_delay_initialize_encoders")
     }
 
     #[unsafe(no_mangle)]

@@ -571,8 +571,7 @@ pub unsafe extern "C" fn obs_output_can_begin_data_capture(
 ///
 /// `output` is a live [`Fixture`].
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn obs_output_initialize_encoders(output: *mut c_void, flags: u32) -> bool {
-    assert_eq!(flags, 0);
+pub unsafe extern "C" fn obs_output_delay_initialize_encoders(output: *mut c_void) -> bool {
     // SAFETY: caller contract.
     let o = unsafe { fixture(output) };
     let locked = o.locked();
