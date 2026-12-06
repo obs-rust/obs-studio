@@ -34,13 +34,20 @@ pub trait Host {
 
 /// `obs_output_release`: release one strong owner; `None` is a silent no-op.
 pub fn release<H: Host>(host: &mut H, output: Option<H::Output>) {
-    let _ = (host, output);
-    todo!("obs_output_release")
+    let Some(output) = output else {
+        return;
+    };
+    let control = host.control(output);
+    if host.release_strong(control) {
+        host.destroy(output);
+        host.release_weak(control);
+    }
 }
 
 /// `obs_output_get_ref`: retain the output behind an existing strong
 /// reference; `None` is NULL.
 pub fn get_ref<H: Host>(host: &mut H, output: Option<H::Output>) -> Option<H::Output> {
-    let _ = (host, output);
-    todo!("obs_output_get_ref")
+    let output = output?;
+    let control = host.control(output);
+    host.get_output(control)
 }
