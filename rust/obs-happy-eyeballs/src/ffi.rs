@@ -79,7 +79,7 @@ pub unsafe extern "C" fn happy_eyeballs_set_bind_addr(
     let context = unsafe { &mut *context };
     let address = if !addr.is_null() && addr_len > 0 {
         // SAFETY: the caller promises `addr_len` readable bytes.
-        unsafe { platform::addr_from_storage(addr.cast(), addr_len as u32) }
+        unsafe { platform::addr_from_storage(addr.cast(), u32::try_from(addr_len).unwrap_or(0)) }
     } else {
         None
     };
@@ -205,7 +205,7 @@ pub unsafe extern "C" fn happy_eyeballs_timedwait(
         return -EINVAL;
     }
     // SAFETY: the caller guarantees a live context.
-    unsafe { &mut *context }.timedwait(std::time::Duration::from_millis(time_in_millis as u64))
+    unsafe { &mut *context }.timedwait(std::time::Duration::from_millis(u64::from(time_in_millis)))
 }
 
 /// `happy_eyeballs_timedwait_default()`.
