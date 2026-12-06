@@ -96,7 +96,7 @@ protected:
  * The custom press handler forwards a press there to the line edit. */
 template<typename Box> static QPoint drag_point(Box &box)
 {
-	auto *edit = box.findChild<QLineEdit *>();
+	auto *edit = box.template findChild<QLineEdit *>();
 	assert_non_null(edit);
 	const QRect editRect = edit->geometry();
 	for (int y = 0; y < box.height(); ++y) {
@@ -127,7 +127,7 @@ template<typename Box> static void prepare(Box &box, ForwardedPresses &forwarded
 	box.resize(200, 40);
 	box.show();
 	QTest::qWait(10);
-	auto *edit = box.findChild<QLineEdit *>();
+	auto *edit = box.template findChild<QLineEdit *>();
 	assert_non_null(edit);
 	edit->installEventFilter(&forwarded);
 }
