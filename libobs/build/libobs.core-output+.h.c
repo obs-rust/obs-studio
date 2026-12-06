@@ -58,6 +58,7 @@
 #include "libobs/obs-output-conversion-callbacks-fields.c.h"
 #include "libobs/obs-output-encoder-getters-fields.c.h"
 #include "libobs/obs-output-encoder-setters-fields.c.h"
+#include "libobs/obs-output-end-data-capture.c.h"
 #include "libobs/obs-output-enum-types-with-protocol-fields.c.h"
 #include "libobs/obs-output-flags-fields.c.h"
 #include "libobs/obs-output-force-stop-fields.c.h"
