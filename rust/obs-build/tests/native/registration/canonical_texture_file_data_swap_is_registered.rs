@@ -62,7 +62,6 @@ fn standalone_texture_file_data_adapters_supply_private_max_size_callback() {
     for source in [
         "test/cmocka/texture-file-data-session-link-support.c",
         "test/cmocka/graphics-image-convert-link-support.c",
-        "test/cmocka/graphics-image-max-size-link-support.c",
         "test/cmocka/vertexbuffer-destroy-link-support.c",
     ] {
         assert!(sources.contains(&serde_json::json!(source)), "{source}");
@@ -71,10 +70,16 @@ fn standalone_texture_file_data_adapters_supply_private_max_size_callback() {
         fs::read_to_string(root.join("test/cmocka/texture-file-data-session-link-support.c"))
             .unwrap();
     assert!(adapter.contains("libobs/graphics/graphics-texture-file-data-adapter.c.h"));
-    let callback =
-        fs::read_to_string(root.join("test/cmocka/graphics-image-max-size-link-support.c"))
+    // The private max-size callback is now the Rust hidden shim, not a C
+    // link-support file (#6176).
+    let hidden =
+        fs::read_to_string(root.join("libobs/cmake/rust-hidden.d/obs-graphics-image_max_size.txt"))
             .unwrap();
-    assert!(callback.contains("libobs/graphics/graphics-image-max-size.c.h"));
+    assert!(
+        hidden
+            .lines()
+            .any(|line| line.trim() == "gs_image_max_texture_size")
+    );
     for (name, target) in graph["targets"].as_object().unwrap() {
         let sources = target["sources"].as_array().unwrap();
         assert!(

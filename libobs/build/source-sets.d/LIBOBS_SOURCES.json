@@ -228,7 +228,6 @@
   "build/libobs.effect-parser-funcs+.h.c",
   "build/libobs.util-cf+.h.c",
   "build/libobs.graphics+.h.c",
-  "build/libobs.graphics-image-max-size+.h.c",
   "build/libobs.graphics-linear-srgb+.h.c",
   "build/libobs.graphics-stencil-adapter+.h.c",
   "build/libobs.graphics-texture-creators-fields+.h.c",

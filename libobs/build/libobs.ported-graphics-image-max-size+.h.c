@@ -1,4 +1,4 @@
-/* Unity group (BUILD.md): private image dependency, separate archive member. */
+/* Unity group (BUILD.md): original image max-size state for the C reference. */
 #include "libobs/build/libobs-graphics.pch.h"
 
 #include "libobs/graphics/graphics-image-max-size.c.h"
