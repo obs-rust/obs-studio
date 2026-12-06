@@ -25,4 +25,17 @@
  * (oracle/dstr_libc.c); point the source at that private copy. */
 #define dstr_printf oracle_dstr_printf
 
+/* MinGW-w64 sees different types than the MSVC and clang builds do:
+ * socklen_t is a signed int there (unsigned elsewhere) and SOCKET is an
+ * unsigned long long, so GCC 15.3's -Wsign-conversion and -Wsign-compare
+ * fire on conversions the original C makes. The shipped build never
+ * compiles this C with MinGW, and the conversions are the original
+ * library's, so silence exactly those two around the include, as
+ * oracle/audio_callback.c does for obs-audio.c.h. */
+#if defined(__clang__) || defined(__GNUC__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wsign-conversion"
+#pragma GCC diagnostic ignored "-Wsign-compare"
+#endif
+
 #include "shared/happy-eyeballs/happy-eyeballs.c.h"
