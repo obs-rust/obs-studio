@@ -93,6 +93,26 @@ class BuildTest(unittest.TestCase):
                 self.assertEqual(args[args.index("--target") + 1:args.index("--")], expected)
                 self.assertEqual(json.loads((work / "link-targets.json").read_text()), expected)
 
+    def test_windows_link_compiles_the_plugin_object_targets(self):
+        objects = [
+            {"name": "win-capture-cross", "type": "OBJECT_LIBRARY"},
+            {"name": "win-dshow-cross", "type": "OBJECT_LIBRARY"},
+            {"name": "libobs-cross-shared", "type": "SHARED_LIBRARY"},
+            {"name": "test_existing_rust", "type": "EXECUTABLE"},
+        ]
+        with mock.patch.object(cmocka_link_check, "configured_targets", return_value=objects):
+            self.assertEqual(cmocka_link_check.windows_plugin_targets(Path("/unused")),
+                             ["win-capture-cross", "win-dshow-cross"])
+        with tempfile.TemporaryDirectory() as temporary, \
+             mock.patch.object(cmocka_link_check, "discover_targets", return_value=["libobs-cross-shared"]), \
+             mock.patch.object(cmocka_link_check, "configured_targets", return_value=objects), \
+             mock.patch.object(cmocka_link_check, "validate_msvc_providers"), \
+             mock.patch.object(cmocka_link_check.subprocess, "run") as run:
+            cmocka_link_check.build_targets("win-x64", Path(temporary), 2, {})
+        args = run.call_args.args[0]
+        self.assertEqual(args[args.index("--target") + 1:args.index("--")],
+                         ["libobs-cross-shared", "win-capture-cross", "win-dshow-cross"])
+
     def test_alias_link_failures_propagate(self):
         import subprocess
 

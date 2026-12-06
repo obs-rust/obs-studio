@@ -517,6 +517,10 @@ def linux_target(path: str) -> str | None:
 CROSS_LISTS = "cmake/cross/CMakeLists.txt"
 CROSS_SELF = ("cmake/cross/", "cmake/common/soldr.cmake", ".github/workflows/build-project.yaml")
 CROSS_ALIASES = {WINDOWS: "win-x64", MACOS: "mac-arm64"}
+# Windows-only prefixes whose path name does not say Windows; the cross project
+# compiles them through their own targets (obs-qsv11's Windows VPL group and
+# win-capture's libobs-winrt includes).
+CROSS_WINDOWS_DIRS = ("libobs-winrt/", "plugins/obs-qsv11/")
 
 
 def cross_dirs(read: Callable[[str], str]) -> frozenset[str]:
@@ -532,6 +536,8 @@ def cross_targets(files: list[str], read: Callable[[str], str]) -> str:
     for path in files:
         if path.startswith(CROSS_SELF):
             oses |= set(CROSS_ALIASES)
+        elif path.startswith(CROSS_WINDOWS_DIRS):
+            oses.add(WINDOWS)
         elif any(path.startswith(d + "/") for d in dirs):
             oses |= set(host_platforms(path) or path_platforms(path) or ()) & set(
                 CROSS_ALIASES
