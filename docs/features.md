@@ -2847,6 +2847,12 @@ area.
 
 ### Stability
 
+- **Repeated log lines are collapsed again.** A message produced again from
+  a different pointer with the same length and character sum now counts as a
+  repeat, so a source that logs the same line every tick no longer floods the
+  log once the detector resets. *All*, pending merge. Issue
+  [#6205](https://github.com/obs-rust/obs-studio/issues/6205), upstream
+  [obsproject/obs-studio@fc2bce5e9](https://github.com/obsproject/obs-studio/commit/fc2bce5e9).
 - **Video reset keeps its locks.** Changing the base or output resolution
   or the FPS in Settings > Video while audio runs no longer risks a crash:
   the video reset no longer destroys and re-creates locks that the audio
