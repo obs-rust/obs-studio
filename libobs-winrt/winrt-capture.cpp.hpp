@@ -1,9 +1,5 @@
 #include "libobs-winrt/build/winrt.pch.hpp"
 
-#if defined(WDK_NTDDI_VERSION) && (WDK_NTDDI_VERSION >= 0x0A000010)
-#define WINRT_MIN_UPDATE_INTERVAL
-#endif
-
 extern "C" EXPORT BOOL winrt_capture_supported()
 try {
 	/* no contract for IGraphicsCaptureItemInterop, verify 10.0.18362.0 */
@@ -45,7 +41,7 @@ try {
 	return false;
 }
 
-#ifdef WINRT_MIN_UPDATE_INTERVAL
+#if defined(WDK_NTDDI_VERSION) && (WDK_NTDDI_VERSION >= 0x0A000010)
 /* The session's default pacing is 1/60 s; half the OBS frame interval lets
  * frames arrive at the OBS rate. The stored interval is in nanoseconds and
  * the session wants 100 ns units, so half of it is ns / 200 (0 when the core
@@ -357,7 +353,7 @@ static void winrt_capture_device_loss_rebuild(void *device_void, void *data)
 			capture->last_size);
 	const winrt::Windows::Graphics::Capture::GraphicsCaptureSession session = frame_pool.CreateCaptureSession(item);
 
-#ifdef WINRT_MIN_UPDATE_INTERVAL
+#if defined(WDK_NTDDI_VERSION) && (WDK_NTDDI_VERSION >= 0x0A000010)
 	winrt_capture_set_min_update_interval(session);
 #endif
 
@@ -432,7 +428,7 @@ try {
 			device, static_cast<winrt::Windows::Graphics::DirectX::DirectXPixelFormat>(format), 2, size);
 	const winrt::Windows::Graphics::Capture::GraphicsCaptureSession session = frame_pool.CreateCaptureSession(item);
 
-#ifdef WINRT_MIN_UPDATE_INTERVAL
+#if defined(WDK_NTDDI_VERSION) && (WDK_NTDDI_VERSION >= 0x0A000010)
 	winrt_capture_set_min_update_interval(session);
 #endif
 
