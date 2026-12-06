@@ -1074,6 +1074,11 @@ area.
 
 ### Video capture
 
+- A DirectShow device's configuration dialog closes when its source is
+  removed or OBS shuts down, instead of outliving the input and hanging the
+  shutdown. *Windows*, pending merge. Issue
+  [#6203](https://github.com/obs-rust/obs-studio/issues/6203), upstream
+  [obsproject/obs-studio@85d055175](https://github.com/obsproject/obs-studio/commit/85d055175).
 - I420 recordings and raw video output no longer have sheared chroma when
   the output width is four pixels past a multiple of eight (for example 1364)
   with the OpenGL renderer. *Linux, macOS*, pending merge. Issue
