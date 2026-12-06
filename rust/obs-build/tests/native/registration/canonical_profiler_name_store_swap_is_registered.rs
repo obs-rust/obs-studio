@@ -33,5 +33,9 @@ fn canonical_profiler_name_store_swap_is_registered() {
     let manifest =
         fs::read_to_string(root.join("test/cmocka/build/rust-static-support.json")).unwrap();
     assert!(!manifest.contains("profiler-name-store-link-support.c"));
-    assert!(!root.join("test/cmocka/profiler-name-store-link-support.c").exists());
+    assert!(
+        !root
+            .join("test/cmocka/profiler-name-store-link-support.c")
+            .exists()
+    );
 }
