@@ -489,37 +489,6 @@ bool obs_output_actual_start(obs_output_t *output)
 	return success;
 }
 
-bool obs_output_start(obs_output_t *output)
-{
-	if (!obs_output_valid(output, "obs_output_start"))
-		return false;
-	if (!output->context.data)
-		return false;
-
-	/* A start is still in progress (a stream still connecting): starting
-	 * again would run start() on the output data the first start is still
-	 * using. A delayed output handles its own restarts. */
-	if (os_atomic_load_bool(&output->starting) && !delay_active(output)) {
-		blog(LOG_WARNING, "Output '%s' is already starting", output->context.name);
-		return false;
-	}
-
-	if (obs_output_start_service(output->info.flags) &&
-	    !(obs_service_can_try_to_connect(output->service) && obs_service_initialize(output->service, output)))
-		return false;
-
-	if (obs_output_raw_audio_delay_on(output->delay_sec)) {
-		return obs_output_delay_start(output);
-	} else {
-		if (obs_output_actual_start(output)) {
-			do_output_signal(output, "starting");
-			return true;
-		}
-
-		return false;
-	}
-}
-
 static inline bool data_active(struct obs_output *output)
 {
 	return os_atomic_load_bool(&output->data_active);
