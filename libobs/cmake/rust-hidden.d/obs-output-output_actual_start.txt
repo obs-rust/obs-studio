@@ -1,0 +1,4 @@
+# obs-output-actual-start.c.h (obs-output): the start that obs_output_start()
+# and a delayed start end in. Declared in obs-internal.h without EXPORT, so
+# the shim stays hidden.
+obs_output_actual_start

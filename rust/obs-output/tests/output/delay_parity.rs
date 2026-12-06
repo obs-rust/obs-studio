@@ -276,6 +276,9 @@ static NAME: &CStr = c"delayed output";
 impl Fixture {
     /// The C test's `setup()`.
     fn new() -> Box<Self> {
+        // SAFETY: registers this file's fixture start; the same function
+        // every time.
+        unsafe { oracle_output_actual_start_set_foreign(actual_start) };
         // SAFETY: creates a mutex for this output alone.
         let mutex = unsafe { oracle_output_delay_mutex_create() };
         assert!(!mutex.is_null());
@@ -590,11 +593,14 @@ pub unsafe extern "C" fn obs_output_begin_data_capture(output: *mut c_void, flag
     o.begin
 }
 
+/// `obs_output_actual_start()` of a fixture: both delay sides call the Rust
+/// export, whose adapter (oracle/output_actual_start.c) hands a fixture's
+/// start here, as registered by [`Fixture::new`], as its plugin start.
+///
 /// # Safety
 ///
 /// `output` is a live [`Fixture`].
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn obs_output_actual_start(output: *mut c_void) -> bool {
+unsafe extern "C" fn actual_start(output: *mut c_void) -> bool {
     // SAFETY: caller contract.
     let o = unsafe { fixture(output) };
     let locked = o.locked();
@@ -659,6 +665,9 @@ unsafe extern "C" {
     fn base_test_record_ptr() -> *mut c_void;
     fn base_test_record_only_this_thread();
     fn os_gettime_ns() -> u64;
+    /// Registers the start a fixture gets from `obs_output_actual_start()`
+    /// (oracle/output_actual_start.c).
+    fn oracle_output_actual_start_set_foreign(start: unsafe extern "C" fn(*mut c_void) -> bool);
 }
 
 /// The process-wide log handler, pointed at a record while it lives.

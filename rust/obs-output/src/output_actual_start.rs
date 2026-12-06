@@ -50,6 +50,30 @@ pub trait Output {
 
 /// `obs_output_actual_start(output)`.
 pub fn actual_start<O: Output>(output: &mut O) -> bool {
-    let _ = (output, drop_restart_ref, MAX_OUTPUT_VIDEO_ENCODERS);
-    todo!("obs_output_actual_start")
+    output.wait_stopping();
+    output.clear_stop_code();
+    if output.has_last_error() {
+        output.free_last_error();
+    }
+
+    output.set_starting(true);
+    let success = output.has_data() && output.plugin_start();
+
+    if success {
+        output.take_frame_baseline();
+    } else {
+        output.set_starting(false);
+    }
+
+    if drop_restart_ref(output.delay_restart_refs()) {
+        output.drop_restart_ref();
+    }
+
+    for idx in 0..MAX_OUTPUT_VIDEO_ENCODERS {
+        if output.has_caption_track(idx) {
+            output.reset_caption_track(idx);
+        }
+    }
+
+    success
 }
