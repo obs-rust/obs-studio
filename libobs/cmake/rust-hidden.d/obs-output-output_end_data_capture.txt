@@ -1,0 +1,4 @@
+# obs-output-end-data-capture-fields.c.h: obs_output_signal_stop() ends a
+# capture for a reconnect through it inside libobs (#6248). Not in any public
+# header, so the shim stays hidden.
+obs_output_end_data_capture_with_signal

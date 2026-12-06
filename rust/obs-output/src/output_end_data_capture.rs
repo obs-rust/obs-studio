@@ -26,6 +26,7 @@
 //! Every read and write of the output goes through [`Output`], in the
 //! original's order, so the private layout, the atomics, the threads, the
 //! joins, the frame log, the stop parameters and the signals stay in C.
+use crate::output_stop;
 use core::ffi::CStr;
 
 /// `obs_output_end_data_capture`: the name its NULL check logs.
@@ -89,6 +90,72 @@ pub trait Output {
 
 /// `obs_output_end_data_capture_internal(output, signal)`.
 pub fn end_data_capture<O: Output>(output: &mut O, signal: bool) {
-    let _ = (output, signal);
-    todo!("obs_output_end_data_capture_internal (#6248)")
+    if !output.valid(END_DATA_CAPTURE) {
+        return;
+    }
+
+    output.clear_starting();
+
+    if !output.active() || !output.data_active() {
+        if signal {
+            // The output stopped before its data capture began: the
+            // parameters are copied before the thread below starts, which
+            // clears the encoders' last errors that "stop" reports (#2086).
+            let params = output.stop_params();
+            if !output.active()
+                && output_stop::encoded(output.flags())
+                && !output.data_capture_ending()
+            {
+                // A finished thread is still unjoined: this never waits.
+                output.join_end_thread();
+                output.set_end_thread_active(true);
+                let ret = output.create_shutdown_thread();
+                if output_stop::thread_failed(ret) {
+                    output.set_end_thread_active(false);
+                } else {
+                    output.set_end_thread_joinable();
+                }
+            }
+            output.signal_stop(params);
+            output.reset_stop_code();
+            output.signal_stopping();
+        }
+        return;
+    }
+
+    if output.delay_active() {
+        output.clear_delay_capturing();
+        if output_stop::end_delay(output.delay_restart_refs()) {
+            output.clear_delay_active();
+        } else {
+            output.signal_stopping();
+            return;
+        }
+    }
+
+    output.clear_data_active();
+
+    if output_stop::has_video(output.flags()) {
+        output.log_frame_info();
+    }
+
+    output.join_end_thread();
+
+    // Before the thread starts: stopping the encoders clears the last
+    // errors that "stop" reports (#2098).
+    let params = signal.then(|| output.stop_params());
+
+    output.set_end_thread_active(true);
+    let ret = output.create_end_thread();
+    if output_stop::thread_failed(ret) {
+        output.warn_end_thread_failed();
+        output.run_end_thread();
+    } else {
+        output.set_end_thread_joinable();
+    }
+
+    if let Some(params) = params {
+        output.signal_stop(params);
+        output.reset_stop_code();
+    }
 }
