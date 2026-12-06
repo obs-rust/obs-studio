@@ -211,6 +211,7 @@ pub mod output_get_last_error;
 pub mod output_get_name;
 pub mod output_handler_getters;
 pub mod output_identity;
+pub mod output_initialize_encoders;
 pub mod output_last_error;
 pub mod output_mixer_getters;
 pub mod output_module;
