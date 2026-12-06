@@ -1,0 +1,303 @@
+//! Tier 1 for `obs_output::output_actual_start` (#6252): the cases of
+//! `test/cmocka/test_output_actual_start.c` on a model output, plus the
+//! order of every read and write.
+use obs_output::output_actual_start::{Output, actual_start};
+use obs_output::output_slots::MAX_OUTPUT_VIDEO_ENCODERS;
+
+/// `OBS_OUTPUT_ERROR`.
+const ERROR: i32 = -4;
+
+/// The drawn and lagged frame counts the model's video reports.
+const DRAWN: u32 = 120;
+const LAGGED: u32 = 7;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Call {
+    WaitStopping,
+    ClearStopCode,
+    HasLastError,
+    FreeLastError,
+    SetStarting(bool),
+    HasData,
+    /// The plugin's start, with what it saw: the stop code, whether a last
+    /// error was still set, and `starting`.
+    PluginStart(i32, bool, bool),
+    TakeFrameBaseline,
+    DelayRestartRefs,
+    DropRestartRef,
+    HasCaptionTrack(usize),
+    ResetCaptionTrack(usize),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Track {
+    /// `caption_timestamp`, in whole units.
+    timestamp: u32,
+    /// Bytes in `caption_data`.
+    queued: usize,
+    /// `last_caption_timestamp`, which the start keeps.
+    last_timestamp: u32,
+}
+
+#[derive(Debug)]
+struct Model {
+    stop_code: i32,
+    last_error: bool,
+    starting: bool,
+    data: bool,
+    start_succeeds: bool,
+    drawn: u32,
+    lagged: u32,
+    refs: i64,
+    tracks: [Option<Track>; MAX_OUTPUT_VIDEO_ENCODERS],
+    calls: Vec<Call>,
+}
+
+impl Model {
+    /// A registered output with plugin data and an old error, after a stop.
+    fn new() -> Self {
+        Self {
+            stop_code: ERROR,
+            last_error: true,
+            starting: false,
+            data: true,
+            start_succeeds: true,
+            drawn: 3,
+            lagged: 1,
+            refs: 0,
+            tracks: [None; MAX_OUTPUT_VIDEO_ENCODERS],
+            calls: Vec::new(),
+        }
+    }
+
+    fn with_tracks(mut self) -> Self {
+        let track = Track {
+            timestamp: 9,
+            queued: 32,
+            last_timestamp: 5,
+        };
+        self.tracks[0] = Some(track);
+        self.tracks[MAX_OUTPUT_VIDEO_ENCODERS - 1] = Some(track);
+        self
+    }
+}
+
+impl Output for Model {
+    fn wait_stopping(&mut self) {
+        self.calls.push(Call::WaitStopping);
+    }
+    fn clear_stop_code(&mut self) {
+        self.calls.push(Call::ClearStopCode);
+        self.stop_code = 0;
+    }
+    fn has_last_error(&mut self) -> bool {
+        self.calls.push(Call::HasLastError);
+        self.last_error
+    }
+    fn free_last_error(&mut self) {
+        self.calls.push(Call::FreeLastError);
+        assert!(self.last_error, "freed a NULL last error");
+        self.last_error = false;
+    }
+    fn set_starting(&mut self, starting: bool) {
+        self.calls.push(Call::SetStarting(starting));
+        self.starting = starting;
+    }
+    fn has_data(&mut self) -> bool {
+        self.calls.push(Call::HasData);
+        self.data
+    }
+    fn plugin_start(&mut self) -> bool {
+        assert!(self.data, "started without plugin data");
+        self.calls.push(Call::PluginStart(
+            self.stop_code,
+            self.last_error,
+            self.starting,
+        ));
+        self.start_succeeds
+    }
+    fn take_frame_baseline(&mut self) {
+        self.calls.push(Call::TakeFrameBaseline);
+        self.drawn = DRAWN;
+        self.lagged = LAGGED;
+    }
+    fn delay_restart_refs(&mut self) -> i64 {
+        self.calls.push(Call::DelayRestartRefs);
+        self.refs
+    }
+    fn drop_restart_ref(&mut self) {
+        self.calls.push(Call::DropRestartRef);
+        self.refs -= 1;
+    }
+    fn has_caption_track(&mut self, idx: usize) -> bool {
+        self.calls.push(Call::HasCaptionTrack(idx));
+        self.tracks[idx].is_some()
+    }
+    fn reset_caption_track(&mut self, idx: usize) {
+        self.calls.push(Call::ResetCaptionTrack(idx));
+        let track = self.tracks[idx].as_mut().expect("reset a missing track");
+        track.timestamp = 0;
+        track.queued = 0;
+    }
+}
+
+/// The calls of a start with no last error, no restart reference and no
+/// caption track.
+fn plain_calls(success: bool) -> Vec<Call> {
+    let mut calls = vec![
+        Call::WaitStopping,
+        Call::ClearStopCode,
+        Call::HasLastError,
+        Call::SetStarting(true),
+        Call::HasData,
+        Call::PluginStart(0, false, true),
+    ];
+    if success {
+        calls.push(Call::TakeFrameBaseline);
+    } else {
+        calls.push(Call::SetStarting(false));
+    }
+    calls.push(Call::DelayRestartRefs);
+    calls.extend((0..MAX_OUTPUT_VIDEO_ENCODERS).map(Call::HasCaptionTrack));
+    calls
+}
+
+#[test]
+fn clears_then_marks_starting_before_plugin() {
+    let mut output = Model::new();
+    assert!(actual_start(&mut output));
+    assert_eq!(
+        output.calls[..7],
+        [
+            Call::WaitStopping,
+            Call::ClearStopCode,
+            Call::HasLastError,
+            Call::FreeLastError,
+            Call::SetStarting(true),
+            Call::HasData,
+            Call::PluginStart(0, false, true),
+        ]
+    );
+    assert_eq!(output.stop_code, 0);
+    assert!(!output.last_error);
+    assert!(output.starting);
+}
+
+#[test]
+fn failed_start_clears_starting() {
+    let mut output = Model::new();
+    output.start_succeeds = false;
+    assert!(!actual_start(&mut output));
+    assert!(!output.starting);
+    assert_eq!(output.stop_code, 0);
+    assert!(!output.last_error);
+}
+
+#[test]
+fn successful_start_takes_frame_baseline() {
+    let mut output = Model::new();
+    assert!(actual_start(&mut output));
+    assert_eq!((output.drawn, output.lagged), (DRAWN, LAGGED));
+}
+
+#[test]
+fn failed_start_keeps_frame_baseline() {
+    let mut output = Model::new();
+    output.start_succeeds = false;
+    assert!(!actual_start(&mut output));
+    assert_eq!((output.drawn, output.lagged), (3, 1));
+    assert!(!output.calls.contains(&Call::TakeFrameBaseline));
+}
+
+#[test]
+fn no_plugin_data_fails_without_calling_the_plugin() {
+    let mut output = Model::new();
+    output.last_error = false;
+    output.data = false;
+    assert!(!actual_start(&mut output));
+    let mut expected = plain_calls(false);
+    expected.retain(|call| !matches!(call, Call::PluginStart(..)));
+    assert_eq!(output.calls, expected);
+    assert!(!output.starting);
+}
+
+#[test]
+fn drops_one_restart_reference() {
+    for success in [true, false] {
+        for (before, after) in [(2, 1), (1, 0), (0, 0), (-1, -2)] {
+            let mut output = Model::new();
+            output.start_succeeds = success;
+            output.refs = before;
+            assert_eq!(actual_start(&mut output), success);
+            assert_eq!(output.refs, after, "{before} on success {success}");
+            let drops = output
+                .calls
+                .iter()
+                .filter(|call| **call == Call::DropRestartRef)
+                .count();
+            assert_eq!(drops, usize::from(before != 0));
+        }
+    }
+}
+
+#[test]
+fn empties_caption_tracks() {
+    for success in [true, false] {
+        let mut output = Model::new().with_tracks();
+        output.start_succeeds = success;
+        assert_eq!(actual_start(&mut output), success);
+        for (idx, track) in output.tracks.iter().enumerate() {
+            match track {
+                Some(track) => assert_eq!(
+                    *track,
+                    Track {
+                        timestamp: 0,
+                        queued: 0,
+                        last_timestamp: 5
+                    },
+                    "track {idx}"
+                ),
+                None => assert!(idx != 0 && idx != MAX_OUTPUT_VIDEO_ENCODERS - 1),
+            }
+        }
+    }
+}
+
+#[test]
+fn plain_start_order() {
+    for success in [true, false] {
+        let mut output = Model::new();
+        output.last_error = false;
+        output.start_succeeds = success;
+        assert_eq!(actual_start(&mut output), success);
+        assert_eq!(output.calls, plain_calls(success));
+    }
+}
+
+/// The reference drop comes after the plugin's start and the baseline,
+/// and the caption reset after the drop, slot by slot.
+#[test]
+fn full_start_order() {
+    let mut output = Model::new().with_tracks();
+    output.refs = 1;
+    assert!(actual_start(&mut output));
+    let mut expected = vec![
+        Call::WaitStopping,
+        Call::ClearStopCode,
+        Call::HasLastError,
+        Call::FreeLastError,
+        Call::SetStarting(true),
+        Call::HasData,
+        Call::PluginStart(0, false, true),
+        Call::TakeFrameBaseline,
+        Call::DelayRestartRefs,
+        Call::DropRestartRef,
+    ];
+    for idx in 0..MAX_OUTPUT_VIDEO_ENCODERS {
+        expected.push(Call::HasCaptionTrack(idx));
+        if idx == 0 || idx == MAX_OUTPUT_VIDEO_ENCODERS - 1 {
+            expected.push(Call::ResetCaptionTrack(idx));
+        }
+    }
+    assert_eq!(output.calls, expected);
+}

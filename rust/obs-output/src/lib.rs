@@ -200,6 +200,7 @@ pub mod encoder_state_queries;
 pub mod encoder_unbind_video;
 pub mod interleave;
 pub mod output_active;
+pub mod output_actual_start;
 pub mod output_begin;
 pub mod output_can_pause;
 pub mod output_caption;
