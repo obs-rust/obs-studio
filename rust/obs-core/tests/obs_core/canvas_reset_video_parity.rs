@@ -72,13 +72,13 @@ fn characterized_cases_match() {
 #[test]
 fn mutants_are_observable() {
     unsafe extern "C" {
-        fn obs_canvas_reset_video_internal(c: *mut c_void, o: *mut c_void) -> bool;
+        fn obs_canvas_reset_video_internal_entry(c: *mut c_void, o: *mut c_void) -> bool;
     }
     unsafe extern "C" fn skips_active(canvas: *mut c_void, ovi: *mut c_void) -> bool {
         // SAFETY: forwards the fixture's live, non-null arguments.
         let flags = unsafe { obs_core::ffi::canvas_flags_getter::obs_canvas_get_flags(canvas) };
         // SAFETY: as above.
-        flags & 1 == 0 && unsafe { obs_canvas_reset_video_internal(canvas, ovi) }
+        flags & 1 == 0 && unsafe { obs_canvas_reset_video_internal_entry(canvas, ovi) }
     }
     let c = run(oracle_obs_canvas_reset_video, 0, 1, false, true);
     let m = run(skips_active, 0, 1, false, true);

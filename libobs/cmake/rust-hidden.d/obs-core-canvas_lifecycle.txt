@@ -1,0 +1,8 @@
+# obs-canvas-lifecycle.c.h: obs.c calls obs_create_main_canvas() for the
+# static main canvas; obs_canvas_destroy() is the destroy callback its own
+# creator installs (obs_context_init_control) and obs_canvas_release() runs;
+# obs-canvas-reset-video.c.h calls obs_canvas_reset_video_internal(). All are
+# declared in obs-internal.h without EXPORT, so the shims stay hidden.
+obs_canvas_destroy
+obs_canvas_reset_video_internal
+obs_create_main_canvas

@@ -12,6 +12,7 @@ pub mod canvas_channel_getter;
 pub mod canvas_clear_mix;
 pub mod canvas_draw;
 pub mod canvas_flags_getter;
+pub mod canvas_lifecycle;
 pub mod canvas_move;
 pub mod canvas_readonly_getters;
 pub mod canvas_ref;
