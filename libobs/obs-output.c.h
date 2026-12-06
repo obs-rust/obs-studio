@@ -674,27 +674,6 @@ void obs_output_actual_stop(obs_output_t *output, bool force, uint64_t ts)
 	da_clear(output->keyframe_group_tracking);
 }
 
-void obs_output_stop(obs_output_t *output)
-{
-	if (!obs_output_valid(output, "obs_output_stop"))
-		return;
-	if (!output->context.data)
-		return;
-	if (!active(output) && !reconnecting(output))
-		return;
-	if (reconnecting(output)) {
-		obs_output_force_stop(output);
-		return;
-	}
-
-	if (obs_output_stop_encoded(output->info.flags) && obs_output_stop_delay_on(output->active_delay_ns)) {
-		obs_output_delay_stop(output);
-	} else if (!stopping(output)) {
-		do_output_signal(output, "stopping");
-		obs_output_actual_stop(output, false, os_gettime_ns());
-	}
-}
-
 /* The flag and limits obs-output-pause.h copies. */
 _Static_assert(OBS_OUTPUT_PAUSE_CAN_PAUSE == OBS_OUTPUT_CAN_PAUSE, "OBS_OUTPUT_CAN_PAUSE");
 _Static_assert(OBS_OUTPUT_PAUSE_MAX_VIDEO_ENCODERS == MAX_OUTPUT_VIDEO_ENCODERS, "MAX_OUTPUT_VIDEO_ENCODERS");
