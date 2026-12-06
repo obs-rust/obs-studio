@@ -636,6 +636,7 @@ const char *obs_canvas_lifecycle_main_uuid(void)
 	((void)(handler), (void)(array), obs_canvas_lifecycle_add_signals(NULL))
 #define pthread_mutex_init_recursive(mutex)                                                       \
 	((void)(mutex), obs_canvas_lifecycle_init_mutex(NULL) ? 0 : 1)
+#undef pthread_mutex_destroy
 #define pthread_mutex_destroy(mutex) ((void)(mutex), obs_canvas_lifecycle_destroy_mutex(NULL))
 #define obs_view_init(view, type)                                                                 \
 	((void)(view), obs_canvas_lifecycle_view_init(NULL, (type) == MAIN_VIEW))
