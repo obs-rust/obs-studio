@@ -13,6 +13,7 @@
 //! Every read and write of the output goes through [`Output`], in the
 //! original's order, so the private layout, the encoder and raw pause, the
 //! signal and the log line stay in C.
+use crate::output_pause::{allowed, already};
 use core::ffi::CStr;
 
 /// `obs_output_pause`: the name its NULL check logs.
@@ -49,6 +50,30 @@ pub trait Output {
 
 /// `obs_output_pause(output, pause)`.
 pub fn pause<O: Output>(output: &mut O, pause: bool) -> bool {
-    let _ = (output, pause);
-    todo!("obs_output_pause (#6236)")
+    if !output.valid(PAUSE) {
+        return false;
+    }
+    let flags = output.flags();
+    if !allowed(flags) {
+        return false;
+    }
+    if !output.active() {
+        return false;
+    }
+    let paused = output.paused();
+    if already(paused, pause) {
+        return true;
+    }
+
+    let success = if output.encoded() {
+        output.encoded_pause(pause)
+    } else {
+        output.raw_pause(pause)
+    };
+    if success {
+        output.set_paused(pause);
+        output.signal(if pause { SIGNAL_PAUSE } else { SIGNAL_UNPAUSE });
+        output.log_paused(if pause { c"" } else { c"un" });
+    }
+    success
 }
