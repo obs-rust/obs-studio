@@ -62,5 +62,10 @@ if(OBS_LIBOBS_BACKEND STREQUAL HYBRID)
     target_link_options(happy-eyeballs INTERFACE "LINKER:--exclude-libs,ALL")
   endif()
 else()
-  target_link_libraries(happy-eyeballs INTERFACE happy-eyeballs-c-reference)
+  # An OBJECT library's objects do not propagate through an INTERFACE link:
+  # CMake only forwards `$<TARGET_OBJECTS:>` (a consumer of this interface
+  # linked with "undefined reference" to every happy_eyeballs_*). Name the
+  # objects explicitly; the interface above already carries the include
+  # directories and `OBS::libobs` the consumers need.
+  target_link_libraries(happy-eyeballs INTERFACE $<TARGET_OBJECTS:happy-eyeballs-c-reference>)
 endif()
