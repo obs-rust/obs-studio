@@ -2527,6 +2527,10 @@ struct obs_output_delay_fields {
 extern struct obs_output_delay_fields obs_output_delay_fields(const obs_output_t *output);
 /* do_output_signal(), for obs-output-delay.c. Not EXPORT. */
 extern void obs_output_delay_signal(obs_output_t *output, const char *signal);
+/* obs_output_initialize_encoders(output, 0), for the Rust stream delay
+ * (#6212), so its tests stand in for the step without the export. Not
+ * EXPORT. */
+extern bool obs_output_delay_initialize_encoders(obs_output_t *output);
 
 extern void process_delay(void *data, struct encoder_packet *packet, struct encoder_packet_time *packet_time);
 
