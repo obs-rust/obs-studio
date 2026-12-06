@@ -8,6 +8,8 @@
 
 typedef struct profiler_name_store profiler_name_store_t;
 
+profiler_name_store_t *obs_get_profiler_name_store(void);
+
 profiler_name_store_t *obs_get_profiler_name_store(void)
 {
 	return NULL;
