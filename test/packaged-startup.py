@@ -29,6 +29,7 @@ import socket
 import struct
 import subprocess
 import sys
+import threading
 import time
 import uuid
 from pathlib import Path
@@ -71,7 +72,8 @@ def write_profile(config: Path, platform: str, port: int, password: str) -> None
 
 def _write_profile(config: Path, platform: str, port: int, password: str) -> None:
     (config / "global.ini").write_text(
-        "[General]\nLastVersion=4294967295\nMacOSPermissionsDialogLastShown=2147483647\n",
+        "[General]\nLastVersion=4294967295\n"
+        f"MacOSPermissionsDialogLastShown={SEEDED_PERMISSIONS_DIALOG}\n",
         encoding="utf-8",
     )
     (config / "user.ini").write_text(
@@ -722,6 +724,137 @@ def describe_exit(returncode: int) -> str:
     return f"exit code {returncode}"
 
 
+SEEDED_PERMISSIONS_DIALOG = "2147483647"
+
+# Presses Continue on the permissions dialog of any of the given processes.
+# Prints "clicked" once it did, "waiting" while the dialog is not up yet.
+PERMISSIONS_DIALOG_SCRIPT = """
+on run argv
+    tell application "System Events"
+        repeat with target in argv
+            set owned to (every process whose unix id is (target as integer))
+            repeat with candidate in owned
+                repeat with dialog in (windows of candidate)
+                    if exists (button "Continue" of dialog) then
+                        click button "Continue" of dialog
+                        return "clicked"
+                    end if
+                end repeat
+            end repeat
+        end repeat
+    end tell
+    return "waiting"
+end run
+"""
+
+
+def expects_permissions_dialog(platform: str, config_mode: str) -> bool:
+    """Whether the launch stops on the macOS permissions dialog (#6251).
+
+    The first-run import removes `MacOSPermissionsDialogLastShown` from the
+    copied settings on purpose, because the Rust app has its own permission
+    identity (#6155). Every migrate mode therefore shows the modal dialog
+    before `OBSInit`, and nobody clicks it on a runner.
+    """
+    return platform == "macos" and config_mode.startswith("migrate-")
+
+
+def child_processes(pid: int) -> list[int]:
+    """The owned process's children (the app under the LLDB diagnostic driver)."""
+    try:
+        found = subprocess.run(
+            ["pgrep", "-P", str(pid)],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    return [int(line) for line in found.stdout.split() if line.isdigit()]
+
+
+class PermissionsDialogDismisser(threading.Thread):
+    """Press Continue on the owned app's permissions dialog, like a user.
+
+    Continue stores `MacOSPermissionsDialogLastShown`, which
+    `require_permissions_dialog_continued` reads back after shutdown: that
+    proves the packaged import showed the dialog (#6155) and that the click
+    reached it.
+    """
+
+    def __init__(
+        self,
+        pid: int,
+        *,
+        runner=subprocess.run,
+        interval: float = 0.5,
+        descendants=child_processes,
+    ):
+        super().__init__(name="permissions-dialog", daemon=True)
+        self.pid = pid
+        self.runner = runner
+        self.interval = interval
+        self.descendants = descendants
+        self.clicked = False
+        self.attempts = 0
+        self.last_error = ""
+        self.stopping = threading.Event()
+
+    def run(self) -> None:
+        while True:
+            self.attempts += 1
+            pids = [self.pid, *self.descendants(self.pid)]
+            try:
+                result = self.runner(
+                    ["osascript", "-e", PERMISSIONS_DIALOG_SCRIPT, *map(str, pids)],
+                    capture_output=True,
+                    text=True,
+                    timeout=30,
+                    check=False,
+                )
+            except (OSError, subprocess.TimeoutExpired) as error:
+                self.last_error = str(error)
+            else:
+                if result.returncode == 0 and result.stdout.strip() == "clicked":
+                    self.clicked = True
+                    print("macOS permissions dialog shown; pressed Continue", flush=True)
+                    return
+                if result.returncode != 0:
+                    self.last_error = (result.stderr or result.stdout).strip()
+            if self.stopping.wait(self.interval):
+                return
+
+    def stop(self) -> None:
+        self.stopping.set()
+
+    def describe(self) -> str:
+        if self.clicked:
+            return "the permissions dialog was continued"
+        detail = f"; last osascript error: {self.last_error}" if self.last_error else ""
+        return (
+            "the permissions dialog the import shows was never found and continued "
+            f"after {self.attempts} attempts{detail}"
+        )
+
+
+def require_permissions_dialog_continued(config: Path) -> None:
+    """The imported settings record that the dialog was shown and continued."""
+    settings = configparser.ConfigParser(interpolation=None)
+    settings.read(config / "global.ini", encoding="utf-8-sig")
+    value = settings.get("General", "MacOSPermissionsDialogLastShown", fallback="")
+    if value == SEEDED_PERMISSIONS_DIALOG:
+        raise RuntimeError(
+            "the import kept the seeded MacOSPermissionsDialogLastShown, so the "
+            "permissions dialog was never shown (#6155)"
+        )
+    if not value.isdigit() or int(value) < 1:
+        raise RuntimeError(
+            "the imported settings do not record that the permissions dialog "
+            f"was continued (MacOSPermissionsDialogLastShown={value!r})"
+        )
+
+
 def startup_failure(
     error: BaseException, platform: str, since: float, config_mode: str
 ) -> RuntimeError:
@@ -994,6 +1127,7 @@ def main() -> None:  # noqa: C901
         )
 
     proc = None
+    dismisser = None
     succeeded = False
     launched = time.time()
     try:
@@ -1011,11 +1145,16 @@ def main() -> None:  # noqa: C901
         if diagnostics is not None:
             command = diagnostics.launch_command(command, args.config_mode)
         proc = subprocess.Popen(command, cwd=app.parent)
+        if expects_permissions_dialog(args.platform, args.config_mode):
+            dismisser = PermissionsDialogDismisser(proc.pid)
+            dismisser.start()
         try:
             asyncio.run(
                 inspect_running_app(proc, port, password, args.platform, expect_vst3=expect_vst3)
             )
         except Exception as error:
+            if dismisser is not None and not dismisser.clicked:
+                error = RuntimeError(f"{error}; {dismisser.describe()}")
             raise startup_failure(
                 error, args.platform, launched, args.config_mode
             ) from error
@@ -1028,6 +1167,8 @@ def main() -> None:  # noqa: C901
                 config, args.platform, launched, args.config_mode, error
             ) from error
         fixture.verify()
+        if dismisser is not None:
+            require_permissions_dialog_continued(config)
         logs = sorted(
             (config / "logs").glob("*.txt"), key=lambda log: log.stat().st_mtime
         )
@@ -1056,6 +1197,9 @@ def main() -> None:  # noqa: C901
         )
         succeeded = True
     finally:
+        if dismisser is not None:
+            dismisser.stop()
+            dismisser.join(timeout=35)
         if proc is not None and proc.poll() is None:
             try:
                 close_frontend(proc, args.platform, launched)
