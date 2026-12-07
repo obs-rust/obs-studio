@@ -2,8 +2,9 @@
 
 /* full_stop(), which an encode error runs: send_off_encoder_packet() when a
  * plugin's encode fails, and the GPU encode thread (obs-video.c.h) when a
- * texture encode fails (#6293). gpu_encode_available() and
- * remove_connection() stay in obs-encoder.c.h, later in the unit. */
+ * texture encode fails (#6293). gpu_encode_available() (obs-encoder.c.h) and
+ * remove_connection() (obs-encoder-remove-connection.c.h) come later in the
+ * unit. */
 static inline bool gpu_encode_available(const struct obs_encoder *encoder);
 static void remove_connection(struct obs_encoder *encoder, bool shutdown);
 
