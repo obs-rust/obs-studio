@@ -77,15 +77,6 @@ _Static_assert(OBS_SOURCE_DUPLICATE_DUP_PRIVATE_COPY == OBS_SCENE_DUP_PRIVATE_CO
  * obs_source_get_registered_owner(), obs_source_owners_free()) and
  * obs_source_get_owner_mod_name() are in obs-source-owners.c.h (#6018). */
 
-void obs_source_reset_settings(obs_source_t *source, obs_data_t *settings)
-{
-	if (!obs_source_valid(source, "obs_source_reset_settings"))
-		return;
-
-	obs_data_clear(source->context.settings);
-	obs_source_update(source, settings);
-}
-
 _Static_assert(MEDIA_ACTION_NONE == OBS_SOURCE_MEDIA_ACTION_NONE, "MEDIA_ACTION_NONE");
 _Static_assert(MEDIA_ACTION_PLAY_PAUSE == OBS_SOURCE_MEDIA_ACTION_PLAY_PAUSE, "MEDIA_ACTION_PLAY_PAUSE");
 _Static_assert(MEDIA_ACTION_RESTART == OBS_SOURCE_MEDIA_ACTION_RESTART, "MEDIA_ACTION_RESTART");
