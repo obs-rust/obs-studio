@@ -4,12 +4,13 @@
  * them in the original's order; C keeps gpu_encode_available(), the failure
  * flag, the outputs, callbacks and interleaved mutexes, the output list, the
  * output calls, the callbacks' free and remove_connection(), so no layout is
- * mirrored. Hidden in libobs: not EXPORT. gpu_encode_available() and
- * remove_connection() stay in obs-encoder.c.h; the two entries for them also
- * serve obs-encoder-full-stop-support.c.h, which lets the original run in
+ * mirrored. Hidden in libobs: not EXPORT. gpu_encode_available() stays in
+ * obs-encoder.c.h and remove_connection() is hidden Rust
+ * (obs-output::encoder_remove_connection, #6296); the two entries for them
+ * also serve obs-encoder-full-stop-support.c.h, which lets the original run in
  * the C reference's isolated group. */
 static inline bool gpu_encode_available(const struct obs_encoder *encoder);
-static void remove_connection(struct obs_encoder *encoder, bool shutdown);
+void remove_connection(struct obs_encoder *encoder, bool shutdown);
 
 bool obs_encoder_full_stop_entry_gpu_encode(const obs_encoder_t *encoder);
 void obs_encoder_full_stop_entry_set_gpu_failed(obs_encoder_t *encoder);

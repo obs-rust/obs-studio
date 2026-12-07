@@ -65,6 +65,36 @@ pub trait Encoder {
 
 /// `remove_connection(encoder, shutdown)`.
 pub fn remove_connection<E: Encoder>(encoder: &mut E, shutdown: bool) {
-    let _ = (encoder, shutdown);
-    todo!("#6296 GREEN")
+    if !crate::encoder_bind::not_audio(encoder.encoder_type()) {
+        encoder.disconnect_audio();
+    } else if encoder.gpu_encode_available() {
+        encoder.stop_gpu_encode();
+    } else {
+        encoder.stop_raw_video();
+    }
+
+    if encoder.load_group() {
+        encoder.lock_group();
+        let started = crate::encoder_lifecycle::started_dec(encoder.group_started());
+        encoder.set_group_started(started);
+        if crate::encoder_lifecycle::group_idle(started) {
+            encoder.clear_start_timestamp();
+            encoder.reset_divisors_lcm();
+
+            let mut reconfig = encoder.group_reconfig();
+            crate::encoder_group_reconfig::reset(&mut reconfig);
+            encoder.set_group_reconfig(&reconfig);
+        }
+        encoder.unlock_group();
+    }
+
+    // obs_encoder_shutdown() takes the init mutex, so an encode error does
+    // not shut down: an output ending capture takes the init mutex and the
+    // video callback mutex in the other order (the original's comment).
+    if shutdown {
+        encoder.shutdown();
+    }
+    encoder.clear_initialized();
+
+    encoder.set_inactive();
 }

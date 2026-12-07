@@ -91,8 +91,10 @@ struct obs_encoder *create_encoder(const char *id, enum obs_encoder_type type, c
 	return encoder;
 }
 
-static void receive_video(void *param, struct video_data *frame);
-static void receive_audio(void *param, size_t mix_idx, struct audio_data *data);
+/* Not static: the C reference's remove_connection() (#6296), in its own
+ * group, disconnects them by address. Hidden in libobs: not EXPORT. */
+void receive_video(void *param, struct video_data *frame);
+void receive_audio(void *param, size_t mix_idx, struct audio_data *data);
 
 /* The constants obs-encoder-size.h copies. */
 _Static_assert(OBS_ENCODER_SIZE_TYPE_AUDIO == OBS_ENCODER_AUDIO, "OBS_ENCODER_AUDIO");
@@ -628,7 +630,7 @@ void handle_encoder_group_reconfigure_request(obs_encoder_t *encoder)
 }
 
 static const char *receive_video_name = "receive_video";
-static void receive_video(void *param, struct video_data *frame)
+void receive_video(void *param, struct video_data *frame)
 {
 	profile_start(receive_video_name);
 
@@ -884,7 +886,7 @@ bool audio_pause_check(struct pause_data *pause, struct audio_data *data, size_t
 }
 
 static const char *receive_audio_name = "receive_audio";
-static void receive_audio(void *param, size_t mix_idx, struct audio_data *in)
+void receive_audio(void *param, size_t mix_idx, struct audio_data *in)
 {
 	profile_start(receive_audio_name);
 

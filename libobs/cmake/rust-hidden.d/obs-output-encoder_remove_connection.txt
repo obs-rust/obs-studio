@@ -1,0 +1,4 @@
+# obs-encoder-remove-connection.c.h (obs-output): both stop paths end with
+# it, obs_encoder_stop() and full_stop(). Static in the original C; declared
+# next to its callers, not in a public header, so the shim stays hidden.
+remove_connection

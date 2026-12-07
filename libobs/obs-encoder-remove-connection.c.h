@@ -8,14 +8,15 @@
 #define set_encoder_active(encoder, val) os_atomic_set_bool(&encoder->active, val)
 
 static inline bool gpu_encode_available(const struct obs_encoder *encoder);
-static void receive_audio(void *param, size_t mix_idx, struct audio_data *in);
-static void receive_video(void *param, struct video_data *frame);
+void receive_audio(void *param, size_t mix_idx, struct audio_data *in);
+void receive_video(void *param, struct video_data *frame);
 static inline struct obs_encoder_group_reconfig group_reconfig_get(const struct obs_encoder_group *group);
 static inline void group_reconfig_set(struct obs_encoder_group *group,
 				      const struct obs_encoder_group_reconfig *reconfig);
 
 void obs_encoder_group_actually_destroy(obs_encoder_group_t *group);
-static void remove_connection(struct obs_encoder *encoder, bool shutdown)
+void remove_connection(struct obs_encoder *encoder, bool shutdown);
+void remove_connection(struct obs_encoder *encoder, bool shutdown)
 {
 	if (!obs_encoder_bind_not_audio((int)encoder->info.type)) {
 		audio_output_disconnect(encoder->media, encoder->mixer_idx, receive_audio, encoder);
