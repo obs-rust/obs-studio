@@ -47,19 +47,6 @@ typedef DARRAY(struct obs_scene_item *) obs_scene_item_ptr_array_t;
  * mutexes, but not after.
  */
 
-static const char *obs_scene_signals[] = {
-	"void item_add(ptr scene, ptr item)",
-	"void item_remove(ptr scene, ptr item)",
-	"void reorder(ptr scene)",
-	"void refresh(ptr scene)",
-	"void item_visible(ptr scene, ptr item, bool visible)",
-	"void item_select(ptr scene, ptr item)",
-	"void item_deselect(ptr scene, ptr item)",
-	"void item_transform(ptr scene, ptr item)",
-	"void item_locked(ptr scene, ptr item, bool locked)",
-	NULL,
-};
-
 static inline void signal_item_remove(struct obs_scene *parent, struct obs_scene_item *item)
 {
 	struct calldata params;
@@ -71,17 +58,10 @@ static inline void signal_item_remove(struct obs_scene *parent, struct obs_scene
 	signal_parent(parent, "item_remove", &params);
 }
 
-static const char *scene_getname(void *unused)
-{
-	UNUSED_PARAMETER(unused);
-	return "Scene";
-}
-
-static const char *group_getname(void *unused)
-{
-	UNUSED_PARAMETER(unused);
-	return "Group";
-}
+/* The get_name and create callbacks, in obs-scene-type-create.c.h (#6291). */
+const char *scene_getname(void *unused);
+const char *group_getname(void *unused);
+void *scene_create(obs_data_t *settings, struct obs_source *source);
 
 static inline uint32_t scene_load_cx(const struct obs_scene *scene)
 {
@@ -97,39 +77,6 @@ static inline void scene_store_size(struct obs_scene *scene, uint32_t cx, uint32
 {
 	os_atomic_store_long(&scene->cx, (long)cx);
 	os_atomic_store_long(&scene->cy, (long)cy);
-}
-
-static void *scene_create(obs_data_t *settings, struct obs_source *source)
-{
-	struct obs_scene *scene = bzalloc(sizeof(struct obs_scene));
-	scene->source = source;
-
-	if (strcmp(source->info.id, group_info.id) == 0) {
-		scene->is_group = true;
-		os_atomic_store_bool(&scene->custom_size, true);
-	}
-
-	signal_handler_add_array(obs_source_get_signal_handler(source), obs_scene_signals);
-
-	if (pthread_mutex_init_recursive(&scene->audio_mutex) != 0) {
-		blog(LOG_ERROR, "scene_create: Couldn't initialize audio "
-				"mutex");
-		goto fail;
-	}
-	if (pthread_mutex_init_recursive(&scene->video_mutex) != 0) {
-		blog(LOG_ERROR, "scene_create: Couldn't initialize video "
-				"mutex");
-		goto fail;
-	}
-
-	scene->absolute_coordinates = obs_data_get_bool(obs->data.private_data, "AbsoluteCoordinates");
-
-	UNUSED_PARAMETER(settings);
-	return scene;
-
-fail:
-	bfree(scene);
-	return NULL;
 }
 
 #define audio_lock(scene) pthread_mutex_lock(&scene->audio_mutex)
