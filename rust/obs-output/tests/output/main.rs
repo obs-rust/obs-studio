@@ -68,6 +68,7 @@ mod encoder_priming_samples_parity;
 mod encoder_properties;
 mod encoder_properties_parity;
 mod encoder_registry_queries;
+mod encoder_remove_connection;
 mod encoder_reroute;
 mod encoder_reroute_parity;
 mod encoder_roi;
