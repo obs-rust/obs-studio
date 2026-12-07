@@ -40,7 +40,12 @@ pub enum Mutex {
 
 impl Mutex {
     /// Every mutex, in the order they are initialized.
-    pub const ALL: [Self; 4] = [Self::Interleaved, Self::Delay, Self::Pause, Self::PktCallbacks];
+    pub const ALL: [Self; 4] = [
+        Self::Interleaved,
+        Self::Delay,
+        Self::Pause,
+        Self::PktCallbacks,
+    ];
 
     /// The adapter's index of the mutex.
     #[must_use]
@@ -123,6 +128,64 @@ pub trait Create {
 /// `obs_output_create()`: true when the new output is returned, false when
 /// it was destroyed and NULL is returned.
 pub fn create<C: Create>(output: &mut C) -> bool {
-    let _ = output;
-    todo!("obs_output_create core (#6268)")
+    let registered = output.find_info();
+    output.alloc();
+
+    if !init_sync_and_context(output) {
+        output.destroy();
+        return false;
+    }
+
+    output.signal_stopping();
+
+    if registered {
+        output.copy_info();
+        output.set_owner();
+    } else {
+        output.log_not_found();
+        output.own_id();
+    }
+    if !output.encoded() {
+        output.use_core_video();
+        output.use_core_audio();
+    }
+    if output.has_get_defaults() {
+        output.get_defaults();
+    }
+
+    if !output.init_reconnect_event() {
+        output.destroy();
+        return false;
+    }
+
+    output.set_reconnect_defaults();
+    output.set_valid();
+    output.init_control();
+    output.assign_serial();
+    output.insert();
+
+    if registered {
+        output.plugin_create();
+    }
+    if !output.has_data() {
+        output.log_create_failed();
+    }
+
+    output.log_created();
+    true
+}
+
+/// The mutexes, the stopping event, then the context and its signals; false
+/// at the first that fails.
+fn init_sync_and_context<C: Create>(output: &mut C) -> bool {
+    for mutex in Mutex::ALL {
+        if !output.init_mutex(mutex) {
+            return false;
+        }
+    }
+    if !output.init_stopping_event() || !output.init_context() {
+        return false;
+    }
+    output.add_signals();
+    true
 }
