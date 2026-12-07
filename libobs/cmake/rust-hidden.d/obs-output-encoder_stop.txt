@@ -1,0 +1,4 @@
+# obs-encoder-stop.c.h (obs-output): an output's end of data capture stops
+# each of its encoders through it. Declared in obs-internal.h without EXPORT,
+# so the shim stays hidden.
+obs_encoder_stop

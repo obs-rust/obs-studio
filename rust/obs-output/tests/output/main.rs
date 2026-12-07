@@ -93,6 +93,7 @@ mod encoder_size_parity;
 mod encoder_state_queries;
 mod encoder_state_queries_parity;
 mod encoder_stop;
+mod encoder_stop_parity;
 mod encoder_unbind_video;
 mod encoder_unbind_video_parity;
 mod interleave;

@@ -60,6 +60,45 @@ pub trait Encoder {
 }
 
 /// `obs_encoder_stop(encoder, new_packet, param)`.
-pub fn stop<E: Encoder>(_encoder: &mut E) {
-    todo!("obs_encoder_stop (#6277)")
+pub fn stop<E: Encoder>(encoder: &mut E) {
+    if !encoder.valid() {
+        return;
+    }
+    if !encoder.callback_valid() {
+        return;
+    }
+
+    encoder.lock_init();
+    encoder.lock_callbacks();
+
+    let mut last = false;
+    let idx = encoder.callback_idx();
+    if crate::encoder_lifecycle::found(idx) {
+        encoder.erase_callback(idx);
+        last = crate::encoder_lifecycle::last(encoder.callback_count());
+    }
+
+    encoder.unlock_callbacks();
+
+    if last {
+        encoder.remove_connection();
+        encoder.unlock_init();
+
+        // Destroying the group only here, with the init mutex released,
+        // keeps its destruction from destroying the encoder inside the
+        // functions above (the original's comment).
+        if encoder.load_group() {
+            encoder.lock_group();
+            if encoder.destroy_on_stop()
+                && crate::encoder_lifecycle::group_idle(encoder.group_started())
+            {
+                encoder.destroy_group();
+            } else {
+                encoder.unlock_group();
+            }
+        }
+        return;
+    }
+
+    encoder.unlock_init();
 }
