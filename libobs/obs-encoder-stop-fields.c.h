@@ -5,7 +5,8 @@
  * validity checks and their debug lines, the init, callbacks and group
  * mutexes, the callback search and erase, remove_connection(), the group's
  * fields and its destruction, so no layout is mirrored. Hidden in libobs: not
- * EXPORT. remove_connection() and get_callback_idx() stay in obs-encoder.c.h;
+ * EXPORT. remove_connection() (obs-encoder-remove-connection.c.h) and
+ * get_callback_idx() (obs-encoder.c.h) stay C;
  * the two entries for them also serve obs-encoder-stop-support.c.h, which
  * lets the original run in the C reference's isolated group. */
 static void remove_connection(struct obs_encoder *encoder, bool shutdown);
