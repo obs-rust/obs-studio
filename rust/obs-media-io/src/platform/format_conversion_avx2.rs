@@ -10,11 +10,10 @@
 #![allow(unsafe_code)] // AVX2 intrinsics, gated by the caller's feature check
 
 use core::arch::x86_64::{
-    __m128i, __m256i, _mm256_add_epi64, _mm256_and_si256, _mm256_castsi256_si128,
-    _mm256_extracti128_si256, _mm256_packus_epi16, _mm256_packs_epi32,
+    __m128i, __m256i, _mm_cvtsi128_si32, _mm_storel_epi64, _mm256_add_epi64, _mm256_and_si256,
+    _mm256_castsi256_si128, _mm256_extracti128_si256, _mm256_packs_epi32, _mm256_packus_epi16,
     _mm256_permutevar8x32_epi32, _mm256_set1_epi16, _mm256_set1_epi32, _mm256_setr_epi32,
     _mm256_shuffle_epi32, _mm256_shufflelo_epi16, _mm256_srai_epi16, _mm256_srli_si256,
-    _mm_cvtsi128_si32, _mm_storel_epi64,
 };
 
 /// `_MM_SHUFFLE(2, 3, 0, 1)`: swap the two 32-bit words of each 64-bit half.
@@ -86,10 +85,8 @@ fn chroma_shuffle(line1: __m256i, line2: __m256i, mask: __m256i) -> __m256i {
     // holds at most 510 after both adds, so the 64-bit adds carry no lane
     // into the next, exactly as in the C.
     unsafe {
-        let add_val = _mm256_add_epi64(
-            _mm256_and_si256(line1, mask),
-            _mm256_and_si256(line2, mask),
-        );
+        let add_val =
+            _mm256_add_epi64(_mm256_and_si256(line1, mask), _mm256_and_si256(line2, mask));
         let avg_val = _mm256_add_epi64(add_val, _mm256_shuffle_epi32::<SWAP_DWORDS>(add_val));
         let avg_val = _mm256_srai_epi16::<2>(avg_val);
         _mm256_shuffle_epi32::<CHROMA_DWORDS>(avg_val)

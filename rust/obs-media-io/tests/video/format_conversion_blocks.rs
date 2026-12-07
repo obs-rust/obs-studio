@@ -176,21 +176,12 @@ fn avx2_blocks_match_pinned_bytes() {
     // SAFETY: every destination covers the bytes the C writes.
     unsafe {
         crate::platform::format_conversion_avx2::compress_uyvx_to_i420_rows(
-            &line1,
-            &line2,
-            &mut luma,
-            &mut u,
-            &mut v,
-            BLOCKS,
-            LUM_STRIDE,
+            &line1, &line2, &mut luma, &mut u, &mut v, BLOCKS, LUM_STRIDE,
         );
     }
     assert_eq!((luma, u, v), (luma_pair(), U420.to_vec(), V420.to_vec()));
 
-    let (mut luma, mut chroma) = (
-        vec![CANARY; LUM_STRIDE + BYTES],
-        vec![CANARY; BLOCKS * 4],
-    );
+    let (mut luma, mut chroma) = (vec![CANARY; LUM_STRIDE + BYTES], vec![CANARY; BLOCKS * 4]);
     // SAFETY: as above.
     unsafe {
         crate::platform::format_conversion_avx2::compress_uyvx_to_nv12_rows(
@@ -212,13 +203,7 @@ fn avx2_blocks_match_pinned_bytes() {
     // SAFETY: as above.
     unsafe {
         crate::platform::format_conversion_avx2::convert_uyvx_to_i444_rows(
-            &line1,
-            &line2,
-            &mut luma,
-            &mut u,
-            &mut v,
-            BLOCKS,
-            LUM_STRIDE,
+            &line1, &line2, &mut luma, &mut u, &mut v, BLOCKS, LUM_STRIDE,
         );
     }
     assert_eq!(
