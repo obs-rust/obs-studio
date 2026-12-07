@@ -82,6 +82,7 @@ pub mod scene_enum_items;
 pub mod scene_enum_sources;
 pub mod scene_insert_group;
 pub mod scene_reorder_items2;
+pub mod scene_size;
 pub mod sceneitem_save_add;
 pub mod source_getters;
 pub mod source_type_queries;
