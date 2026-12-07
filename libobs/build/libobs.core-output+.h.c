@@ -11,6 +11,7 @@
 #include "libobs/obs-encoder-configuration-fields.c.h"
 #include "libobs/obs-encoder-counter-fields.c.h"
 #include "libobs/obs-encoder-defaults-fields.c.h"
+#include "libobs/obs-encoder-destroy.c.h"
 #include "libobs/obs-encoder-dimensions-fields.c.h"
 #include "libobs/obs-encoder-error-ownership-fields.c.h"
 #include "libobs/obs-encoder-extra-data-fields.c.h"
