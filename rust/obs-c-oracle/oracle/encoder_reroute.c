@@ -22,7 +22,7 @@ static __declspec(thread) struct reroute_fixture *reroute_current;
 static _Thread_local struct reroute_fixture *reroute_current;
 #endif
 
-/* Stand-in for the initializer's thread-local permission in obs-encoder.c.h:
+/* Stand-in for the initializer's thread-local permission in obs-encoder-initialize.c.h:
  * only a running fixture on this thread with bit 0 set allows a reroute. */
 bool obs_encoder_reroute_allowed(void)
 {
