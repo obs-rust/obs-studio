@@ -58,6 +58,34 @@ pub trait Encoder {
 /// `full_stop(encoder)` for a non-NULL encoder (the C does nothing for
 /// NULL).
 pub fn full_stop<E: Encoder>(encoder: &mut E) {
-    let _ = encoder;
-    todo!("#6293 GREEN")
+    let gpu_encode = encoder.gpu_encode_available();
+    if gpu_encode {
+        encoder.set_gpu_encode_failed();
+    }
+
+    encoder.lock_outputs();
+    // The C loop re-reads the count before each output.
+    let mut idx = 0;
+    while idx < encoder.output_count() {
+        let output = encoder.output(idx);
+        idx += 1;
+        if !encoder.output_active(output) {
+            continue;
+        }
+        encoder.force_stop(output);
+        encoder.lock_interleaved(output);
+        encoder.send_null_packet(output);
+        encoder.unlock_interleaved(output);
+    }
+    encoder.unlock_outputs();
+
+    if gpu_encode {
+        return;
+    }
+
+    encoder.lock_callbacks();
+    encoder.free_callbacks();
+    encoder.unlock_callbacks();
+
+    encoder.remove_connection();
 }
