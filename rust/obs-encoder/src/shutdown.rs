@@ -76,7 +76,44 @@ pub trait Encoder {
     fn unlock_init(&mut self);
 }
 
+/// `maybe_clear_encoder_core_video_mix(encoder)`.
+fn release_video_mix<E: Encoder>(encoder: &mut E) {
+    encoder.lock_mixes();
+    // The C loop re-reads the length before each mix.
+    let mut idx = 0;
+    while idx < encoder.mix_count() {
+        match encoder.mix_step(idx) {
+            MixStep::Skip => {}
+            MixStep::Stop => break,
+            MixStep::Drop => {
+                encoder.restore_original_video();
+                if encoder.release_mix_ref(idx) {
+                    encoder.erase_mix(idx);
+                }
+            }
+        }
+        idx += 1;
+    }
+    encoder.unlock_mixes();
+}
+
 /// `obs_encoder_shutdown(encoder)`.
-pub fn shutdown<E: Encoder>(_encoder: &mut E) {
-    todo!("obs_encoder_shutdown port (#6274)")
+pub fn shutdown<E: Encoder>(encoder: &mut E) {
+    encoder.lock_init();
+    if encoder.has_data() {
+        encoder.plugin_destroy();
+        encoder.clear_data();
+        encoder.reset_timing();
+        release_video_mix(encoder);
+
+        // The C loop re-reads the length before each paired encoder.
+        let mut idx = 0;
+        while idx < encoder.paired_count() {
+            encoder.release_paired(idx);
+            idx += 1;
+        }
+        encoder.free_paired();
+    }
+    encoder.clear_last_error();
+    encoder.unlock_init();
 }

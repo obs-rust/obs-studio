@@ -15,6 +15,7 @@ mod refcounts_parity;
 mod set_group;
 mod set_group_parity;
 mod shutdown;
+mod shutdown_parity;
 
 use std::sync::Mutex;
 
