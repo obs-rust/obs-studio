@@ -625,58 +625,6 @@ void obs_encoder_start(obs_encoder_t *encoder, encoded_callback_t new_packet, vo
 	pthread_mutex_unlock(&encoder->init_mutex);
 }
 
-void obs_encoder_stop(obs_encoder_t *encoder, encoded_callback_t new_packet, void *param)
-{
-	bool last = false;
-	size_t idx;
-
-	if (!obs_encoder_valid(encoder, "obs_encoder_stop"))
-		return;
-	union {
-		void *obj;
-		encoded_callback_t fn;
-	} new_packet_obj = {.fn = new_packet};
-
-	if (!obs_ptr_valid(new_packet_obj.obj, "obs_encoder_stop"))
-		return;
-
-	pthread_mutex_lock(&encoder->init_mutex);
-	pthread_mutex_lock(&encoder->callbacks_mutex);
-
-	idx = get_callback_idx(encoder, new_packet, param);
-	if (obs_encoder_lifecycle_found(idx)) {
-		da_erase(encoder->callbacks, idx);
-		last = obs_encoder_lifecycle_last(encoder->callbacks.num);
-	}
-
-	pthread_mutex_unlock(&encoder->callbacks_mutex);
-
-	if (last) {
-		remove_connection(encoder, true);
-		pthread_mutex_unlock(&encoder->init_mutex);
-
-		struct obs_encoder_group *group = encoder->encoder_group;
-
-		/* Destroying the group all the way back here prevents a race
-		 * where destruction of the group can prematurely destroy the
-		 * encoder within internal functions. This is the point where it
-		 * is safe to destroy the group, even if the encoder is then
-		 * also destroyed. */
-		if (group) {
-			pthread_mutex_lock(&group->mutex);
-			if (group->destroy_on_stop && obs_encoder_lifecycle_group_idle(group->num_encoders_started))
-				obs_encoder_group_actually_destroy(group);
-			else
-				pthread_mutex_unlock(&group->mutex);
-		}
-
-		/* init_mutex already unlocked */
-		return;
-	}
-
-	pthread_mutex_unlock(&encoder->init_mutex);
-}
-
 void obs_encoder_set_audio(obs_encoder_t *encoder, audio_t *audio)
 {
 	if (!obs_encoder_valid(encoder, "obs_encoder_set_audio"))
