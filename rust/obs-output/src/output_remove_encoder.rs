@@ -46,12 +46,44 @@ pub trait Output {
     fn release(&mut self, encoder: Self::Encoder);
 }
 
+/// The slots of `kind` that hold the encoder are cleared, each then
+/// released, in slot order.
+fn clear_kind<O: Output>(output: &mut O, kind: SlotKind) {
+    let encoder = output.encoder();
+    for idx in 0..kind.count() {
+        let held = output.slot(kind, idx);
+        if held == encoder {
+            output.clear_slot(kind, idx);
+            output.release(held);
+        }
+    }
+}
+
 /// `obs_output_remove_encoder_internal(output, encoder)`.
 pub fn remove_encoder_internal<O: Output>(output: &mut O) {
-    todo!("#6259: {:?}", core::any::type_name::<O>())
+    if !output.valid(REMOVE_ENCODER_INTERNAL) {
+        return;
+    }
+
+    // The C reads the type once per check: video, then (only when video
+    // refused it) audio. The read has no side effect, so one read decides
+    // both.
+    let encoder_type = output.encoder_type();
+    if type_ok(SlotKind::Video, encoder_type) {
+        clear_kind(output, SlotKind::Video);
+    } else if type_ok(SlotKind::Audio, encoder_type) {
+        clear_kind(output, SlotKind::Audio);
+    }
 }
 
 /// `obs_output_remove_encoder(output, encoder)`.
 pub fn remove_encoder<O: Output>(output: &mut O) {
-    todo!("#6259: {:?}", core::any::type_name::<O>())
+    if !output.valid(REMOVE_ENCODER) {
+        return;
+    }
+    if output.active() {
+        return;
+    }
+
+    remove_encoder_internal(output);
 }

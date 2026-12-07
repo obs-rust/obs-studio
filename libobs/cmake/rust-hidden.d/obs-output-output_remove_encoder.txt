@@ -1,0 +1,5 @@
+# obs-output-remove-encoder.c.h (obs-output): obs_encoder_destroy() clears the
+# encoder from each output's slots through the internal one. Declared in
+# obs-internal.h without EXPORT, so the shims stay hidden.
+obs_output_remove_encoder
+obs_output_remove_encoder_internal

@@ -83,7 +83,7 @@
 #include "libobs/obs-output-reconnect-callback-fields.c.h"
 #include "libobs/obs-output-reconnect-settings-fields.c.h"
 #include "libobs/obs-output-reconnecting-fields.c.h"
-#include "libobs/obs-output-remove-encoder.c.h"
+#include "libobs/obs-output-remove-encoder-fields.c.h"
 #include "libobs/obs-output-service-getter-fields.c.h"
 #include "libobs/obs-output-set-media-fields.c.h"
 #include "libobs/obs-output-set-preferred-size2-fields.c.h"
