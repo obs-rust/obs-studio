@@ -59,6 +59,7 @@
 #include "libobs/obs-output-congestion-fields.c.h"
 #include "libobs/obs-output-connect-time-fields.c.h"
 #include "libobs/obs-output-conversion-callbacks-fields.c.h"
+#include "libobs/obs-output-destroy.c.h"
 #include "libobs/obs-output-encoder-getters-fields.c.h"
 #include "libobs/obs-output-encoder-setters-fields.c.h"
 #include "libobs/obs-output-end-data-capture-fields.c.h"
