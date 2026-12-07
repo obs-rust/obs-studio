@@ -2,6 +2,8 @@ mod destroy;
 mod destroy_parity;
 mod get_name;
 mod get_name_parity;
+mod initialize;
+mod initialize_parity;
 mod last_error;
 mod last_error_parity;
 mod media_getters;

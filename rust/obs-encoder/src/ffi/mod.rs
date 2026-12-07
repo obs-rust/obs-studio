@@ -1,6 +1,7 @@
 pub mod destroy;
 pub mod encoder_module;
 pub mod get_name;
+pub mod initialize;
 pub mod last_error;
 pub mod media_getters;
 pub mod output_list;
