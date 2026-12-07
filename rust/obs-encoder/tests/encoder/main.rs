@@ -1,3 +1,4 @@
+mod destroy;
 mod get_name;
 mod get_name_parity;
 mod last_error;
