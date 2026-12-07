@@ -160,6 +160,9 @@ static int ei_mutex_unlock(pthread_mutex_t *mutex)
 	return 0;
 }
 
+#ifdef __GNUC__
+__attribute__((format(printf, 2, 3)))
+#endif
 static void ei_blog(int level, const char *format, ...)
 {
 	char text[512];
@@ -215,6 +218,9 @@ static void ei_set_last_error(obs_encoder_t *encoder, const char *message)
 	record(OP_LAST_ERROR, (encoder == current_run->encoder) | (message == NULL ? 2 : 0), text_hash(message));
 }
 
+#ifdef __GNUC__
+__attribute__((format(printf, 2, 3)))
+#endif
 static void ei_dstr_printf(struct dstr *dst, const char *format, ...)
 {
 	char text[512];
