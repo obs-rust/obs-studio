@@ -83,13 +83,63 @@ pub trait Output {
 
 /// `obs_output_begin_data_capture_internal(output)`.
 fn begin_internal<O: Output>(output: &mut O) -> bool {
-    let _ = (output, pair, reset_raw, service);
-    todo!("obs_output_begin_data_capture")
+    if output.delay_active() {
+        return output.begin_delayed_capture();
+    }
+    if output.active() {
+        return false;
+    }
+
+    output.clear_total_frames();
+    output.clear_delivered_packet();
+
+    if reset_raw(output.flags()) {
+        output.reset_raw_output();
+    }
+
+    if !output.can_begin_data_capture() {
+        return false;
+    }
+
+    if pair(output.flags()) {
+        output.pair_encoders();
+    }
+
+    output.set_data_active();
+    output.hook_data_capture();
+
+    output.calculate_batch_size();
+
+    if service(output.flags()) {
+        output.activate_service();
+    }
+
+    output.signal_activate();
+    output.set_active();
+
+    if output.reconnecting() {
+        output.signal_reconnect_success();
+        output.clear_reconnecting();
+    } else if output.delay_active() {
+        output.signal_starting();
+    } else {
+        output.signal_start();
+    }
+
+    true
 }
 
 /// `obs_output_begin_data_capture(output, flags)`; the flags are unused.
 pub fn begin_data_capture<O: Output>(output: &mut O) -> bool {
-    let _ = begin_internal::<O>;
-    let _ = output;
-    todo!("obs_output_begin_data_capture")
+    if !output.valid(BEGIN_DATA_CAPTURE) {
+        return false;
+    }
+
+    let success = begin_internal(output);
+
+    // Cleared only after `active` is set, so that another output always
+    // sees this one as starting or active while it needs its encoders; also
+    // cleared on failure, so that the flag cannot stay set.
+    output.clear_starting();
+    success
 }

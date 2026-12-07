@@ -137,11 +137,6 @@ mod libobs_stand_ins {
     }
 
     #[unsafe(no_mangle)]
-    pub extern "C" fn obs_output_begin_data_capture() -> ! {
-        called("obs_output_begin_data_capture")
-    }
-
-    #[unsafe(no_mangle)]
     pub extern "C" fn obs_output_delay_can_begin_data_capture() -> ! {
         called("obs_output_delay_can_begin_data_capture")
     }
