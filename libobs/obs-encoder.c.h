@@ -581,45 +581,6 @@ static inline void send_packet(struct obs_encoder *encoder, struct encoder_callb
 
 void full_stop(struct obs_encoder *encoder);
 
-void full_stop(struct obs_encoder *encoder)
-{
-	if (encoder) {
-		/* stopping a texture encoder waits for the gpu encode thread,
-		 * which is this thread, so let the outputs stop it when they
-		 * end capture. Flag it before they can. */
-		bool gpu_encode = gpu_encode_available(encoder);
-		if (gpu_encode)
-			os_atomic_set_bool(&encoder->gpu_encode_failed, true);
-
-		pthread_mutex_lock(&encoder->outputs_mutex);
-		for (size_t i = 0; i < encoder->outputs.num; i++) {
-			struct obs_output *output = encoder->outputs.array[i];
-
-			/* force stopping an output that isn't running leaves
-			 * its stopping event unsignalled, which blocks its
-			 * next start */
-			if (!obs_output_active(output))
-				continue;
-
-			obs_output_force_stop(output);
-
-			pthread_mutex_lock(&output->interleaved_mutex);
-			output->info.encoded_packet(output->context.data, NULL);
-			pthread_mutex_unlock(&output->interleaved_mutex);
-		}
-		pthread_mutex_unlock(&encoder->outputs_mutex);
-
-		if (gpu_encode)
-			return;
-
-		pthread_mutex_lock(&encoder->callbacks_mutex);
-		da_free(encoder->callbacks);
-		pthread_mutex_unlock(&encoder->callbacks_mutex);
-
-		remove_connection(encoder, false);
-	}
-}
-
 void send_off_encoder_packet(obs_encoder_t *encoder, bool success, bool received, struct encoder_packet *pkt)
 {
 	if (!success) {
