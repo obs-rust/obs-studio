@@ -1,0 +1,4 @@
+# The get_width and get_height callbacks of scene_info and group_info; not
+# EXPORT in C.
+scene_getheight
+scene_getwidth

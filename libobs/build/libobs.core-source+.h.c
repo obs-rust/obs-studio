@@ -54,6 +54,7 @@
 #include "libobs/obs-scene-item-visible-fields.c.h"
 #include "libobs/obs-scene-ref-fields.c.h"
 #include "libobs/obs-scene-reorder-items2-fields.c.h"
+#include "libobs/obs-scene-size-fields.c.h"
 #include "libobs/obs-scene-source-fields.c.h"
 #include "libobs/obs-scene.c.h"
 #include "libobs/obs-sceneitem-addref-fields.c.h"

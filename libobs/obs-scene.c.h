@@ -271,8 +271,9 @@ static inline void attach_sceneitem(struct obs_scene *parent, struct obs_scene_i
 	}
 }
 
-static uint32_t scene_getwidth(void *data);
-static uint32_t scene_getheight(void *data);
+/* The get_width and get_height callbacks, in obs-scene-size.c.h (#6289). */
+uint32_t scene_getwidth(void *data);
+uint32_t scene_getheight(void *data);
 static uint32_t canvas_getwidth(obs_weak_canvas_t *weak);
 static uint32_t canvas_getheight(obs_weak_canvas_t *weak);
 
@@ -1305,30 +1306,6 @@ static uint32_t canvas_getheight(obs_weak_canvas_t *weak)
 	}
 
 	return height;
-}
-
-static uint32_t scene_getwidth(void *data)
-{
-	obs_scene_t *scene = data;
-	if (os_atomic_load_bool(&scene->custom_size))
-		return scene_load_cx(scene);
-	if (scene->source->canvas)
-		return canvas_getwidth(scene->source->canvas);
-	if (obs->data.main_canvas->mix)
-		return obs->data.main_canvas->mix->ovi.base_width;
-	return 0;
-}
-
-static uint32_t scene_getheight(void *data)
-{
-	obs_scene_t *scene = data;
-	if (os_atomic_load_bool(&scene->custom_size))
-		return scene_load_cy(scene);
-	if (scene->source->canvas)
-		return canvas_getheight(scene->source->canvas);
-	if (obs->data.main_canvas->mix)
-		return obs->data.main_canvas->mix->ovi.base_height;
-	return 0;
 }
 
 /* apply_scene_item_audio_actions(), apply_scene_item_volume() and
