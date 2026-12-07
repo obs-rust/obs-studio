@@ -46,7 +46,7 @@
 #include "libobs/obs-encoder-settings-fields.c.h"
 #include "libobs/obs-encoder-shutdown-fields.c.h"
 #include "libobs/obs-encoder-shutdown-unstarted-fields.c.h"
-#include "libobs/obs-encoder-start.c.h"
+#include "libobs/obs-encoder-start-fields.c.h"
 #include "libobs/obs-encoder-state-queries-fields.c.h"
 #include "libobs/obs-encoder-stop-fields.c.h"
 #include "libobs/obs-encoder-type-info-fields.c.h"

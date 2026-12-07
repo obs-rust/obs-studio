@@ -90,6 +90,8 @@ mod encoder_shutdown_unstarted;
 mod encoder_shutdown_unstarted_parity;
 mod encoder_size;
 mod encoder_size_parity;
+mod encoder_start;
+mod encoder_start_parity;
 mod encoder_state_queries;
 mod encoder_state_queries_parity;
 mod encoder_stop;
