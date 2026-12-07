@@ -1,3 +1,4 @@
+pub mod destroy;
 pub mod encoder_module;
 pub mod get_name;
 pub mod last_error;

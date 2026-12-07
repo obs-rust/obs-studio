@@ -1,5 +1,6 @@
 //! Encoder state ownership with a thin libobs ABI boundary.
 #![deny(unsafe_code)]
+pub mod destroy;
 pub mod encoder_module;
 #[allow(unsafe_code)]
 pub mod ffi;

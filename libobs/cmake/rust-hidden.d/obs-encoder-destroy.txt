@@ -1,0 +1,4 @@
+# obs-encoder-destroy.c.h (obs-encoder): the last obs_encoder_release() and
+# the failure path of create_encoder() destroy an encoder through it.
+# Declared in obs-internal.h without EXPORT, so the shim stays hidden.
+obs_encoder_destroy
