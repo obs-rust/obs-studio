@@ -166,6 +166,9 @@ static int stc_rec_init_recursive(pthread_mutex_t *mutex)
 	return answer;
 }
 
+#ifdef __GNUC__
+__attribute__((format(printf, 2, 3)))
+#endif
 static void stc_rec_blog(int level, const char *format, ...)
 {
 	char line[256];
