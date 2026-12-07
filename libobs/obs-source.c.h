@@ -169,41 +169,6 @@ _Static_assert(OBS_SOURCE_COLOR_SPACE_ASYNC == OBS_SOURCE_ASYNC, "OBS_SOURCE_ASY
 _Static_assert(sizeof(enum gs_color_space) == sizeof(int), "enum gs_color_space is passed as int");
 _Static_assert(sizeof(enum obs_source_type) == sizeof(int), "enum obs_source_type is passed as int");
 
-enum gs_color_space obs_source_get_color_space(obs_source_t *source, size_t count,
-					       const enum gs_color_space *preferred_spaces)
-{
-	if (!data_valid(source, "obs_source_get_color_space"))
-		return GS_CS_SRGB;
-
-	const struct obs_source_color_space_node node = {
-		.type = (int)source->info.type,
-		.output_flags = source->info.output_flags,
-		.has_data = source->context.data != NULL,
-		.enabled = source->enabled,
-		.has_filter_parent = source->filter_parent != NULL,
-		.has_filter_target = source->filter_target != NULL,
-	};
-
-	switch (obs_source_color_space_route(node)) {
-	case OBS_SOURCE_COLOR_SPACE_ASK_PARENT:
-		return obs_source_get_color_space(source->filter_parent, count, preferred_spaces);
-	case OBS_SOURCE_COLOR_SPACE_ASK_TARGET:
-		return obs_source_get_color_space(source->filter_target, count, preferred_spaces);
-	case OBS_SOURCE_COLOR_SPACE_ASYNC_PICK: {
-		const enum gs_color_space video_space = convert_video_space(source->async_format, source->async_trc);
-		return (enum gs_color_space)obs_source_color_space_pick((int)video_space, count,
-									(const int *)preferred_spaces);
-	}
-	case OBS_SOURCE_COLOR_SPACE_CALLBACK:
-		break;
-	}
-
-	assert(source->context.data);
-	return source->info.video_get_color_space
-		       ? source->info.video_get_color_space(source->context.data, count, preferred_spaces)
-		       : GS_CS_SRGB;
-}
-
 _Static_assert(OBS_SOURCE_FILTER_CHAIN_VIDEO == OBS_SOURCE_VIDEO, "OBS_SOURCE_VIDEO");
 _Static_assert(OBS_SOURCE_FILTER_CHAIN_AUDIO == OBS_SOURCE_AUDIO, "OBS_SOURCE_AUDIO");
 _Static_assert(OBS_SOURCE_FILTER_CHAIN_ASYNC == OBS_SOURCE_ASYNC, "OBS_SOURCE_ASYNC");
@@ -278,74 +243,6 @@ void obs_source_skip_video_filter_async_video(obs_source_t *source);
 void obs_source_skip_video_filter_async_video(obs_source_t *source)
 {
 	obs_source_render_async_video(source);
-}
-
-struct source_enum_data {
-	obs_source_enum_proc_t enum_callback;
-	void *param;
-	obs_source_t *stop_source;
-};
-
-static void enum_source_active_tree_callback(obs_source_t *parent, obs_source_t *child, void *param)
-{
-	struct source_enum_data *data = param;
-	bool is_transition = child->info.type == OBS_SOURCE_TYPE_TRANSITION;
-
-	if (is_transition)
-		obs_transition_enum_sources(child, enum_source_active_tree_callback, param);
-	if (child->info.enum_active_sources) {
-		if (child->context.data) {
-			child->info.enum_active_sources(child->context.data, enum_source_active_tree_callback, data);
-		}
-	}
-
-	data->enum_callback(parent, child, data->param);
-}
-
-void obs_source_enum_active_sources(obs_source_t *source, obs_source_enum_proc_t enum_callback, void *param)
-{
-	bool is_transition;
-	if (!data_valid(source, "obs_source_enum_active_sources"))
-		return;
-
-	is_transition = source->info.type == OBS_SOURCE_TYPE_TRANSITION;
-	if (!is_transition && !source->info.enum_active_sources)
-		return;
-
-	source = obs_source_get_ref(source);
-	if (!data_valid(source, "obs_source_enum_active_sources"))
-		return;
-
-	if (is_transition)
-		obs_transition_enum_sources(source, enum_callback, param);
-	if (source->info.enum_active_sources)
-		source->info.enum_active_sources(source->context.data, enum_callback, param);
-
-	obs_source_release(source);
-}
-
-void obs_source_enum_active_tree(obs_source_t *source, obs_source_enum_proc_t enum_callback, void *param)
-{
-	struct source_enum_data data = {enum_callback, param};
-	bool is_transition;
-
-	if (!data_valid(source, "obs_source_enum_active_tree"))
-		return;
-
-	is_transition = source->info.type == OBS_SOURCE_TYPE_TRANSITION;
-	if (!is_transition && !source->info.enum_active_sources)
-		return;
-
-	source = obs_source_get_ref(source);
-	if (!data_valid(source, "obs_source_enum_active_tree"))
-		return;
-
-	if (source->info.type == OBS_SOURCE_TYPE_TRANSITION)
-		obs_transition_enum_sources(source, enum_source_active_tree_callback, &data);
-	if (source->info.enum_active_sources)
-		source->info.enum_active_sources(source->context.data, enum_source_active_tree_callback, &data);
-
-	obs_source_release(source);
 }
 
 _Static_assert(OBS_SOURCE_MONITORING_AUDIO == OBS_SOURCE_AUDIO, "OBS_SOURCE_AUDIO");

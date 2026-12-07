@@ -11,7 +11,8 @@
  * counter adapters oracle/source_showing_active.c compiles, and
  * obs_source_removed() is its export too (#5587), whose flag adapter
  * oracle/source_removed.c compiles.
- * obs_source_enum_active_tree() is oracle/source_activate.c's (#5811).
+ * obs_source_enum_active_tree() is its export too (#5729), whose field
+ * adapters oracle/source_enum_active.c compiles.
  * obs_source_get_ref() and obs_source_release() are its exports too
  * (#5818), whose adapters oracle/source_refs.c compiles.
  * obs_source_get_name() (the obs-missing-files tests),

@@ -21,7 +21,10 @@
 #define obs_source_activate oracle_obs_source_activate
 #define obs_source_deactivate oracle_obs_source_deactivate
 #include "libobs/build/libobs.pch.h"
+void obs_source_activate_enum_tree(obs_source_t *source, obs_source_enum_proc_t enum_callback, void *param);
+#define obs_source_enum_active_tree obs_source_activate_enum_tree
 #include "source-activate.inc"
+#undef obs_source_enum_active_tree
 #undef obs_source_deactivate
 #undef obs_source_activate
 
@@ -31,7 +34,9 @@
 #define obs_source_activate_inc_activate_refs saf_real_inc_activate_refs
 #define obs_source_activate_dec_activate_refs saf_real_dec_activate_refs
 #define obs_source_activate_load_activate_refs saf_real_load_activate_refs
+#define obs_source_activate_enum_tree saf_real_enum_tree
 #include "source_activate_fields.inc"
+#undef obs_source_activate_enum_tree
 #undef obs_source_activate_load_activate_refs
 #undef obs_source_activate_dec_activate_refs
 #undef obs_source_activate_inc_activate_refs
@@ -159,9 +164,8 @@ long obs_source_activate_load_activate_refs(const obs_source_t *source)
 	return 0;
 }
 
-/* Also linked by the test binaries that run the audio tick's shim (which
- * names it, #5401) and never reach it. */
-void obs_source_enum_active_tree(obs_source_t *source, obs_source_enum_proc_t enum_callback, void *param)
+void obs_source_activate_enum_tree(obs_source_t *source, obs_source_enum_proc_t enum_callback, void *param);
+void obs_source_activate_enum_tree(obs_source_t *source, obs_source_enum_proc_t enum_callback, void *param)
 {
 	struct saf_fixture *f = saf_current;
 	if (!f)
