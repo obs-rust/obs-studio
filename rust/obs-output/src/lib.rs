@@ -185,6 +185,7 @@ pub mod encoder_preferred_range;
 pub mod encoder_priming_samples;
 pub mod encoder_properties;
 pub mod encoder_registry_queries;
+pub mod encoder_remove_connection;
 pub mod encoder_reroute;
 pub mod encoder_roi;
 pub mod encoder_roi_list;
