@@ -156,6 +156,81 @@ fn i444_blocks_match_pinned_bytes() {
     );
 }
 
+/// The AVX2 kernels are called directly, not through the dispatch wrapper,
+/// so a host with AVX2 exercises the eight-pixel path rather than the SSE2
+/// fallback. Eight pixels is two blocks, the smallest AVX2 iteration.
+#[cfg(target_arch = "x86_64")]
+#[test]
+#[allow(unsafe_code)] // the kernels are `unsafe fn` for their destination slices
+fn avx2_blocks_match_pinned_bytes() {
+    if !std::arch::is_x86_feature_detected!("avx2") {
+        return;
+    }
+    let (line1, line2) = (uyvx_row(&ROW1), uyvx_row(&ROW2));
+
+    let (mut luma, mut u, mut v) = (
+        vec![CANARY; LUM_STRIDE + BYTES],
+        vec![CANARY; BLOCKS * 2],
+        vec![CANARY; BLOCKS * 2],
+    );
+    // SAFETY: every destination covers the bytes the C writes.
+    unsafe {
+        crate::platform::format_conversion_avx2::compress_uyvx_to_i420_rows(
+            &line1,
+            &line2,
+            &mut luma,
+            &mut u,
+            &mut v,
+            BLOCKS,
+            LUM_STRIDE,
+        );
+    }
+    assert_eq!((luma, u, v), (luma_pair(), U420.to_vec(), V420.to_vec()));
+
+    let (mut luma, mut chroma) = (
+        vec![CANARY; LUM_STRIDE + BYTES],
+        vec![CANARY; BLOCKS * 4],
+    );
+    // SAFETY: as above.
+    unsafe {
+        crate::platform::format_conversion_avx2::compress_uyvx_to_nv12_rows(
+            &line1,
+            &line2,
+            &mut luma,
+            &mut chroma,
+            BLOCKS,
+            LUM_STRIDE,
+        );
+    }
+    assert_eq!((luma, chroma), (luma_pair(), NV12.to_vec()));
+
+    let (mut luma, mut u, mut v) = (
+        vec![CANARY; LUM_STRIDE + BYTES],
+        vec![CANARY; LUM_STRIDE + BYTES],
+        vec![CANARY; LUM_STRIDE + BYTES],
+    );
+    // SAFETY: as above.
+    unsafe {
+        crate::platform::format_conversion_avx2::convert_uyvx_to_i444_rows(
+            &line1,
+            &line2,
+            &mut luma,
+            &mut u,
+            &mut v,
+            BLOCKS,
+            LUM_STRIDE,
+        );
+    }
+    assert_eq!(
+        (luma, u, v),
+        (
+            luma_pair(),
+            plane_pair(&U444_1, &U444_2),
+            plane_pair(&V444_1, &V444_2),
+        )
+    );
+}
+
 /// Four UYVX rows of eight pixels; rows 2 and 3 are [`ROW1`] and [`ROW2`].
 fn four_rows() -> Vec<u8> {
     let mut input = vec![CANARY; 4 * 32];

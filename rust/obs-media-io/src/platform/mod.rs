@@ -98,11 +98,106 @@ cfg_select! {
 
 cfg_select! {
     target_arch = "x86_64" => {
+        /// The AVX2 UYVX block kernels (#3206); the module allows unsafe AVX2.
+        pub(crate) mod format_conversion_avx2;
         /// The SSE2 UYVX block kernels (#6151); the module allows unsafe SSE2.
         mod format_conversion_x86;
-        pub(crate) use format_conversion_x86::{
-            compress_uyvx_to_i420_rows, compress_uyvx_to_nv12_rows, convert_uyvx_to_i444_rows,
-        };
+
+        /// Eight pixels per AVX2 iteration, so only an even block count can
+        /// use it, and the rows must not overlap: the AVX2 store order differs
+        /// from the C's per-block order when a linesize is under eight bytes.
+        /// Everything else stays on the SSE2 path.
+        #[inline]
+        fn avx2_available(blocks: usize, stride: usize) -> bool {
+            blocks >= 2
+                && blocks % 2 == 0
+                && stride >= 8
+                && std::arch::is_x86_feature_detected!("avx2")
+        }
+
+        #[allow(unsafe_code)] // the AVX2 call is behind the feature check
+        pub(crate) fn compress_uyvx_to_i420_rows(
+            line1: &[u8],
+            line2: &[u8],
+            luma: &mut [u8],
+            u_row: &mut [u8],
+            v_row: &mut [u8],
+            blocks: usize,
+            lum_stride: usize,
+        ) {
+            if avx2_available(blocks, lum_stride) {
+                // SAFETY: the CPU has AVX2, `blocks` is even, and the rows
+                // do not overlap.
+                unsafe {
+                    format_conversion_avx2::compress_uyvx_to_i420_rows(
+                        line1, line2, luma, u_row, v_row, blocks, lum_stride,
+                    );
+                }
+            } else {
+                format_conversion_x86::compress_uyvx_to_i420_rows(
+                    line1, line2, luma, u_row, v_row, blocks, lum_stride,
+                );
+            }
+        }
+
+        #[allow(unsafe_code)] // the AVX2 call is behind the feature check
+        pub(crate) fn compress_uyvx_to_nv12_rows(
+            line1: &[u8],
+            line2: &[u8],
+            luma: &mut [u8],
+            chroma_row: &mut [u8],
+            blocks: usize,
+            lum_stride: usize,
+        ) {
+            if avx2_available(blocks, lum_stride) {
+                // SAFETY: the CPU has AVX2, `blocks` is even, and the rows
+                // do not overlap.
+                unsafe {
+                    format_conversion_avx2::compress_uyvx_to_nv12_rows(
+                        line1,
+                        line2,
+                        luma,
+                        chroma_row,
+                        blocks,
+                        lum_stride,
+                    );
+                }
+            } else {
+                format_conversion_x86::compress_uyvx_to_nv12_rows(
+                    line1,
+                    line2,
+                    luma,
+                    chroma_row,
+                    blocks,
+                    lum_stride,
+                );
+            }
+        }
+
+        #[allow(unsafe_code)] // the AVX2 call is behind the feature check
+        pub(crate) fn convert_uyvx_to_i444_rows(
+            line1: &[u8],
+            line2: &[u8],
+            luma: &mut [u8],
+            u_row: &mut [u8],
+            v_row: &mut [u8],
+            blocks: usize,
+            stride: usize,
+        ) {
+            if avx2_available(blocks, stride) {
+                // SAFETY: the CPU has AVX2, `blocks` is even, and the rows
+                // do not overlap.
+                unsafe {
+                    format_conversion_avx2::convert_uyvx_to_i444_rows(
+                        line1, line2, luma, u_row, v_row, blocks, stride,
+                    );
+                }
+            } else {
+                format_conversion_x86::convert_uyvx_to_i444_rows(
+                    line1, line2, luma, u_row, v_row, blocks, stride,
+                );
+            }
+        }
     }
     _ => {
         pub(crate) use crate::format_conversion::{
