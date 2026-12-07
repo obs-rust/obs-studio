@@ -129,6 +129,7 @@ pub mod output_weak_lifetime;
 
 pub mod output_can_begin_data_capture;
 
+pub mod output_actual_stop;
 pub mod output_end_data_capture;
 pub mod output_signal_stop;
 

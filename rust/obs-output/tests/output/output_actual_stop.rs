@@ -1,0 +1,600 @@
+//! Tier 1 for `obs_output::output_actual_stop` (#6256): the cases of
+//! `test/cmocka/test_output_actual_stop.c` on a model output, plus the
+//! order of every read and write and the routes after the plugin's stop
+//! (#3739, #3799).
+use obs_output::output_actual_stop::{Output, actual_stop};
+use obs_output::output_slots::MAX_OUTPUT_VIDEO_ENCODERS;
+
+/// `OBS_OUTPUT_SUCCESS`, `OBS_OUTPUT_ERROR`, `OBS_OUTPUT_DISCONNECTED`.
+const SUCCESS: i32 = 0;
+const ERROR: i32 = -4;
+const DISCONNECTED: i32 = -5;
+
+/// `OBS_OUTPUT_VIDEO | OBS_OUTPUT_AUDIO`, `OBS_OUTPUT_ENCODED`.
+const RAW: u32 = 0b11;
+const ENCODED: u32 = 1 << 2;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Call {
+    Stopping,
+    Unpause,
+    ResetStopping,
+    Reconnecting,
+    DelayActive,
+    SignalReconnectStop,
+    ReconnectThreadActive,
+    JoinReconnectThread,
+    Active,
+    DataActive,
+    DelayCapturing,
+    DeliveredPacket,
+    Flags,
+    HasData,
+    ClearDelayActive,
+    ClearDelayCapturing,
+    SetStopSuccess,
+    EndDataCapture,
+    SignalStopping,
+    /// The plugin's stop, with its timestamp and what it saw: the stopping
+    /// event reset, `starting`, `delay_active`, `delay_capturing`.
+    PluginStop(u64, bool, bool, bool, bool),
+    SignalStop(i32),
+    ClearStarting,
+    HasCaptionTrack(usize),
+    FreeCaptions(usize),
+    ClearKeyframeTracking,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Track {
+    /// Queued captions.
+    queued: usize,
+    /// The tail is set.
+    tail: bool,
+}
+
+#[derive(Debug)]
+struct Model {
+    /// The stopping event is reset: a stop is in progress.
+    stopping: bool,
+    paused: bool,
+    reconnecting: bool,
+    reconnect_stop_signalled: bool,
+    reconnect_thread: bool,
+    joined: bool,
+    active: bool,
+    data_active: bool,
+    delay_active: bool,
+    delay_capturing: bool,
+    delivered_packet: bool,
+    flags: u32,
+    data: bool,
+    starting: bool,
+    stop_code: i32,
+    /// The code the plugin's stop leaves (0 leaves it).
+    plugin_stop_code: i32,
+    /// The plugin's stop ends the data capture itself.
+    plugin_ends_capture: bool,
+    /// The plugin's stop leaves the output active.
+    plugin_keeps_active: bool,
+    /// The plugin's stop signals the stopping event itself.
+    plugin_signals_stopping: bool,
+    tracks: [Option<Track>; MAX_OUTPUT_VIDEO_ENCODERS],
+    keyframe_groups: usize,
+    stop_signals: Vec<i32>,
+    calls: Vec<Call>,
+}
+
+impl Model {
+    /// The C test's `setup()`: a registered encoded output, idle, with no
+    /// stop in progress.
+    fn new() -> Self {
+        Self {
+            stopping: false,
+            paused: false,
+            reconnecting: false,
+            reconnect_stop_signalled: false,
+            reconnect_thread: false,
+            joined: false,
+            active: false,
+            data_active: false,
+            delay_active: false,
+            delay_capturing: false,
+            delivered_packet: false,
+            flags: ENCODED,
+            data: true,
+            starting: false,
+            stop_code: SUCCESS,
+            plugin_stop_code: 0,
+            plugin_ends_capture: false,
+            plugin_keeps_active: false,
+            plugin_signals_stopping: false,
+            tracks: [None; MAX_OUTPUT_VIDEO_ENCODERS],
+            keyframe_groups: 0,
+            stop_signals: Vec::new(),
+            calls: Vec::new(),
+        }
+    }
+
+    /// `install_tracks()`: the first and the last slot, two captions each.
+    fn with_tracks(mut self) -> Self {
+        let track = Track {
+            queued: 2,
+            tail: true,
+        };
+        self.tracks[0] = Some(track);
+        self.tracks[MAX_OUTPUT_VIDEO_ENCODERS - 1] = Some(track);
+        self
+    }
+
+    fn with_keyframe_groups(mut self, count: usize) -> Self {
+        self.keyframe_groups = count;
+        self
+    }
+
+    /// `assert_captions_freed()`.
+    fn assert_captions_freed(&self) {
+        for idx in [0, MAX_OUTPUT_VIDEO_ENCODERS - 1] {
+            assert_eq!(
+                self.tracks[idx],
+                Some(Track {
+                    queued: 0,
+                    tail: false
+                }),
+                "track {idx}"
+            );
+        }
+    }
+
+    fn plugin_stops(&self) -> Vec<&Call> {
+        self.calls
+            .iter()
+            .filter(|c| matches!(c, Call::PluginStop(..)))
+            .collect()
+    }
+
+    fn signal_stop_now(&mut self) {
+        self.stop_signals.push(self.stop_code);
+    }
+}
+
+impl Output for Model {
+    fn stopping(&mut self) -> bool {
+        self.calls.push(Call::Stopping);
+        self.stopping
+    }
+    fn unpause(&mut self) {
+        self.calls.push(Call::Unpause);
+        self.paused = false;
+    }
+    fn reset_stopping(&mut self) {
+        self.calls.push(Call::ResetStopping);
+        self.stopping = true;
+    }
+    fn reconnecting(&mut self) -> bool {
+        self.calls.push(Call::Reconnecting);
+        self.reconnecting
+    }
+    fn delay_active(&mut self) -> bool {
+        self.calls.push(Call::DelayActive);
+        self.delay_active
+    }
+    fn signal_reconnect_stop(&mut self) {
+        self.calls.push(Call::SignalReconnectStop);
+        self.reconnect_stop_signalled = true;
+    }
+    fn reconnect_thread_active(&mut self) -> bool {
+        self.calls.push(Call::ReconnectThreadActive);
+        self.reconnect_thread
+    }
+    fn join_reconnect_thread(&mut self) {
+        self.calls.push(Call::JoinReconnectThread);
+        assert!(self.reconnect_thread, "joined no thread");
+        self.joined = true;
+    }
+    fn active(&mut self) -> bool {
+        self.calls.push(Call::Active);
+        self.active
+    }
+    fn data_active(&mut self) -> bool {
+        self.calls.push(Call::DataActive);
+        self.data_active
+    }
+    fn delay_capturing(&mut self) -> bool {
+        self.calls.push(Call::DelayCapturing);
+        self.delay_capturing
+    }
+    fn delivered_packet(&mut self) -> bool {
+        self.calls.push(Call::DeliveredPacket);
+        self.delivered_packet
+    }
+    fn flags(&mut self) -> u32 {
+        self.calls.push(Call::Flags);
+        self.flags
+    }
+    fn has_data(&mut self) -> bool {
+        self.calls.push(Call::HasData);
+        self.data
+    }
+    fn clear_delay_active(&mut self) {
+        self.calls.push(Call::ClearDelayActive);
+        self.delay_active = false;
+    }
+    fn clear_delay_capturing(&mut self) {
+        self.calls.push(Call::ClearDelayCapturing);
+        self.delay_capturing = false;
+    }
+    fn set_stop_success(&mut self) {
+        self.calls.push(Call::SetStopSuccess);
+        self.stop_code = SUCCESS;
+    }
+    /// The model's `obs_output_end_data_capture()`: an output that is not
+    /// active, or whose data is not, sends "stop", resets the code and sets
+    /// the stopping event; an active one only ends its data.
+    fn end_data_capture(&mut self) {
+        self.calls.push(Call::EndDataCapture);
+        self.starting = false;
+        if !self.active || !self.data_active {
+            self.signal_stop_now();
+            self.stop_code = SUCCESS;
+            self.stopping = false;
+        } else {
+            self.data_active = false;
+        }
+    }
+    fn signal_stopping(&mut self) {
+        self.calls.push(Call::SignalStopping);
+        self.stopping = false;
+    }
+    /// The C test's `output_stop()`: marks the output inactive and may
+    /// leave a stop code.
+    fn plugin_stop(&mut self, ts: u64) {
+        assert!(self.data, "stopped without plugin data");
+        self.calls.push(Call::PluginStop(
+            ts,
+            self.stopping,
+            self.starting,
+            self.delay_active,
+            self.delay_capturing,
+        ));
+        if self.plugin_stop_code != 0 {
+            self.stop_code = self.plugin_stop_code;
+        }
+        if !self.plugin_keeps_active {
+            self.active = false;
+        }
+        if self.plugin_signals_stopping {
+            self.stopping = false;
+        }
+        if self.plugin_ends_capture {
+            self.data_active = false;
+        }
+    }
+    fn signal_stop(&mut self) {
+        self.calls.push(Call::SignalStop(self.stop_code));
+        self.signal_stop_now();
+    }
+    fn clear_starting(&mut self) {
+        self.calls.push(Call::ClearStarting);
+        self.starting = false;
+    }
+    fn has_caption_track(&mut self, idx: usize) -> bool {
+        self.calls.push(Call::HasCaptionTrack(idx));
+        self.tracks[idx].is_some()
+    }
+    fn free_captions(&mut self, idx: usize) {
+        self.calls.push(Call::FreeCaptions(idx));
+        let track = self.tracks[idx].as_mut().expect("freed a NULL track");
+        if track.queued > 0 {
+            track.queued = 0;
+            track.tail = false;
+        }
+    }
+    fn clear_keyframe_tracking(&mut self) {
+        self.calls.push(Call::ClearKeyframeTracking);
+        self.keyframe_groups = 0;
+    }
+}
+
+/// `unforced_stop_in_progress_changes_nothing`.
+#[test]
+fn unforced_stop_in_progress_changes_nothing() {
+    let mut o = Model::new().with_tracks().with_keyframe_groups(3);
+    o.active = true;
+    o.starting = true;
+    o.stopping = true;
+    actual_stop(&mut o, false, 5);
+    assert_eq!(o.calls, [Call::Stopping]);
+    assert!(o.starting);
+    assert!(o.active);
+    assert!(o.stopping);
+    assert_eq!(o.keyframe_groups, 3);
+    for idx in [0, MAX_OUTPUT_VIDEO_ENCODERS - 1] {
+        assert_eq!(
+            o.tracks[idx],
+            Some(Track {
+                queued: 2,
+                tail: true
+            })
+        );
+    }
+    assert!(o.stop_signals.is_empty());
+}
+
+/// `unforced_stop_runs_plugin_then_clears`.
+#[test]
+fn unforced_stop_runs_plugin_then_clears() {
+    let mut o = Model::new().with_tracks().with_keyframe_groups(2);
+    o.active = true;
+    o.starting = true;
+    o.delivered_packet = true;
+    actual_stop(&mut o, false, 4242);
+    assert_eq!(
+        o.plugin_stops(),
+        [&Call::PluginStop(4242, true, true, false, false)]
+    );
+    assert!(!o.starting);
+    assert!(o.stopping);
+    assert_eq!(o.keyframe_groups, 0);
+    o.assert_captions_freed();
+    assert!(o.stop_signals.is_empty());
+}
+
+/// `forced_stop_of_idle_output_runs_plugin`.
+#[test]
+fn forced_stop_of_idle_output_runs_plugin() {
+    let mut o = Model::new().with_tracks().with_keyframe_groups(1);
+    o.starting = true;
+    actual_stop(&mut o, true, 0);
+    assert_eq!(
+        o.plugin_stops(),
+        [&Call::PluginStop(0, true, true, false, false)]
+    );
+    assert!(!o.starting);
+    assert_eq!(o.keyframe_groups, 0);
+    o.assert_captions_freed();
+    assert!(o.stop_signals.is_empty());
+}
+
+/// `empty_queue_keeps_tail`.
+#[test]
+fn empty_queue_keeps_tail() {
+    let mut o = Model::new().with_tracks();
+    o.tracks[0] = Some(Track {
+        queued: 0,
+        tail: true,
+    });
+    actual_stop(&mut o, true, 0);
+    assert_eq!(
+        o.tracks[0],
+        Some(Track {
+            queued: 0,
+            tail: true
+        })
+    );
+    assert_eq!(
+        o.tracks[MAX_OUTPUT_VIDEO_ENCODERS - 1],
+        Some(Track {
+            queued: 0,
+            tail: false
+        })
+    );
+}
+
+/// `reconnecting_stop_is_finished`.
+#[test]
+fn reconnecting_stop_is_finished() {
+    let mut o = Model::new().with_tracks();
+    o.reconnecting = true;
+    o.plugin_stop_code = DISCONNECTED;
+    actual_stop(&mut o, false, 7);
+    assert_eq!(o.plugin_stops().len(), 1);
+    assert!(matches!(o.plugin_stops()[0], Call::PluginStop(7, true, ..)));
+    assert!(o.reconnect_stop_signalled);
+    assert!(!o.joined);
+    assert_eq!(o.stop_signals, [SUCCESS]);
+    assert_eq!(o.stop_code, SUCCESS);
+    assert!(!o.stopping);
+    o.assert_captions_freed();
+}
+
+/// `forced_delayed_stop_not_capturing`.
+#[test]
+fn forced_delayed_stop_not_capturing() {
+    let mut o = Model::new().with_tracks().with_keyframe_groups(2);
+    o.delay_active = true;
+    o.starting = true;
+    o.stop_code = ERROR;
+    actual_stop(&mut o, true, 0);
+    assert!(o.plugin_stops().is_empty());
+    assert!(!o.delay_active);
+    assert!(!o.delay_capturing);
+    assert_eq!(o.stop_signals, [SUCCESS]);
+    assert_eq!(o.stop_code, SUCCESS);
+    assert!(!o.stopping);
+    assert!(!o.starting);
+    assert_eq!(o.keyframe_groups, 0);
+    o.assert_captions_freed();
+}
+
+/// `forced_delayed_stop_capturing_runs_plugin`.
+#[test]
+fn forced_delayed_stop_capturing_runs_plugin() {
+    let mut o = Model::new().with_tracks();
+    o.delay_active = true;
+    o.delay_capturing = true;
+    actual_stop(&mut o, true, 0);
+    assert_eq!(
+        o.plugin_stops(),
+        [&Call::PluginStop(0, false, false, false, false)]
+    );
+    assert_eq!(o.stop_signals, [SUCCESS]);
+    assert!(!o.stopping);
+    o.assert_captions_freed();
+}
+
+/// `caption_frees_wait_for_track_mutex`: the plugin's stop and the
+/// `starting` clear come before the first caption free, and the keyframe
+/// clear after the last.
+#[test]
+fn caption_frees_come_after_plugin_and_starting() {
+    let mut o = Model::new().with_tracks().with_keyframe_groups(2);
+    o.starting = true;
+    actual_stop(&mut o, true, 0);
+    let at = |call: &Call| o.calls.iter().position(|c| c == call).unwrap();
+    let plugin = o
+        .calls
+        .iter()
+        .position(|c| matches!(c, Call::PluginStop(..)))
+        .unwrap();
+    assert!(plugin < at(&Call::ClearStarting));
+    assert!(at(&Call::ClearStarting) < at(&Call::FreeCaptions(0)));
+    assert!(
+        at(&Call::FreeCaptions(MAX_OUTPUT_VIDEO_ENCODERS - 1)) < at(&Call::ClearKeyframeTracking)
+    );
+    assert_eq!(o.calls.last(), Some(&Call::ClearKeyframeTracking));
+}
+
+/// The whole call order of an unforced stop of an active, delivered,
+/// encoded output with one track.
+#[test]
+fn call_order_of_a_plain_stop() {
+    let mut o = Model::new();
+    o.active = true;
+    o.data_active = true;
+    o.delivered_packet = true;
+    o.tracks[1] = Some(Track {
+        queued: 1,
+        tail: true,
+    });
+    actual_stop(&mut o, false, 9);
+    let mut want = vec![
+        Call::Stopping,
+        Call::Unpause,
+        Call::ResetStopping,
+        Call::Reconnecting,
+        Call::Reconnecting,
+        Call::Active,
+        Call::DataActive,
+        Call::DelayActive,
+        Call::DelayCapturing,
+        Call::DeliveredPacket,
+        Call::Flags,
+        Call::HasData,
+        Call::HasData,
+        Call::PluginStop(9, true, false, false, false),
+        Call::Stopping,
+        Call::Active,
+        Call::DataActive,
+        Call::DelayActive,
+        Call::DeliveredPacket,
+        Call::Flags,
+        Call::ClearStarting,
+    ];
+    for idx in 0..MAX_OUTPUT_VIDEO_ENCODERS {
+        want.push(Call::HasCaptionTrack(idx));
+        if idx == 1 {
+            want.push(Call::FreeCaptions(1));
+        }
+    }
+    want.push(Call::ClearKeyframeTracking);
+    assert_eq!(o.calls, want);
+}
+
+/// A reconnect wait is told to stop and its running thread joined; the
+/// delay test of `was_reconnecting` reads `delay_active` only while
+/// reconnecting.
+#[test]
+fn reconnect_thread_is_joined_when_running() {
+    let mut o = Model::new();
+    o.reconnecting = true;
+    o.reconnect_thread = true;
+    actual_stop(&mut o, false, 1);
+    assert!(o.reconnect_stop_signalled);
+    assert!(o.joined);
+    assert_eq!(
+        &o.calls[3..8],
+        [
+            Call::Reconnecting,
+            Call::DelayActive,
+            Call::Reconnecting,
+            Call::SignalReconnectStop,
+            Call::ReconnectThreadActive,
+        ]
+    );
+    assert_eq!(o.calls[8], Call::JoinReconnectThread);
+}
+
+/// A reconnect behind an active delay is not finished: `was_reconnecting`
+/// needs no delay.
+#[test]
+fn delayed_reconnect_is_not_finished() {
+    let mut o = Model::new();
+    o.reconnecting = true;
+    o.delay_active = true;
+    o.delay_capturing = true;
+    actual_stop(&mut o, false, 1);
+    assert!(o.reconnect_stop_signalled);
+    assert_eq!(o.plugin_stops().len(), 1);
+    assert!(o.stop_signals.is_empty());
+    assert!(!o.calls.contains(&Call::SignalStop(SUCCESS)));
+}
+
+/// #3739: an encoded output that never got a packet, with its data still
+/// active after the plugin's stop, has its capture ended; with a packet,
+/// raw, or the capture already ended by the plugin, it does not.
+#[test]
+fn undelivered_encoded_output_ends_capture() {
+    let run = |flags: u32, delivered: bool, plugin_ends: bool| {
+        let mut o = Model::new();
+        o.active = true;
+        o.data_active = true;
+        o.flags = flags;
+        o.delivered_packet = delivered;
+        o.plugin_ends_capture = plugin_ends;
+        actual_stop(&mut o, false, 3);
+        o.calls
+            .iter()
+            .filter(|c| **c == Call::EndDataCapture)
+            .count()
+    };
+    assert_eq!(run(ENCODED, false, false), 1);
+    assert_eq!(run(ENCODED, true, false), 0);
+    assert_eq!(run(RAW, false, false), 0);
+    assert_eq!(run(ENCODED, false, true), 0);
+}
+
+/// #3799: after the plugin's stop, a reconnect wait is finished only when
+/// the plugin left the output stopping and inactive; without plugin data it
+/// is finished with no plugin call.
+#[test]
+fn reconnect_finish_reads_the_state_the_plugin_left() {
+    let run = |keeps_active: bool, signals_stopping: bool| {
+        let mut o = Model::new();
+        o.reconnecting = true;
+        o.active = true;
+        o.plugin_keeps_active = keeps_active;
+        o.plugin_signals_stopping = signals_stopping;
+        actual_stop(&mut o, false, 1);
+        o.stop_signals
+    };
+    assert_eq!(run(false, false), [SUCCESS]);
+    assert!(run(true, false).is_empty());
+    assert!(run(false, true).is_empty());
+
+    let mut no_data = Model::new();
+    no_data.reconnecting = true;
+    no_data.data = false;
+    no_data.stop_code = ERROR;
+    actual_stop(&mut no_data, false, 1);
+    assert!(no_data.plugin_stops().is_empty());
+    assert_eq!(no_data.stop_signals, [SUCCESS]);
+    assert_eq!(no_data.stop_code, SUCCESS);
+    assert!(!no_data.stopping);
+
+    let mut idle = Model::new();
+    idle.data = false;
+    actual_stop(&mut idle, false, 1);
+    assert!(idle.stop_signals.is_empty());
+    assert!(idle.stopping);
+}
