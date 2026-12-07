@@ -7,7 +7,7 @@
  * which gets those settings and the output; the "created" debug line comes
  * after the plugin's create; the ten output signals are declared; the
  * stopping event starts signalled; the reconnect defaults (2 s, 20 retries,
- * exponent 1.5 plus less than 0.05); a raw output gets core audio and an
+ * exponent 1.5 plus or minus 0.05); a raw output gets core audio and an
  * encoded one none; the output is valid with a control block that points at
  * it; each output takes the next profiler serial; a plugin create that
  * returns NULL logs an error and the output is still returned; an
@@ -312,7 +312,8 @@ static void test_events_and_reconnect_defaults(void **state)
 	assert_int_not_equal(os_event_try(output->reconnect_stop_event), 0);
 	assert_int_equal(output->reconnect_retry_sec, 2);
 	assert_int_equal(output->reconnect_retry_max, 20);
-	assert_true(output->reconnect_retry_exp >= 1.5f);
+	/* rand_float(0) is in [-1, 1]: the jitter goes either way. */
+	assert_true(output->reconnect_retry_exp >= 1.45f);
 	assert_true(output->reconnect_retry_exp <= 1.55f);
 	assert_int_equal(output->reconnect_retry_cur_msec, 0);
 	assert_false(os_atomic_load_bool(&output->active));
