@@ -197,6 +197,7 @@ pub mod encoder_settings;
 pub mod encoder_shutdown_unstarted;
 pub mod encoder_size;
 pub mod encoder_state_queries;
+pub mod encoder_stop;
 pub mod encoder_unbind_video;
 pub mod interleave;
 pub mod output_active;
