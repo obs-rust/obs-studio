@@ -17,8 +17,6 @@
 
 #include "libobs/build/libobs.pch.h"
 
-extern const char *get_module_extension(void);
-
 extern obs_module_t *loadingModule;
 
 static inline int req_func_not_found(const char *name, const char *path)
@@ -64,11 +62,6 @@ static int load_module_exports(struct obs_module *mod, const char *path)
 	LOAD_MODULE_SYMBOL(author, "obs_module_author");
 	LOAD_MODULE_SYMBOL(get_string, "obs_module_get_string");
 	return MODULE_SUCCESS;
-}
-
-static inline char *get_module_name(const char *file)
-{
-	return obs_module_names_module_name(file, get_module_extension());
 }
 
 int obs_open_module(obs_module_t **module, const char *path, const char *data_path)
@@ -138,37 +131,7 @@ int obs_open_module(obs_module_t **module, const char *path, const char *data_pa
 	return MODULE_SUCCESS;
 }
 
-bool obs_create_disabled_module(obs_module_t **module, const char *path, const char *data_path,
-				enum obs_module_load_state state)
-{
-	struct obs_module mod = {0};
-
-	mod.bin_path = bstrdup(path);
-	mod.file = obs_module_names_file_name(mod.bin_path);
-	mod.mod_name = get_module_name(mod.file);
-	mod.data_path = bstrdup(data_path);
-	mod.next = obs->first_disabled_module;
-	mod.load_state = state;
-
-	da_init(mod.sources);
-	da_init(mod.outputs);
-	da_init(mod.encoders);
-	da_init(mod.services);
-
-	obs_module_load_metadata(&mod);
-
-	*module = bmemdup(&mod, sizeof(mod));
-	obs->first_disabled_module = (*module);
-
-	return true;
-}
-
 extern void get_plugin_info(const char *path, bool *is_obs_plugin);
-
-struct fail_info {
-	struct dstr fail_modules;
-	size_t fail_count;
-};
 
 static bool is_safe_module(const char *name)
 {
@@ -203,7 +166,7 @@ static bool is_disabled_module(const char *name)
 	return obs_module_names_listed(obs->disabled_modules.array, obs->disabled_modules.num, name);
 }
 
-static void load_all_callback(void *param, const struct obs_module_info2 *info)
+void load_all_callback(void *param, const struct obs_module_info2 *info)
 {
 	struct fail_info *fail_info = param;
 	obs_module_t *module;
@@ -351,18 +314,6 @@ bool obs_load_core_modules(void)
 	return obs->core_modules_loaded;
 }
 
-void obs_load_plugins(struct obs_runtime_module_info *info, struct obs_module_failure_info *error)
-{
-	struct fail_info failure = {0};
-
-	obs_module_paths_find(info->path_info.binary, info->path_info.data, info->type, get_module_extension(),
-			      obs_host_add_module_extension, load_all_callback, &failure);
-
-	error->count = failure.fail_count;
-	error->failed_modules = strlist_split(failure.fail_modules.array, ';', false);
-	dstr_free(&failure.fail_modules);
-}
-
 /* Function to find a specifically defined module. Used for loading core modules by name.
  * info->path_info.binary should be path to the module binary, without its file extension.
  * info->path_info.data should be path to the module data directory including the module name.
@@ -474,8 +425,6 @@ _Static_assert(sizeof(((struct obs_source_info *)NULL)->output_flags) == sizeof(
 _Static_assert(sizeof(((struct obs_source_info *)NULL)->icon_type) == sizeof(uint32_t), "obs_source_info.icon_type");
 _Static_assert(sizeof(((struct obs_source_info *)NULL)->version) == sizeof(uint32_t), "obs_source_info.version");
 _Static_assert(sizeof(((struct obs_output_info *)NULL)->flags) == sizeof(uint32_t), "obs_output_info.flags");
-_Static_assert(sizeof(((struct obs_encoder_info *)NULL)->type) == sizeof(uint32_t), "obs_encoder_info.type");
-_Static_assert(sizeof(((struct obs_encoder_info *)NULL)->caps) == sizeof(uint32_t), "obs_encoder_info.caps");
 
 /* The constant obs-module-register-copy.h copies. */
 _Static_assert(OBS_MODULE_REGISTER_COPY_SOURCE_TYPE_TRANSITION == OBS_SOURCE_TYPE_TRANSITION,
@@ -495,15 +444,6 @@ static size_t copy_size_obs_source_info(size_t size)
 static size_t copy_size_obs_output_info(size_t size)
 {
 	const size_t u32_fields[] = {offsetof(struct obs_output_info, flags)};
-	return whole_fields_size(size, u32_fields, sizeof(u32_fields) / sizeof(u32_fields[0]));
-}
-
-static size_t copy_size_obs_encoder_info(size_t size)
-{
-	const size_t u32_fields[] = {
-		offsetof(struct obs_encoder_info, type),
-		offsetof(struct obs_encoder_info, caps),
-	};
 	return whole_fields_size(size, u32_fields, sizeof(u32_fields) / sizeof(u32_fields[0]));
 }
 
@@ -550,7 +490,6 @@ static size_t copy_size_obs_encoder_info(size_t size)
 
 #define source_warn(format, ...) blog(LOG_WARNING, "obs_register_source: " format, ##__VA_ARGS__)
 #define output_warn(format, ...) blog(LOG_WARNING, "obs_register_output: " format, ##__VA_ARGS__)
-#define encoder_warn(format, ...) blog(LOG_WARNING, "obs_register_encoder: " format, ##__VA_ARGS__)
 
 void obs_register_source_s(const struct obs_source_info *info, size_t size)
 {
@@ -804,77 +743,6 @@ error:
 	HANDLE_ERROR(size, obs_output_info, info);
 }
 
-void obs_register_encoder_s(const struct obs_encoder_info *info, size_t size)
-{
-	enum obs_module_type_rules_error err;
-	uint32_t callbacks = 0;
-
-	if (find_encoder(info->id)) {
-		encoder_warn("Encoder id '%s' already exists!  "
-			     "Duplicate library?",
-			     info->id);
-		goto error;
-	}
-
-	has_val(struct obs_encoder_info, get_name, GET_NAME);
-	has_val(struct obs_encoder_info, create, CREATE);
-	has_val(struct obs_encoder_info, destroy, DESTROY);
-	has_val(struct obs_encoder_info, encode, ENCODE);
-	has_val(struct obs_encoder_info, encode_texture, ENCODE_TEXTURE);
-	has_val(struct obs_encoder_info, encode_texture2, ENCODE_TEXTURE2);
-	has_val(struct obs_encoder_info, get_frame_size, GET_FRAME_SIZE);
-
-	/* The capabilities are the ones the copy registers: the caller's only
-	 * when they lie wholly within the size, 0 otherwise, as HAS_VAL()
-	 * reads the callbacks. The type is the caller's. */
-	err = obs_module_type_rules_encoder_check(
-		(uint32_t)info->type, HAS_VAL(struct obs_encoder_info, info, caps) ? info->caps : 0, callbacks);
-	switch (err) {
-	case OBS_MODULE_TYPE_RULES_OK:
-		break;
-	case OBS_MODULE_TYPE_RULES_TEXTURE_SCALING:
-		encoder_warn("Texture encoders cannot self-scale. Encoder id '%s' not registered.", info->id);
-		break;
-	case OBS_MODULE_TYPE_RULES_NO_GET_NAME:
-		type_required(get_name, obs_register_encoder);
-		break;
-	case OBS_MODULE_TYPE_RULES_NO_CREATE:
-		type_required(create, obs_register_encoder);
-		break;
-	case OBS_MODULE_TYPE_RULES_NO_DESTROY:
-		type_required(destroy, obs_register_encoder);
-		break;
-	case OBS_MODULE_TYPE_RULES_NO_ENCODE_TEXTURE:
-		blog(LOG_ERROR,
-		     "Neither 'encode_texture' nor 'encode_texture2' "
-		     "for '%s' found.  obs_register_encoder failed.",
-		     info->id);
-		break;
-	case OBS_MODULE_TYPE_RULES_NO_ENCODE:
-		type_required(encode, obs_register_encoder);
-		break;
-	case OBS_MODULE_TYPE_RULES_NO_GET_FRAME_SIZE:
-		type_required(get_frame_size, obs_register_encoder);
-		break;
-	default:
-		break;
-	}
-	if (err != OBS_MODULE_TYPE_RULES_OK)
-		goto error;
-
-	REGISTER_OBS_DEF(size, obs_encoder_info, obs->encoder_types, info);
-
-	if (loadingModule) {
-		char *encoder_id = bstrdup(info->id);
-		da_push_back(loadingModule->encoders, &encoder_id);
-	}
-
-	return;
-
-error:
-	HANDLE_ERROR(size, obs_encoder_info, info);
-}
-
 /* File-local macros (BUILD.md): out of the next file in the unity group. */
 #undef type_required
 #undef has_val
@@ -884,4 +752,3 @@ error:
 #undef HANDLE_ERROR
 #undef source_warn
 #undef output_warn
-#undef encoder_warn
