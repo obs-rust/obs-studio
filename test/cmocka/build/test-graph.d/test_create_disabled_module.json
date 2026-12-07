@@ -1,0 +1,43 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_create_disabled_module": {
+      "sources": [
+        "test/cmocka/test_create_disabled_module.c"
+      ],
+      "libraries": [
+        "SIMDe::SIMDe",
+        "OBS::libobs",
+        "OBS::caption",
+        "Uthash::Uthash",
+        "OBS::native-test-cmocka",
+        {
+          "name": "OBS::w32-pthreads",
+          "requires": "OS_WINDOWS"
+        }
+      ],
+      "includes": [
+        "libobs",
+        "deps/libcaption"
+      ]
+    }
+  },
+  "tests": {
+    "test_create_disabled_module": {
+      "target": "test_create_disabled_module",
+      "command": [
+        "${target}"
+      ],
+      "optional_prefixes": [
+        [
+          "xvfb-run",
+          "-a",
+          "-s",
+          "-screen 0 1280x1024x24 -noreset"
+        ]
+      ],
+      "suite": "core",
+      "timeout_seconds": 30
+    }
+  }
+}

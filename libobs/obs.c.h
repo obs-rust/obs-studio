@@ -1631,34 +1631,6 @@ static int obs_reset_video_internal(struct obs_video_info *ovi)
 _Static_assert(OBS_CORE_SETUP_RULES_AUDIO_OUTPUT_FRAMES == AUDIO_OUTPUT_FRAMES, "AUDIO_OUTPUT_FRAMES");
 _Static_assert(OBS_CORE_SETUP_RULES_SEC_TO_MSEC == SEC_TO_MSEC, "SEC_TO_MSEC");
 
-static inline void *get_context_by_name(void *vfirst, const char *name, pthread_mutex_t *mutex, void *(*addref)(void *))
-{
-	struct obs_context_data **first = vfirst;
-	struct obs_context_data *context;
-
-	pthread_mutex_lock(mutex);
-
-	/* If context list head has a hash table, look the name up in there */
-	if (*first && (*first)->hh.tbl) {
-		HASH_FIND_STR(*first, name, context);
-	} else {
-		context = *first;
-		while (context) {
-			if (!context->private && strcmp(context->name, name) == 0) {
-				break;
-			}
-
-			context = context->next;
-		}
-	}
-
-	if (context)
-		addref(context);
-
-	pthread_mutex_unlock(mutex);
-	return context;
-}
-
 static void *get_context_by_uuid(void *ptable, const char *uuid, pthread_mutex_t *mutex, void *(*addref)(void *))
 {
 	struct obs_context_data **ht = ptable;
@@ -1677,21 +1649,6 @@ static void *get_context_by_uuid(void *ptable, const char *uuid, pthread_mutex_t
 static inline void *obs_source_addref_safe_(void *ref)
 {
 	return obs_source_get_ref(ref);
-}
-
-static inline void *obs_output_addref_safe_(void *ref)
-{
-	return obs_output_get_ref(ref);
-}
-
-static inline void *obs_encoder_addref_safe_(void *ref)
-{
-	return obs_encoder_get_ref(ref);
-}
-
-static inline void *obs_service_addref_safe_(void *ref)
-{
-	return obs_service_get_ref(ref);
 }
 
 static inline void *obs_canvas_addref_safe_(void *ref)
@@ -1731,17 +1688,6 @@ obs_source_t *obs_canvas_get_source_by_name(obs_canvas_t *canvas, const char *na
 	return get_context_by_name(&canvas->sources, name, &canvas->sources_mutex, obs_source_addref_safe_);
 }
 
-obs_scene_t *obs_canvas_get_scene_by_name(obs_canvas_t *canvas, const char *name)
-{
-	obs_source_t *source = obs_canvas_get_source_by_name(canvas, name);
-	obs_scene_t *scene = obs_scene_from_source(source);
-	if (!scene) {
-		obs_source_release(source);
-		return NULL;
-	}
-	return scene;
-}
-
 obs_source_t *obs_get_transition_by_name(const char *name)
 {
 	struct obs_source **first = &obs->data.sources;
@@ -1762,21 +1708,6 @@ obs_source_t *obs_get_transition_by_name(const char *name)
 
 	pthread_mutex_unlock(&obs->data.sources_mutex);
 	return source;
-}
-
-obs_output_t *obs_get_output_by_name(const char *name)
-{
-	return get_context_by_name(&obs->data.first_output, name, &obs->data.outputs_mutex, obs_output_addref_safe_);
-}
-
-obs_encoder_t *obs_get_encoder_by_name(const char *name)
-{
-	return get_context_by_name(&obs->data.first_encoder, name, &obs->data.encoders_mutex, obs_encoder_addref_safe_);
-}
-
-obs_service_t *obs_get_service_by_name(const char *name)
-{
-	return get_context_by_name(&obs->data.first_service, name, &obs->data.services_mutex, obs_service_addref_safe_);
 }
 
 /* obs-source-load.h copies these */
