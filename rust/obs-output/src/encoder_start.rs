@@ -69,6 +69,54 @@ pub trait Encoder {
 
 /// `obs_encoder_start(encoder, new_packet, param)`.
 pub fn start<E: Encoder>(encoder: &mut E) {
-    let _ = encoder;
-    todo!("obs_encoder_start (#6282)")
+    if !encoder.valid() {
+        return;
+    }
+    if !encoder.callback_valid() {
+        return;
+    }
+
+    encoder.lock_init();
+    start_internal(encoder);
+    encoder.unlock_init();
+}
+
+/// `obs_encoder_start_internal()`, under the init mutex.
+fn start_internal<E: Encoder>(encoder: &mut E) {
+    if !encoder.has_data() || !encoder.has_media() {
+        return;
+    }
+
+    encoder.lock_callbacks();
+
+    let first = crate::encoder_lifecycle::first(encoder.callback_count());
+
+    let idx = encoder.callback_idx();
+    let added = !crate::encoder_lifecycle::found(idx);
+    if added {
+        encoder.push_callback();
+    }
+
+    encoder.unlock_callbacks();
+
+    if first {
+        encoder.unpause();
+        encoder.pause_reset();
+
+        // do_encode() appends without a lock on the delivering thread, so
+        // the packet times can only be reset while the encoder is
+        // disconnected. The pts restarts here, so no old entry may match
+        // it (the original's comment).
+        encoder.clear_packet_times();
+        encoder.zero_pts();
+        encoder.add_connection();
+    } else if added
+        && !crate::encoder_audio_start::not_video(encoder.encoder_type())
+        && encoder.has_request_keyframe()
+    {
+        // The new output gets no packet before a keyframe, and the running
+        // encoder's next scheduled one can be many seconds away (the
+        // original's comment).
+        encoder.request_keyframe();
+    }
 }
