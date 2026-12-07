@@ -80,7 +80,6 @@ SYMBOLS = (
     "obs_hotkey_seam_unlock",
     "obs_hotkeys_mutex_lock",
     "obs_hotkeys_mutex_unlock",
-    "obs_output_begin_data_capture",
     "obs_output_caption_track_fields",
     "obs_output_delay_can_begin_data_capture",
     "obs_output_delay_fields",
