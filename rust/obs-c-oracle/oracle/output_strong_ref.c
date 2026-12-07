@@ -17,7 +17,10 @@
 void oracle_obs_output_release(obs_output_t *output);
 obs_output_t *oracle_obs_output_get_ref(obs_output_t *output);
 static void output_strong_ref_weak_release(obs_weak_output_t *weak);
+static void output_strong_ref_destroy(obs_output_t *output);
 
+/* obs_output_destroy() is a Rust export (#6265): the seam is this file's own. */
+#define obs_output_destroy output_strong_ref_destroy
 #define obs_weak_output_release output_strong_ref_weak_release
 #define obs_output_release oracle_obs_output_release
 #define obs_output_get_ref oracle_obs_output_get_ref
@@ -46,7 +49,7 @@ static _Thread_local struct output_strong_ref_seams output_strong_ref_storage;
 #endif
 
 /* Test-only seams, never linked into libobs. */
-void obs_output_destroy(obs_output_t *output)
+static void output_strong_ref_destroy(obs_output_t *output)
 {
 	struct output_strong_ref_seams *seams = output_strong_ref_current;
 	if (seams)
