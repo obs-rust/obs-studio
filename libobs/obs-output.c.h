@@ -722,40 +722,6 @@ static inline size_t get_first_mixer(const obs_output_t *output)
 	return obs_output_first_mixer(output->mixer_mask);
 }
 
-void obs_output_remove_encoder_internal(struct obs_output *output, struct obs_encoder *encoder)
-{
-	if (!obs_output_valid(output, "obs_output_remove_encoder_internal"))
-		return;
-
-	if (obs_output_slots_video_type_ok((int)encoder->info.type)) {
-		for (size_t i = 0; i < MAX_OUTPUT_VIDEO_ENCODERS; i++) {
-			obs_encoder_t *video = output->video_encoders[i];
-			if (video == encoder) {
-				output->video_encoders[i] = NULL;
-				obs_encoder_release(video);
-			}
-		}
-	} else if (obs_output_slots_audio_type_ok((int)encoder->info.type)) {
-		for (size_t i = 0; i < MAX_OUTPUT_AUDIO_ENCODERS; i++) {
-			obs_encoder_t *audio = output->audio_encoders[i];
-			if (audio == encoder) {
-				output->audio_encoders[i] = NULL;
-				obs_encoder_release(audio);
-			}
-		}
-	}
-}
-
-void obs_output_remove_encoder(struct obs_output *output, struct obs_encoder *encoder)
-{
-	if (!obs_output_valid(output, "obs_output_remove_encoder"))
-		return;
-	if (active(output))
-		return;
-
-	obs_output_remove_encoder_internal(output, encoder);
-}
-
 static struct caption_track_data *create_caption_track(void)
 {
 	struct caption_track_data *rval = bzalloc(sizeof(struct caption_track_data));
