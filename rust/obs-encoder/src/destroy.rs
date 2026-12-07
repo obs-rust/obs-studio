@@ -71,6 +71,41 @@ pub trait Encoder {
 }
 
 /// `obs_encoder_destroy(encoder)`.
-pub fn destroy<E: Encoder>(_encoder: &mut E) {
-    todo!("obs_encoder_destroy (#6271)")
+pub fn destroy<E: Encoder>(encoder: &mut E) {
+    if encoder.is_null() {
+        return;
+    }
+
+    encoder.lock_outputs();
+    // The C loop re-reads the length before each output.
+    let mut idx = 0;
+    while idx < encoder.output_count() {
+        encoder.remove_from_output(idx);
+        idx += 1;
+    }
+    encoder.free_outputs();
+    encoder.unlock_outputs();
+
+    encoder.log_destroyed();
+    encoder.leave_group();
+    encoder.free_audio_buffers();
+
+    if encoder.has_data() {
+        encoder.plugin_destroy();
+    }
+    encoder.free_callbacks();
+    encoder.free_roi();
+    encoder.free_packet_times();
+    encoder.destroy_mutexes();
+    encoder.free_context();
+    if encoder.owns_info_id() {
+        encoder.free_info_id();
+    }
+    if encoder.has_last_error() {
+        encoder.free_last_error();
+    }
+    if encoder.has_fps_override() {
+        encoder.free_fps_override();
+    }
+    encoder.free_encoder();
 }

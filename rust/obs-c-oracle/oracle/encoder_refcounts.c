@@ -12,6 +12,10 @@ void oracle_obs_encoder_release(obs_encoder_t *encoder);
 obs_encoder_t *oracle_obs_encoder_get_ref(obs_encoder_t *encoder);
 obs_encoder_t *oracle_obs_weak_encoder_get_encoder(obs_weak_encoder_t *weak);
 static void encoder_refcounts_weak_release(obs_weak_encoder_t *weak);
+static void encoder_refcounts_destroy(obs_encoder_t *encoder);
+
+/* obs_encoder_destroy() is a Rust export (#6271): the seam is this file's own. */
+#define obs_encoder_destroy encoder_refcounts_destroy
 
 #define obs_weak_encoder_release encoder_refcounts_weak_release
 #define obs_encoder_release oracle_obs_encoder_release
@@ -46,7 +50,7 @@ static _Thread_local struct encoder_refcounts_seams encoder_refcounts_storage;
 /* Test-only seams, never linked into libobs. Both production operations are
  * external to this unit: the original body calls the real names, and the Rust
  * shim reaches the same names, so both sides are observed identically. */
-void obs_encoder_destroy(obs_encoder_t *encoder)
+static void encoder_refcounts_destroy(obs_encoder_t *encoder)
 {
 	struct encoder_refcounts_seams *seams = encoder_refcounts_current;
 	if (seams)
