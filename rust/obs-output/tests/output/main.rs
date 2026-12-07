@@ -283,6 +283,7 @@ mod output_begin_data_capture;
 mod output_begin_data_capture_parity;
 mod output_can_begin_data_capture;
 mod output_can_begin_data_capture_parity;
+mod output_create;
 mod output_destroy;
 mod output_destroy_parity;
 mod output_end_data_capture;
