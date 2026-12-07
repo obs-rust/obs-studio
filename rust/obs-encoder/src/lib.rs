@@ -4,6 +4,7 @@ pub mod destroy;
 pub mod encoder_module;
 #[allow(unsafe_code)]
 pub mod ffi;
+pub mod full_stop;
 pub mod get_name;
 pub mod initialize;
 pub mod last_error;

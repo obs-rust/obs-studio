@@ -1,0 +1,4 @@
+# obs-encoder-full-stop.c.h (obs-encoder): an encode error runs it, from
+# send_off_encoder_packet() and the GPU encode thread. Declared next to its
+# callers, not in a public header, so the shim stays hidden.
+full_stop

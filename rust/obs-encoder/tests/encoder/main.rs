@@ -1,5 +1,7 @@
 mod destroy;
 mod destroy_parity;
+mod full_stop;
+mod full_stop_parity;
 mod get_name;
 mod get_name_parity;
 mod initialize;
