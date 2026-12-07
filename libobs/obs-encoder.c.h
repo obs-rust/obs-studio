@@ -34,8 +34,8 @@ struct obs_encoder_info *find_encoder(const char *id)
 	return NULL;
 }
 
-static struct obs_encoder *create_encoder(const char *id, enum obs_encoder_type type, const char *name,
-					  obs_data_t *settings, size_t mixer_idx, obs_data_t *hotkey_data)
+struct obs_encoder *create_encoder(const char *id, enum obs_encoder_type type, const char *name, obs_data_t *settings,
+				   size_t mixer_idx, obs_data_t *hotkey_data)
 {
 	struct obs_encoder *encoder;
 	struct obs_encoder_info *ei = find_encoder(id);
@@ -89,21 +89,6 @@ static struct obs_encoder *create_encoder(const char *id, enum obs_encoder_type 
 	}
 
 	return encoder;
-}
-
-obs_encoder_t *obs_video_encoder_create(const char *id, const char *name, obs_data_t *settings, obs_data_t *hotkey_data)
-{
-	if (!name || !id)
-		return NULL;
-	return create_encoder(id, OBS_ENCODER_VIDEO, name, settings, 0, hotkey_data);
-}
-
-obs_encoder_t *obs_audio_encoder_create(const char *id, const char *name, obs_data_t *settings, size_t mixer_idx,
-					obs_data_t *hotkey_data)
-{
-	if (!name || !id)
-		return NULL;
-	return create_encoder(id, OBS_ENCODER_AUDIO, name, settings, mixer_idx, hotkey_data);
 }
 
 static void receive_video(void *param, struct video_data *frame);
@@ -308,7 +293,11 @@ static void maybe_set_up_gpu_rescale(struct obs_encoder *encoder)
 
 /* The reconfigure fields of the group and the encoder, copied in and out
  * around the obs-encoder-group-reconfig.h calls under the group mutex. */
-static inline struct obs_encoder_group_reconfig group_reconfig_get(const struct obs_encoder_group *group)
+/* Private seams shared with the extracted update operation. */
+struct obs_encoder_group_reconfig group_reconfig_get(const struct obs_encoder_group *group);
+void group_reconfig_set(struct obs_encoder_group *group, const struct obs_encoder_group_reconfig *reconfig);
+
+struct obs_encoder_group_reconfig group_reconfig_get(const struct obs_encoder_group *group)
 {
 	struct obs_encoder_group_reconfig reconfig;
 
@@ -320,8 +309,7 @@ static inline struct obs_encoder_group_reconfig group_reconfig_get(const struct 
 	return reconfig;
 }
 
-static inline void group_reconfig_set(struct obs_encoder_group *group,
-				      const struct obs_encoder_group_reconfig *reconfig)
+void group_reconfig_set(struct obs_encoder_group *group, const struct obs_encoder_group_reconfig *reconfig)
 {
 	group->reconfigure_request = reconfig->reconfigure_request;
 	group->next_pts = reconfig->next_pts;
@@ -427,48 +415,6 @@ struct obs_encoder_interleave_info obs_encoder_interleave_info(const obs_encoder
 	return info;
 }
 
-void obs_encoder_update(obs_encoder_t *encoder, obs_data_t *settings)
-{
-	if (!obs_encoder_valid(encoder, "obs_encoder_update"))
-		return;
-
-	obs_data_apply(encoder->context.settings, settings);
-
-	// Encoder isn't initialized yet, only apply changes to settings
-	if (!encoder->context.data)
-		return;
-
-	// Encoder doesn't support updates
-	if (!encoder->info.update)
-		return;
-
-	if (!encoder_active(encoder)) {
-		/* Timed for the source profiler (#6085) */
-		const uint64_t start = obs_settings_profiler_begin();
-		encoder->info.update(encoder->context.data, encoder->context.settings);
-		obs_encoder_settings_profiler_end(encoder, SOURCE_PROFILER_SETTINGS_UPDATE, start);
-		return;
-	}
-
-	/* If the encoder is active we defer the update as it may not be reentrant. Setting reconfigure_requested to
-	 * true makes the changes apply at the next possible moment in the encoder / GPU encoder thread.
-	 */
-	if (!encoder->encoder_group) {
-		encoder->reconfigure_requested = true;
-		return;
-	}
-
-	/* Encoder groups need slightly more special handling since encoders generally start new GOPs/insert IDR frames
-	 * when reconfigured, so we need to reconfigure them all on the same frame.
-	 */
-	struct obs_encoder_group *group = encoder->encoder_group;
-	pthread_mutex_lock(&group->mutex);
-	struct obs_encoder_group_reconfig reconfig = group_reconfig_get(group);
-	obs_encoder_group_reconfig_update(&reconfig, group->encoders.num, encoder->last_handled_reconfigure_request);
-	group_reconfig_set(group, &reconfig);
-	pthread_mutex_unlock(&group->mutex);
-}
-
 static inline size_t get_callback_idx(const struct obs_encoder *encoder, encoded_callback_t new_packet, void *param)
 {
 	for (size_t i = 0; i < encoder->callbacks.num; i++) {
@@ -489,40 +435,6 @@ void pause_reset(struct pause_data *pause)
 	pause->ts_end = 0;
 	pause->ts_offset = 0;
 	pthread_mutex_unlock(&pause->mutex);
-}
-
-void obs_encoder_set_audio(obs_encoder_t *encoder, audio_t *audio)
-{
-	if (!obs_encoder_valid(encoder, "obs_encoder_set_audio"))
-		return;
-	if (obs_encoder_bind_not_audio((int)encoder->info.type)) {
-		blog(LOG_WARNING,
-		     "obs_encoder_set_audio: "
-		     "encoder '%s' is not an audio encoder",
-		     obs_encoder_get_name(encoder));
-		return;
-	}
-	if (encoder_active(encoder)) {
-		blog(LOG_WARNING,
-		     "encoder '%s': Cannot apply a new audio_t "
-		     "object while the encoder is active",
-		     obs_encoder_get_name(encoder));
-		return;
-	}
-
-	struct obs_encoder_bind_timebase timebase;
-
-	if (audio) {
-		encoder->media = audio;
-		timebase = obs_encoder_bind_audio_timebase(true, audio_output_get_sample_rate(audio));
-		encoder->timebase_num = timebase.num;
-		encoder->timebase_den = timebase.den;
-	} else {
-		encoder->media = NULL;
-		timebase = obs_encoder_bind_audio_timebase(false, 0);
-		encoder->timebase_num = timebase.num;
-		encoder->timebase_den = timebase.den;
-	}
 }
 
 static inline bool get_sei(const struct obs_encoder *encoder, uint8_t **sei, size_t *size)
