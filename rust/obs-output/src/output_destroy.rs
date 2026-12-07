@@ -90,6 +90,64 @@ pub trait Output {
 
 /// `obs_output_destroy(output)`.
 pub fn destroy<O: Output>(output: &mut O) {
-    let _ = (output, MAX_OUTPUT_VIDEO_ENCODERS, SlotKind::Video);
-    todo!("obs_output_destroy")
+    if output.is_null() {
+        return;
+    }
+
+    output.remove_from_list();
+    output.log_destroyed();
+
+    // `valid` is read first: an output that is not valid is never asked
+    // whether it is active.
+    if output.valid() && output.active() {
+        output.actual_stop(true, 0);
+    }
+
+    output.wait_stopping();
+    output.join_end_data_capture();
+
+    if output.has_service() {
+        output.unlink_service();
+    }
+    if output.has_data() {
+        output.plugin_destroy();
+    }
+
+    output.free_packets();
+
+    for idx in 0..SlotKind::Video.count() {
+        detach_encoder(output, SlotKind::Video, idx);
+        if output.has_caption_track(idx) {
+            output.destroy_caption_track(idx);
+        }
+    }
+    for idx in 0..SlotKind::Audio.count() {
+        detach_encoder(output, SlotKind::Audio, idx);
+    }
+
+    output.free_keyframe_tracking();
+    for idx in 0..MAX_OUTPUT_VIDEO_ENCODERS {
+        output.free_packet_times(idx);
+    }
+    output.free_pkt_callbacks();
+    output.clear_raw_audio_buffers();
+
+    output.destroy_sync();
+    output.free_context();
+    output.free_delay_data();
+    if output.owns_info_id() {
+        output.free_info_id();
+    }
+    if output.has_last_error() {
+        output.free_last_error();
+    }
+    output.free_output();
+}
+
+/// A slot's encoder loses the output, then the slot's reference.
+fn detach_encoder<O: Output>(output: &mut O, kind: SlotKind, idx: usize) {
+    if output.has_encoder(kind, idx) {
+        output.encoder_remove_output(kind, idx);
+        output.encoder_release(kind, idx);
+    }
 }
