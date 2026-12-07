@@ -57,18 +57,31 @@ pub trait Create {
 /// `scene_create(settings, source)`: the record, or `None` for NULL after a
 /// mutex failed to initialize. `settings` is unused, as in C.
 pub fn scene_create<T: Create>(create: &mut T) -> Option<T::Scene> {
-    let _ = create;
-    todo!("not yet implemented: #6291 GREEN")
+    let scene = create.alloc();
+    if create.is_group_type() {
+        create.mark_group(scene);
+    }
+    create.add_signals();
+    for mutex in [Mutex::Audio, Mutex::Video] {
+        if !create.init_mutex(scene, mutex) {
+            create.log_init_failed(mutex);
+            create.free(scene);
+            return None;
+        }
+    }
+    let absolute = create.absolute_coordinates();
+    create.set_absolute_coordinates(scene, absolute);
+    Some(scene)
 }
 
 /// `scene_getname(unused)`: the scene type's display name.
 #[must_use]
 pub fn scene_name() -> &'static CStr {
-    todo!("not yet implemented: #6291 GREEN")
+    c"Scene"
 }
 
 /// `group_getname(unused)`: the group type's display name.
 #[must_use]
 pub fn group_name() -> &'static CStr {
-    todo!("not yet implemented: #6291 GREEN")
+    c"Group"
 }
