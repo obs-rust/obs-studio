@@ -274,7 +274,10 @@ static void mutant_signals(obs_source_t *source)
 {
 	const struct mutant_shape *m = current_shape;
 	const char *shorter[10];
-	memcpy(shorter, stc_original_signals, sizeof(shorter));
+	/* A loop, not memcpy: MSVC warns C4090 (an error under -WX) when an
+	 * array of const char pointers is passed as void *. */
+	for (size_t i = 0; i < sizeof(shorter) / sizeof(shorter[0]); i++)
+		shorter[i] = stc_original_signals[i];
 	if (m->short_signals)
 		shorter[8] = NULL;
 	signal_handler_add_array(obs_source_get_signal_handler(source), shorter);
