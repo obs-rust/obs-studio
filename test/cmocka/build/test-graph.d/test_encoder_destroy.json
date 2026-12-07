@@ -1,0 +1,30 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_encoder_destroy": {
+      "sources": [
+        "test/cmocka/test_encoder_destroy.c"
+      ],
+      "libraries": [
+        "OBS::libobs",
+        "OBS::caption",
+        "Uthash::Uthash",
+        "SIMDe::SIMDe",
+        "OBS::native-test-cmocka",
+        {
+          "name": "OBS::w32-pthreads",
+          "requires": "OS_WINDOWS"
+        }
+      ]
+    }
+  },
+  "tests": {
+    "test_encoder_destroy": {
+      "target": "test_encoder_destroy",
+      "command": [
+        "${target}"
+      ],
+      "timeout_seconds": 30
+    }
+  }
+}
