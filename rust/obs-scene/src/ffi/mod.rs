@@ -41,6 +41,7 @@ pub mod scene_render_plan;
 pub mod scene_reorder_items2;
 pub mod scene_size;
 pub mod scene_transform_update;
+pub mod scene_type_create;
 pub mod sceneitem_save_add;
 pub mod source_getters;
 pub mod source_type_queries;

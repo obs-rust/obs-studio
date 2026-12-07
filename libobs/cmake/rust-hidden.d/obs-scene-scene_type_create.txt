@@ -1,0 +1,5 @@
+# The get_name and create callbacks of scene_info and group_info; not EXPORT
+# in C.
+group_getname
+scene_create
+scene_getname
