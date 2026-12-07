@@ -2,16 +2,16 @@
   "app": {
     "by_dir": {
       "frontend": 84609,
-      "libobs": 114677,
+      "libobs": 115788,
       "plugins": 153110,
       "shared": 16002
     },
-    "percent": 19.57,
-    "ported_lines": 72103,
-    "total_lines": 368398
+    "percent": 19.68,
+    "ported_lines": 72719,
+    "total_lines": 369509
   },
-  "commit": "467e2735",
-  "date": "2026-12-06",
+  "commit": "77e7f023",
+  "date": "2026-12-07",
   "excluded": [
     "rust/obs-c-oracle/legacy/ (Tier 3 oracle copy of the original C)",
     "test/ and any tests/ or test/ directory (tests, not product code)",
@@ -29,9 +29,9 @@
     "all": {
       "areas": {
         "core": {
-          "percent": 54.48,
-          "ported_lines": 43321,
-          "total_lines": 79518
+          "percent": 54.49,
+          "ported_lines": 43937,
+          "total_lines": 80629
         },
         "graphics": {
           "percent": 72.96,
@@ -49,19 +49,19 @@
           "total_lines": 15779
         }
       },
-      "files": 1222,
-      "hybrid_lines": 42574,
-      "percent": 62.87,
-      "ported_lines": 72103,
-      "total_lines": 114677
+      "files": 1238,
+      "hybrid_lines": 43069,
+      "percent": 62.8,
+      "ported_lines": 72719,
+      "total_lines": 115788
     },
     "hosts": {
       "linux": {
         "areas": {
           "core": {
-            "percent": 56.31,
-            "ported_lines": 41968,
-            "total_lines": 74529
+            "percent": 56.3,
+            "ported_lines": 42584,
+            "total_lines": 75640
           },
           "graphics": {
             "percent": 73.48,
@@ -79,9 +79,9 @@
             "total_lines": 12457
           }
         },
-        "files": 1187,
-        "hybrid_lines": 38255,
-        "percent": 63.97,
+        "files": 1203,
+        "hybrid_lines": 38750,
+        "percent": 63.88,
         "ported_files": [
           "audio-monitoring/null/null-audio-monitoring-reference.c.h",
           "audio-monitoring/pulse/pulseaudio-monitor-format.c.h",
@@ -397,6 +397,11 @@
           "obs-object-ref.c.h",
           "obs-object-validity-query.c.h",
           "obs-output-active.c.h",
+          "obs-output-actual-start.c.h",
+          "obs-output-actual-stop-support.c.h",
+          "obs-output-actual-stop.c.h",
+          "obs-output-begin-data-capture-support.c.h",
+          "obs-output-begin-data-capture.c.h",
           "obs-output-begin.c.h",
           "obs-output-can-begin-data-capture-support.c.h",
           "obs-output-can-begin-data-capture.c.h",
@@ -408,7 +413,11 @@
           "obs-output-connect-time.c.h",
           "obs-output-conversion-setters-support.c.h",
           "obs-output-conversion-setters.c.h",
+          "obs-output-create-support.c.h",
+          "obs-output-create.c.h",
           "obs-output-delay.c.h",
+          "obs-output-destroy-support.c.h",
+          "obs-output-destroy.c.h",
           "obs-output-encoder-getters.c.h",
           "obs-output-encoder-setters-support.c.h",
           "obs-output-end-data-capture-entry.c.h",
@@ -448,6 +457,8 @@
           "obs-output-reconnect-settings.c.h",
           "obs-output-reconnect.c.h",
           "obs-output-reconnecting.c.h",
+          "obs-output-remove-encoder-support.c.h",
+          "obs-output-remove-encoder.c.h",
           "obs-output-service-getter.c.h",
           "obs-output-set-audio-encoder.c.h",
           "obs-output-set-last-error.c.h",
@@ -824,15 +835,15 @@
           "util/threading-posix.c.h",
           "util/utf8.c.h"
         ],
-        "ported_lines": 67917,
-        "total_lines": 106172
+        "ported_lines": 68533,
+        "total_lines": 107283
       },
       "macos": {
         "areas": {
           "core": {
-            "percent": 56.05,
-            "ported_lines": 38368,
-            "total_lines": 68450
+            "percent": 56.04,
+            "ported_lines": 38984,
+            "total_lines": 69561
           },
           "graphics": {
             "percent": 73.48,
@@ -850,9 +861,9 @@
             "total_lines": 12378
           }
         },
-        "files": 1165,
-        "hybrid_lines": 35776,
-        "percent": 64.23,
+        "files": 1181,
+        "hybrid_lines": 36271,
+        "percent": 64.13,
         "ported_files": [
           "audio-monitoring/osx/coreaudio-device-rules.c.h",
           "audio-monitoring/osx/coreaudio-pacing.c.h",
@@ -1153,6 +1164,11 @@
           "obs-object-ref.c.h",
           "obs-object-validity-query.c.h",
           "obs-output-active.c.h",
+          "obs-output-actual-start.c.h",
+          "obs-output-actual-stop-support.c.h",
+          "obs-output-actual-stop.c.h",
+          "obs-output-begin-data-capture-support.c.h",
+          "obs-output-begin-data-capture.c.h",
           "obs-output-begin.c.h",
           "obs-output-can-begin-data-capture-support.c.h",
           "obs-output-can-begin-data-capture.c.h",
@@ -1164,7 +1180,11 @@
           "obs-output-connect-time.c.h",
           "obs-output-conversion-setters-support.c.h",
           "obs-output-conversion-setters.c.h",
+          "obs-output-create-support.c.h",
+          "obs-output-create.c.h",
           "obs-output-delay.c.h",
+          "obs-output-destroy-support.c.h",
+          "obs-output-destroy.c.h",
           "obs-output-encoder-getters.c.h",
           "obs-output-encoder-setters-support.c.h",
           "obs-output-end-data-capture-entry.c.h",
@@ -1204,6 +1224,8 @@
           "obs-output-reconnect-settings.c.h",
           "obs-output-reconnect.c.h",
           "obs-output-reconnecting.c.h",
+          "obs-output-remove-encoder-support.c.h",
+          "obs-output-remove-encoder.c.h",
           "obs-output-service-getter.c.h",
           "obs-output-set-audio-encoder.c.h",
           "obs-output-set-last-error.c.h",
@@ -1578,15 +1600,15 @@
           "util/threading-posix.c.h",
           "util/utf8.c.h"
         ],
-        "ported_lines": 64238,
-        "total_lines": 100014
+        "ported_lines": 64854,
+        "total_lines": 101125
       },
       "windows": {
         "areas": {
           "core": {
-            "percent": 56.09,
-            "ported_lines": 39309,
-            "total_lines": 70081
+            "percent": 56.08,
+            "ported_lines": 39925,
+            "total_lines": 71192
           },
           "graphics": {
             "percent": 73.03,
@@ -1604,9 +1626,9 @@
             "total_lines": 13104
           }
         },
-        "files": 1176,
-        "hybrid_lines": 37134,
-        "percent": 63.79,
+        "files": 1192,
+        "hybrid_lines": 37629,
+        "percent": 63.7,
         "ported_files": [
           "audio-monitoring/monitor-delay.c.h",
           "audio-monitoring/monitor-speaker-layout.c.h",
@@ -1909,6 +1931,11 @@
           "obs-object-ref.c.h",
           "obs-object-validity-query.c.h",
           "obs-output-active.c.h",
+          "obs-output-actual-start.c.h",
+          "obs-output-actual-stop-support.c.h",
+          "obs-output-actual-stop.c.h",
+          "obs-output-begin-data-capture-support.c.h",
+          "obs-output-begin-data-capture.c.h",
           "obs-output-begin.c.h",
           "obs-output-can-begin-data-capture-support.c.h",
           "obs-output-can-begin-data-capture.c.h",
@@ -1920,7 +1947,11 @@
           "obs-output-connect-time.c.h",
           "obs-output-conversion-setters-support.c.h",
           "obs-output-conversion-setters.c.h",
+          "obs-output-create-support.c.h",
+          "obs-output-create.c.h",
           "obs-output-delay.c.h",
+          "obs-output-destroy-support.c.h",
+          "obs-output-destroy.c.h",
           "obs-output-encoder-getters.c.h",
           "obs-output-encoder-setters-support.c.h",
           "obs-output-end-data-capture-entry.c.h",
@@ -1960,6 +1991,8 @@
           "obs-output-reconnect-settings.c.h",
           "obs-output-reconnect.c.h",
           "obs-output-reconnecting.c.h",
+          "obs-output-remove-encoder-support.c.h",
+          "obs-output-remove-encoder.c.h",
           "obs-output-service-getter.c.h",
           "obs-output-set-audio-encoder.c.h",
           "obs-output-set-last-error.c.h",
@@ -2339,12 +2372,12 @@
           "util/utf8.c.h",
           "util/windows/window-match.c.h"
         ],
-        "ported_lines": 65416,
-        "total_lines": 102550
+        "ported_lines": 66032,
+        "total_lines": 103661
       }
     }
   },
   "rust": {
-    "lines": 279659
+    "lines": 281401
   }
 }
