@@ -1,0 +1,74 @@
+//! `obs_encoder_start()` (`libobs/obs-encoder-start.c.h`, #6282).
+//!
+//! An output's begin data capture calls it for each of its encoders, with
+//! the packet callback and parameter the encoder delivers to.
+//!
+//! A NULL encoder, then a NULL callback, is refused with the original's
+//! debug line. Then, under the init mutex, `obs_encoder_start_internal()`
+//! runs: an encoder with no plugin data, or (read only when there is data)
+//! no media, is left alone. Otherwise, under the callbacks mutex, the start
+//! is the encoder's first when it has no callback yet
+//! ([`crate::encoder_lifecycle::first`], asked before the lookup), and the
+//! callback and parameter are added when they are not there already
+//! ([`crate::encoder_lifecycle::found`]). After the callbacks mutex is
+//! released, the first start clears `paused`, resets the pause data, empties
+//! the packet times, zeroes `cur_pts` and connects the encoder
+//! (`add_connection()`). A later start that added its callback asks a video
+//! encoder ([`crate::encoder_audio_start::not_video`], the type read only
+//! when the callback was added) for a keyframe when the plugin has
+//! `request_keyframe` (read only for a video encoder). The init mutex is
+//! released last.
+//!
+//! Every read and write goes through [`Encoder`], in the original's order,
+//! so the private layout, the mutexes, the callback list, the pause data,
+//! `add_connection()` and the plugin call stay in C.
+
+/// One encoder being started, as the start sees it.
+pub trait Encoder {
+    /// `obs_encoder_valid(encoder, "obs_encoder_start")`, with its debug
+    /// line.
+    fn valid(&mut self) -> bool;
+    /// `obs_ptr_valid(new_packet_obj.obj, "obs_encoder_start")`, with its
+    /// debug line.
+    fn callback_valid(&mut self) -> bool;
+    /// `pthread_mutex_lock(&init_mutex)`.
+    fn lock_init(&mut self);
+    /// `pthread_mutex_unlock(&init_mutex)`.
+    fn unlock_init(&mut self);
+    /// `context.data != NULL`.
+    fn has_data(&mut self) -> bool;
+    /// `media != NULL`.
+    fn has_media(&mut self) -> bool;
+    /// `pthread_mutex_lock(&callbacks_mutex)`.
+    fn lock_callbacks(&mut self);
+    /// `pthread_mutex_unlock(&callbacks_mutex)`.
+    fn unlock_callbacks(&mut self);
+    /// `callbacks.num`.
+    fn callback_count(&mut self) -> usize;
+    /// `get_callback_idx(encoder, new_packet, param)`.
+    fn callback_idx(&mut self) -> usize;
+    /// `da_push_back(callbacks, &cb)` with `{false, new_packet, param}`.
+    fn push_callback(&mut self);
+    /// `os_atomic_set_bool(&paused, false)`.
+    fn unpause(&mut self);
+    /// `pause_reset(&pause)`.
+    fn pause_reset(&mut self);
+    /// `encoder_packet_times.num = 0`.
+    fn clear_packet_times(&mut self);
+    /// `cur_pts = 0`.
+    fn zero_pts(&mut self);
+    /// `add_connection(encoder)`.
+    fn add_connection(&mut self);
+    /// `(int)info.type`.
+    fn encoder_type(&mut self) -> i32;
+    /// `info.request_keyframe != NULL`.
+    fn has_request_keyframe(&mut self) -> bool;
+    /// `info.request_keyframe(context.data)`.
+    fn request_keyframe(&mut self);
+}
+
+/// `obs_encoder_start(encoder, new_packet, param)`.
+pub fn start<E: Encoder>(encoder: &mut E) {
+    let _ = encoder;
+    todo!("obs_encoder_start (#6282)")
+}
