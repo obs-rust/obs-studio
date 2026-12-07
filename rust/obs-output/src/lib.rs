@@ -288,6 +288,7 @@ pub mod output_can_begin_data_capture;
 
 pub mod output_actual_stop;
 pub mod output_end_data_capture;
+pub mod output_remove_encoder;
 pub mod output_signal_stop;
 
 pub mod output_encoder_getters;
