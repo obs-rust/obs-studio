@@ -185,7 +185,8 @@ impl Encoder for Model {
     }
     fn texture_only_error(&mut self, format: *const c_char) {
         self.held();
-        self.calls.push(Call::TextureOnlyError(format_index(format)));
+        self.calls
+            .push(Call::TextureOnlyError(format_index(format)));
     }
     fn orig_type(&mut self) -> i32 {
         self.held();

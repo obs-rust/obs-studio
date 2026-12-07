@@ -186,8 +186,7 @@ static void ei_gpu_rescale(struct obs_encoder *encoder)
 
 static inline bool ei_gpu_encode_available(const struct obs_encoder *encoder)
 {
-	record(OP_GPU_AVAILABLE, (encoder == current_run->encoder) | (int64_t)encoder->info.type << 1,
-	       lock_depth());
+	record(OP_GPU_AVAILABLE, (encoder == current_run->encoder) | (int64_t)encoder->info.type << 1, lock_depth());
 	return current_run->script->gpu != 0;
 }
 

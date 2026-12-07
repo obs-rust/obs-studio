@@ -112,7 +112,8 @@ fn initialize_internal<E: Encoder>(encoder: &mut E) -> bool {
 
 /// `obs_encoder_initialize(encoder)` for a non-NULL encoder.
 pub fn initialize<E: Encoder>(encoder: &mut E) -> bool {
-    let _ = initialize_internal::<E>;
-    let _ = encoder;
-    todo!("obs_encoder_initialize (#6285)")
+    encoder.lock_init();
+    let success = initialize_internal(encoder);
+    encoder.unlock_init();
+    success
 }
