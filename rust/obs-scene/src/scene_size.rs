@@ -44,6 +44,14 @@ pub trait Size {
 /// `scene_getwidth(data)` for [`Axis::Width`], `scene_getheight(data)` for
 /// [`Axis::Height`].
 pub fn scene_size<T: Size>(scene: &mut T, axis: Axis) -> u32 {
-    let _ = (scene, axis);
-    todo!("not yet implemented: #6289 GREEN")
+    if scene.custom_size() {
+        return scene.stored(axis);
+    }
+    if let Some(canvas) = scene.canvas() {
+        return scene.canvas_base(canvas, axis);
+    }
+    if scene.main_mix() {
+        return scene.main_base(axis);
+    }
+    0
 }

@@ -70,6 +70,7 @@ mod scene_insert_group_parity;
 mod scene_reorder_items2;
 mod scene_reorder_items2_parity;
 mod scene_size;
+mod scene_size_parity;
 mod sceneitem_save_add;
 mod sceneitem_save_add_parity;
 mod source_getters;
