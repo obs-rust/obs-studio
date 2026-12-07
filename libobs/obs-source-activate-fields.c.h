@@ -40,3 +40,9 @@ long obs_source_activate_load_activate_refs(const obs_source_t *source)
 {
 	return os_atomic_load_long(&source->activate_refs);
 }
+
+void obs_source_activate_enum_tree(obs_source_t *source, obs_source_enum_proc_t enum_callback, void *param);
+void obs_source_activate_enum_tree(obs_source_t *source, obs_source_enum_proc_t enum_callback, void *param)
+{
+	obs_source_enum_active_tree(source, enum_callback, param);
+}

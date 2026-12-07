@@ -17,7 +17,7 @@ unsafe extern "C" {
     fn obs_source_activate_inc_activate_refs(source: *mut c_void);
     fn obs_source_activate_dec_activate_refs(source: *mut c_void);
     fn obs_source_activate_load_activate_refs(source: *const c_void) -> c_long;
-    fn obs_source_enum_active_tree(source: *mut c_void, callback: EnumProc, param: *mut c_void);
+    fn obs_source_activate_enum_tree(source: *mut c_void, callback: EnumProc, param: *mut c_void);
     fn blog(level: c_int, format: *const c_char, ...);
 }
 
@@ -66,7 +66,7 @@ impl Counters for Libobs {
             Tree::Deactivate => deactivate_tree,
         };
         // SAFETY: a live source; the callback reads no parameter.
-        unsafe { obs_source_enum_active_tree(source.as_ptr(), Some(callback), null_mut()) }
+        unsafe { obs_source_activate_enum_tree(source.as_ptr(), Some(callback), null_mut()) }
     }
     fn log_null(&mut self, function: &'static CStr) {
         // SAFETY: static strings match the two %s arguments of the format.

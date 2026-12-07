@@ -109,6 +109,7 @@
 #include "libobs/obs-source-destroy-fields.c.h"
 #include "libobs/obs-source-duplicate-entry-fields.c.h"
 #include "libobs/obs-source-enabled-setter-fields.c.h"
+#include "libobs/obs-source-enum-active-fields.c.h"
 #include "libobs/obs-source-enum-filters-fields.c.h"
 #include "libobs/obs-source-enum-full-tree-fields.c.h"
 #include "libobs/obs-source-filter-add-fields.c.h"

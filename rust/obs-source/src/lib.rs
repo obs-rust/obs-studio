@@ -398,6 +398,7 @@ pub mod deinterlace_texture;
 pub mod draw_plan;
 pub mod draw_technique;
 pub mod enabled_setter;
+pub mod enum_active;
 pub mod enum_filters;
 pub mod enum_full_tree;
 pub mod filter_add;
