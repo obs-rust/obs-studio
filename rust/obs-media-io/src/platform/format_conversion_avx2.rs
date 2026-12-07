@@ -110,7 +110,7 @@ pub(crate) unsafe fn compress_uyvx_to_i420_rows(
     blocks: usize,
     lum_stride: usize,
 ) {
-    debug_assert!(blocks >= 2 && blocks % 2 == 0);
+    debug_assert!(blocks >= 2 && blocks.is_multiple_of(2));
     debug_assert!(lum_stride >= 8);
     let luma = luma.as_mut_ptr();
     let u_row = u_row.as_mut_ptr();
@@ -153,7 +153,7 @@ pub(crate) unsafe fn compress_uyvx_to_nv12_rows(
     blocks: usize,
     lum_stride: usize,
 ) {
-    debug_assert!(blocks >= 2 && blocks % 2 == 0);
+    debug_assert!(blocks >= 2 && blocks.is_multiple_of(2));
     debug_assert!(lum_stride >= 8);
     let luma = luma.as_mut_ptr();
     let chroma_row = chroma_row.as_mut_ptr();
@@ -192,7 +192,7 @@ pub(crate) unsafe fn convert_uyvx_to_i444_rows(
     blocks: usize,
     stride: usize,
 ) {
-    debug_assert!(blocks >= 2 && blocks % 2 == 0);
+    debug_assert!(blocks >= 2 && blocks.is_multiple_of(2));
     debug_assert!(stride >= 8);
     let luma = luma.as_mut_ptr();
     let u_row = u_row.as_mut_ptr();

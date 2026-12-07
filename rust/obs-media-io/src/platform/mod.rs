@@ -110,7 +110,7 @@ cfg_select! {
         #[inline]
         fn avx2_available(blocks: usize, stride: usize) -> bool {
             blocks >= 2
-                && blocks % 2 == 0
+                && blocks.is_multiple_of(2)
                 && stride >= 8
                 && std::arch::is_x86_feature_detected!("avx2")
         }
