@@ -1,0 +1,29 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_encoder_update": {
+      "sources": [
+        "test/cmocka/test_encoder_update.c"
+      ],
+      "libraries": [
+        "OBS::libobs",
+        "OBS::caption",
+        "Uthash::Uthash",
+        "SIMDe::SIMDe",
+        {
+          "name": "OBS::w32-pthreads",
+          "requires": "OS_WINDOWS"
+        },
+        "OBS::native-test-cmocka"
+      ]
+    }
+  },
+  "tests": {
+    "test_encoder_update": {
+      "target": "test_encoder_update",
+      "command": [
+        "${target}"
+      ]
+    }
+  }
+}

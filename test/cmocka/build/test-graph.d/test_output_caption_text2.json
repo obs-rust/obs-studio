@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_output_caption_text2": {
+      "sources": [
+        "test/cmocka/test_output_caption_text2.c"
+      ],
+      "libraries": [
+        "OBS::libobs",
+        "OBS::caption",
+        "OBS::native-test-cmocka",
+        {
+          "name": "OBS::w32-pthreads",
+          "requires": "OS_WINDOWS"
+        },
+        "SIMDe::SIMDe"
+      ],
+      "includes": [
+        "libobs",
+        "deps/libcaption"
+      ]
+    }
+  },
+  "tests": {
+    "test_output_caption_text2": {
+      "target": "test_output_caption_text2",
+      "command": [
+        "${target}"
+      ]
+    }
+  }
+}

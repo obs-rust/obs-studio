@@ -1,0 +1,29 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_encoder_set_audio": {
+      "sources": [
+        "test/cmocka/test_encoder_set_audio.c"
+      ],
+      "libraries": [
+        "OBS::libobs",
+        "OBS::caption",
+        "Uthash::Uthash",
+        "SIMDe::SIMDe",
+        "OBS::native-test-cmocka",
+        {
+          "name": "OBS::w32-pthreads",
+          "requires": "OS_WINDOWS"
+        }
+      ]
+    }
+  },
+  "tests": {
+    "test_encoder_set_audio": {
+      "target": "test_encoder_set_audio",
+      "command": [
+        "${target}"
+      ]
+    }
+  }
+}
