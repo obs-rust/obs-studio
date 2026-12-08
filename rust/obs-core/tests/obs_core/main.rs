@@ -154,6 +154,8 @@ mod module_paths_parity;
 mod module_post_load_parity;
 mod module_register_copy;
 mod module_register_copy_parity;
+mod module_register_encoder;
+mod module_register_encoder_parity;
 mod module_source_rules;
 mod module_source_rules_parity;
 mod module_type_queries;
