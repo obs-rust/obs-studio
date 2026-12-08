@@ -192,7 +192,14 @@ fn raw_video_encoder_starts_its_raw_video_with_its_info() {
     let model = run(Model::new(OBS_ENCODER_VIDEO));
     assert_eq!(
         model.calls,
-        [Type, VideoInfo, GpuAvailable, StartRaw, LoadGroup, SetActive]
+        [
+            Type,
+            VideoInfo,
+            GpuAvailable,
+            StartRaw,
+            LoadGroup,
+            SetActive
+        ]
     );
 }
 
@@ -205,7 +212,14 @@ fn texture_encoder_starts_its_gpu_encode() {
     let model = run(model);
     assert_eq!(
         model.calls,
-        [Type, VideoInfo, GpuAvailable, StartGpu, LoadGroup, SetActive]
+        [
+            Type,
+            VideoInfo,
+            GpuAvailable,
+            StartGpu,
+            LoadGroup,
+            SetActive
+        ]
     );
 }
 
@@ -313,7 +327,10 @@ fn group_restart_after_reset_takes_its_own_divisor() {
 fn single_audio_encoder_group_is_ready_at_once() {
     let model = run(Model::new(OBS_ENCODER_AUDIO).with_group(0, 0, 1));
     assert_eq!(model.ready_entries, 1);
-    assert_eq!(model.group.as_ref().map(|g| (g.lcm, g.started)), Some((1, 1)));
+    assert_eq!(
+        model.group.as_ref().map(|g| (g.lcm, g.started)),
+        Some((1, 1))
+    );
 }
 
 /// A count past the group's size (a stale count) is still ready, and a count

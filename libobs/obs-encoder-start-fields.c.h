@@ -5,11 +5,12 @@
  * keeps the validity checks and their debug lines, the init and callbacks
  * mutexes, the callback search and push, the pause reset, add_connection()
  * and the plugin's request_keyframe(), so no layout is mirrored. Hidden in
- * libobs: not EXPORT. add_connection() and get_callback_idx() stay in
- * obs-encoder.c.h; the two entries for them also serve
+ * libobs: not EXPORT. add_connection() (hidden, obs-output::encoder_add_connection,
+ * #6307) and get_callback_idx() (obs-encoder.c.h) are called as they are;
+ * the two entries for them also serve
  * obs-encoder-start-support.c.h, which lets the original run in the C
  * reference's isolated group. */
-static void add_connection(struct obs_encoder *encoder);
+void add_connection(struct obs_encoder *encoder);
 static inline size_t get_callback_idx(const struct obs_encoder *encoder, encoded_callback_t new_packet, void *param);
 
 bool obs_encoder_start_entry_valid(const obs_encoder_t *encoder);

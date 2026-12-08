@@ -67,6 +67,39 @@ pub trait Encoder {
 
 /// `add_connection(encoder)`.
 pub fn add_connection<E: Encoder>(encoder: &mut E) {
-    let _ = encoder;
-    todo!("add_connection (#6307)")
+    if !crate::encoder_bind::not_audio(encoder.encoder_type()) {
+        encoder.connect_audio();
+    } else {
+        encoder.video_info();
+        if encoder.gpu_encode_available() {
+            encoder.start_gpu_encode();
+        } else {
+            encoder.start_raw_video();
+        }
+    }
+
+    if encoder.load_group() {
+        encoder.lock_group();
+        if crate::encoder_lifecycle::lcm_unset(encoder.divisors_lcm()) {
+            encoder.set_divisors_lcm(1);
+        }
+
+        // The LCM of every divisor is the alignment boundary for a group
+        // reconfigure: a DBR bitrate change makes every encoder of the group
+        // reconfigure on the same frame, the next PTS where all of them have
+        // a frame (the original's comment, shortened).
+        let lcm = encoder.divisors_lcm();
+        let divisor = encoder.frame_rate_divisor();
+        encoder.set_divisors_lcm(crate::encoder_group_reconfig::lcm(lcm, divisor));
+
+        let started = crate::encoder_lifecycle::started_inc(encoder.group_started());
+        encoder.set_group_started(started);
+        let ready = crate::encoder_lifecycle::group_ready(started, encoder.group_encoders());
+        encoder.unlock_group();
+        if ready {
+            encoder.add_ready_group();
+        }
+    }
+
+    encoder.set_active();
 }

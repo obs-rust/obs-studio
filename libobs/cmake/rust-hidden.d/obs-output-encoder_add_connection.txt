@@ -1,0 +1,5 @@
+# obs-encoder-add-connection.c.h (obs-output): obs_encoder_start() runs it
+# when an encoder's first callback is added. Static in the original C;
+# declared next to its callers, not in a public header, so the shim stays
+# hidden.
+add_connection
