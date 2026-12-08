@@ -29,7 +29,7 @@
 #include "libobs/obs-get-main-texture-fields.c.h"
 #include "libobs/obs-get-module-name.c.h"
 #include "libobs/obs-get-output-source-fields.c.h"
-#include "libobs/obs-get-transition-by-uuid.c.h"
+#include "libobs/obs-get-transition-by-uuid-fields.c.h"
 #include "libobs/obs-get-video-fields.c.h"
 #include "libobs/obs-get-video-frame-counts-fields.c.h"
 #include "libobs/obs-hotkey-background-app-id-fields.c.h"
