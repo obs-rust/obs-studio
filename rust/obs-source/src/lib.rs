@@ -452,6 +452,7 @@ pub mod push_to_enable_signal;
 pub mod removed;
 pub mod render_route;
 pub mod replace_missing_file;
+pub mod reset_settings;
 pub mod restore_filters;
 pub mod save_load;
 pub mod set_name;
