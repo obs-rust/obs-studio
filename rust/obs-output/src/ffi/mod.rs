@@ -50,6 +50,7 @@ pub mod encoder_start;
 pub mod encoder_state_queries;
 pub mod encoder_stop;
 pub mod encoder_unbind_video;
+pub mod encoder_update;
 pub mod get_video_conversion;
 pub mod output_active;
 pub mod output_actual_start;

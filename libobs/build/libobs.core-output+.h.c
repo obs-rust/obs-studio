@@ -56,7 +56,7 @@
 #include "libobs/obs-encoder-stop-fields.c.h"
 #include "libobs/obs-encoder-type-info-fields.c.h"
 #include "libobs/obs-encoder-unbind-video-fields.c.h"
-#include "libobs/obs-encoder-update.c.h"
+#include "libobs/obs-encoder-update-fields.c.h"
 #include "libobs/obs-encoder-video-tex-active-fields.c.h"
 #include "libobs/obs-encoder-weak-refs-fields.c.h"
 #include "libobs/obs-encoder.c.h"

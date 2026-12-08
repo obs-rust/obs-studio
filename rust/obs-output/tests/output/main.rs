@@ -104,6 +104,8 @@ mod encoder_stop;
 mod encoder_stop_parity;
 mod encoder_unbind_video;
 mod encoder_unbind_video_parity;
+mod encoder_update;
+mod encoder_update_parity;
 mod interleave;
 mod interleave_parity;
 mod output_active;
