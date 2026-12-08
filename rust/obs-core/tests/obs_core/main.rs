@@ -102,6 +102,7 @@ mod get_main_texture_parity;
 mod get_output_source;
 mod get_output_source_parity;
 mod get_transition_by_uuid;
+mod get_transition_by_uuid_parity;
 mod get_video;
 mod get_video_frame_counts;
 mod get_video_frame_counts_parity;

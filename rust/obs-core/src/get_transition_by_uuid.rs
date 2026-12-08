@@ -22,6 +22,12 @@ pub trait Host {
 
 /// Look up a transition by UUID, retaining one reference on success and
 /// releasing any non-transition lookup reference on failure.
-pub fn get_transition_by_uuid<H: Host>(_host: &mut H, _uuid: H::Uuid) -> Option<H::Source> {
-    todo!("port obs_get_transition_by_uuid")
+pub fn get_transition_by_uuid<H: Host>(host: &mut H, uuid: H::Uuid) -> Option<H::Source> {
+    let source = host.get_source_by_uuid(uuid)?;
+    if host.is_transition(source) {
+        Some(source)
+    } else {
+        host.release_source(source);
+        None
+    }
 }

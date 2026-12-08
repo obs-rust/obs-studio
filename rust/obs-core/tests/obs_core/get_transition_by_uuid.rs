@@ -57,16 +57,14 @@ impl Fixture {
     }
 
     fn lookup_source_directly(&mut self, uuid: &str) -> Option<usize> {
-        let found = self
-            .entries
+        self.entries
             .iter_mut()
             .enumerate()
             .find(|(_, e)| e.in_table && e.uuid == uuid && e.refs > 0)
             .map(|(idx, e)| {
                 e.refs += 1;
                 idx
-            });
-        found
+            })
     }
 
     fn release_owner(&mut self, id: usize) {
