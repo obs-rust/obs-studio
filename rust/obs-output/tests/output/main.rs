@@ -110,6 +110,9 @@ mod output_active;
 mod output_active_parity;
 mod output_actual_start;
 mod output_actual_start_parity;
+mod output_audio;
+mod output_audio_parity;
+
 mod output_begin;
 mod output_begin_parity;
 mod output_can_pause;
