@@ -208,6 +208,7 @@ mod render_route_parity;
 mod replace_missing_file;
 mod replace_missing_file_parity;
 mod reset_settings;
+mod reset_settings_parity;
 mod restore_filters;
 mod restore_filters_parity;
 mod save_load;

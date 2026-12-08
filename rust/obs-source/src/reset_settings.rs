@@ -34,8 +34,11 @@ pub trait Source {
 /// then the caller's settings (NULL included) go through `obs_source_update()`.
 /// The clear comes first even when the caller passes the source's own
 /// settings object, so that call ends with empty settings.
-#[allow(clippy::todo)]
 pub fn reset_settings(source: Option<&impl Source>, log: impl FnOnce(&'static CStr)) {
-    let _ = (source, log);
-    todo!("not yet implemented: #5718 GREEN")
+    let Some(source) = source else {
+        log(c"obs_source_reset_settings");
+        return;
+    };
+    source.clear_settings();
+    source.update();
 }
