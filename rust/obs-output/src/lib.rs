@@ -192,6 +192,7 @@ pub mod encoder_roi;
 pub mod encoder_roi_list;
 pub mod encoder_roi_state;
 pub mod encoder_scaling_enabled;
+pub mod encoder_set_audio;
 pub mod encoder_set_name;
 pub mod encoder_set_preferred_format;
 pub mod encoder_set_video;
