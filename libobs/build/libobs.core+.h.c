@@ -73,6 +73,7 @@
 #include "libobs/obs-module-register-encoder-fields.c.h"
 #include "libobs/obs-module-register-output.c.h"
 #include "libobs/obs-module-register-service-fields.c.h"
+#include "libobs/obs-module-register-source.c.h"
 #include "libobs/obs-module-type-query-fields.c.h"
 #include "libobs/obs-module.c.h"
 #include "libobs/obs-object-id-fields.c.h"
