@@ -1,6 +1,9 @@
 #include "libobs/build/libobs.pch.h"
 
-/* Private helpers remain in the same core-source translation unit. */
+/* obs_scene_reorder_items(), moved verbatim from obs-scene.c.h; Rust since
+ * #5703, the C reference compiles it in its own group. full_lock(),
+ * full_unlock() and signal_reorder() are static in obs-scene.c.h, which
+ * obs-scene-reorder-items-support.c.h hands over there. */
 static inline void full_lock(struct obs_scene *scene);
 static inline void full_unlock(struct obs_scene *scene);
 static inline void signal_reorder(struct obs_scene_item *item);
