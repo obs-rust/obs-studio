@@ -1,6 +1,30 @@
 //! Safe core of `libobs/obs-registry-by-name.c.h`: the public name lookup
 //! shared by `obs_get_output_by_name()`, `obs_get_encoder_by_name()` and
 //! `obs_get_service_by_name()`.
+//!
+//! Under the kind's list mutex (`outputs_mutex`, `encoders_mutex` or
+//! `services_mutex`), the list head (`first_*`) is read. If the head carries
+//! an active uthash table (`first->hh.tbl != NULL`), the name is looked up via
+//! `HASH_FIND_STR`; otherwise the list is walked from its head along each
+//! `next`, skipping private entries (`entry->private`) and stopping at the
+//! first public entry whose `name` matches byte-for-byte (`strcmp`). When a
+//! match is found, the kind's `obs_*_get_ref` (`obs_*_addref_safe_`) is called
+//! under the lock (its return value is discarded, matching C
+//! `get_context_by_name()`). Last, the mutex is unlocked and the matched
+//! handle (or `None`) is returned.
+
+#![deny(
+    clippy::arithmetic_side_effects,
+    clippy::as_conversions,
+    clippy::indexing_slicing,
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::todo,
+    clippy::unimplemented,
+    clippy::unreachable
+)]
+
 use core::ffi::CStr;
 
 /// One registry kind's context list as the name lookup sees it: its list
@@ -44,8 +68,35 @@ pub trait NameRegistry {
 /// Looks up a public entry by exact case-sensitive `name` under the registry's
 /// lock, matching `get_context_by_name()` in `libobs/obs-context-name-lookup.h`.
 pub fn get_context_by_name<R: NameRegistry>(
-    _registry: &mut R,
-    _name: Option<&CStr>,
+    registry: &mut R,
+    name: Option<&CStr>,
 ) -> Option<R::Entry> {
-    todo!("implement registry name lookup")
+    registry.lock();
+
+    let found = match registry.first() {
+        Some(head) if registry.has_hash_table(head) => {
+            name.and_then(|target| registry.hash_find(head, target))
+        }
+        mut current => {
+            let mut matched = None;
+            while let Some(entry) = current {
+                if !registry.is_private(entry)
+                    && let Some(target) = name
+                    && registry.entry_name(entry) == Some(target)
+                {
+                    matched = Some(entry);
+                    break;
+                }
+                current = registry.next(entry);
+            }
+            matched
+        }
+    };
+
+    if let Some(entry) = found {
+        registry.addref_safe(entry);
+    }
+
+    registry.unlock();
+    found
 }
