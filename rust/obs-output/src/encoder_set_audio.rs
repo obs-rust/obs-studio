@@ -43,6 +43,24 @@ pub trait Encoder {
 
 /// `obs_encoder_set_audio(encoder, audio)`.
 pub fn set_audio<E: Encoder>(encoder: &mut E, audio: Option<E::Audio>) {
-    let _ = (encoder, audio, NOT_AUDIO, ACTIVE, audio_timebase, not_audio);
-    todo!("#5653 GREEN")
+    if !encoder.valid() {
+        return;
+    }
+    if not_audio(encoder.kind()) {
+        encoder.warn(NOT_AUDIO);
+        return;
+    }
+    if encoder.active() {
+        encoder.warn(ACTIVE);
+        return;
+    }
+    if let Some(audio) = audio {
+        encoder.set_media(Some(audio));
+        let timebase = audio_timebase(true, encoder.sample_rate(audio));
+        encoder.set_timebase(timebase.num, timebase.den);
+    } else {
+        encoder.set_media(None);
+        let timebase = audio_timebase(false, 0);
+        encoder.set_timebase(timebase.num, timebase.den);
+    }
 }
