@@ -336,3 +336,36 @@ pub unsafe extern "C" fn obs_hotkey_pair_register_frontend(
         data1,
     )
 }
+
+/// Private static entry for fixtures retaining their own pair engine: the
+/// same registration as `obs_hotkey_pair_register_frontend`, under a name a
+/// fixture's definitions can route to without binding the dynamic libobs.
+///
+/// # Safety
+/// As `obs_hotkey_pair_register_frontend`.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn obs_hotkey_pair_register_frontend_request(
+    name0: *const c_char,
+    description0: *const c_char,
+    name1: *const c_char,
+    description1: *const c_char,
+    func0: ActiveCallback,
+    func1: ActiveCallback,
+    data0: *mut c_void,
+    data1: *mut c_void,
+) -> usize {
+    // SAFETY: the caller upholds the public entry's contract.
+    unsafe {
+        obs_hotkey_pair_register_frontend(
+            name0,
+            description0,
+            name1,
+            description1,
+            func0,
+            func1,
+            data0,
+            data1,
+        )
+    }
+}
