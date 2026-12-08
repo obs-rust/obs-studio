@@ -113,6 +113,7 @@ mod latest_input_type_id;
 mod latest_input_type_id_parity;
 mod load_sources;
 mod load_sources_parity;
+mod module_create_disabled;
 mod module_disable_query;
 mod module_disable_query_parity;
 mod module_failure_info;
