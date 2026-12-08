@@ -1,0 +1,1 @@
+obs_register_service_s
