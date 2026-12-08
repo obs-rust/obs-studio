@@ -705,7 +705,7 @@ int main(void) {
                      HAVE_PRIVATE_DAEMON_TEST_OWNER=False, HAVE_PIPEWIRE_CAMERA_TEST_OWNER=False,
                      HAVE_V4L2_VMIC_TEST_OWNER=False, HAVE_PORTAL_TEST_GIO=False)
         facts.update(dict.fromkeys(("OS_LINUX", "UNIX", "HAVE_LIBOBS", "HAVE_LIBOBS_RUST_STATIC",
-                                    "HAVE_HAPPY_EYEBALLS", "HAVE_OBS_OUTPUTS", "HAVE_OBS_FILTERS",
+                                    "HAVE_HAPPY_EYEBALLS", "HAVE_HAPPY_EYEBALLS_C_REFERENCE", "HAVE_OBS_OUTPUTS", "HAVE_OBS_FILTERS",
                                      "HAVE_OBS_ALSA", "HAVE_OBS_PIPEWIRE", "HAVE_OBS_PULSEAUDIO"), True))
 
         def enabled(requirement):

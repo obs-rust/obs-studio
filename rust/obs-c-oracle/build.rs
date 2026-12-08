@@ -796,6 +796,16 @@ fn main() {
         // The libobs implementation files include their precompiled header by
         // its repo-root path ("libobs/build/...", BUILD.md).
         .include(libobs.parent().expect("libobs has a parent"))
+        // happy-eyeballs' PCH includes its public header and the host's
+        // socket/platform header by bare name, as its CMake target does.
+        .include(libobs.with_file_name("shared").join("happy-eyeballs"))
+        .include(
+            libobs
+                .with_file_name("shared")
+                .join("happy-eyeballs")
+                .join("hosts")
+                .join(if windows { "windows" } else { "posix" }),
+        )
         // obs.h (for obs-hevc.c, obs-av1.c and obs-avc.c) needs the CMake-generated obsconfig.h.
         .include("oracle/obsconfig")
         // libobs/util/uthash.h includes <uthash.h>, a system header CMake
@@ -876,6 +886,7 @@ fn main() {
         manifest.join("legacy"),
         manifest.join("vendor"),
         libobs.clone(),
+        libobs.with_file_name("shared").join("happy-eyeballs"),
         libobs.with_file_name("deps").join("w32-pthreads"),
         nvenc_dir.clone(),
         scale_effect_caller.clone(),

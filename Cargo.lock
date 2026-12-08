@@ -608,6 +608,7 @@ dependencies = [
  "obs-core",
  "obs-encoder",
  "obs-graphics",
+ "obs-happy-eyeballs",
  "obs-hotkey",
  "obs-mcp",
  "obs-media-io",
@@ -680,6 +681,20 @@ dependencies = [
  "obs-util",
  "proptest",
  "tempfile",
+]
+
+[[package]]
+name = "obs-happy-eyeballs"
+version = "0.1.0"
+dependencies = [
+ "libc",
+]
+
+[[package]]
+name = "obs-happy-eyeballs-plugin"
+version = "0.1.0"
+dependencies = [
+ "obs-happy-eyeballs",
 ]
 
 [[package]]

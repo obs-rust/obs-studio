@@ -27,7 +27,7 @@ ROOT = Path(__file__).resolve().parent.parent
 import ci_scope
 
 # Where Tier 2 Linux's CMake can import a crate (validate.sh: frontend off).
-CMAKE_INPUTS = ("libobs", "plugins", "test/cmocka", "cmake", "deps")
+CMAKE_INPUTS = ("libobs", "plugins", "test/cmocka", "cmake", "deps", "shared/happy-eyeballs")
 
 
 def lane() -> dict:
