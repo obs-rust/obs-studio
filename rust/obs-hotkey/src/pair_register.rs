@@ -49,3 +49,18 @@ pub fn register<B: Registry<R>, R>(
     let fields = registry.fields(kind, owner);
     registry.register(kind, owner, fields, request)
 }
+
+/// Register a frontend pair (`obs_hotkey_pair_register_frontend`). There is
+/// no owner to check: `registerer` is the frontend's NULL registerer, its
+/// fields (the identity weak helper and no context) come from the same
+/// adapter, and the engine's result (the invalid ID without a core) is
+/// returned unchanged.
+#[allow(clippy::todo)]
+pub fn register_frontend<B: Registry<R>, R>(
+    registry: &mut B,
+    registerer: B::Owner,
+    request: R,
+) -> usize {
+    let _ = (registry, registerer, request);
+    todo!("not yet implemented: #5671 GREEN")
+}
