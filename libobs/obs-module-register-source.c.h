@@ -80,7 +80,7 @@ static size_t copy_size_obs_source_info(size_t size)
 			info->free_type_data(info->type_data);                                     \
 	} while (false)
 
-#define source_warn(format, ...) blog(LOG_WARNING, "obs_register_source: " format, ##__VA_ARGS__)
+#define source_warn(format, ...) blog(LOG_WARNING, "obs_register_source: " format, __VA_ARGS__)
 
 void obs_register_source_s(const struct obs_source_info *info, size_t size)
 {

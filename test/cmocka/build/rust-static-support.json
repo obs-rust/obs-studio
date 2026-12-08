@@ -43,6 +43,7 @@
     "test/cmocka/module-register-encoder-link-support.c",
     "test/cmocka/module-register-output-link-support.c",
     "test/cmocka/module-register-service-link-support.c",
+    "test/cmocka/module-register-source-link-support.c",
     "test/cmocka/output-encoder-getters-link-support.c",
     "test/cmocka/output-get-name-link-support.c",
     "test/cmocka/output-interleave-name-link-support.c",
