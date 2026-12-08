@@ -160,6 +160,8 @@ mod module_register_output;
 mod module_register_output_parity;
 mod module_register_service;
 mod module_register_service_parity;
+mod module_register_source;
+mod module_register_source_parity;
 mod module_source_rules;
 mod module_source_rules_parity;
 mod module_type_queries;
