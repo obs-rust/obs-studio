@@ -28,9 +28,16 @@ pub trait Host {
 /// Look up a scene by name on `canvas`, retaining one reference on success and
 /// releasing any non-scene lookup reference on failure.
 pub fn get_scene_by_name<H: Host>(
-    _host: &mut H,
-    _canvas: H::Canvas,
-    _name: H::Name,
+    host: &mut H,
+    canvas: H::Canvas,
+    name: H::Name,
 ) -> Option<H::Scene> {
-    todo!("port obs_canvas_get_scene_by_name")
+    let source = host.get_source_by_name(canvas, name);
+    match host.scene_from_source(source) {
+        Some(scene) => Some(scene),
+        None => {
+            host.release_source(source);
+            None
+        }
+    }
 }

@@ -11,16 +11,16 @@ enum Kind {
 
 #[derive(Debug, PartialEq, Eq)]
 enum Event {
-    GetSource {
+    Lookup {
         canvas: Option<usize>,
         name: Option<String>,
         returned: Option<usize>,
     },
-    SceneFromSource {
+    FromSource {
         source: Option<usize>,
         returned: Option<usize>,
     },
-    ReleaseSource(Option<usize>),
+    Release(Option<usize>),
 }
 
 struct Entry {
@@ -89,14 +89,16 @@ impl Host for Fixture {
                 .entries
                 .iter_mut()
                 .enumerate()
-                .find(|(_, e)| e.in_table && e.canvas == canvas_id && e.name == target && e.refs > 0)
+                .find(|(_, e)| {
+                    e.in_table && e.canvas == canvas_id && e.name == target && e.refs > 0
+                })
                 .map(|(idx, e)| {
                     e.refs += 1;
                     idx
                 }),
             _ => None,
         };
-        self.events.push(Event::GetSource {
+        self.events.push(Event::Lookup {
             canvas,
             name: name.map(str::to_owned),
             returned: found,
@@ -107,9 +109,11 @@ impl Host for Fixture {
     fn scene_from_source(&mut self, source: Option<Self::Source>) -> Option<Self::Scene> {
         let scene = source.and_then(|id| {
             let entry = &self.entries[id];
-            (entry.kind == Kind::Scene).then_some(entry.scene_id).flatten()
+            (entry.kind == Kind::Scene)
+                .then_some(entry.scene_id)
+                .flatten()
         });
-        self.events.push(Event::SceneFromSource {
+        self.events.push(Event::FromSource {
             source,
             returned: scene,
         });
@@ -117,7 +121,7 @@ impl Host for Fixture {
     }
 
     fn release_source(&mut self, source: Option<Self::Source>) {
-        self.events.push(Event::ReleaseSource(source));
+        self.events.push(Event::Release(source));
         if let Some(id) = source {
             self.release_owner(id);
         }
@@ -197,7 +201,10 @@ fn rejected_group_releases_lookup_reference() {
     assert_eq!(f.entries[group].refs, 1);
 
     for _ in 0..3 {
-        assert_eq!(get_scene_by_name(&mut f, Some(0), Some("lookup group")), None);
+        assert_eq!(
+            get_scene_by_name(&mut f, Some(0), Some("lookup group")),
+            None
+        );
         assert_eq!(f.entries[group].refs, 1);
     }
     assert!(!f.expired(group));
@@ -232,16 +239,16 @@ fn null_canvas_and_null_name_follow_c_call_order() {
     assert_eq!(
         f.events,
         [
-            Event::GetSource {
+            Event::Lookup {
                 canvas: None,
                 name: Some("existing".into()),
                 returned: None,
             },
-            Event::SceneFromSource {
+            Event::FromSource {
                 source: None,
                 returned: None,
             },
-            Event::ReleaseSource(None),
+            Event::Release(None),
         ]
     );
 
@@ -250,16 +257,16 @@ fn null_canvas_and_null_name_follow_c_call_order() {
     assert_eq!(
         f.events,
         [
-            Event::GetSource {
+            Event::Lookup {
                 canvas: Some(0),
                 name: None,
                 returned: None,
             },
-            Event::SceneFromSource {
+            Event::FromSource {
                 source: None,
                 returned: None,
             },
-            Event::ReleaseSource(None),
+            Event::Release(None),
         ]
     );
 }
@@ -275,12 +282,12 @@ fn exact_call_order_on_hit_and_rejection() {
     assert_eq!(
         f.events,
         [
-            Event::GetSource {
+            Event::Lookup {
                 canvas: Some(0),
                 name: Some("s".into()),
                 returned: Some(scene),
             },
-            Event::SceneFromSource {
+            Event::FromSource {
                 source: Some(scene),
                 returned: f.entries[scene].scene_id,
             },
@@ -292,16 +299,16 @@ fn exact_call_order_on_hit_and_rejection() {
     assert_eq!(
         f.events,
         [
-            Event::GetSource {
+            Event::Lookup {
                 canvas: Some(0),
                 name: Some("g".into()),
                 returned: Some(group),
             },
-            Event::SceneFromSource {
+            Event::FromSource {
                 source: Some(group),
                 returned: None,
             },
-            Event::ReleaseSource(Some(group)),
+            Event::Release(Some(group)),
         ]
     );
 }
