@@ -148,6 +148,7 @@ mod item_order_position;
 mod item_order_position_parity;
 mod item_set_order;
 mod item_set_order_parity;
+mod item_set_order_position;
 mod item_visible;
 mod item_visible_parity;
 
