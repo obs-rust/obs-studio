@@ -35,8 +35,17 @@ fn canonical_scene_item_set_order_swap_is_registered() {
         .find("#include \"libobs/obs-scene-item-set-order.c.h\"")
         .unwrap();
     assert!(support < original);
+    // obs_sceneitem_set_order_position() (#5672) shares the group and its
+    // support; members sort by name, so it comes first and declares the
+    // static helpers the support file defines later in the unit.
+    let position = group
+        .find("#include \"libobs/obs-scene-item-set-order-position.c.h\"")
+        .unwrap();
+    assert!(position < support);
     let hybrid = fs::read_to_string(root.join("libobs/build/libobs.core-source+.h.c")).unwrap();
     assert!(!hybrid.contains("#include \"libobs/obs-scene-item-set-order.c.h\""));
+    assert!(!hybrid.contains("#include \"libobs/obs-scene-item-set-order-position.c.h\""));
+    assert!(hybrid.contains("#include \"libobs/obs-scene-item-order-position-fields.c.h\""));
     assert!(!hybrid.contains("#include \"libobs/obs-scene-item-set-order-support.c.h\""));
     // The C-owned seams stay in production groups: the helpers and the full
     // lock in obs-scene.c.h, the set-order and parent adapters beside them,
@@ -53,5 +62,13 @@ fn canonical_scene_item_set_order_swap_is_registered() {
     assert_eq!(
         exports.lines().collect::<Vec<_>>(),
         ["obs_sceneitem_set_order"]
+    );
+    let exports = fs::read_to_string(
+        root.join("libobs/cmake/rust-exports.d/obs-scene-item_set_order_position.txt"),
+    )
+    .unwrap();
+    assert_eq!(
+        exports.lines().collect::<Vec<_>>(),
+        ["obs_sceneitem_set_order_position"]
     );
 }
