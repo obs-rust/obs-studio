@@ -21,6 +21,11 @@ pub trait PruneScene {
 
 /// Prune the scene's removed sources: lock, walk, unlock, then release.
 pub fn prune(scene: &impl PruneScene) {
-    let _ = scene;
-    todo!("#5731 GREEN")
+    let mut removed = Vec::new();
+    scene.lock_video();
+    scene.walk(&mut removed);
+    scene.unlock_video();
+    for item in removed {
+        scene.release(item);
+    }
 }

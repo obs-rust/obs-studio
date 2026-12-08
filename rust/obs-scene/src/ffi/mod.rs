@@ -37,6 +37,7 @@ pub mod scene_insert_group;
 pub mod scene_item_names;
 pub mod scene_item_order;
 pub mod scene_item_transform;
+pub mod scene_prune_sources;
 pub mod scene_render_plan;
 pub mod scene_reorder_items2;
 pub mod scene_size;
