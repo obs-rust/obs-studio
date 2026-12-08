@@ -207,7 +207,8 @@ impl Loader for FakeLoader {
                 .map(|part| String::from_utf8(part.to_vec()).unwrap())
                 .collect::<Vec<_>>()
         });
-        self.events.push(Event::SetErrorFailedModules(parsed.clone()));
+        self.events
+            .push(Event::SetErrorFailedModules(parsed.clone()));
         self.error.failed_modules = parsed;
     }
 

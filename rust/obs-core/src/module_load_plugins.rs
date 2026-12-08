@@ -69,6 +69,15 @@ pub trait Loader {
 /// count and semicolon-split module list, freeing the temporary accumulator
 /// after splitting.
 pub fn load_plugins<L: Loader>(loader: &mut L, info: L::Info, error: L::Error) {
-    let _ = (loader, info, error);
-    todo!("port obs_load_plugins")
+    loader.with_failure(|loader, failure| {
+        let spec = loader.read_info(info);
+        let ext = loader.module_extension();
+        loader.find_and_load(spec, ext, failure);
+        let count = loader.failure_count(failure);
+        loader.set_error_count(error, count);
+        let text = loader.failure_modules_text(failure);
+        let failed = loader.split_failed_modules(text, FAILURE_DELIMITER, INCLUDE_EMPTY_FAILURES);
+        loader.set_error_failed_modules(error, failed);
+        loader.free_failure_modules(failure);
+    });
 }
