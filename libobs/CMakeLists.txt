@@ -204,6 +204,7 @@ set(
   util/profiler.h
   util/profiler.hpp
   util/serializer.h
+  util/spsc-fifo.h
   util/sse-intrin.h
   util/task.h
   util/text-lookup.h

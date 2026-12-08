@@ -15,6 +15,7 @@
 #include "audio-monitoring/monitor-delay.h"
 #include "audio-monitoring/monitor-speaker-layout.h"
 #include "audio-monitoring/monitor-video-sync.h"
+#include "obs-host/monitoring-mix.h"
 #include "media-io/audio-resampler.h"
 #include "util/deque.h"
 #include "util/platform.h"

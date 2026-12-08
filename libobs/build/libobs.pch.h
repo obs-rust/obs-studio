@@ -289,8 +289,10 @@
 #include "obs-source-volume.h"
 #include "obs-source-volume-mul.h"
 
+#include "audio-monitoring/monitoring-mix.h"
 #include "media-io/audio-io.h"
 #include "obs-host/default-monitoring-device.h"
+#include "obs-host/monitoring-mix.h"
 #include "graphics/matrix3.h"
 #include "graphics/vec3.h"
 

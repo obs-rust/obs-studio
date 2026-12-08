@@ -63,7 +63,7 @@ enum obs_module_type_rules_error obs_module_type_rules_output_check(uint32_t fla
 				if (!HAS(RAW_AUDIO2))
 					return OBS_MODULE_TYPE_RULES_NO_RAW_AUDIO2;
 			} else {
-				if (!HAS(RAW_AUDIO))
+				if (!HAS(RAW_AUDIO) && !HAS(RAW_AUDIO_MONITORING))
 					return OBS_MODULE_TYPE_RULES_NO_RAW_AUDIO;
 			}
 		}

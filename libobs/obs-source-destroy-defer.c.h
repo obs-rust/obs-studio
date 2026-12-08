@@ -35,6 +35,8 @@ void obs_source_destroy_defer(struct obs_source *source)
 	blog(LOG_DEBUG, "%ssource '%s' destroyed", source->context.private ? "private " : "", source->context.name);
 
 	audio_monitor_destroy(source->monitor);
+	if (obs->audio.monitoring_mix && source->monitoring_mix_source)
+		monitoring_mix_remove_source(obs->audio.monitoring_mix, source->monitoring_mix_source);
 
 	obs_hotkey_unregister(source->push_to_talk_key);
 	obs_hotkey_unregister(source->push_to_mute_key);

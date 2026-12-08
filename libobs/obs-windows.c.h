@@ -909,6 +909,11 @@ void obs_host_pump_messages(void)
 	}
 }
 
+bool obs_host_monitoring_mix_enabled(void)
+{
+	return true;
+}
+
 /* The obs-host capabilities this host lacks (#1051): no-op headers, built
  * here rather than as unity group members (BUILD.md). */
 #include "libobs/obs-host/noop/default-monitoring-device.hpp"

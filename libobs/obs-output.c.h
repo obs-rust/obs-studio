@@ -920,6 +920,16 @@ static inline void start_video_encoders(struct obs_output *output, encoded_callb
 	}
 }
 
+static void raw_audio_monitoring_callback(void *param, struct audio_data *in)
+{
+	struct obs_output *output = param;
+
+	if (!in || in->frames == 0 || !data_active(output))
+		return;
+
+	output->info.raw_audio_monitoring(output->context.data, in);
+}
+
 static inline void start_raw_audio(obs_output_t *output)
 {
 	if (output->info.raw_audio2) {
@@ -929,9 +939,13 @@ static inline void start_raw_audio(obs_output_t *output)
 						     default_raw_audio_callback, output);
 			}
 		}
-	} else {
+	} else if (output->info.raw_audio) {
 		audio_output_connect(output->audio, get_first_mixer(output), get_audio_conversion(output),
 				     default_raw_audio_callback, output);
+	}
+
+	if (output->info.raw_audio_monitoring && obs->audio.monitoring_mix) {
+		monitoring_mix_output_connect(obs->audio.monitoring_mix, raw_audio_monitoring_callback, output);
 	}
 }
 
@@ -1229,8 +1243,12 @@ static inline void stop_raw_audio(obs_output_t *output)
 				audio_output_disconnect(output->audio, (size_t)idx, default_raw_audio_callback, output);
 			}
 		}
-	} else {
+	} else if (output->info.raw_audio) {
 		audio_output_disconnect(output->audio, get_first_mixer(output), default_raw_audio_callback, output);
+	}
+
+	if (output->info.raw_audio_monitoring && obs->audio.monitoring_mix) {
+		monitoring_mix_output_disconnect(obs->audio.monitoring_mix, raw_audio_monitoring_callback, output);
 	}
 }
 

@@ -59,6 +59,8 @@ uint32_t obs_module_register_output_fields_callbacks(const struct obs_output_inf
 		callbacks |= OBS_MODULE_TYPE_RULES_HAS_RAW_AUDIO;
 	if (REGISTER_OUTPUT_HAS(raw_audio2))
 		callbacks |= OBS_MODULE_TYPE_RULES_HAS_RAW_AUDIO2;
+	if (REGISTER_OUTPUT_HAS(raw_audio_monitoring))
+		callbacks |= OBS_MODULE_TYPE_RULES_HAS_RAW_AUDIO_MONITORING;
 	return callbacks;
 }
 

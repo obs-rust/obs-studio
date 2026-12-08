@@ -111,6 +111,7 @@ pub struct Callbacks {
     pub raw_video: bool,
     pub raw_audio: bool,
     pub raw_audio2: bool,
+    pub raw_audio_monitoring: bool,
     /// Encoders.
     pub encode: bool,
     pub encode_texture: bool,
@@ -135,6 +136,7 @@ impl Callbacks {
             raw_video: bits & HAS_RAW_VIDEO != 0,
             raw_audio: bits & HAS_RAW_AUDIO != 0,
             raw_audio2: bits & HAS_RAW_AUDIO2 != 0,
+            raw_audio_monitoring: bits & HAS_RAW_AUDIO_MONITORING != 0,
             encode: bits & HAS_ENCODE != 0,
             encode_texture: bits & HAS_ENCODE_TEXTURE != 0,
             encode_texture2: bits & HAS_ENCODE_TEXTURE2 != 0,
@@ -218,7 +220,10 @@ pub fn output_check(flags: u32, callbacks: Callbacks) -> Result<(), Broken> {
         if flags & OUTPUT_MULTI_TRACK != 0 {
             need(callbacks.raw_audio2, Broken::NoRawAudio2)?;
         } else {
-            need(callbacks.raw_audio, Broken::NoRawAudio)?;
+            need(
+                callbacks.raw_audio || callbacks.raw_audio_monitoring,
+                Broken::NoRawAudio,
+            )?;
         }
     }
     Ok(())

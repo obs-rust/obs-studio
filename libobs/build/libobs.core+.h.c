@@ -2,6 +2,7 @@
 
 #include "libobs/build/libobs.pch.h"
 
+#include "libobs/audio-monitoring/monitoring-mix.c.h"
 #include "libobs/obs-audio-info-queries-fields.c.h"
 #include "libobs/obs-audio-monitoring-device-fields.c.h"
 #include "libobs/obs-base-effect-fields.c.h"

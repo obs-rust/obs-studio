@@ -1,0 +1,7 @@
+# monitoring-mix.c.h: the low-latency monitoring mix calls these Rust shims
+# inside libobs (audio-monitoring/monitoring-mix.h, no EXPORT).
+obs_monitoring_mix_source_create
+obs_monitoring_mix_source_destroy
+obs_monitoring_mix_source_push
+obs_monitoring_mix_source_mix
+obs_monitoring_mix_clamp

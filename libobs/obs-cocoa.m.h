@@ -877,6 +877,7 @@ void obs_key_to_str(obs_key_t key, struct dstr *str)
 #include "libobs/obs-host/noop/display-clear-workaround.hpp"
 #include "libobs/obs-host/noop/graphics-thread-hooks.hpp"
 #include "libobs/obs-host/noop/module-symbols.hpp"
+#include "libobs/obs-host/noop/monitoring-mix.hpp"
 #include "libobs/obs-host/noop/shared-texture.hpp"
 
 /* File-local macros (BUILD.md): out of the next file in the unity group. */

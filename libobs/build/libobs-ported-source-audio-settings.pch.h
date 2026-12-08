@@ -8,5 +8,6 @@
 
 #pragma once
 
+#include "libobs/audio-monitoring/monitoring-mix.h"
 #include "libobs/obs-internal.h"
 #include "libobs/obs-source-monitoring.h"

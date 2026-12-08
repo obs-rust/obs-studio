@@ -720,6 +720,12 @@ static bool obs_init_audio(struct audio_output_info *ai)
 	audio->monitoring_device_name = bstrdup("Default");
 	audio->monitoring_device_id = bstrdup("default");
 	audio->monitoring_duplicating_source = NULL;
+	if (obs_host_monitoring_mix_enabled()) {
+		audio->monitoring_mix =
+			monitoring_mix_create(ai->samples_per_sec, (uint32_t)get_audio_channels(ai->speakers));
+		if (!audio->monitoring_mix)
+			blog(LOG_ERROR, "Failed to create audio monitoring mix");
+	}
 
 	signal_handler_add(obs->signals, "void deduplication_changed(ptr source)");
 	signal_handler_connect(obs->signals, "deduplication_changed", apply_monitoring_deduplication, NULL);
@@ -758,6 +764,8 @@ static void obs_free_audio(void)
 	da_free(audio->monitors);
 	bfree(audio->monitoring_device_name);
 	bfree(audio->monitoring_device_id);
+	monitoring_mix_destroy(audio->monitoring_mix);
+	audio->monitoring_mix = NULL;
 	deque_free(&audio->tasks);
 	/* Only the mutexes obs_init_audio() actually created; this also runs for
 	 * a core that was never opened (obs_reset_audio2(NULL), #2910). */

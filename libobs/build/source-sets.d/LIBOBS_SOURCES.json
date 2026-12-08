@@ -1,4 +1,5 @@
 [
+  "audio-monitoring/monitoring-mix.h",
   "obs-audio-controls.h",
   "obs-audio-discard.h",
   "obs-audio-min-ts.h",
@@ -41,6 +42,7 @@
   "obs-host/graphics-thread-hooks.h",
   "obs-host/module-paths.h",
   "obs-host/module-symbols.h",
+  "obs-host/monitoring-mix.h",
   "obs-host/shared-texture.h",
   "obs-interaction.h",
   "obs-internal.h",
@@ -150,6 +152,7 @@
   "util/profiler.hpp",
   "util/serializer.h",
   "util/source-profiler.h",
+  "util/spsc-fifo.h",
   "util/sse-intrin.h",
   "util/task.h",
   "util/text-lookup.h",

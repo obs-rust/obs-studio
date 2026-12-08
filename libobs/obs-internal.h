@@ -704,6 +704,7 @@ struct obs_core_audio {
 	struct deque tasks;
 
 	struct obs_source *monitoring_duplicating_source;
+	struct monitoring_mix_data *monitoring_mix;
 
 	/* Set by obs_init_audio() once both mutexes above exist, so
 	 * obs_free_audio() never destroys a fresh, never-opened core (#2910). */
@@ -1560,6 +1561,7 @@ struct obs_source {
 	 * has set it since (#2447) */
 	volatile bool monitor_only_muted;
 	obs_hotkey_pair_id monitor_on_off_key;
+	struct monitoring_mix_source *monitoring_mix_source;
 
 	/* media action queue */
 	DARRAY(struct media_action) media_actions;
