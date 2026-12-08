@@ -71,6 +71,7 @@ pub mod item_private_settings;
 pub mod item_release;
 pub mod item_remove;
 pub mod item_set_visibility;
+pub mod item_set_visible;
 pub mod item_transform;
 pub mod item_ungroup;
 pub mod kind;

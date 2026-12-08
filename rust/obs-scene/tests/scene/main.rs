@@ -49,6 +49,7 @@ mod item_remove;
 mod item_remove_parity;
 mod item_set_visibility;
 mod item_set_visibility_parity;
+mod item_set_visible;
 mod item_transform;
 mod item_transform_parity;
 mod item_ungroup;
