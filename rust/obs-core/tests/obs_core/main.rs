@@ -127,6 +127,7 @@ mod module_load_locale;
 mod module_load_locale_parity;
 mod module_load_metadata;
 mod module_load_metadata_parity;
+mod module_load_plugins;
 mod module_load_rules;
 mod module_load_rules_parity;
 mod module_load_rules_skip;
