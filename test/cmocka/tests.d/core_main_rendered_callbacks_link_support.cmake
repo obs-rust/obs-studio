@@ -1,4 +1,4 @@
-# Legacy fixtures pulling main-rendered shims must link the real private field seam.
+# Legacy fixtures pulling main-render or main-rendered shims must link the real private field seams.
 function(_core_main_rendered_callbacks_link_support)
   get_directory_property(_targets BUILDSYSTEM_TARGETS)
   foreach(_target IN LISTS _targets)

@@ -13,11 +13,11 @@
 pub use crate::tick_callbacks::Registry;
 
 /// Add without deduplicating, while holding the existing C recursive mutex.
-pub fn add<R: Registry>(_registry: &mut R, _entry: R::Entry) {
-    todo!("#6347 GREEN")
+pub fn add<R: Registry>(registry: &mut R, entry: R::Entry) {
+    crate::tick_callbacks::add(registry, entry);
 }
 
 /// Remove the first stored matching pair; missing entries are harmless.
-pub fn remove<R: Registry>(_registry: &mut R, _entry: R::Entry) {
-    todo!("#6347 GREEN")
+pub fn remove<R: Registry>(registry: &mut R, entry: R::Entry) {
+    crate::tick_callbacks::remove(registry, entry);
 }
