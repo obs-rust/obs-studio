@@ -170,6 +170,7 @@ pub mod global_getters;
 pub mod hotkeys_background_status;
 pub mod latest_input_type_id;
 pub mod load_sources;
+pub mod main_rendered_callbacks;
 pub mod module_create_disabled;
 pub mod module_disable_query;
 pub mod module_failure_info;
