@@ -1,6 +1,7 @@
 //! Admission and owner selection for the four object-bound hotkey-pair
-//! registration APIs. The unchanged C pair engine keeps locking, allocation,
-//! weak-owner acquisition, saved bindings, partner IDs and teardown.
+//! registration APIs and the frontend one. The unchanged C pair engine keeps
+//! locking, allocation, weak-owner acquisition, saved bindings, partner IDs
+//! and teardown.
 
 #![deny(
     clippy::arithmetic_side_effects,
@@ -55,12 +56,11 @@ pub fn register<B: Registry<R>, R>(
 /// fields (the identity weak helper and no context) come from the same
 /// adapter, and the engine's result (the invalid ID without a core) is
 /// returned unchanged.
-#[allow(clippy::todo)]
 pub fn register_frontend<B: Registry<R>, R>(
     registry: &mut B,
     registerer: B::Owner,
     request: R,
 ) -> usize {
-    let _ = (registry, registerer, request);
-    todo!("not yet implemented: #5671 GREEN")
+    let fields = registry.fields(Kind::Frontend, registerer);
+    registry.register(Kind::Frontend, registerer, fields, request)
 }

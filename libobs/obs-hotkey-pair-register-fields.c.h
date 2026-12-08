@@ -1,8 +1,9 @@
 #include "libobs/build/libobs.pch.h"
 
 /* Private adapters for the Rust pair registration entry points. Rust checks
- * NULL before calling any owner adapter. The weak-reference helpers are the
- * original ones: the unchanged pair engine calls them once per half. */
+ * NULL before calling any owner adapter; the frontend adapter takes no owner.
+ * The weak-reference helpers are the original ones: the unchanged pair engine
+ * calls them once per half. */
 typedef void *(*obs_hotkey_pair_register_weak_ref)(void *ref);
 
 static void *obs_hotkey_pair_register_weak_encoder(void *ref)
@@ -23,6 +24,13 @@ static void *obs_hotkey_pair_register_weak_service(void *ref)
 static void *obs_hotkey_pair_register_weak_source(void *ref)
 {
 	return obs_source_get_weak_source(ref);
+}
+
+/* The frontend's original identity helper: the engine applies it to the
+ * NULL registerer. */
+static void *obs_hotkey_pair_register_weak_frontend(void *id_)
+{
+	return id_;
 }
 
 void obs_hotkey_pair_register_encoder_fields(obs_encoder_t *owner, obs_hotkey_pair_register_weak_ref *weak_ref,
@@ -59,6 +67,16 @@ void obs_hotkey_pair_register_source_fields(obs_source_t *owner, obs_hotkey_pair
 {
 	*weak_ref = obs_hotkey_pair_register_weak_source;
 	*context = &owner->context;
+}
+
+void obs_hotkey_pair_register_frontend_fields(void *owner, obs_hotkey_pair_register_weak_ref *weak_ref,
+					      struct obs_context_data **context);
+void obs_hotkey_pair_register_frontend_fields(void *owner, obs_hotkey_pair_register_weak_ref *weak_ref,
+					      struct obs_context_data **context)
+{
+	(void)owner;
+	*weak_ref = obs_hotkey_pair_register_weak_frontend;
+	*context = NULL;
 }
 
 /* Narrow call into the unchanged pair engine in obs-hotkey.c.h. */

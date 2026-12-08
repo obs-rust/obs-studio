@@ -181,6 +181,22 @@ fn test_hotkey_pair_register_frontend_unavailable_core() {
     assert!(engine.keys.is_empty() && engine.pairs.is_empty());
 }
 
+// One half's routed callback, as in the C loop.
+fn check_half(engine: &mut Engine, pair: usize, halves: [usize; 2], data: [usize; 2], i: usize) {
+    engine.trigger(halves[i], true);
+    let seen = engine.calls[&data[i]];
+    assert_eq!(seen.calls, 1);
+    assert_eq!(seen.callback, i + 1);
+    assert_eq!(seen.pair, pair);
+    assert_eq!(seen.key, halves[i]);
+    assert!(seen.pressed);
+    let other = engine.calls.get(&data[1 - i]).map_or(0, |c| c.calls);
+    assert_eq!(other, if i == 0 { 0 } else { 2 });
+    engine.trigger(halves[i], false);
+    assert_eq!(engine.calls[&data[i]].calls, 2);
+    assert!(!engine.calls[&data[i]].pressed);
+}
+
 #[test]
 fn test_hotkey_pair_register_frontend_metadata_and_callbacks() {
     let mut engine = Engine::live();
@@ -227,20 +243,8 @@ fn test_hotkey_pair_register_frontend_metadata_and_callbacks() {
     assert_eq!(engine.keys[&halves[0]].partner, halves[1]);
     assert_eq!(engine.keys[&halves[1]].partner, halves[0]);
     engine.rerouting = true;
-    let data = [data0, data1];
-    for i in 0..2 {
-        engine.trigger(halves[i], true);
-        let seen = engine.calls[&data[i]];
-        assert_eq!(seen.calls, 1);
-        assert_eq!(seen.callback, i + 1);
-        assert_eq!(seen.pair, pair);
-        assert_eq!(seen.key, halves[i]);
-        assert!(seen.pressed);
-        let other = engine.calls.get(&data[1 - i]).map_or(0, |c| c.calls);
-        assert_eq!(other, if i == 0 { 0 } else { 2 });
-        engine.trigger(halves[i], false);
-        assert_eq!(engine.calls[&data[i]].calls, 2);
-        assert!(!engine.calls[&data[i]].pressed);
+    for half in 0..2 {
+        check_half(&mut engine, pair, halves, [data0, data1], half);
     }
     engine.rerouting = false;
     assert_eq!(engine.save(pair), [0, 0]);

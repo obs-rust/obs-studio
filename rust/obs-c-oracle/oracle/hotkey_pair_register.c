@@ -1,5 +1,5 @@
-/* The extracted pair registration wrappers and the production field/call
- * adapters over real private owner layouts. Only the unchanged pair engine
+/* The extracted pair registration wrappers (object-bound and frontend) and
+ * the production field/call adapters over real private owner layouts. Only the unchanged pair engine
  * (register_hotkey_pair_internal) and the public weak-reference getters are
  * replaced, by recorders; the engine recorder calls the weak helper once per
  * half, as the real engine does. State is thread-local. */
@@ -7,6 +7,7 @@
 #define obs_hotkey_pair_register_output oracle_obs_hotkey_pair_register_output
 #define obs_hotkey_pair_register_service oracle_obs_hotkey_pair_register_service
 #define obs_hotkey_pair_register_source oracle_obs_hotkey_pair_register_source
+#define obs_hotkey_pair_register_frontend oracle_obs_hotkey_pair_register_frontend
 #include "obs-internal.h"
 #include <stddef.h>
 #include <string.h>
@@ -97,6 +98,7 @@ static obs_hotkey_pair_id pair_test_engine(obs_hotkey_registerer_t type, void *r
 #define register_hotkey_pair_internal pair_test_engine
 #include "hotkey_pair_register_fields.inc"
 #include "hotkey-pair-register.inc"
+#include "hotkey-pair-register-frontend.inc"
 #undef register_hotkey_pair_internal
 #undef obs_service_get_weak_service
 #undef obs_encoder_get_weak_encoder
