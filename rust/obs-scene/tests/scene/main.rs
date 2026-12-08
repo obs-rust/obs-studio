@@ -29,6 +29,8 @@ mod item_defer_update;
 mod item_defer_update_parity;
 mod item_do_transition;
 mod item_do_transition_parity;
+mod item_force_update_transform;
+mod item_force_update_transform_parity;
 mod item_group_add_remove;
 mod item_group_add_remove_parity;
 mod item_id;
