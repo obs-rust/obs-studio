@@ -1,5 +1,7 @@
 /* Tier 3: the unchanged extracted obs_sceneitem_set_order()
- * (libobs/obs-scene-item-set-order.c.h) over the real private layout, and
+ * (libobs/obs-scene-item-set-order.c.h) and obs_sceneitem_set_order_position()
+ * (libobs/obs-scene-item-set-order-position.c.h) over the real private
+ * layout, and
  * the production adapters the Rust shim calls
  * (obs-scene-item-set-order-fields.c.h, defined once, here).
  *
@@ -223,6 +225,20 @@ void oracle_obs_sceneitem_set_order(obs_sceneitem_t *item, enum obs_order_moveme
 #undef obs_scene_get_ref
 #undef obs_sceneitem_set_order
 
+/* The unchanged extracted obs_sceneitem_set_order_position()
+ * (libobs/obs-scene-item-set-order-position.c.h, #5672) over the same
+ * helpers. It asks where to attach by its libobs name, the rule hybrid
+ * libobs ships (obs-scene's item_order). The shim's head read is the real
+ * obs_scene_item_order_position_first() of scene_item_order_position.c. */
+void oracle_obs_sceneitem_set_order_position(obs_sceneitem_t *item, int position);
+#define obs_sceneitem_set_order_position oracle_obs_sceneitem_set_order_position
+#define obs_scene_get_ref sso_scene_get_ref
+#define obs_scene_release sso_scene_release
+#include "scene-item-set-order-position.inc"
+#undef obs_scene_release
+#undef obs_scene_get_ref
+#undef obs_sceneitem_set_order_position
+
 /* The real adapters the shim calls, over the helpers above. */
 #include "scene_item_set_order_fields.inc"
 
@@ -287,19 +303,18 @@ static void sso_run(struct sso_fixture *f, unsigned bits, int movement, sso_fn s
 	memcpy(out->objects, f, sizeof(out->objects));
 }
 
-/* Runs the original and `rust` on the same fixture address. Returns 0 when
+/* Runs `original` and `rust` on the same fixture address. Returns 0 when
  * they match: 1 the call trace (references, lock, detach, attach with its
  * anchor, signal with the parent it read, each with the lock depth), 2 any
  * scene, source or item byte (links, parents and noise), 4 the reference
  * count or lock depth left; 8 when the original itself leaves the lock held
  * or a reference taken. */
-unsigned oracle_scene_item_set_order_probe(unsigned bits, int movement, sso_fn rust);
-unsigned oracle_scene_item_set_order_probe(unsigned bits, int movement, sso_fn rust)
+static unsigned sso_compare(unsigned bits, int arg, sso_fn original, sso_fn rust)
 {
 	static _Thread_local struct sso_fixture fixture;
 	struct sso_run expected, actual;
-	sso_run(&fixture, bits, movement, sso_original, &expected);
-	sso_run(&fixture, bits, movement, rust, &actual);
+	sso_run(&fixture, bits, arg, original, &expected);
+	sso_run(&fixture, bits, arg, rust, &actual);
 	unsigned result = 0;
 	if (expected.count != actual.count || memcmp(expected.events, actual.events, sizeof(expected.events)))
 		result |= 1;
@@ -313,17 +328,29 @@ unsigned oracle_scene_item_set_order_probe(unsigned bits, int movement, sso_fn r
 	return result;
 }
 
-/* The original's result on the bits' fixture: the list from first_item up
+/* sso_compare() for obs_sceneitem_set_order(). */
+unsigned oracle_scene_item_set_order_probe(unsigned bits, int movement, sso_fn rust);
+unsigned oracle_scene_item_set_order_probe(unsigned bits, int movement, sso_fn rust)
+{
+	return sso_compare(bits, movement, sso_original, rust);
+}
+
+/* sso_compare() for obs_sceneitem_set_order_position(). */
+unsigned oracle_scene_item_set_order_position_probe(unsigned bits, int position, sso_fn rust);
+unsigned oracle_scene_item_set_order_position_probe(unsigned bits, int position, sso_fn rust)
+{
+	return sso_compare(bits, position, oracle_obs_sceneitem_set_order_position, rust);
+}
+
+/* `original`'s result on the bits' fixture: the list from first_item up
  * as item indexes (SSO_ID_OTHER past the end, after 7 steps a cycle), and
  * the number of signals and of trace events. Returns the list length. */
-size_t oracle_scene_item_set_order_list(unsigned bits, int movement, uint8_t order[SSO_ITEMS + 1], unsigned *signals,
-					unsigned *events);
-size_t oracle_scene_item_set_order_list(unsigned bits, int movement, uint8_t order[SSO_ITEMS + 1], unsigned *signals,
-					unsigned *events)
+static size_t sso_list(unsigned bits, int arg, sso_fn original, uint8_t order[SSO_ITEMS + 1], unsigned *signals,
+		       unsigned *events)
 {
 	static _Thread_local struct sso_fixture fixture;
 	struct sso_run run;
-	sso_run(&fixture, bits, movement, sso_original, &run);
+	sso_run(&fixture, bits, arg, original, &run);
 	size_t length = 0;
 	for (struct obs_scene_item *item = fixture.scene.first_item; item && length <= SSO_ITEMS; item = item->next)
 		order[length++] = (uint8_t)sso_item_id(&fixture, item);
@@ -333,6 +360,22 @@ size_t oracle_scene_item_set_order_list(unsigned bits, int movement, uint8_t ord
 			(*signals)++;
 	*events = run.count;
 	return length;
+}
+
+size_t oracle_scene_item_set_order_list(unsigned bits, int movement, uint8_t order[SSO_ITEMS + 1], unsigned *signals,
+					unsigned *events);
+size_t oracle_scene_item_set_order_list(unsigned bits, int movement, uint8_t order[SSO_ITEMS + 1], unsigned *signals,
+					unsigned *events)
+{
+	return sso_list(bits, movement, sso_original, order, signals, events);
+}
+
+size_t oracle_scene_item_set_order_position_list(unsigned bits, int position, uint8_t order[SSO_ITEMS + 1],
+						 unsigned *signals, unsigned *events);
+size_t oracle_scene_item_set_order_position_list(unsigned bits, int position, uint8_t order[SSO_ITEMS + 1],
+						 unsigned *signals, unsigned *events)
+{
+	return sso_list(bits, position, oracle_obs_sceneitem_set_order_position, order, signals, events);
 }
 
 /* Real header size of the movement argument. */

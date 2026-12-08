@@ -24,7 +24,7 @@ unsafe extern "C" {
 
 type Handle = NonNull<c_void>;
 
-struct Live;
+pub(crate) struct Live;
 
 impl SetOrderScene for Live {
     type Item = Handle;

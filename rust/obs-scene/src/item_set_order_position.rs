@@ -9,6 +9,7 @@
 //! [`crate::item_order::position`], the rule the C asks through
 //! `obs_scene_item_order_position()`.
 
+use crate::item_order::{Position, position as order_position};
 use crate::item_set_order::SetOrderScene;
 
 /// The scene list of [`SetOrderScene`] and its head.
@@ -17,11 +18,49 @@ pub trait SetOrderPositionScene: SetOrderScene {
     fn first(&mut self, scene: Self::Scene) -> Option<Self::Item>;
 }
 
-/// `obs_sceneitem_set_order_position()`.
+/// `obs_sceneitem_set_order_position()`. A NULL item (`None`) or one whose
+/// parent gives no reference returns before any lock. Under the full lock
+/// the item is detached, the scene's first item read, and the item attached
+/// again at the bottom ([`Position::Bottom`]: position 0 or an otherwise
+/// empty scene) or after the item `steps` links above the first, the walk
+/// stopping at the last item. Then the lock is released, `reorder`
+/// signalled and the reference released. Position 1 and every negative
+/// position attach right after the first item (characterized, not
+/// endorsed).
 pub fn set_order_position<S: SetOrderPositionScene>(
-    _scene_list: &mut S,
-    _item: Option<S::Item>,
-    _position: i32,
+    scene_list: &mut S,
+    item: Option<S::Item>,
+    position: i32,
 ) {
-    todo!("RED: obs_sceneitem_set_order_position")
+    let Some(item) = item else {
+        return;
+    };
+    let Some(scene) = scene_list.parent_ref(item) else {
+        return;
+    };
+
+    scene_list.lock(scene);
+
+    scene_list.detach(item);
+
+    let first = scene_list.first(scene);
+    let after = match order_position(position, first.is_some()) {
+        Position::Bottom => None,
+        // `first` is Some here: an empty scene is the bottom.
+        Position::After { steps } => first.map(|mut after| {
+            for _ in 0..steps {
+                match scene_list.next(after) {
+                    Some(next) => after = next,
+                    None => break,
+                }
+            }
+            after
+        }),
+    };
+    scene_list.attach(scene, item, after);
+
+    scene_list.unlock(scene);
+
+    scene_list.signal_reorder(item);
+    scene_list.release(scene);
 }

@@ -1,8 +1,8 @@
 #include "libobs/build/libobs.pch.h"
 
 /* For the isolated C reference only: the helpers the original
- * obs_sceneitem_set_order() calls are static in obs-scene.c.h, another unity
- * group, so they forward to the live non-EXPORT wrapper and adapters
+ * obs_sceneitem_set_order() and obs_sceneitem_set_order_position() call are
+ * static in obs-scene.c.h, another unity group, so they forward to the live non-EXPORT wrapper and adapters
  * (obs-scene.c.h, obs-scene-item-set-order-fields.c.h) that run the same
  * helpers there. */
 void obs_scene_atomic_full_lock(obs_scene_t *scene);
