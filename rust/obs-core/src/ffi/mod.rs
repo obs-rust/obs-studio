@@ -76,6 +76,7 @@ pub mod module_paths;
 pub mod module_post_load;
 pub mod module_register_copy;
 pub mod module_register_encoder;
+pub mod module_register_output;
 pub mod module_register_service;
 pub mod module_source_rules;
 pub mod module_type_queries;

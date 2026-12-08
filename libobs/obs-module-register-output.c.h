@@ -64,7 +64,7 @@ static size_t copy_size_obs_output_info(size_t size)
 			callbacks |= OBS_MODULE_TYPE_RULES_HAS_##bit; \
 	} while (false)
 
-#define output_warn(format, ...) blog(LOG_WARNING, "obs_register_output: " format, ##__VA_ARGS__)
+#define output_warn(format, ...) blog(LOG_WARNING, "obs_register_output: " format, __VA_ARGS__)
 
 void obs_register_output_s(const struct obs_output_info *info, size_t size)
 {
