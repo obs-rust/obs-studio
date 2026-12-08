@@ -113,9 +113,7 @@ pub trait Registrar {
 }
 
 /// `obs_register_encoder_s(info, size)`, in the C's order.
-#[allow(clippy::todo, unreachable_code)]
 pub fn register_encoder<R: Registrar>(registrar: &mut R) {
-    todo!("#6331 GREEN");
     if registrar.exists() {
         refuse(registrar, Refusal::Duplicate);
         return;

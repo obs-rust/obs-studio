@@ -247,8 +247,7 @@ static const char *const mre_other_ids[] = {"other_a", "other_b", "other_c"};
 
 /* Runs one side and leaves its type list for the comparison; the caller
  * frees it with mre_clear(). */
-static void mre_run(mre_fn fn, const struct oracle_mre_case *c, struct mre_fixture *f,
-		    struct oracle_mre_outcome *out)
+static void mre_run(mre_fn fn, const struct oracle_mre_case *c, struct mre_fixture *f, struct oracle_mre_outcome *out)
 {
 	memset(f, 0, sizeof(*f));
 	f->c = c;
@@ -276,7 +275,7 @@ static void mre_run(mre_fn fn, const struct oracle_mre_case *c, struct mre_fixtu
 	for (size_t i = 0; i < f->module.encoders.num; i++) {
 		mre_current = f;
 		mre_append(f->module.encoders.array[i] && strcmp(f->module.encoders.array[i], c->id) == 0 ? "M=id\n"
-													   : "M!=id\n");
+													  : "M!=id\n");
 	}
 	memcpy(out->trace, f->trace, sizeof(out->trace));
 	mre_current = NULL;
