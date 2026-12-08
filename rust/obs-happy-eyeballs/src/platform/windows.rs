@@ -127,8 +127,58 @@ unsafe extern "system" {
         result: *mut *mut AddrInfo,
     ) -> c_int;
     fn freeaddrinfo(info: *mut AddrInfo);
-    fn gai_strerrorA(code: c_int) -> *const c_char;
     fn gethostbyname(name: *const c_char) -> *mut c_void;
+}
+
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn FormatMessageA(
+        flags: u32,
+        source: *const c_void,
+        message_id: u32,
+        language_id: u32,
+        buffer: *mut c_char,
+        size: u32,
+        arguments: *mut c_void,
+    ) -> u32;
+}
+
+const FORMAT_MESSAGE_FROM_SYSTEM: u32 = 0x1000;
+const FORMAT_MESSAGE_IGNORE_INSERTS: u32 = 0x0200;
+const FORMAT_MESSAGE_MAX_WIDTH_MASK: u32 = 0x00ff;
+/// `MAKELANGID(LANG_NEUTRAL, SUBLANG_DEFAULT)`.
+const LANG_NEUTRAL_SUBLANG_DEFAULT: u32 = 0x0400;
+/// `GAI_STRERROR_BUFFER_SIZE`.
+const GAI_STRERROR_BUFFER_SIZE: usize = 1024;
+
+/// `gai_strerrorA()`. The Windows SDK has no such export: it is a
+/// `WS2TCPIP_INLINE` in `ws2tcpip.h` that formats the system message into a
+/// static buffer, so it is done here the same way, into an owned one (#6333).
+fn gai_strerror(code: c_int) -> String {
+    let mut buffer = [0 as c_char; GAI_STRERROR_BUFFER_SIZE + 1];
+    // SAFETY: the buffer holds GAI_STRERROR_BUFFER_SIZE + 1 bytes and is
+    // given as GAI_STRERROR_BUFFER_SIZE, as the SDK inline does, so the
+    // result stays NUL-terminated; no inserts are read.
+    let length = unsafe {
+        FormatMessageA(
+            FORMAT_MESSAGE_FROM_SYSTEM
+                | FORMAT_MESSAGE_IGNORE_INSERTS
+                | FORMAT_MESSAGE_MAX_WIDTH_MASK,
+            ptr::null(),
+            code as u32,
+            LANG_NEUTRAL_SUBLANG_DEFAULT,
+            buffer.as_mut_ptr(),
+            GAI_STRERROR_BUFFER_SIZE as u32,
+            ptr::null_mut(),
+        )
+    };
+    if length == 0 {
+        return String::new();
+    }
+    // SAFETY: FormatMessageA wrote a NUL-terminated string into the buffer.
+    unsafe { CStr::from_ptr(buffer.as_ptr()) }
+        .to_string_lossy()
+        .into_owned()
 }
 
 /// A Winsock socket that closes on drop. The C API's winner is leaked so the
@@ -341,10 +391,7 @@ pub fn resolve(
         )
     };
     if code != 0 {
-        // SAFETY: gai_strerrorA returns a static NUL-terminated string.
-        let message = unsafe { CStr::from_ptr(gai_strerrorA(code)) }
-            .to_string_lossy()
-            .into_owned();
+        let message = gai_strerror(code);
         return Err(ResolveError { code, message });
     }
 
