@@ -18,6 +18,8 @@ mod effect_parser_compile;
 mod effect_parser_compile_parity;
 mod effect_parser_entry;
 mod effect_parser_entry_parity;
+mod effect_parser_funcs;
+mod effect_parser_funcs_parity;
 mod effect_parser_lifecycle;
 mod effect_parser_params;
 mod effect_parser_params_parity;

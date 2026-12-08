@@ -170,6 +170,20 @@
       "FFmpeg::avutil"
     ]
   },
+  "test_effect_parser_funcs_rust": {
+    "sources": [
+      "libobs/build/libobs.image-decode-adapter+.h.c"
+    ],
+    "includes": [
+      ".",
+      "libobs"
+    ],
+    "libraries": [
+      "FFmpeg::avcodec",
+      "FFmpeg::avformat",
+      "FFmpeg::avutil"
+    ]
+  },
   "test_effect_parser_lifecycle_rust": {
     "sources": [
       "libobs/build/libobs.image-decode-adapter+.h.c"
