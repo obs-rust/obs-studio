@@ -29,6 +29,8 @@ mod canvas_draw;
 mod canvas_draw_parity;
 mod canvas_flags_getter;
 mod canvas_flags_getter_parity;
+mod canvas_get_scene_by_name;
+mod canvas_get_scene_by_name_parity;
 mod canvas_lifecycle;
 mod canvas_lifecycle_parity;
 mod canvas_move;
