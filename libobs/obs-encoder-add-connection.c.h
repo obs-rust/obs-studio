@@ -3,7 +3,9 @@
 /* add_connection(), the connect obs_encoder_start() runs when the first
  * callback is added (#6307). get_audio_info(), get_video_info(),
  * gpu_encode_available(), receive_audio() and receive_video() stay in
- * obs-encoder.c.h, later in the unit. */
+ * obs-encoder.c.h, later in the unit. Not static: hybrid libobs has the
+ * hidden Rust export (obs-output::encoder_add_connection) instead, and the C
+ * reference builds this original in its own group. */
 #define set_encoder_active(encoder, val) os_atomic_set_bool(&encoder->active, val)
 
 static inline void get_audio_info(const struct obs_encoder *encoder, struct audio_convert_info *info);
@@ -12,7 +14,8 @@ static inline bool gpu_encode_available(const struct obs_encoder *encoder);
 void receive_audio(void *param, size_t mix_idx, struct audio_data *in);
 void receive_video(void *param, struct video_data *frame);
 
-static void add_connection(struct obs_encoder *encoder)
+void add_connection(struct obs_encoder *encoder);
+void add_connection(struct obs_encoder *encoder)
 {
 	if (!obs_encoder_bind_not_audio((int)encoder->info.type)) {
 		struct audio_convert_info audio_info = {0};
