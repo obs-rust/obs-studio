@@ -38,7 +38,7 @@ fn canonical_happy_eyeballs_is_registered() {
     }
 
     let cmake = fs::read_to_string(root.join("shared/happy-eyeballs/CMakeLists.txt")).unwrap();
-    assert!(cmake.contains("add_library(happy-eyeballs-c-reference OBJECT)"));
+    assert!(cmake.contains("add_library(happy-eyeballs-c-reference STATIC)"));
     assert!(cmake.contains("CRATES obs-happy-eyeballs-plugin"));
     assert!(cmake.contains(
         "target_link_libraries(happy-eyeballs INTERFACE obs_happy_eyeballs_plugin-static)"

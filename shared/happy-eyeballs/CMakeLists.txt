@@ -1,10 +1,13 @@
 cmake_minimum_required(VERSION 3.28...3.30)
 
-# The original C object library stays the explicit reference and the temporary
-# OBS_LIBOBS_BACKEND=C implementation. The hybrid backend links the Rust
-# staticlib through the OBS::happy-eyeballs interface below; the unchanged
-# tests use the same interface, so they exercise whichever backend is built.
-add_library(happy-eyeballs-c-reference OBJECT)
+# The original C static library stays the explicit reference and the temporary
+# OBS_LIBOBS_BACKEND=C implementation. A STATIC target (rather than OBJECT +
+# $<TARGET_OBJECTS:>) archives only the compiled object so CMake never places
+# cmake_pch.h.pch on a consumer's link line (which makes cross clang invoke
+# dsymutil on macOS). The hybrid backend links the Rust staticlib through the
+# OBS::happy-eyeballs interface below; the unchanged tests use the same
+# interface, so they exercise whichever backend is built.
+add_library(happy-eyeballs-c-reference STATIC)
 add_library(OBS::happy-eyeballs-c-reference ALIAS happy-eyeballs-c-reference)
 
 target_sources(
@@ -62,10 +65,5 @@ if(OBS_LIBOBS_BACKEND STREQUAL HYBRID)
     target_link_options(happy-eyeballs INTERFACE "LINKER:--exclude-libs,ALL")
   endif()
 else()
-  # An OBJECT library's objects do not propagate through an INTERFACE link:
-  # CMake only forwards `$<TARGET_OBJECTS:>` (a consumer of this interface
-  # linked with "undefined reference" to every happy_eyeballs_*). Name the
-  # objects explicitly; the interface above already carries the include
-  # directories and `OBS::libobs` the consumers need.
-  target_link_libraries(happy-eyeballs INTERFACE $<TARGET_OBJECTS:happy-eyeballs-c-reference>)
+  target_link_libraries(happy-eyeballs INTERFACE happy-eyeballs-c-reference)
 endif()
