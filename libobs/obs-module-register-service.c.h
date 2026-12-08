@@ -61,7 +61,7 @@ static size_t copy_size_obs_service_info(size_t size)
 			callbacks |= OBS_MODULE_TYPE_RULES_HAS_##bit; \
 	} while (false)
 
-#define service_warn(format, ...) blog(LOG_WARNING, "obs_register_service: " format, ##__VA_ARGS__)
+#define service_warn(format, ...) blog(LOG_WARNING, "obs_register_service: " format, __VA_ARGS__)
 
 void obs_register_service_s(const struct obs_service_info *info, size_t size)
 {
