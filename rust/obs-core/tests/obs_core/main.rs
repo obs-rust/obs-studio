@@ -178,6 +178,7 @@ mod raw_audio_remove;
 mod raw_audio_remove_parity;
 mod raw_video_callbacks;
 mod raw_video_callbacks_parity;
+mod registry_by_name;
 mod render_canvas_texture;
 mod render_canvas_texture_parity;
 mod reset_audio;
