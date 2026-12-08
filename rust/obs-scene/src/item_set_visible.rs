@@ -16,8 +16,12 @@ pub trait GroupChild {
 /// The group enumeration callback: only a child that is currently visible
 /// gets the transition; a NULL child is skipped. Enumeration always continues.
 pub fn transition_child(child: Option<&mut impl GroupChild>, visible: bool) -> bool {
-    let _ = (child, visible);
-    todo!("RED: obs_sceneitem_set_visible group child transition")
+    if let Some(child) = child
+        && child.visible()
+    {
+        child.do_transition(visible);
+    }
+    true
 }
 
 /// Native operations on a live item, without borrowing its private layout.
@@ -58,6 +62,27 @@ pub trait VisibleItem {
 /// gives the reference back and returns false with the requested visibility
 /// already stored and no signal (characterized, not endorsed).
 pub fn set_visible(item: Option<&mut impl VisibleItem>, visible: bool) -> bool {
-    let _ = (item, visible);
-    todo!("RED: obs_sceneitem_set_visible")
+    let Some(item) = item else {
+        return false;
+    };
+    let timestamp = item.now();
+    if item.user_visible() == visible || !item.has_parent() {
+        return false;
+    }
+    item.do_transition(visible);
+    if item.is_group() {
+        item.transition_group_children(visible);
+    }
+    item.set_user_visible(visible);
+    if visible && item.take_active_ref() && !item.add_active_child() {
+        item.dec_active_refs();
+        return false;
+    }
+    item.signal_visible(visible);
+    if item.has_audio() {
+        item.push_audio_action(visible, timestamp);
+    } else {
+        item.set_visibility(visible);
+    }
+    true
 }
