@@ -332,7 +332,7 @@ proptest! {
         has_free in any::<bool>(),
         preprotocols in 0u8..4,
         flags in prop_oneof![0u32..(1 << 7), any::<u32>()],
-        callbacks in 0u32..=ALL,
+        callbacks in prop_oneof![0u32..=ALL, (0u32..=ALL).prop_map(|c| c | BASE | PROTOCOLS)],
         protocols in proptest::collection::vec(
             prop_oneof![Just(b';'), Just(b'R'), Just(b'T'), Just(b'S')], 0..PROTOCOLS_MAX - 1),
         size_pick in 0u8..4,

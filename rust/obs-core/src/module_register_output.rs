@@ -130,6 +130,51 @@ pub trait Registrar {
 
 /// `obs_register_output_s(info, size)`, in the C's order.
 pub fn register_output<R: Registrar>(registrar: &mut R) {
-    let _ = (registrar, OUTPUT_SERVICE);
-    todo!("#6339 GREEN")
+    if registrar.exists() {
+        refuse(registrar, Refusal::Duplicate);
+        return;
+    }
+
+    let callbacks = registrar.callbacks();
+    let flags = registrar.flags();
+    if let Err(broken) = crate::module_type_rules::output_check(flags, callbacks) {
+        if let Some(refusal) = refusal(broken) {
+            registrar.log(refusal);
+        }
+        registrar.free_type_data();
+        return;
+    }
+
+    match registrar.gate() {
+        Gate::OutsideLoad => {
+            registrar.log(Refusal::OutsideLoad);
+            return;
+        }
+        Gate::TooLarge => {
+            refuse(registrar, Refusal::TooLarge);
+            return;
+        }
+        Gate::Copy => {}
+    }
+
+    registrar.push();
+
+    if flags & OUTPUT_SERVICE != 0 {
+        let protocols = registrar.protocols();
+        for protocol in split_protocols(&protocols) {
+            if !registrar.protocol_listed(protocol) {
+                registrar.add_protocol(protocol);
+            }
+        }
+    }
+
+    if registrar.loading() {
+        registrar.record();
+    }
+}
+
+/// Log the refusal, then free the caller's type data (`goto error`).
+fn refuse<R: Registrar>(registrar: &mut R, refusal: Refusal) {
+    registrar.log(refusal);
+    registrar.free_type_data();
 }

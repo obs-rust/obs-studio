@@ -126,8 +126,8 @@ void obs_module_register_output_fields_record(const struct obs_output_info *info
 void obs_module_register_output_fields_free_type_data(const struct obs_output_info *info, size_t size);
 void obs_module_register_output_fields_free_type_data(const struct obs_output_info *info, size_t size)
 {
-	if (REGISTER_OUTPUT_FIELD_WHOLE(type_data) && REGISTER_OUTPUT_FIELD_WHOLE(free_type_data) &&
-	    info->type_data && info->free_type_data)
+	if (REGISTER_OUTPUT_FIELD_WHOLE(type_data) && REGISTER_OUTPUT_FIELD_WHOLE(free_type_data) && info->type_data &&
+	    info->free_type_data)
 		info->free_type_data(info->type_data);
 }
 

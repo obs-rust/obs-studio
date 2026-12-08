@@ -329,7 +329,7 @@ proptest! {
     #[test]
     fn one_outcome_per_registration(
         exists in any::<bool>(),
-        bits in any::<u32>(),
+        bits in prop_oneof![any::<u32>(), any::<u32>().prop_map(|b| b | 0x3ff)],
         flags in any::<u32>(),
         gate in gate_strategy(),
         protocols in proptest::collection::vec(prop_oneof![Just(b';'), Just(b'a'), Just(b'b')], 0..8),

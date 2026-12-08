@@ -185,13 +185,7 @@ impl<C: Calls> Registrar for Bridge<C> {
             Refusal::Duplicate | Refusal::Required(_) => {
                 // SAFETY: `info` is the caller's valid structure; the id is
                 // passed to `%s` as the C passes it.
-                unsafe {
-                    C::log_id(
-                        level,
-                        text,
-                        obs_module_register_output_fields_id(self.info),
-                    )
-                }
+                unsafe { C::log_id(level, text, obs_module_register_output_fields_id(self.info)) }
             }
         }
     }
