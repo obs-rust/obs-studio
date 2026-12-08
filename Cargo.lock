@@ -504,6 +504,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "obs-asio"
+version = "0.1.0"
+dependencies = [
+ "obs-audio-monitoring",
+]
+
+[[package]]
 name = "obs-audio-controls"
 version = "0.1.0"
 dependencies = [
@@ -601,6 +608,7 @@ dependencies = [
  "flate2",
  "foldhash",
  "libc",
+ "obs-asio",
  "obs-audio-controls",
  "obs-audio-monitoring",
  "obs-c-oracle",

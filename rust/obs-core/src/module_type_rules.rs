@@ -93,6 +93,8 @@ pub const HAS_ENCODE_TEXTURE2: u32 = 1 << 12;
 pub const HAS_GET_FRAME_SIZE: u32 = 1 << 13;
 /// `OBS_MODULE_TYPE_RULES_HAS_GET_PROTOCOL`.
 pub const HAS_GET_PROTOCOL: u32 = 1 << 14;
+/// `OBS_MODULE_TYPE_RULES_HAS_RAW_AUDIO_MONITORING`.
+pub const HAS_RAW_AUDIO_MONITORING: u32 = 1 << 15;
 
 /// The callbacks `HAS_VAL()` found: set, and whole inside the caller's
 /// size. Each rule reads only those of its type.

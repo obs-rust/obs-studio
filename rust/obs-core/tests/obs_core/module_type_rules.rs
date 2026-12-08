@@ -23,9 +23,9 @@ use obs_core::module_type_rules::{
     Broken, CAP_PASS_TEXTURE, CAP_SCALING, Callbacks, ENCODER_AUDIO, ENCODER_VIDEO, HAS_CREATE,
     HAS_DESTROY, HAS_ENCODE, HAS_ENCODE_TEXTURE, HAS_ENCODE_TEXTURE2, HAS_ENCODED_PACKET,
     HAS_GET_FRAME_SIZE, HAS_GET_NAME, HAS_GET_PROTOCOL, HAS_PROTOCOLS, HAS_RAW_AUDIO,
-    HAS_RAW_AUDIO2, HAS_RAW_VIDEO, HAS_START, HAS_STOP, OUTPUT_AUDIO, OUTPUT_ENCODED,
-    OUTPUT_MULTI_TRACK, OUTPUT_SERVICE, OUTPUT_VIDEO, encoder_check, output_check, protocol_listed,
-    service_check,
+    HAS_RAW_AUDIO_MONITORING, HAS_RAW_AUDIO2, HAS_RAW_VIDEO, HAS_START, HAS_STOP, OUTPUT_AUDIO,
+    OUTPUT_ENCODED, OUTPUT_MULTI_TRACK, OUTPUT_SERVICE, OUTPUT_VIDEO, encoder_check, output_check,
+    protocol_listed, service_check,
 };
 use proptest::prelude::*;
 
@@ -1522,4 +1522,11 @@ proptest! {
         let want = list.contains(&protocol);
         prop_assert_eq!(protocol_listed(&protocol, list.iter().map(Vec::as_slice)), want);
     }
+}
+
+#[test]
+fn output_accepts_raw_audio_monitoring_without_raw_audio() {
+    let base = HAS_GET_NAME | HAS_CREATE | HAS_DESTROY | HAS_START | HAS_STOP;
+    assert_eq!(out(OUT_A, base | HAS_RAW_AUDIO_MONITORING), Ok(()));
+    assert_eq!(out(OUT_A, base), Err(Broken::NoRawAudio));
 }
