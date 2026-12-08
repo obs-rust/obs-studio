@@ -33,8 +33,10 @@ pub trait DisabledModuleEnv {
     type LoadState: Copy;
 
     /// Allocate a zero-initialized `struct obs_module` draft for the duration of
-    /// `body` and return `body`'s result.
-    fn with_zeroed_draft<R>(&mut self, body: impl FnOnce(&mut Self, Self::Draft) -> R) -> R;
+    /// `body`.
+    fn with_zeroed_draft<F>(&mut self, body: F)
+    where
+        F: FnOnce(&mut Self, Self::Draft);
 
     /// Duplicate an input string with `bstrdup` (returns NULL for NULL input).
     fn dup_string(&mut self, value: Self::Path) -> Self::OwnedStr;
@@ -100,6 +102,29 @@ pub fn create_disabled_module<E: DisabledModuleEnv>(
     data_path: E::Path,
     state: E::LoadState,
 ) -> bool {
-    let _ = (env, out, path, data_path, state);
-    todo!("port obs_create_disabled_module")
+    env.with_zeroed_draft(|env, draft| {
+        let bin_path = env.dup_string(path);
+        env.set_bin_path(draft, bin_path);
+        let file = env.file_name(bin_path);
+        env.set_file(draft, file);
+        let mod_name = env.module_name(file);
+        env.set_mod_name(draft, mod_name);
+        let owned_data_path = env.dup_string(data_path);
+        env.set_data_path(draft, owned_data_path);
+        let prev = env.first_disabled_module();
+        env.set_next(draft, prev);
+        env.set_load_state(draft, state);
+
+        env.init_sources(draft);
+        env.init_outputs(draft);
+        env.init_encoders(draft);
+        env.init_services(draft);
+
+        env.load_metadata(draft);
+
+        let owned = env.clone_draft(draft);
+        env.store_output(out, owned);
+        env.set_first_disabled_module(owned);
+    });
+    true
 }

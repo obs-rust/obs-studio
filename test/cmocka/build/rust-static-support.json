@@ -39,6 +39,7 @@
     "test/cmocka/hotkey-pair-register-frontend-link-support.c",
     "test/cmocka/latest-input-type-id-link-support.c",
     "test/cmocka/load-sources-link-support.c",
+    "test/cmocka/module-create-disabled-link-support.c",
     "test/cmocka/output-encoder-getters-link-support.c",
     "test/cmocka/output-get-name-link-support.c",
     "test/cmocka/output-interleave-name-link-support.c",

@@ -167,14 +167,16 @@ impl DisabledModuleEnv for FakeEnv {
     type FileName = Option<(usize, usize)>;
     type LoadState = i32;
 
-    fn with_zeroed_draft<R>(&mut self, body: impl FnOnce(&mut Self, Self::Draft) -> R) -> R {
+    fn with_zeroed_draft<F>(&mut self, body: F)
+    where
+        F: FnOnce(&mut Self, Self::Draft),
+    {
         self.events.push("with_zeroed_draft:enter");
         assert!(self.draft.is_none(), "nested draft not expected");
         self.draft = Some(FakeModule::zeroed());
-        let res = body(self, ());
+        body(self, ());
         self.draft = None;
         self.events.push("with_zeroed_draft:exit");
-        res
     }
 
     fn dup_string(&mut self, value: Self::Path) -> Self::OwnedStr {
@@ -327,7 +329,11 @@ impl DisabledModuleEnv for FakeEnv {
 #[test]
 fn initialized_owned_fields_and_exact_step_order() {
     let mut env = FakeEnv::new(".so");
-    let (ok, id) = env.create(Some("absent/owned.so"), Some("data-dir"), OBS_MODULE_DISABLED_SAFE);
+    let (ok, id) = env.create(
+        Some("absent/owned.so"),
+        Some("data-dir"),
+        OBS_MODULE_DISABLED_SAFE,
+    );
     assert!(ok);
 
     let m = &env.modules[id];
