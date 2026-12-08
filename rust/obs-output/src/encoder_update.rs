@@ -57,6 +57,41 @@ pub trait Encoder {
 /// `obs_encoder_update(encoder, settings)`; `None` is a NULL encoder, for
 /// which `log` gets the function's name.
 pub fn update<E: Encoder>(encoder: Option<&mut E>, log: impl FnOnce(&'static CStr)) {
-    let _ = (encoder, log);
-    todo!("#6329 GREEN")
+    let Some(encoder) = encoder else {
+        log(c"obs_encoder_update");
+        return;
+    };
+
+    encoder.apply_settings();
+
+    // Not initialized yet: only the settings change.
+    if !encoder.has_data() {
+        return;
+    }
+    // The type does not take updates.
+    if !encoder.has_update() {
+        return;
+    }
+
+    if !encoder.active() {
+        encoder.call_update();
+        return;
+    }
+
+    // Active: the codec may not be re-entrant, so the update is deferred to
+    // the encoder thread's next frame.
+    if !encoder.load_group() {
+        encoder.request_reconfigure();
+        return;
+    }
+
+    // Encoders start a new GOP when reconfigured, so a group reconfigures
+    // all of its encoders on the same frame.
+    encoder.lock_group();
+    let mut reconfig = encoder.group_reconfig();
+    let num_encoders = encoder.group_encoders();
+    let last_handled = encoder.last_handled_reconfigure_request();
+    crate::encoder_group_reconfig::update(&mut reconfig, num_encoders, last_handled);
+    encoder.set_group_reconfig(&reconfig);
+    encoder.unlock_group();
 }
