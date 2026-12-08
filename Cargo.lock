@@ -511,6 +511,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "obs-asio-native"
+version = "0.1.0"
+dependencies = [
+ "obs-asio",
+]
+
+[[package]]
 name = "obs-audio-controls"
 version = "0.1.0"
 dependencies = [

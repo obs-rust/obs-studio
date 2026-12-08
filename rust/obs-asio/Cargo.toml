@@ -16,3 +16,10 @@ test = false
 
 [dependencies]
 obs-audio-monitoring = { path = "../obs-audio-monitoring" }
+
+[dev-dependencies]
+criterion = { workspace = true, features = ["cargo_bench_support"] }
+
+[[bench]]
+name = "asio_hot_path"
+harness = false

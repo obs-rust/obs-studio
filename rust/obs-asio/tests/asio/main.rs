@@ -1,10 +1,11 @@
-//! Tier 1 tests for `obs-asio`, part of `obs-tests-core`.
+//! Tier 1 & Tier 3 tests for `obs-asio`, part of `obs-tests-core`.
 
 use obs_asio::{
-    AsioSampleFormat, MONITORING_MIX_INDEX, OutputRoute, compute_active_input_mask,
-    convert_from_float, convert_to_float, decode_output_route, encode_output_route,
-    is_blacklisted_driver,
+    AsioDeviceBank, AsioSampleFormat, MONITORING_MIX_INDEX, OutputRoute, clear_hardware_buffer,
+    compute_active_input_mask, convert_from_float, convert_to_float, decode_output_route,
+    encode_output_route, is_blacklisted_driver,
 };
+use proptest::prelude::*;
 
 #[test]
 fn asio_sample_format_discriminants_and_roundtrip() {
@@ -13,11 +14,16 @@ fn asio_sample_format_discriminants_and_roundtrip() {
         (17, AsioSampleFormat::Int24Lsb, 1e-5f32),
         (18, AsioSampleFormat::Int32Lsb, 1e-6f32),
         (19, AsioSampleFormat::Float32Lsb, 0.0f32),
-        (20, AsioSampleFormat::Int32Lsb16, 1e-4f32),
-        (22, AsioSampleFormat::Int32Lsb24, 1e-5f32),
+        (24, AsioSampleFormat::Int32Lsb16, 1e-4f32),
+        (27, AsioSampleFormat::Int32Lsb24, 1e-5f32),
     ];
 
-    let samples = [-1.0f32, -0.5, 0.0, 0.25, 0.5, 0.999];
+    // Exercise SIMD main loops (8-wide AVX2 / 4-wide SSE2) plus odd scalar tails.
+    let mut samples = Vec::with_capacity(37);
+    for i in 0..37 {
+        samples.push(((i as f32) / 18.0) - 1.0);
+    }
+
     for (disc, expected, tol) in cases {
         let fmt = AsioSampleFormat::from_asio_type(disc).expect("supported format");
         assert_eq!(fmt, expected);
@@ -32,21 +38,71 @@ fn asio_sample_format_discriminants_and_roundtrip() {
             );
         }
     }
+    assert!(AsioSampleFormat::from_asio_type(20).is_none());
     assert!(AsioSampleFormat::from_asio_type(999).is_none());
 }
 
 #[test]
+fn asio_sample_format_clamps_extremes_and_nans() {
+    let input = [
+        -2.5f32,
+        2.5,
+        f32::NAN,
+        f32::INFINITY,
+        f32::NEG_INFINITY,
+        -1.0,
+        1.0,
+        0.0,
+        f32::NAN,
+        1.5,
+    ];
+    for fmt in [
+        AsioSampleFormat::Int16Lsb,
+        AsioSampleFormat::Int24Lsb,
+        AsioSampleFormat::Int32Lsb,
+        AsioSampleFormat::Int32Lsb16,
+        AsioSampleFormat::Int32Lsb24,
+    ] {
+        let mut raw = vec![0xAAu8; input.len() * fmt.byte_stride()];
+        let mut back = vec![0.0f32; input.len()];
+        convert_from_float(fmt, &input, &mut raw);
+        convert_to_float(fmt, &raw, &mut back);
+        assert!(back[0] <= -0.999 && back[0] >= -1.0, "{fmt:?}: {}", back[0]);
+        assert!(back[1] >= 0.999 && back[1] <= 1.0, "{fmt:?}: {}", back[1]);
+        assert_eq!(back[2], 0.0, "{fmt:?} NaN must clamp to 0");
+        assert!(back[3] >= 0.999 && back[3] <= 1.0, "{fmt:?} +Inf");
+        assert!(back[4] <= -0.999 && back[4] >= -1.0, "{fmt:?} -Inf");
+        assert_eq!(back[8], 0.0, "{fmt:?} tail NaN must clamp to 0");
+        clear_hardware_buffer(fmt, &mut raw, input.len());
+        assert!(raw.iter().all(|&b| b == 0));
+    }
+}
+
+#[test]
 fn asio_output_route_codec_and_monitoring_track() {
-    let encoded = encode_output_route(MONITORING_MIX_INDEX, 1);
-    assert_eq!(
-        decode_output_route(encoded, 2),
-        OutputRoute {
-            mix_index: MONITORING_MIX_INDEX as i32,
-            channel_index: 1,
+    for mix in 0..=MONITORING_MIX_INDEX {
+        for ch in 0..8 {
+            let encoded = encode_output_route(mix, ch);
+            assert_eq!(
+                decode_output_route(encoded, 8),
+                OutputRoute {
+                    mix_index: mix as i32,
+                    channel_index: ch as i32,
+                }
+            );
         }
-    );
+    }
     assert_eq!(
         decode_output_route(-1, 2),
+        OutputRoute {
+            mix_index: -1,
+            channel_index: -1,
+        }
+    );
+    // Channel index out of range for stereo layout returns muted.
+    let encoded_ch3 = encode_output_route(0, 3);
+    assert_eq!(
+        decode_output_route(encoded_ch3, 2),
         OutputRoute {
             mix_index: -1,
             channel_index: -1,
@@ -58,6 +114,7 @@ fn asio_output_route_codec_and_monitoring_track() {
 fn asio_blacklist_and_active_input_mask() {
     assert!(is_blacklisted_driver("Realtek ASIO", false));
     assert!(is_blacklisted_driver("ASIO DirectX Full Duplex", false));
+    assert!(is_blacklisted_driver("ASIO Multimedia Driver", false));
     assert!(!is_blacklisted_driver("Yamaha Steinberg USB ASIO", false));
     assert!(is_blacklisted_driver("Yamaha Steinberg USB ASIO", true));
     assert!(!is_blacklisted_driver("ReaRoute ASIO (x64)", true));
@@ -66,4 +123,139 @@ fn asio_blacklist_and_active_input_mask() {
     let client_b = [5, 31];
     let mask = compute_active_input_mask(&[&client_a, &client_b]);
     assert_eq!(mask, (1u64 << 4) | (1u64 << 5) | (1u64 << 31));
+}
+
+#[test]
+fn asio_device_bank_single_pass_render_and_rt_state() {
+    let bank = AsioDeviceBank::new(4, 64).expect("valid bank");
+    assert_eq!(bank.output_channels(), 4);
+
+    bank.set_cached_audio_info(2, 2);
+    assert_eq!(bank.cached_audio_info(), (2, 2));
+
+    bank.set_active_input_mask((1u64 << 2) | (1u64 << 7));
+    assert_eq!(bank.active_input_mask(), (1u64 << 2) | (1u64 << 7));
+
+    // Deferred RT time-info compatibility warning fires once.
+    assert!(!bank.take_time_info_compat_warning());
+    bank.note_time_info_compat();
+    bank.note_time_info_compat();
+    assert!(bank.take_time_info_compat_warning());
+    assert!(!bank.take_time_info_compat_warning());
+
+    // Producer writes 96 frames; RT consumer renders 64 frames directly to Int24LSB,
+    // then 64 frames with trailing 32-frame underrun zero-fill.
+    let samples: Vec<f32> = (0..96).map(|i| ((i as f32) / 48.0) - 1.0).collect();
+    assert_eq!(bank.write_output(1, &samples), 96);
+
+    let fmt = AsioSampleFormat::Int24Lsb;
+    let mut hw = vec![0xFFu8; 64 * fmt.byte_stride()];
+    assert_eq!(bank.render_output_channel(1, fmt, &mut hw, 64), 64);
+
+    let mut back = vec![0.0f32; 64];
+    convert_to_float(fmt, &hw, &mut back);
+    for i in 0..64 {
+        assert!((back[i] - samples[i]).abs() < 1e-5, "idx {i}");
+    }
+
+    // Remaining 32 frames + 32 frames of zero-filled silence.
+    hw.fill(0xFF);
+    assert_eq!(bank.render_output_channel(1, fmt, &mut hw, 64), 32);
+    convert_to_float(fmt, &hw, &mut back);
+    for i in 0..32 {
+        assert!((back[i] - samples[64 + i]).abs() < 1e-5, "tail {i}");
+    }
+    for i in 32..64 {
+        assert_eq!(back[i], 0.0, "underrun silence {i}");
+    }
+
+    // Request clear from control thread, honored on RT poll.
+    assert_eq!(bank.write_output(0, &samples[..32]), 32);
+    bank.request_clear();
+    bank.poll_and_clear();
+    assert_eq!(bank.render_output_channel(0, fmt, &mut hw, 32), 0);
+}
+
+/// Scalar reference matching upstream `plugins/win-asio/asio-format.c` for Tier 3 parity.
+fn reference_convert_to_float(fmt: AsioSampleFormat, src: &[u8], dst: &mut [f32]) {
+    let g16 = 1.0f64 / 32_768.0;
+    let g24 = 1.0f64 / 0x7F_FFFF as f64;
+    let g32 = 1.0f64 / 0x7FFF_FFFF as f64;
+    match fmt {
+        AsioSampleFormat::Float32Lsb => {
+            for (c, o) in src.chunks_exact(4).zip(dst.iter_mut()) {
+                *o = f32::from_le_bytes([c[0], c[1], c[2], c[3]]);
+            }
+        }
+        AsioSampleFormat::Int16Lsb => {
+            for (c, o) in src.chunks_exact(2).zip(dst.iter_mut()) {
+                *o = (f64::from(i16::from_le_bytes([c[0], c[1]])) * g16) as f32;
+            }
+        }
+        AsioSampleFormat::Int24Lsb => {
+            for (c, o) in src.chunks_exact(3).zip(dst.iter_mut()) {
+                let v = i32::from_le_bytes([0, c[0], c[1], c[2]]) >> 8;
+                *o = (f64::from(v) * g24) as f32;
+            }
+        }
+        AsioSampleFormat::Int32Lsb => {
+            for (c, o) in src.chunks_exact(4).zip(dst.iter_mut()) {
+                let v = i32::from_le_bytes([c[0], c[1], c[2], c[3]]);
+                *o = (f64::from(v) * g32) as f32;
+            }
+        }
+        AsioSampleFormat::Int32Lsb16 => {
+            for (c, o) in src.chunks_exact(4).zip(dst.iter_mut()) {
+                let v = i32::from_le_bytes([c[0], c[1], c[2], c[3]]);
+                *o = (f64::from(v) * g16) as f32;
+            }
+        }
+        AsioSampleFormat::Int32Lsb24 => {
+            for (c, o) in src.chunks_exact(4).zip(dst.iter_mut()) {
+                let v = i32::from_le_bytes([c[0], c[1], c[2], c[3]]);
+                *o = (f64::from(v) * g24) as f32;
+            }
+        }
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(obs_c_oracle::parity::cases(256)))]
+
+    #[test]
+    fn simd_convert_to_float_matches_reference(
+        samples in prop::collection::vec(any::<i32>(), 0..97)
+    ) {
+        for fmt in [
+            AsioSampleFormat::Int16Lsb,
+            AsioSampleFormat::Int24Lsb,
+            AsioSampleFormat::Int32Lsb,
+            AsioSampleFormat::Int32Lsb16,
+            AsioSampleFormat::Int32Lsb24,
+        ] {
+            let stride = fmt.byte_stride();
+            let mut raw = Vec::with_capacity(samples.len() * stride);
+            for &s in &samples {
+                match fmt {
+                    AsioSampleFormat::Int16Lsb => raw.extend_from_slice(&(s as i16).to_le_bytes()),
+                    AsioSampleFormat::Int24Lsb => {
+                        let b = s.to_le_bytes();
+                        raw.extend_from_slice(&b[..3]);
+                    }
+                    AsioSampleFormat::Int32Lsb => raw.extend_from_slice(&s.to_le_bytes()),
+                    AsioSampleFormat::Int32Lsb16 => raw.extend_from_slice(&i32::from(s as i16).to_le_bytes()),
+                    AsioSampleFormat::Int32Lsb24 => raw.extend_from_slice(&((s << 8) >> 8).to_le_bytes()),
+                    AsioSampleFormat::Float32Lsb => unreachable!(),
+                }
+            }
+            let mut got = vec![0.0f32; samples.len()];
+            let mut expected = vec![0.0f32; samples.len()];
+            convert_to_float(fmt, &raw, &mut got);
+            reference_convert_to_float(fmt, &raw, &mut expected);
+            for (g, e) in got.iter().zip(expected.iter()) {
+                let ulp_diff = g.to_bits().abs_diff(e.to_bits());
+                prop_assert!(ulp_diff <= 1, "{fmt:?}: got {g} vs expected {e} (ulp {ulp_diff})");
+            }
+        }
+    }
 }
