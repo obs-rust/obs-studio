@@ -54,7 +54,15 @@ fn run_c(host: &str, port: u16) -> COutcome {
     // SAFETY: a writable sockaddr_storage-sized buffer.
     let length =
         unsafe { c::oracle_happy_eyeballs_get_remote_addr(context, storage.as_mut_ptr().cast()) };
-    let family = (length >= 2).then(|| u16::from_ne_bytes([storage[0], storage[1]]));
+    // The family comes from the address length, the same on every host:
+    // BSD `sockaddr` starts with a one-byte `sa_len`, so reading the first
+    // two bytes as the family gives 16 | 2 << 8 = 528 there (#6333).
+    let family = match length {
+        0 => None,
+        16 => Some(4),
+        28 => Some(6),
+        other => Some(u16::try_from(other).unwrap_or(u16::MAX)),
+    };
     let connection_time_ns = unsafe { c::oracle_happy_eyeballs_get_connection_time_ns(context) };
     // SAFETY: the oracle's destroy contract; the winner fd is closed below.
     assert_eq!(unsafe { c::oracle_happy_eyeballs_destroy(context) }, 0);
@@ -64,11 +72,7 @@ fn run_c(host: &str, port: u16) -> COutcome {
         error,
         message,
         fd,
-        family: family.map(|family| match family {
-            2 => 4,
-            23 => 6,
-            other => other,
-        }),
+        family,
         connection_time_ns,
     }
 }
