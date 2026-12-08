@@ -13,6 +13,9 @@ pub trait ForcedTransform {
 
 /// A NULL item (`None`) is silently ignored, with no diagnostic.
 pub fn force(item: Option<&impl ForcedTransform>) {
-    let _ = item;
-    todo!("#5694 GREEN")
+    if let Some(item) = item
+        && item.take_pending()
+    {
+        item.update_transform();
+    }
 }
