@@ -2,15 +2,15 @@
   "app": {
     "by_dir": {
       "frontend": 84609,
-      "libobs": 117328,
-      "plugins": 153110,
+      "libobs": 118450,
+      "plugins": 153132,
       "shared": 16002
     },
-    "percent": 19.82,
-    "ported_lines": 73560,
-    "total_lines": 371049
+    "percent": 20.03,
+    "ported_lines": 74533,
+    "total_lines": 372193
   },
-  "commit": "baa61cf4",
+  "commit": "99094652",
   "date": "2026-12-08",
   "excluded": [
     "rust/obs-c-oracle/legacy/ (Tier 3 oracle copy of the original C)",
@@ -29,13 +29,13 @@
     "all": {
       "areas": {
         "core": {
-          "percent": 54.5,
-          "ported_lines": 44778,
-          "total_lines": 82169
+          "percent": 54.56,
+          "ported_lines": 45444,
+          "total_lines": 83291
         },
         "graphics": {
-          "percent": 72.96,
-          "ported_lines": 11609,
+          "percent": 74.89,
+          "ported_lines": 11916,
           "total_lines": 15911
         },
         "media-io": {
@@ -49,23 +49,23 @@
           "total_lines": 15779
         }
       },
-      "files": 1288,
-      "hybrid_lines": 43768,
-      "percent": 62.7,
-      "ported_lines": 73560,
-      "total_lines": 117328
+      "files": 1311,
+      "hybrid_lines": 43917,
+      "percent": 62.92,
+      "ported_lines": 74533,
+      "total_lines": 118450
     },
     "hosts": {
       "linux": {
         "areas": {
           "core": {
-            "percent": 56.26,
-            "ported_lines": 43425,
-            "total_lines": 77180
+            "percent": 56.31,
+            "ported_lines": 44091,
+            "total_lines": 78302
           },
           "graphics": {
-            "percent": 73.48,
-            "ported_lines": 11549,
+            "percent": 75.43,
+            "ported_lines": 11856,
             "total_lines": 15717
           },
           "media-io": {
@@ -79,9 +79,9 @@
             "total_lines": 12457
           }
         },
-        "files": 1253,
-        "hybrid_lines": 39449,
-        "percent": 63.75,
+        "files": 1276,
+        "hybrid_lines": 39598,
+        "percent": 63.98,
         "ported_files": [
           "audio-monitoring/null/null-audio-monitoring-reference.c.h",
           "audio-monitoring/pulse/pulseaudio-monitor-format.c.h",
@@ -100,6 +100,7 @@
           "graphics/effect-parser-blocks.c.h",
           "graphics/effect-parser-compile.c.h",
           "graphics/effect-parser-entry.c.h",
+          "graphics/effect-parser-funcs.c.h",
           "graphics/effect-parser-lifecycle.c.h",
           "graphics/effect-parser-params.c.h",
           "graphics/effect-parser-passes.c.h",
@@ -210,6 +211,7 @@
           "obs-canvas-clear-mix.c.h",
           "obs-canvas-draw.c.h",
           "obs-canvas-flags-getter.c.h",
+          "obs-canvas-get-scene-by-name.c.h",
           "obs-canvas-has-valid-video-info.c.h",
           "obs-canvas-lifecycle.c.h",
           "obs-canvas-move.c.h",
@@ -247,6 +249,8 @@
           "obs-display-size.c.h",
           "obs-display-state.c.h",
           "obs-display.c.h",
+          "obs-encoder-add-connection-support.c.h",
+          "obs-encoder-add-connection.c.h",
           "obs-encoder-align-frame-rate-divisor.c.h",
           "obs-encoder-audio-buffers.c.h",
           "obs-encoder-audio-getters.c.h",
@@ -300,6 +304,7 @@
           "obs-encoder-roi-state.c.h",
           "obs-encoder-roi.c.h",
           "obs-encoder-scaling-enabled.c.h",
+          "obs-encoder-set-audio.c.h",
           "obs-encoder-set-group.c.h",
           "obs-encoder-set-name.c.h",
           "obs-encoder-set-preferred-format.c.h",
@@ -315,6 +320,8 @@
           "obs-encoder-stop.c.h",
           "obs-encoder-type-info.c.h",
           "obs-encoder-unbind-video.c.h",
+          "obs-encoder-update-support.c.h",
+          "obs-encoder-update.c.h",
           "obs-encoder-video-tex-active.c.h",
           "obs-encoder-weak-refs.c.h",
           "obs-enter-leave-graphics.c.h",
@@ -329,6 +336,7 @@
           "obs-get-main-canvas.c.h",
           "obs-get-main-texture.c.h",
           "obs-get-output-source.c.h",
+          "obs-get-transition-by-uuid.c.h",
           "obs-get-video-frame-counts.c.h",
           "obs-get-video.c.h",
           "obs-hevc.c.h",
@@ -356,6 +364,7 @@
           "obs-hotkey-object-getters.c.h",
           "obs-hotkey-owned-translations.c.h",
           "obs-hotkey-pair-meta.c.h",
+          "obs-hotkey-pair-register-frontend.c.h",
           "obs-hotkey-pair-register.c.h",
           "obs-hotkey-pair.c.h",
           "obs-hotkey-press.c.h",
@@ -370,7 +379,10 @@
           "obs-hotkeys-background-status-changed.c.h",
           "obs-key-combination-host-posix.c.h",
           "obs-load-sources.c.h",
+          "obs-main-rendered-callbacks.c.h",
           "obs-missing-files.c.h",
+          "obs-module-create-disabled-support.c.h",
+          "obs-module-create-disabled.c.h",
           "obs-module-disable-query-support.c.h",
           "obs-module-disable-query.c.h",
           "obs-module-failure-info.c.h",
@@ -379,6 +391,7 @@
           "obs-module-load-all.c.h",
           "obs-module-load-locale.c.h",
           "obs-module-load-metadata.c.h",
+          "obs-module-load-plugins.c.h",
           "obs-module-load-rules-skip.c.h",
           "obs-module-load-rules.c.h",
           "obs-module-locale-getters.c.h",
@@ -414,6 +427,8 @@
           "obs-output-actual-start.c.h",
           "obs-output-actual-stop-support.c.h",
           "obs-output-actual-stop.c.h",
+          "obs-output-audio-support.c.h",
+          "obs-output-audio.c.h",
           "obs-output-begin-data-capture-support.c.h",
           "obs-output-begin-data-capture.c.h",
           "obs-output-begin.c.h",
@@ -514,6 +529,7 @@
           "obs-raw-audio-add.c.h",
           "obs-raw-audio-remove.c.h",
           "obs-raw-video-callbacks.c.h",
+          "obs-registry-by-name.c.h",
           "obs-render-canvas-texture.c.h",
           "obs-reset-audio.c.h",
           "obs-reset-audio2-reference-steps.c.h",
@@ -551,6 +567,8 @@
           "obs-scene-item-bounds-setters.c.h",
           "obs-scene-item-crop-fields.c.h",
           "obs-scene-item-crop-setter.c.h",
+          "obs-scene-item-force-update-transform-support.c.h",
+          "obs-scene-item-force-update-transform.c.h",
           "obs-scene-item-get-group.c.h",
           "obs-scene-item-group-resize-defer.c.h",
           "obs-scene-item-group-scene.c.h",
@@ -572,9 +590,12 @@
           "obs-scene-item-select.c.h",
           "obs-scene-item-set-id.c.h",
           "obs-scene-item-set-info2.c.h",
+          "obs-scene-item-set-order-position.c.h",
           "obs-scene-item-set-order-support.c.h",
           "obs-scene-item-set-order.c.h",
           "obs-scene-item-set-visibility.c.h",
+          "obs-scene-item-set-visible-support.c.h",
+          "obs-scene-item-set-visible.c.h",
           "obs-scene-item-state-getters.c.h",
           "obs-scene-item-transform-fields.c.h",
           "obs-scene-item-transform.c.h",
@@ -587,6 +608,8 @@
           "obs-scene-lookup.c.h",
           "obs-scene-ref.c.h",
           "obs-scene-render-plan.c.h",
+          "obs-scene-reorder-items-support.c.h",
+          "obs-scene-reorder-items.c.h",
           "obs-scene-reorder-items2.c.h",
           "obs-scene-size-support.c.h",
           "obs-scene-size.c.h",
@@ -605,6 +628,8 @@
           "obs-sceneitem-remove.c.h",
           "obs-sceneitem-save-add.c.h",
           "obs-sceneitem-transition-stop.c.h",
+          "obs-scenes-prune-support.c.h",
+          "obs-scenes-prune.c.h",
           "obs-service-context-getters.c.h",
           "obs-service-find.c.h",
           "obs-service-getters.c.h",
@@ -747,6 +772,7 @@
           "obs-source-render-route.c.h",
           "obs-source-reorder-filter-targets.c.h",
           "obs-source-replace-missing-file.c.h",
+          "obs-source-reset-settings.c.h",
           "obs-source-restore-filters.c.h",
           "obs-source-save-load.c.h",
           "obs-source-set-name.c.h",
@@ -855,19 +881,19 @@
           "util/threading-posix.c.h",
           "util/utf8.c.h"
         ],
-        "ported_lines": 69374,
-        "total_lines": 108823
+        "ported_lines": 70347,
+        "total_lines": 109945
       },
       "macos": {
         "areas": {
           "core": {
-            "percent": 56.01,
-            "ported_lines": 39825,
-            "total_lines": 71101
+            "percent": 56.06,
+            "ported_lines": 40491,
+            "total_lines": 72223
           },
           "graphics": {
-            "percent": 73.48,
-            "ported_lines": 11549,
+            "percent": 75.43,
+            "ported_lines": 11856,
             "total_lines": 15717
           },
           "media-io": {
@@ -881,9 +907,9 @@
             "total_lines": 12378
           }
         },
-        "files": 1231,
-        "hybrid_lines": 36970,
-        "percent": 63.99,
+        "files": 1254,
+        "hybrid_lines": 37119,
+        "percent": 64.24,
         "ported_files": [
           "audio-monitoring/osx/coreaudio-device-rules.c.h",
           "audio-monitoring/osx/coreaudio-pacing.c.h",
@@ -900,6 +926,7 @@
           "graphics/effect-parser-blocks.c.h",
           "graphics/effect-parser-compile.c.h",
           "graphics/effect-parser-entry.c.h",
+          "graphics/effect-parser-funcs.c.h",
           "graphics/effect-parser-lifecycle.c.h",
           "graphics/effect-parser-params.c.h",
           "graphics/effect-parser-passes.c.h",
@@ -1010,6 +1037,7 @@
           "obs-canvas-clear-mix.c.h",
           "obs-canvas-draw.c.h",
           "obs-canvas-flags-getter.c.h",
+          "obs-canvas-get-scene-by-name.c.h",
           "obs-canvas-has-valid-video-info.c.h",
           "obs-canvas-lifecycle.c.h",
           "obs-canvas-move.c.h",
@@ -1048,6 +1076,8 @@
           "obs-display-size.c.h",
           "obs-display-state.c.h",
           "obs-display.c.h",
+          "obs-encoder-add-connection-support.c.h",
+          "obs-encoder-add-connection.c.h",
           "obs-encoder-align-frame-rate-divisor.c.h",
           "obs-encoder-audio-buffers.c.h",
           "obs-encoder-audio-getters.c.h",
@@ -1101,6 +1131,7 @@
           "obs-encoder-roi-state.c.h",
           "obs-encoder-roi.c.h",
           "obs-encoder-scaling-enabled.c.h",
+          "obs-encoder-set-audio.c.h",
           "obs-encoder-set-group.c.h",
           "obs-encoder-set-name.c.h",
           "obs-encoder-set-preferred-format.c.h",
@@ -1116,6 +1147,8 @@
           "obs-encoder-stop.c.h",
           "obs-encoder-type-info.c.h",
           "obs-encoder-unbind-video.c.h",
+          "obs-encoder-update-support.c.h",
+          "obs-encoder-update.c.h",
           "obs-encoder-video-tex-active.c.h",
           "obs-encoder-weak-refs.c.h",
           "obs-enter-leave-graphics.c.h",
@@ -1130,6 +1163,7 @@
           "obs-get-main-canvas.c.h",
           "obs-get-main-texture.c.h",
           "obs-get-output-source.c.h",
+          "obs-get-transition-by-uuid.c.h",
           "obs-get-video-frame-counts.c.h",
           "obs-get-video.c.h",
           "obs-hevc.c.h",
@@ -1157,6 +1191,7 @@
           "obs-hotkey-object-getters.c.h",
           "obs-hotkey-owned-translations.c.h",
           "obs-hotkey-pair-meta.c.h",
+          "obs-hotkey-pair-register-frontend.c.h",
           "obs-hotkey-pair-register.c.h",
           "obs-hotkey-pair.c.h",
           "obs-hotkey-press.c.h",
@@ -1170,7 +1205,10 @@
           "obs-hotkey-update-atomic.c.h",
           "obs-hotkeys-background-status-changed.c.h",
           "obs-load-sources.c.h",
+          "obs-main-rendered-callbacks.c.h",
           "obs-missing-files.c.h",
+          "obs-module-create-disabled-support.c.h",
+          "obs-module-create-disabled.c.h",
           "obs-module-disable-query-support.c.h",
           "obs-module-disable-query.c.h",
           "obs-module-failure-info.c.h",
@@ -1179,6 +1217,7 @@
           "obs-module-load-all.c.h",
           "obs-module-load-locale.c.h",
           "obs-module-load-metadata.c.h",
+          "obs-module-load-plugins.c.h",
           "obs-module-load-rules-skip.c.h",
           "obs-module-load-rules.c.h",
           "obs-module-locale-getters.c.h",
@@ -1201,6 +1240,8 @@
           "obs-output-actual-start.c.h",
           "obs-output-actual-stop-support.c.h",
           "obs-output-actual-stop.c.h",
+          "obs-output-audio-support.c.h",
+          "obs-output-audio.c.h",
           "obs-output-begin-data-capture-support.c.h",
           "obs-output-begin-data-capture.c.h",
           "obs-output-begin.c.h",
@@ -1301,6 +1342,7 @@
           "obs-raw-audio-add.c.h",
           "obs-raw-audio-remove.c.h",
           "obs-raw-video-callbacks.c.h",
+          "obs-registry-by-name.c.h",
           "obs-render-canvas-texture.c.h",
           "obs-reset-audio.c.h",
           "obs-reset-audio2-reference-steps.c.h",
@@ -1338,6 +1380,8 @@
           "obs-scene-item-bounds-setters.c.h",
           "obs-scene-item-crop-fields.c.h",
           "obs-scene-item-crop-setter.c.h",
+          "obs-scene-item-force-update-transform-support.c.h",
+          "obs-scene-item-force-update-transform.c.h",
           "obs-scene-item-get-group.c.h",
           "obs-scene-item-group-resize-defer.c.h",
           "obs-scene-item-group-scene.c.h",
@@ -1359,9 +1403,12 @@
           "obs-scene-item-select.c.h",
           "obs-scene-item-set-id.c.h",
           "obs-scene-item-set-info2.c.h",
+          "obs-scene-item-set-order-position.c.h",
           "obs-scene-item-set-order-support.c.h",
           "obs-scene-item-set-order.c.h",
           "obs-scene-item-set-visibility.c.h",
+          "obs-scene-item-set-visible-support.c.h",
+          "obs-scene-item-set-visible.c.h",
           "obs-scene-item-state-getters.c.h",
           "obs-scene-item-transform-fields.c.h",
           "obs-scene-item-transform.c.h",
@@ -1374,6 +1421,8 @@
           "obs-scene-lookup.c.h",
           "obs-scene-ref.c.h",
           "obs-scene-render-plan.c.h",
+          "obs-scene-reorder-items-support.c.h",
+          "obs-scene-reorder-items.c.h",
           "obs-scene-reorder-items2.c.h",
           "obs-scene-size-support.c.h",
           "obs-scene-size.c.h",
@@ -1392,6 +1441,8 @@
           "obs-sceneitem-remove.c.h",
           "obs-sceneitem-save-add.c.h",
           "obs-sceneitem-transition-stop.c.h",
+          "obs-scenes-prune-support.c.h",
+          "obs-scenes-prune.c.h",
           "obs-service-context-getters.c.h",
           "obs-service-find.c.h",
           "obs-service-getters.c.h",
@@ -1534,6 +1585,7 @@
           "obs-source-render-route.c.h",
           "obs-source-reorder-filter-targets.c.h",
           "obs-source-replace-missing-file.c.h",
+          "obs-source-reset-settings.c.h",
           "obs-source-restore-filters.c.h",
           "obs-source-save-load.c.h",
           "obs-source-set-name.c.h",
@@ -1640,19 +1692,19 @@
           "util/threading-posix.c.h",
           "util/utf8.c.h"
         ],
-        "ported_lines": 65695,
-        "total_lines": 102665
+        "ported_lines": 66668,
+        "total_lines": 103787
       },
       "windows": {
         "areas": {
           "core": {
-            "percent": 56.05,
-            "ported_lines": 40766,
-            "total_lines": 72732
+            "percent": 56.1,
+            "ported_lines": 41432,
+            "total_lines": 73854
           },
           "graphics": {
-            "percent": 73.03,
-            "ported_lines": 11609,
+            "percent": 74.96,
+            "ported_lines": 11916,
             "total_lines": 15896
           },
           "media-io": {
@@ -1666,9 +1718,9 @@
             "total_lines": 13104
           }
         },
-        "files": 1242,
-        "hybrid_lines": 38328,
-        "percent": 63.57,
+        "files": 1265,
+        "hybrid_lines": 38477,
+        "percent": 63.81,
         "ported_files": [
           "audio-monitoring/monitor-delay.c.h",
           "audio-monitoring/monitor-speaker-layout.c.h",
@@ -1686,6 +1738,7 @@
           "graphics/effect-parser-blocks.c.h",
           "graphics/effect-parser-compile.c.h",
           "graphics/effect-parser-entry.c.h",
+          "graphics/effect-parser-funcs.c.h",
           "graphics/effect-parser-lifecycle.c.h",
           "graphics/effect-parser-params.c.h",
           "graphics/effect-parser-passes.c.h",
@@ -1798,6 +1851,7 @@
           "obs-canvas-clear-mix.c.h",
           "obs-canvas-draw.c.h",
           "obs-canvas-flags-getter.c.h",
+          "obs-canvas-get-scene-by-name.c.h",
           "obs-canvas-has-valid-video-info.c.h",
           "obs-canvas-lifecycle.c.h",
           "obs-canvas-move.c.h",
@@ -1835,6 +1889,8 @@
           "obs-display-size.c.h",
           "obs-display-state.c.h",
           "obs-display.c.h",
+          "obs-encoder-add-connection-support.c.h",
+          "obs-encoder-add-connection.c.h",
           "obs-encoder-align-frame-rate-divisor.c.h",
           "obs-encoder-audio-buffers.c.h",
           "obs-encoder-audio-getters.c.h",
@@ -1888,6 +1944,7 @@
           "obs-encoder-roi-state.c.h",
           "obs-encoder-roi.c.h",
           "obs-encoder-scaling-enabled.c.h",
+          "obs-encoder-set-audio.c.h",
           "obs-encoder-set-group.c.h",
           "obs-encoder-set-name.c.h",
           "obs-encoder-set-preferred-format.c.h",
@@ -1903,6 +1960,8 @@
           "obs-encoder-stop.c.h",
           "obs-encoder-type-info.c.h",
           "obs-encoder-unbind-video.c.h",
+          "obs-encoder-update-support.c.h",
+          "obs-encoder-update.c.h",
           "obs-encoder-video-tex-active.c.h",
           "obs-encoder-weak-refs.c.h",
           "obs-enter-leave-graphics.c.h",
@@ -1917,6 +1976,7 @@
           "obs-get-main-canvas.c.h",
           "obs-get-main-texture.c.h",
           "obs-get-output-source.c.h",
+          "obs-get-transition-by-uuid.c.h",
           "obs-get-video-frame-counts.c.h",
           "obs-get-video.c.h",
           "obs-hevc.c.h",
@@ -1944,6 +2004,7 @@
           "obs-hotkey-object-getters.c.h",
           "obs-hotkey-owned-translations.c.h",
           "obs-hotkey-pair-meta.c.h",
+          "obs-hotkey-pair-register-frontend.c.h",
           "obs-hotkey-pair-register.c.h",
           "obs-hotkey-pair.c.h",
           "obs-hotkey-press.c.h",
@@ -1957,7 +2018,10 @@
           "obs-hotkey-update-atomic.c.h",
           "obs-hotkeys-background-status-changed.c.h",
           "obs-load-sources.c.h",
+          "obs-main-rendered-callbacks.c.h",
           "obs-missing-files.c.h",
+          "obs-module-create-disabled-support.c.h",
+          "obs-module-create-disabled.c.h",
           "obs-module-disable-query-support.c.h",
           "obs-module-disable-query.c.h",
           "obs-module-failure-info.c.h",
@@ -1966,6 +2030,7 @@
           "obs-module-load-all.c.h",
           "obs-module-load-locale.c.h",
           "obs-module-load-metadata.c.h",
+          "obs-module-load-plugins.c.h",
           "obs-module-load-rules-skip.c.h",
           "obs-module-load-rules.c.h",
           "obs-module-locale-getters.c.h",
@@ -1988,6 +2053,8 @@
           "obs-output-actual-start.c.h",
           "obs-output-actual-stop-support.c.h",
           "obs-output-actual-stop.c.h",
+          "obs-output-audio-support.c.h",
+          "obs-output-audio.c.h",
           "obs-output-begin-data-capture-support.c.h",
           "obs-output-begin-data-capture.c.h",
           "obs-output-begin.c.h",
@@ -2088,6 +2155,7 @@
           "obs-raw-audio-add.c.h",
           "obs-raw-audio-remove.c.h",
           "obs-raw-video-callbacks.c.h",
+          "obs-registry-by-name.c.h",
           "obs-render-canvas-texture.c.h",
           "obs-reset-audio.c.h",
           "obs-reset-audio2-reference-steps.c.h",
@@ -2125,6 +2193,8 @@
           "obs-scene-item-bounds-setters.c.h",
           "obs-scene-item-crop-fields.c.h",
           "obs-scene-item-crop-setter.c.h",
+          "obs-scene-item-force-update-transform-support.c.h",
+          "obs-scene-item-force-update-transform.c.h",
           "obs-scene-item-get-group.c.h",
           "obs-scene-item-group-resize-defer.c.h",
           "obs-scene-item-group-scene.c.h",
@@ -2146,9 +2216,12 @@
           "obs-scene-item-select.c.h",
           "obs-scene-item-set-id.c.h",
           "obs-scene-item-set-info2.c.h",
+          "obs-scene-item-set-order-position.c.h",
           "obs-scene-item-set-order-support.c.h",
           "obs-scene-item-set-order.c.h",
           "obs-scene-item-set-visibility.c.h",
+          "obs-scene-item-set-visible-support.c.h",
+          "obs-scene-item-set-visible.c.h",
           "obs-scene-item-state-getters.c.h",
           "obs-scene-item-transform-fields.c.h",
           "obs-scene-item-transform.c.h",
@@ -2161,6 +2234,8 @@
           "obs-scene-lookup.c.h",
           "obs-scene-ref.c.h",
           "obs-scene-render-plan.c.h",
+          "obs-scene-reorder-items-support.c.h",
+          "obs-scene-reorder-items.c.h",
           "obs-scene-reorder-items2.c.h",
           "obs-scene-size-support.c.h",
           "obs-scene-size.c.h",
@@ -2179,6 +2254,8 @@
           "obs-sceneitem-remove.c.h",
           "obs-sceneitem-save-add.c.h",
           "obs-sceneitem-transition-stop.c.h",
+          "obs-scenes-prune-support.c.h",
+          "obs-scenes-prune.c.h",
           "obs-service-context-getters.c.h",
           "obs-service-find.c.h",
           "obs-service-getters.c.h",
@@ -2321,6 +2398,7 @@
           "obs-source-render-route.c.h",
           "obs-source-reorder-filter-targets.c.h",
           "obs-source-replace-missing-file.c.h",
+          "obs-source-reset-settings.c.h",
           "obs-source-restore-filters.c.h",
           "obs-source-save-load.c.h",
           "obs-source-set-name.c.h",
@@ -2432,12 +2510,12 @@
           "util/utf8.c.h",
           "util/windows/window-match.c.h"
         ],
-        "ported_lines": 66873,
-        "total_lines": 105201
+        "ported_lines": 67846,
+        "total_lines": 106323
       }
     }
   },
   "rust": {
-    "lines": 284310
+    "lines": 290350
   }
 }
