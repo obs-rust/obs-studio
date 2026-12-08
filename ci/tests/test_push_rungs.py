@@ -152,7 +152,7 @@ class PullRequestTransport(unittest.TestCase):
 
     def transport(self, *, destination=BASE, push_urls=None, existing="", pressure=0,
                   lookup_error=False, resolve_error=False, attested=False, destination_host="github.com",
-                  base_fork=False, configured_base=True, repo_override="", default_base=BASE):
+                  base_fork=False, configured_base=True, repo_override="", default_base=BASE, argv=None):
         calls = []
         push_urls = push_urls or [f"git@github.com:{destination}.git"]
         responses = {
@@ -200,7 +200,7 @@ class PullRequestTransport(unittest.TestCase):
                 mock.patch.object(push, "dirty", return_value=False), \
                 mock.patch.object(push, "attest", return_value=attested), \
                 mock.patch.object(push.subprocess, "run", side_effect=command):
-            result = push.main([])
+            result = push.main(list(argv or ()))
         return result, calls, output.getvalue()
 
     def creation(self, calls):
@@ -232,6 +232,13 @@ class PullRequestTransport(unittest.TestCase):
         self.assertEqual(result, 0, output)
         self.assert_target(calls, self.BRANCH)
         self.assertNotIn("--draft", self.creation(calls))
+
+    def test_draft_flag_opens_draft_pr_even_when_backpressure_open(self):
+        result, calls, output = self.transport(attested=True, pressure=0, argv=["--draft"])
+        self.assertEqual(result, 0, output)
+        self.assert_target(calls, self.BRANCH)
+        self.assertIn("--draft", self.creation(calls))
+        self.assertFalse(any("backpressure.py" in " ".join(c) for c in calls))
 
     def test_fork_uses_destination_owner_and_preserves_fallback_draft(self):
         result, calls, output = self.transport(destination="contributor/renamed-obs", pressure=75)

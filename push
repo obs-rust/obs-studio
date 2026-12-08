@@ -326,7 +326,7 @@ def pr_repositories() -> tuple[dict, dict]:
     return base, destination
 
 
-def ensure_pr(branch: str, base: dict, destination: dict) -> int:
+def ensure_pr(branch: str, base: dict, destination: dict, *, draft: bool = False) -> int:
     """Reuse the pushed head's open PR or create one against master."""
     qualified_head = f"{destination['nameWithOwner'].split('/')[0]}:{branch}"
     head = branch if base["url"].lower() == destination["url"].lower() else qualified_head
@@ -347,17 +347,20 @@ def ensure_pr(branch: str, base: dict, destination: dict) -> int:
         title = git("log", "-1", "--format=%s", capture=True).stdout.strip()
         create = ["gh", "pr", "create", "--repo", base["url"], "--base", "master",
                   "--fill", "--title", title, "--head", head]
-        # Back pressure (ci/backpressure.py): while the merge queue lands fewer
-        # PRs than are in flight, or runners are starved, a new PR opens as a
-        # draft, so the work is published but takes no queue capacity. Mark it
-        # ready once the gate reads open again.
-        gate = subprocess.run(
-            ["uv", "run", "--no-project", "--script", str(ROOT / "ci" / "backpressure.py"), "--check"],
-            cwd=ROOT, text=True, capture_output=True,
-        )
-        if gate.returncode == 75:
-            print(f"./push: {gate.stdout.strip()}; opening the PR as a draft")
+        if draft:
             create.append("--draft")
+        else:
+            # Back pressure (ci/backpressure.py): while the merge queue lands fewer
+            # PRs than are in flight, or runners are starved, a new PR opens as a
+            # draft, so the work is published but takes no queue capacity. Mark it
+            # ready once the gate reads open again.
+            gate = subprocess.run(
+                ["uv", "run", "--no-project", "--script", str(ROOT / "ci" / "backpressure.py"), "--check"],
+                cwd=ROOT, text=True, capture_output=True,
+            )
+            if gate.returncode == 75:
+                print(f"./push: {gate.stdout.strip()}; opening the PR as a draft")
+                create.append("--draft")
         run(create)
     else:
         print(f"./push: PR #{pr.stdout.strip()} already exists for {branch}")
@@ -415,6 +418,8 @@ def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--replace-remote-head", metavar="OLD_SHA",
                         help="replace rewritten history only if the push destination still has this full SHA")
+    parser.add_argument("--draft", action="store_true",
+                        help="open a new PR as a draft regardless of backpressure (for attested draft stacks)")
     options = parser.parse_args(argv)
     if options.replace_remote_head is not None and not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", options.replace_remote_head):
         parser.error("--replace-remote-head requires the exact full remote commit SHA")
@@ -459,7 +464,7 @@ def main(argv: list[str]) -> int:
     if result:
         return result
 
-    result = ensure_pr(branch, base, destination)
+    result = ensure_pr(branch, base, destination, draft=options.draft)
     if result:
         return result
 
