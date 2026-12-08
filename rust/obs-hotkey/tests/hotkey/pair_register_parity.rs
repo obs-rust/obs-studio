@@ -64,6 +64,16 @@ unsafe extern "C" {
         data0: *mut c_void,
         data1: *mut c_void,
     ) -> usize;
+    fn oracle_obs_hotkey_pair_register_frontend(
+        name0: *const c_char,
+        description0: *const c_char,
+        name1: *const c_char,
+        description1: *const c_char,
+        func0: ActiveCallback,
+        func1: ActiveCallback,
+        data0: *mut c_void,
+        data1: *mut c_void,
+    ) -> usize;
     fn oracle_hotkey_pair_register_reset(
         kind: c_int,
         result: usize,
@@ -242,5 +252,102 @@ proptest! {
     ) {
         let input = Input { kind, present, result, nulls, swap };
         prop_assert_eq!(run(&input, true), run(&input, false));
+    }
+}
+
+/// The frontend entry point: `run`'s arguments without an owner. Kind 0 is
+/// `OBS_HOTKEY_REGISTERER_FRONTEND`; the oracle has no fixture for it.
+fn run_frontend(input: &Input, rust: bool) -> (usize, Vec<usize>) {
+    // SAFETY: resets only this thread's oracle fixture.
+    let owner =
+        unsafe { oracle_hotkey_pair_register_reset(0, input.result, Some(first), Some(second)) };
+    assert!(owner.is_null());
+    let text = [
+        c"frontend.on".as_ptr(),
+        c"Enable frontend".as_ptr(),
+        c"frontend.off".as_ptr(),
+        c"Disable frontend".as_ptr(),
+    ];
+    let [name0, description0, name1, description1] = core::array::from_fn(|i| {
+        if input.nulls[i] {
+            core::ptr::null()
+        } else {
+            text[i]
+        }
+    });
+    let (a, b): (ActiveCallback, ActiveCallback) = if input.swap {
+        (Some(second), Some(first))
+    } else {
+        (Some(first), Some(second))
+    };
+    let func0 = if input.nulls[4] { None } else { a };
+    let func1 = if input.nulls[5] { None } else { b };
+    let data0 = if input.nulls[6] {
+        core::ptr::null_mut()
+    } else {
+        text[1].cast_mut().cast::<c_void>()
+    };
+    let data1 = if input.nulls[7] {
+        core::ptr::null_mut()
+    } else {
+        text[3].cast_mut().cast::<c_void>()
+    };
+    let entry = if rust {
+        pair_register::obs_hotkey_pair_register_frontend
+    } else {
+        oracle_obs_hotkey_pair_register_frontend
+    };
+    // SAFETY: the recording engine borrows the arguments without
+    // dereferencing strings, callbacks or data.
+    let result = unsafe {
+        entry(
+            name0,
+            description0,
+            name1,
+            description1,
+            func0,
+            func1,
+            data0,
+            data1,
+        )
+    };
+    let mut trace = [0; 64];
+    // SAFETY: the buffer has the C helper's exact capacity.
+    let count = unsafe { oracle_hotkey_pair_register_snapshot(trace.as_mut_ptr()) };
+    (result, trace[..count].to_vec())
+}
+
+#[test]
+fn frontend_registers_with_null_registerer_and_context() {
+    for result in [0, 1, usize::MAX - 1, usize::MAX] {
+        let input = Input {
+            kind: 0,
+            present: true,
+            result,
+            nulls: [false; 8],
+            swap: false,
+        };
+        let rust = run_frontend(&input, true);
+        assert_eq!(rust, run_frontend(&input, false), "{input:?}");
+        // One engine call as the frontend (kind 0) with a NULL registerer
+        // and context, then the identity helper once per half, on NULL.
+        let trace = &rust.1;
+        assert_eq!(rust.0, result);
+        assert_eq!(trace.len(), 16);
+        assert_eq!(&trace[..4], [3, 0, 0, 0]);
+        assert_eq!(&trace[12..], [4, 0, 4, 0]);
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(obs_c_oracle::parity::cases(256)))]
+    #[test]
+    fn frontend_matches_original_c(
+        result in any::<usize>(),
+        nulls in any::<[bool; 8]>(),
+        swap in any::<bool>(),
+    ) {
+        let input = Input { kind: 0, present: true, result, nulls, swap };
+        prop_assert_eq!(run_frontend(&input, true), run_frontend(&input, false));
     }
 }

@@ -1,5 +1,6 @@
-//! Thin C boundary for object-bound hotkey-pair registration. No private
-//! structs are mirrored: owner fields come from a real-layout C adapter.
+//! Thin C boundary for hotkey-pair registration (object-bound and frontend).
+//! No private structs are mirrored: owner fields come from a real-layout C
+//! adapter.
 use crate::pair_register::{Kind, Registry};
 use core::ffi::{c_char, c_int, c_void};
 
@@ -47,6 +48,11 @@ unsafe extern "C" {
         weak_ref: *mut WeakRef,
         context: *mut *mut c_void,
     );
+    fn obs_hotkey_pair_register_frontend_fields(
+        owner: *mut c_void,
+        weak_ref: *mut WeakRef,
+        context: *mut *mut c_void,
+    );
     fn obs_hotkey_pair_register_call(
         kind: c_int,
         registerer: *mut c_void,
@@ -79,6 +85,7 @@ struct Seams {
     output: Fields,
     service: Fields,
     source: Fields,
+    frontend: Fields,
     call: Call,
 }
 
@@ -87,6 +94,7 @@ const LIVE: Seams = Seams {
     output: obs_hotkey_pair_register_output_fields,
     service: obs_hotkey_pair_register_service_fields,
     source: obs_hotkey_pair_register_source_fields,
+    frontend: obs_hotkey_pair_register_frontend_fields,
     call: obs_hotkey_pair_register_call,
 };
 
@@ -99,12 +107,14 @@ impl Registry<Request> for Seams {
             Kind::Encoder => self.encoder,
             Kind::Output => self.output,
             Kind::Service => self.service,
-            Kind::Source | Kind::Frontend => self.source,
+            Kind::Source => self.source,
+            Kind::Frontend => self.frontend,
         };
         let mut weak_ref = None;
         let mut context = core::ptr::null_mut();
         // SAFETY: the core calls this only for a non-null owner of the kind
-        // promised by its public entry point; the adapter writes both slots.
+        // promised by its public entry point, or with the frontend's NULL
+        // registerer, which its adapter never reads; it writes both slots.
         unsafe { adapter(owner, &mut weak_ref, &mut context) };
         (weak_ref, context)
     }
@@ -144,15 +154,19 @@ impl Registry<Request> for Seams {
 /// Run one registration through the given adapters.
 ///
 /// # Safety
-/// `owner` is NULL or a live owner of `kind`; the adapters obey the production
+/// `owner` is NULL or a live owner of `kind` (always NULL for the
+/// frontend); the adapters obey the production
 /// contract and the request obeys the original public API.
 unsafe fn with_seams(mut seams: Seams, kind: Kind, owner: *mut c_void, request: Request) -> usize {
-    crate::pair_register::register(
-        &mut seams,
-        kind,
-        (!owner.is_null()).then_some(owner),
-        request,
-    )
+    match kind {
+        Kind::Frontend => crate::pair_register::register_frontend(&mut seams, owner, request),
+        _ => crate::pair_register::register(
+            &mut seams,
+            kind,
+            (!owner.is_null()).then_some(owner),
+            request,
+        ),
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -292,4 +306,66 @@ pub unsafe extern "C" fn obs_hotkey_pair_register_source(
         data0,
         data1,
     )
+}
+
+/// # Safety
+/// Strings, callbacks and data obey the original frontend pair registration
+/// contract.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn obs_hotkey_pair_register_frontend(
+    name0: *const c_char,
+    description0: *const c_char,
+    name1: *const c_char,
+    description1: *const c_char,
+    func0: ActiveCallback,
+    func1: ActiveCallback,
+    data0: *mut c_void,
+    data1: *mut c_void,
+) -> usize {
+    register(
+        Kind::Frontend,
+        core::ptr::null_mut(),
+        name0,
+        description0,
+        name1,
+        description1,
+        func0,
+        func1,
+        data0,
+        data1,
+    )
+}
+
+/// Private static entry for fixtures retaining their own pair engine: the
+/// same registration as `obs_hotkey_pair_register_frontend`, under a name a
+/// fixture's definitions can route to without binding the dynamic libobs.
+///
+/// # Safety
+/// As `obs_hotkey_pair_register_frontend`.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn obs_hotkey_pair_register_frontend_request(
+    name0: *const c_char,
+    description0: *const c_char,
+    name1: *const c_char,
+    description1: *const c_char,
+    func0: ActiveCallback,
+    func1: ActiveCallback,
+    data0: *mut c_void,
+    data1: *mut c_void,
+) -> usize {
+    // SAFETY: the caller upholds the public entry's contract.
+    unsafe {
+        obs_hotkey_pair_register_frontend(
+            name0,
+            description0,
+            name1,
+            description1,
+            func0,
+            func1,
+            data0,
+            data1,
+        )
+    }
 }

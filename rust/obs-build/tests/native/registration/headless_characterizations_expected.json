@@ -14,7 +14,7 @@
                 "libobs/obs-hotkey-combination-background-id.c.h",
                 "libobs/obs-hotkey-dispatch.c.h",
                 "libobs/obs-hotkey.c.h",
-                "libobs/obs-hotkey-pair-register-frontend.c.h",
+                "libobs/obs-hotkey-pair-register-fields.c.h",
                 "libobs/obs-hotkey-unregister-entry-fields.c.h",
                 "libobs/obs-hotkey-inject-entry-fields.c.h",
                 "libobs/obs-hotkey-identity-setters.c.h",
@@ -48,6 +48,7 @@
                 "obs_hotkeys_background_status_changed=obs_hotkeys_background_status_request",
                 "obs_hotkey_inject_event=obs_hotkey_inject_entry_request",
                 "obs_hotkey_unregister=obs_hotkey_unregister_entry_request",
+                "obs_hotkey_pair_register_frontend=obs_hotkey_pair_register_frontend_request",
                 "obs_hotkey_pair_unregister=obs_hotkey_pair_unregister_entry_request"
             ],
             "includes": [
@@ -87,8 +88,8 @@
                     "libobs/obs-hotkey-dispatch.c.h",
                     "libobs/obs-hotkey.c.h"
                 ],
-                "hotkey_pair_register_frontend": [
-                    "libobs/obs-hotkey-pair-register-frontend.c.h"
+                "hotkey_pair_register_fields": [
+                    "libobs/obs-hotkey-pair-register-fields.c.h"
                 ],
                 "hotkey_unregister": [
                     "libobs/obs-hotkey-unregister.c.h"
