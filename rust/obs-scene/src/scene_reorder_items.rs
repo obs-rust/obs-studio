@@ -52,6 +52,68 @@ pub trait ReorderItems {
 /// scene's items each once, or the order the scene already has; otherwise
 /// the relinked scene, and `true`.
 pub fn reorder_items<T: ReorderItems>(t: &mut T, scene: Option<T::Scene>, size: usize) -> bool {
-    let _ = (t, scene, size);
-    todo!("obs_scene_reorder_items: #5703 GREEN")
+    let Some(scene) = scene else {
+        return false;
+    };
+    if size == 0 {
+        return false;
+    }
+    let Some(scene) = t.get_ref(scene) else {
+        return false;
+    };
+
+    t.lock(scene);
+
+    let mut order_matches = true;
+    if !sceneitems_match(t, scene, size, &mut order_matches) || order_matches {
+        t.unlock(scene);
+        t.release(scene);
+        return false;
+    }
+
+    let first = t.entry(0);
+    t.set_first_item(scene, first);
+
+    // The check let through only the scene's own items, as many as the
+    // size, so every entry is a distinct item of the scene (the C writes
+    // through each unchecked).
+    let mut prev = None;
+    for index in 0..size {
+        let Some(item) = t.entry(index) else {
+            continue;
+        };
+        t.set_prev(item, prev);
+        t.set_next(item, None);
+        if let Some(prev) = prev {
+            t.set_next(prev, Some(item));
+        }
+        prev = Some(item);
+    }
+
+    t.unlock(scene);
+
+    t.signal_reorder(scene);
+    t.release(scene);
+    true
+}
+
+/// `sceneitems_match()`: whether every item of the scene, from the bottom,
+/// is in the order and the order holds no more entries than the scene
+/// items; clears `order_matches` when one is not at its own index.
+fn sceneitems_match<T: ReorderItems>(
+    t: &mut T,
+    scene: T::Scene,
+    size: usize,
+    order_matches: &mut bool,
+) -> bool {
+    let mut item = t.first_item(scene);
+    let mut count = 0;
+    while let Some(current) = item {
+        if !t.match_item(current, count, order_matches) {
+            return false;
+        }
+        item = t.next(current);
+        count += 1;
+    }
+    count == size
 }

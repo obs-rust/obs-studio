@@ -76,6 +76,7 @@ mod scene_prune_sources_parity;
 mod scene_reorder_items;
 mod scene_reorder_items2;
 mod scene_reorder_items2_parity;
+mod scene_reorder_items_parity;
 mod scene_size;
 mod scene_size_parity;
 mod scene_type_create;
