@@ -803,6 +803,38 @@ static void pipewire_audio_counts_as_sent(void **state)
 #endif
 }
 
+/* The frontend queries virtualcam_audio after start to decide whether to warn
+ * that the virtual camera fell back to video only (#3182, #4119). Native
+ * PipeWire leaves mic_fifo == -1, so mic_pw must also report active. */
+static void pipewire_microphone_reports_active(void **state)
+{
+	(void)state;
+#ifdef HAVE_PIPEWIRE
+	int dev[2], mic[2];
+	struct virtualcam_data *vcam = sync_vcam(dev, mic);
+	close(vcam->mic_fifo);
+	vcam->mic_fifo = -1;
+
+	calldata_t cd = {0};
+	virtualcam_audio_proc(vcam, &cd);
+	assert_false(calldata_bool(&cd, "active"));
+	calldata_free(&cd);
+
+	struct vmic_pw *pw = bzalloc(sizeof(*pw));
+	vcam->mic_pw = pw;
+	calldata_init(&cd);
+	virtualcam_audio_proc(vcam, &cd);
+	assert_true(calldata_bool(&cd, "active"));
+	calldata_free(&cd);
+
+	vcam->mic_pw = NULL;
+	bfree(pw);
+	sync_done(vcam, dev, mic);
+#else
+	skip();
+#endif
+}
+
 #ifdef HAVE_PIPEWIRE
 struct pw_capture {
 	struct pw_stream *stream;
@@ -920,6 +952,7 @@ int main(void)
 		cmocka_unit_test(pipewire_reader_is_a_jitter_buffer),
 		cmocka_unit_test(video_waits_for_pipewire_audio),
 		cmocka_unit_test(pipewire_audio_counts_as_sent),
+		cmocka_unit_test(pipewire_microphone_reports_active),
 		cmocka_unit_test(pipewire_node_carries_audio),
 	};
 	return cmocka_run_group_tests(tests, NULL, NULL);

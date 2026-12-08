@@ -1210,7 +1210,10 @@ static bool vmic_pw_write(struct vmic_pw *pw, const uint8_t *data, size_t size)
 static void virtualcam_audio_proc(void *data, calldata_t *cd)
 {
 	struct virtualcam_data *vcam = (struct virtualcam_data *)data;
-	calldata_set_bool(cd, "active", vcam->mic_fifo >= 0);
+	pthread_mutex_lock(&vcam->sync.mutex);
+	bool active = vcam->mic_fifo >= 0 || vcam->mic_pw != NULL;
+	pthread_mutex_unlock(&vcam->sync.mutex);
+	calldata_set_bool(cd, "active", active);
 }
 
 /* Private Control API: bounds measure libobs timestamps to completed writes,
@@ -1526,9 +1529,14 @@ static void virtual_audio(void *param, struct audio_data *frames)
 	if ((vcam->mic_fifo < 0 && !vcam->mic_pw) || vcam->mic_rate == 0)
 		return;
 	size_t size = (size_t)frames->frames * VMIC_CHANNELS * sizeof(float);
-	/* Keep at most one packet unread, so a reader hears the newest audio. */
-	size_t discarded = vmic_drop_stale(vcam->mic_drain, vcam->mic_fifo, size);
-	bool accepted = vmic_write_packet(vcam->mic_fifo, vcam->mic_pipe_size, &vcam->mic_tail, frames->data[0], size);
+	size_t discarded = 0;
+	bool accepted = false;
+	if (vcam->mic_fifo >= 0) {
+		/* Keep at most one packet unread, so a reader hears the newest audio. */
+		discarded = vmic_drop_stale(vcam->mic_drain, vcam->mic_fifo, size);
+		accepted =
+			vmic_write_packet(vcam->mic_fifo, vcam->mic_pipe_size, &vcam->mic_tail, frames->data[0], size);
+	}
 
 	uint64_t end = frames->timestamp + util_mul_div64(frames->frames, 1000000000ULL, vcam->mic_rate);
 	pthread_mutex_lock(&vcam->sync.mutex);
