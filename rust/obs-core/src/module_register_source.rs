@@ -35,7 +35,10 @@
     clippy::unreachable
 )]
 
-use crate::module_source_rules::{Broken, Callbacks, List};
+use crate::module_register_copy::ignores_size;
+use crate::module_source_rules::{
+    Broken, Callbacks, List, check, list_of, output_flags, size_supported, versioned_id,
+};
 
 /// One log line of a registration.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -111,6 +114,53 @@ pub trait Registrar {
 
 /// `obs_register_source_s(info, size)`, in the C's order.
 pub fn register_source<R: Registrar>(registrar: &mut R) {
-    let _ = registrar;
-    todo!("#6343 GREEN")
+    let source_type = registrar.source_type();
+    let list = list_of(source_type);
+    if list == List::Unknown {
+        refuse(registrar, Log::UnknownType(source_type));
+        return;
+    }
+
+    let version = registrar.version();
+    if registrar.exists(version) {
+        refuse(registrar, Log::Duplicate);
+        return;
+    }
+
+    let (size, supported) = registrar.sizes();
+    if !size_supported(size, supported) {
+        refuse(registrar, Log::TooLarge);
+        return;
+    }
+
+    let copied = registrar.copied();
+    if ignores_size(copied.source_type) {
+        if copied.get_width {
+            registrar.log(Log::IgnoredWidth);
+        }
+        if copied.get_height {
+            registrar.log(Log::IgnoredHeight);
+        }
+    }
+
+    let flags = output_flags(copied.source_type, copied.flags);
+    let callbacks = registrar.callbacks();
+    let info_flags = registrar.info_flags();
+    if let Err(broken) = check(source_type, info_flags, flags, callbacks) {
+        refuse(registrar, Log::Broken(broken));
+        return;
+    }
+
+    let id = versioned_id(registrar.copied_id().as_deref(), copied.version);
+    registrar.push(list, flags, id.as_deref());
+
+    if registrar.loading() {
+        registrar.record();
+    }
+}
+
+/// Log the refusal, then free the caller's type data (`goto error`).
+fn refuse<R: Registrar>(registrar: &mut R, log: Log) {
+    registrar.log(log);
+    registrar.free_type_data();
 }
