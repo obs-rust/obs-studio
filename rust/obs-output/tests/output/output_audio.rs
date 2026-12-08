@@ -143,7 +143,12 @@ fn first_encoder_without_media_does_not_fall_through() {
         check(&mut output, None);
         assert_eq!(
             output.calls,
-            [Call::Valid, Call::Encoded, Call::First, Call::EncoderAudio(i)]
+            [
+                Call::Valid,
+                Call::Encoded,
+                Call::First,
+                Call::EncoderAudio(i)
+            ]
         );
         output.slots[i] = None;
         output.calls.clear();

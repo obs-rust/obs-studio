@@ -30,6 +30,13 @@ pub trait Output {
 
 /// `obs_output_audio(output)`.
 pub fn audio<O: Output>(output: &mut O) -> Option<O::Audio> {
-    let _ = output;
-    todo!("#5655 GREEN")
+    if !output.valid() {
+        return None;
+    }
+    if !output.encoded() {
+        return output.own_audio();
+    }
+    output
+        .first_encoder()
+        .and_then(|index| output.encoder_audio(index))
 }

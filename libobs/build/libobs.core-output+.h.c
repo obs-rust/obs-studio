@@ -63,7 +63,7 @@
 #include "libobs/obs-output-active-fields.c.h"
 #include "libobs/obs-output-actual-start-fields.c.h"
 #include "libobs/obs-output-actual-stop-fields.c.h"
-#include "libobs/obs-output-audio.c.h"
+#include "libobs/obs-output-audio-fields.c.h"
 #include "libobs/obs-output-begin-data-capture-fields.c.h"
 #include "libobs/obs-output-can-begin-data-capture-fields.c.h"
 #include "libobs/obs-output-can-pause-fields.c.h"
