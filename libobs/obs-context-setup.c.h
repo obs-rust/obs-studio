@@ -1,0 +1,70 @@
+#include "libobs/build/libobs.pch.h"
+
+static inline bool obs_context_data_init_wrap(struct obs_context_data *context, enum obs_obj_type type,
+					      obs_data_t *settings, const char *name, const char *uuid,
+					      obs_data_t *hotkey_data, bool private)
+{
+	assert(context);
+	memset(context, 0, sizeof(*context));
+	context->private = private;
+	context->type = type;
+
+	pthread_mutex_init_value(&context->rename_cache_mutex);
+	if (pthread_mutex_init(&context->rename_cache_mutex, NULL) != 0)
+		return false;
+
+	context->signals = signal_handler_create();
+	if (!context->signals)
+		return false;
+
+	context->procs = proc_handler_create();
+	if (!context->procs)
+		return false;
+
+	if (uuid && strlen(uuid) == UUID_STR_LENGTH)
+		context->uuid = bstrdup(uuid);
+	/* Only automatically generate UUIDs for sources */
+	else if (type == OBS_OBJ_TYPE_SOURCE || type == OBS_OBJ_TYPE_CANVAS)
+		context->uuid = os_generate_uuid();
+
+	context->name = dup_name(name, private);
+	context->settings = obs_data_newref(settings);
+	context->hotkey_data = obs_data_newref(hotkey_data);
+	return true;
+}
+
+bool obs_context_data_init(struct obs_context_data *context, enum obs_obj_type type, obs_data_t *settings,
+			   const char *name, const char *uuid, obs_data_t *hotkey_data, bool private)
+{
+	if (obs_context_data_init_wrap(context, type, settings, name, uuid, hotkey_data, private)) {
+		return true;
+	} else {
+		obs_context_data_free(context);
+		return false;
+	}
+}
+
+void obs_context_data_free(struct obs_context_data *context)
+{
+	obs_hotkeys_context_release(context);
+	signal_handler_destroy(context->signals);
+	proc_handler_destroy(context->procs);
+	obs_data_release(context->settings);
+	obs_context_data_remove(context);
+	pthread_mutex_destroy(&context->rename_cache_mutex);
+	bfree(context->name);
+	bfree((void *)(uintptr_t)context->uuid);
+
+	for (size_t i = 0; i < context->rename_cache.num; i++)
+		bfree(context->rename_cache.array[i]);
+	da_free(context->rename_cache);
+
+	memset(context, 0, sizeof(*context));
+}
+
+void obs_context_init_control(struct obs_context_data *context, void *object, obs_destroy_cb destroy)
+{
+	context->control = bzalloc(sizeof(obs_weak_object_t));
+	context->control->object = object;
+	context->destroy = destroy;
+}

@@ -5,5 +5,6 @@
 #include "libobs/obs-context-list-fields.c.h"
 #include "libobs/obs-context-runtime.c.h"
 #include "libobs/obs-context-setname-fields.c.h"
+#include "libobs/obs-context-setup.c.h"
 #include "libobs/obs-context-table-names-fields.c.h"
 #include "libobs/obs-context-uuid-fields.c.h"
