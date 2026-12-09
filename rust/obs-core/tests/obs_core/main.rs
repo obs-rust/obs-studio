@@ -65,6 +65,8 @@ mod context_list;
 mod context_list_parity;
 mod context_names;
 mod context_names_parity;
+mod context_table_names;
+mod context_table_names_parity;
 mod context_uuid;
 mod context_uuid_parity;
 mod core_cmdline_getter;
