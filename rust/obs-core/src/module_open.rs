@@ -155,6 +155,69 @@ pub trait ModuleOpenEnv {
 }
 
 /// `obs_open_module`.
-pub fn open_module<E: ModuleOpenEnv>(_env: &mut E) -> i32 {
-    todo!("#6365 GREEN")
+pub fn open_module<E: ModuleOpenEnv>(env: &mut E) -> i32 {
+    if arg_missing(env.has_output()) || arg_missing(env.has_path()) || arg_missing(env.core_live())
+    {
+        return MODULE_ERROR;
+    }
+    if env.skip() {
+        return MODULE_HARDCODED_SKIP;
+    }
+
+    let mut code = MODULE_ERROR;
+    env.with_draft(&mut |env, draft| code = open_draft(env, draft));
+    code
+}
+
+fn open_draft<E: ModuleOpenEnv>(env: &mut E, draft: E::Draft) -> i32 {
+    env.log(draft, Log::Separator);
+
+    if !env.open(draft) {
+        env.log(draft, Log::NotLoaded);
+        return MODULE_FAILED_TO_OPEN;
+    }
+
+    // Every failure from here leaves the library loaded on purpose, as
+    // free_module() does: closing it would run the destructors of a library
+    // whose constructors may have registered something.
+    let mut has_ver = false;
+    for export in Export::REQUIRED {
+        let found = env.load_export(draft, export);
+        if export_missing(found) {
+            env.log(draft, Log::MissingExport(export));
+            return MODULE_MISSING_EXPORTS;
+        }
+        if export == Export::Ver {
+            has_ver = found;
+        }
+    }
+    for export in Export::OPTIONAL {
+        env.load_export(draft, export);
+    }
+
+    // The patch version (lower 16 bits) is ignored.
+    let ver = if has_ver {
+        version_word(env.call_ver(draft))
+    } else {
+        0
+    };
+    if !version_ok(ver, env.api_ver()) {
+        env.log(draft, Log::Newer(ver));
+        return MODULE_INCOMPATIBLE_VER;
+    }
+
+    env.set_paths(draft);
+    env.link(draft);
+    if env.has_file(draft) {
+        env.log(draft, Log::Loading);
+    }
+    env.load_metadata(draft);
+
+    let module = env.store(draft);
+    env.set_first(module);
+    env.set_pointer(draft, module);
+    if env.has_set_locale(draft) {
+        env.set_locale(draft);
+    }
+    MODULE_SUCCESS
 }
