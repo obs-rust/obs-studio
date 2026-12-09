@@ -353,6 +353,11 @@ impl Stand {
             self.gpu_encode_failed = true;
         }
 
+        // The callbacks go before any output stops (#6381).
+        if !gpu_encode {
+            self.cbs.clear();
+        }
+
         for o in &mut self.outputs {
             if !o.active {
                 continue;
@@ -365,7 +370,6 @@ impl Stand {
             return;
         }
 
-        self.cbs.clear();
         self.remove_connection(g, grp, false);
     }
 

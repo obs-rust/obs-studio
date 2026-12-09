@@ -2024,6 +2024,11 @@ area.
   (before 0.5.0): such a stop sent the output's stop signal twice, and the
   filter freed its data twice. *All*, 2026-11-13. Issue
   [#3799](https://github.com/obs-rust/obs-studio/issues/3799).
+- An encoder that fails before its recording or stream got any data, such
+  as a hardware encoder failing on its first frame, is now stopped once:
+  the stop no longer also shuts the encoder down from the output's own end
+  of capture at the same moment, depending on timing. *All*, 2026-12-09.
+  Issue [#6381](https://github.com/obs-rust/obs-studio/issues/6381).
 - OBS no longer hangs on exit after a stream was stopped while it waited to
   reconnect, such as an SRT stream (from OBS or from a Source Record filter)
   to a server that does not answer. The stop now finishes at once.
