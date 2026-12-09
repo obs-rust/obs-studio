@@ -1,0 +1,3 @@
+# obs-module-load-core.c: the platform core-module loaders call it inside
+# libobs; not declared with EXPORT, so the shim stays hidden.
+find_core_module
