@@ -63,9 +63,9 @@ static uint32_t mmix_do_mixing(struct monitoring_mix_data *mix_data)
 
 	for (size_t i = 0; i < mix_data->sources.num; i++) {
 		struct monitoring_mix_source *mix_source = mix_data->sources.array[i];
-		const uint32_t source_frames =
-			obs_monitoring_mix_source_mix(mix_source->engine, mix_planes, mix_data->channels,
-						      mix_data->block_size, mix_source->source->user_volume);
+		const uint32_t source_frames = obs_monitoring_mix_source_mix(mix_source->engine, mix_planes,
+									     mix_data->channels, mix_data->block_size,
+									     mix_source->source->user_volume);
 		if (source_frames > mixed_frames) {
 			mixed_frames = source_frames;
 		}
@@ -217,8 +217,8 @@ struct monitoring_mix_source *monitoring_mix_add_source(obs_source_t *source)
 
 	mix_source->source = source;
 	const bool source_has_video = (source->info.output_flags & OBS_SOURCE_VIDEO) != 0;
-	mix_source->engine = obs_monitoring_mix_source_create(mix_data->sample_rate, mix_data->channels,
-							      source_has_video);
+	mix_source->engine =
+		obs_monitoring_mix_source_create(mix_data->sample_rate, mix_data->channels, source_has_video);
 	if (!mix_source->engine) {
 		bfree(mix_source);
 		return NULL;

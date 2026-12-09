@@ -160,7 +160,9 @@ impl MonitoringMixSource {
             state.clear_queue();
         }
 
-        let adjusted_ts = timing.timestamp.wrapping_add(timing.sync_offset.cast_unsigned());
+        let adjusted_ts = timing
+            .timestamp
+            .wrapping_add(timing.sync_offset.cast_unsigned());
         let total = frames.saturating_mul(self.channels);
         let mut samples = state.take_buf(total);
         for plane in planes.iter().take(self.channels) {

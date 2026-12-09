@@ -507,6 +507,7 @@ dependencies = [
 name = "obs-asio"
 version = "0.1.0"
 dependencies = [
+ "criterion",
  "obs-audio-monitoring",
 ]
 

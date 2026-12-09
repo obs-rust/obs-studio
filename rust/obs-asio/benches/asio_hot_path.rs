@@ -5,30 +5,28 @@
 use core::hint::black_box;
 
 use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
-use obs_asio::{
-    AsioDeviceBank, AsioSampleFormat, convert_from_float, convert_to_float,
-};
+use obs_asio::{AsioDeviceBank, AsioSampleFormat, convert_from_float, convert_to_float};
 
 fn upstream_scalar_int32_to_float(src: &[u8], dst: &mut [f32]) {
     let g32 = 1.0f64 / 0x7FFF_FFFF as f64;
-    for (chunk, out) in src.chunks_exact(4).zip(dst.iter_mut()) {
-        let v = i32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
+    for (&chunk, out) in src.as_chunks::<4>().0.iter().zip(dst.iter_mut()) {
+        let v = i32::from_le_bytes(chunk);
         *out = (f64::from(v) * g32) as f32;
     }
 }
 
 fn upstream_scalar_float_to_int32(src: &[f32], dst: &mut [u8]) {
     let max32 = 0x7FFF_FFFF as f64;
-    for (&s, chunk) in src.iter().zip(dst.chunks_exact_mut(4)) {
+    for (&s, chunk) in src.iter().zip(dst.as_chunks_mut::<4>().0.iter_mut()) {
         let v = (f64::from(s) * max32).clamp(-max32, max32) as i32;
-        chunk.copy_from_slice(&v.to_le_bytes());
+        *chunk = v.to_le_bytes();
     }
 }
 
 fn upstream_scalar_int16_to_float(src: &[u8], dst: &mut [f32]) {
     let g16 = 1.0f64 / 32_768.0;
-    for (chunk, out) in src.chunks_exact(2).zip(dst.iter_mut()) {
-        let v = i16::from_le_bytes([chunk[0], chunk[1]]);
+    for (&chunk, out) in src.as_chunks::<2>().0.iter().zip(dst.iter_mut()) {
+        let v = i16::from_le_bytes(chunk);
         *out = (f64::from(v) * g16) as f32;
     }
 }
@@ -48,24 +46,68 @@ fn bench_format_conversion(c: &mut Criterion) {
         let mut dst_f = vec![0.0f32; frames];
         let mut dst_b = vec![0u8; frames * 4];
 
-        group.bench_with_input(BenchmarkId::new("int32_to_f32_rust_simd", frames), &frames, |b, _| {
-            b.iter(|| convert_to_float(AsioSampleFormat::Int32Lsb, black_box(&raw32), black_box(&mut dst_f)));
-        });
-        group.bench_with_input(BenchmarkId::new("int32_to_f32_scalar_ref", frames), &frames, |b, _| {
-            b.iter(|| upstream_scalar_int32_to_float(black_box(&raw32), black_box(&mut dst_f)));
-        });
-        group.bench_with_input(BenchmarkId::new("f32_to_int32_rust_simd", frames), &frames, |b, _| {
-            b.iter(|| convert_from_float(AsioSampleFormat::Int32Lsb, black_box(&floats), black_box(&mut dst_b)));
-        });
-        group.bench_with_input(BenchmarkId::new("f32_to_int32_scalar_ref", frames), &frames, |b, _| {
-            b.iter(|| upstream_scalar_float_to_int32(black_box(&floats), black_box(&mut dst_b)));
-        });
-        group.bench_with_input(BenchmarkId::new("int16_to_f32_rust_simd", frames), &frames, |b, _| {
-            b.iter(|| convert_to_float(AsioSampleFormat::Int16Lsb, black_box(&raw16), black_box(&mut dst_f)));
-        });
-        group.bench_with_input(BenchmarkId::new("int16_to_f32_scalar_ref", frames), &frames, |b, _| {
-            b.iter(|| upstream_scalar_int16_to_float(black_box(&raw16), black_box(&mut dst_f)));
-        });
+        group.bench_with_input(
+            BenchmarkId::new("int32_to_f32_rust_simd", frames),
+            &frames,
+            |b, _| {
+                b.iter(|| {
+                    convert_to_float(
+                        AsioSampleFormat::Int32Lsb,
+                        black_box(&raw32),
+                        black_box(&mut dst_f),
+                    )
+                });
+            },
+        );
+        group.bench_with_input(
+            BenchmarkId::new("int32_to_f32_scalar_ref", frames),
+            &frames,
+            |b, _| {
+                b.iter(|| upstream_scalar_int32_to_float(black_box(&raw32), black_box(&mut dst_f)));
+            },
+        );
+        group.bench_with_input(
+            BenchmarkId::new("f32_to_int32_rust_simd", frames),
+            &frames,
+            |b, _| {
+                b.iter(|| {
+                    convert_from_float(
+                        AsioSampleFormat::Int32Lsb,
+                        black_box(&floats),
+                        black_box(&mut dst_b),
+                    )
+                });
+            },
+        );
+        group.bench_with_input(
+            BenchmarkId::new("f32_to_int32_scalar_ref", frames),
+            &frames,
+            |b, _| {
+                b.iter(|| {
+                    upstream_scalar_float_to_int32(black_box(&floats), black_box(&mut dst_b))
+                });
+            },
+        );
+        group.bench_with_input(
+            BenchmarkId::new("int16_to_f32_rust_simd", frames),
+            &frames,
+            |b, _| {
+                b.iter(|| {
+                    convert_to_float(
+                        AsioSampleFormat::Int16Lsb,
+                        black_box(&raw16),
+                        black_box(&mut dst_f),
+                    )
+                });
+            },
+        );
+        group.bench_with_input(
+            BenchmarkId::new("int16_to_f32_scalar_ref", frames),
+            &frames,
+            |b, _| {
+                b.iter(|| upstream_scalar_int16_to_float(black_box(&raw16), black_box(&mut dst_f)));
+            },
+        );
     }
     group.finish();
 }
@@ -73,9 +115,7 @@ fn bench_format_conversion(c: &mut Criterion) {
 fn bench_multichannel_callback(c: &mut Criterion) {
     let mut group = c.benchmark_group("asio_rt_callback");
     for (channels, frames) in [(2usize, 64usize), (8, 64), (32, 64), (32, 256)] {
-        let raw_inputs: Vec<Vec<u8>> = (0..channels)
-            .map(|_| vec![0x12u8; frames * 4])
-            .collect();
+        let raw_inputs: Vec<Vec<u8>> = (0..channels).map(|_| vec![0x12u8; frames * 4]).collect();
         let mut float_inputs: Vec<Vec<f32>> = (0..channels).map(|_| vec![0.0f32; frames]).collect();
         let bank = AsioDeviceBank::new(channels, frames).expect("valid bank");
         let audio: Vec<f32> = (0..frames).map(|i| (i as f32) * 0.001).collect();
@@ -90,11 +130,20 @@ fn bench_multichannel_callback(c: &mut Criterion) {
                 b.iter(|| {
                     for ch in 0..channels {
                         if ((active_mask >> ch) & 1) != 0 {
-                            convert_to_float(AsioSampleFormat::Int32Lsb, black_box(&raw_inputs[ch]), &mut float_inputs[ch]);
+                            convert_to_float(
+                                AsioSampleFormat::Int32Lsb,
+                                black_box(&raw_inputs[ch]),
+                                &mut float_inputs[ch],
+                            );
                         }
                     }
                     bank.write_output(0, black_box(&audio));
-                    bank.render_output_channel(0, AsioSampleFormat::Int32Lsb, black_box(&mut hw_out), n);
+                    bank.render_output_channel(
+                        0,
+                        AsioSampleFormat::Int32Lsb,
+                        black_box(&mut hw_out),
+                        n,
+                    );
                 });
             },
         );
@@ -105,7 +154,10 @@ fn bench_multichannel_callback(c: &mut Criterion) {
                 let mut scratch = vec![0.0f32; n];
                 b.iter(|| {
                     for ch in 0..channels {
-                        upstream_scalar_int32_to_float(black_box(&raw_inputs[ch]), &mut float_inputs[ch]);
+                        upstream_scalar_int32_to_float(
+                            black_box(&raw_inputs[ch]),
+                            &mut float_inputs[ch],
+                        );
                     }
                     // Simulate upstream two-pass FIFO -> scratch -> format_convert_from_float.
                     scratch.copy_from_slice(black_box(&audio));
@@ -117,5 +169,9 @@ fn bench_multichannel_callback(c: &mut Criterion) {
     group.finish();
 }
 
-criterion_group!(benches, bench_format_conversion, bench_multichannel_callback);
+criterion_group!(
+    benches,
+    bench_format_conversion,
+    bench_multichannel_callback
+);
 criterion_main!(benches);

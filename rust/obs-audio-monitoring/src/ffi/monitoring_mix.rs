@@ -32,9 +32,7 @@ pub extern "C" fn obs_monitoring_mix_source_create(
 /// `handle` must be null or a pointer returned by [`obs_monitoring_mix_source_create`]
 /// that is no longer accessed from any producer or consumer thread.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn obs_monitoring_mix_source_destroy(
-    handle: *mut MonitoringMixSourceHandle,
-) {
+pub unsafe extern "C" fn obs_monitoring_mix_source_destroy(handle: *mut MonitoringMixSourceHandle) {
     if !handle.is_null() {
         // SAFETY: caller guarantees exclusive ownership on teardown.
         drop(unsafe { Box::from_raw(handle) });

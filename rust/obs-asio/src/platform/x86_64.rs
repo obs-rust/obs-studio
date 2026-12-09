@@ -7,7 +7,7 @@
 mod generic;
 
 use core::arch::x86_64::{
-    _CMP_ORD_Q, __m128i, _mm_and_pd, _mm_and_ps, _mm_cmpeq_pd, _mm_cmpeq_ps, _mm_cvtepi32_ps,
+    __m128i, _CMP_ORD_Q, _mm_and_pd, _mm_and_ps, _mm_cmpeq_pd, _mm_cmpeq_ps, _mm_cvtepi32_ps,
     _mm_cvttpd_epi32, _mm_cvttps_epi32, _mm_loadu_pd, _mm_loadu_ps, _mm_loadu_si64,
     _mm_loadu_si128, _mm_max_pd, _mm_max_ps, _mm_min_pd, _mm_min_ps, _mm_mul_pd, _mm_mul_ps,
     _mm_packs_epi32, _mm_set1_pd, _mm_set1_ps, _mm_setzero_si128, _mm_srai_epi32, _mm_storel_epi64,

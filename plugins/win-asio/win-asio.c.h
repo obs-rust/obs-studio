@@ -598,12 +598,13 @@ static bool on_asio_device_changed(void *priv, obs_properties_t *props, obs_prop
 					for (int k = 0; k < global_output_asio_data->obs_track_channels; k++) {
 						long long idx = k + (1ULL << (j + 4));
 						struct dstr label = {0};
-						if (j == MAX_AUDIO_MIXES)
+						if (j == MAX_AUDIO_MIXES) {
 							dstr_printf(&label, obs_module_text("Monitoring.Channel"),
 								    k + 1);
-						else
+						} else {
 							dstr_printf(&label, obs_module_text("Track.Channel"), j + 1,
 								    k + 1);
+						}
 
 						obs_property_list_add_int(p, label.array, idx);
 						dstr_free(&label);
@@ -714,12 +715,13 @@ static obs_properties_t *asio_properties_internal(void *vptr, bool is_output)
 					for (int k = 0; k < global_output_asio_data->obs_track_channels; k++) {
 						long long idx = k + (1ULL << (j + 4));
 						struct dstr label = {0};
-						if (j == MAX_AUDIO_MIXES)
+						if (j == MAX_AUDIO_MIXES) {
 							dstr_printf(&label, obs_module_text("Monitoring.Channel"),
 								    k + 1);
-						else
+						} else {
 							dstr_printf(&label, obs_module_text("Track.Channel"), j + 1,
 								    k + 1);
+						}
 
 						obs_property_list_add_int(lp, label.array, idx);
 						dstr_free(&label);

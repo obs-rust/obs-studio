@@ -26,7 +26,6 @@
 
 #include "plugins/win-asio/build/win-asio-windows.pch.h"
 
-
 bool com_initialized = false;
 os_event_t *shutting_down;
 volatile bool shutting_down_atomic = false;
@@ -114,7 +113,8 @@ void asio_device_refresh_active_input_mask(struct asio_device *dev)
 			continue;
 		}
 		for (int ch = 0; ch < MAX_AUDIO_CHANNELS; ++ch) {
-			flat_routes[active_clients * MAX_AUDIO_CHANNELS + (size_t)ch] = (int32_t)client->mix_channels[ch];
+			flat_routes[active_clients * MAX_AUDIO_CHANNELS + (size_t)ch] =
+				(int32_t)client->mix_channels[ch];
 		}
 		active_clients++;
 	}
@@ -1161,14 +1161,14 @@ void asio_device_open(struct asio_device *dev, double sample_rate, long buffer_s
 		info("Buffers created successfully");
 		bfree(dev->io_buffer_space);
 		const long input_buffers = dev->total_num_input_chans;
-		dev->io_buffer_space =
-			(float *)bzalloc(((size_t)dev->current_block_size_samples * (size_t)(input_buffers + 1) + 32) *
-					 sizeof(float));
+		dev->io_buffer_space = (float *)bzalloc(
+			((size_t)dev->current_block_size_samples * (size_t)(input_buffers + 1) + 32) * sizeof(float));
 		if (!dev->io_buffer_space || !asio_device_init_output_fifos(dev)) {
 			error("Failed to allocate ASIO output FIFOs");
 			goto fail;
 		}
-		dev->silent_buffers = dev->io_buffer_space + (size_t)dev->current_block_size_samples * (size_t)input_buffers;
+		dev->silent_buffers =
+			dev->io_buffer_space + (size_t)dev->current_block_size_samples * (size_t)input_buffers;
 
 		/* For devices like decklink having input only or output only, default format set to ASIOSTLastEntry */
 		int input_type = ASIOSTLastEntry;

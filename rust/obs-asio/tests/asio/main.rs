@@ -165,8 +165,8 @@ fn asio_device_bank_single_pass_render_and_rt_state() {
     for i in 0..32 {
         assert!((back[i] - samples[64 + i]).abs() < 1e-5, "tail {i}");
     }
-    for i in 32..64 {
-        assert_eq!(back[i], 0.0, "underrun silence {i}");
+    for (offset, &val) in back[32..64].iter().enumerate() {
+        assert_eq!(val, 0.0, "underrun silence {}", 32 + offset);
     }
 
     // Request clear from control thread, honored on RT poll.
@@ -183,36 +183,36 @@ fn reference_convert_to_float(fmt: AsioSampleFormat, src: &[u8], dst: &mut [f32]
     let g32 = 1.0f64 / 0x7FFF_FFFF as f64;
     match fmt {
         AsioSampleFormat::Float32Lsb => {
-            for (c, o) in src.chunks_exact(4).zip(dst.iter_mut()) {
-                *o = f32::from_le_bytes([c[0], c[1], c[2], c[3]]);
+            for (&c, o) in src.as_chunks::<4>().0.iter().zip(dst.iter_mut()) {
+                *o = f32::from_le_bytes(c);
             }
         }
         AsioSampleFormat::Int16Lsb => {
-            for (c, o) in src.chunks_exact(2).zip(dst.iter_mut()) {
-                *o = (f64::from(i16::from_le_bytes([c[0], c[1]])) * g16) as f32;
+            for (&c, o) in src.as_chunks::<2>().0.iter().zip(dst.iter_mut()) {
+                *o = (f64::from(i16::from_le_bytes(c)) * g16) as f32;
             }
         }
         AsioSampleFormat::Int24Lsb => {
-            for (c, o) in src.chunks_exact(3).zip(dst.iter_mut()) {
+            for (&c, o) in src.as_chunks::<3>().0.iter().zip(dst.iter_mut()) {
                 let v = i32::from_le_bytes([0, c[0], c[1], c[2]]) >> 8;
                 *o = (f64::from(v) * g24) as f32;
             }
         }
         AsioSampleFormat::Int32Lsb => {
-            for (c, o) in src.chunks_exact(4).zip(dst.iter_mut()) {
-                let v = i32::from_le_bytes([c[0], c[1], c[2], c[3]]);
+            for (&c, o) in src.as_chunks::<4>().0.iter().zip(dst.iter_mut()) {
+                let v = i32::from_le_bytes(c);
                 *o = (f64::from(v) * g32) as f32;
             }
         }
         AsioSampleFormat::Int32Lsb16 => {
-            for (c, o) in src.chunks_exact(4).zip(dst.iter_mut()) {
-                let v = i32::from_le_bytes([c[0], c[1], c[2], c[3]]);
+            for (&c, o) in src.as_chunks::<4>().0.iter().zip(dst.iter_mut()) {
+                let v = i32::from_le_bytes(c);
                 *o = (f64::from(v) * g16) as f32;
             }
         }
         AsioSampleFormat::Int32Lsb24 => {
-            for (c, o) in src.chunks_exact(4).zip(dst.iter_mut()) {
-                let v = i32::from_le_bytes([c[0], c[1], c[2], c[3]]);
+            for (&c, o) in src.as_chunks::<4>().0.iter().zip(dst.iter_mut()) {
+                let v = i32::from_le_bytes(c);
                 *o = (f64::from(v) * g24) as f32;
             }
         }

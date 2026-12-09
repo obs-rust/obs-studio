@@ -239,9 +239,7 @@ impl AsioDeviceBank {
     #[must_use]
     pub fn new(output_channels: usize, block_frames: usize) -> Option<Self> {
         let count = output_channels.min(MAX_DEVICE_CHANNELS);
-        let min_cap = block_frames
-            .max(1)
-            .checked_mul(ASIO_OUTPUT_FIFO_BLOCKS)?;
+        let min_cap = block_frames.max(1).checked_mul(ASIO_OUTPUT_FIFO_BLOCKS)?;
         let mut output_fifos = Vec::with_capacity(count);
         for _ in 0..count {
             output_fifos.push(SpscFifo::new(min_cap)?);

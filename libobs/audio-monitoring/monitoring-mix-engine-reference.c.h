@@ -128,8 +128,7 @@ static bool mmix_ref_process_delay(struct obs_monitoring_mix_source_handle *h, c
 		deque_peek_front(&h->delay_buffer, &front, sizeof(front));
 		const uint64_t front_ts = front.timestamp - pad_ns;
 		const int64_t diff = (int64_t)front_ts - (int64_t)last_frame_ts;
-		const bool bad_diff = !last_frame_ts || llabs(diff) > 5000000000LL ||
-				      h->time_since_prev > 100000000ULL;
+		const bool bad_diff = !last_frame_ts || llabs(diff) > 5000000000LL || h->time_since_prev > 100000000ULL;
 
 		if (!bad_diff && diff > 75000000LL) {
 			return false;

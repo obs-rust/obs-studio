@@ -1390,7 +1390,10 @@ fn service() {
 fn callbacks_from_bits() {
     assert_eq!(Callbacks::from_bits(0), Callbacks::default());
     let all = Callbacks::from_bits(u32::MAX);
-    assert_eq!(all, Callbacks::from_bits(ALL_CBS | HAS_RAW_AUDIO_MONITORING));
+    assert_eq!(
+        all,
+        Callbacks::from_bits(ALL_CBS | HAS_RAW_AUDIO_MONITORING)
+    );
     for (i, (bit, _)) in CBS.iter().enumerate() {
         assert_eq!(*bit, 1 << i);
         let one = Callbacks::from_bits(*bit);

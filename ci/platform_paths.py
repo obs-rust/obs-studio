@@ -48,6 +48,7 @@ _MODULES = {
     "plugins/coreaudio-encoder/coreaudio-platform.hpp": frozenset({MACOS, WINDOWS}),
     "plugins/coreaudio-encoder/build/coreaudio-encoder.pch.hpp": frozenset({MACOS, WINDOWS}),
     "plugins/coreaudio-encoder/": frozenset({MACOS, WINDOWS}),
+    "plugins/asio-output-ui/": frozenset({WINDOWS}),
     "plugins/nv-filters/": frozenset({WINDOWS}),
     "plugins/obs-nvenc/": frozenset({LINUX, WINDOWS}),
     "plugins/obs-text/": frozenset({WINDOWS}),
