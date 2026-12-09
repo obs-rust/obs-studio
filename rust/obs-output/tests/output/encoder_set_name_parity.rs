@@ -2,7 +2,7 @@
 #![allow(unsafe_code)]
 use core::ffi::{c_char, c_void};
 use core::mem::{align_of, offset_of, size_of};
-use obs_output::ffi::encoder_set_name::{SetNameFields, obs_encoder_set_name};
+use obs_output::ffi::encoder_set_name::{Rename, SetNameFields, obs_encoder_set_name, set_name};
 use proptest::prelude::*;
 
 unsafe extern "C" {
@@ -16,9 +16,26 @@ unsafe extern "C" {
         name: *const c_char,
     ) -> bool;
     fn oracle_encoder_set_name_free(encoder: *mut c_void);
+    fn oracle_encoder_set_name_spy(context: *mut c_void, name: *const c_char);
     fn oracle_encoder_set_name_null_log(
         setter: unsafe extern "C" fn(*mut c_void, *const c_char),
     ) -> bool;
+}
+
+/// The C spy in place of the real context rename, which obs-core owns in this
+/// binary (#6402).
+struct Spy;
+impl Rename for Spy {
+    unsafe fn setname(context: *mut c_void, name: *const c_char) {
+        // SAFETY: forwarded from the setter, which passes the fixture's context.
+        unsafe { oracle_encoder_set_name_spy(context, name) }
+    }
+}
+
+/// The Rust setter (the export's body) over the spy.
+unsafe extern "C" fn rust_set_name(encoder: *mut c_void, name: *const c_char) {
+    // SAFETY: forwarded from the caller.
+    unsafe { set_name::<Spy>(encoder, name) }
 }
 
 struct Fixture(*mut c_void);
@@ -43,7 +60,7 @@ fn check(current: &[u8], proposed: Option<&[u8]>, same_pointer: bool) {
             .is_some_and(|s| !s.as_bytes().is_empty() && s.as_bytes() != current.as_bytes());
     for setter in [
         oracle_obs_encoder_set_name as unsafe extern "C" fn(_, _),
-        obs_encoder_set_name,
+        rust_set_name,
     ] {
         // SAFETY: live C strings and matching real-header fixture for both setters.
         unsafe {
@@ -121,7 +138,7 @@ proptest! {
 fn null_current_is_not_read_for_ignored_names() {
     for setter in [
         oracle_obs_encoder_set_name as unsafe extern "C" fn(_, _),
-        obs_encoder_set_name,
+        rust_set_name,
     ] {
         // SAFETY: real-header fixture is live. C ignores NULL/empty proposed names
         // before reading the current name; no string is read through NULL.

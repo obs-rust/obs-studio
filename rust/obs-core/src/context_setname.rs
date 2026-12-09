@@ -1,0 +1,83 @@
+//! A context's rename (`libobs/obs-context-setname.c.h`, #6402).
+//!
+//! Renaming a source, canvas or encoder replaces its context's name under
+//! the context's own rename-cache mutex. The old name is not freed but kept
+//! in the context's rename cache, because callers may still hold it. A
+//! context that is found by name (public sources, named canvases, a
+//! canvas's own sources) is renamed in its table: under the table's mutex,
+//! then the rename-cache mutex, it is taken out of the table, renamed, and
+//! put back; a requested name already in the table is warned about and
+//! replaced by a unique one. A NULL requested name is never deduplicated: it
+//! takes the next unnamed name, as an empty one does.
+//!
+//! The table stays C-owned, as do the allocator, the unnamed and unique-name
+//! rules and the log: [`RenameHost`] wraps the uthash operations, the mutex
+//! calls and the field reads and writes; this module decides which calls
+//! are made, and in which order.
+
+/// The fields, table operations and locks the rename pair uses.
+pub trait RenameHost {
+    type Context: Copy;
+    type Mutex: Copy;
+    /// The address of a table's head (a `struct obs_context_data *`).
+    type Table: Copy;
+    /// The requested name, as the caller passed it (never NULL here).
+    type Requested: Copy;
+    /// A new `bmalloc`'d name.
+    type Name: Copy;
+
+    /// `context->mutex`: the mutex of the table the context is in, `None`
+    /// when it was never set.
+    fn table_mutex(&mut self, context: Self::Context) -> Option<Self::Mutex>;
+    /// `&context->rename_cache_mutex`.
+    fn rename_mutex(&mut self, context: Self::Context) -> Self::Mutex;
+    fn lock(&mut self, mutex: Self::Mutex);
+    fn unlock(&mut self, mutex: Self::Mutex);
+    /// `HASH_DEL` of `context` (link `hh`).
+    fn delete(&mut self, table: Self::Table, context: Self::Context);
+    /// `context->name != NULL`.
+    fn has_name(&mut self, context: Self::Context) -> bool;
+    /// `da_push_back(context->rename_cache, &context->name)`.
+    fn cache_name(&mut self, context: Self::Context);
+    /// `obs_context_deduplicate_name(*table, name)`: `None` when the name is
+    /// free.
+    fn deduplicate(&mut self, table: Self::Table, name: Self::Requested) -> Option<Self::Name>;
+    /// The duplicate-name warning, naming `name` and `new_name`.
+    fn warn_duplicate(&mut self, name: Self::Requested, new_name: Self::Name);
+    /// `context->name = new_name`, taking it.
+    fn assign(&mut self, context: Self::Context, new_name: Self::Name);
+    /// `context->name = dup_name(name, context->private)`.
+    fn assign_dup(&mut self, context: Self::Context, name: Option<Self::Requested>);
+    /// `HASH_ADD_STR` of `context`.
+    fn add(&mut self, table: Self::Table, context: Self::Context);
+}
+
+/// `obs_context_data_setname`: under the rename-cache mutex, keep the old
+/// name in the rename cache and take a copy of `name`.
+pub fn setname<H: RenameHost>(host: &mut H, context: H::Context, name: Option<H::Requested>) {
+    let _ = (host, context, name);
+    todo!("obs_context_data_setname")
+}
+
+/// What [`setname_ht`] did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Renamed {
+    /// Renamed in its table.
+    Renamed,
+    /// The context has no table mutex (it was never put in a table): the
+    /// caller broke the contract, nothing was touched.
+    Broken,
+}
+
+/// `obs_context_data_setname_ht`: under the table's mutex, then the
+/// rename-cache mutex, take `context` out of `table`, rename it (made
+/// unique when the requested name is taken) and add it again.
+pub fn setname_ht<H: RenameHost>(
+    host: &mut H,
+    context: H::Context,
+    name: Option<H::Requested>,
+    table: H::Table,
+) -> Renamed {
+    let _ = (host, context, name, table);
+    todo!("obs_context_data_setname_ht")
+}

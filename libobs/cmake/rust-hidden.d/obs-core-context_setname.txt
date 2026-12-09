@@ -1,0 +1,5 @@
+# obs-context-setname.c: the source, canvas and encoder renames and a
+# canvas's own source list call them inside libobs; declared in
+# obs-internal.h without EXPORT, so the shims stay hidden.
+obs_context_data_setname
+obs_context_data_setname_ht

@@ -1,10 +1,14 @@
-/* Original setter and real private-layout adapter; callback records delegation. */
+/* Original setter and real private-layout adapter; callback records delegation.
+ * The spy stands in for obs_context_data_setname under its own name: the real
+ * one is obs-core's (#6402), linked into the same test binary. */
 #include <stddef.h>
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
 #define obs_encoder_set_name oracle_obs_encoder_set_name
+#define obs_context_data_setname oracle_encoder_set_name_spy
 #include "obs-encoder-set-name.c.h"
+#undef obs_context_data_setname
 #undef obs_encoder_set_name
 #include "encoder_set_name_fields.inc"
 
@@ -15,7 +19,7 @@ struct set_name_fixture {
 };
 
 /* A callback spy, not a replacement for Tier 2's real context implementation. */
-void obs_context_data_setname(struct obs_context_data *context, const char *name)
+void oracle_encoder_set_name_spy(struct obs_context_data *context, const char *name)
 {
 	struct set_name_fixture *fixture = (void *)context;
 	fixture->calls++;
