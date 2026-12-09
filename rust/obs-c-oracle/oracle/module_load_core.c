@@ -172,8 +172,9 @@ void oracle_module_load_core_blog(int level, const char *format, ...)
 }
 
 const char *oracle_obs_module_names_file_name(const char *path);
-bool oracle_obs_module_names_find_core(const char *binary, const char *name, const char *data, int type,
-				       const char *ext, obs_find_module_callback2_t callback, void *param);
+bool oracle_obs_module_names_find_core(const char *binary, const char *name, const char *data,
+				       enum obs_runtime_module_type type, const char *ext,
+				       obs_find_module_callback2_t callback, void *param);
 bool oracle_obs_module_load_rules_is_core(uint32_t type);
 bool oracle_obs_module_load_rules_core_loaded(size_t fail_count);
 
