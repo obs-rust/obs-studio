@@ -33,6 +33,9 @@ typedef void (*monitoring_mix_output_callback_t)(void *param, struct audio_data 
 
 struct monitoring_mix_data *monitoring_mix_create(uint32_t sample_rate, uint32_t channels);
 void monitoring_mix_destroy(struct monitoring_mix_data *mix_data);
+bool monitoring_mix_set_period_frames(struct monitoring_mix_data *mix_data, uint32_t period_frames);
+uint32_t monitoring_mix_get_period_frames(const struct monitoring_mix_data *mix_data);
+uint32_t monitoring_mix_pull(struct monitoring_mix_data *mix_data, uint32_t requested_frames);
 
 struct monitoring_mix_source *monitoring_mix_add_source(obs_source_t *source);
 
@@ -55,6 +58,8 @@ void obs_monitoring_mix_source_push(const struct obs_monitoring_mix_source_handl
 uint32_t obs_monitoring_mix_source_mix(const struct obs_monitoring_mix_source_handle *handle, float *const *mix_planes,
 				       uint32_t channels, uint32_t max_frames, float volume);
 void obs_monitoring_mix_clamp(float *const *mix_planes, uint32_t channels, uint32_t frames);
+bool obs_monitoring_mix_is_valid_period(uint32_t frames);
+bool obs_monitoring_mix_source_is_mirrored(const struct obs_monitoring_mix_source_handle *handle);
 
 #ifdef __cplusplus
 }

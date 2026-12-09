@@ -19,6 +19,7 @@ pub mod ffi;
 
 use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
+use obs_audio_monitoring::contiguous_ring::{ContiguousSpscFifo, RingBacking};
 use obs_audio_monitoring::spsc_fifo::SpscFifo;
 
 /// Maximum number of OBS audio mixes (`MAX_AUDIO_MIXES`).
@@ -121,20 +122,190 @@ pub fn clear_hardware_buffer(format: AsioSampleFormat, dst: &mut [u8], frames: u
 }
 
 /// Fused interleaved-to-planar conversion for multi-channel hardware buffers
-/// (ASIO/WASAPI/ALSA mmap/CoreAudio/PipeWire).
+/// (ASIO, WASAPI, ALSA `mmap` including `S24_3LE`, CoreAudio, PipeWire).
 pub fn deinterleave_to_planar_f32(
-    _format: AsioSampleFormat,
-    _src: &[u8],
-    _dst_planes: &mut [&mut [f32]],
+    format: AsioSampleFormat,
+    src: &[u8],
+    dst_planes: &mut [&mut [f32]],
 ) {
+    let channels = dst_planes.len();
+    if channels == 0 {
+        return;
+    }
+    let stride = format.byte_stride();
+    let frame_bytes = channels.saturating_mul(stride);
+    if frame_bytes == 0 {
+        return;
+    }
+    let frames = dst_planes
+        .iter()
+        .map(|p| p.len())
+        .min()
+        .unwrap_or(0)
+        .min(src.len() / frame_bytes);
+    if frames == 0 {
+        return;
+    }
+
+    const G16: f32 = 1.0 / 32_768.0;
+    const G24: f32 = 1.0 / 8_388_607.0;
+    const G32: f64 = 1.0 / 2_147_483_647.0;
+
+    for frame in 0..frames {
+        let frame_base = frame * frame_bytes;
+        for (ch, plane) in dst_planes.iter_mut().enumerate() {
+            let off = frame_base + ch * stride;
+            let sample = match format {
+                AsioSampleFormat::Int16Lsb => {
+                    let v = i16::from_le_bytes([src[off], src[off + 1]]);
+                    f32::from(v) * G16
+                }
+                AsioSampleFormat::Int24Lsb => {
+                    let v = i32::from_le_bytes([0, src[off], src[off + 1], src[off + 2]]) >> 8;
+                    (v as f32) * G24
+                }
+                AsioSampleFormat::Int32Lsb => {
+                    let v = i32::from_le_bytes([
+                        src[off],
+                        src[off + 1],
+                        src[off + 2],
+                        src[off + 3],
+                    ]);
+                    (f64::from(v) * G32) as f32
+                }
+                AsioSampleFormat::Float32Lsb => f32::from_le_bytes([
+                    src[off],
+                    src[off + 1],
+                    src[off + 2],
+                    src[off + 3],
+                ]),
+                AsioSampleFormat::Int32Lsb16 => {
+                    let v = i32::from_le_bytes([
+                        src[off],
+                        src[off + 1],
+                        src[off + 2],
+                        src[off + 3],
+                    ]);
+                    (v as f32) * G16
+                }
+                AsioSampleFormat::Int32Lsb24 => {
+                    let v = i32::from_le_bytes([
+                        src[off],
+                        src[off + 1],
+                        src[off + 2],
+                        src[off + 3],
+                    ]);
+                    (v as f32) * G24
+                }
+            };
+            plane[frame] = sample;
+        }
+    }
 }
 
-/// Fused planar-to-interleaved conversion for multi-channel hardware buffers.
+/// Fused planar-to-interleaved conversion for multi-channel hardware buffers
+/// with NaN-to-zero saturation clamping.
 pub fn interleave_from_planar_f32(
-    _format: AsioSampleFormat,
-    _src_planes: &[&[f32]],
-    _dst: &mut [u8],
+    format: AsioSampleFormat,
+    src_planes: &[&[f32]],
+    dst: &mut [u8],
 ) {
+    let channels = src_planes.len();
+    if channels == 0 {
+        return;
+    }
+    let stride = format.byte_stride();
+    let frame_bytes = channels.saturating_mul(stride);
+    if frame_bytes == 0 {
+        return;
+    }
+    let frames = src_planes
+        .iter()
+        .map(|p| p.len())
+        .min()
+        .unwrap_or(0)
+        .min(dst.len() / frame_bytes);
+    if frames == 0 {
+        return;
+    }
+
+    const MAX16: f32 = 32_767.0;
+    const MAX24: f32 = 8_388_607.0;
+    const MAX32: f64 = 2_147_483_647.0;
+
+    for frame in 0..frames {
+        let frame_base = frame * frame_bytes;
+        for (ch, plane) in src_planes.iter().enumerate() {
+            let off = frame_base + ch * stride;
+            let raw = plane[frame];
+            let s = if raw.is_nan() {
+                0.0
+            } else {
+                raw.clamp(-1.0, 1.0)
+            };
+            match format {
+                AsioSampleFormat::Int16Lsb => {
+                    let b = ((s * MAX16) as i16).to_le_bytes();
+                    dst[off..off + 2].copy_from_slice(&b);
+                }
+                AsioSampleFormat::Int24Lsb => {
+                    let b = ((s * MAX24) as i32).to_le_bytes();
+                    dst[off..off + 3].copy_from_slice(&b[..3]);
+                }
+                AsioSampleFormat::Int32Lsb => {
+                    let b = ((f64::from(s) * MAX32) as i32).to_le_bytes();
+                    dst[off..off + 4].copy_from_slice(&b);
+                }
+                AsioSampleFormat::Float32Lsb => {
+                    let b = raw.to_le_bytes();
+                    dst[off..off + 4].copy_from_slice(&b);
+                }
+                AsioSampleFormat::Int32Lsb16 => {
+                    let b = ((s * MAX16) as i32).to_le_bytes();
+                    dst[off..off + 4].copy_from_slice(&b);
+                }
+                AsioSampleFormat::Int32Lsb24 => {
+                    let b = ((s * MAX24) as i32).to_le_bytes();
+                    dst[off..off + 4].copy_from_slice(&b);
+                }
+            }
+        }
+    }
+}
+
+/// Zero-copy single-pass ring-to-driver conversion out of a [`ContiguousSpscFifo`].
+///
+/// In `MirroredVm` mode, reads all available frames up to `frames` as ONE single
+/// contiguous `&[f32]` slice and invokes the SIMD format converter directly into
+/// `dst` with zero stack batching copy and zero wraparound branching.
+pub fn read_contiguous_fifo_into_asio_buffer(
+    fifo: &ContiguousSpscFifo,
+    format: AsioSampleFormat,
+    dst: &mut [u8],
+    frames: usize,
+) -> usize {
+    let stride = format.byte_stride();
+    let max_frames = frames.min(dst.len() / stride);
+    if max_frames == 0 {
+        return 0;
+    }
+    let mut consumed = 0usize;
+    while consumed < max_frames {
+        let remaining = max_frames - consumed;
+        let got = fifo.read_contiguous(remaining, |src| {
+            let start = consumed * stride;
+            let end = start + src.len() * stride;
+            convert_from_float(format, src, &mut dst[start..end]);
+        });
+        if got == 0 {
+            break;
+        }
+        consumed += got;
+    }
+    if consumed < max_frames {
+        dst[consumed * stride..max_frames * stride].fill(0);
+    }
+    consumed
 }
 
 /// Single-pass ring-to-driver output conversion: reads `frames` directly out of
@@ -243,10 +414,13 @@ pub fn compute_active_input_mask(client_routes: &[&[i32]]) -> u64 {
 /// deferred RT diagnostic flags so `bufferSwitch` never locks, allocates, logs,
 /// or queries global OBS state.
 pub struct AsioDeviceBank {
-    output_fifos: Vec<SpscFifo>,
+    output_fifos: Vec<ContiguousSpscFifo>,
     active_input_mask: AtomicU64,
     cached_speakers: AtomicU32,
     cached_obs_channels: AtomicU32,
+    input_latency_samples: AtomicU32,
+    output_latency_samples: AtomicU32,
+    input_monitor_supported: AtomicBool,
     clear_requested: AtomicBool,
     time_info_compat_warn_pending: AtomicBool,
     time_info_compat_warned: AtomicBool,
@@ -260,13 +434,16 @@ impl AsioDeviceBank {
         let min_cap = block_frames.max(1).checked_mul(ASIO_OUTPUT_FIFO_BLOCKS)?;
         let mut output_fifos = Vec::with_capacity(count);
         for _ in 0..count {
-            output_fifos.push(SpscFifo::new(min_cap)?);
+            output_fifos.push(ContiguousSpscFifo::new(min_cap)?);
         }
         Some(Self {
             output_fifos,
             active_input_mask: AtomicU64::new(0),
             cached_speakers: AtomicU32::new(0),
             cached_obs_channels: AtomicU32::new(0),
+            input_latency_samples: AtomicU32::new(0),
+            output_latency_samples: AtomicU32::new(0),
+            input_monitor_supported: AtomicBool::new(false),
             clear_requested: AtomicBool::new(false),
             time_info_compat_warn_pending: AtomicBool::new(false),
             time_info_compat_warned: AtomicBool::new(false),
@@ -287,8 +464,8 @@ impl AsioDeviceBank {
         fifo.write(samples)
     }
 
-    /// Consumer-side (RT callback) single-pass render from channel `ch`'s FIFO
-    /// directly into the ASIO driver buffer `dst`.
+    /// Consumer-side (RT callback) zero-copy single-pass render from channel
+    /// `ch`'s contiguous FIFO directly into the ASIO driver buffer `dst`.
     pub fn render_output_channel(
         &self,
         ch: usize,
@@ -300,7 +477,7 @@ impl AsioDeviceBank {
             clear_hardware_buffer(format, dst, frames);
             return 0;
         };
-        read_fifo_into_asio_buffer(fifo, format, dst, frames)
+        read_contiguous_fifo_into_asio_buffer(fifo, format, dst, frames)
     }
 
     /// Requests consumer-side clearing of all output FIFOs on the next RT callback.
@@ -366,26 +543,39 @@ impl AsioDeviceBank {
     }
 
     /// Updates hardware input/output latencies (in samples) reported by `kAsioLatenciesChanged`.
-    pub fn set_latencies(&self, _input_samples: u32, _output_samples: u32) {}
+    pub fn set_latencies(&self, input_samples: u32, output_samples: u32) {
+        self.input_latency_samples
+            .store(input_samples, Ordering::Release);
+        self.output_latency_samples
+            .store(output_samples, Ordering::Release);
+    }
 
     /// Reads the last reported `(input_samples, output_samples)` hardware latencies.
     #[must_use]
     pub fn latencies(&self) -> (u32, u32) {
-        (0, 0)
+        (
+            self.input_latency_samples.load(Ordering::Acquire),
+            self.output_latency_samples.load(Ordering::Acquire),
+        )
     }
 
     /// Records whether the driver supports hardware direct input monitoring (`kAsioSupportsInputMonitor`).
-    pub fn set_input_monitor_supported(&self, _supported: bool) {}
+    pub fn set_input_monitor_supported(&self, supported: bool) {
+        self.input_monitor_supported
+            .store(supported, Ordering::Release);
+    }
 
     /// Returns whether the driver reported `kAsioSupportsInputMonitor`.
     #[must_use]
     pub fn input_monitor_supported(&self) -> bool {
-        false
+        self.input_monitor_supported.load(Ordering::Acquire)
     }
 
     /// Returns true if the output ring bank is backed by a mirrored VM ring buffer.
     #[must_use]
     pub fn ring_backing_is_mirrored(&self) -> bool {
-        false
+        self.output_fifos
+            .first()
+            .is_some_and(|f| f.backing() == RingBacking::MirroredVm)
     }
 }

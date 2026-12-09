@@ -5,3 +5,5 @@ obs_monitoring_mix_source_destroy
 obs_monitoring_mix_source_push
 obs_monitoring_mix_source_mix
 obs_monitoring_mix_clamp
+obs_monitoring_mix_is_valid_period
+obs_monitoring_mix_source_is_mirrored

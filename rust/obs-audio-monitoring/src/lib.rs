@@ -21,17 +21,21 @@
 
 #![deny(unsafe_code)]
 
+#[allow(unsafe_code)]
 pub mod contiguous_ring;
 pub mod coreaudio_devices;
 pub mod coreaudio_pacing;
 pub mod monitor_delay;
 pub mod monitoring_mix;
 pub mod null_monitoring;
+#[allow(unsafe_code)]
+pub mod platform;
 pub mod pulse_format;
 pub mod pulse_monitor;
 pub mod pulse_stream_flags;
 pub mod speaker_layout;
 pub mod spsc_fifo;
+#[allow(unsafe_code)]
 pub mod triple_buffer;
 
 #[allow(unsafe_code)]

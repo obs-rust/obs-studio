@@ -22,3 +22,6 @@
 #include "defs.h"
 
 OBS_HOST_EXTERN bool obs_host_monitoring_mix_enabled(void);
+OBS_HOST_EXTERN void *obs_host_monitoring_mix_timer_create(void);
+OBS_HOST_EXTERN void obs_host_monitoring_mix_timer_destroy(void *timer);
+OBS_HOST_EXTERN void obs_host_monitoring_mix_sleep_to_ns(void *timer, uint64_t deadline_ns);

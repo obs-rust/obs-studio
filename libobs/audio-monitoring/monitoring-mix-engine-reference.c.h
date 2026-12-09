@@ -23,7 +23,7 @@
  * obs-audio-monitoring shims instead). */
 
 enum {
-	mmix_ref_period_frames = 256,
+	mmix_ref_period_frames = 1024,
 	mmix_ref_fifo_capacity = 16385,
 };
 
@@ -232,4 +232,15 @@ void obs_monitoring_mix_clamp(float *const *mix_planes, uint32_t channels, uint3
 			samples[f] = sample;
 		}
 	}
+}
+
+bool obs_monitoring_mix_is_valid_period(uint32_t frames)
+{
+	return frames >= 16 && frames <= 1024 && (frames & (frames - 1)) == 0;
+}
+
+bool obs_monitoring_mix_source_is_mirrored(const struct obs_monitoring_mix_source_handle *handle)
+{
+	UNUSED_PARAMETER(handle);
+	return false;
 }

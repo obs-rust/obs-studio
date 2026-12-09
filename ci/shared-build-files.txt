@@ -77,6 +77,7 @@ libobs/cmake/sources.cmake
 plugins/CMakeLists.txt  # plugins root manifest: every platform builds plugins from it
 rust/obs-asio/src/platform/mod.rs # Architecture SIMD kernel selection needs coverage across x86_64 and generic targets (#6350).
 rust/obs-audio-controls/src/platform/mod.rs # new platform boundary for the AVX2 true peak (#3415)
+rust/obs-audio-monitoring/src/platform/mod.rs # Mirrored virtual-memory ring buffer boundary across Linux, macOS, and Windows (#6353).
 rust/obs-build/build.rs
 rust/obs-build/src/platform/mod.rs
 rust/obs-c-oracle/build.rs

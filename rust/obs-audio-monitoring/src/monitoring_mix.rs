@@ -14,8 +14,8 @@
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
+use crate::contiguous_ring::{ContiguousSpscFifo, RingBacking};
 use crate::monitor_delay::{self, Verdict};
-use crate::spsc_fifo::SpscFifo;
 
 /// Minimum supported clock-driven monitoring mix period in frames.
 pub const MIN_MIX_PERIOD_FRAMES: usize = 16;
@@ -29,8 +29,9 @@ pub const DEFAULT_MIX_PERIOD_FRAMES: usize = 256;
 /// Returns whether `frames` is a valid power-of-two clock-driven mix period.
 #[must_use]
 pub const fn is_valid_mix_period(frames: usize) -> bool {
-    let _ = frames;
-    false
+    frames >= MIN_MIX_PERIOD_FRAMES
+        && frames <= MAX_MIX_PERIOD_FRAMES
+        && frames.is_power_of_two()
 }
 
 /// Per-channel FIFO capacity (power-of-two >= upstream's 16384 usable frames).
@@ -106,13 +107,13 @@ pub struct MonitoringMixSource {
     sample_rate: u32,
     channels: usize,
     source_has_video: bool,
-    fifos: Vec<SpscFifo>,
+    fifos: Vec<ContiguousSpscFifo>,
     /// Producer-only delay state; never touched by the mix consumer thread.
     delay: Mutex<DelayState>,
 }
 
 impl MonitoringMixSource {
-    /// Creates a new monitored source with `channels` SPSC FIFOs.
+    /// Creates a new monitored source with `channels` contiguous SPSC FIFOs.
     #[must_use]
     pub fn new(sample_rate: u32, channels: usize, source_has_video: bool) -> Option<Self> {
         if sample_rate == 0 || channels == 0 || channels > MAX_AUDIO_CHANNELS {
@@ -120,7 +121,7 @@ impl MonitoringMixSource {
         }
         let mut fifos = Vec::with_capacity(channels);
         for _ in 0..channels {
-            fifos.push(SpscFifo::new(MONITORING_FIFO_CAPACITY)?);
+            fifos.push(ContiguousSpscFifo::new(MONITORING_FIFO_CAPACITY)?);
         }
         Some(Self {
             sample_rate,
@@ -129,6 +130,14 @@ impl MonitoringMixSource {
             fifos,
             delay: Mutex::new(DelayState::new()),
         })
+    }
+
+    /// Returns the ring-buffer backing strategy used by this source's channels.
+    #[must_use]
+    pub fn ring_backing(&self) -> RingBacking {
+        self.fifos
+            .first()
+            .map_or(RingBacking::BipBuffer, ContiguousSpscFifo::backing)
     }
 
     /// Pushes planar audio frames into this source's monitoring FIFOs.
@@ -255,11 +264,19 @@ impl MonitoringMixSource {
         let frames = readable.min(max_frames);
         for ch in (0..self.channels).rev() {
             let dst = &mut mix_planes[ch][..frames];
-            let read = self.fifos[ch].read_chunks(frames, |i, sample| {
-                dst[i] += sample * volume;
-            });
-            if read < frames {
-                return 0;
+            let mut offset = 0usize;
+            while offset < frames {
+                let remaining = frames - offset;
+                let got = self.fifos[ch].read_contiguous(remaining, |src| {
+                    for (out, &sample) in dst[offset..offset + src.len()].iter_mut().zip(src.iter())
+                    {
+                        *out += sample * volume;
+                    }
+                });
+                if got == 0 {
+                    return 0;
+                }
+                offset += got;
             }
         }
         frames
@@ -310,19 +327,55 @@ impl MonitoringMixEngine {
     }
 
     /// Updates the clock-driven block period in frames (power-of-two in `[16, 1024]`).
-    pub fn set_block_size(&mut self, _block_size: usize) -> bool {
-        false
+    pub fn set_block_size(&mut self, block_size: usize) -> bool {
+        if !is_valid_mix_period(block_size) {
+            return false;
+        }
+        self.block_size = block_size;
+        true
     }
 
-    /// Clock-driven pull of up to `requested_frames` (below or above the default
-    /// 256-frame sleep cadence) with zero allocations.
+    /// Clock-driven pull of up to `requested_frames` (supporting sub-256-frame
+    /// 32/64/128-frame device clocks) with zero allocations.
     pub fn pull_frames(
         &mut self,
-        _requested_frames: usize,
-        _sources: &[(u64, f32)],
-        _out_planes: &mut [&mut [f32]],
+        requested_frames: usize,
+        sources: &[(u64, f32)],
+        out_planes: &mut [&mut [f32]],
     ) -> usize {
-        0
+        if out_planes.len() < self.channels || requested_frames == 0 {
+            return 0;
+        }
+        let max_frames = out_planes
+            .iter()
+            .take(self.channels)
+            .map(|p| p.len())
+            .min()
+            .unwrap_or(0)
+            .min(requested_frames)
+            .min(MAX_MIX_PERIOD_FRAMES);
+        if max_frames == 0 {
+            return 0;
+        }
+
+        for plane in out_planes.iter_mut().take(self.channels) {
+            plane[..max_frames].fill(0.0);
+        }
+
+        let mut mixed_frames = 0;
+        for &(id, volume) in sources {
+            if let Some((_, src)) = self.sources.iter().find(|(sid, _)| *sid == id) {
+                let frames = src.mix_into(max_frames, volume, out_planes);
+                if frames > mixed_frames {
+                    mixed_frames = frames;
+                }
+            }
+        }
+
+        if mixed_frames > 0 {
+            clamp_planes(out_planes, self.channels, mixed_frames);
+        }
+        mixed_frames
     }
 
     /// Registers a monitored source and returns its non-zero handle ID.
