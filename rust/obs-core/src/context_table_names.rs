@@ -46,8 +46,17 @@ pub trait NameHost {
 /// `obs_context_data_insert_name`: remember `mutex`, then under it add
 /// `context` to `table`, renamed when its name is taken.
 pub fn insert<H: NameHost>(host: &mut H, context: H::Context, mutex: H::Mutex, table: H::Table) {
-    let _ = (host, context, mutex, table);
-    todo!("context name pair insert")
+    host.set_mutex(context, mutex);
+
+    host.lock(mutex);
+    if let Some(new_name) = host.deduplicate(table, context) {
+        // The context is not created yet, so the old name does not go to
+        // the rename cache.
+        host.warn_duplicate(context, new_name);
+        host.replace(context, new_name);
+    }
+    host.add(table, context);
+    host.unlock(mutex);
 }
 
 /// What [`remove`] did.
@@ -70,6 +79,18 @@ pub fn remove<H: NameHost>(
     mutex: Option<H::Mutex>,
     table: Option<H::Table>,
 ) -> Removed {
-    let _ = (host, context, mutex, table);
-    todo!("context name pair remove")
+    let Some(context) = context else {
+        return Removed::Nothing;
+    };
+    if !host.listed(context) {
+        return Removed::Nothing;
+    }
+    let (Some(table), Some(mutex)) = (table, mutex) else {
+        return Removed::Broken;
+    };
+
+    host.lock(mutex);
+    host.delete(table, context);
+    host.unlock(mutex);
+    Removed::Removed
 }

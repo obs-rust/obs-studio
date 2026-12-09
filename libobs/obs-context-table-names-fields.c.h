@@ -76,3 +76,12 @@ void obs_context_table_name_delete(void *ptable, struct obs_context_data *contex
 
 	HASH_DELETE(hh, *table, context);
 }
+
+/* obs_context_deduplicate_name() of obs-context-runtime.c.h, for the
+ * original obs_context_data_insert_name() in the C reference's isolated
+ * group libobs.ported-context-table-names (obs-context-table-names-support.c.h). */
+char *obs_context_table_names_entry_deduplicate(void *phash, const char *name);
+char *obs_context_table_names_entry_deduplicate(void *phash, const char *name)
+{
+	return obs_context_deduplicate_name(phash, name);
+}

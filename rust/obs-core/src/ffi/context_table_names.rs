@@ -78,7 +78,9 @@ impl NameHost for Live<'_> {
         unsafe { obs_context_table_name_unlock(mutex.as_ptr()) }
     }
     fn deduplicate(&mut self, table: Self::Table, context: Self::Context) -> Option<Self::Name> {
-        NonNull::new(unsafe { obs_context_table_name_deduplicate(table.as_ptr(), context.as_ptr()) })
+        NonNull::new(unsafe {
+            obs_context_table_name_deduplicate(table.as_ptr(), context.as_ptr())
+        })
     }
     fn warn_duplicate(&mut self, context: Self::Context, new_name: Self::Name) {
         unsafe { obs_context_table_name_warn_duplicate(context.as_ptr(), new_name.as_ptr()) }
