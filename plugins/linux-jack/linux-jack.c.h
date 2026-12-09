@@ -24,9 +24,11 @@ MODULE_EXPORT const char *obs_module_description(void)
 }
 
 extern struct obs_source_info jack_output_capture;
+extern struct obs_output_info jack_audio_output;
 
 bool obs_module_load(void)
 {
 	obs_register_source(&jack_output_capture);
+	obs_register_output(&jack_audio_output);
 	return true;
 }

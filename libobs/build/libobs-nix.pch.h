@@ -38,6 +38,7 @@
 
 /* obs-nix.c */
 #include "obs-nix.h"
+#include "obs-host/monitoring-mix.h"
 
 #include "util/config-file.h"
 #include "obs-nix-os-release.h"

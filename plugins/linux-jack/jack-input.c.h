@@ -156,3 +156,139 @@ struct obs_source_info jack_output_capture = {
 	.get_properties = jack_input_properties,
 	.icon_type = OBS_ICON_TYPE_AUDIO_OUTPUT,
 };
+
+static const char *jack_output_getname(void *unused)
+{
+	UNUSED_PARAMETER(unused);
+	return obs_module_text("JACKOutput");
+}
+
+static void jack_output_push_audio(struct jack_output_data *data, const struct audio_data *frames)
+{
+	if (!data || !frames || frames->frames == 0 || !os_atomic_load_bool(&data->active))
+		return;
+
+	const unsigned int ch_count =
+		(unsigned int)data->channels > MAX_AUDIO_CHANNELS ? MAX_AUDIO_CHANNELS : (unsigned int)data->channels;
+	for (unsigned int i = 0; i < ch_count; ++i) {
+		if (frames->data[i])
+			spsc_fifo_write(&data->out_rings[i], (const float *)frames->data[i], (long)frames->frames);
+	}
+}
+
+static void jack_output_raw_audio2(void *vptr, size_t idx, struct audio_data *frames)
+{
+	struct jack_output_data *data = (struct jack_output_data *)vptr;
+	if (!data || data->use_monitoring || idx != data->mix_idx)
+		return;
+	jack_output_push_audio(data, frames);
+}
+
+static void jack_output_raw_audio_monitoring(void *vptr, struct audio_data *frames)
+{
+	struct jack_output_data *data = (struct jack_output_data *)vptr;
+	if (!data || !data->use_monitoring)
+		return;
+	jack_output_push_audio(data, frames);
+}
+
+static void jack_output_defaults(obs_data_t *settings)
+{
+	obs_data_set_default_int(settings, "channels", 2);
+	obs_data_set_default_bool(settings, "startjack", false);
+	obs_data_set_default_bool(settings, "use_monitoring", true);
+	obs_data_set_default_int(settings, "mix_idx", 0);
+}
+
+static obs_properties_t *jack_output_properties(void *unused)
+{
+	UNUSED_PARAMETER(unused);
+	obs_properties_t *props = obs_properties_create();
+	obs_properties_add_int(props, "channels", obs_module_text("Channels"), 1, MAX_AUDIO_CHANNELS, 1);
+	obs_properties_add_bool(props, "use_monitoring", obs_module_text("UseMonitoringMix"));
+	obs_properties_add_bool(props, "startjack", obs_module_text("StartJACKServer"));
+	return props;
+}
+
+static void jack_output_update(void *vptr, obs_data_t *settings)
+{
+	struct jack_output_data *data = (struct jack_output_data *)vptr;
+	if (!data)
+		return;
+
+	int ch = (int)obs_data_get_int(settings, "channels");
+	if (ch < 1)
+		ch = 1;
+	if (ch > MAX_AUDIO_CHANNELS)
+		ch = MAX_AUDIO_CHANNELS;
+	data->channels = (uint_fast8_t)ch;
+	data->start_jack_server = obs_data_get_bool(settings, "startjack");
+	data->use_monitoring = obs_data_get_bool(settings, "use_monitoring");
+	int64_t mix = obs_data_get_int(settings, "mix_idx");
+	if (mix < 0 || mix >= MAX_AUDIO_MIXES)
+		mix = 0;
+	data->mix_idx = (size_t)mix;
+}
+
+static void *jack_output_create(obs_data_t *settings, obs_output_t *output)
+{
+	struct jack_output_data *data = bzalloc(sizeof(*data));
+	pthread_mutex_init(&data->jack_mutex, NULL);
+	data->output = output;
+	const char *name = obs_output_get_name(output);
+	struct dstr cname;
+	dstr_init(&cname);
+	dstr_catf(&cname, "OBS Studio Output: %s", name ? name : "JACK");
+	data->client_name = bstrdup(cname.array);
+	dstr_free(&cname);
+	jack_output_update(data, settings);
+	return data;
+}
+
+static void jack_output_destroy(void *vptr)
+{
+	struct jack_output_data *data = (struct jack_output_data *)vptr;
+	if (!data)
+		return;
+	deactivate_jack_output(data);
+	bfree(data->client_name);
+	pthread_mutex_destroy(&data->jack_mutex);
+	bfree(data);
+}
+
+static bool jack_output_start(void *vptr)
+{
+	struct jack_output_data *data = (struct jack_output_data *)vptr;
+	if (!data)
+		return false;
+	if (jack_output_init(data) != 0) {
+		deactivate_jack_output(data);
+		return false;
+	}
+	return obs_output_begin_data_capture(data->output, 0);
+}
+
+static void jack_output_stop(void *vptr, uint64_t ts)
+{
+	UNUSED_PARAMETER(ts);
+	struct jack_output_data *data = (struct jack_output_data *)vptr;
+	if (!data)
+		return;
+	obs_output_end_data_capture(data->output);
+	deactivate_jack_output(data);
+}
+
+struct obs_output_info jack_audio_output = {
+	.id = "jack_output",
+	.flags = OBS_OUTPUT_AUDIO | OBS_OUTPUT_MULTI_TRACK,
+	.get_name = jack_output_getname,
+	.create = jack_output_create,
+	.destroy = jack_output_destroy,
+	.start = jack_output_start,
+	.stop = jack_output_stop,
+	.update = jack_output_update,
+	.get_defaults = jack_output_defaults,
+	.get_properties = jack_output_properties,
+	.raw_audio2 = jack_output_raw_audio2,
+	.raw_audio_monitoring = jack_output_raw_audio_monitoring,
+};

@@ -445,6 +445,27 @@ int obs_key_to_virtual_key(obs_key_t key)
 	return hotkeys_vtable->key_to_virtual_key(key);
 }
 
+bool obs_host_monitoring_mix_enabled(void)
+{
+	return true;
+}
+
+void *obs_host_monitoring_mix_timer_create(void)
+{
+	return NULL;
+}
+
+void obs_host_monitoring_mix_timer_destroy(void *timer)
+{
+	UNUSED_PARAMETER(timer);
+}
+
+void obs_host_monitoring_mix_sleep_to_ns(void *timer, uint64_t deadline_ns)
+{
+	UNUSED_PARAMETER(timer);
+	os_sleepto_ns_fast(deadline_ns);
+}
+
 /* The obs-host capabilities this host lacks (#1051): no-op headers, built
  * here rather than as unity group members (BUILD.md). */
 #include "libobs/obs-host/noop/com.hpp"
@@ -455,5 +476,4 @@ int obs_key_to_virtual_key(obs_key_t key)
 #include "libobs/obs-host/noop/graphics-thread.hpp"
 #include "libobs/obs-host/noop/module-paths.hpp"
 #include "libobs/obs-host/noop/module-symbols.hpp"
-#include "libobs/obs-host/noop/monitoring-mix.hpp"
 #include "libobs/obs-host/noop/shared-texture.hpp"
