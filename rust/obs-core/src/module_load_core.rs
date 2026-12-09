@@ -11,6 +11,8 @@
 //! refuses a module type that is not core with the C's warning, and otherwise
 //! looks the module up by that name with the host's module extension.
 
+use crate::module_load_rules;
+
 /// Host state and operations behind `obs_load_core_modules`.
 pub trait CoreLoader {
     /// Read `obs->core_modules_loaded`.
@@ -24,8 +26,13 @@ pub trait CoreLoader {
 
 /// `obs_load_core_modules`: the cached success, or load and cache the result.
 pub fn load_core_modules<L: CoreLoader>(loader: &mut L) -> bool {
-    let _ = loader;
-    todo!("#6356 GREEN")
+    if loader.loaded() {
+        return true;
+    }
+    let fail_count = loader.load_all();
+    let loaded = module_load_rules::core_loaded(fail_count);
+    loader.set_loaded(loaded);
+    loaded
 }
 
 /// Host operations behind `find_core_module`.
@@ -65,6 +72,12 @@ pub struct ModuleInfo<T> {
 /// `find_core_module`: name the module, refuse a type that is not core, find
 /// it by name.
 pub fn find_core_module<F: CoreFinder>(finder: &mut F, info: ModuleInfo<F::Text>) -> bool {
-    let _ = (finder, info);
-    todo!("#6356 GREEN")
+    let name = finder.file_name(info.binary);
+    finder.set_name(name);
+    if !module_load_rules::is_core(info.module_type) {
+        finder.warn_not_core(name);
+        return false;
+    }
+    let ext = finder.extension();
+    finder.find(info.binary, name, info.data, info.module_type, ext)
 }
