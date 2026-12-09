@@ -65,6 +65,8 @@ mod context_list;
 mod context_list_parity;
 mod context_names;
 mod context_names_parity;
+mod context_setname;
+mod context_setname_parity;
 mod context_table_names;
 mod context_table_names_parity;
 mod context_uuid;
