@@ -194,6 +194,9 @@ static char *cu_generate(void)
 }
 
 /* 'W', the level, the message, ';'. */
+#ifdef __GNUC__
+__attribute__((format(printf, 2, 3)))
+#endif
 static void cu_blog(int level, const char *format, ...)
 {
 	char message[256];
