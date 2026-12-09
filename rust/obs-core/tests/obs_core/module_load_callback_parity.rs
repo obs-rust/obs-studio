@@ -3,12 +3,12 @@
 //!
 //! Every module type (and one past the last), every code `obs_open_module`
 //! returns (the C reads an unset module for any other), both init results,
-//! with and without fail info, plugin or not, core name or not, already loaded or not, and safe and
-//! disabled lists that are empty, name the module or name others; plus 512
-//! random cases. The trace (every host call with whether it got the info's
-//! own paths and the fixture's modules, and every log line), the fail info's
-//! list and count, how many disabled modules were made and each module's
-//! final type must match.
+//! with and without fail info, plugin or not, core name or not, already
+//! loaded or not, and safe and disabled lists that are empty, name the module
+//! or name others; plus 512 random cases. The trace (every host call with
+//! whether it got the info's own paths and the fixture's modules, and every
+//! log line), the fail info's list and count, how many disabled modules were
+//! made and each module's final type must match.
 
 use core::ffi::{CStr, c_char, c_int, c_void};
 use std::sync::{Mutex, MutexGuard};

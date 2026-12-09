@@ -118,6 +118,78 @@ fn is_disabled<E: LoadCallbackEnv>(env: &mut E) -> bool {
 
 /// Same contract as C `load_all_callback`, for the one module `env` holds.
 pub fn load_all_callback<E: LoadCallbackEnv>(env: &mut E) {
-    let _ = (env, is_safe::<E>, is_disabled::<E>);
-    todo!("#6379 GREEN")
+    let mut existing = None;
+    let mut step = Skip::Start;
+    let mut value = false;
+
+    loop {
+        let module_type = env.module_type();
+        step = skip_step(step, module_type, value);
+        match step {
+            Skip::Load => break,
+            Skip::Plugin => value = env.plugin_info(),
+            Skip::Safe => value = is_safe(env),
+            Skip::Disabled => value = is_disabled(env),
+            Skip::CoreName => value = env.core_name(),
+            Skip::Loaded => {
+                existing = env.find_loaded();
+                value = existing.is_some();
+            }
+            Skip::NotPlugin => return env.log(Log::NotPlugin, None),
+            Skip::DisableSafe => {
+                env.create_disabled(STATE_DISABLED_SAFE);
+                return env.log(Log::NotSafe, None);
+            }
+            Skip::Disable => {
+                env.create_disabled(STATE_DISABLED);
+                return env.log(Log::Disabled, None);
+            }
+            Skip::LegacyCore => return env.log(Log::LegacyCore, None),
+            Skip::LoadedCore => return env.log(Log::LoadedCore, None),
+            Skip::LoadedLegacy => return env.log(Log::LoadedLegacy, existing),
+            Skip::LoadedPlugin => return env.log(Log::LoadedPlugin, existing),
+            // skip_step() never goes back to the start.
+            Skip::Start => return,
+        }
+    }
+
+    let (code, module) = env.open();
+    let route = open_route(code);
+    match code {
+        MODULE_MISSING_EXPORTS => env.log(Log::MissingExports, None),
+        MODULE_FAILED_TO_OPEN => env.log(Log::FailedToOpen, None),
+        MODULE_ERROR => env.log(Log::Error, None),
+        MODULE_INCOMPATIBLE_VER => env.log(Log::IncompatibleVersion, None),
+        _ => {}
+    }
+    if let Some(state) = route.disable {
+        let disabled = env.create_disabled(state);
+        if route.core_continues && is_core(env.module_type()) {
+            env.set_type(disabled);
+            return env.log(Log::CoreContinues, None);
+        }
+    }
+    if route.fail {
+        if count_failure(env.has_fail_info()) {
+            env.count_failure();
+        }
+        return;
+    }
+    if route.stop {
+        return;
+    }
+
+    let route = init_route(env.init(module));
+    if route.free {
+        env.free(module);
+    }
+    if let Some(state) = route.disable {
+        let disabled = env.create_disabled(state);
+        if route.keep_type {
+            env.set_type(disabled);
+        }
+    }
+    if route.set_type {
+        env.set_type(module);
+    }
 }

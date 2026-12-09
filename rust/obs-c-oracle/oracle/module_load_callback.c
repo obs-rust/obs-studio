@@ -216,7 +216,7 @@ uint32_t oracle_obs_module_load_rules_open_route(int code, uint32_t *state);
 uint32_t oracle_obs_module_load_rules_init_route(bool ok, uint32_t *state);
 bool oracle_obs_module_load_rules_count_failure(bool has_fail_info);
 enum obs_module_load_rules_skip oracle_obs_module_load_rules_skip_step(enum obs_module_load_rules_skip step,
-								 uint32_t type, bool value);
+								       uint32_t type, bool value);
 bool oracle_obs_module_names_listed(char *const *names, size_t num, const char *name);
 
 void oracle_load_all_callback(void *param, const struct obs_module_info2 *info);
