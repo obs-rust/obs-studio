@@ -82,7 +82,7 @@ fn every_call_matches_c() {
 fn planted_mutants_are_caught() {
     // SAFETY: reads a constant.
     let count = unsafe { oracle_encoder_full_stop_mutants() };
-    assert_eq!(count, 13);
+    assert_eq!(count, 14);
     for index in 0..count {
         assert!(
             grid().any(|script| {

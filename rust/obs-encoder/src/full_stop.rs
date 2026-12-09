@@ -4,20 +4,23 @@
 //! fails.
 //!
 //! A texture encoder (`gpu_encode_available()`) is flagged as failed first,
-//! before its outputs can stop it. Then, under the outputs mutex, each
-//! output of the encoder that is active is force-stopped and gets one NULL
-//! packet under its interleaved mutex; an inactive output is passed, since a
-//! forced stop of an output that never began capture leaves its stopping
-//! event unsignalled. The loop re-reads the output count before each output,
-//! as the C does. A texture encoder ends there: disconnecting it waits for
-//! the GPU encode thread, which may be this thread, so its outputs stop it
-//! when they end capture. Any other encoder has its callbacks freed under the
-//! callbacks mutex and is disconnected without the plugin's shutdown
+//! before its outputs can stop it. Any other encoder has its callbacks freed
+//! under the callbacks mutex before any of its outputs stops (#6381): a
+//! forced stop of an output that never got a packet ends its capture on a
+//! thread (#3739), and that thread's `obs_encoder_stop()` would otherwise
+//! remove the last callback and shut the encoder down while this stop
+//! disconnects it too. Then, under the outputs mutex, each output of the
+//! encoder that is active is force-stopped and gets one NULL packet under its
+//! interleaved mutex; an inactive output is passed, since a forced stop of an
+//! output that never began capture leaves its stopping event unsignalled.
+//! The loop re-reads the output count before each output, as the C does. A
+//! texture encoder ends there: disconnecting it waits for the GPU encode
+//! thread, which may be this thread, so its outputs stop it when they end
+//! capture. Any other encoder is disconnected without the plugin's shutdown
 //! (`remove_connection(encoder, false)`).
 //!
-//! Every read and write goes through [`Encoder`], in the original's order,
-//! so the private layout, the mutexes, the outputs and the disconnect stay
-//! in C.
+//! Every read and write goes through [`Encoder`], in the C's order, so the
+//! private layout, the mutexes, the outputs and the disconnect stay in C.
 
 /// One encoder that failed to encode, as the stop sees it.
 pub trait Encoder {
@@ -63,6 +66,12 @@ pub fn full_stop<E: Encoder>(encoder: &mut E) {
         encoder.set_gpu_encode_failed();
     }
 
+    if !gpu_encode {
+        encoder.lock_callbacks();
+        encoder.free_callbacks();
+        encoder.unlock_callbacks();
+    }
+
     encoder.lock_outputs();
     // The C loop re-reads the count before each output.
     let mut idx = 0;
@@ -82,10 +91,6 @@ pub fn full_stop<E: Encoder>(encoder: &mut E) {
     if gpu_encode {
         return;
     }
-
-    encoder.lock_callbacks();
-    encoder.free_callbacks();
-    encoder.unlock_callbacks();
 
     encoder.remove_connection();
 }
