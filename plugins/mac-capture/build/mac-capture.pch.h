@@ -20,6 +20,7 @@
 
 #include <obs-module.h>
 #include <mach/mach_time.h>
+#include <util/spsc-fifo.h>
 #include <util/threading.h>
 #include <util/c99defs.h>
 

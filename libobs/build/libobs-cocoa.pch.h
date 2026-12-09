@@ -14,12 +14,15 @@
 #include "obs-host/display-srgb-clear.h"
 #include "obs-host/graphics-thread.h"
 #include "obs-host/module-paths.h"
+#include "obs-host/monitoring-mix.h"
 
+#include <dlfcn.h>
 #include <unistd.h>
 #include <sys/types.h>
 #include <sys/sysctl.h>
 
 #include <Carbon/Carbon.h>
+#include <CoreAudio/CoreAudio.h>
 #include <IOKit/hid/IOHIDDevice.h>
 #include <IOKit/hid/IOHIDManager.h>
 

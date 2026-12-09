@@ -21,6 +21,7 @@
 #include "audio-monitoring/osx/coreaudio-pacing.h"
 #include "media-io/audio-resampler.h"
 #include "util/deque.h"
+#include "util/spsc-fifo.h"
 #include "util/threading.h"
 #include "util/platform.h"
 #include "util/darray.h"

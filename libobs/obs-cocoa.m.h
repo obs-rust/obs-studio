@@ -871,13 +871,91 @@ void obs_key_to_str(obs_key_t key, struct dstr *str)
     return;
 }
 
+struct cocoa_workgroup_state {
+    void *workgroup;
+    uint64_t token[8];
+    void (*leave_fn)(void *, void *);
+    void (*release_fn)(void *);
+};
+
+bool obs_host_monitoring_mix_enabled(void)
+{
+    return true;
+}
+
+void *obs_host_monitoring_mix_timer_create(void)
+{
+    typedef int (*os_wg_join_t)(void *, void *);
+    typedef void (*os_wg_leave_t)(void *, void *);
+    typedef void (*os_release_t)(void *);
+
+    os_wg_join_t join_fn = (os_wg_join_t) dlsym(RTLD_DEFAULT, "os_workgroup_join");
+    os_wg_leave_t leave_fn = (os_wg_leave_t) dlsym(RTLD_DEFAULT, "os_workgroup_leave");
+    os_release_t release_fn = (os_release_t) dlsym(RTLD_DEFAULT, "os_release");
+    if (!join_fn || !leave_fn || !release_fn) {
+        return NULL;
+    }
+
+    AudioDeviceID dev_id = kAudioObjectUnknown;
+    UInt32 dev_size = sizeof(dev_id);
+    AudioObjectPropertyAddress dev_addr = {kAudioHardwarePropertyDefaultOutputDevice, kAudioObjectPropertyScopeGlobal,
+                                           kAudioObjectPropertyElementMain};
+    if (AudioObjectGetPropertyData(kAudioObjectSystemObject, &dev_addr, 0, NULL, &dev_size, &dev_id) != noErr ||
+        dev_id == kAudioObjectUnknown) {
+        return NULL;
+    }
+
+    /* kAudioDevicePropertyIOThreadOSWorkgroup ('oswg', macOS 11+) */
+    void *wg = NULL;
+    UInt32 wg_size = sizeof(wg);
+    AudioObjectPropertyAddress wg_addr = {(AudioObjectPropertySelector) 0x6F737767, kAudioObjectPropertyScopeGlobal,
+                                          kAudioObjectPropertyElementMain};
+    if (AudioObjectGetPropertyData(dev_id, &wg_addr, 0, NULL, &wg_size, &wg) != noErr || !wg) {
+        return NULL;
+    }
+
+    struct cocoa_workgroup_state *state = bzalloc(sizeof(*state));
+    if (join_fn(wg, state->token) != 0) {
+        release_fn(wg);
+        bfree(state);
+        return NULL;
+    }
+
+    state->workgroup = wg;
+    state->leave_fn = leave_fn;
+    state->release_fn = release_fn;
+    return state;
+}
+
+void obs_host_monitoring_mix_timer_destroy(void *timer)
+{
+    struct cocoa_workgroup_state *state = timer;
+    if (!state) {
+        return;
+    }
+    if (state->workgroup) {
+        if (state->leave_fn) {
+            state->leave_fn(state->workgroup, state->token);
+        }
+        if (state->release_fn) {
+            state->release_fn(state->workgroup);
+        }
+    }
+    bfree(state);
+}
+
+void obs_host_monitoring_mix_sleep_to_ns(void *timer, uint64_t deadline_ns)
+{
+    UNUSED_PARAMETER(timer);
+    os_sleepto_ns_fast(deadline_ns);
+}
+
 /* The obs-host capabilities this host lacks (#1051): no-op headers, built
  * here rather than as unity group members (BUILD.md). */
 #include "libobs/obs-host/noop/com.hpp"
 #include "libobs/obs-host/noop/display-clear-workaround.hpp"
 #include "libobs/obs-host/noop/graphics-thread-hooks.hpp"
 #include "libobs/obs-host/noop/module-symbols.hpp"
-#include "libobs/obs-host/noop/monitoring-mix.hpp"
 #include "libobs/obs-host/noop/shared-texture.hpp"
 
 /* File-local macros (BUILD.md): out of the next file in the unity group. */

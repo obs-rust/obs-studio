@@ -363,11 +363,26 @@ pub struct WorkgroupJoinResult<H, T> {
 
 /// Join the calling thread to the host's audio real-time workgroup if available.
 pub fn join_audio_workgroup<W: WorkgroupHost>(
-    _host: &mut W,
+    host: &mut W,
 ) -> WorkgroupJoinResult<W::Handle, W::Token> {
-    WorkgroupJoinResult {
-        handle: None,
-        token: None,
-        notice: None,
+    let Ok(handle) = host.query_default_audio_workgroup() else {
+        return WorkgroupJoinResult {
+            handle: None,
+            token: None,
+            notice: None,
+        };
+    };
+
+    match host.join_workgroup(&handle) {
+        Ok(token) => WorkgroupJoinResult {
+            handle: Some(handle),
+            token: Some(token),
+            notice: Some("audio thread: joined CoreAudio os_workgroup".to_string()),
+        },
+        Err(err) => WorkgroupJoinResult {
+            handle: None,
+            token: None,
+            notice: Some(format!("audio thread: os_workgroup_join failed ({err})")),
+        },
     }
 }

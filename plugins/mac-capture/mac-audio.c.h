@@ -18,6 +18,11 @@
 #define TEXT_DEVICE obs_module_text("CoreAudio.Device")
 #define TEXT_DEVICE_DEFAULT obs_module_text("CoreAudio.Device.Default")
 
+enum {
+	COREAUDIO_RT_RING_CAPACITY_FRAMES = 32768,
+	COREAUDIO_RT_CHUNK_FRAMES = 512,
+};
+
 struct coreaudio_data {
 	char *device_name;
 	char *device_uid;
@@ -33,11 +38,25 @@ struct coreaudio_data {
 	uint32_t available_channels;
 	char **channel_names;
 	int32_t *channel_map;
+	uint32_t buffer_frame_size;
+	uint32_t channel_offset;
 
 	uint32_t sample_rate;
 	enum audio_format format;
 	enum speaker_layout speakers;
 	bool enable_downmix;
+
+	/* Lock-free RT decoupling (#6353): zero locks/allocs/logs on CoreAudio RT thread. */
+	bool use_rt_ring;
+	uint32_t rt_channels;
+	struct spsc_fifo rt_rings[MAX_AUDIO_CHANNELS];
+	uint64_t rt_last_timestamp;
+	volatile long rt_render_errors;
+	volatile long rt_overruns;
+	volatile bool rt_running;
+	os_sem_t *rt_sem;
+	pthread_t consumer_thread;
+	bool consumer_started;
 
 	pthread_t reconnect_thread;
 	os_event_t *exit_event;
@@ -371,6 +390,31 @@ static bool coreaudio_init_buffer(struct coreaudio_data *ca)
 	UInt32 propertySize;
 	OSStatus err = noErr;
 
+	if (ca->buffer_frame_size > 0) {
+		AudioValueRange range = {0.0, 0.0};
+		UInt32 rangeSize = sizeof(range);
+		AudioObjectPropertyAddress rangeAddr = {kAudioDevicePropertyBufferFrameSizeRange,
+							kAudioObjectPropertyScopeGlobal,
+							kAudioObjectPropertyElementMain};
+		UInt32 targetFrames = ca->buffer_frame_size;
+		if (AudioObjectGetPropertyData(ca->device_id, &rangeAddr, 0, NULL, &rangeSize, &range) == noErr &&
+		    range.mMinimum > 0.0 && range.mMaximum >= range.mMinimum) {
+			if ((Float64)targetFrames < range.mMinimum)
+				targetFrames = (UInt32)range.mMinimum;
+			if ((Float64)targetFrames > range.mMaximum)
+				targetFrames = (UInt32)range.mMaximum;
+		}
+		AudioObjectPropertyAddress sizeAddr = {kAudioDevicePropertyBufferFrameSize,
+						       kAudioObjectPropertyScopeGlobal,
+						       kAudioObjectPropertyElementMain};
+		OSStatus setStat = AudioObjectSetPropertyData(ca->device_id, &sizeAddr, 0, NULL, sizeof(targetFrames),
+							      &targetFrames);
+		if (setStat == noErr) {
+			blog(LOG_INFO, "coreaudio: set buffer frame size to %u frames on '%s'",
+			     (unsigned int)targetFrames, ca->device_name);
+		}
+	}
+
 	propertySize = sizeof(bufferSizeFrames);
 	err = AudioUnitGetProperty(ca->unit, kAudioDevicePropertyBufferFrameSize, kAudioUnitScope_Global, 0,
 				   &bufferSizeFrames, &propertySize);
@@ -435,18 +479,156 @@ static void buf_list_free(AudioBufferList *buf_list)
 	}
 }
 
+static void *coreaudio_consumer_thread(void *arg)
+{
+	struct coreaudio_data *ca = arg;
+	float planes[MAX_AUDIO_CHANNELS][COREAUDIO_RT_CHUNK_FRAMES];
+	const uint32_t ch = ca->rt_channels > MAX_AUDIO_CHANNELS ? MAX_AUDIO_CHANNELS : ca->rt_channels;
+
+	os_set_thread_name("mac-capture: coreaudio consumer");
+
+	while (os_atomic_load_bool(&ca->rt_running)) {
+		if (ca->rt_sem)
+			os_sem_wait(ca->rt_sem);
+		if (!os_atomic_load_bool(&ca->rt_running))
+			break;
+
+		for (;;) {
+			long min_readable = COREAUDIO_RT_CHUNK_FRAMES;
+			for (uint32_t i = 0; i < ch; ++i) {
+				const long r = spsc_fifo_readable_frames(&ca->rt_rings[i]);
+				if (r < min_readable)
+					min_readable = r;
+			}
+			if (min_readable <= 0)
+				break;
+
+			struct obs_source_audio audio;
+			memset(&audio, 0, sizeof(audio));
+			for (uint32_t i = 0; i < ch; ++i) {
+				spsc_fifo_read(&ca->rt_rings[i], planes[i], min_readable);
+				audio.data[i] = (uint8_t *)planes[i];
+			}
+			audio.frames = (uint32_t)min_readable;
+			audio.speakers = ch;
+			audio.format = AUDIO_FORMAT_FLOAT_PLANAR;
+			audio.samples_per_sec = ca->sample_rate;
+			audio.timestamp = __atomic_load_n(&ca->rt_last_timestamp, __ATOMIC_ACQUIRE);
+
+			obs_source_output_audio(ca->source, &audio);
+		}
+
+		const long render_errs = os_atomic_load_long(&ca->rt_render_errors);
+		if (render_errs > 0) {
+			os_atomic_set_long(&ca->rt_render_errors, 0);
+			blog(LOG_WARNING, "[input_callback]:[device '%s'] audio retrieval failed (%ldx)",
+			     ca->device_name, render_errs);
+		}
+		const long overruns = os_atomic_load_long(&ca->rt_overruns);
+		if (overruns > 0) {
+			os_atomic_set_long(&ca->rt_overruns, 0);
+			blog(LOG_WARNING, "[input_callback]:[device '%s'] RT ring buffer overrun (%ldx)",
+			     ca->device_name, overruns);
+		}
+	}
+	return NULL;
+}
+
+static bool coreaudio_rt_ring_start(struct coreaudio_data *ca)
+{
+	if (ca->format != AUDIO_FORMAT_FLOAT_PLANAR || !ca->buf_list || ca->buf_list->mNumberBuffers == 0) {
+		ca->use_rt_ring = false;
+		return true;
+	}
+
+	const uint32_t ch = (ca->buf_list->mNumberBuffers > MAX_AUDIO_CHANNELS) ? MAX_AUDIO_CHANNELS
+										: ca->buf_list->mNumberBuffers;
+	if (os_sem_init(&ca->rt_sem, 0) != 0)
+		return false;
+
+	for (uint32_t i = 0; i < ch; ++i) {
+		if (!spsc_fifo_init(&ca->rt_rings[i], COREAUDIO_RT_RING_CAPACITY_FRAMES))
+			return false;
+	}
+
+	ca->rt_channels = ch;
+	os_atomic_set_long(&ca->rt_render_errors, 0);
+	os_atomic_set_long(&ca->rt_overruns, 0);
+	__atomic_store_n(&ca->rt_last_timestamp, 0ULL, __ATOMIC_RELAXED);
+	os_atomic_set_bool(&ca->rt_running, true);
+	ca->use_rt_ring = true;
+
+	if (pthread_create(&ca->consumer_thread, NULL, coreaudio_consumer_thread, ca) != 0) {
+		os_atomic_set_bool(&ca->rt_running, false);
+		ca->use_rt_ring = false;
+		return false;
+	}
+	ca->consumer_started = true;
+	return true;
+}
+
+static void coreaudio_rt_ring_stop(struct coreaudio_data *ca)
+{
+	os_atomic_set_bool(&ca->rt_running, false);
+	if (ca->consumer_started) {
+		if (ca->rt_sem)
+			os_sem_post(ca->rt_sem);
+		pthread_join(ca->consumer_thread, NULL);
+		ca->consumer_started = false;
+	}
+	for (uint32_t i = 0; i < MAX_AUDIO_CHANNELS; ++i) {
+		spsc_fifo_free(&ca->rt_rings[i]);
+	}
+	if (ca->rt_sem) {
+		os_sem_destroy(ca->rt_sem);
+		ca->rt_sem = NULL;
+	}
+	ca->use_rt_ring = false;
+	ca->rt_channels = 0;
+}
+
+/* Strictly RT-safe CoreAudio HAL input callback (#6353):
+ * zero locks, zero allocs, zero blog(), zero obs_source_output_audio() on RT path. */
 static OSStatus input_callback(void *data, AudioUnitRenderActionFlags *action_flags, const AudioTimeStamp *ts_data,
 			       UInt32 bus_num, UInt32 frames, AudioBufferList *ignored_buffers)
 {
 	struct coreaudio_data *ca = data;
 	OSStatus stat;
-	struct obs_source_audio audio;
 
 	stat = AudioUnitRender(ca->unit, action_flags, ts_data, bus_num, frames, ca->buf_list);
-	if (!ca_success(stat, ca, "input_callback", "audio retrieval")) {
+	if (stat != noErr) {
+		os_atomic_inc_long(&ca->rt_render_errors);
 		return noErr;
 	}
 
+	const uint64_t ts_ns = AudioConvertHostTimeToNanos(ts_data->mHostTime);
+
+	if (ca->use_rt_ring && os_atomic_load_bool(&ca->rt_running)) {
+		const uint32_t ch = ca->rt_channels;
+		long min_writable = COREAUDIO_RT_RING_CAPACITY_FRAMES;
+		for (uint32_t i = 0; i < ch; ++i) {
+			const long w = spsc_fifo_writable_frames(&ca->rt_rings[i]);
+			if (w < min_writable)
+				min_writable = w;
+		}
+		if ((long)frames > min_writable) {
+			os_atomic_inc_long(&ca->rt_overruns);
+		} else {
+			for (uint32_t i = 0; i < ch; ++i) {
+				const float *src = (const float *)ca->buf_list->mBuffers[i].mData;
+				if (src)
+					spsc_fifo_write(&ca->rt_rings[i], src, (long)frames);
+			}
+			__atomic_store_n(&ca->rt_last_timestamp, ts_ns, __ATOMIC_RELEASE);
+			if (ca->rt_sem)
+				os_sem_post(ca->rt_sem);
+		}
+		UNUSED_PARAMETER(ignored_buffers);
+		return noErr;
+	}
+
+	struct obs_source_audio audio;
+	memset(&audio, 0, sizeof(audio));
 	for (UInt32 i = 0; i < ca->buf_list->mNumberBuffers; i++) {
 		if (i < MAX_AUDIO_CHANNELS) {
 			audio.data[i] = ca->buf_list->mBuffers[i].mData;
@@ -458,7 +640,7 @@ static OSStatus input_callback(void *data, AudioUnitRenderActionFlags *action_fl
 									     : ca->buf_list->mNumberBuffers;
 	audio.format = ca->format;
 	audio.samples_per_sec = ca->sample_rate;
-	audio.timestamp = AudioConvertHostTimeToNanos(ts_data->mHostTime);
+	audio.timestamp = ts_ns;
 
 	obs_source_output_audio(ca->source, &audio);
 
@@ -785,6 +967,10 @@ static bool coreaudio_init(struct coreaudio_data *ca)
 		goto fail;
 	}
 
+	if (!coreaudio_rt_ring_start(ca)) {
+		goto fail;
+	}
+
 	if (!coreaudio_start(ca)) {
 		goto fail;
 	}
@@ -836,6 +1022,8 @@ static void coreaudio_uninit(struct coreaudio_data *ca)
 	}
 
 	ca->au_initialized = false;
+
+	coreaudio_rt_ring_stop(ca);
 
 	buf_list_free(ca->buf_list);
 	ca->buf_list = NULL;
@@ -907,17 +1095,22 @@ static void coreaudio_destroy(void *data)
 
 static void coreaudio_set_channels(struct coreaudio_data *ca, obs_data_t *settings)
 {
+	bfree(ca->channel_map);
 	ca->channel_map = bzalloc(sizeof(SInt32) * MAX_AUDIO_CHANNELS);
 
 	char *device_config_name = sanitize_device_name(ca->device_uid);
 	for (uint8_t i = 0; i < MAX_AUDIO_CHANNELS; i++) {
 		char setting_name[128];
 		snprintf(setting_name, 128, "output-%s-%i", device_config_name, i + 1);
-		int64_t found = obs_data_has_user_value(settings, setting_name)
-					? obs_data_get_int(settings, setting_name)
-					: -1L;
-		int64_t adjusted = found > 0 ? found - 1 : -1;
-		ca->channel_map[i] = (int32_t)adjusted;
+		if (obs_data_has_user_value(settings, setting_name)) {
+			int64_t found = obs_data_get_int(settings, setting_name);
+			int64_t adjusted = found > 0 ? found - 1 : -1;
+			ca->channel_map[i] = (int32_t)adjusted;
+		} else if (ca->channel_offset > 0) {
+			ca->channel_map[i] = (int32_t)(ca->channel_offset + i);
+		} else {
+			ca->channel_map[i] = -1;
+		}
 	}
 	bfree(device_config_name);
 }
@@ -937,6 +1130,8 @@ static void coreaudio_update(void *data, obs_data_t *settings)
 	ca->device_uid = bstrdup(new_id);
 
 	ca->enable_downmix = obs_data_get_bool(settings, "enable_downmix");
+	ca->buffer_frame_size = (uint32_t)obs_data_get_int(settings, "buffer_frame_size");
+	ca->channel_offset = (uint32_t)obs_data_get_int(settings, "channel_offset");
 
 	if (!ca->enable_downmix) {
 		coreaudio_set_channels(ca, settings);
@@ -949,6 +1144,8 @@ static void coreaudio_defaults(obs_data_t *settings)
 {
 	obs_data_set_default_string(settings, "device_id", "default");
 	obs_data_set_default_bool(settings, "enable_downmix", true);
+	obs_data_set_default_int(settings, "buffer_frame_size", 0);
+	obs_data_set_default_int(settings, "channel_offset", 0);
 }
 
 static void *coreaudio_create(obs_data_t *settings, obs_source_t *source, bool input)
@@ -976,6 +1173,8 @@ static void *coreaudio_create(obs_data_t *settings, obs_source_t *source, bool i
 	ca->source = source;
 	ca->input = input;
 	ca->enable_downmix = obs_data_get_bool(settings, "enable_downmix");
+	ca->buffer_frame_size = (uint32_t)obs_data_get_int(settings, "buffer_frame_size");
+	ca->channel_offset = (uint32_t)obs_data_get_int(settings, "channel_offset");
 
 	if (!ca->enable_downmix) {
 		coreaudio_set_channels(ca, settings);
@@ -1130,8 +1329,18 @@ static obs_properties_t *coreaudio_properties(bool input, void *data)
 
 	obs_property_set_modified_callback2(property, coreaudio_device_changed, ca);
 
+	property = obs_properties_add_list(props, "buffer_frame_size", obs_module_text("CoreAudio.BufferFrameSize"),
+					   OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_INT);
+	obs_property_list_add_int(property, obs_module_text("CoreAudio.BufferFrameSize.Default"), 0);
+	obs_property_list_add_int(property, "32 frames", 32);
+	obs_property_list_add_int(property, "64 frames", 64);
+	obs_property_list_add_int(property, "128 frames", 128);
+	obs_property_list_add_int(property, "256 frames", 256);
+
 	property = obs_properties_add_bool(props, "enable_downmix", obs_module_text("CoreAudio.Downmix"));
 	obs_property_set_modified_callback2(property, coreaudio_downmix_changed, ca);
+
+	obs_properties_add_int(props, "channel_offset", obs_module_text("CoreAudio.ChannelOffset"), 0, 56, 1);
 
 	if (ca != NULL && ca->au_initialized) {
 		uint32_t channels = get_audio_channels(ca->speakers);

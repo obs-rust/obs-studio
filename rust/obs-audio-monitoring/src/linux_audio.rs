@@ -41,8 +41,9 @@ pub fn select_alsa_access(
 /// (left-justified in the upper 24 bits, matching OBS's `AUDIO_FORMAT_32BIT`).
 /// Returns the number of widened samples written to `dst`.
 pub fn widen_s24_3le_to_s32(src: &[u8], dst: &mut [i32]) -> usize {
-    let count = (src.len() / 3).min(dst.len());
-    for (out, chunk) in dst[..count].iter_mut().zip(src.chunks_exact(3)) {
+    let (chunks, _) = src.as_chunks::<3>();
+    let count = chunks.len().min(dst.len());
+    for (out, chunk) in dst[..count].iter_mut().zip(chunks) {
         let bits = (u32::from(chunk[0]) << 8)
             | (u32::from(chunk[1]) << 16)
             | (u32::from(chunk[2]) << 24);
