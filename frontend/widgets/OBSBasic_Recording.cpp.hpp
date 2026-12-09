@@ -242,7 +242,14 @@ void OBSBasic::RecordingStop(int code, QString last_error)
 		diskFullTimer->stop();
 	}
 
+	if (outputHandler) {
+		outputHandler->StopCompanionRecording(false);
+	}
+
 	AutoRemux(outputHandler->lastRecordingPath.c_str());
+	if (outputHandler && !outputHandler->companionRecordingPath.empty()) {
+		AutoRemux(outputHandler->companionRecordingPath.c_str());
+	}
 
 	OnDeactivate();
 }
@@ -297,6 +304,7 @@ void OBSBasic::PauseRecording()
 	obs_output_t *output = outputHandler->fileOutput;
 
 	if (obs_output_pause(output, true)) {
+		outputHandler->PauseCompanionRecording(true);
 		os_atomic_set_bool(&recording_paused, true);
 
 		emit RecordingPaused();
@@ -327,6 +335,7 @@ void OBSBasic::UnpauseRecording()
 	obs_output_t *output = outputHandler->fileOutput;
 
 	if (obs_output_pause(output, false)) {
+		outputHandler->PauseCompanionRecording(false);
 		os_atomic_set_bool(&recording_paused, false);
 
 		emit RecordingUnpaused();

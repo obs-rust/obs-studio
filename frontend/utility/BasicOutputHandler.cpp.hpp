@@ -649,6 +649,168 @@ void BasicOutputHandler::SettleStreamDumpReservation(bool dumpStarted)
 	}
 }
 
+static void OBSStopCompanionRecording(void *data, calldata_t *params)
+{
+	BasicOutputHandler *output = static_cast<BasicOutputHandler *>(data);
+	int code = static_cast<int>(calldata_int(params, "code"));
+	const char *last_error = calldata_string(params, "last_error");
+
+	output->companionRecordingActive = false;
+	if (code != OBS_OUTPUT_SUCCESS) {
+		blog(LOG_WARNING, "Companion portrait/landscape recording stopped with code %d: %s", code,
+		     last_error ? last_error : "unknown error");
+	} else if (!output->companionRecordingPath.empty()) {
+		blog(LOG_INFO, "Companion portrait/landscape recording saved to '%s'",
+		     output->companionRecordingPath.c_str());
+	}
+	if (output->main) {
+		QMetaObject::invokeMethod(output->main, [m = output->main]() { m->UpdatePortraitCanvasDockUI(); });
+	}
+}
+
+bool BasicOutputHandler::StartCompanionRecording(const std::string &mainPath)
+{
+	companionRecordingPath.clear();
+	if (!main || mainPath.empty()) {
+		return false;
+	}
+
+	PortraitCanvasConfig cfg = main->GetPortraitCanvasConfig();
+	if (!cfg.enabled || !cfg.simultaneousRecording) {
+		return false;
+	}
+
+	OBSCanvas canvas = main->GetPortraitCanvas();
+	if (!canvas) {
+		return false;
+	}
+
+	video_t *companionVideo = obs_canvas_get_video(canvas);
+	if (!companionVideo) {
+		blog(LOG_WARNING, "Companion recording skipped: companion canvas has no active video output");
+		return false;
+	}
+
+	StopCompanionRecording(true);
+
+	const CanvasOrientation orient = main->GetPortraitCompanionOrientation();
+	const std::string targetPath = CompanionRecordingPath(mainPath, orient);
+	if (targetPath.empty()) {
+		return false;
+	}
+
+	const char *mainOutId = fileOutput ? obs_output_get_id(fileOutput) : nullptr;
+	const char *companionOutId = "ffmpeg_muxer";
+	if (mainOutId && strcmp(mainOutId, "ffmpeg_output") != 0) {
+		companionOutId = mainOutId;
+	}
+
+	obs_encoder_t *mainVideoEnc = fileOutput ? obs_output_get_video_encoder(fileOutput) : nullptr;
+	const char *videoEncId = mainVideoEnc ? obs_encoder_get_id(mainVideoEnc) : "obs_x264";
+	OBSDataAutoRelease videoSettings = mainVideoEnc ? obs_encoder_get_settings(mainVideoEnc) : obs_data_create();
+
+	companionVideoEncoder =
+		obs_video_encoder_create(videoEncId, "companion_canvas_video_rec", videoSettings, nullptr);
+	if (!companionVideoEncoder && strcmp(videoEncId, "obs_x264") != 0) {
+		blog(LOG_WARNING, "Companion recording: encoder '%s' unavailable, falling back to obs_x264",
+		     videoEncId);
+		companionVideoEncoder =
+			obs_video_encoder_create("obs_x264", "companion_canvas_video_rec", nullptr, nullptr);
+	}
+	if (!companionVideoEncoder) {
+		blog(LOG_WARNING, "Companion recording failed: could not create video encoder");
+		return false;
+	}
+	obs_encoder_set_video(companionVideoEncoder, companionVideo);
+
+	OBSDataAutoRelease outSettings = obs_data_create();
+	obs_data_set_string(outSettings, "path", targetPath.c_str());
+	if (fileOutput) {
+		OBSDataAutoRelease mainSettings = obs_output_get_settings(fileOutput);
+		if (mainSettings) {
+			const char *muxerSettings = obs_data_get_string(mainSettings, "muxer_settings");
+			if (muxerSettings && *muxerSettings) {
+				obs_data_set_string(outSettings, "muxer_settings", muxerSettings);
+			}
+		}
+	}
+
+	companionFileOutput = obs_output_create(companionOutId, "companion_canvas_file_output", outSettings, nullptr);
+	if (!companionFileOutput) {
+		blog(LOG_WARNING, "Companion recording failed: could not create output '%s'", companionOutId);
+		companionVideoEncoder = nullptr;
+		return false;
+	}
+
+	obs_output_set_video_encoder(companionFileOutput, companionVideoEncoder);
+
+	size_t attachedAudio = 0;
+	if (fileOutput) {
+		for (size_t i = 0; i < MAX_AUDIO_MIXES; i++) {
+			obs_encoder_t *aenc = obs_output_get_audio_encoder(fileOutput, i);
+			if (aenc) {
+				obs_output_set_audio_encoder(companionFileOutput, aenc, attachedAudio++);
+			}
+		}
+	}
+	if (attachedAudio == 0) {
+		companionAudioEncoder =
+			obs_audio_encoder_create("ffmpeg_aac", "companion_canvas_audio_rec", nullptr, 0, nullptr);
+		if (companionAudioEncoder) {
+			obs_encoder_set_audio(companionAudioEncoder, obs_get_audio());
+			obs_output_set_audio_encoder(companionFileOutput, companionAudioEncoder, 0);
+		}
+	}
+
+	stopCompanionRecording.Connect(obs_output_get_signal_handler(companionFileOutput), "stop",
+				       OBSStopCompanionRecording, this);
+
+	companionRecordingPath = targetPath;
+	if (!obs_output_start(companionFileOutput)) {
+		const char *err = obs_output_get_last_error(companionFileOutput);
+		blog(LOG_WARNING, "Companion recording failed to start (%s): %s", targetPath.c_str(),
+		     err ? err : "unknown error");
+		stopCompanionRecording.Disconnect();
+		companionFileOutput = nullptr;
+		companionVideoEncoder = nullptr;
+		companionAudioEncoder = nullptr;
+		companionRecordingPath.clear();
+		return false;
+	}
+
+	companionRecordingActive = true;
+	blog(LOG_INFO, "Companion %s recording started -> '%s'", CompanionCanvasName(orient), targetPath.c_str());
+	main->UpdatePortraitCanvasDockUI();
+	return true;
+}
+
+void BasicOutputHandler::StopCompanionRecording(bool force)
+{
+	if (!companionFileOutput) {
+		companionRecordingActive = false;
+		return;
+	}
+	if (obs_output_active(companionFileOutput)) {
+		if (force) {
+			obs_output_force_stop(companionFileOutput);
+		} else {
+			obs_output_stop(companionFileOutput);
+		}
+	}
+}
+
+void BasicOutputHandler::PauseCompanionRecording(bool pause)
+{
+	if (companionFileOutput && obs_output_active(companionFileOutput)) {
+		obs_output_pause(companionFileOutput, pause);
+	}
+}
+
+bool BasicOutputHandler::CompanionRecordingActive() const
+{
+	return companionFileOutput && obs_output_active(companionFileOutput);
+}
+
 BasicOutputHandler *CreateSimpleOutputHandler(OBSBasic *main)
 {
 	return new SimpleOutput(main);

@@ -38,6 +38,11 @@ bool OBSBasic::RemoveCanvas(OBSCanvas canvas)
 		return removed;
 	}
 
+	if (OBSCanvas current = GetPortraitCanvas(); current && current == canvas) {
+		ClearPortraitCanvasMirror();
+		portraitCanvas = nullptr;
+	}
+
 	auto canvas_it = std::find(std::begin(canvases), std::end(canvases), canvas);
 	if (canvas_it != std::end(canvases)) {
 		// Move canvas to a temporary object to delay removal of the canvas and calls to its signal handlers
@@ -50,6 +55,7 @@ bool OBSBasic::RemoveCanvas(OBSCanvas canvas)
 
 	if (removed) {
 		OnEvent(OBS_FRONTEND_EVENT_CANVAS_REMOVED);
+		UpdatePortraitCanvasDockUI();
 	}
 
 	return removed;
@@ -57,8 +63,386 @@ bool OBSBasic::RemoveCanvas(OBSCanvas canvas)
 
 void OBSBasic::ClearCanvases()
 {
+	ClearPortraitCanvasMirror();
+	portraitCanvas = nullptr;
+
 	// Delete canvases one-by-one to ensure OBS_FRONTEND_EVENT_CANVAS_REMOVED is sent for each
 	while (!canvases.empty()) {
 		RemoveCanvas(OBSCanvas(canvases.back()));
+	}
+}
+
+OBSCanvas OBSBasic::GetPortraitCanvas() const
+{
+	return OBSGetStrongRef(portraitCanvas);
+}
+
+void OBSBasic::ClearPortraitCanvasMirror()
+{
+	if (OBSCanvas canvas = GetPortraitCanvas()) {
+		obs_canvas_set_channel(canvas, 0, nullptr);
+	}
+	if (portraitMirrorItem) {
+		obs_sceneitem_remove(portraitMirrorItem);
+		portraitMirrorItem = nullptr;
+	}
+	portraitMirrorScene = nullptr;
+}
+
+void OBSBasic::LoadPortraitCanvasConfig()
+{
+	PortraitCanvasConfig cfg;
+	if (activeConfiguration) {
+		cfg.enabled = config_get_bool(activeConfiguration, "PortraitCanvas", "Enabled");
+		if (config_has_user_value(activeConfiguration, "PortraitCanvas", "SimultaneousRecording")) {
+			cfg.simultaneousRecording =
+				config_get_bool(activeConfiguration, "PortraitCanvas", "SimultaneousRecording");
+		}
+		cfg.fitMode = PortraitFitModeFromSaved(
+			static_cast<int>(config_get_int(activeConfiguration, "PortraitCanvas", "FitMode")));
+		cfg.baseWidth = static_cast<uint32_t>(config_get_uint(activeConfiguration, "PortraitCanvas", "BaseCX"));
+		cfg.baseHeight =
+			static_cast<uint32_t>(config_get_uint(activeConfiguration, "PortraitCanvas", "BaseCY"));
+	}
+	portraitCanvasConfig = cfg;
+}
+
+void OBSBasic::SavePortraitCanvasConfig()
+{
+	if (!activeConfiguration) {
+		return;
+	}
+	config_set_bool(activeConfiguration, "PortraitCanvas", "Enabled", portraitCanvasConfig.enabled);
+	config_set_bool(activeConfiguration, "PortraitCanvas", "SimultaneousRecording",
+			portraitCanvasConfig.simultaneousRecording);
+	config_set_int(activeConfiguration, "PortraitCanvas", "FitMode",
+		       static_cast<int64_t>(portraitCanvasConfig.fitMode));
+	config_set_uint(activeConfiguration, "PortraitCanvas", "BaseCX", portraitCanvasConfig.baseWidth);
+	config_set_uint(activeConfiguration, "PortraitCanvas", "BaseCY", portraitCanvasConfig.baseHeight);
+	activeConfiguration.SaveSafe("tmp");
+}
+
+void OBSBasic::InitPortraitCanvasDock()
+{
+	if (!portraitCanvasDock) {
+		return;
+	}
+
+	QWidget *container = new QWidget(portraitCanvasDock);
+	QVBoxLayout *layout = new QVBoxLayout(container);
+	layout->setContentsMargins(6, 6, 6, 6);
+	layout->setSpacing(6);
+
+	portraitPreview = new OBSQTDisplay(container);
+	portraitPreview->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+	portraitPreview->setMinimumSize(180, 240);
+	auto addDisplay = [this](OBSQTDisplay *window) {
+		obs_display_add_draw_callback(window->GetDisplay(), OBSBasic::RenderPortraitPreview, this);
+		obs_display_set_background_color(window->GetDisplay(), 0x181818);
+	};
+	connect(portraitPreview.data(), &OBSQTDisplay::DisplayCreated, this, addDisplay);
+	layout->addWidget(portraitPreview, 1);
+
+	portraitInfoLabel = new QLabel(container);
+	portraitInfoLabel->setAlignment(Qt::AlignCenter);
+	layout->addWidget(portraitInfoLabel);
+
+	portraitEnableCheck = new QCheckBox(QTStr("Basic.PortraitCanvas.Enable"), container);
+	connect(portraitEnableCheck.data(), &QCheckBox::toggled, this,
+		[this](bool checked) { SetPortraitCanvasEnabled(checked); });
+	layout->addWidget(portraitEnableCheck);
+
+	portraitRecordCheck = new QCheckBox(QTStr("Basic.PortraitCanvas.SimultaneousRecording"), container);
+	connect(portraitRecordCheck.data(), &QCheckBox::toggled, this,
+		[this](bool checked) { SetPortraitSimultaneousRecording(checked); });
+	layout->addWidget(portraitRecordCheck);
+
+	QHBoxLayout *fitRow = new QHBoxLayout();
+	fitRow->setContentsMargins(0, 0, 0, 0);
+	fitRow->addWidget(new QLabel(QTStr("Basic.PortraitCanvas.Scaling"), container));
+	portraitFitCombo = new QComboBox(container);
+	portraitFitCombo->addItem(QTStr("Basic.PortraitCanvas.ScaleFill"), static_cast<int>(PortraitFitMode::Fill));
+	portraitFitCombo->addItem(QTStr("Basic.PortraitCanvas.ScaleFit"), static_cast<int>(PortraitFitMode::Fit));
+	connect(portraitFitCombo.data(), QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int index) {
+		if (!portraitFitCombo || index < 0) {
+			return;
+		}
+		SetPortraitFitMode(PortraitFitModeFromSaved(portraitFitCombo->itemData(index).toInt()));
+	});
+	fitRow->addWidget(portraitFitCombo, 1);
+	layout->addLayout(fitRow);
+
+	portraitCanvasDock->setWidget(container);
+	SyncPortraitCanvasFromProfile();
+}
+
+void OBSBasic::RenderPortraitPreview(void *data, uint32_t cx, uint32_t cy)
+{
+	OBSBasic *window = static_cast<OBSBasic *>(data);
+	OBSCanvas canvas = window->GetPortraitCanvas();
+	if (!canvas || cx == 0 || cy == 0) {
+		return;
+	}
+
+	obs_video_info ovi = {};
+	if (!obs_canvas_get_video_info(canvas, &ovi) || ovi.base_width == 0 || ovi.base_height == 0) {
+		return;
+	}
+
+	int x = 0;
+	int y = 0;
+	float scale = 1.0f;
+	GetScaleAndCenterPos(static_cast<int>(ovi.base_width), static_cast<int>(ovi.base_height), static_cast<int>(cx),
+			     static_cast<int>(cy), x, y, scale);
+
+	int newCX = static_cast<int>(scale * static_cast<float>(ovi.base_width));
+	int newCY = static_cast<int>(scale * static_cast<float>(ovi.base_height));
+	if (newCX <= 0 || newCY <= 0) {
+		return;
+	}
+
+	gs_viewport_push();
+	gs_projection_push();
+	gs_ortho(0.0f, static_cast<float>(ovi.base_width), 0.0f, static_cast<float>(ovi.base_height), -100.0f, 100.0f);
+	gs_set_viewport(x, y, newCX, newCY);
+	obs_render_canvas_texture_src_color_only(canvas);
+	gs_load_vertexbuffer(nullptr);
+	gs_projection_pop();
+	gs_viewport_pop();
+}
+
+void OBSBasic::SetPortraitCanvasEnabled(bool enabled)
+{
+	if (outputHandler && outputHandler->RecordingActive()) {
+		UpdatePortraitCanvasDockUI();
+		return;
+	}
+
+	portraitCanvasConfig.enabled = enabled;
+	SavePortraitCanvasConfig();
+
+	if (!enabled) {
+		OBSCanvas existing = GetPortraitCanvas();
+		ClearPortraitCanvasMirror();
+		portraitCanvas = nullptr;
+		if (existing) {
+			RemoveCanvas(existing);
+		}
+		UpdatePortraitCanvasDockUI();
+		return;
+	}
+
+	obs_video_info mainOvi = {};
+	if (!obs_get_video_info(&mainOvi) || mainOvi.base_width == 0 || mainOvi.base_height == 0) {
+		UpdatePortraitCanvasDockUI();
+		return;
+	}
+
+	CompanionCanvasDimensions dims = CompanionDimensionsFromMain(mainOvi.base_width, mainOvi.base_height,
+								     mainOvi.output_width, mainOvi.output_height,
+								     portraitCanvasConfig);
+	portraitCompanionOrientation = dims.orientation;
+
+	obs_video_info companionOvi = mainOvi;
+	companionOvi.base_width = dims.baseWidth;
+	companionOvi.base_height = dims.baseHeight;
+	companionOvi.output_width = dims.outputWidth;
+	companionOvi.output_height = dims.outputHeight;
+
+	const char *targetName = CompanionCanvasName(dims.orientation);
+
+	OBSCanvas canvas = GetPortraitCanvas();
+	if (!canvas) {
+		for (const auto &existing : canvases) {
+			const char *existingName = obs_canvas_get_name(existing);
+			if (existingName &&
+			    (strcmp(existingName, "Portrait") == 0 || strcmp(existingName, "Landscape") == 0)) {
+				canvas = OBSCanvas(existing);
+				break;
+			}
+		}
+	}
+
+	if (!canvas) {
+		/* ACTIVATE | SCENE_REF without MIX_AUDIO: sources render and activate
+		 * on the companion canvas, Enhanced Broadcasting sees it as a
+		 * non-ephemeral canvas, and audio is never double-mixed with main. */
+		const OBS::Canvas &added = AddCanvas(targetName, &companionOvi, ACTIVATE | SCENE_REF);
+		canvas = OBSCanvas(added);
+	} else {
+		obs_canvas_set_name(canvas, targetName);
+		obs_canvas_reset_video(canvas, &companionOvi);
+	}
+
+	if (canvas) {
+		portraitCanvas = OBSGetWeakRef(canvas);
+		UpdatePortraitCanvasSource();
+	}
+	UpdatePortraitCanvasDockUI();
+}
+
+void OBSBasic::SetPortraitFitMode(PortraitFitMode mode)
+{
+	if (portraitCanvasConfig.fitMode == mode) {
+		return;
+	}
+	portraitCanvasConfig.fitMode = mode;
+	SavePortraitCanvasConfig();
+	UpdatePortraitCanvasSource();
+	UpdatePortraitCanvasDockUI();
+}
+
+void OBSBasic::SetPortraitSimultaneousRecording(bool enabled)
+{
+	if (portraitCanvasConfig.simultaneousRecording == enabled) {
+		return;
+	}
+	portraitCanvasConfig.simultaneousRecording = enabled;
+	SavePortraitCanvasConfig();
+	UpdatePortraitCanvasDockUI();
+}
+
+void OBSBasic::SyncPortraitCanvasFromProfile()
+{
+	LoadPortraitCanvasConfig();
+	if (portraitCanvasConfig.enabled) {
+		SetPortraitCanvasEnabled(true);
+	} else {
+		OBSCanvas existing = GetPortraitCanvas();
+		ClearPortraitCanvasMirror();
+		portraitCanvas = nullptr;
+		if (existing) {
+			RemoveCanvas(existing);
+		}
+		UpdatePortraitCanvasDockUI();
+	}
+}
+
+void OBSBasic::SyncPortraitCanvasVideo()
+{
+	if (!portraitCanvasConfig.enabled) {
+		UpdatePortraitCanvasDockUI();
+		return;
+	}
+
+	OBSCanvas canvas = GetPortraitCanvas();
+	if (!canvas) {
+		SetPortraitCanvasEnabled(true);
+		return;
+	}
+
+	obs_video_info mainOvi = {};
+	if (!obs_get_video_info(&mainOvi) || mainOvi.base_width == 0 || mainOvi.base_height == 0) {
+		return;
+	}
+
+	CompanionCanvasDimensions dims = CompanionDimensionsFromMain(mainOvi.base_width, mainOvi.base_height,
+								     mainOvi.output_width, mainOvi.output_height,
+								     portraitCanvasConfig);
+	portraitCompanionOrientation = dims.orientation;
+
+	obs_video_info companionOvi = mainOvi;
+	companionOvi.base_width = dims.baseWidth;
+	companionOvi.base_height = dims.baseHeight;
+	companionOvi.output_width = dims.outputWidth;
+	companionOvi.output_height = dims.outputHeight;
+
+	obs_canvas_set_name(canvas, CompanionCanvasName(dims.orientation));
+	obs_canvas_reset_video(canvas, &companionOvi);
+	UpdatePortraitCanvasSource();
+	UpdatePortraitCanvasDockUI();
+}
+
+void OBSBasic::UpdatePortraitCanvasSource()
+{
+	OBSCanvas canvas = GetPortraitCanvas();
+	if (!canvas) {
+		return;
+	}
+
+	OBSSource liveScene = IsPreviewProgramMode() ? GetProgramSource() : GetCurrentSceneSource();
+	if (!liveScene) {
+		liveScene = GetCurrentSceneSource();
+	}
+	if (!liveScene) {
+		ClearPortraitCanvasMirror();
+		return;
+	}
+
+	obs_video_info ovi = {};
+	if (!obs_canvas_get_video_info(canvas, &ovi) || ovi.base_width == 0 || ovi.base_height == 0) {
+		return;
+	}
+
+	if (!portraitMirrorScene) {
+		portraitMirrorScene = obs_scene_create_private("obs_companion_canvas_mirror");
+	}
+	if (!portraitMirrorScene) {
+		return;
+	}
+
+	if (portraitMirrorItem && obs_sceneitem_get_source(portraitMirrorItem) != liveScene) {
+		obs_sceneitem_remove(portraitMirrorItem);
+		portraitMirrorItem = nullptr;
+	}
+
+	if (!portraitMirrorItem) {
+		portraitMirrorItem = obs_scene_add(portraitMirrorScene, liveScene);
+	}
+
+	if (portraitMirrorItem) {
+		CompanionBoundsLayout layout =
+			CompanionItemBounds(ovi.base_width, ovi.base_height, portraitCanvasConfig.fitMode);
+		struct vec2 pos = {0.0f, 0.0f};
+		struct vec2 bounds = {layout.boundsX, layout.boundsY};
+		obs_sceneitem_set_pos(portraitMirrorItem, &pos);
+		obs_sceneitem_set_alignment(portraitMirrorItem, OBS_ALIGN_TOP | OBS_ALIGN_LEFT);
+		obs_sceneitem_set_bounds_type(portraitMirrorItem,
+					      layout.scaleOuter ? OBS_BOUNDS_SCALE_OUTER : OBS_BOUNDS_SCALE_INNER);
+		obs_sceneitem_set_bounds_alignment(portraitMirrorItem, OBS_ALIGN_CENTER);
+		obs_sceneitem_set_bounds(portraitMirrorItem, &bounds);
+	}
+
+	obs_canvas_set_channel(canvas, 0, obs_scene_get_source(portraitMirrorScene));
+}
+
+void OBSBasic::UpdatePortraitCanvasDockUI()
+{
+	const bool recActive = outputHandler && outputHandler->RecordingActive();
+	const bool companionRecActive = outputHandler && outputHandler->CompanionRecordingActive();
+
+	if (portraitEnableCheck) {
+		QSignalBlocker block(portraitEnableCheck);
+		portraitEnableCheck->setChecked(portraitCanvasConfig.enabled);
+		portraitEnableCheck->setEnabled(!recActive);
+	}
+	if (portraitRecordCheck) {
+		QSignalBlocker block(portraitRecordCheck);
+		portraitRecordCheck->setChecked(portraitCanvasConfig.simultaneousRecording);
+		portraitRecordCheck->setEnabled(portraitCanvasConfig.enabled && !recActive);
+	}
+	if (portraitFitCombo) {
+		QSignalBlocker block(portraitFitCombo);
+		int idx = portraitFitCombo->findData(static_cast<int>(portraitCanvasConfig.fitMode));
+		if (idx >= 0) {
+			portraitFitCombo->setCurrentIndex(idx);
+		}
+		portraitFitCombo->setEnabled(portraitCanvasConfig.enabled);
+	}
+	if (portraitInfoLabel) {
+		OBSCanvas canvas = GetPortraitCanvas();
+		obs_video_info ovi = {};
+		if (canvas && obs_canvas_get_video_info(canvas, &ovi) && ovi.base_width > 0 && ovi.base_height > 0) {
+			QString text = QString("%1: %2x%3")
+					       .arg(QT_UTF8(CompanionCanvasName(portraitCompanionOrientation)))
+					       .arg(ovi.base_width)
+					       .arg(ovi.base_height);
+			if (companionRecActive) {
+				text += QStringLiteral("  [REC]");
+			}
+			portraitInfoLabel->setText(text);
+		} else {
+			portraitInfoLabel->setText(QTStr("Basic.PortraitCanvas.Inactive"));
+		}
 	}
 }
