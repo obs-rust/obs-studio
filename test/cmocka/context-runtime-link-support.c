@@ -3,4 +3,5 @@
  * UUID pair (#6394). */
 #include "libobs/obs-context-list-fields.c.h"
 #include "libobs/obs-context-runtime.c.h"
+#include "libobs/obs-context-table-names.c.h"
 #include "libobs/obs-context-uuid-fields.c.h"
