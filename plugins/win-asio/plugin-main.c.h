@@ -34,7 +34,7 @@ extern struct obs_source_info asio_input_capture;
 extern struct obs_output_info asio_output;
 void retrieve_device_list(void);
 void free_device_list(void);
-void OBSEvent(enum obs_frontend_event event, void *);
+void OBSEvent(enum obs_frontend_event event, void *none);
 
 bool obs_module_load(void)
 {

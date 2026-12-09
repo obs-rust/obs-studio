@@ -325,15 +325,15 @@ ASIOError asio_device_refresh_buffer_sizes(struct asio_device *dev)
 	return err;
 }
 
-int asio_device_get_preferred_buffer_size(struct asio_device *dev)
+long asio_device_get_preferred_buffer_size(struct asio_device *dev)
 {
 	if (!dev || !dev->asio) {
 		return 0;
 	}
 
-	int min_buffer_size = 0;
-	int max_buffer_size = 0;
-	int buffer_granularity = 0;
+	long min_buffer_size = 0;
+	long max_buffer_size = 0;
+	long buffer_granularity = 0;
 	long preferred = 0;
 	if (ASIO_GetBufferSize(dev, &min_buffer_size, &max_buffer_size, &preferred, &buffer_granularity) == ASE_OK) {
 		return preferred;
@@ -341,7 +341,7 @@ int asio_device_get_preferred_buffer_size(struct asio_device *dev)
 	return 0;
 }
 
-int asio_device_read_buffer_size(struct asio_device *dev, int requested_size)
+long asio_device_read_buffer_size(struct asio_device *dev, long requested_size)
 {
 	if (!dev || !dev->asio) {
 		return requested_size;
@@ -408,12 +408,12 @@ static bool asio_device_try_create_driver(struct asio_device *dev, bool *crashed
 		if (!success) {
 			error("CoCreateInstance failed (HRESULT 0x%lX)", (unsigned long)hr);
 		}
-		return success;
 	} __except (EXCEPTION_EXECUTE_HANDLER) {
 		error("Exception occurred during CoCreateInstance");
 		*crashed = true;
+		success = false;
 	}
-	return false;
+	return success;
 }
 
 bool asio_device_load_driver(struct asio_device *dev)
@@ -538,7 +538,7 @@ struct asio_device *asio_device_create(const char *name, CLSID clsid, int device
 	return dev;
 }
 
-bool are_any_devices_still_active()
+bool are_any_devices_still_active(void)
 {
 	for (int i = 0; i < MAX_NUM_ASIO_DEVICES; ++i) {
 		if (current_asio_devices[i] != NULL) {
@@ -789,7 +789,7 @@ void asio_device_read_latencies(struct asio_device *dev)
 	if (ASIO_GetLatencies(dev, &dev->input_latency, &dev->output_latency) != ASE_OK) {
 		info("getLatencies() failed");
 	} else {
-		info("Latencies (samples): in = %i, out = %i", dev->input_latency, dev->output_latency);
+		info("Latencies (samples): in = %ld, out = %ld", dev->input_latency, dev->output_latency);
 	}
 }
 
@@ -835,8 +835,8 @@ bool asio_device_create_dummy_buffers(struct asio_device *dev)
 		return false;
 	}
 
-	const int num_dummy_inputs = dev->total_num_input_chans < 2 ? dev->total_num_input_chans : 2;
-	const int num_dummy_outputs = dev->total_num_output_chans < 2 ? dev->total_num_output_chans : 2;
+	const int num_dummy_inputs = (int)(dev->total_num_input_chans < 2 ? dev->total_num_input_chans : 2);
+	const int num_dummy_outputs = (int)(dev->total_num_output_chans < 2 ? dev->total_num_output_chans : 2);
 
 	for (int i = 0; i < num_dummy_inputs; ++i) {
 		dev->buffer_infos[i].isInput = ASIOTrue;
@@ -853,7 +853,7 @@ bool asio_device_create_dummy_buffers(struct asio_device *dev)
 	}
 
 	int num_channels = output_buffer_index + num_dummy_outputs;
-	debug("Creating dummy buffers: %d channels, size: %d", num_channels, dev->preferred_buffer_size);
+	debug("Creating dummy buffers: %d channels, size: %ld", num_channels, dev->preferred_buffer_size);
 
 	if (dev->preferred_buffer_size > 0) {
 		ASIOError err = ASIO_CreateBuffers(dev, dev->buffer_infos, num_channels, dev->preferred_buffer_size,
@@ -891,9 +891,9 @@ bool asio_device_create_dummy_buffers(struct asio_device *dev)
 		}
 		if (i < num_dummy_outputs) {
 			asio_format_clear(&dev->output_format[i], dev->buffer_infos[output_buffer_index + i].buffers[0],
-					  dev->preferred_buffer_size);
+					  (int)dev->preferred_buffer_size);
 			asio_format_clear(&dev->output_format[i], dev->buffer_infos[output_buffer_index + i].buffers[1],
-					  dev->preferred_buffer_size);
+					  (int)dev->preferred_buffer_size);
 		}
 	}
 	return true;
@@ -949,7 +949,7 @@ void asio_device_test(struct asio_device *dev)
 			if (dev->asio != NULL) {
 				err = ASIO_GetChannels(dev, &dev->total_num_input_chans, &dev->total_num_output_chans);
 				if (err == ASE_OK) {
-					info("channels in: %i, channels out: %i", dev->total_num_input_chans,
+					info("channels in: %ld, channels out: %ld", dev->total_num_input_chans,
 					     dev->total_num_output_chans);
 					if (dev->total_num_input_chans > MAX_DEVICE_CHANNELS ||
 					    dev->total_num_output_chans > MAX_DEVICE_CHANNELS) {
@@ -1140,18 +1140,19 @@ void asio_device_open(struct asio_device *dev, double sample_rate, long buffer_s
 	long total_buffers = dev->total_num_input_chans + dev->total_num_output_chans;
 	asio_device_reset_buffers(dev);
 
-	info("creating buffers: %i in-out channels, size: %i samples", total_buffers, dev->current_block_size_samples);
+	info("creating buffers: %ld in-out channels, size: %ld samples", total_buffers,
+	     dev->current_block_size_samples);
 	err = ASIO_CreateBuffers(dev, dev->buffer_infos, (long)total_buffers, dev->current_block_size_samples,
 				 &dev->callbacks);
 
 	if (err != ASE_OK) {
 		dev->current_block_size_samples = dev->preferred_buffer_size;
-		info("createBuffers failed, trying preferred size: %i", dev->current_block_size_samples);
+		info("createBuffers failed, trying preferred size: %ld", dev->current_block_size_samples);
 		err = ASIO_DisposeBuffers(dev);
 		err = ASIO_CreateBuffers(dev, dev->buffer_infos, (long)total_buffers, dev->current_block_size_samples,
 					 &dev->callbacks);
 		if (err != ASE_OK) {
-			info("createBuffers failed again, when trying preferred size: %i",
+			info("createBuffers failed again, when trying preferred size: %ld",
 			     dev->current_block_size_samples);
 		}
 	}
@@ -1211,7 +1212,7 @@ void asio_device_open(struct asio_device *dev, double sample_rate, long buffer_s
 			}
 		}
 
-		char in_fmt[32], out_fmt[32];
+		char in_fmt[64], out_fmt[64];
 		asio_device_get_sample_format(input_type, in_fmt);
 		asio_device_get_sample_format(output_type, out_fmt);
 		info("input sample format: %s, output sample format: %s\n ", in_fmt, out_fmt);
@@ -1219,10 +1220,10 @@ void asio_device_open(struct asio_device *dev, double sample_rate, long buffer_s
 		for (int i = 0; i < dev->total_num_output_chans; ++i) {
 			asio_format_clear(&dev->output_format[i],
 					  dev->buffer_infos[dev->total_num_input_chans + i].buffers[0],
-					  dev->current_block_size_samples);
+					  (int)dev->current_block_size_samples);
 			asio_format_clear(&dev->output_format[i],
 					  dev->buffer_infos[dev->total_num_input_chans + i].buffers[1],
-					  dev->current_block_size_samples);
+					  (int)dev->current_block_size_samples);
 		}
 
 		asio_device_read_latencies(dev);
@@ -1233,7 +1234,7 @@ void asio_device_open(struct asio_device *dev, double sample_rate, long buffer_s
 		os_atomic_set_bool(&dev->called_back, false);
 		os_atomic_set_bool(&dev->is_started, false);
 
-		ASIOError err = ASIO_Start(dev);
+		err = ASIO_Start(dev);
 
 		if (err != ASE_OK) {
 			dev->is_open = false;
@@ -1369,7 +1370,7 @@ void asio_device_process_buffer(struct asio_device *dev, long buffer_index)
 	}
 
 	ASIOBufferInfo *infos = dev->buffer_infos;
-	const int samps = dev->current_block_size_samples;
+	const int samps = (int)dev->current_block_size_samples;
 	const uint64_t active_mask = obs_asio_bank_active_input_mask(dev->rust_bank);
 
 	/* Convert only hardware input channels actually routed by active OBS sources. */

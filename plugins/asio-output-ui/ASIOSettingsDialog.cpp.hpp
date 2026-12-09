@@ -41,8 +41,8 @@ static int getTrackFromBitmask(int64_t bitmask)
 ASIOSettingsDialog::ASIOSettingsDialog(QWidget *parent, obs_output_t *output, OBSData settings)
 	: QDialog(parent),
 	  ui(new Ui::Output),
-	  output_(output),
 	  settings_(settings),
+	  output_(output),
 	  currentDeviceName("")
 {
 	ui->setupUi(this);

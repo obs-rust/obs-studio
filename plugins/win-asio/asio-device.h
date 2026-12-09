@@ -58,19 +58,19 @@ struct asio_device {
 	float *io_buffer_space;
 	float *silent_buffers;
 
-	int current_buffer_size;
-	int buffer_granularity;
-	DARRAY(int) supported_buffer_sizes;
-	int min_buffer_size;
-	int max_buffer_size;
-	int preferred_buffer_size;
+	long current_buffer_size;
+	long buffer_granularity;
+	DARRAY(long) supported_buffer_sizes;
+	long min_buffer_size;
+	long max_buffer_size;
+	long preferred_buffer_size;
 	bool should_use_preferred_size;
 
 	DARRAY(double) supported_sample_rates;
 	double current_sample_rate;
 
 	int current_bit_depth;
-	int current_block_size_samples;
+	long current_block_size_samples;
 	asio_sample_format input_format[MAX_DEVICE_CHANNELS];
 	asio_sample_format output_format[MAX_DEVICE_CHANNELS];
 
@@ -131,7 +131,7 @@ long asio_device_asio_message_callback(struct asio_device *dev, long selector, l
 void asio_device_callback(struct asio_device *dev, long buffer_index);
 
 double asio_device_get_sample_rate(struct asio_device *dev);
-int asio_device_get_preferred_buffer_size(struct asio_device *dev);
+long asio_device_get_preferred_buffer_size(struct asio_device *dev);
 
 void asio_device_show_control_panel(struct asio_device *dev);
 struct asio_device *asio_device_find_by_name(const char *name);

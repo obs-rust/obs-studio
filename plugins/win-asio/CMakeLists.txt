@@ -25,7 +25,7 @@ corrosion_import_crate(
   CRATE_TYPES staticlib
   PROFILE release
 )
-obs_serialize_cargo_build(win-asio)
+obs_serialize_cargo_build(obs-asio)
 
 target_link_libraries(win-asio PRIVATE OBS::libobs OBS::frontend-api obs_asio-static)
 

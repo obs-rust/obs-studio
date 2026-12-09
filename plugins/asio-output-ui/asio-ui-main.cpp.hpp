@@ -33,7 +33,7 @@ std::string g_currentDeviceName;
 
 namespace {
 constexpr int kMaxASIODeviceChannels = 32;
-struct asio_ui_output asio_ui_context = {0};
+struct asio_ui_output asio_ui_context{};
 ASIOSettingsDialog *settingsDialog_ = nullptr;
 } // namespace
 

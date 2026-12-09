@@ -283,7 +283,7 @@ static void asio_update(void *vptr, obs_data_t *settings, bool is_output)
 	if (!dev->is_open) {
 		double obs_sample_rate = audio_output_get_sample_rate(obs_get_audio());
 
-		int buffer_size = asio_device_get_preferred_buffer_size(dev);
+		long buffer_size = asio_device_get_preferred_buffer_size(dev);
 		if (buffer_size < 16) {
 			buffer_size = 512;
 		}
@@ -292,7 +292,7 @@ static void asio_update(void *vptr, obs_data_t *settings, bool is_output)
 		if (dev->is_open) {
 			infodata("\nconnected to device %s;"
 				 "\n\tcurrent sample rate: %f,"
-				 "\n\tcurrent buffer: %i,"
+				 "\n\tcurrent buffer: %ld,"
 				 "\n\tinput latency: %f ms\n",
 				 data->device_name, dev->current_sample_rate, dev->current_buffer_size,
 				 1000.0f * (float)dev->input_latency / dev->current_sample_rate);
@@ -532,6 +532,7 @@ static void asio_defaults(obs_data_t *settings)
 static bool on_asio_device_changed(void *priv, obs_properties_t *props, obs_property_t *list_prop,
 				   obs_data_t *cur_settings)
 {
+	UNUSED_PARAMETER(list_prop);
 	struct asio_data *data = (struct asio_data *)priv;
 	const bool is_output = data->is_output;
 	obs_data_t *settings = cur_settings;
@@ -596,7 +597,7 @@ static bool on_asio_device_changed(void *priv, obs_properties_t *props, obs_prop
 
 				for (int j = 0; j < (MAX_AUDIO_MIXES + EXTRA_MONITORING_MIX); j++) {
 					for (int k = 0; k < global_output_asio_data->obs_track_channels; k++) {
-						long long idx = k + (1ULL << (j + 4));
+						long long idx = (long long)k + (1LL << (j + 4));
 						struct dstr label = {0};
 						if (j == MAX_AUDIO_MIXES) {
 							dstr_printf(&label, obs_module_text("Monitoring.Channel"),
@@ -713,7 +714,7 @@ static obs_properties_t *asio_properties_internal(void *vptr, bool is_output)
 
 				for (int j = 0; j < (MAX_AUDIO_MIXES + EXTRA_MONITORING_MIX); j++) {
 					for (int k = 0; k < global_output_asio_data->obs_track_channels; k++) {
-						long long idx = k + (1ULL << (j + 4));
+						long long idx = (long long)k + (1LL << (j + 4));
 						struct dstr label = {0};
 						if (j == MAX_AUDIO_MIXES) {
 							dstr_printf(&label, obs_module_text("Monitoring.Channel"),

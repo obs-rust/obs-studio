@@ -3,6 +3,8 @@
 
 #pragma once
 
+#include <windows.h>
+
 #include <guiddef.h>
 #include <limits.h>
 #include <objbase.h>
@@ -12,7 +14,6 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strsafe.h>
-#include <windows.h>
 
 #include <media-io/audio-io.h>
 #include <media-io/audio-resampler.h>
