@@ -117,6 +117,8 @@ mod latest_input_type_id;
 mod latest_input_type_id_parity;
 mod load_sources;
 mod load_sources_parity;
+mod main_render_callbacks;
+mod main_render_callbacks_parity;
 mod main_rendered_callbacks;
 mod main_rendered_callbacks_parity;
 mod module_create_disabled;
