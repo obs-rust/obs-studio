@@ -3,8 +3,10 @@
 
 mod coreaudio_devices;
 mod coreaudio_devices_parity;
+mod coreaudio_hal;
 mod coreaudio_pacing;
 mod coreaudio_pacing_parity;
+mod linux_audio;
 mod mirrored_ring;
 mod monitor_delay;
 mod monitor_delay_parity;
@@ -24,3 +26,4 @@ mod spsc_fifo;
 mod triple_buffer;
 mod video_sync;
 mod video_sync_parity;
+mod wasapi_period;
