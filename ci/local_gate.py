@@ -743,12 +743,21 @@ def check_feature_sets() -> None:
     print(f"+ Cargo feature sets: {len(FEATURE_SETS)} runs, every feature built on and off", flush=True)
 
 
+# A Windows command line stops near 32 KiB (CreateProcess), and the
+# registration tree is 370 paths, 33 kB of them: batched like clang-format's
+# and gersemi's calls (#6378).
+NATIVE_REGISTRATION_BATCH = 50
+
+
 def native_registration_fmt(fix: bool) -> None:
     """Cargo fmt cannot follow the OUT_DIR include used for module discovery."""
     directory = ROOT / "rust/obs-build/tests/native/registration"
     sources = sorted(str(path.relative_to(ROOT)) for path in directory.rglob("*.rs"))
-    run(["soldr", "rustfmt", "--edition", "2024", "--config", "skip_children=true",
-         *([] if fix else ["--check"]), *sources], env=soldr_env())
+    chunks = batches(sources, NATIVE_REGISTRATION_BATCH)
+    print(f"+ rustfmt registration <{len(sources)} files in {len(chunks)} commands>", flush=True)
+    for chunk in chunks:
+        run(["soldr", "rustfmt", "--edition", "2024", "--config", "skip_children=true",
+             *([] if fix else ["--check"]), *chunk], env=soldr_env())
 
 
 def lane_lint(fix: bool, *, self_tests: bool = True, clippy: bool = True) -> None:
