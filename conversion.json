@@ -1,16 +1,16 @@
 {
   "app": {
     "by_dir": {
-      "frontend": 84609,
-      "libobs": 119068,
-      "plugins": 153417,
+      "frontend": 85313,
+      "libobs": 120521,
+      "plugins": 156769,
       "shared": 16002
     },
-    "percent": 20.16,
-    "ported_lines": 75202,
-    "total_lines": 373096
+    "percent": 20.08,
+    "ported_lines": 76013,
+    "total_lines": 378605
   },
-  "commit": "c0a4d77a",
+  "commit": "d3971f9e",
   "date": "2026-12-09",
   "excluded": [
     "rust/obs-c-oracle/legacy/ (Tier 3 oracle copy of the original C)",
@@ -29,9 +29,9 @@
     "all": {
       "areas": {
         "core": {
-          "percent": 54.96,
-          "ported_lines": 46113,
-          "total_lines": 83909
+          "percent": 54.97,
+          "ported_lines": 46924,
+          "total_lines": 85362
         },
         "graphics": {
           "percent": 74.89,
@@ -49,19 +49,19 @@
           "total_lines": 15779
         }
       },
-      "files": 1318,
-      "hybrid_lines": 43866,
-      "percent": 63.16,
-      "ported_lines": 75202,
-      "total_lines": 119068
+      "files": 1336,
+      "hybrid_lines": 44508,
+      "percent": 63.07,
+      "ported_lines": 76013,
+      "total_lines": 120521
     },
     "hosts": {
       "linux": {
         "areas": {
           "core": {
-            "percent": 56.72,
-            "ported_lines": 44760,
-            "total_lines": 78920
+            "percent": 56.73,
+            "ported_lines": 45571,
+            "total_lines": 80335
           },
           "graphics": {
             "percent": 75.43,
@@ -79,10 +79,11 @@
             "total_lines": 12457
           }
         },
-        "files": 1283,
-        "hybrid_lines": 39547,
-        "percent": 64.23,
+        "files": 1301,
+        "hybrid_lines": 40151,
+        "percent": 64.14,
         "ported_files": [
+          "audio-monitoring/monitoring-mix-engine-reference.c.h",
           "audio-monitoring/null/null-audio-monitoring-reference.c.h",
           "audio-monitoring/pulse/pulseaudio-monitor-format.c.h",
           "audio-monitoring/pulse/pulseaudio-monitor-steps.c.h",
@@ -230,8 +231,12 @@
           "obs-canvas-signals.c.h",
           "obs-canvas-video-getter.c.h",
           "obs-canvas-video-info-getter.c.h",
+          "obs-context-list.c.h",
           "obs-context-names.c.h",
           "obs-context-profiler-name-store.c.h",
+          "obs-context-table-names-support.c.h",
+          "obs-context-table-names.c.h",
+          "obs-context-uuid.c.h",
           "obs-core-cmdline-getter.c.h",
           "obs-core-frame-interval.c.h",
           "obs-core-global-getters.c.h",
@@ -387,9 +392,12 @@
           "obs-module-disable-query-support.c.h",
           "obs-module-disable-query.c.h",
           "obs-module-failure-info.c.h",
+          "obs-module-free.c.h",
           "obs-module-init.c.h",
           "obs-module-lists.c.h",
           "obs-module-load-all.c.h",
+          "obs-module-load-callback.c.h",
+          "obs-module-load-core.c.h",
           "obs-module-load-locale.c.h",
           "obs-module-load-metadata.c.h",
           "obs-module-load-plugins.c.h",
@@ -400,6 +408,8 @@
           "obs-module-metadata.c.h",
           "obs-module-name-lookups.c.h",
           "obs-module-names.c.h",
+          "obs-module-open-support.c.h",
+          "obs-module-open.c.h",
           "obs-module-paths.c.h",
           "obs-module-post-load.c.h",
           "obs-module-register-copy.c.h",
@@ -886,15 +896,15 @@
           "util/threading-posix.c.h",
           "util/utf8.c.h"
         ],
-        "ported_lines": 71016,
-        "total_lines": 110563
+        "ported_lines": 71827,
+        "total_lines": 111978
       },
       "macos": {
         "areas": {
           "core": {
-            "percent": 56.51,
-            "ported_lines": 41160,
-            "total_lines": 72841
+            "percent": 56.52,
+            "ported_lines": 41971,
+            "total_lines": 74256
           },
           "graphics": {
             "percent": 75.43,
@@ -912,10 +922,11 @@
             "total_lines": 12378
           }
         },
-        "files": 1261,
-        "hybrid_lines": 37068,
-        "percent": 64.5,
+        "files": 1279,
+        "hybrid_lines": 37672,
+        "percent": 64.4,
         "ported_files": [
+          "audio-monitoring/monitoring-mix-engine-reference.c.h",
           "audio-monitoring/osx/coreaudio-device-rules.c.h",
           "audio-monitoring/osx/coreaudio-pacing.c.h",
           "callback/calldata.c.h",
@@ -1062,8 +1073,12 @@
           "obs-canvas-video-getter.c.h",
           "obs-canvas-video-info-getter.c.h",
           "obs-cocoa-keys.c.h",
+          "obs-context-list.c.h",
           "obs-context-names.c.h",
           "obs-context-profiler-name-store.c.h",
+          "obs-context-table-names-support.c.h",
+          "obs-context-table-names.c.h",
+          "obs-context-uuid.c.h",
           "obs-core-cmdline-getter.c.h",
           "obs-core-frame-interval.c.h",
           "obs-core-global-getters.c.h",
@@ -1218,9 +1233,12 @@
           "obs-module-disable-query-support.c.h",
           "obs-module-disable-query.c.h",
           "obs-module-failure-info.c.h",
+          "obs-module-free.c.h",
           "obs-module-init.c.h",
           "obs-module-lists.c.h",
           "obs-module-load-all.c.h",
+          "obs-module-load-callback.c.h",
+          "obs-module-load-core.c.h",
           "obs-module-load-locale.c.h",
           "obs-module-load-metadata.c.h",
           "obs-module-load-plugins.c.h",
@@ -1231,6 +1249,8 @@
           "obs-module-metadata.c.h",
           "obs-module-name-lookups.c.h",
           "obs-module-names.c.h",
+          "obs-module-open-support.c.h",
+          "obs-module-open.c.h",
           "obs-module-paths.c.h",
           "obs-module-post-load.c.h",
           "obs-module-register-copy.c.h",
@@ -1702,15 +1722,15 @@
           "util/threading-posix.c.h",
           "util/utf8.c.h"
         ],
-        "ported_lines": 67337,
-        "total_lines": 104405
+        "ported_lines": 68148,
+        "total_lines": 105820
       },
       "windows": {
         "areas": {
           "core": {
-            "percent": 56.53,
-            "ported_lines": 42101,
-            "total_lines": 74472
+            "percent": 56.52,
+            "ported_lines": 42912,
+            "total_lines": 75923
           },
           "graphics": {
             "percent": 74.96,
@@ -1728,13 +1748,14 @@
             "total_lines": 13104
           }
         },
-        "files": 1272,
-        "hybrid_lines": 38426,
-        "percent": 64.07,
+        "files": 1290,
+        "hybrid_lines": 39066,
+        "percent": 63.96,
         "ported_files": [
           "audio-monitoring/monitor-delay.c.h",
           "audio-monitoring/monitor-speaker-layout.c.h",
           "audio-monitoring/monitor-video-sync.c.h",
+          "audio-monitoring/monitoring-mix-engine-reference.c.h",
           "callback/calldata.c.h",
           "callback/decl.c.h",
           "callback/proc.c.h",
@@ -1880,8 +1901,12 @@
           "obs-canvas-signals.c.h",
           "obs-canvas-video-getter.c.h",
           "obs-canvas-video-info-getter.c.h",
+          "obs-context-list.c.h",
           "obs-context-names.c.h",
           "obs-context-profiler-name-store.c.h",
+          "obs-context-table-names-support.c.h",
+          "obs-context-table-names.c.h",
+          "obs-context-uuid.c.h",
           "obs-core-cmdline-getter.c.h",
           "obs-core-frame-interval.c.h",
           "obs-core-global-getters.c.h",
@@ -2036,9 +2061,12 @@
           "obs-module-disable-query-support.c.h",
           "obs-module-disable-query.c.h",
           "obs-module-failure-info.c.h",
+          "obs-module-free.c.h",
           "obs-module-init.c.h",
           "obs-module-lists.c.h",
           "obs-module-load-all.c.h",
+          "obs-module-load-callback.c.h",
+          "obs-module-load-core.c.h",
           "obs-module-load-locale.c.h",
           "obs-module-load-metadata.c.h",
           "obs-module-load-plugins.c.h",
@@ -2049,6 +2077,8 @@
           "obs-module-metadata.c.h",
           "obs-module-name-lookups.c.h",
           "obs-module-names.c.h",
+          "obs-module-open-support.c.h",
+          "obs-module-open.c.h",
           "obs-module-paths.c.h",
           "obs-module-post-load.c.h",
           "obs-module-register-copy.c.h",
@@ -2525,12 +2555,12 @@
           "util/utf8.c.h",
           "util/windows/window-match.c.h"
         ],
-        "ported_lines": 68515,
-        "total_lines": 106941
+        "ported_lines": 69326,
+        "total_lines": 108392
       }
     }
   },
   "rust": {
-    "lines": 292222
+    "lines": 298933
   }
 }
