@@ -133,6 +133,8 @@ mod module_lists;
 mod module_lists_parity;
 mod module_load_all;
 mod module_load_all_parity;
+mod module_load_core;
+mod module_load_core_parity;
 mod module_load_locale;
 mod module_load_locale_parity;
 mod module_load_metadata;
