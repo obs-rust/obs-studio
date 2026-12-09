@@ -28,6 +28,7 @@ pub mod canvas_signals;
 pub mod canvas_valid_video_info;
 pub mod canvas_video_getter;
 pub mod canvas_video_info_getter;
+pub mod context_list;
 pub mod context_names;
 pub mod core_cmdline_getter;
 pub mod core_frame_interval;

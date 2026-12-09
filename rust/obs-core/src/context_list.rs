@@ -36,20 +36,56 @@ pub trait ListHost {
 /// `obs_context_data_insert`: remember `mutex`, then under it link `context`
 /// at the head `first`.
 pub fn insert<H: ListHost>(host: &mut H, context: H::Context, mutex: H::Mutex, first: H::Slot) {
-    let _ = (host, context, mutex, first);
-    todo!("context list trio (#6387)")
+    host.set_mutex(context, mutex);
+
+    host.lock(mutex);
+    host.set_prev_next(context, Some(first));
+    let next = host.read(first);
+    host.set_next(context, next);
+    host.write(first, Some(context));
+    if let Some(next) = next {
+        let slot = host.next_slot(context);
+        host.set_prev_next(next, Some(slot));
+    }
+    host.unlock(mutex);
 }
 
 /// `obs_context_data_remove`: unlink `context` under its mutex; nothing for
 /// an unlinked one.
 pub fn remove<H: ListHost>(host: &mut H, context: H::Context) {
-    let _ = (host, context);
-    todo!("context list trio (#6387)")
+    let Some(_) = host.prev_next(context) else {
+        return;
+    };
+    // An entry inserted under no mutex cannot be linked: insert stores the
+    // mutex before it links.
+    let Some(mutex) = host.mutex(context) else {
+        return;
+    };
+
+    host.lock(mutex);
+    // Read again under the lock, as the C does. A concurrent removal that
+    // cleared it in between (no caller does that) would make the C write
+    // through NULL; here it leaves the list alone.
+    let Some(prev_next) = host.prev_next(context) else {
+        host.unlock(mutex);
+        return;
+    };
+    let next_slot = host.next_slot(context);
+    let next = host.read(next_slot);
+    host.write(prev_next, next);
+    if let Some(next) = next {
+        host.set_prev_next(next, Some(prev_next));
+    }
+    host.set_prev_next(context, None);
+    host.unlock(mutex);
 }
 
 /// `obs_context_wait`: take and drop the list mutex, at once when the
 /// context never got into a list.
 pub fn wait<H: ListHost>(host: &mut H, context: H::Context) {
-    let _ = (host, context);
-    todo!("context list trio (#6387)")
+    let Some(mutex) = host.mutex(context) else {
+        return;
+    };
+    host.lock(mutex);
+    host.unlock(mutex);
 }
