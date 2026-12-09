@@ -5,7 +5,13 @@
 use core::hint::black_box;
 
 use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
-use obs_asio::{AsioDeviceBank, AsioSampleFormat, convert_from_float, convert_to_float};
+use obs_asio::clock_pll::AsioClockPll;
+use obs_asio::{
+    AsioDeviceBank, AsioSampleFormat, convert_from_float, convert_to_float,
+    read_contiguous_fifo_into_asio_buffer, read_fifo_into_asio_buffer,
+};
+use obs_audio_monitoring::contiguous_ring::ContiguousSpscFifo;
+use obs_audio_monitoring::spsc_fifo::SpscFifo;
 
 fn upstream_scalar_int32_to_float(src: &[u8], dst: &mut [f32]) {
     let g32 = 1.0f64 / 0x7FFF_FFFF as f64;
@@ -169,9 +175,65 @@ fn bench_multichannel_callback(c: &mut Criterion) {
     group.finish();
 }
 
+fn bench_mirrored_ring_vs_spsc_and_pll(c: &mut Criterion) {
+    let mut group = c.benchmark_group("zero_copy_ring_and_pll");
+    for frames in [64usize, 256] {
+        let audio: Vec<f32> = (0..frames).map(|i| (i as f32) * 0.001).collect();
+        let mut hw_out = vec![0u8; frames * 4];
+
+        let mirrored = ContiguousSpscFifo::new(frames * 8).expect("valid mirrored ring");
+        let spsc = SpscFifo::new(frames * 8).expect("valid spsc ring");
+
+        group.bench_with_input(
+            BenchmarkId::new("float32_render_mirrored_vm", frames),
+            &frames,
+            |b, &n| {
+                b.iter(|| {
+                    mirrored.write(black_box(&audio));
+                    read_contiguous_fifo_into_asio_buffer(
+                        &mirrored,
+                        AsioSampleFormat::Float32Lsb,
+                        black_box(&mut hw_out),
+                        n,
+                    );
+                });
+            },
+        );
+        group.bench_with_input(
+            BenchmarkId::new("float32_render_spsc_batched", frames),
+            &frames,
+            |b, &n| {
+                b.iter(|| {
+                    spsc.write(black_box(&audio));
+                    read_fifo_into_asio_buffer(
+                        &spsc,
+                        AsioSampleFormat::Float32Lsb,
+                        black_box(&mut hw_out),
+                        n,
+                    );
+                });
+            },
+        );
+    }
+
+    let mut pll = AsioClockPll::new(48_000.0);
+    let mut sample_pos = 0u64;
+    let mut host_ns = 1_000_000_000u64;
+    group.bench_function("asio_clock_pll_update", |b| {
+        b.iter(|| {
+            sample_pos = sample_pos.wrapping_add(64);
+            host_ns = host_ns.wrapping_add(1_333_333);
+            black_box(pll.update(black_box(sample_pos), black_box(host_ns), None))
+        });
+    });
+
+    group.finish();
+}
+
 criterion_group!(
     benches,
     bench_format_conversion,
-    bench_multichannel_callback
+    bench_multichannel_callback,
+    bench_mirrored_ring_vs_spsc_and_pll
 );
 criterion_main!(benches);

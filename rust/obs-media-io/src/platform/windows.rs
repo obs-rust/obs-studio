@@ -30,10 +30,13 @@ unsafe extern "system" {
     fn LeaveCriticalSection(section: *mut CriticalSection);
 }
 
+const AVRT_PRIORITY_CRITICAL: i32 = 2;
+
 #[link(name = "avrt")]
 #[allow(non_snake_case)]
 unsafe extern "system" {
     fn AvSetMmThreadCharacteristicsW(task_name: *const u16, task_index: *mut u32) -> *mut c_void;
+    fn AvSetMmThreadPriority(avrt_handle: *mut c_void, priority: i32) -> i32;
     fn AvRevertMmThreadCharacteristics(handle: *mut c_void) -> i32;
 }
 
@@ -107,11 +110,22 @@ pub(crate) struct AudioThreadClass {
 
 impl AudioThreadClass {
     pub(crate) fn enter(_samples_per_sec: u32) -> Self {
-        let name: Vec<u16> = "Audio".encode_utf16().chain(core::iter::once(0)).collect();
+        let pro_audio: Vec<u16> = "Pro Audio"
+            .encode_utf16()
+            .chain(core::iter::once(0))
+            .collect();
         let mut index = 0u32;
-        // SAFETY: `name` is NUL-terminated UTF-16 and `index` is a live
-        // `DWORD`. A null return is the documented failure and is not a handle.
-        let handle = unsafe { AvSetMmThreadCharacteristicsW(name.as_ptr(), &mut index) };
+        // SAFETY: `pro_audio` is NUL-terminated UTF-16 and `index` is a live `DWORD`.
+        let mut handle = unsafe { AvSetMmThreadCharacteristicsW(pro_audio.as_ptr(), &mut index) };
+        if !handle.is_null() {
+            // SAFETY: `handle` is a valid MMCSS handle returned above.
+            let _ = unsafe { AvSetMmThreadPriority(handle, AVRT_PRIORITY_CRITICAL) };
+        } else {
+            let fallback: Vec<u16> = "Audio".encode_utf16().chain(core::iter::once(0)).collect();
+            index = 0;
+            // SAFETY: `fallback` is NUL-terminated UTF-16 and `index` is a live `DWORD`.
+            handle = unsafe { AvSetMmThreadCharacteristicsW(fallback.as_ptr(), &mut index) };
+        }
         Self { handle }
     }
 

@@ -82,7 +82,15 @@ enum {
 	kAsioOverload = 15,
 };
 
+#define kAsioCanInputMonitor 1
 #define kAsioCanReportOverload 0x24042012
+
+enum {
+	kSystemTimeValid = 1,
+	kSamplePositionValid = 1 << 1,
+	kSampleRateValid = 1 << 2,
+	kSpeedValid = 1 << 3,
+};
 
 typedef struct ASIOChannelInfo {
 	long channel;
@@ -107,10 +115,36 @@ typedef struct ASIOBufferInfo {
 	void *buffers[2];
 } ASIOBufferInfo;
 
+typedef struct ASIOSamples {
+	unsigned long hi;
+	unsigned long lo;
+} ASIOSamples;
+
+typedef struct ASIOTimeStamp {
+	unsigned long hi;
+	unsigned long lo;
+} ASIOTimeStamp;
+
+typedef struct ASIOTimeInfo {
+	double speed;
+	ASIOTimeStamp systemTime;
+	ASIOSamples samplePosition;
+	ASIOSampleRate sampleRate;
+	unsigned long flags;
+	char reserved[12];
+} ASIOTimeInfo;
+
+typedef struct ASIOTimeCode {
+	double speed;
+	ASIOSamples timeCodeSamples;
+	unsigned long flags;
+	char future[64];
+} ASIOTimeCode;
+
 typedef struct ASIOTime {
-	double sampleRate;
-	int64_t samplePosition;
-	int64_t systemTime;
+	long reserved[4];
+	ASIOTimeInfo timeInfo;
+	ASIOTimeCode timeCode;
 } ASIOTime;
 
 typedef struct ASIOCallbacks {

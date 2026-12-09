@@ -19,7 +19,8 @@
 #include "libobs/build/libobs.pch.h"
 
 enum {
-	mmix_period_frames = 256,
+	mmix_default_period_frames = 256,
+	mmix_max_period_frames = 1024,
 };
 
 struct monitoring_mix_source {
@@ -38,7 +39,7 @@ struct monitoring_mix_data {
 
 	uint32_t sample_rate;
 	uint32_t channels;
-	uint32_t block_size;
+	volatile long block_size;
 
 	pthread_mutex_t sources_mutex;
 	pthread_mutex_t outputs_mutex;
@@ -46,16 +47,20 @@ struct monitoring_mix_data {
 	pthread_t mix_thread;
 	volatile bool shutting_down;
 
-	float mix_buffer[MAX_AUDIO_CHANNELS][mmix_period_frames];
+	float mix_buffer[MAX_AUDIO_CHANNELS][mmix_max_period_frames];
 };
 
-static uint32_t mmix_do_mixing(struct monitoring_mix_data *mix_data)
+static uint32_t mmix_do_mixing_frames(struct monitoring_mix_data *mix_data, uint32_t max_frames)
 {
 	uint32_t mixed_frames = 0;
 	float *mix_planes[MAX_AUDIO_CHANNELS] = {0};
 
+	if (max_frames == 0 || max_frames > mmix_max_period_frames) {
+		return 0;
+	}
+
 	for (uint32_t channel = 0; channel < mix_data->channels; channel++) {
-		memset(mix_data->mix_buffer[channel], 0, (size_t)mix_data->block_size * sizeof(float));
+		memset(mix_data->mix_buffer[channel], 0, (size_t)max_frames * sizeof(float));
 		mix_planes[channel] = mix_data->mix_buffer[channel];
 	}
 
@@ -64,7 +69,7 @@ static uint32_t mmix_do_mixing(struct monitoring_mix_data *mix_data)
 	for (size_t i = 0; i < mix_data->sources.num; i++) {
 		struct monitoring_mix_source *mix_source = mix_data->sources.array[i];
 		const uint32_t source_frames = obs_monitoring_mix_source_mix(mix_source->engine, mix_planes,
-									     mix_data->channels, mix_data->block_size,
+									     mix_data->channels, max_frames,
 									     mix_source->source->user_volume);
 		if (source_frames > mixed_frames) {
 			mixed_frames = source_frames;
@@ -82,7 +87,7 @@ static uint32_t mmix_do_mixing(struct monitoring_mix_data *mix_data)
 
 static void mmix_dispatch_outputs(struct monitoring_mix_data *mix_data, uint32_t frames)
 {
-	if (!mix_data || frames == 0 || frames > mmix_period_frames) {
+	if (!mix_data || frames == 0 || frames > mmix_max_period_frames) {
 		return;
 	}
 
@@ -110,23 +115,85 @@ static void *mmix_sources_thread(void *param)
 	struct monitoring_mix_data *mix_data = param;
 	uint64_t elapsed_frames = 0;
 	const uint64_t start_time = os_gettime_ns();
+	void *high_res_timer = obs_host_monitoring_mix_timer_create();
 
 	os_set_thread_name("audio-monitoring: mix thread");
 
 	while (!os_atomic_load_bool(&mix_data->shutting_down)) {
-		elapsed_frames += mix_data->block_size;
+		const uint32_t block = (uint32_t)os_atomic_load_long(&mix_data->block_size);
+		elapsed_frames += block;
 		const uint64_t deadline = start_time + audio_frames_to_ns(mix_data->sample_rate, elapsed_frames);
-		os_sleepto_ns_fast(deadline);
+		obs_host_monitoring_mix_sleep_to_ns(high_res_timer, deadline);
 		if (os_atomic_load_bool(&mix_data->shutting_down)) {
 			break;
 		}
-		const uint32_t mixed_frames = mmix_do_mixing(mix_data);
+		const uint32_t mixed_frames = mmix_do_mixing_frames(mix_data, block);
 		if (mixed_frames > 0) {
 			mmix_dispatch_outputs(mix_data, mixed_frames);
 		}
 	}
 
+	obs_host_monitoring_mix_timer_destroy(high_res_timer);
 	return NULL;
+}
+
+static void mmix_get_info_proc(void *param, calldata_t *cd)
+{
+	UNUSED_PARAMETER(param);
+	struct monitoring_mix_data *mix_data = obs ? obs->audio.monitoring_mix : NULL;
+	if (!mix_data) {
+		calldata_set_string(cd, "json", "{\"enabled\":false}");
+		return;
+	}
+
+	bool mirrored = false;
+	size_t source_count = 0;
+	pthread_mutex_lock(&mix_data->sources_mutex);
+	source_count = mix_data->sources.num;
+	if (source_count > 0) {
+		mirrored = obs_monitoring_mix_source_is_mirrored(mix_data->sources.array[0]->engine);
+	}
+	pthread_mutex_unlock(&mix_data->sources_mutex);
+
+	const uint32_t period = (uint32_t)os_atomic_load_long(&mix_data->block_size);
+	struct dstr json = {0};
+	dstr_printf(&json,
+		    "{\"enabled\":true,\"sample_rate\":%u,\"channels\":%u,\"period_frames\":%u,"
+		    "\"sources\":%zu,\"ring_backing\":\"%s\"}",
+		    mix_data->sample_rate, mix_data->channels, period, source_count,
+		    mirrored ? "mirrored_vm" : "bip_buffer");
+	calldata_set_string(cd, "json", json.array);
+	dstr_free(&json);
+}
+
+bool monitoring_mix_set_period_frames(struct monitoring_mix_data *mix_data, uint32_t period_frames)
+{
+	if (!mix_data || !obs_monitoring_mix_is_valid_period(period_frames)) {
+		return false;
+	}
+	os_atomic_set_long(&mix_data->block_size, (long)period_frames);
+	return true;
+}
+
+uint32_t monitoring_mix_get_period_frames(const struct monitoring_mix_data *mix_data)
+{
+	if (!mix_data) {
+		return 0;
+	}
+	return (uint32_t)os_atomic_load_long(&mix_data->block_size);
+}
+
+uint32_t monitoring_mix_pull(struct monitoring_mix_data *mix_data, uint32_t requested_frames)
+{
+	if (!mix_data || os_atomic_load_bool(&mix_data->shutting_down) || requested_frames == 0) {
+		return 0;
+	}
+	const uint32_t frames = requested_frames > mmix_max_period_frames ? mmix_max_period_frames : requested_frames;
+	const uint32_t mixed_frames = mmix_do_mixing_frames(mix_data, frames);
+	if (mixed_frames > 0) {
+		mmix_dispatch_outputs(mix_data, mixed_frames);
+	}
+	return mixed_frames;
 }
 
 struct monitoring_mix_data *monitoring_mix_create(uint32_t sample_rate, uint32_t channels)
@@ -142,7 +209,7 @@ struct monitoring_mix_data *monitoring_mix_create(uint32_t sample_rate, uint32_t
 
 	mix_data->sample_rate = sample_rate;
 	mix_data->channels = channels;
-	mix_data->block_size = mmix_period_frames;
+	os_atomic_set_long(&mix_data->block_size, mmix_default_period_frames);
 	da_init(mix_data->sources);
 	da_init(mix_data->outputs);
 
@@ -159,6 +226,10 @@ struct monitoring_mix_data *monitoring_mix_create(uint32_t sample_rate, uint32_t
 
 	if (pthread_create(&mix_data->mix_thread, NULL, mmix_sources_thread, mix_data) != 0) {
 		goto fail;
+	}
+
+	if (obs && obs->procs) {
+		proc_handler_add(obs->procs, "void get_monitoring_mix_info(out string json)", mmix_get_info_proc, NULL);
 	}
 
 	return mix_data;

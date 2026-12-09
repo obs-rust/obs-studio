@@ -528,6 +528,7 @@ OBSBasicSettings::OBSBasicSettings(QWidget *parent)
 	HookWidget(ui->advRBMegsMax,         SCROLL_CHANGED, OUTPUTS_CHANGED);
 	HookWidget(ui->channelSetup,         COMBO_CHANGED,  AUDIO_RESTART);
 	HookWidget(ui->sampleRate,           COMBO_CHANGED,  AUDIO_RESTART);
+	HookWidget(ui->audioBackend,         COMBO_CHANGED,  AUDIO_CHANGED);
 	HookWidget(ui->meterDecayRate,       COMBO_CHANGED,  AUDIO_CHANGED);
 	HookWidget(ui->peakMeterType,        COMBO_CHANGED,  AUDIO_CHANGED);
 	HookWidget(ui->desktopAudioDevice1,  COMBO_CHANGED,  AUDIO_CHANGED);
@@ -756,6 +757,11 @@ OBSBasicSettings::OBSBasicSettings(QWidget *parent)
 	connect(ui->channelSetup, &QComboBox::currentIndexChanged, this, &OBSBasicSettings::SurroundWarning);
 	connect(ui->channelSetup, &QComboBox::currentIndexChanged, this, &OBSBasicSettings::SpeakerLayoutChanged);
 	connect(ui->lowLatencyBuffering, &QCheckBox::clicked, this, &OBSBasicSettings::LowLatencyBufferingChanged);
+	connect(ui->audioBackend, &QComboBox::currentIndexChanged, this, [this]() {
+		if (!loading) {
+			LoadAudioDevices();
+		}
+	});
 	connect(ui->simpleOutRecQuality, &QComboBox::currentIndexChanged, this,
 		&OBSBasicSettings::SimpleRecordingQualityChanged);
 	connect(ui->simpleOutRecQuality, &QComboBox::currentIndexChanged, this,
@@ -2355,7 +2361,12 @@ static inline void LoadListValue(QComboBox *widget, const char *text, const char
 
 void OBSBasicSettings::LoadListValues(QComboBox *widget, obs_property_t *prop, int index)
 {
-	size_t count = obs_property_list_item_count(prop);
+	widget->clear();
+	size_t count = prop ? obs_property_list_item_count(prop) : 0;
+	const char *propName = prop ? obs_property_name(prop) : "device_id";
+	if (!propName || !*propName) {
+		propName = "device_id";
+	}
 
 	OBSSourceAutoRelease source = obs_get_output_source(static_cast<uint32_t>(index));
 	const char *deviceId = nullptr;
@@ -2364,7 +2375,7 @@ void OBSBasicSettings::LoadListValues(QComboBox *widget, obs_property_t *prop, i
 	if (source) {
 		settings = obs_source_get_settings(source);
 		if (settings) {
-			deviceId = obs_data_get_string(settings, "device_id");
+			deviceId = obs_data_get_string(settings, propName);
 		}
 	}
 
@@ -2376,7 +2387,7 @@ void OBSBasicSettings::LoadListValues(QComboBox *widget, obs_property_t *prop, i
 		LoadListValue(widget, name, val);
 	}
 
-	if (deviceId) {
+	if (deviceId && *deviceId) {
 		QVariant var(QT_UTF8(deviceId));
 		int idx = widget->findData(var);
 		if (idx != -1) {
@@ -2394,14 +2405,20 @@ void OBSBasicSettings::LoadListValues(QComboBox *widget, obs_property_t *prop, i
 
 void OBSBasicSettings::LoadAudioDevices()
 {
-	const char *input_id = App()->InputAudioSource();
+	const QString selectedBackend = ui->audioBackend ? ui->audioBackend->currentData().toString() : QString();
+	std::string inputPropName;
+	const std::string resolvedInputId =
+		AudioBackendInfo::ResolveInputSource(selectedBackend.isEmpty() ? nullptr : QT_TO_UTF8(selectedBackend),
+						     App()->InputAudioSource(), &inputPropName);
+	const char *input_id = resolvedInputId.c_str();
 	const char *output_id = App()->OutputAudioSource();
 
 	OBSProperties input_props = obs_get_source_properties(input_id);
 	OBSProperties output_props = obs_get_source_properties(output_id);
 
 	if (input_props) {
-		obs_property_t *inputs = obs_properties_get(input_props, "device_id");
+		obs_property_t *inputs = inputPropName.empty() ? nullptr
+							       : obs_properties_get(input_props, inputPropName.c_str());
 		LoadListValues(ui->auxAudioDevice1, inputs, 3);
 		LoadListValues(ui->auxAudioDevice2, inputs, 4);
 		LoadListValues(ui->auxAudioDevice3, inputs, 5);
@@ -2417,6 +2434,9 @@ void OBSBasicSettings::LoadAudioDevices()
 	if (obs_video_active()) {
 		ui->sampleRate->setEnabled(false);
 		ui->channelSetup->setEnabled(false);
+		if (ui->audioBackend) {
+			ui->audioBackend->setEnabled(false);
+		}
 	}
 }
 
@@ -2550,6 +2570,34 @@ void OBSBasicSettings::LoadAudioSources()
 	}
 }
 
+static void PopulateAudioBackendCombo(QComboBox *combo, config_t *config, const char *defaultInputSource)
+{
+	if (!combo) {
+		return;
+	}
+	combo->clear();
+	const auto backends = AudioBackendInfo::AvailableBackends(defaultInputSource);
+	for (const auto &entry : backends) {
+		combo->addItem(QT_UTF8(entry.label.c_str()), QT_UTF8(entry.id.c_str()));
+	}
+	const char *savedBackend = config_get_string(config, "Audio", "Backend");
+	int backendIdx = savedBackend ? combo->findData(QT_UTF8(savedBackend)) : 0;
+	combo->setCurrentIndex(backendIdx >= 0 ? backendIdx : 0);
+}
+
+static std::string PersistAndResolveAudioBackend(QComboBox *combo, config_t *config, const char *defaultInputSource,
+						 bool changed)
+{
+	const QString selectedBackend = combo ? combo->currentData().toString() : QString();
+	if (combo && changed) {
+		const char *backendStr = selectedBackend.isEmpty() ? "default" : QT_TO_UTF8(selectedBackend);
+		config_set_string(config, "Audio", "Backend", backendStr);
+		AudioBackendInfo::SetConfiguredBackend(backendStr);
+	}
+	return AudioBackendInfo::ResolveInputSource(selectedBackend.isEmpty() ? nullptr : QT_TO_UTF8(selectedBackend),
+						    defaultInputSource);
+}
+
 void OBSBasicSettings::LoadAudioSettings()
 {
 	uint32_t sampleRate = static_cast<uint32_t>(config_get_uint(main->Config(), "Audio", "SampleRate"));
@@ -2598,6 +2646,8 @@ void OBSBasicSettings::LoadAudioSettings()
 
 	ui->peakMeterType->setCurrentIndex(peakMeterTypeIdx);
 	ui->lowLatencyBuffering->setChecked(enableLLAudioBuffering);
+
+	PopulateAudioBackendCombo(ui->audioBackend, main->Config(), App()->InputAudioSource());
 
 	LoadAudioDevices();
 	LoadAudioSources();
@@ -3853,8 +3903,12 @@ void OBSBasicSettings::SaveAudioSettings()
 		obs_source_set_push_to_talk_delay(source, static_cast<uint64_t>(pttSB->value()));
 	}
 
-	auto UpdateAudioDevice = [this](bool input, QComboBox *combo, const char *name, uint32_t index) {
-		main->ResetAudioDevice(input ? App()->InputAudioSource() : App()->OutputAudioSource(),
+	const std::string resolvedInputId = PersistAndResolveAudioBackend(
+		ui->audioBackend, main->Config(), App()->InputAudioSource(), WidgetChanged(ui->audioBackend));
+
+	auto UpdateAudioDevice = [this, &resolvedInputId](bool input, QComboBox *combo, const char *name,
+							  uint32_t index) {
+		main->ResetAudioDevice(input ? resolvedInputId.c_str() : App()->OutputAudioSource(),
 				       QT_TO_UTF8(GetComboData(combo)), Str(name), index);
 	};
 

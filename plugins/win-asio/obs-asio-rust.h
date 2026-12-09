@@ -26,6 +26,7 @@ extern "C" {
 #endif
 
 struct obs_asio_bank;
+struct obs_asio_pll;
 
 struct obs_asio_output_route {
 	int32_t mix_index;
@@ -56,6 +57,17 @@ void obs_asio_bank_set_audio_info(const struct obs_asio_bank *bank, uint32_t spe
 void obs_asio_bank_audio_info(const struct obs_asio_bank *bank, uint32_t *out_speakers, uint32_t *out_obs_channels);
 void obs_asio_bank_note_time_info_compat(const struct obs_asio_bank *bank);
 bool obs_asio_bank_take_time_info_warning(const struct obs_asio_bank *bank);
+void obs_asio_bank_set_latencies(const struct obs_asio_bank *bank, uint32_t input_samples, uint32_t output_samples);
+void obs_asio_bank_latencies(const struct obs_asio_bank *bank, uint32_t *out_input, uint32_t *out_output);
+void obs_asio_bank_set_input_monitor_supported(const struct obs_asio_bank *bank, bool supported);
+bool obs_asio_bank_input_monitor_supported(const struct obs_asio_bank *bank);
+bool obs_asio_bank_is_mirrored(const struct obs_asio_bank *bank);
+
+struct obs_asio_pll *obs_asio_pll_create(double sample_rate);
+void obs_asio_pll_destroy(struct obs_asio_pll *pll);
+void obs_asio_pll_reset(struct obs_asio_pll *pll, double sample_rate);
+uint64_t obs_asio_pll_update(struct obs_asio_pll *pll, uint64_t sample_pos, uint64_t host_now_ns,
+			     bool has_driver_sys_ns, uint64_t driver_sys_ns);
 
 #ifdef __cplusplus
 }

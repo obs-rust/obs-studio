@@ -19,6 +19,7 @@
 #include <docks/YouTubeAppDock.hpp>
 #endif
 #include <utility/audio-encoders.hpp>
+#include <utility/AudioBackendInfo.hpp>
 #include <utility/BaseLexer.hpp>
 #include <utility/encoder-fallback.h>
 #include <utility/FFmpegCodec.hpp>

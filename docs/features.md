@@ -426,8 +426,20 @@ not get a line.
   and route regular audio tracks or a dedicated low-latency monitoring mix to
   ASIO outputs through Tools > ASIO Output, backed by SIMD sample conversion,
   active-channel input masking, and cache-line-padded lock-free ring buffers in
-  Rust. *Windows*, pending merge. Issue
-  [#6350](https://github.com/obs-rust/obs-studio/issues/6350).
+  Rust. *Windows*. Issue
+  [#6350](https://github.com/obs-rust/obs-studio/issues/6350), PR
+  [#6355](https://github.com/obs-rust/obs-studio/pull/6355).
+
+- **Audio Backend selector, Stats/Performance display, and zero-copy audio
+  rings.** Choose the active audio capture backend (WASAPI, ASIO, PulseAudio,
+  PipeWire, JACK, ALSA, CoreAudio when loaded) in Settings > Audio, and inspect
+  the live audio backend and ring-buffer mode in Stats, Plugin Manager >
+  Performance, and `get_audio_backend_info`, backed by OS mirrored
+  virtual-memory ring buffers (`memfd_create`/`mach_vm_remap`/`VirtualAlloc2`
+  with Bip-Buffer fallback), wait-free triple buffers, sub-256-frame
+  clock-driven monitoring mix, AArch64 NEON SIMD, Windows ASIO hardware-clock
+  PLL, and MMCSS `Pro Audio` scheduling. *Windows, Linux, macOS*, pending merge.
+  Issue [#6353](https://github.com/obs-rust/obs-studio/issues/6353).
   The supported packages use the Rust VST3 host and scanner. VST3 remains
   optional for SDK-free builds and is disabled with the C libobs rollback
   backend. With no installed VST3 effects, the filter may briefly show that

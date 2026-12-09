@@ -45,6 +45,7 @@ private:
 	QCheckBox *gpu = nullptr;
 	QPushButton *startStop = nullptr;
 	QLabel *status = nullptr;
+	QLabel *audioBackend = nullptr;
 	QTreeWidget *table = nullptr;
 	QTimer *timer = nullptr;
 	bool active = false;

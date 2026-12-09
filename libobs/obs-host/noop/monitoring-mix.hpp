@@ -23,3 +23,19 @@ bool obs_host_monitoring_mix_enabled(void)
 {
 	return false;
 }
+
+void *obs_host_monitoring_mix_timer_create(void)
+{
+	return NULL;
+}
+
+void obs_host_monitoring_mix_timer_destroy(void *timer)
+{
+	UNUSED_PARAMETER(timer);
+}
+
+void obs_host_monitoring_mix_sleep_to_ns(void *timer, uint64_t deadline_ns)
+{
+	UNUSED_PARAMETER(timer);
+	os_sleepto_ns_fast(deadline_ns);
+}

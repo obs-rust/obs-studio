@@ -914,6 +914,38 @@ bool obs_host_monitoring_mix_enabled(void)
 	return true;
 }
 
+void *obs_host_monitoring_mix_timer_create(void)
+{
+	/* CREATE_WAITABLE_TIMER_HIGH_RESOLUTION = 0x00000002 (Windows 10 1803+). */
+	const DWORD high_res_flag = 0x00000002;
+	return (void *)CreateWaitableTimerExW(NULL, NULL, high_res_flag, TIMER_ALL_ACCESS);
+}
+
+void obs_host_monitoring_mix_timer_destroy(void *timer)
+{
+	if (timer) {
+		CloseHandle((HANDLE)timer);
+	}
+}
+
+void obs_host_monitoring_mix_sleep_to_ns(void *timer, uint64_t deadline_ns)
+{
+	if (timer) {
+		const uint64_t now = os_gettime_ns();
+		if (deadline_ns > now + 500000ULL) {
+			/* Wake ~0.25 ms early and finish with os_sleepto_ns_fast for sub-ms precision
+			 * without calling global timeBeginPeriod(1). */
+			const uint64_t sleep_ns = (deadline_ns - now) - 250000ULL;
+			LARGE_INTEGER due;
+			due.QuadPart = -(LONGLONG)(sleep_ns / 100ULL);
+			if (SetWaitableTimer((HANDLE)timer, &due, 0, NULL, NULL, FALSE)) {
+				WaitForSingleObject((HANDLE)timer, INFINITE);
+			}
+		}
+	}
+	os_sleepto_ns_fast(deadline_ns);
+}
+
 /* The obs-host capabilities this host lacks (#1051): no-op headers, built
  * here rather than as unity group members (BUILD.md). */
 #include "libobs/obs-host/noop/default-monitoring-device.hpp"

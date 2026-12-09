@@ -104,9 +104,11 @@ struct asio_device {
 	struct asio_data *obs_output_client;
 	struct asio_output_route output_routes[MAX_DEVICE_CHANNELS];
 
-	/* Lock-free Rust SPSC bank, cached OBS audio info, active-input mask,
-	 * and deferred RT diagnostic flags (rust/obs-asio). */
+	/* Lock-free Rust SPSC bank, software clock PLL, cached OBS audio info,
+	 * active-input mask, and deferred RT diagnostic flags (rust/obs-asio). */
 	struct obs_asio_bank *rust_bank;
+	struct obs_asio_pll *clock_pll;
+	volatile bool latencies_dirty;
 };
 
 extern struct asio_device *current_asio_devices[MAX_NUM_ASIO_DEVICES];
@@ -129,6 +131,7 @@ void asio_device_poll_deferred_warnings(struct asio_device *dev);
 void asio_device_reset_request(struct asio_device *dev);
 long asio_device_asio_message_callback(struct asio_device *dev, long selector, long value, void *message, double *opt);
 void asio_device_callback(struct asio_device *dev, long buffer_index);
+void asio_device_callback_time_info(struct asio_device *dev, const ASIOTime *time_info, long buffer_index);
 
 double asio_device_get_sample_rate(struct asio_device *dev);
 long asio_device_get_preferred_buffer_size(struct asio_device *dev);

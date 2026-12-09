@@ -5,8 +5,9 @@
 
 use core::slice;
 
+use crate::contiguous_ring::RingBacking;
 use crate::monitoring_mix::{
-    MAX_AUDIO_CHANNELS, MonitoringMixSource, SourceAudioTiming, clamp_planes,
+    MAX_AUDIO_CHANNELS, MonitoringMixSource, SourceAudioTiming, clamp_planes, is_valid_mix_period,
 };
 
 /// Opaque C handle owning one [`MonitoringMixSource`].
@@ -159,4 +160,25 @@ pub unsafe extern "C" fn obs_monitoring_mix_clamp(
         *slot = unsafe { slice::from_raw_parts_mut(ptr, frame_count) };
     }
     clamp_planes(&mut slices[..ch_count], ch_count, frame_count);
+}
+
+/// Returns whether `frames` is a valid clock-driven monitoring-mix period.
+#[unsafe(no_mangle)]
+pub extern "C" fn obs_monitoring_mix_is_valid_period(frames: u32) -> bool {
+    is_valid_mix_period(frames as usize)
+}
+
+/// Returns true if `handle`'s per-channel rings use mirrored virtual memory.
+///
+/// # Safety
+/// `handle` must be null or a live pointer from [`obs_monitoring_mix_source_create`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn obs_monitoring_mix_source_is_mirrored(
+    handle: *const MonitoringMixSourceHandle,
+) -> bool {
+    if handle.is_null() {
+        return false;
+    }
+    // SAFETY: caller guarantees `handle` is live for the duration of this query.
+    unsafe { &(*handle).0 }.ring_backing() == RingBacking::MirroredVm
 }

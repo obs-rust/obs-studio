@@ -1,9 +1,11 @@
 //! Tier 1 & Tier 3 tests for `obs-asio`, part of `obs-tests-core`.
 
+use obs_asio::clock_pll::AsioClockPll;
 use obs_asio::{
     AsioDeviceBank, AsioSampleFormat, MONITORING_MIX_INDEX, OutputRoute, clear_hardware_buffer,
     compute_active_input_mask, convert_from_float, convert_to_float, decode_output_route,
-    encode_output_route, is_blacklisted_driver,
+    deinterleave_to_planar_f32, encode_output_route, interleave_from_planar_f32,
+    is_blacklisted_driver,
 };
 use proptest::prelude::*;
 
@@ -256,6 +258,95 @@ proptest! {
                 let ulp_diff = g.to_bits().abs_diff(e.to_bits());
                 prop_assert!(ulp_diff <= 1, "{fmt:?}: got {g} vs expected {e} (ulp {ulp_diff})");
             }
+        }
+    }
+}
+
+#[test]
+fn clock_pll_tracks_positive_and_negative_100ppm_skew() {
+    for skew_ppm in [100.0f64, -100.0f64] {
+        let nominal_rate = 48_000.0f64;
+        let actual_rate = nominal_rate * (1.0 + skew_ppm * 1e-6);
+        let block = 256u64;
+        let mut pll = AsioClockPll::new(nominal_rate);
+
+        let mut last_ts = 0u64;
+        for step in 0u64..4_000 {
+            let sample_pos = step * block;
+            let ideal_host_ns = ((sample_pos as f64) * 1e9 / actual_rate) as u64;
+            // Add synthetic +/-15 us OS scheduling jitter.
+            let jitter_ns = ((step % 7) as i64 - 3) * 5_000;
+            let host_now_ns = 1_000_000_000u64
+                .wrapping_add(ideal_host_ns)
+                .wrapping_add_signed(jitter_ns);
+            let ts = pll.update(sample_pos, host_now_ns, None);
+            if step > 0 {
+                assert!(ts > last_ts, "PLL timestamps must be strictly monotonic");
+            }
+            last_ts = ts;
+        }
+        assert!(pll.is_locked(), "PLL must lock after 4000 callbacks");
+        let ppm = pll.estimated_ppm();
+        assert!(
+            (ppm - skew_ppm).abs() < 15.0,
+            "expected ~{skew_ppm} ppm, estimated {ppm} ppm"
+        );
+    }
+}
+
+#[test]
+fn asio_bank_latencies_input_monitor_and_zero_copy_float32() {
+    let bank = AsioDeviceBank::new(4, 128).expect("valid bank");
+    bank.set_latencies(64, 192);
+    assert_eq!(bank.latencies(), (64, 192));
+
+    assert!(!bank.input_monitor_supported());
+    bank.set_input_monitor_supported(true);
+    assert!(bank.input_monitor_supported());
+
+    // Push & render Float32Lsb directly across wraparound.
+    let src: Vec<f32> = (0..128).map(|i| (i as f32) * 0.005).collect();
+    assert_eq!(bank.write_output(0, &src), 128);
+    let mut dst = vec![0u8; 128 * 4];
+    let rendered = bank.render_output_channel(0, AsioSampleFormat::Float32Lsb, &mut dst, 128);
+    assert_eq!(rendered, 128);
+    let mut back = vec![0.0f32; 128];
+    convert_to_float(AsioSampleFormat::Float32Lsb, &dst, &mut back);
+    assert_eq!(back, src);
+}
+
+#[test]
+fn fused_deinterleave_and_interleave_roundtrip() {
+    let frames = 37usize;
+    let ch0: Vec<f32> = (0..frames).map(|i| ((i as f32) / 18.0) - 1.0).collect();
+    let ch1: Vec<f32> = (0..frames).map(|i| 1.0 - ((i as f32) / 18.0)).collect();
+
+    for (fmt, tol) in [
+        (AsioSampleFormat::Int16Lsb, 1e-4f32),
+        (AsioSampleFormat::Int24Lsb, 1e-5f32),
+        (AsioSampleFormat::Int32Lsb, 1e-6f32),
+        (AsioSampleFormat::Float32Lsb, 0.0f32),
+    ] {
+        let mut interleaved = vec![0u8; frames * 2 * fmt.byte_stride()];
+        interleave_from_planar_f32(fmt, &[&ch0, &ch1], &mut interleaved);
+
+        let mut out0 = vec![0.0f32; frames];
+        let mut out1 = vec![0.0f32; frames];
+        deinterleave_to_planar_f32(fmt, &interleaved, &mut [&mut out0[..], &mut out1[..]]);
+
+        for i in 0..frames {
+            assert!(
+                (out0[i] - ch0[i]).abs() <= tol,
+                "{fmt:?} ch0[{i}]: got {} expected {}",
+                out0[i],
+                ch0[i]
+            );
+            assert!(
+                (out1[i] - ch1[i]).abs() <= tol,
+                "{fmt:?} ch1[{i}]: got {} expected {}",
+                out1[i],
+                ch1[i]
+            );
         }
     }
 }

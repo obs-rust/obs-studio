@@ -3,6 +3,7 @@
 use core::ffi::{CStr, c_char};
 use core::slice;
 
+use crate::clock_pll::AsioClockPll;
 use crate::{
     AsioDeviceBank, AsioSampleFormat, OutputRoute, clear_hardware_buffer,
     compute_active_input_mask, convert_from_float, convert_to_float, decode_output_route,
@@ -28,6 +29,9 @@ impl From<OutputRoute> for ObsAsioOutputRoute {
 
 /// Opaque handle owning an [`AsioDeviceBank`].
 pub struct ObsAsioBank(AsioDeviceBank);
+
+/// Opaque handle owning an [`AsioClockPll`].
+pub struct ObsAsioPll(AsioClockPll);
 
 /// Validates a Steinberg `ASIOSampleType` and writes bit depth, stride, and float flag.
 /// Returns `true` if supported.
@@ -400,4 +404,137 @@ pub unsafe extern "C" fn obs_asio_bank_take_time_info_warning(bank: *const ObsAs
     }
     // SAFETY: caller guarantees `bank` is live.
     unsafe { &(*bank).0 }.take_time_info_compat_warning()
+}
+
+/// Updates atomic hardware `(input_samples, output_samples)` latencies on `bank`.
+///
+/// # Safety
+/// `bank` must be null or live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn obs_asio_bank_set_latencies(
+    bank: *const ObsAsioBank,
+    input_samples: u32,
+    output_samples: u32,
+) {
+    if !bank.is_null() {
+        // SAFETY: caller guarantees `bank` is live.
+        unsafe { &(*bank).0 }.set_latencies(input_samples, output_samples);
+    }
+}
+
+/// Reads atomic hardware `(input_samples, output_samples)` latencies from `bank`.
+///
+/// # Safety
+/// `bank` must be null or live; output pointers may be null or writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn obs_asio_bank_latencies(
+    bank: *const ObsAsioBank,
+    out_input: *mut u32,
+    out_output: *mut u32,
+) {
+    if bank.is_null() {
+        return;
+    }
+    // SAFETY: caller guarantees `bank` is live.
+    let (inp, out) = unsafe { &(*bank).0 }.latencies();
+    if !out_input.is_null() {
+        // SAFETY: caller provided writable pointer.
+        unsafe { *out_input = inp };
+    }
+    if !out_output.is_null() {
+        // SAFETY: caller provided writable pointer.
+        unsafe { *out_output = out };
+    }
+}
+
+/// Records whether the driver supports `kAsioCanInputMonitor`.
+///
+/// # Safety
+/// `bank` must be null or live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn obs_asio_bank_set_input_monitor_supported(
+    bank: *const ObsAsioBank,
+    supported: bool,
+) {
+    if !bank.is_null() {
+        // SAFETY: caller guarantees `bank` is live.
+        unsafe { &(*bank).0 }.set_input_monitor_supported(supported);
+    }
+}
+
+/// Returns whether the driver supports `kAsioCanInputMonitor`.
+///
+/// # Safety
+/// `bank` must be null or live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn obs_asio_bank_input_monitor_supported(bank: *const ObsAsioBank) -> bool {
+    if bank.is_null() {
+        return false;
+    }
+    // SAFETY: caller guarantees `bank` is live.
+    unsafe { &(*bank).0 }.input_monitor_supported()
+}
+
+/// Returns whether `bank`'s output ring buffers use mirrored virtual memory.
+///
+/// # Safety
+/// `bank` must be null or live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn obs_asio_bank_is_mirrored(bank: *const ObsAsioBank) -> bool {
+    if bank.is_null() {
+        return false;
+    }
+    // SAFETY: caller guarantees `bank` is live.
+    unsafe { &(*bank).0 }.ring_backing_is_mirrored()
+}
+
+/// Allocates a new software clock PLL for `sample_rate` Hz.
+#[unsafe(no_mangle)]
+pub extern "C" fn obs_asio_pll_create(sample_rate: f64) -> *mut ObsAsioPll {
+    Box::into_raw(Box::new(ObsAsioPll(AsioClockPll::new(sample_rate))))
+}
+
+/// Destroys a PLL created by [`obs_asio_pll_create`].
+///
+/// # Safety
+/// `pll` must be null or exclusively owned by the caller.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn obs_asio_pll_destroy(pll: *mut ObsAsioPll) {
+    if !pll.is_null() {
+        // SAFETY: caller guarantees exclusive ownership on teardown.
+        drop(unsafe { Box::from_raw(pll) });
+    }
+}
+
+/// Resets `pll` for a new `sample_rate` Hz.
+///
+/// # Safety
+/// `pll` must be null or exclusively accessed by the caller.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn obs_asio_pll_reset(pll: *mut ObsAsioPll, sample_rate: f64) {
+    if !pll.is_null() {
+        // SAFETY: caller guarantees exclusive access on reset.
+        unsafe { &mut (*pll).0 }.reset(sample_rate);
+    }
+}
+
+/// Feeds a hardware `bufferSwitchTimeInfo` observation into `pll` and returns the
+/// drift-compensated monotonic timestamp in nanoseconds.
+///
+/// # Safety
+/// `pll` must be null or exclusively accessed on the single ASIO callback thread.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn obs_asio_pll_update(
+    pll: *mut ObsAsioPll,
+    sample_pos: u64,
+    host_now_ns: u64,
+    has_driver_sys_ns: bool,
+    driver_sys_ns: u64,
+) -> u64 {
+    if pll.is_null() {
+        return host_now_ns;
+    }
+    let sys_opt = has_driver_sys_ns.then_some(driver_sys_ns);
+    // SAFETY: ASIO invokes bufferSwitch/bufferSwitchTimeInfo sequentially on one RT thread.
+    unsafe { &mut (*pll).0 }.update(sample_pos, host_now_ns, sys_opt)
 }

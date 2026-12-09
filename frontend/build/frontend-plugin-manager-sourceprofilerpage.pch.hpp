@@ -7,6 +7,7 @@
 
 /* plugin-manager/SourceProfilerPage.cpp */
 #include "frontend/plugin-manager/SourceProfilerPage.hpp"
+#include "frontend/utility/AudioBackendInfo.hpp"
 #include "frontend/utility/SourceProfilerResults.hpp"
 
 #include <OBSApp.hpp>

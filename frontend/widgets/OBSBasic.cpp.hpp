@@ -862,6 +862,8 @@ void OBSBasic::OBSInit()
 	}
 
 	GpuStatus::Init();
+	AudioBackendInfo::SetConfiguredBackend(config_get_string(activeConfiguration, "Audio", "Backend"));
+	AudioBackendInfo::RegisterProc(App()->InputAudioSource());
 
 	/* load audio monitoring */
 	if (obs_audio_monitoring_available()) {
