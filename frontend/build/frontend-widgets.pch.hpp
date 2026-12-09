@@ -66,6 +66,7 @@
 #if defined(_WIN32) || defined(WHATSNEW_ENABLED)
 #include <utility/WhatsNewInfoThread.hpp>
 #endif
+#include <utility/AudioBackendInfo.hpp>
 #include <utility/CameraBusy.hpp>
 #include <utility/FallbackWarning.hpp>
 #include <utility/GpuStatus.hpp>

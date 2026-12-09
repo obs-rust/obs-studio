@@ -42,7 +42,12 @@ fn triple_buffer_concurrent_writer_and_reader_never_tear() {
         assert_eq!(snap[0], snap[1]);
         assert_eq!(snap[1], snap[2]);
         assert_eq!(snap[2], snap[3]);
-        assert!(snap[0] >= last_seq, "snapshot went backwards: {} < {}", snap[0], last_seq);
+        assert!(
+            snap[0] >= last_seq,
+            "snapshot went backwards: {} < {}",
+            snap[0],
+            last_seq
+        );
         last_seq = snap[0];
     }
     writer.join().expect("writer thread");

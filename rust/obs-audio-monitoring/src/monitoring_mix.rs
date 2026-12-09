@@ -29,9 +29,7 @@ pub const DEFAULT_MIX_PERIOD_FRAMES: usize = 256;
 /// Returns whether `frames` is a valid power-of-two clock-driven mix period.
 #[must_use]
 pub const fn is_valid_mix_period(frames: usize) -> bool {
-    frames >= MIN_MIX_PERIOD_FRAMES
-        && frames <= MAX_MIX_PERIOD_FRAMES
-        && frames.is_power_of_two()
+    frames >= MIN_MIX_PERIOD_FRAMES && frames <= MAX_MIX_PERIOD_FRAMES && frames.is_power_of_two()
 }
 
 /// Per-channel FIFO capacity (power-of-two >= upstream's 16384 usable frames).

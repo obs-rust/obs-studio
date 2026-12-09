@@ -6124,6 +6124,19 @@
                      </item>
                     </widget>
                    </item>
+                   <item row="2" column="0">
+                    <widget class="QLabel" name="audioBackendLabel">
+                     <property name="text">
+                      <string>Basic.Settings.Audio.Backend</string>
+                     </property>
+                     <property name="buddy">
+                      <cstring>audioBackend</cstring>
+                     </property>
+                    </widget>
+                   </item>
+                   <item row="2" column="1">
+                    <widget class="QComboBox" name="audioBackend"/>
+                   </item>
                   </layout>
                  </widget>
                 </item>

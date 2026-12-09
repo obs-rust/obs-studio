@@ -165,36 +165,21 @@ pub fn deinterleave_to_planar_f32(
                     (v as f32) * G24
                 }
                 AsioSampleFormat::Int32Lsb => {
-                    let v = i32::from_le_bytes([
-                        src[off],
-                        src[off + 1],
-                        src[off + 2],
-                        src[off + 3],
-                    ]);
+                    let v =
+                        i32::from_le_bytes([src[off], src[off + 1], src[off + 2], src[off + 3]]);
                     (f64::from(v) * G32) as f32
                 }
-                AsioSampleFormat::Float32Lsb => f32::from_le_bytes([
-                    src[off],
-                    src[off + 1],
-                    src[off + 2],
-                    src[off + 3],
-                ]),
+                AsioSampleFormat::Float32Lsb => {
+                    f32::from_le_bytes([src[off], src[off + 1], src[off + 2], src[off + 3]])
+                }
                 AsioSampleFormat::Int32Lsb16 => {
-                    let v = i32::from_le_bytes([
-                        src[off],
-                        src[off + 1],
-                        src[off + 2],
-                        src[off + 3],
-                    ]);
+                    let v =
+                        i32::from_le_bytes([src[off], src[off + 1], src[off + 2], src[off + 3]]);
                     (v as f32) * G16
                 }
                 AsioSampleFormat::Int32Lsb24 => {
-                    let v = i32::from_le_bytes([
-                        src[off],
-                        src[off + 1],
-                        src[off + 2],
-                        src[off + 3],
-                    ]);
+                    let v =
+                        i32::from_le_bytes([src[off], src[off + 1], src[off + 2], src[off + 3]]);
                     (v as f32) * G24
                 }
             };
@@ -205,11 +190,7 @@ pub fn deinterleave_to_planar_f32(
 
 /// Fused planar-to-interleaved conversion for multi-channel hardware buffers
 /// with NaN-to-zero saturation clamping.
-pub fn interleave_from_planar_f32(
-    format: AsioSampleFormat,
-    src_planes: &[&[f32]],
-    dst: &mut [u8],
-) {
+pub fn interleave_from_planar_f32(format: AsioSampleFormat, src_planes: &[&[f32]], dst: &mut [u8]) {
     let channels = src_planes.len();
     if channels == 0 {
         return;

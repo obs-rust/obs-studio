@@ -52,11 +52,8 @@ fn monitoring_mix_clock_driven_sub_256_pull_quanta() {
 
         let mut out_l = vec![0.0f32; period];
         let mut out_r = vec![0.0f32; period];
-        let pulled = engine.pull_frames(
-            period,
-            &[(src, 1.0)],
-            &mut [&mut out_l[..], &mut out_r[..]],
-        );
+        let pulled =
+            engine.pull_frames(period, &[(src, 1.0)], &mut [&mut out_l[..], &mut out_r[..]]);
         assert_eq!(pulled, period);
         for i in 0..period {
             assert!((out_l[i] - l[i]).abs() < 1e-6);

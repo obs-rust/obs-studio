@@ -69,6 +69,7 @@ OBSBasicStats::OBSBasicStats(QWidget *parent, bool closable)
 	hddSpace = new QLabel(this);
 	recordTimeLeft = new QLabel(this);
 	memUsage = new QLabel(this);
+	audioBackend = new QLabel(this);
 
 	QString str = MakeTimeLeftText(99999, 59);
 	int textWidth = recordTimeLeft->fontMetrics().boundingRect(str).width();
@@ -78,6 +79,7 @@ OBSBasicStats::OBSBasicStats(QWidget *parent, bool closable)
 	newStat("HDDSpaceAvailable", hddSpace, 0);
 	newStat("DiskFullIn", recordTimeLeft, 0);
 	newStat("MemoryUsage", memUsage, 0);
+	newStat("AudioBackend", audioBackend, 0);
 
 	fps = new QLabel(this);
 	renderTime = new QLabel(this);
@@ -265,6 +267,14 @@ void OBSBasicStats::InitializeValues()
 void OBSBasicStats::Update()
 {
 	OBSBasic *main = OBSBasic::Get();
+
+	if (audioBackend && main) {
+		const char *cfgBackend = config_get_string(main->Config(), "Audio", "Backend");
+		const AudioBackendInfo::Summary audioInfo =
+			AudioBackendInfo::QuerySummary(cfgBackend, App()->InputAudioSource());
+		audioBackend->setText(QString::fromStdString(audioInfo.displayText));
+		audioBackend->setToolTip(QString::fromStdString(audioInfo.detailText));
+	}
 
 	/* TODO: Un-hardcode */
 

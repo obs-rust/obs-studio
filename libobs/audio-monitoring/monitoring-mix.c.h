@@ -229,8 +229,7 @@ struct monitoring_mix_data *monitoring_mix_create(uint32_t sample_rate, uint32_t
 	}
 
 	if (obs && obs->procs) {
-		proc_handler_add(obs->procs, "void get_monitoring_mix_info(out string json)", mmix_get_info_proc,
-				 NULL);
+		proc_handler_add(obs->procs, "void get_monitoring_mix_info(out string json)", mmix_get_info_proc, NULL);
 	}
 
 	return mix_data;

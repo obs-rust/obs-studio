@@ -914,13 +914,11 @@ bool obs_host_monitoring_mix_enabled(void)
 	return true;
 }
 
-#ifndef CREATE_WAITABLE_TIMER_HIGH_RESOLUTION
-#define CREATE_WAITABLE_TIMER_HIGH_RESOLUTION 0x00000002
-#endif
-
 void *obs_host_monitoring_mix_timer_create(void)
 {
-	return (void *)CreateWaitableTimerExW(NULL, NULL, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
+	/* CREATE_WAITABLE_TIMER_HIGH_RESOLUTION = 0x00000002 (Windows 10 1803+). */
+	const DWORD high_res_flag = 0x00000002;
+	return (void *)CreateWaitableTimerExW(NULL, NULL, high_res_flag, TIMER_ALL_ACCESS);
 }
 
 void obs_host_monitoring_mix_timer_destroy(void *timer)

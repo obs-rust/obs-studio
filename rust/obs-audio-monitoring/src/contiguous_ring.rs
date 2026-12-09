@@ -197,7 +197,9 @@ impl ContiguousSpscFifo {
                 // and is disjoint from the consumer's `[r..w)` range.
                 let dst = unsafe { mapping.slice_mut_at(start, to_write) };
                 dst.copy_from_slice(&src[..to_write]);
-                write_pos.0.store(w.wrapping_add(to_write), Ordering::Release);
+                write_pos
+                    .0
+                    .store(w.wrapping_add(to_write), Ordering::Release);
                 to_write
             }
             Storage::Bip { .. } => {
@@ -249,7 +251,9 @@ impl ContiguousSpscFifo {
                 let slice = unsafe { mapping.slice_mut_at(start, avail) };
                 let written = f(slice).min(avail);
                 if written > 0 {
-                    write_pos.0.store(w.wrapping_add(written), Ordering::Release);
+                    write_pos
+                        .0
+                        .store(w.wrapping_add(written), Ordering::Release);
                 }
                 written
             }
@@ -269,14 +273,13 @@ impl ContiguousSpscFifo {
                     } else {
                         cap.saturating_sub(w)
                     };
-                    if tail_space > 0 && (tail_space >= max_frames || tail_space >= r.saturating_sub(1))
+                    if tail_space > 0
+                        && (tail_space >= max_frames || tail_space >= r.saturating_sub(1))
                     {
                         let avail = max_frames.min(tail_space);
                         // SAFETY: `[w..w + avail)` is disjoint from consumer `[r..w)` and
                         // `UnsafeCell<f32>` has the same layout as `f32`.
-                        let slice = unsafe {
-                            core::slice::from_raw_parts_mut(buf[w].get(), avail)
-                        };
+                        let slice = unsafe { core::slice::from_raw_parts_mut(buf[w].get(), avail) };
                         let written = f(slice).min(avail);
                         if written > 0 {
                             write.0.store(w + written, Ordering::Release);
@@ -290,9 +293,7 @@ impl ContiguousSpscFifo {
                         }
                         let avail = max_frames.min(head_space);
                         // SAFETY: `[0..avail)` is disjoint from consumer `[r..w)`.
-                        let slice = unsafe {
-                            core::slice::from_raw_parts_mut(buf[0].get(), avail)
-                        };
+                        let slice = unsafe { core::slice::from_raw_parts_mut(buf[0].get(), avail) };
                         let written = f(slice).min(avail);
                         if written > 0 {
                             // Publish `watermark = w` before wrapping `write` with Release.
@@ -309,9 +310,7 @@ impl ContiguousSpscFifo {
                     }
                     let avail = max_frames.min(gap);
                     // SAFETY: `[w..w + avail)` is strictly before `r` and disjoint from consumer.
-                    let slice = unsafe {
-                        core::slice::from_raw_parts_mut(buf[w].get(), avail)
-                    };
+                    let slice = unsafe { core::slice::from_raw_parts_mut(buf[w].get(), avail) };
                     let written = f(slice).min(avail);
                     if written > 0 {
                         write.0.store(w + written, Ordering::Release);
@@ -396,9 +395,8 @@ impl ContiguousSpscFifo {
                         return 0;
                     }
                     // SAFETY: `[r..r + to_read)` is exclusively readable by consumer.
-                    let slice = unsafe {
-                        core::slice::from_raw_parts(buf[r].get().cast_const(), to_read)
-                    };
+                    let slice =
+                        unsafe { core::slice::from_raw_parts(buf[r].get().cast_const(), to_read) };
                     f(slice);
                     read.0.store(r + to_read, Ordering::Release);
                     to_read

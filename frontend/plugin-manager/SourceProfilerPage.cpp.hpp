@@ -330,10 +330,14 @@ SourceProfilerPage::SourceProfilerPage(std::map<std::string, std::string> names,
 	controls->addStretch();
 	layout->addLayout(controls);
 
-	// 4. The status line.
+	// 4. The status line and active audio backend info.
 	status = new QLabel(this);
 	status->setWordWrap(true);
 	layout->addWidget(status);
+
+	audioBackend = new QLabel(this);
+	audioBackend->setWordWrap(true);
+	layout->addWidget(audioBackend);
 
 	// 5. and 6. Plugins, with their sources as child rows.
 	table = new QTreeWidget(this);
@@ -470,6 +474,14 @@ void SourceProfilerPage::refresh()
 		gpu->setChecked(runStatus.gpu);
 	}
 	showStatus(runStatus);
+
+	if (audioBackend) {
+		const AudioBackendInfo::Summary audioInfo =
+			AudioBackendInfo::QuerySummary(nullptr, App()->InputAudioSource());
+		audioBackend->setText(QTStr("PluginManager.Performance.AudioBackend")
+					      .arg(QString::fromStdString(audioInfo.displayText)));
+		audioBackend->setToolTip(QString::fromStdString(audioInfo.detailText));
+	}
 
 	/* Between runs the results do not change: keep the table as it is. */
 	if (active || wasActive || !shownValid || runStatus.frames != shownFrames) {

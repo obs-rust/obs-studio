@@ -24,11 +24,8 @@ unsafe extern "C" {
         flags: i32,
     ) -> KernReturn;
 
-    fn mach_vm_deallocate(
-        target: MachPort,
-        address: MachVmAddress,
-        size: MachVmSize,
-    ) -> KernReturn;
+    fn mach_vm_deallocate(target: MachPort, address: MachVmAddress, size: MachVmSize)
+    -> KernReturn;
 
     fn mach_vm_remap(
         target_task: MachPort,
@@ -90,7 +87,12 @@ impl MirroredMapping {
         // Allocate 2 * bytes so the kernel finds a contiguous virtual range.
         // SAFETY: `base_addr` is an out-param; zero-filled pages are returned on success.
         let kr = unsafe {
-            mach_vm_allocate(task, &mut base_addr, total_bytes as MachVmSize, VM_FLAGS_ANYWHERE)
+            mach_vm_allocate(
+                task,
+                &mut base_addr,
+                total_bytes as MachVmSize,
+                VM_FLAGS_ANYWHERE,
+            )
         };
         if kr != KERN_SUCCESS || base_addr == 0 {
             return None;
