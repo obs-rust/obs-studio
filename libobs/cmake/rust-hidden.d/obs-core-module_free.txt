@@ -1,0 +1,3 @@
+# obs-module-free.c: obs_shutdown and load_all_callback call it inside
+# libobs; not declared with EXPORT, so the shim stays hidden.
+free_module

@@ -127,6 +127,8 @@ mod module_disable_query;
 mod module_disable_query_parity;
 mod module_failure_info;
 mod module_failure_info_parity;
+mod module_free;
+mod module_free_parity;
 mod module_init;
 mod module_init_parity;
 mod module_lists;
