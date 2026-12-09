@@ -78,13 +78,18 @@ fn snapshot(previous: *mut *mut c_char) -> Stored {
 
 fn run(set: SetFn, start: &Start, calls: &[Vec<Vec<u8>>]) -> Vec<Stored> {
     let mut blocks = Vec::new();
+    // Every call's arguments stay alive until the last snapshot: a mutant
+    // that stores the caller's pointers instead of copying them (no_copy)
+    // leaves them in the table the snapshots read (#6371).
+    let mut kept = Vec::new();
     // SAFETY: LOCK is held by the caller. Every call passes `argc` live
-    // NUL-terminated strings; every block stored is freed once at the end,
-    // and the stored command line is reset to 0/NULL.
+    // NUL-terminated strings, kept until the stored command line is reset;
+    // every block stored is freed once at the end, and the stored command
+    // line is reset to 0/NULL.
     unsafe {
         oracle_core_cmdline_set(0, std::ptr::null_mut());
         if let Some(preset) = &start.preset {
-            call(oracle_obs_set_cmdline_args, preset);
+            kept.push(call(oracle_obs_set_cmdline_args, preset));
             blocks.push(obs_get_cmdline_args().argv);
         }
         let stored = obs_get_cmdline_args();
@@ -93,7 +98,7 @@ fn run(set: SetFn, start: &Start, calls: &[Vec<Vec<u8>>]) -> Vec<Stored> {
         let mut out = Vec::new();
         for args in calls {
             let previous = obs_get_cmdline_args().argv;
-            call(set, args);
+            kept.push(call(set, args));
             let now = obs_get_cmdline_args().argv;
             if now != previous && !now.is_null() {
                 blocks.push(now);
@@ -105,11 +110,15 @@ fn run(set: SetFn, start: &Start, calls: &[Vec<Vec<u8>>]) -> Vec<Stored> {
         for block in blocks {
             bfree(block.cast());
         }
+        drop(kept);
         out
     }
 }
 
-unsafe fn call(set: SetFn, args: &[Vec<u8>]) {
+/// The arguments of one call, which must outlive every read of the table.
+type Kept = (Vec<CString>, Vec<*const c_char>);
+
+unsafe fn call(set: SetFn, args: &[Vec<u8>]) -> Kept {
     let strings: Vec<CString> = args
         .iter()
         .map(|arg| CString::new(arg.clone()).unwrap())
@@ -118,6 +127,7 @@ unsafe fn call(set: SetFn, args: &[Vec<u8>]) {
     argv.push(std::ptr::null());
     // SAFETY: argv holds `args.len()` live strings and a NULL.
     unsafe { set(c_int::try_from(args.len()).unwrap(), argv.as_ptr()) };
+    (strings, argv)
 }
 
 unsafe extern "C" fn rust_shim(argc: c_int, argv: *const *const c_char) {
