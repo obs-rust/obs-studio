@@ -175,6 +175,7 @@ pub mod main_rendered_callbacks;
 pub mod module_create_disabled;
 pub mod module_disable_query;
 pub mod module_failure_info;
+pub mod module_free;
 pub mod module_init;
 pub mod module_lists;
 pub mod module_load_all;
