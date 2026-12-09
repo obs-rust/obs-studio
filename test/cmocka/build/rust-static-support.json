@@ -40,6 +40,7 @@
     "test/cmocka/load-sources-link-support.c",
     "test/cmocka/module-create-disabled-link-support.c",
     "test/cmocka/module-free-link-support.c",
+    "test/cmocka/module-load-callback-link-support.c",
     "test/cmocka/module-load-core-link-support.c",
     "test/cmocka/module-load-plugins-link-support.c",
     "test/cmocka/module-open-link-support.c",

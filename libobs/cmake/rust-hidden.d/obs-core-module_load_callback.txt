@@ -1,0 +1,3 @@
+# obs-module-load-callback.c: the module loaders hand it to module discovery
+# inside libobs; not declared with EXPORT, so the shim stays hidden.
+load_all_callback
