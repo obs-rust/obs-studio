@@ -2013,16 +2013,13 @@ runner-minutes. All four failed Fast Gates used Dell runners, so full matrix
 execution at that median would add about 36.83 runner-minutes across the
 sample (1.23 per run), before cancellation savings. Successful runs add no work.
 
-## Dell compression policy
-
 ## Compression policy
 
 Compression policy comes from setup-soldr's `zstd-level` input (default
 `auto`), then `SETUP_SOLDR_ZSTD_LEVEL`, then a pre-set `ZSTD_CLEVEL`, then
-its runner-aware default. The upstream implementation is pending in
-[setup-soldr #677](https://github.com/forge-ci/setup-soldr/pull/677); the current
-pinned action does not yet export this policy. Adopt the reviewed merged pin
-before relying on automatic Dell selection.
+its runner-aware default, adopted from merged
+[forge-ci/setup-soldr#677](https://github.com/forge-ci/setup-soldr/pull/677)
+(`9c2ae3f77c49e12dba1e9b6d22692ba38496473e`).
 
 The Tier 2 pack runs after setup-soldr and uses `tar --zstd` with no explicit
 level or thread count. Its zstd child inherits `ZSTD_CLEVEL` and
