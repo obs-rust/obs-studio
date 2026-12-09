@@ -214,3 +214,51 @@ pub(crate) unsafe fn convert_uyvx_to_i444_rows(
         i += 2;
     }
 }
+
+// ---- decompress row kernels (stubs until the GREEN commit) ----
+
+/// Expands one I420 output row: eight pixels per AVX2 iteration.
+///
+/// # Safety
+///
+/// The CPU has AVX2, `luma` holds `2 * width_d2` bytes, `u_row` and
+/// `v_row` hold `width_d2` bytes, and `out` holds `8 * width_d2` bytes.
+pub(crate) unsafe fn decompress_420_row(
+    _luma: &[u8],
+    _u_row: &[u8],
+    _v_row: &[u8],
+    _out: &mut [u8],
+    _width_d2: usize,
+) {
+    todo!("AVX2 decompress kernels land in the GREEN commit")
+}
+
+/// Expands one NV12 output row: eight pixels per AVX2 iteration.
+///
+/// # Safety
+///
+/// The CPU has AVX2, `luma` holds `2 * width_d2` bytes, `uv_row` holds
+/// `2 * width_d2` bytes, and `out` holds `8 * width_d2` bytes.
+pub(crate) unsafe fn decompress_nv12_row(
+    _luma: &[u8],
+    _uv_row: &[u8],
+    _out: &mut [u8],
+    _width_d2: usize,
+) {
+    todo!("AVX2 decompress kernels land in the GREEN commit")
+}
+
+/// Expands one packed 4:2:2 output row: eight input words per iteration.
+///
+/// # Safety
+///
+/// The CPU has AVX2, `input` holds `4 * width_d2` bytes, and `out` holds
+/// `8 * width_d2` bytes.
+pub(crate) unsafe fn decompress_422_row(
+    _input: &[u8],
+    _out: &mut [u8],
+    _width_d2: usize,
+    _leading_lum: bool,
+) {
+    todo!("AVX2 decompress kernels land in the GREEN commit")
+}
