@@ -98,22 +98,74 @@ pub struct Setup<H: SetupHost> {
     pub private: bool,
 }
 
+/// `obs_context_data_init_wrap`: the steps up to the first that fails.
+fn init_steps<H: SetupHost>(host: &mut H, context: H::Context, setup: &Setup<H>) -> bool {
+    host.reset(context, setup.kind, setup.private);
+
+    if !host.init_rename_mutex(context)
+        || !host.create_signals(context)
+        || !host.create_procs(context)
+    {
+        return false;
+    }
+
+    match setup.uuid {
+        Some(uuid) if host.uuid_is_full(uuid) => host.copy_uuid(context, uuid),
+        // Only sources and canvases get a generated UUID.
+        _ if setup.kind == OBJ_TYPE_SOURCE || setup.kind == OBJ_TYPE_CANVAS => {
+            host.generate_uuid(context);
+        }
+        _ => {}
+    }
+
+    host.assign_name(context, setup.name);
+    host.take_settings(context, setup.settings);
+    host.take_hotkey_data(context, setup.hotkey_data);
+    true
+}
+
 /// `obs_context_data_init`: set the context up; on a failed step, tear
-/// down what was made and return `false`. RED stub: does nothing yet.
-pub fn init<H: SetupHost>(_host: &mut H, _context: H::Context, _setup: &Setup<H>) -> bool {
-    false
+/// down what was made and return `false`.
+pub fn init<H: SetupHost>(host: &mut H, context: H::Context, setup: &Setup<H>) -> bool {
+    if init_steps(host, context, setup) {
+        true
+    } else {
+        free(host, context);
+        false
+    }
 }
 
 /// `obs_context_data_free`: release and free everything the context holds,
-/// then zero it. RED stub: does nothing yet.
-pub fn free<H: SetupHost>(_host: &mut H, _context: H::Context) {}
+/// then zero it.
+pub fn free<H: SetupHost>(host: &mut H, context: H::Context) {
+    host.release_hotkeys(context);
+    host.destroy_signals(context);
+    host.destroy_procs(context);
+    host.release_settings(context);
+    host.remove(context);
+    host.destroy_rename_mutex(context);
+    host.free_name(context);
+    host.free_uuid(context);
+
+    // Read the count each time, as the C loop does.
+    let mut index = 0;
+    while index < host.cached_names(context) {
+        host.free_cached_name(context, index);
+        index += 1;
+    }
+    host.free_rename_cache(context);
+
+    host.clear(context);
+}
 
 /// `obs_context_init_control`: the weak-reference control block, then the
-/// destroy callback. RED stub: does nothing yet.
+/// destroy callback.
 pub fn init_control<H: SetupHost>(
-    _host: &mut H,
-    _context: H::Context,
-    _object: H::Object,
-    _destroy: H::Destroy,
+    host: &mut H,
+    context: H::Context,
+    object: H::Object,
+    destroy: H::Destroy,
 ) {
+    host.create_control(context, object);
+    host.set_destroy(context, destroy);
 }

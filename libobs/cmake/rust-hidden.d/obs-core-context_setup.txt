@@ -1,0 +1,6 @@
+# obs-context-setup.c: every source, output, encoder, service and canvas
+# create and destroy path calls them inside libobs; declared in
+# obs-internal.h without EXPORT, so the shims stay hidden.
+obs_context_data_init
+obs_context_data_free
+obs_context_init_control
