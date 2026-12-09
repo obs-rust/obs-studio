@@ -64,6 +64,7 @@
 #include "libobs/obs-module-create-disabled-fields.c.h"
 #include "libobs/obs-module-init-fields.c.h"
 #include "libobs/obs-module-lists-seam.c.h"
+#include "libobs/obs-module-load-core.c.h"
 #include "libobs/obs-module-load-metadata-fields.c.h"
 #include "libobs/obs-module-load-plugins-fields.c.h"
 #include "libobs/obs-module-locale-getters-fields.c.h"
