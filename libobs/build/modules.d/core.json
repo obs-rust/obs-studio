@@ -1,5 +1,5 @@
 {
-  "description": "The libobs core: objects, outputs, sources, the null audio device, and the CoreFoundation-style utilities every host builds (util-cf).",
+  "description": "The libobs core: objects, outputs, sources, the null audio device, and the CoreFoundation-style utilities every host builds.",
   "groups": [
     "core",
     "core-canvas-move-fields",
@@ -11,8 +11,7 @@
     "core-source",
     "core-source-type-enum",
     "null-audio",
-    "source-private-settings",
-    "util-cf"
+    "source-private-settings"
   ],
   "depends": [
     "graphics",

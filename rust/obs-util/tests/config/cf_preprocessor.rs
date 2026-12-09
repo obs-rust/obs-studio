@@ -82,6 +82,7 @@ fn build_string(pp: &Preprocessor) -> String {
 }
 
 /// `check_pp`: preprocess `src` and compare everything the C test compares.
+#[allow(clippy::too_many_arguments)] // check_pp takes the C test's eight
 fn check_pp(
     src: &str,
     file: &str,
@@ -532,6 +533,7 @@ fn if_test() {
 }
 
 #[test]
+#[allow(clippy::too_many_lines)] // one function in the C test it mirrors
 fn if_errors_test() {
     // On an error the line is dropped and the block is kept, so the #endif
     // then has no block. A negative number, an undefined name, a define

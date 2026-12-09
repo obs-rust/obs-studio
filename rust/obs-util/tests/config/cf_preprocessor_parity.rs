@@ -1,0 +1,433 @@
+//! Tier 3: the Rust C ABI shim (and through it the safe core) behaves like
+//! the original `util/cf-lexer.c` preprocessor, compiled as the oracle: the
+//! return value, the token stream, the defines, the dependencies and the
+//! diagnostics are compared for source built from directive lines.
+//!
+//! Intentional differences, excluded here:
+//! - A diagnostic that fires on a token of an `#include`d file: C subtracts
+//!   the token's pointer from the *main* lexer's text, which is a different
+//!   allocation, and prints a position that means nothing. The port reports
+//!   the position in the token's own file. Every fixture file here is clean,
+//!   so no diagnostic fires inside one.
+//! - A cycle of define values (`#define A B` with `#define B A`): C's
+//!   `cf_preprocess_get_def_value` recurses until the stack overflows; the
+//!   port stops at depth 32 and reports the name as not a value. The corpus
+//!   only defines names to numbers or to nothing.
+//!
+//! Reminder: the mutation check (break the core, see this file fail) is done
+//! once per port, not on every change.
+
+use core::ffi::{CStr, c_char, c_int, c_void};
+use core::mem::MaybeUninit;
+use core::ptr;
+use core::slice;
+use std::env;
+use std::fs;
+use std::sync::LazyLock;
+
+use obs_c_oracle::cf_preprocessor as c;
+use obs_c_oracle::cf_tokenizer as clex;
+use obs_c_oracle::darray::{OracleDarray, oracle_darray_free};
+use obs_c_oracle::lexer::{
+    OracleErrorData, OracleErrorItem, OracleStrref, oracle_error_data_buildstring,
+};
+use obs_util::ffi::cf_parser::cf_preprocessor;
+use obs_util::ffi::cf_preprocessor as rs;
+use obs_util::ffi::cf_tokenizer as rslex;
+use obs_util::ffi::darray::{bfree, darray_free};
+use obs_util::ffi::lexer::{error_data, error_data_buildstring, error_item, strref};
+use proptest::prelude::*;
+
+/// The `#include` fixtures' directory, in forward slashes so the generated
+/// source is the same on every platform and contains no escape characters.
+static DIR: LazyLock<String> = LazyLock::new(|| {
+    let dir = env::temp_dir().join("obs-util-cf-parity");
+    fs::create_dir_all(&dir).unwrap();
+    let path = |name: &str| dir.join(name).to_string_lossy().replace('\\', "/");
+    fs::write(dir.join("a.inc"), "#define A_VAL 1\nfrom_a\n").unwrap();
+    // The including file's directory is not used to resolve a nested
+    // include (C prepends the *main* file's directory), so it is absolute.
+    fs::write(
+        dir.join("nest.inc"),
+        format!("#include \"{}\"\nfrom_nest\n", path("a.inc")),
+    )
+    .unwrap();
+    path("")
+});
+
+/// Whole lines, so every piece is a directive or text as the preprocessor
+/// sees it when it opens a file.
+static PIECES: LazyLock<Vec<String>> = LazyLock::new(|| {
+    let dir = &*DIR;
+    let mut pieces: Vec<String> = [
+        "#define FOO 3\n",
+        "#define FOO\n",
+        "#define FOO 0x10\n",
+        "#define M(x) x\n",
+        "#define M(a, b) a + b\n",
+        "#undef FOO\n",
+        "#undef NOPE\n",
+        "#ifdef FOO\n",
+        "#ifndef FOO\n",
+        "#if FOO\n",
+        "#if FOO == 3\n",
+        "#if 0x10 == 16\n",
+        "#if 1\n",
+        "#if 0\n",
+        "#if 2 >= 3\n",
+        "#elif 1\n",
+        "#elif FOO != 0\n",
+        "#else\n",
+        "#endif\n",
+        "#pragma once\n",
+        "#define\n",
+        "#bogus\n",
+        "#include <s.inc>\n",
+        "text\n",
+        "FOO\n",
+        "M(1, 2)\n",
+        "M(1)\n",
+        "A_VAL\n",
+        "\n",
+        " \t\n",
+        "x y z\n",
+        // No newline at the end of the source.
+        "#define FOO 3",
+        "#if 1",
+    ]
+    .iter()
+    .map(|piece| (*piece).to_owned())
+    .collect();
+    pieces.push(format!("#include \"{dir}a.inc\"\n"));
+    pieces.push(format!("#include \"{dir}nest.inc\"\n"));
+    pieces.push(format!("#include \"{dir}nope.inc\"\n"));
+    pieces
+});
+
+/// What the preprocessor produced, as comparable values.
+#[derive(Debug, PartialEq)]
+struct Snapshot {
+    ok: bool,
+    tokens: Vec<(c_int, Vec<u8>)>,
+    defines: Vec<(Vec<u8>, bool, Vec<u8>)>,
+    dependencies: Vec<(Vec<u8>, Vec<u8>)>,
+    errors: Option<Vec<u8>>,
+}
+
+fn nul(v: &[u8]) -> Vec<u8> {
+    let mut v = v.to_vec();
+    v.push(0);
+    v
+}
+
+/// # Safety
+///
+/// `array` must be NULL with `num` 0, or hold `num` items of `T`.
+unsafe fn items<'a, T>(array: *mut c_void, num: usize) -> &'a [T] {
+    if array.is_null() || num == 0 {
+        &[]
+    } else {
+        // SAFETY: per the contract.
+        unsafe { slice::from_raw_parts(array.cast::<T>(), num) }
+    }
+}
+
+/// # Safety
+///
+/// `str` must describe live bytes, or be a cleared strref.
+unsafe fn c_bytes(str: &OracleStrref) -> Vec<u8> {
+    if str.array.is_null() {
+        Vec::new()
+    } else {
+        // SAFETY: per the contract.
+        unsafe { slice::from_raw_parts(str.array.cast::<u8>(), str.len) }.to_vec()
+    }
+}
+
+/// # Safety
+///
+/// `str` must describe live bytes, or be a cleared strref.
+unsafe fn rs_bytes(str: &strref) -> Vec<u8> {
+    if str.array.is_null() {
+        Vec::new()
+    } else {
+        // SAFETY: per the contract.
+        unsafe { slice::from_raw_parts(str.array.cast::<u8>(), str.len) }.to_vec()
+    }
+}
+
+/// # Safety
+///
+/// `p` must be NULL or NUL-terminated.
+unsafe fn bytes(p: *const c_char) -> Vec<u8> {
+    if p.is_null() {
+        Vec::new()
+    } else {
+        // SAFETY: per the contract.
+        unsafe { CStr::from_ptr(p) }.to_bytes().to_vec()
+    }
+}
+
+/// A `cf_token_array_t` up to its end marker: type and text of each token.
+///
+/// # Safety
+///
+/// `array` must be NULL with `num` 0, or hold `num` live tokens.
+unsafe fn c_tokens(array: *mut c_void, num: usize) -> Vec<(c_int, Vec<u8>)> {
+    // SAFETY: per the contract.
+    unsafe { items::<clex::OracleCfToken>(array, num) }
+        .iter()
+        .take_while(|token| token.kind != 0)
+        .map(|token| (token.kind, unsafe { c_bytes(&token.str) }))
+        .collect()
+}
+
+/// # Safety
+///
+/// `array` must be NULL with `num` 0, or hold `num` live tokens.
+unsafe fn rs_tokens(array: *mut c_void, num: usize) -> Vec<(c_int, Vec<u8>)> {
+    // SAFETY: per the contract.
+    unsafe { items::<rslex::cf_token>(array, num) }
+        .iter()
+        .take_while(|token| token.r#type != 0)
+        .map(|token| (token.r#type, unsafe { rs_bytes(&token.str) }))
+        .collect()
+}
+
+/// Runs the C preprocessor on `src`, as the oracle compiled it.
+fn c_snapshot(src: &[u8]) -> Snapshot {
+    let src = nul(src);
+    let file = nul(b"t.c");
+
+    // SAFETY: every struct is initialized before use; `lex`, `pp`, `ed` and
+    // the strings outlive the calls, and the free functions get back exactly
+    // what they allocated.
+    unsafe {
+        let mut lex = MaybeUninit::<clex::OracleCfLexer>::uninit();
+        clex::oracle_cf_lexer_init(lex.as_mut_ptr());
+        let lex = lex.assume_init_mut();
+        clex::oracle_cf_lexer_lex(lex, src.as_ptr().cast(), file.as_ptr().cast());
+
+        let mut pp = MaybeUninit::<c::OracleCfPreprocessor>::uninit();
+        c::oracle_cf_preprocessor_init(pp.as_mut_ptr());
+        let pp = pp.assume_init_mut();
+
+        let mut ed = MaybeUninit::<OracleErrorData>::zeroed();
+        let ed = ed.assume_init_mut();
+
+        let ok = c::oracle_cf_preprocess(pp, lex, ed);
+
+        let snapshot = Snapshot {
+            ok,
+            tokens: c_tokens(pp.tokens.array, pp.tokens.num),
+            defines: items::<c::OracleCfDef>(pp.defines.array, pp.defines.num)
+                .iter()
+                .map(|def| {
+                    (
+                        c_bytes(&def.name.str),
+                        def.macro_,
+                        c_tokens(def.tokens.array, def.tokens.num)
+                            .into_iter()
+                            .flat_map(|(_, text)| text)
+                            .collect(),
+                    )
+                })
+                .collect(),
+            dependencies: items::<clex::OracleCfLexer>(pp.dependencies.array, pp.dependencies.num)
+                .iter()
+                .map(|dep| {
+                    (
+                        bytes(dep.file),
+                        c_tokens(dep.tokens.array, dep.tokens.num)
+                            .into_iter()
+                            .flat_map(|(_, text)| text)
+                            .collect(),
+                    )
+                })
+                .collect(),
+            errors: {
+                let built = oracle_error_data_buildstring(ed);
+                let text = (!built.is_null()).then(|| bytes(built));
+                if !built.is_null() {
+                    bfree(built.cast());
+                }
+                text
+            },
+        };
+
+        c::oracle_cf_preprocessor_free(pp);
+        clex::oracle_cf_lexer_free(lex);
+        for item in items::<OracleErrorItem>(ed.errors.array, ed.errors.num) {
+            bfree(item.error.cast());
+        }
+        oracle_darray_free(ptr::from_mut(&mut ed.errors).cast::<OracleDarray>());
+        snapshot
+    }
+}
+
+/// Runs the Rust preprocessor on `src`.
+fn rs_snapshot(src: &[u8]) -> Snapshot {
+    let src = nul(src);
+    let file = nul(b"t.c");
+
+    // SAFETY: as in [`c_snapshot`], with the shim in place of the oracle.
+    unsafe {
+        let mut lex = MaybeUninit::<rslex::cf_lexer>::uninit();
+        rslex::cf_lexer_init(lex.as_mut_ptr());
+        let lex = lex.assume_init_mut();
+        rslex::cf_lexer_lex(lex, src.as_ptr().cast(), file.as_ptr().cast());
+
+        let mut pp = MaybeUninit::<cf_preprocessor>::uninit();
+        rs::cf_preprocessor_init(pp.as_mut_ptr());
+        let pp = pp.assume_init_mut();
+
+        let mut ed = MaybeUninit::<error_data>::zeroed();
+        let ed = ed.assume_init_mut();
+
+        let ok = rs::cf_preprocess(pp, lex, ed);
+
+        let snapshot = Snapshot {
+            ok,
+            tokens: rs_tokens(pp.tokens.array, pp.tokens.num),
+            defines: items::<rs::cf_def>(pp.defines.array, pp.defines.num)
+                .iter()
+                .map(|def| {
+                    (
+                        rs_bytes(&def.name.str),
+                        def.macro_,
+                        rs_tokens(def.tokens.array, def.tokens.num)
+                            .into_iter()
+                            .flat_map(|(_, text)| text)
+                            .collect(),
+                    )
+                })
+                .collect(),
+            dependencies: items::<rslex::cf_lexer>(pp.dependencies.array, pp.dependencies.num)
+                .iter()
+                .map(|dep| {
+                    (
+                        bytes(dep.file),
+                        rs_tokens(dep.tokens.array, dep.tokens.num)
+                            .into_iter()
+                            .flat_map(|(_, text)| text)
+                            .collect(),
+                    )
+                })
+                .collect(),
+            errors: {
+                let built = error_data_buildstring(ed);
+                let text = (!built.is_null()).then(|| bytes(built));
+                if !built.is_null() {
+                    bfree(built.cast());
+                }
+                text
+            },
+        };
+
+        rs::cf_preprocessor_free(pp);
+        rslex::cf_lexer_free(lex);
+        for item in items::<error_item>(ed.errors.array, ed.errors.num) {
+            bfree(item.error.cast());
+        }
+        darray_free(ptr::from_mut(&mut ed.errors));
+        snapshot
+    }
+}
+
+/// One directive or text line, in any order, with `#if` nesting capped so a
+/// case stays small enough for the debug-build frames of the recursion (C
+/// recurses per open block too, on frames of its own size). Blocks left open
+/// are closed at the end.
+///
+/// Every piece but the last is followed by a newline, so a piece that has none
+/// (`#define FOO 3`) is only a case of "no newline at the end of the source".
+/// Joined to the next line it would define `FOO` in terms of itself
+/// (`#define FOO 3#ifdef FOO`), and both C and the port expand that by
+/// recursing until the stack overflows: invalid input, not a parity case.
+fn source() -> impl Strategy<Value = Vec<u8>> {
+    prop::collection::vec(0..PIECES.len(), 0..=12).prop_map(|lines| {
+        let mut chosen: Vec<&str> = Vec::new();
+        let mut depth = 0;
+        for line in lines {
+            let piece = PIECES[line].as_str();
+            let nests = piece.starts_with("#if");
+            if nests && depth == 3 {
+                continue;
+            }
+            if nests {
+                depth += 1;
+            } else if piece.starts_with("#endif") && depth != 0 {
+                depth -= 1;
+            }
+            chosen.push(piece);
+        }
+
+        let mut source = Vec::new();
+        for (i, piece) in chosen.iter().enumerate() {
+            source.extend_from_slice(piece.as_bytes());
+            let at_end_of_source = i + 1 == chosen.len() && depth == 0;
+            if !at_end_of_source && !piece.ends_with('\n') {
+                source.push(b'\n');
+            }
+        }
+        for _ in 0..depth {
+            source.extend_from_slice(b"#endif\n");
+        }
+        source
+    })
+}
+
+/// Runs `body` on a thread whose stack fits the deepest case the generator
+/// makes: C and the port both recurse per open `#if` block and per include,
+/// and a debug build's frames for those do not always fit the test thread's
+/// default stack when a case stacks nesting and includes together.
+fn on_deep_stack<T: Send + 'static>(body: impl FnOnce() -> T + Send + 'static) -> T {
+    std::thread::Builder::new()
+        .stack_size(64 << 20)
+        .spawn(body)
+        .expect("deep-stack thread")
+        .join()
+        .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+}
+
+#[test]
+fn empty_source_test() {
+    // `cf_lexer_lex("")` builds no tokens, so `cf_preprocess` returns false
+    // and produces nothing.
+    let ours = rs_snapshot(b"");
+    assert!(!ours.ok);
+    assert!(ours.tokens.is_empty() && ours.defines.is_empty());
+    assert_eq!(ours, c_snapshot(b""));
+}
+
+#[test]
+fn fixed_source_test() {
+    // The `test_cf_lexer.c` define case, spelled out.
+    let ours = rs_snapshot(b"#define FOO 3\nint a = FOO;");
+    let text: Vec<u8> = ours.tokens.iter().flat_map(|(_, t)| t.clone()).collect();
+    assert_eq!(text, b"\nint a =  3;");
+    assert_eq!(ours.defines.len(), 1);
+    assert_eq!(ours, c_snapshot(b"#define FOO 3\nint a = FOO;"));
+
+    let include = format!("#include \"{}a.inc\"\nA_VAL x", DIR.as_str());
+    let ours = rs_snapshot(include.as_bytes());
+    let text: Vec<u8> = ours.tokens.iter().flat_map(|(_, t)| t.clone()).collect();
+    assert_eq!(text, b"\nfrom_a\n\n 1 x");
+    assert_eq!(ours.dependencies.len(), 1);
+    assert_eq!(ours, c_snapshot(include.as_bytes()));
+
+    let missing = format!("#include \"{}nope.inc\"\nx", DIR.as_str());
+    let ours = rs_snapshot(missing.as_bytes());
+    assert!(ours.errors.is_some());
+    assert_eq!(ours, c_snapshot(missing.as_bytes()));
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(obs_c_oracle::parity::cases(256)))]
+
+    #[test]
+    fn cf_preprocess_matches_c(src in source()) {
+        let (ours, theirs) = on_deep_stack(move || (rs_snapshot(&src), c_snapshot(&src)));
+        prop_assert_eq!(ours, theirs);
+    }
+}
