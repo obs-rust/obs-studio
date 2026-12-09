@@ -130,6 +130,9 @@ void asio_device_poll_deferred_warnings(struct asio_device *dev)
 	if (obs_asio_bank_take_time_info_warning(dev->rust_bank)) {
 		warn("Driver called bufferSwitchTimeInfo despite unsupported time info; using compatibility processing.");
 	}
+	if (os_atomic_exchange_bool(&dev->latencies_dirty, false) && dev->asio) {
+		asio_device_read_latencies(dev);
+	}
 }
 
 bool asio_device_clear_output_fifos(struct asio_device *dev)
@@ -159,6 +162,8 @@ static void asio_device_free_output_fifos(struct asio_device *dev)
 	asio_device_poll_deferred_warnings(dev);
 	obs_asio_bank_destroy(dev->rust_bank);
 	dev->rust_bank = NULL;
+	obs_asio_pll_destroy(dev->clock_pll);
+	dev->clock_pll = NULL;
 }
 
 static bool asio_device_init_output_fifos(struct asio_device *dev)
@@ -174,6 +179,7 @@ static bool asio_device_init_output_fifos(struct asio_device *dev)
 	if (!dev->rust_bank) {
 		return false;
 	}
+	dev->clock_pll = obs_asio_pll_create(dev->current_sample_rate);
 	asio_device_refresh_audio_info(dev);
 	asio_device_refresh_active_input_mask(dev);
 	return true;
@@ -790,6 +796,11 @@ void asio_device_read_latencies(struct asio_device *dev)
 		info("getLatencies() failed");
 	} else {
 		info("Latencies (samples): in = %ld, out = %ld", dev->input_latency, dev->output_latency);
+		if (dev->rust_bank) {
+			obs_asio_bank_set_latencies(dev->rust_bank,
+						    dev->input_latency > 0 ? (uint32_t)dev->input_latency : 0U,
+						    dev->output_latency > 0 ? (uint32_t)dev->output_latency : 0U);
+		}
 	}
 }
 
@@ -1228,6 +1239,13 @@ void asio_device_open(struct asio_device *dev, double sample_rate, long buffer_s
 
 		asio_device_read_latencies(dev);
 		asio_device_refresh_buffer_sizes(dev);
+		if (dev->rust_bank) {
+			const bool has_hw_monitor = ASIO_Future(dev, kAsioCanInputMonitor, NULL) == ASE_OK;
+			obs_asio_bank_set_input_monitor_supported(dev->rust_bank, has_hw_monitor);
+			info("ASIO ring backing: %s, hardware input monitor: %s",
+			     obs_asio_bank_is_mirrored(dev->rust_bank) ? "mirrored_vm" : "bip_buffer",
+			     has_hw_monitor ? "supported" : "unavailable");
+		}
 		dev->is_open = true;
 
 		info("starting");
@@ -1318,7 +1336,7 @@ long asio_device_asio_message_callback(struct asio_device *dev, long selector, l
 	switch (selector) {
 	case kAsioSelectorSupported:
 		if (value == kAsioResetRequest || value == kAsioEngineVersion || value == kAsioResyncRequest ||
-		    value == kAsioLatenciesChanged || value == kAsioOverload) {
+		    value == kAsioLatenciesChanged || value == kAsioSupportsTimeInfo || value == kAsioOverload) {
 			return 1;
 		}
 		break;
@@ -1338,15 +1356,14 @@ long asio_device_asio_message_callback(struct asio_device *dev, long selector, l
 		return 1;
 
 	case kAsioLatenciesChanged:
-		info("kAsioLatenciesChanged");
+		os_atomic_set_bool(&dev->latencies_dirty, true);
 		return 1;
 
 	case kAsioEngineVersion:
 		return 2;
 
 	case kAsioSupportsTimeInfo:
-		info("Driver queried time-info support: unsupported (returning 0)");
-		return 0;
+		return 1;
 
 	case kAsioSupportsTimeCode:
 		return 0;
@@ -1359,7 +1376,7 @@ long asio_device_asio_message_callback(struct asio_device *dev, long selector, l
 	return 0;
 }
 
-void asio_device_process_buffer(struct asio_device *dev, long buffer_index)
+static void asio_device_process_buffer_with_ts(struct asio_device *dev, long buffer_index, uint64_t timestamp_ns)
 {
 	if (!dev || buffer_index < 0 || !dev->rust_bank) {
 		return;
@@ -1373,10 +1390,14 @@ void asio_device_process_buffer(struct asio_device *dev, long buffer_index)
 	const int samps = (int)dev->current_block_size_samples;
 	const uint64_t active_mask = obs_asio_bank_active_input_mask(dev->rust_bank);
 
-	/* Convert only hardware input channels actually routed by active OBS sources. */
+	/* Convert only hardware input channels actually routed by active OBS sources.
+	 * ASIOSTFloat32LSB channels are passed zero-copy straight from hardware buffers. */
 	if (active_mask != 0) {
 		for (int i = 0; i < dev->total_num_input_chans; ++i) {
 			if (((active_mask >> (uint32_t)i) & 1ULL) == 0) {
+				continue;
+			}
+			if (dev->input_format[i].asio_type == ASIOSTFloat32LSB) {
 				continue;
 			}
 			const void *src = infos[i].buffers[buffer_index];
@@ -1399,7 +1420,7 @@ void asio_device_process_buffer(struct asio_device *dev, long buffer_index)
 				.format = AUDIO_FORMAT_FLOAT_PLANAR,
 				.samples_per_sec = (uint32_t)dev->current_sample_rate,
 				.frames = (uint32_t)samps,
-				.timestamp = os_gettime_ns(),
+				.timestamp = timestamp_ns,
 			};
 
 			for (int idx = 0; idx < MAX_ASIO_CLIENTS; ++idx) {
@@ -1410,9 +1431,16 @@ void asio_device_process_buffer(struct asio_device *dev, long buffer_index)
 
 				for (int j = 0; j < output_channels; ++j) {
 					int mix_idx = client->mix_channels[j];
-					out.data[j] = (mix_idx >= 0 && !os_atomic_load_bool(&client->stopping))
-							      ? (uint8_t *)dev->in_buffers[mix_idx]
-							      : (uint8_t *)dev->silent_buffers;
+					if (mix_idx >= 0 && !os_atomic_load_bool(&client->stopping)) {
+						if (dev->input_format[mix_idx].asio_type == ASIOSTFloat32LSB &&
+						    infos[mix_idx].buffers[buffer_index]) {
+							out.data[j] = (uint8_t *)infos[mix_idx].buffers[buffer_index];
+						} else {
+							out.data[j] = (uint8_t *)dev->in_buffers[mix_idx];
+						}
+					} else {
+						out.data[j] = (uint8_t *)dev->silent_buffers;
+					}
 				}
 				if (!os_atomic_load_bool(&client->stopping) && client->source &&
 				    os_atomic_load_bool(&client->active)) {
@@ -1446,7 +1474,12 @@ void asio_device_process_buffer(struct asio_device *dev, long buffer_index)
 	}
 }
 
-void asio_device_callback(struct asio_device *dev, long index)
+void asio_device_process_buffer(struct asio_device *dev, long buffer_index)
+{
+	asio_device_process_buffer_with_ts(dev, buffer_index, os_gettime_ns());
+}
+
+static void asio_device_callback_internal(struct asio_device *dev, const ASIOTime *time_info, long index)
 {
 	if (!dev) {
 		return;
@@ -1461,7 +1494,20 @@ void asio_device_callback(struct asio_device *dev, long index)
 				os_atomic_set_bool(&dev->is_started, false);
 				os_event_signal(shutting_down);
 			} else {
-				asio_device_process_buffer(dev, index);
+				uint64_t ts = os_gettime_ns();
+				if (time_info && dev->clock_pll &&
+				    (time_info->timeInfo.flags & kSamplePositionValid) != 0) {
+					const uint64_t sample_pos =
+						((uint64_t)time_info->timeInfo.samplePosition.hi << 32) |
+						(uint64_t)time_info->timeInfo.samplePosition.lo;
+					const bool has_sys = (time_info->timeInfo.flags & kSystemTimeValid) != 0;
+					const uint64_t sys_ns =
+						has_sys ? (((uint64_t)time_info->timeInfo.systemTime.hi << 32) |
+							   (uint64_t)time_info->timeInfo.systemTime.lo)
+							: 0ULL;
+					ts = obs_asio_pll_update(dev->clock_pll, sample_pos, ts, has_sys, sys_ns);
+				}
+				asio_device_process_buffer_with_ts(dev, index, ts);
 			}
 		}
 		os_atomic_dec_long(&dev->buffer_callbacks_in_progress);
@@ -1471,4 +1517,14 @@ void asio_device_callback(struct asio_device *dev, long index)
 		}
 	}
 	os_atomic_set_bool(&dev->called_back, true);
+}
+
+void asio_device_callback(struct asio_device *dev, long index)
+{
+	asio_device_callback_internal(dev, NULL, index);
+}
+
+void asio_device_callback_time_info(struct asio_device *dev, const ASIOTime *time_info, long index)
+{
+	asio_device_callback_internal(dev, time_info, index);
 }

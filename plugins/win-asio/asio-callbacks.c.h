@@ -35,16 +35,11 @@
 	}                                                                                                 \
 	ASIOTime *buffer_switch_time_info_##N(ASIOTime *params, long index, long directProcess)           \
 	{                                                                                                 \
-		UNUSED_PARAMETER(params);                                                                 \
 		UNUSED_PARAMETER(directProcess);                                                          \
 		if (current_asio_devices[N]) {                                                            \
-			struct asio_device *dev = current_asio_devices[N];                                \
-			if (dev->rust_bank) {                                                             \
-				obs_asio_bank_note_time_info_compat(dev->rust_bank);                      \
-			}                                                                                 \
-			asio_device_callback(dev, index);                                                 \
+			asio_device_callback_time_info(current_asio_devices[N], params, index);           \
 		}                                                                                         \
-		return NULL;                                                                              \
+		return params;                                                                            \
 	}                                                                                                 \
 	long asio_message_callback_##N(long selector, long value, void *message, double *opt)             \
 	{                                                                                                 \

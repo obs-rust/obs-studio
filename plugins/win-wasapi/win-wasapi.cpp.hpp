@@ -1080,7 +1080,13 @@ DWORD WINAPI WASAPISource::CaptureThread(LPVOID param)
 	}
 
 	DWORD unused = 0;
-	const HANDLE handle = AvSetMmThreadCharacteristics(L"Audio", &unused);
+	HANDLE handle = AvSetMmThreadCharacteristics(L"Pro Audio", &unused);
+	if (handle) {
+		AvSetMmThreadPriority(handle, AVRT_PRIORITY_CRITICAL);
+	} else {
+		unused = 0;
+		handle = AvSetMmThreadCharacteristics(L"Audio", &unused);
+	}
 
 	WASAPISource *source = (WASAPISource *)param;
 
