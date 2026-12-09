@@ -41,22 +41,44 @@ pub trait UuidHost {
 
 /// `obs_context_data_insert_uuid`: remember `mutex`, then under it add
 /// `context` to `table`, with a fresh UUID when its own is taken.
-pub fn insert<H: UuidHost>(
-    _host: &mut H,
-    _context: H::Context,
-    _mutex: H::Mutex,
-    _table: H::Table,
-) {
-    todo!("obs_context_data_insert_uuid")
+pub fn insert<H: UuidHost>(host: &mut H, context: H::Context, mutex: H::Mutex, table: H::Table) {
+    host.set_mutex(context, mutex);
+
+    host.lock(mutex);
+    // A duplicate only comes from a hand-edited scene collection file. A
+    // generated UUID is not checked again, as in the C.
+    if host.taken(table, context) {
+        host.warn_duplicate(context);
+        host.regenerate(context);
+    }
+    host.add(table, context);
+    host.unlock(mutex);
 }
 
 /// `obs_context_data_remove_uuid`: under `mutex`, take `context` out of
 /// `table`; nothing for no context, a context without a UUID, or no table.
 pub fn remove<H: UuidHost>(
-    _host: &mut H,
-    _context: Option<H::Context>,
-    _mutex: Option<H::Mutex>,
-    _table: Option<H::Table>,
+    host: &mut H,
+    context: Option<H::Context>,
+    mutex: Option<H::Mutex>,
+    table: Option<H::Table>,
 ) {
-    todo!("obs_context_data_remove_uuid")
+    let Some(context) = context else {
+        return;
+    };
+    if !host.has_uuid(context) {
+        return;
+    }
+    let Some(table) = table else {
+        return;
+    };
+    // The C locks a NULL mutex here (no caller passes one); this leaves the
+    // table alone.
+    let Some(mutex) = mutex else {
+        return;
+    };
+
+    host.lock(mutex);
+    host.delete(table, context);
+    host.unlock(mutex);
 }
