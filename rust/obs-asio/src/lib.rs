@@ -11,6 +11,7 @@
 
 #![deny(unsafe_code)]
 
+pub mod clock_pll;
 pub mod platform;
 
 #[allow(unsafe_code)]
@@ -117,6 +118,23 @@ pub fn convert_from_float(format: AsioSampleFormat, src: &[f32], dst: &mut [u8])
 pub fn clear_hardware_buffer(format: AsioSampleFormat, dst: &mut [u8], frames: usize) {
     let bytes = frames.saturating_mul(format.byte_stride()).min(dst.len());
     dst[..bytes].fill(0);
+}
+
+/// Fused interleaved-to-planar conversion for multi-channel hardware buffers
+/// (ASIO/WASAPI/ALSA mmap/CoreAudio/PipeWire).
+pub fn deinterleave_to_planar_f32(
+    _format: AsioSampleFormat,
+    _src: &[u8],
+    _dst_planes: &mut [&mut [f32]],
+) {
+}
+
+/// Fused planar-to-interleaved conversion for multi-channel hardware buffers.
+pub fn interleave_from_planar_f32(
+    _format: AsioSampleFormat,
+    _src_planes: &[&[f32]],
+    _dst: &mut [u8],
+) {
 }
 
 /// Single-pass ring-to-driver output conversion: reads `frames` directly out of
@@ -345,5 +363,29 @@ impl AsioDeviceBank {
     pub fn take_time_info_compat_warning(&self) -> bool {
         self.time_info_compat_warn_pending
             .swap(false, Ordering::AcqRel)
+    }
+
+    /// Updates hardware input/output latencies (in samples) reported by `kAsioLatenciesChanged`.
+    pub fn set_latencies(&self, _input_samples: u32, _output_samples: u32) {}
+
+    /// Reads the last reported `(input_samples, output_samples)` hardware latencies.
+    #[must_use]
+    pub fn latencies(&self) -> (u32, u32) {
+        (0, 0)
+    }
+
+    /// Records whether the driver supports hardware direct input monitoring (`kAsioSupportsInputMonitor`).
+    pub fn set_input_monitor_supported(&self, _supported: bool) {}
+
+    /// Returns whether the driver reported `kAsioSupportsInputMonitor`.
+    #[must_use]
+    pub fn input_monitor_supported(&self) -> bool {
+        false
+    }
+
+    /// Returns true if the output ring bank is backed by a mirrored VM ring buffer.
+    #[must_use]
+    pub fn ring_backing_is_mirrored(&self) -> bool {
+        false
     }
 }

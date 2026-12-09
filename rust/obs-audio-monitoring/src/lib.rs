@@ -21,6 +21,7 @@
 
 #![deny(unsafe_code)]
 
+pub mod contiguous_ring;
 pub mod coreaudio_devices;
 pub mod coreaudio_pacing;
 pub mod monitor_delay;
@@ -31,6 +32,7 @@ pub mod pulse_monitor;
 pub mod pulse_stream_flags;
 pub mod speaker_layout;
 pub mod spsc_fifo;
+pub mod triple_buffer;
 
 #[allow(unsafe_code)]
 pub mod ffi;

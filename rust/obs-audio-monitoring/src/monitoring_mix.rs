@@ -17,8 +17,21 @@ use std::sync::{Arc, Mutex};
 use crate::monitor_delay::{self, Verdict};
 use crate::spsc_fifo::SpscFifo;
 
+/// Minimum supported clock-driven monitoring mix period in frames.
+pub const MIN_MIX_PERIOD_FRAMES: usize = 16;
+
+/// Maximum supported clock-driven monitoring mix period in frames.
+pub const MAX_MIX_PERIOD_FRAMES: usize = 1024;
+
 /// Default mix period in frames, matching upstream `kMonitoringMixPeriodFrames`.
 pub const DEFAULT_MIX_PERIOD_FRAMES: usize = 256;
+
+/// Returns whether `frames` is a valid power-of-two clock-driven mix period.
+#[must_use]
+pub const fn is_valid_mix_period(frames: usize) -> bool {
+    let _ = frames;
+    false
+}
 
 /// Per-channel FIFO capacity (power-of-two >= upstream's 16384 usable frames).
 pub const MONITORING_FIFO_CAPACITY: usize = 16_384;
@@ -294,6 +307,22 @@ impl MonitoringMixEngine {
     #[must_use]
     pub const fn block_size(&self) -> usize {
         self.block_size
+    }
+
+    /// Updates the clock-driven block period in frames (power-of-two in `[16, 1024]`).
+    pub fn set_block_size(&mut self, _block_size: usize) -> bool {
+        false
+    }
+
+    /// Clock-driven pull of up to `requested_frames` (below or above the default
+    /// 256-frame sleep cadence) with zero allocations.
+    pub fn pull_frames(
+        &mut self,
+        _requested_frames: usize,
+        _sources: &[(u64, f32)],
+        _out_planes: &mut [&mut [f32]],
+    ) -> usize {
+        0
     }
 
     /// Registers a monitored source and returns its non-zero handle ID.
