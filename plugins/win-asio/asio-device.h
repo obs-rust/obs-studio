@@ -126,6 +126,7 @@ bool asio_device_clear_output_fifos(struct asio_device *dev);
 void asio_device_reload_channel_names(struct asio_device *dev);
 void asio_device_refresh_active_input_mask(struct asio_device *dev);
 void asio_device_refresh_audio_info(struct asio_device *dev);
+void asio_device_read_latencies(struct asio_device *dev);
 void asio_device_poll_deferred_warnings(struct asio_device *dev);
 
 void asio_device_reset_request(struct asio_device *dev);
