@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_portrait_canvas": {
+      "sources": [
+        "frontend/tests/test_portrait_canvas.cpp"
+      ],
+      "requires": "HAVE_FRONTEND_PLAIN_TEST_OWNER",
+      "watch_inputs": [
+        "frontend/utility/PortraitCanvas.hpp"
+      ]
+    }
+  },
+  "tests": {
+    "test_portrait_canvas": {
+      "target": "test_portrait_canvas",
+      "command": [
+        "${target}"
+      ],
+      "requires": "HAVE_FRONTEND_PLAIN_TEST_OWNER"
+    }
+  }
+}

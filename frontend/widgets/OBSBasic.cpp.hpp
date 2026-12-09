@@ -210,6 +210,15 @@ OBSBasic::OBSBasic(QWidget *parent) : OBSMainWindow(parent), undo_s(ui), ui(new 
 	statsDock->setFloating(true);
 	statsDock->resize(700, 200);
 
+	portraitCanvasDock = new OBSDock();
+	portraitCanvasDock->setObjectName(QStringLiteral("portraitCanvasDock"));
+	portraitCanvasDock->setFeatures(DockFeatures(false));
+	portraitCanvasDock->setWindowTitle(QTStr("Basic.PortraitCanvas.Title"));
+	addDockWidget(Qt::RightDockWidgetArea, portraitCanvasDock);
+	portraitCanvasDock->setVisible(false);
+	portraitCanvasDock->setFloating(true);
+	portraitCanvasDock->resize(320, 560);
+
 	copyActionsDynamicProperties();
 
 	qRegisterMetaType<int64_t>("int64_t");
@@ -1055,6 +1064,9 @@ void OBSBasic::OBSInit()
 	OBSBasicStats *statsDlg = new OBSBasicStats(statsDock, false);
 	statsDock->setWidget(statsDlg);
 
+	/* setup companion portrait / landscape canvas dock (#6368) */
+	InitPortraitCanvasDock();
+
 	/* ----------------------------- */
 	/* add custom browser docks      */
 #if defined(BROWSER_AVAILABLE) && defined(YOUTUBE_ENABLED)
@@ -1516,6 +1528,7 @@ int OBSBasic::ResetVideo()
 
 		emit CanvasResized(ovi.base_width, ovi.base_height);
 		emit OutputResized(ovi.output_width, ovi.output_height);
+		SyncPortraitCanvasVideo();
 	}
 
 	return ret;
@@ -2094,6 +2107,24 @@ void OBSBasic::SetDisplayAffinity(QWindow *window)
 
 void OBSBasic::OnEvent(enum obs_frontend_event event)
 {
+	switch (event) {
+	case OBS_FRONTEND_EVENT_SCENE_CHANGED:
+	case OBS_FRONTEND_EVENT_STUDIO_MODE_ENABLED:
+	case OBS_FRONTEND_EVENT_STUDIO_MODE_DISABLED:
+		UpdatePortraitCanvasSource();
+		break;
+	case OBS_FRONTEND_EVENT_SCENE_COLLECTION_CHANGED:
+	case OBS_FRONTEND_EVENT_PROFILE_CHANGED:
+		SyncPortraitCanvasFromProfile();
+		break;
+	case OBS_FRONTEND_EVENT_RECORDING_STARTED:
+	case OBS_FRONTEND_EVENT_RECORDING_STOPPED:
+		UpdatePortraitCanvasDockUI();
+		break;
+	default:
+		break;
+	}
+
 	if (api) {
 		api->on_event(event);
 	}

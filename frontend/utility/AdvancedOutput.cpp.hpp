@@ -859,6 +859,7 @@ bool AdvancedOutput::StartRecording()
 		return false;
 	}
 
+	StartCompanionRecording(lastRecordingPath);
 	return true;
 }
 
@@ -963,6 +964,7 @@ void AdvancedOutput::StopStreaming(bool force)
 
 void AdvancedOutput::StopRecording(bool force)
 {
+	StopCompanionRecording(force);
 	if (force) {
 		obs_output_force_stop(fileOutput);
 	} else {
@@ -986,7 +988,7 @@ bool AdvancedOutput::StreamingActive() const
 
 bool AdvancedOutput::RecordingActive() const
 {
-	return obs_output_active(fileOutput);
+	return obs_output_active(fileOutput) || CompanionRecordingActive();
 }
 
 bool AdvancedOutput::ReplayBufferActive() const

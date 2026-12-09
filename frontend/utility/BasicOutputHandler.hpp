@@ -20,11 +20,15 @@ using SetupStreamingContinuation_t = std::function<void(bool)>;
 
 struct BasicOutputHandler {
 	OBSOutputAutoRelease fileOutput;
+	OBSOutputAutoRelease companionFileOutput;
+	OBSEncoderAutoRelease companionVideoEncoder;
+	OBSEncoderAutoRelease companionAudioEncoder;
 	OBSOutputAutoRelease streamOutput;
 	OBSOutputAutoRelease replayBuffer;
 	OBSOutputAutoRelease virtualCam;
 	bool streamingActive = false;
 	bool recordingActive = false;
+	bool companionRecordingActive = false;
 	bool delayActive = false;
 	bool replayBufferActive = false;
 	bool virtualCamActive = false;
@@ -51,6 +55,7 @@ struct BasicOutputHandler {
 	std::string lastError;
 
 	std::string lastRecordingPath;
+	std::string companionRecordingPath;
 	/* The empty file GetOutputFilename() created for the recording, until
 	 * the recording stops; see ReleaseRecordingReservation(). */
 	std::string reservedRecordingPath;
@@ -61,6 +66,7 @@ struct BasicOutputHandler {
 
 	OBSSignal startRecording;
 	OBSSignal stopRecording;
+	OBSSignal stopCompanionRecording;
 	OBSSignal startReplayBuffer;
 	OBSSignal stopReplayBuffer;
 	OBSSignal startStreaming;
@@ -77,7 +83,11 @@ struct BasicOutputHandler {
 
 	BasicOutputHandler(OBSBasic *main_);
 
-	virtual ~BasicOutputHandler() { output_filename_reservation_cancel(&streamDumpReservation); };
+	virtual ~BasicOutputHandler()
+	{
+		StopCompanionRecording(true);
+		output_filename_reservation_cancel(&streamDumpReservation);
+	};
 
 	virtual std::shared_future<void> SetupStreaming(obs_service_t *service,
 							SetupStreamingContinuation_t continuation) = 0;
@@ -103,10 +113,15 @@ struct BasicOutputHandler {
 	virtual void DestroyVirtualCamView();
 	virtual void DestroyVirtualCameraScene();
 
+	bool StartCompanionRecording(const std::string &mainPath);
+	void StopCompanionRecording(bool force = false);
+	void PauseCompanionRecording(bool pause);
+	bool CompanionRecordingActive() const;
+
 	inline bool Active() const
 	{
-		return streamingActive || recordingActive || delayActive || replayBufferActive || virtualCamActive ||
-		       multitrackVideoActive;
+		return streamingActive || recordingActive || companionRecordingActive || CompanionRecordingActive() ||
+		       delayActive || replayBufferActive || virtualCamActive || multitrackVideoActive;
 	}
 
 protected:

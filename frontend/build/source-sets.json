@@ -429,6 +429,7 @@
     "utility/OBSTheme.hpp",
     "utility/OBSThemeVariable.hpp",
     "utility/OBSTranslator.hpp",
+    "utility/PortraitCanvas.hpp",
     "utility/PreviewProgramSizeObserver.hpp",
     "utility/QuickTransition.hpp",
     "utility/RemoteTextThread.hpp",
