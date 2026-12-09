@@ -62,6 +62,7 @@
 #include "libobs/obs-latest-input-type-id-fields.c.h"
 #include "libobs/obs-load-sources-fields.c.h"
 #include "libobs/obs-module-create-disabled-fields.c.h"
+#include "libobs/obs-module-free.c.h"
 #include "libobs/obs-module-init-fields.c.h"
 #include "libobs/obs-module-lists-seam.c.h"
 #include "libobs/obs-module-load-core.c.h"
