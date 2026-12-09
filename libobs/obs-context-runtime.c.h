@@ -75,25 +75,6 @@ void obs_context_init_control(struct obs_context_data *context, void *object, ob
 	context->destroy = destroy;
 }
 
-void obs_context_data_insert(struct obs_context_data *context, pthread_mutex_t *mutex, void *pfirst)
-{
-	struct obs_context_data **first = pfirst;
-
-	assert(context);
-	assert(mutex);
-	assert(first);
-
-	context->mutex = mutex;
-
-	pthread_mutex_lock(mutex);
-	context->prev_next = first;
-	context->next = *first;
-	*first = context;
-	if (context->next)
-		context->next->prev_next = &context->next;
-	pthread_mutex_unlock(mutex);
-}
-
 static bool context_name_exists(void *phash, const char *name)
 {
 	struct obs_context_data *head = phash;
@@ -171,18 +152,6 @@ void obs_context_data_insert_uuid(struct obs_context_data *context, pthread_mute
 	pthread_mutex_unlock(mutex);
 }
 
-void obs_context_data_remove(struct obs_context_data *context)
-{
-	if (context && context->prev_next) {
-		pthread_mutex_lock(context->mutex);
-		*context->prev_next = context->next;
-		if (context->next)
-			context->next->prev_next = context->prev_next;
-		context->prev_next = NULL;
-		pthread_mutex_unlock(context->mutex);
-	}
-}
-
 void obs_context_data_remove_name(struct obs_context_data *context, pthread_mutex_t *mutex, void *phead)
 {
 	struct obs_context_data **head = phead;
@@ -212,16 +181,6 @@ void obs_context_data_remove_uuid(struct obs_context_data *context, pthread_mute
 	pthread_mutex_lock(mutex);
 	HASH_DELETE(hh_uuid, *uuid_head, context);
 	pthread_mutex_unlock(mutex);
-}
-
-void obs_context_wait(struct obs_context_data *context)
-{
-	/* Not in any list: its object failed to initialize. */
-	if (!context->mutex)
-		return;
-
-	pthread_mutex_lock(context->mutex);
-	pthread_mutex_unlock(context->mutex);
 }
 
 void obs_context_data_setname(struct obs_context_data *context, const char *name)
