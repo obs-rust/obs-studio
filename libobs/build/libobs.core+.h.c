@@ -10,6 +10,7 @@
 #include "libobs/obs-context-list-fields.c.h"
 #include "libobs/obs-context-profiler-name-store-fields.c.h"
 #include "libobs/obs-context-runtime.c.h"
+#include "libobs/obs-context-uuid.c.h"
 #include "libobs/obs-core-cmdline-fields.c.h"
 #include "libobs/obs-core-frame-interval-fields.c.h"
 #include "libobs/obs-core-global-fields.c.h"
