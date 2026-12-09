@@ -72,6 +72,7 @@
 #include "libobs/obs-module-locale-getters-fields.c.h"
 #include "libobs/obs-module-metadata-adapter.c.h"
 #include "libobs/obs-module-name-lookup-fields.c.h"
+#include "libobs/obs-module-open.c.h"
 #include "libobs/obs-module-post-load-fields.c.h"
 #include "libobs/obs-module-register-encoder-fields.c.h"
 #include "libobs/obs-module-register-output-fields.c.h"
