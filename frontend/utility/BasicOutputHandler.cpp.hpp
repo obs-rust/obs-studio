@@ -668,26 +668,90 @@ static void OBSStopCompanionRecording(void *data, calldata_t *params)
 	}
 }
 
+static obs_encoder_t *CreateCompanionVideoEncoder(obs_output_t *fileOutput, video_t *companionVideo)
+{
+	obs_encoder_t *mainVideoEnc = fileOutput ? obs_output_get_video_encoder(fileOutput) : nullptr;
+	const char *videoEncId = mainVideoEnc ? obs_encoder_get_id(mainVideoEnc) : "obs_x264";
+	OBSDataAutoRelease videoSettings = mainVideoEnc ? obs_encoder_get_settings(mainVideoEnc) : obs_data_create();
+
+	obs_encoder_t *enc = obs_video_encoder_create(videoEncId, "companion_canvas_video_rec", videoSettings, nullptr);
+	if (!enc && strcmp(videoEncId, "obs_x264") != 0) {
+		blog(LOG_WARNING, "Companion recording: encoder '%s' unavailable, falling back to obs_x264",
+		     videoEncId);
+		enc = obs_video_encoder_create("obs_x264", "companion_canvas_video_rec", nullptr, nullptr);
+	}
+	if (!enc) {
+		blog(LOG_WARNING, "Companion recording failed: could not create video encoder");
+		return nullptr;
+	}
+	obs_encoder_set_video(enc, companionVideo);
+	return enc;
+}
+
+static obs_data_t *BuildCompanionOutputSettings(obs_output_t *fileOutput, const std::string &targetPath)
+{
+	obs_data_t *outSettings = obs_data_create();
+	obs_data_set_string(outSettings, "path", targetPath.c_str());
+	if (!fileOutput) {
+		return outSettings;
+	}
+	OBSDataAutoRelease mainSettings = obs_output_get_settings(fileOutput);
+	const char *muxerSettings = mainSettings ? obs_data_get_string(mainSettings, "muxer_settings") : nullptr;
+	if (muxerSettings && *muxerSettings) {
+		obs_data_set_string(outSettings, "muxer_settings", muxerSettings);
+	}
+	return outSettings;
+}
+
+static void AttachCompanionAudioEncoders(obs_output_t *fileOutput, obs_output_t *companionOutput,
+					 OBSEncoderAutoRelease &fallbackAudio)
+{
+	size_t attachedAudio = 0;
+	if (fileOutput) {
+		for (size_t i = 0; i < MAX_AUDIO_MIXES; i++) {
+			obs_encoder_t *aenc = obs_output_get_audio_encoder(fileOutput, i);
+			if (aenc) {
+				obs_output_set_audio_encoder(companionOutput, aenc, attachedAudio++);
+			}
+		}
+	}
+	if (attachedAudio > 0) {
+		return;
+	}
+	fallbackAudio = obs_audio_encoder_create("ffmpeg_aac", "companion_canvas_audio_rec", nullptr, 0, nullptr);
+	if (fallbackAudio) {
+		obs_encoder_set_audio(fallbackAudio, obs_get_audio());
+		obs_output_set_audio_encoder(companionOutput, fallbackAudio, 0);
+	}
+}
+
+static const char *ResolveCompanionOutputId(obs_output_t *fileOutput)
+{
+	const char *mainOutId = fileOutput ? obs_output_get_id(fileOutput) : nullptr;
+	if (mainOutId && strcmp(mainOutId, "ffmpeg_output") != 0) {
+		return mainOutId;
+	}
+	return "ffmpeg_muxer";
+}
+
+static video_t *ResolveCompanionVideo(OBSBasic *main)
+{
+	if (!main) {
+		return nullptr;
+	}
+	PortraitCanvasConfig cfg = main->GetPortraitCanvasConfig();
+	if (!cfg.enabled || !cfg.simultaneousRecording) {
+		return nullptr;
+	}
+	OBSCanvas canvas = main->GetPortraitCanvas();
+	return canvas ? obs_canvas_get_video(canvas) : nullptr;
+}
+
 bool BasicOutputHandler::StartCompanionRecording(const std::string &mainPath)
 {
 	companionRecordingPath.clear();
-	if (!main || mainPath.empty()) {
-		return false;
-	}
-
-	PortraitCanvasConfig cfg = main->GetPortraitCanvasConfig();
-	if (!cfg.enabled || !cfg.simultaneousRecording) {
-		return false;
-	}
-
-	OBSCanvas canvas = main->GetPortraitCanvas();
-	if (!canvas) {
-		return false;
-	}
-
-	video_t *companionVideo = obs_canvas_get_video(canvas);
+	video_t *companionVideo = mainPath.empty() ? nullptr : ResolveCompanionVideo(main);
 	if (!companionVideo) {
-		blog(LOG_WARNING, "Companion recording skipped: companion canvas has no active video output");
 		return false;
 	}
 
@@ -699,42 +763,13 @@ bool BasicOutputHandler::StartCompanionRecording(const std::string &mainPath)
 		return false;
 	}
 
-	const char *mainOutId = fileOutput ? obs_output_get_id(fileOutput) : nullptr;
-	const char *companionOutId = "ffmpeg_muxer";
-	if (mainOutId && strcmp(mainOutId, "ffmpeg_output") != 0) {
-		companionOutId = mainOutId;
-	}
-
-	obs_encoder_t *mainVideoEnc = fileOutput ? obs_output_get_video_encoder(fileOutput) : nullptr;
-	const char *videoEncId = mainVideoEnc ? obs_encoder_get_id(mainVideoEnc) : "obs_x264";
-	OBSDataAutoRelease videoSettings = mainVideoEnc ? obs_encoder_get_settings(mainVideoEnc) : obs_data_create();
-
-	companionVideoEncoder =
-		obs_video_encoder_create(videoEncId, "companion_canvas_video_rec", videoSettings, nullptr);
-	if (!companionVideoEncoder && strcmp(videoEncId, "obs_x264") != 0) {
-		blog(LOG_WARNING, "Companion recording: encoder '%s' unavailable, falling back to obs_x264",
-		     videoEncId);
-		companionVideoEncoder =
-			obs_video_encoder_create("obs_x264", "companion_canvas_video_rec", nullptr, nullptr);
-	}
+	companionVideoEncoder = CreateCompanionVideoEncoder(fileOutput, companionVideo);
 	if (!companionVideoEncoder) {
-		blog(LOG_WARNING, "Companion recording failed: could not create video encoder");
 		return false;
 	}
-	obs_encoder_set_video(companionVideoEncoder, companionVideo);
 
-	OBSDataAutoRelease outSettings = obs_data_create();
-	obs_data_set_string(outSettings, "path", targetPath.c_str());
-	if (fileOutput) {
-		OBSDataAutoRelease mainSettings = obs_output_get_settings(fileOutput);
-		if (mainSettings) {
-			const char *muxerSettings = obs_data_get_string(mainSettings, "muxer_settings");
-			if (muxerSettings && *muxerSettings) {
-				obs_data_set_string(outSettings, "muxer_settings", muxerSettings);
-			}
-		}
-	}
-
+	const char *companionOutId = ResolveCompanionOutputId(fileOutput);
+	OBSDataAutoRelease outSettings = BuildCompanionOutputSettings(fileOutput, targetPath);
 	companionFileOutput = obs_output_create(companionOutId, "companion_canvas_file_output", outSettings, nullptr);
 	if (!companionFileOutput) {
 		blog(LOG_WARNING, "Companion recording failed: could not create output '%s'", companionOutId);
@@ -743,24 +778,7 @@ bool BasicOutputHandler::StartCompanionRecording(const std::string &mainPath)
 	}
 
 	obs_output_set_video_encoder(companionFileOutput, companionVideoEncoder);
-
-	size_t attachedAudio = 0;
-	if (fileOutput) {
-		for (size_t i = 0; i < MAX_AUDIO_MIXES; i++) {
-			obs_encoder_t *aenc = obs_output_get_audio_encoder(fileOutput, i);
-			if (aenc) {
-				obs_output_set_audio_encoder(companionFileOutput, aenc, attachedAudio++);
-			}
-		}
-	}
-	if (attachedAudio == 0) {
-		companionAudioEncoder =
-			obs_audio_encoder_create("ffmpeg_aac", "companion_canvas_audio_rec", nullptr, 0, nullptr);
-		if (companionAudioEncoder) {
-			obs_encoder_set_audio(companionAudioEncoder, obs_get_audio());
-			obs_output_set_audio_encoder(companionFileOutput, companionAudioEncoder, 0);
-		}
-	}
+	AttachCompanionAudioEncoders(fileOutput, companionFileOutput, companionAudioEncoder);
 
 	stopCompanionRecording.Connect(obs_output_get_signal_handler(companionFileOutput), "stop",
 				       OBSStopCompanionRecording, this);

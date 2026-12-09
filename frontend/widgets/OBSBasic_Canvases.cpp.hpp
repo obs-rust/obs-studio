@@ -211,6 +211,37 @@ void OBSBasic::RenderPortraitPreview(void *data, uint32_t cx, uint32_t cy)
 	gs_viewport_pop();
 }
 
+static bool BuildCompanionVideoInfo(const PortraitCanvasConfig &cfg, obs_video_info &companionOvi,
+				    CanvasOrientation &outOrient)
+{
+	obs_video_info mainOvi = {};
+	if (!obs_get_video_info(&mainOvi) || mainOvi.base_width == 0 || mainOvi.base_height == 0) {
+		return false;
+	}
+
+	CompanionCanvasDimensions dims = CompanionDimensionsFromMain(mainOvi.base_width, mainOvi.base_height,
+								     mainOvi.output_width, mainOvi.output_height, cfg);
+	outOrient = dims.orientation;
+
+	companionOvi = mainOvi;
+	companionOvi.base_width = dims.baseWidth;
+	companionOvi.base_height = dims.baseHeight;
+	companionOvi.output_width = dims.outputWidth;
+	companionOvi.output_height = dims.outputHeight;
+	return true;
+}
+
+static OBSCanvas FindExistingCompanionCanvas(const std::vector<OBS::Canvas> &canvases)
+{
+	for (const auto &existing : canvases) {
+		const char *name = obs_canvas_get_name(existing);
+		if (name && (strcmp(name, "Portrait") == 0 || strcmp(name, "Landscape") == 0)) {
+			return OBSCanvas(existing);
+		}
+	}
+	return nullptr;
+}
+
 void OBSBasic::SetPortraitCanvasEnabled(bool enabled)
 {
 	if (outputHandler && outputHandler->RecordingActive()) {
@@ -232,35 +263,16 @@ void OBSBasic::SetPortraitCanvasEnabled(bool enabled)
 		return;
 	}
 
-	obs_video_info mainOvi = {};
-	if (!obs_get_video_info(&mainOvi) || mainOvi.base_width == 0 || mainOvi.base_height == 0) {
+	obs_video_info companionOvi = {};
+	if (!BuildCompanionVideoInfo(portraitCanvasConfig, companionOvi, portraitCompanionOrientation)) {
 		UpdatePortraitCanvasDockUI();
 		return;
 	}
 
-	CompanionCanvasDimensions dims = CompanionDimensionsFromMain(mainOvi.base_width, mainOvi.base_height,
-								     mainOvi.output_width, mainOvi.output_height,
-								     portraitCanvasConfig);
-	portraitCompanionOrientation = dims.orientation;
-
-	obs_video_info companionOvi = mainOvi;
-	companionOvi.base_width = dims.baseWidth;
-	companionOvi.base_height = dims.baseHeight;
-	companionOvi.output_width = dims.outputWidth;
-	companionOvi.output_height = dims.outputHeight;
-
-	const char *targetName = CompanionCanvasName(dims.orientation);
-
+	const char *targetName = CompanionCanvasName(portraitCompanionOrientation);
 	OBSCanvas canvas = GetPortraitCanvas();
 	if (!canvas) {
-		for (const auto &existing : canvases) {
-			const char *existingName = obs_canvas_get_name(existing);
-			if (existingName &&
-			    (strcmp(existingName, "Portrait") == 0 || strcmp(existingName, "Landscape") == 0)) {
-				canvas = OBSCanvas(existing);
-				break;
-			}
-		}
+		canvas = FindExistingCompanionCanvas(canvases);
 	}
 
 	if (!canvas) {
@@ -331,23 +343,12 @@ void OBSBasic::SyncPortraitCanvasVideo()
 		return;
 	}
 
-	obs_video_info mainOvi = {};
-	if (!obs_get_video_info(&mainOvi) || mainOvi.base_width == 0 || mainOvi.base_height == 0) {
+	obs_video_info companionOvi = {};
+	if (!BuildCompanionVideoInfo(portraitCanvasConfig, companionOvi, portraitCompanionOrientation)) {
 		return;
 	}
 
-	CompanionCanvasDimensions dims = CompanionDimensionsFromMain(mainOvi.base_width, mainOvi.base_height,
-								     mainOvi.output_width, mainOvi.output_height,
-								     portraitCanvasConfig);
-	portraitCompanionOrientation = dims.orientation;
-
-	obs_video_info companionOvi = mainOvi;
-	companionOvi.base_width = dims.baseWidth;
-	companionOvi.base_height = dims.baseHeight;
-	companionOvi.output_width = dims.outputWidth;
-	companionOvi.output_height = dims.outputHeight;
-
-	obs_canvas_set_name(canvas, CompanionCanvasName(dims.orientation));
+	obs_canvas_set_name(canvas, CompanionCanvasName(portraitCompanionOrientation));
 	obs_canvas_reset_video(canvas, &companionOvi);
 	UpdatePortraitCanvasSource();
 	UpdatePortraitCanvasDockUI();
@@ -406,6 +407,20 @@ void OBSBasic::UpdatePortraitCanvasSource()
 	obs_canvas_set_channel(canvas, 0, obs_scene_get_source(portraitMirrorScene));
 }
 
+static QString FormatPortraitCanvasStatus(obs_canvas_t *canvas, CanvasOrientation orient, bool companionRecActive)
+{
+	obs_video_info ovi = {};
+	if (!canvas || !obs_canvas_get_video_info(canvas, &ovi) || ovi.base_width == 0 || ovi.base_height == 0) {
+		return QTStr("Basic.PortraitCanvas.Inactive");
+	}
+	QString text =
+		QString("%1: %2x%3").arg(QT_UTF8(CompanionCanvasName(orient))).arg(ovi.base_width).arg(ovi.base_height);
+	if (companionRecActive) {
+		text += QStringLiteral("  [REC]");
+	}
+	return text;
+}
+
 void OBSBasic::UpdatePortraitCanvasDockUI()
 {
 	const bool recActive = outputHandler && outputHandler->RecordingActive();
@@ -431,18 +446,7 @@ void OBSBasic::UpdatePortraitCanvasDockUI()
 	}
 	if (portraitInfoLabel) {
 		OBSCanvas canvas = GetPortraitCanvas();
-		obs_video_info ovi = {};
-		if (canvas && obs_canvas_get_video_info(canvas, &ovi) && ovi.base_width > 0 && ovi.base_height > 0) {
-			QString text = QString("%1: %2x%3")
-					       .arg(QT_UTF8(CompanionCanvasName(portraitCompanionOrientation)))
-					       .arg(ovi.base_width)
-					       .arg(ovi.base_height);
-			if (companionRecActive) {
-				text += QStringLiteral("  [REC]");
-			}
-			portraitInfoLabel->setText(text);
-		} else {
-			portraitInfoLabel->setText(QTStr("Basic.PortraitCanvas.Inactive"));
-		}
+		portraitInfoLabel->setText(
+			FormatPortraitCanvasStatus(canvas, portraitCompanionOrientation, companionRecActive));
 	}
 }
