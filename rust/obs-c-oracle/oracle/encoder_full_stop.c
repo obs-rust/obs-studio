@@ -246,9 +246,21 @@ struct mutant_shape {
 	bool remove_before_free;
 	bool count_cached;
 	bool outputs_unlocked_late;
+	bool free_after_outputs;
 };
 
 static FS_TLS const struct mutant_shape *current_shape;
+
+static void mutant_free(struct obs_encoder *encoder, const struct mutant_shape *m)
+{
+	if (m->remove_before_free)
+		fs_remove_connection(encoder, m->remove_with_shutdown);
+	if (!m->free_unlocked)
+		fs_lock(&encoder->callbacks_mutex);
+	FS_FREE(encoder->callbacks);
+	if (!m->free_unlocked)
+		fs_unlock(&encoder->callbacks_mutex);
+}
 
 static void mutant_full_stop(struct obs_encoder *encoder)
 {
@@ -259,6 +271,10 @@ static void mutant_full_stop(struct obs_encoder *encoder)
 	bool gpu_encode = fs_gpu(encoder);
 	if (gpu_encode && !m->no_flag && !m->flag_after_outputs)
 		fs_set_bool(&encoder->gpu_encode_failed, true);
+
+	bool frees = !gpu_encode || m->gpu_goes_on;
+	if (frees && !m->free_after_outputs && !m->raw_returns)
+		mutant_free(encoder, m);
 
 	fs_lock(&encoder->outputs_mutex);
 	size_t count = encoder->outputs.num;
@@ -295,20 +311,16 @@ static void mutant_full_stop(struct obs_encoder *encoder)
 		return;
 	}
 
-	if (m->remove_before_free)
-		fs_remove_connection(encoder, m->remove_with_shutdown);
-	if (!m->free_unlocked)
-		fs_lock(&encoder->callbacks_mutex);
-	FS_FREE(encoder->callbacks);
-	if (!m->free_unlocked)
-		fs_unlock(&encoder->callbacks_mutex);
+	/* The order before #6381: the callbacks went after the outputs. */
+	if (m->free_after_outputs)
+		mutant_free(encoder, m);
 	if (!m->remove_before_free)
 		fs_remove_connection(encoder, m->remove_with_shutdown);
 	if (m->outputs_unlocked_late)
 		fs_unlock(&encoder->outputs_mutex);
 }
 
-#define FS_MUTANTS 13
+#define FS_MUTANTS 14
 
 static const struct mutant_shape shapes[FS_MUTANTS] = {
 	{.no_flag = true},
@@ -324,6 +336,7 @@ static const struct mutant_shape shapes[FS_MUTANTS] = {
 	{.remove_before_free = true},
 	{.count_cached = true},
 	{.outputs_unlocked_late = true},
+	{.free_after_outputs = true},
 };
 
 typedef void (*full_stop_fn)(struct obs_encoder *encoder);

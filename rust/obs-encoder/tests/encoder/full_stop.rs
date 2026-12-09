@@ -1,10 +1,16 @@
 //! Tier 1 (#6293): `full_stop()` on a model encoder. Mirrors the two cases
 //! of `test_encoder_full_stop.c` (a raw encoder with started and idle
 //! outputs: each started output is force-stopped and gets one NULL packet,
-//! the idle one is passed, then the callbacks are freed and the encoder is
-//! disconnected without its shutdown), plus the texture encoder (flagged
-//! first, outputs stopped, no free or disconnect), no outputs, an output
-//! list that grows or shrinks during the walk, and every lock's order.
+//! the idle one is passed, and the encoder is disconnected without its
+//! shutdown), plus the texture encoder (flagged first, outputs stopped, no
+//! free or disconnect), no outputs, an output list that grows or shrinks
+//! during the walk, and every lock's order.
+//!
+//! A raw encoder's callbacks are freed before any output stops (#6381): a
+//! forced stop of an output that never got a packet ends its capture on a
+//! thread (#3739), and that thread's `obs_encoder_stop()` must find no
+//! callback left, or the last one shuts the encoder down while the error
+//! path disconnects it too.
 use obs_encoder::full_stop::{Encoder, full_stop};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -38,6 +44,8 @@ struct Model {
     interleaved_locked: Option<u32>,
     callbacks_locked: bool,
     callbacks: usize,
+    /// The callback count each force stop saw.
+    callbacks_at_stop: Vec<usize>,
     /// A force stop takes the stopped output off the list (the walk then
     /// passes the next one, as the C index does).
     stop_removes: bool,
@@ -90,6 +98,7 @@ impl Encoder for Model {
         assert!(self.outputs_locked);
         assert_eq!(self.interleaved_locked, None);
         self.calls.push(Call::ForceStop(output));
+        self.callbacks_at_stop.push(self.callbacks);
         if self.stop_removes {
             self.outputs.retain(|o| o.name != output);
         }
@@ -124,6 +133,7 @@ impl Encoder for Model {
     }
     fn lock_callbacks(&mut self) {
         assert!(!self.outputs_locked);
+        assert!(!self.gpu, "a texture encoder keeps its callbacks");
         assert!(!self.callbacks_locked);
         self.callbacks_locked = true;
         self.calls.push(Call::LockCallbacks);
@@ -154,35 +164,54 @@ fn stopped(name: u32) -> [Call; 4] {
     ]
 }
 
-const TAIL: [Call; 4] = [
+/// A raw encoder's callbacks go first, before the outputs mutex.
+const FREE: [Call; 4] = [
     Call::LockCallbacks,
     Call::FreeCallbacks,
     Call::UnlockCallbacks,
-    Call::RemoveConnection,
+    Call::LockOutputs,
 ];
 
 #[test]
 fn raw_encoder_stops_started_outputs_and_disconnects() {
     let mut model = Model::with(&[(1, true), (2, true), (3, false)]);
     full_stop(&mut model);
-    let mut expected = vec![Call::LockOutputs];
+    let mut expected = FREE.to_vec();
     expected.extend(stopped(1));
     expected.extend(stopped(2));
     expected.push(Call::UnlockOutputs);
-    expected.extend(TAIL);
+    expected.push(Call::RemoveConnection);
     assert_eq!(model.calls, expected);
     assert!(!model.gpu_failed);
     assert_eq!(model.callbacks, 0);
+}
+
+/// #6381: no output of a raw encoder is stopped while the encoder still has
+/// a callback.
+#[test]
+fn raw_encoder_has_no_callback_when_its_outputs_stop() {
+    let mut model = Model::with(&[(1, true), (2, true), (3, false)]);
+    full_stop(&mut model);
+    assert_eq!(model.callbacks_at_stop, vec![0, 0]);
+}
+
+/// A texture encoder keeps its callbacks: its outputs stop it.
+#[test]
+fn texture_encoder_outputs_stop_with_their_callbacks() {
+    let mut model = Model::with(&[(1, true), (2, true)]);
+    model.gpu = true;
+    full_stop(&mut model);
+    assert_eq!(model.callbacks_at_stop, vec![2, 2]);
 }
 
 #[test]
 fn idle_outputs_are_passed() {
     let mut model = Model::with(&[(1, false), (2, true), (3, false)]);
     full_stop(&mut model);
-    let mut expected = vec![Call::LockOutputs];
+    let mut expected = FREE.to_vec();
     expected.extend(stopped(2));
     expected.push(Call::UnlockOutputs);
-    expected.extend(TAIL);
+    expected.push(Call::RemoveConnection);
     assert_eq!(model.calls, expected);
 }
 
@@ -190,8 +219,9 @@ fn idle_outputs_are_passed() {
 fn no_outputs_still_disconnects() {
     let mut model = Model::with(&[]);
     full_stop(&mut model);
-    let mut expected = vec![Call::LockOutputs, Call::UnlockOutputs];
-    expected.extend(TAIL);
+    let mut expected = FREE.to_vec();
+    expected.push(Call::UnlockOutputs);
+    expected.push(Call::RemoveConnection);
     assert_eq!(model.calls, expected);
 }
 
@@ -226,11 +256,11 @@ fn shrinking_list_is_reread() {
     let mut model = Model::with(&[(1, true), (2, true), (3, true)]);
     model.stop_removes = true;
     full_stop(&mut model);
-    let mut expected = vec![Call::LockOutputs];
+    let mut expected = FREE.to_vec();
     expected.extend(stopped(1));
     expected.extend(stopped(3));
     expected.push(Call::UnlockOutputs);
-    expected.extend(TAIL);
+    expected.push(Call::RemoveConnection);
     assert_eq!(model.calls, expected);
 }
 
@@ -239,10 +269,10 @@ fn growing_list_is_reread() {
     let mut model = Model::with(&[(1, true)]);
     model.stop_appends = true;
     full_stop(&mut model);
-    let mut expected = vec![Call::LockOutputs];
+    let mut expected = FREE.to_vec();
     expected.extend(stopped(1));
     expected.extend(stopped(99));
     expected.push(Call::UnlockOutputs);
-    expected.extend(TAIL);
+    expected.push(Call::RemoveConnection);
     assert_eq!(model.calls, expected);
 }
