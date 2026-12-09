@@ -54,8 +54,8 @@ static bool resolve_hal_output_device(const char *uid, AudioDeviceID *out_id)
 	AudioObjectPropertyAddress addr = {kAudioHardwarePropertyTranslateUIDToDevice, kAudioObjectPropertyScopeGlobal,
 					   kAudioObjectPropertyElementMain};
 	UInt32 size = sizeof(*out_id);
-	OSStatus stat = AudioObjectGetPropertyData(kAudioObjectSystemObject, &addr, sizeof(cf_uid), &cf_uid, &size,
-						   out_id);
+	OSStatus stat =
+		AudioObjectGetPropertyData(kAudioObjectSystemObject, &addr, sizeof(cf_uid), &cf_uid, &size, out_id);
 	CFRelease(cf_uid);
 	return stat == noErr && *out_id != kAudioObjectUnknown;
 }

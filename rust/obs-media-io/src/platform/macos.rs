@@ -13,7 +13,9 @@
 use core::ffi::{c_int, c_void};
 use core::mem::transmute;
 
-use crate::thread_priority::{WorkgroupHost, join_audio_workgroup, ns_to_mach_abs, time_constraint};
+use crate::thread_priority::{
+    WorkgroupHost, join_audio_workgroup, ns_to_mach_abs, time_constraint,
+};
 
 const LOG_WARNING: i32 = 200;
 const LOG_INFO: i32 = 300;
@@ -70,8 +72,7 @@ type AudioObjectGetPropertyDataFn = unsafe extern "C" fn(
 
 type OsWorkgroupJoinFn =
     unsafe extern "C" fn(wg: *mut c_void, token: *mut OsWorkgroupJoinToken) -> c_int;
-type OsWorkgroupLeaveFn =
-    unsafe extern "C" fn(wg: *mut c_void, token: *mut OsWorkgroupJoinToken);
+type OsWorkgroupLeaveFn = unsafe extern "C" fn(wg: *mut c_void, token: *mut OsWorkgroupJoinToken);
 type OsReleaseFn = unsafe extern "C" fn(obj: *mut c_void);
 
 unsafe extern "C" {
@@ -98,10 +99,7 @@ impl MacosWorkgroupHost {
     fn resolve() -> Self {
         // SAFETY: `dlsym(RTLD_DEFAULT, ...)` on valid NUL-terminated C strings.
         unsafe {
-            let get_prop = libc::dlsym(
-                libc::RTLD_DEFAULT,
-                c"AudioObjectGetPropertyData".as_ptr(),
-            );
+            let get_prop = libc::dlsym(libc::RTLD_DEFAULT, c"AudioObjectGetPropertyData".as_ptr());
             let join_fn = libc::dlsym(libc::RTLD_DEFAULT, c"os_workgroup_join".as_ptr());
             let leave_fn = libc::dlsym(libc::RTLD_DEFAULT, c"os_workgroup_leave".as_ptr());
             let release_fn = libc::dlsym(libc::RTLD_DEFAULT, c"os_release".as_ptr());

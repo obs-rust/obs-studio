@@ -168,8 +168,8 @@ static void jack_output_push_audio(struct jack_output_data *data, const struct a
 	if (!data || !frames || frames->frames == 0 || !os_atomic_load_bool(&data->active))
 		return;
 
-	const unsigned int ch_count =
-		(unsigned int)data->channels > MAX_AUDIO_CHANNELS ? MAX_AUDIO_CHANNELS : (unsigned int)data->channels;
+	const unsigned int ch_count = (unsigned int)data->channels > MAX_AUDIO_CHANNELS ? MAX_AUDIO_CHANNELS
+											: (unsigned int)data->channels;
 	for (unsigned int i = 0; i < ch_count; ++i) {
 		if (frames->data[i])
 			spsc_fifo_write(&data->out_rings[i], (const float *)frames->data[i], (long)frames->frames);

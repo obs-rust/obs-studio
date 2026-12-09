@@ -179,8 +179,8 @@ static bool audio_monitor_init_wasapi(struct audio_monitor *monitor)
 
 	bool low_latency_initialized = false;
 	IAudioClient3 *client3 = NULL;
-	if (SUCCEEDED(monitor->client->lpVtbl->QueryInterface(monitor->client, &IID_IAudioClient3,
-							      (void **)&client3)) &&
+	if (SUCCEEDED(
+		    monitor->client->lpVtbl->QueryInterface(monitor->client, &IID_IAudioClient3, (void **)&client3)) &&
 	    client3) {
 		UINT32 default_period = 0;
 		UINT32 fundamental_period = 0;

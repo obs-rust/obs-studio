@@ -116,9 +116,8 @@ static void pw_capture_on_param_changed(void *userdata, uint32_t id, const struc
 	uint8_t pod_buf[512];
 	struct spa_pod_builder b = SPA_POD_BUILDER_INIT(pod_buf, (uint32_t)sizeof(pod_buf));
 	const int32_t blocks = (info.format == SPA_AUDIO_FORMAT_F32P && ch > 0) ? (int32_t)ch : 1;
-	const int32_t stride = (info.format == SPA_AUDIO_FORMAT_F32P)
-				       ? (int32_t)sizeof(float)
-				       : (int32_t)(sizeof(float) * (ch > 0 ? ch : 1u));
+	const int32_t stride = (info.format == SPA_AUDIO_FORMAT_F32P) ? (int32_t)sizeof(float)
+								      : (int32_t)(sizeof(float) * (ch > 0 ? ch : 1u));
 	const int32_t pref_size = (int32_t)cap->quantum * stride;
 	const int32_t min_size = 32 * stride;
 	const int32_t max_size = 4096 * stride;

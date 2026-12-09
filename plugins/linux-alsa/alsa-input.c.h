@@ -644,8 +644,8 @@ static bool _alsa_listen_mmap_step(struct alsa_data *data, struct obs_source_aud
 				out->data[0] = src;
 			}
 		} else {
-			const unsigned int ch_count =
-				data->channels > MAX_AUDIO_CHANNELS ? MAX_AUDIO_CHANNELS : data->channels;
+			const unsigned int ch_count = data->channels > MAX_AUDIO_CHANNELS ? MAX_AUDIO_CHANNELS
+											  : data->channels;
 			for (unsigned int ch = 0; ch < ch_count; ++ch) {
 				const size_t byte_off = (areas[ch].first + offset * areas[ch].step) / 8;
 				uint8_t *src = (uint8_t *)areas[ch].addr + byte_off;

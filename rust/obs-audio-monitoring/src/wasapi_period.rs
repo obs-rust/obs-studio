@@ -28,9 +28,7 @@ pub fn negotiate_shared_period(
     range: SharedPeriodRange,
     target_frames: Option<u32>,
 ) -> Option<u32> {
-    if range.fundamental_frames == 0
-        || range.min_frames == 0
-        || range.min_frames > range.max_frames
+    if range.fundamental_frames == 0 || range.min_frames == 0 || range.min_frames > range.max_frames
     {
         return None;
     }

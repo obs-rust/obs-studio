@@ -85,8 +85,8 @@ static int jack_process_callback(jack_nframes_t nframes, void *arg)
 		os_atomic_inc_long(&data->rt_cycle_time_errors);
 	}
 
-	const unsigned int ch_count =
-		(unsigned int)data->channels > MAX_AUDIO_CHANNELS ? MAX_AUDIO_CHANNELS : (unsigned int)data->channels;
+	const unsigned int ch_count = (unsigned int)data->channels > MAX_AUDIO_CHANNELS ? MAX_AUDIO_CHANNELS
+											: (unsigned int)data->channels;
 	long min_writable = JACK_RT_RING_CAPACITY_FRAMES;
 	for (unsigned int i = 0; i < ch_count; ++i) {
 		const long writable = spsc_fifo_writable_frames(&data->rt_rings[i]);
@@ -116,8 +116,8 @@ static void *jack_consumer_thread(void *arg)
 {
 	struct jack_data *data = (struct jack_data *)arg;
 	float planes[MAX_AUDIO_CHANNELS][JACK_RT_CHUNK_FRAMES];
-	const unsigned int ch_count =
-		(unsigned int)data->channels > MAX_AUDIO_CHANNELS ? MAX_AUDIO_CHANNELS : (unsigned int)data->channels;
+	const unsigned int ch_count = (unsigned int)data->channels > MAX_AUDIO_CHANNELS ? MAX_AUDIO_CHANNELS
+											: (unsigned int)data->channels;
 
 	os_set_thread_name("linux-jack: consumer");
 
@@ -176,8 +176,8 @@ int_fast32_t jack_init(struct jack_data *data)
 	if (data->jack_client != NULL)
 		goto good;
 
-	const unsigned int ch_count =
-		(unsigned int)data->channels > MAX_AUDIO_CHANNELS ? MAX_AUDIO_CHANNELS : (unsigned int)data->channels;
+	const unsigned int ch_count = (unsigned int)data->channels > MAX_AUDIO_CHANNELS ? MAX_AUDIO_CHANNELS
+											: (unsigned int)data->channels;
 	if (os_sem_init(&data->rt_sem, 0) != 0) {
 		blog(LOG_ERROR, "Failed to initialize JACK RT consumer semaphore");
 		goto error;
@@ -290,8 +290,8 @@ static int jack_output_process_callback(jack_nframes_t nframes, void *arg)
 	if (!data || nframes == 0)
 		return 0;
 
-	const unsigned int ch_count =
-		(unsigned int)data->channels > MAX_AUDIO_CHANNELS ? MAX_AUDIO_CHANNELS : (unsigned int)data->channels;
+	const unsigned int ch_count = (unsigned int)data->channels > MAX_AUDIO_CHANNELS ? MAX_AUDIO_CHANNELS
+											: (unsigned int)data->channels;
 	const bool active = os_atomic_load_bool(&data->active);
 
 	for (unsigned int i = 0; i < ch_count; ++i) {
@@ -314,8 +314,8 @@ int_fast32_t jack_output_init(struct jack_output_data *data)
 	if (data->jack_client != NULL)
 		goto good;
 
-	const unsigned int ch_count =
-		(unsigned int)data->channels > MAX_AUDIO_CHANNELS ? MAX_AUDIO_CHANNELS : (unsigned int)data->channels;
+	const unsigned int ch_count = (unsigned int)data->channels > MAX_AUDIO_CHANNELS ? MAX_AUDIO_CHANNELS
+											: (unsigned int)data->channels;
 	for (unsigned int i = 0; i < ch_count; ++i) {
 		if (!spsc_fifo_init(&data->out_rings[i], JACK_RT_RING_CAPACITY_FRAMES)) {
 			blog(LOG_ERROR, "Failed to initialize JACK output ring buffer %u", i);

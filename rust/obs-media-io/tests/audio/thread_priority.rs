@@ -468,9 +468,7 @@ fn audio_workgroup_handles_unavailable_or_join_failure_gracefully() {
     assert_eq!(res2.handle, None);
     assert_eq!(res2.token, None);
     assert!(
-        res2.notice
-            .as_deref()
-            .is_some_and(|n| n.contains("denied")),
+        res2.notice.as_deref().is_some_and(|n| n.contains("denied")),
         "expected failure notice, got {:?}",
         res2.notice
     );

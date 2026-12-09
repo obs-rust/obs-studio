@@ -44,9 +44,8 @@ pub fn widen_s24_3le_to_s32(src: &[u8], dst: &mut [i32]) -> usize {
     let (chunks, _) = src.as_chunks::<3>();
     let count = chunks.len().min(dst.len());
     for (out, chunk) in dst[..count].iter_mut().zip(chunks) {
-        let bits = (u32::from(chunk[0]) << 8)
-            | (u32::from(chunk[1]) << 16)
-            | (u32::from(chunk[2]) << 24);
+        let bits =
+            (u32::from(chunk[0]) << 8) | (u32::from(chunk[1]) << 16) | (u32::from(chunk[2]) << 24);
         *out = bits as i32;
     }
     count

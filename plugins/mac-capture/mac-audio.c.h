@@ -399,10 +399,12 @@ static bool coreaudio_init_buffer(struct coreaudio_data *ca)
 		UInt32 targetFrames = ca->buffer_frame_size;
 		if (AudioObjectGetPropertyData(ca->device_id, &rangeAddr, 0, NULL, &rangeSize, &range) == noErr &&
 		    range.mMinimum > 0.0 && range.mMaximum >= range.mMinimum) {
-			if ((Float64)targetFrames < range.mMinimum)
+			if ((Float64)targetFrames < range.mMinimum) {
 				targetFrames = (UInt32)range.mMinimum;
-			if ((Float64)targetFrames > range.mMaximum)
+			}
+			if ((Float64)targetFrames > range.mMaximum) {
 				targetFrames = (UInt32)range.mMaximum;
+			}
 		}
 		AudioObjectPropertyAddress sizeAddr = {kAudioDevicePropertyBufferFrameSize,
 						       kAudioObjectPropertyScopeGlobal,
@@ -488,20 +490,24 @@ static void *coreaudio_consumer_thread(void *arg)
 	os_set_thread_name("mac-capture: coreaudio consumer");
 
 	while (os_atomic_load_bool(&ca->rt_running)) {
-		if (ca->rt_sem)
+		if (ca->rt_sem) {
 			os_sem_wait(ca->rt_sem);
-		if (!os_atomic_load_bool(&ca->rt_running))
+		}
+		if (!os_atomic_load_bool(&ca->rt_running)) {
 			break;
+		}
 
 		for (;;) {
 			long min_readable = COREAUDIO_RT_CHUNK_FRAMES;
 			for (uint32_t i = 0; i < ch; ++i) {
 				const long r = spsc_fifo_readable_frames(&ca->rt_rings[i]);
-				if (r < min_readable)
+				if (r < min_readable) {
 					min_readable = r;
+				}
 			}
-			if (min_readable <= 0)
+			if (min_readable <= 0) {
 				break;
+			}
 
 			struct obs_source_audio audio;
 			memset(&audio, 0, sizeof(audio));
@@ -543,12 +549,14 @@ static bool coreaudio_rt_ring_start(struct coreaudio_data *ca)
 
 	const uint32_t ch = (ca->buf_list->mNumberBuffers > MAX_AUDIO_CHANNELS) ? MAX_AUDIO_CHANNELS
 										: ca->buf_list->mNumberBuffers;
-	if (os_sem_init(&ca->rt_sem, 0) != 0)
+	if (os_sem_init(&ca->rt_sem, 0) != 0) {
 		return false;
+	}
 
 	for (uint32_t i = 0; i < ch; ++i) {
-		if (!spsc_fifo_init(&ca->rt_rings[i], COREAUDIO_RT_RING_CAPACITY_FRAMES))
+		if (!spsc_fifo_init(&ca->rt_rings[i], COREAUDIO_RT_RING_CAPACITY_FRAMES)) {
 			return false;
+		}
 	}
 
 	ca->rt_channels = ch;
@@ -571,8 +579,9 @@ static void coreaudio_rt_ring_stop(struct coreaudio_data *ca)
 {
 	os_atomic_set_bool(&ca->rt_running, false);
 	if (ca->consumer_started) {
-		if (ca->rt_sem)
+		if (ca->rt_sem) {
 			os_sem_post(ca->rt_sem);
+		}
 		pthread_join(ca->consumer_thread, NULL);
 		ca->consumer_started = false;
 	}
@@ -608,20 +617,23 @@ static OSStatus input_callback(void *data, AudioUnitRenderActionFlags *action_fl
 		long min_writable = COREAUDIO_RT_RING_CAPACITY_FRAMES;
 		for (uint32_t i = 0; i < ch; ++i) {
 			const long w = spsc_fifo_writable_frames(&ca->rt_rings[i]);
-			if (w < min_writable)
+			if (w < min_writable) {
 				min_writable = w;
+			}
 		}
 		if ((long)frames > min_writable) {
 			os_atomic_inc_long(&ca->rt_overruns);
 		} else {
 			for (uint32_t i = 0; i < ch; ++i) {
 				const float *src = (const float *)ca->buf_list->mBuffers[i].mData;
-				if (src)
+				if (src) {
 					spsc_fifo_write(&ca->rt_rings[i], src, (long)frames);
+				}
 			}
 			__atomic_store_n(&ca->rt_last_timestamp, ts_ns, __ATOMIC_RELEASE);
-			if (ca->rt_sem)
+			if (ca->rt_sem) {
 				os_sem_post(ca->rt_sem);
+			}
 		}
 		UNUSED_PARAMETER(ignored_buffers);
 		return noErr;

@@ -544,11 +544,11 @@ void WASAPISource::Update(obs_data_t *settings)
 {
 	UpdateParams params = BuildUpdateParams(settings);
 
-	const bool should_restart = (sourceType == SourceType::ProcessOutput)
-					    ? ((priority != params.priority) || (window_class != params.window_class) ||
-					       (title != params.title) || (executable != params.executable))
-					    : ((device_id.compare(params.device_id) != 0) ||
-					       (useExclusiveMode != params.useExclusiveMode));
+	const bool should_restart =
+		(sourceType == SourceType::ProcessOutput)
+			? ((priority != params.priority) || (window_class != params.window_class) ||
+			   (title != params.title) || (executable != params.executable))
+			: ((device_id.compare(params.device_id) != 0) || (useExclusiveMode != params.useExclusiveMode));
 
 	UpdateSettings(std::move(params));
 	LogSettings();
@@ -562,11 +562,11 @@ void WASAPISource::OnWindowChanged(obs_data_t *settings)
 {
 	UpdateParams params = BuildUpdateParams(settings);
 
-	const bool should_restart = (sourceType == SourceType::ProcessOutput)
-					    ? ((priority != params.priority) || (window_class != params.window_class) ||
-					       (title != params.title) || (executable != params.executable))
-					    : ((device_id.compare(params.device_id) != 0) ||
-					       (useExclusiveMode != params.useExclusiveMode));
+	const bool should_restart =
+		(sourceType == SourceType::ProcessOutput)
+			? ((priority != params.priority) || (window_class != params.window_class) ||
+			   (title != params.title) || (executable != params.executable))
+			: ((device_id.compare(params.device_id) != 0) || (useExclusiveMode != params.useExclusiveMode));
 
 	UpdateSettings(std::move(params));
 
