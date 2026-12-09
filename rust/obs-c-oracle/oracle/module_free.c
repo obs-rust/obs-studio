@@ -322,8 +322,7 @@ bool oracle_module_free_run(mfree_fn candidate, const struct mfree_case *c, stru
 	mfree_core = NULL;
 
 	out->enabled_after_len = mfree_walk(core->first_module, mods, c->count, victim, out->enabled_after);
-	out->disabled_after_len =
-		mfree_walk(core->first_disabled_module, mods, c->count, victim, out->disabled_after);
+	out->disabled_after_len = mfree_walk(core->first_disabled_module, mods, c->count, victim, out->disabled_after);
 
 	for (size_t i = 0; i < f->track_count; i++) {
 		struct mfree_track *t = &f->tracks[i];

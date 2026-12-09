@@ -77,6 +77,46 @@ pub enum List {
 
 /// `free_module`.
 pub fn free_module<E: ModuleFreeEnv>(env: &mut E, module: Option<E::Module>) {
-    let _ = (env, module);
-    todo!("#6361 GREEN")
+    let Some(module) = module else {
+        return;
+    };
+
+    if env.has_library(module) {
+        if env.has_free_locale(module) {
+            env.free_locale(module);
+        }
+        // There is no real reason to close the dynamic library, and closing
+        // it sometimes causes issues, so it stays open.
+        if env.loaded(module) && env.has_unload(module) {
+            env.unload(module);
+        }
+    }
+
+    // The load state alone names the list the module is on.
+    let enabled = env.enabled(module);
+    let mut cursor = env.first(enabled);
+    while let Some(node) = cursor {
+        let next = env.next(node);
+        if next == Some(module) {
+            let after = env.next(module);
+            env.set_next(node, after);
+            break;
+        }
+        cursor = next;
+    }
+    if env.first(enabled) == Some(module) {
+        let after = env.next(module);
+        env.set_first(enabled, after);
+    }
+
+    for path in [Path::Name, Path::Binary, Path::Data] {
+        env.release_path(module, path);
+    }
+    for list in [List::Sources, List::Outputs, List::Encoders, List::Services] {
+        env.release_list(module, list);
+    }
+    if env.has_metadata(module) {
+        env.release_metadata(module);
+    }
+    env.release(module);
 }

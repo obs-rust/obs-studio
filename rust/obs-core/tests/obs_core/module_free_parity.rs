@@ -69,8 +69,11 @@ struct Report {
 type FreeFn = unsafe extern "C" fn(*mut c_void);
 
 unsafe extern "C" {
-    fn oracle_module_free_run(candidate: Option<FreeFn>, case: *const Case, out: *mut Outcome)
-    -> bool;
+    fn oracle_module_free_run(
+        candidate: Option<FreeFn>,
+        case: *const Case,
+        out: *mut Outcome,
+    ) -> bool;
 }
 
 fn lock() -> MutexGuard<'static, ()> {
