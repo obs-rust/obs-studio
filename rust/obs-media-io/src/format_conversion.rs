@@ -8,6 +8,12 @@
 //! wrapping included, and each loop keeps the C's order of reads and writes,
 //! which decides the result where output rows overlap.
 //!
+//! On x86_64 the three `decompress_*` conversions run one output row at a
+//! time through runtime-dispatched AVX2 kernels in `src/platform/`, with the
+//! scalar row for the tail and for hosts without AVX2. The C for those three
+//! is scalar, so the Rust path is faster there; every other conversion stays
+//! scalar.
+//!
 //! The planes are [`Source`]s and [`Sink`]s addressed by byte offset. Byte
 //! slices implement both and panic on an out-of-bounds access, where the C
 //! reads or writes out of bounds; the C ABI shims implement them over raw
@@ -425,19 +431,30 @@ pub fn decompress_420<S, D>(
             continue;
         }
 
-        // One output row at a time; the row kernel picks the SIMD path or
-        // this row's scalar body. The C interleaves the two rows' stores,
-        // so output rows that overlap differ when a linesize is short.
+        // One output row at a time through the platform row kernel. The C
+        // interleaves the two rows' stores, so they only land the same way
+        // when the rows do not overlap; a shorter `out_linesize` keeps the
+        // C's per-pair order.
         let width_d2 = width_d2 as usize;
         let luma0 = lum.bytes(lum0, width_d2 * 2);
         let luma1 = lum.bytes(lum1, width_d2 * 2);
         let u_row = u.bytes(chroma0, width_d2);
         let v_row = v.bytes(chroma1, width_d2);
 
-        let row = output.bytes_mut(output0, width_d2 * 8);
-        crate::platform::decompress_420_row(luma0, u_row, v_row, row, width_d2);
-        let row = output.bytes_mut(output1, width_d2 * 8);
-        crate::platform::decompress_420_row(luma1, u_row, v_row, row, width_d2);
+        if out_linesize as usize >= width_d2 * 8 {
+            let row = output.bytes_mut(output0, width_d2 * 8);
+            crate::platform::decompress_420_row(luma0, u_row, v_row, row, width_d2);
+            let row = output.bytes_mut(output1, width_d2 * 8);
+            crate::platform::decompress_420_row(luma1, u_row, v_row, row, width_d2);
+        } else {
+            for x in 0..width_d2 {
+                let out = u32::from(u_row[x]) << 8 | u32::from(v_row[x]);
+                output.write_u32(output0 + 8 * x, u32::from(luma0[2 * x]) << 16 | out);
+                output.write_u32(output0 + 8 * x + 4, u32::from(luma0[2 * x + 1]) << 16 | out);
+                output.write_u32(output1 + 8 * x, u32::from(luma1[2 * x]) << 16 | out);
+                output.write_u32(output1 + 8 * x + 4, u32::from(luma1[2 * x + 1]) << 16 | out);
+            }
+        }
     }
 }
 
@@ -474,11 +491,23 @@ pub fn decompress_nv12<S, D>(
         let luma1 = lum.bytes(lum1, width_d2 * 2);
         let uv_row = uv.bytes(chroma, width_d2 * 2);
 
-        // As `decompress_420`: whole rows are written one at a time.
-        let row = output.bytes_mut(output0, width_d2 * 8);
-        crate::platform::decompress_nv12_row(luma0, uv_row, row, width_d2);
-        let row = output.bytes_mut(output1, width_d2 * 8);
-        crate::platform::decompress_nv12_row(luma1, uv_row, row, width_d2);
+        // As `decompress_420`: whole rows through the row kernel unless a
+        // short `out_linesize` overlaps them, where the C's per-pair order
+        // decides the result.
+        if out_linesize as usize >= width_d2 * 8 {
+            let row = output.bytes_mut(output0, width_d2 * 8);
+            crate::platform::decompress_nv12_row(luma0, uv_row, row, width_d2);
+            let row = output.bytes_mut(output1, width_d2 * 8);
+            crate::platform::decompress_nv12_row(luma1, uv_row, row, width_d2);
+        } else {
+            for x in 0..width_d2 {
+                let out = u32::from(u16::from_ne_bytes([uv_row[2 * x], uv_row[2 * x + 1]])) << 8;
+                output.write_u32(output0 + 8 * x, u32::from(luma0[2 * x]) | out);
+                output.write_u32(output0 + 8 * x + 4, u32::from(luma0[2 * x + 1]) | out);
+                output.write_u32(output1 + 8 * x, u32::from(luma1[2 * x]) | out);
+                output.write_u32(output1 + 8 * x + 4, u32::from(luma1[2 * x + 1]) | out);
+            }
+        }
     }
 }
 
