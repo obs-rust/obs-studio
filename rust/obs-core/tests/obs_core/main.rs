@@ -155,6 +155,8 @@ mod module_name_lookups;
 mod module_name_lookups_parity;
 mod module_names;
 mod module_names_parity;
+mod module_open;
+mod module_open_parity;
 mod module_paths;
 mod module_paths_parity;
 mod module_post_load_parity;

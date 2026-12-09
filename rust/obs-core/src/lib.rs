@@ -189,6 +189,7 @@ pub mod module_locale_getters;
 pub mod module_metadata;
 pub mod module_name_lookups;
 pub mod module_names;
+pub mod module_open;
 pub mod module_paths;
 pub mod module_post_load;
 pub mod module_register_copy;

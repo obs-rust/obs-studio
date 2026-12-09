@@ -42,6 +42,7 @@
     "test/cmocka/module-free-link-support.c",
     "test/cmocka/module-load-core-link-support.c",
     "test/cmocka/module-load-plugins-link-support.c",
+    "test/cmocka/module-open-link-support.c",
     "test/cmocka/module-register-encoder-link-support.c",
     "test/cmocka/module-register-output-link-support.c",
     "test/cmocka/module-register-service-link-support.c",
