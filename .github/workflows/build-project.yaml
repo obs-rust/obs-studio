@@ -535,7 +535,7 @@ jobs:
       # step below to `soldr rustup` without adding this, and both app builds
       # then died with `command not found: soldr` (#2699).
       - name: Set Up soldr 🦀
-        uses: zackees/setup-soldr@4e3a44497eb88880af87296957204db23452c2fe # merge of forge-ci/setup-soldr#729: reuse warm node-local Actions cache layers
+        uses: zackees/setup-soldr@9c2ae3f77c49e12dba1e9b6d22692ba38496473e # merge of forge-ci/setup-soldr#677: runner-aware zstd-level
         with:
           job-status: ${{ job.status }}
           # One scope for every caller (push.yaml, ci.yml), so PRs replay
@@ -1516,7 +1516,7 @@ jobs:
       # step below to `soldr rustup` without adding this, and both app builds
       # then died with `The term 'soldr' is not recognized` (#2699).
       - name: Set Up soldr 🦀
-        uses: zackees/setup-soldr@4e3a44497eb88880af87296957204db23452c2fe # merge of forge-ci/setup-soldr#729: reuse warm node-local Actions cache layers
+        uses: zackees/setup-soldr@9c2ae3f77c49e12dba1e9b6d22692ba38496473e # merge of forge-ci/setup-soldr#677: runner-aware zstd-level
         with:
           job-status: ${{ job.status }}
           # One scope for every caller (push.yaml, ci.yml), so PRs replay
@@ -1853,7 +1853,7 @@ jobs:
       # merge-group runs restore. Local act/act2 saves stay enabled.
       - name: Set Up soldr 🦀
         id: setup-soldr
-        uses: zackees/setup-soldr@4e3a44497eb88880af87296957204db23452c2fe # merge of forge-ci/setup-soldr#729: reuse warm node-local Actions cache layers
+        uses: zackees/setup-soldr@9c2ae3f77c49e12dba1e9b6d22692ba38496473e # merge of forge-ci/setup-soldr#677: runner-aware zstd-level
         with:
           job-status: ${{ job.status }}
           # One scope for every caller (push.yaml, ci.yml), so PRs replay
@@ -1978,6 +1978,7 @@ jobs:
           packages=("$APT_ARCHIVES"/*.deb)
           echo "apt archive retained packages: ${#packages[@]}"
           if [ "${#packages[@]}" -gt 0 ]; then du -ch "${packages[@]}" | tail -1; fi
+          ccache --set-config=compression_level="${ZSTD_CLEVEL:-1}"
           ccache --max-size=250M
           ccache --zero-stats
           cmake -S . -B "${RUNNER_TEMP}/targets" -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo \
@@ -2188,7 +2189,7 @@ jobs:
         run: git submodule update --init --depth 1 deps/libdshowcapture/src
 
       - name: Set Up soldr 🦀
-        uses: zackees/setup-soldr@4e3a44497eb88880af87296957204db23452c2fe # merge of forge-ci/setup-soldr#729: reuse warm node-local Actions cache layers
+        uses: zackees/setup-soldr@9c2ae3f77c49e12dba1e9b6d22692ba38496473e # merge of forge-ci/setup-soldr#677: runner-aware zstd-level
         with:
           job-status: ${{ job.status }}
           verdict-scope: build-project
@@ -2292,7 +2293,7 @@ jobs:
           clean: ${{ steps.compiled-seed.outputs.clean != 'false' }}
 
       - name: Set Up soldr 🦀
-        uses: zackees/setup-soldr@4e3a44497eb88880af87296957204db23452c2fe # merge of forge-ci/setup-soldr#729: reuse warm node-local Actions cache layers
+        uses: zackees/setup-soldr@9c2ae3f77c49e12dba1e9b6d22692ba38496473e # merge of forge-ci/setup-soldr#677: runner-aware zstd-level
         with:
           job-status: ${{ job.status }}
           # One scope for every caller (push.yaml, ci.yml), so PRs replay
@@ -2401,7 +2402,7 @@ jobs:
           persist-credentials: false
 
       - name: Set Up soldr 🦀
-        uses: zackees/setup-soldr@4e3a44497eb88880af87296957204db23452c2fe # merge of forge-ci/setup-soldr#729: reuse warm node-local Actions cache layers
+        uses: zackees/setup-soldr@9c2ae3f77c49e12dba1e9b6d22692ba38496473e # merge of forge-ci/setup-soldr#677: runner-aware zstd-level
         with:
           job-status: ${{ job.status }}
           # Same scope and layer as rust-cross-lint, so it replays master's cache.
@@ -2456,7 +2457,7 @@ jobs:
           persist-credentials: false
 
       - name: Set Up soldr 🦀
-        uses: zackees/setup-soldr@4e3a44497eb88880af87296957204db23452c2fe # merge of forge-ci/setup-soldr#729: reuse warm node-local Actions cache layers
+        uses: zackees/setup-soldr@9c2ae3f77c49e12dba1e9b6d22692ba38496473e # merge of forge-ci/setup-soldr#677: runner-aware zstd-level
         with:
           job-status: ${{ job.status }}
           # Same scope and layer as rust-windows-link, so it replays its cache.
@@ -2535,7 +2536,7 @@ jobs:
         run: git submodule update --init --depth 1 plugins/obs-websocket
 
       - name: Set Up soldr 🦀
-        uses: zackees/setup-soldr@4e3a44497eb88880af87296957204db23452c2fe # merge of forge-ci/setup-soldr#729: reuse warm node-local Actions cache layers
+        uses: zackees/setup-soldr@9c2ae3f77c49e12dba1e9b6d22692ba38496473e # merge of forge-ci/setup-soldr#677: runner-aware zstd-level
         with:
           job-status: ${{ job.status }}
           # Same scope and layer as rust-cross-lint, so it replays master's cache.
@@ -2593,7 +2594,7 @@ jobs:
           persist-credentials: false
 
       - name: Set Up soldr 🦀
-        uses: zackees/setup-soldr@4e3a44497eb88880af87296957204db23452c2fe # merge of forge-ci/setup-soldr#729: reuse warm node-local Actions cache layers
+        uses: zackees/setup-soldr@9c2ae3f77c49e12dba1e9b6d22692ba38496473e # merge of forge-ci/setup-soldr#677: runner-aware zstd-level
         with:
           job-status: ${{ job.status }}
           verdict-scope: build-project
@@ -2666,7 +2667,7 @@ jobs:
           clean: ${{ steps.compiled-seed.outputs.clean != 'false' }}
 
       - name: Set Up soldr 🦀
-        uses: zackees/setup-soldr@4e3a44497eb88880af87296957204db23452c2fe # merge of forge-ci/setup-soldr#729: reuse warm node-local Actions cache layers
+        uses: zackees/setup-soldr@9c2ae3f77c49e12dba1e9b6d22692ba38496473e # merge of forge-ci/setup-soldr#677: runner-aware zstd-level
         with:
           job-status: ${{ job.status }}
           # One scope for every caller (push.yaml, ci.yml), so PRs replay
@@ -2750,7 +2751,7 @@ jobs:
           fi
 
       - name: Set Up soldr 🦀
-        uses: zackees/setup-soldr@4e3a44497eb88880af87296957204db23452c2fe # merge of forge-ci/setup-soldr#729: reuse warm node-local Actions cache layers
+        uses: zackees/setup-soldr@9c2ae3f77c49e12dba1e9b6d22692ba38496473e # merge of forge-ci/setup-soldr#677: runner-aware zstd-level
         with:
           job-status: ${{ job.status }}
           verdict-scope: build-project
@@ -2953,7 +2954,7 @@ jobs:
       # merge-group runs restore. Local act/act2 saves stay enabled.
       - name: Set Up soldr 🦀
         id: setup-soldr
-        uses: zackees/setup-soldr@4e3a44497eb88880af87296957204db23452c2fe # merge of forge-ci/setup-soldr#729: reuse warm node-local Actions cache layers
+        uses: zackees/setup-soldr@9c2ae3f77c49e12dba1e9b6d22692ba38496473e # merge of forge-ci/setup-soldr#677: runner-aware zstd-level
         with:
           job-status: ${{ job.status }}
           # One scope for every caller (push.yaml, ci.yml), so PRs replay
@@ -3387,7 +3388,7 @@ jobs:
       # the shims put soldr's cargo/rustc (rust-toolchain.toml) on PATH.
       - name: Set Up soldr 🦀
         id: setup-soldr
-        uses: zackees/setup-soldr@4e3a44497eb88880af87296957204db23452c2fe # merge of forge-ci/setup-soldr#729: reuse warm node-local Actions cache layers
+        uses: zackees/setup-soldr@9c2ae3f77c49e12dba1e9b6d22692ba38496473e # merge of forge-ci/setup-soldr#677: runner-aware zstd-level
         with:
           job-status: ${{ job.status }}
           # One scope for every caller (push.yaml, ci.yml), so PRs replay
@@ -3675,7 +3676,7 @@ jobs:
         if: steps.shared-tier2.outputs.used != 'true'
         run: |
           mkdir -p "$OBS_TIER2_TEST_BUILD"
-          if ! tar --zstd -xf "$RUNNER_TEMP/tier2-pack/tier2-tree.tar.zst" -C "$OBS_TIER2_TEST_BUILD"; then
+          if ! tar -xf "$RUNNER_TEMP/tier2-pack/tier2-tree.tar.zst" -C "$OBS_TIER2_TEST_BUILD"; then
             df -h "$OBS_TIER2_TEST_BUILD"
             echo "::error::Tier 2 tree extraction failed. Check the tar error and available scratch capacity."
             exit 1
@@ -3905,6 +3906,7 @@ jobs:
         id: qt-cache-epoch
         run: |
           echo "epoch=$(date +%s)" >> "$GITHUB_OUTPUT"
+          ccache --set-config=compression_level="${ZSTD_CLEVEL:-1}"
           ccache --max-size="$CCACHE_MAXSIZE"
           ccache --zero-stats
           ccache --version | head -1
@@ -3997,7 +3999,7 @@ jobs:
           uv run --no-project ci/macos_test_workspace.py place --source "${GITHUB_WORKSPACE}" --destination "${COMMON_PARENT}/src"
 
       - name: Set Up soldr 🦀
-        uses: zackees/setup-soldr@4e3a44497eb88880af87296957204db23452c2fe # merge of forge-ci/setup-soldr#729: reuse warm node-local Actions cache layers
+        uses: zackees/setup-soldr@9c2ae3f77c49e12dba1e9b6d22692ba38496473e # merge of forge-ci/setup-soldr#677: runner-aware zstd-level
         with:
           job-status: ${{ job.status }}
           # Cross-release archives and Corrosion use separate target trees (#5224).
@@ -4172,7 +4174,7 @@ jobs:
       # Production hybrid libobs builds Rust ports through Corrosion; shims select
       # pinned soldr. Native C/C++ caches remain separate from the Rust bypass.
       - name: Set Up soldr 🦀
-        uses: zackees/setup-soldr@4e3a44497eb88880af87296957204db23452c2fe # merge of forge-ci/setup-soldr#729: reuse warm node-local Actions cache layers
+        uses: zackees/setup-soldr@9c2ae3f77c49e12dba1e9b6d22692ba38496473e # merge of forge-ci/setup-soldr#677: runner-aware zstd-level
         with:
           job-status: ${{ job.status }}
           # One scope for every caller (push.yaml, ci.yml), so PRs replay
@@ -4347,7 +4349,7 @@ jobs:
       # Production hybrid libobs builds Rust ports through Corrosion; shims select
       # pinned soldr. Native C/C++ caches remain separate from the Rust bypass.
       - name: Set Up soldr 🦀
-        uses: zackees/setup-soldr@4e3a44497eb88880af87296957204db23452c2fe # merge of forge-ci/setup-soldr#729: reuse warm node-local Actions cache layers
+        uses: zackees/setup-soldr@9c2ae3f77c49e12dba1e9b6d22692ba38496473e # merge of forge-ci/setup-soldr#677: runner-aware zstd-level
         with:
           job-status: ${{ job.status }}
           # One scope for every caller (push.yaml, ci.yml), so PRs replay

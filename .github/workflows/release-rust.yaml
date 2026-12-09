@@ -255,7 +255,7 @@ jobs:
 
       # Corrosion runs cargo inside the CMake build; same soldr as build-project.yaml.
       - name: Set up soldr 🦀
-        uses: zackees/setup-soldr@4e3a44497eb88880af87296957204db23452c2fe # merge of forge-ci/setup-soldr#729: reuse warm node-local Actions cache layers
+        uses: zackees/setup-soldr@9c2ae3f77c49e12dba1e9b6d22692ba38496473e # merge of forge-ci/setup-soldr#677: runner-aware zstd-level
         with:
           job-status: ${{ job.status }}
           version: 0.9.65
