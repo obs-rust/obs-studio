@@ -1,0 +1,5 @@
+# obs-context-table-names.c: source init and destroy, canvas create and
+# destroy and a canvas's own source list call them inside libobs; declared
+# in obs-internal.h without EXPORT, so the shims stay hidden.
+obs_context_data_insert_name
+obs_context_data_remove_name
