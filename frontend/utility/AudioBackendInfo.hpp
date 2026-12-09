@@ -124,7 +124,7 @@ inline std::vector<Entry> AvailableBackends(const char *defaultInputId)
 inline std::string ResolveInputSource(const char *configuredBackend, const char *defaultInputId,
 				      std::string *outDeviceProp = nullptr)
 {
-	const std::string fallback = (defaultInputId && *defaultInputId) ? defaultInputId : "";
+	std::string fallback = (defaultInputId && *defaultInputId) ? defaultInputId : "";
 	const std::vector<Entry> backends = AvailableBackends(fallback.c_str());
 	if (configuredBackend && *configuredBackend && std::strcmp(configuredBackend, "default") != 0) {
 		for (const Entry &entry : backends) {
@@ -182,6 +182,60 @@ inline std::string GetConfiguredBackend()
 	return ConfiguredBackendStorage();
 }
 
+inline std::string FormatSampleRate()
+{
+	struct obs_audio_info oai = {};
+	if (!obs_get_audio_info(&oai) || oai.samples_per_sec == 0) {
+		return {};
+	}
+	if (oai.samples_per_sec % 1000 == 0) {
+		return std::to_string(oai.samples_per_sec / 1000) + " kHz";
+	}
+	char buf[32];
+	std::snprintf(buf, sizeof(buf), "%.1f kHz", static_cast<double>(oai.samples_per_sec) / 1000.0);
+	return buf;
+}
+
+inline std::string FormatDisplayText(const std::string &primary, const std::string &rateText, bool mixEnabled,
+				     bool mirroredVm)
+{
+	std::string out = primary;
+	std::string tags;
+	if (!rateText.empty()) {
+		tags = rateText;
+	}
+	if (mixEnabled) {
+		if (!tags.empty()) {
+			tags += ", ";
+		}
+		tags += mirroredVm ? "Mirrored VM" : "Bip-Buffer";
+	}
+	if (!tags.empty()) {
+		out += " (" + tags + ")";
+	}
+	return out;
+}
+
+inline std::string FormatDetailText(const std::string &resolvedSource, bool asioLoaded, bool mixEnabled,
+				    bool mirroredVm)
+{
+	std::string detail = "Primary input source: " + resolvedSource;
+	if (asioLoaded) {
+		detail += "\nASIO plugin: loaded (asio_input / asio_output)";
+	}
+	if (mixEnabled) {
+		detail += mirroredVm ? "\nMonitoring mix: active (Mirrored VM zero-copy ring)"
+				     : "\nMonitoring mix: active (Bip-Buffer ring)";
+	}
+	const char *monName = nullptr;
+	const char *monId = nullptr;
+	obs_get_audio_monitoring_device(&monName, &monId);
+	if (monName && *monName) {
+		detail += std::string("\nMonitoring device: ") + monName;
+	}
+	return detail;
+}
+
 inline Summary QuerySummary(const char *configuredBackend, const char *defaultInputId)
 {
 	const std::string fallbackCfg = GetConfiguredBackend();
@@ -196,57 +250,13 @@ inline Summary QuerySummary(const char *configuredBackend, const char *defaultIn
 		primary += " + ASIO";
 	}
 
-	struct obs_audio_info oai = {};
-	std::string rateText;
-	if (obs_get_audio_info(&oai) && oai.samples_per_sec > 0) {
-		if (oai.samples_per_sec % 1000 == 0) {
-			rateText = std::to_string(oai.samples_per_sec / 1000) + " kHz";
-		} else {
-			char buf[32];
-			std::snprintf(buf, sizeof(buf), "%.1f kHz", static_cast<double>(oai.samples_per_sec) / 1000.0);
-			rateText = buf;
-		}
-	}
-
+	const std::string rateText = FormatSampleRate();
 	const std::string mixJson = QueryMonitoringMixJson();
 	const bool mixEnabled = mixJson.find("\"enabled\":true") != std::string::npos;
 	const bool mirroredVm = mixJson.find("\"ring_backing\":\"mirrored_vm\"") != std::string::npos;
 
-	s.displayText = primary;
-	std::vector<std::string> tags;
-	if (!rateText.empty()) {
-		tags.push_back(rateText);
-	}
-	if (mixEnabled) {
-		tags.push_back(mirroredVm ? "Mirrored VM" : "Bip-Buffer");
-	}
-	if (!tags.empty()) {
-		s.displayText += " (";
-		for (size_t i = 0; i < tags.size(); ++i) {
-			if (i > 0) {
-				s.displayText += ", ";
-			}
-			s.displayText += tags[i];
-		}
-		s.displayText += ")";
-	}
-
-	s.detailText = "Primary input source: " + resolvedSource;
-	if (asioLoaded) {
-		s.detailText += "\nASIO plugin: loaded (asio_input / asio_output)";
-	}
-	if (mixEnabled) {
-		s.detailText += mirroredVm ? "\nMonitoring mix: active (Mirrored VM zero-copy ring)"
-					   : "\nMonitoring mix: active (Bip-Buffer ring)";
-	}
-
-	const char *monName = nullptr;
-	const char *monId = nullptr;
-	obs_get_audio_monitoring_device(&monName, &monId);
-	if (monName && *monName) {
-		s.detailText += std::string("\nMonitoring device: ") + monName;
-	}
-
+	s.displayText = FormatDisplayText(primary, rateText, mixEnabled, mirroredVm);
+	s.detailText = FormatDetailText(resolvedSource, asioLoaded, mixEnabled, mirroredVm);
 	s.json = std::string("{\"backend\":\"") + s.backendId + "\",\"input_source\":\"" + resolvedSource +
 		 "\",\"display\":\"" + s.displayText + "\",\"asio_loaded\":" + (asioLoaded ? "true" : "false") +
 		 ",\"monitoring_mix\":" + (mixJson.empty() ? "null" : mixJson) + "}";

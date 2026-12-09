@@ -14,7 +14,7 @@ use core::arch::aarch64::{
     vdupq_n_f32, vdupq_n_f64, vget_high_f32, vget_low_f32, vget_low_s32, vld1_s16, vld1q_f32,
     vld1q_s32, vmaxq_f32, vmaxq_f64, vminq_f32, vminq_f64, vmovl_s16, vmovl_s32, vmovn_s32,
     vmovn_s64, vmulq_f32, vmulq_f64, vreinterpretq_f32_u32, vreinterpretq_f64_u64,
-    vreinterpretq_u32_f32, vreinterpretq_u64_f64, vshrq_n_s32, vst1_s16, vst1q_f32, vst1q_s32,
+    vreinterpretq_u32_f32, vreinterpretq_u64_f64, vst1_s16, vst1q_f32, vst1q_s32,
 };
 
 const G16: f32 = 1.0 / 32_768.0;
@@ -288,8 +288,6 @@ pub(crate) fn f32_to_int32_lsb24(src: &[f32], dst: &mut [u8]) {
         for i in 0..chunks {
             let vf = clamp_f32_neon(vld1q_f32(sp.add(i * 4)), lo, hi);
             let v32 = vcvtq_s32_f32(vmulq_f32(vf, scale));
-            // Keep 24-bit signed range cleanly in lower 24 bits (already clamped to ±MAX24).
-            let _ = vshrq_n_s32::<0>(v32);
             vst1q_s32(dp.add(i * 16).cast::<i32>(), v32);
         }
     }
