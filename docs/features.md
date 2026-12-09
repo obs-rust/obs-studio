@@ -438,7 +438,20 @@ not get a line.
   virtual-memory ring buffers (`memfd_create`/`mach_vm_remap`/`VirtualAlloc2`
   with Bip-Buffer fallback), wait-free triple buffers, sub-256-frame
   clock-driven monitoring mix, AArch64 NEON SIMD, Windows ASIO hardware-clock
-  PLL, and MMCSS `Pro Audio` scheduling. *Windows, Linux, macOS*, pending merge.
+  PLL, and MMCSS `Pro Audio` scheduling. *Windows, Linux, macOS*.
+  Issue [#6353](https://github.com/obs-rust/obs-studio/issues/6353), PR
+  [#6360](https://github.com/obs-rust/obs-studio/pull/6360).
+
+- **Cross-platform ultra-low-latency platform audio backends.** Windows WASAPI
+  `IAudioClient3` low-latency shared streams and opt-in Exclusive Mode; Linux
+  RT-safe lock-free JACK2 input/output (`raw_audio_monitoring`), ALSA `mmap`
+  capture with fused `S24_3LE` widening, native PipeWire `SPA_DATA_MemFd`
+  zero-copy audio capture/output, and unified Linux `monitoring-mix`; macOS
+  CoreAudio HAL zero-copy monitoring (`AudioDeviceCreateIOProcID`), RT-safe
+  `mac-capture` audio with configurable buffer sizes (32–256 frames) and
+  Aggregate Device channel offsets, and Apple Silicon `os_workgroup_t` thread
+  membership, all surfaced in the Audio Backend selector, Stats, Performance
+  page, and `get_audio_backend_info`. *Windows, Linux, macOS*, pending merge.
   Issue [#6353](https://github.com/obs-rust/obs-studio/issues/6353).
   The supported packages use the Rust VST3 host and scanner. VST3 remains
   optional for SDK-free builds and is disabled with the C libobs rollback
