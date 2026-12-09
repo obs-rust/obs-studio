@@ -79,6 +79,7 @@
 #define OBS_MODULE_TYPE_RULES_HAS_ENCODE_TEXTURE2 (1 << 12)
 #define OBS_MODULE_TYPE_RULES_HAS_GET_FRAME_SIZE (1 << 13)
 #define OBS_MODULE_TYPE_RULES_HAS_GET_PROTOCOL (1 << 14)
+#define OBS_MODULE_TYPE_RULES_HAS_RAW_AUDIO_MONITORING (1 << 15)
 
 /* The first rule a type breaks. NO_ENCODE_TEXTURE: neither encode_texture
  * nor encode_texture2. */

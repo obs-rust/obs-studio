@@ -48,6 +48,8 @@ void obs_source_destroy_defer_monitor_destroy(obs_source_t *source);
 void obs_source_destroy_defer_monitor_destroy(obs_source_t *source)
 {
 	audio_monitor_destroy(source->monitor);
+	if (obs->audio.monitoring_mix && source->monitoring_mix_source)
+		monitoring_mix_remove_source(obs->audio.monitoring_mix, source->monitoring_mix_source);
 }
 
 void obs_source_destroy_defer_unregister_push_to_talk(obs_source_t *source);

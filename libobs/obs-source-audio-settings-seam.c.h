@@ -219,10 +219,14 @@ void obs_source_audio_settings_seam_signal_audio_monitoring(obs_source_t *source
 void obs_source_audio_settings_seam_monitor_create(obs_source_t *source)
 {
 	source->monitor = audio_monitor_create(source);
+	if (obs->audio.monitoring_mix)
+		monitoring_mix_add_source(source);
 }
 
 void obs_source_audio_settings_seam_monitor_destroy(obs_source_t *source)
 {
 	audio_monitor_destroy(source->monitor);
 	source->monitor = NULL;
+	if (obs->audio.monitoring_mix && source->monitoring_mix_source)
+		monitoring_mix_remove_source(obs->audio.monitoring_mix, source->monitoring_mix_source);
 }

@@ -23,9 +23,9 @@ use obs_core::module_type_rules::{
     Broken, CAP_PASS_TEXTURE, CAP_SCALING, Callbacks, ENCODER_AUDIO, ENCODER_VIDEO, HAS_CREATE,
     HAS_DESTROY, HAS_ENCODE, HAS_ENCODE_TEXTURE, HAS_ENCODE_TEXTURE2, HAS_ENCODED_PACKET,
     HAS_GET_FRAME_SIZE, HAS_GET_NAME, HAS_GET_PROTOCOL, HAS_PROTOCOLS, HAS_RAW_AUDIO,
-    HAS_RAW_AUDIO2, HAS_RAW_VIDEO, HAS_START, HAS_STOP, OUTPUT_AUDIO, OUTPUT_ENCODED,
-    OUTPUT_MULTI_TRACK, OUTPUT_SERVICE, OUTPUT_VIDEO, encoder_check, output_check, protocol_listed,
-    service_check,
+    HAS_RAW_AUDIO_MONITORING, HAS_RAW_AUDIO2, HAS_RAW_VIDEO, HAS_START, HAS_STOP, OUTPUT_AUDIO,
+    OUTPUT_ENCODED, OUTPUT_MULTI_TRACK, OUTPUT_SERVICE, OUTPUT_VIDEO, encoder_check, output_check,
+    protocol_listed, service_check,
 };
 use proptest::prelude::*;
 
@@ -386,8 +386,9 @@ mod output_off {
     pub const FREE_TYPE_DATA: usize = 136;
     pub const RAW_AUDIO2: usize = 176;
     pub const PROTOCOLS: usize = 184;
+    pub const RAW_AUDIO_MONITORING: usize = 192;
     /// `sizeof(struct obs_output_info)`.
-    pub const SIZE: usize = 192;
+    pub const SIZE: usize = 200;
 }
 
 /// `offsetof(struct obs_encoder_info, ...)` on 64-bit targets.
@@ -458,7 +459,8 @@ const OUTPUT_CBS: u32 = HAS_GET_NAME
     | HAS_ENCODED_PACKET
     | HAS_RAW_VIDEO
     | HAS_RAW_AUDIO
-    | HAS_RAW_AUDIO2;
+    | HAS_RAW_AUDIO2
+    | HAS_RAW_AUDIO_MONITORING;
 const ENCODER_CBS: u32 = HAS_GET_NAME
     | HAS_CREATE
     | HAS_DESTROY
@@ -629,6 +631,7 @@ impl Registry {
                 (HAS_RAW_VIDEO, output_off::RAW_VIDEO),
                 (HAS_RAW_AUDIO, output_off::RAW_AUDIO),
                 (HAS_RAW_AUDIO2, output_off::RAW_AUDIO2),
+                (HAS_RAW_AUDIO_MONITORING, output_off::RAW_AUDIO_MONITORING),
             ],
             Kind::Encoder => &[
                 (HAS_GET_NAME, encoder_off::GET_NAME),
@@ -921,7 +924,7 @@ fn output_required_callbacks() {
             "raw_video",
         ),
         (
-            HAS_RAW_AUDIO,
+            HAS_RAW_AUDIO | HAS_RAW_AUDIO_MONITORING,
             OUT_V | OUT_A,
             "mtr_out_no_raw_audio",
             "raw_audio",
@@ -1387,7 +1390,10 @@ fn service() {
 fn callbacks_from_bits() {
     assert_eq!(Callbacks::from_bits(0), Callbacks::default());
     let all = Callbacks::from_bits(u32::MAX);
-    assert_eq!(all, Callbacks::from_bits(ALL_CBS));
+    assert_eq!(
+        all,
+        Callbacks::from_bits(ALL_CBS | HAS_RAW_AUDIO_MONITORING)
+    );
     for (i, (bit, _)) in CBS.iter().enumerate() {
         assert_eq!(*bit, 1 << i);
         let one = Callbacks::from_bits(*bit);
@@ -1411,8 +1417,11 @@ fn callbacks_from_bits() {
         for (j, s) in set.iter().enumerate() {
             assert_eq!(*s, i == j, "bit {i} field {j}");
         }
+        assert!(!one.raw_audio_monitoring);
     }
-    assert_eq!(Callbacks::from_bits(0xFFFF_8000), Callbacks::default());
+    let mon = Callbacks::from_bits(HAS_RAW_AUDIO_MONITORING);
+    assert!(mon.raw_audio_monitoring);
+    assert_eq!(Callbacks::from_bits(0xFFFF_0000), Callbacks::default());
 }
 
 #[test]
@@ -1452,6 +1461,7 @@ fn lacks(bits: u32, broken: Broken) -> bool {
     match broken {
         Broken::TextureScaling => true,
         Broken::NoEncodeTexture => bits & (HAS_ENCODE_TEXTURE | HAS_ENCODE_TEXTURE2) == 0,
+        Broken::NoRawAudio => bits & (HAS_RAW_AUDIO | HAS_RAW_AUDIO_MONITORING) == 0,
         other => CBS.iter().any(|(b, br)| *br == other && bits & b == 0),
     }
 }
@@ -1522,4 +1532,11 @@ proptest! {
         let want = list.contains(&protocol);
         prop_assert_eq!(protocol_listed(&protocol, list.iter().map(Vec::as_slice)), want);
     }
+}
+
+#[test]
+fn output_accepts_raw_audio_monitoring_without_raw_audio() {
+    let base = HAS_GET_NAME | HAS_CREATE | HAS_DESTROY | HAS_START | HAS_STOP;
+    assert_eq!(out(OUT_A, base | HAS_RAW_AUDIO_MONITORING), Ok(()));
+    assert_eq!(out(OUT_A, base), Err(Broken::NoRawAudio));
 }

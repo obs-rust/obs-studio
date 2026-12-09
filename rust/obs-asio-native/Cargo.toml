@@ -1,0 +1,20 @@
+[package]
+autotests = false
+name = "obs-asio-native"
+version = "0.1.0"
+description = "Native staticlib archive for the OBS ASIO host"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[lib]
+name = "obs_asio"
+test = false
+crate-type = ["staticlib"]
+
+[dependencies]
+obs-asio-core = { package = "obs-asio", path = "../obs-asio" }

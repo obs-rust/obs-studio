@@ -455,4 +455,5 @@ int obs_key_to_virtual_key(obs_key_t key)
 #include "libobs/obs-host/noop/graphics-thread.hpp"
 #include "libobs/obs-host/noop/module-paths.hpp"
 #include "libobs/obs-host/noop/module-symbols.hpp"
+#include "libobs/obs-host/noop/monitoring-mix.hpp"
 #include "libobs/obs-host/noop/shared-texture.hpp"

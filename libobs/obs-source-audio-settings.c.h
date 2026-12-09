@@ -179,10 +179,14 @@ void obs_source_set_monitoring_enabled(obs_source_t *source, bool enabled)
 	switch (obs_source_monitoring_monitor(was_on, enabled)) {
 	case OBS_SOURCE_MONITORING_MONITOR_CREATE:
 		source->monitor = audio_monitor_create(source);
+		if (obs->audio.monitoring_mix)
+			monitoring_mix_add_source(source);
 		break;
 	case OBS_SOURCE_MONITORING_MONITOR_DESTROY:
 		audio_monitor_destroy(source->monitor);
 		source->monitor = NULL;
+		if (obs->audio.monitoring_mix && source->monitoring_mix_source)
+			monitoring_mix_remove_source(obs->audio.monitoring_mix, source->monitoring_mix_source);
 		break;
 	case OBS_SOURCE_MONITORING_MONITOR_KEEP:
 		break;

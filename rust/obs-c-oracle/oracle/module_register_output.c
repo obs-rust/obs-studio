@@ -45,6 +45,7 @@
 #define MRO_RAW_AUDIO2 (1u << 9)
 #define MRO_UPDATE (1u << 10)
 #define MRO_GET_CONGESTION (1u << 11)
+#define MRO_RAW_AUDIO_MONITORING (1u << 12)
 
 struct oracle_mro_case {
 	uint8_t preregistered; /* how many types are registered first */
@@ -218,6 +219,11 @@ static void mro_raw_audio2(void *data, size_t idx, struct audio_data *frames)
 	(void)idx;
 	(void)frames;
 }
+static void mro_raw_audio_monitoring(void *data, struct audio_data *frames)
+{
+	(void)data;
+	(void)frames;
+}
 
 void oracle_obs_register_output_s(const struct obs_output_info *info, size_t size);
 
@@ -254,6 +260,7 @@ static void mro_fill(struct obs_output_info *info, const struct oracle_mro_case 
 	info->raw_video = (c->callbacks & MRO_RAW_VIDEO) ? mro_raw_video : NULL;
 	info->raw_audio = (c->callbacks & MRO_RAW_AUDIO) ? mro_raw_audio : NULL;
 	info->raw_audio2 = (c->callbacks & MRO_RAW_AUDIO2) ? mro_raw_audio2 : NULL;
+	info->raw_audio_monitoring = (c->callbacks & MRO_RAW_AUDIO_MONITORING) ? mro_raw_audio_monitoring : NULL;
 	info->update = (c->callbacks & MRO_UPDATE) ? mro_update : NULL;
 	info->get_congestion = (c->callbacks & MRO_GET_CONGESTION) ? mro_get_congestion : NULL;
 	info->type_data = c->has_type_data ? (void *)(uintptr_t)c : NULL;

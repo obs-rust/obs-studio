@@ -16,6 +16,8 @@
 #define obs oracle_audio_settings_obs
 #define audio_monitor_create oracle_audio_settings_monitor_create
 #define audio_monitor_destroy oracle_audio_settings_monitor_destroy
+#define monitoring_mix_add_source oracle_audio_settings_mmix_add
+#define monitoring_mix_remove_source oracle_audio_settings_mmix_remove
 
 #define obs_source_set_volume oracle_obs_source_set_volume
 #define obs_source_get_volume oracle_obs_source_get_volume
@@ -54,6 +56,18 @@
 
 /* libobs has this one in obs.c, under its own name. The tests never free it. */
 struct obs_core *obs;
+
+struct monitoring_mix_source *monitoring_mix_add_source(obs_source_t *source)
+{
+	UNUSED_PARAMETER(source);
+	return NULL;
+}
+
+void monitoring_mix_remove_source(struct monitoring_mix_data *mix_data, struct monitoring_mix_source *mix_source)
+{
+	UNUSED_PARAMETER(mix_data);
+	UNUSED_PARAMETER(mix_source);
+}
 
 struct settings_context {
 	char log[16384];

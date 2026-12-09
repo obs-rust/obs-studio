@@ -1,0 +1,162 @@
+//! C ABI shims for the Rust low-latency monitoring mix engine
+//! (`libobs/audio-monitoring/monitoring-mix.c.h`, #6350).
+//!
+//! Hidden inside `libobs` (`libobs/cmake/rust-hidden.d/obs-audio-monitoring-monitoring_mix.txt`).
+
+use core::slice;
+
+use crate::monitoring_mix::{
+    MAX_AUDIO_CHANNELS, MonitoringMixSource, SourceAudioTiming, clamp_planes,
+};
+
+/// Opaque C handle owning one [`MonitoringMixSource`].
+pub struct MonitoringMixSourceHandle(MonitoringMixSource);
+
+/// Allocates a new Rust monitoring-mix source with per-channel SPSC FIFOs.
+#[unsafe(no_mangle)]
+pub extern "C" fn obs_monitoring_mix_source_create(
+    sample_rate: u32,
+    channels: u32,
+    source_has_video: bool,
+) -> *mut MonitoringMixSourceHandle {
+    let Some(source) = MonitoringMixSource::new(sample_rate, channels as usize, source_has_video)
+    else {
+        return core::ptr::null_mut();
+    };
+    Box::into_raw(Box::new(MonitoringMixSourceHandle(source)))
+}
+
+/// Frees a Rust monitoring-mix source created by [`obs_monitoring_mix_source_create`].
+///
+/// # Safety
+/// `handle` must be null or a pointer returned by [`obs_monitoring_mix_source_create`]
+/// that is no longer accessed from any producer or consumer thread.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn obs_monitoring_mix_source_destroy(handle: *mut MonitoringMixSourceHandle) {
+    if !handle.is_null() {
+        // SAFETY: caller guarantees exclusive ownership on teardown.
+        drop(unsafe { Box::from_raw(handle) });
+    }
+}
+
+/// Pushes planar `f32` audio frames into `handle` from the source audio callback thread.
+///
+/// # Safety
+/// - `handle` must be a valid pointer from [`obs_monitoring_mix_source_create`].
+/// - `planes` must point to at least `channels` non-null pointers, each valid for `frames` `f32`s.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn obs_monitoring_mix_source_push(
+    handle: *const MonitoringMixSourceHandle,
+    planes: *const *const f32,
+    channels: u32,
+    frames: u32,
+    timestamp: u64,
+    now_ns: u64,
+    last_frame_ts: u64,
+    sync_offset: i64,
+    decouple_audio: bool,
+) {
+    let ch_count = channels as usize;
+    let frame_count = frames as usize;
+    if handle.is_null()
+        || planes.is_null()
+        || ch_count == 0
+        || ch_count > MAX_AUDIO_CHANNELS
+        || frame_count == 0
+    {
+        return;
+    }
+
+    // SAFETY: caller guarantees `handle` is live for the duration of the callback.
+    let source = unsafe { &(*handle).0 };
+    // SAFETY: caller guarantees `planes` has `ch_count` entries.
+    let plane_ptrs = unsafe { slice::from_raw_parts(planes, ch_count) };
+    let mut slices: [&[f32]; MAX_AUDIO_CHANNELS] = [&[]; MAX_AUDIO_CHANNELS];
+    for (i, &ptr) in plane_ptrs.iter().enumerate() {
+        if ptr.is_null() {
+            return;
+        }
+        // SAFETY: caller guarantees each channel plane has `frame_count` readable `f32` samples.
+        slices[i] = unsafe { slice::from_raw_parts(ptr, frame_count) };
+    }
+
+    source.push_audio(
+        &slices[..ch_count],
+        SourceAudioTiming {
+            timestamp,
+            now_ns,
+            last_frame_ts,
+            sync_offset,
+            decouple_audio,
+        },
+    );
+}
+
+/// Mixes up to `max_frames` from `handle` into `mix_planes` scaled by `volume`.
+/// Returns the number of frames mixed (`0..=max_frames`).
+///
+/// # Safety
+/// - `handle` must be live for the duration of the call.
+/// - `mix_planes` must point to `channels` non-null mutable pointers, each valid for `max_frames` `f32`s.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn obs_monitoring_mix_source_mix(
+    handle: *const MonitoringMixSourceHandle,
+    mix_planes: *const *mut f32,
+    channels: u32,
+    max_frames: u32,
+    volume: f32,
+) -> u32 {
+    let ch_count = channels as usize;
+    let max_f = max_frames as usize;
+    if handle.is_null()
+        || mix_planes.is_null()
+        || ch_count == 0
+        || ch_count > MAX_AUDIO_CHANNELS
+        || max_f == 0
+    {
+        return 0;
+    }
+
+    // SAFETY: caller guarantees `handle` is live while `sources_mutex` is held.
+    let source = unsafe { &(*handle).0 };
+    // SAFETY: caller guarantees `mix_planes` has `ch_count` non-aliasing mutable buffers.
+    let ptrs = unsafe { slice::from_raw_parts(mix_planes, ch_count) };
+    let mut slices: [&mut [f32]; MAX_AUDIO_CHANNELS] = Default::default();
+    for (slot, &ptr) in slices[..ch_count].iter_mut().zip(ptrs.iter()) {
+        if ptr.is_null() {
+            return 0;
+        }
+        // SAFETY: caller guarantees each plane is uniquely owned for `max_f` floats.
+        *slot = unsafe { slice::from_raw_parts_mut(ptr, max_f) };
+    }
+
+    source.mix_into(max_f, volume, &mut slices[..ch_count]) as u32
+}
+
+/// Clamps `mix_planes[0..channels][0..frames]` to `[-1.0, 1.0]` with NaN -> `0.0`.
+///
+/// # Safety
+/// `mix_planes` must point to `channels` non-null mutable pointers valid for `frames` `f32`s.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn obs_monitoring_mix_clamp(
+    mix_planes: *const *mut f32,
+    channels: u32,
+    frames: u32,
+) {
+    let ch_count = channels as usize;
+    let frame_count = frames as usize;
+    if mix_planes.is_null() || ch_count == 0 || ch_count > MAX_AUDIO_CHANNELS || frame_count == 0 {
+        return;
+    }
+    // SAFETY: caller guarantees `mix_planes` has `ch_count` non-aliasing mutable buffers.
+    let ptrs = unsafe { slice::from_raw_parts(mix_planes, ch_count) };
+    let mut slices: [&mut [f32]; MAX_AUDIO_CHANNELS] = Default::default();
+    for (slot, &ptr) in slices[..ch_count].iter_mut().zip(ptrs.iter()) {
+        if ptr.is_null() {
+            return;
+        }
+        // SAFETY: caller guarantees each plane is uniquely owned for `frame_count` floats.
+        *slot = unsafe { slice::from_raw_parts_mut(ptr, frame_count) };
+    }
+    clamp_planes(&mut slices[..ch_count], ch_count, frame_count);
+}

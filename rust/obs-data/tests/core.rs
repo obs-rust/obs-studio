@@ -1,5 +1,7 @@
 //! Shared category test executable.
 
+#[path = "../../obs-asio/tests/asio/main.rs"]
+mod asio;
 #[path = "../../obs-audio-controls/tests/audio_controls/main.rs"]
 mod audio_controls;
 #[path = "../../obs-audio-monitoring/tests/audio_monitoring/main.rs"]

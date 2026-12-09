@@ -88,6 +88,7 @@ void obs_register_output_s(const struct obs_output_info *info, size_t size)
 	has_val(struct obs_output_info, raw_video, RAW_VIDEO);
 	has_val(struct obs_output_info, raw_audio, RAW_AUDIO);
 	has_val(struct obs_output_info, raw_audio2, RAW_AUDIO2);
+	has_val(struct obs_output_info, raw_audio_monitoring, RAW_AUDIO_MONITORING);
 
 	err = obs_module_type_rules_output_check(info->flags, callbacks);
 	switch (err) {

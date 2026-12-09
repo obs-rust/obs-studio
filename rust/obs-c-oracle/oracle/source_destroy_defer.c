@@ -258,6 +258,12 @@ static void sdd_monitor_destroy(struct audio_monitor *monitor)
 	sdd_call("M", monitor);
 }
 
+static void sdd_mmix_remove(struct monitoring_mix_data *mix_data, struct monitoring_mix_source *mix_source)
+{
+	(void)mix_data;
+	(void)mix_source;
+}
+
 static void sdd_hotkey(const char *name, size_t id)
 {
 	sdd_put(name);
@@ -364,6 +370,7 @@ static void sdd_context_data_free(struct obs_context_data *context)
 #define obs_source_dosignal sdd_dosignal
 #define blog sdd_blog
 #define audio_monitor_destroy sdd_monitor_destroy
+#define monitoring_mix_remove_source sdd_mmix_remove
 #define obs_hotkey_unregister sdd_hotkey_unregister
 #define obs_hotkey_pair_unregister sdd_hotkey_pair_unregister
 #define obs_source_frame_destroy sdd_frame_destroy
@@ -389,6 +396,7 @@ void oracle_obs_source_destroy_defer(struct obs_source *source);
 #undef obs_source_dosignal
 #undef blog
 #undef audio_monitor_destroy
+#undef monitoring_mix_remove_source
 #undef obs_hotkey_unregister
 #undef obs_hotkey_pair_unregister
 #undef obs_source_frame_destroy

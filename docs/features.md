@@ -419,6 +419,15 @@ not get a line.
   open with their saved settings. *Windows x64, macOS, Linux x86-64/X11*,
   pending merge. Issue [#5532](https://github.com/obs-rust/obs-studio/issues/5532),
   PR [#5540](https://github.com/obs-rust/obs-studio/pull/5540).
+
+- **Native ASIO audio input, output, and low-latency monitoring mix.** Capture
+  individual channels from ASIO audio interfaces as `ASIO Input` sources
+  (`asio_input`, preserving compatibility with third-party `obs-asio` scenes)
+  and route regular audio tracks or a dedicated low-latency monitoring mix to
+  ASIO outputs through Tools > ASIO Output, backed by SIMD sample conversion,
+  active-channel input masking, and cache-line-padded lock-free ring buffers in
+  Rust. *Windows*, pending merge. Issue
+  [#6350](https://github.com/obs-rust/obs-studio/issues/6350).
   The supported packages use the Rust VST3 host and scanner. VST3 remains
   optional for SDK-free builds and is disabled with the C libobs rollback
   backend. With no installed VST3 effects, the filter may briefly show that

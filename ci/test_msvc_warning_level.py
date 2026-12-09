@@ -61,6 +61,7 @@ HELPERS = ROOT / "cmake" / "windows" / "helpers.cmake"
 # break) or disabling C4201 for every C++ target.
 C4201_TARGETS = {
     "aja-output-ui": "plugins/aja-output-ui/CMakeLists.txt",
+    "asio-output-ui": "plugins/asio-output-ui/CMakeLists.txt",
     "coreaudio-encoder": "plugins/coreaudio-encoder/CMakeLists.txt",
     "decklink": "plugins/decklink/CMakeLists.txt",
     "decklink-output-ui": "plugins/decklink-output-ui/CMakeLists.txt",
