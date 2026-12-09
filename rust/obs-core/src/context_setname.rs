@@ -55,8 +55,14 @@ pub trait RenameHost {
 /// `obs_context_data_setname`: under the rename-cache mutex, keep the old
 /// name in the rename cache and take a copy of `name`.
 pub fn setname<H: RenameHost>(host: &mut H, context: H::Context, name: Option<H::Requested>) {
-    let _ = (host, context, name);
-    todo!("obs_context_data_setname")
+    let rename_mutex = host.rename_mutex(context);
+
+    host.lock(rename_mutex);
+    if host.has_name(context) {
+        host.cache_name(context);
+    }
+    host.assign_dup(context, name);
+    host.unlock(rename_mutex);
 }
 
 /// What [`setname_ht`] did.
@@ -78,6 +84,32 @@ pub fn setname_ht<H: RenameHost>(
     name: Option<H::Requested>,
     table: H::Table,
 ) -> Renamed {
-    let _ = (host, context, name, table);
-    todo!("obs_context_data_setname_ht")
+    let Some(table_mutex) = host.table_mutex(context) else {
+        return Renamed::Broken;
+    };
+    let rename_mutex = host.rename_mutex(context);
+
+    host.lock(table_mutex);
+    host.lock(rename_mutex);
+
+    host.delete(table, context);
+    if host.has_name(context) {
+        host.cache_name(context);
+    }
+
+    // A NULL name takes the unnamed name, as an empty one does, without
+    // asking whether it is taken.
+    match name.and_then(|name| host.deduplicate(table, name).map(|new| (name, new))) {
+        Some((name, new_name)) => {
+            host.warn_duplicate(name, new_name);
+            host.assign(context, new_name);
+        }
+        None => host.assign_dup(context, name),
+    }
+
+    host.add(table, context);
+
+    host.unlock(rename_mutex);
+    host.unlock(table_mutex);
+    Renamed::Renamed
 }

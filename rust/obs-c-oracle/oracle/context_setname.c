@@ -22,7 +22,8 @@
  * pair, already ported, does), then appends the table: each entry in
  * next-link order with its name, the count, each context's stored mutex,
  * name and rename cache and, for a context in the table, whether its name
- * finds it. The probe runs a case with the original or with a candidate and
+ * finds it (a listed context a plain rename left without a name is not
+ * looked up). The probe runs a case with the original or with a candidate and
  * returns the trace, so two runs compare as strings.
  *
  * A step that would break the C's contract (a table rename of a context not
@@ -328,7 +329,7 @@ static void cs_summary(struct cs_fixture *f)
 		for (size_t n = 0; n < context->rename_cache.num; n++)
 			cs_text(context->rename_cache.array[n]);
 		cs_event(']');
-		if (f->listed[i]) {
+		if (f->listed[i] && context->name) {
 			struct obs_context_data *found = NULL;
 			HASH_FIND_STR(head, context->name, found);
 			cs_event(found == context ? 'y' : 'n');
