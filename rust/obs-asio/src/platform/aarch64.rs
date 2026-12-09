@@ -27,17 +27,22 @@ const MAX32: f64 = 2_147_483_647.0;
 
 #[inline(always)]
 unsafe fn clamp_f32_neon(x: float32x4_t, lo: float32x4_t, hi: float32x4_t) -> float32x4_t {
-    // Branchless NaN -> 0.0: `vceqq_f32(x, x)` is all-1s for non-NaN and 0 for NaN.
-    let ord = vceqq_f32(x, x);
-    let clean = vreinterpretq_f32_u32(vandq_u32(vreinterpretq_u32_f32(x), ord));
-    vminq_f32(vmaxq_f32(clean, lo), hi)
+    // SAFETY: NEON is baseline on AArch64; `vceqq_f32(x, x)` zeroes NaN lanes branchlessly.
+    unsafe {
+        let ord = vceqq_f32(x, x);
+        let clean = vreinterpretq_f32_u32(vandq_u32(vreinterpretq_u32_f32(x), ord));
+        vminq_f32(vmaxq_f32(clean, lo), hi)
+    }
 }
 
 #[inline(always)]
 unsafe fn clamp_f64_neon(x: float64x2_t, lo: float64x2_t, hi: float64x2_t) -> float64x2_t {
-    let ord = vceqq_f64(x, x);
-    let clean = vreinterpretq_f64_u64(vandq_u64(vreinterpretq_u64_f64(x), ord));
-    vminq_f64(vmaxq_f64(clean, lo), hi)
+    // SAFETY: NEON is baseline on AArch64; `vceqq_f64(x, x)` zeroes NaN lanes branchlessly.
+    unsafe {
+        let ord = vceqq_f64(x, x);
+        let clean = vreinterpretq_f64_u64(vandq_u64(vreinterpretq_u64_f64(x), ord));
+        vminq_f64(vmaxq_f64(clean, lo), hi)
+    }
 }
 
 pub(crate) fn int16_lsb_to_f32(src: &[u8], dst: &mut [f32]) {

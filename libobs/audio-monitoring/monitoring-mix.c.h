@@ -180,7 +180,7 @@ uint32_t monitoring_mix_get_period_frames(const struct monitoring_mix_data *mix_
 	if (!mix_data) {
 		return 0;
 	}
-	return (uint32_t)os_atomic_load_long((volatile long *)&mix_data->block_size);
+	return (uint32_t)os_atomic_load_long(&mix_data->block_size);
 }
 
 uint32_t monitoring_mix_pull(struct monitoring_mix_data *mix_data, uint32_t requested_frames)

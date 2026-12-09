@@ -117,9 +117,9 @@ fn resolve_placeholder_apis() -> Option<(VirtualAlloc2Fn, MapViewOfFile3Fn)> {
         return None;
     }
     // SAFETY: `module` is a live loaded DLL handle and both names are NUL-terminated ASCII.
-    let va2 = unsafe { GetProcAddress(module, b"VirtualAlloc2\0".as_ptr()) };
+    let va2 = unsafe { GetProcAddress(module, c"VirtualAlloc2".as_ptr().cast::<u8>()) };
     // SAFETY: see above.
-    let mv3 = unsafe { GetProcAddress(module, b"MapViewOfFile3\0".as_ptr()) };
+    let mv3 = unsafe { GetProcAddress(module, c"MapViewOfFile3".as_ptr().cast::<u8>()) };
     if va2.is_null() || mv3.is_null() {
         return None;
     }
@@ -128,6 +128,69 @@ fn resolve_placeholder_apis() -> Option<(VirtualAlloc2Fn, MapViewOfFile3Fn)> {
     // SAFETY: see above.
     let mv3_fn: MapViewOfFile3Fn = unsafe { core::mem::transmute(mv3) };
     Some((va2_fn, mv3_fn))
+}
+
+unsafe fn map_adjacent_views(
+    map_view_of_file3: MapViewOfFile3Fn,
+    section: *mut c_void,
+    placeholder1: *mut c_void,
+    placeholder2: *mut c_void,
+    bytes: usize,
+) -> bool {
+    // SAFETY: `section` has size `bytes` and `placeholder1` is a `bytes` placeholder.
+    let view1 = unsafe {
+        map_view_of_file3(
+            section,
+            ptr::null_mut(),
+            placeholder1,
+            0,
+            bytes,
+            MEM_REPLACE_PLACEHOLDER,
+            PAGE_READWRITE,
+            ptr::null_mut(),
+            0,
+        )
+    };
+    if view1 != placeholder1 {
+        // SAFETY: clean up section and placeholders on failure.
+        unsafe {
+            if !view1.is_null() {
+                UnmapViewOfFile(view1);
+            } else {
+                VirtualFree(placeholder1, 0, MEM_RELEASE);
+            }
+            VirtualFree(placeholder2, 0, MEM_RELEASE);
+        }
+        return false;
+    }
+
+    // SAFETY: `placeholder2` is a `bytes` placeholder immediately following `view1`.
+    let view2 = unsafe {
+        map_view_of_file3(
+            section,
+            ptr::null_mut(),
+            placeholder2,
+            0,
+            bytes,
+            MEM_REPLACE_PLACEHOLDER,
+            PAGE_READWRITE,
+            ptr::null_mut(),
+            0,
+        )
+    };
+    if view2 != placeholder2 {
+        // SAFETY: clean up view1 and placeholder2 on failure.
+        unsafe {
+            if !view2.is_null() {
+                UnmapViewOfFile(view2);
+            } else {
+                VirtualFree(placeholder2, 0, MEM_RELEASE);
+            }
+            UnmapViewOfFile(view1);
+        }
+        return false;
+    }
+    true
 }
 
 impl MirroredMapping {
@@ -206,70 +269,28 @@ impl MirroredMapping {
             return None;
         }
 
-        // 4. Replace first placeholder with first view.
-        // SAFETY: `section` has size `bytes` and `placeholder1` is a `bytes` placeholder.
-        let view1 = unsafe {
-            map_view_of_file3(
+        // 4. Replace both placeholders with adjacent views of the same section.
+        // SAFETY: `section` and both split placeholders are live and sized to `bytes`.
+        if !unsafe {
+            map_adjacent_views(
+                map_view_of_file3,
                 section,
-                ptr::null_mut(),
                 placeholder1,
-                0,
-                bytes,
-                MEM_REPLACE_PLACEHOLDER,
-                PAGE_READWRITE,
-                ptr::null_mut(),
-                0,
-            )
-        };
-        if view1 != placeholder1 {
-            // SAFETY: clean up section and placeholders on failure.
-            unsafe {
-                if !view1.is_null() {
-                    UnmapViewOfFile(view1);
-                } else {
-                    VirtualFree(placeholder1, 0, MEM_RELEASE);
-                }
-                VirtualFree(placeholder2, 0, MEM_RELEASE);
-                CloseHandle(section);
-            }
-            return None;
-        }
-
-        // 5. Replace second placeholder with adjacent second view of the same section.
-        // SAFETY: `placeholder2` is a `bytes` placeholder immediately following `view1`.
-        let view2 = unsafe {
-            map_view_of_file3(
-                section,
-                ptr::null_mut(),
                 placeholder2,
-                0,
                 bytes,
-                MEM_REPLACE_PLACEHOLDER,
-                PAGE_READWRITE,
-                ptr::null_mut(),
-                0,
             )
-        };
-        if view2 != placeholder2 {
-            // SAFETY: clean up view1, placeholder2, and section on failure.
-            unsafe {
-                if !view2.is_null() {
-                    UnmapViewOfFile(view2);
-                } else {
-                    VirtualFree(placeholder2, 0, MEM_RELEASE);
-                }
-                UnmapViewOfFile(view1);
-                CloseHandle(section);
-            }
+        } {
+            // SAFETY: close section on view mapping failure.
+            unsafe { CloseHandle(section) };
             return None;
         }
 
-        // 6. Best-effort physical RAM pinning via `VirtualLock` (gracefully degrades if quota refuses).
-        // SAFETY: `view1` is mapped read/write for `bytes`.
-        let pinned = unsafe { VirtualLock(view1, bytes) } != 0;
+        // 5. Best-effort physical RAM pinning via `VirtualLock` (gracefully degrades if quota refuses).
+        // SAFETY: `placeholder1` is now mapped read/write for `bytes`.
+        let pinned = unsafe { VirtualLock(placeholder1, bytes) } != 0;
 
         Some(Self {
-            ptr: view1.cast::<f32>(),
+            ptr: placeholder1.cast::<f32>(),
             frames,
             bytes,
             section,
