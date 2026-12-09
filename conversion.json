@@ -2,16 +2,16 @@
   "app": {
     "by_dir": {
       "frontend": 84609,
-      "libobs": 118450,
-      "plugins": 153132,
+      "libobs": 119068,
+      "plugins": 153417,
       "shared": 16002
     },
-    "percent": 20.03,
-    "ported_lines": 74533,
-    "total_lines": 372193
+    "percent": 20.16,
+    "ported_lines": 75202,
+    "total_lines": 373096
   },
-  "commit": "99094652",
-  "date": "2026-12-08",
+  "commit": "c0a4d77a",
+  "date": "2026-12-09",
   "excluded": [
     "rust/obs-c-oracle/legacy/ (Tier 3 oracle copy of the original C)",
     "test/ and any tests/ or test/ directory (tests, not product code)",
@@ -29,9 +29,9 @@
     "all": {
       "areas": {
         "core": {
-          "percent": 54.56,
-          "ported_lines": 45444,
-          "total_lines": 83291
+          "percent": 54.96,
+          "ported_lines": 46113,
+          "total_lines": 83909
         },
         "graphics": {
           "percent": 74.89,
@@ -49,19 +49,19 @@
           "total_lines": 15779
         }
       },
-      "files": 1311,
-      "hybrid_lines": 43917,
-      "percent": 62.92,
-      "ported_lines": 74533,
-      "total_lines": 118450
+      "files": 1318,
+      "hybrid_lines": 43866,
+      "percent": 63.16,
+      "ported_lines": 75202,
+      "total_lines": 119068
     },
     "hosts": {
       "linux": {
         "areas": {
           "core": {
-            "percent": 56.31,
-            "ported_lines": 44091,
-            "total_lines": 78302
+            "percent": 56.72,
+            "ported_lines": 44760,
+            "total_lines": 78920
           },
           "graphics": {
             "percent": 75.43,
@@ -79,9 +79,9 @@
             "total_lines": 12457
           }
         },
-        "files": 1276,
-        "hybrid_lines": 39598,
-        "percent": 63.98,
+        "files": 1283,
+        "hybrid_lines": 39547,
+        "percent": 64.23,
         "ported_files": [
           "audio-monitoring/null/null-audio-monitoring-reference.c.h",
           "audio-monitoring/pulse/pulseaudio-monitor-format.c.h",
@@ -379,6 +379,7 @@
           "obs-hotkeys-background-status-changed.c.h",
           "obs-key-combination-host-posix.c.h",
           "obs-load-sources.c.h",
+          "obs-main-render-callbacks.c.h",
           "obs-main-rendered-callbacks.c.h",
           "obs-missing-files.c.h",
           "obs-module-create-disabled-support.c.h",
@@ -402,6 +403,10 @@
           "obs-module-paths.c.h",
           "obs-module-post-load.c.h",
           "obs-module-register-copy.c.h",
+          "obs-module-register-encoder.c.h",
+          "obs-module-register-output.c.h",
+          "obs-module-register-service.c.h",
+          "obs-module-register-source.c.h",
           "obs-module-source-rules.c.h",
           "obs-module-type-queries.c.h",
           "obs-module-type-rules.c.h",
@@ -881,15 +886,15 @@
           "util/threading-posix.c.h",
           "util/utf8.c.h"
         ],
-        "ported_lines": 70347,
-        "total_lines": 109945
+        "ported_lines": 71016,
+        "total_lines": 110563
       },
       "macos": {
         "areas": {
           "core": {
-            "percent": 56.06,
-            "ported_lines": 40491,
-            "total_lines": 72223
+            "percent": 56.51,
+            "ported_lines": 41160,
+            "total_lines": 72841
           },
           "graphics": {
             "percent": 75.43,
@@ -907,9 +912,9 @@
             "total_lines": 12378
           }
         },
-        "files": 1254,
-        "hybrid_lines": 37119,
-        "percent": 64.24,
+        "files": 1261,
+        "hybrid_lines": 37068,
+        "percent": 64.5,
         "ported_files": [
           "audio-monitoring/osx/coreaudio-device-rules.c.h",
           "audio-monitoring/osx/coreaudio-pacing.c.h",
@@ -1205,6 +1210,7 @@
           "obs-hotkey-update-atomic.c.h",
           "obs-hotkeys-background-status-changed.c.h",
           "obs-load-sources.c.h",
+          "obs-main-render-callbacks.c.h",
           "obs-main-rendered-callbacks.c.h",
           "obs-missing-files.c.h",
           "obs-module-create-disabled-support.c.h",
@@ -1228,6 +1234,10 @@
           "obs-module-paths.c.h",
           "obs-module-post-load.c.h",
           "obs-module-register-copy.c.h",
+          "obs-module-register-encoder.c.h",
+          "obs-module-register-output.c.h",
+          "obs-module-register-service.c.h",
+          "obs-module-register-source.c.h",
           "obs-module-source-rules.c.h",
           "obs-module-type-queries.c.h",
           "obs-module-type-rules.c.h",
@@ -1692,15 +1702,15 @@
           "util/threading-posix.c.h",
           "util/utf8.c.h"
         ],
-        "ported_lines": 66668,
-        "total_lines": 103787
+        "ported_lines": 67337,
+        "total_lines": 104405
       },
       "windows": {
         "areas": {
           "core": {
-            "percent": 56.1,
-            "ported_lines": 41432,
-            "total_lines": 73854
+            "percent": 56.53,
+            "ported_lines": 42101,
+            "total_lines": 74472
           },
           "graphics": {
             "percent": 74.96,
@@ -1718,9 +1728,9 @@
             "total_lines": 13104
           }
         },
-        "files": 1265,
-        "hybrid_lines": 38477,
-        "percent": 63.81,
+        "files": 1272,
+        "hybrid_lines": 38426,
+        "percent": 64.07,
         "ported_files": [
           "audio-monitoring/monitor-delay.c.h",
           "audio-monitoring/monitor-speaker-layout.c.h",
@@ -2018,6 +2028,7 @@
           "obs-hotkey-update-atomic.c.h",
           "obs-hotkeys-background-status-changed.c.h",
           "obs-load-sources.c.h",
+          "obs-main-render-callbacks.c.h",
           "obs-main-rendered-callbacks.c.h",
           "obs-missing-files.c.h",
           "obs-module-create-disabled-support.c.h",
@@ -2041,6 +2052,10 @@
           "obs-module-paths.c.h",
           "obs-module-post-load.c.h",
           "obs-module-register-copy.c.h",
+          "obs-module-register-encoder.c.h",
+          "obs-module-register-output.c.h",
+          "obs-module-register-service.c.h",
+          "obs-module-register-source.c.h",
           "obs-module-source-rules.c.h",
           "obs-module-type-queries.c.h",
           "obs-module-type-rules.c.h",
@@ -2510,12 +2525,12 @@
           "util/utf8.c.h",
           "util/windows/window-match.c.h"
         ],
-        "ported_lines": 67846,
-        "total_lines": 106323
+        "ported_lines": 68515,
+        "total_lines": 106941
       }
     }
   },
   "rust": {
-    "lines": 290350
+    "lines": 292222
   }
 }
