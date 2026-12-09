@@ -1191,6 +1191,13 @@ area.
   audio instead of a stale backlog. `ci/vcam_av_sync.py` measures the offset
   over obs-websocket. *Linux*, 2026-11-08.
   Issue [#4087](https://github.com/obs-rust/obs-studio/issues/4087).
+- On PipeWire, the Linux "OBS Audio" virtual microphone now publishes as a
+  native PipeWire `Audio/Source` node with a jitter-buffered ring instead of
+  going through `module-pipe-source`'s fixed 171 ms pipe tunnel, cutting
+  end-to-end Virtual Camera and OBS Audio latency while keeping A/V sync;
+  `module-pipe-source` remains the fallback when PipeWire is unavailable.
+  *Linux*, pending merge. Issue [#4119](https://github.com/obs-rust/obs-studio/issues/4119),
+  PR [#4124](https://github.com/obs-rust/obs-studio/pull/4124).
 - The OBS Virtual Microphone no longer turns into noise or swaps channels
   after the sound server falls behind: a packet the pipe takes only part of
   is finished before the next one. *Linux*, 2026-10-31.
