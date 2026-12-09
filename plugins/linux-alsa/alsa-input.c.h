@@ -449,13 +449,14 @@ bool _alsa_configure(struct alsa_data *data)
 		return false;
 	}
 
+	const bool allow_mmap = (snd_pcm_type(data->handle) != SND_PCM_TYPE_NULL);
 	static const snd_pcm_access_t accesses[3] = {
 		SND_PCM_ACCESS_MMAP_INTERLEAVED,
 		SND_PCM_ACCESS_MMAP_NONINTERLEAVED,
 		SND_PCM_ACCESS_RW_INTERLEAVED,
 	};
 	bool access_found = false;
-	for (size_t i = 0; i < 3; ++i) {
+	for (size_t i = allow_mmap ? 0 : 2; i < 3; ++i) {
 		err = snd_pcm_hw_params_set_access(data->handle, hwparams, accesses[i]);
 		if (err == 0) {
 			data->access = accesses[i];

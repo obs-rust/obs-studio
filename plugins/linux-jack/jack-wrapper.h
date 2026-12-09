@@ -46,6 +46,7 @@ struct jack_data {
 	volatile long rt_overruns;
 	volatile bool rt_running;
 	os_sem_t *rt_sem;
+	pthread_t init_thread;
 	pthread_t consumer_thread;
 	bool consumer_thread_started;
 

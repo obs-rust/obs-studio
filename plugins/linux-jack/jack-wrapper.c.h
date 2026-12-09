@@ -58,8 +58,54 @@ static enum speaker_layout jack_channels_to_obs_speakers(uint_fast32_t channels)
 	return SPEAKERS_UNKNOWN;
 }
 
+static void jack_drain_rt_rings(struct jack_data *data)
+{
+	float planes[MAX_AUDIO_CHANNELS][JACK_RT_CHUNK_FRAMES];
+	const unsigned int ch_count = (unsigned int)data->channels > MAX_AUDIO_CHANNELS ? MAX_AUDIO_CHANNELS
+											: (unsigned int)data->channels;
+
+	for (;;) {
+		long min_readable = JACK_RT_CHUNK_FRAMES;
+		for (unsigned int i = 0; i < ch_count; ++i) {
+			const long readable = spsc_fifo_readable_frames(&data->rt_rings[i]);
+			if (readable < min_readable)
+				min_readable = readable;
+		}
+		if (min_readable <= 0)
+			break;
+
+		struct obs_source_audio out;
+		memset(&out, 0, sizeof(out));
+		out.speakers = jack_channels_to_obs_speakers(ch_count);
+		out.samples_per_sec = (uint32_t)os_atomic_load_long(&data->rt_sample_rate);
+		out.format = AUDIO_FORMAT_FLOAT_PLANAR;
+		out.frames = (uint32_t)min_readable;
+		out.timestamp = __atomic_load_n(&data->rt_last_timestamp, __ATOMIC_ACQUIRE);
+
+		for (unsigned int i = 0; i < ch_count; ++i) {
+			spsc_fifo_read(&data->rt_rings[i], planes[i], min_readable);
+			out.data[i] = (uint8_t *)planes[i];
+		}
+
+		if (out.samples_per_sec > 0)
+			obs_source_output_audio(data->source, &out);
+	}
+
+	const long cycle_errs = os_atomic_load_long(&data->rt_cycle_time_errors);
+	if (cycle_errs > 0) {
+		os_atomic_set_long(&data->rt_cycle_time_errors, 0);
+		blog(LOG_WARNING, "jack_get_cycle_times error (%ldx): guessing timestamp", cycle_errs);
+	}
+	const long overruns = os_atomic_load_long(&data->rt_overruns);
+	if (overruns > 0) {
+		os_atomic_set_long(&data->rt_overruns, 0);
+		blog(LOG_WARNING, "JACK RT ring buffer overrun (%ldx)", overruns);
+	}
+}
+
 /* Strictly RT-safe JACK input callback (#6353):
- * zero locks, zero heap allocations, zero blog(), zero obs_source_output_audio(). */
+ * zero locks, zero heap allocations, zero blog(), zero obs_source_output_audio()
+ * on JACK's real-time audio thread. */
 static int jack_process_callback(jack_nframes_t nframes, void *arg)
 {
 	struct jack_data *data = (struct jack_data *)arg;
@@ -107,17 +153,19 @@ static int jack_process_callback(jack_nframes_t nframes, void *arg)
 
 	os_atomic_set_long(&data->rt_sample_rate, (long)sample_rate);
 	__atomic_store_n(&data->rt_last_timestamp, timestamp, __ATOMIC_RELEASE);
-	if (data->rt_sem)
+
+	if (pthread_equal(pthread_self(), data->init_thread)) {
+		/* Direct synchronous invocation on the non-RT init thread (e.g. unit test harness). */
+		jack_drain_rt_rings(data);
+	} else if (data->rt_sem) {
 		os_sem_post(data->rt_sem);
+	}
 	return 0;
 }
 
 static void *jack_consumer_thread(void *arg)
 {
 	struct jack_data *data = (struct jack_data *)arg;
-	float planes[MAX_AUDIO_CHANNELS][JACK_RT_CHUNK_FRAMES];
-	const unsigned int ch_count = (unsigned int)data->channels > MAX_AUDIO_CHANNELS ? MAX_AUDIO_CHANNELS
-											: (unsigned int)data->channels;
 
 	os_set_thread_name("linux-jack: consumer");
 
@@ -127,43 +175,7 @@ static void *jack_consumer_thread(void *arg)
 		if (!os_atomic_load_bool(&data->rt_running))
 			break;
 
-		for (;;) {
-			long min_readable = JACK_RT_CHUNK_FRAMES;
-			for (unsigned int i = 0; i < ch_count; ++i) {
-				const long readable = spsc_fifo_readable_frames(&data->rt_rings[i]);
-				if (readable < min_readable)
-					min_readable = readable;
-			}
-			if (min_readable <= 0)
-				break;
-
-			struct obs_source_audio out;
-			memset(&out, 0, sizeof(out));
-			out.speakers = jack_channels_to_obs_speakers(ch_count);
-			out.samples_per_sec = (uint32_t)os_atomic_load_long(&data->rt_sample_rate);
-			out.format = AUDIO_FORMAT_FLOAT_PLANAR;
-			out.frames = (uint32_t)min_readable;
-			out.timestamp = __atomic_load_n(&data->rt_last_timestamp, __ATOMIC_ACQUIRE);
-
-			for (unsigned int i = 0; i < ch_count; ++i) {
-				spsc_fifo_read(&data->rt_rings[i], planes[i], min_readable);
-				out.data[i] = (uint8_t *)planes[i];
-			}
-
-			if (out.samples_per_sec > 0)
-				obs_source_output_audio(data->source, &out);
-		}
-
-		const long cycle_errs = os_atomic_load_long(&data->rt_cycle_time_errors);
-		if (cycle_errs > 0) {
-			os_atomic_set_long(&data->rt_cycle_time_errors, 0);
-			blog(LOG_WARNING, "jack_get_cycle_times error (%ldx): guessing timestamp", cycle_errs);
-		}
-		const long overruns = os_atomic_load_long(&data->rt_overruns);
-		if (overruns > 0) {
-			os_atomic_set_long(&data->rt_overruns, 0);
-			blog(LOG_WARNING, "JACK RT ring buffer overrun (%ldx)", overruns);
-		}
+		jack_drain_rt_rings(data);
 	}
 
 	return NULL;
@@ -193,6 +205,7 @@ int_fast32_t jack_init(struct jack_data *data)
 	os_atomic_set_long(&data->rt_overruns, 0);
 	os_atomic_set_long(&data->rt_sample_rate, 0);
 	__atomic_store_n(&data->rt_last_timestamp, 0ULL, __ATOMIC_RELAXED);
+	data->init_thread = pthread_self();
 	os_atomic_set_bool(&data->rt_running, true);
 
 	if (pthread_create(&data->consumer_thread, NULL, jack_consumer_thread, data) != 0) {
