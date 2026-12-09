@@ -65,6 +65,7 @@ mod context_list;
 mod context_list_parity;
 mod context_names;
 mod context_names_parity;
+mod context_uuid;
 mod core_cmdline_getter;
 mod core_cmdline_getter_parity;
 mod core_frame_interval;
