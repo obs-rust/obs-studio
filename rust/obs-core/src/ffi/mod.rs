@@ -31,6 +31,7 @@ pub mod canvas_video_info_getter;
 pub mod context_list;
 pub mod context_names;
 pub mod context_setname;
+pub mod context_setup;
 pub mod context_table_names;
 pub mod context_uuid;
 pub mod core_cmdline_getter;
