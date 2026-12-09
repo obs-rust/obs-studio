@@ -25,26 +25,61 @@ pub enum WasapiMode {
 
 /// Negotiate the lowest valid `IAudioClient3` shared-mode period in frames.
 pub fn negotiate_shared_period(
-    _range: SharedPeriodRange,
-    _target_frames: Option<u32>,
+    range: SharedPeriodRange,
+    target_frames: Option<u32>,
 ) -> Option<u32> {
-    None
+    if range.fundamental_frames == 0
+        || range.min_frames == 0
+        || range.min_frames > range.max_frames
+    {
+        return None;
+    }
+
+    let Some(target) = target_frames else {
+        return Some(range.min_frames);
+    };
+
+    if target <= range.min_frames {
+        return Some(range.min_frames);
+    }
+    if target >= range.max_frames {
+        return Some(range.max_frames);
+    }
+
+    let f = range.fundamental_frames;
+    let rounded = target.div_ceil(f).saturating_mul(f);
+    Some(rounded.clamp(range.min_frames, range.max_frames))
 }
 
 /// Select the WASAPI initialization mode given user settings, loopback constraints,
 /// device period, and optional `IAudioClient3` shared period range.
 pub fn negotiate_wasapi_mode(
-    _exclusive_requested: bool,
-    _is_loopback: bool,
-    _device_min_period_hns: i64,
-    _shared_range: Option<SharedPeriodRange>,
+    exclusive_requested: bool,
+    is_loopback: bool,
+    device_min_period_hns: i64,
+    shared_range: Option<SharedPeriodRange>,
 ) -> WasapiMode {
+    if exclusive_requested && !is_loopback && device_min_period_hns > 0 {
+        return WasapiMode::Exclusive {
+            period_hns: device_min_period_hns,
+        };
+    }
+
+    if let Some(range) = shared_range
+        && let Some(period_frames) = negotiate_shared_period(range, None)
+    {
+        return WasapiMode::SharedLowLatency { period_frames };
+    }
+
     WasapiMode::SharedLegacy {
         buffer_hns: LEGACY_SHARED_BUFFER_HNS,
     }
 }
 
 /// Convert a frame period at `sample_rate` Hz to milliseconds.
-pub fn period_frames_to_ms(_frames: u32, _sample_rate: u32) -> f64 {
-    0.0
+pub fn period_frames_to_ms(frames: u32, sample_rate: u32) -> f64 {
+    if sample_rate == 0 {
+        return 0.0;
+    }
+    (f64::from(frames) * 1000.0) / f64::from(sample_rate)
 }

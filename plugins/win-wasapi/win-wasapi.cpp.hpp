@@ -4,6 +4,7 @@ using namespace std;
 
 #define OPT_DEVICE_ID "device_id"
 #define OPT_USE_DEVICE_TIMING "use_device_timing"
+#define OPT_USE_EXCLUSIVE_MODE "use_exclusive_mode"
 #define OPT_WINDOW "window"
 #define OPT_PRIORITY "priority"
 
@@ -145,6 +146,7 @@ class WASAPISource {
 	DWORD process_id = 0;
 	const SourceType sourceType;
 	std::atomic<bool> useDeviceTiming = false;
+	std::atomic<bool> useExclusiveMode = false;
 	std::atomic<bool> isDefaultDevice = false;
 	std::atomic<bool> sawBadTimestamp = false;
 	bool hooked = false;
@@ -220,6 +222,7 @@ class WASAPISource {
 	static ComPtr<IMMDevice> InitDevice(IMMDeviceEnumerator *enumerator, bool isDefaultDevice, SourceType type,
 					    const string device_id);
 	static ComPtr<IAudioClient> InitClient(IMMDevice *device, SourceType type, DWORD process_id,
+					       bool useExclusiveMode,
 					       PFN_ActivateAudioInterfaceAsync activate_audio_interface_async,
 					       speaker_layout &speakers, audio_format &format, uint32_t &sampleRate);
 	static void InitFormat(const WAVEFORMATEX *wfex, enum speaker_layout &speakers, enum audio_format &format,
@@ -233,6 +236,7 @@ class WASAPISource {
 	struct UpdateParams {
 		string device_id;
 		bool useDeviceTiming;
+		bool useExclusiveMode;
 		bool isDefaultDevice;
 		window_priority priority;
 		string window_class;
@@ -468,6 +472,8 @@ WASAPISource::UpdateParams WASAPISource::BuildUpdateParams(obs_data_t *settings)
 	WASAPISource::UpdateParams params;
 	params.device_id = obs_data_get_string(settings, OPT_DEVICE_ID);
 	params.useDeviceTiming = obs_data_get_bool(settings, OPT_USE_DEVICE_TIMING);
+	params.useExclusiveMode = (sourceType == SourceType::Input) &&
+				  obs_data_get_bool(settings, OPT_USE_EXCLUSIVE_MODE);
 	params.isDefaultDevice = _strcmpi(params.device_id.c_str(), "default") == 0;
 	params.priority = (window_priority)obs_data_get_int(settings, "priority");
 	params.window_class.clear();
@@ -505,6 +511,7 @@ void WASAPISource::UpdateSettings(UpdateParams &&params)
 
 	device_id = std::move(params.device_id);
 	useDeviceTiming = params.useDeviceTiming;
+	useExclusiveMode = params.useExclusiveMode;
 	isDefaultDevice = params.isDefaultDevice;
 	priority = params.priority;
 	window_class = std::move(params.window_class);
@@ -527,8 +534,9 @@ void WASAPISource::LogSettings()
 		blog(LOG_INFO,
 		     "[win-wasapi: '%s'] update settings:\n"
 		     "\tdevice id: %s\n"
-		     "\tuse device timing: %d",
-		     obs_source_get_name(source), device_id.c_str(), (int)useDeviceTiming);
+		     "\tuse device timing: %d\n"
+		     "\tuse exclusive mode: %d",
+		     obs_source_get_name(source), device_id.c_str(), (int)useDeviceTiming, (int)useExclusiveMode);
 	}
 }
 
@@ -539,7 +547,8 @@ void WASAPISource::Update(obs_data_t *settings)
 	const bool should_restart = (sourceType == SourceType::ProcessOutput)
 					    ? ((priority != params.priority) || (window_class != params.window_class) ||
 					       (title != params.title) || (executable != params.executable))
-					    : (device_id.compare(params.device_id) != 0);
+					    : ((device_id.compare(params.device_id) != 0) ||
+					       (useExclusiveMode != params.useExclusiveMode));
 
 	UpdateSettings(std::move(params));
 	LogSettings();
@@ -556,7 +565,8 @@ void WASAPISource::OnWindowChanged(obs_data_t *settings)
 	const bool should_restart = (sourceType == SourceType::ProcessOutput)
 					    ? ((priority != params.priority) || (window_class != params.window_class) ||
 					       (title != params.title) || (executable != params.executable))
-					    : (device_id.compare(params.device_id) != 0);
+					    : ((device_id.compare(params.device_id) != 0) ||
+					       (useExclusiveMode != params.useExclusiveMode));
 
 	UpdateSettings(std::move(params));
 
@@ -636,6 +646,7 @@ static DWORD GetSpeakerChannelMask(speaker_layout layout)
 }
 
 ComPtr<IAudioClient> WASAPISource::InitClient(IMMDevice *device, SourceType type, DWORD process_id,
+					      bool useExclusiveMode,
 					      PFN_ActivateAudioInterfaceAsync activate_audio_interface_async,
 					      speaker_layout &speakers, audio_format &format, uint32_t &samples_per_sec)
 {
@@ -718,9 +729,78 @@ ComPtr<IAudioClient> WASAPISource::InitClient(IMMDevice *device, SourceType type
 	if (type != SourceType::Input) {
 		flags |= AUDCLNT_STREAMFLAGS_LOOPBACK;
 	}
-	res = client->Initialize(AUDCLNT_SHAREMODE_SHARED, flags, BUFFER_TIME_100NS, 0, pFormat, nullptr);
-	if (FAILED(res)) {
-		throw HRError("Failed to initialize audio client", res);
+
+	bool initialized = false;
+	if (type == SourceType::Input && useExclusiveMode) {
+		REFERENCE_TIME defaultPeriod = 0;
+		REFERENCE_TIME minPeriod = 0;
+		if (SUCCEEDED(client->GetDevicePeriod(&defaultPeriod, &minPeriod))) {
+			REFERENCE_TIME period = minPeriod > 0 ? minPeriod : defaultPeriod;
+			if (period > 0 &&
+			    client->IsFormatSupported(AUDCLNT_SHAREMODE_EXCLUSIVE, pFormat, nullptr) == S_OK) {
+				res = client->Initialize(AUDCLNT_SHAREMODE_EXCLUSIVE, flags, period, period, pFormat,
+							 nullptr);
+				if (res == AUDCLNT_E_BUFFER_SIZE_NOT_ALIGNED) {
+					UINT32 alignedFrames = 0;
+					if (SUCCEEDED(client->GetBufferSize(&alignedFrames)) && alignedFrames > 0) {
+						period = (REFERENCE_TIME)((10000000.0 * alignedFrames /
+									   pFormat->nSamplesPerSec) +
+									  0.5);
+						client.Clear();
+						if (SUCCEEDED(device->Activate(__uuidof(IAudioClient), CLSCTX_ALL,
+									       nullptr, (void **)client.Assign()))) {
+							res = client->Initialize(AUDCLNT_SHAREMODE_EXCLUSIVE, flags,
+										 period, period, pFormat, nullptr);
+						}
+					}
+				}
+				if (SUCCEEDED(res)) {
+					initialized = true;
+					blog(LOG_INFO,
+					     "WASAPI: initialized Exclusive Mode input stream (period %.2f ms @ %lu Hz)",
+					     (double)period / 10000.0, pFormat->nSamplesPerSec);
+				} else {
+					blog(LOG_WARNING,
+					     "WASAPI: Exclusive Mode failed (0x%08lX), falling back to shared mode",
+					     res);
+					client.Clear();
+					res = device->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr,
+							       (void **)client.Assign());
+					if (FAILED(res)) {
+						throw HRError("Failed to re-activate client after exclusive fallback",
+							      res);
+					}
+				}
+			}
+		}
+	}
+
+	if (!initialized && type == SourceType::Input) {
+		ComPtr<IAudioClient3> client3;
+		if (SUCCEEDED(client->QueryInterface(__uuidof(IAudioClient3), (void **)client3.Assign())) && client3) {
+			UINT32 defaultPeriod = 0;
+			UINT32 fundamentalPeriod = 0;
+			UINT32 minPeriod = 0;
+			UINT32 maxPeriod = 0;
+			HRESULT hr3 = client3->GetSharedModeEnginePeriod(pFormat, &defaultPeriod, &fundamentalPeriod,
+									 &minPeriod, &maxPeriod);
+			if (SUCCEEDED(hr3) && minPeriod > 0) {
+				hr3 = client3->InitializeSharedAudioStream(flags, minPeriod, pFormat, nullptr);
+				if (SUCCEEDED(hr3)) {
+					initialized = true;
+					blog(LOG_INFO,
+					     "WASAPI: initialized IAudioClient3 low-latency shared stream (%u frames @ %lu Hz)",
+					     minPeriod, pFormat->nSamplesPerSec);
+				}
+			}
+		}
+	}
+
+	if (!initialized) {
+		res = client->Initialize(AUDCLNT_SHAREMODE_SHARED, flags, BUFFER_TIME_100NS, 0, pFormat, nullptr);
+		if (FAILED(res)) {
+			throw HRError("Failed to initialize audio client", res);
+		}
 	}
 
 	return client;
@@ -856,8 +936,8 @@ void WASAPISource::Initialize()
 
 	ResetEvent(receiveSignal);
 
-	ComPtr<IAudioClient> temp_client = InitClient(device, sourceType, process_id, activate_audio_interface_async,
-						      speakers, format, sampleRate);
+	ComPtr<IAudioClient> temp_client = InitClient(device, sourceType, process_id, useExclusiveMode,
+						      activate_audio_interface_async, speakers, format, sampleRate);
 	if (sourceType == SourceType::DeviceOutput) {
 		ClearBuffer(device);
 	}
@@ -1364,6 +1444,7 @@ static void GetWASAPIDefaultsInput(obs_data_t *settings)
 {
 	obs_data_set_default_string(settings, OPT_DEVICE_ID, "default");
 	obs_data_set_default_bool(settings, OPT_USE_DEVICE_TIMING, false);
+	obs_data_set_default_bool(settings, OPT_USE_EXCLUSIVE_MODE, false);
 }
 
 static void GetWASAPIDefaultsDeviceOutput(obs_data_t *settings)
@@ -1517,6 +1598,7 @@ static obs_properties_t *GetWASAPIPropertiesInput(void *)
 	}
 
 	obs_properties_add_bool(props, OPT_USE_DEVICE_TIMING, obs_module_text("UseDeviceTiming"));
+	obs_properties_add_bool(props, OPT_USE_EXCLUSIVE_MODE, obs_module_text("UseExclusiveMode"));
 
 	return props;
 }
@@ -1634,6 +1716,7 @@ void RegisterWASAPIProcessOutput()
 /* File-local macros (BUILD.md): out of the next file in the unity group. */
 #undef OPT_DEVICE_ID
 #undef OPT_USE_DEVICE_TIMING
+#undef OPT_USE_EXCLUSIVE_MODE
 #undef OPT_WINDOW
 #undef OPT_PRIORITY
 #undef OBS_KSAUDIO_SPEAKER_4POINT1
