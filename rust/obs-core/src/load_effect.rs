@@ -26,5 +26,11 @@ pub trait EffectLoader {
 
 /// Fill an empty slot once and return the slot's effect.
 pub fn load_effect<L: EffectLoader>(loader: &mut L) -> Option<L::Effect> {
+    if loader.slot().is_none() {
+        let name = loader.find();
+        let effect = loader.create(&name);
+        loader.store(effect);
+        loader.free(name);
+    }
     loader.slot()
 }

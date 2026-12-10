@@ -1,0 +1,4 @@
+# obs-load-effect.c: the deinterlace effect slots load through it inside
+# libobs; declared in obs-internal.h without EXPORT, so the shim stays
+# hidden.
+obs_load_effect
