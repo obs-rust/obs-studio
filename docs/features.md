@@ -508,6 +508,20 @@ not get a line.
   [#6434](https://github.com/obs-rust/obs-studio/issues/6434), PR
   [#6458](https://github.com/obs-rust/obs-studio/pull/6458).
 
+- **Virtual Camera & Virtual Microphone hardening, per-stage latency telemetry, and low-latency sync hold.**
+  Hardens the macOS Virtual Microphone shared-memory ring (`O_CREAT | O_EXCL`
+  mode `0600` with owner/mode verification, immutable validated geometry views,
+  and clamped ring counters), detaches raw outputs from removed view mixes in
+  `output_frames()` and `DestroyVirtualCamView()` to eliminate a freed
+  `video_t` use-after-free on Virtual Camera stop, and adds per-stage latency
+  instrumentation (`vcam_sync_hold_*_ns`, `vcam_write_*_ns`, `vcam_lead_ns`,
+  `audio_max_buffering_ms`, `ci/vcam_av_sync.py stages`) plus opt-in
+  `low_latency_sync` hold bounding on Linux Virtual Camera. *Windows, Linux,
+  macOS*, pending merge. Issues
+  [#6489](https://github.com/obs-rust/obs-studio/issues/6489),
+  [#6487](https://github.com/obs-rust/obs-studio/issues/6487),
+  [#4119](https://github.com/obs-rust/obs-studio/issues/4119).
+
 ### Scenes and UI
 
 - **Native Portrait (9:16 mobile) + Landscape (16:9 desktop) companion canvas and simultaneous recording.** View → Docks → Portrait / Landscape Canvas provides a built-in companion `obs_canvas_t` that automatically pairs a vertical 9:16 mobile canvas with a horizontal 16:9 desktop canvas (or vice versa), mirrors the active Program scene with Fill (center-crop) or Fit (letterbox) scaling without double-mixing audio, exposes the companion canvas to Enhanced Broadcasting / Multitrack Video, and can simultaneously record `<name>_portrait.<ext>` (or `<name>_landscape.<ext>`) in lockstep with main recording (including pause/unpause and auto-remux). *All*, pending merge. Issue [#6368](https://github.com/obs-rust/obs-studio/issues/6368).
