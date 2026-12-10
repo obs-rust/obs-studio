@@ -1,9 +1,5 @@
 #include "libobs/build/libobs.pch.h"
 
-/* Defined in obs.c.h later in this core unity group. */
-static bool obs_init_audio(struct audio_output_info *ai);
-static void obs_free_audio(void);
-
 bool obs_reset_audio2(const struct obs_audio_info2 *oai)
 {
 	struct obs_core_audio *audio;

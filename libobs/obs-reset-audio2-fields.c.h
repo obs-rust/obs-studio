@@ -5,10 +5,6 @@
  * message are the Rust shim's; the shim checks the core before it asks for
  * the output, and asks whether the output is active only when there is one. */
 
-/* Defined in obs.c.h later in this core unity group. */
-static bool obs_init_audio(struct audio_output_info *ai);
-static void obs_free_audio(void);
-
 bool obs_reset_audio2_core(void);
 bool obs_reset_audio2_core(void)
 {
@@ -41,14 +37,6 @@ void obs_reset_audio2_set_buffering(int max_buffering_ticks, bool fixed_buffer)
 	audio->fixed_buffer = fixed_buffer;
 }
 
-/* obs_init_audio() on any info; the C reference's original reaches it here
- * (obs-reset-audio2-reference-steps.c.h). */
-bool obs_reset_audio2_open(struct audio_output_info *ai);
-bool obs_reset_audio2_open(struct audio_output_info *ai)
-{
-	return obs_init_audio(ai);
-}
-
 /* obs_init_audio() on the info the original builds: "Audio", float planar,
  * the rate and layout given, audio_callback. */
 bool obs_reset_audio2_init(uint32_t samples_per_sec, enum speaker_layout speakers);
@@ -62,5 +50,5 @@ bool obs_reset_audio2_init(uint32_t samples_per_sec, enum speaker_layout speaker
 	ai.speakers = speakers;
 	ai.input_callback = audio_callback;
 
-	return obs_reset_audio2_open(&ai);
+	return obs_init_audio(&ai);
 }

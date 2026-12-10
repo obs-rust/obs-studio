@@ -722,6 +722,14 @@ struct obs_core_audio {
 void set_monitoring_duplication_source(void *param);
 void apply_monitoring_deduplication(void *ignored, calldata_t *cd);
 
+/* obs-audio-init.c: obs_init() and obs_reset_audio2() open the core's audio,
+ * obs_shutdown() stops and frees it (#6528). set_audio_thread() is obs.c's,
+ * the first audio task obs_init_audio() queues. */
+bool obs_init_audio(struct audio_output_info *ai);
+void stop_audio(void);
+void obs_free_audio(void);
+void set_audio_thread(void *unused);
+
 /* user sources, output channels, and displays */
 struct obs_core_data {
 	/* Hash tables (uthash) */

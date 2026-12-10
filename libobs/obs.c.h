@@ -1810,7 +1810,7 @@ obs_data_t *obs_save_source(obs_source_t *source)
 THREAD_LOCAL bool is_graphics_thread = false;
 THREAD_LOCAL bool is_audio_thread = false;
 
-static void set_audio_thread(void *unused)
+void set_audio_thread(void *unused)
 {
 	is_audio_thread = true;
 	UNUSED_PARAMETER(unused);

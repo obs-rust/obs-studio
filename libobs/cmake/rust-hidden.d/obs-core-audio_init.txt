@@ -1,0 +1,6 @@
+# obs-audio-init.c: obs_init(), obs_reset_audio2() and obs_shutdown() open,
+# stop and free the core's audio inside libobs; declared in obs-internal.h
+# without EXPORT, so the shims stay hidden.
+obs_free_audio
+obs_init_audio
+stop_audio

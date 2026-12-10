@@ -1,8 +1,6 @@
 #include "libobs/build/libobs.pch.h"
 
-static void set_audio_thread(void *unused);
-
-static bool obs_init_audio(struct audio_output_info *ai)
+bool obs_init_audio(struct audio_output_info *ai)
 {
 	struct obs_core_audio *audio = &obs->audio;
 	int errorcode;
@@ -49,7 +47,7 @@ static bool obs_init_audio(struct audio_output_info *ai)
 	return false;
 }
 
-static void stop_audio(void)
+void stop_audio(void)
 {
 	struct obs_core_audio *audio = &obs->audio;
 
@@ -59,7 +57,7 @@ static void stop_audio(void)
 	}
 }
 
-static void obs_free_audio(void)
+void obs_free_audio(void)
 {
 	struct obs_core_audio *audio = &obs->audio;
 	if (audio->audio)
