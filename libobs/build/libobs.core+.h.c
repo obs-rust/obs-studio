@@ -4,7 +4,7 @@
 
 #include "libobs/audio-monitoring/monitoring-mix.c.h"
 #include "libobs/obs-audio-info-queries-fields.c.h"
-#include "libobs/obs-audio-monitoring-dedup.c.h"
+#include "libobs/obs-audio-monitoring-dedup-fields.c.h"
 #include "libobs/obs-audio-monitoring-device-fields.c.h"
 #include "libobs/obs-base-effect-fields.c.h"
 #include "libobs/obs-canvas-get-scene-by-name-fields.c.h"

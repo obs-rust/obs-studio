@@ -9,7 +9,7 @@ void set_monitoring_duplication_source(void *param)
 	audio->monitoring_duplicating_source = src;
 }
 
-static void apply_monitoring_deduplication(void *ignored, calldata_t *cd)
+void apply_monitoring_deduplication(void *ignored, calldata_t *cd)
 {
 	UNUSED_PARAMETER(ignored);
 	obs_source_t *src = calldata_ptr(cd, "source");
