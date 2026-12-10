@@ -468,8 +468,9 @@ not get a line.
   overrides (`WASAPI (Legacy Shared)`, `ALSA (Legacy RW)`, `PulseAudio
   (Legacy)`, `CoreAudio (Legacy AudioQueue)`) and reporting `configured`,
   `mode`, `resolved_backend`, and `legacy_mode` in Stats, Performance, and
-  `get_audio_backend_info`. *Windows, Linux, macOS*, pending merge. Issue
-  [#6438](https://github.com/obs-rust/obs-studio/issues/6438).
+  `get_audio_backend_info`. *Windows, Linux, macOS*, 2026-12-10. Issue
+  [#6438](https://github.com/obs-rust/obs-studio/issues/6438), PR
+  [#6458](https://github.com/obs-rust/obs-studio/pull/6458).
 
 - **Ultra-low-latency Virtual Microphone backends with `Auto (<resolved>)` and Legacy overrides.**
   Virtual Camera Configuration exposes an `"audio_backend"` selector defaulting
@@ -481,8 +482,9 @@ not get a line.
   MMCSS `"Pro Audio"` (~100 ms → ~5–10 ms) plus optional `asio_output` routing;
   macOS Virtual Microphone drops its CoreAudio HAL period from 512f to 128f
   (2.67 ms @ 48 kHz) with contiguous two-segment `vmic_shm` copies. *Windows,
-  Linux, macOS*, pending merge. Issue
-  [#6436](https://github.com/obs-rust/obs-studio/issues/6436).
+  Linux, macOS*, 2026-12-10. Issue
+  [#6436](https://github.com/obs-rust/obs-studio/issues/6436), PR
+  [#6458](https://github.com/obs-rust/obs-studio/pull/6458).
 
 - **PipeWire live audio node picker and Linux Tools → Low-Latency Audio Outputs UI.**
   `pipewire_audio_capture` and `pipewire_audio_output` populate `device_id` as
@@ -490,8 +492,9 @@ not get a line.
   PipeWire `pw_registry` enumeration (so Settings → Audio global Mic/Aux
   dropdowns list live PipeWire nodes), and Tools → Low-Latency Audio Outputs
   provides a runtime-discovered dialog to configure, start/stop, persist, and
-  monitor `pipewire_audio_output` and `jack_output`. *Linux*, pending merge.
-  Issue [#6433](https://github.com/obs-rust/obs-studio/issues/6433).
+  monitor `pipewire_audio_output` and `jack_output`. *Linux*, 2026-12-10.
+  Issue [#6433](https://github.com/obs-rust/obs-studio/issues/6433), PR
+  [#6458](https://github.com/obs-rust/obs-studio/pull/6458).
 
 - **Hardware-clock-driven lock-free `monitoring_mix_pull` and mirrored-VM rings across audio backends.**
   `monitoring-mix` traverses double-buffered atomic source/output snapshots with
@@ -501,8 +504,9 @@ not get a line.
   hardware quantum, exposes `clock_mode` (`hardware_pull` vs `timer`) in
   `get_monitoring_mix_info` and `AudioBackendInfo`, and upgrades macOS CoreAudio
   HAL monitoring rings to OS mirrored virtual memory (`ContiguousSpscFifo`).
-  *Windows, Linux, macOS*, pending merge. Issue
-  [#6434](https://github.com/obs-rust/obs-studio/issues/6434).
+  *Windows, Linux, macOS*, 2026-12-10. Issue
+  [#6434](https://github.com/obs-rust/obs-studio/issues/6434), PR
+  [#6458](https://github.com/obs-rust/obs-studio/pull/6458).
 
 ### Scenes and UI
 
