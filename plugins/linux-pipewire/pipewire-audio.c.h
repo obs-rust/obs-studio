@@ -571,6 +571,8 @@ static struct obs_source_info pipewire_audio_capture_info = {
 /* PipeWire zero-copy audio output (raw_audio2 + raw_audio_monitoring)       */
 /* ------------------------------------------------------------------------- */
 
+typedef uint32_t (*pw_mmix_pull_fn)(void *ctx, uint32_t frames);
+
 struct pw_audio_output {
 	obs_output_t *output;
 
@@ -585,6 +587,11 @@ struct pw_audio_output {
 	struct pw_stream *stream;
 	struct spsc_fifo out_rings[MAX_AUDIO_CHANNELS];
 	volatile bool active;
+
+	/* Hardware-clock monitoring_mix_pull bridge (#6434): zero locks/allocs on RT thread. */
+	pw_mmix_pull_fn hw_pull_fn;
+	void *hw_pull_ctx;
+	bool hw_clock_acquired;
 };
 
 static void pw_output_on_param_changed(void *userdata, uint32_t id, const struct spa_pod *param)
@@ -640,6 +647,11 @@ static void pw_output_on_process(void *userdata)
 	const bool active = os_atomic_load_bool(&out->active);
 	const uint32_t ch = out->channels > MAX_AUDIO_CHANNELS ? MAX_AUDIO_CHANNELS : out->channels;
 
+	/* Drive monitoring_mix directly on PipeWire's RT hardware clock (#6434). */
+	if (active && frames > 0 && out->hw_pull_fn && out->hw_pull_ctx) {
+		out->hw_pull_fn(out->hw_pull_ctx, frames);
+	}
+
 	if (buf->n_datas >= ch) {
 		for (uint32_t i = 0; i < ch; ++i) {
 			float *dst = (float *)buf->datas[i].data;
@@ -693,6 +705,41 @@ static void pw_output_raw_audio_monitoring(void *vptr, struct audio_data *frames
 	pw_output_push_audio(out, frames);
 }
 
+static void pw_output_release_hw_clock(struct pw_audio_output *out)
+{
+	if (!out || !out->hw_clock_acquired) {
+		return;
+	}
+	out->hw_pull_fn = NULL;
+	out->hw_pull_ctx = NULL;
+	out->hw_clock_acquired = false;
+	proc_handler_t *ph = obs_get_proc_handler();
+	if (ph) {
+		calldata_t cd = {0};
+		proc_handler_call(ph, "monitoring_mix_hw_clock_release", &cd);
+		calldata_free(&cd);
+	}
+}
+
+static void pw_output_acquire_hw_clock(struct pw_audio_output *out)
+{
+	if (!out || !out->use_monitoring || out->hw_clock_acquired) {
+		return;
+	}
+	proc_handler_t *ph = obs_get_proc_handler();
+	if (!ph) {
+		return;
+	}
+	calldata_t cd = {0};
+	calldata_set_int(&cd, "period_frames", (long long)out->quantum);
+	if (proc_handler_call(ph, "monitoring_mix_hw_clock_acquire", &cd) && calldata_bool(&cd, "ok")) {
+		out->hw_pull_fn = (pw_mmix_pull_fn)(uintptr_t)calldata_ptr(&cd, "pull_fn");
+		out->hw_pull_ctx = calldata_ptr(&cd, "pull_ctx");
+		out->hw_clock_acquired = (out->hw_pull_fn != NULL && out->hw_pull_ctx != NULL);
+	}
+	calldata_free(&cd);
+}
+
 static void pw_output_teardown(struct pw_audio_output *out)
 {
 	if (out->loop)
@@ -710,6 +757,8 @@ static void pw_output_teardown(struct pw_audio_output *out)
 		pw_thread_loop_destroy(out->loop);
 		out->loop = NULL;
 	}
+
+	pw_output_release_hw_clock(out);
 
 	for (uint32_t i = 0; i < MAX_AUDIO_CHANNELS; ++i) {
 		spsc_fifo_free(&out->out_rings[i]);
@@ -773,8 +822,10 @@ static bool pw_output_start(void *vptr)
 	if (!obs_output_begin_data_capture(out->output, 0))
 		goto fail;
 
-	blog(LOG_INFO, "[pipewire-audio] output started (%u ch, %u Hz, quantum %u, SPA_DATA_MemFd)", out->channels,
-	     out->sample_rate, out->quantum);
+	pw_output_acquire_hw_clock(out);
+
+	blog(LOG_INFO, "[pipewire-audio] output started (%u ch, %u Hz, quantum %u, SPA_DATA_MemFd, hw_clock=%d)",
+	     out->channels, out->sample_rate, out->quantum, (int)out->hw_clock_acquired);
 	return true;
 
 fail:

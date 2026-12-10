@@ -28,6 +28,7 @@ extern "C" {
 struct monitoring_mix_data;
 struct monitoring_mix_source;
 struct obs_monitoring_mix_source_handle;
+struct obs_monitoring_mix_ring_handle;
 
 typedef void (*monitoring_mix_output_callback_t)(void *param, struct audio_data *frames);
 
@@ -36,6 +37,8 @@ void monitoring_mix_destroy(struct monitoring_mix_data *mix_data);
 bool monitoring_mix_set_period_frames(struct monitoring_mix_data *mix_data, uint32_t period_frames);
 uint32_t monitoring_mix_get_period_frames(const struct monitoring_mix_data *mix_data);
 uint32_t monitoring_mix_pull(struct monitoring_mix_data *mix_data, uint32_t requested_frames);
+bool monitoring_mix_register_hw_clock(struct monitoring_mix_data *mix_data, uint32_t period_frames);
+void monitoring_mix_unregister_hw_clock(struct monitoring_mix_data *mix_data);
 
 struct monitoring_mix_source *monitoring_mix_add_source(obs_source_t *source);
 
@@ -60,6 +63,16 @@ uint32_t obs_monitoring_mix_source_mix(const struct obs_monitoring_mix_source_ha
 void obs_monitoring_mix_clamp(float *const *mix_planes, uint32_t channels, uint32_t frames);
 bool obs_monitoring_mix_is_valid_period(uint32_t frames);
 bool obs_monitoring_mix_source_is_mirrored(const struct obs_monitoring_mix_source_handle *handle);
+
+/* Mirrored-VM single-channel SPSC ring shims (#6434, hidden internal ABI). */
+struct obs_monitoring_mix_ring_handle *obs_monitoring_mix_ring_create(uint32_t capacity_frames);
+void obs_monitoring_mix_ring_destroy(struct obs_monitoring_mix_ring_handle *handle);
+uint32_t obs_monitoring_mix_ring_write(const struct obs_monitoring_mix_ring_handle *handle, const float *src,
+				       uint32_t frames);
+uint32_t obs_monitoring_mix_ring_read(const struct obs_monitoring_mix_ring_handle *handle, float *dst, uint32_t frames);
+void obs_monitoring_mix_ring_clear(const struct obs_monitoring_mix_ring_handle *handle);
+uint32_t obs_monitoring_mix_ring_readable(const struct obs_monitoring_mix_ring_handle *handle);
+bool obs_monitoring_mix_ring_is_mirrored(const struct obs_monitoring_mix_ring_handle *handle);
 
 #ifdef __cplusplus
 }

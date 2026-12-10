@@ -493,6 +493,17 @@ not get a line.
   monitor `pipewire_audio_output` and `jack_output`. *Linux*, pending merge.
   Issue [#6433](https://github.com/obs-rust/obs-studio/issues/6433).
 
+- **Hardware-clock-driven lock-free `monitoring_mix_pull` and mirrored-VM rings across audio backends.**
+  `monitoring-mix` traverses double-buffered atomic source/output snapshots with
+  zero mutexes on the RT pull path, suspends the fallback software timer loop
+  whenever an active low-latency audio output (`pipewire_audio_output`,
+  `jack_output`, `asio_output`) drives `monitoring_mix_pull()` directly on its
+  hardware quantum, exposes `clock_mode` (`hardware_pull` vs `timer`) in
+  `get_monitoring_mix_info` and `AudioBackendInfo`, and upgrades macOS CoreAudio
+  HAL monitoring rings to OS mirrored virtual memory (`ContiguousSpscFifo`).
+  *Windows, Linux, macOS*, pending merge. Issue
+  [#6434](https://github.com/obs-rust/obs-studio/issues/6434).
+
 ### Scenes and UI
 
 - **Native Portrait (9:16 mobile) + Landscape (16:9 desktop) companion canvas and simultaneous recording.** View → Docks → Portrait / Landscape Canvas provides a built-in companion `obs_canvas_t` that automatically pairs a vertical 9:16 mobile canvas with a horizontal 16:9 desktop canvas (or vice versa), mirrors the active Program scene with Fill (center-crop) or Fit (letterbox) scaling without double-mixing audio, exposes the companion canvas to Enhanced Broadcasting / Multitrack Video, and can simultaneously record `<name>_portrait.<ext>` (or `<name>_landscape.<ext>`) in lockstep with main recording (including pause/unpause and auto-remux). *All*, pending merge. Issue [#6368](https://github.com/obs-rust/obs-studio/issues/6368).

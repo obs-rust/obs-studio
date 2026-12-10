@@ -307,6 +307,11 @@ static int jack_output_process_callback(jack_nframes_t nframes, void *arg)
 											: (unsigned int)data->channels;
 	const bool active = os_atomic_load_bool(&data->active);
 
+	/* Drive monitoring_mix directly on JACK's RT hardware clock (#6434). */
+	if (active && data->hw_pull_fn && data->hw_pull_ctx) {
+		data->hw_pull_fn(data->hw_pull_ctx, (uint32_t)nframes);
+	}
+
 	for (unsigned int i = 0; i < ch_count; ++i) {
 		float *jack_buffer = (float *)jack_port_get_buffer(data->jack_ports[i], nframes);
 		if (!jack_buffer)
@@ -318,6 +323,41 @@ static int jack_output_process_callback(jack_nframes_t nframes, void *arg)
 		spsc_fifo_read(&data->out_rings[i], jack_buffer, (long)nframes);
 	}
 	return 0;
+}
+
+static void jack_output_acquire_hw_clock(struct jack_output_data *data)
+{
+	if (!data || !data->use_monitoring || data->hw_clock_acquired) {
+		return;
+	}
+	proc_handler_t *ph = obs_get_proc_handler();
+	if (!ph) {
+		return;
+	}
+	calldata_t cd = {0};
+	calldata_set_int(&cd, "period_frames", 128);
+	if (proc_handler_call(ph, "monitoring_mix_hw_clock_acquire", &cd) && calldata_bool(&cd, "ok")) {
+		data->hw_pull_fn = (jack_mmix_pull_fn)(uintptr_t)calldata_ptr(&cd, "pull_fn");
+		data->hw_pull_ctx = calldata_ptr(&cd, "pull_ctx");
+		data->hw_clock_acquired = (data->hw_pull_fn != NULL && data->hw_pull_ctx != NULL);
+	}
+	calldata_free(&cd);
+}
+
+static void jack_output_release_hw_clock(struct jack_output_data *data)
+{
+	if (!data || !data->hw_clock_acquired) {
+		return;
+	}
+	data->hw_pull_fn = NULL;
+	data->hw_pull_ctx = NULL;
+	data->hw_clock_acquired = false;
+	proc_handler_t *ph = obs_get_proc_handler();
+	if (ph) {
+		calldata_t cd = {0};
+		proc_handler_call(ph, "monitoring_mix_hw_clock_release", &cd);
+		calldata_free(&cd);
+	}
 }
 
 int_fast32_t jack_output_init(struct jack_output_data *data)
@@ -361,9 +401,11 @@ int_fast32_t jack_output_init(struct jack_output_data *data)
 		goto error;
 	}
 
+	jack_output_acquire_hw_clock(data);
 	os_atomic_set_bool(&data->active, true);
 	if (jack_activate(data->jack_client) != 0) {
 		os_atomic_set_bool(&data->active, false);
+		jack_output_release_hw_clock(data);
 		blog(LOG_ERROR, "jack_activate Error: Could not activate JACK output client!");
 		goto error;
 	}
@@ -390,6 +432,7 @@ void deactivate_jack_output(struct jack_output_data *data)
 		}
 		data->jack_client = NULL;
 	}
+	jack_output_release_hw_clock(data);
 
 	for (unsigned int i = 0; i < MAX_AUDIO_CHANNELS; ++i) {
 		spsc_fifo_free(&data->out_rings[i]);
