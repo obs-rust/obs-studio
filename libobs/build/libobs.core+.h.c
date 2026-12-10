@@ -86,7 +86,6 @@
 #include "libobs/obs-module-register-source-fields.c.h"
 #include "libobs/obs-module-type-query-fields.c.h"
 #include "libobs/obs-module.c.h"
-#include "libobs/obs-object-data.c.h"
 #include "libobs/obs-object-id-fields.c.h"
 #include "libobs/obs-object-ref-fields.c.h"
 #include "libobs/obs-registry-by-name-fields.c.h"
