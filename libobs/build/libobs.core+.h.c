@@ -88,7 +88,7 @@
 #include "libobs/obs-module.c.h"
 #include "libobs/obs-object-id-fields.c.h"
 #include "libobs/obs-object-ref-fields.c.h"
-#include "libobs/obs-raw-video-start-stop.c.h"
+#include "libobs/obs-raw-video-start-stop-fields.c.h"
 #include "libobs/obs-registry-by-name-fields.c.h"
 #include "libobs/obs-render-canvas-texture-fields.c.h"
 #include "libobs/obs-reset-audio-fields.c.h"

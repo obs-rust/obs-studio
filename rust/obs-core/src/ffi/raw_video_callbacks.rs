@@ -1,8 +1,10 @@
 //! C ABI for the raw video callback entry points. The main canvas's mix is
-//! read through the existing `obs_get_video()` field adapter; libobs' hidden
-//! `start_raw_video` / `stop_raw_video` stay C and own the registration, its
-//! locking and the mix's `raw_active` count.
+//! read through the existing `obs_get_video()` field adapter; the hidden
+//! `start_raw_video` / `stop_raw_video` (obs-core's own,
+//! [`super::raw_video_start_stop`]) own the registration and the mix's
+//! `raw_active` count.
 use crate::ffi::get_video::Fields;
+use crate::ffi::raw_video_start_stop::{start_raw_video, stop_raw_video};
 use crate::raw_video_callbacks::{NOT_SET_UP, Video, add, add2, remove};
 use core::ffi::{c_char, c_int, c_void};
 pub use obs_media_io::ffi::video_io::video_output_callback_t as Callback;
@@ -13,14 +15,6 @@ const LOG_WARNING: c_int = 200;
 
 unsafe extern "C" {
     fn obs_get_video_fields() -> Fields;
-    fn start_raw_video(
-        video: *mut c_void,
-        conversion: *const Conversion,
-        frame_rate_divisor: u32,
-        callback: Callback,
-        param: *mut c_void,
-    );
-    fn stop_raw_video(video: *mut c_void, callback: Callback, param: *mut c_void);
     fn blog(level: c_int, format: *const c_char, ...);
 }
 

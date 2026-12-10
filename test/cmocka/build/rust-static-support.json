@@ -52,6 +52,7 @@
     "test/cmocka/output-interleave-name-link-support.c",
     "test/cmocka/output-starting-queries-link-support.c",
     "test/cmocka/profiler-variadic-link-support.c",
+    "test/cmocka/raw-video-start-stop-link-support.c",
     "test/cmocka/render-canvas-texture-link-support.c",
     "test/cmocka/save-sources-link-support.c",
     "test/cmocka/sceneitem-addref-link-support.c",

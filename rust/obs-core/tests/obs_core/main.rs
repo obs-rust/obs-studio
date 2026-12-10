@@ -222,6 +222,8 @@ mod raw_audio_remove;
 mod raw_audio_remove_parity;
 mod raw_video_callbacks;
 mod raw_video_callbacks_parity;
+mod raw_video_start_stop;
+mod raw_video_start_stop_parity;
 mod registry_by_name;
 mod registry_by_name_parity;
 mod render_canvas_texture;
