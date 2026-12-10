@@ -18,6 +18,8 @@
 
 <p align="center"><img src="docs/images/obs-rust-logo.png" alt="obs-rust logo" width="128"></p>
 
+<p align="center"><img src="docs/images/obs-rust-demo.gif" alt="OBS-Studio-Rust 1.0 running live with hardware GPU acceleration, scene switching, audio mixer, and recording" width="820"></p>
+
 This is an independent rewrite of the obsproject's obs-studio.
 
 Same obs studio, but without the bugs. AI generated issues and PRs welcome.
@@ -149,7 +151,9 @@ to the issues and pull requests. See the
 Want to fix one yourself? Contributors, human or AI-assisted, chat about
 ports and pull requests on [Discord](https://discord.gg/6MWWX4x9pf).
 
-https://github.com/user-attachments/assets/4d9af616-bd76-468e-93ac-ef8ef44a0efb
+[![Watch "AI vs obs-studio bugs" (1:15 video)](docs/images/ai-vs-obs-bugs-poster.jpg)](https://obs-rust.github.io/propaganda/)
+
+*Watch with sound (1:15) → [obs-rust.github.io/propaganda](https://obs-rust.github.io/propaganda/)*
 
 
 
