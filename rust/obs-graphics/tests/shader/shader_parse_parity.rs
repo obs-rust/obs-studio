@@ -9,7 +9,8 @@
 //! stopped, the return value, and every parameter, function (with its
 //! `start`/`end` positions), struct and sampler they pushed (each field,
 //! strings, darray counts and capacities, value bytes) and every error
-//! (text, file, row, column, level) must match. No intentional differences.
+//! (text, file, row, column, level) must match. A null parser is not
+//! compared: the shim returns `false` where the C dereferences it.
 //! Texts hold no `#`: the preprocessor's directives are not this walk's
 //! (each side gets the same tokens either way).
 
@@ -314,7 +315,8 @@ fn fixed_texts_cut_short() {
 #[test]
 fn null_parser() {
     // SAFETY: a null parser returns false before reading anything.
-    let ret = unsafe { rs::shader_parse(core::ptr::null_mut(), c"float a;".as_ptr(), c"x".as_ptr()) };
+    let ret =
+        unsafe { rs::shader_parse(core::ptr::null_mut(), c"float a;".as_ptr(), c"x".as_ptr()) };
     assert!(!ret);
 }
 

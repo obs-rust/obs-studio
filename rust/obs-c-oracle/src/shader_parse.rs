@@ -8,7 +8,8 @@ use core::ffi::{c_char, c_void};
 
 unsafe extern "C" {
     /// `shader_parse` on a `struct shader_parser *`.
-    pub fn oracle_shader_parse(sp: *mut c_void, shader: *const c_char, file: *const c_char) -> bool;
+    pub fn oracle_shader_parse(sp: *mut c_void, shader: *const c_char, file: *const c_char)
+    -> bool;
     /// The index of `cur_token` in the preprocessed token array.
     pub fn oracle_shader_parse_position(sp: *mut c_void) -> usize;
     /// Size, alignment and field offsets of `struct shader_func`,

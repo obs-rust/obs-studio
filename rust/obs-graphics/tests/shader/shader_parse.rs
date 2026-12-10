@@ -7,11 +7,30 @@
 use obs_graphics::shader_parser::{SHADER_VAR_CONST, SHADER_VAR_NONE, SHADER_VAR_UNIFORM, parse};
 use proptest::prelude::*;
 
+use obs_util::cf_tokenizer::CfTokenType;
+
 use super::shader_parser::LexTokens;
 use super::shader_parser::{sampler_line, struct_line};
 
 fn s(b: &[u8]) -> String {
     String::from_utf8_lossy(b).into_owned()
+}
+
+/// The value bytes as `shader_var.default_val` holds them.
+fn bytes(b: &[u8]) -> String {
+    b.iter()
+        .map(|x| format!("{x:02x}"))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// The token at `mark`, or `EOF` at the terminator, as [`LexTokens::at`].
+fn at_mark(t: &LexTokens, mark: usize) -> String {
+    if t.lexed.tokens[mark].kind == CfTokenType::None {
+        "EOF".into()
+    } else {
+        t.text_at(mark)
+    }
 }
 
 /// The whole result, one line per item, with the body bounds as the token
@@ -22,13 +41,13 @@ fn dump(text: &str) -> String {
     let mut out = String::new();
     for var in &parsed.params {
         out += &format!(
-            "param {} {} kind {} count {} gl {} default {:02x?}\n",
+            "param {} {} kind {} count {} gl {} default [{}]\n",
             s(&var.type_name),
             s(&var.name),
             var.var_type,
             var.array_count,
             var.gl_sampler_id,
-            var.default_val,
+            bytes(&var.default_val),
         );
     }
     for func in &parsed.funcs {
@@ -39,7 +58,7 @@ fn dump(text: &str) -> String {
             func.mapping.as_deref().map_or("(null)".into(), s),
             func.params.len(),
             t.text_at(func.start),
-            t.text_at(func.end),
+            at_mark(&t, func.end),
         );
         for var in &func.params {
             out += &format!(
@@ -68,7 +87,9 @@ fn dump(text: &str) -> String {
 #[test]
 fn whole_shader() {
     assert_eq!(
-        dump("uniform float4x4 ViewProj;\nfloat4 main(float4 pos : POSITION) : COLOR { return pos; }"),
+        dump(
+            "uniform float4x4 ViewProj;\nfloat4 main(float4 pos : POSITION) : COLOR { return pos; }"
+        ),
         concat!(
             "param float4x4 ViewProj kind 3 count 0 gl 18446744073709551615 default []\n",
             "func main -> float4 : COLOR params 1 body {..EOF\n",
@@ -101,7 +122,9 @@ fn kinds_and_blocks() {
 #[test]
 fn default_values() {
     assert_eq!(
-        dump("uniform float3 v = {-1.5, 0, 2.5}; uniform int i = -42; uniform float2x2 m = {1,2,3,4};"),
+        dump(
+            "uniform float3 v = {-1.5, 0, 2.5}; uniform int i = -42; uniform float2x2 m = {1,2,3,4};"
+        ),
         concat!(
             "param float3 v kind 3 count 0 gl 18446744073709551615 default [00 00 c0 bf 00 00 00 00 00 00 20 40]\n",
             "param int i kind 3 count 0 gl 18446744073709551615 default [d6 ff ff ff]\n",
@@ -126,19 +149,31 @@ fn arrays() {
 #[test]
 fn error_steps() {
     let out = dump("bool b = true; float5 v = {1,2,3,4,5};");
-    assert!(out.contains("Invalid type 'bool' used for assignment"), "{out}");
+    assert!(
+        out.contains("Invalid type 'bool' used for assignment"),
+        "{out}"
+    );
     assert!(out.contains("Invalid row count"), "{out}");
     // The bad assignment drops `b`; the float5 row still pushes five values.
     assert!(out.contains("param float5 v"), "{out}");
     assert!(!out.contains("param bool"), "{out}");
 
     let out = dump("const uniform float f(float a) { return a; }");
-    assert!(out.contains("'const' keyword cannot be used with a function"), "{out}");
-    assert!(out.contains("'uniform' keyword cannot be used with a function"), "{out}");
+    assert!(
+        out.contains("'const' keyword cannot be used with a function"),
+        "{out}"
+    );
+    assert!(
+        out.contains("'uniform' keyword cannot be used with a function"),
+        "{out}"
+    );
 
     let out = dump("const const float f = 1;");
     assert!(out.contains("'const' keyword already specified"), "{out}");
-    assert_eq!(dump("const const float f = 1;").matches("param ").count(), 1);
+    assert_eq!(
+        dump("const const float f = 1;").matches("param ").count(),
+        1
+    );
 
     let out = dump("{ unexpected; }");
     assert!(out.contains("Unexpected code segment"), "{out}");

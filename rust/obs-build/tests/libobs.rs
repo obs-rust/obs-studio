@@ -217,7 +217,7 @@ fn c_and_rust_twins_preserve_public_data_lifecycle_and_module_apis() {
                 .count();
         assert_eq!(
             executables.len(),
-            386 + rust_static_tests + 5 * usize::from(options.pulseaudio)
+            387 + rust_static_tests + 5 * usize::from(options.pulseaudio)
                 - usize::from(!options.hevc)
         );
         for name in ["test_scene_group_transform", "test_shader_sampler_convert"] {
