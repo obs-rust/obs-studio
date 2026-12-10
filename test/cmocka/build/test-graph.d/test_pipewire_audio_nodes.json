@@ -1,0 +1,25 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_pipewire_audio_nodes": {
+      "sources": [
+        "test/cmocka/test_pipewire_audio_nodes.c"
+      ],
+      "libraries": [
+        "OBS::native-test-cmocka"
+      ],
+      "includes": [
+        "."
+      ],
+      "watch_inputs": [
+        "plugins/linux-pipewire/pipewire-audio-nodes.h"
+      ]
+    }
+  },
+  "tests": {
+    "test_pipewire_audio_nodes": {
+      "target": "test_pipewire_audio_nodes",
+      "timeout_seconds": 30
+    }
+  }
+}
