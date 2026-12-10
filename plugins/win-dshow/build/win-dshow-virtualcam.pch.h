@@ -9,6 +9,7 @@
 #include <obs-module.h>
 #include <util/platform.h>
 #include "util/threading.h"
+#include <util/spsc-fifo.h>
 #include "plugins/win-dshow/shared-memory-queue.h"
 #define COBJMACROS
 #include <windows.h>

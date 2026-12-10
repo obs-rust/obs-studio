@@ -47,9 +47,11 @@ struct virtualcam_data {
 	struct vmic_tail mic_tail;
 	uint32_t mic_module;
 	bool mic_loaded;
-	/* Settings from the Virtual Camera dialog (#3182). */
+	/* Settings from the Virtual Camera dialog (#3182, #6436). */
 	bool audio_enabled;
 	size_t audio_mixer;
+	char *audio_backend;
+	const char *active_backend;
 	char mic_path[256];
 	char mic_lock_path[256];
 	int mic_lock;
@@ -183,6 +185,9 @@ static void vmic_read_settings(struct virtualcam_data *vcam, obs_data_t *setting
 			      obs_data_get_bool(settings, "audio_enabled");
 	long long track = obs_data_get_int(settings, "audio_track");
 	vcam->audio_mixer = track >= 1 && track <= MAX_AUDIO_MIXES ? (size_t)(track - 1) : 0;
+	bfree(vcam->audio_backend);
+	const char *backend = obs_data_get_string(settings, "audio_backend");
+	vcam->audio_backend = bstrdup((backend && *backend) ? backend : "auto");
 }
 
 /* Picks the source name and number for a new virtual microphone from
@@ -367,6 +372,7 @@ static void virtualcam_destroy(void *data)
 		close(vcam->device);
 	vmic_stop(vcam);
 	pthread_mutex_destroy(&vcam->sync.mutex);
+	bfree(vcam->audio_backend);
 
 	bfree(data);
 }
@@ -1043,8 +1049,11 @@ static void vmic_start(struct virtualcam_data *vcam)
 		snprintf(description, sizeof(description), "OBS Audio (%d)", k);
 
 	uint32_t rate = audio_output_get_sample_rate(obs_get_audio());
-	/* A native node first: no FIFO, no tunnel buffer (#4119). */
-	if (vmic_pw_start(vcam, source, description, rate)) {
+	const bool force_pulse = vcam->audio_backend && strcmp(vcam->audio_backend, "pulseaudio_legacy") == 0;
+	const bool force_pw = vcam->audio_backend && strcmp(vcam->audio_backend, "pipewire") == 0;
+	/* A native node first: no FIFO, no tunnel buffer (#4119, #6436). */
+	if (!force_pulse && vmic_pw_start(vcam, source, description, rate)) {
+		vcam->active_backend = "pipewire";
 		struct audio_convert_info pw_aci = {0};
 		pw_aci.format = AUDIO_FORMAT_FLOAT;
 		pw_aci.speakers = SPEAKERS_STEREO;
@@ -1055,6 +1064,12 @@ static void vmic_start(struct virtualcam_data *vcam)
 		     vcam->audio_mixer + 1);
 		return;
 	}
+	if (force_pw) {
+		blog(LOG_WARNING, "Virtual microphone: PipeWire Native override requested but PipeWire is unavailable");
+		vmic_stop(vcam);
+		return;
+	}
+	vcam->active_backend = "pulseaudio_legacy";
 	struct dstr args;
 	dstr_init(&args);
 	dstr_printf(&args,
@@ -1212,8 +1227,10 @@ static void virtualcam_audio_proc(void *data, calldata_t *cd)
 	struct virtualcam_data *vcam = (struct virtualcam_data *)data;
 	pthread_mutex_lock(&vcam->sync.mutex);
 	bool active = vcam->mic_fifo >= 0 || vcam->mic_pw != NULL;
+	const char *backend = vcam->mic_pw ? "pipewire" : (vcam->mic_fifo >= 0 ? "pulseaudio_legacy" : "none");
 	pthread_mutex_unlock(&vcam->sync.mutex);
 	calldata_set_bool(cd, "active", active);
+	calldata_set_string(cd, "backend", backend);
 }
 
 /* Private Control API: bounds measure libobs timestamps to completed writes,
@@ -1267,8 +1284,9 @@ static void *virtualcam_create(obs_data_t *settings, obs_output_t *output)
 	/* The frontend asks after start whether the microphone runs, to tell
 	 * the user when the camera fell back to video only (#3182). */
 	if (output)
-		proc_handler_add(obs_output_get_proc_handler(output), "void virtualcam_audio(out bool active)",
-				 virtualcam_audio_proc, vcam);
+		proc_handler_add(obs_output_get_proc_handler(output),
+				 "void virtualcam_audio(out bool active, out string backend)", virtualcam_audio_proc,
+				 vcam);
 	if (output)
 		proc_handler_add(
 			obs_output_get_proc_handler(output),
@@ -1566,12 +1584,42 @@ static void virtual_audio(void *param, struct audio_data *frames)
 	pthread_mutex_unlock(&vcam->sync.mutex);
 }
 
+static bool vmic_pw_socket_present(void)
+{
+	const char *remote = getenv("PIPEWIRE_REMOTE");
+	const char *sock = (remote && *remote) ? remote : "pipewire-0";
+	const char *pw_dir = getenv("PIPEWIRE_RUNTIME_DIR");
+	char path[512];
+	if (pw_dir && *pw_dir && snprintf(path, sizeof(path), "%s/%s", pw_dir, sock) < (int)sizeof(path) &&
+	    access(path, F_OK) == 0)
+		return true;
+	const char *xdg = getenv("XDG_RUNTIME_DIR");
+	if (xdg && *xdg && snprintf(path, sizeof(path), "%s/%s", xdg, sock) < (int)sizeof(path) &&
+	    access(path, F_OK) == 0)
+		return true;
+	return snprintf(path, sizeof(path), "/run/pipewire/%s", sock) < (int)sizeof(path) && access(path, F_OK) == 0;
+}
+
+static obs_properties_t *virtualcam_properties(void *data)
+{
+	UNUSED_PARAMETER(data);
+	obs_properties_t *props = obs_properties_create();
+	obs_property_t *b = obs_properties_add_list(props, "audio_backend", "Audio Backend", OBS_COMBO_TYPE_LIST,
+						    OBS_COMBO_FORMAT_STRING);
+	obs_property_list_add_string(
+		b, vmic_pw_socket_present() ? "Auto (PipeWire Native)" : "Auto (PulseAudio Legacy)", "auto");
+	obs_property_list_add_string(b, "PipeWire Native (RT Zero-Copy)", "pipewire");
+	obs_property_list_add_string(b, "PulseAudio (Legacy pipe-source)", "pulseaudio_legacy");
+	return props;
+}
+
 struct obs_output_info virtualcam_info = {
 	.id = "virtualcam_output",
 	.flags = OBS_OUTPUT_AV,
 	.get_name = virtualcam_name,
 	.create = virtualcam_create,
 	.update = virtualcam_update,
+	.get_properties = virtualcam_properties,
 	.destroy = virtualcam_destroy,
 	.start = virtualcam_start,
 	.stop = virtualcam_stop,
