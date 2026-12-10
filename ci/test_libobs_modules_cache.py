@@ -47,14 +47,14 @@ def fake_tree(base: Path, build_name: str, launcher: str | None = None, target_s
     (source / "libobs" / "graphics.h").write_text("int g(void);\n") if not (
         source / "libobs" / "graphics.h"
     ).exists() else None
-    groups = {"util-cf": "util/a.h", "graphics": "graphics.h"}
+    groups = {"core": "util/a.h", "graphics": "graphics.h"}
     build = base / build_name
     build.mkdir(exist_ok=True)
     entries = []
     for group, header in groups.items():
         src = source / "libobs" / "build" / f"libobs.{group}+.h.c"
         src.write_text(f'#include "{header}"\n')
-        module = "core" if group.startswith("util") else "graphics"
+        module = "core" if group == "core" else "graphics"
         obj = f"libobs/CMakeFiles/libobs-mod-{module}{target_suffix}.dir/build/libobs.{group}+.h.c.o"
         args = [*([launcher] if launcher else []), CC, f"-I{source}/libobs", f"-I{build}/config", "-O2", "-o", obj, "-c", str(src)]
         entries.append({"directory": str(build), "file": str(src), "output": obj, "arguments": args})
