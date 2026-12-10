@@ -203,17 +203,6 @@ static bool obs_init_textures(struct obs_core_video_mix *video)
 	return success;
 }
 
-gs_effect_t *obs_load_effect(gs_effect_t **effect, const char *file)
-{
-	if (!*effect) {
-		char *filename = obs_find_data_file(file);
-		*effect = gs_effect_create_from_file(filename, NULL);
-		bfree(filename);
-	}
-
-	return *effect;
-}
-
 /* The source profiler's GPU memory table (#6087): the source whose callback
  * runs on this thread owns what the callback makes. None is libobs itself
  * (core): canvases, mixes, outputs, encoders, the frontend. */
