@@ -19,6 +19,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 #include <jack/jack.h>
 #include <obs.h>
+#include <util/spsc-fifo.h>
 #include <util/threading.h>
 
 struct jack_data {
@@ -37,15 +38,54 @@ struct jack_data {
 	jack_client_t *jack_client;
 	jack_port_t **jack_ports;
 
+	/* Lock-free RT decoupling (#6353): zero locks/allocs/logs on JACK RT thread. */
+	struct spsc_fifo rt_rings[MAX_AUDIO_CHANNELS];
+	uint64_t rt_last_timestamp;
+	volatile long rt_sample_rate;
+	volatile long rt_cycle_time_errors;
+	volatile long rt_overruns;
+	volatile bool rt_running;
+	os_sem_t *rt_sem;
+	pthread_t init_thread;
+	pthread_t consumer_thread;
+	bool consumer_thread_started;
+
+	pthread_mutex_t jack_mutex;
+};
+
+struct jack_output_data {
+	obs_output_t *output;
+
+	/* user settings */
+	char *client_name;
+	uint_fast8_t channels;
+	bool start_jack_server;
+	bool use_monitoring;
+	size_t mix_idx;
+
+	jack_client_t *jack_client;
+	jack_port_t **jack_ports;
+	struct spsc_fifo out_rings[MAX_AUDIO_CHANNELS];
+	volatile bool active;
 	pthread_mutex_t jack_mutex;
 };
 
 /**
- * Initialize the jack client and register the ports
+ * Initialize the jack client and register the input ports
  */
 int_fast32_t jack_init(struct jack_data *data);
 
 /**
- * Destroys the jack client and unregisters the ports
+ * Destroys the jack client and unregisters the input ports
  */
 void deactivate_jack(struct jack_data *data);
+
+/**
+ * Initialize the jack output client and register the output ports (#6353)
+ */
+int_fast32_t jack_output_init(struct jack_output_data *data);
+
+/**
+ * Destroys the jack output client and unregisters the output ports (#6353)
+ */
+void deactivate_jack_output(struct jack_output_data *data);

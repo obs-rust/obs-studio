@@ -24,7 +24,9 @@
 #[allow(unsafe_code)]
 pub mod contiguous_ring;
 pub mod coreaudio_devices;
+pub mod coreaudio_hal;
 pub mod coreaudio_pacing;
+pub mod linux_audio;
 pub mod monitor_delay;
 pub mod monitoring_mix;
 pub mod null_monitoring;
@@ -37,6 +39,7 @@ pub mod speaker_layout;
 pub mod spsc_fifo;
 #[allow(unsafe_code)]
 pub mod triple_buffer;
+pub mod wasapi_period;
 
 #[allow(unsafe_code)]
 pub mod ffi;

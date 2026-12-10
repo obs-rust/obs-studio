@@ -14,6 +14,7 @@
 /* jack-wrapper.c */
 
 #include <util/threading.h>
+#include <util/spsc-fifo.h>
 #include <stdio.h>
 
 #include <util/platform.h>

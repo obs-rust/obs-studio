@@ -20,6 +20,7 @@
 #include <obs.h>
 
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <mutex>
 #include <string>
@@ -27,9 +28,10 @@
 
 /* Audio backend discovery, selector mapping, and live status summary (#6353).
  *
- * Uses runtime OBS source/module probing and the libobs "get_monitoring_mix_info"
- * proc so every desktop platform (Windows WASAPI/ASIO, Linux PulseAudio/PipeWire/
- * JACK/ALSA, macOS CoreAudio) is handled with zero platform #ifdefs. */
+ * Uses runtime OBS source/output/module probing and the libobs
+ * "get_monitoring_mix_info" proc so every desktop platform (Windows WASAPI/ASIO,
+ * Linux PulseAudio/PipeWire/JACK/ALSA, macOS CoreAudio HAL) is handled with zero
+ * platform #ifdefs. */
 namespace AudioBackendInfo {
 
 struct Entry {
@@ -37,6 +39,12 @@ struct Entry {
 	std::string label;
 	std::string inputSourceId;
 	std::string devicePropName;
+};
+
+struct OutputCapabilities {
+	bool asio = false;
+	bool pipewire = false;
+	bool jack = false;
 };
 
 struct Summary {
@@ -55,22 +63,22 @@ inline std::string SourceBackendName(const char *sourceId)
 		return "ASIO (Low-Latency)";
 	}
 	if (std::strcmp(sourceId, "wasapi_input_capture") == 0) {
-		return "WASAPI";
+		return "WASAPI (Low-Latency / Exclusive)";
 	}
 	if (std::strcmp(sourceId, "pulse_input_capture") == 0) {
 		return "PulseAudio";
 	}
 	if (std::strcmp(sourceId, "pipewire_audio_capture") == 0) {
-		return "PipeWire";
+		return "PipeWire (MemFd Zero-Copy)";
 	}
 	if (std::strcmp(sourceId, "jack_output_capture") == 0) {
-		return "JACK";
+		return "JACK (RT Lock-Free)";
 	}
 	if (std::strcmp(sourceId, "alsa_input_capture") == 0) {
-		return "ALSA";
+		return "ALSA (mmap)";
 	}
 	if (std::strcmp(sourceId, "coreaudio_input_capture") == 0) {
-		return "CoreAudio";
+		return "CoreAudio HAL";
 	}
 	return sourceId;
 }
@@ -103,13 +111,13 @@ inline std::vector<Entry> AvailableBackends(const char *defaultInputId)
 		const char *propName;
 	};
 	static const Candidate kCandidates[] = {
-		{"wasapi", "WASAPI", "wasapi_input_capture", "device_id"},
+		{"wasapi", "WASAPI (Low-Latency / Exclusive)", "wasapi_input_capture", "device_id"},
 		{"asio", "ASIO (Low-Latency)", "asio_input", "device_name"},
-		{"pipewire", "PipeWire", "pipewire_audio_capture", "device_id"},
+		{"pipewire", "PipeWire (MemFd Zero-Copy)", "pipewire_audio_capture", "device_id"},
 		{"pulseaudio", "PulseAudio", "pulse_input_capture", "device_id"},
-		{"jack", "JACK", "jack_output_capture", ""},
-		{"alsa", "ALSA", "alsa_input_capture", "device_id"},
-		{"coreaudio", "CoreAudio", "coreaudio_input_capture", "device_id"},
+		{"jack", "JACK (RT Lock-Free)", "jack_output_capture", ""},
+		{"alsa", "ALSA (mmap)", "alsa_input_capture", "device_id"},
+		{"coreaudio", "CoreAudio HAL", "coreaudio_input_capture", "device_id"},
 	};
 
 	for (const Candidate &cand : kCandidates) {
@@ -158,6 +166,28 @@ inline std::string QueryMonitoringMixJson()
 	return out;
 }
 
+inline uint32_t ParseJsonUintField(const std::string &json, const char *key)
+{
+	const std::string needle = std::string("\"") + key + "\":";
+	const size_t pos = json.find(needle);
+	if (pos == std::string::npos) {
+		return 0;
+	}
+	const char *start = json.c_str() + pos + needle.size();
+	char *end = nullptr;
+	const unsigned long val = std::strtoul(start, &end, 10);
+	return (end && end != start) ? static_cast<uint32_t>(val) : 0;
+}
+
+inline OutputCapabilities DetectOutputCapabilities()
+{
+	OutputCapabilities caps;
+	caps.asio = obs_output_get_display_name("asio_output") != nullptr;
+	caps.pipewire = obs_output_get_display_name("pipewire_audio_output") != nullptr;
+	caps.jack = obs_output_get_display_name("jack_output") != nullptr;
+	return caps;
+}
+
 inline std::string &ConfiguredBackendStorage()
 {
 	static std::string value = "default";
@@ -196,19 +226,28 @@ inline std::string FormatSampleRate()
 	return buf;
 }
 
+inline void AppendTag(std::string &tags, const std::string &value)
+{
+	if (value.empty()) {
+		return;
+	}
+	if (!tags.empty()) {
+		tags += ", ";
+	}
+	tags += value;
+}
+
 inline std::string FormatDisplayText(const std::string &primary, const std::string &rateText, bool mixEnabled,
-				     bool mirroredVm)
+				     uint32_t periodFrames, bool mirroredVm)
 {
 	std::string out = primary;
 	std::string tags;
-	if (!rateText.empty()) {
-		tags = rateText;
-	}
+	AppendTag(tags, rateText);
 	if (mixEnabled) {
-		if (!tags.empty()) {
-			tags += ", ";
+		if (periodFrames > 0) {
+			AppendTag(tags, std::to_string(periodFrames) + "f");
 		}
-		tags += mirroredVm ? "Mirrored VM" : "Bip-Buffer";
+		AppendTag(tags, mirroredVm ? "Mirrored VM" : "Bip-Buffer");
 	}
 	if (!tags.empty()) {
 		out += " (" + tags + ")";
@@ -216,16 +255,39 @@ inline std::string FormatDisplayText(const std::string &primary, const std::stri
 	return out;
 }
 
-inline std::string FormatDetailText(const std::string &resolvedSource, bool asioLoaded, bool mixEnabled,
-				    bool mirroredVm)
+inline std::string FormatLoadedOutputs(const OutputCapabilities &caps)
+{
+	std::string list;
+	if (caps.asio) {
+		AppendTag(list, "ASIO");
+	}
+	if (caps.pipewire) {
+		AppendTag(list, "PipeWire Audio");
+	}
+	if (caps.jack) {
+		AppendTag(list, "JACK Audio");
+	}
+	return list;
+}
+
+inline std::string FormatDetailText(const std::string &resolvedSource, bool asioLoaded, const OutputCapabilities &caps,
+				    bool mixEnabled, uint32_t periodFrames, bool mirroredVm)
 {
 	std::string detail = "Primary input source: " + resolvedSource;
 	if (asioLoaded) {
 		detail += "\nASIO plugin: loaded (asio_input / asio_output)";
 	}
+	const std::string outputs = FormatLoadedOutputs(caps);
+	if (!outputs.empty()) {
+		detail += "\nLow-latency audio outputs: " + outputs;
+	}
 	if (mixEnabled) {
-		detail += mirroredVm ? "\nMonitoring mix: active (Mirrored VM zero-copy ring)"
-				     : "\nMonitoring mix: active (Bip-Buffer ring)";
+		detail += mirroredVm ? "\nMonitoring mix: active (Mirrored VM zero-copy ring"
+				     : "\nMonitoring mix: active (Bip-Buffer ring";
+		if (periodFrames > 0) {
+			detail += ", " + std::to_string(periodFrames) + " frames";
+		}
+		detail += ")";
 	}
 	const char *monName = nullptr;
 	const char *monId = nullptr;
@@ -234,6 +296,19 @@ inline std::string FormatDetailText(const std::string &resolvedSource, bool asio
 		detail += std::string("\nMonitoring device: ") + monName;
 	}
 	return detail;
+}
+
+inline std::string BuildSummaryJson(const Summary &s, const std::string &resolvedSource, bool asioLoaded,
+				    const OutputCapabilities &caps, uint32_t periodFrames, bool mirroredVm,
+				    const std::string &mixJson)
+{
+	return std::string("{\"backend\":\"") + s.backendId + "\",\"input_source\":\"" + resolvedSource +
+	       "\",\"display\":\"" + s.displayText + "\",\"asio_loaded\":" + (asioLoaded ? "true" : "false") +
+	       ",\"period_frames\":" + std::to_string(periodFrames) + ",\"zero_copy_ring\":\"" +
+	       (mirroredVm ? "mirrored_vm" : "bip_buffer") +
+	       "\",\"outputs\":{\"asio\":" + (caps.asio ? "true" : "false") +
+	       ",\"pipewire\":" + (caps.pipewire ? "true" : "false") + ",\"jack\":" + (caps.jack ? "true" : "false") +
+	       "},\"monitoring_mix\":" + (mixJson.empty() ? "null" : mixJson) + "}";
 }
 
 inline Summary QuerySummary(const char *configuredBackend, const char *defaultInputId)
@@ -250,16 +325,16 @@ inline Summary QuerySummary(const char *configuredBackend, const char *defaultIn
 		primary += " + ASIO";
 	}
 
+	const OutputCapabilities caps = DetectOutputCapabilities();
 	const std::string rateText = FormatSampleRate();
 	const std::string mixJson = QueryMonitoringMixJson();
 	const bool mixEnabled = mixJson.find("\"enabled\":true") != std::string::npos;
 	const bool mirroredVm = mixJson.find("\"ring_backing\":\"mirrored_vm\"") != std::string::npos;
+	const uint32_t periodFrames = mixEnabled ? ParseJsonUintField(mixJson, "period_frames") : 0;
 
-	s.displayText = FormatDisplayText(primary, rateText, mixEnabled, mirroredVm);
-	s.detailText = FormatDetailText(resolvedSource, asioLoaded, mixEnabled, mirroredVm);
-	s.json = std::string("{\"backend\":\"") + s.backendId + "\",\"input_source\":\"" + resolvedSource +
-		 "\",\"display\":\"" + s.displayText + "\",\"asio_loaded\":" + (asioLoaded ? "true" : "false") +
-		 ",\"monitoring_mix\":" + (mixJson.empty() ? "null" : mixJson) + "}";
+	s.displayText = FormatDisplayText(primary, rateText, mixEnabled, periodFrames, mirroredVm);
+	s.detailText = FormatDetailText(resolvedSource, asioLoaded, caps, mixEnabled, periodFrames, mirroredVm);
+	s.json = BuildSummaryJson(s, resolvedSource, asioLoaded, caps, periodFrames, mirroredVm, mixJson);
 
 	return s;
 }

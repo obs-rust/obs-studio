@@ -46,6 +46,7 @@ struct alsa_data {
 
 	/* alsa */
 	snd_pcm_t *handle;
+	snd_pcm_access_t access;
 	snd_pcm_format_t format;
 	snd_pcm_uframes_t period_size;
 
@@ -97,7 +98,7 @@ static void *_alsa_listen(void *);
 static bool _alsa_listen_reopen(struct alsa_data *, int);
 static void *_alsa_reopen(void *);
 
-static enum audio_format _alsa_to_obs_audio_format(snd_pcm_format_t);
+static enum audio_format _alsa_to_obs_audio_format(snd_pcm_format_t, snd_pcm_access_t);
 static void _alsa_s24_3le_to_s32(const uint8_t *src, int32_t *dst, size_t samples);
 static enum speaker_layout _alsa_channels_to_obs_speakers(unsigned int);
 
@@ -448,11 +449,26 @@ bool _alsa_configure(struct alsa_data *data)
 		return false;
 	}
 
-	err = snd_pcm_hw_params_set_access(data->handle, hwparams, SND_PCM_ACCESS_RW_INTERLEAVED);
-	if (err < 0) {
+	const bool allow_mmap = (snd_pcm_type(data->handle) != SND_PCM_TYPE_NULL);
+	static const snd_pcm_access_t accesses[3] = {
+		SND_PCM_ACCESS_MMAP_INTERLEAVED,
+		SND_PCM_ACCESS_MMAP_NONINTERLEAVED,
+		SND_PCM_ACCESS_RW_INTERLEAVED,
+	};
+	bool access_found = false;
+	for (size_t i = allow_mmap ? 0 : 2; i < 3; ++i) {
+		err = snd_pcm_hw_params_set_access(data->handle, hwparams, accesses[i]);
+		if (err == 0) {
+			data->access = accesses[i];
+			access_found = true;
+			break;
+		}
+	}
+	if (!access_found) {
 		blog(LOG_ERROR, "snd_pcm_hw_params_set_access failed: %s", snd_strerror(err));
 		return false;
 	}
+	blog(LOG_INFO, "PCM '%s' access set to %s", data->device, snd_pcm_access_name(data->access));
 
 	/* Highest resolution first. Devices with no plug layer (hw:, and front:
 	 * on USB audio) often offer only S24_3LE and S16_LE; S24_3LE is
@@ -513,9 +529,12 @@ bool _alsa_configure(struct alsa_data *data)
 
 	data->sample_size = data->channels * (uint32_t)snd_pcm_format_physical_width(data->format) / 8;
 
-	if (data->buffer)
+	if (data->buffer) {
 		bfree(data->buffer);
-	data->buffer = bzalloc(data->period_size * data->sample_size);
+		data->buffer = NULL;
+	}
+	if (data->access == SND_PCM_ACCESS_RW_INTERLEAVED)
+		data->buffer = bzalloc(data->period_size * data->sample_size);
 
 	if (data->buffer32)
 		bfree(data->buffer32);
@@ -566,10 +585,101 @@ void _alsa_stop_reopen(struct alsa_data *data)
  * (again after the device was opened again). */
 static void _alsa_prepare_out(struct alsa_data *data, struct obs_source_audio *out)
 {
+	memset(out, 0, sizeof(*out));
 	out->data[0] = data->buffer32 ? (uint8_t *)data->buffer32 : data->buffer;
-	out->format = _alsa_to_obs_audio_format(data->format);
+	out->format = _alsa_to_obs_audio_format(data->format, data->access);
 	out->speakers = _alsa_channels_to_obs_speakers(data->channels);
 	out->samples_per_sec = data->rate;
+}
+
+static bool _alsa_listen_mmap_step(struct alsa_data *data, struct obs_source_audio *out)
+{
+	snd_pcm_sframes_t avail = snd_pcm_avail_update(data->handle);
+	if (avail < 0) {
+		int rec = snd_pcm_recover(data->handle, (int)avail, 0);
+		if (rec < 0 && rec != -EAGAIN) {
+			if (!_alsa_listen_reopen(data, rec))
+				return false;
+			_alsa_prepare_out(data, out);
+		}
+		return true;
+	}
+	if (avail == 0) {
+		int wait_res = snd_pcm_wait(data->handle, 100);
+		if (wait_res < 0 && wait_res != -EAGAIN) {
+			int rec = snd_pcm_recover(data->handle, wait_res, 0);
+			if (rec < 0 && rec != -EAGAIN) {
+				if (!_alsa_listen_reopen(data, rec))
+					return false;
+				_alsa_prepare_out(data, out);
+			}
+		}
+		return true;
+	}
+
+	const snd_pcm_channel_area_t *areas = NULL;
+	snd_pcm_uframes_t offset = 0;
+	snd_pcm_uframes_t frames = (snd_pcm_uframes_t)avail;
+	if (frames > data->period_size)
+		frames = data->period_size;
+
+	int err = snd_pcm_mmap_begin(data->handle, &areas, &offset, &frames);
+	if (err < 0) {
+		int rec = snd_pcm_recover(data->handle, err, 0);
+		if (rec < 0 && rec != -EAGAIN) {
+			if (!_alsa_listen_reopen(data, rec))
+				return false;
+			_alsa_prepare_out(data, out);
+		}
+		return true;
+	}
+
+	if (frames > 0) {
+		if (data->access == SND_PCM_ACCESS_MMAP_INTERLEAVED) {
+			const size_t byte_off = (areas[0].first + offset * areas[0].step) / 8;
+			uint8_t *src = (uint8_t *)areas[0].addr + byte_off;
+			if (data->buffer32) {
+				_alsa_s24_3le_to_s32(src, data->buffer32, (size_t)frames * data->channels);
+				out->data[0] = (uint8_t *)data->buffer32;
+			} else {
+				out->data[0] = src;
+			}
+		} else {
+			const unsigned int ch_count = data->channels > MAX_AUDIO_CHANNELS ? MAX_AUDIO_CHANNELS
+											  : data->channels;
+			for (unsigned int ch = 0; ch < ch_count; ++ch) {
+				const size_t byte_off = (areas[ch].first + offset * areas[ch].step) / 8;
+				uint8_t *src = (uint8_t *)areas[ch].addr + byte_off;
+				if (data->buffer32) {
+					int32_t *plane_dst = data->buffer32 + (size_t)ch * (size_t)data->period_size;
+					_alsa_s24_3le_to_s32(src, plane_dst, (size_t)frames);
+					out->data[ch] = (uint8_t *)plane_dst;
+				} else {
+					out->data[ch] = src;
+				}
+			}
+		}
+
+		out->frames = (uint32_t)frames;
+		out->timestamp = os_gettime_ns() - util_mul_div64((uint64_t)frames, NSEC_PER_SEC, data->rate);
+
+		if (!data->first_ts)
+			data->first_ts = out->timestamp + STARTUP_TIMEOUT_NS;
+
+		if (out->timestamp > data->first_ts)
+			obs_source_output_audio(data->source, out);
+	}
+
+	snd_pcm_sframes_t committed = snd_pcm_mmap_commit(data->handle, offset, frames);
+	if (committed < 0) {
+		int rec = snd_pcm_recover(data->handle, (int)committed, 0);
+		if (rec < 0 && rec != -EAGAIN) {
+			if (!_alsa_listen_reopen(data, rec))
+				return false;
+			_alsa_prepare_out(data, out);
+		}
+	}
+	return true;
 }
 
 void *_alsa_listen(void *attr)
@@ -582,6 +692,13 @@ void *_alsa_listen(void *attr)
 	_alsa_prepare_out(data, &out);
 
 	while (os_atomic_load_bool(&data->listen)) {
+		if (data->access == SND_PCM_ACCESS_MMAP_INTERLEAVED ||
+		    data->access == SND_PCM_ACCESS_MMAP_NONINTERLEAVED) {
+			if (!_alsa_listen_mmap_step(data, &out))
+				break;
+			continue;
+		}
+
 		snd_pcm_sframes_t frames = snd_pcm_readi(data->handle, data->buffer, data->period_size);
 
 		if (!os_atomic_load_bool(&data->listen))
@@ -720,18 +837,19 @@ void _alsa_s24_3le_to_s32(const uint8_t *src, int32_t *dst, size_t samples)
 		dst[i] = (int32_t)(((uint32_t)src[0] << 8) | ((uint32_t)src[1] << 16) | ((uint32_t)src[2] << 24));
 }
 
-enum audio_format _alsa_to_obs_audio_format(snd_pcm_format_t format)
+enum audio_format _alsa_to_obs_audio_format(snd_pcm_format_t format, snd_pcm_access_t access)
 {
+	const bool planar = (access == SND_PCM_ACCESS_MMAP_NONINTERLEAVED);
 	switch (format) {
 	case SND_PCM_FORMAT_U8:
-		return AUDIO_FORMAT_U8BIT;
+		return planar ? AUDIO_FORMAT_U8BIT_PLANAR : AUDIO_FORMAT_U8BIT;
 	case SND_PCM_FORMAT_S16_LE:
-		return AUDIO_FORMAT_16BIT;
+		return planar ? AUDIO_FORMAT_16BIT_PLANAR : AUDIO_FORMAT_16BIT;
 	case SND_PCM_FORMAT_S32_LE:
 	case SND_PCM_FORMAT_S24_3LE:
-		return AUDIO_FORMAT_32BIT;
+		return planar ? AUDIO_FORMAT_32BIT_PLANAR : AUDIO_FORMAT_32BIT;
 	case SND_PCM_FORMAT_FLOAT_LE:
-		return AUDIO_FORMAT_FLOAT;
+		return planar ? AUDIO_FORMAT_FLOAT_PLANAR : AUDIO_FORMAT_FLOAT;
 	default:
 		break;
 	}

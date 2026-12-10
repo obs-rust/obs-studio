@@ -28,6 +28,7 @@ target_sources(
     formats.h
     frame-layout.h
     frame-pacing.h
+    pipewire-audio.h
     pipewire.h
     portal.h
     reconnect-policy.h

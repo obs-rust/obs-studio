@@ -5,7 +5,8 @@
 
 use obs_media_io::thread_priority::{
     AUDIO_RT_PRIORITY, HIGH_PRIORITY_NICE, Limits, Method, Outcome, Previous, RealtimeHost,
-    Service, TimeConstraint, ns_to_mach_abs, raise, time_constraint,
+    Service, TimeConstraint, WorkgroupHost, join_audio_workgroup, ns_to_mach_abs, raise,
+    time_constraint,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -399,5 +400,76 @@ fn nanoseconds_convert_to_mach_absolute_time() {
         ns_to_mach_abs(1_000, 0, 3),
         u32::MAX,
         "a zero numerator must not divide by zero"
+    );
+}
+
+struct FakeWorkgroupHost {
+    query: Result<u64, String>,
+    join: Result<u32, String>,
+    left: Vec<(u64, u32)>,
+}
+
+impl WorkgroupHost for FakeWorkgroupHost {
+    type Handle = u64;
+    type Token = u32;
+
+    fn query_default_audio_workgroup(&mut self) -> Result<Self::Handle, String> {
+        self.query.clone()
+    }
+
+    fn join_workgroup(&mut self, _workgroup: &Self::Handle) -> Result<Self::Token, String> {
+        self.join.clone()
+    }
+
+    fn leave_workgroup(&mut self, workgroup: &Self::Handle, token: Self::Token) {
+        self.left.push((*workgroup, token));
+    }
+}
+
+#[test]
+fn audio_workgroup_joins_when_available_and_leaves_cleanly() {
+    let mut host = FakeWorkgroupHost {
+        query: Ok(0xCAFE),
+        join: Ok(42),
+        left: Vec::new(),
+    };
+    let joined = join_audio_workgroup(&mut host);
+    assert_eq!(joined.handle, Some(0xCAFE));
+    assert_eq!(joined.token, Some(42));
+    assert!(
+        joined
+            .notice
+            .as_deref()
+            .is_some_and(|n| n.contains("os_workgroup")),
+        "expected workgroup notice, got {:?}",
+        joined.notice
+    );
+    host.leave_workgroup(&joined.handle.unwrap(), joined.token.unwrap());
+    assert_eq!(host.left, vec![(0xCAFE, 42)]);
+}
+
+#[test]
+fn audio_workgroup_handles_unavailable_or_join_failure_gracefully() {
+    let mut no_wg = FakeWorkgroupHost {
+        query: Err("unavailable".into()),
+        join: Ok(1),
+        left: Vec::new(),
+    };
+    let res = join_audio_workgroup(&mut no_wg);
+    assert_eq!(res.handle, None);
+    assert_eq!(res.token, None);
+
+    let mut bad_join = FakeWorkgroupHost {
+        query: Ok(0xBEEF),
+        join: Err("denied".into()),
+        left: Vec::new(),
+    };
+    let res2 = join_audio_workgroup(&mut bad_join);
+    assert_eq!(res2.handle, None);
+    assert_eq!(res2.token, None);
+    assert!(
+        res2.notice.as_deref().is_some_and(|n| n.contains("denied")),
+        "expected failure notice, got {:?}",
+        res2.notice
     );
 }

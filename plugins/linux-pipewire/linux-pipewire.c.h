@@ -41,6 +41,7 @@ bool obs_module_load(void)
 #endif
 
 	screencast_portal_load();
+	pipewire_audio_load();
 
 	return true;
 }

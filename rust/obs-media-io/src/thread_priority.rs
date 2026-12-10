@@ -337,3 +337,52 @@ pub fn ns_to_mach_abs(ns: u64, numer: u32, denom: u32) -> u32 {
     let abs = u128::from(ns) * u128::from(denom) / u128::from(numer);
     u32::try_from(abs).unwrap_or(u32::MAX)
 }
+
+/// Host operations for joining CoreAudio's real-time `os_workgroup_t` on Apple Silicon (#6353).
+pub trait WorkgroupHost {
+    type Handle;
+    type Token;
+
+    /// Query the default/active CoreAudio output device's `os_workgroup_t`, if available.
+    fn query_default_audio_workgroup(&mut self) -> Result<Self::Handle, String>;
+
+    /// Join the current thread to `workgroup`, returning a join token to release on exit.
+    fn join_workgroup(&mut self, workgroup: &Self::Handle) -> Result<Self::Token, String>;
+
+    /// Leave the previously joined `workgroup` using its token.
+    fn leave_workgroup(&mut self, workgroup: &Self::Handle, token: Self::Token);
+}
+
+/// Result of attempting to join an audio real-time workgroup.
+#[derive(Debug, PartialEq, Eq)]
+pub struct WorkgroupJoinResult<H, T> {
+    pub handle: Option<H>,
+    pub token: Option<T>,
+    pub notice: Option<String>,
+}
+
+/// Join the calling thread to the host's audio real-time workgroup if available.
+pub fn join_audio_workgroup<W: WorkgroupHost>(
+    host: &mut W,
+) -> WorkgroupJoinResult<W::Handle, W::Token> {
+    let Ok(handle) = host.query_default_audio_workgroup() else {
+        return WorkgroupJoinResult {
+            handle: None,
+            token: None,
+            notice: None,
+        };
+    };
+
+    match host.join_workgroup(&handle) {
+        Ok(token) => WorkgroupJoinResult {
+            handle: Some(handle),
+            token: Some(token),
+            notice: Some("audio thread: joined CoreAudio os_workgroup".to_string()),
+        },
+        Err(err) => WorkgroupJoinResult {
+            handle: None,
+            token: None,
+            notice: Some(format!("audio thread: os_workgroup_join failed ({err})")),
+        },
+    }
+}
