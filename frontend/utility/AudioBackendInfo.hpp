@@ -199,6 +199,24 @@ inline std::string GetConfiguredBackend()
 	return ConfiguredBackendStorage();
 }
 
+inline std::string &ActiveLowLatencyOutputStorage()
+{
+	static std::string value;
+	return value;
+}
+
+inline void SetActiveLowLatencyOutput(const char *outputId, bool active)
+{
+	std::lock_guard<std::mutex> lock(ConfiguredBackendMutex());
+	ActiveLowLatencyOutputStorage() = (active && outputId && *outputId) ? outputId : "";
+}
+
+inline std::string GetActiveLowLatencyOutput()
+{
+	std::lock_guard<std::mutex> lock(ConfiguredBackendMutex());
+	return ActiveLowLatencyOutputStorage();
+}
+
 inline std::string FormatSampleRate()
 {
 	struct obs_audio_info oai = {};
@@ -242,6 +260,10 @@ inline std::string FormatDetailText(const ResolvedBackend &resolved, bool asioLo
 	const std::string outputs = FormatLoadedOutputs(caps);
 	if (!outputs.empty()) {
 		detail += "\nLow-latency audio outputs: " + outputs;
+	}
+	const std::string activeOutput = GetActiveLowLatencyOutput();
+	if (!activeOutput.empty()) {
+		detail += "\nActive low-latency output: " + activeOutput;
 	}
 	if (mixEnabled) {
 		detail += mirroredVm ? "\nMonitoring mix: active (Mirrored VM zero-copy ring"
@@ -288,7 +310,7 @@ inline Summary QuerySummary(const char *configuredBackend, const char *defaultIn
 	s.displayText = AudioBackendPolicy::FormatDisplayText(primary, rateText, mixEnabled, periodFrames, mirroredVm);
 	s.detailText = FormatDetailText(resolved, avail.asio, caps, mixEnabled, periodFrames, mirroredVm);
 	s.json = AudioBackendPolicy::BuildSummaryJson(resolved, s.displayText, avail.asio, caps, periodFrames,
-						      mirroredVm, mixJson);
+						      mirroredVm, mixJson, GetActiveLowLatencyOutput());
 
 	return s;
 }

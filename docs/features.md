@@ -484,6 +484,15 @@ not get a line.
   Linux, macOS*, pending merge. Issue
   [#6436](https://github.com/obs-rust/obs-studio/issues/6436).
 
+- **PipeWire live audio node picker and Linux Tools → Low-Latency Audio Outputs UI.**
+  `pipewire_audio_capture` and `pipewire_audio_output` populate `device_id` as
+  an editable dropdown (`OBS_COMBO_TYPE_EDITABLE`) discovered via bounded
+  PipeWire `pw_registry` enumeration (so Settings → Audio global Mic/Aux
+  dropdowns list live PipeWire nodes), and Tools → Low-Latency Audio Outputs
+  provides a runtime-discovered dialog to configure, start/stop, persist, and
+  monitor `pipewire_audio_output` and `jack_output`. *Linux*, pending merge.
+  Issue [#6433](https://github.com/obs-rust/obs-studio/issues/6433).
+
 ### Scenes and UI
 
 - **Native Portrait (9:16 mobile) + Landscape (16:9 desktop) companion canvas and simultaneous recording.** View → Docks → Portrait / Landscape Canvas provides a built-in companion `obs_canvas_t` that automatically pairs a vertical 9:16 mobile canvas with a horizontal 16:9 desktop canvas (or vice versa), mirrors the active Program scene with Fill (center-crop) or Fit (letterbox) scaling without double-mixing audio, exposes the companion canvas to Enhanced Broadcasting / Multitrack Video, and can simultaneously record `<name>_portrait.<ext>` (or `<name>_landscape.<ext>`) in lockstep with main recording (including pause/unpause and auto-remux). *All*, pending merge. Issue [#6368](https://github.com/obs-rust/obs-studio/issues/6368).

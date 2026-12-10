@@ -292,7 +292,7 @@ inline std::string FormatDisplayText(const std::string &primary, const std::stri
 
 inline std::string BuildSummaryJson(const ResolvedBackend &resolved, const std::string &displayText, bool asioLoaded,
 				    const OutputCapabilities &caps, uint32_t periodFrames, bool mirroredVm,
-				    const std::string &mixJson)
+				    const std::string &mixJson, const std::string &activeOutput = "")
 {
 	return std::string("{\"backend\":\"") + resolved.configured + "\",\"configured\":\"" + resolved.configured +
 	       "\",\"mode\":\"" + resolved.mode + "\",\"resolved_backend\":\"" + resolved.resolvedId +
@@ -300,7 +300,7 @@ inline std::string BuildSummaryJson(const ResolvedBackend &resolved, const std::
 	       resolved.inputSourceId + "\",\"display\":\"" + displayText +
 	       "\",\"asio_loaded\":" + (asioLoaded ? "true" : "false") +
 	       ",\"period_frames\":" + std::to_string(periodFrames) + ",\"zero_copy_ring\":\"" +
-	       (mirroredVm ? "mirrored_vm" : "bip_buffer") +
+	       (mirroredVm ? "mirrored_vm" : "bip_buffer") + "\",\"active_low_latency_output\":\"" + activeOutput +
 	       "\",\"outputs\":{\"asio\":" + (caps.asio ? "true" : "false") +
 	       ",\"pipewire\":" + (caps.pipewire ? "true" : "false") + ",\"jack\":" + (caps.jack ? "true" : "false") +
 	       "},\"monitoring_mix\":" + (mixJson.empty() ? "null" : mixJson) + "}";

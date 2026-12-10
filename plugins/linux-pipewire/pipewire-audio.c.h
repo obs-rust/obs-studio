@@ -398,11 +398,107 @@ static void pw_capture_defaults(obs_data_t *settings)
 	obs_data_set_default_int(settings, "quantum", PW_AUDIO_DEFAULT_QUANTUM);
 }
 
+struct pw_audio_discovery_ctx {
+	struct pw_audio_node_list nodes;
+	bool for_output;
+	int sync_seq;
+	bool done;
+};
+
+static void pw_audio_discovery_global(void *data, uint32_t id, uint32_t permissions, const char *type, uint32_t version,
+				      const struct spa_dict *props)
+{
+	UNUSED_PARAMETER(id);
+	UNUSED_PARAMETER(permissions);
+	UNUSED_PARAMETER(version);
+	struct pw_audio_discovery_ctx *ctx = data;
+	if (!ctx || !type || !props || strcmp(type, PW_TYPE_INTERFACE_Node) != 0) {
+		return;
+	}
+	const char *media_class = spa_dict_lookup(props, PW_KEY_MEDIA_CLASS);
+	const char *node_name = spa_dict_lookup(props, PW_KEY_NODE_NAME);
+	const char *node_desc = spa_dict_lookup(props, PW_KEY_NODE_DESCRIPTION);
+	const char *node_nick = spa_dict_lookup(props, PW_KEY_NODE_NICK);
+	pw_audio_node_list_add(&ctx->nodes, node_name, node_desc, node_nick, media_class, ctx->for_output);
+}
+
+static void pw_audio_discovery_core_done(void *data, uint32_t id, int seq)
+{
+	struct pw_audio_discovery_ctx *ctx = data;
+	if (ctx && id == PW_ID_CORE && seq == ctx->sync_seq) {
+		ctx->done = true;
+	}
+}
+
+static const struct pw_registry_events pw_audio_discovery_registry_events = {
+	PW_VERSION_REGISTRY_EVENTS,
+	.global = pw_audio_discovery_global,
+};
+
+static const struct pw_core_events pw_audio_discovery_core_events = {
+	PW_VERSION_CORE_EVENTS,
+	.done = pw_audio_discovery_core_done,
+};
+
+static void pw_audio_populate_device_list(obs_property_t *prop, bool for_output)
+{
+	struct pw_audio_discovery_ctx ctx;
+	memset(&ctx, 0, sizeof(ctx));
+	ctx.for_output = for_output;
+	pw_audio_node_list_init(&ctx.nodes);
+
+	pw_init(NULL, NULL);
+	struct pw_main_loop *loop = pw_main_loop_new(NULL);
+	if (loop) {
+		struct pw_context *pw_ctx = pw_context_new(pw_main_loop_get_loop(loop), NULL, 0);
+		if (pw_ctx) {
+			struct pw_core *core = pw_context_connect(pw_ctx, NULL, 0);
+			if (core) {
+				struct spa_hook core_listener;
+				memset(&core_listener, 0, sizeof(core_listener));
+				pw_core_add_listener(core, &core_listener, &pw_audio_discovery_core_events, &ctx);
+
+				struct pw_registry *registry = pw_core_get_registry(core, PW_VERSION_REGISTRY, 0);
+				if (registry) {
+					struct spa_hook reg_listener;
+					memset(&reg_listener, 0, sizeof(reg_listener));
+					pw_registry_add_listener(registry, &reg_listener,
+								 &pw_audio_discovery_registry_events, &ctx);
+
+					ctx.sync_seq = pw_core_sync(core, PW_ID_CORE, 0);
+					const uint64_t deadline = os_gettime_ns() + 200000000ULL;
+					struct pw_loop *raw_loop = pw_main_loop_get_loop(loop);
+					while (!ctx.done && os_gettime_ns() < deadline) {
+						int r = pw_loop_iterate(raw_loop, 20);
+						if (r < 0) {
+							break;
+						}
+					}
+
+					spa_hook_remove(&reg_listener);
+					pw_proxy_destroy((struct pw_proxy *)registry);
+				}
+				spa_hook_remove(&core_listener);
+				pw_core_disconnect(core);
+			}
+			pw_context_destroy(pw_ctx);
+		}
+		pw_main_loop_destroy(loop);
+	}
+
+	for (size_t i = 0; i < ctx.nodes.count; ++i) {
+		obs_property_list_add_string(prop, ctx.nodes.items[i].label, ctx.nodes.items[i].id);
+	}
+	pw_audio_node_list_free(&ctx.nodes);
+}
+
 static obs_properties_t *pw_capture_properties(void *unused)
 {
 	UNUSED_PARAMETER(unused);
 	obs_properties_t *props = obs_properties_create();
-	obs_properties_add_text(props, "device_id", obs_module_text("PipeWireTargetObject"), OBS_TEXT_DEFAULT);
+	obs_property_t *dev = obs_properties_add_list(props, "device_id", obs_module_text("PipeWireTargetObject"),
+						      OBS_COMBO_TYPE_EDITABLE, OBS_COMBO_FORMAT_STRING);
+	pw_audio_populate_device_list(dev, false);
 	obs_properties_add_int(props, "channels", obs_module_text("PipeWireChannels"), 1, MAX_AUDIO_CHANNELS, 1);
 
 	obs_property_t *q = obs_properties_add_list(props, "quantum", obs_module_text("PipeWireAudioQuantum"),
@@ -715,7 +811,9 @@ static obs_properties_t *pw_output_properties(void *unused)
 {
 	UNUSED_PARAMETER(unused);
 	obs_properties_t *props = obs_properties_create();
-	obs_properties_add_text(props, "device_id", obs_module_text("PipeWireTargetObject"), OBS_TEXT_DEFAULT);
+	obs_property_t *dev = obs_properties_add_list(props, "device_id", obs_module_text("PipeWireTargetObject"),
+						      OBS_COMBO_TYPE_EDITABLE, OBS_COMBO_FORMAT_STRING);
+	pw_audio_populate_device_list(dev, true);
 	obs_properties_add_int(props, "channels", obs_module_text("PipeWireChannels"), 1, MAX_AUDIO_CHANNELS, 1);
 	obs_properties_add_bool(props, "use_monitoring", obs_module_text("PipeWireUseMonitoringMix"));
 
