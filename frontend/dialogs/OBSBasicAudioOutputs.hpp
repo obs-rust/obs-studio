@@ -135,7 +135,7 @@ private:
 				}
 			}
 		}
-		obs_data_t *defaults = obs_get_output_defaults(outputId.c_str());
+		obs_data_t *defaults = obs_output_defaults(outputId.c_str());
 		if (defaults) {
 			OBSData data(defaults);
 			obs_data_release(defaults);
