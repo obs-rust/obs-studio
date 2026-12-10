@@ -296,6 +296,7 @@ mod video_graphics_tasks;
 mod video_graphics_tasks_parity;
 mod video_info_query;
 mod video_info_query_parity;
+mod video_init;
 mod video_level_queries;
 mod video_level_queries_parity;
 mod video_mix_info;
