@@ -87,6 +87,8 @@ mod core_setup_rules;
 mod core_setup_rules_parity;
 mod core_texture_activity;
 mod core_texture_activity_parity;
+mod data_init;
+mod data_init_parity;
 mod data_paths;
 mod data_paths_parity;
 mod display;
