@@ -716,6 +716,12 @@ struct obs_core_audio {
 	bool mutexes_initialised;
 };
 
+/* obs-audio-monitoring-dedup.c: obs_init_audio() connects the handler to the
+ * core "deduplication_changed" signal; it queues the setter on the audio
+ * thread, which stores the source in monitoring_duplicating_source. */
+void set_monitoring_duplication_source(void *param);
+void apply_monitoring_deduplication(void *ignored, calldata_t *cd);
+
 /* user sources, output channels, and displays */
 struct obs_core_data {
 	/* Hash tables (uthash) */
