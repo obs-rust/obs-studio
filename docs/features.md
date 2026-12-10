@@ -3505,6 +3505,10 @@ area.
   per frame while it ran, and the profiler's timers are freed at exit.
   *Linux, macOS*, pending merge. Issue
   [#5892](https://github.com/obs-rust/obs-studio/issues/5892).
+- Quitting OBS with a group in a scene no longer risks a crash: freeing a
+  canvas no longer reads a group that releasing its scene had already
+  freed. *All*, pending merge. Issue
+  [#6439](https://github.com/obs-rust/obs-studio/issues/6439).
 
 ### Security hardening
 

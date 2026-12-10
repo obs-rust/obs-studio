@@ -794,7 +794,8 @@ fn destroy_empties_the_list_first_and_hands_the_mutex_over() {
         3,
         "each source waiting on the canvas is handed to the core mutex"
     );
-    // Each next link is read before its release, and the walk is in order.
+    // Every next link is read before the first release (#6439), and both
+    // the walk and the releases are in list order.
     let walk: Vec<&Event> = events
         .iter()
         .skip(clear)
@@ -804,10 +805,10 @@ fn destroy_empties_the_list_first_and_hands_the_mutex_over() {
         walk,
         [
             &Event::Next(1),
-            &Event::Release(0),
             &Event::Next(2),
-            &Event::Release(1),
             &Event::Next(usize::MAX),
+            &Event::Release(0),
+            &Event::Release(1),
             &Event::Release(2)
         ]
     );
