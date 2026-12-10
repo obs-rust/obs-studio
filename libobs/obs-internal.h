@@ -602,6 +602,11 @@ struct obs_core_video_mix {
 
 extern struct obs_core_video_mix *obs_create_video_mix(struct obs_video_info *ovi);
 
+/* obs-video-mix-info.c: fill a mix's video_output_info from the video info, and
+ * its color matrix from the output format; obs_init_video_mix() calls both. */
+void make_video_info(struct video_output_info *vi, struct obs_video_info *ovi);
+void set_video_matrix(struct obs_core_video_mix *video, struct video_output_info *info);
+
 /* The video output plan (obs-video-plan.c): pure, no graphics device. obs.c
  * creates the conversion textures and copy surfaces from planes[] and copies
  * the rest into the video mix. Not exported. */
