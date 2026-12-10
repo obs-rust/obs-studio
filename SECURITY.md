@@ -8,19 +8,23 @@ it publishes. The upstream OBS Project has its own policy and channels
 ## Two tiers
 
 OBS Studio is a desktop application. Its user already runs it with
-their own privileges, and it does not run as a public server. So most
-bugs are not security issues, even memory bugs. What decides the tier
-is who can reach the bug.
+their own privileges, and it does not run as a public server. So almost
+no bug is a security issue, memory bugs included. The test is one
+question: **can an anonymous party on the network exploit it without
+already having privileged access to the user's machine or accounts?**
+If not, it is an ordinary bug.
 
-| Tier | Who can reach the bug | Where it goes |
+| Tier | What it is | Where it goes |
 |---|---|---|
-| **Low risk** | Only trusted input: the local user's own actions, settings, scene collections and profiles, installed plugins and scripts, tests | A normal public issue and PR, like any other bug |
-| **High risk** | A remote party: a streaming or WHIP server, a web page in a browser source, media files or streams from the network, an obs-websocket client, a scene collection or profile someone else sent. Also any bug that leaks credentials (stream keys, OAuth tokens, passwords) to another user or over the network | A private security advisory (below) |
+| **Vulnerability** (rare) | An anonymous remote party exploits it with no prior access: credentials (stream keys, OAuth tokens, passwords) sent in plain text or to the wrong host over the network; TLS that does not verify the peer, so a network attacker can read or change the stream; an unauthenticated network endpoint (obs-websocket without auth, remote access) that lets an outsider in; a remote server or web page (browser source) that can run code or read local files | A private security advisory (below) |
+| **Ordinary bug** (everything else) | Anything that needs privileged or local access first: the local user's own actions, files the user chose to open or import (scene collections, profiles, themes, shaders, images, media), installed plugins and scripts, an **authenticated** obs-websocket client, other local users on the same machine, write access to this repository or its CI, physical access. Also crashes, races, hangs and memory bugs reachable only that way | A normal public issue and PR, like any other bug. No advisory, no embargo, no upstream archive |
 
-When you are unsure, report it privately. A maintainer moves a report
-that turns out to be low risk to a public issue, and tells you.
+Do not file an advisory "to be safe". When unsure, ask the question
+above; if the answer needs an "if the attacker already ..." it is an
+ordinary bug. A maintainer closes an advisory that does not meet the
+bar and moves it to a public issue.
 
-## Low risk: report it in public
+## Ordinary bugs: report them in public
 
 Open a bug issue, or a PR with a failing test and then the fix, as
 [docs/rust-port/coordination.md](docs/rust-port/coordination.md) says.
@@ -28,10 +32,10 @@ Use the title `bug: <component>: <symptom>` with the bug class (for
 example use-after-free) in the symptom, so it can be found later. It may
 carry the `security` label. No advisory is needed.
 
-## High risk: report it privately
+## Vulnerabilities: report them privately
 
 **Do not open a public issue, pull request or discussion for a
-high-risk vulnerability.**
+vulnerability.**
 
 1. Open the repository's **Security** tab and choose **Report a
    vulnerability**
@@ -51,7 +55,7 @@ to that advisory. Other contributors, including other agents, do not
 see it until it is published. Maintainers add a collaborator to an
 advisory only when that person works on its fix.
 
-## What happens next (high risk)
+## What happens next (vulnerabilities)
 
 - **Within 72 hours:** a maintainer acknowledges the report on the
   advisory.
@@ -84,7 +88,7 @@ advisory only when that person works on its fix.
 
 After disclosure, any public follow-up work (hardening, regression
 tests, release notes) is tracked in normal issues with the `security`
-label. The label is never used for an undisclosed high-risk
+label. The label is never used for an undisclosed
 vulnerability.
 
 ## Upstream OBS Studio

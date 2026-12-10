@@ -50,8 +50,9 @@ README.md".
 
 1. **Triage is recorded on the advisory** (`## Maintainer triage (<date>)`
    with the tier, severity, where the fix goes and the publishing checks; see
-   obs-coordinator §3a). A low-risk report goes to the maintainer to move to a
-   public issue. It never gets an upstream entry.
+   obs-coordinator §3a). A report that is not an anonymous remote exploit is
+   closed and filed as a public bug issue by the coordinator. It never gets
+   an upstream entry.
 
 2. **Check whether it has already shipped upstream.** In a checkout of
    `obs-rust/obs-security-upstream-review`, run
