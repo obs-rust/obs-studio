@@ -167,6 +167,7 @@ pub mod find_modules;
 pub mod get_audio;
 pub mod get_main_canvas;
 pub mod get_main_texture;
+pub mod get_mix_for_video;
 pub mod get_output_source;
 pub mod get_transition_by_uuid;
 pub mod get_video;

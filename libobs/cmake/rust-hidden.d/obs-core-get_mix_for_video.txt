@@ -1,0 +1,5 @@
+# obs-encoder-video-tex-active-mix.c: the encoder texture-input query, the
+# encoder connect paths and start/stop_raw_video find their mix through it
+# inside libobs; declared in obs-internal.h without EXPORT, so the shim
+# stays hidden.
+get_mix_for_video
