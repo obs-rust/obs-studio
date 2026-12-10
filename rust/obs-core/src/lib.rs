@@ -174,6 +174,7 @@ pub mod get_video_frame_counts;
 pub mod global_getters;
 pub mod hotkeys_background_status;
 pub mod latest_input_type_id;
+pub mod load_effect;
 pub mod load_sources;
 pub mod main_render_callbacks;
 pub mod main_rendered_callbacks;

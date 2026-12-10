@@ -125,6 +125,8 @@ mod hotkeys_background_status;
 mod hotkeys_background_status_parity;
 mod latest_input_type_id;
 mod latest_input_type_id_parity;
+mod load_effect;
+mod load_effect_parity;
 mod load_sources;
 mod load_sources_parity;
 mod main_render_callbacks;

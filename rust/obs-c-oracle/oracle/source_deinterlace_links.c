@@ -5,7 +5,8 @@
  * are oracle/source_deinterlace_getters.c's), and do-nothing definitions
  * of the libobs calls the deinterlace shims
  * (rust/obs-source-seam/src/ffi/source_deinterlace.rs) name under libobs's
- * own names: the effect load. The texture
+ * own names: none left. The effect load (obs_load_effect()) is obs-core's
+ * own Rust export (rust/obs-core/src/ffi/load_effect.rs, #6414). The texture
  * upload (update_async_textures()) is obs-source's own Rust export
  * (rust/obs-source/src/ffi/source_async_textures.rs), over the production
  * adapters that oracle/source_async_textures.c compiles (#5948), and so is
@@ -43,9 +44,3 @@
 #undef obs
 
 struct obs_core *oracle_deinterlace_obs;
-
-gs_effect_t *obs_load_effect(gs_effect_t **effect, const char *file)
-{
-	UNUSED_PARAMETER(file);
-	return *effect;
-}
