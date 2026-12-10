@@ -107,13 +107,57 @@ pub trait Host {
     fn destroy_mutex(&mut self);
 }
 
-/// `obs_init_hotkeys()`: stub until the port lands (#6536).
-pub fn init_hotkeys<H: Host>(_host: &mut H) -> bool {
-    false
+/// `obs_init_hotkeys()`: true once the hotkey thread is running and ready.
+///
+/// A failure leaves what was made for [`free_hotkeys`], as the original
+/// does; only the ready event of a thread that never started is destroyed.
+pub fn init_hotkeys<H: Host>(host: &mut H) -> bool {
+    host.reset_fields();
+    host.set_strings(&DEFAULT_STRINGS);
+
+    // The mutex must exist before the platform layer initializes: on
+    // Wayland it starts a portal thread and keyboard listeners that take it
+    // right away.
+    if !host.init_mutex() {
+        return false;
+    }
+    if !host.init_platform() || !host.init_stop_event() || !host.init_ready_event() {
+        return false;
+    }
+    if !host.start_thread() {
+        host.destroy_ready_event();
+        return false;
+    }
+    // The thread's one-time allocations first. The event outlives the
+    // thread: the signalling thread may still be inside its unlock when the
+    // wait returns (#684); stop_hotkeys() destroys it after the join.
+    host.wait_ready();
+
+    host.set_strict_modifiers();
+    host.set_thread_initialized(true);
+    true
 }
 
-/// `stop_hotkeys()`: stub until the port lands (#6536).
-pub fn stop_hotkeys<H: Host>(_host: &mut H) {}
+/// `stop_hotkeys()`: the thread stopped when it was started, both events
+/// destroyed, every registered hotkey freed.
+pub fn stop_hotkeys<H: Host>(host: &mut H) {
+    if host.thread_initialized() {
+        host.signal_stop();
+        host.join_thread();
+        host.set_thread_initialized(false);
+    }
 
-/// `obs_free_hotkeys()`: stub until the port lands (#6536).
-pub fn free_hotkeys<H: Host>(_host: &mut H) {}
+    host.destroy_stop_event();
+    host.destroy_ready_event();
+    host.free_registered();
+}
+
+/// `obs_free_hotkeys()`: everything the hotkey state owns released, the
+/// mutex last.
+pub fn free_hotkeys<H: Host>(host: &mut H) {
+    host.free_strings();
+    host.free_name_map();
+    host.free_platform();
+    host.free_background();
+    host.destroy_mutex();
+}
