@@ -1,30 +1,16 @@
-/* Test-only definitions, under their real names, of the libobs functions
+/* Test-only definition, under its real name, of the libobs function
  * the Rust ep_parse shim calls that no other test code defines, so the
  * test binaries link it, and so the C oracle (oracle/effect_parser_entry.c)
- * and the shim run the same code for each:
+ * and the shim run the same code:
  *
- * - cf_preprocess() and cf_preprocessor_add_def(): the C preprocessor of
- *   oracle/decl.c, under its oracle_* names;
  * - gs_preprocessor_name(): the backend name the test sets for its thread,
  *   counting the calls.
  *
- * The specifier check and the function parser (#3623) are the Rust shims;
- * the C oracle has the original C under oracle_funcs_* names
+ * cf_preprocess() and cf_preprocessor_add_def() now come from obs-util
+ * (#1499). The specifier check and the function parser (#3623) are the Rust
+ * shims; the C oracle has the original C under oracle_funcs_* names
  * (oracle/effect_parser_funcs.c). */
-#include "util/cf-lexer.h"
-
-bool oracle_cf_preprocess(struct cf_preprocessor *pp, struct cf_lexer *lex, struct error_data *ed);
-void oracle_cf_preprocessor_add_def(struct cf_preprocessor *pp, struct cf_def *def);
-
-bool cf_preprocess(struct cf_preprocessor *pp, struct cf_lexer *lex, struct error_data *ed)
-{
-	return oracle_cf_preprocess(pp, lex, ed);
-}
-
-void cf_preprocessor_add_def(struct cf_preprocessor *pp, struct cf_def *def)
-{
-	oracle_cf_preprocessor_add_def(pp, def);
-}
+#include <stddef.h>
 
 #if defined(_MSC_VER)
 static __declspec(thread) const char *entry_backend;

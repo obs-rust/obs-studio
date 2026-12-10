@@ -42,9 +42,6 @@ pub struct cf_def {
 /// every inserted token points here.
 static FILLER: [c_char; 2] = [b' ' as c_char, 0];
 
-/// Stands in for a lexer with no file name in a diagnostic.
-static EMPTY_FILE: [c_char; 1] = [0];
-
 /// `os_fopen` plus `os_fread_utf8` for an `#include`.
 struct OsFiles;
 
@@ -77,12 +74,28 @@ unsafe fn bytes_of(p: *const c_char) -> Vec<u8> {
     }
 }
 
+/// Backing C pointers for one entry in [`Context::lexers`].
+#[derive(Clone, Copy)]
+enum LexerBacking {
+    /// A real `struct cf_lexer` (`pp->lex` or an entry of `pp->dependencies`).
+    Real(*const cf_lexer),
+    /// A caller-owned token outside any lexer (e.g. a static-string define
+    /// passed to `cf_preprocessor_add_def` before `cf_preprocess`).
+    External {
+        lex: *const cf_lexer,
+        reformatted: *const c_char,
+        reformatted_len: usize,
+        source: *const c_char,
+        source_len: usize,
+    },
+}
+
 /// One entry of the run's lexer table: what the C caller has.
 struct Context {
-    /// The same lexers as offsets; entry 0 is `pp->lex`.
+    /// The same lexers as offsets; entry 0 is `pp->lex` when non-null.
     lexers: Lexers,
-    /// The C lexers those entries describe, index for index.
-    pointers: Vec<*const cf_lexer>,
+    /// Backing C pointers for each entry in `lexers`, index for index.
+    backing: Vec<LexerBacking>,
 }
 
 impl Context {
@@ -96,11 +109,11 @@ impl Context {
         // SAFETY: the caller guarantees the preprocessor.
         let pp = unsafe { &*pp };
         let mut lexers = Vec::new();
-        let mut pointers = Vec::new();
+        let mut backing = Vec::new();
         if !pp.lex.is_null() {
             // SAFETY: `lex` is live while the caller preprocesses.
             lexers.push(unsafe { lexer_from_c(pp.lex) });
-            pointers.push(pp.lex.cast_const());
+            backing.push(LexerBacking::Real(pp.lex.cast_const()));
         }
         if !pp.dependencies.array.is_null() && pp.dependencies.num != 0 {
             // SAFETY: the darray holds `num` initialized `struct cf_lexer`s.
@@ -114,108 +127,203 @@ impl Context {
                 // SAFETY: each entry is a live, initialized lexer.
                 let pointer = ptr::from_ref(dependency);
                 lexers.push(unsafe { lexer_from_c(pointer) });
-                pointers.push(pointer);
+                backing.push(LexerBacking::Real(pointer));
             }
         }
         Context {
             lexers: Lexers { list: lexers },
-            pointers,
+            backing,
         }
     }
 
-    /// The buffer a span can index, as `(address, length)` in the C lexer.
+    /// The buffer a span can index, as `(address, length)` in C memory.
     fn buffer(&self, index: usize, space: Space) -> Option<(usize, usize)> {
         if space == Space::Filler {
             return Some((FILLER.as_ptr() as usize, 1));
         }
-        let pointer = *self.pointers.get(index)?;
-        if pointer.is_null() {
-            return None;
-        }
-        // SAFETY: every pointer in the table is a live lexer.
-        let lexer = unsafe { &*pointer };
-        let source = self.lexers.list.get(index)?;
-        match space {
-            Space::Reformatted => {
-                if lexer.reformatted.is_null() {
-                    None
-                } else {
-                    Some((lexer.reformatted as usize, source.lexed.reformatted.len()))
+        match *self.backing.get(index)? {
+            LexerBacking::Real(pointer) => {
+                if pointer.is_null() {
+                    return None;
+                }
+                // SAFETY: every non-null Real pointer in the table is a live lexer.
+                let lexer = unsafe { &*pointer };
+                let source = self.lexers.list.get(index)?;
+                match space {
+                    Space::Reformatted => {
+                        if lexer.reformatted.is_null() {
+                            None
+                        } else {
+                            Some((lexer.reformatted as usize, source.lexed.reformatted.len()))
+                        }
+                    }
+                    Space::Source => {
+                        if lexer.base_lexer.text.is_null() {
+                            None
+                        } else {
+                            Some((lexer.base_lexer.text as usize, source.source.len()))
+                        }
+                    }
+                    Space::Filler => unreachable!(),
                 }
             }
-            Space::Source => {
-                if lexer.base_lexer.text.is_null() {
-                    None
-                } else {
-                    Some((lexer.base_lexer.text as usize, source.source.len()))
+            LexerBacking::External {
+                reformatted,
+                reformatted_len,
+                source,
+                source_len,
+                ..
+            } => match space {
+                Space::Reformatted => {
+                    if reformatted.is_null() {
+                        None
+                    } else {
+                        Some((reformatted as usize, reformatted_len))
+                    }
                 }
-            }
-            Space::Filler => unreachable!(),
+                Space::Source => {
+                    if source.is_null() {
+                        None
+                    } else {
+                        Some((source as usize, source_len))
+                    }
+                }
+                Space::Filler => unreachable!(),
+            },
         }
     }
 
-    /// The span a C string pointer and length name, and the lexer table index
-    /// whose buffer holds it. C's inserted space is the file-static filler.
-    fn classify(&self, at: usize, len: usize, preferred: Space) -> (Span, usize) {
+    /// Finds an existing buffer holding `at..at+len`, or `None` if it belongs
+    /// to caller-owned memory outside the registered lexers.
+    fn try_classify(&self, at: usize, len: usize, preferred: Space) -> Option<(Span, usize)> {
+        if at == 0 {
+            return None;
+        }
         let order = match preferred {
             Space::Source => [Space::Source, Space::Reformatted],
             _ => [Space::Reformatted, Space::Source],
         };
         for space in order {
-            for index in 0..self.pointers.len() {
+            for index in 0..self.backing.len() {
                 let Some((base, size)) = self.buffer(index, space) else {
                     continue;
                 };
                 if at >= base && at <= base + size {
-                    return (
+                    return Some((
                         Span {
                             space,
                             start: at - base,
                             len,
                         },
                         index,
-                    );
+                    ));
                 }
             }
         }
         if at == FILLER.as_ptr() as usize {
-            return (
+            return Some((
                 Span {
                     space: Space::Filler,
                     start: 0,
                     len,
                 },
                 0,
-            );
+            ));
         }
-        (
-            Span {
-                space: Space::Filler,
-                start: 0,
-                len,
-            },
-            0,
-        )
+        None
     }
 
     /// # Safety
     ///
     /// `token` must be an initialized `struct cf_token`.
-    unsafe fn token(&self, token: &cf_token) -> Tok {
-        let (text, text_index) =
-            self.classify(token.str.array as usize, token.str.len, Space::Reformatted);
-        let (unmerged, _) = self.classify(
+    unsafe fn token(&mut self, token: &cf_token) -> Tok {
+        let text_hit =
+            self.try_classify(token.str.array as usize, token.str.len, Space::Reformatted);
+        let unmerged_hit = self.try_classify(
             token.unmerged_str.array as usize,
             token.unmerged_str.len,
             Space::Source,
         );
+        let text_unmatched = !token.str.array.is_null() && text_hit.is_none();
+        let unmerged_unmatched = !token.unmerged_str.array.is_null() && unmerged_hit.is_none();
+
+        if text_unmatched || unmerged_unmatched {
+            let reformatted = if token.str.array.is_null() || token.str.len == 0 {
+                Vec::new()
+            } else {
+                // SAFETY: caller guarantees `token.str` points to `len` valid bytes.
+                unsafe { slice::from_raw_parts(token.str.array.cast::<u8>(), token.str.len) }
+                    .to_vec()
+            };
+            let source = if token.unmerged_str.array.is_null() || token.unmerged_str.len == 0 {
+                Vec::new()
+            } else {
+                // SAFETY: caller guarantees `token.unmerged_str` points to `len` valid bytes.
+                unsafe {
+                    slice::from_raw_parts(
+                        token.unmerged_str.array.cast::<u8>(),
+                        token.unmerged_str.len,
+                    )
+                }
+                .to_vec()
+            };
+            let index = self.lexers.list.len();
+            self.lexers.list.push(Lexer {
+                file: Vec::new(),
+                source,
+                lexed: CfLexed {
+                    reformatted,
+                    tokens: Vec::new(),
+                    offset: 0,
+                    unexpected_eof: false,
+                },
+            });
+            self.backing.push(LexerBacking::External {
+                lex: token.lex,
+                reformatted: token.str.array,
+                reformatted_len: token.str.len,
+                source: token.unmerged_str.array,
+                source_len: token.unmerged_str.len,
+            });
+            return Tok {
+                lex: index,
+                text: Span {
+                    space: Space::Reformatted,
+                    start: 0,
+                    len: token.str.len,
+                },
+                unmerged: Span {
+                    space: Space::Source,
+                    start: 0,
+                    len: token.unmerged_str.len,
+                },
+                ty: safe::token_type(token.r#type),
+            };
+        }
+
+        let (text, text_index) = text_hit.unwrap_or((
+            Span {
+                space: Space::Filler,
+                start: 0,
+                len: token.str.len,
+            },
+            0,
+        ));
+        let (unmerged, _) = unmerged_hit.unwrap_or((
+            Span {
+                space: Space::Filler,
+                start: 0,
+                len: token.unmerged_str.len,
+            },
+            0,
+        ));
         // An inserted space keeps its base token's lexer, which C took from
         // the token the space was copied for.
         let lex = match text.space {
             Space::Filler => self
-                .pointers
+                .backing
                 .iter()
-                .position(|&p| p == token.lex)
+                .position(|b| matches!(*b, LexerBacking::Real(p) if p == token.lex))
                 .unwrap_or(text_index),
             _ => text_index,
         };
@@ -230,7 +338,7 @@ impl Context {
     /// # Safety
     ///
     /// `array` must be a valid `cf_token_array_t`.
-    unsafe fn tokens(&self, array: &darray) -> Vec<Tok> {
+    unsafe fn tokens(&mut self, array: &darray) -> Vec<Tok> {
         if array.array.is_null() || array.num == 0 {
             return Vec::new();
         }
@@ -245,7 +353,7 @@ impl Context {
     /// # Safety
     ///
     /// `def` must be an initialized `struct cf_def`.
-    unsafe fn def(&self, def: &cf_def) -> Def {
+    unsafe fn def(&mut self, def: &cf_def) -> Def {
         Def {
             name: unsafe { self.token(&def.name) },
             params: unsafe { self.tokens(&def.params) },
@@ -257,7 +365,7 @@ impl Context {
     /// # Safety
     ///
     /// `array` must be a valid `DARRAY(struct cf_def)`.
-    unsafe fn defs(&self, array: &darray) -> Vec<Def> {
+    unsafe fn defs(&mut self, array: &darray) -> Vec<Def> {
         if array.array.is_null() || array.num == 0 {
             return Vec::new();
         }
@@ -283,27 +391,50 @@ impl Context {
         // Every inserted or closing token C clears ends up all-null: the
         // terminator `append_end_token` pushes, and the cleared token it
         // starts from.
-        if token.ty == CfTokenType::None && token.text.len == 0 && token.unmerged.len == 0 {
+        if token.ty == CfTokenType::None
+            && token.text.space == Space::Filler
+            && token.text.len == 0
+            && token.unmerged.space == Space::Filler
+            && token.unmerged.len == 0
+        {
             return cleared();
         }
-        let Some(&lex) = self.pointers.get(token.lex) else {
+        let Some(&backing) = self.backing.get(token.lex) else {
             return cleared();
         };
-        // SAFETY: the pointer is in this run's table.
-        let lexer = unsafe { &*lex };
-        let limit = |space: Space| match space {
-            Space::Reformatted => lexers
-                .list
-                .get(token.lex)
-                .map_or(0, |l| l.lexed.reformatted.len()),
-            Space::Source => lexers.list.get(token.lex).map_or(0, |l| l.source.len()),
-            Space::Filler => 1,
+        let (lex, reform_ptr, reform_max, src_ptr, src_max) = match backing {
+            LexerBacking::Real(lex) => {
+                if lex.is_null() {
+                    return cleared();
+                }
+                // SAFETY: the pointer is in this run's table.
+                let lexer = unsafe { &*lex };
+                let r_max = lexers
+                    .list
+                    .get(token.lex)
+                    .map_or(0, |l| l.lexed.reformatted.len());
+                let s_max = lexers.list.get(token.lex).map_or(0, |l| l.source.len());
+                (
+                    lex,
+                    lexer.reformatted.cast_const(),
+                    r_max,
+                    lexer.base_lexer.text.cast_const(),
+                    s_max,
+                )
+            }
+            LexerBacking::External {
+                lex,
+                reformatted,
+                reformatted_len,
+                source,
+                source_len,
+            } => (lex, reformatted, reformatted_len, source, source_len),
         };
         let resolve = |span: Span| -> strref {
             let (array, max) = match span.space {
-                Space::Reformatted => (lexer.reformatted, limit(span.space)),
-                Space::Source => (lexer.base_lexer.text, limit(span.space)),
-                Space::Filler => (FILLER.as_ptr().cast_mut(), 1),
+                Space::Reformatted => (reform_ptr, reform_max),
+                Space::Source => (src_ptr, src_max),
+                Space::Filler => (FILLER.as_ptr(), 1),
             };
             if array.is_null() {
                 return strref {
@@ -481,16 +612,18 @@ unsafe fn write_diagnostics(
         }
         for diagnostic in diagnostics {
             let file = ctx
-                .pointers
+                .backing
                 .iter()
                 .zip(lexers.list.iter())
-                .find(|(pointer, lexer)| !pointer.is_null() && lexer.file == diagnostic.file)
-                .map_or(EMPTY_FILE.as_ptr(), |(&pointer, _)| (*pointer).file);
-            let file = if file.is_null() {
-                EMPTY_FILE.as_ptr()
-            } else {
-                file
-            };
+                .find_map(|(backing, lexer)| match *backing {
+                    LexerBacking::Real(pointer)
+                        if !pointer.is_null() && lexer.file == diagnostic.file =>
+                    {
+                        Some((*pointer).file.cast_const())
+                    }
+                    _ => None,
+                })
+                .unwrap_or(ptr::null());
             let message = nul_terminated(&diagnostic.message);
             error_data_add(
                 ed,
@@ -518,7 +651,7 @@ unsafe fn create_dependencies(
     lexers: &Lexers,
     dependencies: &[usize],
 ) {
-    let first_new = ctx.pointers.len();
+    let first_new = ctx.backing.len();
     let created: Vec<usize> = dependencies
         .iter()
         .copied()
@@ -534,14 +667,15 @@ unsafe fn create_dependencies(
         // Resize once, then lex each element where it stays: a later push
         // would move the lexers under the token `lex` pointers.
         darray_resize(size_of::<cf_lexer>(), field, old + created.len());
-        ctx.pointers.resize(lexers.list.len(), ptr::null());
+        ctx.backing
+            .resize(lexers.list.len(), LexerBacking::Real(ptr::null()));
         for (offset, index) in created.into_iter().enumerate() {
             let element = (*field).array.cast::<cf_lexer>().add(old + offset);
             cf_lexer_init(element);
             let path = nul_terminated(&lexers.list[index].file);
             let text = nul_terminated(&lexers.list[index].source);
             cf_lexer_lex(element, text.as_ptr().cast(), path.as_ptr().cast());
-            ctx.pointers[index] = element.cast_const();
+            ctx.backing[index] = LexerBacking::Real(element.cast_const());
         }
     }
 }
@@ -672,11 +806,12 @@ pub unsafe extern "C" fn cf_preprocessor_add_def(pp: *mut cf_preprocessor, def: 
         if pp.is_null() || def.is_null() {
             return;
         }
-        let ctx = Context::new(pp);
+        let mut ctx = Context::new(pp);
         let mut core = Preprocessor::new();
         core.lex = 0;
         core.defines = ctx.defs(&(*pp).defines);
-        core.add_def(ctx.def(&*def), &ctx.lexers);
+        let incoming = ctx.def(&*def);
+        core.add_def(incoming, &ctx.lexers);
 
         let lexers = ctx.lexers.clone();
         write_defs(pp, &ctx, &lexers, &core.defines);
@@ -698,7 +833,7 @@ pub unsafe extern "C" fn cf_preprocessor_remove_def(
             return;
         }
         let name = CStr::from_ptr(def_name).to_bytes();
-        let ctx = Context::new(pp);
+        let mut ctx = Context::new(pp);
         let mut core = Preprocessor::new();
         core.lex = 0;
         core.defines = ctx.defs(&(*pp).defines);
