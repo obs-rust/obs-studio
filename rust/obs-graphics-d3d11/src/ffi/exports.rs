@@ -9,10 +9,10 @@
 //! entries come from `libobs/graphics/graphics-imports-windows.h`;
 //! `device_enum_adapters` is optional in the loader but required by #6531.
 //!
-//! Slice 1: every export is a `todo!()` stub pinning the name and ABI surface;
-//! the device-identity exports are implemented in the next commit of this PR.
-//! Parameter names mirror the C originals (typos included) behind a leading
-//! underscore until each export is implemented.
+//! Slice 1: the device-identity exports are implemented; every other export
+//! is a `todo!()` stub pinning the name and ABI surface. Parameter names
+//! mirror the C originals (typos included) behind a leading underscore until
+//! each export is implemented.
 
 use std::ffi::{c_char, c_int, c_void};
 
@@ -140,14 +140,18 @@ pub const GS_DEVICE_DIRECT3D_11: c_int = 2;
 
 // --- Device identity and lifecycle ---------------------------------------
 
+// The identity values below are the C backend's, from
+// `libobs-d3d11/d3d11-subsystem.cpp.hpp` (`device_get_name` /
+// `device_get_type` / `device_preprocessor_name`, lines 924-937).
+
 #[unsafe(no_mangle)]
 pub extern "C" fn device_get_name() -> *const c_char {
-    todo!()
+    c"Direct3D 11".as_ptr().cast()
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn device_get_type() -> c_int {
-    todo!()
+    GS_DEVICE_DIRECT3D_11
 }
 
 /// `device_enum_adapters` of the loader's optional list, required by #6531:
@@ -164,7 +168,7 @@ pub extern "C" fn device_enum_adapters(
 
 #[unsafe(no_mangle)]
 pub extern "C" fn device_preprocessor_name() -> *const c_char {
-    todo!()
+    c"_D3D11".as_ptr().cast()
 }
 
 #[unsafe(no_mangle)]
@@ -1094,12 +1098,15 @@ pub extern "C" fn device_debug_marker_end(_device: *mut gs_device_t) {
 
 // --- Windows-only hard-required entries (graphics-imports-windows.h) ----------------------
 
+// The C backend answers `true` to both (d3d11-subsystem.cpp.hpp lines
+// 3076-3084, `device_gdi_texture_available` / `device_shared_texture_available`).
+
 #[unsafe(no_mangle)]
 pub extern "C" fn device_gdi_texture_available() -> bool {
-    todo!()
+    true
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn device_shared_texture_available() -> bool {
-    todo!()
+    true
 }
