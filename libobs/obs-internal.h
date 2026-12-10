@@ -324,6 +324,12 @@ void obs_hotkeys_context_release(struct obs_context_data *context);
 
 void obs_hotkeys_free(void);
 
+/* obs-core-hotkeys-init.c: obs_init() starts the core's hotkeys,
+ * obs_shutdown() stops and frees them (#6536). */
+bool obs_init_hotkeys(void);
+void stop_hotkeys(void);
+void obs_free_hotkeys(void);
+
 /* Background hotkeys provided by the desktop (obs-hotkey.h); all zero, so
  * OBS_HOTKEYS_BACKGROUND_NATIVE, unless a platform client fills it in. */
 struct obs_hotkey_background_shortcut {

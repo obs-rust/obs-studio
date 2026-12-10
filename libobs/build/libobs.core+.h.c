@@ -20,7 +20,7 @@
 #include "libobs/obs-core-data-init.c.h"
 #include "libobs/obs-core-frame-interval-fields.c.h"
 #include "libobs/obs-core-global-fields.c.h"
-#include "libobs/obs-core-hotkeys-init.c.h"
+#include "libobs/obs-core-hotkeys-init-fields.c.h"
 #include "libobs/obs-core-initialized-fields.c.h"
 #include "libobs/obs-core-main-render-callbacks-fields.c.h"
 #include "libobs/obs-core-main-rendered-callbacks-fields.c.h"
