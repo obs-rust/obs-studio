@@ -212,6 +212,24 @@ inline std::string GetConfiguredBackend()
 	return ConfiguredBackendStorage();
 }
 
+inline std::string &ActiveLowLatencyOutputStorage()
+{
+	static std::string value;
+	return value;
+}
+
+inline void SetActiveLowLatencyOutput(const char *outputId, bool active)
+{
+	std::lock_guard<std::mutex> lock(ConfiguredBackendMutex());
+	ActiveLowLatencyOutputStorage() = (active && outputId && *outputId) ? outputId : "";
+}
+
+inline std::string GetActiveLowLatencyOutput()
+{
+	std::lock_guard<std::mutex> lock(ConfiguredBackendMutex());
+	return ActiveLowLatencyOutputStorage();
+}
+
 inline std::string FormatSampleRate()
 {
 	struct obs_audio_info oai = {};
@@ -281,6 +299,10 @@ inline std::string FormatDetailText(const std::string &resolvedSource, bool asio
 	if (!outputs.empty()) {
 		detail += "\nLow-latency audio outputs: " + outputs;
 	}
+	const std::string activeOutput = GetActiveLowLatencyOutput();
+	if (!activeOutput.empty()) {
+		detail += "\nActive low-latency output: " + activeOutput;
+	}
 	if (mixEnabled) {
 		detail += mirroredVm ? "\nMonitoring mix: active (Mirrored VM zero-copy ring"
 				     : "\nMonitoring mix: active (Bip-Buffer ring";
@@ -302,10 +324,11 @@ inline std::string BuildSummaryJson(const Summary &s, const std::string &resolve
 				    const OutputCapabilities &caps, uint32_t periodFrames, bool mirroredVm,
 				    const std::string &mixJson)
 {
+	const std::string activeOutput = GetActiveLowLatencyOutput();
 	return std::string("{\"backend\":\"") + s.backendId + "\",\"input_source\":\"" + resolvedSource +
 	       "\",\"display\":\"" + s.displayText + "\",\"asio_loaded\":" + (asioLoaded ? "true" : "false") +
 	       ",\"period_frames\":" + std::to_string(periodFrames) + ",\"zero_copy_ring\":\"" +
-	       (mirroredVm ? "mirrored_vm" : "bip_buffer") +
+	       (mirroredVm ? "mirrored_vm" : "bip_buffer") + "\",\"active_low_latency_output\":\"" + activeOutput +
 	       "\",\"outputs\":{\"asio\":" + (caps.asio ? "true" : "false") +
 	       ",\"pipewire\":" + (caps.pipewire ? "true" : "false") + ",\"jack\":" + (caps.jack ? "true" : "false") +
 	       "},\"monitoring_mix\":" + (mixJson.empty() ? "null" : mixJson) + "}";

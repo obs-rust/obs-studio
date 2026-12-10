@@ -902,6 +902,7 @@ void OBSBasic::OBSInit()
 	RefreshSceneCollections(true);
 
 	App()->loadAppModules();
+	InitLowLatencyAudioOutputsMenu();
 
 #ifdef BROWSER_AVAILABLE
 	cef = obs_browser_init_panel();
@@ -1928,6 +1929,7 @@ void OBSBasic::closeWindow()
 
 	/* Clear all scene data (dialogs, widgets, widget sub-items, scenes,
 	 * sources, etc) so that all references are released before shutdown */
+	ShutdownLowLatencyAudioOutputs();
 	ClearSceneData();
 
 	OnEvent(OBS_FRONTEND_EVENT_EXIT);
@@ -2169,6 +2171,36 @@ OBSPromptResult OBSBasic::PromptForName(const OBSPromptRequest &request, const O
 	}
 
 	return result;
+}
+
+void OBSBasic::InitLowLatencyAudioOutputsMenu()
+{
+	const bool hasPipeWire = obs_output_get_display_name("pipewire_audio_output") != nullptr;
+	const bool hasJack = obs_output_get_display_name("jack_output") != nullptr;
+	const auto options = AudioOutputsPolicy::AvailableOutputs(hasPipeWire, hasJack);
+	if (options.empty() || !ui || !ui->menuTools) {
+		return;
+	}
+
+	ui->menuTools->setEnabled(true);
+	QAction *action = ui->menuTools->addAction(QTStr("Basic.Tools.LowLatencyAudioOutputs"));
+	connect(action, &QAction::triggered, this, [this, options]() {
+		if (!lowLatencyAudioOutputs) {
+			lowLatencyAudioOutputs = new OBSBasicAudioOutputsDialog(this, activeConfiguration, options);
+		}
+		lowLatencyAudioOutputs->show();
+		lowLatencyAudioOutputs->raise();
+		lowLatencyAudioOutputs->activateWindow();
+	});
+}
+
+void OBSBasic::ShutdownLowLatencyAudioOutputs()
+{
+	if (auto *dlg = static_cast<OBSBasicAudioOutputsDialog *>(lowLatencyAudioOutputs.data())) {
+		dlg->ShutdownOutput();
+		dlg->close();
+	}
+	lowLatencyAudioOutputs = nullptr;
 }
 
 void OBSBasic::on_actionOpenPluginManager_triggered()

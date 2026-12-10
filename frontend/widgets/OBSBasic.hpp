@@ -633,6 +633,7 @@ private:
 	QPointer<OBSBasicSourceSelect> addWindow;
 	QPointer<OBSLogViewer> logView;
 	QPointer<QWidget> stats;
+	QPointer<QDialog> lowLatencyAudioOutputs;
 	QPointer<QWidget> remux;
 	QPointer<QWidget> importer;
 	QPointer<QAction> showHide;
@@ -1136,6 +1137,8 @@ private:
 	void Load(SceneCollection &collection);
 
 	void ClearSceneData();
+	void InitLowLatencyAudioOutputsMenu();
+	void ShutdownLowLatencyAudioOutputs();
 	void LogScenes();
 	void SaveProjectNow();
 	void ShowMissingFilesDialog(obs_missing_files_t *files);
