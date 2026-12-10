@@ -350,11 +350,11 @@ within 72 hours, and untriaged advisories hold up reporters who have
 fixes ready.
 
 Everything after triage (the private upstream-review entry, the fix in the
-private fork, the disclosure archives for the OBS Project, upstream's
+private fork, the one-at-a-time message to the OBS Project, upstream's
 answers and publishing) follows the `obs-security-disclosure` skill
 ([../obs-security-disclosure/SKILL.md](../obs-security-disclosure/SKILL.md)).
 Never tell a reporter to report an advisory upstream: it reaches the OBS
-Project only in a numbered encrypted archive that the maintainer sends.
+Project only when the maintainer sends it, one advisory at a time.
 
 The computed work list has no advisory kind, so check the advisories
 yourself every tick: `gh api repos/obs-rust/obs-studio/security-advisories`
@@ -391,13 +391,13 @@ work list nor a `triage`-state filter shows: treat a draft with no
 7. **Answer reporter questions** the same way when the code or the
    policy settles them, for example whether an input path counts as
    untrusted or which advisory a case belongs to. To "can it go
-   upstream?", answer with the archive that shipped it, or "the next
-   disclosure archive" (`obs-security-disclosure` step 2).
+   upstream?", answer "a maintainer sends it to the OBS Project"
+   (`obs-security-disclosure` step 2).
 
 Leave to the maintainer only:
 - a design choice between behaviours the policy doesn't settle (a "C rule or
   depth limit" choice on a preprocessor advisory was one);
-- cutting, publishing or sending a disclosure archive, agreeing a
+- sending an advisory to the OBS Project, agreeing a
   publication date with upstream, and requesting a CVE.
 
 Never add a collaborator to an advisory; the maintainers decide who sees
