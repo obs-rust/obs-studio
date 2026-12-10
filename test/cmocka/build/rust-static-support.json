@@ -7,7 +7,6 @@
     "test/cmocka/base-variadic-link-support.c",
     "test/cmocka/canvas-remove-link-support.c",
     "test/cmocka/canvas-valid-video-info-link-support.c",
-    "test/cmocka/cf-preprocessor-link-support.c",
     "test/cmocka/context-runtime-link-support.c",
     "test/cmocka/core-initialized-link-support.c",
     "test/cmocka/core-state-link-support.c",
