@@ -173,6 +173,7 @@ pub mod get_transition_by_uuid;
 pub mod get_video;
 pub mod get_video_frame_counts;
 pub mod global_getters;
+pub mod gpu_encode_start_stop;
 pub mod hotkeys_background_status;
 pub mod latest_input_type_id;
 pub mod load_effect;

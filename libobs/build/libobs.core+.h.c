@@ -40,6 +40,7 @@
 #include "libobs/obs-get-transition-by-uuid-fields.c.h"
 #include "libobs/obs-get-video-fields.c.h"
 #include "libobs/obs-get-video-frame-counts-fields.c.h"
+#include "libobs/obs-gpu-encode-start-stop-fields.c.h"
 #include "libobs/obs-gpu-encode-start-stop.c.h"
 #include "libobs/obs-hotkey-background-app-id-fields.c.h"
 #include "libobs/obs-hotkey-background-control-fields.c.h"

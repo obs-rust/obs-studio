@@ -123,6 +123,8 @@ mod get_video_frame_counts_parity;
 mod get_video_parity;
 mod global_getters;
 mod global_getters_parity;
+mod gpu_encode_start_stop;
+mod gpu_encode_start_stop_parity;
 mod hotkeys_background_status;
 mod hotkeys_background_status_parity;
 mod latest_input_type_id;
