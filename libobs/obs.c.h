@@ -1109,103 +1109,13 @@ void rebind_encoders(struct unbound_encoder *unbound, size_t num);
 bool outputs_starting(void);
 void release_freed_videos(struct freed_video *freed, size_t num);
 
-static int obs_reset_video_internal(struct obs_video_info *ovi);
+/* obs_reset_video() and obs_reset_video_internal() live in
+ * obs-video-reset.c.h; the steps they take stay where they were. */
 
 _Static_assert(OBS_CORE_SETUP_RULES_VIDEO_GO == OBS_VIDEO_SUCCESS, "OBS_VIDEO_SUCCESS");
 _Static_assert(OBS_CORE_SETUP_RULES_VIDEO_FAIL == OBS_VIDEO_FAIL, "OBS_VIDEO_FAIL");
 _Static_assert(OBS_CORE_SETUP_RULES_VIDEO_INVALID_PARAM == OBS_VIDEO_INVALID_PARAM, "OBS_VIDEO_INVALID_PARAM");
 _Static_assert(OBS_CORE_SETUP_RULES_VIDEO_CURRENTLY_ACTIVE == OBS_VIDEO_CURRENTLY_ACTIVE, "OBS_VIDEO_CURRENTLY_ACTIVE");
-
-int obs_reset_video(struct obs_video_info *ovi)
-{
-	/* The gates, in order (obs_core_setup_rules_video_gate()): each step
-	 * is asked after its own read, so a call is made only when every
-	 * gate before it passed, as before. */
-	int gate = obs_core_setup_rules_video_gate(OBS_CORE_SETUP_RULES_VIDEO_CORE, obs != NULL);
-	if (gate != OBS_CORE_SETUP_RULES_VIDEO_GO)
-		return gate;
-
-	/* don't allow changing of video settings if active, or about to be. */
-	gate = obs_core_setup_rules_video_gate(OBS_CORE_SETUP_RULES_VIDEO_ACTIVE, obs_video_active());
-	if (gate != OBS_CORE_SETUP_RULES_VIDEO_GO)
-		return gate;
-	gate = obs_core_setup_rules_video_gate(OBS_CORE_SETUP_RULES_VIDEO_STARTING, outputs_starting());
-	if (gate != OBS_CORE_SETUP_RULES_VIDEO_GO)
-		return gate;
-
-	gate = obs_core_setup_rules_video_gate(OBS_CORE_SETUP_RULES_VIDEO_OUTPUT_SIZE,
-					       obs_video_output_size_valid(ovi->output_width, ovi->output_height));
-	if (gate != OBS_CORE_SETUP_RULES_VIDEO_GO)
-		return gate;
-	gate = obs_core_setup_rules_video_gate(OBS_CORE_SETUP_RULES_VIDEO_BASE_SIZE,
-					       obs_video_size_valid(ovi->base_width, ovi->base_height));
-	if (gate != OBS_CORE_SETUP_RULES_VIDEO_GO)
-		return gate;
-
-	/* the frame interval is fps_den / fps_num */
-	if (!ovi->fps_num || !ovi->fps_den)
-		return OBS_VIDEO_INVALID_PARAM;
-
-	struct freed_video *freed;
-	size_t num_freed;
-	collect_mix_videos(&freed, &num_freed);
-
-	/* Lets plugins drop video_t pointers they hold (obs_get_video(),
-	 * obs_view_add()) before the mixes are freed. */
-	calldata_t release_params = {0};
-	signal_handler_signal(obs->signals, "core_video_release", &release_params);
-
-	struct unbound_encoder *unbound;
-	size_t num_unbound;
-	unbind_encoders(freed, num_freed, &unbound, &num_unbound);
-
-	stop_video();
-	obs_free_canvas_mixes();
-	obs_free_video();
-
-	int ret = obs_reset_video_internal(ovi);
-
-	repoint_outputs(freed, num_freed);
-	rebind_encoders(unbound, num_unbound);
-	release_freed_videos(freed, num_freed);
-	return ret;
-}
-
-static int obs_reset_video_internal(struct obs_video_info *ovi)
-{
-	obs_video_align_output_size(&ovi->output_width, &ovi->output_height);
-
-	if (!obs->video.graphics) {
-		int errorcode = obs_init_graphics(ovi);
-		if (errorcode != OBS_VIDEO_SUCCESS) {
-			obs_free_graphics();
-			return errorcode;
-		}
-	}
-
-	const char *scale_type_name = obs_video_scale_type_name(ovi->scale_type);
-
-	bool yuv = format_is_yuv(ovi->output_format);
-	const char *yuv_format = get_video_colorspace_name(ovi->colorspace);
-	const char *yuv_range = get_video_range_name(ovi->output_format, ovi->range);
-
-	blog(LOG_INFO, "---------------------------------");
-	blog(LOG_INFO,
-	     "video settings reset:\n"
-	     "\tbase resolution:   %dx%d\n"
-	     "\toutput resolution: %dx%d\n"
-	     "\tdownscale filter:  %s\n"
-	     "\tfps:               %d/%d\n"
-	     "\tformat:            %s\n"
-	     "\tYUV mode:          %s%s%s",
-	     ovi->base_width, ovi->base_height, ovi->output_width, ovi->output_height, scale_type_name, ovi->fps_num,
-	     ovi->fps_den, get_video_format_name(ovi->output_format), yuv ? yuv_format : "None", yuv ? "/" : "",
-	     yuv ? yuv_range : "");
-
-	source_profiler_reset_video(ovi);
-
-	return obs_init_video(ovi);
-}
 
 #ifndef SEC_TO_MSEC
 #define SEC_TO_MSEC 1000
