@@ -403,6 +403,7 @@ pub mod enum_filters;
 pub mod enum_full_tree;
 pub mod filter_add;
 pub mod filter_backup;
+pub mod filter_by_name;
 pub mod filter_count;
 pub mod filter_draw;
 pub mod filter_index;

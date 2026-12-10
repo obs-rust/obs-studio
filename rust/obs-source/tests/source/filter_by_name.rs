@@ -55,6 +55,10 @@ impl Model {
     fn events_since(&self, from: usize) -> Vec<Event> {
         self.events.borrow()[from..].to_vec()
     }
+    /// The filters `get_ref` refused so far.
+    fn refusals(&self) -> Vec<usize> {
+        self.refusals.borrow().clone()
+    }
     fn len(&self) -> usize {
         self.events.borrow().len()
     }
@@ -128,7 +132,10 @@ fn null_arguments_log_once_and_return() {
     // Nothing of the source was read.
     assert_eq!(model.len(), 0);
     assert!(!model.locked.get());
-    assert_eq!(GET_FILTER_BY_NAME_FUNCTION, c"obs_source_get_filter_by_name");
+    assert_eq!(
+        GET_FILTER_BY_NAME_FUNCTION,
+        c"obs_source_get_filter_by_name"
+    );
     assert_eq!(SOURCE_PARAMETER, c"source");
     assert_eq!(NAME_PARAMETER, c"name");
 }
@@ -148,25 +155,32 @@ fn get_filter_by_name_walks_first_to_last_under_the_lock() {
         assert!(!model.locked.get());
     }
     // No reference was refused.
-    assert_eq!(model.refusals(), []);
+    assert!(model.refusals().is_empty());
 }
 
 #[test]
 fn no_match_returns_null_after_walking_the_list() {
     let model = Model::new(4);
-    assert_eq!(get_filter_by_name(Some(&model), Some(c"omega"), no_log), None);
+    assert_eq!(
+        get_filter_by_name(Some(&model), Some(c"omega"), no_log),
+        None
+    );
     let mut events = vec![Event::Lock];
     for at in 0..4 {
         events.extend([Event::Count, Event::At(at), Event::Name(at)]);
     }
-    events.push(Event::Unlock);
+    // The count is read once more to end the loop.
+    events.extend([Event::Count, Event::Unlock]);
     assert_eq!(model.events_since(0), events);
     // No reference was taken.
     assert!(!events.iter().any(|e| matches!(e, Event::Ref(_))));
 
     // An empty list asks for the count once.
     let empty = Model::new(0);
-    assert_eq!(get_filter_by_name(Some(&empty), Some(c"alpha"), no_log), None);
+    assert_eq!(
+        get_filter_by_name(Some(&empty), Some(c"alpha"), no_log),
+        None
+    );
     assert_eq!(
         empty.events_since(0),
         [Event::Lock, Event::Count, Event::Unlock]
