@@ -34,11 +34,11 @@ pub trait Dedup {
 
 /// `apply_monitoring_deduplication()`: queue [`store`] of the signal's
 /// source on the audio thread.
-pub fn apply<D: Dedup>(_dedup: &mut D, _source: D::Source) {
-    // RED stub (#6459): nothing queued yet.
+pub fn apply<D: Dedup>(dedup: &mut D, source: D::Source) {
+    dedup.queue_store(source);
 }
 
 /// `set_monitoring_duplication_source()`: store the source.
-pub fn store<D: Dedup>(_dedup: &mut D, _source: D::Source) {
-    // RED stub (#6459): nothing stored yet.
+pub fn store<D: Dedup>(dedup: &mut D, source: D::Source) {
+    dedup.store(source);
 }
