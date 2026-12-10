@@ -28,7 +28,7 @@ static void gpu_memory_created(const void *resource, uint64_t bytes)
 		source_profiler_gpu_create(resource, NULL, NULL, NULL, bytes);
 }
 
-static const struct gs_memory_hook gpu_memory_hook = {
+const struct gs_memory_hook gpu_memory_hook = {
 	.created = gpu_memory_created,
 	.destroyed = source_profiler_gpu_destroy,
 };
