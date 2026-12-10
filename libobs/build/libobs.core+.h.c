@@ -66,6 +66,7 @@
 #include "libobs/obs-hotkey.c.h"
 #include "libobs/obs-hotkeys-background-status-changed-fields.c.h"
 #include "libobs/obs-latest-input-type-id-fields.c.h"
+#include "libobs/obs-load-effect.c.h"
 #include "libobs/obs-load-sources-fields.c.h"
 #include "libobs/obs-module-create-disabled-fields.c.h"
 #include "libobs/obs-module-free-fields.c.h"
