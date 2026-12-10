@@ -26,6 +26,7 @@ static uint64_t vmic_anchor;
 static double vmic_ticks_per_frame;
 
 static struct vmic_shm *vmic_ring;
+static struct vmic_shm_view vmic_ring_view;
 static size_t vmic_ring_size;
 static UInt64 vmic_ring_retry;
 
@@ -37,13 +38,15 @@ static void vmic_map_ring(void)
 		return;
 	}
 	struct stat st;
-	if (fstat(fd, &st) == 0 && st.st_size >= (off_t)sizeof(struct vmic_shm)) {
+	if (fstat(fd, &st) == 0 && (st.st_mode & 0022) == 0 && st.st_size >= (off_t)sizeof(struct vmic_shm)) {
 		void *map = mmap(NULL, (size_t)st.st_size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
 		if (map != MAP_FAILED) {
 			struct vmic_shm *shm = map;
-			if (vmic_shm_valid(shm, (size_t)st.st_size) && shm->rate == (uint32_t)VMIC_RATE &&
-			    shm->channels == VMIC_CHANNELS) {
+			struct vmic_shm_view view;
+			if (vmic_shm_attach_view(shm, (size_t)st.st_size, VMIC_CHANNELS, &view) &&
+			    view.rate == (uint32_t)VMIC_RATE) {
 				vmic_ring = shm;
+				vmic_ring_view = view;
 				vmic_ring_size = (size_t)st.st_size;
 			} else {
 				munmap(map, (size_t)st.st_size);
@@ -59,6 +62,7 @@ static void vmic_unmap_ring(void)
 		munmap(vmic_ring, vmic_ring_size);
 	}
 	vmic_ring = NULL;
+	memset(&vmic_ring_view, 0, sizeof(vmic_ring_view));
 	vmic_ring_size = 0;
 }
 
@@ -488,7 +492,7 @@ static OSStatus vmic_DoIOOperation(AudioServerPlugInDriverRef d, AudioObjectID i
 	}
 
 	if (vmic_ring) {
-		vmic_shm_read(vmic_ring, (float *)main_buffer, frames);
+		vmic_shm_read_view(&vmic_ring_view, (float *)main_buffer, frames, VMIC_CHANNELS);
 	} else {
 		memset(main_buffer, 0, (size_t)frames * VMIC_CHANNELS * sizeof(Float32));
 	}
