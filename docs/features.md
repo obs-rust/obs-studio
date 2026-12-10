@@ -416,9 +416,15 @@ not get a line.
 
 - **VST3 audio effects.** Add VST3 plug-ins as audio filters with their saved
   state, editor windows and optional sidechain. Existing VST2 filters still
-  open with their saved settings. *Windows x64, macOS, Linux x86-64/X11*,
-  pending merge. Issue [#5532](https://github.com/obs-rust/obs-studio/issues/5532),
-  PR [#5540](https://github.com/obs-rust/obs-studio/pull/5540).
+  open with their saved settings. Supported packages ship the Rust VST3 host
+  and scanner (`obs-vst3`); VST3 remains optional for SDK-free builds and is
+  disabled with the C libobs rollback backend. With no installed VST3 effects,
+  the filter may briefly show that it is scanning. *Windows x64, macOS, Linux
+  x86-64/X11*, 2026-11-24. Issues
+  [#5532](https://github.com/obs-rust/obs-studio/issues/5532),
+  [#5539](https://github.com/obs-rust/obs-studio/issues/5539), PRs
+  [#5540](https://github.com/obs-rust/obs-studio/pull/5540),
+  [#5555](https://github.com/obs-rust/obs-studio/pull/5555).
 
 - **Native ASIO audio input, output, and low-latency monitoring mix.** Capture
   individual channels from ASIO audio interfaces as `ASIO Input` sources
@@ -426,37 +432,32 @@ not get a line.
   and route regular audio tracks or a dedicated low-latency monitoring mix to
   ASIO outputs through Tools > ASIO Output, backed by SIMD sample conversion,
   active-channel input masking, and cache-line-padded lock-free ring buffers in
-  Rust. *Windows*. Issue
+  Rust. *Windows*, 2026-12-09. Issue
   [#6350](https://github.com/obs-rust/obs-studio/issues/6350), PR
   [#6355](https://github.com/obs-rust/obs-studio/pull/6355).
 
-- **Audio Backend selector, Stats/Performance display, and zero-copy audio
-  rings.** Choose the active audio capture backend (WASAPI, ASIO, PulseAudio,
-  PipeWire, JACK, ALSA, CoreAudio when loaded) in Settings > Audio, and inspect
-  the live audio backend and ring-buffer mode in Stats, Plugin Manager >
-  Performance, and `get_audio_backend_info`, backed by OS mirrored
-  virtual-memory ring buffers (`memfd_create`/`mach_vm_remap`/`VirtualAlloc2`
-  with Bip-Buffer fallback), wait-free triple buffers, sub-256-frame
-  clock-driven monitoring mix, AArch64 NEON SIMD, Windows ASIO hardware-clock
-  PLL, and MMCSS `Pro Audio` scheduling. *Windows, Linux, macOS*.
-  Issue [#6353](https://github.com/obs-rust/obs-studio/issues/6353), PR
-  [#6360](https://github.com/obs-rust/obs-studio/pull/6360).
-
-- **Cross-platform ultra-low-latency platform audio backends.** Windows WASAPI
-  `IAudioClient3` low-latency shared streams and opt-in Exclusive Mode; Linux
-  RT-safe lock-free JACK2 input/output (`raw_audio_monitoring`), ALSA `mmap`
-  capture with fused `S24_3LE` widening, native PipeWire `SPA_DATA_MemFd`
-  zero-copy audio capture/output, and unified Linux `monitoring-mix`; macOS
-  CoreAudio HAL zero-copy monitoring (`AudioDeviceCreateIOProcID`), RT-safe
-  `mac-capture` audio with configurable buffer sizes (32–256 frames) and
-  Aggregate Device channel offsets, and Apple Silicon `os_workgroup_t` thread
-  membership, all surfaced in the Audio Backend selector, Stats, Performance
-  page, and `get_audio_backend_info`. *Windows, Linux, macOS*, pending merge.
-  Issue [#6353](https://github.com/obs-rust/obs-studio/issues/6353).
-  The supported packages use the Rust VST3 host and scanner. VST3 remains
-  optional for SDK-free builds and is disabled with the C libobs rollback
-  backend. With no installed VST3 effects, the filter may briefly show that
-  it is scanning. Issue [#5539](https://github.com/obs-rust/obs-studio/issues/5539).
+- **Cross-platform ultra-low-latency audio backends, Audio Backend selector,
+  and Stats/Performance display.** Choose the active audio capture backend
+  (WASAPI Low-Latency/Exclusive, ASIO, PulseAudio, PipeWire MemFd Zero-Copy,
+  JACK RT Lock-Free, ALSA `mmap`, CoreAudio HAL when loaded) in Settings >
+  Audio, and inspect the live audio backend, buffer period, loaded low-latency
+  outputs, and zero-copy ring mode in Stats, Plugin Manager > Performance, and
+  `get_audio_backend_info`. Backed by OS mirrored virtual-memory ring buffers
+  (`memfd_create`/`mach_vm_remap`/`VirtualAlloc2` with Bip-Buffer fallback),
+  wait-free triple buffers, sub-256-frame clock-driven unified `monitoring-mix`
+  across Windows, Linux, and macOS, AArch64 NEON SIMD, Windows ASIO
+  hardware-clock PLL, MMCSS `Pro Audio` scheduling, Windows WASAPI
+  `IAudioClient3` shared streams and opt-in Exclusive Mode, Linux RT-safe
+  lock-free JACK2 input/output (`raw_audio_monitoring`), ALSA `mmap` capture
+  with fused `S24_3LE` widening, native PipeWire `SPA_DATA_MemFd` zero-copy
+  audio capture/output, and macOS CoreAudio HAL zero-copy monitoring
+  (`AudioDeviceCreateIOProcID`), RT-safe `mac-capture` audio with configurable
+  32–256 frame buffer sizes and Aggregate Device channel offsets, and Apple
+  Silicon `os_workgroup_t` thread membership. *Windows, Linux, macOS*,
+  2026-12-09. Issue
+  [#6353](https://github.com/obs-rust/obs-studio/issues/6353), PRs
+  [#6360](https://github.com/obs-rust/obs-studio/pull/6360),
+  [#6377](https://github.com/obs-rust/obs-studio/pull/6377).
 
 ### Scenes and UI
 
