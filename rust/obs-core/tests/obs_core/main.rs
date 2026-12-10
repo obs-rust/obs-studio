@@ -304,6 +304,7 @@ mod video_frame_copy;
 mod video_frame_copy_parity;
 mod video_frame_timing;
 mod video_frame_timing_parity;
+mod video_gpu_conversion;
 mod video_graphics_tasks;
 mod video_graphics_tasks_parity;
 mod video_info_query;
