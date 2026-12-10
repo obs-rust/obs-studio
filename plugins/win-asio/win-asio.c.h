@@ -899,7 +899,7 @@ bool asio_output_start(void *vptr)
 	if (!obs_output_begin_data_capture(data->output, 0)) {
 		return false;
 	}
-	if (!dev->hw_clock_acquired && dev->current_block_size_samples > 0) {
+	if (!dev->hw_clock_acquired && dev->current_block_size_samples > 0 && obs_initialized()) {
 		proc_handler_t *ph = obs_get_proc_handler();
 		if (ph) {
 			calldata_t cd = {0};
@@ -933,7 +933,7 @@ static void asio_output_stop(void *vptr, uint64_t ts)
 			data->asio_device->hw_pull_fn = NULL;
 			data->asio_device->hw_pull_ctx = NULL;
 			data->asio_device->hw_clock_acquired = false;
-			proc_handler_t *ph = obs_get_proc_handler();
+			proc_handler_t *ph = obs_initialized() ? obs_get_proc_handler() : NULL;
 			if (ph) {
 				calldata_t cd = {0};
 				proc_handler_call(ph, "monitoring_mix_hw_clock_release", &cd);

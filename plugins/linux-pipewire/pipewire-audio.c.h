@@ -713,7 +713,7 @@ static void pw_output_release_hw_clock(struct pw_audio_output *out)
 	out->hw_pull_fn = NULL;
 	out->hw_pull_ctx = NULL;
 	out->hw_clock_acquired = false;
-	proc_handler_t *ph = obs_get_proc_handler();
+	proc_handler_t *ph = obs_initialized() ? obs_get_proc_handler() : NULL;
 	if (ph) {
 		calldata_t cd = {0};
 		proc_handler_call(ph, "monitoring_mix_hw_clock_release", &cd);
@@ -723,7 +723,7 @@ static void pw_output_release_hw_clock(struct pw_audio_output *out)
 
 static void pw_output_acquire_hw_clock(struct pw_audio_output *out)
 {
-	if (!out || !out->use_monitoring || out->hw_clock_acquired) {
+	if (!out || !out->use_monitoring || out->hw_clock_acquired || !obs_initialized()) {
 		return;
 	}
 	proc_handler_t *ph = obs_get_proc_handler();
