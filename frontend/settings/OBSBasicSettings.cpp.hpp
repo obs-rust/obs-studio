@@ -2580,22 +2580,23 @@ static void PopulateAudioBackendCombo(QComboBox *combo, config_t *config, const 
 	for (const auto &entry : backends) {
 		combo->addItem(QT_UTF8(entry.label.c_str()), QT_UTF8(entry.id.c_str()));
 	}
-	const char *savedBackend = config_get_string(config, "Audio", "Backend");
-	int backendIdx = savedBackend ? combo->findData(QT_UTF8(savedBackend)) : 0;
+	const std::string savedBackend =
+		AudioBackendInfo::NormalizeConfiguredId(config_get_string(config, "Audio", "Backend"));
+	const int backendIdx = combo->findData(QT_UTF8(savedBackend.c_str()));
 	combo->setCurrentIndex(backendIdx >= 0 ? backendIdx : 0);
 }
 
-static std::string PersistAndResolveAudioBackend(QComboBox *combo, config_t *config, const char *defaultInputSource,
-						 bool changed)
+static AudioBackendInfo::ResolvedBackend PersistAndResolveAudioBackend(QComboBox *combo, config_t *config,
+								       const char *defaultInputSource, bool changed)
 {
 	const QString selectedBackend = combo ? combo->currentData().toString() : QString();
+	const std::string normalized = AudioBackendInfo::NormalizeConfiguredId(
+		selectedBackend.isEmpty() ? nullptr : QT_TO_UTF8(selectedBackend));
 	if (combo && changed) {
-		const char *backendStr = selectedBackend.isEmpty() ? "default" : QT_TO_UTF8(selectedBackend);
-		config_set_string(config, "Audio", "Backend", backendStr);
-		AudioBackendInfo::SetConfiguredBackend(backendStr);
+		config_set_string(config, "Audio", "Backend", normalized.c_str());
+		AudioBackendInfo::SetConfiguredBackend(normalized.c_str());
 	}
-	return AudioBackendInfo::ResolveInputSource(selectedBackend.isEmpty() ? nullptr : QT_TO_UTF8(selectedBackend),
-						    defaultInputSource);
+	return AudioBackendInfo::ResolveBackend(normalized.c_str(), defaultInputSource);
 }
 
 void OBSBasicSettings::LoadAudioSettings()
@@ -3903,13 +3904,17 @@ void OBSBasicSettings::SaveAudioSettings()
 		obs_source_set_push_to_talk_delay(source, static_cast<uint64_t>(pttSB->value()));
 	}
 
-	const std::string resolvedInputId = PersistAndResolveAudioBackend(
+	const AudioBackendInfo::ResolvedBackend resolvedInput = PersistAndResolveAudioBackend(
 		ui->audioBackend, main->Config(), App()->InputAudioSource(), WidgetChanged(ui->audioBackend));
 
-	auto UpdateAudioDevice = [this, &resolvedInputId](bool input, QComboBox *combo, const char *name,
-							  uint32_t index) {
-		main->ResetAudioDevice(input ? resolvedInputId.c_str() : App()->OutputAudioSource(),
-				       QT_TO_UTF8(GetComboData(combo)), Str(name), index);
+	auto UpdateAudioDevice = [this, &resolvedInput](bool input, QComboBox *combo, const char *name,
+							uint32_t index) {
+		main->ResetAudioDevice(input ? resolvedInput.inputSourceId.c_str() : App()->OutputAudioSource(),
+				       QT_TO_UTF8(GetComboData(combo)), Str(name), index,
+				       input && !resolvedInput.legacySettingKey.empty()
+					       ? resolvedInput.legacySettingKey.c_str()
+					       : nullptr,
+				       input && resolvedInput.legacyMode);
 	};
 
 	UpdateAudioDevice(false, ui->desktopAudioDevice1, "Basic.DesktopDevice1", 1);

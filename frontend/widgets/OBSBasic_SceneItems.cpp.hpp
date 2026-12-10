@@ -205,10 +205,13 @@ void OBSBasic::SourceRenamed(void *data, calldata_t *params)
 	blog(LOG_INFO, "Source '%s' renamed to '%s'", prevName, newName);
 }
 
-void OBSBasic::ResetAudioDevice(const char *sourceId, const char *deviceId, const char *deviceDesc, uint32_t channel)
+void OBSBasic::ResetAudioDevice(const char *sourceId, const char *deviceId, const char *deviceDesc, uint32_t channel,
+				const char *legacySettingKey, bool legacyMode)
 {
 	bool disable = deviceId && strcmp(deviceId, "disabled") == 0;
 	const char *propKey = AudioBackendInfo::DevicePropertyForSource(sourceId);
+	const bool hasPropKey = propKey && *propKey;
+	const bool hasLegacyKey = legacySettingKey && *legacySettingKey;
 	OBSSourceAutoRelease source;
 	OBSDataAutoRelease settings;
 
@@ -221,14 +224,27 @@ void OBSBasic::ResetAudioDevice(const char *sourceId, const char *deviceId, cons
 		} else if (backendChanged) {
 			std::string name = SceneItemsNewSourceName(deviceDesc);
 			settings = obs_data_create();
-			obs_data_set_string(settings, propKey, deviceId);
+			if (hasPropKey) {
+				obs_data_set_string(settings, propKey, deviceId);
+			}
+			if (hasLegacyKey) {
+				obs_data_set_bool(settings, legacySettingKey, legacyMode);
+			}
 			OBSSourceAutoRelease replacement = obs_source_create(sourceId, name.c_str(), settings, nullptr);
 			obs_set_output_source(channel, replacement);
 		} else {
 			settings = obs_source_get_settings(source);
-			const char *oldId = obs_data_get_string(settings, propKey);
-			if (strcmp(oldId, deviceId) != 0) {
-				obs_data_set_string(settings, propKey, deviceId);
+			const char *oldId = hasPropKey ? obs_data_get_string(settings, propKey) : "";
+			const bool deviceChanged = hasPropKey && strcmp(oldId, deviceId) != 0;
+			const bool legacyChanged = hasLegacyKey &&
+						   obs_data_get_bool(settings, legacySettingKey) != legacyMode;
+			if (deviceChanged || legacyChanged) {
+				if (hasPropKey) {
+					obs_data_set_string(settings, propKey, deviceId);
+				}
+				if (hasLegacyKey) {
+					obs_data_set_bool(settings, legacySettingKey, legacyMode);
+				}
 				obs_source_update(source, settings);
 			}
 		}
@@ -237,7 +253,12 @@ void OBSBasic::ResetAudioDevice(const char *sourceId, const char *deviceId, cons
 		std::string name = SceneItemsNewSourceName(deviceDesc);
 
 		settings = obs_data_create();
-		obs_data_set_string(settings, propKey, deviceId);
+		if (hasPropKey) {
+			obs_data_set_string(settings, propKey, deviceId);
+		}
+		if (hasLegacyKey) {
+			obs_data_set_bool(settings, legacySettingKey, legacyMode);
+		}
 		source = obs_source_create(sourceId, name.c_str(), settings, nullptr);
 
 		obs_set_output_source(channel, source);

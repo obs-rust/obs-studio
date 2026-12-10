@@ -17,38 +17,37 @@
 
 #pragma once
 
+#include "AudioBackendPolicy.hpp"
+
 #include <obs.h>
 
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <mutex>
 #include <string>
 #include <vector>
 
-/* Audio backend discovery, selector mapping, and live status summary (#6353).
+/* Audio backend discovery, "Auto (<resolved>)" ranking, Legacy overrides,
+ * and live status summary (#6353, #6438).
  *
  * Uses runtime OBS source/output/module probing and the libobs
  * "get_monitoring_mix_info" proc so every desktop platform (Windows WASAPI/ASIO,
- * Linux PulseAudio/PipeWire/JACK/ALSA, macOS CoreAudio HAL) is handled with zero
+ * Linux PipeWire/JACK/PulseAudio/ALSA, macOS CoreAudio HAL) is handled with zero
  * platform #ifdefs. */
 namespace AudioBackendInfo {
 
-struct Entry {
-	std::string id;
-	std::string label;
-	std::string inputSourceId;
-	std::string devicePropName;
-};
-
-struct OutputCapabilities {
-	bool asio = false;
-	bool pipewire = false;
-	bool jack = false;
-};
+using AvailableSources = AudioBackendPolicy::AvailableSources;
+using Entry = AudioBackendPolicy::Entry;
+using OutputCapabilities = AudioBackendPolicy::OutputCapabilities;
+using ResolvedBackend = AudioBackendPolicy::ResolvedBackend;
 
 struct Summary {
 	std::string backendId;
+	std::string mode;
+	std::string resolvedBackendId;
+	bool legacyMode = false;
 	std::string displayText;
 	std::string detailText;
 	std::string json;
@@ -56,98 +55,86 @@ struct Summary {
 
 inline std::string SourceBackendName(const char *sourceId)
 {
-	if (!sourceId || !*sourceId) {
-		return "Default";
-	}
-	if (std::strcmp(sourceId, "asio_input") == 0) {
-		return "ASIO (Low-Latency)";
-	}
-	if (std::strcmp(sourceId, "wasapi_input_capture") == 0) {
-		return "WASAPI (Low-Latency / Exclusive)";
-	}
-	if (std::strcmp(sourceId, "pulse_input_capture") == 0) {
-		return "PulseAudio";
-	}
-	if (std::strcmp(sourceId, "pipewire_audio_capture") == 0) {
-		return "PipeWire (MemFd Zero-Copy)";
-	}
-	if (std::strcmp(sourceId, "jack_output_capture") == 0) {
-		return "JACK (RT Lock-Free)";
-	}
-	if (std::strcmp(sourceId, "alsa_input_capture") == 0) {
-		return "ALSA (mmap)";
-	}
-	if (std::strcmp(sourceId, "coreaudio_input_capture") == 0) {
-		return "CoreAudio HAL";
-	}
-	return sourceId;
+	return AudioBackendPolicy::SourceBackendName(sourceId);
 }
 
 inline const char *DevicePropertyForSource(const char *sourceId)
 {
-	if (sourceId && std::strcmp(sourceId, "asio_input") == 0) {
-		return "device_name";
+	return AudioBackendPolicy::DevicePropertyForSource(sourceId);
+}
+
+inline std::string NormalizeConfiguredId(const char *configuredBackend)
+{
+	return AudioBackendPolicy::NormalizeConfiguredId(configuredBackend);
+}
+
+inline bool ProbePipeWireDaemonReachable()
+{
+	std::error_code ec;
+	const char *remote = std::getenv("PIPEWIRE_REMOTE");
+	const std::string sockName = (remote && *remote) ? remote : "pipewire-0";
+
+	const char *pwDir = std::getenv("PIPEWIRE_RUNTIME_DIR");
+	if (pwDir && *pwDir && std::filesystem::exists(std::filesystem::path(pwDir) / sockName, ec)) {
+		return true;
 	}
-	return "device_id";
+	const char *xdgDir = std::getenv("XDG_RUNTIME_DIR");
+	if (xdgDir && *xdgDir && std::filesystem::exists(std::filesystem::path(xdgDir) / sockName, ec)) {
+		return true;
+	}
+	return std::filesystem::exists(std::filesystem::path("/run/pipewire") / sockName, ec);
+}
+
+inline bool ProbeJackDaemonActive()
+{
+	std::error_code ec;
+	const char *xdgDir = std::getenv("XDG_RUNTIME_DIR");
+	if (xdgDir && *xdgDir) {
+		if (std::filesystem::exists(std::filesystem::path(xdgDir) / "jack_default_0", ec) ||
+		    std::filesystem::exists(std::filesystem::path(xdgDir) / "pipewire-0-jack", ec)) {
+			return true;
+		}
+	}
+	return std::filesystem::exists("/dev/shm/jack_default_0", ec);
+}
+
+inline AvailableSources ProbeAvailableSources()
+{
+	AvailableSources avail;
+	avail.wasapi = obs_source_get_display_name("wasapi_input_capture") != nullptr;
+	avail.asio = obs_source_get_display_name("asio_input") != nullptr;
+	avail.pipewire = obs_source_get_display_name("pipewire_audio_capture") != nullptr;
+	avail.pulseaudio = obs_source_get_display_name("pulse_input_capture") != nullptr;
+	avail.jack = obs_source_get_display_name("jack_output_capture") != nullptr;
+	avail.alsa = obs_source_get_display_name("alsa_input_capture") != nullptr;
+	avail.coreaudio = obs_source_get_display_name("coreaudio_input_capture") != nullptr;
+	if (avail.pipewire) {
+		avail.pipewireDaemonReachable = ProbePipeWireDaemonReachable();
+	}
+	if (avail.jack) {
+		avail.jackActive = ProbeJackDaemonActive();
+	}
+	return avail;
 }
 
 inline std::vector<Entry> AvailableBackends(const char *defaultInputId)
 {
-	std::vector<Entry> entries;
-	const std::string defId = (defaultInputId && *defaultInputId) ? defaultInputId : "";
-	const std::string defName = SourceBackendName(defId.c_str());
+	return AudioBackendPolicy::AvailableBackends(ProbeAvailableSources(), defaultInputId);
+}
 
-	entries.push_back(Entry{
-		"default",
-		"Default (" + defName + ")",
-		defId,
-		DevicePropertyForSource(defId.c_str()),
-	});
-
-	struct Candidate {
-		const char *id;
-		const char *label;
-		const char *sourceId;
-		const char *propName;
-	};
-	static const Candidate kCandidates[] = {
-		{"wasapi", "WASAPI (Low-Latency / Exclusive)", "wasapi_input_capture", "device_id"},
-		{"asio", "ASIO (Low-Latency)", "asio_input", "device_name"},
-		{"pipewire", "PipeWire (MemFd Zero-Copy)", "pipewire_audio_capture", "device_id"},
-		{"pulseaudio", "PulseAudio", "pulse_input_capture", "device_id"},
-		{"jack", "JACK (RT Lock-Free)", "jack_output_capture", ""},
-		{"alsa", "ALSA (mmap)", "alsa_input_capture", "device_id"},
-		{"coreaudio", "CoreAudio HAL", "coreaudio_input_capture", "device_id"},
-	};
-
-	for (const Candidate &cand : kCandidates) {
-		if (obs_source_get_display_name(cand.sourceId) != nullptr) {
-			entries.push_back(Entry{cand.id, cand.label, cand.sourceId, cand.propName});
-		}
-	}
-
-	return entries;
+inline ResolvedBackend ResolveBackend(const char *configuredBackend, const char *defaultInputId)
+{
+	return AudioBackendPolicy::ResolveBackend(configuredBackend, ProbeAvailableSources(), defaultInputId);
 }
 
 inline std::string ResolveInputSource(const char *configuredBackend, const char *defaultInputId,
 				      std::string *outDeviceProp = nullptr)
 {
-	std::string fallback = (defaultInputId && *defaultInputId) ? defaultInputId : "";
-	const std::vector<Entry> backends = AvailableBackends(fallback.c_str());
-	if (configuredBackend && *configuredBackend && std::strcmp(configuredBackend, "default") != 0) {
-		for (const Entry &entry : backends) {
-			if (entry.id == configuredBackend && !entry.inputSourceId.empty()) {
-				if (outDeviceProp) {
-					*outDeviceProp = entry.devicePropName;
-				}
-				return entry.inputSourceId;
-			}
-		}
-	}
+	const ResolvedBackend resolved = ResolveBackend(configuredBackend, defaultInputId);
 	if (outDeviceProp) {
-		*outDeviceProp = DevicePropertyForSource(fallback.c_str());
+		*outDeviceProp = resolved.devicePropName;
 	}
-	return fallback;
+	return resolved.inputSourceId;
 }
 
 inline std::string QueryMonitoringMixJson()
@@ -190,7 +177,7 @@ inline OutputCapabilities DetectOutputCapabilities()
 
 inline std::string &ConfiguredBackendStorage()
 {
-	static std::string value = "default";
+	static std::string value = "auto";
 	return value;
 }
 
@@ -203,7 +190,7 @@ inline std::mutex &ConfiguredBackendMutex()
 inline void SetConfiguredBackend(const char *backendId)
 {
 	std::lock_guard<std::mutex> lock(ConfiguredBackendMutex());
-	ConfiguredBackendStorage() = (backendId && *backendId) ? backendId : "default";
+	ConfiguredBackendStorage() = NormalizeConfiguredId(backendId);
 }
 
 inline std::string GetConfiguredBackend()
@@ -226,54 +213,29 @@ inline std::string FormatSampleRate()
 	return buf;
 }
 
-inline void AppendTag(std::string &tags, const std::string &value)
-{
-	if (value.empty()) {
-		return;
-	}
-	if (!tags.empty()) {
-		tags += ", ";
-	}
-	tags += value;
-}
-
-inline std::string FormatDisplayText(const std::string &primary, const std::string &rateText, bool mixEnabled,
-				     uint32_t periodFrames, bool mirroredVm)
-{
-	std::string out = primary;
-	std::string tags;
-	AppendTag(tags, rateText);
-	if (mixEnabled) {
-		if (periodFrames > 0) {
-			AppendTag(tags, std::to_string(periodFrames) + "f");
-		}
-		AppendTag(tags, mirroredVm ? "Mirrored VM" : "Bip-Buffer");
-	}
-	if (!tags.empty()) {
-		out += " (" + tags + ")";
-	}
-	return out;
-}
-
 inline std::string FormatLoadedOutputs(const OutputCapabilities &caps)
 {
 	std::string list;
 	if (caps.asio) {
-		AppendTag(list, "ASIO");
+		AudioBackendPolicy::AppendTag(list, "ASIO");
 	}
 	if (caps.pipewire) {
-		AppendTag(list, "PipeWire Audio");
+		AudioBackendPolicy::AppendTag(list, "PipeWire Audio");
 	}
 	if (caps.jack) {
-		AppendTag(list, "JACK Audio");
+		AudioBackendPolicy::AppendTag(list, "JACK Audio");
 	}
 	return list;
 }
 
-inline std::string FormatDetailText(const std::string &resolvedSource, bool asioLoaded, const OutputCapabilities &caps,
+inline std::string FormatDetailText(const ResolvedBackend &resolved, bool asioLoaded, const OutputCapabilities &caps,
 				    bool mixEnabled, uint32_t periodFrames, bool mirroredVm)
 {
-	std::string detail = "Primary input source: " + resolvedSource;
+	std::string detail = "Configured mode: " + resolved.mode + " (" + resolved.displayLabel + ")";
+	detail += "\nPrimary input source: " + resolved.inputSourceId;
+	if (resolved.legacyMode) {
+		detail += "\nCompatibility mode: Legacy override active";
+	}
 	if (asioLoaded) {
 		detail += "\nASIO plugin: loaded (asio_input / asio_output)";
 	}
@@ -298,30 +260,21 @@ inline std::string FormatDetailText(const std::string &resolvedSource, bool asio
 	return detail;
 }
 
-inline std::string BuildSummaryJson(const Summary &s, const std::string &resolvedSource, bool asioLoaded,
-				    const OutputCapabilities &caps, uint32_t periodFrames, bool mirroredVm,
-				    const std::string &mixJson)
-{
-	return std::string("{\"backend\":\"") + s.backendId + "\",\"input_source\":\"" + resolvedSource +
-	       "\",\"display\":\"" + s.displayText + "\",\"asio_loaded\":" + (asioLoaded ? "true" : "false") +
-	       ",\"period_frames\":" + std::to_string(periodFrames) + ",\"zero_copy_ring\":\"" +
-	       (mirroredVm ? "mirrored_vm" : "bip_buffer") +
-	       "\",\"outputs\":{\"asio\":" + (caps.asio ? "true" : "false") +
-	       ",\"pipewire\":" + (caps.pipewire ? "true" : "false") + ",\"jack\":" + (caps.jack ? "true" : "false") +
-	       "},\"monitoring_mix\":" + (mixJson.empty() ? "null" : mixJson) + "}";
-}
-
 inline Summary QuerySummary(const char *configuredBackend, const char *defaultInputId)
 {
 	const std::string fallbackCfg = GetConfiguredBackend();
 	const char *effectiveCfg = (configuredBackend && *configuredBackend) ? configuredBackend : fallbackCfg.c_str();
-	Summary s;
-	const std::string resolvedSource = ResolveInputSource(effectiveCfg, defaultInputId);
-	s.backendId = effectiveCfg;
+	const AvailableSources avail = ProbeAvailableSources();
+	const ResolvedBackend resolved = AudioBackendPolicy::ResolveBackend(effectiveCfg, avail, defaultInputId);
 
-	std::string primary = SourceBackendName(resolvedSource.c_str());
-	const bool asioLoaded = obs_source_get_display_name("asio_input") != nullptr;
-	if (asioLoaded && resolvedSource != "asio_input") {
+	Summary s;
+	s.backendId = resolved.configured;
+	s.mode = resolved.mode;
+	s.resolvedBackendId = resolved.resolvedId;
+	s.legacyMode = resolved.legacyMode;
+
+	std::string primary = resolved.displayLabel;
+	if (avail.asio && resolved.inputSourceId != "asio_input") {
 		primary += " + ASIO";
 	}
 
@@ -332,9 +285,10 @@ inline Summary QuerySummary(const char *configuredBackend, const char *defaultIn
 	const bool mirroredVm = mixJson.find("\"ring_backing\":\"mirrored_vm\"") != std::string::npos;
 	const uint32_t periodFrames = mixEnabled ? ParseJsonUintField(mixJson, "period_frames") : 0;
 
-	s.displayText = FormatDisplayText(primary, rateText, mixEnabled, periodFrames, mirroredVm);
-	s.detailText = FormatDetailText(resolvedSource, asioLoaded, caps, mixEnabled, periodFrames, mirroredVm);
-	s.json = BuildSummaryJson(s, resolvedSource, asioLoaded, caps, periodFrames, mirroredVm, mixJson);
+	s.displayText = AudioBackendPolicy::FormatDisplayText(primary, rateText, mixEnabled, periodFrames, mirroredVm);
+	s.detailText = FormatDetailText(resolved, avail.asio, caps, mixEnabled, periodFrames, mirroredVm);
+	s.json = AudioBackendPolicy::BuildSummaryJson(resolved, s.displayText, avail.asio, caps, periodFrames,
+						      mirroredVm, mixJson);
 
 	return s;
 }
