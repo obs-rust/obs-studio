@@ -9,6 +9,8 @@
 //! unsafe, so a host without AVX2 skips them; the public conversions run on
 //! every host through `format_conversion` and `format_conversion_parity`.
 
+#![cfg(target_arch = "x86_64")]
+
 use crate::format_conversion::{
     decompress_420_row_scalar, decompress_422_row_scalar, decompress_nv12_row_scalar,
 };
@@ -35,7 +37,6 @@ fn nv12_chroma(u_row: &[u8], v_row: &[u8]) -> Vec<u8> {
         .collect()
 }
 
-#[cfg(target_arch = "x86_64")]
 #[test]
 #[allow(unsafe_code)] // the AVX2 kernels are `unsafe fn` for their row slices
 fn avx2_decompress_rows_match_scalar() {
@@ -96,7 +97,6 @@ fn avx2_decompress_rows_match_scalar() {
 }
 
 /// One full AVX2 vector: four chroma pairs, eight pixels.
-#[cfg(target_arch = "x86_64")]
 #[test]
 #[allow(unsafe_code)] // as above
 fn avx2_decompress_rows_match_pinned_bytes() {
