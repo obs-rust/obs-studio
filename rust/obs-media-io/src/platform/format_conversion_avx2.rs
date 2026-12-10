@@ -1,19 +1,30 @@
-//! The x86_64 AVX2 block kernels for the UYVX compress conversions (#3206).
+//! The x86_64 AVX2 kernels for the UYVX format conversions (#3206).
 //!
-//! Each function converts eight UYVX pixels of a row pair at a time, four per
-//! 128-bit lane, and translates the same C operations as the SSE2 kernels in
-//! `format_conversion_x86.rs`. The lane-local shuffles in `_mm256_*` keep the
-//! per-128-bit semantics of every step, so the output is byte-identical.
-//! The caller checks `avx2` and passes an even `blocks` (eight pixels); the
-//! odd four-pixel block, and hosts without AVX2, stay on the SSE2 path.
+//! The compress kernels convert eight UYVX pixels of a row pair at a time,
+//! four per 128-bit lane, and translate the same C operations as the SSE2
+//! kernels in `format_conversion_x86.rs`. The lane-local shuffles in
+//! `_mm256_*` keep the per-128-bit semantics of every step, so the output is
+//! byte-identical. The caller checks `avx2` and passes an even `blocks`
+//! (eight pixels); the odd four-pixel block, and hosts without AVX2, stay on
+//! the SSE2 path.
+//!
+//! The decompress kernels expand eight pixels per store for the three
+//! scalar-C `decompress_*` functions: four I420 chroma pairs, four NV12
+//! pairs, and eight packed 4:2:2 words an iteration, each finishing on the
+//! scalar row. The caller checks `avx2` and a width of at least one full
+//! vector; the scalar row covers the rest.
 
 #![allow(unsafe_code)] // AVX2 intrinsics, gated by the caller's feature check
 
 use core::arch::x86_64::{
-    __m128i, __m256i, _mm_cvtsi128_si32, _mm_storel_epi64, _mm256_add_epi64, _mm256_and_si256,
-    _mm256_castsi256_si128, _mm256_extracti128_si256, _mm256_packs_epi32, _mm256_packus_epi16,
+    __m128i, __m256i, _mm_cvtepu16_epi32, _mm_cvtsi32_si128, _mm_cvtsi128_si32, _mm_loadl_epi64,
+    _mm_storel_epi64, _mm256_add_epi64, _mm256_and_si256, _mm256_broadcastsi128_si256,
+    _mm256_castsi256_si128, _mm256_cvtepu8_epi32, _mm256_extracti128_si256, _mm256_loadu_si256,
+    _mm256_or_si256, _mm256_packs_epi32, _mm256_packus_epi16, _mm256_permute2x128_si256,
     _mm256_permutevar8x32_epi32, _mm256_set1_epi16, _mm256_set1_epi32, _mm256_setr_epi32,
-    _mm256_shuffle_epi32, _mm256_shufflelo_epi16, _mm256_srai_epi16, _mm256_srli_si256,
+    _mm256_shuffle_epi32, _mm256_shufflelo_epi16, _mm256_slli_epi32, _mm256_srai_epi16,
+    _mm256_srli_epi32, _mm256_srli_si256, _mm256_storeu_si256, _mm256_unpackhi_epi32,
+    _mm256_unpacklo_epi32,
 };
 
 /// `_MM_SHUFFLE(2, 3, 0, 1)`: swap the two 32-bit words of each 64-bit half.
@@ -213,4 +224,163 @@ pub(crate) unsafe fn convert_uyvx_to_i444_rows(
         }
         i += 2;
     }
+}
+
+// ---- decompress row kernels ----
+
+/// `_mm256_setr_epi32(0, 0, 1, 1, 2, 2, 3, 3)`: each pair's chroma in the
+/// 32-bit lanes of its two pixels.
+#[target_feature(enable = "avx2")]
+unsafe fn dup_pairs() -> __m256i {
+    _mm256_setr_epi32(0, 0, 1, 1, 2, 2, 3, 3)
+}
+
+/// Expands one I420 output row: eight pixels (four pairs) per iteration.
+///
+/// # Safety
+///
+/// The CPU has AVX2, `luma` holds `2 * width_d2` bytes, `u_row` and
+/// `v_row` hold `width_d2` bytes, and `out` holds `8 * width_d2` bytes.
+#[target_feature(enable = "avx2")]
+pub(crate) unsafe fn decompress_420_row(
+    luma: &[u8],
+    u_row: &[u8],
+    v_row: &[u8],
+    out: &mut [u8],
+    width_d2: usize,
+) {
+    let blocks = width_d2 / 4;
+    let (lum, u, v, o) = (
+        luma.as_ptr(),
+        u_row.as_ptr(),
+        v_row.as_ptr(),
+        out.as_mut_ptr(),
+    );
+    for i in 0..blocks {
+        // SAFETY: the CPU has AVX2; block `i` covers pairs `4i..4i + 4`,
+        // eight luma bytes, four U and four V bytes, and 32 output bytes,
+        // all inside the rows the caller guarantees.
+        unsafe {
+            let dup = dup_pairs();
+            let l = _mm256_slli_epi32(
+                _mm256_cvtepu8_epi32(_mm_loadl_epi64(lum.add(8 * i).cast())),
+                16,
+            );
+            let u = _mm256_cvtepu8_epi32(_mm_cvtsi32_si128(core::ptr::read_unaligned(
+                u.add(4 * i).cast::<i32>(),
+            )));
+            let v = _mm256_cvtepu8_epi32(_mm_cvtsi32_si128(core::ptr::read_unaligned(
+                v.add(4 * i).cast::<i32>(),
+            )));
+            let chroma =
+                _mm256_permutevar8x32_epi32(_mm256_or_si256(_mm256_slli_epi32(u, 8), v), dup);
+            _mm256_storeu_si256(o.add(32 * i).cast(), _mm256_or_si256(l, chroma));
+        }
+    }
+    crate::format_conversion::decompress_420_row_scalar(
+        &luma[8 * blocks..],
+        &u_row[4 * blocks..],
+        &v_row[4 * blocks..],
+        &mut out[32 * blocks..],
+        width_d2 - 4 * blocks,
+    );
+}
+
+/// Expands one NV12 output row: eight pixels (four pairs) per iteration.
+///
+/// # Safety
+///
+/// The CPU has AVX2, `luma` holds `2 * width_d2` bytes, `uv_row` holds
+/// `2 * width_d2` bytes, and `out` holds `8 * width_d2` bytes.
+#[target_feature(enable = "avx2")]
+pub(crate) unsafe fn decompress_nv12_row(
+    luma: &[u8],
+    uv_row: &[u8],
+    out: &mut [u8],
+    width_d2: usize,
+) {
+    let blocks = width_d2 / 4;
+    let (lum, uv, o) = (luma.as_ptr(), uv_row.as_ptr(), out.as_mut_ptr());
+    for i in 0..blocks {
+        // SAFETY: the CPU has AVX2; block `i` covers pairs `4i..4i + 4`,
+        // eight luma bytes, four `u16` U/V pairs and 32 output bytes, all
+        // inside the rows the caller guarantees.
+        unsafe {
+            let dup = dup_pairs();
+            let l = _mm256_cvtepu8_epi32(_mm_loadl_epi64(lum.add(8 * i).cast()));
+            let pairs = _mm_cvtepu16_epi32(_mm_loadl_epi64(uv.add(8 * i).cast()));
+            let chroma = _mm256_slli_epi32(
+                _mm256_permutevar8x32_epi32(_mm256_broadcastsi128_si256(pairs), dup),
+                8,
+            );
+            _mm256_storeu_si256(o.add(32 * i).cast(), _mm256_or_si256(l, chroma));
+        }
+    }
+    crate::format_conversion::decompress_nv12_row_scalar(
+        &luma[8 * blocks..],
+        &uv_row[8 * blocks..],
+        &mut out[32 * blocks..],
+        width_d2 - 4 * blocks,
+    );
+}
+
+/// Expands one packed 4:2:2 output row: eight input words (sixteen pixels)
+/// per iteration.
+///
+/// # Safety
+///
+/// The CPU has AVX2, `input` holds `4 * width_d2` bytes, and `out` holds
+/// `8 * width_d2` bytes.
+#[target_feature(enable = "avx2")]
+pub(crate) unsafe fn decompress_422_row(
+    input: &[u8],
+    out: &mut [u8],
+    width_d2: usize,
+    leading_lum: bool,
+) {
+    let blocks = width_d2 / 8;
+    let (src, o) = (input.as_ptr(), out.as_mut_ptr());
+    // The duplicate keeps the word's first three bytes and takes the other
+    // luma byte of the pair into the one that was replaced.
+    let (keep, lum) = if leading_lum {
+        (
+            _mm256_set1_epi32(0xFFFF_FF00u32 as i32),
+            _mm256_set1_epi32(0x0000_00FF),
+        )
+    } else {
+        (
+            _mm256_set1_epi32(0xFFFF_00FFu32 as i32),
+            _mm256_set1_epi32(0x0000_FF00),
+        )
+    };
+    for i in 0..blocks {
+        // SAFETY: the CPU has AVX2; block `i` covers words `8i..8i + 8`, 32
+        // input bytes and 64 output bytes, inside the rows the caller
+        // guarantees.
+        unsafe {
+            let d = _mm256_loadu_si256(src.add(32 * i).cast());
+            let dup = _mm256_or_si256(
+                _mm256_and_si256(d, keep),
+                _mm256_and_si256(_mm256_srli_epi32(d, 16), lum),
+            );
+            // Each word then its duplicate, in input order across both
+            // 128-bit lanes.
+            let lo = _mm256_unpacklo_epi32(d, dup);
+            let hi = _mm256_unpackhi_epi32(d, dup);
+            _mm256_storeu_si256(
+                o.add(64 * i).cast(),
+                _mm256_permute2x128_si256(lo, hi, 0x20),
+            );
+            _mm256_storeu_si256(
+                o.add(64 * i + 32).cast(),
+                _mm256_permute2x128_si256(lo, hi, 0x31),
+            );
+        }
+    }
+    crate::format_conversion::decompress_422_row_scalar(
+        &input[32 * blocks..],
+        &mut out[64 * blocks..],
+        width_d2 - 8 * blocks,
+        leading_lum,
+    );
 }

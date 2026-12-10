@@ -8,6 +8,12 @@
 //! wrapping included, and each loop keeps the C's order of reads and writes,
 //! which decides the result where output rows overlap.
 //!
+//! On x86_64 the three `decompress_*` conversions run one output row at a
+//! time through runtime-dispatched AVX2 kernels in `src/platform/`, with the
+//! scalar row for the tail and for hosts without AVX2. The C for those three
+//! is scalar, so the Rust path is faster there; every other conversion stays
+//! scalar.
+//!
 //! The planes are [`Source`]s and [`Sink`]s addressed by byte offset. Byte
 //! slices implement both and panic on an out-of-bounds access, where the C
 //! reads or writes out of bounds; the C ABI shims implement them over raw
@@ -341,6 +347,61 @@ pub fn convert_uyvx_to_i444<S, D>(
     }
 }
 
+/// The scalar body of [`decompress_420`] for one output row: one `u32` per
+/// pixel, `luma << 16 | u << 8 | v`, as the C's two stores per pixel.
+pub(crate) fn decompress_420_row_scalar(
+    luma: &[u8],
+    u_row: &[u8],
+    v_row: &[u8],
+    out: &mut [u8],
+    width_d2: usize,
+) {
+    for x in 0..width_d2 {
+        let uv = u32::from(u_row[x]) << 8 | u32::from(v_row[x]);
+        let at = 8 * x;
+        out[at..at + 4].copy_from_slice(&(u32::from(luma[2 * x]) << 16 | uv).to_ne_bytes());
+        out[at + 4..at + 8].copy_from_slice(&(u32::from(luma[2 * x + 1]) << 16 | uv).to_ne_bytes());
+    }
+}
+
+/// The scalar body of [`decompress_nv12`] for one output row: one `u32` per
+/// pixel, `luma | uv << 8`.
+pub(crate) fn decompress_nv12_row_scalar(
+    luma: &[u8],
+    uv_row: &[u8],
+    out: &mut [u8],
+    width_d2: usize,
+) {
+    for x in 0..width_d2 {
+        let uv = u32::from(u16::from_ne_bytes([uv_row[2 * x], uv_row[2 * x + 1]])) << 8;
+        let at = 8 * x;
+        out[at..at + 4].copy_from_slice(&(u32::from(luma[2 * x]) | uv).to_ne_bytes());
+        out[at + 4..at + 8].copy_from_slice(&(u32::from(luma[2 * x + 1]) | uv).to_ne_bytes());
+    }
+}
+
+/// The scalar body of [`decompress_422`] for one output row: each input
+/// `u32` then its duplicate with the other luma byte picked.
+pub(crate) fn decompress_422_row_scalar(
+    input: &[u8],
+    out: &mut [u8],
+    width_d2: usize,
+    leading_lum: bool,
+) {
+    for i in 0..width_d2 {
+        let at = 4 * i;
+        let dw = u32::from_ne_bytes([input[at], input[at + 1], input[at + 2], input[at + 3]]);
+        let dup = if leading_lum {
+            (dw & 0xFFFF_FF00) | ((dw >> 16) & 0xFF)
+        } else {
+            (dw & 0xFFFF_00FF) | ((dw >> 16) & 0xFF00)
+        };
+        let at = 8 * i;
+        out[at..at + 4].copy_from_slice(&dw.to_ne_bytes());
+        out[at + 4..at + 8].copy_from_slice(&dup.to_ne_bytes());
+    }
+}
+
 /// Expands planar I420 into one `Y << 16 | U << 8 | V` value per pixel.
 ///
 /// Rows go in pairs from `start_y / 2` to `end_y / 2`, both rounded down.
@@ -370,20 +431,29 @@ pub fn decompress_420<S, D>(
             continue;
         }
 
-        // One slice per row, then the C's four `uint32_t` stores per pixel,
-        // in the C's order (#3111).
+        // One output row at a time through the platform row kernel. The C
+        // interleaves the two rows' stores, so they only land the same way
+        // when the rows do not overlap; a shorter `out_linesize` keeps the
+        // C's per-pair order.
         let width_d2 = width_d2 as usize;
         let luma0 = lum.bytes(lum0, width_d2 * 2);
         let luma1 = lum.bytes(lum1, width_d2 * 2);
         let u_row = u.bytes(chroma0, width_d2);
         let v_row = v.bytes(chroma1, width_d2);
 
-        for x in 0..width_d2 {
-            let out = u32::from(u_row[x]) << 8 | u32::from(v_row[x]);
-            output.write_u32(output0 + 8 * x, u32::from(luma0[2 * x]) << 16 | out);
-            output.write_u32(output0 + 8 * x + 4, u32::from(luma0[2 * x + 1]) << 16 | out);
-            output.write_u32(output1 + 8 * x, u32::from(luma1[2 * x]) << 16 | out);
-            output.write_u32(output1 + 8 * x + 4, u32::from(luma1[2 * x + 1]) << 16 | out);
+        if out_linesize as usize >= width_d2 * 8 {
+            let row = output.bytes_mut(output0, width_d2 * 8);
+            crate::platform::decompress_420_row(luma0, u_row, v_row, row, width_d2);
+            let row = output.bytes_mut(output1, width_d2 * 8);
+            crate::platform::decompress_420_row(luma1, u_row, v_row, row, width_d2);
+        } else {
+            for x in 0..width_d2 {
+                let out = u32::from(u_row[x]) << 8 | u32::from(v_row[x]);
+                output.write_u32(output0 + 8 * x, u32::from(luma0[2 * x]) << 16 | out);
+                output.write_u32(output0 + 8 * x + 4, u32::from(luma0[2 * x + 1]) << 16 | out);
+                output.write_u32(output1 + 8 * x, u32::from(luma1[2 * x]) << 16 | out);
+                output.write_u32(output1 + 8 * x + 4, u32::from(luma1[2 * x + 1]) << 16 | out);
+            }
         }
     }
 }
@@ -419,13 +489,24 @@ pub fn decompress_nv12<S, D>(
         let width_d2 = width_d2 as usize;
         let luma0 = lum.bytes(lum0, width_d2 * 2);
         let luma1 = lum.bytes(lum1, width_d2 * 2);
+        let uv_row = uv.bytes(chroma, width_d2 * 2);
 
-        for x in 0..width_d2 {
-            let out = u32::from(uv.read_u16(chroma + 2 * x)) << 8;
-            output.write_u32(output0 + 8 * x, u32::from(luma0[2 * x]) | out);
-            output.write_u32(output0 + 8 * x + 4, u32::from(luma0[2 * x + 1]) | out);
-            output.write_u32(output1 + 8 * x, u32::from(luma1[2 * x]) | out);
-            output.write_u32(output1 + 8 * x + 4, u32::from(luma1[2 * x + 1]) | out);
+        // As `decompress_420`: whole rows through the row kernel unless a
+        // short `out_linesize` overlaps them, where the C's per-pair order
+        // decides the result.
+        if out_linesize as usize >= width_d2 * 8 {
+            let row = output.bytes_mut(output0, width_d2 * 8);
+            crate::platform::decompress_nv12_row(luma0, uv_row, row, width_d2);
+            let row = output.bytes_mut(output1, width_d2 * 8);
+            crate::platform::decompress_nv12_row(luma1, uv_row, row, width_d2);
+        } else {
+            for x in 0..width_d2 {
+                let out = u32::from(u16::from_ne_bytes([uv_row[2 * x], uv_row[2 * x + 1]])) << 8;
+                output.write_u32(output0 + 8 * x, u32::from(luma0[2 * x]) | out);
+                output.write_u32(output0 + 8 * x + 4, u32::from(luma0[2 * x + 1]) | out);
+                output.write_u32(output1 + 8 * x, u32::from(luma1[2 * x]) | out);
+                output.write_u32(output1 + 8 * x + 4, u32::from(luma1[2 * x + 1]) | out);
+            }
         }
     }
 }
@@ -459,15 +540,8 @@ pub fn decompress_422<S, D>(
         }
 
         let width_d2 = width_d2 as usize;
-        for i in 0..width_d2 {
-            let dw = input.read_u32(input32 + 4 * i);
-            let dup = if leading_lum {
-                (dw & 0xFFFF_FF00) | ((dw >> 16) & 0xFF)
-            } else {
-                (dw & 0xFFFF_00FF) | ((dw >> 16) & 0xFF00)
-            };
-            output.write_u32(output32 + 8 * i, dw);
-            output.write_u32(output32 + 8 * i + 4, dup);
-        }
+        let input_row = input.bytes(input32, width_d2 * 4);
+        let out = output.bytes_mut(output32, width_d2 * 8);
+        crate::platform::decompress_422_row(input_row, out, width_d2, leading_lum);
     }
 }

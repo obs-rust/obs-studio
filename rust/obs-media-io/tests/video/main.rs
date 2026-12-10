@@ -2,6 +2,7 @@
 
 mod format_conversion;
 mod format_conversion_blocks;
+mod format_conversion_decompress_rows;
 mod format_conversion_parity;
 mod video_fourcc;
 mod video_fourcc_layout;

@@ -198,12 +198,87 @@ cfg_select! {
                 );
             }
         }
+
+        /// Four pairs (eight pixels) per AVX2 iteration; a shorter row, and
+        /// a host without AVX2, take the scalar row.
+        #[inline]
+        fn avx2_row_available(width_d2: usize) -> bool {
+            width_d2 >= 4 && std::arch::is_x86_feature_detected!("avx2")
+        }
+
+        #[allow(unsafe_code)] // the AVX2 call is behind the feature check
+        pub(crate) fn decompress_420_row(
+            luma: &[u8],
+            u_row: &[u8],
+            v_row: &[u8],
+            out: &mut [u8],
+            width_d2: usize,
+        ) {
+            if avx2_row_available(width_d2) {
+                // SAFETY: the CPU has AVX2, and each row covers the bytes
+                // the kernel reads and writes.
+                unsafe {
+                    format_conversion_avx2::decompress_420_row(luma, u_row, v_row, out, width_d2);
+                }
+            } else {
+                crate::format_conversion::decompress_420_row_scalar(
+                    luma, u_row, v_row, out, width_d2,
+                );
+            }
+        }
+
+        #[allow(unsafe_code)] // the AVX2 call is behind the feature check
+        pub(crate) fn decompress_nv12_row(
+            luma: &[u8],
+            uv_row: &[u8],
+            out: &mut [u8],
+            width_d2: usize,
+        ) {
+            if avx2_row_available(width_d2) {
+                // SAFETY: as `decompress_420_row`.
+                unsafe {
+                    format_conversion_avx2::decompress_nv12_row(luma, uv_row, out, width_d2);
+                }
+            } else {
+                crate::format_conversion::decompress_nv12_row_scalar(luma, uv_row, out, width_d2);
+            }
+        }
+
+        #[allow(unsafe_code)] // the AVX2 call is behind the feature check
+        pub(crate) fn decompress_422_row(
+            input: &[u8],
+            out: &mut [u8],
+            width_d2: usize,
+            leading_lum: bool,
+        ) {
+            if avx2_row_available(width_d2) {
+                // SAFETY: as `decompress_420_row`.
+                unsafe {
+                    format_conversion_avx2::decompress_422_row(
+                        input,
+                        out,
+                        width_d2,
+                        leading_lum,
+                    );
+                }
+            } else {
+                crate::format_conversion::decompress_422_row_scalar(
+                    input,
+                    out,
+                    width_d2,
+                    leading_lum,
+                );
+            }
+        }
     }
     _ => {
         pub(crate) use crate::format_conversion::{
             compress_uyvx_to_i420_scalar as compress_uyvx_to_i420_rows,
             compress_uyvx_to_nv12_scalar as compress_uyvx_to_nv12_rows,
             convert_uyvx_to_i444_scalar as convert_uyvx_to_i444_rows,
+            decompress_420_row_scalar as decompress_420_row,
+            decompress_422_row_scalar as decompress_422_row,
+            decompress_nv12_row_scalar as decompress_nv12_row,
         };
     }
 }
