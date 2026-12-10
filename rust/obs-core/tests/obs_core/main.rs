@@ -278,6 +278,7 @@ mod source_profiler_late_line;
 mod source_profiler_outputs;
 mod source_profiler_parity;
 mod source_profiler_plugin_totals;
+mod source_profiler_procs;
 mod source_profiler_run;
 mod source_profiler_self_time;
 mod source_profiler_settings;
