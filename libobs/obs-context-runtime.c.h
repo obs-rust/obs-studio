@@ -21,12 +21,3 @@ static inline char *obs_context_deduplicate_name(void *phash, const char *name)
 {
 	return obs_context_name_deduplicate(name, context_name_exists, phash);
 }
-
-void *obs_obj_get_data(void *obj)
-{
-	struct obs_context_data *context = obj;
-	if (!context)
-		return NULL;
-
-	return context->data;
-}
