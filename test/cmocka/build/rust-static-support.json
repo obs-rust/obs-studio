@@ -1,6 +1,7 @@
 {
   "sources": [
     "test/cmocka/audio-info-queries-link-support.c",
+    "test/cmocka/audio-init-link-support.c",
     "test/cmocka/audio-monitoring-dedup-link-support.c",
     "test/cmocka/base-blog-link-support.c",
     "test/cmocka/base-blogva-link-support.c",
