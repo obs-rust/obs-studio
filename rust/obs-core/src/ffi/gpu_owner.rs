@@ -28,17 +28,14 @@ thread_local! {
 /// None beyond the C's: `source` is only stored.
 #[unsafe(no_mangle)]
 pub extern "C" fn obs_gpu_owner_push(source: *mut c_void) -> *mut c_void {
-    // RED stub (#6470): stores nothing.
-    let _ = (source, owner::push::<u8>);
-    ptr::null_mut()
+    OWNER.with(|cell| owner::push(cell, source))
 }
 
 /// # Safety
 /// None beyond the C's: `previous` is only stored.
 #[unsafe(no_mangle)]
 pub extern "C" fn obs_gpu_owner_pop(previous: *mut c_void) {
-    // RED stub (#6470): restores nothing.
-    let _ = (previous, owner::pop::<u8>);
+    OWNER.with(|cell| owner::pop(cell, previous));
 }
 
 /// This thread's owner, NULL when there is none.
@@ -136,14 +133,8 @@ pub unsafe fn gpu_memory_created_with<C: Calls>(
     resource: *const c_void,
     bytes: u64,
 ) {
-    // RED stub (#6470): files nothing.
-    let _ = (
-        calls,
-        owner,
-        resource,
-        bytes,
-        owner::created::<Bridge<'_, C>>,
-    );
+    let owner = (!owner.is_null()).then_some(owner);
+    owner::created(&mut Bridge(calls), owner, resource, bytes);
 }
 
 unsafe extern "C" fn gpu_memory_created(resource: *const c_void, bytes: u64) {
