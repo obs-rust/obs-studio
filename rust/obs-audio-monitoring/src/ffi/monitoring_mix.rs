@@ -5,7 +5,7 @@
 
 use core::slice;
 
-use crate::contiguous_ring::RingBacking;
+use crate::contiguous_ring::{ContiguousSpscFifo, RingBacking};
 use crate::monitoring_mix::{
     MAX_AUDIO_CHANNELS, MonitoringMixSource, SourceAudioTiming, clamp_planes, is_valid_mix_period,
 };
@@ -181,4 +181,120 @@ pub unsafe extern "C" fn obs_monitoring_mix_source_is_mirrored(
     }
     // SAFETY: caller guarantees `handle` is live for the duration of this query.
     unsafe { &(*handle).0 }.ring_backing() == RingBacking::MirroredVm
+}
+
+/// Opaque C handle owning one mirrored-VM [`ContiguousSpscFifo`] (#6434).
+pub struct MonitoringMixRingHandle(ContiguousSpscFifo);
+
+/// Allocates a single-channel mirrored-VM SPSC ring (`ContiguousSpscFifo`).
+#[unsafe(no_mangle)]
+pub extern "C" fn obs_monitoring_mix_ring_create(
+    capacity_frames: u32,
+) -> *mut MonitoringMixRingHandle {
+    let Some(ring) = ContiguousSpscFifo::new(capacity_frames as usize) else {
+        return core::ptr::null_mut();
+    };
+    Box::into_raw(Box::new(MonitoringMixRingHandle(ring)))
+}
+
+/// Frees a ring created by [`obs_monitoring_mix_ring_create`].
+///
+/// # Safety
+/// `handle` must be null or a live pointer from [`obs_monitoring_mix_ring_create`]
+/// with no concurrent producer/consumer access.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn obs_monitoring_mix_ring_destroy(handle: *mut MonitoringMixRingHandle) {
+    if !handle.is_null() {
+        // SAFETY: caller guarantees exclusive ownership on teardown.
+        drop(unsafe { Box::from_raw(handle) });
+    }
+}
+
+/// Writes up to `frames` floats into `handle`. Returns frames written.
+///
+/// # Safety
+/// `handle` must be a valid pointer and `src` must point to `frames` readable `f32`s.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn obs_monitoring_mix_ring_write(
+    handle: *const MonitoringMixRingHandle,
+    src: *const f32,
+    frames: u32,
+) -> u32 {
+    if handle.is_null() || src.is_null() || frames == 0 {
+        return 0;
+    }
+    // SAFETY: caller guarantees `handle` and `src[..frames]` are valid.
+    let ring = unsafe { &(*handle).0 };
+    // SAFETY: caller guarantees `src` has `frames` readable `f32`s.
+    let input = unsafe { slice::from_raw_parts(src, frames as usize) };
+    ring.write(input) as u32
+}
+
+/// Reads up to `frames` floats from `handle`, zero-padding any underrun tail.
+/// Returns the number of frames read from the ring.
+///
+/// # Safety
+/// `handle` must be a valid pointer and `dst` must point to `frames` writable `f32`s.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn obs_monitoring_mix_ring_read(
+    handle: *const MonitoringMixRingHandle,
+    dst: *mut f32,
+    frames: u32,
+) -> u32 {
+    if handle.is_null() || dst.is_null() || frames == 0 {
+        return 0;
+    }
+    // SAFETY: caller guarantees `handle` is valid.
+    let ring = unsafe { &(*handle).0 };
+    // SAFETY: caller guarantees `dst` has `frames` writable `f32`s.
+    let output = unsafe { slice::from_raw_parts_mut(dst, frames as usize) };
+    let read = ring.read(output);
+    if read < output.len() {
+        output[read..].fill(0.0);
+    }
+    read as u32
+}
+
+/// Clears all unread frames from `handle`.
+///
+/// # Safety
+/// `handle` must be null or a valid consumer-owned pointer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn obs_monitoring_mix_ring_clear(handle: *const MonitoringMixRingHandle) {
+    if handle.is_null() {
+        return;
+    }
+    // SAFETY: caller guarantees `handle` is live.
+    let ring = unsafe { &(*handle).0 };
+    ring.clear();
+}
+
+/// Returns the number of readable frames currently buffered in `handle`.
+///
+/// # Safety
+/// `handle` must be null or a live pointer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn obs_monitoring_mix_ring_readable(
+    handle: *const MonitoringMixRingHandle,
+) -> u32 {
+    if handle.is_null() {
+        return 0;
+    }
+    // SAFETY: caller guarantees `handle` is live.
+    unsafe { &(*handle).0 }.readable_frames() as u32
+}
+
+/// Returns true if `handle` uses OS mirrored virtual memory pages.
+///
+/// # Safety
+/// `handle` must be null or a live pointer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn obs_monitoring_mix_ring_is_mirrored(
+    handle: *const MonitoringMixRingHandle,
+) -> bool {
+    if handle.is_null() {
+        return false;
+    }
+    // SAFETY: caller guarantees `handle` is live.
+    unsafe { &(*handle).0 }.backing() == RingBacking::MirroredVm
 }

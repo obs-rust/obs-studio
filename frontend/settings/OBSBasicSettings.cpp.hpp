@@ -2580,22 +2580,23 @@ static void PopulateAudioBackendCombo(QComboBox *combo, config_t *config, const 
 	for (const auto &entry : backends) {
 		combo->addItem(QT_UTF8(entry.label.c_str()), QT_UTF8(entry.id.c_str()));
 	}
-	const char *savedBackend = config_get_string(config, "Audio", "Backend");
-	int backendIdx = savedBackend ? combo->findData(QT_UTF8(savedBackend)) : 0;
+	const std::string savedBackend =
+		AudioBackendInfo::NormalizeConfiguredId(config_get_string(config, "Audio", "Backend"));
+	const int backendIdx = combo->findData(QT_UTF8(savedBackend.c_str()));
 	combo->setCurrentIndex(backendIdx >= 0 ? backendIdx : 0);
 }
 
-static std::string PersistAndResolveAudioBackend(QComboBox *combo, config_t *config, const char *defaultInputSource,
-						 bool changed)
+static AudioBackendInfo::ResolvedBackend PersistAndResolveAudioBackend(QComboBox *combo, config_t *config,
+								       const char *defaultInputSource, bool changed)
 {
 	const QString selectedBackend = combo ? combo->currentData().toString() : QString();
+	const std::string normalized = AudioBackendInfo::NormalizeConfiguredId(
+		selectedBackend.isEmpty() ? nullptr : QT_TO_UTF8(selectedBackend));
 	if (combo && changed) {
-		const char *backendStr = selectedBackend.isEmpty() ? "default" : QT_TO_UTF8(selectedBackend);
-		config_set_string(config, "Audio", "Backend", backendStr);
-		AudioBackendInfo::SetConfiguredBackend(backendStr);
+		config_set_string(config, "Audio", "Backend", normalized.c_str());
+		AudioBackendInfo::SetConfiguredBackend(normalized.c_str());
 	}
-	return AudioBackendInfo::ResolveInputSource(selectedBackend.isEmpty() ? nullptr : QT_TO_UTF8(selectedBackend),
-						    defaultInputSource);
+	return AudioBackendInfo::ResolveBackend(normalized.c_str(), defaultInputSource);
 }
 
 void OBSBasicSettings::LoadAudioSettings()
@@ -3805,44 +3806,43 @@ void OBSBasicSettings::SaveOutputSettings()
 	main->ResetOutputs();
 }
 
+namespace {
+const char *ChannelSetupFromIndex(int channelSetupIdx)
+{
+	static constexpr const char *kSetups[] = {"Mono", "Stereo", "2.1", "4.0", "4.1", "5.1", "7.1"};
+	if (channelSetupIdx >= 0 && channelSetupIdx < 7) {
+		return kSetups[channelSetupIdx];
+	}
+	return "Stereo";
+}
+
+double MeterDecayRateFromIndex(int decayIdx)
+{
+	if (decayIdx == 1) {
+		return VOLUME_METER_DECAY_MEDIUM;
+	}
+	if (decayIdx == 2) {
+		return VOLUME_METER_DECAY_SLOW;
+	}
+	return VOLUME_METER_DECAY_FAST;
+}
+
+void ResetGlobalAudioDevice(OBSBasic *main, const AudioBackendInfo::ResolvedBackend &resolvedInput, bool input,
+			    QComboBox *combo, const char *name, uint32_t index)
+{
+	const char *srcId = input ? resolvedInput.inputSourceId.c_str() : App()->OutputAudioSource();
+	const char *legacyKey =
+		(input && !resolvedInput.legacySettingKey.empty()) ? resolvedInput.legacySettingKey.c_str() : nullptr;
+	main->ResetAudioDevice(srcId, QT_TO_UTF8(GetComboData(combo)), Str(name), index, legacyKey,
+			       input && resolvedInput.legacyMode);
+}
+} // namespace
+
 void OBSBasicSettings::SaveAudioSettings()
 {
 	QString sampleRateStr = ui->sampleRate->currentText();
-	int channelSetupIdx = ui->channelSetup->currentIndex();
-
-	const char *channelSetup;
-	switch (channelSetupIdx) {
-	case 0:
-		channelSetup = "Mono";
-		break;
-	case 1:
-		channelSetup = "Stereo";
-		break;
-	case 2:
-		channelSetup = "2.1";
-		break;
-	case 3:
-		channelSetup = "4.0";
-		break;
-	case 4:
-		channelSetup = "4.1";
-		break;
-	case 5:
-		channelSetup = "5.1";
-		break;
-	case 6:
-		channelSetup = "7.1";
-		break;
-
-	default:
-		channelSetup = "Stereo";
-		break;
-	}
-
-	int sampleRate = 44100;
-	if (sampleRateStr == "48 kHz") {
-		sampleRate = 48000;
-	}
+	const char *channelSetup = ChannelSetupFromIndex(ui->channelSetup->currentIndex());
+	int sampleRate = (sampleRateStr == "48 kHz") ? 48000 : 44100;
 
 	if (WidgetChanged(ui->sampleRate)) {
 		config_set_uint(main->Config(), "Audio", "SampleRate", static_cast<uint64_t>(sampleRate));
@@ -3853,22 +3853,8 @@ void OBSBasicSettings::SaveAudioSettings()
 	}
 
 	if (WidgetChanged(ui->meterDecayRate)) {
-		double meterDecayRate;
-		switch (ui->meterDecayRate->currentIndex()) {
-		case 0:
-			meterDecayRate = VOLUME_METER_DECAY_FAST;
-			break;
-		case 1:
-			meterDecayRate = VOLUME_METER_DECAY_MEDIUM;
-			break;
-		case 2:
-			meterDecayRate = VOLUME_METER_DECAY_SLOW;
-			break;
-		default:
-			meterDecayRate = VOLUME_METER_DECAY_FAST;
-			break;
-		}
-		config_set_double(main->Config(), "Audio", "MeterDecayRate", meterDecayRate);
+		config_set_double(main->Config(), "Audio", "MeterDecayRate",
+				  MeterDecayRateFromIndex(ui->meterDecayRate->currentIndex()));
 
 		emit main->profileSettingChanged("Audio", "MeterDecayRate");
 	}
@@ -3903,21 +3889,15 @@ void OBSBasicSettings::SaveAudioSettings()
 		obs_source_set_push_to_talk_delay(source, static_cast<uint64_t>(pttSB->value()));
 	}
 
-	const std::string resolvedInputId = PersistAndResolveAudioBackend(
+	const AudioBackendInfo::ResolvedBackend resolvedInput = PersistAndResolveAudioBackend(
 		ui->audioBackend, main->Config(), App()->InputAudioSource(), WidgetChanged(ui->audioBackend));
 
-	auto UpdateAudioDevice = [this, &resolvedInputId](bool input, QComboBox *combo, const char *name,
-							  uint32_t index) {
-		main->ResetAudioDevice(input ? resolvedInputId.c_str() : App()->OutputAudioSource(),
-				       QT_TO_UTF8(GetComboData(combo)), Str(name), index);
-	};
-
-	UpdateAudioDevice(false, ui->desktopAudioDevice1, "Basic.DesktopDevice1", 1);
-	UpdateAudioDevice(false, ui->desktopAudioDevice2, "Basic.DesktopDevice2", 2);
-	UpdateAudioDevice(true, ui->auxAudioDevice1, "Basic.AuxDevice1", 3);
-	UpdateAudioDevice(true, ui->auxAudioDevice2, "Basic.AuxDevice2", 4);
-	UpdateAudioDevice(true, ui->auxAudioDevice3, "Basic.AuxDevice3", 5);
-	UpdateAudioDevice(true, ui->auxAudioDevice4, "Basic.AuxDevice4", 6);
+	ResetGlobalAudioDevice(main, resolvedInput, false, ui->desktopAudioDevice1, "Basic.DesktopDevice1", 1);
+	ResetGlobalAudioDevice(main, resolvedInput, false, ui->desktopAudioDevice2, "Basic.DesktopDevice2", 2);
+	ResetGlobalAudioDevice(main, resolvedInput, true, ui->auxAudioDevice1, "Basic.AuxDevice1", 3);
+	ResetGlobalAudioDevice(main, resolvedInput, true, ui->auxAudioDevice2, "Basic.AuxDevice2", 4);
+	ResetGlobalAudioDevice(main, resolvedInput, true, ui->auxAudioDevice3, "Basic.AuxDevice3", 5);
+	ResetGlobalAudioDevice(main, resolvedInput, true, ui->auxAudioDevice4, "Basic.AuxDevice4", 6);
 	main->SaveProject();
 }
 

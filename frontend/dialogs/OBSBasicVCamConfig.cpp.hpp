@@ -1,5 +1,20 @@
 #include "frontend/build/frontend-dialogs.pch.hpp"
 
+namespace {
+bool PopulateVCamPropertyCombo(obs_properties_t *props, const char *propName, QComboBox *combo)
+{
+	obs_property_t *p = props ? obs_properties_get(props, propName) : nullptr;
+	if (!p) {
+		return false;
+	}
+	for (size_t i = 0; i < obs_property_list_item_count(p); i++) {
+		combo->addItem(QT_UTF8(obs_property_list_item_name(p, i)),
+			       QT_UTF8(obs_property_list_item_string(p, i)));
+	}
+	return true;
+}
+} // namespace
+
 OBSBasicVCamConfig::OBSBasicVCamConfig(const VCamConfig &_config, bool _vcamActive, QWidget *parent)
 	: config(_config),
 	  vcamActive(_vcamActive),
@@ -35,16 +50,11 @@ OBSBasicVCamConfig::OBSBasicVCamConfig(const VCamConfig &_config, bool _vcamActi
 	connect(ui->audioEnabled, &QCheckBox::toggled, this, &OBSBasicVCamConfig::AudioChanged);
 	connect(ui->audioTrack, &QComboBox::currentIndexChanged, this, &OBSBasicVCamConfig::AudioChanged);
 
-	/* An output that renders to a device lists them (Windows, #3183). */
-	bool hasDevices = false;
-	if (obs_properties_t *props = obs_get_output_properties(VIRTUAL_CAM_ID)) {
-		if (obs_property_t *p = obs_properties_get(props, "audio_device")) {
-			for (size_t i = 0; i < obs_property_list_item_count(p); i++) {
-				ui->audioDevice->addItem(QT_UTF8(obs_property_list_item_name(p, i)),
-							 QT_UTF8(obs_property_list_item_string(p, i)));
-			}
-			hasDevices = true;
-		}
+	/* An output that renders to a device or supports backend selection lists them (#3183, #6436). */
+	obs_properties_t *props = obs_get_output_properties(VIRTUAL_CAM_ID);
+	const bool hasDevices = PopulateVCamPropertyCombo(props, "audio_device", ui->audioDevice);
+	const bool hasBackends = PopulateVCamPropertyCombo(props, "audio_backend", ui->audioBackend);
+	if (props) {
 		obs_properties_destroy(props);
 	}
 	int saved = ui->audioDevice->findData(QT_UTF8(config.audio.device.c_str()));
@@ -54,6 +64,15 @@ OBSBasicVCamConfig::OBSBasicVCamConfig(const VCamConfig &_config, bool _vcamActi
 	ui->audioDevice->setEnabled(config.audio.enabled);
 	connect(ui->audioEnabled, &QCheckBox::toggled, ui->audioDevice, &QWidget::setEnabled);
 	connect(ui->audioDevice, &QComboBox::currentIndexChanged, this, &OBSBasicVCamConfig::AudioChanged);
+
+	const std::string savedBackend = VCamAudioBackendFromSaved(config.audio.backend);
+	int savedBackendIdx = ui->audioBackend->findData(QT_UTF8(savedBackend.c_str()));
+	ui->audioBackend->setCurrentIndex(savedBackendIdx >= 0 ? savedBackendIdx : 0);
+	ui->audioBackendLabel->setVisible(hasAudio && hasBackends);
+	ui->audioBackend->setVisible(hasAudio && hasBackends);
+	ui->audioBackend->setEnabled(config.audio.enabled);
+	connect(ui->audioEnabled, &QCheckBox::toggled, ui->audioBackend, &QWidget::setEnabled);
+	connect(ui->audioBackend, &QComboBox::currentIndexChanged, this, &OBSBasicVCamConfig::AudioChanged);
 
 	connect(ui->buttonBox, &QDialogButtonBox::accepted, this, &OBSBasicVCamConfig::UpdateConfig);
 }
@@ -67,10 +86,12 @@ void OBSBasicVCamConfig::AudioChanged()
 	}
 
 	VCamAudioConfig chosen{ui->audioEnabled->isChecked(), ui->audioTrack->currentData().toInt(),
-			       ui->audioDevice->currentData().toString().toStdString()};
+			       ui->audioDevice->currentData().toString().toStdString(),
+			       VCamAudioBackendFromSaved(ui->audioBackend->currentData().toString().toStdString())};
 	audioChanged = chosen.enabled != config.audio.enabled ||
 		       (chosen.enabled && (chosen.track != VCamAudioTrackFromSaved(config.audio.track) ||
-					   chosen.device != config.audio.device));
+					   chosen.device != config.audio.device ||
+					   chosen.backend != VCamAudioBackendFromSaved(config.audio.backend)));
 	ui->warningLabel->setVisible(requireRestart || audioChanged);
 }
 
@@ -171,6 +192,10 @@ void OBSBasicVCamConfig::UpdateConfig()
 	config.audio.track = ui->audioTrack->currentData().toInt();
 	if (ui->audioDevice->count() > 0) {
 		config.audio.device = ui->audioDevice->currentData().toString().toStdString();
+	}
+	if (ui->audioBackend->count() > 0) {
+		config.audio.backend =
+			VCamAudioBackendFromSaved(ui->audioBackend->currentData().toString().toStdString());
 	}
 
 	if (requireRestart || audioChanged) {

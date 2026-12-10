@@ -11,6 +11,7 @@
 
 #![deny(unsafe_code)]
 
+use core::sync::atomic::{AtomicU32, Ordering};
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
@@ -451,6 +452,117 @@ pub fn clamp_planes(planes: &mut [&mut [f32]], channels: usize, frames: usize) {
             let s = *sample;
             *sample = if s.is_nan() { 0.0 } else { s.clamp(-1.0, 1.0) };
         }
+    }
+}
+
+/// Active clock source driving [`MonitoringMixEngine`] dispatch (#6434).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClockSourceMode {
+    /// Fallback software timer loop (`mmix_sources_thread`).
+    Timer,
+    /// Active hardware audio callback driving `monitoring_mix_pull()`.
+    HardwarePull,
+}
+
+/// Lock-free coordinator switching monitoring-mix dispatch between the
+/// fallback software timer and hardware-clock pull callbacks (#6434).
+pub struct HardwareClockCoordinator {
+    active_hw_clocks: AtomicU32,
+    period_frames: AtomicU32,
+    default_period: u32,
+}
+
+impl HardwareClockCoordinator {
+    /// Creates a coordinator starting in [`ClockSourceMode::Timer`] mode.
+    #[must_use]
+    pub fn new(default_period: u32) -> Self {
+        let clamped = if is_valid_mix_period(default_period as usize) {
+            default_period
+        } else {
+            DEFAULT_MIX_PERIOD_FRAMES as u32
+        };
+        Self {
+            active_hw_clocks: AtomicU32::new(0),
+            period_frames: AtomicU32::new(clamped),
+            default_period: clamped,
+        }
+    }
+
+    /// Registers an active hardware clock at `period_frames`. Returns `false`
+    /// if `period_frames` is not a valid monitoring-mix quantum.
+    pub fn acquire(&self, period_frames: u32) -> bool {
+        if !is_valid_mix_period(period_frames as usize) {
+            return false;
+        }
+        let prev = self.active_hw_clocks.fetch_add(1, Ordering::AcqRel);
+        if prev == 0 {
+            self.period_frames.store(period_frames, Ordering::Release);
+        } else {
+            let mut cur = self.period_frames.load(Ordering::Acquire);
+            while period_frames < cur {
+                match self.period_frames.compare_exchange_weak(
+                    cur,
+                    period_frames,
+                    Ordering::AcqRel,
+                    Ordering::Acquire,
+                ) {
+                    Ok(_) => break,
+                    Err(actual) => cur = actual,
+                }
+            }
+        }
+        true
+    }
+
+    /// Unregisters one hardware clock; resumes timer dispatch when the last
+    /// hardware clock releases.
+    pub fn release(&self) {
+        let mut cur = self.active_hw_clocks.load(Ordering::Acquire);
+        while cur > 0 {
+            match self.active_hw_clocks.compare_exchange_weak(
+                cur,
+                cur - 1,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            ) {
+                Ok(_) => {
+                    if cur == 1 {
+                        self.period_frames
+                            .store(self.default_period, Ordering::Release);
+                    }
+                    return;
+                }
+                Err(actual) => cur = actual,
+            }
+        }
+    }
+
+    /// Current clock mode.
+    #[must_use]
+    pub fn mode(&self) -> ClockSourceMode {
+        if self.active_hw_clocks.load(Ordering::Acquire) > 0 {
+            ClockSourceMode::HardwarePull
+        } else {
+            ClockSourceMode::Timer
+        }
+    }
+
+    /// Whether the software timer loop should mix and dispatch this tick.
+    #[must_use]
+    pub fn should_timer_dispatch(&self) -> bool {
+        self.active_hw_clocks.load(Ordering::Acquire) == 0
+    }
+
+    /// Currently negotiated period in frames.
+    #[must_use]
+    pub fn period_frames(&self) -> u32 {
+        self.period_frames.load(Ordering::Acquire)
+    }
+
+    /// Number of active registered hardware clocks.
+    #[must_use]
+    pub fn active_hw_clocks(&self) -> u32 {
+        self.active_hw_clocks.load(Ordering::Acquire)
     }
 }
 

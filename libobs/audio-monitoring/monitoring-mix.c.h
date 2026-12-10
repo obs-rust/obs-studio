@@ -21,6 +21,7 @@
 enum {
 	mmix_default_period_frames = 256,
 	mmix_max_period_frames = 1024,
+	mmix_max_snapshot_entries = 256,
 };
 
 struct monitoring_mix_source {
@@ -33,13 +34,31 @@ struct monitoring_mix_output {
 	void *param;
 };
 
+struct mmix_sources_snapshot {
+	struct monitoring_mix_source *entries[mmix_max_snapshot_entries];
+	size_t count;
+};
+
+struct mmix_outputs_snapshot {
+	struct monitoring_mix_output entries[mmix_max_snapshot_entries];
+	size_t count;
+};
+
 struct monitoring_mix_data {
 	DARRAY(struct monitoring_mix_source *) sources;
 	DARRAY(struct monitoring_mix_output) outputs;
 
+	/* Lock-free double-buffered snapshots for zero-mutex RT monitoring_mix_pull (#6434). */
+	struct mmix_sources_snapshot sources_snap[2];
+	struct mmix_outputs_snapshot outputs_snap[2];
+	volatile long active_sources_snap;
+	volatile long active_outputs_snap;
+	volatile long pull_in_flight;
+
 	uint32_t sample_rate;
 	uint32_t channels;
 	volatile long block_size;
+	volatile long hw_clock_refs;
 
 	pthread_mutex_t sources_mutex;
 	pthread_mutex_t outputs_mutex;
@@ -50,6 +69,46 @@ struct monitoring_mix_data {
 	float mix_buffer[MAX_AUDIO_CHANNELS][mmix_max_period_frames];
 };
 
+static void mmix_wait_readers_quiescent(struct monitoring_mix_data *mix_data)
+{
+	while (os_atomic_load_long(&mix_data->pull_in_flight) > 0) {
+		os_sleep_ms(0);
+	}
+}
+
+/* Must be called with sources_mutex held. */
+static void mmix_publish_sources_snapshot(struct monitoring_mix_data *mix_data)
+{
+	const long cur = os_atomic_load_long(&mix_data->active_sources_snap);
+	const long next = cur ^ 1;
+	struct mmix_sources_snapshot *snap = &mix_data->sources_snap[next];
+	const size_t n = mix_data->sources.num > mmix_max_snapshot_entries ? mmix_max_snapshot_entries
+									   : mix_data->sources.num;
+	for (size_t i = 0; i < n; i++) {
+		snap->entries[i] = mix_data->sources.array[i];
+	}
+	snap->count = n;
+	os_atomic_set_long(&mix_data->active_sources_snap, next);
+	mmix_wait_readers_quiescent(mix_data);
+}
+
+/* Must be called with outputs_mutex held. */
+static void mmix_publish_outputs_snapshot(struct monitoring_mix_data *mix_data)
+{
+	const long cur = os_atomic_load_long(&mix_data->active_outputs_snap);
+	const long next = cur ^ 1;
+	struct mmix_outputs_snapshot *snap = &mix_data->outputs_snap[next];
+	const size_t n = mix_data->outputs.num > mmix_max_snapshot_entries ? mmix_max_snapshot_entries
+									   : mix_data->outputs.num;
+	for (size_t i = 0; i < n; i++) {
+		snap->entries[i] = mix_data->outputs.array[i];
+	}
+	snap->count = n;
+	os_atomic_set_long(&mix_data->active_outputs_snap, next);
+	mmix_wait_readers_quiescent(mix_data);
+}
+
+/* Strictly lock-free hot path: zero mutexes, zero allocations (#6434). */
 static uint32_t mmix_do_mixing_frames(struct monitoring_mix_data *mix_data, uint32_t max_frames)
 {
 	uint32_t mixed_frames = 0;
@@ -64,10 +123,11 @@ static uint32_t mmix_do_mixing_frames(struct monitoring_mix_data *mix_data, uint
 		mix_planes[channel] = mix_data->mix_buffer[channel];
 	}
 
-	pthread_mutex_lock(&mix_data->sources_mutex);
-
-	for (size_t i = 0; i < mix_data->sources.num; i++) {
-		struct monitoring_mix_source *mix_source = mix_data->sources.array[i];
+	os_atomic_inc_long(&mix_data->pull_in_flight);
+	const long idx = os_atomic_load_long(&mix_data->active_sources_snap);
+	const struct mmix_sources_snapshot *snap = &mix_data->sources_snap[idx];
+	for (size_t i = 0; i < snap->count; i++) {
+		struct monitoring_mix_source *mix_source = snap->entries[i];
 		const uint32_t source_frames = obs_monitoring_mix_source_mix(mix_source->engine, mix_planes,
 									     mix_data->channels, max_frames,
 									     mix_source->source->user_volume);
@@ -75,8 +135,7 @@ static uint32_t mmix_do_mixing_frames(struct monitoring_mix_data *mix_data, uint
 			mixed_frames = source_frames;
 		}
 	}
-
-	pthread_mutex_unlock(&mix_data->sources_mutex);
+	os_atomic_dec_long(&mix_data->pull_in_flight);
 
 	if (mixed_frames > 0) {
 		obs_monitoring_mix_clamp(mix_planes, mix_data->channels, mixed_frames);
@@ -100,14 +159,14 @@ static void mmix_dispatch_outputs(struct monitoring_mix_data *mix_data, uint32_t
 		audio.data[channel] = (uint8_t *)mix_data->mix_buffer[channel];
 	}
 
-	pthread_mutex_lock(&mix_data->outputs_mutex);
-
-	for (size_t i = 0; i < mix_data->outputs.num; i++) {
-		const struct monitoring_mix_output *output = &mix_data->outputs.array[i];
+	os_atomic_inc_long(&mix_data->pull_in_flight);
+	const long idx = os_atomic_load_long(&mix_data->active_outputs_snap);
+	const struct mmix_outputs_snapshot *snap = &mix_data->outputs_snap[idx];
+	for (size_t i = 0; i < snap->count; i++) {
+		const struct monitoring_mix_output *output = &snap->entries[i];
 		output->callback(output->param, &audio);
 	}
-
-	pthread_mutex_unlock(&mix_data->outputs_mutex);
+	os_atomic_dec_long(&mix_data->pull_in_flight);
 }
 
 static void *mmix_sources_thread(void *param)
@@ -126,6 +185,11 @@ static void *mmix_sources_thread(void *param)
 		obs_host_monitoring_mix_sleep_to_ns(high_res_timer, deadline);
 		if (os_atomic_load_bool(&mix_data->shutting_down)) {
 			break;
+		}
+		/* Suspend software timer mixing whenever a hardware audio callback
+		 * is actively driving monitoring_mix_pull() (#6434). */
+		if (os_atomic_load_long(&mix_data->hw_clock_refs) > 0) {
+			continue;
 		}
 		const uint32_t mixed_frames = mmix_do_mixing_frames(mix_data, block);
 		if (mixed_frames > 0) {
@@ -156,14 +220,39 @@ static void mmix_get_info_proc(void *param, calldata_t *cd)
 	pthread_mutex_unlock(&mix_data->sources_mutex);
 
 	const uint32_t period = (uint32_t)os_atomic_load_long(&mix_data->block_size);
+	const long hw_clocks = os_atomic_load_long(&mix_data->hw_clock_refs);
 	struct dstr json = {0};
 	dstr_printf(&json,
 		    "{\"enabled\":true,\"sample_rate\":%u,\"channels\":%u,\"period_frames\":%u,"
-		    "\"sources\":%zu,\"ring_backing\":\"%s\"}",
+		    "\"sources\":%zu,\"ring_backing\":\"%s\",\"clock_mode\":\"%s\",\"hw_clocks\":%ld}",
 		    mix_data->sample_rate, mix_data->channels, period, source_count,
-		    mirrored ? "mirrored_vm" : "bip_buffer");
+		    mirrored ? "mirrored_vm" : "bip_buffer", hw_clocks > 0 ? "hardware_pull" : "timer", hw_clocks);
 	calldata_set_string(cd, "json", json.array);
 	dstr_free(&json);
+}
+
+static uint32_t mmix_hw_pull_trampoline(void *ctx, uint32_t frames)
+{
+	return monitoring_mix_pull((struct monitoring_mix_data *)ctx, frames);
+}
+
+static void mmix_hw_clock_acquire_proc(void *param, calldata_t *cd)
+{
+	UNUSED_PARAMETER(param);
+	struct monitoring_mix_data *mix_data = obs ? obs->audio.monitoring_mix : NULL;
+	const uint32_t period = (uint32_t)calldata_int(cd, "period_frames");
+	const bool ok = monitoring_mix_register_hw_clock(mix_data, period);
+	calldata_set_bool(cd, "ok", ok);
+	calldata_set_ptr(cd, "pull_fn", ok ? (void *)(uintptr_t)mmix_hw_pull_trampoline : NULL);
+	calldata_set_ptr(cd, "pull_ctx", ok ? (void *)mix_data : NULL);
+}
+
+static void mmix_hw_clock_release_proc(void *param, calldata_t *cd)
+{
+	UNUSED_PARAMETER(param);
+	UNUSED_PARAMETER(cd);
+	struct monitoring_mix_data *mix_data = obs ? obs->audio.monitoring_mix : NULL;
+	monitoring_mix_unregister_hw_clock(mix_data);
 }
 
 bool monitoring_mix_set_period_frames(struct monitoring_mix_data *mix_data, uint32_t period_frames)
@@ -181,6 +270,33 @@ uint32_t monitoring_mix_get_period_frames(const struct monitoring_mix_data *mix_
 		return 0;
 	}
 	return (uint32_t)os_atomic_load_long(&mix_data->block_size);
+}
+
+bool monitoring_mix_register_hw_clock(struct monitoring_mix_data *mix_data, uint32_t period_frames)
+{
+	if (!mix_data || !obs_monitoring_mix_is_valid_period(period_frames)) {
+		return false;
+	}
+	const long prev = os_atomic_inc_long(&mix_data->hw_clock_refs) - 1;
+	if (prev == 0 || period_frames < (uint32_t)os_atomic_load_long(&mix_data->block_size)) {
+		os_atomic_set_long(&mix_data->block_size, (long)period_frames);
+	}
+	return true;
+}
+
+void monitoring_mix_unregister_hw_clock(struct monitoring_mix_data *mix_data)
+{
+	if (!mix_data) {
+		return;
+	}
+	if (os_atomic_load_long(&mix_data->hw_clock_refs) <= 0) {
+		return;
+	}
+	const long now = os_atomic_dec_long(&mix_data->hw_clock_refs);
+	if (now <= 0) {
+		os_atomic_set_long(&mix_data->hw_clock_refs, 0);
+		os_atomic_set_long(&mix_data->block_size, mmix_default_period_frames);
+	}
 }
 
 uint32_t monitoring_mix_pull(struct monitoring_mix_data *mix_data, uint32_t requested_frames)
@@ -210,6 +326,10 @@ struct monitoring_mix_data *monitoring_mix_create(uint32_t sample_rate, uint32_t
 	mix_data->sample_rate = sample_rate;
 	mix_data->channels = channels;
 	os_atomic_set_long(&mix_data->block_size, mmix_default_period_frames);
+	os_atomic_set_long(&mix_data->hw_clock_refs, 0);
+	os_atomic_set_long(&mix_data->active_sources_snap, 0);
+	os_atomic_set_long(&mix_data->active_outputs_snap, 0);
+	os_atomic_set_long(&mix_data->pull_in_flight, 0);
 	da_init(mix_data->sources);
 	da_init(mix_data->outputs);
 
@@ -230,6 +350,12 @@ struct monitoring_mix_data *monitoring_mix_create(uint32_t sample_rate, uint32_t
 
 	if (obs && obs->procs) {
 		proc_handler_add(obs->procs, "void get_monitoring_mix_info(out string json)", mmix_get_info_proc, NULL);
+		proc_handler_add(
+			obs->procs,
+			"void monitoring_mix_hw_clock_acquire(in int period_frames, out ptr pull_fn, out ptr pull_ctx, out bool ok)",
+			mmix_hw_clock_acquire_proc, NULL);
+		proc_handler_add(obs->procs, "void monitoring_mix_hw_clock_release()", mmix_hw_clock_release_proc,
+				 NULL);
 	}
 
 	return mix_data;
@@ -313,6 +439,7 @@ struct monitoring_mix_source *monitoring_mix_add_source(obs_source_t *source)
 	da_push_back(mix_data->sources, &mix_source);
 	source->monitoring_mix_source = mix_source;
 	obs_source_add_audio_capture_callback(source, mmix_on_source_play, mix_source);
+	mmix_publish_sources_snapshot(mix_data);
 	pthread_mutex_unlock(&mix_data->sources_mutex);
 
 	return mix_source;
@@ -336,6 +463,9 @@ void monitoring_mix_remove_source(struct monitoring_mix_data *mix_data, struct m
 	}
 	if (found && mix_source->source && mix_source->source->monitoring_mix_source == mix_source) {
 		mix_source->source->monitoring_mix_source = NULL;
+	}
+	if (found) {
+		mmix_publish_sources_snapshot(mix_data);
 	}
 	pthread_mutex_unlock(&mix_data->sources_mutex);
 
@@ -371,6 +501,7 @@ bool monitoring_mix_output_connect(struct monitoring_mix_data *mix_data, monitor
 		.param = param,
 	};
 	da_push_back(mix_data->outputs, &out);
+	mmix_publish_outputs_snapshot(mix_data);
 	pthread_mutex_unlock(&mix_data->outputs_mutex);
 	return true;
 }
@@ -386,6 +517,7 @@ void monitoring_mix_output_disconnect(struct monitoring_mix_data *mix_data, moni
 	for (size_t i = 0; i < mix_data->outputs.num; i++) {
 		if (mix_data->outputs.array[i].callback == callback && mix_data->outputs.array[i].param == param) {
 			da_erase(mix_data->outputs, i);
+			mmix_publish_outputs_snapshot(mix_data);
 			break;
 		}
 	}
@@ -400,6 +532,7 @@ void monitoring_mix_destroy(struct monitoring_mix_data *mix_data)
 
 	os_atomic_set_bool(&mix_data->shutting_down, true);
 	pthread_join(mix_data->mix_thread, NULL);
+	mmix_wait_readers_quiescent(mix_data);
 
 	while (mix_data->sources.num > 0) {
 		monitoring_mix_remove_source(mix_data, mix_data->sources.array[mix_data->sources.num - 1]);

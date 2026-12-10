@@ -633,6 +633,7 @@ private:
 	QPointer<OBSBasicSourceSelect> addWindow;
 	QPointer<OBSLogViewer> logView;
 	QPointer<QWidget> stats;
+	QPointer<QDialog> lowLatencyAudioOutputs;
 	QPointer<QWidget> remux;
 	QPointer<QWidget> importer;
 	QPointer<QAction> showHide;
@@ -1136,6 +1137,8 @@ private:
 	void Load(SceneCollection &collection);
 
 	void ClearSceneData();
+	void InitLowLatencyAudioOutputsMenu();
+	void ShutdownLowLatencyAudioOutputs();
 	void LogScenes();
 	void SaveProjectNow();
 	void ShowMissingFilesDialog(obs_missing_files_t *files);
@@ -1313,7 +1316,8 @@ private slots:
 	void OpenEditTransform(OBSSceneItem item = nullptr);
 
 public:
-	void ResetAudioDevice(const char *sourceId, const char *deviceId, const char *deviceDesc, uint32_t channel);
+	void ResetAudioDevice(const char *sourceId, const char *deviceId, const char *deviceDesc, uint32_t channel,
+			      const char *legacySettingKey = nullptr, bool legacyMode = false);
 
 	QMenu *AddDeinterlacingMenu(QMenu *menu, obs_source_t *source);
 	QMenu *AddScaleFilteringMenu(QMenu *menu, obs_sceneitem_t *item);
