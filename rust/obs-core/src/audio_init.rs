@@ -94,14 +94,65 @@ pub trait Host {
 }
 
 /// `obs_init_audio()`: true once the audio output is open.
-///
-/// RED stub (#6528): opens nothing.
-pub fn init_audio<H: Host>(_host: &mut H) -> bool {
-    false
+pub fn init_audio<H: Host>(host: &mut H) -> bool {
+    if !host.init_monitoring_mutex() {
+        return false;
+    }
+    if !host.init_task_mutex() {
+        host.destroy_monitoring_mutex();
+        return false;
+    }
+    // Both are live now; free_audio() may only destroy them from here on.
+    host.set_mutexes_initialised();
+
+    host.queue_audio_thread();
+
+    host.set_monitoring_device(DEFAULT_DEVICE_NAME, DEFAULT_DEVICE_ID);
+    host.clear_duplicating_source();
+    if host.monitoring_mix_enabled() && !host.create_monitoring_mix() {
+        host.log_error(MIX_FAILED);
+    }
+
+    host.connect_deduplication();
+
+    match host.open_output() {
+        OUTPUT_SUCCESS => true,
+        OUTPUT_INVALIDPARAM => {
+            host.log_error(INVALID_PARAMETERS);
+            false
+        }
+        _ => {
+            host.log_error(OPEN_FAILED);
+            false
+        }
+    }
 }
 
-/// `stop_audio()`: RED stub (#6528).
-pub fn stop_audio<H: Host>(_host: &mut H) {}
+/// `stop_audio()`: the output closed and cleared, when there is one.
+pub fn stop_audio<H: Host>(host: &mut H) {
+    if host.has_output() {
+        host.close_output();
+        host.clear_output();
+    }
+}
 
-/// `obs_free_audio()`: RED stub (#6528).
-pub fn free_audio<H: Host>(_host: &mut H) {}
+/// `obs_free_audio()`: everything the audio state owns released, then the
+/// state zeroed.
+pub fn free_audio<H: Host>(host: &mut H) {
+    if host.has_output() {
+        host.close_output();
+    }
+
+    host.free_render_lists();
+    host.free_monitoring();
+    host.destroy_monitoring_mix();
+    host.free_tasks();
+    // Only the mutexes init_audio() created; this also runs for a core that
+    // was never opened (obs_reset_audio2(NULL), #2910).
+    if host.mutexes_initialised() {
+        host.destroy_task_mutex();
+        host.destroy_monitoring_mutex();
+    }
+
+    host.clear();
+}
