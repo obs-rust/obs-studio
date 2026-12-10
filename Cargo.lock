@@ -696,10 +696,15 @@ version = "0.1.0"
 dependencies = [
  "libc",
  "obs-c-oracle",
+ "obs-graphics-d3d11",
  "obs-util",
  "proptest",
  "tempfile",
 ]
+
+[[package]]
+name = "obs-graphics-d3d11"
+version = "0.1.0"
 
 [[package]]
 name = "obs-happy-eyeballs"
