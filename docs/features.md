@@ -459,6 +459,19 @@ not get a line.
   [#6360](https://github.com/obs-rust/obs-studio/pull/6360),
   [#6377](https://github.com/obs-rust/obs-studio/pull/6377).
 
+- **Ultra-low-latency Virtual Microphone backends with `Auto (<resolved>)` and Legacy overrides.**
+  Virtual Camera Configuration exposes an `"audio_backend"` selector defaulting
+  to `"auto"` (`Auto (WASAPI Low-Latency)` on Windows, `Auto (PipeWire Native)`
+  on Linux, `Auto (CoreAudio HAL 128f)` on macOS) with explicit `ASIO` and
+  `Legacy` overrides. Windows Virtual Microphone upgrades from 100 ms polled
+  shared WASAPI + mutex ring to `IAudioClient3::InitializeSharedAudioStream`,
+  event-driven `AUDCLNT_STREAMFLAGS_EVENTCALLBACK`, lock-free `spsc_fifo`, and
+  MMCSS `"Pro Audio"` (~100 ms → ~5–10 ms) plus optional `asio_output` routing;
+  macOS Virtual Microphone drops its CoreAudio HAL period from 512f to 128f
+  (2.67 ms @ 48 kHz) with contiguous two-segment `vmic_shm` copies. *Windows,
+  Linux, macOS*, pending merge. Issue
+  [#6436](https://github.com/obs-rust/obs-studio/issues/6436).
+
 ### Scenes and UI
 
 - **Native Portrait (9:16 mobile) + Landscape (16:9 desktop) companion canvas and simultaneous recording.** View → Docks → Portrait / Landscape Canvas provides a built-in companion `obs_canvas_t` that automatically pairs a vertical 9:16 mobile canvas with a horizontal 16:9 desktop canvas (or vice versa), mirrors the active Program scene with Fill (center-crop) or Fit (letterbox) scaling without double-mixing audio, exposes the companion canvas to Enhanced Broadcasting / Multitrack Video, and can simultaneously record `<name>_portrait.<ext>` (or `<name>_landscape.<ext>`) in lockstep with main recording (including pause/unpause and auto-remux). *All*, pending merge. Issue [#6368](https://github.com/obs-rust/obs-studio/issues/6368).

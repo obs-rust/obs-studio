@@ -14,7 +14,7 @@ enum {
 
 #define VMIC_RATE 48000.0
 #define VMIC_CHANNELS 2
-#define VMIC_PERIOD 512
+#define VMIC_PERIOD VMIC_SHM_PERIOD_LOW_LATENCY
 #define VMIC_DEVICE_UID "OBSVirtualMicrophone"
 #define VMIC_MODEL_UID "OBSVirtualMicrophoneModel"
 
@@ -114,6 +114,11 @@ static OSStatus vmic_put_ids(const AudioObjectID *ids, UInt32 count, UInt32 cap,
 	return kAudioHardwareNoError;
 }
 
+static UInt32 vmic_current_period(void)
+{
+	return (UInt32)vmic_shm_effective_period(vmic_ring);
+}
+
 static OSStatus vmic_plugin_property(const AudioObjectPropertyAddress *a, UInt32 qsize, const void *qual, UInt32 cap,
 				     UInt32 *size, void *out)
 {
@@ -197,7 +202,7 @@ static OSStatus vmic_device_property(const AudioObjectPropertyAddress *a, UInt32
 		return vmic_put(&range, sizeof(range), cap, size, out);
 	}
 	case kAudioDevicePropertyZeroTimeStampPeriod:
-		return vmic_put_u32(VMIC_PERIOD, cap, size, out);
+		return vmic_put_u32(vmic_current_period(), cap, size, out);
 	case kAudioDevicePropertyPreferredChannelsForStereo: {
 		UInt32 channels[2] = {1, 2};
 		return vmic_put(channels, sizeof(channels), cap, size, out);
@@ -429,7 +434,7 @@ static OSStatus vmic_GetZeroTimeStamp(AudioServerPlugInDriverRef d, AudioObjectI
 	(void)id;
 	(void)client;
 	struct vmic_zero_timestamp ts =
-		vmic_clock_zero(vmic_anchor, mach_absolute_time(), vmic_ticks_per_frame, VMIC_PERIOD);
+		vmic_clock_zero(vmic_anchor, mach_absolute_time(), vmic_ticks_per_frame, vmic_current_period());
 	*sample_time = ts.sample_time;
 	*host_time = ts.host_time;
 	*seed = ts.seed;
