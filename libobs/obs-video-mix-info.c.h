@@ -1,6 +1,6 @@
 #include "libobs/build/libobs.pch.h"
 
-static inline void make_video_info(struct video_output_info *vi, struct obs_video_info *ovi)
+void make_video_info(struct video_output_info *vi, struct obs_video_info *ovi)
 {
 	vi->name = "video";
 	vi->format = ovi->output_format;
@@ -13,7 +13,7 @@ static inline void make_video_info(struct video_output_info *vi, struct obs_vide
 	vi->cache_size = 6;
 }
 
-static inline void set_video_matrix(struct obs_core_video_mix *video, struct video_output_info *info)
+void set_video_matrix(struct obs_core_video_mix *video, struct video_output_info *info)
 {
 	struct matrix4 mat;
 	struct vec4 r_row;

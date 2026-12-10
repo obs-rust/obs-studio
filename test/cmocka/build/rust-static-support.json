@@ -76,6 +76,7 @@
     "test/cmocka/vertexbuffer-destroy-link-support.c",
     "test/cmocka/video-active-link-support.c",
     "test/cmocka/video-info-query-link-support.c",
+    "test/cmocka/video-mix-info-link-support.c",
     "test/cmocka/video-scaler-ffmpeg-link-support.c",
     "test/cmocka/video-stats-queries-link-support.c"
   ],
