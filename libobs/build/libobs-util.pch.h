@@ -1,4 +1,4 @@
-/* Precompiled header (BUILD.md) for the libobs unity groups libobs.ported-util, libobs.ported-util-io, libobs.rust-variadic, libobs.util-cf:
+/* Precompiled header (BUILD.md) for the libobs unity groups libobs.ported-util, libobs.ported-util-io, libobs.rust-variadic:
  * util/ alone, without the core, so the C oracle and C tests can compile them. C.
  * Every implementation file in them includes this header and nothing else: the includes and macro setup below are
  * theirs, in group and file order. */

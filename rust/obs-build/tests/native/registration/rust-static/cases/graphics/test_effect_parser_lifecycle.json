@@ -6,8 +6,7 @@
         "test/cmocka/test_effect_parser_lifecycle.c",
         "libobs/graphics/effect-parser-lifecycle-adapter.c.h",
         "libobs/graphics/obs-graphics-adapter.c.h",
-        "libobs/graphics/graphics-linear-srgb-fields.c.h",
-        "libobs/util/cf-lexer.c.h"
+        "libobs/graphics/graphics-linear-srgb-fields.c.h"
       ],
       "requires": "HAVE_LIBOBS_RUST_STATIC",
       "includes": [

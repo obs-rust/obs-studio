@@ -228,7 +228,6 @@
   "build/libobs.core-scene-lookup+.h.c",
   "build/libobs.core-source+.h.c",
   "build/libobs.core-source-type-enum+.h.c",
-  "build/libobs.util-cf+.h.c",
   "build/libobs.graphics+.h.c",
   "build/libobs.graphics-linear-srgb+.h.c",
   "build/libobs.graphics-stencil-adapter+.h.c",

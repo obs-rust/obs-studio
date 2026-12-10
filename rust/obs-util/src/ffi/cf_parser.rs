@@ -1,4 +1,6 @@
-//! C layout and adapters for cf-parser. The preprocessor remains C.
+//! C layout and adapters for cf-parser, on the `cf_preprocessor` layout its
+//! `struct cf_parser` embeds (the preprocessor itself is
+//! [`super::cf_preprocessor`]).
 
 // c_char is i8 on most targets and u8 on some (aarch64 Linux,
 // aarch64-pc-windows-msvc): the `as u8` conversions below are needed on the
@@ -10,7 +12,8 @@ use super::lexer::{error_data, error_data_add};
 use crate::cf_parser::{self as safe, Cursor};
 use core::ffi::{CStr, c_char, c_int};
 
-/// Layout-only mirror of the C preprocessor; Rust does not own its fields.
+/// Layout-only mirror of the C preprocessor, as `struct cf_parser` embeds it;
+/// the field adapters are in [`super::cf_preprocessor`].
 #[repr(C)]
 #[allow(non_camel_case_types)]
 pub struct cf_preprocessor {
