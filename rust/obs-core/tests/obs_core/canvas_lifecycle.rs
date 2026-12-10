@@ -97,6 +97,10 @@ struct Fixture {
     waits_on_canvas: Vec<usize>,
     scene: Vec<bool>,
     refs: Vec<i32>,
+    /// A source freed by the release of the scene whose item owned it.
+    freed: Vec<bool>,
+    /// The source a scene's item keeps alive: the last scene release frees it.
+    owns: Vec<Option<usize>>,
     events: Vec<Event>,
     mix_works: bool,
     context_fails: bool,
@@ -122,6 +126,8 @@ impl Fixture {
             waits_on_canvas: Vec::new(),
             scene: Vec::new(),
             refs: Vec::new(),
+            freed: Vec::new(),
+            owns: Vec::new(),
             events: Vec::new(),
             mix_works: true,
             context_fails: false,
@@ -149,6 +155,8 @@ impl Fixture {
         let source = self.scene.len();
         self.scene.push(is_scene);
         self.refs.push(1);
+        self.freed.push(false);
+        self.owns.push(None);
         self.next_link.push(None);
         self.waits_on_canvas.push(canvas);
         let previous = self.canvases[canvas].sources.last().copied();
@@ -175,6 +183,14 @@ impl Fixture {
 
     fn data_keys(&self, index: usize) -> &[Key] {
         &self.data[index].keys
+    }
+
+    /// Panic like ASan would on a read of a freed source (#6439).
+    fn live(&self, source: usize) {
+        assert!(
+            !self.freed[source],
+            "source {source} read after it was freed"
+        );
     }
 
     fn take_events(&mut self) -> Vec<Event> {
@@ -311,26 +327,42 @@ impl Host for Fixture {
         self.canvases[canvas].sources.clear();
     }
     fn source_next(&mut self, source: usize) -> Option<usize> {
+        self.live(source);
         let next = self.next_link[source];
         self.events.push(Event::Next(next.unwrap_or(usize::MAX)));
         next
     }
     fn source_waits_on_canvas(&mut self, source: usize, canvas: usize) -> bool {
+        self.live(source);
         let waits = self.waits_on_canvas[source] == canvas;
         self.events.push(Event::WaitCanvas(source));
         waits
     }
     fn source_wait_on_global(&mut self, source: usize) {
+        self.live(source);
         self.events.push(Event::WaitGlobal(source));
         self.waits_on_canvas[source] = usize::MAX;
     }
     fn source_is_scene(&mut self, source: usize) -> bool {
+        self.live(source);
         self.events.push(Event::IsScene(source));
         self.scene[source]
     }
     fn release_source(&mut self, source: usize) {
+        self.live(source);
         self.events.push(Event::Release(source));
         self.refs[source] -= 1;
+        if self.refs[source] == 0 {
+            self.freed[source] = true;
+            // The scene's item drops the last reference to the source it
+            // owns; the destruction task frees that source too.
+            if let Some(owned) = self.owns[source].take() {
+                self.refs[owned] -= 1;
+                if self.refs[owned] == 0 {
+                    self.freed[owned] = true;
+                }
+            }
+        }
     }
     fn remove_uuid(&mut self, canvas: usize) {
         self.events.push(Event::RemoveUuid);
@@ -780,6 +812,29 @@ fn destroy_empties_the_list_first_and_hands_the_mutex_over() {
         ]
     );
     assert!(f.canvases[canvas].sources.is_empty());
+}
+
+/// #6439: releasing a scene can free a listed group its item owned (on the
+/// destruction task thread), so the walk must not read any entry after a
+/// release. The nightly asan pass caught the single-pass walk reading the
+/// freed group's next link at shutdown.
+#[test]
+fn destroy_never_reads_a_source_a_scene_release_freed() {
+    let mut f = Fixture::new();
+    let canvas =
+        canvas_lifecycle::create(&mut f, Some("destroy owned group"), None, SCENE_REF).unwrap();
+    f.add_source(canvas, true); // 0: scene
+    f.add_source(canvas, false); // 1: group, owned by scene 0's item
+    f.add_source(canvas, true); // 2: scene
+    f.owns[0] = Some(1);
+    canvas_lifecycle::destroy(&mut f, canvas);
+    assert!(f.freed[0] && f.freed[1] && f.freed[2]);
+    assert_eq!(
+        f.waits_on_canvas,
+        [usize::MAX; 3],
+        "every listed source, the group included, was handed to the core mutex"
+    );
+    assert!(!f.canvas(canvas).alive);
 }
 
 #[test]
