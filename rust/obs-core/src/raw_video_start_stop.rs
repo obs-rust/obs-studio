@@ -40,10 +40,20 @@ pub trait RawVideo {
 
 /// `start_raw_video()`.
 pub fn start<H: RawVideo>(host: &mut H) {
-    let _ = host;
+    let mix = host.mix();
+    if host.connect()
+        && let Some(mix) = mix
+    {
+        host.raise(&mix);
+    }
 }
 
 /// `stop_raw_video()`.
 pub fn stop<H: RawVideo>(host: &mut H) {
-    let _ = host;
+    let mix = host.mix();
+    if host.disconnect()
+        && let Some(mix) = mix
+    {
+        host.lower(&mix);
+    }
 }

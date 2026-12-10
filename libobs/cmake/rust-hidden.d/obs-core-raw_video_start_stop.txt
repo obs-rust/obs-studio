@@ -1,0 +1,6 @@
+# obs-raw-video-start-stop.c: the raw video callback entries, the encoder
+# connection paths and the output start and stop connect raw video through
+# them inside libobs; declared in obs-internal.h without EXPORT, so the
+# shims stay hidden.
+start_raw_video
+stop_raw_video

@@ -195,3 +195,36 @@ pub unsafe fn stop_raw_video_with<C: RawVideoCalls>(
         param,
     });
 }
+
+/// # Safety
+/// As for the C function: an initialized core, and `video`, `conversion`,
+/// `callback` and `param` as `video_output_connect2()` accepts them.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn start_raw_video(
+    video: *mut Video,
+    conversion: *const Conversion,
+    frame_rate_divisor: u32,
+    callback: Callback,
+    param: *mut c_void,
+) {
+    // SAFETY: the caller's contract, passed through.
+    unsafe {
+        start_raw_video_with(
+            &mut Libobs,
+            video,
+            conversion,
+            frame_rate_divisor,
+            callback,
+            param,
+        );
+    }
+}
+
+/// # Safety
+/// As for the C function: an initialized core, and `video`, `callback` and
+/// `param` as `video_output_disconnect2()` accepts them.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn stop_raw_video(video: *mut Video, callback: Callback, param: *mut c_void) {
+    // SAFETY: the caller's contract, passed through.
+    unsafe { stop_raw_video_with(&mut Libobs, video, callback, param) }
+}
