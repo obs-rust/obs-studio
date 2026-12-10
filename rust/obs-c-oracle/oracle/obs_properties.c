@@ -1,7 +1,7 @@
 /* Test-only oracle: the original libobs/obs-properties.c, unmodified, with
  * every exported symbol renamed to oracle_* so it can link next to the Rust
  * implementation. bmem, darray, blog and obs_data come from the other oracle
- * files; obs_obj_get_data from obs_properties_host.c. */
+ * files; obs_obj_get_data from obs-core (object_data.rs). */
 #ifndef _WIN32
 #define _GNU_SOURCE
 #endif
