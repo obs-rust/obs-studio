@@ -811,6 +811,10 @@ pub unsafe extern "C" fn cf_preprocessor_add_def(pp: *mut cf_preprocessor, def: 
         core.lex = 0;
         core.defines = ctx.defs(&(*pp).defines);
         let incoming = ctx.def(&*def);
+        // C transfers ownership of `def`'s darrays to `pp->defines`; release
+        // the incoming buffers because `write_defs` allocates fresh arrays.
+        darray_free(addr_of_mut!((*def).params));
+        darray_free(addr_of_mut!((*def).tokens));
         core.add_def(incoming, &ctx.lexers);
 
         let lexers = ctx.lexers.clone();
