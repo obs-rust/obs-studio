@@ -296,3 +296,34 @@ pub unsafe extern "C" fn sp_parse_struct(sp: *mut shader_parser) {
         unsafe { push(&mut (*sp).structs, c_ss) };
     }
 }
+
+/// `struct shader_func` (`graphics/shader-parser.h`).
+#[repr(C)]
+#[allow(non_camel_case_types)]
+#[derive(Debug)]
+pub struct shader_func {
+    pub name: *mut c_char,
+    pub return_type: *mut c_char,
+    pub mapping: *mut c_char,
+    pub params: darray,
+    pub start: *mut cf_token,
+    pub end: *mut cf_token,
+}
+
+/// `bool shader_parse(struct shader_parser *sp, const char *shader, const
+/// char *file)`.
+///
+/// # Safety
+///
+/// `sp` is null or an `shader_parser_init()` parser whose four arrays are
+/// valid darrays; `shader` and `file` are null or NUL-terminated
+/// (`cf_lexer_lex()`'s contract).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn shader_parse(
+    sp: *mut shader_parser,
+    shader: *const c_char,
+    file: *const c_char,
+) -> bool {
+    let _ = (sp, shader, file);
+    todo!("#1785 GREEN: the shader parser's entry, parameter and function steps")
+}

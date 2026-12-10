@@ -31,6 +31,8 @@
 
 use core::ffi::CStr;
 
+use crate::effect_parser::ParamTokens;
+
 /// `PARSE_SUCCESS` (`util/lexer.h`).
 pub const PARSE_SUCCESS: i32 = 0;
 /// `PARSE_CONTINUE`.
@@ -488,4 +490,89 @@ pub fn parse_struct(t: &mut impl Tokens) -> Option<Struct> {
         return None;
     }
     Some(ss)
+}
+
+/* ---------------------------------------------------------------------- */
+
+/// `enum shader_var_type` (`graphics/shader-parser.h`): `SHADER_VAR_IN` is
+/// the same value as `SHADER_VAR_NONE`.
+pub const SHADER_VAR_NONE: i32 = 0;
+/// See [`SHADER_VAR_NONE`].
+pub const SHADER_VAR_IN: i32 = 0;
+/// `SHADER_VAR_INOUT`.
+pub const SHADER_VAR_INOUT: i32 = 1;
+/// `SHADER_VAR_OUT`.
+pub const SHADER_VAR_OUT: i32 = 2;
+/// `SHADER_VAR_UNIFORM`.
+pub const SHADER_VAR_UNIFORM: i32 = 3;
+/// `SHADER_VAR_CONST`.
+pub const SHADER_VAR_CONST: i32 = 4;
+
+/// `struct shader_var` as the parameter and function parsers fill it: a
+/// parameter of `sp->params`, a parameter of a `shader_func`, or a
+/// variable of a struct.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Var {
+    /// One of the `SHADER_VAR_*` values.
+    pub var_type: i32,
+    pub type_name: Vec<u8>,
+    pub name: Vec<u8>,
+    pub mapping: Option<Vec<u8>>,
+    pub array_count: i32,
+    /// `shader_var_init_param` sets `(size_t)-1`, `shader_var_init` 0.
+    pub gl_sampler_id: usize,
+    /// The bytes `da_push_back_array` pushes: each `int` or `float` value.
+    pub default_val: Vec<u8>,
+}
+
+impl Var {
+    /// `shader_var_init_param`: the variable a top-level `type name` makes,
+    /// uniform or const by its specifiers, with `gl_sampler_id` `(size_t)-1`.
+    #[must_use]
+    pub fn param(type_name: Vec<u8>, name: Vec<u8>, is_uniform: bool, is_const: bool) -> Self {
+        let var_type = if is_uniform {
+            SHADER_VAR_UNIFORM
+        } else if is_const {
+            SHADER_VAR_CONST
+        } else {
+            SHADER_VAR_NONE
+        };
+        Self {
+            var_type,
+            type_name,
+            name,
+            gl_sampler_id: usize::MAX,
+            ..Self::default()
+        }
+    }
+}
+
+/// `struct shader_func` as `sp_parse_function` fills it: `start` at its
+/// `{` and `end` past its `}`, as marks in the parser's token array.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Func<M> {
+    pub name: Vec<u8>,
+    pub return_type: Vec<u8>,
+    pub mapping: Option<Vec<u8>>,
+    pub params: Vec<Var>,
+    pub start: M,
+    pub end: M,
+}
+
+/// `struct shader_parser`'s four arrays, as `shader_parse()` fills them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Shader<M> {
+    pub params: Vec<Var>,
+    pub structs: Vec<Struct>,
+    pub samplers: Vec<Sampler>,
+    pub funcs: Vec<Func<M>>,
+}
+
+/// `shader_parse()`'s walk of the parser's preprocessed tokens, from the
+/// first to the terminator: structs, sampler states, parameters and
+/// functions. `shader_parse()` itself is the shim, which lexes and
+/// preprocesses the text first.
+pub fn parse<T: ParamTokens>(t: &mut T) -> Shader<T::Mark> {
+    let _ = t;
+    todo!("#1785 GREEN: the shader parser's entry, parameter and function steps")
 }
