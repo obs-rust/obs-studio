@@ -105,6 +105,7 @@
 #include "libobs/obs-ui-task-handler-fields.c.h"
 #include "libobs/obs-version-fields.c.h"
 #include "libobs/obs-video-active-fields.c.h"
+#include "libobs/obs-video-gpu-conversion-fields.c.h"
 #include "libobs/obs-video-info-query-fields.c.h"
 #include "libobs/obs-video-level-queries-fields.c.h"
 #include "libobs/obs-video-mix-info.c.h"

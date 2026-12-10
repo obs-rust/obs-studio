@@ -1,0 +1,6 @@
+# obs-video-gpu-conversion.c.h: obs_init_video_mix() calls the three helpers
+# inside libobs. Declared in obs.c.h without EXPORT, so the shims stay hidden
+# the same way (#6462).
+obs_init_gpu_conversion
+obs_init_gpu_copy_surfaces
+obs_init_textures
