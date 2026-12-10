@@ -494,6 +494,40 @@ class ClangFormatScopeTest(unittest.TestCase):
         self.assertEqual(checked, files)
 
 
+class NativeRegistrationRustfmtTest(unittest.TestCase):
+    """Cargo fmt cannot follow the OUT_DIR include used for module discovery,
+    so the lane rustfmt-checks the registration tree itself. That tree is 370
+    files and 33 067 characters of command line, and Windows stops at 32 767
+    (WinError 206, #6378)."""
+
+    WINDOWS_COMMAND_LIMIT = 32_767
+
+    def commands(self, fix: bool) -> list[list[str]]:
+        calls: list[list[str]] = []
+
+        def fake_run(cmd, **kw):
+            calls.append(cmd)
+            return subprocess.CompletedProcess(cmd, 0)
+
+        with mock.patch.object(local_gate, "run", side_effect=fake_run):
+            local_gate.native_registration_fmt(fix)
+        return calls
+
+    def test_every_command_fits_a_windows_command_line(self):
+        for fix in (False, True):
+            for cmd in self.commands(fix):
+                with self.subTest(fix=fix, length=len(" ".join(cmd))):
+                    self.assertLess(len(" ".join(cmd)), self.WINDOWS_COMMAND_LIMIT)
+
+    def test_the_commands_cover_every_registration_source(self):
+        directory = local_gate.ROOT / "rust/obs-build/tests/native/registration"
+        expected = sorted(
+            str(path.relative_to(local_gate.ROOT)).replace("\\", "/") for path in directory.rglob("*.rs")
+        )
+        sent = [arg for cmd in self.commands(False) for arg in cmd if arg.endswith(".rs")]
+        self.assertEqual(sorted(arg.replace("\\", "/") for arg in sent), expected)
+
+
 class FormatScopeTest(unittest.TestCase):
     """./lint formats only changed files locally; CI checks every file (#1050)."""
 
