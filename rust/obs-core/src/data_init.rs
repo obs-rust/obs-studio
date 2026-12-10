@@ -23,18 +23,17 @@
     clippy::unreachable
 )]
 
-/// One of the core's data mutexes; the discriminant is the adapter's index.
-#[repr(u32)]
+/// One of the core's data mutexes; [`DataMutex::index`] is the adapter's index.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DataMutex {
-    Sources = 0,
-    AudioSources = 1,
-    Displays = 2,
-    Outputs = 3,
-    Encoders = 4,
-    Services = 5,
-    DrawCallbacks = 6,
-    Canvases = 7,
+    Sources,
+    AudioSources,
+    Displays,
+    Outputs,
+    Encoders,
+    Services,
+    DrawCallbacks,
+    Canvases,
 }
 
 impl DataMutex {
@@ -53,7 +52,16 @@ impl DataMutex {
     /// The adapter's index for this mutex.
     #[must_use]
     pub const fn index(self) -> u32 {
-        self as u32
+        match self {
+            DataMutex::Sources => 0,
+            DataMutex::AudioSources => 1,
+            DataMutex::Displays => 2,
+            DataMutex::Outputs => 3,
+            DataMutex::Encoders => 4,
+            DataMutex::Services => 5,
+            DataMutex::DrawCallbacks => 6,
+            DataMutex::Canvases => 7,
+        }
     }
 }
 
@@ -74,7 +82,13 @@ pub trait Host {
 /// `obs_init_data()`: the core's `valid` flag once every data mutex exists
 /// and the tables are set up, or as it was when a mutex failed.
 pub fn init_data<H: Host>(host: &mut H) -> bool {
-    // RED stub (#6539): no step taken yet.
-    let _ = host;
-    false
+    host.init_mutex_values();
+
+    if DataMutex::ORDER
+        .into_iter()
+        .all(|mutex| host.init_mutex(mutex))
+    {
+        host.init_tables();
+    }
+    host.valid()
 }

@@ -65,9 +65,8 @@ static int32_t odi_which(const pthread_mutex_t *mutex)
 {
 	const struct obs_core_data *data = &odi_obs->data;
 	const pthread_mutex_t *order[] = {
-		&data->sources_mutex,  &data->audio_sources_mutex, &data->displays_mutex,
-		&data->outputs_mutex,  &data->encoders_mutex,      &data->services_mutex,
-		&data->draw_callbacks_mutex, &data->canvases_mutex,
+		&data->sources_mutex,  &data->audio_sources_mutex, &data->displays_mutex,       &data->outputs_mutex,
+		&data->encoders_mutex, &data->services_mutex,      &data->draw_callbacks_mutex, &data->canvases_mutex,
 	};
 	for (size_t i = 0; i < sizeof(order) / sizeof(order[0]); i++)
 		if (mutex == order[i])
