@@ -93,11 +93,92 @@ pub trait GpuEncode {
 
 /// `start_gpu_encode()`: whether the encoder was added.
 pub fn start<H: GpuEncode>(host: &mut H) -> bool {
-    let _ = host;
-    false
+    let mix = host.mix();
+    if !host.found(mix) {
+        return false;
+    }
+
+    // Pin the mix through pool creation and any teardown wait.
+    host.pin(mix);
+
+    host.lock_lifecycle(mix);
+    while host.tearing_down(mix) {
+        if !host.wait_teardown(mix) {
+            host.log_wait_failed();
+            host.unlock_lifecycle(mix);
+            host.unpin(mix);
+            return false;
+        }
+    }
+
+    // Lock order: lifecycle -> graphics -> gpu_encoder_mutex.
+    host.enter_graphics();
+    host.lock_encoders(mix);
+
+    let success = host.encoder_count(mix) != 0 || host.init_pool(mix);
+    if success {
+        host.push_encoder(mix);
+    } else {
+        host.free_pool(mix);
+    }
+
+    host.unlock_encoders(mix);
+    host.leave_graphics();
+
+    if success {
+        host.raise_textures(mix);
+    }
+    host.unlock_lifecycle(mix);
+    if !success {
+        host.unpin(mix);
+    }
+    success
 }
 
 /// `stop_gpu_encode()`.
 pub fn stop<H: GpuEncode>(host: &mut H) {
-    let _ = host;
+    let mix = host.mix();
+
+    host.lock_lifecycle(mix);
+    if host.tearing_down(mix) {
+        // A concurrent stop already removed the last encoder and owns the
+        // teardown.
+        host.unlock_lifecycle(mix);
+        return;
+    }
+
+    host.lock_encoders(mix);
+    host.erase_encoder(mix);
+    let last = host.encoder_count(mix) == 0;
+    if last {
+        host.set_tearing_down(mix, true);
+    } else {
+        host.unpin(mix);
+    }
+    host.lower_textures(mix);
+    host.unlock_encoders(mix);
+    // Keep starts out while draining, but never hold the lifecycle mutex
+    // across the worker wait.
+    host.unlock_lifecycle(mix);
+
+    host.wait_inactive(mix);
+
+    if last {
+        host.stop_pool_thread(mix);
+
+        host.enter_graphics();
+        host.lock_encoders(mix);
+        host.free_pool(mix);
+        host.unlock_encoders(mix);
+        host.leave_graphics();
+
+        host.lock_lifecycle(mix);
+        host.set_tearing_down(mix, false);
+        if !host.wake_starts(mix) {
+            host.log_wake_failed();
+        }
+        host.unlock_lifecycle(mix);
+        // Keep obs_reset_video() out through the last lifecycle-mutex use.
+        host.unpin(mix);
+    }
 }

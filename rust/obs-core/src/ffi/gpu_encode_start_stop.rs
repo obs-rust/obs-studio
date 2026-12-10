@@ -197,3 +197,21 @@ pub unsafe fn start_gpu_encode_with<C: GpuEncodeCalls>(
 pub unsafe fn stop_gpu_encode_with<C: GpuEncodeCalls>(calls: &mut C, encoder: *mut Encoder) {
     stop(&mut Call { calls, encoder });
 }
+
+/// # Safety
+/// As for the C function: an initialized core and a live encoder; a found
+/// mix has its locks, condition and pool state set up.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn start_gpu_encode(encoder: *mut Encoder) -> bool {
+    // SAFETY: the caller's contract, passed through.
+    unsafe { start_gpu_encode_with(&mut Libobs, encoder) }
+}
+
+/// # Safety
+/// As for the C function: an initialized core and a live encoder whose mix
+/// is found and set up.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn stop_gpu_encode(encoder: *mut Encoder) {
+    // SAFETY: the caller's contract, passed through.
+    unsafe { stop_gpu_encode_with(&mut Libobs, encoder) }
+}
