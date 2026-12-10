@@ -222,6 +222,7 @@ pub mod profiler_name_store;
 pub mod raw_audio_add;
 pub mod raw_audio_remove;
 pub mod raw_video_callbacks;
+pub mod raw_video_start_stop;
 pub mod registry_by_name;
 pub mod render_canvas_texture;
 pub mod reset_audio;
