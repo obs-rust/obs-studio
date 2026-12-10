@@ -7,6 +7,7 @@
 #include <stddef.h>
 #include <setjmp.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <cmocka.h>
@@ -44,7 +45,8 @@ static void assert_canary_intact(const unsigned char *bytes, size_t size)
 {
 	for (size_t i = 0; i < size; i++) {
 		if (bytes[i] != CANARY) {
-			fail_msg("byte %zu past the validated region was changed", i);
+			fprintf(stderr, "byte %zu past the validated region was changed\n", i);
+			fail();
 		}
 	}
 }
