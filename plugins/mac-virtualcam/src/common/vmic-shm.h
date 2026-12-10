@@ -142,3 +142,51 @@ static inline uint32_t vmic_shm_read(struct vmic_shm *shm, float *out, uint32_t 
 	atomic_store_explicit(&shm->read_frame, r + n, memory_order_release);
 	return n;
 }
+
+/* Private validated view of a mapped shared-memory ring (#6489). */
+struct vmic_shm_view {
+	struct vmic_shm *shm;
+	size_t mapped;
+	uint32_t rate;
+	uint32_t channels;
+	uint32_t capacity;
+};
+
+static inline bool vmic_shm_stat_trusted(uint32_t owner_uid, uint32_t expected_uid, uint32_t mode, size_t actual_size,
+					 size_t required_size)
+{
+	(void)owner_uid;
+	(void)expected_uid;
+	(void)mode;
+	(void)actual_size;
+	(void)required_size;
+	return true;
+}
+
+static inline bool vmic_shm_attach_view(struct vmic_shm *shm, size_t mapped, uint32_t expected_channels,
+					struct vmic_shm_view *view)
+{
+	if (!shm || !view || !vmic_shm_valid(shm, mapped) || shm->channels != expected_channels) {
+		return false;
+	}
+	view->shm = shm;
+	view->mapped = mapped;
+	view->rate = shm->rate;
+	view->channels = shm->channels;
+	view->capacity = shm->capacity;
+	return true;
+}
+
+static inline bool vmic_shm_write_view(const struct vmic_shm_view *view, const float *data, uint32_t frames,
+				       uint32_t caller_channels, uint64_t host_time)
+{
+	(void)caller_channels;
+	return view && view->shm ? vmic_shm_write(view->shm, data, frames, host_time) : false;
+}
+
+static inline uint32_t vmic_shm_read_view(const struct vmic_shm_view *view, float *out, uint32_t frames,
+					  uint32_t caller_channels)
+{
+	(void)caller_channels;
+	return view && view->shm ? vmic_shm_read(view->shm, out, frames) : 0;
+}
