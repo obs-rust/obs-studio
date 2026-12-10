@@ -18,7 +18,10 @@ fn canonical_audio_init_swap_is_registered() {
     for name in ["obs_init_audio", "stop_audio", "obs_free_audio"] {
         assert!(hidden.lines().any(|line| line.trim() == name));
     }
+    // The adapters name obs.c.h's set_audio_thread, which standalone
+    // Rust-static fixtures don't link, and none of them reaches the entries:
+    // no shared support member, as for obs_reset_audio2's.
     let support =
         fs::read_to_string(root.join("test/cmocka/build/rust-static-support.json")).unwrap();
-    assert!(support.contains("test/cmocka/audio-init-link-support.c"));
+    assert!(!support.contains("audio-init"));
 }

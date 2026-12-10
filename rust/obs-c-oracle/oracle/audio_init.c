@@ -11,8 +11,8 @@
  * and connect (the core's handler, the declaration or name, the dedup
  * handler, no data), the output open (the core's slot, the caller's info,
  * its rate) and close (which output), deque_free and da_free (which list)
- * and blog (level and the formatted text). get_audio_channels() and memset
- * are the real ones.
+ * and blog (level and text: none of the lines has a conversion).
+ * get_audio_channels() and memset are the real ones.
  *
  * The probe runs the original and a candidate from the same core and
  * reports, instead of aborting, any difference in the result, the step log
@@ -26,10 +26,8 @@
  * unrelated test; keep them declarations only. */
 #define _NO_CRT_STDIO_INLINE
 #include "libobs/build/libobs.pch.h"
-#include <stdarg.h>
 #include <stddef.h>
 #include <stdint.h>
-#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -247,12 +245,11 @@ static void ain_output_close(audio_t *audio)
 void oracle_audio_init_blog(int level, const char *format, ...);
 void oracle_audio_init_blog(int level, const char *format, ...)
 {
+	/* The original's three lines have no conversions: the format is the
+	 * logged text. */
 	struct ain_event *e = ain_push('b');
 	e->a = level;
-	va_list args;
-	va_start(args, format);
-	vsnprintf(e->text, AIN_TEXT, format, args);
-	va_end(args);
+	ain_copy(e->text, AIN_TEXT, format);
 }
 
 bool oracle_obs_init_audio(struct audio_output_info *ai);
