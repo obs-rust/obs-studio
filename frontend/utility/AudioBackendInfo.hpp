@@ -271,7 +271,7 @@ inline std::string FormatLoadedOutputs(const OutputCapabilities &caps)
 }
 
 inline std::string FormatDetailText(const std::string &resolvedSource, bool asioLoaded, const OutputCapabilities &caps,
-				    bool mixEnabled, uint32_t periodFrames, bool mirroredVm)
+				    bool mixEnabled, uint32_t periodFrames, bool mirroredVm, bool hwClock)
 {
 	std::string detail = "Primary input source: " + resolvedSource;
 	if (asioLoaded) {
@@ -287,7 +287,7 @@ inline std::string FormatDetailText(const std::string &resolvedSource, bool asio
 		if (periodFrames > 0) {
 			detail += ", " + std::to_string(periodFrames) + " frames";
 		}
-		detail += ")";
+		detail += hwClock ? ", HW-Clock pull)" : ", Timer)";
 	}
 	const char *monName = nullptr;
 	const char *monId = nullptr;
@@ -330,10 +330,12 @@ inline Summary QuerySummary(const char *configuredBackend, const char *defaultIn
 	const std::string mixJson = QueryMonitoringMixJson();
 	const bool mixEnabled = mixJson.find("\"enabled\":true") != std::string::npos;
 	const bool mirroredVm = mixJson.find("\"ring_backing\":\"mirrored_vm\"") != std::string::npos;
+	const bool hwClock = mixJson.find("\"clock_mode\":\"hardware_pull\"") != std::string::npos;
 	const uint32_t periodFrames = mixEnabled ? ParseJsonUintField(mixJson, "period_frames") : 0;
 
 	s.displayText = FormatDisplayText(primary, rateText, mixEnabled, periodFrames, mirroredVm);
-	s.detailText = FormatDetailText(resolvedSource, asioLoaded, caps, mixEnabled, periodFrames, mirroredVm);
+	s.detailText =
+		FormatDetailText(resolvedSource, asioLoaded, caps, mixEnabled, periodFrames, mirroredVm, hwClock);
 	s.json = BuildSummaryJson(s, resolvedSource, asioLoaded, caps, periodFrames, mirroredVm, mixJson);
 
 	return s;

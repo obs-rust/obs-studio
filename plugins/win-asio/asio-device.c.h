@@ -1507,6 +1507,9 @@ static void asio_device_callback_internal(struct asio_device *dev, const ASIOTim
 							: 0ULL;
 					ts = obs_asio_pll_update(dev->clock_pll, sample_pos, ts, has_sys, sys_ns);
 				}
+				if (dev->hw_pull_fn && dev->hw_pull_ctx && dev->current_block_size_samples > 0) {
+					dev->hw_pull_fn(dev->hw_pull_ctx, (uint32_t)dev->current_block_size_samples);
+				}
 				asio_device_process_buffer_with_ts(dev, index, ts);
 			}
 		}

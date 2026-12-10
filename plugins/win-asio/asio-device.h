@@ -109,6 +109,11 @@ struct asio_device {
 	struct obs_asio_bank *rust_bank;
 	struct obs_asio_pll *clock_pll;
 	volatile bool latencies_dirty;
+
+	/* Hardware-clock monitoring_mix_pull bridge (#6434). */
+	uint32_t (*hw_pull_fn)(void *ctx, uint32_t frames);
+	void *hw_pull_ctx;
+	bool hw_clock_acquired;
 };
 
 extern struct asio_device *current_asio_devices[MAX_NUM_ASIO_DEVICES];

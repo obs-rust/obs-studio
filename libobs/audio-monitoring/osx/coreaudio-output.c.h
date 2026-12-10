@@ -8,11 +8,11 @@ enum {
 struct audio_monitor {
 	obs_source_t *source;
 
-	/* Low-latency CoreAudio HAL IOProc path (#6353) */
+	/* Low-latency CoreAudio HAL IOProc path (#6353, #6434) */
 	bool use_hal;
 	AudioDeviceID hal_device_id;
 	AudioDeviceIOProcID hal_io_proc_id;
-	struct spsc_fifo hal_rings[MAX_AUDIO_CHANNELS];
+	struct obs_monitoring_mix_ring_handle *hal_rings[MAX_AUDIO_CHANNELS];
 	uint32_t hal_device_channels;
 
 	/* Legacy AudioQueue fallback path */
@@ -101,7 +101,7 @@ static OSStatus coreaudio_hal_io_proc(AudioObjectID inDevice, const AudioTimeSta
 						      ? COREAUDIO_HAL_SCRATCH_FRAMES
 						      : (frames - frame_off);
 			for (uint32_t c = 0; c < copy_ch; ++c) {
-				spsc_fifo_read(&monitor->hal_rings[c], scratch, (long)step);
+				obs_monitoring_mix_ring_read(monitor->hal_rings[c], scratch, step);
 				for (uint32_t f = 0; f < step; ++f) {
 					dst[(size_t)(frame_off + f) * dev_ch + c] = scratch[f];
 				}
@@ -127,7 +127,7 @@ static OSStatus coreaudio_hal_io_proc(AudioObjectID inDevice, const AudioTimeSta
 			memset(dst, 0, buf->mDataByteSize);
 			continue;
 		}
-		spsc_fifo_read(&monitor->hal_rings[b], dst, (long)frames);
+		obs_monitoring_mix_ring_read(monitor->hal_rings[b], dst, frames);
 	}
 	return noErr;
 }
@@ -153,7 +153,8 @@ static bool audio_monitor_init_hal(struct audio_monitor *monitor, const struct a
 
 	const uint32_t ch = monitor->channels > MAX_AUDIO_CHANNELS ? MAX_AUDIO_CHANNELS : monitor->channels;
 	for (uint32_t i = 0; i < ch; ++i) {
-		if (!spsc_fifo_init(&monitor->hal_rings[i], COREAUDIO_HAL_RING_CAPACITY_FRAMES))
+		monitor->hal_rings[i] = obs_monitoring_mix_ring_create(COREAUDIO_HAL_RING_CAPACITY_FRAMES);
+		if (!monitor->hal_rings[i])
 			goto fail;
 	}
 
@@ -194,7 +195,8 @@ fail:
 		monitor->resampler = NULL;
 	}
 	for (uint32_t i = 0; i < MAX_AUDIO_CHANNELS; ++i) {
-		spsc_fifo_free(&monitor->hal_rings[i]);
+		obs_monitoring_mix_ring_destroy(monitor->hal_rings[i]);
+		monitor->hal_rings[i] = NULL;
 	}
 	monitor->hal_device_id = kAudioObjectUnknown;
 	monitor->hal_io_proc_id = NULL;
@@ -236,7 +238,7 @@ static void on_audio_pause(void *data, calldata_t *calldata)
 	if (monitor->use_hal) {
 		const uint32_t ch = monitor->channels > MAX_AUDIO_CHANNELS ? MAX_AUDIO_CHANNELS : monitor->channels;
 		for (uint32_t i = 0; i < ch; ++i) {
-			spsc_fifo_clear(&monitor->hal_rings[i]);
+			obs_monitoring_mix_ring_clear(monitor->hal_rings[i]);
 		}
 		return;
 	}
@@ -283,7 +285,7 @@ static void on_audio_playback(void *param, obs_source_t *source, const struct au
 					plane[f] *= vol;
 				}
 			}
-			spsc_fifo_write(&monitor->hal_rings[c], plane, (long)resample_frames);
+			obs_monitoring_mix_ring_write(monitor->hal_rings[c], plane, resample_frames);
 		}
 		return;
 	}
