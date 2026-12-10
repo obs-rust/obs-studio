@@ -394,6 +394,17 @@ work list nor a `triage`-state filter shows: treat a draft with no
    upstream?", answer "a maintainer sends it to the OBS Project"
    (`obs-security-disclosure` step 2).
 
+8. **Embargo deadlines.** Every tick, list open issues labelled
+   `embargo-deadline` in `obs-rust/obs-security-upstream-review`
+   (`gh issue list -R obs-rust/obs-security-upstream-review -l embargo-deadline`).
+   The title starts with the due date. Once that date has passed, follow the
+   issue's checklist: check for an upstream reply asking for more time first,
+   then run the "Before publishing" checks and publish the advisories it
+   names (the maintainer approved publishing at the deadline when the
+   embargo was set), update `published_ids` on obs-rust.com, and close the
+   issue. If an advisory is still unfixed in obs-rust, ask the maintainer
+   before publishing it.
+
 Leave to the maintainer only:
 - a design choice between behaviours the policy doesn't settle (a "C rule or
   depth limit" choice on a preprocessor advisory was one);
