@@ -2,16 +2,16 @@
   "app": {
     "by_dir": {
       "frontend": 85313,
-      "libobs": 120521,
-      "plugins": 156769,
+      "libobs": 121264,
+      "plugins": 158360,
       "shared": 16002
     },
-    "percent": 20.08,
-    "ported_lines": 76013,
-    "total_lines": 378605
+    "percent": 20.26,
+    "ported_lines": 77173,
+    "total_lines": 380939
   },
-  "commit": "d3971f9e",
-  "date": "2026-12-09",
+  "commit": "3b65f5f0",
+  "date": "2026-12-10",
   "excluded": [
     "rust/obs-c-oracle/legacy/ (Tier 3 oracle copy of the original C)",
     "test/ and any tests/ or test/ directory (tests, not product code)",
@@ -29,9 +29,9 @@
     "all": {
       "areas": {
         "core": {
-          "percent": 54.97,
-          "ported_lines": 46924,
-          "total_lines": 85362
+          "percent": 54.74,
+          "ported_lines": 47135,
+          "total_lines": 86105
         },
         "graphics": {
           "percent": 74.89,
@@ -44,24 +44,24 @@
           "total_lines": 3469
         },
         "util": {
-          "percent": 90.51,
-          "ported_lines": 14281,
+          "percent": 96.52,
+          "ported_lines": 15230,
           "total_lines": 15779
         }
       },
-      "files": 1336,
-      "hybrid_lines": 44508,
-      "percent": 63.07,
-      "ported_lines": 76013,
-      "total_lines": 120521
+      "files": 1348,
+      "hybrid_lines": 44091,
+      "percent": 63.64,
+      "ported_lines": 77173,
+      "total_lines": 121264
     },
     "hosts": {
       "linux": {
         "areas": {
           "core": {
-            "percent": 56.73,
-            "ported_lines": 45571,
-            "total_lines": 80335
+            "percent": 56.7,
+            "ported_lines": 45782,
+            "total_lines": 80749
           },
           "graphics": {
             "percent": 75.43,
@@ -74,14 +74,14 @@
             "total_lines": 3469
           },
           "util": {
-            "percent": 92.38,
-            "ported_lines": 11508,
+            "percent": 100.0,
+            "ported_lines": 12457,
             "total_lines": 12457
           }
         },
-        "files": 1301,
-        "hybrid_lines": 40151,
-        "percent": 64.14,
+        "files": 1313,
+        "hybrid_lines": 39405,
+        "percent": 64.94,
         "ported_files": [
           "audio-monitoring/monitoring-mix-engine-reference.c.h",
           "audio-monitoring/null/null-audio-monitoring-reference.c.h",
@@ -234,6 +234,10 @@
           "obs-context-list.c.h",
           "obs-context-names.c.h",
           "obs-context-profiler-name-store.c.h",
+          "obs-context-setname-support.c.h",
+          "obs-context-setname.c.h",
+          "obs-context-setup-support.c.h",
+          "obs-context-setup.c.h",
           "obs-context-table-names-support.c.h",
           "obs-context-table-names.c.h",
           "obs-context-uuid.c.h",
@@ -327,6 +331,7 @@
           "obs-encoder-unbind-video.c.h",
           "obs-encoder-update-support.c.h",
           "obs-encoder-update.c.h",
+          "obs-encoder-video-tex-active-mix.c.h",
           "obs-encoder-video-tex-active.c.h",
           "obs-encoder-weak-refs.c.h",
           "obs-enter-leave-graphics.c.h",
@@ -383,6 +388,7 @@
           "obs-hotkey-update-atomic.c.h",
           "obs-hotkeys-background-status-changed.c.h",
           "obs-key-combination-host-posix.c.h",
+          "obs-load-effect.c.h",
           "obs-load-sources.c.h",
           "obs-main-render-callbacks.c.h",
           "obs-main-rendered-callbacks.c.h",
@@ -434,6 +440,7 @@
           "obs-nix-x11-hotkeys.c.h",
           "obs-nix-x11-input.c.h",
           "obs-nix-x11-keys.c.h",
+          "obs-object-data.c.h",
           "obs-object-id.c.h",
           "obs-object-queries.c.h",
           "obs-object-ref.c.h",
@@ -544,6 +551,7 @@
           "obs-raw-audio-add.c.h",
           "obs-raw-audio-remove.c.h",
           "obs-raw-video-callbacks.c.h",
+          "obs-raw-video-start-stop.c.h",
           "obs-registry-by-name.c.h",
           "obs-render-canvas-texture.c.h",
           "obs-reset-audio.c.h",
@@ -864,6 +872,7 @@
           "util/bitstream.c.h",
           "util/bmem.c.h",
           "util/buffered-file-serializer.c.h",
+          "util/cf-lexer.c.h",
           "util/cf-parser.c.h",
           "util/cf-tokenizer.c.h",
           "util/config-file.c.h",
@@ -896,15 +905,15 @@
           "util/threading-posix.c.h",
           "util/utf8.c.h"
         ],
-        "ported_lines": 71827,
-        "total_lines": 111978
+        "ported_lines": 72987,
+        "total_lines": 112392
       },
       "macos": {
         "areas": {
           "core": {
-            "percent": 56.52,
-            "ported_lines": 41971,
-            "total_lines": 74256
+            "percent": 56.28,
+            "ported_lines": 42182,
+            "total_lines": 74953
           },
           "graphics": {
             "percent": 75.43,
@@ -917,14 +926,14 @@
             "total_lines": 3469
           },
           "util": {
-            "percent": 92.33,
-            "ported_lines": 11429,
+            "percent": 100.0,
+            "ported_lines": 12378,
             "total_lines": 12378
           }
         },
-        "files": 1279,
-        "hybrid_lines": 37672,
-        "percent": 64.4,
+        "files": 1291,
+        "hybrid_lines": 37209,
+        "percent": 65.07,
         "ported_files": [
           "audio-monitoring/monitoring-mix-engine-reference.c.h",
           "audio-monitoring/osx/coreaudio-device-rules.c.h",
@@ -1076,6 +1085,10 @@
           "obs-context-list.c.h",
           "obs-context-names.c.h",
           "obs-context-profiler-name-store.c.h",
+          "obs-context-setname-support.c.h",
+          "obs-context-setname.c.h",
+          "obs-context-setup-support.c.h",
+          "obs-context-setup.c.h",
           "obs-context-table-names-support.c.h",
           "obs-context-table-names.c.h",
           "obs-context-uuid.c.h",
@@ -1169,6 +1182,7 @@
           "obs-encoder-unbind-video.c.h",
           "obs-encoder-update-support.c.h",
           "obs-encoder-update.c.h",
+          "obs-encoder-video-tex-active-mix.c.h",
           "obs-encoder-video-tex-active.c.h",
           "obs-encoder-weak-refs.c.h",
           "obs-enter-leave-graphics.c.h",
@@ -1224,6 +1238,7 @@
           "obs-hotkey-unregister.c.h",
           "obs-hotkey-update-atomic.c.h",
           "obs-hotkeys-background-status-changed.c.h",
+          "obs-load-effect.c.h",
           "obs-load-sources.c.h",
           "obs-main-render-callbacks.c.h",
           "obs-main-rendered-callbacks.c.h",
@@ -1262,6 +1277,7 @@
           "obs-module-type-queries.c.h",
           "obs-module-type-rules.c.h",
           "obs-nal.c.h",
+          "obs-object-data.c.h",
           "obs-object-id.c.h",
           "obs-object-queries.c.h",
           "obs-object-ref.c.h",
@@ -1372,6 +1388,7 @@
           "obs-raw-audio-add.c.h",
           "obs-raw-audio-remove.c.h",
           "obs-raw-video-callbacks.c.h",
+          "obs-raw-video-start-stop.c.h",
           "obs-registry-by-name.c.h",
           "obs-render-canvas-texture.c.h",
           "obs-reset-audio.c.h",
@@ -1692,6 +1709,7 @@
           "util/bitstream.c.h",
           "util/bmem.c.h",
           "util/buffered-file-serializer.c.h",
+          "util/cf-lexer.c.h",
           "util/cf-parser.c.h",
           "util/cf-tokenizer.c.h",
           "util/config-file.c.h",
@@ -1722,15 +1740,15 @@
           "util/threading-posix.c.h",
           "util/utf8.c.h"
         ],
-        "ported_lines": 68148,
-        "total_lines": 105820
+        "ported_lines": 69308,
+        "total_lines": 106517
       },
       "windows": {
         "areas": {
           "core": {
-            "percent": 56.52,
-            "ported_lines": 42912,
-            "total_lines": 75923
+            "percent": 56.49,
+            "ported_lines": 43123,
+            "total_lines": 76343
           },
           "graphics": {
             "percent": 74.96,
@@ -1743,14 +1761,14 @@
             "total_lines": 3469
           },
           "util": {
-            "percent": 88.57,
-            "ported_lines": 11606,
+            "percent": 95.81,
+            "ported_lines": 12555,
             "total_lines": 13104
           }
         },
-        "files": 1290,
-        "hybrid_lines": 39066,
-        "percent": 63.96,
+        "files": 1302,
+        "hybrid_lines": 38326,
+        "percent": 64.78,
         "ported_files": [
           "audio-monitoring/monitor-delay.c.h",
           "audio-monitoring/monitor-speaker-layout.c.h",
@@ -1904,6 +1922,10 @@
           "obs-context-list.c.h",
           "obs-context-names.c.h",
           "obs-context-profiler-name-store.c.h",
+          "obs-context-setname-support.c.h",
+          "obs-context-setname.c.h",
+          "obs-context-setup-support.c.h",
+          "obs-context-setup.c.h",
           "obs-context-table-names-support.c.h",
           "obs-context-table-names.c.h",
           "obs-context-uuid.c.h",
@@ -1997,6 +2019,7 @@
           "obs-encoder-unbind-video.c.h",
           "obs-encoder-update-support.c.h",
           "obs-encoder-update.c.h",
+          "obs-encoder-video-tex-active-mix.c.h",
           "obs-encoder-video-tex-active.c.h",
           "obs-encoder-weak-refs.c.h",
           "obs-enter-leave-graphics.c.h",
@@ -2052,6 +2075,7 @@
           "obs-hotkey-unregister.c.h",
           "obs-hotkey-update-atomic.c.h",
           "obs-hotkeys-background-status-changed.c.h",
+          "obs-load-effect.c.h",
           "obs-load-sources.c.h",
           "obs-main-render-callbacks.c.h",
           "obs-main-rendered-callbacks.c.h",
@@ -2090,6 +2114,7 @@
           "obs-module-type-queries.c.h",
           "obs-module-type-rules.c.h",
           "obs-nal.c.h",
+          "obs-object-data.c.h",
           "obs-object-id.c.h",
           "obs-object-queries.c.h",
           "obs-object-ref.c.h",
@@ -2200,6 +2225,7 @@
           "obs-raw-audio-add.c.h",
           "obs-raw-audio-remove.c.h",
           "obs-raw-video-callbacks.c.h",
+          "obs-raw-video-start-stop.c.h",
           "obs-registry-by-name.c.h",
           "obs-render-canvas-texture.c.h",
           "obs-reset-audio.c.h",
@@ -2524,6 +2550,7 @@
           "util/bitstream.c.h",
           "util/bmem.c.h",
           "util/buffered-file-serializer.c.h",
+          "util/cf-lexer.c.h",
           "util/cf-parser.c.h",
           "util/cf-tokenizer.c.h",
           "util/config-file.c.h",
@@ -2555,12 +2582,12 @@
           "util/utf8.c.h",
           "util/windows/window-match.c.h"
         ],
-        "ported_lines": 69326,
-        "total_lines": 108392
+        "ported_lines": 70486,
+        "total_lines": 108812
       }
     }
   },
   "rust": {
-    "lines": 298933
+    "lines": 303444
   }
 }
