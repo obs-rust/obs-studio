@@ -1,0 +1,5 @@
+# obs-source-skip-video-filter.c.h (#5605): the two draws the skip routes
+# reach through wrappers, moved here out of obs-source.c.h. Declared without
+# EXPORT, so the shims stay hidden.
+obs_source_skip_video_filter_main_render
+obs_source_skip_video_filter_async_video

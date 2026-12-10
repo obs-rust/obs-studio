@@ -1,6 +1,11 @@
 //! C ABI of `obs_source_skip_video_filter()` (`obs.h`, `EXPORT`, in
 //! `libobs/cmake/rust-exports.d`). Every read and draw stays behind the
 //! adapters of `obs-source-skip-video-filter-fields.c.h`.
+//!
+//! The two draws `obs-source-skip-video-filter.c.h` reached through hidden
+//! wrappers of `obs-source.c.h` are forwarded here under the same hidden
+//! names (`libobs/cmake/rust-hidden.d`), so the C reference and the hybrid
+//! keep the one definition the adapters call.
 use crate::skip_video_filter::{Skip, skip_video_filter};
 use core::ffi::{c_char, c_int, c_void};
 use core::ptr::NonNull;
@@ -17,6 +22,8 @@ unsafe extern "C" {
     fn obs_source_skip_video_filter_draw_async(target: *mut c_void);
     fn obs_source_skip_video_filter_draw_target(target: *mut c_void);
     fn blog(level: c_int, format: *const c_char, ...);
+    fn obs_source_video_render_main_render(source: *mut c_void);
+    fn obs_source_render_async_video(source: *mut c_void);
 }
 
 /// `LOG_DEBUG`.
@@ -109,4 +116,28 @@ impl Skip for Libobs {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn obs_source_skip_video_filter(filter: *mut c_void) {
     skip_video_filter(&mut Libobs, Source::new(filter));
+}
+
+/// `obs_source_skip_video_filter_main_render()`: `obs-source.c.h`'s hidden
+/// wrapper of `obs_source_video_render_main_render()`, which the C
+/// reference defines and the hybrid takes from here.
+///
+/// # Safety
+/// `source` is a live source, on the graphics thread, as the C passed it.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn obs_source_skip_video_filter_main_render(source: *mut c_void) {
+    // SAFETY: the caller's live source.
+    unsafe { obs_source_video_render_main_render(source) }
+}
+
+/// `obs_source_skip_video_filter_async_video()`:
+/// `obs-source.c.h`'s hidden wrapper of `obs_source_render_async_video()`,
+/// which the C reference defines and the hybrid takes from here.
+///
+/// # Safety
+/// `source` is a live source, on the graphics thread, as the C passed it.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn obs_source_skip_video_filter_async_video(source: *mut c_void) {
+    // SAFETY: the caller's live source.
+    unsafe { obs_source_render_async_video(source) }
 }

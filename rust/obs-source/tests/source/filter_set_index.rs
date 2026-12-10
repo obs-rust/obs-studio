@@ -86,9 +86,6 @@ impl FilterChain for Model {
         self.push(Event::At(index));
         self.list.borrow()[index]
     }
-    fn flags(&self, _filter: usize) -> u32 {
-        panic!("set_index reads no flags");
-    }
     fn move_filter(&self, from: usize, to: usize) {
         assert!(self.locked.get());
         self.push(Event::Move(from, to));
@@ -122,6 +119,26 @@ fn moved(count: usize, idx: usize, index: usize) -> Vec<usize> {
     let filter = list.remove(idx);
     list.insert(index, filter);
     list
+}
+
+/// The events of the retarget: each step reads the count twice, the next
+/// filter before the one it writes, which targets the filter after it — the
+/// last one the source — and a final read ends the loop.
+fn retarget_events(list: &[usize]) -> Vec<Event> {
+    let mut events = Vec::new();
+    for (i, filter) in list.iter().enumerate() {
+        events.extend([Event::Count, Event::Count]);
+        let next = match list.get(i + 1) {
+            Some(next) => {
+                events.push(Event::At(i + 1));
+                Some(*next)
+            }
+            None => None,
+        };
+        events.extend([Event::At(i), Event::Target(*filter, next)]);
+    }
+    events.push(Event::Count);
+    events
 }
 
 #[test]
@@ -159,12 +176,13 @@ fn an_unlisted_filter_moves_nothing() {
         model.assert_untargeted();
         assert_eq!(model.signals(), 0);
         assert!(!model.locked.get());
-        // The whole list was looked in, under the lock.
+        // The whole list was looked in, under the lock: the count before
+        // every entry, and one more to end the walk.
         let mut events = vec![Event::Lock];
         for at in 0..count {
-            events.push(Event::At(at));
+            events.extend([Event::Count, Event::At(at)]);
         }
-        events.push(Event::Unlock);
+        events.extend([Event::Count, Event::Unlock]);
         assert_eq!(model.events(), events);
     }
 }
@@ -181,9 +199,11 @@ fn a_listed_filter_moves_to_the_index_given() {
                 // `reorder_filters` signalled once.
                 let mut events = vec![Event::Lock];
                 for at in 0..=idx {
-                    events.push(Event::At(at));
+                    events.extend([Event::Count, Event::At(at)]);
                 }
-                events.extend([Event::Move(idx, index), Event::Unlock, Event::Signal]);
+                events.push(Event::Move(idx, index));
+                events.extend(retarget_events(&moved(count, idx, index)));
+                events.extend([Event::Unlock, Event::Signal]);
                 assert_eq!(model.events(), events);
                 assert_eq!(model.list(), moved(count, idx, index));
                 model.assert_retargeted();

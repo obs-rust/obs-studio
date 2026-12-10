@@ -52,3 +52,15 @@ static bool obs_source_hotkey_monitor_off(void *data, obs_hotkey_pair_id id, obs
 	return obs_source_mute_monitor_hotkey_dispatch(data, true, false, pressed, mute_monitor_hotkey_monitored,
 						       mute_monitor_hotkey_set_monitored);
 }
+
+/* obs-source.c.h's hidden getter (no EXPORT) for this file's callbacks, so
+ * obs_source_init_audio_hotkeys() and its fields adapter pick a pair by
+ * name. Moved here from obs-source.c.h, which only the C reference
+ * compiles now. */
+obs_hotkey_active_func obs_source_audio_hotkeys_pair_func(bool monitor, bool on);
+obs_hotkey_active_func obs_source_audio_hotkeys_pair_func(bool monitor, bool on)
+{
+	if (monitor)
+		return on ? obs_source_hotkey_monitor_on : obs_source_hotkey_monitor_off;
+	return on ? obs_source_hotkey_mute : obs_source_hotkey_unmute;
+}

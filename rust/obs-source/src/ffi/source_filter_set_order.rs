@@ -1,7 +1,7 @@
 //! `obs_source_filter_set_order()`; the filter list, the flags, the
 //! targets and the signal stay behind the field adapters of
 //! `obs-source-filter-set-order-fields.c.h`.
-use crate::filter_set_order::{FilterChain, set_order};
+use crate::filter_set_order::{FilterChain, FilterFlags, set_order};
 use core::ffi::{CStr, c_char, c_int, c_void};
 use core::ptr::NonNull;
 
@@ -37,11 +37,6 @@ impl FilterChain for Live {
         // filter_mutex, the original C's contract for the array.
         unsafe { obs_source_filter_set_order_at(self.source.as_ptr(), index) }
     }
-    fn flags(&self, filter: *mut c_void) -> u32 {
-        // SAFETY: the caller's filter (found in the list before any read) or
-        // an entry of the list, live filters under the original contract.
-        unsafe { obs_source_filter_set_order_flags(filter) }
-    }
     fn move_filter(&self, from: usize, to: usize) {
         // SAFETY: both indexes are below the count, under the held lock.
         unsafe { obs_source_filter_set_order_move(self.source.as_ptr(), from, to) }
@@ -58,6 +53,14 @@ impl FilterChain for Live {
     fn signal(&self) {
         // SAFETY: a live source with its signal handler, after the unlock.
         unsafe { obs_source_filter_set_order_signal(self.source.as_ptr()) }
+    }
+}
+
+impl FilterFlags for Live {
+    fn flags(&self, filter: *mut c_void) -> u32 {
+        // SAFETY: the caller's filter (found in the list before any read) or
+        // an entry of the list, live filters under the original contract.
+        unsafe { obs_source_filter_set_order_flags(filter) }
     }
 }
 

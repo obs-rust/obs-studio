@@ -24,13 +24,17 @@ use core::ffi::CStr;
 
 /// The public function named in the NULL diagnostics.
 pub const SET_ORDER_FUNCTION: &CStr = c"obs_source_filter_set_order";
+/// The public function named in the NULL diagnostics of the absolute-index
+/// move.
+pub const SET_INDEX_FUNCTION: &CStr = c"obs_source_filter_set_index";
 /// The parameter a NULL source is logged as.
 pub const SOURCE_PARAMETER: &CStr = c"source";
 /// The parameter a NULL filter is logged as.
 pub const FILTER_PARAMETER: &CStr = c"filter";
 
-/// What the move does with a live source's filter list, in the order it
-/// asks.
+/// What the filter list moves do with a live source's filter list, in the
+/// order they ask. The absolute-index move ([`set_index()`]) asks for no
+/// more than this.
 pub trait FilterChain {
     /// A filter handle, compared by identity.
     type Filter: Copy + PartialEq;
@@ -40,8 +44,6 @@ pub trait FilterChain {
     fn count(&self) -> usize;
     /// `filters.array[index]`, read now; `index` is below [`Self::count`].
     fn filter(&self, index: usize) -> Self::Filter;
-    /// `filter->info.output_flags`, read now.
-    fn flags(&self, filter: Self::Filter) -> u32;
     /// `da_move_item(filters, from, to)`; both are below [`Self::count`].
     fn move_filter(&self, from: usize, to: usize);
     /// `filter->filter_target = target`, the source for `None`.
@@ -52,13 +54,20 @@ pub trait FilterChain {
     fn signal(&self);
 }
 
+/// What the directed move reads on top of [`FilterChain`]: the walk to the
+/// next filter of the same kind needs the filters' output flags.
+pub trait FilterFlags: FilterChain {
+    /// `filter->info.output_flags`, read now.
+    fn flags(&self, filter: Self::Filter) -> u32;
+}
+
 /// `None` is a NULL source, logged as ([`SET_ORDER_FUNCTION`],
 /// [`SOURCE_PARAMETER`]); then a `None` filter is logged as
 /// ([`SET_ORDER_FUNCTION`], [`FILTER_PARAMETER`]). Otherwise, under the
 /// lock, the filter is looked up and moved as `movement` says, every filter
 /// retargeted after a move, and `reorder_filters` signalled after the
 /// unlock, only when it moved.
-pub fn set_order<C: FilterChain>(
+pub fn set_order<C: FilterFlags>(
     source: Option<&C>,
     filter: Option<C::Filter>,
     movement: i32,
@@ -80,9 +89,53 @@ pub fn set_order<C: FilterChain>(
     }
 }
 
+/// `None` is a NULL source, logged as ([`SET_INDEX_FUNCTION`],
+/// [`SOURCE_PARAMETER`]); then a `None` filter is logged as
+/// ([`SET_INDEX_FUNCTION`], [`FILTER_PARAMETER`]). Otherwise, under the
+/// lock, the filter is looked up and moved to `index` — an absolute
+/// position, unlike [`set_order()`]'s movement — every filter retargeted,
+/// and `reorder_filters` signalled after the unlock whenever the filter was
+/// found, even when `index` is the one it already had.
+///
+/// `index` is not checked against the count, as `da_move_item()` did not
+/// check it: a caller outside the list is as much undefined behaviour as it
+/// was in C.
+pub fn set_index<C: FilterChain>(
+    source: Option<&C>,
+    filter: Option<C::Filter>,
+    index: usize,
+    log: impl FnOnce(&'static CStr, &'static CStr),
+) {
+    let Some(source) = source else {
+        log(SET_INDEX_FUNCTION, SOURCE_PARAMETER);
+        return;
+    };
+    let Some(filter) = filter else {
+        log(SET_INDEX_FUNCTION, FILTER_PARAMETER);
+        return;
+    };
+    source.lock();
+    let moved = set_filter_index(source, filter, index);
+    source.unlock();
+    if moved {
+        source.signal();
+    }
+}
+
+/// `set_filter_index()`: whether the filter was found (and moved and every
+/// filter retargeted).
+fn set_filter_index<C: FilterChain>(source: &C, filter: C::Filter, index: usize) -> bool {
+    let Some(idx) = find(source, filter) else {
+        return false;
+    };
+    source.move_filter(idx, index);
+    retarget(source);
+    true
+}
+
 /// `move_filter_dir()`: whether the filter moved (and every filter was
 /// retargeted).
-fn move_filter_dir<C: FilterChain>(source: &C, filter: C::Filter, movement: i32) -> bool {
+fn move_filter_dir<C: FilterFlags>(source: &C, filter: C::Filter, movement: i32) -> bool {
     let Some(idx) = find(source, filter) else {
         return false;
     };
@@ -122,7 +175,7 @@ fn find<C: FilterChain>(source: &C, filter: C::Filter) -> Option<usize> {
 /// `find_next_filter()` (`up`) and `find_prev_filter()`: from `idx`, the
 /// nearest filter of the same kind as `filter`, which is read again at every
 /// step, as the C's recursion did.
-fn walk<C: FilterChain>(source: &C, filter: C::Filter, idx: usize, up: bool) -> Option<usize> {
+fn walk<C: FilterFlags>(source: &C, filter: C::Filter, idx: usize, up: bool) -> Option<usize> {
     let mut cur = idx;
     loop {
         let cur_flags = source.flags(filter);
