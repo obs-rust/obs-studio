@@ -1,5 +1,20 @@
 #include "frontend/build/frontend-dialogs.pch.hpp"
 
+namespace {
+bool PopulateVCamPropertyCombo(obs_properties_t *props, const char *propName, QComboBox *combo)
+{
+	obs_property_t *p = props ? obs_properties_get(props, propName) : nullptr;
+	if (!p) {
+		return false;
+	}
+	for (size_t i = 0; i < obs_property_list_item_count(p); i++) {
+		combo->addItem(QT_UTF8(obs_property_list_item_name(p, i)),
+			       QT_UTF8(obs_property_list_item_string(p, i)));
+	}
+	return true;
+}
+} // namespace
+
 OBSBasicVCamConfig::OBSBasicVCamConfig(const VCamConfig &_config, bool _vcamActive, QWidget *parent)
 	: config(_config),
 	  vcamActive(_vcamActive),
@@ -36,23 +51,10 @@ OBSBasicVCamConfig::OBSBasicVCamConfig(const VCamConfig &_config, bool _vcamActi
 	connect(ui->audioTrack, &QComboBox::currentIndexChanged, this, &OBSBasicVCamConfig::AudioChanged);
 
 	/* An output that renders to a device or supports backend selection lists them (#3183, #6436). */
-	bool hasDevices = false;
-	bool hasBackends = false;
-	if (obs_properties_t *props = obs_get_output_properties(VIRTUAL_CAM_ID)) {
-		if (obs_property_t *p = obs_properties_get(props, "audio_device")) {
-			for (size_t i = 0; i < obs_property_list_item_count(p); i++) {
-				ui->audioDevice->addItem(QT_UTF8(obs_property_list_item_name(p, i)),
-							 QT_UTF8(obs_property_list_item_string(p, i)));
-			}
-			hasDevices = true;
-		}
-		if (obs_property_t *p = obs_properties_get(props, "audio_backend")) {
-			for (size_t i = 0; i < obs_property_list_item_count(p); i++) {
-				ui->audioBackend->addItem(QT_UTF8(obs_property_list_item_name(p, i)),
-							  QT_UTF8(obs_property_list_item_string(p, i)));
-			}
-			hasBackends = true;
-		}
+	obs_properties_t *props = obs_get_output_properties(VIRTUAL_CAM_ID);
+	const bool hasDevices = PopulateVCamPropertyCombo(props, "audio_device", ui->audioDevice);
+	const bool hasBackends = PopulateVCamPropertyCombo(props, "audio_backend", ui->audioBackend);
+	if (props) {
 		obs_properties_destroy(props);
 	}
 	int saved = ui->audioDevice->findData(QT_UTF8(config.audio.device.c_str()));

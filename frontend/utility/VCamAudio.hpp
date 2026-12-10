@@ -66,35 +66,31 @@ inline VCamAudioOutputSettings VCamAudioToOutput(const VCamAudioConfig &config)
 		VCamAudioBackendFromSaved(config.backend)};
 }
 
-inline VCamAudioResolvedBackend VCamAudioResolveBackend(const std::string &configured,
-							const VCamAudioPlatformCaps &caps)
+inline VCamAudioResolvedBackend VCamAudioResolveOverrideBackend(const std::string &norm)
 {
-	const std::string norm = VCamAudioBackendFromSaved(configured);
-	if (norm != "auto") {
-		if (norm == "wasapi_low_latency") {
-			return {norm, "override", norm, "WASAPI Low-Latency (IAudioClient3 + Event)"};
+	struct OverrideEntry {
+		const char *id;
+		const char *label;
+	};
+	static constexpr OverrideEntry kOverrides[] = {
+		{"wasapi_low_latency", "WASAPI Low-Latency (IAudioClient3 + Event)"},
+		{"asio", "ASIO (Pro Audio / Virtual Cable)"},
+		{"wasapi_legacy", "WASAPI Legacy (100 ms Shared)"},
+		{"pipewire", "PipeWire Native (RT Zero-Copy)"},
+		{"pulseaudio_legacy", "PulseAudio (Legacy pipe-source)"},
+		{"coreaudio_128", "CoreAudio HAL (Low-Latency 128f)"},
+		{"coreaudio_512", "CoreAudio HAL (Legacy 512f)"},
+	};
+	for (const auto &entry : kOverrides) {
+		if (norm == entry.id) {
+			return {norm, "override", norm, entry.label};
 		}
-		if (norm == "asio") {
-			return {norm, "override", norm, "ASIO (Pro Audio / Virtual Cable)"};
-		}
-		if (norm == "wasapi_legacy") {
-			return {norm, "override", norm, "WASAPI Legacy (100 ms Shared)"};
-		}
-		if (norm == "pipewire") {
-			return {norm, "override", norm, "PipeWire Native (RT Zero-Copy)"};
-		}
-		if (norm == "pulseaudio_legacy") {
-			return {norm, "override", norm, "PulseAudio (Legacy pipe-source)"};
-		}
-		if (norm == "coreaudio_128") {
-			return {norm, "override", norm, "CoreAudio HAL (Low-Latency 128f)"};
-		}
-		if (norm == "coreaudio_512") {
-			return {norm, "override", norm, "CoreAudio HAL (Legacy 512f)"};
-		}
-		return {norm, "override", norm, norm};
 	}
+	return {norm, "override", norm, norm};
+}
 
+inline VCamAudioResolvedBackend VCamAudioResolveAutoBackend(const VCamAudioPlatformCaps &caps)
+{
 	if (caps.hasPipewire) {
 		return {"auto", "auto", "pipewire", "Auto (PipeWire Native)"};
 	}
@@ -111,6 +107,16 @@ inline VCamAudioResolvedBackend VCamAudioResolveBackend(const std::string &confi
 		return {"auto", "auto", "wasapi_low_latency", "Auto (WASAPI Low-Latency)"};
 	}
 	return {"auto", "auto", "wasapi_legacy", "Auto (WASAPI Legacy)"};
+}
+
+inline VCamAudioResolvedBackend VCamAudioResolveBackend(const std::string &configured,
+							const VCamAudioPlatformCaps &caps)
+{
+	const std::string norm = VCamAudioBackendFromSaved(configured);
+	if (norm != "auto") {
+		return VCamAudioResolveOverrideBackend(norm);
+	}
+	return VCamAudioResolveAutoBackend(caps);
 }
 
 /* Whether to tell the user that the Virtual Camera started without its
