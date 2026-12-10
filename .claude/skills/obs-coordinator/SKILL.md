@@ -364,18 +364,16 @@ no comment at all (2026-10-28), which neither the
 work list nor a `triage`-state filter shows: treat a draft with no
 `## Maintainer triage` section and no comment of yours as untriaged.
 
-1. **Tier.** Apply the two tiers in
-   [SECURITY.md](../../../SECURITY.md#two-tiers). Who can reach the bug? A
-   file someone else made (a theme, a scene collection, a profile, a
-   shader) counts as remote input. If only trusted local input can reach
-   it, list it for the maintainer to move to a public issue; don't post
-   its details yourself.
-2. **Severity.** Use the reporter's CVSS if it fits, otherwise judge it:
-   - **high:** memory safety reachable from the network, or a credential
-     leak to the network;
-   - **medium:** memory safety or a crash from a file the user installed,
-     or a credential leak to other local users;
-   - **low:** undefined behaviour or an over-read with no clear impact.
+1. **Tier.** Apply [SECURITY.md](../../../SECURITY.md#two-tiers): can an anonymous party on the network exploit it with no prior privileged access (plain-text credentials over the internet, TLS that does not verify, an unauthenticated network endpoint, a remote server or web page running code or reading local files)?
+   A file the user chose to open, an authenticated obs-websocket client,
+   another local user, a plugin or script, or repo/CI write access is
+   privileged access, not remote. If it fails the bar, close the advisory
+   yourself (`PATCH state: closed`) and file its content as a public bug
+   issue (`bug: <component>: <symptom>`, label `security`); tell the reporter
+   on the advisory. This is the expected outcome for most reports.
+2. **Severity** (real advisories only): **high** for remote code execution
+   or a credential leak to the network, **medium** for a remote crash or
+   local-file read by a remote page, **low** otherwise.
 3. **Accept.** PATCH the advisory with `state: draft` and the severity.
    Append a `## Maintainer triage (<date>)` section to the description:
    the tier, the severity, where the fix goes, and the publishing checks.
@@ -399,7 +397,6 @@ work list nor a `triage`-state filter shows: treat a draft with no
 Leave to the maintainer only:
 - a design choice between behaviours the policy doesn't settle (a "C rule or
   depth limit" choice on a preprocessor advisory was one);
-- moving an advisory to public;
 - cutting, publishing or sending a disclosure archive, agreeing a
   publication date with upstream, and requesting a CVE.
 
