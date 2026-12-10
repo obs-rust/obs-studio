@@ -21,19 +21,6 @@ extern char *find_libobs_data_file(const char *file);
 
 static void obs_free_render_textures(struct obs_core_video_mix *video);
 
-static inline void make_video_info(struct video_output_info *vi, struct obs_video_info *ovi)
-{
-	vi->name = "video";
-	vi->format = ovi->output_format;
-	vi->fps_num = ovi->fps_num;
-	vi->fps_den = ovi->fps_den;
-	vi->width = ovi->output_width;
-	vi->height = ovi->output_height;
-	vi->range = ovi->range;
-	vi->colorspace = ovi->colorspace;
-	vi->cache_size = 6;
-}
-
 static inline struct obs_video_output_plan video_mix_plan(const struct video_output_info *info)
 {
 	return obs_video_output_plan(info->format, info->colorspace, info->width, info->height);
@@ -351,27 +338,6 @@ static int obs_init_graphics(struct obs_video_info *ovi)
 	profile_end(obs_init_graphics_name);
 
 	return success ? OBS_VIDEO_SUCCESS : OBS_VIDEO_FAIL;
-}
-
-static inline void set_video_matrix(struct obs_core_video_mix *video, struct video_output_info *info)
-{
-	struct matrix4 mat;
-	struct vec4 r_row;
-
-	if (format_is_yuv(info->format)) {
-		video_format_get_parameters_for_format(info->colorspace, info->range, info->format, (float *)&mat, NULL,
-						       NULL);
-		matrix4_inv(&mat, &mat);
-
-		/* swap R and G */
-		r_row = mat.x;
-		mat.x = mat.y;
-		mat.y = r_row;
-	} else {
-		matrix4_identity(&mat);
-	}
-
-	memcpy(video->color_matrix, &mat, sizeof(float) * 16);
 }
 
 static int obs_init_video_mix(struct obs_video_info *ovi, struct obs_core_video_mix *video)
