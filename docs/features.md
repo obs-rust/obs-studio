@@ -459,6 +459,18 @@ not get a line.
   [#6360](https://github.com/obs-rust/obs-studio/pull/6360),
   [#6377](https://github.com/obs-rust/obs-studio/pull/6377).
 
+- **`Auto (<resolved>)` Audio Backend selector with Legacy overrides.**
+  Settings → Audio → Audio Backend defaults to `"auto"` (migrating saved
+  `"default"` profiles seamlessly), automatically ranking the lowest-latency
+  usable backend on each OS (`Auto (PipeWire)` on Linux when PipeWire is
+  reachable, `Auto (WASAPI Low-Latency)` on Windows, `Auto (CoreAudio HAL)` on
+  macOS) while offering explicit `ASIO (Low-Latency)` and `Legacy` fallback
+  overrides (`WASAPI (Legacy Shared)`, `ALSA (Legacy RW)`, `PulseAudio
+  (Legacy)`, `CoreAudio (Legacy AudioQueue)`) and reporting `configured`,
+  `mode`, `resolved_backend`, and `legacy_mode` in Stats, Performance, and
+  `get_audio_backend_info`. *Windows, Linux, macOS*, pending merge. Issue
+  [#6438](https://github.com/obs-rust/obs-studio/issues/6438).
+
 ### Scenes and UI
 
 - **Native Portrait (9:16 mobile) + Landscape (16:9 desktop) companion canvas and simultaneous recording.** View → Docks → Portrait / Landscape Canvas provides a built-in companion `obs_canvas_t` that automatically pairs a vertical 9:16 mobile canvas with a horizontal 16:9 desktop canvas (or vice versa), mirrors the active Program scene with Fill (center-crop) or Fit (letterbox) scaling without double-mixing audio, exposes the companion canvas to Enhanced Broadcasting / Multitrack Video, and can simultaneously record `<name>_portrait.<ext>` (or `<name>_landscape.<ext>`) in lockstep with main recording (including pause/unpause and auto-remux). *All*, pending merge. Issue [#6368](https://github.com/obs-rust/obs-studio/issues/6368).

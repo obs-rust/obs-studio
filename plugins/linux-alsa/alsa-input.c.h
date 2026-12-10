@@ -35,6 +35,7 @@ struct alsa_data {
 
 	/* user settings */
 	char *device;
+	bool legacy_rw;
 
 	/* pthread */
 	pthread_t listen_thread;
@@ -201,8 +202,9 @@ void alsa_update(void *vptr, obs_data_t *settings)
 		device = obs_data_get_string(settings, "custom_pcm");
 
 	rate = (uint32_t)obs_data_get_int(settings, "rate");
+	const bool legacy_rw = obs_data_get_bool(settings, "legacy_rw");
 
-	if (strcmp(data->device, device) != 0 || data->rate != rate) {
+	if (strcmp(data->device, device) != 0 || data->rate != rate || data->legacy_rw != legacy_rw) {
 		/* The capture and reopen threads read the device and the rate:
 		 * stop both before either changes (#2924). */
 		_alsa_stop_reopen(data);
@@ -213,6 +215,7 @@ void alsa_update(void *vptr, obs_data_t *settings)
 			data->device = bstrdup(device);
 		}
 		data->rate = rate;
+		data->legacy_rw = legacy_rw;
 		reset = true;
 	}
 
@@ -236,6 +239,7 @@ void alsa_get_defaults(obs_data_t *settings)
 	obs_data_set_default_string(settings, "device_id", "default");
 	obs_data_set_default_string(settings, "custom_pcm", "default");
 	obs_data_set_default_int(settings, "rate", 44100);
+	obs_data_set_default_bool(settings, "legacy_rw", false);
 }
 
 static bool alsa_devices_changed(obs_properties_t *props, obs_property_t *p, obs_data_t *settings)
@@ -449,7 +453,7 @@ bool _alsa_configure(struct alsa_data *data)
 		return false;
 	}
 
-	const bool allow_mmap = (snd_pcm_type(data->handle) != SND_PCM_TYPE_NULL);
+	const bool allow_mmap = !data->legacy_rw && (snd_pcm_type(data->handle) != SND_PCM_TYPE_NULL);
 	static const snd_pcm_access_t accesses[3] = {
 		SND_PCM_ACCESS_MMAP_INTERLEAVED,
 		SND_PCM_ACCESS_MMAP_NONINTERLEAVED,
