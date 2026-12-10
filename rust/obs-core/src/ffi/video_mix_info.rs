@@ -7,7 +7,9 @@
 use core::ffi::{c_char, c_int, c_void};
 
 pub use obs_media_io::ffi::video_io::video_output_info as OutputInfo;
-use obs_media_io::video_io::{video_colorspace_from_c, video_format_from_c, video_range_type_from_c};
+use obs_media_io::video_io::{
+    video_colorspace_from_c, video_format_from_c, video_range_type_from_c,
+};
 
 use crate::video_mix_info::{VideoSettings, color_matrix, video_info};
 
@@ -92,7 +94,11 @@ pub unsafe extern "C" fn make_video_info(vi: *mut OutputInfo, ovi: *mut obs_vide
 ///
 /// # Safety
 /// `video` is a live mix for `calls` and `info` is readable.
-pub unsafe fn set_video_matrix_with<M: MixMatrix>(calls: &mut M, video: *mut Mix, info: *const OutputInfo) {
+pub unsafe fn set_video_matrix_with<M: MixMatrix>(
+    calls: &mut M,
+    video: *mut Mix,
+    info: *const OutputInfo,
+) {
     // SAFETY: the caller guarantees `info` is readable.
     let info = unsafe { &*info };
     let matrix = color_matrix(

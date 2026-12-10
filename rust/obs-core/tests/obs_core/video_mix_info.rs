@@ -6,7 +6,9 @@ use core::ptr;
 use obs_core::ffi::video_mix_info::{
     MixMatrix, OutputInfo, make_video_info, obs_video_info, set_video_matrix_with,
 };
-use obs_core::video_mix_info::{CACHE_SIZE, OutputInfo as Info, VideoSettings, color_matrix, video_info};
+use obs_core::video_mix_info::{
+    CACHE_SIZE, OutputInfo as Info, VideoSettings, color_matrix, video_info,
+};
 use obs_graphics::matrix4::Matrix4;
 use obs_graphics::vec4::Vec4;
 use obs_media_io::video_io::{VideoColorspace, VideoFormat, VideoRangeType, format_is_yuv};
@@ -65,14 +67,27 @@ fn every_format_colorspace_and_range_stores_the_swapped_inverse_or_identity() {
 
 #[test]
 fn rgb_formats_store_the_identity() {
-    for format in [VideoFormat::None, VideoFormat::Rgba, VideoFormat::Bgra, VideoFormat::Bgrx, VideoFormat::Y800] {
+    for format in [
+        VideoFormat::None,
+        VideoFormat::Rgba,
+        VideoFormat::Bgra,
+        VideoFormat::Bgrx,
+        VideoFormat::Y800,
+    ] {
         assert!(!format_is_yuv(format));
         for cs in VideoColorspace::ALL {
-            assert_eq!(color_matrix(Some(format), Some(cs), Some(VideoRangeType::Full)), IDENTITY);
+            assert_eq!(
+                color_matrix(Some(format), Some(cs), Some(VideoRangeType::Full)),
+                IDENTITY
+            );
         }
     }
     assert_eq!(
-        color_matrix(None, Some(VideoColorspace::Cs709), Some(VideoRangeType::Partial)),
+        color_matrix(
+            None,
+            Some(VideoColorspace::Cs709),
+            Some(VideoRangeType::Partial)
+        ),
         IDENTITY
     );
 }
@@ -84,12 +99,14 @@ fn nv12_709_partial_swaps_the_first_two_rows_of_the_inverse() {
         Some(VideoColorspace::Cs709),
         Some(VideoRangeType::Partial),
     );
-    let params = rows(&parameters_for_format(
-        VideoColorspace::Cs709,
-        VideoRangeType::Partial,
-        VideoFormat::Nv12,
-    )
-    .matrix);
+    let params = rows(
+        &parameters_for_format(
+            VideoColorspace::Cs709,
+            VideoRangeType::Partial,
+            VideoFormat::Nv12,
+        )
+        .matrix,
+    );
     let inv = params.try_inv().unwrap();
     assert_eq!(&m[0..4], &[inv.y.x, inv.y.y, inv.y.z, inv.y.w]);
     assert_eq!(&m[4..8], &[inv.x.x, inv.x.y, inv.x.z, inv.x.w]);
@@ -102,8 +119,16 @@ fn nv12_709_partial_swaps_the_first_two_rows_of_the_inverse() {
 fn an_unknown_range_reads_as_partial() {
     for format in VideoFormat::ALL {
         assert_eq!(
-            bits(&color_matrix(Some(format), Some(VideoColorspace::Cs601), None)),
-            bits(&expected(format, VideoColorspace::Cs601, VideoRangeType::Partial))
+            bits(&color_matrix(
+                Some(format),
+                Some(VideoColorspace::Cs601),
+                None
+            )),
+            bits(&expected(
+                format,
+                VideoColorspace::Cs601,
+                VideoRangeType::Partial
+            ))
         );
     }
 }
@@ -211,6 +236,10 @@ fn set_video_matrix_asks_for_the_mix_field_once_and_stores_sixteen_floats() {
     assert_eq!(slot.1, 1);
     assert_eq!(
         bits(&slot.0),
-        bits(&expected(VideoFormat::P010, VideoColorspace::Cs2100Pq, VideoRangeType::Partial))
+        bits(&expected(
+            VideoFormat::P010,
+            VideoColorspace::Cs2100Pq,
+            VideoRangeType::Partial
+        ))
     );
 }

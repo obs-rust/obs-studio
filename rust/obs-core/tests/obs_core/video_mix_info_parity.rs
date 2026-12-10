@@ -55,7 +55,16 @@ fn info(format: c_int, colorspace: c_int, range: c_int) -> OutputInfo {
 
 /// Every field but the name (compared by text).
 fn fields(i: &OutputInfo) -> (c_int, u32, u32, u32, u32, usize, c_int, c_int) {
-    (i.format, i.fps_num, i.fps_den, i.width, i.height, i.cache_size, i.colorspace, i.range)
+    (
+        i.format,
+        i.fps_num,
+        i.fps_den,
+        i.width,
+        i.height,
+        i.cache_size,
+        i.colorspace,
+        i.range,
+    )
 }
 
 fn matrix(index: usize) -> [u32; 16] {
@@ -66,7 +75,12 @@ fn matrix(index: usize) -> [u32; 16] {
 }
 
 /// Runs the original on fixture mix 0 and `rust` on fixture mix 1.
-fn check_matrix(format: c_int, colorspace: c_int, range: c_int, rust: unsafe fn(*mut Mix, *mut OutputInfo)) {
+fn check_matrix(
+    format: c_int,
+    colorspace: c_int,
+    range: c_int,
+    rust: unsafe fn(*mut Mix, *mut OutputInfo),
+) {
     let _g = PROBE.lock().unwrap_or_else(|e| e.into_inner());
     let mut c_info = info(format, colorspace, range);
     let mut r_info = c_info;
@@ -77,7 +91,11 @@ fn check_matrix(format: c_int, colorspace: c_int, range: c_int, rust: unsafe fn(
         oracle_set_video_matrix(oracle_vmi_mix(0), &mut c_info);
         rust(oracle_vmi_mix(1), &mut r_info);
     }
-    assert_eq!(matrix(1), matrix(0), "format {format} colorspace {colorspace} range {range}");
+    assert_eq!(
+        matrix(1),
+        matrix(0),
+        "format {format} colorspace {colorspace} range {range}"
+    );
     // SAFETY: plain fixture queries.
     unsafe {
         assert!(oracle_vmi_untouched(0));

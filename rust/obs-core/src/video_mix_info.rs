@@ -23,6 +23,7 @@
 )]
 
 use obs_graphics::matrix4::Matrix4;
+use obs_graphics::state_stacks::identity;
 use obs_graphics::vec4::Vec4;
 use obs_media_io::video_io::{VideoColorspace, VideoFormat, VideoRangeType, format_is_yuv};
 use obs_media_io::video_matrices::parameters_for_format;
@@ -63,16 +64,15 @@ where
     C: Copy,
     R: Copy,
 {
-    // RED stub (#6449): only the enums are carried over.
     OutputInfo {
         format: settings.output_format,
-        fps_num: 0,
-        fps_den: 0,
-        width: 0,
-        height: 0,
+        fps_num: settings.fps_num,
+        fps_den: settings.fps_den,
+        width: settings.output_width,
+        height: settings.output_height,
         range: settings.range,
         colorspace: settings.colorspace,
-        cache_size: 0,
+        cache_size: CACHE_SIZE,
     }
 }
 
@@ -86,14 +86,37 @@ pub fn color_matrix(
     colorspace: Option<VideoColorspace>,
     range: Option<VideoRangeType>,
 ) -> [f32; 16] {
-    let _ = (format, colorspace, range, rows, parameters_for_format, format_is_yuv);
-    [0.0; 16]
+    let format = format.unwrap_or(VideoFormat::None);
+    if !format_is_yuv(format) {
+        return flat(identity());
+    }
+    let Some(colorspace) = colorspace else {
+        return [0.0; 16];
+    };
+    let range = range.unwrap_or(VideoRangeType::Partial);
+    let params = rows(&parameters_for_format(colorspace, range, format).matrix);
+    // matrix4_inv() leaves the matrix as it was when it rejects the inverse.
+    let mut mat = params.try_inv().unwrap_or(params);
+    // Swap R and G.
+    core::mem::swap(&mut mat.x, &mut mat.y);
+    flat(mat)
 }
 
 fn rows(m: &[f32; 16]) -> Matrix4 {
     let row = |i: usize| {
-        let at = |j: usize| m.get(i.saturating_mul(4).saturating_add(j)).copied().unwrap_or(0.0);
+        let at = |j: usize| {
+            m.get(i.saturating_mul(4).saturating_add(j))
+                .copied()
+                .unwrap_or(0.0)
+        };
         Vec4::new(at(0), at(1), at(2), at(3))
     };
     Matrix4::new(row(0), row(1), row(2), row(3))
+}
+
+fn flat(m: Matrix4) -> [f32; 16] {
+    let Matrix4 { x, y, z, t } = m;
+    [
+        x.x, x.y, x.z, x.w, y.x, y.y, y.z, y.w, z.x, z.y, z.z, z.w, t.x, t.y, t.z, t.w,
+    ]
 }
