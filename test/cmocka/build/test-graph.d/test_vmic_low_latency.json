@@ -11,6 +11,16 @@
       "includes": [
         "."
       ],
+      "compile_options": [
+        {
+          "name": "/std:c11",
+          "requires": "MSVC"
+        },
+        {
+          "name": "/experimental:c11atomics",
+          "requires": "MSVC"
+        }
+      ],
       "watch_inputs": [
         "plugins/mac-virtualcam/src/common/vmic-shm.h",
         "plugins/win-dshow/vmic-route.h"
