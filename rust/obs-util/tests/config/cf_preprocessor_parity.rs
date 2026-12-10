@@ -44,16 +44,39 @@ static DIR: LazyLock<String> = LazyLock::new(|| {
     let dir = env::temp_dir().join("obs-util-cf-parity");
     fs::create_dir_all(&dir).unwrap();
     let path = |name: &str| dir.join(name).to_string_lossy().replace('\\', "/");
-    fs::write(dir.join("a.inc"), "#define A_VAL 1\nfrom_a\n").unwrap();
+    write_fixture(&dir, "a.inc", "#define A_VAL 1\nfrom_a\n");
     // The including file's directory is not used to resolve a nested
     // include (C prepends the *main* file's directory), so it is absolute.
-    fs::write(
-        dir.join("nest.inc"),
-        format!("#include \"{}\"\nfrom_nest\n", path("a.inc")),
-    )
-    .unwrap();
+    write_fixture(
+        &dir,
+        "nest.inc",
+        &format!("#include \"{}\"\nfrom_nest\n", path("a.inc")),
+    );
     path("")
 });
+
+/// Writes one fixture so a reader never sees it half written. nextest runs
+/// each test of this file in its own process, and every process rewrites the
+/// same files: a plain `fs::write` truncates the file first, so a case in
+/// another process could read it empty or cut short, and the two sides then
+/// disagree or the case crashes. A fixture that already holds `text` is left
+/// alone; otherwise a finished, process-private copy is renamed over it in
+/// one step. Windows refuses that rename while another process has the
+/// fixture open, which only happens once a writer has finished it, so a
+/// failed rename is fine when the fixture holds `text`.
+fn write_fixture(dir: &std::path::Path, name: &str, text: &str) {
+    let target = dir.join(name);
+    if fs::read(&target).is_ok_and(|have| have == text.as_bytes()) {
+        return;
+    }
+    let staged = dir.join(format!("{name}.{}.tmp", std::process::id()));
+    fs::write(&staged, text).unwrap();
+    if let Err(err) = fs::rename(&staged, &target) {
+        let _ = fs::remove_file(&staged);
+        let have = fs::read(&target).unwrap_or_default();
+        assert_eq!(have, text.as_bytes(), "{}: {err}", target.display());
+    }
+}
 
 /// Whole lines, so every piece is a directive or text as the preprocessor
 /// sees it when it opens a file.
