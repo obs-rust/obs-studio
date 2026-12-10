@@ -39,9 +39,16 @@ pub trait MixList {
 
 /// The first listed mix whose video is `video`, if any.
 pub fn mix_for_video<M: MixList>(mixes: &mut M, video: &M::Video) -> Option<M::Mix> {
-    // RED stub (#6416): the walk is not ported yet.
-    let _ = video;
     mixes.lock();
+    let num = mixes.count();
+    let mut result = None;
+    for index in 0..num {
+        let mix = mixes.at(index);
+        if mixes.video(&mix) == *video {
+            result = Some(mix);
+            break;
+        }
+    }
     mixes.unlock();
-    None
+    result
 }
