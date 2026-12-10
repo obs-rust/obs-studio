@@ -35,6 +35,7 @@
 #include "libobs/obs-get-audio-fields.c.h"
 #include "libobs/obs-get-main-canvas-fields.c.h"
 #include "libobs/obs-get-main-texture-fields.c.h"
+#include "libobs/obs-get-mix-for-video-fields.c.h"
 #include "libobs/obs-get-module-name.c.h"
 #include "libobs/obs-get-output-source-fields.c.h"
 #include "libobs/obs-get-transition-by-uuid-fields.c.h"

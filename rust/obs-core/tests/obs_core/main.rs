@@ -111,6 +111,8 @@ mod get_main_canvas;
 mod get_main_canvas_parity;
 mod get_main_texture;
 mod get_main_texture_parity;
+mod get_mix_for_video;
+mod get_mix_for_video_parity;
 mod get_output_source;
 mod get_output_source_parity;
 mod get_transition_by_uuid;
