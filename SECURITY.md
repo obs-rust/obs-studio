@@ -98,17 +98,17 @@ also affects upstream OBS Studio:
 
 - Report it to obs-rust as described above. **Do not report it upstream
   yourself**, and do not discuss it on an upstream issue.
-- obs-rust discloses to the OBS Project in a coordinated way. Embargoed
-  advisories go to the OBS Project in numbered, AES-256 encrypted
-  disclosure archives. The maintainers send each archive's link, and its
-  password over a separate channel. The OBS Project reviews and fixes
-  first, and both projects then publish on an agreed date. The public
-  tracker at <https://obs-rust.com/security/> shows each archive, its
-  SHA-256 and aggregate counts, but never the title or id of an
-  embargoed advisory.
-- An advisory goes into the first archive cut after it is created. A fix
-  found after its archive was sent goes out as an update in the next
-  archive. You are credited in the archive unless you ask us not to.
+- obs-rust discloses to the OBS Project in a coordinated way, **one
+  advisory at a time**: once a vulnerability is triaged and found to
+  affect upstream, a maintainer sends that one report to the OBS Project
+  on its own. The OBS Project reviews and fixes first, and both projects
+  then publish on an agreed date. Vulnerabilities are rare under this
+  policy, so there are no batches. (Archive 001, the one batch, was cut
+  on 2026-11-19 under the old policy; on 2026-12-10, 41 of its 46 reports
+  were reclassified as ordinary bugs and made public.)
+- The public tracker at <https://obs-rust.com/security/> shows aggregate
+  counts and published advisories, but never the title or id of an
+  embargoed advisory. You are credited unless you ask us not to.
 - If you have already reported it upstream, tell us, so that the two
   reports share one disclosure date.
 
