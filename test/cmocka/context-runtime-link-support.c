@@ -8,4 +8,3 @@
 #include "libobs/obs-context-setup-fields.c.h"
 #include "libobs/obs-context-table-names-fields.c.h"
 #include "libobs/obs-context-uuid-fields.c.h"
-#include "libobs/obs-object-data.c.h"

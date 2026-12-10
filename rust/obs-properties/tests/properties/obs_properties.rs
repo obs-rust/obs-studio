@@ -6,7 +6,8 @@ use std::cell::RefCell;
 use std::ffi::{CStr, c_char, c_void};
 use std::ptr;
 
-use obs_c_oracle as _; // blog, obs_obj_get_data
+use obs_c_oracle as _; // blog
+use obs_core as _; // obs_obj_get_data
 use obs_properties::ffi::obs_properties::*;
 use obs_properties::props::Fps;
 use obs_util as _; // bmem, base log handler

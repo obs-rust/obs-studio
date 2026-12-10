@@ -8,7 +8,7 @@
 // `no_mangle` shims. Windows rust-lld keeps those shims, so the symbols
 // they call have to come from a crate the harness actually references.
 #[cfg(test)]
-use obs_c_oracle as _; // blog, obs_obj_get_data
+use obs_c_oracle as _; // blog
 #[cfg(test)]
 use obs_util as _; // bmem
 
