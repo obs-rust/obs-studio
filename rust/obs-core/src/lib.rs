@@ -178,6 +178,7 @@ pub mod global_getters;
 pub mod gpu_encode_start_stop;
 pub mod gpu_owner;
 pub mod hotkeys_background_status;
+pub mod hotkeys_init;
 pub mod latest_input_type_id;
 pub mod load_effect;
 pub mod load_sources;

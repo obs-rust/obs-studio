@@ -1,7 +1,7 @@
 #include "libobs/build/libobs.pch.h"
 
 static pthread_once_t obs_pthread_once_init_token = PTHREAD_ONCE_INIT;
-static inline bool obs_init_hotkeys(void)
+bool obs_init_hotkeys(void)
 {
 	struct obs_core_hotkeys *hotkeys = &obs->hotkeys;
 	bool success = false;
@@ -53,7 +53,7 @@ fail:
 	return success;
 }
 
-static inline void stop_hotkeys(void)
+void stop_hotkeys(void)
 {
 	struct obs_core_hotkeys *hotkeys = &obs->hotkeys;
 	void *thread_ret;
@@ -70,7 +70,7 @@ static inline void stop_hotkeys(void)
 	obs_hotkeys_free();
 }
 
-static inline void obs_free_hotkeys(void)
+void obs_free_hotkeys(void)
 {
 	struct obs_core_hotkeys *hotkeys = &obs->hotkeys;
 
