@@ -444,7 +444,16 @@ int VSTPlugin::getProgram()
 
 void VSTPlugin::getSourceNames()
 {
-	/* Only call inside the vst_filter_audio function! */
-	sourceName = obs_source_get_name(obs_filter_get_parent(sourceContext));
-	filterName = obs_source_get_name(sourceContext);
+	/* Only call inside the vst_filter_audio function!
+	 * Compare before assigning so steady-state audio packets perform zero
+	 * std::string heap allocations on the real-time audio thread (#6570). */
+	obs_source_t *parent = obs_filter_get_parent(sourceContext);
+	const char *parentName = parent ? obs_source_get_name(parent) : nullptr;
+	const char *ownName = obs_source_get_name(sourceContext);
+	if (parentName && sourceName.compare(parentName) != 0) {
+		sourceName.assign(parentName);
+	}
+	if (ownName && filterName.compare(ownName) != 0) {
+		filterName.assign(ownName);
+	}
 }

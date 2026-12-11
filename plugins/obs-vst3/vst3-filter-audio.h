@@ -11,6 +11,7 @@ typedef struct CaptureState CaptureState;
 typedef void (*FilterBlock)(void *, float *const *, const float *const *, size_t, size_t);
 
 AudioState *vst3_filter_audio_create(size_t, size_t, uint64_t);
+AudioState *vst3_filter_audio_create_direct(size_t, size_t);
 void vst3_filter_audio_destroy(AudioState *);
 CaptureState *vst3_filter_capture_create(const AudioState *);
 void vst3_filter_capture_destroy(CaptureState *);
