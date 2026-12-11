@@ -68,6 +68,7 @@ pub mod hotkeys_background_status;
 pub mod hotkeys_init;
 pub mod latest_input_type_id;
 pub mod load_effect;
+pub mod load_source;
 pub mod load_sources;
 pub mod main_render_callbacks;
 pub mod main_rendered_callbacks;
