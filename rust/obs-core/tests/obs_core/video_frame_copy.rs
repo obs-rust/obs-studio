@@ -23,8 +23,8 @@ use obs_core::video_copy_plan::{
     COPY_MAX, CopyPlan, FrameCopy, LineSizes, gpu_copy_plan, rgbx_copy_plan,
 };
 use obs_core::video_frame_copy::{
-    Source, Step, copy_frame, copy_plane, copy_rgbx_frame, dst_len, line_sizes_read, src_advance,
-    src_len, steps,
+    Source, Step, copy_frame, copy_plane, copy_rgbx_frame, dst_len, line_sizes_read,
+    rgbx_copy_fits, src_advance, src_len, steps,
 };
 use obs_media_io::video_io::VideoFormat;
 use proptest::prelude::*;
@@ -745,4 +745,44 @@ fn line_sizes_up_to_the_count_change_the_plan() {
             );
         }
     }
+}
+
+/// #6506: the RGBX copy writes rows of `width * 4` bytes at the output
+/// frame's line size, so it runs only when its last byte stays inside the
+/// one block `video_frame_init()` allocates for the frame. Pinned for each
+/// format at 64 x 32 and for a short NV12 frame, with the staging surface's
+/// line size the row or padded past it.
+#[test]
+fn rgbx_copy_fits_only_inside_the_frame() {
+    use obs_media_io::video_frame::linesizes;
+    let fits = |format: VideoFormat, width: u32, height: u32, pad: u32| {
+        let copy = rgbx_copy_plan(width, height, width * 4 + pad, linesizes(format, width)[0]);
+        rgbx_copy_fits(Some(format), width, height, &copy)
+    };
+    for pad in [0, 32] {
+        for format in VideoFormat::ALL {
+            // Plane 0 narrower than 4 bytes a pixel (V210: 176 bytes for 64
+            // pixels), with no plane after it: the last rows run past the
+            // frame (heap corruption before).
+            let past = matches!(
+                format,
+                VideoFormat::None
+                    | VideoFormat::Y800
+                    | VideoFormat::Yuy2
+                    | VideoFormat::Uyvy
+                    | VideoFormat::Yvyu
+                    | VideoFormat::Bgr3
+                    | VideoFormat::V210
+            );
+            assert_eq!(fits(format, 64, 32, pad), !past, "{format:?} pad {pad}");
+        }
+        // A planar frame holds the rows over its later planes while it is
+        // tall enough: NV12 is 1.5 bytes a pixel, the rows end 3 lines of
+        // width past plane 0.
+        assert!(fits(VideoFormat::Nv12, 64, 6, pad));
+        assert!(!fits(VideoFormat::Nv12, 64, 4, pad));
+    }
+    // A value outside enum video_format has no layout.
+    let copy = rgbx_copy_plan(64, 32, 256, 256);
+    assert!(!rgbx_copy_fits(None, 64, 32, &copy));
 }
