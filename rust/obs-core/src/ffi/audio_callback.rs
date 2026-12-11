@@ -256,7 +256,7 @@ unsafe impl Calls for Libobs {
 }
 
 /// A non-NULL `obs_source_t *`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Source(*mut c_void);
 
 /// What `obs_source_get_name()` gave: a name or NULL, only handed to
@@ -288,6 +288,8 @@ impl From<obs_audio_buffering_step> for Step {
 pub struct Seam<L> {
     mixes: *mut audio_output_data,
     out_ts: *mut u64,
+    /// O(1) `da_find()` over the render order this tick pushes (#6569).
+    order: core::RenderOrderIndex<Source>,
     calls: PhantomData<L>,
 }
 
@@ -338,14 +340,22 @@ impl<L: Calls> Tick for Seam<L> {
     }
     fn render_order_find(&mut self, source: Source) -> Option<usize> {
         // SAFETY: see the impl.
+        let len = unsafe { obs_audio_seam_render_order_num() };
+        if let Some(found) = self.order.find(source, len) {
+            return found;
+        }
+        // Out of step with the render order: the C's linear scan.
+        // SAFETY: see the impl.
         let idx = unsafe { obs_audio_seam_render_order_find(source.0) };
         (idx != DARRAY_INVALID).then_some(idx)
     }
     fn render_order_push(&mut self, source: Source) {
+        self.order.push(source);
         // SAFETY: see the impl.
         unsafe { obs_audio_seam_render_order_push(source.0) }
     }
     fn render_order_clear(&mut self) {
+        self.order.clear();
         // SAFETY: see the impl.
         unsafe { obs_audio_seam_render_order_clear() }
     }
@@ -784,6 +794,7 @@ pub unsafe fn audio_callback_with<L: Calls>(
     let mut seam = Seam::<L> {
         mixes,
         out_ts,
+        order: core::RenderOrderIndex::default(),
         calls: PhantomData,
     };
     // The core writes `*out_ts` through the seam where the C does.
