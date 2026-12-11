@@ -257,7 +257,8 @@ obs_source_t *obs_source_get_filter_by_name(obs_source_t *source, const char *na
 
 	for (size_t i = 0; i < source->filters.num; i++) {
 		struct obs_source *cur_filter = source->filters.array[i];
-		if (strcmp(cur_filter->context.name, name) == 0) {
+		/* A private filter created without a name has no name to match. */
+		if (cur_filter->context.name && strcmp(cur_filter->context.name, name) == 0) {
 			filter = obs_source_get_ref(cur_filter);
 			break;
 		}
