@@ -99,6 +99,13 @@ static int mp_open_codec(struct mp_decode *d, bool hw)
 	    c->codec_id != AV_CODEC_ID_JPEG2000 && c->codec_id != AV_CODEC_ID_MPEG4 && c->codec_id != AV_CODEC_ID_WEBP)
 		c->thread_count = 0;
 
+	/* An unbuffered live stream wants each frame as soon as its packet is
+	 * decoded; frame threading holds back one frame per thread (#6564). */
+	if (!d->audio && !d->m->is_local_file && d->m->buffering == 0) {
+		c->thread_type = FF_THREAD_SLICE;
+		c->flags |= AV_CODEC_FLAG_LOW_DELAY;
+	}
+
 	ret = avcodec_open2(c, d->codec, NULL);
 	if (ret < 0)
 		goto fail;
