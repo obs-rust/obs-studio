@@ -54,7 +54,6 @@
           "HAVE_OBS_PIPEWIRE"
         ]
       },
-      "run_serial": true,
       "suite": "graphics"
     }
   }

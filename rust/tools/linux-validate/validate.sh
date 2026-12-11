@@ -266,11 +266,10 @@ else
     cmake -B "$build" -DOBS_LIBOBS_MODULE_CACHE="$build/libobs-modcache" \
       >>"$build.configure.log" 2>&1 || { tail -40 "$build.configure.log"; exit 1; }
   fi
-  if [ -n "$targets_csv" ]; then
+  tier2_targets=(libobs libobs-c-reference cmocka-tests decklink obs-nvenc obs-nvenc-c-reference)
+  if [ -n "${targets_csv:-}" ]; then
     IFS=',' read -r -a extra_targets <<<"$targets_csv"
     tier2_targets=(libobs libobs-c-reference "${extra_targets[@]}")
-  else
-    tier2_targets=(libobs libobs-c-reference cmocka-tests decklink obs-nvenc obs-nvenc-c-reference)
   fi
   uv run --script "$SRC/rust/tools/linux-validate/drop_depless_objects.py" "$build"
   if ! CARGO_BUILD_JOBS="$cargo_jobs" cmake --build "$build" --target "${tier2_targets[@]}" -- -k 0 >"$build.build.log" 2>&1; then
@@ -469,6 +468,9 @@ if [ "$stage" != build ]; then
     serial_status=0
     known_flaky=(uv run --no-project "$SRC/rust/tools/linux-validate/known_flaky.py"
       --registry "$SRC/test/cmocka/known-flaky.txt" --build "$build" --mode "$mode" --)
+    if [ -n "${only_tests:-}" ]; then
+      mode_shard_args+=(-R "$only_tests")
+    fi
     if [ -n "$serial_cpus" ]; then
       # Both parts at the same time, each on its own CPUs (#2773): the suite
       # part pinned to what OBS_TIER2_SERIAL_CPUS leaves, the RUN_SERIAL tests
@@ -509,9 +511,6 @@ if [ "$stage" != build ]; then
       fi
       [ "$serial_status" -eq 0 ] || echo "FAIL: [$mode] the RUN_SERIAL part failed, see $build.serial-$mode.log"
     else
-      if [ -n "$only_tests" ]; then
-        mode_shard_args+=(-R "$only_tests")
-      fi
       "${known_flaky[@]}" "${mode_env[@]}" xvfb-run "${xvfb_args[@]}" ctest --test-dir "$build" --output-on-failure -j "${OBS_CTEST_JOBS:-1}" "${mode_shard_args[@]}" 2>&1 | tee "$build.ctest-$mode.log" ||
         ctest_status=$?
     fi
