@@ -3697,6 +3697,7 @@ area.
 - **Delay preserve keeps every packet through a reconnect.** With "Preserve cutoff point when reconnecting", a delayed packet that came due just as a reconnect began was dropped; the output is now marked reconnecting before its capture ends (an intentional difference from upstream OBS). Issue [#5722](https://github.com/obs-rust/obs-studio/issues/5722).
 
 - **Lower camera and live-stream decode latency.** Windows video capture, Linux V4L2 cameras and unbuffered network Media Sources decode with slice threads and low delay instead of frame threads, which held back one frame per thread (66-266 ms at 60 fps). Issue [#6564](https://github.com/obs-rust/obs-studio/issues/6564).
+- **Media Source stop and seek act at once.** Stopping or seeking a playing Media Source (and stinger transitions) no longer waits up to 200 ms for the playback thread to finish its sleep before the next frame; a seek shows its frame right away instead of at the old next frame. Issue [#6564](https://github.com/obs-rust/obs-studio/issues/6564).
 
 - **Text (FreeType 2) font setup overlaps startup on Linux.** fontconfig's config load and font-cache scan now start on a background thread when the plugin loads, instead of blocking the first text source while the scene collection loads. Issue [#6577](https://github.com/obs-rust/obs-studio/issues/6577).
 
