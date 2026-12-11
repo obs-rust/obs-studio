@@ -752,19 +752,13 @@ static void amf_encode_base(amf_base *enc, AMFSurface *amf_surf, encoder_packet 
 		/* submit frame                        */
 
 		res = enc->amf_encoder->SubmitInput(amf_surf);
+		bool input_full = false;
 
 		if (res == AMF_OK || res == AMF_NEED_MORE_INPUT) {
 			waiting = false;
 
 		} else if (res == AMF_INPUT_FULL) {
-			os_sleep_ms(1);
-
-			uint64_t duration = os_gettime_ns() - ts_start;
-			constexpr uint64_t timeout = 5 * SEC_TO_NSEC;
-
-			if (duration >= timeout) {
-				throw amf_error("SubmitInput timed out", res);
-			}
+			input_full = true;
 		} else {
 			throw amf_error("SubmitInput failed", res);
 		}
@@ -772,17 +766,32 @@ static void amf_encode_base(amf_base *enc, AMFSurface *amf_surf, encoder_packet 
 		/* ----------------------------------- */
 		/* query as many packets as possible   */
 
+		bool drained = false;
 		AMFDataPtr new_packet;
 		do {
 			res = enc->amf_encoder->QueryOutput(&new_packet);
 			if (new_packet) {
 				queued_packets.push_back(new_packet);
+				drained = true;
 			}
 
 			if (res != AMF_REPEAT && res != AMF_OK) {
 				throw amf_error("QueryOutput failed", res);
 			}
 		} while (!!new_packet);
+
+		/* Only sleep when AMF_INPUT_FULL and draining yielded no output
+		 * packets; otherwise retry SubmitInput immediately (#6572). */
+		if (input_full && !drained) {
+			os_sleep_ms(1);
+
+			uint64_t duration = os_gettime_ns() - ts_start;
+			constexpr uint64_t timeout = 5 * SEC_TO_NSEC;
+
+			if (duration >= timeout) {
+				throw amf_error("SubmitInput timed out", AMF_INPUT_FULL);
+			}
+		}
 	}
 
 	/* ----------------------------------- */
@@ -830,7 +839,7 @@ try {
 
 	km->AcquireSync(lock_key, INFINITE);
 	context->CopyResource((ID3D11Resource *)output_tex.Get(), (ID3D11Resource *)input_tex.Get());
-	context->Flush();
+	/* IDXGIKeyedMutex::ReleaseSync flushes the D3D11 queue implicitly (#6572). */
 	km->ReleaseSync(*next_key);
 
 	/* ------------------------------------ */
