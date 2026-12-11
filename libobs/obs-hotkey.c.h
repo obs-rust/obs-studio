@@ -144,7 +144,18 @@ struct obs_hotkey_pair_fields obs_hotkey_pair_fields(obs_hotkey_pair_t *pair)
 
 bool obs_hotkey_pair_call_func(obs_hotkey_pair_t *pair, size_t half, obs_hotkey_t *hotkey, bool pressed)
 {
-	return pair->func[half](pair->data[half], pair->pair_id, hotkey, pressed);
+	obs_hotkey_pair_id pair_id = pair->pair_id;
+	bool acted = pair->func[half](pair->data[half], pair_id, hotkey, pressed);
+	if (!acted)
+		return false;
+
+	/* The func may have unregistered this pair, directly or by releasing
+	 * its owner, which freed it. The latch callers write into the pair
+	 * only on true, so report false for a pair that is gone (#6517). Pair
+	 * ids are never reused. */
+	obs_hotkey_pair_t *live;
+	HASH_FIND_HKEY(obs->hotkeys.hotkey_pairs, pair_id, live);
+	return live != NULL;
 }
 
 obs_hotkey_pair_id register_hotkey_pair_internal(obs_hotkey_registerer_t type, void *registerer,
