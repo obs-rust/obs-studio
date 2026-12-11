@@ -2,7 +2,6 @@
 
 static constexpr int bitrateUpdateSeconds = 2;
 static constexpr int congestionUpdateSeconds = 4;
-static constexpr int gpuStatusSampleMs = 1000;
 static constexpr float excellentThreshold = 0.0f;
 static constexpr float goodThreshold = 0.3333f;
 static constexpr float mediocreThreshold = 0.6667f;
@@ -49,7 +48,7 @@ OBSBasicStatusBar::OBSBasicStatusBar(QWidget *parent)
 
 		gpuStatusTimer = new QTimer(this);
 		connect(gpuStatusTimer, &QTimer::timeout, this, &OBSBasicStatusBar::GpuStatusTick);
-		gpuStatusTimer->start(gpuStatusSampleMs);
+		/* Armed by showEvent: a hidden status bar keeps no 1 Hz wakeup (#6578). */
 	}
 
 	addPermanentWidget(statusWidget, 1);
@@ -727,4 +726,31 @@ void OBSBasicStatusBar::ShowGpuStatusDialog()
 			QTStr("Basic.StatusBar.Gpu.Title"), text, QMessageBox::Ok, this);
 	box.setTextFormat(Qt::RichText);
 	box.exec();
+}
+
+void OBSBasicStatusBar::ApplyGpuStatusTimer(bool shown)
+{
+	if (!gpuStatusTimer) {
+		return;
+	}
+	const int interval = GpuStatusTimerPolicy::IntervalMs(GpuStatus::Available(), shown);
+	if (interval == 0) {
+		gpuStatusTimer->stop();
+	} else if (!gpuStatusTimer->isActive()) {
+		gpuStatusTimer->start(interval);
+	}
+}
+
+void OBSBasicStatusBar::showEvent(QShowEvent *event)
+{
+	QStatusBar::showEvent(event);
+	ApplyGpuStatusTimer(true);
+}
+
+/* Also sent, spontaneously, when the main window is minimized, while
+ * isVisible() stays true; hence the explicit flag. */
+void OBSBasicStatusBar::hideEvent(QHideEvent *event)
+{
+	QStatusBar::hideEvent(event);
+	ApplyGpuStatusTimer(false);
 }
