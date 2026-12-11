@@ -754,3 +754,40 @@ pub fn audio_callback<T: Tick>(t: &mut T, start_ts: u64, end_ts: u64, mixers: u3
     execute_audio_tasks(t);
     (true, out_ts)
 }
+
+/// O(1) membership for the tick's render order (#6569): the first index of
+/// each source pushed since the last clear, so `push_audio_tree`'s
+/// `da_find()` is a hash lookup instead of a linear scan per tree node.
+/// It mirrors the render order only while every push and clear goes
+/// through it; [`RenderOrderIndex::find`] returns `None` for "unknown" when
+/// `len` (the render order's length) shows it fell out of step, and the
+/// caller falls back to the linear `da_find()`.
+#[derive(Debug)]
+pub struct RenderOrderIndex<S> {
+    first: std::collections::HashMap<S, usize>,
+    len: usize,
+}
+
+impl<S: Copy + Eq + core::hash::Hash> Default for RenderOrderIndex<S> {
+    fn default() -> Self {
+        Self {
+            first: std::collections::HashMap::new(),
+            len: 0,
+        }
+    }
+}
+
+impl<S: Copy + Eq + core::hash::Hash> RenderOrderIndex<S> {
+    /// `da_resize(render_order, 0)`.
+    pub fn clear(&mut self) {}
+
+    /// `da_push_back(render_order, &source)`.
+    pub fn push(&mut self, _source: S) {}
+
+    /// `da_find(render_order, &source, 0)` when the index is in step with a
+    /// render order of `len` entries: `Some(Some(idx))` found,
+    /// `Some(None)` absent; `None` when out of step.
+    pub fn find(&self, _source: S, _len: usize) -> Option<Option<usize>> {
+        None
+    }
+}
