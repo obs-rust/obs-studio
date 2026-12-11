@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_context_uuid_lookup_length": {
+      "sources": [
+        "test/cmocka/test_context_uuid_lookup_length.c"
+      ],
+      "libraries": [
+        "OBS::libobs",
+        "SIMDe::SIMDe",
+        "OBS::native-test-cmocka"
+      ]
+    }
+  },
+  "tests": {
+    "test_context_uuid_lookup_length": {
+      "target": "test_context_uuid_lookup_length",
+      "command": [
+        "${target}"
+      ],
+      "optional_prefixes": [
+        [
+          "xvfb-run",
+          "-a",
+          "-s",
+          "-screen 0 1280x1024x24 -noreset"
+        ]
+      ],
+      "optional_prefixes_requires": "OS_LINUX"
+    }
+  }
+}
