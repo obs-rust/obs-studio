@@ -11,6 +11,7 @@
 //! and two strong definitions of one symbol in a single link are an error.
 //! The DLL is the shipped artifact anyway.
 
+mod adapters;
 mod identity;
 mod surface;
 
