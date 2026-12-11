@@ -173,14 +173,17 @@ static bool gl_shader_init(struct gs_shader *shader, struct gl_shader_parser *gl
 	int compiled = 0;
 	bool success = true;
 
+	gl_clear_errors();
 	shader->obj = glCreateShader(type);
 	if (!gl_success("glCreateShader") || !shader->obj)
 		return false;
 
+	gl_clear_errors();
 	glShaderSource(shader->obj, 1, (const GLchar **)(uintptr_t)&glsp->gl_string.array, 0);
 	if (!gl_success("glShaderSource"))
 		return false;
 
+	gl_clear_errors();
 	glCompileShader(shader->obj);
 	if (!gl_success("glCompileShader"))
 		return false;
@@ -599,18 +602,22 @@ struct gs_program *gs_program_create(struct gs_device *device)
 	program->vertex_shader = device->cur_vertex_shader;
 	program->pixel_shader = device->cur_pixel_shader;
 
+	gl_clear_errors();
 	program->obj = glCreateProgram();
 	if (!gl_success("glCreateProgram"))
 		goto error_detach_neither;
 
+	gl_clear_errors();
 	glAttachShader(program->obj, program->vertex_shader->obj);
 	if (!gl_success("glAttachShader (vertex)"))
 		goto error_detach_neither;
 
+	gl_clear_errors();
 	glAttachShader(program->obj, program->pixel_shader->obj);
 	if (!gl_success("glAttachShader (pixel)"))
 		goto error_detach_vertex;
 
+	gl_clear_errors();
 	glLinkProgram(program->obj);
 	if (!gl_success("glLinkProgram"))
 		goto error;

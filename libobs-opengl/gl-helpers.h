@@ -87,6 +87,20 @@ static inline bool gl_success(const char *funcname)
 	return true;
 }
 
+/* Release builds leave errors from gl_success_hot() calls queued. Drain them
+ * before a checked creation/allocation call, so gl_success() only reports
+ * errors raised by its own call (#6561). Debug builds check every call, so
+ * nothing is stale there. */
+static inline void gl_clear_errors(void)
+{
+#if !defined(_DEBUG) && !defined(OBS_GL_CHECK_ERRORS)
+	int attempts = 8;
+	GLenum errorcode;
+	while (attempts-- > 0 && (errorcode = glGetError()) != GL_NO_ERROR)
+		blog(LOG_DEBUG, "stale GL error from an earlier call: %s(0x%X)", gl_error_to_str(errorcode), errorcode);
+#endif
+}
+
 /* Per-draw/per-frame state calls use gl_success_hot(). glGetError() forces a
  * synchronous flush under Mesa glthread and NVIDIA threaded optimization, so
  * release builds skip it there (#6561). Creation and allocation paths keep
@@ -104,6 +118,7 @@ static inline bool gl_success_hot(const char *funcname)
 
 static inline bool gl_gen_textures(GLsizei num_texture, GLuint *textures)
 {
+	gl_clear_errors();
 	glGenTextures(num_texture, textures);
 	return gl_success("glGenTextures");
 }
@@ -122,6 +137,7 @@ static inline void gl_delete_textures(GLsizei num_buffers, GLuint *buffers)
 
 static inline bool gl_gen_buffers(GLsizei num_buffers, GLuint *buffers)
 {
+	gl_clear_errors();
 	glGenBuffers(num_buffers, buffers);
 	return gl_success("glGenBuffers");
 }
@@ -140,6 +156,7 @@ static inline void gl_delete_buffers(GLsizei num_buffers, GLuint *buffers)
 
 static inline bool gl_gen_vertex_arrays(GLsizei num_arrays, GLuint *arrays)
 {
+	gl_clear_errors();
 	glGenVertexArrays(num_arrays, arrays);
 	return gl_success("glGenVertexArrays");
 }
@@ -164,6 +181,7 @@ static inline bool gl_bind_renderbuffer(GLenum target, GLuint buffer)
 
 static inline bool gl_gen_framebuffers(GLsizei num_arrays, GLuint *arrays)
 {
+	gl_clear_errors();
 	glGenFramebuffers(num_arrays, arrays);
 	return gl_success("glGenFramebuffers");
 }

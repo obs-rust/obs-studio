@@ -452,6 +452,7 @@ gs_timer_t *device_timer_create(gs_device_t *device)
 
 	GLuint queries[2] = {0, 0};
 	if (!device->timer_chain) {
+		gl_clear_errors();
 		glGenQueries(2, queries);
 		if (!gl_success("glGenQueries"))
 			return NULL;
@@ -777,6 +778,7 @@ struct fbo_info *get_fbo(gs_texture_t *tex, uint32_t width, uint32_t height)
 		return tex->fbo;
 
 	GLuint fbo;
+	gl_clear_errors();
 	glGenFramebuffers(1, &fbo);
 	if (!gl_success("glGenFramebuffers"))
 		return NULL;
@@ -855,6 +857,7 @@ static bool attach_zstencil(struct fbo_info *fbo, gs_zstencil_t *zs)
 		zs_attachment = zs->attachment;
 	}
 
+	gl_clear_errors();
 	glFramebufferRenderbuffer(GL_DRAW_FRAMEBUFFER, zs_attachment, GL_RENDERBUFFER, zsbuffer);
 	if (!gl_success("glFramebufferRenderbuffer"))
 		return false;
@@ -1598,6 +1601,7 @@ static void timer_chain_next(struct gs_timer_range *range)
 
 	if (range->segments == range->queries.num) {
 		GLuint query = 0;
+		gl_clear_errors();
 		glGenQueries(1, &query);
 		if (!gl_success("glGenQueries")) {
 			range->device->cur_timer_range = NULL;
