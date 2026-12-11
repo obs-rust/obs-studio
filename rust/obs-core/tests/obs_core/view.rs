@@ -26,7 +26,6 @@ struct Fake {
     next_video: Cell<Handle>,
     mixes: RefCell<Vec<(Handle, Handle)>>,
     mixes_locked: Cell<bool>,
-    channel_reads: Cell<usize>,
 }
 
 impl Fake {
@@ -94,7 +93,6 @@ impl Host for Fake {
         self.push(format!("type {view_type}"));
     }
     fn channel(&self, view: Handle, channel: usize) -> Handle {
-        self.channel_reads.set(self.channel_reads.get() + 1);
         self.get(view, channel)
     }
     fn set_channel(&self, view: Handle, channel: usize, source: Handle) {
@@ -104,9 +102,6 @@ impl Host for Fake {
     fn clear_channels(&self, view: Handle) {
         self.channels.borrow_mut().retain(|k, _| k.0 != view);
         self.push("clear");
-    }
-    fn occupied_channels(&self, view: Handle) -> u64 {
-        obs_core::view::occupied_mask(|i| self.get(view, i))
     }
     fn log_mutex_failed(&self) {
         self.push("log mutex");
@@ -497,20 +492,4 @@ fn view_remove_and_enum() {
         true
     });
     assert_eq!(seen, [0x1, 0x3]);
-}
-
-/// #6576: render reads the occupied channels from one snapshot, so the
-/// per-channel host read happens only for channels that hold a source, not
-/// all `MAX_CHANNELS`.
-#[test]
-fn view_render_reads_only_occupied_channels() {
-    let h = Fake::new();
-    let v = h.view();
-    set_source(&h, v, 0, 0xa0);
-    set_source(&h, v, 63, 0xb0);
-    h.take();
-    h.channel_reads.set(0);
-    render(&h, v);
-    assert_eq!(h.take(), ["lock", "render 0xa0", "render 0xb0", "unlock"]);
-    assert_eq!(h.channel_reads.get(), 2);
 }
