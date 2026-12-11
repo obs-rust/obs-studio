@@ -1270,9 +1270,10 @@ static const UInt32 kMaxFrameRateRangesInDescription = 10;
                     _captureInfo->sampleBufferDescription = NULL;
                 }
 
-                CVPixelBufferLockBaseAddress(imageBuffer, 0);
-                IOSurfaceRef frameSurface = CVPixelBufferGetIOSurface(imageBuffer);
-                CVPixelBufferUnlockBaseAddress(imageBuffer, 0);
+                /* CVPixelBufferGetIOSurface reads only the pixel buffer's
+                 * backing handle; locking the CPU base address forces a full
+                 * GPU->CPU sync on every fast-path frame (#6568). */
+                IOSurfaceRef frameSurface = imageBuffer ? CVPixelBufferGetIOSurface(imageBuffer) : NULL;
 
                 IOSurfaceRef previousSurface = NULL;
 
