@@ -10,6 +10,7 @@ pub mod encoder_bind;
 pub mod encoder_clear_roi;
 pub mod encoder_configuration;
 pub mod encoder_counters;
+pub mod encoder_create;
 pub mod encoder_defaults;
 pub mod encoder_dimensions;
 pub mod encoder_extra_data;
