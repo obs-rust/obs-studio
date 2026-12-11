@@ -27,9 +27,7 @@ constexpr int kSampleIntervalMs = 1000;
 /* Interval in ms to arm the timer with, or 0 to stop it. */
 inline int IntervalMs(bool available, bool statusBarVisible)
 {
-	(void)available;
-	(void)statusBarVisible;
-	return kSampleIntervalMs;
+	return available && statusBarVisible ? kSampleIntervalMs : 0;
 }
 
 } // namespace GpuStatusTimerPolicy
