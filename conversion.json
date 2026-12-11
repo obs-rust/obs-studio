@@ -1,17 +1,17 @@
 {
   "app": {
     "by_dir": {
-      "frontend": 85313,
-      "libobs": 121264,
-      "plugins": 158360,
+      "frontend": 85384,
+      "libobs": 122376,
+      "plugins": 158925,
       "shared": 16002
     },
-    "percent": 20.26,
-    "ported_lines": 77173,
-    "total_lines": 380939
+    "percent": 20.31,
+    "ported_lines": 77731,
+    "total_lines": 382687
   },
-  "commit": "3b65f5f0",
-  "date": "2026-12-10",
+  "commit": "7a49a8a0",
+  "date": "2026-12-11",
   "excluded": [
     "rust/obs-c-oracle/legacy/ (Tier 3 oracle copy of the original C)",
     "test/ and any tests/ or test/ directory (tests, not product code)",
@@ -29,9 +29,9 @@
     "all": {
       "areas": {
         "core": {
-          "percent": 54.74,
-          "ported_lines": 47135,
-          "total_lines": 86105
+          "percent": 54.68,
+          "ported_lines": 47693,
+          "total_lines": 87217
         },
         "graphics": {
           "percent": 74.89,
@@ -49,19 +49,19 @@
           "total_lines": 15779
         }
       },
-      "files": 1348,
-      "hybrid_lines": 44091,
-      "percent": 63.64,
-      "ported_lines": 77173,
-      "total_lines": 121264
+      "files": 1362,
+      "hybrid_lines": 44645,
+      "percent": 63.52,
+      "ported_lines": 77731,
+      "total_lines": 122376
     },
     "hosts": {
       "linux": {
         "areas": {
           "core": {
-            "percent": 56.7,
-            "ported_lines": 45782,
-            "total_lines": 80749
+            "percent": 56.61,
+            "ported_lines": 46340,
+            "total_lines": 81858
           },
           "graphics": {
             "percent": 75.43,
@@ -79,9 +79,9 @@
             "total_lines": 12457
           }
         },
-        "files": 1313,
-        "hybrid_lines": 39405,
-        "percent": 64.94,
+        "files": 1327,
+        "hybrid_lines": 39956,
+        "percent": 64.8,
         "ported_files": [
           "audio-monitoring/monitoring-mix-engine-reference.c.h",
           "audio-monitoring/null/null-audio-monitoring-reference.c.h",
@@ -200,8 +200,10 @@
           "obs-audio-controls.c.h",
           "obs-audio-discard.c.h",
           "obs-audio-info-queries.c.h",
+          "obs-audio-init.c.h",
           "obs-audio-min-ts.c.h",
           "obs-audio-mix.c.h",
+          "obs-audio-monitoring-dedup.c.h",
           "obs-audio-monitoring-device.c.h",
           "obs-audio-render.c.h",
           "obs-audio.c.h",
@@ -242,8 +244,10 @@
           "obs-context-table-names.c.h",
           "obs-context-uuid.c.h",
           "obs-core-cmdline-getter.c.h",
+          "obs-core-data-init.c.h",
           "obs-core-frame-interval.c.h",
           "obs-core-global-getters.c.h",
+          "obs-core-hotkeys-init.c.h",
           "obs-core-initialized.c.h",
           "obs-core-monitoring-device.c.h",
           "obs-core-output-protocol-registry.c.h",
@@ -349,6 +353,8 @@
           "obs-get-transition-by-uuid.c.h",
           "obs-get-video-frame-counts.c.h",
           "obs-get-video.c.h",
+          "obs-gpu-encode-start-stop.c.h",
+          "obs-gpu-owner.c.h",
           "obs-hevc.c.h",
           "obs-hotkey-background-app-id.c.h",
           "obs-hotkey-background-control.c.h",
@@ -555,7 +561,6 @@
           "obs-registry-by-name.c.h",
           "obs-render-canvas-texture.c.h",
           "obs-reset-audio.c.h",
-          "obs-reset-audio2-reference-steps.c.h",
           "obs-reset-audio2.c.h",
           "obs-reset-source-uuids.c.h",
           "obs-save-sources.c.h",
@@ -797,6 +802,7 @@
           "obs-source-replace-missing-file.c.h",
           "obs-source-reset-settings.c.h",
           "obs-source-restore-filters.c.h",
+          "obs-source-save-entry.c.h",
           "obs-source-save-load.c.h",
           "obs-source-set-name.c.h",
           "obs-source-set-video-frame-internal.c.h",
@@ -851,6 +857,7 @@
           "obs-video-graphics-tasks-reference.c.h",
           "obs-video-info-query.c.h",
           "obs-video-level-queries.c.h",
+          "obs-video-mix-info.c.h",
           "obs-video-output-step.c.h",
           "obs-video-pacing.c.h",
           "obs-video-plan.c.h",
@@ -905,15 +912,15 @@
           "util/threading-posix.c.h",
           "util/utf8.c.h"
         ],
-        "ported_lines": 72987,
-        "total_lines": 112392
+        "ported_lines": 73545,
+        "total_lines": 113501
       },
       "macos": {
         "areas": {
           "core": {
-            "percent": 56.28,
-            "ported_lines": 42182,
-            "total_lines": 74953
+            "percent": 56.19,
+            "ported_lines": 42740,
+            "total_lines": 76065
           },
           "graphics": {
             "percent": 75.43,
@@ -931,9 +938,9 @@
             "total_lines": 12378
           }
         },
-        "files": 1291,
-        "hybrid_lines": 37209,
-        "percent": 65.07,
+        "files": 1305,
+        "hybrid_lines": 37763,
+        "percent": 64.91,
         "ported_files": [
           "audio-monitoring/monitoring-mix-engine-reference.c.h",
           "audio-monitoring/osx/coreaudio-device-rules.c.h",
@@ -1050,8 +1057,10 @@
           "obs-audio-controls.c.h",
           "obs-audio-discard.c.h",
           "obs-audio-info-queries.c.h",
+          "obs-audio-init.c.h",
           "obs-audio-min-ts.c.h",
           "obs-audio-mix.c.h",
+          "obs-audio-monitoring-dedup.c.h",
           "obs-audio-monitoring-device.c.h",
           "obs-audio-render.c.h",
           "obs-audio.c.h",
@@ -1093,8 +1102,10 @@
           "obs-context-table-names.c.h",
           "obs-context-uuid.c.h",
           "obs-core-cmdline-getter.c.h",
+          "obs-core-data-init.c.h",
           "obs-core-frame-interval.c.h",
           "obs-core-global-getters.c.h",
+          "obs-core-hotkeys-init.c.h",
           "obs-core-initialized.c.h",
           "obs-core-monitoring-device.c.h",
           "obs-core-output-protocol-registry.c.h",
@@ -1200,6 +1211,8 @@
           "obs-get-transition-by-uuid.c.h",
           "obs-get-video-frame-counts.c.h",
           "obs-get-video.c.h",
+          "obs-gpu-encode-start-stop.c.h",
+          "obs-gpu-owner.c.h",
           "obs-hevc.c.h",
           "obs-hotkey-background-app-id.c.h",
           "obs-hotkey-background-control.c.h",
@@ -1392,7 +1405,6 @@
           "obs-registry-by-name.c.h",
           "obs-render-canvas-texture.c.h",
           "obs-reset-audio.c.h",
-          "obs-reset-audio2-reference-steps.c.h",
           "obs-reset-audio2.c.h",
           "obs-reset-source-uuids.c.h",
           "obs-save-sources.c.h",
@@ -1634,6 +1646,7 @@
           "obs-source-replace-missing-file.c.h",
           "obs-source-reset-settings.c.h",
           "obs-source-restore-filters.c.h",
+          "obs-source-save-entry.c.h",
           "obs-source-save-load.c.h",
           "obs-source-set-name.c.h",
           "obs-source-set-video-frame-internal.c.h",
@@ -1688,6 +1701,7 @@
           "obs-video-graphics-tasks-reference.c.h",
           "obs-video-info-query.c.h",
           "obs-video-level-queries.c.h",
+          "obs-video-mix-info.c.h",
           "obs-video-output-step.c.h",
           "obs-video-pacing.c.h",
           "obs-video-plan.c.h",
@@ -1740,15 +1754,15 @@
           "util/threading-posix.c.h",
           "util/utf8.c.h"
         ],
-        "ported_lines": 69308,
-        "total_lines": 106517
+        "ported_lines": 69866,
+        "total_lines": 107629
       },
       "windows": {
         "areas": {
           "core": {
-            "percent": 56.49,
-            "ported_lines": 43123,
-            "total_lines": 76343
+            "percent": 56.4,
+            "ported_lines": 43681,
+            "total_lines": 77452
           },
           "graphics": {
             "percent": 74.96,
@@ -1766,9 +1780,9 @@
             "total_lines": 13104
           }
         },
-        "files": 1302,
-        "hybrid_lines": 38326,
-        "percent": 64.78,
+        "files": 1316,
+        "hybrid_lines": 38877,
+        "percent": 64.63,
         "ported_files": [
           "audio-monitoring/monitor-delay.c.h",
           "audio-monitoring/monitor-speaker-layout.c.h",
@@ -1888,8 +1902,10 @@
           "obs-audio-controls.c.h",
           "obs-audio-discard.c.h",
           "obs-audio-info-queries.c.h",
+          "obs-audio-init.c.h",
           "obs-audio-min-ts.c.h",
           "obs-audio-mix.c.h",
+          "obs-audio-monitoring-dedup.c.h",
           "obs-audio-monitoring-device.c.h",
           "obs-audio-render.c.h",
           "obs-audio.c.h",
@@ -1930,8 +1946,10 @@
           "obs-context-table-names.c.h",
           "obs-context-uuid.c.h",
           "obs-core-cmdline-getter.c.h",
+          "obs-core-data-init.c.h",
           "obs-core-frame-interval.c.h",
           "obs-core-global-getters.c.h",
+          "obs-core-hotkeys-init.c.h",
           "obs-core-initialized.c.h",
           "obs-core-monitoring-device.c.h",
           "obs-core-output-protocol-registry.c.h",
@@ -2037,6 +2055,8 @@
           "obs-get-transition-by-uuid.c.h",
           "obs-get-video-frame-counts.c.h",
           "obs-get-video.c.h",
+          "obs-gpu-encode-start-stop.c.h",
+          "obs-gpu-owner.c.h",
           "obs-hevc.c.h",
           "obs-hotkey-background-app-id.c.h",
           "obs-hotkey-background-control.c.h",
@@ -2229,7 +2249,6 @@
           "obs-registry-by-name.c.h",
           "obs-render-canvas-texture.c.h",
           "obs-reset-audio.c.h",
-          "obs-reset-audio2-reference-steps.c.h",
           "obs-reset-audio2.c.h",
           "obs-reset-source-uuids.c.h",
           "obs-save-sources.c.h",
@@ -2471,6 +2490,7 @@
           "obs-source-replace-missing-file.c.h",
           "obs-source-reset-settings.c.h",
           "obs-source-restore-filters.c.h",
+          "obs-source-save-entry.c.h",
           "obs-source-save-load.c.h",
           "obs-source-set-name.c.h",
           "obs-source-set-video-frame-internal.c.h",
@@ -2525,6 +2545,7 @@
           "obs-video-graphics-tasks-reference.c.h",
           "obs-video-info-query.c.h",
           "obs-video-level-queries.c.h",
+          "obs-video-mix-info.c.h",
           "obs-video-output-step.c.h",
           "obs-video-pacing.c.h",
           "obs-video-plan.c.h",
@@ -2582,12 +2603,12 @@
           "util/utf8.c.h",
           "util/windows/window-match.c.h"
         ],
-        "ported_lines": 70486,
-        "total_lines": 108812
+        "ported_lines": 71044,
+        "total_lines": 109921
       }
     }
   },
   "rust": {
-    "lines": 303444
+    "lines": 306177
   }
 }
