@@ -276,6 +276,8 @@ mod source_profiler_run;
 mod source_profiler_self_time;
 mod source_profiler_settings;
 mod source_profiler_video_queues;
+mod source_save;
+mod source_save_parity;
 mod source_type_enum;
 mod source_type_enum_parity;
 mod task_queue;
