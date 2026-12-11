@@ -8,6 +8,8 @@ set -euo pipefail
 
 repeat=0
 tests=
+only_tests=
+targets_csv=
 while [ $# -gt 0 ]; do
   case "$1" in
   --repeat)
@@ -18,8 +20,16 @@ while [ $# -gt 0 ]; do
     tests="${2:-}"
     shift 2 || { echo "--tests needs a regex" >&2; exit 2; }
     ;;
+  --targets)
+    targets_csv="${2:-}"
+    shift 2 || { echo "--targets needs a comma-separated list" >&2; exit 2; }
+    ;;
+  --only-tests)
+    only_tests="${2:-}"
+    shift 2 || { echo "--only-tests needs a regex" >&2; exit 2; }
+    ;;
   *)
-    echo "usage: validate.sh [--repeat N] [--tests REGEX]" >&2
+    echo "usage: validate.sh [--repeat N] [--tests REGEX] [--targets T1,T2] [--only-tests REGEX]" >&2
     exit 2
     ;;
   esac
@@ -256,7 +266,12 @@ else
     cmake -B "$build" -DOBS_LIBOBS_MODULE_CACHE="$build/libobs-modcache" \
       >>"$build.configure.log" 2>&1 || { tail -40 "$build.configure.log"; exit 1; }
   fi
-  tier2_targets=(libobs libobs-c-reference cmocka-tests decklink obs-nvenc obs-nvenc-c-reference)
+  if [ -n "$targets_csv" ]; then
+    IFS=',' read -r -a extra_targets <<<"$targets_csv"
+    tier2_targets=(libobs libobs-c-reference "${extra_targets[@]}")
+  else
+    tier2_targets=(libobs libobs-c-reference cmocka-tests decklink obs-nvenc obs-nvenc-c-reference)
+  fi
   uv run --script "$SRC/rust/tools/linux-validate/drop_depless_objects.py" "$build"
   if ! CARGO_BUILD_JOBS="$cargo_jobs" cmake --build "$build" --target "${tier2_targets[@]}" -- -k 0 >"$build.build.log" 2>&1; then
     # Ninja colors its log (\e[31mFAILED: ...), so strip the escapes first.
@@ -494,6 +509,9 @@ if [ "$stage" != build ]; then
       fi
       [ "$serial_status" -eq 0 ] || echo "FAIL: [$mode] the RUN_SERIAL part failed, see $build.serial-$mode.log"
     else
+      if [ -n "$only_tests" ]; then
+        mode_shard_args+=(-R "$only_tests")
+      fi
       "${known_flaky[@]}" "${mode_env[@]}" xvfb-run "${xvfb_args[@]}" ctest --test-dir "$build" --output-on-failure -j "${OBS_CTEST_JOBS:-1}" "${mode_shard_args[@]}" 2>&1 | tee "$build.ctest-$mode.log" ||
         ctest_status=$?
     fi
@@ -514,7 +532,7 @@ if [ "$stage" != build ]; then
   done
 fi
 
-if [ "$stage" = test ]; then
+if [ "$stage" = test ] || [ -n "$targets_csv" ] || [ -n "$only_tests" ]; then
   exit 0
 fi
 

@@ -116,7 +116,7 @@ def task_arguments(env: Mapping[str, str], version_override: str) -> list[str]:
     else:
         arguments += ["--stack-volume", "zccache:/zccache"]
     arguments += ["--env", "ZCCACHE_CACHE_DIR=/zccache"]
-    arguments += passthrough(env, ("OBS_CTEST_JOBS", "OBS_TIER2_MODES"))
+    arguments += passthrough(env, ("OBS_CTEST_JOBS", "OBS_TIER2_MODES", "OBS_TIER2_KEEP_CONFIGURE"))
     if env.get("OBS_TIER2_EXPORTS_DIR"):
         # Receives exports-<mode>.txt, the libobs.so dynamic symbols, for the
         # CI job that compares OFF with ON.

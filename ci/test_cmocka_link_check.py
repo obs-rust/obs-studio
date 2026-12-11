@@ -145,7 +145,8 @@ class BuildTest(unittest.TestCase):
             self.assertNotIn("CCACHE_SLOPPINESS", env)
             self.assertNotIn("CCACHE_REMOTE_STORAGE", env)
             self.assertNotIn("CCACHE_PREFIX", env)
-            self.assertEqual(Path(env["CCACHE_CONFIGPATH"]).read_text(), "")
+            self.assertEqual(Path(env["CCACHE_CONFIGPATH"]).read_text(), cmocka_link_check.tier2_front_cache.CCACHE_CONF)
+            self.assertNotIn("remote_storage", Path(env["CCACHE_CONFIGPATH"]).read_text())
             self.assertEqual(env["CCACHE_MAXSIZE"], "512M")
             self.assertEqual(env["CCACHE_COMPILERCHECK"], "content")
 

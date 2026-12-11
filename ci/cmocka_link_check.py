@@ -195,7 +195,7 @@ def cache_env(work: Path, tools: Path | None = None) -> dict[str, str]:
     # and policy are ephemeral. The installer re-verifies its pinned binary.
     binary = tier2_front_cache.install(tools or work)
     config = work / "ccache.conf"
-    config.write_text("")
+    config.write_text(tier2_front_cache.CCACHE_CONF)
     env = {key: value for key, value in local_gate.soldr_env().items() if not key.startswith("CCACHE_")}
     env.update(CCACHE_CONFIGPATH=str(config), CCACHE_DIR=str(work / "objects"),
                CCACHE_MAXSIZE="512M", CCACHE_COMPILERCHECK="content",
@@ -249,6 +249,16 @@ def build_targets(alias: str, work: Path, jobs: int, env: dict[str, str], all_te
 
 
 def link(alias: str, work: Path, jobs: int, all_tests: bool = False) -> None:
+    persist = os.environ.get("OBS_CMOCKA_CCACHE_DIR", "").strip()
+    if persist:
+        cache_root = Path(persist) / alias
+        cache_root.mkdir(parents=True, exist_ok=True)
+        env = cache_env(cache_root, work / "compiler-cache")
+        try:
+            _link(alias, work, jobs, env, all_tests)
+        finally:
+            subprocess.run([env["CMAKE_C_COMPILER_LAUNCHER"], "--show-stats"], env=env, check=False)
+        return
     with tempfile.TemporaryDirectory(prefix="cmocka-link-cache-") as directory:
         env = cache_env(Path(directory), work / "compiler-cache")
         try:
