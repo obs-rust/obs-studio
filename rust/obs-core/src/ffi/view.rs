@@ -292,6 +292,19 @@ impl Host for LibobsHost {
     fn clear_channels(&self, view: Handle) {
         unsafe { obs_view_clear_channels(p(view)) }
     }
+    fn occupied_channels(&self, view: Handle) -> u64 {
+        // One state lookup for the whole table (#6576); a view with no
+        // state reads its legacy mirror, as `obs_view_channel` does.
+        let state = unsafe { state(p(view)) };
+        if state.is_null() {
+            if view == 0 {
+                return 0;
+            }
+            view::occupied_mask(|i| unsafe { h(obs_view_mirror_channel(p(view), i)) })
+        } else {
+            unsafe { (*state).occupied_channels() }
+        }
+    }
     fn log_mutex_failed(&self) {
         unsafe { blog(LOG_ERROR, c"obs_view_init: Failed to create mutex".as_ptr()) }
     }
