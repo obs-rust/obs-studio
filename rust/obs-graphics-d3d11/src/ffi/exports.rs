@@ -157,13 +157,31 @@ pub extern "C" fn device_get_type() -> c_int {
 /// `device_enum_adapters` of the loader's optional list, required by #6531:
 /// the C backend's `EnumD3DAdapters` walks the DXGI factory and hands every
 /// non-Microsoft-basic adapter to `callback`.
+///
+/// # Safety
+/// `data` is valid for as long as `callback` uses it, and `callback` - when
+/// `Some` - is a valid function pointer. C calls through both unchecked; the
+/// loader validates the callback before reaching the export.
 #[unsafe(no_mangle)]
-pub extern "C" fn device_enum_adapters(
+pub unsafe extern "C" fn device_enum_adapters(
     _device: *mut gs_device_t,
-    _callback: Option<unsafe extern "C" fn(*mut c_void, *const c_char, u32) -> bool>,
-    _data: *mut c_void,
+    callback: Option<unsafe extern "C" fn(*mut c_void, *const c_char, u32) -> bool>,
+    data: *mut c_void,
 ) -> bool {
-    todo!()
+    // C ignores `device` (`UNUSED_PARAMETER`). The C backend builds on
+    // Windows only, so elsewhere this module is never the active renderer:
+    // report failure so the dispatcher falls back to "Default".
+    #[cfg(windows)]
+    {
+        // SAFETY: the caller owns `data` for the duration of the call and
+        // validates the callback before reaching the export.
+        unsafe { super::dxgi::enum_adapters(callback, data) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (callback, data);
+        false
+    }
 }
 
 #[unsafe(no_mangle)]

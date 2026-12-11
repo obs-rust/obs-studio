@@ -11,4 +11,9 @@
     reason = "the gs_exports C ABI surface is #[no_mangle] extern \"C\""
 )]
 
+/// The Windows DXGI walk behind `device_enum_adapters`, the C backend's
+/// `EnumD3DAdapters` (`libobs-d3d11/d3d11-subsystem.cpp.hpp`).
+#[cfg(windows)]
+pub mod dxgi;
+
 pub mod exports;
