@@ -153,13 +153,22 @@ impl Volmeter {
             } else {
                 db_to_mul(state.cur_db)
             };
-            let mut magnitude = [0.0; MAX_AUDIO_CHANNELS];
-            let mut peak = [0.0; MAX_AUDIO_CHANNELS];
-            let mut input_peak = [0.0; MAX_AUDIO_CHANNELS];
-            for channel in 0..MAX_AUDIO_CHANNELS {
+            let mut magnitude = [f32::NEG_INFINITY; MAX_AUDIO_CHANNELS];
+            let mut peak = [f32::NEG_INFINITY; MAX_AUDIO_CHANNELS];
+            let mut input_peak = [f32::NEG_INFINITY; MAX_AUDIO_CHANNELS];
+            for channel in 0..nr {
                 magnitude[channel] = mul_to_db(state.magnitude[channel] * mul);
                 peak[channel] = mul_to_db(state.peak[channel] * mul);
                 input_peak[channel] = mul_to_db(state.peak[channel]);
+            }
+            // `process_peak` zeroes `state.peak[nr..]`, so `peak` and
+            // `input_peak` are already `-inf`. `process_magnitude` preserves
+            // stale entries if channel count shrank, so convert only non-zero
+            // trailing magnitude lanes.
+            for (dst, &mag) in magnitude[nr..].iter_mut().zip(&state.magnitude[nr..]) {
+                if mag != 0.0 {
+                    *dst = mul_to_db(mag * mul);
+                }
             }
             (magnitude, peak, input_peak)
         };

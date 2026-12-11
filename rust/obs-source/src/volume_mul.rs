@@ -47,7 +47,18 @@
 )]
 
 /// `obs_source_volume_mul_block()`: `out[i] *= vol` for every sample.
+///
+/// On a CPU with AVX2 this runs [`mul_block_scalar`] compiled with AVX2 so
+/// LLVM widens it to 8-wide vectors; same result, bit for bit.
 pub fn mul_block(out: &mut [f32], vol: f32) {
+    crate::platform::mul_block(out, vol);
+}
+
+/// [`mul_block`] for the baseline target. Public only for the tests, which
+/// check both paths agree.
+#[doc(hidden)]
+#[inline(always)]
+pub fn mul_block_scalar(out: &mut [f32], vol: f32) {
     for sample in out {
         *sample *= vol;
     }
@@ -106,5 +117,28 @@ pub fn mul_data_grouped(out: &mut [f32], vol: &[f32]) {
 pub fn mul_data_zipped(out: &mut [f32], vol: &[f32]) {
     for (sample, v) in out.iter_mut().zip(vol) {
         *sample *= *v;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mul_block_matches_scalar_bit_for_bit() {
+        for len in (0..=65).chain([256, 1024, 2048]) {
+            let input: Vec<f32> = (0..len)
+                .map(|i| (f32::from(u16::try_from(i).unwrap_or(0)) * 0.213).cos() * 1.5)
+                .collect();
+            for vol in [0.0f32, -0.0, 0.5, 1.0, -2.25] {
+                let mut got = input.clone();
+                let mut want = input.clone();
+                mul_block(&mut got, vol);
+                mul_block_scalar(&mut want, vol);
+                for (a, b) in got.iter().zip(&want) {
+                    assert_eq!(a.to_bits(), b.to_bits(), "len={len} vol={vol}");
+                }
+            }
+        }
     }
 }
