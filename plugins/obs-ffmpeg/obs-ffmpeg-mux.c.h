@@ -1071,6 +1071,12 @@ static inline void replay_buffer_purge(struct ffmpeg_muxer *stream, struct encod
 		purge(stream);
 }
 
+void replay_buffer_reorder_packets(struct encoder_packet *packets, size_t count)
+{
+	UNUSED_PARAMETER(packets);
+	UNUSED_PARAMETER(count);
+}
+
 static void insert_packet(mux_packets_t *packets, struct encoder_packet *packet, int64_t video_offset,
 			  int64_t *audio_offsets, int64_t video_pts_offset, int64_t *audio_dts_offsets)
 {

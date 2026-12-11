@@ -78,3 +78,4 @@ bool send_headers(struct ffmpeg_muxer *stream);
 int deactivate(struct ffmpeg_muxer *stream, int code);
 void ffmpeg_mux_stop(void *data, uint64_t ts);
 uint64_t ffmpeg_mux_total_bytes(void *data);
+void replay_buffer_reorder_packets(struct encoder_packet *packets, size_t count);

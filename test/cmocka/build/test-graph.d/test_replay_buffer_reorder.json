@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_replay_buffer_reorder": {
+      "sources": [
+        "test/cmocka/test_replay_buffer_reorder.c",
+        "plugins/obs-ffmpeg/obs-ffmpeg-mux.c.h",
+        "plugins/obs-ffmpeg/build/obs-ffmpeg.mux-host-posix+.h.c"
+      ],
+      "requires": "OS_LINUX",
+      "includes": [
+        "plugins/obs-ffmpeg"
+      ],
+      "libraries": [
+        "OBS::libobs",
+        "FFmpeg::avformat",
+        "FFmpeg::avutil",
+        "OBS::native-test-cmocka"
+      ],
+      "watch_inputs": [
+        "plugins/obs-ffmpeg"
+      ]
+    }
+  },
+  "tests": {
+    "test_replay_buffer_reorder": {
+      "target": "test_replay_buffer_reorder",
+      "requires": "OS_LINUX",
+      "timeout_seconds": 60
+    }
+  }
+}
