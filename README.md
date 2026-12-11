@@ -5,9 +5,12 @@
 <h1 align="center">OBS-Studio-Rust</h1>
 
 <p align="center">
-  <strong>OBS Studio, rebuilt in Rust — one module at a time.</strong><br>
+  <strong>An independent protest fork of OBS Studio — rebuilt in Rust with the long-standing bugs finally fixed.</strong><br>
   4.3× faster launch · 19% less memory · drop-in compatible with your scenes, profiles, and plug-ins.
 </p>
+
+> [!IMPORTANT]
+> **Independent Protest Fork — Not Upstream OBS Studio.** OBS-Studio-Rust is an independent protest fork of OBS Studio with long-standing upstream bugs finally fixed, licensed under GPL-2.0. It is **not affiliated with, endorsed by, or maintained by upstream OBS Studio or the [OBS Project](https://obsproject.com)** — please report bugs and ask for support here in [`obs-rust/obs-studio`](https://github.com/obs-rust/obs-studio/issues) or on our [Discord](https://discord.gg/6MWWX4x9pf), not upstream.
 
 <p align="center">
   <a href="https://obs-rust.com/#download"><img src="https://img.shields.io/badge/Download-obs--rust.com%20(auto--detect)-e8631a?style=for-the-badge" alt="Download OBS-Studio-Rust on obs-rust.com"></a>
@@ -28,7 +31,7 @@
   <a href="https://github.com/obs-rust/obs-studio/queue/master"><img src="docs/images/merge-queue.svg" alt="Merge queue for master"></a>
 </p>
 
-OBS-Studio-Rust is an independent, unified hybrid Rust/C/C++ rewrite of OBS Studio that keeps the `libobs` C ABI, `obs-websocket` v5 protocol, and your existing scenes, profiles, and plug-ins working while fixing long-standing upstream bugs.
+OBS-Studio-Rust is an independent protest fork and unified hybrid Rust/C/C++ rewrite of OBS Studio — **not upstream OBS Studio** — that keeps the `libobs` C ABI, `obs-websocket` v5 protocol, and your existing scenes, profiles, and plug-ins working while finally fixing long-standing upstream bugs (see [docs/hall-of-fame.md](docs/hall-of-fame.md)).
 
 <p align="center">
   <img src="docs/images/obs-rust-demo.gif" alt="OBS-Studio-Rust 1.0 running live with hardware GPU acceleration, scene switching, audio mixer, and recording" width="840">
