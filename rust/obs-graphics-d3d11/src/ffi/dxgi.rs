@@ -12,7 +12,7 @@ use std::ffi::{c_char, c_int, c_void};
 use std::sync::OnceLock;
 
 #[repr(C)]
-struct Guid {
+pub(crate) struct Guid {
     data1: u32,
     data2: u16,
     data3: u16,
@@ -20,7 +20,7 @@ struct Guid {
 }
 
 /// `IID_IDXGIFactory1`: 770aae78-f26f-4dba-a829-253c83d1b387.
-const IID_IDXGI_FACTORY1: Guid = Guid {
+pub(crate) const IID_IDXGI_FACTORY1: Guid = Guid {
     data1: 0x770a_ae78,
     data2: 0xf26f,
     data3: 0x4dba,
@@ -51,7 +51,7 @@ const _: () = assert!(std::mem::size_of::<AdapterDesc>() == 292);
 // Vtable slots: IUnknown 0-2, IDXGIObject 3-6, IDXGIFactory 7-11,
 // IDXGIFactory1 12-13; IDXGIAdapter 7-9 (`EnumOutputs` 7, `GetDesc` 8).
 const SLOT_RELEASE: usize = 2;
-const SLOT_ENUM_ADAPTERS1: usize = 12;
+pub(crate) const SLOT_ENUM_ADAPTERS1: usize = 12;
 const SLOT_GET_DESC: usize = 8;
 
 /// `S_OK`: C's loop condition is strict equality, so anything else -
@@ -75,7 +75,7 @@ const LOG_WARNING: c_int = 200;
 
 #[link(name = "dxgi")]
 unsafe extern "system" {
-    fn CreateDXGIFactory1(riid: *const Guid, factory: *mut *mut c_void) -> i32;
+    pub(crate) fn CreateDXGIFactory1(riid: *const Guid, factory: *mut *mut c_void) -> i32;
 }
 
 #[link(name = "kernel32")]
@@ -104,7 +104,7 @@ type Blog = unsafe extern "C" fn(c_int, *const c_char, ...);
 /// tests, where the warning is skipped.
 static BLOG: OnceLock<Option<Blog>> = OnceLock::new();
 
-fn blog() -> Option<Blog> {
+pub(crate) fn blog() -> Option<Blog> {
     *BLOG.get_or_init(resolve_blog)
 }
 
@@ -142,7 +142,7 @@ fn resolve_blog() -> Option<Blog> {
 ///
 /// # Safety
 /// `object` is a live COM interface pointer whose vtable has `slot`.
-unsafe fn vtable_slot(object: *mut c_void, slot: usize) -> *const c_void {
+pub(crate) unsafe fn vtable_slot(object: *mut c_void, slot: usize) -> *const c_void {
     // SAFETY: a COM object starts with a pointer to its vtable of function
     // pointers; the caller guarantees the slot exists.
     unsafe { *(*(object as *const *const *const c_void)).add(slot) }
@@ -150,7 +150,7 @@ unsafe fn vtable_slot(object: *mut c_void, slot: usize) -> *const c_void {
 
 /// # Safety
 /// `object` is a live COM interface pointer the caller owns one reference to.
-unsafe fn release(object: *mut c_void) {
+pub(crate) unsafe fn release(object: *mut c_void) {
     // SAFETY: slot 2 of every COM interface is IUnknown::Release.
     unsafe {
         let f: unsafe extern "system" fn(*mut c_void) -> u32 =

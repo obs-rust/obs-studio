@@ -189,14 +189,41 @@ pub extern "C" fn device_preprocessor_name() -> *const c_char {
     c"_D3D11".as_ptr().cast()
 }
 
+/// C's `device_create` (`d3d11-subsystem.cpp.hpp:1431-1455`).
+///
+/// # Safety
+/// `device` is a valid out-param; C writes the handle there unchecked.
 #[unsafe(no_mangle)]
-pub extern "C" fn device_create(_device: *mut *mut gs_device_t, _adapter: u32) -> c_int {
-    todo!()
+pub unsafe extern "C" fn device_create(device: *mut *mut gs_device_t, adapter: u32) -> c_int {
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::d3d11::create(device, adapter) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = adapter;
+        todo!()
+    }
 }
 
+/// C's `delete device` (`d3d11-subsystem.cpp.hpp:1457-1460`).
+///
+/// # Safety
+/// `device` is NULL or a handle `device_create` above allocated and has not
+/// freed yet; `destroy` frees exactly what `create` allocated.
 #[unsafe(no_mangle)]
-pub extern "C" fn device_destroy(_device: *mut gs_device_t) {
-    todo!()
+pub unsafe extern "C" fn device_destroy(device: *mut gs_device_t) {
+    #[cfg(windows)]
+    {
+        // SAFETY: per the `# Safety` block above.
+        unsafe { super::d3d11::destroy(device) }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = device;
+        todo!()
+    }
 }
 
 #[unsafe(no_mangle)]
