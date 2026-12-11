@@ -2169,6 +2169,12 @@ area.
   Issue [#6584](https://github.com/obs-rust/obs-studio/issues/6584),
   upstream
   [obsproject/obs-studio#14320](https://github.com/obsproject/obs-studio/issues/14320).
+- Resuming a paused Custom Output (FFmpeg) recording whose audio codec uses
+  8-bit, mono 16-bit or planar 16-bit samples no longer records a stretch of
+  audio from the wrong place (with garbage read from past the audio buffer)
+  at each resume; stereo float and multichannel formats no longer get a
+  shuffled first block. *All*, pending merge. Issue
+  [#6502](https://github.com/obs-rust/obs-studio/issues/6502).
 
 ### Sources and filters
 

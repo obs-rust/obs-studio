@@ -863,7 +863,9 @@ static void default_raw_audio_callback(void *param, size_t mix_idx, struct audio
 
 	if (!prepare_audio(output, in, &out))
 		return;
-	if (audio_pause_check(&output->pause, &out, output->sample_rate))
+	/* the audio is already in the output's format: step by its bytes per
+	 * sample per plane, not by a float (#6502) */
+	if (audio_pause_check(&output->pause, &out, output->sample_rate, output->audio_size))
 		return;
 	if (obs_output_raw_audio_start_unset(output->audio_start_ts)) {
 		output->audio_start_ts = out.timestamp;
