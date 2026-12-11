@@ -29,7 +29,9 @@ constexpr int kIdleIntervalMs = 5000;
 /* Interval in ms to arm the timer with, or 0 to stop it. */
 inline int NextIntervalMs(std::size_t itemCount, bool priorityPending, bool quickUpdate)
 {
-	(void)itemCount;
+	if (itemCount == 0) {
+		return 0;
+	}
 	if (priorityPending || quickUpdate) {
 		return kMinimumIntervalMs;
 	}
