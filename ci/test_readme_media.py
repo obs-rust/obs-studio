@@ -60,12 +60,18 @@ def _skip_subblocks(raw: bytes, pos: int) -> int:
     return pos
 
 
-def _read_gif_ext(raw: bytes, pos: int, delays_cs: list[int]) -> tuple[int, bool]:
+def _read_gif_ext(
+    raw: bytes, pos: int, delays_cs: list[int], gce_records: list[tuple[int, bool]]
+) -> tuple[int, bool]:
     label = raw[pos]
     pos += 1
     if label == 0xF9 and pos + 5 <= len(raw):
         blk_size = raw[pos]
+        packed = raw[pos + 1]
+        disposal = (packed >> 2) & 0x07
+        has_transparency = bool(packed & 0x01)
         delays_cs.append(struct.unpack("<H", raw[pos + 2 : pos + 4])[0])
+        gce_records.append((disposal, has_transparency))
         return pos + 1 + blk_size + 1, False
     if label == 0xFF and pos + 12 <= len(raw):
         blk_size = raw[pos]
@@ -81,14 +87,17 @@ def _read_gif_ext(raw: bytes, pos: int, delays_cs: list[int]) -> tuple[int, bool
     return _skip_subblocks(raw, pos), False
 
 
-def _gif_info(raw: bytes) -> tuple[int, int, int, list[int], bool]:
-    """Return (width, height, n_frames, delays_cs, has_netscape_loop0)."""
+def _gif_info(raw: bytes) -> tuple[int, int, int, list[int], bool, int, list[tuple[int, bool, int, int]]]:
+    """Return (width, height, n_frames, delays_cs, has_netscape_loop0, aspect_byte, frame_meta)."""
     if raw[:6] not in (b"GIF87a", b"GIF89a"):
         raise ValueError("not a GIF")
     w, h = struct.unpack("<HH", raw[6:10])
+    aspect_byte = raw[12]
     pos = 13 + (3 * (1 << ((raw[10] & 0x07) + 1)) if raw[10] & 0x80 else 0)
     frames = 0
     delays_cs: list[int] = []
+    gce_records: list[tuple[int, bool]] = []
+    frame_meta: list[tuple[int, bool, int, int]] = []
     loop0 = False
 
     while pos < len(raw):
@@ -98,15 +107,18 @@ def _gif_info(raw: bytes) -> tuple[int, int, int, list[int], bool]:
             break
         if b == 0x2C:
             frames += 1
+            fw, fh = struct.unpack("<HH", raw[pos + 4 : pos + 8])
+            disposal, has_trans = gce_records[-1] if len(gce_records) >= frames else (0, False)
+            frame_meta.append((disposal, has_trans, fw, fh))
             lpacked = raw[pos + 8]
             pos += 10 + (3 * (1 << ((lpacked & 0x07) + 1)) if lpacked & 0x80 else 0)
             pos = _skip_subblocks(raw, pos)
         elif b == 0x21:
-            pos, got_loop = _read_gif_ext(raw, pos, delays_cs)
+            pos, got_loop = _read_gif_ext(raw, pos, delays_cs, gce_records)
             loop0 = loop0 or got_loop
         else:
             break
-    return w, h, frames, delays_cs, loop0
+    return w, h, frames, delays_cs, loop0, aspect_byte, frame_meta
 
 
 class ReadmeMediaTest(unittest.TestCase):
@@ -134,10 +146,22 @@ class ReadmeMediaTest(unittest.TestCase):
         gif = IMAGES / "obs-rust-demo.gif"
         self.assertTrue(gif.is_file(), f"missing {gif}")
         self.assertLessEqual(gif.stat().st_size, 2_000_000, "demo GIF exceeds 2.0 MB cap")
-        w, _h, n_frames, delays_cs, loop0 = _gif_info(gif.read_bytes())
+        w, h, n_frames, delays_cs, loop0, aspect_byte, frame_meta = _gif_info(gif.read_bytes())
         self.assertGreaterEqual(n_frames, 20)
         self.assertTrue(loop0, "demo GIF must loop infinitely (NETSCAPE2.0 loop=0)")
         self.assertTrue(800 <= w <= 1000, f"unexpected GIF width: {w}")
+        self.assertEqual(aspect_byte, 0, f"demo GIF pixel aspect ratio byte must be 0 (1:1), got {aspect_byte}")
+        bad_disposals = [
+            i
+            for i in range(len(frame_meta) - 1)
+            if frame_meta[i][0] == 2
+            and (frame_meta[i + 1][1] or frame_meta[i + 1][2] < w or frame_meta[i + 1][3] < h)
+        ]
+        self.assertEqual(
+            bad_disposals,
+            [],
+            f"demo GIF has disposal=2 (restore-to-background) before delta/transparent frames: {bad_disposals} (#6588)",
+        )
         avg_cs = sum(delays_cs) / max(len(delays_cs), 1)
         self.assertGreater(avg_cs, 0)
         fps = 100.0 / avg_cs
