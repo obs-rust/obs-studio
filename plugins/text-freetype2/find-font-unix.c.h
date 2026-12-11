@@ -18,6 +18,46 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 void free_os_font_list(void) {}
 
+static pthread_mutex_t prewarm_mutex = PTHREAD_MUTEX_INITIALIZER;
+static pthread_t prewarm_thread;
+static bool prewarm_started = false;
+static bool prewarm_joined = false;
+static bool prewarm_ok = false;
+
+static void *prewarm_thread_main(void *unused)
+{
+	UNUSED_PARAMETER(unused);
+	/* Loads the config and scans the font cache: 100s of ms on a cold cache. */
+	return FcInit() ? (void *)1 : NULL;
+}
+
+void font_prewarm_start(void)
+{
+	pthread_mutex_lock(&prewarm_mutex);
+	if (!prewarm_started) {
+		prewarm_started = pthread_create(&prewarm_thread, NULL, prewarm_thread_main, NULL) == 0;
+		if (!prewarm_started)
+			prewarm_joined = true; /* no thread: the first lookup initializes */
+	}
+	pthread_mutex_unlock(&prewarm_mutex);
+}
+
+bool font_prewarm_wait(void)
+{
+	pthread_mutex_lock(&prewarm_mutex);
+	if (prewarm_started && !prewarm_joined) {
+		void *ret = NULL;
+		pthread_join(prewarm_thread, &ret);
+		prewarm_ok = ret != NULL;
+		prewarm_joined = true;
+	} else if (!prewarm_started) {
+		prewarm_ok = true; /* never started: nothing to wait on */
+	}
+	bool ok = prewarm_ok;
+	pthread_mutex_unlock(&prewarm_mutex);
+	return ok;
+}
+
 void load_bundled_fonts(const char *dir)
 {
 	if (!dir)

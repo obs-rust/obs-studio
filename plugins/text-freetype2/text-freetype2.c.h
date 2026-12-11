@@ -94,6 +94,7 @@ static void init_plugin(void)
 		return;
 	}
 
+	font_prewarm_wait();
 	if (!load_cached_os_font_list())
 		load_os_font_list();
 
@@ -113,6 +114,9 @@ bool obs_module_load(void)
 		bfree(config_dir);
 	}
 
+	/* Overlap fontconfig's setup with the rest of startup (#6577). */
+	font_prewarm_start();
+
 	obs_register_source(&freetype2_source_info_v1);
 	freetype2_source_info_v2.output_flags |= ft2_platform_source_flags();
 	obs_register_source(&freetype2_source_info_v2);
@@ -122,6 +126,7 @@ bool obs_module_load(void)
 
 void obs_module_unload(void)
 {
+	font_prewarm_wait();
 	if (plugin_initialized) {
 		free_os_font_list();
 		FT_Done_FreeType(ft2_lib);

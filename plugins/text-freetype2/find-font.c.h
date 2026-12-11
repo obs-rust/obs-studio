@@ -348,6 +348,14 @@ void load_bundled_fonts(const char *dir)
 	os_closedir(d);
 }
 
+/* The Windows and macOS lists load from the on-disk cache in init_plugin. */
+void font_prewarm_start(void) {}
+
+bool font_prewarm_wait(void)
+{
+	return true;
+}
+
 void free_os_font_list(void)
 {
 	for (size_t i = 0; i < font_list.num; i++)
