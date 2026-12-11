@@ -340,7 +340,7 @@ impl VideoOutput {
             };
             let format = video_format_from_c(conversion.format).unwrap_or(VideoFormat::None);
             let buffers = std::array::from_fn(|_| {
-                Some(Box::new(VideoFrame::new(
+                Some(Box::new(VideoFrame::new_scaler_aligned(
                     format,
                     conversion.width,
                     conversion.height,

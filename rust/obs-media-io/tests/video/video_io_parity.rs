@@ -590,8 +590,10 @@ fn scale_linesize_matches() {
     wait_hits(&oracle_gate, 1);
     let rust_hits = rust_gate.hits.lock().unwrap();
     let oracle_hits = oracle_gate.hits.lock().unwrap();
-    assert_eq!(rust_hits.linesize0, oracle_hits.linesize0);
-    assert_eq!(rust_hits.linesize0, 8);
+    // Conversion linesizes round up to 32 bytes in Rust (#6563, see the
+    // module docs); C keeps `video_frame_init`'s tight 8.
+    assert_eq!(oracle_hits.linesize0, 8);
+    assert_eq!(rust_hits.linesize0, 32);
     assert_eq!(rust_hits.byte0[0], oracle_hits.byte0[0]);
 }
 
@@ -609,7 +611,7 @@ unsafe extern "C" fn on_planes(param: *mut c_void, frame: *mut video_data) {
     if hit.is_none() {
         *hit = Some((
             [frame.linesize[0], frame.linesize[1], frame.linesize[2]],
-            [0, 1, 2].map(|i| (frame.data[i] as usize) % 32 == 0),
+            [0, 1, 2].map(|i| (frame.data[i] as usize).is_multiple_of(32)),
         ));
     }
     planes.cv.notify_all();
@@ -622,7 +624,7 @@ unsafe extern "C" fn on_oracle_planes(param: *mut c_void, frame: *mut OracleVide
     if hit.is_none() {
         *hit = Some((
             [frame.linesize[0], frame.linesize[1], frame.linesize[2]],
-            [0, 1, 2].map(|i| (frame.data[i] as usize) % 32 == 0),
+            [0, 1, 2].map(|i| (frame.data[i] as usize).is_multiple_of(32)),
         ));
     }
     planes.cv.notify_all();
