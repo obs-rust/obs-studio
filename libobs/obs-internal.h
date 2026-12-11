@@ -56,7 +56,9 @@
 #define NUM_CHANNELS 3
 #define MICROSECOND_DEN 1000000
 #define NUM_ENCODE_TEXTURES 10
-#define NUM_ENCODE_TEXTURE_FRAMES_TO_WAIT 1
+/* 0, not upstream's 1 (#6573): output_frame() posts gpu_encode_semaphore
+ * only after gs_flush(), so no wakeup has to be dropped. */
+#define NUM_ENCODE_TEXTURE_FRAMES_TO_WAIT 0
 
 static inline int64_t packet_dts_usec(struct encoder_packet *packet)
 {
@@ -584,6 +586,8 @@ struct obs_core_video_mix {
 	struct deque gpu_encoder_avail_queue;
 	DARRAY(obs_encoder_t *) gpu_encoders;
 	os_sem_t *gpu_encode_semaphore;
+	/* frames queued this tick, posted after gs_flush() (#6573) */
+	long gpu_encode_pending_posts;
 	os_event_t *gpu_encode_inactive;
 	pthread_t gpu_encode_thread;
 	bool gpu_encode_thread_initialized;

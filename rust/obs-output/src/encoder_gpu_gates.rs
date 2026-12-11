@@ -63,7 +63,7 @@ pub const WAIT_FRAMES: i32 = 1;
 /// `output_frame()` posts `gpu_encode_semaphore` only after `gs_flush()`,
 /// so the first wakeup already sees a submitted texture and the upstream
 /// one-frame lag ([`WAIT_FRAMES`]) is gone.
-pub const WAIT_FRAMES_FLUSHED: i32 = 1;
+pub const WAIT_FRAMES_FLUSHED: i32 = 0;
 
 /// `VIDEO_FORMAT_P010` (`media-io/video-io.h`).
 pub const VIDEO_FORMAT_P010: i32 = 18;
