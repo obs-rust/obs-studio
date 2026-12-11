@@ -191,6 +191,7 @@ test_ffmpeg_mux_helper_host
 test_file_serializer
 test_filter_clipboard
 test_filter_color_space
+test_filter_null_name
 test_filter_size_no_target
 test_float_contraction
 test_flv_mux
