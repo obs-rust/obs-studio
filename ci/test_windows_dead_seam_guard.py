@@ -8,6 +8,7 @@ import importlib.util
 import io
 from pathlib import Path
 import shutil
+import struct
 import subprocess
 import tempfile
 import unittest
@@ -21,6 +22,47 @@ _SPEC.loader.exec_module(guard)
 
 
 class WindowsDeadSeamGuardTest(unittest.TestCase):
+    @staticmethod
+    def _archive(*members: bytes) -> bytes:
+        out = bytearray(b"!<arch>\n")
+        for index, body in enumerate(members):
+            out += guard._ar_header(f"m{index}.obj/".encode(), len(body))
+            out += body
+            if len(out) % 2:
+                out += b"\n"
+        return bytes(out)
+
+    def test_ltcg_and_bitcode_members_fail_generation_instead_of_hiding_seams(self):
+        # An MSVC /GL member is an anonymous object (Sig1=0, Sig2=0xFFFF,
+        # Version>=1) with no COFF symbol table. The guard used to skip it, so
+        # its undefined seams got no stub and every guarded Windows Tier 2 link
+        # failed with LNK2001 once RelWithDebInfo IPO reached windows-ci-x64.
+        ltcg = struct.pack("<HHHHI", 0, 0xFFFF, 1, 0x8664, 0) + bytes(range(16)) + bytes(28)
+        bitcode = b"BC\xc0\xde" + bytes(40)
+        for opaque in (ltcg, bitcode):
+            with tempfile.TemporaryDirectory() as directory:
+                archive = Path(directory) / "support.lib"
+                archive.write_bytes(self._archive(opaque))
+                with self.assertRaisesRegex(ValueError, "link-time"):
+                    guard.scan_archives_undefined_seams([archive])
+
+    def test_import_members_are_still_accepted(self):
+        import_member = struct.pack("<HHHHIIHH", 0, 0xFFFF, 0, 0x8664, 0, 4, 0, 0) + b"f\0x.dll\0"
+        with tempfile.TemporaryDirectory() as directory:
+            archive = Path(directory) / "support.lib"
+            archive.write_bytes(self._archive(import_member))
+            self.assertEqual(guard.scan_archives_undefined_seams([archive]), (0x8664, []))
+
+    def test_guarded_msvc_links_and_windows_tier2_build_without_ipo(self):
+        cmake = (ROOT / "test/cmocka/rust-static-link-support.cmake").read_text(encoding="utf-8")
+        msvc = cmake.split("  if(_obs_real_msvc)\n    # The public util/c99defs.h", 1)[1].split("\n  elseif(", 1)[0]
+        self.assertIn("foreach(lib IN LISTS _obs_all_static_libs _obs_consumers)", msvc)
+        for config in ("", "_RELEASE", "_RELWITHDEBINFO", "_MINSIZEREL"):
+            self.assertIn(f"INTERPROCEDURAL_OPTIMIZATION{config} OFF", msvc)
+        ps1 = (ROOT / "rust/tools/tier2-validate/validate.ps1").read_text(encoding="utf-8")
+        configure = ps1.split("cmake --preset windows-ci-x64", 1)[1].split("if ($LASTEXITCODE", 1)[0]
+        self.assertIn("-DOBS_RELWITHDEBINFO_IPO=OFF", configure)
+
     def test_filter_keeps_obs_seams_and_excludes_crt_win32_and_external_deps(self):
         for kept in (
             "obs_audio_monitoring_device_output_flags",
