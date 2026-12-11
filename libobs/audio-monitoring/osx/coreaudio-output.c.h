@@ -462,7 +462,8 @@ static void audio_monitor_free(struct audio_monitor *monitor)
 			monitor->hal_io_proc_id = NULL;
 		}
 		for (uint32_t i = 0; i < MAX_AUDIO_CHANNELS; ++i) {
-			spsc_fifo_free(&monitor->hal_rings[i]);
+			obs_monitoring_mix_ring_destroy(monitor->hal_rings[i]);
+			monitor->hal_rings[i] = NULL;
 		}
 		audio_resampler_destroy(monitor->resampler);
 		monitor->use_hal = false;

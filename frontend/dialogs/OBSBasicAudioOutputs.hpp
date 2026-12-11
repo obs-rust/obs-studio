@@ -129,17 +129,17 @@ private:
 			if (json && *json) {
 				obs_data_t *parsed = obs_data_create_from_json(json);
 				if (parsed) {
-					OBSData data(parsed);
+					OBSData saved(parsed);
 					obs_data_release(parsed);
-					return data;
+					return saved;
 				}
 			}
 		}
 		obs_data_t *defaults = obs_output_defaults(outputId.c_str());
 		if (defaults) {
-			OBSData data(defaults);
+			OBSData withDefaults(defaults);
 			obs_data_release(defaults);
-			return data;
+			return withDefaults;
 		}
 		OBSDataAutoRelease empty = obs_data_create();
 		return OBSData(empty);
