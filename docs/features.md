@@ -2148,6 +2148,13 @@ area.
   `rist://` Media Source, no longer can crash OBS: librist's log messages
   went through the first RIST session's freed memory. *All*, pending merge.
   Issue [#6514](https://github.com/obs-rust/obs-studio/issues/6514).
+- A recording made with B-frames no longer loses the frames shown just
+  before its last frame when it is stopped: the last frame used to follow a
+  gap of up to one frame per B-frame. The replay buffer, Hybrid MP4/MOV, FLV,
+  HLS, SRT/RIST and RTMP outputs stop the same way. *All*, pending merge.
+  Issue [#6584](https://github.com/obs-rust/obs-studio/issues/6584),
+  upstream
+  [obsproject/obs-studio#14320](https://github.com/obsproject/obs-studio/issues/14320).
 
 ### Sources and filters
 

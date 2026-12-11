@@ -434,6 +434,7 @@ static inline bool ffmpeg_mux_start_internal(struct ffmpeg_muxer *stream, obs_da
 	os_atomic_set_bool(&stream->capturing, true);
 	os_atomic_set_bool(&stream->stopping, false);
 	stream->total_bytes = 0;
+	output_stop_reset(&stream->stop_state);
 	obs_output_begin_data_capture(stream->output, 0);
 
 	info("Writing file '%s'...", stream->path.array);
@@ -838,11 +839,15 @@ static void ffmpeg_mux_data(void *data, struct encoder_packet *packet)
 	}
 
 	if (stopping(stream)) {
-		if (packet->sys_dts_usec >= stream->stop_ts) {
+		enum output_stop_action action = output_stop_check(&stream->stop_state, packet, stream->stop_ts);
+		if (action == OUTPUT_STOP_END) {
 			deactivate(stream, 0);
 			return;
 		}
+		if (action == OUTPUT_STOP_SKIP)
+			return;
 	}
+	output_stop_written(&stream->stop_state, packet);
 
 	if (stream->split_file && stream->split_file_ready) {
 		for (size_t i = 0; i < stream->mux_packets.num; i++) {
@@ -997,6 +1002,7 @@ static bool replay_buffer_start(void *data)
 	os_atomic_set_bool(&stream->active, true);
 	os_atomic_set_bool(&stream->capturing, true);
 	stream->total_bytes = 0;
+	output_stop_reset(&stream->stop_state);
 	obs_output_begin_data_capture(stream->output, 0);
 
 	return true;
@@ -1250,11 +1256,15 @@ static void replay_buffer_data(void *data, struct encoder_packet *packet)
 	}
 
 	if (stopping(stream)) {
-		if (packet->sys_dts_usec >= stream->stop_ts) {
+		enum output_stop_action action = output_stop_check(&stream->stop_state, packet, stream->stop_ts);
+		if (action == OUTPUT_STOP_END) {
 			deactivate_replay_buffer(stream, 0);
 			return;
 		}
+		if (action == OUTPUT_STOP_SKIP)
+			return;
 	}
+	output_stop_written(&stream->stop_state, packet);
 
 	obs_encoder_packet_ref(&pkt, packet);
 	replay_buffer_purge(stream, &pkt);

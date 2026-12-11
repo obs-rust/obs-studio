@@ -13,6 +13,7 @@
  * The test builds flv-output.c into the binary, feeds it an H.264 stream
  * with two B-frames between P-frames, stops it, and reads back the
  * presentation times of the video tags it wrote: they must have no gap.
+ * Further cases check the shared stop rule (shared/output-stop) on its own.
  * No libobs start-up. */
 
 #include <stdarg.h>
@@ -221,12 +222,104 @@ static void stop_on_pframe_unchanged(void **state)
 		assert_int_equal(w.video_pts[i], (int)i);
 }
 
+/* The shared rule on its own (shared/output-stop/output-stop.h), which the
+ * other six outputs call the same way. */
+
+static struct encoder_packet at(enum obs_encoder_type type, size_t track, int64_t pts, int64_t sys_dts_usec)
+{
+	struct encoder_packet pkt;
+	memset(&pkt, 0, sizeof(pkt));
+	pkt.type = type;
+	pkt.track_idx = track;
+	pkt.pts = pts;
+	pkt.sys_dts_usec = sys_dts_usec;
+	return pkt;
+}
+
+/* Before the stop time everything is written; an audio-only output ends at
+ * the first packet at or past it, as before. */
+static void rule_audio_only_ends_at_stop_time(void **state)
+{
+	(void)state;
+	struct output_stop stop;
+	output_stop_reset(&stop);
+
+	struct encoder_packet a = at(OBS_ENCODER_AUDIO, 0, 0, 999);
+	assert_int_equal(output_stop_check(&stop, &a, 1000), OUTPUT_STOP_WRITE);
+	output_stop_written(&stop, &a);
+	a = at(OBS_ENCODER_AUDIO, 0, 1000, 1000);
+	assert_int_equal(output_stop_check(&stop, &a, 1000), OUTPUT_STOP_END);
+}
+
+/* Video tracks are followed apart: a trailing B-frame of track 1 is written
+ * by the newest frame of track 1, not of track 0, and a track with nothing
+ * written yet ends the output. */
+static void rule_follows_each_video_track(void **state)
+{
+	(void)state;
+	struct output_stop stop;
+	output_stop_reset(&stop);
+
+	struct encoder_packet v = at(OBS_ENCODER_VIDEO, 0, 900, 500);
+	output_stop_written(&stop, &v);
+	v = at(OBS_ENCODER_VIDEO, 1, 600, 500);
+	output_stop_written(&stop, &v);
+
+	v = at(OBS_ENCODER_VIDEO, 1, 700, 1000);
+	assert_int_equal(output_stop_check(&stop, &v, 1000), OUTPUT_STOP_END);
+	v = at(OBS_ENCODER_VIDEO, 1, 500, 1000);
+	assert_int_equal(output_stop_check(&stop, &v, 1000), OUTPUT_STOP_WRITE);
+	v = at(OBS_ENCODER_VIDEO, 2, 0, 1000);
+	assert_int_equal(output_stop_check(&stop, &v, 1000), OUTPUT_STOP_END);
+
+	/* audio past the stop time waits for the video to end */
+	struct encoder_packet a = at(OBS_ENCODER_AUDIO, 0, 1000, 1000);
+	assert_int_equal(output_stop_check(&stop, &a, 1000), OUTPUT_STOP_SKIP);
+}
+
+/* A forced stop (stop time 0) ends at the next packet, B-frame or audio:
+ * nothing may come after it. */
+static void rule_forced_stop_ends_at_once(void **state)
+{
+	(void)state;
+	struct output_stop stop;
+	output_stop_reset(&stop);
+
+	struct encoder_packet v = at(OBS_ENCODER_VIDEO, 0, 900, 500);
+	output_stop_written(&stop, &v);
+
+	v = at(OBS_ENCODER_VIDEO, 0, 800, 600);
+	assert_int_equal(output_stop_check(&stop, &v, 0), OUTPUT_STOP_END);
+	struct encoder_packet a = at(OBS_ENCODER_AUDIO, 0, 600, 600);
+	assert_int_equal(output_stop_check(&stop, &a, 0), OUTPUT_STOP_END);
+}
+
+/* A restarted output starts from nothing: the previous run's frames do not
+ * keep it writing. */
+static void rule_reset_forgets_written_frames(void **state)
+{
+	(void)state;
+	struct output_stop stop;
+	output_stop_reset(&stop);
+
+	struct encoder_packet v = at(OBS_ENCODER_VIDEO, 0, 900, 500);
+	output_stop_written(&stop, &v);
+	output_stop_reset(&stop);
+
+	v = at(OBS_ENCODER_VIDEO, 0, 100, 1000);
+	assert_int_equal(output_stop_check(&stop, &v, 1000), OUTPUT_STOP_END);
+}
+
 int main(void)
 {
 	const struct CMUnitTest tests[] = {
 		cmocka_unit_test(bframes_before_last_frame_are_written),
 		cmocka_unit_test(bframes_written_with_audio_interleaved),
 		cmocka_unit_test(stop_on_pframe_unchanged),
+		cmocka_unit_test(rule_audio_only_ends_at_stop_time),
+		cmocka_unit_test(rule_follows_each_video_track),
+		cmocka_unit_test(rule_forced_stop_ends_at_once),
+		cmocka_unit_test(rule_reset_forgets_written_frames),
 	};
 	return cmocka_run_group_tests(tests, NULL, NULL);
 }
