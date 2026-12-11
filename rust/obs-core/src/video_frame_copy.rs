@@ -46,6 +46,7 @@
     clippy::unreachable
 )]
 
+use obs_media_io::video_frame::FrameLayout;
 use obs_media_io::video_io::VideoFormat;
 
 use crate::video_copy_plan::{COPY_MAX, CopyPlan, FrameCopy, rgbx_copy_plan};
@@ -235,9 +236,10 @@ pub fn rgbx_copy_fits(
     height: u32,
     copy: &FrameCopy,
 ) -> bool {
-    // RED stub: every frame, as the copy runs today
-    let _ = (format, width, height, copy);
-    true
+    let Some(format) = format else {
+        return false;
+    };
+    dst_len(copy).is_some_and(|len| len <= FrameLayout::new(format, width, height).size)
 }
 
 /// How many of each frame's leading line sizes [`gpu_copy_plan`] reads for

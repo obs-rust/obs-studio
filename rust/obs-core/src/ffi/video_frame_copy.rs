@@ -184,14 +184,18 @@ pub unsafe extern "C" fn obs_video_set_gpu_converted_data(
 /// video_data *input, const struct video_output_info *info)`.
 ///
 /// Reads what the C reads, in its order: `info->width`, `info->height`,
-/// `input->linesize[0]` and `output->linesize[0]`, then `input->data[0]`
-/// and `output->data[0]`.
+/// `input->linesize[0]` and `output->linesize[0]` for the plan; then
+/// `info->format`, `info->width` and `info->height`, and copies nothing when
+/// the plan would write past the output frame's allocation
+/// ([`rgbx_copy_fits`](frame_copy::rgbx_copy_fits), #6506); then
+/// `input->data[0]` and `output->data[0]`.
 ///
 /// # Safety
 ///
 /// As the C: the three point to readable structs; plane 0 of `input` is
 /// readable and plane 0 of `output` writable for what the copy reads and
-/// writes, apart from each other.
+/// writes, apart from each other; `output` is a frame `video_frame_init()`
+/// made for `info`'s format and size.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn obs_video_copy_rgbx_frame(
     output: *mut video_frame,
@@ -208,6 +212,18 @@ pub unsafe extern "C" fn obs_video_copy_rgbx_frame(
             (&raw const (*output).linesize).cast::<u32>().read(),
         )
     };
+    // SAFETY: a readable struct (caller contract).
+    let fits = unsafe {
+        frame_copy::rgbx_copy_fits(
+            video_format_from_c((*info).format),
+            (*info).width,
+            (*info).height,
+            &copy,
+        )
+    };
+    if !fits {
+        return;
+    }
     // SAFETY: as above.
     let (Some(src), Some(dst)) = (unsafe { input_plane(input, 0) }, unsafe {
         output_plane(output, 0)
