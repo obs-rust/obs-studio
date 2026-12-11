@@ -654,6 +654,13 @@ fail:
 
 /* ------------------------------------------------------------------------- */
 
+void ffmpeg_mpegts_init_rist_logging(void)
+{
+	librist_set_global_logging();
+}
+
+/* ------------------------------------------------------------------------- */
+
 static inline bool mpegts_stopping(struct ffmpeg_output *stream)
 {
 	return os_atomic_load_bool(&stream->stopping);

@@ -94,6 +94,12 @@ static int log_cb(void *arg, enum rist_log_level log_level, const char *msg)
 	return 0;
 }
 
+/* Sets librist's process-wide logging settings, which librist uses where it
+ * has no session at hand: rist_sender_create() and rist_receiver_create()
+ * log through them, as do its socket helpers. obs_module_load() and every
+ * librist_open() call this. */
+static void librist_set_global_logging(void) {}
+
 static int librist_close(URLContext *h)
 {
 	RISTContext *s = h->priv_data;
@@ -162,6 +168,7 @@ static int librist_open(URLContext *h, const char *uri)
 	s->logging_settings = (struct rist_logging_settings)LOGGING_SETTINGS_INITIALIZER;
 	s->statsinterval = 60000; // log stats every 60 seconds
 
+	librist_set_global_logging();
 	ret = rist_logging_set(&logging_settings, s->log_level, log_cb, h, NULL, NULL);
 	if (ret < 0) {
 		blog(LOG_ERROR, "[obs-ffmpeg mpegts muxer / librist]: Failed to initialize logging settings");
