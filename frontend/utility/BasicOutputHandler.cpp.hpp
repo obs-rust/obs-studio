@@ -374,6 +374,10 @@ void BasicOutputHandler::DestroyVirtualCamView()
 		return;
 	}
 
+	if (virtualCam && obs_output_video(virtualCam) == virtualCamVideo) {
+		obs_output_set_media(virtualCam, nullptr, obs_get_audio());
+	}
+
 	obs_view_remove(virtualCamView);
 	obs_view_set_source(virtualCamView, 0, nullptr);
 	virtualCamVideo = nullptr;

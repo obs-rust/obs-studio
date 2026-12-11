@@ -40,6 +40,7 @@ struct virtualcam_data {
 	char *audio_backend;
 	uint32_t audio_period_frames;
 	struct vmic_shm *mic;
+	struct vmic_shm_view mic_view;
 	size_t mic_size;
 };
 
@@ -124,19 +125,42 @@ static void vmic_start(struct virtualcam_data *vcam)
 	}
 
 	size_t size = vmic_shm_size(VMIC_CHANNELS, VMIC_RATE);
-	int fd = shm_open(VMIC_SHM_NAME, O_RDWR | O_CREAT, 0666);
+	/* Create exclusively with 0600; never trust or reuse a world-writable or
+	 * foreign-owned segment (#6489). */
+	int fd = shm_open(VMIC_SHM_NAME, O_RDWR | O_CREAT | O_EXCL, 0600);
+	if (fd < 0 && errno == EEXIST) {
+		fd = shm_open(VMIC_SHM_NAME, O_RDWR, 0);
+		if (fd >= 0) {
+			struct stat existing;
+			const uid_t my_uid = getuid();
+			if (fstat(fd, &existing) != 0 || existing.st_uid != my_uid) {
+				blog(LOG_WARNING,
+				     "Virtual camera audio: refusing shared memory owned by another user, video only");
+				close(fd);
+				return;
+			}
+			if (!vmic_shm_stat_trusted((uint32_t)existing.st_uid, (uint32_t)my_uid,
+						   (uint32_t)(existing.st_mode & 0777), (size_t)existing.st_size,
+						   size)) {
+				close(fd);
+				shm_unlink(VMIC_SHM_NAME);
+				fd = shm_open(VMIC_SHM_NAME, O_RDWR | O_CREAT | O_EXCL, 0600);
+			}
+		}
+	}
 	if (fd < 0) {
 		blog(LOG_WARNING, "Virtual camera audio: shm_open failed (%d), video only", errno);
 		return;
 	}
-	fchmod(fd, 0666);
+	fchmod(fd, 0600);
 	/* macOS sizes a segment only once, when it is new. */
 	struct stat st;
 	if (fstat(fd, &st) == 0 && st.st_size == 0) {
 		ftruncate(fd, (off_t)size);
 	}
-	if (fstat(fd, &st) != 0 || (size_t)st.st_size < size) {
-		blog(LOG_WARNING, "Virtual camera audio: cannot size the ring (%d), video only", errno);
+	if (fstat(fd, &st) != 0 || !vmic_shm_stat_trusted((uint32_t)st.st_uid, (uint32_t)getuid(),
+							  (uint32_t)(st.st_mode & 0777), (size_t)st.st_size, size)) {
+		blog(LOG_WARNING, "Virtual camera audio: untrusted or undersized ring (%d), video only", errno);
 		close(fd);
 		return;
 	}
@@ -150,6 +174,12 @@ static void vmic_start(struct virtualcam_data *vcam)
 	vcam->mic_size = size;
 	vmic_shm_init(vcam->mic, VMIC_RATE, VMIC_CHANNELS, VMIC_RATE);
 	vmic_shm_set_period(vcam->mic, vcam->audio_period_frames);
+	if (!vmic_shm_attach_view(vcam->mic, size, VMIC_CHANNELS, &vcam->mic_view)) {
+		munmap(vcam->mic, vcam->mic_size);
+		vcam->mic = NULL;
+		vcam->mic_size = 0;
+		return;
+	}
 
 	struct audio_convert_info aci = {};
 	aci.samples_per_sec = VMIC_RATE;
@@ -166,6 +196,7 @@ static void vmic_stop(struct virtualcam_data *vcam)
 		munmap(vcam->mic, vcam->mic_size);
 	}
 	vcam->mic = NULL;
+	memset(&vcam->mic_view, 0, sizeof(vcam->mic_view));
 	vcam->mic_size = 0;
 }
 
@@ -639,7 +670,8 @@ static void virtualcam_output_raw_audio(void *data, struct audio_data *frames)
 {
 	struct virtualcam_data *vcam = (struct virtualcam_data *)data;
 	if (vcam->mic) {
-		vmic_shm_write(vcam->mic, (const float *)frames->data[0], frames->frames, mach_absolute_time());
+		vmic_shm_write_view(&vcam->mic_view, (const float *)frames->data[0], frames->frames, VMIC_CHANNELS,
+				    mach_absolute_time());
 	}
 }
 

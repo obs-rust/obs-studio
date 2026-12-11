@@ -33,10 +33,25 @@ struct vmic_shm {
 	float samples[];
 };
 
+/* Overflow-checked byte size for a ring of `capacity` frames (#6489). */
+static inline bool vmic_shm_size_checked(uint32_t channels, uint32_t capacity, size_t *out)
+{
+	if (!out || channels == 0 || capacity == 0) {
+		return false;
+	}
+	const size_t max_floats = (SIZE_MAX - sizeof(struct vmic_shm)) / sizeof(float);
+	if ((size_t)channels > max_floats / (size_t)capacity) {
+		return false;
+	}
+	*out = sizeof(struct vmic_shm) + (size_t)channels * (size_t)capacity * sizeof(float);
+	return true;
+}
+
 /* Bytes to map for a ring of `capacity` frames. */
 static inline size_t vmic_shm_size(uint32_t channels, uint32_t capacity)
 {
-	return sizeof(struct vmic_shm) + (size_t)channels * capacity * sizeof(float);
+	size_t bytes = 0;
+	return vmic_shm_size_checked(channels, capacity, &bytes) ? bytes : 0;
 }
 
 static inline void vmic_shm_set_period(struct vmic_shm *shm, uint32_t period_frames)
@@ -83,11 +98,14 @@ static inline void vmic_shm_init(struct vmic_shm *shm, uint32_t rate, uint32_t c
 /* Whether a mapping holds a ring this reader understands. */
 static inline bool vmic_shm_valid(const struct vmic_shm *shm, size_t mapped)
 {
-	if (mapped < sizeof(struct vmic_shm)) {
+	if (!shm || mapped < sizeof(struct vmic_shm)) {
 		return false;
 	}
-	return shm->magic == VMIC_SHM_MAGIC && shm->version == VMIC_SHM_VERSION && shm->channels > 0 &&
-	       shm->capacity > 0 && vmic_shm_size(shm->channels, shm->capacity) <= mapped;
+	const uint32_t channels = shm->channels;
+	const uint32_t capacity = shm->capacity;
+	size_t required = 0;
+	return shm->magic == VMIC_SHM_MAGIC && shm->version == VMIC_SHM_VERSION &&
+	       vmic_shm_size_checked(channels, capacity, &required) && required <= mapped;
 }
 
 /* Appends `frames` interleaved frames via contiguous two-segment memcpy;
@@ -130,6 +148,125 @@ static inline uint32_t vmic_shm_read(struct vmic_shm *shm, float *out, uint32_t 
 	if (n > 0) {
 		const uint32_t start = (uint32_t)(r % shm->capacity);
 		uint32_t first = shm->capacity - start;
+		if (first > n) {
+			first = n;
+		}
+		memcpy(out, &shm->samples[(size_t)start * ch], (size_t)first * ch * sizeof(float));
+		if (n > first) {
+			memcpy(&out[(size_t)first * ch], &shm->samples[0], (size_t)(n - first) * ch * sizeof(float));
+		}
+	}
+	memset(&out[(size_t)n * ch], 0, (size_t)(frames - n) * ch * sizeof(float));
+	atomic_store_explicit(&shm->read_frame, r + n, memory_order_release);
+	return n;
+}
+
+/* Private validated view of a mapped shared-memory ring (#6489). */
+struct vmic_shm_view {
+	struct vmic_shm *shm;
+	size_t mapped;
+	uint32_t rate;
+	uint32_t channels;
+	uint32_t capacity;
+};
+
+static inline bool vmic_shm_stat_trusted(uint32_t owner_uid, uint32_t expected_uid, uint32_t mode, size_t actual_size,
+					 size_t required_size)
+{
+	return owner_uid == expected_uid && (mode & 0022u) == 0 && actual_size >= required_size;
+}
+
+static inline bool vmic_shm_attach_view(struct vmic_shm *shm, size_t mapped, uint32_t expected_channels,
+					struct vmic_shm_view *view)
+{
+	if (!shm || !view || mapped < sizeof(struct vmic_shm)) {
+		return false;
+	}
+	const uint32_t magic = shm->magic;
+	const uint32_t version = shm->version;
+	const uint32_t rate = shm->rate;
+	const uint32_t channels = shm->channels;
+	const uint32_t capacity = shm->capacity;
+	size_t required = 0;
+	if (magic != VMIC_SHM_MAGIC || version != VMIC_SHM_VERSION || channels != expected_channels ||
+	    !vmic_shm_size_checked(channels, capacity, &required) || required > mapped) {
+		return false;
+	}
+	view->shm = shm;
+	view->mapped = mapped;
+	view->rate = rate;
+	view->channels = channels;
+	view->capacity = capacity;
+	return true;
+}
+
+/* Bounded writer using only the private validated geometry (#6489). */
+static inline bool vmic_shm_write_view(const struct vmic_shm_view *view, const float *data, uint32_t frames,
+				       uint32_t caller_channels, uint64_t host_time)
+{
+	if (!view || !view->shm || (!data && frames > 0) || caller_channels == 0 || caller_channels != view->channels ||
+	    view->capacity == 0) {
+		return false;
+	}
+	size_t required = 0;
+	if (!vmic_shm_size_checked(view->channels, view->capacity, &required) || required > view->mapped) {
+		return false;
+	}
+	struct vmic_shm *shm = view->shm;
+	const uint32_t cap = view->capacity;
+	const size_t ch = (size_t)view->channels;
+	const uint64_t w = atomic_load_explicit(&shm->write_frame, memory_order_relaxed);
+	const uint64_t r = atomic_load_explicit(&shm->read_frame, memory_order_acquire);
+	const uint64_t used = w - r;
+	/* Untrusted/corrupted counters (including r > w wraparound): refuse write. */
+	if (used > cap || frames > cap - (uint32_t)used) {
+		return false;
+	}
+	if (frames > 0) {
+		const uint32_t start = (uint32_t)(w % cap);
+		uint32_t first = cap - start;
+		if (first > frames) {
+			first = frames;
+		}
+		memcpy(&shm->samples[(size_t)start * ch], data, (size_t)first * ch * sizeof(float));
+		if (frames > first) {
+			memcpy(&shm->samples[0], &data[(size_t)first * ch],
+			       (size_t)(frames - first) * ch * sizeof(float));
+		}
+	}
+	atomic_store_explicit(&shm->write_host_time, host_time, memory_order_relaxed);
+	atomic_store_explicit(&shm->write_frame, w + frames, memory_order_release);
+	return true;
+}
+
+/* Bounded reader using only the private validated geometry (#6489). */
+static inline uint32_t vmic_shm_read_view(const struct vmic_shm_view *view, float *out, uint32_t frames,
+					  uint32_t caller_channels)
+{
+	if (!out || frames == 0 || caller_channels == 0) {
+		return 0;
+	}
+	size_t required = 0;
+	if (!view || !view->shm || view->channels != caller_channels || view->capacity == 0 ||
+	    !vmic_shm_size_checked(view->channels, view->capacity, &required) || required > view->mapped) {
+		memset(out, 0, (size_t)frames * (size_t)caller_channels * sizeof(float));
+		return 0;
+	}
+	struct vmic_shm *shm = view->shm;
+	const uint32_t cap = view->capacity;
+	const size_t ch = (size_t)view->channels;
+	const uint64_t r = atomic_load_explicit(&shm->read_frame, memory_order_relaxed);
+	const uint64_t w = atomic_load_explicit(&shm->write_frame, memory_order_acquire);
+	const uint64_t avail = w - r;
+	if (avail > cap) {
+		/* Untrusted/corrupted counters (including r > w wraparound): output silence. */
+		memset(out, 0, (size_t)frames * ch * sizeof(float));
+		return 0;
+	}
+	const uint32_t n = (uint32_t)avail < frames ? (uint32_t)avail : frames;
+	if (n > 0) {
+		const uint32_t start = (uint32_t)(r % cap);
+		uint32_t first = cap - start;
 		if (first > n) {
 			first = n;
 		}

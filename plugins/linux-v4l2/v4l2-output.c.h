@@ -15,10 +15,12 @@ struct vmic_tail {
  * the microphone on, frames wait here until the audio with the same timestamp
  * has gone to the microphone. Bounded, so the picture never stops. */
 #define VCAM_SYNC_FRAMES 128
+#define VCAM_SYNC_LOW_LATENCY_FRAMES 4
 struct vcam_sync {
 	pthread_mutex_t mutex;
 	uint8_t *frame[VCAM_SYNC_FRAMES];
 	uint64_t ts[VCAM_SYNC_FRAMES];
+	uint64_t enqueued[VCAM_SYNC_FRAMES];
 	size_t head;
 	size_t len;
 	/* End timestamp of the audio last handed to the microphone. */
@@ -47,8 +49,9 @@ struct virtualcam_data {
 	struct vmic_tail mic_tail;
 	uint32_t mic_module;
 	bool mic_loaded;
-	/* Settings from the Virtual Camera dialog (#3182, #6436). */
+	/* Settings from the Virtual Camera dialog (#3182, #6436, #4119). */
 	bool audio_enabled;
+	bool low_latency_sync;
 	size_t audio_mixer;
 	char *audio_backend;
 	const char *active_backend;
@@ -59,6 +62,9 @@ struct virtualcam_data {
 	uint64_t stats_generation;
 	uint64_t stats_video_frames, stats_video_dropped, stats_video_measured;
 	uint64_t stats_video_min_ns, stats_video_max_ns;
+	uint64_t stats_sync_hold_measured, stats_sync_hold_min_ns, stats_sync_hold_max_ns;
+	uint64_t stats_write_measured, stats_write_min_ns, stats_write_max_ns;
+	uint64_t stats_sync_trimmed;
 	uint64_t stats_audio_frames, stats_audio_dropped, stats_audio_measured;
 	uint64_t stats_audio_min_ns, stats_audio_max_ns;
 };
@@ -188,6 +194,7 @@ static void vmic_read_settings(struct virtualcam_data *vcam, obs_data_t *setting
 	bfree(vcam->audio_backend);
 	const char *backend = obs_data_get_string(settings, "audio_backend");
 	vcam->audio_backend = bstrdup((backend && *backend) ? backend : "auto");
+	vcam->low_latency_sync = obs_data_get_bool(settings, "low_latency_sync");
 }
 
 /* Picks the source name and number for a new virtual microphone from
@@ -1253,6 +1260,25 @@ static void virtualcam_stats_proc(void *data, calldata_t *cd)
 		calldata_set_int(cd, "vmic_min_ns", (long long)vcam->stats_audio_min_ns);
 		calldata_set_int(cd, "vmic_max_ns", (long long)vcam->stats_audio_max_ns);
 	}
+	if (vcam->stats_sync_hold_measured) {
+		calldata_set_int(cd, "vcam_sync_hold_min_ns", (long long)vcam->stats_sync_hold_min_ns);
+		calldata_set_int(cd, "vcam_sync_hold_max_ns", (long long)vcam->stats_sync_hold_max_ns);
+	}
+	if (vcam->stats_write_measured) {
+		calldata_set_int(cd, "vcam_write_min_ns", (long long)vcam->stats_write_min_ns);
+		calldata_set_int(cd, "vcam_write_max_ns", (long long)vcam->stats_write_max_ns);
+	}
+	calldata_set_int(cd, "vcam_lead_ns", (long long)vcam->mic_lead_ns);
+	calldata_set_int(cd, "vcam_sync_queue_len", (long long)vcam->sync.len);
+	calldata_set_int(cd, "vcam_sync_trimmed", (long long)vcam->stats_sync_trimmed);
+	long long audio_buf_ms = 0;
+	if (obs_initialized()) {
+		struct obs_audio_info2 oai2 = {0};
+		if (obs_get_audio_info2(&oai2)) {
+			audio_buf_ms = (long long)oai2.max_buffering_ms;
+		}
+	}
+	calldata_set_int(cd, "audio_max_buffering_ms", audio_buf_ms);
 	pthread_mutex_unlock(&vcam->sync.mutex);
 }
 
@@ -1263,6 +1289,9 @@ static void virtualcam_stats_reset_proc(void *data, calldata_t *cd)
 	vcam->stats_generation = os_gettime_ns();
 	vcam->stats_video_frames = vcam->stats_video_dropped = vcam->stats_video_measured = 0;
 	vcam->stats_video_min_ns = vcam->stats_video_max_ns = 0;
+	vcam->stats_sync_hold_measured = vcam->stats_sync_hold_min_ns = vcam->stats_sync_hold_max_ns = 0;
+	vcam->stats_write_measured = vcam->stats_write_min_ns = vcam->stats_write_max_ns = 0;
+	vcam->stats_sync_trimmed = 0;
 	vcam->stats_audio_frames = vcam->stats_audio_dropped = vcam->stats_audio_measured = 0;
 	vcam->stats_audio_min_ns = vcam->stats_audio_max_ns = 0;
 	pthread_mutex_unlock(&vcam->sync.mutex);
@@ -1290,7 +1319,7 @@ static void *virtualcam_create(obs_data_t *settings, obs_output_t *output)
 	if (output)
 		proc_handler_add(
 			obs_output_get_proc_handler(output),
-			"void virtualcam_stats(out int generation, out int vcam_frames, out int vcam_dropped, out int vmic_frames, out int vmic_dropped, out int vcam_min_ns, out int vcam_max_ns, out int vmic_min_ns, out int vmic_max_ns)",
+			"void virtualcam_stats(out int generation, out int vcam_frames, out int vcam_dropped, out int vmic_frames, out int vmic_dropped, out int vcam_min_ns, out int vcam_max_ns, out int vmic_min_ns, out int vmic_max_ns, out int vcam_sync_hold_min_ns, out int vcam_sync_hold_max_ns, out int vcam_write_min_ns, out int vcam_write_max_ns, out int vcam_lead_ns, out int vcam_sync_queue_len, out int vcam_sync_trimmed, out int audio_max_buffering_ms)",
 			virtualcam_stats_proc, vcam);
 	if (output)
 		proc_handler_add(obs_output_get_proc_handler(output), "void virtualcam_stats_reset()",
@@ -1474,8 +1503,19 @@ static void virtualcam_stop(void *data, uint64_t ts)
 	UNUSED_PARAMETER(ts);
 }
 
-static void vcam_write_frame(struct virtualcam_data *vcam, const uint8_t *frame_data, uint64_t timestamp)
+static void vcam_record_sync_hold(struct virtualcam_data *vcam, uint64_t hold_ns)
 {
+	if (!vcam->stats_sync_hold_measured || hold_ns < vcam->stats_sync_hold_min_ns)
+		vcam->stats_sync_hold_min_ns = hold_ns;
+	if (hold_ns > vcam->stats_sync_hold_max_ns)
+		vcam->stats_sync_hold_max_ns = hold_ns;
+	vcam->stats_sync_hold_measured++;
+}
+
+static void vcam_write_frame(struct virtualcam_data *vcam, const uint8_t *frame_data, uint64_t timestamp,
+			     uint64_t enqueued_ns)
+{
+	const uint64_t before_write = os_gettime_ns();
 	uint32_t frame_size = vcam->frame_size;
 	while (frame_size > 0) {
 		ssize_t written = write(vcam->device, frame_data, frame_size);
@@ -1489,8 +1529,21 @@ static void vcam_write_frame(struct virtualcam_data *vcam, const uint8_t *frame_
 	if (frame_size) {
 		vcam->stats_video_dropped++;
 	} else {
-		uint64_t now = os_gettime_ns();
+		const uint64_t now = os_gettime_ns();
 		vcam->stats_video_frames++;
+		if (enqueued_ns > 0 && before_write >= enqueued_ns) {
+			vcam_record_sync_hold(vcam, before_write - enqueued_ns);
+		} else if (enqueued_ns == 0) {
+			vcam_record_sync_hold(vcam, 0);
+		}
+		if (now >= before_write) {
+			const uint64_t write_ns = now - before_write;
+			if (!vcam->stats_write_measured || write_ns < vcam->stats_write_min_ns)
+				vcam->stats_write_min_ns = write_ns;
+			if (write_ns > vcam->stats_write_max_ns)
+				vcam->stats_write_max_ns = write_ns;
+			vcam->stats_write_measured++;
+		}
 		if (now < timestamp)
 			return;
 		uint64_t latency = now - timestamp;
@@ -1507,7 +1560,7 @@ static void vcam_sync_flush(struct virtualcam_data *vcam)
 {
 	struct vcam_sync *sync = &vcam->sync;
 	while (sync->len > 0 && sync->ts[sync->head] + vcam->mic_lead_ns <= sync->audio_end) {
-		vcam_write_frame(vcam, sync->frame[sync->head], sync->ts[sync->head]);
+		vcam_write_frame(vcam, sync->frame[sync->head], sync->ts[sync->head], sync->enqueued[sync->head]);
 		sync->head = (sync->head + 1) % VCAM_SYNC_FRAMES;
 		sync->len--;
 	}
@@ -1522,21 +1575,25 @@ static void virtual_video(void *param, struct video_data *frame)
 	/* No running microphone (mic_rate is set only by vmic_start): nothing to wait for. */
 	if ((vcam->mic_fifo < 0 && !vcam->mic_pw) || vcam->mic_rate == 0 ||
 	    (sync->len == 0 && frame->timestamp + vcam->mic_lead_ns <= sync->audio_end)) {
-		vcam_write_frame(vcam, frame->data[0], frame->timestamp);
+		vcam_write_frame(vcam, frame->data[0], frame->timestamp, 0);
 		pthread_mutex_unlock(&sync->mutex);
 		return;
 	}
-	if (sync->len == VCAM_SYNC_FRAMES) {
-		/* The audio stopped: the picture goes on without it. */
-		vcam_write_frame(vcam, sync->frame[sync->head], sync->ts[sync->head]);
+	const size_t max_hold = vcam->low_latency_sync ? VCAM_SYNC_LOW_LATENCY_FRAMES : VCAM_SYNC_FRAMES;
+	if (sync->len >= max_hold) {
+		/* The audio stopped or buffered past the hold cap: push the oldest frame out (#4119). */
+		vcam_write_frame(vcam, sync->frame[sync->head], sync->ts[sync->head], sync->enqueued[sync->head]);
 		sync->head = (sync->head + 1) % VCAM_SYNC_FRAMES;
 		sync->len--;
+		if (vcam->low_latency_sync)
+			vcam->stats_sync_trimmed++;
 	}
 	size_t slot = (sync->head + sync->len) % VCAM_SYNC_FRAMES;
 	if (!sync->frame[slot])
 		sync->frame[slot] = bmalloc(vcam->frame_size);
 	memcpy(sync->frame[slot], frame->data[0], vcam->frame_size);
 	sync->ts[slot] = frame->timestamp;
+	sync->enqueued[slot] = os_gettime_ns();
 	sync->len++;
 	pthread_mutex_unlock(&sync->mutex);
 }
@@ -1610,6 +1667,7 @@ static obs_properties_t *virtualcam_properties(void *data)
 		b, vmic_pw_socket_present() ? "Auto (PipeWire Native)" : "Auto (PulseAudio Legacy)", "auto");
 	obs_property_list_add_string(b, "PipeWire Native (RT Zero-Copy)", "pipewire");
 	obs_property_list_add_string(b, "PulseAudio (Legacy pipe-source)", "pulseaudio_legacy");
+	obs_properties_add_bool(props, "low_latency_sync", "Low-Latency Sync (Bound Video Hold)");
 	return props;
 }
 
@@ -1635,6 +1693,7 @@ struct obs_output_info virtualcam_info = {
 #undef VMIC_DIR_NAME
 #undef VMIC_PA_TIMEOUT_NS
 #undef VCAM_SYNC_FRAMES
+#undef VCAM_SYNC_LOW_LATENCY_FRAMES
 #undef VMIC_PIPEWIRE_TUNNEL_FRAMES
 #undef VMIC_PW_KEEP_FRAMES
 #undef VMIC_PW_HIGH_FRAMES

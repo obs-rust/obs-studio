@@ -661,8 +661,30 @@ static inline void output_frame(struct obs_core_video_mix *video)
 	video->cur_texture = obs_video_step_ring(video->cur_texture).next;
 }
 
+static void detach_removed_mix_outputs(struct obs_core_video_mix *const *removed, size_t num)
+{
+	/* Detach raw outputs holding a removed view's video_t before freeing
+	 * the mix, without nesting mixes_mutex and outputs_mutex (#6487). */
+	pthread_mutex_lock(&obs->data.outputs_mutex);
+	for (struct obs_output *output = obs->data.first_output; output;
+	     output = (struct obs_output *)output->context.next) {
+		if (!output->video)
+			continue;
+		for (size_t i = 0; i < num; i++) {
+			if (output->video == removed[i]->video) {
+				output->video = NULL;
+				break;
+			}
+		}
+	}
+	pthread_mutex_unlock(&obs->data.outputs_mutex);
+}
+
 static inline void output_frames(void)
 {
+	DARRAY(struct obs_core_video_mix *) removed;
+	da_init(removed);
+
 	pthread_mutex_lock(&obs->video.mixes_mutex);
 	for (size_t i = 0, num = obs->video.mixes.num; i < num; i++) {
 		struct obs_core_video_mix *mix = obs->video.mixes.array[i];
@@ -670,13 +692,21 @@ static inline void output_frames(void)
 			output_frame(mix);
 		} else {
 			obs->video.mixes.array[i] = NULL;
-			obs_free_video_mix(mix);
+			da_push_back(removed, &mix);
 			da_erase(obs->video.mixes, i);
 			i--;
 			num--;
 		}
 	}
 	pthread_mutex_unlock(&obs->video.mixes_mutex);
+
+	if (removed.num > 0) {
+		detach_removed_mix_outputs(removed.array, removed.num);
+		for (size_t i = 0; i < removed.num; i++) {
+			obs_free_video_mix(removed.array[i]);
+		}
+	}
+	da_free(removed);
 }
 
 #define NBSP "\xC2\xA0"
