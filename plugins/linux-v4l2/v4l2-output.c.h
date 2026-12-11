@@ -34,6 +34,12 @@ struct virtualcam_data {
 	obs_output_t *output;
 	int device;
 	uint32_t frame_size;
+	/* NV12 output (#6565): the device size, and a buffer to pack planes into
+	 * when the frame OBS hands over is not one contiguous NV12 image. */
+	bool nv12;
+	uint32_t width;
+	uint32_t height;
+	uint8_t *pack;
 	bool use_caps_workaround;
 
 	/* OBS Virtual Microphone (#3011): the FIFO of a module-pipe-source. */
@@ -379,6 +385,7 @@ static void virtualcam_destroy(void *data)
 		close(vcam->device);
 	vmic_stop(vcam);
 	pthread_mutex_destroy(&vcam->sync.mutex);
+	bfree(vcam->pack);
 	bfree(vcam->audio_backend);
 
 	bfree(data);
@@ -1374,18 +1381,32 @@ static bool try_connect(void *data, const char *device)
 	if (ioctl(vcam->device, VIDIOC_S_PARM, &parm) < 0)
 		goto fail_close_device;
 
-	format.fmt.pix.width = width;
-	format.fmt.pix.height = height;
-	format.fmt.pix.pixelformat = V4L2_PIX_FMT_YUYV;
-	format.fmt.pix.sizeimage = vcam->frame_size;
-
-	if (ioctl(vcam->device, VIDIOC_S_FMT, &format) < 0)
-		goto fail_close_device;
-
+	/* NV12 first: it is the canvas format, so libobs skips its CPU swscale
+	 * and frames are 25% smaller than YUYV (#6565). Fall back to YUYV for
+	 * devices that refuse it. */
+	struct v4l2_format requested = format;
 	struct vcam_format vf;
-	if (!vcam_format_negotiate(width, height, &format.fmt.pix, &vf))
+	const uint32_t fourccs[] = {V4L2_PIX_FMT_NV12, V4L2_PIX_FMT_YUYV};
+	bool negotiated = false;
+	for (size_t i = 0; i < sizeof(fourccs) / sizeof(fourccs[0]) && !negotiated; i++) {
+		format = requested;
+		format.fmt.pix.width = width;
+		format.fmt.pix.height = height;
+		format.fmt.pix.pixelformat = fourccs[i];
+		format.fmt.pix.bytesperline = fourccs[i] == V4L2_PIX_FMT_NV12 ? width : width * 2;
+		format.fmt.pix.sizeimage = fourccs[i] == V4L2_PIX_FMT_NV12 ? width * height * 3 / 2
+									   : width * height * 2;
+		negotiated = ioctl(vcam->device, VIDIOC_S_FMT, &format) == 0 &&
+			     vcam_format_negotiate(width, height, &format.fmt.pix, &vf) && vf.pixelformat == fourccs[i];
+	}
+	if (!negotiated)
 		goto fail_close_device;
 	vcam->frame_size = vf.frame_size;
+	vcam->nv12 = vf.pixelformat == V4L2_PIX_FMT_NV12;
+	bfree(vcam->pack);
+	vcam->pack = NULL;
+	vcam->width = vf.width;
+	vcam->height = vf.height;
 
 	if (vf.width != width || vf.height != height)
 		blog(LOG_INFO, "Virtual camera device %s has a fixed size of %ux%u, scaling the %ux%u output to it",
@@ -1398,7 +1419,7 @@ static bool try_connect(void *data, const char *device)
 	vcam->use_caps_workaround = use_caps_workaround;
 
 	struct video_scale_info vsi = {0};
-	vsi.format = VIDEO_FORMAT_YUY2;
+	vsi.format = vcam->nv12 ? VIDEO_FORMAT_NV12 : VIDEO_FORMAT_YUY2;
 	vsi.width = vf.width;
 	vsi.height = vf.height;
 	obs_output_set_video_conversion(vcam->output, &vsi);
@@ -1566,6 +1587,24 @@ static void vcam_sync_flush(struct virtualcam_data *vcam)
 	}
 }
 
+/* The bytes of one frame as the device takes them. */
+static const uint8_t *vcam_frame_bytes(struct virtualcam_data *vcam, const struct video_data *frame)
+{
+	if (!vcam->nv12)
+		return frame->data[0];
+	const size_t w = vcam->width, h = vcam->height;
+	if (frame->linesize[0] == w && frame->linesize[1] == w && frame->data[1] == frame->data[0] + w * h)
+		return frame->data[0];
+	if (!vcam->pack)
+		vcam->pack = bmalloc(vcam->frame_size);
+	uint8_t *out = vcam->pack;
+	for (size_t row = 0; row < h; row++, out += w)
+		memcpy(out, frame->data[0] + row * frame->linesize[0], w);
+	for (size_t row = 0; row < h / 2; row++, out += w)
+		memcpy(out, frame->data[1] + row * frame->linesize[1], w);
+	return vcam->pack;
+}
+
 static void virtual_video(void *param, struct video_data *frame)
 {
 	struct virtualcam_data *vcam = (struct virtualcam_data *)param;
@@ -1575,7 +1614,7 @@ static void virtual_video(void *param, struct video_data *frame)
 	/* No running microphone (mic_rate is set only by vmic_start): nothing to wait for. */
 	if ((vcam->mic_fifo < 0 && !vcam->mic_pw) || vcam->mic_rate == 0 ||
 	    (sync->len == 0 && frame->timestamp + vcam->mic_lead_ns <= sync->audio_end)) {
-		vcam_write_frame(vcam, frame->data[0], frame->timestamp, 0);
+		vcam_write_frame(vcam, vcam_frame_bytes(vcam, frame), frame->timestamp, 0);
 		pthread_mutex_unlock(&sync->mutex);
 		return;
 	}
@@ -1591,7 +1630,7 @@ static void virtual_video(void *param, struct video_data *frame)
 	size_t slot = (sync->head + sync->len) % VCAM_SYNC_FRAMES;
 	if (!sync->frame[slot])
 		sync->frame[slot] = bmalloc(vcam->frame_size);
-	memcpy(sync->frame[slot], frame->data[0], vcam->frame_size);
+	memcpy(sync->frame[slot], vcam_frame_bytes(vcam, frame), vcam->frame_size);
 	sync->ts[slot] = frame->timestamp;
 	sync->enqueued[slot] = os_gettime_ns();
 	sync->len++;

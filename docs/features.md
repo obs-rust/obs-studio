@@ -215,6 +215,7 @@ not get a line.
   [#3066](https://github.com/obs-rust/obs-studio/pull/3066).
 - **reject duplicate inputs after scaler reentry.** One disconnect removes a video input even when scaler creation reenters registration. *All*, 2026-10-20. Issue [#1529](https://github.com/obs-rust/obs-studio/issues/1529), PR [#1534](https://github.com/obs-rust/obs-studio/pull/1534).
 - Virtual camera output resumes at the correct byte after a short device write. *Linux*.
+- Virtual camera writes NV12 to v4l2loopback devices that accept it, skipping the per-frame CPU YUY2 conversion; YUYV stays the fallback (#6565). *Linux*.
 
 - **Busy V4L2 cameras are recovered.** When another process holds a V4L2
   camera, OBS names that process, offers a Force Camera button and opens the
