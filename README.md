@@ -23,11 +23,14 @@
 </p>
 
 <p align="center">
-  <a href="https://obs-rust.com"><img src="https://img.shields.io/badge/site-obs--rust.com-e8631a" alt="obs-rust.com"></a>
+  <a href="https://discord.gg/6MWWX4x9pf"><img src="docs/images/social-discord.svg" alt="Discord: Join OBS Rust" height="34"></a>
+  <a href="https://www.reddit.com/r/ObsRust/"><img src="docs/images/social-reddit.svg" alt="Reddit: r/ObsRust" height="34"></a>
+  <a href="https://github.com/obs-rust/obs-studio/discussions"><img src="docs/images/social-discussions.svg" alt="Discussions: Got an idea?" height="34"></a>
+  <a href="https://obs-rust.com"><img src="docs/images/social-website.svg" alt="Website: obs-rust.com" height="34"></a>
+</p>
+
+<p align="center">
   <a href="https://github.com/obs-rust/obs-studio/releases/latest"><img src="https://img.shields.io/github/v/release/obs-rust/obs-studio?label=stable&color=3fa58a" alt="Latest stable release"></a>
-  <a href="https://discord.gg/6MWWX4x9pf"><img src="https://img.shields.io/badge/Discord-OBS%20Rust-5865F2?logo=discord&logoColor=white" alt="OBS Rust Discord Server"></a>
-  <a href="https://www.reddit.com/r/ObsRust/"><img src="https://img.shields.io/badge/Reddit-r%2FObsRust-FF4500?logo=reddit&logoColor=white" alt="Reddit: r/ObsRust"></a>
-  <a href="https://github.com/obs-rust/obs-studio/discussions"><img src="docs/images/discussions.svg" alt="Discussions: got an idea?"></a>
   <a href="https://github.com/obs-rust/obs-studio/queue/master"><img src="docs/images/merge-queue.svg" alt="Merge queue for master"></a>
 </p>
 

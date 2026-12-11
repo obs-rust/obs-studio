@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="238" height="36" viewBox="0 0 238 36" role="img" aria-label="Discussions: Got an idea?">
+  <title>Discussions: Got an idea?</title>
+  <defs>
+    <linearGradient id="gi-l" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#30363E"/>
+      <stop offset="100%" stop-color="#1E2328"/>
+    </linearGradient>
+    <linearGradient id="gi-r" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#9A6AEE"/>
+      <stop offset="55%" stop-color="#8957E5"/>
+      <stop offset="100%" stop-color="#7040CC"/>
+    </linearGradient>
+    <clipPath id="ci">
+      <rect width="238" height="36" rx="6"/>
+    </clipPath>
+  </defs>
+  <g clip-path="url(#ci)">
+    <rect width="126" height="36" fill="url(#gi-l)"/>
+    <rect x="126" width="112" height="36" fill="url(#gi-r)"/>
+    <line x1="126" y1="0" x2="126" y2="36" stroke="#000000" stroke-opacity=".26" stroke-width="1"/>
+    <line x1="127" y1="0" x2="127" y2="36" stroke="#ffffff" stroke-opacity=".12" stroke-width="1"/>
+  </g>
+  <rect x="0.5" y="0.5" width="237" height="35" rx="5.5" fill="none" stroke="#ffffff" stroke-opacity=".15"/>
+  <!-- GitHub Octicon comment-discussion (MIT) -->
+  <g transform="translate(11 9.0) scale(1.08)">
+    <path fill="#ffffff" d="M1.75 1h8.5c.966 0 1.75.784 1.75 1.75v5.5A1.75 1.75 0 0 1 10.25 10H7.061l-2.574 2.573A1.458 1.458 0 0 1 2 11.543V10h-.25A1.75 1.75 0 0 1 0 8.25v-5.5C0 1.784.784 1 1.75 1ZM1.5 2.75v5.5c0 .138.112.25.25.25h1a.75.75 0 0 1 .75.75v2.19l2.72-2.72a.749.749 0 0 1 .53-.22h3.5a.25.25 0 0 0 .25-.25v-5.5a.25.25 0 0 0-.25-.25h-8.5a.25.25 0 0 0-.25.25Zm13 2a.25.25 0 0 0-.25-.25h-.5a.75.75 0 0 1 0-1.5h.5c.966 0 1.75.784 1.75 1.75v5.5A1.75 1.75 0 0 1 14.25 12H14v1.543a1.458 1.458 0 0 1-2.487 1.03L9.22 12.28a.749.749 0 0 1 .326-1.275.749.749 0 0 1 .734.215l2.22 2.22v-2.19a.75.75 0 0 1 .75-.75h1a.25.25 0 0 0 .25-.25Z"/>
+  </g>
+  <g font-family="Verdana, 'DejaVu Sans', Geneva, sans-serif" text-rendering="geometricPrecision">
+    <text x="77" y="22.6" font-size="10" font-weight="700" letter-spacing="0.45" fill="#010101" fill-opacity=".35" text-anchor="middle">DISCUSSIONS</text>
+    <text x="77" y="21.6" font-size="10" font-weight="700" letter-spacing="0.45" fill="#ffffff" text-anchor="middle">DISCUSSIONS</text>
+    <text x="182" y="23.0" font-size="11" font-weight="700" letter-spacing="0.3" fill="#010101" fill-opacity=".30" text-anchor="middle">GOT AN IDEA?</text>
+    <text x="182" y="22.0" font-size="11" font-weight="700" letter-spacing="0.3" fill="#ffffff" text-anchor="middle">GOT AN IDEA?</text>
+  </g>
+</svg>

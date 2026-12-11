@@ -154,8 +154,18 @@ class ReadmeMediaTest(unittest.TestCase):
 
     def test_svgs_have_viewbox_and_no_orphaned_worker_banner(self) -> None:
         self.assertFalse((IMAGES / "worker-skill.svg").exists(), "orphaned worker-skill.svg should be removed")
+        readme = README.read_text(encoding="utf-8")
+        for social in (
+            "social-discord.svg",
+            "social-reddit.svg",
+            "social-discussions.svg",
+            "social-website.svg",
+        ):
+            with self.subTest(social=social):
+                self.assertTrue((IMAGES / social).is_file(), f"missing {social}")
+                self.assertIn(f"docs/images/{social}", readme)
         svgs = sorted(IMAGES.glob("*.svg"))
-        self.assertGreaterEqual(len(svgs), 5)
+        self.assertGreaterEqual(len(svgs), 9)
         for svg in svgs:
             with self.subTest(svg=svg.name):
                 text = svg.read_text(encoding="utf-8")
