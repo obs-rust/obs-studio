@@ -13,6 +13,7 @@ struct LogRepeatFilter {
 
 	const char *last_msg_ptr = nullptr;
 	int last_char_sum = 0;
+	size_t last_len = 0;
 	int rep_count = 0;
 
 	static int SumChars(const char *str)
@@ -30,6 +31,7 @@ struct LogRepeatFilter {
 	bool Check(const char *msg, const char *output_str, int *repeated)
 	{
 		int new_sum = SumChars(output_str);
+		size_t new_len = strlen(output_str);
 
 		*repeated = 0;
 
@@ -38,6 +40,11 @@ struct LogRepeatFilter {
 			if (diff < max_char_variation) {
 				return (rep_count++ >= max_repeated_lines);
 			}
+		} else if (last_len == new_len && last_char_sum == new_sum) {
+			/* The same text through another format string (upstream
+			 * fc2bce5e9): a string built at run time, or the same
+			 * message from two modules. */
+			return (rep_count++ >= max_repeated_lines);
 		}
 
 		if (rep_count > max_repeated_lines) {
@@ -46,6 +53,7 @@ struct LogRepeatFilter {
 
 		last_msg_ptr = msg;
 		last_char_sum = new_sum;
+		last_len = new_len;
 		rep_count = 0;
 
 		return false;
