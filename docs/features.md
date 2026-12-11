@@ -3682,3 +3682,5 @@ area.
 - **Lower camera and live-stream decode latency.** Windows video capture, Linux V4L2 cameras and unbuffered network Media Sources decode with slice threads and low delay instead of frame threads, which held back one frame per thread (66-266 ms at 60 fps). Issue [#6564](https://github.com/obs-rust/obs-studio/issues/6564).
 
 - **Text (FreeType 2) font setup overlaps startup on Linux.** fontconfig's config load and font-cache scan now start on a background thread when the plugin loads, instead of blocking the first text source while the scene collection loads. Issue [#6577](https://github.com/obs-rust/obs-studio/issues/6577).
+
+- **High-refresh Wayland screen capture shows the newest frame.** On a 120-240 Hz display captured into a 60 fps canvas, PipeWire screen capture drew a frame one or two compositor frames old on every tick (+8 to +33 ms); once the source is sustained faster than the output, each tick now draws the newest frame. *Linux*. Issue [#6567](https://github.com/obs-rust/obs-studio/issues/6567).
