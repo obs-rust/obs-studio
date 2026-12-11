@@ -1,0 +1,4 @@
+# obs-core-data-init.c: obs_init() creates the core's data locks and tables
+# inside libobs; declared in obs-internal.h without EXPORT, so the shim stays
+# hidden.
+obs_init_data

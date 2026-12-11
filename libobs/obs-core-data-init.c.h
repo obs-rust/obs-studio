@@ -1,6 +1,6 @@
 #include "libobs/build/libobs.pch.h"
 
-static bool obs_init_data(void)
+bool obs_init_data(void)
 {
 	struct obs_core_data *data = &obs->data;
 

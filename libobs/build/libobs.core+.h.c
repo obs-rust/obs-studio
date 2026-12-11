@@ -17,7 +17,7 @@
 #include "libobs/obs-context-table-names-fields.c.h"
 #include "libobs/obs-context-uuid-fields.c.h"
 #include "libobs/obs-core-cmdline-fields.c.h"
-#include "libobs/obs-core-data-init.c.h"
+#include "libobs/obs-core-data-init-fields.c.h"
 #include "libobs/obs-core-frame-interval-fields.c.h"
 #include "libobs/obs-core-global-fields.c.h"
 #include "libobs/obs-core-hotkeys-init-fields.c.h"

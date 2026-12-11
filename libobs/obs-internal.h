@@ -777,6 +777,10 @@ struct obs_core_data {
 	DARRAY(obs_source_t *) sources_to_tick;
 };
 
+/* obs-core-data-init.c: obs_init() creates the core's data locks and
+ * tables (#6539). */
+bool obs_init_data(void);
+
 /* user hotkeys */
 struct obs_core_hotkeys {
 	pthread_mutex_t mutex;
