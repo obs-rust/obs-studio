@@ -47,6 +47,8 @@ mod canvas_release;
 mod canvas_release_parity;
 mod canvas_remove;
 mod canvas_remove_parity;
+mod canvas_rename_source;
+mod canvas_rename_source_parity;
 mod canvas_render;
 mod canvas_render_parity;
 mod canvas_reset_video;
