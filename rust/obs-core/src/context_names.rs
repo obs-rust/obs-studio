@@ -100,7 +100,17 @@ pub fn name_dup(name: Option<&[u8]>, private: bool, unnamed_index: &mut i64) -> 
 /// The suffix is the C's `int suffix`, counted up with `suffix++`. Here it
 /// wraps rather than panic past `INT_MAX`, where the C's signed overflow is
 /// undefined; neither is reached.
-pub fn deduplicate<F>(name: Option<&[u8]>, mut exists: F) -> Option<Vec<u8>>
+pub fn deduplicate<F>(name: Option<&[u8]>, exists: F) -> Option<Vec<u8>>
+where
+    F: FnMut(Lookup<'_>) -> bool,
+{
+    deduplicate_from(name, 2, exists).map(|(new_name, _)| new_name)
+}
+
+/// [`deduplicate`], asking about candidates from suffix `first` up instead
+/// of 2 (the caller knows every one below it is taken). Also returns the
+/// suffix of the name it gives out.
+fn deduplicate_from<F>(name: Option<&[u8]>, first: i32, mut exists: F) -> Option<(Vec<u8>, i32)>
 where
     F: FnMut(Lookup<'_>) -> bool,
 {
@@ -110,15 +120,17 @@ where
     }
 
     let mut new_name = Vec::new();
-    let mut suffix: i32 = 2;
+    let mut found = first;
+    let mut suffix = first;
 
     while taken {
         new_name = suffixed_name(name, suffix);
+        found = suffix;
         suffix = suffix.wrapping_add(1);
         taken = exists(Lookup::Candidate(&new_name));
     }
 
-    Some(new_name)
+    Some((new_name, found))
 }
 
 /// Where [`deduplicate`] can start in a name table, so that making many
@@ -159,8 +171,17 @@ impl Hints {
     where
         F: FnMut(Lookup<'_>) -> bool,
     {
-        let _ = table;
-        deduplicate(name, exists)
+        // A NULL name is never in a table; it gets no hint.
+        let Some(base) = name else {
+            return deduplicate(name, exists);
+        };
+        let key = (table, base.to_vec());
+        let first = self.next.get(&key).copied().unwrap_or(2);
+        let (new_name, found) = deduplicate_from(name, first, exists)?;
+        // Every suffix below `found` was taken. `found` itself was free; it
+        // is the one given out, so the next copy asks about it first.
+        self.next.insert(key, found);
+        Some(new_name)
     }
 
     /// A name left a table: no hint can be trusted any more.
