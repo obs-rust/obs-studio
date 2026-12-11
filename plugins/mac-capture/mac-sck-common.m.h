@@ -297,9 +297,10 @@ API_AVAILABLE(macos(12.5)) void screen_stream_video_update(struct screen_capture
 
     CVImageBufferRef image_buffer = CMSampleBufferGetImageBuffer(sample_buffer);
 
-    CVPixelBufferLockBaseAddress(image_buffer, 0);
-    IOSurfaceRef frame_surface = CVPixelBufferGetIOSurface(image_buffer);
-    CVPixelBufferUnlockBaseAddress(image_buffer, 0);
+    /* CVPixelBufferGetIOSurface reads only the pixel buffer's backing handle;
+     * locking the CPU base address (0 = read/write) forces a full GPU->CPU
+     * transfer and cache flush on every captured frame (#6568). */
+    IOSurfaceRef frame_surface = image_buffer ? CVPixelBufferGetIOSurface(image_buffer) : NULL;
 
     IOSurfaceRef prev_current = NULL;
 

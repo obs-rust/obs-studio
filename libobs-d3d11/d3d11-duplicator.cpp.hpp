@@ -282,6 +282,14 @@ EXPORT bool gs_duplicator_update_frame(gs_duplicator_t *d)
 		return false;
 	}
 
+	if (d->texture && info.LastPresentTime.QuadPart == 0 && info.AccumulatedFrames == 0) {
+		/* Cursor-only metadata update: no desktop pixels changed since
+		 * the previous frame, so skip the full-desktop GPU copy (#6567). */
+		d->duplicator->ReleaseFrame();
+		d->updated = true;
+		return true;
+	}
+
 	hr = res->QueryInterface(__uuidof(ID3D11Texture2D), (void **)tex.Assign());
 	if (FAILED(hr)) {
 		blog(LOG_ERROR,
