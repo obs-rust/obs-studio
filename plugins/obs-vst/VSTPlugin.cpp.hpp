@@ -342,6 +342,9 @@ void VSTPlugin::openEditor()
 		editorWidget = new EditorWidget(nullptr, this);
 		editorWidget->buildEffectContainer(effect);
 
+		/* Read the names here, not per audio packet (#6570), so the title
+		 * is right before any audio flows and follows renames. */
+		getSourceNames();
 		if (sourceName.empty()) {
 			sourceName = "VST 2.x";
 		}
@@ -444,7 +447,10 @@ int VSTPlugin::getProgram()
 
 void VSTPlugin::getSourceNames()
 {
-	/* Only call inside the vst_filter_audio function! */
-	sourceName = obs_source_get_name(obs_filter_get_parent(sourceContext));
-	filterName = obs_source_get_name(sourceContext);
+	/* Called when the editor opens; the parent may be gone or not yet set. */
+	obs_source_t *parent = obs_filter_get_parent(sourceContext);
+	const char *source = parent ? obs_source_get_name(parent) : nullptr;
+	const char *filter = obs_source_get_name(sourceContext);
+	sourceName = source ? source : "";
+	filterName = filter ? filter : "";
 }
