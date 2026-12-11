@@ -77,6 +77,10 @@ int ffmpeg_decode_init(struct ffmpeg_decode *decode, enum AVCodecID id, bool use
 	decode->decoder = avcodec_alloc_context3(decode->codec);
 
 	decode->decoder->thread_count = 0;
+	/* Live capture: slice threads, not frame threads, which hold back one
+	 * frame per thread (66-266 ms at 60 fps, #6564). */
+	decode->decoder->thread_type = FF_THREAD_SLICE;
+	decode->decoder->flags |= AV_CODEC_FLAG_LOW_DELAY;
 
 	if (use_hw) {
 		init_hw_decoder(decode);
