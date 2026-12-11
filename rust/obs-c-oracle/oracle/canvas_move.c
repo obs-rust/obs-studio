@@ -3,10 +3,19 @@
 #include <string.h>
 
 void oracle_obs_canvas_move_scene(obs_scene_t *scene, obs_canvas_t *dst);
+/* The traced membership changes below: obs_canvas_remove_source() and
+ * obs_canvas_insert_source() themselves are Rust exports of obs-core (#6604),
+ * which the Rust side reaches through the adapters of canvas_move_fields. */
+static void canvas_move_remove_source(obs_source_t *source);
+static void canvas_move_insert_source(obs_canvas_t *canvas, obs_source_t *source);
+#define obs_canvas_remove_source canvas_move_remove_source
+#define obs_canvas_insert_source canvas_move_insert_source
 #define obs_canvas_move_scene oracle_obs_canvas_move_scene
 #include "libobs/obs-canvas-move.c.h"
 #undef obs_canvas_move_scene
 #include "canvas_move_fields.inc"
+#undef obs_canvas_insert_source
+#undef obs_canvas_remove_source
 #include "scene_enum_items.h"
 
 enum { CANVAS_MOVE_ITEMS = 8, CANVAS_MOVE_SOURCES = CANVAS_MOVE_ITEMS + 2 };
@@ -43,17 +52,12 @@ static void canvas_move_event(unsigned operation, obs_source_t *source, unsigned
 	f->events[f->count++] = operation * 256 + index * 2 + canvas;
 }
 
-/* Shared remove_source test seam: canvas_scene.c dispatches here only while
- * this thread owns a migration fixture. Other lifecycle fixtures are untouched. */
-bool oracle_canvas_move_remove(obs_source_t *source);
-bool oracle_canvas_move_remove(obs_source_t *source)
+static void canvas_move_remove_source(obs_source_t *source)
 {
 	struct canvas_move_fixture *f = canvas_move_current;
-	if (!f)
-		return false;
 	if (!source || !source->canvas) {
 		f->valid = false;
-		return true;
+		return;
 	}
 	struct obs_weak_canvas *old = source->canvas;
 	unsigned canvas = (unsigned)(old - f->weak);
@@ -68,10 +72,9 @@ bool oracle_canvas_move_remove(obs_source_t *source)
 				f->present[i] = false;
 		}
 	}
-	return true;
 }
 
-void obs_canvas_insert_source(obs_canvas_t *canvas, obs_source_t *source)
+static void canvas_move_insert_source(obs_canvas_t *canvas, obs_source_t *source)
 {
 	struct canvas_move_fixture *f = canvas_move_current;
 	unsigned index = (unsigned)(canvas - f->canvases);

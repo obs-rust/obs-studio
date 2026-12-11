@@ -6,8 +6,8 @@ unsafe extern "C" {
     fn obs_canvas_move_scene_source(scene: *mut c_void) -> *mut c_void;
     fn obs_canvas_move_item_source(item: *mut c_void) -> *mut c_void;
     fn obs_source_is_group(source: *mut c_void) -> bool;
-    fn obs_canvas_remove_source(source: *mut c_void);
-    fn obs_canvas_insert_source(canvas: *mut c_void, source: *mut c_void);
+    fn obs_canvas_move_remove(source: *mut c_void);
+    fn obs_canvas_move_insert(canvas: *mut c_void, source: *mut c_void);
     fn obs_scene_enum_items(
         scene: *mut c_void,
         callback: unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void) -> bool,
@@ -38,11 +38,11 @@ impl Host for LibobsHost {
     }
     fn remove_source(&mut self, source: Self::Handle) {
         // SAFETY: the caller or current enumeration item retains this source.
-        unsafe { obs_canvas_remove_source(source) }
+        unsafe { obs_canvas_move_remove(source) }
     }
     fn insert_source(&mut self, canvas: Self::Handle, source: Self::Handle) {
         // SAFETY: both objects are retained by the caller/current item.
-        unsafe { obs_canvas_insert_source(canvas, source) }
+        unsafe { obs_canvas_move_insert(canvas, source) }
     }
     fn enumerate_items<F: FnMut(&mut Self, Self::Handle)>(
         &mut self,
