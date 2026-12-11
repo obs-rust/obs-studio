@@ -1,0 +1,28 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_frontend_log_repeat": {
+      "sources": [
+        "test/cmocka/test_frontend_log_repeat.cpp"
+      ],
+      "cpp_standard": "17",
+      "includes": [
+        "frontend/utility"
+      ],
+      "watch_inputs": [
+        "frontend/utility/log-repeat.hpp"
+      ],
+      "libraries": [
+        "OBS::native-test-cmocka"
+      ]
+    }
+  },
+  "tests": {
+    "test_frontend_log_repeat": {
+      "target": "test_frontend_log_repeat",
+      "command": [
+        "${target}"
+      ]
+    }
+  }
+}
