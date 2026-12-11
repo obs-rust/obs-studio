@@ -2139,6 +2139,10 @@ area.
   failed to connect is released right away, as Aitum Multistream does after a
   rejected TikTok key or an unreachable server. *All*, pending merge. Issue
   [#6157](https://github.com/obs-rust/obs-studio/issues/6157).
+- Starting a RIST stream again after stopping it, or opening a second
+  `rist://` Media Source, no longer can crash OBS: librist's log messages
+  went through the first RIST session's freed memory. *All*, pending merge.
+  Issue [#6514](https://github.com/obs-rust/obs-studio/issues/6514).
 
 ### Sources and filters
 

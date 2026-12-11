@@ -11,6 +11,9 @@ extern struct obs_source_info ffmpeg_source;
 extern struct obs_output_info ffmpeg_output;
 extern struct obs_output_info ffmpeg_muxer;
 extern struct obs_output_info ffmpeg_mpegts_muxer;
+#ifdef NEW_MPEGTS_OUTPUT
+extern void ffmpeg_mpegts_init_rist_logging(void);
+#endif
 extern struct obs_output_info replay_buffer;
 extern struct obs_output_info ffmpeg_hls_muxer;
 extern struct obs_encoder_info aac_encoder_info;
@@ -199,6 +202,12 @@ static void register_encoder_if_available(struct obs_encoder_info *info, const c
 
 bool obs_module_load(void)
 {
+#ifdef NEW_MPEGTS_OUTPUT
+	/* Before any source or output can start a RIST session, so neither
+	 * ours nor FFmpeg's (a rist:// Media Source) becomes librist's
+	 * process-wide log context. */
+	ffmpeg_mpegts_init_rist_logging();
+#endif
 	obs_register_source(&ffmpeg_source);
 	obs_register_output(&ffmpeg_output);
 	obs_register_output(&ffmpeg_muxer);

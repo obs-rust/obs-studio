@@ -144,3 +144,8 @@ struct mpegts_cmd {
 #endif
 bool ffmpeg_data_init(struct ffmpeg_data *data, struct ffmpeg_cfg *config);
 void ffmpeg_data_free(struct ffmpeg_data *data);
+
+#ifdef NEW_MPEGTS_OUTPUT
+/* Called once from obs_module_load(), before any source or output exists. */
+void ffmpeg_mpegts_init_rist_logging(void);
+#endif
