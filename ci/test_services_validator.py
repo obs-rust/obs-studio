@@ -264,5 +264,23 @@ class RumbleServiceTests(unittest.TestCase):
         self.assertEqual(recommended['supported resolutions'], ['1920x1080', '1280x720'])
 
 
+class ReadmeServicesTableTests(unittest.TestCase):
+    """README's services table matches services.json and the RTMPS upgrades."""
+
+    def test_readme_table_is_current(self) -> None:
+        result = subprocess.run(
+            ['uv', 'run', '--no-project', '--script', str(ROOT / 'ci' / 'services_table.py'), '--check'],
+            capture_output=True, text=True, check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_rumble_is_flagged_plain_text(self) -> None:
+        readme = (ROOT / 'README.md').read_text(encoding='utf-8')
+        row = next(line for line in readme.splitlines() if line.startswith('| Rumble |'))
+        self.assertIn('🔴 ⚠️ **Plain-text RTMP**', row)
+        twitch = next(line for line in readme.splitlines() if line.startswith('| Twitch |'))
+        self.assertIn('🟢 **Encrypted**', twitch)
+
+
 if __name__ == '__main__':
     unittest.main()
