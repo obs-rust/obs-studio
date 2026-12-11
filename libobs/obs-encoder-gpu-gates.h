@@ -59,6 +59,10 @@
 
 /* NUM_ENCODE_TEXTURE_FRAMES_TO_WAIT */
 #define OBS_ENCODER_GPU_GATES_WAIT_FRAMES 1
+/* NUM_ENCODE_TEXTURE_FRAMES_TO_WAIT in Rust OBS (#6573): the semaphore is
+ * posted after gs_flush(), so no frame is skipped. WAIT_FRAMES above stays
+ * the upstream value the differential oracle checks. */
+#define OBS_ENCODER_GPU_GATES_WAIT_FRAMES_FLUSHED 0
 /* VIDEO_FORMAT_P010 (enum video_format) */
 #define OBS_ENCODER_GPU_GATES_FORMAT_P010 18
 
