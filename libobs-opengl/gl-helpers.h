@@ -67,6 +67,14 @@ static const char *gl_error_to_str(GLenum errorcode)
 
 static inline bool gl_success(const char *funcname)
 {
+#if !defined(_DEBUG) && !defined(OBS_GL_CHECK_ERRORS)
+	/* glGetError() forces a synchronous flush under Mesa glthread and
+	 * NVIDIA threaded optimization, so release builds skip it (#6561).
+	 * Define OBS_GL_CHECK_ERRORS to re-enable the checks. */
+	(void)funcname;
+	(void)gl_error_to_str;
+	return true;
+#else
 	GLenum errorcode = glGetError();
 	if (errorcode != GL_NO_ERROR) {
 		int attempts = 8;
@@ -85,6 +93,7 @@ static inline bool gl_success(const char *funcname)
 	}
 
 	return true;
+#endif
 }
 
 static inline bool gl_gen_textures(GLsizei num_texture, GLuint *textures)
