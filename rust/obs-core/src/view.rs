@@ -224,24 +224,32 @@ pub fn render<H: Host>(host: &H, view: Handle) {
         return;
     }
     host.lock(view);
-    // One snapshot of the occupied channels instead of MAX_CHANNELS reads
-    // across the seam (#6576). Only this loop writes channels while the
-    // lock is held, so the snapshot stays exact; channels are still visited
-    // in ascending order.
+    // One occupied-channel snapshot instead of MAX_CHANNELS reads across the
+    // seam (#6576). A source callback (release or render) may change the
+    // table, which the C sees by re-reading each channel, so each set bit is
+    // re-read before use and the channels above it are re-snapshotted after
+    // every callback. Channels are visited in ascending order, as in the C.
     let mut occupied = host.occupied_channels(view);
     while occupied != 0 {
         let i = occupied.trailing_zeros() as usize;
-        occupied &= occupied - 1;
         let source = host.channel(view, i);
-        if source == 0 {
-            continue;
+        if source != 0 {
+            if host.source_removed(source) {
+                host.source_release(source);
+                host.set_channel(view, i, 0);
+            } else {
+                host.source_video_render(source);
+            }
         }
-        if host.source_removed(source) {
-            host.source_release(source);
-            host.set_channel(view, i, 0);
+        if i + 1 >= MAX_CHANNELS {
+            break;
+        }
+        let above = !((1u64 << (i + 1)) - 1);
+        occupied = if source == 0 {
+            occupied & above
         } else {
-            host.source_video_render(source);
-        }
+            host.occupied_channels(view) & above
+        };
     }
     host.unlock(view);
 }

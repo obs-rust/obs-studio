@@ -27,6 +27,7 @@ struct Fake {
     mixes: RefCell<Vec<(Handle, Handle)>>,
     mixes_locked: Cell<bool>,
     channel_reads: Cell<usize>,
+    fill_on_render: Cell<Option<(Handle, usize, Handle)>>,
 }
 
 impl Fake {
@@ -130,6 +131,9 @@ impl Host for Fake {
     }
     fn source_video_render(&self, source: Handle) {
         self.push(format!("render {source:#x}"));
+        if let Some((v, ch, s)) = self.fill_on_render.take() {
+            self.channels.borrow_mut().insert((v, ch), s);
+        }
     }
     fn source_removed(&self, source: Handle) -> bool {
         self.removed.borrow().contains(&source)
@@ -513,4 +517,17 @@ fn view_render_reads_only_occupied_channels() {
     render(&h, v);
     assert_eq!(h.take(), ["lock", "render 0xa0", "render 0xb0", "unlock"]);
     assert_eq!(h.channel_reads.get(), 2);
+}
+
+/// #6576: a channel a render callback fills above the current one is still
+/// rendered in the same pass, as the C's per-channel re-read would.
+#[test]
+fn view_render_sees_a_channel_filled_by_an_earlier_render() {
+    let h = Fake::new();
+    let v = h.view();
+    set_source(&h, v, 0, 0xa0);
+    h.take();
+    h.fill_on_render.set(Some((v, 63, 0xb0)));
+    render(&h, v);
+    assert_eq!(h.take(), ["lock", "render 0xa0", "render 0xb0", "unlock"]);
 }
