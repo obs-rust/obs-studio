@@ -25,6 +25,8 @@ mod encoder_configuration;
 mod encoder_configuration_parity;
 mod encoder_counters;
 mod encoder_counters_parity;
+mod encoder_create;
+mod encoder_create_parity;
 mod encoder_defaults;
 mod encoder_defaults_parity;
 mod encoder_dimensions;
