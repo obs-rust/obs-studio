@@ -1075,7 +1075,6 @@ static void insert_packet(mux_packets_t *packets, struct encoder_packet *packet,
 			  int64_t *audio_offsets, int64_t video_pts_offset, int64_t *audio_dts_offsets)
 {
 	struct encoder_packet pkt;
-	size_t idx;
 
 	obs_encoder_packet_ref(&pkt, packet);
 
@@ -1089,19 +1088,61 @@ static void insert_packet(mux_packets_t *packets, struct encoder_packet *packet,
 		pkt.pts -= audio_dts_offsets[pkt.track_idx];
 	}
 
-	for (idx = packets->num; idx > 0; idx--) {
-		struct encoder_packet *p = packets->array + (idx - 1);
-		if (p->dts_usec < pkt.dts_usec)
-			break;
+	/* O(1) append; the mux thread sorts the snapshot (#6574). */
+	da_push_back(*packets, &pkt);
+}
+
+/* Orders a replay snapshot by dts_usec in O(N log N), giving the order the
+ * old per-packet insertion sort gave: equal timestamps end up in reverse
+ * arrival order. Reversing first and then merge sorting stably keeps that. */
+void replay_buffer_sort_packets(mux_packets_t *packets)
+{
+	size_t num = packets->num;
+	if (num < 2)
+		return;
+
+	struct encoder_packet *a = packets->array;
+	for (size_t i = 0, j = num - 1; i < j; i++, j--) {
+		struct encoder_packet tmp = a[i];
+		a[i] = a[j];
+		a[j] = tmp;
 	}
 
-	da_insert(*packets, idx, &pkt);
+	struct encoder_packet *buf = bmalloc(num * sizeof(*buf));
+	struct encoder_packet *src = a;
+	struct encoder_packet *dst = buf;
+
+	for (size_t width = 1; width < num; width *= 2) {
+		for (size_t lo = 0; lo < num; lo += 2 * width) {
+			size_t mid = lo + width < num ? lo + width : num;
+			size_t hi = lo + 2 * width < num ? lo + 2 * width : num;
+			size_t i = lo, j = mid, k = lo;
+			while (i < mid && j < hi)
+				dst[k++] = (src[j].dts_usec < src[i].dts_usec) ? src[j++] : src[i++];
+			while (i < mid)
+				dst[k++] = src[i++];
+			while (j < hi)
+				dst[k++] = src[j++];
+		}
+		struct encoder_packet *tmp = src;
+		src = dst;
+		dst = tmp;
+	}
+
+	if (src != a)
+		memcpy(a, src, num * sizeof(*a));
+	bfree(buf);
 }
 
 static void *replay_buffer_mux_thread(void *data)
 {
 	struct ffmpeg_muxer *stream = data;
 	bool error = false;
+
+	/* Sorting and the filesystem work of generate_filename() run here, not
+	 * on the encoder thread that called replay_buffer_save() (#6574). */
+	replay_buffer_sort_packets(&stream->mux_packets);
+	generate_filename(stream, &stream->path, true);
 
 	start_pipe(stream, stream->path.array);
 
@@ -1192,8 +1233,6 @@ static void replay_buffer_save(struct ffmpeg_muxer *stream)
 	signal_handler_t *sh = obs_output_get_signal_handler(stream->output);
 	signal_handler_signal(sh, "saving", &cd);
 	calldata_free(&cd);
-
-	generate_filename(stream, &stream->path, true);
 
 	os_atomic_set_bool(&stream->muxing, true);
 	stream->mux_thread_joinable = pthread_create(&stream->mux_thread, NULL, replay_buffer_mux_thread, stream) == 0;
