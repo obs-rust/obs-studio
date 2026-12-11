@@ -327,7 +327,7 @@ static bool init_encoder_base(struct nvenc_data *enc, obs_data_t *settings)
 	buf_count = min(64u, buf_count);
 	enc->buf_count = buf_count;
 
-	const int output_delay = (int)buf_count - 1;
+	const int output_delay = nvenc_output_delay(buf_count, config->frameIntervalP, lookahead);
 	enc->output_delay = output_delay;
 
 	if (lookahead) {

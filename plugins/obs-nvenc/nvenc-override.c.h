@@ -21,7 +21,9 @@ int nvenc_bframes_for_uhq(bool uhq, int bframes)
 
 int nvenc_output_delay(unsigned int buf_count, int frame_interval_p, bool lookahead)
 {
-	(void)frame_interval_p;
-	(void)lookahead;
-	return (int)buf_count - 1;
+	const int ring = (int)buf_count - 1;
+	if (lookahead)
+		return ring;
+	const int minigop = frame_interval_p + 2;
+	return minigop < ring ? minigop : ring;
 }
