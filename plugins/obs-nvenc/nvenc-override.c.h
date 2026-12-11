@@ -18,3 +18,10 @@ int nvenc_bframes_for_uhq(bool uhq, int bframes)
 		return 4;
 	return bframes;
 }
+
+int nvenc_output_delay(unsigned int buf_count, int frame_interval_p, bool lookahead)
+{
+	(void)frame_interval_p;
+	(void)lookahead;
+	return (int)buf_count - 1;
+}
