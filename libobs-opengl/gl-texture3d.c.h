@@ -28,6 +28,7 @@ static bool gl_init_volume(GLenum type, uint32_t num_levels, GLenum format, GLin
 	for (i = 0; i < num_levels; i++) {
 		if (compressed) {
 			uint32_t mip_size = width * height * depth * bpp / 8;
+			gl_clear_errors();
 			glCompressedTexImage3D(GL_TEXTURE_3D, (GLint)i, (GLenum)internal_format, (GLsizei)width,
 					       (GLsizei)height, (GLsizei)depth, 0, (GLsizei)mip_size,
 					       data ? *data : NULL);
@@ -35,6 +36,7 @@ static bool gl_init_volume(GLenum type, uint32_t num_levels, GLenum format, GLin
 				success = false;
 
 		} else {
+			gl_clear_errors();
 			glTexImage3D(GL_TEXTURE_3D, (GLint)i, internal_format, (GLsizei)width, (GLsizei)height,
 				     (GLsizei)depth, 0, format, type, data ? *data : NULL);
 			if (!gl_success("glTexImage3D"))
@@ -104,6 +106,7 @@ static bool create_pixel_unpack_buffer_3d(struct gs_texture_3d *tex)
 		size /= 8;
 	}
 
+	gl_clear_errors();
 	glBufferData(GL_PIXEL_UNPACK_BUFFER, size, 0, GL_DYNAMIC_DRAW);
 	if (!gl_success("glBufferData"))
 		success = false;
