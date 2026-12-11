@@ -14,7 +14,7 @@ struct ShaderConstantPack {
 	/* Starts a new pack of `size` bytes. */
 	void Reset(size_t size)
 	{
-		data = std::vector<uint8_t>();
+		data.clear(); /* keeps capacity: no allocation after the first draw */
 		data.reserve(size);
 	}
 

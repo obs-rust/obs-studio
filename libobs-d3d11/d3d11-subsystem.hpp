@@ -23,6 +23,8 @@
 #include <string>
 #include <memory>
 
+#include "d3d11-constant-pack.hpp"
+
 #include <windows.h>
 #include <dxgi1_6.h>
 #include <d3d11_1.h>
@@ -688,8 +690,9 @@ struct gs_shader : gs_obj {
 
 	D3D11_BUFFER_DESC bd = {};
 	std::vector<uint8_t> data;
+	ShaderConstantPack constPack;
 
-	inline void UpdateParam(std::vector<uint8_t> &constData, gs_shader_param &param, bool &upload);
+	inline void UpdateParam(ShaderConstantPack &constData, gs_shader_param &param, bool &upload);
 	void UploadParams();
 
 	void BuildConstantBuffer();
