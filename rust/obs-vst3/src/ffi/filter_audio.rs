@@ -42,6 +42,23 @@ pub extern "C" fn vst3_filter_audio_create(
     }))
 }
 
+#[unsafe(no_mangle)]
+pub extern "C" fn vst3_filter_audio_create_direct(
+    channels: usize,
+    max_frames: usize,
+) -> *mut AudioState {
+    if !(1..=MAX_PLANES).contains(&channels)
+        || max_frames == 0
+        || max_frames > isize::MAX as usize / 32 / channels
+    {
+        return ptr::null_mut();
+    }
+    Box::into_raw(Box::new(AudioState {
+        channels,
+        filter: FilterAudio::new_direct(channels, max_frames),
+    }))
+}
+
 /// # Safety
 ///
 /// State comes from vst3_filter_audio_create and no audio callback is active.
