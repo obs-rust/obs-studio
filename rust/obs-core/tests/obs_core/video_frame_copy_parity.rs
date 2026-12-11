@@ -18,6 +18,9 @@
 //! over random formats, sizes up to 48 x 32, line sizes from the row to 40
 //! past it, and the packed frames. Only plans the copy plan makes are fed,
 //! with planes that hold what they read and write, as libobs's frames do.
+//! The RGBX copy also runs into every format's whole frame, as
+//! `video_frame_init()` allocates it, with a guard after it: nothing past
+//! the frame may change, on either side (#6506).
 //!
 //! No intentional difference.
 
@@ -30,7 +33,8 @@ use obs_core::ffi::video_frame_copy::{
 };
 use obs_media_io::ffi::video_frame::video_frame;
 use obs_media_io::ffi::video_io::{video_data, video_output_info};
-use obs_media_io::video_io::{MAX_AV_PLANES, VideoFormat, video_format_from_c};
+use obs_media_io::video_frame::{FrameLayout, linesizes};
+use obs_media_io::video_io::{MAX_AV_PLANES, VideoFormat, video_format_from_c, video_format_to_c};
 use proptest::prelude::*;
 
 const FILL: u8 = 0xEE;
@@ -213,7 +217,8 @@ fn check_gpu(f: &Frames) {
 
 fn rgbx(width: u32, height: u32, pad_in: u32, pad_out: u32, seed: u64) -> Frames {
     let row = width * 4;
-    let mut f = frames(-1, width, height, [0; 3], [0; 3], false, seed);
+    let bgra = video_format_to_c(VideoFormat::Bgra);
+    let mut f = frames(bgra, width, height, [0; 3], [0; 3], false, seed);
     f.in_ls = [row + pad_in, 0, 0];
     f.out_ls = [row + pad_out, 0, 0];
     let mut state = seed | 1;
@@ -293,6 +298,85 @@ fn rgbx_matches_c() {
                 check_rgbx(&rgbx(width, height, pad_in, pad_out, seed));
             }
         }
+    }
+}
+
+/// The RGBX copy into an output frame of each format, sized as
+/// `video_frame_init()` allocates it (every plane, one block) and followed by
+/// a guard of `width * 4 * height` bytes, more than the copy can write past
+/// it. The guard stays untouched on both sides, and the two agree on every
+/// byte. On master before #6506 both wrote `width * 4` bytes a row at the
+/// frame's narrower line size, past the frame, for Y800, YUY2, UYVY, YVYU,
+/// BGR3, V210 and short planar frames. A planar frame that holds the rows still
+/// gets them, over its later planes, as before.
+#[test]
+fn rgbx_stays_inside_every_formats_frame() {
+    let mut seed = 11;
+    let mut copied = Vec::new();
+    for format in formats() {
+        let known = video_format_from_c(format);
+        for (width, height) in [(1, 1), (3, 2), (17, 5), (64, 4), (64, 32)] {
+            seed += 1;
+            let mut f = rgbx(width, height, 0, 0, seed);
+            f.format = format;
+            let (out_ls, size) = match known {
+                Some(v) => (
+                    linesizes(v, width)[0],
+                    FrameLayout::new(v, width, height).size,
+                ),
+                None => (0, 0),
+            };
+            f.out_ls = [out_ls, 0, 0];
+            let guard = width as usize * 4 * height as usize + SLACK;
+            let data = data_of(&f);
+            let info = info(format, width, height);
+            let mut want = vec![vec![FILL; size + guard], Vec::new(), Vec::new()];
+            let mut got = want.clone();
+            let mut want_frame = frame_of(&mut want, f.out_ls);
+            let mut got_frame = frame_of(&mut got, f.out_ls);
+            // SAFETY: plane 0 of each output is the whole frame with the
+            // guard (width * 4 * height bytes past it); the input holds the
+            // rows at its line size.
+            unsafe {
+                oracle::oracle_obs_video_copy_rgbx_frame(
+                    (&raw mut want_frame).cast(),
+                    (&raw const data).cast(),
+                    (&raw const info).cast(),
+                );
+                obs_video_copy_rgbx_frame(&raw mut got_frame, &raw const data, &raw const info);
+            }
+            let what = format!("format {format} ({known:?}) {width}x{height}");
+            assert!(
+                want[0][size..].iter().all(|&b| b == FILL),
+                "C wrote past the frame: {what}"
+            );
+            assert!(
+                got[0][size..].iter().all(|&b| b == FILL),
+                "Rust wrote past the frame: {what}"
+            );
+            assert_eq!(got, want, "{what}");
+            if (width, height) == (64, 32) && got[0][..size].iter().any(|&b| b != FILL) {
+                copied.extend(known);
+            }
+        }
+    }
+    // At 64 x 32 the copy still runs where it fits: the 4-byte formats it is
+    // written for and the frames whose later planes hold the rows.
+    for format in [
+        VideoFormat::Bgra,
+        VideoFormat::Nv12,
+        VideoFormat::I420,
+        VideoFormat::I444,
+    ] {
+        assert!(copied.contains(&format), "{format:?} not copied");
+    }
+    for format in [
+        VideoFormat::Y800,
+        VideoFormat::Yuy2,
+        VideoFormat::Bgr3,
+        VideoFormat::V210,
+    ] {
+        assert!(!copied.contains(&format), "{format:?} copied");
     }
 }
 

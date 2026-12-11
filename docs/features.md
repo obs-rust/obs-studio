@@ -3005,6 +3005,15 @@ area.
 
 ### Stability
 
+- **Video output formats without a GPU conversion.** A plugin or script
+  that resets video (or creates a canvas or view) with GPU conversion off,
+  or with an output format OBS has no GPU conversion for, no longer
+  corrupts memory or crashes. Without the GPU conversion OBS writes a
+  4-byte-a-pixel picture into the frame; for a frame too small to hold it
+  (Y800, YUY2, BGR3, V210, a very short planar frame) it now leaves the
+  frame's contents alone instead of writing past its end.
+  *All*, pending merge. Issue
+  [#6506](https://github.com/obs-rust/obs-studio/issues/6506).
 - **Signal handlers restart interrupted calls.** The frontend's POSIX
   signal handlers install with `SA_RESTART`, so a handled signal (for
   example a child exiting) no longer makes an in-progress file or socket

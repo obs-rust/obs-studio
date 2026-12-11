@@ -51,11 +51,65 @@ void obs_video_set_gpu_converted_data(struct video_frame *output, const struct v
 	}
 }
 
+/* Not in video-frame.h (media-io/video-frame.c.h): the frame layout
+ * video_frame_init() allocates. */
+void video_frame_get_linesizes(uint32_t linesize[MAX_AV_PLANES], enum video_format format, uint32_t width);
+void video_frame_get_plane_heights(uint32_t heights[MAX_AV_PLANES], enum video_format format, uint32_t height);
+
+/* The bytes video_frame_init() allocates for one frame of the output's
+ * format and size: every plane, in one block, each rounded up to the
+ * alignment. */
+static size_t rgbx_frame_size(const struct video_output_info *info)
+{
+	uint32_t linesizes[MAX_AV_PLANES] = {0};
+	uint32_t heights[MAX_AV_PLANES] = {0};
+	size_t alignment = (size_t)base_get_alignment();
+	size_t size = 0;
+
+	video_frame_get_linesizes(linesizes, info->format, info->width);
+	video_frame_get_plane_heights(heights, info->format, info->height);
+	for (size_t i = 0; i < MAX_AV_PLANES; i++) {
+		if (!linesizes[i] || !heights[i])
+			continue;
+		size_t plane = (size_t)linesizes[i] * (size_t)heights[i];
+		size += (plane + alignment - 1) & ~(alignment - 1);
+	}
+	return size;
+}
+
+/* How far from output->data[0] the copy writes: the one copy, or rows - 1
+ * strides and one row. */
+static size_t rgbx_copy_end(const struct obs_video_copy *copy)
+{
+	if (!copy->bytes)
+		return 0;
+	if (copy->whole)
+		return copy->bytes;
+	if (!copy->rows)
+		return 0;
+	return (size_t)(copy->rows - 1) * (size_t)copy->dst_stride + copy->bytes;
+}
+
+/* The copy writes rows of width * 4 bytes (the BGRA staging surface) at the
+ * output frame's line size. A plugin or script can reset video with GPU
+ * conversion off, or with a format that has none, so the output frame can
+ * be narrower: Y800, YUY2, BGR3 and the like, or a short planar frame. When
+ * the rows would run past the frame's one allocation (#6506), the frame gets
+ * no copy. Into a frame that holds them (a planar frame, over its later
+ * planes) the copy runs as it always has. */
+static bool rgbx_copy_fits(const struct video_output_info *info, const struct obs_video_copy *copy)
+{
+	return rgbx_copy_end(copy) <= rgbx_frame_size(info);
+}
+
 void obs_video_copy_rgbx_frame(struct video_frame *output, const struct video_data *input,
 			       const struct video_output_info *info)
 {
 	const struct obs_video_copy copy =
 		obs_video_rgbx_copy_plan(info->width, info->height, input->linesize[0], output->linesize[0]);
+
+	if (!rgbx_copy_fits(info, &copy))
+		return;
 
 	set_gpu_converted_plane(&copy, input->data[0], output->data[0]);
 }

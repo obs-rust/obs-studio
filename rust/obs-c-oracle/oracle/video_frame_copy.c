@@ -9,5 +9,9 @@
 #define obs_video_copy_rgbx_frame oracle_obs_video_copy_rgbx_frame
 #define obs_video_gpu_copy_plan oracle_obs_video_gpu_copy_plan
 #define obs_video_rgbx_copy_plan oracle_obs_video_rgbx_copy_plan
+/* The frame layout the RGBX copy checks against (#6506): the original
+ * media-io/video-frame.c.h of oracle/video_frame.c. */
+#define video_frame_get_linesizes oracle_video_frame_get_linesizes
+#define video_frame_get_plane_heights oracle_video_frame_get_plane_heights
 
 #include "obs-video-frame-copy.c.h"
