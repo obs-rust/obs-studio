@@ -2180,6 +2180,11 @@ area.
   one of them on a rescale mix that is freed when the other stops, which
   froze that output's video and could crash OBS. *All*, pending merge.
   Issue [#6508](https://github.com/obs-rust/obs-studio/issues/6508).
+- Ending a running transition, by starting the next one or by moving the
+  manual T-bar back to 0, no longer uses a scene or source that another
+  thread (a second obs-websocket client, a script) removed at the same
+  moment, which could crash OBS. *All*, pending merge. Issue
+  [#6510](https://github.com/obs-rust/obs-studio/issues/6510).
 
 ### Sources and filters
 

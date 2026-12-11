@@ -60,6 +60,7 @@ enum Ev {
     Clamp(u32, bool),
     Target(u32, bool),
     GetRef(Option<Id>, bool),
+    Release(Option<Id>, bool),
     Set(Option<Id>, bool),
 }
 
@@ -197,6 +198,12 @@ impl Transition for Tr {
             Some(id)
         } else {
             None
+        }
+    }
+    fn release(&self, child: Option<Id>) {
+        self.ev(Ev::Release(child, self.locked()));
+        if let Some(id) = child {
+            *self.refs.borrow_mut().entry(id).or_insert(0) -= 1;
         }
     }
     fn set(&self, source: Option<Id>) {
@@ -340,7 +347,10 @@ fn c_manual_time_empty_slot_a() {
     f.mode = MANUAL;
     let tr = Tr::new(f);
     set_manual_time(Some(&tr), 0.0);
-    assert_eq!(tr.events().last(), Some(&Ev::Set(None, false)));
+    assert!(
+        tr.events()
+            .ends_with(&[Ev::Set(None, false), Ev::Release(None, false)])
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -427,8 +437,9 @@ fn order_set_manual_torque() {
     );
 }
 
-/// The target and the mode under the lock; slot A read after the unlock,
-/// only for the reset.
+/// The target and the mode under the lock; for the reset only, slot A read
+/// and referenced under it too, handed to `obs_transition_set()` after the
+/// unlock and then released (#6510).
 #[test]
 fn order_set_manual_time() {
     for (mode, t, reset) in [
@@ -445,10 +456,13 @@ fn order_set_manual_time() {
             Ev::Lock,
             Ev::Target(t.to_bits(), true),
             Ev::Mode(true),
-            Ev::Unlock,
         ];
         if reset {
-            want.extend([Ev::Source(RESET_SLOT, false), Ev::Set(Some(A), false)]);
+            want.extend([Ev::Source(RESET_SLOT, true), Ev::GetRef(Some(A), true)]);
+        }
+        want.push(Ev::Unlock);
+        if reset {
+            want.extend([Ev::Set(Some(A), false), Ev::Release(Some(A), false)]);
         }
         assert_eq!(tr.events(), want, "{mode} {t}");
     }
@@ -516,7 +530,7 @@ enum Op {
 
 /// The calls the C makes on a valid transition (NULL and a source that is
 /// not a transition are pinned above), with the setters' check added.
-fn c_model(f: &Fields, op: Op) -> Vec<Ev> {
+fn c_model(f: &Fields, refs: &BTreeMap<Id, i64>, op: Op) -> Vec<Ev> {
     match op {
         Op::Get(idx) => vec![
             Ev::Valid(c"obs_transition_get_source"),
@@ -555,10 +569,16 @@ fn c_model(f: &Fields, op: Op) -> Vec<Ev> {
                 Ev::Lock,
                 Ev::Target(t.to_bits(), true),
                 Ev::Mode(true),
-                Ev::Unlock,
             ];
-            if f.mode == MANUAL && t == 0.0 {
-                v.extend([Ev::Source(0, false), Ev::Set(f.sources[0], false)]);
+            let reset = f.mode == MANUAL && t == 0.0;
+            // A child going away gives no reference (`dying`).
+            let got = f.sources[0].filter(|id| refs.get(id).copied().unwrap_or(0) > 0);
+            if reset {
+                v.extend([Ev::Source(0, true), Ev::GetRef(f.sources[0], true)]);
+            }
+            v.push(Ev::Unlock);
+            if reset {
+                v.extend([Ev::Set(got, false), Ev::Release(got, false)]);
             }
             v
         }
@@ -624,7 +644,7 @@ proptest! {
                 None
             }
         };
-        prop_assert_eq!(tr.events(), c_model(&f, op));
+        prop_assert_eq!(tr.events(), c_model(&f, &refs_before, op));
         prop_assert!(!tr.locked());
 
         // The reference the getters took, and the fields the setters wrote.

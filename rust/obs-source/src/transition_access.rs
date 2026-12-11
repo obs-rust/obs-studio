@@ -15,7 +15,8 @@
 //!
 //! Each is generic over a [`Transition`]: one method per field read or
 //! write, per lock and unlock call and per call into the rest of libobs
-//! (`transition_valid()`, `obs_source_get_ref()`, `obs_transition_set()`),
+//! (`transition_valid()`, `obs_source_get_ref()`, `obs_source_release()`,
+//! `obs_transition_set()`),
 //! so a function makes the C's calls in the C's order and under the C's
 //! lock. The C shims live in the `obs-source-seam` crate, which implements
 //! [`Transition`] over `libobs/obs-source-transition-seam.h` and the libobs
@@ -23,8 +24,11 @@
 //!
 //! As in the C, the getters read the slot and take the reference under
 //! `transition_mutex`; the setters write under it; and
-//! [`set_manual_time`] reads slot A for `obs_transition_set()` after the
-//! unlock. [`get_source`] hands the caller's slot index to
+//! [`set_manual_time`] reads slot A and takes a reference on it under the
+//! lock too, hands it to `obs_transition_set()` after the unlock and then
+//! releases it (#6510: read after the unlock, another thread could drop the
+//! source's last reference while `obs_transition_set()` walked it).
+//! [`get_source`] hands the caller's slot index to
 //! [`Transition::source`] unchecked, as the C indexes with it.
 //!
 //! One intentional difference: the C's two setters never check their
@@ -74,8 +78,8 @@ pub const RESET_SLOT: usize = 0;
 
 /// The fields, lock and libobs calls of a transition that its getters and
 /// manual controls use: in libobs, the transition seam
-/// (`obs-source-transition-seam.h`), `obs_source_get_ref()` and
-/// `obs_transition_set()`, one call per method.
+/// (`obs-source-transition-seam.h`), `obs_source_get_ref()`,
+/// `obs_source_release()` and `obs_transition_set()`, one call per method.
 pub trait Transition {
     /// A child in a slot, as the seam hands it back.
     type Child: Copy;
@@ -108,6 +112,8 @@ pub trait Transition {
     /// `obs_source_get_ref(child)`: `None` for no child and for one whose
     /// last reference is gone.
     fn get_ref(&self, child: Option<Self::Child>) -> Option<Self::Child>;
+    /// `obs_source_release(child)`: nothing for no child.
+    fn release(&self, child: Option<Self::Child>);
     /// `obs_transition_set(self, source)`.
     fn set(&self, source: Option<Self::Child>);
 }
@@ -180,9 +186,16 @@ pub fn set_manual_time<T: Transition>(transition: Option<&T>, t: f32) {
     transition.lock();
     transition.set_manual_target(t);
     let mode = transition.mode();
+    let reset = manual_reset(mode, t);
+    let source = if reset {
+        transition.get_ref(transition.source(RESET_SLOT))
+    } else {
+        None
+    };
     transition.unlock();
 
-    if manual_reset(mode, t) {
-        transition.set(transition.source(RESET_SLOT));
+    if reset {
+        transition.set(source);
+        transition.release(source);
     }
 }

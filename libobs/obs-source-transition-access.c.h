@@ -65,14 +65,23 @@ void obs_transition_set_manual_torque(obs_source_t *transition, float torque, fl
 void obs_transition_set_manual_time(obs_source_t *transition, float t)
 {
 	enum obs_transition_mode mode;
+	obs_source_t *source_a = NULL;
+	bool reset;
 
+	/* Slot A is read and referenced under the lock: another thread can
+	 * replace the slots once it is released, and drop the source's last
+	 * reference while obs_transition_set() walks it (#6510). */
 	lock_transition(transition);
 	transition->transition_manual_target = t;
 	mode = transition->transition_mode;
+	reset = obs_source_transition_start_manual_reset((int)mode, t);
+	if (reset)
+		source_a = obs_source_get_ref(transition->transition_sources[0]);
 	unlock_transition(transition);
 
-	if (obs_source_transition_start_manual_reset((int)mode, t)) {
-		obs_transition_set(transition, transition->transition_sources[0]);
+	if (reset) {
+		obs_transition_set(transition, source_a);
+		obs_source_release(source_a);
 	}
 }
 

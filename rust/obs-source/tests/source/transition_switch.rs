@@ -754,7 +754,8 @@ fn a_start_from_idle_in_the_cs_order() {
 }
 
 /// A start while running finishes the running transition first
-/// (`obs_transition_set()` to its source B, read without the lock).
+/// (`obs_transition_set()` to its source B, read and referenced under the
+/// lock, and released after: #6510).
 #[test]
 fn a_start_while_running_sets_source_b_first() {
     let tr = Tr::holding(A);
@@ -763,7 +764,7 @@ fn a_start_while_running_sets_source_b_first() {
     assert!(start(Some(&tr), MANUAL, 0, Some(C)));
     let ev = tr.events();
     assert_eq!(
-        ev[..9],
+        ev[..12],
         [
             Valid(START_LOG_NAME),
             Lock,
@@ -772,10 +773,19 @@ fn a_start_while_running_sets_source_b_first() {
             Unlock,
             Walk(C),
             IsActive(false),
-            R(Source(1), false),
+            Lock,
+            R(Source(1), true),
+            GetRef(Some(B)),
+            Unlock,
             Valid(SET_LOG_NAME),
         ]
     );
+    // The finishing set's own reference, then the start's released.
+    let set_ends = ev
+        .iter()
+        .position(|e| *e == Release(Some(B)))
+        .expect("the start releases its reference on source B");
+    assert!(ev[12..set_ends].contains(&GetRef(Some(B))));
     check_slots(&tr, Some(B), Some(C), true);
     assert_eq!(tr.fields().mode, MANUAL);
     assert_eq!(tr.signals(&ev), (1, 1));
@@ -1013,9 +1023,9 @@ fn a_running_manual_destination_is_done() {
     let tr = Tr::holding(A);
     assert!(start(Some(&tr), MANUAL, 0, Some(B)));
     tr.events();
-    // The third lock call of the next start is its second check (the
-    // first check, then the finishing set's).
-    let second_check = tr.st.borrow().locks + 3;
+    // The fourth lock call of the next start is its second check (the
+    // first check, the read of source B, then the finishing set's).
+    let second_check = tr.st.borrow().locks + 4;
     tr.st.borrow_mut().between = Some((second_check, |f| {
         f.sources = [Some(A), Some(B)];
         f.video = true;
