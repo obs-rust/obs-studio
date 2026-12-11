@@ -68,13 +68,15 @@ bool obs_context_table_name_listed(const struct obs_context_data *context)
 	return context->hh.tbl != NULL;
 }
 
-/* HASH_DELETE of context from the table whose head is *ptable. */
+/* HASH_DELETE of context from the table whose head is *ptable. A name
+ * leaves the table, so the unique-name hints are dropped (#6515). */
 void obs_context_table_name_delete(void *ptable, struct obs_context_data *context);
 void obs_context_table_name_delete(void *ptable, struct obs_context_data *context)
 {
 	struct obs_context_data **table = ptable;
 
 	HASH_DELETE(hh, *table, context);
+	obs_context_name_hints_forget();
 }
 
 /* obs_context_deduplicate_name() of obs-context-runtime.c.h, for the

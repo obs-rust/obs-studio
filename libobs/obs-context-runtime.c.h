@@ -16,8 +16,9 @@ static bool context_name_exists(void *phash, const char *name)
 }
 
 /* NULL when the name is free, else the name made unique
- * (obs-context-names.c) */
+ * (obs-context-names.c). The table's head keys its unique-name hints, so
+ * many copies of one name stay linear (#6515). */
 static inline char *obs_context_deduplicate_name(void *phash, const char *name)
 {
-	return obs_context_name_deduplicate(name, context_name_exists, phash);
+	return obs_context_name_deduplicate_table(name, context_name_exists, phash);
 }

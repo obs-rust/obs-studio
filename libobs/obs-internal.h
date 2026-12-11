@@ -1132,6 +1132,15 @@ typedef bool (*obs_context_name_exists_t)(void *param, const char *name);
 
 char *obs_context_name_dup(const char *name, bool private, long long *unnamed_index);
 char *obs_context_name_deduplicate(const char *name, obs_context_name_exists_t exists, void *param);
+/* obs_context_name_deduplicate() for the name table whose head is table,
+ * which exists() is asked about with table as param. The same names, but
+ * many copies of one name stay linear: it may start past suffixes it knew
+ * were taken (#6515). Anything that takes a name out of a name table, or
+ * empties one, calls obs_context_name_hints_forget() under that table's
+ * mutex. In the C reference they are obs_context_name_deduplicate() and a
+ * no-op. */
+char *obs_context_name_deduplicate_table(const char *name, obs_context_name_exists_t exists, void *table);
+void obs_context_name_hints_forget(void);
 
 /* Source registration rules (obs-module-source-rules.c): pure, no libobs
  * state. obs_register_source_s() keeps the duplicate lookup, the module's
