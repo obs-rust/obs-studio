@@ -16,4 +16,10 @@
 #[cfg(windows)]
 pub mod dxgi;
 
+/// The Windows D3D11 device behind `device_create` / `device_destroy`, the
+/// C backend's `gs_device` constructor and destructor
+/// (`libobs-d3d11/d3d11-subsystem.cpp.hpp:900-922`).
+#[cfg(windows)]
+pub mod d3d11;
+
 pub mod exports;

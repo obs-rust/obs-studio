@@ -1,0 +1,235 @@
+//! The Windows D3D11 device behind `device_create` / `device_destroy`: the
+//! C backend's `gs_device` constructor and destructor
+//! (`libobs-d3d11/d3d11-subsystem.cpp.hpp:900-922`) - `InitFactory`,
+//! `InitAdapter` and `InitDevice`, and the `context->ClearState()` +
+//! ComPtr-release teardown - called through the DXGI/D3D11 COM vtables and
+//! `D3D11CreateDevice`. The vtable slots, the `D3D11CreateDevice` signature
+//! and the enum values are verified against d3d11.h, d3dcommon.h and
+//! dxgi.h 10.0.26100.0. The DXGI plumbing (`Guid`, `CreateDXGIFactory1`,
+//! `blog`, `vtable_slot`, `release`) is shared with `dxgi.rs` rather than
+//! duplicated.
+
+use std::ffi::{CStr, c_int, c_void};
+
+use super::dxgi;
+use super::exports::gs_device_t;
+
+/// C's `featureLevels` array (`d3d11-subsystem.cpp.hpp:280-284`), in the
+/// order C lists them; `D3D11CreateDevice` picks the first one the adapter
+/// supports. `D3D_FEATURE_LEVEL` is a plain enum with MSVC's default
+/// `int` underlying type (d3dcommon.h).
+const FEATURE_LEVEL_11_0: c_int = 0xb000;
+const FEATURE_LEVEL_10_1: c_int = 0xa100;
+const FEATURE_LEVEL_10_0: c_int = 0xa000;
+
+/// `D3D_DRIVER_TYPE_UNKNOWN` (d3dcommon.h): C passes it and lets DXGI pick
+/// the adapter's own driver (`d3d11-subsystem.cpp.hpp:619`).
+const D3D_DRIVER_TYPE_UNKNOWN: c_int = 0;
+
+/// `D3D11_CREATE_DEVICE_BGRA_SUPPORT` (d3d11.h): C's only create flag
+/// (`d3d11-subsystem.cpp.hpp:602`).
+const D3D11_CREATE_DEVICE_BGRA_SUPPORT: u32 = 0x20;
+
+/// `D3D11_SDK_VERSION` (d3d11.h): C passes it unchanged.
+const D3D11_SDK_VERSION: u32 = 7;
+
+// `ID3D11DeviceContext::ClearState` is vtable slot 110:
+// ID3D11DeviceContextVtbl in d3d11.h has 115 methods and ClearState is the
+// 111th (zero-based 110).
+const SLOT_CLEAR_STATE: usize = 110;
+
+/// `LOG_ERROR` (`libobs/util/base.h:48`).
+const LOG_ERROR: c_int = 100;
+
+/// `GS_SUCCESS` and `GS_ERROR_NOT_SUPPORTED`
+/// (`libobs/graphics/graphics.h:475-478`), the codes `device_create`
+/// returns. C's `HRError` catch would map to `GS_ERROR_FAIL` (-1), but this
+/// slice's create path has no `HRError` throw site.
+const GS_SUCCESS: c_int = 0;
+const GS_ERROR_NOT_SUPPORTED: c_int = -3;
+
+#[link(name = "d3d11")]
+unsafe extern "system" {
+    pub(crate) fn D3D11CreateDevice(
+        p_adapter: *mut c_void,
+        driver_type: c_int,
+        software: *mut c_void,
+        flags: u32,
+        p_feature_levels: *const c_int,
+        feature_levels: u32,
+        sdk_version: u32,
+        pp_device: *mut *mut c_void,
+        p_feature_level: *mut c_int,
+        pp_immediate_context: *mut *mut c_void,
+    ) -> i32;
+}
+
+/// The state behind a `gs_device_t` handle: the COM references the C
+/// `gs_device` holds (its destructor releases them in reverse declaration
+/// order) plus the adapter index C stores as `adpIdx`
+/// (`d3d11-subsystem.hpp:963-968`), which the device-loss rebuild path
+/// reads (`d3d11-rebuild.cpp.hpp:500`).
+pub(crate) struct DeviceState {
+    pub(crate) factory: *mut c_void,
+    pub(crate) adapter: *mut c_void,
+    pub(crate) device: *mut c_void,
+    pub(crate) context: *mut c_void,
+    // C stores the adapter index as `adpIdx`
+    // (`d3d11-subsystem.hpp:963-968`); the device-loss rebuild path reads
+    // it (`d3d11-rebuild.cpp.hpp:500`), a later slice.
+    #[allow(dead_code, reason = "the device-loss rebuild slice reads it")]
+    pub(crate) adapter_idx: u32,
+}
+
+/// `device_create`'s body: C's `gs_device` constructor
+/// (`d3d11-subsystem.cpp.hpp:900-917`) minus the deferred parts - the
+/// identity matrices, viewport, texture/sampler arrays and
+/// `device_set_render_target(this, NULL, NULL)` are no-ops or defaults on
+/// a fresh device, and `LogD3DAdapters` / `CreateShaderCacheDirectory` land
+/// with a later slice. `InitFactory`, `InitAdapter` and `InitDevice` run in
+/// C's order; every failure releases what was acquired, logs C's
+/// `blog(LOG_ERROR, "device_create (D3D11): %s (%08lX)", ...)`, leaves
+/// `*p_device` NULL and returns `GS_ERROR_NOT_SUPPORTED`, so a failed
+/// create allocates nothing (`d3d11-subsystem.cpp.hpp:1431-1455`).
+///
+/// # Safety
+/// `p_device` is a valid out-param; C writes the handle there unchecked.
+pub(crate) unsafe fn create(p_device: *mut *mut gs_device_t, adapter: u32) -> c_int {
+    // InitFactory (C lines 264-270): C's FAILED(hr) is hr < 0.
+    let mut factory: *mut c_void = std::ptr::null_mut();
+    // SAFETY: a valid IID and an out-pointer; on success we own `factory`.
+    let hr = unsafe { dxgi::CreateDXGIFactory1(&dxgi::IID_IDXGI_FACTORY1, &mut factory) };
+    if hr < 0 || factory.is_null() {
+        return unsafe { unsupported(c"Failed to create DXGIFactory", hr, p_device) };
+    }
+
+    // InitAdapter (C lines 272-278).
+    // SAFETY: `factory` is a live IDXGIFactory1; its vtable has slot 12.
+    let enum_adapters1: unsafe extern "system" fn(*mut c_void, u32, *mut *mut c_void) -> i32 =
+        unsafe { std::mem::transmute(dxgi::vtable_slot(factory, dxgi::SLOT_ENUM_ADAPTERS1)) };
+    let mut adapter_ptr: *mut c_void = std::ptr::null_mut();
+    // SAFETY: a live factory and an out-pointer; on success we own
+    // `adapter_ptr`.
+    let hr = unsafe { enum_adapters1(factory, adapter, &mut adapter_ptr) };
+    if hr < 0 || adapter_ptr.is_null() {
+        // SAFETY: we own one reference to `factory`.
+        unsafe { dxgi::release(factory) };
+        return unsafe { unsupported(c"Failed to enumerate DXGIAdapter", hr, p_device) };
+    }
+
+    // InitDevice (C lines 591-678): C passes its `featureLevels` array and
+    // `device.Assign()` / `context.Assign()` out-params, and initializes
+    // `levelUsed` to `D3D_FEATURE_LEVEL_10_0` (line 595). C logs the
+    // feature level used; that log lands with the later slices that read
+    // it. D3D11CreateDevice hands back the device and the immediate
+    // context directly, so no QueryInterface and no IID is needed here.
+    let feature_levels = [FEATURE_LEVEL_11_0, FEATURE_LEVEL_10_1, FEATURE_LEVEL_10_0];
+    let mut device: *mut c_void = std::ptr::null_mut();
+    let mut context: *mut c_void = std::ptr::null_mut();
+    let mut level_used: c_int = FEATURE_LEVEL_10_0;
+    // SAFETY: a live adapter (or NULL, which DXGI accepts for
+    // D3D_DRIVER_TYPE_UNKNOWN), a static feature-level array, and valid
+    // out-params; on success we own `device` and `context`.
+    let hr = unsafe {
+        D3D11CreateDevice(
+            adapter_ptr,
+            D3D_DRIVER_TYPE_UNKNOWN,
+            std::ptr::null_mut(),
+            D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+            feature_levels.as_ptr(),
+            feature_levels.len() as u32,
+            D3D11_SDK_VERSION,
+            &mut device,
+            &mut level_used,
+            &mut context,
+        )
+    };
+    if hr < 0 || device.is_null() || context.is_null() {
+        // SAFETY: we own one reference each to `adapter_ptr` and `factory`.
+        unsafe {
+            dxgi::release(adapter_ptr);
+            dxgi::release(factory);
+        }
+        return unsafe { unsupported(c"Failed to create device", hr, p_device) };
+    }
+
+    // SAFETY: `p_device` is a valid out-param; the box owns the state and
+    // `device_destroy` frees exactly what this allocates. `gs_device_t` is
+    // C's opaque handle type, so the allocation crosses as a plain object
+    // pointer.
+    unsafe {
+        *p_device = Box::into_raw(Box::new(DeviceState {
+            factory,
+            adapter: adapter_ptr,
+            device,
+            context,
+            adapter_idx: adapter,
+        }))
+        .cast()
+    };
+    GS_SUCCESS
+}
+
+/// `device_destroy`'s body: C's `delete device`
+/// (`d3d11-subsystem.cpp.hpp:1457-1460`) - the destructor calls
+/// `context->ClearState()` and the ComPtr members release in reverse
+/// declaration order (context, device, adapter, factory). C's `delete
+/// nullptr` is a no-op, so a NULL handle is too.
+///
+/// # Safety
+/// `device` is NULL or a pointer this module's `create` handed out through
+/// `Box::into_raw` and not yet freed.
+pub(crate) unsafe fn destroy(device: *mut gs_device_t) {
+    if device.is_null() {
+        return;
+    }
+    // SAFETY: the caller guarantees `device` came from `create`'s
+    // Box::into_raw and is not freed yet, so this Box takes ownership of
+    // the allocation and its members.
+    let state: Box<DeviceState> = unsafe { Box::from_raw(device.cast()) };
+    // C's destructor: context->ClearState() first, then the ComPtrs
+    // release.
+    // SAFETY: `state.context` is a live ID3D11DeviceContext; its vtable
+    // has slot 110.
+    let clear_state: unsafe extern "system" fn(*mut c_void) =
+        unsafe { std::mem::transmute(dxgi::vtable_slot(state.context, SLOT_CLEAR_STATE)) };
+    // SAFETY: as above; ClearState takes only `this`.
+    unsafe { clear_state(state.context) };
+    // SAFETY: we own one reference to each COM object.
+    unsafe {
+        dxgi::release(state.context);
+        dxgi::release(state.device);
+        dxgi::release(state.adapter);
+        dxgi::release(state.factory);
+    }
+    // `state` drops here, freeing the allocation the Box took ownership
+    // of.
+}
+
+/// C's `UnsupportedHWError` catch in `device_create`: log the message and
+/// HRESULT at `LOG_ERROR` and report `GS_ERROR_NOT_SUPPORTED`, leaving
+/// `*p_device` NULL so there is nothing for `device_destroy` to free
+/// (`d3d11-subsystem.cpp.hpp:1444-1446, 1453`).
+///
+/// # Safety
+/// `p_device` is a valid out-param; C writes the handle there unchecked.
+unsafe fn unsupported(message: &'static CStr, hr: i32, p_device: *mut *mut gs_device_t) -> c_int {
+    // C logs through obs.dll's `blog`; standalone in the tests the warning
+    // is skipped (see `dxgi::blog`).
+    if let Some(blog) = dxgi::blog() {
+        // SAFETY: a static format, the error's message and the HRESULT;
+        // `blog` is `void blog(int, const char *, ...)`.
+        unsafe {
+            blog(
+                LOG_ERROR,
+                c"device_create (D3D11): %s (%08lX)".as_ptr(),
+                message.as_ptr(),
+                hr as u32,
+            );
+        }
+    }
+    // SAFETY: `p_device` is a valid out-param; C parity: a failed create
+    // leaves *p_device NULL.
+    unsafe { *p_device = std::ptr::null_mut() };
+    GS_ERROR_NOT_SUPPORTED
+}
