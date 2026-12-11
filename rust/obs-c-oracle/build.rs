@@ -185,8 +185,11 @@ fn write_field_adapter_extracts(libobs: &Path, extract_dir: &Path, oracle_dir: &
         } else {
             format!("{}.inc", stem.replace('-', "_"))
         };
-        std::fs::write(extract_dir.join(output), extract_after_libobs_pch(&src))
-            .expect("write field adapter extract");
+        let out_path = extract_dir.join(output);
+        let content = extract_after_libobs_pch(&src);
+        if std::fs::read_to_string(&out_path).ok().as_deref() != Some(content.as_str()) {
+            std::fs::write(&out_path, content).expect("write field adapter extract");
+        }
     }
 }
 
