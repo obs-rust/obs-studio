@@ -263,6 +263,9 @@ pub struct SignalHandler {
     signals: RwLock<NameTable<Arc<Signal>>>,
     refs: AtomicI64,
     globals: Arc<Globals>,
+    /// Entries in every signal's list and the global list, marked ones
+    /// included. Changed under the list's callback lock (#6576).
+    connections: AtomicUsize,
 }
 
 impl Default for SignalHandler {
@@ -278,6 +281,7 @@ impl SignalHandler {
             signals: RwLock::new(NameTable::default()),
             refs: AtomicI64::new(1),
             globals: Arc::new(Globals::default()),
+            connections: AtomicUsize::new(0),
         }
     }
 
@@ -285,7 +289,7 @@ impl SignalHandler {
     /// including entries marked for removal until their pass sweeps them.
     /// Zero lets `signal` return before any lookup (#6576).
     pub fn connections(&self) -> usize {
-        0
+        self.connections.load(Ordering::Acquire)
     }
 
     /// The reference count, for tests.
@@ -353,6 +357,7 @@ impl SignalHandler {
                 remove: false,
                 keep_ref,
             });
+            self.connections.fetch_add(1, Ordering::Release);
             bump(&sig.generation);
             sig.has_entries.store(true, Ordering::Release);
         }
@@ -376,7 +381,10 @@ impl SignalHandler {
                     cbs.entries[i].remove = true;
                     false
                 }
-                Some(i) => cbs.entries.remove(i).keep_ref,
+                Some(i) => {
+                    self.connections.fetch_sub(1, Ordering::Release);
+                    cbs.entries.remove(i).keep_ref
+                }
                 None => false,
             };
             sig.has_entries
@@ -392,6 +400,7 @@ impl SignalHandler {
         let mut cbs = lock(&self.globals.callbacks);
         if global_find(&cbs.entries, key).is_none() {
             cbs.entries.push(GlobalEntry { key, remove: false });
+            self.connections.fetch_add(1, Ordering::Release);
             self.globals.has_entries.store(true, Ordering::Release);
             bump(&self.globals.generation);
         }
@@ -408,6 +417,7 @@ impl SignalHandler {
                 cbs.entries[i].remove = true;
             } else {
                 cbs.entries.remove(i);
+                self.connections.fetch_sub(1, Ordering::Release);
                 self.globals
                     .has_entries
                     .store(!cbs.entries.is_empty(), Ordering::Release);
@@ -425,6 +435,12 @@ impl SignalHandler {
         mut call: impl FnMut(CallbackKey),
         mut call_global: impl FnMut(CallbackKey),
     ) -> bool {
+        // No callbacks anywhere: nothing would run or be swept, so skip the
+        // table lookup and both passes (#6576). A connect racing this check
+        // is the same as one that waited for the pass to end.
+        if self.connections.load(Ordering::Acquire) == 0 {
+            return false;
+        }
         // No callbacks (none live, none marked for removal): skip the pass,
         // its reentrant lock and the pass stack (#3277). Nothing would run
         // or be swept, and a connect racing this check is the same as one
@@ -498,7 +514,9 @@ impl SignalHandler {
             }
             CURRENT_SIGNAL.with(|c| c.set(previous));
 
-            remove_refs = end_signal_pass(&sig, initial_generation);
+            let removed;
+            (remove_refs, removed) = end_signal_pass(&sig, initial_generation);
+            self.connections.fetch_sub(removed, Ordering::Release);
         }
 
         self.signal_globals(&mut call_global);
@@ -567,6 +585,8 @@ impl SignalHandler {
                     .store(!cbs.entries.is_empty(), Ordering::Release);
                 // The list changed only if the sweep removed something.
                 if cbs.entries.len() != before {
+                    self.connections
+                        .fetch_sub(before - cbs.entries.len(), Ordering::Release);
                     bump(&globals.generation);
                 }
             }
@@ -575,14 +595,15 @@ impl SignalHandler {
 }
 
 /// Ends a signal pass: the outermost one sweeps the callbacks marked for
-/// removal. Returns how many of them held a `keep_ref` reference.
-fn end_signal_pass(sig: &Signal, initial_generation: u64) -> usize {
+/// removal. Returns how many of them held a `keep_ref` reference, and how
+/// many it removed.
+fn end_signal_pass(sig: &Signal, initial_generation: u64) -> (usize, usize) {
     let depth = sig.signalling.load(Ordering::Relaxed) - 1;
     sig.signalling.store(depth, Ordering::Relaxed);
     // Outermost passes start with no marked entries. An unchanged generation
     // therefore needs neither a sweep nor its callback mutex (#3350).
     if depth != 0 || sig.generation.load(Ordering::Relaxed) == initial_generation {
-        return 0;
+        return (0, 0);
     }
     let mut cbs = lock(&sig.callbacks);
     let before = cbs.entries.len();
@@ -601,7 +622,7 @@ fn end_signal_pass(sig: &Signal, initial_generation: u64) -> usize {
         sig.has_entries
             .store(!cbs.entries.is_empty(), Ordering::Release);
     }
-    remove_refs
+    (remove_refs, before - cbs.entries.len())
 }
 
 /// `signal_get_global_callback_idx`: the first entry with this callback
