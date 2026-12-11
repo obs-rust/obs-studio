@@ -304,14 +304,17 @@ static void enable_deinterlacing(obs_source_t *source, enum obs_deinterlace_mode
 	source->deinterlace_mode = mode;
 	source->deinterlace_effect = get_effect(mode);
 
+	obs_leave_graphics();
+
+	/* Outside graphics: async_tick() holds async_mutex and then enters
+	 * graphics, so taking them in the other order here could deadlock with
+	 * the graphics thread (#6494). */
 	pthread_mutex_lock(&source->async_mutex);
 	if (source->prev_async_frame) {
 		remove_async_frame(source, source->prev_async_frame);
 		source->prev_async_frame = NULL;
 	}
 	pthread_mutex_unlock(&source->async_mutex);
-
-	obs_leave_graphics();
 }
 
 static void disable_deinterlacing(obs_source_t *source)

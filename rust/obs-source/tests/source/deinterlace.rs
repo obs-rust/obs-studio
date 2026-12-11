@@ -1000,11 +1000,12 @@ fn enable_without_a_frame_loads_the_effect_and_releases_the_previous_frame() {
             Call::Valid(true, SET_MODE_LOG_NAME),
             Call::Enter,
             Call::Load(Effect::Blend),
+            // Graphics left before async_mutex is taken (#6494).
+            Call::Leave,
             Call::Lock,
             Call::Remove(0),
             Call::SetPrev(None),
             Call::Unlock,
-            Call::Leave,
         ]
     );
     assert_eq!(s.st().mode, deinterlace_draw::MODE_BLEND);
@@ -1031,9 +1032,9 @@ fn enable_with_a_frame_sizes_the_previous_textures() {
         }
         want.extend([
             Call::Load(Effect::Yadif2x),
+            Call::Leave,
             Call::Lock,
             Call::Unlock,
-            Call::Leave,
         ]);
         assert_eq!(s.take_log(), want);
     }
