@@ -215,6 +215,7 @@ not get a line.
   [#3066](https://github.com/obs-rust/obs-studio/pull/3066).
 - **reject duplicate inputs after scaler reentry.** One disconnect removes a video input even when scaler creation reenters registration. *All*, 2026-10-20. Issue [#1529](https://github.com/obs-rust/obs-studio/issues/1529), PR [#1534](https://github.com/obs-rust/obs-studio/pull/1534).
 - Virtual camera output resumes at the correct byte after a short device write. *Linux*.
+- Virtual camera writes NV12 to v4l2loopback devices that accept it, skipping the per-frame CPU YUY2 conversion; YUYV stays the fallback (#6565). *Linux*.
 
 - **Busy V4L2 cameras are recovered.** When another process holds a V4L2
   camera, OBS names that process, offers a Force Camera button and opens the
@@ -3677,3 +3678,5 @@ area.
 - **Bounded automatic conflict retries.** AI rebases wait six hours before retrying an unchanged PR, preserve capacity recovery, and limit attempts to three per sweep and six per hour. Issue [#5497](https://github.com/obs-rust/obs-studio/issues/5497).
 
 - **Delay preserve keeps every packet through a reconnect.** With "Preserve cutoff point when reconnecting", a delayed packet that came due just as a reconnect began was dropped; the output is now marked reconnecting before its capture ends (an intentional difference from upstream OBS). Issue [#5722](https://github.com/obs-rust/obs-studio/issues/5722).
+
+- **Lower camera and live-stream decode latency.** Windows video capture, Linux V4L2 cameras and unbuffered network Media Sources decode with slice threads and low delay instead of frame threads, which held back one frame per thread (66-266 ms at 60 fps). Issue [#6564](https://github.com/obs-rust/obs-studio/issues/6564).

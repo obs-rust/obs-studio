@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_thumbnail_timer_policy": {
+      "sources": [
+        "frontend/tests/test_thumbnail_timer_policy.cpp"
+      ],
+      "requires": "HAVE_FRONTEND_PLAIN_TEST_OWNER",
+      "watch_inputs": [
+        "frontend/utility/ThumbnailTimerPolicy.hpp"
+      ]
+    }
+  },
+  "tests": {
+    "test_thumbnail_timer_policy": {
+      "target": "test_thumbnail_timer_policy",
+      "requires": "HAVE_FRONTEND_PLAIN_TEST_OWNER",
+      "command": [
+        "${target}"
+      ]
+    }
+  }
+}

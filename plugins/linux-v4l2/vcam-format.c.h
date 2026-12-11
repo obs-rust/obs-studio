@@ -21,13 +21,21 @@ bool vcam_format_negotiate(uint32_t requested_width, uint32_t requested_height,
 	(void)requested_width;
 	(void)requested_height;
 
-	if (negotiated->pixelformat != V4L2_PIX_FMT_YUYV)
-		return false;
-
-	/* OBS scales its output to the size the device kept and writes packed
-	 * YUY2 frames of that size. */
+	out->pixelformat = negotiated->pixelformat;
 	out->width = negotiated->width;
 	out->height = negotiated->height;
+
+	/* OBS scales its output to the size the device kept. NV12 is OBS's own
+	 * canvas format, so libobs hands it over without a CPU conversion
+	 * (#6565); it needs even sizes for its half-size chroma plane. */
+	if (negotiated->pixelformat == V4L2_PIX_FMT_NV12) {
+		if ((negotiated->width & 1) || (negotiated->height & 1))
+			return false;
+		out->frame_size = negotiated->width * negotiated->height * 3 / 2;
+		return true;
+	}
+	if (negotiated->pixelformat != V4L2_PIX_FMT_YUYV)
+		return false;
 	out->frame_size = negotiated->width * negotiated->height * 2;
 	return true;
 }
