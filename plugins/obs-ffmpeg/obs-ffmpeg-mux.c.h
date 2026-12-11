@@ -1098,6 +1098,11 @@ static void insert_packet(mux_packets_t *packets, struct encoder_packet *packet,
 	da_insert(*packets, idx, &pkt);
 }
 
+void replay_buffer_sort_packets(mux_packets_t *packets)
+{
+	(void)packets;
+}
+
 static void *replay_buffer_mux_thread(void *data)
 {
 	struct ffmpeg_muxer *stream = data;
