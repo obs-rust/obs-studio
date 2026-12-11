@@ -429,55 +429,55 @@ static void program_set_param_data(struct gs_program *program, struct program_pa
 	if (pp->param->type == GS_SHADER_PARAM_BOOL || pp->param->type == GS_SHADER_PARAM_INT) {
 		if (validate_param(pp, sizeof(int))) {
 			glUniform1iv(pp->obj, 1, (int *)array);
-			gl_success("glUniform1iv");
+			gl_success_hot("glUniform1iv");
 		}
 
 	} else if (pp->param->type == GS_SHADER_PARAM_INT2) {
 		if (validate_param(pp, sizeof(int) * 2)) {
 			glUniform2iv(pp->obj, 1, (int *)array);
-			gl_success("glUniform2iv");
+			gl_success_hot("glUniform2iv");
 		}
 
 	} else if (pp->param->type == GS_SHADER_PARAM_INT3) {
 		if (validate_param(pp, sizeof(int) * 3)) {
 			glUniform3iv(pp->obj, 1, (int *)array);
-			gl_success("glUniform3iv");
+			gl_success_hot("glUniform3iv");
 		}
 
 	} else if (pp->param->type == GS_SHADER_PARAM_INT4) {
 		if (validate_param(pp, sizeof(int) * 4)) {
 			glUniform4iv(pp->obj, 1, (int *)array);
-			gl_success("glUniform4iv");
+			gl_success_hot("glUniform4iv");
 		}
 
 	} else if (pp->param->type == GS_SHADER_PARAM_FLOAT) {
 		if (validate_param(pp, sizeof(float))) {
 			glUniform1fv(pp->obj, 1, (float *)array);
-			gl_success("glUniform1fv");
+			gl_success_hot("glUniform1fv");
 		}
 
 	} else if (pp->param->type == GS_SHADER_PARAM_VEC2) {
 		if (validate_param(pp, sizeof(struct vec2))) {
 			glUniform2fv(pp->obj, 1, (float *)array);
-			gl_success("glUniform2fv");
+			gl_success_hot("glUniform2fv");
 		}
 
 	} else if (pp->param->type == GS_SHADER_PARAM_VEC3) {
 		if (validate_param(pp, sizeof(float) * 3)) {
 			glUniform3fv(pp->obj, 1, (float *)array);
-			gl_success("glUniform3fv");
+			gl_success_hot("glUniform3fv");
 		}
 
 	} else if (pp->param->type == GS_SHADER_PARAM_VEC4) {
 		if (validate_param(pp, sizeof(struct vec4))) {
 			glUniform4fv(pp->obj, 1, (float *)array);
-			gl_success("glUniform4fv");
+			gl_success_hot("glUniform4fv");
 		}
 
 	} else if (pp->param->type == GS_SHADER_PARAM_MATRIX4X4) {
 		if (validate_param(pp, sizeof(struct matrix4))) {
 			glUniformMatrix4fv(pp->obj, 1, false, (float *)array);
-			gl_success("glUniformMatrix4fv");
+			gl_success_hot("glUniformMatrix4fv");
 		}
 
 	} else if (pp->param->type == GS_SHADER_PARAM_TEXTURE) {
@@ -664,7 +664,7 @@ void gs_program_destroy(struct gs_program *program)
 	if (program->device->cur_program == program) {
 		program->device->cur_program = 0;
 		glUseProgram(0);
-		gl_success("glUseProgram (zero)");
+		gl_success_hot("glUseProgram (zero)");
 	}
 
 	da_free(program->attribs);

@@ -221,7 +221,7 @@ void gs_texture_unmap(gs_texture_t *tex)
 		goto failed;
 
 	glUnmapBuffer(GL_PIXEL_UNPACK_BUFFER);
-	if (!gl_success("glUnmapBuffer"))
+	if (!gl_success_hot("glUnmapBuffer"))
 		goto failed;
 
 	if (!gl_bind_texture(GL_TEXTURE_2D, tex2d->base.texture))
@@ -231,7 +231,7 @@ void gs_texture_unmap(gs_texture_t *tex)
 	 * of re-specifying it every frame (#3191). */
 	glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, (GLsizei)tex2d->width, (GLsizei)tex2d->height, tex->gl_format,
 			tex->gl_type, 0);
-	if (!gl_success("glTexSubImage2D"))
+	if (!gl_success_hot("glTexSubImage2D"))
 		goto failed;
 
 	gl_bind_buffer(GL_PIXEL_UNPACK_BUFFER, 0);

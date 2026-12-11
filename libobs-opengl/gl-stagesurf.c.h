@@ -224,7 +224,7 @@ void gs_stagesurface_unmap(gs_stagesurf_t *stagesurf)
 		return;
 
 	glUnmapBuffer(GL_PIXEL_PACK_BUFFER);
-	gl_success("glUnmapBuffer");
+	gl_success_hot("glUnmapBuffer");
 
 	gl_bind_buffer(GL_PIXEL_PACK_BUFFER, 0);
 }
