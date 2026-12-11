@@ -776,6 +776,13 @@ not get a line.
   chained elapsed-time queries; the log says which. *Linux, macOS*,
   pending merge. Issue
   [#5924](https://github.com/obs-rust/obs-studio/issues/5924).
+- **Many sources with one name load fast.** Giving the next copy of a
+  name its `" 2"`, `" 3"`, ... suffix no longer checks every suffix from 2
+  again: 20,000 sources that share a name are created in 1.5 s instead of
+  40 s, and other threads that look sources up are not held up for that
+  long. The names given out are
+  the same as before, a freed suffix included. *All*, pending merge.
+  Issue [#6515](https://github.com/obs-rust/obs-studio/issues/6515).
 
 ### Stability
 
