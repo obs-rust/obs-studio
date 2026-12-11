@@ -88,11 +88,15 @@ add_compile_definitions(
 )
 
 # Visual Studio sets "/LTCG:INCREMENTAL" when "Whole Program Optimization" is enabled for a x86 or x64 target. To
-# ensure "proper" link-time optimization, the LTCG flag has to be explicitly added here.
+# ensure "proper" link-time optimization, the LTCG flag has to be explicitly added here. Shipped RelWithDebInfo builds
+# opt in through OBS_RELWITHDEBINFO_IPO (#6575).
 add_link_options(
   $<$<OR:$<CONFIG:Release>,$<CONFIG:MinSizeRel>>:/LTCG>
+  $<$<AND:$<CONFIG:RelWithDebInfo>,$<BOOL:${OBS_RELWITHDEBINFO_IPO}>>:/LTCG>
   $<$<OR:$<CONFIG:Release>,$<CONFIG:MinSizeRel>>:/OPT:REF>
+  $<$<AND:$<CONFIG:RelWithDebInfo>,$<BOOL:${OBS_RELWITHDEBINFO_IPO}>>:/OPT:REF>
   $<$<OR:$<CONFIG:Release>,$<CONFIG:MinSizeRel>>:/OPT:ICF>
+  $<$<AND:$<CONFIG:RelWithDebInfo>,$<BOOL:${OBS_RELWITHDEBINFO_IPO}>>:/OPT:ICF>
   $<$<OR:$<CONFIG:Release>,$<CONFIG:MinSizeRel>>:/EMITTOOLVERSIONINFO:NO>
   /DEBUG
   /Brepro
