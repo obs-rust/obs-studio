@@ -29,6 +29,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
  * (obsproject/obs-studio#12081). */
 
 struct vcam_format {
+	/* V4L2_PIX_FMT_NV12 or V4L2_PIX_FMT_YUYV (#6565). */
+	uint32_t pixelformat;
 	uint32_t width;
 	uint32_t height;
 	uint32_t frame_size;

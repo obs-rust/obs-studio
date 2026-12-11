@@ -34,6 +34,12 @@ struct virtualcam_data {
 	obs_output_t *output;
 	int device;
 	uint32_t frame_size;
+	/* NV12 output (#6565): the device size, and a buffer to pack planes into
+	 * when the frame OBS hands over is not one contiguous NV12 image. */
+	bool nv12;
+	uint32_t width;
+	uint32_t height;
+	uint8_t *pack;
 	bool use_caps_workaround;
 
 	/* OBS Virtual Microphone (#3011): the FIFO of a module-pipe-source. */
@@ -379,6 +385,7 @@ static void virtualcam_destroy(void *data)
 		close(vcam->device);
 	vmic_stop(vcam);
 	pthread_mutex_destroy(&vcam->sync.mutex);
+	bfree(vcam->pack);
 	bfree(vcam->audio_backend);
 
 	bfree(data);
@@ -1566,6 +1573,13 @@ static void vcam_sync_flush(struct virtualcam_data *vcam)
 	}
 }
 
+/* The bytes of one frame as the device takes them. */
+static const uint8_t *vcam_frame_bytes(struct virtualcam_data *vcam, const struct video_data *frame)
+{
+	(void)vcam;
+	return frame->data[0];
+}
+
 static void virtual_video(void *param, struct video_data *frame)
 {
 	struct virtualcam_data *vcam = (struct virtualcam_data *)param;
@@ -1575,7 +1589,7 @@ static void virtual_video(void *param, struct video_data *frame)
 	/* No running microphone (mic_rate is set only by vmic_start): nothing to wait for. */
 	if ((vcam->mic_fifo < 0 && !vcam->mic_pw) || vcam->mic_rate == 0 ||
 	    (sync->len == 0 && frame->timestamp + vcam->mic_lead_ns <= sync->audio_end)) {
-		vcam_write_frame(vcam, frame->data[0], frame->timestamp, 0);
+		vcam_write_frame(vcam, vcam_frame_bytes(vcam, frame), frame->timestamp, 0);
 		pthread_mutex_unlock(&sync->mutex);
 		return;
 	}
@@ -1591,7 +1605,7 @@ static void virtual_video(void *param, struct video_data *frame)
 	size_t slot = (sync->head + sync->len) % VCAM_SYNC_FRAMES;
 	if (!sync->frame[slot])
 		sync->frame[slot] = bmalloc(vcam->frame_size);
-	memcpy(sync->frame[slot], frame->data[0], vcam->frame_size);
+	memcpy(sync->frame[slot], vcam_frame_bytes(vcam, frame), vcam->frame_size);
 	sync->ts[slot] = frame->timestamp;
 	sync->enqueued[slot] = os_gettime_ns();
 	sync->len++;
