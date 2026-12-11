@@ -477,6 +477,12 @@ pub fn testing_set_clock(times: Option<&[u64]>) {
     TEST_CLOCK_ARMED.store(armed, Ordering::Release);
 }
 
+/// Whether a scripted test clock is currently armed.
+#[inline]
+pub(crate) fn testing_clock_armed() -> bool {
+    TEST_CLOCK_ARMED.load(Ordering::Relaxed)
+}
+
 /// Next scripted timestamp, or `None` when the test clock is unset.
 ///
 /// An exhausted clock returns `Some(0)` so the shim does not fall through

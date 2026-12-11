@@ -58,7 +58,7 @@ use std::cell::UnsafeCell;
 use crate::platform::RecursiveMutex;
 #[cfg(debug_assertions)]
 use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::thread::JoinHandle;
 
 use crate::ffi::audio_io::{
@@ -137,6 +137,17 @@ pub(crate) struct Shared {
     input_param: *mut c_void,
 
     stop: AtomicBool,
+    /// Bitmask of mixes with at least one connected output callback; updated
+    /// under `input_mutex` so `input_and_output` and `active` skip empty
+    /// mixes without acquiring the recursive lock.
+    active_mix_mask: AtomicU32,
+    /// Bitmask of mixes with at least one `allow_clipping` output callback;
+    /// updated under `input_mutex` so `clamp_audio_output` skips copying into
+    /// `buffer_unclamped` when no consumer reads it.
+    unclamped_mix_mask: AtomicU32,
+    /// Bitmask of mixes whose `buffer` was exposed to `input_cb` since the
+    /// last zeroing; only touched by the audio tick thread.
+    dirty_mixes: AtomicU32,
     input_mutex: RecursiveMutex,
     mixes: [AudioMix; MAX_AUDIO_MIXES],
 }
@@ -281,16 +292,19 @@ impl Shared {
         self.input_mutex.unlock();
     }
 
-    /// `clamp_audio_output`. `clamp_mixes` is the mask re-read under the
-    /// lock right after the input callback — the C's post-callback
-    /// `!mix->inputs.num` check, not the mask the callback received.
-    fn clamp_audio_output(&self, bytes: usize, clamp_mixes: u32) {
+    /// `clamp_audio_output`. `clamp_mixes` is the mask re-read after the input
+    /// callback — the C's post-callback `!mix->inputs.num` check, not the mask
+    /// the callback received. `unclamped_mixes` is the subset of mixes that
+    /// have at least one `allow_clipping` consumer reading `buffer_unclamped`.
+    fn clamp_audio_output(&self, bytes: usize, clamp_mixes: u32, unclamped_mixes: u32) {
         let float_size = bytes / core::mem::size_of::<f32>();
 
         for mix_idx in 0..MAX_AUDIO_MIXES {
-            if clamp_mixes & (1 << mix_idx) == 0 {
+            let bit = 1u32 << mix_idx;
+            if clamp_mixes & bit == 0 {
                 continue;
             }
+            let copy_unclamped = unclamped_mixes & bit != 0;
 
             for plane in 0..self.planes {
                 let start = plane * AUDIO_OUTPUT_FRAMES;
@@ -299,9 +313,14 @@ impl Shared {
                 // buffers are only touched by this thread's tick path, never
                 // by connect/disconnect.
                 let mix = &self.mixes[mix_idx];
-                let unclamped = unsafe { &mut *mix.buffer_unclamped.get() };
-                unclamped[start..end].copy_from_slice(&unsafe { &*mix.buffer.get() }[start..end]);
-                crate::audio_clamp::clamp_samples(&mut unsafe { &mut *mix.buffer.get() }[start..end]);
+                if copy_unclamped {
+                    let unclamped = unsafe { &mut *mix.buffer_unclamped.get() };
+                    unclamped[start..end]
+                        .copy_from_slice(&unsafe { &*mix.buffer.get() }[start..end]);
+                }
+                crate::audio_clamp::clamp_samples(
+                    &mut unsafe { &mut *mix.buffer.get() }[start..end],
+                );
             }
         }
     }
@@ -309,20 +328,16 @@ impl Shared {
     /// `input_and_output`: one audio-thread tick.
     fn input_and_output(&self, audio_time: u64, prev_time: u64) {
         let bytes = AUDIO_OUTPUT_FRAMES * self.block_size;
+        let used_floats = (self.planes * AUDIO_OUTPUT_FRAMES)
+            .max(bytes.div_ceil(core::mem::size_of::<f32>()))
+            .min(MAX_AUDIO_CHANNELS * AUDIO_OUTPUT_FRAMES);
         let mut data = [audio_output_data {
             data: [ptr::null_mut(); MAX_AUDIO_CHANNELS],
         }; MAX_AUDIO_MIXES];
-        let mut active_mixes: u32 = 0;
         let mut new_ts: u64 = 0;
 
-        self.input_mutex.lock();
-        for i in 0..MAX_AUDIO_MIXES {
-            // SAFETY: the lock is held; this borrow ends each statement.
-            if unsafe { !(*self.mixes[i].inputs.get()).is_empty() } {
-                active_mixes |= 1 << i;
-            }
-        }
-        self.input_mutex.unlock();
+        let active_mixes = self.active_mix_mask.load(Ordering::Acquire);
+        let to_zero = self.dirty_mixes.load(Ordering::Relaxed) | active_mixes;
 
         for (mix_idx, out) in data.iter_mut().enumerate() {
             let buf_ptr = {
@@ -330,7 +345,9 @@ impl Shared {
                 // SAFETY: buffer cell only — the registry is untouched here
                 // and only this thread's tick ever touches buffers.
                 let buf = unsafe { &mut *mix.buffer.get() };
-                buf.fill(0.0);
+                if to_zero & (1u32 << mix_idx) != 0 {
+                    buf[..used_floats].fill(0.0);
+                }
                 buf.as_mut_ptr()
             };
             for (i, slot) in out.data.iter_mut().enumerate().take(self.planes) {
@@ -338,6 +355,10 @@ impl Shared {
                 *slot = unsafe { buf_ptr.add(i * AUDIO_OUTPUT_FRAMES) };
             }
         }
+
+        // Mark active mixes dirty before invoking `input_cb` so even an early
+        // `false` return leaves their buffers scheduled for zeroing next tick.
+        self.dirty_mixes.store(active_mixes, Ordering::Relaxed);
 
         // `input_cb == NULL`: the C calls it unconditionally and faults; the
         // port treats the tick as failed and returns (documented deviation).
@@ -363,20 +384,19 @@ impl Shared {
         // Clamp activity is re-read after the input callback, like the C's
         // `!mix->inputs.num` check: a mix that gained an input mid-callback
         // is clamped anyway. `active_mixes` stays the callback's mask.
-        self.input_mutex.lock();
-        let mut clamp_mixes: u32 = 0;
-        for i in 0..MAX_AUDIO_MIXES {
-            // SAFETY: the lock is held; this borrow ends each statement.
-            if unsafe { !(*self.mixes[i].inputs.get()).is_empty() } {
-                clamp_mixes |= 1 << i;
-            }
+        let clamp_mixes = self.active_mix_mask.load(Ordering::Acquire);
+        let unclamped_mixes = self.unclamped_mix_mask.load(Ordering::Acquire);
+        if clamp_mixes != active_mixes {
+            self.dirty_mixes
+                .store(active_mixes | clamp_mixes, Ordering::Relaxed);
         }
-        self.input_mutex.unlock();
 
-        self.clamp_audio_output(bytes, clamp_mixes);
+        self.clamp_audio_output(bytes, clamp_mixes, unclamped_mixes);
 
         for i in 0..MAX_AUDIO_MIXES {
-            self.do_audio_output(i, new_ts, AUDIO_OUTPUT_FRAMES as u32);
+            if self.active_mix_mask.load(Ordering::Acquire) & (1u32 << i) != 0 {
+                self.do_audio_output(i, new_ts, AUDIO_OUTPUT_FRAMES as u32);
+            }
         }
     }
 }
@@ -506,6 +526,9 @@ impl AudioOutput {
             input_cb: info.input_callback,
             input_param: info.input_param,
             stop: AtomicBool::new(false),
+            active_mix_mask: AtomicU32::new(0),
+            unclamped_mix_mask: AtomicU32::new(0),
+            dirty_mixes: AtomicU32::new(0),
             input_mutex: RecursiveMutex::uninit(),
             mixes: std::array::from_fn(|_| AudioMix {
                 inputs: UnsafeCell::new(Vec::new()),
@@ -607,7 +630,16 @@ impl AudioOutput {
 
                 success = audio_input_init(&mut input, &shared.info);
                 if success {
+                    let allow_clipping = input.conversion.allow_clipping;
                     inputs.push(input);
+                    shared
+                        .active_mix_mask
+                        .fetch_or(1u32 << mi, Ordering::Release);
+                    if allow_clipping {
+                        shared
+                            .unclamped_mix_mask
+                            .fetch_or(1u32 << mi, Ordering::Release);
+                    }
                 }
             }
         }
@@ -635,6 +667,15 @@ impl AudioOutput {
             let inputs = unsafe { &mut *shared.mixes[mix_idx].inputs.get() };
             if let Some(idx) = input_index(inputs, callback, param) {
                 let mut input = inputs.remove(idx);
+                let bit = 1u32 << mix_idx;
+                if inputs.is_empty() {
+                    shared.active_mix_mask.fetch_and(!bit, Ordering::Release);
+                    shared.unclamped_mix_mask.fetch_and(!bit, Ordering::Release);
+                } else if input.conversion.allow_clipping
+                    && !inputs.iter().any(|i| i.conversion.allow_clipping)
+                {
+                    shared.unclamped_mix_mask.fetch_and(!bit, Ordering::Release);
+                }
                 audio_input_free(&mut input);
             }
         }
@@ -644,12 +685,7 @@ impl AudioOutput {
 
     /// `audio_output_active`.
     pub fn active(&self) -> bool {
-        let shared = &*self.shared;
-        shared.input_mutex.lock();
-        // SAFETY: the lock is held; borrow ends before unlock.
-        let active = unsafe { shared.mixes.iter().any(|m| !(*m.inputs.get()).is_empty()) };
-        shared.input_mutex.unlock();
-        active
+        self.shared.active_mix_mask.load(Ordering::Acquire) != 0
     }
 
     /// Test hooks for the Tier-3 parity test: the same tick and mix
@@ -905,15 +941,27 @@ mod tests {
         LAST_CLAMPED_BITS.store(0, Ordering::Relaxed);
         unsafe { out.tick_for_test(21_333_333, 0) };
 
-        assert_eq!(f32::from_bits(LAST_CLAMPED_BITS.load(Ordering::Relaxed)), 1.0);
+        assert_eq!(
+            f32::from_bits(LAST_CLAMPED_BITS.load(Ordering::Relaxed)),
+            1.0
+        );
         // No allow_clipping consumer on mix 0 -> buffer_unclamped must not be overwritten.
         let unclamped0 = unsafe { (*out.shared.mixes[0].buffer_unclamped.get())[0] };
-        assert_eq!(unclamped0, SENTINEL, "clamped-only mix unnecessarily copied buffer_unclamped");
+        assert_eq!(
+            unclamped0, SENTINEL,
+            "clamped-only mix unnecessarily copied buffer_unclamped"
+        );
         // Mix 5 was never active/dirty -> its buffer must not be re-zeroed.
         let unused_mix5 = unsafe { (*out.shared.mixes[5].buffer.get())[0] };
-        assert_eq!(unused_mix5, SENTINEL, "inactive clean mix 5 was unnecessarily zeroed");
+        assert_eq!(
+            unused_mix5, SENTINEL,
+            "inactive clean mix 5 was unnecessarily zeroed"
+        );
         // Unused planes 2..8 of stereo mix 0 must not be zeroed either.
         let unused_plane2 = unsafe { (*out.shared.mixes[0].buffer.get())[2 * AUDIO_OUTPUT_FRAMES] };
-        assert_eq!(unused_plane2, SENTINEL, "unused channel plane 2 of stereo mix 0 was unnecessarily zeroed");
+        assert_eq!(
+            unused_plane2, SENTINEL,
+            "unused channel plane 2 of stereo mix 0 was unnecessarily zeroed"
+        );
     }
 }

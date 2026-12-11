@@ -4,13 +4,33 @@
 //! The C ABI shims (`bmalloc`, `brealloc`, `bfree`, ...) live in
 //! [`crate::ffi::bmem`] and use these pure functions.
 
-use core::sync::atomic::Ordering;
+use core::sync::atomic::{AtomicUsize, Ordering, fence};
 
 /// `ALIGNMENT` in `bmem.c`: every block returned by `bmalloc` is aligned to
 /// this many bytes.
 pub const ALIGNMENT: usize = 32;
 
 pub use crate::platform::{CLong, CLongAtomic};
+
+/// Number of cache-line-aligned counter stripes used to eliminate cross-core
+/// cache-line bouncing on `bmalloc`/`bfree`.
+const STRIPE_COUNT: usize = 64;
+
+static NEXT_STRIPE: AtomicUsize = AtomicUsize::new(0);
+
+thread_local! {
+    static THREAD_STRIPE: usize =
+        NEXT_STRIPE.fetch_add(1, Ordering::Relaxed) & (STRIPE_COUNT - 1);
+}
+
+#[inline]
+fn thread_stripe() -> usize {
+    THREAD_STRIPE.with(|&idx| idx)
+}
+
+#[repr(align(64))]
+#[derive(Debug)]
+struct Stripe(CLongAtomic);
 
 /// Offset added to a raw `malloc` address by the `ALIGNMENT_HACK`:
 /// `((~addr) & (ALIGNMENT - 1)) + 1`. Always in `1..=ALIGNMENT`, so it fits
@@ -31,27 +51,44 @@ pub const fn raw_addr(addr: usize, stored_offset: u8) -> usize {
     addr.wrapping_sub(stored_offset as usize)
 }
 
-/// The `num_allocs` counter.
+/// The `num_allocs` counter, striped across 64 cache-line-aligned atomics so
+/// concurrent `bmalloc`/`bfree` calls across video, audio, encode, and UI
+/// threads do not bounce a single cache line.
 #[derive(Debug)]
-pub struct AllocCounter(CLongAtomic);
+pub struct AllocCounter {
+    stripes: [Stripe; STRIPE_COUNT],
+}
 
 impl AllocCounter {
     pub const fn new() -> Self {
-        Self(CLongAtomic::new(0))
+        Self {
+            stripes: [const { Stripe(CLongAtomic::new(0)) }; STRIPE_COUNT],
+        }
     }
 
     /// `os_atomic_inc_long`.
+    #[inline]
     pub fn inc(&self) {
-        self.0.fetch_add(1, Ordering::SeqCst);
+        self.stripes[thread_stripe()]
+            .0
+            .fetch_add(1, Ordering::Relaxed);
     }
 
     /// `os_atomic_dec_long`.
+    #[inline]
     pub fn dec(&self) {
-        self.0.fetch_sub(1, Ordering::SeqCst);
+        self.stripes[thread_stripe()]
+            .0
+            .fetch_sub(1, Ordering::Relaxed);
     }
 
     pub fn get(&self) -> CLong {
-        self.0.load(Ordering::SeqCst)
+        fence(Ordering::SeqCst);
+        let mut total: CLong = 0;
+        for stripe in &self.stripes {
+            total = total.wrapping_add(stripe.0.load(Ordering::Relaxed));
+        }
+        total
     }
 }
 
