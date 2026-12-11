@@ -1,0 +1,28 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_hotkey_pair_unregister_in_func": {
+      "sources": [
+        "test/cmocka/test_hotkey_pair_unregister_in_func.c"
+      ],
+      "libraries": [
+        "OBS::libobs",
+        "OBS::native-test-cmocka"
+      ]
+    }
+  },
+  "tests": {
+    "test_hotkey_pair_unregister_in_func": {
+      "target": "test_hotkey_pair_unregister_in_func",
+      "command": [
+        "${target}"
+      ],
+      "optional_prefixes": [
+        [
+          "xvfb-run",
+          "-a"
+        ]
+      ]
+    }
+  }
+}
