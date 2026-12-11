@@ -38,6 +38,6 @@ struct vcam_format {
 
 /* requested_width/height: the output size OBS asked the device for.
  * negotiated: the format VIDIOC_S_FMT handed back.
- * Returns false when the device cannot take the YUYV frames OBS writes. */
+ * Returns false when the device takes neither NV12 (at an even size) nor YUYV. */
 bool vcam_format_negotiate(uint32_t requested_width, uint32_t requested_height,
 			   const struct v4l2_pix_format *negotiated, struct vcam_format *out);
