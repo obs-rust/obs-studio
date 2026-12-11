@@ -103,6 +103,14 @@ impl FilterAudio {
         }
     }
 
+    /// Direct low-latency mode (#6570): processes incoming packets up to
+    /// `max_frames` immediately with zero reblocking latency (chunking larger
+    /// packets to `<= max_frames`).
+    pub fn new_direct(channels: usize, max_frames: usize) -> Self {
+        // RED stub: still reblocks to `max_frames`.
+        Self::new(channels, max_frames, 0)
+    }
+
     pub fn aux_capture(&self) -> AuxCapture {
         self.aux.clone()
     }
