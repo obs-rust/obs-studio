@@ -369,6 +369,11 @@ not get a line.
   2026-10-11. Issue [#19](https://github.com/obs-rust/obs-studio/issues/19),
   PRs [#162](https://github.com/obs-rust/obs-studio/pull/162),
   [#181](https://github.com/obs-rust/obs-studio/pull/181).
+- **Rumble is a built-in streaming service.** Pick Rumble in Settings →
+  Stream and paste the stream key; the ingest server and Rumble's encoder
+  limits (H.264, 2 s keyframes, 8000 Kbps, up to 1080p60) are pre-filled.
+  Upstream OBS does not list it. *All*, 2026-12-10. Issue
+  [#6556](https://github.com/obs-rust/obs-studio/issues/6556).
 - **Encrypted streaming where the service supports it.** Twitch, Vimeo,
   niconico, BoxCast, Bitmovin, Eventials and EventLive.pro stream over RTMPS
   (port 443) instead of plain RTMP, on every server checked to accept it;

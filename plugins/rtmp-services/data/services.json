@@ -3461,6 +3461,29 @@
             "recommended": {
                 "max audio bitrate": 96
             }
+        },
+        {
+            "name": "Rumble",
+            "stream_key_link": "https://rumble.com/account/static-stream-key",
+            "servers": [
+                {
+                    "name": "Default",
+                    "url": "rtmp://rtmp.rumble.com/live"
+                }
+            ],
+            "supported video codecs": [
+                "h264"
+            ],
+            "recommended": {
+                "keyint": 2,
+                "max video bitrate": 8000,
+                "max audio bitrate": 128,
+                "supported resolutions": [
+                    "1920x1080",
+                    "1280x720"
+                ],
+                "max fps": 60
+            }
         }
     ]
 }

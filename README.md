@@ -103,6 +103,94 @@ What OBS-Studio-Rust improves over upstream OBS Studio — every user-visible ch
 - **Hardware GPU status indicator:** Instant green/red status-bar indicator showing whether OBS is rendering on your GPU or fell back to software CPU rendering ([docs/gpu-status.md](docs/gpu-status.md)).
 - **Drop-in safe compatibility:** Preserves the `libobs` C ABI, `obs-websocket` v5 protocol, and Lua/Python scripting APIs, migrating your existing scenes and profiles safely beside upstream OBS.
 - **Built for automation & AI agents:** Interactive **[WebSocket v5 reference & live console](https://obs-rust.com/websocket/)**, local **[MCP server](https://obs-rust.com/mcp/)** with typed tools, runnable **[examples](https://obs-rust.com/examples/)**, and a searchable **[LLM corpus](https://obs-rust.com/ai/)**.
+- **Streams to Rumble — built in:** Pick **Rumble** in *Settings → Stream*, paste your key, go live. Upstream OBS declined to ship it twice; obs-rust ships it ([#6556](https://github.com/obs-rust/obs-studio/issues/6556)).
+
+### Streaming services
+
+**OBS-Studio-Rust streams to Rumble out of the box**, and to every other service below. Each is a built-in entry in *Settings → Stream → Service* with its ingest servers and recommended encoder limits pre-filled; any other RTMP, RTMPS, SRT, RIST or WHIP endpoint works through **Custom…**. The list is generated from [`plugins/rtmp-services/data/services.json`](plugins/rtmp-services/data/services.json).
+
+| Service | Protocol |
+| --- | --- |
+| Amazon IVS | RTMP, RTMPS |
+| AngelThump | RTMP |
+| Aparat | RTMP |
+| api.video | RTMP |
+| Bilibili Live - RTMP \| 哔哩哔哩直播 - RTMP | RTMP |
+| Bitmovin | RTMP |
+| Bongacams | RTMP |
+| Boomstream | RTMP |
+| BoxCast | RTMP |
+| Breakers.TV | RTMP |
+| CAM4 | RTMP |
+| CamSoda | RTMP |
+| Castr.io | RTMP |
+| Chaturbate | RTMP |
+| CHZZK | RTMP |
+| Dacast | RTMP |
+| Dolby OptiView Real-time | RTMP, RTMPS |
+| Enchant.events | RTMPS |
+| ePlay | RTMP |
+| Eventials | RTMP |
+| EventLive.pro | RTMP |
+| Facebook Live | RTMPS |
+| GoodGame.ru | RTMP |
+| IRLToolkit | RTMPS |
+| Jio Games | RTMP |
+| Joystick.TV | RTMP |
+| KakaoTV | RTMP |
+| Konduit.live | RTMP |
+| Kuaishou Live | RTMP |
+| Lahzenegar - StreamG \| لحظه‌نگار - استریمجی | RTMP |
+| Lightcast.com | RTMP |
+| Livepeer Studio | RTMP |
+| Livepush | RTMP |
+| Loola.tv | RTMP |
+| Lovecast | RTMP |
+| Luzento.com - RTMP | RTMP |
+| MasterStream.iR \| مستراستریم \| ری استریم و استریم همزمان | RTMP |
+| Meridix Live Sports Platform | RTMP |
+| Mixcloud | RTMP |
+| Mux | RTMP, RTMPS |
+| MyFreeCams | RTMP |
+| MyLive | RTMP |
+| nanoStream Cloud / bintu | RTMP, RTMPS |
+| NFHS Network | RTMP |
+| niconico (ニコニコ生放送) | RTMP |
+| Nimo TV | RTMP |
+| OnlyFans.com | RTMP |
+| PandaTV \| 팬더티비 | RTMP |
+| PhoneLiveStreaming | RTMP |
+| Picarto | RTMP |
+| Piczel.tv | RTMP |
+| PolyStreamer.com | RTMP |
+| Restream.io | RTMP |
+| Rumble | RTMP |
+| SermonAudio Cloud | RTMP |
+| SharePlay.tv | RTMP |
+| sheeta | RTMP |
+| SHOWROOM | RTMP |
+| SOOP | RTMP |
+| Spoon | RTMP, RTMPS |
+| Steam | RTMP |
+| Streamway | RTMP |
+| Stripchat | RTMP |
+| Switchboard Live | RTMPS |
+| Sympla | RTMP |
+| Trovo | RTMP |
+| Twitch | RTMP |
+| Twitter | RTMP |
+| Uscreen | RTMP |
+| Vaughn Live / iNSTAGIB | RTMP |
+| Vault - by CommanderRoot | RTMP |
+| Viloud | RTMP |
+| Vimeo | RTMP |
+| Vindral | RTMPS |
+| VRCDN - Live | RTMP |
+| Whowatch (ふわっち) | RTMP, RTMPS |
+| WpStream | RTMP |
+| XLoveCam.com | RTMP |
+| YouTube - HLS | HLS |
+| YouTube - RTMPS | RTMP, RTMPS |
 
 ### Launch speed breakdown
 
