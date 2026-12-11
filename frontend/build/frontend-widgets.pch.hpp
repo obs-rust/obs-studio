@@ -72,6 +72,7 @@
 #include <utility/CameraBusy.hpp>
 #include <utility/FallbackWarning.hpp>
 #include <utility/GpuStatus.hpp>
+#include <utility/GpuStatusTimerPolicy.hpp>
 #include <utility/product-name.h>
 #include <utility/profile-activate.h>
 #include <widgets/AudioMixer.hpp>

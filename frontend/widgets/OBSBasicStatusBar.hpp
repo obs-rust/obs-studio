@@ -97,6 +97,11 @@ private slots:
 	void GpuStatusTick();
 	void UpdateGpuStatus();
 	void ShowGpuStatusDialog();
+	void ApplyGpuStatusTimer(bool shown);
+
+protected:
+	void showEvent(QShowEvent *event) override;
+	void hideEvent(QHideEvent *event) override;
 
 public:
 	OBSBasicStatusBar(QWidget *parent);
