@@ -105,6 +105,9 @@ impl Host for Fake {
         self.channels.borrow_mut().retain(|k, _| k.0 != view);
         self.push("clear");
     }
+    fn occupied_channels(&self, view: Handle) -> u64 {
+        obs_core::view::occupied_mask(|i| self.get(view, i))
+    }
     fn log_mutex_failed(&self) {
         self.push("log mutex");
     }
