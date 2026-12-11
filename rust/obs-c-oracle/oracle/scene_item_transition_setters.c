@@ -53,15 +53,37 @@ obs_source_t *oracle_scene_setter_get_ref(obs_source_t *source)
 	return source;
 }
 
+/* The parent lock the setter swaps the pointer under (#6509): recorded with
+ * the slots, so the trace shows the swap happens inside it. */
+obs_scene_t *oracle_scene_setter_lock(const obs_sceneitem_t *item);
+obs_scene_t *oracle_scene_setter_lock(const obs_sceneitem_t *item)
+{
+	if (item != &scene_setter_active->item)
+		abort();
+	scene_setter_record(3, NULL);
+	return NULL;
+}
+void oracle_scene_setter_unlock(obs_scene_t *scene);
+void oracle_scene_setter_unlock(obs_scene_t *scene)
+{
+	if (scene)
+		abort();
+	scene_setter_record(4, NULL);
+}
+
 void oracle_obs_sceneitem_set_transition(obs_sceneitem_t *item, bool show, obs_source_t *transition);
 void oracle_obs_sceneitem_set_transition_duration(obs_sceneitem_t *item, bool show, uint32_t duration_ms);
 #define obs_source_release oracle_scene_setter_release
 #define obs_source_get_ref oracle_scene_setter_get_ref
+#define obs_sceneitem_fields_lock oracle_scene_setter_lock
+#define obs_sceneitem_fields_unlock oracle_scene_setter_unlock
 #define obs_sceneitem_set_transition oracle_obs_sceneitem_set_transition
 #define obs_sceneitem_set_transition_duration oracle_obs_sceneitem_set_transition_duration
 #include "obs-scene-item-transition-setters.c.h"
 #undef obs_source_release
 #undef obs_source_get_ref
+#undef obs_sceneitem_fields_lock
+#undef obs_sceneitem_fields_unlock
 #undef obs_sceneitem_set_transition
 #undef obs_sceneitem_set_transition_duration
 

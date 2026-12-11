@@ -2912,6 +2912,10 @@ area.
   blank. *All*, 2026-12-05. Issue
   [#6179](https://github.com/obs-rust/obs-studio/issues/6179), upstream
   [obsproject/obs-studio#14045](https://github.com/obsproject/obs-studio/issues/14045).
+- Changing a source's Show or Hide transition while the scene is on screen
+  no longer frees the old transition while it is being drawn, which could
+  crash OBS. *All*, pending merge. Issue
+  [#6509](https://github.com/obs-rust/obs-studio/issues/6509).
 
 ### Scripting
 

@@ -7,6 +7,8 @@ enum Event {
     Release(u8),
     Acquire(Option<u8>),
     Store(bool, Option<u8>),
+    Lock,
+    Unlock,
 }
 #[derive(Default)]
 struct SceneItem {
@@ -16,6 +18,7 @@ struct SceneItem {
 }
 impl Item for SceneItem {
     type Source = u8;
+    type Parent = ();
     fn transition(&self, show: bool) -> Option<u8> {
         self.events.borrow_mut().push(Event::Read(show));
         self.transitions[usize::from(show)]
@@ -26,6 +29,12 @@ impl Item for SceneItem {
     fn get_ref(&mut self, source: Option<u8>) -> Option<u8> {
         self.events.borrow_mut().push(Event::Acquire(source));
         source.filter(|&s| s != 0)
+    }
+    fn lock(&mut self) {
+        self.events.borrow_mut().push(Event::Lock);
+    }
+    fn unlock(&mut self, (): ()) {
+        self.events.borrow_mut().push(Event::Unlock);
     }
     fn store_transition(&mut self, show: bool, source: Option<u8>) {
         self.events.borrow_mut().push(Event::Store(show, source));
@@ -60,11 +69,18 @@ fn replacement_order_and_selected_slot() {
                 item.transitions[usize::from(show)] = old;
                 set_transition(Some(&mut item), show, new);
                 let result = new.filter(|&s| s != 0);
-                let mut expected = vec![Event::Read(show)];
+                // The swap happens under the parent lock; the references
+                // are taken and dropped outside it (#6509).
+                let mut expected = vec![
+                    Event::Acquire(new),
+                    Event::Lock,
+                    Event::Read(show),
+                    Event::Store(show, result),
+                    Event::Unlock,
+                ];
                 if let Some(old) = old {
                     expected.push(Event::Release(old));
                 }
-                expected.extend([Event::Acquire(new), Event::Store(show, result)]);
                 assert_eq!(*item.events.borrow(), expected);
                 assert_eq!(item.transitions[usize::from(show)], result);
                 assert_eq!(item.transitions[usize::from(!show)], Some(3));
