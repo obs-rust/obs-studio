@@ -62,6 +62,9 @@ class WindowsDeadSeamGuardTest(unittest.TestCase):
         ps1 = (ROOT / "rust/tools/tier2-validate/validate.ps1").read_text(encoding="utf-8")
         configure = ps1.split("cmake --preset windows-ci-x64", 1)[1].split("if ($LASTEXITCODE", 1)[0]
         self.assertIn("-DOBS_RELWITHDEBINFO_IPO=OFF", configure)
+        sh = (ROOT / "rust/tools/tier2-validate/validate.sh").read_text(encoding="utf-8")
+        configure = sh.split("cmake --preset macos-ci", 1)[1].split(">", 1)[0]
+        self.assertIn("-DOBS_RELWITHDEBINFO_IPO=OFF", configure)
 
     def test_filter_keeps_obs_seams_and_excludes_crt_win32_and_external_deps(self):
         for kept in (
