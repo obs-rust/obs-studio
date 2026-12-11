@@ -23,14 +23,18 @@ struct os_process_pipe {
 	HANDLE process;
 };
 
-static bool create_pipe(HANDLE *input, HANDLE *output)
+/* 1 MiB kernel buffer for the primary data pipe so high-bitrate recording IPC
+ * avoids hundreds of context switches per keyframe vs Windows' 4 KiB default (#6574). */
+#define DATA_PIPE_BUFFER_BYTES (1024u * 1024u)
+
+static bool create_pipe(HANDLE *input, HANDLE *output, DWORD buffer_size)
 {
 	SECURITY_ATTRIBUTES sa = {0};
 
 	sa.nLength = sizeof(sa);
 	sa.bInheritHandle = true;
 
-	if (!CreatePipe(input, output, &sa, 0)) {
+	if (!CreatePipe(input, output, &sa, buffer_size)) {
 		return false;
 	}
 
@@ -126,11 +130,11 @@ os_process_pipe_t *os_process_pipe_create(const char *cmd_line, const char *type
 	if (*type != 'r' && *type != 'w') {
 		return NULL;
 	}
-	if (!create_pipe(&input, &output)) {
+	if (!create_pipe(&input, &output, DATA_PIPE_BUFFER_BYTES)) {
 		return NULL;
 	}
 
-	if (!create_pipe(&err_input, &err_output)) {
+	if (!create_pipe(&err_input, &err_output, 0)) {
 		return NULL;
 	}
 
@@ -306,3 +310,6 @@ size_t os_process_pipe_write(os_process_pipe_t *pp, const uint8_t *data, size_t 
 
 	return 0;
 }
+
+/* File-local macros (BUILD.md): out of the next file in the unity group. */
+#undef DATA_PIPE_BUFFER_BYTES

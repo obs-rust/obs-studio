@@ -779,7 +779,7 @@ static void encode_video(struct ffmpeg_output *output, struct video_data *frame)
 		packet->duration = (int)av_rescale_q(packet->duration, context->time_base, data->video->time_base);
 
 		pthread_mutex_lock(&output->write_mutex);
-		da_push_back(output->packets, &packet);
+		deque_push_back(&output->packets, &packet, sizeof(packet));
 		packet = NULL;
 		pthread_mutex_unlock(&output->write_mutex);
 		os_sem_post(output->write_sem);
@@ -860,7 +860,7 @@ static void encode_audio(struct ffmpeg_output *output, int idx, struct AVCodecCo
 	packet->stream_index = data->audio_infos[idx].stream->index;
 
 	pthread_mutex_lock(&output->write_mutex);
-	da_push_back(output->packets, &packet);
+	deque_push_back(&output->packets, &packet, sizeof(packet));
 	pthread_mutex_unlock(&output->write_mutex);
 	os_sem_post(output->write_sem);
 
@@ -981,10 +981,8 @@ static int process_packet(struct ffmpeg_output *output)
 	AVPacket *packet = NULL;
 
 	pthread_mutex_lock(&output->write_mutex);
-	if (output->packets.num) {
-		packet = output->packets.array[0];
-		da_erase(output->packets, 0);
-	}
+	if (output->packets.size >= sizeof(packet))
+		deque_pop_front(&output->packets, &packet, sizeof(packet));
 	pthread_mutex_unlock(&output->write_mutex);
 
 	return packet ? output_write_packet(output, packet) : 0;
@@ -1277,13 +1275,15 @@ static void ffmpeg_deactivate(struct ffmpeg_output *output, bool drain)
 	pthread_mutex_lock(&output->write_mutex);
 
 	/* the write thread has ended: the packets it had not written yet */
-	for (size_t i = 0; i < output->packets.num; i++) {
+	while (output->packets.size >= sizeof(AVPacket *)) {
+		AVPacket *queued = NULL;
+		deque_pop_front(&output->packets, &queued, sizeof(queued));
 		if (drain)
-			output_write_packet(output, output->packets.array[i]);
+			output_write_packet(output, queued);
 		else
-			av_packet_free(output->packets.array + i);
+			av_packet_free(&queued);
 	}
-	da_free(output->packets);
+	deque_free(&output->packets);
 
 	pthread_mutex_unlock(&output->write_mutex);
 
