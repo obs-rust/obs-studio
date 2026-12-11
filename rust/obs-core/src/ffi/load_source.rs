@@ -328,3 +328,19 @@ impl Host for Adapters {
 pub unsafe fn load_source_bridge(source_data: *mut Data, is_private: bool) -> *mut Source {
     load_source(&mut Adapters, DataPtr(source_data), is_private).0
 }
+
+/// # Safety
+/// As [`load_source_bridge`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn obs_load_source(source_data: *mut Data) -> *mut Source {
+    // SAFETY: the caller's contract is load_source_bridge's.
+    unsafe { load_source_bridge(source_data, false) }
+}
+
+/// # Safety
+/// As [`load_source_bridge`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn obs_load_private_source(source_data: *mut Data) -> *mut Source {
+    // SAFETY: the caller's contract is load_source_bridge's.
+    unsafe { load_source_bridge(source_data, true) }
+}
