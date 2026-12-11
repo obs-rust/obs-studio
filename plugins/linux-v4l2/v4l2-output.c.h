@@ -1168,8 +1168,38 @@ static bool loopback_module_loaded(void)
 bool loopback_module_available(void);
 bool loopback_module_available(void)
 {
-	if (loopback_module_loaded()) {
+	/* Fast path: loaded module appears directly under sysfs (#6577). */
+	if (access("/sys/module/v4l2loopback", F_OK) == 0 || loopback_module_loaded()) {
 		return true;
+	}
+
+	/* Check the kernel's modules.dep without spawning a shell + modinfo. */
+	FILE *rel_fp = fopen("/proc/sys/kernel/osrelease", "r");
+	if (rel_fp) {
+		char release[128] = {0};
+		bool got_rel = fgets(release, sizeof(release), rel_fp) != NULL;
+		fclose(rel_fp);
+		if (got_rel) {
+			release[strcspn(release, "\r\n")] = '\0';
+			char dep_path[256];
+			snprintf(dep_path, sizeof(dep_path), "/lib/modules/%s/modules.dep", release);
+			FILE *dep_fp = fopen(dep_path, "r");
+			if (dep_fp) {
+				char line[512];
+				bool found = false;
+				while (fgets(line, sizeof(line), dep_fp)) {
+					if (strstr(line, "/v4l2loopback.ko") ||
+					    strncmp(line, "v4l2loopback.ko", 15) == 0) {
+						found = true;
+						break;
+					}
+				}
+				fclose(dep_fp);
+				if (found) {
+					return true;
+				}
+			}
+		}
 	}
 
 	if (run_command("modinfo v4l2loopback >/dev/null 2>&1") == 0) {

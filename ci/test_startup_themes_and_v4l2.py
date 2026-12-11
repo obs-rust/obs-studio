@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parent.parent
 class StartupThemesAndV4l2Test(unittest.TestCase):
     def test_parse_theme_meta_slices_to_meta_block_before_lexing(self):
         text = (ROOT / "frontend/OBSApp_Themes.cpp.hpp").read_text(encoding="utf-8")
-        body = text.split("static optional<OBSTheme> ParseThemeMeta(", 1)[1].split(
+        body = text.split("static QByteArray SliceThemeMetaBlock(", 1)[1].split(
             "static bool ParseVarName(", 1
         )[0]
         self.assertIn("@OBSThemeMeta", body)
