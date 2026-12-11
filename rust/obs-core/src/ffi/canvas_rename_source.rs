@@ -146,3 +146,13 @@ impl Host for Source {
 pub unsafe fn rename_source_bridge(source: *mut c_void, name: *const c_char) {
     canvas_rename_source::rename_source(&mut Source { source, name });
 }
+
+/// `obs_canvas_rename_source` (hidden; `obs-internal.h`).
+///
+/// # Safety
+/// As [`rename_source_bridge`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn obs_canvas_rename_source(source: *mut c_void, name: *const c_char) {
+    // SAFETY: the caller upholds the bridge's contract.
+    unsafe { rename_source_bridge(source, name) }
+}

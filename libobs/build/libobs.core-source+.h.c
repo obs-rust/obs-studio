@@ -12,6 +12,7 @@
 #include "libobs/obs-canvas-ref-fields.c.h"
 #include "libobs/obs-canvas-release-fields.c.h"
 #include "libobs/obs-canvas-remove-fields.c.h"
+#include "libobs/obs-canvas-rename-source-fields.c.h"
 #include "libobs/obs-canvas-reset-video-fields.c.h"
 #include "libobs/obs-canvas-scene-fields.c.h"
 #include "libobs/obs-canvas-set-name-fields.c.h"

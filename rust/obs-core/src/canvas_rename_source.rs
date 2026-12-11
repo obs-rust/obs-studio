@@ -29,7 +29,20 @@ pub trait Host {
 /// Rename a source inside its canvas and tell the source, the canvas and,
 /// for the main canvas, the core handler. A source with no live canvas is
 /// left alone.
-#[allow(clippy::todo, reason = "RED stub")]
-pub fn rename_source(_host: &mut impl Host) {
-    todo!("obs_canvas_rename_source port (#6593)")
+pub fn rename_source(host: &mut impl Host) {
+    let Some(canvas) = host.canvas() else {
+        return;
+    };
+    let previous = host.save_previous();
+    host.rename(canvas);
+    let mut data = host.data(&previous);
+    host.signal_source(&mut data);
+    host.signal_canvas(canvas, &mut data);
+    // Read after both callbacks, as the C does.
+    if crate::canvas_rules::global_signals(host.flags(canvas)) {
+        host.signal_global(&mut data);
+    }
+    host.free_data(data);
+    host.free_previous(previous);
+    host.release(canvas);
 }
