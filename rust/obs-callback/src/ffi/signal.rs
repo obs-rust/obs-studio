@@ -304,7 +304,13 @@ pub unsafe extern "C" fn signal_handler_signal(
     signal: *const c_char,
     params: *mut calldata,
 ) {
-    if handler.is_null() {
+    // SAFETY: forwarded from the caller.
+    let Some(h) = (unsafe { handler_ref(handler) }) else {
+        return;
+    };
+    // No callbacks: return before the name's strlen and the extra
+    // reference (#6576). The caller's reference keeps `h` alive here.
+    if h.connections() == 0 {
         return;
     }
     // SAFETY: forwarded from the caller.
