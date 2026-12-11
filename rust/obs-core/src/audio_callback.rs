@@ -779,15 +779,21 @@ impl<S: Copy + Eq + core::hash::Hash> Default for RenderOrderIndex<S> {
 
 impl<S: Copy + Eq + core::hash::Hash> RenderOrderIndex<S> {
     /// `da_resize(render_order, 0)`.
-    pub fn clear(&mut self) {}
+    pub fn clear(&mut self) {
+        self.first.clear();
+        self.len = 0;
+    }
 
     /// `da_push_back(render_order, &source)`.
-    pub fn push(&mut self, _source: S) {}
+    pub fn push(&mut self, source: S) {
+        self.first.entry(source).or_insert(self.len);
+        self.len = self.len.wrapping_add(1);
+    }
 
     /// `da_find(render_order, &source, 0)` when the index is in step with a
     /// render order of `len` entries: `Some(Some(idx))` found,
     /// `Some(None)` absent; `None` when out of step.
-    pub fn find(&self, _source: S, _len: usize) -> Option<Option<usize>> {
-        None
+    pub fn find(&self, source: S, len: usize) -> Option<Option<usize>> {
+        (len == self.len).then(|| self.first.get(&source).copied())
     }
 }
