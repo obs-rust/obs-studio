@@ -146,6 +146,41 @@ impl FrameLayout {
             offset,
         }
     }
+
+    /// The layout of a scaler destination buffer: [`Self::new`] with every
+    /// present plane's linesize rounded up to [`ALIGNMENT`] (32) bytes, so
+    /// `video_scaler_scale` takes its zero-copy `sws_scale` path (#3192)
+    /// for widths like 1080 (vertical 1080x1920), 1366 and 854, where
+    /// `video_frame_init`'s tight linesize sends every frame through a
+    /// full-plane copy (#6563). A linesize that would wrap keeps
+    /// [`Self::new`]'s value.
+    pub fn scaler_aligned(format: VideoFormat, width: u32, height: u32) -> Self {
+        let tight = Self::new(format, width, height);
+        let heights = plane_heights(format, height);
+        let mut linesize = tight.linesize;
+        for (i, size) in linesize.iter_mut().enumerate() {
+            if tight.offset[i].is_some() {
+                *size = size
+                    .checked_next_multiple_of(ALIGNMENT as u32)
+                    .unwrap_or(*size);
+            }
+        }
+        let mut size = 0usize;
+        let mut offset = [None; MAX_AV_PLANES];
+        for i in 0..MAX_AV_PLANES {
+            if tight.offset[i].is_none() {
+                continue;
+            }
+            offset[i] = Some(size);
+            let plane_size = (linesize[i] as usize).wrapping_mul(heights[i] as usize);
+            size = size.wrapping_add(align_size(plane_size));
+        }
+        Self {
+            size,
+            linesize,
+            offset,
+        }
+    }
 }
 
 /// The bytes of `(dst, src)` that copying `rows` rows of one plane touches,
@@ -196,9 +231,12 @@ pub fn copy_plane(dst: &mut [u8], dst_linesize: u32, src: &[u8], src_linesize: u
 
 /// An owned frame laid out as `video_frame_init` lays it out
 /// (`video_frame_create`; dropping it is `video_frame_destroy`).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug)]
 pub struct VideoFrame {
     data: Box<[u8]>,
+    /// Where the frame starts in `data`: 0, or the first [`ALIGNMENT`]
+    /// aligned byte for [`Self::new_scaler_aligned`].
+    base: usize,
     layout: FrameLayout,
 }
 
@@ -217,8 +255,29 @@ impl VideoFrame {
         );
         Self {
             data: vec![0; layout.size].into_boxed_slice(),
+            base: 0,
             layout,
         }
+    }
+
+    /// A zeroed scaler destination frame: [`FrameLayout::scaler_aligned`]
+    /// in a buffer whose first plane starts on an [`ALIGNMENT`] boundary,
+    /// so every plane pointer and linesize meets `video_scaler_scale`'s
+    /// direct-output test (#3192, #6563).
+    ///
+    /// # Panics
+    ///
+    /// As [`Self::new`].
+    pub fn new_scaler_aligned(format: VideoFormat, width: u32, height: u32) -> Self {
+        let layout = FrameLayout::scaler_aligned(format, width, height);
+        assert!(
+            layout.size != 0,
+            "bmalloc: Allocating 0 bytes is broken behavior, please fix your code!"
+        );
+        let data = vec![0; layout.size + ALIGNMENT - 1].into_boxed_slice();
+        // The boxed slice never moves its heap block, so the offset holds.
+        let base = data.as_ptr().align_offset(ALIGNMENT);
+        Self { data, base, layout }
     }
 
     pub fn layout(&self) -> &FrameLayout {
@@ -232,12 +291,12 @@ impl VideoFrame {
     /// The frame's bytes from `plane`'s start to the end of the buffer, or
     /// `None` for a plane the frame has no pointer for.
     pub fn plane(&self, plane: usize) -> Option<&[u8]> {
-        Some(&self.data[self.layout.offset[plane]?..])
+        Some(&self.data[self.base + self.layout.offset[plane]?..self.base + self.layout.size])
     }
 
     /// As [`Self::plane`], mutably.
     pub fn plane_mut(&mut self, plane: usize) -> Option<&mut [u8]> {
-        Some(&mut self.data[self.layout.offset[plane]?..])
+        Some(&mut self.data[self.base + self.layout.offset[plane]?..self.base + self.layout.size])
     }
 
     /// `video_frame_copy`: copies the first `cy` rows of every plane of
@@ -266,3 +325,37 @@ impl VideoFrame {
         }
     }
 }
+
+impl VideoFrame {
+    /// The frame's bytes, without the alignment slack.
+    fn bytes(&self) -> &[u8] {
+        &self.data[self.base..self.base + self.layout.size]
+    }
+}
+
+impl Clone for VideoFrame {
+    /// A copy with its own buffer, realigned: a cloned box lands at a new
+    /// address, so `base` is recomputed rather than copied.
+    fn clone(&self) -> Self {
+        let mut data = vec![0; self.data.len()].into_boxed_slice();
+        let base = if self.base == 0 && self.data.len() == self.layout.size {
+            0
+        } else {
+            data.as_ptr().align_offset(ALIGNMENT)
+        };
+        data[base..base + self.layout.size].copy_from_slice(self.bytes());
+        Self {
+            data,
+            base,
+            layout: self.layout,
+        }
+    }
+}
+
+impl PartialEq for VideoFrame {
+    fn eq(&self, other: &Self) -> bool {
+        self.layout == other.layout && self.bytes() == other.bytes()
+    }
+}
+
+impl Eq for VideoFrame {}

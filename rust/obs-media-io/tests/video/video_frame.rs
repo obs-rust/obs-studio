@@ -426,3 +426,30 @@ fn copy_from_wider_frame_truncates_rows() {
     dst.copy_from(&src, VideoFormat::Y800, 2);
     assert_eq!(&dst.plane(0).unwrap()[..8], &[1, 2, 3, 4, 9, 10, 11, 12]);
 }
+
+/// #6563: scaler destination layouts round each present plane's linesize up
+/// to 32 bytes and keep 32-byte plane offsets; the tight layout is unchanged.
+#[test]
+fn scaler_aligned_layout_rounds_linesizes() {
+    let tight = FrameLayout::new(VideoFormat::Nv12, 1080, 1920);
+    assert_eq!(tight.linesize[..2], [1080, 1080]);
+    let aligned = FrameLayout::scaler_aligned(VideoFormat::Nv12, 1080, 1920);
+    assert_eq!(aligned.linesize[..3], [1088, 1088, 0]);
+    assert_eq!(aligned.offset[..3], [Some(0), Some(1088 * 1920), None]);
+    assert_eq!(aligned.size, 1088 * 1920 + 1088 * 960);
+    for format in [VideoFormat::I420, VideoFormat::I444, VideoFormat::P010] {
+        let layout = FrameLayout::scaler_aligned(format, 854, 480);
+        for i in 0..MAX_AV_PLANES {
+            assert_eq!(layout.linesize[i] as usize % ALIGNMENT, 0);
+            assert_eq!(layout.offset[i].unwrap_or(0) % ALIGNMENT, 0);
+        }
+    }
+    let mut frame = VideoFrame::new_scaler_aligned(VideoFormat::I420, 1366, 768);
+    for i in 0..3 {
+        let plane = frame.plane_mut(i).unwrap();
+        assert_eq!(plane.as_ptr() as usize % ALIGNMENT, 0);
+    }
+    let copy = frame.clone();
+    assert_eq!(copy, frame);
+    assert_eq!(copy.plane(1).unwrap().as_ptr() as usize % ALIGNMENT, 0);
+}
