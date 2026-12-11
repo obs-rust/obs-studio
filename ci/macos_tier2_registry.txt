@@ -385,6 +385,7 @@ test_obs_scripting_python_import_host_macos
 test_obs_scripting_python_import_host_windows
 test_os_path
 test_output_begin_steps
+test_output_bframe_stop
 test_output_can_pause
 test_output_caption_append
 test_output_caption_queue
