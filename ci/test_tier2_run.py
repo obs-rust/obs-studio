@@ -266,6 +266,13 @@ class StaleBuildTest(unittest.TestCase):
         self.reset("rustc 1.98.1")
         self.assertEqual((self.tmp / "rust-ON.rustc").read_text().strip(), "rustc 1.98.1")
 
+    def test_validate_supports_targeted_flags_and_run_passes_keep_configure(self):
+        validate = (ROOT / "rust/tools/linux-validate/validate.sh").read_text()
+        run_py = (ROOT / "rust/tools/linux-validate/run.py").read_text()
+        self.assertIn("--targets", validate)
+        self.assertIn("--only-tests", validate)
+        self.assertIn("OBS_TIER2_KEEP_CONFIGURE", run_py)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -294,6 +294,15 @@ class DiscoveryTest(unittest.TestCase):
             with self.assertRaises((ValueError, FileNotFoundError)):
                 cmocka_link_check.discover_targets(Path(temporary))
 
+    def test_cache_env_enables_pch_sloppiness_and_optional_persistent_dir(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            work = Path(temporary)
+            with mock.patch.object(cmocka_link_check.tier2_front_cache, "install", return_value=Path("/tools/ccache")):
+                env = cmocka_link_check.cache_env(work)
+            conf = Path(env["CCACHE_CONFIGPATH"]).read_text()
+            self.assertIn("pch_defines", conf)
+            self.assertIn("pch_external_checksum = true", conf)
+
 
 if __name__ == "__main__":
     unittest.main()
