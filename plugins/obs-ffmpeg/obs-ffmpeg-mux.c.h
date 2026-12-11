@@ -1071,37 +1071,91 @@ static inline void replay_buffer_purge(struct ffmpeg_muxer *stream, struct encod
 		purge(stream);
 }
 
-static void insert_packet(mux_packets_t *packets, struct encoder_packet *packet, int64_t video_offset,
-			  int64_t *audio_offsets, int64_t video_pts_offset, int64_t *audio_dts_offsets)
+void replay_buffer_reorder_packets(struct encoder_packet *packets, size_t count)
 {
-	struct encoder_packet pkt;
-	size_t idx;
+	if (!packets || count == 0)
+		return;
 
-	obs_encoder_packet_ref(&pkt, packet);
+	bool found_video = false;
+	bool found_audio[MAX_AUDIO_MIXES] = {0};
+	int64_t video_offset = 0;
+	int64_t video_pts_offset = 0;
+	int64_t audio_offsets[MAX_AUDIO_MIXES] = {0};
+	int64_t audio_dts_offsets[MAX_AUDIO_MIXES] = {0};
 
-	if (pkt.type == OBS_ENCODER_VIDEO) {
-		pkt.dts_usec -= video_offset;
-		pkt.dts -= video_pts_offset;
-		pkt.pts -= video_pts_offset;
-	} else {
-		pkt.dts_usec -= audio_offsets[pkt.track_idx];
-		pkt.dts -= audio_dts_offsets[pkt.track_idx];
-		pkt.pts -= audio_dts_offsets[pkt.track_idx];
+	for (size_t i = 0; i < count; i++) {
+		struct encoder_packet *pkt = &packets[i];
+
+		if (pkt->type == OBS_ENCODER_VIDEO) {
+			if (!found_video) {
+				video_pts_offset = pkt->pts;
+				video_offset = video_pts_offset * 1000000 / pkt->timebase_den;
+				found_video = true;
+			}
+			pkt->dts_usec -= video_offset;
+			pkt->dts -= video_pts_offset;
+			pkt->pts -= video_pts_offset;
+		} else {
+			if (!found_audio[pkt->track_idx]) {
+				found_audio[pkt->track_idx] = true;
+				audio_offsets[pkt->track_idx] = pkt->dts_usec;
+				audio_dts_offsets[pkt->track_idx] = pkt->dts;
+			}
+			pkt->dts_usec -= audio_offsets[pkt->track_idx];
+			pkt->dts -= audio_dts_offsets[pkt->track_idx];
+			pkt->pts -= audio_dts_offsets[pkt->track_idx];
+		}
 	}
 
-	for (idx = packets->num; idx > 0; idx--) {
-		struct encoder_packet *p = packets->array + (idx - 1);
-		if (p->dts_usec < pkt.dts_usec)
-			break;
+	if (count < 2)
+		return;
+
+	/* Stable O(N log N) bottom-up merge sort by normalized dts_usec (#6574). */
+	struct encoder_packet *scratch = bmalloc(count * sizeof(*scratch));
+	struct encoder_packet *src = packets;
+	struct encoder_packet *dst = scratch;
+
+	for (size_t width = 1; width < count; width *= 2) {
+		for (size_t left = 0; left < count; left += 2 * width) {
+			size_t mid = left + width;
+			if (mid > count)
+				mid = count;
+			size_t right = left + 2 * width;
+			if (right > count)
+				right = count;
+
+			size_t i = left;
+			size_t j = mid;
+			size_t k = left;
+			while (i < mid && j < right) {
+				if (src[i].dts_usec <= src[j].dts_usec)
+					dst[k++] = src[i++];
+				else
+					dst[k++] = src[j++];
+			}
+			while (i < mid)
+				dst[k++] = src[i++];
+			while (j < right)
+				dst[k++] = src[j++];
+		}
+		struct encoder_packet *tmp = src;
+		src = dst;
+		dst = tmp;
 	}
 
-	da_insert(*packets, idx, &pkt);
+	if (src != packets)
+		memcpy(packets, src, count * sizeof(*packets));
+
+	bfree(scratch);
 }
 
 static void *replay_buffer_mux_thread(void *data)
 {
 	struct ffmpeg_muxer *stream = data;
 	bool error = false;
+
+	replay_buffer_reorder_packets(stream->mux_packets.array, stream->mux_packets.num);
+	generate_filename(stream, &stream->path, true);
 
 	start_pipe(stream, stream->path.array);
 
@@ -1153,38 +1207,16 @@ static void replay_buffer_save(struct ffmpeg_muxer *stream)
 	const size_t size = sizeof(struct encoder_packet);
 	size_t num_packets = stream->packets.size / size;
 
+	/* Take an O(N) refcounted snapshot on gpu_encode_thread and defer both
+	 * O(N log N) packet reordering and filesystem path creation to
+	 * replay_buffer_mux_thread (#6574). */
 	da_reserve(stream->mux_packets, num_packets);
 
-	/* ---------------------------- */
-	/* reorder packets */
-
-	bool found_video = false;
-	bool found_audio[MAX_AUDIO_MIXES] = {0};
-	int64_t video_offset = 0;
-	int64_t video_pts_offset = 0;
-	int64_t audio_offsets[MAX_AUDIO_MIXES] = {0};
-	int64_t audio_dts_offsets[MAX_AUDIO_MIXES] = {0};
-
 	for (size_t i = 0; i < num_packets; i++) {
-		struct encoder_packet *pkt;
-		pkt = deque_data(&stream->packets, i * size);
-
-		if (pkt->type == OBS_ENCODER_VIDEO) {
-			if (!found_video) {
-				video_pts_offset = pkt->pts;
-				video_offset = video_pts_offset * 1000000 / pkt->timebase_den;
-				found_video = true;
-			}
-		} else {
-			if (!found_audio[pkt->track_idx]) {
-				found_audio[pkt->track_idx] = true;
-				audio_offsets[pkt->track_idx] = pkt->dts_usec;
-				audio_dts_offsets[pkt->track_idx] = pkt->dts;
-			}
-		}
-
-		insert_packet(&stream->mux_packets, pkt, video_offset, audio_offsets, video_pts_offset,
-			      audio_dts_offsets);
+		struct encoder_packet *src = deque_data(&stream->packets, i * size);
+		struct encoder_packet pkt;
+		obs_encoder_packet_ref(&pkt, src);
+		da_push_back(stream->mux_packets, &pkt);
 	}
 
 	calldata_t cd = {0};
@@ -1193,12 +1225,13 @@ static void replay_buffer_save(struct ffmpeg_muxer *stream)
 	signal_handler_signal(sh, "saving", &cd);
 	calldata_free(&cd);
 
-	generate_filename(stream, &stream->path, true);
-
 	os_atomic_set_bool(&stream->muxing, true);
 	stream->mux_thread_joinable = pthread_create(&stream->mux_thread, NULL, replay_buffer_mux_thread, stream) == 0;
 	if (!stream->mux_thread_joinable) {
 		warn("Failed to create muxer thread");
+		for (size_t i = 0; i < stream->mux_packets.num; i++)
+			obs_encoder_packet_release(&stream->mux_packets.array[i]);
+		da_free(stream->mux_packets);
 		os_atomic_set_bool(&stream->muxing, false);
 	}
 }
