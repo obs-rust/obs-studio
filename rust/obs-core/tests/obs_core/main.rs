@@ -61,6 +61,8 @@ mod canvas_set_name;
 mod canvas_set_name_parity;
 mod canvas_signals;
 mod canvas_signals_parity;
+mod canvas_source_list;
+mod canvas_source_list_parity;
 mod canvas_valid_video_info;
 mod canvas_valid_video_info_parity;
 mod canvas_video_getter;
