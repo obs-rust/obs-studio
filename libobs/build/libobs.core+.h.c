@@ -105,7 +105,6 @@
 #include "libobs/obs-set-output-source-fields.c.h"
 #include "libobs/obs-set-video-levels-fields.c.h"
 #include "libobs/obs-shutdown-detach.c.h"
-#include "libobs/obs-source-save-entry.c.h"
 #include "libobs/obs-source-save-fields.c.h"
 #include "libobs/obs-task-queue-fields.c.h"
 #include "libobs/obs-type-catalog-enum-fields.c.h"

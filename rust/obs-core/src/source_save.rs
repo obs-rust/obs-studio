@@ -38,6 +38,8 @@
 
 use core::ffi::CStr;
 
+use crate::version::LIBOBS_API_VER;
+
 /// `OBS_MONITORING_TYPE_NONE`.
 pub const MONITORING_TYPE_NONE: i64 = 0;
 /// `OBS_MONITORING_TYPE_MONITOR_AND_OUTPUT`.
@@ -153,7 +155,108 @@ pub trait Host {
 }
 
 /// `obs_save_source(source)` over `host`.
-#[allow(clippy::todo)]
-pub fn save_source<H: Host>(_host: &mut H, _source: H::Source) -> H::Data {
-    todo!("obs_save_source (#6549)")
+pub fn save_source<H: Host>(host: &mut H, source: H::Source) -> H::Data {
+    let filters = host.array_create();
+    let source_data = host.data_create();
+    let settings = host.settings(source);
+    let mut hotkey_data = host.hotkey_data(source);
+    let volume = host.volume(source);
+    let balance = host.balance(source);
+    let mixers = host.mixers(source);
+    let sync = host.sync_offset(source);
+    let flags = host.flags(source);
+    let name = host.name(source);
+    let uuid = host.uuid(source);
+    let id = host.unversioned_id(source);
+    let v_id = host.versioned_id(source);
+    let enabled = host.enabled(source);
+    let muted = host.muted(source);
+    let push_to_mute = host.push_to_mute(source);
+    let ptm_delay = host.push_to_mute_delay(source);
+    let push_to_talk = host.push_to_talk(source);
+    let ptt_delay = host.push_to_talk_delay(source);
+    let monitoring = host.monitoring(source);
+    let di_mode = host.deinterlace_mode(source);
+    let di_order = host.deinterlace_field_order(source);
+    let canvas = host.canvas(source);
+
+    host.source_save(source);
+    if let Some(hotkeys) = host.hotkeys_save(source) {
+        // The data read before the callbacks is the one released.
+        host.data_release(hotkey_data);
+        host.set_hotkey_data(source, hotkeys);
+        hotkey_data = hotkeys;
+    }
+
+    host.set_int(source_data, c"prev_ver", i64::from(LIBOBS_API_VER));
+    host.set_string(source_data, c"name", name);
+    host.set_string(source_data, c"uuid", uuid);
+    host.set_string(source_data, c"id", id);
+    host.set_string(source_data, c"versioned_id", v_id);
+    host.set_obj(source_data, c"settings", settings);
+    host.set_int(source_data, c"mixers", i64::from(mixers));
+    host.set_int(source_data, c"sync", sync);
+    host.set_int(source_data, c"flags", i64::from(flags));
+    host.set_double(source_data, c"volume", f64::from(volume));
+    host.set_double(source_data, c"balance", f64::from(balance));
+    host.set_bool(source_data, c"enabled", enabled);
+    host.set_bool(source_data, c"muted", muted);
+    host.set_bool(source_data, c"push-to-mute", push_to_mute);
+    // `(long long)` of the u64 delay: the same bits.
+    host.set_int(source_data, c"push-to-mute-delay", ptm_delay.cast_signed());
+    host.set_bool(source_data, c"push-to-talk", push_to_talk);
+    host.set_int(source_data, c"push-to-talk-delay", ptt_delay.cast_signed());
+    host.set_obj(source_data, c"hotkeys", hotkey_data);
+    host.set_int(source_data, c"deinterlace_mode", i64::from(di_mode));
+    host.set_int(source_data, c"deinterlace_field_order", i64::from(di_order));
+    host.set_int(
+        source_data,
+        c"monitoring_type",
+        if monitoring {
+            MONITORING_TYPE_MONITOR_AND_OUTPUT
+        } else {
+            MONITORING_TYPE_NONE
+        },
+    );
+    host.set_bool(source_data, c"monitoring_enabled", monitoring);
+
+    if let Some(canvas) = canvas {
+        let canvas_uuid = host.canvas_uuid(canvas);
+        host.set_string(source_data, c"canvas_uuid", canvas_uuid);
+        host.canvas_release(canvas);
+    }
+
+    let private_settings = host.private_settings(source);
+    host.set_obj(source_data, c"private_settings", private_settings);
+
+    if host.is_transition(source) {
+        host.transition_save(source, source_data);
+    }
+
+    host.filter_lock(source);
+    let mut filters_copy = Vec::with_capacity(host.filter_count(source));
+    let mut index = 0usize;
+    while index < host.filter_count(source) {
+        let listed = host.filter_at(source, index);
+        if let Some(filter) = host.get_ref(listed) {
+            filters_copy.push(filter);
+        }
+        index = index.saturating_add(1);
+    }
+    host.filter_unlock(source);
+
+    if !filters_copy.is_empty() {
+        for filter in filters_copy.iter().rev().copied() {
+            let filter_data = save_source(host, filter);
+            host.array_push(filters, filter_data);
+            host.data_release(filter_data);
+            host.release(filter);
+        }
+        host.set_array(source_data, c"filters", filters);
+    }
+
+    host.data_release(settings);
+    host.array_release(filters);
+
+    source_data
 }

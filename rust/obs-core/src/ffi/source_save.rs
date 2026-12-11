@@ -291,3 +291,11 @@ impl Host for Adapters {
 pub unsafe fn save_source_bridge(source: *mut Source) -> *mut Data {
     save_source(&mut Adapters, SourcePtr(source)).0
 }
+
+/// # Safety
+/// As [`save_source_bridge`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn obs_save_source(source: *mut Source) -> *mut Data {
+    // SAFETY: the caller's contract is save_source_bridge's.
+    unsafe { save_source_bridge(source) }
+}
