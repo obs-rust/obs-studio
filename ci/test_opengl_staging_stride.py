@@ -47,6 +47,7 @@ static void glBufferData(int target, GLsizeiptr size, const void *data, int usag
     allocation = (size_t)size;
     storage = calloc(allocation, 1);
 }
+static void gl_clear_errors(void) {}
 static bool gl_success(const char *operation)
 { (void)operation; return storage != NULL; }
 static void *glMapBuffer(int target, int access)

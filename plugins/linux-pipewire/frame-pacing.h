@@ -39,6 +39,9 @@ struct obs_pw_frame_pacer {
 	uint64_t queue[OBS_PW_FRAME_PACER_MAX_FRAMES];
 	size_t queued;
 	uint64_t shown;
+	/* Frames pushed since the last tick, and in the intervals before it. */
+	size_t pushes;
+	size_t recent_pushes[2];
 };
 
 void obs_pw_frame_pacer_init(struct obs_pw_frame_pacer *pacer);

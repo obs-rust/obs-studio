@@ -46,3 +46,9 @@ extern const char *get_font_path(const char *family, uint16_t size, const char *
 /* Makes the fonts bundled in `dir` (the plugin's data/fonts) findable by
  * get_font_path, whether or not they are installed. */
 extern void load_bundled_fonts(const char *dir);
+/* Startup (obs-rust/obs-studio#6577): start the OS font backend's one-time
+ * setup (fontconfig's config load and cache scan) on a background thread at
+ * module load, and join it before the first lookup. Start is idempotent; wait
+ * returns true once the warm-up has finished (or there is none to run). */
+extern void font_prewarm_start(void);
+extern bool font_prewarm_wait(void);

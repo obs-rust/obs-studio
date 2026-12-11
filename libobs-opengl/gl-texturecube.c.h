@@ -47,6 +47,7 @@ static inline bool upload_texture_cube(struct gs_texture_cube *tex, const uint8_
 			data++;
 	}
 
+	gl_clear_errors();
 	glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MAX_LEVEL, (GLint)num_levels);
 	if (!gl_success("glTexParameteri"))
 		success = false;
