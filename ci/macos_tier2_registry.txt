@@ -355,6 +355,7 @@ test_nix_x11_keys_steps
 test_no_core_getters
 test_nsgif_decode
 test_nsgif_decode_rust
+test_nvenc_output_delay
 test_nvenc_override
 test_object_id
 test_object_queries

@@ -19,6 +19,12 @@ bool nvenc_lookahead_force_off(bool explicit_setting, bool setting_on);
 /* UHQ encodes at least 4 B-frames. Other tunes keep `bframes`. */
 int nvenc_bframes_for_uhq(bool uhq, int bframes);
 
+/* Frames queued before the first bitstream is locked. Lookahead needs the
+ * whole ring (its depth is bounded by this delay). Without lookahead NVENC
+ * only has to hold one mini-GOP (frameIntervalP frames) plus slack, so a
+ * full ring of delay only adds latency (#6572). */
+int nvenc_output_delay(unsigned int buf_count, int frame_interval_p, bool lookahead);
+
 #ifdef __cplusplus
 }
 #endif

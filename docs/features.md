@@ -3695,3 +3695,5 @@ area.
 - **Text (FreeType 2) font setup overlaps startup on Linux.** fontconfig's config load and font-cache scan now start on a background thread when the plugin loads, instead of blocking the first text source while the scene collection loads. Issue [#6577](https://github.com/obs-rust/obs-studio/issues/6577).
 
 - **High-refresh Wayland screen capture shows the newest frame.** On a 120-240 Hz display captured into a 60 fps canvas, PipeWire screen capture drew a frame one or two compositor frames old on every tick (+8 to +33 ms); once the source is sustained faster than the output, each tick now draws the newest frame. *Linux*. Issue [#6567](https://github.com/obs-rust/obs-studio/issues/6567).
+
+- **Lower NVENC latency without lookahead.** NVENC now waits for one mini-GOP (B-frames + 3 frames) before reading output instead of the whole surface ring, cutting 50-100 ms of encoder delay at the default 2 B-frames and more on UHQ; lookahead keeps the full ring. Issue [#6572](https://github.com/obs-rust/obs-studio/issues/6572).

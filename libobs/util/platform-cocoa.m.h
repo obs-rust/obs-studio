@@ -23,6 +23,28 @@ uint64_t os_gettime_ns(void)
     return clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
 }
 
+bool os_sleepto_ns(uint64_t time_target)
+{
+    uint64_t current = os_gettime_ns();
+    if (time_target < current)
+        return false;
+
+    time_target -= current;
+
+    struct timespec req, remain;
+    memset(&req, 0, sizeof(req));
+    memset(&remain, 0, sizeof(remain));
+    req.tv_sec = (time_t) (time_target / 1000000000);
+    req.tv_nsec = (long) (time_target % 1000000000);
+
+    while (nanosleep(&req, &remain)) {
+        req = remain;
+        memset(&remain, 0, sizeof(remain));
+    }
+
+    return true;
+}
+
 /* gets the location [domain mask]/Library/Application Support/[name] */
 static int os_get_path_internal(char *dst, size_t size, const char *name, NSSearchPathDomainMask domainMask)
 {
