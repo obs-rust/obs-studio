@@ -164,27 +164,10 @@ static inline void LogStringChunk(fstream &logFile, char *str, int log_level)
 	LogString(logFile, timeString.c_str(), str, log_level);
 }
 
-#define MAX_REPEATED_LINES 30
-#define MAX_CHAR_VARIATION (255 * 3)
-
-static inline int sum_chars(const char *str)
-{
-	int val = 0;
-	for (; *str != 0; str++) {
-		val += *str;
-	}
-
-	return val;
-}
-
 static inline bool too_many_repeated_entries(fstream &logFile, const char *msg, const char *output_str)
 {
 	static mutex log_mutex;
-	static const char *last_msg_ptr = nullptr;
-	static int last_char_sum = 0;
-	static int rep_count = 0;
-
-	int new_sum = sum_chars(output_str);
+	static LogRepeatFilter filter;
 
 	lock_guard<mutex> guard(log_mutex);
 
@@ -192,23 +175,14 @@ static inline bool too_many_repeated_entries(fstream &logFile, const char *msg, 
 		return false;
 	}
 
-	if (last_msg_ptr == msg) {
-		int diff = std::abs(new_sum - last_char_sum);
-		if (diff < MAX_CHAR_VARIATION) {
-			return (rep_count++ >= MAX_REPEATED_LINES);
-		}
+	int repeated = 0;
+	bool drop = filter.Check(msg, output_str, &repeated);
+	if (repeated > 0) {
+		logFile << CurrentTimeString() << ": Last log entry repeated for " << to_string(repeated)
+			<< " more lines" << endl;
 	}
 
-	if (rep_count > MAX_REPEATED_LINES) {
-		logFile << CurrentTimeString() << ": Last log entry repeated for "
-			<< to_string(rep_count - MAX_REPEATED_LINES) << " more lines" << endl;
-	}
-
-	last_msg_ptr = msg;
-	last_char_sum = new_sum;
-	rep_count = 0;
-
-	return false;
+	return drop;
 }
 
 #ifndef OBS_MAIN_HOST_WINDOWS
@@ -877,8 +851,6 @@ int main(int argc, char *argv[])
 }
 
 /* File-local macros (BUILD.md): out of the next file in the unity group. */
-#undef MAX_REPEATED_LINES
-#undef MAX_CHAR_VARIATION
 #undef BASE_PATH
 #undef ALLOW_PORTABLE_MODE
 #undef OBS_MAIN_LOG_ECHO
