@@ -294,7 +294,8 @@ struct obs_hotkey_pair_fields {
  * second half of a pair, with the pair as data. They run with the hotkey mutex
  * held. They reach the pair through obs_hotkey_pair_fields(), and call a
  * half's func (half 0 or 1) through obs_hotkey_pair_call_func(), in
- * obs-hotkey.c. Not exported. */
+ * obs-hotkey.c, which returns false when the func unregistered the pair
+ * (it is freed then, and its latch must not be written). Not exported. */
 void obs_hotkey_pair_first_func(void *data, obs_hotkey_id id, obs_hotkey_t *hotkey, bool pressed);
 void obs_hotkey_pair_second_func(void *data, obs_hotkey_id id, obs_hotkey_t *hotkey, bool pressed);
 struct obs_hotkey_pair_fields obs_hotkey_pair_fields(obs_hotkey_pair_t *pair);

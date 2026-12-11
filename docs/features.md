@@ -3406,6 +3406,12 @@ area.
   *All*, 2026-10-30. Issue
   [#3044](https://github.com/obs-rust/obs-studio/issues/3044), PR
   [#3045](https://github.com/obs-rust/obs-studio/pull/3045).
+- A hotkey pair (such as Start and Stop, or Show and Hide) whose action
+  removes the pair itself, for example a plugin or script that removes
+  the pair's source from its own hotkey, no longer writes into freed
+  memory. That write could latch a hotkey pair registered right after,
+  which then ignored its other key. *All*, 2026-12-11. Issue
+  [#6517](https://github.com/obs-rust/obs-studio/issues/6517).
 - `decompress_422()`, exported for plugins, now reads and writes only the
   rows of packed 4:2:2 (UYVY or YUY2) it is given. It read and wrote
   twice each row, so the last rows of a frame ran past the caller's
