@@ -16,9 +16,9 @@
 //! its expressions inline.
 
 use obs_output::encoder_gpu_gates::{
-    VIDEO_FORMAT_P010, WAIT_FRAMES, WAIT_FRAMES_FLUSHED, count_next, divisor_inc, divisor_skip, divisor_wrap,
-    group_ready, next_key, p010, paired_late, record_timing, requeue, requeue_ts, video_pts,
-    warm_next, warming,
+    VIDEO_FORMAT_P010, WAIT_FRAMES, WAIT_FRAMES_FLUSHED, count_next, divisor_inc, divisor_skip,
+    divisor_wrap, group_ready, next_key, p010, paired_late, record_timing, requeue, requeue_ts,
+    video_pts, warm_next, warming,
 };
 use proptest::prelude::*;
 
