@@ -60,3 +60,53 @@ impl Default for AllocCounter {
         Self::new()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+    use std::thread;
+
+    #[test]
+    fn alloc_counter_is_cache_line_striped() {
+        assert!(
+            core::mem::align_of::<AllocCounter>() >= 64,
+            "AllocCounter should be cache-line aligned to avoid false sharing"
+        );
+        assert!(
+            core::mem::size_of::<AllocCounter>() >= 64 * 64,
+            "AllocCounter should span 64 cache-line-aligned stripes to eliminate cross-thread contention"
+        );
+    }
+
+    #[test]
+    fn alloc_counter_cross_thread_exact() {
+        let counter = Arc::new(AllocCounter::new());
+        let mut handles = Vec::new();
+        for _ in 0..8 {
+            let c = Arc::clone(&counter);
+            handles.push(thread::spawn(move || {
+                for _ in 0..1000 {
+                    c.inc();
+                }
+            }));
+        }
+        for h in handles {
+            h.join().unwrap();
+        }
+        assert_eq!(counter.get(), 8000);
+        let mut dec_handles = Vec::new();
+        for _ in 0..8 {
+            let c = Arc::clone(&counter);
+            dec_handles.push(thread::spawn(move || {
+                for _ in 0..1000 {
+                    c.dec();
+                }
+            }));
+        }
+        for h in dec_handles {
+            h.join().unwrap();
+        }
+        assert_eq!(counter.get(), 0);
+    }
+}

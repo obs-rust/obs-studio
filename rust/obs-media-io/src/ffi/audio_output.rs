@@ -832,3 +832,88 @@ fn audio_thread(shared: *const Shared) {
         unsafe { profile_reenable_thread() };
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ffi::audio_io::{audio_convert_info, audio_data};
+    use std::sync::atomic::AtomicU32;
+
+    const FORMAT_FLOAT_PLANAR: i32 = 8;
+    const SPEAKERS_STEREO: i32 = 2;
+
+    static LAST_CLAMPED_BITS: AtomicU32 = AtomicU32::new(0);
+
+    unsafe extern "C" fn fill_active_mix0(
+        _param: *mut c_void,
+        _start_ts: u64,
+        end_ts: u64,
+        new_ts: *mut u64,
+        active_mixes: u32,
+        mixes: *mut audio_output_data,
+    ) -> bool {
+        unsafe { *new_ts = end_ts };
+        if active_mixes & 1 != 0 {
+            let mix0 = unsafe { &*mixes };
+            for plane in 0..2 {
+                let dst = mix0.data[plane];
+                for i in 0..AUDIO_OUTPUT_FRAMES {
+                    unsafe { *dst.add(i) = 2.5 };
+                }
+            }
+        }
+        true
+    }
+
+    unsafe extern "C" fn capture_clamped(
+        _param: *mut c_void,
+        _mix_idx: usize,
+        data: *mut audio_data,
+    ) {
+        let sample = unsafe { *(*data).data[0].cast::<f32>() };
+        LAST_CLAMPED_BITS.store(sample.to_bits(), Ordering::Relaxed);
+    }
+
+    #[test]
+    fn clamped_only_mix_skips_unclamped_buffer_copy_and_inactive_zero() {
+        let info = audio_output_info {
+            name: c"perf_test".as_ptr(),
+            samples_per_sec: 48_000,
+            format: FORMAT_FLOAT_PLANAR,
+            speakers: SPEAKERS_STEREO,
+            input_callback: Some(fill_active_mix0),
+            input_param: ptr::null_mut(),
+        };
+        let out = unsafe { AudioOutput::open_no_worker(&info) }.expect("open");
+        let conv = audio_convert_info {
+            samples_per_sec: 0,
+            format: 0,
+            speakers: 0,
+            allow_clipping: false,
+        };
+        assert!(unsafe { out.connect(0, Some(&conv), Some(capture_clamped), ptr::null_mut()) });
+
+        // Plant sentinels in mix 0's unclamped buffer and unused mix 5's buffer.
+        const SENTINEL: f32 = 777.25;
+        unsafe {
+            (*out.shared.mixes[0].buffer_unclamped.get())[0] = SENTINEL;
+            (*out.shared.mixes[5].buffer.get())[0] = SENTINEL;
+            // Also plant sentinel past active stereo planes (plane 2) in mix 0.
+            (*out.shared.mixes[0].buffer.get())[2 * AUDIO_OUTPUT_FRAMES] = SENTINEL;
+        }
+
+        LAST_CLAMPED_BITS.store(0, Ordering::Relaxed);
+        unsafe { out.tick_for_test(21_333_333, 0) };
+
+        assert_eq!(f32::from_bits(LAST_CLAMPED_BITS.load(Ordering::Relaxed)), 1.0);
+        // No allow_clipping consumer on mix 0 -> buffer_unclamped must not be overwritten.
+        let unclamped0 = unsafe { (*out.shared.mixes[0].buffer_unclamped.get())[0] };
+        assert_eq!(unclamped0, SENTINEL, "clamped-only mix unnecessarily copied buffer_unclamped");
+        // Mix 5 was never active/dirty -> its buffer must not be re-zeroed.
+        let unused_mix5 = unsafe { (*out.shared.mixes[5].buffer.get())[0] };
+        assert_eq!(unused_mix5, SENTINEL, "inactive clean mix 5 was unnecessarily zeroed");
+        // Unused planes 2..8 of stereo mix 0 must not be zeroed either.
+        let unused_plane2 = unsafe { (*out.shared.mixes[0].buffer.get())[2 * AUDIO_OUTPUT_FRAMES] };
+        assert_eq!(unused_plane2, SENTINEL, "unused channel plane 2 of stereo mix 0 was unnecessarily zeroed");
+    }
+}
