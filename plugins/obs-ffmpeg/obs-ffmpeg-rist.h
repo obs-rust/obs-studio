@@ -62,6 +62,9 @@ static int risterr2ret(int err)
 	}
 }
 
+/* Registered without a context: librist may keep the callback argument
+ * after the session is gone (see librist_set_global_logging()), and
+ * URLContext is not an AVClass object for av_log() to read anyway. */
 static int log_cb(void *arg, enum rist_log_level log_level, const char *msg)
 {
 	int level;
@@ -89,16 +92,30 @@ static int log_cb(void *arg, enum rist_log_level log_level, const char *msg)
 		level = AV_LOG_WARNING;
 	}
 
-	av_log(arg, level, "%s", msg);
+	av_log(NULL, level, "%s", msg);
 
+	UNUSED_PARAMETER(arg);
 	return 0;
 }
 
 /* Sets librist's process-wide logging settings, which librist uses where it
  * has no session at hand: rist_sender_create() and rist_receiver_create()
- * log through them, as do its socket helpers. obs_module_load() and every
- * librist_open() call this. */
-static void librist_set_global_logging(void) {}
+ * log through them, as do its socket helpers. rist_logging_set() copies the
+ * first caller's settings there, callback argument included, and never
+ * replaces them, so they kept pointing at the first session's context after
+ * it was freed, and the next session logged through it. Install settings
+ * with no argument instead, before any session: obs_module_load() and every
+ * librist_open() call this. FFmpeg's librist protocol (a rist:// Media
+ * Source) shares the same settings, so its sessions no longer set them
+ * either. */
+static void librist_set_global_logging(void)
+{
+	struct rist_logging_settings settings = LOGGING_SETTINGS_INITIALIZER;
+	settings.log_level = RIST_LOG_INFO;
+	settings.log_cb = log_cb;
+	settings.log_cb_arg = NULL;
+	rist_logging_set_global(&settings);
+}
 
 static int librist_close(URLContext *h)
 {
@@ -169,7 +186,7 @@ static int librist_open(URLContext *h, const char *uri)
 	s->statsinterval = 60000; // log stats every 60 seconds
 
 	librist_set_global_logging();
-	ret = rist_logging_set(&logging_settings, s->log_level, log_cb, h, NULL, NULL);
+	ret = rist_logging_set(&logging_settings, s->log_level, log_cb, NULL, NULL, NULL);
 	if (ret < 0) {
 		blog(LOG_ERROR, "[obs-ffmpeg mpegts muxer / librist]: Failed to initialize logging settings");
 		return OBS_OUTPUT_ERROR;
