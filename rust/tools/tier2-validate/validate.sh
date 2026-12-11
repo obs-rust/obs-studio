@@ -100,7 +100,7 @@ if [ "$prebuilt" = 1 ]; then build="$bundle_work_name"; fi
 if [ -z "$phase" ] && [ "$prebuilt" != 1 ]; then
   cmocka_prefix="$(brew --prefix cmocka)"
   echo "== configure (libobs and libobs-c-reference)"
-  cmake --preset macos-ci -B "$build" \
+  cmake --preset macos-ci -B "$build" -DOBS_RELWITHDEBINFO_IPO=OFF \
     -DENABLE_UNIT_TESTS=ON -DOBS_BUILD_C_REFERENCE=ON -DOBS_LIBOBS_BACKEND=HYBRID \
     -DOBS_BUILD_NATIVE_TIER2=ON \
     -DENABLE_FRONTEND=OFF -DENABLE_SCRIPTING=OFF -DENABLE_BROWSER=OFF \

@@ -366,16 +366,28 @@ def _scan_coff_symtab(
 BIGOBJ_UUID = bytes.fromhex("c7a1ba0ee9d64a498f861d838d1c2e77")
 
 
+class OpaqueObjectError(ValueError):
+    """An archive member holds link-time code (MSVC /GL or LLVM bitcode), not COFF symbols."""
+
+
 def _parse_coff_object(body: bytes, defined: set[str], undef: set[str]) -> int | None:
+    if body.startswith(b"BC\xc0\xde"):
+        raise OpaqueObjectError("LLVM bitcode member: link-time optimized objects have no COFF symbol table")
     if len(body) < 20:
         return None
     sig1, sig2 = struct.unpack_from("<HH", body, 0)
     if sig1 == 0 and sig2 == 0xFFFF:
-        if len(body) < 56:
-            return None
         version, machine = struct.unpack_from("<HH", body, 4)
-        if version < 2 or body[12:28] != BIGOBJ_UUID:
+        if version == 0:
+            # IMPORT_OBJECT_HEADER: a short import member, no seam definitions.
             return None
+        if len(body) < 56 or version < 2 or body[12:28] != BIGOBJ_UUID:
+            # ANON_OBJECT_HEADER (MSVC /GL): its undefined seams are invisible
+            # here, so a guard built from it would miss them (LNK2001).
+            raise OpaqueObjectError(
+                "MSVC /GL member: link-time code generation objects have no COFF symbol table; "
+                "build guarded archives without interprocedural optimization"
+            )
         symoff, nsym = struct.unpack_from("<II", body, 44)
         _scan_coff_symtab(body, symoff, nsym, 20, "<8sIiHBB", defined, undef)
         return machine
@@ -432,7 +444,10 @@ def scan_archives_undefined_seams(archives: list[Path]) -> tuple[int, list[str]]
             pos += 60 + size
             if name in ("/", "//") or not body:
                 continue
-            member_machine = _parse_coff_object(body, member_defined, undef)
+            try:
+                member_machine = _parse_coff_object(body, member_defined, undef)
+            except OpaqueObjectError as error:
+                raise OpaqueObjectError(f"{archive} member {name}: {error}") from None
             if member_machine is not None and machine is None:
                 machine = member_machine
 
