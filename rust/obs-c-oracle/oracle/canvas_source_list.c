@@ -51,8 +51,7 @@ static void csl_release_source(obs_source_t *source);
 static bool csl_is_group(const obs_source_t *source);
 static void csl_enum_scenes(obs_canvas_t *canvas, bool (*callback)(void *, obs_source_t *), void *param);
 static obs_scene_t *csl_scene_from_source(const obs_source_t *source);
-static void csl_enum_items(obs_scene_t *scene, bool (*callback)(obs_scene_t *, obs_sceneitem_t *, void *),
-			   void *param);
+static void csl_enum_items(obs_scene_t *scene, bool (*callback)(obs_scene_t *, obs_sceneitem_t *, void *), void *param);
 static void csl_item_remove(obs_sceneitem_t *item);
 static void csl_release_canvas(obs_canvas_t *canvas);
 
@@ -254,8 +253,7 @@ static obs_scene_t *csl_scene_from_source(const obs_source_t *source)
 	return NULL;
 }
 
-static void csl_enum_items(obs_scene_t *scene, bool (*callback)(obs_scene_t *, obs_sceneitem_t *, void *),
-			   void *param)
+static void csl_enum_items(obs_scene_t *scene, bool (*callback)(obs_scene_t *, obs_sceneitem_t *, void *), void *param)
 {
 	struct csl_fixture *f = csl_current;
 	int k = scene ? (int)(scene - f->scenes) : -1;
@@ -302,7 +300,7 @@ void *oracle_csl_new(const uint8_t *canvas_of, unsigned canvas_mutex, unsigned s
 		uint8_t c = canvas_of[i];
 		f->sources[i].canvas = c < 2 ? &f->weak[c] : NULL;
 		f->sources[i].context.mutex = (canvas_mutex >> i & 1u) && c < 2 ? &f->canvases[c].sources_mutex
-										 : &f->other_mutex;
+										: &f->other_mutex;
 	}
 	for (int k = 0; k < CSL_SCENES; ++k) {
 		const uint8_t *row = scene_items + k * (CSL_ITEMS + 1);

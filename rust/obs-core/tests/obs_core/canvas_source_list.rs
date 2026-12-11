@@ -225,13 +225,19 @@ fn insert_with_a_dead_previous_canvas_still_releases_the_weak_reference() {
 fn remove_with_no_canvas_only_releases_and_clears() {
     let mut w = World::new(1);
     remove_source(&mut w, 0);
-    assert_eq!(w.calls, ["canvas s0 -> None", "release_weak s0", "clear s0"]);
+    assert_eq!(
+        w.calls,
+        ["canvas s0 -> None", "release_weak s0", "clear s0"]
+    );
 
     let mut w = World::new(1);
     w.canvas_of[0] = Some(0);
     w.alive[0] = false;
     remove_source(&mut w, 0);
-    assert_eq!(w.calls, ["canvas s0 -> None", "release_weak s0", "clear s0"]);
+    assert_eq!(
+        w.calls,
+        ["canvas s0 -> None", "release_weak s0", "clear s0"]
+    );
     assert_eq!(w.canvas_of[0], None);
 }
 

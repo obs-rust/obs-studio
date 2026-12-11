@@ -1,0 +1,5 @@
+# obs-canvas-source-list.c (#6604): obs_canvas_insert_source() and
+# obs_canvas_remove_source() are internal (obs-internal.h), called by the
+# source lifecycle and by the canvas scene and move code.
+obs_canvas_insert_source
+obs_canvas_remove_source

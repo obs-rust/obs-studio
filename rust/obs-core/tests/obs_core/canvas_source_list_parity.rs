@@ -203,7 +203,11 @@ fn remove_group_and_scene_references_match_the_original() {
     case.canvas_of[0] = 0;
     case.scene_mask = 0b1111;
     case.group_mask = 1;
-    case.scene_items = [[1, 4, 0, NONE, 0], [NONE, 0, 0, 0, 0], [3, 0, 5, NONE, NONE]];
+    case.scene_items = [
+        [1, 4, 0, NONE, 0],
+        [NONE, 0, 0, 0, 0],
+        [3, 0, 5, NONE, NONE],
+    ];
     let trace = compare(&case);
     assert!(trace.contains(
         "signal source_remove c0 s0\n\

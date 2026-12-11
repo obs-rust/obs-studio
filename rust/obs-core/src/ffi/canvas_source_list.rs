@@ -13,11 +13,18 @@ unsafe extern "C" {
     fn obs_canvas_source_list_has_canvas(source: *const c_void) -> bool;
     fn obs_canvas_source_list_set_weak(source: *mut c_void, canvas: *mut c_void);
     fn obs_canvas_source_list_insert_name(canvas: *mut c_void, source: *mut c_void);
-    fn obs_canvas_source_list_signal(signal: *const c_char, canvas: *mut c_void, source: *mut c_void);
+    fn obs_canvas_source_list_signal(
+        signal: *const c_char,
+        canvas: *mut c_void,
+        source: *mut c_void,
+    );
     fn obs_canvas_source_list_canvas(source: *mut c_void) -> *mut c_void;
     fn obs_canvas_source_list_release_weak(source: *mut c_void);
     fn obs_canvas_source_list_remove_name(canvas: *mut c_void, source: *mut c_void);
-    fn obs_canvas_source_list_uses_canvas_mutex(source: *const c_void, canvas: *const c_void) -> bool;
+    fn obs_canvas_source_list_uses_canvas_mutex(
+        source: *const c_void,
+        canvas: *const c_void,
+    ) -> bool;
     fn obs_canvas_source_list_restore_mutex(source: *mut c_void);
     fn obs_canvas_source_list_release_source(source: *mut c_void);
     fn obs_canvas_source_list_is_group(source: *const c_void) -> bool;
@@ -188,4 +195,24 @@ pub unsafe fn insert_source_bridge(canvas: *mut c_void, source: *mut c_void) {
 /// `source` is live, under the original API rules.
 pub unsafe fn remove_source_bridge(source: *mut c_void) {
     canvas_source_list::remove_source(&mut Libobs, source);
+}
+
+/// `obs_canvas_insert_source` (hidden; `obs-internal.h`).
+///
+/// # Safety
+/// As [`insert_source_bridge`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn obs_canvas_insert_source(canvas: *mut c_void, source: *mut c_void) {
+    // SAFETY: the caller upholds the bridge's contract.
+    unsafe { insert_source_bridge(canvas, source) }
+}
+
+/// `obs_canvas_remove_source` (hidden; `obs-internal.h`).
+///
+/// # Safety
+/// As [`remove_source_bridge`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn obs_canvas_remove_source(source: *mut c_void) {
+    // SAFETY: the caller upholds the bridge's contract.
+    unsafe { remove_source_bridge(source) }
 }
