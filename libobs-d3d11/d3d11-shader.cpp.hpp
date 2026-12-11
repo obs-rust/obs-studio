@@ -327,22 +327,16 @@ void gs_shader::Compile(const char *shaderString, const char *file, const char *
 #endif
 }
 
-inline void gs_shader::UpdateParam(std::vector<uint8_t> &constData, gs_shader_param &param, bool &upload)
+inline void gs_shader::UpdateParam(ShaderConstantPack &constData, gs_shader_param &param, bool &upload)
 {
 	if (param.type != GS_SHADER_PARAM_TEXTURE) {
 		if (!param.curValue.size()) {
 			throw "Not all shader parameters were set";
 		}
 
-		/* padding in case the constant needs to start at a new
+		/* zero-pads in case the constant needs to start at a new
 		 * register */
-		if (param.pos > constData.size()) {
-			uint8_t zero = 0;
-
-			constData.insert(constData.end(), param.pos - constData.size(), zero);
-		}
-
-		constData.insert(constData.end(), param.curValue.begin(), param.curValue.end());
+		constData.Put(param.pos, param.curValue);
 
 		if (param.changed) {
 			upload = true;
@@ -368,16 +362,16 @@ inline void gs_shader::UpdateParam(std::vector<uint8_t> &constData, gs_shader_pa
 
 void gs_shader::UploadParams()
 {
-	std::vector<uint8_t> constData;
+	ShaderConstantPack &constData = constPack;
 	bool upload = false;
 
-	constData.reserve(constantSize);
+	constData.Reset(constantSize);
 
 	for (size_t i = 0; i < params.size(); i++) {
 		UpdateParam(constData, params[i], upload);
 	}
 
-	if (constData.size() != constantSize) {
+	if (constData.data.size() != constantSize) {
 		throw "Invalid constant data size given to shader";
 	}
 
@@ -390,7 +384,7 @@ void gs_shader::UploadParams()
 			throw HRError("Could not lock constant buffer", hr);
 		}
 
-		memcpy(map.pData, constData.data(), constData.size());
+		memcpy(map.pData, constData.data.data(), constData.data.size());
 		device->context->Unmap(constants, 0);
 	}
 }
