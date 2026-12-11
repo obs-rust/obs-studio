@@ -146,10 +146,7 @@ static bool is_encoder(const void *p)
 
 static int64_t id_kind(const char *id)
 {
-	return id == NULL                                           ? 0
-	       : id == ec_id                                        ? 1
-	       : current_run->id_copy && id == current_run->id_copy ? 2
-								    : 3;
+	return id == NULL ? 0 : id == ec_id ? 1 : current_run->id_copy && id == current_run->id_copy ? 2 : 3;
 }
 
 /* The encoder's info as a number: the id, the type, the create callback. */
@@ -251,8 +248,8 @@ struct obs_encoder *oracle_create_encoder(const char *id, enum obs_encoder_type 
 					  obs_data_t *settings, size_t mixer_idx, obs_data_t *hotkey_data);
 obs_encoder_t *oracle_obs_video_encoder_create(const char *id, const char *name, obs_data_t *settings,
 					       obs_data_t *hotkey_data);
-obs_encoder_t *oracle_obs_audio_encoder_create(const char *id, const char *name, obs_data_t *settings,
-					       size_t mixer_idx, obs_data_t *hotkey_data);
+obs_encoder_t *oracle_obs_audio_encoder_create(const char *id, const char *name, obs_data_t *settings, size_t mixer_idx,
+					       obs_data_t *hotkey_data);
 #include "libobs/obs-encoder-create.c.h"
 #undef obs_audio_encoder_create
 #undef obs_video_encoder_create
@@ -382,22 +379,14 @@ static obs_encoder_t *mutant_audio(const char *id, const char *name, obs_data_t 
 #define EC_MUTANTS 17
 
 static const struct mutant_shape shapes[EC_MUTANTS] = {
-	{.name_unchecked = true},
-	{.type_unchecked = true},
-	{.alloc_before_find = true},
-	{.mixer_dropped = true},
-	{.video_takes_mixer = true},
-	{.not_found_silent = true},
-	{.unknown_borrows_id = true},
-	{.unknown_keeps_type = true},
-	{.orig_not_copied = true},
-	{.init_failure_kept = true},
-	{.failure_not_destroyed = true},
-	{.no_owner = true},
-	{.serial_after_insert = true},
-	{.no_control = true},
-	{.divisor_for_audio = true},
-	{.created_after_deprecated = true},
+	{.name_unchecked = true},        {.type_unchecked = true},
+	{.alloc_before_find = true},     {.mixer_dropped = true},
+	{.video_takes_mixer = true},     {.not_found_silent = true},
+	{.unknown_borrows_id = true},    {.unknown_keeps_type = true},
+	{.orig_not_copied = true},       {.init_failure_kept = true},
+	{.failure_not_destroyed = true}, {.no_owner = true},
+	{.serial_after_insert = true},   {.no_control = true},
+	{.divisor_for_audio = true},     {.created_after_deprecated = true},
 	{.deprecated_ignored = true},
 };
 
@@ -474,8 +463,8 @@ static bool logs_equal(const struct ec_log *x, const struct ec_log *y)
 }
 
 /* Bit 0: the logs differ; bit 1: a log overflowed. */
-static unsigned compare(video_fn expected_video, audio_fn expected_audio, video_fn actual_video,
-			audio_fn actual_audio, const struct ec_script *s)
+static unsigned compare(video_fn expected_video, audio_fn expected_audio, video_fn actual_video, audio_fn actual_audio,
+			const struct ec_script *s)
 {
 	struct ec_log *logs = calloc(2, sizeof(*logs));
 	if (!logs)

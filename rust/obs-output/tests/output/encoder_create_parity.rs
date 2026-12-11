@@ -69,7 +69,9 @@ const MIXERS: [u64; 5] = [0, 3, 5, 6, u64::MAX];
 fn grid() -> impl Iterator<Item = Script> {
     (0..=255u8).flat_map(|bits| {
         (0..4u8).flat_map(move |nulls| {
-            MIXERS.into_iter().map(move |mixer_idx| script(bits, nulls, mixer_idx))
+            MIXERS
+                .into_iter()
+                .map(move |mixer_idx| script(bits, nulls, mixer_idx))
         })
     })
 }

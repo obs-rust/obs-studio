@@ -105,14 +105,50 @@ pub trait Create {
 
 /// The constructors' admission: both the id and the name are set.
 #[must_use]
-pub fn admitted(has_id: bool, has_name: bool) -> bool {
-    let _ = (has_id, has_name);
-    todo!("#6612 GREEN")
+pub const fn admitted(has_id: bool, has_name: bool) -> bool {
+    has_id && has_name
 }
 
 /// `create_encoder()`: true when the new encoder is returned, false when
 /// NULL is (a registered type of the other kind, or a failed init).
 pub fn create<C: Create>(encoder: &mut C, kind: Kind) -> bool {
-    let _ = (encoder, kind);
-    todo!("#6612 GREEN")
+    let encoder_type = kind.encoder_type();
+    let registered = encoder.find_info();
+    if registered && encoder.info_type() != encoder_type {
+        return false;
+    }
+
+    encoder.alloc(kind.mixer_idx());
+
+    if registered {
+        encoder.copy_info();
+    } else {
+        encoder.log_not_found();
+        encoder.own_id(encoder_type);
+    }
+
+    if !encoder.init() {
+        encoder.log_create_failed();
+        encoder.destroy();
+        return false;
+    }
+
+    if registered {
+        encoder.set_owner();
+    }
+
+    encoder.assign_serial();
+    encoder.init_control();
+    encoder.insert();
+
+    if encoder_type == OBS_ENCODER_VIDEO {
+        encoder.set_frame_rate_divisor();
+    }
+
+    encoder.log_created();
+
+    if registered && encoder.info_caps() & OBS_ENCODER_CAP_DEPRECATED != 0 {
+        encoder.log_deprecated();
+    }
+    true
 }
