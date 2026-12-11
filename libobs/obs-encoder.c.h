@@ -779,7 +779,7 @@ static void pause_audio(struct pause_data *pause, struct audio_data *data, size_
 	data->frames = obs_encoder_pause_audio_kept(cutoff_frames);
 }
 
-static void unpause_audio(struct pause_data *pause, struct audio_data *data, size_t sample_rate)
+static void unpause_audio(struct pause_data *pause, struct audio_data *data, size_t sample_rate, size_t sample_bytes)
 {
 	uint64_t cutoff_frames = obs_encoder_pause_audio_cut_ns(pause->ts_end, data->timestamp);
 	cutoff_frames = ns_to_audio_frames(sample_rate, cutoff_frames);
@@ -787,7 +787,7 @@ static void unpause_audio(struct pause_data *pause, struct audio_data *data, siz
 	for (size_t i = 0; i < MAX_AV_PLANES; i++) {
 		if (!data->data[i])
 			break;
-		data->data[i] += cutoff_frames * sizeof(float);
+		data->data[i] += cutoff_frames * sample_bytes;
 	}
 
 	data->timestamp = pause->ts_start;
@@ -796,7 +796,8 @@ static void unpause_audio(struct pause_data *pause, struct audio_data *data, siz
 	pause->ts_end = 0;
 }
 
-static inline bool audio_pause_check_internal(struct pause_data *pause, struct audio_data *data, size_t sample_rate)
+static inline bool audio_pause_check_internal(struct pause_data *pause, struct audio_data *data, size_t sample_rate,
+					      size_t sample_bytes)
 {
 	uint64_t end_ts;
 
@@ -814,7 +815,7 @@ static inline bool audio_pause_check_internal(struct pause_data *pause, struct a
 	} else if (start == OBS_ENCODER_PAUSE_AUDIO_START_BEFORE) {
 		int paused = obs_encoder_pause_audio_paused(pause->ts_end, data->timestamp, end_ts);
 		if (paused == OBS_ENCODER_PAUSE_AUDIO_PAUSED_UNPAUSE) {
-			unpause_audio(pause, data, sample_rate);
+			unpause_audio(pause, data, sample_rate, sample_bytes);
 			return obs_encoder_pause_audio_drop(data->frames);
 
 		} else if (paused == OBS_ENCODER_PAUSE_AUDIO_PAUSED_RESUME) {
@@ -829,12 +830,12 @@ static inline bool audio_pause_check_internal(struct pause_data *pause, struct a
 	return false;
 }
 
-bool audio_pause_check(struct pause_data *pause, struct audio_data *data, size_t sample_rate)
+bool audio_pause_check(struct pause_data *pause, struct audio_data *data, size_t sample_rate, size_t sample_bytes)
 {
 	bool ignore_audio;
 
 	pthread_mutex_lock(&pause->mutex);
-	ignore_audio = audio_pause_check_internal(pause, data, sample_rate);
+	ignore_audio = audio_pause_check_internal(pause, data, sample_rate, sample_bytes);
 	data->timestamp -= pause->ts_offset;
 	pthread_mutex_unlock(&pause->mutex);
 
@@ -855,7 +856,8 @@ void receive_audio(void *param, size_t mix_idx, struct audio_data *in)
 		clear_audio(encoder);
 	}
 
-	if (audio_pause_check(&encoder->pause, &audio, encoder->samplerate))
+	/* audio-io hands encoders planar float */
+	if (audio_pause_check(&encoder->pause, &audio, encoder->samplerate, sizeof(float)))
 		goto end;
 
 	if (!buffer_audio(encoder, &audio))

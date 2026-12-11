@@ -2255,7 +2255,11 @@ struct pause_data {
 };
 
 extern bool video_pause_check(struct pause_data *pause, uint64_t timestamp);
-extern bool audio_pause_check(struct pause_data *pause, struct audio_data *data, size_t sample_rate);
+/* sample_bytes: bytes per sample in each plane of data, by which the planes
+ * step past a cut at the pause end (sizeof(float) for encoders, the output's
+ * converted size for raw outputs). */
+extern bool audio_pause_check(struct pause_data *pause, struct audio_data *data, size_t sample_rate,
+			      size_t sample_bytes);
 extern void pause_reset(struct pause_data *pause);
 
 enum keyframe_group_track_status {
