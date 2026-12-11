@@ -221,6 +221,9 @@ static void maybe_set_up_gpu_rescale(struct obs_encoder *encoder)
 						     &output, (int)encoder->gpu_scale_type, &target))
 			continue;
 
+		/* The mix is freed when its last encoder lets go, so this
+		 * encoder needs its own reference, as in the first search. */
+		current->encoder_refs += 1;
 		obs_encoder_set_video(encoder, current->video);
 		create_mix = false;
 		break;

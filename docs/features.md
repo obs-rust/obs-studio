@@ -2175,6 +2175,11 @@ area.
   at each resume; stereo float and multichannel formats no longer get a
   shuffled first block. *All*, pending merge. Issue
   [#6502](https://github.com/obs-rust/obs-studio/issues/6502).
+- Two outputs with the same Rescale Output size that start at the same
+  moment (a stream and a recording started together, say) no longer leave
+  one of them on a rescale mix that is freed when the other stops, which
+  froze that output's video and could crash OBS. *All*, pending merge.
+  Issue [#6508](https://github.com/obs-rust/obs-studio/issues/6508).
 
 ### Sources and filters
 
