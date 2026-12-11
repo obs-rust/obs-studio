@@ -407,3 +407,20 @@ fn vec3_json_omits_w() {
     assert_eq!(got.y, 2.0);
     assert_eq!(got.z, 3.0);
 }
+
+/// #6576: a lookup in an indexed object hashes its name once; the index
+/// reuses that hash instead of hashing the bytes a second time.
+#[test]
+fn indexed_lookup_hashes_name_once() {
+    let data = obs_data::Data::new();
+    for i in 0..40 {
+        data.set_int(&format!("key{i}"), i);
+    }
+    let before = obs_data::data::name_hash_count();
+    assert_eq!(data.get_int("key33"), 33);
+    assert_eq!(data.get_int("absent"), 0);
+    let hashes = obs_data::data::name_hash_count() - before;
+    if cfg!(debug_assertions) {
+        assert_eq!(hashes, 2);
+    }
+}

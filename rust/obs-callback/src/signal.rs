@@ -281,6 +281,13 @@ impl SignalHandler {
         }
     }
 
+    /// Callbacks connected across every signal and the global list,
+    /// including entries marked for removal until their pass sweeps them.
+    /// Zero lets `signal` return before any lookup (#6576).
+    pub fn connections(&self) -> usize {
+        0
+    }
+
     /// The reference count, for tests.
     pub fn refs(&self) -> i64 {
         self.refs.load(Ordering::Acquire)

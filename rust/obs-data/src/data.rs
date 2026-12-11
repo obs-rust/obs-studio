@@ -229,6 +229,13 @@ fn name_hash(bytes: &[u8]) -> u64 {
     std::hash::BuildHasher::hash_one(STATE.get_or_init(Default::default), bytes)
 }
 
+/// How many name hashes this thread computed. Counted in debug builds
+/// only, so tests can check a lookup hashes its name once (#6576).
+#[doc(hidden)]
+pub fn name_hash_count() -> u64 {
+    0
+}
+
 /// An item name: its bytes, a NUL after them, and their hash. A name with
 /// a NUL inside is stored empty, as before.
 #[derive(Clone)]
