@@ -34,10 +34,15 @@ class ReadmeOverhaulTest(unittest.TestCase):
             with self.subTest(needle=needle):
                 self.assertIn(needle, self.text)
 
-    def test_install_appears_before_worker_prompt_and_uses_consistent_os_order(self) -> None:
+    def test_top_sections_and_consistent_os_order(self) -> None:
         install_pos = self.text.index("# Install")
+        endorsement_pos = self.text.index("docs/images/techfren-endorsement-poster.jpg")
+        leaderboard_pos = self.text.index("leaderboard/leaderboard.jpg")
         worker_pos = self.text.index("Want to help port OBS to Rust?")
-        self.assertLess(install_pos, worker_pos, "Install should come before AI worker instructions")
+        self.assertLess(endorsement_pos, install_pos, "Endorsement video should appear near the top before Install")
+        self.assertLess(leaderboard_pos, install_pos, "Contributors leaderboard should appear near the top before Install")
+        self.assertLess(worker_pos, install_pos, "Worker skill step-by-step guide should appear near the top before Install")
+        self.assertIn("OBS Project User Abuse Hall of Fame", self.text)
 
         win_pos = self.text.index("## Windows (x64, arm64)")
         mac_pos = self.text.index("## macOS (arm64, x86_64)")

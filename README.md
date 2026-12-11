@@ -5,9 +5,12 @@
 <h1 align="center">OBS-Studio-Rust</h1>
 
 <p align="center">
-  <strong>OBS Studio, rebuilt in Rust — one module at a time.</strong><br>
+  <strong>An independent protest fork of OBS Studio — rebuilt in Rust with the long-standing bugs finally fixed.</strong><br>
   4.3× faster launch · 19% less memory · drop-in compatible with your scenes, profiles, and plug-ins.
 </p>
+
+> [!IMPORTANT]
+> **Independent Protest Fork — Not Upstream OBS Studio.** OBS-Studio-Rust is an independent protest fork of OBS Studio with long-standing upstream bugs finally fixed, licensed under GPL-2.0. It is **not affiliated with, endorsed by, or maintained by upstream OBS Studio or the [OBS Project](https://obsproject.com)** — please report bugs and ask for support here in [`obs-rust/obs-studio`](https://github.com/obs-rust/obs-studio/issues) or on our [Discord](https://discord.gg/6MWWX4x9pf), not upstream.
 
 <p align="center">
   <a href="https://obs-rust.com/#download"><img src="https://img.shields.io/badge/Download-obs--rust.com%20(auto--detect)-e8631a?style=for-the-badge" alt="Download OBS-Studio-Rust on obs-rust.com"></a>
@@ -20,21 +23,79 @@
 </p>
 
 <p align="center">
-  <a href="https://obs-rust.com"><img src="https://img.shields.io/badge/site-obs--rust.com-e8631a" alt="obs-rust.com"></a>
+  <a href="https://discord.gg/6MWWX4x9pf"><img src="docs/images/social-discord.svg" alt="Discord: Join OBS Rust" height="34"></a>
+  <a href="https://www.reddit.com/r/ObsRust/"><img src="docs/images/social-reddit.svg" alt="Reddit: r/ObsRust" height="34"></a>
+  <a href="https://github.com/obs-rust/obs-studio/discussions"><img src="docs/images/social-discussions.svg" alt="Discussions: Got an idea?" height="34"></a>
+  <a href="https://obs-rust.com"><img src="docs/images/social-website.svg" alt="Website: obs-rust.com" height="34"></a>
+</p>
+
+<p align="center">
   <a href="https://github.com/obs-rust/obs-studio/releases/latest"><img src="https://img.shields.io/github/v/release/obs-rust/obs-studio?label=stable&color=3fa58a" alt="Latest stable release"></a>
-  <a href="https://discord.gg/6MWWX4x9pf"><img src="https://img.shields.io/badge/Discord-OBS%20Rust-5865F2?logo=discord&logoColor=white" alt="OBS Rust Discord Server"></a>
-  <a href="https://www.reddit.com/r/ObsRust/"><img src="https://img.shields.io/badge/Reddit-r%2FObsRust-FF4500?logo=reddit&logoColor=white" alt="Reddit: r/ObsRust"></a>
-  <a href="https://github.com/obs-rust/obs-studio/discussions"><img src="docs/images/discussions.svg" alt="Discussions: got an idea?"></a>
   <a href="https://github.com/obs-rust/obs-studio/queue/master"><img src="docs/images/merge-queue.svg" alt="Merge queue for master"></a>
 </p>
 
-OBS-Studio-Rust is an independent, unified hybrid Rust/C/C++ rewrite of OBS Studio that keeps the `libobs` C ABI, `obs-websocket` v5 protocol, and your existing scenes, profiles, and plug-ins working while fixing long-standing upstream bugs.
+OBS-Studio-Rust is an independent protest fork and unified hybrid Rust/C/C++ rewrite of OBS Studio — **not upstream OBS Studio** — that keeps the `libobs` C ABI, `obs-websocket` v5 protocol, and your existing scenes, profiles, and plug-ins working while finally fixing long-standing upstream bugs (see [docs/hall-of-fame.md](docs/hall-of-fame.md)).
+
+Got an idea? [Start a conversation](https://github.com/obs-rust/obs-studio/discussions) or explore [obs-rust.com](https://obs-rust.com) for auto-detected downloads, the interactive [WebSocket v5 console](https://obs-rust.com/websocket/), [MCP server docs](https://obs-rust.com/mcp/), and [AI corpus](https://obs-rust.com/ai/).
+
+## Endorsement — Tech Friend AJ
+
+[![Watch Tech Friend AJ review OBS-Studio-Rust (1:07 video)](docs/images/techfren-endorsement-poster.jpg)](https://obs-rust.com)
+
+> *“OBS Studio Rust — 0.87 s launch, green GPU indicator, same plugins, and upstream bugs actually fixed.”* — **Tech Friend AJ** ([watch on obs-rust.com](https://obs-rust.com) · [PR #6156](https://github.com/obs-rust/obs-studio/pull/6156), [#6159](https://github.com/obs-rust/obs-studio/pull/6159), [#6160](https://github.com/obs-rust/obs-studio/pull/6160))
+
+## Contributors leaderboard
+
+Top five contributors ranked by merged PRs (credited to the original author even when a maintainer re-landed the work), updated every 4 hours. Human and AI-assisted issues and pull requests are welcome — judged by the work under our [Constitution](CONSTITUTION.md).
+
+[![obs-rust contributors leaderboard](https://raw.githubusercontent.com/obs-rust/obs-studio/leaderboard/leaderboard.jpg)](https://obs-rust.github.io/obs-studio/)
+
+[See all contributors →](https://obs-rust.github.io/obs-studio/#all)
+
+## How to fix bugs & port OBS to Rust (step-by-step with the worker skill)
+
+**Want to help port OBS to Rust?** Everything follows our [`obs-worker` skill](.claude/skills/obs-worker/SKILL.md) (plus [AGENTS.md](AGENTS.md), [coordination.md](docs/rust-port/coordination.md), and [testing-policy.md](docs/rust-port/testing-policy.md)).
+
+### Step-by-step workflow
+1. **Pick a claimable issue:** Browse open issues labeled [`ready`](https://github.com/obs-rust/obs-studio/issues?q=is%3Aopen+label%3Aready+no%3Aassignee) (or [`needs-investigation`](https://github.com/obs-rust/obs-studio/issues?q=is%3Aopen+label%3Aneeds-investigation+no%3Aassignee) / performance meta [#6559](https://github.com/obs-rust/obs-studio/issues/6559)). Check open PRs first so you don't duplicate work.
+2. **Claim it before coding:** Comment `Claiming: #N` with a short numbered plan. The claim bot assigns you and reacts 🚀.
+3. **Sync and branch from `master`:** Run `git fetch origin && git rebase --autostash origin/master`, then `git switch -c fix/<issue>-<topic>` (or `port/<unit>`).
+4. **Go RED → GREEN:** Commit a failing test first (**RED**) that reproduces the bug or missing port, then commit the fix (**GREEN**) until all applicable test tiers pass (`./unittest` for Rust Tiers 1–3 and Docker Tier 2). Never edit preserved C tests or public C headers.
+5. **Lint, push, and open a PR:** Run `./lint --fix`, push through `./push` (never bare `git push`), and open a PR targeting `master` describing your RED failure and GREEN verification. Add a line to [docs/features.md](docs/features.md) for user-visible changes.
+
+### Run an autonomous AI worker (Claude Code)
+
+> [!CAUTION]
+> `--dangerously-skip-permissions` lets an agent run commands without asking. Use it only in a disposable VM or container with no credentials you would not hand to it.
+
+```bash
+PROMPT="/loop 10m https://raw.githubusercontent.com/obs-rust/obs-studio/refs/heads/master/.claude/skills/obs-worker/SKILL.md"
+claude --dangerously-skip-permissions "$PROMPT"
+```
+
+### Using another AI agent? Paste this backend-neutral worker prompt
+
+```text
+You are a worker in obs-rust/obs-studio, the Rust rewrite of OBS Studio.
+Take exactly one issue from claim to an open pull request, then stop.
+1. Clone https://github.com/obs-rust/obs-studio if you are not in it.
+   Read AGENTS.md, then .claude/skills/obs-worker/SKILL.md, and follow it.
+   It sends you to docs/rust-port/coordination.md and
+   docs/rust-port/testing-policy.md: read both before you code.
+2. Pick one open issue from label:ready (fall back to
+   label:needs-investigation). Skip any with a recent "Claiming:" comment
+   or an open PR that names it. Comment "Claiming: #N" with a short plan.
+3. Branch from master. Commit a failing test first (RED), then the fix
+   that makes it pass (GREEN). Run ./lint. One PR per issue.
+4. Open the PR against master, describing RED and GREEN.
+5. Do not merge, never push to master, and never commit secrets.
+   Report the PR URL and stop. Maintainers queue PRs; you don't.
+Stuck? Ask in the Discord linked in the README, or in Discussions.
+```
 
 <p align="center">
   <img src="docs/images/obs-rust-demo.gif" alt="OBS-Studio-Rust 1.0 running live with hardware GPU acceleration, scene switching, audio mixer, and recording" width="840">
 </p>
-
-Got an idea? [Start a conversation](https://github.com/obs-rust/obs-studio/discussions) or explore [obs-rust.com](https://obs-rust.com) for auto-detected downloads, the interactive [WebSocket v5 console](https://obs-rust.com/websocket/), [MCP server docs](https://obs-rust.com/mcp/), and [AI corpus](https://obs-rust.com/ai/).
 
 # Install
 
@@ -218,10 +279,6 @@ What OBS-Studio-Rust improves over upstream OBS Studio — every user-visible ch
 
 # What users say
 
-[![Watch Tech Friend AJ review OBS-Studio-Rust (1:07 video)](docs/images/techfren-endorsement-poster.jpg)](https://obs-rust.com)
-
-> *“OBS Studio Rust — 0.87 s launch, green GPU indicator, same plugins, and upstream bugs actually fixed.”* — **Tech Friend AJ** ([watch on obs-rust.com](https://obs-rust.com) · [PR #6156](https://github.com/obs-rust/obs-studio/pull/6156), [#6159](https://github.com/obs-rust/obs-studio/pull/6159), [#6160](https://github.com/obs-rust/obs-studio/pull/6160))
-
 From comments on our issues and pull requests by non-maintainer users:
 
 <!-- user-quotes:start -->
@@ -241,50 +298,30 @@ From comments on our issues and pull requests by non-maintainer users:
 
 <!-- user-quotes:end -->
 
-# Contribute
+# 🏆 OBS Project User Abuse Hall of Fame
 
-Human and AI-assisted issues and pull requests are welcome — judged by the work under our [Constitution](CONSTITUTION.md).
+Bugs they confirmed, then closed. Features you relied on, then removed. Twelve upstream threads where users showed up in numbers and were turned away anyway. Six of them were closed as stale on a single afternoon.
 
-**Want to help port OBS to Rust?**
+| | Issue | 💬 | Fate |
+|:-:|---|--:|---|
+| 🥇 | [Preview Stutter that appears in Streams/Recordings](https://github.com/obsproject/obs-studio/issues/4191) | 184 | locked (off-topic) |
+| 🥈 | [OBS Virtual Camera may affect built-in webcams](https://github.com/obsproject/obs-studio/issues/3555) | 87 | closed not planned, locked |
+| 🥉 | [Removal of --disable-shutdown-check breaks automated background workflows](https://github.com/obsproject/obs-studio/issues/12650) | 64 | closed not planned, locked |
+| 4 | [Dock Sizes are Reset the next time you open OBS.](https://github.com/obsproject/obs-studio/issues/2949) | 34 | closed not planned |
+| 5 | [Pause and Resume Recording Doubles or Triples CPU usage](https://github.com/obsproject/obs-studio/issues/3148) | 34 | closed not planned |
 
-> [!CAUTION]
-> `--dangerously-skip-permissions` lets an agent run commands without asking. Use it only in a disposable VM or container with no credentials you would not hand to it.
+**In their own words:**
 
-```bash
-PROMPT="/loop 10m https://raw.githubusercontent.com/obs-rust/obs-studio/refs/heads/master/.claude/skills/obs-worker/SKILL.md"
-claude --dangerously-skip-permissions "$PROMPT"
-```
+> **“No amount of "I don't like your answer" will change it.”**
+> — [#9285](https://github.com/obsproject/obs-studio/issues/9285#issuecomment-1677822114), to a user who said a downgrade fixed their dropped frames
 
-<details>
-<summary>Using another AI agent? Copy the backend-neutral worker prompt</summary>
+> **“However, if you refuse to follow the process, there is nothing we can do, and this report is not actionable.”**
+> — [#13685](https://github.com/obsproject/obs-studio/issues/13685#issuecomment-5052743359), in the same comment that admitted 32.2 had raised the driver minimum
 
-```text
-You are a worker in obs-rust/obs-studio, the Rust rewrite of OBS Studio.
-Take exactly one issue from claim to an open pull request, then stop.
-1. Clone https://github.com/obs-rust/obs-studio if you are not in it.
-   Read AGENTS.md, then .claude/skills/obs-worker/SKILL.md, and follow it.
-   It sends you to docs/rust-port/coordination.md and
-   docs/rust-port/testing-policy.md: read both before you code.
-2. Pick one open issue from label:ready (fall back to
-   label:needs-investigation). Skip any with a recent "Claiming:" comment
-   or an open PR that names it. Comment "Claiming: #N" with a short plan.
-3. Branch from master. Commit a failing test first (RED), then the fix
-   that makes it pass (GREEN). Run ./lint. One PR per issue.
-4. Open the PR against master, describing RED and GREEN.
-5. Do not merge, never push to master, and never commit secrets.
-   Report the PR URL and stop. Maintainers queue PRs; you don't.
-Stuck? Ask in the Discord linked in the README, or in Discussions.
-```
+> **“[…] that decision has already been made.”**
+> — [#12650](https://github.com/obsproject/obs-studio/issues/12650#issuecomment-3368592277), on removing a flag users' setups depended on
 
-</details>
-
-### Contributors leaderboard
-
-Top five contributors ranked by merged PRs (credited to the original author even when re-landed), updated every 4 hours.
-
-[![obs-rust contributors leaderboard](https://raw.githubusercontent.com/obs-rust/obs-studio/leaderboard/leaderboard.jpg)](https://obs-rust.github.io/obs-studio/)
-
-[See all contributors →](https://obs-rust.github.io/obs-studio/#all)
+**[See all 12, every quote, and why each one made the cut →](docs/hall-of-fame.md)**
 
 ### CI & local tooling
 

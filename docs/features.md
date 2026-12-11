@@ -570,6 +570,12 @@ not get a line.
   item opens the OBS Rust Discord, where this build's bugs and questions
   belong, instead of upstream OBS Studio's server. *All*, 2026-10-24.
   Issue [#2097](https://github.com/obs-rust/obs-studio/issues/2097).
+- **Clear protest-fork identity in README, About dialog, and Help links.**
+  `README.md`, the About dialog (`OBS-Studio-Rust`), and `Help → Help Portal` /
+  `Help → Visit Website` clearly state that OBS-Studio-Rust is an independent
+  protest fork of OBS Studio — not affiliated with or endorsed by upstream OBS
+  Studio or the OBS Project — with long-standing upstream bugs finally fixed,
+  routing support and contribution links to `obs-rust`. *All*, pending merge.
 - **Fallback warning.** When a feature falls back to a less safe mode so
   that it keeps working (for example a browser source without the Chromium
   sandbox), OBS logs it at error level and shows a warning with a 3-second
