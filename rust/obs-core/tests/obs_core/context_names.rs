@@ -16,7 +16,7 @@
 use std::collections::HashSet;
 
 use obs_core::context_names::{
-    Lookup, NULL_STRING, UNNAMED_PREFIX, deduplicate, name_dup, suffixed_name, unnamed_name,
+    Hints, Lookup, NULL_STRING, UNNAMED_PREFIX, deduplicate, name_dup, suffixed_name, unnamed_name,
 };
 use proptest::prelude::*;
 
@@ -488,6 +488,155 @@ proptest! {
             Some(n) => {
                 prop_assert_eq!(result.as_deref(), Some(n));
                 prop_assert_eq!(counter, index);
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Hints: many copies of one name stay linear (#6515)
+
+/// A name table: the names in it, and how many lookups it answered.
+#[derive(Default)]
+struct Table {
+    names: HashSet<Vec<u8>>,
+    lookups: usize,
+}
+
+impl Table {
+    fn exists(&mut self, lookup: Lookup<'_>) -> bool {
+        self.lookups += 1;
+        match lookup {
+            Lookup::Name(name) => name.is_some_and(|n| self.names.contains(n)),
+            Lookup::Candidate(name) => self.names.contains(name),
+        }
+    }
+
+    /// What `obs_context_data_insert_name` does: the name, made unique,
+    /// goes into the table. Checks the name against `deduplicate`'s and
+    /// returns it.
+    fn insert(&mut self, hints: &mut Hints, key: usize, name: &[u8]) -> Vec<u8> {
+        let expected = deduplicate(Some(name), |l| match l {
+            Lookup::Name(n) => n.is_some_and(|n| self.names.contains(n)),
+            Lookup::Candidate(c) => self.names.contains(c),
+        });
+        let got = hints.deduplicate(key, Some(name), |l| self.exists(l));
+        assert_eq!(got, expected, "the hint changed the name given out");
+        let name = got.unwrap_or_else(|| name.to_vec());
+        assert!(self.names.insert(name.clone()));
+        name
+    }
+}
+
+#[test]
+fn hints_keep_many_copies_of_one_name_linear() {
+    const N: usize = 2_000;
+    let mut hints = Hints::new();
+    let mut table = Table::default();
+
+    for i in 1..=N {
+        let name = table.insert(&mut hints, 1, b"Source");
+        let expected = if i == 1 {
+            b"Source".to_vec()
+        } else {
+            format!("Source {i}").into_bytes()
+        };
+        assert_eq!(name, expected);
+    }
+
+    // Without a hint the i-th copy asks i questions: about N²/2 in all
+    // (2 million here). With one it asks the name, the hinted candidate
+    // and the next one.
+    assert!(
+        table.lookups <= 3 * N,
+        "{} lookups for {N} copies of one name",
+        table.lookups
+    );
+}
+
+#[test]
+fn hints_give_a_freed_suffix_out_again_after_forget() {
+    let mut hints = Hints::new();
+    let mut table = Table::default();
+    for _ in 0..10 {
+        table.insert(&mut hints, 1, b"Source");
+    }
+
+    assert!(table.names.remove(b"Source 3".as_slice()));
+    hints.forget();
+
+    assert_eq!(table.insert(&mut hints, 1, b"Source"), b"Source 3");
+    assert_eq!(table.insert(&mut hints, 1, b"Source"), b"Source 11");
+}
+
+#[test]
+fn hints_are_per_table_and_per_name() {
+    let mut hints = Hints::new();
+    let mut a = Table::default();
+    let mut b = Table::default();
+    for _ in 0..5 {
+        a.insert(&mut hints, 1, b"Source");
+        a.insert(&mut hints, 1, b"Scene");
+    }
+
+    assert_eq!(b.insert(&mut hints, 2, b"Source"), b"Source");
+    assert_eq!(b.insert(&mut hints, 2, b"Source"), b"Source 2");
+    assert_eq!(a.insert(&mut hints, 1, b"Scene"), b"Scene 6");
+    assert_eq!(a.insert(&mut hints, 1, b"Source"), b"Source 6");
+}
+
+#[test]
+fn hints_never_skip_a_free_name() {
+    // "Source 2" is taken by hand, "Source 3" is not: the copy after
+    // "Source" and "Source 2" is "Source 3". "Source 5" taken by hand
+    // later is passed over, "Source 4" is not.
+    let mut hints = Hints::new();
+    let mut table = Table::default();
+    table.insert(&mut hints, 1, b"Source 2");
+    table.insert(&mut hints, 1, b"Source");
+    assert_eq!(table.insert(&mut hints, 1, b"Source"), b"Source 3");
+    table.insert(&mut hints, 1, b"Source 5");
+    assert_eq!(table.insert(&mut hints, 1, b"Source"), b"Source 4");
+    assert_eq!(table.insert(&mut hints, 1, b"Source"), b"Source 6");
+}
+
+/// One step on two tables: add a name, or take one out (and forget).
+#[derive(Debug, Clone)]
+enum Step {
+    Add { table: usize, name: usize },
+    Remove { table: usize, pick: usize },
+}
+
+fn steps() -> impl Strategy<Value = Vec<Step>> {
+    let step = prop_oneof![
+        4 => (0..2usize, 0..3usize).prop_map(|(table, name)| Step::Add { table, name }),
+        1 => (0..2usize, any::<usize>()).prop_map(|(table, pick)| Step::Remove { table, pick }),
+    ];
+    prop::collection::vec(step, 0..120)
+}
+
+proptest! {
+    /// Any mix of adds and removals across two tables: with hints, every
+    /// name given out is the one `deduplicate` gives (checked in `insert`).
+    #[test]
+    fn hints_give_out_the_same_names(steps in steps()) {
+        const NAMES: [&[u8]; 3] = [b"Source", b"Source 2", b"Scene"];
+        let mut hints = Hints::new();
+        let mut tables = [Table::default(), Table::default()];
+        for step in steps {
+            match step {
+                Step::Add { table, name } => {
+                    tables[table].insert(&mut hints, table, NAMES[name]);
+                }
+                Step::Remove { table, pick } => {
+                    let mut names: Vec<_> = tables[table].names.iter().cloned().collect();
+                    names.sort();
+                    if !names.is_empty() {
+                        let name = names[pick % names.len()].clone();
+                        tables[table].names.remove(&name);
+                        hints.forget();
+                    }
+                }
             }
         }
     }

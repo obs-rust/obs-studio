@@ -40,7 +40,8 @@ use obs_c_oracle::context_names::{
     OracleContextNameExists, oracle_obs_context_name_deduplicate, oracle_obs_context_name_dup,
 };
 use obs_core::ffi::context_names::{
-    obs_context_name_deduplicate, obs_context_name_dup, obs_context_name_exists_t,
+    obs_context_name_deduplicate, obs_context_name_deduplicate_table, obs_context_name_dup,
+    obs_context_name_exists_t, obs_context_name_hints_forget,
 };
 use proptest::prelude::*;
 
@@ -448,5 +449,135 @@ proptest! {
     ) {
         let c_name = name.map(|n| CString::new(n).expect("no NUL"));
         check_dup(c_name.as_deref(), private, counter);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// obs_context_name_deduplicate_table: the C's names with hints (#6515)
+
+/// Hints are process-wide and keyed by a table's address: tests that use
+/// them run one at a time and start with none, so a table of an earlier
+/// test at the same address leaves nothing behind.
+static HINTED: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn hinted() -> std::sync::MutexGuard<'static, ()> {
+    let guard = HINTED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    obs_context_name_hints_forget();
+    guard
+}
+
+/// A name table, as `context_name_exists` sees it: which names it holds,
+/// and how many lookups it answered.
+#[derive(Default)]
+struct NameTable {
+    names: HashSet<Vec<u8>>,
+    lookups: usize,
+}
+
+unsafe extern "C" fn table_exists(param: *mut c_void, name: *const c_char) -> bool {
+    // SAFETY: every caller here passes a `NameTable` as `param`.
+    let table = unsafe { &mut *param.cast::<NameTable>() };
+    table.lookups += 1;
+    // SAFETY: the shims and the C pass NUL-terminated names.
+    !name.is_null()
+        && table
+            .names
+            .contains(unsafe { CStr::from_ptr(name) }.to_bytes())
+}
+
+/// What `obs_context_data_insert_name` does with the shim: the name made
+/// unique, checked against the C's, goes into the table.
+fn insert(table: &mut NameTable, name: &[u8]) -> Vec<u8> {
+    let c_name = CString::new(name).expect("no NUL");
+    let param: *mut c_void = (&raw mut *table).cast();
+    let lookups = table.lookups;
+    // SAFETY: a NUL-terminated name, a valid callback and its table.
+    let c = take(unsafe {
+        oracle_obs_context_name_deduplicate(c_name.as_ptr(), Some(table_exists), param)
+    });
+    table.lookups = lookups;
+    // SAFETY: as above; the table is only changed by this thread.
+    let rust = take(unsafe {
+        obs_context_name_deduplicate_table(c_name.as_ptr(), Some(table_exists), param)
+    });
+    assert_eq!(rust, c, "name {name:?}");
+    let name = rust.unwrap_or_else(|| name.to_vec());
+    assert!(table.names.insert(name.clone()));
+    name
+}
+
+/// A name leaves the table, as `obs_context_table_name_delete` takes it
+/// out and forgets.
+fn remove(table: &mut NameTable, name: &[u8]) {
+    assert!(table.names.remove(name));
+    obs_context_name_hints_forget();
+}
+
+#[test]
+fn table_dedup_keeps_many_copies_linear() {
+    const N: usize = 2_000;
+    let _hinted = hinted();
+    let mut table = Box::<NameTable>::default();
+    let mut rust_lookups = 0;
+    for i in 1..=N {
+        let before = table.lookups;
+        let name = insert(&mut table, b"Source");
+        rust_lookups += table.lookups - before;
+        let expected = if i == 1 {
+            b"Source".to_vec()
+        } else {
+            format!("Source {i}").into_bytes()
+        };
+        assert_eq!(name, expected);
+    }
+    obs_context_name_hints_forget();
+    // The C asks about N²/2 times (2 million here).
+    assert!(
+        rust_lookups <= 3 * N,
+        "{rust_lookups} lookups for {N} copies of one name"
+    );
+}
+
+#[test]
+fn table_dedup_reuses_a_freed_suffix() {
+    let _hinted = hinted();
+    let mut table = Box::<NameTable>::default();
+    for _ in 0..10 {
+        insert(&mut table, b"Source");
+    }
+    remove(&mut table, b"Source 3");
+    assert_eq!(insert(&mut table, b"Source"), b"Source 3");
+    remove(&mut table, b"Source");
+    assert_eq!(insert(&mut table, b"Source"), b"Source");
+    assert_eq!(insert(&mut table, b"Source"), b"Source 11");
+    obs_context_name_hints_forget();
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(1024))]
+
+    /// Adds and removals over two tables: every name the shim gives out is
+    /// the one the C gives (checked in `insert`).
+    #[test]
+    fn table_dedup_matches_the_c_over_adds_and_removals(
+        steps in prop::collection::vec((0..2usize, 0..4usize, any::<usize>(), 0..5u8), 0..150),
+    ) {
+        const NAMES: [&[u8]; 4] = [b"Source", b"Source 2", b"Source 4", b"Scene"];
+        let _hinted = hinted();
+        let mut tables = [Box::<NameTable>::default(), Box::<NameTable>::default()];
+        for (t, name, pick, op) in steps {
+            let table = &mut tables[t];
+            if op == 0 && !table.names.is_empty() {
+                let mut names: Vec<_> = table.names.iter().cloned().collect();
+                names.sort();
+                let name = names[pick % names.len()].clone();
+                remove(table, &name);
+            } else {
+                insert(table, NAMES[name]);
+            }
+        }
+        obs_context_name_hints_forget();
     }
 }

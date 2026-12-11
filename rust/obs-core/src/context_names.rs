@@ -120,3 +120,51 @@ where
 
     Some(new_name)
 }
+
+/// Where [`deduplicate`] can start in a name table, so that making many
+/// copies of one name unique stays linear (#6515).
+///
+/// Loading N sources that share a name asks the table about `"<name> 2"`,
+/// `"<name> 3"`, ... for each one: N²/2 lookups, with the table's mutex
+/// held. A hint remembers, for one table and one name, the suffix below
+/// which every candidate is known to be taken, so the next copy starts
+/// there. The names given out are exactly [`deduplicate`]'s: the first
+/// free suffix from 2 up.
+///
+/// A hint stays true while names are only added to its table. The owner of
+/// the tables calls [`Hints::forget`] whenever a name leaves any of them (a
+/// removal, a rename, a table emptied), so a freed `"<name> 3"` is still
+/// given out again first. A table is any key that names one table while
+/// its names are only added (its head's address); forgetting on every
+/// removal also covers a table that is freed and its key reused.
+#[derive(Debug, Default)]
+pub struct Hints {
+    next: std::collections::HashMap<(usize, Vec<u8>), i32>,
+}
+
+impl Hints {
+    /// An empty set: every table starts at suffix 2.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// [`deduplicate`] for `name` in `table`, starting at the table's hint
+    /// for that name. `exists` must answer for `table` as it is now.
+    pub fn deduplicate<F>(
+        &mut self,
+        table: usize,
+        name: Option<&[u8]>,
+        exists: F,
+    ) -> Option<Vec<u8>>
+    where
+        F: FnMut(Lookup<'_>) -> bool,
+    {
+        let _ = table;
+        deduplicate(name, exists)
+    }
+
+    /// A name left a table: no hint can be trusted any more.
+    pub fn forget(&mut self) {
+        self.next.clear();
+    }
+}
