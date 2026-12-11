@@ -3472,6 +3472,12 @@ area.
   [#2815](https://github.com/obs-rust/obs-studio/issues/2815), PRs
   [obs-studio-libs#25](https://github.com/obs-rust/obs-studio-libs/pull/25),
   [#2831](https://github.com/obs-rust/obs-studio/pull/2831).
+- Looking a source or canvas up by a UUID that is not exactly 36 characters
+  (an obs-websocket `sourceUuid` or `canvasUuid`, or a UUID in a scene
+  collection) no longer reads past the end of a short string, and a longer
+  string no longer finds the source whose UUID it starts with: both now find
+  nothing. *All*, pending merge. Issue
+  [#6483](https://github.com/obs-rust/obs-studio/issues/6483).
 
 ### Building from source
 

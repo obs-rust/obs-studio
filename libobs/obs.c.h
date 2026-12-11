@@ -1330,10 +1330,28 @@ static int obs_reset_video_internal(struct obs_video_info *ovi)
 _Static_assert(OBS_CORE_SETUP_RULES_AUDIO_OUTPUT_FRAMES == AUDIO_OUTPUT_FRAMES, "AUDIO_OUTPUT_FRAMES");
 _Static_assert(OBS_CORE_SETUP_RULES_SEC_TO_MSEC == SEC_TO_MSEC, "SEC_TO_MSEC");
 
+/* strlen(uuid) == UUID_STR_LENGTH, reading no byte past the string's end or
+ * past UUID_STR_LENGTH + 1. */
+static bool uuid_has_uuid_length(const char *uuid)
+{
+	for (size_t i = 0; i < UUID_STR_LENGTH; i++) {
+		if (!uuid[i])
+			return false;
+	}
+	return uuid[UUID_STR_LENGTH] == '\0';
+}
+
 static void *get_context_by_uuid(void *ptable, const char *uuid, pthread_mutex_t *mutex, void *(*addref)(void *))
 {
 	struct obs_context_data **ht = ptable;
 	struct obs_context_data *context;
+
+	/* HASH_FIND_UUID hashes and compares exactly UUID_STR_LENGTH bytes, so
+	 * only a string of that length can name a context: a shorter one would
+	 * be read past its end, a longer one would match on its prefix (#6483).
+	 * obs_context_data_init() takes a UUID under the same rule. */
+	if (!uuid || !uuid_has_uuid_length(uuid))
+		return NULL;
 
 	pthread_mutex_lock(mutex);
 
