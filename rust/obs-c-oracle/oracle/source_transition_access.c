@@ -13,7 +13,8 @@
  *
  * The C's calls into the rest of libobs go to recording stand-ins, which
  * the parity test hands the Rust shims too (their Calls):
- * obs_source_get_ref() to the slots oracle's oracle_slots_get_ref()
+ * obs_source_get_ref() and obs_source_release() to the slots oracle's
+ * oracle_slots_get_ref() and oracle_slots_release()
  * (oracle/source_transition_slots.c: a reference count per test source and
  * a trace), and obs_transition_set() to oracle_access_set() below, which
  * records the transition and the source it was handed. */
@@ -23,6 +24,7 @@
 #define obs_transition_set_manual_torque oracle_obs_transition_set_manual_torque
 #define obs_transition_set_manual_time oracle_obs_transition_set_manual_time
 #define obs_source_get_ref oracle_slots_get_ref
+#define obs_source_release oracle_slots_release
 #define obs_transition_set oracle_access_set
 
 /* the access file's precompiled header brings obs.h, so the oracle_*
@@ -30,6 +32,7 @@
 #include "obs-source-transition-access.c.h"
 
 #undef obs_transition_set
+#undef obs_source_release
 #undef obs_source_get_ref
 #undef obs_transition_set_manual_time
 #undef obs_transition_set_manual_torque
