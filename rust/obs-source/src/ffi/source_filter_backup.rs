@@ -7,7 +7,7 @@ unsafe extern "C" {
     fn obs_source_filter_backup_unlock(source: *mut c_void);
     fn obs_source_filter_backup_count(source: *const c_void) -> usize;
     fn obs_source_filter_backup_at(source: *mut c_void, index: usize) -> *mut c_void;
-    fn obs_save_source(source: *mut c_void) -> *mut c_void;
+    fn obs_source_filter_backup_save(source: *mut c_void) -> *mut c_void;
     fn obs_data_array_create() -> *mut c_void;
     fn obs_data_array_push_back(array: *mut c_void, data: *mut c_void) -> usize;
     fn obs_data_release(data: *mut c_void);
@@ -37,7 +37,7 @@ impl Backend for Source {
     fn save(&mut self, index: usize) -> Self::Saved {
         // SAFETY: the core just checked index against the current locked list.
         // No Rust slice or reference spans the reentrant save callback.
-        unsafe { obs_save_source(obs_source_filter_backup_at(self.0, index)) }
+        unsafe { obs_source_filter_backup_save(obs_source_filter_backup_at(self.0, index)) }
     }
     fn push(&mut self, array: &mut Self::Array, saved: &Self::Saved) {
         // SAFETY: both handles came from the libobs create/save APIs and are live.
