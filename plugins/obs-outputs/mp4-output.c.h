@@ -44,6 +44,7 @@ struct mp4_output {
 	volatile bool active;
 	volatile bool stopping;
 	uint64_t stop_ts;
+	struct output_stop stop_state; /* #14320: trailing B-frames at stop */
 
 	bool allow_overwrite;
 	uint64_t total_bytes;
@@ -314,6 +315,7 @@ static bool mp4_output_start(void *data)
 
 	/* Initialise muxer and start capture */
 	out->muxer = mp4_mux_create(out->output, &out->serializer, (enum mp4_mux_flags)out->flags, out->muxer_flavor);
+	output_stop_reset(&out->stop_state);
 	os_atomic_set_bool(&out->active, true);
 	obs_output_begin_data_capture(out->output, 0);
 
@@ -520,11 +522,15 @@ static void mp4_output_packet(void *data, struct encoder_packet *packet)
 	}
 
 	if (mp4o_stopping(out)) {
-		if (packet->sys_dts_usec >= (int64_t)out->stop_ts) {
+		enum output_stop_action action = output_stop_check(&out->stop_state, packet, (int64_t)out->stop_ts);
+		if (action == OUTPUT_STOP_END) {
 			mp4_output_actual_stop(out, 0);
 			goto unlock;
 		}
+		if (action == OUTPUT_STOP_SKIP)
+			goto unlock;
 	}
+	output_stop_written(&out->stop_state, packet);
 
 	/* Correct start time for b-frames */
 	if (!out->received_first_keyframe && packet->type == OBS_ENCODER_VIDEO && packet->track_idx == 0 &&

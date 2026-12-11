@@ -8,6 +8,7 @@
 #ifdef NEW_MPEGTS_OUTPUT
 #include "obs-ffmpeg-url.h"
 #endif
+#include "shared/output-stop/output-stop.h"
 
 struct ffmpeg_cfg {
 	const char *url;
@@ -101,6 +102,7 @@ struct ffmpeg_output {
 	uint64_t audio_start_ts;
 	uint64_t video_start_ts;
 	uint64_t stop_ts;
+	struct output_stop stop_state; /* #14320: trailing B-frames at stop */
 	volatile bool stopping;
 
 	bool write_thread_active;

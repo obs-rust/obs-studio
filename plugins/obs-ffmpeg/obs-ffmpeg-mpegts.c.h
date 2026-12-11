@@ -1036,6 +1036,7 @@ static bool ffmpeg_mpegts_finalize(struct ffmpeg_output *stream, struct ffmpeg_c
 	}
 	stream->write_thread_active = true;
 	stream->total_bytes = 0;
+	output_stop_reset(&stream->stop_state);
 	obs_output_begin_data_capture(stream->output, 0);
 	return true;
 }
@@ -1389,11 +1390,16 @@ static void ffmpeg_mpegts_data(void *data, struct encoder_packet *packet)
 	}
 
 	if (mpegts_stopping(stream)) {
-		if (packet->sys_dts_usec >= (int64_t)stream->stop_ts) {
+		enum output_stop_action action =
+			output_stop_check(&stream->stop_state, packet, (int64_t)stream->stop_ts);
+		if (action == OUTPUT_STOP_END) {
 			ffmpeg_mpegts_stop_internal(stream, 0, false);
 			return;
 		}
+		if (action == OUTPUT_STOP_SKIP)
+			return;
 	}
+	output_stop_written(&stream->stop_state, packet);
 
 	mpegts_write_packet(stream, packet);
 	return;

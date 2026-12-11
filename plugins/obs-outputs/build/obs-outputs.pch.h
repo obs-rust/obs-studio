@@ -26,6 +26,7 @@
 #include <util/threading.h>
 #include <inttypes.h>
 #include "plugins/obs-outputs/color-enums.h"
+#include "shared/output-stop/output-stop.h"
 
 /* mp4-output.c */
 #include "plugins/obs-outputs/mp4-mux.h"

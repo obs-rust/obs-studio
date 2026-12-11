@@ -8,6 +8,7 @@
 #include <util/pipe.h>
 #include <util/platform.h>
 #include <util/threading.h>
+#include "shared/output-stop/output-stop.h"
 
 typedef DARRAY(struct encoder_packet) mux_packets_t;
 
@@ -15,6 +16,7 @@ struct ffmpeg_muxer {
 	obs_output_t *output;
 	os_process_pipe_t *pipe;
 	int64_t stop_ts;
+	struct output_stop stop_state; /* #14320: trailing B-frames at stop */
 	uint64_t total_bytes;
 	bool sent_headers;
 	volatile bool active;
