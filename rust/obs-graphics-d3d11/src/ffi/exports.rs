@@ -202,7 +202,7 @@ pub unsafe extern "C" fn device_create(device: *mut *mut gs_device_t, adapter: u
     }
     #[cfg(not(windows))]
     {
-        let _ = adapter;
+        let _ = (device, adapter);
         todo!()
     }
 }
