@@ -44,11 +44,11 @@ struct vaapi_tex_cache {
 void vaapi_tex_cache_init(struct vaapi_tex_cache *cache, vaapi_tex_release_fn release, void *param);
 /* The entry for key, or NULL. A stale entry for key's surface is released. */
 const struct vaapi_tex_cache_entry *vaapi_tex_cache_get(struct vaapi_tex_cache *cache,
-							 const struct vaapi_tex_cache_key *key);
+							const struct vaapi_tex_cache_key *key);
 /* Keep textures for key (taking ownership); a full cache releases its oldest
  * entry first. Returns the kept entry. */
 const struct vaapi_tex_cache_entry *vaapi_tex_cache_put(struct vaapi_tex_cache *cache,
-							 const struct vaapi_tex_cache_key *key, void *const *textures,
-							 uint32_t num_textures);
+							const struct vaapi_tex_cache_key *key, void *const *textures,
+							uint32_t num_textures);
 /* Release every entry (teardown). */
 void vaapi_tex_cache_clear(struct vaapi_tex_cache *cache);

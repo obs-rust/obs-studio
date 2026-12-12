@@ -146,10 +146,8 @@ static void null_textures_are_not_released(void **state)
 int main(void)
 {
 	const struct CMUnitTest tests[] = {
-		cmocka_unit_test(miss_then_hit_reuses_import),
-		cmocka_unit_test(other_surface_is_a_miss),
-		cmocka_unit_test(size_or_format_change_releases_stale),
-		cmocka_unit_test(full_cache_evicts_oldest),
+		cmocka_unit_test(miss_then_hit_reuses_import),          cmocka_unit_test(other_surface_is_a_miss),
+		cmocka_unit_test(size_or_format_change_releases_stale), cmocka_unit_test(full_cache_evicts_oldest),
 		cmocka_unit_test(null_textures_are_not_released),
 	};
 	return cmocka_run_group_tests(tests, NULL, NULL);
