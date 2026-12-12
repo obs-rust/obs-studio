@@ -2189,6 +2189,11 @@ area.
   thread (a second obs-websocket client, a script) removed at the same
   moment, which could crash OBS. *All*, pending merge. Issue
   [#6510](https://github.com/obs-rust/obs-studio/issues/6510).
+- An output that a plugin, a script or the shutdown order releases while it
+  waits to reconnect is now stopped first. Before, it was freed while its
+  reconnect thread still waited, and that thread then restarted the freed
+  output, which could crash OBS. *All*, pending merge. Issue
+  [#6503](https://github.com/obs-rust/obs-studio/issues/6503).
 
 ### Sources and filters
 

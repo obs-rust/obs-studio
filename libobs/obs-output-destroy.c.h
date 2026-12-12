@@ -2,6 +2,7 @@
 
 /* Defined by obs-output.c.h in the same core-output unity group. */
 static inline bool active(const struct obs_output *output);
+static inline bool reconnecting(const struct obs_output *output);
 static inline void join_end_data_capture_thread(struct obs_output *output);
 static inline void clear_raw_audio_buffers(obs_output_t *output);
 static void destroy_caption_track(struct caption_track_data **ctrack_ptr);
@@ -13,7 +14,10 @@ void obs_output_destroy(obs_output_t *output)
 
 		blog(LOG_DEBUG, "output '%s' destroyed", output->context.name);
 
-		if (output->valid && active(output))
+		/* An output waiting to reconnect is not active, but its reconnect
+		 * thread still waits on reconnect_stop_event: the stop ends the
+		 * wait and joins the thread before anything is freed (#6503). */
+		if (output->valid && (active(output) || reconnecting(output)))
 			obs_output_actual_stop(output, true, 0);
 
 		os_event_wait(output->stopping_event);

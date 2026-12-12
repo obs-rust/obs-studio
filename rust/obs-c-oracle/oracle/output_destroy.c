@@ -2,7 +2,7 @@
  * libobs/obs-output-destroy.c.h, renamed oracle_*, against the Rust export.
  *
  * Both run on the same real-layout output: NULL or not, valid or not,
- * active or not, with or without a service, plugin data, an owned type id
+ * active or not, waiting to reconnect or not, with or without a service, plugin data, an owned type id
  * and a last error, and each video and audio slot and caption track empty
  * or set. The export reaches it through the production adapter
  * (libobs/obs-output-destroy-fields.c.h, compiled here under its own names,
@@ -62,7 +62,7 @@ struct od_script {
 	uint8_t data;
 	uint8_t owns_id;
 	uint8_t error;
-	uint8_t spare;
+	uint8_t reconnecting;
 	uint16_t video;
 	uint16_t audio;
 	uint16_t tracks;
@@ -295,6 +295,7 @@ struct mutant_shape {
 	bool log_before_remove;
 	bool stop_ignores_valid;
 	bool stop_ignores_active;
+	bool stop_ignores_reconnecting;
 	bool stop_not_forced;
 	bool stop_ts_one;
 	bool no_wait;
@@ -334,7 +335,9 @@ static void mutant_destroy(obs_output_t *output)
 	if (!m->log_before_remove)
 		blog(LOG_DEBUG, "output '%s' destroyed", output->context.name);
 
-	bool should_stop = (m->stop_ignores_valid || output->valid) && (m->stop_ignores_active || active(output));
+	bool running = (!m->stop_ignores_active && active(output)) ||
+		       (!m->stop_ignores_reconnecting && reconnecting(output));
+	bool should_stop = (m->stop_ignores_valid || output->valid) && running;
 	if (should_stop)
 		obs_output_actual_stop(output, !m->stop_not_forced, m->stop_ts_one ? 1 : 0);
 
@@ -431,13 +434,14 @@ static void mutant_destroy(obs_output_t *output)
 #undef obs_output_actual_stop
 #undef obs_context_data_remove
 
-#define OD_MUTANTS 21
+#define OD_MUTANTS 22
 
 static const struct mutant_shape shapes[OD_MUTANTS] = {
 	{.null_runs = true},
 	{.log_before_remove = true},
 	{.stop_ignores_valid = true},
 	{.stop_ignores_active = true},
+	{.stop_ignores_reconnecting = true},
 	{.stop_not_forced = true},
 	{.stop_ts_one = true},
 	{.no_wait = true},
@@ -480,6 +484,7 @@ static void run(struct od_log *log, destroy_fn fn, const struct od_script *s)
 	output->context.name = "out-%s";
 	output->valid = s->valid != 0;
 	os_atomic_set_bool(&output->active, s->active != 0);
+	os_atomic_set_bool(&output->reconnecting, s->reconnecting != 0);
 	output->stopping_event = (os_event_t *)&od_stopping_event;
 	output->reconnect_stop_event = (os_event_t *)&od_reconnect_event;
 	output->info.destroy = od_plugin_destroy;
