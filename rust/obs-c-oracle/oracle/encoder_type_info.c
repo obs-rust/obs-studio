@@ -2,9 +2,13 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
+/* The original queries look types up with the original find_encoder() (oracle/info_lookup.c). */
+struct obs_encoder_info *oracle_find_encoder(const char *id);
+#define find_encoder oracle_find_encoder
 #define obs_encoder_get_display_name oracle_obs_encoder_get_display_name
 #define obs_get_encoder_codec oracle_obs_get_encoder_codec
 #include "libobs/obs-encoder-type-info.c.h"
+#undef find_encoder
 #undef obs_encoder_get_display_name
 #undef obs_get_encoder_codec
 #include "encoder_type_info_fields.inc"

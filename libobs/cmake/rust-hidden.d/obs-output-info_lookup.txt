@@ -1,0 +1,5 @@
+# find_encoder() and find_output(): the encoder and output type lookups
+# (obs-internal.h); not EXPORT in C. Registration, the type queries and
+# encoder and output creation call them inside libobs.
+find_encoder
+find_output

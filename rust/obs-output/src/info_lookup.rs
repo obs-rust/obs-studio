@@ -33,6 +33,15 @@ pub fn find<'a, R: Registry + ?Sized>(
     registry: &mut R,
     id: Option<impl FnOnce() -> &'a [u8]>,
 ) -> Option<usize> {
-    let _ = (registry, id);
-    todo!("find_encoder and find_output port (#6661)")
+    let mut read = Some(id?);
+    let mut asked = None;
+    let mut index = 0;
+    while index < registry.count() {
+        let id: &[u8] = asked.get_or_insert_with(|| read.take().map_or(&[][..], |read| read()));
+        if registry.id(index) == Some(id) {
+            return Some(index);
+        }
+        index += 1;
+    }
+    None
 }

@@ -109,6 +109,7 @@ mod encoder_unbind_video_parity;
 mod encoder_update;
 mod encoder_update_parity;
 mod info_lookup;
+mod info_lookup_parity;
 mod interleave;
 mod interleave_parity;
 mod output_active;

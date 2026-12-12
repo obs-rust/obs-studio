@@ -7,9 +7,13 @@
 
 obs_data_t *oracle_obs_encoder_defaults(const char *id);
 obs_data_t *oracle_obs_encoder_get_defaults(const obs_encoder_t *encoder);
+/* The original queries look types up with the original find_encoder() (oracle/info_lookup.c). */
+struct obs_encoder_info *oracle_find_encoder(const char *id);
+#define find_encoder oracle_find_encoder
 #define obs_encoder_defaults oracle_obs_encoder_defaults
 #define obs_encoder_get_defaults oracle_obs_encoder_get_defaults
 #include "encoder-defaults.inc"
+#undef find_encoder
 #undef obs_encoder_defaults
 #undef obs_encoder_get_defaults
 #include "encoder-defaults-fields.inc"

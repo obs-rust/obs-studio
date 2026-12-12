@@ -2,10 +2,14 @@
 #include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
+/* The original queries look types up with the original find_output() (oracle/info_lookup.c). */
+const struct obs_output_info *oracle_find_output(const char *id);
+#define find_output oracle_find_output
 #define obs_output_defaults oracle_obs_output_defaults
 #define obs_get_output_properties oracle_obs_get_output_properties
 #define obs_output_properties oracle_obs_output_properties
 #include "obs-output-properties.c.h"
+#undef find_output
 #undef obs_output_defaults
 #undef obs_get_output_properties
 #undef obs_output_properties
