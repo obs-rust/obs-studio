@@ -170,6 +170,9 @@ struct vmic_shm_view {
 	uint32_t capacity;
 };
 
+/* Whether a segment is private to `expected_uid`. Not usable for the
+ * microphone ring itself: Core Audio runs the driver as another user, so that
+ * ring is shared 0666 and both sides rely on vmic_shm_view instead. */
 static inline bool vmic_shm_stat_trusted(uint32_t owner_uid, uint32_t expected_uid, uint32_t mode, size_t actual_size,
 					 size_t required_size)
 {

@@ -38,7 +38,9 @@ static void vmic_map_ring(void)
 		return;
 	}
 	struct stat st;
-	if (fstat(fd, &st) == 0 && (st.st_mode & 0022) == 0 && st.st_size >= (off_t)sizeof(struct vmic_shm)) {
+	/* OBS runs as another user and must share the ring 0666 with us; the
+	 * view below, not the mode, keeps a tampered ring in bounds (#6489). */
+	if (fstat(fd, &st) == 0 && st.st_size >= (off_t)sizeof(struct vmic_shm)) {
 		void *map = mmap(NULL, (size_t)st.st_size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
 		if (map != MAP_FAILED) {
 			struct vmic_shm *shm = map;

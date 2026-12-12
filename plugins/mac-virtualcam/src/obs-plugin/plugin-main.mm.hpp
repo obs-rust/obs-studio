@@ -125,26 +125,28 @@ static void vmic_start(struct virtualcam_data *vcam)
 	}
 
 	size_t size = vmic_shm_size(VMIC_CHANNELS, VMIC_RATE);
-	/* Create exclusively with 0600; never trust or reuse a world-writable or
-	 * foreign-owned segment (#6489). */
-	int fd = shm_open(VMIC_SHM_NAME, O_RDWR | O_CREAT | O_EXCL, 0600);
+	/* The driver runs inside Core Audio as its own user (_coreaudiod), not as
+	 * us, and maps the ring read-write, so the ring must be open to other
+	 * users: a 0600 ring leaves the microphone silent. Memory safety does not
+	 * rest on the mode: both sides work from the geometry captured once in a
+	 * vmic_shm_view and refuse out-of-range counters (#6489). Still never use
+	 * a segment another user created. */
+	int fd = shm_open(VMIC_SHM_NAME, O_RDWR | O_CREAT | O_EXCL, 0666);
 	if (fd < 0 && errno == EEXIST) {
 		fd = shm_open(VMIC_SHM_NAME, O_RDWR, 0);
 		if (fd >= 0) {
 			struct stat existing;
-			const uid_t my_uid = getuid();
-			if (fstat(fd, &existing) != 0 || existing.st_uid != my_uid) {
+			if (fstat(fd, &existing) != 0 || existing.st_uid != getuid()) {
 				blog(LOG_WARNING,
 				     "Virtual camera audio: refusing shared memory owned by another user, video only");
 				close(fd);
 				return;
 			}
-			if (!vmic_shm_stat_trusted((uint32_t)existing.st_uid, (uint32_t)my_uid,
-						   (uint32_t)(existing.st_mode & 0777), (size_t)existing.st_size,
-						   size)) {
+			if (existing.st_size != 0 && (size_t)existing.st_size < size) {
+				/* macOS sizes a segment only once: replace one too small. */
 				close(fd);
 				shm_unlink(VMIC_SHM_NAME);
-				fd = shm_open(VMIC_SHM_NAME, O_RDWR | O_CREAT | O_EXCL, 0600);
+				fd = shm_open(VMIC_SHM_NAME, O_RDWR | O_CREAT | O_EXCL, 0666);
 			}
 		}
 	}
@@ -152,15 +154,15 @@ static void vmic_start(struct virtualcam_data *vcam)
 		blog(LOG_WARNING, "Virtual camera audio: shm_open failed (%d), video only", errno);
 		return;
 	}
-	fchmod(fd, 0600);
+	/* shm_open applies the umask; the driver needs read and write. */
+	fchmod(fd, 0666);
 	/* macOS sizes a segment only once, when it is new. */
 	struct stat st;
 	if (fstat(fd, &st) == 0 && st.st_size == 0) {
 		ftruncate(fd, (off_t)size);
 	}
-	if (fstat(fd, &st) != 0 || !vmic_shm_stat_trusted((uint32_t)st.st_uid, (uint32_t)getuid(),
-							  (uint32_t)(st.st_mode & 0777), (size_t)st.st_size, size)) {
-		blog(LOG_WARNING, "Virtual camera audio: untrusted or undersized ring (%d), video only", errno);
+	if (fstat(fd, &st) != 0 || st.st_uid != getuid() || (size_t)st.st_size < size) {
+		blog(LOG_WARNING, "Virtual camera audio: foreign or undersized ring (%d), video only", errno);
 		close(fd);
 		return;
 	}
