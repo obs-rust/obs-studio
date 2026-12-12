@@ -2345,6 +2345,11 @@ struct obs_output {
 	/* start() was called and data capture has not begun yet (a network
 	 * output that is still connecting, for example) */
 	volatile bool starting;
+	/* obs_output_actual_stop() runs on one thread at a time (#6491): a
+	 * stop is running, and a forced stop came in while it ran (the running
+	 * stop runs it next) */
+	volatile bool stop_running;
+	volatile bool stop_forced_pending;
 	volatile bool paused;
 	video_t *video;
 	audio_t *audio;
