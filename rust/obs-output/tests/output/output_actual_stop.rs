@@ -1,7 +1,8 @@
 //! Tier 1 for `obs_output::output_actual_stop` (#6256): the cases of
 //! `test/cmocka/test_output_actual_stop.c` on a model output, plus the
 //! order of every read and write and the routes after the plugin's stop
-//! (#3739, #3799), and the one-stop-at-a-time guard (#6491).
+//! (#3739, #3799), and the one-stop-at-a-time guard (#6491), whose pending
+//! forced stop is dropped once the stop before it finished (#6678).
 use obs_output::output_actual_stop::{Output, actual_stop};
 use obs_output::output_slots::MAX_OUTPUT_VIDEO_ENCODERS;
 
@@ -748,6 +749,8 @@ fn unforced_stop_is_never_deferred() {
 fn forced_stop_runs_itself_when_the_other_ended_first() {
     let mut o = Model::new();
     o.active = true;
+    // The other stop left the output stopping (waiting for a packet).
+    o.stopping = true;
     o.stop_running = true;
     o.running_ends_before_mark = true;
     actual_stop(&mut o, true, 9);
@@ -758,6 +761,52 @@ fn forced_stop_runs_itself_when_the_other_ended_first() {
     let stops: Vec<&Call> = o.plugin_stops();
     assert_eq!(stops.len(), 1);
     assert!(matches!(stops[0], Call::PluginStop(0, ..)));
+    assert!(!o.stop_running);
+    assert!(!o.forced_pending);
+}
+
+/// #6678: a forced stop that came in while a stop ran is dropped when that
+/// stop finished (its plugin stop signalled the stopping event): it has
+/// nothing left to end, and running it would reset the stopping event with
+/// nothing to signal it again.
+#[test]
+fn forced_stop_after_a_finished_stop_is_dropped() {
+    let mut o = Model::new().with_keyframe_groups(2);
+    o.active = true;
+    o.data_active = true;
+    o.delivered_packet = true;
+    o.plugin_signals_stopping = true;
+    o.forced_during_stop = true;
+    actual_stop(&mut o, false, 7);
+    assert_eq!(o.guard, [Guard::Begin, Guard::End, Guard::End]);
+    assert_eq!(o.plugin_stops().len(), 1);
+    let resets = o
+        .calls
+        .iter()
+        .filter(|c| **c == Call::ResetStopping)
+        .count();
+    assert_eq!(resets, 1);
+    assert!(!o.stopping);
+    assert_eq!(o.calls.last(), Some(&Call::Stopping));
+    assert!(!o.stop_running);
+    assert!(!o.forced_pending);
+}
+
+/// #6678: when the running stop finished between a forced stop's failed
+/// take and its mark, the forced stop takes the guard and drops itself.
+#[test]
+fn forced_stop_drops_itself_when_the_other_finished_first() {
+    let mut o = Model::new();
+    o.active = true;
+    o.stop_running = true;
+    o.running_ends_before_mark = true;
+    actual_stop(&mut o, true, 9);
+    assert_eq!(
+        o.guard,
+        [Guard::Begin, Guard::Defer, Guard::End, Guard::End]
+    );
+    assert!(o.plugin_stops().is_empty());
+    assert_eq!(o.calls, [Call::Stopping]);
     assert!(!o.stop_running);
     assert!(!o.forced_pending);
 }

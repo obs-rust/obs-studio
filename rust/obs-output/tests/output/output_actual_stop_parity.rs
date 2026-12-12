@@ -68,13 +68,13 @@ fn bit(bits: u32, n: u32) -> u8 {
 const NESTED_FORCE: u8 = 1 << 4;
 const NESTED_STOP: u8 = 1 << 5;
 
-/// Every combination of the twelve state flags, over six plugin actions,
+/// Every combination of the twelve state flags, over seven plugin actions,
 /// two flag words and two track layouts (the first and the last slot, or
 /// the first with nothing queued and every other slot).
 fn grid() -> impl Iterator<Item = Script> {
     let last = 1 << (MAX_OUTPUT_VIDEO_ENCODERS - 1);
     (0..1u32 << 12).flat_map(move |state| {
-        (0..6u8).flat_map(move |does| {
+        (0..7u8).flat_map(move |does| {
             [ENCODED, AV].into_iter().flat_map(move |flags| {
                 [1 | last, ALL_TRACKS | (1 << 16)]
                     .into_iter()
@@ -91,8 +91,10 @@ fn grid() -> impl Iterator<Item = Script> {
                         data: bit(state, 9),
                         starting: bit(state, 10),
                         // None, deactivate, signal stopping, all four, a
-                        // nested forced stop, a nested stop.
-                        plugin_does: [0, 1, 4, 0b1111, NESTED_FORCE, NESTED_STOP]
+                        // nested forced stop, a nested stop, and a nested
+                        // forced stop after the stop signalled its end
+                        // (#6678: dropped).
+                        plugin_does: [0, 1, 4, 0b1111, NESTED_FORCE, NESTED_STOP, NESTED_FORCE | 4]
                             [usize::from(does)],
                         busy: bit(state, 11),
                         tracks,
@@ -132,7 +134,7 @@ fn every_call_matches_c() {
 fn planted_mutants_are_caught() {
     // SAFETY: reads a constant.
     let count = unsafe { oracle_output_actual_stop_mutants() };
-    assert_eq!(count, 18);
+    assert_eq!(count, 19);
     for index in 0..count {
         assert!(
             grid().any(|script| {

@@ -8,8 +8,13 @@
 //! output that is not valid is never stopped. An output in the reconnect
 //! wait is not active, but its reconnect thread still waits on the
 //! output's event: the stop ends the wait and joins the thread, so nothing
-//! is freed under it (#6503). The destroy waits on the stopping event and joins the
-//! end-capture thread, so the stop has finished before anything is freed.
+//! is freed under it (#6503). The destroy then waits until no stop of the
+//! output runs (#6678): a stop on another thread, and the forced stop it
+//! may run next (the destroy's own, left pending when it found that stop
+//! running), end before anything is freed, even when that stop's end of
+//! capture already signalled the stopping event. Then it waits on the
+//! stopping event and joins the end-capture thread, so the stop has
+//! finished before anything is freed.
 //!
 //! The service loses its back pointer before the plugin's destroy runs,
 //! and the plugin is called only when it has data (an output whose type is
@@ -42,6 +47,9 @@ pub trait Output {
     fn reconnecting(&mut self) -> bool;
     /// `obs_output_actual_stop(output, force, ts)`.
     fn actual_stop(&mut self, force: bool, ts: u64);
+    /// Waits until the output's `stop_running` is clear: no stop of it
+    /// runs on any thread (#6678).
+    fn wait_stop_done(&mut self);
     /// `os_event_wait(output->stopping_event)`.
     fn wait_stopping(&mut self);
     /// `join_end_data_capture_thread(output)`.
@@ -109,6 +117,7 @@ pub fn destroy<O: Output>(output: &mut O) {
         output.actual_stop(true, 0);
     }
 
+    output.wait_stop_done();
     output.wait_stopping();
     output.join_end_data_capture();
 

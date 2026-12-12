@@ -20,6 +20,14 @@ void obs_output_destroy(obs_output_t *output)
 		if (output->valid && (active(output) || reconnecting(output)))
 			obs_output_actual_stop(output, true, 0);
 
+		/* A stop of this output may still run on another thread (an
+		 * encoder error's forced stop, or the stop this destroy's own
+		 * forced stop was left pending for): it ends, pending stop
+		 * included, before anything is freed (#6678). Its end of
+		 * capture can signal the stopping event while it still runs. */
+		while (os_atomic_load_bool(&output->stop_running))
+			os_sleep_ms(1);
+
 		os_event_wait(output->stopping_event);
 		join_end_data_capture_thread(output);
 

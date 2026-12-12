@@ -131,7 +131,11 @@ static bool stop_end(obs_output_t *output)
  * unforced stop returns: one is running. A forced one marks itself pending
  * and returns, and the running stop runs it next, as if it had come a moment
  * later. Nothing waits, so no lock order with the encoder's outputs_mutex,
- * which full_stop() holds. */
+ * which full_stop() holds. A pending forced stop runs only while the output
+ * is still stopping: once the stop before it finished (the stopping event
+ * is signalled), it has nothing left to end, and running it would reset the
+ * stopping event with nothing to signal it again, so obs_output_destroy()
+ * would wait forever (#6678). */
 void obs_output_actual_stop(obs_output_t *output, bool force, uint64_t ts)
 {
 	if (!os_atomic_exchange_bool(&output->stop_running, true)) {
@@ -145,6 +149,8 @@ void obs_output_actual_stop(obs_output_t *output, bool force, uint64_t ts)
 			return;
 	}
 
-	while (stop_end(output))
-		actual_stop_once(output, true, 0);
+	while (stop_end(output)) {
+		if (stopping(output))
+			actual_stop_once(output, true, 0);
+	}
 }

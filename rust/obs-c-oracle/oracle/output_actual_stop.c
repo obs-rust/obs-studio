@@ -583,6 +583,7 @@ struct mutant_shape {
 	bool no_guard;
 	bool drop_deferred;
 	bool deferred_keeps_ts;
+	bool deferred_ignores_stopping;
 };
 
 static AT_TLS const struct mutant_shape *current_shape;
@@ -710,7 +711,8 @@ static void mutant_actual_stop(obs_output_t *output, bool force, uint64_t ts)
 	}
 
 	while (mutant_stop_end(output))
-		mutant_stop_once(output, true, m->deferred_keeps_ts ? ts : 0);
+		if (m->deferred_ignores_stopping || stopping(output))
+			mutant_stop_once(output, true, m->deferred_keeps_ts ? ts : 0);
 }
 
 #undef obs_output_end_data_capture
@@ -722,18 +724,28 @@ static void mutant_actual_stop(obs_output_t *output, bool force, uint64_t ts)
 #pragma pop_macro("pthread_mutex_lock")
 #pragma pop_macro("pthread_join")
 
-#define AT_MUTANTS 18
+#define AT_MUTANTS 19
 
 static const struct mutant_shape shapes[AT_MUTANTS] = {
-	{.no_refusal = true},           {.no_unpause = true},
-	{.no_reset_stopping = true},    {.reconnect_ignores_delay = true},
-	{.no_reconnect_signal = true},  {.join_always = true},
-	{.no_delay_capture_end = true}, {.always_call_stop = true},
-	{.no_second_plan = true},       {.no_end_capture = true},
-	{.finish_keeps_code = true},    {.no_clear_starting = true},
-	{.clear_starting_first = true}, {.no_keyframe_clear = true},
-	{.skip_last_slot = true},       {.no_guard = true},
-	{.drop_deferred = true},        {.deferred_keeps_ts = true},
+	{.no_refusal = true},
+	{.no_unpause = true},
+	{.no_reset_stopping = true},
+	{.reconnect_ignores_delay = true},
+	{.no_reconnect_signal = true},
+	{.join_always = true},
+	{.no_delay_capture_end = true},
+	{.always_call_stop = true},
+	{.no_second_plan = true},
+	{.no_end_capture = true},
+	{.finish_keeps_code = true},
+	{.no_clear_starting = true},
+	{.clear_starting_first = true},
+	{.no_keyframe_clear = true},
+	{.skip_last_slot = true},
+	{.no_guard = true},
+	{.drop_deferred = true},
+	{.deferred_keeps_ts = true},
+	{.deferred_ignores_stopping = true},
 };
 
 static struct caption_text *new_caption(double duration)
