@@ -73,12 +73,53 @@ pub trait Delivery {
     fn new_packet(&mut self);
     /// As [`Delivery::new_packet`], with a copy of the packet whose data is
     /// `data`.
-    fn new_packet_with_data(&mut self, data: &[u8]);
+    fn new_packet_with_data(&mut self, data: &mut [u8]);
 }
 
-/// `send_packet()`.
-#[allow(clippy::todo)]
+/// `send_packet()`: the delivery inside the `send_packet` profiler scope.
 pub fn send_packet<D: Delivery>(delivery: &mut D) {
-    let _ = delivery;
-    todo!("#6680 GREEN")
+    delivery.profile_start();
+    // The type is read first; the flag only for a video encoder.
+    if !crate::encoder_audio_start::not_video(delivery.encoder_type())
+        && !delivery.sent_first_packet()
+    {
+        send_first_video_packet(delivery);
+    } else {
+        delivery.new_packet();
+    }
+    delivery.profile_end();
+}
+
+/// `send_first_video_packet()`.
+fn send_first_video_packet<D: Delivery>(delivery: &mut D) {
+    // Always wait for the first keyframe.
+    if !delivery.keyframe() {
+        return;
+    }
+    let reply = get_sei(delivery);
+    match reply.sei {
+        Some(sei) if crate::encoder_lifecycle::prepend_sei(reply.got, true, reply.size) => {
+            let sei = delivery.sei_bytes(sei, reply.size);
+            let mut data = Vec::with_capacity(sei.len());
+            data.extend_from_slice(sei);
+            data.extend_from_slice(delivery.packet_bytes());
+            delivery.new_packet_with_data(&mut data);
+        }
+        _ => delivery.new_packet(),
+    }
+    delivery.set_sent_first_packet();
+}
+
+/// `get_sei()`: the plugin's `get_sei_data()` when it has one, else
+/// nothing.
+fn get_sei<D: Delivery>(delivery: &mut D) -> SeiReply<D::Sei> {
+    if delivery.has_get_sei_data() {
+        delivery.get_sei_data()
+    } else {
+        SeiReply {
+            got: false,
+            sei: None,
+            size: 0,
+        }
+    }
 }

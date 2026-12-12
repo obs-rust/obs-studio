@@ -44,7 +44,7 @@
 #include "libobs/obs-encoder-roi-list-fields.c.h"
 #include "libobs/obs-encoder-roi-state-fields.c.h"
 #include "libobs/obs-encoder-scaling-enabled-fields.c.h"
-#include "libobs/obs-encoder-send-packet.c.h"
+#include "libobs/obs-encoder-send-packet-fields.c.h"
 #include "libobs/obs-encoder-set-audio-fields.c.h"
 #include "libobs/obs-encoder-set-group-fields.c.h"
 #include "libobs/obs-encoder-set-name-fields.c.h"

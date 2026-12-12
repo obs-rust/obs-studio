@@ -127,7 +127,7 @@ impl Delivery for Model {
         self.calls.extend(reads);
         self.calls.push(Call::NewPacket);
     }
-    fn new_packet_with_data(&mut self, data: &[u8]) {
+    fn new_packet_with_data(&mut self, data: &mut [u8]) {
         let reads = self.reads.take();
         self.calls.extend(reads);
         self.calls.push(Call::NewPacketWithData(data.to_vec()));
