@@ -1,35 +1,49 @@
-//! Safe core of `libobs/graphics/shader-parser-blocks.c.h`: the shader
-//! parser's sampler-state and struct blocks.
+//! Safe core of `libobs/graphics/shader-parser.c.h`: the shader parser's
+//! entry, parameter and function steps, and of its extracted blocks file
+//! `libobs/graphics/shader-parser-blocks.c.h`, beside them.
 //!
+//! - [`parse`] (`shader_parse`): lexes and preprocesses the text, then
+//!   walks its tokens from the first to the terminator, pushing each
+//!   parameter, function, struct and sampler state it parses;
+//! - the parameter steps (`sp_parse_param`, with `sp_parse_param_array` and
+//!   the assignment helpers): `[uniform|const] type name[count] [= value];`;
 //! - [`parse_sampler_state`] (`sp_parse_sampler_state`, with
 //!   `sp_parse_sampler_state_item`): `sampler_state name { state = value;
 //!   ... };`;
 //! - [`parse_struct`] (`sp_parse_struct`, with `sp_parse_struct_var`):
 //!   `struct name { type name [: MAPPING]; ... };`.
 //!
-//! `shader_parse()` calls each on the keyword token that starts it, and goes
-//! on from the token where it stopped. Both walk the parser's tokens in place
-//! through [`Tokens`]: the shim's is the C `cf_parser`'s own `cur_token`, so
-//! `shader_parse()` sees the cursor move exactly as before. The steps are the
-//! `util/cf-parser.h` inline helpers the C calls (`cf_next_token`,
-//! `cf_next_name`, `cf_next_token_should_be`, `cf_peek_valid_token`,
-//! `cf_token_is_type`, `cf_go_to_valid_token`, ...), ported 1:1 under the
-//! header-inline exemption (testing-policy.md) and kept here, each called
-//! where the C calls it. Every error goes through [`Tokens::add_error`] at
-//! the token the C adds it at and in the same order (the shim's is the
-//! exported `cf_adderror`), and `{ ... }` is skipped by
+//! The entry asks each keyword step on the token that starts it, so it goes
+//! on from the token where the step stopped. Every step walks the parser's
+//! tokens in place through [`Tokens`]: the shim's is the C `cf_parser`'s own
+//! `cur_token`, so `shader_parse()` sees the cursor move exactly as before,
+//! and the blocks it calls are the ones the earlier ports export hidden. The
+//! steps are the `util/cf-parser.h` inline helpers the C calls
+//! (`cf_next_token`, `cf_next_name`, `cf_next_token_should_be`,
+//! `cf_peek_valid_token`, `cf_token_is_type`, `cf_go_to_valid_token`, ...),
+//! ported 1:1 under the header-inline exemption (testing-policy.md) and kept
+//! here, each called where the C calls it. Every error goes through
+//! [`Tokens::add_error`] at the token the C adds it at and in the same order
+//! (the shim's is the exported `cf_adderror`), and `{ ... }` is skipped by
 //! [`Tokens::pass_pair`] (the exported `cf_pass_pair`).
 //!
-//! A block that parses is returned whole; one that hits the end of the text
-//! is `None`, as the C frees it and pushes nothing. Characterized, not
-//! endorsed, and kept (`test_shader_parser_blocks`): a missing `;` in a
-//! sampler state skips to the next `;`, losing the item after it; a stray
-//! token before a struct variable's `;` drops the variable with no error;
-//! a bad block name skips to a `;` past the braces.
+//! An item that parses is returned whole; one that hits the end of the text
+//! is `None`, as the C frees it and pushes nothing. `shader_parse()` returns
+//! whether any error was added, as the C's `!error_data_has_errors`.
+//! Characterized, not endorsed, and kept (`test_shader_parse`): an array
+//! count that is not all digits drops the declaration, and the `-1]` after
+//! it is then read as a declaration of its own; a bad assignment drops the
+//! parameter and leaves the cursor on `=`, which starts the next
+//! declaration; an invalid row count still reads the values and keeps the
+//! parameter. The blocks' own kept oddities are noted in their row and in
+//! `test_shader_parser_blocks`.
 //!
-//! No intentional differences.
+//! Intentional difference: a NULL parser returns false; the C dereferences it.
 
 use core::ffi::CStr;
+
+use crate::effect_parser::{ParamTokens, funcs::check_for_keyword};
+use crate::shader_param_values;
 
 /// `PARSE_SUCCESS` (`util/lexer.h`).
 pub const PARSE_SUCCESS: i32 = 0;
@@ -488,4 +502,453 @@ pub fn parse_struct(t: &mut impl Tokens) -> Option<Struct> {
         return None;
     }
     Some(ss)
+}
+
+/* ---------------------------------------------------------------------- */
+
+/// `enum shader_var_type` (`graphics/shader-parser.h`): `SHADER_VAR_IN` is
+/// the same value as `SHADER_VAR_NONE`.
+pub const SHADER_VAR_NONE: i32 = 0;
+/// See [`SHADER_VAR_NONE`].
+pub const SHADER_VAR_IN: i32 = 0;
+/// `SHADER_VAR_INOUT`.
+pub const SHADER_VAR_INOUT: i32 = 1;
+/// `SHADER_VAR_OUT`.
+pub const SHADER_VAR_OUT: i32 = 2;
+/// `SHADER_VAR_UNIFORM`.
+pub const SHADER_VAR_UNIFORM: i32 = 3;
+/// `SHADER_VAR_CONST`.
+pub const SHADER_VAR_CONST: i32 = 4;
+
+/// `struct shader_var` as the parameter and function parsers fill it: a
+/// parameter of `sp->params`, a parameter of a `shader_func`, or a
+/// variable of a struct.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Var {
+    /// One of the `SHADER_VAR_*` values.
+    pub var_type: i32,
+    pub type_name: Vec<u8>,
+    pub name: Vec<u8>,
+    pub mapping: Option<Vec<u8>>,
+    pub array_count: i32,
+    /// `shader_var_init_param` sets `(size_t)-1`, `shader_var_init` 0.
+    pub gl_sampler_id: usize,
+    /// The bytes `da_push_back_array` pushes: each `int` or `float` value.
+    pub default_val: Vec<u8>,
+}
+
+impl Var {
+    /// `shader_var_init_param`: the variable a top-level `type name` makes,
+    /// uniform or const by its specifiers, with `gl_sampler_id` `(size_t)-1`.
+    #[must_use]
+    pub fn param(type_name: Vec<u8>, name: Vec<u8>, is_uniform: bool, is_const: bool) -> Self {
+        let var_type = if is_uniform {
+            SHADER_VAR_UNIFORM
+        } else if is_const {
+            SHADER_VAR_CONST
+        } else {
+            SHADER_VAR_NONE
+        };
+        Self {
+            var_type,
+            type_name,
+            name,
+            gl_sampler_id: usize::MAX,
+            ..Self::default()
+        }
+    }
+}
+
+/// `struct shader_func` as `sp_parse_function` fills it: `start` at its
+/// `{` and `end` past its `}`, as marks in the parser's token array.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Func<M> {
+    pub name: Vec<u8>,
+    pub return_type: Vec<u8>,
+    pub mapping: Option<Vec<u8>>,
+    pub params: Vec<Var>,
+    pub start: M,
+    pub end: M,
+}
+
+/// `struct shader_parser`'s four arrays, as `shader_parse()` fills them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Shader<M> {
+    pub params: Vec<Var>,
+    pub structs: Vec<Struct>,
+    pub samplers: Vec<Sampler>,
+    pub funcs: Vec<Func<M>>,
+}
+
+/// `is_whitespace` (`util/lexer.h`): the bytes the entry steps over.
+fn is_whitespace(ch: u8) -> bool {
+    matches!(ch, b' ' | b'\r' | b'\t' | b'\n')
+}
+
+/// `sp_check_for_keyword`'s four var-type keywords, in the C's order.
+const VAR_TYPE_KEYWORDS: [(&CStr, i32); 4] = [
+    (c"in", SHADER_VAR_IN),
+    (c"inout", SHADER_VAR_INOUT),
+    (c"out", SHADER_VAR_OUT),
+    (c"uniform", SHADER_VAR_UNIFORM),
+];
+
+/// `sp_parse_func_param`: one parameter of a function, from the `(` or `,`
+/// before it. Its type and name (and mapping, when present) are copies.
+fn parse_func_param(t: &mut impl ParamTokens, var: &mut Var) -> i32 {
+    let mut var_type_keyword = false;
+
+    if !next_valid_token(t) {
+        return PARSE_EOF;
+    }
+
+    for (keyword, var_type) in VAR_TYPE_KEYWORDS {
+        if var_type_keyword {
+            break;
+        }
+        let code = check_for_keyword(t, keyword, &mut var_type_keyword);
+        if code == PARSE_EOF {
+            return PARSE_EOF;
+        } else if var_type_keyword {
+            var.var_type = var_type;
+        }
+    }
+
+    match get_name(t, c"type", Some(c")")) {
+        Ok(type_name) => var.type_name = type_name,
+        Err(code) => return code,
+    }
+    match next_name(t, c"name", Some(c")")) {
+        Ok(name) => var.name = name,
+        Err(code) => return code,
+    }
+
+    if !next_valid_token(t) {
+        return PARSE_EOF;
+    }
+    if token_is(t, c":") {
+        match next_name(t, c"mapping specifier", Some(c")")) {
+            Ok(mapping) => var.mapping = Some(mapping),
+            Err(code) => return code,
+        }
+        if !next_valid_token(t) {
+            return PARSE_EOF;
+        }
+    }
+    PARSE_SUCCESS
+}
+
+/// `cf_peek_valid_token`'s first byte of the next token, with the
+/// cursor put back before the error is added, as in the C.
+fn peek_valid_first_byte(t: &mut impl Tokens) -> Option<u8> {
+    let mark = t.mark();
+    let valid = next_token(t);
+    let first = first_byte(t);
+    t.reset(mark);
+    if !valid {
+        t.add_error(BlockError::UnexpectedEof);
+        return None;
+    }
+    Some(first)
+}
+
+/// `sp_parse_func_params`: the `(...)` list into `func.params`.
+fn parse_func_params<M>(t: &mut impl ParamTokens, func: &mut Func<M>) -> bool {
+    let Some(first) = peek_valid_first_byte(t) else {
+        return false;
+    };
+    if first == b')' {
+        next_token(t);
+        return true;
+    }
+
+    loop {
+        let mut var = Var::default();
+        if !token_is(t, c"(") && !token_is(t, c",") {
+            t.add_error(BlockError::SyntaxError);
+        }
+        let code = parse_func_param(t, &mut var);
+        if code == PARSE_CONTINUE {
+            return true;
+        } else if code == PARSE_EOF {
+            return false;
+        }
+        // The C pushes the var on any other code too; this parser returns
+        // only PARSE_SUCCESS, PARSE_CONTINUE and PARSE_EOF.
+        func.params.push(var);
+        if token_is(t, c")") {
+            return true;
+        }
+    }
+}
+
+/// `sp_parse_function`, from the return type and name the caller copied:
+/// the function `shader_parse()` pushes, or `None` where the C frees it.
+fn parse_function<T: ParamTokens>(
+    t: &mut T,
+    return_type: Vec<u8>,
+    name: Vec<u8>,
+) -> Option<Func<T::Mark>> {
+    let mut func = Func {
+        name,
+        return_type,
+        mapping: None,
+        params: Vec::new(),
+        start: t.mark(),
+        end: t.mark(),
+    };
+    if !parse_func_params(t, &mut func) {
+        return None;
+    }
+    if !next_valid_token(t) {
+        return None;
+    }
+
+    /* if function is mapped to something, for example COLOR */
+    if token_is(t, c":") {
+        func.mapping = Some(next_name(t, c"mapping", Some(c"{")).ok()?);
+        if !next_valid_token(t) {
+            return None;
+        }
+    }
+
+    if !token_is(t, c"{") {
+        t.add_error(BlockError::Expecting(c"{"));
+        return None;
+    }
+    func.start = t.mark();
+    if !t.pass_pair() {
+        return None;
+    }
+    /* it is established that the current token is '}' if we reach this */
+    next_token(t);
+    func.end = t.mark();
+    Some(func)
+}
+
+/// `sp_parse_param_array`: `[count]` into `param.array_count`, then past
+/// the `]`. The count reads the number token's C string with the shader
+/// parser's own rule (it refuses one outside `i32`).
+fn parse_param_array(t: &mut impl ParamTokens, param: &mut Var) -> bool {
+    if !next_valid_token(t) || t.kind() != CFTOKEN_NUM {
+        return false;
+    }
+    let len = t.text().len();
+    let Some(count) = shader_param_values::array_count_by(|i| t.c_str_byte(i), len) else {
+        return false;
+    };
+    param.array_count = count;
+    if next_token_should_be(t, c"]", Some(c";"), None) == PARSE_EOF {
+        return false;
+    }
+    next_valid_token(t)
+}
+
+/// `sp_parse_param_assign_intfloat`: `[-] number`, pushed as an `int` or
+/// `float`. The `-` is stepped over with `cf_next_token`, so a space
+/// after it is allowed and the end of the text adds no error.
+fn parse_param_assign_intfloat(t: &mut impl ParamTokens, param: &mut Var, is_float: bool) -> i32 {
+    let mut is_negative = false;
+    if !next_valid_token(t) {
+        return PARSE_EOF;
+    }
+    if token_is(t, c"-") {
+        is_negative = true;
+        if !next_token(t) {
+            return PARSE_EOF;
+        }
+    }
+    let code = token_is_type(t, CFTOKEN_NUM, c"numeric value", Some(c";"));
+    if code != PARSE_SUCCESS {
+        return code;
+    }
+    if is_float {
+        let f = shader_param_values::float_value_by(
+            |i| t.c_str_byte(i),
+            is_negative,
+            |copy| t.strtod(copy),
+        );
+        param.default_val.extend_from_slice(&f.to_ne_bytes());
+    } else {
+        let i = shader_param_values::int_value_by(|i| t.c_str_byte(i), is_negative);
+        param.default_val.extend_from_slice(&i.to_ne_bytes());
+    }
+    PARSE_SUCCESS
+}
+
+/// `sp_parse_param_assign_float_array`: the `{ v, ... }` of a `float1`,
+/// `float4`, `float3x3`, etc. The row and column counts come straight from
+/// the type's bytes, including the C's errors for digits outside 1..4.
+fn parse_param_assign_float_array(t: &mut impl ParamTokens, param: &mut Var) -> i32 {
+    // The caller checked the first five bytes are "float".
+    let float_type = &param.type_name[5..];
+    let row = float_type.first().copied().unwrap_or(0);
+    if !(b'1'..=b'4').contains(&row) {
+        t.add_error(BlockError::InvalidRowCount);
+    }
+    let mut count = i32::from(row.wrapping_sub(b'0'));
+    if float_type.get(1).copied().unwrap_or(0) == b'x' {
+        let column = float_type.get(2).copied().unwrap_or(0);
+        if !(b'1'..=b'4').contains(&column) {
+            t.add_error(BlockError::InvalidColumnCount);
+        }
+        count *= i32::from(column.wrapping_sub(b'0'));
+    }
+
+    let code = next_token_should_be(t, c"{", Some(c";"), None);
+    if code != PARSE_SUCCESS {
+        return code;
+    }
+    for i in 0..count {
+        let expected = if i + 1 < count { c"," } else { c"}" };
+        let code = parse_param_assign_intfloat(t, param, true);
+        if code != PARSE_SUCCESS {
+            return code;
+        }
+        let code = next_token_should_be(t, expected, Some(c";"), None);
+        if code != PARSE_SUCCESS {
+            return code;
+        }
+    }
+    PARSE_SUCCESS
+}
+
+/// `sp_parse_param_assignment_val`: the type decides which value reader
+/// runs; an unknown type is the one error the C adds.
+fn parse_param_assignment_val(t: &mut impl ParamTokens, param: &mut Var) -> i32 {
+    if param.type_name == b"int" {
+        parse_param_assign_intfloat(t, param, false)
+    } else if param.type_name == b"float" {
+        parse_param_assign_intfloat(t, param, true)
+    } else if param.type_name.starts_with(b"float") {
+        parse_param_assign_float_array(t, param)
+    } else {
+        t.add_invalid_type_error(&param.type_name);
+        PARSE_CONTINUE
+    }
+}
+
+/// `sp_parse_param_assign`: the assignment and the token after it.
+fn parse_param_assign(t: &mut impl ParamTokens, param: &mut Var) -> bool {
+    if parse_param_assignment_val(t, param) != PARSE_SUCCESS {
+        return false;
+    }
+    next_valid_token(t)
+}
+
+/// `sp_parse_param`, from the two names a declaration already read.
+fn parse_param(
+    t: &mut impl ParamTokens,
+    type_name: Vec<u8>,
+    name: Vec<u8>,
+    is_const: bool,
+    is_uniform: bool,
+) -> Option<Var> {
+    let mut param = Var::param(type_name, name, is_uniform, is_const);
+    if token_is(t, c";") {
+        return Some(param);
+    }
+    if token_is(t, c"[") && !parse_param_array(t, &mut param) {
+        return None;
+    }
+    if token_is(t, c"=") && !parse_param_assign(t, &mut param) {
+        return None;
+    }
+    if !token_is(t, c";") {
+        return None;
+    }
+    Some(param)
+}
+
+/// `sp_get_var_specifiers`: the `const` and `uniform` keywords, in that
+/// order, repeating until neither is on the token.
+fn get_var_specifiers(
+    t: &mut impl ParamTokens,
+    is_const: &mut bool,
+    is_uniform: &mut bool,
+) -> bool {
+    loop {
+        let code = check_for_keyword(t, c"const", is_const);
+        if code == PARSE_EOF {
+            return false;
+        } else if code == PARSE_CONTINUE {
+            continue;
+        }
+        let code = check_for_keyword(t, c"uniform", is_uniform);
+        if code == PARSE_EOF {
+            return false;
+        } else if code == PARSE_CONTINUE {
+            continue;
+        }
+        return true;
+    }
+}
+
+/// `sp_report_invalid_func_keyword`, for a specifier a function cannot
+/// have.
+fn report_invalid_func_keyword(t: &mut impl Tokens, name: &'static CStr, val: bool) {
+    if val {
+        t.add_error(BlockError::KeywordWithFunction(name));
+    }
+}
+
+/// `sp_parse_other`: a struct or sampler state was already taken by the
+/// entry; everything else is a declaration or a function.
+fn parse_other<T: ParamTokens>(t: &mut T, out: &mut Shader<T::Mark>) {
+    let mut is_const = false;
+    let mut is_uniform = false;
+    if !get_var_specifiers(t, &mut is_const, &mut is_uniform) {
+        return;
+    }
+    let Ok(type_name) = get_name(t, c"type", Some(c";")) else {
+        return;
+    };
+    let Ok(name) = next_name(t, c"name", Some(c";")) else {
+        return;
+    };
+    if !next_valid_token(t) {
+        return;
+    }
+
+    if token_is(t, c"(") {
+        report_invalid_func_keyword(t, c"const", is_const);
+        report_invalid_func_keyword(t, c"uniform", is_uniform);
+        if let Some(func) = parse_function(t, type_name, name) {
+            out.funcs.push(func);
+        }
+    } else if let Some(param) = parse_param(t, type_name, name, is_const, is_uniform) {
+        out.params.push(param);
+    }
+}
+
+/// `shader_parse()`'s walk of the parser's preprocessed tokens, from the
+/// first to the terminator: structs, sampler states, parameters and
+/// functions. `shader_parse()` itself is the shim, which lexes and
+/// preprocesses the text first.
+pub fn parse<T: ParamTokens>(t: &mut T) -> Shader<T::Mark> {
+    let mut out = Shader {
+        params: Vec::new(),
+        structs: Vec::new(),
+        samplers: Vec::new(),
+        funcs: Vec::new(),
+    };
+    while t.kind() != CFTOKEN_NONE {
+        if token_is(t, c";") || is_whitespace(first_byte(t)) {
+            t.advance();
+        } else if token_is(t, c"struct") {
+            if let Some(st) = parse_struct(t) {
+                out.structs.push(st);
+            }
+        } else if token_is(t, c"sampler_state") {
+            if let Some(ss) = parse_sampler_state(t) {
+                out.samplers.push(ss);
+            }
+        } else if token_is(t, c"{") {
+            t.add_error(BlockError::UnexpectedCodeSegment);
+            t.pass_pair();
+        } else {
+            parse_other(t, &mut out);
+        }
+    }
+    out
 }
