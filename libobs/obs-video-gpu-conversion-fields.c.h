@@ -18,10 +18,10 @@ const struct obs_video_info *obs_video_gpu_conversion_ovi(const struct obs_core_
 	return &mix->ovi;
 }
 
-void obs_video_gpu_conversion_set_conversion(struct obs_core_video_mix *mix, bool needed,
-					     const char *const *techs, float width_i, float height_i);
-void obs_video_gpu_conversion_set_conversion(struct obs_core_video_mix *mix, bool needed,
-					     const char *const *techs, float width_i, float height_i)
+void obs_video_gpu_conversion_set_conversion(struct obs_core_video_mix *mix, bool needed, const char *const *techs,
+					     float width_i, float height_i);
+void obs_video_gpu_conversion_set_conversion(struct obs_core_video_mix *mix, bool needed, const char *const *techs,
+					     float width_i, float height_i)
 {
 	mix->conversion_needed = needed;
 	for (size_t c = 0; c < NUM_CHANNELS; c++)
