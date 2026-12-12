@@ -747,6 +747,34 @@ impl AudioOutput {
 #[cfg(debug_assertions)]
 static STOP_AND_JOIN_BEGINS: AtomicUsize = AtomicUsize::new(0);
 
+/// Debug-build test seam: a `fn(name)` (as `usize`, 0 for none) that
+/// `audio_output_open` calls once the new output's audio thread is running
+/// and before it returns, with the info's name. A test parks the opening
+/// thread there until the first tick has run, to check what that tick sees
+/// of the handle `audio_output_open` hands back (#6652).
+#[cfg(debug_assertions)]
+static OPEN_STARTED_HOOK: AtomicUsize = AtomicUsize::new(0);
+
+#[cfg(debug_assertions)]
+impl AudioOutput {
+    /// Sets the [`OPEN_STARTED_HOOK`] seam (debug builds only).
+    #[doc(hidden)]
+    pub fn set_open_started_hook(hook: Option<fn(*const c_char)>) {
+        OPEN_STARTED_HOOK.store(hook.map_or(0, |f| f as usize), Ordering::SeqCst);
+    }
+
+    /// Runs the seam, if one is set.
+    pub(crate) fn open_started(&self) {
+        let hook = OPEN_STARTED_HOOK.load(Ordering::SeqCst);
+        if hook != 0 {
+            // SAFETY: only `set_open_started_hook` stores a non-zero value,
+            // and it stores a `fn(*const c_char)`.
+            let hook: fn(*const c_char) = unsafe { core::mem::transmute(hook) };
+            hook(self.shared.info.name);
+        }
+    }
+}
+
 impl AudioOutput {
     /// `audio_output_close`'s stop+join half, reached through a raw
     /// pointer only. While the worker — or an in-flight output callback

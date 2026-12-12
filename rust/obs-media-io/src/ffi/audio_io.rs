@@ -166,6 +166,8 @@ crate::platform::with_audio_thread_port! {
         // validity is the caller's per the doc contract above.
         match unsafe { AudioOutput::open(&*info) } {
             Ok(out) => {
+                #[cfg(debug_assertions)]
+                out.open_started();
                 // SAFETY: caller provides a valid out-pointer slot.
                 unsafe { *audio = Box::into_raw(out) as *mut c_void };
                 AUDIO_OUTPUT_SUCCESS

@@ -431,6 +431,96 @@ mod close_overlap {
     }
 }
 
+/// The handle `audio_output_open` hands back is in place before the audio
+/// thread's first tick. libobs opens into `obs->audio.audio`, and its tick
+/// (`audio_callback`) reads the output's rate and channels through that
+/// field, so a tick that ran before the store read NULL: the Linux Tier 2
+/// segfault at the 192 kHz reset, whose 5.3 ms first tick a loaded runner
+/// let through (#6652). Forced order, no sleeps: the debug-build open seam
+/// parks the opening thread, the audio thread already running, until the
+/// first tick has run and recorded what it saw in the caller's slot.
+#[cfg(debug_assertions)]
+mod handle_before_first_tick {
+    use super::*;
+    use obs_media_io::audio_io::AudioOutput;
+    use std::sync::atomic::AtomicPtr;
+
+    const NAME: &core::ffi::CStr = c"t4-handle-first-tick";
+
+    struct Ctx {
+        /// The caller's `audio_t` slot, as `obs->audio.audio` is.
+        slot: *const *mut c_void,
+        /// What the first tick read from the slot.
+        seen: AtomicPtr<c_void>,
+        ticks: AtomicUsize,
+    }
+
+    static CTX: AtomicPtr<Ctx> = AtomicPtr::new(ptr::null_mut());
+
+    unsafe extern "C" fn first_tick_input(
+        param: *mut c_void,
+        _start: u64,
+        end: u64,
+        new_ts: *mut u64,
+        _active: u32,
+        _mixes: *mut audio_output_data,
+    ) -> bool {
+        let ctx = unsafe { &*(param as *const Ctx) };
+        if ctx.ticks.load(Ordering::SeqCst) == 0 {
+            // SAFETY: the test's slot, alive until close; the opening
+            // thread is parked in the seam or has finished writing it.
+            let seen = unsafe { ptr::read_volatile(ctx.slot) };
+            ctx.seen.store(seen, Ordering::SeqCst);
+        }
+        ctx.ticks.fetch_add(1, Ordering::SeqCst);
+        unsafe { *new_ts = end };
+        true
+    }
+
+    /// Parks this test's open until the first tick ran (other tests' opens
+    /// pass straight through).
+    fn wait_for_first_tick(name: *const c_char) {
+        if name != NAME.as_ptr() {
+            return;
+        }
+        let ctx = CTX.load(Ordering::SeqCst);
+        assert!(!ctx.is_null());
+        let deadline = Instant::now() + Duration::from_secs(30);
+        // SAFETY: the test's context, alive until the hook is cleared.
+        while unsafe { &*ctx }.ticks.load(Ordering::SeqCst) == 0 && Instant::now() < deadline {
+            std::thread::yield_now();
+        }
+    }
+
+    #[test]
+    fn handle_stored_before_first_tick() {
+        let mut audio: *mut c_void = ptr::null_mut();
+        let ctx = Box::new(Ctx {
+            slot: &audio,
+            seen: AtomicPtr::new(ptr::null_mut()),
+            ticks: AtomicUsize::new(0),
+        });
+        CTX.store(&*ctx as *const Ctx as *mut Ctx, Ordering::SeqCst);
+        AudioOutput::set_open_started_hook(Some(wait_for_first_tick));
+
+        let mut info = stereo_info(NAME, &*ctx as *const Ctx as *mut c_void);
+        info.input_callback = Some(first_tick_input);
+        let opened = unsafe { audio_output_open(&mut audio, &mut info) };
+        AudioOutput::set_open_started_hook(None);
+        assert_eq!(opened, AUDIO_OUTPUT_SUCCESS);
+        let ticks = ctx.ticks.load(Ordering::SeqCst);
+        let seen = ctx.seen.load(Ordering::SeqCst);
+        unsafe { audio_output_close(audio) };
+        CTX.store(ptr::null_mut(), Ordering::SeqCst);
+
+        assert!(ticks > 0, "the first tick never ran while open was parked");
+        assert_eq!(
+            seen, audio,
+            "the first tick ran before audio_output_open stored the handle"
+        );
+    }
+}
+
 /// Runs `test` (its `module_path!()` path) alone in a child process of this
 /// binary, for checks of process-wide state that a test running in
 /// parallel would disturb. In the child this returns `true` and the caller
