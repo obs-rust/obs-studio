@@ -1,7 +1,7 @@
 //! Tier 1 for `obs_output::output_actual_stop` (#6256): the cases of
 //! `test/cmocka/test_output_actual_stop.c` on a model output, plus the
 //! order of every read and write and the routes after the plugin's stop
-//! (#3739, #3799).
+//! (#3739, #3799), and the one-stop-at-a-time guard (#6491).
 use obs_output::output_actual_stop::{Output, actual_stop};
 use obs_output::output_slots::MAX_OUTPUT_VIDEO_ENCODERS;
 
@@ -45,6 +45,15 @@ enum Call {
     ClearKeyframeTracking,
 }
 
+/// The guard's steps (#6491), logged apart from `calls` so the cases of
+/// the stop itself keep their exact call lists.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Guard {
+    Begin,
+    Defer,
+    End,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Track {
     /// Queued captions.
@@ -83,6 +92,17 @@ struct Model {
     keyframe_groups: usize,
     stop_signals: Vec<i32>,
     calls: Vec<Call>,
+    /// `stop_running`: a stop holds the output.
+    stop_running: bool,
+    /// `stop_forced_pending`: a forced stop came in while one ran.
+    forced_pending: bool,
+    /// Another thread's forced stop comes in during the first plugin stop
+    /// (it finds this one running and marks itself pending).
+    forced_during_stop: bool,
+    /// The stop that held the output ends between a forced stop's failed
+    /// take and its mark.
+    running_ends_before_mark: bool,
+    guard: Vec<Guard>,
 }
 
 impl Model {
@@ -113,6 +133,11 @@ impl Model {
             keyframe_groups: 0,
             stop_signals: Vec::new(),
             calls: Vec::new(),
+            stop_running: false,
+            forced_pending: false,
+            forced_during_stop: false,
+            running_ends_before_mark: false,
+            guard: Vec::new(),
         }
     }
 
@@ -159,6 +184,27 @@ impl Model {
 }
 
 impl Output for Model {
+    fn begin_stop(&mut self) -> bool {
+        self.guard.push(Guard::Begin);
+        !core::mem::replace(&mut self.stop_running, true)
+    }
+    fn defer_forced_stop(&mut self) -> bool {
+        self.guard.push(Guard::Defer);
+        if self.running_ends_before_mark {
+            self.stop_running = false;
+        }
+        self.forced_pending = true;
+        !core::mem::replace(&mut self.stop_running, true)
+    }
+    fn end_stop(&mut self) -> bool {
+        self.guard.push(Guard::End);
+        assert!(self.stop_running, "ended a stop it did not hold");
+        if core::mem::take(&mut self.forced_pending) {
+            return true;
+        }
+        self.stop_running = false;
+        false
+    }
     fn stopping(&mut self) -> bool {
         self.calls.push(Call::Stopping);
         self.stopping
@@ -257,6 +303,10 @@ impl Output for Model {
             self.delay_active,
             self.delay_capturing,
         ));
+        if core::mem::take(&mut self.forced_during_stop) {
+            assert!(self.stop_running, "plugin stop outside the guard");
+            self.forced_pending = true;
+        }
         if self.plugin_stop_code != 0 {
             self.stop_code = self.plugin_stop_code;
         }
@@ -597,4 +647,117 @@ fn reconnect_finish_reads_the_state_the_plugin_left() {
     actual_stop(&mut idle, false, 1);
     assert!(idle.stop_signals.is_empty());
     assert!(idle.stopping);
+}
+
+/// #6491: every stop takes the guard first and releases it last.
+#[test]
+fn a_stop_takes_and_releases_the_guard() {
+    let mut o = Model::new();
+    o.active = true;
+    actual_stop(&mut o, false, 4);
+    assert_eq!(o.guard, [Guard::Begin, Guard::End]);
+    assert_eq!(o.plugin_stops().len(), 1);
+    assert!(!o.stop_running);
+    assert!(!o.forced_pending);
+}
+
+/// #6491: an unforced stop while another runs returns before any step.
+#[test]
+fn unforced_stop_while_one_runs_returns() {
+    let mut o = Model::new().with_tracks().with_keyframe_groups(2);
+    o.active = true;
+    o.stop_running = true;
+    actual_stop(&mut o, false, 4);
+    assert_eq!(o.guard, [Guard::Begin]);
+    assert!(o.calls.is_empty());
+    assert!(o.stop_running);
+    assert!(!o.forced_pending);
+    assert_eq!(o.keyframe_groups, 2);
+}
+
+/// #6491: a forced stop while another runs (an encoder error during a stop)
+/// marks itself pending for that stop and returns before any step.
+#[test]
+fn forced_stop_while_one_runs_is_left_to_it() {
+    let mut o = Model::new().with_tracks().with_keyframe_groups(2);
+    o.active = true;
+    o.stop_running = true;
+    actual_stop(&mut o, true, 0);
+    assert_eq!(o.guard, [Guard::Begin, Guard::Defer]);
+    assert!(o.calls.is_empty());
+    assert!(o.stop_running);
+    assert!(o.forced_pending);
+    assert_eq!(o.keyframe_groups, 2);
+}
+
+/// #6491: a forced stop that came in while a stop ran runs right after it,
+/// forced with timestamp 0, and the guard is released after both.
+#[test]
+fn forced_stop_during_a_stop_runs_next() {
+    let mut o = Model::new().with_keyframe_groups(2);
+    o.active = true;
+    o.data_active = true;
+    o.delivered_packet = true;
+    o.plugin_keeps_active = true;
+    o.forced_during_stop = true;
+    actual_stop(&mut o, false, 7);
+    assert_eq!(o.guard, [Guard::Begin, Guard::End, Guard::End]);
+    let stops: Vec<u64> = o
+        .calls
+        .iter()
+        .filter_map(|c| match c {
+            Call::PluginStop(ts, ..) => Some(*ts),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(stops, [7, 0]);
+    // The second stop is a whole one, after the first's last step.
+    let first_end = o
+        .calls
+        .iter()
+        .position(|c| *c == Call::ClearKeyframeTracking)
+        .unwrap();
+    let second_stop = o
+        .calls
+        .iter()
+        .rposition(|c| matches!(c, Call::PluginStop(0, ..)))
+        .unwrap();
+    assert!(first_end < second_stop);
+    assert_eq!(o.calls[first_end + 1], Call::Stopping);
+    assert_eq!(o.calls.last(), Some(&Call::ClearKeyframeTracking));
+    assert!(!o.stop_running);
+    assert!(!o.forced_pending);
+}
+
+/// #6491: an unforced stop during a forced one is not run again.
+#[test]
+fn unforced_stop_is_never_deferred() {
+    let mut o = Model::new();
+    o.stop_running = true;
+    actual_stop(&mut o, false, 3);
+    assert!(!o.forced_pending);
+    o.stop_running = false;
+    actual_stop(&mut o, false, 3);
+    assert_eq!(o.guard, [Guard::Begin, Guard::Begin, Guard::End]);
+    assert_eq!(o.plugin_stops().len(), 1);
+}
+
+/// #6491: when the running stop ended between a forced stop's failed take
+/// and its mark, the forced stop takes the guard and runs itself.
+#[test]
+fn forced_stop_runs_itself_when_the_other_ended_first() {
+    let mut o = Model::new();
+    o.active = true;
+    o.stop_running = true;
+    o.running_ends_before_mark = true;
+    actual_stop(&mut o, true, 9);
+    assert_eq!(
+        o.guard,
+        [Guard::Begin, Guard::Defer, Guard::End, Guard::End]
+    );
+    let stops: Vec<&Call> = o.plugin_stops();
+    assert_eq!(stops.len(), 1);
+    assert!(matches!(stops[0], Call::PluginStop(0, ..)));
+    assert!(!o.stop_running);
+    assert!(!o.forced_pending);
 }

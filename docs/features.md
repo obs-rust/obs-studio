@@ -2194,6 +2194,12 @@ area.
   reconnect thread still waited, and that thread then restarted the freed
   output, which could crash OBS. *All*, pending merge. Issue
   [#6503](https://github.com/obs-rust/obs-studio/issues/6503).
+- An encoder error while an output is being stopped (a hardware encoder
+  that fails just as you stop recording or streaming) no longer runs the
+  output's stop twice at the same time. Before, both stops freed the same
+  memory, which could crash OBS; now the second stop runs right after the
+  first. *All*, pending merge. Issue
+  [#6491](https://github.com/obs-rust/obs-studio/issues/6491).
 - A plugin or script that asks about an encoder type with no ID (NULL),
   for its name, codec, type, caps, defaults or properties, or that
   registers an encoder type with no ID, no longer crashes OBS once any

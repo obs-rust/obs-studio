@@ -19,6 +19,9 @@ static inline bool delay_capturing(const struct obs_output *output);
 static inline bool data_active(struct obs_output *output);
 static inline void signal_stop(struct obs_output *output);
 
+bool obs_output_actual_stop_entry_begin_stop(obs_output_t *output);
+bool obs_output_actual_stop_entry_defer_forced_stop(obs_output_t *output);
+bool obs_output_actual_stop_entry_end_stop(obs_output_t *output);
 bool obs_output_actual_stop_entry_stopping(const obs_output_t *output);
 void obs_output_actual_stop_entry_unpause(obs_output_t *output);
 void obs_output_actual_stop_entry_reset_stopping(obs_output_t *output);
@@ -44,6 +47,34 @@ void obs_output_actual_stop_entry_clear_starting(obs_output_t *output);
 bool obs_output_actual_stop_entry_has_caption_track(const obs_output_t *output, size_t idx);
 void obs_output_actual_stop_entry_free_captions(obs_output_t *output, size_t idx);
 void obs_output_actual_stop_entry_clear_keyframe_tracking(obs_output_t *output);
+
+/* One stop at a time (#6491): the "stop running" flag and the forced stop
+ * that came in meanwhile, the atomics of the original's guard. */
+bool obs_output_actual_stop_entry_begin_stop(obs_output_t *output)
+{
+	return !os_atomic_exchange_bool(&output->stop_running, true);
+}
+
+bool obs_output_actual_stop_entry_defer_forced_stop(obs_output_t *output)
+{
+	os_atomic_set_bool(&output->stop_forced_pending, true);
+	/* The running stop ended before it saw the mark: run it here. */
+	return !os_atomic_exchange_bool(&output->stop_running, true);
+}
+
+bool obs_output_actual_stop_entry_end_stop(obs_output_t *output)
+{
+	for (;;) {
+		if (os_atomic_exchange_bool(&output->stop_forced_pending, false))
+			return true;
+		os_atomic_set_bool(&output->stop_running, false);
+		if (!os_atomic_load_bool(&output->stop_forced_pending))
+			return false;
+		/* Taken by a later stop: it runs the pending one. */
+		if (os_atomic_exchange_bool(&output->stop_running, true))
+			return false;
+	}
+}
 
 bool obs_output_actual_stop_entry_stopping(const obs_output_t *output)
 {

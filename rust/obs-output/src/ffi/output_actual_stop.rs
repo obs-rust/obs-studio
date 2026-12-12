@@ -8,6 +8,9 @@ use crate::output_actual_stop::{Output, actual_stop};
 use ::core::ffi::c_void;
 
 unsafe extern "C" {
+    fn obs_output_actual_stop_entry_begin_stop(output: *mut c_void) -> bool;
+    fn obs_output_actual_stop_entry_defer_forced_stop(output: *mut c_void) -> bool;
+    fn obs_output_actual_stop_entry_end_stop(output: *mut c_void) -> bool;
     fn obs_output_actual_stop_entry_stopping(output: *const c_void) -> bool;
     fn obs_output_actual_stop_entry_unpause(output: *mut c_void);
     fn obs_output_actual_stop_entry_reset_stopping(output: *mut c_void);
@@ -39,6 +42,20 @@ unsafe extern "C" {
 struct Live(*mut c_void);
 
 impl Output for Live {
+    fn begin_stop(&mut self) -> bool {
+        // SAFETY: the output is the caller's live one; the adapter exchanges
+        // its stop_running atomic.
+        unsafe { obs_output_actual_stop_entry_begin_stop(self.0) }
+    }
+    fn defer_forced_stop(&mut self) -> bool {
+        // SAFETY: as in begin_stop(); the adapter stores and exchanges the
+        // guard's atomics.
+        unsafe { obs_output_actual_stop_entry_defer_forced_stop(self.0) }
+    }
+    fn end_stop(&mut self) -> bool {
+        // SAFETY: as in defer_forced_stop().
+        unsafe { obs_output_actual_stop_entry_end_stop(self.0) }
+    }
     fn stopping(&mut self) -> bool {
         // SAFETY: the output is the caller's live one; the adapter tries its
         // stopping event.
