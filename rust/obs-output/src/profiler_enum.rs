@@ -24,6 +24,7 @@
     clippy::unwrap_used,
     clippy::expect_used,
     clippy::panic,
+    clippy::todo,
     clippy::unimplemented,
     clippy::unreachable
 )]
@@ -112,6 +113,27 @@ pub trait ProfilerList {
 /// Walks the list, as `obs_encoder_profiler_enum()` (`List::Encoders`) or
 /// `obs_output_profiler_enum()` (`List::Outputs`) did.
 pub fn profiler_enum<L: ProfilerList>(entries: &mut L, list: List) {
-    let _ = (entries, list);
-    todo!("#6655 GREEN")
+    entries.lock();
+    let mut entry = entries.first();
+    while let Some(current) = entry {
+        let owner = entries.owner(current);
+        let serial = entries.serial(current);
+        let name = entries.name(current);
+        let plugin = owner.map(|owner| entries.mod_name(owner));
+        let kind = list.kind(entries.kind_word(current));
+        let ns = entries.ns(current);
+        let calls = entries.calls(current);
+        let max_ns = entries.take_max_ns(current);
+        entries.report(&Info {
+            serial,
+            name,
+            plugin,
+            kind,
+            ns,
+            calls,
+            max_ns,
+        });
+        entry = entries.next(current);
+    }
+    entries.unlock();
 }

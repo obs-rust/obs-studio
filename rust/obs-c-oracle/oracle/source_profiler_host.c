@@ -18,7 +18,10 @@
  * reads the same source's async_last_rendered_ts, nor
  * obs_source_get_owner_mod_name, which is Rust in obs-source (#6018) and
  * reads the zeroed source's NULL type ID and owner module through the
- * production adapter that oracle/source_owners.c builds. The C
+ * production adapter that oracle/source_owners.c builds, nor
+ * obs_encoder_profiler_enum and obs_output_profiler_enum, which are Rust in
+ * obs-output (#6655) and walk the empty lists of oracle/profiler_enum.c's
+ * core outside its probes, as these stand-ins did. The C
  * oracle of source-profiler.c (oracle/source_profiler.c) uses its own
  * renamed stand-ins, not these. */
 
@@ -32,18 +35,4 @@ gs_timer_t *gs_timer_create(void)
 gs_timer_range_t *gs_timer_range_create(void)
 {
 	return NULL;
-}
-
-/* No outputs (#6057): cargo test has no output list. */
-void obs_output_profiler_enum(void (*cb)(void *param, const struct obs_output_profiler_info *info), void *param)
-{
-	UNUSED_PARAMETER(cb);
-	UNUSED_PARAMETER(param);
-}
-
-/* No encoders (#6046): cargo test has no encoder list. */
-void obs_encoder_profiler_enum(void (*cb)(void *param, const struct obs_encoder_profiler_info *info), void *param)
-{
-	UNUSED_PARAMETER(cb);
-	UNUSED_PARAMETER(param);
 }
