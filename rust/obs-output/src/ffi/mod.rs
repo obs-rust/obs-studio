@@ -53,6 +53,7 @@ pub mod encoder_stop;
 pub mod encoder_unbind_video;
 pub mod encoder_update;
 pub mod get_video_conversion;
+pub mod info_lookup;
 pub mod output_active;
 pub mod output_actual_start;
 pub mod output_audio;

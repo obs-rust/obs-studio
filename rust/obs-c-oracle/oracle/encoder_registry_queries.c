@@ -1,48 +1,23 @@
-/* Real-header fixture, original lookup and unchanged C query definitions. */
+/* Real-header fixture and unchanged C query definitions. Both sides look
+ * the type up with the Rust find_encoder (#6661), which reads this thread's
+ * encoder registry through the production adapter of oracle/info_lookup.c. */
 #include "libobs/build/libobs.pch.h"
 #include <stddef.h>
 #include <string.h>
 
-struct obs_encoder_info *encoder_registry_original_find(const char *id);
 enum obs_encoder_type oracle_obs_get_encoder_type(const char *id);
 uint32_t oracle_obs_get_encoder_caps(const char *id);
-
-#if defined(_MSC_VER)
-static __declspec(thread) struct obs_core *encoder_registry_core;
-static __declspec(thread) size_t encoder_registry_lookups;
-static __declspec(thread) const char *encoder_registry_last_id;
-#else
-static _Thread_local struct obs_core *encoder_registry_core;
-static _Thread_local size_t encoder_registry_lookups;
-static _Thread_local const char *encoder_registry_last_id;
-#endif
-
-#define obs encoder_registry_core
-#define find_encoder encoder_registry_original_find
-#include "encoder_registry_find.inc"
-#undef find_encoder
-#undef obs
-
-/* Share the real lookup with other encoder fixtures without defining it twice. */
 struct obs_core *oracle_encoder_registry_exchange_core(struct obs_core *core);
-struct obs_core *oracle_encoder_registry_exchange_core(struct obs_core *core)
-{
-	struct obs_core *previous = encoder_registry_core;
-	encoder_registry_core = core;
-	return previous;
-}
+void oracle_encoder_info_lookup_reset(void);
+size_t oracle_encoder_info_lookup_started(void);
 
-/* Instrument, then execute the original lookup; never a placeholder stub. */
-struct obs_encoder_info *find_encoder(const char *id)
-{
-	++encoder_registry_lookups;
-	encoder_registry_last_id = id;
-	return encoder_registry_original_find(id);
-}
-
+/* The original queries look types up with the original find_encoder() (oracle/info_lookup.c). */
+struct obs_encoder_info *oracle_find_encoder(const char *id);
+#define find_encoder oracle_find_encoder
 #define obs_get_encoder_type oracle_obs_get_encoder_type
 #define obs_get_encoder_caps oracle_obs_get_encoder_caps
 #include "libobs/obs-encoder-registry-queries.c.h"
+#undef find_encoder
 #undef obs_get_encoder_type
 #undef obs_get_encoder_caps
 #include "encoder_registry_query_fields.inc"
@@ -73,13 +48,18 @@ bool oracle_encoder_registry_check(const char *const *ids, const int *kinds, con
 	core.encoder_types.capacity = 8;
 	memcpy(before, entries, sizeof(entries));
 	memcpy(&before_core, &core, sizeof(core));
-	encoder_registry_core = &core;
-	encoder_registry_lookups = 0;
+	struct obs_core *previous = oracle_encoder_registry_exchange_core(&core);
+	/* One lookup per query, seen as it reads the registry: a NULL ID reads
+	 * nothing (#6661). The asked ID no longer crosses to the oracle (the Rust
+	 * lookup reads it itself); the answers below are compared with the
+	 * original queries instead. */
+	const size_t lookups = needle ? 1 : 0;
+	oracle_encoder_info_lookup_reset();
 	enum obs_encoder_type type = get_type(needle);
-	bool valid = encoder_registry_lookups == 1 && encoder_registry_last_id == needle;
-	encoder_registry_lookups = 0;
+	bool valid = oracle_encoder_info_lookup_started() == lookups;
+	oracle_encoder_info_lookup_reset();
 	uint32_t bits = get_caps(needle);
-	valid = valid && encoder_registry_lookups == 1 && encoder_registry_last_id == needle;
+	valid = valid && oracle_encoder_info_lookup_started() == lookups;
 	valid = valid && type == oracle_obs_get_encoder_type(needle) && bits == oracle_obs_get_encoder_caps(needle);
 	for (size_t i = 0; i < count; ++i) {
 		struct obs_encoder_registry_query_fields fields = obs_encoder_registry_query_fields(&entries[i]);
@@ -87,7 +67,7 @@ bool oracle_encoder_registry_check(const char *const *ids, const int *kinds, con
 	}
 	valid = valid && memcmp(entries, before, sizeof(entries)) == 0 &&
 		memcmp(&core, &before_core, sizeof(core)) == 0;
-	encoder_registry_core = NULL;
+	oracle_encoder_registry_exchange_core(previous);
 	return valid;
 }
 

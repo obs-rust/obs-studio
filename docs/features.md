@@ -2194,6 +2194,14 @@ area.
   reconnect thread still waited, and that thread then restarted the freed
   output, which could crash OBS. *All*, pending merge. Issue
   [#6503](https://github.com/obs-rust/obs-studio/issues/6503).
+- A plugin or script that asks about an encoder type with no ID (NULL),
+  for its name, codec, type, caps, defaults or properties, or that
+  registers an encoder type with no ID, no longer crashes OBS once any
+  encoder is registered; the type is not found, as with an unknown ID. An
+  encoder or output type a plugin registered with no ID no longer crashes
+  the next lookup of an encoder or output type; it is never found. *All*,
+  pending merge. Issue
+  [#6661](https://github.com/obs-rust/obs-studio/issues/6661).
 
 ### Sources and filters
 
