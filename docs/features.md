@@ -3445,6 +3445,11 @@ area.
   obs-websocket request could pass any string. A string that only starts
   with a UUID no longer finds that source either. *All*, 2026-12-12.
   Issue [#6513](https://github.com/obs-rust/obs-studio/issues/6513).
+- An image source pointed at a `.gif` that is not a GIF, or that ends
+  before its first frame (a cut-off download), no longer hangs the thread
+  that loads it. It now fails with the "possible file corruption" warning,
+  like other broken GIFs. *All*, pending merge. Issue
+  [#6521](https://github.com/obs-rust/obs-studio/issues/6521).
 - `decompress_422()`, exported for plugins, now reads and writes only the
   rows of packed 4:2:2 (UYVY or YUY2) it is given. It read and wrote
   twice each row, so the last rows of a frame ran past the caller's

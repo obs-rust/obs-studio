@@ -23,8 +23,6 @@
 //! - A tick that comes back to the current frame returns false and decodes
 //!   nothing.
 //! - A frame delay of 0 plays for 100 ms.
-//! - Scanning repeats until libnsgif reports success, so a scan error that
-//!   persists does not end the loop.
 
 use core::ffi::CStr;
 
@@ -549,11 +547,16 @@ impl<H: Host> ImageFileEx<H> {
             return self.fail_gif();
         }
 
-        loop {
-            let result = H::gif_scan(gif, size, internal.gif_data);
-            if result == NSGIF_OK {
-                break;
-            }
+        // nsgif_data_scan walks every frame in one call, and scanning the
+        // same data again fails the same way, so one call decides (#6521).
+        if H::gif_scan(gif, size, internal.gif_data) != NSGIF_OK {
+            log_path::<H>(
+                FUNCTION,
+                "Failed to initialize gif '",
+                path,
+                "', possible file corruption",
+            );
+            return self.fail_gif();
         }
 
         H::gif_complete(gif);
