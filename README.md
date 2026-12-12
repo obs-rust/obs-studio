@@ -93,10 +93,6 @@ Take exactly one issue from claim to an open pull request, then stop.
 Stuck? Ask in the Discord linked in the README, or in Discussions.
 ```
 
-<p align="center">
-  <img src="docs/images/obs-rust-demo.gif" alt="OBS-Studio-Rust 1.0 running live with hardware GPU acceleration, scene switching, audio mixer, and recording" width="840">
-</p>
-
 # Install
 
 > [!NOTE]
