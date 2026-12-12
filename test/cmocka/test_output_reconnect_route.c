@@ -15,14 +15,24 @@
  * - an agreed disconnect starts reconnecting (the "reconnect" signal with
  *   the first wait, no "stop"), and a stop while the reconnect thread waits
  *   ends it before any attempt: the thread is joined, reconnecting is
- *   cleared and the output's own stop runs.
+ *   cleared and the output's own stop runs;
+ * - a reconnect waits for the end of the last capture (upstream
+ *   obs-studio#14326). The end of a capture runs on a thread that stops the
+ *   encoders and deactivates the service, and the output counts as active
+ *   until it returns, so obs_output_can_begin_data_capture() refuses a start
+ *   before then. With an encoder slow to stop (an SRT listener whose
+ *   encoding lags) the reconnect, Retry Delay later, came first: the
+ *   output's start was refused, nothing retried, and the output stayed
+ *   "reconnecting" for good. Here the service's deactivate holds the end of
+ *   the capture past a retry delay of 0 s; the restart must still begin.
  *
  * Only counts the settings dialog offers are used (a negative one is an
- * intentional difference of the port, in its parity test). Every signal
- * here runs on the caller's thread. The one wait is for the reconnect
- * thread to mark itself active (reconnect_thread_active, read through
- * obs-internal.h): a stop joins the thread only once it has, so stopping
- * earlier would leave it running against the output.
+ * intentional difference of the port, in its parity test). Outside the
+ * slow-stop case every signal here runs on the caller's thread. The one
+ * wait is for the reconnect thread to mark itself active
+ * (reconnect_thread_active, read through obs-internal.h): a stop joins the
+ * thread only once it has, so stopping earlier would leave it running
+ * against the output.
  *
  * obs_startup() needs a display on Linux, so there the cases skip without
  * one (run under xvfb-run). No video, audio, graphics or network is
@@ -41,6 +51,9 @@
 #include <util/platform.h>
 
 #define OUTPUT_ID "test_output_reconnect_route_output"
+#define SLOW_OUTPUT_ID "test_output_reconnect_route_slow_output"
+#define SERVICE_ID "test_output_reconnect_route_service"
+#define SERVICE_PROTOCOL "TESTRECONNECT"
 #define LONG_DELAY_SEC 60
 #define WAIT_MS 10000
 
@@ -125,6 +138,75 @@ static bool reconnect_cb(void *param, obs_output_t *out, int code)
 	return rec.cb_answer;
 }
 
+/* The output of the slow-stop case: a stream whose start, as
+ * ffmpeg_mpegts_start() does, begins only when
+ * obs_output_can_begin_data_capture() agrees. */
+static struct {
+	os_event_t *deactivating;
+	os_event_t *release;
+	volatile long starts;
+	volatile long refused;
+	volatile long begun;
+} slow;
+
+static void *slow_output_create(obs_data_t *settings, obs_output_t *out)
+{
+	UNUSED_PARAMETER(settings);
+	return out;
+}
+
+static bool slow_output_start(void *data)
+{
+	obs_output_t *out = data;
+	os_atomic_inc_long(&slow.starts);
+	if (!obs_output_can_begin_data_capture(out, 0)) {
+		os_atomic_inc_long(&slow.refused);
+		return false;
+	}
+	if (!obs_output_begin_data_capture(out, 0))
+		return false;
+	os_atomic_inc_long(&slow.begun);
+	return true;
+}
+
+static void slow_output_stop(void *data, uint64_t ts)
+{
+	UNUSED_PARAMETER(ts);
+	obs_output_end_data_capture(data);
+}
+
+static const char *service_name(void *unused)
+{
+	UNUSED_PARAMETER(unused);
+	return "output reconnect route test service";
+}
+
+static void *service_create(obs_data_t *settings, obs_service_t *service)
+{
+	UNUSED_PARAMETER(settings);
+	return service;
+}
+
+static void service_destroy(void *data)
+{
+	UNUSED_PARAMETER(data);
+}
+
+static const char *service_protocol(void *data)
+{
+	UNUSED_PARAMETER(data);
+	return SERVICE_PROTOCOL;
+}
+
+/* Runs on the end-capture thread: holds the end of the capture until the
+ * case lets it go, as an encoder slow to stop does. */
+static void service_deactivate(void *data)
+{
+	UNUSED_PARAMETER(data);
+	os_event_signal(slow.deactivating);
+	os_event_timedwait(slow.release, WAIT_MS);
+}
+
 /* Keep warnings and errors only. */
 static void log_handler(int lvl, const char *msg, va_list args, void *p)
 {
@@ -155,6 +237,28 @@ static int group_setup(void **state)
 		.raw_audio = output_raw_audio,
 	};
 	obs_register_output(&info);
+
+	struct obs_output_info slow_info = {
+		.id = SLOW_OUTPUT_ID,
+		.flags = OBS_OUTPUT_SERVICE,
+		.protocols = SERVICE_PROTOCOL,
+		.get_name = output_name,
+		.create = slow_output_create,
+		.destroy = output_destroy,
+		.start = slow_output_start,
+		.stop = slow_output_stop,
+	};
+	obs_register_output(&slow_info);
+
+	struct obs_service_info service_info = {
+		.id = SERVICE_ID,
+		.get_name = service_name,
+		.create = service_create,
+		.destroy = service_destroy,
+		.deactivate = service_deactivate,
+		.get_protocol = service_protocol,
+	};
+	obs_register_service(&service_info);
 	obs_up = true;
 	return 0;
 }
@@ -321,6 +425,66 @@ static void a_stop_while_reconnecting_ends_it(void **state)
 	assert_int_equal(rec.cb_code, OBS_OUTPUT_SUCCESS);
 }
 
+static void a_reconnect_waits_for_the_capture_to_end(void **state)
+{
+	UNUSED_PARAMETER(state);
+	if (!obs_up)
+		skip();
+
+	memset(&slow, 0, sizeof(slow));
+	assert_int_equal(os_event_init(&slow.deactivating, OS_EVENT_TYPE_MANUAL), 0);
+	assert_int_equal(os_event_init(&slow.release, OS_EVENT_TYPE_MANUAL), 0);
+	obs_service_t *service = obs_service_create(SERVICE_ID, "reconnect route test service", NULL, NULL);
+	assert_non_null(service);
+	obs_output_t *out = obs_output_create(SLOW_OUTPUT_ID, "reconnect route slow output", NULL, NULL);
+	assert_non_null(out);
+	obs_output_set_service(out, service);
+	/* Reconnect at once: the end of the capture is still held. */
+	obs_output_set_reconnect_settings(out, 20, 0);
+
+	assert_true(obs_output_start(out));
+	assert_int_equal(slow.begun, 1);
+
+	/* The connection breaks: the capture ends on its thread, which waits
+	 * in the service's deactivate, and the reconnect thread starts. */
+	obs_output_signal_stop(out, OBS_OUTPUT_DISCONNECTED);
+	assert_int_equal(os_event_timedwait(slow.deactivating, WAIT_MS), 0);
+	assert_true(obs_output_reconnecting(out));
+
+	/* Time for a reconnect that does not wait to try, and be refused. */
+	os_sleep_ms(200);
+	os_event_signal(slow.release);
+
+	for (int ms = 0;
+	     ms < WAIT_MS && os_atomic_load_long(&slow.begun) < 2 && os_atomic_load_long(&slow.refused) == 0; ms++)
+		os_sleep_ms(1);
+	/* The thread of a refused restart still returns: let it. */
+	for (int ms = 0; ms < WAIT_MS && out->reconnect_thread_active; ms++)
+		os_sleep_ms(1);
+
+	long starts = os_atomic_load_long(&slow.starts);
+	long refused = os_atomic_load_long(&slow.refused);
+	long begun = os_atomic_load_long(&slow.begun);
+	bool still_reconnecting = obs_output_reconnecting(out);
+	bool active = obs_output_active(out);
+	fprintf(stderr, "starts %ld, refused %ld, begun %ld, reconnecting %d\n", starts, refused, begun,
+		still_reconnecting);
+
+	/* Stopped and freed before the checks, so a failure leaves nothing
+	 * running into the next case. */
+	obs_output_force_stop(out);
+	obs_output_release(out);
+	obs_service_release(service);
+	os_event_destroy(slow.deactivating);
+	os_event_destroy(slow.release);
+
+	assert_int_equal(refused, 0);
+	assert_int_equal(starts, 2);
+	assert_int_equal(begun, 2);
+	assert_false(still_reconnecting);
+	assert_true(active);
+}
+
 int main(void)
 {
 	const struct CMUnitTest tests[] = {
@@ -329,6 +493,7 @@ int main(void)
 		cmocka_unit_test_setup_teardown(an_error_asks_the_callback_and_stops, setup, teardown),
 		cmocka_unit_test_setup_teardown(a_clean_stop_asks_the_callback_and_stops, setup, teardown),
 		cmocka_unit_test_setup_teardown(a_stop_while_reconnecting_ends_it, setup, teardown),
+		cmocka_unit_test_setup_teardown(a_reconnect_waits_for_the_capture_to_end, setup, teardown),
 	};
 	return cmocka_run_group_tests(tests, group_setup, group_teardown);
 }
