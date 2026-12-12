@@ -1,0 +1,34 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_encoder_pause_check": {
+      "sources": [
+        "test/cmocka/test_encoder_pause_check.c",
+        "libobs/obs-encoder-pause-check.c.h",
+        "libobs/obs-encoder-pause.c.h"
+      ],
+      "definitions": [
+        "pthread_mutex_lock=pause_check_record_lock",
+        "pthread_mutex_unlock=pause_check_record_unlock"
+      ],
+      "libraries": [
+        "OBS::libobs",
+        "OBS::caption",
+        "Uthash::Uthash",
+        "OBS::native-test-cmocka",
+        {
+          "name": "OBS::w32-pthreads",
+          "requires": "OS_WINDOWS"
+        }
+      ]
+    }
+  },
+  "tests": {
+    "test_encoder_pause_check": {
+      "target": "test_encoder_pause_check",
+      "command": [
+        "${target}"
+      ]
+    }
+  }
+}
