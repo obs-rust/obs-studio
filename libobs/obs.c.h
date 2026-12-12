@@ -795,26 +795,30 @@ static void proc_source_profiler_run_results(void *data, calldata_t *cd)
 	bfree(json);
 }
 
-/* How many obs_load_sources() calls are creating their sources. */
-static volatile long sources_loading;
+/* How many obs_load_sources() calls this thread is inside. Per thread: a
+ * load creates its sources on its caller's thread, so a source created on
+ * another thread meanwhile (obs-websocket CreateInput) is not part of it
+ * (#6676). */
+static THREAD_LOCAL long sources_loading;
 
 void obs_sources_loading_enter(void)
 {
-	os_atomic_inc_long(&sources_loading);
+	sources_loading++;
 }
 
 void obs_sources_loading_exit(void)
 {
-	os_atomic_dec_long(&sources_loading);
+	sources_loading--;
 }
 
 /* "void sources_loading(out bool loading)": true while obs_load_sources() is
- * creating its sources. An Image source decodes its picture in the
- * background only then; one created at runtime decodes at once (#6084). */
+ * creating its sources on the calling thread. An Image source decodes its
+ * picture in the background only then; one created at runtime decodes at
+ * once (#6084). */
 static void proc_sources_loading(void *data, calldata_t *cd)
 {
 	UNUSED_PARAMETER(data);
-	calldata_set_bool(cd, "loading", os_atomic_load_long(&sources_loading) > 0);
+	calldata_set_bool(cd, "loading", sources_loading > 0);
 }
 
 static void add_source_profiler_procs(proc_handler_t *procs)
