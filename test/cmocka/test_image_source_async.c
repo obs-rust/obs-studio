@@ -1,12 +1,16 @@
-/* A scene's Image source decodes its picture on its own thread, so loading
- * a scene collection does not wait for every picture (seven
+/* A scene's Image source decodes its picture on its own thread while a
+ * scene collection loads, so loading does not wait for every picture (seven
  * Image sources held the window back 570 ms on an i7-8700K).
  *
- * obs_source_create() of a public Image source returns before a large
- * picture is decoded and reports 0x0 until then; the size and the texture
- * follow within a few ticks. A slideshow's slides are private sources and
- * still have their size as soon as they exist. Releasing a source while its
- * picture is still decoding must wait for the decode and not crash.
+ * A public Image source that obs_load_sources() creates returns before a
+ * large picture is decoded and reports 0x0 until then; the size and the
+ * texture follow within a few ticks. libobs says a load is running through
+ * the core proc "sources_loading". An Image source created at runtime
+ * (obs-websocket CreateInput, the Add Source dialog) decodes at create, so
+ * its size and a screenshot are there at once (#6084). A slideshow's slides
+ * are private sources and still have their size as soon as they exist.
+ * Releasing a source while its picture is still decoding must wait for the
+ * decode and not crash.
  *
  * The test loads the real image-source module with core video running and
  * generates one 4096x4096 PNG (64 MiB once decoded, far more than the
@@ -129,6 +133,43 @@ static obs_source_t *create_image(const char *name, bool private_source)
 	return source;
 }
 
+static void keep_loaded(void *private_data, obs_source_t *source)
+{
+	obs_source_t **loaded = private_data;
+	*loaded = obs_source_get_ref(source);
+}
+
+/* The way a scene collection loads it: through obs_load_sources(). */
+static obs_source_t *load_image(const char *name)
+{
+	obs_data_t *settings = obs_data_create();
+	obs_data_set_string(settings, "file", pic_path);
+	obs_data_t *data = obs_data_create();
+	obs_data_set_string(data, "id", "image_source");
+	obs_data_set_string(data, "name", name);
+	obs_data_set_obj(data, "settings", settings);
+	obs_data_array_t *array = obs_data_array_create();
+	obs_data_array_push_back(array, data);
+
+	obs_source_t *source = NULL;
+	obs_load_sources(array, keep_loaded, &source);
+
+	obs_data_array_release(array);
+	obs_data_release(data);
+	obs_data_release(settings);
+	assert_non_null(source);
+	return source;
+}
+
+static bool sources_loading(bool *loading)
+{
+	calldata_t cd = {0};
+	bool found = proc_handler_call(obs_get_proc_handler(), "sources_loading", &cd);
+	*loading = calldata_bool(&cd, "loading");
+	calldata_free(&cd);
+	return found;
+}
+
 static bool wait_for_size(obs_source_t *source)
 {
 	for (int i = 0; i < 500; i++) {
@@ -139,7 +180,7 @@ static bool wait_for_size(obs_source_t *source)
 	return false;
 }
 
-/* create returns before the picture is decoded; the size follows. */
+/* A load returns before the picture is decoded; the size follows. */
 static void scene_image_decodes_in_background(void **state)
 {
 	(void)state;
@@ -147,11 +188,11 @@ static void scene_image_decodes_in_background(void **state)
 		skip();
 
 	uint64_t start = os_gettime_ns();
-	obs_source_t *source = create_image("scene image", false);
-	uint64_t create_ns = os_gettime_ns() - start;
+	obs_source_t *source = load_image("scene image");
+	uint64_t load_ns = os_gettime_ns() - start;
 	uint32_t cx = obs_source_get_width(source);
 	uint32_t cy = obs_source_get_height(source);
-	printf("create took %.1f ms, size right after create %ux%u\n", (double)create_ns / 1e6, cx, cy);
+	printf("load took %.1f ms, size right after load %ux%u\n", (double)load_ns / 1e6, cx, cy);
 
 	assert_int_equal(cx, 0);
 	assert_int_equal(cy, 0);
@@ -165,6 +206,34 @@ static void scene_image_decodes_in_background(void **state)
 
 	obs_set_output_source(0, NULL);
 	obs_source_release(source);
+}
+
+/* Created at runtime (CreateInput, Add Source): the size is there at once,
+ * and so is the picture for a screenshot (#6084). */
+static void runtime_image_decodes_at_create(void **state)
+{
+	(void)state;
+	if (!obs_up)
+		skip();
+
+	uint64_t start = os_gettime_ns();
+	obs_source_t *source = create_image("runtime image", false);
+	printf("create took %.1f ms\n", (double)(os_gettime_ns() - start) / 1e6);
+	assert_int_equal(obs_source_get_width(source), SIDE);
+	assert_int_equal(obs_source_get_height(source), PIC_CY);
+	obs_source_release(source);
+}
+
+/* The core proc says no load is running, outside obs_load_sources(). */
+static void sources_loading_false_outside_a_load(void **state)
+{
+	(void)state;
+	if (!obs_up)
+		skip();
+
+	bool loading = true;
+	assert_true(sources_loading(&loading));
+	assert_false(loading);
 }
 
 /* A slideshow's slide (a private source) has its size as soon as it exists. */
@@ -188,21 +257,21 @@ static void release_while_decoding(void **state)
 		skip();
 
 	for (int i = 0; i < 3; i++) {
-		obs_source_t *source = create_image("released image", false);
+		obs_source_t *source = load_image("released image");
 		obs_source_release(source);
 	}
 	/* sources are destroyed off the caller's thread */
 	os_sleep_ms(1000);
 }
 
-/* Changing the file restarts the decode; the new size arrives. */
+/* Changing the file mid-decode waits for the decode; the new size arrives. */
 static void update_while_decoding(void **state)
 {
 	(void)state;
 	if (!obs_up)
 		skip();
 
-	obs_source_t *source = create_image("updated image", false);
+	obs_source_t *source = load_image("updated image");
 	obs_set_output_source(0, source);
 
 	obs_data_t *settings = obs_data_create();
@@ -289,6 +358,8 @@ int main(void)
 {
 	const struct CMUnitTest tests[] = {
 		cmocka_unit_test(scene_image_decodes_in_background),
+		cmocka_unit_test(runtime_image_decodes_at_create),
+		cmocka_unit_test(sources_loading_false_outside_a_load),
 		cmocka_unit_test(private_image_decodes_at_create),
 		cmocka_unit_test(release_while_decoding),
 		cmocka_unit_test(update_while_decoding),
