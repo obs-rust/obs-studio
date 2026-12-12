@@ -2,7 +2,8 @@
 //! `test/cmocka/test_output_actual_stop.c` on a model output, plus the
 //! order of every read and write and the routes after the plugin's stop
 //! (#3739, #3799), and the one-stop-at-a-time guard (#6491), whose pending
-//! forced stop is dropped once the stop before it finished (#6678).
+//! forced stop is dropped once the stop before it finished (#6678), but not
+//! while the output is still active (#6682).
 use obs_output::output_actual_stop::{Output, actual_stop};
 use obs_output::output_slots::MAX_OUTPUT_VIDEO_ENCODERS;
 
@@ -787,7 +788,7 @@ fn forced_stop_after_a_finished_stop_is_dropped() {
         .count();
     assert_eq!(resets, 1);
     assert!(!o.stopping);
-    assert_eq!(o.calls.last(), Some(&Call::Stopping));
+    assert!(o.calls.ends_with(&[Call::Stopping, Call::Active]));
     assert!(!o.stop_running);
     assert!(!o.forced_pending);
 }
@@ -797,7 +798,6 @@ fn forced_stop_after_a_finished_stop_is_dropped() {
 #[test]
 fn forced_stop_drops_itself_when_the_other_finished_first() {
     let mut o = Model::new();
-    o.active = true;
     o.stop_running = true;
     o.running_ends_before_mark = true;
     actual_stop(&mut o, true, 9);
@@ -806,7 +806,7 @@ fn forced_stop_drops_itself_when_the_other_finished_first() {
         [Guard::Begin, Guard::Defer, Guard::End, Guard::End]
     );
     assert!(o.plugin_stops().is_empty());
-    assert_eq!(o.calls, [Call::Stopping]);
+    assert_eq!(o.calls, [Call::Stopping, Call::Active]);
     assert!(!o.stop_running);
     assert!(!o.forced_pending);
 }
