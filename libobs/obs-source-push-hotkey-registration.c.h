@@ -17,3 +17,13 @@ static void obs_source_hotkey_push_to_talk(void *data, obs_hotkey_id id, obs_hot
 					obs_source_push_hotkey_append, obs_source_push_hotkey_unlock,
 					obs_source_push_hotkey_store);
 }
+
+/* obs-source.c.h's hidden getter (no EXPORT) for this file's callbacks, so
+ * obs_source_init_audio_hotkeys() and its fields adapter pick one by name.
+ * Moved here from obs-source.c.h, which only the C reference compiles
+ * now. */
+obs_hotkey_func obs_source_audio_hotkeys_push_func(bool talk);
+obs_hotkey_func obs_source_audio_hotkeys_push_func(bool talk)
+{
+	return talk ? obs_source_hotkey_push_to_talk : obs_source_hotkey_push_to_mute;
+}

@@ -17,45 +17,26 @@
 
 #include "libobs/build/libobs.pch.h"
 
-#define get_weak(source) ((obs_weak_source_t *)source->context.control)
-
-static inline bool data_valid(const struct obs_source *source, const char *f)
-{
-	return obs_source_valid(source, f) && source->context.data;
-}
-
-static inline bool deinterlacing_enabled(const struct obs_source *source)
-{
-	return source->deinterlace_mode != OBS_DEINTERLACE_MODE_DISABLE;
-}
+/* Every function of obs-source.c.h is in Rust now: its pieces moved to their
+ * own files over the years (the comments below say where), and the last
+ * four followed in the obs-source crate (#5605 and the issue that closed
+ * this file): obs_source_get_filter_by_name() (filter_by_name),
+ * set_filter_index() and obs_source_filter_set_index()
+ * (filter_set_order::set_index), the two hidden draws of
+ * obs_source_skip_video_filter() (ffi::source_skip_video_filter), and the
+ * audio hotkey selectors, which moved to the files that define the
+ * callbacks they select.
+ *
+ * What stays: the declarations the rest of the unity group reads, and the
+ * checks below, which compare the constants the ported units decide by
+ * against the ones they were ported from. Only the C reference compiles
+ * this file now, so nothing here may be defined for the hybrid libobs. */
 
 /* get_source_info2(), the versioned source type lookup, and the hidden
  * export obs_enable_source_type() are in obs-source-info-versioned.c.h
  * (#6014). */
 
-static inline bool is_composite_source(const struct obs_source *source)
-{
-	return source->info.output_flags & OBS_SOURCE_COMPOSITE;
-}
-
 extern char *find_libobs_data_file(const char *file);
-
-/* The hotkey callbacks obs_source_init_audio_hotkeys() registers
- * (obs-source-audio-hotkeys.c.h), static in the registration files of this
- * group. Hidden: no EXPORT. */
-obs_hotkey_active_func obs_source_audio_hotkeys_pair_func(bool monitor, bool on);
-obs_hotkey_active_func obs_source_audio_hotkeys_pair_func(bool monitor, bool on)
-{
-	if (monitor)
-		return on ? obs_source_hotkey_monitor_on : obs_source_hotkey_monitor_off;
-	return on ? obs_source_hotkey_mute : obs_source_hotkey_unmute;
-}
-
-obs_hotkey_func obs_source_audio_hotkeys_push_func(bool talk);
-obs_hotkey_func obs_source_audio_hotkeys_push_func(bool talk)
-{
-	return talk ? obs_source_hotkey_push_to_talk : obs_source_hotkey_push_to_mute;
-}
 
 /* The public source constructors are in obs-source-public-constructors.c.h
  * (#6010). */
@@ -121,12 +102,12 @@ _Static_assert(sizeof(enum obs_monitoring_type) == sizeof(int), "enum obs_monito
  * upload_raw_frame(), select_conversion_technique(), need_linear_output()
  * and set_eparam() steps are in obs-source-async-textures.c.h (#5948). */
 
-/* obs_source_update_async_video(), run by source_render_video() below, and
- * its check_to_swap_bgrx_bgra() and recreate_async_texture() steps are in
+/* obs_source_update_async_video(), run by source_render_video(), and its
+ * check_to_swap_bgrx_bgra() and recreate_async_texture() steps are in
  * obs-source-async-update.c.h (#5938); no EXPORT. */
 void obs_source_update_async_video(obs_source_t *source);
 
-/* obs_source_render_async_video(), drawn by source_render_video() below and
+/* obs_source_render_async_video(), drawn by source_render_video() and
  * obs_source_skip_video_filter(), and its rotate_async_video() and
  * obs_source_draw_texture() steps are in obs-source-async-render.c.h
  * (#5941); no EXPORT. */
@@ -169,36 +150,10 @@ _Static_assert(OBS_SOURCE_FILTER_CHAIN_MOVE_TOP == OBS_ORDER_MOVE_TOP, "OBS_ORDE
 _Static_assert(OBS_SOURCE_FILTER_CHAIN_MOVE_BOTTOM == OBS_ORDER_MOVE_BOTTOM, "OBS_ORDER_MOVE_BOTTOM");
 
 /* reorder_filter_targets() (obs-internal.h, no EXPORT) is in
- * obs-source-reorder-filter-targets.c.h (#6021). */
-
-static bool set_filter_index(obs_source_t *source, obs_source_t *filter, size_t index)
-{
-	size_t idx = da_find(source->filters, &filter, 0);
-	if (idx == DARRAY_INVALID)
-		return false;
-
-	da_move_item(source->filters, idx, index);
-	reorder_filter_targets(source);
-
-	return true;
-}
-
-void obs_source_filter_set_index(obs_source_t *source, obs_source_t *filter, size_t index)
-{
-	bool success;
-
-	if (!obs_source_valid(source, "obs_source_filter_set_index"))
-		return;
-	if (!obs_ptr_valid(filter, "obs_source_filter_set_index"))
-		return;
-
-	pthread_mutex_lock(&source->filter_mutex);
-	success = set_filter_index(source, filter, index);
-	pthread_mutex_unlock(&source->filter_mutex);
-
-	if (success)
-		obs_source_dosignal(source, NULL, "reorder_filters");
-}
+ * obs-source-reorder-filter-targets.c.h (#6021). set_filter_index() and
+ * obs_source_filter_set_index() are in the obs-source crate
+ * (filter_set_order::set_index), over the same field adapters as the
+ * set-order move beside them. */
 
 /* cache_video() and free_async_cache() (obs-internal.h, no EXPORT), with
  * clean_cache() and the async_cache_key() and async_frame_key() helpers, are
@@ -222,19 +177,9 @@ _Static_assert(sizeof(enum speaker_layout) == sizeof(int), "enum speaker_layout 
 /* obs-source-async-pacing.c decides with the same threshold */
 _Static_assert(OBS_SOURCE_ASYNC_PACING_MAX_TS_VAR == MAX_TS_VAR, "MAX_TS_VAR");
 
-/* The static draws obs_source_skip_video_filter() makes
- * (obs-source-skip-video-filter.c.h). Hidden: no EXPORT. */
-void obs_source_skip_video_filter_main_render(obs_source_t *source);
-void obs_source_skip_video_filter_main_render(obs_source_t *source)
-{
-	obs_source_video_render_main_render(source);
-}
-
-void obs_source_skip_video_filter_async_video(obs_source_t *source);
-void obs_source_skip_video_filter_async_video(obs_source_t *source)
-{
-	obs_source_render_async_video(source);
-}
+/* The static draws obs_source_skip_video_filter() makes are in the
+ * obs-source crate (ffi::source_skip_video_filter), under the same hidden
+ * names in rust-hidden.d. */
 
 _Static_assert(OBS_SOURCE_MONITORING_AUDIO == OBS_SOURCE_AUDIO, "OBS_SOURCE_AUDIO");
 _Static_assert(OBS_SOURCE_MONITORING_TYPE_NONE == OBS_MONITORING_TYPE_NONE, "OBS_MONITORING_TYPE_NONE");
@@ -244,36 +189,12 @@ _Static_assert(OBS_SOURCE_MONITORING_TYPE_MONITOR_AND_OUTPUT == OBS_MONITORING_T
 	       "OBS_MONITORING_TYPE_MONITOR_AND_OUTPUT");
 _Static_assert(sizeof(enum obs_monitoring_type) == sizeof(int), "enum obs_monitoring_type is passed as int");
 
-obs_source_t *obs_source_get_filter_by_name(obs_source_t *source, const char *name)
-{
-	obs_source_t *filter = NULL;
-
-	if (!obs_source_valid(source, "obs_source_get_filter_by_name"))
-		return NULL;
-	if (!obs_ptr_valid(name, "obs_source_get_filter_by_name"))
-		return NULL;
-
-	pthread_mutex_lock(&source->filter_mutex);
-
-	for (size_t i = 0; i < source->filters.num; i++) {
-		struct obs_source *cur_filter = source->filters.array[i];
-		if (strcmp(cur_filter->context.name, name) == 0) {
-			filter = obs_source_get_ref(cur_filter);
-			break;
-		}
-	}
-
-	pthread_mutex_unlock(&source->filter_mutex);
-
-	return filter;
-}
+/* obs_source_get_filter_by_name() is in the obs-source crate
+ * (filter_by_name), beside obs_source_enum_filters() in enum_filters. */
 
 _Static_assert(OBS_SOURCE_MEDIA_CONTROLLABLE == OBS_SOURCE_CONTROLLABLE_MEDIA, "OBS_SOURCE_CONTROLLABLE_MEDIA");
 _Static_assert(OBS_SOURCE_MEDIA_STATE_NONE == OBS_MEDIA_STATE_NONE, "OBS_MEDIA_STATE_NONE");
 _Static_assert(sizeof(enum obs_media_state) == sizeof(int), "enum obs_media_state is passed as int");
-
-/* File-local macros: keep them out of the next source of a unity build. */
-#undef get_weak
 
 /* File-local macros (BUILD.md): out of the next file in the unity group. */
 #undef MAX_BUF_SIZE
