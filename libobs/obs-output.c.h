@@ -1284,13 +1284,31 @@ static void *shutdown_unstarted_encoders_thread(void *data)
 _Static_assert(OBS_OUTPUT_RECONNECT_SUCCESS == OBS_OUTPUT_SUCCESS, "OBS_OUTPUT_SUCCESS");
 _Static_assert(OBS_OUTPUT_RECONNECT_DISCONNECTED == OBS_OUTPUT_DISCONNECTED, "OBS_OUTPUT_DISCONNECTED");
 
+/* The capture the failure ended still ends on its own thread, which stops
+ * the encoders and deactivates the service; the output counts as active
+ * until that thread returns, so obs_output_can_begin_data_capture() refuses
+ * the output's start before then, and nothing would try again: the output
+ * stayed reconnecting for good when its encoders took longer to stop than
+ * the retry delay (upstream obs-studio#14326). Wait for it, a step at a time
+ * so that a stop (which signals the event, then joins this thread) is not
+ * held up. False when the output is stopped meanwhile. */
+static bool reconnect_wait_capture_end(struct obs_output *output)
+{
+	while (data_capture_ending(output)) {
+		if (os_event_timedwait(output->reconnect_stop_event, 10) != ETIMEDOUT)
+			return false;
+	}
+	return true;
+}
+
 static void *reconnect_thread(void *param)
 {
 	struct obs_output *output = param;
 
 	output->reconnect_thread_active = true;
 
-	if (os_event_timedwait(output->reconnect_stop_event, output->reconnect_retry_cur_msec) == ETIMEDOUT)
+	if (os_event_timedwait(output->reconnect_stop_event, output->reconnect_retry_cur_msec) == ETIMEDOUT &&
+	    reconnect_wait_capture_end(output))
 		obs_output_actual_start(output);
 
 	if (os_event_try(output->reconnect_stop_event) == EAGAIN)
