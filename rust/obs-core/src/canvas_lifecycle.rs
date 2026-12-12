@@ -14,10 +14,12 @@
 //! frees exactly what the C freed.
 //!
 //! [`destroy`] signals `canvas_destroy` (local `destroy`), clears the mix,
-//! reads the source list, empties it, and walks the entries taken before the
-//! clear: the next entry is read first, a source still waiting on the
-//! canvas's mutex is handed to the core's source mutex, and a scene on a
-//! [`canvas_rules::holds_scenes`] canvas is released. Then the UUID and, for
+//! reads the source list, empties it, and walks every entry taken before the
+//! clear: a source still waiting on the canvas's mutex is handed to the
+//! core's source mutex, and a scene on a [`canvas_rules::holds_scenes`]
+//! canvas is collected. Only after the walk are the collected scenes
+//! released, in list order, because a scene's release can free a later
+//! entry its item owned (#6439). Then the UUID and, for
 //! a public canvas, the name leave their tables, the destroy is logged, and
 //! the mutex, context, view and allocation are freed, in that order.
 //!
@@ -42,7 +44,10 @@
 //! the log stay C, reached one access at a time through [`Host`]. The struct
 //! layout is never mirrored here.
 //!
-//! No intentional differences from C.
+//! One intentional difference from C: the C walk released each scene before
+//! reading the next entry, which read freed memory when a scene's release
+//! freed a listed group (#6439). The scenes released and their order are
+//! unchanged.
 
 #![deny(
     clippy::arithmetic_side_effects,
@@ -290,9 +295,14 @@ pub fn destroy<H: Host>(host: &mut H, canvas: H::Canvas) {
     let mut source = host.source_head(canvas);
     host.hash_clear_sources(canvas);
 
+    // Walk the whole list before releasing anything. Releasing a scene drops
+    // its items, and the last reference to a listed group (or any source an
+    // item alone kept) can be freed on the destruction task thread before
+    // the walk reaches it, so no entry may be read after a release (#6439).
+    let holds_scenes = crate::canvas_rules::holds_scenes(host.flags(canvas));
+    let mut scenes = Vec::new();
     while let Some(current) = source {
-        // The release can free the source; take the next one first.
-        let next = host.source_next(current);
+        source = host.source_next(current);
 
         // This canvas mutex is freed below; a source still in the list may
         // have a deferred destroy that waits on it (#2547).
@@ -300,12 +310,16 @@ pub fn destroy<H: Host>(host: &mut H, canvas: H::Canvas) {
             host.source_wait_on_global(current);
         }
 
-        // Canvases can hold strong refs to scene sources, release them here.
-        if crate::canvas_rules::holds_scenes(host.flags(canvas)) && host.source_is_scene(current) {
-            host.release_source(current);
+        // Canvases can hold strong refs to scene sources, release them below.
+        if holds_scenes && host.source_is_scene(current) {
+            scenes.push(current);
         }
+    }
 
-        source = next;
+    // Each collected scene still has this canvas's reference until its own
+    // release, so no earlier release can have freed it.
+    for scene in scenes {
+        host.release_source(scene);
     }
 
     host.remove_uuid(canvas);

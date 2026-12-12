@@ -809,10 +809,59 @@ static bool cl_same(const char *a, const char *b)
 	return strcmp(a, b) == 0;
 }
 
+static bool cl_walk_token(const char *at)
+{
+	return (at[0] == 'I' || at[0] == 'R') && at[1] == '(';
+}
+
+static size_t cl_token_end(const char *log, size_t at, size_t len)
+{
+	const char *semi = strchr(log + at, ';');
+	return semi ? (size_t)(semi - log) + 1 : len;
+}
+
+/* The one intentional difference from the C destroy (#6439): the C released
+ * each scene before reading the next list entry, which read freed memory
+ * when a scene's release freed a listed group; the Rust destroy checks every
+ * entry first and releases the collected scenes after the walk. The scenes
+ * released and their order are unchanged, so the destroy probe compares each
+ * contiguous run of scene checks I(n) and releases R(n) with the releases
+ * moved after the checks, each kind kept in order. */
+static void cl_hoist_releases(char *log)
+{
+	static _Thread_local char run[CL_LOG];
+	size_t len = strlen(log);
+	size_t at = 0;
+	while (at < len) {
+		if (!cl_walk_token(log + at)) {
+			at = cl_token_end(log, at, len);
+			continue;
+		}
+		size_t start = at;
+		size_t end = at;
+		while (end < len && cl_walk_token(log + end))
+			end = cl_token_end(log, end, len);
+		size_t out = 0;
+		for (int pass = 0; pass < 2; pass++) {
+			char kind = pass == 0 ? 'I' : 'R';
+			for (size_t t = start; t < end;) {
+				size_t next = cl_token_end(log, t, len);
+				if (log[t] == kind) {
+					memcpy(run + out, log + t, next - t);
+					out += next - t;
+				}
+				t = next;
+			}
+		}
+		memcpy(log + start, run, out);
+		at = end;
+	}
+}
+
 /* Runs `run` twice, arming an identical fixture each time, and compares the
- * call log and the observed state. */
+ * call log and the observed state, after `normalize` when one is given. */
 static bool cl_probe(const struct cl_case *c, void (*run)(const struct cl_case *, uintptr_t), uintptr_t candidate,
-		     uintptr_t original)
+		     uintptr_t original, void (*normalize)(char *))
 {
 	static _Thread_local char first[CL_LOG];
 	static _Thread_local char second[CL_LOG];
@@ -830,6 +879,10 @@ static bool cl_probe(const struct cl_case *c, void (*run)(const struct cl_case *
 		return false;
 	memcpy(second, cl_f()->log, cl_f()->log_len + 1);
 	cl_finish();
+	if (normalize) {
+		normalize(first);
+		normalize(second);
+	}
 	if (!cl_same(first, second)) {
 		fprintf(stderr, "original: %s\ncandidate: %s\n", first, second);
 		return false;
@@ -897,43 +950,44 @@ static void cl_run_load(const struct cl_case *c, uintptr_t candidate)
 bool oracle_cl_probe_public(cl_create_fn candidate, const struct cl_case *c);
 bool oracle_cl_probe_public(cl_create_fn candidate, const struct cl_case *c)
 {
-	return cl_probe(c, cl_run_public, (uintptr_t)candidate, (uintptr_t)oracle_obs_canvas_create);
+	return cl_probe(c, cl_run_public, (uintptr_t)candidate, (uintptr_t)oracle_obs_canvas_create, NULL);
 }
 
 bool oracle_cl_probe_private(cl_create_fn candidate, const struct cl_case *c);
 bool oracle_cl_probe_private(cl_create_fn candidate, const struct cl_case *c)
 {
-	return cl_probe(c, cl_run_private, (uintptr_t)candidate, (uintptr_t)oracle_obs_canvas_create_private);
+	return cl_probe(c, cl_run_private, (uintptr_t)candidate, (uintptr_t)oracle_obs_canvas_create_private, NULL);
 }
 
 bool oracle_cl_probe_main(cl_main_fn candidate, const struct cl_case *c);
 bool oracle_cl_probe_main(cl_main_fn candidate, const struct cl_case *c)
 {
-	return cl_probe(c, cl_run_main, (uintptr_t)candidate, (uintptr_t)oracle_obs_create_main_canvas);
+	return cl_probe(c, cl_run_main, (uintptr_t)candidate, (uintptr_t)oracle_obs_create_main_canvas, NULL);
 }
 
 bool oracle_cl_probe_destroy(cl_destroy_fn candidate, const struct cl_case *c);
 bool oracle_cl_probe_destroy(cl_destroy_fn candidate, const struct cl_case *c)
 {
-	return cl_probe(c, cl_run_destroy, (uintptr_t)candidate, (uintptr_t)oracle_obs_canvas_destroy);
+	return cl_probe(c, cl_run_destroy, (uintptr_t)candidate, (uintptr_t)oracle_obs_canvas_destroy,
+			cl_hoist_releases);
 }
 
 bool oracle_cl_probe_reset(cl_reset_fn candidate, const struct cl_case *c);
 bool oracle_cl_probe_reset(cl_reset_fn candidate, const struct cl_case *c)
 {
-	return cl_probe(c, cl_run_reset, (uintptr_t)candidate, (uintptr_t)oracle_obs_canvas_reset_video_internal);
+	return cl_probe(c, cl_run_reset, (uintptr_t)candidate, (uintptr_t)oracle_obs_canvas_reset_video_internal, NULL);
 }
 
 bool oracle_cl_probe_save(cl_save_fn candidate, const struct cl_case *c);
 bool oracle_cl_probe_save(cl_save_fn candidate, const struct cl_case *c)
 {
-	return cl_probe(c, cl_run_save, (uintptr_t)candidate, (uintptr_t)oracle_obs_save_canvas);
+	return cl_probe(c, cl_run_save, (uintptr_t)candidate, (uintptr_t)oracle_obs_save_canvas, NULL);
 }
 
 bool oracle_cl_probe_load(cl_load_fn candidate, const struct cl_case *c);
 bool oracle_cl_probe_load(cl_load_fn candidate, const struct cl_case *c)
 {
-	return cl_probe(c, cl_run_load, (uintptr_t)candidate, (uintptr_t)oracle_obs_load_canvas);
+	return cl_probe(c, cl_run_load, (uintptr_t)candidate, (uintptr_t)oracle_obs_load_canvas, NULL);
 }
 
 /* --- mutants over the same adapters --- */
