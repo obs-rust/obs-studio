@@ -483,16 +483,44 @@ impl AudioOutput {
     /// ```
     pub unsafe fn open(info: &audio_output_info) -> Result<Box<AudioOutput>, c_int> {
         let mut out = Self::build(info)?;
-
-        let ptr = SendShared(&*out.shared as *const Shared);
-        let handle = std::thread::Builder::new().spawn(move || audio_thread(ptr.into_inner()));
-        match handle {
-            Ok(h) => out.thread = Some(h),
-            Err(_) => return Err(AUDIO_OUTPUT_FAIL),
+        // SAFETY: `out` is live and its thread not started.
+        if unsafe { Self::start(&mut *out) } {
+            Ok(out)
+        } else {
+            Err(AUDIO_OUTPUT_FAIL)
         }
+    }
 
-        out.initialized = true;
-        Ok(out)
+    /// `audio_output_open`'s validation and allocation, with no thread yet:
+    /// the FFI open stores the handle and then calls [`Self::start`], so the
+    /// first tick's input callback can already reach the output through the
+    /// caller's `audio_t` (#6652).
+    pub(crate) fn build_unstarted(info: &audio_output_info) -> Result<Box<AudioOutput>, c_int> {
+        Self::build(info)
+    }
+
+    /// Starts the audio thread of a [`Self::build_unstarted`] output; false
+    /// when the thread could not be created (nothing is left running).
+    /// Field-level writes through the raw pointer only: once the handle is
+    /// published, an input callback may already hold `&` to `shared`.
+    ///
+    /// # Safety
+    /// `this` must be a live output whose thread was never started.
+    pub(crate) unsafe fn start(this: *mut Self) -> bool {
+        // SAFETY: caller guarantees a live output; `shared` is boxed, so
+        // its address is stable for the thread's life.
+        let ptr = SendShared(unsafe { &*(*this).shared } as *const Shared);
+        match std::thread::Builder::new().spawn(move || audio_thread(ptr.into_inner())) {
+            Ok(h) => {
+                // SAFETY: as above; the worker never touches these fields.
+                unsafe {
+                    (*this).thread = Some(h);
+                    (*this).initialized = true;
+                }
+                true
+            }
+            Err(_) => false,
+        }
     }
 
     /// Test-only fixture: the same object with no audio thread. A driver
@@ -746,6 +774,34 @@ impl AudioOutput {
 /// close that never joins).
 #[cfg(debug_assertions)]
 static STOP_AND_JOIN_BEGINS: AtomicUsize = AtomicUsize::new(0);
+
+/// Debug-build test seam: a `fn(name)` (as `usize`, 0 for none) that
+/// `audio_output_open` calls once the new output's audio thread is running
+/// and before it returns, with the info's name. A test parks the opening
+/// thread there until the first tick has run, to check what that tick sees
+/// of the handle `audio_output_open` hands back (#6652).
+#[cfg(debug_assertions)]
+static OPEN_STARTED_HOOK: AtomicUsize = AtomicUsize::new(0);
+
+#[cfg(debug_assertions)]
+impl AudioOutput {
+    /// Sets the [`OPEN_STARTED_HOOK`] seam (debug builds only).
+    #[doc(hidden)]
+    pub fn set_open_started_hook(hook: Option<fn(*const c_char)>) {
+        OPEN_STARTED_HOOK.store(hook.map_or(0, |f| f as usize), Ordering::SeqCst);
+    }
+
+    /// Runs the seam, if one is set.
+    pub(crate) fn open_started(&self) {
+        let hook = OPEN_STARTED_HOOK.load(Ordering::SeqCst);
+        if hook != 0 {
+            // SAFETY: only `set_open_started_hook` stores a non-zero value,
+            // and it stores a `fn(*const c_char)`.
+            let hook: fn(*const c_char) = unsafe { core::mem::transmute(hook) };
+            hook(self.shared.info.name);
+        }
+    }
+}
 
 impl AudioOutput {
     /// `audio_output_close`'s stop+join half, reached through a raw
