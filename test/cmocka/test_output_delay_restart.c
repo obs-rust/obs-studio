@@ -55,6 +55,8 @@ static struct {
 	atomic_long packets;
 	atomic_long packets_before_connect;
 	atomic_long start_signals;
+	/* The output's next stop force-stops it first (#6682). */
+	atomic_bool force_in_stop;
 } h;
 
 static const char *test_name(void *unused)
@@ -105,6 +107,11 @@ static bool output_start(void *data)
 static void output_stop(void *data, uint64_t ts)
 {
 	UNUSED_PARAMETER(ts);
+	/* A forced stop that comes in while this stop runs (an encoder error's
+	 * full_stop() on the encode thread, a user's force stop, the output's
+	 * release): it finds this stop running and is left pending for it. */
+	if (atomic_exchange(&h.force_in_stop, false))
+		obs_output_force_stop(data);
 	obs_output_end_data_capture(data);
 }
 
@@ -252,6 +259,7 @@ static int setup(void **state)
 	atomic_store(&h.packets, 0);
 	atomic_store(&h.packets_before_connect, 0);
 	atomic_store(&h.start_signals, 0);
+	atomic_store(&h.force_in_stop, false);
 
 	h.output = obs_output_create(OUTPUT_ID, "output", NULL, NULL);
 	assert_non_null(h.output);
@@ -348,6 +356,33 @@ static void restart_after_delayed_stop(void **state)
 	assert_true(feed_until_inactive());
 }
 
+/* #6682: the output is stopped and started again within the delay, so the
+ * delayed stop's end of capture keeps the delay for the restart: it signals
+ * the stopping event while the output is still active. A forced stop left
+ * pending during that stop must still run and end the delayed output, not
+ * be dropped as if the stop before it had finished. */
+static void forced_stop_during_delayed_stop_before_restart(void **state)
+{
+	UNUSED_PARAMETER(state);
+	start_and_connect(1);
+
+	obs_output_stop(h.output);
+	assert_true(obs_output_start(h.output));
+	atomic_store(&h.force_in_stop, true);
+
+	bool inactive = feed_until_inactive();
+	print_message("after the forced stop: active %d, delay_active %d, force pending was %s\n",
+		      obs_output_active(h.output), os_atomic_load_bool(&h.output->delay_active),
+		      atomic_load(&h.force_in_stop) ? "never reached" : "taken");
+	assert_false(atomic_load(&h.force_in_stop));
+	if (!inactive) {
+		fprintf(stderr, "the forced stop left pending during the delayed stop was dropped: "
+				"the delayed output is still active\n");
+		fail();
+	}
+	assert_false(os_atomic_load_bool(&h.output->delay_active));
+}
+
 int main(void)
 {
 	if (!getenv("DISPLAY"))
@@ -356,6 +391,7 @@ int main(void)
 		cmocka_unit_test_setup_teardown(restart_after_disconnect_without_reconnect, setup, teardown),
 		cmocka_unit_test_setup_teardown(restart_after_encode_error, setup, teardown),
 		cmocka_unit_test_setup_teardown(restart_after_delayed_stop, setup, teardown),
+		cmocka_unit_test_setup_teardown(forced_stop_during_delayed_stop_before_restart, setup, teardown),
 	};
 	return cmocka_run_group_tests(tests, group_setup, group_teardown);
 }
