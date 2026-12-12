@@ -1348,6 +1348,10 @@ area.
   [#246](https://github.com/obs-rust/obs-studio/issues/246), PR
   [#247](https://github.com/obs-rust/obs-studio/pull/247), upstream
   [obsproject/obs-studio#13809](https://github.com/obsproject/obs-studio/issues/13809).
+- OBS no longer can freeze when a PipeWire screen or camera capture is
+  removed or restarted while a portal reply is arriving. *Linux*,
+  2026-12-12. Issue
+  [#2099](https://github.com/obs-rust/obs-studio/issues/2099).
 - PipeWire screen capture no longer draws a black square around the cursor
   with Rec. 2100 (HDR) output. *Linux*, 2026-10-12. Issue
   [#328](https://github.com/obs-rust/obs-studio/issues/328), PR
