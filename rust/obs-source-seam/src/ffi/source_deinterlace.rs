@@ -29,8 +29,9 @@
 //! `async_mutex` held by its caller (`async_tick()`) and takes none;
 //! [`deinterlace_update_async_video`] takes it only to read the slots and
 //! take the previous frame, and uploads outside it; the enable of
-//! [`obs_source_set_deinterlace_mode`] enters graphics, then takes it for
-//! the release of the previous frame.
+//! [`obs_source_set_deinterlace_mode`] leaves graphics before it takes it
+//! for the release of the previous frame, since `async_tick()` takes the
+//! two the other way round (#6494).
 //!
 //! No intentional differences from C.
 

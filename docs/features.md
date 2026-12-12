@@ -2423,6 +2423,10 @@ area.
   script) is drawn with deinterlacing off, instead of drawing nothing, and
   its Deinterlacing menu shows Disable. *All*, pending merge. Issue
   [#2090](https://github.com/obs-rust/obs-studio/issues/2090).
+- Turning on deinterlacing for a camera, capture card or media source (from
+  the menu or obs-websocket's SetInputDeinterlaceMode) while its video
+  changes size or format no longer can freeze OBS. *All*, pending merge.
+  Issue [#6494](https://github.com/obs-rust/obs-studio/issues/6494).
 
 - Display Capture can follow the same monitor after a dock or output change
   during a session when its EDID manufacturer, product and serial identify

@@ -591,8 +591,10 @@ fn u32_to_f32(value: u32) -> f32 {
     value as f32
 }
 
-/// `enable_deinterlacing()`: the graphics context entered, then
-/// `async_mutex` taken for the release of the previous frame.
+/// `enable_deinterlacing()`: the textures, mode and effect in the graphics
+/// context, then, after leaving it, `async_mutex` taken for the release of
+/// the previous frame. `async_tick()` holds `async_mutex` and then enters
+/// graphics, so the two are never nested here (#6494).
 fn enable<S: Source>(s: &S, mode: i32) {
     s.enter_graphics();
 
@@ -603,14 +605,14 @@ fn enable<S: Source>(s: &S, mode: i32) {
     s.set_mode(mode);
     s.set_effect(get_effect(s, mode));
 
+    s.leave_graphics();
+
     s.lock();
     if let Some(prev) = s.prev_frame() {
         s.remove_async_frame(prev);
         s.set_prev_frame(None);
     }
     s.unlock();
-
-    s.leave_graphics();
 }
 
 /// `disable_deinterlacing()`.
