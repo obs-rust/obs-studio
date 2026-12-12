@@ -16,6 +16,7 @@
 ******************************************************************************/
 
 #include "libobs/build/libobs.pch.h"
+#include "libobs/obs-video-reset-repoint.h"
 
 extern char *find_libobs_data_file(const char *file);
 
@@ -426,46 +427,8 @@ static bool restore_canvases(void)
 	return success;
 }
 
-static int obs_init_video(struct obs_video_info *ovi)
-{
-	struct obs_core_video *video = &obs->video;
-	video->video_frame_interval_ns = util_mul_div64(1000000000ULL, ovi->fps_den, ovi->fps_num);
-	video->video_half_frame_interval_ns = util_mul_div64(500000000ULL, ovi->fps_den, ovi->fps_num);
-
-	/* Reset main canvas mix first so it remains first in the rendering order. */
-	if (!obs_canvas_reset_video_internal(obs->data.main_canvas, ovi))
-		return OBS_VIDEO_FAIL;
-	/* Reset mixes for remaining canvases using their existing video info. */
-	if (!restore_canvases())
-		return OBS_VIDEO_FAIL;
-
-	int errorcode = obs_host_create_graphics_thread(&video->video_thread, obs);
-	if (errorcode != 0)
-		return OBS_VIDEO_FAIL;
-
-	video->thread_initialized = true;
-
-	calldata_t parameters = {0};
-	signal_handler_signal(obs->signals, "video_reset", &parameters);
-
-	return OBS_VIDEO_SUCCESS;
-}
-
-static void stop_video(void)
-{
-	pthread_mutex_lock(&obs->video.mixes_mutex);
-	for (size_t i = 0, num = obs->video.mixes.num; i < num; i++)
-		video_output_stop(obs->video.mixes.array[i]->video);
-	pthread_mutex_unlock(&obs->video.mixes_mutex);
-
-	struct obs_core_video *video = &obs->video;
-	void *thread_retval;
-
-	if (video->thread_initialized) {
-		pthread_join(video->video_thread, &thread_retval);
-		video->thread_initialized = false;
-	}
-}
+/* obs_init_video() and stop_video() live in obs-video-init.c.h. */
+void stop_video(void);
 
 static void obs_free_render_textures(struct obs_core_video_mix *video)
 {
@@ -516,86 +479,11 @@ static void obs_free_render_textures(struct obs_core_video_mix *video)
 	gs_leave_context();
 }
 
-void obs_free_video_mix(struct obs_core_video_mix *video)
-{
-	if (video->video) {
-		video_output_close(video->video);
-		video->video = NULL;
-
-		obs_free_render_textures(video);
-
-		deque_free(&video->vframe_info_buffer);
-		deque_free(&video->vframe_info_buffer_gpu);
-
-		os_atomic_store_bool(&video->texture_rendered, false);
-		memset(video->textures_copied, 0, sizeof(video->textures_copied));
-		video->texture_converted = false;
-
-		pthread_mutex_destroy(&video->gpu_encoder_mutex);
-		pthread_mutex_init_value(&video->gpu_encoder_mutex);
-		pthread_cond_destroy(&video->gpu_encoder_teardown_cond);
-		pthread_mutex_destroy(&video->gpu_encoder_lifecycle_mutex);
-		pthread_mutex_init_value(&video->gpu_encoder_lifecycle_mutex);
-		da_free(video->gpu_encoders);
-
-		video->gpu_encoder_active = 0;
-		video->cur_texture = 0;
-	}
-	bfree(video);
-}
-
-static void obs_free_video(void)
-{
-	pthread_mutex_lock(&obs->video.mixes_mutex);
-	size_t num_views = 0;
-	for (size_t i = 0; i < obs->video.mixes.num; i++) {
-		struct obs_core_video_mix *video = obs->video.mixes.array[i];
-		if (video && video->view)
-			num_views++;
-		obs_free_video_mix(video);
-		obs->video.mixes.array[i] = NULL;
-	}
-	da_free(obs->video.mixes);
-	if (num_views > 0)
-		blog(LOG_WARNING, "Number of remaining views: %ld", num_views);
-	pthread_mutex_unlock(&obs->video.mixes_mutex);
-
-	for (size_t i = 0; i < obs->video.ready_encoder_groups.num; i++) {
-		obs_weak_encoder_release(obs->video.ready_encoder_groups.array[i]);
-	}
-	da_free(obs->video.ready_encoder_groups);
-	deque_free(&obs->video.tasks);
-}
-
-static void obs_free_graphics(void)
-{
-	struct obs_core_video *video = &obs->video;
-
-	if (video->graphics) {
-		gs_enter_context(video->graphics);
-
-		gs_texture_destroy(video->transparent_texture);
-
-		gs_samplerstate_destroy(video->point_sampler);
-
-		gs_effect_destroy(video->default_effect);
-		gs_effect_destroy(video->default_rect_effect);
-		gs_effect_destroy(video->opaque_effect);
-		gs_effect_destroy(video->solid_effect);
-		gs_effect_destroy(video->conversion_effect);
-		gs_effect_destroy(video->bicubic_effect);
-		gs_effect_destroy(video->repeat_effect);
-		gs_effect_destroy(video->lanczos_effect);
-		gs_effect_destroy(video->area_effect);
-		gs_effect_destroy(video->bilinear_lowres_effect);
-		video->default_effect = NULL;
-
-		gs_leave_context();
-
-		gs_destroy(video->graphics);
-		video->graphics = NULL;
-	}
-}
+/* obs_free_video_mix(), obs_free_video() and obs_free_graphics() live in
+ * obs-video-free.c.h; obs_free_render_textures() stays below. */
+void obs_free_video_mix(struct obs_core_video_mix *video);
+void obs_free_video(void);
+void obs_free_graphics(void);
 
 void obs_main_view_free(struct obs_view *view);
 void obs_main_view_free(struct obs_view *view)
@@ -1062,266 +950,22 @@ void obs_shutdown(void)
 	obs_host_shutdown();
 }
 
-/* A video mix freed by obs_reset_video(), and the canvas that owned it. */
-struct freed_video {
-	video_t *video;
-	obs_canvas_t *canvas;
-};
+/* The records and helpers of the reset live in obs-video-reset-repoint.c.h:
+ * the canvases and encoders re-pointed around obs_reset_video_internal(). */
+void collect_mix_videos(struct freed_video **out, size_t *out_num);
+void repoint_outputs(struct freed_video *freed, size_t num);
+void unbind_encoders(const struct freed_video *freed, size_t num, struct unbound_encoder **out, size_t *out_num);
+void rebind_encoders(struct unbound_encoder *unbound, size_t num);
+bool outputs_starting(void);
+void release_freed_videos(struct freed_video *freed, size_t num);
 
-/* Remembers every mix's video_t (and its canvas) before obs_reset_video()
- * frees them, so outputs holding one can be moved to the new mixes. */
-static void collect_mix_videos(struct freed_video **out, size_t *out_num)
-{
-	DARRAY(struct freed_video) freed;
-	da_init(freed);
-
-	pthread_mutex_lock(&obs->video.mixes_mutex);
-	for (size_t i = 0; i < obs->video.mixes.num; i++) {
-		struct obs_core_video_mix *mix = obs->video.mixes.array[i];
-		if (mix && mix->video) {
-			struct freed_video entry = {mix->video, NULL};
-			da_push_back(freed, &entry);
-		}
-	}
-	pthread_mutex_unlock(&obs->video.mixes_mutex);
-
-	/* Walk the canvases the way obs_free_canvas_mixes() and
-	 * restore_canvases() do: those are the canvases that get a new mix. */
-	pthread_mutex_lock(&obs->data.canvases_mutex);
-	struct obs_context_data *ctx, *tmp;
-	HASH_ITER (hh, (struct obs_context_data *)obs->data.canvases, ctx, tmp) {
-		obs_canvas_t *canvas = (obs_canvas_t *)ctx;
-		if (!canvas->mix)
-			continue;
-		for (size_t i = 0; i < freed.num; i++) {
-			if (freed.array[i].video == canvas->mix->video) {
-				freed.array[i].canvas = obs_canvas_get_ref(canvas);
-				break;
-			}
-		}
-	}
-	pthread_mutex_unlock(&obs->data.canvases_mutex);
-
-	*out = freed.array;
-	*out_num = freed.num;
-}
-
-/* Raw outputs store obs_get_video() (or a canvas's video) when they are
- * created or set up. Point every output that held a freed video_t at the new
- * mix of the same canvas, or at nothing when that mix is gone (a view), so
- * they never use the freed one. Active outputs block the reset, so only
- * inactive outputs are affected. */
-static void repoint_outputs(struct freed_video *freed, size_t num)
-{
-	if (!num)
-		return;
-
-	pthread_mutex_lock(&obs->data.outputs_mutex);
-	for (struct obs_output *output = obs->data.first_output; output;
-	     output = (struct obs_output *)output->context.next) {
-		if (!output->video)
-			continue;
-		for (size_t i = 0; i < num; i++) {
-			if (output->video == freed[i].video) {
-				output->video = freed[i].canvas ? obs_canvas_get_video(freed[i].canvas) : NULL;
-				break;
-			}
-		}
-	}
-	pthread_mutex_unlock(&obs->data.outputs_mutex);
-}
-
-/* Video encoders keep the video_t they were given with obs_encoder_set_video()
- * (or obs_canvas_get_video()). Before the mixes are freed, unbind every
- * inactive encoder that holds one of them, shutting down one that an output
- * initialized and never started (obsproject/obs-studio#12213); after the reset,
- * bind it to the new mix of the same canvas, as repoint_outputs() does for raw
- * outputs, or to nothing when that mix is gone (a view). */
-struct unbound_encoder {
-	obs_encoder_t *encoder;
-	obs_canvas_t *canvas;
-};
-
-static void unbind_encoders(const struct freed_video *freed, size_t num, struct unbound_encoder **out, size_t *out_num)
-{
-	DARRAY(obs_encoder_t *) encoders;
-	DARRAY(struct unbound_encoder) unbound;
-	DARRAY(video_t *) videos;
-	da_init(encoders);
-	da_init(unbound);
-	da_init(videos);
-
-	for (size_t i = 0; i < num; i++)
-		da_push_back(videos, &freed[i].video);
-
-	/* Shut encoders down outside the list lock: an encoder's destroy can
-	 * take other locks. */
-	pthread_mutex_lock(&obs->data.encoders_mutex);
-	for (struct obs_encoder *encoder = obs->data.first_encoder; encoder;
-	     encoder = (struct obs_encoder *)encoder->context.next) {
-		if (encoder->info.type != OBS_ENCODER_VIDEO)
-			continue;
-		obs_encoder_t *ref = obs_encoder_get_ref(encoder);
-		if (ref)
-			da_push_back(encoders, &ref);
-	}
-	pthread_mutex_unlock(&obs->data.encoders_mutex);
-
-	for (size_t i = 0; i < encoders.num; i++) {
-		obs_encoder_t *encoder = encoders.array[i];
-		video_t *video = num ? obs_encoder_unbind_video(encoder, videos.array, videos.num) : NULL;
-		if (!video) {
-			obs_encoder_release(encoder);
-			continue;
-		}
-		struct unbound_encoder entry = {encoder, NULL};
-		for (size_t j = 0; j < num; j++) {
-			if (freed[j].video == video) {
-				entry.canvas = freed[j].canvas;
-				break;
-			}
-		}
-		da_push_back(unbound, &entry);
-	}
-
-	da_free(encoders);
-	da_free(videos);
-	*out = unbound.array;
-	*out_num = unbound.num;
-}
-
-/* The canvas references belong to the freed list, which is released after
- * this. */
-static void rebind_encoders(struct unbound_encoder *unbound, size_t num)
-{
-	for (size_t i = 0; i < num; i++) {
-		obs_canvas_t *canvas = unbound[i].canvas;
-		obs_encoder_rebind_video(unbound[i].encoder, canvas ? obs_canvas_get_video(canvas) : NULL);
-		obs_encoder_release(unbound[i].encoder);
-	}
-	bfree(unbound);
-}
-
-/* An output that is starting (a stream still connecting), reconnecting or
- * delaying has its encoders initialized for the current video and uses it as
- * soon as it connects, although no encoder is active yet. */
-static bool outputs_starting(void)
-{
-	bool starting = false;
-
-	pthread_mutex_lock(&obs->data.outputs_mutex);
-	for (struct obs_output *output = obs->data.first_output; output && !starting;
-	     output = (struct obs_output *)output->context.next)
-		starting = obs_output_starting(output);
-	pthread_mutex_unlock(&obs->data.outputs_mutex);
-
-	return starting;
-}
-
-static void release_freed_videos(struct freed_video *freed, size_t num)
-{
-	for (size_t i = 0; i < num; i++)
-		obs_canvas_release(freed[i].canvas);
-	bfree(freed);
-}
-
-static int obs_reset_video_internal(struct obs_video_info *ovi);
+/* obs_reset_video() and obs_reset_video_internal() live in
+ * obs-video-reset.c.h; the steps they take stay where they were. */
 
 _Static_assert(OBS_CORE_SETUP_RULES_VIDEO_GO == OBS_VIDEO_SUCCESS, "OBS_VIDEO_SUCCESS");
 _Static_assert(OBS_CORE_SETUP_RULES_VIDEO_FAIL == OBS_VIDEO_FAIL, "OBS_VIDEO_FAIL");
 _Static_assert(OBS_CORE_SETUP_RULES_VIDEO_INVALID_PARAM == OBS_VIDEO_INVALID_PARAM, "OBS_VIDEO_INVALID_PARAM");
 _Static_assert(OBS_CORE_SETUP_RULES_VIDEO_CURRENTLY_ACTIVE == OBS_VIDEO_CURRENTLY_ACTIVE, "OBS_VIDEO_CURRENTLY_ACTIVE");
-
-int obs_reset_video(struct obs_video_info *ovi)
-{
-	/* The gates, in order (obs_core_setup_rules_video_gate()): each step
-	 * is asked after its own read, so a call is made only when every
-	 * gate before it passed, as before. */
-	int gate = obs_core_setup_rules_video_gate(OBS_CORE_SETUP_RULES_VIDEO_CORE, obs != NULL);
-	if (gate != OBS_CORE_SETUP_RULES_VIDEO_GO)
-		return gate;
-
-	/* don't allow changing of video settings if active, or about to be. */
-	gate = obs_core_setup_rules_video_gate(OBS_CORE_SETUP_RULES_VIDEO_ACTIVE, obs_video_active());
-	if (gate != OBS_CORE_SETUP_RULES_VIDEO_GO)
-		return gate;
-	gate = obs_core_setup_rules_video_gate(OBS_CORE_SETUP_RULES_VIDEO_STARTING, outputs_starting());
-	if (gate != OBS_CORE_SETUP_RULES_VIDEO_GO)
-		return gate;
-
-	gate = obs_core_setup_rules_video_gate(OBS_CORE_SETUP_RULES_VIDEO_OUTPUT_SIZE,
-					       obs_video_output_size_valid(ovi->output_width, ovi->output_height));
-	if (gate != OBS_CORE_SETUP_RULES_VIDEO_GO)
-		return gate;
-	gate = obs_core_setup_rules_video_gate(OBS_CORE_SETUP_RULES_VIDEO_BASE_SIZE,
-					       obs_video_size_valid(ovi->base_width, ovi->base_height));
-	if (gate != OBS_CORE_SETUP_RULES_VIDEO_GO)
-		return gate;
-
-	/* the frame interval is fps_den / fps_num */
-	if (!ovi->fps_num || !ovi->fps_den)
-		return OBS_VIDEO_INVALID_PARAM;
-
-	struct freed_video *freed;
-	size_t num_freed;
-	collect_mix_videos(&freed, &num_freed);
-
-	/* Lets plugins drop video_t pointers they hold (obs_get_video(),
-	 * obs_view_add()) before the mixes are freed. */
-	calldata_t release_params = {0};
-	signal_handler_signal(obs->signals, "core_video_release", &release_params);
-
-	struct unbound_encoder *unbound;
-	size_t num_unbound;
-	unbind_encoders(freed, num_freed, &unbound, &num_unbound);
-
-	stop_video();
-	obs_free_canvas_mixes();
-	obs_free_video();
-
-	int ret = obs_reset_video_internal(ovi);
-
-	repoint_outputs(freed, num_freed);
-	rebind_encoders(unbound, num_unbound);
-	release_freed_videos(freed, num_freed);
-	return ret;
-}
-
-static int obs_reset_video_internal(struct obs_video_info *ovi)
-{
-	obs_video_align_output_size(&ovi->output_width, &ovi->output_height);
-
-	if (!obs->video.graphics) {
-		int errorcode = obs_init_graphics(ovi);
-		if (errorcode != OBS_VIDEO_SUCCESS) {
-			obs_free_graphics();
-			return errorcode;
-		}
-	}
-
-	const char *scale_type_name = obs_video_scale_type_name(ovi->scale_type);
-
-	bool yuv = format_is_yuv(ovi->output_format);
-	const char *yuv_format = get_video_colorspace_name(ovi->colorspace);
-	const char *yuv_range = get_video_range_name(ovi->output_format, ovi->range);
-
-	blog(LOG_INFO, "---------------------------------");
-	blog(LOG_INFO,
-	     "video settings reset:\n"
-	     "\tbase resolution:   %dx%d\n"
-	     "\toutput resolution: %dx%d\n"
-	     "\tdownscale filter:  %s\n"
-	     "\tfps:               %d/%d\n"
-	     "\tformat:            %s\n"
-	     "\tYUV mode:          %s%s%s",
-	     ovi->base_width, ovi->base_height, ovi->output_width, ovi->output_height, scale_type_name, ovi->fps_num,
-	     ovi->fps_den, get_video_format_name(ovi->output_format), yuv ? yuv_format : "None", yuv ? "/" : "",
-	     yuv ? yuv_range : "");
-
-	source_profiler_reset_video(ovi);
-
-	return obs_init_video(ovi);
-}
 
 #ifndef SEC_TO_MSEC
 #define SEC_TO_MSEC 1000
