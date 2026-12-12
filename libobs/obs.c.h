@@ -1335,6 +1335,13 @@ static void *get_context_by_uuid(void *ptable, const char *uuid, pthread_mutex_t
 	struct obs_context_data **ht = ptable;
 	struct obs_context_data *context;
 
+	/* HASH_FIND_UUID hashes and compares exactly UUID_STR_LENGTH bytes of
+	 * the key, so anything that is not that long (an old scene collection's
+	 * missing canvas_uuid, an obs-websocket request field) would be read
+	 * past its end, and a longer string would match on its prefix. */
+	if (!uuid || strnlen(uuid, UUID_STR_LENGTH + 1) != UUID_STR_LENGTH)
+		return NULL;
+
 	pthread_mutex_lock(mutex);
 
 	HASH_FIND_UUID(*ht, uuid, context);
