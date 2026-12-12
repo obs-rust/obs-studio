@@ -16,9 +16,11 @@
 //! - `filter_texrender` read, and when set read again for
 //!   `gs_texrender_reset()`.
 //! - `show_refs` loaded and [`video_tick::edge`] against `showing`; on an
-//!   edge, `show_source()` or `hide_source()` on the source, then
-//!   `filters.num` read (for the check, and again for the walk) and each
-//!   filter from the last to the first, then `showing` stored.
+//!   edge, `show_source()` or `hide_source()` on the source, then the
+//!   filters: under `filter_mutex`, `filters.num` read once and a reference
+//!   taken on each filter from the last to the first (one with no reference
+//!   left skipped); unlocked, each step and its release; then `showing`
+//!   stored (#6497: the walk used to read the live list with no lock).
 //! - `activate_refs` loaded only then, after the show edge ran (a show
 //!   callback can change it), and the same walk with `activate_source()` or
 //!   `deactivate_source()` and `active`.
@@ -94,10 +96,18 @@ pub trait Host {
     fn deactivate_source(&self, source: Self::Source);
     /// `source->active = active`.
     fn set_active(&self, source: Self::Source, active: bool);
-    /// `source->filters.num`.
+    /// `pthread_mutex_lock(&source->filter_mutex)`.
+    fn lock_filters(&self, source: Self::Source);
+    /// `pthread_mutex_unlock(&source->filter_mutex)`.
+    fn unlock_filters(&self, source: Self::Source);
+    /// `source->filters.num`, with the filter lock held.
     fn filter_count(&self, source: Self::Source) -> usize;
-    /// `source->filters.array[index]`, `index` below the count read last.
-    fn filter(&self, source: Self::Source, index: usize) -> Self::Source;
+    /// `obs_source_get_ref(source->filters.array[index])`, with the filter
+    /// lock held and `index` below the count read in it: a new reference,
+    /// or `None` for a filter whose last reference is gone.
+    fn filter_get_ref(&self, source: Self::Source, index: usize) -> Option<Self::Source>;
+    /// `obs_source_release(filter)`, for a reference `filter_get_ref` took.
+    fn release_filter(&self, filter: Self::Source);
     /// `source->context.data != NULL`.
     fn has_data(&self, source: Self::Source) -> bool;
     /// `source->info.video_tick != NULL`.
@@ -182,13 +192,25 @@ pub fn edge_pass<H: Host>(host: &H, source: H::Source, pass: Pass) {
 
     step(host, source, pass, now);
 
-    if host.filter_count(source) != 0 {
-        let mut i = host.filter_count(source);
-        while let Some(index) = i.checked_sub(1) {
-            let filter = host.filter(source, index);
-            step(host, filter, pass, now);
-            i = index;
+    // #6497: the list is copied under the filter lock with a reference on
+    // each filter, then walked unlocked (a step runs the filter's callback),
+    // so another thread adding or removing a filter meanwhile can neither
+    // move the list under the walk nor drop a walked filter's last
+    // reference.
+    host.lock_filters(source);
+    let mut filters = Vec::new();
+    let mut i = host.filter_count(source);
+    while let Some(index) = i.checked_sub(1) {
+        if let Some(filter) = host.filter_get_ref(source, index) {
+            filters.push(filter);
         }
+        i = index;
+    }
+    host.unlock_filters(source);
+
+    for filter in filters {
+        step(host, filter, pass, now);
+        host.release_filter(filter);
     }
 
     match pass {

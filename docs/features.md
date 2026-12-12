@@ -2427,6 +2427,11 @@ area.
   the menu or obs-websocket's SetInputDeinterlaceMode) while its video
   changes size or format no longer can freeze OBS. *All*, pending merge.
   Issue [#6494](https://github.com/obs-rust/obs-studio/issues/6494).
+- Removing or adding a filter (from the Filters window, a script or
+  obs-websocket) while its source is being shown, hidden, activated or
+  deactivated no longer can make OBS use a filter that was just freed, or
+  skip one filter and notify another twice. *All*, pending merge. Issue
+  [#6497](https://github.com/obs-rust/obs-studio/issues/6497).
 
 - Display Capture can follow the same monitor after a dock or output change
   during a session when its EDID manufacturer, product and serial identify
