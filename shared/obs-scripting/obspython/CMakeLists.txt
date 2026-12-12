@@ -47,6 +47,10 @@ target_compile_options(
   PRIVATE
     $<$<PLATFORM_ID:Windows>:/wd4100>
     $<$<PLATFORM_ID:Windows>:/wd4197>
+    # With link-time code generation (OBS_RELWITHDEBINFO_IPO), MSVC flags
+    # SWIG-generated locals as potentially uninitialized (obs-rust/obs-studio#6645).
+    $<$<PLATFORM_ID:Windows>:/wd4701>
+    $<$<PLATFORM_ID:Windows>:/wd4703>
     $<$<COMPILE_LANG_AND_ID:C,AppleClang,Clang,GNU>:-Wno-unused-parameter>
     $<$<COMPILE_LANG_AND_ID:C,AppleClang,Clang,GNU>:-Wno-undef>
     $<$<COMPILE_LANG_AND_ID:C,AppleClang,Clang,GNU>:-Wno-double-promotion>
