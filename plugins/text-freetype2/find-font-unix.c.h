@@ -27,8 +27,14 @@ static bool prewarm_ok = false;
 static void *prewarm_thread_main(void *unused)
 {
 	UNUSED_PARAMETER(unused);
-	/* Loads the config and scans the font cache: 100s of ms on a cold cache. */
-	return FcInit() ? (void *)1 : NULL;
+	/* Loads the config and scans the font cache: 100s of ms on a cold cache.
+	 * Not FcInit(): when a config is already current it keeps a reference
+	 * it never drops, so FcFini() can't free that config (#6649). */
+	FcConfig *config = FcConfigReference(NULL);
+	if (!config)
+		return NULL;
+	FcConfigDestroy(config);
+	return (void *)1;
 }
 
 void font_prewarm_start(void)
