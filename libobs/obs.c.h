@@ -795,6 +795,28 @@ static void proc_source_profiler_run_results(void *data, calldata_t *cd)
 	bfree(json);
 }
 
+/* How many obs_load_sources() calls are creating their sources. */
+static volatile long sources_loading;
+
+void obs_sources_loading_enter(void)
+{
+	os_atomic_inc_long(&sources_loading);
+}
+
+void obs_sources_loading_exit(void)
+{
+	os_atomic_dec_long(&sources_loading);
+}
+
+/* "void sources_loading(out bool loading)": true while obs_load_sources() is
+ * creating its sources. An Image source decodes its picture in the
+ * background only then; one created at runtime decodes at once (#6084). */
+static void proc_sources_loading(void *data, calldata_t *cd)
+{
+	UNUSED_PARAMETER(data);
+	calldata_set_bool(cd, "loading", os_atomic_load_long(&sources_loading) > 0);
+}
+
 static void add_source_profiler_procs(proc_handler_t *procs)
 {
 	proc_handler_add(procs, "void source_profiler_run_start(in bool gpu, in int seconds, out bool started)",
@@ -816,6 +838,7 @@ static inline bool obs_init_handlers(void)
 	if (!obs->procs)
 		return false;
 	add_source_profiler_procs(obs->procs);
+	proc_handler_add(obs->procs, "void sources_loading(out bool loading)", proc_sources_loading, NULL);
 
 	return signal_handler_add_array(obs->signals, obs_signals);
 }

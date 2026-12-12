@@ -127,6 +127,17 @@ static void image_source_unload(void *data)
 	obs_leave_graphics();
 }
 
+/* True while libobs loads a scene collection (obs_load_sources()); false at
+ * runtime, and on a libobs without the proc. */
+static bool image_source_collection_loading(void)
+{
+	calldata_t cd = {0};
+	bool loading = proc_handler_call(obs_get_proc_handler(), "sources_loading", &cd) &&
+		       calldata_bool(&cd, "loading");
+	calldata_free(&cd);
+	return loading;
+}
+
 static void image_source_load(struct image_source *context)
 {
 	image_source_unload(context);
@@ -134,14 +145,17 @@ static void image_source_load(struct image_source *context)
 	if (!context->file || !*context->file)
 		return;
 
-	/* A scene's Image source decodes on its own thread and gets its
-	 * texture on the first tick after the decode ends (image_source_tick).
-	 * A slideshow's slides (private sources) must have their size as soon
-	 * as they exist, and Windows decodes JPEG XR through COM, which a new
-	 * thread hasn't set up: those still decode here. */
+	/* While a scene collection loads, a scene's Image source decodes on
+	 * its own thread and gets its texture on the first tick after the
+	 * decode ends (image_source_tick). One created at runtime (an
+	 * obs-websocket CreateInput, the Add Source dialog) must have its size
+	 * and picture at once (#6084), a slideshow's slides (private sources)
+	 * must have their size as soon as they exist, and Windows decodes JPEG
+	 * XR through COM, which a new thread hasn't set up: those decode here. */
 	const char *ext = os_get_path_extension(context->file);
 	const bool jxr = ext && astrcmpi(ext, ".jxr") == 0;
-	if (!jxr && !obs_obj_is_private(context->source) && image_source_start_decode(context))
+	if (!jxr && !obs_obj_is_private(context->source) && image_source_collection_loading() &&
+	    image_source_start_decode(context))
 		return;
 
 	image_source_preload_image(context);
