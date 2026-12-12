@@ -49,8 +49,11 @@ enum Event {
     Activate(u32),
     Deactivate(u32),
     SetActive(u32, bool),
+    LockFilters(u32),
+    UnlockFilters(u32),
     FilterCount(u32),
-    Filter(u32, usize),
+    FilterGetRef(u32, usize),
+    ReleaseFilter(u32),
     HasData(u32),
     HasVideoTick(u32),
     VideoTick(u32, f32),
@@ -69,6 +72,13 @@ struct Fields {
     activate_refs: i64,
     active: bool,
     filters: Vec<u32>,
+    /// The last reference is gone: `obs_source_get_ref()` gives NULL.
+    gone: bool,
+    /// References the walk holds: taken by `filter_get_ref`, dropped by
+    /// `release_filter`.
+    refs: i64,
+    /// The source's filter lock is held.
+    locked: bool,
     data: bool,
     video_tick: bool,
     async_rendered: bool,
@@ -140,6 +150,21 @@ impl Model {
     fn tick(&self) {
         video_tick(self, Some(SOURCE), SECONDS);
     }
+
+    /// A filter's step runs with the source's filter lock released and a
+    /// reference held on the filter (#6497).
+    fn stepped(&self, s: u32) {
+        if s != SOURCE {
+            assert!(
+                !self.get(SOURCE, |f| f.locked),
+                "filter {s} stepped under the filter lock"
+            );
+            assert!(
+                self.get(s, |f| f.refs) > 0,
+                "filter {s} stepped without a reference"
+            );
+        }
+    }
 }
 
 impl Host for Model {
@@ -189,9 +214,11 @@ impl Host for Model {
         self.get(s, |f| f.showing)
     }
     fn show_source(&self, s: u32) {
+        self.stepped(s);
         self.record(Event::Show(s));
     }
     fn hide_source(&self, s: u32) {
+        self.stepped(s);
         self.record(Event::Hide(s));
     }
     fn set_showing(&self, s: u32, showing: bool) {
@@ -207,22 +234,52 @@ impl Host for Model {
         self.get(s, |f| f.active)
     }
     fn activate_source(&self, s: u32) {
+        self.stepped(s);
         self.record(Event::Activate(s));
     }
     fn deactivate_source(&self, s: u32) {
+        self.stepped(s);
         self.record(Event::Deactivate(s));
     }
     fn set_active(&self, s: u32, active: bool) {
         self.record(Event::SetActive(s, active));
         self.set(s, |f| f.active = active);
     }
+    fn lock_filters(&self, s: u32) {
+        self.record(Event::LockFilters(s));
+        assert!(!self.get(s, |f| f.locked));
+        self.set(s, |f| f.locked = true);
+    }
+    fn unlock_filters(&self, s: u32) {
+        self.record(Event::UnlockFilters(s));
+        assert!(self.get(s, |f| f.locked));
+        self.set(s, |f| f.locked = false);
+    }
     fn filter_count(&self, s: u32) -> usize {
         self.record(Event::FilterCount(s));
+        assert!(
+            self.get(s, |f| f.locked),
+            "filters.num read without the lock"
+        );
         self.get(s, |f| f.filters.len())
     }
-    fn filter(&self, s: u32, index: usize) -> u32 {
-        self.record(Event::Filter(s, index));
-        self.get(s, |f| f.filters[index])
+    fn filter_get_ref(&self, s: u32, index: usize) -> Option<u32> {
+        self.record(Event::FilterGetRef(s, index));
+        assert!(
+            self.get(s, |f| f.locked),
+            "filters.array read without the lock"
+        );
+        let filter = self.get(s, |f| f.filters[index]);
+        if self.get(filter, |f| f.gone) {
+            return None;
+        }
+        self.set(filter, |f| f.refs += 1);
+        Some(filter)
+    }
+    fn release_filter(&self, filter: u32) {
+        self.record(Event::ReleaseFilter(filter));
+        assert!(self.get(filter, |f| f.refs) > 0);
+        self.set(filter, |f| f.refs -= 1);
     }
     fn has_data(&self, s: u32) -> bool {
         self.record(Event::HasData(s));
@@ -453,14 +510,18 @@ fn a_show_edge_shows_the_source_then_its_filters_last_to_first() {
         ShowRefs(SOURCE),
         Showing(SOURCE),
         Show(SOURCE),
+        LockFilters(SOURCE),
         FilterCount(SOURCE),
-        FilterCount(SOURCE),
-        Filter(SOURCE, 2),
+        FilterGetRef(SOURCE, 2),
+        FilterGetRef(SOURCE, 1),
+        FilterGetRef(SOURCE, 0),
+        UnlockFilters(SOURCE),
         Show(3),
-        Filter(SOURCE, 1),
+        ReleaseFilter(3),
         Show(2),
-        Filter(SOURCE, 0),
+        ReleaseFilter(2),
         Show(1),
+        ReleaseFilter(1),
         SetShowing(SOURCE, true),
         ActivateRefs(SOURCE),
         Active(SOURCE),
@@ -486,15 +547,18 @@ fn a_hide_edge_hides_the_source_then_its_filters_last_to_first() {
     let log = model.log();
     let at = log.iter().position(|e| *e == Showing(SOURCE)).unwrap();
     assert_eq!(
-        log[at + 1..at + 9],
+        log[at + 1..at + 12],
         [
             Hide(SOURCE),
+            LockFilters(SOURCE),
             FilterCount(SOURCE),
-            FilterCount(SOURCE),
-            Filter(SOURCE, 1),
+            FilterGetRef(SOURCE, 1),
+            FilterGetRef(SOURCE, 0),
+            UnlockFilters(SOURCE),
             Hide(2),
-            Filter(SOURCE, 0),
+            ReleaseFilter(2),
             Hide(1),
+            ReleaseFilter(1),
             SetShowing(SOURCE, false),
         ]
     );
@@ -514,15 +578,18 @@ fn an_activate_and_a_deactivate_edge_walk_the_filters_last_to_first() {
     let log = model.log();
     let at = log.iter().position(|e| *e == Active(SOURCE)).unwrap();
     assert_eq!(
-        log[at + 1..at + 9],
+        log[at + 1..at + 12],
         [
             Activate(SOURCE),
+            LockFilters(SOURCE),
             FilterCount(SOURCE),
-            FilterCount(SOURCE),
-            Filter(SOURCE, 1),
+            FilterGetRef(SOURCE, 1),
+            FilterGetRef(SOURCE, 0),
+            UnlockFilters(SOURCE),
             Activate(2),
-            Filter(SOURCE, 0),
+            ReleaseFilter(2),
             Activate(1),
+            ReleaseFilter(1),
             SetActive(SOURCE, true),
         ]
     );
@@ -539,15 +606,18 @@ fn an_activate_and_a_deactivate_edge_walk_the_filters_last_to_first() {
     let log = model.log();
     let at = log.iter().position(|e| *e == Active(SOURCE)).unwrap();
     assert_eq!(
-        log[at + 1..at + 9],
+        log[at + 1..at + 12],
         [
             Deactivate(SOURCE),
+            LockFilters(SOURCE),
             FilterCount(SOURCE),
-            FilterCount(SOURCE),
-            Filter(SOURCE, 1),
+            FilterGetRef(SOURCE, 1),
+            FilterGetRef(SOURCE, 0),
+            UnlockFilters(SOURCE),
             Deactivate(2),
-            Filter(SOURCE, 0),
+            ReleaseFilter(2),
             Deactivate(1),
+            ReleaseFilter(1),
             SetActive(SOURCE, false),
         ]
     );
@@ -574,14 +644,18 @@ fn the_activate_count_is_loaded_after_the_show_edge() {
     let load = log.iter().position(|e| *e == ActivateRefs(SOURCE)).unwrap();
     assert!(show < load);
     assert_eq!(
-        log[show + 1..show + 7],
+        log[show + 1..show + 11],
         [
+            LockFilters(SOURCE),
             FilterCount(SOURCE),
+            UnlockFilters(SOURCE),
             SetShowing(SOURCE, true),
             ActivateRefs(SOURCE),
             Active(SOURCE),
             Activate(SOURCE),
+            LockFilters(SOURCE),
             FilterCount(SOURCE),
+            UnlockFilters(SOURCE),
         ]
     );
     assert!(model.fields(SOURCE).active);
@@ -621,12 +695,14 @@ fn the_filter_count_is_read_after_the_sources_own_step() {
     let log = model.log();
     let at = log.iter().position(|e| *e == Show(SOURCE)).unwrap();
     assert_eq!(
-        log[at + 1..at + 6],
+        log[at + 1..at + 8],
         [
+            LockFilters(SOURCE),
             FilterCount(SOURCE),
-            FilterCount(SOURCE),
-            Filter(SOURCE, 0),
+            FilterGetRef(SOURCE, 0),
+            UnlockFilters(SOURCE),
             Show(1),
+            ReleaseFilter(1),
             SetShowing(SOURCE, true),
         ]
     );
@@ -650,7 +726,7 @@ fn no_edge_reads_no_filters() {
         assert!(
             !log.iter().any(|e| matches!(
                 e,
-                FilterCount(_) | Filter(..) | SetShowing(..) | SetActive(..)
+                LockFilters(_) | FilterCount(_) | FilterGetRef(..) | SetShowing(..) | SetActive(..)
             )),
             "{refs}"
         );
@@ -754,18 +830,22 @@ fn every_step_together_in_order() {
             ShowRefs(SOURCE),
             Showing(SOURCE),
             Show(SOURCE),
+            LockFilters(SOURCE),
             FilterCount(SOURCE),
-            FilterCount(SOURCE),
-            Filter(SOURCE, 0),
+            FilterGetRef(SOURCE, 0),
+            UnlockFilters(SOURCE),
             Show(1),
+            ReleaseFilter(1),
             SetShowing(SOURCE, true),
             ActivateRefs(SOURCE),
             Active(SOURCE),
             Activate(SOURCE),
+            LockFilters(SOURCE),
             FilterCount(SOURCE),
-            FilterCount(SOURCE),
-            Filter(SOURCE, 0),
+            FilterGetRef(SOURCE, 0),
+            UnlockFilters(SOURCE),
             Activate(1),
+            ReleaseFilter(1),
             SetActive(SOURCE, true),
             HasData(SOURCE),
             HasVideoTick(SOURCE),
@@ -793,10 +873,12 @@ fn edge_pass_alone_runs_one_edge() {
             ActivateRefs(SOURCE),
             Active(SOURCE),
             Activate(SOURCE),
+            LockFilters(SOURCE),
             FilterCount(SOURCE),
-            FilterCount(SOURCE),
-            Filter(SOURCE, 0),
+            FilterGetRef(SOURCE, 0),
+            UnlockFilters(SOURCE),
             Activate(1),
+            ReleaseFilter(1),
             SetActive(SOURCE, true),
         ]
     );
@@ -840,4 +922,63 @@ fn a_filter_removed_by_a_filters_step_is_still_stepped_once() {
             .collect();
         assert_eq!(steps, expected, "{pass:?}");
     }
+}
+
+#[test]
+fn every_reference_the_walk_takes_is_released() {
+    let model = Model::new(
+        Fields {
+            show_refs: 1,
+            activate_refs: 1,
+            ..plain()
+        },
+        3,
+    );
+    model.tick();
+    for f in 1..=3 {
+        assert_eq!(model.fields(f).refs, 0, "{f}");
+    }
+    assert!(!model.fields(SOURCE).locked);
+    let log = model.log();
+    assert_eq!(
+        log.iter().filter(|e| matches!(e, FilterGetRef(..))).count(),
+        6
+    );
+    assert_eq!(
+        log.iter().filter(|e| matches!(e, ReleaseFilter(_))).count(),
+        6
+    );
+}
+
+#[test]
+fn a_filter_with_no_reference_left_is_skipped() {
+    // Filter 2 is being destroyed on another thread (its last reference is
+    // gone, it is not out of the list yet): no step, no release.
+    let model = Model::new(
+        Fields {
+            show_refs: 1,
+            ..plain()
+        },
+        3,
+    );
+    model.set(2, |f| f.gone = true);
+    model.tick();
+    let log = model.log();
+    let at = log.iter().position(|e| *e == Show(SOURCE)).unwrap();
+    assert_eq!(
+        log[at + 1..at + 12],
+        [
+            LockFilters(SOURCE),
+            FilterCount(SOURCE),
+            FilterGetRef(SOURCE, 2),
+            FilterGetRef(SOURCE, 1),
+            FilterGetRef(SOURCE, 0),
+            UnlockFilters(SOURCE),
+            Show(3),
+            ReleaseFilter(3),
+            Show(1),
+            ReleaseFilter(1),
+            SetShowing(SOURCE, true),
+        ]
+    );
 }

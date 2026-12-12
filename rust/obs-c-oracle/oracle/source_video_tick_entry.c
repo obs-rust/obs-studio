@@ -11,7 +11,9 @@
  * obs_transition_tick(), async_tick(), process_media_actions(),
  * obs_source_deferred_update(), gs_texrender_reset(), the show, hide,
  * activate and deactivate steps and the plugin's video_tick log one event
- * each, with the field the step is about at that moment. With the clobber
+ * each, with the field the step is about at that moment, and so do the
+ * filter lock, each filter reference taken and each release (#6497). With
+ * the clobber
  * bits set they also rewrite fields as they go, so a field read or written
  * in another place than the C's shows. The log is per thread.
  *
@@ -37,6 +39,10 @@ enum vte_kind {
 	VTE_ACTIVATE,
 	VTE_DEACTIVATE,
 	VTE_PLUGIN_TICK,
+	VTE_LOCK_FILTERS,
+	VTE_UNLOCK_FILTERS,
+	VTE_GET_REF,
+	VTE_RELEASE,
 };
 
 struct oracle_vte_event {
@@ -73,6 +79,9 @@ struct oracle_vte_spec {
 	 * show_refs to 1; bit 7: every step flips the flag it is about (showing
 	 * or active) on the source it runs on */
 	uint32_t clobber;
+	/* bit k: filter k's last reference is gone (obs_source_get_ref() gives
+	 * NULL) */
+	uint32_t gone;
 	bool showing;
 	bool active;
 	bool texrender;
@@ -230,6 +239,38 @@ static void vte_plugin_tick(void *data, float seconds)
 	}
 }
 
+/* The filter walk's lock, references and releases (#6497). The lock is
+ * the source's filter_mutex, logged with the source it belongs to; the
+ * mutex itself is never touched (the fixture's is zeroed). */
+static void vte_lock(pthread_mutex_t *mutex)
+{
+	const struct obs_source *source =
+		(const struct obs_source *)(const void *)((const char *)mutex -
+							  offsetof(struct obs_source, filter_mutex));
+	vte_record(VTE_LOCK_FILTERS, vte_token(source), (int64_t)source->filters.num, 0);
+}
+
+static void vte_unlock(pthread_mutex_t *mutex)
+{
+	const struct obs_source *source =
+		(const struct obs_source *)(const void *)((const char *)mutex -
+							  offsetof(struct obs_source, filter_mutex));
+	vte_record(VTE_UNLOCK_FILTERS, vte_token(source), (int64_t)source->filters.num, 0);
+}
+
+static obs_source_t *vte_get_ref(obs_source_t *filter)
+{
+	int32_t token = vte_token(filter);
+	bool gone = token >= 1 && token <= VTE_FILTERS && (vte_spec.gone & (1u << (token - 1)));
+	vte_record(VTE_GET_REF, token, gone, 0);
+	return gone ? NULL : filter;
+}
+
+static void vte_release(obs_source_t *filter)
+{
+	vte_record(VTE_RELEASE, vte_token(filter), 0, 0);
+}
+
 /* The edge keeps its enum's own tag here: source_video_tick.c defines the
  * same values under the renamed tag, so only the call is renamed (a
  * function-like macro leaves `enum obs_source_video_tick_edge` alone). */
@@ -253,6 +294,14 @@ void oracle_obs_source_video_tick(obs_source_t *source, float seconds);
 #define hide_source vte_hide
 #define activate_source vte_activate
 #define deactivate_source vte_deactivate
+#pragma push_macro("pthread_mutex_lock")
+#pragma push_macro("pthread_mutex_unlock")
+#undef pthread_mutex_lock
+#undef pthread_mutex_unlock
+#define pthread_mutex_lock vte_lock
+#define pthread_mutex_unlock vte_unlock
+#define obs_source_get_ref vte_get_ref
+#define obs_source_release vte_release
 
 #define obs_source_video_tick oracle_obs_source_video_tick
 #define obs_source_video_tick_transition oracle_obs_source_video_tick_transition
@@ -274,6 +323,12 @@ void oracle_obs_source_video_tick(obs_source_t *source, float seconds);
 
 #include "source-video-tick-entry-fields.inc"
 
+#undef obs_source_release
+#undef obs_source_get_ref
+#undef pthread_mutex_unlock
+#undef pthread_mutex_lock
+#pragma pop_macro("pthread_mutex_unlock")
+#pragma pop_macro("pthread_mutex_lock")
 #undef deactivate_source
 #undef activate_source
 #undef hide_source

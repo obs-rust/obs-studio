@@ -16,8 +16,10 @@
 //! transition steps and flip each step's own flag, so a field read or
 //! written out of place shows. The log, the fields, the filters' flags and
 //! every other byte of the source and the filters must match over a grid
-//! and a proptest. Nine mutants, built on the same adapters and the same
-//! safe core, must not match. No intentional differences or exclusions.
+//! and a proptest. The filter walk's lock, references and releases are
+//! logged too (#6497), with filters whose last reference is gone. Twelve
+//! mutants, built on the same adapters and the same safe core, must not
+//! match. No intentional differences or exclusions.
 use core::ffi::{c_int, c_long, c_void};
 use obs_source::ffi::source_video_tick_entry as rust;
 use obs_source::video_tick_entry::{self, Host};
@@ -41,6 +43,10 @@ const TEXRENDER: u32 = 6;
 const SHOW: u32 = 7;
 const ACTIVATE: u32 = 9;
 const PLUGIN_TICK: u32 = 11;
+const LOCK_FILTERS: u32 = 12;
+const UNLOCK_FILTERS: u32 = 13;
+const GET_REF: u32 = 14;
+const RELEASE: u32 = 15;
 
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Default)]
@@ -53,6 +59,7 @@ struct Spec {
     clob_flags: u32,
     filters: u32,
     clobber: u32,
+    gone: u32,
     showing: bool,
     active: bool,
     texrender: bool,
@@ -128,7 +135,13 @@ unsafe extern "C" {
     fn obs_source_video_tick_entry_deactivate(source: *mut c_void);
     fn obs_source_video_tick_entry_set_active(source: *mut c_void, active: bool);
     fn obs_source_video_tick_entry_filter_count(source: *const c_void) -> usize;
-    fn obs_source_video_tick_entry_filter(source: *const c_void, index: usize) -> *mut c_void;
+    fn obs_source_video_tick_entry_lock_filters(source: *mut c_void);
+    fn obs_source_video_tick_entry_unlock_filters(source: *mut c_void);
+    fn obs_source_video_tick_entry_filter_get_ref(
+        source: *const c_void,
+        index: usize,
+    ) -> *mut c_void;
+    fn obs_source_video_tick_entry_release_filter(filter: *mut c_void);
     fn obs_source_video_tick_entry_has_data(source: *const c_void) -> bool;
     fn obs_source_video_tick_entry_has_video_tick(source: *const c_void) -> bool;
     fn obs_source_video_tick_entry_call_video_tick(source: *mut c_void, seconds: f32);
@@ -148,8 +161,14 @@ enum Mutant {
     FiltersForward,
     /// The source's own step runs after its filters'.
     SourceAfterFilters,
-    /// The filter count is read once, before the source's own step.
+    /// The filter count is read once and reused by the second edge's walk.
     FilterCountOnce,
+    /// The filter lock is not taken.
+    NoFilterLock,
+    /// The filters are stepped with the filter lock still held.
+    StepUnderLock,
+    /// The references the walk takes are not released.
+    NoRelease,
     /// `showing` is not stored.
     NoShowingStore,
     /// `gs_texrender_reset()` runs without the NULL check.
@@ -160,12 +179,15 @@ enum Mutant {
     ClearFirst,
 }
 
-const MUTANTS: [Mutant; 9] = [
+const MUTANTS: [Mutant; 12] = [
     Mutant::FlagsReadOnce,
     Mutant::ActivateRefsEarly,
     Mutant::FiltersForward,
     Mutant::SourceAfterFilters,
     Mutant::FilterCountOnce,
+    Mutant::NoFilterLock,
+    Mutant::StepUnderLock,
+    Mutant::NoRelease,
     Mutant::NoShowingStore,
     Mutant::TexrenderUnchecked,
     Mutant::TickWithoutData,
@@ -189,6 +211,8 @@ struct MutantHost {
     activate_refs: Cell<Option<i64>>,
     count: Cell<Option<usize>>,
     pending: Cell<Option<(bool, bool)>>,
+    /// The source whose unlock a `StepUnderLock` mutant put off.
+    locked: Cell<Option<Src>>,
 }
 
 impl MutantHost {
@@ -289,6 +313,9 @@ impl Host for MutantHost {
     }
     fn set_showing(&self, s: Src, showing: bool) {
         self.flush(s);
+        if let Some(locked) = self.locked.take() {
+            unsafe { obs_source_video_tick_entry_unlock_filters(locked.0) }
+        }
         if !self.is(Mutant::NoShowingStore) {
             unsafe { obs_source_video_tick_entry_set_showing(s.0, showing) }
         }
@@ -314,6 +341,9 @@ impl Host for MutantHost {
     }
     fn set_active(&self, s: Src, active: bool) {
         self.flush(s);
+        if let Some(locked) = self.locked.take() {
+            unsafe { obs_source_video_tick_entry_unlock_filters(locked.0) }
+        }
         unsafe { obs_source_video_tick_entry_set_active(s.0, active) }
     }
     fn filter_count(&self, s: Src) -> usize {
@@ -326,13 +356,34 @@ impl Host for MutantHost {
         self.count.set(Some(count));
         count
     }
-    fn filter(&self, s: Src, index: usize) -> Src {
+    fn lock_filters(&self, s: Src) {
+        if !self.is(Mutant::NoFilterLock) {
+            unsafe { obs_source_video_tick_entry_lock_filters(s.0) }
+        }
+    }
+    fn unlock_filters(&self, s: Src) {
+        if self.is(Mutant::NoFilterLock) {
+            return;
+        }
+        if self.is(Mutant::StepUnderLock) {
+            self.locked.set(Some(s));
+            return;
+        }
+        unsafe { obs_source_video_tick_entry_unlock_filters(s.0) }
+    }
+    fn filter_get_ref(&self, s: Src, index: usize) -> Option<Src> {
         let index = if self.is(Mutant::FiltersForward) {
             self.count.get().unwrap_or(0) - 1 - index
         } else {
             index
         };
-        Src(unsafe { obs_source_video_tick_entry_filter(s.0, index) })
+        let filter = unsafe { obs_source_video_tick_entry_filter_get_ref(s.0, index) };
+        (!filter.is_null()).then_some(Src(filter))
+    }
+    fn release_filter(&self, filter: Src) {
+        if !self.is(Mutant::NoRelease) {
+            unsafe { obs_source_video_tick_entry_release_filter(filter.0) }
+        }
     }
     fn has_data(&self, s: Src) -> bool {
         self.is(Mutant::TickWithoutData) || unsafe { obs_source_video_tick_entry_has_data(s.0) }
@@ -405,6 +456,7 @@ fn tick(spec: &Spec, side: Side) -> Run {
                 activate_refs: Cell::new(None),
                 count: Cell::new(None),
                 pending: Cell::new(None),
+                locked: Cell::new(None),
             },
             (!passed.is_null()).then_some(Src(passed)),
             SECONDS,
@@ -470,6 +522,7 @@ fn for_each_case(mut visit: impl FnMut(u64, &Spec) -> bool) {
                                             },
                                             filters,
                                             clobber,
+                                            gone: if clobber == 255 { 2 } else { 0 },
                                             showing,
                                             active,
                                             texrender,
@@ -575,13 +628,29 @@ fn the_logs_pin_the_order() {
             (DEFERRED, 0),
             (TEXRENDER, 0),
             (SHOW, 0),
+            (LOCK_FILTERS, 0),
+            (GET_REF, 3),
+            (GET_REF, 2),
+            (GET_REF, 1),
+            (UNLOCK_FILTERS, 0),
             (SHOW, 3),
+            (RELEASE, 3),
             (SHOW, 2),
+            (RELEASE, 2),
             (SHOW, 1),
+            (RELEASE, 1),
             (ACTIVATE, 0),
+            (LOCK_FILTERS, 0),
+            (GET_REF, 3),
+            (GET_REF, 2),
+            (GET_REF, 1),
+            (UNLOCK_FILTERS, 0),
             (ACTIVATE, 3),
+            (RELEASE, 3),
             (ACTIVATE, 2),
+            (RELEASE, 2),
             (ACTIVATE, 1),
+            (RELEASE, 1),
             (PLUGIN_TICK, 0),
         ]
     );
@@ -615,12 +684,14 @@ fn any_spec() -> impl Strategy<Value = Spec> {
         (-3..=3_i64, -3..=3_i64, -3..=3_i64, -1..=4_i32),
         (any::<u32>(), any::<u32>(), 0..=6_u32, any::<u8>()),
         any::<[bool; 8]>(),
+        0..64_u32,
     )
         .prop_map(
             |(
                 (defer, show_refs, activate_refs, source_type),
                 (flags, clob_flags, filters, clobber),
                 b,
+                gone,
             )| Spec {
                 defer,
                 show_refs,
@@ -630,6 +701,7 @@ fn any_spec() -> impl Strategy<Value = Spec> {
                 clob_flags,
                 filters,
                 clobber: u32::from(clobber),
+                gone,
                 showing: b[0],
                 active: b[1],
                 texrender: b[2],
