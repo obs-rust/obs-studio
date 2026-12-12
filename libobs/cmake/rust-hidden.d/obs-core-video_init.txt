@@ -1,0 +1,5 @@
+# obs-video-init.c.h: obs_shutdown() and the video reset call both inside
+# libobs. They were `static` in obs.c.h, with no EXPORT, so the shims stay
+# hidden the same way (#6475).
+obs_init_video
+stop_video

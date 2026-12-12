@@ -1,0 +1,65 @@
+#include "libobs/build/libobs.pch.h"
+
+/* Private adapters for the Rust obs_reset_video() (#6469): the core's video
+ * state, the `core_video_release` signal and the five video steps of obs.c.h.
+ * The gates, the reset sequence, the settings log line and the graphics branch
+ * are the Rust shim's; the C reference (obs-video-reset.c.h) reaches the same
+ * steps through here. */
+
+/* Defined in obs.c.h later in this core unity group. */
+static int obs_init_graphics(struct obs_video_info *ovi);
+static void obs_free_graphics(void);
+static int obs_init_video(struct obs_video_info *ovi);
+static void stop_video(void);
+static void obs_free_video(void);
+
+bool obs_video_reset_core(void);
+bool obs_video_reset_core(void)
+{
+	return obs != NULL;
+}
+
+/* The original's `!obs->video.graphics`. */
+bool obs_video_reset_graphics_present(void);
+bool obs_video_reset_graphics_present(void)
+{
+	return obs->video.graphics != NULL;
+}
+
+int obs_video_reset_init_graphics(struct obs_video_info *ovi);
+int obs_video_reset_init_graphics(struct obs_video_info *ovi)
+{
+	return obs_init_graphics(ovi);
+}
+
+void obs_video_reset_free_graphics(void);
+void obs_video_reset_free_graphics(void)
+{
+	obs_free_graphics();
+}
+
+int obs_video_reset_init_video(struct obs_video_info *ovi);
+int obs_video_reset_init_video(struct obs_video_info *ovi)
+{
+	return obs_init_video(ovi);
+}
+
+void obs_video_reset_stop_video(void);
+void obs_video_reset_stop_video(void)
+{
+	stop_video();
+}
+
+void obs_video_reset_free_video(void);
+void obs_video_reset_free_video(void)
+{
+	obs_free_video();
+}
+
+/* The original's zeroed calldata and obs->signals. */
+void obs_video_reset_signal_core_video_release(void);
+void obs_video_reset_signal_core_video_release(void)
+{
+	calldata_t release_params = {0};
+	signal_handler_signal(obs->signals, "core_video_release", &release_params);
+}
