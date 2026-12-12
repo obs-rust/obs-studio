@@ -365,8 +365,9 @@ fn rs_snapshot(src: &[u8]) -> Snapshot {
 /// Every piece but the last is followed by a newline, so a piece that has none
 /// (`#define FOO 3`) is only a case of "no newline at the end of the source".
 /// Joined to the next line it would define `FOO` in terms of itself
-/// (`#define FOO 3#ifdef FOO`), and both C and the port expand that by
-/// recursing until the stack overflows: invalid input, not a parity case.
+/// (`#define FOO 3#ifdef FOO`). Both sides now stop at the name being
+/// expanded (#6525, `self_reference_test`), but such a case says nothing
+/// about the directive the generator meant to test.
 fn source() -> impl Strategy<Value = Vec<u8>> {
     prop::collection::vec(0..PIECES.len(), 0..=12).prop_map(|lines| {
         let mut chosen: Vec<&str> = Vec::new();
