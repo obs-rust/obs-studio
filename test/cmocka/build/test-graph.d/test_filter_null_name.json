@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_filter_null_name": {
+      "sources": [
+        "test/cmocka/test_filter_null_name.c"
+      ],
+      "libraries": [
+        "OBS::libobs",
+        "OBS::native-test-cmocka"
+      ]
+    }
+  },
+  "tests": {
+    "test_filter_null_name": {
+      "target": "test_filter_null_name"
+    }
+  }
+}
