@@ -255,7 +255,7 @@ jobs:
 
       # Corrosion runs cargo inside the CMake build; same soldr as build-project.yaml.
       - name: Set up soldr 🦀
-        uses: zackees/setup-soldr@9c2ae3f77c49e12dba1e9b6d22692ba38496473e # merge of forge-ci/setup-soldr#677: runner-aware zstd-level
+        uses: zackees/setup-soldr@301830f80e2e1868eb6e70f5dcdffdce861c9144 # forge-ci/setup-soldr#770: job-env soldr override (Dell patched soldr); preserves cook-base-v4
         with:
           job-status: ${{ job.status }}
           version: 0.9.65

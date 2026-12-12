@@ -169,7 +169,7 @@ jobs:
         with:
           save-cache: ${{ github.ref == 'refs/heads/master' }}
       # rustfmt for resolved Rust files (the agent runs `soldr cargo fmt`).
-      - uses: zackees/setup-soldr@9c2ae3f77c49e12dba1e9b6d22692ba38496473e # merge of forge-ci/setup-soldr#677: runner-aware zstd-level
+      - uses: zackees/setup-soldr@301830f80e2e1868eb6e70f5dcdffdce861c9144 # forge-ci/setup-soldr#770: job-env soldr override (Dell patched soldr); preserves cook-base-v4
         if: env.HAS_TOKEN == 'true'
         with:
           job-status: ${{ job.status }}
