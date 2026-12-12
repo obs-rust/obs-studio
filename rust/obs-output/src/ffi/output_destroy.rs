@@ -12,6 +12,7 @@ unsafe extern "C" {
     fn obs_output_destroy_entry_log_destroyed(output: *const c_void);
     fn obs_output_destroy_entry_valid(output: *const c_void) -> bool;
     fn obs_output_destroy_entry_active(output: *const c_void) -> bool;
+    fn obs_output_destroy_entry_reconnecting(output: *const c_void) -> bool;
     fn obs_output_destroy_entry_actual_stop(output: *mut c_void, force: bool, ts: u64);
     fn obs_output_destroy_entry_wait_stopping(output: *mut c_void);
     fn obs_output_destroy_entry_join_end_data_capture(output: *mut c_void);
@@ -69,6 +70,10 @@ impl Output for Live {
     fn active(&mut self) -> bool {
         // SAFETY: see the impl.
         unsafe { obs_output_destroy_entry_active(self.0) }
+    }
+    fn reconnecting(&mut self) -> bool {
+        // SAFETY: see the impl.
+        unsafe { obs_output_destroy_entry_reconnecting(self.0) }
     }
     fn actual_stop(&mut self, force: bool, ts: u64) {
         // SAFETY: see the impl.

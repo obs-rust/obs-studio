@@ -3,9 +3,12 @@
 //! and by the failure path of `obs_output_create()`.
 //!
 //! A NULL output does nothing. Otherwise the output first leaves the core
-//! output list and logs its "destroyed" debug line. A valid, active output
-//! is then force-stopped with timestamp 0; an output that is not valid is
-//! never stopped. The destroy waits on the stopping event and joins the
+//! output list and logs its "destroyed" debug line. A valid output that is
+//! active, or waits to reconnect, is then force-stopped with timestamp 0; an
+//! output that is not valid is never stopped. An output in the reconnect
+//! wait is not active, but its reconnect thread still waits on the
+//! output's event: the stop ends the wait and joins the thread, so nothing
+//! is freed under it (#6503). The destroy waits on the stopping event and joins the
 //! end-capture thread, so the stop has finished before anything is freed.
 //!
 //! The service loses its back pointer before the plugin's destroy runs,
@@ -35,6 +38,8 @@ pub trait Output {
     fn valid(&mut self) -> bool;
     /// `active(output)`: the loaded `active` atomic.
     fn active(&mut self) -> bool;
+    /// `reconnecting(output)`: the loaded `reconnecting` atomic.
+    fn reconnecting(&mut self) -> bool;
     /// `obs_output_actual_stop(output, force, ts)`.
     fn actual_stop(&mut self, force: bool, ts: u64);
     /// `os_event_wait(output->stopping_event)`.
@@ -98,8 +103,9 @@ pub fn destroy<O: Output>(output: &mut O) {
     output.log_destroyed();
 
     // `valid` is read first: an output that is not valid is never asked
-    // whether it is active.
-    if output.valid() && output.active() {
+    // whether it is active, and an active one is not asked whether it
+    // reconnects.
+    if output.valid() && (output.active() || output.reconnecting()) {
         output.actual_stop(true, 0);
     }
 
