@@ -1,0 +1,33 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_uuid_lookup_bounds": {
+      "sources": [
+        "test/cmocka/test_uuid_lookup_bounds.c"
+      ],
+      "libraries": [
+        "OBS::libobs",
+        "OBS::native-test-cmocka"
+      ],
+      "requires": {
+        "all": [
+          "OS_LINUX"
+        ]
+      }
+    }
+  },
+  "tests": {
+    "test_uuid_lookup_bounds": {
+      "target": "test_uuid_lookup_bounds",
+      "command": [
+        "${target}"
+      ],
+      "optional_prefixes": [
+        [
+          "xvfb-run",
+          "-a"
+        ]
+      ]
+    }
+  }
+}

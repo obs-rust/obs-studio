@@ -3435,6 +3435,12 @@ area.
   memory. That write could latch a hotkey pair registered right after,
   which then ignored its other key. *All*, 2026-12-11. Issue
   [#6517](https://github.com/obs-rust/obs-studio/issues/6517).
+- Looking up a source or canvas by UUID no longer reads past a string
+  shorter than a UUID. Loading a scene collection saved before canvases
+  existed looked up an empty canvas UUID for every scene, and an
+  obs-websocket request could pass any string. A string that only starts
+  with a UUID no longer finds that source either. *All*, 2026-12-12.
+  Issue [#6513](https://github.com/obs-rust/obs-studio/issues/6513).
 - `decompress_422()`, exported for plugins, now reads and writes only the
   rows of packed 4:2:2 (UYVY or YUY2) it is given. It read and wrote
   twice each row, so the last rows of a frame ran past the caller's
