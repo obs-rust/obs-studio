@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_cf_preprocessor_self_reference": {
+      "sources": [
+        "test/cmocka/test_cf_preprocessor_self_reference.c"
+      ],
+      "libraries": [
+        "OBS::libobs",
+        "OBS::native-test-cmocka"
+      ]
+    }
+  },
+  "tests": {
+    "test_cf_preprocessor_self_reference": {
+      "target": "test_cf_preprocessor_self_reference",
+      "command": [
+        "${target}"
+      ]
+    }
+  }
+}

@@ -365,8 +365,9 @@ fn rs_snapshot(src: &[u8]) -> Snapshot {
 /// Every piece but the last is followed by a newline, so a piece that has none
 /// (`#define FOO 3`) is only a case of "no newline at the end of the source".
 /// Joined to the next line it would define `FOO` in terms of itself
-/// (`#define FOO 3#ifdef FOO`), and both C and the port expand that by
-/// recursing until the stack overflows: invalid input, not a parity case.
+/// (`#define FOO 3#ifdef FOO`). Both sides now stop at the name being
+/// expanded (#6525, `self_reference_test`), but such a case says nothing
+/// about the directive the generator meant to test.
 fn source() -> impl Strategy<Value = Vec<u8>> {
     prop::collection::vec(0..PIECES.len(), 0..=12).prop_map(|lines| {
         let mut chosen: Vec<&str> = Vec::new();
@@ -443,6 +444,24 @@ fn fixed_source_test() {
     let ours = rs_snapshot(missing.as_bytes());
     assert!(ours.errors.is_some());
     assert_eq!(ours, c_snapshot(missing.as_bytes()));
+}
+
+/// #6525: self-referencing defines, which both sides expanded by recursing
+/// until the stack overflowed, now stop at the name being expanded, the
+/// same way on both sides.
+#[test]
+fn self_reference_test() {
+    for src in [
+        "#define A A\nA",
+        "#define A B\n#define B A\nA",
+        "#define A B\n#define B A\nB",
+        "#define F(x) F(x)\nF(1)",
+        "#define F(x) G(x)\n#define G(y) F(y)\nF(1) G(2)",
+        "#define ADD(a, b) (a+b)\nADD(ADD(1,2), 3)",
+    ] {
+        let ours = rs_snapshot(src.as_bytes());
+        assert_eq!(ours, c_snapshot(src.as_bytes()), "{src:?}");
+    }
 }
 
 proptest! {
