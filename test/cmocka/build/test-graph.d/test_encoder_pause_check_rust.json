@@ -1,0 +1,36 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_encoder_pause_check_rust": {
+      "sources": [
+        "test/cmocka/test_encoder_pause_check.c",
+        "test/cmocka/encoder-pause-check-record-support.c"
+      ],
+      "definitions": [
+        "pthread_mutex_lock=pause_check_record_lock",
+        "pthread_mutex_unlock=pause_check_record_unlock"
+      ],
+      "libraries": [
+        "libobs_rust-static",
+        "OBS::libobs",
+        "OBS::caption",
+        "Uthash::Uthash",
+        "OBS::native-test-cmocka",
+        {
+          "name": "OBS::w32-pthreads",
+          "requires": "OS_WINDOWS"
+        }
+      ],
+      "requires": "HAVE_LIBOBS_RUST_STATIC"
+    }
+  },
+  "tests": {
+    "test_encoder_pause_check_rust": {
+      "target": "test_encoder_pause_check_rust",
+      "command": [
+        "${target}"
+      ],
+      "requires": "HAVE_LIBOBS_RUST_STATIC"
+    }
+  }
+}

@@ -6,15 +6,16 @@
 //! (`ts_end`, 0 until then), both on the video frame grid. Each encoder's
 //! video and audio thread then asks these, frame by frame and buffer by
 //! buffer, what a paused recording drops and where each encoder's pause
-//! ends. `obs-encoder.c` keeps every lock and unlock of `pause->mutex`, the
+//! ends. The pause checks ([`crate::encoder_pause_check`], once C in
+//! `obs-encoder.c`) keep every lock and unlock of `pause->mutex`, the
 //! `last_video_ts` store, every read of the record and the buffer (each
 //! where it was), both conversions that divide by the sample rate or by
 //! 1000000000 (`audio_frames_to_ns()` and `ns_to_audio_frames()`, so the
 //! zero-rate and MSVC x64 traps of `util_mul_div64()` stay where they are),
 //! every write to the record and the buffer, the data pointer advance of
-//! each plane, the `ts_offset` subtraction, `pause_reset()` and every
-//! caller. It passes the values here. These keep no state, take no lock and
-//! call nothing.
+//! each plane, the `ts_offset` subtraction and `pause_reset()`, and every
+//! caller stays C. They pass the values here. These keep no state, take no
+//! lock and call nothing.
 //!
 //! - `video_pause_check()`: [`off`] (no pause, the frame passes), then
 //!   [`video_end`] (the frame ends the pause) and, for a frame that does

@@ -47,9 +47,15 @@
     clippy::unreachable
 )]
 
+use crate::encoder_pause::{self as decide, AudioPaused, AudioStart};
+use obs_util::util_uint64::mul_div64;
+
 /// `MAX_AV_PLANES` of `media-io/media-io-defs.h`: the planes of a
 /// `struct audio_data`.
 pub const MAX_AV_PLANES: usize = 8;
+
+/// Nanoseconds per second, the other factor of both conversions.
+const NS_PER_SEC: u64 = 1_000_000_000;
 
 /// A pause record (`struct pause_data`) as the checks see it: its mutex and
 /// its four times. Every read and write happens between [`Record::lock`]
@@ -92,22 +98,149 @@ pub trait Buffer {
     fn advance_plane(&mut self, plane: usize, bytes: u64);
 }
 
-/// `pause_reset()` (RED: not ported yet).
-pub fn reset<R: Record + ?Sized>(_pause: &mut R) {
-    todo!("pause_reset")
+/// `pause_reset()`: under the lock, `last_video_ts`, `ts_start`, `ts_end`
+/// and `ts_offset` become 0, in that order.
+pub fn reset<R: Record + ?Sized>(pause: &mut R) {
+    pause.lock();
+    pause.set_last_video_ts(0);
+    pause.set_ts_start(0);
+    pause.set_ts_end(0);
+    pause.set_ts_offset(0);
+    pause.unlock();
 }
 
-/// `video_pause_check()` (RED: not ported yet).
-pub fn video_check<R: Record + ?Sized>(_pause: &mut R, _timestamp: u64) -> bool {
-    todo!("video_pause_check")
+/// `video_pause_check()`: whether the frame stamped `timestamp` is dropped.
+pub fn video_check<R: Record + ?Sized>(pause: &mut R, timestamp: u64) -> bool {
+    pause.lock();
+    let ignore_frame = video_check_internal(pause, timestamp);
+    pause.unlock();
+    ignore_frame
 }
 
-/// `audio_pause_check()` (RED: not ported yet).
+/// `video_pause_check_internal()`.
+fn video_check_internal<R: Record + ?Sized>(pause: &mut R, ts: u64) -> bool {
+    pause.set_last_video_ts(ts);
+    if decide::off(pause.ts_start()) {
+        return false;
+    }
+
+    if decide::video_end(pause.ts_end(), ts) {
+        pause.set_ts_start(0);
+        pause.set_ts_end(0);
+    } else if decide::video_drop(pause.ts_start(), ts) {
+        return true;
+    }
+
+    false
+}
+
+/// `audio_pause_check()`: whether the buffer is dropped; the buffer is cut
+/// and the record updated as the module docs say, and `ts_offset` is taken
+/// off the buffer's timestamp in every case.
+///
+/// # Panics
+///
+/// If `sample_rate` is 0 and a pause is on, as the C traps there.
 pub fn audio_check<R: Record + ?Sized, B: Buffer + ?Sized>(
-    _pause: &mut R,
-    _data: &mut B,
-    _sample_rate: usize,
-    _sample_bytes: usize,
+    pause: &mut R,
+    data: &mut B,
+    sample_rate: usize,
+    sample_bytes: usize,
 ) -> bool {
-    todo!("audio_pause_check")
+    pause.lock();
+    let ignore_audio = audio_check_internal(pause, data, widen(sample_rate), widen(sample_bytes));
+    let timestamp = data.timestamp().wrapping_sub(pause.ts_offset());
+    data.set_timestamp(timestamp);
+    pause.unlock();
+    ignore_audio
+}
+
+/// `audio_pause_check_internal()`.
+fn audio_check_internal<R: Record + ?Sized, B: Buffer + ?Sized>(
+    pause: &mut R,
+    data: &mut B,
+    sample_rate: u64,
+    sample_bytes: u64,
+) -> bool {
+    if decide::off(pause.ts_start()) {
+        return false;
+    }
+
+    let duration = audio_frames_to_ns(sample_rate, u64::from(data.frames()));
+    let end_ts = decide::audio_end(data.timestamp(), duration);
+
+    match decide::audio_start(pause.ts_start(), data.timestamp(), end_ts) {
+        AudioStart::Inside => {
+            pause_audio(pause, data, sample_rate);
+            decide::audio_drop(data.frames())
+        }
+        AudioStart::Before => {
+            match decide::audio_paused(pause.ts_end(), data.timestamp(), end_ts) {
+                AudioPaused::Unpause => {
+                    unpause_audio(pause, data, sample_rate, sample_bytes);
+                    decide::audio_drop(data.frames())
+                }
+                AudioPaused::Resume => {
+                    pause.set_ts_start(0);
+                    pause.set_ts_end(0);
+                    decide::audio_drop(data.frames())
+                }
+                AudioPaused::Drop => true,
+            }
+        }
+        AudioStart::After => false,
+    }
+}
+
+/// `pause_audio()`: the buffer keeps the frames before the pause start.
+fn pause_audio<R: Record + ?Sized, B: Buffer + ?Sized>(
+    pause: &mut R,
+    data: &mut B,
+    sample_rate: u64,
+) {
+    let cut_ns = decide::audio_cut_ns(pause.ts_start(), data.timestamp());
+    let cut_frames = ns_to_audio_frames(sample_rate, cut_ns);
+    data.set_frames(decide::audio_kept(cut_frames));
+}
+
+/// `unpause_audio()`: the buffer keeps the frames from the pause end, each
+/// plane up to the first NULL one advanced past the cut, and the pause ends.
+fn unpause_audio<R: Record + ?Sized, B: Buffer + ?Sized>(
+    pause: &mut R,
+    data: &mut B,
+    sample_rate: u64,
+    sample_bytes: u64,
+) {
+    let cut_ns = decide::audio_cut_ns(pause.ts_end(), data.timestamp());
+    let cut_frames = ns_to_audio_frames(sample_rate, cut_ns);
+
+    let bytes = cut_frames.wrapping_mul(sample_bytes);
+    for plane in 0..MAX_AV_PLANES {
+        if !data.has_plane(plane) {
+            break;
+        }
+        data.advance_plane(plane, bytes);
+    }
+
+    data.set_timestamp(pause.ts_start());
+    let frames = decide::audio_left(data.frames(), cut_frames);
+    data.set_frames(frames);
+    pause.set_ts_start(0);
+    pause.set_ts_end(0);
+}
+
+/// `audio_frames_to_ns()`: `util_mul_div64(frames, 1000000000, sample_rate)`.
+fn audio_frames_to_ns(sample_rate: u64, frames: u64) -> u64 {
+    mul_div64(frames, NS_PER_SEC, sample_rate)
+}
+
+/// `ns_to_audio_frames()`: `util_mul_div64(ns, sample_rate, 1000000000)`.
+fn ns_to_audio_frames(sample_rate: u64, ns: u64) -> u64 {
+    mul_div64(ns, sample_rate, NS_PER_SEC)
+}
+
+/// A `size_t` as the `uint64_t` the C converts it to (lossless on every
+/// supported target).
+fn widen(value: usize) -> u64 {
+    u64::try_from(value).unwrap_or(u64::MAX)
 }
