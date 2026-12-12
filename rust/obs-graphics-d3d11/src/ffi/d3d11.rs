@@ -12,7 +12,8 @@
 use std::ffi::{CStr, c_int, c_void};
 
 use super::dxgi;
-use super::exports::gs_device_t;
+// SAFETY: Graphics lifecycle constants from exports.rs — fixed C codes for create/destroy results.
+use super::exports::{GS_ERROR_NOT_SUPPORTED, GS_SUCCESS, gs_device_t};
 
 /// C's `featureLevels` array (`d3d11-subsystem.cpp.hpp:280-284`), in the
 /// order C lists them; `D3D11CreateDevice` picks the first one the adapter
@@ -41,13 +42,6 @@ const SLOT_CLEAR_STATE: usize = 110;
 /// `LOG_ERROR` (`libobs/util/base.h:48`).
 const LOG_ERROR: c_int = 100;
 
-/// `GS_SUCCESS` and `GS_ERROR_NOT_SUPPORTED`
-/// (`libobs/graphics/graphics.h:475-478`), the codes `device_create`
-/// returns. C's `HRError` catch would map to `GS_ERROR_FAIL` (-1), but this
-/// slice's create path has no `HRError` throw site.
-const GS_SUCCESS: c_int = 0;
-const GS_ERROR_NOT_SUPPORTED: c_int = -3;
-
 #[link(name = "d3d11")]
 unsafe extern "system" {
     pub(crate) fn D3D11CreateDevice(
@@ -74,10 +68,9 @@ pub(crate) struct DeviceState {
     pub(crate) adapter: *mut c_void,
     pub(crate) device: *mut c_void,
     pub(crate) context: *mut c_void,
-    // C stores the adapter index as `adpIdx`
-    // (`d3d11-subsystem.hpp:963-968`); the device-loss rebuild path reads
-    // it (`d3d11-rebuild.cpp.hpp:500`), a later slice.
-    #[allow(dead_code, reason = "the device-loss rebuild slice reads it")]
+    // C stores the adapter index as `adpIdx` (`d3d11-subsystem.hpp:963-968`);
+    // the device-loss rebuild slice will read this later. Using #[expect] ensures stale-expectation warnings appear if left unread too long.
+    #[expect(dead_code, reason = "the device-loss rebuild slice reads it")]
     pub(crate) adapter_idx: u32,
 }
 
@@ -100,6 +93,7 @@ pub(crate) unsafe fn create(p_device: *mut *mut gs_device_t, adapter: u32) -> c_
     // SAFETY: a valid IID and an out-pointer; on success we own `factory`.
     let hr = unsafe { dxgi::CreateDXGIFactory1(&dxgi::IID_IDXGI_FACTORY1, &mut factory) };
     if hr < 0 || factory.is_null() {
+        // SAFETY: p_device is valid (per # Safety above), unsupported() writes NULL here matching C parity.
         return unsafe { unsupported(c"Failed to create DXGIFactory", hr, p_device) };
     }
 
@@ -112,8 +106,9 @@ pub(crate) unsafe fn create(p_device: *mut *mut gs_device_t, adapter: u32) -> c_
     // `adapter_ptr`.
     let hr = unsafe { enum_adapters1(factory, adapter, &mut adapter_ptr) };
     if hr < 0 || adapter_ptr.is_null() {
-        // SAFETY: we own one reference to `factory`.
+        // SAFETY: we own one reference each to `factory`, which will be released before returning error.
         unsafe { dxgi::release(factory) };
+        // SAFETY: p_device is valid per # Safety block above; unsupported logs HRESULT and writes NULL matching C's UnsupportedHWError catch at d3d11-subsystem.cpp.hpp:1444-1446.
         return unsafe { unsupported(c"Failed to enumerate DXGIAdapter", hr, p_device) };
     }
 
@@ -145,11 +140,12 @@ pub(crate) unsafe fn create(p_device: *mut *mut gs_device_t, adapter: u32) -> c_
         )
     };
     if hr < 0 || device.is_null() || context.is_null() {
-        // SAFETY: we own one reference each to `adapter_ptr` and `factory`.
+        // SAFETY: we own one reference each to `adapter_ptr` and `factory`, both must be released before returning error.
         unsafe {
             dxgi::release(adapter_ptr);
             dxgi::release(factory);
         }
+        // SAFETY: p_device is valid per # Safety block above; unsupported logs HRESULT and writes NULL matching C's UnsupportedHWError catch at d3d11-subsystem.cpp.hpp:1444-1446.
         return unsafe { unsupported(c"Failed to create device", hr, p_device) };
     }
 
