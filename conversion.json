@@ -1,16 +1,16 @@
 {
   "app": {
     "by_dir": {
-      "frontend": 85453,
-      "libobs": 123152,
-      "plugins": 159251,
+      "frontend": 85478,
+      "libobs": 123502,
+      "plugins": 159451,
       "shared": 16043
     },
-    "percent": 20.37,
-    "ported_lines": 78187,
-    "total_lines": 383899
+    "percent": 20.39,
+    "ported_lines": 78410,
+    "total_lines": 384474
   },
-  "commit": "9017c744",
+  "commit": "856376b0",
   "date": "2026-12-12",
   "excluded": [
     "rust/obs-c-oracle/legacy/ (Tier 3 oracle copy of the original C)",
@@ -29,9 +29,9 @@
     "all": {
       "areas": {
         "core": {
-          "percent": 54.71,
-          "ported_lines": 48129,
-          "total_lines": 87973
+          "percent": 54.74,
+          "ported_lines": 48352,
+          "total_lines": 88323
         },
         "graphics": {
           "percent": 74.89,
@@ -49,19 +49,19 @@
           "total_lines": 15799
         }
       },
-      "files": 1370,
-      "hybrid_lines": 44965,
+      "files": 1378,
+      "hybrid_lines": 45092,
       "percent": 63.49,
-      "ported_lines": 78187,
-      "total_lines": 123152
+      "ported_lines": 78410,
+      "total_lines": 123502
     },
     "hosts": {
       "linux": {
         "areas": {
           "core": {
-            "percent": 56.62,
-            "ported_lines": 46776,
-            "total_lines": 82614
+            "percent": 56.65,
+            "ported_lines": 46999,
+            "total_lines": 82964
           },
           "graphics": {
             "percent": 75.43,
@@ -79,8 +79,8 @@
             "total_lines": 12455
           }
         },
-        "files": 1335,
-        "hybrid_lines": 40276,
+        "files": 1343,
+        "hybrid_lines": 40403,
         "percent": 64.75,
         "ported_files": [
           "audio-monitoring/monitoring-mix-engine-reference.c.h",
@@ -293,6 +293,7 @@
           "obs-encoder-group-lifecycle.c.h",
           "obs-encoder-group-num-started.c.h",
           "obs-encoder-group-reconfig.c.h",
+          "obs-encoder-info-lookup.c.h",
           "obs-encoder-init.c.h",
           "obs-encoder-initialize-support.c.h",
           "obs-encoder-initialize.c.h",
@@ -304,12 +305,14 @@
           "obs-encoder-outputs.c.h",
           "obs-encoder-packet-ownership.c.h",
           "obs-encoder-packet-ts.c.h",
+          "obs-encoder-pause-check.c.h",
           "obs-encoder-pause.c.h",
           "obs-encoder-preferred-color-setters.c.h",
           "obs-encoder-preferred-color-space.c.h",
           "obs-encoder-preferred-format.c.h",
           "obs-encoder-preferred-range.c.h",
           "obs-encoder-priming-samples.c.h",
+          "obs-encoder-profiler-enum.c.h",
           "obs-encoder-properties.c.h",
           "obs-encoder-refcounts.c.h",
           "obs-encoder-reference-init.c.h",
@@ -495,6 +498,7 @@
           "obs-output-get-video-conversion.c.h",
           "obs-output-handler-getters.c.h",
           "obs-output-identity-getters.c.h",
+          "obs-output-info-lookup.c.h",
           "obs-output-initialize-encoders-support.c.h",
           "obs-output-initialize-encoders.c.h",
           "obs-output-interleave.c.h",
@@ -509,6 +513,7 @@
           "obs-output-pause.c.h",
           "obs-output-preferred-size-support.c.h",
           "obs-output-preferred-size.c.h",
+          "obs-output-profiler-enum.c.h",
           "obs-output-properties.c.h",
           "obs-output-protocol-getter.c.h",
           "obs-output-protocols.c.h",
@@ -917,15 +922,15 @@
           "util/threading-posix.c.h",
           "util/utf8.c.h"
         ],
-        "ported_lines": 73979,
-        "total_lines": 114255
+        "ported_lines": 74202,
+        "total_lines": 114605
       },
       "macos": {
         "areas": {
           "core": {
-            "percent": 56.2,
-            "ported_lines": 43176,
-            "total_lines": 76821
+            "percent": 56.24,
+            "ported_lines": 43399,
+            "total_lines": 77171
           },
           "graphics": {
             "percent": 75.43,
@@ -943,8 +948,8 @@
             "total_lines": 12398
           }
         },
-        "files": 1313,
-        "hybrid_lines": 38083,
+        "files": 1321,
+        "hybrid_lines": 38210,
         "percent": 64.87,
         "ported_files": [
           "audio-monitoring/monitoring-mix-engine-reference.c.h",
@@ -1156,6 +1161,7 @@
           "obs-encoder-group-lifecycle.c.h",
           "obs-encoder-group-num-started.c.h",
           "obs-encoder-group-reconfig.c.h",
+          "obs-encoder-info-lookup.c.h",
           "obs-encoder-init.c.h",
           "obs-encoder-initialize-support.c.h",
           "obs-encoder-initialize.c.h",
@@ -1167,12 +1173,14 @@
           "obs-encoder-outputs.c.h",
           "obs-encoder-packet-ownership.c.h",
           "obs-encoder-packet-ts.c.h",
+          "obs-encoder-pause-check.c.h",
           "obs-encoder-pause.c.h",
           "obs-encoder-preferred-color-setters.c.h",
           "obs-encoder-preferred-color-space.c.h",
           "obs-encoder-preferred-format.c.h",
           "obs-encoder-preferred-range.c.h",
           "obs-encoder-priming-samples.c.h",
+          "obs-encoder-profiler-enum.c.h",
           "obs-encoder-properties.c.h",
           "obs-encoder-refcounts.c.h",
           "obs-encoder-reference-init.c.h",
@@ -1344,6 +1352,7 @@
           "obs-output-get-video-conversion.c.h",
           "obs-output-handler-getters.c.h",
           "obs-output-identity-getters.c.h",
+          "obs-output-info-lookup.c.h",
           "obs-output-initialize-encoders-support.c.h",
           "obs-output-initialize-encoders.c.h",
           "obs-output-interleave.c.h",
@@ -1358,6 +1367,7 @@
           "obs-output-pause.c.h",
           "obs-output-preferred-size-support.c.h",
           "obs-output-preferred-size.c.h",
+          "obs-output-profiler-enum.c.h",
           "obs-output-properties.c.h",
           "obs-output-protocol-getter.c.h",
           "obs-output-protocols.c.h",
@@ -1764,15 +1774,15 @@
           "util/threading-posix.c.h",
           "util/utf8.c.h"
         ],
-        "ported_lines": 70322,
-        "total_lines": 108405
+        "ported_lines": 70545,
+        "total_lines": 108755
       },
       "windows": {
         "areas": {
           "core": {
-            "percent": 56.41,
-            "ported_lines": 44117,
-            "total_lines": 78208
+            "percent": 56.44,
+            "ported_lines": 44340,
+            "total_lines": 78558
           },
           "graphics": {
             "percent": 74.96,
@@ -1790,8 +1800,8 @@
             "total_lines": 13104
           }
         },
-        "files": 1324,
-        "hybrid_lines": 39197,
+        "files": 1332,
+        "hybrid_lines": 39324,
         "percent": 64.58,
         "ported_files": [
           "audio-monitoring/monitor-delay.c.h",
@@ -2005,6 +2015,7 @@
           "obs-encoder-group-lifecycle.c.h",
           "obs-encoder-group-num-started.c.h",
           "obs-encoder-group-reconfig.c.h",
+          "obs-encoder-info-lookup.c.h",
           "obs-encoder-init.c.h",
           "obs-encoder-initialize-support.c.h",
           "obs-encoder-initialize.c.h",
@@ -2016,12 +2027,14 @@
           "obs-encoder-outputs.c.h",
           "obs-encoder-packet-ownership.c.h",
           "obs-encoder-packet-ts.c.h",
+          "obs-encoder-pause-check.c.h",
           "obs-encoder-pause.c.h",
           "obs-encoder-preferred-color-setters.c.h",
           "obs-encoder-preferred-color-space.c.h",
           "obs-encoder-preferred-format.c.h",
           "obs-encoder-preferred-range.c.h",
           "obs-encoder-priming-samples.c.h",
+          "obs-encoder-profiler-enum.c.h",
           "obs-encoder-properties.c.h",
           "obs-encoder-refcounts.c.h",
           "obs-encoder-reference-init.c.h",
@@ -2193,6 +2206,7 @@
           "obs-output-get-video-conversion.c.h",
           "obs-output-handler-getters.c.h",
           "obs-output-identity-getters.c.h",
+          "obs-output-info-lookup.c.h",
           "obs-output-initialize-encoders-support.c.h",
           "obs-output-initialize-encoders.c.h",
           "obs-output-interleave.c.h",
@@ -2207,6 +2221,7 @@
           "obs-output-pause.c.h",
           "obs-output-preferred-size-support.c.h",
           "obs-output-preferred-size.c.h",
+          "obs-output-profiler-enum.c.h",
           "obs-output-properties.c.h",
           "obs-output-protocol-getter.c.h",
           "obs-output-protocols.c.h",
@@ -2618,12 +2633,12 @@
           "util/utf8.c.h",
           "util/windows/window-match.c.h"
         ],
-        "ported_lines": 71480,
-        "total_lines": 110677
+        "ported_lines": 71703,
+        "total_lines": 111027
       }
     }
   },
   "rust": {
-    "lines": 309082
+    "lines": 310069
   }
 }
