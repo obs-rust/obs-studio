@@ -32,6 +32,9 @@
 #include <obs.h>
 #include <obs-module.h>
 #include <util/platform.h>
+#include <util/threading.h>
+
+#include <pthread.h>
 
 #define SIDE 4096
 #define PIC_CY (SIDE + 8)
@@ -287,6 +290,101 @@ static void update_while_decoding(void **state)
 }
 
 /* ------------------------------------------------------------------------- */
+/* A scene collection that is still loading on another thread: its one
+ * source holds obs_load_sources() inside create until the test lets go. */
+
+static os_event_t *gate_entered;
+static os_event_t *gate_open;
+
+static const char *gate_name(void *type_data)
+{
+	(void)type_data;
+	return "load gate";
+}
+
+static void *gate_create(obs_data_t *settings, obs_source_t *source)
+{
+	(void)settings;
+	(void)source;
+	os_event_signal(gate_entered);
+	os_event_wait(gate_open);
+	return (void *)1;
+}
+
+static void gate_destroy(void *data)
+{
+	(void)data;
+}
+
+static struct obs_source_info gate_info = {
+	.id = "test_load_gate",
+	.type = OBS_SOURCE_TYPE_INPUT,
+	.get_name = gate_name,
+	.create = gate_create,
+	.destroy = gate_destroy,
+};
+
+static void keep_nothing(void *private_data, obs_source_t *source)
+{
+	(void)private_data;
+	(void)source;
+}
+
+static void *load_gate_thread(void *arg)
+{
+	(void)arg;
+	obs_data_t *data = obs_data_create();
+	obs_data_set_string(data, "id", "test_load_gate");
+	obs_data_set_string(data, "name", "load gate");
+	obs_data_array_t *array = obs_data_array_create();
+	obs_data_array_push_back(array, data);
+	obs_load_sources(array, keep_nothing, NULL);
+	obs_data_array_release(array);
+	obs_data_release(data);
+	return NULL;
+}
+
+/* CreateInput from obs-websocket's thread while the frontend loads a scene
+ * collection on its own: the load is not this thread's, so the Image source
+ * still decodes at create and has its size and picture at once (#6084). */
+static void runtime_image_during_other_thread_load(void **state)
+{
+	(void)state;
+	if (!obs_up)
+		skip();
+
+	assert_int_equal(os_event_init(&gate_entered, OS_EVENT_TYPE_MANUAL), 0);
+	assert_int_equal(os_event_init(&gate_open, OS_EVENT_TYPE_MANUAL), 0);
+	obs_register_source(&gate_info);
+
+	pthread_t loader;
+	assert_int_equal(pthread_create(&loader, NULL, load_gate_thread, NULL), 0);
+	os_event_wait(gate_entered);
+
+	bool loading = true;
+	assert_true(sources_loading(&loading));
+	obs_source_t *source = create_image("runtime image during a load", false);
+	uint32_t cx = obs_source_get_width(source);
+	uint32_t cy = obs_source_get_height(source);
+	printf("another thread loading: proc says %s here, size %ux%u\n", loading ? "true" : "false", cx, cy);
+
+	os_event_signal(gate_open);
+	pthread_join(loader, NULL);
+	obs_source_t *gate = obs_get_source_by_name("load gate");
+	if (gate) {
+		obs_source_remove(gate);
+		obs_source_release(gate);
+	}
+	os_event_destroy(gate_entered);
+	os_event_destroy(gate_open);
+
+	obs_source_release(source);
+	assert_false(loading);
+	assert_int_equal(cx, SIDE);
+	assert_int_equal(cy, PIC_CY);
+}
+
+/* ------------------------------------------------------------------------- */
 
 static int group_setup(void **state)
 {
@@ -360,6 +458,7 @@ int main(void)
 		cmocka_unit_test(scene_image_decodes_in_background),
 		cmocka_unit_test(runtime_image_decodes_at_create),
 		cmocka_unit_test(sources_loading_false_outside_a_load),
+		cmocka_unit_test(runtime_image_during_other_thread_load),
 		cmocka_unit_test(private_image_decodes_at_create),
 		cmocka_unit_test(release_while_decoding),
 		cmocka_unit_test(update_while_decoding),
