@@ -1,0 +1,27 @@
+[package]
+autotests = false
+name = "obs-graphics-d3d11"
+version = "0.1.0"
+description = "Rust port of the libobs-d3d11 D3D11 graphics host backend; see rust/README.md"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[lib]
+# The graphics loader resolves the module by name (`DL_D3D11` = "libobs-d3d11",
+# cmake/cross/CMakeLists.txt); the packaging step renames the built cdylib to
+# `libobs-d3d11.dll`. Underscores here because Cargo library names cannot
+# contain hyphens.
+name = "libobs_d3d11"
+# The cdylib is the shipped renderer module. The rlib half is what cargo links
+# for a dependent, so the dev-dependency in obs-graphics (whose tests load the
+# built DLL at runtime) also keeps the cdylib built and fresh. `test`/
+# `doctest` keep the crate out of the test-binary budget
+# (ci/test_binary_cap.py) - its tests are modules of obs-tests-graphics.
+crate-type = ["cdylib", "rlib"]
+test = false
+doctest = false
