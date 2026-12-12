@@ -471,7 +471,8 @@ fn scale_changes_linesize() {
     session.wait_hits(1);
     unsafe { video_output_stop(video) };
     let hits = session.gate.hits.lock().unwrap();
-    assert_eq!(hits.linesize0, 8);
+    // 2 RGBA pixels (8 bytes) rounded up to the scaler's 32 (#6563).
+    assert_eq!(hits.linesize0, 32);
 }
 
 #[test]

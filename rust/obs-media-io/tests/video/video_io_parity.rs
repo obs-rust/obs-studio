@@ -15,6 +15,11 @@
 //!   C crashes.
 //! - A null frame pointer to `lock_frame` returns true and writes nothing.
 //!   C crashes in `memcpy`.
+//! - A connected input's conversion frames round each plane's linesize up
+//!   to 32 bytes and start every plane on a 32-byte boundary, so
+//!   `video_scaler_scale` writes into them directly (#3192, #6563). C uses
+//!   `video_frame_init`'s tight linesize (1080 for a vertical 1080x1920
+//!   I420 output), which forces a full-plane copy per frame.
 //!
 //! `video_scaler_*` stays the FFmpeg C file in libobs. This cargo-test link
 //! uses one stub for both sides, so a scaled frame's first byte matches.
@@ -585,9 +590,105 @@ fn scale_linesize_matches() {
     wait_hits(&oracle_gate, 1);
     let rust_hits = rust_gate.hits.lock().unwrap();
     let oracle_hits = oracle_gate.hits.lock().unwrap();
-    assert_eq!(rust_hits.linesize0, oracle_hits.linesize0);
-    assert_eq!(rust_hits.linesize0, 8);
+    // Conversion linesizes round up to 32 bytes in Rust (#6563, see the
+    // module docs); C keeps `video_frame_init`'s tight 8.
+    assert_eq!(oracle_hits.linesize0, 8);
+    assert_eq!(rust_hits.linesize0, 32);
     assert_eq!(rust_hits.byte0[0], oracle_hits.byte0[0]);
+}
+
+/// Plane 0..3 linesizes and whether each plane pointer is 32-byte aligned,
+/// from one converted frame.
+struct Planes {
+    hit: Mutex<Option<([u32; 3], [bool; 3])>>,
+    cv: Condvar,
+}
+
+unsafe extern "C" fn on_planes(param: *mut c_void, frame: *mut video_data) {
+    let frame = unsafe { &*frame };
+    let planes = unsafe { &*(param as *const Planes) };
+    let mut hit = planes.hit.lock().unwrap();
+    if hit.is_none() {
+        *hit = Some((
+            [frame.linesize[0], frame.linesize[1], frame.linesize[2]],
+            [0, 1, 2].map(|i| (frame.data[i] as usize).is_multiple_of(32)),
+        ));
+    }
+    planes.cv.notify_all();
+}
+
+unsafe extern "C" fn on_oracle_planes(param: *mut c_void, frame: *mut OracleVideoData) {
+    let frame = unsafe { &*frame };
+    let planes = unsafe { &*(param as *const Planes) };
+    let mut hit = planes.hit.lock().unwrap();
+    if hit.is_none() {
+        *hit = Some((
+            [frame.linesize[0], frame.linesize[1], frame.linesize[2]],
+            [0, 1, 2].map(|i| (frame.data[i] as usize).is_multiple_of(32)),
+        ));
+    }
+    planes.cv.notify_all();
+}
+
+fn wait_planes(planes: &Planes) -> ([u32; 3], [bool; 3]) {
+    let mut hit = planes.hit.lock().unwrap();
+    loop {
+        if let Some(hit) = *hit {
+            return hit;
+        }
+        hit = planes.cv.wait(hit).unwrap();
+    }
+}
+
+/// #6563: a vertical 1080-wide I420 conversion gets 32-byte aligned
+/// linesizes and planes, so the scaler's zero-copy path (#3192) applies.
+/// C keeps the tight 1080/540 linesizes (an intentional difference).
+#[test]
+fn vertical_1080_conversion_is_scaler_aligned() {
+    const I420: i32 = VideoFormat::I420 as i32;
+    let pair = Pair::open(4, 4, 2, 30, 1);
+    let rust_planes = Planes {
+        hit: Mutex::new(None),
+        cv: Condvar::new(),
+    };
+    let oracle_planes = Planes {
+        hit: Mutex::new(None),
+        cv: Condvar::new(),
+    };
+    let rust_conv = video_scale_info {
+        format: I420,
+        width: 1080,
+        height: 1920,
+        range: RANGE_FULL,
+        colorspace: CS_709,
+    };
+    let oracle_conv = OracleVideoScaleInfo {
+        format: I420,
+        width: 1080,
+        height: 1920,
+        range: RANGE_FULL,
+        colorspace: CS_709,
+    };
+    unsafe {
+        assert!(video_output_connect(
+            pair.rust,
+            &rust_conv,
+            Some(on_planes),
+            &rust_planes as *const Planes as *mut c_void
+        ));
+        assert!(oracle_video_output_connect(
+            pair.oracle,
+            &oracle_conv,
+            Some(on_oracle_planes),
+            &oracle_planes as *const Planes as *mut c_void
+        ));
+    }
+    push_both(&pair, 11, 0x33);
+    let (rust_linesize, rust_aligned) = wait_planes(&rust_planes);
+    let (oracle_linesize, _) = wait_planes(&oracle_planes);
+    assert_eq!(oracle_linesize, [1080, 540, 540]);
+    assert_eq!(rust_linesize, [1088, 544, 544]);
+    assert_eq!(rust_aligned, [true; 3]);
 }
 
 proptest! {
