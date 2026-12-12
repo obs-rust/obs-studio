@@ -52,8 +52,9 @@ char *output_filename_reserve(const char *path, bool no_space, bool overwrite, b
 	}
 
 	/* the same numbering FindBestFilename() used: "name (2).ext" or
-	 * "name_2.ext" */
-	const char *ext = strrchr(path, '.');
+	 * "name_2.ext". The extension is in the file name only: a dot in a
+	 * directory name is not one (#6621). */
+	const char *ext = os_get_path_extension(path);
 	if (!ext) {
 		return bstrdup(path);
 	}

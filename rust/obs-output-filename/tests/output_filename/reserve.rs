@@ -274,6 +274,32 @@ fn existing_path_without_extension_is_returned() {
     assert!(!reserved);
 }
 
+/// A dot in a directory name is not the file's extension (#6621): a taken
+/// path whose file name has no extension is returned as is, not numbered
+/// inside the directory name (`videos (2).d/recording`).
+#[test]
+fn dot_in_directory_is_not_an_extension() {
+    let dir = TempDir::new("dotted-dir");
+    fs::create_dir(dir.join("videos.d")).unwrap();
+    let candidate = dir.join("videos.d/recording");
+    fs::write(&candidate, "taken").unwrap();
+
+    let (path, reserved) = reserve(&RealFiles, candidate.as_bytes(), false, false);
+    expect("dot in a directory name", &path, &candidate);
+    assert!(!reserved);
+
+    // A file that has an extension is still numbered beside it.
+    let candidate = dir.join(&format!("videos.d/{ISSUE_NAME}.mkv"));
+    fs::write(&candidate, "taken").unwrap();
+    let (path, reserved) = reserve(&RealFiles, candidate.as_bytes(), false, false);
+    expect(
+        "extension under a dotted directory",
+        &path,
+        &dir.join(&format!("videos.d/{ISSUE_NAME} (2).mkv")),
+    );
+    assert!(reserved);
+}
+
 /// An output that fails to start leaves no empty file; one that wrote data
 /// keeps it.
 #[test]

@@ -167,8 +167,15 @@ pub fn reserve(
     }
 
     // The same numbering FindBestFilename() used: "name (2).ext" or
-    // "name_2.ext". A path without an extension is returned as it is.
-    let Some(dot) = path.iter().rposition(|&byte| byte == b'.') else {
+    // "name_2.ext". A path without an extension is returned as it is. The
+    // extension is looked for in the file name only, as
+    // os_get_path_extension() does: a dot in a directory name is not one
+    // (#6621).
+    let Some(dot) = path
+        .iter()
+        .rposition(|&byte| matches!(byte, b'.' | b'/' | b'\\'))
+        .filter(|&at| path[at] == b'.')
+    else {
         return (path.to_vec(), false);
     };
 
