@@ -2212,6 +2212,12 @@ area.
   which could crash OBS, or wait forever for a stop that had already
   ended, so OBS did not close. *All*, pending merge. Issue
   [#6678](https://github.com/obs-rust/obs-studio/issues/6678).
+- Force-stopping a stream or recording that has a stream delay, after it
+  was stopped and started again within the delay (or when an encoder fails
+  or the output is removed at that moment), now ends it. Before, the
+  forced stop could be lost and the delayed output kept running. *All*,
+  pending merge. Issue
+  [#6682](https://github.com/obs-rust/obs-studio/issues/6682).
 - A plugin or script that asks about an encoder type with no ID (NULL),
   for its name, codec, type, caps, defaults or properties, or that
   registers an encoder type with no ID, no longer crashes OBS once any

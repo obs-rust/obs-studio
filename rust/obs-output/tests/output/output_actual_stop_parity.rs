@@ -93,7 +93,8 @@ fn grid() -> impl Iterator<Item = Script> {
                         // None, deactivate, signal stopping, all four, a
                         // nested forced stop, a nested stop, and a nested
                         // forced stop after the stop signalled its end
-                        // (#6678: dropped).
+                        // (#6678: dropped, unless the output is still active,
+                        // as a delayed one kept for a restart is: #6682).
                         plugin_does: [0, 1, 4, 0b1111, NESTED_FORCE, NESTED_STOP, NESTED_FORCE | 4]
                             [usize::from(does)],
                         busy: bit(state, 11),
@@ -134,7 +135,7 @@ fn every_call_matches_c() {
 fn planted_mutants_are_caught() {
     // SAFETY: reads a constant.
     let count = unsafe { oracle_output_actual_stop_mutants() };
-    assert_eq!(count, 19);
+    assert_eq!(count, 20);
     for index in 0..count {
         assert!(
             grid().any(|script| {

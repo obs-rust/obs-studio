@@ -2,7 +2,8 @@
 //! `test/cmocka/test_output_actual_stop.c` on a model output, plus the
 //! order of every read and write and the routes after the plugin's stop
 //! (#3739, #3799), and the one-stop-at-a-time guard (#6491), whose pending
-//! forced stop is dropped once the stop before it finished (#6678).
+//! forced stop is dropped once the stop before it finished (#6678), but not
+//! while the output is still active (#6682).
 use obs_output::output_actual_stop::{Output, actual_stop};
 use obs_output::output_slots::MAX_OUTPUT_VIDEO_ENCODERS;
 
@@ -787,7 +788,7 @@ fn forced_stop_after_a_finished_stop_is_dropped() {
         .count();
     assert_eq!(resets, 1);
     assert!(!o.stopping);
-    assert_eq!(o.calls.last(), Some(&Call::Stopping));
+    assert!(o.calls.ends_with(&[Call::Stopping, Call::Active]));
     assert!(!o.stop_running);
     assert!(!o.forced_pending);
 }
@@ -797,7 +798,6 @@ fn forced_stop_after_a_finished_stop_is_dropped() {
 #[test]
 fn forced_stop_drops_itself_when_the_other_finished_first() {
     let mut o = Model::new();
-    o.active = true;
     o.stop_running = true;
     o.running_ends_before_mark = true;
     actual_stop(&mut o, true, 9);
@@ -806,7 +806,42 @@ fn forced_stop_drops_itself_when_the_other_finished_first() {
         [Guard::Begin, Guard::Defer, Guard::End, Guard::End]
     );
     assert!(o.plugin_stops().is_empty());
-    assert_eq!(o.calls, [Call::Stopping]);
+    assert_eq!(o.calls, [Call::Stopping, Call::Active]);
+    assert!(!o.stop_running);
+    assert!(!o.forced_pending);
+}
+
+/// #6682: a delayed output stopped and started again within the delay keeps
+/// the delay for the restart, so its stop's end of capture signals the
+/// stopping event while the output is still active. A forced stop that came
+/// in during that stop still runs: it ends the delay and the capture.
+#[test]
+fn forced_stop_after_a_stop_that_kept_the_delay_runs() {
+    let mut o = Model::new().with_keyframe_groups(2);
+    o.active = true;
+    o.data_active = true;
+    o.delay_active = true;
+    o.plugin_keeps_active = true;
+    o.plugin_signals_stopping = true;
+    o.forced_during_stop = true;
+    actual_stop(&mut o, false, 7);
+    assert_eq!(o.guard, [Guard::Begin, Guard::End, Guard::End]);
+    // Only the first stop calls the plugin: the delay no longer captures.
+    assert_eq!(o.plugin_stops().len(), 1);
+    let second = o
+        .calls
+        .iter()
+        .position(|c| *c == Call::ClearKeyframeTracking)
+        .unwrap();
+    assert_eq!(
+        o.calls[second + 1..second + 3],
+        [Call::Stopping, Call::Active]
+    );
+    assert!(o.calls[second..].contains(&Call::ClearDelayActive));
+    assert!(o.calls[second..].contains(&Call::EndDataCapture));
+    assert!(!o.delay_active);
+    assert!(!o.data_active);
+    assert!(!o.stopping);
     assert!(!o.stop_running);
     assert!(!o.forced_pending);
 }

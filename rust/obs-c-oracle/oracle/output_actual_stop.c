@@ -584,6 +584,7 @@ struct mutant_shape {
 	bool drop_deferred;
 	bool deferred_keeps_ts;
 	bool deferred_ignores_stopping;
+	bool deferred_ignores_active;
 };
 
 static AT_TLS const struct mutant_shape *current_shape;
@@ -711,7 +712,7 @@ static void mutant_actual_stop(obs_output_t *output, bool force, uint64_t ts)
 	}
 
 	while (mutant_stop_end(output))
-		if (m->deferred_ignores_stopping || stopping(output))
+		if (m->deferred_ignores_stopping || stopping(output) || (!m->deferred_ignores_active && active(output)))
 			mutant_stop_once(output, true, m->deferred_keeps_ts ? ts : 0);
 }
 
@@ -724,7 +725,7 @@ static void mutant_actual_stop(obs_output_t *output, bool force, uint64_t ts)
 #pragma pop_macro("pthread_mutex_lock")
 #pragma pop_macro("pthread_join")
 
-#define AT_MUTANTS 19
+#define AT_MUTANTS 20
 
 static const struct mutant_shape shapes[AT_MUTANTS] = {
 	{.no_refusal = true},
@@ -746,6 +747,7 @@ static const struct mutant_shape shapes[AT_MUTANTS] = {
 	{.drop_deferred = true},
 	{.deferred_keeps_ts = true},
 	{.deferred_ignores_stopping = true},
+	{.deferred_ignores_active = true},
 };
 
 static struct caption_text *new_caption(double duration)
