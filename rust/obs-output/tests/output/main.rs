@@ -58,6 +58,7 @@ mod encoder_metadata_parity;
 mod encoder_packet_ts;
 mod encoder_packet_ts_parity;
 mod encoder_pause;
+mod encoder_pause_check;
 mod encoder_pause_parity;
 mod encoder_preferred_color_setters;
 mod encoder_preferred_color_setters_parity;
