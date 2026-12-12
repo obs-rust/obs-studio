@@ -1,0 +1,8 @@
+# pause_reset(), video_pause_check() and audio_pause_check(): the pause
+# checks of an encoder and of a raw output (obs-internal.h); not EXPORT in C.
+# The encoders' receive_video() and receive_audio(), the GPU encode thread,
+# the raw output callbacks, obs_output_actual_start() and the encoder start
+# call them inside libobs.
+pause_reset
+video_pause_check
+audio_pause_check

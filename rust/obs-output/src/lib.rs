@@ -180,6 +180,7 @@ pub mod encoder_lifecycle;
 pub mod encoder_metadata;
 pub mod encoder_packet_ts;
 pub mod encoder_pause;
+pub mod encoder_pause_check;
 pub mod encoder_preferred_color_setters;
 pub mod encoder_preferred_color_space;
 pub mod encoder_preferred_format;
