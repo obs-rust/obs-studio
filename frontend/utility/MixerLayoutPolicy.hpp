@@ -52,9 +52,10 @@ struct Snapshot {
  * layout reads (orientation, flags, order, status, names) differs. */
 inline bool NeedsRelayout(const Snapshot &previous, const Snapshot &next)
 {
-	(void)previous;
-	(void)next;
-	return true;
+	if (!previous.valid || !next.valid) {
+		return true;
+	}
+	return previous.vertical != next.vertical || previous.flags != next.flags || previous.entries != next.entries;
 }
 
 } // namespace MixerLayoutPolicy
