@@ -11,6 +11,7 @@
 
 /* Defined by obs-output.c.h in the same core-output unity group. */
 static inline bool active(const struct obs_output *output);
+static inline bool reconnecting(const struct obs_output *output);
 static inline void join_end_data_capture_thread(struct obs_output *output);
 static inline void clear_raw_audio_buffers(obs_output_t *output);
 static void destroy_caption_track(struct caption_track_data **ctrack_ptr);
@@ -19,6 +20,7 @@ void obs_output_destroy_entry_remove_from_list(obs_output_t *output);
 void obs_output_destroy_entry_log_destroyed(const obs_output_t *output);
 bool obs_output_destroy_entry_valid(const obs_output_t *output);
 bool obs_output_destroy_entry_active(const obs_output_t *output);
+bool obs_output_destroy_entry_reconnecting(const obs_output_t *output);
 void obs_output_destroy_entry_actual_stop(obs_output_t *output, bool force, uint64_t ts);
 void obs_output_destroy_entry_wait_stopping(obs_output_t *output);
 void obs_output_destroy_entry_join_end_data_capture(obs_output_t *output);
@@ -64,6 +66,11 @@ bool obs_output_destroy_entry_valid(const obs_output_t *output)
 bool obs_output_destroy_entry_active(const obs_output_t *output)
 {
 	return active(output);
+}
+
+bool obs_output_destroy_entry_reconnecting(const obs_output_t *output)
+{
+	return reconnecting(output);
 }
 
 void obs_output_destroy_entry_actual_stop(obs_output_t *output, bool force, uint64_t ts)

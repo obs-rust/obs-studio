@@ -35,6 +35,8 @@ pub trait Output {
     fn valid(&mut self) -> bool;
     /// `active(output)`: the loaded `active` atomic.
     fn active(&mut self) -> bool;
+    /// `reconnecting(output)`: the loaded `reconnecting` atomic.
+    fn reconnecting(&mut self) -> bool;
     /// `obs_output_actual_stop(output, force, ts)`.
     fn actual_stop(&mut self, force: bool, ts: u64);
     /// `os_event_wait(output->stopping_event)`.

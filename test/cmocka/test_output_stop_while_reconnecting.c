@@ -18,8 +18,15 @@
  * The cases stop an output while it waits to reconnect, with a stop that
  * only sets a flag (ffmpeg_muxer) and with a stop that ends the stop itself
  * when the output is not active (rtmp_output). Both must stop, signal "stop"
- * once and be destroyed. A control stops a connected output. Each case runs
- * in a child process with a watchdog, so a hang fails the case instead of
+ * once and be destroyed. A control stops a connected output.
+ *
+ * An output released in that wait with no stop first (by a plugin, a script
+ * or the shutdown order) must be stopped by its destroy too (#6503). The
+ * destroy stopped only an active output, so it freed the output while the
+ * reconnect thread still waited on its event, and the thread then started
+ * the freed output. The destroy's stop must run and signal "stop" once.
+ *
+ * Each case runs in a child process with a watchdog, so a hang fails the case instead of
  * the test run. Core video needs a display, so the cases skip without one.
  */
 
@@ -298,7 +305,7 @@ static bool wait_for(obs_output_t *output, bool (*cond)(const obs_output_t *), b
 	return cond(output) == want;
 }
 
-static int run_case(bool reconnecting, enum stop_kind kind)
+static int run_case(bool reconnecting, enum stop_kind kind, bool release_only)
 {
 	if (!init_core())
 		return RESULT_NO_STARTUP;
@@ -335,6 +342,19 @@ static int run_case(bool reconnecting, enum stop_kind kind)
 		os_sleep_ms(200);
 	}
 
+	if (release_only) {
+		/* no stop: the destroy must stop it and end the reconnect wait */
+		obs_output_release(output);
+		obs_encoder_release(venc);
+		obs_encoder_release(aenc);
+		long signals = os_atomic_load_long(&stop_signals);
+		fprintf(stderr, "%ld packets, released while reconnecting, %ld \"stop\" signals\n", packets, signals);
+		if (signals != 1)
+			return RESULT_STOP_SIGNALS;
+		obs_shutdown();
+		return RESULT_OK;
+	}
+
 	obs_output_stop(output);
 
 	/* a stop that never finishes would make the release below wait on the
@@ -355,14 +375,14 @@ static int run_case(bool reconnecting, enum stop_kind kind)
 	return RESULT_OK;
 }
 
-static int run_in_child(bool reconnecting, enum stop_kind kind)
+static int run_in_child(bool reconnecting, enum stop_kind kind, bool release_only)
 {
 	fflush(stderr);
 	pid_t pid = fork();
 	if (pid < 0)
 		return RESULT_HUNG;
 	if (pid == 0)
-		_exit(run_case(reconnecting, kind));
+		_exit(run_case(reconnecting, kind, release_only));
 
 	int status = 0;
 	for (int waited = 0; waited < WATCHDOG_MS; waited += 50) {
@@ -382,13 +402,13 @@ static bool have_display(void)
 	return display && *display;
 }
 
-static void expect(bool reconnecting, enum stop_kind kind, const char *label)
+static void expect(bool reconnecting, enum stop_kind kind, bool release_only, const char *label)
 {
 	if (!have_display()) {
 		fprintf(stderr, "skipped: no display\n");
 		skip();
 	}
-	int r = run_in_child(reconnecting, kind);
+	int r = run_in_child(reconnecting, kind, release_only);
 	if (r == RESULT_NO_STARTUP) {
 		fprintf(stderr, "skipped: %s\n", result_name(r));
 		skip();
@@ -403,21 +423,34 @@ static void expect(bool reconnecting, enum stop_kind kind, const char *label)
 static void flag_stop_while_reconnecting_finishes(void **state)
 {
 	UNUSED_PARAMETER(state);
-	expect(true, STOP_SETS_FLAG, "stop sets a flag, while reconnecting");
+	expect(true, STOP_SETS_FLAG, false, "stop sets a flag, while reconnecting");
 }
 
 /* rtmp_output ends the stop itself: it must still signal "stop" once */
 static void self_signalling_stop_while_reconnecting_finishes(void **state)
 {
 	UNUSED_PARAMETER(state);
-	expect(true, STOP_SIGNALS_ITSELF, "stop signals itself, while reconnecting");
+	expect(true, STOP_SIGNALS_ITSELF, false, "stop signals itself, while reconnecting");
 }
 
 /* control: a connected output stops with its next packet, as before */
 static void stop_while_connected_finishes(void **state)
 {
 	UNUSED_PARAMETER(state);
-	expect(false, STOP_SETS_FLAG, "stop while connected");
+	expect(false, STOP_SETS_FLAG, false, "stop while connected");
+}
+
+/* #6503: released while it waits to reconnect, with no stop first */
+static void flag_release_while_reconnecting_stops(void **state)
+{
+	UNUSED_PARAMETER(state);
+	expect(true, STOP_SETS_FLAG, true, "released, stop sets a flag, while reconnecting");
+}
+
+static void self_signalling_release_while_reconnecting_stops(void **state)
+{
+	UNUSED_PARAMETER(state);
+	expect(true, STOP_SIGNALS_ITSELF, true, "released, stop signals itself, while reconnecting");
 }
 
 int main(void)
@@ -426,6 +459,8 @@ int main(void)
 		cmocka_unit_test(flag_stop_while_reconnecting_finishes),
 		cmocka_unit_test(self_signalling_stop_while_reconnecting_finishes),
 		cmocka_unit_test(stop_while_connected_finishes),
+		cmocka_unit_test(flag_release_while_reconnecting_stops),
+		cmocka_unit_test(self_signalling_release_while_reconnecting_stops),
 	};
 	return cmocka_run_group_tests(tests, NULL, NULL);
 }

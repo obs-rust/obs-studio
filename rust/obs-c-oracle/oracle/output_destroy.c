@@ -235,11 +235,16 @@ static void od_bfree(void *ptr)
 	record(OP_BFREE, which, 0);
 }
 
-/* The unity-local helpers of obs-output.c.h: active() copied, the others
- * recorded. */
+/* The unity-local helpers of obs-output.c.h: active() and reconnecting()
+ * copied, the others recorded. */
 static inline bool active(const struct obs_output *output)
 {
 	return os_atomic_load_bool(&output->active);
+}
+
+static inline bool reconnecting(const struct obs_output *output)
+{
+	return os_atomic_load_bool(&output->reconnecting);
 }
 
 static inline void join_end_data_capture_thread(struct obs_output *output)
