@@ -42,4 +42,3 @@
 
 /* graphics/obs-graphics-adapter.c */
 #include "graphics/image-file.h"
-
