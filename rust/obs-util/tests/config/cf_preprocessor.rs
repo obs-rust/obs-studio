@@ -384,6 +384,56 @@ fn expansion_test() {
     );
 }
 
+/// #6525: a name is not expanded again inside its own expansion (the C
+/// rule), so a define that refers to itself, directly or through other
+/// defines, leaves its name as a plain token instead of recursing until the
+/// stack overflows. A name stays expandable in its own macro arguments
+/// (`macro_params_test`'s `ADD(ADD(1,2), 3)`).
+#[test]
+fn self_reference_test() {
+    check_pp("#define A A\nA", "t.c", "\n A", 3, 1, 0, 0, None);
+
+    // A -> B -> A stops at the second A.
+    check_pp(
+        "#define A B\n#define B A\nA",
+        "t.c",
+        "\n\n  A",
+        5,
+        2,
+        0,
+        0,
+        None,
+    );
+
+    // The same cycle entered from B stops at the second B.
+    check_pp(
+        "#define A B\n#define B A\nB",
+        "t.c",
+        "\n\n  B",
+        5,
+        2,
+        0,
+        0,
+        None,
+    );
+
+    // A function-like macro whose body calls itself: the inner F stays a
+    // name, its argument is still substituted.
+    check_pp(
+        "#define F(x) F(x)\nF(1)",
+        "t.c",
+        "\n F( 1 )",
+        8,
+        1,
+        0,
+        0,
+        None,
+    );
+
+    // Two uses in a row each expand once.
+    check_pp("#define A A\nA A", "t.c", "\n A  A", 6, 1, 0, 0, None);
+}
+
 #[test]
 fn other_directives_test() {
     check_pp(

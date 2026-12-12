@@ -445,6 +445,24 @@ fn fixed_source_test() {
     assert_eq!(ours, c_snapshot(missing.as_bytes()));
 }
 
+/// #6525: self-referencing defines, which both sides expanded by recursing
+/// until the stack overflowed, now stop at the name being expanded, the
+/// same way on both sides.
+#[test]
+fn self_reference_test() {
+    for src in [
+        "#define A A\nA",
+        "#define A B\n#define B A\nA",
+        "#define A B\n#define B A\nB",
+        "#define F(x) F(x)\nF(1)",
+        "#define F(x) G(x)\n#define G(y) F(y)\nF(1) G(2)",
+        "#define ADD(a, b) (a+b)\nADD(ADD(1,2), 3)",
+    ] {
+        let ours = rs_snapshot(src.as_bytes());
+        assert_eq!(ours, c_snapshot(src.as_bytes()), "{src:?}");
+    }
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(obs_c_oracle::parity::cases(256)))]
 
