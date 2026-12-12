@@ -620,7 +620,7 @@ fn main() {
     std::fs::write(
         extract_dir.join("encoder_registry_find.inc"),
         extract_c(
-            &libobs.join("obs-encoder.c.h"),
+            &libobs.join("obs-encoder-info-lookup.c.h"),
             "struct obs_encoder_info *find_encoder(const char *id)",
             "}",
         ),
@@ -629,7 +629,7 @@ fn main() {
     std::fs::write(
         extract_dir.join("output_type_find.inc"),
         extract_c(
-            &libobs.join("obs-output.c.h"),
+            &libobs.join("obs-output-info-lookup.c.h"),
             "const struct obs_output_info *find_output(const char *id)",
             "}",
         ),

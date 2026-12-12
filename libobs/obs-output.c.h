@@ -112,19 +112,6 @@ static inline bool log_flag_service(const struct obs_output *output, const char 
 	return ret;
 }
 
-const struct obs_output_info *find_output(const char *id)
-{
-	if (!id)
-		return NULL;
-
-	size_t i;
-	for (i = 0; i < obs->output_types.num; i++)
-		if (strcmp(obs->output_types.array[i].id, id) == 0)
-			return obs->output_types.array + i;
-
-	return NULL;
-}
-
 static inline void clear_raw_audio_buffers(obs_output_t *output)
 {
 	for (size_t i = 0; i < MAX_AUDIO_MIXES; i++) {

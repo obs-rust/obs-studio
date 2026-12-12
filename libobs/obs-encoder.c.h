@@ -22,18 +22,6 @@
 
 void encoder_set_video(obs_encoder_t *encoder, video_t *video);
 
-struct obs_encoder_info *find_encoder(const char *id)
-{
-	for (size_t i = 0; i < obs->encoder_types.num; i++) {
-		struct obs_encoder_info *info = obs->encoder_types.array + i;
-
-		if (strcmp(info->id, id) == 0)
-			return info;
-	}
-
-	return NULL;
-}
-
 /* Not static: the C reference's remove_connection() (#6296), in its own
  * group, disconnects them by address. Hidden in libobs: not EXPORT. */
 void receive_video(void *param, struct video_data *frame);
