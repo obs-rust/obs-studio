@@ -803,3 +803,41 @@ fn edge_pass_alone_runs_one_edge() {
     // The show flag is left alone.
     assert!(!model.fields(SOURCE).showing);
 }
+
+#[test]
+fn a_filter_removed_by_a_filters_step_is_still_stepped_once() {
+    // #6497: filter 2's step removes filter 1, which the walk has not
+    // reached yet (another thread doing obs_source_filter_remove() while
+    // the walk is in a callback). The walk steps every filter it found when
+    // it began, each once, never the shrunk list's entries again.
+    for pass in [Pass::Show, Pass::Activate] {
+        let (fields, on, expected) = match pass {
+            Pass::Show => (
+                Fields {
+                    show_refs: 1,
+                    ..plain()
+                },
+                Show(2),
+                [Show(2), Show(1)],
+            ),
+            Pass::Activate => (
+                Fields {
+                    activate_refs: 1,
+                    ..plain()
+                },
+                Activate(2),
+                [Activate(2), Activate(1)],
+            ),
+        };
+        let model = Model::new(fields, 2).hook(on, |m| {
+            m.get_mut(&SOURCE).unwrap().filters.retain(|&f| f != 1);
+        });
+        model.tick();
+        let steps: Vec<Event> = model
+            .log()
+            .into_iter()
+            .filter(|e| matches!(e, Show(1 | 2) | Activate(1 | 2)))
+            .collect();
+        assert_eq!(steps, expected, "{pass:?}");
+    }
+}
