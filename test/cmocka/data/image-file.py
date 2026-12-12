@@ -17,6 +17,10 @@ byte. Rust tests in rust/obs-graphics read the same files.
 - image-file-still.gif: one 2x2 frame.
 - image-file-wide.gif: 4097x1, two frames (wider than the 4096 limit).
 - image-file.png: 3x2 RGBA, one half-transparent pixel.
+- image-file-corrupt.gif: not a GIF, under a .gif name.
+- image-file-truncated.gif: the first 20 bytes of image-file-still.gif, cut
+  inside the colour table, so no frame is left. nsgif_data_scan fails on
+  this and on image-file-corrupt.gif on every call (#6521).
 """
 
 from pathlib import Path
@@ -68,6 +72,8 @@ save_gif("image-file-anim.gif", anim_frames(), [100, 0, 50], loop=0)
 save_gif("image-file-loop2.gif", anim_frames(), [100, 0, 50], loop=2)
 save_gif("image-file-noloop.gif", anim_frames(), [100, 0, 50])
 frame(2, 2, [1, 2, 3, 4]).save(here / "image-file-still.gif", optimize=False)
+(here / "image-file-corrupt.gif").write_bytes(b"this is not a gif\n")
+(here / "image-file-truncated.gif").write_bytes((here / "image-file-still.gif").read_bytes()[:20])
 save_gif(
     "image-file-wide.gif",
     [frame(4097, 1, [1] * 4097), frame(4097, 1, [2] * 4097)],

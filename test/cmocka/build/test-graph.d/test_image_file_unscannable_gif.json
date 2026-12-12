@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_image_file_unscannable_gif": {
+      "sources": [
+        "test/cmocka/test_image_file_unscannable_gif.c"
+      ],
+      "definitions": [
+        "IMAGE_FILE_DATA_DIR=\"${source}/test/cmocka/data\""
+      ],
+      "libraries": [
+        "OBS::libobs",
+        "OBS::native-test-cmocka"
+      ]
+    }
+  },
+  "tests": {
+    "test_image_file_unscannable_gif": {
+      "target": "test_image_file_unscannable_gif",
+      "suite": "core"
+    }
+  }
+}
