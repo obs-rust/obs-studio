@@ -7,6 +7,10 @@
 
 /* widgets/AudioMixer.cpp */
 #include "frontend/widgets/AudioMixer.hpp"
+#include "frontend/utility/MixerLayoutPolicy.hpp"
+
+#include <functional>
+#include <string_view>
 
 #include <components/MenuCheckBox.hpp>
 #include <dialogs/NameDialog.hpp>

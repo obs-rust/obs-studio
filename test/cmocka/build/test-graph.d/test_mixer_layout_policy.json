@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_mixer_layout_policy": {
+      "sources": [
+        "frontend/tests/test_mixer_layout_policy.cpp"
+      ],
+      "requires": "HAVE_FRONTEND_PLAIN_TEST_OWNER",
+      "watch_inputs": [
+        "frontend/utility/MixerLayoutPolicy.hpp"
+      ]
+    }
+  },
+  "tests": {
+    "test_mixer_layout_policy": {
+      "target": "test_mixer_layout_policy",
+      "requires": "HAVE_FRONTEND_PLAIN_TEST_OWNER",
+      "command": [
+        "${target}"
+      ]
+    }
+  }
+}
