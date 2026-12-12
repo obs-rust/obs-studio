@@ -1,17 +1,17 @@
 {
   "app": {
     "by_dir": {
-      "frontend": 85384,
-      "libobs": 122376,
-      "plugins": 158925,
-      "shared": 16002
+      "frontend": 85453,
+      "libobs": 123152,
+      "plugins": 159251,
+      "shared": 16043
     },
-    "percent": 20.31,
-    "ported_lines": 77731,
-    "total_lines": 382687
+    "percent": 20.37,
+    "ported_lines": 78187,
+    "total_lines": 383899
   },
-  "commit": "7a49a8a0",
-  "date": "2026-12-11",
+  "commit": "9017c744",
+  "date": "2026-12-12",
   "excluded": [
     "rust/obs-c-oracle/legacy/ (Tier 3 oracle copy of the original C)",
     "test/ and any tests/ or test/ directory (tests, not product code)",
@@ -29,9 +29,9 @@
     "all": {
       "areas": {
         "core": {
-          "percent": 54.68,
-          "ported_lines": 47693,
-          "total_lines": 87217
+          "percent": 54.71,
+          "ported_lines": 48129,
+          "total_lines": 87973
         },
         "graphics": {
           "percent": 74.89,
@@ -44,24 +44,24 @@
           "total_lines": 3469
         },
         "util": {
-          "percent": 96.52,
-          "ported_lines": 15230,
-          "total_lines": 15779
+          "percent": 96.53,
+          "ported_lines": 15250,
+          "total_lines": 15799
         }
       },
-      "files": 1362,
-      "hybrid_lines": 44645,
-      "percent": 63.52,
-      "ported_lines": 77731,
-      "total_lines": 122376
+      "files": 1370,
+      "hybrid_lines": 44965,
+      "percent": 63.49,
+      "ported_lines": 78187,
+      "total_lines": 123152
     },
     "hosts": {
       "linux": {
         "areas": {
           "core": {
-            "percent": 56.61,
-            "ported_lines": 46340,
-            "total_lines": 81858
+            "percent": 56.62,
+            "ported_lines": 46776,
+            "total_lines": 82614
           },
           "graphics": {
             "percent": 75.43,
@@ -75,13 +75,13 @@
           },
           "util": {
             "percent": 100.0,
-            "ported_lines": 12457,
-            "total_lines": 12457
+            "ported_lines": 12455,
+            "total_lines": 12455
           }
         },
-        "files": 1327,
-        "hybrid_lines": 39956,
-        "percent": 64.8,
+        "files": 1335,
+        "hybrid_lines": 40276,
+        "percent": 64.75,
         "ported_files": [
           "audio-monitoring/monitoring-mix-engine-reference.c.h",
           "audio-monitoring/null/null-audio-monitoring-reference.c.h",
@@ -224,6 +224,7 @@
           "obs-canvas-release.c.h",
           "obs-canvas-remove.c.h",
           "obs-canvas-removed.c.h",
+          "obs-canvas-rename-source.c.h",
           "obs-canvas-render.c.h",
           "obs-canvas-reset-video-entry.c.h",
           "obs-canvas-rules.c.h",
@@ -231,6 +232,7 @@
           "obs-canvas-scene.c.h",
           "obs-canvas-set-name.c.h",
           "obs-canvas-signals.c.h",
+          "obs-canvas-source-list.c.h",
           "obs-canvas-video-getter.c.h",
           "obs-canvas-video-info-getter.c.h",
           "obs-context-list.c.h",
@@ -273,6 +275,8 @@
           "obs-encoder-clear-roi.c.h",
           "obs-encoder-configuration.c.h",
           "obs-encoder-counter-getters.c.h",
+          "obs-encoder-create-support.c.h",
+          "obs-encoder-create.c.h",
           "obs-encoder-defaults.c.h",
           "obs-encoder-destroy-support.c.h",
           "obs-encoder-destroy.c.h",
@@ -766,6 +770,7 @@
           "obs-source-init-finalize.c.h",
           "obs-source-init.c.h",
           "obs-source-interaction.c.h",
+          "obs-source-load-entry.c.h",
           "obs-source-load.c.h",
           "obs-source-media-actions.c.h",
           "obs-source-media-admission.c.h",
@@ -912,15 +917,15 @@
           "util/threading-posix.c.h",
           "util/utf8.c.h"
         ],
-        "ported_lines": 73545,
-        "total_lines": 113501
+        "ported_lines": 73979,
+        "total_lines": 114255
       },
       "macos": {
         "areas": {
           "core": {
-            "percent": 56.19,
-            "ported_lines": 42740,
-            "total_lines": 76065
+            "percent": 56.2,
+            "ported_lines": 43176,
+            "total_lines": 76821
           },
           "graphics": {
             "percent": 75.43,
@@ -934,13 +939,13 @@
           },
           "util": {
             "percent": 100.0,
-            "ported_lines": 12378,
-            "total_lines": 12378
+            "ported_lines": 12398,
+            "total_lines": 12398
           }
         },
-        "files": 1305,
-        "hybrid_lines": 37763,
-        "percent": 64.91,
+        "files": 1313,
+        "hybrid_lines": 38083,
+        "percent": 64.87,
         "ported_files": [
           "audio-monitoring/monitoring-mix-engine-reference.c.h",
           "audio-monitoring/osx/coreaudio-device-rules.c.h",
@@ -1081,6 +1086,7 @@
           "obs-canvas-release.c.h",
           "obs-canvas-remove.c.h",
           "obs-canvas-removed.c.h",
+          "obs-canvas-rename-source.c.h",
           "obs-canvas-render.c.h",
           "obs-canvas-reset-video-entry.c.h",
           "obs-canvas-rules.c.h",
@@ -1088,6 +1094,7 @@
           "obs-canvas-scene.c.h",
           "obs-canvas-set-name.c.h",
           "obs-canvas-signals.c.h",
+          "obs-canvas-source-list.c.h",
           "obs-canvas-video-getter.c.h",
           "obs-canvas-video-info-getter.c.h",
           "obs-cocoa-keys.c.h",
@@ -1131,6 +1138,8 @@
           "obs-encoder-clear-roi.c.h",
           "obs-encoder-configuration.c.h",
           "obs-encoder-counter-getters.c.h",
+          "obs-encoder-create-support.c.h",
+          "obs-encoder-create.c.h",
           "obs-encoder-defaults.c.h",
           "obs-encoder-destroy-support.c.h",
           "obs-encoder-destroy.c.h",
@@ -1610,6 +1619,7 @@
           "obs-source-init-finalize.c.h",
           "obs-source-init.c.h",
           "obs-source-interaction.c.h",
+          "obs-source-load-entry.c.h",
           "obs-source-load.c.h",
           "obs-source-media-actions.c.h",
           "obs-source-media-admission.c.h",
@@ -1754,15 +1764,15 @@
           "util/threading-posix.c.h",
           "util/utf8.c.h"
         ],
-        "ported_lines": 69866,
-        "total_lines": 107629
+        "ported_lines": 70322,
+        "total_lines": 108405
       },
       "windows": {
         "areas": {
           "core": {
-            "percent": 56.4,
-            "ported_lines": 43681,
-            "total_lines": 77452
+            "percent": 56.41,
+            "ported_lines": 44117,
+            "total_lines": 78208
           },
           "graphics": {
             "percent": 74.96,
@@ -1780,9 +1790,9 @@
             "total_lines": 13104
           }
         },
-        "files": 1316,
-        "hybrid_lines": 38877,
-        "percent": 64.63,
+        "files": 1324,
+        "hybrid_lines": 39197,
+        "percent": 64.58,
         "ported_files": [
           "audio-monitoring/monitor-delay.c.h",
           "audio-monitoring/monitor-speaker-layout.c.h",
@@ -1926,6 +1936,7 @@
           "obs-canvas-release.c.h",
           "obs-canvas-remove.c.h",
           "obs-canvas-removed.c.h",
+          "obs-canvas-rename-source.c.h",
           "obs-canvas-render.c.h",
           "obs-canvas-reset-video-entry.c.h",
           "obs-canvas-rules.c.h",
@@ -1933,6 +1944,7 @@
           "obs-canvas-scene.c.h",
           "obs-canvas-set-name.c.h",
           "obs-canvas-signals.c.h",
+          "obs-canvas-source-list.c.h",
           "obs-canvas-video-getter.c.h",
           "obs-canvas-video-info-getter.c.h",
           "obs-context-list.c.h",
@@ -1975,6 +1987,8 @@
           "obs-encoder-clear-roi.c.h",
           "obs-encoder-configuration.c.h",
           "obs-encoder-counter-getters.c.h",
+          "obs-encoder-create-support.c.h",
+          "obs-encoder-create.c.h",
           "obs-encoder-defaults.c.h",
           "obs-encoder-destroy-support.c.h",
           "obs-encoder-destroy.c.h",
@@ -2454,6 +2468,7 @@
           "obs-source-init-finalize.c.h",
           "obs-source-init.c.h",
           "obs-source-interaction.c.h",
+          "obs-source-load-entry.c.h",
           "obs-source-load.c.h",
           "obs-source-media-actions.c.h",
           "obs-source-media-admission.c.h",
@@ -2603,12 +2618,12 @@
           "util/utf8.c.h",
           "util/windows/window-match.c.h"
         ],
-        "ported_lines": 71044,
-        "total_lines": 109921
+        "ported_lines": 71480,
+        "total_lines": 110677
       }
     }
   },
   "rust": {
-    "lines": 306177
+    "lines": 309082
   }
 }
