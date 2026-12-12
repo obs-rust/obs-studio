@@ -19,6 +19,9 @@
  * entry, every second-pass load, callback and source release with its source
  * (NULL included), a mark for a call on another array, a data release or
  * load of an entry not held, or a reference left at the end of a run. The
+ * sources_loading bracket (#6084) is not traced as events, so the traces
+ * read as before; a load outside it ('~') or a run that leaves it open
+ * ('?') is marked. The
  * probe runs the original and a candidate on the same case and reports,
  * instead of aborting, any difference in the traces, so mutants are
  * observable.
@@ -67,6 +70,8 @@ struct ls_fixture {
 	int source_refs[LS_POOL];
 	const struct oracle_ls_case *c;
 	unsigned load2_calls;
+	/* obs_sources_loading_enter() calls not yet exited. */
+	int loading;
 	char trace[LS_TRACE];
 	size_t trace_len;
 };
@@ -176,6 +181,8 @@ static obs_source_t *ls_load(obs_data_t *data)
 	struct ls_fixture *f = ls_current;
 	ls_event('l');
 	ls_data_event(data, true);
+	if (f->loading <= 0)
+		ls_event('~');
 	size_t i = ls_data_index(data);
 	if (i >= LS_POOL)
 		return NULL;
@@ -185,6 +192,17 @@ static obs_source_t *ls_load(obs_data_t *data)
 	ls_set_type(&f->sources[slot], (f->c->transition & (1u << slot)) != 0);
 	f->source_refs[slot]++;
 	return &f->sources[slot];
+}
+
+/* The sources_loading bracket around each load: depth only. */
+static void ls_loading_enter(void)
+{
+	ls_current->loading++;
+}
+
+static void ls_loading_exit(void)
+{
+	ls_current->loading--;
 }
 
 /* 'T', the source and the entry. */
@@ -232,6 +250,8 @@ void oracle_obs_load_sources(obs_data_array_t *array, obs_load_source_cb cb, voi
 #define obs_data_array_item ls_item
 #define obs_data_release ls_release_data
 #define obs_load_source ls_load
+#define obs_sources_loading_enter ls_loading_enter
+#define obs_sources_loading_exit ls_loading_exit
 #define obs_transition_load ls_transition_load
 #define obs_source_load2 ls_load2
 #define obs_source_release ls_release_source
@@ -242,6 +262,8 @@ void oracle_obs_load_sources(obs_data_array_t *array, obs_load_source_cb cb, voi
 #undef obs_source_release
 #undef obs_source_load2
 #undef obs_transition_load
+#undef obs_sources_loading_exit
+#undef obs_sources_loading_enter
 #undef obs_load_source
 #undef obs_data_release
 #undef obs_data_array_item
@@ -273,11 +295,14 @@ static void ls_run(ls_fn fn, const struct oracle_ls_case *c, struct ls_fixture *
 			ls_event('/');
 		fn(ls_array(), c->with_cb ? ls_callback : NULL, f);
 		ls_event('=');
-		/* '?' for a reference the run left behind. */
+		/* '?' for a reference the run left behind, or a bracket left
+		 * open. */
 		for (size_t k = 0; k < LS_POOL; k++) {
 			if (f->data_refs[k] || f->source_refs[k])
 				ls_event('?');
 		}
+		if (f->loading)
+			ls_event('?');
 	}
 	ls_current = NULL;
 }

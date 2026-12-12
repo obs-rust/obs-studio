@@ -163,6 +163,12 @@ struct obs_disabled_module {
 
 extern void free_module(struct obs_module *mod);
 
+/* obs_load_sources() brackets the creation of its sources with these, so the
+ * core proc "sources_loading" can tell a source created by a scene
+ * collection load from one created at runtime (#6084). */
+extern void obs_sources_loading_enter(void);
+extern void obs_sources_loading_exit(void);
+
 struct obs_module_path {
 	char *bin;
 	char *data;
