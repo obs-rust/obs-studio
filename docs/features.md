@@ -609,8 +609,10 @@ not get a line.
   i7-8700K, seven Image sources used to hold startup back 570 ms. Slideshow
   pictures still load as before. An Image source added while OBS runs (the
   Add Source dialog, an obs-websocket `CreateInput`) decodes at once again,
-  so its size and a screenshot are there right away. *All*, 2026-12-01.
-  Issue [#6084](https://github.com/obs-rust/obs-studio/issues/6084).
+  even while a scene collection is still loading, so its size and a
+  screenshot are there right away. *All*, 2026-12-01.
+  Issues [#6084](https://github.com/obs-rust/obs-studio/issues/6084),
+  [#6676](https://github.com/obs-rust/obs-studio/issues/6676).
 - **Themes build the main window faster.** The theme's base font is set
   once for the whole app instead of on every widget through the
   stylesheet, and the window looks the same. With Yami Grey on an
