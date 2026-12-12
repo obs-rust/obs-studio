@@ -28,7 +28,11 @@
 //! one is running. A forced one marks itself pending and returns, and the
 //! running stop runs it next (forced, timestamp 0), as if it had come a
 //! moment later. Nothing waits, so there is no lock order with the
-//! encoder's `outputs_mutex`, which the encode thread holds.
+//! encoder's `outputs_mutex`, which the encode thread holds. A pending
+//! forced stop runs only while the output is still stopping: once the stop
+//! before it finished (the stopping event is signalled), it has nothing
+//! left to end, and running it would reset the stopping event with nothing
+//! to signal it again, so the output's destroy would wait forever (#6678).
 use crate::output_slots::MAX_OUTPUT_VIDEO_ENCODERS;
 use crate::output_stop::{StopPlan, encoded, plan};
 
@@ -129,7 +133,9 @@ pub fn actual_stop<O: Output>(output: &mut O, force: bool, ts: u64) {
         return;
     }
     while output.end_stop() {
-        stop_once(output, true, 0);
+        if output.stopping() {
+            stop_once(output, true, 0);
+        }
     }
 }
 

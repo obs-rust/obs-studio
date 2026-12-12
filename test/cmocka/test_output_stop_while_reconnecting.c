@@ -37,6 +37,16 @@
  * time 0 ends a stop that waits for a packet), and the output must stop and
  * signal "stop" once.
  *
+ * The output's destroy must not run while a stop of it still runs (#6678).
+ * A destroy whose forced stop finds another stop running leaves it pending
+ * for that stop and returns at once. The destroy then waited only on the
+ * stopping event, which the first stop's end of capture signals, and went
+ * on to the plugin's destroy and the frees while that stop, and then the
+ * pending one, still ran on the output. The case parks a stop, releases the
+ * last reference on another thread, and has the parked stop end the
+ * capture and then wait for the plugin's destroy. The plugin's destroy must
+ * come only after every stop has returned, and no stop may run after it.
+ *
  * Each case runs in a child process with a watchdog, so a hang fails the case instead of
  * the test run. Core video needs a display, so the cases skip without one.
  */
@@ -80,6 +90,8 @@ enum result {
 	RESULT_STOPS_OVERLAP = 16,
 	RESULT_NOT_PARKED = 17,
 	RESULT_FORCED_STOP_LOST = 18,
+	RESULT_DESTROY_DURING_STOP = 19,
+	RESULT_STOP_AFTER_DESTROY = 20,
 	RESULT_HUNG = 99,
 };
 
@@ -106,6 +118,10 @@ static const char *result_name(int r)
 		return "the first stop did not reach the output's stop within 3 s";
 	case RESULT_FORCED_STOP_LOST:
 		return "the forced stop did not run the output's stop after the first one";
+	case RESULT_DESTROY_DURING_STOP:
+		return "the output's destroy ran while its stop was still running";
+	case RESULT_STOP_AFTER_DESTROY:
+		return "the output's stop ran after its destroy";
 	case RESULT_HUNG:
 		return "hung (watchdog): obs_output_stop()/obs_output_release() did not return";
 	default:
@@ -124,6 +140,14 @@ static volatile long stop_calls;
 static volatile bool stops_overlapped;
 static os_event_t *stop_parked;
 static os_event_t *stop_unpark;
+
+/* #6678: the parked first stop then waits (1 s at most) for the plugin's
+ * destroy, which notes whether a stop still runs */
+static volatile bool hold_first_stop_for_destroy;
+static volatile bool destroyed;
+static volatile bool destroy_during_stop;
+static volatile bool stop_after_destroy;
+static os_event_t *destroy_called;
 
 /* ------------------------------------------------------------------------- */
 /* encoders: a packet for every frame */
@@ -233,6 +257,17 @@ static void *stream_create(obs_data_t *settings, obs_output_t *output)
 
 static void stream_destroy(void *data)
 {
+	if (os_atomic_load_long(&stops_running) > 0) {
+		os_atomic_set_bool(&destroy_during_stop, true);
+		if (destroy_called)
+			os_event_signal(destroy_called);
+		/* let the running stop and the pending one return before the
+		 * output is freed under them */
+		os_sleep_ms(1000);
+	}
+	os_atomic_set_bool(&destroyed, true);
+	if (destroy_called)
+		os_event_signal(destroy_called);
 	if (last_stream == data)
 		last_stream = NULL;
 	bfree(data);
@@ -254,6 +289,10 @@ static void stream_stop_body(struct stream *s, uint64_t ts);
 
 static void stream_stop(void *data, uint64_t ts)
 {
+	if (os_atomic_load_bool(&destroyed)) {
+		os_atomic_set_bool(&stop_after_destroy, true);
+		return;
+	}
 	if (os_atomic_inc_long(&stops_running) > 1)
 		os_atomic_set_bool(&stops_overlapped, true);
 	long call = os_atomic_inc_long(&stop_calls);
@@ -262,6 +301,8 @@ static void stream_stop(void *data, uint64_t ts)
 		os_event_timedwait(stop_unpark, 3000);
 	}
 	stream_stop_body(data, ts);
+	if (hold_first_stop_for_destroy && call == 1)
+		os_event_timedwait(destroy_called, 1000);
 	os_atomic_dec_long(&stops_running);
 }
 
@@ -492,6 +533,80 @@ static int run_overlap_case(void)
 	return RESULT_OK;
 }
 
+static void *release_thread(void *param)
+{
+	obs_output_release(param);
+	return NULL;
+}
+
+/* #6678: the last release while a stop runs */
+static int run_destroy_during_stop_case(void)
+{
+	if (!init_core())
+		return RESULT_NO_STARTUP;
+	register_encoders();
+	register_output();
+	stop_kind = STOP_SETS_FLAG;
+	park_first_stop = true;
+	hold_first_stop_for_destroy = true;
+	if (os_event_init(&stop_parked, OS_EVENT_TYPE_MANUAL) != 0 ||
+	    os_event_init(&stop_unpark, OS_EVENT_TYPE_MANUAL) != 0 ||
+	    os_event_init(&destroy_called, OS_EVENT_TYPE_MANUAL) != 0)
+		return RESULT_NO_STARTUP;
+
+	obs_encoder_t *venc = obs_video_encoder_create(VENC_ID, "video", NULL, NULL);
+	obs_encoder_t *aenc = obs_audio_encoder_create(AENC_ID, "audio", NULL, 0, NULL);
+	obs_output_t *output = obs_output_create(OUTPUT_ID, "output", NULL, NULL);
+	obs_encoder_set_video(venc, obs_get_video());
+	obs_encoder_set_audio(aenc, obs_get_audio());
+	obs_output_set_video_encoder(output, venc);
+	obs_output_set_audio_encoder(output, aenc, 0);
+
+	if (!obs_output_start(output))
+		return RESULT_NO_START;
+
+	os_sleep_ms(1000);
+	long packets = last_stream ? os_atomic_load_long(&last_stream->packets) : 0;
+	if (packets == 0)
+		return RESULT_NO_PACKETS;
+
+	pthread_t stopper;
+	if (pthread_create(&stopper, NULL, stop_thread, output) != 0)
+		return RESULT_NO_START;
+	if (os_event_timedwait(stop_parked, 3000) != 0) {
+		os_event_signal(stop_unpark);
+		pthread_join(stopper, NULL);
+		return RESULT_NOT_PARKED;
+	}
+
+	/* the last reference goes on another thread while the stop is parked;
+	 * the destroy's own forced stop finds that stop running */
+	pthread_t releaser;
+	if (pthread_create(&releaser, NULL, release_thread, output) != 0)
+		return RESULT_NO_START;
+	os_sleep_ms(100);
+
+	/* the parked stop sets its flag, the next packet ends the capture and
+	 * signals the stopping event, and the stop waits for the destroy */
+	os_event_signal(stop_unpark);
+	pthread_join(stopper, NULL);
+	pthread_join(releaser, NULL);
+
+	obs_encoder_release(venc);
+	obs_encoder_release(aenc);
+	bool during = os_atomic_load_bool(&destroy_during_stop);
+	bool after = os_atomic_load_bool(&stop_after_destroy);
+	fprintf(stderr,
+		"%ld packets, %ld calls of the output's stop, destroy during a stop: %s, stop after destroy: %s\n",
+		packets, os_atomic_load_long(&stop_calls), during ? "yes" : "no", after ? "yes" : "no");
+	if (during)
+		return RESULT_DESTROY_DURING_STOP;
+	if (after)
+		return RESULT_STOP_AFTER_DESTROY;
+	obs_shutdown();
+	return RESULT_OK;
+}
+
 static int wait_child(pid_t pid)
 {
 	int status = 0;
@@ -525,6 +640,17 @@ static int run_overlap_in_child(void)
 		return RESULT_HUNG;
 	if (pid == 0)
 		_exit(run_overlap_case());
+	return wait_child(pid);
+}
+
+static int run_destroy_during_stop_in_child(void)
+{
+	fflush(stderr);
+	pid_t pid = fork();
+	if (pid < 0)
+		return RESULT_HUNG;
+	if (pid == 0)
+		_exit(run_destroy_during_stop_case());
 	return wait_child(pid);
 }
 
@@ -600,6 +726,17 @@ static void forced_stop_during_stop_runs_after_it(void **state)
 	check_result(run_overlap_in_child(), "forced stop while a stop runs");
 }
 
+/* #6678: the output is released while a stop of it runs */
+static void destroy_during_stop_waits_for_it(void **state)
+{
+	UNUSED_PARAMETER(state);
+	if (!have_display()) {
+		fprintf(stderr, "skipped: no display\n");
+		skip();
+	}
+	check_result(run_destroy_during_stop_in_child(), "released while a stop runs");
+}
+
 int main(void)
 {
 	const struct CMUnitTest tests[] = {
@@ -609,6 +746,7 @@ int main(void)
 		cmocka_unit_test(flag_release_while_reconnecting_stops),
 		cmocka_unit_test(self_signalling_release_while_reconnecting_stops),
 		cmocka_unit_test(forced_stop_during_stop_runs_after_it),
+		cmocka_unit_test(destroy_during_stop_waits_for_it),
 	};
 	return cmocka_run_group_tests(tests, NULL, NULL);
 }

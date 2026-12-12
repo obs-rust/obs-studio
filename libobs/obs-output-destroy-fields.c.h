@@ -22,6 +22,7 @@ bool obs_output_destroy_entry_valid(const obs_output_t *output);
 bool obs_output_destroy_entry_active(const obs_output_t *output);
 bool obs_output_destroy_entry_reconnecting(const obs_output_t *output);
 void obs_output_destroy_entry_actual_stop(obs_output_t *output, bool force, uint64_t ts);
+void obs_output_destroy_entry_wait_stop_done(obs_output_t *output);
 void obs_output_destroy_entry_wait_stopping(obs_output_t *output);
 void obs_output_destroy_entry_join_end_data_capture(obs_output_t *output);
 bool obs_output_destroy_entry_has_service(const obs_output_t *output);
@@ -76,6 +77,12 @@ bool obs_output_destroy_entry_reconnecting(const obs_output_t *output)
 void obs_output_destroy_entry_actual_stop(obs_output_t *output, bool force, uint64_t ts)
 {
 	obs_output_actual_stop(output, force, ts);
+}
+
+void obs_output_destroy_entry_wait_stop_done(obs_output_t *output)
+{
+	while (os_atomic_load_bool(&output->stop_running))
+		os_sleep_ms(1);
 }
 
 void obs_output_destroy_entry_wait_stopping(obs_output_t *output)

@@ -2205,6 +2205,13 @@ area.
   memory, which could crash OBS; now the second stop runs right after the
   first. *All*, pending merge. Issue
   [#6491](https://github.com/obs-rust/obs-studio/issues/6491).
+- Removing an output (closing OBS, a plugin or script dropping its
+  recording or stream) while that output is still being stopped on another
+  thread, for example after an encoder error, now waits for the stop to
+  finish. Before, OBS could free the output while the stop still used it,
+  which could crash OBS, or wait forever for a stop that had already
+  ended, so OBS did not close. *All*, pending merge. Issue
+  [#6678](https://github.com/obs-rust/obs-studio/issues/6678).
 - A plugin or script that asks about an encoder type with no ID (NULL),
   for its name, codec, type, caps, defaults or properties, or that
   registers an encoder type with no ID, no longer crashes OBS once any
