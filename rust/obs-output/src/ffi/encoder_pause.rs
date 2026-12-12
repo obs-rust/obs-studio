@@ -2,12 +2,15 @@
 //! `obs-encoder.c`, declared in `libobs/obs-encoder-pause.h` without
 //! `EXPORT`.
 //!
-//! These only decide. `obs-encoder.c.h` (still C) keeps every lock of
-//! `pause->mutex`, the `last_video_ts` store, every read of the pause record
-//! and the buffer, both `util_mul_div64()` conversions, every write to the
-//! record and the buffer, the data pointer advance of each plane, the
-//! `ts_offset` subtraction, `pause_reset()` and every caller, and passes
-//! plain values here. So neither `struct pause_data` nor `struct audio_data`
+//! These only decide. The pause checks keep every lock of `pause->mutex`,
+//! the `last_video_ts` store, every read of the pause record and the
+//! buffer, both `util_mul_div64()` conversions, every write to the record
+//! and the buffer, the data pointer advance of each plane, the `ts_offset`
+//! subtraction and `pause_reset()`, and pass plain values here. Since #6670
+//! the pause checks are Rust ([`crate::encoder_pause_check`]) and call the
+//! safe core directly, so nothing in hybrid libobs calls these shims any
+//! more; they stay, hidden, as the decisions' C ABI that the Tier 3 oracles
+//! (`encoder_pause`, `encoder_pause_check`) call. So neither `struct pause_data` nor `struct audio_data`
 //! is mirrored. These shims take no lock, call nothing in libobs and
 //! dereference no pointer. All ten stay hidden (`rust-hidden.d`).
 //!
