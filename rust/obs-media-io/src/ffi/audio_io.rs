@@ -164,16 +164,30 @@ crate::platform::with_audio_thread_port! {
         // SAFETY: caller provides a valid info pointer per the C contract (a
         // NULL info faults in the C and here alike); `info.name`/`input_param`
         // validity is the caller's per the doc contract above.
-        match unsafe { AudioOutput::open(&*info) } {
-            Ok(out) => {
-                #[cfg(debug_assertions)]
-                out.open_started();
-                // SAFETY: caller provides a valid out-pointer slot.
-                unsafe { *audio = Box::into_raw(out) as *mut c_void };
-                AUDIO_OUTPUT_SUCCESS
+        let out = match AudioOutput::build_unstarted(unsafe { &*info }) {
+            Ok(out) => Box::into_raw(out),
+            Err(code) => return code,
+        };
+        // The handle goes out before the thread starts: the first tick's
+        // input callback reads it back through the caller's slot (libobs:
+        // `obs->audio.audio`), and a tick that ran before the store read
+        // NULL (#6652). The C stores it after `pthread_create`.
+        // SAFETY: caller provides a valid out-pointer slot.
+        let previous = unsafe { core::ptr::replace(audio, out as *mut c_void) };
+        // SAFETY: `out` is live and its thread never started.
+        if !unsafe { AudioOutput::start(out) } {
+            // Nothing ran: put the slot back, as the C leaves it on failure.
+            // SAFETY: as above; `out` came from `Box::into_raw`.
+            unsafe {
+                *audio = previous;
+                drop(Box::from_raw(out));
             }
-            Err(code) => code,
+            return crate::ffi::audio_io::AUDIO_OUTPUT_FAIL;
         }
+        #[cfg(debug_assertions)]
+        // SAFETY: `out` is live until the caller closes it.
+        unsafe { &*out }.open_started();
+        AUDIO_OUTPUT_SUCCESS
     }
 
     /// `audio_output_close`. Stops and joins the worker before freeing any

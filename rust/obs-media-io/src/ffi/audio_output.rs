@@ -483,16 +483,44 @@ impl AudioOutput {
     /// ```
     pub unsafe fn open(info: &audio_output_info) -> Result<Box<AudioOutput>, c_int> {
         let mut out = Self::build(info)?;
-
-        let ptr = SendShared(&*out.shared as *const Shared);
-        let handle = std::thread::Builder::new().spawn(move || audio_thread(ptr.into_inner()));
-        match handle {
-            Ok(h) => out.thread = Some(h),
-            Err(_) => return Err(AUDIO_OUTPUT_FAIL),
+        // SAFETY: `out` is live and its thread not started.
+        if unsafe { Self::start(&mut *out) } {
+            Ok(out)
+        } else {
+            Err(AUDIO_OUTPUT_FAIL)
         }
+    }
 
-        out.initialized = true;
-        Ok(out)
+    /// `audio_output_open`'s validation and allocation, with no thread yet:
+    /// the FFI open stores the handle and then calls [`Self::start`], so the
+    /// first tick's input callback can already reach the output through the
+    /// caller's `audio_t` (#6652).
+    pub(crate) fn build_unstarted(info: &audio_output_info) -> Result<Box<AudioOutput>, c_int> {
+        Self::build(info)
+    }
+
+    /// Starts the audio thread of a [`Self::build_unstarted`] output; false
+    /// when the thread could not be created (nothing is left running).
+    /// Field-level writes through the raw pointer only: once the handle is
+    /// published, an input callback may already hold `&` to `shared`.
+    ///
+    /// # Safety
+    /// `this` must be a live output whose thread was never started.
+    pub(crate) unsafe fn start(this: *mut Self) -> bool {
+        // SAFETY: caller guarantees a live output; `shared` is boxed, so
+        // its address is stable for the thread's life.
+        let ptr = SendShared(unsafe { &*(*this).shared } as *const Shared);
+        match std::thread::Builder::new().spawn(move || audio_thread(ptr.into_inner())) {
+            Ok(h) => {
+                // SAFETY: as above; the worker never touches these fields.
+                unsafe {
+                    (*this).thread = Some(h);
+                    (*this).initialized = true;
+                }
+                true
+            }
+            Err(_) => false,
+        }
     }
 
     /// Test-only fixture: the same object with no audio thread. A driver
