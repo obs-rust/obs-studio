@@ -329,7 +329,7 @@ void send_off_encoder_packet(obs_encoder_t *encoder, bool success, bool received
 		for (size_t i = encoder->callbacks.num; i > 0; i--) {
 			struct encoder_callback *cb;
 			cb = encoder->callbacks.array + (i - 1);
-			send_packet(encoder, cb, pkt, found_ept ? &ept_local : NULL);
+			obs_encoder_send_packet(encoder, cb, pkt, found_ept ? &ept_local : NULL);
 		}
 
 		pthread_mutex_unlock(&encoder->callbacks_mutex);

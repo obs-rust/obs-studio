@@ -1,0 +1,4 @@
+# obs_encoder_send_packet(): send_packet() of obs-encoder-send-packet.c.h,
+# which send_off_encoder_packet() calls for each encoder callback inside
+# libobs (#6680). Not in any public header, so the shim stays hidden.
+obs_encoder_send_packet
