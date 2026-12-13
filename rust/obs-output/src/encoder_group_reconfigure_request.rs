@@ -29,7 +29,7 @@
     clippy::unreachable
 )]
 
-use crate::encoder_group_reconfig::{Encoder, Group};
+use crate::encoder_group_reconfig::{self as reconfig, Encoder, FrameInput, Group};
 
 /// One grouped video encoder at one frame, as
 /// `handle_encoder_group_reconfigure_request()` sees it.
@@ -68,8 +68,26 @@ pub trait GroupReconfigureRequest {
 }
 
 /// `handle_encoder_group_reconfigure_request(encoder)`.
-#[allow(clippy::todo)]
 pub fn handle_encoder_group_reconfigure_request<E: GroupReconfigureRequest>(encoder: &mut E) {
-    let _ = encoder;
-    todo!("handle_encoder_group_reconfigure_request (#6704)")
+    if !encoder.load_group() {
+        return;
+    }
+
+    encoder.lock_group();
+    let mut group = encoder.group_reconfig();
+    let mut encoder_reconfig = encoder.encoder_reconfig();
+    let input = FrameInput {
+        num_encoders: encoder.group_encoders(),
+        num_encoders_started: encoder.group_started(),
+        frame_rate_divisors_lcm: encoder.group_divisors_lcm(),
+        cur_pts: encoder.cur_pts(),
+        timebase_num: encoder.timebase_num(),
+        frame_rate_divisor: encoder.frame_rate_divisor(),
+    };
+    if reconfig::frame(&mut group, &mut encoder_reconfig, &input) {
+        encoder.request_reconfigure();
+    }
+    encoder.set_encoder_reconfig(&encoder_reconfig);
+    encoder.set_group_reconfig(&group);
+    encoder.unlock_group();
 }

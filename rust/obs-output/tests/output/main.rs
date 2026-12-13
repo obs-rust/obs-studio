@@ -50,6 +50,7 @@ mod encoder_group_num_started_parity;
 mod encoder_group_reconfig;
 mod encoder_group_reconfig_parity;
 mod encoder_group_reconfigure_request;
+mod encoder_group_reconfigure_request_parity;
 mod encoder_init;
 mod encoder_init_parity;
 mod encoder_last_error;
