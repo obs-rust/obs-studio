@@ -5,6 +5,8 @@
  * encoder, and the frame send through do_encode(). add_connection() connects
  * it and remove_connection() disconnects it by address. */
 
+void receive_audio(void *param, size_t mix_idx, struct audio_data *in);
+
 static void clear_audio(struct obs_encoder *encoder)
 {
 	for (size_t i = 0; i < encoder->planes; i++)
