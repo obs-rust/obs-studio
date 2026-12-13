@@ -6,6 +6,7 @@
  * by address. */
 
 void handle_encoder_group_reconfigure_request(obs_encoder_t *encoder);
+void receive_video(void *param, struct video_data *frame);
 
 static const char *receive_video_name = "receive_video";
 void receive_video(void *param, struct video_data *frame)
