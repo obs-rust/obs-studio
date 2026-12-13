@@ -166,6 +166,13 @@ fn test_texture_create_mip_data_not_pow2() {
         None,
         Some(MipWarning::NotPow2),
     );
+}
+/// #6498: the cut to 1 level leaves data laid out for the levels asked for,
+/// which the backends read face by face with every level: a cube drops it
+/// whenever the cut changed the levels (7, or 0 for the chain). 1 level asked
+/// for keeps one entry per face, and its data.
+#[test]
+fn cube_not_pow2_drops_data_only_when_the_levels_change() {
     check(
         true,
         100,
@@ -175,6 +182,42 @@ fn test_texture_create_mip_data_not_pow2() {
         Some(7),
         1,
         4,
+        None,
+        Some(MipWarning::NotPow2),
+    );
+    check(
+        true,
+        100,
+        100,
+        0,
+        0,
+        Some(7),
+        1,
+        0,
+        None,
+        Some(MipWarning::NotPow2),
+    );
+    check(
+        true,
+        100,
+        100,
+        1,
+        1,
+        Some(7),
+        1,
+        0,
+        Some(7),
+        Some(MipWarning::NotPow2),
+    );
+    check(
+        true,
+        1,
+        1,
+        1,
+        1,
+        Some(7),
+        1,
+        0,
         Some(7),
         Some(MipWarning::NotPow2),
     );
