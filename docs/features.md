@@ -3096,6 +3096,12 @@ area.
   smaller mip images: the texture is cut to one level as before, and the
   data laid out for the other levels is dropped. *All*, pending merge. Issue
   [#6498](https://github.com/obs-rust/obs-studio/issues/6498).
+- **Cube textures on OpenGL.** A cube texture a plugin creates with initial
+  data now shows that data on Linux and macOS: the OpenGL backend bound it
+  the wrong way, so every face stayed black, and it would have given faces
+  1-5 the wrong images, the last read past the end of the plugin's data.
+  *Linux, macOS*, pending merge. Issue
+  [#6498](https://github.com/obs-rust/obs-studio/issues/6498).
 - **Signal handlers restart interrupted calls.** The frontend's POSIX
   signal handlers install with `SA_RESTART`, so a handled signal (for
   example a child exiting) no longer makes an in-progress file or socket
