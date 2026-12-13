@@ -113,7 +113,7 @@
 #include "libobs/obs-version-fields.c.h"
 #include "libobs/obs-video-active-fields.c.h"
 #include "libobs/obs-video-info-query-fields.c.h"
-#include "libobs/obs-video-init.c.h"
+#include "libobs/obs-video-init-fields.c.h"
 #include "libobs/obs-video-level-queries-fields.c.h"
 #include "libobs/obs-video-mix-info-fields.c.h"
 #include "libobs/obs-video-reset-fields.c.h"
