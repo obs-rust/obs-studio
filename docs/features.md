@@ -3510,6 +3510,11 @@ area.
   preprocessor now follows the C rule: a name is not expanded again inside
   its own expansion, so it is left as a plain name. *All*, pending merge.
   Issue [#6525](https://github.com/obs-rust/obs-studio/issues/6525).
+- An effect, shader or theme file that includes itself, directly or through
+  other files, no longer crashes OBS with a stack overflow: a file is not
+  included again inside its own `#include`. An empty included file adds
+  nothing; it was reported as "Could not open file". *All*, pending merge.
+  Issue [#6524](https://github.com/obs-rust/obs-studio/issues/6524).
 - `decompress_422()`, exported for plugins, now reads and writes only the
   rows of packed 4:2:2 (UYVY or YUY2) it is given. It read and wrote
   twice each row, so the last rows of a frame ran past the caller's

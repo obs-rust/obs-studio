@@ -11,10 +11,6 @@
 //!
 //! Intentional differences, all in reads C leaves undefined:
 //!
-//! - An error on a token that came from an `#include`d file is reported at
-//!   that token's position in its own file. C computes the position by
-//!   subtracting the pointer from the *main* lexer's text, so it reads the
-//!   distance between two unrelated allocations.
 //! - A cycle of define values (`#define A B`, `#define B A`) makes C recurse
 //!   until its stack overflows; the port stops after 32 levels and reads the
 //!   condition as false.
@@ -227,6 +223,10 @@ pub struct Preprocessor {
     /// expanded, outermost first. A name in this list is not expanded again
     /// (#6525, the C rule), so a define that refers to itself stops.
     expanding: Vec<usize>,
+    /// Paths of the files being included, outermost first. A file in this
+    /// list is not included again (#6524), so a file that includes itself
+    /// stops.
+    including: Vec<Vec<u8>>,
 }
 
 /// A walk over one token stream, C's `struct cf_token **p_cur_token`.
@@ -510,14 +510,19 @@ impl Preprocessor {
         }
         self.insert_path(lexers, &mut path);
 
+        // Skipped without an error, like a name inside its own expansion.
+        if self.including.contains(&path) {
+            return;
+        }
+
         if let Some(index) = self
             .dependencies
             .iter()
             .copied()
-            .find(|&i| lexers.list[i].file == path)
+            // C reads an empty file again: its lexer has no file name.
+            .find(|&i| lexers.list[i].file == path && !lexers.list[i].source.is_empty())
         {
-            let mut cursor = Cursor::new(tokens_of_lexer(lexers, index));
-            self.preprocess_tokens(lexers, files, false, &mut cursor);
+            self.include_tokens(lexers, files, path, index);
             return;
         }
 
@@ -534,9 +539,23 @@ impl Preprocessor {
 
         let index = lexers.list.len();
         lexers.list.push(Lexer::new(&path, &text));
+        self.include_tokens(lexers, files, path, index);
+        self.dependencies.push(index);
+    }
+
+    /// Runs the preprocessor on the tokens of the lexer at `index`, with
+    /// `path` in the list of files being included.
+    fn include_tokens(
+        &mut self,
+        lexers: &mut Lexers,
+        files: &mut dyn IncludeFiles,
+        path: Vec<u8>,
+        index: usize,
+    ) {
+        self.including.push(path);
         let mut cursor = Cursor::new(tokens_of_lexer(lexers, index));
         self.preprocess_tokens(lexers, files, false, &mut cursor);
-        self.dependencies.push(index);
+        self.including.pop();
     }
 
     fn preprocess_include(

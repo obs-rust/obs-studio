@@ -71,6 +71,26 @@ static inline struct macro_param *get_macro_param(const struct macro_params *par
 
 /* ------------------------------------------------------------------------- */
 
+/* The files being included on this thread, innermost first. A file is not
+ * included again inside its own include, without an error: the rule #6525 has
+ * for a define. Without it the walk recurses until the stack overflows
+ * (#6524). */
+struct cf_include {
+	const char *file;
+	const struct cf_include *prev;
+};
+
+static THREAD_LOCAL const struct cf_include *cf_including = NULL;
+
+static inline bool cf_is_including(const char *file)
+{
+	for (const struct cf_include *include = cf_including; include; include = include->prev) {
+		if (strcmp(include->file, file) == 0)
+			return true;
+	}
+	return false;
+}
+
 static bool cf_preprocessor(struct cf_preprocessor *pp, bool if_block, struct cf_token **p_cur_token);
 static void cf_preprocess_tokens(struct cf_preprocessor *pp, bool if_block, struct cf_token **p_cur_token);
 
@@ -100,17 +120,26 @@ static inline bool next_token(struct cf_token **p_cur_token, bool preprocessor)
 	return cur_token->type != CFTOKEN_NONE;
 }
 
-static inline void cf_gettokenoffset(struct cf_preprocessor *pp, const struct cf_token *token, uint32_t *row,
-				     uint32_t *col)
+/* Counts in the text of the token's own lexer: a token of an included file
+ * points into that file's text, not into pp->lex (#6524). A pointer outside
+ * that text (a filler space) is at row 1, column 1. */
+static inline void cf_gettokenoffset(const struct cf_token *token, uint32_t *row, uint32_t *col)
 {
-	lexer_getstroffset(&pp->lex->base_lexer, token->unmerged_str.array, row, col);
+	const struct lexer *base = &token->lex->base_lexer;
+	uintptr_t start = (uintptr_t)base->text;
+	uintptr_t pos = (uintptr_t)token->unmerged_str.array;
+
+	*row = 1;
+	*col = 1;
+	if (base->text && pos >= start && pos <= start + strlen(base->text))
+		lexer_getstroffset(base, token->unmerged_str.array, row, col);
 }
 
 static void cf_addew(struct cf_preprocessor *pp, const struct cf_token *token, const char *message, int error_level,
 		     const char *val1, const char *val2, const char *val3)
 {
 	uint32_t row, col;
-	cf_gettokenoffset(pp, token, &row, &col);
+	cf_gettokenoffset(token, &row, &col);
 
 	if (!val1 && !val2 && !val3) {
 		error_data_add(pp->ed, token->lex->file, row, col, message, error_level);
@@ -177,13 +206,49 @@ static inline void insert_path(struct cf_preprocessor *pp, struct dstr *str_file
 	}
 }
 
+/* The tokens of an included file are copied into pp->tokens, so their lex
+ * must outlive cf_include_file (#6524); the lexer itself is copied into
+ * pp->dependencies, which can move. A copy of the lexer goes into the spare
+ * capacity of its own token array, and the tokens point to it. It lives as
+ * long as the tokens: cf_lexer_free on the dependency frees both. */
+static_assert(_Alignof(struct cf_lexer) <= _Alignof(struct cf_token), "a cf_lexer fits in cf_token slots");
+
+static void cf_lexer_pin(struct cf_lexer *lex)
+{
+	const size_t slots = (sizeof(struct cf_lexer) + sizeof(struct cf_token) - 1) / sizeof(struct cf_token);
+	const size_t num = lex->tokens.num;
+	struct cf_lexer *pinned;
+
+	if (!num)
+		return;
+
+	da_reserve(lex->tokens, num + slots);
+	pinned = (void *)(lex->tokens.array + num);
+	for (size_t i = 0; i < num; i++)
+		lex->tokens.array[i].lex = pinned;
+	memcpy(pinned, lex, sizeof(struct cf_lexer));
+}
+
+/* A file with no tokens (empty or unreadable) adds nothing. */
+static void cf_include_tokens(struct cf_preprocessor *pp, struct cf_lexer *lex, const char *file)
+{
+	struct cf_token *tokens = cf_lexer_get_tokens(lex);
+	struct cf_include include = {file, cf_including};
+
+	if (!tokens)
+		return;
+
+	cf_including = &include;
+	cf_preprocess_tokens(pp, false, &tokens);
+	cf_including = include.prev;
+}
+
 static void cf_include_file(struct cf_preprocessor *pp, const struct cf_token *file_token)
 {
 	struct cf_lexer new_lex;
 	struct dstr str_file;
 	FILE *file;
 	char *file_data;
-	struct cf_token *tokens;
 	size_t i;
 
 	dstr_init(&str_file);
@@ -191,13 +256,16 @@ static void cf_include_file(struct cf_preprocessor *pp, const struct cf_token *f
 	dstr_mid(&str_file, &str_file, 1, str_file.len - 2);
 	insert_path(pp, &str_file);
 
+	if (cf_is_including(str_file.array))
+		goto exit;
+
 	/* if dependency already exists, run preprocessor on it */
 	for (i = 0; i < pp->dependencies.num; i++) {
 		struct cf_lexer *dep = pp->dependencies.array + i;
 
-		if (strcmp(dep->file, str_file.array) == 0) {
-			tokens = cf_lexer_get_tokens(dep);
-			cf_preprocess_tokens(pp, false, &tokens);
+		/* the lexer of an empty file has no file name */
+		if (dep->file && strcmp(dep->file, str_file.array) == 0) {
+			cf_include_tokens(pp, dep, str_file.array);
 			goto exit;
 		}
 	}
@@ -213,8 +281,8 @@ static void cf_include_file(struct cf_preprocessor *pp, const struct cf_token *f
 
 	cf_lexer_init(&new_lex);
 	cf_lexer_lex(&new_lex, file_data, str_file.array);
-	tokens = cf_lexer_get_tokens(&new_lex);
-	cf_preprocess_tokens(pp, false, &tokens);
+	cf_lexer_pin(&new_lex);
+	cf_include_tokens(pp, &new_lex, str_file.array);
 	bfree(file_data);
 
 	da_push_back(pp->dependencies, &new_lex);
