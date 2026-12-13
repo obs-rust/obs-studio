@@ -75,6 +75,7 @@ mod encoder_priming_samples;
 mod encoder_priming_samples_parity;
 mod encoder_properties;
 mod encoder_properties_parity;
+mod encoder_receive_video;
 mod encoder_registry_queries;
 mod encoder_remove_connection;
 mod encoder_remove_connection_parity;
