@@ -2,9 +2,13 @@
 
 /* obs_free_video_mix(), obs_free_video() and obs_free_graphics(), moved out of
  * obs.c.h byte for byte (#6478). obs_free_render_textures() is obs.c.h's static
- * and stays there; this group is compiled after obs.c.h, so the call is the
- * function of that name. Every call below is. obs-video-free.h declares this
+ * and stays there; the one call to it goes through the private adapter of
+ * obs-video-free-fields.c.h, which is what the Rust shims reach too. Every
+ * other call is the function of that name. obs-video-free.h declares this
  * file's three, and the precompiled header pulls it in. */
+
+/* obs.c.h's static, reached through the core group's adapter. */
+void obs_video_free_mix_render_textures(struct obs_core_video_mix *video);
 
 void obs_free_video_mix(struct obs_core_video_mix *video)
 {
@@ -12,7 +16,7 @@ void obs_free_video_mix(struct obs_core_video_mix *video)
 		video_output_close(video->video);
 		video->video = NULL;
 
-		obs_free_render_textures(video);
+		obs_video_free_mix_render_textures(video);
 
 		deque_free(&video->vframe_info_buffer);
 		deque_free(&video->vframe_info_buffer_gpu);
