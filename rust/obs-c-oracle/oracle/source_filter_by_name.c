@@ -184,7 +184,7 @@ bool oracle_filter_by_name_run(bn_query query, bn_get_log get, bn_set_log set, c
 	if (unlocked)
 		pthread_mutex_unlock(&f->parent.filter_mutex);
 	out[BN_OUT_UNLOCKED] = unlocked;
-	out[BN_OUT_LOGS] = log.count;
+	out[BN_OUT_LOGS] = (long)log.count;
 	out[BN_OUT_LEVEL] = log.level;
 
 	valid = pthread_mutex_destroy(&f->parent.filter_mutex) == 0 && valid;
