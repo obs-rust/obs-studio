@@ -343,3 +343,6 @@
 
 /* obs-video-reset-repoint.c */
 #include "obs-video-reset-repoint.h"
+
+/* obs-video-init.c */
+#include "obs-video-init.h"
