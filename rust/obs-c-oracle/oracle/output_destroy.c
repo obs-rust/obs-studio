@@ -2,14 +2,16 @@
  * libobs/obs-output-destroy.c.h, renamed oracle_*, against the Rust export.
  *
  * Both run on the same real-layout output: NULL or not, valid or not,
- * active or not, with or without a service, plugin data, an owned type id
+ * active or not, waiting to reconnect or not, with or without a service, plugin data, an owned type id
  * and a last error, and each video and audio slot and caption track empty
  * or set. The export reaches it through the production adapter
  * (libobs/obs-output-destroy-fields.c.h, compiled here under its own names,
  * the one definition of each step in the oracle library). active() is
  * obs-output.c.h's, copied. Every call that leaves the unit is a recording
  * stand-in shared by both sides: the list removal, obs_output_actual_stop()
- * (with its force flag and timestamp), the event wait, the end-capture
+ * (with its force flag and timestamp), the sleep of the wait for a stop
+ * still running elsewhere (#6678; it ends that stop: the script's
+ * stop_running clears), the event wait, the end-capture
  * join, the plugin's destroy (with where the service points and the list
  * state at that moment), free_packets(), each encoder's output removal and
  * release (with the slot), each caption track's destroy, and every free
@@ -51,6 +53,7 @@ enum od_op {
 	OP_DEQUE_FREE,
 	OP_BFREE,
 	OP_STATE,
+	OP_SLEEP,
 };
 
 /* The call as the Rust test passes it. Bit i of a mask is slot i. */
@@ -62,11 +65,12 @@ struct od_script {
 	uint8_t data;
 	uint8_t owns_id;
 	uint8_t error;
-	uint8_t spare;
+	uint8_t reconnecting;
 	uint16_t video;
 	uint16_t audio;
 	uint16_t tracks;
-	uint16_t spare2;
+	uint8_t stop_running;
+	uint8_t spare;
 };
 
 struct od_entry {
@@ -171,6 +175,13 @@ static void od_actual_stop(obs_output_t *output, bool force, uint64_t ts)
 	record(OP_STOP, (output == current_run->output) | (force ? 2 : 0), (int64_t)ts);
 }
 
+/* One sleep while a stop of the output runs elsewhere: that stop ends. */
+static void od_sleep_ms(uint32_t ms)
+{
+	record(OP_SLEEP, ms, os_atomic_load_bool(&current_run->output->stop_running));
+	os_atomic_set_bool(&current_run->output->stop_running, false);
+}
+
 static void od_event_wait(os_event_t *event)
 {
 	record(OP_WAIT, event == (os_event_t *)&od_stopping_event, 0);
@@ -235,11 +246,16 @@ static void od_bfree(void *ptr)
 	record(OP_BFREE, which, 0);
 }
 
-/* The unity-local helpers of obs-output.c.h: active() copied, the others
- * recorded. */
+/* The unity-local helpers of obs-output.c.h: active() and reconnecting()
+ * copied, the others recorded. */
 static inline bool active(const struct obs_output *output)
 {
 	return os_atomic_load_bool(&output->active);
+}
+
+static inline bool reconnecting(const struct obs_output *output)
+{
+	return os_atomic_load_bool(&output->reconnecting);
 }
 
 static inline void join_end_data_capture_thread(struct obs_output *output)
@@ -265,6 +281,7 @@ static void destroy_caption_track(struct caption_track_data **ctrack_ptr)
 #define obs_context_data_remove od_context_remove
 #define obs_output_actual_stop od_actual_stop
 #define os_event_wait od_event_wait
+#define os_sleep_ms od_sleep_ms
 #define free_packets od_free_packets
 #define obs_encoder_remove_output od_encoder_remove_output
 #define obs_encoder_release od_encoder_release
@@ -290,8 +307,12 @@ struct mutant_shape {
 	bool log_before_remove;
 	bool stop_ignores_valid;
 	bool stop_ignores_active;
+	bool stop_ignores_reconnecting;
 	bool stop_not_forced;
 	bool stop_ts_one;
+	bool no_stop_done_wait;
+	bool stop_done_wait_after_wait;
+	bool stop_done_wait_only_after_stop;
 	bool no_wait;
 	bool no_join;
 	bool join_before_wait;
@@ -329,9 +350,17 @@ static void mutant_destroy(obs_output_t *output)
 	if (!m->log_before_remove)
 		blog(LOG_DEBUG, "output '%s' destroyed", output->context.name);
 
-	bool should_stop = (m->stop_ignores_valid || output->valid) && (m->stop_ignores_active || active(output));
+	bool running = (!m->stop_ignores_active && active(output)) ||
+		       (!m->stop_ignores_reconnecting && reconnecting(output));
+	bool should_stop = (m->stop_ignores_valid || output->valid) && running;
 	if (should_stop)
 		obs_output_actual_stop(output, !m->stop_not_forced, m->stop_ts_one ? 1 : 0);
+
+	bool stop_done_wait = !m->no_stop_done_wait && !m->stop_done_wait_after_wait &&
+			      (!m->stop_done_wait_only_after_stop || should_stop);
+	if (stop_done_wait)
+		while (os_atomic_load_bool(&output->stop_running))
+			os_sleep_ms(1);
 
 	if (m->join_before_wait) {
 		join_end_data_capture_thread(output);
@@ -339,6 +368,9 @@ static void mutant_destroy(obs_output_t *output)
 	} else {
 		if (!m->no_wait)
 			os_event_wait(output->stopping_event);
+		if (m->stop_done_wait_after_wait)
+			while (os_atomic_load_bool(&output->stop_running))
+				os_sleep_ms(1);
 		if (!m->no_join)
 			join_end_data_capture_thread(output);
 	}
@@ -422,19 +454,24 @@ static void mutant_destroy(obs_output_t *output)
 #undef obs_encoder_release
 #undef obs_encoder_remove_output
 #undef free_packets
+#undef os_sleep_ms
 #undef os_event_wait
 #undef obs_output_actual_stop
 #undef obs_context_data_remove
 
-#define OD_MUTANTS 21
+#define OD_MUTANTS 25
 
 static const struct mutant_shape shapes[OD_MUTANTS] = {
 	{.null_runs = true},
 	{.log_before_remove = true},
 	{.stop_ignores_valid = true},
 	{.stop_ignores_active = true},
+	{.stop_ignores_reconnecting = true},
 	{.stop_not_forced = true},
 	{.stop_ts_one = true},
+	{.no_stop_done_wait = true},
+	{.stop_done_wait_after_wait = true},
+	{.stop_done_wait_only_after_stop = true},
 	{.no_wait = true},
 	{.no_join = true},
 	{.join_before_wait = true},
@@ -475,6 +512,8 @@ static void run(struct od_log *log, destroy_fn fn, const struct od_script *s)
 	output->context.name = "out-%s";
 	output->valid = s->valid != 0;
 	os_atomic_set_bool(&output->active, s->active != 0);
+	os_atomic_set_bool(&output->reconnecting, s->reconnecting != 0);
+	os_atomic_set_bool(&output->stop_running, s->stop_running != 0);
 	output->stopping_event = (os_event_t *)&od_stopping_event;
 	output->reconnect_stop_event = (os_event_t *)&od_reconnect_event;
 	output->info.destroy = od_plugin_destroy;

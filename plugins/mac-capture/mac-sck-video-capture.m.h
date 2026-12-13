@@ -222,7 +222,7 @@ API_AVAILABLE(macos(12.5)) static bool init_screen_stream(struct screen_capture 
     bool hasVideoInfo = obs_get_video_info(&video_info);
 
     CGColorRef background = CGColorGetConstantColor(kCGColorClear);
-    [sc->stream_properties setQueueDepth:8];
+    [sc->stream_properties setQueueDepth:4];
     [sc->stream_properties setShowsCursor:!sc->hide_cursor];
     [sc->stream_properties setColorSpaceName:kCGColorSpaceDisplayP3];
     [sc->stream_properties setBackgroundColor:background];

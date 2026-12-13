@@ -19,6 +19,7 @@
 
 static bool gl_init_zsbuffer(struct gs_zstencil_buffer *zs, uint32_t width, uint32_t height)
 {
+	gl_clear_errors();
 	glGenRenderbuffers(1, &zs->buffer);
 	if (!gl_success("glGenRenderbuffers"))
 		return false;
@@ -26,6 +27,7 @@ static bool gl_init_zsbuffer(struct gs_zstencil_buffer *zs, uint32_t width, uint
 	if (!gl_bind_renderbuffer(GL_RENDERBUFFER, zs->buffer))
 		return false;
 
+	gl_clear_errors();
 	glRenderbufferStorage(GL_RENDERBUFFER, zs->format, (GLsizei)width, (GLsizei)height);
 	if (!gl_success("glRenderbufferStorage"))
 		return false;

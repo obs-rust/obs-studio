@@ -72,6 +72,58 @@ mod audio {
         let packet = filter.filter(23, &[&[9.; 4]], true, aux_copy).unwrap();
         assert_eq!(&packet.samples[..4], &[0.; 4]);
     }
+
+    #[test]
+    fn direct_mode_processes_variable_frames_with_zero_reblocking_latency() {
+        let mut filter = FilterAudio::new_direct(2, 1024);
+        let mut seen_blocks = Vec::new();
+
+        // 128-frame packet (< max_frames) must process immediately with 0 ms delay.
+        let l128: Vec<f32> = (0..128).map(|i| i as f32).collect();
+        let r128: Vec<f32> = (0..128).map(|i| 1000.0 + i as f32).collect();
+        let packet = filter
+            .filter(50_000, &[&l128, &r128], false, |main, aux| {
+                assert!(aux.is_none());
+                seen_blocks.push(main[0].len());
+                for ch in main.iter_mut() {
+                    for s in ch.iter_mut() {
+                        *s *= 2.0;
+                    }
+                }
+            })
+            .expect("direct mode must emit 128-frame packet immediately without reblocking");
+        assert_eq!(packet.frames, 128);
+        assert_eq!(packet.timestamp, 50_000);
+        assert_eq!(packet.samples.as_ptr().align_offset(32), 0);
+        assert_eq!(packet.samples[packet.stride..].as_ptr().align_offset(32), 0);
+        assert_eq!(packet.samples[0], 0.0);
+        assert_eq!(packet.samples[127], 254.0);
+        assert_eq!(packet.samples[packet.stride], 2000.0);
+        assert_eq!(seen_blocks, vec![128]);
+
+        // 2050-frame packet (> max_frames=1024) must chunk into 1024 + 1024 + 2 immediately.
+        seen_blocks.clear();
+        let l2050: Vec<f32> = (0..2050).map(|i| i as f32).collect();
+        let r2050: Vec<f32> = (0..2050).map(|i| -(i as f32)).collect();
+        filter.capture_aux(60_000, &[&vec![1.0; 2050], &vec![2.0; 2050]]);
+        let packet = filter
+            .filter(60_000, &[&l2050, &r2050], true, |main, aux| {
+                let aux = aux.expect("aux enabled");
+                seen_blocks.push(main[0].len());
+                for (ch, (m, a)) in main.iter_mut().zip(aux.iter()).enumerate() {
+                    assert_eq!(m.len(), a.len());
+                    for (ms, &as_) in m.iter_mut().zip(a.iter()) {
+                        *ms += as_ + ch as f32;
+                    }
+                }
+            })
+            .expect("direct mode must emit >max_frames packet immediately via chunking");
+        assert_eq!(seen_blocks, vec![1024, 1024, 2]);
+        assert_eq!(packet.frames, 2050);
+        assert_eq!(packet.timestamp, 60_000);
+        assert_eq!(packet.samples[2049], 2050.0);
+        assert_eq!(packet.samples[packet.stride + 2049], -2049.0 + 3.0);
+    }
 }
 
 mod audio_differential {

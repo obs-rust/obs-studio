@@ -8,6 +8,7 @@
 #ifdef NEW_MPEGTS_OUTPUT
 #include "obs-ffmpeg-url.h"
 #endif
+#include "shared/output-stop/output-stop.h"
 
 struct ffmpeg_cfg {
 	const char *url;
@@ -101,6 +102,7 @@ struct ffmpeg_output {
 	uint64_t audio_start_ts;
 	uint64_t video_start_ts;
 	uint64_t stop_ts;
+	struct output_stop stop_state; /* #14320: trailing B-frames at stop */
 	volatile bool stopping;
 
 	bool write_thread_active;
@@ -144,3 +146,8 @@ struct mpegts_cmd {
 #endif
 bool ffmpeg_data_init(struct ffmpeg_data *data, struct ffmpeg_cfg *config);
 void ffmpeg_data_free(struct ffmpeg_data *data);
+
+#ifdef NEW_MPEGTS_OUTPUT
+/* Called once from obs_module_load(), before any source or output exists. */
+void ffmpeg_mpegts_init_rist_logging(void);
+#endif

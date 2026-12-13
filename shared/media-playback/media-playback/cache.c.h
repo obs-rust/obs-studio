@@ -64,6 +64,15 @@ static void reset_ts(mp_cache_t *c)
 	c->next_ns = 0;
 }
 
+/* A request (play, stop, seek, ...) wakes the thread at once, also out of
+ * the sleep until the next frame, so it does not wait up to 200 ms (#6564). */
+static inline void mp_cache_wake(mp_cache_t *c)
+{
+	os_sem_post(c->sem);
+	if (c->wake)
+		os_event_signal(c->wake);
+}
+
 static inline bool mp_cache_sleep(mp_cache_t *c)
 {
 	bool timeout = false;
@@ -77,7 +86,7 @@ static inline bool mp_cache_sleep(mp_cache_t *c)
 			if (delta_ms > 0) {
 				static const uint32_t timeout_ms = 200;
 				timeout = delta_ms > timeout_ms;
-				os_sleep_ms(timeout ? timeout_ms : delta_ms);
+				os_event_timedwait(c->wake, timeout ? timeout_ms : delta_ms);
 			}
 		}
 	}
@@ -475,6 +484,8 @@ static inline bool mp_cache_thread(mp_cache_t *c)
 		if (seek) {
 			c->seek_next_ts = true;
 			seek_to(c, seek_pos);
+			/* the seek frame is due now, not at the old next frame (#6564) */
+			c->next_ns = 0;
 			/* As in media.c, publish the seek frame only while paused. */
 			if (pause && c->has_video && c->v_seek_cb)
 				mp_cache_next_video(c, true);
@@ -588,6 +599,10 @@ static inline bool mp_cache_init_internal(mp_cache_t *c, const struct mp_media_i
 		blog(LOG_WARNING, "MP: Failed to init semaphore");
 		return false;
 	}
+	if (os_event_init(&c->wake, OS_EVENT_TYPE_AUTO) != 0) {
+		blog(LOG_WARNING, "MP: Failed to init wake event");
+		return false;
+	}
 
 	c->path = info->path ? bstrdup(info->path) : NULL;
 	c->format_name = info->format ? bstrdup(info->format) : NULL;
@@ -657,7 +672,7 @@ static void mp_kill_thread(mp_cache_t *c)
 		pthread_mutex_lock(&c->mutex);
 		c->kill = true;
 		pthread_mutex_unlock(&c->mutex);
-		os_sem_post(c->sem);
+		mp_cache_wake(c);
 
 		pthread_join(c->thread, NULL);
 	}
@@ -688,6 +703,8 @@ void mp_cache_free(mp_cache_t *c)
 	bfree(c->format_name);
 	pthread_mutex_destroy(&c->mutex);
 	os_sem_destroy(c->sem);
+	if (c->wake)
+		os_event_destroy(c->wake);
 	memset(c, 0, sizeof(*c));
 }
 
@@ -706,7 +723,7 @@ void mp_cache_play(mp_cache_t *c, bool loop)
 
 	pthread_mutex_unlock(&c->mutex);
 
-	os_sem_post(c->sem);
+	mp_cache_wake(c);
 }
 
 void mp_cache_play_pause(mp_cache_t *c, bool pause)
@@ -718,7 +735,7 @@ void mp_cache_play_pause(mp_cache_t *c, bool pause)
 	}
 	pthread_mutex_unlock(&c->mutex);
 
-	os_sem_post(c->sem);
+	mp_cache_wake(c);
 }
 
 void mp_cache_stop(mp_cache_t *c)
@@ -731,7 +748,7 @@ void mp_cache_stop(mp_cache_t *c)
 	}
 	pthread_mutex_unlock(&c->mutex);
 
-	os_sem_post(c->sem);
+	mp_cache_wake(c);
 }
 
 void mp_cache_preload_frame(mp_cache_t *c)
@@ -740,7 +757,7 @@ void mp_cache_preload_frame(mp_cache_t *c)
 		pthread_mutex_lock(&c->mutex);
 		c->preload_frame = true;
 		pthread_mutex_unlock(&c->mutex);
-		os_sem_post(c->sem);
+		mp_cache_wake(c);
 	}
 }
 
@@ -758,7 +775,7 @@ void mp_cache_seek(mp_cache_t *c, int64_t pos)
 	}
 	pthread_mutex_unlock(&c->mutex);
 
-	os_sem_post(c->sem);
+	mp_cache_wake(c);
 }
 
 int64_t mp_cache_get_frames(mp_cache_t *c)

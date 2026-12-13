@@ -150,10 +150,9 @@ A claim past its window (48 h, 8 h on `critical`, 7 days with
 
 ## 5. Security
 
-Apply the two tiers in [SECURITY.md](../../../SECURITY.md) exactly as
-obs-worker §2 says. A bug that a remote party can reach goes to a private
-advisory, never a public issue, PR or branch, including the follow-up issues
-you file during the loop.
+Apply [SECURITY.md](../../../SECURITY.md#two-tiers) as obs-worker §2 says.
+Only an anonymous remote exploit goes to a private advisory; everything
+else, memory bugs included, is a normal public issue and PR.
 
 ## 6. Report
 

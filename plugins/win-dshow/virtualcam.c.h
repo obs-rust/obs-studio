@@ -6,12 +6,16 @@ struct virtualcam_data {
 	volatile bool active;
 	volatile bool stopping;
 
-	/* Virtual Camera audio to a virtual cable (#3183). */
+	/* Virtual Camera audio to a virtual cable (#3183, #6436). */
 	bool audio_enabled;
 	size_t audio_mixer;
 	char *audio_device;
-	struct vmic_ring ring;
-	pthread_mutex_t ring_mutex;
+	char *audio_backend;
+	enum vmic_win_backend active_backend;
+	struct spsc_fifo ring;
+	obs_output_t *asio_bridge;
+	HANDLE render_event;
+	HANDLE stop_event;
 	pthread_t render_thread;
 	bool render_thread_started;
 	os_event_t *render_ready;
@@ -23,6 +27,9 @@ struct virtualcam_data {
 #define VMIC_CHANNELS 2
 #define VMIC_RING_SECONDS 1
 
+typedef HANDLE(WINAPI *vmic_av_set_mm_fn)(LPCWSTR, LPDWORD);
+typedef BOOL(WINAPI *vmic_av_revert_mm_fn)(HANDLE);
+
 /* Local copies of the WASAPI GUIDs, so the group needs no uuid libraries. */
 static const CLSID vmic_clsid_enumerator = {0xbcde0395,
 					    0xe52f,
@@ -30,6 +37,7 @@ static const CLSID vmic_clsid_enumerator = {0xbcde0395,
 					    {0x8e, 0x3d, 0xc4, 0x57, 0x92, 0x91, 0x69, 0x2e}};
 static const IID vmic_iid_enumerator = {0xa95664d2, 0x9614, 0x4f35, {0xa7, 0x46, 0xde, 0x8d, 0xb6, 0x36, 0x17, 0xe6}};
 static const IID vmic_iid_audio_client = {0x1cb9ad4c, 0xdbfa, 0x4c32, {0xb1, 0x78, 0xc2, 0xf5, 0x68, 0xa7, 0x03, 0xb2}};
+static const IID vmic_iid_audio_client3 = {0x7ed4ee07, 0x8e67, 0x4cd4, {0x8c, 0x1a, 0x2b, 0x7a, 0x59, 0x87, 0xad, 0x42}};
 static const IID vmic_iid_render_client = {0xf294acfc, 0x3146, 0x4483, {0xa7, 0xbf, 0xad, 0xdc, 0xa7, 0xc2, 0x60, 0xe2}};
 static const PROPERTYKEY vmic_pkey_friendly_name = {
 	{0xa45c254e, 0xdf1c, 0x4efd, {0x80, 0x20, 0x67, 0xd1, 0x46, 0xa8, 0x50, 0xe0}},
@@ -43,6 +51,9 @@ static void vmic_read_settings(struct virtualcam_data *vcam, obs_data_t *setting
 	vcam->audio_mixer = track >= 1 && track <= MAX_AUDIO_MIXES ? (size_t)(track - 1) : 0;
 	bfree(vcam->audio_device);
 	vcam->audio_device = bstrdup(obs_data_get_string(settings, "audio_device"));
+	bfree(vcam->audio_backend);
+	const char *backend = obs_data_get_string(settings, "audio_backend");
+	vcam->audio_backend = bstrdup((backend && *backend) ? backend : "auto");
 }
 
 /* The friendly names and ids of the active render endpoints. */
@@ -157,14 +168,30 @@ static obs_properties_t *virtualcam_properties(void *data)
 	if (SUCCEEDED(com)) {
 		CoUninitialize();
 	}
+
+	obs_property_t *b = obs_properties_add_list(props, "audio_backend", "Audio Backend", OBS_COMBO_TYPE_LIST,
+						    OBS_COMBO_FORMAT_STRING);
+	obs_property_list_add_string(b, "Auto (WASAPI Low-Latency)", "auto");
+	obs_property_list_add_string(b, "WASAPI Low-Latency (IAudioClient3 + Event)", "wasapi_low_latency");
+	if (obs_output_get_display_name("asio_output") != NULL) {
+		obs_property_list_add_string(b, "ASIO (Pro Audio / Virtual Cable)", "asio");
+	}
+	obs_property_list_add_string(b, "WASAPI Legacy (100 ms Shared)", "wasapi_legacy");
 	return props;
 }
 
-/* Initializes a shared-mode client for float stereo at VMIC_RATE; Windows
- * converts to the endpoint's own format. */
-static IAudioClient *vmic_open_client(IMMDevice *dev)
+/* Initializes a shared-mode client for float stereo at VMIC_RATE: prefers
+ * IAudioClient3::InitializeSharedAudioStream with event-driven signaling
+ * (typically 2-10 ms), falling back cleanly to legacy 100 ms shared mode (#6436). */
+static IAudioClient *vmic_open_client(IMMDevice *dev, bool allow_low_latency, HANDLE event_handle,
+				      bool *out_event_driven, enum vmic_win_backend *out_backend,
+				      UINT32 *out_period_frames)
 {
 	IAudioClient *client = NULL;
+	*out_event_driven = false;
+	*out_backend = VMIC_WIN_BACKEND_WASAPI_LEGACY;
+	*out_period_frames = 0;
+
 	if (FAILED(IMMDevice_Activate(dev, &vmic_iid_audio_client, CLSCTX_ALL, NULL, (void **)&client))) {
 		return NULL;
 	}
@@ -177,41 +204,116 @@ static IAudioClient *vmic_open_client(IMMDevice *dev)
 	wfx.nBlockAlign = VMIC_CHANNELS * sizeof(float);
 	wfx.nAvgBytesPerSec = VMIC_RATE * wfx.nBlockAlign;
 
-	DWORD flags = AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
-	/* 100 ms of device buffer, in 100 ns units. */
-	if (FAILED(IAudioClient_Initialize(client, AUDCLNT_SHAREMODE_SHARED, flags, 1000000, 0, &wfx, NULL))) {
+	DWORD base_flags = AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
+	DWORD event_flags = event_handle ? (base_flags | AUDCLNT_STREAMFLAGS_EVENTCALLBACK) : base_flags;
+
+	if (allow_low_latency) {
+		IAudioClient3 *client3 = NULL;
+		if (SUCCEEDED(IAudioClient_QueryInterface(client, &vmic_iid_audio_client3, (void **)&client3)) &&
+		    client3) {
+			UINT32 def_period = 0;
+			UINT32 fund_period = 0;
+			UINT32 min_period = 0;
+			UINT32 max_period = 0;
+			WAVEFORMATEX *mix_fmt = NULL;
+			if (SUCCEEDED(IAudioClient_GetMixFormat(client, &mix_fmt)) && mix_fmt) {
+				const WAVEFORMATEX *probe_fmt =
+					(mix_fmt->nSamplesPerSec == VMIC_RATE && mix_fmt->nChannels == VMIC_CHANNELS)
+						? mix_fmt
+						: &wfx;
+				if (SUCCEEDED(IAudioClient3_GetSharedModeEnginePeriod(
+					    client3, probe_fmt, &def_period, &fund_period, &min_period, &max_period)) &&
+				    min_period > 0) {
+					HRESULT hr3 = IAudioClient3_InitializeSharedAudioStream(client3, event_flags,
+												min_period, &wfx, NULL);
+					if (SUCCEEDED(hr3)) {
+						if (!event_handle ||
+						    SUCCEEDED(IAudioClient_SetEventHandle(client, event_handle))) {
+							*out_event_driven = (event_handle != NULL);
+							*out_backend = VMIC_WIN_BACKEND_WASAPI_LOW_LATENCY;
+							*out_period_frames = min_period;
+							CoTaskMemFree(mix_fmt);
+							IAudioClient3_Release(client3);
+							return client;
+						}
+					}
+				}
+				CoTaskMemFree(mix_fmt);
+			}
+			IAudioClient3_Release(client3);
+		}
+	}
+
+	/* Legacy 100 ms shared-mode fallback (still event-driven when supported). */
+	if (event_handle &&
+	    SUCCEEDED(IAudioClient_Initialize(client, AUDCLNT_SHAREMODE_SHARED, event_flags, 1000000, 0, &wfx, NULL)) &&
+	    SUCCEEDED(IAudioClient_SetEventHandle(client, event_handle))) {
+		*out_event_driven = true;
+		*out_backend = VMIC_WIN_BACKEND_WASAPI_LEGACY;
+		return client;
+	}
+
+	if (FAILED(IAudioClient_Initialize(client, AUDCLNT_SHAREMODE_SHARED, base_flags, 1000000, 0, &wfx, NULL))) {
 		IAudioClient_Release(client);
 		return NULL;
 	}
+	*out_backend = VMIC_WIN_BACKEND_WASAPI_LEGACY;
 	return client;
 }
 
-/* Copies the ring into the endpoint every 10 ms. Whatever the ring lacks is
- * written as silence, so the cable keeps a steady clock. */
-static void vmic_render(struct virtualcam_data *vcam, IAudioClient *client, IAudioRenderClient *render)
+/* Copies the lock-free SPSC ring into the endpoint, woken by the WASAPI event
+ * handle (or 5 ms fallback timer) with MMCSS "Pro Audio" priority (#6436). */
+static void vmic_render(struct virtualcam_data *vcam, IAudioClient *client, IAudioRenderClient *render,
+			bool event_driven)
 {
 	UINT32 frames_total = 0;
 	IAudioClient_GetBufferSize(client, &frames_total);
+
+	HMODULE avrt = LoadLibraryW(L"avrt.dll");
+	HANDLE mmcss_task = NULL;
+	vmic_av_revert_mm_fn revert_mm = NULL;
+	if (avrt) {
+		vmic_av_set_mm_fn set_mm =
+			(vmic_av_set_mm_fn)(void *)GetProcAddress(avrt, "AvSetMmThreadCharacteristicsW");
+		revert_mm = (vmic_av_revert_mm_fn)(void *)GetProcAddress(avrt, "AvRevertMmThreadCharacteristics");
+		if (set_mm) {
+			DWORD task_idx = 0;
+			mmcss_task = set_mm(L"Pro Audio", &task_idx);
+		}
+	}
+
 	IAudioClient_Start(client);
 
+	HANDLE waits[2] = {vcam->stop_event, vcam->render_event};
 	while (!os_atomic_load_bool(&vcam->render_stop)) {
 		UINT32 padding = 0;
 		BYTE *buf = NULL;
 		if (FAILED(IAudioClient_GetCurrentPadding(client, &padding))) {
 			break;
 		}
-		UINT32 frames = frames_total - padding;
+		UINT32 frames = frames_total > padding ? (frames_total - padding) : 0;
 		if (frames && SUCCEEDED(IAudioRenderClient_GetBuffer(render, frames, &buf))) {
-			size_t want = (size_t)frames * VMIC_CHANNELS;
-			pthread_mutex_lock(&vcam->ring_mutex);
-			size_t got = vmic_ring_pop(&vcam->ring, (float *)buf, want);
-			pthread_mutex_unlock(&vcam->ring_mutex);
-			memset((float *)buf + got, 0, (want - got) * sizeof(float));
+			const long want = (long)((size_t)frames * VMIC_CHANNELS);
+			spsc_fifo_read(&vcam->ring, (float *)buf, want);
 			IAudioRenderClient_ReleaseBuffer(render, frames, 0);
 		}
-		os_sleep_ms(10);
+		if (event_driven && vcam->render_event && vcam->stop_event) {
+			DWORD w = WaitForMultipleObjects(2, waits, FALSE, 20);
+			if (w == WAIT_OBJECT_0) {
+				break;
+			}
+		} else {
+			os_sleep_ms(5);
+		}
 	}
 	IAudioClient_Stop(client);
+
+	if (mmcss_task && revert_mm) {
+		revert_mm(mmcss_task);
+	}
+	if (avrt) {
+		FreeLibrary(avrt);
+	}
 }
 
 static void *vmic_render_thread(void *data)
@@ -223,6 +325,9 @@ static void *vmic_render_thread(void *data)
 	IAudioClient *client = NULL;
 	IAudioRenderClient *render = NULL;
 	char *name = NULL;
+	bool event_driven = false;
+	UINT32 period_frames = 0;
+	const bool allow_low_latency = strcmp(vcam->audio_backend, "wasapi_legacy") != 0;
 
 	os_set_thread_name("virtualcam: audio");
 
@@ -230,14 +335,17 @@ static void *vmic_render_thread(void *data)
 		dev = vmic_open_endpoint(en, vcam->audio_device, &name);
 	}
 	if (dev) {
-		client = vmic_open_client(dev);
+		client = vmic_open_client(dev, allow_low_latency, vcam->render_event, &event_driven,
+					  &vcam->active_backend, &period_frames);
 	}
 	if (client && FAILED(IAudioClient_GetService(client, &vmic_iid_render_client, (void **)&render))) {
 		render = NULL;
 	}
 
 	if (render) {
-		blog(LOG_INFO, "Virtual camera audio: track %zu to '%s'", vcam->audio_mixer + 1, name);
+		blog(LOG_INFO, "Virtual camera audio: track %zu to '%s' (%s, %u frames, event=%d)",
+		     vcam->audio_mixer + 1, name, vmic_win_backend_name(vcam->active_backend), period_frames,
+		     (int)event_driven);
 		os_atomic_set_bool(&vcam->render_active, true);
 	} else {
 		blog(LOG_WARNING, "Virtual camera audio: no virtual audio cable (CABLE Input, VoiceMeeter "
@@ -246,7 +354,7 @@ static void *vmic_render_thread(void *data)
 	os_event_signal(vcam->render_ready);
 
 	if (render) {
-		vmic_render(vcam, client, render);
+		vmic_render(vcam, client, render, event_driven);
 	}
 
 	os_atomic_set_bool(&vcam->render_active, false);
@@ -275,6 +383,28 @@ static void vmic_start(struct virtualcam_data *vcam)
 		return;
 	}
 
+	const bool has_asio = obs_output_get_display_name("asio_output") != NULL;
+	const enum vmic_win_backend chosen = vmic_win_resolve_backend(vcam->audio_backend, true, has_asio, false);
+	if (chosen == VMIC_WIN_BACKEND_ASIO && has_asio) {
+		obs_data_t *asio_cfg = obs_data_create();
+		if (vcam->audio_device && *vcam->audio_device) {
+			obs_data_set_string(asio_cfg, "device_name", vcam->audio_device);
+		}
+		vcam->asio_bridge = obs_output_create("asio_output", "virtualcam_asio_audio", asio_cfg, NULL);
+		obs_data_release(asio_cfg);
+		if (vcam->asio_bridge && obs_output_start(vcam->asio_bridge)) {
+			vcam->active_backend = VMIC_WIN_BACKEND_ASIO;
+			os_atomic_set_bool(&vcam->render_active, true);
+			blog(LOG_INFO, "Virtual camera audio: routed via ASIO output");
+			return;
+		}
+		if (vcam->asio_bridge) {
+			obs_output_release(vcam->asio_bridge);
+			vcam->asio_bridge = NULL;
+		}
+		blog(LOG_WARNING, "Virtual camera audio: ASIO backend unavailable, falling back to WASAPI Low-Latency");
+	}
+
 	struct audio_convert_info aci = {0};
 	aci.samples_per_sec = VMIC_RATE;
 	aci.format = AUDIO_FORMAT_FLOAT;
@@ -282,10 +412,11 @@ static void vmic_start(struct virtualcam_data *vcam)
 	obs_output_set_audio_conversion(vcam->output, &aci);
 	obs_output_set_mixer(vcam->output, vcam->audio_mixer);
 
-	vcam->ring.cap = VMIC_RATE * VMIC_CHANNELS * VMIC_RING_SECONDS;
-	vcam->ring.buf = bzalloc(vcam->ring.cap * sizeof(float));
-	vcam->ring.head = 0;
-	vcam->ring.len = 0;
+	if (!spsc_fifo_init(&vcam->ring, (long)(VMIC_RATE * VMIC_CHANNELS * VMIC_RING_SECONDS))) {
+		return;
+	}
+	vcam->render_event = CreateEventW(NULL, FALSE, FALSE, NULL);
+	vcam->stop_event = CreateEventW(NULL, TRUE, FALSE, NULL);
 
 	os_atomic_set_bool(&vcam->render_stop, false);
 	if (os_event_init(&vcam->render_ready, OS_EVENT_TYPE_MANUAL) != 0) {
@@ -300,27 +431,40 @@ static void vmic_start(struct virtualcam_data *vcam)
 
 static void vmic_stop(struct virtualcam_data *vcam)
 {
+	if (vcam->asio_bridge) {
+		obs_output_stop(vcam->asio_bridge);
+		obs_output_release(vcam->asio_bridge);
+		vcam->asio_bridge = NULL;
+		os_atomic_set_bool(&vcam->render_active, false);
+	}
 	if (vcam->render_thread_started) {
 		os_atomic_set_bool(&vcam->render_stop, true);
+		if (vcam->stop_event) {
+			SetEvent(vcam->stop_event);
+		}
 		pthread_join(vcam->render_thread, NULL);
 		vcam->render_thread_started = false;
+	}
+	if (vcam->render_event) {
+		CloseHandle(vcam->render_event);
+		vcam->render_event = NULL;
+	}
+	if (vcam->stop_event) {
+		CloseHandle(vcam->stop_event);
+		vcam->stop_event = NULL;
 	}
 	if (vcam->render_ready) {
 		os_event_destroy(vcam->render_ready);
 		vcam->render_ready = NULL;
 	}
-	pthread_mutex_lock(&vcam->ring_mutex);
-	bfree(vcam->ring.buf);
-	vcam->ring.buf = NULL;
-	vcam->ring.cap = 0;
-	vcam->ring.len = 0;
-	pthread_mutex_unlock(&vcam->ring_mutex);
+	spsc_fifo_free(&vcam->ring);
 }
 
 static void virtualcam_audio_proc(void *data, calldata_t *cd)
 {
 	struct virtualcam_data *vcam = (struct virtualcam_data *)data;
 	calldata_set_bool(cd, "active", os_atomic_load_bool(&vcam->render_active));
+	calldata_set_string(cd, "backend", vmic_win_backend_name(vcam->active_backend));
 }
 
 static const char *virtualcam_name(void *unused)
@@ -334,8 +478,8 @@ static void virtualcam_destroy(void *data)
 	struct virtualcam_data *vcam = (struct virtualcam_data *)data;
 	video_queue_close(vcam->vq);
 	vmic_stop(vcam);
-	pthread_mutex_destroy(&vcam->ring_mutex);
 	bfree(vcam->audio_device);
+	bfree(vcam->audio_backend);
 	bfree(data);
 }
 
@@ -343,14 +487,14 @@ static void *virtualcam_create(obs_data_t *settings, obs_output_t *output)
 {
 	struct virtualcam_data *vcam = (struct virtualcam_data *)bzalloc(sizeof(*vcam));
 	vcam->output = output;
-	pthread_mutex_init(&vcam->ring_mutex, NULL);
 	vmic_read_settings(vcam, settings);
 
 	/* The frontend asks after start whether audio runs, to tell the user
 	 * when the camera fell back to video only (#3182). */
 	if (output) {
-		proc_handler_add(obs_output_get_proc_handler(output), "void virtualcam_audio(out bool active)",
-				 virtualcam_audio_proc, vcam);
+		proc_handler_add(obs_output_get_proc_handler(output),
+				 "void virtualcam_audio(out bool active, out string backend)", virtualcam_audio_proc,
+				 vcam);
 	}
 	return vcam;
 }
@@ -444,14 +588,10 @@ static void virtual_video(void *param, struct video_data *frame)
 static void virtual_audio(void *param, struct audio_data *frames)
 {
 	struct virtualcam_data *vcam = (struct virtualcam_data *)param;
-	if (!os_atomic_load_bool(&vcam->render_active)) {
+	if (!os_atomic_load_bool(&vcam->render_active) || vcam->asio_bridge) {
 		return;
 	}
-	pthread_mutex_lock(&vcam->ring_mutex);
-	if (vcam->ring.buf) {
-		vmic_ring_push(&vcam->ring, (const float *)frames->data[0], (size_t)frames->frames * VMIC_CHANNELS);
-	}
-	pthread_mutex_unlock(&vcam->ring_mutex);
+	spsc_fifo_write(&vcam->ring, (const float *)frames->data[0], (long)((size_t)frames->frames * VMIC_CHANNELS));
 }
 
 struct obs_output_info virtualcam_info = {

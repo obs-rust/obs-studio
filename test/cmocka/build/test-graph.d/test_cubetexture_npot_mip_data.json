@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_cubetexture_npot_mip_data": {
+      "sources": [
+        "test/cmocka/test_cubetexture_npot_mip_data.c"
+      ],
+      "libraries": [
+        "OBS::libobs",
+        "OBS::native-test-cmocka"
+      ]
+    }
+  },
+  "tests": {
+    "test_cubetexture_npot_mip_data": {
+      "target": "test_cubetexture_npot_mip_data"
+    }
+  }
+}

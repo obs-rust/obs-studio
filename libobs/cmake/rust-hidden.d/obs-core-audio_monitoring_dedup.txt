@@ -1,0 +1,5 @@
+# obs-audio-monitoring-dedup.c: obs_init_audio connects the deduplication
+# handler inside libobs and the handler queues the setter; declared in
+# obs-internal.h without EXPORT, so the shims stay hidden.
+apply_monitoring_deduplication
+set_monitoring_duplication_source

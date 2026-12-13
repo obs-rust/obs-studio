@@ -1,7 +1,8 @@
 * text=auto
 
-# Keep raw shader resources identical across host checkouts and archives.
+# Keep raw shader resources and POSIX shell scripts LF-only across checkouts.
 *.effect text eol=lf
+*.sh     text eol=lf
 
 *.sln             text eol=crlf
 *.vcproj          text eol=crlf

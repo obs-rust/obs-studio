@@ -161,6 +161,7 @@ bool ffmpeg_hls_mux_start(void *data)
 	os_atomic_set_bool(&stream->capturing, true);
 	stream->is_hls = true;
 	stream->total_bytes = 0;
+	output_stop_reset(&stream->stop_state);
 	stream->dropped_frames = 0;
 	stream->min_priority = 0;
 
@@ -279,11 +280,15 @@ void ffmpeg_hls_mux_data(void *data, struct encoder_packet *packet)
 	}
 
 	if (stopping(stream)) {
-		if (packet->sys_dts_usec >= stream->stop_ts) {
+		enum output_stop_action action = output_stop_check(&stream->stop_state, packet, stream->stop_ts);
+		if (action == OUTPUT_STOP_END) {
 			deactivate(stream, 0);
 			return;
 		}
+		if (action == OUTPUT_STOP_SKIP)
+			return;
 	}
+	output_stop_written(&stream->stop_state, packet);
 
 	if (packet->type == OBS_ENCODER_VIDEO) {
 		const char *const codec = obs_encoder_get_codec(packet->encoder);

@@ -9,7 +9,7 @@ static inline bool delay_capturing(const struct obs_output *output);
 static inline bool data_active(struct obs_output *output);
 static inline void signal_stop(struct obs_output *output);
 
-void obs_output_actual_stop(obs_output_t *output, bool force, uint64_t ts)
+static void actual_stop_once(obs_output_t *output, bool force, uint64_t ts)
 {
 	const bool was_stopping = stopping(output);
 	bool was_reconnecting = false;
@@ -104,4 +104,56 @@ void obs_output_actual_stop(obs_output_t *output, bool force, uint64_t ts)
 	}
 
 	da_clear(output->keyframe_group_tracking);
+}
+
+/* Ends a stop that holds the output's stop_running: true when a forced stop
+ * came in while it ran, which the caller then runs, still holding it. A
+ * forced stop that marks itself pending after the check below finds the
+ * flag clear and takes it itself (obs_output_actual_stop()). */
+static bool stop_end(obs_output_t *output)
+{
+	for (;;) {
+		if (os_atomic_exchange_bool(&output->stop_forced_pending, false))
+			return true;
+		os_atomic_set_bool(&output->stop_running, false);
+		if (!os_atomic_load_bool(&output->stop_forced_pending))
+			return false;
+		/* Taken by a later stop: it runs the pending one. */
+		if (os_atomic_exchange_bool(&output->stop_running, true))
+			return false;
+	}
+}
+
+/* One stop of an output at a time (#6491). An encoder error force-stops its
+ * outputs from the encode thread (full_stop()) while a stop from the UI, a
+ * script or obs-websocket may be running here, and two stops at once ran
+ * the plugin's stop twice and freed the keyframe tracking twice. A second
+ * unforced stop returns: one is running. A forced one marks itself pending
+ * and returns, and the running stop runs it next, as if it had come a moment
+ * later. Nothing waits, so no lock order with the encoder's outputs_mutex,
+ * which full_stop() holds. A pending forced stop runs only while the output
+ * still has something to end: it is still stopping, or still active. Once the
+ * stop before it finished (the stopping event is signalled and the end-capture
+ * thread cleared active before it signalled), running it would reset the
+ * stopping event with nothing to signal it again, so obs_output_destroy()
+ * would wait forever (#6678). A delayed output's end of capture that keeps
+ * the delay for a restart signals the stopping event while the output is
+ * still active: the pending forced stop ends the delay there (#6682). */
+void obs_output_actual_stop(obs_output_t *output, bool force, uint64_t ts)
+{
+	if (!os_atomic_exchange_bool(&output->stop_running, true)) {
+		actual_stop_once(output, force, ts);
+	} else {
+		if (!force)
+			return;
+		os_atomic_set_bool(&output->stop_forced_pending, true);
+		/* The running stop ended before it saw the mark: run it here. */
+		if (os_atomic_exchange_bool(&output->stop_running, true))
+			return;
+	}
+
+	while (stop_end(output)) {
+		if (stopping(output) || active(output))
+			actual_stop_once(output, true, 0);
+	}
 }

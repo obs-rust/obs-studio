@@ -65,6 +65,10 @@ struct vaapi_encoder {
 
 	/* set by vaapi_request_keyframe, taken by the next encode */
 	volatile bool keyframe_requested;
+
+	/* Textures imported from each pool surface's DMA-BUF export, reused
+	 * while the frames context lives (#6572). Graphics lock only. */
+	struct vaapi_tex_cache tex_cache;
 };
 
 static const char *h264_vaapi_getname(void *unused)
@@ -391,22 +395,24 @@ static void vaapi_destroy_surface(struct vaapi_surface *out)
 	av_frame_free(&out->frame);
 }
 
-static bool vaapi_create_surface(struct vaapi_encoder *enc, struct vaapi_surface *out)
+static void vaapi_release_cached_texture(void *texture, void *param)
 {
+	UNUSED_PARAMETER(param);
+	gs_texture_destroy(texture);
+}
+
+static bool vaapi_import_surface(struct vaapi_encoder *enc, struct vaapi_surface *out);
+
+/* Like vaapi_create_surface, but the textures come from (and stay in) the
+ * encoder's cache: the caller frees only out->frame. */
+static bool vaapi_get_cached_surface(struct vaapi_encoder *enc, struct vaapi_surface *out)
+{
+	AVHWFramesContext *frames_ctx = (AVHWFramesContext *)enc->vaframes_ref->data;
+	struct vaapi_tex_cache_key key;
+	const struct vaapi_tex_cache_entry *entry;
 	int ret;
-	VAStatus vas;
-	VADRMPRIMESurfaceDescriptor desc;
-	const AVPixFmtDescriptor *fmt_desc;
-	bool ok = true;
 
 	memset(out, 0, sizeof(*out));
-
-	fmt_desc = av_pix_fmt_desc_get(enc->context->pix_fmt);
-	if (!fmt_desc) {
-		warn("Failed to get pix fmt descriptor");
-		return false;
-	}
-
 	out->frame = av_frame_alloc();
 	if (!out->frame) {
 		warn("Failed to allocate hw frame");
@@ -416,7 +422,43 @@ static bool vaapi_create_surface(struct vaapi_encoder *enc, struct vaapi_surface
 	ret = av_hwframe_get_buffer(enc->vaframes_ref, out->frame, 0);
 	if (ret < 0) {
 		warn("Failed to get hw frame buffer: %s", av_err2str(ret));
-		goto fail;
+		av_frame_free(&out->frame);
+		return false;
+	}
+
+	key.surface = (uint32_t)(uintptr_t)out->frame->data[3];
+	key.width = (uint32_t)frames_ctx->width;
+	key.height = (uint32_t)frames_ctx->height;
+	key.format = (uint32_t)frames_ctx->sw_format;
+
+	entry = vaapi_tex_cache_get(&enc->tex_cache, &key);
+	if (!entry) {
+		if (!vaapi_import_surface(enc, out)) {
+			vaapi_destroy_surface(out);
+			return false;
+		}
+		entry = vaapi_tex_cache_put(&enc->tex_cache, &key, (void *const *)out->textures, out->num_textures);
+	}
+
+	out->num_textures = entry->num_textures;
+	for (uint32_t i = 0; i < entry->num_textures; ++i)
+		out->textures[i] = entry->textures[i];
+	return true;
+}
+
+/* Export out->frame's surface as DMA-BUF and import each layer as a texture.
+ * On failure the textures made so far stay in out for the caller to free. */
+static bool vaapi_import_surface(struct vaapi_encoder *enc, struct vaapi_surface *out)
+{
+	VAStatus vas;
+	VADRMPRIMESurfaceDescriptor desc;
+	const AVPixFmtDescriptor *fmt_desc;
+	bool ok = true;
+
+	fmt_desc = av_pix_fmt_desc_get(enc->context->pix_fmt);
+	if (!fmt_desc) {
+		warn("Failed to get pix fmt descriptor");
+		return false;
 	}
 
 	vas = vaExportSurfaceHandle(enc->va_dpy, (VASurfaceID)(uintptr_t)out->frame->data[3],
@@ -424,7 +466,7 @@ static bool vaapi_create_surface(struct vaapi_encoder *enc, struct vaapi_surface
 				    VA_EXPORT_SURFACE_WRITE_ONLY | VA_EXPORT_SURFACE_SEPARATE_LAYERS, &desc);
 	if (vas != VA_STATUS_SUCCESS) {
 		warn("Failed to export VA surface handle: %s", vaErrorStr(vas));
-		goto fail;
+		return false;
 	}
 
 	for (uint32_t i = 0; i < desc.num_layers; ++i) {
@@ -452,7 +494,28 @@ static bool vaapi_create_surface(struct vaapi_encoder *enc, struct vaapi_surface
 	for (uint32_t i = 0; i < desc.num_objects; ++i)
 		close(desc.objects[i].fd);
 
-	if (ok)
+	return ok;
+}
+
+static bool vaapi_create_surface(struct vaapi_encoder *enc, struct vaapi_surface *out)
+{
+	int ret;
+
+	memset(out, 0, sizeof(*out));
+
+	out->frame = av_frame_alloc();
+	if (!out->frame) {
+		warn("Failed to allocate hw frame");
+		return false;
+	}
+
+	ret = av_hwframe_get_buffer(enc->vaframes_ref, out->frame, 0);
+	if (ret < 0) {
+		warn("Failed to get hw frame buffer: %s", av_err2str(ret));
+		goto fail;
+	}
+
+	if (vaapi_import_surface(enc, out))
 		return true;
 
 fail:
@@ -479,6 +542,12 @@ static void vaapi_destroy(void *data)
 
 	if (enc->initialized)
 		flush_remaining_packets(enc);
+
+	if (enc->tex_cache.count) {
+		obs_enter_graphics();
+		vaapi_tex_cache_clear(&enc->tex_cache);
+		obs_leave_graphics();
+	}
 
 	av_packet_free(&enc->packet);
 	avcodec_free_context(&enc->context);
@@ -510,6 +579,7 @@ static void *vaapi_create_internal(obs_data_t *settings, obs_encoder_t *encoder,
 	struct vaapi_encoder *enc;
 
 	enc = bzalloc(sizeof(*enc));
+	vaapi_tex_cache_init(&enc->tex_cache, vaapi_release_cached_texture, NULL);
 	enc->encoder = encoder;
 
 	enc->codec = codec;
@@ -790,8 +860,8 @@ static bool vaapi_encode_tex(void *data, struct encoder_texture *texture, int64_
 
 	obs_enter_graphics();
 
-	// Destroyed piecemeal to avoid taking the graphics lock again.
-	if (!vaapi_create_surface(enc, &surface)) {
+	// The textures stay in the encoder cache; only the frame is freed.
+	if (!vaapi_get_cached_surface(enc, &surface)) {
 		warn("vaapi_encode_tex: failed to create texture hw frame");
 		obs_leave_graphics();
 		return false;
@@ -804,7 +874,6 @@ static bool vaapi_encode_tex(void *data, struct encoder_texture *texture, int64_
 			goto fail;
 		}
 		gs_copy_texture(surface.textures[i], texture->tex[i]);
-		gs_texture_destroy(surface.textures[i]);
 	}
 
 	gs_flush();

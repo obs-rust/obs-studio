@@ -23,6 +23,34 @@ _Static_assert(OBS_SOURCE_VIDEO_TICK_ASYNC == OBS_SOURCE_ASYNC, "OBS_SOURCE_ASYN
 _Static_assert(OBS_SOURCE_VIDEO_TICK_CONTROLLABLE_MEDIA == OBS_SOURCE_CONTROLLABLE_MEDIA,
 	       "OBS_SOURCE_CONTROLLABLE_MEDIA");
 
+/* The filters' part of a show, hide, activate or deactivate edge, after the
+ * source's own step (#6497): the list is copied under filter_mutex with a
+ * reference on each filter, from the last to the first, then the copy is
+ * walked with the lock released (a step calls the filter's callback, which
+ * can reach back into the source), each filter released after its step. A
+ * filter removed or added on another thread meanwhile neither moves the
+ * array under the walk nor loses its last reference in it; one already on
+ * its way out (no reference left to take) is skipped. */
+static void video_tick_filters(obs_source_t *source, void (*step)(obs_source_t *source))
+{
+	DARRAY(obs_source_t *) filters;
+	da_init(filters);
+
+	pthread_mutex_lock(&source->filter_mutex);
+	for (size_t i = source->filters.num; i > 0; i--) {
+		obs_source_t *filter = obs_source_get_ref(source->filters.array[i - 1]);
+		if (filter)
+			da_push_back(filters, &filter);
+	}
+	pthread_mutex_unlock(&source->filter_mutex);
+
+	for (size_t i = 0; i < filters.num; i++) {
+		step(filters.array[i]);
+		obs_source_release(filters.array[i]);
+	}
+	da_free(filters);
+}
+
 /* The decisions are in obs-source-video-tick.c. Each step asks at its own
  * point, so every field is read and every call made where it was: the
  * output flags are read again for the media step, after async_tick(), and
@@ -63,16 +91,7 @@ void obs_source_video_tick(obs_source_t *source, float seconds)
 			hide_source(source);
 		}
 
-		if (source->filters.num) {
-			for (size_t i = source->filters.num; i > 0; i--) {
-				obs_source_t *filter = source->filters.array[i - 1];
-				if (now_showing) {
-					show_source(filter);
-				} else {
-					hide_source(filter);
-				}
-			}
-		}
+		video_tick_filters(source, now_showing ? show_source : hide_source);
 
 		source->showing = now_showing;
 	}
@@ -88,16 +107,7 @@ void obs_source_video_tick(obs_source_t *source, float seconds)
 			deactivate_source(source);
 		}
 
-		if (source->filters.num) {
-			for (size_t i = source->filters.num; i > 0; i--) {
-				obs_source_t *filter = source->filters.array[i - 1];
-				if (now_active) {
-					activate_source(filter);
-				} else {
-					deactivate_source(filter);
-				}
-			}
-		}
+		video_tick_filters(source, now_active ? activate_source : deactivate_source);
 
 		source->active = now_active;
 	}

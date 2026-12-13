@@ -41,21 +41,9 @@
 THREAD_LOCAL bool is_graphics_thread = true;
 THREAD_LOCAL bool is_audio_thread = true;
 
-/* The GPU memory owner (#6087), as obs.c.h keeps it: the source callback
- * adapters set it around each call. */
-static THREAD_LOCAL obs_source_t *tq_gpu_owner = NULL;
-
-obs_source_t *obs_gpu_owner_push(obs_source_t *source)
-{
-	obs_source_t *previous = tq_gpu_owner;
-	tq_gpu_owner = source;
-	return previous;
-}
-
-void obs_gpu_owner_pop(obs_source_t *previous)
-{
-	tq_gpu_owner = previous;
-}
+/* The GPU memory owner (#6087) the source callback adapters set around each
+ * call is obs-core's own obs_gpu_owner_push() / _pop() (#6470), linked into
+ * the test binaries. */
 
 void oracle_ui_task_handler_queue(obs_task_t task, void *param, bool wait);
 

@@ -3,9 +3,13 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+/* The original queries look types up with the original find_encoder() (oracle/info_lookup.c). */
+struct obs_encoder_info *oracle_find_encoder(const char *id);
+#define find_encoder oracle_find_encoder
 #define obs_get_encoder_properties oracle_obs_get_encoder_properties
 #define obs_encoder_properties oracle_obs_encoder_properties
 #include "obs-encoder-properties.c.h"
+#undef find_encoder
 #undef obs_get_encoder_properties
 #undef obs_encoder_properties
 #include "encoder_properties_fields.inc"

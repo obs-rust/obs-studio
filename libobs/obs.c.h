@@ -21,19 +21,6 @@ extern char *find_libobs_data_file(const char *file);
 
 static void obs_free_render_textures(struct obs_core_video_mix *video);
 
-static inline void make_video_info(struct video_output_info *vi, struct obs_video_info *ovi)
-{
-	vi->name = "video";
-	vi->format = ovi->output_format;
-	vi->fps_num = ovi->fps_num;
-	vi->fps_den = ovi->fps_den;
-	vi->width = ovi->output_width;
-	vi->height = ovi->output_height;
-	vi->range = ovi->range;
-	vi->colorspace = ovi->colorspace;
-	vi->cache_size = 6;
-}
-
 static inline struct obs_video_output_plan video_mix_plan(const struct video_output_info *info)
 {
 	return obs_video_output_plan(info->format, info->colorspace, info->width, info->height);
@@ -203,39 +190,6 @@ static bool obs_init_textures(struct obs_core_video_mix *video)
 	return success;
 }
 
-/* The source profiler's GPU memory table (#6087): the source whose callback
- * runs on this thread owns what the callback makes. None is libobs itself
- * (core): canvases, mixes, outputs, encoders, the frontend. */
-static THREAD_LOCAL obs_source_t *gpu_owner = NULL;
-
-obs_source_t *obs_gpu_owner_push(obs_source_t *source)
-{
-	obs_source_t *previous = gpu_owner;
-	gpu_owner = source;
-	return previous;
-}
-
-void obs_gpu_owner_pop(obs_source_t *previous)
-{
-	gpu_owner = previous;
-}
-
-static void gpu_memory_created(const void *resource, uint64_t bytes)
-{
-	const obs_source_t *owner = gpu_owner;
-
-	if (owner)
-		source_profiler_gpu_create(resource, owner, owner->context.name, obs_source_get_owner_mod_name(owner),
-					   bytes);
-	else
-		source_profiler_gpu_create(resource, NULL, NULL, NULL, bytes);
-}
-
-static const struct gs_memory_hook gpu_memory_hook = {
-	.created = gpu_memory_created,
-	.destroyed = source_profiler_gpu_destroy,
-};
-
 static const char *shader_comp_name = "shader compilation";
 static const char *obs_init_graphics_name = "obs_init_graphics";
 static int obs_init_graphics(struct obs_video_info *ovi)
@@ -351,27 +305,6 @@ static int obs_init_graphics(struct obs_video_info *ovi)
 	profile_end(obs_init_graphics_name);
 
 	return success ? OBS_VIDEO_SUCCESS : OBS_VIDEO_FAIL;
-}
-
-static inline void set_video_matrix(struct obs_core_video_mix *video, struct video_output_info *info)
-{
-	struct matrix4 mat;
-	struct vec4 r_row;
-
-	if (format_is_yuv(info->format)) {
-		video_format_get_parameters_for_format(info->colorspace, info->range, info->format, (float *)&mat, NULL,
-						       NULL);
-		matrix4_inv(&mat, &mat);
-
-		/* swap R and G */
-		r_row = mat.x;
-		mat.x = mat.y;
-		mat.y = r_row;
-	} else {
-		matrix4_identity(&mat);
-	}
-
-	memcpy(video->color_matrix, &mat, sizeof(float) * 16);
 }
 
 static int obs_init_video_mix(struct obs_video_info *ovi, struct obs_core_video_mix *video)
@@ -664,145 +597,6 @@ static void obs_free_graphics(void)
 	}
 }
 
-void set_monitoring_duplication_source(void *param);
-void set_monitoring_duplication_source(void *param)
-{
-	obs_source_t *src = param;
-	struct obs_core_audio *audio = &obs->audio;
-
-	audio->monitoring_duplicating_source = src;
-}
-
-static void apply_monitoring_deduplication(void *ignored, calldata_t *cd)
-{
-	UNUSED_PARAMETER(ignored);
-	obs_source_t *src = calldata_ptr(cd, "source");
-
-	obs_queue_task(OBS_TASK_AUDIO, set_monitoring_duplication_source, src, false);
-}
-
-static void set_audio_thread(void *unused);
-
-static bool obs_init_audio(struct audio_output_info *ai)
-{
-	struct obs_core_audio *audio = &obs->audio;
-	int errorcode;
-
-	pthread_mutex_init_value(&audio->monitoring_mutex);
-
-	if (pthread_mutex_init_recursive(&audio->monitoring_mutex) != 0)
-		return false;
-	if (pthread_mutex_init(&audio->task_mutex, NULL) != 0) {
-		pthread_mutex_destroy(&audio->monitoring_mutex);
-		return false;
-	}
-	/* Both are live now; obs_free_audio() may only destroy them from here on.
-	 * A reset with no info (obs_reset_audio2(NULL)) reaches obs_free_audio()
-	 * on a core that was never opened, and destroying an uninitialised mutex
-	 * faults on the Windows pthread layer (the Windows Tier 2 lane segfaulted
-	 * in test_core_setup_rules_steps, #2910). */
-	audio->mutexes_initialised = true;
-
-	struct obs_task_info audio_init = {.task = set_audio_thread};
-	deque_push_back(&audio->tasks, &audio_init, sizeof(audio_init));
-
-	audio->monitoring_device_name = bstrdup("Default");
-	audio->monitoring_device_id = bstrdup("default");
-	audio->monitoring_duplicating_source = NULL;
-	if (obs_host_monitoring_mix_enabled()) {
-		audio->monitoring_mix =
-			monitoring_mix_create(ai->samples_per_sec, (uint32_t)get_audio_channels(ai->speakers));
-		if (!audio->monitoring_mix)
-			blog(LOG_ERROR, "Failed to create audio monitoring mix");
-	}
-
-	signal_handler_add(obs->signals, "void deduplication_changed(ptr source)");
-	signal_handler_connect(obs->signals, "deduplication_changed", apply_monitoring_deduplication, NULL);
-
-	errorcode = audio_output_open(&audio->audio, ai);
-	if (errorcode == AUDIO_OUTPUT_SUCCESS)
-		return true;
-	else if (errorcode == AUDIO_OUTPUT_INVALIDPARAM)
-		blog(LOG_ERROR, "Invalid audio parameters specified");
-	else
-		blog(LOG_ERROR, "Could not open audio output");
-
-	return false;
-}
-
-static void stop_audio(void)
-{
-	struct obs_core_audio *audio = &obs->audio;
-
-	if (audio->audio) {
-		audio_output_close(audio->audio);
-		audio->audio = NULL;
-	}
-}
-
-static void obs_free_audio(void)
-{
-	struct obs_core_audio *audio = &obs->audio;
-	if (audio->audio)
-		audio_output_close(audio->audio);
-
-	deque_free(&audio->buffered_timestamps);
-	da_free(audio->render_order);
-	da_free(audio->root_nodes);
-
-	da_free(audio->monitors);
-	bfree(audio->monitoring_device_name);
-	bfree(audio->monitoring_device_id);
-	monitoring_mix_destroy(audio->monitoring_mix);
-	audio->monitoring_mix = NULL;
-	deque_free(&audio->tasks);
-	/* Only the mutexes obs_init_audio() actually created; this also runs for
-	 * a core that was never opened (obs_reset_audio2(NULL), #2910). */
-	if (audio->mutexes_initialised) {
-		pthread_mutex_destroy(&audio->task_mutex);
-		pthread_mutex_destroy(&audio->monitoring_mutex);
-	}
-
-	memset(audio, 0, sizeof(struct obs_core_audio));
-}
-
-static bool obs_init_data(void)
-{
-	struct obs_core_data *data = &obs->data;
-
-	assert(data != NULL);
-
-	pthread_mutex_init_value(&obs->data.displays_mutex);
-	pthread_mutex_init_value(&obs->data.draw_callbacks_mutex);
-
-	if (pthread_mutex_init_recursive(&data->sources_mutex) != 0)
-		goto fail;
-	if (pthread_mutex_init_recursive(&data->audio_sources_mutex) != 0)
-		goto fail;
-	if (pthread_mutex_init_recursive(&data->displays_mutex) != 0)
-		goto fail;
-	if (pthread_mutex_init_recursive(&data->outputs_mutex) != 0)
-		goto fail;
-	if (pthread_mutex_init_recursive(&data->encoders_mutex) != 0)
-		goto fail;
-	if (pthread_mutex_init_recursive(&data->services_mutex) != 0)
-		goto fail;
-	if (pthread_mutex_init_recursive(&obs->data.draw_callbacks_mutex) != 0)
-		goto fail;
-	if (pthread_mutex_init_recursive(&obs->data.canvases_mutex) != 0)
-		goto fail;
-
-	data->sources = NULL;
-	data->public_sources = NULL;
-	data->canvases = NULL;
-	data->named_canvases = NULL;
-	data->private_data = obs_data_create();
-	data->valid = true;
-
-fail:
-	return data->valid;
-}
-
 void obs_main_view_free(struct obs_view *view);
 void obs_main_view_free(struct obs_view *view)
 {
@@ -1001,6 +795,32 @@ static void proc_source_profiler_run_results(void *data, calldata_t *cd)
 	bfree(json);
 }
 
+/* How many obs_load_sources() calls this thread is inside. Per thread: a
+ * load creates its sources on its caller's thread, so a source created on
+ * another thread meanwhile (obs-websocket CreateInput) is not part of it
+ * (#6676). */
+static THREAD_LOCAL long sources_loading;
+
+void obs_sources_loading_enter(void)
+{
+	sources_loading++;
+}
+
+void obs_sources_loading_exit(void)
+{
+	sources_loading--;
+}
+
+/* "void sources_loading(out bool loading)": true while obs_load_sources() is
+ * creating its sources on the calling thread. An Image source decodes its
+ * picture in the background only then; one created at runtime decodes at
+ * once (#6084). */
+static void proc_sources_loading(void *data, calldata_t *cd)
+{
+	UNUSED_PARAMETER(data);
+	calldata_set_bool(cd, "loading", sources_loading > 0);
+}
+
 static void add_source_profiler_procs(proc_handler_t *procs)
 {
 	proc_handler_add(procs, "void source_profiler_run_start(in bool gpu, in int seconds, out bool started)",
@@ -1022,100 +842,9 @@ static inline bool obs_init_handlers(void)
 	if (!obs->procs)
 		return false;
 	add_source_profiler_procs(obs->procs);
+	proc_handler_add(obs->procs, "void sources_loading(out bool loading)", proc_sources_loading, NULL);
 
 	return signal_handler_add_array(obs->signals, obs_signals);
-}
-
-static pthread_once_t obs_pthread_once_init_token = PTHREAD_ONCE_INIT;
-static inline bool obs_init_hotkeys(void)
-{
-	struct obs_core_hotkeys *hotkeys = &obs->hotkeys;
-	bool success = false;
-
-	assert(hotkeys != NULL);
-
-	hotkeys->hotkeys = NULL;
-	hotkeys->hotkey_pairs = NULL;
-	hotkeys->signals = obs->signals;
-	hotkeys->name_map_init_token = obs_pthread_once_init_token;
-	hotkeys->mute = bstrdup("Mute");
-	hotkeys->unmute = bstrdup("Unmute");
-	hotkeys->push_to_mute = bstrdup("Push-to-mute");
-	hotkeys->push_to_talk = bstrdup("Push-to-talk");
-	hotkeys->sceneitem_show = bstrdup("Show '%1'");
-	hotkeys->sceneitem_hide = bstrdup("Hide '%1'");
-
-	/* The mutex must exist before the platform layer initializes: on
-	 * Wayland it starts a portal thread and keyboard listeners that take
-	 * it right away. */
-	if (pthread_mutex_init_recursive(&hotkeys->mutex) != 0)
-		return false;
-
-	if (!obs_hotkeys_platform_init(hotkeys))
-		goto fail;
-
-	if (os_event_init(&hotkeys->stop_event, OS_EVENT_TYPE_MANUAL) != 0)
-		goto fail;
-	if (os_event_init(&hotkeys->ready_event, OS_EVENT_TYPE_MANUAL) != 0)
-		goto fail;
-	if (pthread_create(&hotkeys->hotkey_thread, NULL, obs_hotkey_thread, hotkeys->ready_event)) {
-		os_event_destroy(hotkeys->ready_event);
-		hotkeys->ready_event = NULL;
-		goto fail;
-	}
-	/* Let the thread finish its one-time allocations first. The event must
-	 * outlive the thread: the signalling thread may still be inside
-	 * pthread_mutex_unlock() on it when this wait returns, so destroying it
-	 * here is a use-after-free on macOS (obs-rust/obs-studio#684). It is
-	 * destroyed in stop_hotkeys() after the thread is joined. */
-	os_event_wait(hotkeys->ready_event);
-
-	hotkeys->strict_modifiers = true;
-	hotkeys->hotkey_thread_initialized = true;
-
-	success = true;
-
-fail:
-	return success;
-}
-
-static inline void stop_hotkeys(void)
-{
-	struct obs_core_hotkeys *hotkeys = &obs->hotkeys;
-	void *thread_ret;
-
-	if (hotkeys->hotkey_thread_initialized) {
-		os_event_signal(hotkeys->stop_event);
-		pthread_join(hotkeys->hotkey_thread, &thread_ret);
-		hotkeys->hotkey_thread_initialized = false;
-	}
-
-	os_event_destroy(hotkeys->stop_event);
-	os_event_destroy(hotkeys->ready_event);
-	hotkeys->ready_event = NULL;
-	obs_hotkeys_free();
-}
-
-static inline void obs_free_hotkeys(void)
-{
-	struct obs_core_hotkeys *hotkeys = &obs->hotkeys;
-
-	bfree(hotkeys->mute);
-	bfree(hotkeys->unmute);
-	bfree(hotkeys->push_to_mute);
-	bfree(hotkeys->push_to_talk);
-	bfree(hotkeys->sceneitem_show);
-	bfree(hotkeys->sceneitem_hide);
-	bfree(hotkeys->monitor_on);
-	bfree(hotkeys->monitor_off);
-
-	obs_hotkey_name_map_free();
-
-	obs_hotkeys_platform_free(hotkeys);
-	obs_hotkeys_background_clear_shortcuts(&hotkeys->background);
-	da_free(hotkeys->background.shortcuts);
-	bfree(hotkeys->background.error);
-	pthread_mutex_destroy(&hotkeys->mutex);
 }
 
 extern const struct obs_source_info scene_info;
@@ -1633,6 +1362,13 @@ static void *get_context_by_uuid(void *ptable, const char *uuid, pthread_mutex_t
 	struct obs_context_data **ht = ptable;
 	struct obs_context_data *context;
 
+	/* HASH_FIND_UUID hashes and compares exactly UUID_STR_LENGTH bytes of
+	 * the key, so anything that is not that long (an old scene collection's
+	 * missing canvas_uuid, an obs-websocket request field) would be read
+	 * past its end, and a longer string would match on its prefix. */
+	if (!uuid || strnlen(uuid, UUID_STR_LENGTH + 1) != UUID_STR_LENGTH)
+		return NULL;
+
 	pthread_mutex_lock(mutex);
 
 	HASH_FIND_UUID(*ht, uuid, context);
@@ -1707,365 +1443,6 @@ obs_source_t *obs_get_transition_by_name(const char *name)
 	return source;
 }
 
-/* obs-source-load.h copies these */
-_Static_assert(OBS_SOURCE_LOAD_MONITOR_ONLY_BEFORE == MAKE_SEMANTIC_VERSION(23, 2, 2), "23.2.2");
-_Static_assert(OBS_SOURCE_LOAD_MONITORING_ENABLED_BEFORE == MAKE_SEMANTIC_VERSION(33, 0, 0), "33.0.0");
-_Static_assert(OBS_SOURCE_LOAD_MONITOR_BY_DEFAULT == OBS_SOURCE_MONITOR_BY_DEFAULT, "OBS_SOURCE_MONITOR_BY_DEFAULT");
-_Static_assert(OBS_SOURCE_LOAD_MONITORING_NONE == OBS_MONITORING_TYPE_NONE, "OBS_MONITORING_TYPE_NONE");
-_Static_assert(OBS_SOURCE_LOAD_MONITORING_MONITOR_ONLY == OBS_MONITORING_TYPE_MONITOR_ONLY,
-	       "OBS_MONITORING_TYPE_MONITOR_ONLY");
-_Static_assert(OBS_SOURCE_LOAD_ALL_MIXERS == (1 << MAX_AUDIO_MIXES) - 1, "MAX_AUDIO_MIXES");
-_Static_assert(OBS_SOURCE_LOAD_DEINTERLACE_DISABLE == OBS_DEINTERLACE_MODE_DISABLE, "OBS_DEINTERLACE_MODE_DISABLE");
-
-static obs_source_t *obs_load_source_type(obs_data_t *source_data, bool is_private)
-{
-	obs_data_array_t *filters = obs_data_get_array(source_data, "filters");
-	obs_source_t *source;
-	const char *name = obs_data_get_string(source_data, "name");
-	const char *uuid = obs_data_get_string(source_data, "uuid");
-	const char *id = obs_data_get_string(source_data, "id");
-	const char *v_id = obs_data_get_string(source_data, "versioned_id");
-	obs_data_t *settings = obs_data_get_obj(source_data, "settings");
-	obs_data_t *hotkeys = obs_data_get_obj(source_data, "hotkeys");
-	obs_canvas_t *canvas = NULL;
-	double volume;
-	double balance;
-	int64_t sync;
-	int64_t ptm_delay;
-	int64_t ptt_delay;
-	uint32_t prev_ver;
-	uint32_t caps;
-	uint32_t flags;
-	uint32_t mixers;
-	int di_order;
-	int64_t di_mode;
-	int64_t monitoring_type;
-	struct obs_source_load_monitoring monitoring;
-
-	prev_ver = obs_source_load_prev_ver(obs_data_get_int(source_data, "prev_ver"));
-
-	if (!*v_id)
-		v_id = id;
-
-	if (obs_source_type_is_scene(id) || obs_source_type_is_group(id)) {
-		const char *canvas_uuid = obs_data_get_string(source_data, "canvas_uuid");
-		canvas = obs_get_canvas_by_uuid(canvas_uuid);
-		/* Fall back to main canvas if canvas cannot be found. */
-		if (!canvas) {
-			canvas = obs_canvas_get_ref(obs->data.main_canvas);
-		}
-	}
-
-	source = obs_source_create_set_last_ver(canvas, v_id, name, uuid, settings, hotkeys, prev_ver, is_private);
-
-	if (source->owns_info_id) {
-		bfree((void *)(uintptr_t)source->info.unversioned_id);
-		source->info.unversioned_id = bstrdup(id);
-	}
-
-	obs_canvas_release(canvas);
-	obs_data_release(hotkeys);
-
-	caps = obs_source_get_output_flags(source);
-
-	/* the value rules and the monitoring migration are in
-	 * obs-source-load.c */
-	obs_data_set_default_double(source_data, "volume", 1.0);
-	volume = obs_data_get_double(source_data, "volume");
-	obs_source_set_volume(source, obs_source_load_volume(volume));
-
-	obs_data_set_default_double(source_data, "balance", 0.5);
-	balance = obs_data_get_double(source_data, "balance");
-	obs_source_set_balance_value(source, obs_source_load_balance(balance));
-
-	sync = obs_data_get_int(source_data, "sync");
-	obs_source_set_sync_offset(source, sync);
-
-	obs_data_set_default_int(source_data, "mixers", 0x3F);
-	mixers = (uint32_t)obs_data_get_int(source_data, "mixers");
-	obs_source_set_audio_mixers(source, mixers);
-
-	obs_data_set_default_int(source_data, "flags", source->default_flags);
-	flags = (uint32_t)obs_data_get_int(source_data, "flags");
-	obs_source_set_flags(source, flags);
-
-	obs_data_set_default_bool(source_data, "enabled", true);
-	obs_source_set_enabled(source, obs_data_get_bool(source_data, "enabled"));
-
-	obs_data_set_default_bool(source_data, "muted", false);
-	obs_source_set_muted(source, obs_data_get_bool(source_data, "muted"));
-
-	obs_data_set_default_bool(source_data, "push-to-mute", false);
-	obs_source_enable_push_to_mute(source, obs_data_get_bool(source_data, "push-to-mute"));
-
-	obs_data_set_default_int(source_data, "push-to-mute-delay", 0);
-	ptm_delay = obs_data_get_int(source_data, "push-to-mute-delay");
-	obs_source_set_push_to_mute_delay(source, obs_source_load_delay(ptm_delay));
-
-	obs_data_set_default_bool(source_data, "push-to-talk", false);
-	obs_source_enable_push_to_talk(source, obs_data_get_bool(source_data, "push-to-talk"));
-
-	obs_data_set_default_int(source_data, "push-to-talk-delay", 0);
-	ptt_delay = obs_data_get_int(source_data, "push-to-talk-delay");
-	obs_source_set_push_to_talk_delay(source, obs_source_load_delay(ptt_delay));
-
-	di_mode = obs_data_get_int(source_data, "deinterlace_mode");
-	obs_source_set_deinterlace_mode(source, (enum obs_deinterlace_mode)obs_source_load_deinterlace_mode(di_mode));
-
-	di_order = (int)obs_data_get_int(source_data, "deinterlace_field_order");
-	obs_source_set_deinterlace_field_order(source, (enum obs_deinterlace_field_order)di_order);
-
-	monitoring_type = obs_data_get_int(source_data, "monitoring_type");
-	monitoring = obs_source_load_monitoring_migration(prev_ver, caps, monitoring_type);
-	if (monitoring.set_mixers)
-		obs_source_set_audio_mixers(source, monitoring.mixers);
-
-	obs_data_set_default_bool(source_data, "monitoring_enabled", false);
-	if (monitoring.store_enabled)
-		obs_data_set_bool(source_data, "monitoring_enabled", monitoring.enabled);
-	obs_source_set_monitoring_enabled(source, obs_data_get_bool(source_data, "monitoring_enabled"));
-	/* a pre-33.0 Monitor Only source is monitored and muted, so it stays
-	 * out of the outputs (#2444) */
-	if (obs_source_load_monitor_only_mutes(prev_ver, caps, monitoring_type))
-		obs_source_set_muted(source, true);
-
-	obs_data_release(source->private_settings);
-	source->private_settings = obs_data_get_obj(source_data, "private_settings");
-	if (!source->private_settings)
-		source->private_settings = obs_data_create();
-
-	if (filters) {
-		size_t count = obs_data_array_count(filters);
-
-		for (size_t i = 0; i < count; i++) {
-			obs_data_t *filter_data = obs_data_array_item(filters, i);
-
-			obs_source_t *filter = obs_load_source_type(filter_data, true);
-			if (filter) {
-				obs_source_filter_add(source, filter);
-				obs_source_release(filter);
-			}
-
-			obs_data_release(filter_data);
-		}
-
-		obs_data_array_release(filters);
-	}
-
-	obs_data_release(settings);
-
-	return source;
-}
-
-obs_source_t *obs_load_source(obs_data_t *source_data)
-{
-	return obs_load_source_type(source_data, false);
-}
-
-obs_source_t *obs_load_private_source(obs_data_t *source_data)
-{
-	return obs_load_source_type(source_data, true);
-}
-
-obs_data_t *obs_save_source(obs_source_t *source)
-{
-	obs_data_array_t *filters = obs_data_array_create();
-	obs_data_t *source_data = obs_data_create();
-	obs_data_t *settings = obs_source_get_settings(source);
-	obs_data_t *hotkey_data = source->context.hotkey_data;
-	obs_data_t *hotkeys;
-	float volume = obs_source_get_volume(source);
-	float balance = obs_source_get_balance_value(source);
-	uint32_t mixers = obs_source_get_audio_mixers(source);
-	int64_t sync = obs_source_get_sync_offset(source);
-	uint32_t flags = obs_source_get_flags(source);
-	const char *name = obs_source_get_name(source);
-	const char *uuid = obs_source_get_uuid(source);
-	const char *id = source->info.unversioned_id;
-	const char *v_id = source->info.id;
-	bool enabled = obs_source_enabled(source);
-	bool muted = obs_source_muted(source);
-	bool push_to_mute = obs_source_push_to_mute_enabled(source);
-	uint64_t ptm_delay = obs_source_get_push_to_mute_delay(source);
-	bool push_to_talk = obs_source_push_to_talk_enabled(source);
-	uint64_t ptt_delay = obs_source_get_push_to_talk_delay(source);
-	bool monitoring = obs_source_get_monitoring_enabled(source);
-	int di_mode = (int)obs_source_get_deinterlace_mode(source);
-	int di_order = (int)obs_source_get_deinterlace_field_order(source);
-	obs_canvas_t *canvas = obs_source_get_canvas(source);
-	DARRAY(obs_source_t *) filters_copy;
-
-	obs_source_save(source);
-	hotkeys = obs_hotkeys_save_source(source);
-
-	if (hotkeys) {
-		obs_data_release(hotkey_data);
-		source->context.hotkey_data = hotkeys;
-		hotkey_data = hotkeys;
-	}
-
-	obs_data_set_int(source_data, "prev_ver", LIBOBS_API_VER);
-
-	obs_data_set_string(source_data, "name", name);
-	obs_data_set_string(source_data, "uuid", uuid);
-	obs_data_set_string(source_data, "id", id);
-	obs_data_set_string(source_data, "versioned_id", v_id);
-	obs_data_set_obj(source_data, "settings", settings);
-	obs_data_set_int(source_data, "mixers", mixers);
-	obs_data_set_int(source_data, "sync", sync);
-	obs_data_set_int(source_data, "flags", flags);
-	obs_data_set_double(source_data, "volume", (double)volume);
-	obs_data_set_double(source_data, "balance", (double)balance);
-	obs_data_set_bool(source_data, "enabled", enabled);
-	obs_data_set_bool(source_data, "muted", muted);
-	obs_data_set_bool(source_data, "push-to-mute", push_to_mute);
-	obs_data_set_int(source_data, "push-to-mute-delay", (long long)ptm_delay);
-	obs_data_set_bool(source_data, "push-to-talk", push_to_talk);
-	obs_data_set_int(source_data, "push-to-talk-delay", (long long)ptt_delay);
-	obs_data_set_obj(source_data, "hotkeys", hotkey_data);
-	obs_data_set_int(source_data, "deinterlace_mode", di_mode);
-	obs_data_set_int(source_data, "deinterlace_field_order", di_order);
-	obs_data_set_int(source_data, "monitoring_type",
-			 monitoring ? (int)OBS_MONITORING_TYPE_MONITOR_AND_OUTPUT : (int)OBS_MONITORING_TYPE_NONE);
-	obs_data_set_bool(source_data, "monitoring_enabled", monitoring);
-
-	if (canvas) {
-		obs_data_set_string(source_data, "canvas_uuid", obs_canvas_get_uuid(canvas));
-		obs_canvas_release(canvas);
-	}
-
-	obs_data_set_obj(source_data, "private_settings", source->private_settings);
-
-	if (source->info.type == OBS_SOURCE_TYPE_TRANSITION)
-		obs_transition_save(source, source_data);
-
-	pthread_mutex_lock(&source->filter_mutex);
-	da_init(filters_copy);
-	da_reserve(filters_copy, source->filters.num);
-
-	for (size_t i = 0; i < source->filters.num; i++) {
-		obs_source_t *filter = obs_source_get_ref(source->filters.array[i]);
-		if (filter)
-			da_push_back(filters_copy, &filter);
-	}
-
-	pthread_mutex_unlock(&source->filter_mutex);
-
-	if (filters_copy.num) {
-		for (size_t i = filters_copy.num; i > 0; i--) {
-			obs_source_t *filter = filters_copy.array[i - 1];
-			obs_data_t *filter_data = obs_save_source(filter);
-			obs_data_array_push_back(filters, filter_data);
-			obs_data_release(filter_data);
-			obs_source_release(filter);
-		}
-
-		obs_data_set_array(source_data, "filters", filters);
-	}
-
-	da_free(filters_copy);
-
-	obs_data_release(settings);
-	obs_data_array_release(filters);
-
-	return source_data;
-}
-
-extern bool init_gpu_encoding(struct obs_core_video_mix *video);
-extern void stop_gpu_encoding_thread(struct obs_core_video_mix *video);
-extern void free_gpu_encoding(struct obs_core_video_mix *video);
-
-bool start_gpu_encode(obs_encoder_t *encoder)
-{
-	struct obs_core_video_mix *video = get_mix_for_video(encoder->media);
-	bool success = true;
-	if (!video)
-		return false;
-
-	/* Pin the mix through pool initialization and any teardown-condition wait. */
-	os_atomic_inc_long(&video->gpu_encoder_active);
-
-	pthread_mutex_lock(&video->gpu_encoder_lifecycle_mutex);
-	while (video->gpu_encoder_tearing_down) {
-		if (pthread_cond_wait(&video->gpu_encoder_teardown_cond, &video->gpu_encoder_lifecycle_mutex) != 0) {
-			blog(LOG_ERROR, "Could not wait for GPU encoder teardown");
-			pthread_mutex_unlock(&video->gpu_encoder_lifecycle_mutex);
-			os_atomic_dec_long(&video->gpu_encoder_active);
-			return false;
-		}
-	}
-
-	/* Pool creation lock order: lifecycle -> graphics -> gpu_encoder_mutex. */
-	obs_enter_graphics();
-	pthread_mutex_lock(&video->gpu_encoder_mutex);
-
-	if (!video->gpu_encoders.num)
-		success = init_gpu_encoding(video);
-	if (success)
-		da_push_back(video->gpu_encoders, &encoder);
-	else
-		free_gpu_encoding(video);
-
-	pthread_mutex_unlock(&video->gpu_encoder_mutex);
-	obs_leave_graphics();
-
-	if (success) {
-		video_output_inc_texture_encoders(video->video);
-	}
-	pthread_mutex_unlock(&video->gpu_encoder_lifecycle_mutex);
-	if (!success)
-		os_atomic_dec_long(&video->gpu_encoder_active);
-
-	return success;
-}
-
-void stop_gpu_encode(obs_encoder_t *encoder)
-{
-	struct obs_core_video_mix *video = get_mix_for_video(encoder->media);
-	bool call_free = false;
-
-	pthread_mutex_lock(&video->gpu_encoder_lifecycle_mutex);
-	if (video->gpu_encoder_tearing_down) {
-		/* A concurrent stop already removed the last encoder and owns teardown. */
-		pthread_mutex_unlock(&video->gpu_encoder_lifecycle_mutex);
-		return;
-	}
-
-	pthread_mutex_lock(&video->gpu_encoder_mutex);
-	da_erase_item(video->gpu_encoders, &encoder);
-	if (!video->gpu_encoders.num) {
-		call_free = true;
-		video->gpu_encoder_tearing_down = true;
-	} else {
-		os_atomic_dec_long(&video->gpu_encoder_active);
-	}
-	video_output_dec_texture_encoders(video->video);
-	pthread_mutex_unlock(&video->gpu_encoder_mutex);
-	/* Keep starts out while draining, but never hold lifecycle across the worker wait. */
-	pthread_mutex_unlock(&video->gpu_encoder_lifecycle_mutex);
-
-	os_event_wait(video->gpu_encode_inactive);
-
-	if (call_free) {
-		stop_gpu_encoding_thread(video);
-
-		obs_enter_graphics();
-		pthread_mutex_lock(&video->gpu_encoder_mutex);
-		free_gpu_encoding(video);
-		pthread_mutex_unlock(&video->gpu_encoder_mutex);
-		obs_leave_graphics();
-
-		pthread_mutex_lock(&video->gpu_encoder_lifecycle_mutex);
-		video->gpu_encoder_tearing_down = false;
-		int broadcast_ret = pthread_cond_broadcast(&video->gpu_encoder_teardown_cond);
-		if (broadcast_ret != 0)
-			blog(LOG_ERROR, "Could not wake GPU encoder starts after teardown");
-		pthread_mutex_unlock(&video->gpu_encoder_lifecycle_mutex);
-		/* Keep obs_reset_video() out through the final lifecycle-mutex access. */
-		os_atomic_dec_long(&video->gpu_encoder_active);
-	}
-}
-
 /* ------------------------------------------------------------------------- */
 /* task stuff                                                                */
 /* The entry points (obs_in_task_thread, obs_queue_task and
@@ -2074,7 +1451,7 @@ void stop_gpu_encode(obs_encoder_t *encoder)
 THREAD_LOCAL bool is_graphics_thread = false;
 THREAD_LOCAL bool is_audio_thread = false;
 
-static void set_audio_thread(void *unused)
+void set_audio_thread(void *unused)
 {
 	is_audio_thread = true;
 	UNUSED_PARAMETER(unused);

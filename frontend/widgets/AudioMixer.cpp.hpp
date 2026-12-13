@@ -540,6 +540,7 @@ void AudioMixer::clearVolumeControls()
 		}
 	}
 	volumeList.clear();
+	lastLayout.valid = false;
 }
 
 void AudioMixer::refreshVolumeColors()
@@ -567,8 +568,6 @@ void AudioMixer::queueLayoutUpdate()
 
 void AudioMixer::updateVolumeLayouts()
 {
-	setUpdatesEnabled(false);
-
 	hiddenCount = 0;
 	bool vertical = config_get_bool(App()->GetUserConfig(), "BasicWindow", "VerticalVolumeControl");
 
@@ -593,6 +592,8 @@ void AudioMixer::updateVolumeLayouts()
 			bool isHidden = isHiddenInMixer(source);
 			bool isAudioActive = isSourceAudioActive(source);
 			bool isLocked = isVolumeLocked(source);
+			const char *sourceName = obs_source_get_name(source);
+			std::size_t nameHash = std::hash<std::string_view>{}(sourceName ? sourceName : "");
 
 			control->mixerStatus().set(VolumeControl::MixerStatus::Preview, isPreviewed);
 			control->mixerStatus().set(VolumeControl::MixerStatus::Global, isGlobal);
@@ -629,7 +630,10 @@ void AudioMixer::updateVolumeLayouts()
 				}
 			}
 
-			rankedVolumes.push_back({control, sortingWeight});
+			std::uint32_t statusBits = (isPreviewed ? 1u : 0u) | (isGlobal ? 2u : 0u) |
+						   (isPinned ? 4u : 0u) | (isHidden ? 8u : 0u) |
+						   (isAudioActive ? 16u : 0u) | (isLocked ? 32u : 0u);
+			rankedVolumes.push_back({control, sortingWeight, statusBits, nameHash});
 		}
 	}
 
@@ -643,6 +647,23 @@ void AudioMixer::updateVolumeLayouts()
 
 		return a.sortingWeight < b.sortingWeight;
 	});
+
+	/* Skip the widget work when nothing the layout reads has changed (#6578). */
+	MixerLayoutPolicy::Snapshot snapshot;
+	snapshot.valid = true;
+	snapshot.vertical = vertical;
+	snapshot.flags = (mixerVertical ? 1u : 0u) | (showHidden ? 2u : 0u) | (showInactive ? 4u : 0u) |
+			 (keepInactiveLast ? 8u : 0u) | (keepHiddenLast ? 16u : 0u);
+	snapshot.entries.reserve(rankedVolumes.size());
+	for (const auto &entry : rankedVolumes) {
+		snapshot.entries.push_back({entry.control, entry.sortingWeight, entry.statusBits, entry.nameHash});
+	}
+	if (!MixerLayoutPolicy::NeedsRelayout(lastLayout, snapshot)) {
+		return;
+	}
+	lastLayout = std::move(snapshot);
+
+	setUpdatesEnabled(false);
 
 	VolumeControl *prevControl = nullptr;
 	int index = 0;
@@ -713,6 +734,7 @@ void AudioMixer::mixerContextMenuRequested()
 void AudioMixer::setMixerLayoutVertical(bool vertical)
 {
 	mixerVertical = vertical;
+	lastLayout.valid = false;
 
 	if (vertical) {
 		stackedMixerArea->setCurrentIndex(1);
@@ -832,6 +854,7 @@ void AudioMixer::addControlForUuid(QString uuid)
 	QPointer<VolumeControl> newControl = createVolumeControl(source);
 
 	volumeList.insert({uuid, newControl});
+	lastLayout.valid = false;
 	queueLayoutUpdate();
 }
 
@@ -850,6 +873,7 @@ void AudioMixer::removeControlForUuid(QString uuid)
 
 	previewSources.erase(uuid);
 	globalSources.erase(uuid);
+	lastLayout.valid = false;
 }
 
 void AudioMixer::onFrontendEvent(obs_frontend_event event, void *data)

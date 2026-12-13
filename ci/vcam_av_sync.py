@@ -286,6 +286,7 @@ async def measure_mcp(args: argparse.Namespace, clip: Path, capture: Path) -> di
                 await session.writer.wait_closed()
     result = analyze(capture, EVENTS, restarted)
     result.update({"capture": str(capture), "transport": "mcp", "stats": snapshot,
+                   "stages": stage_breakdown(result.get("video_latency_ms"), result.get("audio_latency_ms"), snapshot),
                    "measured_from": "independent ffmpeg v4l2/PulseAudio capture of flash/beep probe"})
     return result
 
@@ -423,6 +424,59 @@ def analyze(capture: Path, events: list[float], restarted: float | None = None) 
     return result
 
 
+def _ns_to_ms(stats: dict | None, key: str) -> float | None:
+    if not stats or key not in stats or stats[key] is None:
+        return None
+    return round(float(stats[key]) / 1_000_000.0, 2)
+
+
+def stage_breakdown(
+    video_latency_ms: float | None,
+    audio_latency_ms: float | None,
+    stats: dict | None = None,
+    video_probe_ms: float | None = None,
+) -> dict:
+    """Break down Virtual Camera / OBS Audio latency by pipeline stage (#4119)."""
+    vcam_max_ms = _ns_to_ms(stats, "vcam_max_ns")
+    media_decode_ms = (
+        round(video_latency_ms - video_probe_ms, 2)
+        if video_latency_ms is not None and video_probe_ms is not None
+        else None
+    )
+    residual_video_ms = (
+        round(video_latency_ms - vcam_max_ms, 2)
+        if video_latency_ms is not None and vcam_max_ms is not None
+        else None
+    )
+    return {
+        "video_latency_ms": video_latency_ms,
+        "audio_latency_ms": audio_latency_ms,
+        "vcam_render_to_write_min_ms": _ns_to_ms(stats, "vcam_min_ns"),
+        "vcam_render_to_write_max_ms": vcam_max_ms,
+        "vcam_sync_hold_min_ms": _ns_to_ms(stats, "vcam_sync_hold_min_ns"),
+        "vcam_sync_hold_max_ms": _ns_to_ms(stats, "vcam_sync_hold_max_ns"),
+        "vcam_write_min_ms": _ns_to_ms(stats, "vcam_write_min_ns"),
+        "vcam_write_max_ms": _ns_to_ms(stats, "vcam_write_max_ns"),
+        "vmic_lead_ms": _ns_to_ms(stats, "vcam_lead_ns"),
+        "vmic_audio_path_min_ms": _ns_to_ms(stats, "vmic_min_ns"),
+        "vmic_audio_path_max_ms": _ns_to_ms(stats, "vmic_max_ns"),
+        "audio_max_buffering_ms": stats.get("audio_max_buffering_ms") if stats else None,
+        "media_decode_plus_restart_ms": media_decode_ms,
+        "residual_video_ms": residual_video_ms,
+    }
+
+
+def _run_stages_cmd(result_path: Path, video_probe_ms: float | None) -> int:
+    data = json.loads(result_path.read_text(encoding="utf-8"))
+    print(json.dumps(stage_breakdown(
+        data.get("video_latency_ms"),
+        data.get("audio_latency_ms"),
+        data.get("stats"),
+        video_probe_ms=video_probe_ms,
+    )))
+    return 0
+
+
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -443,7 +497,12 @@ def main(argv: list[str]) -> int:
     v.add_argument("--url", default="ws://127.0.0.1:4455")
     v.add_argument("--device", default="/dev/video9")
     v.add_argument("--toggles", type=int, default=5)
+    s = sub.add_parser("stages", help="print per-stage latency breakdown from a measure JSON")
+    s.add_argument("result", type=Path)
+    s.add_argument("--video-probe-ms", type=float, default=None)
     args = parser.parse_args(argv)
+    if args.cmd == "stages":
+        return _run_stages_cmd(args.result, args.video_probe_ms)
     if args.cmd == "video-probe":
         print(json.dumps(asyncio.run(video_probe(args))))
         return 0

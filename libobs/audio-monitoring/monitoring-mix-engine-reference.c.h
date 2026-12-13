@@ -244,3 +244,80 @@ bool obs_monitoring_mix_source_is_mirrored(const struct obs_monitoring_mix_sourc
 	UNUSED_PARAMETER(handle);
 	return false;
 }
+
+struct obs_monitoring_mix_ring_handle {
+	struct spsc_fifo fifo;
+};
+
+struct obs_monitoring_mix_ring_handle *obs_monitoring_mix_ring_create(uint32_t capacity_frames)
+{
+	if (capacity_frames < 2) {
+		return NULL;
+	}
+	struct obs_monitoring_mix_ring_handle *h = bzalloc(sizeof(*h));
+	if (!h) {
+		return NULL;
+	}
+	if (!spsc_fifo_init(&h->fifo, (long)capacity_frames + 1)) {
+		bfree(h);
+		return NULL;
+	}
+	return h;
+}
+
+void obs_monitoring_mix_ring_destroy(struct obs_monitoring_mix_ring_handle *handle)
+{
+	if (!handle) {
+		return;
+	}
+	spsc_fifo_free(&handle->fifo);
+	bfree(handle);
+}
+
+uint32_t obs_monitoring_mix_ring_write(const struct obs_monitoring_mix_ring_handle *handle, const float *src,
+				       uint32_t frames)
+{
+	if (!handle || !src || frames == 0) {
+		return 0;
+	}
+	struct obs_monitoring_mix_ring_handle *h = (struct obs_monitoring_mix_ring_handle *)(uintptr_t)handle;
+	long writable = spsc_fifo_writable_frames(&h->fifo);
+	if (writable <= 0) {
+		return 0;
+	}
+	long to_write = (long)frames < writable ? (long)frames : writable;
+	spsc_fifo_write(&h->fifo, src, to_write);
+	return (uint32_t)to_write;
+}
+
+uint32_t obs_monitoring_mix_ring_read(const struct obs_monitoring_mix_ring_handle *handle, float *dst, uint32_t frames)
+{
+	if (!handle || !dst || frames == 0) {
+		return 0;
+	}
+	struct obs_monitoring_mix_ring_handle *h = (struct obs_monitoring_mix_ring_handle *)(uintptr_t)handle;
+	return (uint32_t)spsc_fifo_read(&h->fifo, dst, (long)frames);
+}
+
+void obs_monitoring_mix_ring_clear(const struct obs_monitoring_mix_ring_handle *handle)
+{
+	if (!handle) {
+		return;
+	}
+	struct obs_monitoring_mix_ring_handle *h = (struct obs_monitoring_mix_ring_handle *)(uintptr_t)handle;
+	spsc_fifo_clear(&h->fifo);
+}
+
+uint32_t obs_monitoring_mix_ring_readable(const struct obs_monitoring_mix_ring_handle *handle)
+{
+	if (!handle) {
+		return 0;
+	}
+	return (uint32_t)spsc_fifo_readable_frames(&handle->fifo);
+}
+
+bool obs_monitoring_mix_ring_is_mirrored(const struct obs_monitoring_mix_ring_handle *handle)
+{
+	UNUSED_PARAMETER(handle);
+	return false;
+}

@@ -56,3 +56,4 @@
 #include <string.h>
 
 #include "plugins/obs-ffmpeg/vaapi-probe-policy.h"
+#include "plugins/obs-ffmpeg/vaapi-tex-cache.h"

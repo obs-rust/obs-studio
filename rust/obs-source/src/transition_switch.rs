@@ -369,7 +369,14 @@ pub fn start<T: Transition>(
     }
 
     if transition.active() {
-        set(Some(transition), transition.source(SOURCE_B));
+        // Slot B is read and referenced under the lock: another thread can
+        // replace the slots once it is released, and drop the source's last
+        // reference while `set` walks it (#6510).
+        transition.lock();
+        let source_b = transition.get_ref(transition.source(SOURCE_B));
+        transition.unlock();
+        set(Some(transition), source_b);
+        transition.release(source_b);
     }
 
     transition.lock();

@@ -18,8 +18,7 @@
 
 #include "frontend/build/frontend-utility.pch.hpp"
 
-constexpr int kMinimumThumbnailUpdateInterval = 100;
-constexpr int kThumbnailUpdateInterval = 5000;
+constexpr int kMinimumThumbnailUpdateInterval = ThumbnailTimerPolicy::kMinimumIntervalMs;
 
 namespace {
 bool updateItem(ThumbnailItem *item)
@@ -63,7 +62,7 @@ ThumbnailManager::ThumbnailManager(QObject *parent) : QObject(parent)
 {
 	elapsedTimer.start();
 	connect(&updateTimer, &QTimer::timeout, this, &ThumbnailManager::updateTick);
-	updateTickInterval(kMinimumThumbnailUpdateInterval);
+	/* The timer starts with the first thumbnail item, not here (#6578). */
 
 	signalHandlers.emplace_back(obs_get_signal_handler(), "source_destroy", &ThumbnailManager::obsSourceRemoved,
 				    this);
@@ -108,6 +107,8 @@ void ThumbnailManager::createThumbnailItem(const std::string &uuid)
 		updateTickInterval(kMinimumThumbnailUpdateInterval);
 	} else {
 		updateQueue.emplace_back(uuid);
+		updateTickInterval(
+			ThumbnailTimerPolicy::NextIntervalMs(thumbnailList.size(), !priorityQueue.empty(), false));
 	}
 
 	connect(item, &ThumbnailItem::noViewsRemaining, this, [this, uuid]() { deleteItemById(uuid); });
@@ -137,7 +138,12 @@ void ThumbnailManager::obsSourceRemoved(void *data, calldata_t *params)
 
 void ThumbnailManager::updateTickInterval(int newInterval)
 {
-	if (updateTimer.interval() != newInterval) {
+	if (newInterval <= 0) {
+		updateTimer.stop();
+		return;
+	}
+
+	if (!updateTimer.isActive() || updateTimer.interval() != newInterval) {
 		elapsedTimer.restart();
 		updateTimer.start(newInterval);
 	}
@@ -146,6 +152,7 @@ void ThumbnailManager::updateTickInterval(int newInterval)
 void ThumbnailManager::updateNextItem(size_t cycleDepth)
 {
 	if (thumbnailList.empty()) {
+		updateTickInterval(ThumbnailTimerPolicy::NextIntervalMs(0, false, false));
 		return;
 	}
 
@@ -180,12 +187,8 @@ void ThumbnailManager::updateNextItem(size_t cycleDepth)
 		}
 	}
 
-	int nextIntervalMS = kThumbnailUpdateInterval;
-	if (!priorityQueue.empty() || quickUpdate) {
-		nextIntervalMS = kMinimumThumbnailUpdateInterval;
-	}
-
-	updateTickInterval(nextIntervalMS);
+	updateTickInterval(
+		ThumbnailTimerPolicy::NextIntervalMs(thumbnailList.size(), !priorityQueue.empty(), quickUpdate));
 }
 
 void ThumbnailManager::updateTick()
@@ -257,5 +260,9 @@ void ThumbnailManager::deleteItemById(const std::string &uuid)
 		}
 
 		thumbnailList.erase(uuid);
+
+		if (thumbnailList.empty()) {
+			updateTickInterval(ThumbnailTimerPolicy::NextIntervalMs(0, false, false));
+		}
 	}
 }

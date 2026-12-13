@@ -185,8 +185,11 @@ fn write_field_adapter_extracts(libobs: &Path, extract_dir: &Path, oracle_dir: &
         } else {
             format!("{}.inc", stem.replace('-', "_"))
         };
-        std::fs::write(extract_dir.join(output), extract_after_libobs_pch(&src))
-            .expect("write field adapter extract");
+        let out_path = extract_dir.join(output);
+        let content = extract_after_libobs_pch(&src);
+        if std::fs::read_to_string(&out_path).ok().as_deref() != Some(content.as_str()) {
+            std::fs::write(&out_path, content).expect("write field adapter extract");
+        }
     }
 }
 
@@ -614,24 +617,6 @@ fn main() {
     let nvenc_dir = libobs.with_file_name("plugins").join("obs-nvenc");
     let extract_dir = PathBuf::from(std::env::var_os("OUT_DIR").unwrap()).join("obs-nvenc-extract");
     std::fs::create_dir_all(&extract_dir).expect("create obs-nvenc-extract");
-    std::fs::write(
-        extract_dir.join("encoder_registry_find.inc"),
-        extract_c(
-            &libobs.join("obs-encoder.c.h"),
-            "struct obs_encoder_info *find_encoder(const char *id)",
-            "}",
-        ),
-    )
-    .expect("write original encoder registry lookup extract");
-    std::fs::write(
-        extract_dir.join("output_type_find.inc"),
-        extract_c(
-            &libobs.join("obs-output.c.h"),
-            "const struct obs_output_info *find_output(const char *id)",
-            "}",
-        ),
-    )
-    .expect("write original output type lookup extract");
     let cuda_load = nvenc_dir.join("cuda-load.c.h");
     let nvenc_load = nvenc_dir.join("nvenc-load.c.h");
     for (name, src, start, end) in [

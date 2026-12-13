@@ -11,7 +11,7 @@ unsafe extern "C" {
         settings: *mut c_void,
         hotkey_data: *mut c_void,
     ) -> *mut c_void;
-    fn obs_canvas_remove_source(source: *mut c_void);
+    fn obs_canvas_scene_remove_source(source: *mut c_void);
     fn obs_canvas_scene_context_data(source: *mut c_void) -> *mut c_void;
     fn obs_canvas_scene_source(scene: *mut c_void) -> *mut c_void;
 }
@@ -49,7 +49,7 @@ impl Host for LibobsHost {
     }
     fn remove_source(&mut self, source: Self::Handle) {
         // SAFETY: scene_source returned the live scene's source, retained by the caller.
-        unsafe { obs_canvas_remove_source(source) }
+        unsafe { obs_canvas_scene_remove_source(source) }
     }
 }
 

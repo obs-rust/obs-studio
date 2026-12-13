@@ -350,11 +350,11 @@ within 72 hours, and untriaged advisories hold up reporters who have
 fixes ready.
 
 Everything after triage (the private upstream-review entry, the fix in the
-private fork, the disclosure archives for the OBS Project, upstream's
+private fork, the one-at-a-time message to the OBS Project, upstream's
 answers and publishing) follows the `obs-security-disclosure` skill
 ([../obs-security-disclosure/SKILL.md](../obs-security-disclosure/SKILL.md)).
 Never tell a reporter to report an advisory upstream: it reaches the OBS
-Project only in a numbered encrypted archive that the maintainer sends.
+Project only when the maintainer sends it, one advisory at a time.
 
 The computed work list has no advisory kind, so check the advisories
 yourself every tick: `gh api repos/obs-rust/obs-studio/security-advisories`
@@ -364,18 +364,16 @@ no comment at all (2026-10-28), which neither the
 work list nor a `triage`-state filter shows: treat a draft with no
 `## Maintainer triage` section and no comment of yours as untriaged.
 
-1. **Tier.** Apply the two tiers in
-   [SECURITY.md](../../../SECURITY.md#two-tiers). Who can reach the bug? A
-   file someone else made (a theme, a scene collection, a profile, a
-   shader) counts as remote input. If only trusted local input can reach
-   it, list it for the maintainer to move to a public issue; don't post
-   its details yourself.
-2. **Severity.** Use the reporter's CVSS if it fits, otherwise judge it:
-   - **high:** memory safety reachable from the network, or a credential
-     leak to the network;
-   - **medium:** memory safety or a crash from a file the user installed,
-     or a credential leak to other local users;
-   - **low:** undefined behaviour or an over-read with no clear impact.
+1. **Tier.** Apply [SECURITY.md](../../../SECURITY.md#two-tiers): can an anonymous party on the network exploit it with no prior privileged access (plain-text credentials over the internet, TLS that does not verify, an unauthenticated network endpoint, a remote server or web page running code or reading local files)?
+   A file the user chose to open, an authenticated obs-websocket client,
+   another local user, a plugin or script, or repo/CI write access is
+   privileged access, not remote. If it fails the bar, close the advisory
+   yourself (`PATCH state: closed`) and file its content as a public bug
+   issue (`bug: <component>: <symptom>`, label `security`); tell the reporter
+   on the advisory. This is the expected outcome for most reports.
+2. **Severity** (real advisories only): **high** for remote code execution
+   or a credential leak to the network, **medium** for a remote crash or
+   local-file read by a remote page, **low** otherwise.
 3. **Accept.** PATCH the advisory with `state: draft` and the severity.
    Append a `## Maintainer triage (<date>)` section to the description:
    the tier, the severity, where the fix goes, and the publishing checks.
@@ -393,14 +391,24 @@ work list nor a `triage`-state filter shows: treat a draft with no
 7. **Answer reporter questions** the same way when the code or the
    policy settles them, for example whether an input path counts as
    untrusted or which advisory a case belongs to. To "can it go
-   upstream?", answer with the archive that shipped it, or "the next
-   disclosure archive" (`obs-security-disclosure` step 2).
+   upstream?", answer "a maintainer sends it to the OBS Project"
+   (`obs-security-disclosure` step 2).
+
+8. **Embargo deadlines.** Every tick, list open issues labelled
+   `embargo-deadline` in `obs-rust/obs-security-upstream-review`
+   (`gh issue list -R obs-rust/obs-security-upstream-review -l embargo-deadline`).
+   The title starts with the due date. Once that date has passed, follow the
+   issue's checklist: check for an upstream reply asking for more time first,
+   then run the "Before publishing" checks and publish the advisories it
+   names (the maintainer approved publishing at the deadline when the
+   embargo was set), update `published_ids` on obs-rust.com, and close the
+   issue. If an advisory is still unfixed in obs-rust, ask the maintainer
+   before publishing it.
 
 Leave to the maintainer only:
 - a design choice between behaviours the policy doesn't settle (a "C rule or
   depth limit" choice on a preprocessor advisory was one);
-- moving an advisory to public;
-- cutting, publishing or sending a disclosure archive, agreeing a
+- sending an advisory to the OBS Project, agreeing a
   publication date with upstream, and requesting a CVE.
 
 Never add a collaborator to an advisory; the maintainers decide who sees

@@ -6,6 +6,7 @@
  * obs-output-destroy-fields.c.h in libobs.core-output, which calls the
  * helper itself, so the original runs the same code as before. */
 bool obs_output_destroy_entry_active(const obs_output_t *output);
+bool obs_output_destroy_entry_reconnecting(const obs_output_t *output);
 void obs_output_destroy_entry_join_end_data_capture(obs_output_t *output);
 void obs_output_destroy_entry_clear_raw_audio_buffers(obs_output_t *output);
 void obs_output_destroy_entry_destroy_track(struct caption_track_data **ctrack_ptr);
@@ -13,6 +14,11 @@ void obs_output_destroy_entry_destroy_track(struct caption_track_data **ctrack_p
 static inline bool active(const struct obs_output *output)
 {
 	return obs_output_destroy_entry_active(output);
+}
+
+static inline bool reconnecting(const struct obs_output *output)
+{
+	return obs_output_destroy_entry_reconnecting(output);
 }
 
 static inline void join_end_data_capture_thread(struct obs_output *output)

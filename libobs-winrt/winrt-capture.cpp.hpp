@@ -168,7 +168,15 @@ struct winrt_capture {
 	void on_frame_arrived(winrt::Windows::Graphics::Capture::Direct3D11CaptureFramePool const &sender,
 			      winrt::Windows::Foundation::IInspectable const &)
 	{
-		const winrt::Windows::Graphics::Capture::Direct3D11CaptureFrame frame = sender.TryGetNextFrame();
+		/* Drain queued frames so high-refresh sources (>60 Hz) always
+		 * copy the freshest frame instead of falling behind (#6567). */
+		winrt::Windows::Graphics::Capture::Direct3D11CaptureFrame frame = sender.TryGetNextFrame();
+		if (!frame) {
+			return;
+		}
+		while (auto newer = sender.TryGetNextFrame()) {
+			frame = std::move(newer);
+		}
 		const winrt::Windows::Graphics::SizeInt32 frame_content_size = frame.ContentSize();
 
 		winrt::com_ptr<ID3D11Texture2D> frame_surface =

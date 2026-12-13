@@ -52,6 +52,12 @@ int v4l2_init_decoder(struct v4l2_decoder *decoder, int pixfmt)
 
 	decoder->context->flags2 |= AV_CODEC_FLAG2_FAST;
 
+	/* Slice threads, not frame threads: frame threading holds back one
+	 * frame per thread before the first picture comes out (#6564). */
+	decoder->context->thread_count = 0;
+	decoder->context->thread_type = FF_THREAD_SLICE;
+	decoder->context->flags |= AV_CODEC_FLAG_LOW_DELAY;
+
 	if (avcodec_open2(decoder->context, decoder->codec, NULL) < 0) {
 		blog(LOG_ERROR, "failed to open codec");
 		return -1;

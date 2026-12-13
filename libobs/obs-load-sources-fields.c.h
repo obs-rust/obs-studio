@@ -24,10 +24,15 @@ void obs_load_sources_release_data(obs_data_t *data)
 	obs_data_release(data);
 }
 
+/* Inside the sources_loading bracket, so an Image source decodes in the
+ * background (#6084). */
 obs_source_t *obs_load_sources_load(obs_data_t *data);
 obs_source_t *obs_load_sources_load(obs_data_t *data)
 {
-	return obs_load_source(data);
+	obs_sources_loading_enter();
+	obs_source_t *source = obs_load_source(data);
+	obs_sources_loading_exit();
+	return source;
 }
 
 bool obs_load_sources_is_transition(const obs_source_t *source);

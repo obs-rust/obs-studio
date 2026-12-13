@@ -524,15 +524,17 @@ static int send_audio_packet_ex(struct rtmp_stream *stream, struct encoder_packe
 static inline bool send_headers(struct rtmp_stream *stream);
 static inline bool send_footers(struct rtmp_stream *stream);
 
-static inline bool can_shutdown_stream(struct rtmp_stream *stream, struct encoder_packet *packet)
+static inline enum output_stop_action can_shutdown_stream(struct rtmp_stream *stream, struct encoder_packet *packet)
 {
 	uint64_t cur_time = os_gettime_ns();
 	bool timeout = cur_time >= stream->shutdown_timeout_ts;
 
-	if (timeout)
+	if (timeout) {
 		info("Stream shutdown timeout reached (%d second(s))", stream->max_shutdown_time_sec);
+		return OUTPUT_STOP_END;
+	}
 
-	return timeout || packet->sys_dts_usec >= (int64_t)stream->stop_ts;
+	return output_stop_check(&stream->stop_state, packet, (int64_t)stream->stop_ts);
 }
 
 static void set_output_error(struct rtmp_stream *stream)
@@ -622,11 +624,15 @@ static void *send_thread(void *data)
 			continue;
 
 		if (stopping(stream)) {
-			if (can_shutdown_stream(stream, &packet)) {
+			enum output_stop_action action = can_shutdown_stream(stream, &packet);
+			if (action != OUTPUT_STOP_WRITE) {
 				obs_encoder_packet_release(&packet);
-				break;
+				if (action == OUTPUT_STOP_END)
+					break;
+				continue;
 			}
 		}
+		output_stop_written(&stream->stop_state, &packet);
 
 		if (!stream->sent_headers) {
 			if (!send_headers(stream)) {
@@ -1028,6 +1034,7 @@ static int init_send(struct rtmp_stream *stream)
 			return OBS_OUTPUT_ERROR;
 	}
 
+	output_stop_reset(&stream->stop_state);
 	os_atomic_set_bool(&stream->active, true);
 
 	if (!send_meta_data(stream)) {

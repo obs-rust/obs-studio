@@ -62,6 +62,16 @@
     <widget class="QComboBox" name="audioDevice"/>
    </item>
    <item>
+    <widget class="QLabel" name="audioBackendLabel">
+     <property name="text">
+      <string>Basic.VCam.AudioBackend</string>
+     </property>
+    </widget>
+   </item>
+   <item>
+    <widget class="QComboBox" name="audioBackend"/>
+   </item>
+   <item>
     <widget class="QLabel" name="warningLabel">
      <property name="visible">
       <bool>false</bool>

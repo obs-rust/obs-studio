@@ -9,6 +9,11 @@ void oracle_obs_canvas_scene_remove(obs_scene_t *scene);
  * Rust export of obs-source (#6010). */
 static obs_source_t *canvas_scene_create_canvas(obs_canvas_t *canvas, const char *id, const char *name,
 						obs_data_t *settings, obs_data_t *hotkey_data);
+/* The traced removal below: obs_canvas_remove_source() itself is a Rust
+ * export of obs-core (#6604), which the Rust side reaches through the
+ * adapter of canvas_scene_fields. */
+static void canvas_scene_remove_source(obs_source_t *source);
+#define obs_canvas_remove_source canvas_scene_remove_source
 #define obs_canvas_scene_create oracle_obs_canvas_scene_create
 #define obs_canvas_scene_remove oracle_obs_canvas_scene_remove
 #define obs_source_create_canvas canvas_scene_create_canvas
@@ -17,6 +22,7 @@ static obs_source_t *canvas_scene_create_canvas(obs_canvas_t *canvas, const char
 #undef obs_canvas_scene_create
 #undef obs_canvas_scene_remove
 #include "canvas_scene_fields.inc"
+#undef obs_canvas_remove_source
 
 struct canvas_scene_fixture {
 	struct obs_canvas canvas;
@@ -64,11 +70,8 @@ static obs_source_t *canvas_scene_entry_hook(const char *id, const char *name, c
 	return source;
 }
 
-bool oracle_canvas_move_remove(obs_source_t *source);
-void obs_canvas_remove_source(obs_source_t *source)
+static void canvas_scene_remove_source(obs_source_t *source)
 {
-	if (oracle_canvas_move_remove(source))
-		return;
 	struct canvas_scene_fixture *f = canvas_scene_current;
 	f->removes++;
 	f->arguments_match = f->arguments_match && source == f->scene.source;

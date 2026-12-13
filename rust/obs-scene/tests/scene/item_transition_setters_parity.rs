@@ -1,5 +1,6 @@
 //! Real C-owned layout, complete item bytes and ordered reference traces.
 //! No intentional differences; generated allocation sizes are fixed in C.
+//! The parent lock is in the trace, so the swap must happen inside it (#6509).
 use core::ffi::c_void;
 use obs_scene::ffi::item_transition_setters::{
     Calls, obs_sceneitem_set_transition_duration, set_transition_with,
@@ -11,6 +12,8 @@ type Duration = unsafe extern "C" fn(*mut c_void, bool, u32);
 unsafe extern "C" {
     fn oracle_scene_setter_release(source: *mut c_void);
     fn oracle_scene_setter_get_ref(source: *mut c_void) -> *mut c_void;
+    fn oracle_scene_setter_lock(item: *mut c_void) -> *mut c_void;
+    fn oracle_scene_setter_unlock(parent: *mut c_void);
     fn oracle_scene_setter_compare(
         transition: Transition,
         duration: Duration,
@@ -29,6 +32,14 @@ impl Calls for Recorded {
     unsafe fn get_ref(source: *mut c_void) -> *mut c_void {
         // SAFETY: the C fixture owns all sentinels and accepts NULL.
         unsafe { oracle_scene_setter_get_ref(source) }
+    }
+    unsafe fn lock(item: *mut c_void) -> *mut c_void {
+        // SAFETY: the C fixture's live item; it records the lock in the trace.
+        unsafe { oracle_scene_setter_lock(item) }
+    }
+    unsafe fn unlock(parent: *mut c_void) {
+        // SAFETY: the NULL parent the fixture's lock returned.
+        unsafe { oracle_scene_setter_unlock(parent) }
     }
 }
 unsafe extern "C" fn transition(item: *mut c_void, show: bool, source: *mut c_void) {

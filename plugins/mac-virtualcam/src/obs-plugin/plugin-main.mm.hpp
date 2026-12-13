@@ -34,10 +34,13 @@ struct virtualcam_data {
 	// Legacy DAL (deprecated since macOS 12.3)
 	OBSDALMachServer *machServer;
 
-	// OBS Virtual Microphone (#3184): the ring the HAL plug-in reads
+	// OBS Virtual Microphone (#3184, #6436): the ring the HAL plug-in reads
 	bool audio_enabled;
 	size_t audio_mixer;
+	char *audio_backend;
+	uint32_t audio_period_frames;
 	struct vmic_shm *mic;
+	struct vmic_shm_view mic_view;
 	size_t mic_size;
 };
 
@@ -51,6 +54,11 @@ static void vmic_read_settings(struct virtualcam_data *vcam, obs_data_t *setting
 			      obs_data_get_bool(settings, "audio_enabled");
 	long long track = obs_data_get_int(settings, "audio_track");
 	vcam->audio_mixer = track >= 1 && track <= MAX_AUDIO_MIXES ? (size_t)(track - 1) : 0;
+	bfree(vcam->audio_backend);
+	const char *backend = obs_data_get_string(settings, "audio_backend");
+	vcam->audio_backend = bstrdup((backend && *backend) ? backend : "auto");
+	vcam->audio_period_frames = strcmp(vcam->audio_backend, "coreaudio_512") == 0 ? VMIC_SHM_PERIOD_LEGACY
+										      : VMIC_SHM_PERIOD_LOW_LATENCY;
 }
 
 /* Creates (or reuses) the ring for the HAL plug-in. The segment is never
@@ -117,19 +125,44 @@ static void vmic_start(struct virtualcam_data *vcam)
 	}
 
 	size_t size = vmic_shm_size(VMIC_CHANNELS, VMIC_RATE);
-	int fd = shm_open(VMIC_SHM_NAME, O_RDWR | O_CREAT, 0666);
+	/* The driver runs inside Core Audio as its own user (_coreaudiod), not as
+	 * us, and maps the ring read-write, so the ring must be open to other
+	 * users: a 0600 ring leaves the microphone silent. Memory safety does not
+	 * rest on the mode: both sides work from the geometry captured once in a
+	 * vmic_shm_view and refuse out-of-range counters (#6489). Still never use
+	 * a segment another user created. */
+	int fd = shm_open(VMIC_SHM_NAME, O_RDWR | O_CREAT | O_EXCL, 0666);
+	if (fd < 0 && errno == EEXIST) {
+		fd = shm_open(VMIC_SHM_NAME, O_RDWR, 0);
+		if (fd >= 0) {
+			struct stat existing;
+			if (fstat(fd, &existing) != 0 || existing.st_uid != getuid()) {
+				blog(LOG_WARNING,
+				     "Virtual camera audio: refusing shared memory owned by another user, video only");
+				close(fd);
+				return;
+			}
+			if (existing.st_size != 0 && (size_t)existing.st_size < size) {
+				/* macOS sizes a segment only once: replace one too small. */
+				close(fd);
+				shm_unlink(VMIC_SHM_NAME);
+				fd = shm_open(VMIC_SHM_NAME, O_RDWR | O_CREAT | O_EXCL, 0666);
+			}
+		}
+	}
 	if (fd < 0) {
 		blog(LOG_WARNING, "Virtual camera audio: shm_open failed (%d), video only", errno);
 		return;
 	}
+	/* shm_open applies the umask; the driver needs read and write. */
 	fchmod(fd, 0666);
 	/* macOS sizes a segment only once, when it is new. */
 	struct stat st;
 	if (fstat(fd, &st) == 0 && st.st_size == 0) {
 		ftruncate(fd, (off_t)size);
 	}
-	if (fstat(fd, &st) != 0 || (size_t)st.st_size < size) {
-		blog(LOG_WARNING, "Virtual camera audio: cannot size the ring (%d), video only", errno);
+	if (fstat(fd, &st) != 0 || st.st_uid != getuid() || (size_t)st.st_size < size) {
+		blog(LOG_WARNING, "Virtual camera audio: foreign or undersized ring (%d), video only", errno);
 		close(fd);
 		return;
 	}
@@ -142,6 +175,13 @@ static void vmic_start(struct virtualcam_data *vcam)
 	vcam->mic = (struct vmic_shm *)map;
 	vcam->mic_size = size;
 	vmic_shm_init(vcam->mic, VMIC_RATE, VMIC_CHANNELS, VMIC_RATE);
+	vmic_shm_set_period(vcam->mic, vcam->audio_period_frames);
+	if (!vmic_shm_attach_view(vcam->mic, size, VMIC_CHANNELS, &vcam->mic_view)) {
+		munmap(vcam->mic, vcam->mic_size);
+		vcam->mic = NULL;
+		vcam->mic_size = 0;
+		return;
+	}
 
 	struct audio_convert_info aci = {};
 	aci.samples_per_sec = VMIC_RATE;
@@ -158,6 +198,7 @@ static void vmic_stop(struct virtualcam_data *vcam)
 		munmap(vcam->mic, vcam->mic_size);
 	}
 	vcam->mic = NULL;
+	memset(&vcam->mic_view, 0, sizeof(vcam->mic_view));
 	vcam->mic_size = 0;
 }
 
@@ -165,6 +206,8 @@ static void virtualcam_audio_proc(void *data, calldata_t *cd)
 {
 	struct virtualcam_data *vcam = (struct virtualcam_data *)data;
 	calldata_set_bool(cd, "active", vcam->mic != NULL);
+	calldata_set_string(cd, "backend",
+			    vcam->audio_period_frames == VMIC_SHM_PERIOD_LEGACY ? "coreaudio_512" : "coreaudio_128");
 }
 
 @interface SystemExtensionActivationDelegate : NSObject <OSSystemExtensionRequestDelegate> {
@@ -393,8 +436,9 @@ static void *virtualcam_output_create(obs_data_t *settings, obs_output_t *output
 	/* The frontend asks after start whether audio runs, to tell the user
 	 * when the camera fell back to video only (#3182). */
 	if (output) {
-		proc_handler_add(obs_output_get_proc_handler(output), "void virtualcam_audio(out bool active)",
-				 virtualcam_audio_proc, vcam);
+		proc_handler_add(obs_output_get_proc_handler(output),
+				 "void virtualcam_audio(out bool active, out string backend)", virtualcam_audio_proc,
+				 vcam);
 	}
 
 	if (cmio_extension_supported()) {
@@ -417,6 +461,7 @@ static void virtualcam_output_destroy(void *data)
 		vcam->machServer = nil;
 	}
 	vmic_stop(vcam);
+	bfree(vcam->audio_backend);
 
 	bfree(vcam);
 }
@@ -627,7 +672,8 @@ static void virtualcam_output_raw_audio(void *data, struct audio_data *frames)
 {
 	struct virtualcam_data *vcam = (struct virtualcam_data *)data;
 	if (vcam->mic) {
-		vmic_shm_write(vcam->mic, (const float *)frames->data[0], frames->frames, mach_absolute_time());
+		vmic_shm_write_view(&vcam->mic_view, (const float *)frames->data[0], frames->frames, VMIC_CHANNELS,
+				    mach_absolute_time());
 	}
 }
 
@@ -715,6 +761,18 @@ static void virtualcam_output_raw_video(void *data, struct video_data *frame)
 	CVPixelBufferRelease(frameRef);
 }
 
+static obs_properties_t *virtualcam_output_properties(void *data)
+{
+	UNUSED_PARAMETER(data);
+	obs_properties_t *props = obs_properties_create();
+	obs_property_t *b = obs_properties_add_list(props, "audio_backend", "Audio Backend", OBS_COMBO_TYPE_LIST,
+						    OBS_COMBO_FORMAT_STRING);
+	obs_property_list_add_string(b, "Auto (CoreAudio HAL 128f)", "auto");
+	obs_property_list_add_string(b, "CoreAudio HAL (Low-Latency 128f)", "coreaudio_128");
+	obs_property_list_add_string(b, "CoreAudio HAL (Legacy 512f)", "coreaudio_512");
+	return props;
+}
+
 struct obs_output_info virtualcam_output_info = {
 	.id = "virtualcam_output",
 	.flags = OBS_OUTPUT_AV,
@@ -726,6 +784,7 @@ struct obs_output_info virtualcam_output_info = {
 	.raw_video = virtualcam_output_raw_video,
 	.raw_audio = virtualcam_output_raw_audio,
 	.update = virtualcam_output_update,
+	.get_properties = virtualcam_output_properties,
 };
 
 bool obs_module_load(void)

@@ -231,12 +231,10 @@ The org-wide rules, commands and the definition of Ready are in
 
 ## 5. Filing issues
 
-- **Security bugs:** apply the tiers in
-  [SECURITY.md](../../SECURITY.md) ("Two tiers"). A high-risk one (a remote
-  party can reach it, or it leaks credentials) is not an issue: don't file,
-  claim or push it; report it privately and work on the private fork the
-  maintainers open on the advisory. If unsure, report privately. A low-risk
-  one is a normal public bug and may carry the `security` label.
+- **Security bugs:** apply [SECURITY.md](../../SECURITY.md) ("Two tiers").
+  Only an anonymous remote exploit (no prior privileged access) is reported
+  privately. Everything else is a normal public bug, may carry the
+  `security` label, and is filed, claimed and fixed in public.
 - **Bug:** use the bug template. Title `bug: <component>: <symptom>`; for a
   security bug, name the class in the symptom (`bug: obs-ffmpeg:
   use-after-free on seek`). Include file:line, a short excerpt, the class

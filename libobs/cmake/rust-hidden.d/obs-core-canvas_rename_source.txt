@@ -1,0 +1,3 @@
+# obs-canvas-rename-source.c (#6593): obs_canvas_rename_source() is internal
+# (obs-internal.h), called by obs_source_set_name for a public source.
+obs_canvas_rename_source

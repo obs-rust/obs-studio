@@ -155,7 +155,14 @@ bool obs_transition_start(obs_source_t *transition, enum obs_transition_mode mod
 	}
 
 	if (transition_active(transition)) {
-		obs_transition_set(transition, transition->transition_sources[1]);
+		/* Read slot B and take a reference under the lock: another thread
+		 * can replace the slots once it is released, and drop the source's
+		 * last reference while obs_transition_set() walks it (#6510). */
+		lock_transition(transition);
+		obs_source_t *source_b = obs_source_get_ref(transition->transition_sources[1]);
+		unlock_transition(transition);
+		obs_transition_set(transition, source_b);
+		obs_source_release(source_b);
 	}
 
 	lock_transition(transition);

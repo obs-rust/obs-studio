@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_audio_backend_info": {
+      "sources": [
+        "frontend/tests/test_audio_backend_info.cpp"
+      ],
+      "requires": "HAVE_FRONTEND_PLAIN_TEST_OWNER",
+      "watch_inputs": [
+        "frontend/utility/AudioBackendPolicy.hpp"
+      ]
+    }
+  },
+  "tests": {
+    "test_audio_backend_info": {
+      "target": "test_audio_backend_info",
+      "command": [
+        "${target}"
+      ],
+      "requires": "HAVE_FRONTEND_PLAIN_TEST_OWNER"
+    }
+  }
+}

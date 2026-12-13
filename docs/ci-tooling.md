@@ -2019,7 +2019,7 @@ Compression policy comes from setup-soldr's `zstd-level` input (default
 `auto`), then `SETUP_SOLDR_ZSTD_LEVEL`, then a pre-set `ZSTD_CLEVEL`, then
 its runner-aware default, adopted from merged
 [forge-ci/setup-soldr#677](https://github.com/forge-ci/setup-soldr/pull/677)
-(`9c2ae3f77c49e12dba1e9b6d22692ba38496473e`).
+(`9c2ae3f77c49e12dba1e9b6d22692ba38496473e`; the workflows now run `301830f8`, which preserves that behaviour).
 
 The Tier 2 pack runs after setup-soldr and uses `tar --zstd` with no explicit
 level or thread count. Its zstd child inherits `ZSTD_CLEVEL` and

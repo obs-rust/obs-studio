@@ -631,3 +631,39 @@ fn many_signals_resolve_through_the_index() {
         AddResult::Exists(_)
     ));
 }
+
+/// #6576: the handler counts its live connections, so an emit with none
+/// returns before any lookup. Marked entries count until the sweep.
+#[test]
+fn connections_track_connect_disconnect_and_sweep() {
+    let h = handler_with("void a()");
+    assert_eq!(h.connections(), 0);
+    assert!(h.connect(b"a", key(ON_SIGNAL, 1), false));
+    assert!(h.connect(b"a", key(ON_SIGNAL, 2), true));
+    assert_eq!(h.connections(), 2);
+    h.connect_global(key(ON_GLOBAL, 3));
+    assert_eq!(h.connections(), 3);
+    h.disconnect_global(key(ON_GLOBAL, 3));
+    assert!(!h.disconnect(b"a", key(ON_SIGNAL, 1)));
+    assert_eq!(h.connections(), 1);
+    // Disconnect while signalling only marks; the pass end sweeps it.
+    let mut during = usize::MAX;
+    let last = h.signal(
+        b"a",
+        |k| {
+            assert!(!h.disconnect(b"a", k));
+            during = h.connections();
+        },
+        |_| {},
+    );
+    assert_eq!(during, 1);
+    assert_eq!(h.connections(), 0);
+    // The keep_ref reference the sweep gave back was not the last one.
+    assert!(!last);
+    assert_eq!(h.refs(), 1);
+    // Unknown signals and a duplicate connect add nothing.
+    assert!(!h.connect(b"missing", key(ON_SIGNAL, 4), false));
+    assert!(h.connect(b"a", key(ON_SIGNAL, 5), false));
+    assert!(h.connect(b"a", key(ON_SIGNAL, 5), false));
+    assert_eq!(h.connections(), 1);
+}

@@ -1,0 +1,4 @@
+# obs_encoder_profiler_enum() and obs_output_profiler_enum(): the source
+# profiler's list walks (obs-internal.h); not EXPORT in C.
+obs_encoder_profiler_enum
+obs_output_profiler_enum

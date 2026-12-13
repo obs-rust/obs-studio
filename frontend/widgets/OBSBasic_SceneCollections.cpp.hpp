@@ -932,6 +932,7 @@ void OBSBasic::Save(SceneCollection &collection)
 		obs_data_set_bool(obj, "audio", vcamConfig.audio.enabled);
 		obs_data_set_int(obj, "audio_track", vcamConfig.audio.track);
 		obs_data_set_string(obj, "audio_device", vcamConfig.audio.device.c_str());
+		obs_data_set_string(obj, "audio_backend", VCamAudioBackendFromSaved(vcamConfig.audio.backend).c_str());
 
 		obs_data_set_obj(saveData, "virtual-camera", obj);
 	}
@@ -1442,6 +1443,7 @@ retryScene:
 		vcamConfig.audio.enabled = !obs_data_has_user_value(obj, "audio") || obs_data_get_bool(obj, "audio");
 		vcamConfig.audio.track = VCamAudioTrackFromSaved(obs_data_get_int(obj, "audio_track"));
 		vcamConfig.audio.device = obs_data_get_string(obj, "audio_device");
+		vcamConfig.audio.backend = VCamAudioBackendFromSaved(obs_data_get_string(obj, "audio_backend"));
 	}
 
 	if (!collectionSize.isZero()) {

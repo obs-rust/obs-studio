@@ -243,5 +243,44 @@ class ModuleTests(unittest.TestCase):
         self.assertEqual(first_line, '#!/usr/bin/env -S uv run --no-project --script')
 
 
+class RumbleServiceTests(unittest.TestCase):
+    """Rumble ships as a built-in service (#6556); upstream declined it."""
+
+    def test_rumble_is_a_built_in_service(self) -> None:
+        services = json.loads((SERVICES / 'services.json').read_text(encoding='utf-8'))['services']
+        rumble = [s for s in services if s['name'] == 'Rumble']
+        self.assertEqual(len(rumble), 1, 'services.json must list Rumble exactly once')
+        entry = rumble[0]
+        self.assertEqual(
+            [server['url'] for server in entry['servers']], ['rtmp://rtmp.rumble.com/live']
+        )
+        self.assertEqual(entry['stream_key_link'], 'https://rumble.com/account/static-stream-key')
+        self.assertEqual(entry['supported video codecs'], ['h264'])
+        recommended = entry['recommended']
+        self.assertEqual(recommended['keyint'], 2)
+        self.assertEqual(recommended['max video bitrate'], 8000)
+        self.assertEqual(recommended['max audio bitrate'], 128)
+        self.assertEqual(recommended['max fps'], 60)
+        self.assertEqual(recommended['supported resolutions'], ['1920x1080', '1280x720'])
+
+
+class ReadmeServicesTableTests(unittest.TestCase):
+    """README's services table matches services.json and the RTMPS upgrades."""
+
+    def test_readme_table_is_current(self) -> None:
+        result = subprocess.run(
+            ['uv', 'run', '--no-project', '--script', str(ROOT / 'ci' / 'services_table.py'), '--check'],
+            capture_output=True, text=True, check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_rumble_is_flagged_plain_text(self) -> None:
+        readme = (ROOT / 'README.md').read_text(encoding='utf-8')
+        row = next(line for line in readme.splitlines() if line.startswith('| Rumble |'))
+        self.assertIn('🔴 ⚠️ **Plain-text RTMP**', row)
+        twitch = next(line for line in readme.splitlines() if line.startswith('| Twitch |'))
+        self.assertIn('🟢 **Encrypted**', twitch)
+
+
 if __name__ == '__main__':
     unittest.main()

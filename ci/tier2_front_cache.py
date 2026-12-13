@@ -28,6 +28,9 @@ SHA256 = 'd553fac006ed93a37342cee9228cf4e13dd66690fa1a8075c54c7bace9b72ae6'
 URL = f'https://github.com/ccache/ccache/releases/download/v{VERSION}/{NAME}.tar.xz'
 ATTEMPTS = 4
 BACKOFF_SECONDS = 0.5
+# Allow ccache to cache precompiled-header consumers instead of treating ~1,500
+# PCH compiles per Tier 2 build as uncacheable (#6579).
+CCACHE_CONF = "sloppiness = pch_defines,time_macros,include_file_mtime\npch_external_checksum = true\n"
 
 
 def download_with_retry(url: str, destination: Path) -> None:
@@ -87,7 +90,7 @@ def main(command: list[str]) -> int:
         # Job-local defaults only: do not inherit a user's relaxed cache policy
         # or redirects through a global config file/remote storage.
         config = work / 'ccache.conf'
-        config.write_text('')
+        config.write_text(CCACHE_CONF)
         for key in list(env):
             if key.startswith('CCACHE_') and key not in ('CCACHE_DIR', 'CCACHE_MAXSIZE', 'CCACHE_PREFIX'):
                 del env[key]

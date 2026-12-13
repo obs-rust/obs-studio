@@ -100,7 +100,7 @@ function Get-Exports($dll) {
 
 $build = 'build_rust'
 Write-Host '== configure (libobs and libobs-c-reference)'
-cmake --preset windows-ci-x64 -B $build `
+cmake --preset windows-ci-x64 -B $build -DOBS_RELWITHDEBINFO_IPO=OFF `
   -DENABLE_UNIT_TESTS=ON -DOBS_BUILD_C_REFERENCE=ON -DOBS_LIBOBS_BACKEND=HYBRID `
   -DOBS_BUILD_NATIVE_TIER2=ON `
   -DENABLE_FRONTEND=OFF -DENABLE_SCRIPTING=OFF -DENABLE_BROWSER=OFF `

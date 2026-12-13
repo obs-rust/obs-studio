@@ -1,6 +1,7 @@
 {
   "sources": [
     "test/cmocka/audio-info-queries-link-support.c",
+    "test/cmocka/audio-monitoring-dedup-link-support.c",
     "test/cmocka/base-blog-link-support.c",
     "test/cmocka/base-blogva-link-support.c",
     "test/cmocka/base-crash-link-support.c",
@@ -25,6 +26,8 @@
     "test/cmocka/get-main-texture-link-support.c",
     "test/cmocka/get-video-frame-counts-link-support.c",
     "test/cmocka/get-video-link-support.c",
+    "test/cmocka/gpu-encode-start-stop-link-support.c",
+    "test/cmocka/gpu-owner-link-support.c",
     "test/cmocka/graphics-device-dispatch-link-support.c",
     "test/cmocka/graphics-device-queries-link-support.c",
     "test/cmocka/graphics-image-convert-link-support.c",
@@ -52,6 +55,7 @@
     "test/cmocka/output-interleave-name-link-support.c",
     "test/cmocka/output-starting-queries-link-support.c",
     "test/cmocka/profiler-variadic-link-support.c",
+    "test/cmocka/raw-video-start-stop-link-support.c",
     "test/cmocka/render-canvas-texture-link-support.c",
     "test/cmocka/save-sources-link-support.c",
     "test/cmocka/sceneitem-addref-link-support.c",
@@ -74,6 +78,7 @@
     "test/cmocka/vertexbuffer-destroy-link-support.c",
     "test/cmocka/video-active-link-support.c",
     "test/cmocka/video-info-query-link-support.c",
+    "test/cmocka/video-mix-info-link-support.c",
     "test/cmocka/video-scaler-ffmpeg-link-support.c",
     "test/cmocka/video-stats-queries-link-support.c"
   ],

@@ -9,8 +9,9 @@
 //! `process_media_actions()`, `obs_source_deferred_update()`,
 //! `gs_texrender_reset()`, the show, hide, activate and deactivate steps and
 //! the plugin's `video_tick`) are one access each through the adapters of
-//! `obs-source-video-tick-entry-fields.c.h`. The counts are the C's `long`,
-//! widened to `i64`.
+//! `obs-source-video-tick-entry-fields.c.h`, and so are the filter lock and
+//! the filter references the walk takes and drops (#6497). The counts are
+//! the C's `long`, widened to `i64`.
 //!
 //! No intentional differences from C.
 
@@ -41,7 +42,13 @@ unsafe extern "C" {
     fn obs_source_video_tick_entry_deactivate(source: *mut c_void);
     fn obs_source_video_tick_entry_set_active(source: *mut c_void, active: bool);
     fn obs_source_video_tick_entry_filter_count(source: *const c_void) -> usize;
-    fn obs_source_video_tick_entry_filter(source: *const c_void, index: usize) -> *mut c_void;
+    fn obs_source_video_tick_entry_lock_filters(source: *mut c_void);
+    fn obs_source_video_tick_entry_unlock_filters(source: *mut c_void);
+    fn obs_source_video_tick_entry_filter_get_ref(
+        source: *const c_void,
+        index: usize,
+    ) -> *mut c_void;
+    fn obs_source_video_tick_entry_release_filter(filter: *mut c_void);
     fn obs_source_video_tick_entry_has_data(source: *const c_void) -> bool;
     fn obs_source_video_tick_entry_has_video_tick(source: *const c_void) -> bool;
     fn obs_source_video_tick_entry_call_video_tick(source: *mut c_void, seconds: f32);
@@ -170,15 +177,27 @@ impl Host for Libobs {
         // SAFETY: a live source.
         unsafe { obs_source_video_tick_entry_set_active(source.ptr(), active) }
     }
+    fn lock_filters(&self, source: Source) {
+        // SAFETY: a live source; the core unlocks it before any step.
+        unsafe { obs_source_video_tick_entry_lock_filters(source.ptr()) }
+    }
+    fn unlock_filters(&self, source: Source) {
+        // SAFETY: a live source whose filter lock this thread holds.
+        unsafe { obs_source_video_tick_entry_unlock_filters(source.ptr()) }
+    }
     fn filter_count(&self, source: Source) -> usize {
         // SAFETY: a live source.
         unsafe { obs_source_video_tick_entry_filter_count(source.ptr()) }
     }
-    fn filter(&self, source: Source, index: usize) -> Source {
-        // SAFETY: a live source, `index` below the count read before; the
-        // filter list holds no NULL.
-        let filter = unsafe { obs_source_video_tick_entry_filter(source.ptr(), index) };
-        Source(NonNull::new(filter).unwrap_or(NonNull::dangling()))
+    fn filter_get_ref(&self, source: Source, index: usize) -> Option<Source> {
+        // SAFETY: a live source, its filter lock held and `index` below the
+        // count read in it; the filter list holds no NULL.
+        let filter = unsafe { obs_source_video_tick_entry_filter_get_ref(source.ptr(), index) };
+        NonNull::new(filter).map(Source)
+    }
+    fn release_filter(&self, filter: Source) {
+        // SAFETY: a reference filter_get_ref took, released once.
+        unsafe { obs_source_video_tick_entry_release_filter(filter.ptr()) }
     }
     fn has_data(&self, source: Source) -> bool {
         // SAFETY: a live source.

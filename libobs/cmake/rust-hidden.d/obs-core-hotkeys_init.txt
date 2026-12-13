@@ -1,0 +1,6 @@
+# obs-core-hotkeys-init.c: obs_init() starts the core's hotkeys and
+# obs_shutdown() stops and frees them inside libobs; declared in
+# obs-internal.h without EXPORT, so the shims stay hidden.
+obs_free_hotkeys
+obs_init_hotkeys
+stop_hotkeys

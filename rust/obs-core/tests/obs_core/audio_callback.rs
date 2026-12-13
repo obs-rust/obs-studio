@@ -1334,3 +1334,27 @@ fn the_profiler_counts_the_buffered_audio_after_each_discard() {
     let queued = m.counted.iter().filter(|c| c.starts_with("queue ")).count();
     assert_eq!(queued, discards, "{:?}", m.counted);
 }
+
+/// #6569: the render-order index answers `da_find()` (first index, or
+/// absent) while in step, and declines when the order changed behind it.
+#[test]
+fn render_order_index_matches_linear_find() {
+    use obs_core::audio_callback::RenderOrderIndex;
+    let mut idx = RenderOrderIndex::<usize>::default();
+    let mut order: Vec<usize> = Vec::new();
+    for s in [7usize, 3, 9, 3, 1] {
+        idx.push(s);
+        order.push(s);
+        for probe in 0..12 {
+            let linear = order.iter().position(|&x| x == probe);
+            assert_eq!(idx.find(probe, order.len()), Some(linear), "probe {probe}");
+        }
+    }
+    // Out of step: the order grew without the index.
+    assert_eq!(idx.find(7, order.len() + 1), None);
+    idx.clear();
+    order.clear();
+    assert_eq!(idx.find(7, 0), Some(None));
+    idx.push(5);
+    assert_eq!(idx.find(5, 1), Some(Some(0)));
+}

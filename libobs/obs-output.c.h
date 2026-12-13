@@ -112,19 +112,6 @@ static inline bool log_flag_service(const struct obs_output *output, const char 
 	return ret;
 }
 
-const struct obs_output_info *find_output(const char *id)
-{
-	if (!id)
-		return NULL;
-
-	size_t i;
-	for (i = 0; i < obs->output_types.num; i++)
-		if (strcmp(obs->output_types.array[i].id, id) == 0)
-			return obs->output_types.array + i;
-
-	return NULL;
-}
-
 static inline void clear_raw_audio_buffers(obs_output_t *output)
 {
 	for (size_t i = 0; i < MAX_AUDIO_MIXES; i++) {
@@ -156,32 +143,6 @@ static void destroy_caption_track(struct caption_track_data **ctrack_ptr)
 	deque_free(&ctrack->caption_data);
 	bfree(ctrack);
 	*ctrack_ptr = NULL;
-}
-
-/* The source profiler's walk of the output list (#6057): under
- * outputs_mutex, without a reference. obs_output_destroy() takes an output
- * off the list (obs_context_data_remove()) before its plugin's destroy, so
- * every output seen here is whole. Each read puts the slowest call back to
- * 0. */
-void obs_output_profiler_enum(void (*cb)(void *param, const struct obs_output_profiler_info *info), void *param)
-{
-	pthread_mutex_lock(&obs->data.outputs_mutex);
-	/* context is an output's first member: next points at the next output */
-	for (struct obs_output *output = obs->data.first_output; output;
-	     output = (struct obs_output *)output->context.next) {
-		const obs_module_t *owner = obs_context_owner(&output->context);
-		const struct obs_output_profiler_info info = {
-			.serial = output->profiler_serial,
-			.name = output->context.name,
-			.plugin = owner ? owner->mod_name : NULL,
-			.encoded = (output->info.flags & OBS_OUTPUT_ENCODED) != 0,
-			.ns = (uint32_t)os_atomic_load_long(&output->profiler.ns),
-			.calls = (uint32_t)os_atomic_load_long(&output->profiler.calls),
-			.max_ns = (uint32_t)os_atomic_exchange_long(&output->profiler.max_ns, 0),
-		};
-		cb(param, &info);
-	}
-	pthread_mutex_unlock(&obs->data.outputs_mutex);
 }
 
 struct obs_output_delay_fields obs_output_delay_fields(const obs_output_t *output)
@@ -347,32 +308,6 @@ _Static_assert(OBS_OUTPUT_PAUSE_CAN_PAUSE == OBS_OUTPUT_CAN_PAUSE, "OBS_OUTPUT_C
 _Static_assert(OBS_OUTPUT_PAUSE_MAX_VIDEO_ENCODERS == MAX_OUTPUT_VIDEO_ENCODERS, "MAX_OUTPUT_VIDEO_ENCODERS");
 _Static_assert(OBS_OUTPUT_PAUSE_MAX_AUDIO_ENCODERS == MAX_OUTPUT_AUDIO_ENCODERS, "MAX_OUTPUT_AUDIO_ENCODERS");
 
-static inline void end_pause(struct pause_data *pause, uint64_t ts)
-{
-	if (!obs_output_pause_ended(pause->ts_end)) {
-		pause->ts_end = ts;
-		pause->ts_offset = obs_output_pause_offset(pause->ts_offset, pause->ts_start, pause->ts_end);
-	}
-}
-
-static inline uint64_t get_closest_v_ts(struct pause_data *pause)
-{
-	uint64_t interval = obs->video.video_frame_interval_ns;
-	uint64_t ts = os_gettime_ns();
-
-	return obs_output_pause_closest_ts(pause->last_video_ts, interval, ts);
-}
-
-static inline bool pause_can_start(struct pause_data *pause)
-{
-	return !obs_output_pause_started(pause->ts_start) && !obs_output_pause_ended(pause->ts_end);
-}
-
-static inline bool pause_can_stop(struct pause_data *pause)
-{
-	return obs_output_pause_started(pause->ts_start) && !obs_output_pause_ended(pause->ts_end);
-}
-
 /* The flags, limits and encoder types obs-output-slots.h copies. */
 _Static_assert(OBS_OUTPUT_SLOTS_MULTI_TRACK_AUDIO == OBS_OUTPUT_MULTI_TRACK_AUDIO, "OBS_OUTPUT_MULTI_TRACK_AUDIO");
 _Static_assert(OBS_OUTPUT_SLOTS_MULTI_TRACK_VIDEO == OBS_OUTPUT_MULTI_TRACK_VIDEO, "OBS_OUTPUT_MULTI_TRACK_VIDEO");
@@ -408,137 +343,6 @@ static bool get_first_video_encoder_index(const struct obs_output *output, size_
 	}
 
 	return obs_output_slots_first_video(occupied, index);
-}
-
-static bool obs_encoded_output_pause(obs_output_t *output, bool pause)
-{
-	obs_encoder_t *venc[MAX_OUTPUT_VIDEO_ENCODERS];
-	obs_encoder_t *aenc[MAX_OUTPUT_AUDIO_ENCODERS];
-	uintptr_t venc_id[MAX_OUTPUT_VIDEO_ENCODERS];
-	uintptr_t aenc_id[MAX_OUTPUT_AUDIO_ENCODERS];
-	uint32_t vlock;
-	uint32_t alock;
-	uint64_t closest_v_ts;
-	bool success = false;
-
-	for (size_t i = 0; i < MAX_OUTPUT_VIDEO_ENCODERS; i++)
-		venc[i] = output->video_encoders[i];
-	for (size_t i = 0; i < MAX_OUTPUT_AUDIO_ENCODERS; i++)
-		aenc[i] = output->audio_encoders[i];
-
-	for (size_t i = 0; i < MAX_OUTPUT_VIDEO_ENCODERS; i++)
-		venc_id[i] = (uintptr_t)venc[i];
-	for (size_t i = 0; i < MAX_OUTPUT_AUDIO_ENCODERS; i++)
-		aenc_id[i] = (uintptr_t)aenc[i];
-	obs_output_pause_lock_set(venc_id, aenc_id, &vlock, &alock);
-
-	for (size_t i = 0; i < MAX_OUTPUT_VIDEO_ENCODERS; i++) {
-		if (vlock & ((uint32_t)1 << i)) {
-			pthread_mutex_lock(&venc[i]->pause.mutex);
-		}
-	}
-	for (size_t i = 0; i < MAX_OUTPUT_AUDIO_ENCODERS; i++) {
-		if (alock & ((uint32_t)1 << i)) {
-			pthread_mutex_lock(&aenc[i]->pause.mutex);
-		}
-	}
-
-	/* ---------------------------- */
-
-	size_t first_venc_index;
-	if (!get_first_video_encoder_index(output, &first_venc_index))
-		goto fail;
-
-	closest_v_ts = get_closest_v_ts(&venc[first_venc_index]->pause);
-
-	if (pause) {
-		for (size_t i = 0; i < MAX_OUTPUT_VIDEO_ENCODERS; i++) {
-			if ((vlock & ((uint32_t)1 << i)) && !pause_can_start(&venc[i]->pause)) {
-				goto fail;
-			}
-		}
-		for (size_t i = 0; i < MAX_OUTPUT_AUDIO_ENCODERS; i++) {
-			if ((alock & ((uint32_t)1 << i)) && !pause_can_start(&aenc[i]->pause)) {
-				goto fail;
-			}
-		}
-
-		for (size_t i = 0; i < MAX_OUTPUT_VIDEO_ENCODERS; i++) {
-			if (vlock & ((uint32_t)1 << i)) {
-				os_atomic_set_bool(&venc[i]->paused, true);
-				venc[i]->pause.ts_start = closest_v_ts;
-			}
-		}
-		for (size_t i = 0; i < MAX_OUTPUT_AUDIO_ENCODERS; i++) {
-			if (alock & ((uint32_t)1 << i)) {
-				os_atomic_set_bool(&aenc[i]->paused, true);
-				aenc[i]->pause.ts_start = closest_v_ts;
-			}
-		}
-	} else {
-		for (size_t i = 0; i < MAX_OUTPUT_VIDEO_ENCODERS; i++) {
-			if ((vlock & ((uint32_t)1 << i)) && !pause_can_stop(&venc[i]->pause)) {
-				goto fail;
-			}
-		}
-		for (size_t i = 0; i < MAX_OUTPUT_AUDIO_ENCODERS; i++) {
-			if ((alock & ((uint32_t)1 << i)) && !pause_can_stop(&aenc[i]->pause)) {
-				goto fail;
-			}
-		}
-
-		for (size_t i = 0; i < MAX_OUTPUT_VIDEO_ENCODERS; i++) {
-			if (vlock & ((uint32_t)1 << i)) {
-				os_atomic_set_bool(&venc[i]->paused, false);
-				end_pause(&venc[i]->pause, closest_v_ts);
-			}
-		}
-		for (size_t i = 0; i < MAX_OUTPUT_AUDIO_ENCODERS; i++) {
-			if (alock & ((uint32_t)1 << i)) {
-				os_atomic_set_bool(&aenc[i]->paused, false);
-				end_pause(&aenc[i]->pause, closest_v_ts);
-			}
-		}
-	}
-
-	/* ---------------------------- */
-
-	success = true;
-
-fail:
-	for (size_t i = MAX_OUTPUT_AUDIO_ENCODERS; i > 0; i--) {
-		if (alock & ((uint32_t)1 << (i - 1))) {
-			pthread_mutex_unlock(&aenc[i - 1]->pause.mutex);
-		}
-	}
-	for (size_t i = MAX_OUTPUT_VIDEO_ENCODERS; i > 0; i--) {
-		if (vlock & ((uint32_t)1 << (i - 1))) {
-			pthread_mutex_unlock(&venc[i - 1]->pause.mutex);
-		}
-	}
-
-	return success;
-}
-
-static bool obs_raw_output_pause(obs_output_t *output, bool pause)
-{
-	bool success;
-	uint64_t closest_v_ts;
-
-	pthread_mutex_lock(&output->pause.mutex);
-	closest_v_ts = get_closest_v_ts(&output->pause);
-	if (pause) {
-		success = pause_can_start(&output->pause);
-		if (success)
-			output->pause.ts_start = closest_v_ts;
-	} else {
-		success = pause_can_stop(&output->pause);
-		if (success)
-			end_pause(&output->pause, closest_v_ts);
-	}
-	pthread_mutex_unlock(&output->pause.mutex);
-
-	return success;
 }
 
 static inline size_t get_first_mixer(const obs_output_t *output)
@@ -863,7 +667,9 @@ static void default_raw_audio_callback(void *param, size_t mix_idx, struct audio
 
 	if (!prepare_audio(output, in, &out))
 		return;
-	if (audio_pause_check(&output->pause, &out, output->sample_rate))
+	/* the audio is already in the output's format: step by its bytes per
+	 * sample per plane, not by a float (#6502) */
+	if (audio_pause_check(&output->pause, &out, output->sample_rate, output->audio_size))
 		return;
 	if (obs_output_raw_audio_start_unset(output->audio_start_ts)) {
 		output->audio_start_ts = out.timestamp;
@@ -1321,13 +1127,31 @@ static void *shutdown_unstarted_encoders_thread(void *data)
 _Static_assert(OBS_OUTPUT_RECONNECT_SUCCESS == OBS_OUTPUT_SUCCESS, "OBS_OUTPUT_SUCCESS");
 _Static_assert(OBS_OUTPUT_RECONNECT_DISCONNECTED == OBS_OUTPUT_DISCONNECTED, "OBS_OUTPUT_DISCONNECTED");
 
+/* The capture the failure ended still ends on its own thread, which stops
+ * the encoders and deactivates the service; the output counts as active
+ * until that thread returns, so obs_output_can_begin_data_capture() refuses
+ * the output's start before then, and nothing would try again: the output
+ * stayed reconnecting for good when its encoders took longer to stop than
+ * the retry delay (upstream obs-studio#14326). Wait for it, a step at a time
+ * so that a stop (which signals the event, then joins this thread) is not
+ * held up. False when the output is stopped meanwhile. */
+static bool reconnect_wait_capture_end(struct obs_output *output)
+{
+	while (data_capture_ending(output)) {
+		if (os_event_timedwait(output->reconnect_stop_event, 10) != ETIMEDOUT)
+			return false;
+	}
+	return true;
+}
+
 static void *reconnect_thread(void *param)
 {
 	struct obs_output *output = param;
 
 	output->reconnect_thread_active = true;
 
-	if (os_event_timedwait(output->reconnect_stop_event, output->reconnect_retry_cur_msec) == ETIMEDOUT)
+	if (os_event_timedwait(output->reconnect_stop_event, output->reconnect_retry_cur_msec) == ETIMEDOUT &&
+	    reconnect_wait_capture_end(output))
 		obs_output_actual_start(output);
 
 	if (os_event_try(output->reconnect_stop_event) == EAGAIN)

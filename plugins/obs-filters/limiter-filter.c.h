@@ -44,6 +44,7 @@ struct limiter_data {
 	size_t envelope_buf_len;
 
 	float threshold;
+	float below_threshold;
 	float attack_gain;
 	float release_gain;
 	float output_gain;
@@ -85,6 +86,7 @@ static void limiter_update(void *data, obs_data_t *s)
 	const float output_gain_db = 0;
 
 	cd->threshold = (float)obs_data_get_double(s, S_FILTER_THRESHOLD);
+	cd->below_threshold = db_to_mul(cd->threshold) * 0.9999f;
 
 	cd->attack_gain = limiter_gain_coefficient(sample_rate, attack_time_ms / MS_IN_S_F);
 	cd->release_gain = limiter_gain_coefficient(sample_rate, release_time_ms / MS_IN_S_F);
@@ -115,7 +117,7 @@ static void limiter_destroy(void *data)
 	bfree(cd);
 }
 
-static void limiter_analyze_envelope(struct limiter_data *cd, float **samples, const uint32_t num_samples)
+static float limiter_analyze_envelope(struct limiter_data *cd, float **samples, const uint32_t num_samples)
 {
 	if (cd->envelope_buf_len < num_samples) {
 		limiter_resize_env_buffer(cd, num_samples);
@@ -123,6 +125,7 @@ static void limiter_analyze_envelope(struct limiter_data *cd, float **samples, c
 
 	const float attack_gain = cd->attack_gain;
 	const float release_gain = cd->release_gain;
+	float max_env = 0.0f;
 
 	memset(cd->envelope_buf, 0, num_samples * sizeof(cd->envelope_buf[0]));
 	for (size_t chan = 0; chan < cd->num_channels; ++chan) {
@@ -138,10 +141,13 @@ static void limiter_analyze_envelope(struct limiter_data *cd, float **samples, c
 			} else {
 				env = env_in + release_gain * (env - env_in);
 			}
-			envelope_buf[i] = fmaxf(envelope_buf[i], env);
+			const float merged = fmaxf(envelope_buf[i], env);
+			envelope_buf[i] = merged;
+			max_env = fmaxf(max_env, merged);
 		}
 	}
 	cd->envelope = cd->envelope_buf[num_samples - 1];
+	return max_env;
 }
 
 static inline void limiter_process_compression(const struct limiter_data *cd, float **samples, uint32_t num_samples)
@@ -175,7 +181,11 @@ static struct obs_audio_data *limiter_filter_audio(void *data, struct obs_audio_
 		return audio;
 
 	float **samples = (float **)audio->data;
-	limiter_analyze_envelope(cd, samples, num_samples);
+	const float max_env = limiter_analyze_envelope(cd, samples, num_samples);
+	/* Every sample stays strictly below threshold with unity output gain:
+	 * scaling by 1.0f is a bit-exact no-op (#6571). */
+	if (max_env < cd->below_threshold && cd->output_gain == 1.0f)
+		return audio;
 	limiter_process_compression(cd, samples, num_samples);
 	return audio;
 }

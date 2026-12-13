@@ -355,6 +355,7 @@ test_nix_x11_keys_steps
 test_no_core_getters
 test_nsgif_decode
 test_nsgif_decode_rust
+test_nvenc_output_delay
 test_nvenc_override
 test_object_id
 test_object_queries
@@ -385,6 +386,7 @@ test_obs_scripting_python_import_host_macos
 test_obs_scripting_python_import_host_windows
 test_os_path
 test_output_begin_steps
+test_output_bframe_stop
 test_output_can_pause
 test_output_caption_append
 test_output_caption_queue

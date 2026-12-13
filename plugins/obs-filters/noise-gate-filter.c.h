@@ -118,35 +118,49 @@ static struct obs_audio_data *noise_gate_filter_audio(void *data, struct obs_aud
 	const float decay_rate = ng->decay_rate;
 	const float hold_time = ng->hold_time;
 	const size_t channels = ng->channels;
+	if (channels == 0 || audio->frames == 0)
+		return audio;
+
+	bool is_open = ng->is_open;
+	float attenuation = ng->attenuation;
+	float level = ng->level;
+	float held_time = ng->held_time;
 
 	for (size_t i = 0; i < audio->frames; i++) {
 		float cur_level = fabsf(adata[0][i]);
-		for (size_t j = 0; j < channels; j++) {
+		for (size_t j = 1; j < channels; j++) {
 			cur_level = fmaxf(cur_level, fabsf(adata[j][i]));
 		}
 
-		if (cur_level > open_threshold && !ng->is_open) {
-			ng->is_open = true;
+		if (cur_level > open_threshold && !is_open) {
+			is_open = true;
 		}
-		if (ng->level < close_threshold && ng->is_open) {
-			ng->held_time = 0.0f;
-			ng->is_open = false;
+		if (level < close_threshold && is_open) {
+			held_time = 0.0f;
+			is_open = false;
 		}
 
-		ng->level = fmaxf(ng->level, cur_level) - decay_rate;
+		level = fmaxf(level, cur_level) - decay_rate;
 
-		if (ng->is_open) {
-			ng->attenuation = fminf(1.0f, ng->attenuation + attack_rate);
+		if (is_open) {
+			attenuation = fminf(1.0f, attenuation + attack_rate);
 		} else {
-			ng->held_time += sample_rate_i;
-			if (ng->held_time > hold_time) {
-				ng->attenuation = fmaxf(0.0f, ng->attenuation - release_rate);
+			held_time += sample_rate_i;
+			if (held_time > hold_time) {
+				attenuation = fmaxf(0.0f, attenuation - release_rate);
 			}
 		}
 
-		for (size_t c = 0; c < channels; c++)
-			adata[c][i] *= ng->attenuation;
+		if (attenuation != 1.0f) {
+			for (size_t c = 0; c < channels; c++)
+				adata[c][i] *= attenuation;
+		}
 	}
+
+	ng->is_open = is_open;
+	ng->attenuation = attenuation;
+	ng->level = level;
+	ng->held_time = held_time;
 
 	return audio;
 }

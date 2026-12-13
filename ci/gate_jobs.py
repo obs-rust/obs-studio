@@ -48,6 +48,8 @@ EXEMPT_PREFIXES = ("CI Pre 🧹", "Cache Janitor 🧹", "CI Gate ✅")
 # momentary rate-limit without holding the gate's 30 s budget.
 ATTEMPTS = 3
 BACKOFF_SECONDS = 2.0
+SETTLE_ATTEMPTS = 6
+SETTLE_DELAY_SECONDS = 4.0
 SCOPE_JOB = "Build 🧱 / Event Data 🔎"
 
 
@@ -117,6 +119,53 @@ def run_jobs(
     raise JobListError(
         f"`{' '.join(argv)}` failed {attempts} times; gh said: {stderr or '<no stderr>'}"
     )
+
+
+def _needs_settle(jobs: list[dict], required: set[str]) -> bool:
+    """True when no job failed yet, but a required job is still settling in GitHub's REST API."""
+    if not required:
+        return False
+    if any(
+        j.get("status") == "completed"
+        and j.get("conclusion") in UNSUCCESSFUL
+        and not j["name"].startswith(EXEMPT_PREFIXES)
+        for j in jobs
+    ):
+        return False
+    by_name = {j["name"]: j for j in jobs}
+    for name in required:
+        record = by_name.get(name)
+        if record is None:
+            return True
+        if runnerless(record):
+            continue
+        if record.get("status") != "completed" or record.get("conclusion") is None:
+            return True
+    return False
+
+
+def settle_jobs(
+    expected: set[str] | None = None,
+    *,
+    require_scope: bool = False,
+    fetch: Callable[[], list[dict]] | None = None,
+    sleep: Callable[[float], None] | None = None,
+    attempts: int = SETTLE_ATTEMPTS,
+    delay: float = SETTLE_DELAY_SECONDS,
+) -> list[dict]:
+    """Poll briefly when an expected job still reports in_progress/conclusion=None (#6579)."""
+    required = set(expected or ())
+    if require_scope:
+        required.add(SCOPE_JOB)
+    get_jobs = fetch or run_jobs
+    wait = sleep or time.sleep
+    jobs = get_jobs()
+    for _ in range(1, max(1, attempts)):
+        if not _needs_settle(jobs, required):
+            return jobs
+        wait(delay)
+        jobs = get_jobs()
+    return jobs
 
 
 def data_selected(files) -> bool:
@@ -303,11 +352,6 @@ def queue_coverage() -> set[str]:
 
 def main() -> int:
     queue = os.environ.get("GITHUB_EVENT_NAME") == "merge_group"
-    try:
-        jobs = run_jobs()
-    except JobListError as error:
-        print(f"::error::CI Gate could not read this run's jobs: {error}")
-        return 1
     scope_failed = False
     expected = set()
     pr = os.environ.get("GITHUB_EVENT_NAME") == "pull_request"
@@ -320,6 +364,11 @@ def main() -> int:
                 f"::error::CI Gate could not resolve merge-group scope from GITHUB_EVENT_PATH and git diff: {error}"
             )
             scope_failed = True
+    try:
+        jobs = settle_jobs(expected, require_scope=queue or pr)
+    except JobListError as error:
+        print(f"::error::CI Gate could not read this run's jobs: {error}")
+        return 1
     bad = blocking(jobs, require_scope=queue or pr, expected=expected)
     for name in bad:
         record = next((j for j in jobs if j["name"] == name), {})

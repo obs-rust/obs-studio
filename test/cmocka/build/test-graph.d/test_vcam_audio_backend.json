@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_vcam_audio_backend": {
+      "sources": [
+        "frontend/tests/test_vcam_audio_backend.cpp"
+      ],
+      "requires": "HAVE_FRONTEND_PLAIN_TEST_OWNER",
+      "watch_inputs": [
+        "frontend/utility/VCamAudio.hpp"
+      ]
+    }
+  },
+  "tests": {
+    "test_vcam_audio_backend": {
+      "target": "test_vcam_audio_backend",
+      "command": [
+        "${target}"
+      ],
+      "requires": "HAVE_FRONTEND_PLAIN_TEST_OWNER"
+    }
+  }
+}

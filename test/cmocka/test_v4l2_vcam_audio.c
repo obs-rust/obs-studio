@@ -499,6 +499,7 @@ static void dialog_settings_choose_audio_and_track(void **state)
 	obs_data_set_int(settings, "audio_track", 9);
 	vmic_read_settings(&vcam, settings);
 	assert_int_equal(vcam.audio_mixer, 0);
+	bfree(vcam.audio_backend);
 	obs_data_release(settings);
 }
 

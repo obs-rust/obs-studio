@@ -57,35 +57,36 @@ LNX = '''    <g transform="scale(0.80) translate(0 -1.2)">
       <circle cx="3.4" cy="-1.6" r="2.2" fill="#1b1f23"/>
       <path d="M-2.5 3.4h5.0l-2.5 3.5z" fill="#1b1f23"/>
     </g>'''
-TPL = '''<svg xmlns="http://www.w3.org/2000/svg" width="{w:.0f}" height="{h}" role="img" aria-label="{aria}">
+TPL = '''<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}" role="img" aria-label="{aria}">
   <title>{aria}</title>
-  <defs>
-    <filter id="sh{tint}" x="-10%" y="-10%" width="120%" height="120%">
-      <feDropShadow dx="0" dy="1" stdDeviation="0" flood-color="#010101" flood-opacity=".30"/>
-    </filter>
-  </defs>
   <linearGradient id="g{tint}" x2="0" y2="100%">
     <stop offset="0" stop-color="#bbb" stop-opacity="{sheen}"/>
     <stop offset="1" stop-opacity="{sheen}"/>
   </linearGradient>
   <clipPath id="c{tint}">
-    <rect width="{w:.0f}" height="{h}" rx="{r}" fill="#fff"/>
+    <rect width="{w}" height="{h}" rx="{r}" fill="#fff"/>
   </clipPath>
   <g clip-path="url(#c{tint})">
     <rect width="{left}" height="{h}" fill="#555555"/>
-    <rect x="{left}" width="{w:.0f}" height="{h}" fill="{accent}"/>
-    <rect width="{w:.0f}" height="{h}" fill="url(#g{tint})"/>
+    <rect x="{left}" width="{w}" height="{h}" fill="{accent}"/>
+    <rect width="{w}" height="{h}" fill="url(#g{tint})"/>
   </g>
-  <g filter="url(#sh{tint})">
-  <text x="{left_half}" y="{ty}" font-family="Verdana, 'DejaVu Sans', Geneva, sans-serif"
-        font-size="11" font-weight="600" letter-spacing="1.0" fill="#ffffff"
-        text-anchor="middle">DOWNLOAD</text>
-  <g transform="translate({gx} {gy})">
+  <g>
+    <text x="{left_half}" y="{ty_sh}" font-family="Verdana, 'DejaVu Sans', Geneva, sans-serif"
+          font-size="11" font-weight="600" letter-spacing="1.0" fill="#010101" fill-opacity=".30"
+          text-anchor="middle">DOWNLOAD</text>
+    <text x="{left_half}" y="{ty}" font-family="Verdana, 'DejaVu Sans', Geneva, sans-serif"
+          font-size="11" font-weight="600" letter-spacing="1.0" fill="#ffffff"
+          text-anchor="middle">DOWNLOAD</text>
+    <g transform="translate({gx} {gy})">
 {glyph}
-  </g>
-  <text x="{tx}" y="{ty}" font-family="Verdana, 'DejaVu Sans', Geneva, sans-serif"
-        font-size="13" font-weight="700" letter-spacing="{tracking}" fill="#ffffff"
-        text-anchor="end" text-rendering="geometricPrecision">{label}</text>
+    </g>
+    <text x="{tx}" y="{ty_sh}" font-family="Verdana, 'DejaVu Sans', Geneva, sans-serif"
+          font-size="13" font-weight="700" letter-spacing="{tracking}" fill="#010101" fill-opacity=".30"
+          text-anchor="end" text-rendering="geometricPrecision">{label}</text>
+    <text x="{tx}" y="{ty}" font-family="Verdana, 'DejaVu Sans', Geneva, sans-serif"
+          font-size="13" font-weight="700" letter-spacing="{tracking}" fill="#ffffff"
+          text-anchor="end" text-rendering="geometricPrecision">{label}</text>
   </g>
 </svg>
 '''
@@ -101,16 +102,16 @@ def main() -> None:
     out = Path("docs/images")
     out.mkdir(parents=True, exist_ok=True)
     for name, aria, label, accent, tint, glyph in SPECS:
-        width = LEFT + PAD + GLYPH + GAP + text_width(label) + RIGHT_PAD + SAFETY
+        width = round(LEFT + PAD + GLYPH + GAP + text_width(label) + RIGHT_PAD + SAFETY)
         svg = TPL.format(
             w=width, h=HEIGHT, aria=aria, tint=tint, accent=accent, sheen=SHEEN, r=RADIUS,
-            left=LEFT, left_half=LEFT / 2,
-            gx=LEFT + PAD + GLYPH / 2, gy=HEIGHT / 2,
-            tx=width - RIGHT_PAD, ty=HEIGHT / 2 + 4.6, tracking=TRACKING,
-            glyph=glyph, label=label,
+            left=LEFT, left_half=LEFT // 2,
+            gx=LEFT + PAD + GLYPH // 2, gy=HEIGHT // 2,
+            tx=width - RIGHT_PAD, ty=round(HEIGHT / 2 + 4.6, 1), ty_sh=round(HEIGHT / 2 + 5.6, 1),
+            tracking=TRACKING, glyph=glyph, label=label,
         )
         (out / name).write_text(svg, encoding="utf-8")
-        print(f"{name}: {width:.0f}x{HEIGHT}")
+        print(f"{name}: {width}x{HEIGHT}")
 
 
 if __name__ == "__main__":

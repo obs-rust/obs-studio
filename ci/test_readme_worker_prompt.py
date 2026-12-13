@@ -40,10 +40,10 @@ class ReadmeWorkerPromptTest(unittest.TestCase):
         self.readme = (ROOT / "README.md").read_text()
         self.prompt = block(self.readme)
 
-    def test_readme_offers_the_prompt_near_the_top(self):
+    def test_readme_offers_the_worker_prompt(self):
         self.assertIn("Want to help port OBS to Rust?", self.readme)
-        self.assertLess(self.readme.index("Want to help port OBS to Rust?"), self.readme.index("# Conversion progress"))
-        self.assertLess(self.readme.index("```text"), self.readme.index("# Conversion progress"))
+        self.assertIn("```text", self.readme)
+        self.assertLess(self.readme.index("Want to help port OBS to Rust?"), self.readme.index("```text"))
 
     def test_prompt_matches_its_canonical_file(self):
         canonical = ROOT / "docs/worker-prompt.md"

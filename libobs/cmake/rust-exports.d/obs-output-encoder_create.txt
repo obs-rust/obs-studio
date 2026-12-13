@@ -1,0 +1,2 @@
+obs_video_encoder_create
+obs_audio_encoder_create

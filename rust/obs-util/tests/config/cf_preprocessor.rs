@@ -31,16 +31,39 @@ const FIXTURES: &[(&str, &str)] = &[
     ("cf_pp_test/sys/s.inc", "#define S_VAL 9\nfrom_s\n"),
 ];
 
-/// The directory the fixtures are written under, once per test binary.
+/// The directory the fixtures are written under, once per test process.
 static ROOT: LazyLock<PathBuf> = LazyLock::new(|| {
     let root = env::temp_dir().join("obs-util-cf-preprocessor");
     for (path, text) in FIXTURES {
-        let path = root.join(path);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, text).unwrap();
+        write_fixture(&root.join(path), text);
     }
     root
 });
+
+/// Writes one fixture so a reader never sees it half written. nextest runs
+/// each test of this file in its own process, and every process rewrites the
+/// same files: a plain `fs::write` truncates the file first, so a case in
+/// another process could read it empty (#6667, as #6442 was for the parity
+/// file). A fixture that already holds `text` is left alone; otherwise a
+/// finished, process-private copy is renamed over it in one step. Windows
+/// refuses that rename while another process has the fixture open, which
+/// only happens once a writer has finished it, so a failed rename is fine
+/// when the fixture holds `text`.
+fn write_fixture(target: &std::path::Path, text: &str) {
+    fs::create_dir_all(target.parent().unwrap()).unwrap();
+    if fs::read(target).is_ok_and(|have| have == text.as_bytes()) {
+        return;
+    }
+    let mut staged = target.as_os_str().to_owned();
+    staged.push(format!(".{}.tmp", std::process::id()));
+    let staged = PathBuf::from(staged);
+    fs::write(&staged, text).unwrap();
+    if let Err(err) = fs::rename(&staged, target) {
+        let _ = fs::remove_file(&staged);
+        let have = fs::read(target).unwrap_or_default();
+        assert_eq!(have, text.as_bytes(), "{}: {err}", target.display());
+    }
+}
 
 /// `os_fopen` plus `os_fread_utf8`, resolved under [`ROOT`].
 struct Files;

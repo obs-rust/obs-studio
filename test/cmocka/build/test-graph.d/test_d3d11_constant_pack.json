@@ -1,0 +1,28 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_d3d11_constant_pack": {
+      "sources": [
+        "test/cmocka/test_d3d11_constant_pack.cpp"
+      ],
+      "cpp_standard": "17",
+      "includes": [
+        "libobs-d3d11"
+      ],
+      "watch_inputs": [
+        "libobs-d3d11/d3d11-constant-pack.hpp"
+      ],
+      "libraries": [
+        "OBS::native-test-cmocka"
+      ]
+    }
+  },
+  "tests": {
+    "test_d3d11_constant_pack": {
+      "target": "test_d3d11_constant_pack",
+      "command": [
+        "${target}"
+      ]
+    }
+  }
+}

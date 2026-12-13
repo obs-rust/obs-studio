@@ -14,7 +14,7 @@ enum {
 
 #define VMIC_RATE 48000.0
 #define VMIC_CHANNELS 2
-#define VMIC_PERIOD 512
+#define VMIC_PERIOD VMIC_SHM_PERIOD_LOW_LATENCY
 #define VMIC_DEVICE_UID "OBSVirtualMicrophone"
 #define VMIC_MODEL_UID "OBSVirtualMicrophoneModel"
 
@@ -26,6 +26,7 @@ static uint64_t vmic_anchor;
 static double vmic_ticks_per_frame;
 
 static struct vmic_shm *vmic_ring;
+static struct vmic_shm_view vmic_ring_view;
 static size_t vmic_ring_size;
 static UInt64 vmic_ring_retry;
 
@@ -37,13 +38,17 @@ static void vmic_map_ring(void)
 		return;
 	}
 	struct stat st;
+	/* OBS runs as another user and must share the ring 0666 with us; the
+	 * view below, not the mode, keeps a tampered ring in bounds (#6489). */
 	if (fstat(fd, &st) == 0 && st.st_size >= (off_t)sizeof(struct vmic_shm)) {
 		void *map = mmap(NULL, (size_t)st.st_size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
 		if (map != MAP_FAILED) {
 			struct vmic_shm *shm = map;
-			if (vmic_shm_valid(shm, (size_t)st.st_size) && shm->rate == (uint32_t)VMIC_RATE &&
-			    shm->channels == VMIC_CHANNELS) {
+			struct vmic_shm_view view;
+			if (vmic_shm_attach_view(shm, (size_t)st.st_size, VMIC_CHANNELS, &view) &&
+			    view.rate == (uint32_t)VMIC_RATE) {
 				vmic_ring = shm;
+				vmic_ring_view = view;
 				vmic_ring_size = (size_t)st.st_size;
 			} else {
 				munmap(map, (size_t)st.st_size);
@@ -59,6 +64,7 @@ static void vmic_unmap_ring(void)
 		munmap(vmic_ring, vmic_ring_size);
 	}
 	vmic_ring = NULL;
+	memset(&vmic_ring_view, 0, sizeof(vmic_ring_view));
 	vmic_ring_size = 0;
 }
 
@@ -112,6 +118,11 @@ static OSStatus vmic_put_ids(const AudioObjectID *ids, UInt32 count, UInt32 cap,
 		memcpy(out, ids, *size);
 	}
 	return kAudioHardwareNoError;
+}
+
+static UInt32 vmic_current_period(void)
+{
+	return (UInt32)vmic_shm_effective_period(vmic_ring);
 }
 
 static OSStatus vmic_plugin_property(const AudioObjectPropertyAddress *a, UInt32 qsize, const void *qual, UInt32 cap,
@@ -197,7 +208,7 @@ static OSStatus vmic_device_property(const AudioObjectPropertyAddress *a, UInt32
 		return vmic_put(&range, sizeof(range), cap, size, out);
 	}
 	case kAudioDevicePropertyZeroTimeStampPeriod:
-		return vmic_put_u32(VMIC_PERIOD, cap, size, out);
+		return vmic_put_u32(vmic_current_period(), cap, size, out);
 	case kAudioDevicePropertyPreferredChannelsForStereo: {
 		UInt32 channels[2] = {1, 2};
 		return vmic_put(channels, sizeof(channels), cap, size, out);
@@ -429,7 +440,7 @@ static OSStatus vmic_GetZeroTimeStamp(AudioServerPlugInDriverRef d, AudioObjectI
 	(void)id;
 	(void)client;
 	struct vmic_zero_timestamp ts =
-		vmic_clock_zero(vmic_anchor, mach_absolute_time(), vmic_ticks_per_frame, VMIC_PERIOD);
+		vmic_clock_zero(vmic_anchor, mach_absolute_time(), vmic_ticks_per_frame, vmic_current_period());
 	*sample_time = ts.sample_time;
 	*host_time = ts.host_time;
 	*seed = ts.seed;
@@ -483,7 +494,7 @@ static OSStatus vmic_DoIOOperation(AudioServerPlugInDriverRef d, AudioObjectID i
 	}
 
 	if (vmic_ring) {
-		vmic_shm_read(vmic_ring, (float *)main_buffer, frames);
+		vmic_shm_read_view(&vmic_ring_view, (float *)main_buffer, frames, VMIC_CHANNELS);
 	} else {
 		memset(main_buffer, 0, (size_t)frames * VMIC_CHANNELS * sizeof(Float32));
 	}

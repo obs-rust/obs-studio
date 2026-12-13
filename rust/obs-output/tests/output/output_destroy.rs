@@ -1,7 +1,10 @@
 //! Tier 1 for `obs_output::output_destroy` (#6265): the cases of
 //! `test/cmocka/test_output_destroy.c` on a model output, plus a NULL
 //! output, a valid idle output, the last error, every slot layout's order
-//! and the full order of every step.
+//! and the full order of every step; and an output released while it
+//! waits to reconnect, which is stopped too (#6503); and a stop still
+//! running on another thread, which ends before anything is freed
+//! (#6678).
 use obs_output::output_destroy::{Output, destroy};
 use obs_output::output_slots::{MAX_OUTPUT_AUDIO_ENCODERS, MAX_OUTPUT_VIDEO_ENCODERS, SlotKind};
 
@@ -12,7 +15,10 @@ enum Call {
     Log,
     Valid,
     Active,
+    Reconnecting,
     Stop(bool, u64),
+    /// The wait for running stops, with whether one still ran.
+    WaitStopDone(bool),
     Wait,
     Join,
     HasService,
@@ -49,6 +55,9 @@ struct Model {
     null: bool,
     valid: bool,
     active: bool,
+    reconnecting: bool,
+    /// A stop of the output runs on another thread.
+    stop_running: bool,
     service: bool,
     service_linked: bool,
     listed: bool,
@@ -68,6 +77,8 @@ impl Model {
             null: false,
             valid: true,
             active: false,
+            reconnecting: false,
+            stop_running: false,
             service: false,
             service_linked: false,
             listed: true,
@@ -125,9 +136,18 @@ impl Output for Model {
         self.calls.push(Call::Active);
         self.active
     }
+    fn reconnecting(&mut self) -> bool {
+        self.calls.push(Call::Reconnecting);
+        self.reconnecting
+    }
     fn actual_stop(&mut self, force: bool, ts: u64) {
         self.calls.push(Call::Stop(force, ts));
         self.active = false;
+        self.reconnecting = false;
+    }
+    fn wait_stop_done(&mut self) {
+        self.calls.push(Call::WaitStopDone(self.stop_running));
+        self.stop_running = false;
     }
     fn wait_stopping(&mut self) {
         self.calls.push(Call::Wait);
@@ -226,11 +246,19 @@ fn expected(m: &Model) -> Vec<Call> {
     calls.extend([Call::Remove, Call::Log, Call::Valid]);
     if m.valid {
         calls.push(Call::Active);
-        if m.active {
+        if !m.active {
+            calls.push(Call::Reconnecting);
+        }
+        if m.active || m.reconnecting {
             calls.push(Call::Stop(true, 0));
         }
     }
-    calls.extend([Call::Wait, Call::Join, Call::HasService]);
+    calls.extend([
+        Call::WaitStopDone(m.stop_running),
+        Call::Wait,
+        Call::Join,
+        Call::HasService,
+    ]);
     if m.service {
         calls.push(Call::Unlink);
     }
@@ -330,17 +358,69 @@ fn active_output_stopped() {
     assert!(m.position(&Call::Join) < destroy);
 }
 
-/// `test_invalid_output_not_stopped`: an output that is not valid is never
-/// stopped, active or not, and its activity is never read.
+/// #6503: a valid output that waits to reconnect is not active, but it is
+/// force-stopped with ts 0 all the same, so the stop ends the reconnect
+/// wait and joins its thread before anything is freed. An active output is
+/// not asked whether it reconnects.
 #[test]
-fn invalid_output_not_stopped() {
+fn reconnecting_output_stopped() {
+    let mut m = Model::new();
+    m.reconnecting = true;
+    let m = run(m);
+    assert_eq!(m.stops(), [Call::Stop(true, 0)]);
+    let stop = m.position(&Call::Stop(true, 0));
+    assert!(m.position(&Call::Reconnecting) < stop);
+    assert!(stop < m.position(&Call::Wait));
+    let destroy = m.position(&Call::Destroy {
+        service_linked: false,
+        listed: false,
+    });
+    assert!(m.position(&Call::Join) < destroy);
+
+    let mut m = Model::new();
+    m.active = true;
+    m.reconnecting = true;
+    let m = run(m);
+    assert_eq!(m.stops(), [Call::Stop(true, 0)]);
+    assert_eq!(m.count(|c| *c == Call::Reconnecting), 0);
+}
+
+/// #6678: a stop of the output that still runs on another thread (and the
+/// destroy's own forced stop, left pending for it) has ended before the
+/// stopping event's wait, and so before the plugin's destroy and every
+/// free, whether the destroy stopped the output itself or not.
+#[test]
+fn running_stop_ends_before_anything_is_freed() {
     for active in [false, true] {
         let mut m = Model::new();
-        m.valid = false;
         m.active = active;
+        m.stop_running = true;
+        let m = run(m);
+        let done = m.position(&Call::WaitStopDone(true));
+        if active {
+            assert!(m.position(&Call::Stop(true, 0)) < done);
+        }
+        assert_eq!(done + 1, m.position(&Call::Wait));
+        assert!(done < m.plugin_destroy_position());
+        assert!(!m.stop_running);
+    }
+    let m = run(Model::new());
+    assert_eq!(m.count(|c| matches!(c, Call::WaitStopDone(_))), 1);
+}
+
+/// `test_invalid_output_not_stopped`: an output that is not valid is never
+/// stopped, active, reconnecting or not, and its activity is never read.
+#[test]
+fn invalid_output_not_stopped() {
+    for bits in 0..4 {
+        let mut m = Model::new();
+        m.valid = false;
+        m.active = bits & 1 != 0;
+        m.reconnecting = bits & 2 != 0;
         let m = run(m);
         assert!(m.stops().is_empty());
         assert_eq!(m.count(|c| *c == Call::Active), 0);
+        assert_eq!(m.count(|c| *c == Call::Reconnecting), 0);
         assert_eq!(m.plugin_destroys(), 1);
     }
 }
@@ -493,11 +573,12 @@ fn frees_in_order() {
     assert_eq!(tail, want);
 }
 
-/// Every route: NULL or not, valid, active, a service, plugin data, an
-/// owned id, a last error, over slot layouts, matches the full order.
+/// Every route: NULL or not, valid, active, reconnecting, a stop running
+/// elsewhere, a service, plugin data, an owned id, a last error, over slot
+/// layouts, matches the full order.
 #[test]
 fn every_route_in_order() {
-    for bits in 0..256u32 {
+    for bits in 0..1024u32 {
         for layout in 0..4u32 {
             let mut m = Model::new();
             m.null = bits & 1 != 0;
@@ -509,6 +590,8 @@ fn every_route_in_order() {
             m.owns_id = bits & 32 != 0;
             m.error = bits & 64 != 0;
             let fill = bits & 128 != 0;
+            m.reconnecting = bits & 256 != 0;
+            m.stop_running = bits & 512 != 0;
             for i in 0..MAX_OUTPUT_VIDEO_ENCODERS {
                 m.video[i] = (i as u32 + layout).is_multiple_of(3) || fill;
                 m.tracks[i] = (i as u32 + layout).is_multiple_of(2);

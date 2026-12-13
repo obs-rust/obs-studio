@@ -157,6 +157,7 @@
 
 /* utility/ThumbnailManager.cpp */
 #include "frontend/utility/ThumbnailManager.hpp"
+#include "frontend/utility/ThumbnailTimerPolicy.hpp"
 
 #include "frontend/utility/display-helpers.hpp"
 

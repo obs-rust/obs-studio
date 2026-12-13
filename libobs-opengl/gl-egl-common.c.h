@@ -156,6 +156,7 @@ struct gs_texture *gl_egl_create_texture_from_eglimage(EGLDisplay egl_display, u
 	gl_tex_param_i(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
 	gl_tex_param_i(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
 
+	gl_clear_errors();
 	glEGLImageTargetTexture2DOES(GL_TEXTURE_2D, image);
 	if (!gl_success("glEGLImageTargetTexture2DOES")) {
 		gs_texture_destroy(texture);

@@ -6,6 +6,7 @@
  * -Wint-conversion for this file alone. That is the original source.
  */
 #define os_gettime_ns oracle_os_gettime_ns
+#define os_sleepto_ns oracle_os_sleepto_ns
 #define os_get_config_path oracle_os_get_config_path
 #define os_get_config_path_ptr oracle_os_get_config_path_ptr
 #define os_get_program_data_path oracle_os_get_program_data_path

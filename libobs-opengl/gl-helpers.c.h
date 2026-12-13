@@ -26,12 +26,14 @@ bool gl_init_face(GLenum target, GLenum type, uint32_t num_levels, GLenum format
 
 	for (i = 0; i < num_levels; i++) {
 		if (compressed) {
+			gl_clear_errors();
 			glCompressedTexImage2D(target, (GLint)i, (GLenum)internal_format, (GLsizei)width,
 					       (GLsizei)height, 0, (GLsizei)size, data ? *data : NULL);
 			if (!gl_success("glCompressedTexImage2D"))
 				success = false;
 
 		} else {
+			gl_clear_errors();
 			glTexImage2D(target, (GLint)i, internal_format, (GLsizei)width, (GLsizei)height, 0, format,
 				     type, data ? *data : NULL);
 			if (!gl_success("glTexImage2D"))
@@ -70,14 +72,17 @@ static bool gl_copy_fbo(struct gs_texture *dst, uint32_t dst_x, uint32_t dst_y, 
 	if (!gl_bind_texture(dst->gl_target, dst->texture))
 		goto fail;
 
+	gl_clear_errors();
 	glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0 + 0, src->gl_target, src->texture, 0);
 	if (!gl_success("glFrameBufferTexture2D"))
 		goto fail;
 
+	gl_clear_errors();
 	glReadBuffer(GL_COLOR_ATTACHMENT0 + 0);
 	if (!gl_success("glReadBuffer"))
 		goto fail;
 
+	gl_clear_errors();
 	glCopyTexSubImage2D(dst->gl_target, 0, (GLint)dst_x, (GLint)dst_y, (GLint)src_x, (GLint)src_y, (GLsizei)width,
 			    (GLsizei)height);
 	if (!gl_success("glCopyTexSubImage2D"))
@@ -100,12 +105,14 @@ bool gl_copy_texture(struct gs_device *device, struct gs_texture *dst, uint32_t 
 	bool success = false;
 
 	if (device->copy_type == COPY_TYPE_ARB) {
+		gl_clear_errors();
 		glCopyImageSubData(src->texture, src->gl_target, 0, (GLint)src_x, (GLint)src_y, 0, dst->texture,
 				   dst->gl_target, 0, (GLint)dst_x, (GLint)dst_y, 0, (GLsizei)width, (GLsizei)height,
 				   1);
 		success = gl_success("glCopyImageSubData");
 
 	} else if (device->copy_type == COPY_TYPE_NV) {
+		gl_clear_errors();
 		glCopyImageSubDataNV(src->texture, src->gl_target, 0, (GLint)src_x, (GLint)src_y, 0, dst->texture,
 				     dst->gl_target, 0, (GLint)dst_x, (GLint)dst_y, 0, (GLsizei)width, (GLsizei)height,
 				     1);
@@ -128,6 +135,7 @@ bool gl_create_buffer(GLenum target, GLuint *buffer, GLsizeiptr size, const GLvo
 	if (!gl_bind_buffer(target, *buffer))
 		return false;
 
+	gl_clear_errors();
 	glBufferData(target, size, data, usage);
 	success = gl_success("glBufferData");
 
@@ -145,6 +153,7 @@ bool update_buffer(GLenum target, GLuint buffer, const void *data, size_t size)
 
 	/* glMapBufferRange with these flags will actually give far better
 	 * performance than a plain glMapBuffer call */
+	gl_clear_errors();
 	ptr = glMapBufferRange(target, 0, (GLsizeiptr)size, GL_MAP_WRITE_BIT | GL_MAP_INVALIDATE_BUFFER_BIT);
 	success = gl_success("glMapBufferRange");
 	if (success && ptr) {

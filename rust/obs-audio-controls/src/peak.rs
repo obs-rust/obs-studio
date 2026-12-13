@@ -16,6 +16,15 @@ const P3: [f32; 4] = [-0.155_915, 0.935_489, 0.233_872, -0.103_943];
 /// `get_sample_peak()`: the largest absolute sample of the previous four
 /// and of each whole group of four in `samples[..frames]`.
 pub fn sample_peak(prev: [f32; 4], samples: &[f32], frames: usize) -> f32 {
+    crate::platform::sample_peak(prev, samples, frames)
+}
+
+/// The portable 4-lane loop [`sample_peak`] dispatches to (and falls back to
+/// when a NaN is detected so lane-by-lane `_mm_max_ps` overwrite semantics
+/// stay bit-exact); public for the bit-identity tests.
+#[doc(hidden)]
+#[inline(always)]
+pub fn sample_peak_scalar(prev: [f32; 4], samples: &[f32], frames: usize) -> f32 {
     let mut peak = prev.map(f32::abs);
     // Whole groups only, as the C's `i + 3 < nr_samples`. One slice up front
     // lets the compiler drop the per-sample bounds checks and load a group
@@ -129,4 +138,81 @@ fn shift_right_2ps(msb: &mut [f32; 4], lsb: &mut [f32; 4]) {
 /// `_mm_shuffle_ps`: lanes 0 and 1 from `a`, lanes 2 and 3 from `b`.
 fn shuffle(a: [f32; 4], b: [f32; 4], i0: usize, i1: usize, i2: usize, i3: usize) -> [f32; 4] {
     [a[i0], a[i1], b[i2], b[i3]]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sample_peak_matches_scalar_across_lengths_and_nans() {
+        // Test every length 0..=64 plus realistic OBS audio packet sizes.
+        let lengths: Vec<usize> = (0..=64).chain([128, 256, 512, 1024, 1027]).collect();
+        for &len in &lengths {
+            let samples: Vec<f32> = (0..len)
+                .map(|i| {
+                    let v = ((i as f32 * 0.137).sin()) * (1.0 + (i % 7) as f32 * 0.1);
+                    if i % 3 == 0 { -v } else { v }
+                })
+                .collect();
+            let prev = [-0.25, 0.0, -0.0, 0.5];
+            let got = sample_peak(prev, &samples, len);
+            let want = sample_peak_scalar(prev, &samples, len);
+            assert_eq!(got.to_bits(), want.to_bits(), "len={len}");
+        }
+
+        // Negative zeros, subnormals, and infinities must stay bit-exact.
+        let special = [-0.0, 0.0, -0.0, -0.0, f32::MIN_POSITIVE, -1e-40, 0.0, -0.0];
+        assert_eq!(
+            sample_peak([-0.0; 4], &special, special.len()).to_bits(),
+            sample_peak_scalar([-0.0; 4], &special, special.len()).to_bits()
+        );
+        let infs = [
+            0.1,
+            -f32::INFINITY,
+            0.2,
+            0.3,
+            0.4,
+            0.5,
+            0.6,
+            0.7,
+            0.8,
+            0.9,
+            1.0,
+            1.1,
+            1.2,
+            1.3,
+            1.4,
+            1.5,
+        ];
+        assert_eq!(
+            sample_peak([0.0; 4], &infs, infs.len()).to_bits(),
+            sample_peak_scalar([0.0; 4], &infs, infs.len()).to_bits()
+        );
+
+        // NaN at every position (in `prev` and in early/middle/late groups)
+        // must preserve exact lane-by-lane `_mm_max_ps` overwrite semantics.
+        for nan_lane in 0..4 {
+            let mut prev = [0.2, 0.4, 0.6, 0.8];
+            prev[nan_lane] = f32::NAN;
+            let samples: Vec<f32> = (0..36).map(|i| (i as f32) * 0.01).collect();
+            assert_eq!(
+                sample_peak(prev, &samples, samples.len()).to_bits(),
+                sample_peak_scalar(prev, &samples, samples.len()).to_bits(),
+                "prev nan_lane={nan_lane}"
+            );
+        }
+        for nan_pos in 0..36 {
+            let mut samples: Vec<f32> = (0..36)
+                .map(|i| 0.05 + ((i * 7) % 13) as f32 * 0.05)
+                .collect();
+            samples[nan_pos] = f32::NAN;
+            let prev = [0.9, 0.8, 0.7, 0.6];
+            assert_eq!(
+                sample_peak(prev, &samples, samples.len()).to_bits(),
+                sample_peak_scalar(prev, &samples, samples.len()).to_bits(),
+                "samples nan_pos={nan_pos}"
+            );
+        }
+    }
 }

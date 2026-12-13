@@ -11,6 +11,7 @@
 #include <components/VolumeAccessibleInterface.hpp>
 #include <utility/BaseLexer.hpp>
 #include <utility/GpuStatus.hpp>
+#include <utility/log-repeat.hpp>
 #include <utility/OBSTranslator.hpp>
 #include <utility/platform.hpp>
 

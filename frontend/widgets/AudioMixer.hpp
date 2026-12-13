@@ -21,6 +21,7 @@
 
 #include <components/MenuCheckBox.hpp>
 #include <components/VolumeControl.hpp>
+#include <utility/MixerLayoutPolicy.hpp>
 
 #include <QObject>
 #include <QPointer>
@@ -42,6 +43,8 @@ class AudioMixer : public QFrame {
 	struct RankedVolume {
 		VolumeControl *control;
 		int sortingWeight;
+		std::uint32_t statusBits;
+		std::size_t nameHash;
 	};
 
 public:
@@ -118,6 +121,7 @@ private:
 	void updateShowToolbar();
 
 	QTimer updateTimer;
+	MixerLayoutPolicy::Snapshot lastLayout;
 	void updateVolumeLayouts();
 
 	// OBS Callbacks

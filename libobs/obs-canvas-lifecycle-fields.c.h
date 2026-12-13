@@ -155,6 +155,9 @@ void obs_canvas_lifecycle_hash_clear_sources(obs_canvas_t *canvas);
 void obs_canvas_lifecycle_hash_clear_sources(obs_canvas_t *canvas)
 {
 	HASH_CLEAR(hh, *(struct obs_context_data **)&canvas->sources);
+	/* The table's names are gone and its head may be freed and reused:
+	 * drop the unique-name hints (#6515). */
+	obs_context_name_hints_forget();
 }
 
 void *obs_canvas_lifecycle_source_next(void *source);

@@ -90,6 +90,8 @@ struct mp_media {
 
 	pthread_mutex_t mutex;
 	os_sem_t *sem;
+	/* wakes the frame sleep early for a request (#6564) */
+	os_event_t *wake;
 	bool preload_frame;
 	bool stopping;
 	bool looping;

@@ -26,6 +26,35 @@ struct CFParser {
 	cf_parser *operator->() { return &cfp; }
 };
 
+/* Return the prefix of a theme file through the closing '}' of its
+ * `@OBSThemeMeta { ... }` block so startup metadata scanning skips lexing
+ * the remaining 50-100 KB of QSS rules (#6577). */
+static QByteArray SliceThemeMetaBlock(const QByteArray &data)
+{
+	const qsizetype metaIdx = data.indexOf("@OBSThemeMeta");
+	if (metaIdx < 0) {
+		return data;
+	}
+	const qsizetype openBrace = data.indexOf('{', metaIdx);
+	if (openBrace < 0) {
+		return data;
+	}
+	bool inString = false;
+	for (qsizetype i = openBrace + 1; i < data.size(); ++i) {
+		const char ch = data.at(i);
+		if (ch == '\\' && inString) {
+			++i;
+			continue;
+		}
+		if (ch == '"') {
+			inString = !inString;
+		} else if (ch == '}' && !inString) {
+			return data.left(i + 1);
+		}
+	}
+	return data;
+}
+
 static optional<OBSTheme> ParseThemeMeta(const QString &path)
 {
 	QFile themeFile(path);
@@ -35,10 +64,11 @@ static optional<OBSTheme> ParseThemeMeta(const QString &path)
 
 	OBSTheme meta;
 	const QByteArray data = themeFile.readAll();
+	const QByteArray metaSlice = SliceThemeMetaBlock(data);
 	CFParser cfp;
 	int ret;
 
-	if (!cf_parser_parse(cfp, data.constData(), QT_TO_UTF8(path))) {
+	if (!cf_parser_parse(cfp, metaSlice.constData(), QT_TO_UTF8(path))) {
 		return nullopt;
 	}
 
@@ -710,62 +740,91 @@ static qsizetype FindEndOfOBSMetadata(const QString &content)
 	return end;
 }
 
+static QString FormatThemeVariableValue(const QHash<QString, OBSThemeVariable> &vars, const OBSThemeVariable &var)
+{
+	QString replace;
+	QVariant value = var.userValue.isValid() ? var.userValue : var.value;
+
+	if (var.type == OBSThemeVariable::Color) {
+		replace = value.value<QColor>().name(QColor::HexRgb);
+	} else if (var.type == OBSThemeVariable::Calc || var.type == OBSThemeVariable::Max ||
+		   var.type == OBSThemeVariable::Min) {
+		replace = EvalMath(vars, var, var.type);
+	} else if (var.type == OBSThemeVariable::Size || var.type == OBSThemeVariable::Number) {
+		double val = value.toDouble();
+		bool isInteger = ceill(val) == val;
+		replace = QString::number(val, 'f', isInteger ? 0 : -1);
+		if (!var.suffix.isEmpty()) {
+			replace += var.suffix;
+		}
+	} else {
+		replace = value.toString();
+	}
+
+	// Round any values with a px suffix. Qt does this anyway for some properties,
+	// but then will flat out break with decimals for others.
+	if (replace.endsWith(u"px")) {
+		QStringView replaceValue = QStringView(replace).sliced(0, replace.length() - 2);
+		int val = static_cast<int>(std::roundf(static_cast<float>(replaceValue.toDouble())));
+		replace = QString::number(val) + u"px";
+	}
+
+	return replace;
+}
+
 static QString PrepareQSS(const QHash<QString, OBSThemeVariable> &vars, const QStringList &contents)
 {
 	QString stylesheet;
-	QString needleTemplate("var(--%1)");
 
 	for (const QString &content : contents) {
 		qsizetype offset = FindEndOfOBSMetadata(content);
 		if (offset >= 0) {
-			stylesheet += "\n";
+			stylesheet += '\n';
 			stylesheet += content.sliced(offset);
 		}
 	}
 
-	for (const OBSThemeVariable &var_ : vars) {
-		OBSThemeVariable var(var_);
-
+	/* Pre-resolve all variable values once, then substitute every `var(--name)`
+	 * in a single O(N) pass instead of ~200 full-stylesheet scans (#6577). */
+	QHash<QString, QString> resolved;
+	resolved.reserve(vars.size());
+	for (auto it = vars.cbegin(); it != vars.cend(); ++it) {
+		OBSThemeVariable var(it.value());
 		if (!ResolveVariable(vars, var)) {
 			continue;
 		}
-
-		QString needle = needleTemplate.arg(var_.name);
-		QString replace;
-
-		QVariant value = var.userValue.isValid() ? var.userValue : var.value;
-
-		if (var.type == OBSThemeVariable::Color) {
-			replace = value.value<QColor>().name(QColor::HexRgb);
-		} else if (var.type == OBSThemeVariable::Calc || var.type == OBSThemeVariable::Max ||
-			   var.type == OBSThemeVariable::Min) {
-			replace = EvalMath(vars, var, var.type);
-		} else if (var.type == OBSThemeVariable::Size || var.type == OBSThemeVariable::Number) {
-			double val = value.toDouble();
-
-			bool isInteger = ceill(val) == val;
-			replace = QString::number(val, 'f', isInteger ? 0 : -1);
-
-			if (!var.suffix.isEmpty()) {
-				replace += var.suffix;
-			}
-		} else {
-			replace = value.toString();
-		}
-
-		// Round any values with a px suffix. Qt does this anyway for some properties,
-		// but then will flat out break with decimals for others.
-		if (replace.right(2) == "px") {
-			QString replaceValue = replace.sliced(0, replace.length() - 2);
-			int val = static_cast<int>(std::roundf(static_cast<float>(replaceValue.toDouble())));
-
-			replace = QString::number(val) + "px";
-		}
-
-		stylesheet = stylesheet.replace(needle, replace);
+		resolved.insert(it.value().name, FormatThemeVariableValue(vars, var));
 	}
 
-	return stylesheet;
+	constexpr QStringView kVarPrefix(u"var(--");
+	QString out;
+	out.reserve(stylesheet.size());
+	qsizetype pos = 0;
+	while (pos < stylesheet.size()) {
+		const qsizetype idx = stylesheet.indexOf(kVarPrefix, pos);
+		if (idx < 0) {
+			out.append(QStringView(stylesheet).sliced(pos));
+			break;
+		}
+		out.append(QStringView(stylesheet).sliced(pos, idx - pos));
+		const qsizetype nameStart = idx + kVarPrefix.size();
+		const qsizetype close = stylesheet.indexOf(u')', nameStart);
+		if (close < 0) {
+			out.append(QStringView(stylesheet).sliced(idx));
+			break;
+		}
+		const QString name = stylesheet.mid(nameStart, close - nameStart);
+		const auto found = resolved.constFind(name);
+		if (found != resolved.cend()) {
+			out.append(found.value());
+			pos = close + 1;
+		} else {
+			out.append(kVarPrefix);
+			pos = nameStart;
+		}
+	}
+
+	return out;
 }
 
 static QStringList ParseFontFamilies(const QString &value)

@@ -1,0 +1,40 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_transition_slot_ref_race": {
+      "sources": [
+        "test/cmocka/test_transition_slot_ref_race.c"
+      ],
+      "libraries": [
+        "OBS::libobs",
+        "OBS::native-test-cmocka"
+      ],
+      "requires": {
+        "all": [
+          "OS_LINUX",
+          "HAVE_OBS_OPENGL"
+        ]
+      },
+      "artifact_definitions": {
+        "GRAPHICS_MODULE_PATH": "OBS::libobs-opengl"
+      },
+      "watch_inputs": [
+        "libobs/data"
+      ],
+      "header_libraries": [
+        "Uthash::Uthash"
+      ]
+    }
+  },
+  "tests": {
+    "test_transition_slot_ref_race": {
+      "target": "test_transition_slot_ref_race",
+      "command": [
+        "${target}"
+      ],
+      "suite": "graphics",
+      "working_directory": "${runtime}",
+      "timeout_seconds": 120
+    }
+  }
+}

@@ -1,0 +1,6 @@
+# obs-gpu-owner.c: the source callback adapters push and pop the thread's
+# GPU memory owner and obs_init_graphics installs the hook; declared in
+# obs-internal.h without EXPORT, so the shims and the hook stay hidden.
+gpu_memory_hook
+obs_gpu_owner_pop
+obs_gpu_owner_push

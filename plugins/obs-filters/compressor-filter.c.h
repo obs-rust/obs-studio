@@ -58,6 +58,7 @@ struct compressor_data {
 
 	float ratio;
 	float threshold;
+	float below_threshold;
 	float attack_gain;
 	float release_gain;
 	float output_gain;
@@ -70,6 +71,7 @@ struct compressor_data {
 	pthread_mutex_t sidechain_update_mutex;
 	uint64_t sidechain_check_time;
 	obs_weak_source_t *weak_sidechain;
+	volatile bool has_sidechain;
 	char *sidechain_name;
 
 	pthread_mutex_t sidechain_mutex;
@@ -183,6 +185,7 @@ static void compressor_update(void *data, obs_data_t *s)
 
 	cd->ratio = (float)obs_data_get_double(s, S_FILTER_RATIO);
 	cd->threshold = (float)obs_data_get_double(s, S_FILTER_THRESHOLD);
+	cd->below_threshold = db_to_mul(cd->threshold) * 0.9999f;
 	cd->attack_gain = compressor_gain_coefficient(sample_rate, attack_time_ms / MS_IN_S_F);
 	cd->release_gain = compressor_gain_coefficient(sample_rate, release_time_ms / MS_IN_S_F);
 	cd->output_gain = db_to_mul(output_gain_db);
@@ -199,6 +202,7 @@ static void compressor_update(void *data, obs_data_t *s)
 		if (cd->weak_sidechain) {
 			old_weak_sidechain = cd->weak_sidechain;
 			cd->weak_sidechain = NULL;
+			os_atomic_set_bool(&cd->has_sidechain, false);
 		}
 
 		bfree(cd->sidechain_name);
@@ -209,6 +213,7 @@ static void compressor_update(void *data, obs_data_t *s)
 			if (cd->weak_sidechain) {
 				old_weak_sidechain = cd->weak_sidechain;
 				cd->weak_sidechain = NULL;
+				os_atomic_set_bool(&cd->has_sidechain, false);
 			}
 
 			bfree(cd->sidechain_name);
@@ -283,7 +288,7 @@ static void compressor_destroy(void *data)
 	bfree(cd);
 }
 
-static void compressor_analyze_envelope(struct compressor_data *cd, float **samples, const uint32_t num_samples)
+static float compressor_analyze_envelope(struct compressor_data *cd, float **samples, const uint32_t num_samples)
 {
 	if (cd->envelope_buf_len < num_samples) {
 		compressor_resize_env_buffer(cd, num_samples);
@@ -291,6 +296,7 @@ static void compressor_analyze_envelope(struct compressor_data *cd, float **samp
 
 	const float attack_gain = cd->attack_gain;
 	const float release_gain = cd->release_gain;
+	float max_env = 0.0f;
 
 	memset(cd->envelope_buf, 0, num_samples * sizeof(cd->envelope_buf[0]));
 	for (size_t chan = 0; chan < cd->num_channels; ++chan) {
@@ -306,13 +312,16 @@ static void compressor_analyze_envelope(struct compressor_data *cd, float **samp
 			} else {
 				env = env_in + release_gain * (env - env_in);
 			}
-			envelope_buf[i] = fmaxf(envelope_buf[i], env);
+			const float merged = fmaxf(envelope_buf[i], env);
+			envelope_buf[i] = merged;
+			max_env = fmaxf(max_env, merged);
 		}
 	}
 	cd->envelope = cd->envelope_buf[num_samples - 1];
+	return max_env;
 }
 
-static void analyze_sidechain(struct compressor_data *cd, const uint32_t num_samples)
+static float analyze_sidechain(struct compressor_data *cd, const uint32_t num_samples)
 {
 	if (cd->envelope_buf_len < num_samples) {
 		compressor_resize_env_buffer(cd, num_samples);
@@ -323,6 +332,7 @@ static void analyze_sidechain(struct compressor_data *cd, const uint32_t num_sam
 	const float attack_gain = cd->attack_gain;
 	const float release_gain = cd->release_gain;
 	float **sidechain_buf = cd->sidechain_buf;
+	float max_env = 0.0f;
 
 	memset(cd->envelope_buf, 0, num_samples * sizeof(cd->envelope_buf[0]));
 	for (size_t chan = 0; chan < cd->num_channels; ++chan) {
@@ -339,10 +349,13 @@ static void analyze_sidechain(struct compressor_data *cd, const uint32_t num_sam
 			} else {
 				env = env_in + release_gain * (env - env_in);
 			}
-			envelope_buf[i] = fmaxf(envelope_buf[i], env);
+			const float merged = fmaxf(envelope_buf[i], env);
+			envelope_buf[i] = merged;
+			max_env = fmaxf(max_env, merged);
 		}
 	}
 	cd->envelope = cd->envelope_buf[num_samples - 1];
+	return max_env;
 }
 
 static inline void process_compression(const struct compressor_data *cd, float **samples, uint32_t num_samples)
@@ -395,6 +408,7 @@ static void compressor_tick(void *data, float seconds)
 
 		if (cd->sidechain_name && strcmp(cd->sidechain_name, new_name) == 0) {
 			cd->weak_sidechain = weak_sidechain;
+			os_atomic_set_bool(&cd->has_sidechain, weak_sidechain != NULL);
 			weak_sidechain = NULL;
 		}
 
@@ -423,14 +437,20 @@ static struct obs_audio_data *compressor_filter_audio(void *data, struct obs_aud
 
 	float **samples = (float **)audio->data;
 
-	pthread_mutex_lock(&cd->sidechain_update_mutex);
-	obs_weak_source_t *weak_sidechain = cd->weak_sidechain;
-	pthread_mutex_unlock(&cd->sidechain_update_mutex);
+	obs_weak_source_t *weak_sidechain = NULL;
+	if (os_atomic_load_bool(&cd->has_sidechain)) {
+		pthread_mutex_lock(&cd->sidechain_update_mutex);
+		weak_sidechain = cd->weak_sidechain;
+		pthread_mutex_unlock(&cd->sidechain_update_mutex);
+	}
 
-	if (weak_sidechain)
-		analyze_sidechain(cd, num_samples);
-	else
-		compressor_analyze_envelope(cd, samples, num_samples);
+	const float max_env = weak_sidechain ? analyze_sidechain(cd, num_samples)
+					     : compressor_analyze_envelope(cd, samples, num_samples);
+
+	/* Every sample stays strictly below threshold with unity output gain:
+	 * scaling by 1.0f is a bit-exact no-op (#6571). */
+	if (max_env < cd->below_threshold && cd->output_gain == 1.0f)
+		return audio;
 
 	process_compression(cd, samples, num_samples);
 	return audio;

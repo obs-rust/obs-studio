@@ -880,7 +880,14 @@ static void *vst3Create(obs_data_t *settings, obs_source_t *filter)
 	filterData->latency = kBufferSizeMilliseconds * 1000000000LL / 1000;
 
 #ifdef OBS_VST3_RUST_HOST
-	filterData->rustAudio = vst3_filter_audio_create(channels, filterData->frames, filterData->latency);
+	// Direct variable-block processing (#6570): raise maxSamplesPerBlock to at
+	// least AUDIO_OUTPUT_FRAMES so standard OBS audio packets process in one
+	// pass with zero mandatory 10 ms reblocking latency.
+	if (filterData->frames < AUDIO_OUTPUT_FRAMES) {
+		filterData->frames = AUDIO_OUTPUT_FRAMES;
+	}
+	filterData->latency = 0;
+	filterData->rustAudio = vst3_filter_audio_create_direct(channels, filterData->frames);
 	if (!filterData->rustAudio) {
 		delete filterData;
 		return nullptr;

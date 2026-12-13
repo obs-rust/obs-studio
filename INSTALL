@@ -1,5 +1,9 @@
-Install instructions for OBS-Studio-Rust are in the README, in the
-Install section (https://github.com/obs-rust/obs-studio#install): the AppImage,
-the .deb and the Flatpak bundle for Linux, the .dmg for macOS, the .zip for
-Windows, and where each package keeps its settings. The upstream wiki page
-linked here before covers upstream OBS Studio, not this build.
+Install OBS-Studio-Rust automatically at https://obs-rust.com/#download or via
+one-line verified scripts:
+
+  macOS / Linux:       curl -fsSL https://obs-rust.com/install.sh | sh
+  Windows PowerShell:  irm https://obs-rust.com/install.ps1 | iex
+
+Direct packages (.msi and .zip for Windows, .dmg for macOS, AppImage/.deb/Flatpak
+for Linux) and full platform notes (including NixOS and AppImage plug-ins) are in
+README.md (https://github.com/obs-rust/obs-studio#install) and docs/install.md.

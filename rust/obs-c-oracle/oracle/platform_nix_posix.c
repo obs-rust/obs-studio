@@ -67,7 +67,7 @@
  * dstr calls resolve to the Rust shims. */
 #define dstr_catf oracle_dstr_catf
 
-/* sleepto calls os_gettime_ns. On macOS that function lives in
+/* sleepto calls os_gettime_ns. On macOS both live in
  * platform-cocoa.m. oracle/platform_cocoa.m provides oracle_os_gettime_ns.
  * The rename above still rewrites the calls in this file.
  */

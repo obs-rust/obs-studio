@@ -1,0 +1,36 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_vmic_low_latency": {
+      "sources": [
+        "test/cmocka/test_vmic_low_latency.c"
+      ],
+      "libraries": [
+        "OBS::native-test-cmocka"
+      ],
+      "includes": [
+        "."
+      ],
+      "compile_options": [
+        {
+          "name": "/std:c11",
+          "requires": "MSVC"
+        },
+        {
+          "name": "/experimental:c11atomics",
+          "requires": "MSVC"
+        }
+      ],
+      "watch_inputs": [
+        "plugins/mac-virtualcam/src/common/vmic-shm.h",
+        "plugins/win-dshow/vmic-route.h"
+      ]
+    }
+  },
+  "tests": {
+    "test_vmic_low_latency": {
+      "target": "test_vmic_low_latency",
+      "timeout_seconds": 30
+    }
+  }
+}

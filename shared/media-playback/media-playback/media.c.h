@@ -677,6 +677,15 @@ bool mp_media_reset(mp_media_t *m)
 	return true;
 }
 
+/* A request (play, stop, seek, ...) wakes the thread at once, also out of
+ * the sleep until the next frame, so it does not wait up to 200 ms (#6564). */
+static inline void mp_media_wake(mp_media_t *m)
+{
+	os_sem_post(m->sem);
+	if (m->wake)
+		os_event_signal(m->wake);
+}
+
 static inline bool mp_media_sleep(mp_media_t *m)
 {
 	bool timeout = false;
@@ -690,7 +699,7 @@ static inline bool mp_media_sleep(mp_media_t *m)
 			if (delta_ms > 0) {
 				static const uint32_t timeout_ms = 200;
 				timeout = delta_ms > timeout_ms;
-				os_sleep_ms(timeout ? timeout_ms : delta_ms);
+				os_event_timedwait(m->wake, timeout ? timeout_ms : delta_ms);
 			}
 		}
 	}
@@ -999,6 +1008,8 @@ static inline bool mp_media_thread(mp_media_t *m)
 			/* seek_pos is a time of the media; the demuxer's
 			 * timestamps count from the file's start time */
 			seek_to(m, m->start_time + seek_pos, true);
+			/* the seek frame is due now, not at the old next frame (#6564) */
+			m->next_ns = 0;
 			continue;
 		}
 
@@ -1058,6 +1069,10 @@ static inline bool mp_media_init_internal(mp_media_t *m, const struct mp_media_i
 	}
 	if (os_sem_init(&m->sem, 0) != 0) {
 		blog(LOG_WARNING, "MP: Failed to init semaphore");
+		return false;
+	}
+	if (os_event_init(&m->wake, OS_EVENT_TYPE_AUTO) != 0) {
+		blog(LOG_WARNING, "MP: Failed to init wake event");
 		return false;
 	}
 
@@ -1125,7 +1140,7 @@ static void mp_kill_thread(mp_media_t *m)
 		pthread_mutex_lock(&m->mutex);
 		m->kill = true;
 		pthread_mutex_unlock(&m->mutex);
-		os_sem_post(m->sem);
+		mp_media_wake(m);
 
 		pthread_join(m->thread, NULL);
 	}
@@ -1146,6 +1161,8 @@ void mp_media_free(mp_media_t *media)
 	avformat_close_input(&media->fmt);
 	pthread_mutex_destroy(&media->mutex);
 	os_sem_destroy(media->sem);
+	if (media->wake)
+		os_event_destroy(media->wake);
 	sws_freeContext(media->swscale);
 	av_freep(&media->scale_pic[0]);
 	bfree(media->path);
@@ -1171,7 +1188,7 @@ void mp_media_play(mp_media_t *m, bool loop, bool reconnecting)
 
 	pthread_mutex_unlock(&m->mutex);
 
-	os_sem_post(m->sem);
+	mp_media_wake(m);
 }
 
 void mp_media_play_pause(mp_media_t *m, bool pause)
@@ -1183,7 +1200,7 @@ void mp_media_play_pause(mp_media_t *m, bool pause)
 	}
 	pthread_mutex_unlock(&m->mutex);
 
-	os_sem_post(m->sem);
+	mp_media_wake(m);
 }
 
 void mp_media_preload_frame(mp_media_t *m)
@@ -1192,7 +1209,7 @@ void mp_media_preload_frame(mp_media_t *m)
 		pthread_mutex_lock(&m->mutex);
 		m->preload_frame = true;
 		pthread_mutex_unlock(&m->mutex);
-		os_sem_post(m->sem);
+		mp_media_wake(m);
 	}
 }
 
@@ -1206,7 +1223,7 @@ void mp_media_stop(mp_media_t *m)
 	}
 	pthread_mutex_unlock(&m->mutex);
 
-	os_sem_post(m->sem);
+	mp_media_wake(m);
 }
 
 /* In milliseconds of the media, counted from the file's start time like the
@@ -1277,7 +1294,7 @@ void mp_media_seek(mp_media_t *m, int64_t pos)
 	}
 	pthread_mutex_unlock(&m->mutex);
 
-	os_sem_post(m->sem);
+	mp_media_wake(m);
 }
 
 /* File-local macros (BUILD.md): out of the next file in the unity group. */

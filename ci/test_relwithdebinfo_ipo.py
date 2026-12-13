@@ -10,12 +10,20 @@ no way to turn LTO on short of editing the file. OBS_RELWITHDEBINFO_IPO
 (measured in #3193: 2,200 compile lines).
 """
 
+import json
 import re
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 COMMON = ROOT / "cmake/common/compiler_common.cmake"
+PRESETS = ROOT / "CMakePresets.json"
+FLATPAK = ROOT / "build-aux/io.github.obs_rust.OBSStudioRust.json"
+WINDOWS = ROOT / "cmake/windows/compilerconfig.cmake"
+# The CI presets drive the shipped app builds (.build.zsh, Build-Windows.ps1);
+# the developer presets keep IPO off for fast incremental links (#6575).
+SHIPPING_PRESETS = ("macos-ci", "ubuntu-ci", "windows-ci-x64", "windows-ci-arm64")
+DEVELOPER_PRESETS = ("macos", "ubuntu", "windows-x64", "windows-arm64")
 
 
 class RelWithDebInfoIpoTest(unittest.TestCase):
@@ -28,6 +36,34 @@ class RelWithDebInfoIpoTest(unittest.TestCase):
         supported = text.split("if(HAS_INTERPROCEDURAL_OPTIMIZATION)\n", 2)[-1].split("else()", 1)[0]
         self.assertIn("set(CMAKE_INTERPROCEDURAL_OPTIMIZATION_RELWITHDEBINFO ${OBS_RELWITHDEBINFO_IPO})", supported)
         self.assertIsNone(re.search(r"INTERPROCEDURAL_OPTIMIZATION_RELWITHDEBINFO OFF", supported))
+
+    def _presets(self):
+        return {p["name"]: p for p in json.loads(PRESETS.read_text(encoding="utf-8"))["configurePresets"]}
+
+    def test_shipping_presets_enable_ipo(self):
+        presets = self._presets()
+        for name in SHIPPING_PRESETS:
+            with self.subTest(preset=name):
+                self.assertIs(presets[name]["cacheVariables"].get("OBS_RELWITHDEBINFO_IPO"), True)
+
+    def test_developer_presets_leave_ipo_off(self):
+        presets = self._presets()
+        for name in DEVELOPER_PRESETS:
+            with self.subTest(preset=name):
+                self.assertNotIn("OBS_RELWITHDEBINFO_IPO", presets[name]["cacheVariables"])
+
+    def test_flatpak_enables_ipo(self):
+        modules = json.loads(FLATPAK.read_text(encoding="utf-8"))["modules"]
+        obs = next(m for m in modules if isinstance(m, dict) and m.get("name") == "obs")
+        self.assertIn("-DOBS_RELWITHDEBINFO_IPO=ON", obs["config-opts"])
+
+    def test_windows_relwithdebinfo_ipo_links_with_ltcg(self):
+        text = WINDOWS.read_text(encoding="utf-8")
+        for flag in ("/LTCG", "/OPT:REF", "/OPT:ICF"):
+            with self.subTest(flag=flag):
+                self.assertIn(
+                    f"$<$<AND:$<CONFIG:RelWithDebInfo>,$<BOOL:${{OBS_RELWITHDEBINFO_IPO}}>>:{flag}>", text
+                )
 
 
 if __name__ == "__main__":

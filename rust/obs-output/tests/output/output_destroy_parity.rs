@@ -1,8 +1,11 @@
 //! Tier 3 (#6265): the verbatim C `obs_output_destroy()` against the Rust
-//! export, on the same real-layout output, through the production adapter.
+//! export, on the same real-layout output, through the production adapter,
+//! active, waiting to reconnect (#6503), both or neither, with a stop
+//! still running elsewhere or not (#6678).
 //! Every call that leaves the unit is recorded in order with what it was
 //! given: the list removal, the "destroyed" line (level and text), the stop
-//! (force flag and timestamp), the wait and join, the plugin's destroy
+//! (force flag and timestamp), each sleep of the wait for a running stop
+//! (which ends that stop), the wait and join, the plugin's destroy
 //! (with where the service points and whether the output is still listed),
 //! each encoder's output removal and release, each caption track's destroy
 //! and every free with its field; then where the service points. No
@@ -25,11 +28,12 @@ struct Script {
     data: u8,
     owns_id: u8,
     error: u8,
-    spare: u8,
+    reconnecting: u8,
     video: u16,
     audio: u16,
     tracks: u16,
-    spare2: u16,
+    stop_running: u8,
+    spare: u8,
 }
 
 unsafe extern "C" {
@@ -53,19 +57,22 @@ const VIDEO_LAYOUTS: [u16; 5] = [0, 0b1, 0b10_0000_0000, 0b10_1010_0101, 0x3ff];
 const AUDIO_LAYOUTS: [u16; 5] = [0, 0b1, 0b10_0000, 0b01_0110, 0x3f];
 const TRACK_LAYOUTS: [u16; 3] = [0, 0b10_0000_0001, 0b01_0101_1010];
 
-/// Every combination of the seven flags, over the slot layouts.
+/// Every combination of the nine flags, over the slot layouts.
 fn grid() -> impl Iterator<Item = Script> {
-    (0..128u8).flat_map(|bits| {
+    (0..512u16).flat_map(|bits| {
+        let flag = move |n: u16| u8::from(bits & (1 << n) != 0);
         VIDEO_LAYOUTS.into_iter().flat_map(move |video| {
             AUDIO_LAYOUTS.into_iter().flat_map(move |audio| {
                 TRACK_LAYOUTS.into_iter().map(move |tracks| Script {
-                    null: bits & 1,
-                    valid: (bits >> 1) & 1,
-                    active: (bits >> 2) & 1,
-                    service: (bits >> 3) & 1,
-                    data: (bits >> 4) & 1,
-                    owns_id: (bits >> 5) & 1,
-                    error: (bits >> 6) & 1,
+                    null: flag(0),
+                    valid: flag(1),
+                    active: flag(2),
+                    service: flag(3),
+                    data: flag(4),
+                    owns_id: flag(5),
+                    error: flag(6),
+                    reconnecting: flag(7),
+                    stop_running: flag(8),
                     video,
                     audio,
                     tracks,
@@ -102,7 +109,7 @@ fn planted_mutants_are_caught() {
     }
     // SAFETY: reads a constant.
     let count = unsafe { oracle_output_destroy_mutants() };
-    assert_eq!(count, 21);
+    assert_eq!(count, 25);
     for index in 0..count {
         assert!(
             grid().any(|script| {
@@ -124,7 +131,8 @@ fn random_calls_match_c() {
         cases: cases(256), failure_persistence: None,
         ..ProptestConfig::default()
     }, |(
-        bits in 0u8..128,
+        bits in 0u8..=255,
+        stop_running in 0u8..=1,
         video in 0u16..0x400,
         audio in 0u16..0x40,
         tracks in 0u16..0x400,
@@ -137,6 +145,8 @@ fn random_calls_match_c() {
             data: (bits >> 4) & 1,
             owns_id: (bits >> 5) & 1,
             error: (bits >> 6) & 1,
+            reconnecting: (bits >> 7) & 1,
+            stop_running,
             video, audio, tracks,
             ..Script::default()
         };

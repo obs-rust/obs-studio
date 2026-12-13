@@ -23,6 +23,9 @@ SOURCE_SUFFIXES = {".c", ".h", ".cpp", ".hpp", ".mm", ".cmake", ".txt", ".ui", "
 WHATSNEW_FEED = "https://github.com/obs-rust/obs-studio/releases/latest/download/whatsnew.json"
 # Help -> Discord opens the OBS Rust server, as the README does (#2097).
 DISCORD_INVITE = "https://discord.gg/6MWWX4x9pf"
+OBS_RUST_WEBSITE = "https://obs-rust.com"
+OBS_RUST_HELP_URL = "https://github.com/obs-rust/obs-studio/issues"
+OBS_RUST_REPO_URL = "https://github.com/obs-rust/obs-studio"
 
 ALLOWED = {
     # Kept runtime data feeds (#1732): data only, no code, useful to users.
@@ -85,6 +88,31 @@ class NoUpstreamRuntimeFeedsTest(unittest.TestCase):
         match = re.search(r"on_actionDiscord_triggered\(\)\s*\{[^}]*QUrl\(\"([^\"]+)\"", source)
         self.assertIsNotNone(match, "on_actionDiscord_triggered URL not found")
         self.assertEqual(match.group(1), DISCORD_INVITE, "Help -> Discord must open the OBS Rust server (#2097)")
+
+    def test_help_portal_and_website_open_obs_rust(self):
+        source = (ROOT / "frontend/widgets/OBSBasic_MainControls.cpp.hpp").read_text()
+        portal = re.search(r"on_actionHelpPortal_triggered\(\)\s*\{[^}]*QUrl\(\"([^\"]+)\"", source)
+        website = re.search(r"on_actionWebsite_triggered\(\)\s*\{[^}]*QUrl\(\"([^\"]+)\"", source)
+        self.assertIsNotNone(portal, "on_actionHelpPortal_triggered URL not found")
+        self.assertIsNotNone(website, "on_actionWebsite_triggered URL not found")
+        self.assertEqual(portal.group(1), OBS_RUST_HELP_URL)
+        self.assertEqual(website.group(1), OBS_RUST_WEBSITE)
+
+    def test_about_dialog_identifies_protest_fork_and_links_obs_rust(self):
+        about_cpp = (ROOT / "frontend/dialogs/OBSAbout.cpp.hpp").read_text()
+        about_ui = (ROOT / "frontend/forms/OBSAbout.ui").read_text()
+        en_us = (ROOT / "frontend/data/locale/en-US.ini").read_text()
+        self.assertIn("OBS-Studio-Rust", about_ui)
+        self.assertNotIn("https://obsproject.com/contribute", about_cpp)
+        self.assertNotIn("https://obsproject.com/developer-contributing", about_cpp)
+        self.assertIn("protest fork", about_cpp.lower())
+        self.assertIn("not affiliated with", about_cpp.lower())
+        self.assertIn("protest fork", en_us.lower())
+
+    def test_readme_states_protest_fork_non_affiliation_at_top(self):
+        readme_top = "\n".join((ROOT / "README.md").read_text().splitlines()[:45]).lower()
+        self.assertIn("protest fork", readme_top)
+        self.assertIn("not affiliated with", readme_top)
 
     def test_about_box_does_not_fetch_patreon_list(self):
         for path in scanned_files():

@@ -1,0 +1,5 @@
+# obs-video-mix-info.c: obs_init_video_mix fills each mix's video output info
+# and color matrix through them inside libobs; declared in obs-internal.h
+# without EXPORT, so the shims stay hidden.
+make_video_info
+set_video_matrix

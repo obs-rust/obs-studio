@@ -151,6 +151,9 @@ pub struct Props {
     pub destroy: Option<DestroyFn>,
     pub flags: u32,
     pub items: Vec<PropRc>,
+    /// True once a `Data::Group` has been added to this set, so flat sets skip
+    /// recursive group scans and O(N^2) `remove(0)` teardown.
+    pub has_groups: bool,
     /// The group property whose content this set is.
     pub parent: Weak<RefCell<Prop>>,
 }
@@ -164,6 +167,9 @@ pub struct Prop {
     pub kind: i32,
     pub visible: bool,
     pub enabled: bool,
+    /// Cached index in `parent.items` for O(1) `next()` traversal; falls back
+    /// to a linear scan and self-heals if an earlier sibling was removed.
+    pub pos: usize,
     pub parent: Weak<RefCell<Props>>,
     pub modified: Option<ModifiedFn>,
     pub modified2: Option<Modified2Fn>,
@@ -189,6 +195,7 @@ pub fn create() -> PropsRc {
         destroy: None,
         flags: 0,
         items: Vec::new(),
+        has_groups: false,
         parent: Weak::new(),
     }))
 }
@@ -226,6 +233,12 @@ pub fn destroy(props: &PropsRc, run: &mut dyn FnMut(PendingDestroy)) {
     if let Some(d) = own {
         run(d);
     }
+    if !props.borrow().has_groups {
+        // No item is a `Data::Group`, so `destroy_prop` is a no-op with no
+        // callbacks; clear in O(N) instead of O(N^2) `remove(0)`.
+        props.borrow_mut().items.clear();
+        return;
+    }
     loop {
         let item = {
             let mut p = props.borrow_mut();
@@ -256,16 +269,27 @@ pub fn first(props: &PropsRc) -> Option<PropRc> {
 
 /// `obs_property_next`: the following property of the same set.
 pub fn next(prop: &PropRc) -> Option<PropRc> {
-    let parent = prop.borrow().parent.upgrade()?;
+    let (parent, hint) = {
+        let b = prop.borrow();
+        (b.parent.upgrade()?, b.pos)
+    };
     let set = parent.borrow();
-    let i = set.items.iter().position(|p| Rc::ptr_eq(p, prop))?;
+    let i = if set.items.get(hint).is_some_and(|p| Rc::ptr_eq(p, prop)) {
+        hint
+    } else {
+        let idx = set.items.iter().position(|p| Rc::ptr_eq(p, prop))?;
+        prop.borrow_mut().pos = idx;
+        idx
+    };
     set.items.get(i + 1).cloned()
 }
 
 fn group_contents(props: &PropsRc) -> Vec<PropsRc> {
-    props
-        .borrow()
-        .items
+    let set = props.borrow();
+    if !set.has_groups {
+        return Vec::new();
+    }
+    set.items
         .iter()
         .filter_map(|p| match &p.borrow().data {
             Data::Group { content, .. } => Some(content.clone()),
@@ -274,21 +298,27 @@ fn group_contents(props: &PropsRc) -> Vec<PropsRc> {
         .collect()
 }
 
-fn find_direct(props: &PropsRc, name: &CStr) -> Option<PropRc> {
-    props
-        .borrow()
+/// `obs_properties_get`: this set first, then every group, recursively.
+pub fn get(props: &PropsRc, name: &CStr) -> Option<PropRc> {
+    let set = props.borrow();
+    if let Some(p) = set
         .items
         .iter()
         .find(|p| p.borrow().name.as_c_str() == name)
-        .cloned()
-}
-
-/// `obs_properties_get`: this set first, then every group, recursively.
-pub fn get(props: &PropsRc, name: &CStr) -> Option<PropRc> {
-    if let Some(p) = find_direct(props, name) {
-        return Some(p);
+    {
+        return Some(p.clone());
     }
-    group_contents(props).iter().find_map(|g| get(g, name))
+    if !set.has_groups {
+        return None;
+    }
+    for item in &set.items {
+        if let Data::Group { content, .. } = &item.borrow().data
+            && let Some(found) = get(content, name)
+        {
+            return Some(found);
+        }
+    }
+    None
 }
 
 /// `obs_properties_get_parent`: the set holding the group this set is the
@@ -309,7 +339,17 @@ pub fn topmost(props: &PropsRc) -> PropsRc {
 
 /// `contains_prop`.
 fn contains(props: &PropsRc, name: &CStr) -> bool {
-    find_direct(props, name).is_some() || group_contents(props).iter().any(|g| contains(g, name))
+    let set = props.borrow();
+    if set.items.iter().any(|p| p.borrow().name.as_c_str() == name) {
+        return true;
+    }
+    if !set.has_groups {
+        return false;
+    }
+    set.items.iter().any(|item| match &item.borrow().data {
+        Data::Group { content, .. } => contains(content, name),
+        _ => false,
+    })
 }
 
 /// `has_prop`: the name is in use anywhere in the tree this set belongs to.
@@ -393,6 +433,9 @@ pub fn add(
 }
 
 fn push(props: &PropsRc, name: &CStr, desc: Option<&CStr>, kind: i32, data: Data) -> PropRc {
+    let is_group = matches!(data, Data::Group { .. });
+    let mut set = props.borrow_mut();
+    let pos = set.items.len();
     let p = Rc::new(RefCell::new(Prop {
         name: name.to_owned(),
         desc: dup(desc),
@@ -401,12 +444,16 @@ fn push(props: &PropsRc, name: &CStr, desc: Option<&CStr>, kind: i32, data: Data
         kind,
         visible: true,
         enabled: true,
+        pos,
         parent: Rc::downgrade(props),
         modified: None,
         modified2: None,
         data,
     }));
-    props.borrow_mut().items.push(p.clone());
+    if is_group {
+        set.has_groups = true;
+    }
+    set.items.push(p.clone());
     p
 }
 
@@ -547,5 +594,31 @@ pub fn list_insert(prop: &PropRc, idx: usize, format: i32, name: Option<&CStr>, 
 pub fn frame_rate_insert<T>(list: &mut Vec<T>, idx: usize, value: T) {
     if idx <= list.len() {
         list.insert(idx, value);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn next_self_heals_pos_hint_after_remove_and_flat_destroy() {
+        let props = create();
+        let p0 = add(&props, c"a", None, ty::BOOL, Data::None).unwrap();
+        let p1 = add(&props, c"b", None, ty::BOOL, Data::None).unwrap();
+        let p2 = add(&props, c"c", None, ty::BOOL, Data::None).unwrap();
+        assert!(!props.borrow().has_groups);
+        assert!(Rc::ptr_eq(&next(&p0).unwrap(), &p1));
+        assert!(Rc::ptr_eq(&next(&p1).unwrap(), &p2));
+        assert!(next(&p2).is_none());
+
+        remove_by_name(&props, c"a", &mut |_| {});
+        // `p1` still had `pos == 1` until `next(&p1)` self-heals it to 0.
+        assert!(Rc::ptr_eq(&next(&p1).unwrap(), &p2));
+        assert_eq!(p1.borrow().pos, 0);
+        assert!(next(&p2).is_none());
+
+        destroy(&props, &mut |_| {});
+        assert!(props.borrow().items.is_empty());
     }
 }

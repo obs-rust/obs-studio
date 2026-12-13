@@ -229,6 +229,19 @@ function(_obs_finalize_rust_static_dead_stripping)
       target_compile_options("${lib}" PRIVATE /Gy)
       target_compile_options("${lib}" PRIVATE "/FI${_obs_no_export_header}")
     endforeach()
+    # The guard reads COFF symbol tables; /GL objects have none, so their
+    # undefined seams would get no stub (LNK2001). Keep these links non-IPO
+    # even where a preset turns OBS_RELWITHDEBINFO_IPO on.
+    foreach(lib IN LISTS _obs_all_static_libs _obs_consumers)
+      set_target_properties(
+        "${lib}"
+        PROPERTIES
+          INTERPROCEDURAL_OPTIMIZATION OFF
+          INTERPROCEDURAL_OPTIMIZATION_RELEASE OFF
+          INTERPROCEDURAL_OPTIMIZATION_RELWITHDEBINFO OFF
+          INTERPROCEDURAL_OPTIMIZATION_MINSIZEREL OFF
+      )
+    endforeach()
     set(_obs_guard_target "")
     set(_obs_guard_script "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/windows_dead_seam_guard.py")
     if(TARGET libobs_rust-static)

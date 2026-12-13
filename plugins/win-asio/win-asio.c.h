@@ -899,6 +899,20 @@ bool asio_output_start(void *vptr)
 	if (!obs_output_begin_data_capture(data->output, 0)) {
 		return false;
 	}
+	if (!dev->hw_clock_acquired && dev->current_block_size_samples > 0 && obs_initialized()) {
+		proc_handler_t *ph = obs_get_proc_handler();
+		if (ph) {
+			calldata_t cd = {0};
+			calldata_set_int(&cd, "period_frames", (long long)dev->current_block_size_samples);
+			if (proc_handler_call(ph, "monitoring_mix_hw_clock_acquire", &cd) && calldata_bool(&cd, "ok")) {
+				dev->hw_pull_fn =
+					(uint32_t (*)(void *, uint32_t))(uintptr_t)calldata_ptr(&cd, "pull_fn");
+				dev->hw_pull_ctx = calldata_ptr(&cd, "pull_ctx");
+				dev->hw_clock_acquired = (dev->hw_pull_fn != NULL && dev->hw_pull_ctx != NULL);
+			}
+			calldata_free(&cd);
+		}
+	}
 	os_atomic_set_bool(&data->stopping, false);
 	os_atomic_set_bool(&dev->capture_started, true);
 	return true;
@@ -915,6 +929,17 @@ static void asio_output_stop(void *vptr, uint64_t ts)
 
 	if (data->asio_device) {
 		os_atomic_set_bool(&data->asio_device->capture_started, false);
+		if (data->asio_device->hw_clock_acquired) {
+			data->asio_device->hw_pull_fn = NULL;
+			data->asio_device->hw_pull_ctx = NULL;
+			data->asio_device->hw_clock_acquired = false;
+			proc_handler_t *ph = obs_initialized() ? obs_get_proc_handler() : NULL;
+			if (ph) {
+				calldata_t cd = {0};
+				proc_handler_call(ph, "monitoring_mix_hw_clock_release", &cd);
+				calldata_free(&cd);
+			}
+		}
 	}
 
 	obs_output_end_data_capture(data->output);

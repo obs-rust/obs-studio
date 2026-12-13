@@ -7,6 +7,7 @@
 
 /* find-font-unix.c */
 #include <fontconfig/fontconfig.h>
+#include <pthread.h>
 
 #include <util/base.h>
 #include <util/dstr.h>

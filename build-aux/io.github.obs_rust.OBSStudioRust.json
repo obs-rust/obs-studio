@@ -155,6 +155,7 @@
             "builddir": true,
             "config-opts": [
                 "-DCMAKE_BUILD_TYPE=RelWithDebInfo",
+                "-DOBS_RELWITHDEBINFO_IPO=ON",
                 "-DENABLE_CCACHE=OFF",
                 "-DENABLE_ZCCACHE=ON",
                 "-DOBS_ZCCACHE_LAUNCHER=/run/build/obs/.flatpak-zccache/zccache",

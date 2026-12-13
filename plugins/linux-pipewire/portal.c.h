@@ -27,6 +27,10 @@ struct portal_signal_call {
 	char *request_path;
 	guint signal_id;
 	gulong cancelled_id;
+	/* Where the Response signal is handled: the thread-default main
+	 * context when the request was made. */
+	GMainContext *context;
+	gint cancelled;
 };
 
 #define REQUEST_PATH "/org/freedesktop/portal/desktop/request/%s/obs%u"
@@ -133,7 +137,20 @@ static void portal_signal_call_free(struct portal_signal_call *call)
 		g_signal_handler_disconnect(call->cancellable, call->cancelled_id);
 
 	g_clear_pointer(&call->request_path, bfree);
+	g_clear_pointer(&call->context, g_main_context_unref);
 	bfree(call);
+}
+
+static gboolean close_cancelled_request(void *data)
+{
+	struct portal_signal_call *call = data;
+
+	g_dbus_connection_call(portal_get_dbus_connection(), "org.freedesktop.portal.Desktop", call->request_path,
+			       "org.freedesktop.portal.Request", "Close", NULL, NULL, G_DBUS_CALL_FLAGS_NONE, -1, NULL,
+			       NULL, NULL);
+
+	portal_signal_call_free(call);
+	return G_SOURCE_REMOVE;
 }
 
 static void on_cancelled_cb(GCancellable *cancellable, void *data)
@@ -141,14 +158,21 @@ static void on_cancelled_cb(GCancellable *cancellable, void *data)
 	UNUSED_PARAMETER(cancellable);
 
 	struct portal_signal_call *call = data;
+	GSource *source;
 
 	blog(LOG_INFO, "[portals] Request cancelled");
 
-	g_dbus_connection_call(portal_get_dbus_connection(), "org.freedesktop.portal.Desktop", call->request_path,
-			       "org.freedesktop.portal.Request", "Close", NULL, NULL, G_DBUS_CALL_FLAGS_NONE, -1, NULL,
-			       NULL, NULL);
+	/* GLib is still emitting "cancelled". The GDBus worker thread may be
+	 * waiting for this emission to end with the connection lock held, to
+	 * disconnect a method call made with the same cancellable, so nothing
+	 * here may call into the connection (#2099). Drop the response now and
+	 * close the request once the emission is over. */
+	g_atomic_int_set(&call->cancelled, TRUE);
 
-	portal_signal_call_free(call);
+	source = g_idle_source_new();
+	g_source_set_callback(source, close_cancelled_request, call, NULL);
+	g_source_attach(source, call->context);
+	g_source_unref(source);
 }
 
 static void on_response_received_cb(GDBusConnection *dbus_connection, const char *sender_name, const char *object_path,
@@ -162,6 +186,10 @@ static void on_response_received_cb(GDBusConnection *dbus_connection, const char
 	UNUSED_PARAMETER(signal_name);
 
 	struct portal_signal_call *call = user_data;
+
+	/* Cancelled: close_cancelled_request() frees the call. */
+	if (g_atomic_int_get(&call->cancelled))
+		return;
 
 	if (call->callback)
 		call->callback(parameters, call->user_data);
@@ -178,6 +206,7 @@ void portal_signal_subscribe(const char *path, GCancellable *cancellable, portal
 	call->request_path = bstrdup(path);
 	call->callback = callback;
 	call->user_data = user_data;
+	call->context = g_main_context_ref_thread_default();
 	call->cancellable = cancellable ? g_object_ref(cancellable) : NULL;
 	call->cancelled_id = cancellable ? g_signal_connect(cancellable, "cancelled", G_CALLBACK(on_cancelled_cb), call)
 					 : 0;

@@ -135,28 +135,6 @@ void os_cpu_usage_info_destroy(os_cpu_usage_info_t *info)
 
 #endif
 
-bool os_sleepto_ns(uint64_t time_target)
-{
-	uint64_t current = os_gettime_ns();
-	if (time_target < current)
-		return false;
-
-	time_target -= current;
-
-	struct timespec req, remain;
-	memset(&req, 0, sizeof(req));
-	memset(&remain, 0, sizeof(remain));
-	req.tv_sec = (time_t)(time_target / 1000000000);
-	req.tv_nsec = (long)(time_target % 1000000000);
-
-	while (nanosleep(&req, &remain)) {
-		req = remain;
-		memset(&remain, 0, sizeof(remain));
-	}
-
-	return true;
-}
-
 bool os_sleepto_ns_fast(uint64_t time_target)
 {
 	uint64_t current = os_gettime_ns();
@@ -180,6 +158,26 @@ void os_sleep_ms(uint32_t duration)
 }
 
 #if !defined(__APPLE__)
+
+bool os_sleepto_ns(uint64_t time_target)
+{
+	uint64_t current = os_gettime_ns();
+	if (time_target < current)
+		return false;
+
+	/* Sleep to the absolute deadline on the clock os_gettime_ns() reads, so
+	 * time spent outside the call (signal handlers, preemption between
+	 * retries) never pushes the wake-up past it (#6563). */
+	struct timespec deadline;
+	memset(&deadline, 0, sizeof(deadline));
+	deadline.tv_sec = (time_t)(time_target / 1000000000);
+	deadline.tv_nsec = (long)(time_target % 1000000000);
+
+	while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &deadline, NULL) == EINTR)
+		;
+
+	return true;
+}
 
 uint64_t os_gettime_ns(void)
 {

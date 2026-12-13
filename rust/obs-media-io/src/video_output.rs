@@ -120,7 +120,9 @@ struct Input {
     /// `counter`. 0 when the input has no pending phase.
     start_timestamp: u64,
     scaler: Option<Box<dyn Scaler>>,
-    buffers: Vec<VideoFrame>,
+    /// Pre-boxed convert frames allocated once in `connect()` so `prepare_input`
+    /// moves a pointer out and back in O(1) with zero per-frame allocation.
+    buffers: [Option<Box<VideoFrame>>; MAX_CONVERT_BUFFERS],
     /// C's `cur_frame`, which starts at 0 and is incremented before use, so
     /// the first scaled frame is buffer 1.
     cur: usize,
@@ -337,13 +339,16 @@ impl VideoOutput {
                 }
             };
             let format = video_format_from_c(conversion.format).unwrap_or(VideoFormat::None);
-            let mut buffers = Vec::with_capacity(MAX_CONVERT_BUFFERS);
-            for _ in 0..MAX_CONVERT_BUFFERS {
-                buffers.push(VideoFrame::new(format, conversion.width, conversion.height));
-            }
+            let buffers = std::array::from_fn(|_| {
+                Some(Box::new(VideoFrame::new(
+                    format,
+                    conversion.width,
+                    conversion.height,
+                )))
+            });
             (Some(scaler), buffers)
         } else {
-            (None, Vec::new())
+            (None, [None, None, None])
         };
         guard.with_mut(|inputs| {
             // Scaler creation may reenter connect through a log callback.
@@ -479,6 +484,7 @@ impl Drop for VideoOutput {
 
 fn thread_main(shared: Arc<Shared>, frame_time: u64) {
     shared.host.thread_start();
+    let mut visited: Vec<(Arc<()>, usize, usize)> = Vec::new();
     loop {
         if shared.sem.wait() != 0 {
             break;
@@ -487,7 +493,7 @@ fn thread_main(shared: Arc<Shared>, frame_time: u64) {
             break;
         }
         shared.host.profile_begin();
-        while !shared.stop.load(Ordering::SeqCst) && !cur_frame(&shared, frame_time) {
+        while !shared.stop.load(Ordering::SeqCst) && !cur_frame(&shared, frame_time, &mut visited) {
             shared.total.fetch_add(1, Ordering::SeqCst);
         }
         shared.total.fetch_add(1, Ordering::SeqCst);
@@ -496,7 +502,7 @@ fn thread_main(shared: Arc<Shared>, frame_time: u64) {
     }
 }
 
-fn cur_frame(shared: &Shared, frame_time: u64) -> bool {
+fn cur_frame(shared: &Shared, frame_time: u64, visited: &mut Vec<(Arc<()>, usize, usize)>) -> bool {
     let source = {
         let mut guard = shared.data.lock();
         guard.with_mut(|data| {
@@ -513,7 +519,7 @@ fn cur_frame(shared: &Shared, frame_time: u64) -> bool {
         // Visit each registration at most once, and defer a replacement of an
         // already visited callback/param until the next frame. New subscribers
         // with a different callback/param still receive this frame.
-        let mut visited = Vec::new();
+        visited.clear();
         loop {
             let prep = guard.with_mut(|inputs| {
                 let input = inputs.iter_mut().find(|input| {
@@ -554,9 +560,9 @@ fn cur_frame(shared: &Shared, frame_time: u64) -> bool {
                             return Scaled::Gone;
                         };
                         input.scaler = Some(scaler);
-                        input.buffers.insert(cur, *buffer);
+                        let slot = input.buffers[cur].insert(buffer);
                         if ok {
-                            Scaled::Ready(frame_view(&mut input.buffers[cur], source.timestamp))
+                            Scaled::Ready(frame_view(slot, source.timestamp))
                         } else {
                             Scaled::Failed
                         }
@@ -569,6 +575,9 @@ fn cur_frame(shared: &Shared, frame_time: u64) -> bool {
                 }
             }
         }
+        // Release cloned `Arc<()>` handles before sleeping on the semaphore
+        // while retaining the vector's capacity for the next frame.
+        visited.clear();
     }
 
     let mut guard = shared.data.lock();
@@ -622,7 +631,7 @@ fn prepare_input(input: &mut Input, timestamp: u64) -> Prep {
         input.cur = 0;
     }
     let cur = input.cur;
-    let buffer = Box::new(input.buffers.remove(cur));
+    let buffer = input.buffers[cur].take().expect("convert buffer present");
     Prep::Scale {
         identity: Arc::clone(&input.identity),
         callback,
@@ -1018,7 +1027,7 @@ mod tests {
         guard.with_mut(|inputs| {
             let replacement = inputs.iter().find(|input| input.callback == 1).unwrap();
             assert!(replacement.scaler.is_none());
-            assert!(replacement.buffers.is_empty());
+            assert!(replacement.buffers.iter().all(Option::is_none));
         });
     }
 }

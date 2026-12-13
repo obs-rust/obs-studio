@@ -9,9 +9,9 @@
 //! A user value left behind when `set_autoselect` changes the item type is
 //! not reinterpreted. Getters for the new type return the empty value.
 
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::ffi::{CStr, CString};
-use std::hash::{Hash, Hasher};
+use std::hash::{BuildHasherDefault, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock, RwLock, RwLockReadGuard, RwLockWriteGuard, Weak};
@@ -225,8 +225,25 @@ const NAME_INLINE: usize = 31;
 
 /// The hash of a name's bytes, the same for every object in the process.
 fn name_hash(bytes: &[u8]) -> u64 {
+    #[cfg(debug_assertions)]
+    NAME_HASHES.with(|n| n.set(n.get() + 1));
     static STATE: OnceLock<foldhash::fast::RandomState> = OnceLock::new();
     std::hash::BuildHasher::hash_one(STATE.get_or_init(Default::default), bytes)
+}
+
+/// How many name hashes this thread computed. Counted in debug builds
+/// only, so tests can check a lookup hashes its name once (#6576).
+#[doc(hidden)]
+pub fn name_hash_count() -> u64 {
+    #[cfg(debug_assertions)]
+    return NAME_HASHES.with(std::cell::Cell::get);
+    #[cfg(not(debug_assertions))]
+    0
+}
+
+#[cfg(debug_assertions)]
+thread_local! {
+    static NAME_HASHES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
 /// An item name: its bytes, a NUL after them, and their hash. A name with
@@ -823,31 +840,87 @@ impl Item {
     }
 }
 
-/// The name index. foldhash is fast on short settings keys and seeded per
-/// process, so it keeps some DoS resistance; SipHash, the `HashMap`
-/// default, was most of a lookup's cost (#1453).
-type NameIndex = HashSet<NameKey, foldhash::fast::RandomState>;
+/// The name index, keyed by the name hash every item already stores, so a
+/// lookup hashes its name once (#6576). That hash is foldhash, fast on
+/// short settings keys and seeded per process (#1453); the map passes it
+/// through instead of hashing it again.
+type NameIndex = HashMap<u64, Bucket, BuildHasherDefault<HashPass>>;
 
-/// An item in the index, looked up by its name bytes.
-struct NameKey(Arc<ItemNode>);
+/// The items whose names share one hash: nearly always one.
+enum Bucket {
+    One(Arc<ItemNode>),
+    Many(Vec<Arc<ItemNode>>),
+}
 
-impl PartialEq for NameKey {
-    fn eq(&self, other: &Self) -> bool {
-        self.0.name.bytes() == other.0.name.bytes()
+impl Bucket {
+    fn find(&self, bytes: &[u8]) -> Option<&Arc<ItemNode>> {
+        match self {
+            Bucket::One(item) => (item.name.bytes() == bytes).then_some(item),
+            Bucket::Many(items) => items.iter().find(|item| item.name.bytes() == bytes),
+        }
     }
 }
 
-impl Eq for NameKey {}
+/// A hasher that returns the `u64` key it is given, already a hash.
+#[derive(Default)]
+struct HashPass(u64);
 
-impl Hash for NameKey {
-    fn hash<H: Hasher>(&self, state: &mut H) {
-        self.0.name.bytes().hash(state);
+impl Hasher for HashPass {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.0 = self.0.rotate_left(8) ^ u64::from(b);
+        }
+    }
+
+    fn write_u64(&mut self, n: u64) {
+        self.0 = n;
     }
 }
 
-impl std::borrow::Borrow<[u8]> for NameKey {
-    fn borrow(&self) -> &[u8] {
-        self.0.name.bytes()
+fn index_insert(index: &mut NameIndex, item: Arc<ItemNode>) {
+    use std::collections::hash_map::Entry;
+    match index.entry(item.name.hash) {
+        Entry::Vacant(slot) => {
+            slot.insert(Bucket::One(item));
+        }
+        Entry::Occupied(mut slot) => {
+            let bucket = slot.get_mut();
+            *bucket = match std::mem::replace(bucket, Bucket::Many(Vec::new())) {
+                Bucket::One(first) => Bucket::Many(vec![first, item]),
+                Bucket::Many(mut items) => {
+                    items.push(item);
+                    Bucket::Many(items)
+                }
+            };
+        }
+    }
+}
+
+fn index_remove(index: &mut NameIndex, item: &Arc<ItemNode>) {
+    let hash = item.name.hash;
+    let Some(bucket) = index.get_mut(&hash) else {
+        return;
+    };
+    match bucket {
+        Bucket::One(found) => {
+            if Arc::ptr_eq(found, item) {
+                index.remove(&hash);
+            }
+        }
+        Bucket::Many(items) => {
+            items.retain(|i| !Arc::ptr_eq(i, item));
+            match items.len() {
+                0 => {
+                    index.remove(&hash);
+                }
+                1 => *bucket = Bucket::One(items.pop().expect("one item")),
+                _ => {}
+            }
+        }
     }
 }
 
@@ -876,7 +949,7 @@ impl DataInner {
     /// and hash (#1453).
     fn find_hashed(&self, hash: u64, bytes: &[u8]) -> Option<&Arc<ItemNode>> {
         match &self.index {
-            Some(index) => index.get(bytes).map(|key| &key.0),
+            Some(index) => index.get(&hash).and_then(|bucket| bucket.find(bytes)),
             None => self.items.iter().find(|item| item.name.is(hash, bytes)),
         }
     }
@@ -895,7 +968,7 @@ impl DataInner {
     fn push(&mut self, item: Arc<ItemNode>) {
         item.pos.store(self.items.len(), Ordering::Relaxed);
         if let Some(index) = &mut self.index {
-            index.insert(NameKey(Arc::clone(&item)));
+            index_insert(index, Arc::clone(&item));
         }
         if self.items.is_empty() {
             // Room for a typical settings object in one allocation (#1453).
@@ -903,14 +976,13 @@ impl DataInner {
         }
         self.items.push(item);
         if self.index.is_none() && self.items.len() > INDEX_MIN {
-            // The key hashes and compares only the item's name, which never
-            // changes; the lock inside the item is not part of the key.
-            #[allow(clippy::mutable_key_type)]
-            let index: NameIndex = self
-                .items
-                .iter()
-                .map(|item| NameKey(Arc::clone(item)))
-                .collect();
+            let mut index = NameIndex::with_capacity_and_hasher(
+                self.items.len() * 2,
+                BuildHasherDefault::default(),
+            );
+            for item in &self.items {
+                index_insert(&mut index, Arc::clone(item));
+            }
             self.index = Some(index);
         }
     }
@@ -921,7 +993,7 @@ impl DataInner {
         };
         let item = self.items.remove(at);
         if let Some(index) = &mut self.index {
-            index.remove(item.name.bytes());
+            index_remove(index, &item);
         }
     }
 }

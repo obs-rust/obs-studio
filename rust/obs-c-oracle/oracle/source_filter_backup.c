@@ -1,4 +1,6 @@
-/* Original backup loop and real adapter; only obs_save_source is a fixture seam.
+/* Original backup loop and real adapter; only obs_save_source is a fixture
+ * seam, the stand-in fb_save_source (the real name is the Rust obs-core
+ * export in the same test binary).
  * Tier 2 exercises the unchanged characterization with the real serializer.
  *
  * The MSVC UCRT headers define snprintf, sprintf and friends inline in every
@@ -14,10 +16,15 @@
 #include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
+#include "libobs/build/libobs.pch.h"
+static obs_data_t *fb_save_source(obs_source_t *source);
+obs_data_array_t *oracle_obs_source_backup_filters(obs_source_t *source);
+#define obs_save_source fb_save_source
 #define obs_source_backup_filters oracle_obs_source_backup_filters
 #include "obs-source-filter-backup.c.h"
 #undef obs_source_backup_filters
 #include "source_filter_backup_fields.inc"
+#undef obs_save_source
 
 #define ORACLE_FILTER_BACKUP_NULL_SAVE 254
 
@@ -77,7 +84,7 @@ struct backup_fixture {
 	bool grow;
 };
 
-obs_data_t *obs_save_source(obs_source_t *source)
+static obs_data_t *fb_save_source(obs_source_t *source)
 {
 	struct backup_entry *entry = source->context.data;
 	struct backup_fixture *fixture = entry->owner;

@@ -267,6 +267,7 @@ bool BasicOutputHandler::StartVirtualCam()
 	obs_data_set_bool(vcamSettings, "audio_enabled", audio.audio_enabled);
 	obs_data_set_int(vcamSettings, "audio_track", audio.audio_track);
 	obs_data_set_string(vcamSettings, "audio_device", audio.audio_device.c_str());
+	obs_data_set_string(vcamSettings, "audio_backend", audio.audio_backend.c_str());
 	obs_output_update(virtualCam, vcamSettings);
 	if (!Active()) {
 		SetupOutputs();
@@ -371,6 +372,10 @@ void BasicOutputHandler::DestroyVirtualCamView()
 	if (main->vcamConfig.type == VCamOutputType::ProgramView) {
 		virtualCamVideo = nullptr;
 		return;
+	}
+
+	if (virtualCam && obs_output_video(virtualCam) == virtualCamVideo) {
+		obs_output_set_media(virtualCam, nullptr, obs_get_audio());
 	}
 
 	obs_view_remove(virtualCamView);

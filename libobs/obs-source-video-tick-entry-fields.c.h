@@ -150,10 +150,32 @@ size_t obs_source_video_tick_entry_filter_count(const obs_source_t *source)
 	return source->filters.num;
 }
 
-obs_source_t *obs_source_video_tick_entry_filter(const obs_source_t *source, size_t index);
-obs_source_t *obs_source_video_tick_entry_filter(const obs_source_t *source, size_t index)
+/* The filter walk's copy of the list (#6497): filters.num and its entries
+ * are read only between these two. */
+void obs_source_video_tick_entry_lock_filters(obs_source_t *source);
+void obs_source_video_tick_entry_lock_filters(obs_source_t *source)
 {
-	return source->filters.array[index];
+	pthread_mutex_lock(&source->filter_mutex);
+}
+
+void obs_source_video_tick_entry_unlock_filters(obs_source_t *source);
+void obs_source_video_tick_entry_unlock_filters(obs_source_t *source)
+{
+	pthread_mutex_unlock(&source->filter_mutex);
+}
+
+/* A new reference on filters.array[index], NULL for a filter whose last
+ * reference is gone. */
+obs_source_t *obs_source_video_tick_entry_filter_get_ref(const obs_source_t *source, size_t index);
+obs_source_t *obs_source_video_tick_entry_filter_get_ref(const obs_source_t *source, size_t index)
+{
+	return obs_source_get_ref(source->filters.array[index]);
+}
+
+void obs_source_video_tick_entry_release_filter(obs_source_t *filter);
+void obs_source_video_tick_entry_release_filter(obs_source_t *filter)
+{
+	obs_source_release(filter);
 }
 
 bool obs_source_video_tick_entry_has_data(const obs_source_t *source);

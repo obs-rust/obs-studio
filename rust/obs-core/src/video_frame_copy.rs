@@ -14,6 +14,10 @@
 //!   copy 0's source ended.
 //! - [`copy_rgbx_frame`] (`copy_rgbx_frame()`): the one plane of an RGBA,
 //!   BGRA or BGRX frame, as [`rgbx_copy_plan`] says.
+//! - [`rgbx_copy_fits`]: whether an output frame of a format and size holds
+//!   that copy. The copy writes rows of `width * 4` bytes, so it would run
+//!   past a narrower frame's allocation (Y800, YUY2, BGR3, a short planar
+//!   frame; #6506); the copy is skipped for those.
 //!
 //! The C copies through raw pointers. Here every copy runs over slices, and
 //! [`src_len`] and [`dst_len`] say how many bytes of each a copy reads and
@@ -42,6 +46,7 @@
     clippy::unreachable
 )]
 
+use obs_media_io::video_frame::FrameLayout;
 use obs_media_io::video_io::VideoFormat;
 
 use crate::video_copy_plan::{COPY_MAX, CopyPlan, FrameCopy, rgbx_copy_plan};
@@ -210,6 +215,31 @@ pub fn copy_rgbx_frame(
 ) -> bool {
     let copy = rgbx_copy_plan(width, height, src_linesize, dst_linesize);
     copy_plane(&copy, src, dst).is_some()
+}
+
+/// Whether the RGBX copy `copy` (from [`rgbx_copy_plan`]) stays inside an
+/// output frame of `format`, `width` x `height`: the bytes it writes from
+/// plane 0 ([`dst_len`]) are no more than the one block `video_frame_init()`
+/// allocates for every plane of that frame ([`FrameLayout`]). The copy
+/// writes rows of `width * 4` bytes at the frame's line size, so a frame
+/// narrower than that (Y800, YUY2, BGR3, a short planar frame, ...) would be
+/// written past its end (#6506) and gets no copy; `None` (a value outside
+/// `enum video_format`) gets none either. Into a frame that holds the rows
+/// (a planar one, over its later planes) the copy runs as it always has.
+/// libobs reaches the copy for these formats when a plugin or script resets
+/// video with GPU conversion off, or with a format that has no GPU
+/// conversion.
+#[must_use]
+pub fn rgbx_copy_fits(
+    format: Option<VideoFormat>,
+    width: u32,
+    height: u32,
+    copy: &FrameCopy,
+) -> bool {
+    let Some(format) = format else {
+        return false;
+    };
+    dst_len(copy).is_some_and(|len| len <= FrameLayout::new(format, width, height).size)
 }
 
 /// How many of each frame's leading line sizes [`gpu_copy_plan`] reads for

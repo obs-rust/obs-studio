@@ -57,6 +57,10 @@ gs_texture_t *gs_cubetexture_create(uint32_t size, enum gs_color_format color_fo
 		blog(LOG_WARNING, "Cannot use mipmaps with a "
 				  "non-power-of-two texture.  Disabling "
 				  "mipmaps for this texture.");
+		/* The same reason as below, when the cut changed the levels:
+		 * 1 level asked for keeps one entry per face (#6498). */
+		if (plan.levels != levels)
+			data = NULL;
 		break;
 	case GS_TEXTURE_MIP_RENDER_TARGET:
 		blog(LOG_WARNING, "Cannot use mipmaps with render targets.  "

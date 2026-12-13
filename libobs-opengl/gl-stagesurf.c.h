@@ -32,6 +32,7 @@ static bool create_pixel_pack_buffer(struct gs_stage_surface *surf)
 	size = (size + 3) & 0xFFFFFFFC; /* align width to 4-byte boundary */
 	size *= surf->height;
 
+	gl_clear_errors();
 	glBufferData(GL_PIXEL_PACK_BUFFER, size, 0, GL_DYNAMIC_READ);
 	if (!gl_success("glBufferData"))
 		success = false;
@@ -130,10 +131,12 @@ void device_stage_texture(gs_device_t *device, gs_stagesurf_t *dst, gs_texture_t
 	if (!gl_bind_framebuffer(GL_READ_FRAMEBUFFER, fbo->fbo))
 		goto failed_unbind_buffer;
 
+	gl_clear_errors();
 	glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0 + 0, src->gl_target, src->texture, 0);
 	if (!gl_success("glFrameBufferTexture2D"))
 		goto failed_unbind_all;
 
+	gl_clear_errors();
 	glReadPixels(0, 0, (GLsizei)dst->width, (GLsizei)dst->height, dst->gl_format, dst->gl_type, 0);
 	if (!gl_success("glReadPixels"))
 		goto failed_unbind_all;
@@ -204,6 +207,7 @@ bool gs_stagesurface_map(gs_stagesurf_t *stagesurf, uint8_t **data, uint32_t *li
 	if (!gl_bind_buffer(GL_PIXEL_PACK_BUFFER, stagesurf->pack_buffer))
 		goto fail;
 
+	gl_clear_errors();
 	*data = glMapBuffer(GL_PIXEL_PACK_BUFFER, GL_READ_ONLY);
 	if (!gl_success("glMapBuffer"))
 		goto fail;
@@ -224,7 +228,7 @@ void gs_stagesurface_unmap(gs_stagesurf_t *stagesurf)
 		return;
 
 	glUnmapBuffer(GL_PIXEL_PACK_BUFFER);
-	gl_success("glUnmapBuffer");
+	gl_success_hot("glUnmapBuffer");
 
 	gl_bind_buffer(GL_PIXEL_PACK_BUFFER, 0);
 }

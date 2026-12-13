@@ -23,7 +23,12 @@
  * the slot): each records the output's state as it sees it. After the call
  * the log gets the state, each track's queue and the keyframe count.
  * Planted mutants of the original run through the same probe. No
- * intentional differences. */
+ * intentional differences.
+ *
+ * The one-stop-at-a-time guard (#6491): a script may start with a stop
+ * already running (stop_running set), and the plugin's stop may stop the
+ * output again from inside it, forced or not, as another thread's stop that
+ * comes in while this one runs. The log's state has both guard flags. */
 #define _NO_CRT_STDIO_INLINE
 #include "libobs/build/libobs.pch.h"
 #include <stdlib.h>
@@ -54,6 +59,9 @@ enum at_op {
 #define DOES_END_DATA (1u << 1)
 #define DOES_SIGNAL_STOPPING (1u << 2)
 #define DOES_SET_CODE (1u << 3)
+/* On its first call: the output is force-stopped, or stopped, again (#6491). */
+#define DOES_NESTED_FORCE (1u << 4)
+#define DOES_NESTED_STOP (1u << 5)
 
 /* The call as the Rust test passes it. */
 struct at_script {
@@ -69,6 +77,8 @@ struct at_script {
 	uint8_t data;
 	uint8_t starting;
 	uint8_t plugin_does;
+	/* A stop is already running (#6491). */
+	uint8_t busy;
 	/* Bit i: video slot i has a caption track; bit i + 16: it has nothing
 	 * queued (only its tail). */
 	uint32_t tracks;
@@ -89,10 +99,15 @@ struct at_log {
 	struct at_entry entries[AT_LOG_MAX];
 };
 
+typedef void (*stop_fn)(obs_output_t *output, bool force, uint64_t ts);
+
 struct at_run {
 	struct at_log *log;
 	const struct at_script *script;
 	struct obs_output *output;
+	/* The stop under test, for the plugin's nested stop. */
+	stop_fn stop;
+	bool nested;
 };
 
 static AT_TLS struct at_run *current_run;
@@ -120,7 +135,9 @@ static int64_t state_of(struct obs_output *output)
 		       (int64_t)os_atomic_load_bool(&output->delay_capturing) << 4 |
 		       (int64_t)os_atomic_load_bool(&output->reconnecting) << 5 |
 		       (int64_t)(os_event_try(output->stopping_event) == 0) << 6 |
-		       (int64_t)(os_event_try(output->reconnect_stop_event) == 0) << 7;
+		       (int64_t)(os_event_try(output->reconnect_stop_event) == 0) << 7 |
+		       (int64_t)os_atomic_load_bool(&output->stop_running) << 8 |
+		       (int64_t)os_atomic_load_bool(&output->stop_forced_pending) << 9;
 	uint64_t code = (uint32_t)output->stop_code;
 	uint64_t frames = (uint16_t)output->keyframe_group_tracking.num;
 	return (int64_t)((code << 32) | ((uint64_t)bits << 16) | frames);
@@ -196,6 +213,11 @@ static void at_plugin_stop(void *data, uint64_t ts)
 		os_event_signal(output->stopping_event);
 	if (does & DOES_SET_CODE)
 		output->stop_code = OBS_OUTPUT_DISCONNECTED;
+	if ((does & (DOES_NESTED_FORCE | DOES_NESTED_STOP)) && !current_run->nested) {
+		current_run->nested = true;
+		current_run->stop(output, (does & DOES_NESTED_FORCE) != 0, 0x77);
+		record(OP_PLUGIN_STOP, -1, state_of(output));
+	}
 }
 
 static int64_t track_slot(pthread_mutex_t *mutex)
@@ -245,6 +267,9 @@ static int at_unlock(pthread_mutex_t *mutex)
 
 /* The production adapter, renamed at_real_*: the real names below run it
  * for this oracle's output. */
+#define obs_output_actual_stop_entry_begin_stop at_real_begin_stop
+#define obs_output_actual_stop_entry_defer_forced_stop at_real_defer_forced_stop
+#define obs_output_actual_stop_entry_end_stop at_real_end_stop
 #define obs_output_actual_stop_entry_stopping at_real_stopping
 #define obs_output_actual_stop_entry_unpause at_real_unpause
 #define obs_output_actual_stop_entry_reset_stopping at_real_reset_stopping
@@ -296,6 +321,9 @@ static int at_unlock(pthread_mutex_t *mutex)
 #undef obs_output_actual_stop_entry_reset_stopping
 #undef obs_output_actual_stop_entry_unpause
 #undef obs_output_actual_stop_entry_stopping
+#undef obs_output_actual_stop_entry_end_stop
+#undef obs_output_actual_stop_entry_defer_forced_stop
+#undef obs_output_actual_stop_entry_begin_stop
 
 /* The adapter under its real names, the one definition in the test binary.
  * The delay parity (tests/output/delay_parity.rs) also calls
@@ -318,6 +346,9 @@ void oracle_output_actual_stop_set_foreign(foreign_stop_fn stop)
 	foreign_stop = stop;
 }
 
+bool obs_output_actual_stop_entry_begin_stop(obs_output_t *output);
+bool obs_output_actual_stop_entry_defer_forced_stop(obs_output_t *output);
+bool obs_output_actual_stop_entry_end_stop(obs_output_t *output);
 bool obs_output_actual_stop_entry_stopping(const obs_output_t *output);
 void obs_output_actual_stop_entry_unpause(obs_output_t *output);
 void obs_output_actual_stop_entry_reset_stopping(obs_output_t *output);
@@ -347,6 +378,23 @@ void obs_output_actual_stop_entry_clear_keyframe_tracking(obs_output_t *output);
 static bool own(const obs_output_t *output)
 {
 	return current_run && output == current_run->output;
+}
+
+/* A foreign output (the delay parity's) runs every stop once: no other is
+ * ever running on it. */
+bool obs_output_actual_stop_entry_begin_stop(obs_output_t *output)
+{
+	return !own(output) || at_real_begin_stop(output);
+}
+
+bool obs_output_actual_stop_entry_defer_forced_stop(obs_output_t *output)
+{
+	return own(output) && at_real_defer_forced_stop(output);
+}
+
+bool obs_output_actual_stop_entry_end_stop(obs_output_t *output)
+{
+	return own(output) && at_real_end_stop(output);
 }
 
 bool obs_output_actual_stop_entry_stopping(const obs_output_t *output)
@@ -531,6 +579,12 @@ struct mutant_shape {
 	bool clear_starting_first;
 	bool no_keyframe_clear;
 	bool skip_last_slot;
+	/* #6491's guard */
+	bool no_guard;
+	bool drop_deferred;
+	bool deferred_keeps_ts;
+	bool deferred_ignores_stopping;
+	bool deferred_ignores_active;
 };
 
 static AT_TLS const struct mutant_shape *current_shape;
@@ -543,7 +597,7 @@ static void finish(const struct mutant_shape *m, obs_output_t *output)
 	os_event_signal(output->stopping_event);
 }
 
-static void mutant_actual_stop(obs_output_t *output, bool force, uint64_t ts)
+static void mutant_stop_once(obs_output_t *output, bool force, uint64_t ts)
 {
 	const struct mutant_shape *m = current_shape;
 	const bool was_stopping = stopping(output);
@@ -626,6 +680,42 @@ static void mutant_actual_stop(obs_output_t *output, bool force, uint64_t ts)
 		da_clear(output->keyframe_group_tracking);
 }
 
+static bool mutant_stop_end(obs_output_t *output)
+{
+	for (;;) {
+		if (os_atomic_exchange_bool(&output->stop_forced_pending, false))
+			return true;
+		os_atomic_set_bool(&output->stop_running, false);
+		if (!os_atomic_load_bool(&output->stop_forced_pending))
+			return false;
+		if (os_atomic_exchange_bool(&output->stop_running, true))
+			return false;
+	}
+}
+
+static void mutant_actual_stop(obs_output_t *output, bool force, uint64_t ts)
+{
+	const struct mutant_shape *m = current_shape;
+
+	if (m->no_guard) {
+		mutant_stop_once(output, force, ts);
+		return;
+	}
+	if (!os_atomic_exchange_bool(&output->stop_running, true)) {
+		mutant_stop_once(output, force, ts);
+	} else {
+		if (!force || m->drop_deferred)
+			return;
+		os_atomic_set_bool(&output->stop_forced_pending, true);
+		if (os_atomic_exchange_bool(&output->stop_running, true))
+			return;
+	}
+
+	while (mutant_stop_end(output))
+		if (m->deferred_ignores_stopping || stopping(output) || (!m->deferred_ignores_active && active(output)))
+			mutant_stop_once(output, true, m->deferred_keeps_ts ? ts : 0);
+}
+
 #undef obs_output_end_data_capture
 #undef obs_output_pause
 #undef pthread_mutex_unlock
@@ -635,20 +725,30 @@ static void mutant_actual_stop(obs_output_t *output, bool force, uint64_t ts)
 #pragma pop_macro("pthread_mutex_lock")
 #pragma pop_macro("pthread_join")
 
-#define AT_MUTANTS 15
+#define AT_MUTANTS 20
 
 static const struct mutant_shape shapes[AT_MUTANTS] = {
-	{.no_refusal = true},           {.no_unpause = true},
-	{.no_reset_stopping = true},    {.reconnect_ignores_delay = true},
-	{.no_reconnect_signal = true},  {.join_always = true},
-	{.no_delay_capture_end = true}, {.always_call_stop = true},
-	{.no_second_plan = true},       {.no_end_capture = true},
-	{.finish_keeps_code = true},    {.no_clear_starting = true},
-	{.clear_starting_first = true}, {.no_keyframe_clear = true},
+	{.no_refusal = true},
+	{.no_unpause = true},
+	{.no_reset_stopping = true},
+	{.reconnect_ignores_delay = true},
+	{.no_reconnect_signal = true},
+	{.join_always = true},
+	{.no_delay_capture_end = true},
+	{.always_call_stop = true},
+	{.no_second_plan = true},
+	{.no_end_capture = true},
+	{.finish_keeps_code = true},
+	{.no_clear_starting = true},
+	{.clear_starting_first = true},
+	{.no_keyframe_clear = true},
 	{.skip_last_slot = true},
+	{.no_guard = true},
+	{.drop_deferred = true},
+	{.deferred_keeps_ts = true},
+	{.deferred_ignores_stopping = true},
+	{.deferred_ignores_active = true},
 };
-
-typedef void (*stop_fn)(obs_output_t *output, bool force, uint64_t ts);
 
 static struct caption_text *new_caption(double duration)
 {
@@ -667,6 +767,7 @@ static void run(struct at_log *log, stop_fn stop, const struct at_script *s)
 		abort();
 	state->log = log;
 	state->script = s;
+	state->stop = stop;
 	current_run = state;
 
 	struct obs_output *output = state->output;
@@ -688,6 +789,7 @@ static void run(struct at_log *log, stop_fn stop, const struct at_script *s)
 	os_atomic_set_bool(&output->delay_active, s->delay_active != 0);
 	os_atomic_set_bool(&output->delay_capturing, s->delay_capturing != 0);
 	os_atomic_set_bool(&output->delivered_packet, s->delivered_packet != 0);
+	os_atomic_set_bool(&output->stop_running, s->busy != 0);
 	for (uint32_t i = 0; i < s->keyframes; i++) {
 		struct keyframe_group_data *group = da_push_back_new(output->keyframe_group_tracking);
 		group->group_id = i + 1;

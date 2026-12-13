@@ -127,6 +127,11 @@ pub unsafe extern "C" fn profile_start(name: *const c_char) {
 /// `name` follows the `profile_end` contract.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn profile_end(name: *const c_char) {
+    // Fast path: when profiling is disabled on this thread and no scripted
+    // test clock is armed, skip `os_gettime_ns()` / `clock_gettime` entirely.
+    if !prof::thread_enabled() && !prof::testing_clock_armed() {
+        return;
+    }
     prof::profile_end(ProfileName::new(name), &mut || now_ns(), &mut |entry| {
         log_profile(entry)
     });

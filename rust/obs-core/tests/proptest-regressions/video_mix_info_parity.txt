@@ -1,0 +1,8 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc ad97eac59221f4b7b014cb64cc1cb1590e746aea468e688ca32f0e5aee7d3c1f # shrinks to format = 0, colorspace = 0, range = 0
+cc e585f39548892d9ab32a1e3b9a5d734e35b289c89b1d1a74755d1cd51d0a6eba # shrinks to fps = (0, 0), base = (0, 0), output = (0, 0), format = 0, adapter = 0, gpu_conversion = false, colorspace = 0, range = 0, scale_type = 0, fill = 0, cache_size = 0

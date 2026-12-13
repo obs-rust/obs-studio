@@ -72,6 +72,12 @@ impl State {
         }
     }
 
+    /// A bitmask of the channels that hold a source: bit `i` is set when
+    /// channel `i` is non-NULL (#6576).
+    pub fn occupied_channels(&self) -> u64 {
+        occupied_mask(|i| self.channels[i])
+    }
+
     /// `memset(view->channels, 0, ...)`.
     pub fn clear_channels(&mut self) {
         self.channels.fill(0);
@@ -100,6 +106,9 @@ pub trait Host {
     fn set_channel(&self, view: Handle, channel: usize, source: Handle);
     /// `memset(view->channels, 0, ...)`.
     fn clear_channels(&self, view: Handle);
+    /// The occupied-channel bitmask (bit `i` set when channel `i` holds a
+    /// source), read in one step under the caller's lock (#6576).
+    fn occupied_channels(&self, view: Handle) -> u64;
     /// `blog(LOG_ERROR, "obs_view_init: Failed to create mutex")`.
     fn log_mutex_failed(&self);
 
@@ -215,7 +224,14 @@ pub fn render<H: Host>(host: &H, view: Handle) {
         return;
     }
     host.lock(view);
-    for i in 0..MAX_CHANNELS {
+    // One occupied-channel snapshot instead of MAX_CHANNELS reads across the
+    // seam (#6576). A source callback (release or render) may change the
+    // table, which the C sees by re-reading each channel, so each set bit is
+    // re-read before use and the channels above it are re-snapshotted after
+    // every callback. Channels are visited in ascending order, as in the C.
+    let mut occupied = host.occupied_channels(view);
+    while occupied != 0 {
+        let i = occupied.trailing_zeros() as usize;
         let source = host.channel(view, i);
         if source != 0 {
             if host.source_removed(source) {
@@ -225,6 +241,15 @@ pub fn render<H: Host>(host: &H, view: Handle) {
                 host.source_video_render(source);
             }
         }
+        if i + 1 >= MAX_CHANNELS {
+            break;
+        }
+        let above = !((1u64 << (i + 1)) - 1);
+        occupied = if source == 0 {
+            occupied & above
+        } else {
+            host.occupied_channels(view) & above
+        };
     }
     host.unlock(view);
 }
@@ -280,4 +305,17 @@ pub fn enum_video_info<H: Host>(host: &H, view: Handle, mut f: impl FnMut(Handle
 fn channel_index(view: Handle, channel: u32) -> Option<usize> {
     let channel = usize::try_from(channel).ok()?;
     (view != 0 && channel < MAX_CHANNELS).then_some(channel)
+}
+
+/// The occupied-channel bitmask over a channel reader: bit `i` is set when
+/// `channel(i)` is non-NULL, for `i < MAX_CHANNELS` (64, one `u64`).
+pub fn occupied_mask(mut channel: impl FnMut(usize) -> Handle) -> u64 {
+    const _: () = assert!(MAX_CHANNELS <= 64);
+    let mut mask = 0u64;
+    for i in 0..MAX_CHANNELS {
+        if channel(i) != 0 {
+            mask |= 1 << i;
+        }
+    }
+    mask
 }

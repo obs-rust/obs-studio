@@ -584,7 +584,41 @@ pub fn gettime_ns() -> u64 {
     }
 }
 
-/// `os_sleepto_ns`. `false` when `time_target` is already past.
+/// `os_sleepto_ns`. `false` when `time_target` is already past. Sleeps to
+/// the absolute `CLOCK_MONOTONIC` deadline `gettime_ns` reads, so time spent
+/// outside the call (signal handlers, preemption between retries) never
+/// pushes the wake-up past it (#6563).
+#[cfg(not(target_os = "macos"))]
+pub fn sleepto_ns(time_target: u64) -> bool {
+    let current = gettime_ns();
+    if time_target < current {
+        return false;
+    }
+    // SAFETY: `timespec` is a C struct of integers. Zero is a valid value.
+    let mut deadline = unsafe { MaybeUninit::<libc::timespec>::zeroed().assume_init() };
+    deadline.tv_sec = (time_target / 1_000_000_000) as libc::time_t;
+    deadline.tv_nsec = (time_target % 1_000_000_000) as _;
+    loop {
+        // SAFETY: `deadline` is initialized; the remainder is unused with
+        // TIMER_ABSTIME and may be null.
+        let rc = unsafe {
+            libc::clock_nanosleep(
+                libc::CLOCK_MONOTONIC,
+                libc::TIMER_ABSTIME,
+                &deadline,
+                std::ptr::null_mut(),
+            )
+        };
+        if rc != libc::EINTR {
+            break;
+        }
+    }
+    true
+}
+
+/// `os_sleepto_ns` on macOS (`platform-cocoa.m.h`): a relative sleep on
+/// `CLOCK_UPTIME_RAW`. `false` when `time_target` is already past.
+#[cfg(target_os = "macos")]
 pub fn sleepto_ns(time_target: u64) -> bool {
     let current = gettime_ns();
     if time_target < current {

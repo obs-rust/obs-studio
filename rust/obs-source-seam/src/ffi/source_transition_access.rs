@@ -11,14 +11,16 @@
 //! `transition_valid()`, one accessor per field, and the lock and unlock of
 //! `transition_mutex`, one seam call per method. `struct obs_source` is
 //! never mirrored. The calls into the rest of libobs
-//! (`obs_source_get_ref()` and `obs_transition_set()`) go through
+//! (`obs_source_get_ref()`, `obs_source_release()` and
+//! `obs_transition_set()`) go through
 //! [`Calls`]: [`Libobs`] calls the C symbols, and the parity test hands in
 //! the oracle's recording stand-ins, as the C oracle calls them.
 //!
 //! The lock is the C's, taken where it takes it: the getters read the slot
 //! and take the reference under `transition_mutex`, the setters write under
-//! it, and `obs_transition_set_manual_time()` reads slot A for
-//! `obs_transition_set()` after the unlock. The seam takes no lock of its
+//! it, and `obs_transition_set_manual_time()` reads slot A and takes its
+//! reference under it too, for `obs_transition_set()` after the unlock
+//! (#6510). The seam takes no lock of its
 //! own. `obs_transition_get_source()` hands the caller's
 //! `enum obs_transition_target` to the seam as a `size_t`, unchecked, as
 //! the C indexes with it.
@@ -61,6 +63,12 @@ pub unsafe trait Calls {
     /// # Safety
     /// `source` is NULL or a live `obs_source_t`.
     unsafe fn get_ref(source: *mut c_void) -> *mut c_void;
+    /// `obs_source_release(source)`.
+    ///
+    /// # Safety
+    /// `source` is NULL or a live `obs_source_t` the caller holds a
+    /// reference on.
+    unsafe fn release(source: *mut c_void);
     /// `obs_transition_set(transition, source)`.
     ///
     /// # Safety
@@ -73,6 +81,7 @@ pub enum Libobs {}
 
 unsafe extern "C" {
     fn obs_source_get_ref(source: *mut c_void) -> *mut c_void;
+    fn obs_source_release(source: *mut c_void);
     fn obs_transition_set(transition: *mut c_void, source: *mut c_void);
 }
 
@@ -82,6 +91,10 @@ unsafe impl Calls for Libobs {
     unsafe fn get_ref(source: *mut c_void) -> *mut c_void {
         // SAFETY: see the trait.
         unsafe { obs_source_get_ref(source) }
+    }
+    unsafe fn release(source: *mut c_void) {
+        // SAFETY: see the trait.
+        unsafe { obs_source_release(source) }
     }
     unsafe fn transition_set(transition: *mut c_void, source: *mut c_void) {
         // SAFETY: see the trait.
@@ -163,6 +176,10 @@ impl<L: Calls> Transition for Seam<L> {
     fn get_ref(&self, child_source: Option<ChildSource>) -> Option<ChildSource> {
         // SAFETY: see the impl; NULL for an empty slot, as the C passes it.
         child(unsafe { L::get_ref(child_ptr(child_source)) })
+    }
+    fn release(&self, child_source: Option<ChildSource>) {
+        // SAFETY: see the impl; the reference is the one `get_ref` took.
+        unsafe { L::release(child_ptr(child_source)) }
     }
     fn set(&self, source: Option<ChildSource>) {
         // SAFETY: see the impl; NULL for an empty slot A, as the C passes

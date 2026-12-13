@@ -1,0 +1,5 @@
+# obs-gpu-encode-start-stop.c: the encoder connection entries start and stop
+# GPU encoding through them inside libobs; declared in obs-internal.h
+# without EXPORT, so the shims stay hidden.
+start_gpu_encode
+stop_gpu_encode

@@ -49,6 +49,11 @@ class FrontCacheTest(unittest.TestCase):
                     self.assertEqual(call.call_args_list[-2].args[0], ['/tools/ccache', '--show-stats'])
                     self.assertEqual(call.call_args_list[-1].args[0], ['zccache', 'stop'])
 
+    def test_ccache_config_enables_pch_caching(self):
+        mod = load()
+        self.assertIn('pch_defines', mod.CCACHE_CONF)
+        self.assertIn('pch_external_checksum = true', mod.CCACHE_CONF)
+
     def test_bad_download_is_rejected_before_extraction(self):
         mod = load()
         with tempfile.TemporaryDirectory() as directory:

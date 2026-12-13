@@ -13,7 +13,9 @@ void obs_load_sources(obs_data_array_t *array, obs_load_source_cb cb, void *priv
 
 	for (i = 0; i < count; i++) {
 		obs_data_t *source_data = obs_data_array_item(array, i);
+		obs_sources_loading_enter();
 		obs_source_t *source = obs_load_source(source_data);
+		obs_sources_loading_exit();
 
 		da_push_back(sources, &source);
 

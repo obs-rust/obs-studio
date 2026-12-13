@@ -215,6 +215,7 @@ not get a line.
   [#3066](https://github.com/obs-rust/obs-studio/pull/3066).
 - **reject duplicate inputs after scaler reentry.** One disconnect removes a video input even when scaler creation reenters registration. *All*, 2026-10-20. Issue [#1529](https://github.com/obs-rust/obs-studio/issues/1529), PR [#1534](https://github.com/obs-rust/obs-studio/pull/1534).
 - Virtual camera output resumes at the correct byte after a short device write. *Linux*.
+- Virtual camera writes NV12 to v4l2loopback devices that accept it, skipping the per-frame CPU YUY2 conversion; YUYV stays the fallback (#6565). *Linux*.
 
 - **Busy V4L2 cameras are recovered.** When another process holds a V4L2
   camera, OBS names that process, offers a Force Camera button and opens the
@@ -369,6 +370,11 @@ not get a line.
   2026-10-11. Issue [#19](https://github.com/obs-rust/obs-studio/issues/19),
   PRs [#162](https://github.com/obs-rust/obs-studio/pull/162),
   [#181](https://github.com/obs-rust/obs-studio/pull/181).
+- **Rumble is a built-in streaming service.** Pick Rumble in Settings →
+  Stream and paste the stream key; the ingest server and Rumble's encoder
+  limits (H.264, 2 s keyframes, 8000 Kbps, up to 1080p60) are pre-filled.
+  Upstream OBS does not list it. *All*, 2026-12-10. Issue
+  [#6556](https://github.com/obs-rust/obs-studio/issues/6556).
 - **Encrypted streaming where the service supports it.** Twitch, Vimeo,
   niconico, BoxCast, Bitmovin, Eventials and EventLive.pro stream over RTMPS
   (port 443) instead of plain RTMP, on every server checked to accept it;
@@ -459,6 +465,69 @@ not get a line.
   [#6360](https://github.com/obs-rust/obs-studio/pull/6360),
   [#6377](https://github.com/obs-rust/obs-studio/pull/6377).
 
+- **`Auto (<resolved>)` Audio Backend selector with Legacy overrides.**
+  Settings → Audio → Audio Backend defaults to `"auto"` (migrating saved
+  `"default"` profiles seamlessly), automatically ranking the lowest-latency
+  usable backend on each OS (`Auto (PipeWire)` on Linux when PipeWire is
+  reachable, `Auto (WASAPI Low-Latency)` on Windows, `Auto (CoreAudio HAL)` on
+  macOS) while offering explicit `ASIO (Low-Latency)` and `Legacy` fallback
+  overrides (`WASAPI (Legacy Shared)`, `ALSA (Legacy RW)`, `PulseAudio
+  (Legacy)`, `CoreAudio (Legacy AudioQueue)`) and reporting `configured`,
+  `mode`, `resolved_backend`, and `legacy_mode` in Stats, Performance, and
+  `get_audio_backend_info`. *Windows, Linux, macOS*, 2026-12-10. Issue
+  [#6438](https://github.com/obs-rust/obs-studio/issues/6438), PR
+  [#6458](https://github.com/obs-rust/obs-studio/pull/6458).
+
+- **Ultra-low-latency Virtual Microphone backends with `Auto (<resolved>)` and Legacy overrides.**
+  Virtual Camera Configuration exposes an `"audio_backend"` selector defaulting
+  to `"auto"` (`Auto (WASAPI Low-Latency)` on Windows, `Auto (PipeWire Native)`
+  on Linux, `Auto (CoreAudio HAL 128f)` on macOS) with explicit `ASIO` and
+  `Legacy` overrides. Windows Virtual Microphone upgrades from 100 ms polled
+  shared WASAPI + mutex ring to `IAudioClient3::InitializeSharedAudioStream`,
+  event-driven `AUDCLNT_STREAMFLAGS_EVENTCALLBACK`, lock-free `spsc_fifo`, and
+  MMCSS `"Pro Audio"` (~100 ms → ~5–10 ms) plus optional `asio_output` routing;
+  macOS Virtual Microphone drops its CoreAudio HAL period from 512f to 128f
+  (2.67 ms @ 48 kHz) with contiguous two-segment `vmic_shm` copies. *Windows,
+  Linux, macOS*, 2026-12-10. Issue
+  [#6436](https://github.com/obs-rust/obs-studio/issues/6436), PR
+  [#6458](https://github.com/obs-rust/obs-studio/pull/6458).
+
+- **PipeWire live audio node picker and Linux Tools → Low-Latency Audio Outputs UI.**
+  `pipewire_audio_capture` and `pipewire_audio_output` populate `device_id` as
+  an editable dropdown (`OBS_COMBO_TYPE_EDITABLE`) discovered via bounded
+  PipeWire `pw_registry` enumeration (so Settings → Audio global Mic/Aux
+  dropdowns list live PipeWire nodes), and Tools → Low-Latency Audio Outputs
+  provides a runtime-discovered dialog to configure, start/stop, persist, and
+  monitor `pipewire_audio_output` and `jack_output`. *Linux*, 2026-12-10.
+  Issue [#6433](https://github.com/obs-rust/obs-studio/issues/6433), PR
+  [#6458](https://github.com/obs-rust/obs-studio/pull/6458).
+
+- **Hardware-clock-driven lock-free `monitoring_mix_pull` and mirrored-VM rings across audio backends.**
+  `monitoring-mix` traverses double-buffered atomic source/output snapshots with
+  zero mutexes on the RT pull path, suspends the fallback software timer loop
+  whenever an active low-latency audio output (`pipewire_audio_output`,
+  `jack_output`, `asio_output`) drives `monitoring_mix_pull()` directly on its
+  hardware quantum, exposes `clock_mode` (`hardware_pull` vs `timer`) in
+  `get_monitoring_mix_info` and `AudioBackendInfo`, and upgrades macOS CoreAudio
+  HAL monitoring rings to OS mirrored virtual memory (`ContiguousSpscFifo`).
+  *Windows, Linux, macOS*, 2026-12-10. Issue
+  [#6434](https://github.com/obs-rust/obs-studio/issues/6434), PR
+  [#6458](https://github.com/obs-rust/obs-studio/pull/6458).
+
+- **Virtual Camera & Virtual Microphone hardening, per-stage latency telemetry, and low-latency sync hold.**
+  Hardens the macOS Virtual Microphone shared-memory ring (`O_CREAT | O_EXCL`
+  mode `0600` with owner/mode verification, immutable validated geometry views,
+  and clamped ring counters), detaches raw outputs from removed view mixes in
+  `output_frames()` and `DestroyVirtualCamView()` to eliminate a freed
+  `video_t` use-after-free on Virtual Camera stop, and adds per-stage latency
+  instrumentation (`vcam_sync_hold_*_ns`, `vcam_write_*_ns`, `vcam_lead_ns`,
+  `audio_max_buffering_ms`, `ci/vcam_av_sync.py stages`) plus opt-in
+  `low_latency_sync` hold bounding on Linux Virtual Camera. *Windows, Linux,
+  macOS*, pending merge. Issues
+  [#6489](https://github.com/obs-rust/obs-studio/issues/6489),
+  [#6487](https://github.com/obs-rust/obs-studio/issues/6487),
+  [#4119](https://github.com/obs-rust/obs-studio/issues/4119).
+
 ### Scenes and UI
 
 - **Native Portrait (9:16 mobile) + Landscape (16:9 desktop) companion canvas and simultaneous recording.** View → Docks → Portrait / Landscape Canvas provides a built-in companion `obs_canvas_t` that automatically pairs a vertical 9:16 mobile canvas with a horizontal 16:9 desktop canvas (or vice versa), mirrors the active Program scene with Fill (center-crop) or Fit (letterbox) scaling without double-mixing audio, exposes the companion canvas to Enhanced Broadcasting / Multitrack Video, and can simultaneously record `<name>_portrait.<ext>` (or `<name>_landscape.<ext>`) in lockstep with main recording (including pause/unpause and auto-remux). *All*, pending merge. Issue [#6368](https://github.com/obs-rust/obs-studio/issues/6368).
@@ -502,6 +571,12 @@ not get a line.
   item opens the OBS Rust Discord, where this build's bugs and questions
   belong, instead of upstream OBS Studio's server. *All*, 2026-10-24.
   Issue [#2097](https://github.com/obs-rust/obs-studio/issues/2097).
+- **Clear protest-fork identity in README, About dialog, and Help links.**
+  `README.md`, the About dialog (`OBS-Studio-Rust`), and `Help → Help Portal` /
+  `Help → Visit Website` clearly state that OBS-Studio-Rust is an independent
+  protest fork of OBS Studio — not affiliated with or endorsed by upstream OBS
+  Studio or the OBS Project — with long-standing upstream bugs finally fixed,
+  routing support and contribution links to `obs-rust`. *All*, pending merge.
 - **Fallback warning.** When a feature falls back to a less safe mode so
   that it keeps working (for example a browser source without the Chromium
   sandbox), OBS logs it at error level and shows a warning with a 3-second
@@ -532,7 +607,12 @@ not get a line.
   Image sources opens without waiting for each picture to decode: the
   pictures decode side by side and appear a moment after the window. On an
   i7-8700K, seven Image sources used to hold startup back 570 ms. Slideshow
-  pictures still load as before. *All*, 2026-12-01.
+  pictures still load as before. An Image source added while OBS runs (the
+  Add Source dialog, an obs-websocket `CreateInput`) decodes at once again,
+  even while a scene collection is still loading, so its size and a
+  screenshot are there right away. *All*, 2026-12-01.
+  Issues [#6084](https://github.com/obs-rust/obs-studio/issues/6084),
+  [#6676](https://github.com/obs-rust/obs-studio/issues/6676).
 - **Themes build the main window faster.** The theme's base font is set
   once for the whole app instead of on every widget through the
   stylesheet, and the window looks the same. With Yami Grey on an
@@ -708,6 +788,13 @@ not get a line.
   chained elapsed-time queries; the log says which. *Linux, macOS*,
   pending merge. Issue
   [#5924](https://github.com/obs-rust/obs-studio/issues/5924).
+- **Many sources with one name load fast.** Giving the next copy of a
+  name its `" 2"`, `" 3"`, ... suffix no longer checks every suffix from 2
+  again: 20,000 sources that share a name are created in 1.5 s instead of
+  40 s, and other threads that look sources up are not held up for that
+  long. The names given out are
+  the same as before, a freed suffix included. *All*, pending merge.
+  Issue [#6515](https://github.com/obs-rust/obs-studio/issues/6515).
 
 ### Stability
 
@@ -1266,6 +1353,10 @@ area.
   [#246](https://github.com/obs-rust/obs-studio/issues/246), PR
   [#247](https://github.com/obs-rust/obs-studio/pull/247), upstream
   [obsproject/obs-studio#13809](https://github.com/obsproject/obs-studio/issues/13809).
+- OBS no longer can freeze when a PipeWire screen or camera capture is
+  removed or restarted while a portal reply is arriving. *Linux*,
+  2026-12-12. Issue
+  [#2099](https://github.com/obs-rust/obs-studio/issues/2099).
 - PipeWire screen capture no longer draws a black square around the cursor
   with Rec. 2100 (HDR) output. *Linux*, 2026-10-12. Issue
   [#328](https://github.com/obs-rust/obs-studio/issues/328), PR
@@ -2076,6 +2167,65 @@ area.
   failed to connect is released right away, as Aitum Multistream does after a
   rejected TikTok key or an unreachable server. *All*, pending merge. Issue
   [#6157](https://github.com/obs-rust/obs-studio/issues/6157).
+- Starting a RIST stream again after stopping it, or opening a second
+  `rist://` Media Source, no longer can crash OBS: librist's log messages
+  went through the first RIST session's freed memory. *All*, pending merge.
+  Issue [#6514](https://github.com/obs-rust/obs-studio/issues/6514).
+- A recording made with B-frames no longer loses the frames shown just
+  before its last frame when it is stopped: the last frame used to follow a
+  gap of up to one frame per B-frame. The replay buffer, Hybrid MP4/MOV, FLV,
+  HLS, SRT/RIST and RTMP outputs stop the same way. *All*, pending merge.
+  Issue [#6584](https://github.com/obs-rust/obs-studio/issues/6584),
+  upstream
+  [obsproject/obs-studio#14320](https://github.com/obsproject/obs-studio/issues/14320).
+- Resuming a paused Custom Output (FFmpeg) recording whose audio codec uses
+  8-bit, mono 16-bit or planar 16-bit samples no longer records a stretch of
+  audio from the wrong place (with garbage read from past the audio buffer)
+  at each resume; stereo float and multichannel formats no longer get a
+  shuffled first block. *All*, pending merge. Issue
+  [#6502](https://github.com/obs-rust/obs-studio/issues/6502).
+- Two outputs with the same Rescale Output size that start at the same
+  moment (a stream and a recording started together, say) no longer leave
+  one of them on a rescale mix that is freed when the other stops, which
+  froze that output's video and could crash OBS. *All*, pending merge.
+  Issue [#6508](https://github.com/obs-rust/obs-studio/issues/6508).
+- Ending a running transition, by starting the next one or by moving the
+  manual T-bar back to 0, no longer uses a scene or source that another
+  thread (a second obs-websocket client, a script) removed at the same
+  moment, which could crash OBS. *All*, pending merge. Issue
+  [#6510](https://github.com/obs-rust/obs-studio/issues/6510).
+- An output that a plugin, a script or the shutdown order releases while it
+  waits to reconnect is now stopped first. Before, it was freed while its
+  reconnect thread still waited, and that thread then restarted the freed
+  output, which could crash OBS. *All*, pending merge. Issue
+  [#6503](https://github.com/obs-rust/obs-studio/issues/6503).
+- An encoder error while an output is being stopped (a hardware encoder
+  that fails just as you stop recording or streaming) no longer runs the
+  output's stop twice at the same time. Before, both stops freed the same
+  memory, which could crash OBS; now the second stop runs right after the
+  first. *All*, pending merge. Issue
+  [#6491](https://github.com/obs-rust/obs-studio/issues/6491).
+- Removing an output (closing OBS, a plugin or script dropping its
+  recording or stream) while that output is still being stopped on another
+  thread, for example after an encoder error, now waits for the stop to
+  finish. Before, OBS could free the output while the stop still used it,
+  which could crash OBS, or wait forever for a stop that had already
+  ended, so OBS did not close. *All*, pending merge. Issue
+  [#6678](https://github.com/obs-rust/obs-studio/issues/6678).
+- Force-stopping a stream or recording that has a stream delay, after it
+  was stopped and started again within the delay (or when an encoder fails
+  or the output is removed at that moment), now ends it. Before, the
+  forced stop could be lost and the delayed output kept running. *All*,
+  pending merge. Issue
+  [#6682](https://github.com/obs-rust/obs-studio/issues/6682).
+- A plugin or script that asks about an encoder type with no ID (NULL),
+  for its name, codec, type, caps, defaults or properties, or that
+  registers an encoder type with no ID, no longer crashes OBS once any
+  encoder is registered; the type is not found, as with an unknown ID. An
+  encoder or output type a plugin registered with no ID no longer crashes
+  the next lookup of an encoder or output type; it is never found. *All*,
+  pending merge. Issue
+  [#6661](https://github.com/obs-rust/obs-studio/issues/6661).
 
 ### Sources and filters
 
@@ -2314,6 +2464,15 @@ area.
   script) is drawn with deinterlacing off, instead of drawing nothing, and
   its Deinterlacing menu shows Disable. *All*, pending merge. Issue
   [#2090](https://github.com/obs-rust/obs-studio/issues/2090).
+- Turning on deinterlacing for a camera, capture card or media source (from
+  the menu or obs-websocket's SetInputDeinterlaceMode) while its video
+  changes size or format no longer can freeze OBS. *All*, pending merge.
+  Issue [#6494](https://github.com/obs-rust/obs-studio/issues/6494).
+- Removing or adding a filter (from the Filters window, a script or
+  obs-websocket) while its source is being shown, hidden, activated or
+  deactivated no longer can make OBS use a filter that was just freed, or
+  skip one filter and notify another twice. *All*, pending merge. Issue
+  [#6497](https://github.com/obs-rust/obs-studio/issues/6497).
 
 - Display Capture can follow the same monitor after a dock or output change
   during a session when its EDID manufacturer, product and serial identify
@@ -2808,6 +2967,10 @@ area.
   blank. *All*, 2026-12-05. Issue
   [#6179](https://github.com/obs-rust/obs-studio/issues/6179), upstream
   [obsproject/obs-studio#14045](https://github.com/obsproject/obs-studio/issues/14045).
+- Changing a source's Show or Hide transition while the scene is on screen
+  no longer frees the old transition while it is being drawn, which could
+  crash OBS. *All*, pending merge. Issue
+  [#6509](https://github.com/obs-rust/obs-studio/issues/6509).
 
 ### Scripting
 
@@ -2913,6 +3076,21 @@ area.
 
 ### Stability
 
+- **Video output formats without a GPU conversion.** A plugin or script
+  that resets video (or creates a canvas or view) with GPU conversion off,
+  or with an output format OBS has no GPU conversion for, no longer
+  corrupts memory or crashes. Without the GPU conversion OBS writes a
+  4-byte-a-pixel picture into the frame; for a frame too small to hold it
+  (Y800, YUY2, BGR3, V210, a very short planar frame) it now leaves the
+  frame's contents alone instead of writing past its end.
+  *All*, pending merge. Issue
+  [#6506](https://github.com/obs-rust/obs-studio/issues/6506).
+- **Cube textures that cannot have mipmaps.** A plugin that creates a cube
+  texture with initial data, a size that is not a power of two and several
+  mip levels no longer makes the graphics backend read past the ends of its
+  smaller mip images: the texture is cut to one level as before, and the
+  data laid out for the other levels is dropped. *All*, pending merge. Issue
+  [#6498](https://github.com/obs-rust/obs-studio/issues/6498).
 - **Signal handlers restart interrupted calls.** The frontend's POSIX
   signal handlers install with `SA_RESTART`, so a handled signal (for
   example a child exiting) no longer makes an in-progress file or socket
@@ -3298,6 +3476,18 @@ area.
   *All*, 2026-10-30. Issue
   [#3044](https://github.com/obs-rust/obs-studio/issues/3044), PR
   [#3045](https://github.com/obs-rust/obs-studio/pull/3045).
+- A hotkey pair (such as Start and Stop, or Show and Hide) whose action
+  removes the pair itself, for example a plugin or script that removes
+  the pair's source from its own hotkey, no longer writes into freed
+  memory. That write could latch a hotkey pair registered right after,
+  which then ignored its other key. *All*, 2026-12-11. Issue
+  [#6517](https://github.com/obs-rust/obs-studio/issues/6517).
+- Looking up a source or canvas by UUID no longer reads past a string
+  shorter than a UUID. Loading a scene collection saved before canvases
+  existed looked up an empty canvas UUID for every scene, and an
+  obs-websocket request could pass any string. A string that only starts
+  with a UUID no longer finds that source either. *All*, 2026-12-12.
+  Issue [#6513](https://github.com/obs-rust/obs-studio/issues/6513).
 - `decompress_422()`, exported for plugins, now reads and writes only the
   rows of packed 4:2:2 (UYVY or YUY2) it is given. It read and wrote
   twice each row, so the last rows of a frame ran past the caller's
@@ -3358,6 +3548,10 @@ area.
   per frame while it ran, and the profiler's timers are freed at exit.
   *Linux, macOS*, pending merge. Issue
   [#5892](https://github.com/obs-rust/obs-studio/issues/5892).
+- Quitting OBS with a group in a scene no longer risks a crash: freeing a
+  canvas no longer reads a group that releasing its scene had already
+  freed. *All*, pending merge. Issue
+  [#6439](https://github.com/obs-rust/obs-studio/issues/6439).
 
 ### Security hardening
 
@@ -3575,4 +3769,15 @@ area.
 
 - **Bounded automatic conflict retries.** AI rebases wait six hours before retrying an unchanged PR, preserve capacity recovery, and limit attempts to three per sweep and six per hour. Issue [#5497](https://github.com/obs-rust/obs-studio/issues/5497).
 
+- **A reconnect waits for the last stream to finish stopping.** With Automatically Reconnect on, an SRT or RIST stream whose encoders took longer to stop than the Retry Delay (for example while encoding lags) never reconnected and stayed "Reconnecting" until stopped by hand; the reconnect now waits for the stop to finish and then starts the stream again (upstream obsproject/obs-studio#14326). *All*, pending merge. Issue [#6685](https://github.com/obs-rust/obs-studio/issues/6685).
+
 - **Delay preserve keeps every packet through a reconnect.** With "Preserve cutoff point when reconnecting", a delayed packet that came due just as a reconnect began was dropped; the output is now marked reconnecting before its capture ends (an intentional difference from upstream OBS). Issue [#5722](https://github.com/obs-rust/obs-studio/issues/5722).
+
+- **Lower camera and live-stream decode latency.** Windows video capture, Linux V4L2 cameras and unbuffered network Media Sources decode with slice threads and low delay instead of frame threads, which held back one frame per thread (66-266 ms at 60 fps). Issue [#6564](https://github.com/obs-rust/obs-studio/issues/6564).
+- **Media Source stop and seek act at once.** Stopping or seeking a playing Media Source (and stinger transitions) no longer waits up to 200 ms for the playback thread to finish its sleep before the next frame; a seek shows its frame right away instead of at the old next frame. Issue [#6564](https://github.com/obs-rust/obs-studio/issues/6564).
+
+- **Text (FreeType 2) font setup overlaps startup on Linux.** fontconfig's config load and font-cache scan now start on a background thread when the plugin loads, instead of blocking the first text source while the scene collection loads. Issue [#6577](https://github.com/obs-rust/obs-studio/issues/6577).
+
+- **High-refresh Wayland screen capture shows the newest frame.** On a 120-240 Hz display captured into a 60 fps canvas, PipeWire screen capture drew a frame one or two compositor frames old on every tick (+8 to +33 ms); once the source is sustained faster than the output, each tick now draws the newest frame. *Linux*. Issue [#6567](https://github.com/obs-rust/obs-studio/issues/6567).
+
+- **Lower NVENC latency without lookahead.** NVENC now waits for one mini-GOP (B-frames + 3 frames) before reading output instead of the whole surface ring, cutting 50-100 ms of encoder delay at the default 2 B-frames and more on UHQ; lookahead keeps the full ring. Issue [#6572](https://github.com/obs-rust/obs-studio/issues/6572).

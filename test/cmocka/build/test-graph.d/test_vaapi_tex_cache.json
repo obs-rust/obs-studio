@@ -1,0 +1,41 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_vaapi_tex_cache": {
+      "sources": [
+        "test/cmocka/test_vaapi_tex_cache.c",
+        "plugins/obs-ffmpeg/vaapi-tex-cache.c.h"
+      ],
+      "includes": [
+        "plugins/obs-ffmpeg"
+      ],
+      "watch_inputs": [
+        "plugins/obs-ffmpeg/vaapi-tex-cache.h",
+        "plugins/obs-ffmpeg/build/obs-ffmpeg-vaapi-tex-cache.pch.h"
+      ],
+      "libraries": [
+        "OBS::libobs",
+        "OBS::native-test-cmocka"
+      ],
+      "requires": {
+        "any": [
+          "OS_LINUX",
+          "OS_FREEBSD",
+          "OS_OPENBSD"
+        ]
+      }
+    }
+  },
+  "tests": {
+    "test_vaapi_tex_cache": {
+      "target": "test_vaapi_tex_cache",
+      "requires": {
+        "any": [
+          "OS_LINUX",
+          "OS_FREEBSD",
+          "OS_OPENBSD"
+        ]
+      }
+    }
+  }
+}

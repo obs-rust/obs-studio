@@ -11,6 +11,7 @@
 #include "flv-mux.h"
 #include "net-if.h"
 #include "rtmp-send-result.h"
+#include "shared/output-stop/output-stop.h"
 
 #define do_log(level, format, ...) \
 	blog(level, "[rtmp stream: '%s'] " format, obs_output_get_name(stream->output), ##__VA_ARGS__)
@@ -88,6 +89,7 @@ struct rtmp_stream {
 	os_sem_t *send_sem;
 	os_event_t *stop_event;
 	uint64_t stop_ts;
+	struct output_stop stop_state; /* #14320: trailing B-frames at stop */
 	uint64_t shutdown_timeout_ts;
 
 	struct dstr path, key;

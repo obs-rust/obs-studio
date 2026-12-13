@@ -53,6 +53,8 @@ struct jack_data {
 	pthread_mutex_t jack_mutex;
 };
 
+typedef uint32_t (*jack_mmix_pull_fn)(void *ctx, uint32_t frames);
+
 struct jack_output_data {
 	obs_output_t *output;
 
@@ -67,6 +69,9 @@ struct jack_output_data {
 	jack_port_t **jack_ports;
 	struct spsc_fifo out_rings[MAX_AUDIO_CHANNELS];
 	volatile bool active;
+	jack_mmix_pull_fn hw_pull_fn;
+	void *hw_pull_ctx;
+	bool hw_clock_acquired;
 	pthread_mutex_t jack_mutex;
 };
 

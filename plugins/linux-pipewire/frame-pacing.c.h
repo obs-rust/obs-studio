@@ -23,7 +23,17 @@
  * instead of the first being dropped and the next tick repeating the second
  * (obsproject/obs-studio#13292). The backlog is bounded: a source faster
  * than the output loses its oldest waiting frame, keeping the drawn frame at
- * most OBS_PW_FRAME_PACER_MAX_FRAMES - 1 frames behind the newest. */
+ * most OBS_PW_FRAME_PACER_MAX_FRAMES - 1 frames behind the newest.
+ *
+ * A source sustained faster than the output (a 120-240 Hz display into a
+ * 60 fps canvas) would keep that backlog full forever, drawing a frame one
+ * or two compositor frames old on every tick (obs-rust/obs-studio#6567).
+ * Once the current tick interval (counting the new frame) and the two before
+ * it brought FASTER_FRAMES or more frames between them, a new frame replaces
+ * the waiting one, so each tick draws the newest. A jittery source at the output rate brings at most four frames in
+ * three intervals, so it keeps the drop-free behaviour above. */
+
+#define FASTER_FRAMES 5
 
 #define MAX_QUEUED (OBS_PW_FRAME_PACER_MAX_FRAMES - 1)
 
@@ -31,6 +41,9 @@ void obs_pw_frame_pacer_init(struct obs_pw_frame_pacer *pacer)
 {
 	pacer->queued = 0;
 	pacer->shown = OBS_PW_FRAME_NONE;
+	pacer->pushes = 0;
+	pacer->recent_pushes[0] = 0;
+	pacer->recent_pushes[1] = 0;
 }
 
 static uint64_t pop_oldest(struct obs_pw_frame_pacer *pacer)
@@ -46,8 +59,12 @@ uint64_t obs_pw_frame_pacer_push(struct obs_pw_frame_pacer *pacer, uint64_t fram
 {
 	uint64_t released = OBS_PW_FRAME_NONE;
 
-	if (pacer->queued == MAX_QUEUED)
+	bool faster = pacer->pushes + 1 + pacer->recent_pushes[0] + pacer->recent_pushes[1] >= FASTER_FRAMES;
+
+	if (pacer->queued == MAX_QUEUED || (faster && pacer->queued > 0))
 		released = pop_oldest(pacer);
+
+	pacer->pushes++;
 
 	pacer->queue[pacer->queued++] = frame;
 	return released;
@@ -56,6 +73,9 @@ uint64_t obs_pw_frame_pacer_push(struct obs_pw_frame_pacer *pacer, uint64_t fram
 uint64_t obs_pw_frame_pacer_tick(struct obs_pw_frame_pacer *pacer, uint64_t *released)
 {
 	*released = OBS_PW_FRAME_NONE;
+	pacer->recent_pushes[1] = pacer->recent_pushes[0];
+	pacer->recent_pushes[0] = pacer->pushes;
+	pacer->pushes = 0;
 
 	if (pacer->queued > 0) {
 		*released = pacer->shown;
@@ -80,3 +100,4 @@ size_t obs_pw_frame_pacer_flush(struct obs_pw_frame_pacer *pacer, uint64_t *rele
 
 /* File-local macros (BUILD.md): out of the next file in the unity group. */
 #undef MAX_QUEUED
+#undef FASTER_FRAMES

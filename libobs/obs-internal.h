@@ -56,7 +56,9 @@
 #define NUM_CHANNELS 3
 #define MICROSECOND_DEN 1000000
 #define NUM_ENCODE_TEXTURES 10
-#define NUM_ENCODE_TEXTURE_FRAMES_TO_WAIT 1
+/* 0, not upstream's 1 (#6573): output_frame() posts gpu_encode_semaphore
+ * only after gs_flush(), so no wakeup has to be dropped. */
+#define NUM_ENCODE_TEXTURE_FRAMES_TO_WAIT 0
 
 static inline int64_t packet_dts_usec(struct encoder_packet *packet)
 {
@@ -160,6 +162,12 @@ struct obs_disabled_module {
 };
 
 extern void free_module(struct obs_module *mod);
+
+/* obs_load_sources() brackets the creation of its sources with these, so the
+ * core proc "sources_loading" can tell a source created by a scene
+ * collection load from one created at runtime (#6084). */
+extern void obs_sources_loading_enter(void);
+extern void obs_sources_loading_exit(void);
 
 struct obs_module_path {
 	char *bin;
@@ -292,7 +300,8 @@ struct obs_hotkey_pair_fields {
  * second half of a pair, with the pair as data. They run with the hotkey mutex
  * held. They reach the pair through obs_hotkey_pair_fields(), and call a
  * half's func (half 0 or 1) through obs_hotkey_pair_call_func(), in
- * obs-hotkey.c. Not exported. */
+ * obs-hotkey.c, which returns false when the func unregistered the pair
+ * (it is freed then, and its latch must not be written). Not exported. */
 void obs_hotkey_pair_first_func(void *data, obs_hotkey_id id, obs_hotkey_t *hotkey, bool pressed);
 void obs_hotkey_pair_second_func(void *data, obs_hotkey_id id, obs_hotkey_t *hotkey, bool pressed);
 struct obs_hotkey_pair_fields obs_hotkey_pair_fields(obs_hotkey_pair_t *pair);
@@ -323,6 +332,12 @@ obs_hotkey_pair_id register_hotkey_pair_internal(obs_hotkey_registerer_t type, v
 void obs_hotkeys_context_release(struct obs_context_data *context);
 
 void obs_hotkeys_free(void);
+
+/* obs-core-hotkeys-init.c: obs_init() starts the core's hotkeys,
+ * obs_shutdown() stops and frees them (#6536). */
+bool obs_init_hotkeys(void);
+void stop_hotkeys(void);
+void obs_free_hotkeys(void);
 
 /* Background hotkeys provided by the desktop (obs-hotkey.h); all zero, so
  * OBS_HOTKEYS_BACKGROUND_NATIVE, unless a platform client fills it in. */
@@ -578,6 +593,8 @@ struct obs_core_video_mix {
 	struct deque gpu_encoder_avail_queue;
 	DARRAY(obs_encoder_t *) gpu_encoders;
 	os_sem_t *gpu_encode_semaphore;
+	/* frames queued this tick, posted after gs_flush() (#6573) */
+	long gpu_encode_pending_posts;
 	os_event_t *gpu_encode_inactive;
 	pthread_t gpu_encode_thread;
 	bool gpu_encode_thread_initialized;
@@ -601,6 +618,11 @@ struct obs_core_video_mix {
 };
 
 extern struct obs_core_video_mix *obs_create_video_mix(struct obs_video_info *ovi);
+
+/* obs-video-mix-info.c: fill a mix's video_output_info from the video info, and
+ * its color matrix from the output format; obs_init_video_mix() calls both. */
+void make_video_info(struct video_output_info *vi, struct obs_video_info *ovi);
+void set_video_matrix(struct obs_core_video_mix *video, struct video_output_info *info);
 
 /* The video output plan (obs-video-plan.c): pure, no graphics device. obs.c
  * creates the conversion textures and copy surfaces from planes[] and copies
@@ -711,6 +733,20 @@ struct obs_core_audio {
 	bool mutexes_initialised;
 };
 
+/* obs-audio-monitoring-dedup.c: obs_init_audio() connects the handler to the
+ * core "deduplication_changed" signal; it queues the setter on the audio
+ * thread, which stores the source in monitoring_duplicating_source. */
+void set_monitoring_duplication_source(void *param);
+void apply_monitoring_deduplication(void *ignored, calldata_t *cd);
+
+/* obs-audio-init.c: obs_init() and obs_reset_audio2() open the core's audio,
+ * obs_shutdown() stops and frees it (#6528). set_audio_thread() is obs.c's,
+ * the first audio task obs_init_audio() queues. */
+bool obs_init_audio(struct audio_output_info *ai);
+void stop_audio(void);
+void obs_free_audio(void);
+void set_audio_thread(void *unused);
+
 /* user sources, output channels, and displays */
 struct obs_core_data {
 	/* Hash tables (uthash) */
@@ -751,6 +787,10 @@ struct obs_core_data {
 	DARRAY(char *) protocols;
 	DARRAY(obs_source_t *) sources_to_tick;
 };
+
+/* obs-core-data-init.c: obs_init() creates the core's data locks and
+ * tables (#6539). */
+bool obs_init_data(void);
 
 /* user hotkeys */
 struct obs_core_hotkeys {
@@ -1103,6 +1143,15 @@ typedef bool (*obs_context_name_exists_t)(void *param, const char *name);
 
 char *obs_context_name_dup(const char *name, bool private, long long *unnamed_index);
 char *obs_context_name_deduplicate(const char *name, obs_context_name_exists_t exists, void *param);
+/* obs_context_name_deduplicate() for the name table whose head is table,
+ * which exists() is asked about with table as param. The same names, but
+ * many copies of one name stay linear: it may start past suffixes it knew
+ * were taken (#6515). Anything that takes a name out of a name table, or
+ * empties one, calls obs_context_name_hints_forget() under that table's
+ * mutex. In the C reference they are obs_context_name_deduplicate() and a
+ * no-op. */
+char *obs_context_name_deduplicate_table(const char *name, obs_context_name_exists_t exists, void *table);
+void obs_context_name_hints_forget(void);
 
 /* Source registration rules (obs-module-source-rules.c): pure, no libobs
  * state. obs_register_source_s() keeps the duplicate lookup, the module's
@@ -2213,7 +2262,11 @@ struct pause_data {
 };
 
 extern bool video_pause_check(struct pause_data *pause, uint64_t timestamp);
-extern bool audio_pause_check(struct pause_data *pause, struct audio_data *data, size_t sample_rate);
+/* sample_bytes: bytes per sample in each plane of data, by which the planes
+ * step past a cut at the pause end (sizeof(float) for encoders, the output's
+ * converted size for raw outputs). */
+extern bool audio_pause_check(struct pause_data *pause, struct audio_data *data, size_t sample_rate,
+			      size_t sample_bytes);
 extern void pause_reset(struct pause_data *pause);
 
 enum keyframe_group_track_status {
@@ -2292,6 +2345,11 @@ struct obs_output {
 	/* start() was called and data capture has not begun yet (a network
 	 * output that is still connecting, for example) */
 	volatile bool starting;
+	/* obs_output_actual_stop() runs on one thread at a time (#6491): a
+	 * stop is running, and a forced stop came in while it ran (the running
+	 * stop runs it next) */
+	volatile bool stop_running;
+	volatile bool stop_forced_pending;
 	volatile bool paused;
 	video_t *video;
 	audio_t *audio;
@@ -3352,11 +3410,16 @@ extern void source_profiler_settings_call(enum source_profiler_settings_call cal
 extern void source_profiler_gpu_create(const void *resource, const void *owner, const char *name, const char *plugin,
 				       uint64_t bytes);
 extern void source_profiler_gpu_destroy(const void *resource);
-/* Set the thread's GPU memory owner around a source callback (#6087), in
- * obs.c.h; pop restores what push returned, so nested callbacks (a filter
+/* Set the thread's GPU memory owner around a source callback (#6087, Rust
+ * since #6470); pop restores what push returned, so nested callbacks (a filter
  * rendering its target) credit the inner source. */
 extern obs_source_t *obs_gpu_owner_push(obs_source_t *source);
 extern void obs_gpu_owner_pop(obs_source_t *previous);
+/* Where obs_init_graphics() reports the GPU resources libobs makes and frees
+ * (#6087, obs-gpu-owner.c): `created` files a resource under the thread's
+ * owner, or under libobs when there is none. */
+struct gs_memory_hook;
+extern const struct gs_memory_hook gpu_memory_hook;
 extern void source_profiler_gpu_owner_gone(const void *source);
 
 /* The start of a timed settings call: 0 while the source profiler does not

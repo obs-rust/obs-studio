@@ -439,10 +439,12 @@ static struct obs_audio_data *noise_suppress_filter_audio(void *data, struct obs
 	 * if there's enough audio data buffered in the output deque,
 	 * pop and return a packet */
 	deque_pop_front(&ng->info_buffer, NULL, sizeof(info));
-	da_resize(ng->output_data, out_size * ng->channels);
+	/* out_size is in bytes; output_data holds floats (#6571). */
+	const size_t out_floats = out_size / sizeof(float);
+	da_resize(ng->output_data, out_floats * ng->channels);
 
 	for (size_t i = 0; i < ng->channels; i++) {
-		ng->output_audio.data[i] = (uint8_t *)&ng->output_data.array[i * out_size];
+		ng->output_audio.data[i] = (uint8_t *)&ng->output_data.array[i * out_floats];
 
 		deque_pop_front(&ng->output_buffers[i], ng->output_audio.data[i], out_size);
 	}

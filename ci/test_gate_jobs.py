@@ -471,6 +471,64 @@ class JobListCall(unittest.TestCase):
         self.assertIn("::error::", printed)
         self.assertIn("Server Error (502)", printed)
 
+    def test_settle_jobs_retries_eventual_consistency_none_conclusion(self):
+        expected = {"Build 🧱 / Rust Tier 2 Linux 🐧 (tests OFF, all)", "Build 🧱 / Rust Tier 2 Linux 🐧 (tests ON, all)"}
+        responses = [
+            [
+                job("Build 🧱 / Rust Tier 2 Linux 🐧 (tests OFF, all)", None, "in_progress"),
+                job("Build 🧱 / Rust Tier 2 Linux 🐧 (tests ON, all)", "success"),
+            ],
+            [
+                job("Build 🧱 / Rust Tier 2 Linux 🐧 (tests OFF, all)", "success"),
+                job("Build 🧱 / Rust Tier 2 Linux 🐧 (tests ON, all)", "success"),
+            ],
+        ]
+        slept = []
+        calls = 0
+
+        def fetch():
+            nonlocal calls
+            calls += 1
+            return responses.pop(0)
+
+        settled = gate_jobs.settle_jobs(expected, fetch=fetch, sleep=slept.append)
+        self.assertEqual(calls, 2)
+        self.assertEqual(len(slept), 1)
+        self.assertEqual(blocking(settled, expected=expected), [])
+
+    def test_settle_jobs_does_not_wait_when_a_job_already_failed(self):
+        expected = {"Build 🧱 / Fast Gate ⚡", "Build 🧱 / Rust Tier 2 Linux 🐧 (tests ON, all)"}
+        slept = []
+        calls = 0
+
+        def fetch():
+            nonlocal calls
+            calls += 1
+            return [
+                job("Build 🧱 / Fast Gate ⚡", "failure"),
+                job("Build 🧱 / Rust Tier 2 Linux 🐧 (tests ON, all)", None, "in_progress"),
+            ]
+
+        settled = gate_jobs.settle_jobs(expected, fetch=fetch, sleep=slept.append)
+        self.assertEqual(calls, 1)
+        self.assertEqual(slept, [])
+        self.assertIn("Build 🧱 / Fast Gate ⚡", blocking(settled, expected=expected))
+
+    def test_settle_jobs_stops_after_budget_if_job_never_settles(self):
+        expected = {"Build 🧱 / Rust Tier 2 Linux 🐧 (tests OFF, all)"}
+        slept = []
+        calls = 0
+
+        def fetch():
+            nonlocal calls
+            calls += 1
+            return [job("Build 🧱 / Rust Tier 2 Linux 🐧 (tests OFF, all)", None, "in_progress")]
+
+        settled = gate_jobs.settle_jobs(expected, fetch=fetch, sleep=slept.append, attempts=3, delay=1.0)
+        self.assertEqual(calls, 3)
+        self.assertEqual(slept, [1.0, 1.0])
+        self.assertEqual(blocking(settled, expected=expected), ["Build 🧱 / Rust Tier 2 Linux 🐧 (tests OFF, all)"])
+
 
 if __name__ == "__main__":
     unittest.main()

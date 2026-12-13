@@ -6,8 +6,8 @@
 //! transition, a source that is not a transition and three children (the
 //! slots oracle's zeroed `struct obs_source` with a type, a name and both
 //! transition mutexes), each with a reference count. The C calls the
-//! oracle's recording stand-ins for `obs_source_get_ref()` and
-//! `obs_transition_set()`; the Rust shims are run with [`Oracle`], whose
+//! oracle's recording stand-ins for `obs_source_get_ref()`,
+//! `obs_source_release()` and `obs_transition_set()`; the Rust shims are run with [`Oracle`], whose
 //! `Calls` are those same stand-ins. The C reaches the fields and the lock
 //! directly, the Rust through the C transition seam, as in the hybrid
 //! libobs. The graph is the slots oracle's, so every use holds its
@@ -17,7 +17,8 @@
 //! After each call the two must agree on the source returned, every slot,
 //! the running flags, the mode and the manual target, torque and clamp of
 //! both sources, whether each transition mutex is held, every reference
-//! count, the `obs_source_get_ref()` calls in order and the
+//! count, the `obs_source_get_ref()` and `obs_source_release()` calls in
+//! order and the
 //! `obs_transition_set()` calls (with whether the mutex was held). The
 //! inputs are every call on fixed graphs and a proptest over random slots,
 //! flags, modes, children going away, torques and times. In a child
@@ -75,6 +76,10 @@ unsafe impl Calls for Oracle {
     unsafe fn get_ref(source: *mut c_void) -> *mut c_void {
         // SAFETY: see the trait.
         unsafe { slots::oracle_slots_get_ref(source) }
+    }
+    unsafe fn release(source: *mut c_void) {
+        // SAFETY: see the trait.
+        unsafe { slots::oracle_slots_release(source) }
     }
     unsafe fn transition_set(transition: *mut c_void, source: *mut c_void) {
         // SAFETY: see the trait.
@@ -208,8 +213,9 @@ struct Snapshot {
     got: Option<usize>,
     fields: Vec<Fields>,
     refs: Vec<i64>,
-    /// `obs_source_get_ref()`: the source and whether it gave it.
-    get_refs: Vec<(Option<usize>, c_int)>,
+    /// `obs_source_get_ref()` and `obs_source_release()` in order: which,
+    /// the source, and (for a get_ref) whether it gave it.
+    traced: Vec<(c_int, Option<usize>, c_int)>,
     /// `obs_transition_set()`: the transition, the source and whether the
     /// mutex was held.
     sets: Vec<(Option<usize>, Option<usize>, bool)>,
@@ -223,7 +229,7 @@ fn snapshot(g: &Graph, got: *mut c_void) -> Snapshot {
             got: g.id(got),
             fields: Vec::new(),
             refs: Vec::new(),
-            get_refs: Vec::new(),
+            traced: Vec::new(),
             sets: Vec::new(),
         };
         for &p in &g.src {
@@ -246,8 +252,11 @@ fn snapshot(g: &Graph, got: *mut c_void) -> Snapshot {
         for i in 0..slots::oracle_slots_traced() {
             let (mut kind, mut a, mut b, mut result) = (0, ptr::null_mut(), ptr::null_mut(), 0);
             slots::oracle_slots_event(i, &raw mut kind, &raw mut a, &raw mut b, &raw mut result);
-            assert_eq!(kind, slots::GET_REF, "only obs_source_get_ref() is traced");
-            s.get_refs.push((g.id(a), result));
+            assert!(
+                kind == slots::GET_REF || kind == slots::RELEASE,
+                "only obs_source_get_ref() and obs_source_release() are traced"
+            );
+            s.traced.push((kind, g.id(a), result));
         }
         for i in 0..c::oracle_access_sets() {
             let (mut t, mut src, mut locked) = (ptr::null_mut(), ptr::null_mut(), false);

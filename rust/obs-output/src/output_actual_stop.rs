@@ -19,11 +19,39 @@
 //! original's order, so the private layout, the events, the reconnect
 //! thread, the plugin call, the capture end, the signal, the atomics and the
 //! caption mutexes stay in C.
+//!
+//! One stop of an output runs at a time (#6491). An encoder error
+//! force-stops its outputs from the encode thread while a stop from the UI,
+//! a script or obs-websocket may be running, and two stops at once ran the
+//! plugin's stop twice and freed the keyframe tracking twice. A stop first
+//! takes the output's "stop running" flag. A second unforced stop returns:
+//! one is running. A forced one marks itself pending and returns, and the
+//! running stop runs it next (forced, timestamp 0), as if it had come a
+//! moment later. Nothing waits, so there is no lock order with the
+//! encoder's `outputs_mutex`, which the encode thread holds. A pending
+//! forced stop runs only while the output still has something to end: it
+//! is still stopping, or still active. Once the stop before it finished
+//! (the stopping event is signalled, and the end-capture thread cleared
+//! `active` before it signalled), running it would reset the stopping event
+//! with nothing to signal it again, so the output's destroy would wait
+//! forever (#6678). A delayed output's end of capture that keeps the delay
+//! for a restart signals the stopping event while the output is still
+//! active: the pending forced stop ends the delay there (#6682).
 use crate::output_slots::MAX_OUTPUT_VIDEO_ENCODERS;
 use crate::output_stop::{StopPlan, encoded, plan};
 
 /// One output, as `obs_output_actual_stop()` sees it.
 pub trait Output {
+    /// Takes the output's `stop_running` (#6491): true when no stop was
+    /// running, so this one runs.
+    fn begin_stop(&mut self) -> bool;
+    /// Marks a forced stop pending for the running stop, then takes
+    /// `stop_running` if that stop ended before it saw the mark: true when
+    /// this caller runs it.
+    fn defer_forced_stop(&mut self) -> bool;
+    /// Ends a stop that holds `stop_running`: true when a forced stop came
+    /// in while it ran, which the caller runs next, still holding it.
+    fn end_stop(&mut self) -> bool;
     /// `stopping(output)`: a stop is in progress (the stopping event is not
     /// signalled).
     fn stopping(&mut self) -> bool;
@@ -100,8 +128,23 @@ fn finish_reconnect<O: Output>(output: &mut O) {
     output.signal_stopping();
 }
 
-/// `obs_output_actual_stop(output, force, ts)`.
+/// `obs_output_actual_stop(output, force, ts)`: one stop at a time
+/// (#6491), a forced stop that came in meanwhile right after.
 pub fn actual_stop<O: Output>(output: &mut O, force: bool, ts: u64) {
+    if output.begin_stop() {
+        stop_once(output, force, ts);
+    } else if !force || !output.defer_forced_stop() {
+        return;
+    }
+    while output.end_stop() {
+        if output.stopping() || output.active() {
+            stop_once(output, true, 0);
+        }
+    }
+}
+
+/// One stop, as the original ran it before #6491.
+fn stop_once<O: Output>(output: &mut O, force: bool, ts: u64) {
     let was_stopping = output.stopping();
     if was_stopping && !force {
         return;

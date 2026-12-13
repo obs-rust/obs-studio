@@ -452,6 +452,7 @@ gs_timer_t *device_timer_create(gs_device_t *device)
 
 	GLuint queries[2] = {0, 0};
 	if (!device->timer_chain) {
+		gl_clear_errors();
 		glGenQueries(2, queries);
 		if (!gl_success("glGenQueries"))
 			return NULL;
@@ -777,6 +778,7 @@ struct fbo_info *get_fbo(gs_texture_t *tex, uint32_t width, uint32_t height)
 		return tex->fbo;
 
 	GLuint fbo;
+	gl_clear_errors();
 	glGenFramebuffers(1, &fbo);
 	if (!gl_success("glGenFramebuffers"))
 		return NULL;
@@ -837,7 +839,7 @@ static bool attach_rendertarget(struct fbo_info *fbo, gs_texture_t *tex, int sid
 		return false;
 	}
 
-	return gl_success("glFramebufferTexture2D");
+	return gl_success_hot("glFramebufferTexture2D");
 }
 
 static bool attach_zstencil(struct fbo_info *fbo, gs_zstencil_t *zs)
@@ -855,6 +857,7 @@ static bool attach_zstencil(struct fbo_info *fbo, gs_zstencil_t *zs)
 		zs_attachment = zs->attachment;
 	}
 
+	gl_clear_errors();
 	glFramebufferRenderbuffer(GL_DRAW_FRAMEBUFFER, zs_attachment, GL_RENDERBUFFER, zsbuffer);
 	if (!gl_success("glFramebufferRenderbuffer"))
 		return false;
@@ -975,7 +978,7 @@ bool device_framebuffer_srgb_enabled(gs_device_t *device)
 	UNUSED_PARAMETER(device);
 
 	const GLboolean enabled = glIsEnabled(GL_FRAMEBUFFER_SRGB);
-	gl_success("glIsEnabled");
+	gl_success_hot("glIsEnabled");
 	return enabled == GL_TRUE;
 }
 
@@ -1084,7 +1087,7 @@ static void update_viewproj_matrix(struct gs_device *device)
 		glFrontFace(GL_CCW);
 	}
 
-	gl_success("glFrontFace");
+	gl_success_hot("glFrontFace");
 
 	matrix4_mul(&device->cur_viewproj, &device->cur_view, &cur_proj);
 	matrix4_transpose(&device->cur_viewproj, &device->cur_viewproj);
@@ -1143,14 +1146,14 @@ void device_draw(gs_device_t *device, enum gs_draw_mode draw_mode, uint32_t star
 
 	if (program != device->cur_program && device->cur_program) {
 		glUseProgram(0);
-		gl_success("glUseProgram (zero)");
+		gl_success_hot("glUseProgram (zero)");
 	}
 
 	if (program != device->cur_program) {
 		device->cur_program = program;
 
 		glUseProgram(program->obj);
-		if (!gl_success("glUseProgram"))
+		if (!gl_success_hot("glUseProgram"))
 			goto fail;
 	}
 
@@ -1162,14 +1165,14 @@ void device_draw(gs_device_t *device, enum gs_draw_mode draw_mode, uint32_t star
 		if (num_verts == 0)
 			num_verts = (uint32_t)device->cur_index_buffer->num;
 		glDrawElements(topology, (GLsizei)num_verts, ib->gl_type, (const GLvoid *)(start_vert * ib->width));
-		if (!gl_success("glDrawElements"))
+		if (!gl_success_hot("glDrawElements"))
 			goto fail;
 
 	} else {
 		if (num_verts == 0)
 			num_verts = (uint32_t)device->cur_vertex_buffer->num;
 		glDrawArrays(topology, (GLint)start_vert, (GLsizei)num_verts);
-		if (!gl_success("glDrawArrays"))
+		if (!gl_success_hot("glDrawArrays"))
 			goto fail;
 	}
 
@@ -1205,7 +1208,7 @@ void device_clear(gs_device_t *device, uint32_t clear_flags, const struct vec4 *
 	}
 
 	glClear(gl_flags);
-	if (!gl_success("glClear"))
+	if (!gl_success_hot("glClear"))
 		blog(LOG_ERROR, "device_clear (GL) failed");
 
 	UNUSED_PARAMETER(device);
@@ -1299,7 +1302,7 @@ void device_blend_function(gs_device_t *device, enum gs_blend_type src, enum gs_
 	GLenum gl_dst = convert_gs_blend_type(dest);
 
 	glBlendFunc(gl_src, gl_dst);
-	if (!gl_success("glBlendFunc"))
+	if (!gl_success_hot("glBlendFunc"))
 		blog(LOG_ERROR, "device_blend_function (GL) failed");
 
 	UNUSED_PARAMETER(device);
@@ -1314,7 +1317,7 @@ void device_blend_function_separate(gs_device_t *device, enum gs_blend_type src_
 	GLenum gl_dst_a = convert_gs_blend_type(dest_a);
 
 	glBlendFuncSeparate(gl_src_c, gl_dst_c, gl_src_a, gl_dst_a);
-	if (!gl_success("glBlendFuncSeparate"))
+	if (!gl_success_hot("glBlendFuncSeparate"))
 		blog(LOG_ERROR, "device_blend_function_separate (GL) failed");
 
 	UNUSED_PARAMETER(device);
@@ -1325,7 +1328,7 @@ void device_blend_op(gs_device_t *device, enum gs_blend_op_type op)
 	GLenum gl_blend_op = convert_gs_blend_op_type(op);
 
 	glBlendEquation(gl_blend_op);
-	if (!gl_success("glBlendEquation"))
+	if (!gl_success_hot("glBlendEquation"))
 		blog(LOG_ERROR, "device_blend_op (GL) failed");
 
 	UNUSED_PARAMETER(device);
@@ -1336,7 +1339,7 @@ void device_depth_function(gs_device_t *device, enum gs_depth_test test)
 	GLenum gl_test = convert_gs_depth_test(test);
 
 	glDepthFunc(gl_test);
-	if (!gl_success("glDepthFunc"))
+	if (!gl_success_hot("glDepthFunc"))
 		blog(LOG_ERROR, "device_depth_function (GL) failed");
 
 	UNUSED_PARAMETER(device);
@@ -1348,7 +1351,7 @@ void device_stencil_function(gs_device_t *device, enum gs_stencil_side side, enu
 	GLenum gl_test = convert_gs_depth_test(test);
 
 	glStencilFuncSeparate(gl_side, gl_test, 0, 0xFFFFFFFF);
-	if (!gl_success("glStencilFuncSeparate"))
+	if (!gl_success_hot("glStencilFuncSeparate"))
 		blog(LOG_ERROR, "device_stencil_function (GL) failed");
 
 	UNUSED_PARAMETER(device);
@@ -1363,7 +1366,7 @@ void device_stencil_op(gs_device_t *device, enum gs_stencil_side side, enum gs_s
 	GLenum gl_zpass = convert_gs_stencil_op(zpass);
 
 	glStencilOpSeparate(gl_side, gl_fail, gl_zfail, gl_zpass);
-	if (!gl_success("glStencilOpSeparate"))
+	if (!gl_success_hot("glStencilOpSeparate"))
 		blog(LOG_ERROR, "device_stencil_op (GL) failed");
 
 	UNUSED_PARAMETER(device);
@@ -1397,7 +1400,7 @@ void device_set_viewport(gs_device_t *device, int x, int y, int width, int heigh
 		gl_y = (GLint)base_height - y - height;
 
 	glViewport(x, gl_y, width, height);
-	if (!gl_success("glViewport"))
+	if (!gl_success_hot("glViewport"))
 		blog(LOG_ERROR, "device_set_viewport (GL) failed");
 
 	device->cur_viewport.x = x;
@@ -1417,7 +1420,7 @@ void device_set_scissor_rect(gs_device_t *device, const struct gs_rect *rect)
 
 	if (rect != NULL) {
 		glScissor(rect->x, rect->y, rect->cx, rect->cy);
-		if (gl_success("glScissor") && gl_enable(GL_SCISSOR_TEST))
+		if (gl_success_hot("glScissor") && gl_enable(GL_SCISSOR_TEST))
 			return;
 
 	} else if (gl_disable(GL_SCISSOR_TEST)) {
@@ -1598,6 +1601,7 @@ static void timer_chain_next(struct gs_timer_range *range)
 
 	if (range->segments == range->queries.num) {
 		GLuint query = 0;
+		gl_clear_errors();
 		glGenQueries(1, &query);
 		if (!gl_success("glGenQueries")) {
 			range->device->cur_timer_range = NULL;
@@ -1608,7 +1612,7 @@ static void timer_chain_next(struct gs_timer_range *range)
 	}
 
 	glBeginQuery(GL_TIME_ELAPSED, range->queries.array[range->segments]);
-	if (!gl_success("glBeginQuery")) {
+	if (!gl_success_hot("glBeginQuery")) {
 		range->device->cur_timer_range = NULL;
 		range->run = 0;
 		return;
@@ -1646,7 +1650,7 @@ void gs_timer_begin(gs_timer_t *timer)
 	}
 
 	glQueryCounter(timer->queries[0], GL_TIMESTAMP);
-	gl_success("glQueryCounter");
+	gl_success_hot("glQueryCounter");
 }
 
 void gs_timer_end(gs_timer_t *timer)
@@ -1667,7 +1671,7 @@ void gs_timer_end(gs_timer_t *timer)
 	}
 
 	glQueryCounter(timer->queries[1], GL_TIMESTAMP);
-	gl_success("glQueryCounter");
+	gl_success_hot("glQueryCounter");
 }
 
 bool gs_timer_get_data(gs_timer_t *timer, uint64_t *ticks)
@@ -1707,7 +1711,7 @@ void gs_timer_range_destroy(gs_timer_range_t *range)
 	struct gs_device *device = range->device;
 	if (device->cur_timer_range == range) {
 		glEndQuery(GL_TIME_ELAPSED);
-		gl_success("glEndQuery");
+		gl_success_hot("glEndQuery");
 		device->cur_timer_range = NULL;
 	}
 	if (range->queries.num) {
@@ -1743,7 +1747,7 @@ void gs_timer_range_end(gs_timer_range_t *range)
 		return;
 
 	glEndQuery(GL_TIME_ELAPSED);
-	gl_success("glEndQuery");
+	gl_success_hot("glEndQuery");
 	device->cur_timer_range = NULL;
 }
 

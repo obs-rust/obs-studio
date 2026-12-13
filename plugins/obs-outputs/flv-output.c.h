@@ -30,6 +30,7 @@ struct flv_output {
 	volatile bool active;
 	volatile bool stopping;
 	uint64_t stop_ts;
+	struct output_stop stop_state; /* #14320: trailing B-frames at stop */
 	bool sent_headers;
 	int64_t last_packet_ts;
 
@@ -392,6 +393,7 @@ static bool flv_output_start(void *data)
 
 	/* write headers and start capture */
 	os_atomic_set_bool(&stream->active, true);
+	output_stop_reset(&stream->stop_state);
 	obs_output_begin_data_capture(stream->output, 0);
 
 	info("Writing FLV file '%s'...", stream->path.array);
@@ -440,11 +442,16 @@ static void flv_output_data(void *data, struct encoder_packet *packet)
 	}
 
 	if (flv_stopping(stream)) {
-		if (packet->sys_dts_usec >= (int64_t)stream->stop_ts) {
+		enum output_stop_action action =
+			output_stop_check(&stream->stop_state, packet, (int64_t)stream->stop_ts);
+		if (action == OUTPUT_STOP_END) {
 			flv_output_actual_stop(stream, 0);
 			goto unlock;
 		}
+		if (action == OUTPUT_STOP_SKIP)
+			goto unlock;
 	}
+	output_stop_written(&stream->stop_state, packet);
 
 	if (!stream->sent_headers) {
 		write_headers(stream);

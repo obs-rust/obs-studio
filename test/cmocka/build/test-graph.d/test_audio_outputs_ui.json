@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_audio_outputs_ui": {
+      "sources": [
+        "frontend/tests/test_audio_outputs_ui.cpp"
+      ],
+      "requires": "HAVE_FRONTEND_PLAIN_TEST_OWNER",
+      "watch_inputs": [
+        "frontend/utility/AudioOutputsPolicy.hpp"
+      ]
+    }
+  },
+  "tests": {
+    "test_audio_outputs_ui": {
+      "target": "test_audio_outputs_ui",
+      "command": [
+        "${target}"
+      ],
+      "requires": "HAVE_FRONTEND_PLAIN_TEST_OWNER"
+    }
+  }
+}

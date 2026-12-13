@@ -152,12 +152,16 @@ pub fn x87_ratio(elapsed: u64, duration: u64) -> f32 {
         .saturating_add(elapsed.leading_zeros())
         .saturating_sub(duration.leading_zeros());
     let mut scaled = p.checked_shl(k).unwrap_or(0);
-    if scaled.checked_div(q).unwrap_or(0) < 1 << 63 {
+    // `floor(scaled / q) < 2^63` iff `scaled < (q << 63)`. Since `q < 2^64`,
+    // `q << 63 < 2^127 < u128::MAX` and never overflows; replacing the trial
+    // division and `%` with a shift-compare and multiply-subtract drops 3
+    // 128-bit divisions to 1 (bit-exact on all inputs).
+    if scaled < q.checked_shl(63).unwrap_or(0) {
         k = k.saturating_add(1);
         scaled = p.checked_shl(k).unwrap_or(0);
     }
     let mut sig = scaled.checked_div(q).unwrap_or(0);
-    let rem = scaled.checked_rem(q).unwrap_or(0);
+    let rem = scaled.saturating_sub(sig.saturating_mul(q));
 
     // To 64 bits: rem < q < 2^64, so 2 * rem fits.
     let twice = rem.saturating_mul(2);
@@ -335,4 +339,91 @@ pub fn min_ts(timestamps: [u64; 2]) -> u64 {
         }
     }
     min_ts
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Reference 3-division implementation for bit-exact verification.
+    fn x87_ratio_reference(elapsed: u64, duration: u64) -> f32 {
+        if elapsed == 0 {
+            return 0.0;
+        }
+        if elapsed >= duration {
+            return 1.0;
+        }
+        let (p, q) = (u128::from(elapsed), u128::from(duration));
+        let mut k = 63u32
+            .saturating_add(elapsed.leading_zeros())
+            .saturating_sub(duration.leading_zeros());
+        let mut scaled = p.checked_shl(k).unwrap_or(0);
+        if scaled.checked_div(q).unwrap_or(0) < 1 << 63 {
+            k = k.saturating_add(1);
+            scaled = p.checked_shl(k).unwrap_or(0);
+        }
+        let mut sig = scaled.checked_div(q).unwrap_or(0);
+        let rem = scaled.checked_rem(q).unwrap_or(0);
+        let twice = rem.saturating_mul(2);
+        if twice > q || (twice == q && sig & 1 == 1) {
+            sig = sig.saturating_add(1);
+        }
+        if sig == 1 << 64 {
+            sig = 1 << 63;
+            k = k.saturating_sub(1);
+        }
+        const LOW: u128 = (1 << 40) - 1;
+        const HALF: u128 = 1 << 39;
+        let (mut top, low) = (sig >> 40, sig & LOW);
+        if low > HALF || (low == HALF && top & 1 == 1) {
+            top = top.saturating_add(1);
+        }
+        if top == 1 << 24 {
+            top = 1 << 23;
+            k = k.saturating_sub(1);
+        }
+        let exp = 190u32.saturating_sub(k);
+        let mantissa = u32::try_from(top).unwrap_or(0) & ((1 << 23) - 1);
+        f32::from_bits((exp << 23) | mantissa)
+    }
+
+    #[test]
+    fn x87_ratio_single_div_is_bit_exact() {
+        let cases = [
+            (0, 1),
+            (1, 1),
+            (1, 2),
+            (1, 3),
+            (2, 3),
+            (1, u64::MAX),
+            (u64::MAX - 1, u64::MAX),
+            ((1u64 << 63) - 1, 1u64 << 63),
+            ((1u64 << 63) - 1, u64::MAX),
+            (1u64 << 62, (1u64 << 63) + 1),
+            (300_000_000, 1_000_000_000),
+            (16_666_667, 300_000_000),
+            (0x00ff_ffff_ffff_ffff, 0x01ff_ffff_ffff_ffff),
+        ];
+        for (elapsed, duration) in cases {
+            assert_eq!(
+                x87_ratio(elapsed, duration).to_bits(),
+                x87_ratio_reference(elapsed, duration).to_bits(),
+                "elapsed={elapsed} duration={duration}"
+            );
+        }
+        // Pseudo-random sweep across leading-zero boundaries.
+        let mut s = 0x9e37_79b9_7f4a_7c15u64;
+        for _ in 0..2048 {
+            s = s.wrapping_mul(6364136223846793005).wrapping_add(1);
+            let a = s;
+            s = s.wrapping_mul(6364136223846793005).wrapping_add(1);
+            let b = s | 1;
+            let (elapsed, duration) = if a < b { (a, b) } else { (b, a) };
+            assert_eq!(
+                x87_ratio(elapsed, duration).to_bits(),
+                x87_ratio_reference(elapsed, duration).to_bits(),
+                "elapsed={elapsed} duration={duration}"
+            );
+        }
+    }
 }

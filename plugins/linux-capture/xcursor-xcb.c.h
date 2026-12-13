@@ -27,7 +27,7 @@ static void xcb_xcursor_create(xcb_xcursor_t *data, xcb_xfixes_get_cursor_image_
 	if (!pixels)
 		return;
 
-	if (data->tex && data->last_height == xc->width && data->last_width == xc->height) {
+	if (data->tex && data->last_width == xc->width && data->last_height == xc->height) {
 		gs_texture_set_image(data->tex, (const uint8_t *)pixels, xc->width * sizeof(uint32_t), false);
 	} else {
 		if (data->tex)

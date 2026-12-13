@@ -1,0 +1,43 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_output_bframe_stop": {
+      "sources": [
+        "test/cmocka/test_output_bframe_stop.c",
+        "plugins/obs-outputs/flv-mux.c.h",
+        "plugins/obs-outputs/rtmp-av1.c.h",
+        {
+          "path": "plugins/obs-outputs/rtmp-hevc.c.h",
+          "requires": "ENABLE_HEVC"
+        },
+        "plugins/obs-outputs/librtmp/amf.c",
+        "plugins/obs-outputs/librtmp/log.c"
+      ],
+      "requires": "HAVE_OBS_OUTPUTS",
+      "includes": [
+        "plugins/obs-outputs",
+        "shared/bpm",
+        "shared/opts-parser"
+      ],
+      "definitions": [
+        "NO_CRYPTO"
+      ],
+      "libraries": [
+        "OBS::libobs",
+        "OBS::native-test-cmocka",
+        {
+          "name": "ws2_32",
+          "requires": "OS_WINDOWS"
+        }
+      ]
+    }
+  },
+  "tests": {
+    "test_output_bframe_stop": {
+      "target": "test_output_bframe_stop",
+      "command": [
+        "${target}"
+      ]
+    }
+  }
+}

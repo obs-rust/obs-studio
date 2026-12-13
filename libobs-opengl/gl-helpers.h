@@ -87,8 +87,38 @@ static inline bool gl_success(const char *funcname)
 	return true;
 }
 
+/* Release builds leave errors from gl_success_hot() calls queued. Drain them
+ * before a checked creation/allocation call, so gl_success() only reports
+ * errors raised by its own call (#6561). Debug builds check every call, so
+ * nothing is stale there. */
+static inline void gl_clear_errors(void)
+{
+#if !defined(_DEBUG) && !defined(OBS_GL_CHECK_ERRORS)
+	int attempts = 8;
+	GLenum errorcode;
+	while (attempts-- > 0 && (errorcode = glGetError()) != GL_NO_ERROR)
+		blog(LOG_DEBUG, "stale GL error from an earlier call: %s(0x%X)", gl_error_to_str(errorcode), errorcode);
+#endif
+}
+
+/* Per-draw/per-frame state calls use gl_success_hot(). glGetError() forces a
+ * synchronous flush under Mesa glthread and NVIDIA threaded optimization, so
+ * release builds skip it there (#6561). Creation and allocation paths keep
+ * gl_success() so their failures stay detected. Define OBS_GL_CHECK_ERRORS
+ * to check hot paths in release builds too. */
+static inline bool gl_success_hot(const char *funcname)
+{
+#if !defined(_DEBUG) && !defined(OBS_GL_CHECK_ERRORS)
+	(void)funcname;
+	return true;
+#else
+	return gl_success(funcname);
+#endif
+}
+
 static inline bool gl_gen_textures(GLsizei num_texture, GLuint *textures)
 {
+	gl_clear_errors();
 	glGenTextures(num_texture, textures);
 	return gl_success("glGenTextures");
 }
@@ -96,7 +126,7 @@ static inline bool gl_gen_textures(GLsizei num_texture, GLuint *textures)
 static inline bool gl_bind_texture(GLenum target, GLuint texture)
 {
 	glBindTexture(target, texture);
-	return gl_success("glBindTexture");
+	return gl_success_hot("glBindTexture");
 }
 
 static inline void gl_delete_textures(GLsizei num_buffers, GLuint *buffers)
@@ -107,6 +137,7 @@ static inline void gl_delete_textures(GLsizei num_buffers, GLuint *buffers)
 
 static inline bool gl_gen_buffers(GLsizei num_buffers, GLuint *buffers)
 {
+	gl_clear_errors();
 	glGenBuffers(num_buffers, buffers);
 	return gl_success("glGenBuffers");
 }
@@ -114,7 +145,7 @@ static inline bool gl_gen_buffers(GLsizei num_buffers, GLuint *buffers)
 static inline bool gl_bind_buffer(GLenum target, GLuint buffer)
 {
 	glBindBuffer(target, buffer);
-	return gl_success("glBindBuffer");
+	return gl_success_hot("glBindBuffer");
 }
 
 static inline void gl_delete_buffers(GLsizei num_buffers, GLuint *buffers)
@@ -125,6 +156,7 @@ static inline void gl_delete_buffers(GLsizei num_buffers, GLuint *buffers)
 
 static inline bool gl_gen_vertex_arrays(GLsizei num_arrays, GLuint *arrays)
 {
+	gl_clear_errors();
 	glGenVertexArrays(num_arrays, arrays);
 	return gl_success("glGenVertexArrays");
 }
@@ -132,7 +164,7 @@ static inline bool gl_gen_vertex_arrays(GLsizei num_arrays, GLuint *arrays)
 static inline bool gl_bind_vertex_array(GLuint array)
 {
 	glBindVertexArray(array);
-	return gl_success("glBindVertexArray");
+	return gl_success_hot("glBindVertexArray");
 }
 
 static inline void gl_delete_vertex_arrays(GLsizei num_arrays, GLuint *arrays)
@@ -144,11 +176,12 @@ static inline void gl_delete_vertex_arrays(GLsizei num_arrays, GLuint *arrays)
 static inline bool gl_bind_renderbuffer(GLenum target, GLuint buffer)
 {
 	glBindRenderbuffer(target, buffer);
-	return gl_success("glBindRendebuffer");
+	return gl_success_hot("glBindRendebuffer");
 }
 
 static inline bool gl_gen_framebuffers(GLsizei num_arrays, GLuint *arrays)
 {
+	gl_clear_errors();
 	glGenFramebuffers(num_arrays, arrays);
 	return gl_success("glGenFramebuffers");
 }
@@ -156,7 +189,7 @@ static inline bool gl_gen_framebuffers(GLsizei num_arrays, GLuint *arrays)
 static inline bool gl_bind_framebuffer(GLenum target, GLuint buffer)
 {
 	glBindFramebuffer(target, buffer);
-	return gl_success("glBindFramebuffer");
+	return gl_success_hot("glBindFramebuffer");
 }
 
 static inline void gl_delete_framebuffers(GLsizei num_arrays, GLuint *arrays)
@@ -168,43 +201,43 @@ static inline void gl_delete_framebuffers(GLsizei num_arrays, GLuint *arrays)
 static inline bool gl_tex_param_f(GLenum target, GLenum param, GLfloat val)
 {
 	glTexParameterf(target, param, val);
-	return gl_success("glTexParameterf");
+	return gl_success_hot("glTexParameterf");
 }
 
 static inline bool gl_tex_param_fv(GLenum target, GLenum param, GLfloat *val)
 {
 	glTexParameterfv(target, param, val);
-	return gl_success("glTexParameterf");
+	return gl_success_hot("glTexParameterf");
 }
 
 static inline bool gl_tex_param_i(GLenum target, GLenum param, GLint val)
 {
 	glTexParameteri(target, param, val);
-	return gl_success("glTexParameteri");
+	return gl_success_hot("glTexParameteri");
 }
 
 static inline bool gl_active_texture(GLenum texture_id)
 {
 	glActiveTexture(texture_id);
-	return gl_success("glActiveTexture");
+	return gl_success_hot("glActiveTexture");
 }
 
 static inline bool gl_enable(GLenum capability)
 {
 	glEnable(capability);
-	return gl_success("glEnable");
+	return gl_success_hot("glEnable");
 }
 
 static inline bool gl_disable(GLenum capability)
 {
 	glDisable(capability);
-	return gl_success("glDisable");
+	return gl_success_hot("glDisable");
 }
 
 static inline bool gl_cull_face(GLenum faces)
 {
 	glCullFace(faces);
-	return gl_success("glCullFace");
+	return gl_success_hot("glCullFace");
 }
 
 static inline bool gl_get_integer_v(GLenum pname, GLint *params)

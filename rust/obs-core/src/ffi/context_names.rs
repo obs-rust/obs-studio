@@ -20,7 +20,9 @@
 use core::ffi::{CStr, c_char, c_longlong, c_void};
 use core::ptr;
 
-use crate::context_names::{Lookup, deduplicate, name_dup};
+use std::sync::PoisonError;
+
+use crate::context_names::{Hints, Lookup, deduplicate, name_dup};
 
 /// `obs_context_name_exists_t` (`obs-internal.h`): whether `name` is taken.
 #[allow(non_camel_case_types)]
@@ -119,4 +121,60 @@ pub unsafe extern "C" fn obs_context_name_deduplicate(
         }
     });
     result.map_or(ptr::null_mut(), |name| bstrdup(&name))
+}
+
+/// The unique-name hints of every name table (#6515). Each table is only
+/// touched under its own mutex, and the hints under this one, taken last.
+static HINTS: std::sync::Mutex<Option<Hints>> = std::sync::Mutex::new(None);
+
+/// Same contract as C `obs_context_name_deduplicate`, for the name table
+/// whose head is `table` (and which `exists` is asked about with `table`
+/// as its param): the same names, but it may start past the suffixes it
+/// knew were taken, so many copies of one name stay linear (#6515).
+///
+/// # Safety
+///
+/// As [`obs_context_name_deduplicate`] with `table` as `param`. The caller
+/// holds the table's mutex, and calls [`obs_context_name_hints_forget`]
+/// whenever a name leaves any name table or one is emptied.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn obs_context_name_deduplicate_table(
+    name: *const c_char,
+    exists: obs_context_name_exists_t,
+    table: *mut c_void,
+) -> *mut c_char {
+    let Some(exists) = exists else {
+        return ptr::null_mut();
+    };
+    // SAFETY: the caller guarantees `name` is null or NUL-terminated.
+    let bytes = unsafe { name_bytes(name) };
+    let mut candidate: Vec<u8> = Vec::new();
+    let mut hints = HINTS.lock().unwrap_or_else(PoisonError::into_inner);
+    let hints = hints.get_or_insert_with(Hints::new);
+    let result = hints.deduplicate(table as usize, bytes, |lookup| match lookup {
+        // SAFETY: the caller's `exists`, with the caller's own `name`.
+        Lookup::Name(_) => unsafe { exists(table, name) },
+        Lookup::Candidate(new_name) => {
+            candidate.clear();
+            candidate.extend_from_slice(new_name);
+            candidate.push(0);
+            // SAFETY: the caller's `exists`, with a NUL-terminated name that
+            // lives until the next candidate.
+            unsafe { exists(table, candidate.as_ptr().cast()) }
+        }
+    });
+    result.map_or(ptr::null_mut(), |name| bstrdup(&name))
+}
+
+/// A name left a name table, or one was emptied: drop every hint
+/// [`obs_context_name_deduplicate_table`] keeps.
+#[unsafe(no_mangle)]
+pub extern "C" fn obs_context_name_hints_forget() {
+    if let Some(hints) = HINTS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .as_mut()
+    {
+        hints.forget();
+    }
 }

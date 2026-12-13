@@ -5,7 +5,9 @@
 //! stop with its timestamp, the "stop" signal, every caption mutex lock and
 //! unlock (each with the output's state as it sees it), and the output,
 //! tracks and keyframe tracking afterwards are compared. No intentional
-//! differences.
+//! differences. The one-stop-at-a-time guard (#6491) runs on calls made
+//! while a stop already runs, and on a plugin stop that stops the output
+//! again from inside it, forced or not.
 use core::ffi::c_void;
 use obs_c_oracle::parity::cases;
 use obs_output::ffi::output_actual_stop::obs_output_actual_stop;
@@ -30,6 +32,7 @@ struct Script {
     data: u8,
     starting: u8,
     plugin_does: u8,
+    busy: u8,
     tracks: u32,
     flags: u32,
     stop_code: i32,
@@ -60,13 +63,18 @@ fn bit(bits: u32, n: u32) -> u8 {
     u8::from(bits & (1 << n) != 0)
 }
 
-/// Every combination of the eleven state flags, over the plugin's four
-/// actions, two flag words and two track layouts (the first and the last
-/// slot, or the first with nothing queued and every other slot).
+/// The plugin's stop: deactivate, end data, signal stopping, set code,
+/// then (#6491) a forced and an unforced stop of the output from inside it.
+const NESTED_FORCE: u8 = 1 << 4;
+const NESTED_STOP: u8 = 1 << 5;
+
+/// Every combination of the twelve state flags, over seven plugin actions,
+/// two flag words and two track layouts (the first and the last slot, or
+/// the first with nothing queued and every other slot).
 fn grid() -> impl Iterator<Item = Script> {
     let last = 1 << (MAX_OUTPUT_VIDEO_ENCODERS - 1);
-    (0..1u32 << 11).flat_map(move |state| {
-        (0..4u8).flat_map(move |does| {
+    (0..1u32 << 12).flat_map(move |state| {
+        (0..7u8).flat_map(move |does| {
             [ENCODED, AV].into_iter().flat_map(move |flags| {
                 [1 | last, ALL_TRACKS | (1 << 16)]
                     .into_iter()
@@ -82,9 +90,14 @@ fn grid() -> impl Iterator<Item = Script> {
                         delivered_packet: bit(state, 8),
                         data: bit(state, 9),
                         starting: bit(state, 10),
-                        // Deactivate, end data, signal stopping, set code:
-                        // none, deactivate, signal stopping, all four.
-                        plugin_does: [0, 1, 4, 0b1111][usize::from(does)],
+                        // None, deactivate, signal stopping, all four, a
+                        // nested forced stop, a nested stop, and a nested
+                        // forced stop after the stop signalled its end
+                        // (#6678: dropped, unless the output is still active,
+                        // as a delayed one kept for a restart is: #6682).
+                        plugin_does: [0, 1, 4, 0b1111, NESTED_FORCE, NESTED_STOP, NESTED_FORCE | 4]
+                            [usize::from(does)],
+                        busy: bit(state, 11),
                         tracks,
                         flags,
                         stop_code: -4,
@@ -122,7 +135,7 @@ fn every_call_matches_c() {
 fn planted_mutants_are_caught() {
     // SAFETY: reads a constant.
     let count = unsafe { oracle_output_actual_stop_mutants() };
-    assert_eq!(count, 15);
+    assert_eq!(count, 20);
     for index in 0..count {
         assert!(
             grid().any(|script| {
@@ -141,8 +154,8 @@ fn random_calls_match_c() {
         cases: cases(256), failure_persistence: None,
         ..ProptestConfig::default()
     }, |(
-        state in 0u32..1 << 11,
-        plugin_does in 0u8..16,
+        state in 0u32..1 << 12,
+        plugin_does in 0u8..64,
         tracks in 0..=ALL_TRACKS,
         empty in 0..=ALL_TRACKS,
         flags in any::<u32>(),
@@ -163,6 +176,7 @@ fn random_calls_match_c() {
             data: bit(state, 9),
             starting: bit(state, 10),
             plugin_does,
+            busy: bit(state, 11),
             tracks: tracks | ((empty & tracks) << 16),
             flags,
             stop_code,
