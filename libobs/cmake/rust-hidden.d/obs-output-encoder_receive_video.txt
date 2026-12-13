@@ -1,0 +1,5 @@
+# receive_video(): obs-encoder-receive-video.c.h, the raw-video callback a
+# non-texture encoder connects with video_output_connect2() inside libobs
+# (#6693). Declared only in libobs sources, not in a public header, so the
+# shim stays hidden.
+receive_video

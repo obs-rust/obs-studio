@@ -35,6 +35,8 @@
     clippy::unreachable
 )]
 
+use crate::encoder_audio_start as audio_start;
+
 /// A paired encoder's state, as the walk reads it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Paired {
@@ -100,7 +102,70 @@ pub trait ReceiveVideo {
 }
 
 /// `receive_video()`.
-#[allow(clippy::todo, clippy::needless_pass_by_ref_mut)]
-pub fn receive_video<R: ReceiveVideo>(_video: &mut R) {
-    todo!("#6693 GREEN")
+pub fn receive_video<R: ReceiveVideo>(video: &mut R) {
+    video.profile_start();
+    receive(video);
+    video.profile_end();
+}
+
+/// Whether a paired encoder holds the first frame back.
+fn paired_waits<R: ReceiveVideo>(video: &mut R) -> bool {
+    let mut index = 0usize;
+    while index < video.paired_count() {
+        if video.paired_get(index) == Paired::Alive {
+            let late = !video.paired_first_received() || {
+                let first_raw_ts = video.paired_first_raw_ts();
+                let timestamp = video.timestamp();
+                audio_start::paired_late(first_raw_ts, timestamp)
+            };
+            video.paired_release();
+            if late {
+                return true;
+            }
+        }
+        index = index.wrapping_add(1);
+    }
+    false
+}
+
+/// The body between the profiler scope's start and end.
+fn receive<R: ReceiveVideo>(video: &mut R) {
+    if video.has_group() && video.start_ts() == 0 {
+        video.group_lock();
+        let group_start = video.group_start_timestamp();
+        let timestamp = video.timestamp();
+        let ready = audio_start::group_ready(group_start, timestamp);
+        video.group_unlock();
+        if !ready {
+            return;
+        }
+    }
+
+    if !video.first_received() && video.paired_count() != 0 && paired_waits(video) {
+        return;
+    }
+
+    let timestamp = video.timestamp();
+    if video.pause_check(timestamp) {
+        return;
+    }
+
+    video.group_reconfigure();
+    video.frame_planes();
+
+    if video.start_ts() == 0 {
+        let timestamp = video.timestamp();
+        video.set_start_ts(timestamp);
+        video.mark_start_ts_set();
+    }
+
+    let pts = video.cur_pts();
+    video.frame_pts(pts);
+
+    if video.encode() {
+        let cur_pts = video.cur_pts();
+        let next =
+            audio_start::video_pts(cur_pts, video.timebase_num(), video.frame_rate_divisor());
+        video.set_cur_pts(next);
+    }
 }

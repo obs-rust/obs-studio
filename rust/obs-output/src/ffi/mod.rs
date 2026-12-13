@@ -35,6 +35,7 @@ pub mod encoder_preferred_format;
 pub mod encoder_preferred_range;
 pub mod encoder_priming_samples;
 pub mod encoder_properties;
+pub mod encoder_receive_video;
 pub mod encoder_registry_queries;
 pub mod encoder_remove_connection;
 pub mod encoder_reroute;
