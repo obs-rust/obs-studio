@@ -159,6 +159,7 @@ mod output_initialize_encoders;
 mod output_initialize_encoders_parity;
 mod output_last_error;
 mod output_last_error_parity;
+mod output_log_frame_info;
 mod output_mixer_getters;
 mod output_mixer_getters_parity;
 mod output_module;
