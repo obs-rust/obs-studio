@@ -2583,6 +2583,11 @@ area.
   merge. Issue [#3451](https://github.com/obs-rust/obs-studio/issues/3451),
   upstream
   [obsproject/obs-studio#10382](https://github.com/obsproject/obs-studio/issues/10382).
+- A Media Source whose file or stream fails to open no longer risks crashing
+  OBS when its duration or frame count is asked for while it opens (the
+  Properties timeline, a stinger transition, obs-websocket
+  `GetMediaInputStatus`). *All*, pending merge. Issue
+  [#6496](https://github.com/obs-rust/obs-studio/issues/6496).
 
 ### Scenes and UI
 
