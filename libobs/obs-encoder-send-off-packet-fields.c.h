@@ -1,7 +1,7 @@
 #include "libobs/build/libobs.pch.h"
 
 /* Private adapters for the Rust send_off_encoder_packet() (#6687), the
- * hand-off of one encoded packet that do_encode() in obs-encoder.c.h and the
+ * hand-off of one encoded packet that do_encode() (obs-encoder-do-encode.c.h) and the
  * GPU encode thread (obs-video-gpu-encode.c.h) call after each encode: the
  * error log and full_stop(), the encoder's first_received, offset_usec and
  * start_ts, the packet's dts, timebase_den, pts, type, dts_usec and

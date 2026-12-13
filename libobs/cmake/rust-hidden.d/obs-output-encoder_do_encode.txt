@@ -1,0 +1,4 @@
+# do_encode(): obs-encoder-do-encode.c.h, which receive_video() and
+# send_audio_data() call for each frame inside libobs (#6690). Declared in
+# obs-internal.h, not in a public header, so the shim stays hidden.
+do_encode

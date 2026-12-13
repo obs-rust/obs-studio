@@ -1,6 +1,7 @@
 //! `send_off_encoder_packet()` (`libobs/obs-encoder-send-packets.c.h`,
-//! #6687): the hand-off of one encoded packet. `do_encode()` and the GPU
-//! encode thread (still C) call it after each encode.
+//! #6687): the hand-off of one encoded packet. `do_encode()`
+//! ([`crate::encoder_do_encode`]) and the GPU encode thread (still C) call it
+//! after each encode.
 //!
 //! A failed encode logs `Error encoding with encoder '<name>'` and runs
 //! `full_stop()`, and nothing else. A packet that was not received is
