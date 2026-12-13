@@ -1,0 +1,7 @@
+# obs_output_begin_helpers_pair() and obs_output_begin_helpers_batch_size():
+# obs-output-begin-helpers.c.h, the pair_encoders() and
+# calculate_batch_size() bodies that obs_output_begin_data_capture() runs
+# inside libobs (#6713). Declared only in libobs sources, not in a public
+# header, so the shims stay hidden.
+obs_output_begin_helpers_pair
+obs_output_begin_helpers_batch_size
