@@ -18,17 +18,17 @@
     clippy::unwrap_used,
     clippy::expect_used,
     clippy::panic,
+    clippy::todo,
     clippy::unimplemented,
     clippy::unreachable
 )]
 
-use crate::output_get_last_error::LastErrorFields;
+use crate::output_get_last_error::{LastErrorFields, last_error};
 
 /// `dup_last_error(output)`: the first present error of `output`, where
 /// [`LastErrorFields::own`] and [`LastErrorFields::encoder_error`] each
 /// return a copy the caller owns. The output is never NULL here (its callers
 /// hold it), so nothing is logged.
 pub fn dup_last_error<F: LastErrorFields>(output: &mut F) -> Option<F::Error> {
-    let _ = output;
-    todo!("RED: dup_last_error (#6725)")
+    last_error(Some(output), || {})
 }
