@@ -2,7 +2,7 @@
 //! code.
 use core::ffi::CStr;
 use obs_source::filter_set_order::{
-    FILTER_PARAMETER, FilterChain, SET_ORDER_FUNCTION, SOURCE_PARAMETER, set_order,
+    FILTER_PARAMETER, FilterChain, FilterFlags, SET_ORDER_FUNCTION, SOURCE_PARAMETER, set_order,
 };
 use obs_source::source_filter_chain::{ASYNC, MOVE_BOTTOM, MOVE_DOWN, MOVE_TOP, MOVE_UP, VIDEO};
 use std::cell::{Cell, RefCell};
@@ -93,16 +93,6 @@ impl FilterChain for Model {
         self.push(Event::At(index));
         self.list.borrow()[index]
     }
-    fn flags(&self, filter: usize) -> u32 {
-        assert!(self.locked.get());
-        self.push(Event::Flags(filter));
-        let kind = if filter < 32 && self.async_mask & (1 << filter) != 0 {
-            ASYNC
-        } else {
-            0
-        };
-        VIDEO | kind | 0x5a00
-    }
     fn move_filter(&self, from: usize, to: usize) {
         assert!(self.locked.get());
         self.push(Event::Move(from, to));
@@ -122,6 +112,19 @@ impl FilterChain for Model {
     fn signal(&self) {
         assert!(!self.locked.get(), "signalled under the lock");
         self.push(Event::Signal);
+    }
+}
+
+impl FilterFlags for Model {
+    fn flags(&self, filter: usize) -> u32 {
+        assert!(self.locked.get());
+        self.push(Event::Flags(filter));
+        let kind = if filter < 32 && self.async_mask & (1 << filter) != 0 {
+            ASYNC
+        } else {
+            0
+        };
+        VIDEO | kind | 0x5a00
     }
 }
 

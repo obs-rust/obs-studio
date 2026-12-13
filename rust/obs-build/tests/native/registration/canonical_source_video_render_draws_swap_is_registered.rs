@@ -42,8 +42,8 @@ fn canonical_source_video_render_draws_swap_is_registered() {
     let hybrid = fs::read_to_string(root.join("libobs/build/libobs.core-source+.h.c")).unwrap();
     assert!(!hybrid.contains("#include \"libobs/obs-source-video-render-draws.c.h\""));
     assert!(hybrid.contains("#include \"libobs/obs-source-video-render-draws-fields.c.h\""));
-    // obs-source.c.h keeps no copy of the draws; its skip wrapper calls the
-    // export.
+    // obs-source.c.h keeps no copy of the draws; the skip wrapper in
+    // obs-source-draw-wrappers.c.h calls the export.
     let source = fs::read_to_string(root.join("libobs/obs-source.c.h")).unwrap();
     for step in [
         "obs_source_render_filters(obs_source_t *source)\n{",
@@ -51,7 +51,8 @@ fn canonical_source_video_render_draws_swap_is_registered() {
     ] {
         assert!(!source.contains(step), "{step}");
     }
-    assert!(source.contains("\tobs_source_video_render_main_render(source);\n"));
+    let wrapper = fs::read_to_string(root.join("libobs/obs-source-draw-wrappers.c.h")).unwrap();
+    assert!(wrapper.contains("\tobs_source_video_render_main_render(source);\n"));
     let hidden = fs::read_to_string(
         root.join("libobs/cmake/rust-hidden.d/obs-source-source_video_render_draws.txt"),
     )

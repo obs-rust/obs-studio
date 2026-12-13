@@ -10,7 +10,7 @@
 use core::ffi::{CStr, c_char, c_int, c_long, c_uint, c_void};
 use core::ptr::NonNull;
 use obs_source::ffi::source_filter_set_order::obs_source_filter_set_order;
-use obs_source::filter_set_order::{FilterChain, set_order};
+use obs_source::filter_set_order::{FilterChain, FilterFlags, set_order};
 use obs_source::source_filter_chain::ASYNC;
 use obs_util::ffi::base::{base_get_log_handler, base_set_log_handler};
 use proptest::prelude::*;
@@ -159,15 +159,6 @@ impl FilterChain for Mutant {
         // SAFETY: as the export's.
         unsafe { obs_source_filter_set_order_at(self.source.as_ptr(), index) }
     }
-    fn flags(&self, filter: *mut c_void) -> u32 {
-        // SAFETY: as the export's.
-        let flags = unsafe { obs_source_filter_set_order_flags(filter) };
-        if self.broken == Break::IgnoreKind {
-            flags & !ASYNC
-        } else {
-            flags
-        }
-    }
     fn move_filter(&self, from: usize, to: usize) {
         if self.broken != Break::NoMove {
             // SAFETY: as the export's.
@@ -194,6 +185,18 @@ impl FilterChain for Mutant {
         if self.broken != Break::SignalLocked {
             // SAFETY: as the export's.
             unsafe { obs_source_filter_set_order_signal(self.source.as_ptr()) }
+        }
+    }
+}
+
+impl FilterFlags for Mutant {
+    fn flags(&self, filter: *mut c_void) -> u32 {
+        // SAFETY: as the export's.
+        let flags = unsafe { obs_source_filter_set_order_flags(filter) };
+        if self.broken == Break::IgnoreKind {
+            flags & !ASYNC
+        } else {
+            flags
         }
     }
 }

@@ -45,7 +45,6 @@ NOT_PORTED = (
     "obs-encoder.c.h.o",
     "obs-module.c.h.o",
     "obs-scene.c.h.o",
-    "obs-source.c.h.o",
 )
 
 
@@ -86,6 +85,7 @@ class PortedSourceTest(unittest.TestCase):
                     self.assertIn(name, host_objects)
         for name in NOT_PORTED:
             self.assertNotIn(name, objects)
+        self.assertIn("obs-source.c.h.o", objects)
         self.assertIn("audio-monitoring/pulse/pulseaudio-stream-flags.c.h.o", objects)
         self.assertIn("audio-monitoring/pulse/pulseaudio-monitor-format.c.h.o", objects)
         self.assertIn("audio-monitoring/pulse/pulseaudio-monitor-steps.c.h.o", objects)

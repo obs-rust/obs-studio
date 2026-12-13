@@ -1,18 +1,18 @@
 #include "libobs/build/libobs.pch.h"
 
 /* obs-source.c.h's main render and async video draws are static there; this
- * extraction reaches them through their hidden wrappers (no EXPORT), under
- * the original names, scoped to this file. deinterlacing_enabled() is a
- * file-local copy of obs-source.c.h's. */
+ * extraction reaches them through two hidden wrappers (no EXPORT), declared
+ * here and defined in obs-source-draw-wrappers.c.h, the C reference of the
+ * Rust exports (#5605). deinterlacing_enabled() is a file-local copy of
+ * obs-source.c.h's. */
 void obs_source_skip_video_filter_main_render(obs_source_t *source);
 void obs_source_skip_video_filter_async_video(obs_source_t *source);
-#define obs_source_main_render obs_source_skip_video_filter_main_render
-#define obs_source_render_async_video obs_source_skip_video_filter_async_video
 
 static inline bool skip_video_filter_deinterlacing_enabled(const struct obs_source *source)
 {
 	return source->deinterlace_mode != OBS_DEINTERLACE_MODE_DISABLE;
 }
+
 #define deinterlacing_enabled skip_video_filter_deinterlacing_enabled
 
 void obs_source_skip_video_filter(obs_source_t *filter)
@@ -46,13 +46,13 @@ void obs_source_skip_video_filter(obs_source_t *filter)
 		obs_source_default_render(target);
 		break;
 	case OBS_SOURCE_RENDER_ROUTE_DRAW_MAIN:
-		obs_source_main_render(target);
+		obs_source_skip_video_filter_main_render(target);
 		break;
 	case OBS_SOURCE_RENDER_ROUTE_DRAW_DEINTERLACE:
 		deinterlace_render(target);
 		break;
 	case OBS_SOURCE_RENDER_ROUTE_DRAW_ASYNC:
-		obs_source_render_async_video(target);
+		obs_source_skip_video_filter_async_video(target);
 		break;
 	case OBS_SOURCE_RENDER_ROUTE_DRAW_TARGET:
 		obs_source_video_render(target);
@@ -70,5 +70,3 @@ void obs_source_skip_video_filter(obs_source_t *filter)
 }
 
 #undef deinterlacing_enabled
-#undef obs_source_render_async_video
-#undef obs_source_main_render
