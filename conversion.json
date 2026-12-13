@@ -2,16 +2,16 @@
   "app": {
     "by_dir": {
       "frontend": 85478,
-      "libobs": 123502,
+      "libobs": 124206,
       "plugins": 159451,
       "shared": 16043
     },
-    "percent": 20.39,
-    "ported_lines": 78410,
-    "total_lines": 384474
+    "percent": 20.45,
+    "ported_lines": 78758,
+    "total_lines": 385178
   },
-  "commit": "856376b0",
-  "date": "2026-12-12",
+  "commit": "3c47bd61",
+  "date": "2026-12-13",
   "excluded": [
     "rust/obs-c-oracle/legacy/ (Tier 3 oracle copy of the original C)",
     "test/ and any tests/ or test/ directory (tests, not product code)",
@@ -29,14 +29,14 @@
     "all": {
       "areas": {
         "core": {
-          "percent": 54.74,
-          "ported_lines": 48352,
-          "total_lines": 88323
+          "percent": 54.7,
+          "ported_lines": 48696,
+          "total_lines": 89023
         },
         "graphics": {
-          "percent": 74.89,
-          "ported_lines": 11916,
-          "total_lines": 15911
+          "percent": 74.9,
+          "ported_lines": 11920,
+          "total_lines": 15915
         },
         "media-io": {
           "percent": 83.37,
@@ -49,24 +49,24 @@
           "total_lines": 15799
         }
       },
-      "files": 1378,
-      "hybrid_lines": 45092,
-      "percent": 63.49,
-      "ported_lines": 78410,
-      "total_lines": 123502
+      "files": 1388,
+      "hybrid_lines": 45448,
+      "percent": 63.41,
+      "ported_lines": 78758,
+      "total_lines": 124206
     },
     "hosts": {
       "linux": {
         "areas": {
           "core": {
-            "percent": 56.65,
-            "ported_lines": 46999,
-            "total_lines": 82964
+            "percent": 56.59,
+            "ported_lines": 47343,
+            "total_lines": 83664
           },
           "graphics": {
-            "percent": 75.43,
-            "ported_lines": 11856,
-            "total_lines": 15717
+            "percent": 75.44,
+            "ported_lines": 11860,
+            "total_lines": 15721
           },
           "media-io": {
             "percent": 83.37,
@@ -79,9 +79,9 @@
             "total_lines": 12455
           }
         },
-        "files": 1343,
-        "hybrid_lines": 40403,
-        "percent": 64.75,
+        "files": 1353,
+        "hybrid_lines": 40759,
+        "percent": 64.65,
         "ported_files": [
           "audio-monitoring/monitoring-mix-engine-reference.c.h",
           "audio-monitoring/null/null-audio-monitoring-reference.c.h",
@@ -281,6 +281,7 @@
           "obs-encoder-destroy-support.c.h",
           "obs-encoder-destroy.c.h",
           "obs-encoder-dimensions.c.h",
+          "obs-encoder-do-encode.c.h",
           "obs-encoder-error-ownership.c.h",
           "obs-encoder-extra-data.c.h",
           "obs-encoder-frame-rate-divisor.c.h",
@@ -314,6 +315,7 @@
           "obs-encoder-priming-samples.c.h",
           "obs-encoder-profiler-enum.c.h",
           "obs-encoder-properties.c.h",
+          "obs-encoder-receive-video.c.h",
           "obs-encoder-refcounts.c.h",
           "obs-encoder-reference-init.c.h",
           "obs-encoder-registry-queries.c.h",
@@ -324,6 +326,9 @@
           "obs-encoder-roi-state.c.h",
           "obs-encoder-roi.c.h",
           "obs-encoder-scaling-enabled.c.h",
+          "obs-encoder-send-packet-entry.c.h",
+          "obs-encoder-send-packet.c.h",
+          "obs-encoder-send-packets.c.h",
           "obs-encoder-set-audio.c.h",
           "obs-encoder-set-group.c.h",
           "obs-encoder-set-name.c.h",
@@ -922,20 +927,20 @@
           "util/threading-posix.c.h",
           "util/utf8.c.h"
         ],
-        "ported_lines": 74202,
-        "total_lines": 114605
+        "ported_lines": 74550,
+        "total_lines": 115309
       },
       "macos": {
         "areas": {
           "core": {
-            "percent": 56.24,
-            "ported_lines": 43399,
-            "total_lines": 77171
+            "percent": 56.17,
+            "ported_lines": 43743,
+            "total_lines": 77871
           },
           "graphics": {
-            "percent": 75.43,
-            "ported_lines": 11856,
-            "total_lines": 15717
+            "percent": 75.44,
+            "ported_lines": 11860,
+            "total_lines": 15721
           },
           "media-io": {
             "percent": 83.37,
@@ -948,9 +953,9 @@
             "total_lines": 12398
           }
         },
-        "files": 1321,
-        "hybrid_lines": 38210,
-        "percent": 64.87,
+        "files": 1331,
+        "hybrid_lines": 38566,
+        "percent": 64.77,
         "ported_files": [
           "audio-monitoring/monitoring-mix-engine-reference.c.h",
           "audio-monitoring/osx/coreaudio-device-rules.c.h",
@@ -1149,6 +1154,7 @@
           "obs-encoder-destroy-support.c.h",
           "obs-encoder-destroy.c.h",
           "obs-encoder-dimensions.c.h",
+          "obs-encoder-do-encode.c.h",
           "obs-encoder-error-ownership.c.h",
           "obs-encoder-extra-data.c.h",
           "obs-encoder-frame-rate-divisor.c.h",
@@ -1182,6 +1188,7 @@
           "obs-encoder-priming-samples.c.h",
           "obs-encoder-profiler-enum.c.h",
           "obs-encoder-properties.c.h",
+          "obs-encoder-receive-video.c.h",
           "obs-encoder-refcounts.c.h",
           "obs-encoder-reference-init.c.h",
           "obs-encoder-registry-queries.c.h",
@@ -1192,6 +1199,9 @@
           "obs-encoder-roi-state.c.h",
           "obs-encoder-roi.c.h",
           "obs-encoder-scaling-enabled.c.h",
+          "obs-encoder-send-packet-entry.c.h",
+          "obs-encoder-send-packet.c.h",
+          "obs-encoder-send-packets.c.h",
           "obs-encoder-set-audio.c.h",
           "obs-encoder-set-group.c.h",
           "obs-encoder-set-name.c.h",
@@ -1774,20 +1784,20 @@
           "util/threading-posix.c.h",
           "util/utf8.c.h"
         ],
-        "ported_lines": 70545,
-        "total_lines": 108755
+        "ported_lines": 70893,
+        "total_lines": 109459
       },
       "windows": {
         "areas": {
           "core": {
-            "percent": 56.44,
-            "ported_lines": 44340,
-            "total_lines": 78558
+            "percent": 56.38,
+            "ported_lines": 44684,
+            "total_lines": 79258
           },
           "graphics": {
-            "percent": 74.96,
-            "ported_lines": 11916,
-            "total_lines": 15896
+            "percent": 74.97,
+            "ported_lines": 11920,
+            "total_lines": 15900
           },
           "media-io": {
             "percent": 83.37,
@@ -1800,9 +1810,9 @@
             "total_lines": 13104
           }
         },
-        "files": 1332,
-        "hybrid_lines": 39324,
-        "percent": 64.58,
+        "files": 1342,
+        "hybrid_lines": 39680,
+        "percent": 64.49,
         "ported_files": [
           "audio-monitoring/monitor-delay.c.h",
           "audio-monitoring/monitor-speaker-layout.c.h",
@@ -2003,6 +2013,7 @@
           "obs-encoder-destroy-support.c.h",
           "obs-encoder-destroy.c.h",
           "obs-encoder-dimensions.c.h",
+          "obs-encoder-do-encode.c.h",
           "obs-encoder-error-ownership.c.h",
           "obs-encoder-extra-data.c.h",
           "obs-encoder-frame-rate-divisor.c.h",
@@ -2036,6 +2047,7 @@
           "obs-encoder-priming-samples.c.h",
           "obs-encoder-profiler-enum.c.h",
           "obs-encoder-properties.c.h",
+          "obs-encoder-receive-video.c.h",
           "obs-encoder-refcounts.c.h",
           "obs-encoder-reference-init.c.h",
           "obs-encoder-registry-queries.c.h",
@@ -2046,6 +2058,9 @@
           "obs-encoder-roi-state.c.h",
           "obs-encoder-roi.c.h",
           "obs-encoder-scaling-enabled.c.h",
+          "obs-encoder-send-packet-entry.c.h",
+          "obs-encoder-send-packet.c.h",
+          "obs-encoder-send-packets.c.h",
           "obs-encoder-set-audio.c.h",
           "obs-encoder-set-group.c.h",
           "obs-encoder-set-name.c.h",
@@ -2633,12 +2648,12 @@
           "util/utf8.c.h",
           "util/windows/window-match.c.h"
         ],
-        "ported_lines": 71703,
-        "total_lines": 111027
+        "ported_lines": 72051,
+        "total_lines": 111731
       }
     }
   },
   "rust": {
-    "lines": 310069
+    "lines": 311515
   }
 }
