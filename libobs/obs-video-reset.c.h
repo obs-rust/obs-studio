@@ -1,10 +1,11 @@
 #include "libobs/build/libobs.pch.h"
 
 /* obs_reset_video() and obs_reset_video_internal(), moved out of obs.c.h
- * byte for byte (#6469). The re-pointing helpers are
- * obs-video-reset-repoint.c.h's; every other call is the function the
- * original made, so the core group includes this file after obs.c.h: the
- * five video steps it calls are defined there. */
+ * byte for byte (#6469). The five video steps of obs.c.h and the graphics
+ * field are reached through the private adapters of
+ * obs-video-reset-fields.c.h, which the core unity group compiles; the
+ * re-pointing helpers are obs-video-reset-repoint.c.h's. Every other call is
+ * the function the original made. */
 
 void collect_mix_videos(struct freed_video **out, size_t *out_num);
 void repoint_outputs(struct freed_video *freed, size_t num);
@@ -12,6 +13,13 @@ void unbind_encoders(const struct freed_video *freed, size_t num, struct unbound
 void rebind_encoders(struct unbound_encoder *unbound, size_t num);
 bool outputs_starting(void);
 void release_freed_videos(struct freed_video *freed, size_t num);
+
+bool obs_video_reset_graphics_present(void);
+int obs_video_reset_init_graphics(struct obs_video_info *ovi);
+void obs_video_reset_free_graphics(void);
+int obs_video_reset_init_video(struct obs_video_info *ovi);
+void obs_video_reset_stop_video(void);
+void obs_video_reset_free_video(void);
 
 static int obs_reset_video_internal(struct obs_video_info *ovi);
 
@@ -58,9 +66,9 @@ int obs_reset_video(struct obs_video_info *ovi)
 	size_t num_unbound;
 	unbind_encoders(freed, num_freed, &unbound, &num_unbound);
 
-	stop_video();
+	obs_video_reset_stop_video();
 	obs_free_canvas_mixes();
-	obs_free_video();
+	obs_video_reset_free_video();
 
 	int ret = obs_reset_video_internal(ovi);
 
@@ -74,10 +82,10 @@ static int obs_reset_video_internal(struct obs_video_info *ovi)
 {
 	obs_video_align_output_size(&ovi->output_width, &ovi->output_height);
 
-	if (!obs->video.graphics) {
-		int errorcode = obs_init_graphics(ovi);
+	if (!obs_video_reset_graphics_present()) {
+		int errorcode = obs_video_reset_init_graphics(ovi);
 		if (errorcode != OBS_VIDEO_SUCCESS) {
-			obs_free_graphics();
+			obs_video_reset_free_graphics();
 			return errorcode;
 		}
 	}
@@ -103,5 +111,5 @@ static int obs_reset_video_internal(struct obs_video_info *ovi)
 
 	source_profiler_reset_video(ovi);
 
-	return obs_init_video(ovi);
+	return obs_video_reset_init_video(ovi);
 }

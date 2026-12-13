@@ -9,6 +9,9 @@
 //! format, colours and range names are the C `enum video_format`,
 //! `enum video_colorspace` and `enum video_range_type` lookups.
 
+use crate::core_setup_rules::{VideoGate, VideoStep, video_gate};
+use crate::video_plan::{ObsScaleType, align_output_size, scale_type_name};
+
 /// `OBS_VIDEO_SUCCESS`.
 pub const SUCCESS: i32 = 0;
 /// `OBS_VIDEO_FAIL`.
@@ -98,6 +101,17 @@ pub trait Host {
     fn init_video(&mut self) -> i32;
 }
 
+/// The `OBS_VIDEO_*` code a gate answers, and whether that code lets the reset
+/// go on.
+fn refusal(step: VideoStep, value: bool) -> Option<i32> {
+    match video_gate(step, value) {
+        VideoGate::Go => None,
+        VideoGate::Fail => Some(FAIL),
+        VideoGate::CurrentlyActive => Some(CURRENTLY_ACTIVE),
+        VideoGate::InvalidParam => Some(INVALID_PARAM),
+    }
+}
+
 /// `obs_reset_video()`: the gates, in order, each asked after its own read, so
 /// a step is taken only when every gate before it passed; then the mixes are
 /// collected, dropped by the plugins, and freed, the video is reset, and the
@@ -108,13 +122,98 @@ pub trait Host {
 /// null one reached that gate and no further. Nothing between the read and the
 /// write-back can change the struct — the steps there take the core's locks,
 /// not the caller's struct.
-pub fn reset_video<H: Host>(_host: &mut H, _info: impl FnOnce() -> Info) -> i32 {
-    todo!()
+pub fn reset_video<H: Host>(host: &mut H, info: impl FnOnce() -> Info) -> i32 {
+    let core = host.core_present();
+    if let Some(code) = refusal(VideoStep::Core, core) {
+        return code;
+    }
+
+    // Don't allow changing of video settings if active, or about to be.
+    let active = host.video_active();
+    if let Some(code) = refusal(VideoStep::Active, active) {
+        return code;
+    }
+    let starting = host.outputs_starting();
+    if let Some(code) = refusal(VideoStep::Starting, starting) {
+        return code;
+    }
+
+    // The caller's struct is read here, as the original's output-size gate
+    // did, and by then no gate can turn the reset around.
+    let mut info = info();
+    let output_size = host.output_size_valid(info.output_width, info.output_height);
+    if let Some(code) = refusal(VideoStep::OutputSize, output_size) {
+        return code;
+    }
+    let base_size = host.base_size_valid(info.base_width, info.base_height);
+    if let Some(code) = refusal(VideoStep::BaseSize, base_size) {
+        return code;
+    }
+
+    // The frame interval is fps_den / fps_num.
+    if info.fps_num == 0 || info.fps_den == 0 {
+        return INVALID_PARAM;
+    }
+
+    host.collect_mix_videos();
+    host.signal_core_video_release();
+    host.unbind_encoders();
+    host.stop_video();
+    host.free_canvas_mixes();
+    host.free_video();
+
+    let ret = reset_video_internal(host, &mut info);
+
+    host.repoint_outputs();
+    host.rebind_encoders();
+    host.release_freed_videos();
+    ret
 }
 
 /// `obs_reset_video_internal()`: the output size aligned, the graphics device
 /// created when there is none, the settings logged, the source profiler's video
 /// reset and the video itself initialized.
-pub fn reset_video_internal<H: Host>(_host: &mut H, _info: &mut Info) -> i32 {
-    todo!()
+pub fn reset_video_internal<H: Host>(host: &mut H, info: &mut Info) -> i32 {
+    let (width, height) = align_output_size(info.output_width, info.output_height);
+    info.output_width = width;
+    info.output_height = height;
+    host.set_output_size(width, height);
+
+    if !host.graphics_present() {
+        let errorcode = host.init_graphics();
+        if errorcode != SUCCESS {
+            host.free_graphics();
+            return errorcode;
+        }
+    }
+
+    host.log(Line::Separator);
+    host.log(settings_line(info));
+    host.profiler_reset_video();
+
+    host.init_video()
+}
+
+/// The settings block the original formats from the info.
+fn settings_line(info: &Info) -> Line {
+    let scale_type = scale_type_name(ObsScaleType::from_c(info.scale_type))
+        .to_str()
+        .unwrap_or("");
+    let format = obs_media_io::ffi::video_io::get_video_format_name(info.output_format);
+    let yuv = obs_media_io::ffi::video_io::format_is_yuv(info.output_format).then_some(Yuv {
+        colorspace: obs_media_io::ffi::video_io::get_video_colorspace_name(info.output_colorspace),
+        range: obs_media_io::ffi::video_io::get_video_range_name(info.output_format, info.range),
+    });
+
+    Line::Settings {
+        base_width: info.base_width,
+        base_height: info.base_height,
+        output_width: info.output_width,
+        output_height: info.output_height,
+        scale_type,
+        fps_num: info.fps_num,
+        fps_den: info.fps_den,
+        format,
+        yuv,
+    }
 }

@@ -116,11 +116,10 @@
 #include "libobs/obs-video-info-query-fields.c.h"
 #include "libobs/obs-video-level-queries-fields.c.h"
 #include "libobs/obs-video-mix-info-fields.c.h"
+#include "libobs/obs-video-reset-fields.c.h"
 #include "libobs/obs-video-reset-repoint-fields.c.h"
 #include "libobs/obs-video-stats-queries-fields.c.h"
 #include "libobs/obs-weak-object-expired-fields.c.h"
 #include "libobs/obs-weak-object-identity-fields.c.h"
 #include "libobs/obs-weak-object-refs-fields.c.h"
 #include "libobs/obs.c.h"
-
-#include "libobs/obs-video-reset.c.h"
