@@ -824,9 +824,12 @@ static size_t cl_token_end(const char *log, size_t at, size_t len)
  * each scene before reading the next list entry, which read freed memory
  * when a scene's release freed a listed group; the Rust destroy checks every
  * entry first and releases the collected scenes after the walk. The scenes
- * released and their order are unchanged, so the destroy probe compares each
- * contiguous run of scene checks I(n) and releases R(n) with the releases
- * moved after the checks, each kind kept in order. */
+ * released and their order are unchanged, so the destroy probe rewrites the
+ * original's log only: each contiguous run of scene checks I(n) and releases
+ * R(n) gets its releases moved after the checks, each kind kept in order. The
+ * candidate's log is compared as recorded, so a candidate that releases
+ * inside the walk again fails the probe
+ * (oracle_cl_mutant_destroy_release_in_walk). */
 static void cl_hoist_releases(char *log)
 {
 	static _Thread_local char run[CL_LOG];
@@ -859,7 +862,9 @@ static void cl_hoist_releases(char *log)
 }
 
 /* Runs `run` twice, arming an identical fixture each time, and compares the
- * call log and the observed state, after `normalize` when one is given. */
+ * call log and the observed state. `normalize`, when given, rewrites the
+ * original's log only, so it names exactly the documented difference and the
+ * candidate must match the rewritten log as recorded. */
 static bool cl_probe(const struct cl_case *c, void (*run)(const struct cl_case *, uintptr_t), uintptr_t candidate,
 		     uintptr_t original, void (*normalize)(char *))
 {
@@ -879,10 +884,8 @@ static bool cl_probe(const struct cl_case *c, void (*run)(const struct cl_case *
 		return false;
 	memcpy(second, cl_f()->log, cl_f()->log_len + 1);
 	cl_finish();
-	if (normalize) {
+	if (normalize)
 		normalize(first);
-		normalize(second);
-	}
 	if (!cl_same(first, second)) {
 		fprintf(stderr, "original: %s\ncandidate: %s\n", first, second);
 		return false;
@@ -1041,6 +1044,14 @@ void oracle_cl_mutant_destroy_no_scene_release(obs_canvas_t *canvas)
 	obs_canvas_lifecycle_context_free(canvas);
 	obs_canvas_lifecycle_view_free(canvas);
 	obs_canvas_lifecycle_free(canvas);
+}
+
+/* The C destroy itself, as a candidate: it releases each scene inside the walk,
+ * the order #6439 removed, so the destroy probe must reject it. */
+void oracle_cl_mutant_destroy_release_in_walk(obs_canvas_t *canvas);
+void oracle_cl_mutant_destroy_release_in_walk(obs_canvas_t *canvas)
+{
+	oracle_obs_canvas_destroy(canvas);
 }
 
 bool oracle_cl_mutant_reset_signal_first(obs_canvas_t *canvas, struct obs_video_info *ovi);

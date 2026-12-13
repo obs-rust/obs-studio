@@ -13,10 +13,22 @@
 //! strong references the destroy walk left.
 //!
 //! Excluded: a NULL canvas or NULL video info where the C dereferences it
-//! (outside the valid domain); those cases stay in Tier 2. No intentional
-//! differences. Five mutants over the same adapters show the probes catch a
-//! skipped signal, a skipped scene release, a reset that signals first, a
-//! save in the wrong key order and a load that reads the high word.
+//! (outside the valid domain); those cases stay in Tier 2.
+//!
+//! One intentional difference (#6439): the C destroy released each scene
+//! inside the source walk, before reading the next entry, which read freed
+//! memory when a scene's release freed a listed group. The Rust destroy
+//! walks the whole list first and releases the collected scenes after it.
+//! The scenes released and their order are unchanged. The destroy probe
+//! compares through the oracle's `cl_hoist_releases`, which rewrites only
+//! the original's log (each run of scene checks and releases with the
+//! releases moved after the checks); the candidate's log is compared as
+//! recorded, so the probe excludes exactly that reordering and no more.
+//!
+//! Six mutants over the same adapters show the probes catch a skipped
+//! signal, a skipped scene release, a destroy that releases inside the walk
+//! again (the C order), a reset that signals first, a save in the wrong key
+//! order and a load that reads the high word.
 use core::ffi::{c_char, c_void};
 use obs_core::ffi::canvas_lifecycle::{
     obs_canvas_create, obs_canvas_create_private, obs_canvas_destroy,
@@ -100,6 +112,7 @@ unsafe extern "C" {
         flags: u32,
     ) -> *mut c_void;
     fn oracle_cl_mutant_destroy_no_scene_release(canvas: *mut c_void);
+    fn oracle_cl_mutant_destroy_release_in_walk(canvas: *mut c_void);
     fn oracle_cl_mutant_reset_signal_first(canvas: *mut c_void, ovi: *mut c_void) -> bool;
     fn oracle_cl_mutant_save_key_order(canvas: *mut c_void) -> *mut c_void;
     fn oracle_cl_mutant_load_no_truncation(data: *mut c_void) -> *mut c_void;
@@ -316,6 +329,13 @@ fn mutants_are_caught() {
     assert!(!unsafe {
         oracle_cl_probe_destroy(
             oracle_cl_mutant_destroy_no_scene_release as DestroyFn as usize,
+            &destroy_case,
+        )
+    });
+    // SAFETY: as above.
+    assert!(!unsafe {
+        oracle_cl_probe_destroy(
+            oracle_cl_mutant_destroy_release_in_walk as DestroyFn as usize,
             &destroy_case,
         )
     });
