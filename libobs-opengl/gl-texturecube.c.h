@@ -30,26 +30,25 @@ static inline bool upload_texture_cube(struct gs_texture_cube *tex, const uint8_
 	if (!num_levels)
 		num_levels = gs_get_total_levels(tex->size, tex->size, 1);
 
+	/* A cube is bound as GL_TEXTURE_CUBE_MAP; its faces are only targets
+	 * of glTexImage2D. Binding a face target is GL_INVALID_ENUM, which
+	 * left every face empty (#6498). */
+	if (!gl_bind_texture(GL_TEXTURE_CUBE_MAP, tex->base.texture))
+		return false;
+
 	for (i = 0; i < 6; i++) {
 		GLenum target = GL_TEXTURE_CUBE_MAP_POSITIVE_X + i;
 
-		if (!gl_bind_texture(target, tex->base.texture))
-			success = false;
-
+		/* gl_init_face() steps data past this face's levels, to the
+		 * next face's first one (#6498). */
 		if (!gl_init_face(target, gl_type, num_levels, tex->base.gl_format, (GLint)tex->base.gl_internal_format,
 				  compressed, tex->size, tex->size, tex_size, &data))
 			success = false;
-
-		if (!gl_bind_texture(target, 0))
-			success = false;
-
-		if (data)
-			data++;
 	}
 
-	gl_clear_errors();
-	glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MAX_LEVEL, (GLint)num_levels);
-	if (!gl_success("glTexParameteri"))
+	if (!gl_tex_param_i(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MAX_LEVEL, (GLint)(num_levels - 1)))
+		success = false;
+	if (!gl_bind_texture(GL_TEXTURE_CUBE_MAP, 0))
 		success = false;
 
 	return success;
