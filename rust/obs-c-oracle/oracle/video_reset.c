@@ -124,6 +124,14 @@ static void vr_log_line(int level, const char *format, va_list args, void *param
 	vr_put("\"");
 }
 
+/* The precompiled header declares the real obs_init_video() and stop_video()
+ * (#6475); the two doubles below carry the same names, which MSVC reports as an
+ * extern-to-static redefinition (C4211) and /WX turns into an error. Give the
+ * doubles their own names and let the moved C and the adapters reach them
+ * through these: the macros stand for exactly the two steps the header names. */
+#define obs_init_video vr_init_video
+#define stop_video vr_stop_video
+
 /* The graphics field the steps write: only its nullness is ever read. */
 static int vr_graphics_marker;
 
@@ -189,6 +197,8 @@ int obs_reset_video(struct obs_video_info *ovi);
 
 #undef obs_reset_video
 #undef obs_reset_video_internal
+#undef obs_init_video
+#undef stop_video
 
 /* The signal's own observer: a connected proc is what makes the step visible
  * in both runs. */
