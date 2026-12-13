@@ -1,0 +1,5 @@
+# obs_output_dup_last_error(): obs-output-dup-last-error.c.h, the copy of an
+# output's last error its stop signal carries (dup_last_error(), #6725).
+# Declared only in libobs sources, not in a public header, so the shim stays
+# hidden.
+obs_output_dup_last_error
