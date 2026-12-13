@@ -6,14 +6,21 @@
  * for the mix's format, obs_init_gpu_copy_surfaces() its per-slot copy
  * surfaces, obs_init_textures() both plus the render and output textures.
  * All three run inside obs_init_video_mix(). The plan they read is already
- * Rust (obs_video_output_plan through video_mix_plan()); the obs-core crate
- * owns the decisions. This file is the C reference and the rollback.
+ * Rust (obs_video_output_plan()); the obs-core crate owns the decisions.
+ * video_mix_plan() is obs.c.h's inline wrapper, out of scope in this unity
+ * group, so the plan comes from the export obs-internal.h declares. This
+ * file is the C reference and the rollback.
  */
+
+bool obs_init_gpu_conversion(struct obs_core_video_mix *video);
+bool obs_init_gpu_copy_surfaces(struct obs_core_video_mix *video, size_t i);
+bool obs_init_textures(struct obs_core_video_mix *video);
 
 bool obs_init_gpu_conversion(struct obs_core_video_mix *video)
 {
 	const struct video_output_info *info = video_output_get_info(video->video);
-	const struct obs_video_output_plan plan = video_mix_plan(info);
+	const struct obs_video_output_plan plan =
+		obs_video_output_plan(info->format, info->colorspace, info->width, info->height);
 
 	video->conversion_needed = plan.conversion_needed;
 	for (size_t c = 0; c < NUM_CHANNELS; c++)
@@ -92,7 +99,8 @@ bool obs_init_gpu_conversion(struct obs_core_video_mix *video)
 bool obs_init_gpu_copy_surfaces(struct obs_core_video_mix *video, size_t i)
 {
 	const struct video_output_info *info = video_output_get_info(video->video);
-	const struct obs_video_output_plan plan = video_mix_plan(info);
+	const struct obs_video_output_plan plan =
+		obs_video_output_plan(info->format, info->colorspace, info->width, info->height);
 
 	for (size_t c = 0; c < NUM_CHANNELS; c++) {
 		const struct obs_video_plane *plane = &plan.planes[c];
@@ -112,7 +120,8 @@ bool obs_init_textures(struct obs_core_video_mix *video)
 
 	bool success = true;
 
-	const struct obs_video_output_plan plan = video_mix_plan(info);
+	const struct obs_video_output_plan plan =
+		obs_video_output_plan(info->format, info->colorspace, info->width, info->height);
 	const enum gs_color_format format = plan.texture_format;
 
 	for (size_t i = 0; i < NUM_TEXTURES; i++) {
