@@ -19,6 +19,7 @@
     clippy::unwrap_used,
     clippy::expect_used,
     clippy::panic,
+    clippy::todo,
     clippy::unimplemented,
     clippy::unreachable
 )]
@@ -85,19 +86,62 @@ pub trait Host {
 
 /// `obs_free_video_mix()`: the resources released only when the mix opened a
 /// video, then the mix itself, always.
-pub fn free_video_mix<H: Host>(_host: &mut H, _mix: H::Mix) {
-    todo!()
+pub fn free_video_mix<H: Host>(host: &mut H, mix: H::Mix) {
+    if host.has_video(mix) {
+        host.close_video(mix);
+        host.free_render_textures(mix);
+        host.free_buffers(mix);
+        host.reset_encoder_state(mix);
+    }
+    host.free_mix(mix);
 }
 
 /// `obs_free_video()`: every mix freed and its slot cleared under the mix lock,
 /// the list freed, the surviving views reported, then the ready encoder groups
 /// and the task deque.
-pub fn free_video<H: Host>(_host: &mut H) {
-    todo!()
+pub fn free_video<H: Host>(host: &mut H) {
+    host.lock_mixes();
+
+    let mut num_views: usize = 0;
+    let mut index: usize = 0;
+    while index < host.mix_count() {
+        if let Some(mix) = host.mix_at(index) {
+            if host.has_view(mix) {
+                // `usize`: the list holds far fewer views than it can count.
+                num_views = num_views.saturating_add(1);
+            }
+            free_video_mix(host, mix);
+        }
+        host.clear_mix_slot(index);
+        // `index < count()`, a `usize`, so this never wraps.
+        index = index.wrapping_add(1);
+    }
+    host.free_mix_list();
+    if num_views > 0 {
+        host.log_remaining_views(num_views);
+    }
+
+    host.unlock_mixes();
+
+    let mut index: usize = 0;
+    while index < host.ready_group_count() {
+        host.release_ready_group(index);
+        index = index.wrapping_add(1);
+    }
+    host.free_ready_groups();
+    host.free_tasks();
 }
 
-/// `obs_free_graphics()`: the device's own resources, only when there is a
-/// device.
-pub fn free_graphics<H: Host>(_host: &mut H) {
-    todo!()
+/// `obs_free_graphics()`: the device's own resources destroyed inside its
+/// context, then the device; nothing at all when there is no device.
+pub fn free_graphics<H: Host>(host: &mut H) {
+    if !host.graphics_present() {
+        return;
+    }
+    host.enter_graphics();
+    host.destroy_graphics_texture();
+    host.destroy_graphics_sampler();
+    host.destroy_graphics_effects();
+    host.leave_graphics();
+    host.destroy_graphics();
 }

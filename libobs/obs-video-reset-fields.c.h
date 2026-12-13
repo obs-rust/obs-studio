@@ -6,12 +6,11 @@
  * are the Rust shim's; the C reference (obs-video-reset.c.h) reaches the same
  * steps through here. */
 
-/* obs_init_video() and stop_video() are shared with the ported group (#6475);
- * obs-video-init.h declares them, and the precompiled header pulls it in. The
- * rest are obs.c.h's, later in this core unity group. */
+/* obs_init_video() and stop_video() are shared with the ported group (#6475),
+ * and the teardown with #6478's; obs-video-init.h and obs-video-free.h declare
+ * them, and the precompiled header pulls both in. obs_init_graphics() is
+ * obs.c.h's static, later in this core unity group. */
 static int obs_init_graphics(struct obs_video_info *ovi);
-static void obs_free_graphics(void);
-static void obs_free_video(void);
 
 bool obs_video_reset_core(void);
 bool obs_video_reset_core(void)
