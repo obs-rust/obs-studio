@@ -1,0 +1,3 @@
+# obs-video-reset.c.h: obs_reset_video() keeps its EXPORT and its C signature;
+# the Rust shim is the public libobs symbol (#6469).
+obs_reset_video
