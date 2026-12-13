@@ -2,7 +2,7 @@
 
 /* Private adapters for the Rust obs_encoder_send_packet() (#6680), the
  * delivery of one encoded packet to one encoder callback that
- * send_off_encoder_packet() in obs-encoder.c.h asks for each callback under
+ * send_off_encoder_packet() in obs-encoder-send-packets.c.h asks for each callback under
  * callbacks_mutex: the send_packet profiler scope, the encoder's type and
  * get_sei_data(), the callback's sent_first_packet and new_packet(), the
  * packet's keyframe flag, data and size, and the copy of a packet with other
