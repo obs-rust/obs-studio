@@ -16,7 +16,7 @@
         "plugins/linux-alsa/build/linux-alsa-nix.pch.h"
       ],
       "link_options": [
-        "-Wl,--wrap=obs_source_set_async_compensation,--wrap=obs_source_output_audio,--wrap=snd_pcm_type,--wrap=snd_pcm_hw_params_set_access,--wrap=snd_pcm_hw_params_test_format,--wrap=snd_pcm_avail_update,--wrap=snd_pcm_recover,--wrap=snd_pcm_mmap_begin,--wrap=snd_pcm_mmap_commit"
+        "-Wl,--wrap=obs_source_set_async_compensation,--wrap=obs_source_output_audio,--wrap=snd_pcm_type,--wrap=snd_pcm_hw_params_set_access,--wrap=snd_pcm_hw_params_test_format,--wrap=snd_pcm_state,--wrap=snd_pcm_start,--wrap=snd_pcm_wait,--wrap=snd_pcm_avail_update,--wrap=snd_pcm_recover,--wrap=snd_pcm_mmap_begin,--wrap=snd_pcm_mmap_commit"
       ]
     }
   },

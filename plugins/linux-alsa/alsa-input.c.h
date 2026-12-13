@@ -132,6 +132,7 @@ void *alsa_create(obs_data_t *settings, obs_source_t *source)
 
 	data->device = bstrdup(device);
 	data->rate = (uint32_t)obs_data_get_int(settings, "rate");
+	data->legacy_rw = obs_data_get_bool(settings, "legacy_rw");
 
 	if (os_event_init(&data->abort_event, OS_EVENT_TYPE_MANUAL) != 0) {
 		blog(LOG_ERROR, "Abort event creation failed!");
@@ -596,28 +597,35 @@ static void _alsa_prepare_out(struct alsa_data *data, struct obs_source_audio *o
 	out->samples_per_sec = data->rate;
 }
 
+/* Returns false when the capture thread must end. */
+static bool _alsa_mmap_recover(struct alsa_data *data, struct obs_source_audio *out, int err)
+{
+	int rec = snd_pcm_recover(data->handle, err, 0);
+	if (rec < 0 && rec != -EAGAIN) {
+		if (!_alsa_listen_reopen(data, rec))
+			return false;
+		_alsa_prepare_out(data, out);
+	}
+	return true;
+}
+
 static bool _alsa_listen_mmap_step(struct alsa_data *data, struct obs_source_audio *out)
 {
-	snd_pcm_sframes_t avail = snd_pcm_avail_update(data->handle);
-	if (avail < 0) {
-		int rec = snd_pcm_recover(data->handle, (int)avail, 0);
-		if (rec < 0 && rec != -EAGAIN) {
-			if (!_alsa_listen_reopen(data, rec))
-				return false;
-			_alsa_prepare_out(data, out);
-		}
-		return true;
+	/* After an overrun snd_pcm_recover() leaves the device prepared. Only
+	 * snd_pcm_readi() starts it by itself, mmap capture does not (#6718). */
+	if (snd_pcm_state(data->handle) == SND_PCM_STATE_PREPARED) {
+		int start_res = snd_pcm_start(data->handle);
+		if (start_res < 0)
+			return _alsa_mmap_recover(data, out, start_res);
 	}
+
+	snd_pcm_sframes_t avail = snd_pcm_avail_update(data->handle);
+	if (avail < 0)
+		return _alsa_mmap_recover(data, out, (int)avail);
 	if (avail == 0) {
 		int wait_res = snd_pcm_wait(data->handle, 100);
-		if (wait_res < 0 && wait_res != -EAGAIN) {
-			int rec = snd_pcm_recover(data->handle, wait_res, 0);
-			if (rec < 0 && rec != -EAGAIN) {
-				if (!_alsa_listen_reopen(data, rec))
-					return false;
-				_alsa_prepare_out(data, out);
-			}
-		}
+		if (wait_res < 0 && wait_res != -EAGAIN)
+			return _alsa_mmap_recover(data, out, wait_res);
 		return true;
 	}
 
@@ -628,15 +636,8 @@ static bool _alsa_listen_mmap_step(struct alsa_data *data, struct obs_source_aud
 		frames = data->period_size;
 
 	int err = snd_pcm_mmap_begin(data->handle, &areas, &offset, &frames);
-	if (err < 0) {
-		int rec = snd_pcm_recover(data->handle, err, 0);
-		if (rec < 0 && rec != -EAGAIN) {
-			if (!_alsa_listen_reopen(data, rec))
-				return false;
-			_alsa_prepare_out(data, out);
-		}
-		return true;
-	}
+	if (err < 0)
+		return _alsa_mmap_recover(data, out, err);
 
 	if (frames > 0) {
 		if (data->access == SND_PCM_ACCESS_MMAP_INTERLEAVED) {
@@ -675,14 +676,8 @@ static bool _alsa_listen_mmap_step(struct alsa_data *data, struct obs_source_aud
 	}
 
 	snd_pcm_sframes_t committed = snd_pcm_mmap_commit(data->handle, offset, frames);
-	if (committed < 0) {
-		int rec = snd_pcm_recover(data->handle, (int)committed, 0);
-		if (rec < 0 && rec != -EAGAIN) {
-			if (!_alsa_listen_reopen(data, rec))
-				return false;
-			_alsa_prepare_out(data, out);
-		}
-	}
+	if (committed < 0)
+		return _alsa_mmap_recover(data, out, (int)committed);
 	return true;
 }
 
