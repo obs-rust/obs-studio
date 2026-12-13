@@ -28,7 +28,9 @@
  * The media thread opens a FIFO here. Opening it for writing returns only once
  * the reader has opened it inside avformat_open_input(), which then blocks
  * probing for data. At that point no context may be published: m->fmt stays
- * NULL until the stream info is found. Garbage then makes the open fail. */
+ * NULL until the stream info is found. Closing the FIFO without writing then
+ * makes the open fail: an empty stream has no format on any FFmpeg version,
+ * where a text-ish demuxer might one day claim a few bytes of garbage. */
 
 /* The media thread's entry, shared with cache.c.h (no header). */
 extern bool mp_media_init2(mp_media_t *m);
@@ -80,8 +82,6 @@ static void no_context_is_published_while_the_open_runs(void **state)
 	assert_int_equal(mp_media_get_duration(&media), 0);
 	assert_int_equal(mp_media_get_frames(&media), 0);
 
-	static const char garbage[] = "this is not a media file, it is plain text\n";
-	assert_int_equal(write(fd, garbage, sizeof(garbage) - 1), (ssize_t)(sizeof(garbage) - 1));
 	close(fd);
 
 	assert_int_equal(pthread_join(thread, NULL), 0);
