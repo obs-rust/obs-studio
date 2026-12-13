@@ -2,7 +2,7 @@
 
 /* The delivery of one encoded packet to one encoder callback: the first video
  * packet a callback gets waits for a keyframe and carries the encoder's SEI
- * in front of its data. Static; send_off_encoder_packet() in obs-encoder.c.h
+ * in front of its data. Static; send_off_encoder_packet() in obs-encoder-send-packets.c.h
  * calls send_packet() for each callback under callbacks_mutex. */
 
 static inline bool get_sei(const struct obs_encoder *encoder, uint8_t **sei, size_t *size)
