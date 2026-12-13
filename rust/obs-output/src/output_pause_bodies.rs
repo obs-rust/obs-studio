@@ -93,21 +93,145 @@ pub trait PauseBodies {
     fn set_encoder_paused(&mut self, encoder: Self::Encoder, paused: bool);
 }
 
+/// Whether bit `slot` of `mask` is set.
+fn marked(mask: u32, slot: usize) -> bool {
+    u32::try_from(slot)
+        .ok()
+        .and_then(|slot| mask.checked_shr(slot))
+        .is_some_and(|bits| bits & 1 != 0)
+}
+
+/// The output's encoder slots as `obs_encoded_output_pause()` copies them,
+/// and the slots whose records it locked.
+struct Locked<E> {
+    video: [Option<E>; MAX_VIDEO_ENCODERS],
+    audio: [Option<E>; MAX_AUDIO_ENCODERS],
+    set: LockSet,
+}
+
+impl<E: Copy> Locked<E> {
+    /// The encoders of the locked slots, video slots first, each in slot
+    /// order.
+    fn encoders(&self) -> impl DoubleEndedIterator<Item = E> + '_ {
+        let video = self
+            .video
+            .iter()
+            .enumerate()
+            .filter(|&(slot, _)| marked(self.set.video, slot));
+        let audio = self
+            .audio
+            .iter()
+            .enumerate()
+            .filter(|&(slot, _)| marked(self.set.audio, slot));
+        video.chain(audio).filter_map(|(_, encoder)| *encoder)
+    }
+}
+
+/// `get_closest_v_ts(record)`.
+fn closest<B: PauseBodies>(bodies: &mut B, record: Record<B::Encoder>) -> u64 {
+    let interval = bodies.frame_interval();
+    let now = bodies.now();
+    let last_video_ts = bodies.last_video_ts(record);
+    closest_ts(last_video_ts, interval, now)
+}
+
+/// `pause_can_start(record)`: the end is read only once the start passed.
+fn can_start<B: PauseBodies>(bodies: &mut B, record: Record<B::Encoder>) -> bool {
+    !started(bodies.ts_start(record)) && !ended(bodies.ts_end(record))
+}
+
+/// `pause_can_stop(record)`: the end is read only once the start passed.
+fn can_stop<B: PauseBodies>(bodies: &mut B, record: Record<B::Encoder>) -> bool {
+    started(bodies.ts_start(record)) && !ended(bodies.ts_end(record))
+}
+
+/// `end_pause(record, ts)`.
+fn end_pause<B: PauseBodies>(bodies: &mut B, record: Record<B::Encoder>, ts: u64) {
+    if !ended(bodies.ts_end(record)) {
+        bodies.set_ts_end(record, ts);
+        let ts_offset = bodies.ts_offset(record);
+        let ts_start = bodies.ts_start(record);
+        bodies.set_ts_offset(record, offset(ts_offset, ts_start, ts));
+    }
+}
+
+/// The body of `obs_encoded_output_pause()` between the locks: false on
+/// the C's `goto fail`.
+fn encoded_locked<B: PauseBodies>(
+    bodies: &mut B,
+    locked: &Locked<B::Encoder>,
+    pause: bool,
+) -> bool {
+    let Some(first) = bodies.first_video_encoder_index() else {
+        return false;
+    };
+    // The C reads its copy at that index unchecked (see the module docs).
+    let Some(first) = locked.video.get(first).copied().flatten() else {
+        return false;
+    };
+    let closest_v_ts = closest(bodies, Record::Encoder(first));
+
+    let can = if pause { can_start::<B> } else { can_stop::<B> };
+    for encoder in locked.encoders() {
+        if !can(bodies, Record::Encoder(encoder)) {
+            return false;
+        }
+    }
+
+    for encoder in locked.encoders() {
+        bodies.set_encoder_paused(encoder, pause);
+        if pause {
+            bodies.set_ts_start(Record::Encoder(encoder), closest_v_ts);
+        } else {
+            end_pause(bodies, Record::Encoder(encoder), closest_v_ts);
+        }
+    }
+    true
+}
+
 /// `obs_encoded_output_pause(output, pause)`.
 pub fn encoded_pause<B: PauseBodies>(bodies: &mut B, pause: bool) -> bool {
-    let _ = (
-        bodies,
-        pause,
-        LockSet::default(),
-        MAX_AUDIO_ENCODERS,
-        MAX_VIDEO_ENCODERS,
-    );
-    let _ = (closest_ts, ended, lock_set, offset, started);
-    todo!("obs_encoded_output_pause (#6710)")
+    let video: [Option<B::Encoder>; MAX_VIDEO_ENCODERS] =
+        core::array::from_fn(|slot| bodies.video_encoder(slot));
+    let audio: [Option<B::Encoder>; MAX_AUDIO_ENCODERS] =
+        core::array::from_fn(|slot| bodies.audio_encoder(slot));
+    let video_id = video.map(|encoder| encoder.map_or(0, |encoder| bodies.encoder_id(encoder)));
+    let audio_id = audio.map(|encoder| encoder.map_or(0, |encoder| bodies.encoder_id(encoder)));
+    let locked = Locked {
+        video,
+        audio,
+        set: lock_set(&video_id, &audio_id),
+    };
+
+    for encoder in locked.encoders() {
+        bodies.lock(Record::Encoder(encoder));
+    }
+
+    let success = encoded_locked(bodies, &locked, pause);
+
+    for encoder in locked.encoders().rev() {
+        bodies.unlock(Record::Encoder(encoder));
+    }
+    success
 }
 
 /// `obs_raw_output_pause(output, pause)`.
 pub fn raw_pause<B: PauseBodies>(bodies: &mut B, pause: bool) -> bool {
-    let _ = (bodies, pause);
-    todo!("obs_raw_output_pause (#6710)")
+    bodies.lock(Record::Output);
+    let closest_v_ts = closest(bodies, Record::Output);
+    let success = if pause {
+        let success = can_start(bodies, Record::Output);
+        if success {
+            bodies.set_ts_start(Record::Output, closest_v_ts);
+        }
+        success
+    } else {
+        let success = can_stop(bodies, Record::Output);
+        if success {
+            end_pause(bodies, Record::Output, closest_v_ts);
+        }
+        success
+    };
+    bodies.unlock(Record::Output);
+    success
 }

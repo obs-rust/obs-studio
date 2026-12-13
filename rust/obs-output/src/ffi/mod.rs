@@ -84,6 +84,7 @@ pub mod output_last_error;
 pub mod output_mixer_getters;
 pub mod output_module;
 pub mod output_pause;
+pub mod output_pause_bodies;
 pub mod output_pause_queries;
 pub mod output_protocol_getter;
 pub mod output_protocols;

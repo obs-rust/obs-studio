@@ -165,6 +165,7 @@ mod output_module;
 mod output_module_parity;
 mod output_pause;
 mod output_pause_bodies;
+mod output_pause_bodies_parity;
 mod output_pause_parity;
 mod output_pause_queries;
 mod output_pause_queries_parity;
