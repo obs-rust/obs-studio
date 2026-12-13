@@ -323,6 +323,7 @@ mod video_render_passes_parity;
 mod video_render_size;
 mod video_render_size_parity;
 mod video_reset_repoint;
+mod video_reset_repoint_parity;
 mod video_scale_effects;
 mod video_scale_effects_parity;
 mod video_stats_queries;

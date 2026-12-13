@@ -63,10 +63,11 @@ pub trait Videos {
     fn encoder_first(&mut self) -> Option<Self::Handle>;
     fn encoder_next(&mut self, encoder: Self::Handle) -> Option<Self::Handle>;
     fn encoder_is_video(&mut self, encoder: Self::Handle) -> bool;
-    /// Takes one strong reference to the encoder, or none once it is gone.
+    /// Takes one strong reference, or none when the encoder has gone.
     fn encoder_ref(&mut self, encoder: Self::Handle) -> Option<Self::Handle>;
-    /// Unbinds the encoder from whichever of `videos` it holds, answering the
-    /// one it was bound to, or none when it held none of them.
+    /// Unbinds the encoder from every one of `videos`, and answers the one it
+    /// was bound to; the encoder is shut down there when an output
+    /// initialized it and never started it (obsproject/obs-studio#12213).
     fn encoder_unbind(
         &mut self,
         encoder: Self::Handle,
@@ -78,16 +79,58 @@ pub trait Videos {
 
 /// Remembers every mix's `video_t` (and its canvas) before the mixes are
 /// freed, so outputs holding one can be moved to the new mixes.
-pub fn collect_mix_videos<V: Videos>(_core: &mut V) -> Vec<FreedVideo<V::Handle>> {
-    todo!()
+pub fn collect_mix_videos<V: Videos>(core: &mut V) -> Vec<FreedVideo<V::Handle>> {
+    let mut freed = Vec::new();
+
+    core.mixes_lock();
+    for index in 0..core.mix_count() {
+        if let Some(video) = core.mix_video(index) {
+            freed.push(FreedVideo {
+                video,
+                canvas: None,
+            });
+        }
+    }
+    core.mixes_unlock();
+
+    // Walk the canvases the way the C's obs_free_canvas_mixes() and
+    // restore_canvases() do: those are the canvases that get a new mix.
+    core.canvases_lock();
+    let mut canvas = core.canvas_first();
+    while let Some(current) = canvas {
+        if let Some(video) = core.canvas_mix_video(current)
+            && let Some(entry) = freed.iter_mut().find(|entry| entry.video == video)
+        {
+            entry.canvas = Some(core.canvas_ref(current));
+        }
+        canvas = core.canvas_next(current);
+    }
+    core.canvases_unlock();
+
+    freed
 }
 
 /// Points every output that held a freed `video_t` at the new mix of the same
 /// canvas, or at nothing when that mix is gone (a view), so they never use
 /// the freed one. Active outputs block the reset, so only inactive outputs
 /// are affected; with nothing freed no list is touched.
-pub fn repoint_outputs<V: Videos>(_core: &mut V, _freed: &[FreedVideo<V::Handle>]) {
-    todo!()
+pub fn repoint_outputs<V: Videos>(core: &mut V, freed: &[FreedVideo<V::Handle>]) {
+    if freed.is_empty() {
+        return;
+    }
+
+    core.outputs_lock();
+    let mut output = core.output_first();
+    while let Some(current) = output {
+        if let Some(video) = core.output_video(current)
+            && let Some(entry) = freed.iter().find(|entry| entry.video == video)
+        {
+            let target = entry.canvas.and_then(|canvas| core.canvas_video(canvas));
+            core.set_output_video(current, target);
+        }
+        output = core.output_next(current);
+    }
+    core.outputs_unlock();
 }
 
 /// Unbinds every inactive video encoder that holds one of the freed mixes,
@@ -97,29 +140,80 @@ pub fn repoint_outputs<V: Videos>(_core: &mut V, _freed: &[FreedVideo<V::Handle>
 /// locks; with nothing freed no encoder is unbound and every reference is
 /// released again.
 pub fn unbind_encoders<V: Videos>(
-    _core: &mut V,
-    _freed: &[FreedVideo<V::Handle>],
+    core: &mut V,
+    freed: &[FreedVideo<V::Handle>],
 ) -> Vec<UnboundEncoder<V::Handle>> {
-    todo!()
+    let videos: Vec<V::Handle> = freed.iter().map(|entry| entry.video).collect();
+    let mut encoders = Vec::new();
+
+    core.encoders_lock();
+    let mut encoder = core.encoder_first();
+    while let Some(current) = encoder {
+        if core.encoder_is_video(current)
+            && let Some(reference) = core.encoder_ref(current)
+        {
+            encoders.push(reference);
+        }
+        encoder = core.encoder_next(current);
+    }
+    core.encoders_unlock();
+
+    let mut unbound = Vec::new();
+    for encoder in encoders {
+        let video = if freed.is_empty() {
+            None
+        } else {
+            core.encoder_unbind(encoder, &videos)
+        };
+        let Some(video) = video else {
+            core.encoder_release(encoder);
+            continue;
+        };
+        let canvas = freed
+            .iter()
+            .find(|entry| entry.video == video)
+            .and_then(|entry| entry.canvas);
+        unbound.push(UnboundEncoder { encoder, canvas });
+    }
+    unbound
 }
 
 /// Binds every unbound encoder back to the new mix of the same canvas, as
 /// [`repoint_outputs`] does for raw outputs, or to nothing when that mix is
 /// gone (a view), releasing each reference. The freed list's canvas
 /// references are released after this.
-pub fn rebind_encoders<V: Videos>(_core: &mut V, _unbound: &[UnboundEncoder<V::Handle>]) {
-    todo!()
+pub fn rebind_encoders<V: Videos>(core: &mut V, unbound: &[UnboundEncoder<V::Handle>]) {
+    for entry in unbound {
+        let video = entry.canvas.and_then(|canvas| core.canvas_video(canvas));
+        core.encoder_rebind(entry.encoder, video);
+        core.encoder_release(entry.encoder);
+    }
 }
 
 /// Whether an output is starting (a stream still connecting), reconnecting or
 /// delaying: it has its encoders initialized for the current video and uses
 /// it as soon as it connects, although no encoder is active yet.
-pub fn outputs_starting<V: Videos>(_core: &mut V) -> bool {
-    todo!()
+pub fn outputs_starting<V: Videos>(core: &mut V) -> bool {
+    let mut starting = false;
+
+    core.outputs_lock();
+    let mut output = core.output_first();
+    while let Some(current) = output {
+        starting = core.output_starting(current);
+        if starting {
+            break;
+        }
+        output = core.output_next(current);
+    }
+    core.outputs_unlock();
+
+    starting
 }
 
 /// Drops the canvas reference of every freed mix; the array itself belongs to
 /// the caller, which frees it.
-pub fn release_freed_videos<V: Videos>(_core: &mut V, _freed: &[FreedVideo<V::Handle>]) {
-    todo!()
+pub fn release_freed_videos<V: Videos>(core: &mut V, freed: &[FreedVideo<V::Handle>]) {
+    for entry in freed {
+        core.canvas_release(entry.canvas);
+    }
 }
