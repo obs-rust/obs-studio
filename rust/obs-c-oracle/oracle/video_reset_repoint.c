@@ -294,6 +294,34 @@ void oracle_rp_arm(const struct rp_case *c)
 	rp_put("arm");
 }
 
+/* An armed fixture with nothing in it, for the modules that call these
+ * helpers from their own sequence (#6469): no mix to collect, no canvas,
+ * output or encoder to look at, so a reset over it runs its steps and
+ * nothing else. */
+void oracle_rp_arm_empty(void);
+void oracle_rp_arm_empty(void)
+{
+	oracle_rp_arm(&(struct rp_case){0});
+}
+
+/* The reset's own walkers over the core's lists (#6469): the starting gate
+ * asks every listed output whether it is starting, and the unbind step asks
+ * every listed encoder what video it holds. This arm leaves both lists empty,
+ * so each walk is the lock, the read and the unlock and no object is asked
+ * anything — the `obs-output` adapters in this link record their loads
+ * through the probe's own trace, which only exists inside
+ * `oracle_output_starting_check()`. */
+void oracle_rp_arm_no_outputs(void);
+void oracle_rp_arm_no_outputs(void)
+{
+	struct rp_case c = {0};
+	for (int i = 0; i < RP_SLOTS; i++) {
+		c.output_video[i] = -3;
+		c.encoder_mix[i] = -3;
+	}
+	oracle_rp_arm(&c);
+}
+
 void oracle_rp_free(void);
 void oracle_rp_free(void)
 {

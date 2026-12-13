@@ -148,8 +148,9 @@ unsafe extern "C" {
     fn oracle_rp_encoder_is_video(encoder: *mut c_void) -> bool;
 }
 
-/// The fixture is one process-wide `obs`, so the probes take turns.
-static LOCK: Mutex<()> = Mutex::new(());
+/// The fixture is one process-wide `obs`, so the probes of this module and of
+/// `video_reset_parity` take turns.
+pub(crate) static LOCK: Mutex<()> = Mutex::new(());
 
 fn some(handle: *mut c_void) -> Option<*mut c_void> {
     (!handle.is_null()).then_some(handle)
