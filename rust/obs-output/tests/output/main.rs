@@ -86,6 +86,8 @@ mod encoder_roi_state;
 mod encoder_roi_state_parity;
 mod encoder_scaling_enabled;
 mod encoder_scaling_enabled_parity;
+mod encoder_send_off_packet;
+mod encoder_send_off_packet_parity;
 mod encoder_send_packet;
 mod encoder_send_packet_parity;
 mod encoder_set_audio;

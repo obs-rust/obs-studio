@@ -1,0 +1,5 @@
+# send_off_encoder_packet(): obs-encoder-send-packets.c.h, which do_encode()
+# and the GPU encode thread call after each encode inside libobs (#6687).
+# Declared in obs-internal.h, not in a public header, so the shim stays
+# hidden.
+send_off_encoder_packet

@@ -1,7 +1,7 @@
 //! `send_packet()`, `send_first_video_packet()` and `get_sei()`
 //! (`libobs/obs-encoder-send-packet.c.h`, #6680): the delivery of one
 //! encoded packet to one encoder callback. `send_off_encoder_packet()`
-//! (still C) calls it for each callback, newest first, under
+//! (#6687) calls it for each callback, newest first, under
 //! `callbacks_mutex`.
 //!
 //! The delivery runs inside the `send_packet` profiler scope. A video
