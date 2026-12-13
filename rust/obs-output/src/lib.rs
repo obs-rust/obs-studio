@@ -236,6 +236,7 @@ pub mod output_module;
 pub mod output_pause;
 pub mod output_pause_bodies;
 pub mod output_pause_queries;
+pub mod output_prepare_audio;
 pub mod output_protocols;
 pub mod output_reconnect;
 pub mod output_reconnect_callback;
