@@ -12,6 +12,8 @@ from __future__ import annotations
 
 import importlib.util
 import io
+import json
+import re
 import sys
 import tempfile
 import unittest
@@ -32,6 +34,16 @@ INHIBIT_SKIPPED_LOG = """\
 140/200 Test #140: test_inhibit_sleep_dbus ..............***Skipped   0.01 sec
 141/200 Test #141: test_inhibit_sleep ...................   Passed    0.02 sec
 """
+GL_SENTINEL_SKIPPED_LOG = """\
+150/200 Test #150: test_gl_device_present ...............***Skipped   0.01 sec
+151/200 Test #151: test_effect_destroy ..................   Passed    0.02 sec
+"""
+# The GL device sentinel (#6703): the other GL device tests call cmocka's skip()
+# when gs_create() fails, and a cmocka skip exits 0, which CTest reports as
+# Passed. Only the sentinel exits 77, so only it shows a lost device.
+GL_SENTINEL = "test_gl_device_present"
+GL_SENTINEL_SOURCE = ROOT / "test" / "cmocka" / f"{GL_SENTINEL}.c"
+GL_SENTINEL_FRAGMENT = ROOT / "test" / "cmocka" / "build" / "test-graph.d" / f"{GL_SENTINEL}.json"
 PASSED_LOG = """\
 129/200 Test #129: test_pipewire_camera_registry_race ...   Passed    0.39 sec
 130/200 Test #130: test_svt_av1 .........................***Skipped   0.01 sec
@@ -78,6 +90,44 @@ class CheckTier2SkipsTest(unittest.TestCase):
         code, out, err = self.invoke(INHIBIT_SKIPPED_LOG)
         self.assertEqual(code, 1, out + err)
         self.assertIn("test_inhibit_sleep_dbus", out)
+
+    def test_skipped_gl_device_sentinel_fails(self):
+        # A lane that lost xvfb, xauth or Mesa turns every GL device test
+        # into a silent pass; the sentinel's skip must fail the lane (#6703).
+        code, out, err = self.invoke(GL_SENTINEL_SKIPPED_LOG)
+        self.assertEqual(code, 1, out + err)
+        self.assertIn(GL_SENTINEL, out)
+        self.assertIn("OpenGL", out)
+
+    def test_gl_device_sentinel_must_run(self):
+        self.assertTrue(self.module.MUST_RUN.match(GL_SENTINEL), self.module.MUST_RUN.pattern)
+
+    def test_gl_device_sentinel_reports_a_skip_to_ctest(self):
+        # Exit 77 is a CTest skip only with skip_return_code set; without it
+        # the sentinel fails outright on a host with no GL device (Windows and
+        # macOS do not build it: it requires OS_LINUX).
+        self.assertTrue(GL_SENTINEL_FRAGMENT.is_file(), f"{GL_SENTINEL_FRAGMENT} is missing")
+        fragment = json.loads(GL_SENTINEL_FRAGMENT.read_text(encoding="utf-8"))
+        test = fragment["tests"][GL_SENTINEL]
+        self.assertEqual(test.get("skip_return_code"), 77)
+        target = fragment["targets"][test["target"]]
+        self.assertEqual(target["sources"], [f"test/cmocka/{GL_SENTINEL}.c"])
+        self.assertEqual(target["artifact_definitions"].get("GRAPHICS_MODULE_PATH"), "OBS::libobs-opengl")
+        self.assertIn("OS_LINUX", target["requires"]["all"])
+        # Every target outside the core suite names what reruns it
+        # (rust/obs-build/tests/native.rs): the GL device it loads.
+        self.assertEqual(test.get("suite"), "graphics")
+        self.assertIn("libobs-opengl", target.get("watch_inputs", []))
+
+    def test_gl_device_sentinel_exits_77_not_cmocka_skip(self):
+        # cmocka's skip() exits 0: the sentinel must not use it.
+        self.assertTrue(GL_SENTINEL_SOURCE.is_file(), f"{GL_SENTINEL_SOURCE} is missing")
+        # The code only: its comment says why it does not call skip().
+        source = re.sub(r"/\*.*?\*/", "", GL_SENTINEL_SOURCE.read_text(encoding="utf-8"), flags=re.DOTALL)
+        self.assertIn("gs_create(", source)
+        self.assertIn("return 77;", source)
+        self.assertNotIn("skip()", source)
+        self.assertNotIn("cmocka.h", source)
 
     def test_passed_pipewire_and_other_skips_pass(self):
         code, out, err = self.invoke(PASSED_LOG)
