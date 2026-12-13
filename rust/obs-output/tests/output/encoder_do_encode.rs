@@ -222,7 +222,10 @@ fn first_encode_stores_the_profiler_name_once() {
     let mut model = Model::new();
     model.name_set = false;
     assert!(do_encode(&mut model));
-    assert_eq!(&model.calls[..3], [Call::ProfileStart, Call::NameSet, Call::StoreName]);
+    assert_eq!(
+        &model.calls[..3],
+        [Call::ProfileStart, Call::NameSet, Call::StoreName]
+    );
     model.calls.clear();
     model.clock = 1000;
     assert!(do_encode(&mut model));

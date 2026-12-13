@@ -90,6 +90,36 @@ pub trait DoEncode {
 
 /// `do_encode()`: true when the encode succeeded.
 pub fn do_encode<E: DoEncode>(encode: &mut E) -> bool {
-    let _ = (encode, ts::timebase);
-    todo!("#6690 GREEN")
+    encode.profile_start();
+    if !encode.encode_profile_name_set() {
+        encode.store_encode_profile_name();
+    }
+
+    if encode.reconfigure_requested() {
+        encode.clear_reconfigure_requested();
+        encode.update();
+    }
+
+    let timebase = ts::timebase(
+        encode.timebase_num(),
+        encode.timebase_den(),
+        encode.frame_rate_divisor(),
+    );
+    encode.set_packet_timebase(timebase.num, timebase.den);
+    encode.set_packet_encoder();
+
+    // The frame encode request time, just before the request.
+    let fer = encode.now();
+    let encoded = encode.encode();
+
+    // The frame timing entry the packet's PTS finds in the hand-off.
+    if encode.has_frame_cts() {
+        encode.push_time();
+        let ferc = if encoded.success { encode.now() } else { 0 };
+        encode.fill_time(ferc, fer);
+    }
+    encode.send_off(encoded);
+
+    encode.profile_end();
+    encoded.success
 }

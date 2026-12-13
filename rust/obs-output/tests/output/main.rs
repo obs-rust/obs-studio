@@ -32,6 +32,7 @@ mod encoder_defaults_parity;
 mod encoder_dimensions;
 mod encoder_dimensions_parity;
 mod encoder_do_encode;
+mod encoder_do_encode_parity;
 mod encoder_extra_data;
 mod encoder_extra_data_parity;
 mod encoder_frame_rate_divisor;
