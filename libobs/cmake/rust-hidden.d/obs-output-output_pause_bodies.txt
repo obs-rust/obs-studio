@@ -1,0 +1,7 @@
+# obs_output_pause_bodies_encoded() and obs_output_pause_bodies_raw():
+# obs-output-pause-bodies.c.h, the encoded and raw pause bodies
+# (obs_encoded_output_pause() and obs_raw_output_pause()) that
+# obs_output_pause() runs inside libobs (#6710). Declared only in libobs
+# sources, not in a public header, so the shims stay hidden.
+obs_output_pause_bodies_encoded
+obs_output_pause_bodies_raw
