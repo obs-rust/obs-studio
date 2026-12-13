@@ -47,6 +47,19 @@
  * capture and then wait for the plugin's destroy. The plugin's destroy must
  * come only after every stop has returned, and no stop may run after it.
  *
+ * A stop must wait for the reconnect thread that is running (#6503). The
+ * reconnect thread detached itself through output->reconnect_thread, which
+ * names the newest reconnect thread: when its attempt failed fast (the
+ * connect thread of rtmp_output signals the disconnect before the start
+ * returns), the next reconnect thread had already been created, so the old
+ * thread detached the new one, and then cleared reconnect_thread_active,
+ * which the new thread had set. A stop then skipped the join, or joined a
+ * detached thread, and returned while the new thread still ran on the
+ * output; a release after it freed the output under that thread. The case
+ * fails the first attempt that way, parks the second attempt in the
+ * output's start, and stops the output from another thread: the stop must
+ * not return while the parked attempt runs.
+ *
  * Each case runs in a child process with a watchdog, so a hang fails the case instead of
  * the test run. Core video needs a display, so the cases skip without one.
  */
@@ -92,6 +105,8 @@ enum result {
 	RESULT_FORCED_STOP_LOST = 18,
 	RESULT_DESTROY_DURING_STOP = 19,
 	RESULT_STOP_AFTER_DESTROY = 20,
+	RESULT_RECONNECT_NOT_PARKED = 21,
+	RESULT_STOP_SKIPPED_RECONNECT_THREAD = 22,
 	RESULT_HUNG = 99,
 };
 
@@ -122,6 +137,10 @@ static const char *result_name(int r)
 		return "the output's destroy ran while its stop was still running";
 	case RESULT_STOP_AFTER_DESTROY:
 		return "the output's stop ran after its destroy";
+	case RESULT_RECONNECT_NOT_PARKED:
+		return "the second reconnect attempt did not reach the output's start within 10 s";
+	case RESULT_STOP_SKIPPED_RECONNECT_THREAD:
+		return "the stop returned while a reconnect attempt still ran on the output";
 	case RESULT_HUNG:
 		return "hung (watchdog): obs_output_stop()/obs_output_release() did not return";
 	default:
@@ -148,6 +167,13 @@ static volatile bool destroyed;
 static volatile bool destroy_during_stop;
 static volatile bool stop_after_destroy;
 static os_event_t *destroy_called;
+
+/* #6503: the first reconnect attempt fails before its start returns, the
+ * second waits in the output's start until released */
+static volatile bool fail_fast_reconnect;
+static volatile long start_calls;
+static os_event_t *start_parked;
+static os_event_t *start_unpark;
 
 /* ------------------------------------------------------------------------- */
 /* encoders: a packet for every frame */
@@ -273,9 +299,29 @@ static void stream_destroy(void *data)
 	bfree(data);
 }
 
+static void *connect_fail_thread(void *param)
+{
+	obs_output_signal_stop(param, OBS_OUTPUT_DISCONNECTED);
+	return NULL;
+}
+
 static bool stream_start(void *data)
 {
 	struct stream *s = data;
+	long call = os_atomic_inc_long(&start_calls);
+	if (fail_fast_reconnect && call == 2) {
+		/* rtmp_output: its connect thread fails before the start
+		 * returns, and the next attempt is scheduled from it */
+		pthread_t thread;
+		if (pthread_create(&thread, NULL, connect_fail_thread, s->output) == 0)
+			pthread_join(thread, NULL);
+		return true;
+	}
+	if (fail_fast_reconnect && call == 3) {
+		os_event_signal(start_parked);
+		os_event_timedwait(start_unpark, 5000);
+		return false;
+	}
 	if (!obs_output_can_begin_data_capture(s->output, 0))
 		return false;
 	if (!obs_output_initialize_encoders(s->output, 0))
@@ -607,6 +653,84 @@ static int run_destroy_during_stop_case(void)
 	return RESULT_OK;
 }
 
+struct stop_call {
+	obs_output_t *output;
+	volatile bool returned;
+};
+
+static void *timed_stop_thread(void *param)
+{
+	struct stop_call *call = param;
+	obs_output_stop(call->output);
+	os_atomic_set_bool(&call->returned, true);
+	return NULL;
+}
+
+/* #6503: stopped while a reconnect attempt runs, after an attempt that
+ * failed fast */
+static int run_stop_during_reconnect_attempt_case(void)
+{
+	if (!init_core())
+		return RESULT_NO_STARTUP;
+	register_encoders();
+	register_output();
+	stop_kind = STOP_SIGNALS_ITSELF;
+	fail_fast_reconnect = true;
+	if (os_event_init(&start_parked, OS_EVENT_TYPE_MANUAL) != 0 ||
+	    os_event_init(&start_unpark, OS_EVENT_TYPE_MANUAL) != 0)
+		return RESULT_NO_STARTUP;
+
+	obs_encoder_t *venc = obs_video_encoder_create(VENC_ID, "video", NULL, NULL);
+	obs_encoder_t *aenc = obs_audio_encoder_create(AENC_ID, "audio", NULL, 0, NULL);
+	obs_output_t *output = obs_output_create(OUTPUT_ID, "output", NULL, NULL);
+	obs_encoder_set_video(venc, obs_get_video());
+	obs_encoder_set_audio(aenc, obs_get_audio());
+	obs_output_set_video_encoder(output, venc);
+	obs_output_set_audio_encoder(output, aenc, 0);
+	/* the first attempt after 1 s, the second about 1.5 s after it */
+	obs_output_set_reconnect_settings(output, 5, 1);
+	signal_handler_connect(obs_output_get_signal_handler(output), "stop", on_stop, NULL);
+
+	if (!obs_output_start(output))
+		return RESULT_NO_START;
+
+	os_sleep_ms(1000);
+	long packets = last_stream ? os_atomic_load_long(&last_stream->packets) : 0;
+	if (packets == 0)
+		return RESULT_NO_PACKETS;
+
+	os_atomic_set_bool(&last_stream->active, false);
+	obs_output_signal_stop(output, OBS_OUTPUT_DISCONNECTED);
+	if (os_event_timedwait(start_parked, 10000) != 0) {
+		os_event_signal(start_unpark);
+		return RESULT_RECONNECT_NOT_PARKED;
+	}
+
+	struct stop_call call = {.output = output};
+	pthread_t thread;
+	if (pthread_create(&thread, NULL, timed_stop_thread, &call) != 0) {
+		os_event_signal(start_unpark);
+		return RESULT_NO_START;
+	}
+	/* the stop signals the reconnect stop event and must then wait for
+	 * the reconnect thread, which is parked in the output's start */
+	os_sleep_ms(1000);
+	bool returned_early = os_atomic_load_bool(&call.returned);
+	os_event_signal(start_unpark);
+	pthread_join(thread, NULL);
+
+	fprintf(stderr, "%ld packets, %ld starts, the stop returned while the attempt ran: %s\n", packets,
+		os_atomic_load_long(&start_calls), returned_early ? "yes" : "no");
+	if (returned_early)
+		return RESULT_STOP_SKIPPED_RECONNECT_THREAD;
+
+	obs_output_release(output);
+	obs_encoder_release(venc);
+	obs_encoder_release(aenc);
+	obs_shutdown();
+	return RESULT_OK;
+}
+
 static int wait_child(pid_t pid)
 {
 	int status = 0;
@@ -651,6 +775,17 @@ static int run_destroy_during_stop_in_child(void)
 		return RESULT_HUNG;
 	if (pid == 0)
 		_exit(run_destroy_during_stop_case());
+	return wait_child(pid);
+}
+
+static int run_stop_during_reconnect_attempt_in_child(void)
+{
+	fflush(stderr);
+	pid_t pid = fork();
+	if (pid < 0)
+		return RESULT_HUNG;
+	if (pid == 0)
+		_exit(run_stop_during_reconnect_attempt_case());
 	return wait_child(pid);
 }
 
@@ -737,6 +872,18 @@ static void destroy_during_stop_waits_for_it(void **state)
 	check_result(run_destroy_during_stop_in_child(), "released while a stop runs");
 }
 
+/* #6503: stopped while a reconnect attempt runs, after one that failed
+ * fast */
+static void stop_waits_for_reconnect_attempt(void **state)
+{
+	UNUSED_PARAMETER(state);
+	if (!have_display()) {
+		fprintf(stderr, "skipped: no display\n");
+		skip();
+	}
+	check_result(run_stop_during_reconnect_attempt_in_child(), "stopped while a reconnect attempt runs");
+}
+
 int main(void)
 {
 	const struct CMUnitTest tests[] = {
@@ -747,6 +894,7 @@ int main(void)
 		cmocka_unit_test(self_signalling_release_while_reconnecting_stops),
 		cmocka_unit_test(forced_stop_during_stop_runs_after_it),
 		cmocka_unit_test(destroy_during_stop_waits_for_it),
+		cmocka_unit_test(stop_waits_for_reconnect_attempt),
 	};
 	return cmocka_run_group_tests(tests, NULL, NULL);
 }
