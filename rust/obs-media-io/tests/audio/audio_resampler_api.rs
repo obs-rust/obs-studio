@@ -11,6 +11,7 @@ struct Kernel {
     comp_error: i32,
     allocation_fails: bool,
     matrix_error: i32,
+    copy_fails: bool,
 }
 impl Host for Kernel {
     type Input = ();
@@ -30,6 +31,7 @@ impl Host for Kernel {
         self.comp_error
     }
     fn delay(&mut self, base: i64) -> i64 {
+        self.calls.push(format!("delay {base}"));
         if base == 1_000_000_000 {
             self.delay * 1_000_000_000 / 48000
         } else {
@@ -37,6 +39,7 @@ impl Host for Kernel {
         }
     }
     fn rescale(&mut self, v: i64, n: i64, d: i64) -> i64 {
+        self.calls.push(format!("rescale {v} {n} {d}"));
         (v * n + d - 1) / d
     }
     fn resize(&mut self, channels: u32, frames: i32, format: i32) {
@@ -46,6 +49,10 @@ impl Host for Kernel {
     fn convert(&mut self, capacity: i32, _: (), frames: i32) -> i32 {
         self.calls.push(format!("convert {capacity} {frames}"));
         self.result
+    }
+    fn copy(&mut self, _: &(), frames: i32) -> bool {
+        self.calls.push(format!("copy {frames}"));
+        !self.copy_fails
     }
     fn log(&mut self, event: Event) {
         self.calls.push(format!("log {event:?}"));
@@ -222,6 +229,178 @@ fn errors_and_compensation_bookkeeping() {
     assert!(rs.host.calls.contains(&"resize 2 482 3".into()));
 }
 
+/// The FFmpeg kernel calls a packet made: what the same-format pass-through
+/// (#6571) skips.
+fn kernel_calls(calls: &[String]) -> Vec<&str> {
+    calls
+        .iter()
+        .map(String::as_str)
+        .filter(|c| c.starts_with("delay") || c.starts_with("rescale") || c.starts_with("convert"))
+        .collect()
+}
+
+#[test]
+fn same_format_passes_through_without_the_kernel() {
+    // Same rate, format and layout, compensation never engaged: FFmpeg would
+    // copy and buffer nothing, so the core copies into its own planes (#6571).
+    for (format, ffmpeg) in [(8, 8), (4, 3), (3, 2), (6, 6), (7, 7), (1, 0)] {
+        let mut rs = Resampler::create(
+            Kernel {
+                result: -99,
+                ..Kernel::default()
+            },
+            stereo(format),
+            stereo(format),
+        )
+        .unwrap();
+        for frames in [16u32, 1024, 32, 1024] {
+            let mut offset = u64::MAX;
+            assert_eq!(rs.resample((), frames, &mut offset), Some(frames));
+            assert_eq!(offset, 0);
+        }
+        assert_eq!(kernel_calls(&rs.host.calls), Vec::<&str>::new());
+        assert_eq!(
+            rs.host
+                .calls
+                .iter()
+                .filter(|c| c.starts_with("resize") || c.starts_with("copy"))
+                .collect::<Vec<_>>(),
+            vec![
+                &format!("resize 2 16 {ffmpeg}"),
+                "copy 16",
+                &format!("resize 2 1024 {ffmpeg}"),
+                "copy 1024",
+                "copy 32",
+                "copy 1024",
+            ]
+        );
+        assert_eq!(rs.compensation.input_samples, 0);
+        assert_eq!(rs.compensation.output_samples, 0);
+    }
+}
+
+#[test]
+fn pass_through_ends_when_compensation_engages() {
+    let mut rs = Resampler::create(
+        Kernel {
+            result: 480,
+            ..Kernel::default()
+        },
+        stereo(8),
+        stereo(8),
+    )
+    .unwrap();
+    let mut offset = u64::MAX;
+    // Enabled inside the dead band: the loop filter steps, nothing engages.
+    rs.set_error(0);
+    assert_eq!(rs.resample((), 480, &mut offset), Some(480));
+    assert!(rs.compensation.enabled && !rs.compensation.engaged);
+    assert_eq!(kernel_calls(&rs.host.calls), Vec::<&str>::new());
+    // Engaged: FFmpeg from here on, with the padded estimate, and it never
+    // disengages, even once the error is back to 0.
+    rs.set_error(20_000_000);
+    assert_eq!(rs.resample((), 480, &mut offset), Some(480));
+    assert!(rs.compensation.engaged);
+    rs.set_error(0);
+    assert_eq!(rs.resample((), 480, &mut offset), Some(480));
+    let kernel = kernel_calls(&rs.host.calls);
+    assert_eq!(
+        kernel.iter().filter(|c| c.starts_with("convert")).count(),
+        2,
+        "{kernel:?}"
+    );
+    assert!(rs.host.calls.contains(&"convert 482 480".into()));
+    assert!(rs.host.calls.contains(&"log Engage".into()));
+    assert_eq!(
+        rs.host
+            .calls
+            .iter()
+            .filter(|c| c.starts_with("copy"))
+            .count(),
+        1
+    );
+    assert_eq!(rs.compensation.input_samples, 960);
+    assert_eq!(rs.compensation.output_samples, 960);
+}
+
+#[test]
+fn engaging_on_the_first_packet_never_passes_through() {
+    let mut rs = Resampler::create(
+        Kernel {
+            result: 480,
+            ..Kernel::default()
+        },
+        stereo(8),
+        stereo(8),
+    )
+    .unwrap();
+    rs.set_error(20_000_000);
+    let mut offset = u64::MAX;
+    assert_eq!(rs.resample((), 480, &mut offset), Some(480));
+    assert!(!rs.host.calls.iter().any(|c| c.starts_with("copy")));
+    assert!(rs.host.calls.contains(&"convert 482 480".into()));
+}
+
+#[test]
+fn any_difference_goes_through_the_kernel() {
+    for (dst, src) in [
+        (info(44100, 8, 2), info(48000, 8, 2)), // rate
+        (stereo(4), stereo(8)),                 // format
+        (stereo(8), info(48000, 8, 1)),         // layout (mono upmix)
+        (info(48000, 0, 2), info(48000, 0, 2)), // unknown format
+        (info(48000, 8, 0), info(48000, 8, 0)), // unknown layout
+    ] {
+        let mut rs = Resampler::create(
+            Kernel {
+                result: 7,
+                ..Kernel::default()
+            },
+            dst,
+            src,
+        )
+        .unwrap();
+        let mut offset = u64::MAX;
+        assert_eq!(rs.resample((), 7, &mut offset), Some(7), "{dst:?} {src:?}");
+        assert!(
+            !rs.host.calls.iter().any(|c| c.starts_with("copy")),
+            "{dst:?} {src:?}"
+        );
+        assert!(
+            rs.host.calls.iter().any(|c| c.starts_with("convert")),
+            "{dst:?} {src:?}"
+        );
+    }
+}
+
+#[test]
+fn failed_copy_falls_back_to_the_kernel() {
+    // No output planes (av_samples_alloc failed): FFmpeg decides, as before.
+    let mut rs = Resampler::create(
+        Kernel {
+            result: -22,
+            copy_fails: true,
+            ..Kernel::default()
+        },
+        stereo(8),
+        stereo(8),
+    )
+    .unwrap();
+    let mut offset = 123;
+    assert_eq!(rs.resample((), 480, &mut offset), None);
+    assert_eq!(offset, 0);
+    assert!(rs.host.calls.contains(&"copy 480".into()));
+    assert!(rs.host.calls.contains(&"convert 480 480".into()));
+    assert!(rs.host.calls.contains(&"log Convert(-22)".into()));
+    assert_eq!(
+        rs.host
+            .calls
+            .iter()
+            .filter(|c| c.starts_with("resize"))
+            .count(),
+        1
+    );
+}
+
 // Sample assertions from the prerequisite C characterization, through a checked
 // frontend to the production core/adapter. The dependency double supplies only
 // deterministic kernels here; unchanged Tier 2 checks real FFmpeg fidelity.
@@ -319,6 +498,49 @@ fn c_rate_conversion_delay_samples() {
         total += frames;
     }
     assert!((24000 - 64..24000).contains(&total));
+}
+
+fn ints(values: &[i32]) -> Vec<u8> {
+    values.iter().flat_map(|v| v.to_ne_bytes()).collect()
+}
+#[test]
+fn c_same_format_copies_samples_exactly() {
+    // The adapter's pass-through copy (#6571): every bit of every plane, for
+    // packed and planar layouts. The FFmpeg double converts 32-bit integers
+    // through float, so only a copy keeps these exact.
+    let _lock = KERNEL_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let left = [i32::MAX, i32::MIN, 0x0123_4567, -7, 1];
+    let right = [-1, 0x7654_3210, i32::MIN + 1, 3, 0];
+    let packed: Vec<i32> = left
+        .iter()
+        .zip(&right)
+        .flat_map(|(l, r)| [*l, *r])
+        .collect();
+    let mut rs = CheckedResampler::create(stereo(3), stereo(3)).unwrap();
+    assert_eq!(
+        rs.resample(&[ints(&packed)], 5).unwrap(),
+        (5, 0, vec![ints(&packed)])
+    );
+    let mut rs = CheckedResampler::create(stereo(7), stereo(7)).unwrap();
+    assert_eq!(
+        rs.resample(&[ints(&left), ints(&right)], 5).unwrap(),
+        (5, 0, vec![ints(&left), ints(&right)])
+    );
+    let surround: Vec<Vec<u8>> = (0u8..6)
+        .map(|c| {
+            (0..1024u32)
+                .flat_map(|i| (i * 6 + u32::from(c)).to_ne_bytes())
+                .collect()
+        })
+        .collect();
+    let mut rs = CheckedResampler::create(info(44100, 8, 6), info(44100, 8, 6)).unwrap();
+    for frames in [1024u32, 16, 1024] {
+        let (count, offset, out) = rs.resample(&surround, frames).unwrap();
+        assert_eq!((count, offset), (frames, 0));
+        let bytes = usize::try_from(frames).unwrap() * 4;
+        let expected: Vec<Vec<u8>> = surround.iter().map(|p| p[..bytes].to_vec()).collect();
+        assert_eq!(out, expected);
+    }
 }
 
 pub(super) static KERNEL_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());

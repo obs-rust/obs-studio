@@ -54,6 +54,10 @@ pub trait Host {
     fn resize(&mut self, channels: u32, frames: i32, format: i32);
     /// Convert into the owned sample allocation.
     fn convert(&mut self, capacity: i32, input: Self::Input, frames: i32) -> i32;
+    /// Copy `frames` frames of input that already has the output's rate,
+    /// format and layout into the owned sample allocation, which holds at
+    /// least that many; false, copying nothing, when there is no allocation.
+    fn copy(&mut self, input: &Self::Input, frames: i32) -> bool;
     /// Emit a log event.
     fn log(&mut self, event: Event);
 }

@@ -110,6 +110,9 @@ impl Host for Adapter {
             )
         }
     }
+    fn copy(&mut self, _input: &Input, _frames: i32) -> bool {
+        todo!("#6571: same-format pass-through copy")
+    }
     fn log(&mut self, event: Event) {
         let (kind, code, input, output, rate) = match event {
             Event::Allocation => (0, 0, 0, 0, 0.0),
