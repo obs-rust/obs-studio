@@ -551,21 +551,6 @@ static void default_encoded_callback(void *param, struct encoder_packet *packet,
 		obs_encoder_packet_release(packet);
 }
 
-static void default_raw_video_callback(void *param, struct video_data *frame)
-{
-	struct obs_output *output = param;
-
-	if (video_pause_check(&output->pause, frame->timestamp))
-		return;
-
-	if (data_active(output)) {
-		const uint64_t profiler_start = obs_output_profiler_begin();
-		output->info.raw_video(output->context.data, frame);
-		obs_output_profiler_end(&output->profiler, profiler_start);
-	}
-	os_atomic_inc_long(&output->total_frames);
-}
-
 /* The constants obs-output-raw-audio.h copies. */
 _Static_assert(OBS_OUTPUT_RAW_AUDIO_FLAG_VIDEO == OBS_OUTPUT_VIDEO, "OBS_OUTPUT_VIDEO");
 _Static_assert(OBS_OUTPUT_RAW_AUDIO_FRAMES == AUDIO_OUTPUT_FRAMES, "AUDIO_OUTPUT_FRAMES");

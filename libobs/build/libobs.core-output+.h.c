@@ -109,6 +109,7 @@
 #include "libobs/obs-output-prepare-audio.c.h"
 #include "libobs/obs-output-properties-fields.c.h"
 #include "libobs/obs-output-protocol-getter-fields.c.h"
+#include "libobs/obs-output-raw-video-callback.c.h"
 #include "libobs/obs-output-reconnect-callback-fields.c.h"
 #include "libobs/obs-output-reconnect-settings-fields.c.h"
 #include "libobs/obs-output-reconnecting-fields.c.h"
