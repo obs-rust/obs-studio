@@ -29,6 +29,10 @@ const FIXTURES: &[(&str, &str)] = &[
     ("cf_pp_test/nest.inc", "#include \"b.inc\"\n"),
     ("cf_pp_test/b.inc", "#define B_VAL 2\nfrom_b\n"),
     ("cf_pp_test/sys/s.inc", "#define S_VAL 9\nfrom_s\n"),
+    ("cf_pp_test/self.inc", "#include \"self.inc\"\nfrom_self\n"),
+    ("cf_pp_test/x.inc", "#include \"y.inc\"\nfrom_x\n"),
+    ("cf_pp_test/y.inc", "#include \"x.inc\"\nfrom_y\n"),
+    ("cf_pp_test/empty.inc", ""),
 ];
 
 /// The directory the fixtures are written under, once per test process.
@@ -179,6 +183,50 @@ fn include_test() {
         0,
         None,
     );
+}
+
+/// #6524: a file is not included again inside its own include, the rule
+/// #6525 has for a define. It stays includable after its include ends.
+#[test]
+fn include_cycle_test() {
+    check_pp(
+        "#include \"self.inc\"\nx",
+        MAIN,
+        "\nfrom_self\n\nx",
+        5,
+        0,
+        1,
+        0,
+        None,
+    );
+    check_pp(
+        "#include \"self.inc\"\n#include \"self.inc\"\nx",
+        MAIN,
+        "\nfrom_self\n\n\nfrom_self\n\nx",
+        9,
+        0,
+        1,
+        0,
+        None,
+    );
+
+    // Two files that include each other.
+    check_pp(
+        "#include \"x.inc\"\nz",
+        MAIN,
+        "\nfrom_y\n\nfrom_x\n\nz",
+        8,
+        0,
+        2,
+        0,
+        None,
+    );
+}
+
+/// #6524: an empty included file adds nothing.
+#[test]
+fn include_empty_test() {
+    check_pp("#include \"empty.inc\"\nx", MAIN, "\nx", 2, 0, 1, 0, None);
 }
 
 #[test]
