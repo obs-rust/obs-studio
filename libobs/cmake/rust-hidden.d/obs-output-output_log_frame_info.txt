@@ -1,0 +1,5 @@
+# obs_output_log_frame_info(): obs-output-log-frame-info.c.h, the frame log
+# (log_frame_info()) the end-capture path writes when an output with video
+# stops (#6716). Declared only in libobs sources, not in a public header, so
+# the shim stays hidden.
+obs_output_log_frame_info

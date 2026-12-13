@@ -97,7 +97,7 @@
 #include "libobs/obs-output-initialize-encoders-fields.c.h"
 #include "libobs/obs-output-interleave-name-fields.c.h"
 #include "libobs/obs-output-last-error-fields.c.h"
-#include "libobs/obs-output-log-frame-info.c.h"
+#include "libobs/obs-output-log-frame-info-fields.c.h"
 #include "libobs/obs-output-mixer-getters-fields.c.h"
 #include "libobs/obs-output-mixer-setters-fields.c.h"
 #include "libobs/obs-output-module-fields.c.h"

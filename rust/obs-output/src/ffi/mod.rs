@@ -81,6 +81,7 @@ pub mod output_identity;
 pub mod output_initialize_encoders;
 pub mod output_interleave;
 pub mod output_last_error;
+pub mod output_log_frame_info;
 pub mod output_mixer_getters;
 pub mod output_module;
 pub mod output_pause;

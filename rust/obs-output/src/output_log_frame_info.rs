@@ -24,6 +24,7 @@
     clippy::unwrap_used,
     clippy::expect_used,
     clippy::panic,
+    clippy::todo,
     clippy::unimplemented,
     clippy::unreachable
 )]
@@ -99,6 +100,46 @@ pub trait LogFrameInfo {
 
 /// `log_frame_info(output)`.
 pub fn log_frame_info<L: LogFrameInfo>(out: &mut L) {
-    let _ = (out, stats, Counts::default(), Line::Plain(0));
-    todo!("log_frame_info (#6716)")
+    let (total_frames, lagged_frames) = out.video_counts();
+    let starting_drawn = out.starting_drawn();
+    let starting_lagged = out.starting_lagged();
+    let dropped = out.frames_dropped();
+    let total = out.total_frames();
+
+    let s = stats(Counts {
+        total_frames,
+        lagged_frames,
+        starting_drawn,
+        starting_lagged,
+        dropped,
+        total,
+    });
+
+    out.log(LogLine::Stopping);
+    out.log(match s.total_line {
+        Line::Plain(frames) => LogLine::Output { frames },
+        Line::Attempted { done, .. } => LogLine::OutputAttempted {
+            frames: done,
+            total,
+        },
+    });
+    out.log(match s.drawn_line {
+        Line::Plain(frames) => LogLine::Drawn { frames },
+        Line::Attempted { done, .. } => LogLine::DrawnAttempted {
+            frames: done,
+            drawn: s.drawn,
+        },
+    });
+    if s.lag_line {
+        out.log(LogLine::Lagged {
+            lagged: s.lagged,
+            percentage: s.percentage_lagged,
+        });
+    }
+    if s.drop_line {
+        out.log(LogLine::Dropped {
+            dropped,
+            percentage: s.percentage_dropped,
+        });
+    }
 }
