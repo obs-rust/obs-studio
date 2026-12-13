@@ -209,7 +209,8 @@ static inline void insert_path(struct cf_preprocessor *pp, struct dstr *str_file
  * must outlive cf_include_file (#6524); the lexer itself is copied into
  * pp->dependencies, which can move. A copy of the lexer goes into the spare
  * capacity of its own token array, and the tokens point to it. It lives as
- * long as the tokens: cf_lexer_free on the dependency frees both. */
+ * long as the tokens: cf_lexer_free on the dependency frees both. Do not add
+ * tokens after this: the array can move, and lex is then invalid. */
 static_assert(_Alignof(struct cf_lexer) <= _Alignof(struct cf_token), "a cf_lexer fits in cf_token slots");
 
 static void cf_lexer_pin(struct cf_lexer *lex)
