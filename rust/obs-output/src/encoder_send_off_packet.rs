@@ -2,8 +2,35 @@
 //! #6687): the hand-off of one encoded packet. `do_encode()` and the GPU
 //! encode thread (still C) call it after each encode.
 //!
-//! RED stub: the decisions land in the GREEN commit.
+//! A failed encode logs `Error encoding with encoder '<name>'` and runs
+//! `full_stop()`, and nothing else. A packet that was not received is
+//! ignored. Otherwise the first received packet's DTS (in microseconds)
+//! becomes the encoder's `offset_usec`, once; the packet's `dts_usec` is the
+//! system time ([`ts::system`]) and its `sys_dts_usec` that plus the pause
+//! offset, read under `pause.mutex` ([`ts::paused`]). A video packet then
+//! takes the newest timing entry with its PTS out of the encoder's
+//! `encoder_packet_times` ([`ts::find`]), or logs at debug level that there
+//! is none. Under `callbacks_mutex` every callback, newest first, gets the
+//! packet and that timing (NULL when none was found) through
+//! `obs_encoder_send_packet()`. Last, a video packet counts one encoded
+//! frame.
+//!
+//! Every read, write and call goes through [`SendOff`], so the encoder, its
+//! locks, its timing array, its callbacks, the packet and the log stay in C.
 
+#![deny(
+    clippy::arithmetic_side_effects,
+    clippy::as_conversions,
+    clippy::indexing_slicing,
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::todo,
+    clippy::unimplemented,
+    clippy::unreachable
+)]
+
+use crate::encoder_packet_ts as ts;
 use crate::interleave::PacketTime;
 
 /// `OBS_ENCODER_VIDEO`.
@@ -68,6 +95,55 @@ pub trait SendOff {
 }
 
 /// `send_off_encoder_packet()`.
-pub fn send_off<S: SendOff>(_send_off: &mut S, _success: bool, _received: bool) {
-    todo!("#6687 GREEN")
+pub fn send_off<S: SendOff>(send_off: &mut S, success: bool, received: bool) {
+    if !success {
+        send_off.log_encode_error();
+        send_off.full_stop();
+        return;
+    }
+    if !received {
+        return;
+    }
+
+    if !send_off.first_received() {
+        let offset = ts::dts_usec(send_off.packet_dts(), send_off.packet_timebase_den());
+        send_off.set_offset_usec(offset);
+        send_off.set_first_received();
+    }
+
+    // System time keeps the packet in sync with other encoders.
+    let start_ts = send_off.start_ts();
+    let dts_usec = ts::dts_usec(send_off.packet_dts(), send_off.packet_timebase_den());
+    let dts_usec = ts::system(start_ts, dts_usec, send_off.offset_usec());
+    send_off.set_dts_usec(dts_usec);
+    send_off.set_sys_dts_usec(dts_usec);
+
+    send_off.lock_pause();
+    let sys_dts_usec = ts::paused(dts_usec, send_off.pause_ts_offset());
+    send_off.set_sys_dts_usec(sys_dts_usec);
+    send_off.unlock_pause();
+
+    // The timing entry with this PTS leaves the array, so it never fills.
+    let mut found = false;
+    if send_off.packet_type() == VIDEO {
+        let pts = send_off.packet_pts();
+        if let Some(index) = ts::find(send_off.packet_times(), pts) {
+            send_off.take_packet_time(index);
+            found = true;
+        } else {
+            send_off.log_no_packet_time(pts);
+        }
+    }
+
+    send_off.lock_callbacks();
+    let mut index = send_off.callback_count();
+    while let Some(previous) = index.checked_sub(1) {
+        send_off.send(previous, found);
+        index = previous;
+    }
+    send_off.unlock_callbacks();
+
+    if send_off.packet_type() == VIDEO {
+        send_off.count_encoded_frame();
+    }
 }

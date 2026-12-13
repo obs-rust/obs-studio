@@ -5,6 +5,8 @@
  * obs-encoder.c.h and by the GPU encode thread (obs-video-gpu-encode.c.h). */
 
 void full_stop(struct obs_encoder *encoder);
+void obs_encoder_send_packet(struct obs_encoder *encoder, struct encoder_callback *cb, struct encoder_packet *packet,
+			     struct encoder_packet_time *packet_time);
 
 void send_off_encoder_packet(obs_encoder_t *encoder, bool success, bool received, struct encoder_packet *pkt)
 {
