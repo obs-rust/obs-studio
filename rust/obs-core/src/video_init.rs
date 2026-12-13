@@ -8,6 +8,10 @@
 //! the original took it. The two intervals are
 //! [`obs_util::util_uint64::mul_div64`], the header-inline `util_mul_div64()`.
 
+use obs_util::util_uint64::mul_div64;
+
+use crate::video_reset::{FAIL, SUCCESS};
+
 /// `1000000000ULL`: the nanoseconds in a second, the frame interval's numerator.
 pub const SECOND_NS: u64 = 1_000_000_000;
 /// `500000000ULL`: half of it, the half frame interval's numerator.
@@ -53,13 +57,44 @@ pub trait Host {
 /// graphics thread and the signal; the first step that fails ends it with
 /// `OBS_VIDEO_FAIL`, and the thread is marked initialized only once it exists.
 pub fn init_video<H: Host>(host: &mut H, info: &Info) -> i32 {
-    let _ = (host, info);
-    todo!()
+    let frame_ns = mul_div64(SECOND_NS, u64::from(info.fps_den), u64::from(info.fps_num));
+    let half_frame_ns = mul_div64(
+        HALF_SECOND_NS,
+        u64::from(info.fps_den),
+        u64::from(info.fps_num),
+    );
+    host.set_intervals(frame_ns, half_frame_ns);
+
+    // Reset the main canvas mix first so it remains first in the rendering
+    // order; then the remaining canvases, with their own video info.
+    if !host.reset_main_canvas() {
+        return FAIL;
+    }
+    if !host.restore_canvases() {
+        return FAIL;
+    }
+
+    if !host.create_graphics_thread() {
+        return FAIL;
+    }
+
+    host.set_thread_initialized(true);
+    host.signal_video_reset();
+
+    SUCCESS
 }
 
 /// `stop_video()`: every mix's video stopped under the mix lock, then the
 /// graphics thread joined when it was initialized, clearing the flag.
 pub fn stop_video<H: Host>(host: &mut H) {
-    let _ = host;
-    todo!()
+    host.lock_mixes();
+    for index in 0..host.mix_count() {
+        host.stop_mix_video(index);
+    }
+    host.unlock_mixes();
+
+    if host.thread_initialized() {
+        host.join_graphics_thread();
+        host.set_thread_initialized(false);
+    }
 }
