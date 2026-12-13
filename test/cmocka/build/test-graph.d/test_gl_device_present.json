@@ -19,7 +19,10 @@
       },
       "artifact_definitions": {
         "GRAPHICS_MODULE_PATH": "OBS::libobs-opengl"
-      }
+      },
+      "watch_inputs": [
+        "libobs-opengl"
+      ]
     }
   },
   "tests": {

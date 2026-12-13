@@ -114,6 +114,10 @@ class CheckTier2SkipsTest(unittest.TestCase):
         self.assertEqual(target["sources"], [f"test/cmocka/{GL_SENTINEL}.c"])
         self.assertEqual(target["artifact_definitions"].get("GRAPHICS_MODULE_PATH"), "OBS::libobs-opengl")
         self.assertIn("OS_LINUX", target["requires"]["all"])
+        # Every target outside the core suite names what reruns it
+        # (rust/obs-build/tests/native.rs): the GL device it loads.
+        self.assertEqual(test.get("suite"), "graphics")
+        self.assertIn("libobs-opengl", target.get("watch_inputs", []))
 
     def test_gl_device_sentinel_exits_77_not_cmocka_skip(self):
         # cmocka's skip() exits 0: the sentinel must not use it.
