@@ -223,6 +223,10 @@ pub struct Preprocessor {
     pub tokens: Vec<Tok>,
     pub ignore_state: bool,
     pub diagnostics: Vec<Diagnostic>,
+    /// Indices in [`Self::defines`] of the defines whose values are being
+    /// expanded, outermost first. A name in this list is not expanded again
+    /// (#6525, the C rule), so a define that refers to itself stops.
+    expanding: Vec<usize>,
 }
 
 /// A walk over one token stream, C's `struct cf_token **p_cur_token`.
@@ -1054,10 +1058,15 @@ impl Preprocessor {
             self.save_macro_params(lexers, cursor, def_index, base, params, &mut new_params);
         }
 
+        // The arguments above were saved in the caller's context, so a name
+        // stays expandable in its own arguments; only the value is walked
+        // with this define marked as being expanded.
+        self.expanding.push(def_index);
         let mut body = Cursor::new(self.defines[def_index].tokens.clone());
         while body.current().ty != CfTokenType::None {
             self.addtoken(lexers, dst, &mut body, Some(base), Some(&new_params));
         }
+        self.expanding.pop();
 
         cursor.skip();
     }
@@ -1085,7 +1094,9 @@ impl Preprocessor {
                 self.unwrap_param(lexers, dst, cursor, base, &param);
                 return;
             }
-            if let Some(def_index) = self.get_def_index(lexers, &name) {
+            if let Some(def_index) = self.get_def_index(lexers, &name)
+                && !self.expanding.contains(&def_index)
+            {
                 self.unwrap_define(lexers, dst, cursor, base, def_index, params);
                 return;
             }

@@ -650,8 +650,29 @@ static bool cf_preprocessor(struct cf_preprocessor *pp, bool if_block, struct cf
 	return true;
 }
 
+/*
+ * the defines whose values are being expanded, innermost first, one entry on
+ * the stack of each cf_preprocess_unwrap_define call. a name on this list is
+ * not expanded again (#6525, the C rule), so a define that refers to itself,
+ * directly or through other defines, stops instead of recursing until the
+ * stack overflows.
+ */
+struct cf_expanding {
+	const struct cf_def *def;
+	const struct cf_expanding *next;
+};
+
+static inline bool cf_is_expanding(const struct cf_expanding *expanding, const struct cf_def *def)
+{
+	for (; expanding; expanding = expanding->next)
+		if (expanding->def == def)
+			return true;
+	return false;
+}
+
 static void cf_preprocess_addtoken(struct cf_preprocessor *pp, cf_token_array_t *dst, struct cf_token **p_cur_token,
-				   const struct cf_token *base, const struct macro_params *params);
+				   const struct cf_token *base, const struct macro_params *params,
+				   const struct cf_expanding *expanding);
 
 /*
  * collects tokens for a macro parameter
@@ -662,7 +683,7 @@ static void cf_preprocess_addtoken(struct cf_preprocessor *pp, cf_token_array_t 
  */
 static void cf_preprocess_save_macro_param(struct cf_preprocessor *pp, struct cf_token **p_cur_token,
 					   struct macro_param *param, const struct cf_token *base,
-					   const struct macro_params *cur_params)
+					   const struct macro_params *cur_params, const struct cf_expanding *expanding)
 {
 	struct cf_token *cur_token = *p_cur_token;
 	int brace_count = 0;
@@ -682,7 +703,7 @@ static void cf_preprocess_save_macro_param(struct cf_preprocessor *pp, struct cf
 				break;
 		}
 
-		cf_preprocess_addtoken(pp, &param->tokens, &cur_token, base, cur_params);
+		cf_preprocess_addtoken(pp, &param->tokens, &cur_token, base, cur_params, expanding);
 	}
 
 	if (cur_token->type == CFTOKEN_NONE)
@@ -710,7 +731,8 @@ static inline bool param_is_whitespace(const struct macro_param *param)
 /* collects parameter tokens of a used macro and stores them for the unwrap */
 static void cf_preprocess_save_macro_params(struct cf_preprocessor *pp, struct cf_token **p_cur_token,
 					    const struct cf_def *def, const struct cf_token *base,
-					    const struct macro_params *cur_params, struct macro_params *dst)
+					    const struct macro_params *cur_params, struct macro_params *dst,
+					    const struct cf_expanding *expanding)
 {
 	struct cf_token *cur_token = *p_cur_token;
 	size_t count = 0;
@@ -727,7 +749,7 @@ static void cf_preprocess_save_macro_params(struct cf_preprocessor *pp, struct c
 		cur_token++;
 		count++;
 
-		cf_preprocess_save_macro_param(pp, &cur_token, &param, base, cur_params);
+		cf_preprocess_save_macro_param(pp, &cur_token, &param, base, cur_params, expanding);
 		if (cur_token->type != CFTOKEN_OTHER ||
 		    (*cur_token->str.array != ',' && *cur_token->str.array != ')')) {
 
@@ -761,13 +783,13 @@ exit:
 
 static inline void cf_preprocess_unwrap_param(struct cf_preprocessor *pp, cf_token_array_t *dst,
 					      struct cf_token **p_cur_token, const struct cf_token *base,
-					      const struct macro_param *param)
+					      const struct macro_param *param, const struct cf_expanding *expanding)
 {
 	struct cf_token *cur_token = *p_cur_token;
 	struct cf_token *cur_param_token = param->tokens.array;
 
 	while (cur_param_token->type != CFTOKEN_NONE)
-		cf_preprocess_addtoken(pp, dst, &cur_param_token, base, NULL);
+		cf_preprocess_addtoken(pp, dst, &cur_param_token, base, NULL, expanding);
 
 	cur_token++;
 	*p_cur_token = cur_token;
@@ -775,19 +797,24 @@ static inline void cf_preprocess_unwrap_param(struct cf_preprocessor *pp, cf_tok
 
 static inline void cf_preprocess_unwrap_define(struct cf_preprocessor *pp, cf_token_array_t *dst,
 					       struct cf_token **p_cur_token, const struct cf_token *base,
-					       const struct cf_def *def, const struct macro_params *cur_params)
+					       const struct cf_def *def, const struct macro_params *cur_params,
+					       const struct cf_expanding *expanding)
 {
 	struct cf_token *cur_token = *p_cur_token;
 	struct macro_params new_params;
 	struct cf_token *cur_def_token = def->tokens.array;
+	struct cf_expanding inner = {def, expanding};
 
 	macro_params_init(&new_params);
 
+	/* the arguments are saved in the caller's context, so a name stays
+	 * expandable in its own arguments; only the value is walked with this
+	 * define marked as being expanded */
 	if (def->macro)
-		cf_preprocess_save_macro_params(pp, &cur_token, def, base, cur_params, &new_params);
+		cf_preprocess_save_macro_params(pp, &cur_token, def, base, cur_params, &new_params, expanding);
 
 	while (cur_def_token->type != CFTOKEN_NONE)
-		cf_preprocess_addtoken(pp, dst, &cur_def_token, base, &new_params);
+		cf_preprocess_addtoken(pp, dst, &cur_def_token, base, &new_params, &inner);
 
 	macro_params_free(&new_params);
 
@@ -796,7 +823,8 @@ static inline void cf_preprocess_unwrap_define(struct cf_preprocessor *pp, cf_to
 }
 
 static void cf_preprocess_addtoken(struct cf_preprocessor *pp, cf_token_array_t *dst, struct cf_token **p_cur_token,
-				   const struct cf_token *base, const struct macro_params *params)
+				   const struct cf_token *base, const struct macro_params *params,
+				   const struct cf_expanding *expanding)
 {
 	struct cf_token *cur_token = *p_cur_token;
 
@@ -812,13 +840,13 @@ static void cf_preprocess_addtoken(struct cf_preprocessor *pp, cf_token_array_t 
 
 		param = get_macro_param(params, &cur_token->str);
 		if (param) {
-			cf_preprocess_unwrap_param(pp, dst, &cur_token, base, param);
+			cf_preprocess_unwrap_param(pp, dst, &cur_token, base, param, expanding);
 			goto exit;
 		}
 
 		def = cf_preprocess_get_def(pp, &cur_token->str);
-		if (def) {
-			cf_preprocess_unwrap_define(pp, dst, &cur_token, base, def, params);
+		if (def && !cf_is_expanding(expanding, def)) {
+			cf_preprocess_unwrap_define(pp, dst, &cur_token, base, def, params, expanding);
 			goto exit;
 		}
 	}
@@ -865,7 +893,7 @@ static void cf_preprocess_tokens(struct cf_preprocessor *pp, bool if_block, stru
 			break;
 		}
 
-		cf_preprocess_addtoken(pp, &pp->tokens, &cur_token, NULL, NULL);
+		cf_preprocess_addtoken(pp, &pp->tokens, &cur_token, NULL, NULL, NULL);
 	}
 
 	*p_cur_token = cur_token;

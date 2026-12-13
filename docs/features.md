@@ -3504,6 +3504,12 @@ area.
   that loads it. It now fails with the "possible file corruption" warning,
   like other broken GIFs. *All*, pending merge. Issue
   [#6521](https://github.com/obs-rust/obs-studio/issues/6521).
+- A `#define` that refers to itself, directly (`#define A A`) or through
+  other defines (`#define A B` with `#define B A`), no longer crashes OBS
+  with a stack overflow when an effect, shader or theme file uses it. The
+  preprocessor now follows the C rule: a name is not expanded again inside
+  its own expansion, so it is left as a plain name. *All*, pending merge.
+  Issue [#6525](https://github.com/obs-rust/obs-studio/issues/6525).
 - `decompress_422()`, exported for plugins, now reads and writes only the
   rows of packed 4:2:2 (UYVY or YUY2) it is given. It read and wrote
   twice each row, so the last rows of a frame ran past the caller's
