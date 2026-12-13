@@ -315,6 +315,12 @@ not get a line.
   still steps at 70 ms. Audio on its video's clock (cameras, microphones,
   media files) is not changed. *All*, pending merge. Issue
   [#4182](https://github.com/obs-rust/obs-studio/issues/4182).
+- **Audio that needs no conversion skips FFmpeg.** An audio source whose
+  sample rate, format and channel layout already match its output is copied
+  instead of going through FFmpeg's resampler for every packet, until clock
+  drift compensation starts correcting it. The audio is bit for bit the
+  same. *All*, pending merge. Issue
+  [#6571](https://github.com/obs-rust/obs-studio/issues/6571).
 
 ### Encoding, streaming and recording
 

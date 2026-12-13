@@ -1,6 +1,6 @@
 //! Original resampler C ABI and FFmpeg kernel boundary. No FFmpeg structure
 //! layout is assumed by Rust; version-dependent layout allocation stays in C.
-use super::audio_io::resample_info;
+use super::audio_io::{get_audio_planes, get_audio_size, resample_info};
 use crate::audio_resampler::{Event, Host, Info, Resampler};
 use core::{ffi::c_void, ptr};
 
@@ -52,12 +52,18 @@ fn info(raw: resample_info) -> Info {
 struct Adapter {
     context: *mut c_void,
     output: [*mut u8; 8],
+    /// Planes of the output, and bytes per frame in each, for the
+    /// same-format copy (#6571).
+    planes: usize,
+    frame_bytes: usize,
 }
 // The private input token can only be constructed by the unsafe C entry point.
 struct Input(*const *const u8);
 impl Host for Adapter {
     type Input = Input;
     fn alloc(&mut self, dst: Info, src: Info) -> bool {
+        self.planes = get_audio_planes(dst.format, dst.speakers);
+        self.frame_bytes = get_audio_size(dst.format, dst.speakers, 1);
         // SAFETY: stack descriptions live through the call; C retains neither.
         self.context = unsafe { obs_audio_resampler_alloc(&description(dst), &description(src)) };
         !self.context.is_null()
@@ -110,6 +116,26 @@ impl Host for Adapter {
             )
         }
     }
+    fn copy(&mut self, input: &Input, frames: i32) -> bool {
+        let Ok(frames) = usize::try_from(frames) else {
+            return false;
+        };
+        let Some(bytes) = frames.checked_mul(self.frame_bytes) else {
+            return false;
+        };
+        let planes = &self.output[..self.planes.min(self.output.len())];
+        if planes.is_empty() || planes.iter().any(|plane| plane.is_null()) {
+            return false;
+        }
+        for (index, &plane) in planes.iter().enumerate() {
+            // SAFETY: the input has the output's format and layout, so the
+            // caller of audio_resampler_resample() passes this many planes of
+            // at least `frames` frames each; resize() made every output plane
+            // hold at least `frames` frames; the two never overlap.
+            unsafe { ptr::copy_nonoverlapping(*input.0.add(index), plane, bytes) };
+        }
+        true
+    }
     fn log(&mut self, event: Event) {
         let (kind, code, input, output, rate) = match event {
             Event::Allocation => (0, 0, 0, 0, 0.0),
@@ -153,6 +179,8 @@ pub unsafe extern "C" fn audio_resampler_create(
         Adapter {
             context: ptr::null_mut(),
             output: [ptr::null_mut(); 8],
+            planes: 0,
+            frame_bytes: 0,
         },
         info(*dst),
         info(*src),
@@ -235,6 +263,8 @@ impl CheckedResampler {
                 Adapter {
                     context: ptr::null_mut(),
                     output: [ptr::null_mut(); 8],
+                    planes: 0,
+                    frame_bytes: 0,
                 },
                 dst,
                 src,
