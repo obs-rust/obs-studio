@@ -1,0 +1,6 @@
+# handle_encoder_group_reconfigure_request():
+# obs-encoder-group-reconfigure-request.c.h, the per-frame group reconfigure
+# of a grouped video encoder that receive_video() and the GPU encode thread
+# call inside libobs (#6704). Declared only in libobs sources, not in a
+# public header, so the shim stays hidden.
+handle_encoder_group_reconfigure_request

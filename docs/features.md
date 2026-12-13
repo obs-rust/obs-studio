@@ -2583,6 +2583,11 @@ area.
   merge. Issue [#3451](https://github.com/obs-rust/obs-studio/issues/3451),
   upstream
   [obsproject/obs-studio#10382](https://github.com/obsproject/obs-studio/issues/10382).
+- A Media Source whose file or stream fails to open no longer risks crashing
+  OBS when its duration or frame count is asked for while it opens (the
+  Properties timeline, a stinger transition, obs-websocket
+  `GetMediaInputStatus`). *All*, pending merge. Issue
+  [#6496](https://github.com/obs-rust/obs-studio/issues/6496).
 
 ### Scenes and UI
 
@@ -3085,6 +3090,12 @@ area.
   frame's contents alone instead of writing past its end.
   *All*, pending merge. Issue
   [#6506](https://github.com/obs-rust/obs-studio/issues/6506).
+- **Cube textures that cannot have mipmaps.** A plugin that creates a cube
+  texture with initial data, a size that is not a power of two and several
+  mip levels no longer makes the graphics backend read past the ends of its
+  smaller mip images: the texture is cut to one level as before, and the
+  data laid out for the other levels is dropped. *All*, pending merge. Issue
+  [#6498](https://github.com/obs-rust/obs-studio/issues/6498).
 - **Signal handlers restart interrupted calls.** The frontend's POSIX
   signal handlers install with `SA_RESTART`, so a handled signal (for
   example a child exiting) no longer makes an in-progress file or socket
@@ -3482,6 +3493,11 @@ area.
   obs-websocket request could pass any string. A string that only starts
   with a UUID no longer finds that source either. *All*, 2026-12-12.
   Issue [#6513](https://github.com/obs-rust/obs-studio/issues/6513).
+- An image source pointed at a `.gif` that is not a GIF, or that ends
+  before its first frame (a cut-off download), no longer hangs the thread
+  that loads it. It now fails with the "possible file corruption" warning,
+  like other broken GIFs. *All*, pending merge. Issue
+  [#6521](https://github.com/obs-rust/obs-studio/issues/6521).
 - `decompress_422()`, exported for plugins, now reads and writes only the
   rows of packed 4:2:2 (UYVY or YUY2) it is given. It read and wrote
   twice each row, so the last rows of a frame ran past the caller's

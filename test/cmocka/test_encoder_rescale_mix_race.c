@@ -19,6 +19,12 @@
  * released, A's second search finds B's mix and attaches to it. Stopping B
  * must leave that mix running: A keeps getting frames.
  *
+ * The video thread is parked in a tick callback while the test holds
+ * graphics. Its output_frames() holds mixes_mutex while it waits for
+ * graphics, and B's start takes mixes_mutex while the test holds graphics:
+ * a video thread that reached output_frames() first would deadlock the test
+ * (#6705). In its tick callback it holds neither.
+ *
  * Core video needs a graphics module and libobs needs an X display on
  * Linux, so the case runs under xvfb-run and skips without a display.
  */
@@ -209,6 +215,22 @@ static void *start_thread(void *param)
 
 static bool core_ready;
 
+/* The video thread's tick callback parks it, once per arming, until the
+ * test lets it go. */
+static volatile bool park_armed;
+static os_event_t *video_parked;
+static os_event_t *video_resume;
+
+static void park_tick(void *param, float seconds)
+{
+	UNUSED_PARAMETER(param);
+	UNUSED_PARAMETER(seconds);
+	if (!os_atomic_exchange_bool(&park_armed, false))
+		return;
+	os_event_signal(video_parked);
+	os_event_timedwait(video_resume, 20000);
+}
+
 /* Set when encoder A was left on a freed mix: stopping it or shutting the
  * core down would touch the freed video_t, so the teardown leaves both. */
 static bool poisoned;
@@ -219,6 +241,11 @@ static int setup(void **state)
 	const char *display = getenv("DISPLAY");
 	if (display && *display)
 		core_ready = init_core();
+	if (core_ready && (os_event_init(&video_parked, OS_EVENT_TYPE_AUTO) != 0 ||
+			   os_event_init(&video_resume, OS_EVENT_TYPE_AUTO) != 0))
+		return -1;
+	if (core_ready)
+		obs_add_tick_callback(park_tick, NULL);
 	if (!core_ready)
 		fprintf(stderr, "no display or no core video: the case skips\n");
 	return 0;
@@ -227,6 +254,8 @@ static int setup(void **state)
 static int teardown(void **state)
 {
 	UNUSED_PARAMETER(state);
+	if (core_ready && !poisoned)
+		obs_remove_tick_callback(park_tick, NULL);
 	if (!poisoned && obs_initialized())
 		obs_shutdown();
 	return 0;
@@ -247,12 +276,20 @@ static void double_checked_mix_outlives_other_encoder(void **state)
 	run_create(&a, 0);
 	run_create(&b, 1);
 
+	/* Park the video thread first, outside output_frames(). */
+	os_atomic_set_bool(&park_armed, true);
+	if (os_event_timedwait(video_parked, 5000) != 0) {
+		fprintf(stderr, "the video thread did not reach its tick\n");
+		fail();
+	}
+
 	/* Park A between its two searches: obs_create_video_mix() waits for
 	 * the graphics context the test thread holds. */
 	pthread_t thread;
 	obs_enter_graphics();
 	if (pthread_create(&thread, NULL, start_thread, &a) != 0) {
 		obs_leave_graphics();
+		os_event_signal(video_resume);
 		fprintf(stderr, "could not start the thread for encoder A\n");
 		fail();
 	}
@@ -264,6 +301,7 @@ static void double_checked_mix_outlives_other_encoder(void **state)
 	bool b_ok = obs_output_start(b.output);
 	bool a_parked = !a.done;
 	obs_leave_graphics();
+	os_event_signal(video_resume);
 	pthread_join(thread, NULL);
 
 	if (!a.ok || !b_ok) {

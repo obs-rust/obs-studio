@@ -116,16 +116,17 @@ static bool init_animated_gif(gs_image_file_ex_t *image, const char *path, uint6
 		goto fail;
 	}
 
-	do {
-		result = nsgif_data_scan(image->internal->gif, size, image->internal->gif_data);
-		if (result < 0) {
-			blog(LOG_WARNING,
-			     "Failed to initialize gif '%s', "
-			     "possible file corruption",
-			     path);
-			goto fail;
-		}
-	} while (result != NSGIF_OK);
+	/* nsgif_data_scan walks every frame in one call, and scanning the same
+	 * data again fails the same way, so one call decides (#6521). Any
+	 * nsgif_error but NSGIF_OK is an error: none of them is negative. */
+	result = nsgif_data_scan(image->internal->gif, size, image->internal->gif_data);
+	if (result != NSGIF_OK) {
+		blog(LOG_WARNING,
+		     "Failed to initialize gif '%s', "
+		     "possible file corruption",
+		     path);
+		goto fail;
+	}
 
 	nsgif_data_complete(image->internal->gif);
 

@@ -25,7 +25,7 @@ use proptest::prelude::*;
 
 const MS: u64 = 1_000_000;
 
-const FILES: [&str; 8] = [
+const FILES: [&str; 10] = [
     "image-file-anim.gif",
     "image-file-loop2.gif",
     "image-file-noloop.gif",
@@ -34,6 +34,10 @@ const FILES: [&str; 8] = [
     "image-file.png",
     "image-file-missing.gif",
     "image-file-missing.png",
+    // Not a GIF, and cut before the first frame: libnsgif's scan fails on
+    // every call, and both sides now stop after one (#6521).
+    "image-file-corrupt.gif",
+    "image-file-truncated.gif",
 ];
 
 fn fixture(name: &str) -> CString {

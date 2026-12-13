@@ -1,0 +1,8 @@
+# obs-source-profiler-procs.c.h: obs_init_handlers() calls the registration
+# inside libobs, and the proc handler holds the four callbacks. Declared in
+# obs.c.h without EXPORT, so the shims stay hidden the same way (#6460).
+add_source_profiler_procs
+proc_source_profiler_run_start
+proc_source_profiler_run_stop
+proc_source_profiler_run_status
+proc_source_profiler_run_results

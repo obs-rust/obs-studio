@@ -1,0 +1,5 @@
+# receive_audio(): obs-encoder-receive-audio.c.h, the raw-audio callback an
+# audio encoder connects with audio_output_connect() inside libobs (#6696).
+# Declared only in libobs sources, not in a public header, so the shim stays
+# hidden.
+receive_audio

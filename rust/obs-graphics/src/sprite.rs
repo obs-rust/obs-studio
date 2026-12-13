@@ -24,7 +24,8 @@
 //! - [`is_pow2`] and [`texture_flags`] (`gs_texture_create`, and
 //!   `gs_cubetexture_create` for a `size` by `size` texture): the mipmap
 //!   rules. The cube creator also drops its initial data on
-//!   [`MipWarning::RenderTarget`], in C.
+//!   [`MipWarning::RenderTarget`], and on [`MipWarning::NotPow2`] when the
+//!   cut changed the levels (#6498).
 //!
 //! `graphics.c` keeps the device calls, the vertex buffers, the matrix
 //! stack, `gs_texture_map()`/`gs_texture_unmap()`, every `memcpy` and the

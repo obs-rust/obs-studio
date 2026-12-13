@@ -818,17 +818,22 @@ static bool init_avformat(mp_media_t *m)
 			blog(LOG_WARNING, "Failed to parse FFmpeg options: %s\n%s", av_err2str(ret), m->ffmpeg_options);
 	}
 
-	m->fmt = avformat_alloc_context();
+	/* Open and probe a context of its own: avformat_open_input() frees it
+	 * and stores NULL when it fails, and the stream info fills it in place,
+	 * while mp_media_get_duration() and mp_media_get_frames() read m->fmt on
+	 * the caller's thread. It goes to m->fmt, under the mutex, once the
+	 * stream info is in (#6496). */
+	AVFormatContext *fmt = avformat_alloc_context();
 	if (m->buffering == 0) {
-		m->fmt->flags |= AVFMT_FLAG_NOBUFFER;
+		fmt->flags |= AVFMT_FLAG_NOBUFFER;
 	}
 	if (!m->is_local_file) {
 		mp_media_set_network_timeouts(&opts, m->path);
-		m->fmt->interrupt_callback.callback = interrupt_callback;
-		m->fmt->interrupt_callback.opaque = m;
+		fmt->interrupt_callback.callback = interrupt_callback;
+		fmt->interrupt_callback.opaque = m;
 	}
 
-	int ret = avformat_open_input(&m->fmt, m->path, format, opts ? &opts : NULL);
+	int ret = avformat_open_input(&fmt, m->path, format, opts ? &opts : NULL);
 	av_dict_free(&opts);
 
 	/* mp_media_play sets it under the mutex (#2101). */
@@ -842,13 +847,15 @@ static bool init_avformat(mp_media_t *m)
 		return false;
 	}
 
-	if (avformat_find_stream_info(m->fmt, NULL) < 0) {
+	if (avformat_find_stream_info(fmt, NULL) < 0) {
 		blog(LOG_WARNING, "MP: Failed to find stream info for '%s'", m->path);
+		avformat_close_input(&fmt);
 		return false;
 	}
 
 	pthread_mutex_lock(&m->mutex);
-	m->start_time = m->fmt->start_time != AV_NOPTS_VALUE ? m->fmt->start_time : 0;
+	m->fmt = fmt;
+	m->start_time = fmt->start_time != AV_NOPTS_VALUE ? fmt->start_time : 0;
 	m->reconnecting = false;
 	pthread_mutex_unlock(&m->mutex);
 	os_atomic_store_bool(&m->has_video, mp_decode_init(m, AVMEDIA_TYPE_VIDEO, m->hw));
@@ -1237,52 +1244,61 @@ int64_t mp_media_get_current_time(mp_media_t *m)
 	return t > 0 ? t : 0;
 }
 
+/* The header's duration, or the measured one where that is longer. A file
+ * without a duration in its header (AV_NOPTS_VALUE) reports 0. Called with
+ * m->mutex held: m->fmt is published under it (#6496). */
+static int64_t media_duration_locked(const mp_media_t *m)
+{
+	if (!m->fmt)
+		return 0;
+
+	int64_t duration = m->fmt->duration != AV_NOPTS_VALUE ? m->fmt->duration : 0;
+	return m->measured_duration > duration ? m->measured_duration : duration;
+}
+
 int64_t mp_media_get_frames(mp_media_t *m)
 {
 	int64_t frames = 0;
 
+	pthread_mutex_lock(&m->mutex);
 	if (!m->fmt) {
+		pthread_mutex_unlock(&m->mutex);
 		return 0;
 	}
 
 	int video_stream_index = av_find_best_stream(m->fmt, AVMEDIA_TYPE_VIDEO, -1, -1, NULL, 0);
-
 	if (video_stream_index < 0) {
+		pthread_mutex_unlock(&m->mutex);
 		blog(LOG_WARNING, "MP: Getting number of frames failed: No "
 				  "video stream in media file!");
 		return 0;
 	}
 
 	AVStream *stream = m->fmt->streams[video_stream_index];
+	int64_t nb_frames = stream->nb_frames;
+	AVRational avg_frame_rate = stream->avg_frame_rate;
+	int64_t duration = media_duration_locked(m);
+	int64_t measured_frames = m->measured_frames;
+	pthread_mutex_unlock(&m->mutex);
 
-	if (stream->nb_frames > 0) {
-		frames = stream->nb_frames;
+	if (nb_frames > 0) {
+		frames = nb_frames;
 	} else {
 		blog(LOG_DEBUG, "MP: nb_frames not set, estimating using frame "
 				"rate and duration");
-		AVRational avg_frame_rate = stream->avg_frame_rate;
-		frames = (int64_t)ceil((double)mp_media_get_duration(m) / (double)AV_TIME_BASE *
-				       (double)avg_frame_rate.num / (double)avg_frame_rate.den);
+		frames = (int64_t)ceil((double)duration / (double)AV_TIME_BASE * (double)avg_frame_rate.num /
+				       (double)avg_frame_rate.den);
 	}
 
-	pthread_mutex_lock(&m->mutex);
-	int64_t measured_frames = m->measured_frames;
-	pthread_mutex_unlock(&m->mutex);
 	return frames > measured_frames ? frames : measured_frames;
 }
 
-/* The header's duration, or the measured one where that is longer. A file
- * without a duration in its header (AV_NOPTS_VALUE) reports 0. */
 int64_t mp_media_get_duration(mp_media_t *m)
 {
-	if (!m->fmt)
-		return 0;
-
-	int64_t duration = m->fmt->duration != AV_NOPTS_VALUE ? m->fmt->duration : 0;
 	pthread_mutex_lock(&m->mutex);
-	int64_t measured_duration = m->measured_duration;
+	int64_t duration = media_duration_locked(m);
 	pthread_mutex_unlock(&m->mutex);
-	return measured_duration > duration ? measured_duration : duration;
+	return duration;
 }
 
 void mp_media_seek(mp_media_t *m, int64_t pos)
