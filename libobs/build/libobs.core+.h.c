@@ -122,3 +122,5 @@
 #include "libobs/obs-weak-object-identity-fields.c.h"
 #include "libobs/obs-weak-object-refs-fields.c.h"
 #include "libobs/obs.c.h"
+
+#include "libobs/obs-video-reset.c.h"
