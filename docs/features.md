@@ -2588,6 +2588,11 @@ area.
   Properties timeline, a stinger transition, obs-websocket
   `GetMediaInputStatus`). *All*, pending merge. Issue
   [#6496](https://github.com/obs-rust/obs-studio/issues/6496).
+- A playing Media Source no longer risks a crash when its duration or frame
+  count is asked for while it reads an MPEG-TS or FLV stream that adds
+  streams as it goes: the answer now comes from what the file reported when
+  it opened. *All*, pending merge. Issue
+  [#6702](https://github.com/obs-rust/obs-studio/issues/6702).
 
 ### Scenes and UI
 
