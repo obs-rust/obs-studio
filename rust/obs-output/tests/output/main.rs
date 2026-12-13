@@ -172,6 +172,7 @@ mod output_pause_parity;
 mod output_pause_queries;
 mod output_pause_queries_parity;
 mod output_prepare_audio;
+mod output_prepare_audio_parity;
 mod output_protocols;
 mod output_protocols_parity;
 mod output_reconnect;

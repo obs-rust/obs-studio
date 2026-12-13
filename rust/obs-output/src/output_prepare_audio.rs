@@ -48,11 +48,13 @@
     clippy::unwrap_used,
     clippy::expect_used,
     clippy::panic,
+    clippy::todo,
     clippy::unimplemented,
     clippy::unreachable
 )]
 
 pub use crate::encoder_pause_check::MAX_AV_PLANES;
+use crate::{raw_audio, raw_audio_trim};
 use core::ptr;
 
 /// `struct audio_data` of `media-io/audio-io.h`. The plane addresses are
@@ -108,6 +110,49 @@ pub fn prepare_audio<F: PrepareAudioFields + ?Sized>(
     old: &AudioData,
     new: &mut AudioData,
 ) -> bool {
-    let _ = (output, old, new);
-    todo!("RED: prepare_audio (#6729)")
+    if raw_audio::passthrough(output.flags()) {
+        *new = *old;
+        return true;
+    }
+
+    if raw_audio::video_unset(output.video_start_ts()) {
+        output.lock_pause();
+        let last_video_ts = output.last_video_ts();
+        output.set_video_start_ts(last_video_ts);
+        output.unlock_pause();
+    }
+
+    if raw_audio::video_unset(output.video_start_ts()) {
+        return false;
+    }
+
+    *new = *old;
+
+    if raw_audio::before_video(old.timestamp, output.video_start_ts()) {
+        let duration = raw_audio_trim::duration(old.frames, output.sample_rate());
+
+        if raw_audio::ends_before(old.timestamp, duration, output.video_start_ts()) {
+            return false;
+        }
+
+        let cut_ns = raw_audio::cut_ns(output.video_start_ts(), old.timestamp);
+        new.timestamp = raw_audio::cut_ts(new.timestamp, cut_ns);
+
+        let cut_frames = raw_audio_trim::frames(cut_ns, output.sample_rate());
+
+        // `for (size_t i = 0; i < output->planes; i++)`: `planes` is read
+        // before each plane and once more to end the loop.
+        let mut i: usize = 0;
+        while i < output.planes() {
+            let Some(plane) = new.data.get_mut(i) else {
+                break;
+            };
+            let bytes = raw_audio::cut_bytes(output.audio_size(), cut_frames);
+            *plane = plane.wrapping_add(bytes);
+            i = i.wrapping_add(1);
+        }
+        new.frames = raw_audio::cut_frames(new.frames, cut_frames);
+    }
+
+    true
 }
