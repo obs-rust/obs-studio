@@ -76,6 +76,7 @@ mod encoder_priming_samples_parity;
 mod encoder_properties;
 mod encoder_properties_parity;
 mod encoder_receive_audio;
+mod encoder_receive_audio_parity;
 mod encoder_receive_video;
 mod encoder_receive_video_parity;
 mod encoder_registry_queries;

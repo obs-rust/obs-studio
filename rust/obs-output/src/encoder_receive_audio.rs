@@ -41,6 +41,10 @@
     clippy::unreachable
 )]
 
+use crate::encoder_audio_start as audio_start;
+use crate::encoder_audio_start::PacketStart;
+use crate::encoder_audio_start_frames as frames;
+
 /// `MAX_AV_PLANES`: `start_from_buffer()` takes and frees every plane, not
 /// only the encoder's.
 pub const MAX_AV_PLANES: usize = 8;
@@ -146,7 +150,183 @@ pub trait ReceiveAudio {
 }
 
 /// `receive_audio()`.
-#[allow(clippy::todo, clippy::needless_pass_by_ref_mut)]
-pub fn receive_audio<R: ReceiveAudio>(_audio: &mut R) {
-    todo!("#6696 GREEN")
+pub fn receive_audio<R: ReceiveAudio>(audio: &mut R) {
+    audio.profile_start();
+    receive(audio);
+    audio.profile_end();
+}
+
+/// The body between the profiler scope's start and end.
+fn receive<R: ReceiveAudio>(audio: &mut R) {
+    audio.copy_packet();
+
+    if !audio.first_received() {
+        let timestamp = audio.timestamp();
+        audio.set_first_raw_ts(timestamp);
+        audio.mark_first_received();
+        clear_audio(audio);
+    }
+
+    // audio-io hands encoders planar float.
+    let samplerate = audio.samplerate();
+    if audio.pause_check(samplerate) {
+        return;
+    }
+
+    if !buffer_audio(audio) {
+        return;
+    }
+
+    loop {
+        let buffered = audio.input_size();
+        let framesize_bytes = audio.framesize_bytes();
+        if !audio_start::can_send(buffered, framesize_bytes) || !send_audio_data(audio) {
+            break;
+        }
+    }
+}
+
+/// `clear_audio()`.
+fn clear_audio<R: ReceiveAudio>(audio: &mut R) {
+    let mut plane = 0usize;
+    while plane < audio.planes() {
+        audio.input_free(plane);
+        plane = plane.wrapping_add(1);
+    }
+}
+
+/// `push_back_audio()`.
+fn push_back_audio<R: ReceiveAudio>(audio: &mut R, source: Source, size: usize, offset: usize) {
+    let Some(size) = audio_start::push_size(size, offset) else {
+        return;
+    };
+    let mut plane = 0usize;
+    while plane < audio.planes() {
+        audio.push_back(source, plane, offset, size);
+        plane = plane.wrapping_add(1);
+    }
+}
+
+/// `calc_offset_size()`.
+fn calc_offset_size<R: ReceiveAudio>(audio: &mut R, v_start_ts: u64, a_start_ts: u64) -> usize {
+    let offset = audio_start::offset_ns(v_start_ts, a_start_ts);
+    let offset = frames::offset(offset, audio.samplerate());
+    audio_start::offset_size(offset, audio.blocksize())
+}
+
+/// `start_from_buffer()`.
+fn start_from_buffer<R: ReceiveAudio>(audio: &mut R, v_start_ts: u64) {
+    let size = audio.input_size();
+    for plane in 0..MAX_AV_PLANES {
+        audio.take_input(plane);
+    }
+
+    let first_raw_ts = audio.first_raw_ts();
+    let offset = if audio_start::buffer_offset(first_raw_ts, v_start_ts) {
+        let first_raw_ts = audio.first_raw_ts();
+        calc_offset_size(audio, v_start_ts, first_raw_ts)
+    } else {
+        0
+    };
+
+    push_back_audio(audio, Source::Buffer, size, offset);
+
+    for plane in 0..MAX_AV_PLANES {
+        audio.free_taken(plane);
+    }
+}
+
+/// `buffer_audio()`: false when the audio does not start (the packet is
+/// still buffered).
+fn buffer_audio<R: ReceiveAudio>(audio: &mut R) -> bool {
+    audio.buffer_profile_start();
+
+    let packet_frames = audio.frames();
+    let size = audio_start::packet_size(packet_frames, audio.blocksize());
+    let mut offset = 0usize;
+    let mut success = true;
+
+    // Audio encoders can only be paired to one video encoder.
+    let paired = if audio.paired_count() != 0 {
+        audio.paired_get()
+    } else {
+        Paired::None
+    };
+    let has_paired = paired == Paired::Alive;
+
+    if audio_start::paired_start(audio.start_ts(), has_paired) {
+        let v_start_ts = if audio.paired_start_ts_set() {
+            audio.paired_start_ts()
+        } else {
+            0
+        };
+
+        if audio_start::no_video(v_start_ts) {
+            success = false;
+        } else {
+            let timestamp = audio.timestamp();
+            let packet_frames = audio.frames();
+            let duration = frames::duration(packet_frames, audio.samplerate());
+            match audio_start::packet_start(timestamp, duration, v_start_ts) {
+                PacketStart::Wait => success = false,
+                PacketStart::Start {
+                    truncate,
+                    clear,
+                    from_buffer,
+                } => {
+                    if truncate {
+                        let timestamp = audio.timestamp();
+                        offset = calc_offset_size(audio, v_start_ts, timestamp);
+                    }
+                    if clear {
+                        clear_audio(audio);
+                    }
+                    audio.set_start_ts(v_start_ts);
+                    if from_buffer {
+                        start_from_buffer(audio, v_start_ts);
+                    }
+                }
+            }
+        }
+    } else if audio_start::unpaired_start(audio.start_ts(), has_paired) {
+        let timestamp = audio.timestamp();
+        audio.set_start_ts(timestamp);
+    }
+
+    push_back_audio(audio, Source::Packet, size, offset);
+    audio.paired_release();
+
+    audio.buffer_profile_end();
+    success
+}
+
+/// `(uint32_t)framesize`: the low 32 bits.
+fn low_u32(value: usize) -> u32 {
+    let wide = u64::try_from(value).unwrap_or(u64::MAX);
+    u32::try_from(wide & u64::from(u32::MAX)).unwrap_or(u32::MAX)
+}
+
+/// `send_audio_data()`: false when the encode failed.
+fn send_audio_data<R: ReceiveAudio>(audio: &mut R) -> bool {
+    audio.frame_zero();
+
+    let mut plane = 0usize;
+    while plane < audio.planes() {
+        audio.pop_front(plane);
+        audio.frame_plane(plane);
+        plane = plane.wrapping_add(1);
+    }
+
+    let frames = low_u32(audio.framesize());
+    let pts = audio.cur_pts();
+    audio.frame_set(frames, pts);
+
+    if !audio.encode() {
+        return false;
+    }
+
+    let cur_pts = audio.cur_pts();
+    let next = audio_start::audio_pts(cur_pts, audio.framesize());
+    audio.set_cur_pts(next);
+    true
 }
