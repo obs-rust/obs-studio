@@ -87,6 +87,11 @@ void gs_cubetexture_destroy(gs_texture_t *tex)
 	if (!tex)
 		return;
 
+	/* The texture holds a reference on the sampler it was last drawn with
+	 * (load_texture_sampler()), as 2D and 3D textures do (#6733). */
+	if (tex->cur_sampler)
+		gs_samplerstate_destroy(tex->cur_sampler);
+
 	if (tex->texture)
 		gl_delete_textures(1, &tex->texture);
 
