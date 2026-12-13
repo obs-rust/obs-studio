@@ -853,9 +853,17 @@ static bool init_avformat(mp_media_t *m)
 		return false;
 	}
 
+	/* The readers on other threads get these, never the context: reading
+	 * packets changes it without the mutex (#6702). */
+	int v_stream = av_find_best_stream(fmt, AVMEDIA_TYPE_VIDEO, -1, -1, NULL, 0);
+
 	pthread_mutex_lock(&m->mutex);
 	m->fmt = fmt;
 	m->start_time = fmt->start_time != AV_NOPTS_VALUE ? fmt->start_time : 0;
+	m->header_duration = fmt->duration != AV_NOPTS_VALUE ? fmt->duration : 0;
+	m->header_video_stream = v_stream;
+	m->header_nb_frames = v_stream >= 0 ? fmt->streams[v_stream]->nb_frames : 0;
+	m->header_frame_rate = v_stream >= 0 ? fmt->streams[v_stream]->avg_frame_rate : (AVRational){0, 1};
 	m->reconnecting = false;
 	pthread_mutex_unlock(&m->mutex);
 	os_atomic_store_bool(&m->has_video, mp_decode_init(m, AVMEDIA_TYPE_VIDEO, m->hw));
@@ -1246,13 +1254,15 @@ int64_t mp_media_get_current_time(mp_media_t *m)
 
 /* The header's duration, or the measured one where that is longer. A file
  * without a duration in its header (AV_NOPTS_VALUE) reports 0. Called with
- * m->mutex held: m->fmt is published under it (#6496). */
+ * m->mutex held: m->fmt is published under it (#6496), and the header values
+ * with it; the context itself is not read, the media thread changes it
+ * while reading packets (#6702). */
 static int64_t media_duration_locked(const mp_media_t *m)
 {
 	if (!m->fmt)
 		return 0;
 
-	int64_t duration = m->fmt->duration != AV_NOPTS_VALUE ? m->fmt->duration : 0;
+	int64_t duration = m->header_duration;
 	return m->measured_duration > duration ? m->measured_duration : duration;
 }
 
@@ -1266,17 +1276,15 @@ int64_t mp_media_get_frames(mp_media_t *m)
 		return 0;
 	}
 
-	int video_stream_index = av_find_best_stream(m->fmt, AVMEDIA_TYPE_VIDEO, -1, -1, NULL, 0);
-	if (video_stream_index < 0) {
+	if (m->header_video_stream < 0) {
 		pthread_mutex_unlock(&m->mutex);
 		blog(LOG_WARNING, "MP: Getting number of frames failed: No "
 				  "video stream in media file!");
 		return 0;
 	}
 
-	AVStream *stream = m->fmt->streams[video_stream_index];
-	int64_t nb_frames = stream->nb_frames;
-	AVRational avg_frame_rate = stream->avg_frame_rate;
+	int64_t nb_frames = m->header_nb_frames;
+	AVRational avg_frame_rate = m->header_frame_rate;
 	int64_t duration = media_duration_locked(m);
 	int64_t measured_frames = m->measured_frames;
 	pthread_mutex_unlock(&m->mutex);
