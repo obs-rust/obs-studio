@@ -40,6 +40,11 @@
     clippy::unreachable
 )]
 
+use crate::output_begin::{audio_interval, batch_size, pair_audio, pair_video, video_interval};
+use crate::output_pause::{MAX_AUDIO_ENCODERS, MAX_VIDEO_ENCODERS};
+
+/// The most intervals `calculate_batch_size()` collects: one per slot.
+const MAX_INTERVALS: usize = MAX_VIDEO_ENCODERS + MAX_AUDIO_ENCODERS;
 
 /// One output and its encoders, as the two helpers see them.
 pub trait BeginHelpers {
@@ -82,11 +87,68 @@ pub trait BeginHelpers {
 }
 
 /// `pair_encoders(output)`.
-pub fn pair_encoders<H: BeginHelpers>(_helpers: &mut H) {
-    todo!("pair_encoders (#6713)")
+pub fn pair_encoders<H: BeginHelpers>(helpers: &mut H) {
+    let Some(first) = helpers.first_video_encoder_index() else {
+        return;
+    };
+    // The C reads the slot unchecked (see the module docs).
+    let Some(video) = helpers.video_encoder(first) else {
+        return;
+    };
+
+    helpers.lock(video);
+    if !pair_video(helpers.active(video)) {
+        helpers.unlock(video);
+        return;
+    }
+
+    for slot in 0..MAX_AUDIO_ENCODERS {
+        let Some(audio) = helpers.audio_encoder(slot) else {
+            continue;
+        };
+        helpers.lock(audio);
+        let active = helpers.active(audio);
+        let paired = helpers.paired_count(audio);
+        if pair_audio(active, paired) {
+            let weak_audio = helpers.weak(audio);
+            let weak_video = helpers.weak(video);
+            helpers.push_paired(video, weak_audio);
+            helpers.push_paired(audio, weak_video);
+        }
+        helpers.unlock(audio);
+    }
+    helpers.unlock(video);
 }
 
 /// `calculate_batch_size(output)`.
-pub fn calculate_batch_size<H: BeginHelpers>(_helpers: &mut H) {
-    todo!("calculate_batch_size (#6713)")
+pub fn calculate_batch_size<H: BeginHelpers>(helpers: &mut H) {
+    helpers.set_batch_size(0);
+
+    let (fps_num, fps_den) = helpers.video_info();
+    let mut intervals = [0u64; MAX_INTERVALS];
+    let mut count = 0usize;
+    let mut push = |interval: u64| {
+        if let Some(entry) = intervals.get_mut(count) {
+            *entry = interval;
+            count = count.saturating_add(1);
+        }
+    };
+
+    for slot in 0..MAX_VIDEO_ENCODERS {
+        if let Some(video) = helpers.video_encoder(slot) {
+            let divisor = helpers.frame_rate_divisor(video);
+            push(video_interval(fps_num, fps_den, divisor));
+        }
+    }
+    for slot in 0..MAX_AUDIO_ENCODERS {
+        if let Some(audio) = helpers.audio_encoder(slot) {
+            let sample_rate = helpers.sample_rate(audio);
+            let frame_size = helpers.frame_size(audio);
+            push(audio_interval(sample_rate, frame_size));
+        }
+    }
+
+    let size = batch_size(intervals.get(..count).unwrap_or(&[]));
+    helpers.set_batch_size(size);
+    helpers.log_batch_size();
 }
