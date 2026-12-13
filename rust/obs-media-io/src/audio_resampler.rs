@@ -1,6 +1,7 @@
 //! Ownership and orchestration of the FFmpeg audio resampler. The host retains
 //! the SIMD kernels and version-specific FFmpeg types; this core owns the call
 //! order, capacity, compensation state and timestamps.
+use crate::audio_io::{AudioFormat, audio_format_from_c};
 use crate::audio_resampler_drift::{self as drift, Compensation};
 
 /// Public resampling description, independent of the C ABI.
@@ -74,6 +75,19 @@ pub struct Resampler<H: Host> {
     dst: Info,
     channels: u32,
     capacity: i32,
+    /// Output and input share rate, format and layout (#6571).
+    same_format: bool,
+}
+
+/// Whether FFmpeg would only copy: the same rate, a known format and a
+/// known layout on both sides. Such a context neither resamples, rematrixes
+/// nor converts, so it buffers nothing (`swr_get_delay()` is 0), and when
+/// compensation first engages `swr_set_compensation()` initializes it into a
+/// resampling one, so skipping it until then leaves the same FFmpeg state.
+fn passes_through(dst: Info, src: Info) -> bool {
+    dst == src
+        && audio_format_from_c(dst.format).is_some_and(|format| format != AudioFormat::Unknown)
+        && drift::output_channels(dst.speakers) > 0
 }
 
 impl<H: Host> Resampler<H> {
@@ -108,6 +122,7 @@ impl<H: Host> Resampler<H> {
             dst,
             channels,
             capacity: 0,
+            same_format: passes_through(dst, src),
         })
     }
 
@@ -134,6 +149,23 @@ impl<H: Host> Resampler<H> {
                     return None;
                 }
             }
+        }
+        // Same format, not compensating: copy instead of four FFmpeg calls
+        // per packet (#6571). Compensation never disengages, so once it has
+        // engaged every packet goes through FFmpeg.
+        if self.same_format && !self.compensation.engaged {
+            let count = frames.cast_signed();
+            if count > self.capacity {
+                self.host
+                    .resize(self.channels, count, drift::sample_format(self.dst.format));
+                self.capacity = count;
+            }
+            if self.host.copy(&input, count) {
+                *offset = 0;
+                drift::count(&mut self.compensation, frames, count);
+                return Some(frames);
+            }
+            // No planes to copy into: FFmpeg reports it, as before.
         }
         let delay = self.host.delay(i64::from(self.src.rate));
         // The C casts FFmpeg's int64 estimate to int before adding padding.

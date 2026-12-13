@@ -1,8 +1,13 @@
 //! Tier 2 layout/NULL/output-slot contracts and Tier 3 differential wrapper
 //! behavior. The original C and Rust share a deterministic FFmpeg dependency
 //! double; real SIMD sample fidelity and channel-layout versions are Tier 2.
-//! No intentional differences for defined inputs. NULL descriptions and
-//! excessive frame counts are outside the original C contract and not generated.
+//! One intentional difference for defined inputs (#6571): with the same rate,
+//! a known format and a known layout on both sides, Rust copies each packet
+//! until compensation engages instead of calling the FFmpeg kernel, so those
+//! runs leave a different kernel trace and succeed where the double's scripted
+//! conversion failure (5) fails the C. Real FFmpeg only copies there (Tier 2,
+//! test_audio_resampler_passthrough.c). NULL descriptions and excessive frame
+//! counts are outside the original C contract and not generated.
 use super::audio_resampler_api::KERNEL_LOCK;
 use core::{
     ffi::c_void,
@@ -202,12 +207,90 @@ fn run(
         Some(result)
     }
 }
+/// Same rate, known format, known layout: what Rust copies (#6571).
+fn passes_through(src: resample_info, dst: resample_info) -> bool {
+    src.samples_per_sec == dst.samples_per_sec
+        && src.format == dst.format
+        && src.speakers == dst.speakers
+        && (1..=8).contains(&src.format)
+        && obs_media_io::audio_resampler_drift::output_channels(src.speakers) > 0
+}
+/// The C result with the documented difference applied: no kernel trace to
+/// compare, and before engagement a scripted conversion failure does not
+/// happen because no conversion runs. The input is all zeros, so the copied
+/// samples are zeros.
+fn expected_pass_through(
+    dst: resample_info,
+    failure: i32,
+    packets: &[(u32, i64)],
+    c: Option<Vec<Packet>>,
+) -> Option<Vec<Packet>> {
+    let channels = usize::try_from(obs_media_io::audio_resampler_drift::output_channels(
+        dst.speakers,
+    ))
+    .unwrap();
+    let planes = if dst.format >= 5 { channels } else { 1 };
+    let stride = width(dst.format) * if dst.format >= 5 { 1 } else { channels };
+    Some(
+        c?.into_iter()
+            .zip(packets)
+            .map(|(mut packet, &(count, _))| {
+                packet.trace = 0;
+                if failure == 5 && !packet.compensation.engaged {
+                    packet.ok = true;
+                    packet.frames = count;
+                    packet.offset = 0;
+                    packet.samples =
+                        vec![vec![0; usize::try_from(count).unwrap() * stride]; planes];
+                    packet.untouched = (0..8).map(|plane| plane >= planes).collect();
+                }
+                packet
+            })
+            .collect(),
+    )
+}
 fn compare(src: resample_info, dst: resample_info, failure: i32, packets: &[(u32, i64)]) {
     let _lock = KERNEL_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    assert_eq!(
-        run(false, src, dst, failure, packets),
-        run(true, src, dst, failure, packets)
-    );
+    let rust = run(false, src, dst, failure, packets);
+    let c = run(true, src, dst, failure, packets);
+    if passes_through(src, dst) {
+        let rust = rust.map(|packets| {
+            packets
+                .into_iter()
+                .map(|packet| Packet { trace: 0, ..packet })
+                .collect::<Vec<_>>()
+        });
+        assert_eq!(rust, expected_pass_through(dst, failure, packets, c));
+    } else {
+        assert_eq!(rust, c);
+    }
+}
+#[test]
+fn same_format_matches_except_the_kernel() {
+    // Copies first, then compensation engages and FFmpeg takes over for good.
+    for failure in 0..=6 {
+        for format in 1..=8 {
+            for (rate, layout) in [(48000, 1), (44100, 2), (48000, 6)] {
+                let info = resample_info {
+                    samples_per_sec: rate,
+                    format,
+                    speakers: layout,
+                };
+                compare(
+                    info,
+                    info,
+                    failure,
+                    &[
+                        (16, 0),
+                        (1024, 0),
+                        (32, 20_000_000),
+                        (1024, 0),
+                        (480, -20_000_000),
+                    ],
+                );
+            }
+        }
+    }
 }
 #[test]
 fn errors_compensation_and_output_slots_match() {
