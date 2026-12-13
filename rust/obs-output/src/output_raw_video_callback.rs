@@ -26,6 +26,7 @@
     clippy::unwrap_used,
     clippy::expect_used,
     clippy::panic,
+    clippy::todo,
     clippy::unimplemented,
     clippy::unreachable
 )]
@@ -51,6 +52,16 @@ pub trait RawVideoCallbackFields {
 }
 
 /// `default_raw_video_callback(output, frame)`.
-pub fn raw_video_callback<F: RawVideoCallbackFields + ?Sized>(_output: &mut F) {
-    todo!("#6734")
+pub fn raw_video_callback<F: RawVideoCallbackFields + ?Sized>(output: &mut F) {
+    let timestamp = output.frame_timestamp();
+    if output.pause_check(timestamp) {
+        return;
+    }
+
+    if output.data_active() {
+        let profiler_start = output.profiler_begin();
+        output.raw_video();
+        output.profiler_end(profiler_start);
+    }
+    output.count_frame();
 }

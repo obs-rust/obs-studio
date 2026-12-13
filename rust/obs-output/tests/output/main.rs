@@ -178,6 +178,7 @@ mod output_prepare_audio_parity;
 mod output_protocols;
 mod output_protocols_parity;
 mod output_raw_video_callback;
+mod output_raw_video_callback_parity;
 mod output_reconnect;
 mod output_reconnect_callback;
 mod output_reconnect_callback_parity;

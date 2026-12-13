@@ -141,7 +141,12 @@ fn inactive_frame_is_not_delivered_but_is_counted() {
     raw_video_callback(&mut m);
     assert_eq!(
         m.ops,
-        [Op::Timestamp, Op::PauseCheck(4_000), Op::DataActive, Op::Count]
+        [
+            Op::Timestamp,
+            Op::PauseCheck(4_000),
+            Op::DataActive,
+            Op::Count
+        ]
     );
     assert_eq!(m.total_frames, 8);
 }
