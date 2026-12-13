@@ -1,0 +1,25 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_shader_parse": {
+      "sources": [
+        "test/cmocka/test_shader_parse.c"
+      ],
+      "includes": [
+        "libobs"
+      ],
+      "libraries": [
+        "OBS::libobs",
+        "OBS::native-test-cmocka"
+      ]
+    }
+  },
+  "tests": {
+    "test_shader_parse": {
+      "target": "test_shader_parse",
+      "command": [
+        "${target}"
+      ]
+    }
+  }
+}

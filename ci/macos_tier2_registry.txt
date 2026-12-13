@@ -581,6 +581,7 @@ test_shader_number_defaults
 test_shader_param_introspection
 test_shader_param_names
 test_shader_param_values_steps
+test_shader_parse
 test_shader_parser_blocks
 test_shader_sampler_convert
 test_shutdown_detach

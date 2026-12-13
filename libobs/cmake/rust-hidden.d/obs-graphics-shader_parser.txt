@@ -1,5 +1,6 @@
-# graphics/shader-parser-blocks.c: shader_parse() in shader-parser.c calls
-# them inside libobs. Declared in shader-parser-blocks.h without EXPORT, so
-# the shims stay hidden the same way.
+# graphics/shader-parser-blocks.c: the shader parser's sampler-state and
+# struct blocks, called by the ported shader_parse() inside libobs. Declared
+# in shader-parser-blocks.h without EXPORT, so the shims stay hidden the
+# same way.
 sp_parse_sampler_state
 sp_parse_struct

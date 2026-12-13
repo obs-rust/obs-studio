@@ -29,11 +29,14 @@ use core::mem::size_of;
 use core::ptr;
 
 use obs_util::ffi::cf_parser::cf_parser;
-use obs_util::ffi::cf_tokenizer::cf_token;
+use obs_util::ffi::cf_tokenizer::{cf_lexer, cf_token};
 use obs_util::ffi::darray::darray;
+use obs_util::ffi::lexer::{error_data, error_item};
 
 use crate::ffi::shader_sampler_convert::shader_sampler;
-use crate::shader_parser::{self as core_blocks, BlockError, Sampler, Struct, Tokens};
+use crate::shader_parser::{
+    self as core_blocks, BlockError, Func, LEX_ERROR, Sampler, Shader, Struct, Tokens, Var,
+};
 
 /// `struct shader_var` (`graphics/shader-parser.h`).
 #[repr(C)]
@@ -87,6 +90,16 @@ unsafe extern "C" {
     );
     #[link_name = "obs_graphics_cf_pass_pair"]
     fn cf_pass_pair(p: *mut cf_parser, open: c_char, close: c_char) -> bool;
+    // cf_parser_parse()'s two steps for shader_parse(), through the same
+    // private adapters the effect parser's entry uses.
+    #[link_name = "obs_graphics_cf_lexer_lex"]
+    fn cf_lexer_lex(lex: *mut cf_lexer, str: *const c_char, file: *const c_char) -> bool;
+    #[link_name = "obs_graphics_cf_preprocess"]
+    fn cf_preprocess(
+        pp: *mut obs_util::ffi::cf_parser::cf_preprocessor,
+        lex: *mut cf_lexer,
+        ed: *mut error_data,
+    ) -> bool;
 }
 
 /// `sp->cfp` as the core's [`Tokens`]: `cur_token` itself.
@@ -294,5 +307,125 @@ pub unsafe extern "C" fn sp_parse_struct(sp: *mut shader_parser) {
         let c_ss = struct_to_c(&ss);
         // SAFETY: structs is a valid darray of struct shader_struct.
         unsafe { push(&mut (*sp).structs, c_ss) };
+    }
+}
+
+/// `struct shader_func` (`graphics/shader-parser.h`).
+#[repr(C)]
+#[allow(non_camel_case_types)]
+#[derive(Debug)]
+pub struct shader_func {
+    pub name: *mut c_char,
+    pub return_type: *mut c_char,
+    pub mapping: *mut c_char,
+    pub params: darray,
+    pub start: *mut cf_token,
+    pub end: *mut cf_token,
+}
+
+/// The C `struct shader_var` for one `var`, with all its strings and its
+/// value array on libobs's allocator, as `shader_var_init[_param]` and the
+/// parsers leave it.
+fn var_to_c(var: &Var) -> shader_var {
+    let mut default_val = empty_darray();
+    for &byte in &var.default_val {
+        // SAFETY: default_val starts empty and is grown only here.
+        unsafe { push(&mut default_val, byte) };
+    }
+    shader_var {
+        r#type: dup(&var.type_name),
+        name: dup(&var.name),
+        mapping: var.mapping.as_deref().map_or(ptr::null_mut(), dup),
+        var_type: var.var_type,
+        array_count: var.array_count,
+        gl_sampler_id: var.gl_sampler_id,
+        default_val,
+    }
+}
+
+/// The C `struct shader_func` for one `func`: the two token pointers are
+/// into the same preprocessed token array the C walks.
+fn func_to_c(func: &Func<*mut cf_token>) -> shader_func {
+    let mut params = empty_darray();
+    for var in &func.params {
+        // SAFETY: params starts empty and is grown only here.
+        unsafe { push(&mut params, var_to_c(var)) };
+    }
+    shader_func {
+        name: dup(&func.name),
+        return_type: dup(&func.return_type),
+        mapping: func.mapping.as_deref().map_or(ptr::null_mut(), dup),
+        params,
+        start: func.start,
+        end: func.end,
+    }
+}
+
+/// `error_data_has_errors` (`util/lexer.h`), on the parser's error list.
+fn has_errors(cfp: *mut cf_parser) -> bool {
+    // SAFETY: an initialized parser's error list.
+    unsafe {
+        let errors = &(*cfp).error_list.errors;
+        if errors.num == 0 || errors.array.is_null() {
+            return false;
+        }
+        core::slice::from_raw_parts(errors.array.cast::<error_item>(), errors.num)
+            .iter()
+            .any(|e| e.level == LEX_ERROR)
+    }
+}
+
+/// `bool shader_parse(struct shader_parser *sp, const char *shader, const
+/// char *file)`.
+///
+/// # Safety
+///
+/// `sp` is null or an `shader_parser_init()` parser whose four arrays are
+/// valid darrays; `shader` and `file` are null or NUL-terminated
+/// (`cf_lexer_lex()`'s contract).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn shader_parse(
+    sp: *mut shader_parser,
+    shader: *const c_char,
+    file: *const c_char,
+) -> bool {
+    if sp.is_null() {
+        return false;
+    }
+    // SAFETY: the caller's contract. The two preprocessing steps and the
+    // cursor are the `cf_parser_parse()` inline the C calls; they go
+    // through the private adapters, never obs-util's own symbols (#3549).
+    unsafe {
+        let cfp = &raw mut (*sp).cfp;
+        if !cf_lexer_lex(&raw mut (*cfp).lex, shader, file) {
+            return false;
+        }
+        if !cf_preprocess(
+            &raw mut (*cfp).pp,
+            &raw mut (*cfp).lex,
+            &raw mut (*cfp).error_list,
+        ) {
+            return false;
+        }
+        (*cfp).cur_token = (*cfp).pp.tokens.array.cast::<cf_token>();
+        if (*cfp).cur_token.is_null() {
+            return !has_errors(cfp);
+        }
+
+        let mut tokens = RawTokens(cfp);
+        let parsed: Shader<*mut cf_token> = core_blocks::parse(&mut tokens);
+        for param in parsed.params {
+            push(&mut (*sp).params, var_to_c(&param));
+        }
+        for st in parsed.structs {
+            push(&mut (*sp).structs, struct_to_c(&st));
+        }
+        for ss in parsed.samplers {
+            push(&mut (*sp).samplers, sampler_to_c(&ss));
+        }
+        for func in parsed.funcs {
+            push(&mut (*sp).funcs, func_to_c(&func));
+        }
+        !has_errors(cfp)
     }
 }
