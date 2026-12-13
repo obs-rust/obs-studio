@@ -478,6 +478,15 @@ not get a line.
   [#6438](https://github.com/obs-rust/obs-studio/issues/6438), PR
   [#6458](https://github.com/obs-rust/obs-studio/pull/6458).
 
+- **ALSA capture comes back after a buffer overrun, and Legacy RW survives a
+  restart.** When OBS stalled for longer than the device's buffer, an ALSA
+  source with `mmap` capture (the default) stayed silent until it was opened
+  again; it now starts again by itself. `ALSA (Legacy RW)` also applies when
+  the source is created, not only when its settings change. *Linux*,
+  2026-12-13. Issues
+  [#6718](https://github.com/obs-rust/obs-studio/issues/6718),
+  [#6719](https://github.com/obs-rust/obs-studio/issues/6719).
+
 - **Ultra-low-latency Virtual Microphone backends with `Auto (<resolved>)` and Legacy overrides.**
   Virtual Camera Configuration exposes an `"audio_backend"` selector defaulting
   to `"auto"` (`Auto (WASAPI Low-Latency)` on Windows, `Auto (PipeWire Native)`
