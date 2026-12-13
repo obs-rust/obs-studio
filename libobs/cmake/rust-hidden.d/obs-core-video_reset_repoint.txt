@@ -1,0 +1,9 @@
+# obs-video-reset-repoint.c.h: obs_reset_video() calls the six helpers
+# inside libobs. Declared in obs.c.h without EXPORT, so the shims stay hidden
+# the same way (#6468).
+collect_mix_videos
+repoint_outputs
+unbind_encoders
+rebind_encoders
+outputs_starting
+release_freed_videos

@@ -340,3 +340,6 @@
 
 /* graphics/shader-parser.c */
 #include "graphics/shader-parser.h"
+
+/* obs-video-reset-repoint.c */
+#include "obs-video-reset-repoint.h"
