@@ -318,6 +318,8 @@ mod output_actual_stop;
 mod output_actual_stop_parity;
 mod output_begin_data_capture;
 mod output_begin_data_capture_parity;
+mod output_begin_helpers;
+mod output_begin_helpers_parity;
 mod output_can_begin_data_capture;
 mod output_can_begin_data_capture_parity;
 mod output_create;
