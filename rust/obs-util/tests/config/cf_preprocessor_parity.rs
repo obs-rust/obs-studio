@@ -4,11 +4,6 @@
 //! diagnostics are compared for source built from directive lines.
 //!
 //! Intentional differences, excluded here:
-//! - A diagnostic that fires on a token of an `#include`d file: C subtracts
-//!   the token's pointer from the *main* lexer's text, which is a different
-//!   allocation, and prints a position that means nothing. The port reports
-//!   the position in the token's own file. Every fixture file here is clean,
-//!   so no diagnostic fires inside one.
 //! - A cycle of define values (`#define A B` with `#define B A`): C's
 //!   `cf_preprocess_get_def_value` recurses until the stack overflows; the
 //!   port stops at depth 32 and reports the name as not a value. The corpus
@@ -52,6 +47,23 @@ static DIR: LazyLock<String> = LazyLock::new(|| {
         "nest.inc",
         &format!("#include \"{}\"\nfrom_nest\n", path("a.inc")),
     );
+    write_fixture(
+        &dir,
+        "self.inc",
+        &format!("#include \"{}\"\nfrom_self\n", path("self.inc")),
+    );
+    write_fixture(
+        &dir,
+        "x.inc",
+        &format!("#include \"{}\"\nfrom_x\n", path("y.inc")),
+    );
+    write_fixture(
+        &dir,
+        "y.inc",
+        &format!("#include \"{}\"\nfrom_y\n", path("x.inc")),
+    );
+    write_fixture(&dir, "e.inc", "ok\n#undef 3\n");
+    write_fixture(&dir, "empty.inc", "");
     path("")
 });
 
@@ -461,6 +473,31 @@ fn self_reference_test() {
     ] {
         let ours = rs_snapshot(src.as_bytes());
         assert_eq!(ours, c_snapshot(src.as_bytes()), "{src:?}");
+    }
+}
+
+/// #6524: include cycles, an error inside an included file and empty
+/// included files. C recursed until the stack overflowed, counted the
+/// position in the main file's text, and dereferenced NULL.
+#[test]
+fn include_safety_test() {
+    for names in [
+        &["self"][..],
+        &["self", "self"],
+        &["x"],
+        &["x", "y", "x"],
+        &["e"],
+        &["empty"],
+        &["empty", "empty"],
+    ] {
+        let mut src = String::new();
+        for name in names {
+            src.push_str(&format!("#include \"{}{name}.inc\"\n", DIR.as_str()));
+        }
+        src.push('x');
+        let ours = rs_snapshot(src.as_bytes());
+        assert_eq!(ours, c_snapshot(src.as_bytes()), "{names:?}");
+        assert_eq!(ours.errors.is_some(), names == ["e"], "{names:?}");
     }
 }
 

@@ -24,7 +24,7 @@ use crate::cf_preprocessor::{
     self as safe, Def, Diagnostic, IncludeFiles, Lexer, Lexers, Preprocessor, Space, Span, Tok,
 };
 use crate::cf_tokenizer::{CfLexed, CfToken, CfTokenType};
-use crate::platform_file::quick_read_utf8_file;
+use crate::platform_file::{fopen, fread_utf8};
 
 /// Mirrors `struct cf_def`.
 #[repr(C)]
@@ -49,7 +49,10 @@ impl IncludeFiles for OsFiles {
     fn read(&mut self, path: &[u8]) -> Option<Vec<u8>> {
         let path = nul_terminated(path);
         let path = CStr::from_bytes_with_nul(&path).ok()?;
-        quick_read_utf8_file(path)
+        let mut file = fopen(path, c"rb")?;
+        // An empty or unreadable file adds nothing. Only a file that does
+        // not open is an error (#6524).
+        Some(fread_utf8(&mut file).unwrap_or_default())
     }
 }
 
