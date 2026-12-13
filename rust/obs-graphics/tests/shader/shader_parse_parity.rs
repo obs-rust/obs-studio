@@ -260,6 +260,7 @@ const FIXED: &[&str] = &[
     "uniform uniform float f;",
     "float5 v = {1,2,3,4,5};",
     "float1x5 m = {1,2,3,4,5};",
+    "uniform float1x r = {1}; uniform float s = 2;",
     "float4 v = {1,2,3};",
     "float4 v = 1;",
     "int i = 1.5;",

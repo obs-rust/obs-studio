@@ -157,6 +157,15 @@ fn error_steps() {
     // The bad assignment drops `b`; the float5 row still pushes five values.
     assert!(out.contains("param float5 v"), "{out}");
     assert!(!out.contains("param bool"), "{out}");
+    // `float1x`: the column digit is the terminator, -48, so no value is
+    // read and the count is not 208; the dropped parameter leaves the `1`
+    // to start a declaration that fails as "Expected 'type'".
+    let out = dump("uniform float1x r = {1}; uniform float s = 2;");
+    assert!(out.contains("Invalid column count"), "{out}");
+    assert!(out.contains("Expected 'type'"), "{out}");
+    assert!(!out.contains("Expected ','"), "{out}");
+    assert!(!out.contains("param float1x"), "{out}");
+    assert!(out.contains("param float s"), "{out}");
 
     let out = dump("const uniform float f(float a) { return a; }");
     assert!(

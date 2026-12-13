@@ -42,6 +42,7 @@
 
 use core::ffi::CStr;
 
+use crate::effect_param_types;
 use crate::effect_parser::{ParamTokens, funcs::check_for_keyword};
 use crate::shader_param_values;
 
@@ -778,21 +779,19 @@ fn parse_param_assign_intfloat(t: &mut impl ParamTokens, param: &mut Var, is_flo
 
 /// `sp_parse_param_assign_float_array`: the `{ v, ... }` of a `float1`,
 /// `float4`, `float3x3`, etc. The row and column counts come straight from
-/// the type's bytes, including the C's errors for digits outside 1..4.
+/// the type's bytes, including the C's errors for digits outside 1..4, read
+/// as `effect_param_types` reads the same digits: a C `char` minus `'0'`, so
+/// the terminator after an `x` counts as -48 and no value is read.
 fn parse_param_assign_float_array(t: &mut impl ParamTokens, param: &mut Var) -> i32 {
-    // The caller checked the first five bytes are "float".
-    let float_type = &param.type_name[5..];
-    let row = float_type.first().copied().unwrap_or(0);
-    if !(b'1'..=b'4').contains(&row) {
+    if effect_param_types::rows_bad(&param.type_name, true) {
         t.add_error(BlockError::InvalidRowCount);
     }
-    let mut count = i32::from(row.wrapping_sub(b'0'));
-    if float_type.get(1).copied().unwrap_or(0) == b'x' {
-        let column = float_type.get(2).copied().unwrap_or(0);
-        if !(b'1'..=b'4').contains(&column) {
+    let mut count = effect_param_types::rows(&param.type_name, true);
+    if effect_param_types::has_cols(&param.type_name, true) {
+        if effect_param_types::cols_bad(&param.type_name, true) {
             t.add_error(BlockError::InvalidColumnCount);
         }
-        count *= i32::from(column.wrapping_sub(b'0'));
+        count = effect_param_types::cols(&param.type_name, true, count);
     }
 
     let code = next_token_should_be(t, c"{", Some(c";"), None);
