@@ -9,11 +9,12 @@
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
+#define obs_source_get_filter_by_name oracle_obs_source_get_filter_by_name
 #include "libobs/build/libobs.pch.h"
 
 #define BN_FILTERS 4
 /* The stored names: the second and the third filter share one. */
-static const char *const bn_stored[BN_FILTERS] = {"alpha", "beta", "beta", "gamma"};
+static char *const bn_stored[BN_FILTERS] = {"alpha", "beta", "beta", "gamma"};
 /* The names a lookup may ask for, the last one NULL. */
 static const char *const bn_lookups[] = {"alpha", "beta", "gamma", "delta", NULL};
 #define BN_LOOKUPS ((int)(sizeof(bn_lookups) / sizeof(bn_lookups[0])))
@@ -89,7 +90,6 @@ obs_source_t *bn_get_ref(obs_source_t *filter)
 }
 
 #define obs_source_get_ref bn_get_ref
-#define obs_source_get_filter_by_name oracle_obs_source_get_filter_by_name
 #include "source-filter-by-name.inc"
 #undef obs_source_get_filter_by_name
 #include "source_filter_by_name_fields.inc"
@@ -142,7 +142,7 @@ bool oracle_filter_by_name_run(bn_query query, bn_get_log get, bn_set_log set, c
 	out[BN_OUT_FILTER] = BN_NULL;
 	out[BN_OUT_LEVEL] = -1;
 	for (size_t i = 0; i < BN_FILTERS; i++) {
-		f->filters[i].context.name = (char *)bn_stored[i];
+		f->filters[i].context.name = bn_stored[i];
 		f->list[i] = &f->filters[i];
 	}
 	f->parent.filters.array = f->list;

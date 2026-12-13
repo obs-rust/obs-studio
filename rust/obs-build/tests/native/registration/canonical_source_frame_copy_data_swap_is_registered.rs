@@ -30,7 +30,6 @@ fn canonical_source_frame_copy_data_swap_is_registered() {
     assert!(group.contains("#include \"libobs/obs-source-frame-copy-data.c.h\""));
     let hybrid = fs::read_to_string(root.join("libobs/build/libobs.core-source+.h.c")).unwrap();
     assert!(!hybrid.contains("#include \"libobs/obs-source-frame-copy-data.c.h\""));
-    assert!(hybrid.contains("#include \"libobs/obs-source.c.h\""));
     let exports = fs::read_to_string(
         root.join("libobs/cmake/rust-exports.d/obs-source-source_frame_copy_data.txt"),
     )

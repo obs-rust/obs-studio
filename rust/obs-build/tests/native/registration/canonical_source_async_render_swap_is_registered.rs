@@ -41,14 +41,16 @@ fn canonical_source_async_render_swap_is_registered() {
     let hybrid = fs::read_to_string(root.join("libobs/build/libobs.core-source+.h.c")).unwrap();
     assert!(!hybrid.contains("#include \"libobs/obs-source-async-render.c.h\""));
     assert!(hybrid.contains("#include \"libobs/obs-source-async-render-fields.c.h\""));
-    // obs-source.c.h keeps the skip's caller and the declaration, and no
-    // copy of the draw or its steps; source_render_video()'s call is in
-    // obs-source-video-render.c.h (#5962).
+    // obs-source.c.h keeps the declaration and no copy of the draw or its
+    // steps; source_render_video()'s call is in
+    // obs-source-video-render.c.h (#5962), and the skip wrapper's in
+    // obs-source-draw-wrappers.c.h.
     let source = fs::read_to_string(root.join("libobs/obs-source.c.h")).unwrap();
     assert!(source.contains("void obs_source_render_async_video(obs_source_t *source);"));
     let caller = fs::read_to_string(root.join("libobs/obs-source-video-render.c.h")).unwrap();
     assert!(caller.contains("\t\tobs_source_render_async_video(source);"));
-    assert!(source.contains("\tobs_source_render_async_video(source);\n}"));
+    let wrapper = fs::read_to_string(root.join("libobs/obs-source-draw-wrappers.c.h")).unwrap();
+    assert!(wrapper.contains("\tobs_source_render_async_video(source);\n}"));
     for step in [
         "void obs_source_render_async_video(obs_source_t *source)\n{",
         "rotate_async_video(obs_source_t *source",

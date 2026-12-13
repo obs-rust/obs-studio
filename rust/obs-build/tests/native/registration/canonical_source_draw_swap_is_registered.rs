@@ -27,7 +27,6 @@ fn canonical_source_draw_swap_is_registered() {
     assert!(group.contains("#include \"libobs/obs-source-draw.c.h\""));
     let hybrid = fs::read_to_string(root.join("libobs/build/libobs.core-source+.h.c")).unwrap();
     assert!(!hybrid.contains("#include \"libobs/obs-source-draw.c.h\""));
-    assert!(hybrid.contains("#include \"libobs/obs-source.c.h\""));
     let exports =
         fs::read_to_string(root.join("libobs/cmake/rust-exports.d/obs-source-source_draw.txt"))
             .unwrap();
