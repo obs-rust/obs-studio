@@ -91,8 +91,7 @@ static inline bool cf_is_including(const char *file)
 	return false;
 }
 
-static bool cf_preprocessor(struct cf_preprocessor *pp, bool if_block, struct cf_token **p_cur_token);
-static void cf_preprocess_tokens(struct cf_preprocessor *pp, bool if_block, struct cf_token **p_cur_token);
+static void cf_preprocess_tokens(struct cf_preprocessor *pp, struct cf_token **p_cur_token);
 
 static inline bool go_to_newline(struct cf_token **p_cur_token)
 {
@@ -210,7 +209,8 @@ static inline void insert_path(struct cf_preprocessor *pp, struct dstr *str_file
  * must outlive cf_include_file (#6524); the lexer itself is copied into
  * pp->dependencies, which can move. A copy of the lexer goes into the spare
  * capacity of its own token array, and the tokens point to it. It lives as
- * long as the tokens: cf_lexer_free on the dependency frees both. */
+ * long as the tokens: cf_lexer_free on the dependency frees both. Do not add
+ * tokens after this: the array can move, and lex is then invalid. */
 static_assert(_Alignof(struct cf_lexer) <= _Alignof(struct cf_token), "a cf_lexer fits in cf_token slots");
 
 static void cf_lexer_pin(struct cf_lexer *lex)
@@ -239,7 +239,7 @@ static void cf_include_tokens(struct cf_preprocessor *pp, struct cf_lexer *lex, 
 		return;
 
 	cf_including = &include;
-	cf_preprocess_tokens(pp, false, &tokens);
+	cf_preprocess_tokens(pp, &tokens);
 	cf_including = include.prev;
 }
 
@@ -399,22 +399,27 @@ static inline struct cf_def *cf_preprocess_get_def(struct cf_preprocessor *pp, c
 bool cf_preprocess_get_def_value(struct cf_preprocessor *pp, const struct strref *def_name, int *value);
 bool cf_preprocess_get_def_value(struct cf_preprocessor *pp, const struct strref *def_name, int *value)
 {
-	struct cf_def *def = cf_preprocess_get_def(pp, def_name);
-	if (def == NULL || def->macro)
-		return false;
+	/* a chain of defines visits each define once, so one longer than the
+	 * list is a cycle: no value (#6500) */
+	for (size_t i = 0; i < pp->defines.num; i++) {
+		struct cf_def *def = cf_preprocess_get_def(pp, def_name);
+		const struct cf_token *token;
+		size_t idx = 0;
 
-	for (size_t i = 0; i < def->tokens.num; i++) {
-		if (def->tokens.array[i].type == CFTOKEN_SPACETAB)
-			continue;
-		if (def->tokens.array[i].type == CFTOKEN_NUM &&
-		    sscanf(def->tokens.array[i].str.array, "%i", value) == 1)
-			return true;
+		if (def == NULL || def->macro)
+			return false;
 
-		if (def->tokens.array[i].type == CFTOKEN_NAME &&
-		    cf_preprocess_get_def_value(pp, &def->tokens.array[i].str, value))
-			return true;
+		while (idx < def->tokens.num && def->tokens.array[idx].type == CFTOKEN_SPACETAB)
+			idx++;
+		if (idx == def->tokens.num)
+			return false;
 
-		return false;
+		token = def->tokens.array + idx;
+		if (token->type == CFTOKEN_NUM)
+			return sscanf(token->str.array, "%i", value) == 1;
+		if (token->type != CFTOKEN_NAME)
+			return false;
+		def_name = &token->str;
 	}
 	return false;
 }
@@ -525,34 +530,55 @@ exit:
 	*p_cur_token = cur_token;
 }
 
-/* Processes an #ifdef/#ifndef/#if/#else/#elif sub block recursively */
-static inline bool cf_preprocess_subblock(struct cf_preprocessor *pp, bool ignore, struct cf_token **p_cur_token)
+/*
+ * an open #if/#ifdef/#ifndef block. the open blocks are a list, not nested
+ * calls, so their depth is bounded by memory and not by the thread's stack
+ * (#6500)
+ */
+struct cf_block {
+	/* the condition of the last #if/#ifdef/#ifndef/#elif */
+	bool is_true;
+	/* ignore_state outside the block */
+	bool outer_ignore;
+	/* in an #else, or in an #elif after the branch that was taken: the
+	 * next closing directive ends the block, whichever it is */
+	bool last_branch;
+};
+
+typedef DARRAY(struct cf_block) cf_block_array_t;
+
+/* Steps into the branch after an #ifdef/#ifndef/#if/#else/#elif. The block
+ * closes, without an error of its own, when the tokens end here. */
+static void cf_start_branch(struct cf_preprocessor *pp, cf_block_array_t *blocks, bool ignore,
+			    struct cf_token **p_cur_token)
 {
-	bool eof;
-
-	if (!next_token(p_cur_token, true))
-		return false;
-
-	if (!pp->ignore_state) {
-		pp->ignore_state = ignore;
-		cf_preprocess_tokens(pp, true, p_cur_token);
-		pp->ignore_state = false;
-	} else {
-		cf_preprocess_tokens(pp, true, p_cur_token);
+	if (!next_token(p_cur_token, true)) {
+		da_pop_back(*blocks);
+		return;
 	}
 
-	eof = ((*p_cur_token)->type == CFTOKEN_NONE);
-	if (eof)
-		cf_pp_adderror_unexpected_endif_eof(pp, *p_cur_token);
-	return !eof;
+	if (ignore)
+		pp->ignore_state = true;
 }
 
-static void cf_preprocess_if(struct cf_preprocessor *pp, struct cf_token **p_cur_token)
+static void cf_open_block(struct cf_preprocessor *pp, cf_block_array_t *blocks, bool is_true,
+			  struct cf_token **p_cur_token)
+{
+	struct cf_block block = {is_true, pp->ignore_state, false};
+
+	da_push_back(*blocks, &block);
+	cf_start_branch(pp, blocks, !is_true, p_cur_token);
+}
+
+/* the condition of an #if or #elif. false after an error, with the cursor at
+ * the end of the line */
+static bool cf_if_condition(struct cf_preprocessor *pp, bool *condition, struct cf_token **p_cur_token)
 {
 	struct cf_token *cur_token = *p_cur_token;
 
 	int value_a = 0;
 	int value_b = 0;
+	bool success = false;
 
 	next_token(&cur_token, true);
 	if ((cur_token->type != CFTOKEN_NAME || !cf_preprocess_get_def_value(pp, &cur_token->str, &value_a)) &&
@@ -606,71 +632,57 @@ static void cf_preprocess_if(struct cf_preprocessor *pp, struct cf_token **p_cur
 		}
 	}
 
-	if (!cf_preprocess_subblock(pp, !is_true, &cur_token))
-		goto exit;
-
-	if (strref_cmp(&cur_token->str, "else") == 0) {
-		if (!cf_preprocess_subblock(pp, is_true, &cur_token))
-			goto exit;
-	} else if (strref_cmp(&cur_token->str, "elif") == 0) {
-		if (is_true) {
-			if (!cf_preprocess_subblock(pp, is_true, &cur_token))
-				goto exit;
-		} else {
-			cf_preprocess_if(pp, &cur_token);
-			goto exit;
-		}
-	}
-
-	cur_token++;
+	*condition = is_true;
+	success = true;
 
 exit:
 	*p_cur_token = cur_token;
+	return success;
 }
 
-static void cf_preprocess_ifdef(struct cf_preprocessor *pp, bool ifnot, struct cf_token **p_cur_token)
+/* the condition of an #ifdef or #ifndef, as cf_if_condition */
+static bool cf_ifdef_condition(struct cf_preprocessor *pp, bool ifnot, bool *condition, struct cf_token **p_cur_token)
+{
+	next_token(p_cur_token, true);
+	if ((*p_cur_token)->type != CFTOKEN_NAME) {
+		cf_pp_adderror_expecting(pp, *p_cur_token, "identifier");
+		go_to_newline(p_cur_token);
+		return false;
+	}
+
+	*condition = (cf_preprocess_get_def(pp, &(*p_cur_token)->str) == NULL) == ifnot;
+	return true;
+}
+
+/* the #else, #elif or #endif that ends a branch of the innermost block */
+static void cf_end_branch(struct cf_preprocessor *pp, cf_block_array_t *blocks, struct cf_token **p_cur_token)
+{
+	struct cf_block *block = da_end(*blocks);
+	const struct strref *keyword = &(*p_cur_token)->str;
+
+	pp->ignore_state = block->outer_ignore;
+
+	if (block->last_branch || strref_cmp(keyword, "endif") == 0) {
+		da_pop_back(*blocks);
+		(*p_cur_token)++;
+
+	} else if (block->is_true || strref_cmp(keyword, "else") == 0) {
+		block->last_branch = true;
+		cf_start_branch(pp, blocks, block->is_true, p_cur_token);
+
+	} else if (cf_if_condition(pp, &block->is_true, p_cur_token)) {
+		cf_start_branch(pp, blocks, !block->is_true, p_cur_token);
+
+	} else {
+		/* an #elif that cannot be read leaves the block */
+		da_pop_back(*blocks);
+	}
+}
+
+static void cf_preprocessor(struct cf_preprocessor *pp, cf_block_array_t *blocks, struct cf_token **p_cur_token)
 {
 	struct cf_token *cur_token = *p_cur_token;
-	struct cf_def *def;
 	bool is_true;
-
-	next_token(&cur_token, true);
-	if (cur_token->type != CFTOKEN_NAME) {
-		cf_pp_adderror_expecting(pp, cur_token, "identifier");
-		go_to_newline(&cur_token);
-		goto exit;
-	}
-
-	def = cf_preprocess_get_def(pp, &cur_token->str);
-	is_true = (def == NULL) == ifnot;
-
-	if (!cf_preprocess_subblock(pp, !is_true, &cur_token))
-		goto exit;
-
-	if (strref_cmp(&cur_token->str, "else") == 0) {
-		if (!cf_preprocess_subblock(pp, is_true, &cur_token))
-			goto exit;
-
-	} else if (strref_cmp(&cur_token->str, "elif") == 0) {
-		if (is_true) {
-			if (!cf_preprocess_subblock(pp, is_true, &cur_token))
-				goto exit;
-
-		} else {
-			cf_preprocess_if(pp, &cur_token);
-			goto exit;
-		}
-	}
-
-	cur_token++;
-
-exit:
-	*p_cur_token = cur_token;
-}
-
-static bool cf_preprocessor(struct cf_preprocessor *pp, bool if_block, struct cf_token **p_cur_token)
-{
-	struct cf_token *cur_token = *p_cur_token;
 
 	if (strref_cmp(&cur_token->str, "include") == 0) {
 		cf_preprocess_include(pp, p_cur_token);
@@ -682,17 +694,20 @@ static bool cf_preprocessor(struct cf_preprocessor *pp, bool if_block, struct cf
 		cf_preprocess_undef(pp, p_cur_token);
 
 	} else if (strref_cmp(&cur_token->str, "ifdef") == 0) {
-		cf_preprocess_ifdef(pp, false, p_cur_token);
+		if (cf_ifdef_condition(pp, false, &is_true, p_cur_token))
+			cf_open_block(pp, blocks, is_true, p_cur_token);
 
 	} else if (strref_cmp(&cur_token->str, "ifndef") == 0) {
-		cf_preprocess_ifdef(pp, true, p_cur_token);
+		if (cf_ifdef_condition(pp, true, &is_true, p_cur_token))
+			cf_open_block(pp, blocks, is_true, p_cur_token);
 
 	} else if (strref_cmp(&cur_token->str, "if") == 0) {
-		cf_preprocess_if(pp, p_cur_token);
+		if (cf_if_condition(pp, &is_true, p_cur_token))
+			cf_open_block(pp, blocks, is_true, p_cur_token);
 
 	} else if (strref_cmp(&cur_token->str, "else") == 0 || strref_cmp(&cur_token->str, "elif") == 0 ||
 		   strref_cmp(&cur_token->str, "endif") == 0) {
-		if (!if_block) {
+		if (!blocks->num) {
 			struct dstr name;
 			dstr_init_copy_strref(&name, &cur_token->str);
 			cf_pp_adderror(pp, cur_token,
@@ -701,11 +716,9 @@ static bool cf_preprocessor(struct cf_preprocessor *pp, bool if_block, struct cf
 				       name.array, NULL, NULL);
 			dstr_free(&name);
 			(*p_cur_token)++;
-
-			return true;
+		} else {
+			cf_end_branch(pp, blocks, p_cur_token);
 		}
-
-		return false;
 
 	} else if (cur_token->type != CFTOKEN_NEWLINE && cur_token->type != CFTOKEN_NONE) {
 		/*
@@ -714,33 +727,152 @@ static bool cf_preprocessor(struct cf_preprocessor *pp, bool if_block, struct cf
 		 */
 		(*p_cur_token)++;
 	}
-
-	return true;
 }
 
 /*
- * the defines whose values are being expanded, innermost first, one entry on
- * the stack of each cf_preprocess_unwrap_define call. a name on this list is
- * not expanded again (#6525, the C rule), so a define that refers to itself,
- * directly or through other defines, stops instead of recursing until the
- * stack overflows.
+ * the expansion of a token is a walk over the defines and macro arguments it
+ * names. the walk keeps its state in this list, not in nested calls, so its
+ * depth is bounded by memory and not by the thread's stack (#6500): a chain
+ * of distinct defines, or macro calls nested in their own arguments, is as
+ * deep as the source is long.
  */
-struct cf_expanding {
-	const struct cf_def *def;
-	const struct cf_expanding *next;
+enum cf_walk_phase {
+	CF_WALK_PARAM,     /* copies the tokens of a saved argument */
+	CF_WALK_ARGS,      /* reads the '(' of a macro use */
+	CF_WALK_ARG_BEGIN, /* starts the next argument */
+	CF_WALK_ARG,       /* collects the tokens of the argument */
+	CF_WALK_ARG_END,   /* reads the ',' or ')' after it */
+	CF_WALK_VALUE,     /* expands the value of a define */
 };
 
-static inline bool cf_is_expanding(const struct cf_expanding *expanding, const struct cf_def *def)
+struct cf_walk {
+	enum cf_walk_phase phase;
+	cf_token_array_t *dst;
+	/* the cursor at the token that named the define or the argument */
+	struct cf_token **p_cur_token;
+	const struct cf_token *base;
+	/* the next token of the argument or of the value */
+	struct cf_token *cur_token;
+
+	/* defines only: */
+	const struct cf_def *def;
+	const struct macro_params *cur_params;
+	struct macro_params new_params;
+	/* the argument being collected, and the number of those started */
+	struct macro_param param;
+	size_t count;
+	int brace_count;
+};
+
+/* the walks, innermost last. each is its own allocation, because the inner
+ * ones point into it */
+struct cf_walker {
+	DARRAY(struct cf_walk *) walks;
+	/* the defines whose values are being expanded. a define in this list is
+	 * not expanded again (#6525, the C rule), so one that refers to itself,
+	 * directly or through other defines, stops */
+	DARRAY(const struct cf_def *) expanding;
+};
+
+static struct cf_walk *cf_walk_push(struct cf_walker *walker, enum cf_walk_phase phase, cf_token_array_t *dst,
+				    struct cf_token **p_cur_token, const struct cf_token *base,
+				    struct cf_token *cur_token)
 {
-	for (; expanding; expanding = expanding->next)
-		if (expanding->def == def)
+	struct cf_walk *walk = bzalloc(sizeof(struct cf_walk));
+
+	walk->phase = phase;
+	walk->dst = dst;
+	walk->p_cur_token = p_cur_token;
+	walk->base = base;
+	walk->cur_token = cur_token;
+	da_push_back(walker->walks, &walk);
+	return walk;
+}
+
+/* the innermost walk is done: goes on after the token that started it */
+static void cf_walk_pop(struct cf_walker *walker, struct cf_walk *walk)
+{
+	(*walk->p_cur_token)++;
+	macro_params_free(&walk->new_params);
+	bfree(walk);
+	da_pop_back(walker->walks);
+}
+
+/* the arguments were saved in the caller's context, so a name stays
+ * expandable in its own arguments; only the value is walked with the define
+ * marked as being expanded */
+static void cf_walk_start_value(struct cf_walker *walker, struct cf_walk *walk)
+{
+	walk->phase = CF_WALK_VALUE;
+	da_push_back(walker->expanding, &walk->def);
+}
+
+static bool cf_is_expanding(const struct cf_walker *walker, const struct cf_def *def)
+{
+	for (size_t i = 0; i < walker->expanding.num; i++)
+		if (walker->expanding.array[i] == def)
 			return true;
 	return false;
 }
 
-static void cf_preprocess_addtoken(struct cf_preprocessor *pp, cf_token_array_t *dst, struct cf_token **p_cur_token,
-				   const struct cf_token *base, const struct macro_params *params,
-				   const struct cf_expanding *expanding);
+/* copies a token to dst, or starts the walk over the define or argument it
+ * names */
+static void cf_walk_token(struct cf_preprocessor *pp, struct cf_walker *walker, cf_token_array_t *dst,
+			  struct cf_token **p_cur_token, const struct cf_token *base, const struct macro_params *params)
+{
+	struct cf_token *cur_token = *p_cur_token;
+
+	if (cur_token->type == CFTOKEN_NAME) {
+		struct cf_def *def;
+		struct macro_param *param;
+
+		param = get_macro_param(params, &cur_token->str);
+		if (param) {
+			cf_walk_push(walker, CF_WALK_PARAM, dst, p_cur_token, base, param->tokens.array);
+			return;
+		}
+
+		def = cf_preprocess_get_def(pp, &cur_token->str);
+		if (def && !cf_is_expanding(walker, def)) {
+			struct cf_walk *walk =
+				cf_walk_push(walker, CF_WALK_ARGS, dst, p_cur_token, base, def->tokens.array);
+			walk->def = def;
+			walk->cur_params = params;
+			if (!def->macro)
+				cf_walk_start_value(walker, walk);
+			return;
+		}
+	}
+
+	da_push_back(*dst, cur_token);
+	(*p_cur_token)++;
+}
+
+/* the '(' of a macro use */
+static void cf_walk_args(struct cf_preprocessor *pp, struct cf_walker *walker, struct cf_walk *walk)
+{
+	struct cf_token *cur_token;
+
+	next_token(walk->p_cur_token, false);
+	cur_token = *walk->p_cur_token;
+	if (cur_token->type != CFTOKEN_OTHER || *cur_token->str.array != '(') {
+		cf_pp_adderror_expecting(pp, cur_token, "'('");
+		cf_walk_start_value(walker, walk);
+		return;
+	}
+
+	walk->phase = CF_WALK_ARG_BEGIN;
+}
+
+static void cf_walk_arg_begin(struct cf_preprocessor *pp, struct cf_walk *walk)
+{
+	macro_param_init(&walk->param);
+	append_space(pp, &walk->param.tokens, walk->base);
+	walk->count++;
+	walk->brace_count = 0;
+	walk->phase = CF_WALK_ARG;
+	(*walk->p_cur_token)++;
+}
 
 /*
  * collects tokens for a macro parameter
@@ -749,190 +881,135 @@ static void cf_preprocess_addtoken(struct cf_preprocessor *pp, cf_token_array_t 
  * within a macro parameter is preserved, example MACRO(func(1, 2), 3), do not
  * let it stop on the comma at "1,"
  */
-static void cf_preprocess_save_macro_param(struct cf_preprocessor *pp, struct cf_token **p_cur_token,
-					   struct macro_param *param, const struct cf_token *base,
-					   const struct macro_params *cur_params, const struct cf_expanding *expanding)
+static void cf_walk_arg(struct cf_preprocessor *pp, struct cf_walker *walker, struct cf_walk *walk)
 {
-	struct cf_token *cur_token = *p_cur_token;
-	int brace_count = 0;
+	struct cf_token *cur_token = *walk->p_cur_token;
 
-	append_space(pp, &param->tokens, base);
-
-	while (cur_token->type != CFTOKEN_NONE) {
-		if (*cur_token->str.array == '(') {
-			brace_count++;
-		} else if (*cur_token->str.array == ')') {
-			if (brace_count)
-				brace_count--;
-			else
-				break;
-		} else if (*cur_token->str.array == ',') {
-			if (!brace_count)
-				break;
-		}
-
-		cf_preprocess_addtoken(pp, &param->tokens, &cur_token, base, cur_params, expanding);
+	if (cur_token->type == CFTOKEN_NONE) {
+		walk->phase = CF_WALK_ARG_END;
+		return;
 	}
+
+	if (*cur_token->str.array == '(') {
+		walk->brace_count++;
+	} else if (*cur_token->str.array == ')' || *cur_token->str.array == ',') {
+		if (!walk->brace_count) {
+			walk->phase = CF_WALK_ARG_END;
+			return;
+		}
+		if (*cur_token->str.array == ')')
+			walk->brace_count--;
+	}
+
+	cf_walk_token(pp, walker, &walk->param.tokens, walk->p_cur_token, walk->base, walk->cur_params);
+}
+
+/* the end of an argument: stores it for the value, then goes on with the next
+ * argument or with the value */
+static void cf_walk_arg_end(struct cf_preprocessor *pp, struct cf_walker *walker, struct cf_walk *walk)
+{
+	struct cf_token *cur_token = *walk->p_cur_token;
+	struct macro_param *param = &walk->param;
+	const struct cf_def *def = walk->def;
+	bool last;
 
 	if (cur_token->type == CFTOKEN_NONE)
 		cf_pp_adderror_unexpected_eof(pp, cur_token);
 
-	append_space(pp, &param->tokens, base);
+	append_space(pp, &param->tokens, walk->base);
 	append_end_token(&param->tokens);
 
-	*p_cur_token = cur_token;
-}
-
-static inline bool param_is_whitespace(const struct macro_param *param)
-{
-	struct cf_token *array = param->tokens.array;
-	size_t i;
-
-	for (i = 0; i < param->tokens.num; i++)
-		if (array[i].type != CFTOKEN_NONE && array[i].type != CFTOKEN_SPACETAB &&
-		    array[i].type != CFTOKEN_NEWLINE)
-			return false;
-
-	return true;
-}
-
-/* collects parameter tokens of a used macro and stores them for the unwrap */
-static void cf_preprocess_save_macro_params(struct cf_preprocessor *pp, struct cf_token **p_cur_token,
-					    const struct cf_def *def, const struct cf_token *base,
-					    const struct macro_params *cur_params, struct macro_params *dst,
-					    const struct cf_expanding *expanding)
-{
-	struct cf_token *cur_token = *p_cur_token;
-	size_t count = 0;
-
-	next_token(&cur_token, false);
-	if (cur_token->type != CFTOKEN_OTHER || *cur_token->str.array != '(') {
-		cf_pp_adderror_expecting(pp, cur_token, "'('");
-		goto exit;
+	if (cur_token->type != CFTOKEN_OTHER || (*cur_token->str.array != ',' && *cur_token->str.array != ')')) {
+		macro_param_free(param);
+		cf_pp_adderror_expecting(pp, cur_token, "',' or ')'");
+		cf_walk_start_value(walker, walk);
+		return;
 	}
 
-	do {
-		struct macro_param param;
-		macro_param_init(&param);
-		cur_token++;
-		count++;
+	last = *cur_token->str.array == ')';
 
-		cf_preprocess_save_macro_param(pp, &cur_token, &param, base, cur_params, expanding);
-		if (cur_token->type != CFTOKEN_OTHER ||
-		    (*cur_token->str.array != ',' && *cur_token->str.array != ')')) {
+	if (walk->count <= def->params.num) {
+		cf_token_copy(&param->name, cf_def_getparam(def, walk->count - 1));
+		da_push_back(walk->new_params.params, param);
+	} else {
+		macro_param_free(param);
+	}
 
-			macro_param_free(&param);
-			cf_pp_adderror_expecting(pp, cur_token, "',' or ')'");
-			goto exit;
-		}
+	if (!last) {
+		walk->phase = CF_WALK_ARG_BEGIN;
+		return;
+	}
 
-		if (param_is_whitespace(&param)) {
-			/* if 0-param macro, ignore first entry */
-			if (count == 1 && !def->params.num && *cur_token->str.array == ')') {
-				macro_param_free(&param);
-				break;
-			}
-		}
-
-		if (count <= def->params.num) {
-			cf_token_copy(&param.name, cf_def_getparam(def, count - 1));
-			da_push_back(dst->params, &param);
-		} else {
-			macro_param_free(&param);
-		}
-	} while (*cur_token->str.array != ')');
-
-	if (count != def->params.num)
+	/* the empty argument of F() counts too, so a macro without parameters
+	 * always has this error */
+	if (walk->count != def->params.num)
 		cf_pp_adderror(pp, cur_token, "Mismatching number of macro parameters", NULL, NULL, NULL);
-
-exit:
-	*p_cur_token = cur_token;
+	cf_walk_start_value(walker, walk);
 }
 
-static inline void cf_preprocess_unwrap_param(struct cf_preprocessor *pp, cf_token_array_t *dst,
-					      struct cf_token **p_cur_token, const struct cf_token *base,
-					      const struct macro_param *param, const struct cf_expanding *expanding)
+/* one step of the innermost walk */
+static void cf_walk_step(struct cf_preprocessor *pp, struct cf_walker *walker)
 {
-	struct cf_token *cur_token = *p_cur_token;
-	struct cf_token *cur_param_token = param->tokens.array;
+	struct cf_walk *walk = *(struct cf_walk **)da_end(walker->walks);
 
-	while (cur_param_token->type != CFTOKEN_NONE)
-		cf_preprocess_addtoken(pp, dst, &cur_param_token, base, NULL, expanding);
-
-	cur_token++;
-	*p_cur_token = cur_token;
-}
-
-static inline void cf_preprocess_unwrap_define(struct cf_preprocessor *pp, cf_token_array_t *dst,
-					       struct cf_token **p_cur_token, const struct cf_token *base,
-					       const struct cf_def *def, const struct macro_params *cur_params,
-					       const struct cf_expanding *expanding)
-{
-	struct cf_token *cur_token = *p_cur_token;
-	struct macro_params new_params;
-	struct cf_token *cur_def_token = def->tokens.array;
-	struct cf_expanding inner = {def, expanding};
-
-	macro_params_init(&new_params);
-
-	/* the arguments are saved in the caller's context, so a name stays
-	 * expandable in its own arguments; only the value is walked with this
-	 * define marked as being expanded */
-	if (def->macro)
-		cf_preprocess_save_macro_params(pp, &cur_token, def, base, cur_params, &new_params, expanding);
-
-	while (cur_def_token->type != CFTOKEN_NONE)
-		cf_preprocess_addtoken(pp, dst, &cur_def_token, base, &new_params, &inner);
-
-	macro_params_free(&new_params);
-
-	cur_token++;
-	*p_cur_token = cur_token;
-}
-
-static void cf_preprocess_addtoken(struct cf_preprocessor *pp, cf_token_array_t *dst, struct cf_token **p_cur_token,
-				   const struct cf_token *base, const struct macro_params *params,
-				   const struct cf_expanding *expanding)
-{
-	struct cf_token *cur_token = *p_cur_token;
-
-	if (pp->ignore_state)
-		goto ignore;
-
-	if (!base)
-		base = cur_token;
-
-	if (cur_token->type == CFTOKEN_NAME) {
-		struct cf_def *def;
-		struct macro_param *param;
-
-		param = get_macro_param(params, &cur_token->str);
-		if (param) {
-			cf_preprocess_unwrap_param(pp, dst, &cur_token, base, param, expanding);
-			goto exit;
+	switch (walk->phase) {
+	case CF_WALK_PARAM:
+		if (walk->cur_token->type != CFTOKEN_NONE)
+			cf_walk_token(pp, walker, walk->dst, &walk->cur_token, walk->base, NULL);
+		else
+			cf_walk_pop(walker, walk);
+		break;
+	case CF_WALK_ARGS:
+		cf_walk_args(pp, walker, walk);
+		break;
+	case CF_WALK_ARG_BEGIN:
+		cf_walk_arg_begin(pp, walk);
+		break;
+	case CF_WALK_ARG:
+		cf_walk_arg(pp, walker, walk);
+		break;
+	case CF_WALK_ARG_END:
+		cf_walk_arg_end(pp, walker, walk);
+		break;
+	case CF_WALK_VALUE:
+		if (walk->cur_token->type != CFTOKEN_NONE) {
+			cf_walk_token(pp, walker, walk->dst, &walk->cur_token, walk->base, &walk->new_params);
+		} else {
+			da_pop_back(walker->expanding);
+			cf_walk_pop(walker, walk);
 		}
+		break;
+	}
+}
 
-		def = cf_preprocess_get_def(pp, &cur_token->str);
-		if (def && !cf_is_expanding(expanding, def)) {
-			cf_preprocess_unwrap_define(pp, dst, &cur_token, base, def, params, expanding);
-			goto exit;
-		}
+static void cf_preprocess_addtoken(struct cf_preprocessor *pp, cf_token_array_t *dst, struct cf_token **p_cur_token)
+{
+	struct cf_walker walker;
+
+	if (pp->ignore_state) {
+		(*p_cur_token)++;
+		return;
 	}
 
-	da_push_back(*dst, cur_token);
+	da_init(walker.walks);
+	da_init(walker.expanding);
 
-ignore:
-	cur_token++;
+	cf_walk_token(pp, &walker, dst, p_cur_token, *p_cur_token, NULL);
+	while (walker.walks.num)
+		cf_walk_step(pp, &walker);
 
-exit:
-	*p_cur_token = cur_token;
+	da_free(walker.walks);
+	da_free(walker.expanding);
 }
 
-static void cf_preprocess_tokens(struct cf_preprocessor *pp, bool if_block, struct cf_token **p_cur_token)
+static void cf_preprocess_tokens(struct cf_preprocessor *pp, struct cf_token **p_cur_token)
 {
 	bool newline = true;
-	bool preprocessor_line = if_block;
+	bool preprocessor_line = false;
 	struct cf_token *cur_token = *p_cur_token;
+	cf_block_array_t blocks;
+
+	da_init(blocks);
 
 	while (cur_token->type != CFTOKEN_NONE) {
 		if (cur_token->type != CFTOKEN_SPACETAB && cur_token->type != CFTOKEN_NEWLINE) {
@@ -945,9 +1022,7 @@ static void cf_preprocess_tokens(struct cf_preprocessor *pp, bool if_block, stru
 			if (newline && *cur_token->str.array == '#') {
 				next_token(&cur_token, true);
 				preprocessor_line = true;
-				if (!cf_preprocessor(pp, if_block, &cur_token))
-					break;
-
+				cf_preprocessor(pp, &blocks, &cur_token);
 				continue;
 			}
 
@@ -961,8 +1036,16 @@ static void cf_preprocess_tokens(struct cf_preprocessor *pp, bool if_block, stru
 			break;
 		}
 
-		cf_preprocess_addtoken(pp, &pp->tokens, &cur_token, NULL, NULL, NULL);
+		cf_preprocess_addtoken(pp, &pp->tokens, &cur_token);
 	}
+
+	/* the tokens ended inside these blocks, innermost first */
+	while (blocks.num) {
+		cf_pp_adderror_unexpected_endif_eof(pp, cur_token);
+		pp->ignore_state = ((struct cf_block *)da_end(blocks))->outer_ignore;
+		da_pop_back(blocks);
+	}
+	da_free(blocks);
 
 	*p_cur_token = cur_token;
 }
@@ -1010,7 +1093,7 @@ bool cf_preprocess(struct cf_preprocessor *pp, struct cf_lexer *lex, struct erro
 
 	pp->ed = ed;
 	pp->lex = lex;
-	cf_preprocess_tokens(pp, false, &token);
+	cf_preprocess_tokens(pp, &token);
 	da_push_back(pp->tokens, token);
 
 	return !lex->unexpected_eof;

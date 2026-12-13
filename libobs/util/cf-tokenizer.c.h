@@ -394,6 +394,10 @@ void cf_lexer_init(struct cf_lexer *lex)
 	lex->unexpected_eof = false;
 }
 
+/* For an included file, the token array also holds the copy of the lexer that
+ * the tokens point to (cf_lexer_pin in cf-lexer.c.h), so da_free frees both. Do
+ * not grow the array of such a lexer: the copy can move, and the lex of each
+ * token is then invalid. */
 void cf_lexer_free(struct cf_lexer *lex)
 {
 	bfree(lex->file);

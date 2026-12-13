@@ -505,6 +505,88 @@ fn self_reference_test() {
     check_pp("#define A A\nA A", "t.c", "\n A  A", 6, 1, 0, 0, None);
 }
 
+/// #6500: the nesting depth is bounded only by the length of the source. The
+/// stack here is that of a macOS secondary thread, which overflowed. Debug
+/// frames are large, so fewer levels than test_cf_preprocessor_depth.c do.
+#[test]
+fn nesting_depth_test() {
+    const LEVELS: usize = 2000;
+    let chain = |levels: usize, prefix: &str, params: &str, last: &str, tail: &str| {
+        let mut src: String = (0..levels - 1)
+            .map(|i| format!("#define {prefix}{i}{params} {prefix}{}{params}\n", i + 1))
+            .collect();
+        src += &format!("#define {prefix}{}{params} {last}\n{tail}", levels - 1);
+        src
+    };
+    let nested =
+        |open: &str, close: &str| format!("{}1\n{}", open.repeat(LEVELS), close.repeat(LEVELS));
+    let sources = [
+        chain(LEVELS, "D", "", "1", "D0"),
+        chain(LEVELS, "D", "", "1", "#if D0\n1\n#endif"),
+        // Each level keeps its arguments, so the memory is quadratic.
+        chain(500, "G", "(x)", "x", "G0(1)"),
+        format!(
+            "#define F(a) a\n{}1{}",
+            "F(".repeat(LEVELS),
+            ")".repeat(LEVELS)
+        ),
+        nested("#ifndef X\n", "#endif\n"),
+        nested("#if 1\n", "#endif\n"),
+        format!("#if 0\n{}#else\n1\n#endif\n", "#elif 0\n".repeat(LEVELS)),
+    ];
+    std::thread::Builder::new()
+        .stack_size(512 * 1024)
+        .spawn(move || {
+            for src in &sources {
+                let mut lexers = Lexers::default();
+                lexers.list.push(Lexer::new(b"t.c", src.as_bytes()));
+                let mut pp = Preprocessor::new();
+                assert!(pp.preprocess(&mut lexers, &mut Files));
+                let (out, _) = output(&lexers, &pp);
+                assert_eq!(out.trim(), "1", "{}", &src[..40]);
+                assert_eq!(build_string(&pp), "", "{}", &src[..40]);
+            }
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+/// #6500: macro calls that the text does not close: each level reports its
+/// errors and the nesting ends.
+#[test]
+fn nesting_depth_unclosed_test() {
+    const LEVELS: usize = 1000;
+    let src = format!("#define F(a) a\n{}1", "F(".repeat(LEVELS));
+    let mut lexers = Lexers::default();
+    lexers.list.push(Lexer::new(b"t.c", src.as_bytes()));
+    let mut pp = Preprocessor::new();
+    assert!(pp.preprocess(&mut lexers, &mut Files));
+    // The argument is dropped, so the parameter name of the outer call stays.
+    assert_eq!(output(&lexers, &pp).0.trim(), "a");
+    assert_eq!(pp.diagnostics.len(), 2 * LEVELS);
+}
+
+/// #6500: `#if` on a define that names itself has no value.
+#[test]
+fn if_define_cycle_test() {
+    for src in [
+        "#define A A\n#define B 1\n#if A\nx",
+        "#define A B\n#define B A\n#if A\nx",
+    ] {
+        check_pp(
+            src,
+            "t.c",
+            "\n\n\nx",
+            4,
+            2,
+            0,
+            1,
+            Some("t.c (3, 5): Expected identifier or number\n"),
+        );
+    }
+}
+
 #[test]
 fn other_directives_test() {
     check_pp(

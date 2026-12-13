@@ -3,12 +3,6 @@
 //! return value, the token stream, the defines, the dependencies and the
 //! diagnostics are compared for source built from directive lines.
 //!
-//! Intentional differences, excluded here:
-//! - A cycle of define values (`#define A B` with `#define B A`): C's
-//!   `cf_preprocess_get_def_value` recurses until the stack overflows; the
-//!   port stops at depth 32 and reports the name as not a value. The corpus
-//!   only defines names to numbers or to nothing.
-//!
 //! Reminder: the mutation check (break the core, see this file fail) is done
 //! once per port, not on every change.
 
@@ -369,10 +363,8 @@ fn rs_snapshot(src: &[u8]) -> Snapshot {
     }
 }
 
-/// One directive or text line, in any order, with `#if` nesting capped so a
-/// case stays small enough for the debug-build frames of the recursion (C
-/// recurses per open block too, on frames of its own size). Blocks left open
-/// are closed at the end.
+/// One directive or text line, in any order, with at most three open `#if`
+/// blocks. Blocks left open are closed at the end.
 ///
 /// Every piece but the last is followed by a newline, so a piece that has none
 /// (`#define FOO 3`) is only a case of "no newline at the end of the source".
@@ -414,9 +406,8 @@ fn source() -> impl Strategy<Value = Vec<u8>> {
 }
 
 /// Runs `body` on a thread whose stack fits the deepest case the generator
-/// makes: C and the port both recurse per open `#if` block and per include,
-/// and a debug build's frames for those do not always fit the test thread's
-/// default stack when a case stacks nesting and includes together.
+/// makes: C and the port both recurse per include, and a debug build's frames
+/// for those do not always fit the test thread's default stack.
 fn on_deep_stack<T: Send + 'static>(body: impl FnOnce() -> T + Send + 'static) -> T {
     std::thread::Builder::new()
         .stack_size(64 << 20)
@@ -498,6 +489,69 @@ fn include_safety_test() {
         let ours = rs_snapshot(src.as_bytes());
         assert_eq!(ours, c_snapshot(src.as_bytes()), "{names:?}");
         assert_eq!(ours.errors.is_some(), names == ["e"], "{names:?}");
+    }
+}
+
+/// #6500: both sides keep the nesting on the heap, so deep nesting gives the
+/// same tokens and errors on a 512 KiB stack. The recursion
+/// overflowed it. A macro call that the text does not close is in
+/// `cf_preprocessor.rs`: C steps past its last token there (#6523).
+#[test]
+fn deep_nesting_test() {
+    const LEVELS: usize = 1000;
+    let chain = |last: &str, tail: &str| {
+        let mut src: String = (0..LEVELS - 1)
+            .map(|i| format!("#define D{i} D{}\n", i + 1))
+            .collect();
+        src += &format!("#define D{} {last}\n{tail}", LEVELS - 1);
+        src
+    };
+    let nested = |start: &str, open: &str, middle: &str, close: &str| {
+        format!(
+            "{start}{}{middle}{}",
+            open.repeat(LEVELS),
+            close.repeat(LEVELS)
+        )
+    };
+    let sources = [
+        chain("1", "D0"),
+        chain("1", "#if D0\nx\n#endif"),
+        chain("D0", "D0 D1"),
+        chain("D7", "#if D0\nx\n#endif"),
+        nested("#define F(a) a\n", "F(", "1", ")"),
+        nested("#define F(a, b) a b\n", "F(", "1", ", 2)"),
+        nested("#define F(a) a\n", "F((", "1", "))"),
+        nested("#define X\n", "#ifdef X\n", "1\n", "#endif\n"),
+        nested("", "#if 1\n", "1\n", "#else\n2\n#endif\n"),
+        // All ignored, and left open at the end.
+        nested("#ifdef NOPE\n", "#if 1\n", "x\n", "#endif\n"),
+        nested("#if 0\n", "#elif 0\n", "#else\nx\n", "#endif\n"),
+    ];
+    std::thread::Builder::new()
+        .stack_size(512 * 1024)
+        .spawn(move || {
+            for src in &sources {
+                let ours = rs_snapshot(src.as_bytes());
+                assert!(ours == c_snapshot(src.as_bytes()), "{}", &src[..40]);
+            }
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+/// #6500: `#if` on a define that names itself, which C followed until the
+/// stack overflowed, has no value on both sides.
+#[test]
+fn if_define_cycle_test() {
+    for src in [
+        "#define A A\n#if A\nx",
+        "#define A B\n#define B A\n#if A == 1\nx",
+        "#define A B\n#define B C\n#define C B\n#if 1 == A\nx",
+    ] {
+        let ours = rs_snapshot(src.as_bytes());
+        assert!(ours.errors.is_some(), "{src:?}");
+        assert_eq!(ours, c_snapshot(src.as_bytes()), "{src:?}");
     }
 }
 

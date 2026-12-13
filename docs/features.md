@@ -3542,6 +3542,11 @@ area.
   included again inside its own `#include`. An empty included file adds
   nothing; it was reported as "Could not open file". *All*, pending merge.
   Issue [#6524](https://github.com/obs-rust/obs-studio/issues/6524).
+- An effect, shader or theme file with very deep nesting no longer crashes
+  OBS with a stack overflow: long chains of `#define`, macro calls inside
+  macro arguments, and nested `#if` blocks. `#if` also finds the value of a
+  name through more than 32 defines. *All*, pending merge.
+  Issue [#6500](https://github.com/obs-rust/obs-studio/issues/6500).
 - `decompress_422()`, exported for plugins, now reads and writes only the
   rows of packed 4:2:2 (UYVY or YUY2) it is given. It read and wrote
   twice each row, so the last rows of a frame ran past the caller's

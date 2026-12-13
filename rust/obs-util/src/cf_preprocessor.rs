@@ -9,15 +9,15 @@
 //! way the tokenizer port models them; the shim turns them back into the C
 //! pointers the effect parser and the shader parser walk.
 //!
-//! Intentional differences, all in reads C leaves undefined:
+//! The walk over defines, macro arguments and conditional blocks keeps its
+//! state on the heap ([`Walk`], [`Block`]), so the nesting depth of a source
+//! is bounded by memory, not by the thread's stack (#6500). Only `#include`
+//! recurses, and each of its levels needs a file of its own (#6524).
 //!
-//! - A cycle of define values (`#define A B`, `#define B A`) makes C recurse
-//!   until its stack overflows; the port stops after 32 levels and reads the
-//!   condition as false.
-//! - C reads the first byte of a token's text even when the token is the
-//!   end-of-stream marker with a null string; the port reads NUL there and
-//!   never dereferences the marker, which C itself only reaches through
-//!   `next_token`'s space/tab loop.
+//! Intentional difference, in a read C leaves undefined: C reads the first
+//! byte of a token's text even when the token is the end-of-stream marker
+//! with a null string; the port reads NUL there and never dereferences the
+//! marker, which C itself only reaches through `next_token`'s space/tab loop.
 
 use crate::cf_tokenizer::{CfLexed, CfTokenType, cf_lex};
 use crate::lexer::str_offset_in;
@@ -270,18 +270,90 @@ impl MacroParam {
     }
 }
 
-/// `struct macro_params`.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-struct MacroParams {
-    params: Vec<MacroParam>,
+/// What a [`Walk`] does next. The variants are the points a call of C's
+/// recursive functions can be at while a nested expansion runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Phase {
+    /// `cf_preprocess_unwrap_param`: copy the tokens of a saved argument.
+    Param,
+    /// `cf_preprocess_save_macro_params`: read the `(` of a macro use.
+    Args,
+    /// Start the next argument.
+    ArgBegin,
+    /// `cf_preprocess_save_macro_param`: collect the argument's tokens.
+    Arg,
+    /// Read the `,` or `)` after the argument.
+    ArgEnd,
+    /// `cf_preprocess_unwrap_define`: expand the define's body.
+    Value,
 }
 
-impl MacroParams {
-    fn get(&self, lexers: &Lexers, name: &[u8]) -> Option<&MacroParam> {
-        self.params
+/// One define or macro argument being expanded.
+struct Walk {
+    phase: Phase,
+    /// The walk whose `body` named this define or argument, or `None` for
+    /// the tokens [`Preprocessor::addtoken`] was called on.
+    at: Option<usize>,
+    /// The walk whose `arg` gets the tokens, or `None` for the output.
+    dst: Option<usize>,
+    /// The walk whose `params` apply to the tokens at `at`.
+    outer_params: Option<usize>,
+    base: Tok,
+    /// The argument's tokens ([`Phase::Param`]) or the define's.
+    body: Cursor,
+    /// The define, unless this is an argument.
+    def_index: usize,
+    /// The saved arguments of this macro use.
+    params: Vec<MacroParam>,
+    /// The argument being collected, and the number of those started.
+    arg: MacroParam,
+    count: usize,
+    brace_count: usize,
+}
+
+/// The expansion of one token: the cursor and output it was called with, and
+/// the walks in progress, innermost last. A walk only refers to walks before
+/// it, so the indices stay valid.
+struct Walker<'a> {
+    cursor: &'a mut Cursor,
+    out: &'a mut Vec<Tok>,
+    walks: Vec<Walk>,
+}
+
+impl Walker<'_> {
+    fn cursor(&mut self, at: Option<usize>) -> &mut Cursor {
+        match at {
+            Some(index) => &mut self.walks[index].body,
+            None => self.cursor,
+        }
+    }
+
+    fn dst(&mut self, dst: Option<usize>) -> &mut Vec<Tok> {
+        match dst {
+            Some(index) => &mut self.walks[index].arg.tokens,
+            None => self.out,
+        }
+    }
+
+    /// The saved argument `name` refers to inside the walk at `params`.
+    fn param(&self, lexers: &Lexers, params: Option<usize>, name: &[u8]) -> Option<&MacroParam> {
+        self.walks[params?]
+            .params
             .iter()
             .find(|param| lexers.text(param.name) == name)
     }
+}
+
+/// An open `#if`/`#ifdef`/`#ifndef` block.
+struct Block {
+    /// The condition of the last `#if`/`#ifdef`/`#ifndef`/`#elif`.
+    is_true: bool,
+    /// `ignore_state` outside the block.
+    outer_ignore: bool,
+    /// The block is in its last branch: an `#else`, or an `#elif` after the
+    /// branch that was taken. The next closing directive ends the block,
+    /// whichever it is.
+    last_branch: bool,
 }
 
 impl Preprocessor {
@@ -324,7 +396,7 @@ impl Preprocessor {
             None => return false,
         };
         let mut cursor = Cursor::new(tokens);
-        self.preprocess_tokens(lexers, files, false, &mut cursor);
+        self.preprocess_tokens(lexers, files, &mut cursor);
         self.tokens.push(cursor.current());
         !unexpected_eof
     }
@@ -554,7 +626,7 @@ impl Preprocessor {
     ) {
         self.including.push(path);
         let mut cursor = Cursor::new(tokens_of_lexer(lexers, index));
-        self.preprocess_tokens(lexers, files, false, &mut cursor);
+        self.preprocess_tokens(lexers, files, &mut cursor);
         self.including.pop();
     }
 
@@ -696,42 +768,62 @@ impl Preprocessor {
         cursor.skip();
     }
 
-    /// `cf_preprocess_subblock`: preprocess the block after an
-    /// `#ifdef`/`#ifndef`/`#if`/`#else`/`#elif`, ignoring it when `ignore`.
-    fn preprocess_subblock(
-        &mut self,
-        lexers: &mut Lexers,
-        files: &mut dyn IncludeFiles,
-        ignore: bool,
-        cursor: &mut Cursor,
-    ) -> bool {
+    /// `cf_preprocess_subblock` up to its `cf_preprocess_tokens`: step into
+    /// the branch after an `#ifdef`/`#ifndef`/`#if`/`#else`/`#elif`,
+    /// ignoring it when `ignore`. Closes the block when the source ends here,
+    /// without an error for this block, as C does.
+    fn start_branch(&mut self, blocks: &mut Vec<Block>, ignore: bool, cursor: &mut Cursor) {
         if !self.next_token(cursor, true) {
-            return false;
+            blocks.pop();
+            return;
         }
-
-        if !self.ignore_state {
-            self.ignore_state = ignore;
-            self.preprocess_tokens(lexers, files, true, cursor);
-            self.ignore_state = false;
-        } else {
-            self.preprocess_tokens(lexers, files, true, cursor);
-        }
-
-        let eof = cursor.current().ty == CfTokenType::None;
-        if eof {
-            let token = cursor.current();
-            self.error_unexpected_endif_eof(lexers, token);
-        }
-        !eof
+        self.ignore_state |= ignore;
     }
 
-    /// `cf_preprocess_if`, including the `#elif` recursion.
-    fn preprocess_if(
+    /// The first branch of an `#if`/`#ifdef`/`#ifndef`.
+    fn open_block(&mut self, blocks: &mut Vec<Block>, is_true: bool, cursor: &mut Cursor) {
+        blocks.push(Block {
+            is_true,
+            outer_ignore: self.ignore_state,
+            last_branch: false,
+        });
+        self.start_branch(blocks, !is_true, cursor);
+    }
+
+    /// The `#else`, `#elif` or `#endif` that ends the branch of the innermost
+    /// block: what `cf_preprocess_if` and `cf_preprocess_ifdef` do after
+    /// `cf_preprocess_subblock` returns.
+    fn end_branch(
         &mut self,
-        lexers: &mut Lexers,
-        files: &mut dyn IncludeFiles,
+        lexers: &Lexers,
+        blocks: &mut Vec<Block>,
+        keyword: &[u8],
         cursor: &mut Cursor,
     ) {
+        let Some(block) = blocks.last_mut() else {
+            return;
+        };
+        self.ignore_state = block.outer_ignore;
+
+        if block.last_branch || keyword == b"endif" {
+            blocks.pop();
+            cursor.skip();
+        } else if keyword == b"else" || block.is_true {
+            block.last_branch = true;
+            let ignore = block.is_true;
+            self.start_branch(blocks, ignore, cursor);
+        } else if let Some(is_true) = self.if_condition(lexers, cursor) {
+            block.is_true = is_true;
+            self.start_branch(blocks, !is_true, cursor);
+        } else {
+            // C leaves the block at an `#elif` it cannot read.
+            blocks.pop();
+        }
+    }
+
+    /// The condition of `cf_preprocess_if`, for an `#if` or an `#elif`.
+    /// `None` after an error, with the cursor at the end of the line.
+    fn if_condition(&mut self, lexers: &Lexers, cursor: &mut Cursor) -> Option<bool> {
         let mut value_a = 0i32;
         let mut value_b = 0i32;
 
@@ -740,7 +832,7 @@ impl Preprocessor {
             let token = cursor.current();
             self.error_expecting(lexers, token, b"identifier or number");
             self.go_to_newline(lexers, cursor);
-            return;
+            return None;
         }
         self.next_token(cursor, true);
         let is_true;
@@ -752,7 +844,7 @@ impl Preprocessor {
                 let token = cursor.current();
                 self.error_expecting(lexers, token, b"comparator");
                 self.go_to_newline(lexers, cursor);
-                return;
+                return None;
             }
             let mut comparator: Vec<u8> = lexers.text(cursor.current()).to_vec();
             cursor.advance();
@@ -766,7 +858,7 @@ impl Preprocessor {
                 let token = cursor.current();
                 self.error_expecting(lexers, token, b"identifier or number");
                 self.go_to_newline(lexers, cursor);
-                return;
+                return None;
             }
 
             is_true = match comparator.as_slice() {
@@ -780,74 +872,31 @@ impl Preprocessor {
                     let token = cursor.current();
                     self.error_expecting(lexers, token, b"comparator");
                     self.go_to_newline(lexers, cursor);
-                    return;
+                    return None;
                 }
             };
         }
 
-        if !self.preprocess_subblock(lexers, files, !is_true, cursor) {
-            return;
-        }
-
-        let keyword = lexers.text(cursor.current()).to_vec();
-        if keyword == b"else" {
-            if !self.preprocess_subblock(lexers, files, is_true, cursor) {
-                return;
-            }
-        } else if keyword == b"elif" {
-            if is_true {
-                if !self.preprocess_subblock(lexers, files, is_true, cursor) {
-                    return;
-                }
-            } else {
-                self.preprocess_if(lexers, files, cursor);
-                return;
-            }
-        }
-
-        cursor.skip();
+        Some(is_true)
     }
 
-    /// `cf_preprocess_ifdef`.
-    fn preprocess_ifdef(
+    /// The condition of `cf_preprocess_ifdef`. `None` after an error.
+    fn ifdef_condition(
         &mut self,
-        lexers: &mut Lexers,
-        files: &mut dyn IncludeFiles,
+        lexers: &Lexers,
         ifnot: bool,
         cursor: &mut Cursor,
-    ) {
+    ) -> Option<bool> {
         self.next_token(cursor, true);
         if cursor.current().ty != CfTokenType::Name {
             let token = cursor.current();
             self.error_expecting(lexers, token, b"identifier");
             self.go_to_newline(lexers, cursor);
-            return;
+            return None;
         }
 
-        let name = lexers.text(cursor.current()).to_vec();
-        let is_true = self.get_def(lexers, &name).is_none() == ifnot;
-
-        if !self.preprocess_subblock(lexers, files, !is_true, cursor) {
-            return;
-        }
-
-        let keyword = lexers.text(cursor.current()).to_vec();
-        if keyword == b"else" {
-            if !self.preprocess_subblock(lexers, files, is_true, cursor) {
-                return;
-            }
-        } else if keyword == b"elif" {
-            if is_true {
-                if !self.preprocess_subblock(lexers, files, is_true, cursor) {
-                    return;
-                }
-            } else {
-                self.preprocess_if(lexers, files, cursor);
-                return;
-            }
-        }
-
-        cursor.skip();
+        let name = lexers.text(cursor.current());
+        Some(self.get_def(lexers, name).is_none() == ifnot)
     }
 
     fn retreat(&self, cursor: &mut Cursor) {
@@ -855,26 +904,23 @@ impl Preprocessor {
     }
 
     /// `cf_preprocess_get_def_value`: the integer value of a name or number,
-    /// following a define through further defines.
-    fn def_value(&self, lexers: &Lexers, name: &[u8], depth: usize) -> Option<i32> {
-        let def = self.get_def(lexers, name)?;
-        if def.is_macro {
-            return None;
-        }
-        for token in &def.tokens {
-            if token.ty == CfTokenType::SpaceTab {
-                continue;
+    /// following a define through further defines. A chain visits each
+    /// define once, so one longer than the list is a cycle: no value.
+    fn def_value<'a>(&'a self, lexers: &'a Lexers, mut name: &'a [u8]) -> Option<i32> {
+        for _ in 0..self.defines.len() {
+            let def = self.get_def(lexers, name)?;
+            if def.is_macro {
+                return None;
             }
-            if token.ty == CfTokenType::Num {
-                return parse_c_int(lexers.text(*token));
+            let token = *def
+                .tokens
+                .iter()
+                .find(|token| token.ty != CfTokenType::SpaceTab)?;
+            match token.ty {
+                CfTokenType::Num => return parse_c_int(lexers.text(token)),
+                CfTokenType::Name => name = lexers.text(token),
+                _ => return None,
             }
-            if token.ty == CfTokenType::Name {
-                if depth >= 32 {
-                    return None;
-                }
-                return self.def_value(lexers, lexers.text(*token), depth + 1);
-            }
-            return None;
         }
         None
     }
@@ -882,7 +928,7 @@ impl Preprocessor {
     /// The `(type == NAME && value) || (type == NUM && sscanf("%i"))` test.
     fn if_value(&self, lexers: &Lexers, token: Tok, value: &mut i32) -> bool {
         if token.ty == CfTokenType::Name
-            && let Some(found) = self.def_value(lexers, lexers.text(token), 0)
+            && let Some(found) = self.def_value(lexers, lexers.text(token))
         {
             *value = found;
             return true;
@@ -896,25 +942,31 @@ impl Preprocessor {
         false
     }
 
-    /// `cf_preprocessor`: dispatch one directive. Returns `false` at a
-    /// block-closing directive, which ends the enclosing block.
+    /// `cf_preprocessor`: dispatch one directive.
     fn preprocessor(
         &mut self,
         lexers: &mut Lexers,
         files: &mut dyn IncludeFiles,
-        if_block: bool,
+        blocks: &mut Vec<Block>,
         cursor: &mut Cursor,
-    ) -> bool {
+    ) {
         let name = lexers.text(cursor.current()).to_vec();
         match name.as_slice() {
             b"include" => self.preprocess_include(lexers, files, cursor),
             b"define" => self.preprocess_define(lexers, cursor),
             b"undef" => self.preprocess_undef(lexers, cursor),
-            b"ifdef" => self.preprocess_ifdef(lexers, files, false, cursor),
-            b"ifndef" => self.preprocess_ifdef(lexers, files, true, cursor),
-            b"if" => self.preprocess_if(lexers, files, cursor),
+            b"ifdef" | b"ifndef" => {
+                if let Some(is_true) = self.ifdef_condition(lexers, name == b"ifndef", cursor) {
+                    self.open_block(blocks, is_true, cursor);
+                }
+            }
+            b"if" => {
+                if let Some(is_true) = self.if_condition(lexers, cursor) {
+                    self.open_block(blocks, is_true, cursor);
+                }
+            }
             b"else" | b"elif" | b"endif" => {
-                if !if_block {
+                if blocks.is_empty() {
                     let token = cursor.current();
                     let message = [Some(name.as_slice()), None, None];
                     self.diagnostic(
@@ -925,9 +977,9 @@ impl Preprocessor {
                         message,
                     );
                     cursor.advance();
-                    return true;
+                } else {
+                    self.end_branch(lexers, blocks, &name, cursor);
                 }
-                return false;
             }
             _ => {
                 let ty = cursor.current().ty;
@@ -936,107 +988,193 @@ impl Preprocessor {
                 }
             }
         }
-        true
     }
 
-    /// `cf_preprocess_save_macro_param`: collect one argument's tokens,
-    /// keeping nested calls whole (`MACRO(f(1, 2), 3)` stops at the outer
-    /// comma).
-    fn save_macro_param(
-        &mut self,
-        lexers: &mut Lexers,
-        cursor: &mut Cursor,
-        param: &mut MacroParam,
-        base: Tok,
-        params: Option<&MacroParams>,
-    ) {
-        let mut brace_count = 0i32;
-        push_space_base(&mut param.tokens, base);
-
-        while cursor.current().ty != CfTokenType::None {
-            match lexers.first_byte(cursor.current()) {
-                b'(' => brace_count += 1,
-                b')' => {
-                    if brace_count > 0 {
-                        brace_count -= 1;
-                    } else {
-                        break;
-                    }
-                }
-                b',' if brace_count == 0 => break,
-                _ => {}
-            }
-            self.addtoken(lexers, &mut param.tokens, cursor, Some(base), params);
-        }
-
-        if cursor.current().ty == CfTokenType::None {
-            let token = cursor.current();
-            self.error_unexpected_eof(lexers, token);
-        }
-
-        push_space_base(&mut param.tokens, base);
-        push_end(&mut param.tokens);
-    }
-
-    /// `param_is_whitespace`.
-    fn param_is_whitespace(&self, param: &MacroParam) -> bool {
-        param.tokens.iter().all(|token| {
-            matches!(
-                token.ty,
-                CfTokenType::None | CfTokenType::SpaceTab | CfTokenType::Newline
-            )
-        })
-    }
-
-    /// `cf_preprocess_save_macro_params`: read the arguments of a macro use.
-    fn save_macro_params(
-        &mut self,
-        lexers: &mut Lexers,
-        cursor: &mut Cursor,
-        def_index: usize,
-        base: Tok,
-        params: Option<&MacroParams>,
-        dst: &mut MacroParams,
-    ) {
-        self.next_token(cursor, false);
-        if cursor.current().ty != CfTokenType::Other || lexers.first_byte(cursor.current()) != b'('
-        {
-            let token = cursor.current();
-            self.error_expecting(lexers, token, b"'('");
+    /// `cf_preprocess_addtoken`: copy one token to the output, expanding a
+    /// define in its place.
+    fn addtoken(&mut self, lexers: &Lexers, out: &mut Vec<Tok>, cursor: &mut Cursor) {
+        if self.ignore_state {
+            cursor.advance();
             return;
         }
 
-        let param_count = self.defines[def_index].params.len();
-        let mut count = 0usize;
-        loop {
-            let mut param = MacroParam::new();
-            cursor.advance();
-            count += 1;
+        let base = cursor.current();
+        let mut walker = Walker {
+            cursor,
+            out,
+            walks: Vec::new(),
+        };
+        self.walk_token(lexers, &mut walker, None, None, base, None);
+        while !walker.walks.is_empty() {
+            self.walk_step(lexers, &mut walker);
+        }
+    }
 
-            self.save_macro_param(lexers, cursor, &mut param, base, params);
-            let token = cursor.current();
-            let byte = lexers.first_byte(token);
-            if token.ty != CfTokenType::Other || (byte != b',' && byte != b')') {
-                self.error_expecting(lexers, token, b"',' or ')'");
+    /// `cf_preprocess_addtoken` inside an expansion: copy the token at `at`
+    /// to `dst`, or start the walk over the argument or define it names.
+    fn walk_token(
+        &mut self,
+        lexers: &Lexers,
+        walker: &mut Walker<'_>,
+        at: Option<usize>,
+        dst: Option<usize>,
+        base: Tok,
+        params: Option<usize>,
+    ) {
+        let token = walker.cursor(at).current();
+        if token.ty == CfTokenType::Name {
+            let name = lexers.text(token);
+            let mut walk = Walk {
+                phase: Phase::Param,
+                at,
+                dst,
+                outer_params: params,
+                base,
+                body: Cursor::new(Vec::new()),
+                def_index: 0,
+                params: Vec::new(),
+                arg: MacroParam::new(),
+                count: 0,
+                brace_count: 0,
+            };
+            if let Some(param) = walker.param(lexers, params, name) {
+                walk.body = Cursor::new(param.tokens.clone());
+                walker.walks.push(walk);
                 return;
             }
-
-            if self.param_is_whitespace(&param) && count == 1 && param_count == 0 && byte == b')' {
-                break;
-            }
-
-            if count <= param_count {
-                param.name = self.defines[def_index].params[count - 1];
-                dst.params.push(param);
-            }
-
-            if byte == b')' {
-                break;
+            if let Some(def_index) = self.get_def_index(lexers, name)
+                && !self.expanding.contains(&def_index)
+            {
+                let def = &self.defines[def_index];
+                walk.body = Cursor::new(def.tokens.clone());
+                walk.def_index = def_index;
+                if def.is_macro {
+                    walk.phase = Phase::Args;
+                } else {
+                    self.start_value(&mut walk);
+                }
+                walker.walks.push(walk);
+                return;
             }
         }
 
-        if count != param_count {
-            let token = cursor.current();
+        walker.dst(dst).push(token);
+        walker.cursor(at).advance();
+    }
+
+    /// The arguments were saved in the caller's context, so a name stays
+    /// expandable in its own arguments; only the value is walked with the
+    /// define marked as being expanded.
+    fn start_value(&mut self, walk: &mut Walk) {
+        walk.phase = Phase::Value;
+        self.expanding.push(walk.def_index);
+    }
+
+    /// One step of the innermost walk.
+    fn walk_step(&mut self, lexers: &Lexers, walker: &mut Walker<'_>) {
+        let top = walker.walks.len() - 1;
+        let walk = &mut walker.walks[top];
+        let (at, base) = (walk.at, walk.base);
+        match walk.phase {
+            Phase::Param | Phase::Value => {
+                let value = walk.phase == Phase::Value;
+                if walk.body.current().ty != CfTokenType::None {
+                    let dst = walk.dst;
+                    self.walk_token(lexers, walker, Some(top), dst, base, value.then_some(top));
+                    return;
+                }
+                if value {
+                    self.expanding.pop();
+                }
+                walker.walks.pop();
+                walker.cursor(at).skip();
+            }
+            Phase::Args => {
+                let cursor = walker.cursor(at);
+                self.next_token(cursor, false);
+                let token = cursor.current();
+                if token.ty != CfTokenType::Other || lexers.first_byte(token) != b'(' {
+                    self.error_expecting(lexers, token, b"'('");
+                    self.start_value(&mut walker.walks[top]);
+                    return;
+                }
+                walker.walks[top].phase = Phase::ArgBegin;
+            }
+            Phase::ArgBegin => {
+                walk.arg = MacroParam::new();
+                push_space_base(&mut walk.arg.tokens, base);
+                walk.count += 1;
+                walk.brace_count = 0;
+                walk.phase = Phase::Arg;
+                walker.cursor(at).advance();
+            }
+            Phase::Arg => self.walk_arg(lexers, walker, top),
+            Phase::ArgEnd => self.walk_arg_end(lexers, walker, top),
+        }
+    }
+
+    /// `cf_preprocess_save_macro_param`: collect one token of an argument,
+    /// keeping nested calls whole (`MACRO(f(1, 2), 3)` stops at the outer
+    /// comma).
+    fn walk_arg(&mut self, lexers: &Lexers, walker: &mut Walker<'_>, top: usize) {
+        let at = walker.walks[top].at;
+        let token = walker.cursor(at).current();
+        let walk = &mut walker.walks[top];
+        let ends = match lexers.first_byte(token) {
+            _ if token.ty == CfTokenType::None => true,
+            b')' | b',' if walk.brace_count == 0 => true,
+            b'(' => {
+                walk.brace_count += 1;
+                false
+            }
+            b')' => {
+                walk.brace_count -= 1;
+                false
+            }
+            _ => false,
+        };
+        if ends {
+            walk.phase = Phase::ArgEnd;
+            return;
+        }
+        let (base, params) = (walk.base, walk.outer_params);
+        self.walk_token(lexers, walker, at, Some(top), base, params);
+    }
+
+    /// The end of an argument in `cf_preprocess_save_macro_params`: the next
+    /// argument follows, or the define's value.
+    fn walk_arg_end(&mut self, lexers: &Lexers, walker: &mut Walker<'_>, top: usize) {
+        let at = walker.walks[top].at;
+        let token = walker.cursor(at).current();
+        let walk = &mut walker.walks[top];
+        if token.ty == CfTokenType::None {
+            self.error_unexpected_eof(lexers, token);
+        }
+        push_space_base(&mut walk.arg.tokens, walk.base);
+        push_end(&mut walk.arg.tokens);
+
+        let byte = lexers.first_byte(token);
+        if token.ty != CfTokenType::Other || (byte != b',' && byte != b')') {
+            self.error_expecting(lexers, token, b"',' or ')'");
+            self.start_value(walk);
+            return;
+        }
+
+        let names = &self.defines[walk.def_index].params;
+        let param_count = names.len();
+        if let Some(&name) = names.get(walk.count - 1) {
+            walk.arg.name = name;
+            walk.params
+                .push(core::mem::replace(&mut walk.arg, MacroParam::new()));
+        }
+        if byte == b',' {
+            walk.phase = Phase::ArgBegin;
+            return;
+        }
+
+        // C counts the empty argument of `F()` too, so a macro without
+        // parameters always has this error.
+        if walk.count != param_count {
             self.error(
                 lexers,
                 token,
@@ -1044,97 +1182,20 @@ impl Preprocessor {
                 [None; 3],
             );
         }
+        self.start_value(walk);
     }
 
-    /// `cf_preprocess_unwrap_param`: substitute a saved argument.
-    fn unwrap_param(
-        &mut self,
-        lexers: &mut Lexers,
-        dst: &mut Vec<Tok>,
-        cursor: &mut Cursor,
-        base: Tok,
-        param: &MacroParam,
-    ) {
-        let mut param_tokens = Cursor::new(param.tokens.clone());
-        while param_tokens.current().ty != CfTokenType::None {
-            self.addtoken(lexers, dst, &mut param_tokens, Some(base), None);
-        }
-        cursor.skip();
-    }
-
-    /// `cf_preprocess_unwrap_define`: expand a define's body.
-    fn unwrap_define(
-        &mut self,
-        lexers: &mut Lexers,
-        dst: &mut Vec<Tok>,
-        cursor: &mut Cursor,
-        base: Tok,
-        def_index: usize,
-        params: Option<&MacroParams>,
-    ) {
-        let mut new_params = MacroParams::default();
-        if self.defines[def_index].is_macro {
-            self.save_macro_params(lexers, cursor, def_index, base, params, &mut new_params);
-        }
-
-        // The arguments above were saved in the caller's context, so a name
-        // stays expandable in its own arguments; only the value is walked
-        // with this define marked as being expanded.
-        self.expanding.push(def_index);
-        let mut body = Cursor::new(self.defines[def_index].tokens.clone());
-        while body.current().ty != CfTokenType::None {
-            self.addtoken(lexers, dst, &mut body, Some(base), Some(&new_params));
-        }
-        self.expanding.pop();
-
-        cursor.skip();
-    }
-
-    /// `cf_preprocess_addtoken`: copy one token to the output, expanding a
-    /// macro argument or a define in its place.
-    fn addtoken(
-        &mut self,
-        lexers: &mut Lexers,
-        dst: &mut Vec<Tok>,
-        cursor: &mut Cursor,
-        base: Option<Tok>,
-        params: Option<&MacroParams>,
-    ) {
-        if self.ignore_state {
-            cursor.advance();
-            return;
-        }
-
-        let base = base.unwrap_or_else(|| cursor.current());
-
-        if cursor.current().ty == CfTokenType::Name {
-            let name = lexers.text(cursor.current()).to_vec();
-            if let Some(param) = params.and_then(|params| params.get(lexers, &name)).cloned() {
-                self.unwrap_param(lexers, dst, cursor, base, &param);
-                return;
-            }
-            if let Some(def_index) = self.get_def_index(lexers, &name)
-                && !self.expanding.contains(&def_index)
-            {
-                self.unwrap_define(lexers, dst, cursor, base, def_index, params);
-                return;
-            }
-        }
-
-        dst.push(cursor.current());
-        cursor.advance();
-    }
-
-    /// `cf_preprocess_tokens`: the main walk.
+    /// `cf_preprocess_tokens`: the main walk. The open conditional blocks are
+    /// a list, where upstream C calls itself for the branch of each one.
     fn preprocess_tokens(
         &mut self,
         lexers: &mut Lexers,
         files: &mut dyn IncludeFiles,
-        if_block: bool,
         cursor: &mut Cursor,
     ) {
+        let mut blocks: Vec<Block> = Vec::new();
         let mut newline = true;
-        let mut preprocessor_line = if_block;
+        let mut preprocessor_line = false;
 
         while cursor.current().ty != CfTokenType::None {
             if cursor.current().ty != CfTokenType::SpaceTab
@@ -1151,9 +1212,7 @@ impl Preprocessor {
                 if newline && lexers.first_byte(cursor.current()) == b'#' {
                     self.next_token(cursor, true);
                     preprocessor_line = true;
-                    if !self.preprocessor(lexers, files, if_block, cursor) {
-                        break;
-                    }
+                    self.preprocessor(lexers, files, &mut blocks, cursor);
                     continue;
                 }
 
@@ -1168,12 +1227,16 @@ impl Preprocessor {
             }
 
             let mut output = core::mem::take(&mut self.tokens);
-            self.addtoken(lexers, &mut output, cursor, None, None);
+            self.addtoken(lexers, &mut output, cursor);
             self.tokens = output;
         }
 
-        // C leaves the cursor on the terminator; nothing else to do.
-        let _ = (lexers, files);
+        // The source ended inside these blocks, innermost first.
+        while let Some(block) = blocks.pop() {
+            let token = cursor.current();
+            self.error_unexpected_endif_eof(lexers, token);
+            self.ignore_state = block.outer_ignore;
+        }
     }
 }
 
