@@ -346,3 +346,6 @@
 
 /* obs-video-init.c */
 #include "obs-video-init.h"
+
+/* obs-video-free.c */
+#include "obs-video-free.h"
