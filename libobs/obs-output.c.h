@@ -1076,22 +1076,37 @@ static bool reconnect_wait_capture_end(struct obs_output *output)
 	return true;
 }
 
+/* reconnect_thread_active is set by output_reconnect() before it creates the
+ * thread, not by the thread: a stop that came in between found it clear and
+ * skipped the join (#6503). */
 static void *reconnect_thread(void *param)
 {
 	struct obs_output *output = param;
-
-	output->reconnect_thread_active = true;
+	bool stopped;
 
 	if (os_event_timedwait(output->reconnect_stop_event, output->reconnect_retry_cur_msec) == ETIMEDOUT &&
 	    reconnect_wait_capture_end(output))
 		obs_output_actual_start(output);
 
-	if (os_event_try(output->reconnect_stop_event) == EAGAIN)
-		pthread_detach(output->reconnect_thread);
-	else
+	stopped = os_event_try(output->reconnect_stop_event) != EAGAIN;
+	if (stopped)
 		os_atomic_set_bool(&output->reconnecting, false);
 
-	output->reconnect_thread_active = false;
+	/* A failed attempt (an output whose connect thread signals the
+	 * disconnect before its start returns) may already have started the
+	 * next reconnect thread: output->reconnect_thread names that one now,
+	 * and reconnect_thread_active is its flag, which a stop needs to join
+	 * it. Clear the flag only while this is still the current thread
+	 * (#6503). */
+	if (pthread_equal(output->reconnect_thread, pthread_self()))
+		output->reconnect_thread_active = false;
+
+	/* Detach this thread itself, never output->reconnect_thread, which may
+	 * name the next one (#6503); a stop joins it instead. Last, so a stop
+	 * that comes after the flag is cleared finds nothing to join, and
+	 * nothing below touches the output. */
+	if (!stopped)
+		pthread_detach(pthread_self());
 	return NULL;
 }
 
@@ -1133,9 +1148,12 @@ static void output_reconnect(struct obs_output *output, bool was_reconnecting)
 	output->reconnect_retries++;
 
 	output->stop_code = OBS_OUTPUT_DISCONNECTED;
+	/* Before the thread exists, so a stop from now on joins it (#6503). */
+	output->reconnect_thread_active = true;
 	ret = pthread_create(&output->reconnect_thread, NULL, &reconnect_thread, output);
 	if (ret != 0) {
 		blog(LOG_WARNING, "Failed to create reconnect thread");
+		output->reconnect_thread_active = false;
 		os_atomic_set_bool(&output->reconnecting, false);
 	} else {
 		blog(LOG_INFO, "Output '%s': Reconnecting in %.02f seconds..", output->context.name,

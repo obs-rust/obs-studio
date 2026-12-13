@@ -2199,6 +2199,13 @@ area.
   reconnect thread still waited, and that thread then restarted the freed
   output, which could crash OBS. *All*, pending merge. Issue
   [#6503](https://github.com/obs-rust/obs-studio/issues/6503).
+- Stopping an output whose reconnect attempt is still running, after an
+  attempt that failed at once (a stream server that refuses the
+  connection), now waits for that attempt. Before, the failed attempt's
+  thread let go of the next one, so the stop returned while it still ran
+  on the output, and removing the output then could crash OBS. *All*,
+  pending merge. Issue
+  [#6503](https://github.com/obs-rust/obs-studio/issues/6503).
 - An encoder error while an output is being stopped (a hardware encoder
   that fails just as you stop recording or streaming) no longer runs the
   output's stop twice at the same time. Before, both stops freed the same
