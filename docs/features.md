@@ -3085,6 +3085,12 @@ area.
   frame's contents alone instead of writing past its end.
   *All*, pending merge. Issue
   [#6506](https://github.com/obs-rust/obs-studio/issues/6506).
+- **Cube textures that cannot have mipmaps.** A plugin that creates a cube
+  texture with initial data, a size that is not a power of two and several
+  mip levels no longer makes the graphics backend read past the ends of its
+  smaller mip images: the texture is cut to one level as before, and the
+  data laid out for the other levels is dropped. *All*, pending merge. Issue
+  [#6498](https://github.com/obs-rust/obs-studio/issues/6498).
 - **Signal handlers restart interrupted calls.** The frontend's POSIX
   signal handlers install with `SA_RESTART`, so a handled signal (for
   example a child exiting) no longer makes an in-progress file or socket

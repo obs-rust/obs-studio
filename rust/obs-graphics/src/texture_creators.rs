@@ -30,7 +30,13 @@ pub fn create<D: Copy, H: Device<D>>(host: &mut H, mut request: Request<D>) -> O
     if plan.warning != MipWarning::Ok {
         host.warning(plan.warning);
     }
-    if request.cube && plan.warning == MipWarning::RenderTarget {
+    // The backends read a cube's data face by face, each face with every
+    // level the caller asked for, so after a cut to fewer levels faces 1-5
+    // would read face 0's smaller levels as whole faces (#6498).
+    if request.cube
+        && (plan.warning == MipWarning::RenderTarget
+            || (plan.warning == MipWarning::NotPow2 && plan.levels != request.levels))
+    {
         request.data = None;
     }
     request.flags = plan.flags;
