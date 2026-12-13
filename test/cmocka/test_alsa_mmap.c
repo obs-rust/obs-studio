@@ -1,6 +1,7 @@
 /* linux-alsa: Tier 2 cmocka tests for SND_PCM_ACCESS_MMAP_INTERLEAVED,
  * SND_PCM_ACCESS_MMAP_NONINTERLEAVED planar pass-through, fused S24_3LE
- * widening, and -EPIPE recovery (#6435).
+ * widening, and -EPIPE recovery (#6435); the restart of the device after an
+ * overrun (#6718) and the legacy_rw setting at create (#6719).
  *
  * Wraps snd_pcm_type (returning SND_PCM_TYPE_HW), snd_pcm_avail_update,
  * snd_pcm_mmap_begin, snd_pcm_mmap_commit, and obs_source_output_audio so
@@ -42,6 +43,16 @@ static bool test_planar_mode;
 static bool inject_epipe_once;
 static int epipe_recovered_count;
 
+/* With model_run_state the fake device gives frames only while it runs, as
+ * real hardware does: snd_pcm_recover() leaves it prepared, not running. */
+static bool model_run_state;
+static volatile bool running;
+static volatile long start_count;
+static bool fail_restart_once;
+
+static bool access_requested;
+static snd_pcm_access_t first_access;
+
 static uint8_t mmap_interleaved_s24[TEST_FRAMES * 2 * 3];
 static float mmap_planar_ch0[TEST_FRAMES];
 static float mmap_planar_ch1[TEST_FRAMES];
@@ -82,6 +93,10 @@ snd_pcm_type_t __wrap_snd_pcm_type(snd_pcm_t *pcm)
 int __real_snd_pcm_hw_params_set_access(snd_pcm_t *pcm, snd_pcm_hw_params_t *params, snd_pcm_access_t access);
 int __wrap_snd_pcm_hw_params_set_access(snd_pcm_t *pcm, snd_pcm_hw_params_t *params, snd_pcm_access_t access)
 {
+	if (!access_requested) {
+		access_requested = true;
+		first_access = access;
+	}
 	if (test_planar_mode && access == SND_PCM_ACCESS_MMAP_INTERLEAVED) {
 		return -EINVAL;
 	}
@@ -103,9 +118,39 @@ int __wrap_snd_pcm_hw_params_test_format(snd_pcm_t *pcm, snd_pcm_hw_params_t *pa
 	return __real_snd_pcm_hw_params_test_format(pcm, params, val);
 }
 
+snd_pcm_state_t __real_snd_pcm_state(snd_pcm_t *pcm);
+snd_pcm_state_t __wrap_snd_pcm_state(snd_pcm_t *pcm)
+{
+	if (!model_run_state)
+		return __real_snd_pcm_state(pcm);
+	return os_atomic_load_bool(&running) ? SND_PCM_STATE_RUNNING : SND_PCM_STATE_PREPARED;
+}
+
+int __real_snd_pcm_start(snd_pcm_t *pcm);
+int __wrap_snd_pcm_start(snd_pcm_t *pcm)
+{
+	if (!model_run_state)
+		return __real_snd_pcm_start(pcm);
+	if (os_atomic_inc_long(&start_count) == 2 && fail_restart_once)
+		return -EPIPE;
+	os_atomic_set_bool(&running, true);
+	return 0;
+}
+
+int __real_snd_pcm_wait(snd_pcm_t *pcm, int timeout);
+int __wrap_snd_pcm_wait(snd_pcm_t *pcm, int timeout)
+{
+	if (!model_run_state)
+		return __real_snd_pcm_wait(pcm, timeout);
+	os_sleep_ms(10);
+	return 0;
+}
+
 snd_pcm_sframes_t __wrap_snd_pcm_avail_update(snd_pcm_t *pcm)
 {
 	(void)pcm;
+	if (model_run_state && !os_atomic_load_bool(&running))
+		return 0;
 	if (inject_epipe_once) {
 		inject_epipe_once = false;
 		return -EPIPE;
@@ -119,6 +164,7 @@ int __wrap_snd_pcm_recover(snd_pcm_t *pcm, int err, int silent)
 	(void)silent;
 	if (err == -EPIPE) {
 		epipe_recovered_count++;
+		os_atomic_set_bool(&running, false);
 		return 0;
 	}
 	return err;
@@ -157,12 +203,17 @@ snd_pcm_sframes_t __wrap_snd_pcm_mmap_commit(snd_pcm_t *pcm, snd_pcm_uframes_t o
 	return (snd_pcm_sframes_t)frames;
 }
 
-static void run_capture_until_audio(void)
+static void run_capture(bool legacy_rw)
 {
+	access_requested = false;
+	os_atomic_set_bool(&running, false);
+	os_atomic_store_long(&start_count, 0);
+
 	obs_data_t *settings = obs_data_create();
 	obs_data_set_string(settings, "device_id", "__custom__");
 	obs_data_set_string(settings, "custom_pcm", "null");
 	obs_data_set_int(settings, "rate", 48000);
+	obs_data_set_bool(settings, "legacy_rw", legacy_rw);
 
 	void *ctx = alsa_input_capture.create(settings, (obs_source_t *)0x1);
 	assert_non_null(ctx);
@@ -173,6 +224,11 @@ static void run_capture_until_audio(void)
 
 	alsa_input_capture.destroy(ctx);
 	obs_data_release(settings);
+}
+
+static void run_capture_until_audio(void)
+{
+	run_capture(false);
 }
 
 static void test_mmap_interleaved_s24_3le_and_epipe_recovery(void **state)
@@ -231,11 +287,68 @@ static void test_mmap_noninterleaved_planar_passthrough(void **state)
 	}
 }
 
+static void run_overrun(bool fail_restart)
+{
+	test_planar_mode = false;
+	inject_epipe_once = true;
+	epipe_recovered_count = 0;
+	fail_restart_once = fail_restart;
+	model_run_state = true;
+	os_atomic_set_bool(&got_audio, false);
+
+	run_capture_until_audio();
+
+	model_run_state = false;
+	fail_restart_once = false;
+}
+
+/* #6718: the overrun comes before the first frames, so every frame that
+ * reaches OBS is from after the recovery. */
+static void test_mmap_starts_again_after_an_overrun(void **state)
+{
+	(void)state;
+	run_overrun(false);
+
+	assert_int_equal(epipe_recovered_count, 1);
+	assert_true(os_atomic_load_bool(&got_audio));
+	assert_int_equal(os_atomic_load_long(&start_count), 2);
+}
+
+static void test_mmap_recovers_when_the_restart_fails(void **state)
+{
+	(void)state;
+	run_overrun(true);
+
+	assert_int_equal(epipe_recovered_count, 2);
+	assert_true(os_atomic_load_bool(&got_audio));
+	assert_int_equal(os_atomic_load_long(&start_count), 3);
+}
+
+/* #6719 */
+static void test_legacy_rw_applies_at_create(void **state)
+{
+	(void)state;
+	test_planar_mode = false;
+	inject_epipe_once = false;
+
+	/* The access mode is asked for in create: no need to wait for audio. */
+	os_atomic_set_bool(&got_audio, true);
+	run_capture(true);
+	assert_true(access_requested);
+	assert_int_equal(first_access, SND_PCM_ACCESS_RW_INTERLEAVED);
+
+	run_capture(false);
+	assert_int_equal(first_access, SND_PCM_ACCESS_MMAP_INTERLEAVED);
+}
+
 int main(void)
 {
 	const struct CMUnitTest tests[] = {
 		cmocka_unit_test(test_mmap_interleaved_s24_3le_and_epipe_recovery),
 		cmocka_unit_test(test_mmap_noninterleaved_planar_passthrough),
+		cmocka_unit_test(test_mmap_starts_again_after_an_overrun),
+		cmocka_unit_test(test_mmap_recovers_when_the_restart_fails),
+		cmocka_unit_test(test_legacy_rw_applies_at_create),
 	};
 	return cmocka_run_group_tests(tests, NULL, NULL);
 }
