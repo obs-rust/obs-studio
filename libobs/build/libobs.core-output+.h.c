@@ -106,7 +106,7 @@
 #include "libobs/obs-output-pause-bodies-fields.c.h"
 #include "libobs/obs-output-pause-entry-fields.c.h"
 #include "libobs/obs-output-pause-queries-fields.c.h"
-#include "libobs/obs-output-prepare-audio.c.h"
+#include "libobs/obs-output-prepare-audio-fields.c.h"
 #include "libobs/obs-output-properties-fields.c.h"
 #include "libobs/obs-output-protocol-getter-fields.c.h"
 #include "libobs/obs-output-reconnect-callback-fields.c.h"

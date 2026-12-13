@@ -1,0 +1,4 @@
+# obs_output_prepare_audio(): obs-output-prepare-audio.c.h, the raw-audio
+# packet a raw output receives (prepare_audio(), #6729). Declared only in
+# libobs sources, not in a public header, so the shim stays hidden.
+obs_output_prepare_audio
