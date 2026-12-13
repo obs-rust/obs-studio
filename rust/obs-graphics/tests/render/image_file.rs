@@ -62,6 +62,27 @@ struct State {
     textures: Vec<(u32, u32)>,
     log: Vec<String>,
     messages: Vec<String>,
+    /// What gif_scan returns for the file read last (an `nsgif_error`).
+    scan_result: u32,
+    /// gif_scan calls since setup.
+    scans: u32,
+}
+
+/// `NSGIF_ERR_DATA` and `NSGIF_ERR_END_OF_DATA`.
+const NSGIF_ERR_DATA: u32 = 2;
+const NSGIF_ERR_END_OF_DATA: u32 = 5;
+
+/// gif_scan calls one init may make before the fake reports a hang.
+const SCAN_LIMIT: u32 = 64;
+
+/// What libnsgif's scan returns for a fixture: an error for the files that
+/// are not GIFs or end before their first frame, `NSGIF_OK` otherwise.
+fn scan_result(path: &str) -> u32 {
+    match path {
+        "image-file-corrupt.gif" => NSGIF_ERR_DATA,
+        "image-file-truncated.gif" => NSGIF_ERR_END_OF_DATA,
+        _ => 0,
+    }
 }
 
 thread_local! {
@@ -129,6 +150,12 @@ fn open_gif(path: &str) -> Option<FakeGif> {
             delays: vec![0],
             bitmap: None,
         }),
+        "image-file-corrupt.gif" | "image-file-truncated.gif" => Some(FakeGif {
+            info: GifInfo::default(),
+            frames: Vec::new(),
+            delays: Vec::new(),
+            bitmap: None,
+        }),
         "image-file-wide.gif" => Some(FakeGif {
             info: GifInfo {
                 width: 4097,
@@ -189,6 +216,7 @@ impl Host for Fake {
         with(|s| {
             let last = s.gifs.len() - 1;
             s.gifs[last] = gif;
+            s.scan_result = scan_result(name);
             FileRead::Read {
                 data: new_block(s, vec![0; 64]),
                 size: 64,
@@ -197,7 +225,17 @@ impl Host for Fake {
         })
     }
     fn gif_scan(_gif: Option<u32>, _size: usize, _data: Option<u32>) -> u32 {
-        0
+        let (scans, result) = with(|s| {
+            s.scans += 1;
+            (s.scans, s.scan_result)
+        });
+        // The real decoder returns the same error on every call for the same
+        // data, so a caller that repeats the scan never stops (#6521).
+        assert!(
+            scans <= SCAN_LIMIT,
+            "nsgif_data_scan called {scans} times on data it cannot scan"
+        );
+        result
     }
     fn gif_complete(_gif: Option<u32>) {}
     fn gif_info(gif: Option<u32>) -> GifInfo {
@@ -466,6 +504,31 @@ fn wide_gif_test() {
     ));
     assert!(!log_has("Failed to load file"));
     assert_eq!(with(|s| s.open_gifs), 0);
+}
+
+/// #6521: a `.gif` that libnsgif cannot scan (not a GIF, or cut before its
+/// first frame) fails after one scan with the corruption warning, the way
+/// the other GIF failures do, instead of scanning again forever.
+#[test]
+fn unscannable_gif_test() {
+    for name in ["image-file-corrupt.gif", "image-file-truncated.gif"] {
+        setup();
+        let mut image = image();
+        image.init(Some(&path(name)), ImageAlphaMode::STRAIGHT);
+        assert_eq!(with(|s| s.scans), 1, "{name}");
+        assert!(is_zeroed(&image), "{name}");
+        assert_eq!(allocs(), 0, "{name}");
+        assert!(
+            log_has(&format!(
+                "init_animated_gif: Failed to initialize gif '{name}', possible file corruption"
+            )),
+            "{name}"
+        );
+        assert!(!log_has("Failed to load file"), "{name}");
+        assert_eq!(with(|s| s.open_gifs), 0, "{name}");
+        image.free();
+        assert_eq!(call_log(), "", "{name}");
+    }
 }
 
 #[test]
