@@ -1,12 +1,14 @@
 /* Exercise the real private output callbacks with a throttled helper. */
 #include "obs-ffmpeg-mux.c.h"
+#include <stdarg.h>
+#include <stddef.h>
 #include <setjmp.h>
 #include <cmocka.h>
 
-enum scenario { BURST, SHORT_WRITE, EXIT_ERROR, OVERSIZE, FULL, SPLIT, PENDING, ENCODER_ERROR, TIMED };
+enum scenario { IDLE, BURST, SHORT_WRITE, EXIT_ERROR, OVERSIZE, FULL, SPLIT, PENDING, ENCODER_ERROR, TIMED };
 static enum scenario scenario;
 static pthread_t producer;
-static os_event_t *release_sink;
+static os_event_t *release_sink, *finished;
 static int writes, errors, ends, code, changes, headers;
 static bool on_producer, bad_packet, filename;
 
@@ -98,12 +100,14 @@ void obs_output_signal_stop(obs_output_t *output, int error)
 	(void)output;
 	code = error;
 	++errors;
+	os_event_signal(finished);
 }
 
 void obs_output_end_data_capture(obs_output_t *output)
 {
 	(void)output;
 	++ends;
+	os_event_signal(finished);
 }
 
 static void run(struct ffmpeg_muxer *s, enum scenario test, int expected_error)
@@ -111,17 +115,17 @@ static void run(struct ffmpeg_muxer *s, enum scenario test, int expected_error)
 	scenario = test;
 	writes = errors = ends = changes = headers = code = 0;
 	on_producer = bad_packet = filename = false;
+	assert_int_equal(os_event_init(&finished, OS_EVENT_TYPE_MANUAL), 0);
 	assert_int_equal(os_event_init(&release_sink, OS_EVENT_TYPE_MANUAL), 0);
 	s->active = s->capturing = s->sent_headers = s->allow_overwrite = true;
 	s->split_file = test == SPLIT || test == PENDING;
 	s->pipe = (os_process_pipe_t *)s;
 	output_stop_reset(&s->stop_state);
 	ts_offset_clear(s);
-#ifdef MUX_WRITER_CAPACITY
 	assert_true(mux_writer_start(s));
-#endif
 	uint64_t start = os_gettime_ns();
-	for (int i = 0; i < (test == FULL ? 4096 : 8); ++i) {
+	int packets = test == FULL ? 4096 : test == IDLE ? 0 : 8;
+	for (int i = 0; i < packets; ++i) {
 		if (i == 3 && s->split_file) {
 			calldata_t cd = {0};
 			split_file_proc(s, &cd);
@@ -153,9 +157,10 @@ static void run(struct ffmpeg_muxer *s, enum scenario test, int expected_error)
 	if (test != TIMED)
 		ffmpeg_mux_stop(s, 0);
 	os_event_signal(release_sink);
-#ifdef MUX_WRITER_CAPACITY
+	/* Joining also closes the queue. Require completion without its help. */
+	assert_int_equal(os_event_timedwait(finished, 5000), 0);
 	mux_writer_join(s);
-#endif
+	os_event_destroy(finished);
 	os_event_destroy(release_sink);
 	if (test == BURST)
 		print_message("producer burst %llu ns\n", (unsigned long long)elapsed);
@@ -164,9 +169,9 @@ static void run(struct ffmpeg_muxer *s, enum scenario test, int expected_error)
 	assert_int_equal(changes, test == SPLIT);
 	assert_int_equal(headers, changes);
 	if (test == FULL)
-		assert_in_range(writes, 512, 513);
+		assert_int_equal(writes, 512);
 	else
-		assert_int_equal(writes, test == SHORT_WRITE ? 1 : test == TIMED ? 7 : 8);
+		assert_int_equal(writes, test == SHORT_WRITE ? 1 : test == TIMED ? 7 : packets);
 	assert_int_equal(errors, !!expected_error);
 	assert_int_equal(code, expected_error);
 	assert_int_equal(ends, !expected_error);
@@ -178,7 +183,10 @@ static void writer(void **state)
 	(void)state;
 	producer = pthread_self();
 	struct ffmpeg_muxer *s = bzalloc(sizeof(*s));
+	s->writer = mux_writer_create();
+	assert_non_null(s->writer);
 	run(s, BURST, 0);
+	run(s, IDLE, 0);
 	run(s, SHORT_WRITE, OBS_OUTPUT_ENCODE_ERROR);
 	run(s, EXIT_ERROR, OBS_OUTPUT_UNSUPPORTED);
 	run(s, OVERSIZE, OBS_OUTPUT_ERROR);

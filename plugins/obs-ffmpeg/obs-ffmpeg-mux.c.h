@@ -53,10 +53,61 @@ static inline void replay_buffer_clear(struct ffmpeg_muxer *stream)
 	stream->keyframes = 0;
 }
 
+/* Only the regular muxer uses this queue. The writer owns the pipe,
+ * split state and headers. Never hold the queue lock during output I/O. */
+enum { MUX_WRITER_CAPACITY = 512, MUX_WRITER_BYTES = 64 * 1024 * 1024 };
+struct mux_writer {
+	pthread_mutex_t mutex;
+	pthread_cond_t ready;
+	pthread_t thread;
+	struct encoder_packet packets[MUX_WRITER_CAPACITY];
+	size_t head, count;
+	/* Include the in-flight write and packets waiting for split audio. */
+	size_t outstanding, bytes;
+	bool split[MUX_WRITER_CAPACITY];
+	bool closed, running;
+	size_t pending_bytes;
+	int error;
+};
+
+static bool mux_writer_start(struct ffmpeg_muxer *stream);
+
+/* Keep the lock alive across restarts and concurrent statistics queries. */
+static struct mux_writer *mux_writer_create(void)
+{
+	struct mux_writer *w = bzalloc(sizeof(*w));
+	if (pthread_mutex_init(&w->mutex, NULL) == 0) {
+		if (pthread_cond_init(&w->ready, NULL) == 0)
+			return w;
+		pthread_mutex_destroy(&w->mutex);
+	}
+	bfree(w);
+	return NULL;
+}
+
+static void mux_writer_join(struct ffmpeg_muxer *stream)
+{
+	struct mux_writer *w = stream->writer;
+	if (!w || !w->running)
+		return;
+
+	pthread_mutex_lock(&w->mutex);
+	w->closed = true;
+	pthread_cond_signal(&w->ready);
+	pthread_mutex_unlock(&w->mutex);
+	pthread_join(w->thread, NULL);
+	w->running = false;
+}
+
 static void ffmpeg_mux_destroy(void *data)
 {
 	struct ffmpeg_muxer *stream = data;
-
+	mux_writer_join(stream);
+	if (stream->writer) {
+		pthread_cond_destroy(&stream->writer->ready);
+		pthread_mutex_destroy(&stream->writer->mutex);
+		bfree(stream->writer);
+	}
 	replay_buffer_clear(stream);
 	if (stream->mux_thread_joinable)
 		pthread_join(stream->mux_thread, NULL);
@@ -88,6 +139,11 @@ static void split_file_proc(void *data, calldata_t *cd)
 static void *ffmpeg_mux_create(obs_data_t *settings, obs_output_t *output)
 {
 	struct ffmpeg_muxer *stream = bzalloc(sizeof(*stream));
+	stream->writer = mux_writer_create();
+	if (!stream->writer) {
+		bfree(stream);
+		return NULL;
+	}
 	stream->output = output;
 
 	if (obs_output_get_flags(output) & OBS_OUTPUT_SERVICE)
@@ -366,6 +422,7 @@ static inline bool ffmpeg_mux_start_internal(struct ffmpeg_muxer *stream, obs_da
 
 	if (!obs_output_can_begin_data_capture(stream->output, 0))
 		return false;
+	mux_writer_join(stream);
 	if (!obs_output_initialize_encoders(stream->output, 0))
 		return false;
 
@@ -429,15 +486,25 @@ static inline bool ffmpeg_mux_start_internal(struct ffmpeg_muxer *stream, obs_da
 		return false;
 	}
 
+	if (!mux_writer_start(stream)) {
+		os_process_pipe_destroy(stream->pipe);
+		stream->pipe = NULL;
+		warn("Failed to start mux writer");
+		return false;
+	}
+
 	/* write headers and start capture */
 	os_atomic_set_bool(&stream->active, true);
 	os_atomic_set_bool(&stream->capturing, true);
 	os_atomic_set_bool(&stream->stopping, false);
-	stream->total_bytes = 0;
-	output_stop_reset(&stream->stop_state);
-	obs_output_begin_data_capture(stream->output, 0);
 
+	output_stop_reset(&stream->stop_state);
 	info("Writing file '%s'...", stream->path.array);
+	if (!obs_output_begin_data_capture(stream->output, 0)) {
+		mux_writer_join(stream);
+		return false;
+	}
+
 	return true;
 }
 
@@ -476,6 +543,13 @@ int deactivate(struct ffmpeg_muxer *stream, int code)
 		     dstr_is_empty(&stream->printable_path) ? stream->path.array : stream->printable_path.array);
 	}
 
+	if (stream->writer) {
+		os_atomic_set_bool(&stream->capturing, false);
+		if (ret != FFM_SUCCESS && (!code || ret == FFM_UNSUPPORTED))
+			code = ret == FFM_UNSUPPORTED ? OBS_OUTPUT_UNSUPPORTED
+			       : stream->is_network   ? OBS_OUTPUT_DISCONNECTED
+						      : OBS_OUTPUT_ENCODE_ERROR;
+	}
 	if (code) {
 		obs_output_signal_stop(stream->output, code);
 	} else if (stopping(stream)) {
@@ -502,11 +576,20 @@ void ffmpeg_mux_stop(void *data, uint64_t ts)
 {
 	struct ffmpeg_muxer *stream = data;
 
-	if (capturing(stream) || ts == 0) {
+	struct mux_writer *w = stream->writer;
+	if (w)
+		pthread_mutex_lock(&w->mutex);
+	if ((!w || !w->closed) && (capturing(stream) || ts == 0)) {
 		stream->stop_ts = (int64_t)ts / 1000LL;
 		os_atomic_set_bool(&stream->stopping, true);
 		os_atomic_set_bool(&stream->capturing, false);
+		if (w && !ts) {
+			w->closed = true;
+			pthread_cond_signal(&w->ready);
+		}
 	}
+	if (w)
+		pthread_mutex_unlock(&w->mutex);
 }
 
 static void signal_failure(struct ffmpeg_muxer *stream)
@@ -525,6 +608,9 @@ static void signal_failure(struct ffmpeg_muxer *stream)
 		obs_output_set_last_error(stream->output, error);
 	}
 
+	/* The regular writer reports exactly once after closing the helper. */
+	if (stream->writer)
+		return;
 	ret = deactivate(stream, 0);
 
 	switch (ret) {
@@ -655,7 +741,11 @@ bool write_packet(struct ffmpeg_muxer *stream, struct encoder_packet *packet)
 		}
 	}
 
+	if (stream->writer)
+		pthread_mutex_lock(&stream->writer->mutex);
 	stream->total_bytes += packet->size;
+	if (stream->writer)
+		pthread_mutex_unlock(&stream->writer->mutex);
 
 	if (stream->split_file)
 		stream->cur_size += (int64_t)packet->size;
@@ -713,9 +803,6 @@ static inline bool should_split(struct ffmpeg_muxer *stream, struct encoder_pack
 	/* don't split group of pictures */
 	if (!packet->keyframe)
 		return false;
-
-	if (os_atomic_load_bool(&stream->manual_split))
-		return true;
 
 	/* reached maximum file size */
 	if (stream->max_size > 0 && stream->cur_size + (int64_t)packet->size >= stream->max_size)
@@ -789,82 +876,158 @@ static void push_back_packet(mux_packets_t *packets, struct encoder_packet *pack
 	da_push_back(*packets, &pkt);
 }
 
+/* Video waiting for audio still counts against the queue's byte limit.
+ * If capture ends before audio catches up, finish it in the current file. */
+static bool flush_split_packets(struct ffmpeg_muxer *stream, bool write)
+{
+	for (size_t i = 0; i < stream->mux_packets.num; i++) {
+		struct encoder_packet *pkt = &stream->mux_packets.array[i];
+		if (write) {
+			ts_offset_update(stream, pkt);
+			write = write_packet(stream, pkt);
+		}
+		obs_encoder_packet_release(pkt);
+	}
+	da_free(stream->mux_packets);
+	stream->writer->pending_bytes = 0;
+	return write;
+}
+
+static bool mux_write_data(struct ffmpeg_muxer *stream, struct encoder_packet *packet, bool manual)
+{
+	if (!stream->sent_headers) {
+		if (!send_headers(stream))
+			return false;
+		stream->sent_headers = true;
+		stream->cur_time = packet->dts_usec;
+	}
+	if (stream->split_file) {
+		struct encoder_packet *first = stream->mux_packets.array;
+		bool pending = stream->mux_packets.num != 0;
+		if (pending ? packet_pts_usec(packet) >= packet_pts_usec(first)
+			    : manual || should_split(stream, packet)) {
+			if (pending ? packet->type != OBS_ENCODER_AUDIO : has_audio(stream)) {
+
+				push_back_packet(&stream->mux_packets, packet);
+				stream->writer->pending_bytes += packet->size;
+				return true;
+			}
+			if (!prepare_split_file(stream, pending ? first : packet) || !flush_split_packets(stream, true))
+				return false;
+		}
+		ts_offset_update(stream, packet);
+	}
+	return write_packet(stream, packet);
+}
+
+static void *mux_writer_main(void *data)
+{
+	struct ffmpeg_muxer *stream = data;
+	struct mux_writer *w = stream->writer;
+
+	bool ok = true;
+	pthread_mutex_lock(&w->mutex);
+	for (;;) {
+		while (!w->count && !w->closed)
+			pthread_cond_wait(&w->ready, &w->mutex);
+		if (!w->count)
+			break;
+
+		struct encoder_packet packet = w->packets[w->head];
+		bool manual = w->split[w->head];
+		w->head = (w->head + 1) % MUX_WRITER_CAPACITY;
+		w->count--;
+		pthread_mutex_unlock(&w->mutex);
+
+		size_t held = w->pending_bytes + packet.size;
+		size_t held_packets = stream->mux_packets.num + 1;
+		ok = mux_write_data(stream, &packet, manual);
+		obs_encoder_packet_release(&packet);
+		pthread_mutex_lock(&w->mutex);
+		w->bytes -= held - w->pending_bytes;
+		w->outstanding -= held_packets - stream->mux_packets.num;
+		if (!ok) {
+			w->closed = true;
+
+			break;
+		}
+	}
+	pthread_mutex_unlock(&w->mutex);
+
+	while (w->count) {
+		obs_encoder_packet_release(&w->packets[w->head]);
+		w->head = (w->head + 1) % MUX_WRITER_CAPACITY;
+		w->count--;
+	}
+	if (!flush_split_packets(stream, ok))
+		w->error = stream->is_network ? OBS_OUTPUT_DISCONNECTED : OBS_OUTPUT_ENCODE_ERROR;
+	if (w->error == OBS_OUTPUT_ERROR)
+		warn("Mux writer queue exceeded packet or byte limit");
+	deactivate(stream, w->error);
+	return NULL;
+}
+
+static bool mux_writer_start(struct ffmpeg_muxer *stream)
+{
+	struct mux_writer *w = stream->writer;
+	pthread_mutex_lock(&w->mutex);
+	w->closed = false;
+	w->outstanding = 0;
+	w->bytes = w->head = 0;
+	w->error = 0;
+	stream->total_bytes = 0;
+	os_atomic_set_bool(&stream->manual_split, false);
+	pthread_mutex_unlock(&w->mutex);
+	w->running = pthread_create(&w->thread, NULL, mux_writer_main, stream) == 0;
+	return w->running;
+}
+
 static void ffmpeg_mux_data(void *data, struct encoder_packet *packet)
 {
 	struct ffmpeg_muxer *stream = data;
-
+	struct mux_writer *w = stream->writer;
 	if (!active(stream))
 		return;
 
-	/* encoder failure */
+	pthread_mutex_lock(&w->mutex);
+	if (w->closed)
+		goto unlock;
+
 	if (!packet) {
-		deactivate(stream, OBS_OUTPUT_ENCODE_ERROR);
-		return;
-	}
-
-	if (stream->split_file && stream->mux_packets.num) {
-		int64_t pts_usec = packet_pts_usec(packet);
-		struct encoder_packet *first_pkt = stream->mux_packets.array;
-		int64_t first_pts_usec = packet_pts_usec(first_pkt);
-
-		if (pts_usec >= first_pts_usec) {
-			if (packet->type != OBS_ENCODER_AUDIO) {
-				push_back_packet(&stream->mux_packets, packet);
-				return;
+		w->error = OBS_OUTPUT_ENCODE_ERROR;
+		w->closed = true;
+	} else {
+		if (stopping(stream)) {
+			enum output_stop_action action =
+				output_stop_check(&stream->stop_state, packet, stream->stop_ts);
+			if (action == OUTPUT_STOP_SKIP)
+				goto unlock;
+			if (action == OUTPUT_STOP_END) {
+				w->closed = true;
+				goto wake;
 			}
-
-			if (!prepare_split_file(stream, first_pkt))
-				return;
-			stream->split_file_ready = true;
 		}
-	} else if (stream->split_file && should_split(stream, packet)) {
-		if (has_audio(stream)) {
-			push_back_packet(&stream->mux_packets, packet);
-			return;
+
+		/* Never block an encoder on a full queue or silently drop media. */
+		if (w->outstanding == MUX_WRITER_CAPACITY || packet->size > MUX_WRITER_BYTES - w->bytes) {
+			w->closed = true;
+			w->error = OBS_OUTPUT_ERROR;
 		} else {
-			if (!prepare_split_file(stream, packet))
-				return;
-			stream->split_file_ready = true;
+			size_t tail = (w->head + w->count) % MUX_WRITER_CAPACITY;
+			/* Bind the request to the next arriving keyframe, never a queued one. */
+			w->split[tail] = stream->split_file && packet->type == OBS_ENCODER_VIDEO && packet->keyframe &&
+					 os_atomic_exchange_bool(&stream->manual_split, false);
+			obs_encoder_packet_ref(&w->packets[tail], packet);
+			w->count++;
+			w->outstanding++;
+			w->bytes += packet->size;
+			output_stop_written(&stream->stop_state, packet);
 		}
 	}
-
-	if (!stream->sent_headers) {
-		if (!send_headers(stream))
-			return;
-
-		stream->sent_headers = true;
-
-		if (stream->split_file)
-			stream->cur_time = packet->dts_usec;
-	}
-
-	if (stopping(stream)) {
-		enum output_stop_action action = output_stop_check(&stream->stop_state, packet, stream->stop_ts);
-		if (action == OUTPUT_STOP_END) {
-			deactivate(stream, 0);
-			return;
-		}
-		if (action == OUTPUT_STOP_SKIP)
-			return;
-	}
-	output_stop_written(&stream->stop_state, packet);
-
-	if (stream->split_file && stream->split_file_ready) {
-		for (size_t i = 0; i < stream->mux_packets.num; i++) {
-			struct encoder_packet *pkt = &stream->mux_packets.array[i];
-			ts_offset_update(stream, pkt);
-			write_packet(stream, pkt);
-			obs_encoder_packet_release(pkt);
-		}
-		da_free(stream->mux_packets);
-		stream->split_file_ready = false;
-		os_atomic_set_bool(&stream->manual_split, false);
-	}
-
-	if (stream->split_file)
-		ts_offset_update(stream, packet);
-
-	write_packet(stream, packet);
+wake:
+	pthread_cond_signal(&w->ready);
+unlock:
+	pthread_mutex_unlock(&w->mutex);
 }
 
 static obs_properties_t *ffmpeg_mux_properties(void *unused)
@@ -880,7 +1043,12 @@ static obs_properties_t *ffmpeg_mux_properties(void *unused)
 uint64_t ffmpeg_mux_total_bytes(void *data)
 {
 	struct ffmpeg_muxer *stream = data;
-	return stream->total_bytes;
+	if (!stream->writer)
+		return stream->total_bytes;
+	pthread_mutex_lock(&stream->writer->mutex);
+	uint64_t bytes = stream->total_bytes;
+	pthread_mutex_unlock(&stream->writer->mutex);
+	return bytes;
 }
 
 struct obs_output_info ffmpeg_muxer = {
