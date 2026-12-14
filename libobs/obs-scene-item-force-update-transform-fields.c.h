@@ -5,8 +5,7 @@
  * this group calls the ported function through the precompiled header's
  * declaration: the Rust shim in the hybrid, the C unit in the reference.
  * Rust obs_sceneitem_force_update_transform() clears the flag and calls this
- * with update_tex false only when it was set; the C reference's
- * obs-scene-item-force-update-transform-support.c.h forwards here too. */
+ * with update_tex false only when it was set. */
 void obs_sceneitem_force_update_item_transform(obs_sceneitem_t *item, bool update_tex);
 
 void obs_sceneitem_force_update_item_transform(obs_sceneitem_t *item, bool update_tex)

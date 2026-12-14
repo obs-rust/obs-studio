@@ -54,6 +54,7 @@ mod item_set_visible_parity;
 mod item_transform;
 mod item_transform_parity;
 mod item_transform_update;
+mod item_transform_update_parity;
 mod item_ungroup;
 mod item_ungroup_parity;
 mod kind;

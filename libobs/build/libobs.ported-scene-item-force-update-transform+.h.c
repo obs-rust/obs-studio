@@ -3,5 +3,4 @@
 
 #include "libobs/build/libobs.pch.h"
 
-#include "libobs/obs-scene-item-force-update-transform-support.c.h"
 #include "libobs/obs-scene-item-force-update-transform.c.h"

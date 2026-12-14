@@ -29,6 +29,15 @@
 //! `scaled_size` does, and outside it (a product past `int32`'s range, or
 //! NaN) C is undefined and Rust saturates, as in [`crate::bounds_place`].
 //!
+//! The C writes the item as it composes: `prepare()` writes the crop, the
+//! bounds crop and the last size before the canvas reads, and the rest follow
+//! each step. The Rust reads those fields once, through [`Host::state`], and
+//! writes every result once, through [`Host::apply`], still under the lock.
+//! Nothing the composition reads in between is one of them (the canvas seams
+//! read the parent scene, the source size its source), so the order is not
+//! observable, and the Tier 3 parity test compares the final item byte for
+//! byte.
+//!
 //! No intentional differences.
 
 #![deny(
@@ -43,8 +52,11 @@
 use obs_graphics::matrix4::Matrix4;
 use obs_graphics::vec2::Vec2;
 
-use crate::bounds_place::Crop;
-use crate::transform_update::Size;
+use crate::bounds::BoundsType;
+use crate::bounds_place::{self, Crop, Placement};
+use crate::crop::cropped_size;
+use crate::item_transform;
+use crate::transform_update::{self, Size};
 
 /// The item fields the composition reads and writes.
 ///
@@ -169,40 +181,197 @@ pub trait Scene {
 /// `update_tex` (whether the update also redraws it), then [`Host::apply`].
 ///
 /// The caller holds the parent's video lock, as the C did.
-pub fn compose<H: Host>(_state: &State, _host: &mut H, _size: Size, _update_tex: bool) -> Computed {
-    todo!("the item transform composition")
+pub fn compose<H: Host>(state: &State, host: &mut H, size: Size, update_tex: bool) -> Computed {
+    // Reset bounds crop, adjust crop on nested scenes (if any).
+    let prepared = item_transform::prepare(
+        state.crop,
+        state.last_size.width,
+        state.last_size.height,
+        size.width,
+        size.height,
+        update_tex && state.is_scene,
+    );
+    let mut cx = prepared.cx;
+    let mut cy = prepared.cy;
+    let width = cx;
+    let height = cy;
+
+    let mut origin = Vec2::new(0.0, 0.0);
+    let mut scale;
+    let position;
+    if state.absolute_coordinates {
+        scale = state.scale;
+        position = state.pos;
+    } else {
+        scale = host.canvas_scale();
+        position = host.pos_to_absolute();
+    }
+
+    /* ----------------------- */
+
+    let mut bounds_crop = prepared.bounds_crop;
+    if item_transform::bounded(state.bounds_type) {
+        // calculate_bounds_data(): fit the item into its bounds.
+        let bounds = if state.absolute_coordinates {
+            state.bounds
+        } else {
+            host.bounds_to_absolute()
+        };
+        let placed = bounds_place::bounds_place(
+            BoundsType::from_c(state.bounds_type),
+            bounds,
+            Placement {
+                origin,
+                scale,
+                cx,
+                cy,
+                crop: bounds_crop,
+            },
+            state.bounds_align,
+            state.crop_to_bounds,
+        );
+        origin = placed.origin;
+        scale = placed.scale;
+        cx = placed.cx;
+        cy = placed.cy;
+        bounds_crop = placed.crop;
+    } else {
+        // The scaled size is truncated through int32_t, so a flipped item's
+        // negative product keeps its place (#2637).
+        cx = scaled_size(cx, scale.x);
+        cy = scaled_size(cy, scale.y);
+    }
+
+    origin = bounds_place::add_alignment(origin, state.align, cx as i32, cy as i32);
+
+    let draw_transform = item_transform::matrix(scale, origin, state.rot, position);
+
+    host.log(Log::Source);
+    host.log(Log::DrawTransform);
+
+    let output_scale = scale;
+
+    /* ----------------------- */
+
+    if item_transform::bounded(state.bounds_type) {
+        scale = if state.absolute_coordinates {
+            state.bounds
+        } else {
+            host.bounds_to_absolute()
+        };
+    } else {
+        scale = item_transform::box_scale(scale, width, height);
+    }
+
+    let box_scale = scale;
+
+    let base_origin = bounds_place::add_alignment(
+        Vec2::new(0.0, 0.0),
+        state.align,
+        scale.x as i32,
+        scale.y as i32,
+    );
+
+    let box_transform = item_transform::matrix(scale, base_origin, state.rot, position);
+
+    host.log(Log::BoxTransform);
+
+    let computed = Computed {
+        crop: prepared.crop,
+        bounds_crop,
+        last_size: Size::new(prepared.last_width, prepared.last_height),
+        draw_transform,
+        box_transform,
+        output_scale,
+        box_scale,
+    };
+    host.apply(computed);
+    computed
 }
 
 /// `update_item_transform()`: nothing while the item defers its updates,
 /// otherwise the source size, the composition under the parent's video lock,
 /// the signal after unlocking, and the cleared flag when `update_tex`.
-pub fn update<H: Host>(_host: &mut H, _update_tex: bool) {
-    todo!("the item transform update")
+pub fn update<H: Host>(host: &mut H, update_tex: bool) {
+    if host.defer_update() > 0 {
+        return;
+    }
+
+    // Read before locking, as get_width can reach plugin code.
+    let size = host.source_size();
+
+    host.lock();
+    let state = host.state();
+    compose(&state, host, size, update_tex);
+    host.unlock();
+
+    host.signal();
+
+    if update_tex {
+        host.clear_update_transform();
+    }
 }
 
 /// `item_needs_transform_update()`: `update_transform` is set, the source
 /// size is not the one of the last transform, or the scene's size changed.
 /// The source size is read only when the flag is clear.
 #[must_use]
-pub fn needs_update<H: Host>(_host: &mut H, _scene_size_changed: bool) -> bool {
-    todo!("the transform update check")
+pub fn needs_update<H: Host>(host: &mut H, scene_size_changed: bool) -> bool {
+    let update_transform = host.update_transform();
+    // The C's `||` stopped at the flag and passed 0 x 0 otherwise.
+    let source = if update_transform {
+        Size::new(0, 0)
+    } else {
+        host.source_size()
+    };
+    let last = host.state().last_size;
+    transform_update::item_needs_update(update_transform, last, source, scene_size_changed)
 }
 
 /// `scene_size_changed()`: whether the scene has a size the render has not
 /// seen, storing it when it does.
 #[must_use]
-pub fn scene_size_changed<S: Scene>(_scene: &mut S) -> bool {
-    todo!("the scene size check")
+pub fn scene_size_changed<S: Scene>(scene: &mut S) -> bool {
+    let now = scene.size();
+    let mut last = scene.last_size();
+    let changed = transform_update::scene_size(&mut last, now);
+    if changed {
+        scene.set_last_size(last);
+    }
+    changed
 }
 
 /// `calc_cx()`: the width left after the item's crop and bounds crop.
 #[must_use]
-pub fn cropped_width(_state: &State, _width: u32) -> u32 {
-    todo!("the cropped width")
+pub fn cropped_width(state: &State, width: u32) -> u32 {
+    cropped_size(
+        width,
+        state.crop.left,
+        state.crop.right,
+        state.bounds_crop.left,
+        state.bounds_crop.right,
+    )
 }
 
 /// `calc_cy()`: the height left after the item's crop and bounds crop.
 #[must_use]
-pub fn cropped_height(_state: &State, _height: u32) -> u32 {
-    todo!("the cropped height")
+pub fn cropped_height(state: &State, height: u32) -> u32 {
+    cropped_size(
+        height,
+        state.crop.top,
+        state.crop.bottom,
+        state.bounds_crop.top,
+        state.bounds_crop.bottom,
+    )
+}
+
+/// `(uint32_t)(int32_t)((float)size * scale)`: one float multiply, then the
+/// C's two casts, truncating toward 0 through `int32_t`.
+///
+/// Past `int32`'s range (or for NaN) C is undefined and Rust's `as`
+/// saturates, the convention [`crate::bounds_place`] documents.
+fn scaled_size(size: u32, scale: f32) -> u32 {
+    // C's (float)size: the nearest float, ties to even.
+    let product = size as f32 * scale;
+    (product as i32) as u32
 }

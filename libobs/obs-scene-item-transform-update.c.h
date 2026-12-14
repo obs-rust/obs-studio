@@ -34,6 +34,10 @@ void obs_sceneitem_size_canvas_read(struct vec2 *dst, const struct vec2 *v, cons
 /* obs-scene-item-transform-update-fields.c.h's adapter for signal_parent(). */
 void obs_scene_item_transform_update_signal(struct obs_scene_item *item);
 
+/* obs-scene.c.h's size callbacks, later in this core unity group. */
+uint32_t scene_getwidth(void *data);
+uint32_t scene_getheight(void *data);
+
 static void calculate_bounds_data(struct obs_scene_item *item, struct vec2 *origin, struct vec2 *scale, uint32_t *cx,
 				  uint32_t *cy)
 {
