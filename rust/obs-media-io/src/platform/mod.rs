@@ -103,12 +103,19 @@ cfg_select! {
         /// The SSE2 UYVX block kernels (#6151); the module allows unsafe SSE2.
         mod format_conversion_x86;
 
+        #[cfg(test)]
+        std::thread_local! {
+            pub(crate) static FORMAT_DISPATCHES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+        }
+
         /// Eight pixels per AVX2 iteration, so only an even block count can
         /// use it, and the rows must not overlap: the AVX2 store order differs
         /// from the C's per-block order when a linesize is under eight bytes.
         /// Everything else stays on the SSE2 path.
         #[inline]
         fn avx2_available(blocks: usize, stride: usize) -> bool {
+            #[cfg(test)]
+            FORMAT_DISPATCHES.set(FORMAT_DISPATCHES.get() + 1);
             blocks >= 2
                 && blocks.is_multiple_of(2)
                 && stride >= 8
@@ -203,6 +210,8 @@ cfg_select! {
         /// a host without AVX2, take the scalar row.
         #[inline]
         fn avx2_row_available(width_d2: usize) -> bool {
+            #[cfg(test)]
+            FORMAT_DISPATCHES.set(FORMAT_DISPATCHES.get() + 1);
             width_d2 >= 4 && std::arch::is_x86_feature_detected!("avx2")
         }
 
