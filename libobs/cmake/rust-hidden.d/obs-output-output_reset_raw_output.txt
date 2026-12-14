@@ -1,0 +1,4 @@
+# obs_output_reset_raw_output(): obs-output-reset-raw-output.c.h, what a
+# raw output's first start resets (reset_raw_output(), #6774). Declared
+# only in libobs sources, not in a public header, so the shim stays hidden.
+obs_output_reset_raw_output

@@ -23,11 +23,12 @@
     clippy::unwrap_used,
     clippy::expect_used,
     clippy::panic,
+    clippy::todo,
     clippy::unimplemented,
     clippy::unreachable
 )]
 
-use crate::encoder_size::AudioFill;
+use crate::encoder_size::{AudioFill, audio_defaults};
 
 /// The steps of `reset_raw_output()` on one output, each call one step.
 pub trait ResetRawOutputFields {
@@ -63,6 +64,24 @@ pub trait ResetRawOutputFields {
 
 /// `reset_raw_output(output)`.
 pub fn reset_raw_output<F: ResetRawOutputFields + ?Sized>(output: &mut F) {
-    let _ = output;
-    todo!("reset_raw_output (#6774)")
+    output.clear_raw_audio_buffers();
+
+    if output.has_audio() {
+        let mix = output.mix_info();
+        let info = if output.conversion_set() {
+            audio_defaults(output.conversion(), mix)
+        } else {
+            mix
+        };
+
+        output.set_sample_rate(info.samples_per_sec);
+        let planes = output.audio_planes(info);
+        output.set_planes(planes);
+        output.clear_total_audio_frames();
+        let audio_size = output.audio_frame_size(info);
+        output.set_audio_size(audio_size);
+    }
+
+    output.clear_start_timestamps();
+    output.pause_reset();
 }
