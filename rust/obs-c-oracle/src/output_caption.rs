@@ -17,6 +17,14 @@ unsafe extern "C" {
     pub fn oracle_obs_output_caption_hevc_sei_header(data: *const u8, header: *mut [u8; 2])
     -> bool;
 
+    /// The same on a packet of `size` readable bytes (`data` may be null
+    /// when `size` is 0); `header` is 2 writable bytes.
+    pub fn oracle_obs_output_caption_hevc_sei_header_sized(
+        data: *const u8,
+        size: usize,
+        header: *mut [u8; 2],
+    ) -> bool;
+
     /// `triplet` is 3 readable bytes, `cc_data` a writable `uint16_t`.
     pub fn oracle_obs_output_caption_cc_keep(triplet: *const [u8; 3], cc_data: *mut u16) -> bool;
 }

@@ -9,15 +9,17 @@
 //! Runs: the carrier and the gate over the four codec names, near misses
 //! and odd strings, with HEVC on and off, at 17 edge priorities; the HEVC
 //! header over every 6-byte packet head from a 6-value alphabet that holds
-//! both start codes (46,656) and over every header byte pair after each
+//! both start codes (46,656), the sized header over every prefix of each
+//! (0 to 6 bytes), and over every header byte pair after each
 //! start code (2 x 65,536); the triplet filter over every pair under 12
 //! first bytes (each `cc_type`, `cc_valid` set and clear, other bits);
 //! and proptests over any codec string, priority, packet head and
 //! triplet.
 //!
-//! No intentional differences. The shims are never given an HEVC packet
-//! shorter than what the C reads; `edge_hevc_short_packet` in the Tier 1
-//! tests covers the safe core there.
+//! No intentional differences. The unsized shim is never given an HEVC
+//! packet shorter than what the C reads; `edge_hevc_short_packet` in the
+//! Tier 1 tests covers the safe core there, and the sized one (#6771)
+//! gets every short prefix.
 //!
 //! `test_output_caption_steps` runs the C test against the C; the real-libobs
 //! caption tests (`test_output_caption_codec`, `test_output_caption_queue`)
@@ -27,10 +29,11 @@ use std::ffi::CString;
 
 use obs_c_oracle::output_caption::{
     oracle_obs_output_caption_begin, oracle_obs_output_caption_cc_keep,
-    oracle_obs_output_caption_hevc_sei_header,
+    oracle_obs_output_caption_hevc_sei_header, oracle_obs_output_caption_hevc_sei_header_sized,
 };
 use obs_output::ffi::output_caption::{
     obs_output_caption_begin, obs_output_caption_cc_keep, obs_output_caption_hevc_sei_header,
+    obs_output_caption_hevc_sei_header_sized,
 };
 use obs_output::output_caption::{self as core, Carrier};
 use proptest::prelude::*;
@@ -93,6 +96,33 @@ fn check_header(data: &[u8; 6]) {
         c.then_some(c_header),
         "core, {data:02x?}"
     );
+}
+
+/// #6771: the sized header on every prefix of `data`, as `add_caption()`
+/// passes a packet's size. A prefix shorter than its start code and 2
+/// header bytes gives false, as the safe core does on the slice.
+fn check_header_sized(data: &[u8; 6]) {
+    for len in 0..=data.len() {
+        let (mut shim_header, mut c_header) = (UNSET_HEADER, UNSET_HEADER);
+        // SAFETY: `len` readable bytes of `data` and a local.
+        let shim = unsafe {
+            obs_output_caption_hevc_sei_header_sized(data.as_ptr(), len, &raw mut shim_header)
+        };
+        // SAFETY: as above.
+        let c = unsafe {
+            oracle_obs_output_caption_hevc_sei_header_sized(data.as_ptr(), len, &raw mut c_header)
+        };
+        let what = format!("{:02x?}", &data[..len]);
+        assert_eq!((shim, shim_header), (c, c_header), "shim, {what}");
+        assert_eq!(
+            core::hevc_sei_header(&data[..len]),
+            c.then_some(c_header),
+            "core, {what}"
+        );
+        if !c {
+            assert_eq!(c_header, UNSET_HEADER, "false writes no header, {what}");
+        }
+    }
 }
 
 fn check_cc(triplet: [u8; 3]) {
@@ -160,6 +190,7 @@ fn hevc_header_matches_c_on_every_small_head() {
             rest /= ALPHABET.len();
         }
         check_header(&data);
+        check_header_sized(&data);
         found += usize::from(core::hevc_sei_header(&data).is_some());
     }
     assert!(found > 0);

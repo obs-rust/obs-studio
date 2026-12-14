@@ -18,6 +18,7 @@
 #pragma once
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 /* The caption plan of add_caption() in obs-output.c, on plain values
@@ -58,6 +59,12 @@ bool obs_output_caption_begin(const char *codec, bool hevc, int priority, uint32
  * match, and the 2 header bytes after the start code. Returns false, with
  * header untouched, when data starts with neither start code. */
 bool obs_output_caption_hevc_sei_header(const uint8_t *data, uint8_t header[2]);
+
+/* obs_output_caption_hevc_sei_header() on a packet of size bytes:
+ * add_caption() passes the packet's size, so a packet shorter than its
+ * start code and 2 header bytes gives false instead of a read past it
+ * (#6771). data may be NULL when size is 0. */
+bool obs_output_caption_hevc_sei_header_sized(const uint8_t *data, size_t size, uint8_t header[2]);
 
 /* add_caption(): a CEA-608 triplet (cc_valid and cc_type, then cc_data_1
  * and cc_data_2) from the caption queue goes into the CEA-708 frame: its

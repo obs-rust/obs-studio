@@ -4,3 +4,4 @@
 obs_output_caption_begin
 obs_output_caption_cc_keep
 obs_output_caption_hevc_sei_header
+obs_output_caption_hevc_sei_header_sized
