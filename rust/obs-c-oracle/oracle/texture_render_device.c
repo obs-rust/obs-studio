@@ -9,6 +9,9 @@
  * Textures and zstencils are addresses in two static pools. Index 0 of each
  * is the "screen" target the device starts with; created handles count up
  * from 1 after every reset. */
+/* The shared context provider of texture_creators.c, renamed so the Rust
+ * gs_get_context() can share the test binary. */
+#define gs_get_context oracle_graphics_context_provider
 
 #include <stdarg.h>
 #include <stdbool.h>

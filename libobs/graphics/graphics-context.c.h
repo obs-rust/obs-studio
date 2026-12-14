@@ -1,13 +1,34 @@
 #include "libobs/build/libobs-graphics.pch.h"
 
-/* Defined by graphics.c.h in the same graphics unity group, later (#6736). */
-static inline bool gs_obj_valid(const void *obj, const char *f, const char *name);
-static inline bool gs_valid(const char *f);
+/* The reference group: this file no longer compiles beside graphics.c.h, so it
+ * carries the validator graphics.c.h keeps for the rest of the graphics group,
+ * and reaches that group's one thread_graphics through the field adapter that
+ * defines it (graphics-context-fields.c.h). Rust replaces the five exported
+ * calls; the reference build still compiles this file unchanged. */
+extern THREAD_LOCAL graphics_t *thread_graphics;
+
+static inline bool gs_obj_valid(const void *obj, const char *f, const char *name)
+{
+	if (!obj) {
+		blog(LOG_DEBUG, "%s: Null '%s' parameter", f, name);
+		return false;
+	}
+
+	return true;
+}
+
+static inline bool gs_valid(const char *f)
+{
+	if (!thread_graphics) {
+		blog(LOG_DEBUG, "%s: called while not in a graphics context", f);
+		return false;
+	}
+
+	return true;
+}
+
 #define ptr_valid(ptr, func) gs_obj_valid(ptr, func, #ptr)
 #define IMMEDIATE_COUNT 512
-
-/* Moved here so graphics.c.h, later in the same group, sees one definition. */
-static THREAD_LOCAL graphics_t *thread_graphics = NULL;
 
 extern uint32_t obs_graphics_device_max_texture_size(graphics_t *graphics);
 extern void gs_init_image_deps(void);

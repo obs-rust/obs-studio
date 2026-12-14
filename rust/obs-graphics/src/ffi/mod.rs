@@ -4,6 +4,7 @@ pub mod active_shader_queries;
 pub mod axisang;
 pub mod blend_entrypoints;
 pub mod bounds;
+pub mod context;
 pub mod cubetexture_access;
 pub mod depth_dispatch;
 pub mod device_dispatch;

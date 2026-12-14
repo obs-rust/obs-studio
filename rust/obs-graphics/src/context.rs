@@ -85,26 +85,159 @@ pub trait Host {
 /// Create a context on `module` and store it at the pointer the shim holds.
 /// A failed step destroys the half-built context and returns its error code.
 pub fn create<H: Host>(host: &mut H, module: H::Name, adapter: u32) -> i32 {
-    let _ = (host, module, adapter);
-    todo!()
+    let graphics = host.alloc();
+    host.init_mutex_values(graphics);
+
+    let mut errcode = GS_ERROR_FAIL;
+
+    if !host.open_module(graphics, module) {
+        errcode = GS_ERROR_MODULE_NOT_FOUND;
+        return fail(host, graphics, errcode);
+    }
+
+    if !host.load_imports(graphics, module) {
+        return fail(host, graphics, errcode);
+    }
+
+    errcode = host.device_create(graphics, adapter);
+    if errcode != GS_SUCCESS {
+        return fail(host, graphics, errcode);
+    }
+
+    if !init(host, graphics) {
+        errcode = GS_ERROR_FAIL;
+        return fail(host, graphics, errcode);
+    }
+
+    let size = host.device_max_texture_size(graphics);
+    host.set_image_max_texture_size(size);
+    host.store(graphics);
+    errcode
 }
 
+fn fail<H: Host>(host: &mut H, graphics: H::Graphics, errcode: i32) -> i32 {
+    destroy(host, graphics);
+    errcode
+}
+
+/// The steps after the device exists. A failed step returns with the device
+/// entered and the context still current, as the C does.
+fn init<H: Host>(host: &mut H, graphics: H::Graphics) -> bool {
+    host.init_matrix_stack(graphics);
+    host.device_enter_context(graphics);
+    host.set_context(Some(graphics));
+
+    if !host.init_immediate_vb(graphics) {
+        return false;
+    }
+    if !host.init_sprite_vbs(graphics) {
+        return false;
+    }
+    if !host.init_mutex(graphics) {
+        return false;
+    }
+    if !host.init_effect_mutex(graphics) {
+        return false;
+    }
+
+    host.set_blend_state(graphics);
+    host.device_leave_context(graphics);
+    host.init_image_deps();
+    host.set_context(None);
+    true
+}
+
+/// Destroy a context: leave every context this thread has entered, free the
+/// device, the cached effects and the vertex buffers, close the module and
+/// free the image dependencies.
 pub fn destroy<H: Host>(host: &mut H, graphics: H::Graphics) {
-    let _ = (host, graphics);
-    todo!()
+    if !host.object_valid(graphics, c"gs_destroy", c"graphics") {
+        return;
+    }
+
+    while host.context().is_some() {
+        leave_context(host);
+    }
+
+    if host.has_device(graphics) {
+        let mut effect = host.first_effect(graphics);
+
+        host.set_context(Some(graphics));
+        host.device_enter_context(graphics);
+
+        while let Some(current) = effect {
+            effect = host.next_effect(current);
+            host.destroy_effect(current);
+        }
+
+        host.destroy_subregion(graphics);
+        for index in (0..SPRITE_BUFFER_COUNT).rev() {
+            host.destroy_sprite(graphics, index);
+        }
+        host.destroy_immediate(graphics);
+
+        host.device_destroy(graphics);
+        host.set_image_max_texture_size(0);
+        host.set_context(None);
+    }
+
+    host.destroy_mutex(graphics);
+    host.destroy_effect_mutex(graphics);
+    host.free_matrix_stack(graphics);
+    host.free_viewport_stack(graphics);
+    host.free_blend_state_stack(graphics);
+
+    if let Some(module) = host.module(graphics) {
+        host.close_module(module);
+    }
+    host.free(graphics);
+
+    host.free_image_deps();
 }
 
+/// Make `graphics` this thread's context, leaving any other one first. Each
+/// entry takes a reference; only the first one enters the device and locks
+/// the mutex.
 pub fn enter_context<H: Host>(host: &mut H, graphics: H::Graphics) {
-    let _ = (host, graphics);
-    todo!()
+    if !host.object_valid(graphics, c"gs_enter_context", c"graphics") {
+        return;
+    }
+
+    let is_current = host.context() == Some(graphics);
+    if host.context().is_some() && !is_current {
+        while host.context().is_some() {
+            leave_context(host);
+        }
+    }
+
+    if !is_current {
+        host.lock(graphics);
+        host.device_enter_context(graphics);
+        host.set_context(Some(graphics));
+    }
+
+    host.ref_inc(graphics);
 }
 
+/// Leave the current context. The last reference leaves the device, unlocks
+/// the mutex and clears the thread's context.
 pub fn leave_context<H: Host>(host: &mut H) {
-    let _ = host;
-    todo!()
+    if !host.valid(c"gs_leave_context") {
+        return;
+    }
+
+    let Some(graphics) = host.context() else {
+        return;
+    };
+
+    if host.ref_dec(graphics) == 0 {
+        host.device_leave_context(graphics);
+        host.unlock(graphics);
+        host.set_context(None);
+    }
 }
 
+/// This thread's current context, without touching the reference count.
 pub fn get_context<H: Host>(host: &H) -> Option<H::Graphics> {
-    let _ = host;
-    todo!()
+    host.context()
 }
