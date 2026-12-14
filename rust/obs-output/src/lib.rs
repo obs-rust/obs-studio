@@ -239,6 +239,7 @@ pub mod output_pause_bodies;
 pub mod output_pause_queries;
 pub mod output_prepare_audio;
 pub mod output_protocols;
+pub mod output_raw_audio_callback;
 pub mod output_raw_video_callback;
 pub mod output_reconnect;
 pub mod output_reconnect_callback;

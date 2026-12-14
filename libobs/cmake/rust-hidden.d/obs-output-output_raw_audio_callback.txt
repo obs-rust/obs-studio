@@ -1,0 +1,5 @@
+# obs_output_raw_audio_callback(): obs-output-raw-audio-callback.c.h, the
+# audio a raw output receives from each mix it is connected to
+# (default_raw_audio_callback(), #6757). Declared only in libobs sources,
+# not in a public header, so the shim stays hidden.
+obs_output_raw_audio_callback

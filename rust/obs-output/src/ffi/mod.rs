@@ -92,6 +92,7 @@ pub mod output_prepare_audio;
 pub mod output_protocol_getter;
 pub mod output_protocols;
 pub mod output_raw_audio;
+pub mod output_raw_audio_callback;
 pub mod output_raw_audio_trim;
 pub mod output_raw_video_callback;
 pub mod output_reconnect;
