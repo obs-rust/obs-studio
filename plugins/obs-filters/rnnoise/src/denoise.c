@@ -278,6 +278,17 @@ DenoiseState *rnnoise_create(RNNModel *model) {
   return st;
 }
 
+/* OBS creates both channels with the default model. When mono first splits
+   into stereo, copy its history without sharing ownership of the GRU arrays. */
+void obs_rnnoise_copy_history(DenoiseState *dst, const DenoiseState *src) {
+  RNNState rnn = dst->rnn;
+  *dst = *src;
+  dst->rnn = rnn;
+  memcpy(rnn.vad_gru_state, src->rnn.vad_gru_state, sizeof(float)*rnn.model->vad_gru_size);
+  memcpy(rnn.noise_gru_state, src->rnn.noise_gru_state, sizeof(float)*rnn.model->noise_gru_size);
+  memcpy(rnn.denoise_gru_state, src->rnn.denoise_gru_state, sizeof(float)*rnn.model->denoise_gru_size);
+}
+
 void rnnoise_destroy(DenoiseState *st) {
   free(st->rnn.vad_gru_state);
   free(st->rnn.noise_gru_state);

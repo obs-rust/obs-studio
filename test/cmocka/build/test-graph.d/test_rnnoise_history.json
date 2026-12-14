@@ -1,0 +1,51 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_rnnoise_history": {
+      "sources": [
+        "test/cmocka/test_rnnoise_history.c",
+        "plugins/obs-filters/rnnoise/src/celt_lpc.c",
+        "plugins/obs-filters/rnnoise/src/denoise.c",
+        "plugins/obs-filters/rnnoise/src/kiss_fft.c",
+        "plugins/obs-filters/rnnoise/src/pitch.c",
+        "plugins/obs-filters/rnnoise/src/rnn.c",
+        "plugins/obs-filters/rnnoise/src/rnn_data.c",
+        "plugins/obs-filters/rnnoise/src/rnn_reader.c"
+      ],
+      "requires": "OS_LINUX",
+      "definitions": [
+        "COMPILE_OPUS",
+        "LIBRNNOISE_ENABLED",
+        "OBS_BUNDLED_RNNOISE"
+      ],
+      "compile_options": [
+        {
+          "name": "-Wno-newline-eof",
+          "requires": "C_COMPILER_CLANG"
+        },
+        {
+          "name": "-Wno-error=null-dereference",
+          "requires": "C_COMPILER_CLANG"
+        }
+      ],
+      "includes": [
+        ".",
+        "plugins/obs-filters/rnnoise/include"
+      ],
+      "libraries": [
+        "OBS::libobs",
+        "m"
+      ],
+      "watch_inputs": [
+        "plugins/obs-filters/noise-suppress-filter.c.h",
+        "plugins/obs-filters/build/obs-filters-noise-suppress.pch.h"
+      ]
+    }
+  },
+  "tests": {
+    "test_rnnoise_history": {
+      "target": "test_rnnoise_history",
+      "requires": "OS_LINUX"
+    }
+  }
+}
