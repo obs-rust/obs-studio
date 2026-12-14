@@ -13,6 +13,7 @@
 typedef DARRAY(struct encoder_packet) mux_packets_t;
 
 struct ffmpeg_muxer {
+	struct mux_writer *writer;
 	obs_output_t *output;
 	os_process_pipe_t *pipe;
 	int64_t stop_ts;
@@ -47,7 +48,6 @@ struct ffmpeg_muxer {
 	bool found_audio[MAX_AUDIO_MIXES];
 	int64_t video_pts_offset;
 	int64_t audio_dts_offsets[MAX_AUDIO_MIXES];
-	bool split_file_ready;
 	volatile bool manual_split;
 
 	/* these are accessed both by replay buffer and by HLS */

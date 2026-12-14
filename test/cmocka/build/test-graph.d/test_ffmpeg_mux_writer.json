@@ -1,0 +1,31 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_ffmpeg_mux_writer": {
+      "sources": [
+        "test/cmocka/test_ffmpeg_mux_writer.c",
+        "plugins/obs-ffmpeg/build/obs-ffmpeg.mux-host-posix+.h.c"
+      ],
+      "requires": "OS_LINUX",
+      "includes": [
+        "plugins/obs-ffmpeg"
+      ],
+      "libraries": [
+        "OBS::libobs",
+        "FFmpeg::avformat",
+        "FFmpeg::avutil",
+        "OBS::native-test-cmocka"
+      ],
+      "watch_inputs": [
+        "plugins/obs-ffmpeg"
+      ]
+    }
+  },
+  "tests": {
+    "test_ffmpeg_mux_writer": {
+      "target": "test_ffmpeg_mux_writer",
+      "requires": "OS_LINUX",
+      "timeout_seconds": 60
+    }
+  }
+}
