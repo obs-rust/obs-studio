@@ -13,11 +13,14 @@ static float pq_to_linear(float u)
 
 void gs_image_pq10_to_scrgb(uint8_t *dst, uint32_t dst_size, const uint8_t *src, uint32_t src_size)
 {
-	/* The caller sizes dst for every texel of src. */
-	(void)dst_size;
+	/* Only the texels both buffers hold (obs-rust/obs-studio#6499): a
+	 * caller whose dst size wrapped no longer writes past it. */
+	uint32_t texels = src_size / 4;
+	if (texels > dst_size / 8)
+		texels = dst_size / 8;
 
 	const uint8_t *src_cursor = src;
-	const uint8_t *src_cursor_end = src_cursor + src_size;
+	const uint8_t *src_cursor_end = src_cursor + (size_t)texels * 4;
 	uint8_t *dst_cursor = dst;
 	uint32_t rgb10;
 	struct half rgba16[4];

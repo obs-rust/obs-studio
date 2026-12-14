@@ -1,0 +1,41 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_graphics_ffmpeg_wic_sizes": {
+      "sources": [
+        "libobs/graphics/graphics-ffmpeg-host-wic-checks.c.h",
+        "libobs/graphics/graphics-ffmpeg-host-pq.c.h",
+        "test/cmocka/test_graphics_ffmpeg_wic_sizes.c"
+      ],
+      "includes": [
+        "libobs"
+      ],
+      "watch_inputs": [
+        "libobs/build/libobs-ported-image-pq-scrgb.pch.h",
+        "libobs/build/libobs-ported-image-wic-checks.pch.h",
+        "libobs/graphics/graphics-ffmpeg-host-pq.h",
+        "libobs/graphics/graphics-ffmpeg-host-wic-checks.h",
+        "libobs/graphics/half.h"
+      ],
+      "libraries": [
+        "OBS::libobs",
+        "OBS::native-test-cmocka",
+        {
+          "name": "m",
+          "requires": {
+            "not": "MSVC"
+          }
+        }
+      ],
+      "sanitizers": "address,undefined"
+    }
+  },
+  "tests": {
+    "test_graphics_ffmpeg_wic_sizes": {
+      "target": "test_graphics_ffmpeg_wic_sizes",
+      "command": [
+        "${target}"
+      ]
+    }
+  }
+}

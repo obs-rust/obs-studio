@@ -9,7 +9,9 @@
 //!   every one-byte change of `.jxr`, `.JXR`, `a.jxr` and `ab.jxr` to each
 //!   other byte, every 5-byte name over 10 of those bytes, and a proptest
 //!   of random names of 4 to 63 bytes;
-//! - the pick over every `(scrgb, pq10)` pair.
+//! - the pick over every `(scrgb, pq10)` pair;
+//! - the buffer sizes (#6499) over the edges of `u32` overflow and a
+//!   proptest of random dimensions.
 //!
 //! Intentional difference (the one in the core's docs): for a name shorter
 //! than 4 bytes the C compares from before its start. Those names are not
@@ -24,10 +26,12 @@
 use core::ffi::c_char;
 
 use obs_c_oracle::image_wic_checks::{
-    oracle_gs_image_host_fallback_refuses, oracle_gs_image_wic_kind,
+    oracle_gs_image_host_fallback_refuses, oracle_gs_image_wic_kind, oracle_gs_image_wic_sizes,
 };
-use obs_graphics::ffi::image_pq_scrgb::{gs_image_host_fallback_refuses, gs_image_wic_kind};
-use obs_graphics::image_pq_scrgb::{WicKind, fallback_refuses, wic_kind};
+use obs_graphics::ffi::image_pq_scrgb::{
+    gs_image_host_fallback_refuses, gs_image_wic_kind, gs_image_wic_sizes,
+};
+use obs_graphics::image_pq_scrgb::{WicKind, fallback_refuses, wic_kind, wic_sizes};
 use proptest::prelude::*;
 
 /// Only ASCII bytes go to the C (see the module docs).
@@ -146,6 +150,78 @@ fn parity_pick() {
     assert_eq!(gs_image_wic_kind(false, false), WicKind::Unsupported as i32);
 }
 
+/// Every side's sizes for `width` x `height`: the oracle, the shim and the
+/// core, `None` for a refusal. Each side's stores start from a marker, so a
+/// refusal that still stores shows.
+fn sizes_three_sides(width: u32, height: u32) -> [Option<(u32, u32)>; 3] {
+    let call = |f: unsafe extern "C" fn(u32, u32, *mut u32, *mut u32) -> bool| {
+        let (mut size, mut intermediate) = (0xdead_beef_u32, 0xdead_beef_u32);
+        // SAFETY: two writable `u32`s.
+        let ok = unsafe { f(width, height, &raw mut size, &raw mut intermediate) };
+        ok.then_some((size, intermediate))
+    };
+    [
+        call(oracle_gs_image_wic_sizes),
+        call(gs_image_wic_sizes),
+        wic_sizes(width, height),
+    ]
+}
+
+fn expect_same_sizes(width: u32, height: u32) {
+    let [oracle, shim, core] = sizes_three_sides(width, height);
+    assert_eq!((shim, core), (oracle, oracle), "{width} x {height}");
+}
+
+#[test]
+fn parity_sizes_edges() {
+    let edges = [
+        0_u32,
+        1,
+        2,
+        1920,
+        8192,
+        16384,
+        16385,
+        32768,
+        32769,
+        65535,
+        65536,
+        536_870_911,
+        536_870_912,
+        u32::MAX / 8,
+        u32::MAX / 4,
+        u32::MAX / 2,
+        u32::MAX,
+    ];
+    for width in edges {
+        for height in edges {
+            expect_same_sizes(width, height);
+        }
+    }
+}
+
+/// The shim stores nothing through a null pointer.
+#[test]
+fn parity_sizes_shim_null() {
+    let mut size = 0_u32;
+    // SAFETY: a null pointer is allowed and written through nowhere.
+    unsafe {
+        assert!(!gs_image_wic_sizes(
+            1,
+            1,
+            &raw mut size,
+            core::ptr::null_mut()
+        ));
+        assert!(!gs_image_wic_sizes(
+            1,
+            1,
+            core::ptr::null_mut(),
+            &raw mut size
+        ));
+    }
+    assert_eq!(size, 0);
+}
+
 fn c_byte() -> BoxedStrategy<u8> {
     if C_TOUPPER_ASCII_ONLY {
         (1_u8..0x80).boxed()
@@ -160,6 +236,13 @@ proptest! {
     #[test]
     fn parity_random_names(name in proptest::collection::vec(c_byte(), 4..64)) {
         let [oracle, shim, core] = three_sides(&name);
+        prop_assert_eq!(shim, oracle);
+        prop_assert_eq!(core, oracle);
+    }
+
+    #[test]
+    fn parity_random_sizes(width in any::<u32>(), height in any::<u32>()) {
+        let [oracle, shim, core] = sizes_three_sides(width, height);
         prop_assert_eq!(shim, oracle);
         prop_assert_eq!(core, oracle);
     }

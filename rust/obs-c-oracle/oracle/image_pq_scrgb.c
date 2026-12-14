@@ -3,8 +3,8 @@
  * next to the Rust shim, plus two wrappers that reach what the conversion
  * calls: its static pq_to_linear() and half.h's static inline
  * half_from_float(). Built with -ffp-contract=off (build.rs), so the
- * matrix rows are not fused. The conversion reads src_size bytes and writes
- * 2 * src_size: the parity test always passes a dst of exactly that size. */
+ * matrix rows are not fused. The conversion converts the whole texels both
+ * src_size and dst_size hold. */
 #include <stdint.h>
 
 #define gs_image_pq10_to_scrgb oracle_gs_image_pq10_to_scrgb

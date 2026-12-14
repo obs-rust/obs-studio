@@ -12,8 +12,10 @@
 //!   30-31, and a proptest of random texels in buffers of 1 to 256.
 //!
 //! Every buffer is sized from its texel count with a checked multiply, and
-//! the C always gets a `dst` of exactly 8 bytes per source texel, which is
-//! what it writes.
+//! the C gets a `dst` of exactly 8 bytes per source texel, which is what it
+//! writes, except in `parity_short_buffers` (#6499): there `dst` or `src`
+//! holds fewer whole texels than the other, and every side converts only the
+//! texels both hold.
 //!
 //! Intentional difference (the one in the core's docs): `half_from_float()`
 //! shifts a `uint32_t` by 32 or more for a float below 2^-45 in magnitude
@@ -247,5 +249,47 @@ proptest! {
     #[test]
     fn parity_random_texels(texels in proptest::collection::vec(any::<u32>(), 1..=256)) {
         check_all_sides(&texels);
+    }
+}
+
+/// A `dst` or `src` shorter than the other, by whole texels and by a partial
+/// one (#6499): every side converts the texels both hold and leaves the rest
+/// of `dst` alone. The texels' code values are 0 or 1023, so no half is one
+/// the C can't make.
+#[test]
+fn parity_short_buffers() {
+    let texels: [u32; 5] = [0x3fff_ffff, 0, 0x3ff0_0000, 0x000f_fc00, 0x0000_03ff];
+    let src: Vec<u8> = texels.iter().flat_map(|t| t.to_ne_bytes()).collect();
+    for dst_len in 0..=(texels.len() + 1) * DST_TEXEL_BYTES {
+        for src_len in [0, 3, 4, 7, 8, src.len() - 1, src.len()] {
+            let dst_size = u32::try_from(dst_len).unwrap();
+            let src_size = u32::try_from(src_len).unwrap();
+            let mut oracle = vec![0xa5_u8; dst_len];
+            let mut shim = vec![0xa5_u8; dst_len];
+            // SAFETY: `dst_len` writable bytes in each and `src_len <=
+            // src.len()` readable ones; every side writes only whole texels
+            // that fit `dst_len`.
+            unsafe {
+                oracle_gs_image_pq10_to_scrgb(
+                    oracle.as_mut_ptr(),
+                    dst_size,
+                    src.as_ptr(),
+                    src_size,
+                );
+                gs_image_pq10_to_scrgb(shim.as_mut_ptr(), dst_size, src.as_ptr(), src_size);
+            }
+            let mut core = vec![0xa5_u8; dst_len];
+            pq10_to_scrgb(&mut core, &src[..src_len]);
+            assert_eq!(shim, oracle, "dst {dst_len} src {src_len}");
+            assert_eq!(core, oracle, "dst {dst_len} src {src_len}");
+
+            let converted = (src_len / SRC_TEXEL_BYTES).min(dst_len / DST_TEXEL_BYTES);
+            assert!(
+                oracle[converted * DST_TEXEL_BYTES..]
+                    .iter()
+                    .all(|&b| b == 0xa5),
+                "dst {dst_len} src {src_len}: wrote past the converted texels"
+            );
+        }
     }
 }

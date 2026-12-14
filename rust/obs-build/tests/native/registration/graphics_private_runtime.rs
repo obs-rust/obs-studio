@@ -33,6 +33,7 @@ fn assert_cases(output: &Output, name: &str) {
         "test_effect_parser_compile_rust" | "test_effect_parser_shader_call_rust" => 3,
         "test_graphics_ffmpeg_pq_steps_rust" => 9,
         "test_graphics_ffmpeg_wic_checks_rust" => 4,
+        "test_graphics_ffmpeg_wic_sizes_rust" => 5,
         "test_nsgif_decode_rust" => 39,
         "test_graphics_immediate_steps_rust" => 11,
         "test_graphics_state_stacks_rust" => 5,

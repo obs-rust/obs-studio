@@ -69,6 +69,11 @@
       "test/cmocka/object-validity-query-link-stubs.c"
     ]
   },
+  "test_graphics_ffmpeg_wic_sizes_rust": {
+    "sources": [
+      "test/cmocka/object-validity-query-link-stubs.c"
+    ]
+  },
   "test_monitor_speaker_layout_rust": {
     "sources": [
       "test/cmocka/object-validity-query-link-stubs.c"

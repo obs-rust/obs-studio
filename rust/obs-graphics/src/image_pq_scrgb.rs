@@ -18,10 +18,12 @@
 //! - [`fallback_refuses`] (`gs_image_host_fallback_refuses()`): whether
 //!   `gs_image_host_fallback_load()` refuses a name before it tries WIC;
 //! - [`wic_kind`] (`gs_image_wic_kind()`): what `wic_image_init_internal()`
-//!   does with a decoded frame's pixel format ([`WicKind`]).
+//!   does with a decoded frame's pixel format ([`WicKind`]);
+//! - [`wic_sizes`] (`gs_image_wic_sizes()`): the byte sizes of its two
+//!   buffers, or a refusal when they do not fit 32 bits (#6499).
 //!
 //! `graphics-ffmpeg-host-windows.c` keeps every WIC call, the name's
-//! `strlen()`, both pixel-format GUID compares, the sizes, both
+//! `strlen()`, both pixel-format GUID compares, both
 //! allocations, the stores afterwards and every log line. These keep
 //! no state and call nothing but `f32::powf`, which calls the platform's
 //! C library `powf` as the C does.
@@ -217,4 +219,22 @@ pub fn wic_kind(scrgb: bool, pq10: bool) -> WicKind {
     } else {
         WicKind::Unsupported
     }
+}
+
+/// `gs_image_wic_sizes()`: the byte sizes `wic_image_init_internal()`
+/// allocates for a `width` x `height` frame, as `(size, intermediate_size)`:
+/// [`DST_TEXEL_BYTES`] and [`SRC_TEXEL_BYTES`] per texel. `None` when the
+/// image has no texels or a size does not fit the `UINT` WIC's `CopyPixels`
+/// takes (#6499): the image fails.
+#[must_use]
+pub fn wic_sizes(width: u32, height: u32) -> Option<(u32, u32)> {
+    let texels = u64::from(width).checked_mul(u64::from(height))?;
+    if texels == 0 {
+        return None;
+    }
+    let dst = u64::try_from(DST_TEXEL_BYTES).ok()?;
+    let src = u64::try_from(SRC_TEXEL_BYTES).ok()?;
+    let size = u32::try_from(texels.checked_mul(dst)?).ok()?;
+    let intermediate_size = u32::try_from(texels.checked_mul(src)?).ok()?;
+    Some((size, intermediate_size))
 }
