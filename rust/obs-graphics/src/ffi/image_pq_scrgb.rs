@@ -5,8 +5,9 @@
 //!   PQ-to-scRGB conversion (`graphics-ffmpeg-host-pq.h`):
 //!   [`gs_image_pq10_to_scrgb`];
 //! - `libobs/graphics/graphics-ffmpeg-host-wic-checks.c.h`, the file-name
-//!   check and the pixel-format pick (`graphics-ffmpeg-host-wic-checks.h`):
-//!   [`gs_image_host_fallback_refuses`] and [`gs_image_wic_kind`].
+//!   check, the pixel-format pick and the buffer sizes
+//!   (`graphics-ffmpeg-host-wic-checks.h`): [`gs_image_host_fallback_refuses`],
+//!   [`gs_image_wic_kind`] and [`gs_image_wic_sizes`].
 //!
 //! `graphics-ffmpeg-host-windows.c` (still C) makes every WIC call, takes
 //! the name's `strlen()` and compares the pixel-format GUIDs, sizes and
@@ -88,4 +89,34 @@ pub unsafe extern "C" fn gs_image_host_fallback_refuses(file: *const c_char, len
 #[unsafe(no_mangle)]
 pub extern "C" fn gs_image_wic_kind(scrgb: bool, pq10: bool) -> c_int {
     pq_core::wic_kind(scrgb, pq10) as c_int
+}
+
+/// `bool gs_image_wic_sizes(uint32_t width, uint32_t height, uint32_t
+/// *size, uint32_t *intermediate_size)`.
+///
+/// Stores both sizes and returns true, or returns false and stores
+/// nothing: for an image [`pq_core::wic_sizes`] refuses, or a null pointer.
+///
+/// # Safety
+///
+/// `size` and `intermediate_size` are null or point to writable `uint32_t`s.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn gs_image_wic_sizes(
+    width: u32,
+    height: u32,
+    size: *mut u32,
+    intermediate_size: *mut u32,
+) -> bool {
+    if size.is_null() || intermediate_size.is_null() {
+        return false;
+    }
+    let Some((dst, src)) = pq_core::wic_sizes(width, height) else {
+        return false;
+    };
+    // SAFETY: both are non-null and writable, per the caller.
+    unsafe {
+        size.write(dst);
+        intermediate_size.write(src);
+    }
+    true
 }

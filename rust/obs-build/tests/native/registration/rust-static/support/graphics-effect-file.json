@@ -54,6 +54,11 @@
       "libobs/obs-graphics-effect-file-fields.c.h"
     ]
   },
+  "test_graphics_ffmpeg_wic_sizes_rust": {
+    "sources": [
+      "libobs/obs-graphics-effect-file-fields.c.h"
+    ]
+  },
   "test_graphics_immediate_steps_rust": {
     "sources": [
       "libobs/obs-graphics-effect-file-fields.c.h"

@@ -7,3 +7,4 @@
 gs_image_host_fallback_refuses
 gs_image_pq10_to_scrgb
 gs_image_wic_kind
+gs_image_wic_sizes

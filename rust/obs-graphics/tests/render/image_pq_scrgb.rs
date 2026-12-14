@@ -19,6 +19,7 @@
 
 use obs_graphics::image_pq_scrgb::{
     ALPHA_ONE, DST_TEXEL_BYTES, SRC_TEXEL_BYTES, half_from_f32, pq_to_linear, pq10_to_scrgb,
+    wic_sizes,
 };
 use proptest::prelude::*;
 
@@ -335,5 +336,61 @@ proptest! {
         let out = convert(value);
         prop_assert_eq!(out, convert(value & 0x3fff_ffff));
         prop_assert_eq!(out[3], ALPHA_ONE);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// wic_sizes (#6499)
+
+/// The report's image: 8 * w * h wrapped to 131072 while 4 * w * h was 2 GB.
+#[test]
+fn sizes_report_image_refused() {
+    assert_eq!(wic_sizes(32769, 16384), None);
+    assert_eq!(wic_sizes(16384, 32769), None);
+}
+
+/// 8 * w * h of exactly 2^32 wrapped to 0.
+#[test]
+fn sizes_wrap_to_zero_refused() {
+    assert_eq!(wic_sizes(32768, 16384), None);
+    assert_eq!(wic_sizes(536_870_912, 1), None);
+    assert_eq!(wic_sizes(u32::MAX, u32::MAX), None);
+}
+
+#[test]
+fn sizes_empty_refused() {
+    assert_eq!(wic_sizes(0, 0), None);
+    assert_eq!(wic_sizes(0, 5), None);
+    assert_eq!(wic_sizes(5, 0), None);
+}
+
+#[test]
+fn sizes_that_fit() {
+    assert_eq!(wic_sizes(1, 1), Some((8, 4)));
+    assert_eq!(
+        wic_sizes(1920, 1080),
+        Some((1920 * 1080 * 8, 1920 * 1080 * 4))
+    );
+    assert_eq!(
+        wic_sizes(536_870_911, 1),
+        Some((4_294_967_288, 2_147_483_644))
+    );
+    assert_eq!(wic_sizes(8192, 65535), Some((4_294_901_760, 2_147_450_880)));
+}
+
+proptest! {
+    /// A size is returned exactly when 8 bytes a texel fit a `u32`, and then
+    /// both are the products.
+    #[test]
+    fn sizes_match_u64_products(width in any::<u32>(), height in any::<u32>()) {
+        let texels = u64::from(width) * u64::from(height);
+        let fits = texels != 0 && texels <= u64::from(u32::MAX) / 8;
+        let want = fits.then(|| {
+            (
+                u32::try_from(texels * 8).expect("fits"),
+                u32::try_from(texels * 4).expect("fits"),
+            )
+        });
+        prop_assert_eq!(wic_sizes(width, height), want);
     }
 }

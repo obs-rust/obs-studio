@@ -282,6 +282,20 @@
       "FFmpeg::avutil"
     ]
   },
+  "test_graphics_ffmpeg_wic_sizes_rust": {
+    "sources": [
+      "libobs/build/libobs.image-decode-adapter+.h.c"
+    ],
+    "includes": [
+      ".",
+      "libobs"
+    ],
+    "libraries": [
+      "FFmpeg::avcodec",
+      "FFmpeg::avformat",
+      "FFmpeg::avutil"
+    ]
+  },
   "test_graphics_immediate_steps_rust": {
     "sources": [
       "libobs/build/libobs.image-decode-adapter+.h.c"

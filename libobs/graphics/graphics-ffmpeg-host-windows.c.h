@@ -16,16 +16,20 @@ static void *wic_image_init_internal(const char *file, IWICBitmapFrameDecode *pF
 		const enum gs_image_wic_kind kind = gs_image_wic_kind(scrgb, pq10);
 		if (kind != GS_IMAGE_WIC_UNSUPPORTED) {
 			UINT width, height;
+			uint32_t size, intermediate_size;
 			hr = pFrame->lpVtbl->GetSize(pFrame, &width, &height);
-			if (SUCCEEDED(hr)) {
+			if (FAILED(hr)) {
+				blog(LOG_WARNING, "WIC: Failed to GetSize of frame for file: %s", file);
+			} else if (!gs_image_wic_sizes(width, height, &size, &intermediate_size)) {
+				blog(LOG_WARNING, "WIC: unsupported image size %ux%u for file: %s", width, height,
+				     file);
+			} else {
 				const UINT pitch = 8 * width;
-				const UINT size = pitch * height;
 				bytes = bmalloc(size);
 				if (bytes) {
 					bool success = false;
 					if (kind == GS_IMAGE_WIC_PQ10) {
 						const UINT intermediate_pitch = 4 * width;
-						const UINT intermediate_size = intermediate_pitch * height;
 						BYTE *intermediate = bmalloc(intermediate_size);
 						if (intermediate) {
 							hr = pFrame->lpVtbl->CopyPixels(pFrame, NULL,
@@ -68,8 +72,6 @@ static void *wic_image_init_internal(const char *file, IWICBitmapFrameDecode *pF
 				} else {
 					blog(LOG_WARNING, "WIC: Failed to allocate for file: %s", file);
 				}
-			} else {
-				blog(LOG_WARNING, "WIC: Failed to GetSize of frame for file: %s", file);
 			}
 		} else {
 			blog(LOG_WARNING,

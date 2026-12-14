@@ -12,3 +12,10 @@ enum gs_image_wic_kind gs_image_wic_kind(bool scrgb, bool pq10)
 
 	return GS_IMAGE_WIC_UNSUPPORTED;
 }
+
+bool gs_image_wic_sizes(uint32_t width, uint32_t height, uint32_t *size, uint32_t *intermediate_size)
+{
+	*size = (8 * width) * height;
+	*intermediate_size = (4 * width) * height;
+	return true;
+}

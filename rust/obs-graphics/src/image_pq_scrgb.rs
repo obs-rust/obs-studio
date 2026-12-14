@@ -218,3 +218,14 @@ pub fn wic_kind(scrgb: bool, pq10: bool) -> WicKind {
         WicKind::Unsupported
     }
 }
+
+/// `gs_image_wic_sizes()`: the byte sizes `wic_image_init_internal()`
+/// allocates for a `width` x `height` frame, as `(size, intermediate_size)`:
+/// [`DST_TEXEL_BYTES`] and [`SRC_TEXEL_BYTES`] per texel. `None` when the
+/// image has no texels or a size does not fit the `UINT` WIC's `CopyPixels`
+/// takes (#6499): the image fails.
+#[must_use]
+pub fn wic_sizes(width: u32, height: u32) -> Option<(u32, u32)> {
+    let texels = width.wrapping_mul(height);
+    Some((texels.wrapping_mul(8), texels.wrapping_mul(4)))
+}
