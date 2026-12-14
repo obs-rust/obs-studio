@@ -93,9 +93,15 @@ pub trait Host {
     /// The custom render's buffers before they are pointed (the C's
     /// uninitialized local).
     fn new_mix(&self) -> Self::Mix;
-    /// `audio_data.output[mix].data[channel] =
-    /// source->audio_output_buf[mix][channel]`.
-    fn point_output(&self, source: Self::Source, data: &mut Self::Mix, mix: usize, channel: usize);
+    /// Point the active channels of one mix and read its current mixer mask.
+    /// A clear can change the mask before the next mix.
+    fn snapshot_output(
+        &self,
+        source: Self::Source,
+        data: &mut Self::Mix,
+        mix: usize,
+        channels: usize,
+    ) -> u32;
     /// `memset(source->audio_output_buf[mix][0], 0, bytes)`.
     fn clear_output(&self, source: Self::Source, mix: usize, bytes: usize);
     /// `source->info.audio_render(source->context.data, &ts, data, mixers,
@@ -161,11 +167,8 @@ pub fn custom_audio_render<H: Host>(
     let bytes = CHANNEL_BYTES.wrapping_mul(channels);
 
     for mix in 0..MAX_AUDIO_MIXES {
-        for channel in 0..channels {
-            host.point_output(source, &mut data, mix, channel);
-        }
-
-        if plan::custom_clear_before(host.audio_mixers(source), mixers, mix) {
+        let mask = host.snapshot_output(source, &mut data, mix, channels);
+        if plan::custom_clear_before(mask, mixers, mix) {
             host.clear_output(source, mix, bytes);
         }
     }

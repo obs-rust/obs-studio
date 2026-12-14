@@ -89,10 +89,15 @@ size_t obs_source_audio_render_steps_input_size(const obs_source_t *source)
 	return source->audio_input_buf[0].size;
 }
 
-float *obs_source_audio_render_steps_output_buf(obs_source_t *source, size_t mix, size_t channel);
-float *obs_source_audio_render_steps_output_buf(obs_source_t *source, size_t mix, size_t channel)
+uint32_t obs_source_audio_render_steps_snapshot(const obs_source_t *source, size_t mix, float **row, size_t channels);
+uint32_t obs_source_audio_render_steps_snapshot(const obs_source_t *source, size_t mix, float **row, size_t channels)
 {
-	return source->audio_output_buf[mix][channel];
+	if (!source || !row || mix >= MAX_AUDIO_MIXES || channels > MAX_AUDIO_CHANNELS)
+		return 0;
+
+	for (size_t ch = 0; ch < channels; ch++)
+		row[ch] = source->audio_output_buf[mix][ch];
+	return source->audio_mixers;
 }
 
 float *obs_source_audio_render_steps_mix_buf(obs_source_t *source, size_t channel);

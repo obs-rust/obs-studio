@@ -175,10 +175,19 @@ impl Host for Rec {
     fn new_mix(&self) -> Vec<(usize, usize)> {
         Vec::new()
     }
-    fn point_output(&self, (): (), data: &mut Vec<(usize, usize)>, mix: usize, channel: usize) {
+    fn snapshot_output(
+        &self,
+        (): (),
+        data: &mut Vec<(usize, usize)>,
+        mix: usize,
+        channels: usize,
+    ) -> u32 {
         self.output_calls.set(self.output_calls.get() + 1);
-        self.push(Ev::PointOutput(mix, channel));
-        data.push((mix, channel));
+        for channel in 0..channels {
+            self.push(Ev::PointOutput(mix, channel));
+            data.push((mix, channel));
+        }
+        self.audio_mixers(())
     }
     fn clear_output(&self, (): (), mix: usize, bytes: usize) {
         self.push(Ev::ClearOutput(mix, bytes));
