@@ -12,6 +12,7 @@
 //! The DLL is the shipped artifact anyway.
 
 mod adapters;
+mod device_lifecycle;
 mod identity;
 mod surface;
 
