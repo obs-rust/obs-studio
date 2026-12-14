@@ -1,0 +1,29 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_scene_collection_name": {
+      "sources": [
+        "test/cmocka/test_scene_collection_name.cpp"
+      ],
+      "cpp_standard": "17",
+      "includes": [
+        "frontend/utility"
+      ],
+      "watch_inputs": [
+        "frontend/utility/scene-collection-name.hpp"
+      ],
+      "libraries": [
+        "OBS::libobs",
+        "jansson::jansson"
+      ]
+    }
+  },
+  "tests": {
+    "test_scene_collection_name": {
+      "target": "test_scene_collection_name",
+      "command": [
+        "${target}"
+      ]
+    }
+  }
+}

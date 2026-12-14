@@ -504,6 +504,7 @@ test_scene_bounds_place
 test_scene_bounds_place_rust
 test_scene_canvas_characterization
 test_scene_collection_migration
+test_scene_collection_name
 test_scene_coords
 test_scene_create
 test_scene_crop_steps
