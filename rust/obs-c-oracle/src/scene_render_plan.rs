@@ -56,6 +56,8 @@ unsafe extern "C" {
 
     pub fn oracle_obs_scene_render_clear_white(blend_type: c_int) -> bool;
 
+    pub fn oracle_obs_scene_render_blend_row(blend_type: c_int) -> c_int;
+
     pub fn oracle_obs_scene_render_child(
         user_visible: bool,
         show_active: bool,

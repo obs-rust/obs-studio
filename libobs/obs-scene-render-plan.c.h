@@ -72,6 +72,11 @@ bool obs_scene_render_clear_white(int blend_type)
 	return blend_type == OBS_SCENE_RENDER_BLEND_DARKEN;
 }
 
+int obs_scene_render_blend_row(int blend_type)
+{
+	return blend_type;
+}
+
 enum obs_scene_render_child_id obs_scene_render_child(bool user_visible, bool show_active, bool hide_active)
 {
 	if (user_visible && show_active)

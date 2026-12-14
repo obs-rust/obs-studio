@@ -7,6 +7,7 @@
 #define obs_scene_render_texrender_action oracle_obs_scene_render_texrender_action
 #define obs_scene_render_size_empty oracle_obs_scene_render_size_empty
 #define obs_scene_render_clear_white oracle_obs_scene_render_clear_white
+#define obs_scene_render_blend_row oracle_obs_scene_render_blend_row
 #define obs_scene_render_child oracle_obs_scene_render_child
 #define obs_scene_render_linear_srgb oracle_obs_scene_render_linear_srgb
 #define obs_scene_texcoords_centered oracle_obs_scene_texcoords_centered
@@ -32,6 +33,7 @@
 #undef obs_scene_texcoords_centered
 #undef obs_scene_render_linear_srgb
 #undef obs_scene_render_child
+#undef obs_scene_render_blend_row
 #undef obs_scene_render_clear_white
 #undef obs_scene_render_size_empty
 #undef obs_scene_render_texrender_action

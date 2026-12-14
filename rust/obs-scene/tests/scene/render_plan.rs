@@ -16,9 +16,9 @@ use obs_graphics::vec4::Vec4;
 use obs_scene::render_plan::{
     BLEND_DARKEN, BLEND_METHOD_SRGB_OFF, BLEND_NORMAL, CS_709_EXTENDED, CS_709_SCRGB, CS_SRGB,
     CS_SRGB_16F, Child, Effect, EffectPlan, SCALE_AREA, SCALE_BICUBIC, SCALE_BILINEAR,
-    SCALE_DISABLE, SCALE_LANCZOS, SCALE_POINT, Technique, Texrender, Triggers, child, clear_white,
-    effect, linear_srgb, multiplier, size_empty, technique, texcoords_centered, texrender_action,
-    texture_enabled,
+    SCALE_DISABLE, SCALE_LANCZOS, SCALE_POINT, Technique, Texrender, Triggers, blend_row, child,
+    clear_white, effect, linear_srgb, multiplier, size_empty, technique, texcoords_centered,
+    texrender_action, texture_enabled,
 };
 use proptest::prelude::*;
 
@@ -168,6 +168,19 @@ fn steps_clear_colour() {
     assert!(clear_white(BLEND_DARKEN));
     for b in [BLEND_NORMAL, 1, 2, 3, 4, 5, 7, -1, INT_MAX, INT_MIN] {
         assert!(!clear_white(b), "blend type {b} clears to white");
+    }
+}
+
+/// #6770: `obs_sceneitem_set_blending_mode()` stores any value, and
+/// `obs_blend_mode_params` has one row per mode (Normal to Darken). A mode
+/// outside them draws with Normal's row, not past the table.
+#[test]
+fn steps_blend_row() {
+    for b in BLEND_NORMAL..=BLEND_DARKEN {
+        assert_eq!(blend_row(b), b, "blend type {b}");
+    }
+    for b in [BLEND_DARKEN + 1, 99, -1, INT_MAX, INT_MIN] {
+        assert_eq!(blend_row(b), BLEND_NORMAL, "blend type {b}");
     }
 }
 

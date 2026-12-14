@@ -128,6 +128,10 @@ bool obs_scene_render_size_empty(uint32_t width, uint32_t height);
 /* blend_type: item->blend_type, an enum obs_blending_type. */
 bool obs_scene_render_clear_white(int blend_type);
 
+/* The row of obs_blend_mode_params[] that render_item_texture() draws
+ * item->blend_type with. */
+int obs_scene_render_blend_row(int blend_type);
+
 /* What render_item() draws. */
 enum obs_scene_render_child_id {
 	/* the source */
