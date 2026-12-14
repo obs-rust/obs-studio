@@ -1,0 +1,6 @@
+obs_canvas_get_source_by_name
+obs_get_canvas_by_name
+obs_get_canvas_by_uuid
+obs_get_source_by_name
+obs_get_source_by_uuid
+obs_get_transition_by_name

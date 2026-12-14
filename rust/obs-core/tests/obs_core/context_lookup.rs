@@ -635,6 +635,7 @@ fn name_walk_skips_a_private_entry_ahead_of_the_match() {
         vec![
             Event::Lock(PUBLIC_SOURCES),
             Event::First(PUBLIC_SOURCES),
+            Event::HasHashTable(PUBLIC_SOURCES),
             Event::IsPrivate(PUBLIC_SOURCES, private),
             Event::UuidNext(PUBLIC_SOURCES, private),
             Event::IsPrivate(PUBLIC_SOURCES, source),
@@ -703,6 +704,7 @@ fn canvas_and_canvas_source_lookups_take_one_reference_each() {
         vec![
             Event::Lock(CANVAS_SOURCES),
             Event::First(CANVAS_SOURCES),
+            Event::HasHashTable(CANVAS_SOURCES),
             Event::IsPrivate(CANVAS_SOURCES, scene),
             Event::Name(CANVAS_SOURCES, scene),
             Event::Addref(CANVAS_SOURCES, scene),

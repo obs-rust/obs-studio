@@ -110,26 +110,36 @@ pub trait TransitionList {
 /// hashed or compared: `HASH_FIND` reads its key at that length whatever the
 /// caller passed, which is the over-read this refuses to set up.
 pub fn uuid_key(uuid: Option<&CStr>) -> Option<&[u8; UUID_STR_LENGTH]> {
-    todo!()
+    <&[u8; UUID_STR_LENGTH]>::try_from(uuid?.to_bytes()).ok()
 }
 
 /// `get_context_by_uuid()`: the context `uuid` keys in `table`, with one
 /// reference taken on a hit, under the table's mutex. The one UUID lookup
 /// `obs_get_source_by_uuid()` and `obs_get_canvas_by_uuid()` share.
 pub fn context_by_uuid<T: UuidTable>(table: &mut T, uuid: Option<&CStr>) -> Option<T::Context> {
-    todo!()
+    let key = uuid_key(uuid)?;
+
+    table.lock();
+
+    let found = table.find_uuid(key);
+    if let Some(context) = found {
+        table.addref_safe(context);
+    }
+
+    table.unlock();
+    found
 }
 
 /// `obs_get_source_by_uuid()`: the source with `uuid`, with one reference
 /// taken on a hit.
 pub fn source_by_uuid<T: UuidTable>(sources: &mut T, uuid: Option<&CStr>) -> Option<T::Context> {
-    todo!()
+    context_by_uuid(sources, uuid)
 }
 
 /// `obs_get_canvas_by_uuid()`: the canvas with `uuid`, with one reference
 /// taken on a hit.
 pub fn canvas_by_uuid<T: UuidTable>(canvases: &mut T, uuid: Option<&CStr>) -> Option<T::Context> {
-    todo!()
+    context_by_uuid(canvases, uuid)
 }
 
 /// `obs_get_source_by_name()`: the public source with `name`, else the main
@@ -144,7 +154,12 @@ pub fn source_by_name<R: NameRegistry>(
     main_canvas_sources: &mut R,
     name: Option<&CStr>,
 ) -> Option<R::Entry> {
-    todo!()
+    let name = name?;
+
+    match get_context_by_name(public_sources, Some(name)) {
+        Some(found) => Some(found),
+        None => get_context_by_name(main_canvas_sources, Some(name)),
+    }
 }
 
 /// `obs_get_canvas_by_name()`: the named canvas `name`, with one reference
@@ -153,7 +168,7 @@ pub fn canvas_by_name<R: NameRegistry>(
     named_canvases: &mut R,
     name: Option<&CStr>,
 ) -> Option<R::Entry> {
-    todo!()
+    get_context_by_name(named_canvases, Some(name?))
 }
 
 /// `obs_canvas_get_source_by_name()`: the source `name` on `canvas`, with one
@@ -162,7 +177,7 @@ pub fn canvas_source_by_name<R: NameRegistry>(
     canvas_sources: &mut R,
     name: Option<&CStr>,
 ) -> Option<R::Entry> {
-    todo!()
+    get_context_by_name(canvas_sources, Some(name?))
 }
 
 /// `obs_get_transition_by_name()`: the transition called `name`, with one
@@ -174,5 +189,21 @@ pub fn transition_by_name<T: TransitionList>(
     sources: &mut T,
     name: Option<&CStr>,
 ) -> Option<T::Source> {
-    todo!()
+    let name = name?;
+
+    sources.lock();
+
+    let mut current = sources.first();
+    let mut found = None;
+    while let Some(source) = current {
+        if sources.is_transition(source) && sources.source_name(source) == Some(name) {
+            found = sources.addref_safe(source);
+            break;
+        }
+
+        current = sources.next(source);
+    }
+
+    sources.unlock();
+    found
 }
