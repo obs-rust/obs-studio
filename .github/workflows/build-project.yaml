@@ -2260,12 +2260,14 @@ jobs:
       fail-fast: false
       matrix:
         target: [x86_64-pc-windows-msvc, aarch64-apple-darwin]
-        # The dedicated Windows Link Check links the same Rust categories on the queue.
-        exclude: ${{ fromJSON(github.event_name == 'merge_group' && needs.check-event.outputs.deferred == 'true' && needs.check-event.outputs.windows_link == 'true' && '[{"target":"x86_64-pc-windows-msvc"}]' || '[]') }}
+        # On the queue the macOS producer links the locked workspace, and
+        # Windows Link Check covers MSVC. Exclude at most one target here.
+        # When both run, skip the job before expanding the matrix.
+        exclude: ${{ fromJSON(github.event_name == 'merge_group' && needs.check-event.outputs.macos == 'true' && '[{"target":"aarch64-apple-darwin"}]' || github.event_name == 'merge_group' && needs.check-event.outputs.deferred == 'true' && needs.check-event.outputs.windows_link == 'true' && needs.check-event.outputs.docs_only != 'true' && '[{"target":"x86_64-pc-windows-msvc"}]' || '[]') }}
     runs-on: ${{ inputs.mq-heavy-labels != '' && fromJSON(inputs.mq-heavy-labels) || 'ubuntu-26.04' }}
     # Independent of Fast Gate: no outputs/artifacts consumed (Refs #4990).
     needs: [check-event, ci-mode]
-    if: ${{ !inputs.flatpak-measurement-only && !inputs.native-cache-measurement-only && always() && !cancelled() && ((github.event_name == 'pull_request' && needs.check-event.outputs.docs_only != 'true' && needs.ci-mode.outputs.skip_rust-cross-lint != 'true') || (github.event_name == 'merge_group' && needs.check-event.outputs.cross_lint == 'true') || (github.event_name != 'pull_request' && github.event_name != 'merge_group' && (needs.check-event.outputs.deferred != 'true' || needs.check-event.outputs.macos == 'true' || needs.check-event.outputs.windows == 'true' || needs.check-event.outputs.cross_lint == 'true'))) }}
+    if: ${{ !inputs.flatpak-measurement-only && !inputs.native-cache-measurement-only && always() && !cancelled() && ((github.event_name == 'pull_request' && needs.check-event.outputs.docs_only != 'true' && needs.ci-mode.outputs.skip_rust-cross-lint != 'true') || (github.event_name == 'merge_group' && needs.check-event.outputs.cross_lint == 'true' && !(needs.check-event.outputs.macos == 'true' && needs.check-event.outputs.deferred == 'true' && needs.check-event.outputs.windows_link == 'true' && needs.check-event.outputs.docs_only != 'true')) || (github.event_name != 'pull_request' && github.event_name != 'merge_group' && (needs.check-event.outputs.deferred != 'true' || needs.check-event.outputs.macos == 'true' || needs.check-event.outputs.windows == 'true' || needs.check-event.outputs.cross_lint == 'true'))) }}
     defaults:
       run:
         shell: bash

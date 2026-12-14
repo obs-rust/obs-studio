@@ -478,8 +478,8 @@ executables are included in slice (a)'s final checksummed bundle.
 
 `rust-tests-macos-build` in the existing build workflow prepares the full bundle
 on Linux. It uses the existing per-job `mq-heavy-labels` routing with
-`ubuntu-26.04` fallback. Both hosted and Dell producers upload the same gzip
-archive and SHA256 sidecar; the job outputs its immutable artifact ID and real
+`ubuntu-26.04` fallback. When native execution is eligible, hosted and
+Dell producers upload the same gzip archive and SHA256 sidecar. The job outputs its immutable artifact ID and real
 checkout parent, so a macOS-only rerun retains the producer's original attempt; neither uses local runner handoff. The archive keeps
 hidden build-script files and permissions. The consumer verifies the archive
 before extracting, then verifies all manifest file checksums before any test.
@@ -489,9 +489,10 @@ share the existing `qt_sdk` scope. A missing Qt payload fails before execution.
 
 Native macOS execution (`Rust Tests 🦀 (macos-26)`, `Rust Tier 2 (macos-26)`) no
 longer runs on PRs or in the merge queue (#5846, #5843): they run on schedule,
-workflow_dispatch, release and master push. The queue keeps the Linux macOS
-artifact build, the aarch64-apple-darwin cross test link and the mac-arm64
-Tier 2 link check.
+workflow_dispatch, release and master push. On PRs and merge groups, selected
+producers still check the manifest but skip packing and uploading.
+The queue keeps the Linux macOS artifact build and the mac-arm64 Tier 2 link
+check. The producer covers the Darwin test link when selected.
 
 The `Rust Tests 🦀 (macos-26)` check needs a successful producer and only
 runs the bundle. Its setup consists of checkout for source/fixture assertions
@@ -951,17 +952,13 @@ Gate and main cross jobs also own native compilation/linking, so partial client
 evidence conservatively runs them in full. Cross lint never proves native tests,
 Tier 2 runtime or ABI/hardware/package behavior.
 
-On merge groups with explicit cumulative `cross_lint` scope, the macOS Rust
-Tests job leaves formatting to Fast Gate and Clippy to the required macOS
-arm64 cross leg (#4999). That linked cross leg lints `--workspace --all-targets`,
-including the category tests and C oracle; its Dylint scope stays unchanged.
-CI Gate requires both replacement jobs to execute successfully on the merge
-result. Missing/false scope, measurement-only modes and other events keep Darwin
-analysis on the Linux artifact producer (#5008). Rust tests, runnable doctests and every Tier 2
-pass still execute on macOS. The two inspected jobs spent 155–162 seconds in
-native Clippy plus 8–11 seconds in formatting; this is the expected native
-runner saving, pending hosted validation, with extra test/oracle analysis on
-the existing Linux cross runner.
+On merge groups the macOS Rust Artifacts job checks formatting and links
+the locked arm64 test workspace even for deferred changes. Clippy and Dylint
+run before queue entry. The queue cross job only links tests, so the producer
+can cover its Darwin target without replacing any lint or runtime checks.
+The earlier native analysis measurements (#4999, #5008) covered 155–162 seconds
+of Clippy and 8–11 seconds of formatting. Those costs are separate from the
+queue link.
 
 Outsiders need no client tools. `./push` warns and falls back if local tools or
 signing are unavailable; `PUSH_REQUIRE_ATTESTATION=1` is the opt-in strict mode.
@@ -1358,8 +1355,10 @@ compilation, complete Linux Tier 2 OFF and ON suites, Qt, and selected native
 Windows/macOS Rust tests and Tier 2. Shared/core changes select both native
 hosts, matching core master-push coverage; platform paths retain their existing
 selection. Every non-docs group links Windows MSVC test binaries in the
-dedicated Windows Link Check and links macOS arm64 test binaries in the cross
-matrix. Clippy and Dylint run for all six targets on the client or in PR
+dedicated Windows Link Check and links macOS arm64 test binaries in macOS Rust
+Artifacts when selected. The cross matrix retains uncovered targets and skips
+when both links are covered. CI Gate independently requires the selected jobs.
+Clippy and Dylint run for all six targets on the client or in PR
 fallback, before queue entry. GNU-oracle linking remains in Fast Gate when
 its inputs select it. Docs-only groups retain their Fast Gate skip.
 
