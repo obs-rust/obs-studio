@@ -122,90 +122,6 @@ cfg_select! {
                 && std::arch::is_x86_feature_detected!("avx2")
         }
 
-        #[allow(unsafe_code)] // the AVX2 call is behind the feature check
-        pub(crate) fn compress_uyvx_to_i420_rows(
-            line1: &[u8],
-            line2: &[u8],
-            luma: &mut [u8],
-            u_row: &mut [u8],
-            v_row: &mut [u8],
-            blocks: usize,
-            lum_stride: usize,
-        ) {
-            if avx2_available(blocks, lum_stride) {
-                // SAFETY: the CPU has AVX2, `blocks` is even, and the rows
-                // do not overlap.
-                unsafe {
-                    format_conversion_avx2::compress_uyvx_to_i420_rows(
-                        line1, line2, luma, u_row, v_row, blocks, lum_stride,
-                    );
-                }
-            } else {
-                format_conversion_x86::compress_uyvx_to_i420_rows(
-                    line1, line2, luma, u_row, v_row, blocks, lum_stride,
-                );
-            }
-        }
-
-        #[allow(unsafe_code)] // the AVX2 call is behind the feature check
-        pub(crate) fn compress_uyvx_to_nv12_rows(
-            line1: &[u8],
-            line2: &[u8],
-            luma: &mut [u8],
-            chroma_row: &mut [u8],
-            blocks: usize,
-            lum_stride: usize,
-        ) {
-            if avx2_available(blocks, lum_stride) {
-                // SAFETY: the CPU has AVX2, `blocks` is even, and the rows
-                // do not overlap.
-                unsafe {
-                    format_conversion_avx2::compress_uyvx_to_nv12_rows(
-                        line1,
-                        line2,
-                        luma,
-                        chroma_row,
-                        blocks,
-                        lum_stride,
-                    );
-                }
-            } else {
-                format_conversion_x86::compress_uyvx_to_nv12_rows(
-                    line1,
-                    line2,
-                    luma,
-                    chroma_row,
-                    blocks,
-                    lum_stride,
-                );
-            }
-        }
-
-        #[allow(unsafe_code)] // the AVX2 call is behind the feature check
-        pub(crate) fn convert_uyvx_to_i444_rows(
-            line1: &[u8],
-            line2: &[u8],
-            luma: &mut [u8],
-            u_row: &mut [u8],
-            v_row: &mut [u8],
-            blocks: usize,
-            stride: usize,
-        ) {
-            if avx2_available(blocks, stride) {
-                // SAFETY: the CPU has AVX2, `blocks` is even, and the rows
-                // do not overlap.
-                unsafe {
-                    format_conversion_avx2::convert_uyvx_to_i444_rows(
-                        line1, line2, luma, u_row, v_row, blocks, stride,
-                    );
-                }
-            } else {
-                format_conversion_x86::convert_uyvx_to_i444_rows(
-                    line1, line2, luma, u_row, v_row, blocks, stride,
-                );
-            }
-        }
-
         /// Four pairs (eight pixels) per AVX2 iteration; a shorter row, and
         /// a host without AVX2, take the scalar row.
         #[inline]
@@ -214,80 +130,79 @@ cfg_select! {
             FORMAT_DISPATCHES.set(FORMAT_DISPATCHES.get() + 1);
             width_d2 >= 4 && std::arch::is_x86_feature_detected!("avx2")
         }
-
-        #[allow(unsafe_code)] // the AVX2 call is behind the feature check
-        pub(crate) fn decompress_420_row(
-            luma: &[u8],
-            u_row: &[u8],
-            v_row: &[u8],
-            out: &mut [u8],
-            width_d2: usize,
-        ) {
-            if avx2_row_available(width_d2) {
-                // SAFETY: the CPU has AVX2, and each row covers the bytes
-                // the kernel reads and writes.
-                unsafe {
-                    format_conversion_avx2::decompress_420_row(luma, u_row, v_row, out, width_d2);
-                }
-            } else {
-                crate::format_conversion::decompress_420_row_scalar(
-                    luma, u_row, v_row, out, width_d2,
-                );
-            }
-        }
-
-        #[allow(unsafe_code)] // the AVX2 call is behind the feature check
-        pub(crate) fn decompress_nv12_row(
-            luma: &[u8],
-            uv_row: &[u8],
-            out: &mut [u8],
-            width_d2: usize,
-        ) {
-            if avx2_row_available(width_d2) {
-                // SAFETY: as `decompress_420_row`.
-                unsafe {
-                    format_conversion_avx2::decompress_nv12_row(luma, uv_row, out, width_d2);
-                }
-            } else {
-                crate::format_conversion::decompress_nv12_row_scalar(luma, uv_row, out, width_d2);
-            }
-        }
-
-        #[allow(unsafe_code)] // the AVX2 call is behind the feature check
-        pub(crate) fn decompress_422_row(
-            input: &[u8],
-            out: &mut [u8],
-            width_d2: usize,
-            leading_lum: bool,
-        ) {
-            if avx2_row_available(width_d2) {
-                // SAFETY: as `decompress_420_row`.
-                unsafe {
-                    format_conversion_avx2::decompress_422_row(
-                        input,
-                        out,
-                        width_d2,
-                        leading_lum,
-                    );
-                }
-            } else {
-                crate::format_conversion::decompress_422_row_scalar(
-                    input,
-                    out,
-                    width_d2,
-                    leading_lum,
-                );
-            }
-        }
     }
     _ => {
-        pub(crate) use crate::format_conversion::{
-            compress_uyvx_to_i420_scalar as compress_uyvx_to_i420_rows,
-            compress_uyvx_to_nv12_scalar as compress_uyvx_to_nv12_rows,
-            convert_uyvx_to_i444_scalar as convert_uyvx_to_i444_rows,
-            decompress_420_row_scalar as decompress_420_row,
-            decompress_422_row_scalar as decompress_422_row,
-            decompress_nv12_row_scalar as decompress_nv12_row,
-        };
+        use crate::format_conversion as scalar;
     }
 }
+
+// Bind dimensions to the selected kernel so a caller cannot reuse an AVX2
+// selection with a different block count or stride. Only the slices change
+// from row to row. Other hosts keep direct calls to the scalar code.
+macro_rules! row_kernel {
+    ($name:ident, $scalar:ident, $fallback:path, ($($dim:ident: $dt:ty),+),
+     $eligible:expr, ($($row:ident: $ty:ty),+)) => {
+        #[inline]
+        #[allow(unsafe_code)] // AVX2 requires the feature check below
+        pub(crate) fn $name($($dim: $dt),+) -> impl Fn($($ty),+) {
+            cfg_select! {
+                target_arch = "x86_64" => {{
+                    let kernel: unsafe fn($($ty),+, $($dt),+) = if $eligible {
+                        format_conversion_avx2::$name
+                    } else {
+                        $fallback
+                    };
+                    // SAFETY: only capable CPUs and eligible dimensions select
+                    // AVX2. The conversion loop slices every plane to cover the
+                    // same dimensions captured here.
+                    move |$($row),+| unsafe { kernel($($row),+, $($dim),+) }
+                }}
+                _ => {
+                    move |$($row),+| scalar::$scalar($($row),+, $($dim),+)
+                }
+            }
+        }
+    };
+}
+
+row_kernel!(
+    compress_uyvx_to_i420_rows, compress_uyvx_to_i420_scalar,
+    format_conversion_x86::compress_uyvx_to_i420_rows,
+    (blocks: usize, stride: usize), avx2_available(blocks, stride),
+    (line1: &[u8], line2: &[u8], luma: &mut [u8], u: &mut [u8], v: &mut [u8])
+);
+
+row_kernel!(
+    compress_uyvx_to_nv12_rows, compress_uyvx_to_nv12_scalar,
+    format_conversion_x86::compress_uyvx_to_nv12_rows,
+    (blocks: usize, stride: usize), avx2_available(blocks, stride),
+    (line1: &[u8], line2: &[u8], luma: &mut [u8], uv: &mut [u8])
+);
+
+row_kernel!(
+    convert_uyvx_to_i444_rows, convert_uyvx_to_i444_scalar,
+    format_conversion_x86::convert_uyvx_to_i444_rows,
+    (blocks: usize, stride: usize), avx2_available(blocks, stride),
+    (line1: &[u8], line2: &[u8], luma: &mut [u8], u: &mut [u8], v: &mut [u8])
+);
+
+row_kernel!(
+    decompress_420_row, decompress_420_row_scalar,
+    crate::format_conversion::decompress_420_row_scalar,
+    (pairs: usize), avx2_row_available(pairs),
+    (luma: &[u8], u: &[u8], v: &[u8], out: &mut [u8])
+);
+
+row_kernel!(
+    decompress_nv12_row, decompress_nv12_row_scalar,
+    crate::format_conversion::decompress_nv12_row_scalar,
+    (pairs: usize), avx2_row_available(pairs),
+    (luma: &[u8], uv: &[u8], out: &mut [u8])
+);
+
+row_kernel!(
+    decompress_422_row, decompress_422_row_scalar,
+    crate::format_conversion::decompress_422_row_scalar,
+    (pairs: usize, leading_lum: bool), avx2_row_available(pairs),
+    (input: &[u8], out: &mut [u8])
+);
