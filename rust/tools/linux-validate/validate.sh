@@ -16,17 +16,25 @@ while [ $# -gt 0 ]; do
     repeat="${2:-}"
     shift 2 || { echo "--repeat needs a count" >&2; exit 2; }
     ;;
-  --tests)
-    tests="${2:-}"
-    shift 2 || { echo "--tests needs a regex" >&2; exit 2; }
+  --tests | --only-tests)
+    if ! [[ "${2:-}" =~ [^[:space:]] ]]; then
+      echo "$1 needs a nonblank regex" >&2
+      exit 2
+    fi
+    if [ "$1" = --tests ]; then
+      tests="$2"
+    else
+      only_tests="$2"
+    fi
+    shift 2
     ;;
   --targets)
     targets_csv="${2:-}"
-    shift 2 || { echo "--targets needs a comma-separated list" >&2; exit 2; }
-    ;;
-  --only-tests)
-    only_tests="${2:-}"
-    shift 2 || { echo "--only-tests needs a regex" >&2; exit 2; }
+    if ! [[ "$targets_csv" =~ ^[^,[:space:]]+(,[^,[:space:]]+)*$ ]]; then
+      echo "--targets needs a comma-separated list of nonempty target names" >&2
+      exit 2
+    fi
+    shift 2
     ;;
   *)
     echo "usage: validate.sh [--repeat N] [--tests REGEX] [--targets T1,T2] [--only-tests REGEX]" >&2
@@ -114,6 +122,13 @@ select_part() {
   serial) mode_shard_args=(-R "$serial") ;;
   esac
 }
+
+# Reject whitespace before word splitting can silently skip both test runs.
+modes="${OBS_TIER2_MODES:-OFF ON}"
+if ! [[ "$modes" =~ [^[:space:]] ]]; then
+  echo "FAIL: OBS_TIER2_MODES must list OFF and/or ON" >&2
+  exit 2
+fi
 
 # Roots: the container paths run.sh sets up (/ro: the checkout, mounted
 # read-only and built out of source; /build: every build output), unless
@@ -211,7 +226,6 @@ echo "== ported C objects excluded from production libobs: $(wc -w <<<"$ported_o
 # OBS_TIER2_MODES: which libobs the tests run against (default both): OFF is
 # libobs-c-reference, ON is the installed hybrid libobs. CI runs each mode as its own test
 # jobs from the one build tree.
-modes="${OBS_TIER2_MODES:-OFF ON}"
 for mode in $modes; do
   case "$mode" in OFF | ON) ;; *) echo "FAIL: OBS_TIER2_MODES must list OFF and/or ON, got '$modes'"; exit 1 ;; esac
 done

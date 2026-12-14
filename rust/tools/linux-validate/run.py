@@ -2,15 +2,21 @@
 """Run the Tier 2 Linux harness (validate.sh) in a container (obs-rust/obs-studio#135).
 
     uv run --no-project rust/tools/linux-validate/run.py [--clean|--clean-all] [--wait]
-        [--repeat N] [--tests REGEX]
+        [--targets T1,T2] [--only-tests REGEX] [--repeat N] [--tests REGEX]
       --clean        start this checkout's build and zccache volumes over
       --clean-all    also drop the shared crate caches
       --wait         if this checkout's Tier 2 is already running, wait for it
                      (otherwise a second run refuses: exit 75)
-      --repeat N     after the normal ctest run, rerun the tests (or those
+      --targets T1,T2  build these targets and verification dependencies
+                       instead of all cmocka tests. Does not filter CTest.
+      --only-tests REGEX  filter CTest and, by default, repeats. Incompatible
+                          with part, shard and parallel serial schedules.
+      --repeat N     after the initial ctest run, rerun the tests (or those
                      matching --tests) up to N times in both builds, stopping
                      at the first failure (ctest --repeat until-fail:N)
-      --tests REGEX  limit the repeat run to tests matching REGEX (ctest -R)
+      --tests REGEX  override the repeat filter (requires --repeat)
+    Filters must be nonblank and match at least one test.
+    e.g. run.py --targets test_ffmpeg_mux_helper --only-tests '^test_ffmpeg_mux_helper$'
     e.g. run.py --repeat 100 --tests 'test_threading|test_task'
 
 Runs validate.sh through `uv run --script ci/docker_task.py`, the stand-in for
@@ -196,6 +202,11 @@ def docker_task_command(argv: list[str], env: Mapping[str, str]) -> list[str]:
 
 
 def main(argv: list[str]) -> int:
+    # The local wrapper normally ignores CI's part schedule. Do not silently
+    # discard a competing selection when a caller explicitly filters CTest.
+    if "--only-tests" in argv and os.environ.get("OBS_CTEST_PART"):
+        print("run.py: --only-tests cannot be combined with OBS_CTEST_PART", file=sys.stderr)
+        return 2
     try:
         os.execvp("uv", docker_task_command(argv, os.environ))
     except OSError as error:
