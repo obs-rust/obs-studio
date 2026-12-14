@@ -13,7 +13,7 @@
         "OBS::native-test-cmocka"
       ],
       "watch_inputs": [
-        "libobs/build/libobs-windows-window-helpers-metadata.pch.h",
+        "libobs/build/libobs-ported-window-helpers-metadata-windows.pch.h",
         "libobs/util/windows/window-helpers-metadata.c.h",
         "libobs/util/windows/window-helpers.h"
       ],

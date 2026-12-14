@@ -1,4 +1,4 @@
-#include "build/libobs-windows-window-helpers-metadata.pch.h"
+#include "build/libobs-ported-window-helpers-metadata-windows.pch.h"
 
 static inline char *decode_str(const char *src, size_t len)
 {
