@@ -51,6 +51,31 @@ BACKOFF_SECONDS = 2.0
 SETTLE_ATTEMPTS = 6
 SETTLE_DELAY_SECONDS = 4.0
 SCOPE_JOB = "Build 🧱 / Event Data 🔎"
+COMBINED_WINDOWS_TIER2 = "Build 🧱 / Rust Tier 2 (windows, link + wine)"
+
+# Strict superset jobs that build-project.yaml schedules in place of a narrower
+# merge-group job when an ahead PR expands scope at Event Data time and then
+# merges to master before CI Gate recomputes scope (#6579, run 49407228337).
+SUPERSET_SATISFIERS: dict[str, tuple[str, ...]] = {
+    "Build 🧱 / Rust Cross Test Link 🔗 (aarch64-apple-darwin)": (
+        "Build 🧱 / macOS Rust Artifacts 🐧",
+    ),
+    "Build 🧱 / Tier 2 Link Check 🔗 (win-x64)": (
+        COMBINED_WINDOWS_TIER2,
+    ),
+    "Build 🧱 / Rust Tier 2 (windows, wine)": (
+        COMBINED_WINDOWS_TIER2,
+    ),
+    "Build 🧱 / Rust Cross Test Link 🔗 (x86_64-pc-windows-msvc)": (
+        "Build 🧱 / Windows Link Check 🔗 (x86_64-pc-windows-msvc)",
+    ),
+    "Build 🧱 / Cross Compile 🧰 (mac-arm64)": (
+        "Build 🧱 / Cross Compile 🧰 (mac-arm64,win-x64)",
+    ),
+    "Build 🧱 / Cross Compile 🧰 (win-x64)": (
+        "Build 🧱 / Cross Compile 🧰 (mac-arm64,win-x64)",
+    ),
+}
 
 
 class JobListError(RuntimeError):
@@ -60,6 +85,42 @@ class JobListError(RuntimeError):
 def runnerless(job: dict) -> bool:
     """Explicit runner-capacity evidence, rather than missing API fields."""
     return job.get("runner_name") == "" and job.get("runner_id") == 0 and not job.get("steps")
+
+
+def _passed_job(job: dict) -> bool:
+    return (
+        job.get("status") == "completed"
+        and job.get("conclusion") == "success"
+        and not runnerless(job)
+    )
+
+
+def _is_settling(record: dict) -> bool:
+    return not runnerless(record) and (
+        record.get("status") != "completed" or record.get("conclusion") is None
+    )
+
+
+def _satisfied_by(name: str, passed: set[str]) -> bool:
+    return name in passed or any(
+        superset in passed for superset in SUPERSET_SATISFIERS.get(name, ())
+    )
+
+
+def _job_needs_settle(name: str, passed: set[str], by_name: dict[str, dict]) -> bool:
+    if _satisfied_by(name, passed):
+        return False
+    active_supersets = [
+        by_name[s]
+        for s in SUPERSET_SATISFIERS.get(name, ())
+        if s in by_name and by_name[s].get("conclusion") != "skipped"
+    ]
+    if any(_is_settling(s) for s in active_supersets):
+        return True
+    record = by_name.get(name)
+    if record is None:
+        return not active_supersets
+    return _is_settling(record)
 
 
 def blocking(
@@ -77,12 +138,12 @@ def blocking(
     if require_scope:
         required.add(SCOPE_JOB)
     # A successful parent/reusable call is not proof that its matrix children ran.
-    passed = {
-        j["name"] for j in jobs
-        if j.get("status") == "completed" and j.get("conclusion") == "success"
-        and not (j["name"] in required and runnerless(j))
-    }
-    bad.extend(name for name in sorted(required - passed) if name not in bad)
+    passed = {j["name"] for j in jobs if _passed_job(j)}
+    bad.extend(
+        name
+        for name in sorted(required)
+        if not _satisfied_by(name, passed) and name not in bad
+    )
     return bad
 
 
@@ -132,16 +193,9 @@ def _needs_settle(jobs: list[dict], required: set[str]) -> bool:
         for j in jobs
     ):
         return False
+    passed = {j["name"] for j in jobs if _passed_job(j)}
     by_name = {j["name"]: j for j in jobs}
-    for name in required:
-        record = by_name.get(name)
-        if record is None:
-            return True
-        if runnerless(record):
-            continue
-        if record.get("status") != "completed" or record.get("conclusion") is None:
-            return True
-    return False
+    return any(_job_needs_settle(name, passed, by_name) for name in required)
 
 
 def settle_jobs(
@@ -172,9 +226,6 @@ def data_selected(files) -> bool:
     return any(path.endswith(".json") and path.startswith((
         "plugins/win-capture/data/", "plugins/rtmp-services/data/"
     )) for path in files)
-
-
-COMBINED_WINDOWS_TIER2 = "Build 🧱 / Rust Tier 2 (windows, link + wine)"
 
 
 def cmocka_jobs(selected: Scope, *, queue: bool = True) -> set[str]:
