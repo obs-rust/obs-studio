@@ -41,6 +41,7 @@ unsafe extern "C" {
         lex: *mut OracleCfLexer,
         ed: *mut OracleErrorData,
     ) -> bool;
+    pub fn oracle_cf_preprocessor_add_def(pp: *mut OracleCfPreprocessor, def: *mut OracleCfDef);
 
     pub fn oracle_cf_preprocessor_size() -> usize;
     pub fn oracle_cf_preprocessor_align() -> usize;

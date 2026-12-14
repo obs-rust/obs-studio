@@ -122,14 +122,18 @@ static inline bool next_token(struct cf_token **p_cur_token, bool preprocessor)
 /* Counts in the text of the token's own lexer: a token of an included file
  * points into that file's text, not into pp->lex (#6524). A pointer outside
  * that text (a filler space) is at row 1, column 1. */
-static inline void cf_gettokenoffset(const struct cf_token *token, uint32_t *row, uint32_t *col)
+static inline void cf_gettokenoffset(const struct cf_lexer *lex, const struct cf_token *token, uint32_t *row,
+				     uint32_t *col)
 {
-	const struct lexer *base = &token->lex->base_lexer;
+	*row = 1;
+	*col = 1;
+	if (!lex)
+		return;
+
+	const struct lexer *base = &lex->base_lexer;
 	uintptr_t start = (uintptr_t)base->text;
 	uintptr_t pos = (uintptr_t)token->unmerged_str.array;
 
-	*row = 1;
-	*col = 1;
 	if (base->text && pos >= start && pos <= start + strlen(base->text))
 		lexer_getstroffset(base, token->unmerged_str.array, row, col);
 }
@@ -137,17 +141,22 @@ static inline void cf_gettokenoffset(const struct cf_token *token, uint32_t *row
 static void cf_addew(struct cf_preprocessor *pp, const struct cf_token *token, const char *message, int error_level,
 		     const char *val1, const char *val2, const char *val3)
 {
+	/* The end marker of a define's value or of a macro argument
+	 * (append_end_token) and a hand-built define's name have no lexer:
+	 * report them in the main file, at its start (#6523). */
+	const struct cf_lexer *lex = token->lex ? token->lex : pp->lex;
+	const char *file = lex ? lex->file : NULL;
 	uint32_t row, col;
-	cf_gettokenoffset(token, &row, &col);
+	cf_gettokenoffset(lex, token, &row, &col);
 
 	if (!val1 && !val2 && !val3) {
-		error_data_add(pp->ed, token->lex->file, row, col, message, error_level);
+		error_data_add(pp->ed, file, row, col, message, error_level);
 	} else {
 		struct dstr formatted;
 		dstr_init(&formatted);
 		dstr_safe_printf(&formatted, message, val1, val2, val3, NULL);
 
-		error_data_add(pp->ed, token->lex->file, row, col, formatted.array, error_level);
+		error_data_add(pp->ed, file, row, col, formatted.array, error_level);
 		dstr_free(&formatted);
 	}
 }
@@ -789,10 +798,13 @@ static struct cf_walk *cf_walk_push(struct cf_walker *walker, enum cf_walk_phase
 	return walk;
 }
 
-/* the innermost walk is done: goes on after the token that started it */
+/* the innermost walk is done: goes on after the token that started it, but
+ * never past an end marker. A macro use whose '(' is missing at the very end
+ * of a stream leaves the cursor on one (#6523). */
 static void cf_walk_pop(struct cf_walker *walker, struct cf_walk *walk)
 {
-	(*walk->p_cur_token)++;
+	if ((*walk->p_cur_token)->type != CFTOKEN_NONE)
+		(*walk->p_cur_token)++;
 	macro_params_free(&walk->new_params);
 	bfree(walk);
 	da_pop_back(walker->walks);
@@ -834,8 +846,12 @@ static void cf_walk_token(struct cf_preprocessor *pp, struct cf_walker *walker, 
 
 		def = cf_preprocess_get_def(pp, &cur_token->str);
 		if (def && !cf_is_expanding(walker, def)) {
-			struct cf_walk *walk =
-				cf_walk_push(walker, CF_WALK_ARGS, dst, p_cur_token, base, def->tokens.array);
+			/* a define added with no tokens (cf_preprocessor_add_def, as
+			 * ep_parse does for the graphics name) has no end marker:
+			 * it expands to nothing (#6523) */
+			static struct cf_token no_tokens;
+			struct cf_token *value = def->tokens.num ? def->tokens.array : &no_tokens;
+			struct cf_walk *walk = cf_walk_push(walker, CF_WALK_ARGS, dst, p_cur_token, base, value);
 			walk->def = def;
 			walk->cur_params = params;
 			if (!def->macro)

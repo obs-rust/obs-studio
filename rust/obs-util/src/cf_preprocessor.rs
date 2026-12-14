@@ -252,6 +252,15 @@ impl Cursor {
     fn skip(&mut self) {
         self.advance();
     }
+
+    /// `cf_walk_pop`: goes on after the token that named a define or an
+    /// argument, but never past an end marker. A macro use whose `(` is
+    /// missing at the very end of a stream leaves the cursor on one (#6523).
+    fn step_past_name(&mut self) {
+        if self.current().ty != CfTokenType::None {
+            self.advance();
+        }
+    }
 }
 
 /// The saved arguments of one function-like macro use.
@@ -1087,7 +1096,7 @@ impl Preprocessor {
                     self.expanding.pop();
                 }
                 walker.walks.pop();
-                walker.cursor(at).skip();
+                walker.cursor(at).step_past_name();
             }
             Phase::Args => {
                 let cursor = walker.cursor(at);

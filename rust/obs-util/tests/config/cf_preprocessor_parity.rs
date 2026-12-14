@@ -225,6 +225,13 @@ unsafe fn rs_tokens(array: *mut c_void, num: usize) -> Vec<(c_int, Vec<u8>)> {
 
 /// Runs the C preprocessor on `src`, as the oracle compiled it.
 fn c_snapshot(src: &[u8]) -> Snapshot {
+    c_snapshot_with(src, None)
+}
+
+/// Runs the C preprocessor on `src`, after `cf_preprocessor_add_def` of a
+/// define named `added` with no tokens, the way `ep_parse` adds the graphics
+/// name.
+fn c_snapshot_with(src: &[u8], added: Option<&'static CStr>) -> Snapshot {
     let src = nul(src);
     let file = nul(b"t.c");
 
@@ -240,6 +247,15 @@ fn c_snapshot(src: &[u8]) -> Snapshot {
         let mut pp = MaybeUninit::<c::OracleCfPreprocessor>::uninit();
         c::oracle_cf_preprocessor_init(pp.as_mut_ptr());
         let pp = pp.assume_init_mut();
+
+        if let Some(name) = added {
+            let mut def = MaybeUninit::<c::OracleCfDef>::zeroed().assume_init();
+            def.name.str.array = name.as_ptr();
+            def.name.str.len = name.to_bytes().len();
+            def.name.unmerged_str.array = name.as_ptr();
+            def.name.unmerged_str.len = name.to_bytes().len();
+            c::oracle_cf_preprocessor_add_def(pp, &raw mut def);
+        }
 
         let mut ed = MaybeUninit::<OracleErrorData>::zeroed();
         let ed = ed.assume_init_mut();
@@ -296,6 +312,11 @@ fn c_snapshot(src: &[u8]) -> Snapshot {
 
 /// Runs the Rust preprocessor on `src`.
 fn rs_snapshot(src: &[u8]) -> Snapshot {
+    rs_snapshot_with(src, None)
+}
+
+/// [`c_snapshot_with`] on the Rust shim.
+fn rs_snapshot_with(src: &[u8], added: Option<&'static CStr>) -> Snapshot {
     let src = nul(src);
     let file = nul(b"t.c");
 
@@ -309,6 +330,15 @@ fn rs_snapshot(src: &[u8]) -> Snapshot {
         let mut pp = MaybeUninit::<cf_preprocessor>::uninit();
         rs::cf_preprocessor_init(pp.as_mut_ptr());
         let pp = pp.assume_init_mut();
+
+        if let Some(name) = added {
+            let mut def = MaybeUninit::<rs::cf_def>::zeroed().assume_init();
+            def.name.str.array = name.as_ptr();
+            def.name.str.len = name.to_bytes().len();
+            def.name.unmerged_str.array = name.as_ptr();
+            def.name.unmerged_str.len = name.to_bytes().len();
+            rs::cf_preprocessor_add_def(pp, &raw mut def);
+        }
 
         let mut ed = MaybeUninit::<error_data>::zeroed();
         let ed = ed.assume_init_mut();
@@ -496,6 +526,43 @@ fn include_safety_test() {
 /// same tokens and errors on a 512 KiB stack. The recursion
 /// overflowed it. A macro call that the text does not close is in
 /// `cf_preprocessor.rs`: C steps past its last token there (#6523).
+/// #6523: an error at the end marker of a define's value, a macro use at
+/// the very end of a stream, and a define added with no tokens. C
+/// dereferenced the marker's NULL lexer, stepped the cursor past the end
+/// marker, and walked the define's NULL token array.
+#[test]
+fn terminator_test() {
+    for src in [
+        "#define F(x) x\n#define G F\nG",
+        "#define F(x) x\n#define G F\nG(1)",
+        "#define F(x) x\n#define G F(\nG",
+        "#define F(x) x\n#define G F(1\nG)",
+        "#define F(x) x\n#define G F(1,\nG 2)",
+        "#define F(x) x\nF",
+        "#define F(x) x\nF(",
+        "#define F(x) x\nF(1",
+        "#define F(x) x\nF(1,",
+        "#define F(x, y) x y\n#define G(a) F(a\nG(1) 2)",
+    ] {
+        let ours = rs_snapshot(src.as_bytes());
+        assert_eq!(ours, c_snapshot(src.as_bytes()), "{src:?}");
+    }
+
+    for src in [
+        "a _OPENGL b",
+        "_OPENGL",
+        "#define G _OPENGL\nG",
+        "#ifdef _OPENGL\nx\n#endif",
+    ] {
+        let ours = rs_snapshot_with(src.as_bytes(), Some(c"_OPENGL"));
+        assert_eq!(
+            ours,
+            c_snapshot_with(src.as_bytes(), Some(c"_OPENGL")),
+            "{src:?}"
+        );
+    }
+}
+
 #[test]
 fn deep_nesting_test() {
     const LEVELS: usize = 1000;
