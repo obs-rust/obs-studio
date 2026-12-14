@@ -73,10 +73,10 @@ class MacosAnalysis(unittest.TestCase):
         expected = gate_jobs.expected_jobs(selected)
         required = {
             "Build 🧱 / Fast Gate ⚡",
-            "Build 🧱 / Rust Cross Test Link 🔗 (aarch64-apple-darwin)",
             "Build 🧱 / macOS Rust Artifacts 🐧",
         }
         self.assertLessEqual(required, expected)
+        self.assertNotIn("Build 🧱 / Rust Cross Test Link 🔗 (aarch64-apple-darwin)", expected)
         # Native macOS execution is schedule/dispatch/release only (#5843).
         self.assertNotIn("Build 🧱 / Rust Tests 🦀 (macos-26)", expected)
         self.assertNotIn("Build 🧱 / Rust Tier 2 (macos-26)", expected)

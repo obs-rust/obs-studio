@@ -184,7 +184,7 @@ def expected_jobs(selected: Scope, files: list[str] | tuple[str, ...] = ()) -> s
     """The queue execution manifest: exact job names, never proof credit.
 
     Keep names identical to build-project.yaml, including matrix mode/part names.
-    The queue links both cross targets, using the dedicated Windows job when selected.
+    The queue links both cross targets, using the Windows check and macOS producer when selected.
     """
     expected = {SCOPE_JOB, "Build 🧱 / CI Mode 🛂", "Format 🔍 / checks"}
     if not selected.docs_only:
@@ -195,7 +195,7 @@ def expected_jobs(selected: Scope, files: list[str] | tuple[str, ...] = ()) -> s
             else "Build 🧱 / Rust Cross Test Link 🔗 (x86_64-pc-windows-msvc)"
         )
     expected.update(cmocka_jobs(selected))
-    if selected.cross_lint:
+    if selected.cross_lint and not selected.macos:
         expected.add("Build 🧱 / Rust Cross Test Link 🔗 (aarch64-apple-darwin)")
     if selected.cross_targets:
         expected.add(f"Build 🧱 / Cross Compile 🧰 ({selected.cross_targets})")
