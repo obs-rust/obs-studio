@@ -98,17 +98,49 @@ pub trait Output {
 
 /// `reset_packet_data()`: empty the packet bookkeeping of one start.
 pub fn reset_packet_data<O: Output>(output: &mut O) {
-    todo!()
+    output.clear_received_audio();
+    output.clear_highest_audio_ts();
+
+    for slot in 0..MAX_OUTPUT_VIDEO_ENCODERS {
+        output.clear_packet_times(slot);
+    }
+
+    for slot in 0..MAX_OUTPUT_VIDEO_ENCODERS {
+        output.clear_received_video(slot);
+        output.clear_video_offset(slot);
+        output.set_lowest_video_ts(slot);
+    }
+    for slot in 0..MAX_OUTPUT_AUDIO_ENCODERS {
+        output.clear_audio_offset(slot);
+    }
+
+    output.free_packets();
 }
 
 /// `preserve_active()`: does a reconnect hold the delayed queue?
 #[must_use]
 pub fn preserve_active<O: Output>(output: &mut O) -> bool {
-    todo!()
+    output.delay_flags() & OBS_OUTPUT_DELAY_PRESERVE != 0
 }
 
 /// `begin_delayed_capture()`: begin capturing behind an active delay.
 #[must_use]
 pub fn begin_delayed_capture<O: Output>(output: &mut O) -> bool {
-    todo!()
+    if output.delay_capturing() {
+        return false;
+    }
+
+    output.lock_interleaved();
+    reset_packet_data(output);
+    output.set_delay_capturing();
+    output.unlock_interleaved();
+
+    if output.reconnecting() {
+        output.signal_reconnect_success();
+        output.clear_reconnecting();
+    } else {
+        output.signal_start();
+    }
+
+    true
 }

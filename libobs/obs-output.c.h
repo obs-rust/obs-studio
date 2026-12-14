@@ -656,11 +656,6 @@ static inline void start_raw_audio(obs_output_t *output)
 	}
 }
 
-/* Defined by obs-output-packet-reset.c.h later in this core unity group. */
-static void reset_packet_data(obs_output_t *output);
-static inline bool preserve_active(struct obs_output *output);
-static bool begin_delayed_capture(obs_output_t *output);
-
 static void hook_data_capture(struct obs_output *output)
 {
 	encoded_callback_t encoded_callback;

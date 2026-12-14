@@ -1,7 +1,7 @@
 #include "libobs/build/libobs.pch.h"
 
 /* reset_packet_data(), preserve_active() and begin_delayed_capture(), moved
- * out of obs-output.c.h byte for byte (#NNNN). reset_packet_data() empties the
+ * out of obs-output.c.h byte for byte. reset_packet_data() empties the
  * packet bookkeeping the interleaver fills (the per-track packet-time arrays,
  * the received flags, the offsets, the highest timestamps and the interleaved
  * queue); preserve_active() answers whether a reconnect holds the delayed
