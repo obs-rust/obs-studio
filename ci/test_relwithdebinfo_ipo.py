@@ -46,6 +46,31 @@ class RelWithDebInfoIpoTest(unittest.TestCase):
             with self.subTest(preset=name):
                 self.assertIs(presets[name]["cacheVariables"].get("OBS_RELWITHDEBINFO_IPO"), True)
 
+    def test_release_uses_shipping_presets(self):
+        github = ROOT / ".github"
+        workflow = (github / "workflows/release-rust.yaml").read_text(encoding="utf-8")
+        build = workflow.split("uses: ./.github/actions/build-obs", 1)[1].split("\n      - ", 1)[0]
+        self.assertRegex(build, r"(?m)^ +config: RelWithDebInfo$")
+
+        action = (github / "actions/build-obs/action.yaml").read_text(encoding="utf-8")
+        for script, source, preset in (
+            ("build-macos", ".build.zsh", "--preset 'macos-ci'"),
+            ("build-ubuntu", ".build.zsh", "--preset ubuntu-ci"),
+            ("Build-Windows.ps1", "Build-Windows.ps1", "'--preset', \"windows-ci-${Target}\""),
+        ):
+            with self.subTest(script=script):
+                steps = [step for step in action.split("\n    - ") if f".github/scripts/{script}" in step]
+                self.assertEqual(len(steps), 1)
+                self.assertIn("${{ inputs.config }}", steps[0])
+                text = (github / "scripts" / source).read_text(encoding="utf-8")
+                self.assertIn(preset, text)
+                self.assertNotRegex(text, r"-DOBS_RELWITHDEBINFO_IPO(?::BOOL)?=(?:OFF|FALSE|0)\b")
+
+    def test_linux_tier2_resets_cached_ipo_before_local_overrides(self):
+        text = (ROOT / "rust/tools/linux-validate/validate.sh").read_text(encoding="utf-8")
+        configure = text.split("tier2_configure -S", 1)[1].split("${OBS_EXTRA_CMAKE_ARGS", 1)[0]
+        self.assertIn("-DOBS_RELWITHDEBINFO_IPO=OFF", configure)
+
     def test_developer_presets_leave_ipo_off(self):
         presets = self._presets()
         for name in DEVELOPER_PRESETS:
