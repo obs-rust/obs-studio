@@ -1,0 +1,39 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_monitoring_mix_period_steps": {
+      "sources": [
+        "test/cmocka/test_monitoring_mix_period_steps.c",
+        "libobs/audio-monitoring/monitoring-mix-period.c.h"
+      ],
+      "includes": [
+        "libobs"
+      ],
+      "watch_inputs": [
+        "libobs/audio-monitoring/monitoring-mix-period.h",
+        "libobs/audio-monitoring/monitoring-mix.h",
+        "libobs/build/libobs-ported-monitoring-mix-period.pch.h"
+      ],
+      "libraries": [
+        "OBS::native-test-cmocka",
+        {
+          "name": "OBS::w32-pthreads",
+          "requires": "OS_WINDOWS"
+        }
+      ],
+      "header_libraries": [
+        "OBS::libobs",
+        "SIMDe::SIMDe"
+      ],
+      "sanitizers": "address,undefined"
+    }
+  },
+  "tests": {
+    "test_monitoring_mix_period_steps": {
+      "target": "test_monitoring_mix_period_steps",
+      "command": [
+        "${target}"
+      ]
+    }
+  }
+}

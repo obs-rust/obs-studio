@@ -19,7 +19,6 @@
 #include "libobs/build/libobs.pch.h"
 
 enum {
-	mmix_default_period_frames = 256,
 	mmix_max_period_frames = 1024,
 	mmix_max_snapshot_entries = 256,
 };
@@ -57,8 +56,7 @@ struct monitoring_mix_data {
 
 	uint32_t sample_rate;
 	uint32_t channels;
-	volatile long block_size;
-	volatile long hw_clock_refs;
+	struct obs_monitoring_mix_period *period;
 
 	pthread_mutex_t sources_mutex;
 	pthread_mutex_t outputs_mutex;
@@ -179,7 +177,7 @@ static void *mmix_sources_thread(void *param)
 	os_set_thread_name("audio-monitoring: mix thread");
 
 	while (!os_atomic_load_bool(&mix_data->shutting_down)) {
-		const uint32_t block = (uint32_t)os_atomic_load_long(&mix_data->block_size);
+		const uint32_t block = obs_monitoring_mix_period_get(mix_data->period);
 		elapsed_frames += block;
 		const uint64_t deadline = start_time + audio_frames_to_ns(mix_data->sample_rate, elapsed_frames);
 		obs_host_monitoring_mix_sleep_to_ns(high_res_timer, deadline);
@@ -188,7 +186,7 @@ static void *mmix_sources_thread(void *param)
 		}
 		/* Suspend software timer mixing whenever a hardware audio callback
 		 * is actively driving monitoring_mix_pull() (#6434). */
-		if (os_atomic_load_long(&mix_data->hw_clock_refs) > 0) {
+		if (obs_monitoring_mix_period_hw_clocks(mix_data->period) > 0) {
 			continue;
 		}
 		const uint32_t mixed_frames = mmix_do_mixing_frames(mix_data, block);
@@ -219,8 +217,8 @@ static void mmix_get_info_proc(void *param, calldata_t *cd)
 	}
 	pthread_mutex_unlock(&mix_data->sources_mutex);
 
-	const uint32_t period = (uint32_t)os_atomic_load_long(&mix_data->block_size);
-	const long hw_clocks = os_atomic_load_long(&mix_data->hw_clock_refs);
+	const uint32_t period = obs_monitoring_mix_period_get(mix_data->period);
+	const long hw_clocks = obs_monitoring_mix_period_hw_clocks(mix_data->period);
 	struct dstr json = {0};
 	dstr_printf(&json,
 		    "{\"enabled\":true,\"sample_rate\":%u,\"channels\":%u,\"period_frames\":%u,"
@@ -257,45 +255,23 @@ static void mmix_hw_clock_release_proc(void *param, calldata_t *cd)
 
 bool monitoring_mix_set_period_frames(struct monitoring_mix_data *mix_data, uint32_t period_frames)
 {
-	if (!mix_data || !obs_monitoring_mix_is_valid_period(period_frames)) {
-		return false;
-	}
-	os_atomic_set_long(&mix_data->block_size, (long)period_frames);
-	return true;
+	return mix_data && obs_monitoring_mix_period_set(mix_data->period, period_frames);
 }
 
 uint32_t monitoring_mix_get_period_frames(const struct monitoring_mix_data *mix_data)
 {
-	if (!mix_data) {
-		return 0;
-	}
-	return (uint32_t)os_atomic_load_long(&mix_data->block_size);
+	return mix_data ? obs_monitoring_mix_period_get(mix_data->period) : 0;
 }
 
 bool monitoring_mix_register_hw_clock(struct monitoring_mix_data *mix_data, uint32_t period_frames)
 {
-	if (!mix_data || !obs_monitoring_mix_is_valid_period(period_frames)) {
-		return false;
-	}
-	const long prev = os_atomic_inc_long(&mix_data->hw_clock_refs) - 1;
-	if (prev == 0 || period_frames < (uint32_t)os_atomic_load_long(&mix_data->block_size)) {
-		os_atomic_set_long(&mix_data->block_size, (long)period_frames);
-	}
-	return true;
+	return mix_data && obs_monitoring_mix_period_acquire(mix_data->period, period_frames);
 }
 
 void monitoring_mix_unregister_hw_clock(struct monitoring_mix_data *mix_data)
 {
-	if (!mix_data) {
-		return;
-	}
-	if (os_atomic_load_long(&mix_data->hw_clock_refs) <= 0) {
-		return;
-	}
-	const long now = os_atomic_dec_long(&mix_data->hw_clock_refs);
-	if (now <= 0) {
-		os_atomic_set_long(&mix_data->hw_clock_refs, 0);
-		os_atomic_set_long(&mix_data->block_size, mmix_default_period_frames);
+	if (mix_data) {
+		obs_monitoring_mix_period_release(mix_data->period);
 	}
 }
 
@@ -325,8 +301,11 @@ struct monitoring_mix_data *monitoring_mix_create(uint32_t sample_rate, uint32_t
 
 	mix_data->sample_rate = sample_rate;
 	mix_data->channels = channels;
-	os_atomic_set_long(&mix_data->block_size, mmix_default_period_frames);
-	os_atomic_set_long(&mix_data->hw_clock_refs, 0);
+	mix_data->period = obs_monitoring_mix_period_create();
+	if (!mix_data->period) {
+		bfree(mix_data);
+		return NULL;
+	}
 	os_atomic_set_long(&mix_data->active_sources_snap, 0);
 	os_atomic_set_long(&mix_data->active_outputs_snap, 0);
 	os_atomic_set_long(&mix_data->pull_in_flight, 0);
@@ -367,6 +346,7 @@ fail_outputs_mutex:
 fail_sources_mutex:
 	da_free(mix_data->outputs);
 	da_free(mix_data->sources);
+	obs_monitoring_mix_period_destroy(mix_data->period);
 	bfree(mix_data);
 	return NULL;
 }
@@ -542,5 +522,6 @@ void monitoring_mix_destroy(struct monitoring_mix_data *mix_data)
 	pthread_mutex_destroy(&mix_data->sources_mutex);
 	da_free(mix_data->outputs);
 	da_free(mix_data->sources);
+	obs_monitoring_mix_period_destroy(mix_data->period);
 	bfree(mix_data);
 }
