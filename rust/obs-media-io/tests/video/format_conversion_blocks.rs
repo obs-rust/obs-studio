@@ -81,6 +81,19 @@ fn plane_pair(row0: &[u8; 8], row1: &[u8; 8]) -> Vec<u8> {
 type Rows420 = fn(&[u8], &[u8], &mut [u8], &mut [u8], &mut [u8], usize, usize);
 type RowsNv12 = fn(&[u8], &[u8], &mut [u8], &mut [u8], usize, usize);
 
+#[cfg(target_arch = "x86_64")]
+const DISPATCH_I420: Rows420 = |a, b, y, u, v, blocks, stride| {
+    crate::platform::compress_uyvx_to_i420_rows(blocks, stride)(a, b, y, u, v);
+};
+#[cfg(target_arch = "x86_64")]
+const DISPATCH_NV12: RowsNv12 = |a, b, y, uv, blocks, stride| {
+    crate::platform::compress_uyvx_to_nv12_rows(blocks, stride)(a, b, y, uv);
+};
+#[cfg(target_arch = "x86_64")]
+const DISPATCH_I444: Rows420 = |a, b, y, u, v, blocks, stride| {
+    crate::platform::convert_uyvx_to_i444_rows(blocks, stride)(a, b, y, u, v);
+};
+
 fn run_420(f: Rows420, line1: &[u8], line2: &[u8]) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
     let mut luma = vec![CANARY; LUM_STRIDE + BYTES];
     let mut u = vec![CANARY; BLOCKS * 2];
@@ -114,10 +127,7 @@ fn i420_blocks_match_pinned_bytes() {
         expected
     );
     #[cfg(target_arch = "x86_64")]
-    assert_eq!(
-        run_420(crate::platform::compress_uyvx_to_i420_rows, &line1, &line2),
-        expected
-    );
+    assert_eq!(run_420(DISPATCH_I420, &line1, &line2), expected);
 }
 
 #[test]
@@ -130,10 +140,7 @@ fn nv12_blocks_match_pinned_bytes() {
         expected
     );
     #[cfg(target_arch = "x86_64")]
-    assert_eq!(
-        run_nv12(crate::platform::compress_uyvx_to_nv12_rows, &line1, &line2),
-        expected
-    );
+    assert_eq!(run_nv12(DISPATCH_NV12, &line1, &line2), expected);
 }
 
 #[test]
@@ -150,10 +157,7 @@ fn i444_blocks_match_pinned_bytes() {
         expected
     );
     #[cfg(target_arch = "x86_64")]
-    assert_eq!(
-        run_444(crate::platform::convert_uyvx_to_i444_rows, &line1, &line2),
-        expected
-    );
+    assert_eq!(run_444(DISPATCH_I444, &line1, &line2), expected);
 }
 
 /// The AVX2 kernels are called directly, not through the dispatch wrapper,
@@ -323,7 +327,7 @@ fn odd_width_and_linesize_match_scalar() {
             };
             assert_eq!(
                 run420(compress_uyvx_to_i420_scalar),
-                run420(crate::platform::compress_uyvx_to_i420_rows),
+                run420(DISPATCH_I420),
                 "i420, {blocks} blocks, stride {stride}"
             );
 
@@ -335,7 +339,7 @@ fn odd_width_and_linesize_match_scalar() {
             };
             assert_eq!(
                 run_nv12(compress_uyvx_to_nv12_scalar),
-                run_nv12(crate::platform::compress_uyvx_to_nv12_rows),
+                run_nv12(DISPATCH_NV12),
                 "nv12, {blocks} blocks, stride {stride}"
             );
 
@@ -348,7 +352,7 @@ fn odd_width_and_linesize_match_scalar() {
             };
             assert_eq!(
                 run_444(convert_uyvx_to_i444_scalar),
-                run_444(crate::platform::convert_uyvx_to_i444_rows),
+                run_444(DISPATCH_I444),
                 "i444, {blocks} blocks, stride {stride}"
             );
         }

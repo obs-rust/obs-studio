@@ -674,3 +674,51 @@ fn cmocka_inputs() {
         }
     }
 }
+
+#[test]
+fn one_dispatch_per_conversion() {
+    // Each parity check calls both the safe core and the Rust shim once,
+    // alongside the C and scalar C oracles. Start partway into a frame.
+    fn check(convert: impl FnOnce()) {
+        #[cfg(target_arch = "x86_64")]
+        crate::platform::FORMAT_DISPATCHES.set(0);
+        convert();
+        #[cfg(target_arch = "x86_64")]
+        assert_eq!(crate::platform::FORMAT_DISPATCHES.get(), 2);
+    }
+
+    for kind in [UyvxKind::I420, UyvxKind::Nv12, UyvxKind::I444] {
+        check(|| {
+            Uyvx {
+                in_linesize: 64,
+                out_linesize: [16, 16],
+                start_y: 2,
+                end_y: 10,
+                seed: 17,
+            }
+            .check(kind);
+        });
+    }
+    let planar = Planar {
+        in_linesize: [14, 16, 8],
+        out_linesize: 64,
+        start_y: 2,
+        end_y: 10,
+        seed: 19,
+    };
+    check(|| planar.check_420());
+    check(|| planar.check_nv12());
+    for leading_lum in [false, true] {
+        check(|| {
+            Packed {
+                in_linesize: 28,
+                out_linesize: 64,
+                start_y: 2,
+                end_y: 10,
+                leading_lum,
+                seed: 23,
+            }
+            .check();
+        });
+    }
+}

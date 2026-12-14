@@ -239,6 +239,7 @@ pub fn compress_uyvx_to_i420<S, D>(
     }
     let bytes = blocks * 4;
     let lum_stride = lum_linesize as usize;
+    let convert = crate::platform::compress_uyvx_to_i420_rows(blocks, lum_stride);
     let mut y = start_y;
     while y < end_y {
         let in_pos = y.wrapping_mul(in_linesize) as usize;
@@ -252,9 +253,7 @@ pub fn compress_uyvx_to_i420<S, D>(
         let chroma_pos = (y >> 1).wrapping_mul(chroma_linesize) as usize;
         let u_row = u.bytes_mut(chroma_pos, blocks * 2);
         let v_row = v.bytes_mut(chroma_pos, blocks * 2);
-        crate::platform::compress_uyvx_to_i420_rows(
-            line1, line2, luma, u_row, v_row, blocks, lum_stride,
-        );
+        convert(line1, line2, luma, u_row, v_row);
         y = y.wrapping_add(2);
     }
 }
@@ -286,6 +285,7 @@ pub fn compress_uyvx_to_nv12<S, D>(
     }
     let bytes = blocks * 4;
     let lum_stride = lum_linesize as usize;
+    let convert = crate::platform::compress_uyvx_to_nv12_rows(blocks, lum_stride);
     let mut y = start_y;
     while y < end_y {
         let in_pos = y.wrapping_mul(in_linesize) as usize;
@@ -296,9 +296,7 @@ pub fn compress_uyvx_to_nv12<S, D>(
         let luma = lum.bytes_mut(lum_pos, lum_stride + bytes);
         let chroma_pos = (y >> 1).wrapping_mul(chroma_linesize) as usize;
         let chroma_row = chroma.bytes_mut(chroma_pos, blocks * 4);
-        crate::platform::compress_uyvx_to_nv12_rows(
-            line1, line2, luma, chroma_row, blocks, lum_stride,
-        );
+        convert(line1, line2, luma, chroma_row);
         y = y.wrapping_add(2);
     }
 }
@@ -328,6 +326,7 @@ pub fn convert_uyvx_to_i444<S, D>(
     }
     let bytes = blocks * 4;
     let stride = out_linesize as usize;
+    let convert = crate::platform::convert_uyvx_to_i444_rows(blocks, stride);
     let mut y = start_y;
     while y < end_y {
         let in_pos = y.wrapping_mul(in_linesize) as usize;
@@ -340,9 +339,7 @@ pub fn convert_uyvx_to_i444<S, D>(
         let luma = lum.bytes_mut(pos, stride + bytes);
         let u_row = u.bytes_mut(pos, stride + bytes);
         let v_row = v.bytes_mut(pos, stride + bytes);
-        crate::platform::convert_uyvx_to_i444_rows(
-            line1, line2, luma, u_row, v_row, blocks, stride,
-        );
+        convert(line1, line2, luma, u_row, v_row);
         y = y.wrapping_add(2);
     }
 }
@@ -420,6 +417,7 @@ pub fn decompress_420<S, D>(
 {
     let [lum, u, v] = input;
     let width_d2 = in_linesize[0] / 2;
+    let convert = crate::platform::decompress_420_row(width_d2 as usize);
     for y in start_y / 2..end_y / 2 {
         let chroma0 = y.wrapping_mul(in_linesize[1]) as usize;
         let chroma1 = y.wrapping_mul(in_linesize[2]) as usize;
@@ -443,9 +441,9 @@ pub fn decompress_420<S, D>(
 
         if out_linesize as usize >= width_d2 * 8 {
             let row = output.bytes_mut(output0, width_d2 * 8);
-            crate::platform::decompress_420_row(luma0, u_row, v_row, row, width_d2);
+            convert(luma0, u_row, v_row, row);
             let row = output.bytes_mut(output1, width_d2 * 8);
-            crate::platform::decompress_420_row(luma1, u_row, v_row, row, width_d2);
+            convert(luma1, u_row, v_row, row);
         } else {
             for x in 0..width_d2 {
                 let out = u32::from(u_row[x]) << 8 | u32::from(v_row[x]);
@@ -476,6 +474,7 @@ pub fn decompress_nv12<S, D>(
 {
     let [lum, uv] = input;
     let width_d2 = in_linesize[0].min(out_linesize) / 2;
+    let convert = crate::platform::decompress_nv12_row(width_d2 as usize);
     for y in start_y / 2..end_y / 2 {
         let chroma = y.wrapping_mul(in_linesize[1]) as usize;
         let lum0 = y.wrapping_mul(2).wrapping_mul(in_linesize[0]) as usize;
@@ -496,9 +495,9 @@ pub fn decompress_nv12<S, D>(
         // decides the result.
         if out_linesize as usize >= width_d2 * 8 {
             let row = output.bytes_mut(output0, width_d2 * 8);
-            crate::platform::decompress_nv12_row(luma0, uv_row, row, width_d2);
+            convert(luma0, uv_row, row);
             let row = output.bytes_mut(output1, width_d2 * 8);
-            crate::platform::decompress_nv12_row(luma1, uv_row, row, width_d2);
+            convert(luma1, uv_row, row);
         } else {
             for x in 0..width_d2 {
                 let out = u32::from(u16::from_ne_bytes([uv_row[2 * x], uv_row[2 * x + 1]])) << 8;
@@ -532,6 +531,7 @@ pub fn decompress_422<S, D>(
     D: Sink + ?Sized,
 {
     let width_d2 = in_linesize.min(out_linesize) / 4;
+    let convert = crate::platform::decompress_422_row(width_d2 as usize, leading_lum);
     for y in start_y..end_y {
         let input32 = y.wrapping_mul(in_linesize) as usize;
         let output32 = y.wrapping_mul(out_linesize) as usize;
@@ -542,6 +542,6 @@ pub fn decompress_422<S, D>(
         let width_d2 = width_d2 as usize;
         let input_row = input.bytes(input32, width_d2 * 4);
         let out = output.bytes_mut(output32, width_d2 * 8);
-        crate::platform::decompress_422_row(input_row, out, width_d2, leading_lum);
+        convert(input_row, out);
     }
 }
