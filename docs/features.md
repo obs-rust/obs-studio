@@ -3644,6 +3644,12 @@ area.
   empty or truncated packet): such a packet now gets no caption.
   *All*, pending merge. Issue
   [#6771](https://github.com/obs-rust/obs-studio/issues/6771).
+- A Lua script that registers a source with an id a plugin already uses
+  (`color_source`, `image_source`, ...), or with a type or flags OBS
+  rejects, no longer corrupts memory and risks a crash at shutdown. The
+  OBS log now says the source type was refused, and the plugin's source
+  is still credited to the plugin, not the script. *All*, pending merge.
+  Issue [#6507](https://github.com/obs-rust/obs-studio/issues/6507).
 
 ### Security hardening
 

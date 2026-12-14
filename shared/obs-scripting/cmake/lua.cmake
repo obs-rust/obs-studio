@@ -26,6 +26,7 @@ if(ENABLE_SCRIPTING_LUA)
       $<$<PLATFORM_ID:Windows>:build/obs-scripting.lua-host-windows+.h.c>
       obs-scripting-lua.h
       obs-scripting-lua-host.h
+      obs-scripting-source-register.h
       swig/swigluarun.h
   )
 

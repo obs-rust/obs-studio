@@ -139,6 +139,7 @@ struct obs_lua_source {
 	int func_load;
 
 	pthread_mutex_t definition_mutex;
+	struct obs_scripting_source_registration registration;
 	struct obs_lua_data *first_source;
 
 	struct obs_lua_source *next;
@@ -570,6 +571,12 @@ static void obs_lua_source_free_type_data(void *type_data)
 
 	pthread_mutex_lock(&ls->definition_mutex);
 
+	/* A refusal inside obs_register_source(): the caller frees it. */
+	if (obs_scripting_source_free_deferred(&ls->registration)) {
+		pthread_mutex_unlock(&ls->definition_mutex);
+		return;
+	}
+
 	if (ls->script) {
 		lock_script();
 		source_type_unload(ls);
@@ -679,11 +686,21 @@ static int obs_lua_register_source(lua_State *script)
 
 		pthread_mutex_init_recursive(&new_def.definition_mutex);
 
-		info.type_data = bmemdup(&new_def, sizeof(new_def));
+		v = bmemdup(&new_def, sizeof(new_def));
+		info.type_data = v;
 		info.free_type_data = obs_lua_source_free_type_data;
 		info.get_name = obs_lua_source_get_name;
 		info.get_defaults2 = obs_lua_source_get_defaults;
-		obs_register_source(&info);
+
+		/* A refused type (an id a plugin already registered, a type or
+		 * flags libobs rejects) is still ours: free it, and neither list
+		 * it nor name the script as the id's owner (#6507). */
+		if (!obs_scripting_register_source(&info, &v->definition_mutex, &v->registration)) {
+			warn("obs_register_source: source type '%s' was refused", info.id);
+			obs_lua_source_free_type_data(v);
+			goto fail;
+		}
+
 		obs_module_add_source(obs_current_module(), info.id);
 
 		/* Name the script in the source profiler instead of
@@ -697,7 +714,6 @@ static int obs_lua_register_source(lua_State *script)
 		}
 
 		pthread_mutex_lock(&lua_source_def_mutex);
-		v = info.type_data;
 
 		struct obs_lua_source *next = first_source_def;
 		v->next = next;
