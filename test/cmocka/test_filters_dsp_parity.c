@@ -316,7 +316,8 @@ static void test_expander_parity_and_edges(void)
 									ok = false;
 									break;
 								}
-							} else if (!near_float(buf_a[c][i], buf_b[c][i], 5e-6f, 2e-5f)) {
+							} else if (!near_float(buf_a[c][i], buf_b[c][i], 5e-6f,
+									       2e-5f)) {
 								ok = false;
 								break;
 							}
@@ -742,8 +743,8 @@ static void test_compressor_and_limiter_parity(void)
 		}
 		check_msg(fpclassify(cd->envelope) != FP_SUBNORMAL && cd->envelope == 0.0f,
 			  "compressor_no_env_subnormal", "compressor envelope decayed into subnormals on silence");
-		check_msg(fpclassify(ld->envelope) != FP_SUBNORMAL && ld->envelope == 0.0f,
-			  "limiter_no_env_subnormal", "limiter envelope decayed into subnormals on silence");
+		check_msg(fpclassify(ld->envelope) != FP_SUBNORMAL && ld->envelope == 0.0f, "limiter_no_env_subnormal",
+			  "limiter envelope decayed into subnormals on silence");
 
 		bfree(cd->envelope_buf);
 		for (size_t c = 0; c < MAX_AUDIO_CHANNELS; ++c)
@@ -777,11 +778,7 @@ static void test_noise_gate_eq_gain_parity(void)
 		struct noise_gate_data ng_b = ng_a;
 
 		const float ranges[5][2] = {
-			{0.0001f, 0.001f},
-			{0.01f, 0.2f},
-			{0.3f, 0.8f},
-			{0.0001f, 0.001f},
-			{0.0f, 0.0f},
+			{0.0001f, 0.001f}, {0.01f, 0.2f}, {0.3f, 0.8f}, {0.0001f, 0.001f}, {0.0f, 0.0f},
 		};
 		for (size_t b = 0; b < 5; ++b) {
 			const uint32_t n = (b == 1) ? 517 : 1024;

@@ -48,14 +48,18 @@ static void *gain_create(obs_data_t *settings, obs_source_t *filter)
 static struct obs_audio_data *gain_filter_audio(void *data, struct obs_audio_data *audio)
 {
 	struct gain_data *gf = data;
-	const size_t channels = gf->channels;
-	float **adata = (float **)audio->data;
 	const float multiple = gf->multiple;
+	if (multiple == 1.0f)
+		return audio;
+
+	const size_t channels = gf->channels;
+	const uint32_t frames = audio->frames;
 
 	for (size_t c = 0; c < channels; c++) {
-		if (audio->data[c]) {
-			for (size_t i = 0; i < audio->frames; i++) {
-				adata[c][i] *= multiple;
+		float *dst = (float *)audio->data[c];
+		if (dst) {
+			for (size_t i = 0; i < frames; i++) {
+				dst[i] *= multiple;
 			}
 		}
 	}
