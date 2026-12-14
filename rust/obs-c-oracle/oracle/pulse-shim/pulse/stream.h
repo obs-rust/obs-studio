@@ -1,0 +1,41 @@
+/* Test-only stand-in for libpulse's <pulse/stream.h>, for the
+ * pulseaudio-wrapper oracle (oracle/pulse_wrapper.c) and its adapter. As
+ * <pulse/thread-mainloop.h> next to it: libpulse's own header where
+ * installed, else the four calls the wrapper makes, with libpulse's
+ * prototypes. */
+
+#pragma once
+
+#if defined(__GNUC__)
+/* #include_next is a GNU extension; -Wpedantic would flag it here. */
+#pragma GCC system_header
+#endif
+
+#if defined(__has_include_next)
+#if __has_include_next(<pulse/stream.h>)
+#include_next <pulse/stream.h>
+#define OBS_ORACLE_PULSE_STREAM_REAL 1
+#endif
+#endif
+
+#ifndef OBS_ORACLE_PULSE_STREAM_REAL
+#include <stddef.h>
+
+#include <pulse/channelmap.h>
+#include <pulse/context.h>
+#include <pulse/def.h>
+#include <pulse/proplist.h>
+#include <pulse/sample.h>
+
+typedef struct pa_stream pa_stream;
+
+typedef void (*pa_stream_request_cb_t)(pa_stream *p, size_t nbytes, void *userdata);
+typedef void (*pa_stream_notify_cb_t)(pa_stream *p, void *userdata);
+
+pa_stream *pa_stream_new_with_proplist(pa_context *c, const char *name, const pa_sample_spec *ss,
+				       const pa_channel_map *map, pa_proplist *p);
+int pa_stream_connect_playback(pa_stream *s, const char *dev, const pa_buffer_attr *attr, pa_stream_flags_t flags,
+			       const pa_cvolume *volume, pa_stream *sync_stream);
+void pa_stream_set_write_callback(pa_stream *p, pa_stream_request_cb_t cb, void *userdata);
+void pa_stream_set_underflow_callback(pa_stream *p, pa_stream_notify_cb_t cb, void *userdata);
+#endif

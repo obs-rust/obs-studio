@@ -17,7 +17,7 @@
 
 #include <pulse/timeval.h>
 
-/* audio-monitoring/pulse/pulseaudio-wrapper.c */
+/* Shared by the group. */
 #include <pthread.h>
 
 #include <pulse/thread-mainloop.h>
