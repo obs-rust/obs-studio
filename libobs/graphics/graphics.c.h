@@ -713,18 +713,6 @@ void gs_load_pixelshader(gs_shader_t *pixelshader)
 	graphics->exports.device_load_pixelshader(graphics->device, pixelshader);
 }
 
-void gs_swapchain_destroy(gs_swapchain_t *swapchain)
-{
-	graphics_t *graphics = thread_graphics;
-
-	if (!gs_valid("gs_swapchain_destroy"))
-		return;
-	if (!swapchain)
-		return;
-
-	graphics->exports.gs_swapchain_destroy(swapchain);
-}
-
 void gs_shader_destroy(gs_shader_t *shader)
 {
 	graphics_t *graphics = thread_graphics;
@@ -777,19 +765,6 @@ void gs_shader_set_next_sampler(gs_sparam_t *param, gs_samplerstate_t *sampler)
 	graphics->exports.gs_shader_set_next_sampler(param, sampler);
 }
 
-void gs_texture_destroy(gs_texture_t *tex)
-{
-	graphics_t *graphics = thread_graphics;
-
-	if (!gs_valid("gs_texture_destroy"))
-		return;
-	if (!tex)
-		return;
-
-	gs_memory_destroyed(graphics, tex); /* #6087 */
-	graphics->exports.gs_texture_destroy(tex);
-}
-
 bool gs_texture_map(gs_texture_t *tex, uint8_t **ptr, uint32_t *linesize)
 {
 	graphics_t *graphics = thread_graphics;
@@ -833,32 +808,6 @@ void *gs_texture_get_obj(gs_texture_t *tex)
 	return graphics->exports.gs_texture_get_obj(tex);
 }
 
-void gs_voltexture_destroy(gs_texture_t *voltex)
-{
-	graphics_t *graphics = thread_graphics;
-
-	if (!gs_valid("gs_voltexture_destroy"))
-		return;
-	if (!voltex)
-		return;
-
-	gs_memory_destroyed(graphics, voltex); /* #6087 */
-	graphics->exports.gs_voltexture_destroy(voltex);
-}
-
-void gs_stagesurface_destroy(gs_stagesurf_t *stagesurf)
-{
-	graphics_t *graphics = thread_graphics;
-
-	if (!gs_valid("gs_stagesurface_destroy"))
-		return;
-	if (!stagesurf)
-		return;
-
-	gs_memory_destroyed(graphics, stagesurf); /* #6087 */
-	graphics->exports.gs_stagesurface_destroy(stagesurf);
-}
-
 bool gs_stagesurface_map(gs_stagesurf_t *stagesurf, uint8_t **data, uint32_t *linesize)
 {
 	graphics_t *graphics = thread_graphics;
@@ -877,17 +826,6 @@ void gs_stagesurface_unmap(gs_stagesurf_t *stagesurf)
 		return;
 
 	graphics->exports.gs_stagesurface_unmap(stagesurf);
-}
-
-void gs_zstencil_destroy(gs_zstencil_t *zstencil)
-{
-	if (!gs_valid("gs_zstencil_destroy"))
-		return;
-	if (!zstencil)
-		return;
-
-	gs_memory_destroyed(thread_graphics, zstencil); /* #6087 */
-	thread_graphics->exports.gs_zstencil_destroy(zstencil);
 }
 
 void gs_vertexbuffer_flush_direct(gs_vertbuffer_t *vertbuffer, const struct gs_vb_data *data)

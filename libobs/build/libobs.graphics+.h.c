@@ -20,6 +20,7 @@
 #include "libobs/graphics/graphics-texture-copy-fields.c.h"
 #include "libobs/graphics/graphics-viewport-fields.c.h"
 #include "libobs/graphics/graphics.c.h"
+#include "libobs/graphics/graphics-resource-destroy.c.h"
 #include "libobs/graphics/indexbuffer-create-fields.c.h"
 #include "libobs/graphics/matrix-entrypoints-fields.c.h"
 #include "libobs/graphics/obs-graphics-adapter.c.h"
