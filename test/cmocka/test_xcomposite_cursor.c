@@ -5,6 +5,7 @@
 #include <setjmp.h>
 #include <cmocka.h>
 
+static void (*before_graphics)(void);
 static unsigned requests, flushes, discards, uploads, entries;
 static bool graphics, ready, failed, visible = true;
 
@@ -51,6 +52,14 @@ static void discard_cursor(unsigned sequence)
 	discards++;
 }
 
+static void enter_graphics(void)
+{
+	if (before_graphics)
+		before_graphics();
+	entries++;
+	graphics = true;
+}
+
 #define obs_source_showing(source) visible
 #define xcb_poll_for_event(conn) NULL
 #define xcb_xcursor_update(conn, cursor) fail()
@@ -59,9 +68,20 @@ static void discard_cursor(unsigned sequence)
 #define xcb_flush(conn) flush_cursor()
 #define xcb_discard_reply(conn, sequence) discard_cursor(sequence)
 #define xcb_xcursor_update_reply upload_cursor
-#define obs_enter_graphics() (entries++, graphics = true)
+#define obs_enter_graphics() enter_graphics()
 #define obs_leave_graphics() (graphics = false)
 #include "plugins/linux-capture/xcomposite-input.c.h"
+
+static struct xcompcap *reconfigured;
+
+static void replace_pixmap(void)
+{
+	assert_int_equal(pthread_mutex_trylock(&reconfigured->lock), 0);
+	reconfigured->gltex = NULL;
+	xcomp_cleanup_pixmap(NULL, reconfigured);
+	xcomp_presence_invalidate(&reconfigured->presence);
+	pthread_mutex_unlock(&reconfigured->lock);
+}
 
 static void delayed_cursor(void **state)
 {
@@ -110,6 +130,34 @@ static void delayed_cursor(void **state)
 	assert_int_equal(discards, 2);
 	assert_int_equal(requests, 4);
 	assert_int_equal(entries, 1);
+
+	/* If event processing brought in the new reply, use it this tick. */
+	s.show_cursor = true;
+	failed = false;
+	ready = true;
+	xcompcap_video_tick(&s, 0.01f);
+	assert_int_equal(requests, 5);
+	assert_int_equal(uploads, 2);
+	assert_int_equal(entries, 2);
+	assert_false(s.cursor_outside);
+
+	/* Pixmap teardown retires an outstanding request exactly once. */
+	xcompcap_video_tick(&s, 0.01f);
+	assert_int_equal(requests, 6);
+	/* Reconfigure after polling but before the tick takes graphics. The
+	 * completed sample and the new request both belong to the old pixmap. */
+	ready = true;
+	reconfigured = &s;
+	before_graphics = replace_pixmap;
+	xcompcap_video_tick(&s, 0.01f);
+	before_graphics = NULL;
+	reconfigured = NULL;
+	assert_int_equal(requests, 7);
+	assert_int_equal(uploads, 2);
+	assert_false(graphics);
+	xcomp_cleanup_pixmap(NULL, &s);
+	assert_int_equal(discards, 3);
+	assert_true(s.cursor_outside);
 	pthread_mutex_destroy(&s.lock);
 }
 
