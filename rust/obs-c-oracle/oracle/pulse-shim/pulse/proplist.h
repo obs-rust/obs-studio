@@ -21,7 +21,7 @@
 typedef struct pa_proplist pa_proplist;
 
 #define PA_PROP_APPLICATION_NAME "application.name"
-#define PA_PROP_APPLICATION_ICON_NAME "application.icon-name"
+#define PA_PROP_APPLICATION_ICON_NAME "application.icon_name"
 #define PA_PROP_MEDIA_ROLE "media.role"
 
 pa_proplist *pa_proplist_new(void);
