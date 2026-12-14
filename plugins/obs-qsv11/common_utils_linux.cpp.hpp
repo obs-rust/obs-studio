@@ -121,7 +121,7 @@ mfxStatus simple_alloc(mfxHDL pthis, mfxFrameAllocRequest *request, mfxFrameAllo
 	}
 
 	// Follow the FFmpeg trick and stuff our pointer at the end.
-	mfxMemId *mids = (mfxMemId *)bmalloc(sizeof(mfxMemId) * num_surfaces + 1);
+	mfxMemId *mids = (mfxMemId *)qsv_mids_alloc(num_surfaces);
 	struct surface_info *surfaces = (struct surface_info *)bmalloc(sizeof(struct surface_info) * num_surfaces);
 
 	mids[num_surfaces] = surfaces; // stuff it

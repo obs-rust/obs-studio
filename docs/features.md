@@ -3628,6 +3628,9 @@ area.
   no longer makes rendering read past the blend table: the item draws
   with Normal blending. *All*, pending merge. Issue
   [#6770](https://github.com/obs-rust/obs-studio/issues/6770).
+- The QSV encoder on Linux (VA-API) no longer writes 7 bytes past the end
+  of the surface list it allocates when an encode starts. *Linux*, pending
+  merge. Issue [#6772](https://github.com/obs-rust/obs-studio/issues/6772).
 
 ### Security hardening
 

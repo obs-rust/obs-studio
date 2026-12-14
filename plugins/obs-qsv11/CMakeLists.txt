@@ -28,6 +28,7 @@ target_sources(
     build/obs-qsv11.probe+.h.c
     common_utils.h
     qsv-host.h
+    $<$<PLATFORM_ID:Linux>:qsv-mids.h>
     qsv-probe.h
     QSV_Encoder.h
     QSV_Encoder_Internal.h
