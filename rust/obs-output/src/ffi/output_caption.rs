@@ -54,9 +54,19 @@ pub unsafe extern "C" fn obs_output_caption_hevc_sei_header_sized(
     size: usize,
     header: *mut [u8; 2],
 ) -> bool {
-    let _ = size;
-    // SAFETY: forwarded as is.
-    unsafe { obs_output_caption_hevc_sei_header(data, header) }
+    if data.is_null() || size == 0 {
+        return false;
+    }
+    // SAFETY: the caller's contract: `size` readable bytes at `data`.
+    let packet = unsafe { core::slice::from_raw_parts(data, size) };
+    match caption::hevc_sei_header(packet) {
+        Some(h) => {
+            // SAFETY: the caller's contract.
+            unsafe { header.write(h) };
+            true
+        }
+        None => false,
+    }
 }
 
 /// `bool obs_output_caption_hevc_sei_header(const uint8_t *data, uint8_t

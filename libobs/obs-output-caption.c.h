@@ -68,7 +68,22 @@ bool obs_output_caption_hevc_sei_header(const uint8_t *data, uint8_t header[2])
 
 bool obs_output_caption_hevc_sei_header_sized(const uint8_t *data, size_t size, uint8_t header[2])
 {
-	(void)size;
+	/* The reads of obs_output_caption_hevc_sei_header(), each only when the
+	 * packet has the bytes: the 3-byte start code, the 4th byte when that
+	 * does not match, then the 2 header bytes after the start code. */
+	if (size < 3)
+		return false;
+
+	size_t start;
+	if (memcmp(data, caption_nal_start + 1, 3) == 0)
+		start = 3;
+	else if (size >= 4 && memcmp(data, caption_nal_start, 4) == 0)
+		start = 4;
+	else
+		return false;
+
+	if (size < start + 2)
+		return false;
 	return obs_output_caption_hevc_sei_header(data, header);
 }
 

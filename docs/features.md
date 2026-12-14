@@ -3635,6 +3635,11 @@ area.
   128 bytes or more (or a NULL name) gets NULL instead of a copy past a
   stack buffer. *Windows*, pending merge. Issue
   [#6773](https://github.com/obs-rust/obs-studio/issues/6773).
+- Captions on an HEVC output no longer read past the end of a video
+  packet shorter than its start code and NAL header (an encoder plugin's
+  empty or truncated packet): such a packet now gets no caption.
+  *All*, pending merge. Issue
+  [#6771](https://github.com/obs-rust/obs-studio/issues/6771).
 
 ### Security hardening
 
