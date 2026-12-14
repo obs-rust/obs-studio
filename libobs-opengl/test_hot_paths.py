@@ -19,9 +19,20 @@ def run(source):
     with tempfile.TemporaryDirectory() as tmp:
         exe = Path(tmp) / "fixture"
         subprocess.run(
-            [os.getenv("CC", "cc"), "-Wconversion", "-Werror", *shlex.split(os.getenv("CFLAGS", "")),
-             "-x", "c", "-", "-o", exe],
-            input=PRELUDE + source, text=True, check=True,
+            [
+                os.getenv("CC", "cc"),
+                "-Wconversion",
+                "-Werror",
+                *shlex.split(os.getenv("CFLAGS", "")),
+                "-x",
+                "c",
+                "-",
+                "-o",
+                exe,
+            ],
+            input=PRELUDE + source,
+            text=True,
+            check=True,
         )
         subprocess.run([exe], check=True)
 
@@ -41,7 +52,8 @@ PRELUDE = r"""
 
 class HotPaths(unittest.TestCase):
     def test_srgb(self):
-        run(r"""
+        run(
+            r"""
 typedef struct { bool cur_framebuffer_srgb; int fbo; } gs_device_t;
 typedef bool GLboolean;
 #define GL_TRUE true
@@ -51,8 +63,10 @@ static bool state;
 #define glIsEnabled(x) (++queries, state)
 #define gl_enable(x) (state = true, true)
 #define gl_disable(x) (state = false, true)
-""" + function("subsystem", "device_enable_framebuffer_srgb")
-            + function("subsystem", "device_framebuffer_srgb_enabled") + r"""
+"""
+            + function("subsystem", "device_enable_framebuffer_srgb")
+            + function("subsystem", "device_framebuffer_srgb_enabled")
+            + r"""
 int main(void) {
     gs_device_t a = {0}, b = {0};
     for (int i = 0; i < 100; i++) {
@@ -67,10 +81,12 @@ int main(void) {
     printf("sRGB queries %d\n", queries);
     return queries != 0;
 }
-""")
+"""
+        )
 
     def test_upload(self):
-        run(r"""
+        run(
+            r"""
 typedef intptr_t GLsizeiptr;
 typedef struct { bool is_dynamic; unsigned format; } gs_texture_t;
 struct gs_texture_2d { gs_texture_t base; unsigned width, height, unpack_buffer; };
@@ -91,7 +107,9 @@ static uint8_t *map(int target, int offset, GLsizeiptr size, int flags) {
     return &data;
 }
 static uint8_t *(*glMapBufferRange)(int, int, GLsizeiptr, int) = map;
-""" + function("texture2d", "gs_texture_map") + r"""
+"""
+            + function("texture2d", "gs_texture_map")
+            + r"""
 int main(void) {
     struct gs_texture_2d t = {{true, 0}, 5, 3, 1};
     uint8_t *p;
@@ -108,40 +126,99 @@ int main(void) {
     assert(gs_texture_map(&t.base, &p, &stride));
     return ranges != 100 || legacy != 2;
 }
-""")
+"""
+        )
 
     def test_interval(self):
         for host in ("x11", "wayland"):
             prefix = f"gl_{host}_egl_device_"
             with self.subTest(host=host):
-                self.assertNotIn("eglSwapInterval", function(host + "-egl", prefix + "present"))
-                bind = function(host + "-egl", prefix + "enter_context")
-                self.assertIn("eglSwapInterval", bind)
-                self.assertIn("!device->cur_swap->wi->interval_set", bind)
+                run(
+                    r"""
+typedef int EGLDisplay, EGLSurface, EGLContext, Display, xcb_connection_t;
+#define EGL_FALSE 0
+#define EGL_NO_SURFACE 0
+#define XCB_CONFIGURE_NOTIFY 22
+typedef struct { int response_type; } xcb_generic_event_t;
+#define XGetXCBConnection(x) (x)
+#define xcb_poll_for_event(x) NULL
+struct gl_platform {
+    Display *xdisplay;
+    EGLDisplay display, edisplay;
+    EGLSurface pbuffer;
+    EGLContext context;
+    unsigned geometry_generation;
+};
+struct gl_windowinfo { EGLSurface surface, egl_surface; bool interval_set; };
+struct gs_swap_chain { struct gl_windowinfo *wi; };
+typedef struct {
+    struct gl_platform *plat;
+    struct gs_swap_chain *cur_swap;
+} gs_device_t;
+static int intervals, presents, current;
+static bool bind_ok = true, interval_ok = true;
+#define eglMakeCurrent(d, s, r, c) (current = (s), bind_ok)
+#define egl_make_current(d, s, c) (current = (s), bind_ok)
+#define eglSwapInterval(d, i) (assert(current && (i) == 0), ++intervals, interval_ok)
+#define eglSwapBuffers(d, s) (assert(current == (s)), ++presents, true)
+"""
+                    + function(host + "-egl", prefix + "enter_context")
+                    + function(host + "-egl", prefix + "present")
+                    + r"""
+int main(void) {
+    struct gl_platform plat = {0};
+    struct gl_windowinfo first = {1, 1, false}, second = {2, 2, false};
+    struct gs_swap_chain a = {&first}, b = {&second};
+    gs_device_t device = {&plat, NULL};
+    enter_context(&device);
+    device.cur_swap = &a;
+    bind_ok = false;
+    enter_context(&device);
+    assert(!intervals);
+    bind_ok = true;
+    interval_ok = false;
+    enter_context(&device);
+    interval_ok = true;
+    for (int i = 0; i < 100; ++i) {
+        device.cur_swap = i % 2 ? &a : &b;
+        enter_context(&device);
+        present(&device);
+    }
+    printf("interval calls %d for %d presents including one retry\n", intervals, presents);
+    return intervals != 3 || presents != 100;
+}
+""".replace("enter_context(", prefix + "enter_context(").replace(
+                        "present(", prefix + "present("
+                    )
+                )
 
     def test_geometry(self):
-        run(r"""
+        run(
+            r"""
 typedef int Display, xcb_connection_t, xcb_window_t;
 typedef struct { uint32_t width, height; } xcb_get_geometry_reply_t;
 static int queries;
+static xcb_get_geometry_reply_t actual = {640, 480};
 static xcb_get_geometry_reply_t *get_window_geometry(xcb_connection_t *c, int w) {
     ++queries;
     xcb_get_geometry_reply_t *p = malloc(sizeof(*p));
-    *p = (xcb_get_geometry_reply_t){640, 480};
+    *p = actual;
     return p;
 }
 #define XGetXCBConnection(x) (x)
-#define xcb_configure_window(...) ((void)0)
-struct gl_windowinfo { int window; uint32_t width, height; unsigned generation; };
-struct gl_platform { Display *xdisplay; unsigned generation; };
+#define xcb_configure_window(c, w, m, v) (actual = (xcb_get_geometry_reply_t){v[0], v[1]})
+struct gl_windowinfo { int window; uint32_t width, height; unsigned geometry_generation; };
+struct gl_platform { Display *xdisplay; unsigned geometry_generation; };
 typedef struct { struct gl_platform *plat; struct gs_swap_chain *cur_swap; } gs_device_t;
 struct gs_swap_chain {
     gs_device_t *device;
     struct gl_windowinfo *wi;
     struct { uint32_t cx, cy; } info;
 };
-""" + function("x11-egl", "gl_x11_egl_getclientsize")
-            + function("x11-egl", "gl_x11_egl_update") + r"""
+"""
+            + function("x11-egl", "gl_x11_egl_getclientsize")
+            + function("x11-egl", "gl_x11_egl_update")
+            + r"""
 int main(void) {
     struct gl_platform plat = {0};
     struct gl_windowinfo wi = {.width=640, .height=480};
@@ -158,12 +235,14 @@ int main(void) {
     gl_x11_egl_update(&device);
     gl_x11_egl_getclientsize(&swap, &w, &h);
     assert(w == 800 && h == 600);
-    plat.generation++;
+    actual = (xcb_get_geometry_reply_t){640, 480};
+    plat.geometry_generation++;
     gl_x11_egl_getclientsize(&swap, &w, &h);
     gl_x11_egl_getclientsize(&swap, &w, &h);
-    assert(w == 640 && h == 480 && queries == 1);
+    assert(w == 640 && h == 480 && queries == 2);
 }
-""")
+"""
+        )
 
 
 if __name__ == "__main__":

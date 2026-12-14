@@ -668,6 +668,7 @@ struct gs_device {
 	gs_swapchain_t *cur_swap;
 	struct gs_program *cur_program;
 	enum gs_color_space cur_color_space;
+	bool cur_framebuffer_srgb;
 
 	struct gs_program *first_program;
 

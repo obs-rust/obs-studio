@@ -74,6 +74,7 @@ static const EGLint khr_ctx_attribs[] = {
 	EGL_NONE};
 
 struct gl_windowinfo {
+	bool interval_set;
 	struct wl_egl_window *window;
 	EGLSurface egl_surface;
 };
@@ -261,6 +262,7 @@ static bool gl_wayland_egl_platform_init_swapchain(struct gs_swap_chain *swap)
 		return false;
 	}
 	swap->wi->egl_surface = egl_surface;
+	swap->wi->interval_set = false;
 	return true;
 }
 
@@ -276,7 +278,16 @@ static void gl_wayland_egl_device_enter_context(gs_device_t *device)
 	EGLSurface surface = EGL_NO_SURFACE;
 	if (device->cur_swap != NULL)
 		surface = device->cur_swap->wi->egl_surface;
-	egl_make_current(plat->display, surface, plat->context);
+	if (!egl_make_current(plat->display, surface, plat->context))
+		return;
+
+	/* EGL sets the interval on the current draw surface. */
+	if (device->cur_swap && !device->cur_swap->wi->interval_set) {
+		if (eglSwapInterval(plat->display, 0) == EGL_FALSE)
+			blog(LOG_ERROR, "eglSwapInterval failed");
+		else
+			device->cur_swap->wi->interval_set = true;
+	}
 }
 
 static void gl_wayland_egl_device_leave_context(gs_device_t *device)
@@ -318,7 +329,7 @@ static void gl_wayland_egl_device_load_swapchain(gs_device_t *device, gs_swapcha
 	if (swap == NULL) {
 		egl_make_current(plat->display, EGL_NO_SURFACE, EGL_NO_CONTEXT);
 	} else {
-		egl_make_current(plat->display, swap->wi->egl_surface, plat->context);
+		gl_wayland_egl_device_enter_context(device);
 	}
 }
 
@@ -326,9 +337,6 @@ static void gl_wayland_egl_device_present(gs_device_t *device)
 {
 	struct gl_platform *plat = device->plat;
 	struct gl_windowinfo *wi = device->cur_swap->wi;
-	if (eglSwapInterval(plat->display, 0) == EGL_FALSE) {
-		blog(LOG_ERROR, "eglSwapInterval failed");
-	}
 	if (eglSwapBuffers(plat->display, wi->egl_surface) == EGL_FALSE) {
 		blog(LOG_ERROR, "eglSwapBuffers failed");
 	}
