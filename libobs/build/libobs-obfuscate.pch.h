@@ -11,5 +11,6 @@
 #endif
 
 #include <stdbool.h>
+#include <string.h>
 #include <windows.h>
 #include "libobs/util/windows/obfuscate.h"
