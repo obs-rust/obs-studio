@@ -10,14 +10,26 @@ repeat=0
 tests=
 only_tests=
 targets_csv=
+selected_mode=
 while [ $# -gt 0 ]; do
   case "$1" in
+  --mode)
+    if [ -n "$selected_mode" ] || [[ -v OBS_TIER2_MODES ]]; then
+      echo "supply --mode only once and without OBS_TIER2_MODES" >&2
+      exit 2
+    fi
+    case "${2:-}" in
+    ON | OFF) selected_mode="$2" ;;
+    *) echo "--mode needs ON or OFF" >&2; exit 2 ;;
+    esac
+    shift 2
+    ;;
   --repeat)
     repeat="${2:-}"
     shift 2 || { echo "--repeat needs a count" >&2; exit 2; }
     ;;
   --tests | --only-tests)
-    if ! [[ "${2:-}" =~ [^[:space:]] ]]; then
+    if [[ "${2:-}" == --* ]] || ! [[ "${2:-}" =~ [^[:space:]] ]]; then
       echo "$1 needs a nonblank regex" >&2
       exit 2
     fi
@@ -30,14 +42,14 @@ while [ $# -gt 0 ]; do
     ;;
   --targets)
     targets_csv="${2:-}"
-    if ! [[ "$targets_csv" =~ ^[^,[:space:]]+(,[^,[:space:]]+)*$ ]]; then
+    if [[ "$targets_csv" == --* ]] || ! [[ "$targets_csv" =~ ^[^,[:space:]]+(,[^,[:space:]]+)*$ ]]; then
       echo "--targets needs a comma-separated list of nonempty target names" >&2
       exit 2
     fi
     shift 2
     ;;
   *)
-    echo "usage: validate.sh [--repeat N] [--tests REGEX] [--targets T1,T2] [--only-tests REGEX]" >&2
+    echo "usage: validate.sh [--mode ON|OFF] [--repeat N] [--tests REGEX] [--targets T1,T2] [--only-tests REGEX]" >&2
     exit 2
     ;;
   esac
@@ -125,9 +137,14 @@ select_part() {
 
 # Reject whitespace before word splitting can silently skip both test runs.
 modes="${OBS_TIER2_MODES:-OFF ON}"
-if ! [[ "$modes" =~ [^[:space:]] ]]; then
+if [[ -v OBS_TIER2_MODES && -z "$OBS_TIER2_MODES" ]] ||
+  ! [[ "$modes" =~ ^[[:blank:]]*(OFF|ON)([[:blank:]]+(OFF|ON))*[[:blank:]]*$ ]]; then
   echo "FAIL: OBS_TIER2_MODES must list OFF and/or ON" >&2
   exit 2
+fi
+if [ -n "$selected_mode" ]; then modes="$selected_mode"; fi
+if [ "${OBS_CTEST_JOBS:-}" = auto ]; then
+  OBS_CTEST_JOBS=$(nproc)
 fi
 
 # Roots: the container paths run.sh sets up (/ro: the checkout, mounted
@@ -223,13 +240,6 @@ if [ "$(wc -w <<<"$ported_objs")" -lt 20 ]; then
 fi
 echo "== ported C objects excluded from production libobs: $(wc -w <<<"$ported_objs")"
 
-# OBS_TIER2_MODES: which libobs the tests run against (default both): OFF is
-# libobs-c-reference, ON is the installed hybrid libobs. CI runs each mode as its own test
-# jobs from the one build tree.
-for mode in $modes; do
-  case "$mode" in OFF | ON) ;; *) echo "FAIL: OBS_TIER2_MODES must list OFF and/or ON, got '$modes'"; exit 1 ;; esac
-done
-
 build="$BUILD/tree"
 rust_libdir="$build/libobs"
 c_libdir="$build/libobs-c-reference"
@@ -244,9 +254,10 @@ if [ "$stage" = test ]; then
 else
   uv run --script "$SRC/rust/tools/linux-validate/stale_build.py" "$build" "$rustc_version" "$SRC"
   echo "== configure + build (libobs and libobs-c-reference)"
-  # Kept-tree configure: opt-in only; hosted always runs the original command.
+  # Kept-tree configure: invalidate any stamp before an opted-out configure, even
+  # if CMake fails before writing a new graph.
   tier2_configure() {
-    if [ "${OBS_TIER2_KEEP_CONFIGURE:-}" = 1 ]; then
+    if [ "${OBS_TIER2_KEEP_CONFIGURE:-}" = 1 ] || [ -f "$build/.tier2-configure.json" ]; then
       OBS_TIER2_RUSTC_VERSION="$rustc_version" uv run --no-project "$SRC/ci/tier2_configure.py" "$build" -- cmake "$@"
     else
       cmake "$@"

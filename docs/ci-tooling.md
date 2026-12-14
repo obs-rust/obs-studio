@@ -1708,11 +1708,16 @@ nor configures a runner. Clear the variable to return to hosted Linux runners.
 
 ### Kept Tier 2 configure reuse
 
-Only the marker-backed kept-tree path sets `OBS_TIER2_KEEP_CONFIGURE=1`.
+In CI, only the marker-backed kept-tree path sets `OBS_TIER2_KEEP_CONFIGURE=1`.
 It disables the libobs module cache, including its restore/save steps: Dell
 measurements restored 0/7 modules in five jobs, while enabling the imported
 module list required a second configure. Hosted runners keep the existing
 configure and module-cache behavior.
+
+The [local Docker wrapper](../rust/tools/linux-validate/README.md#local-iteration)
+enables the same fingerprint checks for its private per-checkout build volume.
+An explicit volume override disables this default. Set
+`OBS_TIER2_KEEP_CONFIGURE=0` to invalidate an existing stamp and run configure.
 
 `ci/tier2_configure.py` stores `.tier2-configure.json` inside `tree/`, so the
 existing crash-safe kept-tree save/restore carries it with `CMakeCache.txt`.

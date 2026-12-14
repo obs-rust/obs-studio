@@ -5,6 +5,36 @@ C libobs (`OFF`) and libobs with Rust implementations (`ON`). The default
 local stage builds and tests both modes. CI splits the stages to reuse one
 build artifact without compiling again in each test job.
 
+## Local iteration
+
+```sh
+uv run --no-project rust/tools/linux-validate/run.py --mode ON \
+  --targets test_ffmpeg_mux_helper --only-tests '^test_ffmpeg_mux_helper$' --repeat 2
+```
+
+Use `--mode OFF` for the C reference. Omit the flag to run OFF then ON.
+Both entry points accept one `--mode` or a space-separated `OBS_TIER2_MODES`
+list. Combining them or omitting a value fails before setup. The mode selects
+the loader check and test runs, including repeats. The build still checks both
+libraries, their exports, DeckLink and both NVENC loaders.
+
+`--targets` limits compilation. Pair it with `--only-tests` to select matching
+CTest cases. Repeats inherit that filter unless `--tests` supplies a separate
+one. Each filter must match. Run without selectors for full coverage.
+
+Outside CI, `run.py` sets the initial CTest job count from `nproc` inside
+Docker. Set `OBS_CTEST_JOBS=1` to serialize or choose another job count.
+The separate `OBS_TIER2_SERIAL_CPUS` schedule retains its own defaults.
+
+The default per-checkout volume uses the [kept configure checks](../../../docs/ci-tooling.md#kept-tier-2-configure-reuse).
+Only a matching input fingerprint and intact Ninja tree permit reuse. Ninja
+still checks regeneration and builds on every build invocation. Set
+`OBS_TIER2_KEEP_CONFIGURE=0` to force configure or use `--clean` to start
+over. A custom `OBS_TIER2_VOLUME` requires explicit opt-in with
+`OBS_TIER2_KEEP_CONFIGURE=1`. Reserve that volume for one checkout because
+all containers see the source at `/ro`. CI and direct shell calls retain
+their existing defaults.
+
 ## Build and test contract
 
 - `OBS_TIER2_STAGE=build`, `OBS_TIER2_MODES="OFF ON"`: build both

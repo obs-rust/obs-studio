@@ -2,17 +2,19 @@
 """Run the Tier 2 Linux harness (validate.sh) in a container (obs-rust/obs-studio#135).
 
     uv run --no-project rust/tools/linux-validate/run.py [--clean|--clean-all] [--wait]
-        [--targets T1,T2] [--only-tests REGEX] [--repeat N] [--tests REGEX]
+        [--mode ON|OFF] [--targets T1,T2] [--only-tests REGEX] [--repeat N] [--tests REGEX]
       --clean        start this checkout's build and zccache volumes over
       --clean-all    also drop the shared crate caches
       --wait         if this checkout's Tier 2 is already running, wait for it
                      (otherwise a second run refuses: exit 75)
+      --mode ON|OFF  test hybrid or C reference only (default OFF then ON).
+                     Supply once, without OBS_TIER2_MODES.
       --targets T1,T2  build these targets and verification dependencies
                        instead of all cmocka tests. Does not filter CTest.
       --only-tests REGEX  filter CTest and, by default, repeats. Incompatible
                           with part, shard and parallel serial schedules.
       --repeat N     after the initial ctest run, rerun the tests (or those
-                     matching --tests) up to N times in both builds, stopping
+                     matching --tests) up to N times per selected mode, stopping
                      at the first failure (ctest --repeat until-fail:N)
       --tests REGEX  override the repeat filter (requires --repeat)
     Filters must be nonblank and match at least one test.
@@ -123,6 +125,15 @@ def task_arguments(env: Mapping[str, str], version_override: str) -> list[str]:
         arguments += ["--stack-volume", "zccache:/zccache"]
     arguments += ["--env", "ZCCACHE_CACHE_DIR=/zccache"]
     arguments += passthrough(env, ("OBS_CTEST_JOBS", "OBS_TIER2_MODES", "OBS_TIER2_KEEP_CONFIGURE"))
+    if not (env.get("CI") or env.get("GITHUB_ACTIONS")):
+        # Only the checkout-scoped build volume is protected by our container
+        # name. An override might point at another checkout's /ro build.
+        if not override and "OBS_TIER2_KEEP_CONFIGURE" not in env:
+            arguments += ["--env", "OBS_TIER2_KEEP_CONFIGURE=1"]
+        # Resolve inside Docker, where the cpuset is visible. The split
+        # runner reserves a separate CPU list and has its own scheduling.
+        if "OBS_CTEST_JOBS" not in env and not env.get("OBS_TIER2_SERIAL_CPUS"):
+            arguments += ["--env", "OBS_CTEST_JOBS=auto"]
     if env.get("OBS_TIER2_EXPORTS_DIR"):
         # Receives exports-<mode>.txt, the libobs.so dynamic symbols, for the
         # CI job that compares OFF with ON.
@@ -201,7 +212,28 @@ def docker_task_command(argv: list[str], env: Mapping[str, str]) -> list[str]:
     ]
 
 
+def selection_error(argv: list[str], env: Mapping[str, str]) -> str | None:
+    """Reject missing operands before a following --clean can remove a volume."""
+    modes = env.get("OBS_TIER2_MODES", "OFF ON")
+    if not re.fullmatch(r"[ \t]*(?:OFF|ON)(?:[ \t]+(?:OFF|ON))*[ \t]*", modes):
+        return "OBS_TIER2_MODES must list OFF and/or ON"
+    if argv.count("--mode") > 1 or ("--mode" in argv and "OBS_TIER2_MODES" in env):
+        return "supply --mode only once and without OBS_TIER2_MODES"
+    for index, option in enumerate(argv):
+        if option not in ("--mode", "--targets", "--only-tests", "--tests", "--repeat"):
+            continue
+        value = argv[index + 1] if index + 1 < len(argv) else ""
+        if not value.strip() or value.startswith("--"):
+            return f"{option} needs a value"
+        if option == "--mode" and value not in ("OFF", "ON"):
+            return "--mode needs ON or OFF"
+    return None
+
+
 def main(argv: list[str]) -> int:
+    if error := selection_error(argv, os.environ):
+        print(f"run.py: {error}", file=sys.stderr)
+        return 2
     # The local wrapper normally ignores CI's part schedule. Do not silently
     # discard a competing selection when a caller explicitly filters CTest.
     if "--only-tests" in argv and os.environ.get("OBS_CTEST_PART"):

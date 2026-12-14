@@ -128,6 +128,7 @@ class Tier2VolumeTest(unittest.TestCase):
         for name, env, keep, jobs in [
             ("local", {}, "1", "auto"),
             ("custom", {"OBS_TIER2_VOLUME": "other"}, None, "auto"),
+            ("pinned", {"OBS_TIER2_VOLUME": "private", "OBS_TIER2_KEEP_CONFIGURE": "1"}, "1", "auto"),
             ("off", {"OBS_TIER2_KEEP_CONFIGURE": "0", "OBS_CTEST_JOBS": "1"}, "0", "1"),
             ("serial", {"OBS_TIER2_SERIAL_CPUS": "0-3"}, "1", None),
             ("ci", {"CI": "true"}, None, None),
@@ -145,10 +146,13 @@ class Tier2VolumeTest(unittest.TestCase):
         repo = self.checkout("bad")
         for args, env in [
             (["--mode", "both"], {}),
+            (["--mode", ""], {}),
+            (["--mode", "--clean"], {}),
             (["--mode", "ON", "--mode", "OFF"], {}),
             (["--mode", "ON"], {"OBS_TIER2_MODES": "OFF ON"}),
             ([], {"OBS_TIER2_MODES": "ON bad"}),
             ([], {"OBS_TIER2_MODES": " "}),
+            ([], {"OBS_TIER2_MODES": ""}),
             *[([flag], {}) for flag in ("--mode", "--targets", "--only-tests", "--repeat", "--tests")],
             *[([flag, "--mode", "ON"], {}) for flag in ("--targets", "--only-tests", "--tests")],
         ]:
@@ -368,6 +372,25 @@ class StaleBuildTest(unittest.TestCase):
                 )
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(result.stdout.strip(), expected)
+
+    def test_opt_out_invalidates_an_existing_configure_stamp(self):
+        script = (TOOLS / "validate.sh").read_text()
+        function = script[script.index("  tier2_configure()"):].split("\n  }", 1)[0] + "\n  }"
+        with tempfile.TemporaryDirectory() as build:
+            cmake = Path(build) / "cmake"
+            cmake.write_text("#!/bin/sh\nexit 1\n")
+            cmake.chmod(0o755)
+            stamp = Path(build) / ".tier2-configure.json"
+            stamp.write_text("old")
+            result = subprocess.run(
+                ["bash", "-ec", function + '\ntier2_configure -S "$SRC"'],
+                env=dict(os.environ, OBS_TIER2_KEEP_CONFIGURE="0", SRC=str(ROOT), build=build,
+                         rustc_version="test", PATH=f"{build}:{os.environ['PATH']}"),
+                capture_output=True, text=True,
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("configure required", result.stdout, result.stderr)
+            self.assertFalse(stamp.exists())
 
     def test_blank_modes_cannot_skip_both_runs(self):
         flags = (TOOLS / "validate.sh").read_text().split("# Roots:", 1)[0]
