@@ -25,6 +25,8 @@ static void compare(int sw, int sh, int dw, int dh)
     for (size_t i = 0; i < in; ++i)
         src[i + 1] = (unsigned char)(i * 73 + i / 7 + i / 256);
     for (int f = TARGET_FORMAT_NV12; f <= TARGET_FORMAT_YUY2; ++f) {
+        if (f == TARGET_FORMAT_YUY2 && ((sw | sh | dw | dh) & 1))
+            continue;
         nv12_scale_t s;
         nv12_scale_init(&s, (enum target_format)f, dw, dh, sw, sh);
         memset(a, 0xa5, out + 2);
@@ -54,6 +56,11 @@ int main(void)
     compare(1280, 720, 1920, 1080);
     compare(3840, 2160, 1920, 1080);
     compare(4102, 8, 4126, 6);
+    compare(8204, 12, 4102, 6);
+    compare(3, 6, 3, 6);
+    compare(35, 8, 35, 6);
+    compare(2049, 8, 2049, 6);
+    compare(14, 8, 9, 5);
     return 0;
 }
 """
