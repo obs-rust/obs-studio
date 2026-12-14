@@ -241,9 +241,33 @@ pub fn name_hash_count() -> u64 {
     0
 }
 
+/// How many target write locks `set_slot`/`apply` acquired on this thread.
+/// Counted in debug builds only, so tests can verify `Data::apply` batches
+/// its target write lock (#6576).
+#[doc(hidden)]
+pub fn data_write_lock_count() -> u64 {
+    #[cfg(debug_assertions)]
+    return DATA_WRITE_LOCKS.with(std::cell::Cell::get);
+    #[cfg(not(debug_assertions))]
+    0
+}
+
+/// How many `Item` handles `Data::item` cloned on this thread. Counted in
+/// debug builds only, so tests can verify `has_*`/`get_*`/`unset_*` read
+/// items without cloning `Arc<ItemNode>` (#6576).
+#[doc(hidden)]
+pub fn item_handle_count() -> u64 {
+    #[cfg(debug_assertions)]
+    return ITEM_HANDLES.with(std::cell::Cell::get);
+    #[cfg(not(debug_assertions))]
+    0
+}
+
 #[cfg(debug_assertions)]
 thread_local! {
     static NAME_HASHES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    static DATA_WRITE_LOCKS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    static ITEM_HANDLES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
 /// An item name: its bytes, a NUL after them, and their hash. A name with
@@ -1412,10 +1436,11 @@ impl Data {
     }
 
     pub fn item(&self, name: &str) -> Option<Item> {
-        self.inner
-            .borrow()
-            .find(name)
-            .map(|item| Item::from_rc(Arc::clone(item)))
+        self.inner.borrow().find(name).map(|item| {
+            #[cfg(debug_assertions)]
+            ITEM_HANDLES.with(|n| n.set(n.get() + 1));
+            Item::from_rc(Arc::clone(item))
+        })
     }
 
     pub fn set_vec2(&self, name: &str, val: Vec2) {
@@ -1748,6 +1773,8 @@ impl Data {
         // item lock comes second, in the usual order.
         let bytes = name_bytes(name);
         let hash = name_hash(bytes);
+        #[cfg(debug_assertions)]
+        DATA_WRITE_LOCKS.with(|n| n.set(n.get() + 1));
         let mut inner = self.inner.borrow_mut();
         if let Some(item) = inner.find_hashed(hash, bytes) {
             item.borrow_mut().write(slot, value);

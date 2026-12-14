@@ -275,3 +275,67 @@ fn empty_item_keeps_type_when_setting_default() {
         oracle_obs_data_release(c);
     }
 }
+
+#[test]
+fn apply_and_clear_match_oracle() {
+    unsafe extern "C" {
+        fn oracle_obs_data_apply(target: *mut c_void, apply_data: *mut c_void);
+        fn oracle_obs_data_clear(data: *mut c_void);
+        fn oracle_obs_data_set_obj(data: *mut c_void, name: *const c_char, obj: *mut c_void);
+        fn oracle_obs_data_set_default_int(data: *mut c_void, name: *const c_char, val: i64);
+    }
+
+    let r_src = Data::new();
+    let r_dst = Data::new();
+    let r_child = Data::new();
+    r_child.set_string("inner", Some("val"));
+    for i in 0..24 {
+        r_src.set_int(&format!("k_{i:02}"), i);
+    }
+    r_src.set_default_int("def_only", 55);
+    r_src.set_obj("nested", Some(&r_child));
+    for i in 0..10 {
+        r_dst.set_default_int(&format!("k_{i:02}"), -1);
+        r_dst.set_int(&format!("k_{i:02}"), 900 + i);
+    }
+    r_dst.set_int("keep", 123);
+
+    // SAFETY: oracle objects and C strings stay valid until release.
+    unsafe {
+        let c_src = oracle_obs_data_create();
+        let c_dst = oracle_obs_data_create();
+        let c_child = oracle_obs_data_create();
+        oracle_obs_data_set_string(c_child, c"inner".as_ptr(), c"val".as_ptr());
+        for i in 0..24 {
+            let k = c_name(&format!("k_{i:02}"));
+            oracle_obs_data_set_int(c_src, k.as_ptr(), i);
+        }
+        oracle_obs_data_set_default_int(c_src, c"def_only".as_ptr(), 55);
+        oracle_obs_data_set_obj(c_src, c"nested".as_ptr(), c_child);
+        for i in 0..10 {
+            let k = c_name(&format!("k_{i:02}"));
+            oracle_obs_data_set_default_int(c_dst, k.as_ptr(), -1);
+            oracle_obs_data_set_int(c_dst, k.as_ptr(), 900 + i);
+        }
+        oracle_obs_data_set_int(c_dst, c"keep".as_ptr(), 123);
+
+        r_dst.apply(&r_src);
+        oracle_obs_data_apply(c_dst, c_src);
+        assert_eq!(r_dst.json(), oracle_json(c_dst));
+
+        let r_empty = Data::new();
+        let c_empty = oracle_obs_data_create();
+        r_empty.apply(&r_src);
+        oracle_obs_data_apply(c_empty, c_src);
+        assert_eq!(r_empty.json(), oracle_json(c_empty));
+
+        r_dst.clear();
+        oracle_obs_data_clear(c_dst);
+        assert_eq!(r_dst.json(), oracle_json(c_dst));
+
+        oracle_obs_data_release(c_empty);
+        oracle_obs_data_release(c_child);
+        oracle_obs_data_release(c_dst);
+        oracle_obs_data_release(c_src);
+    }
+}
