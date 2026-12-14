@@ -11,6 +11,7 @@ mod mirrored_ring;
 mod monitor_delay;
 mod monitor_delay_parity;
 mod monitoring_mix;
+mod monitoring_mix_period;
 mod null_monitoring;
 mod null_monitoring_parity;
 mod pulse_backlog;
