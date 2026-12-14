@@ -1,0 +1,182 @@
+//! `default_raw_audio_callback()` (hidden, #6757) over the real private C
+//! steps: `data_active()`, `prepare_audio()`, the pause check, the output's
+//! audio start, sample size, planes, sample rate and frame count, its
+//! per-mix plane buffers and block scratch, its pause mutex and
+//! `pause.ts_offset`, the output profiler and the plugin's `raw_audio2` or
+//! `raw_audio`, each behind a private adapter of the live
+//! `libobs/obs-output-raw-audio-callback-fields.c.h`. libobs reaches it as
+//! `obs_output_raw_audio_callback()`, through that file's inline forwarder,
+//! which `hook_data_capture()` connects to each mix. The packets are
+//! `struct audio_data`s ([`AudioData`]); the order is the safe core's
+//! ([`crate::output_raw_audio_callback::raw_audio_callback`]).
+use crate::output_raw_audio_callback::{AudioData, RawAudioCallbackFields, raw_audio_callback};
+use core::ffi::c_void;
+
+/// `struct obs_output`, opaque here.
+type Output = c_void;
+
+unsafe extern "C" {
+    fn obs_output_raw_audio_callback_data_active(output: *mut Output) -> bool;
+    fn obs_output_raw_audio_callback_prepare(
+        output: *mut Output,
+        input: *const AudioData,
+        out: *mut AudioData,
+    ) -> bool;
+    fn obs_output_raw_audio_callback_pause_check(output: *mut Output, out: *mut AudioData) -> bool;
+    fn obs_output_raw_audio_callback_start_ts(output: *const Output) -> u64;
+    fn obs_output_raw_audio_callback_set_start_ts(output: *mut Output, ts: u64);
+    fn obs_output_raw_audio_callback_audio_size(output: *const Output) -> usize;
+    fn obs_output_raw_audio_callback_planes(output: *const Output) -> usize;
+    fn obs_output_raw_audio_callback_push(
+        output: *mut Output,
+        mix_idx: usize,
+        plane: usize,
+        data: *const u8,
+        size: usize,
+    );
+    fn obs_output_raw_audio_callback_buffered(output: *const Output, mix_idx: usize) -> usize;
+    fn obs_output_raw_audio_callback_pop(
+        output: *mut Output,
+        mix_idx: usize,
+        plane: usize,
+        size: usize,
+    ) -> *mut u8;
+    fn obs_output_raw_audio_callback_sample_rate(output: *const Output) -> usize;
+    fn obs_output_raw_audio_callback_total_frames(output: *const Output) -> usize;
+    fn obs_output_raw_audio_callback_set_total_frames(output: *mut Output, frames: usize);
+    fn obs_output_raw_audio_callback_frames_to_ns(sample_rate: usize, frames: u64) -> u64;
+    fn obs_output_raw_audio_callback_lock_pause(output: *mut Output);
+    fn obs_output_raw_audio_callback_ts_offset(output: *const Output) -> u64;
+    fn obs_output_raw_audio_callback_unlock_pause(output: *mut Output);
+    fn obs_output_raw_audio_callback_profiler_begin() -> u64;
+    fn obs_output_raw_audio_callback_profiler_end(output: *mut Output, start: u64);
+    fn obs_output_raw_audio_callback_has_raw_audio2(output: *const Output) -> bool;
+    fn obs_output_raw_audio_callback_raw_audio2(
+        output: *mut Output,
+        mix_idx: usize,
+        out: *mut AudioData,
+    );
+    fn obs_output_raw_audio_callback_raw_audio(output: *mut Output, out: *mut AudioData);
+}
+
+/// The caller's output and packet, live and non-NULL.
+struct Live(*mut Output, *const AudioData);
+
+// SAFETY (every method): the output is live for the call, as the caller of
+// `obs_output_raw_audio_callback` guarantees, and `mix_idx` is the mix the
+// audio thread calls it for, below `MAX_AUDIO_MIXES`; each adapter reads or
+// writes one field of it, takes or releases its pause mutex, moves bytes
+// between a plane's buffer and its scratch (`plane` below `MAX_AV_PLANES`,
+// the core's bound), or calls the helper or plugin callback the C calls,
+// with the core's own local packet.
+impl RawAudioCallbackFields for Live {
+    fn data_active(&mut self) -> bool {
+        // SAFETY: see the impl.
+        unsafe { obs_output_raw_audio_callback_data_active(self.0) }
+    }
+    fn prepare_audio(&mut self, out: &mut AudioData) -> bool {
+        // SAFETY: see the impl; the caller's packet is readable and `out`
+        // the core's own.
+        unsafe { obs_output_raw_audio_callback_prepare(self.0, self.1, out) }
+    }
+    fn pause_check(&mut self, out: &mut AudioData) -> bool {
+        // SAFETY: see the impl.
+        unsafe { obs_output_raw_audio_callback_pause_check(self.0, out) }
+    }
+    fn audio_start_ts(&mut self) -> u64 {
+        // SAFETY: see the impl.
+        unsafe { obs_output_raw_audio_callback_start_ts(self.0) }
+    }
+    fn set_audio_start_ts(&mut self, ts: u64) {
+        // SAFETY: see the impl.
+        unsafe { obs_output_raw_audio_callback_set_start_ts(self.0, ts) }
+    }
+    fn audio_size(&mut self) -> usize {
+        // SAFETY: see the impl.
+        unsafe { obs_output_raw_audio_callback_audio_size(self.0) }
+    }
+    fn planes(&mut self) -> usize {
+        // SAFETY: see the impl.
+        unsafe { obs_output_raw_audio_callback_planes(self.0) }
+    }
+    fn push(&mut self, mix_idx: usize, plane: usize, data: *const u8, size: usize) {
+        // SAFETY: see the impl; `data` is the packet's plane, `size` the
+        // bytes the C pushes from it.
+        unsafe { obs_output_raw_audio_callback_push(self.0, mix_idx, plane, data, size) }
+    }
+    fn buffered(&mut self, mix_idx: usize) -> usize {
+        // SAFETY: see the impl.
+        unsafe { obs_output_raw_audio_callback_buffered(self.0, mix_idx) }
+    }
+    fn pop(&mut self, mix_idx: usize, plane: usize, size: usize) -> *mut u8 {
+        // SAFETY: see the impl; `size` is one block, which the scratch
+        // holds.
+        unsafe { obs_output_raw_audio_callback_pop(self.0, mix_idx, plane, size) }
+    }
+    fn sample_rate(&mut self) -> usize {
+        // SAFETY: see the impl.
+        unsafe { obs_output_raw_audio_callback_sample_rate(self.0) }
+    }
+    fn total_audio_frames(&mut self) -> usize {
+        // SAFETY: see the impl.
+        unsafe { obs_output_raw_audio_callback_total_frames(self.0) }
+    }
+    fn set_total_audio_frames(&mut self, frames: usize) {
+        // SAFETY: see the impl.
+        unsafe { obs_output_raw_audio_callback_set_total_frames(self.0, frames) }
+    }
+    fn frames_to_ns(&mut self, sample_rate: usize, frames: u64) -> u64 {
+        // SAFETY: a pure helper.
+        unsafe { obs_output_raw_audio_callback_frames_to_ns(sample_rate, frames) }
+    }
+    fn lock_pause(&mut self) {
+        // SAFETY: see the impl; the core unlocks it before it returns.
+        unsafe { obs_output_raw_audio_callback_lock_pause(self.0) }
+    }
+    fn ts_offset(&mut self) -> u64 {
+        // SAFETY: see the impl; the core reads it under the pause lock.
+        unsafe { obs_output_raw_audio_callback_ts_offset(self.0) }
+    }
+    fn unlock_pause(&mut self) {
+        // SAFETY: see the impl; the core holds the lock here.
+        unsafe { obs_output_raw_audio_callback_unlock_pause(self.0) }
+    }
+    fn profiler_begin(&mut self) -> u64 {
+        // SAFETY: no arguments.
+        unsafe { obs_output_raw_audio_callback_profiler_begin() }
+    }
+    fn profiler_end(&mut self, start: u64) {
+        // SAFETY: see the impl.
+        unsafe { obs_output_raw_audio_callback_profiler_end(self.0, start) }
+    }
+    fn has_raw_audio2(&mut self) -> bool {
+        // SAFETY: see the impl.
+        unsafe { obs_output_raw_audio_callback_has_raw_audio2(self.0) }
+    }
+    fn raw_audio2(&mut self, mix_idx: usize, out: &mut AudioData) {
+        // SAFETY: see the impl; the core calls it only after
+        // `has_raw_audio2` said the plugin has one.
+        unsafe { obs_output_raw_audio_callback_raw_audio2(self.0, mix_idx, out) }
+    }
+    fn raw_audio(&mut self, out: &mut AudioData) {
+        // SAFETY: see the impl; a raw output without `raw_audio2` has
+        // `raw_audio`, as the C assumes.
+        unsafe { obs_output_raw_audio_callback_raw_audio(self.0, out) }
+    }
+}
+
+/// `static void default_raw_audio_callback(void *param, size_t mix_idx,
+/// struct audio_data *in)`.
+///
+/// # Safety
+/// As for the C function: `param` is a live raw output connected to mix
+/// `mix_idx`, and `input` a readable packet with the output's planes. The
+/// packet is only read, by `prepare_audio()`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn obs_output_raw_audio_callback(
+    param: *mut c_void,
+    mix_idx: usize,
+    input: *mut AudioData,
+) {
+    raw_audio_callback(&mut Live(param, input.cast_const()), mix_idx);
+}
