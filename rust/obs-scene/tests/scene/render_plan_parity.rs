@@ -14,14 +14,15 @@
 //! - exhaustive: the texrender action and the child over all 8 rows each;
 //!   the triggers over every zero/non-zero pattern of the eight crops, with
 //!   11 scale filters, 6 blend methods, 11 blend types and the two flags
-//!   (743,424 calls); the size check over the `u32` edges; the clear colour
-//!   and the linear sRGB state over every blend value from -2 to 9 and the
-//!   ends of `i32`; the technique and the multiplier over every pair of
-//!   spaces from -2 to 6 and the ends of `i32` (with 26 white levels); the
-//!   effect over 15 filters and every pair of 86 scales taken from around
-//!   0.5, 1 - EPSILON, 1, 1 + EPSILON, 0, the infinities and the NaNs
-//!   (110,940 calls); and the centred check with each of the 16 entries
-//!   set to 30 special values, and every pair of them as the translation;
+//!   (743,424 calls); the size check over the `u32` edges; the clear colour,
+//!   the linear sRGB state and the blend row over every blend value from
+//!   -2 to 9 and the ends of `i32`; the technique and the multiplier over
+//!   every pair of spaces from -2 to 6 and the ends of `i32` (with 26 white
+//!   levels); the effect over 15 filters and every pair of 86 scales taken
+//!   from around 0.5, 1 - EPSILON, 1, 1 + EPSILON, 0, the infinities and the
+//!   NaNs (110,940 calls); and the centred check with each of the 16
+//!   entries set to 30 special values, and every pair of them as the
+//!   translation;
 //! - proptests (10,000 cases each): the triggers over full `i32` fields,
 //!   the effect over any `i32` filter and any-bit scales biased to those
 //!   edges, the multiplier over any spaces and any-bit white level, and the
@@ -37,12 +38,13 @@ use std::mem::{align_of, offset_of, size_of};
 
 use obs_c_oracle::graphics_math::{OracleMatrix4, OracleVec4};
 use obs_c_oracle::scene_render_plan::{
-    LAYOUT_COUNT, oracle_obs_scene_render_child, oracle_obs_scene_render_clear_white,
-    oracle_obs_scene_render_effect, oracle_obs_scene_render_linear_srgb,
-    oracle_obs_scene_render_multiplier, oracle_obs_scene_render_size_empty,
-    oracle_obs_scene_render_technique, oracle_obs_scene_render_texrender_action,
-    oracle_obs_scene_render_texture_enabled, oracle_obs_scene_texcoords_centered,
-    oracle_scene_render_effect_plan, oracle_scene_render_plan_layout, oracle_scene_render_triggers,
+    LAYOUT_COUNT, oracle_obs_scene_render_blend_row, oracle_obs_scene_render_child,
+    oracle_obs_scene_render_clear_white, oracle_obs_scene_render_effect,
+    oracle_obs_scene_render_linear_srgb, oracle_obs_scene_render_multiplier,
+    oracle_obs_scene_render_size_empty, oracle_obs_scene_render_technique,
+    oracle_obs_scene_render_texrender_action, oracle_obs_scene_render_texture_enabled,
+    oracle_obs_scene_texcoords_centered, oracle_scene_render_effect_plan,
+    oracle_scene_render_plan_layout, oracle_scene_render_triggers,
 };
 use obs_graphics::ffi::matrix4::matrix4;
 use obs_graphics::ffi::vec4::vec4;
@@ -361,6 +363,10 @@ fn scalars_match_oracle() {
         // SAFETY: plain values.
         let c = unsafe { oracle_obs_scene_render_clear_white(v) };
         assert_eq!(rust, c, "clear_white({v})");
+        let rust = shim::obs_scene_render_blend_row(v);
+        // SAFETY: plain values.
+        let c = unsafe { oracle_obs_scene_render_blend_row(v) };
+        assert_eq!(rust, c, "blend_row({v})");
         for has in [false, true] {
             let rust = shim::obs_scene_render_linear_srgb(has, v);
             // SAFETY: plain values.

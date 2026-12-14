@@ -171,6 +171,19 @@ pub const fn clear_white(blend_type: i32) -> bool {
     blend_type == BLEND_DARKEN
 }
 
+/// `obs_scene_render_blend_row`: the row of `obs_blend_mode_params` that
+/// `render_item_texture()` draws `blend_type` with. The table has one row
+/// per mode, Normal to Darken, and `obs_sceneitem_set_blending_mode()`
+/// stores any value, so anything else draws as Normal (#6770).
+#[must_use]
+pub const fn blend_row(blend_type: i32) -> i32 {
+    if blend_type < BLEND_NORMAL || blend_type > BLEND_DARKEN {
+        BLEND_NORMAL
+    } else {
+        blend_type
+    }
+}
+
 /// `enum obs_scene_render_child_id`: what `render_item()` draws.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Child {

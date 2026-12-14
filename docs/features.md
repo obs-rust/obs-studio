@@ -3616,6 +3616,11 @@ area.
   canvas no longer reads a group that releasing its scene had already
   freed. *All*, pending merge. Issue
   [#6439](https://github.com/obs-rust/obs-studio/issues/6439).
+- A script or plugin that sets a scene item's blend mode to a value
+  outside the seven modes (`obs_sceneitem_set_blending_mode(item, 99)`)
+  no longer makes rendering read past the blend table: the item draws
+  with Normal blending. *All*, pending merge. Issue
+  [#6770](https://github.com/obs-rust/obs-studio/issues/6770).
 
 ### Security hardening
 

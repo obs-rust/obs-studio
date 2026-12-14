@@ -213,6 +213,12 @@ pub extern "C" fn obs_scene_render_clear_white(blend_type: c_int) -> bool {
     core::clear_white(blend_type)
 }
 
+/// `int obs_scene_render_blend_row(int blend_type)`.
+#[unsafe(no_mangle)]
+pub extern "C" fn obs_scene_render_blend_row(blend_type: c_int) -> c_int {
+    core::blend_row(blend_type)
+}
+
 /// `enum obs_scene_render_child_id obs_scene_render_child(bool user_visible,
 /// bool show_active, bool hide_active)`.
 #[unsafe(no_mangle)]
