@@ -3631,6 +3631,11 @@ area.
 - The QSV encoder on Linux (VA-API) no longer writes 7 bytes past the end
   of the surface list it allocates when an encode starts. *Linux*, pending
   merge. Issue [#6772](https://github.com/obs-rust/obs-studio/issues/6772).
+- Captions on an HEVC output no longer read past the end of a video
+  packet shorter than its start code and NAL header (an encoder plugin's
+  empty or truncated packet): such a packet now gets no caption.
+  *All*, pending merge. Issue
+  [#6771](https://github.com/obs-rust/obs-studio/issues/6771).
 
 ### Security hardening
 
