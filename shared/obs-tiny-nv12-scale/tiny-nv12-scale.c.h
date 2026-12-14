@@ -138,7 +138,7 @@ void nv12_do_scale(nv12_scale_t *s, uint8_t *dst, const uint8_t *src)
 	if (sw == dw && sh == dh && !packed) {
 		if (planar) {
 			memcpy(dst, src, size);
-			nv12_chroma(dst + size, dst + size + size / 4, uv, (int)(size / 2), 1);
+			nv12_chroma(dst + size, dst + size + size / 4, uv, (int)(size / 4 * 2), 1);
 		} else {
 			memcpy(dst, src, size * 3 / 2);
 		}
@@ -190,15 +190,17 @@ void nv12_do_scale(nv12_scale_t *s, uint8_t *dst, const uint8_t *src)
 			}
 		}
 
+		/* Only complete UV pairs contribute to a scaled chroma row. */
+		const int uv_width = width / 2 * 2;
 		for (int y = 0; !packed && y < dh / 2; y++) {
 			const uint8_t *row = uv + (size_t)nv12_next(&uv_rows) * sw;
 			size_t offset = (size_t)y * (dw / 2) + start / 2;
 			uint8_t *out = dst + size + offset * (planar ? 1 : 2);
 			uint8_t *v = planar ? out + size / 4 : NULL;
 			if (stride == 1 && !planar) {
-				memcpy(out, row + start, width);
+				memcpy(out, row + start, uv_width);
 			} else if (stride) {
-				nv12_chroma(out, v, row + start * stride, width, stride);
+				nv12_chroma(out, v, row + start * stride, uv_width, stride);
 			} else if (planar) {
 				for (int x = 0; x < width / 2; x++) {
 					out[x] = row[chroma[x]];
