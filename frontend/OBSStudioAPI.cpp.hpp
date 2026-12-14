@@ -630,15 +630,24 @@ void OBSStudioAPI::obs_frontend_reset_video()
 {
 	/* ResetVideo() resizes the preview and the projectors, so it belongs to
 	 * the UI thread. obs-websocket calls this on its request threads
-	 * (#6495). A call that arrives while the window closes does nothing. */
-	RunFrontendApiCall(
+	 * (#6495), and the UI thread waits for those when the server stops, so
+	 * the wait has a limit. After the limit the call is on its own: it holds
+	 * the window, not this object, and Qt drops it with the window. A call
+	 * that arrives while the window closes does nothing. */
+	constexpr std::chrono::seconds limit{10};
+	const bool must_not_wait = InLibobsThread();
+	const bool ran = RunFrontendApiCallFor(
 		main,
-		[this]() {
-			if (!main->isClosing()) {
-				main->ResetVideo();
+		[window = main]() {
+			if (!window->isClosing()) {
+				window->ResetVideo();
 			}
 		},
-		InLibobsThread());
+		must_not_wait, limit);
+	if (!ran && !must_not_wait) {
+		blog(LOG_WARNING,
+		     "obs_frontend_reset_video: the UI thread has not reset the video yet, not waiting longer");
+	}
 }
 
 void OBSStudioAPI::obs_frontend_open_source_properties(obs_source_t *source)
