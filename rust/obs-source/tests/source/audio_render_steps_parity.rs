@@ -663,3 +663,10 @@ fn matches_c_on_random_cases() {
         )
         .unwrap();
 }
+
+#[test]
+fn custom_render_preserves_sparse_masks_across_full_width_rows() {
+    for channels in [0, 1, 2, 7, 8] {
+        check(&case(0x202, 0x15, 0x2b, 0xff, channels, TICK, 91));
+    }
+}

@@ -79,6 +79,7 @@ impl Default for Model {
 }
 
 struct Rec {
+    output_calls: core::cell::Cell<usize>,
     m: RefCell<Model>,
     reads: RefCell<usize>,
     locked: RefCell<bool>,
@@ -89,6 +90,7 @@ impl Rec {
     fn new(m: Model) -> Self {
         Self {
             m: RefCell::new(m),
+            output_calls: core::cell::Cell::new(0),
             reads: RefCell::new(0),
             locked: RefCell::new(false),
             log: RefCell::new(Vec::new()),
@@ -174,6 +176,7 @@ impl Host for Rec {
         Vec::new()
     }
     fn point_output(&self, (): (), data: &mut Vec<(usize, usize)>, mix: usize, channel: usize) {
+        self.output_calls.set(self.output_calls.get() + 1);
         self.push(Ev::PointOutput(mix, channel));
         data.push((mix, channel));
     }
@@ -703,4 +706,13 @@ fn custom_route_never_runs_the_submix_or_the_tick() {
             .any(|e| matches!(e, Ev::HasMix | Ev::IsSubmix | Ev::Mix(..) | Ev::Peek(..)))
     );
     assert_eq!(log.last(), Some(&Ev::Unlock));
+}
+
+#[test]
+fn custom_render_snapshots_each_mix_once() {
+    for channels in [2, 8] {
+        let rec = Rec::new(custom(Model::default()));
+        custom_audio_render(&rec, (), 0x3f, channels, RATE);
+        assert_eq!(rec.output_calls.get(), MAX_AUDIO_MIXES);
+    }
 }
