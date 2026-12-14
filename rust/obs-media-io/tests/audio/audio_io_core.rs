@@ -314,3 +314,85 @@ fn clamping_respects_allow_clipping() {
     assert_eq!(SEEN[0].load(Ordering::SeqCst), 1.0f32.to_bits() as usize);
     assert_eq!(SEEN[1].load(Ordering::SeqCst), 2.5f32.to_bits() as usize);
 }
+
+#[test]
+fn blocked_output_allows_other_mix_changes_but_disconnect_drains() {
+    use std::sync::{Barrier, mpsc};
+    use std::time::{Duration, Instant};
+
+    unsafe extern "C" fn block(param: *mut core::ffi::c_void, _: usize, _: *mut audio_data) {
+        // SAFETY: the scoped driver joins before the barrier goes away.
+        let gate = unsafe { &*param.cast::<Barrier>() };
+        gate.wait();
+        gate.wait();
+    }
+
+    let _driver = lock_driver();
+    let gate = Barrier::new(2);
+    let param = || ptr::from_ref(&gate).cast_mut().cast();
+    let out = open_fixture(&stereo_info());
+    assert!(connect(&out, 0, None, Some(block), param()));
+    let (changed, change) = mpsc::channel();
+    let (started, start) = mpsc::channel();
+    let (done, drain) = mpsc::channel();
+    std::thread::scope(|scope| {
+        scope.spawn(|| drive(&out, 2, 1));
+        gate.wait();
+        scope.spawn(|| {
+            started.send(()).unwrap();
+            out.disconnect(0, Some(block), param());
+            done.send(()).unwrap();
+        });
+        start.recv().unwrap();
+        scope.spawn(|| {
+            let before = Instant::now();
+            let ok = connect(&out, 1, None, Some(counting_output), ptr::null_mut());
+            out.disconnect(1, Some(counting_output), ptr::null_mut());
+            changed.send((ok, before.elapsed())).unwrap();
+        });
+        let result = change.recv_timeout(Duration::from_secs(1));
+        let early = drain.recv_timeout(Duration::from_millis(20));
+        gate.wait();
+        let (ok, elapsed) = result.unwrap_or_else(|_| change.recv().unwrap());
+        eprintln!("mix 1 connect + disconnect: {elapsed:?}");
+        assert!(ok && result.is_ok(), "mix 1 waited for mix 0");
+        assert_eq!(early, Err(mpsc::RecvTimeoutError::Timeout));
+        drain.recv_timeout(Duration::from_secs(1)).unwrap();
+    });
+    assert!(!out.active());
+}
+
+#[test]
+fn removal_revisits_live_index_and_defers_replacement() {
+    struct State<'a> {
+        out: &'a AudioOutput,
+        calls: AtomicUsize,
+    }
+    unsafe extern "C" fn edit(param: *mut core::ffi::c_void, _: usize, _: *mut audio_data) {
+        // SAFETY: state spans both synchronous ticks.
+        let state = unsafe { &*param.cast::<State<'_>>() };
+        if state.calls.fetch_add(1, Ordering::Relaxed) == 0 {
+            state.out.disconnect(0, None, ptr::null_mut());
+            state.out.disconnect(0, None, param);
+            connect(state.out, 0, None, Some(counting_output), ptr::null_mut());
+        }
+    }
+
+    let _driver = lock_driver();
+    reset_counts();
+    let out = open_fixture(&stereo_info());
+    let state = State {
+        out: &out,
+        calls: AtomicUsize::new(0),
+    };
+    let param = ptr::from_ref(&state).cast_mut().cast();
+    assert!(connect(&out, 0, None, None, ptr::null_mut()));
+    assert!(connect(&out, 0, None, None, param));
+    assert!(connect(&out, 0, None, Some(edit), param));
+    drive(&out, MAGIC + 1, MAGIC);
+    assert_eq!(state.calls.load(Ordering::Relaxed), 2);
+    assert_eq!(OUTPUT_CALLS.load(Ordering::SeqCst), 0);
+    drive(&out, MAGIC + 2, MAGIC);
+    assert_eq!(OUTPUT_CALLS.load(Ordering::SeqCst), 1);
+    out.disconnect(0, Some(edit), param);
+}
