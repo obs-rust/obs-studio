@@ -333,3 +333,47 @@ proptest! {
                         peak::true_peak_scalar(prev, &samples, frames).to_bits());
     }
 }
+
+/// Compare bits even for NaNs. A later group can replace a NaN in the
+/// same lane, and the horizontal reduction can discard it in another.
+#[test]
+fn sample_peak_history_lanes_and_tails() {
+    let history = [-0.75, 0.25, -0.0, 0.5];
+    let payload = f32::from_bits(0xffc1_2345);
+    let other = f32::from_bits(0x7fc5_4321);
+    let check = |prev, samples: &[f32], frames| {
+        assert_eq!(
+            peak::sample_peak(prev, samples, frames).to_bits(),
+            peak::sample_peak_scalar(prev, samples, frames).to_bits(),
+            "frames={frames}, prev={prev:?}, samples={samples:?}"
+        );
+    };
+    for frames in (0..=35).chain([64, 128, 480, 1024, 1027]) {
+        let mut storage = vec![-0.0; frames + 5];
+        let samples = &mut storage[1..];
+        samples[frames / 4 * 4..].fill(f32::INFINITY);
+        check(history, samples, frames);
+        check([-0.0; 4], samples, frames);
+        check([f32::from_bits(1); 4], samples, frames);
+        check([f32::INFINITY, -0.0, -0.5, -1.0], samples, frames);
+        check([payload, other, payload, other], samples, frames);
+        for lane in 0..4 {
+            let mut prev = history;
+            prev[lane] = payload;
+            check(prev, samples, frames);
+        }
+        let groups_end = frames / 4 * 4;
+        for i in 0..groups_end.min(32) {
+            let index = groups_end - 1 - i;
+            for value in [payload, other, f32::NEG_INFINITY, f32::MAX, -1.0] {
+                samples[index] = value;
+                check(history, samples, frames);
+            }
+            samples[index] = -0.0;
+        }
+        if groups_end >= 4 {
+            samples[groups_end - 4..groups_end].copy_from_slice(&[other, payload, other, payload]);
+            check(history, samples, frames);
+        }
+    }
+}
