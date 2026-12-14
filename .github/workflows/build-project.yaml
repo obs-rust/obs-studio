@@ -2581,7 +2581,7 @@ jobs:
   # C-reference baseline) runs on master, schedule, dispatch and release.
   rust-tier2-windows-wine:
     timeout-minutes: 45
-    name: Rust Tier 2 (windows, wine)
+    name: Rust Tier 2 (windows, ${{ github.event_name == 'merge_group' && needs.check-event.outputs.cmocka_link == 'true' && 'link + wine' || 'wine' }})
     # Hosted only, in PRs and the queue (#5867): the Dell root filesystem is 1 GiB, so apt cannot
     # install Wine there (forge-ci/gh-runner#294: preinstall it in the image).
     runs-on: ubuntu-26.04
