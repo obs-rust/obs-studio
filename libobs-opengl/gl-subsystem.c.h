@@ -965,21 +965,15 @@ fail:
 
 void device_enable_framebuffer_srgb(gs_device_t *device, bool enable)
 {
-	UNUSED_PARAMETER(device);
-
-	if (enable)
-		gl_enable(GL_FRAMEBUFFER_SRGB);
-	else
-		gl_disable(GL_FRAMEBUFFER_SRGB);
+	/* This enable belongs to the device's GL context, not the bound FBO.
+	 * It starts disabled and survives release and rebind of that context. */
+	if (enable ? gl_enable(GL_FRAMEBUFFER_SRGB) : gl_disable(GL_FRAMEBUFFER_SRGB))
+		device->cur_framebuffer_srgb = enable;
 }
 
 bool device_framebuffer_srgb_enabled(gs_device_t *device)
 {
-	UNUSED_PARAMETER(device);
-
-	const GLboolean enabled = glIsEnabled(GL_FRAMEBUFFER_SRGB);
-	gl_success_hot("glIsEnabled");
-	return enabled == GL_TRUE;
+	return device->cur_framebuffer_srgb;
 }
 
 void device_copy_texture_region(gs_device_t *device, gs_texture_t *dst, uint32_t dst_x, uint32_t dst_y,

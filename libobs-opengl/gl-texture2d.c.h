@@ -197,15 +197,24 @@ bool gs_texture_map(gs_texture_t *tex, uint8_t **ptr, uint32_t *linesize)
 	if (!gl_bind_buffer(GL_PIXEL_UNPACK_BUFFER, tex2d->unpack_buffer))
 		goto fail;
 
+	uint32_t stride = tex2d->width * gs_get_format_bpp(tex->format) / 8;
+	stride = (stride + 3) & 0xFFFFFFFC;
+
+	/* The dynamic upload replaces the entire image. Compressed storage
+	 * does not use the padded row stride, so keep its whole-buffer map. */
+	const bool discard = glMapBufferRange && !gs_is_compressed_format(tex->format);
 	gl_clear_errors();
-	*ptr = glMapBuffer(GL_PIXEL_UNPACK_BUFFER, GL_WRITE_ONLY);
-	if (!gl_success("glMapBuffer"))
+	if (discard)
+		*ptr = glMapBufferRange(GL_PIXEL_UNPACK_BUFFER, 0, (GLsizeiptr)stride * tex2d->height,
+					GL_MAP_WRITE_BIT | GL_MAP_INVALIDATE_BUFFER_BIT);
+	else
+		*ptr = glMapBuffer(GL_PIXEL_UNPACK_BUFFER, GL_WRITE_ONLY);
+	const bool mapped = gl_success(discard ? "glMapBufferRange" : "glMapBuffer");
+	gl_bind_buffer(GL_PIXEL_UNPACK_BUFFER, 0);
+	if (!mapped || !*ptr)
 		goto fail;
 
-	gl_bind_buffer(GL_PIXEL_UNPACK_BUFFER, 0);
-
-	*linesize = tex2d->width * gs_get_format_bpp(tex->format) / 8;
-	*linesize = (*linesize + 3) & 0xFFFFFFFC;
+	*linesize = stride;
 	return true;
 
 fail:

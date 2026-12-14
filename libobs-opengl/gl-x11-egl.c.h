@@ -58,15 +58,19 @@ static const EGLint ctx_config_attribs[] = {EGL_STENCIL_SIZE,
 					    EGL_NONE};
 
 struct gl_windowinfo {
+	bool interval_set;
 	/* Windows in X11 are defined with integers (XID).
 	 * xcb_window_t is a define for this... they are
 	 * compatible with Xlib as well.
 	 */
 	xcb_window_t window;
 	EGLSurface surface;
+	uint32_t width, height;
+	unsigned geometry_generation;
 };
 
 struct gl_platform {
+	unsigned geometry_generation;
 	Display *xdisplay;
 	EGLDisplay edisplay;
 	EGLConfig config;
@@ -317,6 +321,7 @@ static struct gl_platform *gl_x11_egl_platform_create(gs_device_t *device, uint3
 	device->plat = plat;
 
 	plat->xdisplay = display;
+	plat->geometry_generation = 0;
 
 	if (!gl_context_create(plat)) {
 		blog(LOG_ERROR, "Failed to create context!");
@@ -390,8 +395,8 @@ static bool gl_x11_egl_platform_init_swapchain(struct gs_swap_chain *swap)
 	}
 
 	xcb_colormap_t colormap = xcb_generate_id(xcb_conn);
-	uint32_t mask = XCB_CW_BORDER_PIXEL | XCB_CW_COLORMAP;
-	uint32_t mask_values[] = {0, colormap, 0};
+	uint32_t mask = XCB_CW_BORDER_PIXEL | XCB_CW_EVENT_MASK | XCB_CW_COLORMAP;
+	uint32_t mask_values[] = {0, XCB_EVENT_MASK_STRUCTURE_NOTIFY, colormap};
 
 	xcb_create_colormap(xcb_conn, XCB_COLORMAP_ALLOC_NONE, colormap, parent, (xcb_visualid_t)visual);
 
@@ -417,6 +422,10 @@ static bool gl_x11_egl_platform_init_swapchain(struct gs_swap_chain *swap)
 
 	swap->wi->window = wid;
 	swap->wi->surface = surface;
+	swap->wi->interval_set = false;
+	swap->wi->width = geometry->width;
+	swap->wi->height = geometry->height;
+	swap->wi->geometry_generation = plat->geometry_generation;
 
 	xcb_map_window(xcb_conn, wid);
 
@@ -443,8 +452,18 @@ static void gl_x11_egl_device_enter_context(gs_device_t *device)
 	const EGLDisplay display = device->plat->edisplay;
 	const EGLSurface surface = (device->cur_swap) ? device->cur_swap->wi->surface : device->plat->pbuffer;
 
-	if (!eglMakeCurrent(display, surface, surface, context))
+	if (!eglMakeCurrent(display, surface, surface, context)) {
 		blog(LOG_ERROR, "Failed to make context current: %s", get_egl_error_string());
+		return;
+	}
+
+	/* EGL sets the interval on the current draw surface. */
+	if (device->cur_swap && !device->cur_swap->wi->interval_set) {
+		if (eglSwapInterval(display, 0) == EGL_FALSE)
+			blog(LOG_ERROR, "eglSwapInterval failed");
+		else
+			device->cur_swap->wi->interval_set = true;
+	}
 }
 
 static void gl_x11_egl_device_leave_context(gs_device_t *device)
@@ -463,16 +482,19 @@ static void *gl_x11_egl_device_get_device_obj(gs_device_t *device)
 
 static void gl_x11_egl_getclientsize(const struct gs_swap_chain *swap, uint32_t *width, uint32_t *height)
 {
-	xcb_connection_t *xcb_conn = XGetXCBConnection(swap->device->plat->xdisplay);
-	xcb_window_t window = swap->wi->window;
-
-	xcb_get_geometry_reply_t *geometry = get_window_geometry(xcb_conn, window);
-	if (geometry) {
-		*width = geometry->width;
-		*height = geometry->height;
+	struct gl_windowinfo *wi = swap->wi;
+	struct gl_platform *plat = swap->device->plat;
+	if (wi->geometry_generation != plat->geometry_generation) {
+		xcb_get_geometry_reply_t *geometry = get_window_geometry(XGetXCBConnection(plat->xdisplay), wi->window);
+		if (geometry) {
+			wi->width = geometry->width;
+			wi->height = geometry->height;
+			wi->geometry_generation = plat->geometry_generation;
+			free(geometry);
+		}
 	}
-
-	free(geometry);
+	*width = wi->width;
+	*height = wi->height;
 }
 
 static void gl_x11_egl_update(gs_device_t *device)
@@ -484,6 +506,9 @@ static void gl_x11_egl_update(gs_device_t *device)
 
 	xcb_configure_window(XGetXCBConnection(display), window, XCB_CONFIG_WINDOW_WIDTH | XCB_CONFIG_WINDOW_HEIGHT,
 			     values);
+	/* Read back the actual child size once on the next use. A configure
+	 * request can fail or be redirected, and its event may arrive later. */
+	device->cur_swap->wi->geometry_generation = device->plat->geometry_generation - 1u;
 }
 
 static void gl_x11_egl_clear_context(gs_device_t *device)
@@ -512,12 +537,13 @@ static void gl_x11_egl_device_present(gs_device_t *device)
 	xcb_connection_t *xcb_conn = XGetXCBConnection(display);
 	xcb_generic_event_t *xcb_event;
 	while ((xcb_event = xcb_poll_for_event(xcb_conn))) {
+		/* The queue is shared by all swapchains. Recheck each lazily after
+		 * a configure, including windows that are not currently bound. */
+		if ((xcb_event->response_type & 0x7f) == XCB_CONFIGURE_NOTIFY)
+			device->plat->geometry_generation++;
 		free(xcb_event);
 	}
 
-	if (eglSwapInterval(device->plat->edisplay, 0) == EGL_FALSE) {
-		blog(LOG_ERROR, "eglSwapInterval failed");
-	}
 	if (!eglSwapBuffers(device->plat->edisplay, device->cur_swap->wi->surface))
 		blog(LOG_ERROR, "Cannot swap EGL buffers: %s", get_egl_error_string());
 }
