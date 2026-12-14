@@ -363,20 +363,31 @@ void gs_shader_get_param_info(const gs_sparam_t *param, struct gs_shader_param_i
 	info->name = param->name;
 }
 
+static inline void shader_param_set_data(struct gs_shader_param *param, const void *val, size_t size)
+{
+	if (param->cur_value.num == size) {
+		if (size == 0 || memcmp(param->cur_value.array, val, size) == 0)
+			return;
+	}
+
+	da_copy_array(param->cur_value, val, size);
+	param->changed = true;
+}
+
 void gs_shader_set_bool(gs_sparam_t *param, bool val)
 {
 	int int_val = val;
-	da_copy_array(param->cur_value, &int_val, sizeof(int_val));
+	shader_param_set_data(param, &int_val, sizeof(int_val));
 }
 
 void gs_shader_set_float(gs_sparam_t *param, float val)
 {
-	da_copy_array(param->cur_value, &val, sizeof(val));
+	shader_param_set_data(param, &val, sizeof(val));
 }
 
 void gs_shader_set_int(gs_sparam_t *param, int val)
 {
-	da_copy_array(param->cur_value, &val, sizeof(val));
+	shader_param_set_data(param, &val, sizeof(val));
 }
 
 void gs_shader_set_matrix3(gs_sparam_t *param, const struct matrix3 *val)
@@ -384,27 +395,27 @@ void gs_shader_set_matrix3(gs_sparam_t *param, const struct matrix3 *val)
 	struct matrix4 mat;
 	matrix4_from_matrix3(&mat, val);
 
-	da_copy_array(param->cur_value, &mat, sizeof(mat));
+	shader_param_set_data(param, &mat, sizeof(mat));
 }
 
 void gs_shader_set_matrix4(gs_sparam_t *param, const struct matrix4 *val)
 {
-	da_copy_array(param->cur_value, val, sizeof(*val));
+	shader_param_set_data(param, val, sizeof(*val));
 }
 
 void gs_shader_set_vec2(gs_sparam_t *param, const struct vec2 *val)
 {
-	da_copy_array(param->cur_value, val->ptr, sizeof(*val));
+	shader_param_set_data(param, val->ptr, sizeof(*val));
 }
 
 void gs_shader_set_vec3(gs_sparam_t *param, const struct vec3 *val)
 {
-	da_copy_array(param->cur_value, val->ptr, sizeof(*val));
+	shader_param_set_data(param, val->ptr, sizeof(*val));
 }
 
 void gs_shader_set_vec4(gs_sparam_t *param, const struct vec4 *val)
 {
-	da_copy_array(param->cur_value, val->ptr, sizeof(*val));
+	shader_param_set_data(param, val->ptr, sizeof(*val));
 }
 
 void gs_shader_set_texture(gs_sparam_t *param, gs_texture_t *val)
@@ -427,73 +438,99 @@ static inline bool validate_param(struct program_param *pp, size_t expected_size
 
 static void program_set_param_data(struct gs_program *program, struct program_param *pp)
 {
-	void *array = pp->param->cur_value.array;
+	struct gs_shader_param *param = pp->param;
 
-	if (pp->param->type == GS_SHADER_PARAM_BOOL || pp->param->type == GS_SHADER_PARAM_INT) {
+	if (param->type == GS_SHADER_PARAM_TEXTURE) {
+		if (param->next_sampler) {
+			if (param->sampler_id < GS_MAX_TEXTURES)
+				program->device->cur_samplers[param->sampler_id] = param->next_sampler;
+			param->next_sampler = NULL;
+		}
+
+		if (!pp->uploaded || pp->uploaded_texture_id != param->texture_id) {
+			glUniform1i(pp->obj, param->texture_id);
+			if (gl_success_hot("glUniform1i")) {
+				pp->uploaded = true;
+				pp->uploaded_texture_id = param->texture_id;
+			}
+		}
+
+		if (param->srgb)
+			device_load_texture_srgb(program->device, param->texture, param->texture_id);
+		else
+			device_load_texture(program->device, param->texture, param->texture_id);
+		return;
+	}
+
+	if (param->changed) {
+		param->version++;
+		param->changed = false;
+	}
+
+	if (pp->uploaded && pp->uploaded_version == param->version)
+		return;
+
+	void *array = param->cur_value.array;
+	bool uploaded = false;
+
+	if (param->type == GS_SHADER_PARAM_BOOL || param->type == GS_SHADER_PARAM_INT) {
 		if (validate_param(pp, sizeof(int))) {
 			glUniform1iv(pp->obj, 1, (int *)array);
-			gl_success_hot("glUniform1iv");
+			uploaded = gl_success_hot("glUniform1iv");
 		}
 
-	} else if (pp->param->type == GS_SHADER_PARAM_INT2) {
+	} else if (param->type == GS_SHADER_PARAM_INT2) {
 		if (validate_param(pp, sizeof(int) * 2)) {
 			glUniform2iv(pp->obj, 1, (int *)array);
-			gl_success_hot("glUniform2iv");
+			uploaded = gl_success_hot("glUniform2iv");
 		}
 
-	} else if (pp->param->type == GS_SHADER_PARAM_INT3) {
+	} else if (param->type == GS_SHADER_PARAM_INT3) {
 		if (validate_param(pp, sizeof(int) * 3)) {
 			glUniform3iv(pp->obj, 1, (int *)array);
-			gl_success_hot("glUniform3iv");
+			uploaded = gl_success_hot("glUniform3iv");
 		}
 
-	} else if (pp->param->type == GS_SHADER_PARAM_INT4) {
+	} else if (param->type == GS_SHADER_PARAM_INT4) {
 		if (validate_param(pp, sizeof(int) * 4)) {
 			glUniform4iv(pp->obj, 1, (int *)array);
-			gl_success_hot("glUniform4iv");
+			uploaded = gl_success_hot("glUniform4iv");
 		}
 
-	} else if (pp->param->type == GS_SHADER_PARAM_FLOAT) {
+	} else if (param->type == GS_SHADER_PARAM_FLOAT) {
 		if (validate_param(pp, sizeof(float))) {
 			glUniform1fv(pp->obj, 1, (float *)array);
-			gl_success_hot("glUniform1fv");
+			uploaded = gl_success_hot("glUniform1fv");
 		}
 
-	} else if (pp->param->type == GS_SHADER_PARAM_VEC2) {
+	} else if (param->type == GS_SHADER_PARAM_VEC2) {
 		if (validate_param(pp, sizeof(struct vec2))) {
 			glUniform2fv(pp->obj, 1, (float *)array);
-			gl_success_hot("glUniform2fv");
+			uploaded = gl_success_hot("glUniform2fv");
 		}
 
-	} else if (pp->param->type == GS_SHADER_PARAM_VEC3) {
+	} else if (param->type == GS_SHADER_PARAM_VEC3) {
 		if (validate_param(pp, sizeof(float) * 3)) {
 			glUniform3fv(pp->obj, 1, (float *)array);
-			gl_success_hot("glUniform3fv");
+			uploaded = gl_success_hot("glUniform3fv");
 		}
 
-	} else if (pp->param->type == GS_SHADER_PARAM_VEC4) {
+	} else if (param->type == GS_SHADER_PARAM_VEC4) {
 		if (validate_param(pp, sizeof(struct vec4))) {
 			glUniform4fv(pp->obj, 1, (float *)array);
-			gl_success_hot("glUniform4fv");
+			uploaded = gl_success_hot("glUniform4fv");
 		}
 
-	} else if (pp->param->type == GS_SHADER_PARAM_MATRIX4X4) {
+	} else if (param->type == GS_SHADER_PARAM_MATRIX4X4) {
 		if (validate_param(pp, sizeof(struct matrix4))) {
 			glUniformMatrix4fv(pp->obj, 1, false, (float *)array);
-			gl_success_hot("glUniformMatrix4fv");
+			uploaded = gl_success_hot("glUniformMatrix4fv");
 		}
+	}
 
-	} else if (pp->param->type == GS_SHADER_PARAM_TEXTURE) {
-		if (pp->param->next_sampler) {
-			program->device->cur_samplers[pp->param->sampler_id] = pp->param->next_sampler;
-			pp->param->next_sampler = NULL;
-		}
-
-		glUniform1i(pp->obj, pp->param->texture_id);
-		if (pp->param->srgb)
-			device_load_texture_srgb(program->device, pp->param->texture, pp->param->texture_id);
-		else
-			device_load_texture(program->device, pp->param->texture, pp->param->texture_id);
+	if (uploaded) {
+		pp->uploaded = true;
+		pp->uploaded_version = param->version;
 	}
 }
 
@@ -557,7 +594,7 @@ static inline bool assign_program_attribs(struct gs_program *program)
 
 static bool assign_program_param(struct gs_program *program, struct gs_shader_param *param)
 {
-	struct program_param info;
+	struct program_param info = {0};
 
 	info.obj = glGetUniformLocation(program->obj, param->name);
 	if (!gl_success("glGetUniformLocation"))
@@ -668,10 +705,14 @@ void gs_program_destroy(struct gs_program *program)
 	if (!program)
 		return;
 
-	if (program->device->cur_program == program) {
-		program->device->cur_program = 0;
-		glUseProgram(0);
-		gl_success_hot("glUseProgram (zero)");
+	if (program->device->cur_program == program ||
+	    (program->obj && program->device->cur_program_obj == program->obj)) {
+		program->device->cur_program = NULL;
+		if (program->device->cur_program_obj != 0) {
+			glUseProgram(0);
+			gl_success_hot("glUseProgram (zero)");
+			program->device->cur_program_obj = 0;
+		}
 	}
 
 	da_free(program->attribs);
@@ -747,7 +788,7 @@ void gs_shader_set_val(gs_sparam_t *param, const void *val, size_t size)
 		gs_shader_set_texture(param, shader_tex.tex);
 		param->srgb = shader_tex.srgb;
 	} else {
-		da_copy_array(param->cur_value, val, size);
+		shader_param_set_data(param, val, size);
 	}
 }
 

@@ -416,6 +416,7 @@ extern void convert_sampler_info(struct gs_sampler_state *sampler, const struct 
 struct gs_sampler_state {
 	gs_device_t *device;
 	volatile long ref;
+	GLuint objs[2][2];
 
 	GLint min_filter;
 	GLint mag_filter;
@@ -433,8 +434,18 @@ static inline void samplerstate_addref(gs_samplerstate_t *ss)
 
 static inline void samplerstate_release(gs_samplerstate_t *ss)
 {
-	if (os_atomic_dec_long(&ss->ref) == 0)
+	if (!ss)
+		return;
+
+	if (os_atomic_dec_long(&ss->ref) == 0) {
+		for (int r = 0; r < 2; r++) {
+			for (int s = 0; s < 2; s++) {
+				if (ss->objs[r][s])
+					gl_delete_samplers(1, &ss->objs[r][s]);
+			}
+		}
 		bfree(ss);
+	}
 }
 
 /* GPU timers (#5924). The source profiler reads a frame's timers only when
@@ -480,6 +491,7 @@ struct gs_shader_param {
 
 	DARRAY(uint8_t) cur_value;
 	DARRAY(uint8_t) def_value;
+	uint64_t version;
 	bool changed;
 };
 
@@ -507,6 +519,9 @@ struct gs_shader {
 struct program_param {
 	GLint obj;
 	struct gs_shader_param *param;
+	uint64_t uploaded_version;
+	GLint uploaded_texture_id;
+	bool uploaded;
 };
 
 struct gs_program {
@@ -570,6 +585,8 @@ struct gs_texture {
 	bool is_render_target;
 	bool is_dummy;
 	bool gen_mipmaps;
+	GLint srgb_decode;
+	bool swizzle_applied;
 
 	gs_samplerstate_t *cur_sampler;
 	struct fbo_info *fbo;
@@ -661,12 +678,15 @@ struct gs_device {
 	int cur_render_side;
 	gs_texture_t *cur_textures[GS_MAX_TEXTURES];
 	gs_samplerstate_t *cur_samplers[GS_MAX_TEXTURES];
+	GLuint cur_bound_samplers[GS_MAX_TEXTURES];
+	GLint cur_texture_decode[GS_MAX_TEXTURES];
 	gs_vertbuffer_t *cur_vertex_buffer;
 	gs_indexbuffer_t *cur_index_buffer;
 	gs_shader_t *cur_vertex_shader;
 	gs_shader_t *cur_pixel_shader;
 	gs_swapchain_t *cur_swap;
 	struct gs_program *cur_program;
+	GLuint cur_program_obj;
 	enum gs_color_space cur_color_space;
 	bool cur_framebuffer_srgb;
 

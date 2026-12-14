@@ -135,6 +135,25 @@ static inline void gl_delete_textures(GLsizei num_buffers, GLuint *buffers)
 	gl_success("glDeleteTextures");
 }
 
+static inline bool gl_gen_samplers(GLsizei num_samplers, GLuint *samplers)
+{
+	gl_clear_errors();
+	glGenSamplers(num_samplers, samplers);
+	return gl_success("glGenSamplers");
+}
+
+static inline bool gl_bind_sampler(GLuint unit, GLuint sampler)
+{
+	glBindSampler(unit, sampler);
+	return gl_success_hot("glBindSampler");
+}
+
+static inline void gl_delete_samplers(GLsizei num_samplers, GLuint *samplers)
+{
+	glDeleteSamplers(num_samplers, samplers);
+	gl_success("glDeleteSamplers");
+}
+
 static inline bool gl_gen_buffers(GLsizei num_buffers, GLuint *buffers)
 {
 	gl_clear_errors();
