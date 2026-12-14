@@ -4,6 +4,7 @@ mod active_shader_queries;
 mod active_shader_queries_parity;
 mod blend_entrypoints;
 mod blend_entrypoints_parity;
+mod context;
 mod cubetexture_access;
 mod cubetexture_access_parity;
 mod depth_dispatch;

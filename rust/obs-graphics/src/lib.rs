@@ -34,7 +34,8 @@
 //! the `gs_create_texture_file_data2` wrapper ([`texture_file_data2`]), and from `libobs/graphics/graphics-ffmpeg-host-windows.c.h`:
 //! `graphics-ffmpeg-host-pq.c.h`, the JPEG XR PQ-to-scRGB conversion, and
 //! `graphics-ffmpeg-host-wic-checks.c.h`, the file-name check and the
-//! pixel-format pick ([`image_pq_scrgb`]).
+//! pixel-format pick ([`image_pq_scrgb`]), and `graphics-context.c.h`, the
+//! context lifecycle ([`context`]).
 //!
 //! Safe cores live at the crate root; the C ABI shims that replace the
 //! original `EXPORT` symbols live in [`ffi`]. See
@@ -49,6 +50,7 @@ pub mod active_shader_queries;
 pub mod axisang;
 pub mod blend_entrypoints;
 pub mod bounds;
+pub mod context;
 pub mod cubetexture_access;
 pub mod depth_dispatch;
 pub mod device_dispatch;
