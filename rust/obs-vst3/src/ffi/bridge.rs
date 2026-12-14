@@ -1,8 +1,8 @@
 use super::Engine;
+use super::access::Access;
 use super::host_app::HostApp;
 use std::ffi::{CStr, c_char, c_void};
 use std::path::Path;
-use std::sync::Mutex;
 use std::{ptr, slice};
 use vst3::Steinberg::Vst::{IHostApplicationTrait, IPlugInterfaceSupportTrait, String128};
 use vst3::{
@@ -13,7 +13,7 @@ use vst3::{
 pub struct RustHost {
     name: std::ffi::CString,
     sidechain_channels: usize,
-    instance: Mutex<Engine>,
+    instance: Access<Engine, super::engine::Gui>,
 }
 
 pub struct SavedState {
@@ -55,12 +55,13 @@ unsafe extern "C" fn vst3_rust_host_create(
     ) else {
         return ptr::null_mut();
     };
+    let gui = instance.gui();
     let name = instance.name.clone();
     let sidechain_channels = instance.sidechain_channels();
     Box::into_raw(Box::new(RustHost {
         name,
         sidechain_channels,
-        instance: Mutex::new(instance),
+        instance: Access::new(instance, gui),
     }))
 }
 
@@ -93,7 +94,7 @@ unsafe extern "C" fn vst3_rust_editor_create(
     // SAFETY: The native owner retains the processor while its Qt editor
     // borrows the thread-affine controller. The returned pointer is borrowed.
     let controller = unsafe { host.as_ref() }
-        .and_then(|host| host.instance.lock().ok())
+        .and_then(|host| host.instance.gui())
         .map_or(ptr::null_mut(), |instance| instance.controller_ptr());
     // SAFETY: The native owner keeps the live engine through editor destruction.
     unsafe { super::editor::create_editor(controller, platform) }
@@ -102,7 +103,8 @@ unsafe extern "C" fn vst3_rust_editor_create(
 #[unsafe(no_mangle)]
 unsafe extern "C" fn vst3_rust_host_deactivate(host: *const RustHost) {
     // SAFETY: Native lifecycle calls borrow the opaque handle until they return.
-    if let Some(mut instance) = unsafe { host.as_ref() }.and_then(|host| host.instance.lock().ok())
+    if let Some((_gui, mut instance)) =
+        unsafe { host.as_ref() }.and_then(|host| host.instance.lifecycle())
     {
         let _ = instance.activate(false);
     }
@@ -111,7 +113,8 @@ unsafe extern "C" fn vst3_rust_host_deactivate(host: *const RustHost) {
 #[unsafe(no_mangle)]
 unsafe extern "C" fn vst3_rust_host_set_processing(host: *const RustHost, processing: bool) {
     // SAFETY: Native lifecycle calls borrow the opaque handle until they return.
-    if let Some(mut instance) = unsafe { host.as_ref() }.and_then(|host| host.instance.lock().ok())
+    if let Some((_gui, mut instance)) =
+        unsafe { host.as_ref() }.and_then(|host| host.instance.lifecycle())
     {
         let _ = instance.set_processing(processing);
     }
@@ -132,8 +135,7 @@ unsafe extern "C" fn vst3_rust_host_process(
         return false;
     }
     // SAFETY: The native owner retains the host for the synchronous audio call.
-    let Some(mut instance) =
-        (unsafe { host.as_ref() }).and_then(|host| host.instance.try_lock().ok())
+    let Some(mut instance) = (unsafe { host.as_ref() }).and_then(|host| host.instance.audio())
     else {
         return false;
     };
@@ -216,8 +218,7 @@ unsafe fn copy_input(
 #[unsafe(no_mangle)]
 unsafe extern "C" fn vst3_rust_host_drain_gui(host: *const RustHost) {
     // SAFETY: The caller holds its opaque host and invokes this on the GUI thread.
-    if let Some(mut instance) = unsafe { host.as_ref() }.and_then(|host| host.instance.lock().ok())
-    {
+    if let Some(mut instance) = unsafe { host.as_ref() }.and_then(|host| host.instance.gui()) {
         instance.drain_gui_changes();
     }
 }
@@ -225,8 +226,7 @@ unsafe extern "C" fn vst3_rust_host_drain_gui(host: *const RustHost) {
 #[unsafe(no_mangle)]
 unsafe extern "C" fn vst3_rust_host_save(host: *const RustHost) -> *mut SavedState {
     // SAFETY: The native caller retains the host and serializes state on the GUI thread.
-    let Some(instance) = (unsafe { host.as_ref() }).and_then(|host| host.instance.lock().ok())
-    else {
+    let Some(instance) = (unsafe { host.as_ref() }).and_then(|host| host.instance.gui()) else {
         return ptr::null_mut();
     };
     let Ok((component, controller)) = instance.save_state() else {
@@ -281,7 +281,8 @@ unsafe extern "C" fn vst3_rust_host_restore(
         return false;
     }
     // SAFETY: The native caller retains the host through the state exchange.
-    let Some(mut instance) = (unsafe { host.as_ref() }).and_then(|host| host.instance.lock().ok())
+    let Some((_gui, mut instance)) =
+        (unsafe { host.as_ref() }).and_then(|host| host.instance.lifecycle())
     else {
         return false;
     };

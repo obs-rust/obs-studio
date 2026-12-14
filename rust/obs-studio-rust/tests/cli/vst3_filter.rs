@@ -363,3 +363,118 @@ mod settings {
         }
     }
 }
+
+#[path = "../../../obs-vst3/src/ffi/access.rs"]
+mod access;
+#[path = "../../../obs-core/tests/obs_core/alloc_count.rs"]
+mod alloc_count;
+
+#[test]
+fn vst3_gui_contention() {
+    let host = access::Access::new((), ());
+    let gui = host.gui().unwrap();
+    let drops = std::thread::scope(|scope| {
+        scope
+            .spawn(|| (0..10000).filter(|_| host.audio().is_none()).count())
+            .join()
+            .unwrap()
+    });
+    drop(gui);
+    let transition = host.lifecycle().unwrap();
+    assert!(host.audio().is_none());
+    drop(transition);
+    assert!(host.audio().is_some());
+    eprintln!("GUI held: {drops}/10000 drops");
+    assert_eq!(drops, 0);
+}
+
+#[test]
+fn vst3_aux_bounded() {
+    use obs_vst3::filter::audio::FilterAudio;
+    let mut filter = FilterAudio::new_direct(2, 4);
+    let capture = filter.aux_capture();
+    let count = alloc_count::allocs_during(|| {
+        for _ in 0..512 {
+            capture.push(1, &[&[1.; 4], &[2.; 4]]);
+        }
+        capture.clear();
+        capture.push(2, &[&[1., 2.], &[3., 4.]]);
+        filter.filter(2, &[&[0.; 4][..]; 2], true, |_, aux| {
+            assert_eq!(aux.unwrap()[0], [1., 2., 0., 0.]);
+        });
+        capture.push(3, &[&[5.; 4], &[6.; 4]]);
+        filter.filter(3, &[&[0.; 4][..]; 2], true, |_, aux| {
+            assert_eq!(aux.unwrap()[1], [0., 0., 6., 6.]);
+        });
+    });
+    eprintln!("capture and drain allocations: {count}");
+    assert_eq!(count, 0);
+}
+
+#[test]
+fn vst3_aux_wrap() {
+    use obs_vst3::filter::audio::FilterAudio;
+    let mut filter = FilterAudio::new_direct(2, 64);
+    let capture = filter.aux_capture();
+    let start = std::time::Instant::now();
+    for i in 1..=4096 {
+        let sample = i as f32;
+        capture.push(i, &[&[sample; 63], &[-sample; 63]]);
+        filter.filter(i, &[&[0.; 63][..]; 2], true, |_, aux| {
+            let aux = aux.unwrap();
+            assert_eq!(aux[0], [sample; 63]);
+            assert_eq!(aux[1], [-sample; 63]);
+        });
+    }
+    eprintln!("4096 stereo blocks of 63 frames: {:?}", start.elapsed());
+}
+
+#[test]
+fn vst3_aux_disconnect_and_discontinuity() {
+    use obs_vst3::filter::audio::FilterAudio;
+    let mut filter = FilterAudio::new_direct(1, 4);
+    let capture = filter.aux_capture();
+    capture.push(1, &[&[1., 2.]]);
+    filter.filter(1, &[&[0.; 4]], true, |_, aux| {
+        assert_eq!(aux.unwrap()[0], [1., 2., 0., 0.]);
+    });
+    capture.push(2_000_000_000, &[&[3., 4.]]);
+    capture.reset_timestamp();
+    capture.push(1, &[&[5., 6., 7.]]);
+    filter.filter(2, &[&[0.; 4]], true, |_, aux| {
+        assert_eq!(aux.unwrap()[0], [3., 4., 5., 6.]);
+    });
+    capture.clear();
+    filter.filter(3, &[&[0.; 4]], true, |_, aux| {
+        assert_eq!(aux.unwrap()[0], [0.; 4]);
+    });
+}
+
+#[test]
+fn vst3_aux_concurrent_packets() {
+    use obs_vst3::filter::audio::FilterAudio;
+    let mut filter = FilterAudio::new_direct(2, 32);
+    let capture = filter.aux_capture();
+    let start = std::sync::Barrier::new(2);
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            start.wait();
+            for i in 1..=2048 {
+                if i % 17 == 0 {
+                    capture.clear();
+                }
+                let sample = i as f32;
+                capture.push(i, &[&[sample; 32], &[-sample; 32]]);
+            }
+        });
+        start.wait();
+        for i in 1..=2048 {
+            filter.filter(i, &[&[0.; 32][..]; 2], true, |_, aux| {
+                let aux = aux.unwrap();
+                let sample = aux[0][0];
+                assert_eq!(aux[0], [sample; 32]);
+                assert_eq!(aux[1], [-sample; 32]);
+            });
+        }
+    });
+}

@@ -1,7 +1,8 @@
 //! Planar packet assembly at the OBS filter boundary.
 
 use std::collections::VecDeque;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering, fence};
 
 const DISCONTINUITY_NS: u64 = 1_000_000_000;
 const AUDIO_ALIGNMENT: usize = 32;
@@ -14,51 +15,134 @@ pub struct Packet<'a> {
     pub samples: &'a mut [f32],
 }
 
+/// One OBS capture callback publishes complete planar packets to one filter.
+/// Clones share only atomic storage, including during disconnect/reset.
 #[derive(Clone)]
-pub struct AuxCapture(Arc<Mutex<AuxQueue>>);
+pub struct AuxCapture(Arc<AuxQueue>);
 
 struct AuxQueue {
-    planes: Vec<VecDeque<f32>>,
-    last_timestamp: u64,
+    planes: Vec<Vec<AtomicU32>>,
+    mask: usize,
+    write: AtomicU64,
+    read: AtomicU64,
+    discard_before: AtomicU64,
+    last_timestamp: AtomicU64,
+}
+
+#[derive(Default)]
+struct AuxReader {
+    boundary: u64,
+    silence: usize,
 }
 
 impl AuxCapture {
+    fn new(channels: usize, reserve: usize) -> Self {
+        // Even tiny DSP blocks must accommodate a full OBS audio packet.
+        let capacity = reserve.max(1024).next_power_of_two();
+        Self(Arc::new(AuxQueue {
+            planes: (0..channels)
+                .map(|_| (0..capacity).map(|_| AtomicU32::new(0)).collect())
+                .collect(),
+            mask: capacity - 1,
+            write: AtomicU64::new(0),
+            read: AtomicU64::new(0),
+            discard_before: AtomicU64::new(0),
+            last_timestamp: AtomicU64::new(0),
+        }))
+    }
+
     pub fn push(&self, timestamp: u64, planes: &[&[f32]]) {
-        let Ok(mut queue) = self.0.lock() else { return };
-        if discontinuous(queue.last_timestamp, timestamp) {
-            clear_planes(&mut queue.planes);
+        let queue = &self.0;
+        if discontinuous(
+            queue.last_timestamp.swap(timestamp, Ordering::Relaxed),
+            timestamp,
+        ) {
+            self.clear();
         }
-        queue.last_timestamp = timestamp;
-        append(&mut queue.planes, planes);
+        let write = queue.write.load(Ordering::Relaxed);
+        let read = queue
+            .read
+            .load(Ordering::Acquire)
+            .max(queue.discard_before.load(Ordering::Acquire));
+        // Keep the oldest queued frames and drop excess input on overrun.
+        let free = (queue.mask + 1).saturating_sub(write.saturating_sub(read) as usize);
+        let Some(first) = planes.first() else { return };
+        if planes.len() != queue.planes.len()
+            || planes.iter().any(|plane| plane.len() != first.len())
+        {
+            return;
+        }
+        let frames = first.len().min(free);
+        let start = write as usize & queue.mask;
+        let leading = frames.min(queue.mask + 1 - start);
+        // If clear reclaimed slots while the consumer was copying, its
+        // acquire fence observes the discard boundary through any reused slot.
+        fence(Ordering::Release);
+        for (dst, src) in queue.planes.iter().zip(planes) {
+            let (head, tail) = src[..frames].split_at(leading);
+            for (slot, sample) in dst[start..].iter().zip(head) {
+                slot.store(sample.to_bits(), Ordering::Relaxed);
+            }
+            for (slot, sample) in dst.iter().zip(tail) {
+                slot.store(sample.to_bits(), Ordering::Relaxed);
+            }
+        }
+        queue.write.store(write + frames as u64, Ordering::Release);
     }
 
     pub fn clear(&self) {
-        if let Ok(mut queue) = self.0.lock() {
-            clear_planes(&mut queue.planes);
-        }
+        let queue = &self.0;
+        queue
+            .discard_before
+            .fetch_max(queue.write.load(Ordering::Acquire), Ordering::Release);
     }
 
     pub fn reset_timestamp(&self) {
-        if let Ok(mut queue) = self.0.lock() {
-            queue.last_timestamp = 0;
-        }
+        self.0.last_timestamp.store(0, Ordering::Relaxed);
     }
+}
 
-    fn take_block(&self, planes: &mut [Vec<f32>], frames: usize) {
-        for plane in planes.iter_mut() {
-            plane.resize(frames, 0.0);
+impl AuxReader {
+    fn take_block(&mut self, capture: &AuxCapture, planes: &mut [Vec<f32>], frames: usize) {
+        let queue = &capture.0;
+        let boundary = queue.discard_before.load(Ordering::Acquire);
+        if self.boundary != boundary {
+            self.boundary = boundary;
+            self.silence = 0;
         }
-        let Ok(mut queue) = self.0.lock() else {
+        let read = queue.read.load(Ordering::Relaxed).max(boundary);
+        let available = queue.write.load(Ordering::Acquire).saturating_sub(read) as usize;
+        let prefix = self.silence.min(frames);
+        let count = available.min(frames - prefix);
+        let start = read as usize & queue.mask;
+        let leading = count.min(queue.mask + 1 - start);
+        for (src, dst) in queue.planes.iter().zip(planes.iter_mut()) {
+            dst.resize(frames, 0.0);
+            dst[..prefix].fill(0.0);
+            let (head, tail) = dst[prefix..prefix + count].split_at_mut(leading);
+            for (slot, sample) in src[start..].iter().zip(head) {
+                *sample = f32::from_bits(slot.load(Ordering::Relaxed));
+            }
+            for (slot, sample) in src.iter().zip(tail) {
+                *sample = f32::from_bits(slot.load(Ordering::Relaxed));
+            }
+            dst[prefix + count..].fill(0.0);
+        }
+        // A producer clear can reclaim slots mid-copy. Never deliver a mixture
+        // of two generations. Leave new samples for the next callback.
+        fence(Ordering::Acquire);
+        if queue.discard_before.load(Ordering::Acquire) != boundary {
             planes.iter_mut().for_each(|plane| plane.fill(0.0));
             return;
-        };
-        for (src, dst) in queue.planes.iter_mut().zip(planes) {
-            if src.len() < frames {
-                // The reference appends a full block, keeping the tail queued.
-                src.resize(src.len() + frames, 0.0);
-            }
-            drain_into_slice(src, dst);
         }
+        queue.read.store(read + count as u64, Ordering::Release);
+        // On underrun the reference appends a *whole* silent block before
+        // draining, so the original queue length survives as leading silence.
+        self.silence = if prefix + count < frames {
+            prefix + count
+        } else {
+            self.silence - prefix
+        };
     }
 }
 
@@ -66,6 +150,7 @@ pub struct FilterAudio {
     input: Vec<VecDeque<f32>>,
     output: Vec<VecDeque<f32>>,
     aux: AuxCapture,
+    reader: AuxReader,
     pending: VecDeque<(usize, u64)>,
     main_block: Vec<Vec<f32>>,
     aux_block: Vec<Vec<f32>>,
@@ -90,10 +175,8 @@ impl FilterAudio {
         Self {
             input: queues(),
             output: queues(),
-            aux: AuxCapture(Arc::new(Mutex::new(AuxQueue {
-                planes: queues(),
-                last_timestamp: 0,
-            }))),
+            aux: AuxCapture::new(channels, reserve),
+            reader: AuxReader::default(),
             pending: VecDeque::with_capacity(reserve),
             main_block: block(),
             aux_block: block(),
@@ -111,17 +194,12 @@ impl FilterAudio {
     pub fn new_direct(channels: usize, max_frames: usize) -> Self {
         assert!(channels > 0 && max_frames > 0);
         let aux_reserve = max_frames * 4;
-        let aux_queues = (0..channels)
-            .map(|_| VecDeque::with_capacity(aux_reserve))
-            .collect();
         let block = || vec![vec![0.0; max_frames]; channels];
         Self {
             input: (0..channels).map(|_| VecDeque::new()).collect(),
             output: (0..channels).map(|_| VecDeque::new()).collect(),
-            aux: AuxCapture(Arc::new(Mutex::new(AuxQueue {
-                planes: aux_queues,
-                last_timestamp: 0,
-            }))),
+            aux: AuxCapture::new(channels, aux_reserve),
+            reader: AuxReader::default(),
             pending: VecDeque::new(),
             main_block: block(),
             aux_block: block(),
@@ -174,7 +252,8 @@ impl FilterAudio {
                 dst.copy_from_slice(&src[done..done + chunk]);
             }
             if aux_enabled {
-                self.aux.take_block(&mut self.aux_block, chunk);
+                self.reader
+                    .take_block(&self.aux, &mut self.aux_block, chunk);
             }
             process(
                 &mut self.main_block,
@@ -231,7 +310,8 @@ impl FilterAudio {
                 dst.copy_from_slice(src);
             }
             if aux_enabled {
-                self.aux.take_block(&mut self.aux_block, frames);
+                self.reader
+                    .take_block(&self.aux, &mut self.aux_block, frames);
             }
             process(
                 &mut self.main_block,
@@ -266,7 +346,8 @@ impl FilterAudio {
                 drain_into_slice(src, dst);
             }
             if aux_enabled {
-                self.aux.take_block(&mut self.aux_block, block_frames);
+                self.reader
+                    .take_block(&self.aux, &mut self.aux_block, block_frames);
             }
             process(
                 &mut self.main_block,
