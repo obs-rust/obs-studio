@@ -79,6 +79,19 @@ class T(unittest.TestCase):
     def test_pdb_and_layout(self):
         self.assertEqual(len(w.problems(make({"bin/64bit/obs64.pdb": b""}))), 3)
 
+    def test_browser_ships_english_locale(self):
+        # Chromium falls back to en-US for any language whose pack is not
+        # shipped, so en-US.pak must be there whenever the browser is.
+        f = self.good()
+        f["core/obs-browser/libcef.dll"] = b""
+        problems = w.problems(make(f))
+        self.assertTrue(any("en-US.pak" in p for p in problems), problems)
+        f["core/obs-browser/locales/en-US.pak"] = b""
+        self.assertEqual(w.problems(make(f)), [])
+
+    def test_zip_without_browser_needs_no_locale(self):
+        self.assertEqual(w.problems(make(self.good())), [])
+
     def test_version_banner(self):
         v = "0.1.0-beta.20261013"
         banner = f"OBS-Studio-Rust {v} (based on OBS 33.0.0-beta6-947-gc553fd90a)\n"

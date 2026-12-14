@@ -10,7 +10,8 @@ Visual C++ runtime DLL (vcruntime140, msvcp140, ...) that the zip does not
 carry. The CI runner has the redistributable installed, so merely launching
 there cannot catch a missing runtime; the import check can. It also fails when
 the zip carries PDBs (they belong in the separate symbols zip), has no
-bin/64bit/obs64.exe or no plugins under core/. With --run it extracts the zip
+bin/64bit/obs64.exe or no plugins under core/, or carries the browser
+source without Chromium's en-US locale pack. With --run it extracts the zip
 to an empty directory and runs `obs64.exe --version` from bin/64bit; with
 --expect-version V that must print "OBS-Studio-Rust V (based on OBS ...)" (#631).
 
@@ -34,6 +35,8 @@ VC_RUNTIME = re.compile(
     r"^(vcruntime|msvcp|concrt|vcomp|vccorlib|mfc|vcamp)\d+(_\d+)?(d)?\.dll$"
 )
 EXPECTED_EXE = "bin/64bit/obs64.exe"
+BROWSER_DLL = "core/obs-browser/libcef.dll"
+BROWSER_FALLBACK_LOCALE = "core/obs-browser/locales/en-US.pak"
 
 
 def _sections(data: bytes, pe: int):
@@ -93,6 +96,10 @@ def problems(zf: zipfile.ZipFile) -> list[str]:
         out.append(f"{EXPECTED_EXE} is not in the zip")
     if not any(n.startswith("core/") and n.lower().endswith(".dll") for n in names):
         out.append("no plugin DLLs under core/")
+    # The browser source falls back to Chromium's en-US strings for every
+    # language whose pack is not shipped (OBS_CEF_LOCALES), so en-US must be.
+    if BROWSER_DLL in lower and BROWSER_FALLBACK_LOCALE.lower() not in lower:
+        out.append(f"{BROWSER_DLL} is in the zip but {BROWSER_FALLBACK_LOCALE} is not")
     pdbs = [n for n in names if n.lower().endswith(".pdb")]
     if pdbs:
         out.append(

@@ -53,6 +53,37 @@ function(_obs_architecture_matches architecture result_var)
 endfunction()
 
 # set_target_properties_obs: Set target properties for use in obs-studio
+# Chromium locale packs the browser source ships (ALL: every pack, ~49 MB).
+# Chromium uses en-US for any language whose pack is missing; its own strings
+# only show in a browser dock's context menus and error pages, so a build for
+# smaller downloads can ship en-US alone.
+set(OBS_CEF_LOCALES
+    "ALL"
+    CACHE STRING
+    "Chromium locale packs to ship with the browser source (list of names such as en-US;de, or ALL)"
+)
+
+# cef_locale_files: the locale .pak files in locales_dir that OBS_CEF_LOCALES selects.
+function(obs_cef_locale_files result_var locales_dir)
+  if(OBS_CEF_LOCALES STREQUAL "ALL")
+    file(GLOB files "${locales_dir}/*.pak")
+  else()
+    set(files "")
+    set(locales ${OBS_CEF_LOCALES})
+    if(NOT "en-US" IN_LIST locales)
+      list(APPEND locales "en-US")
+    endif()
+    foreach(locale IN LISTS locales)
+      file(GLOB matched "${locales_dir}/${locale}.pak" "${locales_dir}/${locale}_*.pak")
+      if(NOT matched)
+        message(FATAL_ERROR "OBS_CEF_LOCALES: no Chromium locale pack '${locale}' in ${locales_dir}")
+      endif()
+      list(APPEND files ${matched})
+    endforeach()
+  endif()
+  set(${result_var} ${files} PARENT_SCOPE)
+endfunction()
+
 function(set_target_properties_obs target)
   set(options "")
   set(oneValueArgs "")
@@ -162,6 +193,7 @@ function(set_target_properties_obs target)
         if(imported_location)
           cmake_path(GET imported_location PARENT_PATH cef_location)
           cmake_path(GET cef_location PARENT_PATH cef_root_location)
+          obs_cef_locale_files(cef_locale_files "${cef_root_location}/Resources/locales")
           add_custom_command(
             TARGET ${target}
             POST_BUILD
@@ -175,8 +207,9 @@ function(set_target_properties_obs target)
               "${CMAKE_COMMAND}" -E copy_if_different "${cef_root_location}/Resources/chrome_100_percent.pak"
               "${cef_root_location}/Resources/chrome_200_percent.pak" "${cef_root_location}/Resources/icudtl.dat"
               "${cef_root_location}/Resources/resources.pak" "${OBS_OUTPUT_DIR}/$<CONFIG>/${target_destination}/"
+            COMMAND "${CMAKE_COMMAND}" -E make_directory "${OBS_OUTPUT_DIR}/$<CONFIG>/${target_destination}/locales"
             COMMAND
-              "${CMAKE_COMMAND}" -E copy_directory "${cef_root_location}/Resources/locales"
+              "${CMAKE_COMMAND}" -E copy_if_different ${cef_locale_files}
               "${OBS_OUTPUT_DIR}/$<CONFIG>/${target_destination}/locales"
             COMMENT ""
           )
@@ -196,12 +229,7 @@ function(set_target_properties_obs target)
             COMPONENT Runtime
           )
 
-          install(
-            DIRECTORY "${cef_root_location}/Resources/locales"
-            DESTINATION "${target_destination}"
-            USE_SOURCE_PERMISSIONS
-            COMPONENT Runtime
-          )
+          install(FILES ${cef_locale_files} DESTINATION "${target_destination}/locales" COMPONENT Runtime)
         endif()
       endif()
     endif()
