@@ -712,11 +712,6 @@ OBSBasicSettings::OBSBasicSettings(QWidget *parent)
 
 	installEventFilter(new SettingsEventFilter());
 
-	LoadColorRanges();
-	LoadColorSpaces();
-	LoadColorFormats();
-	LoadFormats();
-
 	auto ReloadAudioSources = [](void *handler_data, calldata_t *param) {
 		auto settings = static_cast<OBSBasicSettings *>(handler_data);
 		auto source = static_cast<obs_source_t *>(calldata_ptr(param, "source"));
@@ -748,11 +743,6 @@ OBSBasicSettings::OBSBasicSettings(QWidget *parent)
 		QMetaObject::invokeMethod(settings, &OBSBasicSettings::ReloadHotkeys, obs_hotkey_get_id(key));
 	};
 	hotkeyUnregistered.Connect(obs_get_signal_handler(), "hotkey_unregister", ReloadHotkeysIgnore, this);
-
-	FillSimpleRecordingValues();
-	if (obs_audio_monitoring_available()) {
-		FillAudioMonitoringDevices();
-	}
 
 	connect(ui->channelSetup, &QComboBox::currentIndexChanged, this, &OBSBasicSettings::SurroundWarning);
 	connect(ui->channelSetup, &QComboBox::currentIndexChanged, this, &OBSBasicSettings::SpeakerLayoutChanged);
@@ -836,34 +826,7 @@ OBSBasicSettings::OBSBasicSettings(QWidget *parent)
 	connectScaleFilter(ui->advOutRescaleFilter, ui->advOutRescale);
 	connectScaleFilter(ui->advOutRecRescaleFilter, ui->advOutRecRescale);
 
-	// Get Bind to IP Addresses
-	OBSProperties ppts = obs_get_output_properties("rtmp_output");
-	obs_property_t *p = obs_properties_get(ppts, "bind_ip");
-
-	size_t count = obs_property_list_item_count(p);
-	for (size_t i = 0; i < count; i++) {
-		const char *name = obs_property_list_item_name(p, i);
-		const char *val = obs_property_list_item_string(p, i);
-
-		ui->bindToIP->addItem(QT_UTF8(name), val);
-	}
-
-	// Add IP Family options
-	p = obs_properties_get(ppts, "ip_family");
-
-	count = obs_property_list_item_count(p);
-	for (size_t i = 0; i < count; i++) {
-		const char *name = obs_property_list_item_name(p, i);
-		const char *val = obs_property_list_item_string(p, i);
-
-		ui->ipFamily->addItem(QT_UTF8(name), val);
-	}
-
 	ui->multitrackVideoNoticeBox->setVisible(false);
-
-	InitStreamPage();
-	InitAppearancePage();
-	LoadSettings(false);
 
 	ui->advOutTrack1->setAccessibleName(QTStr("Basic.Settings.Output.Adv.Audio.Track1"));
 	ui->advOutTrack2->setAccessibleName(QTStr("Basic.Settings.Output.Adv.Audio.Track2"));
@@ -913,18 +876,7 @@ OBSBasicSettings::OBSBasicSettings(QWidget *parent)
 	ui->simpleOutRecAEncoder->setPlaceholderText(QTStr("CodecCompat.CodecPlaceholder"));
 	ui->simpleOutRecFormat->setPlaceholderText(QTStr("CodecCompat.ContainerPlaceholder"));
 
-	SimpleRecordingQualityChanged();
-	AdvOutSplitFileChanged();
-	AdvOutRecCheckCodecs();
-	AdvOutRecCheckWarnings();
-
-	UpdateAutomaticReplayBufferCheckboxes();
-
 	App()->DisableHotkeys();
-
-	channelIndex = ui->channelSetup->currentIndex();
-	sampleRateIndex = ui->sampleRate->currentIndex();
-	llBufferingEnabled = ui->lowLatencyBuffering->isChecked();
 
 	QRegularExpression rx("\\d{1,5}x\\d{1,5}");
 	QValidator *validator = new QRegularExpressionValidator(rx, this);
@@ -942,12 +894,15 @@ OBSBasicSettings::OBSBasicSettings(QWidget *parent)
 	connect(ui->advOutRecAEncoder, &QComboBox::currentIndexChanged, this,
 		&OBSBasicSettings::AdvAudioEncodersChanged);
 
-	UpdateAudioWarnings();
-	UpdateAdvNetworkGroup();
-
 	ui->audioMsg->setVisible(false);
 	ui->advancedMsg->setVisible(false);
 	ui->advancedMsg2->setVisible(false);
+
+	/* Lazily initialize only the initially visible General tab on open;
+	 * non-General tabs hydrate on first visit or on-demand cross-tab access. */
+	EnsurePageInitialized(Pages::GENERAL);
+	UpdateAutomaticReplayBufferCheckboxes();
+	ClearChanged();
 }
 
 OBSBasicSettings::~OBSBasicSettings()
@@ -1409,6 +1364,7 @@ void OBSBasicSettings::LoadGeneralSettings()
 	bool multiviewDrawAreas = config_get_bool(App()->GetUserConfig(), "BasicWindow", "MultiviewDrawAreas");
 	ui->multiviewDrawAreas->setChecked(multiviewDrawAreas);
 
+	ui->multiviewLayout->clear();
 	ui->multiviewLayout->addItem(QTStr("Basic.Settings.General.MultiviewLayout.Horizontal.Top"),
 				     static_cast<int>(MultiviewLayout::HORIZONTAL_TOP_8_SCENES));
 	ui->multiviewLayout->addItem(QTStr("Basic.Settings.General.MultiviewLayout.Horizontal.Bottom"),
@@ -1484,8 +1440,56 @@ static const double vals[] = {1.0, 1.25, (1.0 / 0.75), 1.5, (1.0 / 0.6), 1.75, 2
 
 static const size_t numVals = sizeof(vals) / sizeof(double);
 
+void OBSBasicSettings::PopulateAdvOutputRescaleLists(uint32_t out_cx, uint32_t out_cy)
+{
+	if (!out_cx || !out_cy) {
+		out_cx = static_cast<uint32_t>(config_get_uint(main->Config(), "Video", "BaseCX"));
+		out_cy = static_cast<uint32_t>(config_get_uint(main->Config(), "Video", "BaseCY"));
+	}
+
+	QString advRescale = ui->advOutRescale->lineEdit()->text();
+	QString advRecRescale = ui->advOutRecRescale->lineEdit()->text();
+	QString advFFRescale = ui->advOutFFRescale->lineEdit()->text();
+
+	QSignalBlocker s1(ui->advOutRescale);
+	QSignalBlocker s2(ui->advOutRecRescale);
+	QSignalBlocker s3(ui->advOutFFRescale);
+
+	ui->advOutRescale->clear();
+	ui->advOutRecRescale->clear();
+	ui->advOutFFRescale->clear();
+
+	for (size_t idx = 0; idx < numVals; idx++) {
+		uint32_t outDownscaleCX = uint32_t(double(out_cx) / vals[idx]);
+		uint32_t outDownscaleCY = uint32_t(double(out_cy) / vals[idx]);
+		outDownscaleCX &= 0xFFFFFFFE;
+		outDownscaleCY &= 0xFFFFFFFE;
+
+		string outRes = ResString(outDownscaleCX, outDownscaleCY);
+		ui->advOutRescale->addItem(outRes.c_str());
+		ui->advOutRecRescale->addItem(outRes.c_str());
+		ui->advOutFFRescale->addItem(outRes.c_str());
+	}
+
+	string res = ResString(out_cx, out_cy);
+	if (advRescale.isEmpty()) {
+		advRescale = res.c_str();
+	}
+	if (advRecRescale.isEmpty()) {
+		advRecRescale = res.c_str();
+	}
+	if (advFFRescale.isEmpty()) {
+		advFFRescale = res.c_str();
+	}
+
+	ui->advOutRescale->lineEdit()->setText(advRescale);
+	ui->advOutRecRescale->lineEdit()->setText(advRecRescale);
+	ui->advOutFFRescale->lineEdit()->setText(advFFRescale);
+}
+
 void OBSBasicSettings::ResetDownscales(uint32_t cx, uint32_t cy, bool ignoreAllSignals)
 {
+	const bool outputInitialized = tabInitState.IsInitialized(SettingsTabPolicy::Tab::Output);
 	QString advRescale;
 	QString advRecRescale;
 	QString advFFRescale;
@@ -1495,9 +1499,11 @@ void OBSBasicSettings::ResetDownscales(uint32_t cx, uint32_t cy, bool ignoreAllS
 	uint32_t out_cx = outputCX;
 	uint32_t out_cy = outputCY;
 
-	advRescale = ui->advOutRescale->lineEdit()->text();
-	advRecRescale = ui->advOutRecRescale->lineEdit()->text();
-	advFFRescale = ui->advOutFFRescale->lineEdit()->text();
+	if (outputInitialized) {
+		advRescale = ui->advOutRescale->lineEdit()->text();
+		advRecRescale = ui->advOutRecRescale->lineEdit()->text();
+		advFFRescale = ui->advOutFFRescale->lineEdit()->text();
+	}
 
 	bool lockedOutputRes = !ui->outputResolution->isEditable();
 
@@ -1505,14 +1511,16 @@ void OBSBasicSettings::ResetDownscales(uint32_t cx, uint32_t cy, bool ignoreAllS
 		ui->outputResolution->blockSignals(true);
 		ui->outputResolution->clear();
 	}
-	if (ignoreAllSignals) {
-		ui->advOutRescale->blockSignals(true);
-		ui->advOutRecRescale->blockSignals(true);
-		ui->advOutFFRescale->blockSignals(true);
+	if (outputInitialized) {
+		if (ignoreAllSignals) {
+			ui->advOutRescale->blockSignals(true);
+			ui->advOutRecRescale->blockSignals(true);
+			ui->advOutFFRescale->blockSignals(true);
+		}
+		ui->advOutRescale->clear();
+		ui->advOutRecRescale->clear();
+		ui->advOutFFRescale->clear();
 	}
-	ui->advOutRescale->clear();
-	ui->advOutRecRescale->clear();
-	ui->advOutFFRescale->clear();
 
 	if (!out_cx || !out_cy) {
 		out_cx = cx;
@@ -1538,9 +1546,11 @@ void OBSBasicSettings::ResetDownscales(uint32_t cx, uint32_t cy, bool ignoreAllS
 		if (!lockedOutputRes) {
 			ui->outputResolution->addItem(res.c_str());
 		}
-		ui->advOutRescale->addItem(outRes.c_str());
-		ui->advOutRecRescale->addItem(outRes.c_str());
-		ui->advOutFFRescale->addItem(outRes.c_str());
+		if (outputInitialized) {
+			ui->advOutRescale->addItem(outRes.c_str());
+			ui->advOutRecRescale->addItem(outRes.c_str());
+			ui->advOutFFRescale->addItem(outRes.c_str());
+		}
 
 		/* always try to find the closest output resolution to the
 		 * previously set output resolution */
@@ -1577,24 +1587,26 @@ void OBSBasicSettings::ResetDownscales(uint32_t cx, uint32_t cy, bool ignoreAllS
 		}
 	}
 
-	if (advRescale.isEmpty()) {
-		advRescale = res.c_str();
-	}
-	if (advRecRescale.isEmpty()) {
-		advRecRescale = res.c_str();
-	}
-	if (advFFRescale.isEmpty()) {
-		advFFRescale = res.c_str();
-	}
+	if (outputInitialized) {
+		if (advRescale.isEmpty()) {
+			advRescale = res.c_str();
+		}
+		if (advRecRescale.isEmpty()) {
+			advRecRescale = res.c_str();
+		}
+		if (advFFRescale.isEmpty()) {
+			advFFRescale = res.c_str();
+		}
 
-	ui->advOutRescale->lineEdit()->setText(advRescale);
-	ui->advOutRecRescale->lineEdit()->setText(advRecRescale);
-	ui->advOutFFRescale->lineEdit()->setText(advFFRescale);
+		ui->advOutRescale->lineEdit()->setText(advRescale);
+		ui->advOutRecRescale->lineEdit()->setText(advRecRescale);
+		ui->advOutFFRescale->lineEdit()->setText(advFFRescale);
 
-	if (ignoreAllSignals) {
-		ui->advOutRescale->blockSignals(false);
-		ui->advOutRecRescale->blockSignals(false);
-		ui->advOutFFRescale->blockSignals(false);
+		if (ignoreAllSignals) {
+			ui->advOutRescale->blockSignals(false);
+			ui->advOutRecRescale->blockSignals(false);
+			ui->advOutFFRescale->blockSignals(false);
+		}
 	}
 }
 
@@ -1900,13 +1912,6 @@ void OBSBasicSettings::LoadAdvOutputStreamingSettings()
 	RescaleBoxes rescaleBoxes{ui->advOutRescaleFilter, ui->advOutRescale};
 	output_rescale_ops rescaleOps = RescaleOps(&rescaleBoxes);
 	output_rescale_filter_changed(&rescaleOps);
-
-	QStringList specList = QTStr("FilenameFormatting.completer").split(QRegularExpression("\n"));
-	QCompleter *specCompleter = new QCompleter(specList);
-	specCompleter->setCaseSensitivity(Qt::CaseSensitive);
-	specCompleter->setFilterMode(Qt::MatchContains);
-	ui->filenameFormatting->setCompleter(specCompleter);
-	ui->filenameFormatting->setToolTip(makeFormatToolTip());
 
 	switch (trackIndex) {
 	case 1:
@@ -2306,6 +2311,13 @@ void OBSBasicSettings::LoadOutputSettings()
 	}
 	LoadAdvOutputFFmpegSettings();
 	LoadAdvOutputAudioSettings();
+
+	bool replayBuf = config_get_bool(main->Config(), "AdvOut", "RecRB");
+	int rbTime = static_cast<int>(config_get_int(main->Config(), "AdvOut", "RecRBTime"));
+	int rbSize = static_cast<int>(config_get_int(main->Config(), "AdvOut", "RecRBSize"));
+	ui->advReplayBuf->setChecked(replayBuf);
+	ui->advRBSecMax->setValue(rbTime);
+	ui->advRBMegsMax->setValue(rbSize);
 
 	if (obs_video_active()) {
 		ui->outputMode->setEnabled(false);
@@ -2712,9 +2724,6 @@ void OBSBasicSettings::LoadAdvancedSettings()
 	const char *bindIP = config_get_string(main->Config(), "Output", "BindIP");
 	const char *rbPrefix = config_get_string(main->Config(), "SimpleOutput", "RecRBPrefix");
 	const char *rbSuffix = config_get_string(main->Config(), "SimpleOutput", "RecRBSuffix");
-	bool replayBuf = config_get_bool(main->Config(), "AdvOut", "RecRB");
-	int rbTime = static_cast<int>(config_get_int(main->Config(), "AdvOut", "RecRBTime"));
-	int rbSize = static_cast<int>(config_get_int(main->Config(), "AdvOut", "RecRBSize"));
 	bool autoRemux = config_get_bool(main->Config(), "Video", "AutoRemux");
 	const char *hotkeyFocusType = config_get_string(App()->GetUserConfig(), "General", "HotkeyFocusType");
 	bool dynBitrate = config_get_bool(main->Config(), "Output", "DynamicBitrate");
@@ -2735,10 +2744,6 @@ void OBSBasicSettings::LoadAdvancedSettings()
 	ui->overwriteIfExists->setChecked(overwriteIfExists);
 	ui->simpleRBPrefix->setText(rbPrefix);
 	ui->simpleRBSuffix->setText(rbSuffix);
-
-	ui->advReplayBuf->setChecked(replayBuf);
-	ui->advRBSecMax->setValue(rbTime);
-	ui->advRBMegsMax->setValue(rbSize);
 
 	ui->reconnectEnable->setChecked(reconnect);
 	ui->reconnectRetryDelay->setValue(retryDelay);
@@ -3201,32 +3206,292 @@ void OBSBasicSettings::LoadHotkeySettings(obs_hotkey_id ignoreKey)
 	 * before the cursor is reset. */
 	QTimer::singleShot(1, this, &OBSBasicSettings::unsetCursor);
 	hotkeysLoaded = true;
+	tabInitState.MarkInitialized(SettingsTabPolicy::Tab::Hotkeys);
+}
+
+QString OBSBasicSettings::CurrentProtocol() const
+{
+	if (tabInitState.IsInitialized(SettingsTabPolicy::Tab::Stream)) {
+		return protocol;
+	}
+	obs_service_t *service_obj = main->GetService();
+	const char *proto = service_obj ? obs_service_get_protocol(service_obj) : nullptr;
+	return (proto && *proto) ? QT_UTF8(proto) : QStringLiteral("RTMP");
+}
+
+bool OBSBasicSettings::CurrentIsCustomService() const
+{
+	if (tabInitState.IsInitialized(SettingsTabPolicy::Tab::Stream)) {
+		return IsCustomService();
+	}
+	obs_service_t *service_obj = main->GetService();
+	const char *type = service_obj ? obs_service_get_type(service_obj) : nullptr;
+	return type && strcmp(type, "rtmp_custom") == 0;
+}
+
+QString OBSBasicSettings::CurrentServiceName() const
+{
+	if (tabInitState.IsInitialized(SettingsTabPolicy::Tab::Stream)) {
+		return ui->service->currentText();
+	}
+	obs_service_t *service_obj = main->GetService();
+	if (!service_obj) {
+		return {};
+	}
+	OBSDataAutoRelease settings = obs_service_get_settings(service_obj);
+	const char *service = settings ? obs_data_get_string(settings, "service") : nullptr;
+	return service ? QT_UTF8(service) : QString();
+}
+
+bool OBSBasicSettings::CurrentIgnoreRecommended() const
+{
+	if (tabInitState.IsInitialized(SettingsTabPolicy::Tab::Stream)) {
+		return ui->ignoreRecommended->isChecked();
+	}
+	return config_get_bool(main->Config(), "Stream1", "IgnoreRecommended");
+}
+
+bool OBSBasicSettings::CurrentIsSimpleOutputMode() const
+{
+	if (tabInitState.IsInitialized(SettingsTabPolicy::Tab::Output)) {
+		return ui->outputMode->currentIndex() == 0;
+	}
+	const char *mode = config_get_string(main->Config(), "Output", "Mode");
+	return astrcmpi(mode, "Advanced") != 0;
+}
+
+QString OBSBasicSettings::CurrentSpeakerLayout() const
+{
+	if (tabInitState.IsInitialized(SettingsTabPolicy::Tab::Audio)) {
+		return ui->channelSetup->currentText();
+	}
+	const char *speakers = config_get_string(main->Config(), "Audio", "ChannelSetup");
+	return speakers ? QT_UTF8(speakers) : QString();
+}
+
+void OBSBasicSettings::InitOutputPage()
+{
+	LoadFormats();
+	FillSimpleRecordingValues();
+	LoadOutputSettings();
+	loading = true;
+
+	uint32_t out_cx = outputCX;
+	uint32_t out_cy = outputCY;
+	if (!out_cx || !out_cy) {
+		out_cx = static_cast<uint32_t>(config_get_uint(main->Config(), "Video", "OutputCX"));
+		out_cy = static_cast<uint32_t>(config_get_uint(main->Config(), "Video", "OutputCY"));
+	}
+	PopulateAdvOutputRescaleLists(out_cx, out_cy);
+
+	UpdateVodTrackSetting();
+	SimpleRecordingQualityChanged();
+	AdvOutSplitFileChanged();
+	AdvOutRecCheckCodecs();
+	AdvOutRecCheckWarnings();
+	UpdateAutomaticReplayBufferCheckboxes();
+}
+
+void OBSBasicSettings::InitAudioPage()
+{
+	LoadAudioSettings();
+	loading = true;
+	channelIndex = ui->channelSetup->currentIndex();
+	sampleRateIndex = ui->sampleRate->currentIndex();
+	llBufferingEnabled = ui->lowLatencyBuffering->isChecked();
+	UpdateAudioWarnings();
+}
+
+void OBSBasicSettings::InitVideoPage()
+{
+	LoadVideoSettings();
+	loading = true;
+
+	if (!CurrentIsCustomService() && !CurrentIgnoreRecommended()) {
+		OBSService service = GetStream1Service();
+		if (service) {
+			BPtr<obs_service_resolution> res_list;
+			size_t res_count = 0;
+			int max_fps = 0;
+			obs_service_get_supported_resolutions(service, &res_list, &res_count);
+			obs_service_get_max_fps(service, &max_fps);
+			if (res_count > 0 || max_fps > 0) {
+				QMetaObject::invokeMethod(this, &OBSBasicSettings::UpdateResFPSLimits,
+							  Qt::QueuedConnection);
+			}
+		}
+	}
+}
+
+void OBSBasicSettings::InitAdvancedPage()
+{
+	LoadColorRanges();
+	LoadColorSpaces();
+	LoadColorFormats();
+
+	if (obs_audio_monitoring_available()) {
+		FillAudioMonitoringDevices();
+	}
+
+	// Get Bind to IP Addresses
+	OBSProperties ppts = obs_get_output_properties("rtmp_output");
+	obs_property_t *p = obs_properties_get(ppts, "bind_ip");
+
+	size_t count = obs_property_list_item_count(p);
+	for (size_t i = 0; i < count; i++) {
+		const char *name = obs_property_list_item_name(p, i);
+		const char *val = obs_property_list_item_string(p, i);
+
+		ui->bindToIP->addItem(QT_UTF8(name), val);
+	}
+
+	// Add IP Family options
+	p = obs_properties_get(ppts, "ip_family");
+
+	count = obs_property_list_item_count(p);
+	for (size_t i = 0; i < count; i++) {
+		const char *name = obs_property_list_item_name(p, i);
+		const char *val = obs_property_list_item_string(p, i);
+
+		ui->ipFamily->addItem(QT_UTF8(name), val);
+	}
+
+	QStringList specList = QTStr("FilenameFormatting.completer").split(QRegularExpression("\n"));
+	QCompleter *specCompleter = new QCompleter(specList);
+	specCompleter->setCaseSensitivity(Qt::CaseSensitive);
+	specCompleter->setFilterMode(Qt::MatchContains);
+	delete ui->filenameFormatting->completer();
+	ui->filenameFormatting->setCompleter(specCompleter);
+	ui->filenameFormatting->setToolTip(makeFormatToolTip());
+
+	LoadAdvancedSettings();
+	loading = true;
+
+	if (!tabInitState.IsInitialized(SettingsTabPolicy::Tab::Output)) {
+		bool mp4OrMov = false;
+		if (CurrentIsSimpleOutputMode()) {
+			const char *qual = config_get_string(main->Config(), "SimpleOutput", "RecQuality");
+			const char *fmt = config_get_string(main->Config(), "SimpleOutput", "RecFormat2");
+			mp4OrMov = (!qual || strcmp(qual, "Lossless") != 0) && fmt &&
+				   (strcmp(fmt, "mp4") == 0 || strcmp(fmt, "mov") == 0);
+		} else {
+			const char *fmt = config_get_string(main->Config(), "AdvOut", "RecFormat2");
+			mp4OrMov = fmt && (strcmp(fmt, "mp4") == 0 || strcmp(fmt, "mov") == 0);
+		}
+
+		if (mp4OrMov) {
+			ui->autoRemux->setText(QTStr("Basic.Settings.Advanced.AutoRemux").arg("mp4") + " " +
+					       QTStr("Basic.Settings.Advanced.AutoRemux.MP4"));
+		} else {
+			ui->autoRemux->setText(QTStr("Basic.Settings.Advanced.AutoRemux").arg("mp4"));
+		}
+	}
+
+	UpdateAdvNetworkGroup();
+	UpdateStreamDelayEstimate();
+}
+
+void OBSBasicSettings::EnsurePageInitialized(int page)
+{
+	static_assert(static_cast<size_t>(Pages::NUM_PAGES) == SettingsTabPolicy::kTabCount,
+		      "SettingsTabPolicy::Tab must stay aligned with OBSBasicSettings::Pages");
+
+	if (page < 0 || page >= Pages::NUM_PAGES) {
+		return;
+	}
+
+	const auto tab = static_cast<SettingsTabPolicy::Tab>(page);
+	if (!tabInitState.TryBeginInit(tab)) {
+		return;
+	}
+
+	struct ScopedLoading {
+		bool &flag;
+		bool previous;
+		explicit ScopedLoading(bool &f) : flag(f), previous(f) { flag = true; }
+		~ScopedLoading() { flag = previous; }
+	} loadingGuard(loading);
+
+	switch (page) {
+	case Pages::GENERAL:
+		LoadGeneralSettings();
+		break;
+	case Pages::APPEARANCE:
+		InitAppearancePage();
+		LoadAppearanceSettings();
+		break;
+	case Pages::STREAM:
+		InitStreamPage();
+		LoadStream1Settings();
+		if (tabInitState.IsInitialized(SettingsTabPolicy::Tab::Advanced)) {
+			UpdateAdvNetworkGroup();
+		}
+		break;
+	case Pages::OUTPUT:
+		InitOutputPage();
+		break;
+	case Pages::AUDIO:
+		InitAudioPage();
+		break;
+	case Pages::VIDEO:
+		InitVideoPage();
+		break;
+	case Pages::HOTKEYS:
+		LoadHotkeySettings();
+		break;
+	case Pages::ACCESSIBILITY:
+		LoadA11ySettings();
+		break;
+	case Pages::ADVANCED:
+		InitAdvancedPage();
+		break;
+	default:
+		break;
+	}
+}
+
+void OBSBasicSettings::SetPage(int page)
+{
+	if (page < 0 || page >= Pages::NUM_PAGES) {
+		return;
+	}
+
+	EnsurePageInitialized(page);
+
+	if (ui->listWidget->currentRow() != page) {
+		ui->listWidget->setCurrentRow(page);
+	}
+	if (ui->settingsPages->currentIndex() != page) {
+		ui->settingsPages->setCurrentIndex(page);
+	}
+
+	pageIndex = page;
 }
 
 void OBSBasicSettings::LoadSettings(bool changedOnly)
 {
-	if (!changedOnly || generalChanged) {
+	if (tabInitState.ShouldReload(SettingsTabPolicy::Tab::General, changedOnly, generalChanged)) {
 		LoadGeneralSettings();
 	}
-	if (!changedOnly || stream1Changed) {
+	if (tabInitState.ShouldReload(SettingsTabPolicy::Tab::Stream, changedOnly, stream1Changed)) {
 		LoadStream1Settings();
 	}
-	if (!changedOnly || outputsChanged) {
+	if (tabInitState.ShouldReload(SettingsTabPolicy::Tab::Output, changedOnly, outputsChanged)) {
 		LoadOutputSettings();
 	}
-	if (!changedOnly || audioChanged) {
+	if (tabInitState.ShouldReload(SettingsTabPolicy::Tab::Audio, changedOnly, audioChanged)) {
 		LoadAudioSettings();
 	}
-	if (!changedOnly || videoChanged) {
+	if (tabInitState.ShouldReload(SettingsTabPolicy::Tab::Video, changedOnly, videoChanged)) {
 		LoadVideoSettings();
 	}
-	if (!changedOnly || a11yChanged) {
+	if (tabInitState.ShouldReload(SettingsTabPolicy::Tab::Accessibility, changedOnly, a11yChanged)) {
 		LoadA11ySettings();
 	}
-	if (!changedOnly || appearanceChanged) {
+	if (tabInitState.ShouldReload(SettingsTabPolicy::Tab::Appearance, changedOnly, appearanceChanged)) {
 		LoadAppearanceSettings();
 	}
-	if (!changedOnly || advancedChanged) {
+	if (tabInitState.ShouldReload(SettingsTabPolicy::Tab::Advanced, changedOnly, advancedChanged)) {
 		LoadAdvancedSettings();
 	}
 }
@@ -3941,34 +4206,44 @@ static void AddChangedVal(std::string &changed, const char *str)
 
 void OBSBasicSettings::SaveSettings()
 {
-	if (generalChanged) {
+	const bool saveGeneral = tabInitState.ShouldSave(SettingsTabPolicy::Tab::General, generalChanged);
+	const bool saveStream1 = tabInitState.ShouldSave(SettingsTabPolicy::Tab::Stream, stream1Changed);
+	const bool saveOutputs = tabInitState.ShouldSave(SettingsTabPolicy::Tab::Output, outputsChanged);
+	const bool saveAudio = tabInitState.ShouldSave(SettingsTabPolicy::Tab::Audio, audioChanged);
+	const bool saveVideo = tabInitState.ShouldSave(SettingsTabPolicy::Tab::Video, videoChanged);
+	const bool saveHotkeys = tabInitState.ShouldSave(SettingsTabPolicy::Tab::Hotkeys, hotkeysChanged);
+	const bool saveA11y = tabInitState.ShouldSave(SettingsTabPolicy::Tab::Accessibility, a11yChanged);
+	const bool saveAdvanced = tabInitState.ShouldSave(SettingsTabPolicy::Tab::Advanced, advancedChanged);
+	const bool saveAppearance = tabInitState.ShouldSave(SettingsTabPolicy::Tab::Appearance, appearanceChanged);
+
+	if (saveGeneral) {
 		SaveGeneralSettings();
 	}
-	if (stream1Changed) {
+	if (saveStream1) {
 		SaveStream1Settings();
 	}
-	if (outputsChanged) {
+	if (saveOutputs) {
 		SaveOutputSettings();
 	}
-	if (audioChanged) {
+	if (saveAudio) {
 		SaveAudioSettings();
 	}
-	if (videoChanged) {
+	if (saveVideo) {
 		SaveVideoSettings();
 	}
-	if (hotkeysChanged) {
+	if (saveHotkeys) {
 		SaveHotkeySettings();
 	}
-	if (a11yChanged) {
+	if (saveA11y) {
 		SaveA11ySettings();
 	}
-	if (advancedChanged) {
+	if (saveAdvanced) {
 		SaveAdvancedSettings();
 	}
-	if (appearanceChanged) {
+	if (saveAppearance) {
 		SaveAppearanceSettings();
 	}
-	if (videoChanged || advancedChanged) {
+	if (saveVideo || saveAdvanced) {
 		main->ResetVideo();
 	}
 
@@ -3976,33 +4251,34 @@ void OBSBasicSettings::SaveSettings()
 	config_save_safe(App()->GetUserConfig(), "tmp", nullptr);
 	main->SaveProject();
 
-	if (Changed()) {
+	if (saveGeneral || saveStream1 || saveOutputs || saveAudio || saveVideo || saveHotkeys || saveA11y ||
+	    saveAppearance || saveAdvanced) {
 		std::string changed;
-		if (generalChanged) {
+		if (saveGeneral) {
 			AddChangedVal(changed, "general");
 		}
-		if (stream1Changed) {
+		if (saveStream1) {
 			AddChangedVal(changed, "stream 1");
 		}
-		if (outputsChanged) {
+		if (saveOutputs) {
 			AddChangedVal(changed, "outputs");
 		}
-		if (audioChanged) {
+		if (saveAudio) {
 			AddChangedVal(changed, "audio");
 		}
-		if (videoChanged) {
+		if (saveVideo) {
 			AddChangedVal(changed, "video");
 		}
-		if (hotkeysChanged) {
+		if (saveHotkeys) {
 			AddChangedVal(changed, "hotkeys");
 		}
-		if (a11yChanged) {
+		if (saveA11y) {
 			AddChangedVal(changed, "a11y");
 		}
-		if (appearanceChanged) {
+		if (saveAppearance) {
 			AddChangedVal(changed, "appearance");
 		}
-		if (advancedChanged) {
+		if (saveAdvanced) {
 			AddChangedVal(changed, "advanced");
 		}
 
@@ -4010,10 +4286,12 @@ void OBSBasicSettings::SaveSettings()
 		blog(LOG_INFO, MINOR_SEPARATOR);
 	}
 
-	bool langChanged = (ui->language->currentIndex() != prevLangIndex);
+	bool langChanged = tabInitState.ShouldCheckLangRestart() && (ui->language->currentIndex() != prevLangIndex);
 	bool audioRestart =
+		tabInitState.ShouldCheckAudioRestart() &&
 		(ui->channelSetup->currentIndex() != channelIndex || ui->sampleRate->currentIndex() != sampleRateIndex);
-	bool browserHWAccelChanged = (ui->browserHWAccel && ui->browserHWAccel->isChecked() != prevBrowserAccel);
+	bool browserHWAccelChanged = tabInitState.ShouldCheckBrowserHWAccelRestart() &&
+				     (ui->browserHWAccel && ui->browserHWAccel->isChecked() != prevBrowserAccel);
 
 	if (langChanged || audioRestart || browserHWAccelChanged) {
 		restart = true;
@@ -4038,7 +4316,7 @@ bool OBSBasicSettings::QueryChanges()
 
 		SaveSettings();
 	} else {
-		if (savedTheme != App()->GetTheme()) {
+		if (tabInitState.ShouldRestoreThemeOnDiscard() && savedTheme && savedTheme != App()->GetTheme()) {
 			App()->SetTheme(savedTheme->id);
 		}
 
@@ -4052,6 +4330,10 @@ bool OBSBasicSettings::QueryChanges()
 
 bool OBSBasicSettings::QueryAllowedToClose()
 {
+	if (!tabInitState.ShouldValidateOutputOnClose()) {
+		return true;
+	}
+
 	bool simple = (ui->outputMode->currentIndex() == 0);
 
 	bool invalidEncoder = false;
@@ -4135,22 +4417,30 @@ void OBSBasicSettings::on_listWidget_itemSelectionChanged()
 {
 	int row = ui->listWidget->currentRow();
 
-	if (loading || row == pageIndex) {
+	if (loading || row == pageIndex || row < 0 || row >= Pages::NUM_PAGES) {
 		return;
 	}
 
-	if (!hotkeysLoaded && row == Pages::HOTKEYS) {
-		setCursor(Qt::BusyCursor);
-		/* Look, I know this /feels/ wrong, but the specific issue we're dealing with
-		 * here means that the UI locks up immediately even when using "invokeMethod".
-		 * So the only way for the user to see the loading message on the page is to
-		 * give the Qt event loop a tiny bit of time to switch to the hotkey page,
-		 * and only then start loading. This could maybe be done by subclassing QWidget
-		 * for the hotkey page and then using showEvent() but I *really* don't want
-		 * to deal with that right now. I've got better things to do with my life
-		 * than to work around this god damn stupid issue for something we'll remove
-		 * soon enough anyway. So this solution it is. */
-		QTimer::singleShot(1, this, [&]() { LoadHotkeySettings(); });
+	if (row == Pages::HOTKEYS) {
+		if (!tabInitState.IsInitialized(SettingsTabPolicy::Tab::Hotkeys) && !hotkeysLoadQueued) {
+			hotkeysLoadQueued = true;
+			setCursor(Qt::BusyCursor);
+			/* Look, I know this /feels/ wrong, but the specific issue we're dealing with
+			 * here means that the UI locks up immediately even when using "invokeMethod".
+			 * So the only way for the user to see the loading message on the page is to
+			 * give the Qt event loop a tiny bit of time to switch to the hotkey page,
+			 * and only then start loading. This could maybe be done by subclassing QWidget
+			 * for the hotkey page and then using showEvent() but I *really* don't want
+			 * to deal with that right now. I've got better things to do with my life
+			 * than to work around this god damn stupid issue for something we'll remove
+			 * soon enough anyway. So this solution it is. */
+			QTimer::singleShot(1, this, [this]() {
+				hotkeysLoadQueued = false;
+				EnsurePageInitialized(Pages::HOTKEYS);
+			});
+		}
+	} else {
+		EnsurePageInitialized(row);
 	}
 
 	pageIndex = row;
@@ -4158,6 +4448,10 @@ void OBSBasicSettings::on_listWidget_itemSelectionChanged()
 
 void OBSBasicSettings::UpdateYouTubeAppDockSettings()
 {
+	if (!tabInitState.ShouldUpdateYouTubeDock()) {
+		return;
+	}
+
 #if defined(BROWSER_AVAILABLE) && defined(YOUTUBE_ENABLED)
 	if (cef_js_avail) {
 		std::string service = ui->service->currentText().toStdString();
@@ -4193,7 +4487,8 @@ void OBSBasicSettings::on_buttonBox_clicked(QAbstractButton *button)
 
 	if (val == QDialogButtonBox::AcceptRole || val == QDialogButtonBox::RejectRole) {
 		if (val == QDialogButtonBox::RejectRole) {
-			if (savedTheme != App()->GetTheme()) {
+			if (tabInitState.ShouldRestoreThemeOnDiscard() && savedTheme &&
+			    savedTheme != App()->GetTheme()) {
 				App()->SetTheme(savedTheme->id);
 			}
 		}
@@ -4516,6 +4811,9 @@ void OBSBasicSettings::AudioChangedRestart()
 
 void OBSBasicSettings::ReloadAudioSources()
 {
+	if (!tabInitState.ShouldHandleAudioSourceReload()) {
+		return;
+	}
 	LoadAudioSources();
 }
 
@@ -4523,6 +4821,14 @@ void OBSBasicSettings::ReloadAudioSources()
 
 void OBSBasicSettings::SpeakerLayoutChanged(int idx)
 {
+	if (!tabInitState.IsInitialized(SettingsTabPolicy::Tab::Output)) {
+		if (loading) {
+			UpdateAudioWarnings();
+			return;
+		}
+		EnsurePageInitialized(Pages::OUTPUT);
+	}
+
 	QByteArray speakerLayout = ui->channelSetup->itemText(idx).toUtf8();
 	bool surround = IsSurround(speakerLayout.constData());
 	bool isOpus = ui->simpleOutStrAEncoder->currentData().toString() == "opus";
@@ -4799,7 +5105,7 @@ bool OBSBasicSettings::ScanDuplicateHotkeys(QFormLayout *layout)
 
 void OBSBasicSettings::ReloadHotkeys(obs_hotkey_id ignoreKey)
 {
-	if (!hotkeysLoaded) {
+	if (!tabInitState.ShouldHandleHotkeyReload()) {
 		return;
 	}
 	LoadHotkeySettings(ignoreKey);
@@ -5054,6 +5360,58 @@ void OBSBasicSettings::UpdateAdvOutStreamDelayEstimate()
 
 void OBSBasicSettings::UpdateStreamDelayEstimate()
 {
+	if (!tabInitState.IsInitialized(SettingsTabPolicy::Tab::Output)) {
+		if (tabInitState.IsInitialized(SettingsTabPolicy::Tab::Advanced)) {
+			int seconds = ui->streamDelaySec->value();
+			int vBitrate = 0;
+			int aBitrate = 0;
+			if (CurrentIsSimpleOutputMode()) {
+				vBitrate =
+					static_cast<int>(config_get_uint(main->Config(), "SimpleOutput", "VBitrate"));
+				aBitrate =
+					static_cast<int>(config_get_uint(main->Config(), "SimpleOutput", "ABitrate"));
+			} else {
+				const int trackIndex =
+					static_cast<int>(config_get_int(main->Config(), "AdvOut", "TrackIndex"));
+				const char *trackKey = "Track1Bitrate";
+				switch (trackIndex) {
+				case 2:
+					trackKey = "Track2Bitrate";
+					break;
+				case 3:
+					trackKey = "Track3Bitrate";
+					break;
+				case 4:
+					trackKey = "Track4Bitrate";
+					break;
+				case 5:
+					trackKey = "Track5Bitrate";
+					break;
+				case 6:
+					trackKey = "Track6Bitrate";
+					break;
+				default:
+					break;
+				}
+				aBitrate = static_cast<int>(config_get_uint(main->Config(), "AdvOut", trackKey));
+
+				const OBSProfile &currentProfile = main->GetCurrentProfile();
+				const std::filesystem::path jsonFilePath =
+					currentProfile.path / std::filesystem::u8path("streamEncoder.json");
+				if (!jsonFilePath.empty()) {
+					OBSDataAutoRelease saved = obs_data_create_from_json_file_safe(
+						jsonFilePath.u8string().c_str(), "bak");
+					if (saved) {
+						vBitrate = static_cast<int>(obs_data_get_int(saved, "bitrate"));
+					}
+				}
+			}
+			ui->streamDelayInfo->setText(MakeMemorySizeString(vBitrate + aBitrate, seconds));
+		}
+		UpdateAutomaticReplayBufferCheckboxes();
+		return;
+	}
+
 	if (ui->outputMode->currentIndex() == 0) {
 		UpdateSimpleOutStreamDelayEstimate();
 	} else {
@@ -5285,20 +5643,28 @@ void OBSBasicSettings::SimpleStreamingEncoderChanged()
 void OBSBasicSettings::UpdateAutomaticReplayBufferCheckboxes()
 {
 	bool state = false;
-	switch (ui->outputMode->currentIndex()) {
-	case 0: {
-		const bool lossless = ui->simpleOutRecQuality->currentData().toString() == "Lossless";
-		state = ui->simpleReplayBuf->isChecked();
-		ui->simpleReplayBuf->setEnabled(!obs_frontend_replay_buffer_active() && !lossless);
-		break;
-	}
-	case 1: {
-		state = ui->advReplayBuf->isChecked();
-		bool customFFmpeg = ui->advOutRecType->currentIndex() == 1;
-		ui->advReplayBuf->setEnabled(!obs_frontend_replay_buffer_active() && !customFFmpeg);
-		ui->advReplayBufCustomFFmpeg->setVisible(customFFmpeg);
-		break;
-	}
+	if (!tabInitState.IsInitialized(SettingsTabPolicy::Tab::Output)) {
+		if (CurrentIsSimpleOutputMode()) {
+			state = config_get_bool(main->Config(), "SimpleOutput", "RecRB");
+		} else {
+			state = config_get_bool(main->Config(), "AdvOut", "RecRB");
+		}
+	} else {
+		switch (ui->outputMode->currentIndex()) {
+		case 0: {
+			const bool lossless = ui->simpleOutRecQuality->currentData().toString() == "Lossless";
+			state = ui->simpleReplayBuf->isChecked();
+			ui->simpleReplayBuf->setEnabled(!obs_frontend_replay_buffer_active() && !lossless);
+			break;
+		}
+		case 1: {
+			state = ui->advReplayBuf->isChecked();
+			bool customFFmpeg = ui->advOutRecType->currentIndex() == 1;
+			ui->advReplayBuf->setEnabled(!obs_frontend_replay_buffer_active() && !customFFmpeg);
+			ui->advReplayBufCustomFFmpeg->setVisible(customFFmpeg);
+			break;
+		}
+		}
 	}
 	ui->replayWhileStreaming->setEnabled(state);
 	ui->keepReplayStreamStops->setEnabled(state && ui->replayWhileStreaming->isChecked());
@@ -5551,9 +5917,13 @@ static void DisableIncompatibleSimpleContainer(QComboBox *cbox, const QString &c
 
 void OBSBasicSettings::SimpleRecordingEncoderChanged()
 {
+	if (!tabInitState.IsInitialized(SettingsTabPolicy::Tab::Output)) {
+		return;
+	}
+
 	QString qual = ui->simpleOutRecQuality->currentData().toString();
 	QString warning;
-	bool enforceBitrate = !ui->ignoreRecommended->isChecked();
+	bool enforceBitrate = !CurrentIgnoreRecommended();
 	OBSService service = GetStream1Service();
 
 	delete simpleOutRecWarning;
@@ -5974,7 +6344,7 @@ void OBSBasicSettings::RecreateOutputResolutionWidget()
 
 void OBSBasicSettings::UpdateAdvNetworkGroup()
 {
-	bool enabled = protocol.contains("RTMP");
+	bool enabled = CurrentProtocol().contains("RTMP");
 
 	ui->advNetworkDisabled->setVisible(!enabled);
 
@@ -5991,74 +6361,11 @@ void OBSBasicSettings::UpdateAdvNetworkGroup()
 
 void OBSBasicSettings::UpdateMultitrackVideo()
 {
-	// Technically, it should currently be safe to toggle multitrackVideo
-	// while not streaming (recording should be irrelevant), but practically
-	// output settings aren't currently being tracked with that degree of
-	// flexibility, so just disable everything while outputs are active.
-	auto toggle_available = !main->Active();
-
-	// FIXME: protocol is not updated properly for WHIP; what do?
-	auto available = protocol.startsWith("RTMP");
-
-	if (available && !IsCustomService()) {
-		OBSDataAutoRelease settings = obs_data_create();
-		obs_data_set_string(settings, "service", QT_TO_UTF8(ui->service->currentText()));
-		OBSServiceAutoRelease temp_service =
-			obs_service_create_private("rtmp_common", "auto config query service", settings);
-		settings = obs_service_get_settings(temp_service);
-		available = obs_data_has_user_value(settings, "multitrack_video_configuration_url");
-		if (!available && ui->enableMultitrackVideo->isChecked()) {
-			ui->enableMultitrackVideo->setChecked(false);
-		}
+	const bool streamInitialized = tabInitState.IsInitialized(SettingsTabPolicy::Tab::Stream);
+	const bool outputInitialized = tabInitState.IsInitialized(SettingsTabPolicy::Tab::Output);
+	if (!streamInitialized && !outputInitialized) {
+		return;
 	}
-
-	ui->multitrackVideoGroupBox->setVisible(available);
-
-	ui->enableMultitrackVideo->setEnabled(toggle_available);
-
-	ui->multitrackVideoMaximumAggregateBitrateLabel->setEnabled(toggle_available &&
-								    ui->enableMultitrackVideo->isChecked());
-	ui->multitrackVideoMaximumAggregateBitrateAuto->setEnabled(toggle_available &&
-								   ui->enableMultitrackVideo->isChecked());
-	ui->multitrackVideoMaximumAggregateBitrate->setEnabled(
-		toggle_available && ui->enableMultitrackVideo->isChecked() &&
-		!ui->multitrackVideoMaximumAggregateBitrateAuto->isChecked());
-
-	ui->multitrackVideoMaximumVideoTracksLabel->setEnabled(toggle_available &&
-							       ui->enableMultitrackVideo->isChecked());
-	ui->multitrackVideoMaximumVideoTracksAuto->setEnabled(toggle_available &&
-							      ui->enableMultitrackVideo->isChecked());
-	ui->multitrackVideoMaximumVideoTracks->setEnabled(toggle_available && ui->enableMultitrackVideo->isChecked() &&
-							  !ui->multitrackVideoMaximumVideoTracksAuto->isChecked());
-	ui->multitrackVideoAdditionalCanvas->setEnabled(toggle_available && ui->enableMultitrackVideo->isChecked());
-
-	ui->multitrackVideoStreamDumpEnable->setVisible(available && IsCustomService());
-	ui->multitrackVideoConfigOverrideEnable->setVisible(available && IsCustomService());
-	ui->multitrackVideoConfigOverrideLabel->setVisible(available && IsCustomService());
-	ui->multitrackVideoConfigOverride->setVisible(available && IsCustomService());
-
-	ui->multitrackVideoStreamDumpEnable->setEnabled(toggle_available && ui->enableMultitrackVideo->isChecked());
-	ui->multitrackVideoDisableBFrames->setEnabled(toggle_available && ui->enableMultitrackVideo->isChecked());
-	ui->multitrackVideoDisableLookahead->setEnabled(toggle_available && ui->enableMultitrackVideo->isChecked());
-	ui->multitrackVideoPresetLabel->setEnabled(toggle_available && ui->enableMultitrackVideo->isChecked());
-	ui->multitrackVideoPreset->setEnabled(toggle_available && ui->enableMultitrackVideo->isChecked());
-	ui->multitrackVideoTuneLabel->setEnabled(toggle_available && ui->enableMultitrackVideo->isChecked());
-	ui->multitrackVideoTune->setEnabled(toggle_available && ui->enableMultitrackVideo->isChecked());
-	ui->multitrackVideoDisableBFrames->setToolTip(
-		QTStr("Basic.Settings.Stream.MultitrackVideoDisableBFrames.ToolTip"));
-	ui->multitrackVideoDisableLookahead->setToolTip(
-		QTStr("Basic.Settings.Stream.MultitrackVideoDisableLookahead.ToolTip"));
-	ui->multitrackVideoPreset->setToolTip(QTStr("Basic.Settings.Stream.MultitrackVideoPreset.ToolTip"));
-	ui->multitrackVideoTune->setToolTip(QTStr("Basic.Settings.Stream.MultitrackVideoTune.ToolTip"));
-	ui->multitrackVideoPreviewLadder->setEnabled(toggle_available && ui->enableMultitrackVideo->isChecked());
-	ui->multitrackVideoPreviewLadder->setToolTip(
-		QTStr("Basic.Settings.Stream.MultitrackVideoPreviewLadder.ToolTip"));
-	UpdateMultitrackVideoLadderStale();
-	ui->multitrackVideoConfigOverrideEnable->setEnabled(toggle_available && ui->enableMultitrackVideo->isChecked());
-	ui->multitrackVideoConfigOverrideLabel->setEnabled(toggle_available && ui->enableMultitrackVideo->isChecked() &&
-							   ui->multitrackVideoConfigOverrideEnable->isChecked());
-	ui->multitrackVideoConfigOverride->setEnabled(toggle_available && ui->enableMultitrackVideo->isChecked() &&
-						      ui->multitrackVideoConfigOverrideEnable->isChecked());
 
 	auto update_simple_output_settings = [&](bool mtv_enabled) {
 		auto recording_uses_stream_encoder = ui->simpleOutRecQuality->currentData().toString() == "Stream";
@@ -6149,6 +6456,108 @@ void OBSBasicSettings::UpdateMultitrackVideo()
 		ui->advOutTrack6Bitrate->setDisabled(track6_disabled);
 	};
 
+	if (!streamInitialized) {
+		bool available = CurrentProtocol().startsWith("RTMP");
+		bool mtv_enabled = false;
+		if (available) {
+			if (!CurrentIsCustomService()) {
+				obs_service_t *service_obj = main->GetService();
+				OBSDataAutoRelease settings = service_obj ? obs_service_get_settings(service_obj)
+									  : nullptr;
+				available = settings &&
+					    obs_data_has_user_value(settings, "multitrack_video_configuration_url");
+			}
+			mtv_enabled = available && config_get_bool(main->Config(), "Stream1", "EnableMultitrackVideo");
+		}
+
+		ui->multitrackVideoNoticeBox->setVisible(mtv_enabled);
+		if (mtv_enabled) {
+			auto multitrack_video_name = QTStr("Basic.Settings.Stream.MultitrackVideoLabel");
+			obs_service_t *service_obj = main->GetService();
+			OBSDataAutoRelease settings = service_obj ? obs_service_get_settings(service_obj) : nullptr;
+			if (settings && obs_data_has_user_value(settings, "multitrack_video_name")) {
+				multitrack_video_name = obs_data_get_string(settings, "multitrack_video_name");
+			}
+			auto disabled_text = QTStr("Basic.Settings.MultitrackVideoDisabledSettings")
+						     .arg(CurrentServiceName())
+						     .arg(multitrack_video_name);
+			ui->multitrackVideoNotice->setText(disabled_text);
+		}
+		update_simple_output_settings(mtv_enabled);
+		update_advanced_output_settings(mtv_enabled);
+		update_advanced_output_audio_tracks(mtv_enabled);
+		return;
+	}
+
+	// Technically, it should currently be safe to toggle multitrackVideo
+	// while not streaming (recording should be irrelevant), but practically
+	// output settings aren't currently being tracked with that degree of
+	// flexibility, so just disable everything while outputs are active.
+	auto toggle_available = !main->Active();
+
+	// FIXME: protocol is not updated properly for WHIP; what do?
+	auto available = protocol.startsWith("RTMP");
+
+	if (available && !IsCustomService()) {
+		OBSDataAutoRelease settings = obs_data_create();
+		obs_data_set_string(settings, "service", QT_TO_UTF8(ui->service->currentText()));
+		OBSServiceAutoRelease temp_service =
+			obs_service_create_private("rtmp_common", "auto config query service", settings);
+		settings = obs_service_get_settings(temp_service);
+		available = obs_data_has_user_value(settings, "multitrack_video_configuration_url");
+		if (!available && ui->enableMultitrackVideo->isChecked()) {
+			ui->enableMultitrackVideo->setChecked(false);
+		}
+	}
+
+	ui->multitrackVideoGroupBox->setVisible(available);
+
+	ui->enableMultitrackVideo->setEnabled(toggle_available);
+
+	ui->multitrackVideoMaximumAggregateBitrateLabel->setEnabled(toggle_available &&
+								    ui->enableMultitrackVideo->isChecked());
+	ui->multitrackVideoMaximumAggregateBitrateAuto->setEnabled(toggle_available &&
+								   ui->enableMultitrackVideo->isChecked());
+	ui->multitrackVideoMaximumAggregateBitrate->setEnabled(
+		toggle_available && ui->enableMultitrackVideo->isChecked() &&
+		!ui->multitrackVideoMaximumAggregateBitrateAuto->isChecked());
+
+	ui->multitrackVideoMaximumVideoTracksLabel->setEnabled(toggle_available &&
+							       ui->enableMultitrackVideo->isChecked());
+	ui->multitrackVideoMaximumVideoTracksAuto->setEnabled(toggle_available &&
+							      ui->enableMultitrackVideo->isChecked());
+	ui->multitrackVideoMaximumVideoTracks->setEnabled(toggle_available && ui->enableMultitrackVideo->isChecked() &&
+							  !ui->multitrackVideoMaximumVideoTracksAuto->isChecked());
+	ui->multitrackVideoAdditionalCanvas->setEnabled(toggle_available && ui->enableMultitrackVideo->isChecked());
+
+	ui->multitrackVideoStreamDumpEnable->setVisible(available && IsCustomService());
+	ui->multitrackVideoConfigOverrideEnable->setVisible(available && IsCustomService());
+	ui->multitrackVideoConfigOverrideLabel->setVisible(available && IsCustomService());
+	ui->multitrackVideoConfigOverride->setVisible(available && IsCustomService());
+
+	ui->multitrackVideoStreamDumpEnable->setEnabled(toggle_available && ui->enableMultitrackVideo->isChecked());
+	ui->multitrackVideoDisableBFrames->setEnabled(toggle_available && ui->enableMultitrackVideo->isChecked());
+	ui->multitrackVideoDisableLookahead->setEnabled(toggle_available && ui->enableMultitrackVideo->isChecked());
+	ui->multitrackVideoPresetLabel->setEnabled(toggle_available && ui->enableMultitrackVideo->isChecked());
+	ui->multitrackVideoPreset->setEnabled(toggle_available && ui->enableMultitrackVideo->isChecked());
+	ui->multitrackVideoTuneLabel->setEnabled(toggle_available && ui->enableMultitrackVideo->isChecked());
+	ui->multitrackVideoTune->setEnabled(toggle_available && ui->enableMultitrackVideo->isChecked());
+	ui->multitrackVideoDisableBFrames->setToolTip(
+		QTStr("Basic.Settings.Stream.MultitrackVideoDisableBFrames.ToolTip"));
+	ui->multitrackVideoDisableLookahead->setToolTip(
+		QTStr("Basic.Settings.Stream.MultitrackVideoDisableLookahead.ToolTip"));
+	ui->multitrackVideoPreset->setToolTip(QTStr("Basic.Settings.Stream.MultitrackVideoPreset.ToolTip"));
+	ui->multitrackVideoTune->setToolTip(QTStr("Basic.Settings.Stream.MultitrackVideoTune.ToolTip"));
+	ui->multitrackVideoPreviewLadder->setEnabled(toggle_available && ui->enableMultitrackVideo->isChecked());
+	ui->multitrackVideoPreviewLadder->setToolTip(
+		QTStr("Basic.Settings.Stream.MultitrackVideoPreviewLadder.ToolTip"));
+	UpdateMultitrackVideoLadderStale();
+	ui->multitrackVideoConfigOverrideEnable->setEnabled(toggle_available && ui->enableMultitrackVideo->isChecked());
+	ui->multitrackVideoConfigOverrideLabel->setEnabled(toggle_available && ui->enableMultitrackVideo->isChecked() &&
+							   ui->multitrackVideoConfigOverrideEnable->isChecked());
+	ui->multitrackVideoConfigOverride->setEnabled(toggle_available && ui->enableMultitrackVideo->isChecked() &&
+						      ui->multitrackVideoConfigOverrideEnable->isChecked());
+
 	if (available) {
 		OBSDataAutoRelease settings;
 		{
@@ -6189,15 +6598,19 @@ void OBSBasicSettings::UpdateMultitrackVideo()
 		auto mtv_enabled = ui->enableMultitrackVideo->isChecked();
 		ui->multitrackVideoNoticeBox->setVisible(mtv_enabled);
 
-		update_simple_output_settings(mtv_enabled);
-		update_advanced_output_settings(mtv_enabled);
-		update_advanced_output_audio_tracks(mtv_enabled);
+		if (outputInitialized) {
+			update_simple_output_settings(mtv_enabled);
+			update_advanced_output_settings(mtv_enabled);
+			update_advanced_output_audio_tracks(mtv_enabled);
+		}
 	} else {
 		ui->multitrackVideoNoticeBox->setVisible(false);
 
-		update_simple_output_settings(false);
-		update_advanced_output_settings(false);
-		update_advanced_output_audio_tracks(false);
+		if (outputInitialized) {
+			update_simple_output_settings(false);
+			update_advanced_output_settings(false);
+			update_advanced_output_audio_tracks(false);
+		}
 	}
 }
 
@@ -6205,7 +6618,7 @@ void OBSBasicSettings::SimpleStreamAudioEncoderChanged()
 {
 	PopulateSimpleBitrates(ui->simpleOutputABitrate, ui->simpleOutStrAEncoder->currentData().toString() == "opus");
 
-	if (IsSurround(QT_TO_UTF8(ui->channelSetup->currentText()))) {
+	if (IsSurround(QT_TO_UTF8(CurrentSpeakerLayout()))) {
 		return;
 	}
 
@@ -6225,7 +6638,7 @@ void OBSBasicSettings::AdvAudioEncodersChanged()
 				  ui->advOutTrack4Bitrate, ui->advOutTrack5Bitrate, ui->advOutTrack6Bitrate},
 				 QT_TO_UTF8(streamEncoder), QT_TO_UTF8(recEncoder));
 
-	if (IsSurround(QT_TO_UTF8(ui->channelSetup->currentText()))) {
+	if (IsSurround(QT_TO_UTF8(CurrentSpeakerLayout()))) {
 		return;
 	}
 

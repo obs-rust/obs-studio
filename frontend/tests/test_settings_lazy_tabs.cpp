@@ -283,7 +283,8 @@ public:
 			}
 		}
 
-		const bool langChanged = tabState.ShouldCheckLangRestart() && (language->currentIndex() != prevLangIndex);
+		const bool langChanged = tabState.ShouldCheckLangRestart() &&
+					 (language->currentIndex() != prevLangIndex);
 		const bool audioRestart = tabState.ShouldCheckAudioRestart() &&
 					  (channelSetup->currentIndex() != prevChannelIndex);
 		const bool browserRestart = tabState.ShouldCheckBrowserHWAccelRestart() &&
@@ -391,13 +392,15 @@ void test_save_skips_unvisited_tabs_and_preserves_config()
 		TabInitState onlyGeneral{Bit(Tab::General)};
 		check(onlyGeneral.ShouldSave(Tab::General, true), "ShouldSave allows initialized dirty General");
 		check(!onlyGeneral.ShouldSave(Tab::General, false), "ShouldSave skips initialized clean General");
-		check(!onlyGeneral.ShouldSave(Tab::Output, true), "ShouldSave blocks unvisited Output even if marked dirty");
-		check(!onlyGeneral.ShouldSave(Tab::Stream, true), "ShouldSave blocks unvisited Stream even if marked dirty");
-		check(!onlyGeneral.ShouldSave(Tab::Audio, true), "ShouldSave blocks unvisited Audio even if marked dirty");
+		check(!onlyGeneral.ShouldSave(Tab::Output, true),
+		      "ShouldSave blocks unvisited Output even if marked dirty");
+		check(!onlyGeneral.ShouldSave(Tab::Stream, true),
+		      "ShouldSave blocks unvisited Stream even if marked dirty");
+		check(!onlyGeneral.ShouldSave(Tab::Audio, true),
+		      "ShouldSave blocks unvisited Audio even if marked dirty");
 		check(!onlyGeneral.ShouldSave(Tab::Advanced, true),
 		      "ShouldSave blocks unvisited Advanced even if marked dirty");
-		check(!onlyGeneral.ShouldValidateOutputOnClose(),
-		      "ShouldValidateOutputOnClose skips unvisited Output");
+		check(!onlyGeneral.ShouldValidateOutputOnClose(), "ShouldValidateOutputOnClose skips unvisited Output");
 		check(!onlyGeneral.ShouldUpdateYouTubeDock(), "ShouldUpdateYouTubeDock skips unvisited Stream");
 		check(!onlyGeneral.ShouldRestoreThemeOnDiscard(),
 		      "ShouldRestoreThemeOnDiscard skips unvisited Appearance");
@@ -527,8 +530,7 @@ void test_cross_tab_dependencies_and_reset_discard()
 	dlg.OnStreamServiceChanged("YouTube - RTMPS", false);
 	check(dlg.tabState.IsInitialized(Tab::Stream), "Stream initialized");
 	check(dlg.tabState.IsInitialized(Tab::Output), "Stream service change hydrates Output on demand");
-	check(!dlg.tabState.IsInitialized(Tab::Video),
-	      "Stream service without res/FPS limits does not hydrate Video");
+	check(!dlg.tabState.IsInitialized(Tab::Video), "Stream service without res/FPS limits does not hydrate Video");
 
 	dlg.OnStreamServiceChanged("Facebook Live", true);
 	check(dlg.tabState.IsInitialized(Tab::Video), "Stream service with res/FPS limits hydrates Video on demand");

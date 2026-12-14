@@ -51,12 +51,13 @@ constexpr uint32_t BitForPageIndex(int pageIndex) noexcept
 
 constexpr uint32_t kAllTabsMask = (uint32_t{1} << kTabCount) - 1u;
 
-/* Baseline (RED): eager initialization hydrates all tabs on Settings open
- * and has no initialized-bitmask guard for SaveSettings or close checks. */
-constexpr uint32_t kInitialTabsMask = kAllTabsMask;
+/* Lazy initialization: only the initially visible General tab is hydrated when
+ * Settings opens. Non-General tabs initialize on first visit or on-demand
+ * cross-tab dependency. */
+constexpr uint32_t kInitialTabsMask = Bit(Tab::General);
 
 struct TabInitState {
-	uint32_t initializedMask = kAllTabsMask;
+	uint32_t initializedMask = 0u;
 
 	constexpr bool IsInitialized(Tab tab) const noexcept { return (initializedMask & Bit(tab)) != 0u; }
 
@@ -69,31 +70,39 @@ struct TabInitState {
 
 	constexpr void MarkPageInitialized(int pageIndex) noexcept { initializedMask |= BitForPageIndex(pageIndex); }
 
+	/* Returns true once on the first initialization of `tab`. */
 	constexpr bool TryBeginInit(Tab tab) noexcept
 	{
 		const uint32_t bit = Bit(tab);
-		if (bit == 0u) {
+		if (bit == 0u || (initializedMask & bit) != 0u) {
 			return false;
 		}
 		initializedMask |= bit;
 		return true;
 	}
 
-	constexpr bool ShouldSave(Tab, bool changed) const noexcept { return changed; }
+	/* SaveSettings() must never read uninitialized widgets or overwrite config
+	 * for unvisited tabs. */
+	constexpr bool ShouldSave(Tab tab, bool changed) const noexcept { return changed && IsInitialized(tab); }
 
-	constexpr bool ShouldReload(Tab, bool changedOnly, bool changed) const noexcept
+	/* LoadSettings() reloads only already-initialized tabs (and only dirty ones
+	 * when changedOnly is true), never eagerly hydrating unvisited tabs. */
+	constexpr bool ShouldReload(Tab tab, bool changedOnly, bool changed) const noexcept
 	{
+		if (!IsInitialized(tab)) {
+			return false;
+		}
 		return !changedOnly || changed;
 	}
 
-	constexpr bool ShouldValidateOutputOnClose() const noexcept { return true; }
-	constexpr bool ShouldUpdateYouTubeDock() const noexcept { return true; }
-	constexpr bool ShouldRestoreThemeOnDiscard() const noexcept { return true; }
-	constexpr bool ShouldCheckLangRestart() const noexcept { return true; }
-	constexpr bool ShouldCheckAudioRestart() const noexcept { return true; }
-	constexpr bool ShouldCheckBrowserHWAccelRestart() const noexcept { return true; }
-	constexpr bool ShouldHandleAudioSourceReload() const noexcept { return true; }
-	constexpr bool ShouldHandleHotkeyReload() const noexcept { return true; }
+	constexpr bool ShouldValidateOutputOnClose() const noexcept { return IsInitialized(Tab::Output); }
+	constexpr bool ShouldUpdateYouTubeDock() const noexcept { return IsInitialized(Tab::Stream); }
+	constexpr bool ShouldRestoreThemeOnDiscard() const noexcept { return IsInitialized(Tab::Appearance); }
+	constexpr bool ShouldCheckLangRestart() const noexcept { return IsInitialized(Tab::General); }
+	constexpr bool ShouldCheckAudioRestart() const noexcept { return IsInitialized(Tab::Audio); }
+	constexpr bool ShouldCheckBrowserHWAccelRestart() const noexcept { return IsInitialized(Tab::Advanced); }
+	constexpr bool ShouldHandleAudioSourceReload() const noexcept { return IsInitialized(Tab::Audio); }
+	constexpr bool ShouldHandleHotkeyReload() const noexcept { return IsInitialized(Tab::Hotkeys); }
 
 	constexpr size_t InitializedCount() const noexcept
 	{

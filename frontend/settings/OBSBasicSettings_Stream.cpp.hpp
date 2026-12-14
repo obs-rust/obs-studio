@@ -1048,10 +1048,10 @@ void OBSBasicSettings::on_server_currentIndexChanged(int /*index*/)
 void OBSBasicSettings::UpdateVodTrackSetting()
 {
 	bool enableForCustomServer = config_get_bool(App()->GetUserConfig(), "General", "EnableCustomServerVodTrack");
-	bool enableVodTrack = ui->service->currentText() == "Twitch";
+	bool enableVodTrack = CurrentServiceName() == "Twitch";
 	bool wasEnabled = !!vodTrackCheckbox;
 
-	if (enableForCustomServer && IsCustomService()) {
+	if (enableForCustomServer && CurrentIsCustomService()) {
 		enableVodTrack = true;
 	}
 
@@ -1069,7 +1069,9 @@ void OBSBasicSettings::UpdateVodTrackSetting()
 	/* -------------------------------------- */
 	/* simple output mode vod track widgets   */
 
-	bool simpleAdv = ui->simpleOutAdvanced->isChecked();
+	bool simpleAdv = tabInitState.IsInitialized(SettingsTabPolicy::Tab::Output)
+				 ? ui->simpleOutAdvanced->isChecked()
+				 : config_get_bool(main->Config(), "SimpleOutput", "UseAdvanced");
 	bool vodTrackEnabled = config_get_bool(main->Config(), "SimpleOutput", "VodTrackEnabled");
 
 	simpleVodTrack = new QCheckBox(this);
@@ -1299,20 +1301,30 @@ bool OBSBasicSettings::UpdateResFPSLimits()
 		return false;
 	}
 
-	int idx = ui->service->currentIndex();
-	if (idx == -1) {
+	const bool streamInitialized = tabInitState.IsInitialized(SettingsTabPolicy::Tab::Stream);
+	int idx = streamInitialized ? ui->service->currentIndex() : 0;
+	if (streamInitialized && idx == -1) {
 		return false;
 	}
 
-	bool ignoreRecommended = ui->ignoreRecommended->isChecked();
+	bool ignoreRecommended = CurrentIgnoreRecommended();
 	BPtr<obs_service_resolution> res_list;
 	size_t res_count = 0;
 	int max_fps = 0;
 
-	if (!IsCustomService() && !ignoreRecommended) {
+	if (!CurrentIsCustomService() && !ignoreRecommended) {
 		OBSService service = GetStream1Service();
-		obs_service_get_supported_resolutions(service, &res_list, &res_count);
-		obs_service_get_max_fps(service, &max_fps);
+		if (service) {
+			obs_service_get_supported_resolutions(service, &res_list, &res_count);
+			obs_service_get_max_fps(service, &max_fps);
+		}
+	}
+
+	if (!tabInitState.IsInitialized(SettingsTabPolicy::Tab::Video)) {
+		if (!res_count && !max_fps && ui->outputResolution->isEditable()) {
+			return true;
+		}
+		EnsurePageInitialized(Pages::VIDEO);
 	}
 
 	/* ------------------------------------ */
@@ -1369,6 +1381,10 @@ bool OBSBasicSettings::UpdateResFPSLimits()
 	bool valid = ResFPSValid(res_list, res_count, max_fps);
 
 	if (!valid) {
+		if (!streamInitialized) {
+			EnsurePageInitialized(Pages::STREAM);
+		}
+
 		/* if the user was already on facebook with an incompatible
 		 * resolution, assume it's an upgrade */
 		if (lastServiceIdx == -1 && lastIgnoreRecommended == -1) {
@@ -1642,6 +1658,8 @@ bool OBSBasicSettings::ServiceSupportsCodecCheck()
 		return false;
 	}
 
+	EnsurePageInitialized(Pages::OUTPUT);
+
 	bool vcodec_compat = ServiceAndVCodecCompatible();
 	bool acodec_compat = ServiceAndACodecCompatible();
 
@@ -1726,7 +1744,10 @@ void OBSBasicSettings::ResetEncoders(bool streamOnly)
 	QString lastVideoEnc = ui->simpleOutStrEncoder->currentData().toString();
 	QString lastAdvAudioEnc = ui->advOutAEncoder->currentData().toString();
 	QString lastAudioEnc = ui->simpleOutStrAEncoder->currentData().toString();
-	OBSService service = SpawnTempService();
+	const bool streamInitialized = tabInitState.IsInitialized(SettingsTabPolicy::Tab::Stream);
+	OBSService service = streamInitialized ? SpawnTempService() : OBSService(main->GetService());
+	const bool customService = CurrentIsCustomService();
+	const QString currentProtocol = CurrentProtocol();
 	const char **vcodecs = obs_service_get_supported_video_codecs(service);
 	const char **acodecs = obs_service_get_supported_audio_codecs(service);
 	const char *type;
@@ -1734,18 +1755,18 @@ void OBSBasicSettings::ResetEncoders(bool streamOnly)
 	BPtr<char *> output_acodecs;
 	size_t idx = 0;
 
-	if (!vcodecs || IsCustomService()) {
+	if (!vcodecs || customService) {
 		const char *output = nullptr;
 
-		obs_enum_output_types_with_protocol(QT_TO_UTF8(protocol), &output, settings_return_first_id);
+		obs_enum_output_types_with_protocol(QT_TO_UTF8(currentProtocol), &output, settings_return_first_id);
 		output_vcodecs = strlist_split(obs_get_output_supported_video_codecs(output), ';', false);
 		vcodecs = (const char **)output_vcodecs.Get();
 	}
 
-	if (!acodecs || IsCustomService()) {
+	if (!acodecs || customService) {
 		const char *output = nullptr;
 
-		obs_enum_output_types_with_protocol(QT_TO_UTF8(protocol), &output, settings_return_first_id);
+		obs_enum_output_types_with_protocol(QT_TO_UTF8(currentProtocol), &output, settings_return_first_id);
 		output_acodecs = strlist_split(obs_get_output_supported_audio_codecs(output), ';', false);
 		acodecs = (const char **)output_acodecs.Get();
 	}
@@ -2132,7 +2153,7 @@ void OBSBasicSettings::UpdateMultitrackVideoLadderStale()
 QString OBSBasicSettings::MultitrackVideoLadderRequestKey() const
 {
 	QString vod = QStringLiteral("0");
-	if (ui->outputMode->currentIndex() == 0) {
+	if (CurrentIsSimpleOutputMode()) {
 		vod = (simpleVodTrack && simpleVodTrack->isChecked()) ? QStringLiteral("1") : QStringLiteral("0");
 	} else if (vodTrackCheckbox && vodTrackCheckbox->isChecked()) {
 		vod = QStringLiteral("1");
@@ -2225,7 +2246,7 @@ void OBSBasicSettings::PreviewMultitrackVideoLadder()
 	}
 
 	bool vod_track = false;
-	if (ui->outputMode->currentIndex() == 0) {
+	if (CurrentIsSimpleOutputMode()) {
 		vod_track = simpleVodTrack && simpleVodTrack->isChecked();
 	} else {
 		vod_track = vodTrackCheckbox && vodTrackCheckbox->isChecked();
