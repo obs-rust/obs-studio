@@ -1,5 +1,6 @@
 """Fail-closed reuse of the Dell's configured Ninja tree (Refs #4954)."""
 import importlib.util
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -71,9 +72,93 @@ class ConfigureTest(unittest.TestCase):
         self.assertFalse((self.build / self.mod.STAMP).exists())
         self.assertTrue(self.run_configure())
 
-    def test_ninja_still_regenerates_when_cmakelists_changes(self):
+    def test_preserved_timestamp_cannot_hide_a_failing_test(self):
+        self.args.append('-DOBS_VERSION_OVERRIDE=33.0.0')
+        relative = Path('test/cmocka/build/test-graph.d/test_bitstream.json')
+        fragment = self.src / relative
+        fragment.parent.mkdir(parents=True)
+        fragment.write_bytes((ROOT / relative).read_bytes())
+        reader = ROOT / 'test/cmocka/native-test-graph-fragments.cmake'
+        (self.src / 'CMakeLists.txt').write_text(
+            'cmake_minimum_required(VERSION 3.24)\nproject(reuse NONE)\nenable_testing()\n'
+            f'include("{reader.as_posix()}")\n'
+            'obs_read_test_graph(graph "${CMAKE_SOURCE_DIR}/test/cmocka/build/test-graph.d")\n'
+            'add_custom_target(test_bitstream)\n'
+            'string(JSON count LENGTH "${graph}" tests)\n'
+            'math(EXPR last "${count} - 1")\n'
+            'foreach(i RANGE ${last})\n'
+            '  string(JSON name MEMBER "${graph}" tests ${i})\n'
+            '  add_test(NAME ${name} COMMAND ${CMAKE_COMMAND} -E $<IF:$<STREQUAL:${name},test_bitstream>,true,false>)\n'
+            'endforeach()\n')
+
+        def validate():
+            subprocess.run(['cmake', '--build', str(self.build), '--target', 'test_bitstream'], check=True)
+            return subprocess.run(['ctest', '--test-dir', str(self.build), '--no-tests=error',
+                                   '-R', '^test_bitstream'], capture_output=True, text=True)
+
+        self.assertTrue(self.run_configure())
+        self.assertFalse(self.run_configure())
+        self.assertEqual(validate().returncode, 0)
+        original = fragment.stat()
+        graph = json.loads(fragment.read_bytes())
+        graph['tests']['test_bitstream_extra'] = {'target': 'test_bitstream'}
+        fragment.write_text(json.dumps(graph))
+        os.utime(fragment, ns=(original.st_atime_ns, original.st_mtime_ns))
+        configured = self.run_configure()
+        result = validate()
+        self.assertEqual(result.returncode, 8, result.stdout)
+        self.assertIn('test_bitstream_extra', result.stdout)
+        self.assertTrue(configured)
+        self.assertFalse(self.run_configure())
+
+    def test_registry_membership_and_contents(self):
+        for name in ('test/cmocka/tests.d/example.cmake', 'test/cmocka/build/test-graph.d/example.json',
+                     'test/cmocka/build/rust-static-support.json', 'test/cmocka/native-test-graph.cmake',
+                     'test/cmocka/CMakeLists.txt', 'cmake/cross/tier2.cmake', 'rust/tools/tier2-validate/targets.cmake',
+                     'libobs/build/source-sets.d/LIBOBS_TEST_SOURCES.json'):
+            with self.subTest(name=name):
+                path = self.src / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                before = self.mod.configure_files(self.args)
+                path.write_text('one')
+                added = self.mod.configure_files(self.args)
+                self.assertNotEqual(before, added)
+                path.write_text('two')
+                changed = self.mod.configure_files(self.args)
+                self.assertNotEqual(added, changed)
+                if path.suffix in ('.json', '.cmake') and name.startswith('test/'):
+                    path = path.rename(path.with_name('renamed' + path.suffix))
+                    self.assertNotEqual(changed, self.mod.configure_files(self.args))
+                path.rename(path.with_suffix('.saved'))
+                self.assertEqual(before, self.mod.configure_files(self.args))
+
+    def test_top_level_selection_but_not_test_source_invalidates_reuse(self):
+        tests = self.src / 'test/cmocka'
+        tests.mkdir(parents=True)
         self.run_configure()
-        path = self.src / 'CMakeLists.txt'
+        (tests / 'example.c').write_text('/* Ninja handles compilation */\n')
+        self.assertFalse(self.run_configure())
+        with (self.src / 'CMakeLists.txt').open('a') as project:
+            project.write('enable_testing()\n')
+        self.assertTrue(self.run_configure())
+
+    def test_incomplete_registry_scan_never_stamps(self):
+        registry = self.src / 'test/cmocka/tests.d'
+        registry.mkdir(parents=True)
+        self.run_configure()
+        (registry / 'missing.cmake').symlink_to('absent')
+        self.assertTrue(self.run_configure())
+        self.assertFalse((self.build / self.mod.STAMP).exists())
+
+    def test_ninja_still_regenerates_when_cmakelists_changes(self):
+        # Unrelated subprojects still rely on Ninja's normal regeneration.
+        subproject = self.src / 'component'
+        subproject.mkdir()
+        path = subproject / 'CMakeLists.txt'
+        path.write_text('add_custom_target(component ALL COMMAND ${CMAKE_COMMAND} -E echo first)\n')
+        with (self.src / 'CMakeLists.txt').open('a') as project:
+            project.write('add_subdirectory(component)\n')
+        self.run_configure()
         path.write_text(path.read_text().replace('echo first', 'echo second'))
         self.assertFalse(self.run_configure())
         result = subprocess.run(['cmake', '--build', str(self.build)], capture_output=True, text=True, check=True)

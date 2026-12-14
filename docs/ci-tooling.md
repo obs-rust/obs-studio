@@ -1707,11 +1707,16 @@ nor configures a runner. Clear the variable to return to hosted Linux runners.
 
 ### Kept Tier 2 configure reuse
 
-Only the marker-backed kept-tree path sets `OBS_TIER2_KEEP_CONFIGURE=1`.
+In CI, only the marker-backed kept-tree path sets `OBS_TIER2_KEEP_CONFIGURE=1`.
 It disables the libobs module cache, including its restore/save steps: Dell
 measurements restored 0/7 modules in five jobs, while enabling the imported
 module list required a second configure. Hosted runners keep the existing
 configure and module-cache behavior.
+
+The [local Docker wrapper](../rust/tools/linux-validate/README.md#local-iteration)
+enables the same fingerprint checks for its private per-checkout build volume.
+An explicit volume override disables this default. Set
+`OBS_TIER2_KEEP_CONFIGURE=0` to invalidate an existing stamp and run configure.
 
 `ci/tier2_configure.py` stores `.tier2-configure.json` inside `tree/`, so the
 existing crash-safe kept-tree save/restore carries it with `CMakeCache.txt`.
@@ -1727,6 +1732,17 @@ executable paths and contents;
 the Ubuntu installed-package/version inventory; explicit toolchain
 file contents; and Rust toolchain/Cargo configuration files.
 
+The fingerprint also covers the source test registry. It hashes relative paths
+and file contents in sorted path order for `CMakeLists.txt`, `*.cmake` and
+`*.json` under `test/` and `cmake/`, plus the root `CMakeLists.txt`,
+`rust/tools/tier2-validate/targets.cmake` and
+`libobs/build/source-sets.d/LIBOBS_TEST_SOURCES.json`. This includes both
+`test/cmocka/build/test-graph.d/*.json` and `test/cmocka/tests.d/*.cmake`.
+Adding, removing, renaming or replacing a registration forces configure even
+when a copy preserves its timestamp and the version stays fixed. Scan or read
+errors and symlinks in the scanned trees disable reuse. Keep this list current
+when moving registrations outside these directories.
+
 OBS embeds `git describe --always --tags --match '[0-9]*.[0-9]*.[0-9]*'
 --dirty=-modified` during configure. Its output is hashed too unless an explicit
 `OBS_VERSION_OVERRIDE` replaces it. A different commit/tag/dirty version must
@@ -1741,9 +1757,11 @@ Reuse additionally requires matching contents of the cache, Ninja graph and
 rules, the cached compiler/toolchain binaries/files, and an enabled Ninja CMake
 regeneration rule. Missing/invalid stamps, trees, probes or any mismatch run
 configure. The stamp is invalidated before configure and written atomically
-only after success. Module-cache use never permits reuse. CMakeLists/includes
-and `CONFIGURE_DEPENDS` changes remain Ninja's responsibility through
-`cmake --build`; no build or test result is cached by this decision.
+only after success. Module-cache use never permits reuse. Ninja still checks
+regeneration and `CONFIGURE_DEPENDS` through `cmake --build`. Inputs outside
+the fingerprint, including unrelated subproject CMake files, still depend on
+normal timestamp checks. Force configure after restoring those with old
+timestamps. This decision caches no build or test results.
 
 ### Prebaked Dell Tier 2 packages
 

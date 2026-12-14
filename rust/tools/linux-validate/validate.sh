@@ -10,26 +10,46 @@ repeat=0
 tests=
 only_tests=
 targets_csv=
+selected_mode=
 while [ $# -gt 0 ]; do
   case "$1" in
+  --mode)
+    if [ -n "$selected_mode" ] || [[ -v OBS_TIER2_MODES ]]; then
+      echo "supply --mode only once and without OBS_TIER2_MODES" >&2
+      exit 2
+    fi
+    case "${2:-}" in
+    ON | OFF) selected_mode="$2" ;;
+    *) echo "--mode needs ON or OFF" >&2; exit 2 ;;
+    esac
+    shift 2
+    ;;
   --repeat)
     repeat="${2:-}"
     shift 2 || { echo "--repeat needs a count" >&2; exit 2; }
     ;;
-  --tests)
-    tests="${2:-}"
-    shift 2 || { echo "--tests needs a regex" >&2; exit 2; }
+  --tests | --only-tests)
+    if [[ "${2:-}" == --* ]] || ! [[ "${2:-}" =~ [^[:space:]] ]]; then
+      echo "$1 needs a nonblank regex" >&2
+      exit 2
+    fi
+    if [ "$1" = --tests ]; then
+      tests="$2"
+    else
+      only_tests="$2"
+    fi
+    shift 2
     ;;
   --targets)
     targets_csv="${2:-}"
-    shift 2 || { echo "--targets needs a comma-separated list" >&2; exit 2; }
-    ;;
-  --only-tests)
-    only_tests="${2:-}"
-    shift 2 || { echo "--only-tests needs a regex" >&2; exit 2; }
+    if [[ "$targets_csv" == --* ]] || ! [[ "$targets_csv" =~ ^[^,[:space:]]+(,[^,[:space:]]+)*$ ]]; then
+      echo "--targets needs a comma-separated list of nonempty target names" >&2
+      exit 2
+    fi
+    shift 2
     ;;
   *)
-    echo "usage: validate.sh [--repeat N] [--tests REGEX] [--targets T1,T2] [--only-tests REGEX]" >&2
+    echo "usage: validate.sh [--mode ON|OFF] [--repeat N] [--tests REGEX] [--targets T1,T2] [--only-tests REGEX]" >&2
     exit 2
     ;;
   esac
@@ -41,6 +61,11 @@ fi
 if [ -n "$tests" ] && [ "$repeat" -eq 0 ]; then
   echo "--tests only applies with --repeat" >&2
   exit 2
+fi
+
+# Keep repeated runs scoped to the requested tests unless --tests narrows them.
+if [ "$repeat" -gt 0 ] && [ -z "$tests" ]; then
+  tests="$only_tests"
 fi
 
 # OBS_TIER2_STAGE: all (default) builds once and tests each mode here. CI
@@ -80,6 +105,12 @@ fi
 # CI keeps the separate runners of #2071/#2072; this is for a local host that
 # has the cores but not a second runner. Unset, nothing changes.
 serial_cpus="${OBS_TIER2_SERIAL_CPUS:-}"
+# Parts and shards supply their own filters. The parallel serial runner
+# bypasses mode_shard_args entirely, so it cannot honor --only-tests either.
+if [ -n "$only_tests" ] && [ -n "$part${OBS_CTEST_SHARD:-}$serial_cpus" ]; then
+  echo "FAIL: --only-tests cannot be combined with OBS_CTEST_PART, OBS_CTEST_SHARD or OBS_TIER2_SERIAL_CPUS" >&2
+  exit 2
+fi
 isolated_schedule="${OBS_TIER2_ISOLATED_SCHEDULE:-}"
 if [ -n "$isolated_schedule" ] && [ -z "$serial_cpus" ]; then
   echo "FAIL: OBS_TIER2_ISOLATED_SCHEDULE requires OBS_TIER2_SERIAL_CPUS" >&2
@@ -103,6 +134,18 @@ select_part() {
   serial) mode_shard_args=(-R "$serial") ;;
   esac
 }
+
+# Reject whitespace before word splitting can silently skip both test runs.
+modes="${OBS_TIER2_MODES:-OFF ON}"
+if [[ -v OBS_TIER2_MODES && -z "$OBS_TIER2_MODES" ]] ||
+  ! [[ "$modes" =~ ^[[:blank:]]*(OFF|ON)([[:blank:]]+(OFF|ON))*[[:blank:]]*$ ]]; then
+  echo "FAIL: OBS_TIER2_MODES must list OFF and/or ON" >&2
+  exit 2
+fi
+if [ -n "$selected_mode" ]; then modes="$selected_mode"; fi
+if [ "${OBS_CTEST_JOBS:-}" = auto ]; then
+  OBS_CTEST_JOBS=$(nproc)
+fi
 
 # Roots: the container paths run.sh sets up (/ro: the checkout, mounted
 # read-only and built out of source; /build: every build output), unless
@@ -197,14 +240,6 @@ if [ "$(wc -w <<<"$ported_objs")" -lt 20 ]; then
 fi
 echo "== ported C objects excluded from production libobs: $(wc -w <<<"$ported_objs")"
 
-# OBS_TIER2_MODES: which libobs the tests run against (default both): OFF is
-# libobs-c-reference, ON is the installed hybrid libobs. CI runs each mode as its own test
-# jobs from the one build tree.
-modes="${OBS_TIER2_MODES:-OFF ON}"
-for mode in $modes; do
-  case "$mode" in OFF | ON) ;; *) echo "FAIL: OBS_TIER2_MODES must list OFF and/or ON, got '$modes'"; exit 1 ;; esac
-done
-
 build="$BUILD/tree"
 rust_libdir="$build/libobs"
 c_libdir="$build/libobs-c-reference"
@@ -219,9 +254,10 @@ if [ "$stage" = test ]; then
 else
   uv run --script "$SRC/rust/tools/linux-validate/stale_build.py" "$build" "$rustc_version" "$SRC"
   echo "== configure + build (libobs and libobs-c-reference)"
-  # Kept-tree configure: opt-in only; hosted always runs the original command.
+  # Kept-tree configure: invalidate any stamp before an opted-out configure, even
+  # if CMake fails before writing a new graph.
   tier2_configure() {
-    if [ "${OBS_TIER2_KEEP_CONFIGURE:-}" = 1 ]; then
+    if [ "${OBS_TIER2_KEEP_CONFIGURE:-}" = 1 ] || [ -f "$build/.tier2-configure.json" ]; then
       OBS_TIER2_RUSTC_VERSION="$rustc_version" uv run --no-project "$SRC/ci/tier2_configure.py" "$build" -- cmake "$@"
     else
       cmake "$@"
@@ -269,7 +305,9 @@ else
   tier2_targets=(libobs libobs-c-reference cmocka-tests decklink obs-nvenc obs-nvenc-c-reference)
   if [ -n "${targets_csv:-}" ]; then
     IFS=',' read -r -a extra_targets <<<"$targets_csv"
-    tier2_targets=(libobs libobs-c-reference "${extra_targets[@]}")
+    # The post-build checks inspect both loaders and DeckLink. The mode
+    # check uses test_bitstream to verify which libobs CTest will load.
+    tier2_targets=(libobs libobs-c-reference decklink obs-nvenc obs-nvenc-c-reference test_bitstream "${extra_targets[@]}")
   fi
   uv run --script "$SRC/rust/tools/linux-validate/drop_depless_objects.py" "$build"
   if ! CARGO_BUILD_JOBS="$cargo_jobs" cmake --build "$build" --target "${tier2_targets[@]}" -- -k 0 >"$build.build.log" 2>&1; then
@@ -469,7 +507,7 @@ if [ "$stage" != build ]; then
     known_flaky=(uv run --no-project "$SRC/rust/tools/linux-validate/known_flaky.py"
       --registry "$SRC/test/cmocka/known-flaky.txt" --build "$build" --mode "$mode" --)
     if [ -n "${only_tests:-}" ]; then
-      mode_shard_args+=(-R "$only_tests")
+      mode_shard_args+=(--no-tests=error -R "$only_tests")
     fi
     if [ -n "$serial_cpus" ]; then
       # Both parts at the same time, each on its own CPUs (#2773): the suite
@@ -526,7 +564,7 @@ if [ "$stage" != build ]; then
     if [ "$repeat" -gt 0 ]; then
       echo "== [$mode] ctest --repeat until-fail:$repeat${tests:+ -R $tests}"
       "${mode_env[@]}" xvfb-run "${xvfb_args[@]}" ctest --test-dir "$build" --output-on-failure \
-        --repeat "until-fail:$repeat" ${tests:+-R "$tests"}
+        --repeat "until-fail:$repeat" ${tests:+--no-tests=error -R "$tests"}
     fi
   done
 fi
