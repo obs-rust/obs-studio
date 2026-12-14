@@ -44,7 +44,9 @@ struct xcompcap {
 	bool show_cursor;
 	bool cursor_outside;
 	xcb_xcursor_t *cursor;
+	bool cursor_valid;
 	bool cursor_pending;
+	bool poll_on_draw;
 	unsigned cursor_sequence;
 	xcb_xfixes_get_cursor_image_reply_t *cursor_reply;
 };
@@ -330,19 +332,18 @@ cleanup:
  * completed reply also belongs to the source until it is uploaded. */
 static void xcomp_reset_cursor(struct xcompcap *s)
 {
-	if (s->cursor_pending) {
+	if (s->cursor_pending && xcomp_conn)
 		xcb_discard_reply(xcomp_conn, s->cursor_sequence);
-		s->cursor_pending = false;
-	}
+	s->cursor_pending = false;
+	s->poll_on_draw = false;
+	s->cursor_valid = false;
 	free(s->cursor_reply);
 	s->cursor_reply = NULL;
 	s->cursor_outside = true;
 }
 
-void xcomp_cleanup_pixmap(Display *xdisp, struct xcompcap *s);
-void xcomp_cleanup_pixmap(Display *xdisp, struct xcompcap *s)
+static void xcomp_release_pixmap(Display *xdisp, struct xcompcap *s)
 {
-	xcomp_reset_cursor(s);
 	if (s->gltex) {
 		gs_texture_destroy(s->gltex);
 		s->gltex = 0;
@@ -352,6 +353,13 @@ void xcomp_cleanup_pixmap(Display *xdisp, struct xcompcap *s)
 		XFreePixmap(xdisp, s->pixmap);
 		s->pixmap = 0;
 	}
+}
+
+void xcomp_cleanup_pixmap(Display *xdisp, struct xcompcap *s);
+void xcomp_cleanup_pixmap(Display *xdisp, struct xcompcap *s)
+{
+	xcomp_reset_cursor(s);
+	xcomp_release_pixmap(xdisp, s);
 }
 
 static int silence_x11_errors(Display *display, XErrorEvent *err)
@@ -437,8 +445,11 @@ static void watcher_remove(xcb_connection_t *xconn, size_t index)
 	}
 }
 
-static void watcher_register(xcb_connection_t *xconn, struct xcompcap *s)
+// True only for a continuous subscription. DestroyNotify removes the
+// registration even if the next search returns the same numeric XID.
+static bool watcher_register(xcb_connection_t *xconn, struct xcompcap *s)
 {
+	bool retained = false;
 	pthread_mutex_lock(&watcher_lock);
 	// A settings update or a search already rebuilds the pixmap. Do not
 	// carry a queued rebuild from the previous window into the next tick.
@@ -447,8 +458,10 @@ static void watcher_register(xcb_connection_t *xconn, struct xcompcap *s)
 		struct reg_item *item = &watcher_registry.array[i];
 		if (item->src != s)
 			continue;
-		if (item->win == s->win)
+		if (item->win == s->win) {
+			retained = true;
 			goto done;
+		}
 		watcher_remove(xconn, i);
 		break;
 	}
@@ -466,6 +479,7 @@ static void watcher_register(xcb_connection_t *xconn, struct xcompcap *s)
 
 done:
 	pthread_mutex_unlock(&watcher_lock);
+	return retained;
 }
 
 static void watcher_unregister(xcb_connection_t *xconn, struct xcompcap *s)
@@ -662,6 +676,19 @@ static void xcomp_request_cursor(struct xcompcap *s)
 	}
 }
 
+static void xcomp_apply_cursor(struct xcompcap *s)
+{
+	if (s->cursor_reply) {
+		xcb_xcursor_update_reply(s->cursor, s->cursor_reply);
+		free(s->cursor_reply);
+		s->cursor_reply = NULL;
+		s->cursor_valid = true;
+	}
+
+	s->cursor_outside = !s->cursor_valid || s->cursor->x < 0 || s->cursor->y < 0 ||
+			    s->cursor->x > (int)xcompcap_get_width(s) || s->cursor->y > (int)xcompcap_get_height(s);
+}
+
 static void xcompcap_video_tick(void *data, float seconds)
 {
 	struct xcompcap *s = (struct xcompcap *)data;
@@ -681,7 +708,8 @@ static void xcompcap_video_tick(void *data, float seconds)
 	// second in case an event was missed, outside the graphics context.
 	pthread_mutex_lock(&s->lock);
 	// Give the new request a chance to finish during event processing.
-	if ((!s->presence.known || s->presence.viewable) && !s->window_changed)
+	s->poll_on_draw = false;
+	if (!s->presence.known || s->presence.viewable)
 		xcomp_request_cursor(s);
 	xcb_generic_event_t *event;
 	while ((event = xcb_poll_for_event(xcomp_conn))) {
@@ -695,12 +723,14 @@ static void xcompcap_video_tick(void *data, float seconds)
 	bool window_viewable = s->presence.viewable;
 	bool forced = s->window_changed;
 	bool search = xcomp_search_due(&s->search, (double)seconds, !window_viewable || !s->gltex, forced);
-	if (window_viewable && !forced)
+	if (window_viewable)
 		xcomp_poll_cursor(s);
 	else
 		xcomp_reset_cursor(s);
 	bool unhook = s->window_hooked && !window_viewable;
 	bool idle = !search && !unhook && !s->cursor_reply;
+	if (idle)
+		s->poll_on_draw = s->cursor_pending;
 	pthread_mutex_unlock(&s->lock);
 	if (idle)
 		return;
@@ -756,13 +786,26 @@ static void xcompcap_video_tick(void *data, float seconds)
 				calldata_free(&signal_data);
 			}
 
-			watcher_register(xcomp_conn, s);
-			xcomp_cleanup_pixmap(disp, s);
+			bool retained = watcher_register(xcomp_conn, s);
+			int old_x = s->cursor->x_org;
+			int old_y = s->cursor->y_org;
+			xcomp_release_pixmap(disp, s);
 			// Avoid excessive logging. We expect this to fail while windows are
 			// minimized or on offscreen workspaces or already captured on NVIDIA.
 			xcomp_create_pixmap(xcomp_conn, s, LOG_DEBUG);
 			xcb_xcursor_offset_win(xcomp_conn, s->cursor, s->win);
 			xcb_xcursor_offset(s->cursor, s->cursor->x_org + s->crop_left, s->cursor->y_org + s->crop_top);
+			if (!retained || !viewable || !xcompcap_get_width(s) || !xcompcap_get_height(s)) {
+				xcomp_reset_cursor(s);
+			} else if (s->cursor_valid && !s->cursor_reply) {
+				// The sampled root position and hotspot are unchanged.
+				int dx = old_x - s->cursor->x_org;
+				int dy = old_y - s->cursor->y_org;
+				s->cursor->x += dx;
+				s->cursor->y += dy;
+				s->cursor->x_render += (float)dx;
+				s->cursor->y_render += (float)dy;
+			}
 		}
 
 		if (found == s->win)
@@ -770,13 +813,8 @@ static void xcompcap_video_tick(void *data, float seconds)
 		xcomp_search_done(&s->search, s->gltex != NULL, forced);
 	}
 
-	if (s->cursor_reply) {
-		xcb_xcursor_update_reply(s->cursor, s->cursor_reply);
-		free(s->cursor_reply);
-		s->cursor_reply = NULL;
-		s->cursor_outside = s->cursor->x < 0 || s->cursor->y < 0 || s->cursor->x > (int)xcompcap_get_width(s) ||
-				    s->cursor->y > (int)xcompcap_get_height(s);
-	}
+	xcomp_apply_cursor(s);
+	s->poll_on_draw = s->cursor_pending;
 
 	pthread_mutex_unlock(&s->lock);
 	obs_leave_graphics();
@@ -802,6 +840,14 @@ static void xcompcap_video_render(void *data, gs_effect_t *effect)
 	while (gs_effect_loop(effect, "Draw")) {
 		gs_draw_sprite_subregion(s->gltex, 0, (uint32_t)s->crop_left, (uint32_t)s->crop_top,
 					 xcompcap_get_width(s), xcompcap_get_height(s));
+	}
+
+	// Only the first draw may pick up a late reply. Other displays and
+	// outputs must see the same sample, even if this poll missed.
+	if (s->poll_on_draw) {
+		s->poll_on_draw = false;
+		xcomp_poll_cursor(s);
+		xcomp_apply_cursor(s);
 	}
 
 	if (s->gltex && s->show_cursor && !s->cursor_outside) {
