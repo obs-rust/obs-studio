@@ -73,6 +73,7 @@ pub mod output_caption_text1;
 pub mod output_congestion;
 pub mod output_delay;
 pub mod output_dup_last_error;
+pub mod output_encoded_callback;
 pub mod output_enum_types_with_protocol;
 pub mod output_flags;
 pub mod output_get_last_error;

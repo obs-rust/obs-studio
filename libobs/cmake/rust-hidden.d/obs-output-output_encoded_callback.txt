@@ -1,0 +1,5 @@
+# obs_output_encoded_callback(): obs-output-encoded-callback.c.h, the
+# packet an encoded output without interleaving receives from its encoder
+# (default_encoded_callback(), #6740). Declared only in libobs sources, not
+# in a public header, so the shim stays hidden.
+obs_output_encoded_callback
