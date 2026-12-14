@@ -85,6 +85,12 @@ fi
 # CI keeps the separate runners of #2071/#2072; this is for a local host that
 # has the cores but not a second runner. Unset, nothing changes.
 serial_cpus="${OBS_TIER2_SERIAL_CPUS:-}"
+# Parts and shards supply their own filters. The parallel serial runner
+# bypasses mode_shard_args entirely, so it cannot honor --only-tests either.
+if [ -n "$only_tests" ] && [ -n "$part${OBS_CTEST_SHARD:-}$serial_cpus" ]; then
+  echo "FAIL: --only-tests cannot be combined with OBS_CTEST_PART, OBS_CTEST_SHARD or OBS_TIER2_SERIAL_CPUS" >&2
+  exit 2
+fi
 isolated_schedule="${OBS_TIER2_ISOLATED_SCHEDULE:-}"
 if [ -n "$isolated_schedule" ] && [ -z "$serial_cpus" ]; then
   echo "FAIL: OBS_TIER2_ISOLATED_SCHEDULE requires OBS_TIER2_SERIAL_CPUS" >&2
@@ -533,7 +539,7 @@ if [ "$stage" != build ]; then
     if [ "$repeat" -gt 0 ]; then
       echo "== [$mode] ctest --repeat until-fail:$repeat${tests:+ -R $tests}"
       "${mode_env[@]}" xvfb-run "${xvfb_args[@]}" ctest --test-dir "$build" --output-on-failure \
-        --repeat "until-fail:$repeat" ${tests:+-R "$tests"}
+        --repeat "until-fail:$repeat" ${tests:+--no-tests=error -R "$tests"}
     fi
   done
 fi
