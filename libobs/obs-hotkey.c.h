@@ -201,45 +201,50 @@ static inline void enum_bindings(obs_hotkey_binding_internal_enum_func func, voi
 	}
 }
 
-struct binding_find_data {
-	obs_hotkey_id id;
-	size_t *idx;
-	bool found;
-};
-
-static inline bool binding_finder(void *data, size_t idx, obs_hotkey_binding_t *binding)
+/* Releases the pressed bindings of id one at a time. A release can run the
+ * hotkey's callback, which may register hotkeys or load bindings and so grow,
+ * move or shrink the bindings array: it is read again after each release,
+ * from the start. A release clears its binding's pressed flag before the
+ * callback runs, so this ends. */
+static inline void release_bindings(obs_hotkey_id id)
 {
-	struct binding_find_data *find = data;
-	if (binding->hotkey_id != find->id)
-		return true;
-
-	*find->idx = idx;
-	find->found = true;
-	return false;
+	bool released;
+	do {
+		released = false;
+		for (size_t i = 0; i < obs->hotkeys.bindings.num; i++) {
+			obs_hotkey_binding_t *binding = &obs->hotkeys.bindings.array[i];
+			if (binding->hotkey_id == id && binding->pressed) {
+				obs_hotkey_binding_release(binding);
+				released = true;
+				break;
+			}
+		}
+	} while (released);
 }
 
-static inline bool find_binding(obs_hotkey_id id, size_t *idx)
-{
-	struct binding_find_data data = {id, idx, false};
-	enum_bindings(binding_finder, &data);
-	return data.found;
-}
-
+/* Releases, then removes every binding of id in one pass with no callback
+ * running, keeping the others in order (#6516). It used to find and erase
+ * one binding at a time, a scan and a memmove each: quadratic in the number
+ * of bindings, with the hotkey mutex held. It also erased by an index found
+ * before the release, which a callback that loads bindings can move. */
 static inline bool remove_bindings(obs_hotkey_id id)
 {
-	bool removed = false;
-	size_t idx;
-	while (find_binding(id, &idx)) {
-		obs_hotkey_binding_t *binding = &obs->hotkeys.bindings.array[idx];
+	release_bindings(id);
 
-		if (binding->pressed)
-			obs_hotkey_binding_release(binding);
+	obs_hotkey_binding_t *bindings = obs->hotkeys.bindings.array;
+	const size_t num = obs->hotkeys.bindings.num;
+	size_t kept = 0;
 
-		da_erase(obs->hotkeys.bindings, idx);
-		removed = true;
+	for (size_t i = 0; i < num; i++) {
+		if (bindings[i].hotkey_id == id)
+			continue;
+		if (kept != i)
+			bindings[kept] = bindings[i];
+		kept++;
 	}
 
-	return removed;
+	obs->hotkeys.bindings.num = kept;
+	return kept != num;
 }
 
 /* The private seam of obs-hotkey-seam.h: what the hotkey save and load functions

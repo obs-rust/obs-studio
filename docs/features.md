@@ -3640,6 +3640,12 @@ area.
   empty or truncated packet): such a packet now gets no caption.
   *All*, pending merge. Issue
   [#6771](https://github.com/obs-rust/obs-studio/issues/6771).
+- Closing a scene collection, or reloading hotkeys, no longer stalls OBS
+  when a hotkey has thousands of bindings: they are removed in one pass,
+  not one at a time. A hotkey callback that rebinds another hotkey while
+  its own bindings are removed no longer loses one of the new bindings.
+  *All*, pending merge. Issue
+  [#6516](https://github.com/obs-rust/obs-studio/issues/6516).
 
 ### Security hardening
 
