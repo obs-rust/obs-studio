@@ -934,14 +934,18 @@ not get a line.
   On macOS the browser source's helper apps take the app's name too, so
   adding a browser source no longer crashes OBS. The first-run import skips the
   browser source's leftover lock files instead of failing, and on macOS the
-  app asks for its own capture permissions after importing. *All*, 2026-10-10. Issues
+  app asks for its own capture permissions after importing. The import leaves
+  out the browser source's caches, so a long cache path on Windows no longer
+  stops it, and an import that was interrupted starts again on the next start. *All*, 2026-10-10. Issues
   [#111](https://github.com/obs-rust/obs-studio/issues/111),
   [#631](https://github.com/obs-rust/obs-studio/issues/631),
   [#632](https://github.com/obs-rust/obs-studio/issues/632),
   [#1087](https://github.com/obs-rust/obs-studio/issues/1087),
   [#2386](https://github.com/obs-rust/obs-studio/issues/2386),
   [#6154](https://github.com/obs-rust/obs-studio/issues/6154),
-  [#6155](https://github.com/obs-rust/obs-studio/issues/6155), PRs
+  [#6155](https://github.com/obs-rust/obs-studio/issues/6155),
+  [#6814](https://github.com/obs-rust/obs-studio/issues/6814),
+  [#6815](https://github.com/obs-rust/obs-studio/issues/6815), PRs
   [#67](https://github.com/obs-rust/obs-studio/pull/67),
   [#112](https://github.com/obs-rust/obs-studio/pull/112),
   [#510](https://github.com/obs-rust/obs-studio/pull/510),
