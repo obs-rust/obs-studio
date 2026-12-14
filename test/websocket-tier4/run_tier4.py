@@ -2531,6 +2531,119 @@ async def run_profiler_phase(obs_bin):
             pass  # OBS (and xvfb-run with it) already exited
 
 
+# Parallel SetVideoSettings (obs-rust/obs-studio#6495). obs-websocket runs
+# each request on a thread of its pool, and obs_frontend_reset_video() reset
+# the video on the caller's thread: a client that sent two SetVideoSettings
+# requests without waiting for the first answer made two threads stop the
+# graphics thread and free the mixes at once, so OBS crashed or hung.
+VIDEO_RESET_SIZES = [(640 + 32 * i, 360 + 18 * i) for i in range(8)]
+VIDEO_RESET_REQUESTS = 48
+
+
+async def send_video_resets(c, count):
+    """SetVideoSettings requests, none waiting for an answer. Every request
+    asks for another size than the one before, so each one resets."""
+    ids = []
+    for i in range(count):
+        w, h = VIDEO_RESET_SIZES[i % len(VIDEO_RESET_SIZES)]
+        rid = f"video-reset-{i}"
+        ids.append(rid)
+        await c.send_raw({"op": 6, "d": {
+            "requestType": "SetVideoSettings", "requestId": rid,
+            "requestData": {"baseWidth": w, "baseHeight": h,
+                            "outputWidth": w, "outputHeight": h}}})
+    return ids
+
+
+async def test_parallel_video_resets(server):
+    c, _ = await new_identified_client(subscriptions=SUB_NONE)
+    try:
+        await request_when_ready(c, "GetVideoSettings")
+        waiting = set(await send_video_resets(c, VIDEO_RESET_REQUESTS))
+        codes = []
+        deadline = time.time() + 60
+        while waiting and time.time() < deadline and c.ws.close_code is None:
+            for rid in list(waiting):
+                if rid in c._responses:
+                    codes.append(resp_status(c._responses.pop(rid)).get("code"))
+                    waiting.discard(rid)
+            await asyncio.sleep(0.05)
+        check("video-reset:every parallel SetVideoSettings is answered",
+              not waiting and set(codes) == {STATUS_SUCCESS},
+              f"{len(waiting)} of {VIDEO_RESET_REQUESTS} not answered, "
+              f"codes={sorted(set(codes))}")
+        r = await c.request("GetVideoSettings", timeout=10.0)
+        data = r.get("d", {}).get("responseData", {})
+        size = (data.get("baseWidth"), data.get("baseHeight"))
+        check("video-reset:the video has the size of one of the requests",
+              size in VIDEO_RESET_SIZES, f"size={size}")
+        check("video-reset:the UI thread still answers",
+              await ui_round_trip(c, False), "SetStudioModeEnabled failed")
+    except (TimeoutError, ConnectionError, websockets.ConnectionClosed) as e:
+        check("video-reset:OBS keeps answering", False,
+              f"{type(e).__name__}: {e} (OBS exit code {server.proc.poll()})")
+    finally:
+        await c.close_conn()
+    check("video-reset:OBS still runs", bool(obs_pids(server)),
+          f"OBS exit code {server.proc.poll()}")
+
+
+async def test_quit_during_video_resets(server):
+    """SIGTERM with resets under way. The request threads wait for the UI
+    thread, and the UI thread waits for them when obs-websocket unloads: OBS
+    must quit, not wait for itself."""
+    c, _ = await new_identified_client(subscriptions=SUB_NONE)
+    await request_when_ready(c, "GetVideoSettings")
+    pids = obs_pids(server)
+    await send_video_resets(c, VIDEO_RESET_REQUESTS)
+    for pid in pids:
+        os.kill(pid, signal.SIGTERM)
+    deadline = time.time() + 30
+    while time.time() < deadline and obs_pids(server):
+        await asyncio.sleep(0.2)
+    left = obs_pids(server)
+    await c.close_conn()
+    await asyncio.sleep(1)
+    with open(server.log, errors="replace") as f:
+        log = f.read()
+    check("video-reset:OBS quits on SIGTERM during video resets",
+          bool(pids) and not left and "Number of memory leaks" in log,
+          "still running 30 s after SIGTERM" if left else
+          "no clean shutdown in the log")
+
+
+async def run_video_reset_phase(obs_bin):
+    for title, test in (
+            ("parallel video resets", test_parallel_video_resets),
+            ("quit during video resets", test_quit_during_video_resets)):
+        server = ObsServer(obs_bin, PORT, password=None, profile={})
+        server.start()
+        try:
+            print(f"== {title} ==", flush=True)
+            before = len([r for r in RESULTS if not r[1]])
+            await test(server)
+            if len([r for r in RESULTS if not r[1]]) > before:
+                server.report_failure()
+        except BaseException:
+            server.report_failure()
+            raise
+        finally:
+            try:
+                server.stop()
+            except ProcessLookupError:
+                pass  # OBS (and xvfb-run with it) already exited
+
+
+async def run_video_reset_only(obs_bin):
+    await run_video_reset_phase(obs_bin)
+    failed = [n for n, ok, _ in RESULTS if not ok]
+    print("=" * 60)
+    print(f"checks: {len(RESULTS) - len(failed)}/{len(RESULTS)} passed")
+    for n, _, detail in (r for r in RESULTS if not r[1]):
+        print(f"  - {n}: {detail}")
+    return 1 if failed else 0
+
+
 async def run_profiler_only(obs_bin):
     await run_profiler_phase(obs_bin)
     failed = [n for n, ok, _ in RESULTS if not ok]
@@ -2733,6 +2846,10 @@ async def run_all(obs_bin, skip_obs, skip_auth_phase, test_plugin_dir=None):  # 
         wait_for_port_closed(PORT)
         await run_profiler_phase(obs_bin)
 
+    if not skip_obs:
+        wait_for_port_closed(PORT)
+        await run_video_reset_phase(obs_bin)
+
     total = len(RESULTS)
     passed = sum(1 for _, ok, _ in RESULTS if ok)
     failed = [n for n, ok, _ in RESULTS if not ok]
@@ -2765,7 +2882,7 @@ def main():
                     help="with --no-spawn only: skip the auth-required phase")
     ap.add_argument("--only",
                     choices=["gpu", "shutdown", "scripts", "srt", "tbar",
-                             "profiler", "live"],
+                             "profiler", "live", "video-reset"],
                     help="run one group: gpu = GetStats.gpuAcceleration and the "
                          "startup warning with OpenGL forced onto llvmpipe; "
                          "shutdown = SIGTERM while recording and during a "
@@ -2775,7 +2892,9 @@ def main():
                          "T-Bar API outside Studio Mode (needs "
                          "--test-plugin-dir); profiler = the source "
                          "profiler's vendor requests; live = RecFormat2 and "
-                         "RecQuality changed while OBS runs")
+                         "RecQuality changed while OBS runs; "
+                         "video-reset = parallel SetVideoSettings requests, "
+                         "and SIGTERM while they run")
     ap.add_argument("--test-plugin-dir",
                     default=os.environ.get("TIER4_TEST_PLUGIN_DIR"),
                     help="directory with the test plugins built from "
@@ -2798,6 +2917,8 @@ def main():
         sys.exit(asyncio.run(run_srt_only(args.obs)))
     if args.only == "live":
         sys.exit(asyncio.run(run_live_output_only(args.obs)))
+    if args.only == "video-reset":
+        sys.exit(asyncio.run(run_video_reset_only(args.obs)))
     sys.exit(asyncio.run(
         run_all(args.obs, args.no_spawn, args.skip_auth_phase,
                 args.test_plugin_dir)))
