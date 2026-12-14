@@ -1152,6 +1152,22 @@ static inline bool read_change_file(struct ffmpeg_mux *ffm, uint32_t size, struc
 
 /* ------------------------------------------------------------------------- */
 
+static bool prepare_packet_buffer(AVBufferRef **buffer, uint32_t size)
+{
+	/* AVPacket::size is signed. Check before adding the padding. */
+	if (size > INT_MAX - AV_INPUT_BUFFER_PADDING_SIZE)
+		return false;
+
+	const size_t need = (size_t)size + AV_INPUT_BUFFER_PADDING_SIZE;
+	if (*buffer && av_buffer_is_writable(*buffer) && (*buffer)->size >= need)
+		return true;
+
+	/* A retained keyframe must not set the size of every queued audio packet. */
+	av_buffer_unref(buffer);
+	*buffer = av_buffer_alloc(need);
+	return *buffer != NULL;
+}
+
 int ffmpeg_mux_main(int argc, char *argv[])
 {
 	struct ffm_packet_info info = {0};
@@ -1162,9 +1178,10 @@ int ffmpeg_mux_main(int argc, char *argv[])
 	int ret;
 
 	setvbuf(stderr, NULL, _IONBF, 0);
-	/* Use a 256 KiB stdio buffer for stdin instead of the 4 KiB default to
-	 * cut read(2) syscalls on high-bitrate recording streams (#6574). */
-	setvbuf(stdin, NULL, _IOFBF, 262144);
+	/* With a NULL buffer glibc ignores the requested size. Keep the storage
+	 * alive until stdin closes at process exit. */
+	static char input_buffer[256 * 1024];
+	setvbuf(stdin, input_buffer, _IOFBF, sizeof(input_buffer));
 
 	ret = ffmpeg_mux_init(&ffm, argc, argv);
 	if (ret != FFM_SUCCESS) {
@@ -1178,17 +1195,9 @@ int ffmpeg_mux_main(int argc, char *argv[])
 			continue;
 		}
 
-		size_t need = (size_t)info.size + AV_INPUT_BUFFER_PADDING_SIZE;
-		if (!pkt_buf || !av_buffer_is_writable(pkt_buf) || (size_t)pkt_buf->size < need) {
-			size_t cap = pkt_buf ? (size_t)pkt_buf->size : 0;
-			if (cap < need)
-				cap = need < 65536 ? 65536 : need;
-			av_buffer_unref(&pkt_buf);
-			pkt_buf = av_buffer_alloc(cap);
-			if (!pkt_buf) {
-				fail = true;
-				break;
-			}
+		if (!prepare_packet_buffer(&pkt_buf, info.size)) {
+			fail = true;
+			break;
 		}
 
 		if (safe_read(pkt_buf->data, info.size) == info.size) {

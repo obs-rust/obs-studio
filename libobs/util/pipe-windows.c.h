@@ -130,7 +130,7 @@ os_process_pipe_t *os_process_pipe_create(const char *cmd_line, const char *type
 	if (*type != 'r' && *type != 'w') {
 		return NULL;
 	}
-	if (!create_pipe(&input, &output, DATA_PIPE_BUFFER_BYTES)) {
+	if (!create_pipe(&input, &output, DATA_PIPE_BUFFER_BYTES) && !create_pipe(&input, &output, 0)) {
 		return NULL;
 	}
 

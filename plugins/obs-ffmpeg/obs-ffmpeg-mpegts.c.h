@@ -1296,7 +1296,7 @@ void mpegts_write_packet(struct ffmpeg_output *stream, struct encoder_packet *en
 	/* Allocate a refcounted AVBufferRef once so av_interleaved_write_frame()
 	 * skips av_packet_make_refcounted() and av_packet_free() owns the buffer
 	 * cleanly on abort (#6574). */
-	if (av_new_packet(packet, (int)encpacket->size) < 0) {
+	if (encpacket->size > INT_MAX || av_new_packet(packet, (int)encpacket->size) < 0) {
 		error("Couldn't allocate packet data");
 		goto fail;
 	}

@@ -352,7 +352,7 @@ impl Pipe {
             Some(b'w') => false,
             _ => return None,
         };
-        let (input, output) = create_pipe(DATA_PIPE_BUFFER_BYTES)?;
+        let (input, output) = create_pipe(DATA_PIPE_BUFFER_BYTES).or_else(|| create_pipe(0))?;
         let Some((err_input, err_output)) = create_pipe(0) else {
             close(output);
             close(input);
