@@ -48,6 +48,26 @@ class WorkflowTest(unittest.TestCase):
             self.assertIn(text, producer)
         self.assertNotIn("rust-tests-linux", producer.split("    steps:")[0])
 
+    def test_only_publish_darwin_bundle_on_consumer_events(self):
+        workflow = jobs()
+        producer = workflow["rust-tests-macos-build"]
+        steps = dict(re.findall(r"^      - name: (.+?)\n(.*?)(?=^      - |\Z)", producer, re.M | re.S))
+        events = "github.event_name != 'merge_group' && github.event_name != 'pull_request'"
+        self.assertIn(events, workflow["rust-tests-macos"])
+        for name in ("Pack complete Darwin bundle", "Upload Darwin bundle"):
+            with self.subTest(step=name):
+                self.assertIn(f"        if: {events}\n", steps[name])
+        self.assertIn("ci/macos_test_workspace.py pack", steps["Pack complete Darwin bundle"])
+        self.assertIn("id: bundle\n", steps["Upload Darwin bundle"])
+        self.assertIn("actions/upload-artifact@", steps["Upload Darwin bundle"])
+
+    def test_darwin_build_and_manifest_check_still_run_without_upload(self):
+        producer = jobs()["rust-tests-macos-build"]
+        self.assertIn("if: github.event_name == 'merge_group' || needs.check-event.outputs.deferred != 'true'\n"
+                      "        run: uv run --no-project ci/macos_test_artifact.py build", producer)
+        self.assertIn('Verify Darwin bundle manifest\n        run: test -f "${RUNNER_TEMP}/macos-bundle/manifest.json"',
+                      producer)
+
     def test_both_hosts_use_one_real_checkout_and_restore_it(self):
         workflow = jobs()
         for name in ("rust-tests-macos-build", "rust-tests-macos"):
