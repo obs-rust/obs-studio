@@ -44,6 +44,11 @@ struct xcompcap {
 	bool show_cursor;
 	bool cursor_outside;
 	xcb_xcursor_t *cursor;
+	bool cursor_valid;
+	bool cursor_pending;
+	bool poll_on_draw;
+	unsigned cursor_sequence;
+	xcb_xfixes_get_cursor_image_reply_t *cursor_reply;
 };
 
 static void xcompcap_update(void *data, obs_data_t *settings);
@@ -80,7 +85,7 @@ bool xcomp_window_exists(xcb_connection_t *xconn, xcb_window_t win)
 	xcb_get_window_attributes_cookie_t attr_cookie = xcb_get_window_attributes(xconn, win);
 	xcb_get_window_attributes_reply_t *attr = xcb_get_window_attributes_reply(xconn, attr_cookie, &err);
 
-	bool exists = err == NULL && attr->map_state == XCB_MAP_STATE_VIEWABLE;
+	bool exists = err == NULL && attr && attr->map_state == XCB_MAP_STATE_VIEWABLE;
 	free(err);
 	free(attr);
 	return exists;
@@ -322,8 +327,22 @@ cleanup:
 	return ret;
 }
 
-void xcomp_cleanup_pixmap(Display *xdisp, struct xcompcap *s);
-void xcomp_cleanup_pixmap(Display *xdisp, struct xcompcap *s)
+/* The connection is shared. Retire only this source's request. A settings
+ * update can replace the pixmap while the tick switches locks, so the
+ * completed reply also belongs to the source until it is uploaded. */
+static void xcomp_reset_cursor(struct xcompcap *s)
+{
+	if (s->cursor_pending && xcomp_conn)
+		xcb_discard_reply(xcomp_conn, s->cursor_sequence);
+	s->cursor_pending = false;
+	s->poll_on_draw = false;
+	s->cursor_valid = false;
+	free(s->cursor_reply);
+	s->cursor_reply = NULL;
+	s->cursor_outside = true;
+}
+
+static void xcomp_release_pixmap(Display *xdisp, struct xcompcap *s)
 {
 	if (s->gltex) {
 		gs_texture_destroy(s->gltex);
@@ -334,6 +353,13 @@ void xcomp_cleanup_pixmap(Display *xdisp, struct xcompcap *s)
 		XFreePixmap(xdisp, s->pixmap);
 		s->pixmap = 0;
 	}
+}
+
+void xcomp_cleanup_pixmap(Display *xdisp, struct xcompcap *s);
+void xcomp_cleanup_pixmap(Display *xdisp, struct xcompcap *s)
+{
+	xcomp_reset_cursor(s);
+	xcomp_release_pixmap(xdisp, s);
 }
 
 static int silence_x11_errors(Display *display, XErrorEvent *err)
@@ -398,63 +424,73 @@ struct reg_item {
 static DARRAY(struct reg_item) watcher_registry = {0};
 static pthread_mutex_t watcher_lock = PTHREAD_MUTEX_INITIALIZER;
 
-void watcher_register(xcb_connection_t *xconn, struct xcompcap *s);
-void watcher_register(xcb_connection_t *xconn, struct xcompcap *s)
+// The connection owns one event mask and Composite redirect per window.
+// All registry access, including event delivery, is serialized by watcher_lock.
+static bool watcher_in_use(xcb_window_t win)
 {
-	pthread_mutex_lock(&watcher_lock);
-
-	if (xcomp_window_exists(xconn, s->win)) {
-		// Subscribe to Events
-		uint32_t vals[1] = {StructureNotifyMask | ExposureMask | VisibilityChangeMask};
-		xcb_change_window_attributes(xconn, s->win, XCB_CW_EVENT_MASK, vals);
-		xcb_composite_redirect_window(xconn, s->win, XCB_COMPOSITE_REDIRECT_AUTOMATIC);
-
-		da_push_back(watcher_registry, (&(struct reg_item){s, s->win}));
-	}
-
-	pthread_mutex_unlock(&watcher_lock);
+	for (size_t i = 0; i < watcher_registry.num; i++)
+		if (watcher_registry.array[i].win == win)
+			return true;
+	return false;
 }
 
-void watcher_unregister(xcb_connection_t *xconn, struct xcompcap *s);
-void watcher_unregister(xcb_connection_t *xconn, struct xcompcap *s)
+static void watcher_remove(xcb_connection_t *xconn, size_t index)
 {
-	pthread_mutex_lock(&watcher_lock);
-	size_t idx = DARRAY_INVALID;
-	xcb_window_t win = 0;
-	for (size_t i = 0; i < watcher_registry.num; i++) {
-		struct reg_item *item =
-			(struct reg_item *)darray_item(sizeof(struct reg_item), &watcher_registry.da, i);
-
-		if (item->src == s) {
-			idx = i;
-			win = item->win;
-			break;
-		}
-	}
-	if (idx == DARRAY_INVALID)
-		goto done;
-
-	da_erase(watcher_registry, idx);
-
-	// Check if there are still sources listening for the same window.
-	bool windowInUse = false;
-	for (size_t i = 0; i < watcher_registry.num; i++) {
-		struct reg_item *item =
-			(struct reg_item *)darray_item(sizeof(struct reg_item), &watcher_registry.da, i);
-
-		if (item->win == win) {
-			windowInUse = true;
-			break;
-		}
-	}
-
-	if (!windowInUse && xcomp_window_exists(xconn, s->win)) {
-		// Last source released, stop listening for events.
-		uint32_t vals[1] = {0};
+	xcb_window_t win = watcher_registry.array[index].win;
+	da_erase(watcher_registry, index);
+	if (!watcher_in_use(win)) {
+		uint32_t vals[] = {0};
 		xcb_change_window_attributes(xconn, win, XCB_CW_EVENT_MASK, vals);
+		xcb_composite_unredirect_window(xconn, win, XCB_COMPOSITE_REDIRECT_AUTOMATIC);
 	}
+}
+
+// True only for a continuous subscription. DestroyNotify removes the
+// registration even if the next search returns the same numeric XID.
+static bool watcher_register(xcb_connection_t *xconn, struct xcompcap *s)
+{
+	bool retained = false;
+	pthread_mutex_lock(&watcher_lock);
+	// A settings update or a search already rebuilds the pixmap. Do not
+	// carry a queued rebuild from the previous window into the next tick.
+	s->window_changed = false;
+	for (size_t i = 0; i < watcher_registry.num; i++) {
+		struct reg_item *item = &watcher_registry.array[i];
+		if (item->src != s)
+			continue;
+		if (item->win == s->win) {
+			retained = true;
+			goto done;
+		}
+		watcher_remove(xconn, i);
+		break;
+	}
+
+	if (!s->win)
+		goto done;
+	if (!watcher_in_use(s->win)) {
+		if (!xcomp_window_exists(xconn, s->win))
+			goto done;
+		uint32_t vals[] = {StructureNotifyMask | ExposureMask | VisibilityChangeMask};
+		xcb_change_window_attributes(xconn, s->win, XCB_CW_EVENT_MASK, vals);
+		xcb_composite_redirect_window(xconn, s->win, XCB_COMPOSITE_REDIRECT_AUTOMATIC);
+	}
+	da_push_back(watcher_registry, (&(struct reg_item){s, s->win}));
 
 done:
+	pthread_mutex_unlock(&watcher_lock);
+	return retained;
+}
+
+static void watcher_unregister(xcb_connection_t *xconn, struct xcompcap *s)
+{
+	pthread_mutex_lock(&watcher_lock);
+	for (size_t i = 0; i < watcher_registry.num; i++) {
+		if (watcher_registry.array[i].src == s) {
+			watcher_remove(xconn, i);
+			break;
+		}
+	}
 	pthread_mutex_unlock(&watcher_lock);
 }
 
@@ -497,13 +533,15 @@ void watcher_process(xcb_generic_event_t *ev)
 	};
 
 	if (win != 0) {
-		for (size_t i = 0; i < watcher_registry.num; i++) {
-			struct reg_item *item =
-				(struct reg_item *)darray_item(sizeof(struct reg_item), &watcher_registry.da, i);
+		for (size_t i = watcher_registry.num; i-- > 0;) {
+			struct reg_item *item = &watcher_registry.array[i];
 			if (item->win == win) {
 				if (changed)
 					item->src->window_changed = true;
 				xcomp_presence_event(&item->src->presence, presence);
+				// The server dropped the subscription. A reused XID needs a fresh one.
+				if (presence == XCOMP_PRESENCE_DESTROYED)
+					da_erase(watcher_registry, i);
 			}
 		}
 	}
@@ -604,12 +642,63 @@ static void xcompcap_destroy(void *data)
 	bfree(s);
 }
 
+/* A failed reply also completes the request. Keep the latest usable
+ * sample if both the previous and current requests finish this tick. */
+static void xcomp_poll_cursor(struct xcompcap *s)
+{
+	void *reply = NULL;
+	if (!s->cursor_pending || !xcb_poll_for_reply(xcomp_conn, s->cursor_sequence, &reply, NULL))
+		return;
+
+	s->cursor_pending = false;
+	if (reply) {
+		free(s->cursor_reply);
+		s->cursor_reply = reply;
+	}
+}
+
+static void xcomp_request_cursor(struct xcompcap *s)
+{
+	if (!s->show_cursor || !xcompcap_get_width(s) || !xcompcap_get_height(s)) {
+		xcomp_reset_cursor(s);
+		return;
+	}
+
+	xcomp_poll_cursor(s);
+	if (s->cursor_pending)
+		return;
+
+	s->cursor_sequence = xcb_xfixes_get_cursor_image_unchecked(xcomp_conn).sequence;
+	s->cursor_pending = true;
+	if (xcb_flush(xcomp_conn) <= 0) {
+		xcb_discard_reply(xcomp_conn, s->cursor_sequence);
+		s->cursor_pending = false;
+	}
+}
+
+static void xcomp_apply_cursor(struct xcompcap *s)
+{
+	if (s->cursor_reply) {
+		xcb_xcursor_update_reply(s->cursor, s->cursor_reply);
+		free(s->cursor_reply);
+		s->cursor_reply = NULL;
+		s->cursor_valid = true;
+	}
+
+	s->cursor_outside = !s->cursor_valid || s->cursor->x < 0 || s->cursor->y < 0 ||
+			    s->cursor->x > (int)xcompcap_get_width(s) || s->cursor->y > (int)xcompcap_get_height(s);
+}
+
 static void xcompcap_video_tick(void *data, float seconds)
 {
 	struct xcompcap *s = (struct xcompcap *)data;
 
-	if (!obs_source_showing(s->source))
+	if (!obs_source_showing(s->source)) {
+		pthread_mutex_lock(&s->lock);
+		xcomp_reset_cursor(s);
+		pthread_mutex_unlock(&s->lock);
 		return;
+	}
 
 	// Whether the window is viewable comes from the X events the watcher
 	// receives (Map/Unmap/DestroyNotify), not a blocking round trip per
@@ -618,6 +707,10 @@ static void xcompcap_video_tick(void *data, float seconds)
 	// in. A real check still runs after window_changed and at most once a
 	// second in case an event was missed, outside the graphics context.
 	pthread_mutex_lock(&s->lock);
+	// Give the new request a chance to finish during event processing.
+	s->poll_on_draw = false;
+	if (!s->presence.known || s->presence.viewable)
+		xcomp_request_cursor(s);
 	xcb_generic_event_t *event;
 	while ((event = xcb_poll_for_event(xcomp_conn))) {
 		watcher_process(event);
@@ -628,10 +721,30 @@ static void xcompcap_video_tick(void *data, float seconds)
 	if (xcomp_presence_check_due(&s->presence, (double)seconds))
 		xcomp_presence_set(&s->presence, xcomp_window_exists(xcomp_conn, s->win));
 	bool window_viewable = s->presence.viewable;
+	bool forced = s->window_changed;
+	bool search = xcomp_search_due(&s->search, (double)seconds, !window_viewable || !s->gltex, forced);
+	if (window_viewable)
+		xcomp_poll_cursor(s);
+	else
+		xcomp_reset_cursor(s);
+	bool unhook = s->window_hooked && !window_viewable;
+	bool idle = !search && !unhook && !s->cursor_reply;
+	if (idle)
+		s->poll_on_draw = s->cursor_pending;
 	pthread_mutex_unlock(&s->lock);
+	if (idle)
+		return;
 
 	obs_enter_graphics();
 	pthread_mutex_lock(&s->lock);
+
+	// A settings update between the locks already replaced the pixmap
+	// and invalidated the presence snapshot. Recheck it on the next tick.
+	if (!s->presence.known) {
+		pthread_mutex_unlock(&s->lock);
+		obs_leave_graphics();
+		return;
+	}
 
 	// Send an unhooked signal if the window isn't found anymore
 	if (s->window_hooked && !window_viewable) {
@@ -648,15 +761,12 @@ static void xcompcap_video_tick(void *data, float seconds)
 	// reconfigured. A window that stays unmapped (minimized, other
 	// workspace) is searched less and less often (#1357); a MapNotify on it
 	// sets window_changed through the watcher.
-	bool window_lost = !window_viewable || !s->gltex;
-	bool forced = s->window_changed;
-	if (xcomp_search_due(&s->search, (double)seconds, window_lost, forced)) {
+	if (search) {
 		s->window_changed = false;
 		xcb_window_t found = xcomp_find_window(xcomp_conn, disp, s->windowName);
 		bool viewable = xcomp_window_exists(xcomp_conn, found);
 
 		if (xcomp_search_needs_rebuild(s->win, found, viewable, forced)) {
-			watcher_unregister(xcomp_conn, s);
 			s->win = found;
 
 			// Send a hooked signal if a new window has been found
@@ -676,13 +786,26 @@ static void xcompcap_video_tick(void *data, float seconds)
 				calldata_free(&signal_data);
 			}
 
-			watcher_register(xcomp_conn, s);
-			xcomp_cleanup_pixmap(disp, s);
+			bool retained = watcher_register(xcomp_conn, s);
+			int old_x = s->cursor->x_org;
+			int old_y = s->cursor->y_org;
+			xcomp_release_pixmap(disp, s);
 			// Avoid excessive logging. We expect this to fail while windows are
 			// minimized or on offscreen workspaces or already captured on NVIDIA.
 			xcomp_create_pixmap(xcomp_conn, s, LOG_DEBUG);
 			xcb_xcursor_offset_win(xcomp_conn, s->cursor, s->win);
 			xcb_xcursor_offset(s->cursor, s->cursor->x_org + s->crop_left, s->cursor->y_org + s->crop_top);
+			if (!retained || !viewable || !xcompcap_get_width(s) || !xcompcap_get_height(s)) {
+				xcomp_reset_cursor(s);
+			} else if (s->cursor_valid && !s->cursor_reply) {
+				// The sampled root position and hotspot are unchanged.
+				int dx = old_x - s->cursor->x_org;
+				int dy = old_y - s->cursor->y_org;
+				s->cursor->x += dx;
+				s->cursor->y += dy;
+				s->cursor->x_render += (float)dx;
+				s->cursor->y_render += (float)dy;
+			}
 		}
 
 		if (found == s->win)
@@ -690,20 +813,9 @@ static void xcompcap_video_tick(void *data, float seconds)
 		xcomp_search_done(&s->search, s->gltex != NULL, forced);
 	}
 
-	if (!s->gltex)
-		goto done;
+	xcomp_apply_cursor(s);
+	s->poll_on_draw = s->cursor_pending;
 
-	if (xcompcap_get_height(s) == 0 || xcompcap_get_width(s) == 0)
-		goto done;
-
-	if (s->show_cursor) {
-		xcb_xcursor_update(xcomp_conn, s->cursor);
-
-		s->cursor_outside = s->cursor->x < 0 || s->cursor->y < 0 || s->cursor->x > (int)xcompcap_get_width(s) ||
-				    s->cursor->y > (int)xcompcap_get_height(s);
-	}
-
-done:
 	pthread_mutex_unlock(&s->lock);
 	obs_leave_graphics();
 }
@@ -728,6 +840,14 @@ static void xcompcap_video_render(void *data, gs_effect_t *effect)
 	while (gs_effect_loop(effect, "Draw")) {
 		gs_draw_sprite_subregion(s->gltex, 0, (uint32_t)s->crop_left, (uint32_t)s->crop_top,
 					 xcompcap_get_width(s), xcompcap_get_height(s));
+	}
+
+	// Only the first draw may pick up a late reply. Other displays and
+	// outputs must see the same sample, even if this poll missed.
+	if (s->poll_on_draw) {
+		s->poll_on_draw = false;
+		xcomp_poll_cursor(s);
+		xcomp_apply_cursor(s);
 	}
 
 	if (s->gltex && s->show_cursor && !s->cursor_outside) {

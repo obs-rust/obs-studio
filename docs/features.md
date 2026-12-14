@@ -1250,6 +1250,11 @@ area.
 
 - **deliver video after a callback disconnects.** A video callback that disconnects itself no longer causes the next subscriber to miss a frame. *All*, 2026-10-20. Issue [#1535](https://github.com/obs-rust/obs-studio/issues/1535), PR [#1539](https://github.com/obs-rust/obs-studio/pull/1539).
 
+- XComposite window capture keeps the last cursor visible while waiting for
+  X11, so a slow cursor reply no longer holds the graphics lock. The cursor
+  may trail by one frame or more. *Linux*, 2026-12-13. Issue
+  [#6567](https://github.com/obs-rust/obs-studio/issues/6567), PR
+  [#6750](https://github.com/obs-rust/obs-studio/pull/6750).
 - An XComposite window capture no longer asks the X server whether its
   window exists once or twice per frame while holding the graphics
   context; it keeps the window's state from X events (map, unmap,

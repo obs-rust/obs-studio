@@ -1,0 +1,45 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_linux_capture_xcomposite_cursor": {
+      "sources": [
+        "test/cmocka/test_linux_capture_xcomposite_cursor.c",
+        "plugins/linux-capture/xcursor-xcb.c.h",
+        "plugins/linux-capture/xhelpers.c.h"
+      ],
+      "libraries": [
+        "OBS::libobs",
+        "OBS::glad",
+        "X11::X11",
+        "X11::XCB",
+        "XCB::XCB",
+        "XCB::XFIXES",
+        "XCB::RANDR",
+        "XCB::SHM",
+        "XCB::XINERAMA",
+        "XCB::COMPOSITE",
+        "OBS::native-test-cmocka"
+      ],
+      "includes": [
+        ".",
+        "plugins/linux-capture"
+      ],
+      "requires": {
+        "all": [
+          "OS_LINUX",
+          "HAVE_LINUX_CAPTURE"
+        ]
+      },
+      "watch_inputs": [
+        "plugins/linux-capture/build/linux-capture-nix.pch.h",
+        "plugins/linux-capture/xcomposite-input.c.h"
+      ]
+    }
+  },
+  "tests": {
+    "test_linux_capture_xcomposite_cursor": {
+      "target": "test_linux_capture_xcomposite_cursor",
+      "timeout_seconds": 10
+    }
+  }
+}
