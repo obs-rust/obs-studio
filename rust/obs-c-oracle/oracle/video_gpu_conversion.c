@@ -12,8 +12,8 @@
 
 #include "libobs/obs-video-gpu-conversion-fields.c.h"
 
-/* graphics.c stays C: cargo tests have no device, so a staging surface is
- * never made. */
+/* gs_stagesurface_create() stays C: cargo tests have no device, so a staging
+ * surface is never made. Its destroy is Rust now. */
 gs_stagesurf_t *gs_stagesurface_create(uint32_t width, uint32_t height, enum gs_color_format color_format);
 gs_stagesurf_t *gs_stagesurface_create(uint32_t width, uint32_t height, enum gs_color_format color_format)
 {
@@ -21,12 +21,6 @@ gs_stagesurf_t *gs_stagesurface_create(uint32_t width, uint32_t height, enum gs_
 	UNUSED_PARAMETER(height);
 	UNUSED_PARAMETER(color_format);
 	return NULL;
-}
-
-void gs_stagesurface_destroy(gs_stagesurf_t *stagesurf);
-void gs_stagesurface_destroy(gs_stagesurf_t *stagesurf)
-{
-	UNUSED_PARAMETER(stagesurf);
 }
 
 /* Windows adds the encode staging in obs-windows.c.h. */

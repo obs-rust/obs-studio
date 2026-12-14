@@ -13,8 +13,8 @@ impl obs_graphics::resource_destroy::Host for Fake {
         self.present
     }
 
-    fn no_context(&mut self, function: &str) {
-        self.events.push(format!("log {function}"));
+    fn no_context(&mut self, kind: Kind) {
+        self.events.push(format!("log {}", kind.function()));
     }
 
     fn memory_destroyed(&mut self, resource: NonNull<c_void>) {
