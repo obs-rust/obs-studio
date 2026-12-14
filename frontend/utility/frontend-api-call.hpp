@@ -4,6 +4,7 @@
 #include <QObject>
 #include <QThread>
 
+#include <chrono>
 #include <utility>
 
 /* How OBSStudioAPI runs a frontend API call that changes state the caller
@@ -24,4 +25,11 @@ template<typename Fn> void RunFrontendApiCall(QObject *ui, Fn &&fn, bool must_no
 	}
 
 	QMetaObject::invokeMethod(ui, std::forward<Fn>(fn), type);
+}
+
+/* Stub: waits without a limit. */
+template<typename Fn> bool RunFrontendApiCallFor(QObject *ui, Fn &&fn, bool must_not_wait, std::chrono::milliseconds)
+{
+	RunFrontendApiCall(ui, std::forward<Fn>(fn), must_not_wait);
+	return true;
 }

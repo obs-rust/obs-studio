@@ -160,6 +160,94 @@ static void test_libobs_thread_does_not_wait(void **state)
 	assert_true(profiles.contains("test"));
 }
 
+/* SetVideoSettings (#6495): the reset has run when the call returns. */
+static void test_limited_call_waits_for_the_ui_thread(void **state)
+{
+	(void)state;
+	profiles = {"Untitled"};
+	std::atomic<bool> done{false};
+	bool listed = false;
+	bool ran = false;
+
+	std::thread request([&]() {
+		ran = RunFrontendApiCallFor(ui, []() { profiles.append("test"); }, false, std::chrono::seconds(30));
+		listed = profiles.contains("test");
+		done = true;
+	});
+	bool returned = settle_then_pump(done, 200, 5000);
+	request.join();
+
+	assert_true(returned);
+	assert_true(ran);
+	assert_true(listed);
+}
+
+/* obs-websocket's Stop() makes the UI thread wait for the request threads
+ * (#1344): a request that waits for the UI thread must let go, and its call
+ * runs when the UI thread is free again. */
+static void test_limited_call_lets_go_of_a_blocked_ui_thread(void **state)
+{
+	(void)state;
+	profiles = {"Untitled"};
+	std::atomic<bool> done{false};
+	bool ran = true;
+
+	std::thread request([&]() {
+		ran = RunFrontendApiCallFor(
+			ui, []() { profiles.append("test"); }, false, std::chrono::milliseconds(100));
+		done = true;
+	});
+
+	QElapsedTimer timer;
+	timer.start();
+	while (!done.load() && timer.elapsed() < 5000) {
+		std::this_thread::sleep_for(std::chrono::milliseconds(5));
+	}
+	bool returned = done.load();
+	/* let a blocked caller go before joining, so a failure does not hang */
+	pump_until(done, 5000);
+	request.join();
+	QCoreApplication::processEvents();
+
+	if (!returned) {
+		fprintf(stderr, "the request still waits for a UI thread that waits for the request\n");
+	}
+	assert_true(returned);
+	assert_false(ran);
+	assert_true(profiles.contains("test"));
+}
+
+/* The main window goes away with the call still queued: the caller returns
+ * at once, not after the limit, and the call never runs. */
+static void test_limited_call_ends_with_the_window(void **state)
+{
+	(void)state;
+	profiles = {"Untitled"};
+	std::atomic<bool> done{false};
+	bool ran = true;
+	QObject *window = new QObject;
+	std::atomic<bool> calling{false};
+
+	std::thread request([&]() {
+		calling = true;
+		ran = RunFrontendApiCallFor(window, []() { profiles.append("test"); }, false, std::chrono::seconds(30));
+		done = true;
+	});
+	/* The delete must not overtake the call: wait for the thread to be at
+	 * it, then give it time to queue it. */
+	while (!calling.load()) {
+		std::this_thread::sleep_for(std::chrono::milliseconds(1));
+	}
+	std::this_thread::sleep_for(std::chrono::milliseconds(200));
+	delete window;
+	bool returned = settle_then_pump(done, 5000, 0);
+	request.join();
+
+	assert_true(returned);
+	assert_false(ran);
+	assert_false(profiles.contains("test"));
+}
+
 int main(int argc, char **argv)
 {
 	QCoreApplication app(argc, argv);
@@ -171,6 +259,9 @@ int main(int argc, char **argv)
 		cmocka_unit_test(test_other_thread_sees_removed_profile),
 		cmocka_unit_test(test_ui_thread_runs_at_once),
 		cmocka_unit_test(test_libobs_thread_does_not_wait),
+		cmocka_unit_test(test_limited_call_waits_for_the_ui_thread),
+		cmocka_unit_test(test_limited_call_lets_go_of_a_blocked_ui_thread),
+		cmocka_unit_test(test_limited_call_ends_with_the_window),
 	};
 
 	return cmocka_run_group_tests_name("frontend_api_call", tests, NULL, NULL);

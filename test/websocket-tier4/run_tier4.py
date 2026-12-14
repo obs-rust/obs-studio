@@ -2598,9 +2598,18 @@ async def test_quit_during_video_resets(server):
     await send_video_resets(c, VIDEO_RESET_REQUESTS)
     for pid in pids:
         os.kill(pid, signal.SIGTERM)
+    # Keep the requests coming until the server goes away, so that some are
+    # under way at every step of the shutdown.
     deadline = time.time() + 30
+    sent = VIDEO_RESET_REQUESTS
     while time.time() < deadline and obs_pids(server):
-        await asyncio.sleep(0.2)
+        try:
+            await send_video_resets(c, 8)
+            sent += 8
+            await asyncio.sleep(0.002)
+        except websockets.ConnectionClosed:
+            await asyncio.sleep(0.2)
+    print(f"  {sent} requests sent", flush=True)
     left = obs_pids(server)
     await c.close_conn()
     await asyncio.sleep(1)
@@ -2610,6 +2619,11 @@ async def test_quit_during_video_resets(server):
           bool(pids) and not left and "Number of memory leaks" in log,
           "still running 30 s after SIGTERM" if left else
           "no clean shutdown in the log")
+    # obs_frontend_reset_video() gives up on a blocked UI thread after 10 s:
+    # that ends a wait cycle, so a cycle shows only as its warning.
+    check("video-reset:no request gave up on the UI thread",
+          "not waiting longer" not in log,
+          "a request waited for the UI thread until its limit")
 
 
 async def run_video_reset_phase(obs_bin):
