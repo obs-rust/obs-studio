@@ -129,8 +129,27 @@ static inline bool can_reuse_mix_texture(const struct obs_core_video_mix *mix, s
 }
 
 static const char *render_main_texture_name = "render_main_texture";
-static inline void render_main_texture(struct obs_core_video_mix *video)
+static inline gs_texture_t *render_main_texture(struct obs_core_video_mix *video)
 {
+	/* Encoder-only mixes have no canvas readers. Borrow only for this output_frame:
+	 * mixes_mutex keeps the earlier mix alive, callbacks need their own target,
+	 * and matching texture formats preserve staging and conversion parity. */
+	size_t reuse_idx;
+	if (video->encoder_only_mix && can_reuse_mix_texture(video, &reuse_idx)) {
+		gs_texture_t *const reused = obs->video.mixes.array[reuse_idx]->render_texture;
+		if (reused && video->render_texture &&
+		    gs_texture_get_color_format(reused) == gs_texture_get_color_format(video->render_texture)) {
+			pthread_mutex_lock(&obs->data.draw_callbacks_mutex);
+			const bool have_callbacks = obs->data.draw_callbacks.num || obs->data.rendered_callbacks.num;
+			pthread_mutex_unlock(&obs->data.draw_callbacks_mutex);
+			if (!have_callbacks) {
+				/* Do not advertise the untouched owned texture to later mixes. */
+				os_atomic_store_bool(&video->texture_rendered, false);
+				return reused;
+			}
+		}
+	}
+
 	uint32_t base_width = video->ovi.base_width;
 	uint32_t base_height = video->ovi.base_height;
 
@@ -155,7 +174,6 @@ static inline void render_main_texture(struct obs_core_video_mix *video)
 	pthread_mutex_unlock(&obs->data.draw_callbacks_mutex);
 
 	/* In some cases we can reuse a previous mix's texture and save re-rendering everything */
-	size_t reuse_idx;
 	if (can_reuse_mix_texture(video, &reuse_idx))
 		draw_mix_texture(reuse_idx);
 	else
@@ -174,6 +192,7 @@ static inline void render_main_texture(struct obs_core_video_mix *video)
 
 	GS_DEBUG_MARKER_END();
 	profile_end(render_main_texture_name);
+	return video->render_texture;
 }
 
 /* The scale types obs-video-copy-plan.h copies. */
@@ -212,10 +231,9 @@ static inline gs_effect_t *get_scale_effect(struct obs_core_video_mix *mix, uint
 }
 
 static const char *render_output_texture_name = "render_output_texture";
-static inline gs_texture_t *render_output_texture(struct obs_core_video_mix *mix)
+static inline gs_texture_t *render_output_texture(struct obs_core_video_mix *mix, gs_texture_t *texture)
 {
 	struct obs_video_info *const ovi = &mix->ovi;
-	gs_texture_t *texture = mix->render_texture;
 	gs_texture_t *target = mix->output_texture;
 	const uint32_t width = gs_texture_get_width(target);
 	const uint32_t height = gs_texture_get_height(target);
@@ -455,14 +473,14 @@ static inline void render_video(struct obs_core_video_mix *video, bool raw_activ
 	gs_enable_depth_test(false);
 	gs_set_cull_mode(GS_NEITHER);
 
-	render_main_texture(video);
+	gs_texture_t *const main_texture = render_main_texture(video);
 
 	const struct obs_video_step_render_targets targets = obs_video_step_render_targets(raw_active, gpu_active);
 	if (targets.outputs) {
 		gs_texture_t *const *convert_textures = video->convert_textures;
 		gs_stagesurf_t *const *copy_surfaces = video->copy_surfaces[cur_texture];
 		size_t channel_count = NUM_CHANNELS;
-		gs_texture_t *output_texture = render_output_texture(video);
+		gs_texture_t *output_texture = render_output_texture(video, main_texture);
 
 		if (targets.encode) {
 			convert_textures = video->convert_textures_encode;
