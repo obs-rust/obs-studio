@@ -128,7 +128,7 @@
 #include "libobs/obs-output-signal-stop-fields.c.h"
 #include "libobs/obs-output-size-getters-fields.c.h"
 #include "libobs/obs-output-start-entry-fields.c.h"
-#include "libobs/obs-output-start-stop-encoders.c.h"
+#include "libobs/obs-output-start-stop-encoders-fields.c.h"
 #include "libobs/obs-output-start-stop-raw-audio-fields.c.h"
 #include "libobs/obs-output-starting-queries-fields.c.h"
 #include "libobs/obs-output-stop-entry-fields.c.h"
