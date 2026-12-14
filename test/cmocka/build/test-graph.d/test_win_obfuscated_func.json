@@ -1,0 +1,24 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_win_obfuscated_func": {
+      "sources": [
+        "test/cmocka/test_win_obfuscated_func.c"
+      ],
+      "libraries": [
+        "OBS::libobs",
+        "OBS::native-test-cmocka"
+      ],
+      "requires": "OS_WINDOWS"
+    }
+  },
+  "tests": {
+    "test_win_obfuscated_func": {
+      "target": "test_win_obfuscated_func",
+      "command": [
+        "${target}"
+      ],
+      "timeout_seconds": 60
+    }
+  }
+}
