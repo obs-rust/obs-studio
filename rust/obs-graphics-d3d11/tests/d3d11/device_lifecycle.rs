@@ -10,10 +10,16 @@
 //! pairing, and a destroy that frees what create allocated - and tolerates
 //! both outcomes. The failure test is machine-independent: an adapter index no
 //! machine has always fails.
+//!
+//! On a host that cannot create a DXGI factory at all (Wine without a display
+//! or Vulkan driver, as in CI's `Rust Tests (windows, wine)` lane) the outcome
+//! is fixed: C's `gs_device::InitFactory` throws `UnsupportedHWError`, so
+//! `device_create` returns `GS_ERROR_NOT_SUPPORTED` with `*p_device` NULL. The
+//! success test probes for a factory (`super::dxgi_probe`) and pins that.
 
 use std::ffi::{c_int, c_void};
 
-use super::{dll, isolated};
+use super::{dll, dxgi_probe, isolated};
 
 /// The `GS_*` error codes of `libobs/graphics/graphics.h:475-478`.
 const GS_SUCCESS: c_int = 0;
@@ -51,6 +57,14 @@ fn device_create_and_destroy_are_safe() {
             matches!(code, GS_SUCCESS | GS_ERROR_FAIL | GS_ERROR_NOT_SUPPORTED),
             "device_create returned unexpected code {code}"
         );
+        if !dxgi_probe::factory_exists() {
+            // C: InitFactory throws UnsupportedHWError before any adapter
+            // is touched.
+            assert_eq!(
+                code, GS_ERROR_NOT_SUPPORTED,
+                "with no DXGI factory C's device_create reports GS_ERROR_NOT_SUPPORTED"
+            );
+        }
 
         if code == GS_SUCCESS {
             // A success must hand back a device the destroy path can free.
