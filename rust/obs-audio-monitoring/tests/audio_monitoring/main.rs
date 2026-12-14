@@ -14,6 +14,7 @@ mod monitoring_mix;
 mod null_monitoring;
 mod null_monitoring_parity;
 mod pulse_backlog;
+mod pulse_context;
 mod pulse_flags;
 mod pulse_format;
 mod pulse_format_parity;
