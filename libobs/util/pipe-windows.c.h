@@ -135,7 +135,7 @@ os_process_pipe_t *os_process_pipe_create(const char *cmd_line, const char *type
 	}
 
 	if (!create_pipe(&err_input, &err_output, 0)) {
-		return NULL;
+		goto error_data;
 	}
 
 	read_pipe = *type == 'r';
@@ -167,6 +167,9 @@ os_process_pipe_t *os_process_pipe_create(const char *cmd_line, const char *type
 	return pp;
 
 error:
+	CloseHandle(err_output);
+	CloseHandle(err_input);
+error_data:
 	CloseHandle(output);
 	CloseHandle(input);
 	return NULL;
