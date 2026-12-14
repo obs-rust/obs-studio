@@ -147,6 +147,7 @@ mod output_congestion;
 mod output_congestion_parity;
 mod output_dup_last_error;
 mod output_dup_last_error_parity;
+mod output_encoded_callback;
 mod output_flags;
 mod output_flags_parity;
 mod output_get_last_error;
