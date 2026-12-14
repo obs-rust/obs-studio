@@ -28,6 +28,17 @@ def condition(job: str) -> str:
 
 
 class WorkflowTest(unittest.TestCase):
+    def test_only_the_queue_overlap_moves_windows_link_checks_into_wine(self):
+        link = job_block(BUILD, "cmocka-link")
+        wine = job_block(BUILD, "rust-tier2-windows-wine")
+        self.assertEqual(condition("cmocka-link").replace("outputs.cmocka_link", "outputs.windows"),
+                         condition("rust-tier2-windows-wine"))
+        queue = "github.event_name == 'merge_group' && needs.check-event.outputs."
+        self.assertIn("exclude: ${{ fromJSON(" + queue + """windows == 'true' && '[{"alias":"win-x64"}]' || '[]') }}""", link)
+        self.assertIn("--all-tests ${{ " + queue + "cmocka_link == 'true' && '--include-link-checks' || '' }}", wine)
+        self.assertLess(wine.index("--include-link-checks"), wine.index("run: uv run --no-project ci/tier2_wine.py"))
+        self.assertNotIn("continue-on-error", wine)
+
     def test_wine_job_runs_on_prs_and_the_queue_and_runs_the_script(self):
         block = job_block(BUILD, "rust-tier2-windows-wine")
         self.assertTrue(block)
@@ -52,6 +63,19 @@ class ScopeTest(unittest.TestCase):
         for path in ("ci/tier2_wine.py", "ci/cmocka_link_check.py"):
             with self.subTest(path=path):
                 self.assertTrue(scope([path], event="pull_request", ref="1/merge").windows)
+
+
+class WinePlanTest(unittest.TestCase):
+    def test_empty_and_quarantine_only_plans_fail(self):
+        held = next(iter(tier2_wine.QUARANTINE))
+        for tests in ([], [{"name": held}]):
+            with self.subTest(tests=tests), mock.patch.object(tier2_wine, "parse_args") as args, \
+                    mock.patch.object(tier2_wine, "runnable_tests", return_value=tests), \
+                    mock.patch.object(tier2_wine, "start_wine"), mock.patch.object(tier2_wine, "wineserver"), \
+                    mock.patch.object(tier2_wine, "run_all", return_value=([], [])) as run:
+                args.return_value.include_quarantined = False
+                self.assertEqual(tier2_wine.main(), 1)
+                run.assert_not_called()
 
 
 class SlowTestTest(unittest.TestCase):
