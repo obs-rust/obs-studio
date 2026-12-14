@@ -55,6 +55,20 @@ pub trait EncodedCallbackFields {
 }
 
 /// `default_encoded_callback(output, packet, packet_time)`.
-pub fn encoded_callback<F: EncodedCallbackFields + ?Sized>(_output: &mut F) {
-    todo!("#6740")
+pub fn encoded_callback<F: EncodedCallbackFields + ?Sized>(output: &mut F) {
+    if output.data_active() {
+        output.set_track_index();
+        output.mark_delivered();
+        let profiler_start = output.profiler_begin();
+        output.encoded_packet();
+        output.profiler_end(profiler_start);
+
+        if output.is_video() {
+            output.count_frame();
+        }
+    }
+
+    if output.delay_active() {
+        output.release_packet();
+    }
 }
