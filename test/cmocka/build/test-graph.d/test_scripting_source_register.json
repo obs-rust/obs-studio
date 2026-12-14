@@ -1,0 +1,29 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_scripting_source_register": {
+      "sources": [
+        "test/cmocka/test_scripting_source_register.c"
+      ],
+      "libraries": [
+        "OBS::libobs",
+        "OBS::native-test-cmocka"
+      ],
+      "includes": [
+        "shared/obs-scripting"
+      ],
+      "watch_inputs": [
+        "shared/obs-scripting/obs-scripting-source-register.h"
+      ],
+      "sanitizers": "address"
+    }
+  },
+  "tests": {
+    "test_scripting_source_register": {
+      "target": "test_scripting_source_register",
+      "command": [
+        "${target}"
+      ]
+    }
+  }
+}

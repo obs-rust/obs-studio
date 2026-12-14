@@ -8,6 +8,7 @@
 /* obs-scripting-lua-source.c */
 #include "shared/obs-scripting/obs-scripting-lua.h"
 #include "shared/obs-scripting/cstrcache.h"
+#include "shared/obs-scripting/obs-scripting-source-register.h"
 
 #include <obs-module.h>
 #include <util/platform.h>
