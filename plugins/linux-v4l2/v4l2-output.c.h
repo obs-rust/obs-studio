@@ -27,6 +27,30 @@ struct vcam_sync {
 	uint64_t audio_end;
 };
 
+/* Dedicated latest-frame double-buffered writer (#6565): keeps blocking
+ * write(vcam->device, ...) off OBS's video (virtual_video) and audio
+ * (virtual_audio -> vcam_sync_flush) callbacks. Producers overwrite
+ * pending_buf in place (O(1) memory, zero unbounded queue growth) and signal
+ * the writer thread; the writer swaps pending_buf and write_buf under mutex
+ * and executes write() holding no locks. */
+struct vcam_writer {
+	pthread_t thread;
+	pthread_mutex_t mutex;
+	pthread_cond_t cond;
+	bool mutex_init;
+	bool cond_init;
+	bool running;
+	bool stop;
+	bool has_pending;
+	int device;
+	uint32_t buf_size;
+	uint8_t *buf[2];
+	uint8_t *pending_buf;
+	uint8_t *write_buf;
+	uint64_t pending_ts;
+	uint64_t pending_enqueued_ns;
+};
+
 /* The OBS Audio node when PipeWire runs (#4119); defined below. */
 struct vmic_pw;
 
@@ -41,6 +65,7 @@ struct virtualcam_data {
 	uint32_t height;
 	uint8_t *pack;
 	bool use_caps_workaround;
+	struct vcam_writer writer;
 
 	/* OBS Virtual Microphone (#3011): the FIFO of a module-pipe-source. */
 	int mic_fifo;
@@ -76,6 +101,8 @@ struct virtualcam_data {
 };
 
 static void vmic_stop(struct virtualcam_data *vcam);
+static bool vcam_writer_start(struct virtualcam_data *vcam);
+static void vcam_writer_stop(struct virtualcam_data *vcam);
 
 /* OBS Virtual Microphone (obs-rust/obs-studio#3011): while the Virtual Camera
  * runs, OBS's audio mix goes to a PulseAudio/PipeWire module-pipe-source, so
@@ -381,9 +408,14 @@ static void virtualcam_destroy(void *data)
 {
 	struct virtualcam_data *vcam = (struct virtualcam_data *)data;
 
+	vcam_writer_stop(vcam);
 	if (vcam->device >= 0)
 		close(vcam->device);
 	vmic_stop(vcam);
+	if (vcam->writer.cond_init)
+		pthread_cond_destroy(&vcam->writer.cond);
+	if (vcam->writer.mutex_init)
+		pthread_mutex_destroy(&vcam->writer.mutex);
 	pthread_mutex_destroy(&vcam->sync.mutex);
 	bfree(vcam->pack);
 	bfree(vcam->audio_backend);
@@ -1341,10 +1373,15 @@ static void *virtualcam_create(obs_data_t *settings, obs_output_t *output)
 	vcam->output = output;
 	vcam->stats_generation = os_gettime_ns();
 	vcam->device = -1;
+	vcam->writer.device = -1;
 	vcam->mic_fifo = -1;
 	vcam->mic_drain = -1;
 	vcam->mic_lock = -1;
 	pthread_mutex_init(&vcam->sync.mutex, NULL);
+	pthread_mutex_init(&vcam->writer.mutex, NULL);
+	vcam->writer.mutex_init = true;
+	pthread_cond_init(&vcam->writer.cond, NULL);
+	vcam->writer.cond_init = true;
 	vmic_read_settings(vcam, settings);
 
 	/* The frontend asks after start whether the microphone runs, to tell
@@ -1398,7 +1435,7 @@ static bool try_connect(void *data, const char *device)
 	if (ioctl(vcam->device, VIDIOC_G_FMT, &format) < 0)
 		goto fail_close_device;
 
-	struct obs_video_info ovi;
+	struct obs_video_info ovi = {0};
 	obs_get_video_info(&ovi);
 
 	memset(&parm, 0, sizeof(parm));
@@ -1459,6 +1496,13 @@ static bool try_connect(void *data, const char *device)
 
 	if (vcam->use_caps_workaround && ioctl(vcam->device, VIDIOC_STREAMON, &format.type) < 0) {
 		blog(LOG_ERROR, "Failed to start streaming on '%s' (%s)", device, strerror(errno));
+		goto fail_close_device;
+	}
+
+	if (!vcam_writer_start(vcam)) {
+		blog(LOG_ERROR, "Failed to start virtual camera writer thread on '%s'", device);
+		if (vcam->use_caps_workaround)
+			ioctl(vcam->device, VIDIOC_STREAMOFF, &format.type);
 		goto fail_close_device;
 	}
 
@@ -1540,14 +1584,19 @@ static void virtualcam_stop(void *data, uint64_t ts)
 	struct virtualcam_data *vcam = (struct virtualcam_data *)data;
 	obs_output_end_data_capture(vcam->output);
 
-	uint32_t buf_type = V4L2_BUF_TYPE_VIDEO_OUTPUT;
+	vcam_writer_stop(vcam);
 
-	if (vcam->use_caps_workaround && ioctl(vcam->device, VIDIOC_STREAMOFF, &buf_type) < 0) {
-		blog(LOG_WARNING, "Failed to stop streaming on video device %d (%s)", vcam->device, strerror(errno));
+	if (vcam->device >= 0) {
+		uint32_t buf_type = V4L2_BUF_TYPE_VIDEO_OUTPUT;
+
+		if (vcam->use_caps_workaround && ioctl(vcam->device, VIDIOC_STREAMOFF, &buf_type) < 0) {
+			blog(LOG_WARNING, "Failed to stop streaming on video device %d (%s)", vcam->device,
+			     strerror(errno));
+		}
+
+		close(vcam->device);
+		vcam->device = -1;
 	}
-
-	close(vcam->device);
-	vcam->device = -1;
 	vmic_stop(vcam);
 	blog(LOG_INFO, "Virtual camera stopped");
 
@@ -1563,58 +1612,209 @@ static void vcam_record_sync_hold(struct virtualcam_data *vcam, uint64_t hold_ns
 	vcam->stats_sync_hold_measured++;
 }
 
-static void vcam_write_frame(struct virtualcam_data *vcam, const uint8_t *frame_data, uint64_t timestamp,
-			     uint64_t enqueued_ns)
+static bool vcam_write_fd(int fd, const uint8_t *frame_data, uint32_t frame_size, uint64_t *before_out,
+			  uint64_t *after_out)
 {
 	const uint64_t before_write = os_gettime_ns();
-	uint32_t frame_size = vcam->frame_size;
 	while (frame_size > 0) {
-		ssize_t written = write(vcam->device, frame_data, frame_size);
+		ssize_t written = write(fd, frame_data, frame_size);
 		if (written < 0 && errno == EINTR)
 			continue;
 		if (written <= 0)
 			break;
-		frame_data += written;
+		frame_data += (size_t)written;
 		frame_size -= (uint32_t)written;
 	}
-	if (frame_size) {
-		vcam->stats_video_dropped++;
-	} else {
-		const uint64_t now = os_gettime_ns();
-		vcam->stats_video_frames++;
-		if (enqueued_ns > 0 && before_write >= enqueued_ns) {
-			vcam_record_sync_hold(vcam, before_write - enqueued_ns);
-		} else if (enqueued_ns == 0) {
-			vcam_record_sync_hold(vcam, 0);
-		}
-		if (now >= before_write) {
-			const uint64_t write_ns = now - before_write;
-			if (!vcam->stats_write_measured || write_ns < vcam->stats_write_min_ns)
-				vcam->stats_write_min_ns = write_ns;
-			if (write_ns > vcam->stats_write_max_ns)
-				vcam->stats_write_max_ns = write_ns;
-			vcam->stats_write_measured++;
-		}
-		if (now < timestamp)
-			return;
-		uint64_t latency = now - timestamp;
-		if (!vcam->stats_video_measured || latency < vcam->stats_video_min_ns)
-			vcam->stats_video_min_ns = latency;
-		if (latency > vcam->stats_video_max_ns)
-			vcam->stats_video_max_ns = latency;
-		vcam->stats_video_measured++;
-	}
+	const uint64_t after_write = os_gettime_ns();
+	if (before_out)
+		*before_out = before_write;
+	if (after_out)
+		*after_out = after_write;
+	return frame_size == 0;
 }
 
-/* Sends the waiting frames whose audio the microphone has; under sync.mutex. */
-static void vcam_sync_flush(struct virtualcam_data *vcam)
+/* Records one completed or failed device write; caller must hold sync.mutex. */
+static void vcam_record_write_result(struct virtualcam_data *vcam, bool ok, uint64_t timestamp, uint64_t enqueued_ns,
+				     uint64_t before_write, uint64_t after_write)
 {
-	struct vcam_sync *sync = &vcam->sync;
-	while (sync->len > 0 && sync->ts[sync->head] + vcam->mic_lead_ns <= sync->audio_end) {
-		vcam_write_frame(vcam, sync->frame[sync->head], sync->ts[sync->head], sync->enqueued[sync->head]);
-		sync->head = (sync->head + 1) % VCAM_SYNC_FRAMES;
-		sync->len--;
+	if (!ok) {
+		vcam->stats_video_dropped++;
+		return;
 	}
+	vcam->stats_video_frames++;
+	if (enqueued_ns > 0 && before_write >= enqueued_ns) {
+		vcam_record_sync_hold(vcam, before_write - enqueued_ns);
+	} else if (enqueued_ns == 0) {
+		vcam_record_sync_hold(vcam, 0);
+	}
+	if (after_write >= before_write) {
+		const uint64_t write_ns = after_write - before_write;
+		if (!vcam->stats_write_measured || write_ns < vcam->stats_write_min_ns)
+			vcam->stats_write_min_ns = write_ns;
+		if (write_ns > vcam->stats_write_max_ns)
+			vcam->stats_write_max_ns = write_ns;
+		vcam->stats_write_measured++;
+	}
+	if (after_write < timestamp)
+		return;
+	uint64_t latency = after_write - timestamp;
+	if (!vcam->stats_video_measured || latency < vcam->stats_video_min_ns)
+		vcam->stats_video_min_ns = latency;
+	if (latency > vcam->stats_video_max_ns)
+		vcam->stats_video_max_ns = latency;
+	vcam->stats_video_measured++;
+}
+
+static void vcam_write_frame(struct virtualcam_data *vcam, const uint8_t *frame_data, uint64_t timestamp,
+			     uint64_t enqueued_ns)
+{
+	uint64_t before_write = 0;
+	uint64_t after_write = 0;
+	bool ok = vcam_write_fd(vcam->device, frame_data, vcam->frame_size, &before_write, &after_write);
+	vcam_record_write_result(vcam, ok, timestamp, enqueued_ns, before_write, after_write);
+}
+
+static void *vcam_writer_thread(void *arg)
+{
+	struct virtualcam_data *vcam = (struct virtualcam_data *)arg;
+	struct vcam_writer *w = &vcam->writer;
+
+	os_set_thread_name("v4l2-output: writer");
+
+	for (;;) {
+		pthread_mutex_lock(&w->mutex);
+		while (!w->has_pending && !w->stop)
+			pthread_cond_wait(&w->cond, &w->mutex);
+
+		if (w->stop) {
+			pthread_mutex_unlock(&w->mutex);
+			break;
+		}
+
+		uint8_t *swap = w->write_buf;
+		w->write_buf = w->pending_buf;
+		w->pending_buf = swap;
+		const uint64_t ts = w->pending_ts;
+		const uint64_t enqueued_ns = w->pending_enqueued_ns;
+		const uint32_t frame_size = w->buf_size;
+		const int fd = w->device;
+		w->has_pending = false;
+		pthread_mutex_unlock(&w->mutex);
+
+		uint64_t before_write = 0;
+		uint64_t after_write = 0;
+		bool ok = vcam_write_fd(fd, w->write_buf, frame_size, &before_write, &after_write);
+
+		pthread_mutex_lock(&vcam->sync.mutex);
+		vcam_record_write_result(vcam, ok, ts, enqueued_ns, before_write, after_write);
+		pthread_mutex_unlock(&vcam->sync.mutex);
+	}
+
+	return NULL;
+}
+
+static bool vcam_writer_start(struct virtualcam_data *vcam)
+{
+	struct vcam_writer *w = &vcam->writer;
+	if (vcam->device < 0 || vcam->frame_size == 0)
+		return false;
+
+	if (!w->mutex_init) {
+		pthread_mutex_init(&w->mutex, NULL);
+		w->mutex_init = true;
+	}
+	if (!w->cond_init) {
+		pthread_cond_init(&w->cond, NULL);
+		w->cond_init = true;
+	}
+
+	vcam_writer_stop(vcam);
+
+	uint8_t *buf0 = bmalloc(vcam->frame_size);
+	uint8_t *buf1 = bmalloc(vcam->frame_size);
+
+	pthread_mutex_lock(&w->mutex);
+	w->buf[0] = buf0;
+	w->buf[1] = buf1;
+	w->pending_buf = buf0;
+	w->write_buf = buf1;
+	w->buf_size = vcam->frame_size;
+	w->device = vcam->device;
+	w->has_pending = false;
+	w->stop = false;
+	w->running = true;
+	int rc = pthread_create(&w->thread, NULL, vcam_writer_thread, vcam);
+	if (rc != 0) {
+		w->running = false;
+		w->buf[0] = NULL;
+		w->buf[1] = NULL;
+		w->pending_buf = NULL;
+		w->write_buf = NULL;
+		w->buf_size = 0;
+		w->device = -1;
+		pthread_mutex_unlock(&w->mutex);
+		bfree(buf0);
+		bfree(buf1);
+		return false;
+	}
+	pthread_mutex_unlock(&w->mutex);
+	return true;
+}
+
+static void vcam_writer_stop(struct virtualcam_data *vcam)
+{
+	struct vcam_writer *w = &vcam->writer;
+	if (!w->mutex_init)
+		return;
+
+	pthread_mutex_lock(&w->mutex);
+	if (!w->running) {
+		pthread_mutex_unlock(&w->mutex);
+		return;
+	}
+	w->stop = true;
+	pthread_cond_signal(&w->cond);
+	pthread_mutex_unlock(&w->mutex);
+
+	pthread_join(w->thread, NULL);
+
+	pthread_mutex_lock(&w->mutex);
+	uint8_t *buf0 = w->buf[0];
+	uint8_t *buf1 = w->buf[1];
+	w->buf[0] = NULL;
+	w->buf[1] = NULL;
+	w->pending_buf = NULL;
+	w->write_buf = NULL;
+	w->buf_size = 0;
+	w->device = -1;
+	w->has_pending = false;
+	w->stop = false;
+	w->running = false;
+	pthread_mutex_unlock(&w->mutex);
+
+	bfree(buf0);
+	bfree(buf1);
+}
+
+/* Copies one video_data frame into dst, packing padded/disjoint NV12 planes
+ * directly without an intermediate scratch buffer. */
+static void vcam_copy_frame_to(const struct virtualcam_data *vcam, const struct video_data *frame, uint8_t *dst,
+			       uint32_t dst_size)
+{
+	if (!vcam->nv12) {
+		memcpy(dst, frame->data[0], dst_size);
+		return;
+	}
+	const size_t w = vcam->width, h = vcam->height;
+	if (frame->linesize[0] == w && frame->linesize[1] == w && frame->data[1] == frame->data[0] + w * h) {
+		memcpy(dst, frame->data[0], dst_size);
+		return;
+	}
+	uint8_t *out = dst;
+	for (size_t row = 0; row < h; row++, out += w)
+		memcpy(out, frame->data[0] + row * frame->linesize[0], w);
+	for (size_t row = 0; row < h / 2; row++, out += w)
+		memcpy(out, frame->data[1] + row * frame->linesize[1], w);
 }
 
 /* The bytes of one frame as the device takes them. */
@@ -1627,12 +1827,78 @@ static const uint8_t *vcam_frame_bytes(struct virtualcam_data *vcam, const struc
 		return frame->data[0];
 	if (!vcam->pack)
 		vcam->pack = bmalloc(vcam->frame_size);
-	uint8_t *out = vcam->pack;
-	for (size_t row = 0; row < h; row++, out += w)
-		memcpy(out, frame->data[0] + row * frame->linesize[0], w);
-	for (size_t row = 0; row < h / 2; row++, out += w)
-		memcpy(out, frame->data[1] + row * frame->linesize[1], w);
+	vcam_copy_frame_to(vcam, frame, vcam->pack, vcam->frame_size);
 	return vcam->pack;
+}
+
+/* Hands a contiguous frame to the async writer when running, or falls back to
+ * synchronous write when unit tests drive callbacks without try_connect().
+ * Caller must hold sync.mutex. */
+static void vcam_submit_raw_frame(struct virtualcam_data *vcam, const uint8_t *frame_data, uint64_t timestamp,
+				  uint64_t enqueued_ns)
+{
+	struct vcam_writer *w = &vcam->writer;
+	if (w->mutex_init) {
+		pthread_mutex_lock(&w->mutex);
+		if (w->running) {
+			if (w->stop || !w->pending_buf) {
+				pthread_mutex_unlock(&w->mutex);
+				vcam->stats_video_dropped++;
+				return;
+			}
+			if (w->has_pending)
+				vcam->stats_video_dropped++;
+			memcpy(w->pending_buf, frame_data, w->buf_size);
+			w->pending_ts = timestamp;
+			w->pending_enqueued_ns = enqueued_ns;
+			w->has_pending = true;
+			pthread_cond_signal(&w->cond);
+			pthread_mutex_unlock(&w->mutex);
+			return;
+		}
+		pthread_mutex_unlock(&w->mutex);
+	}
+	vcam_write_frame(vcam, frame_data, timestamp, enqueued_ns);
+}
+
+/* Hands a video_data frame directly to the async writer (packing NV12 planes
+ * into pending_buf) when running, or falls back to synchronous write when no
+ * writer thread was started. Caller must hold sync.mutex. */
+static void vcam_submit_video_frame(struct virtualcam_data *vcam, const struct video_data *frame, uint64_t enqueued_ns)
+{
+	struct vcam_writer *w = &vcam->writer;
+	if (w->mutex_init) {
+		pthread_mutex_lock(&w->mutex);
+		if (w->running) {
+			if (w->stop || !w->pending_buf) {
+				pthread_mutex_unlock(&w->mutex);
+				vcam->stats_video_dropped++;
+				return;
+			}
+			if (w->has_pending)
+				vcam->stats_video_dropped++;
+			vcam_copy_frame_to(vcam, frame, w->pending_buf, w->buf_size);
+			w->pending_ts = frame->timestamp;
+			w->pending_enqueued_ns = enqueued_ns;
+			w->has_pending = true;
+			pthread_cond_signal(&w->cond);
+			pthread_mutex_unlock(&w->mutex);
+			return;
+		}
+		pthread_mutex_unlock(&w->mutex);
+	}
+	vcam_write_frame(vcam, vcam_frame_bytes(vcam, frame), frame->timestamp, enqueued_ns);
+}
+
+/* Sends the waiting frames whose audio the microphone has; under sync.mutex. */
+static void vcam_sync_flush(struct virtualcam_data *vcam)
+{
+	struct vcam_sync *sync = &vcam->sync;
+	while (sync->len > 0 && sync->ts[sync->head] + vcam->mic_lead_ns <= sync->audio_end) {
+		vcam_submit_raw_frame(vcam, sync->frame[sync->head], sync->ts[sync->head], sync->enqueued[sync->head]);
+		sync->head = (sync->head + 1) % VCAM_SYNC_FRAMES;
+		sync->len--;
+	}
 }
 
 static void virtual_video(void *param, struct video_data *frame)
@@ -1644,14 +1910,14 @@ static void virtual_video(void *param, struct video_data *frame)
 	/* No running microphone (mic_rate is set only by vmic_start): nothing to wait for. */
 	if ((vcam->mic_fifo < 0 && !vcam->mic_pw) || vcam->mic_rate == 0 ||
 	    (sync->len == 0 && frame->timestamp + vcam->mic_lead_ns <= sync->audio_end)) {
-		vcam_write_frame(vcam, vcam_frame_bytes(vcam, frame), frame->timestamp, 0);
+		vcam_submit_video_frame(vcam, frame, 0);
 		pthread_mutex_unlock(&sync->mutex);
 		return;
 	}
 	const size_t max_hold = vcam->low_latency_sync ? VCAM_SYNC_LOW_LATENCY_FRAMES : VCAM_SYNC_FRAMES;
 	if (sync->len >= max_hold) {
 		/* The audio stopped or buffered past the hold cap: push the oldest frame out (#4119). */
-		vcam_write_frame(vcam, sync->frame[sync->head], sync->ts[sync->head], sync->enqueued[sync->head]);
+		vcam_submit_raw_frame(vcam, sync->frame[sync->head], sync->ts[sync->head], sync->enqueued[sync->head]);
 		sync->head = (sync->head + 1) % VCAM_SYNC_FRAMES;
 		sync->len--;
 		if (vcam->low_latency_sync)
@@ -1660,7 +1926,7 @@ static void virtual_video(void *param, struct video_data *frame)
 	size_t slot = (sync->head + sync->len) % VCAM_SYNC_FRAMES;
 	if (!sync->frame[slot])
 		sync->frame[slot] = bmalloc(vcam->frame_size);
-	memcpy(sync->frame[slot], vcam_frame_bytes(vcam, frame), vcam->frame_size);
+	vcam_copy_frame_to(vcam, frame, sync->frame[slot], vcam->frame_size);
 	sync->ts[slot] = frame->timestamp;
 	sync->enqueued[slot] = os_gettime_ns();
 	sync->len++;
