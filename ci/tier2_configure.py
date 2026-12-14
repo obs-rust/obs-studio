@@ -7,6 +7,7 @@ See docs/ci-tooling.md for the conservative input contract and version caveat.
 """
 from __future__ import annotations
 
+from collections.abc import Iterator
 import hashlib
 import json
 import os
@@ -67,25 +68,25 @@ def configure_tools(args: list[str]) -> dict:
     return tools
 
 
+def registry_paths(directory: Path) -> Iterator[Path]:
+    # Unlike glob, scandir propagates enumeration errors. Never follow a
+    # directory link out of these bounded source trees or skip its inputs.
+    with os.scandir(directory) as entries:
+        for entry in entries:
+            if entry.is_symlink():
+                raise ValueError(f'uncertain test registry link: {entry.path}')
+            if entry.is_dir():
+                yield from registry_paths(Path(entry.path))
+            elif entry.name == 'CMakeLists.txt' or entry.name.endswith(('.cmake', '.json')):
+                if not entry.is_file():
+                    raise ValueError(f'invalid test registry input: {entry.path}')
+                yield Path(entry.path)
+
+
 def registry_files(root: Path) -> dict[str, str]:
     """Hash registration names and bytes even when Ninja sees unchanged mtimes."""
     # fingerprint() sorts the relative path keys, independent of scan order.
     files = {'CMakeLists.txt': digest(root / 'CMakeLists.txt')}
-
-    def scan(directory: Path) -> None:
-        # Unlike glob, scandir propagates enumeration errors. Never follow a
-        # directory link out of these bounded source trees or skip its inputs.
-        with os.scandir(directory) as entries:
-            for entry in entries:
-                path = Path(entry.path)
-                if entry.is_symlink():
-                    raise ValueError(f'uncertain test registry link: {path}')
-                if entry.is_dir():
-                    scan(path)
-                elif entry.name == 'CMakeLists.txt' or entry.name.endswith(('.cmake', '.json')):
-                    if not entry.is_file():
-                        raise ValueError(f'invalid test registry input: {path}')
-                    files[path.relative_to(root).as_posix()] = digest(path)
 
     # Also cover the top-level Tier 2 include and test_set_locale's fixture
     # manifest. Small CMake projects can omit these paths entirely.
@@ -97,7 +98,8 @@ def registry_files(root: Path) -> dict[str, str]:
         except FileNotFoundError:
             continue
         if name in ('test', 'cmake') and stat.S_ISDIR(mode):
-            scan(path)
+            for source in registry_paths(path):
+                files[source.relative_to(root).as_posix()] = digest(source)
         elif stat.S_ISREG(mode):
             files[name] = digest(path)
         else:
