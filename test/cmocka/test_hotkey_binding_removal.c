@@ -65,7 +65,7 @@ static obs_key_combination_t distinct_combo(size_t i)
 	size_t mask = i / 26;
 	const uint32_t flags[] = {INTERACT_SHIFT_KEY, INTERACT_CONTROL_KEY, INTERACT_ALT_KEY, INTERACT_COMMAND_KEY};
 	for (size_t bit = 0; bit < 4; bit++)
-		if (mask & (1U << bit))
+		if (mask & ((size_t)1 << bit))
 			combo.modifiers |= flags[bit];
 	return combo;
 }
