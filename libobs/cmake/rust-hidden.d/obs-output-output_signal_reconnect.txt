@@ -1,0 +1,5 @@
+# obs_output_signal_reconnect(): obs-output-signal-reconnect.c.h, the
+# "reconnect" signal an output sends once its reconnect thread has started
+# (signal_reconnect(), #6797). Declared only in libobs sources, not in a
+# public header, so the shim stays hidden.
+obs_output_signal_reconnect

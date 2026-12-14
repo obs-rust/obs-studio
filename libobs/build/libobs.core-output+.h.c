@@ -124,7 +124,7 @@
 #include "libobs/obs-output-set-preferred-size2-fields.c.h"
 #include "libobs/obs-output-set-service-fields.c.h"
 #include "libobs/obs-output-settings-fields.c.h"
-#include "libobs/obs-output-signal-reconnect.c.h"
+#include "libobs/obs-output-signal-reconnect-fields.c.h"
 #include "libobs/obs-output-signal-stop-fields.c.h"
 #include "libobs/obs-output-size-getters-fields.c.h"
 #include "libobs/obs-output-start-entry-fields.c.h"
