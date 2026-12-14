@@ -1,0 +1,8 @@
+# obs_output_stop_params_init(), obs_output_signal_stop_params() and
+# obs_output_stop_signal(): obs-output-stop-signal.c.h, the "stop" signal an
+# output sends when it stops or its data capture ends (stop_params_init(),
+# signal_stop_params() and signal_stop(), #6825). Declared only in libobs
+# sources, not in a public header, so the shims stay hidden.
+obs_output_stop_params_init
+obs_output_signal_stop_params
+obs_output_stop_signal

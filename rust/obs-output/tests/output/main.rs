@@ -213,6 +213,8 @@ mod output_stop;
 mod output_stop_parity;
 mod output_stop_plan;
 mod output_stop_plan_parity;
+mod output_stop_signal;
+mod output_stop_signal_parity;
 mod output_supported_codecs;
 mod output_supported_codecs_parity;
 mod output_type_info;

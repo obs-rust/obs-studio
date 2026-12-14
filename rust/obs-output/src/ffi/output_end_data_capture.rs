@@ -21,7 +21,7 @@ pub struct Calldata {
 
 impl Calldata {
     /// `struct calldata params = {0}`.
-    const fn zeroed() -> Self {
+    pub(crate) const fn zeroed() -> Self {
         Self {
             stack: ::core::ptr::null_mut(),
             size: 0,
