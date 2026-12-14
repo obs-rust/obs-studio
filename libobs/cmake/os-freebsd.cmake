@@ -44,6 +44,9 @@ if(ENABLE_PULSEAUDIO)
   find_package(PulseAudio REQUIRED)
 
   target_sources(libobs-objects PRIVATE build/libobs.pulse+.h.c audio-monitoring/pulse/pulseaudio-wrapper.h)
+  # audio-monitoring/pulse/pulseaudio-wrapper.c, on its own so it can move to
+  # the C reference alone.
+  target_sources(libobs-objects PRIVATE build/libobs.pulse-wrapper+.h.c)
   libobs_add_ported_sources(LIBOBS_PULSE_PORTED_SOURCES)
   target_link_libraries(libobs-objects PUBLIC PulseAudio::PulseAudio)
   target_enable_feature(libobs "PulseAudio audio monitoring (FreeBSD)")

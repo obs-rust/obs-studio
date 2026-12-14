@@ -3,7 +3,8 @@
   "groups": [
     "nix",
     "nix-*",
-    "pulse"
+    "pulse",
+    "pulse-*"
   ],
   "depends": [
     "core"
