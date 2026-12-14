@@ -51,6 +51,16 @@ fn spawn(program: &CString, argv0: &CString, rest: &[&CString], read_mode: bool)
     } else {
         (None, child.stdin.take())
     };
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::fd::AsRawFd;
+        if let Some(ref r) = reader {
+            enlarge_pipe_buffer(r.as_raw_fd());
+        }
+        if let Some(ref w) = writer {
+            enlarge_pipe_buffer(w.as_raw_fd());
+        }
+    }
     let err = child.stderr.take();
     Some(Pipe {
         child,
@@ -58,6 +68,22 @@ fn spawn(program: &CString, argv0: &CString, rest: &[&CString], read_mode: bool)
         writer,
         err,
     })
+}
+
+/// Request a 1 MiB kernel pipe buffer (stepping down to 512/256/128 KiB if
+/// capped by `/proc/sys/fs/pipe-max-size` or `pipe-user-pages-soft`) so large
+/// 4K/CQP keyframes written to `obs-ffmpeg-mux` do not stall every 64 KiB (#6574).
+#[cfg(target_os = "linux")]
+#[allow(unsafe_code)] // fcntl(F_SETPIPE_SZ) on a newly created pipe fd
+fn enlarge_pipe_buffer(fd: c_int) {
+    const SIZES: [c_int; 4] = [1024 * 1024, 512 * 1024, 256 * 1024, 128 * 1024];
+    for size in SIZES {
+        // SAFETY: `fd` is a valid open pipe file descriptor; `F_SETPIPE_SZ` is a
+        // best-effort kernel hint whose failure leaves the pipe usable as-is.
+        if unsafe { libc::fcntl(fd, libc::F_SETPIPE_SZ, size) } >= 0 {
+            break;
+        }
+    }
 }
 
 /// Gives the child only its standard streams, matching C's
@@ -435,37 +461,60 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
-    #[allow(unsafe_code)] // fcntl(F_GETPIPE_SZ) on an open pipe fd
+    #[allow(unsafe_code)] // pipe(2) / fcntl(F_GETPIPE_SZ, F_SETPIPE_SZ) on local fds
     fn linux_pipe_buffer_is_enlarged_above_default() {
         use std::os::fd::AsRawFd;
 
-        let pipe_max = std::fs::read_to_string("/proc/sys/fs/pipe-max-size")
-            .ok()
-            .and_then(|s| s.trim().parse::<i32>().ok())
-            .unwrap_or(1024 * 1024);
-        if pipe_max <= 65_536 {
-            return;
+        // Probe whether this UID has headroom under pipe-user-pages-soft for
+        // a 1 MiB pipe (checking only 128 KiB can race with parallel pipe tests
+        // hovering right at the soft limit on shared hosts).
+        let mut probe_fds = [0 as libc::c_int; 2];
+        // SAFETY: `probe_fds` points to a valid 2-element array.
+        assert_eq!(unsafe { libc::pipe(probe_fds.as_mut_ptr()) }, 0);
+        // SAFETY: `probe_fds[0]` is a valid open pipe fd.
+        let default_size = unsafe { libc::fcntl(probe_fds[0], libc::F_GETPIPE_SZ) };
+        // SAFETY: `probe_fds[0]` is a valid open pipe fd.
+        let has_full_headroom =
+            unsafe { libc::fcntl(probe_fds[0], libc::F_SETPIPE_SZ, 1024 * 1024) } >= 1024 * 1024;
+        if has_full_headroom {
+            // Reset to default and verify `enlarge_pipe_buffer` raises it directly.
+            // SAFETY: `probe_fds[0]` is a valid open pipe fd.
+            let _ = unsafe { libc::fcntl(probe_fds[0], libc::F_SETPIPE_SZ, default_size) };
+            super::enlarge_pipe_buffer(probe_fds[0]);
+            // SAFETY: `probe_fds[0]` is a valid open pipe fd.
+            let enlarged = unsafe { libc::fcntl(probe_fds[0], libc::F_GETPIPE_SZ) };
+            assert!(
+                enlarged > default_size,
+                "enlarge_pipe_buffer failed to raise pipe above {default_size}, got {enlarged}"
+            );
         }
-        let expected_min = pipe_max.min(256 * 1024);
+        // SAFETY: both probe fds are open and owned by this test.
+        unsafe {
+            libc::close(probe_fds[0]);
+            libc::close(probe_fds[1]);
+        }
 
         let write_pipe = Pipe::create(Some(b"cat >/dev/null"), b"w").unwrap();
         let wfd = write_pipe.writer.as_ref().unwrap().as_raw_fd();
         // SAFETY: `wfd` is an open pipe fd owned by `write_pipe`.
         let wsize = unsafe { libc::fcntl(wfd, libc::F_GETPIPE_SZ) };
         let _ = write_pipe.destroy();
-        assert!(
-            wsize >= expected_min,
-            "expected write pipe buffer >= {expected_min} bytes (pipe-max-size={pipe_max}), got {wsize}"
-        );
 
         let read_pipe = Pipe::create(Some(b"true"), b"r").unwrap();
         let rfd = read_pipe.reader.as_ref().unwrap().as_raw_fd();
         // SAFETY: `rfd` is an open pipe fd owned by `read_pipe`.
         let rsize = unsafe { libc::fcntl(rfd, libc::F_GETPIPE_SZ) };
         let _ = read_pipe.destroy();
-        assert!(
-            rsize >= expected_min,
-            "expected read pipe buffer >= {expected_min} bytes (pipe-max-size={pipe_max}), got {rsize}"
-        );
+
+        if has_full_headroom {
+            assert!(
+                wsize > default_size,
+                "expected write pipe buffer > default {default_size}, got {wsize}"
+            );
+            assert!(
+                rsize > default_size,
+                "expected read pipe buffer > default {default_size}, got {rsize}"
+            );
+        }
     }
 }

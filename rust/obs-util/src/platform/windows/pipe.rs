@@ -177,8 +177,13 @@ fn close(handle: Handle) {
     }
 }
 
+/// 1 MiB kernel buffer for the primary data pipe (stdin/stdout) so high-bitrate
+/// recording IPC (e.g. `obs-ffmpeg-mux`) avoids hundreds of context switches per
+/// keyframe compared to Windows' 4 KiB default when `nSize == 0` (#6574).
+const DATA_PIPE_BUFFER_BYTES: u32 = 1024 * 1024;
+
 /// `create_pipe`: an anonymous pipe whose ends are inheritable.
-fn create_pipe() -> Option<(Handle, Handle)> {
+fn create_pipe(buffer_size: u32) -> Option<(Handle, Handle)> {
     let sa = SecurityAttributes {
         length: size_of::<SecurityAttributes>() as u32,
         security_descriptor: ptr::null_mut(),
@@ -186,7 +191,7 @@ fn create_pipe() -> Option<(Handle, Handle)> {
     };
     let (mut input, mut output) = (ptr::null_mut(), ptr::null_mut());
     // SAFETY: both out pointers are valid locals and `sa` outlives the call.
-    if unsafe { CreatePipe(&mut input, &mut output, &sa, 0) } == 0 {
+    if unsafe { CreatePipe(&mut input, &mut output, &sa, buffer_size) } == 0 {
         return None;
     }
     Some((input, output))
@@ -347,8 +352,8 @@ impl Pipe {
             Some(b'w') => false,
             _ => return None,
         };
-        let (input, output) = create_pipe()?;
-        let Some((err_input, err_output)) = create_pipe() else {
+        let (input, output) = create_pipe(DATA_PIPE_BUFFER_BYTES)?;
+        let Some((err_input, err_output)) = create_pipe(0) else {
             close(output);
             close(input);
             return None;

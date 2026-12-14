@@ -138,6 +138,17 @@ static os_process_pipe_t *os_process_pipe_create_internal(const char *bin, char 
 		return NULL;
 	}
 
+#ifdef F_SETPIPE_SZ
+	/* Enlarge the main data pipe to 1 MiB (stepping down if capped by
+	 * pipe-max-size or pipe-user-pages-soft) so large recorded keyframes
+	 * to obs-ffmpeg-mux do not block every 64 KiB (#6574). */
+	static const int pipe_sizes[] = {1024 * 1024, 512 * 1024, 256 * 1024, 128 * 1024};
+	for (size_t i = 0; i < sizeof(pipe_sizes) / sizeof(pipe_sizes[0]); i++) {
+		if (fcntl(mainfds[0], F_SETPIPE_SZ, pipe_sizes[i]) >= 0)
+			break;
+	}
+#endif
+
 	if (pipe(errfds) != 0) {
 		close(mainfds[0]);
 		close(mainfds[1]);

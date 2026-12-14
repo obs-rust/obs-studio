@@ -767,10 +767,8 @@ static int mpegts_process_packet(struct ffmpeg_output *stream)
 	int ret = 0;
 
 	pthread_mutex_lock(&stream->write_mutex);
-	if (stream->packets.num) {
-		packet = stream->packets.array[0];
-		da_erase(stream->packets, 0);
-	}
+	if (stream->packets.size >= sizeof(packet))
+		deque_pop_front(&stream->packets, &packet, sizeof(packet));
 	pthread_mutex_unlock(&stream->write_mutex);
 
 	if (!packet)
@@ -790,9 +788,7 @@ static int mpegts_process_packet(struct ffmpeg_output *stream)
 		}
 	}
 	stream->total_bytes += (uint64_t)packet->size;
-	uint8_t *buf = packet->data;
 	ret = av_interleaved_write_frame(stream->ff_data.output, packet);
-	av_freep(&buf);
 
 	if (ret < 0) {
 		ffmpeg_mpegts_log_error(LOG_WARNING, &stream->ff_data, "process_packet: Error writing packet: %s",
@@ -1213,9 +1209,12 @@ static bool ffmpeg_mpegts_start(void *data)
 	}
 
 	pthread_mutex_lock(&stream->write_mutex);
-	for (size_t i = 0; i < stream->packets.num; i++)
-		av_packet_free(stream->packets.array + i);
-	da_free(stream->packets);
+	while (stream->packets.size >= sizeof(AVPacket *)) {
+		AVPacket *queued = NULL;
+		deque_pop_front(&stream->packets, &queued, sizeof(queued));
+		av_packet_free(&queued);
+	}
+	deque_free(&stream->packets);
 	pthread_mutex_unlock(&stream->write_mutex);
 
 	stream->audio_start_ts = 0;
@@ -1242,10 +1241,13 @@ static void ffmpeg_mpegts_deactivate(struct ffmpeg_output *stream)
 
 	pthread_mutex_lock(&stream->write_mutex);
 
-	for (size_t i = 0; i < stream->packets.num; i++)
-		av_packet_free(stream->packets.array + i);
+	while (stream->packets.size >= sizeof(AVPacket *)) {
+		AVPacket *queued = NULL;
+		deque_pop_front(&stream->packets, &queued, sizeof(queued));
+		av_packet_free(&queued);
+	}
 
-	da_free(stream->packets);
+	deque_free(&stream->packets);
 
 	pthread_mutex_unlock(&stream->write_mutex);
 }
@@ -1286,13 +1288,19 @@ void mpegts_write_packet(struct ffmpeg_output *stream, struct encoder_packet *en
 						    : stream->ff_data.audio_infos[encpacket->track_idx].ctx->time_base;
 
 	packet = av_packet_alloc();
+	if (!packet) {
+		error("Couldn't allocate packet");
+		goto fail;
+	}
 
-	packet->data = av_memdup(encpacket->data, encpacket->size);
-	if (packet->data == NULL) {
+	/* Allocate a refcounted AVBufferRef once so av_interleaved_write_frame()
+	 * skips av_packet_make_refcounted() and av_packet_free() owns the buffer
+	 * cleanly on abort (#6574). */
+	if (av_new_packet(packet, (int)encpacket->size) < 0) {
 		error("Couldn't allocate packet data");
 		goto fail;
 	}
-	packet->size = (int)encpacket->size;
+	memcpy(packet->data, encpacket->data, encpacket->size);
 	packet->stream_index = avstream->id;
 	packet->pts = rescale_ts2(avstream, codec_time_base, encpacket->pts);
 	packet->dts = rescale_ts2(avstream, codec_time_base, encpacket->dts);
@@ -1301,7 +1309,7 @@ void mpegts_write_packet(struct ffmpeg_output *stream, struct encoder_packet *en
 		packet->flags = AV_PKT_FLAG_KEY;
 
 	pthread_mutex_lock(&stream->write_mutex);
-	da_push_back(stream->packets, &packet);
+	deque_push_back(&stream->packets, &packet, sizeof(packet));
 	pthread_mutex_unlock(&stream->write_mutex);
 	os_sem_post(stream->write_sem);
 	return;

@@ -1085,7 +1085,7 @@ static inline int64_t rescale_ts(struct ffmpeg_mux *ffm, AVRational codec_time_b
 				AV_ROUND_NEAR_INF | AV_ROUND_PASS_MINMAX);
 }
 
-static inline bool ffmpeg_mux_packet(struct ffmpeg_mux *ffm, uint8_t *buf, struct ffm_packet_info *info)
+static inline bool ffmpeg_mux_packet(struct ffmpeg_mux *ffm, AVBufferRef *pkt_buf, struct ffm_packet_info *info)
 {
 	int idx = get_index(ffm, info);
 
@@ -1096,16 +1096,18 @@ static inline bool ffmpeg_mux_packet(struct ffmpeg_mux *ffm, uint8_t *buf, struc
 
 	const AVRational codec_time_base = get_codec_context(ffm, info)->time_base;
 
-	ffm->packet->data = buf;
+	ffm->packet->buf = av_buffer_ref(pkt_buf);
+	if (!ffm->packet->buf)
+		return false;
+	ffm->packet->data = pkt_buf->data;
 	ffm->packet->size = (int)info->size;
 	ffm->packet->stream_index = idx;
 	ffm->packet->pts = rescale_ts(ffm, codec_time_base, info->pts, idx);
 	ffm->packet->dts = rescale_ts(ffm, codec_time_base, info->dts, idx);
-
-	if (info->keyframe)
-		ffm->packet->flags = AV_PKT_FLAG_KEY;
+	ffm->packet->flags = info->keyframe ? AV_PKT_FLAG_KEY : 0;
 
 	int ret = av_interleaved_write_frame(ffm->output, ffm->packet);
+	av_packet_unref(ffm->packet);
 
 	/* Treat "Invalid data found when processing input" and "Invalid argument" as non-fatal */
 	if (ret == AVERROR_INVALIDDATA || ret == -EINVAL) {
@@ -1154,12 +1156,15 @@ int ffmpeg_mux_main(int argc, char *argv[])
 {
 	struct ffm_packet_info info = {0};
 	struct ffmpeg_mux ffm = {0};
-	struct resize_buf rb = {0};
+	AVBufferRef *pkt_buf = NULL;
 	struct resize_buf rb_filename = {0};
 	bool fail = false;
 	int ret;
 
 	setvbuf(stderr, NULL, _IONBF, 0);
+	/* Use a 256 KiB stdio buffer for stdin instead of the 4 KiB default to
+	 * cut read(2) syscalls on high-bitrate recording streams (#6574). */
+	setvbuf(stdin, NULL, _IOFBF, 262144);
 
 	ret = ffmpeg_mux_init(&ffm, argc, argv);
 	if (ret != FFM_SUCCESS) {
@@ -1173,17 +1178,29 @@ int ffmpeg_mux_main(int argc, char *argv[])
 			continue;
 		}
 
-		resize_buf_resize(&rb, info.size);
+		size_t need = (size_t)info.size + AV_INPUT_BUFFER_PADDING_SIZE;
+		if (!pkt_buf || !av_buffer_is_writable(pkt_buf) || (size_t)pkt_buf->size < need) {
+			size_t cap = pkt_buf ? (size_t)pkt_buf->size : 0;
+			if (cap < need)
+				cap = need < 65536 ? 65536 : need;
+			av_buffer_unref(&pkt_buf);
+			pkt_buf = av_buffer_alloc(cap);
+			if (!pkt_buf) {
+				fail = true;
+				break;
+			}
+		}
 
-		if (safe_read(rb.buf, info.size) == info.size) {
-			fail = !ffmpeg_mux_packet(&ffm, rb.buf, &info);
+		if (safe_read(pkt_buf->data, info.size) == info.size) {
+			memset(pkt_buf->data + info.size, 0, AV_INPUT_BUFFER_PADDING_SIZE);
+			fail = !ffmpeg_mux_packet(&ffm, pkt_buf, &info);
 		} else {
 			fail = true;
 		}
 	}
 
 	ffmpeg_mux_free(&ffm);
-	resize_buf_free(&rb);
+	av_buffer_unref(&pkt_buf);
 	resize_buf_free(&rb_filename);
 
 	return fail ? FFM_ERROR : FFM_SUCCESS;

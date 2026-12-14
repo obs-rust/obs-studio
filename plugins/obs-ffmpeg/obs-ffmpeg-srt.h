@@ -846,11 +846,23 @@ static int libsrt_write(URLContext *h, const uint8_t *buf, int size)
 	int ret;
 	SRT_TRACEBSTATS perf;
 
-	ret = libsrt_network_wait_fd_timeout(h, s->eid, 1, h->rw_timeout, &h->interrupt_callback);
-	if (ret)
-		return ret;
+	if (check_interrupt(&h->interrupt_callback)) {
+		s->last_error.obs_output_error_number = OBS_OUTPUT_CONNECT_FAILED;
+		return AVERROR_EXIT;
+	}
 
+	/* The SRT socket is configured non-blocking; attempt an optimistic
+	 * srt_send() first and only invoke srt_epoll_wait() when the send
+	 * buffer is actually full (SRT_EASYNCSND), eliminating ~4,750
+	 * epoll syscalls/sec at 50 Mbps (#6574). */
 	ret = srt_send(s->fd, (char *)(uintptr_t)buf, size);
+	if (ret < 0 && srt_getlasterror(NULL) == SRT_EASYNCSND) {
+		ret = libsrt_network_wait_fd_timeout(h, s->eid, 1, h->rw_timeout, &h->interrupt_callback);
+		if (ret)
+			return ret;
+
+		ret = srt_send(s->fd, (char *)(uintptr_t)buf, size);
+	}
 	if (ret < 0) {
 		ret = libsrt_neterrno(h);
 	} else {
