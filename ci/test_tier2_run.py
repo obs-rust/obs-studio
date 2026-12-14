@@ -285,6 +285,36 @@ class StaleBuildTest(unittest.TestCase):
         self.assertNotIn("cmocka-tests", built)
         self.assertEqual(pattern, "^test_(one|two)$")
 
+    def test_only_tests_rejects_competing_schedules(self):
+        flags = (TOOLS / "validate.sh").read_text().split("# Roots:", 1)[0]
+        for key, value in [
+            ("OBS_CTEST_PART", "serial"),
+            ("OBS_CTEST_PART", "suite"),
+            ("OBS_CTEST_SHARD", "1/2"),
+            ("OBS_TIER2_SERIAL_CPUS", "0,1"),
+        ]:
+            with self.subTest(key=key, value=value):
+                result = subprocess.run(
+                    ["bash", "-c", flags, "validate.sh", "--only-tests", "^one$"],
+                    env={key: value}, capture_output=True, text=True,
+                )
+                self.assertEqual(result.returncode, 2)
+                self.assertIn("--only-tests", result.stderr)
+
+    def test_explicit_repeat_filter_requires_a_match(self):
+        script = (TOOLS / "validate.sh").read_text()
+        flags = script.split("# OBS_TIER2_STAGE:", 1)[0]
+        repeat = script[script.index('    if [ "$repeat" -gt 0 ]; then'):].split("  done", 1)[0]
+        setup = 'mode=ON; build=tree; mode_env=(); xvfb_args=(); xvfb-run() { echo "$@"; }\n'
+        result = subprocess.run(
+            ["bash", "-c", flags + setup + repeat, "validate.sh",
+             "--only-tests", "one|two", "--repeat", "2", "--tests", "^two$"],
+            capture_output=True, text=True, check=True,
+        )
+        args = result.stdout.splitlines()[-1].split()
+        self.assertEqual(args[args.index("-R") + 1], "^two$")
+        self.assertIn("--no-tests=error", args)
+
     def test_validate_supports_targeted_flags_and_run_passes_keep_configure(self):
         validate = (ROOT / "rust/tools/linux-validate/validate.sh").read_text()
         run_py = (ROOT / "rust/tools/linux-validate/run.py").read_text()
