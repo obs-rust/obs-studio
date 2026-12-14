@@ -58,7 +58,7 @@ use std::cell::UnsafeCell;
 use crate::platform::RecursiveMutex;
 #[cfg(debug_assertions)]
 use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::thread::JoinHandle;
 
 use crate::ffi::audio_io::{
@@ -99,10 +99,23 @@ unsafe extern "C" {
 
 /// `struct audio_input`.
 struct AudioInput {
+    serial: u64,
     conversion: crate::ffi::audio_io::audio_convert_info,
     resampler: *mut c_void,
     callback: audio_output_callback_t,
     param: *mut c_void,
+}
+
+/// Only one tick driver exists per output. Publish its current entry under
+/// input_mutex before releasing the registry. A disconnect transfers ownership
+/// here so even self-removal keeps resampled planes alive through return.
+struct Dispatch {
+    serial: u64,
+    mix: usize,
+    driver: std::thread::ThreadId,
+    removed: Option<AudioInput>,
+    // Only contended external disconnects allocate a channel.
+    waiters: Vec<std::sync::mpsc::SyncSender<()>>,
 }
 
 /// `struct audio_mix`, with the two `[MAX_AUDIO_CHANNELS][AUDIO_OUTPUT_FRAMES]`
@@ -118,8 +131,8 @@ struct AudioMix {
 }
 
 /// The state the audio thread and concurrent FFI callers share. Everything
-/// except `mixes` and `stop` is immutable after `open` (plain reads need no
-/// lock); `inputs` is reached only under `input_mutex`. The box never moves,
+/// except the atomics, registry, dispatch and buffers is immutable after
+/// `open`. The registry and dispatch share `input_mutex`. The box never moves,
 /// so raw pointers into `buffer`/`buffer_unclamped` stay valid across
 /// re-entrant `connect`/`disconnect` calls (those only touch `inputs`).
 ///
@@ -149,6 +162,9 @@ pub(crate) struct Shared {
     /// last zeroing; only touched by the audio tick thread.
     dirty_mixes: AtomicU32,
     input_mutex: RecursiveMutex,
+    // Accessed only under input_mutex, including when the list entry is gone.
+    dispatch: UnsafeCell<Option<Dispatch>>,
+    last_serial: AtomicU64,
     mixes: [AudioMix; MAX_AUDIO_MIXES],
 }
 
@@ -220,13 +236,12 @@ fn audio_input_free(input: &mut AudioInput) {
 }
 
 impl Shared {
-    /// One `do_audio_output` mix dispatch, C shape: lock the recursive mutex
-    /// for the whole walk; the loop bound is fixed at entry
+    /// One mix dispatch. The loop bound is fixed at entry
     /// (`for (i = inputs.num; i > 0; i--)`) and index `i-1` is re-read each
     /// iteration, so a callback that removes an earlier input re-invokes the
     /// element that shifts into the visited slot, and a callback that
     /// appends is not called this tick.
-    fn do_audio_output(&self, mix_idx: usize, timestamp: u64, frames: u32) {
+    fn do_audio_output(&self, mix_idx: usize, timestamp: u64, frames: u32, cutoff: u64) {
         let planes = self.planes;
 
         self.input_mutex.lock();
@@ -244,33 +259,30 @@ impl Shared {
         };
         while i > 0 {
             i -= 1;
-            // Re-read index i into locals and end every list/element borrow
-            // before the callback runs: the callback may re-enter
-            // connect/disconnect under this same recursive lock.
-            let Some((resampler, callback, param, buf_ptr)) = ({
-                // SAFETY: the lock is held; this borrow ends before the
-                // callback below.
-                let inputs = unsafe { &mut *mix.inputs.get() };
-                inputs.get(i).map(|input| {
-                    let buf = if input.conversion.allow_clipping {
-                        mix.buffer_unclamped.get()
-                    } else {
-                        mix.buffer.get()
-                    };
-                    (
-                        input.resampler,
-                        input.callback,
-                        input.param,
-                        buf.cast::<f32>(),
-                    )
-                })
-            }) else {
-                // More inputs were removed than the loop has left to visit;
-                // the C would call into freed darray tail — skip (documented
-                // deviation).
+            // Re-read the live index, but exclude appends even if removals
+            // shifted a new entry below the original loop bound.
+            // SAFETY: the registry is locked. The borrow ends before unlock.
+            let inputs = unsafe { &*mix.inputs.get() };
+            let Some(input) = inputs.get(i).filter(|input| input.serial <= cutoff) else {
                 continue;
             };
-
+            let buf_ptr = if input.conversion.allow_clipping {
+                mix.buffer_unclamped.get()
+            } else {
+                mix.buffer.get()
+            }
+            .cast::<f32>();
+            let (resampler, callback, param) = (input.resampler, input.callback, input.param);
+            let dispatch = Dispatch {
+                serial: input.serial,
+                mix: mix_idx,
+                driver: std::thread::current().id(),
+                removed: None,
+                waiters: Vec::new(),
+            };
+            // SAFETY: single tick driver, registry locked.
+            unsafe { *self.dispatch.get() = Some(dispatch) };
+            self.input_mutex.unlock();
             for (p, slot) in data.data.iter_mut().enumerate().take(planes) {
                 // SAFETY: buf_ptr points into the mix's fixed buffer rows,
                 // stable for the Shared box's life.
@@ -283,9 +295,22 @@ impl Shared {
             if resample_audio_output(resampler, &mut data)
                 && let Some(callback) = callback
             {
-                // Still under the recursive lock: re-entrant
-                // connect/disconnect is legal, like the C's.
+                // SAFETY: dispatch pins the resampler and external callers
+                // cannot finish disconnecting this param until we return.
                 unsafe { callback(param, mix_idx, &mut data) };
+            }
+            self.input_mutex.lock();
+            // SAFETY: only this driver clears dispatch, under the lock.
+            let finished = unsafe { (*self.dispatch.get()).take() };
+            if let Some(mut dispatch) = finished
+                && let Some(mut removed) = dispatch.removed.take()
+            {
+                self.input_mutex.unlock();
+                audio_input_free(&mut removed);
+                for waiter in dispatch.waiters {
+                    let _ = waiter.send(());
+                }
+                self.input_mutex.lock();
             }
         }
 
@@ -384,6 +409,9 @@ impl Shared {
         // Clamp activity is re-read after the input callback, like the C's
         // `!mix->inputs.num` check: a mix that gained an input mid-callback
         // is clamped anyway. `active_mixes` stays the callback's mask.
+        // Freeze eligibility before selecting the buffers to prepare. An
+        // output added during dispatch (even on a later mix) waits one tick.
+        let cutoff = self.last_serial.load(Ordering::Acquire);
         let clamp_mixes = self.active_mix_mask.load(Ordering::Acquire);
         let unclamped_mixes = self.unclamped_mix_mask.load(Ordering::Acquire);
         if clamp_mixes != active_mixes {
@@ -395,7 +423,7 @@ impl Shared {
 
         for i in 0..MAX_AUDIO_MIXES {
             if self.active_mix_mask.load(Ordering::Acquire) & (1u32 << i) != 0 {
-                self.do_audio_output(i, new_ts, AUDIO_OUTPUT_FRAMES as u32);
+                self.do_audio_output(i, new_ts, AUDIO_OUTPUT_FRAMES as u32, cutoff);
             }
         }
     }
@@ -558,6 +586,8 @@ impl AudioOutput {
             unclamped_mix_mask: AtomicU32::new(0),
             dirty_mixes: AtomicU32::new(0),
             input_mutex: RecursiveMutex::uninit(),
+            dispatch: UnsafeCell::new(None),
+            last_serial: AtomicU64::new(0),
             mixes: std::array::from_fn(|_| AudioMix {
                 inputs: UnsafeCell::new(Vec::new()),
                 buffer: UnsafeCell::new([0.0; MAX_AUDIO_CHANNELS * AUDIO_OUTPUT_FRAMES]),
@@ -589,7 +619,7 @@ impl AudioOutput {
     /// `param` must stay valid until a matching `disconnect` or the
     /// output's close — and must outlive any in-flight callback return.
     /// `callback` runs on the audio worker thread (or the single driver
-    /// thread in a no-worker fixture) with the recursive input lock held;
+    /// thread in a no-worker fixture) outside the input lock;
     /// it may re-enter `connect`/`disconnect`/`active` on the same thread
     /// only — never drop/close the output from inside it (joining the
     /// calling worker thread is UB, as it is in the C).
@@ -625,7 +655,9 @@ impl AudioOutput {
             // SAFETY: the lock is held; this borrow ends before unlock.
             let inputs = unsafe { &mut *shared.mixes[mi].inputs.get() };
             if input_index(inputs, callback, param).is_none() {
+                let serial = shared.last_serial.load(Ordering::Relaxed) + 1;
                 let mut input = AudioInput {
+                    serial,
                     conversion: crate::ffi::audio_io::audio_convert_info {
                         samples_per_sec: 0,
                         format: 0,
@@ -668,6 +700,7 @@ impl AudioOutput {
                             .unclamped_mix_mask
                             .fetch_or(1u32 << mi, Ordering::Release);
                     }
+                    shared.last_serial.store(serial, Ordering::Release);
                 }
             }
         }
@@ -676,7 +709,9 @@ impl AudioOutput {
         success
     }
 
-    /// `audio_output_disconnect`.
+    /// `audio_output_disconnect`. Unlink immediately. External callers drain
+    /// the matching dispatch outside the registry lock, even if another
+    /// caller already unlinked it. The callback itself cannot wait on itself.
     pub fn disconnect(
         &self,
         mix_idx: usize,
@@ -690,11 +725,17 @@ impl AudioOutput {
         let shared = &*self.shared;
         shared.input_mutex.lock();
 
+        let mut drain = None;
+        let mut idle = None;
         {
-            // SAFETY: the lock is held; this borrow ends before unlock.
+            // SAFETY: both fields are protected by input_mutex. Neither
+            // reference survives the unlock or any foreign call.
             let inputs = unsafe { &mut *shared.mixes[mix_idx].inputs.get() };
+            let mut current = unsafe { &mut *shared.dispatch.get() }
+                .as_mut()
+                .filter(|d| d.mix == mix_idx);
             if let Some(idx) = input_index(inputs, callback, param) {
-                let mut input = inputs.remove(idx);
+                let input = inputs.remove(idx);
                 let bit = 1u32 << mix_idx;
                 if inputs.is_empty() {
                     shared.active_mix_mask.fetch_and(!bit, Ordering::Release);
@@ -704,11 +745,32 @@ impl AudioOutput {
                 {
                     shared.unclamped_mix_mask.fetch_and(!bit, Ordering::Release);
                 }
-                audio_input_free(&mut input);
+                match current.as_deref_mut() {
+                    Some(d) if d.serial == input.serial => d.removed = Some(input),
+                    _ => idle = Some(input),
+                }
+            }
+            // A second disconnect must also drain, including after a callback
+            // removed itself. Never wait on the driver from the driver itself.
+            if let Some(d) = current
+                && let Some(entry) = &d.removed
+                && input_index(std::slice::from_ref(entry), callback, param).is_some()
+                && d.driver != std::thread::current().id()
+            {
+                // Reserve the signal slot on the disconnecting thread.
+                let (tx, rx) = std::sync::mpsc::sync_channel(1);
+                d.waiters.push(tx);
+                drain = Some(rx);
             }
         }
 
         shared.input_mutex.unlock();
+        if let Some(mut input) = idle {
+            audio_input_free(&mut input);
+        }
+        if let Some(rx) = drain {
+            let _ = rx.recv();
+        }
     }
 
     /// `audio_output_active`.
