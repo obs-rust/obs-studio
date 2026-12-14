@@ -51,6 +51,9 @@ int main()
 	valid(R"({"name":42})", "");
 	valid(R"({"name":""})", "");
 	valid(R"([{"name":"Other"}])", "");
+	valid(R"({"text":"\"name\": \"Fake\"","padding":")" + std::string(65536, 'x') + R"(","name":"Late"})", "Late");
+	// The file API passes a C string to Jansson, including for embedded NULs.
+	valid(std::string(R"({"name":"First"})") + '\0' + "junk", "First");
 	check(fs::exists(backup), "valid primary consumed backup");
 
 	for (const char *bad : {R"({"name":"Early",)", R"({"name":"Early"} garbage)",
@@ -66,8 +69,13 @@ int main()
 	}
 	write(file, "{");
 	check(scene_collection::displayName(file) == "Fallback", "corrupt primary without backup");
+	write(backup, "{");
+	check(scene_collection::displayName(file) == "Fallback" && !fs::exists(backup), "invalid backup");
 	fs::remove(file);
 	check(scene_collection::displayName(file) == "Fallback", "removed file");
+	write(file, R"({"name":"Recreated"})");
+	check(scene_collection::displayName(file) == "Recreated", "recreated file");
+	fs::remove(file);
 	fs::remove(dir);
 	return failures ? 1 : 0;
 }
