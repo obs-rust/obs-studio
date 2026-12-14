@@ -1,4 +1,7 @@
 /* Original C wrapper, with recording dependencies; no file-wrapper logic copied. */
+/* Uses the shared context provider of texture_creators.c, renamed so the
+ * Rust gs_get_context() can share the test binary. */
+#define gs_get_context oracle_graphics_context_provider
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>

@@ -5,6 +5,9 @@
 #include <string.h>
 /* The C baseline must not depend on the Rust mip planner under test. */
 #define gs_texture_mip_plan oracle_gs_texture_mip_plan
+/* The shared context provider stands in for the real gs_get_context(), which
+ * the Rust exports now supply: renamed so both can share the test binary. */
+#define gs_get_context oracle_graphics_context_provider
 #include "graphics/graphics-internal.h"
 #include "graphics/graphics-sprite.h"
 #include "util/base.h"
@@ -58,10 +61,32 @@ static gs_texture_t *creator_cube(gs_device_t *device, uint32_t s, enum gs_color
 	return creator_fail ? NULL : (gs_texture_t *)&creator_token;
 }
 
-/* One public context provider serves texture, texrender and shader-file parity. */
+/* The context provider the C fixtures share. The production gs_get_context()
+ * is now the Rust export, so this copy keeps a distinct name; the setters
+ * publish the same context in thread_graphics, which that export reads. */
+extern THREAD_LOCAL graphics_t *thread_graphics;
+
+static graphics_t *creator_current(void)
+{
+	if (creator_context_override_active)
+		return creator_context_override;
+	if (!creator_present)
+		return NULL;
+	creator_context.exports.device_texture_create = creator_texture;
+	creator_context.exports.device_cubetexture_create = creator_cube;
+	return &creator_context;
+}
+
+graphics_t *oracle_graphics_context_provider(void);
+graphics_t *oracle_graphics_context_provider(void)
+{
+	return creator_current();
+}
+
 void oracle_graphics_set_context_present(bool present)
 {
 	creator_present = present;
+	thread_graphics = creator_current();
 }
 
 /* A test that owns its own graphics struct (device dispatch, effect passes)
@@ -72,6 +97,7 @@ void oracle_graphics_set_context_override(graphics_t *graphics)
 {
 	creator_context_override = graphics;
 	creator_context_override_active = true;
+	thread_graphics = creator_current();
 }
 
 void oracle_graphics_clear_context_override(void);
@@ -79,17 +105,7 @@ void oracle_graphics_clear_context_override(void)
 {
 	creator_context_override = NULL;
 	creator_context_override_active = false;
-}
-
-graphics_t *gs_get_context(void)
-{
-	if (creator_context_override_active)
-		return creator_context_override;
-	if (!creator_present)
-		return NULL;
-	creator_context.exports.device_texture_create = creator_texture;
-	creator_context.exports.device_cubetexture_create = creator_cube;
-	return &creator_context;
+	thread_graphics = creator_current();
 }
 
 #ifdef __GNUC__
@@ -121,11 +137,13 @@ void oracle_texture_creators_reset(bool present, bool fail)
 	creator_present = present;
 	creator_fail = fail;
 	creator_log[0] = 0;
+	thread_graphics = creator_current();
 }
 void oracle_texture_creators_finish(void)
 {
 	creator_override = false;
 	creator_present = true;
+	thread_graphics = creator_current();
 }
 const char *oracle_texture_creators_log(void)
 {
