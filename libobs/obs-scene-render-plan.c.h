@@ -74,6 +74,10 @@ bool obs_scene_render_clear_white(int blend_type)
 
 int obs_scene_render_blend_row(int blend_type)
 {
+	/* obs_sceneitem_set_blending_mode() stores any value, and the table has
+	 * one row per mode, Normal to Darken (#6770). */
+	if (blend_type < OBS_SCENE_RENDER_BLEND_NORMAL || blend_type > OBS_SCENE_RENDER_BLEND_DARKEN)
+		return OBS_SCENE_RENDER_BLEND_NORMAL;
 	return blend_type;
 }
 

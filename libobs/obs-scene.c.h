@@ -652,11 +652,12 @@ static void render_item_texture(struct obs_scene_item *item, enum gs_color_space
 
 	gs_blend_state_push();
 
-	gs_blend_function_separate(obs_blend_mode_params[item->blend_type].src_color,
-				   obs_blend_mode_params[item->blend_type].dst_color,
-				   obs_blend_mode_params[item->blend_type].src_alpha,
-				   obs_blend_mode_params[item->blend_type].dst_alpha);
-	gs_blend_op(obs_blend_mode_params[item->blend_type].op);
+	/* The row: obs_scene_render_blend_row(), Normal for a mode outside the
+	 * table (#6770). */
+	const struct obs_blend_mode_param *blend =
+		&obs_blend_mode_params[obs_scene_render_blend_row((int)item->blend_type)];
+	gs_blend_function_separate(blend->src_color, blend->dst_color, blend->src_alpha, blend->dst_alpha);
+	gs_blend_op(blend->op);
 
 	while (gs_effect_loop(effect, tech_name))
 		obs_source_draw(tex, 0, 0, 0, 0, 0);
