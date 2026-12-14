@@ -57,11 +57,12 @@ unsafe extern "C" {
     fn obs_source_audio_render_steps_set_audio_ts(source: *mut c_void, ts: u64);
     fn obs_source_audio_render_steps_audio_mixers(source: *const c_void) -> u32;
     fn obs_source_audio_render_steps_input_size(source: *const c_void) -> usize;
-    fn obs_source_audio_render_steps_output_buf(
-        source: *mut c_void,
+    fn obs_source_audio_render_steps_snapshot(
+        source: *const c_void,
         mix: usize,
-        channel: usize,
-    ) -> *mut f32;
+        row: *mut *mut f32,
+        channels: usize,
+    ) -> u32;
     fn obs_source_audio_render_steps_mix_buf(source: *mut c_void, channel: usize) -> *mut f32;
     fn obs_source_audio_render_steps_clear_output(source: *mut c_void, mix: usize, bytes: usize);
     fn obs_source_audio_render_steps_clear_mix_buf(source: *mut c_void, bytes: usize);
@@ -172,15 +173,16 @@ impl Host for Libobs {
             output: [NO_PLANES; MAX_AUDIO_MIXES],
         }
     }
-    fn point_output(&self, source: Source, data: &mut AudioMix, mix: usize, channel: usize) {
-        if let Some(slot) = data
-            .output
-            .get_mut(mix)
-            .and_then(|planes| planes.data.get_mut(channel))
-        {
-            // SAFETY: a live source; mix and channel in range.
-            *slot = unsafe { obs_source_audio_render_steps_output_buf(source.0, mix, channel) };
-        }
+    fn snapshot_output(
+        &self,
+        source: Self::Source,
+        data: &mut AudioMix,
+        mix: usize,
+        channels: usize,
+    ) -> u32 {
+        let row = data.output[mix].data.as_mut_ptr();
+        // SAFETY: the source is live and the adapter bounds the write to one row.
+        unsafe { obs_source_audio_render_steps_snapshot(source.0, mix, row, channels) }
     }
     fn clear_output(&self, source: Source, mix: usize, bytes: usize) {
         // SAFETY: a live source with its output buffers; the C's count.
