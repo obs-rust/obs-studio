@@ -7,6 +7,7 @@
 
 /* common_utils_linux.cpp */
 #include "plugins/obs-qsv11/common_utils.h"
+#include "plugins/obs-qsv11/qsv-mids.h"
 
 #include <time.h>
 #include <cpuid.h>
