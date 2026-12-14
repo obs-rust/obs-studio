@@ -1,4 +1,6 @@
 //! Native frontend support libraries and application build graph.
+mod oauth;
+
 use crate::{NativeBuild, SharedLibrary, libobs::add_package};
 use std::path::{Path, PathBuf};
 
@@ -175,12 +177,20 @@ pub fn build_application_with_options(
     let mut ui_config =
         std::fs::read_to_string(root.join("frontend/cmake/templates/ui-config.h.in"))
             .map_err(|e| e.to_string())?;
+    let providers = oauth::configure(&mut ui_config, options.browser_panels, |key| {
+        println!("cargo:rerun-if-env-changed={key}");
+        std::env::var(key).unwrap_or_default()
+    });
+    if !providers.is_empty() {
+        common.extend(source_set_inputs(&root, &providers)?);
+        for provider in providers {
+            library
+                .definitions
+                .push((format!("{provider}_ENABLED"), None));
+        }
+    }
     for (name, value) in [
-        ("OAUTH_BASE_URL", "https://auth.obsproject.com/"),
-        ("TWITCH_CLIENTID", ""),
-        ("TWITCH_HASH", "0"),
-        ("RESTREAM_CLIENTID", ""),
-        ("RESTREAM_HASH", "0"),
+        ("OAUTH_BASE_URL", "https://auth.obs-rust.com/"),
         ("YOUTUBE_CLIENTID", ""),
         ("YOUTUBE_SECRET", ""),
         ("YOUTUBE_CLIENTID_HASH", "0"),
