@@ -62,13 +62,43 @@ pub trait StartStopRawAudioFields {
 }
 
 /// `start_raw_audio(output)`.
-#[allow(clippy::todo)]
-pub fn start_raw_audio<F: StartStopRawAudioFields + ?Sized>(_output: &mut F) {
-    todo!("#6812")
+pub fn start_raw_audio<F: StartStopRawAudioFields + ?Sized>(output: &mut F) {
+    links(output, Link::Connect);
 }
 
 /// `stop_raw_audio(output)`.
-#[allow(clippy::todo)]
-pub fn stop_raw_audio<F: StartStopRawAudioFields + ?Sized>(_output: &mut F) {
-    todo!("#6812")
+pub fn stop_raw_audio<F: StartStopRawAudioFields + ?Sized>(output: &mut F) {
+    links(output, Link::Disconnect);
+}
+
+#[derive(Clone, Copy)]
+enum Link {
+    Connect,
+    Disconnect,
+}
+
+/// The body both share, connecting or disconnecting.
+fn links<F: StartStopRawAudioFields + ?Sized>(output: &mut F, link: Link) {
+    let mix = |output: &mut F, idx| match link {
+        Link::Connect => output.connect(idx),
+        Link::Disconnect => output.disconnect(idx),
+    };
+
+    if output.has_raw_audio2() {
+        for idx in 0..MAX_AUDIO_MIXES {
+            if mix_on(output.mixer_mask(), idx) {
+                mix(output, idx);
+            }
+        }
+    } else if output.has_raw_audio() {
+        let first = first_mixer(output.mixer_mask());
+        mix(output, first);
+    }
+
+    if output.has_raw_audio_monitoring() && output.has_monitoring_mix() {
+        match link {
+            Link::Connect => output.monitoring_connect(),
+            Link::Disconnect => output.monitoring_disconnect(),
+        }
+    }
 }
