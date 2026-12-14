@@ -2798,10 +2798,16 @@ jobs:
         if: needs.check-event.outputs.qt_sdk == 'true'
         run: uv run --no-project ci/macos_qt_artifact.py build --work "${RUNNER_TEMP}/macos-qt" --bundle "${RUNNER_TEMP}/macos-bundle"
 
+      # Keep pack's manifest check even when rust-tests-macos skips execution.
+      - name: Verify Darwin bundle manifest
+        run: test -f "${RUNNER_TEMP}/macos-bundle/manifest.json"
+
       - name: Pack complete Darwin bundle
+        if: github.event_name != 'merge_group' && github.event_name != 'pull_request'
         run: uv run --no-project ci/macos_test_workspace.py pack --bundle "${RUNNER_TEMP}/macos-bundle" --archive "${RUNNER_TEMP}/macos-tests.tar.gz"
 
       - name: Upload Darwin bundle
+        if: github.event_name != 'merge_group' && github.event_name != 'pull_request'
         id: bundle
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
