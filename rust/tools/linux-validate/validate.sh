@@ -43,6 +43,11 @@ if [ -n "$tests" ] && [ "$repeat" -eq 0 ]; then
   exit 2
 fi
 
+# Keep repeated runs scoped to the requested tests unless --tests narrows them.
+if [ "$repeat" -gt 0 ] && [ -z "$tests" ]; then
+  tests="$only_tests"
+fi
+
 # OBS_TIER2_STAGE: all (default) builds once and tests each mode here. CI
 # splits it (#937): one job runs "build" (checks, the C/Rust export
 # comparison, and OBS_TIER2_PACK=<dir> tars the tree), then "test" jobs unpack
@@ -269,7 +274,9 @@ else
   tier2_targets=(libobs libobs-c-reference cmocka-tests decklink obs-nvenc obs-nvenc-c-reference)
   if [ -n "${targets_csv:-}" ]; then
     IFS=',' read -r -a extra_targets <<<"$targets_csv"
-    tier2_targets=(libobs libobs-c-reference "${extra_targets[@]}")
+    # The post-build checks inspect both loaders and DeckLink. The mode
+    # check uses test_bitstream to verify which libobs CTest will load.
+    tier2_targets=(libobs libobs-c-reference decklink obs-nvenc obs-nvenc-c-reference test_bitstream "${extra_targets[@]}")
   fi
   uv run --script "$SRC/rust/tools/linux-validate/drop_depless_objects.py" "$build"
   if ! CARGO_BUILD_JOBS="$cargo_jobs" cmake --build "$build" --target "${tier2_targets[@]}" -- -k 0 >"$build.build.log" 2>&1; then
@@ -469,7 +476,7 @@ if [ "$stage" != build ]; then
     known_flaky=(uv run --no-project "$SRC/rust/tools/linux-validate/known_flaky.py"
       --registry "$SRC/test/cmocka/known-flaky.txt" --build "$build" --mode "$mode" --)
     if [ -n "${only_tests:-}" ]; then
-      mode_shard_args+=(-R "$only_tests")
+      mode_shard_args+=(--no-tests=error -R "$only_tests")
     fi
     if [ -n "$serial_cpus" ]; then
       # Both parts at the same time, each on its own CPUs (#2773): the suite
