@@ -37,13 +37,12 @@ pub trait SignalReconnectFields {
 /// `timeout_sec` for a delay of `msec` milliseconds: `msec / 1000` on the
 /// `uint32_t`, widened to the calldata's `long long`.
 #[must_use]
-#[allow(clippy::todo)]
-pub fn timeout_sec(_msec: u32) -> i64 {
-    todo!("#6797")
+pub fn timeout_sec(msec: u32) -> i64 {
+    i64::from(msec.div_euclid(1000))
 }
 
 /// `signal_reconnect(output)`.
-#[allow(clippy::todo)]
-pub fn signal_reconnect<F: SignalReconnectFields + ?Sized>(_output: &mut F) {
-    todo!("#6797")
+pub fn signal_reconnect<F: SignalReconnectFields + ?Sized>(output: &mut F) {
+    let timeout = timeout_sec(output.retry_cur_msec());
+    output.send(timeout);
 }
