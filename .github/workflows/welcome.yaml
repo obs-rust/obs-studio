@@ -22,7 +22,7 @@ on:
   issues:
     types: [opened]
   pull_request_target:
-    types: [opened, closed]
+    types: [opened, synchronize, reopened, closed]
 
 # Only what posting a comment needs: no write access to the tree, so a fork
 # cannot reach a write token here. The comment scopes (issues, pull-requests)
@@ -37,7 +37,9 @@ concurrency:
 
 jobs:
   welcome:
-    if: github.repository == 'obs-rust/obs-studio'
+    if: >-
+      github.repository == 'obs-rust/obs-studio' &&
+      (github.event_name == 'issues' || github.event.action == 'opened' || github.event.action == 'closed')
     runs-on: ubuntu-24.04
     # The write scopes the welcome comment needs, on this job only (SEC-002);
     # listed in ci.toml's [allow].permissions.
@@ -60,3 +62,37 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: uv run --no-project ci/welcome.py --event "$GITHUB_EVENT_PATH" --repo "$GITHUB_REPOSITORY"
+
+  fork-workflow-approval:
+    name: Fork workflow approval status
+    if: >-
+      github.event_name == 'pull_request_target' &&
+      github.repository == 'obs-rust/obs-studio' &&
+      github.event.action != 'closed' &&
+      github.base_ref == 'master' &&
+      github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+    timeout-minutes: 2
+    steps:
+      - name: Report workflow approval status
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          head_sha=$(jq -er '.pull_request.head.sha' "$GITHUB_EVENT_PATH")
+          head_repo_id=$(jq -er '.pull_request.head.repo.id' "$GITHUB_EVENT_PATH")
+          head_branch=$(jq -er '.pull_request.head.ref' "$GITHUB_EVENT_PATH")
+          runs=$(gh api --method GET "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs" \
+            -f event=pull_request -f "head_sha=$head_sha" -f "branch=$head_branch")
+          run_id=$(jq -r --argjson repo_id "$head_repo_id" \
+            '[.workflow_runs[] | select(.head_repository.id == $repo_id)][0]
+             | select(.status == "action_required" or .conclusion == "action_required") | .id' <<<"$runs")
+          if [[ -n "$run_id" ]]; then
+            jobs=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${run_id}/jobs" --jq '.total_count')
+            if [[ "$jobs" == 0 ]]; then
+              printf '### Awaiting workflow approval\n\nA maintainer must approve [this CI run](%s/%s/actions/runs/%s) before any jobs can start.\n' \
+                "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$run_id" >> "$GITHUB_STEP_SUMMARY"
+            fi
+          fi

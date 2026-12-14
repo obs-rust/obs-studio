@@ -41,26 +41,42 @@ class ForkCiContractTest(unittest.TestCase):
         self.assertNotIn("vars.FORGE_", gate.split("    steps:", 1)[1])
 
     def test_required_ci_graph_has_hosted_runner_paths(self):
-        for name in ("ci.yml", "build-project.yaml", "check-format.yaml", "ci-pre.yml"):
+        workflows = ("ci.yml", "build-project.yaml", "check-format.yaml", "ci-pre.yml")
+        pool_fallbacks = {
+            "${{ inputs.mq-heavy-labels != '' && fromJSON(inputs.mq-heavy-labels) || 'ubuntu-26.04' }}",
+            "${{ inputs.mq-heavy-labels != '' && fromJSON(inputs.mq-heavy-labels) || 'ubuntu-latest' }}",
+            "${{ inputs.mq-event-labels != '' && fromJSON(inputs.mq-event-labels) || 'ubuntu-latest' }}",
+        }
+        tier2 = (
+            "${{ needs.reserve-tier2-linux-build.outputs.runs-on != '' "
+            "&& fromJSON(needs.reserve-tier2-linux-build.outputs.runs-on) "
+            "|| (github.event_name != 'merge_group' || vars.FORGE_POOL_LEASE_CLASS == '' "
+            "|| vars.FORGE_POOL_LABELS == '') && inputs.mq-heavy-labels != '' "
+            "&& fromJSON(inputs.mq-heavy-labels) || 'ubuntu-latest' }}"
+        )
+        quick = f"${{{{ {QUEUE} && vars.FORGE_QUICK_LABELS != '' && fromJSON(vars.FORGE_QUICK_LABELS) || 'ubuntu-latest' }}}}"
+        for name in workflows:
             for key, job in workflow_jobs(name).items():
-                if "    uses:" in job or re.search(r"(?m)^    if: (?:\$\{\{ )?github.event_name == 'workflow_dispatch'", job):
-                    continue
-                host = runner(job)
-                with self.subTest(workflow=name, job=key, runner=host):
-                    if re.fullmatch(HOSTED, host):
+                with self.subTest(workflow=name, job=key):
+                    reusable = re.search(r"(?m)^    uses: \./\.github/workflows/(\S+)$", job)
+                    if reusable:
+                        self.assertIn(reusable[1], workflows)
                         continue
-                    if key in {"select-mq-runner", "reserve-event-data", "ci-gate"}:
-                        continue  # These guards and outputs are checked above.
+                    host = runner(job)
+                    if re.fullmatch(HOSTED, host) or host == quick:
+                        continue
+                    if name == "ci.yml" and key in {"select-mq-runner", "reserve-event-data", "ci-gate"}:
+                        continue  # Guards and outputs are checked above.
                     if key == "reserve-tier2-linux-build":
                         self.assertIn(f"    if: ${{{{ {QUEUE} &&", job)
                     elif host == "${{ matrix.os }}":
-                        self.assertIn("fromJSON(needs.check-event.outputs.full)", job)
-                        self.assertTrue(re.findall(r"(?m)^\s+os: (" + HOSTED + r")$", job))
-                        self.assertFalse(re.search(r"(?m)^\s+os: (?!"+ HOSTED + r"$)", job))
+                        self.assertEqual(re.findall(r"(?m)^\s+os: (.+)$", job), ["[ubuntu-26.04]"])
+                    elif host == "${{ matrix.runner }}":
+                        self.assertRegex(job, r"(?m)^    if: [^\n]*&& github.event_name == 'workflow_dispatch' &&")
+                    elif key == "rust-linux-tier2-build":
+                        self.assertEqual(host, tier2)
                     else:
-                        branches = host.removeprefix("${{ ").removesuffix(" }}").split(" || '")
-                        self.assertRegex(branches[-1], HOSTED + "'$")
-                        self.assertRegex(branches[0], r"^(?:github\.event_name == 'merge_group'|inputs\.mq-(?:heavy|event)-labels != ''|needs\.reserve-tier2-linux-build\.outputs\.runs-on != '')")
+                        self.assertIn(host, pool_fallbacks)
 
     def test_fork_ci_has_no_repository_secrets(self):
         ci = workflow_jobs("ci.yml")
@@ -70,7 +86,7 @@ class ForkCiContractTest(unittest.TestCase):
                     self.assertNotRegex(job, r"\bsecrets\s*[:.\[]")
                     continue
                 guard = f"(github.event_name != 'pull_request' || {SAME_REPO})"
-                secret_lines = [line for line in job.splitlines() if "secrets." in line]
+                secret_lines = [line for line in job.splitlines() if "secrets." in line and not line.lstrip().startswith("#")]
                 self.assertTrue(secret_lines)
                 for line in secret_lines:
                     self.assertIn(f"${{{{ {guard} &&", line)
@@ -78,7 +94,7 @@ class ForkCiContractTest(unittest.TestCase):
 
     def test_approval_summary_is_base_owned_and_read_only(self):
         approval = workflow_jobs("welcome.yaml")["fork-workflow-approval"]
-        self.assertIn(f"    if: >-\n", approval)
+        self.assertIn("    if: >-\n", approval)
         self.assertIn("github.event_name == 'pull_request_target'", approval)
         self.assertIn(SAME_REPO.replace(" == ", " != "), approval)
         self.assertEqual(runner(approval), "ubuntu-24.04")
