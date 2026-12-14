@@ -13,7 +13,7 @@ static struct {
 	unsigned fail_queue, bad_frame, last;
 	bool held[4], streaming, fail_dequeue;
 	uint32_t size[4];
-	uint64_t started, elapsed;
+	uint64_t started, elapsed, timestamp;
 } camera;
 
 #ifdef LIBV4L_HAVE_POSIX_IOCTL
@@ -75,6 +75,8 @@ void obs_source_output_video(obs_source_t *source, const struct obs_source_frame
 	if (!camera.outputs++)
 		assert_int_equal(frame->timestamp, 0);
 	camera.last = frame->data[0][0];
+	camera.timestamp = frame->timestamp;
+	assert_int_equal(camera.dequeued, camera.returned + 1);
 }
 
 /* A real MJPEG packet so that the timing includes libavcodec. */
@@ -180,6 +182,7 @@ static void latest_raw(void **state)
 	capture(V4L2_PIX_FMT_YUYV, false, 5, 0, false, 0);
 	assert_int_equal(camera.outputs, 2);
 	assert_int_equal(camera.last, 1);
+	assert_int_equal(camera.timestamp, 33333000);
 }
 
 static void fifo(void **state)
@@ -197,6 +200,9 @@ static void drain_errors(void **state)
 	capture(V4L2_PIX_FMT_YUYV, false, 1, 0, true, 0);
 	assert_int_equal(camera.outputs, 0);
 	capture(V4L2_PIX_FMT_YUYV, false, 4, 0, false, 1);
+	assert_int_equal(camera.dequeued, 2);
+	assert_int_equal(camera.outputs, 0);
+	capture(V4L2_PIX_FMT_YUYV, false, 4, 2, false, 1);
 	assert_int_equal(camera.dequeued, 2);
 	assert_int_equal(camera.outputs, 0);
 }

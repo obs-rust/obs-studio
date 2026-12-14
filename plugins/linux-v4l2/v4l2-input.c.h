@@ -69,6 +69,7 @@ struct v4l2_data {
 	struct v4l2_buffer_data buffers;
 
 	bool auto_reset;
+	bool unbuffered;
 	long timeout_frames;
 
 	/* the settings of the last update, for the saved camera controls */
@@ -183,6 +184,42 @@ static void v4l2_prep_obs_frame(struct v4l2_data *data, struct obs_source_frame 
 	}
 }
 
+static bool v4l2_requeue(struct v4l2_data *data, struct v4l2_buffer *buf)
+{
+	if (v4l2_ioctl(data->dev, VIDIOC_QBUF, buf) == 0)
+		return true;
+	blog(LOG_ERROR, "%s: failed to enqueue buffer: %s", data->device_id, strerror(errno));
+	return false;
+}
+
+/* The device is nonblocking. Keep one candidate while probing for a newer
+ * frame, at most one ring per wake even if the camera refills returned slots.
+ * On failure return every held buffer before the caller stops the stream. */
+static bool v4l2_drain_ready(struct v4l2_data *data, struct v4l2_buffer *buf)
+{
+	for (unsigned i = 1; i < data->buffers.count; i++) {
+		struct v4l2_buffer next = {.type = V4L2_BUF_TYPE_VIDEO_CAPTURE, .memory = V4L2_MEMORY_MMAP};
+		if (v4l2_ioctl(data->dev, VIDIOC_DQBUF, &next) < 0) {
+			if (errno == EAGAIN || errno == EINTR)
+				break;
+			blog(LOG_ERROR, "%s: failed to dequeue buffer: %s", data->device_id, strerror(errno));
+			v4l2_requeue(data, buf);
+			return false;
+		}
+
+		/* A flagged frame or empty JPEG cannot replace a good picture. */
+		bool skip = (next.flags & V4L2_BUF_FLAG_ERROR) ||
+			    (data->pixfmt == V4L2_PIX_FMT_MJPEG && !next.bytesused);
+		if (!v4l2_requeue(data, skip ? &next : buf)) {
+			v4l2_requeue(data, skip ? buf : &next);
+			return false;
+		}
+		if (!skip)
+			*buf = next;
+	}
+	return true;
+}
+
 /*
  * Capture from the open device until the source stops it (returns true) or
  * the device fails (returns false). Sets *attempt to 0 once the device
@@ -226,6 +263,9 @@ static bool v4l2_capture(struct v4l2_data *data, uint32_t *attempt)
 	have_first_ts = false;
 	dropped = 0;
 	v4l2_prep_obs_frame(data, &out, plane_offsets);
+	/* Only raw formats and MJPEG are independent. H.264 needs every packet. */
+	const bool independent = data->pixfmt == V4L2_PIX_FMT_MJPEG ||
+				 v4l2_to_obs_video_format((uint32_t)data->pixfmt) != VIDEO_FORMAT_NONE;
 
 	blog(LOG_DEBUG, "%s: obs frame prepared", data->device_id);
 
@@ -266,8 +306,7 @@ static bool v4l2_capture(struct v4l2_data *data, uint32_t *attempt)
 			continue;
 		}
 
-		buf.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
-		buf.memory = V4L2_MEMORY_MMAP;
+		buf = (struct v4l2_buffer){.type = V4L2_BUF_TYPE_VIDEO_CAPTURE, .memory = V4L2_MEMORY_MMAP};
 
 		if (v4l2_ioctl(data->dev, VIDIOC_DQBUF, &buf) < 0) {
 			if (errno == EAGAIN) {
@@ -278,6 +317,8 @@ static bool v4l2_capture(struct v4l2_data *data, uint32_t *attempt)
 			break;
 		}
 		*attempt = 0;
+		if (independent && os_atomic_load_bool(&data->unbuffered) && !v4l2_drain_ready(data, &buf))
+			break;
 
 		blog(LOG_DEBUG, "%s: ts: %06ld buf id #%d, flags 0x%08X, seq #%d, len %d, used %d", data->device_id,
 		     buf.timestamp.tv_usec, buf.index, buf.flags, buf.sequence, buf.length, buf.bytesused);
@@ -312,10 +353,8 @@ static bool v4l2_capture(struct v4l2_data *data, uint32_t *attempt)
 		obs_source_output_video(data->source, &out);
 
 	continue_queue_buffer:
-		if (v4l2_ioctl(data->dev, VIDIOC_QBUF, &buf) < 0) {
-			blog(LOG_ERROR, "%s: failed to enqueue buffer: %s", data->device_id, strerror(errno));
+		if (!v4l2_requeue(data, &buf))
 			break;
-		}
 
 		frames++;
 	}
@@ -1765,7 +1804,9 @@ static int v4l2_setup_device(struct v4l2_data *data)
 /** Update source flags depending on the settings */
 static void v4l2_update_source_flags(struct v4l2_data *data, obs_data_t *settings)
 {
-	obs_source_set_async_unbuffered(data->source, !obs_data_get_bool(settings, "buffering"));
+	bool unbuffered = !obs_data_get_bool(settings, "buffering");
+	os_atomic_store_bool(&data->unbuffered, unbuffered);
+	obs_source_set_async_unbuffered(data->source, unbuffered);
 }
 
 /**
