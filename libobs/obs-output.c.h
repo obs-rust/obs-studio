@@ -580,31 +580,6 @@ static inline void start_raw_audio(obs_output_t *output)
 	}
 }
 
-static void reset_packet_data(obs_output_t *output)
-{
-	output->received_audio = false;
-	output->highest_audio_ts = 0;
-
-	for (size_t i = 0; i < MAX_OUTPUT_VIDEO_ENCODERS; i++) {
-		output->encoder_packet_times[i].num = 0;
-	}
-
-	for (size_t i = 0; i < MAX_OUTPUT_VIDEO_ENCODERS; i++) {
-		output->received_video[i] = false;
-		output->video_offsets[i] = 0;
-		output->highest_video_ts[i] = INT64_MIN;
-	}
-	for (size_t i = 0; i < MAX_OUTPUT_AUDIO_ENCODERS; i++)
-		output->audio_offsets[i] = 0;
-
-	free_packets(output);
-}
-
-static inline bool preserve_active(struct obs_output *output)
-{
-	return (output->delay_flags & OBS_OUTPUT_DELAY_PRESERVE) != 0;
-}
-
 static void hook_data_capture(struct obs_output *output)
 {
 	encoded_callback_t encoded_callback;
@@ -689,26 +664,6 @@ static inline void signal_stop(struct obs_output *output)
 	struct calldata params;
 	stop_params_init(output, &params);
 	signal_stop_params(output, &params);
-}
-
-static bool begin_delayed_capture(obs_output_t *output)
-{
-	if (delay_capturing(output))
-		return false;
-
-	pthread_mutex_lock(&output->interleaved_mutex);
-	reset_packet_data(output);
-	os_atomic_set_bool(&output->delay_capturing, true);
-	pthread_mutex_unlock(&output->interleaved_mutex);
-
-	if (reconnecting(output)) {
-		signal_reconnect_success(output);
-		os_atomic_set_bool(&output->reconnecting, false);
-	} else {
-		signal_start(output);
-	}
-
-	return true;
 }
 
 static void reset_raw_output(obs_output_t *output)

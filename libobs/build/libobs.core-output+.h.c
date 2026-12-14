@@ -104,6 +104,7 @@
 #include "libobs/obs-output-mixer-setters-fields.c.h"
 #include "libobs/obs-output-module-fields.c.h"
 #include "libobs/obs-output-module-roots.c.h"
+#include "libobs/obs-output-packet-reset-fields.c.h"
 #include "libobs/obs-output-pause-bodies-fields.c.h"
 #include "libobs/obs-output-pause-entry-fields.c.h"
 #include "libobs/obs-output-pause-queries-fields.c.h"

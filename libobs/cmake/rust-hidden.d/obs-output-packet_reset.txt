@@ -1,0 +1,8 @@
+# obs_output_packet_reset_packet_data(), _preserve_active() and
+# _begin_delayed_capture(): obs-output-packet-reset.c.h, the
+# reset_packet_data(), preserve_active() and begin_delayed_capture() bodies
+# that hook_data_capture() and obs_output_begin_data_capture() run inside
+# libobs. obs-output.c.h's statics, so the shims stay hidden the same way.
+obs_output_packet_reset_packet_data
+obs_output_packet_reset_preserve_active
+obs_output_packet_reset_begin_delayed_capture
