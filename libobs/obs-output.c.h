@@ -408,7 +408,7 @@ static bool add_caption(struct obs_output *output, struct encoder_packet *out)
 	/* The suffix SEI's NAL unit header, from the packet's own after its
 	 * start code: obs-output-caption.c. */
 	uint8_t hevc_nal_header[2];
-	if (hevc && !obs_output_caption_hevc_sei_header(out->data, hevc_nal_header)) {
+	if (hevc && !obs_output_caption_hevc_sei_header_sized(out->data, out->size, hevc_nal_header)) {
 		/* We shouldn't ever see this unless we start getting
 		 * packets without annex-b start codes. */
 		blog(LOG_DEBUG, "Annex-B start code not found. We may not "

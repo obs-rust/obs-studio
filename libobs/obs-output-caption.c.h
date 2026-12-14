@@ -66,6 +66,12 @@ bool obs_output_caption_hevc_sei_header(const uint8_t *data, uint8_t header[2])
 	return true;
 }
 
+bool obs_output_caption_hevc_sei_header_sized(const uint8_t *data, size_t size, uint8_t header[2])
+{
+	(void)size;
+	return obs_output_caption_hevc_sei_header(data, header);
+}
+
 bool obs_output_caption_cc_keep(const uint8_t triplet[3], uint16_t *cc_data)
 {
 	if ((triplet[0] & 0x3) != 0) {

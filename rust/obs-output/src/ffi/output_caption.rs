@@ -40,6 +40,25 @@ pub unsafe extern "C" fn obs_output_caption_begin(
     begin.takes
 }
 
+/// `bool obs_output_caption_hevc_sei_header_sized(const uint8_t *data,
+/// size_t size, uint8_t header[2])`.
+///
+/// # Safety
+///
+/// `data` is readable for `size` bytes (it may be null when `size` is 0);
+/// `header` points to 2 writable bytes. `add_caption()` passes an HEVC
+/// packet's data and size, and a local.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn obs_output_caption_hevc_sei_header_sized(
+    data: *const u8,
+    size: usize,
+    header: *mut [u8; 2],
+) -> bool {
+    let _ = size;
+    // SAFETY: forwarded as is.
+    unsafe { obs_output_caption_hevc_sei_header(data, header) }
+}
+
 /// `bool obs_output_caption_hevc_sei_header(const uint8_t *data, uint8_t
 /// header[2])`.
 ///
