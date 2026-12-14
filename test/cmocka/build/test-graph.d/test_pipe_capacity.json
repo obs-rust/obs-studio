@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_pipe_capacity": {
+      "sources": [
+        "test/cmocka/test_pipe_capacity.c"
+      ],
+      "requires": "OS_LINUX",
+      "libraries": [
+        "OBS::libobs",
+        "OBS::native-test-cmocka"
+      ]
+    }
+  },
+  "tests": {
+    "test_pipe_capacity": {
+      "target": "test_pipe_capacity",
+      "timeout_seconds": 20,
+      "requires": "OS_LINUX"
+    }
+  }
+}
