@@ -3,8 +3,10 @@
 //! #6803).
 //!
 //! The C characterization is `test/cmocka/test_monitoring_mix_period_steps.c`;
-//! the cases here port its nine cases 1:1, then compare every operation with
-//! the original C compiled as `oracle_monitoring_mix_period_*`.
+//! its eight behavioral cases are ported 1:1, then every operation is compared
+//! with the original C compiled as `oracle_monitoring_mix_period_*`. Its
+//! `steps_create_allocation_failure` stays C-only: Rust allocation aborts
+//! instead of returning a null handle.
 
 use core::ffi::{c_long, c_void};
 use core::ptr;
@@ -176,6 +178,8 @@ fn steps_set_while_acquired_is_kept_until_release() {
     assert!(period.set(512));
     assert!(period.acquire(256));
     expect_period(&period, 256);
+    assert!(period.set(1024));
+    expect_period(&period, 1024);
     period.release();
     expect_period(&period, 256);
     expect_hw_clocks(&period, 0);

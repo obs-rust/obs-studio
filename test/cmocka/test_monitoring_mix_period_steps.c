@@ -1,3 +1,5 @@
+#include <stdarg.h>
+#include <stddef.h>
 #include <setjmp.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -169,6 +171,8 @@ static void steps_set_while_acquired_is_kept_until_release(void **state)
 	assert_true(obs_monitoring_mix_period_set(period, 512));
 	assert_true(obs_monitoring_mix_period_acquire(period, 256));
 	expect_period(period, 256);
+	assert_true(obs_monitoring_mix_period_set(period, 1024));
+	expect_period(period, 1024);
 	obs_monitoring_mix_period_release(period);
 	expect_period(period, 256);
 	expect_hw_clocks(period, 0);

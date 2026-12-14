@@ -10,10 +10,20 @@
         "libobs"
       ],
       "watch_inputs": [
-        "libobs/audio-monitoring/monitoring-mix-period.h"
+        "libobs/audio-monitoring/monitoring-mix-period.h",
+        "libobs/audio-monitoring/monitoring-mix.h",
+        "libobs/build/libobs-ported-monitoring-mix-period.pch.h"
       ],
       "libraries": [
-        "OBS::native-test-cmocka"
+        "OBS::native-test-cmocka",
+        {
+          "name": "OBS::w32-pthreads",
+          "requires": "OS_WINDOWS"
+        }
+      ],
+      "header_libraries": [
+        "OBS::libobs",
+        "SIMDe::SIMDe"
       ],
       "sanitizers": "address,undefined"
     }

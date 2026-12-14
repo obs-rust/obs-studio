@@ -16,9 +16,7 @@
     along with this program.  If not, see <http://www.gnu.org/licenses/>.
 ******************************************************************************/
 
-#include "libobs/build/libobs-monitoring-mix-period.pch.h"
-
-#include "libobs/audio-monitoring/monitoring-mix-period.h"
+#include "libobs/build/libobs-ported-monitoring-mix-period.pch.h"
 
 /* Period and hardware-clock refcount of the monitoring mix, extracted
  * verbatim from monitoring-mix.c.h (#6803). The mixing engine and the

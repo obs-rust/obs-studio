@@ -25,7 +25,7 @@
 extern "C" {
 #endif
 
-/* Default monitoring-mix period in frames (`mmix_default_period_frames`). */
+/* Default monitoring-mix period in frames. */
 enum { obs_monitoring_mix_period_default_frames = 256 };
 
 struct obs_monitoring_mix_period;

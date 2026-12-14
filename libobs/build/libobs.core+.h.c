@@ -3,7 +3,6 @@
 #include "libobs/build/libobs.pch.h"
 
 #include "libobs/audio-monitoring/monitoring-mix.c.h"
-#include "libobs/audio-monitoring/monitoring-mix-period.c.h"
 #include "libobs/obs-audio-info-queries-fields.c.h"
 #include "libobs/obs-audio-init-fields.c.h"
 #include "libobs/obs-audio-monitoring-dedup-fields.c.h"

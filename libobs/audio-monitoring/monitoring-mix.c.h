@@ -17,7 +17,6 @@
 ******************************************************************************/
 
 #include "libobs/build/libobs.pch.h"
-#include "libobs/audio-monitoring/monitoring-mix-period.h"
 
 enum {
 	mmix_max_period_frames = 1024,
@@ -347,6 +346,7 @@ fail_outputs_mutex:
 fail_sources_mutex:
 	da_free(mix_data->outputs);
 	da_free(mix_data->sources);
+	obs_monitoring_mix_period_destroy(mix_data->period);
 	bfree(mix_data);
 	return NULL;
 }

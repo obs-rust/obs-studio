@@ -559,6 +559,17 @@ impl HardwareClockCoordinator {
         self.period_frames.load(Ordering::Acquire)
     }
 
+    /// Replaces the negotiated period without changing the hardware-clock
+    /// count. Returns `false` if `period_frames` is not a valid monitoring-mix
+    /// quantum, as the C's `obs_monitoring_mix_period_set()` does.
+    pub fn set_period_frames(&self, period_frames: u32) -> bool {
+        if !is_valid_mix_period(period_frames as usize) {
+            return false;
+        }
+        self.period_frames.store(period_frames, Ordering::Release);
+        true
+    }
+
     /// Number of active registered hardware clocks.
     #[must_use]
     pub fn active_hw_clocks(&self) -> u32 {

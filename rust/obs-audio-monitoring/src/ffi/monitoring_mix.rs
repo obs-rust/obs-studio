@@ -3,11 +3,13 @@
 //!
 //! Hidden inside `libobs` (`libobs/cmake/rust-hidden.d/obs-audio-monitoring-monitoring_mix.txt`).
 
+use core::ffi::c_long;
 use core::slice;
 
 use crate::contiguous_ring::{ContiguousSpscFifo, RingBacking};
 use crate::monitoring_mix::{
-    MAX_AUDIO_CHANNELS, MonitoringMixSource, SourceAudioTiming, clamp_planes, is_valid_mix_period,
+    DEFAULT_MIX_PERIOD_FRAMES, HardwareClockCoordinator, MAX_AUDIO_CHANNELS, MonitoringMixSource,
+    SourceAudioTiming, clamp_planes, is_valid_mix_period,
 };
 
 /// Opaque C handle owning one [`MonitoringMixSource`].
@@ -297,4 +299,106 @@ pub unsafe extern "C" fn obs_monitoring_mix_ring_is_mirrored(
     }
     // SAFETY: caller guarantees `handle` is live.
     unsafe { &(*handle).0 }.backing() == RingBacking::MirroredVm
+}
+
+/// Opaque C handle owning one [`HardwareClockCoordinator`] for the monitoring
+/// mix's period and hardware-clock refcount (`monitoring-mix-period.h`).
+pub struct MonitoringMixPeriodHandle(HardwareClockCoordinator);
+
+/// Allocates the period state, starting at the default quantum and zero
+/// hardware clocks.
+#[unsafe(no_mangle)]
+pub extern "C" fn obs_monitoring_mix_period_create() -> *mut MonitoringMixPeriodHandle {
+    Box::into_raw(Box::new(MonitoringMixPeriodHandle(
+        HardwareClockCoordinator::new(DEFAULT_MIX_PERIOD_FRAMES as u32),
+    )))
+}
+
+/// Frees period state created by [`obs_monitoring_mix_period_create`].
+///
+/// # Safety
+/// `handle` must be null or a pointer from
+/// [`obs_monitoring_mix_period_create`] that has not been freed.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn obs_monitoring_mix_period_destroy(handle: *mut MonitoringMixPeriodHandle) {
+    if !handle.is_null() {
+        // SAFETY: caller guarantees exclusive ownership on teardown.
+        drop(unsafe { Box::from_raw(handle) });
+    }
+}
+
+/// Replaces the period without changing the hardware-clock count.
+///
+/// # Safety
+/// `handle` must be null or a live pointer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn obs_monitoring_mix_period_set(
+    handle: *mut MonitoringMixPeriodHandle,
+    period_frames: u32,
+) -> bool {
+    if handle.is_null() {
+        return false;
+    }
+    // SAFETY: caller guarantees `handle` is live.
+    unsafe { &(*handle).0 }.set_period_frames(period_frames)
+}
+
+/// Returns the current period, or 0 for a null handle.
+///
+/// # Safety
+/// `handle` must be null or a live pointer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn obs_monitoring_mix_period_get(
+    handle: *const MonitoringMixPeriodHandle,
+) -> u32 {
+    if handle.is_null() {
+        return 0;
+    }
+    // SAFETY: caller guarantees `handle` is live.
+    unsafe { &(*handle).0 }.period_frames()
+}
+
+/// Registers one hardware clock at `period_frames`.
+///
+/// # Safety
+/// `handle` must be null or a live pointer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn obs_monitoring_mix_period_acquire(
+    handle: *mut MonitoringMixPeriodHandle,
+    period_frames: u32,
+) -> bool {
+    if handle.is_null() {
+        return false;
+    }
+    // SAFETY: caller guarantees `handle` is live.
+    unsafe { &(*handle).0 }.acquire(period_frames)
+}
+
+/// Unregisters one hardware clock, restoring the default period when the
+/// count returns to zero.
+///
+/// # Safety
+/// `handle` must be null or a live pointer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn obs_monitoring_mix_period_release(handle: *mut MonitoringMixPeriodHandle) {
+    if handle.is_null() {
+        return;
+    }
+    // SAFETY: caller guarantees `handle` is live.
+    unsafe { &(*handle).0 }.release();
+}
+
+/// Returns the number of active hardware clocks, or 0 for a null handle.
+///
+/// # Safety
+/// `handle` must be null or a live pointer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn obs_monitoring_mix_period_hw_clocks(
+    handle: *const MonitoringMixPeriodHandle,
+) -> c_long {
+    if handle.is_null() {
+        return 0;
+    }
+    // SAFETY: caller guarantees `handle` is live.
+    unsafe { &(*handle).0 }.active_hw_clocks() as c_long
 }
