@@ -137,6 +137,7 @@ pub mod output_mixer_setters;
 pub mod output_properties;
 
 pub mod output_settings;
+pub mod output_signal_reconnect;
 
 pub mod output_video_encoder_getter;
 pub mod output_video_getter;
