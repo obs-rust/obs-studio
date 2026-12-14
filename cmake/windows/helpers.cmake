@@ -57,10 +57,11 @@ endfunction()
 # Chromium uses en-US for any language whose pack is missing; its own strings
 # only show in a browser dock's context menus and error pages, so a build for
 # smaller downloads can ship en-US alone.
-set(OBS_CEF_LOCALES
-    "ALL"
-    CACHE STRING
-    "Chromium locale packs to ship with the browser source (list of names such as en-US;de, or ALL)"
+set(
+  OBS_CEF_LOCALES
+  "ALL"
+  CACHE STRING
+  "Chromium locale packs to ship with the browser source (list of names such as en-US;de, or ALL)"
 )
 
 # cef_locale_files: the locale .pak files in locales_dir that OBS_CEF_LOCALES selects.
