@@ -8,12 +8,21 @@
 //! is Microsoft's basic renderer - which C skips - reports no adapters at
 //! all, so these tests pin the contract (a true result, valid UTF-8 names,
 //! strictly increasing raw indices) and tolerate zero callbacks.
+//!
+//! A host that cannot create a DXGI factory at all (Wine without a display
+//! or Vulkan driver, as in CI's `Rust Tests (windows, wine)` lane) takes C's
+//! other branch: `CreateDXGIFactory1` fails, `EnumD3DAdapters` throws
+//! `HRError("Failed to create DXGIFactory")` before touching the callback,
+//! and `device_enum_adapters` catches it and returns false. The tests probe
+//! `CreateDXGIFactory1` themselves (`super::dxgi_probe`) and pin that
+//! branch there; wherever the probe succeeds - every real Windows host -
+//! the walk assertions run unchanged.
 
 use std::ffi::{CStr, c_char, c_void};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use super::{dll, isolated};
+use super::{dll, dxgi_probe, isolated};
 
 /// The export's signature: `device_enum_adapters` in
 /// `libobs/graphics/graphics-internal.h`.
@@ -76,12 +85,25 @@ fn device_enum_adapters_walks_the_adapters() {
             // basic renderer (which C skips) reports nothing.
             let result =
                 unsafe { enum_adapters(std::ptr::null_mut(), Some(collect), std::ptr::null_mut()) };
+            let calls = CALLS.lock().unwrap();
+            if !dxgi_probe::factory_exists() {
+                // C: CreateDXGIFactory1 fails, EnumD3DAdapters throws before
+                // the loop, and device_enum_adapters returns false.
+                assert!(
+                    !result,
+                    "with no DXGI factory C's walk throws and the export returns false"
+                );
+                assert!(
+                    calls.is_empty(),
+                    "with no DXGI factory C never calls the callback: {calls:?}"
+                );
+                return;
+            }
             assert!(
                 result,
-                "the DXGI factory exists wherever the module loads; the walk \
-             only fails when it cannot be created"
+                "the DXGI factory exists on this host; the walk only fails \
+                 when it cannot be created"
             );
-            let calls = CALLS.lock().unwrap();
             for call in &*calls {
                 assert!(
                     call.valid_utf8,
@@ -112,10 +134,23 @@ fn device_enum_adapters_stops_when_the_callback_stops() {
             // SAFETY: as above, with the callback returning false at once.
             let result =
                 unsafe { enum_adapters(std::ptr::null_mut(), Some(collect), std::ptr::null_mut()) };
+            let calls = CALLS.lock().unwrap();
+            if !dxgi_probe::factory_exists() {
+                // C: no factory, so the walk throws before the callback runs
+                // and the export returns false.
+                assert!(
+                    !result,
+                    "with no DXGI factory C's walk throws and the export returns false"
+                );
+                assert!(
+                    calls.is_empty(),
+                    "with no DXGI factory C never calls the callback: {calls:?}"
+                );
+                return;
+            }
             // C returns true even when the callback stops the walk: the
             // dispatcher only falls back to "Default" on a false result.
             assert!(result);
-            let calls = CALLS.lock().unwrap();
             assert!(
                 calls.len() <= 1,
                 "the walk must stop at the first false: {calls:?}"
