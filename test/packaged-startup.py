@@ -165,7 +165,7 @@ class ConfigFixture:
                 "PluginManagerSettings",
             )
         }
-        self.staging = config.with_name(config.name + ".migration")
+        self.staging = config.with_name("obs-rs.tmp")
         self.lock = config.with_name(config.name + ".migration.lock")
         for path in (config, self.staging, self.lock):
             self.require_absent(path)

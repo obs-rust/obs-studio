@@ -160,6 +160,33 @@
                 "failure"
             ]
         },
+        "test_config_migration_browser-cache": {
+            "target": "test_config_migration",
+            "requires": "HAVE_FRONTEND_PLAIN_TEST_OWNER",
+            "command": [
+                "${target}",
+                "${build}/config-migration-browser-cache",
+                "browser-cache"
+            ]
+        },
+        "test_config_migration_long-path": {
+            "target": "test_config_migration",
+            "requires": "HAVE_FRONTEND_PLAIN_TEST_OWNER",
+            "command": [
+                "${target}",
+                "${build}/config-migration-long-path",
+                "long-path"
+            ]
+        },
+        "test_config_migration_interrupted": {
+            "target": "test_config_migration",
+            "requires": "HAVE_FRONTEND_PLAIN_TEST_OWNER",
+            "command": [
+                "${target}",
+                "${build}/config-migration-interrupted",
+                "interrupted"
+            ]
+        },
         "obs-x264-test": {
             "target": "obs-x264-test",
             "requires": "HAVE_X264_TEST_OWNER",

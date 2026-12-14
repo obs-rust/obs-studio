@@ -72,7 +72,7 @@ fn canonical_headless_remaining_guards() {
                 0
             };
             assert_eq!(selected.targets.len(), count, "{os}/{enabled}");
-            assert_eq!(selected.tests.len(), if enabled { count + 5 } else { 0 });
+            assert_eq!(selected.tests.len(), if enabled { count + 8 } else { 0 });
         }
     }
 }

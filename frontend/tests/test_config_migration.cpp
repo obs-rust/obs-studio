@@ -1,5 +1,6 @@
 #include <utility/ConfigMigration.hpp>
 
+#include <algorithm>
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
@@ -103,6 +104,36 @@ int main(int argc, char **argv)
 			fs::create_symlink("/dev/null", browser / "SingletonSocket");
 			write(browser / "Cookies", "browser cookies");
 		}
+		// The browser makes its caches again. Their paths are the longest ones
+		// in the settings and they hold most of the data (#6814).
+		const fs::path profile = "plugin_config/obs-browser/obs_profile_cookies_0123456789ABCDEF";
+		const char *const caches[] = {"Cache/Cache_Data/index", "Code Cache/js/index", "GPUCache/index",
+					      "Service Worker/CacheStorage/0/index-dir/the-real-index"};
+		if (mode == "browser-cache") {
+			for (const char *cache : caches) {
+				write(source / profile / cache, "browser cache");
+			}
+			write(source / profile / "Network/Cookies", "browser cookies");
+			write(source / profile / "Local Storage/leveldb/CURRENT", "browser storage");
+			write(source / "plugin_config/other-plugin/Cache/index", "other plugin");
+		}
+		// A path that Windows accepts below obs-studio (at most 259 characters)
+		// and below obs-studio-rust, but not below a folder with a longer name.
+		fs::path deep = "plugin_config/other-plugin";
+		if (mode == "long-path") {
+			const size_t used = (source / deep).native().size() + 1;
+			require(used < 245, "the test directory is too long for this test");
+			deep /= std::string(std::min<size_t>(254 - used, 200), 'f');
+			write(source / deep, "deep setting");
+		}
+		// What a process that ended during the copy leaves behind (#6815), also
+		// under the name that releases up to 1.0.1-beta.20261214 used.
+		if (mode == "interrupted") {
+			for (const char *name : {"obs-rs.tmp", "obs-studio-rust.migration"}) {
+				write(root / name / "global.ini", "partial global");
+				write(root / name / "partial.txt", "partial copy");
+			}
+		}
 		const auto custom = root / "custom/obs-studio/basic/scenes";
 		if (mode == "custom") {
 			write(custom / "chosen.json", "custom scene");
@@ -118,12 +149,16 @@ int main(int argc, char **argv)
 			result = MigrateAppConfig(source, destination, overrides, [&](const fs::path &copy) {
 				finalized = true;
 				require(read(copy / "global.ini") == "upstream global", "global settings missing");
+				require(mode != "long-path" ||
+						copy.filename().native().size() <= source.filename().native().size(),
+					"the temporary folder makes the paths longer than the original ones");
 				if (mode == "failure") {
 					throw std::runtime_error("injected finalization failure");
 				}
 				write(copy / "global.ini", "isolated Locations");
 			});
-		} catch (const std::runtime_error &) {
+		} catch (const std::runtime_error &error) {
+			std::cerr << "import failed: " << error.what() << "\n";
 			failed = true;
 		}
 		if (mode == "failure") {
@@ -160,13 +195,33 @@ int main(int argc, char **argv)
 						"CEF runtime link was imported");
 				}
 			}
+			if (mode == "browser-cache") {
+				for (const char *cache : caches) {
+					require(!fs::exists(destination / profile / *fs::path(cache).begin()),
+						"browser cache was imported");
+				}
+				require(read(destination / profile / "Network/Cookies") == "browser cookies",
+					"browser cookies missing");
+				require(read(destination / profile / "Local Storage/leveldb/CURRENT") ==
+						"browser storage",
+					"browser storage missing");
+				require(read(destination / "plugin_config/other-plugin/Cache/index") == "other plugin",
+					"settings of another plugin missing");
+			}
+			if (mode == "long-path") {
+				require(read(destination / deep) == "deep setting", "setting with a long path missing");
+			}
+			if (mode == "interrupted") {
+				require(!fs::exists(destination / "partial.txt"), "partial copy was imported");
+			}
 			write(destination / "user.ini", "Rust changed");
 		}
 		if (mode != "absent") {
 			require(read(source / "global.ini") == "upstream global", "upstream global changed");
 			require(read(source / "user.ini") == "upstream user", "upstream user changed");
 		}
-		require(!fs::exists(root / "obs-studio-rust.migration"), "migration staging directory left behind");
+		require(!fs::exists(root / "obs-studio-rust.migration") && !fs::exists(root / "obs-rs.tmp"),
+			"migration staging directory left behind");
 	} catch (const std::exception &error) {
 		std::cerr << error.what() << '\n';
 		return 1;

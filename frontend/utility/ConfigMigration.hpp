@@ -2,8 +2,10 @@
 
 #include <filesystem>
 #include <functional>
+#include <iterator>
 #include <set>
 #include <stdexcept>
+#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -18,6 +20,27 @@ inline std::filesystem::path ConfigBaseDirectory(const char *root)
 		base = base.parent_path();
 	}
 	return base;
+}
+
+// The browser source's caches. The browser makes them again, they hold most of
+// the data, and their paths are the longest ones in the settings (#6814).
+// Cookies, local storage and the rest of the profile are settings.
+inline bool IsBrowserCache(const std::filesystem::path &directory)
+{
+	static const std::set<std::filesystem::path> names{
+		"Cache",    "Code Cache",    "DawnCache",         "DawnGraphiteCache", "DawnWebGPUCache",
+		"GPUCache", "GrShaderCache", "GraphiteDawnCache", "ShaderCache",       "Service Worker",
+	};
+	if (names.count(directory.filename()) == 0) {
+		return false;
+	}
+	const auto parent = directory.parent_path();
+	for (auto part = parent.begin(); part != parent.end(); ++part) {
+		if (*part == "plugin_config" && std::next(part) != parent.end() && *std::next(part) == "obs-browser") {
+			return true;
+		}
+	}
+	return false;
 }
 
 inline void CopyConfigSnapshot(const std::filesystem::path &source, const std::filesystem::path &destination,
@@ -37,6 +60,9 @@ inline void CopyConfigSnapshot(const std::filesystem::path &source, const std::f
 		throw std::runtime_error("Configuration copy destination is inside its source");
 	}
 	if (fs::is_directory(source)) {
+		if (IsBrowserCache(source)) {
+			return;
+		}
 		if (!active.insert(canonical).second) {
 			throw std::runtime_error("Configuration contains a directory symlink cycle");
 		}
@@ -50,6 +76,20 @@ inline void CopyConfigSnapshot(const std::filesystem::path &source, const std::f
 		fs::copy_file(source, destination, fs::copy_options::overwrite_existing);
 	} else {
 		throw std::runtime_error("Configuration contains a file that cannot be safely copied");
+	}
+}
+
+// A process that ended during its import leaves its temporary folder behind. The
+// folder holds only copies, and the caller has the migration lock, so no other
+// process uses it (#6815).
+inline void RemoveUnfinishedMigration(const std::filesystem::path &staging)
+{
+	namespace fs = std::filesystem;
+	std::error_code error;
+	fs::remove_all(staging, error);
+	if (fs::symlink_status(staging).type() != fs::file_type::not_found) {
+		throw std::runtime_error("Unable to remove the folder of an unfinished configuration migration: " +
+					 staging.u8string());
 	}
 }
 
@@ -67,11 +107,14 @@ MigrateAppConfig(const std::filesystem::path &source, const std::filesystem::pat
 	if (!fs::exists(source)) {
 		return ConfigMigrationResult::NoSource;
 	}
-	const auto staging = destination.parent_path() / (destination.filename().string() + ".migration");
+	// Not longer than "obs-studio": each path that Windows accepts there (at
+	// most 259 characters) must also be valid here (#6814).
+	const auto staging = destination.parent_path() / "obs-rs.tmp";
 	fs::create_directories(destination.parent_path());
-	if (!fs::create_directory(staging)) {
-		throw std::runtime_error("An unfinished configuration migration already exists");
-	}
+	RemoveUnfinishedMigration(staging);
+	// The name that releases up to 1.0.1-beta.20261214 used.
+	RemoveUnfinishedMigration(destination.parent_path() / (destination.filename().string() + ".migration"));
+	fs::create_directory(staging);
 	struct Cleanup {
 		fs::path path;
 		~Cleanup()
