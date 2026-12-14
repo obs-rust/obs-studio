@@ -281,9 +281,9 @@ obs_native_test_graph("${{CMAKE_CURRENT_SOURCE_DIR}}/graph.json" "{source}")
 }
 fn replay_cmake(directory: &Path) {
     for (mode, options, count) in [
-        ("enabled", vec![], 12),
-        ("windows", vec!["-DOS_LINUX=OFF", "-DOS_WINDOWS=ON"], 10),
-        ("macos", vec!["-DOS_LINUX=OFF", "-DOS_MACOS=ON"], 11),
+        ("enabled", vec![], 15),
+        ("windows", vec!["-DOS_LINUX=OFF", "-DOS_WINDOWS=ON"], 13),
+        ("macos", vec!["-DOS_LINUX=OFF", "-DOS_MACOS=ON"], 14),
         (
             "no-owners",
             vec![

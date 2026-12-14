@@ -25,6 +25,15 @@
         "absent"
       ]
     },
+    "test_config_migration_browser-cache": {
+      "target": "test_config_migration",
+      "requires": "HAVE_FRONTEND_PLAIN_TEST_OWNER",
+      "command": [
+        "${target}",
+        "${build}/config-migration-browser-cache",
+        "browser-cache"
+      ]
+    },
     "test_config_migration_custom": {
       "target": "test_config_migration",
       "requires": "HAVE_FRONTEND_PLAIN_TEST_OWNER",
@@ -68,6 +77,24 @@
         "${target}",
         "${build}/config-migration-first",
         "first"
+      ]
+    },
+    "test_config_migration_interrupted": {
+      "target": "test_config_migration",
+      "requires": "HAVE_FRONTEND_PLAIN_TEST_OWNER",
+      "command": [
+        "${target}",
+        "${build}/config-migration-interrupted",
+        "interrupted"
+      ]
+    },
+    "test_config_migration_long-path": {
+      "target": "test_config_migration",
+      "requires": "HAVE_FRONTEND_PLAIN_TEST_OWNER",
+      "command": [
+        "${target}",
+        "${build}/config-migration-long-path",
+        "long-path"
       ]
     }
   }

@@ -298,6 +298,9 @@ class ConfigMigrationTest(unittest.TestCase):
                 "locations-existing",
                 "locations-failure",
                 "cef-singletons",
+                "browser-cache",
+                "long-path",
+                "interrupted",
             ):
                 with self.subTest(mode=mode):
                     completed = subprocess.run(
