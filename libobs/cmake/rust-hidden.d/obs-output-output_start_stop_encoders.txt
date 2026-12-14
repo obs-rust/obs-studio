@@ -1,0 +1,9 @@
+# obs_output_start_audio_encoders(), obs_output_start_video_encoders(),
+# obs_output_stop_audio_encoders() and obs_output_stop_video_encoders():
+# obs-output-start-stop-encoders.c.h, an encoded output's encoder starts and
+# stops (start_audio_encoders() and its three siblings, #6821). Declared
+# only in libobs sources, not in a public header, so the shims stay hidden.
+obs_output_start_audio_encoders
+obs_output_start_video_encoders
+obs_output_stop_audio_encoders
+obs_output_stop_video_encoders
