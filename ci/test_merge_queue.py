@@ -17,7 +17,9 @@ works if:
 
 from __future__ import annotations
 
+import json
 import re
+from itertools import product
 import unittest
 from pathlib import Path
 
@@ -43,6 +45,40 @@ def top_level_jobs(text: str) -> list[str]:
 
 NATIVE_MACOS_EXECUTION = ("rust-tests-macos", "rust-tier2-macos", "rust-tier2-macos-build", "rust-tier2-macos-ctest",
                           "rust-tier2-macos-asan")
+
+
+def evaluate(condition, values, event="merge_group", skip="true", measurement=None):
+    expr = condition.removeprefix("${{").removesuffix("}}")
+    expr = expr.replace("github.event_name", repr(event))
+    expr = re.sub(r"needs\.check-event\.outputs\.([\w_-]+)",
+                  lambda m: repr(values[m[1]]), expr)
+    expr = re.sub(r"needs\.ci-mode\.outputs\.[\w_-]+", repr(skip), expr)
+    expr = expr.replace("needs.check-event.result", repr("success"))
+    expr = expr.replace("needs.ci-mode.result", repr("success"))
+    expr = expr.replace("needs.rust-tests-linux.result", repr("success"))
+    expr = expr.replace("needs.rust-tests-macos-build.result", repr("success"))
+    expr = expr.replace("needs.rust-tier2-macos-build.result", repr("success"))
+    expr = re.sub(r"inputs\.([\w_-]+)", lambda m: str(m[1] == measurement), expr)
+    expr = expr.replace("always()", "True").replace("cancelled()", "False")
+    expr = expr.replace("&&", " and ").replace("||", " or ")
+    expr = re.sub(r"!(?!=)", " not ", expr)
+    return eval(expr, {"__builtins__": {}, "fromJSON": json.loads})
+
+
+def link_jobs(values, event="merge_group", skip="true", measurement=None):
+    def selected(job):
+        condition = re.search(r"^    if: (.+)$", job_block(BUILD, job), re.M)[1]
+        return evaluate(condition, values, event, skip, measurement)
+
+    cross = job_block(BUILD, "rust-cross-lint")
+    targets = re.search(r"^        target: \[(.+)\]", cross, re.M)[1].split(", ")
+    exclude = re.search(r"^        exclude: (.+)$", cross, re.M)[1]
+    omitted = evaluate(exclude, values, event, skip, measurement)
+    remaining = [target for target in targets if {"target": target} not in omitted]
+    if not remaining:
+        raise AssertionError("empty cross matrix")
+    return (remaining if selected("rust-cross-lint") else [],
+            selected("rust-windows-link"), selected("rust-tests-macos-build"))
 
 
 class MergeQueue(unittest.TestCase):
@@ -112,6 +148,42 @@ class MergeQueue(unittest.TestCase):
     def test_scope_uses_merge_group_base(self):
         self.assertIn("github.event.merge_group.base_sha", job_block(BUILD, "check-event"))
 
+    def test_queue_link_fallbacks(self):
+        flags = ("true", "false", "")
+        for mac, win, deferred, docs in product(flags, repeat=4):
+            values = dict(macos=mac, windows_link=win, deferred=deferred, docs_only=docs,
+                          windows="false", cross_lint="true")
+            dedicated = deferred == win == "true" and docs != "true"
+            targets = [] if dedicated else ["x86_64-pc-windows-msvc"]
+            if mac != "true":
+                targets.append("aarch64-apple-darwin")
+            with self.subTest(**values):
+                self.assertEqual(link_jobs(values), (targets, dedicated, mac == "true"))
+
+    def test_cross_outside_queue_and_measurements(self):
+        both = ["x86_64-pc-windows-msvc", "aarch64-apple-darwin"]
+        values = dict(macos="true", windows_link="true", deferred="true", docs_only="false",
+                      windows="true", cross_lint="true")
+        for event in ("pull_request", "push", "schedule", "workflow_dispatch", "release"):
+            with self.subTest(event=event):
+                self.assertEqual(link_jobs(values, event, skip="false")[0], both)
+        self.assertFalse(link_jobs(values, "pull_request")[0])
+        fallback = dict(values, macos="", windows_link="")
+        for flag in ("false", ""):
+            self.assertFalse(link_jobs(dict(fallback, cross_lint=flag))[0])
+        for mode in ("native-cache-measurement-only", "flatpak-measurement-only"):
+            self.assertFalse(link_jobs(fallback, measurement=mode)[0])
+
+    def test_queue_producer_always_builds_workspace(self):
+        producer = job_block(BUILD, "rust-tests-macos-build")
+        step = producer.split("Prepare workspace Darwin tests and fixtures\n")[1].split("\n\n")[0]
+        condition = re.search(r"if: (.+)", step)[1]
+        for deferred in ("true", "false", ""):
+            self.assertTrue(evaluate(condition, {"deferred": deferred}))
+        self.assertIn("ci/macos_test_artifact.py build --output", step)
+        self.assertNotIn("--base", step)
+        self.assertNotIn("continue-on-error", producer)
+
     def test_queue_heavy_jobs_ignore_proofs_and_attestation(self):
         for name in ("rust-tests-linux", "rust-cross-lint", "rust-tests-macos", "rust-tests-macos-build",
                      "rust-tests-windows-wine", "rust-tier2-macos", "rust-tier2-macos-build",
@@ -125,22 +197,13 @@ class MergeQueue(unittest.TestCase):
                 def allows(selected):
                     values = {"docs_only": "false", "deferred": "true",
                               "macos": selected, "windows": selected,
-                              "tier2": selected, "cross_lint": selected}
-                    expr = condition.removeprefix("${{").removesuffix("}}")
-                    expr = expr.replace("github.event_name", repr("merge_group"))
-                    expr = re.sub(r"needs\.check-event\.outputs\.([\w_-]+)",
-                                  lambda m: repr(values[m[1]]), expr)
-                    expr = re.sub(r"needs\.ci-mode\.outputs\.[\w_-]+", repr("true"), expr)
-                    expr = expr.replace("needs.check-event.result", repr("success"))
-                    expr = expr.replace("needs.ci-mode.result", repr("success"))
-                    expr = expr.replace("needs.rust-tests-linux.result", repr("success"))
-                    expr = expr.replace("needs.rust-tests-macos-build.result", repr("success"))
-                    expr = expr.replace("needs.rust-tier2-macos-build.result", repr("success"))
-                    expr = re.sub(r"inputs\.[\w_-]+", "False", expr)
-                    expr = expr.replace("always()", "True").replace("cancelled()", "False")
-                    expr = expr.replace("&&", " and ").replace("||", " or ")
-                    expr = re.sub(r"!(?!=)", " not ", expr)
-                    return eval(expr, {"__builtins__": {}})
+                              "tier2": selected, "windows_link": selected, "cross_lint": selected}
+                    return evaluate(condition, values)
+                if name == "rust-cross-lint":
+                    # Both required links run in dedicated jobs for core changes.
+                    self.assertFalse(allows("true"), condition)
+                    self.assertFalse(allows("false"), condition)
+                    continue
                 if name in NATIVE_MACOS_EXECUTION:
                     # Linux builds and links macOS in the queue; native macOS
                     # execution runs on schedule/dispatch/release only (#5843).

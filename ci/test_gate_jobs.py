@@ -129,7 +129,29 @@ class GateJobs(unittest.TestCase):
         manifest = gate_jobs.expected_jobs(selected)
         self.assertIn("Build 🧱 / Windows Link Check 🔗 (x86_64-pc-windows-msvc)", manifest)
         self.assertNotIn("Build 🧱 / Rust Cross Test Link 🔗 (x86_64-pc-windows-msvc)", manifest)
-        self.assertIn("Build 🧱 / Rust Cross Test Link 🔗 (aarch64-apple-darwin)", manifest)
+        self.assertNotIn("Build 🧱 / Rust Cross Test Link 🔗 (aarch64-apple-darwin)", manifest)
+        self.assertIn("Build 🧱 / macOS Rust Artifacts 🐧", manifest)
+
+    def test_queue_requires_exactly_one_real_link_per_target(self):
+        from ci_scope import Scope
+        windows = ("Build 🧱 / Rust Cross Test Link 🔗 (x86_64-pc-windows-msvc)",
+                   "Build 🧱 / Windows Link Check 🔗 (x86_64-pc-windows-msvc)")
+        darwin = ("Build 🧱 / Rust Cross Test Link 🔗 (aarch64-apple-darwin)",
+                  "Build 🧱 / macOS Rust Artifacts 🐧")
+        for mac in (False, True):
+            for win in (False, True):
+                selected = Scope(core=True, macos=mac, windows=False, windows_link=win, cross_lint=True)
+                expected = gate_jobs.expected_jobs(selected)
+                links = {windows[win], darwin[mac]}
+                self.assertEqual(expected.intersection(windows + darwin), links)
+                for missing in links:
+                    rest = [dict(job(n, "success"), runner_name="linux") for n in expected - {missing}]
+                    self.assertEqual(blocking(rest, expected=expected), [missing])
+                    for record in (job(missing, "skipped"), job(missing, "cancelled"),
+                                   job(missing, "failure"), job(missing, None, "in_progress"),
+                                   dict(job(missing, "success"), runner_name="", runner_id=0, steps=[])):
+                        record.update(client_attested=True, proof_hit=True)
+                        self.assertEqual(blocking([*rest, record], expected=expected), [missing])
 
     def test_queue_manifest_requires_each_selected_leg_despite_proofs(self):
         from ci_scope import scope
@@ -142,7 +164,7 @@ class GateJobs(unittest.TestCase):
             "Build 🧱 / macOS Rust Artifacts 🐧",
             "Build 🧱 / Rust Tests 🦀 (windows, wine)",
             "Build 🧱 / Rust Tier 2 (windows, wine)",
-            "Build 🧱 / Rust Cross Test Link 🔗 (aarch64-apple-darwin)",
+            "Build 🧱 / Windows Link Check 🔗 (x86_64-pc-windows-msvc)",
             "Build 🧱 / Rust Tier 2 Linux 🐧 (tests OFF, all)",
             "Build 🧱 / Rust Tier 2 Linux 🐧 (tests ON, all)",
         }
