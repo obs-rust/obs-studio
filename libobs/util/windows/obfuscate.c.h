@@ -26,6 +26,12 @@ static void deobfuscate_str(char *str, uint64_t val)
 void *ms_get_obfuscated_func(HMODULE module, const char *str, uint64_t val)
 {
 	char new_name[128];
+
+	/* A name with no room for its terminator is not looked up, as
+	 * GetProcAddress() gives NULL for a name it does not know (#6773). */
+	if (!str || strlen(str) >= sizeof(new_name))
+		return NULL;
+
 	strcpy(new_name, str);
 	deobfuscate_str(new_name, val);
 	return GetProcAddress(module, new_name);
