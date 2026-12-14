@@ -8,9 +8,10 @@
 //! `unmerged_str` as offsets into their buffers), plus the darray's `num`
 //! and `capacity`.
 //!
+//! Text ending in a line splice inside a comment or string is compared too:
+//! both stop at the terminator (#6501).
+//!
 //! Intentional differences, excluded here:
-//! - Text ending in a line splice inside a comment or string makes C read
-//!   past the terminator; inputs never end in a splice.
 //! - `cf_literal_to_str(NULL, ...)` returns NULL (C dereferences it).
 //!   `\x` and octal escapes can make C read past the literal's NUL; the
 //!   literals here are followed by NUL padding, so C reads NUL there like
@@ -103,18 +104,7 @@ fn source() -> impl Strategy<Value = Vec<u8>> {
         3 => prop::sample::select(SOURCE_PIECES).prop_map(<[u8]>::to_vec),
         1 => any::<u8>().prop_filter("no NUL", |&b| b != 0).prop_map(|b| vec![b]),
     ];
-    prop::collection::vec(piece, 1..40).prop_map(|p| {
-        let mut v = p.concat();
-        // Never end in a line splice: C would read past the NUL.
-        if v.ends_with(b"\\\n")
-            || v.ends_with(b"\\\r")
-            || v.ends_with(b"\\\r\n")
-            || v.ends_with(b"\\\n\r")
-        {
-            v.push(b'x');
-        }
-        v
-    })
+    prop::collection::vec(piece, 1..40).prop_map(|p| p.concat())
 }
 
 fn nul_terminated(v: &[u8]) -> Vec<u8> {
@@ -379,6 +369,24 @@ fn null_and_empty_input() {
         let (ours, theirs) = lex_both(previous, Some(b""), Some(b"t.c"));
         assert_eq!(ours, theirs);
         assert!(!ours.ok && ours.tokens.is_empty());
+    }
+}
+
+#[test]
+fn comment_or_string_ending_in_a_splice() {
+    // #6501: C read past the terminator here; both now stop on it.
+    for input in [
+        &b"// x\\\n"[..],
+        b"// x\\\r\n",
+        b"/* x\\\n",
+        b"/* x*\\\n",
+        b"\"x\\\n",
+        b"'x\\\r\n",
+        b"a /\\\n/ b\\\n",
+        b"#include <x\\\n",
+    ] {
+        let (ours, theirs) = lex_both(None, Some(input), Some(b"t.c"));
+        assert_eq!(ours, theirs, "{:?}", String::from_utf8_lossy(input));
     }
 }
 

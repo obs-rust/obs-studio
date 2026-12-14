@@ -276,3 +276,48 @@ fn literal_buffer_is_count_minus_one_zero_filled() {
     let out = cf_literal_to_str(b"'ab'", 0, ULONG).unwrap();
     assert_eq!(out, b"ab\0");
 }
+
+/// #6501: a comment or string that ends in a line splice at the very end of
+/// the text stops at the terminator: the lexer's offset, every token and
+/// the reformatted text stay inside the text, with no NUL copied into it.
+fn assert_stops_at_end(text: &[u8], reformatted: &[u8], first: CfTokenType, eof: bool) {
+    let lexed = cf_lex(text);
+    let shown = String::from_utf8_lossy(text);
+    assert_eq!(lexed.offset, text.len(), "offset for {shown:?}");
+    assert_eq!(lexed.reformatted, reformatted, "reformatted for {shown:?}");
+    assert_eq!(lexed.unexpected_eof, eof, "unexpected_eof for {shown:?}");
+    assert_eq!(lexed.tokens[0].kind, first, "first token for {shown:?}");
+    for token in &lexed.tokens {
+        // A string's unmerged_str counts its opening quote twice
+        // (characterized), so it can reach the terminator, never past it.
+        assert!(
+            token.unmerged_start + token.unmerged_len <= text.len() + 1,
+            "unmerged_str past the terminator for {shown:?}"
+        );
+        assert!(
+            token.str_start + token.str_len <= lexed.reformatted.len(),
+            "str past the reformatted text for {shown:?}"
+        );
+    }
+    let end = lexed.tokens.last().expect("terminator token");
+    assert_eq!(end.kind, CfTokenType::None);
+    assert_eq!(end.unmerged_start, text.len());
+}
+
+#[test]
+fn line_comment_ending_in_a_splice_stops_at_the_end() {
+    assert_stops_at_end(b"// x\\\n", b" ", CfTokenType::SpaceTab, false);
+    assert_stops_at_end(b"// x\\\r\n", b" ", CfTokenType::SpaceTab, false);
+}
+
+#[test]
+fn block_comment_ending_in_a_splice_stops_at_the_end() {
+    assert_stops_at_end(b"/* x\\\n", b" ", CfTokenType::SpaceTab, true);
+    assert_stops_at_end(b"/* x*\\\n", b" ", CfTokenType::SpaceTab, true);
+}
+
+#[test]
+fn string_ending_in_a_splice_stops_at_the_end() {
+    assert_stops_at_end(b"\"x\\\n", b"\"x", CfTokenType::String, false);
+    assert_stops_at_end(b"'x\\\r\n", b"'x", CfTokenType::String, false);
+}
