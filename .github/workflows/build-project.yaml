@@ -2498,13 +2498,13 @@ jobs:
     name: Tier 2 Link Check 🔗 (${{ matrix.alias }})
     runs-on: ${{ inputs.mq-heavy-labels != '' && fromJSON(inputs.mq-heavy-labels) || 'ubuntu-26.04' }}
     needs: [check-event, ci-mode]
-    # Run both inventories on fallback PRs and on the selected merge groups.
-    # No category or other alias dependency: the three link legs can overlap.
+    # Only the queue Wine build also checks the Windows link inventory.
     if: ${{ (github.event_name != 'pull_request' || needs.ci-mode.outputs.fast_path != 'true') && !inputs.flatpak-measurement-only && !inputs.native-cache-measurement-only && needs.check-event.outputs.deferred == 'true' && needs.check-event.outputs.docs_only != 'true' && needs.check-event.outputs.cmocka_link == 'true' }}
     strategy:
       fail-fast: false
       matrix:
         alias: [win-x64, mac-arm64]
+        exclude: ${{ fromJSON(github.event_name == 'merge_group' && needs.check-event.outputs.windows == 'true' && '[{"alias":"win-x64"}]' || '[]') }}
     defaults:
       run:
         shell: bash
@@ -2630,7 +2630,7 @@ jobs:
         run: sudo -E "$(command -v uv)" run --no-project ci/install_wine.py
 
       - name: Cross-Build Windows Tier 2 🔗
-        run: uv run --no-project --with cmake==3.31.10 --with ninja==1.13.0 ci/cmocka_link_check.py --alias win-x64 --all-tests
+        run: uv run --no-project --with cmake==3.31.10 --with ninja==1.13.0 ci/cmocka_link_check.py --alias win-x64 --all-tests ${{ github.event_name == 'merge_group' && needs.check-event.outputs.cmocka_link == 'true' && '--include-link-checks' || '' }}
 
       - name: Run Windows Tier 2 Under Wine 🍷
         run: uv run --no-project ci/tier2_wine.py --jobs 4

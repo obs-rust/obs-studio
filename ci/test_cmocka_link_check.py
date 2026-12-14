@@ -86,6 +86,7 @@ class BuildTest(unittest.TestCase):
                 mock.patch.object(cmocka_link_check, "configured_targets", return_value=targets), \
                 mock.patch.object(subprocess, "run") as run:
             work = Path(tmp)
+
             def build(**options):
                 cmocka_link_check.build_targets("win-x64", work, 2, {}, **options)
                 return json.loads((work / "link-targets.json").read_text())

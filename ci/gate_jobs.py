@@ -174,9 +174,10 @@ def data_selected(files) -> bool:
     )) for path in files)
 
 
-def cmocka_jobs(selected: Scope) -> set[str]:
-    """Both alias jobs are required whenever the Tier 2 link lane is selected."""
-    return ({f"Build 🧱 / Tier 2 Link Check 🔗 ({alias})" for alias in ("win-x64", "mac-arm64")}
+def cmocka_jobs(selected: Scope, *, queue: bool = True) -> set[str]:
+    """Only queue Wine builds include the standalone Windows inventory."""
+    aliases = ("mac-arm64",) if queue and selected.windows else ("win-x64", "mac-arm64")
+    return ({f"Build 🧱 / Tier 2 Link Check 🔗 ({alias})" for alias in aliases}
             if getattr(selected, "cmocka_link", False) else set())
 
 
@@ -228,6 +229,7 @@ def pr_expected_jobs(selected: Scope, files: list[str], plan: dict) -> set[str]:
     selected = SimpleNamespace(**vars(selected))
     selected.cross_lint = False
     expected = expected_jobs(selected, files)
+    expected.update(cmocka_jobs(selected, queue=False))
     cross_lint_jobs = {f"Build 🧱 / Rust Cross Lint 🦀 ({target})" for target in (
         "x86_64-pc-windows-msvc", "aarch64-apple-darwin", "release targets"
     )}

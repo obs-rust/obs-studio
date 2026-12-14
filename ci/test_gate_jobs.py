@@ -169,6 +169,10 @@ class GateJobs(unittest.TestCase):
                     self.assertEqual(mac in jobs, link)
                     self.assertEqual(win in jobs, link and not (queue and run))
                     self.assertEqual(wine in jobs, run)
+                    if queue and link and run:
+                        records = [job(n, "success") for n in jobs - {wine}]
+                        empty = dict(job(wine, "success"), runner_name="", runner_id=0, steps=[])
+                        self.assertEqual(blocking([*records, empty], expected=jobs), [wine])
 
     def test_queue_manifest_requires_each_selected_leg_despite_proofs(self):
         from ci_scope import scope

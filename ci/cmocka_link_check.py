@@ -220,54 +220,61 @@ def windows_plugin_targets(reply: Path) -> list[str]:
                   if t["name"].endswith("-cross") and t["type"] == "OBJECT_LIBRARY")
 
 
-def build_targets(alias: str, work: Path, jobs: int, env: dict[str, str], all_tests: bool = False) -> None:
+def build_targets(alias: str, work: Path, jobs: int, env: dict[str, str],
+                  all_tests: bool = False, include_link_checks: bool = False) -> None:
     reply = work / ".cmake/api/v1/reply"
     targets = discover_targets(reply)
-    if all_tests:
+    wine_only = all_tests and not include_link_checks
+    if wine_only:
         # Every cmocka executable, for the Wine run (ci/tier2_wine.py).
         targets = ["libobs-cross-shared", "cmocka-tests"]
     if alias == "win-x64":
         # LLD and native LINK resolve late archive members differently. Enforce
         # the component boundary even when LLD happens to accept an import mix.
         validate_msvc_providers(reply)
-        if not all_tests:
-            # Compile every Windows plugin unity group the cross project
-            # defines, so a Windows-only compile break fails the PR lane
-            # instead of the nightly (#6213).
-            targets = [*targets, *windows_plugin_targets(reply)]
+        if not wine_only:
+            objects = windows_plugin_targets(reply)
+            if include_link_checks and "libobs-cross" not in objects:
+                raise ValueError("combined Windows Tier 2 build requires libobs-cross")
+            targets = [*targets, *objects]
+            if include_link_checks:
+                # Keep standalone fixtures even if cmocka-tests stops depending on them.
+                targets = list(dict.fromkeys([*targets, "cmocka-tests"]))
     if alias == "mac-arm64":
         targets = [*targets, *MAC_CLOSURE_TARGETS]
     (work / "link-targets.json").write_text(json.dumps(targets, indent=2) + "\n")
     print(f"Tier 2 {alias}: linking hybrid libobs and {len(targets) - 1} targets ({jobs} Ninja workers)", flush=True)
-    # --all-tests builds with `-k 0` so one failure still lists every other one;
-    # ci/tier2_wine.py then fails on any test that was not cross-built.
+    # Only ordinary Wine can defer missing binaries to the runner. CTest
+    # cannot detect a failed compile-only target in the combined build.
     subprocess.run(["cmake", "--build", str(work), "--parallel", str(jobs), "--target", *targets,
-                    "--", "-k", "0"], cwd=ROOT, env=env, check=not all_tests)
+                    "--", "-k", "0"], cwd=ROOT, env=env, check=not wine_only)
     if alias == "mac-arm64":
         verify_signed_images(work)
         record_registry(work, env)
 
 
-def link(alias: str, work: Path, jobs: int, all_tests: bool = False) -> None:
+def link(alias: str, work: Path, jobs: int,
+         all_tests: bool = False, include_link_checks: bool = False) -> None:
     persist = os.environ.get("OBS_CMOCKA_CCACHE_DIR", "").strip()
     if persist:
         cache_root = Path(persist) / alias
         cache_root.mkdir(parents=True, exist_ok=True)
         env = cache_env(cache_root, work / "compiler-cache")
         try:
-            _link(alias, work, jobs, env, all_tests)
+            _link(alias, work, jobs, env, all_tests, include_link_checks)
         finally:
             subprocess.run([env["CMAKE_C_COMPILER_LAUNCHER"], "--show-stats"], env=env, check=False)
         return
     with tempfile.TemporaryDirectory(prefix="cmocka-link-cache-") as directory:
         env = cache_env(Path(directory), work / "compiler-cache")
         try:
-            _link(alias, work, jobs, env, all_tests)
+            _link(alias, work, jobs, env, all_tests, include_link_checks)
         finally:
             subprocess.run([env["CMAKE_C_COMPILER_LAUNCHER"], "--show-stats"], env=env, check=False)
 
 
-def _link(alias: str, work: Path, jobs: int, env: dict[str, str], all_tests: bool = False) -> None:
+def _link(alias: str, work: Path, jobs: int, env: dict[str, str],
+          all_tests: bool = False, include_link_checks: bool = False) -> None:
     started = time.monotonic()
     target = TRIPLES[alias]
     local_gate.add_target(target)
@@ -307,7 +314,7 @@ def _link(alias: str, work: Path, jobs: int, env: dict[str, str], all_tests: boo
                     f"-DCMAKE_C_COMPILER_LAUNCHER={env['CMAKE_C_COMPILER_LAUNCHER']}",
                     f"-DCMAKE_CXX_COMPILER_LAUNCHER={env['CMAKE_CXX_COMPILER_LAUNCHER']}", *toolchain_args], cwd=ROOT, env=env, check=True)
     print(f"Tier 2 {alias}: configured in {time.monotonic() - configured:.2f}s", flush=True)
-    build_targets(alias, work, jobs, env, all_tests)
+    build_targets(alias, work, jobs, env, all_tests, include_link_checks)
     print(f"Tier 2 {alias}: linked in {time.monotonic() - started:.2f}s", flush=True)
 
 
@@ -316,11 +323,16 @@ def main() -> int:
     parser.add_argument("--alias", choices=TRIPLES, default="win-x64")
     parser.add_argument("--build", type=Path)
     parser.add_argument("--all-tests", action="store_true", help="build every cmocka executable, not only the Rust fixtures")
+    parser.add_argument("--include-link-checks", action="store_true",
+                        help="also require the standalone Windows link inventory and a successful build")
     parser.add_argument("--jobs", type=int, default=min(4, os.process_cpu_count() or 1))
     args = parser.parse_args()
+    if args.include_link_checks and (not args.all_tests or args.alias != "win-x64"):
+        parser.error("--include-link-checks requires --alias win-x64 --all-tests")
     if args.jobs < 1:
         parser.error("--jobs must be positive")
-    link(args.alias, (args.build or ROOT / f"build_cmocka_link_{args.alias}").resolve(), args.jobs, args.all_tests)
+    link(args.alias, (args.build or ROOT / f"build_cmocka_link_{args.alias}").resolve(), args.jobs,
+         args.all_tests, args.include_link_checks)
     return 0
 
 
