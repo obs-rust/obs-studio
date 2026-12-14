@@ -2,16 +2,16 @@
   "app": {
     "by_dir": {
       "frontend": 85478,
-      "libobs": 124206,
-      "plugins": 159451,
-      "shared": 16043
+      "libobs": 126336,
+      "plugins": 159446,
+      "shared": 16067
     },
-    "percent": 20.45,
-    "ported_lines": 78758,
-    "total_lines": 385178
+    "percent": 20.92,
+    "ported_lines": 81040,
+    "total_lines": 387327
   },
-  "commit": "3c47bd61",
-  "date": "2026-12-13",
+  "commit": "e4c12b26",
+  "date": "2026-12-14",
   "excluded": [
     "rust/obs-c-oracle/legacy/ (Tier 3 oracle copy of the original C)",
     "test/ and any tests/ or test/ directory (tests, not product code)",
@@ -29,14 +29,14 @@
     "all": {
       "areas": {
         "core": {
-          "percent": 54.7,
-          "ported_lines": 48696,
-          "total_lines": 89023
+          "percent": 55.38,
+          "ported_lines": 50383,
+          "total_lines": 90969
         },
         "graphics": {
-          "percent": 74.9,
-          "ported_lines": 11920,
-          "total_lines": 15915
+          "percent": 77.48,
+          "ported_lines": 12332,
+          "total_lines": 15916
         },
         "media-io": {
           "percent": 83.37,
@@ -44,29 +44,29 @@
           "total_lines": 3469
         },
         "util": {
-          "percent": 96.53,
-          "ported_lines": 15250,
-          "total_lines": 15799
+          "percent": 96.56,
+          "ported_lines": 15433,
+          "total_lines": 15982
         }
       },
-      "files": 1388,
-      "hybrid_lines": 45448,
-      "percent": 63.41,
-      "ported_lines": 78758,
-      "total_lines": 124206
+      "files": 1430,
+      "hybrid_lines": 45296,
+      "percent": 64.15,
+      "ported_lines": 81040,
+      "total_lines": 126336
     },
     "hosts": {
       "linux": {
         "areas": {
           "core": {
-            "percent": 56.59,
-            "ported_lines": 47343,
-            "total_lines": 83664
+            "percent": 57.27,
+            "ported_lines": 49030,
+            "total_lines": 85610
           },
           "graphics": {
-            "percent": 75.44,
-            "ported_lines": 11860,
-            "total_lines": 15721
+            "percent": 78.06,
+            "ported_lines": 12272,
+            "total_lines": 15722
           },
           "media-io": {
             "percent": 83.37,
@@ -75,13 +75,13 @@
           },
           "util": {
             "percent": 100.0,
-            "ported_lines": 12455,
-            "total_lines": 12455
+            "ported_lines": 12638,
+            "total_lines": 12638
           }
         },
-        "files": 1353,
-        "hybrid_lines": 40759,
-        "percent": 64.65,
+        "files": 1395,
+        "hybrid_lines": 40607,
+        "percent": 65.42,
         "ported_files": [
           "audio-monitoring/monitoring-mix-engine-reference.c.h",
           "audio-monitoring/null/null-audio-monitoring-reference.c.h",
@@ -163,6 +163,7 @@
           "graphics/shader-param-names.c.h",
           "graphics/shader-param-values.c.h",
           "graphics/shader-parser-blocks.c.h",
+          "graphics/shader-parser.c.h",
           "graphics/shader-sampler-convert.c.h",
           "graphics/stagesurface-getters.c.h",
           "graphics/state-blend-entrypoints.c.h",
@@ -294,6 +295,8 @@
           "obs-encoder-group-lifecycle.c.h",
           "obs-encoder-group-num-started.c.h",
           "obs-encoder-group-reconfig.c.h",
+          "obs-encoder-group-reconfigure-request-support.c.h",
+          "obs-encoder-group-reconfigure-request.c.h",
           "obs-encoder-info-lookup.c.h",
           "obs-encoder-init.c.h",
           "obs-encoder-initialize-support.c.h",
@@ -315,6 +318,7 @@
           "obs-encoder-priming-samples.c.h",
           "obs-encoder-profiler-enum.c.h",
           "obs-encoder-properties.c.h",
+          "obs-encoder-receive-audio.c.h",
           "obs-encoder-receive-video.c.h",
           "obs-encoder-refcounts.c.h",
           "obs-encoder-reference-init.c.h",
@@ -471,6 +475,9 @@
           "obs-output-audio.c.h",
           "obs-output-begin-data-capture-support.c.h",
           "obs-output-begin-data-capture.c.h",
+          "obs-output-begin-helpers-entry.c.h",
+          "obs-output-begin-helpers-support.c.h",
+          "obs-output-begin-helpers.c.h",
           "obs-output-begin.c.h",
           "obs-output-can-begin-data-capture-support.c.h",
           "obs-output-can-begin-data-capture.c.h",
@@ -487,6 +494,8 @@
           "obs-output-delay.c.h",
           "obs-output-destroy-support.c.h",
           "obs-output-destroy.c.h",
+          "obs-output-dup-last-error-entry.c.h",
+          "obs-output-dup-last-error.c.h",
           "obs-output-encoder-getters.c.h",
           "obs-output-encoder-setters-support.c.h",
           "obs-output-end-data-capture-entry.c.h",
@@ -507,23 +516,33 @@
           "obs-output-initialize-encoders-support.c.h",
           "obs-output-initialize-encoders.c.h",
           "obs-output-interleave.c.h",
+          "obs-output-log-frame-info-entry.c.h",
+          "obs-output-log-frame-info.c.h",
           "obs-output-mixer-getters.c.h",
           "obs-output-mixer-setters.c.h",
           "obs-output-module.c.h",
           "obs-output-output-caption-text1.c.h",
           "obs-output-packet-callbacks.c.h",
+          "obs-output-pause-bodies-entry.c.h",
+          "obs-output-pause-bodies-support.c.h",
+          "obs-output-pause-bodies.c.h",
           "obs-output-pause-entry-support.c.h",
           "obs-output-pause-entry.c.h",
           "obs-output-pause-queries.c.h",
           "obs-output-pause.c.h",
           "obs-output-preferred-size-support.c.h",
           "obs-output-preferred-size.c.h",
+          "obs-output-prepare-audio-entry.c.h",
+          "obs-output-prepare-audio.c.h",
           "obs-output-profiler-enum.c.h",
           "obs-output-properties.c.h",
           "obs-output-protocol-getter.c.h",
           "obs-output-protocols.c.h",
           "obs-output-raw-audio-trim.c.h",
           "obs-output-raw-audio.c.h",
+          "obs-output-raw-video-callback-entry.c.h",
+          "obs-output-raw-video-callback-support.c.h",
+          "obs-output-raw-video-callback.c.h",
           "obs-output-reconnect-callback.c.h",
           "obs-output-reconnect-settings.c.h",
           "obs-output-reconnect.c.h",
@@ -743,6 +762,7 @@
           "obs-source-destroy-defer.c.h",
           "obs-source-destroy.c.h",
           "obs-source-draw-plan.c.h",
+          "obs-source-draw-wrappers.c.h",
           "obs-source-draw.c.h",
           "obs-source-duplicate-entry.c.h",
           "obs-source-duplicate.c.h",
@@ -752,6 +772,7 @@
           "obs-source-enum-full-tree.c.h",
           "obs-source-filter-add.c.h",
           "obs-source-filter-backup.c.h",
+          "obs-source-filter-by-name.c.h",
           "obs-source-filter-chain.c.h",
           "obs-source-filter-count.c.h",
           "obs-source-filter-draw.c.h",
@@ -759,6 +780,7 @@
           "obs-source-filter-name.c.h",
           "obs-source-filter-relationship-getters.c.h",
           "obs-source-filter-remove.c.h",
+          "obs-source-filter-set-index.c.h",
           "obs-source-filter-set-order.c.h",
           "obs-source-flags-mixers.c.h",
           "obs-source-frame-copy-data.c.h",
@@ -801,6 +823,7 @@
           "obs-source-private-settings.c.h",
           "obs-source-process-filter-begin.c.h",
           "obs-source-process-filter-end.c.h",
+          "obs-source-profiler-procs.c.h",
           "obs-source-properties.c.h",
           "obs-source-ptm-gate.c.h",
           "obs-source-public-constructors.c.h",
@@ -861,6 +884,7 @@
           "obs-source-volume.c.h",
           "obs-source-weak-predicates.c.h",
           "obs-source-weak-refs.c.h",
+          "obs-source.c.h",
           "obs-task-queue.c.h",
           "obs-type-catalog-enum.c.h",
           "obs-ui-task-handler.c.h",
@@ -869,8 +893,11 @@
           "obs-video-copy-plan.c.h",
           "obs-video-frame-copy.c.h",
           "obs-video-frame-timing.c.h",
+          "obs-video-free.c.h",
+          "obs-video-gpu-conversion.c.h",
           "obs-video-graphics-tasks-reference.c.h",
           "obs-video-info-query.c.h",
+          "obs-video-init.c.h",
           "obs-video-level-queries.c.h",
           "obs-video-mix-info.c.h",
           "obs-video-output-step.c.h",
@@ -878,6 +905,8 @@
           "obs-video-plan.c.h",
           "obs-video-render-passes.c.h",
           "obs-video-render-size-reference.c.h",
+          "obs-video-reset-repoint.c.h",
+          "obs-video-reset.c.h",
           "obs-video-scale-effects-dispatch.c.h",
           "obs-video-scale-effects.c.h",
           "obs-video-stats-queries.c.h",
@@ -927,20 +956,20 @@
           "util/threading-posix.c.h",
           "util/utf8.c.h"
         ],
-        "ported_lines": 74550,
-        "total_lines": 115309
+        "ported_lines": 76832,
+        "total_lines": 117439
       },
       "macos": {
         "areas": {
           "core": {
-            "percent": 56.17,
-            "ported_lines": 43743,
-            "total_lines": 77871
+            "percent": 56.92,
+            "ported_lines": 45430,
+            "total_lines": 79817
           },
           "graphics": {
-            "percent": 75.44,
-            "ported_lines": 11860,
-            "total_lines": 15721
+            "percent": 78.06,
+            "ported_lines": 12272,
+            "total_lines": 15722
           },
           "media-io": {
             "percent": 83.37,
@@ -949,13 +978,13 @@
           },
           "util": {
             "percent": 100.0,
-            "ported_lines": 12398,
-            "total_lines": 12398
+            "ported_lines": 12581,
+            "total_lines": 12581
           }
         },
-        "files": 1331,
-        "hybrid_lines": 38566,
-        "percent": 64.77,
+        "files": 1373,
+        "hybrid_lines": 38414,
+        "percent": 65.58,
         "ported_files": [
           "audio-monitoring/monitoring-mix-engine-reference.c.h",
           "audio-monitoring/osx/coreaudio-device-rules.c.h",
@@ -1035,6 +1064,7 @@
           "graphics/shader-param-names.c.h",
           "graphics/shader-param-values.c.h",
           "graphics/shader-parser-blocks.c.h",
+          "graphics/shader-parser.c.h",
           "graphics/shader-sampler-convert.c.h",
           "graphics/stagesurface-getters.c.h",
           "graphics/state-blend-entrypoints.c.h",
@@ -1167,6 +1197,8 @@
           "obs-encoder-group-lifecycle.c.h",
           "obs-encoder-group-num-started.c.h",
           "obs-encoder-group-reconfig.c.h",
+          "obs-encoder-group-reconfigure-request-support.c.h",
+          "obs-encoder-group-reconfigure-request.c.h",
           "obs-encoder-info-lookup.c.h",
           "obs-encoder-init.c.h",
           "obs-encoder-initialize-support.c.h",
@@ -1188,6 +1220,7 @@
           "obs-encoder-priming-samples.c.h",
           "obs-encoder-profiler-enum.c.h",
           "obs-encoder-properties.c.h",
+          "obs-encoder-receive-audio.c.h",
           "obs-encoder-receive-video.c.h",
           "obs-encoder-refcounts.c.h",
           "obs-encoder-reference-init.c.h",
@@ -1330,6 +1363,9 @@
           "obs-output-audio.c.h",
           "obs-output-begin-data-capture-support.c.h",
           "obs-output-begin-data-capture.c.h",
+          "obs-output-begin-helpers-entry.c.h",
+          "obs-output-begin-helpers-support.c.h",
+          "obs-output-begin-helpers.c.h",
           "obs-output-begin.c.h",
           "obs-output-can-begin-data-capture-support.c.h",
           "obs-output-can-begin-data-capture.c.h",
@@ -1346,6 +1382,8 @@
           "obs-output-delay.c.h",
           "obs-output-destroy-support.c.h",
           "obs-output-destroy.c.h",
+          "obs-output-dup-last-error-entry.c.h",
+          "obs-output-dup-last-error.c.h",
           "obs-output-encoder-getters.c.h",
           "obs-output-encoder-setters-support.c.h",
           "obs-output-end-data-capture-entry.c.h",
@@ -1366,23 +1404,33 @@
           "obs-output-initialize-encoders-support.c.h",
           "obs-output-initialize-encoders.c.h",
           "obs-output-interleave.c.h",
+          "obs-output-log-frame-info-entry.c.h",
+          "obs-output-log-frame-info.c.h",
           "obs-output-mixer-getters.c.h",
           "obs-output-mixer-setters.c.h",
           "obs-output-module.c.h",
           "obs-output-output-caption-text1.c.h",
           "obs-output-packet-callbacks.c.h",
+          "obs-output-pause-bodies-entry.c.h",
+          "obs-output-pause-bodies-support.c.h",
+          "obs-output-pause-bodies.c.h",
           "obs-output-pause-entry-support.c.h",
           "obs-output-pause-entry.c.h",
           "obs-output-pause-queries.c.h",
           "obs-output-pause.c.h",
           "obs-output-preferred-size-support.c.h",
           "obs-output-preferred-size.c.h",
+          "obs-output-prepare-audio-entry.c.h",
+          "obs-output-prepare-audio.c.h",
           "obs-output-profiler-enum.c.h",
           "obs-output-properties.c.h",
           "obs-output-protocol-getter.c.h",
           "obs-output-protocols.c.h",
           "obs-output-raw-audio-trim.c.h",
           "obs-output-raw-audio.c.h",
+          "obs-output-raw-video-callback-entry.c.h",
+          "obs-output-raw-video-callback-support.c.h",
+          "obs-output-raw-video-callback.c.h",
           "obs-output-reconnect-callback.c.h",
           "obs-output-reconnect-settings.c.h",
           "obs-output-reconnect.c.h",
@@ -1602,6 +1650,7 @@
           "obs-source-destroy-defer.c.h",
           "obs-source-destroy.c.h",
           "obs-source-draw-plan.c.h",
+          "obs-source-draw-wrappers.c.h",
           "obs-source-draw.c.h",
           "obs-source-duplicate-entry.c.h",
           "obs-source-duplicate.c.h",
@@ -1611,6 +1660,7 @@
           "obs-source-enum-full-tree.c.h",
           "obs-source-filter-add.c.h",
           "obs-source-filter-backup.c.h",
+          "obs-source-filter-by-name.c.h",
           "obs-source-filter-chain.c.h",
           "obs-source-filter-count.c.h",
           "obs-source-filter-draw.c.h",
@@ -1618,6 +1668,7 @@
           "obs-source-filter-name.c.h",
           "obs-source-filter-relationship-getters.c.h",
           "obs-source-filter-remove.c.h",
+          "obs-source-filter-set-index.c.h",
           "obs-source-filter-set-order.c.h",
           "obs-source-flags-mixers.c.h",
           "obs-source-frame-copy-data.c.h",
@@ -1660,6 +1711,7 @@
           "obs-source-private-settings.c.h",
           "obs-source-process-filter-begin.c.h",
           "obs-source-process-filter-end.c.h",
+          "obs-source-profiler-procs.c.h",
           "obs-source-properties.c.h",
           "obs-source-ptm-gate.c.h",
           "obs-source-public-constructors.c.h",
@@ -1720,6 +1772,7 @@
           "obs-source-volume.c.h",
           "obs-source-weak-predicates.c.h",
           "obs-source-weak-refs.c.h",
+          "obs-source.c.h",
           "obs-task-queue.c.h",
           "obs-type-catalog-enum.c.h",
           "obs-ui-task-handler.c.h",
@@ -1728,8 +1781,11 @@
           "obs-video-copy-plan.c.h",
           "obs-video-frame-copy.c.h",
           "obs-video-frame-timing.c.h",
+          "obs-video-free.c.h",
+          "obs-video-gpu-conversion.c.h",
           "obs-video-graphics-tasks-reference.c.h",
           "obs-video-info-query.c.h",
+          "obs-video-init.c.h",
           "obs-video-level-queries.c.h",
           "obs-video-mix-info.c.h",
           "obs-video-output-step.c.h",
@@ -1737,6 +1793,8 @@
           "obs-video-plan.c.h",
           "obs-video-render-passes.c.h",
           "obs-video-render-size-reference.c.h",
+          "obs-video-reset-repoint.c.h",
+          "obs-video-reset.c.h",
           "obs-video-scale-effects-dispatch.c.h",
           "obs-video-scale-effects.c.h",
           "obs-video-stats-queries.c.h",
@@ -1784,20 +1842,20 @@
           "util/threading-posix.c.h",
           "util/utf8.c.h"
         ],
-        "ported_lines": 70893,
-        "total_lines": 109459
+        "ported_lines": 73175,
+        "total_lines": 111589
       },
       "windows": {
         "areas": {
           "core": {
-            "percent": 56.38,
-            "ported_lines": 44684,
-            "total_lines": 79258
+            "percent": 57.1,
+            "ported_lines": 46371,
+            "total_lines": 81204
           },
           "graphics": {
-            "percent": 74.97,
-            "ported_lines": 11920,
-            "total_lines": 15900
+            "percent": 77.55,
+            "ported_lines": 12332,
+            "total_lines": 15901
           },
           "media-io": {
             "percent": 83.37,
@@ -1805,14 +1863,14 @@
             "total_lines": 3469
           },
           "util": {
-            "percent": 95.81,
-            "ported_lines": 12555,
-            "total_lines": 13104
+            "percent": 95.87,
+            "ported_lines": 12738,
+            "total_lines": 13287
           }
         },
-        "files": 1342,
-        "hybrid_lines": 39680,
-        "percent": 64.49,
+        "files": 1384,
+        "hybrid_lines": 39528,
+        "percent": 65.28,
         "ported_files": [
           "audio-monitoring/monitor-delay.c.h",
           "audio-monitoring/monitor-speaker-layout.c.h",
@@ -1895,6 +1953,7 @@
           "graphics/shader-param-names.c.h",
           "graphics/shader-param-values.c.h",
           "graphics/shader-parser-blocks.c.h",
+          "graphics/shader-parser.c.h",
           "graphics/shader-sampler-convert.c.h",
           "graphics/stagesurface-getters.c.h",
           "graphics/state-blend-entrypoints.c.h",
@@ -2026,6 +2085,8 @@
           "obs-encoder-group-lifecycle.c.h",
           "obs-encoder-group-num-started.c.h",
           "obs-encoder-group-reconfig.c.h",
+          "obs-encoder-group-reconfigure-request-support.c.h",
+          "obs-encoder-group-reconfigure-request.c.h",
           "obs-encoder-info-lookup.c.h",
           "obs-encoder-init.c.h",
           "obs-encoder-initialize-support.c.h",
@@ -2047,6 +2108,7 @@
           "obs-encoder-priming-samples.c.h",
           "obs-encoder-profiler-enum.c.h",
           "obs-encoder-properties.c.h",
+          "obs-encoder-receive-audio.c.h",
           "obs-encoder-receive-video.c.h",
           "obs-encoder-refcounts.c.h",
           "obs-encoder-reference-init.c.h",
@@ -2189,6 +2251,9 @@
           "obs-output-audio.c.h",
           "obs-output-begin-data-capture-support.c.h",
           "obs-output-begin-data-capture.c.h",
+          "obs-output-begin-helpers-entry.c.h",
+          "obs-output-begin-helpers-support.c.h",
+          "obs-output-begin-helpers.c.h",
           "obs-output-begin.c.h",
           "obs-output-can-begin-data-capture-support.c.h",
           "obs-output-can-begin-data-capture.c.h",
@@ -2205,6 +2270,8 @@
           "obs-output-delay.c.h",
           "obs-output-destroy-support.c.h",
           "obs-output-destroy.c.h",
+          "obs-output-dup-last-error-entry.c.h",
+          "obs-output-dup-last-error.c.h",
           "obs-output-encoder-getters.c.h",
           "obs-output-encoder-setters-support.c.h",
           "obs-output-end-data-capture-entry.c.h",
@@ -2225,23 +2292,33 @@
           "obs-output-initialize-encoders-support.c.h",
           "obs-output-initialize-encoders.c.h",
           "obs-output-interleave.c.h",
+          "obs-output-log-frame-info-entry.c.h",
+          "obs-output-log-frame-info.c.h",
           "obs-output-mixer-getters.c.h",
           "obs-output-mixer-setters.c.h",
           "obs-output-module.c.h",
           "obs-output-output-caption-text1.c.h",
           "obs-output-packet-callbacks.c.h",
+          "obs-output-pause-bodies-entry.c.h",
+          "obs-output-pause-bodies-support.c.h",
+          "obs-output-pause-bodies.c.h",
           "obs-output-pause-entry-support.c.h",
           "obs-output-pause-entry.c.h",
           "obs-output-pause-queries.c.h",
           "obs-output-pause.c.h",
           "obs-output-preferred-size-support.c.h",
           "obs-output-preferred-size.c.h",
+          "obs-output-prepare-audio-entry.c.h",
+          "obs-output-prepare-audio.c.h",
           "obs-output-profiler-enum.c.h",
           "obs-output-properties.c.h",
           "obs-output-protocol-getter.c.h",
           "obs-output-protocols.c.h",
           "obs-output-raw-audio-trim.c.h",
           "obs-output-raw-audio.c.h",
+          "obs-output-raw-video-callback-entry.c.h",
+          "obs-output-raw-video-callback-support.c.h",
+          "obs-output-raw-video-callback.c.h",
           "obs-output-reconnect-callback.c.h",
           "obs-output-reconnect-settings.c.h",
           "obs-output-reconnect.c.h",
@@ -2461,6 +2538,7 @@
           "obs-source-destroy-defer.c.h",
           "obs-source-destroy.c.h",
           "obs-source-draw-plan.c.h",
+          "obs-source-draw-wrappers.c.h",
           "obs-source-draw.c.h",
           "obs-source-duplicate-entry.c.h",
           "obs-source-duplicate.c.h",
@@ -2470,6 +2548,7 @@
           "obs-source-enum-full-tree.c.h",
           "obs-source-filter-add.c.h",
           "obs-source-filter-backup.c.h",
+          "obs-source-filter-by-name.c.h",
           "obs-source-filter-chain.c.h",
           "obs-source-filter-count.c.h",
           "obs-source-filter-draw.c.h",
@@ -2477,6 +2556,7 @@
           "obs-source-filter-name.c.h",
           "obs-source-filter-relationship-getters.c.h",
           "obs-source-filter-remove.c.h",
+          "obs-source-filter-set-index.c.h",
           "obs-source-filter-set-order.c.h",
           "obs-source-flags-mixers.c.h",
           "obs-source-frame-copy-data.c.h",
@@ -2519,6 +2599,7 @@
           "obs-source-private-settings.c.h",
           "obs-source-process-filter-begin.c.h",
           "obs-source-process-filter-end.c.h",
+          "obs-source-profiler-procs.c.h",
           "obs-source-properties.c.h",
           "obs-source-ptm-gate.c.h",
           "obs-source-public-constructors.c.h",
@@ -2579,6 +2660,7 @@
           "obs-source-volume.c.h",
           "obs-source-weak-predicates.c.h",
           "obs-source-weak-refs.c.h",
+          "obs-source.c.h",
           "obs-task-queue.c.h",
           "obs-type-catalog-enum.c.h",
           "obs-ui-task-handler.c.h",
@@ -2587,8 +2669,11 @@
           "obs-video-copy-plan.c.h",
           "obs-video-frame-copy.c.h",
           "obs-video-frame-timing.c.h",
+          "obs-video-free.c.h",
+          "obs-video-gpu-conversion.c.h",
           "obs-video-graphics-tasks-reference.c.h",
           "obs-video-info-query.c.h",
+          "obs-video-init.c.h",
           "obs-video-level-queries.c.h",
           "obs-video-mix-info.c.h",
           "obs-video-output-step.c.h",
@@ -2596,6 +2681,8 @@
           "obs-video-plan.c.h",
           "obs-video-render-passes.c.h",
           "obs-video-render-size-reference.c.h",
+          "obs-video-reset-repoint.c.h",
+          "obs-video-reset.c.h",
           "obs-video-scale-effects-dispatch.c.h",
           "obs-video-scale-effects.c.h",
           "obs-video-stats-queries.c.h",
@@ -2648,12 +2735,12 @@
           "util/utf8.c.h",
           "util/windows/window-match.c.h"
         ],
-        "ported_lines": 72051,
-        "total_lines": 111731
+        "ported_lines": 74333,
+        "total_lines": 113861
       }
     }
   },
   "rust": {
-    "lines": 311515
+    "lines": 317735
   }
 }
