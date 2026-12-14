@@ -187,9 +187,14 @@ static bool cf_lexer_process_comment(struct cf_lexer *lex, struct cf_token *out_
 	strcpy(lex->write_offset++, " ");
 	out_token->str.len = 1;
 
+	/* A splice can end the text: stop on the terminator, never step past it
+	 * (#6501). */
 	if (*offset == '/') {
-		while (*++offset && !is_newline(*offset))
+		while (*++offset && !is_newline(*offset)) {
 			cf_pass_any_splices(&offset);
+			if (!*offset)
+				break;
+		}
 
 	} else if (*offset == '*') {
 		bool was_star = false;
@@ -197,6 +202,8 @@ static bool cf_lexer_process_comment(struct cf_lexer *lex, struct cf_token *out_
 
 		while (*++offset) {
 			cf_pass_any_splices(&offset);
+			if (!*offset)
+				break;
 
 			if (was_star && *offset == '/') {
 				offset++;
@@ -267,6 +274,8 @@ static void cf_lexer_getstrtoken(struct cf_lexer *lex, struct cf_token *out_toke
 
 	while (*offset) {
 		cf_pass_any_splices(&offset);
+		if (!*offset) /* a splice ended the text (#6501) */
+			break;
 		if (*offset == delimiter) {
 			if (!escaped) {
 				*lex->write_offset++ = *offset;

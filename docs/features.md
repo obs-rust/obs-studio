@@ -3537,6 +3537,11 @@ area.
   preprocessor now follows the C rule: a name is not expanded again inside
   its own expansion, so it is left as a plain name. *All*, pending merge.
   Issue [#6525](https://github.com/obs-rust/obs-studio/issues/6525).
+- An effect, shader or theme file that ends inside a comment or a string
+  with a line-continuation backslash (`\` at the end of the last line) is
+  read up to its end and no further. Before, the tokenizer stepped one byte
+  past the end of the text. *All*, pending merge.
+  Issue [#6501](https://github.com/obs-rust/obs-studio/issues/6501).
 - An effect, shader or theme file that includes itself, directly or through
   other files, no longer crashes OBS with a stack overflow: a file is not
   included again inside its own `#include`. An empty included file adds
