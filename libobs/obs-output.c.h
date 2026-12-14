@@ -551,16 +551,6 @@ static inline void start_video_encoders(struct obs_output *output, encoded_callb
 	}
 }
 
-static void raw_audio_monitoring_callback(void *param, struct audio_data *in)
-{
-	struct obs_output *output = param;
-
-	if (!in || in->frames == 0 || !data_active(output))
-		return;
-
-	output->info.raw_audio_monitoring(output->context.data, in);
-}
-
 static inline void start_raw_audio(obs_output_t *output)
 {
 	if (output->info.raw_audio2) {
