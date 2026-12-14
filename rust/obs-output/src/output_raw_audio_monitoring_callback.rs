@@ -41,7 +41,10 @@ pub trait RawAudioMonitoringCallbackFields {
 }
 
 /// `raw_audio_monitoring_callback(output, in)`.
-#[allow(clippy::todo)]
-pub fn raw_audio_monitoring_callback<F: RawAudioMonitoringCallbackFields + ?Sized>(_output: &mut F) {
-    todo!("#6792")
+pub fn raw_audio_monitoring_callback<F: RawAudioMonitoringCallbackFields + ?Sized>(output: &mut F) {
+    if !output.has_packet() || output.frames() == 0 || !output.data_active() {
+        return;
+    }
+
+    output.raw_audio_monitoring();
 }
