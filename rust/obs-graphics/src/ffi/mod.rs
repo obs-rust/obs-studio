@@ -53,6 +53,7 @@ pub mod present_entrypoints;
 pub mod quat;
 pub mod raster_entrypoints;
 pub mod render_target_setters;
+pub mod resource_destroy;
 pub mod samplerstate_lifecycle;
 pub mod shader_file;
 pub mod shader_matrix_queries;
