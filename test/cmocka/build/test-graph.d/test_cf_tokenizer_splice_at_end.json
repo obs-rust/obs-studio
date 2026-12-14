@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_cf_tokenizer_splice_at_end": {
+      "sources": [
+        "test/cmocka/test_cf_tokenizer_splice_at_end.c"
+      ],
+      "libraries": [
+        "OBS::libobs",
+        "OBS::native-test-cmocka"
+      ]
+    }
+  },
+  "tests": {
+    "test_cf_tokenizer_splice_at_end": {
+      "target": "test_cf_tokenizer_splice_at_end",
+      "command": [
+        "${target}"
+      ]
+    }
+  }
+}

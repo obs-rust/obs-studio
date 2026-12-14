@@ -8,10 +8,11 @@
 //! C pointers the preprocessor and parsers walk.
 //!
 //! Text is read as if NUL bytes followed it. That matches C wherever C
-//! stays in bounds. C reads past the terminator when a comment or string
-//! ends in a line splice at the very end of the text (and `\x`/octal escapes
-//! in `cf_literal_to_str` can skip past it); there the Rust port reads NUL
-//! where C reads whatever follows.
+//! stays in bounds. A comment or string that ends in a line splice at the
+//! very end of the text stops on the terminator, in both (#6501). `\x` and
+//! octal escapes in `cf_literal_to_str` can still make C skip past the
+//! literal's NUL; there the Rust port reads NUL where C reads whatever
+//! follows.
 
 use crate::lexer::{BaseTokenType, IgnoreWhitespace, scan_base_token, strref_cmp};
 
@@ -128,6 +129,10 @@ impl Lexer<'_> {
                     break;
                 }
                 off = self.pass_splices(off);
+                // a splice can end the text: stop on the terminator (#6501)
+                if self.at(off) == 0 {
+                    break;
+                }
             }
         } else if self.at(off) == b'*' {
             let mut was_star = false;
@@ -138,6 +143,9 @@ impl Lexer<'_> {
                     break;
                 }
                 off = self.pass_splices(off);
+                if self.at(off) == 0 {
+                    break;
+                }
                 if was_star && self.at(off) == b'/' {
                     off += 1;
                     self.unexpected_eof = false;
@@ -200,6 +208,10 @@ impl Lexer<'_> {
         while self.at(off) != 0 {
             off = self.pass_splices(off);
             let c = self.at(off);
+            if c == 0 {
+                // a splice ended the text (#6501)
+                break;
+            }
             if c == delimiter {
                 if !escaped {
                     self.out.push(c);
