@@ -39,7 +39,7 @@ pub const OPERATION_RUNNING: u32 = 0;
 /// `PA_PROP_APPLICATION_NAME`.
 pub const PROP_APPLICATION_NAME: &CStr = c"application.name";
 /// `PA_PROP_APPLICATION_ICON_NAME`.
-pub const PROP_APPLICATION_ICON_NAME: &CStr = c"application.icon-name";
+pub const PROP_APPLICATION_ICON_NAME: &CStr = c"application.icon_name";
 /// `PA_PROP_MEDIA_ROLE`.
 pub const PROP_MEDIA_ROLE: &CStr = c"media.role";
 
