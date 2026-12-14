@@ -251,69 +251,220 @@ pub trait Host {
     /// Fill the buffer `buffer_new()` returned.
     fn buffer_write(&mut self, buffer: Self::Buffer, bytes: &[u8]);
     /// The bytes of such a buffer, up to its `NUL`.
-    fn buffer_read<'a>(&'a mut self, buffer: Self::Buffer) -> &'a [u8];
+    fn buffer_read(&mut self, buffer: Self::Buffer) -> &[u8];
     /// `bfree(buffer)`.
     fn buffer_free(&mut self, buffer: Self::Buffer);
 }
+
+/// The proplist every context and every stream is created with.
+fn properties<H: Host>(host: &mut H) -> H::Proplist {
+    let proplist = host.proplist_new();
+
+    host.proplist_set(proplist, PROP_APPLICATION_NAME, APPLICATION_NAME);
+    host.proplist_set(proplist, PROP_APPLICATION_ICON_NAME, APPLICATION_ICON_NAME);
+    host.proplist_set(proplist, PROP_MEDIA_ROLE, MEDIA_ROLE);
+
+    proplist
+}
+
+/// `pulseaudio_init_context()`: create the context, or replace a terminal one.
+fn init_context<H: Host>(host: &mut H) {
+    lock(host);
+
+    if let Some(context) = host.context() {
+        if crate::pulse_monitor::context_good(host.context_state(context)) {
+            unlock(host);
+            return;
+        }
+        // Retire the terminal context even while monitors own stream objects.
+        host.context_disconnect(context);
+        host.context_unref(context);
+    }
+
+    let Some(mainloop) = host.mainloop() else {
+        unlock(host);
+        return;
+    };
+    let proplist = properties(host);
+    let api = host.mainloop_api(mainloop);
+    let context = host.context_new(api, CONTEXT_NAME, proplist);
+    host.set_context(context);
+    if let Some(context) = context {
+        host.context_set_state_callback(context);
+        host.context_connect(context);
+    }
+    host.proplist_free(proplist);
+
+    unlock(host);
+}
+
+/// `pulseaudio_context_ready()`: the context, once it is ready to be used.
+fn ready_context<H: Host>(host: &mut H) -> Option<H::Context> {
+    lock(host);
+
+    let Some(context) = host.context() else {
+        unlock(host);
+        return None;
+    };
+    if !crate::pulse_monitor::context_good(host.context_state(context)) {
+        unlock(host);
+        return None;
+    }
+
+    // A context can fail while it connects (the server went away again).
+    loop {
+        let state = host.context_state(context);
+        if state == crate::pulse_monitor::CONTEXT_READY {
+            break;
+        }
+        if !crate::pulse_monitor::context_good(state) {
+            unlock(host);
+            return None;
+        }
+        wait(host);
+    }
+
+    unlock(host);
+    Some(context)
+}
+
 /// `pulseaudio_init()`.
 pub fn init<H: Host>(host: &mut H) -> i64 {
-    let _ = host;
-    todo!()
+    host.mutex_lock();
+
+    if host.refs() == 0 {
+        let mainloop = host.mainloop_new();
+        host.set_mainloop(mainloop);
+        if let Some(mainloop) = mainloop {
+            host.mainloop_start(mainloop);
+        }
+    }
+
+    init_context(host);
+    let refs = host.refs();
+    host.set_refs(refs.wrapping_add(1));
+
+    host.mutex_unlock();
+
+    0
 }
 
 /// `pulseaudio_unref()`.
 pub fn unref<H: Host>(host: &mut H) {
-    let _ = host;
-    todo!()
+    host.mutex_lock();
+
+    let refs = host.refs().wrapping_sub(1);
+    host.set_refs(refs);
+    if refs == 0 {
+        lock(host);
+        if let Some(context) = host.context() {
+            host.context_disconnect(context);
+            host.context_unref(context);
+            host.set_context(None);
+        }
+        unlock(host);
+
+        if let Some(mainloop) = host.mainloop() {
+            host.mainloop_stop(mainloop);
+            host.mainloop_free(mainloop);
+            host.set_mainloop(None);
+        }
+    }
+
+    host.mutex_unlock();
 }
 
 /// `pulseaudio_context_good()`.
 #[must_use]
 pub fn context_good<H: Host>(host: &mut H) -> bool {
-    let _ = host;
-    todo!()
+    host.mutex_lock();
+
+    let good = match (host.mainloop(), host.context()) {
+        (Some(_), Some(context)) => {
+            lock(host);
+            let good = crate::pulse_monitor::context_good(host.context_state(context));
+            unlock(host);
+            good
+        }
+        _ => false,
+    };
+
+    host.mutex_unlock();
+    good
 }
 
 /// `pulseaudio_set_context_failed_callback()`.
 pub fn set_context_failed_callback<H: Host>(host: &mut H, callback: Option<H::FailedCallback>) {
-    let _ = (host, callback);
-    todo!()
+    host.set_failed_callback(callback);
 }
 
 /// `pulseaudio_lock()`.
 pub fn lock<H: Host>(host: &mut H) {
-    let _ = host;
-    todo!()
+    if let Some(mainloop) = host.mainloop() {
+        host.mainloop_lock(mainloop);
+    }
 }
 
 /// `pulseaudio_unlock()`.
 pub fn unlock<H: Host>(host: &mut H) {
-    let _ = host;
-    todo!()
+    if let Some(mainloop) = host.mainloop() {
+        host.mainloop_unlock(mainloop);
+    }
 }
 
 /// `pulseaudio_wait()`.
 pub fn wait<H: Host>(host: &mut H) {
-    let _ = host;
-    todo!()
+    if let Some(mainloop) = host.mainloop() {
+        host.mainloop_wait(mainloop);
+    }
 }
 
 /// `pulseaudio_signal()`.
 pub fn signal<H: Host>(host: &mut H, wait_for_accept: bool) {
-    let _ = (host, wait_for_accept);
-    todo!()
+    if let Some(mainloop) = host.mainloop() {
+        host.mainloop_signal(mainloop, wait_for_accept);
+    }
 }
 
 /// `pulseaudio_accept()`.
 pub fn accept<H: Host>(host: &mut H) {
-    let _ = host;
-    todo!()
+    if let Some(mainloop) = host.mainloop() {
+        host.mainloop_accept(mainloop);
+    }
 }
 
 /// `pulseaudio_context_ready()`: 0 when the context is ready, -1 otherwise.
 pub fn context_ready<H: Host>(host: &mut H) -> i64 {
-    let _ = host;
-    todo!()
+    ready_context(host).map_or(-1, |_| 0)
+}
+
+/// One `pa_context_get_*_info*()` call: wait for the context, start the
+/// operation and wait for it to finish.
+fn request<H: Host>(
+    host: &mut H,
+    request: Request,
+    name: Option<&CStr>,
+    callback: H::Callback,
+    userdata: H::UserData,
+) -> i64 {
+    let Some(context) = ready_context(host) else {
+        return -1;
+    };
+
+    lock(host);
+
+    let Some(operation) = host.operation_start(context, request, name, callback, userdata) else {
+        unlock(host);
+        return -1;
+    };
+    while host.operation_state(operation) == OPERATION_RUNNING {
+        wait(host);
+    }
+    host.operation_unref(operation);
+
+    unlock(host);
+
+    0
 }
 
 /// `pulseaudio_get_source_info_list()`.
@@ -322,8 +473,7 @@ pub fn get_source_info_list<H: Host>(
     callback: H::Callback,
     userdata: H::UserData,
 ) -> i64 {
-    let _ = (host, callback, userdata);
-    todo!()
+    request(host, Request::SourceInfoList, None, callback, userdata)
 }
 
 /// `pulseaudio_get_source_info()`.
@@ -333,8 +483,7 @@ pub fn get_source_info<H: Host>(
     name: Option<&CStr>,
     userdata: H::UserData,
 ) -> i64 {
-    let _ = (host, callback, name, userdata);
-    todo!()
+    request(host, Request::SourceInfo, name, callback, userdata)
 }
 
 /// `pulseaudio_get_sink_info_list()`.
@@ -343,8 +492,7 @@ pub fn get_sink_info_list<H: Host>(
     callback: H::Callback,
     userdata: H::UserData,
 ) -> i64 {
-    let _ = (host, callback, userdata);
-    todo!()
+    request(host, Request::SinkInfoList, None, callback, userdata)
 }
 
 /// `pulseaudio_get_sink_info()`.
@@ -354,14 +502,12 @@ pub fn get_sink_info<H: Host>(
     name: Option<&CStr>,
     userdata: H::UserData,
 ) -> i64 {
-    let _ = (host, callback, name, userdata);
-    todo!()
+    request(host, Request::SinkInfo, name, callback, userdata)
 }
 
 /// `pulseaudio_get_server_info()`.
 pub fn get_server_info<H: Host>(host: &mut H, callback: H::Callback, userdata: H::UserData) -> i64 {
-    let _ = (host, callback, userdata);
-    todo!()
+    request(host, Request::ServerInfo, None, callback, userdata)
 }
 
 /// `pulseaudio_stream_new()`.
@@ -371,8 +517,16 @@ pub fn stream_new<H: Host>(
     spec: H::SampleSpec,
     map: H::ChannelMap,
 ) -> Option<H::Stream> {
-    let _ = (host, name, spec, map);
-    todo!()
+    let context = ready_context(host)?;
+
+    lock(host);
+
+    let proplist = properties(host);
+    let stream = host.stream_new(context, name, spec, map, proplist);
+    host.proplist_free(proplist);
+
+    unlock(host);
+    stream
 }
 
 /// `pulseaudio_connect_playback()`.
@@ -383,8 +537,19 @@ pub fn connect_playback<H: Host>(
     attr: H::BufferAttr,
     flags: u32,
 ) -> i64 {
-    let _ = (host, stream, name, attr, flags);
-    todo!()
+    if ready_context(host).is_none() {
+        return -1;
+    }
+
+    let Some(name) = name else {
+        return -1;
+    };
+
+    lock(host);
+    let ret = host.stream_connect_playback(stream, Some(name), attr, flags);
+    unlock(host);
+
+    ret
 }
 
 /// `pulseaudio_write_callback()`.
@@ -394,8 +559,13 @@ pub fn write_callback<H: Host>(
     callback: H::Callback,
     userdata: H::UserData,
 ) {
-    let _ = (host, stream, callback, userdata);
-    todo!()
+    if ready_context(host).is_none() {
+        return;
+    }
+
+    lock(host);
+    host.stream_set_write_callback(stream, callback, userdata);
+    unlock(host);
 }
 
 /// `pulseaudio_set_underflow_callback()`.
@@ -405,29 +575,78 @@ pub fn set_underflow_callback<H: Host>(
     callback: H::Callback,
     userdata: H::UserData,
 ) {
-    let _ = (host, stream, callback, userdata);
-    todo!()
+    if ready_context(host).is_none() {
+        return;
+    }
+
+    lock(host);
+    host.stream_set_underflow_callback(stream, callback, userdata);
+    unlock(host);
 }
 
 /// `pulseaudio_subscribe_sinks()`.
-pub fn subscribe_sinks<H: Host>(
-    host: &mut H,
-    callback: H::Callback,
-    userdata: H::UserData,
-) -> i64 {
-    let _ = (host, callback, userdata);
-    todo!()
+pub fn subscribe_sinks<H: Host>(host: &mut H, callback: H::Callback, userdata: H::UserData) -> i64 {
+    let Some(context) = ready_context(host) else {
+        return -1;
+    };
+
+    lock(host);
+    host.context_set_subscribe_callback(context, callback, userdata);
+    let operation = host.context_subscribe_sinks(context, SUBSCRIPTION_MASK_SINK);
+    if let Some(operation) = operation {
+        host.operation_unref(operation);
+    }
+    unlock(host);
+
+    if operation.is_some() { 0 } else { -1 }
 }
 
 /// `get_default_id()`: the caller's `char *`, freed with `bfree()`.
 pub fn get_default_id<H: Host>(host: &mut H) -> Option<H::Buffer> {
-    let _ = host;
-    todo!()
+    init(host);
+    let output = host.default_output_new();
+    let Some(output) = output else {
+        unref(host);
+        return None;
+    };
+    let callback = host.default_devices_callback();
+    let userdata = host.default_output_userdata(output);
+    get_server_info(host, callback, userdata);
+
+    let name = host.default_output_name(output).map(<[u8]>::to_vec);
+    let buffer = match name.as_deref() {
+        None | Some(b"") => host.buffer_new(1),
+        Some(name) => {
+            let mut bytes = name.to_vec();
+            bytes.resize(name.len() + DEFAULT_ID_TAIL + 1, 0);
+            let buffer = host.buffer_new(bytes.len());
+            buffer.inspect(|buffer| host.buffer_write(*buffer, &bytes))
+        }
+    };
+
+    host.default_output_free(output);
+    unref(host);
+
+    buffer
 }
 
 /// `devices_match()`.
 #[must_use]
 pub fn devices_match<H: Host>(host: &mut H, id1: Option<&[u8]>, id2: Option<&[u8]>) -> bool {
-    let _ = (host, id1, id2);
-    todo!()
+    let (Some(id1), Some(id2)) = (id1, id2) else {
+        return false;
+    };
+
+    let buffer = if id1 == DEFAULT_ID || id2 == DEFAULT_ID {
+        get_default_id(host)
+    } else {
+        None
+    };
+    let name_default = buffer.map(|buffer| host.buffer_read(buffer).to_vec());
+
+    let matched = crate::pulse_format::devices_match(Some(id1), Some(id2), name_default.as_deref());
+    if let Some(buffer) = buffer {
+        host.buffer_free(buffer);
+    }
+    matched
 }

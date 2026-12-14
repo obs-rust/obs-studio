@@ -29,6 +29,8 @@ const READY: u32 = 4;
 const FAILED: u32 = 5;
 /// `PA_CONTEXT_TERMINATED`.
 const TERMINATED: u32 = 6;
+/// `PA_OPERATION_DONE`.
+const OPERATION_DONE: u32 = 1;
 
 /// The C calls the wrapper makes, in order, as the C fake writes them.
 #[derive(Default)]
@@ -40,6 +42,9 @@ struct Mock {
     /// The states `pa_context_get_state()` answers, one per read; the last one
     /// repeats.
     states: Vec<u32>,
+    /// The states `pa_operation_get_state()` answers, one per read; the last
+    /// one repeats.
+    operations: Vec<u32>,
     /// Whether `pa_context_new_with_proplist()` returns a context.
     context_new_ok: bool,
     /// Whether `pa_threaded_mainloop_new()` returns a mainloop.
@@ -65,6 +70,7 @@ impl Mock {
             context_new_ok: true,
             subscribe_ok: true,
             connect_result: 0,
+            operations: vec![OPERATION_DONE],
             ..Mock::default()
         }
     }
@@ -89,10 +95,17 @@ impl Mock {
 
     fn state(&mut self) -> u32 {
         if self.states.len() > 1 {
-            let state = self.states.remove(0);
-            state
+            self.states.remove(0)
         } else {
             self.states.first().copied().unwrap_or(0)
+        }
+    }
+
+    fn operation(&mut self) -> u32 {
+        if self.operations.len() > 1 {
+            self.operations.remove(0)
+        } else {
+            self.operations.first().copied().unwrap_or(OPERATION_DONE)
         }
     }
 }
@@ -241,7 +254,6 @@ impl Host for Mock {
         self.step("context.connect");
     }
 
-
     fn context_state(&mut self, _context: Handle) -> u32 {
         self.state()
     }
@@ -290,7 +302,7 @@ impl Host for Mock {
 
     fn operation_state(&mut self, _operation: Handle) -> u32 {
         self.step("operation.state");
-        core::OPERATION_RUNNING
+        self.operation()
     }
 
     fn operation_unref(&mut self, _operation: Handle) {
@@ -372,9 +384,13 @@ impl Host for Mock {
         self.buffer = bytes.to_vec();
     }
 
-    fn buffer_read<'a>(&'a mut self, _buffer: Handle) -> &'a [u8] {
+    fn buffer_read(&mut self, _buffer: Handle) -> &[u8] {
         // The buffer is NUL-terminated, like the `char *` the C hands out.
-        let end = self.buffer.iter().position(|&b| b == 0).unwrap_or(self.buffer.len());
+        let end = self
+            .buffer
+            .iter()
+            .position(|&b| b == 0)
+            .unwrap_or(self.buffer.len());
         &self.buffer[..end]
     }
 
@@ -430,7 +446,13 @@ fn init_keeps_a_context_the_server_is_still_using() {
 
         assert_eq!(
             host.steps(),
-            ["mutex.lock", "mainloop.lock", "mainloop.unlock", "refs", "mutex.unlock"]
+            [
+                "mutex.lock",
+                "mainloop.lock",
+                "mainloop.unlock",
+                "refs",
+                "mutex.unlock"
+            ]
         );
         assert_eq!(host.refs, 2);
         assert_eq!(host.context, context);
@@ -441,8 +463,9 @@ fn init_keeps_a_context_the_server_is_still_using() {
 fn init_retires_a_terminal_context_and_replaces_it() {
     for state in [FAILED, TERMINATED] {
         let mut host = Mock::initialised(state);
-        let old = host.context;
-        host.states = vec![CONNECTING];
+        // The terminal state first: `pulseaudio_init_context()` reads it once
+        // and retires the context; the replacement then connects afresh.
+        host.states = vec![state, READY];
 
         assert_eq!(core::init(&mut host), 0);
 
@@ -469,8 +492,11 @@ fn init_retires_a_terminal_context_and_replaces_it() {
             ]
         );
         assert_eq!(host.refs, 2);
+        // The trace is what proves the replacement: the old context is
+        // disconnected and unref'd before a new one is created, set and
+        // connected. A pointer comparison proves nothing, here (every handle
+        // is one address) or in the C (the allocator may reuse the old one).
         assert!(host.context.is_some());
-        assert_ne!(host.context, old);
     }
 }
 
@@ -485,7 +511,13 @@ fn init_refuses_without_a_mainloop() {
 
     assert_eq!(
         host.steps(),
-        ["mutex.lock", "mainloop.new", "mainloop.clear", "refs", "mutex.unlock"]
+        [
+            "mutex.lock",
+            "mainloop.new",
+            "mainloop.clear",
+            "refs",
+            "mutex.unlock"
+        ]
     );
     assert_eq!(host.refs, 1);
     assert!(host.mainloop.is_none());
@@ -495,23 +527,30 @@ fn init_refuses_without_a_mainloop() {
 #[test]
 fn context_ready_waits_until_the_context_is_ready() {
     let mut host = Mock::initialised(CONNECTING);
-    host.states = vec![CONNECTING, CONNECTING, READY];
+    // One read for the guard at the top of `pulseaudio_context_ready()`, then
+    // one per turn of its wait loop.
+    host.states = vec![CONNECTING, CONNECTING, CONNECTING, READY];
 
     assert_eq!(core::context_ready(&mut host), 0);
-
     assert_eq!(
         host.steps(),
-        ["mainloop.lock", "mainloop.wait", "mainloop.wait", "mainloop.unlock"]
+        [
+            "mainloop.lock",
+            "mainloop.wait",
+            "mainloop.wait",
+            "mainloop.unlock"
+        ]
     );
 }
 
 #[test]
 fn context_ready_refuses_a_context_that_failed_while_connecting() {
     let mut host = Mock::initialised(CONNECTING);
-    host.states = vec![CONNECTING, FAILED];
+    // The guard reads CONNECTING, the first turn of the loop waits, and the
+    // second turn finds the server gone.
+    host.states = vec![CONNECTING, CONNECTING, FAILED];
 
     assert_eq!(core::context_ready(&mut host), -1);
-
     assert_eq!(
         host.steps(),
         ["mainloop.lock", "mainloop.wait", "mainloop.unlock"]
@@ -546,7 +585,12 @@ fn context_good_needs_both_the_mainloop_and_a_good_state() {
     assert!(core::context_good(&mut host));
     assert_eq!(
         host.steps(),
-        ["mutex.lock", "mainloop.lock", "mainloop.unlock", "mutex.unlock"]
+        [
+            "mutex.lock",
+            "mainloop.lock",
+            "mainloop.unlock",
+            "mutex.unlock"
+        ]
     );
 
     let mut host = Mock::initialised(FAILED);
@@ -771,9 +815,13 @@ fn devices_match_asks_the_server_only_for_the_default_id() {
     host.states = vec![READY];
     host.server_default = Some("alsa_output.pci");
 
-    assert!(!core::devices_match(&mut host, Some(b"default"), Some(b"other")));
+    assert!(!core::devices_match(
+        &mut host,
+        Some(b"default"),
+        Some(b"other")
+    ));
     assert!(
-        host.steps().iter().any(|step| *step == "request:ServerInfo"),
+        host.steps().contains(&"request:ServerInfo"),
         "the default id asks the server what its default sink is: {:?}",
         host.steps()
     );
@@ -851,6 +899,9 @@ fn the_failed_callback_is_just_stored() {
 #[test]
 fn the_info_list_requests_name_the_c_call() {
     let mut host = Mock::initialised(READY);
+    // The first read finds the operation still running, so the wait loop is
+    // exercised; every read after that is done.
+    host.operations = vec![core::OPERATION_RUNNING, OPERATION_DONE];
 
     assert_eq!(core::get_source_info_list(&mut host, handle(), handle()), 0);
     assert_eq!(core::get_sink_info_list(&mut host, handle(), handle()), 0);

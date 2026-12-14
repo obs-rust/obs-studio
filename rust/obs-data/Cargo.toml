@@ -26,7 +26,10 @@ obs-happy-eyeballs = { path = "../obs-happy-eyeballs" }
 tempfile = { workspace = true, default-features = true }
 schemars = { workspace = true, features = ["derive", "std"] }
 serde = { workspace = true, features = ["derive"] }
-obs-audio-monitoring = { path = "../obs-audio-monitoring" }
+# The Tier 3 `pulse_context_parity` cases link the fake libpulse the oracle
+# compiles, so the test crate asks for the adapter the production archive
+# only carries where the C adapter exists.
+obs-audio-monitoring = { path = "../obs-audio-monitoring", features = ["pulseaudio"] }
 obs-core = { path = "../obs-core" }
 obs-properties = { path = "../obs-properties" }
 obs-hotkey = { path = "../obs-hotkey" }

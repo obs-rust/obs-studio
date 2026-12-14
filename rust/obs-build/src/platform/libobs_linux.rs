@@ -39,6 +39,11 @@ pub fn configure(
         library
             .sources
             .push(root.join("libobs/build/libobs.pulse+.h.c"));
+        // The Rust archive calls the wrapper's `obs_pulse_*` adapter, which
+        // lives in its own group since the port; CMake adds both.
+        library
+            .sources
+            .push(root.join("libobs/build/libobs.pulse-wrapper+.h.c"));
     } else {
         library
             .sources

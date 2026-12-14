@@ -189,6 +189,7 @@ pub mod profiler_snapshot;
 pub mod pulse_format;
 pub mod pulse_monitor_steps;
 pub mod pulse_stream_flags;
+pub mod pulse_wrapper;
 pub mod scene_audio_actions;
 pub mod scene_audio_mix;
 pub mod scene_audio_window;

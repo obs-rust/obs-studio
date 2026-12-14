@@ -48,4 +48,12 @@ typedef enum pa_sample_format {
 	PA_SAMPLE_MAX,
 	PA_SAMPLE_INVALID = -1
 } pa_sample_format_t;
+
+/* For the pulseaudio-wrapper oracle (oracle/pulse_wrapper.c): the wrapper
+ * passes a stream's sample spec through, never reads it. */
+typedef struct pa_sample_spec {
+	pa_sample_format_t format;
+	uint32_t rate;
+	uint8_t channels;
+} pa_sample_spec;
 #endif

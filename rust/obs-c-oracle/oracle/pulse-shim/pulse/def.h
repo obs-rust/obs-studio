@@ -57,6 +57,49 @@ typedef enum pa_context_state {
 	PA_CONTEXT_TERMINATED,
 } pa_context_state_t;
 
+/* For the pulseaudio-wrapper oracle (oracle/pulse_wrapper.c) and its adapter
+ * (oracle/pulse_wrapper_adapter.c). */
+typedef enum pa_context_flags {
+	PA_CONTEXT_NOFLAGS = 0x0000U,
+	PA_CONTEXT_NOAUTOSPAWN = 0x0001U,
+	PA_CONTEXT_NOFAIL = 0x0002U,
+} pa_context_flags_t;
+
+typedef enum pa_operation_state {
+	PA_OPERATION_RUNNING,
+	PA_OPERATION_DONE,
+	PA_OPERATION_CANCELLED,
+} pa_operation_state_t;
+
+typedef enum pa_subscription_mask {
+	PA_SUBSCRIPTION_MASK_NULL = 0x0000U,
+	PA_SUBSCRIPTION_MASK_SINK = 0x0001U,
+	PA_SUBSCRIPTION_MASK_SOURCE = 0x0002U,
+	PA_SUBSCRIPTION_MASK_SINK_INPUT = 0x0004U,
+	PA_SUBSCRIPTION_MASK_SOURCE_OUTPUT = 0x0008U,
+	PA_SUBSCRIPTION_MASK_MODULE = 0x0010U,
+	PA_SUBSCRIPTION_MASK_CLIENT = 0x0020U,
+	PA_SUBSCRIPTION_MASK_SAMPLE_CACHE = 0x0040U,
+	PA_SUBSCRIPTION_MASK_SERVER = 0x0080U,
+	PA_SUBSCRIPTION_MASK_CARD = 0x0100U,
+	PA_SUBSCRIPTION_MASK_ALL = 0x02FFU,
+} pa_subscription_mask_t;
+
+typedef struct pa_buffer_attr {
+	uint32_t maxlength;
+	uint32_t tlength;
+	uint32_t prebuf;
+	uint32_t minreq;
+	uint32_t fragsize;
+} pa_buffer_attr;
+
+/* Only ever passed as NULL by the wrapper; <pulse/stream.h> names it. */
+typedef uint32_t pa_volume_t;
+typedef struct pa_cvolume {
+	uint8_t channels;
+	pa_volume_t values[32];
+} pa_cvolume;
+
 /* For the pulseaudio-monitor-steps oracle (oracle/pulse_monitor_steps.c). */
 static inline int PA_CONTEXT_IS_GOOD(pa_context_state_t x)
 {

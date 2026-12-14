@@ -1,0 +1,48 @@
+/* Test-only stand-in for the libpulse calls of the PulseAudio wrapper
+ * (libobs/audio-monitoring/pulse/pulseaudio-wrapper.c.h): the script and the
+ * trace of oracle/pulse_wrapper_shim.c.
+ *
+ * A test sets the knobs and the state scripts, runs one side of the parity
+ * comparison, and reads back the trace of every libpulse call with its
+ * arguments. Both sides call this same code, so Tier 3 compares what they
+ * asked the server to do. Mirrored by OraclePulseKnob in
+ * rust/obs-c-oracle/src/pulse_wrapper.rs. */
+
+#pragma once
+
+#include <stddef.h>
+
+enum oracle_pulse_knob {
+	/* 1: pa_threaded_mainloop_new() returns a mainloop, else NULL. */
+	ORACLE_PULSE_MAINLOOP_OK = 0,
+	/* 1: pa_context_new_with_proplist() returns a context, else NULL. */
+	ORACLE_PULSE_CONTEXT_OK,
+	/* 1: pa_stream_new_with_proplist() returns a stream, else NULL. */
+	ORACLE_PULSE_STREAM_OK,
+	/* 1: pa_context_subscribe() returns an operation, else NULL. */
+	ORACLE_PULSE_SUBSCRIBE_OK,
+	/* The server's default sink name: 0 none (NULL, which the reference C
+	 * cannot take), 1 "shim_default_sink", 2 the empty string. */
+	ORACLE_PULSE_DEFAULT_SINK,
+	/* What pa_stream_connect_playback() returns. */
+	ORACLE_PULSE_PLAYBACK_RET,
+	ORACLE_PULSE_KNOB_COUNT
+};
+
+/* The knobs back to their defaults, both traces empty and both scripts
+ * rewound: each side starts from nothing. */
+void oracle_pulse_shim_reset(void);
+
+void oracle_pulse_shim_set(int knob, int value);
+
+/* The states pa_context_get_state() reports, in order (clamped past the
+ * end); the default is a single PA_CONTEXT_READY. */
+void oracle_pulse_shim_context_states(const int *states, size_t count);
+
+/* The states pa_operation_get_state() reports, in order (clamped past the
+ * end); the default is a single PA_OPERATION_DONE. */
+void oracle_pulse_shim_operation_states(const int *states, size_t count);
+
+/* The trace so far, as one NUL-terminated line per libpulse call; resets
+ * it and returns the byte count stored (not counting the NUL). */
+size_t oracle_pulse_shim_take_trace(char *out, size_t capacity);

@@ -11,6 +11,16 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+# ENABLE_PULSEAUDIO (libobs/cmake/os-linux.cmake, os-freebsd.cmake): the
+# adapter `audio-monitoring/pulse/pulseaudio-wrapper-fields.c.h` and the
+# `obs_pulse_*` names `ffi::pulse_context` calls exist only on Linux and
+# FreeBSD with PulseAudio monitoring. libobs-rust's default turns the feature
+# on and CMake sets it from ENABLE_PULSEAUDIO; obs-data's dev-dependency asks
+# for it, because the Tier 3 oracle carries the same adapter over the fake
+# libpulse of `oracle/pulse_wrapper_shim.c`.
+pulseaudio = []
+
 [lib]
 test = false
 

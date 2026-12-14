@@ -15,6 +15,11 @@ mod null_monitoring;
 mod null_monitoring_parity;
 mod pulse_backlog;
 mod pulse_context;
+// The shims the oracle compares against call the C adapter, which only Linux
+// and FreeBSD with PulseAudio monitoring compile (obs-data's dev-dependency
+// asks for the feature; this crate's `ffi::pulse_context` is empty elsewhere).
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
+mod pulse_context_parity;
 mod pulse_flags;
 mod pulse_format;
 mod pulse_format_parity;

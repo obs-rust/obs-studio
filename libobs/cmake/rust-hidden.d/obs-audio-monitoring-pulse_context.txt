@@ -1,0 +1,24 @@
+# audio-monitoring/pulse/pulseaudio-wrapper.c, ported to
+# obs-audio-monitoring::pulse_context. Declared in pulseaudio-wrapper.h
+# without EXPORT, so the Rust exports stay hidden the same way.
+devices_match
+get_default_id
+pulseaudio_accept
+pulseaudio_connect_playback
+pulseaudio_context_good
+pulseaudio_get_server_info
+pulseaudio_get_sink_info
+pulseaudio_get_sink_info_list
+pulseaudio_get_source_info
+pulseaudio_get_source_info_list
+pulseaudio_init
+pulseaudio_lock
+pulseaudio_set_context_failed_callback
+pulseaudio_set_underflow_callback
+pulseaudio_signal
+pulseaudio_stream_new
+pulseaudio_subscribe_sinks
+pulseaudio_unlock
+pulseaudio_unref
+pulseaudio_wait
+pulseaudio_write_callback

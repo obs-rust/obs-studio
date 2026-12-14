@@ -1,0 +1,8 @@
+{
+  "LIBOBS_PULSE_PORTED_SOURCES": [
+    "build/libobs.ported-pulse-wrapper+.h.c"
+  ],
+  "headers": [
+    "audio-monitoring/pulse/pulseaudio-wrapper.h"
+  ]
+}

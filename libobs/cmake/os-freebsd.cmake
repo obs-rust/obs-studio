@@ -43,7 +43,7 @@ target_link_libraries(
 if(ENABLE_PULSEAUDIO)
   find_package(PulseAudio REQUIRED)
 
-  target_sources(libobs-objects PRIVATE build/libobs.pulse+.h.c audio-monitoring/pulse/pulseaudio-wrapper.h)
+  target_sources(libobs-objects PRIVATE build/libobs.pulse+.h.c)
   # audio-monitoring/pulse/pulseaudio-wrapper.c, on its own so it can move to
   # the C reference alone.
   target_sources(libobs-objects PRIVATE build/libobs.pulse-wrapper+.h.c)
@@ -68,6 +68,13 @@ if(TARGET libobs_rust)
   corrosion_set_features(libobs_rust NO_DEFAULT_FEATURES)
   if(TARGET gio::gio)
     corrosion_set_features(libobs_rust FEATURES gio)
+  endif()
+
+  # ENABLE_PULSEAUDIO reaches the Rust pulse_context shims as the libobs-rust
+  # feature pulseaudio: they call the adapter build/libobs.pulse-wrapper+.h.c
+  # brings, which without PulseAudio monitoring is not compiled at all.
+  if(ENABLE_PULSEAUDIO)
+    corrosion_set_features(libobs_rust FEATURES pulseaudio)
   endif()
 endif()
 
