@@ -27,7 +27,9 @@ Docker. Set `OBS_CTEST_JOBS=1` to serialize or choose another job count.
 The separate `OBS_TIER2_SERIAL_CPUS` schedule retains its own defaults.
 
 The default per-checkout volume uses the [kept configure checks](../../../docs/ci-tooling.md#kept-tier-2-configure-reuse).
-Only a matching input fingerprint and intact Ninja tree permit reuse. Ninja
+Only a matching input fingerprint and intact Ninja tree permit reuse. Changes
+to test registrations in `test-graph.d` or `tests.d` force configure even if
+their timestamps and the OBS version stay the same. Ninja
 still checks regeneration and builds on every build invocation. Set
 `OBS_TIER2_KEEP_CONFIGURE=0` to force configure or use `--clean` to start
 over. A custom `OBS_TIER2_VOLUME` requires explicit opt-in with

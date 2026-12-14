@@ -1733,6 +1733,17 @@ executable paths and contents;
 the Ubuntu installed-package/version inventory; explicit toolchain
 file contents; and Rust toolchain/Cargo configuration files.
 
+The fingerprint also covers the source test registry. It hashes relative paths
+and file contents in sorted path order for `CMakeLists.txt`, `*.cmake` and
+`*.json` under `test/` and `cmake/`, plus the root `CMakeLists.txt`,
+`rust/tools/tier2-validate/targets.cmake` and
+`libobs/build/source-sets.d/LIBOBS_TEST_SOURCES.json`. This includes both
+`test/cmocka/build/test-graph.d/*.json` and `test/cmocka/tests.d/*.cmake`.
+Adding, removing, renaming or replacing a registration forces configure even
+when a copy preserves its timestamp and the version stays fixed. Scan or read
+errors and symlinks in the scanned trees disable reuse. Keep this list current
+when moving registrations outside these directories.
+
 OBS embeds `git describe --always --tags --match '[0-9]*.[0-9]*.[0-9]*'
 --dirty=-modified` during configure. Its output is hashed too unless an explicit
 `OBS_VERSION_OVERRIDE` replaces it. A different commit/tag/dirty version must
@@ -1747,9 +1758,11 @@ Reuse additionally requires matching contents of the cache, Ninja graph and
 rules, the cached compiler/toolchain binaries/files, and an enabled Ninja CMake
 regeneration rule. Missing/invalid stamps, trees, probes or any mismatch run
 configure. The stamp is invalidated before configure and written atomically
-only after success. Module-cache use never permits reuse. CMakeLists/includes
-and `CONFIGURE_DEPENDS` changes remain Ninja's responsibility through
-`cmake --build`; no build or test result is cached by this decision.
+only after success. Module-cache use never permits reuse. Ninja still checks
+regeneration and `CONFIGURE_DEPENDS` through `cmake --build`. Inputs outside
+the fingerprint, including unrelated subproject CMake files, still depend on
+normal timestamp checks. Force configure after restoring those with old
+timestamps. This decision caches no build or test results.
 
 ### Prebaked Dell Tier 2 packages
 

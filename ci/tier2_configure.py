@@ -14,6 +14,7 @@ from pathlib import Path
 import re
 import shlex
 import shutil
+import stat
 import subprocess
 import sys
 
@@ -66,6 +67,44 @@ def configure_tools(args: list[str]) -> dict:
     return tools
 
 
+def registry_files(root: Path) -> dict[str, str]:
+    """Hash registration names and bytes even when Ninja sees unchanged mtimes."""
+    # fingerprint() sorts the relative path keys, independent of scan order.
+    files = {'CMakeLists.txt': digest(root / 'CMakeLists.txt')}
+
+    def scan(directory: Path) -> None:
+        # Unlike glob, scandir propagates enumeration errors. Never follow a
+        # directory link out of these bounded source trees or skip its inputs.
+        with os.scandir(directory) as entries:
+            for entry in entries:
+                path = Path(entry.path)
+                if entry.is_symlink():
+                    raise ValueError(f'uncertain test registry link: {path}')
+                if entry.is_dir():
+                    scan(path)
+                elif entry.name == 'CMakeLists.txt' or entry.name.endswith(('.cmake', '.json')):
+                    if not entry.is_file():
+                        raise ValueError(f'invalid test registry input: {path}')
+                    files[path.relative_to(root).as_posix()] = digest(path)
+
+    # Also cover the top-level Tier 2 include and test_set_locale's fixture
+    # manifest. Small CMake projects can omit these paths entirely.
+    for name in ('test', 'cmake', 'rust/tools/tier2-validate/targets.cmake',
+                 'libobs/build/source-sets.d/LIBOBS_TEST_SOURCES.json'):
+        path = root / name
+        try:
+            mode = path.lstat().st_mode
+        except FileNotFoundError:
+            continue
+        if name in ('test', 'cmake') and stat.S_ISDIR(mode):
+            scan(path)
+        elif stat.S_ISREG(mode):
+            files[name] = digest(path)
+        else:
+            raise ValueError(f'invalid test registry path: {path}')
+    return files
+
+
 def configure_files(args: list[str]) -> tuple[dict, str | None]:
     files = {str(Path(__file__).resolve()): digest(Path(__file__))}
     for flag in ('-DCMAKE_TOOLCHAIN_FILE', '-C'):
@@ -74,6 +113,7 @@ def configure_files(args: list[str]) -> tuple[dict, str | None]:
     version = None
     if src := option(args, '-S'):
         root = Path(src)
+        files.update(registry_files(root))
         for name in ('rust-toolchain.toml', '.cargo/config.toml'):
             if (root / name).exists():
                 files[str(root / name)] = digest(root / name)

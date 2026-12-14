@@ -114,7 +114,8 @@ class ConfigureTest(unittest.TestCase):
     def test_registry_membership_and_contents(self):
         for name in ('test/cmocka/tests.d/example.cmake', 'test/cmocka/build/test-graph.d/example.json',
                      'test/cmocka/build/rust-static-support.json', 'test/cmocka/native-test-graph.cmake',
-                     'test/cmocka/CMakeLists.txt', 'cmake/cross/tier2.cmake', 'rust/tools/tier2-validate/targets.cmake'):
+                     'test/cmocka/CMakeLists.txt', 'cmake/cross/tier2.cmake', 'rust/tools/tier2-validate/targets.cmake',
+                     'libobs/build/source-sets.d/LIBOBS_TEST_SOURCES.json'):
             with self.subTest(name=name):
                 path = self.src / name
                 path.parent.mkdir(parents=True, exist_ok=True)
@@ -125,8 +126,21 @@ class ConfigureTest(unittest.TestCase):
                 path.write_text('two')
                 changed = self.mod.configure_files(self.args)
                 self.assertNotEqual(added, changed)
+                if path.suffix in ('.json', '.cmake') and name.startswith('test/'):
+                    path = path.rename(path.with_name('renamed' + path.suffix))
+                    self.assertNotEqual(changed, self.mod.configure_files(self.args))
                 path.rename(path.with_suffix('.saved'))
                 self.assertEqual(before, self.mod.configure_files(self.args))
+
+    def test_top_level_selection_but_not_test_source_invalidates_reuse(self):
+        tests = self.src / 'test/cmocka'
+        tests.mkdir(parents=True)
+        self.run_configure()
+        (tests / 'example.c').write_text('/* Ninja handles compilation */\n')
+        self.assertFalse(self.run_configure())
+        with (self.src / 'CMakeLists.txt').open('a') as project:
+            project.write('enable_testing()\n')
+        self.assertTrue(self.run_configure())
 
     def test_incomplete_registry_scan_never_stamps(self):
         registry = self.src / 'test/cmocka/tests.d'
