@@ -150,17 +150,18 @@ static int libsrt_getsockopt(URLContext *h, SRTSOCKET fd, SRT_SOCKOPT optname, c
 	return 0;
 }
 
-static int libsrt_socket_nonblock(SRTSOCKET socket, int enable)
+static int libsrt_socket_nonblock(URLContext *h, SRTSOCKET fd)
 {
-	int ret, blocking = enable ? 0 : 1;
-	/* Setting SRTO_{SND,RCV}SYN options to 1 enable blocking mode, setting them to 0 enable non-blocking mode. */
-	ret = srt_setsockopt(socket, 0, SRTO_SNDSYN, &blocking, sizeof(blocking));
-	if (ret < 0)
-		return ret;
-	ret = srt_setsockopt(socket, 0, SRTO_RCVSYN, &blocking, sizeof(blocking));
-	if (ret < 0)
-		return ret;
-
+	const int blocking = 0;
+	if (srt_setsockopt(fd, 0, SRTO_SNDSYN, &blocking, sizeof(blocking)) < 0 ||
+	    srt_setsockopt(fd, 0, SRTO_RCVSYN, &blocking, sizeof(blocking)) < 0) {
+		SRTContext *s = (SRTContext *)h->priv_data;
+		s->last_error.obs_output_error_number = OBS_OUTPUT_ERROR;
+		s->last_error.srt_error_code = srt_getlasterror(NULL);
+		blog(LOG_ERROR, "[obs-ffmpeg mpegts muxer / libsrt]: Cannot set nonblocking mode: %s",
+		     srt_getlasterror_str());
+		return AVERROR(EIO);
+	}
 	return 0;
 }
 
@@ -267,8 +268,11 @@ static int libsrt_listen(int eid, SRTSOCKET fd, const struct sockaddr *addr, soc
 	if (ret < 0)
 		return libsrt_neterrno(h);
 
-	if (libsrt_socket_nonblock(ret, 1) < 0)
-		blog(LOG_DEBUG, "[obs-ffmpeg mpegts muxer / libsrt]: libsrt_socket_nonblock failed");
+	int err = libsrt_socket_nonblock(h, ret);
+	if (err < 0) {
+		srt_close(ret);
+		return err;
+	}
 
 	if (!libsrt_getsockopt(h, ret, SRTO_STREAMID, "SRTO_STREAMID", streamid, &streamid_len))
 		blog(LOG_INFO, "[obs-ffmpeg mpegts muxer / libsrt]: Accept streamid [%s], length %d", streamid,
@@ -533,8 +537,9 @@ restart:
 	if (s->send_buffer_size > 0) {
 		srt_setsockopt(fd, SOL_SOCKET, SRTO_UDP_SNDBUF, &s->send_buffer_size, sizeof(s->send_buffer_size));
 	}
-	if (libsrt_socket_nonblock(fd, 1) < 0)
-		blog(LOG_DEBUG, "[obs-ffmpeg mpegts muxer / libsrt]: libsrt_socket_nonblock failed");
+	ret = libsrt_socket_nonblock(h, fd);
+	if (ret < 0)
+		goto fail1;
 
 	if (s->mode == SRT_MODE_LISTENER) {
 		int read_eid = ret = libsrt_epoll_create(h, fd, 0);
@@ -810,6 +815,8 @@ static int libsrt_open(URLContext *h, const char *uri)
 		}
 	}
 	ret = libsrt_setup(h, uri);
+	av_freep(&s->localip);
+	av_freep(&s->localport);
 	if (ret < 0) {
 		ret = s->last_error.obs_output_error_number;
 		goto err;
@@ -846,11 +853,21 @@ static int libsrt_write(URLContext *h, const uint8_t *buf, int size)
 	int ret;
 	SRT_TRACEBSTATS perf;
 
-	ret = libsrt_network_wait_fd_timeout(h, s->eid, 1, h->rw_timeout, &h->interrupt_callback);
-	if (ret)
-		return ret;
+	if (check_interrupt(&h->interrupt_callback)) {
+		s->last_error.obs_output_error_number = OBS_OUTPUT_CONNECT_FAILED;
+		return AVERROR_EXIT;
+	}
 
+	/* Setup publishes only nonblocking sockets, including accepted peers.
+	 * Wait for writability only when the send buffer is full. */
 	ret = srt_send(s->fd, (char *)(uintptr_t)buf, size);
+	if (ret < 0 && srt_getlasterror(NULL) == SRT_EASYNCSND) {
+		ret = libsrt_network_wait_fd_timeout(h, s->eid, 1, h->rw_timeout, &h->interrupt_callback);
+		if (ret)
+			return ret;
+
+		ret = srt_send(s->fd, (char *)(uintptr_t)buf, size);
+	}
 	if (ret < 0) {
 		ret = libsrt_neterrno(h);
 	} else {

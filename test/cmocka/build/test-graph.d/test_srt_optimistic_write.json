@@ -1,0 +1,39 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_srt_optimistic_write": {
+      "sources": [
+        "test/cmocka/test_srt_optimistic_write.c"
+      ],
+      "libraries": [
+        "OBS::libobs",
+        "FFmpeg::avformat",
+        "FFmpeg::avutil",
+        "Libsrt::Libsrt",
+        "OBS::native-test-cmocka"
+      ],
+      "requires": "HAVE_SRT_TEST_SDK",
+      "includes": [
+        "plugins/obs-ffmpeg"
+      ],
+      "link_options": [
+        "-Wl,--wrap=srt_send",
+        "-Wl,--wrap=srt_epoll_wait",
+        "-Wl,--wrap=srt_getlasterror"
+      ],
+      "watch_inputs": [
+        "plugins/obs-ffmpeg/obs-ffmpeg-srt.h"
+      ],
+      "header_libraries": [
+        "OBS::ffmpeg-net-host"
+      ]
+    }
+  },
+  "tests": {
+    "test_srt_optimistic_write": {
+      "target": "test_srt_optimistic_write",
+      "requires": "HAVE_SRT_TEST_SDK",
+      "timeout_seconds": 60
+    }
+  }
+}

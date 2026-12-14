@@ -4,6 +4,11 @@
 
 #pragma once
 
+/* Expose the pipe capacity commands in glibc's fcntl.h. */
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+
 /* util/pipe-posix.c */
 #include <stdio.h>
 #include <sys/wait.h>

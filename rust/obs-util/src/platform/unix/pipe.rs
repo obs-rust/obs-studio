@@ -51,6 +51,16 @@ fn spawn(program: &CString, argv0: &CString, rest: &[&CString], read_mode: bool)
     } else {
         (None, child.stdin.take())
     };
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::fd::AsRawFd;
+        if let Some(ref r) = reader {
+            enlarge_pipe_buffer(r.as_raw_fd());
+        }
+        if let Some(ref w) = writer {
+            enlarge_pipe_buffer(w.as_raw_fd());
+        }
+    }
     let err = child.stderr.take();
     Some(Pipe {
         child,
@@ -58,6 +68,33 @@ fn spawn(program: &CString, argv0: &CString, rest: &[&CString], read_mode: bool)
         writer,
         err,
     })
+}
+
+/// Request a 1 MiB kernel pipe buffer (stepping down to 512/256/128 KiB if
+/// capped by `/proc/sys/fs/pipe-max-size` or `pipe-user-pages-soft`) so large
+/// 4K/CQP keyframes written to `obs-ffmpeg-mux` do not stall every 64 KiB (#6574).
+#[cfg(target_os = "linux")]
+#[allow(unsafe_code)] // fcntl(F_SETPIPE_SZ) on a newly created pipe fd
+fn enlarge_pipe_buffer(fd: c_int) {
+    let capacity = request_pipe_capacity(|size| {
+        // SAFETY: `fd` is a valid open pipe file descriptor.
+        unsafe { libc::fcntl(fd, libc::F_SETPIPE_SZ, size) }
+    });
+    #[cfg(test)]
+    tests::RESIZE.set(Some((fd, capacity)));
+    #[cfg(not(test))]
+    let _ = capacity;
+}
+
+#[cfg(target_os = "linux")]
+fn request_pipe_capacity(mut resize: impl FnMut(c_int) -> c_int) -> Option<c_int> {
+    for size in [1024 * 1024, 512 * 1024, 256 * 1024, 128 * 1024] {
+        let capacity = resize(size);
+        if capacity >= 0 {
+            return Some(capacity);
+        }
+    }
+    None
 }
 
 /// Gives the child only its standard streams, matching C's
@@ -431,5 +468,53 @@ mod tests {
         let _ = pipe.destroy();
         assert_eq!(got, buf.len());
         assert!(buf.iter().all(|&byte| byte == 0));
+    }
+
+    #[cfg(target_os = "linux")]
+    thread_local! {
+        // Observe this thread's actual spawn, even when the kernel denies every request.
+        pub(super) static RESIZE: std::cell::Cell<Option<(i32, Option<i32>)>> = const { std::cell::Cell::new(None) };
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_pipe_buffer_requests_largest_supported_size() {
+        let sizes = [1048576, 524288, 262144, 131072];
+        for denied in 0..=sizes.len() {
+            let mut attempts = Vec::new();
+            let capacity = super::request_pipe_capacity(|size| {
+                attempts.push(size);
+                if attempts.len() <= denied { -1 } else { size }
+            });
+            assert_eq!(capacity, sizes.get(denied).copied());
+            assert_eq!(attempts, &sizes[..(denied + 1).min(sizes.len())]);
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[allow(unsafe_code)] // F_GETPIPE_SZ on the open data pipe
+    fn linux_pipe_buffer_matches_resize_result() {
+        use std::os::fd::AsRawFd;
+
+        for mode in [b"w", b"r"] {
+            RESIZE.set(None);
+            let pipe = Pipe::create(Some(b"true"), mode).unwrap();
+            let fd = if mode == b"w" {
+                pipe.writer.as_ref().unwrap().as_raw_fd()
+            } else {
+                pipe.reader.as_ref().unwrap().as_raw_fd()
+            };
+            // SAFETY: the data fd remains open until destroy.
+            let actual = unsafe { libc::fcntl(fd, libc::F_GETPIPE_SZ) };
+            let _ = pipe.destroy();
+
+            let (resized_fd, capacity) = RESIZE.take().expect("missing data pipe resize");
+            assert_eq!(resized_fd, fd);
+            assert!(actual > 0);
+            if let Some(capacity) = capacity {
+                assert_eq!(actual, capacity);
+            }
+        }
     }
 }
