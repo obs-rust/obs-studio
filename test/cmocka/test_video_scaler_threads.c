@@ -30,6 +30,110 @@
 #include <util/bmem.h>
 #include <util/platform.h>
 
+/* Include video-scaler-ffmpeg.c.h under unit_* symbol names (following
+ * test_texture_file_data_legacy.c) to directly unit-test the private
+ * video_scaler_select_threads() helper and the AVERROR_OPTION_NOT_FOUND
+ * graceful fallback without modifying any public C header. */
+#include "libobs/build/libobs-media.pch.h"
+
+static bool simulate_threads_option_not_found = false;
+static int threads_opt_set_calls = 0;
+
+static int unit_av_opt_set_int(void *obj, const char *name, int64_t val, int search_flags)
+{
+	if (name && strcmp(name, "threads") == 0) {
+		threads_opt_set_calls++;
+		if (simulate_threads_option_not_found)
+			return AVERROR_OPTION_NOT_FOUND;
+	}
+	return av_opt_set_int(obj, name, val, search_flags);
+}
+
+static int unit_sws_flags(enum video_scale_type type)
+{
+	switch (type) {
+	case VIDEO_SCALE_POINT:
+		return VIDEO_SCALER_SWS_POINT;
+	case VIDEO_SCALE_BILINEAR:
+		return VIDEO_SCALER_SWS_BILINEAR | VIDEO_SCALER_SWS_AREA;
+	case VIDEO_SCALE_BICUBIC:
+		return VIDEO_SCALER_SWS_BICUBIC;
+	case VIDEO_SCALE_DEFAULT:
+	case VIDEO_SCALE_FAST_BILINEAR:
+	default:
+		return VIDEO_SCALER_SWS_FAST_BILINEAR;
+	}
+}
+
+static int unit_sws_colorspace(enum video_colorspace cs)
+{
+	switch (cs) {
+	case VIDEO_CS_601:
+		return VIDEO_SCALER_SWS_CS_ITU601;
+	case VIDEO_CS_2100_PQ:
+	case VIDEO_CS_2100_HLG:
+		return VIDEO_SCALER_SWS_CS_BT2020;
+	default:
+		return VIDEO_SCALER_SWS_CS_ITU709;
+	}
+}
+
+static int unit_sws_range(enum video_range_type type)
+{
+	return type == VIDEO_RANGE_FULL ? 1 : 0;
+}
+
+static void unit_plane_heights(int heights[4], uint32_t height, const int comp_planes[4], const uint8_t *log2_chroma_h)
+{
+	bool has_plane[4] = {0};
+	for (size_t i = 0; i < 4; i++)
+		has_plane[comp_planes[i]] = true;
+
+	heights[0] = (int)height;
+	for (size_t i = 1; i < 4; ++i) {
+		if (has_plane[i]) {
+			const int s = (i == 1 || i == 2) ? (int)*log2_chroma_h : 0;
+			heights[i] = (int)((height + (1u << s) - 1u) >> s);
+		}
+	}
+}
+
+static bool unit_plane_copy(size_t scaled_linesize, size_t plane_linesize, size_t height, size_t *size)
+{
+	if (scaled_linesize == plane_linesize) {
+		*size = scaled_linesize * height;
+		return true;
+	}
+	*size = scaled_linesize < plane_linesize ? scaled_linesize : plane_linesize;
+	return false;
+}
+
+int unit_video_scaler_create(video_scaler_t **scaler_out, const struct video_scale_info *dst,
+			     const struct video_scale_info *src, enum video_scale_type type);
+void unit_video_scaler_destroy(video_scaler_t *scaler);
+bool unit_video_scaler_scale(video_scaler_t *scaler, uint8_t *output[], const uint32_t out_linesize[],
+			     const uint8_t *const input[], const uint32_t in_linesize[]);
+
+#define video_scaler_create unit_video_scaler_create
+#define video_scaler_destroy unit_video_scaler_destroy
+#define video_scaler_scale unit_video_scaler_scale
+#define video_scaler_sws_flags unit_sws_flags
+#define video_scaler_sws_colorspace unit_sws_colorspace
+#define video_scaler_sws_range unit_sws_range
+#define video_scaler_plane_heights unit_plane_heights
+#define video_scaler_plane_copy unit_plane_copy
+#define av_opt_set_int unit_av_opt_set_int
+#include "libobs/media-io/video-scaler-ffmpeg.c.h"
+#undef av_opt_set_int
+#undef video_scaler_plane_copy
+#undef video_scaler_plane_heights
+#undef video_scaler_sws_range
+#undef video_scaler_sws_colorspace
+#undef video_scaler_sws_flags
+#undef video_scaler_scale
+#undef video_scaler_destroy
+#undef video_scaler_create
+
 #define EXPECTED_MAX_THREADS 4
 
 static int expected_large_threads(void)
@@ -399,11 +503,108 @@ static void repeated_create_scale_destroy_lifecycle(void **state)
 	assert_int_equal(bnum_allocs(), before_allocs);
 }
 
+static void select_threads_helper_bounds_and_thresholds(void **state)
+{
+	(void)state;
+
+	/* Invalid or single-core counts always clamp to 1. */
+	assert_int_equal(video_scaler_select_threads(1920, 1080, 1920, 1080, -4), 1);
+	assert_int_equal(video_scaler_select_threads(1920, 1080, 1920, 1080, 0), 1);
+	assert_int_equal(video_scaler_select_threads(1920, 1080, 1920, 1080, 1), 1);
+
+	/* Bounded core scaling: 2, 3, 4 pass through; >4 clamps to 4. */
+	assert_int_equal(video_scaler_select_threads(1920, 1080, 1920, 1080, 2), 2);
+	assert_int_equal(video_scaler_select_threads(1920, 1080, 1920, 1080, 3), 3);
+	assert_int_equal(video_scaler_select_threads(1920, 1080, 1920, 1080, 4), 4);
+	assert_int_equal(video_scaler_select_threads(1920, 1080, 1920, 1080, 8), 4);
+	assert_int_equal(video_scaler_select_threads(3840, 2160, 3840, 2160, 128), 4);
+
+	/* Zero or below-720p dimensions stay single-threaded. */
+	assert_int_equal(video_scaler_select_threads(0, 1080, 1920, 1080, 8), 1);
+	assert_int_equal(video_scaler_select_threads(1920, 0, 1920, 1080, 8), 1);
+	assert_int_equal(video_scaler_select_threads(1920, 1080, 0, 1080, 8), 1);
+	assert_int_equal(video_scaler_select_threads(1920, 1080, 1920, 0, 8), 1);
+	assert_int_equal(video_scaler_select_threads(64, 64, 64, 64, 8), 1);
+	assert_int_equal(video_scaler_select_threads(640, 360, 640, 360, 8), 1);
+	assert_int_equal(video_scaler_select_threads(1279, 720, 1279, 720, 8), 1);
+
+	/* Exact 720p threshold (horizontal and vertical) and mixed scale directions. */
+	assert_int_equal(video_scaler_select_threads(1280, 720, 1280, 720, 8), 4);
+	assert_int_equal(video_scaler_select_threads(720, 1280, 720, 1280, 8), 4);
+	assert_int_equal(video_scaler_select_threads(1080, 1920, 1080, 1920, 8), 4);
+	assert_int_equal(video_scaler_select_threads(3840, 2160, 640, 360, 8), 4);
+	assert_int_equal(video_scaler_select_threads(640, 360, 1920, 1080, 8), 4);
+
+	/* Thin banners with height < 256 stay single-threaded; >= 256 enables threads. */
+	assert_int_equal(video_scaler_select_threads(4096, 64, 4096, 64, 8), 1);
+	assert_int_equal(video_scaler_select_threads(4096, 255, 4096, 255, 8), 1);
+	assert_int_equal(video_scaler_select_threads(4096, 256, 4096, 256, 8), 4);
+	assert_int_equal(video_scaler_select_threads(1920, 1080, 1920, 255, 8), 1);
+
+	/* 64-bit pixel product must not overflow 32-bit multiplication. */
+	assert_int_equal(video_scaler_select_threads(65536, 65536, 65536, 65536, 16), 4);
+}
+
+static void option_not_found_falls_back_to_single_threaded(void **state)
+{
+	(void)state;
+
+	const struct video_scale_info src = {VIDEO_FORMAT_BGRA, 1920, 1080, VIDEO_RANGE_PARTIAL, VIDEO_CS_709};
+	const struct video_scale_info dst = {VIDEO_FORMAT_NV12, 1920, 1080, VIDEO_RANGE_PARTIAL, VIDEO_CS_709};
+
+	struct plane_buf in_buf, ref_buf, out_buf;
+	plane_buf_alloc(&in_buf, AV_PIX_FMT_BGRA, 1920, 1080, 0);
+	plane_buf_fill_pattern(&in_buf, 0x5152u);
+	plane_buf_alloc(&ref_buf, AV_PIX_FMT_NV12, 1920, 1080, 0);
+	plane_buf_alloc(&out_buf, AV_PIX_FMT_NV12, 1920, 1080, 0);
+
+	const uint8_t *in_ptrs[1] = {in_buf.data[0]};
+	const uint32_t in_ls[1] = {in_buf.linesize[0]};
+
+	/* Reference output from real libobs scaler. */
+	video_scaler_t *ref_scaler = NULL;
+	assert_int_equal(video_scaler_create(&ref_scaler, &dst, &src, VIDEO_SCALE_BICUBIC), VIDEO_SCALER_SUCCESS);
+	assert_true(video_scaler_scale(ref_scaler, ref_buf.data, ref_buf.linesize, in_ptrs, in_ls));
+	video_scaler_destroy(ref_scaler);
+
+	/* Simulate older libswscale returning AVERROR_OPTION_NOT_FOUND for "threads". */
+	const long before_allocs = bnum_allocs();
+	simulate_threads_option_not_found = true;
+	threads_opt_set_calls = 0;
+
+	video_scaler_t *fallback = NULL;
+	int rc = unit_video_scaler_create(&fallback, &dst, &src, VIDEO_SCALE_BICUBIC);
+	simulate_threads_option_not_found = false;
+
+	assert_int_equal(rc, VIDEO_SCALER_SUCCESS);
+	assert_non_null(fallback);
+	assert_true(threads_opt_set_calls >= 1);
+	assert_int_equal(query_scaler_threads(fallback), 1);
+	assert_true(unit_video_scaler_scale(fallback, out_buf.data, out_buf.linesize, in_ptrs, in_ls));
+
+	for (int p = 0; p < ref_buf.num_planes; p++) {
+		for (int y = 0; y < ref_buf.heights[p]; y++) {
+			assert_memory_equal(ref_buf.data[p] + (size_t)y * (size_t)ref_buf.linesize[p],
+					    out_buf.data[p] + (size_t)y * (size_t)out_buf.linesize[p],
+					    (size_t)ref_buf.row_bytes[p]);
+		}
+	}
+
+	unit_video_scaler_destroy(fallback);
+	assert_int_equal(bnum_allocs(), before_allocs);
+
+	plane_buf_free(&in_buf);
+	plane_buf_free(&ref_buf);
+	plane_buf_free(&out_buf);
+}
+
 int main(void)
 {
 	const struct CMUnitTest tests[] = {
+		cmocka_unit_test(select_threads_helper_bounds_and_thresholds),
 		cmocka_unit_test(large_frames_enable_bounded_sws_threads),
 		cmocka_unit_test(small_and_degenerate_frames_stay_single_threaded),
+		cmocka_unit_test(option_not_found_falls_back_to_single_threaded),
 		cmocka_unit_test(exact_parity_across_formats_and_sizes),
 		cmocka_unit_test(repeated_create_scale_destroy_lifecycle),
 	};

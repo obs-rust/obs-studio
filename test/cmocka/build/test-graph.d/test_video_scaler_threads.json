@@ -5,6 +5,9 @@
       "sources": [
         "test/cmocka/test_video_scaler_threads.c"
       ],
+      "includes": [
+        "libobs"
+      ],
       "libraries": [
         "OBS::libobs",
         "OBS::native-test-cmocka",
