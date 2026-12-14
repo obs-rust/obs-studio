@@ -3542,6 +3542,13 @@ area.
   read up to its end and no further. Before, the tokenizer stepped one byte
   past the end of the text. *All*, pending merge.
   Issue [#6501](https://github.com/obs-rust/obs-studio/issues/6501).
+- Three more effect, shader and theme inputs no longer crash the C
+  preprocessor: a function-like macro named without `(` at the end of a
+  `#define` (the error is reported at the file's start), a macro name with
+  a missing `(` at the very end of the text, and the graphics name
+  (`_OPENGL`, `_D3D11`) used outside `#ifdef`, which now expands to
+  nothing. *All*, pending merge.
+  Issue [#6523](https://github.com/obs-rust/obs-studio/issues/6523).
 - An effect, shader or theme file that includes itself, directly or through
   other files, no longer crashes OBS with a stack overflow: a file is not
   included again inside its own `#include`. An empty included file adds
