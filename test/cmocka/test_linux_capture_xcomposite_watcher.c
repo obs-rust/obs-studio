@@ -95,7 +95,9 @@ static void reconfigure(void **state)
 	assert_int_equal(unredirected, 1);
 	notify(2, XCB_CONFIGURE_NOTIFY);
 	assert_true(source->window_changed);
+	xcomp_conn = (xcb_connection_t *)&discards;
 	xcompcap_destroy(source);
+	xcomp_conn = NULL;
 	unsigned before = events;
 	notify(1, XCB_CONFIGURE_NOTIFY);
 	notify(2, XCB_CONFIGURE_NOTIFY);
