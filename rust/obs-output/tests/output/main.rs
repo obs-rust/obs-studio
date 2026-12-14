@@ -191,6 +191,7 @@ mod output_reconnect_settings;
 mod output_reconnect_settings_parity;
 mod output_reconnecting;
 mod output_reconnecting_parity;
+mod output_reset_raw_output;
 mod output_service_getter;
 mod output_service_getter_parity;
 mod output_set_media;
