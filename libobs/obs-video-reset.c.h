@@ -1,7 +1,7 @@
 #include "libobs/build/libobs.pch.h"
 
 /* obs_reset_video() and obs_reset_video_internal(), moved out of obs.c.h
- * byte for byte (#6469). The five video steps of obs.c.h and the graphics
+ * byte for byte (#6469); the reset mutex around them is #6495's. The five video steps of obs.c.h and the graphics
  * field are reached through the private adapters of
  * obs-video-reset-fields.c.h, which the core unity group compiles; the
  * re-pointing helpers are obs-video-reset-repoint.c.h's. Every other call is
@@ -14,6 +14,8 @@ void rebind_encoders(struct unbound_encoder *unbound, size_t num);
 bool outputs_starting(void);
 void release_freed_videos(struct freed_video *freed, size_t num);
 
+void obs_video_reset_lock(void);
+void obs_video_reset_unlock(void);
 bool obs_video_reset_graphics_present(void);
 int obs_video_reset_init_graphics(struct obs_video_info *ovi);
 void obs_video_reset_free_graphics(void);
@@ -21,6 +23,7 @@ int obs_video_reset_init_video(struct obs_video_info *ovi);
 void obs_video_reset_stop_video(void);
 void obs_video_reset_free_video(void);
 
+static int obs_reset_video_locked(struct obs_video_info *ovi);
 static int obs_reset_video_internal(struct obs_video_info *ovi);
 
 int obs_reset_video(struct obs_video_info *ovi)
@@ -32,8 +35,18 @@ int obs_reset_video(struct obs_video_info *ovi)
 	if (gate != OBS_CORE_SETUP_RULES_VIDEO_GO)
 		return gate;
 
+	/* A reset joins the graphics thread and frees the mixes: a second one
+	 * waits here, and its gates then read the state the first one left. */
+	obs_video_reset_lock();
+	int ret = obs_reset_video_locked(ovi);
+	obs_video_reset_unlock();
+	return ret;
+}
+
+static int obs_reset_video_locked(struct obs_video_info *ovi)
+{
 	/* don't allow changing of video settings if active, or about to be. */
-	gate = obs_core_setup_rules_video_gate(OBS_CORE_SETUP_RULES_VIDEO_ACTIVE, obs_video_active());
+	int gate = obs_core_setup_rules_video_gate(OBS_CORE_SETUP_RULES_VIDEO_ACTIVE, obs_video_active());
 	if (gate != OBS_CORE_SETUP_RULES_VIDEO_GO)
 		return gate;
 	gate = obs_core_setup_rules_video_gate(OBS_CORE_SETUP_RULES_VIDEO_STARTING, outputs_starting());

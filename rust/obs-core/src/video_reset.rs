@@ -74,6 +74,10 @@ pub enum Line {
 /// host's between the calls, as they were the C function's locals.
 pub trait Host {
     fn core_present(&mut self) -> bool;
+    /// Keeps every other reset out until `unlock_reset()` (#6495). The same
+    /// thread can take it again: a signal handler runs inside the reset.
+    fn lock_reset(&mut self);
+    fn unlock_reset(&mut self);
     fn video_active(&mut self) -> bool;
     fn outputs_starting(&mut self) -> bool;
     fn output_size_valid(&mut self, width: u32, height: u32) -> bool;
@@ -128,6 +132,16 @@ pub fn reset_video<H: Host>(host: &mut H, info: impl FnOnce() -> Info) -> i32 {
         return code;
     }
 
+    // A reset joins the graphics thread and frees the mixes: a second one
+    // waits here, and its gates then read the state the first one left.
+    host.lock_reset();
+    let ret = reset_video_locked(host, info);
+    host.unlock_reset();
+    ret
+}
+
+/// The reset itself, with the reset lock held.
+fn reset_video_locked<H: Host>(host: &mut H, info: impl FnOnce() -> Info) -> i32 {
     // Don't allow changing of video settings if active, or about to be.
     let active = host.video_active();
     if let Some(code) = refusal(VideoStep::Active, active) {

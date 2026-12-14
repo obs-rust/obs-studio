@@ -89,6 +89,7 @@ unsafe extern "C" {
     fn oracle_vr_output_width() -> u32;
     fn oracle_vr_output_height() -> u32;
     fn oracle_vr_graphics_present() -> bool;
+    fn oracle_vr_reset_unlocked() -> bool;
 
     fn obs_reset_video(ovi: *mut c_void) -> c_int;
     fn oracle_vr_reset_c_null() -> c_int;
@@ -106,6 +107,12 @@ struct Run {
 }
 
 fn observe(code: i32) -> Run {
+    // SAFETY: reads the core's mutex only; the caller's `lock()` keeps the
+    // fixture alive until the thread ends.
+    let unlocked = std::thread::spawn(|| unsafe { oracle_vr_reset_unlocked() })
+        .join()
+        .expect("the probe thread");
+    assert!(unlocked, "the run left the reset mutex locked");
     // SAFETY: the fixture is armed on this thread by the caller.
     unsafe {
         assert!(

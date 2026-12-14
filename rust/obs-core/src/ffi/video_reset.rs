@@ -30,6 +30,8 @@ unsafe extern "C" {
     fn blog(level: c_int, format: *const c_char, ...);
 
     fn obs_video_reset_core() -> bool;
+    fn obs_video_reset_lock();
+    fn obs_video_reset_unlock();
     fn obs_video_reset_graphics_present() -> bool;
     fn obs_video_reset_init_graphics(ovi: *mut c_void) -> c_int;
     fn obs_video_reset_free_graphics();
@@ -75,6 +77,17 @@ impl Host for Core {
     fn core_present(&mut self) -> bool {
         // SAFETY: the core pointer's own test.
         unsafe { obs_video_reset_core() }
+    }
+
+    fn lock_reset(&mut self) {
+        // SAFETY: called after `core_present()` answered true, and the mutex
+        // lives as long as the core.
+        unsafe { obs_video_reset_lock() };
+    }
+
+    fn unlock_reset(&mut self) {
+        // SAFETY: this thread took the mutex in `lock_reset()`.
+        unsafe { obs_video_reset_unlock() };
     }
 
     fn video_active(&mut self) -> bool {
