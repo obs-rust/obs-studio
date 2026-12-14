@@ -10,6 +10,7 @@ commands on PATH that record their arguments, so no container is started.
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -117,9 +118,47 @@ class Tier2VolumeTest(unittest.TestCase):
     def run_sh(self, repo, *args, state="", **extra_env):
         log = self.tmp / f"{repo.name}-direct.log"
         env = {k: v for k, v in os.environ.items() if not k.startswith(("OBS_TIER2", "OBS_CCACHE", "OBS_ZCCACHE"))}
+        for key in ("CI", "GITHUB_ACTIONS", "OBS_CTEST_JOBS"):
+            env.pop(key, None)
         env.update(PATH=f"{self.bin}:{env['PATH']}", STUB_LOG=str(log), STUB_STATE=state, XDG_STATE_HOME=str(self.tmp / "state"), **extra_env)
         r = subprocess.run([sys.executable, str(repo / "rust/tools/linux-validate/run.py"), *args], env=env, capture_output=True, text=True)
         return r, log.read_text() if log.exists() else ""
+
+    def test_local_defaults_and_explicit_overrides(self):
+        for name, env, keep, jobs in [
+            ("local", {}, "1", "auto"),
+            ("custom", {"OBS_TIER2_VOLUME": "other"}, None, "auto"),
+            ("off", {"OBS_TIER2_KEEP_CONFIGURE": "0", "OBS_CTEST_JOBS": "1"}, "0", "1"),
+            ("serial", {"OBS_TIER2_SERIAL_CPUS": "0-3"}, "1", None),
+            ("ci", {"CI": "true"}, None, None),
+            ("actions", {"GITHUB_ACTIONS": "true", "OBS_CTEST_JOBS": "8"}, None, "8"),
+        ]:
+            with self.subTest(name=name):
+                result, log = self.run_sh(self.checkout(name), "--mode", "ON", **env)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("/validate.sh --mode ON", log)
+                for key, value in (("OBS_TIER2_KEEP_CONFIGURE", keep), ("OBS_CTEST_JOBS", jobs)):
+                    self.assertEqual(re.findall(key + r"=(\S+)", log), [] if value is None else [value])
+
+    def test_invalid_selections_fail_before_docker_or_setup(self):
+        flags = (TOOLS / "validate.sh").read_text().split("# Roots:", 1)[0]
+        repo = self.checkout("bad")
+        for args, env in [
+            (["--mode", "both"], {}),
+            (["--mode", "ON", "--mode", "OFF"], {}),
+            (["--mode", "ON"], {"OBS_TIER2_MODES": "OFF ON"}),
+            ([], {"OBS_TIER2_MODES": "ON bad"}),
+            ([], {"OBS_TIER2_MODES": " "}),
+            *[([flag], {}) for flag in ("--mode", "--targets", "--only-tests", "--repeat", "--tests")],
+            *[([flag, "--mode", "ON"], {}) for flag in ("--targets", "--only-tests", "--tests")],
+        ]:
+            with self.subTest(args=args, env=env):
+                result, log = self.run_sh(repo, *args, **env)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertFalse(log)
+                direct = subprocess.run(["bash", "-c", flags, "validate.sh", *args],
+                                        env=env, capture_output=True, text=True)
+                self.assertEqual(direct.returncode, 2, direct.stderr)
 
     def test_only_tests_rejects_host_part_without_changing_normal_schedule(self):
         repo = self.checkout("a")
@@ -313,6 +352,22 @@ class StaleBuildTest(unittest.TestCase):
                     )
                     self.assertEqual(result.returncode, 2)
                     self.assertIn(option, result.stderr)
+
+    def test_mode_selection_and_container_job_count(self):
+        flags = (TOOLS / "validate.sh").read_text().split("# Roots:", 1)[0]
+        for args, env, expected in [
+            ([], {}, "OFF ON 1"),
+            (["--mode", "ON"], {"OBS_CTEST_JOBS": "auto"}, "ON 3"),
+            (["--mode", "OFF"], {"OBS_CTEST_JOBS": "2"}, "OFF 2"),
+            ([], {"OBS_TIER2_MODES": "ON OFF"}, "ON OFF 1"),
+        ]:
+            with self.subTest(args=args, env=env):
+                result = subprocess.run(
+                    ["bash", "-c", "nproc() { echo 3; }\n" + flags + 'echo "$modes" "${OBS_CTEST_JOBS:-1}"',
+                     "validate.sh", *args], env=env, capture_output=True, text=True,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout.strip(), expected)
 
     def test_blank_modes_cannot_skip_both_runs(self):
         flags = (TOOLS / "validate.sh").read_text().split("# Roots:", 1)[0]
