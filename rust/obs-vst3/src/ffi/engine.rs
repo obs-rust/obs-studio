@@ -58,20 +58,20 @@ pub struct Engine {
 
 struct AutomationState {
     from_gui: Arc<Transfer>,
-    to_gui: Transfer,
+    to_gui: Arc<Transfer>,
     input: (ComWrapper<Automation>, ComPtr<IParameterChanges>),
     output: (ComWrapper<Automation>, ComPtr<IParameterChanges>),
-    gui_pending: bool,
+    gui_pending: Arc<AtomicBool>,
 }
 
 impl AutomationState {
     fn new(parameter_count: usize) -> Self {
         Self {
             from_gui: Arc::new(Transfer::new(parameter_count)),
-            to_gui: Transfer::new(parameter_count),
+            to_gui: Arc::new(Transfer::new(parameter_count)),
             input: Automation::create(),
             output: Automation::create(),
-            gui_pending: false,
+            gui_pending: Arc::new(AtomicBool::new(false)),
         }
     }
 
@@ -268,10 +268,6 @@ impl Engine {
         })
     }
 
-    pub(super) fn controller_ptr(&self) -> *mut IEditController {
-        self.controller.as_ptr()
-    }
-
     pub fn input_channel(&mut self, bus: usize, channel: usize) -> Option<&mut [f32]> {
         Some(self.input.buses.get_mut(bus)?.channels.get_mut(channel)?)
     }
@@ -281,6 +277,11 @@ impl Engine {
     }
 
     pub fn activate(&mut self, active: bool) -> Result<(), Error> {
+        let _transition = self
+            .controls
+            .process_lock
+            .lock()
+            .map_err(|_| Error("VST3 lifecycle lock poisoned"))?;
         if self.active == active {
             return Ok(());
         }
@@ -297,6 +298,11 @@ impl Engine {
     }
 
     pub fn set_processing(&mut self, active: bool) -> Result<(), Error> {
+        let _transition = self
+            .controls
+            .process_lock
+            .lock()
+            .map_err(|_| Error("VST3 lifecycle lock poisoned"))?;
         if self.processing != active {
             // SAFETY: Only the exclusive owner changes the processor state.
             // Some processors do not implement this optional notification.
@@ -341,11 +347,14 @@ impl Engine {
         // SAFETY: The context and planar buffers remain owned, stable and
         // uniquely accessible during this synchronous processor invocation.
         if unsafe { self.processor.process(&mut data) } == kResultOk {
-            self.automation.gui_pending |= self
+            if self
                 .automation
                 .output
                 .0
-                .transfer_to(&self.automation.to_gui);
+                .transfer_to(&self.automation.to_gui)
+            {
+                self.automation.gui_pending.store(true, Ordering::Release);
+            }
             Ok(())
         } else {
             Err(Error("VST3 processor failed"))
@@ -353,32 +362,19 @@ impl Engine {
     }
 
     pub fn needs_gui_drain(&self) -> bool {
-        self.automation.gui_pending
+        self.automation.gui_pending.load(Ordering::Acquire)
             || self
                 .controls
                 .pending_latency_restart
                 .load(Ordering::Acquire)
     }
 
-    pub fn drain_gui_changes(&mut self) {
-        if self
-            .controls
-            .pending_latency_restart
-            .load(Ordering::Acquire)
-        {
-            self.controls.restart_latency();
-        }
-        self.automation.gui_pending = false;
-        while let Some(change) = self.automation.to_gui.pop() {
-            // SAFETY: The GUI thread owns controller-side parameter dispatch.
-            unsafe {
-                self.controller
-                    .setParamNormalized(change.id, change.point.value)
-            };
-        }
-    }
-
     pub fn restore_state(&mut self, component: &[u8], controller: &[u8]) -> Result<(), Error> {
+        let _transition = self
+            .controls
+            .process_lock
+            .lock()
+            .map_err(|_| Error("VST3 lifecycle lock poisoned"))?;
         if component.is_empty() {
             return Err(Error("empty VST3 component state"));
         }
@@ -398,10 +394,59 @@ impl Engine {
         Ok(())
     }
 
+    pub(super) fn gui(&self) -> Gui {
+        Gui {
+            controls: Arc::clone(&self.controls),
+            to_gui: Arc::clone(&self.automation.to_gui),
+            pending: Arc::clone(&self.automation.gui_pending),
+        }
+    }
+
+    pub fn drain_gui_changes(&mut self) {
+        self.gui().drain_gui_changes();
+    }
+
+    pub fn save_state(&self) -> Result<(Vec<u8>, Vec<u8>), Error> {
+        self.gui().save_state()
+    }
+}
+
+/// Main-thread SDK calls borrow the initialized interfaces, never DSP buffers.
+/// getState may run during processing. setState remains a lifecycle operation.
+pub(super) struct Gui {
+    controls: Arc<Controls>,
+    to_gui: Arc<Transfer>,
+    pending: Arc<AtomicBool>,
+}
+
+impl Gui {
+    pub(super) fn controller_ptr(&self) -> *mut IEditController {
+        self.controls.controller.as_ptr()
+    }
+
+    pub fn drain_gui_changes(&mut self) {
+        if self
+            .controls
+            .pending_latency_restart
+            .load(Ordering::Acquire)
+        {
+            self.controls.restart_latency();
+        }
+        self.pending.store(false, Ordering::Release);
+        while let Some(change) = self.to_gui.pop() {
+            // SAFETY: The GUI thread owns controller-side parameter dispatch.
+            unsafe {
+                self.controls
+                    .controller
+                    .setParamNormalized(change.id, change.point.value)
+            };
+        }
+    }
+
     pub fn save_state(&self) -> Result<(Vec<u8>, Vec<u8>), Error> {
         let (component, stream) = Stream::create(Vec::new());
         // SAFETY: The component synchronously writes to the live stream.
-        if unsafe { self.component.getState(stream.as_ptr()) } != kResultOk {
+        if unsafe { self.controls.component.getState(stream.as_ptr()) } != kResultOk {
             return Err(Error("VST3 component failed to save state"));
         }
         let component = component.save();
@@ -410,11 +455,12 @@ impl Engine {
         }
         let (controller, stream) = Stream::create(Vec::new());
         // SAFETY: This optional state stream remains live through the SDK call.
-        let controller = if unsafe { self.controller.getState(stream.as_ptr()) } == kResultOk {
-            controller.save()
-        } else {
-            Vec::new()
-        };
+        let controller =
+            if unsafe { self.controls.controller.getState(stream.as_ptr()) } == kResultOk {
+                controller.save()
+            } else {
+                Vec::new()
+            };
         Ok((component, controller))
     }
 }

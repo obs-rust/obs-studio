@@ -371,7 +371,7 @@ mod alloc_count;
 
 #[test]
 fn vst3_gui_contention() {
-    let host = access::Access::new(());
+    let host = access::Access::new((), ());
     let gui = host.gui().unwrap();
     let drops = std::thread::scope(|scope| {
         scope
@@ -394,7 +394,7 @@ fn vst3_aux_bounded() {
     let mut filter = FilterAudio::new_direct(2, 4);
     let capture = filter.aux_capture();
     let count = alloc_count::allocs_during(|| {
-        for _ in 0..128 {
+        for _ in 0..512 {
             capture.push(1, &[&[1.; 4], &[2.; 4]]);
         }
         capture.clear();
@@ -427,4 +427,54 @@ fn vst3_aux_wrap() {
         });
     }
     eprintln!("4096 stereo blocks of 63 frames: {:?}", start.elapsed());
+}
+
+#[test]
+fn vst3_aux_disconnect_and_discontinuity() {
+    use obs_vst3::filter::audio::FilterAudio;
+    let mut filter = FilterAudio::new_direct(1, 4);
+    let capture = filter.aux_capture();
+    capture.push(1, &[&[1., 2.]]);
+    filter.filter(1, &[&[0.; 4]], true, |_, aux| {
+        assert_eq!(aux.unwrap()[0], [1., 2., 0., 0.]);
+    });
+    capture.push(2_000_000_000, &[&[3., 4.]]);
+    capture.reset_timestamp();
+    capture.push(1, &[&[5., 6., 7.]]);
+    filter.filter(2, &[&[0.; 4]], true, |_, aux| {
+        assert_eq!(aux.unwrap()[0], [3., 4., 5., 6.]);
+    });
+    capture.clear();
+    filter.filter(3, &[&[0.; 4]], true, |_, aux| {
+        assert_eq!(aux.unwrap()[0], [0.; 4]);
+    });
+}
+
+#[test]
+fn vst3_aux_concurrent_packets() {
+    use obs_vst3::filter::audio::FilterAudio;
+    let mut filter = FilterAudio::new_direct(2, 32);
+    let capture = filter.aux_capture();
+    let start = std::sync::Barrier::new(2);
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            start.wait();
+            for i in 1..=2048 {
+                if i % 17 == 0 {
+                    capture.clear();
+                }
+                let sample = i as f32;
+                capture.push(i, &[&[sample; 32], &[-sample; 32]]);
+            }
+        });
+        start.wait();
+        for i in 1..=2048 {
+            filter.filter(i, &[&[0.; 32][..]; 2], true, |_, aux| {
+                let aux = aux.unwrap();
+                let sample = aux[0][0];
+                assert_eq!(aux[0], [sample; 32]);
+                assert_eq!(aux[1], [-sample; 32]);
+            });
+        }
+    });
 }

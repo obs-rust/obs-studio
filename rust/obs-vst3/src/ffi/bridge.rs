@@ -13,7 +13,7 @@ use vst3::{
 pub struct RustHost {
     name: std::ffi::CString,
     sidechain_channels: usize,
-    instance: Access<Engine>,
+    instance: Access<Engine, super::engine::Gui>,
 }
 
 pub struct SavedState {
@@ -55,12 +55,13 @@ unsafe extern "C" fn vst3_rust_host_create(
     ) else {
         return ptr::null_mut();
     };
+    let gui = instance.gui();
     let name = instance.name.clone();
     let sidechain_channels = instance.sidechain_channels();
     Box::into_raw(Box::new(RustHost {
         name,
         sidechain_channels,
-        instance: Access::new(instance),
+        instance: Access::new(instance, gui),
     }))
 }
 
@@ -102,7 +103,8 @@ unsafe extern "C" fn vst3_rust_editor_create(
 #[unsafe(no_mangle)]
 unsafe extern "C" fn vst3_rust_host_deactivate(host: *const RustHost) {
     // SAFETY: Native lifecycle calls borrow the opaque handle until they return.
-    if let Some(mut instance) = unsafe { host.as_ref() }.and_then(|host| host.instance.lifecycle())
+    if let Some((_gui, mut instance)) =
+        unsafe { host.as_ref() }.and_then(|host| host.instance.lifecycle())
     {
         let _ = instance.activate(false);
     }
@@ -111,7 +113,8 @@ unsafe extern "C" fn vst3_rust_host_deactivate(host: *const RustHost) {
 #[unsafe(no_mangle)]
 unsafe extern "C" fn vst3_rust_host_set_processing(host: *const RustHost, processing: bool) {
     // SAFETY: Native lifecycle calls borrow the opaque handle until they return.
-    if let Some(mut instance) = unsafe { host.as_ref() }.and_then(|host| host.instance.lifecycle())
+    if let Some((_gui, mut instance)) =
+        unsafe { host.as_ref() }.and_then(|host| host.instance.lifecycle())
     {
         let _ = instance.set_processing(processing);
     }
@@ -278,7 +281,8 @@ unsafe extern "C" fn vst3_rust_host_restore(
         return false;
     }
     // SAFETY: The native caller retains the host through the state exchange.
-    let Some(mut instance) = (unsafe { host.as_ref() }).and_then(|host| host.instance.lifecycle())
+    let Some((_gui, mut instance)) =
+        (unsafe { host.as_ref() }).and_then(|host| host.instance.lifecycle())
     else {
         return false;
     };
