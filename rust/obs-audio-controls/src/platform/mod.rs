@@ -23,83 +23,50 @@ cfg_select! {
             }
         }
 
-        /// 16-lane unrolled AVX2 sample-peak reduction with bit-exact NaN
-        /// detection: summing non-negative floats (`abs(v)`) is NaN if and
-        /// only if at least one input lane was NaN; on that cold path we fall
-        /// back to [`crate::peak::sample_peak_scalar`] to preserve exact
-        /// lane-by-lane `_mm_max_ps` NaN overwrite order.
+        /// Sign-cleared IEEE-754 encodings sort by magnitude, with every NaN above
+        /// infinity. Reduce once in integer lanes, then replay the ordered
+        /// comparisons for NaNs and subnormal maxima.
         #[allow(unsafe_code)]
         #[target_feature(enable = "avx2")]
-        unsafe fn sample_peak_avx2(prev: [f32; 4], samples: &[f32], frames: usize) -> f32 {
+        fn sample_peak_avx2(prev: [f32; 4], samples: &[f32], frames: usize) -> f32 {
             use std::arch::x86_64::{
-                _CMP_UNORD_Q, _mm_andnot_ps, _mm_loadu_ps, _mm_max_ps, _mm_set1_ps, _mm_storeu_ps,
-                _mm256_add_ps, _mm256_andnot_ps, _mm256_castps256_ps128, _mm256_cmp_ps,
-                _mm256_extractf128_ps, _mm256_loadu_ps, _mm256_max_ps, _mm256_movemask_ps,
-                _mm256_set1_ps,
+                _mm_and_si128, _mm_loadu_si128, _mm_max_epu32, _mm_storeu_si128, _mm256_and_si256,
+                _mm256_castsi256_si128, _mm256_extracti128_si256, _mm256_loadu_si256,
+                _mm256_max_epu32, _mm256_set1_epi32, _mm256_setzero_si256, _mm256_zextsi128_si256,
             };
-
-            let n = frames / 4 * 4;
-            let slice = &samples[..n];
-            let sign_256 = _mm256_set1_ps(-0.0);
-            let sign_128 = _mm_set1_ps(-0.0);
-            // SAFETY: `prev` has 4 contiguous `f32` elements.
-            let prev_abs = _mm_andnot_ps(sign_128, unsafe { _mm_loadu_ps(prev.as_ptr()) });
-            let mut prev_pad = [0.0f32; 8];
-            // SAFETY: `prev_pad` has 8 elements; writing first 4.
-            unsafe { _mm_storeu_ps(prev_pad.as_mut_ptr(), prev_abs) };
-            // SAFETY: `prev_pad` has 8 elements.
-            let mut acc0 = unsafe { _mm256_loadu_ps(prev_pad.as_ptr()) };
-            let mut acc1 = _mm256_set1_ps(0.0);
-            let mut nan_sum = acc0;
-
-            let mut ptr = slice.as_ptr();
-            let mut rem = n;
-            while rem >= 16 {
-                // SAFETY: `rem >= 16` guarantees 16 readable floats from `ptr`.
-                let v0 = _mm256_andnot_ps(sign_256, unsafe { _mm256_loadu_ps(ptr) });
-                // SAFETY: `rem >= 16` guarantees 8 readable floats from `ptr.add(8)`.
-                let v1 = _mm256_andnot_ps(sign_256, unsafe { _mm256_loadu_ps(ptr.add(8)) });
-                acc0 = _mm256_max_ps(acc0, v0);
-                acc1 = _mm256_max_ps(acc1, v1);
-                nan_sum = _mm256_add_ps(nan_sum, v0);
-                nan_sum = _mm256_add_ps(nan_sum, v1);
-                // SAFETY: advancing by 16 stays within `slice`.
-                ptr = unsafe { ptr.add(16) };
-                rem -= 16;
+            let (blocks, tail) = samples[..frames / 4 * 4].as_chunks::<16>();
+            let mask = _mm256_set1_epi32(i32::MAX);
+            // SAFETY: prev contains exactly four floats.
+            let history = unsafe { _mm_loadu_si128(prev.as_ptr().cast()) };
+            let mut a = _mm256_and_si256(_mm256_zextsi128_si256(history), mask);
+            let mut b = _mm256_setzero_si256();
+            for block in blocks {
+                // SAFETY: each block holds two complete unaligned eight-float vectors.
+                let lo = unsafe { _mm256_loadu_si256(block.as_ptr().cast()) };
+                // SAFETY: the second vector spans elements 8..16 of this block.
+                let hi = unsafe { _mm256_loadu_si256(block.as_ptr().add(8).cast()) };
+                a = _mm256_max_epu32(a, _mm256_and_si256(lo, mask));
+                b = _mm256_max_epu32(b, _mm256_and_si256(hi, mask));
             }
-            if rem >= 8 {
-                // SAFETY: `rem >= 8` guarantees 8 readable floats from `ptr`.
-                let v0 = _mm256_andnot_ps(sign_256, unsafe { _mm256_loadu_ps(ptr) });
-                acc0 = _mm256_max_ps(acc0, v0);
-                nan_sum = _mm256_add_ps(nan_sum, v0);
-                // SAFETY: advancing by 8 stays within `slice`.
-                ptr = unsafe { ptr.add(8) };
-                rem -= 8;
+            let both = _mm256_max_epu32(a, b);
+            let mut lanes = _mm_max_epu32(
+                _mm256_castsi256_si128(both),
+                _mm256_extracti128_si256::<1>(both),
+            );
+            for group in tail.as_chunks::<4>().0 {
+                // SAFETY: the array contains exactly four floats.
+                let v = unsafe { _mm_loadu_si128(group.as_ptr().cast()) };
+                lanes = _mm_max_epu32(lanes, _mm_and_si128(v, _mm256_castsi256_si128(mask)));
             }
-            if rem >= 4 {
-                // SAFETY: `rem >= 4` guarantees 4 readable floats from `ptr`.
-                let tail = _mm_andnot_ps(sign_128, unsafe { _mm_loadu_ps(ptr) });
-                let mut tail_pad = [0.0f32; 8];
-                // SAFETY: `tail_pad` has 8 elements; writing first 4.
-                unsafe { _mm_storeu_ps(tail_pad.as_mut_ptr(), tail) };
-                // SAFETY: `tail_pad` has 8 elements.
-                let v_tail = unsafe { _mm256_loadu_ps(tail_pad.as_ptr()) };
-                acc0 = _mm256_max_ps(acc0, v_tail);
-                nan_sum = _mm256_add_ps(nan_sum, v_tail);
-            }
-
-            if _mm256_movemask_ps(_mm256_cmp_ps::<_CMP_UNORD_Q>(nan_sum, nan_sum)) != 0 {
+            let mut bits = [0u32; 4];
+            // SAFETY: bits has room for all four lanes.
+            unsafe { _mm_storeu_si128(bits.as_mut_ptr().cast(), lanes) };
+            let peak = f32::from_bits(bits[0].max(bits[1]).max(bits[2]).max(bits[3]));
+            // A subnormal maximum must also respect the active FP denormal mode.
+            if peak.is_nan() || peak.is_subnormal() {
                 return crate::peak::sample_peak_scalar(prev, samples, frames);
             }
-
-            let merged = _mm256_max_ps(acc0, acc1);
-            let lo = _mm256_castps256_ps128(merged);
-            let hi = _mm256_extractf128_ps::<1>(merged);
-            let m4 = _mm_max_ps(lo, hi);
-            let mut lanes = [0.0f32; 4];
-            // SAFETY: `lanes` has 4 elements.
-            unsafe { _mm_storeu_ps(lanes.as_mut_ptr(), m4) };
-            lanes[0].max(lanes[1]).max(lanes[2]).max(lanes[3])
+            peak
         }
 
         /// Runs the AVX2 copy when the CPU has it, else the scalar loop.
