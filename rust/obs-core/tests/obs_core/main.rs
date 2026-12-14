@@ -71,6 +71,8 @@ mod canvas_video_info_getter;
 mod canvas_video_info_getter_parity;
 mod context_list;
 mod context_list_parity;
+mod context_lookup;
+mod context_lookup_parity;
 mod context_names;
 mod context_names_parity;
 mod context_setname;

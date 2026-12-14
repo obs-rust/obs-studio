@@ -10,6 +10,7 @@
 #include "libobs/obs-base-effect-fields.c.h"
 #include "libobs/obs-canvas-get-scene-by-name-fields.c.h"
 #include "libobs/obs-context-list-fields.c.h"
+#include "libobs/obs-context-lookup-fields.c.h"
 #include "libobs/obs-context-profiler-name-store-fields.c.h"
 #include "libobs/obs-context-runtime.c.h"
 #include "libobs/obs-context-setname-fields.c.h"
