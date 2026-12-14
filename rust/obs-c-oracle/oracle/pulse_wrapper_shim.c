@@ -230,7 +230,7 @@ int pa_proplist_sets(pa_proplist *p, const char *key, const char *value)
 
 /* <pulse/context.h> */
 
-pa_context *pa_context_new_with_proplist(pa_mainloop_api *mainloop, const char *name, pa_proplist *proplist)
+pa_context *pa_context_new_with_proplist(pa_mainloop_api *mainloop, const char *name, const pa_proplist *proplist)
 {
 	pa_context *c = shim_knobs[ORACLE_PULSE_CONTEXT_OK] ? (pa_context *)&shim_handles.bytes[3] : NULL;
 	shim_append("context.new:%d:%s:%d\n", mainloop != NULL, name ? name : "(null)", c != NULL);
@@ -243,7 +243,7 @@ void pa_context_unref(pa_context *c)
 	shim_append("context.unref:%d\n", c != NULL);
 }
 
-int pa_context_connect(pa_context *c, const char *server, pa_context_flags_t flags, const pa_mainloop_api *api)
+int pa_context_connect(pa_context *c, const char *server, pa_context_flags_t flags, const pa_spawn_api *api)
 {
 	shim_append("context.connect:%d:%s:%" PRIu32 "\n", c != NULL, server ? server : "(null)", (uint32_t)flags);
 	(void)api;
@@ -255,7 +255,7 @@ void pa_context_disconnect(pa_context *c)
 	shim_append("context.disconnect:%d\n", c != NULL);
 }
 
-pa_context_state_t pa_context_get_state(pa_context *c)
+pa_context_state_t pa_context_get_state(const pa_context *c)
 {
 	int state = shim_next_state(shim_context_states, shim_context_state_count, &shim_context_state_index,
 				    PA_CONTEXT_READY);
