@@ -3672,6 +3672,11 @@ area.
   [#2815](https://github.com/obs-rust/obs-studio/issues/2815), PRs
   [obs-studio-libs#25](https://github.com/obs-rust/obs-studio-libs/pull/25),
   [#2831](https://github.com/obs-rust/obs-studio/pull/2831).
+- A crafted JPEG XR image (`.jxr`) whose width times height overflows
+  32 bits no longer loads into an image source with a far smaller buffer
+  behind it: OBS logs "WIC: unsupported image size" and the image fails
+  to load. *Windows*, pending merge. Issue
+  [#6499](https://github.com/obs-rust/obs-studio/issues/6499).
 
 ### Building from source
 

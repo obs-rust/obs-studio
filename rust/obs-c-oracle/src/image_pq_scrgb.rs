@@ -4,8 +4,8 @@
 //! and `half.h`'s `half_from_float()` reachable through wrappers.
 
 unsafe extern "C" {
-    /// Reads `src_size` bytes and writes `2 * src_size`: never call it
-    /// with a `dst` shorter than that.
+    /// Reads and writes only the whole texels both buffers hold:
+    /// `min(src_size / 4, dst_size / 8)` (#6499).
     pub fn oracle_gs_image_pq10_to_scrgb(
         dst: *mut u8,
         dst_size: u32,

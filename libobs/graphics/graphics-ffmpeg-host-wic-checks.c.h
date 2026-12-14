@@ -15,7 +15,11 @@ enum gs_image_wic_kind gs_image_wic_kind(bool scrgb, bool pq10)
 
 bool gs_image_wic_sizes(uint32_t width, uint32_t height, uint32_t *size, uint32_t *intermediate_size)
 {
-	*size = (8 * width) * height;
-	*intermediate_size = (4 * width) * height;
+	const uint64_t texels = (uint64_t)width * height;
+	if (!texels || texels > UINT32_MAX / 8)
+		return false;
+
+	*size = (uint32_t)(texels * 8);
+	*intermediate_size = (uint32_t)(texels * 4);
 	return true;
 }
