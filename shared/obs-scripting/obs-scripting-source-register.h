@@ -28,15 +28,25 @@ struct obs_scripting_source_registration {
 
 static inline bool obs_scripting_source_free_deferred(struct obs_scripting_source_registration *reg)
 {
-	(void)reg;
-	return false;
+	if (!reg->registering)
+		return false;
+	reg->refused = true;
+	return true;
 }
 
 static inline bool obs_scripting_register_source(struct obs_source_info *info, pthread_mutex_t *mutex,
 						 struct obs_scripting_source_registration *reg)
 {
-	(void)mutex;
-	(void)reg;
+	pthread_mutex_lock(mutex);
+	reg->registering = true;
+	reg->refused = false;
+	pthread_mutex_unlock(mutex);
+
 	obs_register_source(info);
-	return true;
+
+	pthread_mutex_lock(mutex);
+	reg->registering = false;
+	bool kept = !reg->refused;
+	pthread_mutex_unlock(mutex);
+	return kept;
 }
