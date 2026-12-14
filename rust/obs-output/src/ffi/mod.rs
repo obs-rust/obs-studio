@@ -110,6 +110,7 @@ pub mod output_start_stop_encoders;
 pub mod output_start_stop_raw_audio;
 pub mod output_starting_queries;
 pub mod output_stop;
+pub mod output_stop_signal;
 pub mod output_stop_stats;
 pub mod output_supported_codecs;
 pub mod output_type_info;
