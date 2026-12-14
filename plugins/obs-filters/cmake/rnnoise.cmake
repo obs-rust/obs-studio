@@ -47,6 +47,7 @@ if(ENABLE_RNNOISE)
       target_include_directories(obs-rnnoise SYSTEM PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/rnnoise/include")
 
       target_compile_definitions(obs-rnnoise PUBLIC COMPILE_OPUS)
+      target_compile_definitions(obs-filters PRIVATE OBS_BUNDLED_RNNOISE)
 
       target_compile_options(
         obs-rnnoise

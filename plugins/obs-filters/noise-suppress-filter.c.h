@@ -37,6 +37,10 @@
 /* If the following constant changes, RNNoise breaks */
 #define BUFFER_SIZE_MSEC 10
 
+#ifdef OBS_BUNDLED_RNNOISE
+void obs_rnnoise_copy_history(DenoiseState *dst, const DenoiseState *src);
+#endif
+
 /* -------------------------------------------------------- */
 
 struct noise_suppress_data {
@@ -59,11 +63,16 @@ struct noise_suppress_data {
 #ifdef LIBSPEEXDSP_ENABLED
 	/* Speex preprocessor state */
 	SpeexPreprocessState *spx_states[MAX_PREPROC_CHANNELS];
+	int applied_suppress_level;
+	bool suppress_level_set;
 #endif
 
 #ifdef LIBRNNOISE_ENABLED
 	/* RNNoise state */
 	DenoiseState *rnn_states[MAX_PREPROC_CHANNELS];
+#ifdef OBS_BUNDLED_RNNOISE
+	bool rnn_independent;
+#endif
 
 	/* Resampler */
 	audio_resampler_t *rnn_resampler;
@@ -249,9 +258,16 @@ static void *noise_suppress_create(obs_data_t *settings, obs_source_t *filter)
 static inline void process_speexdsp(struct noise_suppress_data *ng)
 {
 #ifdef LIBSPEEXDSP_ENABLED
-	/* Set args */
-	for (size_t i = 0; i < ng->channels; i++)
-		speex_preprocess_ctl(ng->spx_states[i], SPEEX_PREPROCESS_SET_NOISE_SUPPRESS, &ng->suppress_level);
+	/* Keep control calls on the audio thread and retry a failed update. */
+	int level = ng->suppress_level;
+	if (!ng->suppress_level_set || ng->applied_suppress_level != level) {
+		bool applied = true;
+		for (size_t i = 0; i < ng->channels; i++)
+			if (speex_preprocess_ctl(ng->spx_states[i], SPEEX_PREPROCESS_SET_NOISE_SUPPRESS, &level))
+				applied = false;
+		ng->applied_suppress_level = level;
+		ng->suppress_level_set = applied;
+	}
 
 	/* Convert to 16bit */
 	for (size_t i = 0; i < ng->channels; i++)
@@ -306,10 +322,28 @@ static inline void process_rnnoise(struct noise_suppress_data *ng)
 		}
 	}
 
-	/* Execute */
-	for (size_t i = 0; i < ng->channels; i++) {
+	/* Compare the actual segment after buffering and resampling. A later
+	 * match cannot undo different histories. External RNNoise and Speex
+	 * expose no state copy operation, so retain both histories there. */
+	size_t channels = ng->channels;
+#ifdef OBS_BUNDLED_RNNOISE
+	const size_t bytes = RNNOISE_FRAME_SIZE * sizeof(float);
+	if (channels == 2 && !ng->rnn_independent) {
+		if (ng->has_mono_src && !memcmp(ng->rnn_segment_buffers[0], ng->rnn_segment_buffers[1], bytes)) {
+			channels = 1;
+		} else {
+			obs_rnnoise_copy_history(ng->rnn_states[1], ng->rnn_states[0]);
+			ng->rnn_independent = true;
+		}
+	}
+#endif
+	for (size_t i = 0; i < channels; i++) {
 		rnnoise_process_frame(ng->rnn_states[i], ng->rnn_segment_buffers[i], ng->rnn_segment_buffers[i]);
 	}
+#ifdef OBS_BUNDLED_RNNOISE
+	if (channels < ng->channels)
+		memcpy(ng->rnn_segment_buffers[1], ng->rnn_segment_buffers[0], bytes);
+#endif
 
 	/* Revert signal level adjustment, resample back if necessary */
 	if (ng->rnn_resampler) {
@@ -384,9 +418,10 @@ static struct obs_audio_data *noise_suppress_filter_audio(void *data, struct obs
 	struct ng_audio_info info;
 	size_t segment_size = ng->frames * sizeof(float);
 	size_t out_size;
-	obs_source_t *parent = obs_filter_get_parent(ng->context);
-	enum speaker_layout layout = obs_source_get_speaker_layout(parent);
-	ng->has_mono_src = layout == SPEAKERS_MONO && ng->channels == 2;
+#ifdef OBS_BUNDLED_RNNOISE
+	ng->has_mono_src = ng->use_rnnoise && !ng->rnn_independent && ng->channels == 2 &&
+			   obs_source_get_speaker_layout(obs_filter_get_parent(ng->context)) == SPEAKERS_MONO;
+#endif
 #ifdef LIBSPEEXDSP_ENABLED
 	if (!ng->spx_states[0])
 		return audio;

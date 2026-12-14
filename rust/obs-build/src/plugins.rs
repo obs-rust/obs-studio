@@ -254,6 +254,9 @@ pub fn build_filters(
             };
             library.dependencies.push(build.static_library(&rnnoise)?);
             library.include_dirs.extend(rnnoise.include_dirs);
+            library
+                .definitions
+                .push(("OBS_BUNDLED_RNNOISE".into(), None));
         }
         library
             .definitions
