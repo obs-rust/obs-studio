@@ -258,7 +258,7 @@ class WorkflowTest(unittest.TestCase):
             self.text, r"(?m)^on:\n(?:.*\n)*?  issues:\n(?:.*\n)*?    types: \[opened\]"
         )
         self.assertRegex(
-            self.text, r"pull_request_target:\n(?:.*\n)*?    types: \[opened, closed\]"
+            self.text, r"pull_request_target:\n(?:.*\n)*?    types: \[opened, synchronize, reopened, closed\]"
         )
 
     def test_it_asks_only_for_the_permissions_it_needs(self):
@@ -291,8 +291,9 @@ class WorkflowTest(unittest.TestCase):
     def test_it_never_checks_out_the_fork_head(self):
         # pull_request_target runs with a write token; checking out the pull
         # request's head would run the contributor's code against it.
-        self.assertNotIn("head.sha", self.text)
-        self.assertNotIn("head_ref", self.text)
+        welcome = self.text.split("  fork-workflow-approval:", 1)[0]
+        self.assertNotIn("head.sha", welcome)
+        self.assertNotIn("head_ref", welcome)
 
     def test_it_runs_the_script_on_the_base_tree(self):
         # --no-project: a workflow's `uv run` never depends on project

@@ -30,8 +30,10 @@ class MemberPrWorkflowTest(unittest.TestCase):
         self.assertNotIn("secrets: inherit", block)
         build = (ROOT / ".github/workflows/build-project.yaml").read_text()
         names = set(re.findall(r"secrets\.([A-Z0-9_]+)", build))
+        hosted_or_non_pr = "(github.event_name != 'pull_request' || needs.select-mq-runner.outputs.heavy-labels == '')"
+        same_repo_or_non_pr = "(github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)"
         for name in names:
-            self.assertIn(name + ": ${{ (github.event_name != 'pull_request' || needs.select-mq-runner.outputs.heavy-labels == '') && secrets." + name + " || '' }}", block)
+            self.assertIn(f"{name}: ${{{{ {same_repo_or_non_pr} && {hosted_or_non_pr} && secrets.{name} || '' }}}}", block)
 
     def test_pr_path_linux_jobs_follow_selected_pool(self):
         # Fast Gate, Cross Compile and Qt Frontend Linux use the pool whenever

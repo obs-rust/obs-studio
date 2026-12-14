@@ -209,27 +209,27 @@ jobs:
       native-cache-reuse-source: ${{ github.event_name == 'workflow_dispatch' && inputs.native-cache-reuse-source || '' }}
       native-cache-transport-probe: ${{ github.event_name == 'workflow_dispatch' && inputs.native-cache-transport-probe }}
       native-cache-probe: ${{ github.event_name == 'workflow_dispatch' && inputs.native-cache-probe }}
-    # Routed PR jobs receive only the read-only event GITHUB_TOKEN.
+    # Only same-repository hosted PRs and trusted non-PR events can receive repository secrets.
     secrets:
-      GPU_PRIORITY_VAL: ${{ (github.event_name != 'pull_request' || needs.select-mq-runner.outputs.heavy-labels == '') && secrets.GPU_PRIORITY_VAL || '' }}
-      MACOS_KEYCHAIN_PASSWORD: ${{ (github.event_name != 'pull_request' || needs.select-mq-runner.outputs.heavy-labels == '') && secrets.MACOS_KEYCHAIN_PASSWORD || '' }}
-      MACOS_NOTARIZATION_PASSWORD: ${{ (github.event_name != 'pull_request' || needs.select-mq-runner.outputs.heavy-labels == '') && secrets.MACOS_NOTARIZATION_PASSWORD || '' }}
-      MACOS_NOTARIZATION_USERNAME: ${{ (github.event_name != 'pull_request' || needs.select-mq-runner.outputs.heavy-labels == '') && secrets.MACOS_NOTARIZATION_USERNAME || '' }}
-      MACOS_SIGNING_CERT: ${{ (github.event_name != 'pull_request' || needs.select-mq-runner.outputs.heavy-labels == '') && secrets.MACOS_SIGNING_CERT || '' }}
-      MACOS_SIGNING_CERT_PASSWORD: ${{ (github.event_name != 'pull_request' || needs.select-mq-runner.outputs.heavy-labels == '') && secrets.MACOS_SIGNING_CERT_PASSWORD || '' }}
-      MACOS_SIGNING_IDENTITY: ${{ (github.event_name != 'pull_request' || needs.select-mq-runner.outputs.heavy-labels == '') && secrets.MACOS_SIGNING_IDENTITY || '' }}
-      MACOS_SIGNING_PROVISIONING_PROFILE: ${{ (github.event_name != 'pull_request' || needs.select-mq-runner.outputs.heavy-labels == '') && secrets.MACOS_SIGNING_PROVISIONING_PROFILE || '' }}
-      RESTREAM_CLIENTID: ${{ (github.event_name != 'pull_request' || needs.select-mq-runner.outputs.heavy-labels == '') && secrets.RESTREAM_CLIENTID || '' }}
-      RESTREAM_HASH: ${{ (github.event_name != 'pull_request' || needs.select-mq-runner.outputs.heavy-labels == '') && secrets.RESTREAM_HASH || '' }}
-      FLEET_CACHE_TOKEN: ${{ (github.event_name != 'pull_request' || needs.select-mq-runner.outputs.heavy-labels == '') && secrets.FLEET_CACHE_TOKEN || '' }}
-      SOLDR_S3_CACHE_ACCESS_KEY: ${{ (github.event_name != 'pull_request' || needs.select-mq-runner.outputs.heavy-labels == '') && secrets.SOLDR_S3_CACHE_ACCESS_KEY || '' }}
-      SOLDR_S3_CACHE_SECRET_KEY: ${{ (github.event_name != 'pull_request' || needs.select-mq-runner.outputs.heavy-labels == '') && secrets.SOLDR_S3_CACHE_SECRET_KEY || '' }}
-      TWITCH_CLIENT_ID: ${{ (github.event_name != 'pull_request' || needs.select-mq-runner.outputs.heavy-labels == '') && secrets.TWITCH_CLIENT_ID || '' }}
-      TWITCH_HASH: ${{ (github.event_name != 'pull_request' || needs.select-mq-runner.outputs.heavy-labels == '') && secrets.TWITCH_HASH || '' }}
-      YOUTUBE_CLIENTID: ${{ (github.event_name != 'pull_request' || needs.select-mq-runner.outputs.heavy-labels == '') && secrets.YOUTUBE_CLIENTID || '' }}
-      YOUTUBE_CLIENTID_HASH: ${{ (github.event_name != 'pull_request' || needs.select-mq-runner.outputs.heavy-labels == '') && secrets.YOUTUBE_CLIENTID_HASH || '' }}
-      YOUTUBE_SECRET: ${{ (github.event_name != 'pull_request' || needs.select-mq-runner.outputs.heavy-labels == '') && secrets.YOUTUBE_SECRET || '' }}
-      YOUTUBE_SECRET_HASH: ${{ (github.event_name != 'pull_request' || needs.select-mq-runner.outputs.heavy-labels == '') && secrets.YOUTUBE_SECRET_HASH || '' }}
+      GPU_PRIORITY_VAL: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'pull_request' || needs.select-mq-runner.outputs.heavy-labels == '') && secrets.GPU_PRIORITY_VAL || '' }}
+      MACOS_KEYCHAIN_PASSWORD: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'pull_request' || needs.select-mq-runner.outputs.heavy-labels == '') && secrets.MACOS_KEYCHAIN_PASSWORD || '' }}
+      MACOS_NOTARIZATION_PASSWORD: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'pull_request' || needs.select-mq-runner.outputs.heavy-labels == '') && secrets.MACOS_NOTARIZATION_PASSWORD || '' }}
+      MACOS_NOTARIZATION_USERNAME: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'pull_request' || needs.select-mq-runner.outputs.heavy-labels == '') && secrets.MACOS_NOTARIZATION_USERNAME || '' }}
+      MACOS_SIGNING_CERT: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'pull_request' || needs.select-mq-runner.outputs.heavy-labels == '') && secrets.MACOS_SIGNING_CERT || '' }}
+      MACOS_SIGNING_CERT_PASSWORD: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'pull_request' || needs.select-mq-runner.outputs.heavy-labels == '') && secrets.MACOS_SIGNING_CERT_PASSWORD || '' }}
+      MACOS_SIGNING_IDENTITY: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'pull_request' || needs.select-mq-runner.outputs.heavy-labels == '') && secrets.MACOS_SIGNING_IDENTITY || '' }}
+      MACOS_SIGNING_PROVISIONING_PROFILE: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'pull_request' || needs.select-mq-runner.outputs.heavy-labels == '') && secrets.MACOS_SIGNING_PROVISIONING_PROFILE || '' }}
+      RESTREAM_CLIENTID: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'pull_request' || needs.select-mq-runner.outputs.heavy-labels == '') && secrets.RESTREAM_CLIENTID || '' }}
+      RESTREAM_HASH: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'pull_request' || needs.select-mq-runner.outputs.heavy-labels == '') && secrets.RESTREAM_HASH || '' }}
+      FLEET_CACHE_TOKEN: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'pull_request' || needs.select-mq-runner.outputs.heavy-labels == '') && secrets.FLEET_CACHE_TOKEN || '' }}
+      SOLDR_S3_CACHE_ACCESS_KEY: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'pull_request' || needs.select-mq-runner.outputs.heavy-labels == '') && secrets.SOLDR_S3_CACHE_ACCESS_KEY || '' }}
+      SOLDR_S3_CACHE_SECRET_KEY: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'pull_request' || needs.select-mq-runner.outputs.heavy-labels == '') && secrets.SOLDR_S3_CACHE_SECRET_KEY || '' }}
+      TWITCH_CLIENT_ID: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'pull_request' || needs.select-mq-runner.outputs.heavy-labels == '') && secrets.TWITCH_CLIENT_ID || '' }}
+      TWITCH_HASH: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'pull_request' || needs.select-mq-runner.outputs.heavy-labels == '') && secrets.TWITCH_HASH || '' }}
+      YOUTUBE_CLIENTID: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'pull_request' || needs.select-mq-runner.outputs.heavy-labels == '') && secrets.YOUTUBE_CLIENTID || '' }}
+      YOUTUBE_CLIENTID_HASH: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'pull_request' || needs.select-mq-runner.outputs.heavy-labels == '') && secrets.YOUTUBE_CLIENTID_HASH || '' }}
+      YOUTUBE_SECRET: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'pull_request' || needs.select-mq-runner.outputs.heavy-labels == '') && secrets.YOUTUBE_SECRET || '' }}
+      YOUTUBE_SECRET_HASH: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'pull_request' || needs.select-mq-runner.outputs.heavy-labels == '') && secrets.YOUTUBE_SECRET_HASH || '' }}
     permissions:
       actions: read
       contents: write
@@ -446,7 +446,7 @@ jobs:
         if: fromJSON(steps.services.outputs.hasChangedFiles)
         uses: ./.github/actions/services-validator
         with:
-          repositorySecret: ${{ secrets.GITHUB_TOKEN }}
+          repositorySecret: ${{ github.token }}
           runSchemaChecks: true
           runServiceChecks: false
 
