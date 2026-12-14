@@ -48,13 +48,14 @@
     clippy::unwrap_used,
     clippy::expect_used,
     clippy::panic,
+    clippy::todo,
     clippy::unimplemented,
     clippy::unreachable
 )]
 
 pub use crate::output_prepare_audio::{AudioData, MAX_AV_PLANES};
-pub use crate::raw_audio::AUDIO_OUTPUT_FRAMES;
 use crate::raw_audio;
+pub use crate::raw_audio::AUDIO_OUTPUT_FRAMES;
 
 /// The steps of `default_raw_audio_callback()` on one output and one mix,
 /// each call one step.
@@ -117,6 +118,64 @@ fn widen(n: usize) -> u64 {
 /// `default_raw_audio_callback(output, mix_idx, in)`, with `in` behind
 /// [`RawAudioCallbackFields::prepare_audio`], the one step that reads it.
 pub fn raw_audio_callback<F: RawAudioCallbackFields + ?Sized>(output: &mut F, mix_idx: usize) {
-    let _ = (output, mix_idx, widen);
-    todo!("#6757")
+    if !output.data_active() {
+        return;
+    }
+
+    let mut out = AudioData::default();
+    if !output.prepare_audio(&mut out) {
+        return;
+    }
+    if output.pause_check(&mut out) {
+        return;
+    }
+    if raw_audio::start_unset(output.audio_start_ts()) {
+        output.set_audio_start_ts(out.timestamp);
+    }
+
+    let frame_size_bytes = raw_audio::block_bytes(output.audio_size());
+
+    let mut i: usize = 0;
+    while i < output.planes() {
+        let Some(&plane) = out.data.get(i) else {
+            break;
+        };
+        let size = raw_audio::push_bytes(out.frames, output.audio_size());
+        output.push(mix_idx, i, plane.cast_const(), size);
+        i = i.wrapping_add(1);
+    }
+
+    while raw_audio::can_pop(output.buffered(mix_idx), frame_size_bytes) {
+        let mut i: usize = 0;
+        while i < output.planes() {
+            let Some(plane) = out.data.get_mut(i) else {
+                break;
+            };
+            *plane = output.pop(mix_idx, i, frame_size_bytes);
+            i = i.wrapping_add(1);
+        }
+
+        out.frames = AUDIO_OUTPUT_FRAMES;
+        let audio_start_ts = output.audio_start_ts();
+        let sample_rate = output.sample_rate();
+        let total = widen(output.total_audio_frames());
+        let frames_ns = output.frames_to_ns(sample_rate, total);
+        out.timestamp = raw_audio::block_ts(audio_start_ts, frames_ns);
+
+        output.lock_pause();
+        let ts_offset = output.ts_offset();
+        out.timestamp = raw_audio::paused_ts(out.timestamp, ts_offset);
+        output.unlock_pause();
+
+        let next = raw_audio::next_frames(output.total_audio_frames());
+        output.set_total_audio_frames(next);
+
+        let profiler_start = output.profiler_begin();
+        if output.has_raw_audio2() {
+            output.raw_audio2(mix_idx, &mut out);
+        } else {
+            output.raw_audio(&mut out);
+        }
+        output.profiler_end(profiler_start);
+    }
 }

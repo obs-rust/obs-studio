@@ -158,8 +158,7 @@ static inline bool prepare_audio(struct obs_output *output, const struct audio_d
 	return true;
 }
 
-static bool oac_pause_check(struct pause_data *pause, struct audio_data *data, size_t sample_rate,
-			    size_t sample_bytes)
+static bool oac_pause_check(struct pause_data *pause, struct audio_data *data, size_t sample_rate, size_t sample_bytes)
 {
 	struct oac_fixture *f = current;
 	struct oac_entry *e = oac_record(OAC_PAUSE_CHECK,
@@ -268,8 +267,12 @@ static void oac_mutant(void *param, size_t mix_idx, struct audio_data *in)
 	if (!data_active(output) && !m->ignore_active)
 		return;
 
-	if (!prepare_audio(output, in, &out) && !m->ignore_prepare)
-		return;
+	if (!prepare_audio(output, in, &out)) {
+		if (!m->ignore_prepare)
+			return;
+		/* a dropped packet goes on as it came */
+		out = *in;
+	}
 	prepared_frames = out.frames;
 	if (audio_pause_check(&output->pause, &out, output->sample_rate, output->audio_size) && !m->ignore_pause)
 		return;
@@ -284,8 +287,9 @@ static void oac_mutant(void *param, size_t mix_idx, struct audio_data *in)
 		deque_push_back(&output->audio_buffer[mix_idx][i], out.data[i],
 				obs_output_raw_audio_push_bytes(out.frames, output->audio_size));
 
-	while (m->pop_at_equal ? output->audio_buffer[mix_idx][0].size >= frame_size_bytes
-			       : obs_output_raw_audio_can_pop(output->audio_buffer[mix_idx][0].size, frame_size_bytes)) {
+	while (m->pop_at_equal
+		       ? output->audio_buffer[mix_idx][0].size >= frame_size_bytes
+		       : obs_output_raw_audio_can_pop(output->audio_buffer[mix_idx][0].size, frame_size_bytes)) {
 		for (size_t i = 0; i < output->planes; i++) {
 			size_t have = output->audio_buffer[mix_idx][i].size;
 			deque_pop_front(&output->audio_buffer[mix_idx][i], output->audio_data[i],
@@ -295,9 +299,9 @@ static void oac_mutant(void *param, size_t mix_idx, struct audio_data *in)
 
 		out.frames = AUDIO_OUTPUT_FRAMES;
 		if (!m->count_after_call)
-			out.timestamp = obs_output_raw_audio_block_ts(
-				output->audio_start_ts,
-				audio_frames_to_ns(output->sample_rate, output->total_audio_frames));
+			out.timestamp = obs_output_raw_audio_block_ts(output->audio_start_ts,
+								      audio_frames_to_ns(output->sample_rate,
+											 output->total_audio_frames));
 
 		if (!m->no_ts_offset) {
 			pthread_mutex_lock(&output->pause.mutex);
@@ -308,9 +312,9 @@ static void oac_mutant(void *param, size_t mix_idx, struct audio_data *in)
 
 		if (m->count_after_call)
 			out.timestamp = obs_output_raw_audio_paused_ts(
-				obs_output_raw_audio_block_ts(
-					output->audio_start_ts,
-					audio_frames_to_ns(output->sample_rate, output->total_audio_frames)),
+				obs_output_raw_audio_block_ts(output->audio_start_ts,
+							      audio_frames_to_ns(output->sample_rate,
+										 output->total_audio_frames)),
 				output->pause.ts_offset);
 		else
 			output->total_audio_frames = obs_output_raw_audio_next_frames(output->total_audio_frames);
@@ -330,10 +334,9 @@ static void oac_mutant(void *param, size_t mix_idx, struct audio_data *in)
 }
 
 static const struct oac_shape shapes[] = {
-	{.ignore_active = true},    {.ignore_prepare = true},   {.ignore_pause = true},
-	{.always_set_start = true}, {.start_from_in = true},    {.pop_at_equal = true},
-	{.no_ts_offset = true},     {.count_after_call = true}, {.raw_audio_only = true},
-	{.end_before_call = true},  {.push_plane0_only = true}, {.frames_before_pause = true},
+	{.ignore_active = true},  {.ignore_prepare = true},  {.ignore_pause = true},     {.always_set_start = true},
+	{.start_from_in = true},  {.pop_at_equal = true},    {.no_ts_offset = true},     {.count_after_call = true},
+	{.raw_audio_only = true}, {.end_before_call = true}, {.push_plane0_only = true}, {.frames_before_pause = true},
 };
 
 #define OAC_MUTANTS (sizeof(shapes) / sizeof(shapes[0]))

@@ -207,10 +207,17 @@ fn rust_matches_the_original_over_the_grid() {
         let c = original(case);
         assert!(usize::try_from(c.log_count).unwrap() <= LOG_MAX, "{case:?}");
         assert!(c.entries().iter().all(|e| e.ok == 1), "{case:?}: {c:?}");
-        delivered += c.entries().iter().filter(|e| e.op == 5 || e.op == 6).count();
+        delivered += c
+            .entries()
+            .iter()
+            .filter(|e| e.op == 5 || e.op == 6)
+            .count();
         assert_eq!(rust(case), c, "{case:?}");
     }
-    assert!(delivered > 100, "the grid delivers too few blocks: {delivered}");
+    assert!(
+        delivered > 100,
+        "the grid delivers too few blocks: {delivered}"
+    );
 }
 
 #[test]
@@ -229,12 +236,18 @@ fn the_original_steps_are_what_tier_1_expects() {
     assert_eq!(ops, [1, 2, 3, 4, 6, 7]);
     assert_eq!(c.audio_start_ts, 1_000_250);
     let d = c.log[4];
-    assert_eq!((d.mix, d.frames, d.ts, d.total), (3, BLOCK, 1_000_255, 1024));
+    assert_eq!(
+        (d.mix, d.frames, d.ts, d.total),
+        (3, BLOCK, 1_000_255, 1024)
+    );
     assert_eq!(c.log[5].arg, 9);
     assert_eq!(c.total_audio_frames, 1024);
     assert_eq!(c.left[0], u64::from(BLOCK * 4 / 2));
     // Inactive: nothing after the check.
-    let c = original(&Input { active: 0, ..base() });
+    let c = original(&Input {
+        active: 0,
+        ..base()
+    });
     assert_eq!(c.log_count, 1);
 }
 
@@ -246,7 +259,9 @@ fn every_planted_mutant_is_caught() {
     let cases = grid();
     for index in 0..count {
         assert!(
-            cases.iter().any(|case| mutant(index, case) != original(case)),
+            cases
+                .iter()
+                .any(|case| mutant(index, case) != original(case)),
             "mutant {index} not caught"
         );
     }

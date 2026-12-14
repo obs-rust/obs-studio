@@ -20,12 +20,26 @@ use proptest::prelude::*;
 enum Op {
     DataActive,
     Prepare,
-    PauseCheck { timestamp: u64, frames: u32 },
+    PauseCheck {
+        timestamp: u64,
+        frames: u32,
+    },
     SetStart(u64),
-    Push { mix: usize, plane: usize, data: usize, size: usize },
-    Pop { mix: usize, plane: usize, size: usize },
+    Push {
+        mix: usize,
+        plane: usize,
+        data: usize,
+        size: usize,
+    },
+    Pop {
+        mix: usize,
+        plane: usize,
+        size: usize,
+    },
     Lock,
-    TsOffset { locked: bool },
+    TsOffset {
+        locked: bool,
+    },
     Unlock,
     SetTotal(usize),
     ProfilerBegin,
@@ -468,9 +482,7 @@ proptest! {
             raw2,
             ..Model::default()
         };
-        for b in &mut m.buffered {
-            *b = buffered;
-        }
+        m.buffered.fill(buffered);
         let m = m.run(1);
         let block = BLOCK * audio_size;
         let mut held = buffered + frames as usize * audio_size;
