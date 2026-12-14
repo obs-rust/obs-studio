@@ -396,3 +396,60 @@ fn removal_revisits_live_index_and_defers_replacement() {
     assert_eq!(OUTPUT_CALLS.load(Ordering::SeqCst), 1);
     out.disconnect(0, Some(edit), param);
 }
+
+#[test]
+fn external_disconnect_drains_even_after_resampled_callback_removes_itself() {
+    use std::sync::{Barrier, mpsc};
+    use std::time::Duration;
+
+    struct State<'a> {
+        out: &'a AudioOutput,
+        gate: Barrier,
+        returned: AtomicUsize,
+    }
+
+    unsafe extern "C" fn remove(param: *mut core::ffi::c_void, _: usize, data: *mut audio_data) {
+        // SAFETY: state lives through the scoped driver and data is valid
+        // through callback return, including after self-disconnect.
+        let state = unsafe { &*param.cast::<State<'_>>() };
+        state.out.disconnect(0, Some(remove), param);
+        state.gate.wait();
+        state.gate.wait();
+        let sample = unsafe { (*data).data[0].cast::<f32>().read_unaligned() };
+        state
+            .returned
+            .store(usize::from(sample == 0.5), Ordering::Release);
+    }
+
+    let _driver = lock_driver();
+    let out = open_fixture(&stereo_info());
+    let state = State {
+        out: &out,
+        gate: Barrier::new(2),
+        returned: AtomicUsize::new(0),
+    };
+    let param = || ptr::from_ref(&state).cast_mut().cast();
+    let conv = audio_convert_info {
+        samples_per_sec: 24_000,
+        format: FORMAT_FLOAT,
+        speakers: SPEAKERS_STEREO,
+        allow_clipping: false,
+    };
+    assert!(connect(&out, 0, Some(&conv), Some(remove), param()));
+    let (started, start) = mpsc::channel();
+    let (done, drain) = mpsc::channel();
+    std::thread::scope(|scope| {
+        scope.spawn(|| drive(&out, MAGIC + 1, MAGIC));
+        state.gate.wait();
+        scope.spawn(|| {
+            started.send(()).unwrap();
+            out.disconnect(0, Some(remove), param());
+            done.send(state.returned.load(Ordering::Acquire)).unwrap();
+        });
+        start.recv().unwrap();
+        let early = drain.recv_timeout(Duration::from_millis(20));
+        state.gate.wait();
+        assert_eq!(early, Err(mpsc::RecvTimeoutError::Timeout));
+        assert_eq!(drain.recv_timeout(Duration::from_secs(1)).unwrap(), 1);
+    });
+}

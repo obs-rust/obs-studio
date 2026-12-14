@@ -1451,8 +1451,7 @@ fn real_worker_close_join() {
     // SAFETY: `info.name` is a 'static string; `ctx` is boxed and read
     // only after drop returns (stop+join complete).
     let mut out = unsafe { AudioOutput::open(&info) }.expect("open");
-    // Publish the handle before `connect` serializes it: the worker reads
-    // `ctx.audio` inside the dispatch callback under the input lock.
+    // Publish the handle before connect makes this callback eligible.
     ctx.audio.store(
         &mut *out as *mut AudioOutput as *mut c_void,
         Ordering::SeqCst,
@@ -1518,8 +1517,7 @@ unsafe extern "C" fn cd_a_rs(_p: *mut c_void, _m: usize, d: *mut rs::audio_data)
         push_order(1);
     }
 }
-/// Dispatch counters: incremented inside a callback, i.e. while the
-/// recursive input lock is held by the dispatch — the churn gate below.
+/// Both callbacks signal that clamp has finished before churn begins.
 static C_DISPATCHED: AtomicUsize = AtomicUsize::new(0);
 static RS_DISPATCHED: AtomicUsize = AtomicUsize::new(0);
 static C_CHURN_DONE: AtomicUsize = AtomicUsize::new(0);
@@ -1555,13 +1553,9 @@ fn wait_churn(c: &AtomicUsize, r: &AtomicUsize, want: usize) {
     }
 }
 
-/// Connect/disconnect contention bounded to the locked dispatch window:
-/// churn threads only issue ops once a dispatch callback has run (the lock
-/// is held then), so every op contends on the held recursive mutex and
-/// completes between mix dispatches — never during the unlocked clamp,
-/// which reads `inputs.num` in the C and would race a mutating list. The
-/// driver joins each iteration's churn before the next tick (before the
-/// next clamp).
+/// The C oracle holds its recursive lock across dispatch. Rust releases it
+/// around callbacks. In both cases churn starts after clamp and the driver
+/// joins it before the next clamp, which reads inputs.num unlocked in C.
 #[test]
 fn concurrent_connect_disconnect_parity() {
     let _drive = DRIVER.lock().unwrap_or_else(|e| e.into_inner());

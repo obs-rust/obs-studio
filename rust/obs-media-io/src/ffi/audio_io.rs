@@ -229,10 +229,10 @@ crate::platform::with_audio_thread_port! {
     /// to a valid `struct audio_convert_info`. `param` must stay valid until
     /// a matching `audio_output_disconnect` or `audio_output_close` — and
     /// outlive any in-flight callback return. `callback` is invoked on the
-    /// audio worker thread with the recursive input lock held; it may
-    /// re-enter `audio_output_connect`/`disconnect`/`active` on the same
-    /// thread only (re-entry from another thread blocks on the lock) —
-    /// never `audio_output_close`: joining the calling worker thread is
+    /// audio worker thread outside the registry lock. It may re-enter
+    /// `audio_output_connect`/`disconnect`/`active`. An external disconnect
+    /// waits for the matching callback to return. Never call
+    /// `audio_output_close` from a callback: joining the calling worker is
     /// UB, as it is in the C.
     #[unsafe(no_mangle)]
     pub unsafe extern "C" fn audio_output_connect(
