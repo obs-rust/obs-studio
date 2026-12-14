@@ -3621,6 +3621,10 @@ area.
   no longer makes rendering read past the blend table: the item draws
   with Normal blending. *All*, pending merge. Issue
   [#6770](https://github.com/obs-rust/obs-studio/issues/6770).
+- A plugin that asks `ms_get_obfuscated_func()` for a function name of
+  128 bytes or more (or a NULL name) gets NULL instead of a copy past a
+  stack buffer. *Windows*, pending merge. Issue
+  [#6773](https://github.com/obs-rust/obs-studio/issues/6773).
 
 ### Security hardening
 
