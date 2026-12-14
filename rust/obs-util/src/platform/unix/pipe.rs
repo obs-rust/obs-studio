@@ -432,4 +432,40 @@ mod tests {
         assert_eq!(got, buf.len());
         assert!(buf.iter().all(|&byte| byte == 0));
     }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[allow(unsafe_code)] // fcntl(F_GETPIPE_SZ) on an open pipe fd
+    fn linux_pipe_buffer_is_enlarged_above_default() {
+        use std::os::fd::AsRawFd;
+
+        let pipe_max = std::fs::read_to_string("/proc/sys/fs/pipe-max-size")
+            .ok()
+            .and_then(|s| s.trim().parse::<i32>().ok())
+            .unwrap_or(1024 * 1024);
+        if pipe_max <= 65_536 {
+            return;
+        }
+        let expected_min = pipe_max.min(256 * 1024);
+
+        let write_pipe = Pipe::create(Some(b"cat >/dev/null"), b"w").unwrap();
+        let wfd = write_pipe.writer.as_ref().unwrap().as_raw_fd();
+        // SAFETY: `wfd` is an open pipe fd owned by `write_pipe`.
+        let wsize = unsafe { libc::fcntl(wfd, libc::F_GETPIPE_SZ) };
+        let _ = write_pipe.destroy();
+        assert!(
+            wsize >= expected_min,
+            "expected write pipe buffer >= {expected_min} bytes (pipe-max-size={pipe_max}), got {wsize}"
+        );
+
+        let read_pipe = Pipe::create(Some(b"true"), b"r").unwrap();
+        let rfd = read_pipe.reader.as_ref().unwrap().as_raw_fd();
+        // SAFETY: `rfd` is an open pipe fd owned by `read_pipe`.
+        let rsize = unsafe { libc::fcntl(rfd, libc::F_GETPIPE_SZ) };
+        let _ = read_pipe.destroy();
+        assert!(
+            rsize >= expected_min,
+            "expected read pipe buffer >= {expected_min} bytes (pipe-max-size={pipe_max}), got {rsize}"
+        );
+    }
 }
