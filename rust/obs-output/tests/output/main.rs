@@ -203,6 +203,8 @@ mod output_slots;
 mod output_slots_parity;
 mod output_start;
 mod output_start_parity;
+mod output_start_stop_raw_audio;
+mod output_start_stop_raw_audio_parity;
 mod output_starting_queries;
 mod output_starting_queries_parity;
 mod output_stop;

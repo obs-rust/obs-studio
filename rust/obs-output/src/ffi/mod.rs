@@ -106,6 +106,7 @@ pub mod output_service_getter;
 pub mod output_set_media;
 pub mod output_slots;
 pub mod output_start;
+pub mod output_start_stop_raw_audio;
 pub mod output_starting_queries;
 pub mod output_stop;
 pub mod output_stop_stats;

@@ -1,0 +1,6 @@
+# obs_output_start_raw_audio() and obs_output_stop_raw_audio():
+# obs-output-start-stop-raw-audio.c.h, a raw output's audio mix connections
+# (start_raw_audio() and stop_raw_audio(), #6812). Declared only in libobs
+# sources, not in a public header, so the shims stay hidden.
+obs_output_start_raw_audio
+obs_output_stop_raw_audio
