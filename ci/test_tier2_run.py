@@ -114,12 +114,25 @@ class Tier2VolumeTest(unittest.TestCase):
         self.assertRegex(name, r"^obs-rust-linux-validate-[0-9a-f]{12}$")
         self.assertTrue(self.docker_run_mounts(repo)["/build"].endswith(name.rsplit("-", 1)[1]))
 
-    def run_sh(self, repo, *args, state=""):
+    def run_sh(self, repo, *args, state="", **extra_env):
         log = self.tmp / f"{repo.name}-direct.log"
         env = {k: v for k, v in os.environ.items() if not k.startswith(("OBS_TIER2", "OBS_CCACHE", "OBS_ZCCACHE"))}
-        env.update(PATH=f"{self.bin}:{env['PATH']}", STUB_LOG=str(log), STUB_STATE=state, XDG_STATE_HOME=str(self.tmp / "state"))
+        env.update(PATH=f"{self.bin}:{env['PATH']}", STUB_LOG=str(log), STUB_STATE=state, XDG_STATE_HOME=str(self.tmp / "state"), **extra_env)
         r = subprocess.run([sys.executable, str(repo / "rust/tools/linux-validate/run.py"), *args], env=env, capture_output=True, text=True)
         return r, log.read_text() if log.exists() else ""
+
+    def test_only_tests_rejects_host_part_without_changing_normal_schedule(self):
+        repo = self.checkout("a")
+        result, log = self.run_sh(repo, "--only-tests", "^one$", OBS_CTEST_PART="suite")
+        self.assertEqual(result.returncode, 2, log)
+        self.assertIn("--only-tests", result.stderr)
+        self.assertIn("OBS_CTEST_PART", result.stderr)
+        self.assertFalse(log)
+
+        result, log = self.run_sh(repo, OBS_CTEST_PART="suite")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(" --name ", log)
+        self.assertNotIn("OBS_CTEST_PART", log)
 
     def test_second_run_of_a_checkout_refuses_while_one_runs(self):
         r, log = self.run_sh(self.checkout("a"), state="running")
@@ -284,6 +297,31 @@ class StaleBuildTest(unittest.TestCase):
         self.assertIn("two", built)
         self.assertNotIn("cmocka-tests", built)
         self.assertEqual(pattern, "^test_(one|two)$")
+
+    def test_explicit_empty_selections_fail_before_build(self):
+        flags = (TOOLS / "validate.sh").read_text().split("# Roots:", 1)[0]
+        for option, values in [
+            ("--only-tests", ["", " "]),
+            ("--tests", ["", " "]),
+            ("--targets", ["", " ", ",", ",one", "one,", "one,,two", "one, ,two"]),
+        ]:
+            for value in values:
+                with self.subTest(option=option, value=value):
+                    result = subprocess.run(
+                        ["bash", "-c", flags, "validate.sh", "--repeat", "2", option, value],
+                        env={}, capture_output=True, text=True,
+                    )
+                    self.assertEqual(result.returncode, 2)
+                    self.assertIn(option, result.stderr)
+
+    def test_blank_modes_cannot_skip_both_runs(self):
+        flags = (TOOLS / "validate.sh").read_text().split("# Roots:", 1)[0]
+        result = subprocess.run(
+            ["bash", "-c", flags, "validate.sh"],
+            env={"OBS_TIER2_MODES": " "}, capture_output=True, text=True,
+        )
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("OBS_TIER2_MODES", result.stderr)
 
     def test_only_tests_rejects_competing_schedules(self):
         flags = (TOOLS / "validate.sh").read_text().split("# Roots:", 1)[0]
