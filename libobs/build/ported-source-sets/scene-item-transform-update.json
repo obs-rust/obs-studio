@@ -1,0 +1,8 @@
+{
+  "LIBOBS_PORTED_SOURCES": [
+    "build/libobs.ported-scene-item-transform-update+.h.c"
+  ],
+  "headers": [
+    "obs-scene-item-transform-update.h"
+  ]
+}
