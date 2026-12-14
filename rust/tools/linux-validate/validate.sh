@@ -235,7 +235,7 @@ else
   read -r link_jobs cargo_jobs < <(uv run --no-project "$SRC"/rust/tools/linux-validate/link_jobs.py)
   tier2_configure -S "$SRC" -B "$build" -G Ninja \
     "-DCMAKE_JOB_POOLS=link=$link_jobs" -DCMAKE_JOB_POOL_LINK=link \
-    -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+    -DCMAKE_BUILD_TYPE=RelWithDebInfo -DOBS_RELWITHDEBINFO_IPO=OFF \
     -DENABLE_UNIT_TESTS=ON -DOBS_BUILD_C_REFERENCE=ON -DOBS_LIBOBS_BACKEND=HYBRID \
     "${launcher_args[@]}" \
     -DOBS_LIBOBS_MODULE_CACHE= -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \

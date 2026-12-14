@@ -59,7 +59,9 @@ class RelWithDebInfoIpoTest(unittest.TestCase):
             ("Build-Windows.ps1", "Build-Windows.ps1", "'--preset', \"windows-ci-${Target}\""),
         ):
             with self.subTest(script=script):
-                self.assertIn(f".github/scripts/{script}", action)
+                steps = [step for step in action.split("\n    - ") if f".github/scripts/{script}" in step]
+                self.assertEqual(len(steps), 1)
+                self.assertIn("${{ inputs.config }}", steps[0])
                 text = (github / "scripts" / source).read_text(encoding="utf-8")
                 self.assertIn(preset, text)
                 self.assertNotRegex(text, r"-DOBS_RELWITHDEBINFO_IPO(?::BOOL)?=(?:OFF|FALSE|0)\b")
