@@ -93,7 +93,7 @@ include(cmake/ui-widgets.cmake)
 include(cmake/ui-wizards.cmake)
 
 if(NOT OAUTH_BASE_URL)
-  set(OAUTH_BASE_URL "https://auth.obsproject.com/" CACHE STRING "Default OAuth base URL")
+  set(OAUTH_BASE_URL "https://auth.obs-rust.com/" CACHE STRING "Default OAuth base URL")
   mark_as_advanced(OAUTH_BASE_URL)
 endif()
 include(cmake/feature-twitch.cmake)
