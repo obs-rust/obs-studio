@@ -17,6 +17,8 @@ use obs_media_io::video_io::VideoFormat;
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Step {
     Core,
+    Lock,
+    Unlock,
     VideoActive,
     OutputsStarting,
     OutputSize(u32, u32),
@@ -77,6 +79,14 @@ impl Host for Fake {
     fn core_present(&mut self) -> bool {
         self.steps.push(Step::Core);
         self.answers.core
+    }
+
+    fn lock_reset(&mut self) {
+        self.steps.push(Step::Lock);
+    }
+
+    fn unlock_reset(&mut self) {
+        self.steps.push(Step::Unlock);
     }
 
     fn video_active(&mut self) -> bool {
@@ -185,11 +195,20 @@ fn info() -> Info {
 fn gates() -> Vec<Step> {
     vec![
         Step::Core,
+        Step::Lock,
         Step::VideoActive,
         Step::OutputsStarting,
         Step::OutputSize(1920, 1080),
         Step::BaseSize(1920, 1080),
     ]
+}
+
+/// The first `count` gates, and the lock let go after the last one refused.
+fn refused_after(count: usize) -> Vec<Step> {
+    let mut steps = gates();
+    steps.truncate(count + 1);
+    steps.push(Step::Unlock);
+    steps
 }
 
 fn settings(info: &Info, yuv: Option<Yuv>) -> Line {
@@ -268,7 +287,7 @@ fn active_video_refuses_before_the_starting_query() {
     };
 
     assert_eq!(reset_video(&mut fake, info), video_reset::CURRENTLY_ACTIVE);
-    assert_eq!(fake.steps, [Step::Core, Step::VideoActive]);
+    assert_eq!(fake.steps, refused_after(2));
 }
 
 #[test]
@@ -282,10 +301,7 @@ fn a_starting_output_refuses_before_any_size() {
     };
 
     assert_eq!(reset_video(&mut fake, info), video_reset::CURRENTLY_ACTIVE);
-    assert_eq!(
-        fake.steps,
-        [Step::Core, Step::VideoActive, Step::OutputsStarting]
-    );
+    assert_eq!(fake.steps, refused_after(3));
 }
 
 #[test]
@@ -299,7 +315,7 @@ fn an_invalid_output_size_refuses_before_the_base_size() {
     };
 
     assert_eq!(reset_video(&mut fake, info), video_reset::INVALID_PARAM);
-    assert_eq!(fake.steps, gates()[..4]);
+    assert_eq!(fake.steps, refused_after(4));
 }
 
 #[test]
@@ -313,7 +329,7 @@ fn an_invalid_base_size_refuses_before_any_video_step() {
     };
 
     assert_eq!(reset_video(&mut fake, info), video_reset::INVALID_PARAM);
-    assert_eq!(fake.steps, gates());
+    assert_eq!(fake.steps, refused_after(5));
 }
 
 #[test]
@@ -323,7 +339,7 @@ fn a_zero_frame_interval_refuses_without_touching_the_mixes() {
     info.fps_den = 0;
 
     assert_eq!(reset_video(&mut fake, || info), video_reset::INVALID_PARAM);
-    assert_eq!(fake.steps, gates());
+    assert_eq!(fake.steps, refused_after(5));
 }
 
 #[test]
@@ -353,6 +369,7 @@ fn a_successful_reset_takes_every_step_in_order() {
         Step::Repoint,
         Step::Rebind,
         Step::ReleaseFreed,
+        Step::Unlock,
     ]);
     assert_eq!(fake.steps, expected);
 }
@@ -423,8 +440,13 @@ fn a_failed_graphics_creation_is_freed_and_the_reset_stops_there() {
     assert!(!fake.steps.contains(&Step::InitVideo));
     // The caller still gets its mix and encoder pointers back.
     assert_eq!(
-        fake.steps[fake.steps.len() - 3..],
-        [Step::Repoint, Step::Rebind, Step::ReleaseFreed]
+        fake.steps[fake.steps.len() - 4..],
+        [
+            Step::Repoint,
+            Step::Rebind,
+            Step::ReleaseFreed,
+            Step::Unlock
+        ]
     );
 }
 
@@ -460,12 +482,13 @@ fn a_failed_video_init_still_repoints_and_returns_its_code() {
 
     assert_eq!(reset_video(&mut fake, info), code);
     assert_eq!(
-        fake.steps[fake.steps.len() - 4..],
+        fake.steps[fake.steps.len() - 5..],
         [
             Step::InitVideo,
             Step::Repoint,
             Step::Rebind,
-            Step::ReleaseFreed
+            Step::ReleaseFreed,
+            Step::Unlock
         ]
     );
 }

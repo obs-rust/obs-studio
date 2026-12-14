@@ -370,6 +370,19 @@ uint32_t oracle_vr_output_height(void)
 	return vr_f()->info.output_height;
 }
 
+/* Whether the run let go of the reset mutex (#6495). It is recursive, so only
+ * another thread than the run's can tell. */
+bool oracle_vr_reset_unlocked(void);
+bool oracle_vr_reset_unlocked(void)
+{
+	if (!obs)
+		return true;
+	if (pthread_mutex_trylock(&obs->video.reset_mutex) != 0)
+		return false;
+	pthread_mutex_unlock(&obs->video.reset_mutex);
+	return true;
+}
+
 /* Whether the run left a device behind: the steps' only state change. */
 bool oracle_vr_graphics_present(void);
 bool oracle_vr_graphics_present(void)

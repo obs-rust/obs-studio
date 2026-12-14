@@ -18,6 +18,20 @@ bool obs_video_reset_core(void)
 	return obs != NULL;
 }
 
+/* One reset at a time (#6495). The core owns the mutex, so it outlives every
+ * reset. Only called when the core is there. */
+void obs_video_reset_lock(void);
+void obs_video_reset_lock(void)
+{
+	pthread_mutex_lock(&obs->video.reset_mutex);
+}
+
+void obs_video_reset_unlock(void);
+void obs_video_reset_unlock(void)
+{
+	pthread_mutex_unlock(&obs->video.reset_mutex);
+}
+
 /* The original's `!obs->video.graphics`. */
 bool obs_video_reset_graphics_present(void);
 bool obs_video_reset_graphics_present(void)

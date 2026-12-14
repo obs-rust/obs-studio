@@ -1218,6 +1218,12 @@ area.
   and GetInputList no longer show the removed input. *All*, 2026-10-24.
   Issue [#1613](https://github.com/obs-rust/obs-studio/issues/1613), PR
   [#2196](https://github.com/obs-rust/obs-studio/pull/2196).
+- A client that changes the video settings several times without waiting for
+  the answers (`SetVideoSettings`) no longer makes OBS crash or hang. The
+  resets ran at the same time on the request threads; now they run one after
+  the other on the UI thread, and every request gets its answer. *All*,
+  pending merge. Issue
+  [#6495](https://github.com/obs-rust/obs-studio/issues/6495).
 
 ### Video capture
 

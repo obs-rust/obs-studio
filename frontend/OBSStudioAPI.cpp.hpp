@@ -628,7 +628,17 @@ bool OBSStudioAPI::obs_frontend_virtualcam_active()
 
 void OBSStudioAPI::obs_frontend_reset_video()
 {
-	main->ResetVideo();
+	/* ResetVideo() resizes the preview and the projectors, so it belongs to
+	 * the UI thread. obs-websocket calls this on its request threads
+	 * (#6495). A call that arrives while the window closes does nothing. */
+	RunFrontendApiCall(
+		main,
+		[this]() {
+			if (!main->isClosing()) {
+				main->ResetVideo();
+			}
+		},
+		InLibobsThread());
 }
 
 void OBSStudioAPI::obs_frontend_open_source_properties(obs_source_t *source)

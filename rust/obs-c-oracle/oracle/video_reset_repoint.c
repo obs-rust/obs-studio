@@ -230,6 +230,7 @@ void oracle_rp_arm(const struct rp_case *c)
 {
 	struct rp_fixture *f = rp_current;
 	if (f) {
+		pthread_mutex_destroy(&f->core.video.reset_mutex);
 		pthread_mutex_destroy(&f->core.video.mixes_mutex);
 		pthread_mutex_destroy(&f->core.data.canvases_mutex);
 		pthread_mutex_destroy(&f->core.data.outputs_mutex);
@@ -240,6 +241,7 @@ void oracle_rp_arm(const struct rp_case *c)
 	f->c = *c;
 	rp_current = f;
 	obs = &f->core;
+	pthread_mutex_init_recursive(&f->core.video.reset_mutex);
 	pthread_mutex_init(&f->core.video.mixes_mutex, NULL);
 	pthread_mutex_init(&f->core.data.canvases_mutex, NULL);
 	pthread_mutex_init(&f->core.data.outputs_mutex, NULL);
@@ -327,6 +329,7 @@ void oracle_rp_free(void)
 {
 	oracle_rp_arm(&(struct rp_case){0});
 	struct rp_fixture *f = rp_current;
+	pthread_mutex_destroy(&f->core.video.reset_mutex);
 	pthread_mutex_destroy(&f->core.video.mixes_mutex);
 	pthread_mutex_destroy(&f->core.data.canvases_mutex);
 	pthread_mutex_destroy(&f->core.data.outputs_mutex);

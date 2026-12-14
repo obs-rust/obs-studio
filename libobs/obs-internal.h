@@ -690,6 +690,10 @@ struct obs_core_video {
 	float sdr_white_level;
 	float hdr_nominal_peak_level;
 
+	/* Held for a whole obs_reset_video(), so two threads never reset at
+	 * once (#6495). Recursive: a signal handler runs inside the reset. */
+	pthread_mutex_t reset_mutex;
+
 	pthread_mutex_t task_mutex;
 	struct deque tasks;
 
