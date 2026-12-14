@@ -1,6 +1,10 @@
 #pragma once
 
 #include <obs-data.h>
+#include <util/bmem.h>
+#include <util/platform.h>
+
+#include <jansson.h>
 
 #include <filesystem>
 #include <memory>
@@ -8,9 +12,24 @@
 #include <string>
 
 namespace scene_collection {
-inline std::optional<std::string> readName(const char *)
+inline std::optional<std::string> readName(const char *file)
 {
-	return std::nullopt;
+	// Match both libobs loaders, including BOM handling and duplicate rejection.
+	// A prefix match would hide corrupt tails and prevent .bak recovery.
+	std::unique_ptr<char, decltype(&bfree)> text(os_quick_read_utf8_file(file), bfree);
+	if (!text) {
+		return std::nullopt;
+	}
+
+	std::unique_ptr<json_t, decltype(&json_decref)> root(json_loads(text.get(), JSON_REJECT_DUPLICATES, nullptr),
+							     json_decref);
+	if (!root) {
+		return std::nullopt;
+	}
+
+	// Valid arrays and absent or non-string names use the filename stem.
+	const char *name = json_string_value(json_object_get(root.get(), "name"));
+	return name ? name : "";
 }
 
 inline std::string displayName(const std::filesystem::path &path)

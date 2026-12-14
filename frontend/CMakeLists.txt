@@ -11,6 +11,7 @@ endif()
 
 find_package(FFmpeg 8.0 REQUIRED COMPONENTS avcodec avutil avformat)
 find_package(CURL REQUIRED)
+find_package(jansson REQUIRED)
 
 if(NOT TARGET OBS::json11)
   add_subdirectory("${CMAKE_SOURCE_DIR}/deps/json11" json11)
@@ -71,6 +72,7 @@ target_link_libraries(
     FFmpeg::avcodec
     FFmpeg::avutil
     FFmpeg::avformat
+    jansson::jansson
     OBS::libobs
     OBS::frontend-api
     OBS::json11

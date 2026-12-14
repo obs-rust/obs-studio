@@ -210,6 +210,7 @@
 #include <importer/OBSImporter.hpp>
 #include <utility/missing-files-list.h>
 #include <utility/missing-source-types.h>
+#include <utility/scene-collection-name.hpp>
 
 #include <filesystem>
 #include <vector>
