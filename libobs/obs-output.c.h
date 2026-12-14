@@ -551,25 +551,6 @@ static inline void start_video_encoders(struct obs_output *output, encoded_callb
 	}
 }
 
-static inline void start_raw_audio(obs_output_t *output)
-{
-	if (output->info.raw_audio2) {
-		for (int idx = 0; idx < MAX_AUDIO_MIXES; idx++) {
-			if (obs_output_raw_audio_mix_on(output->mixer_mask, (size_t)idx)) {
-				audio_output_connect(output->audio, (size_t)idx, get_audio_conversion(output),
-						     default_raw_audio_callback, output);
-			}
-		}
-	} else if (output->info.raw_audio) {
-		audio_output_connect(output->audio, get_first_mixer(output), get_audio_conversion(output),
-				     default_raw_audio_callback, output);
-	}
-
-	if (output->info.raw_audio_monitoring && obs->audio.monitoring_mix) {
-		monitoring_mix_output_connect(obs->audio.monitoring_mix, raw_audio_monitoring_callback, output);
-	}
-}
-
 static void hook_data_capture(struct obs_output *output)
 {
 	encoded_callback_t encoded_callback;
@@ -660,23 +641,6 @@ static inline void stop_video_encoders(obs_output_t *output, encoded_callback_t 
 		obs_encoder_t *video = output->video_encoders[i];
 		if (video)
 			obs_encoder_stop(video, encoded_callback, output);
-	}
-}
-
-static inline void stop_raw_audio(obs_output_t *output)
-{
-	if (output->info.raw_audio2) {
-		for (int idx = 0; idx < MAX_AUDIO_MIXES; idx++) {
-			if (obs_output_raw_audio_mix_on(output->mixer_mask, (size_t)idx)) {
-				audio_output_disconnect(output->audio, (size_t)idx, default_raw_audio_callback, output);
-			}
-		}
-	} else if (output->info.raw_audio) {
-		audio_output_disconnect(output->audio, get_first_mixer(output), default_raw_audio_callback, output);
-	}
-
-	if (output->info.raw_audio_monitoring && obs->audio.monitoring_mix) {
-		monitoring_mix_output_disconnect(obs->audio.monitoring_mix, raw_audio_monitoring_callback, output);
 	}
 }
 
