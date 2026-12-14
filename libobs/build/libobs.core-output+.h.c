@@ -83,6 +83,7 @@
 #include "libobs/obs-output-create-fields.c.h"
 #include "libobs/obs-output-destroy-fields.c.h"
 #include "libobs/obs-output-dup-last-error-fields.c.h"
+#include "libobs/obs-output-encoded-callback.c.h"
 #include "libobs/obs-output-encoder-getters-fields.c.h"
 #include "libobs/obs-output-encoder-setters-fields.c.h"
 #include "libobs/obs-output-end-data-capture-fields.c.h"
