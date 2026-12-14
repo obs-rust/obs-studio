@@ -158,6 +158,7 @@ class GateJobs(unittest.TestCase):
         win = "Build 🧱 / Tier 2 Link Check 🔗 (win-x64)"
         mac = "Build 🧱 / Tier 2 Link Check 🔗 (mac-arm64)"
         wine = "Build 🧱 / Rust Tier 2 (windows, wine)"
+        combined = "Build 🧱 / Rust Tier 2 (windows, link + wine)"
         for path, link, run in (("docs/features.md", False, False), ("ci/tier2_front_cache.py", True, False),
                                 ("ci/tier2_wine.py", False, True), ("libobs/obs.c.h", True, True)):
             for event in ("merge_group", "pull_request"):
@@ -168,11 +169,15 @@ class GateJobs(unittest.TestCase):
                             gate_jobs.pr_expected_jobs(selected, [path], {}))
                     self.assertEqual(mac in jobs, link)
                     self.assertEqual(win in jobs, link and not (queue and run))
-                    self.assertEqual(wine in jobs, run)
-                    if queue and link and run:
-                        records = [job(n, "success") for n in jobs - {wine}]
-                        empty = dict(job(wine, "success"), runner_name="", runner_id=0, steps=[])
-                        self.assertEqual(blocking([*records, empty], expected=jobs), [wine])
+                    overlap = queue and link and run
+                    self.assertEqual(wine in jobs, run and not overlap)
+                    self.assertEqual(combined in jobs, overlap)
+                    if overlap:
+                        records = [job(n, "success") for n in jobs - {combined}]
+                        # A missing cmocka_link output would run ordinary Wine.
+                        self.assertEqual(blocking([*records, job(wine, "success")], expected=jobs), [combined])
+                        empty = dict(job(combined, "success"), runner_name="", runner_id=0, steps=[])
+                        self.assertEqual(blocking([*records, empty], expected=jobs), [combined])
 
     def test_queue_manifest_requires_each_selected_leg_despite_proofs(self):
         from ci_scope import scope
@@ -183,7 +188,7 @@ class GateJobs(unittest.TestCase):
             "Build 🧱 / Cross Compile 🧰 (mac-arm64,win-x64)",
             "Build 🧱 / macOS Rust Artifacts 🐧",
             "Build 🧱 / Rust Tests 🦀 (windows, wine)",
-            "Build 🧱 / Rust Tier 2 (windows, wine)",
+            "Build 🧱 / Rust Tier 2 (windows, link + wine)",
             "Build 🧱 / Windows Link Check 🔗 (x86_64-pc-windows-msvc)",
             "Build 🧱 / Rust Tier 2 Linux 🐧 (tests OFF, all)",
             "Build 🧱 / Rust Tier 2 Linux 🐧 (tests ON, all)",

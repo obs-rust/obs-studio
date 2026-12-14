@@ -35,7 +35,9 @@ class WorkflowTest(unittest.TestCase):
                          condition("rust-tier2-windows-wine"))
         queue = "github.event_name == 'merge_group' && needs.check-event.outputs."
         self.assertIn("exclude: ${{ fromJSON(" + queue + """windows == 'true' && '[{"alias":"win-x64"}]' || '[]') }}""", link)
-        self.assertIn("--all-tests ${{ " + queue + "cmocka_link == 'true' && '--include-link-checks' || '' }}", wine)
+        guard = queue + "cmocka_link == 'true'"
+        self.assertIn("name: Rust Tier 2 (windows, ${{ " + guard + " && 'link + wine' || 'wine' }})", wine)
+        self.assertIn("--all-tests ${{ " + guard + " && '--include-link-checks' || '' }}", wine)
         self.assertLess(wine.index("--include-link-checks"), wine.index("run: uv run --no-project ci/tier2_wine.py"))
         self.assertNotIn("continue-on-error", wine)
 
