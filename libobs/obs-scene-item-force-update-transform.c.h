@@ -1,7 +1,7 @@
 #include "libobs/build/libobs.pch.h"
 
-/* The helper stays in the same core-source translation unit. */
-static void update_item_transform(struct obs_scene_item *item, bool update_tex);
+/* The helper is obs-scene-item-transform-update.c.h's now: obs-scene.c.h
+ * moved it out, so this group's own C unit provides it. */
 
 void obs_sceneitem_force_update_transform(obs_sceneitem_t *item)
 {

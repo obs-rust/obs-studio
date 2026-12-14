@@ -228,6 +228,10 @@
 
 #include "obs-scene-item-transform.h"
 
+/* obs-scene-item-transform-update.c */
+
+#include "obs-scene-item-transform-update.h"
+
 /* obs-scene-render-plan.c */
 
 #include "obs-scene-render-plan.h"

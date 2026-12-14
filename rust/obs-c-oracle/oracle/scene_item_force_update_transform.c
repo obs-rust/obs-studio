@@ -1,13 +1,21 @@
 /* The verbatim extracted obs_sceneitem_force_update_transform() and the real
- * production adapter, over real headers. The scene's static
- * update_item_transform() is a recording stand-in shared by both: each call
- * logs the flag, defer count and update_tex it saw, and may mark the item
- * dirty again (as a signal handler can). Items are complete native structs
- * inside a per-probe owner, so parallel probes share no state. */
+ * production adapter, over real headers. The scene's update_item_transform()
+ * is a recording stand-in shared by both: each call logs the flag, defer
+ * count and update_tex it saw, and may mark the item dirty again (as a signal
+ * handler can). It has its own name because the precompiled header declares
+ * the real update_item_transform() since obs-scene.c.h moved it out
+ * (obs-scene-item-transform-update.c.h); the macro below renames this file's
+ * own uses, the definition and the extracted call. Items are complete native
+ * structs inside a per-probe owner, so parallel probes share no state. */
 #include <stdlib.h>
 #include <string.h>
 #define obs_sceneitem_force_update_transform oracle_obs_sceneitem_force_update_transform
 #include "libobs/build/libobs.pch.h"
+#define update_item_transform oracle_force_update_item_transform
+
+/* The recording stand-in, declared before the extracted adapter calls it;
+ * the macro above gives it its own name. */
+static void update_item_transform(struct obs_scene_item *item, bool update_tex);
 #include "scene-item-force-update-transform.inc"
 #undef obs_sceneitem_force_update_transform
 #include "scene_item_force_update_transform_fields.inc"
