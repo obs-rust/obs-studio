@@ -79,9 +79,13 @@ static bool tp_native_p010(gs_device_t *device, gs_texture_t **tex_y, gs_texture
 #undef obs_stagesurface_height_field
 #undef obs_stagesurface_format_field
 
+void oracle_texrender_device_texture_destroy(gs_texture_t *texture);
+
+#define gs_texture_destroy oracle_texrender_device_texture_destroy
 #define gs_texture_create oracle_gs_texture_create
 #include "texture-planar-creators.inc"
 #undef gs_texture_create
+#undef gs_texture_destroy
 #undef gs_get_context
 
 bool oracle_gs_texture_create_nv12(gs_texture_t **tex_y, gs_texture_t **tex_uv, uint32_t width, uint32_t height,

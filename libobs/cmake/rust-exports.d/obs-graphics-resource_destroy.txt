@@ -1,0 +1,5 @@
+gs_texture_destroy
+gs_voltexture_destroy
+gs_stagesurface_destroy
+gs_zstencil_destroy
+gs_swapchain_destroy

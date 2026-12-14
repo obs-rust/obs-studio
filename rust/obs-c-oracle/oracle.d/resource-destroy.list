@@ -1,0 +1,1 @@
+resource-destroy.inc|libobs/graphics/graphics-resource-destroy.c.h|#include "libobs/build/libobs-graphics.pch.h"
