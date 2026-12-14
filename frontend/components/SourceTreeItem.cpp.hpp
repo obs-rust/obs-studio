@@ -185,73 +185,12 @@ void SourceTreeItem::ReconnectSignals()
 
 	/* --------------------------------------------------------- */
 
-	auto removeItem = [](void *handler_data, calldata_t *cd) {
-		SourceTreeItem *this_ = static_cast<SourceTreeItem *>(handler_data);
-		OBSSceneItem curItem = (obs_sceneitem_t *)calldata_ptr(cd, "item");
-		OBSScene curScene = (obs_scene_t *)calldata_ptr(cd, "scene");
-
-		if (curItem == this_->sceneitem) {
-			QMetaObject::invokeMethod(this_->tree, &SourceTree::Remove, curItem, curScene);
-			curItem = nullptr;
-		}
-		if (!curItem) {
-			QMetaObject::invokeMethod(this_, &SourceTreeItem::Clear);
-		}
-	};
-
-	auto itemVisible = [](void *handler_data, calldata_t *cd) {
-		SourceTreeItem *this_ = static_cast<SourceTreeItem *>(handler_data);
-		obs_sceneitem_t *curItem = (obs_sceneitem_t *)calldata_ptr(cd, "item");
-		bool visible = calldata_bool(cd, "visible");
-
-		if (curItem == this_->sceneitem) {
-			QMetaObject::invokeMethod(this_, &SourceTreeItem::VisibilityChanged, visible);
-		}
-	};
-
-	auto itemLocked = [](void *handler_data, calldata_t *cd) {
-		SourceTreeItem *this_ = static_cast<SourceTreeItem *>(handler_data);
-		obs_sceneitem_t *curItem = (obs_sceneitem_t *)calldata_ptr(cd, "item");
-		bool locked = calldata_bool(cd, "locked");
-
-		if (curItem == this_->sceneitem) {
-			QMetaObject::invokeMethod(this_, &SourceTreeItem::LockedChanged, locked);
-		}
-	};
-
-	auto itemSelect = [](void *handler_data, calldata_t *cd) {
-		SourceTreeItem *this_ = static_cast<SourceTreeItem *>(handler_data);
-		obs_sceneitem_t *curItem = (obs_sceneitem_t *)calldata_ptr(cd, "item");
-
-		if (curItem == this_->sceneitem) {
-			QMetaObject::invokeMethod(this_, &SourceTreeItem::Select);
-		}
-	};
-
-	auto itemDeselect = [](void *handler_data, calldata_t *cd) {
-		SourceTreeItem *this_ = static_cast<SourceTreeItem *>(handler_data);
-		obs_sceneitem_t *curItem = (obs_sceneitem_t *)calldata_ptr(cd, "item");
-
-		if (curItem == this_->sceneitem) {
-			QMetaObject::invokeMethod(this_, &SourceTreeItem::Deselect);
-		}
-	};
-
 	auto reorderGroup = [](void *handler_data, calldata_t *) {
 		SourceTreeItem *this_ = static_cast<SourceTreeItem *>(handler_data);
 		QMetaObject::invokeMethod(this_->tree, &SourceTree::ReorderItems);
 	};
 
-	obs_scene_t *scene = obs_sceneitem_get_scene(sceneitem);
-	obs_source_t *sceneSource = obs_scene_get_source(scene);
-	signal_handler_t *signal = obs_source_get_signal_handler(sceneSource);
-
-	sigs.emplace_back(signal, "remove", removeItem, this);
-	sigs.emplace_back(signal, "item_remove", removeItem, this);
-	sigs.emplace_back(signal, "item_visible", itemVisible, this);
-	sigs.emplace_back(signal, "item_locked", itemLocked, this);
-	sigs.emplace_back(signal, "item_select", itemSelect, this);
-	sigs.emplace_back(signal, "item_deselect", itemDeselect, this);
+	signal_handler_t *signal;
 
 	if (obs_sceneitem_is_group(sceneitem)) {
 		obs_source_t *source = obs_sceneitem_get_source(sceneitem);
@@ -264,9 +203,10 @@ void SourceTreeItem::ReconnectSignals()
 
 	auto removeSource = [](void *handler_data, calldata_t *) {
 		SourceTreeItem *this_ = static_cast<SourceTreeItem *>(handler_data);
-		this_->DisconnectSignals();
-		this_->sceneitem = nullptr;
-		QMetaObject::invokeMethod(this_->tree, &SourceTree::RefreshItems);
+		QMetaObject::invokeMethod(this_, [this_] {
+			this_->Clear();
+			this_->tree->RefreshItems();
+		});
 	};
 
 	obs_source_t *source = obs_sceneitem_get_source(sceneitem);
@@ -552,14 +492,4 @@ void SourceTreeItem::ExpandClicked(bool checked)
 	} else {
 		tree->GetStm()->CollapseGroup(sceneitem);
 	}
-}
-
-void SourceTreeItem::Select()
-{
-	tree->SelectItem(sceneitem, true);
-}
-
-void SourceTreeItem::Deselect()
-{
-	tree->SelectItem(sceneitem, false);
 }

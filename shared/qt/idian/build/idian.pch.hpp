@@ -29,6 +29,7 @@
 
 /* components/RowInfo.cpp */
 #include <Idian/RowInfo.hpp>
+#include <Idian/TintedPixmap.hpp>
 #include <Idian/Utils.hpp>
 
 #include <QLabel>

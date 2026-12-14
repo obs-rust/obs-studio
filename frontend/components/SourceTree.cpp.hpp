@@ -69,6 +69,10 @@ void SourceTree::UpdateWidget(const QModelIndex &idx, obs_sceneitem_t *item)
 void SourceTree::UpdateWidgets(bool force)
 {
 	SourceTreeModel *stm = GetStm();
+	// A drop or group operation can change an item's parent scene after Qt moves complete.
+	if (force) {
+		stm->SyncRoutes();
+	}
 
 	for (int i = 0; i < stm->items.size(); i++) {
 		obs_sceneitem_t *item = stm->items[i];
@@ -85,15 +89,8 @@ void SourceTree::UpdateWidgets(bool force)
 void SourceTree::SelectItem(obs_sceneitem_t *sceneitem, bool select)
 {
 	SourceTreeModel *stm = GetStm();
-	int i = 0;
-
-	for (; i < stm->items.count(); i++) {
-		if (stm->items[i] == sceneitem) {
-			break;
-		}
-	}
-
-	if (i == stm->items.count()) {
+	const int i = stm->routes.row(sceneitem);
+	if (i < 0) {
 		return;
 	}
 

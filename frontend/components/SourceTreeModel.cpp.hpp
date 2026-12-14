@@ -71,13 +71,7 @@ void SourceTreeModel::SceneChanged()
 	UpdateGroupState(false);
 	st->ResetWidgets();
 
-	for (int i = 0; i < items.count(); i++) {
-		bool select = obs_sceneitem_selected(items[i]);
-		QModelIndex index = createIndex(i, 0);
-
-		st->selectionModel()->select(index,
-					     select ? QItemSelectionModel::Select : QItemSelectionModel::Deselect);
-	}
+	restoreSourceSelection(*st->selectionModel(), [this](int row) { return obs_sceneitem_selected(items[row]); });
 }
 
 /* moves a scene item index (blame linux distros for using older Qt builds) */
@@ -181,14 +175,7 @@ void SourceTreeModel::Add(obs_sceneitem_t *item)
 
 void SourceTreeModel::Remove(obs_sceneitem_t *item)
 {
-	int idx = -1;
-	for (int i = 0; i < items.count(); i++) {
-		if (items[i] == item) {
-			idx = i;
-			break;
-		}
-	}
-
+	const int idx = routes.row(item);
 	if (idx == -1) {
 		return;
 	}
@@ -231,8 +218,91 @@ OBSSceneItem SourceTreeModel::Get(int idx)
 	return items[idx];
 }
 
+void SourceTreeModel::SyncRoutes()
+{
+	routes.reset(items, obs_sceneitem_get_scene, [this](obs_scene_t *scene) {
+		auto connections = std::make_shared<SceneConnections>();
+		connections->model = this;
+		connections->scene = scene;
+		auto *handler = obs_source_get_signal_handler(obs_scene_get_source(scene));
+		auto &sigs = connections->connections;
+		sigs.emplace_back(handler, "remove", SceneSignal<Event::SceneRemoved>, connections.get());
+		sigs.emplace_back(handler, "item_remove", SceneSignal<Event::Removed>, connections.get());
+		sigs.emplace_back(handler, "item_visible", SceneSignal<Event::Visible>, connections.get());
+		sigs.emplace_back(handler, "item_locked", SceneSignal<Event::Locked>, connections.get());
+		sigs.emplace_back(handler, "item_select", SceneSignal<Event::Selected>, connections.get());
+		sigs.emplace_back(handler, "item_deselect", SceneSignal<Event::Deselected>, connections.get());
+		return connections;
+	});
+}
+
+template<SourceTreeModel::Event event> void SourceTreeModel::SceneSignal(void *data, calldata_t *cd)
+{
+	auto *context = static_cast<SceneConnections *>(data);
+	auto *model = context->model;
+	OBSScene scene = context->scene;
+	OBSSceneItem item = nullptr;
+	if constexpr (event != Event::SceneRemoved) {
+		item = static_cast<obs_sceneitem_t *>(calldata_ptr(cd, "item"));
+	}
+	bool value = false;
+	if constexpr (event == Event::Visible) {
+		value = calldata_bool(cd, "visible");
+	}
+	if constexpr (event == Event::Locked) {
+		value = calldata_bool(cd, "locked");
+	}
+
+	// OBS may signal from another thread. Keep the payload alive and resolve
+	// the current row only on the model thread, after any moves or resets.
+	QMetaObject::invokeMethod(model, [model, scene, item, value] { model->Deliver(event, scene, item, value); });
+}
+
+void SourceTreeModel::Deliver(Event event, OBSScene scene, OBSSceneItem item, bool value)
+{
+	if (event == Event::SceneRemoved) {
+		for (int i = 0; i < items.size(); ++i) {
+			if (obs_sceneitem_get_scene(items[i]) == scene) {
+				if (auto *widget = st->GetItemWidget(i)) {
+					widget->Clear();
+				}
+			}
+		}
+		routes.unsubscribe(scene);
+		return;
+	}
+	routes.dispatch(scene, item, [&](int row) {
+		auto *widget = st->GetItemWidget(row);
+		if (!widget || widget->sceneitem != static_cast<obs_sceneitem_t *>(item)) {
+			return;
+		}
+		switch (event) {
+		case Event::Removed:
+			widget->Clear();
+			st->Remove(item, scene);
+			break;
+		case Event::Visible:
+			widget->VisibilityChanged(value);
+			break;
+		case Event::Locked:
+			widget->LockedChanged(value);
+			break;
+		case Event::Selected:
+		case Event::Deselected:
+			st->SelectItem(item, event == Event::Selected);
+			break;
+		case Event::SceneRemoved:
+			break;
+		}
+	});
+}
+
 SourceTreeModel::SourceTreeModel(SourceTree *st_) : QAbstractListModel(st_), st(st_)
 {
+	connect(this, &QAbstractItemModel::modelReset, this, &SourceTreeModel::SyncRoutes);
+	connect(this, &QAbstractItemModel::rowsInserted, this, &SourceTreeModel::SyncRoutes);
+	connect(this, &QAbstractItemModel::rowsRemoved, this, &SourceTreeModel::SyncRoutes);
+	connect(this, &QAbstractItemModel::rowsMoved, this, &SourceTreeModel::SyncRoutes);
 	obs_frontend_add_event_callback(OBSFrontendEvent, this);
 }
 
