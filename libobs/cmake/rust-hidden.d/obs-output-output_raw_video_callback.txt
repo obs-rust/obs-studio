@@ -1,0 +1,5 @@
+# obs_output_raw_video_callback(): obs-output-raw-video-callback.c.h, the
+# frame a raw output receives from the video mix
+# (default_raw_video_callback(), #6734). Declared only in libobs sources,
+# not in a public header, so the shim stays hidden.
+obs_output_raw_video_callback
