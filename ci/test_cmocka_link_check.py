@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import subprocess
 import struct
 import tempfile
 import unittest
@@ -76,6 +77,39 @@ class ToolchainTest(unittest.TestCase):
 
 
 class BuildTest(unittest.TestCase):
+    def test_combined_windows_build_keeps_strict_inventory_and_wine(self):
+        targets = [{"name": "libobs-cross-shared", "type": "SHARED_LIBRARY"},
+                   {"name": "extra_rust", "type": "EXECUTABLE"},
+                   {"name": "plugin-cross", "type": "OBJECT_LIBRARY"},
+                   {"name": "libobs-cross", "type": "OBJECT_LIBRARY"}]
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(cmocka_link_check, "configured_targets", return_value=targets), \
+                mock.patch.object(subprocess, "run") as run:
+            work = Path(tmp)
+
+            def build(**options):
+                cmocka_link_check.build_targets("win-x64", work, 2, {}, **options)
+                return json.loads((work / "link-targets.json").read_text())
+
+            strict = build()
+            ordinary = build(all_tests=True)
+            self.assertEqual(ordinary, ["libobs-cross-shared", "cmocka-tests"])
+            self.assertFalse(run.call_args.kwargs["check"])
+            run.reset_mock()
+            combined = build(all_tests=True, include_link_checks=True)
+            self.assertEqual(combined, list(dict.fromkeys(strict + ordinary)))
+            self.assertEqual(combined, ["libobs-cross-shared", "extra_rust", "libobs-cross", "plugin-cross", "cmocka-tests"])
+            run.assert_called_once()
+            cmd = run.call_args.args[0]
+            self.assertEqual(cmd[cmd.index("--target") + 1:], [*combined, "--", "-k", "0"])
+            self.assertTrue(run.call_args.kwargs["check"])
+            run.side_effect = subprocess.CalledProcessError(1, cmd)
+            with self.assertRaises(subprocess.CalledProcessError):
+                build(all_tests=True, include_link_checks=True)
+            targets.pop()
+            with self.assertRaisesRegex(ValueError, "libobs-cross"):
+                build(all_tests=True, include_link_checks=True)
+
     def test_each_alias_builds_the_full_inventory_at_the_cpu_budget(self):
         inventory = ["libobs-cross-shared", "test_existing_rust", "test_new_steps_rust"]
         for alias in cmocka_link_check.TRIPLES:

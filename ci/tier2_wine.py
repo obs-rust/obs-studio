@@ -251,7 +251,6 @@ def main() -> int:
     args = parse_args()
     build = args.build.resolve()
     prefix = args.prefix.resolve()
-    env = start_wine(prefix, build, args.deps)
     tests = runnable_tests(build)
     if tests is None:
         return 1
@@ -260,6 +259,10 @@ def main() -> int:
     print(f"Tier 2 Wine: {len(selected)} tests, {len(held)} quarantined, {args.jobs} workers", flush=True)
     for name in sorted(held):
         print(f"  quarantined {name}: {QUARANTINE[name]}")
+    if not selected:
+        print("Tier 2 Wine: no runnable tests after quarantine", flush=True)
+        return 1
+    env = start_wine(prefix, build, args.deps)
     failed, flaky = run_all(selected, build, env, args)
     print(f"Tier 2 Wine: {len(selected) - len(failed)} passed ({len(flaky)} after retry), {len(failed)} failed, {len(held)} quarantined")
     wineserver(prefix, "-k")

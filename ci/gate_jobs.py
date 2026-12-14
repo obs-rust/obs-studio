@@ -174,10 +174,21 @@ def data_selected(files) -> bool:
     )) for path in files)
 
 
-def cmocka_jobs(selected: Scope) -> set[str]:
-    """Both alias jobs are required whenever the Tier 2 link lane is selected."""
-    return ({f"Build 🧱 / Tier 2 Link Check 🔗 ({alias})" for alias in ("win-x64", "mac-arm64")}
-            if getattr(selected, "cmocka_link", False) else set())
+COMBINED_WINDOWS_TIER2 = "Build 🧱 / Rust Tier 2 (windows, link + wine)"
+
+
+def cmocka_jobs(selected: Scope, *, queue: bool = True) -> set[str]:
+    """Only queue Wine builds include the standalone Windows inventory."""
+    link = getattr(selected, "cmocka_link", False)
+    combined = queue and selected.windows and link
+    jobs = set()
+    if link:
+        jobs.add("Build 🧱 / Tier 2 Link Check 🔗 (mac-arm64)")
+        if not combined:
+            jobs.add("Build 🧱 / Tier 2 Link Check 🔗 (win-x64)")
+    if selected.windows:
+        jobs.add(COMBINED_WINDOWS_TIER2 if combined else "Build 🧱 / Rust Tier 2 (windows, wine)")
+    return jobs
 
 
 def expected_jobs(selected: Scope, files: list[str] | tuple[str, ...] = ()) -> set[str]:
@@ -211,8 +222,6 @@ def expected_jobs(selected: Scope, files: list[str] | tuple[str, ...] = ()) -> s
         expected.add("Build 🧱 / macOS Rust Artifacts 🐧")
     if selected.windows:
         expected.add("Build 🧱 / Rust Tests 🦀 (windows, wine)")
-        # Windows Tier 2 also runs under Wine on Linux (#5844).
-        expected.add("Build 🧱 / Rust Tier 2 (windows, wine)")
     if any(path.endswith(".swift") for path in files):
         expected.add("Format 🔍 / swift-format")
     expected.update(("Validate Data 🕵️",) if data_selected(files) else ())
@@ -228,6 +237,8 @@ def pr_expected_jobs(selected: Scope, files: list[str], plan: dict) -> set[str]:
     selected = SimpleNamespace(**vars(selected))
     selected.cross_lint = False
     expected = expected_jobs(selected, files)
+    expected.discard(COMBINED_WINDOWS_TIER2)
+    expected.update(cmocka_jobs(selected, queue=False))
     cross_lint_jobs = {f"Build 🧱 / Rust Cross Lint 🦀 ({target})" for target in (
         "x86_64-pc-windows-msvc", "aarch64-apple-darwin", "release targets"
     )}

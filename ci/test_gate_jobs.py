@@ -153,17 +153,42 @@ class GateJobs(unittest.TestCase):
                         record.update(client_attested=True, proof_hit=True)
                         self.assertEqual(blocking([*rest, record], expected=expected), [missing])
 
+    def test_windows_tier2_overlap_only_replaces_the_queue_link(self):
+        from ci_scope import scope
+        win = "Build 🧱 / Tier 2 Link Check 🔗 (win-x64)"
+        mac = "Build 🧱 / Tier 2 Link Check 🔗 (mac-arm64)"
+        wine = "Build 🧱 / Rust Tier 2 (windows, wine)"
+        combined = "Build 🧱 / Rust Tier 2 (windows, link + wine)"
+        for path, link, run in (("docs/features.md", False, False), ("ci/tier2_front_cache.py", True, False),
+                                ("ci/tier2_wine.py", False, True), ("libobs/obs.c.h", True, True)):
+            for event in ("merge_group", "pull_request"):
+                with self.subTest(path=path, event=event):
+                    selected = scope([path], event=event)
+                    queue = event == "merge_group"
+                    jobs = (gate_jobs.expected_jobs(selected, [path]) if queue else
+                            gate_jobs.pr_expected_jobs(selected, [path], {}))
+                    self.assertEqual(mac in jobs, link)
+                    self.assertEqual(win in jobs, link and not (queue and run))
+                    overlap = queue and link and run
+                    self.assertEqual(wine in jobs, run and not overlap)
+                    self.assertEqual(combined in jobs, overlap)
+                    if overlap:
+                        records = [job(n, "success") for n in jobs - {combined}]
+                        # A missing cmocka_link output would run ordinary Wine.
+                        self.assertEqual(blocking([*records, job(wine, "success")], expected=jobs), [combined])
+                        empty = dict(job(combined, "success"), runner_name="", runner_id=0, steps=[])
+                        self.assertEqual(blocking([*records, empty], expected=jobs), [combined])
+
     def test_queue_manifest_requires_each_selected_leg_despite_proofs(self):
         from ci_scope import scope
         selected = scope(["libobs/obs.c.h", ".github/workflows/build-project.yaml"], event="merge_group")
         expected = gate_jobs.expected_jobs(selected)
         required = {
-            "Build 🧱 / Tier 2 Link Check 🔗 (win-x64)",
             "Build 🧱 / Tier 2 Link Check 🔗 (mac-arm64)",
             "Build 🧱 / Cross Compile 🧰 (mac-arm64,win-x64)",
             "Build 🧱 / macOS Rust Artifacts 🐧",
             "Build 🧱 / Rust Tests 🦀 (windows, wine)",
-            "Build 🧱 / Rust Tier 2 (windows, wine)",
+            "Build 🧱 / Rust Tier 2 (windows, link + wine)",
             "Build 🧱 / Windows Link Check 🔗 (x86_64-pc-windows-msvc)",
             "Build 🧱 / Rust Tier 2 Linux 🐧 (tests OFF, all)",
             "Build 🧱 / Rust Tier 2 Linux 🐧 (tests ON, all)",
