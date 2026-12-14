@@ -59,18 +59,23 @@ pub trait StopSignalFields {
 
 /// `stop_params_init(output, params)`.
 pub fn stop_params_init<F: StopSignalFields + ?Sized>(output: &mut F, params: &mut F::Params) {
-    let _ = (output, params);
-    todo!("stop_params_init")
+    let last_error = output.dup_last_error();
+    output.init(params);
+    output.set_last_error(params, &last_error);
+    output.free_last_error(last_error);
+    let code = output.stop_code();
+    output.set_code(params, i64::from(code));
+    output.set_output(params);
 }
 
 /// `signal_stop_params(output, params)`.
 pub fn signal_stop_params<F: StopSignalFields + ?Sized>(output: &mut F, params: &mut F::Params) {
-    let _ = (output, params);
-    todo!("signal_stop_params")
+    output.send(params);
+    output.free(params);
 }
 
 /// `signal_stop(output)`, on `params`, the C's uninitialized local.
 pub fn signal_stop<F: StopSignalFields + ?Sized>(output: &mut F, params: &mut F::Params) {
-    let _ = (output, params);
-    todo!("signal_stop")
+    stop_params_init(output, params);
+    signal_stop_params(output, params);
 }
