@@ -232,7 +232,7 @@ static struct obs_audio_data *noise_gate_filter_audio(void *data, struct obs_aud
 			const float *ch0 = adata[0] + base;
 			for (uint32_t k = 0; k < chunk; ++k)
 				peak[k] = fabsf(ch0[k]);
-			for (size_t j = 1; j < channels; ++j) {
+			for (size_t j = 1; j < channels; j++) {
 				const float *chj = adata[j] + base;
 				for (uint32_t k = 0; k < chunk; ++k)
 					peak[k] = noise_gate_maxf(peak[k], fabsf(chj[k]));
@@ -288,7 +288,7 @@ static struct obs_audio_data *noise_gate_filter_audio(void *data, struct obs_aud
 		for (uint32_t k = 0; k < chunk; ++k) {
 			const size_t i = (size_t)(base + k);
 			float cur_level = fabsf(adata[0][i]);
-			for (size_t j = 1; j < channels; ++j)
+			for (size_t j = 1; j < channels; j++)
 				cur_level = fmaxf(cur_level, fabsf(adata[j][i]));
 
 			if (cur_level > open_threshold && !is_open)
