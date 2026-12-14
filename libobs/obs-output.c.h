@@ -533,24 +533,6 @@ bool obs_output_interleave_add_caption(obs_output_t *output, struct encoder_pack
 _Static_assert(OBS_OUTPUT_RAW_AUDIO_FLAG_VIDEO == OBS_OUTPUT_VIDEO, "OBS_OUTPUT_VIDEO");
 _Static_assert(OBS_OUTPUT_RAW_AUDIO_FRAMES == AUDIO_OUTPUT_FRAMES, "AUDIO_OUTPUT_FRAMES");
 
-static inline void start_audio_encoders(struct obs_output *output, encoded_callback_t encoded_callback)
-{
-	for (size_t i = 0; i < MAX_OUTPUT_AUDIO_ENCODERS; i++) {
-		if (output->audio_encoders[i]) {
-			obs_encoder_start(output->audio_encoders[i], encoded_callback, output);
-		}
-	}
-}
-
-static inline void start_video_encoders(struct obs_output *output, encoded_callback_t encoded_callback)
-{
-	for (size_t i = 0; i < MAX_OUTPUT_VIDEO_ENCODERS; i++) {
-		if (output->video_encoders[i]) {
-			obs_encoder_start(output->video_encoders[i], encoded_callback, output);
-		}
-	}
-}
-
 static void hook_data_capture(struct obs_output *output)
 {
 	encoded_callback_t encoded_callback;
@@ -624,24 +606,6 @@ static inline void signal_stop(struct obs_output *output)
 	struct calldata params;
 	stop_params_init(output, &params);
 	signal_stop_params(output, &params);
-}
-
-static inline void stop_audio_encoders(obs_output_t *output, encoded_callback_t encoded_callback)
-{
-	for (size_t i = 0; i < MAX_OUTPUT_AUDIO_ENCODERS; i++) {
-		obs_encoder_t *audio = output->audio_encoders[i];
-		if (audio)
-			obs_encoder_stop(audio, encoded_callback, output);
-	}
-}
-
-static inline void stop_video_encoders(obs_output_t *output, encoded_callback_t encoded_callback)
-{
-	for (size_t i = 0; i < MAX_OUTPUT_VIDEO_ENCODERS; i++) {
-		obs_encoder_t *video = output->video_encoders[i];
-		if (video)
-			obs_encoder_stop(video, encoded_callback, output);
-	}
 }
 
 static void *end_data_capture_thread(void *data)
