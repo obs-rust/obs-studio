@@ -266,6 +266,25 @@ class StaleBuildTest(unittest.TestCase):
         self.reset("rustc 1.98.1")
         self.assertEqual((self.tmp / "rust-ON.rustc").read_text().strip(), "rustc 1.98.1")
 
+    def test_targeted_build_keeps_verification_probes_and_repeat_filter(self):
+        script = (TOOLS / "validate.sh").read_text()
+        flags = script.split("# OBS_TIER2_STAGE:", 1)[0]
+        targets = script[script.index("  tier2_targets="):script.index("  uv run --script \"$SRC/rust/tools/linux-validate/drop_depless_objects.py")]
+        result = subprocess.run(
+            ["bash", "-c", flags + targets + '\n' + 'echo "$tests" "${tier2_targets[@]}"', "validate.sh",
+             "--targets", "one,two", "--only-tests", "^test_(one|two)$", "--repeat", "2"],
+            capture_output=True, text=True, check=True,
+        )
+        pattern, *built = result.stdout.split()
+        self.assertIn("decklink", built)
+        self.assertIn("obs-nvenc", built)
+        self.assertIn("obs-nvenc-c-reference", built)
+        self.assertIn("test_bitstream", built)
+        self.assertIn("one", built)
+        self.assertIn("two", built)
+        self.assertNotIn("cmocka-tests", built)
+        self.assertEqual(pattern, "^test_(one|two)$")
+
     def test_validate_supports_targeted_flags_and_run_passes_keep_configure(self):
         validate = (ROOT / "rust/tools/linux-validate/validate.sh").read_text()
         run_py = (ROOT / "rust/tools/linux-validate/run.py").read_text()
