@@ -1,0 +1,5 @@
+# obs_output_raw_audio_monitoring_callback():
+# obs-output-raw-audio-monitoring-callback.c.h, the monitoring mix's audio a
+# raw output receives (raw_audio_monitoring_callback(), #6792). Declared
+# only in libobs sources, not in a public header, so the shim stays hidden.
+obs_output_raw_audio_monitoring_callback
