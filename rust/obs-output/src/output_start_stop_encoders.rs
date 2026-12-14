@@ -100,14 +100,20 @@ pub fn stop_video_encoders<F: StartStopEncodersFields + ?Sized>(
     each(output, Track::Video, encoded_callback, false);
 }
 
-/// The loop all four share (RED stub, #6821).
-#[allow(clippy::todo)]
+/// The loop all four share: each filled slot in index order.
 fn each<F: StartStopEncodersFields + ?Sized>(
     output: &mut F,
     track: Track,
     encoded_callback: F::Callback,
     start: bool,
 ) {
-    let _ = (output, track, encoded_callback, start);
-    todo!("#6821: port the encoder start/stop loops")
+    for idx in 0..track.slots() {
+        if output.has_encoder(track, idx) {
+            if start {
+                output.start(track, idx, encoded_callback);
+            } else {
+                output.stop(track, idx, encoded_callback);
+            }
+        }
+    }
 }
