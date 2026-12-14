@@ -6,7 +6,7 @@
 #include <cmocka.h>
 
 static unsigned queries, subscriptions, releases, redirects, unredirects, events, discards;
-static xcb_window_t released;
+static xcb_window_t released, unredirected;
 
 const char *obs_module_text(const char *key)
 {
@@ -33,9 +33,9 @@ static void select_events(xcb_window_t win, const uint32_t *mask)
 
 #define xcb_get_window_attributes(conn, win) ((void)(conn), (xcb_get_window_attributes_cookie_t){win})
 #define xcb_get_window_attributes_reply(conn, cookie, err) attributes(cookie)
-#define xcb_change_window_attributes(conn, win, key, vals) select_events(win, vals)
+#define xcb_change_window_attributes(conn, win, key, vals) ((void)(conn), select_events(win, vals))
 #define xcb_composite_redirect_window(conn, win, mode) redirects++
-#define xcb_composite_unredirect_window(conn, win, mode) unredirects++
+#define xcb_composite_unredirect_window(conn, win, mode) (unredirected = (win), unredirects++)
 #define xcomp_presence_event(state, event) (events++, xcomp_presence_event(state, event))
 #define xcb_discard_reply(conn, sequence) discards++
 #define obs_enter_graphics() ((void)0)
@@ -89,11 +89,17 @@ static void reconfigure(void **state)
 	bool stale = source->window_changed || !source->presence.viewable;
 	assert_true(peer.window_changed);
 	assert_int_equal(releases, 0);
+	assert_int_equal(unredirects, 0);
 	watcher_unregister(NULL, &peer);
 	xcb_window_t first_release = released;
+	assert_int_equal(unredirected, 1);
 	notify(2, XCB_CONFIGURE_NOTIFY);
 	assert_true(source->window_changed);
 	xcompcap_destroy(source);
+	unsigned before = events;
+	notify(1, XCB_CONFIGURE_NOTIFY);
+	notify(2, XCB_CONFIGURE_NOTIFY);
+	assert_int_equal(events, before);
 
 	print_message("registrations=%zu queries=%u configure=%u old_events=%u subscriptions=%u remaining=%zu\n",
 		      registrations, reload_queries, reload_events, old_events, subscriptions, watcher_registry.num);
@@ -111,25 +117,29 @@ static void reconfigure(void **state)
 	assert_int_equal(redirects, 2);
 	assert_int_equal(releases, 2);
 	assert_int_equal(unredirects, 2);
+	assert_int_equal(unredirected, 2);
 	assert_int_equal(discards, 1);
 	assert_int_equal(remaining, 0);
-	notify(2, XCB_CONFIGURE_NOTIFY);
 }
 
 static void lost_window(void **state)
 {
 	(void)state;
 	struct xcompcap source = {.win = 1};
+	unsigned before = unredirects;
 	watcher_register(NULL, &source);
 	source.win = 3;
 	watcher_register(NULL, &source);
 	assert_int_equal(watcher_registry.num, 0);
 	assert_int_equal(released, 1);
+	assert_int_equal(unredirects, before + 1);
+	assert_int_equal(unredirected, 1);
 	source.win = 2;
 	watcher_register(NULL, &source);
 	notify(2, XCB_DESTROY_NOTIFY);
 	assert_true(source.window_changed);
 	assert_int_equal(watcher_registry.num, 0);
+	assert_int_equal(unredirects, before + 1);
 	// A new window can reuse the same XID.
 	watcher_register(NULL, &source);
 	assert_int_equal(watcher_registry.num, 1);
@@ -138,6 +148,8 @@ static void lost_window(void **state)
 	assert_int_equal(watcher_registry.num, 0);
 	assert_int_equal(released, 2);
 	watcher_unregister(NULL, &source);
+	assert_int_equal(unredirects, before + 2);
+	assert_int_equal(unredirected, 2);
 	watcher_unload();
 }
 

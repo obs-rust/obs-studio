@@ -83,7 +83,7 @@ bool xcomp_window_exists(xcb_connection_t *xconn, xcb_window_t win)
 	xcb_get_window_attributes_cookie_t attr_cookie = xcb_get_window_attributes(xconn, win);
 	xcb_get_window_attributes_reply_t *attr = xcb_get_window_attributes_reply(xconn, attr_cookie, &err);
 
-	bool exists = err == NULL && attr->map_state == XCB_MAP_STATE_VIEWABLE;
+	bool exists = err == NULL && attr && attr->map_state == XCB_MAP_STATE_VIEWABLE;
 	free(err);
 	free(attr);
 	return exists;
@@ -416,63 +416,67 @@ struct reg_item {
 static DARRAY(struct reg_item) watcher_registry = {0};
 static pthread_mutex_t watcher_lock = PTHREAD_MUTEX_INITIALIZER;
 
-void watcher_register(xcb_connection_t *xconn, struct xcompcap *s);
-void watcher_register(xcb_connection_t *xconn, struct xcompcap *s)
+// The connection owns one event mask and Composite redirect per window.
+// All registry access, including event delivery, is serialized by watcher_lock.
+static bool watcher_in_use(xcb_window_t win)
+{
+	for (size_t i = 0; i < watcher_registry.num; i++)
+		if (watcher_registry.array[i].win == win)
+			return true;
+	return false;
+}
+
+static void watcher_remove(xcb_connection_t *xconn, size_t index)
+{
+	xcb_window_t win = watcher_registry.array[index].win;
+	da_erase(watcher_registry, index);
+	if (!watcher_in_use(win)) {
+		uint32_t vals[] = {0};
+		xcb_change_window_attributes(xconn, win, XCB_CW_EVENT_MASK, vals);
+		xcb_composite_unredirect_window(xconn, win, XCB_COMPOSITE_REDIRECT_AUTOMATIC);
+	}
+}
+
+static void watcher_register(xcb_connection_t *xconn, struct xcompcap *s)
 {
 	pthread_mutex_lock(&watcher_lock);
-
-	if (xcomp_window_exists(xconn, s->win)) {
-		// Subscribe to Events
-		uint32_t vals[1] = {StructureNotifyMask | ExposureMask | VisibilityChangeMask};
-		xcb_change_window_attributes(xconn, s->win, XCB_CW_EVENT_MASK, vals);
-		xcb_composite_redirect_window(xconn, s->win, XCB_COMPOSITE_REDIRECT_AUTOMATIC);
-
-		da_push_back(watcher_registry, (&(struct reg_item){s, s->win}));
+	// A settings update or a search already rebuilds the pixmap. Do not
+	// carry a queued rebuild from the previous window into the next tick.
+	s->window_changed = false;
+	for (size_t i = 0; i < watcher_registry.num; i++) {
+		struct reg_item *item = &watcher_registry.array[i];
+		if (item->src != s)
+			continue;
+		if (item->win == s->win)
+			goto done;
+		watcher_remove(xconn, i);
+		break;
 	}
 
+	if (!s->win)
+		goto done;
+	if (!watcher_in_use(s->win)) {
+		if (!xcomp_window_exists(xconn, s->win))
+			goto done;
+		uint32_t vals[] = {StructureNotifyMask | ExposureMask | VisibilityChangeMask};
+		xcb_change_window_attributes(xconn, s->win, XCB_CW_EVENT_MASK, vals);
+		xcb_composite_redirect_window(xconn, s->win, XCB_COMPOSITE_REDIRECT_AUTOMATIC);
+	}
+	da_push_back(watcher_registry, (&(struct reg_item){s, s->win}));
+
+done:
 	pthread_mutex_unlock(&watcher_lock);
 }
 
-void watcher_unregister(xcb_connection_t *xconn, struct xcompcap *s);
-void watcher_unregister(xcb_connection_t *xconn, struct xcompcap *s)
+static void watcher_unregister(xcb_connection_t *xconn, struct xcompcap *s)
 {
 	pthread_mutex_lock(&watcher_lock);
-	size_t idx = DARRAY_INVALID;
-	xcb_window_t win = 0;
 	for (size_t i = 0; i < watcher_registry.num; i++) {
-		struct reg_item *item =
-			(struct reg_item *)darray_item(sizeof(struct reg_item), &watcher_registry.da, i);
-
-		if (item->src == s) {
-			idx = i;
-			win = item->win;
+		if (watcher_registry.array[i].src == s) {
+			watcher_remove(xconn, i);
 			break;
 		}
 	}
-	if (idx == DARRAY_INVALID)
-		goto done;
-
-	da_erase(watcher_registry, idx);
-
-	// Check if there are still sources listening for the same window.
-	bool windowInUse = false;
-	for (size_t i = 0; i < watcher_registry.num; i++) {
-		struct reg_item *item =
-			(struct reg_item *)darray_item(sizeof(struct reg_item), &watcher_registry.da, i);
-
-		if (item->win == win) {
-			windowInUse = true;
-			break;
-		}
-	}
-
-	if (!windowInUse && xcomp_window_exists(xconn, s->win)) {
-		// Last source released, stop listening for events.
-		uint32_t vals[1] = {0};
-		xcb_change_window_attributes(xconn, win, XCB_CW_EVENT_MASK, vals);
-	}
-
-done:
 	pthread_mutex_unlock(&watcher_lock);
 }
 
@@ -515,13 +519,15 @@ void watcher_process(xcb_generic_event_t *ev)
 	};
 
 	if (win != 0) {
-		for (size_t i = 0; i < watcher_registry.num; i++) {
-			struct reg_item *item =
-				(struct reg_item *)darray_item(sizeof(struct reg_item), &watcher_registry.da, i);
+		for (size_t i = watcher_registry.num; i-- > 0;) {
+			struct reg_item *item = &watcher_registry.array[i];
 			if (item->win == win) {
 				if (changed)
 					item->src->window_changed = true;
 				xcomp_presence_event(&item->src->presence, presence);
+				// The server dropped the subscription. A reused XID needs a fresh one.
+				if (presence == XCOMP_PRESENCE_DESTROYED)
+					da_erase(watcher_registry, i);
 			}
 		}
 	}
@@ -731,7 +737,6 @@ static void xcompcap_video_tick(void *data, float seconds)
 		bool viewable = xcomp_window_exists(xcomp_conn, found);
 
 		if (xcomp_search_needs_rebuild(s->win, found, viewable, forced)) {
-			watcher_unregister(xcomp_conn, s);
 			s->win = found;
 
 			// Send a hooked signal if a new window has been found
