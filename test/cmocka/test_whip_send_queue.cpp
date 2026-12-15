@@ -372,8 +372,8 @@ static void test_bounded_packet_and_byte_overflow_drops_nonblocking(void **state
 			const WHIPSendEnqueueResult res = queue.Enqueue(&pkt, std::move(meta));
 			obs_encoder_packet_release(&pkt);
 
-			const WHIPSendEnqueueResult expected =
-				(i < 4) ? WHIPSendEnqueueResult::Enqueued : WHIPSendEnqueueResult::DroppedFull;
+			const WHIPSendEnqueueResult expected = (i < 4) ? WHIPSendEnqueueResult::Enqueued
+								       : WHIPSendEnqueueResult::DroppedFull;
 			assert_int_equal(static_cast<int>(res), static_cast<int>(expected));
 		}
 
