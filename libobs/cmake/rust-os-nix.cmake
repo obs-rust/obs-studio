@@ -17,6 +17,9 @@ endif()
 # or lld cannot read rustc's bitcode. The exported ABI stays the version
 # script's.
 if(OBS_CROSS_LTO)
+  if(NOT OBS_RUST_PROFILE STREQUAL "release")
+    message(FATAL_ERROR "OBS_CROSS_LTO requires OBS_RUST_PROFILE=release (got '${OBS_RUST_PROFILE}')")
+  endif()
   if(NOT CMAKE_C_COMPILER_ID STREQUAL "Clang")
     message(FATAL_ERROR "OBS_CROSS_LTO needs Clang (C compiler: ${CMAKE_C_COMPILER_ID})")
   endif()

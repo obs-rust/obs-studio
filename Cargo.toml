@@ -64,6 +64,15 @@ panic = "abort"
 # The bench profile inherits this, so record.py measures it.
 lto = "thin"
 
+[profile.tier2]
+# Fast Tier 2 validation staticlib (#6580): keeps panic = "abort" inherited
+# from [profile.release] so shims never unwind across the C ABI (#80), while
+# disabling cross-crate ThinLTO and using parallel codegen. Shipping builds
+# keep [profile.release] untouched.
+inherits = "release"
+lto = "off"
+codegen-units = 16
+
 # obs-media-io's video_fourcc parity test checks every u32 against the C
 # oracle; optimized, it takes seconds instead of minutes in `cargo test`.
 [profile.dev.package.obs-media-io]
