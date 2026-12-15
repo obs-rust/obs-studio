@@ -140,8 +140,8 @@
             "sources": [
                 {
                     "type": "archive",
-                    "url": "https://static.rust-lang.org/dist/rust-1.98.1-x86_64-unknown-linux-gnu.tar.xz",
-                    "sha256": "5326b36c53de11d148c8f8dab6553a3d1006c2cfd32123683073fad3c302605b"
+                    "url": "https://static.rust-lang.org/dist/2026-11-13/rust-nightly-x86_64-unknown-linux-gnu.tar.xz",
+                    "sha256": "2a143d07173283f3a028da7ddeec6f594f8bd2dec78f1196362cb90312e2ad81"
                 }
             ],
             "build-options": {

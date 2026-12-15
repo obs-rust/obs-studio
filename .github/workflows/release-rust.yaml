@@ -273,6 +273,10 @@ jobs:
           s3-region: nyc3
           s3-cache-limit: 50G
         env:
+          # rustc_codegen_forge v0.2.0 rejects -C lto on staticlib crates; keep
+          # the Linux --release dependency cook on LLVM to match libobs-rust's
+          # staticlib LTO release build (libobs/cmake/rust-target.cmake).
+          SOLDR_CODEGEN_BACKEND: ${{ matrix.os == 'linux' && 'llvm' || '' }}
           SOLDR_S3_CACHE_ACCESS_KEY: ${{ secrets.SOLDR_S3_CACHE_ACCESS_KEY }}
           SOLDR_S3_CACHE_SECRET_KEY: ${{ secrets.SOLDR_S3_CACHE_SECRET_KEY }}
 

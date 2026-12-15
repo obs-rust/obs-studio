@@ -1009,8 +1009,7 @@ mod tests {
         unsafe { *new_ts = end_ts };
         if active_mixes & 1 != 0 {
             let mix0 = unsafe { &*mixes };
-            for plane in 0..2 {
-                let dst = mix0.data[plane];
+            for &dst in &mix0.data[..2] {
                 for i in 0..AUDIO_OUTPUT_FRAMES {
                     unsafe { *dst.add(i) = 2.5 };
                 }

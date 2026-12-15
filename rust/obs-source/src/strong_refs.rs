@@ -52,7 +52,7 @@ pub fn addref(refs: Option<&CLongAtomic>) {
 /// retrying when another thread moved it in between. `true` on success.
 pub fn try_get_ref(refs: &CLongAtomic) -> bool {
     counted(refs, |refs| {
-        refs.fetch_update(SeqCst, SeqCst, |owners| {
+        refs.try_update(SeqCst, SeqCst, |owners| {
             (owners > -1).then(|| owners.wrapping_add(1))
         })
         .is_ok()

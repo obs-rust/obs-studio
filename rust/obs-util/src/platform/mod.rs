@@ -48,22 +48,22 @@ pub struct TmFields {
 cfg_select! {
     unix => {
         pub mod unix;
-        pub use unix::{Event, Pipe, Sem, close_file, crt, path_from_bytes};
         pub use unix::file::{
-            CFile, SEEK_CUR, SEEK_END, SEEK_SET, WChar, errno, mbs_to_wide, set_errno, utf8_to_wide,
-            wide_to_mbs, wide_to_utf8,
+            CFile, SEEK_CUR, SEEK_END, SEEK_SET, WChar, errno, mbs_to_wide, set_errno,
+            utf8_to_wide, wide_to_mbs, wide_to_utf8,
         };
         pub use unix::nix::{gettime_ns, mkdir, safe_replace};
+        pub use unix::{Event, Pipe, Sem, close_file, crt, path_from_bytes};
     }
     windows => {
         #[allow(unsafe_code)] // Win32 handle and string calls; see the module docs
         pub mod windows;
-        pub use windows::{Event, Pipe, Sem, close_file, crt, path_from_bytes};
         pub use windows::file::{
-            CFile, SEEK_CUR, SEEK_END, SEEK_SET, WChar, errno, mbs_to_wide, set_errno, utf8_to_wide,
-            wide_to_mbs, wide_to_utf8,
+            CFile, SEEK_CUR, SEEK_END, SEEK_SET, WChar, errno, mbs_to_wide, set_errno,
+            utf8_to_wide, wide_to_mbs, wide_to_utf8,
         };
         pub use windows::host::{gettime_ns, mkdir, safe_replace};
+        pub use windows::{Event, Pipe, Sem, close_file, crt, path_from_bytes};
     }
 }
 

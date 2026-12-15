@@ -891,13 +891,14 @@ fn steps_full_table() {
 fn steps_unused_planes_zero() {
     for row in &CONVERSION_TABLE {
         let plan = plan(row.format, row.full_range, row.trc, 1920, 1080);
-        for c in plan.channel_count..PLANES {
-            assert_eq!(
-                plan.planes[c],
-                Plane::NONE,
-                "format {} plane {c}",
-                row.format
-            );
+        for (c, &plane) in plan
+            .planes
+            .iter()
+            .enumerate()
+            .take(PLANES)
+            .skip(plan.channel_count)
+        {
+            assert_eq!(plane, Plane::NONE, "format {} plane {c}", row.format);
         }
         if plan.convert_type == CT::None {
             assert_eq!(plan.channel_count, 0);

@@ -73,7 +73,8 @@ pub trait Text {
 /// Plain bytes, without the terminator.
 impl Text for Vec<u8> {
     fn free(&mut self) {
-        *self = Vec::new();
+        self.clear();
+        self.shrink_to_fit();
     }
     fn cat(&mut self, s: &CStr) {
         self.extend_from_slice(s.to_bytes());

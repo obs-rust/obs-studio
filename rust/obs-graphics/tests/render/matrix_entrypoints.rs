@@ -340,8 +340,8 @@ fn operations_on_top() {
             let top = f.top();
             assert_eq!(bits(&top), bits(&expect), "{op:?} at depth {depth}");
             assert_eq!(bits(&f.stack[depth]), bits(&expect), "{op:?}");
-            for d in 0..depth {
-                assert_eq!(f.stack[d], below, "{op:?}");
+            for entry in f.stack.iter().take(depth) {
+                assert_eq!(*entry, below, "{op:?}");
             }
         }
     }

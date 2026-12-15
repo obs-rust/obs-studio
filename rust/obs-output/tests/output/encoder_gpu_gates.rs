@@ -580,11 +580,8 @@ fn steps_e2e_requeue() {
         assert_eq!(tf.count, 0);
         assert_eq!(tf.timestamp, (10 + n - 1) * FRAME_NS);
         assert_eq!(e[0].calls, usize::try_from(count).unwrap());
-        for c in 0..e[0].calls {
-            assert_eq!(
-                e[0].frame_ts[c],
-                (10 + u64::try_from(c).unwrap()) * FRAME_NS
-            );
+        for (c, &ts) in e[0].frame_ts.iter().enumerate().take(e[0].calls) {
+            assert_eq!(ts, (10 + u64::try_from(c).unwrap()) * FRAME_NS);
         }
     }
 

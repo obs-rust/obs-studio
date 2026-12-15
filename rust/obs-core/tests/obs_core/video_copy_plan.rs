@@ -572,18 +572,8 @@ fn steps_gpu_i444() {
         &lines(1280, 1280, 1280),
     );
     assert_eq!(p.count, 3);
-    for i in 0..3 {
-        check_copy(
-            "i444",
-            i,
-            &p.copies[i],
-            false,
-            true,
-            1280 * 720,
-            720,
-            1280,
-            1280,
-        );
+    for (i, copy) in p.copies.iter().enumerate() {
+        check_copy("i444", i, copy, false, true, 1280 * 720, 720, 1280, 1280);
     }
     let p = plan_of(
         Some(VideoFormat::I444),

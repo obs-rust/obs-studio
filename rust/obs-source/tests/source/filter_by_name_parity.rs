@@ -114,10 +114,6 @@ fn first_match(count: i8, lookup: i8) -> Option<usize> {
 }
 
 #[test]
-#[expect(
-    clippy::cognitive_complexity,
-    reason = "parity grid: one block per family of C case"
-)]
 fn get_filter_by_name_matches_c() {
     if !crate::output::isolated(concat!(module_path!(), "::get_filter_by_name_matches_c")) {
         return;

@@ -196,9 +196,9 @@ fn access_order_matches_the_original() {
     let stored = t.slot(OBS_KEY_A);
     assert_eq!(translation(&mut t, OBS_KEY_A, None), stored);
     assert_eq!(t.reads, 2);
-    for key in 0..KEYS {
+    for (key, slot) in t.slots.iter().enumerate().take(KEYS) {
         if key != usize::try_from(OBS_KEY_A).unwrap() {
-            assert_eq!(t.slots[key], None, "key {key}");
+            assert_eq!(*slot, None, "key {key}");
         }
     }
     t.teardown(0);

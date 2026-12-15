@@ -37,11 +37,10 @@ class GateDylintTest(unittest.TestCase):
 
     def test_lint_library_pin_selects_the_driver(self):
         # soldr ranks RUSTUP_TOOLCHAIN above the lint libraries' own
-        # rust-toolchain.toml. setup-soldr exports the root channel (1.98.1),
-        # which made soldr 0.9.54 pick the version map's nightly-2026-05-28,
-        # a nightly cargo-dylint 6.2.0 has no driver for (#5336). The lint
-        # libraries' pin is the one source of truth for the Dylint channel.
-        for inherited in (None, "", "1.98.1", "custom-driver"):
+        # rust-toolchain.toml. Clearing RUSTUP_TOOLCHAIN ensures the lint
+        # libraries' pin stays the single source of truth for the Dylint
+        # channel even if a caller exports a different toolchain (#5336, #6883).
+        for inherited in (None, "", "nightly-2026-11-13", "custom-driver"):
             for beside_clippy in (False, True):
                 with self.subTest(inherited=inherited, beside_clippy=beside_clippy), tempfile.TemporaryDirectory() as tmp:
                     root = Path(tmp)

@@ -31,4 +31,10 @@ function(obs_serialize_cargo_build crate)
     add_dependencies(cargo-prebuild_${target} ${previous})
   endif()
   set_property(GLOBAL PROPERTY OBS_PREVIOUS_CARGO_BUILD cargo-build_${target})
+  # rustc_codegen_forge v0.2.0 rejects `-C lto` on staticlib/cdylib crates
+  # ([profile.release] lto = "thin"). Pin LLVM for Corrosion release archives so
+  # native Linux builds succeed under soldr's auto Forge mode (#6883, #6884).
+  if(COMMAND corrosion_set_env_vars AND TARGET ${target})
+    corrosion_set_env_vars(${target} "SOLDR_CODEGEN_BACKEND=llvm")
+  endif()
 endfunction()

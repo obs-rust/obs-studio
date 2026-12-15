@@ -6,7 +6,7 @@ use std::sync::atomic::Ordering::SeqCst;
 
 /// Increment the strong count only while the service is alive.
 pub fn try_acquire(refs: &CLongAtomic) -> bool {
-    refs.fetch_update(SeqCst, SeqCst, |owners| {
+    refs.try_update(SeqCst, SeqCst, |owners| {
         (owners >= 0).then(|| owners.wrapping_add(1))
     })
     .is_ok()
