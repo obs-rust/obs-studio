@@ -55,3 +55,31 @@ fn every_single_byte_matches_bitwise_reference() {
         assert_eq!(calc_crc32(0, &[b]), bitwise_crc32(0, &[b]), "byte {b:#04x}");
     }
 }
+
+#[test]
+fn lengths_alignments_and_seeds_match_bitwise_reference() {
+    let data: Vec<u8> = (0..160u32)
+        .map(|i| i.wrapping_mul(131).wrapping_add(17) as u8)
+        .collect();
+    for seed in [0u32, 0xFFFF_FFFF, 0x1234_5678, 0xDEAD_BEEF] {
+        for offset in 0..16usize {
+            for len in 0..=129usize {
+                let slice = &data[offset..offset + len];
+                assert_eq!(
+                    calc_crc32(seed, slice),
+                    bitwise_crc32(seed, slice),
+                    "seed={seed:#x} offset={offset} len={len}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn crc32_uses_slicing_by_8() {
+    let src = include_str!("../../src/crc32.rs");
+    assert!(
+        src.contains("[[u32; 256]; 8]") && src.contains("chunks_exact(8)"),
+        "calc_crc32 should use slicing-by-8 tables with 8-byte chunks (#6576)"
+    );
+}

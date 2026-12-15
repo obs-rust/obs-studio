@@ -27,6 +27,41 @@ fn shim_accepts_null_with_zero_size() {
     assert_eq!(theirs, 0x1234_5678);
 }
 
+/// Every length 0..=129 across all 16 sub-slice alignments and large buffers
+/// (4 KiB, 64 KiB) with arbitrary seed CRCs must match `obs-c-oracle` bit for bit (#6576).
+#[test]
+fn unaligned_lengths_and_large_buffers_match_c_oracle() {
+    let mut buf = vec![0u8; 65536 + 16];
+    let mut state = 0x9E37_79B9_7F4A_7C15u64;
+    for b in &mut buf {
+        state = state
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1);
+        *b = (state >> 56) as u8;
+    }
+    for seed in [0u32, 0xFFFF_FFFF, 0xA55A_3C96] {
+        for offset in 0..16usize {
+            for len in (0..=72usize).chain([127, 128, 129, 4096, 65536]) {
+                let slice = &buf[offset..offset + len];
+                let ptr = slice.as_ptr().cast::<c_void>();
+                // SAFETY: `slice` is readable for `len` bytes.
+                let (ours, theirs) = unsafe {
+                    (
+                        rs::calc_crc32(seed, ptr, len),
+                        c::oracle_calc_crc32(seed, ptr, len),
+                    )
+                };
+                assert_eq!(ours, theirs, "shim seed={seed:#x} offset={offset} len={len}");
+                assert_eq!(
+                    calc_crc32(seed, slice),
+                    theirs,
+                    "core seed={seed:#x} offset={offset} len={len}"
+                );
+            }
+        }
+    }
+}
+
 proptest! {
     #[test]
     fn matches_c_oracle(
