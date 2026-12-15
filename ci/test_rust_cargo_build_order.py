@@ -94,13 +94,13 @@ else:
   exit 0
 fi"""
 
-    def test_application_launcher_uses_the_native_rust_cache_safeguard(self):
+    def test_application_launcher_leaves_soldr_rustc_wrapper_enabled(self):
         result, _, marker = self.launcher(self.HOST + """
 printf '%s' "${SOLDR_RUSTC_WRAPPER:-unset}" > "$OBS_TEST_WRAPPER_LOG"
 exit 19
 """, "--help")
         self.assertEqual(result.returncode, 19, result.stdout + result.stderr)
-        self.assertEqual(marker.read_text(), "none")
+        self.assertEqual(marker.read_text(), "unset")
 
     def test_the_tool_is_built_for_the_host_and_run_with_the_arguments(self):
         result, log, _ = self.launcher(self.HOST + """
