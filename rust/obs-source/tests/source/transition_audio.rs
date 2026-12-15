@@ -1278,15 +1278,17 @@ fn fill_sample_times_matches_sample_time_bit_for_bit() {
     ];
     let timestamps = [
         0u64,
-        T0 - 50_000_000,   // completely before start_time
+        T0 - 50_000_000,    // completely before start_time
         T0 - HALF_BLOCK_NS, // straddles start_time
-        T0,                // starts at start_time
+        T0,                 // starts at start_time
         T0 + HALF_BLOCK_NS, // inside transition
-        T0 + 295_000_000,  // straddles start_time + duration
-        T0 + 500_000_000,  // completely past end
-        u64::MAX - 10_000, // wraps across u64::MAX mid-block
+        T0 + 295_000_000,   // straddles start_time + duration
+        T0 + 500_000_000,   // completely past end
+        u64::MAX - 10_000,  // wraps across u64::MAX mid-block
     ];
-    let rates = [0usize, 1, 7, 1023, 1024, 1025, 8_000, 44_100, 48_000, 96_000];
+    let rates = [
+        0usize, 1, 7, 1023, 1024, 1025, 8_000, 44_100, 48_000, 96_000,
+    ];
     let lengths = [0usize, 1, 7, 8, 9, 15, 16, 512, 1023, 1024];
 
     for clock in clocks {
@@ -1327,7 +1329,11 @@ fn mix_add_slice_matches_scalar_bit_for_bit() {
             let (o, a, g) = match i % 11 {
                 // Non-FMA: (1 + 2^-23)*(1 - 2^-23) rounds to 1.0 -> -1.0 + 1.0 == +0.0;
                 // FMA would produce -2^-46 (different bits!).
-                0 => (-1.0f32, f32::from_bits(0x3f80_0001), f32::from_bits(0x3f7f_fffe)),
+                0 => (
+                    -1.0f32,
+                    f32::from_bits(0x3f80_0001),
+                    f32::from_bits(0x3f7f_fffe),
+                ),
                 1 => (-0.0f32, -0.0f32, 0.0f32),
                 2 => (0.0f32, -0.0f32, -0.0f32),
                 3 => (f32::from_bits(1), f32::from_bits(3), 0.5f32), // subnormals
@@ -1338,7 +1344,11 @@ fn mix_add_slice_matches_scalar_bit_for_bit() {
                 8 => (f32::NEG_INFINITY, f32::INFINITY, 1.0f32),
                 _ => {
                     let f = f32::from(u16::try_from(i).unwrap());
-                    ((f * 0.137).sin(), (f * 0.293).cos() * 1.75, (f * 0.071).sin() * 0.8)
+                    (
+                        (f * 0.137).sin(),
+                        (f * 0.293).cos() * 1.75,
+                        (f * 0.071).sin() * 0.8,
+                    )
                 }
             };
             got.push(o);
