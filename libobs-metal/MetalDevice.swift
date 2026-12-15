@@ -275,7 +275,9 @@ class MetalDevice {
     /// Attach stage-boundary timestamp counter sampling to a render pass when
     /// any `MetalTimer` is active (never `atDrawBoundary` on Apple Silicon TBDR).
     private func attachStageBoundaryCounters(to renderPassDescriptor: MTLRenderPassDescriptor) {
-        let attachment = renderPassDescriptor.sampleBufferAttachments[0]
+        guard let attachment = renderPassDescriptor.sampleBufferAttachments[0] else {
+            return
+        }
         guard !renderState.activeTimers.isEmpty,
             !counterSampleBuffers.isEmpty,
             counterNextSampleIndex + 2 <= Self.timerSamplesPerSlot
