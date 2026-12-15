@@ -371,3 +371,58 @@ pub const fn technique(upscale: bool, current_space: i32, source_space: i32) -> 
         (true, true, true) => Technique::DrawUpscaleMultiplyTonemap,
     }
 }
+
+/// Batched per-item render inputs for [`item_plan`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ItemInput {
+    pub triggers: Triggers,
+    pub scale_x: f32,
+    pub scale_y: f32,
+    pub sdr_white_level: f32,
+    pub current_space: i32,
+    pub source_space: i32,
+    pub has_texrender: bool,
+    pub format_matches: bool,
+    pub user_visible: bool,
+    pub show_active: bool,
+    pub hide_active: bool,
+}
+
+/// Batched per-item render decisions computed by [`item_plan`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ItemPlan {
+    pub use_texrender: bool,
+    pub texrender_action: Texrender,
+    pub child: Child,
+    pub linear_srgb: bool,
+    pub texcoords_centered: bool,
+    pub clear_white: bool,
+    pub crop_offset_x: f32,
+    pub crop_offset_y: f32,
+    pub effect: EffectPlan,
+    pub multiplier: f32,
+    pub technique: Technique,
+    pub blend_row: i32,
+}
+
+/// Batched texrender source-size decisions computed by [`texrender_size`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SizePlan {
+    pub size_empty: bool,
+    pub cx: u32,
+    pub cy: u32,
+}
+
+/// Batched per-item render plan for `render_item()` and `render_item_texture()`.
+#[must_use]
+#[allow(clippy::todo)]
+pub fn item_plan(_input: &ItemInput, _draw_transform: Option<&Matrix4>) -> ItemPlan {
+    todo!("batched render item plan")
+}
+
+/// Batched texrender size check and cropped dimensions (`size_empty`, `cx`, `cy`).
+#[must_use]
+#[allow(clippy::todo)]
+pub fn texrender_size(_triggers: &Triggers, _width: u32, _height: u32) -> SizePlan {
+    todo!("batched texrender size plan")
+}

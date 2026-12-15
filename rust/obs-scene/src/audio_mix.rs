@@ -114,3 +114,17 @@ pub fn mix_add_zipped(out: &mut [f32], input: &[f32]) {
         *sample += value;
     }
 }
+
+/// Batched [`mix_add`] over multiple `(out, input)` plane pairs with a single
+/// CPU feature dispatch.
+#[allow(clippy::todo)]
+pub fn mix_add_planes(_planes: &mut [(&mut [f32], &[f32])]) {
+    todo!("batched audio mix_add_planes")
+}
+
+/// Batched [`mix_with_buf`] over multiple `(out, input)` plane pairs sharing
+/// `gain`, with a single CPU feature dispatch.
+#[allow(clippy::todo)]
+pub fn mix_with_buf_planes(_planes: &mut [(&mut [f32], &[f32])], _gain: &[f32]) {
+    todo!("batched audio mix_with_buf_planes")
+}

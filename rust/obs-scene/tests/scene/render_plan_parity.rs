@@ -37,6 +37,7 @@
 use std::mem::{align_of, offset_of, size_of};
 
 use obs_c_oracle::graphics_math::{OracleMatrix4, OracleVec4};
+use obs_c_oracle::scene_crop::{oracle_obs_scene_crop_offset, oracle_obs_scene_cropped_size};
 use obs_c_oracle::scene_render_plan::{
     LAYOUT_COUNT, oracle_obs_scene_render_blend_row, oracle_obs_scene_render_child,
     oracle_obs_scene_render_clear_white, oracle_obs_scene_render_effect,
@@ -49,7 +50,10 @@ use obs_c_oracle::scene_render_plan::{
 use obs_graphics::ffi::matrix4::matrix4;
 use obs_graphics::ffi::vec4::vec4;
 use obs_scene::ffi::scene_render_plan as shim;
-use obs_scene::ffi::scene_render_plan::{obs_scene_render_effect_plan, obs_scene_render_triggers};
+use obs_scene::ffi::scene_render_plan::{
+    obs_scene_render_effect_plan, obs_scene_render_item_input, obs_scene_render_item_plan,
+    obs_scene_render_size_plan, obs_scene_render_triggers,
+};
 use obs_scene::render_plan as core;
 use proptest::prelude::*;
 
@@ -635,5 +639,249 @@ proptest! {
     #[test]
     fn random_matrices_match_oracle(bits in any_matrix()) {
         check_centered(&bits);
+    }
+}
+
+#[test]
+fn batch_ffi_null_safety_and_call_counts() {
+    // NULL pointers must not UB or crash.
+    // SAFETY: testing explicit NULL guards.
+    unsafe {
+        shim::obs_scene_render_item_plan(std::ptr::null(), std::ptr::null(), std::ptr::null_mut());
+        shim::obs_scene_render_texrender_size(std::ptr::null(), 1920, 1080, std::ptr::null_mut());
+    }
+
+    let direct_triggers = obs_scene_render_triggers {
+        crop_left: 0,
+        crop_top: 0,
+        crop_right: 0,
+        crop_bottom: 0,
+        bounds_crop_left: 0,
+        bounds_crop_top: 0,
+        bounds_crop_right: 0,
+        bounds_crop_bottom: 0,
+        scale_filter: core::SCALE_DISABLE,
+        blend_method: 0,
+        blend_type: core::BLEND_NORMAL,
+        is_scene: false,
+        is_group: false,
+    };
+    let direct_in = obs_scene_render_item_input {
+        triggers: direct_triggers,
+        scale_x: 1.0,
+        scale_y: 1.0,
+        sdr_white_level: 300.0,
+        current_space: core::CS_SRGB,
+        source_space: core::CS_SRGB,
+        has_texrender: false,
+        format_matches: false,
+        user_visible: true,
+        show_active: false,
+        hide_active: false,
+    };
+    let identity = matrix4 {
+        x: vec4 { x: 1.0, y: 0.0, z: 0.0, w: 0.0 },
+        y: vec4 { x: 0.0, y: 1.0, z: 0.0, w: 0.0 },
+        z: vec4 { x: 0.0, y: 0.0, z: 1.0, w: 0.0 },
+        t: vec4 { x: 5.0, y: 8.0, z: 0.0, w: 1.0 },
+    };
+
+    // Count FFI hops: unbatched direct = 5, batched direct = 1.
+    let mut unbatched_direct_calls = 0usize;
+    let mut batched_direct_calls = 0usize;
+    // SAFETY: local structs.
+    unsafe {
+        let u = shim::obs_scene_render_texture_enabled(&direct_triggers);
+        unbatched_direct_calls += 1;
+        let _a = shim::obs_scene_render_texrender_action(false, u, false);
+        unbatched_direct_calls += 1;
+        let _l = shim::obs_scene_render_linear_srgb(false, 0);
+        unbatched_direct_calls += 1;
+        let _c = shim::obs_scene_render_child(true, false, false);
+        unbatched_direct_calls += 1;
+        let _tc = shim::obs_scene_texcoords_centered(&identity);
+        unbatched_direct_calls += 1;
+
+        let mut plan = obs_scene_render_item_plan::default();
+        shim::obs_scene_render_item_plan(&direct_in, &identity, &raw mut plan);
+        batched_direct_calls += 1;
+        assert!(!plan.use_texrender);
+        assert!(plan.texcoords_centered);
+    }
+    assert_eq!(unbatched_direct_calls, 5);
+    assert_eq!(batched_direct_calls, 1);
+
+    // NULL draw_transform safely sets texcoords_centered = false.
+    let mut null_mat_plan = obs_scene_render_item_plan {
+        texcoords_centered: true,
+        ..Default::default()
+    };
+    // SAFETY: `direct_in` and `null_mat_plan` are valid; `draw_transform` is explicitly NULL.
+    unsafe {
+        shim::obs_scene_render_item_plan(&direct_in, std::ptr::null(), &raw mut null_mat_plan);
+    }
+    assert!(!null_mat_plan.texcoords_centered);
+
+    // Texrender path: unbatched = 14 calls (incl. 2 crop sizes + 2 crop offsets), batched = 2 calls.
+    let mut tex_in = direct_in;
+    tex_in.triggers.crop_left = 12;
+    tex_in.triggers.scale_filter = core::SCALE_BICUBIC;
+    tex_in.triggers.blend_type = core::BLEND_DARKEN;
+    tex_in.scale_x = 0.75;
+    tex_in.scale_y = 0.75;
+    tex_in.has_texrender = true;
+    tex_in.format_matches = true;
+    let mut batched_tex_calls = 0usize;
+    let mut plan = obs_scene_render_item_plan::default();
+    let mut sz = obs_scene_render_size_plan::default();
+    // SAFETY: local structs.
+    unsafe {
+        shim::obs_scene_render_item_plan(&tex_in, &identity, &raw mut plan);
+        batched_tex_calls += 1;
+        shim::obs_scene_render_texrender_size(&tex_in.triggers, 1920, 1080, &raw mut sz);
+        batched_tex_calls += 1;
+    }
+    assert_eq!(batched_tex_calls, 2);
+    assert!(plan.use_texrender);
+    assert!(!sz.size_empty);
+    assert_eq!(sz.cx, 1908);
+    assert_eq!(sz.cy, 1080);
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(obs_c_oracle::parity::cases(2000)))]
+
+    #[test]
+    fn batch_item_plan_and_size_match_oracle(
+        c in [any_i32_biased(), any_i32_biased(), any_i32_biased(), any_i32_biased()],
+        b in [any_i32_biased(), any_i32_biased(), any_i32_biased(), any_i32_biased()],
+        scale_filter in prop_oneof![-2i32..9, any::<i32>()],
+        blend_method in prop_oneof![-1i32..4, any::<i32>()],
+        blend_type in prop_oneof![-2i32..9, any::<i32>()],
+        flags in any::<[bool; 7]>(),
+        sx in any_scale(),
+        sy in any_scale(),
+        white_bits in any::<u32>(),
+        current_space in prop_oneof![-1i32..5, any::<i32>()],
+        source_space in prop_oneof![-1i32..5, any::<i32>()],
+        mat_bits in any_matrix(),
+        width in prop_oneof![Just(0u32), 1u32..4096, any::<u32>()],
+        height in prop_oneof![Just(0u32), 1u32..4096, any::<u32>()],
+    ) {
+        let triggers = obs_scene_render_triggers {
+            crop_left: c[0],
+            crop_top: c[1],
+            crop_right: c[2],
+            crop_bottom: c[3],
+            bounds_crop_left: b[0],
+            bounds_crop_top: b[1],
+            bounds_crop_right: b[2],
+            bounds_crop_bottom: b[3],
+            scale_filter,
+            blend_method,
+            blend_type,
+            is_scene: flags[0],
+            is_group: flags[1],
+        };
+        let white = f32::from_bits(white_bits);
+        let input = obs_scene_render_item_input {
+            triggers,
+            scale_x: sx,
+            scale_y: sy,
+            sdr_white_level: white,
+            current_space,
+            source_space,
+            has_texrender: flags[2],
+            format_matches: flags[3],
+            user_visible: flags[4],
+            show_active: flags[5],
+            hide_active: flags[6],
+        };
+        let f = |i: usize| f32::from_bits(mat_bits[i]);
+        let row = |i: usize| vec4 { x: f(i), y: f(i + 1), z: f(i + 2), w: f(i + 3) };
+        let orow = |i: usize| OracleVec4 { x: f(i), y: f(i + 1), z: f(i + 2), w: f(i + 3) };
+        let m = matrix4 { x: row(0), y: row(4), z: row(8), t: row(12) };
+        let om = OracleMatrix4 { x: orow(0), y: orow(4), z: orow(8), t: orow(12) };
+        let ot = oracle_triggers(&triggers);
+
+        let mut plan = obs_scene_render_item_plan::default();
+        let mut sz = obs_scene_render_size_plan::default();
+        // SAFETY: all structs are initialized locals.
+        unsafe {
+            shim::obs_scene_render_item_plan(&input, &m, &raw mut plan);
+            shim::obs_scene_render_texrender_size(&triggers, width, height, &raw mut sz);
+
+            let c_use = oracle_obs_scene_render_texture_enabled(&ot);
+            let c_action = oracle_obs_scene_render_texrender_action(
+                input.has_texrender,
+                c_use,
+                input.format_matches,
+            );
+            let c_child = oracle_obs_scene_render_child(
+                input.user_visible,
+                input.show_active,
+                input.hide_active,
+            );
+            let c_linear = oracle_obs_scene_render_linear_srgb(c_use, triggers.blend_method);
+
+            prop_assert_eq!(plan.use_texrender, c_use);
+            prop_assert_eq!(plan.texrender_action, c_action.cast_signed());
+            prop_assert_eq!(plan.child, c_child.cast_signed());
+            prop_assert_eq!(plan.linear_srgb, c_linear);
+
+            if c_use {
+                let mut c_eff = oracle_scene_render_effect_plan {
+                    effect: 0,
+                    point_sampler: false,
+                    base_dimension: false,
+                    upscale: false,
+                };
+                oracle_obs_scene_render_effect(triggers.scale_filter, sx, sy, &raw mut c_eff);
+                let c_mult = oracle_obs_scene_render_multiplier(current_space, source_space, white);
+                let c_tech = oracle_obs_scene_render_technique(c_eff.upscale, current_space, source_space);
+                let c_clear = oracle_obs_scene_render_clear_white(triggers.blend_type);
+                let c_row = oracle_obs_scene_render_blend_row(triggers.blend_type);
+                let c_ox = oracle_obs_scene_crop_offset(triggers.crop_left, triggers.bounds_crop_left);
+                let c_oy = oracle_obs_scene_crop_offset(triggers.crop_top, triggers.bounds_crop_top);
+
+                prop_assert_eq!(plan.clear_white, c_clear);
+                prop_assert_eq!(plan.crop_offset_x.to_bits(), c_ox.to_bits());
+                prop_assert_eq!(plan.crop_offset_y.to_bits(), c_oy.to_bits());
+                prop_assert_eq!(plan.effect.effect, c_eff.effect);
+                prop_assert_eq!(plan.effect.point_sampler, c_eff.point_sampler);
+                prop_assert_eq!(plan.effect.base_dimension, c_eff.base_dimension);
+                prop_assert_eq!(plan.effect.upscale, c_eff.upscale);
+                prop_assert_eq!(plan.multiplier.to_bits(), c_mult.to_bits());
+                prop_assert_eq!(plan.technique, c_tech.cast_signed());
+                prop_assert_eq!(plan.blend_row, c_row);
+            } else if c_child == shim::OBS_SCENE_RENDER_CHILD_SOURCE {
+                let c_centered = oracle_obs_scene_texcoords_centered(&om);
+                prop_assert_eq!(plan.texcoords_centered, c_centered);
+            }
+
+            let c_empty = oracle_obs_scene_render_size_empty(width, height);
+            prop_assert_eq!(sz.size_empty, c_empty);
+            if !c_empty {
+                let c_cx = oracle_obs_scene_cropped_size(
+                    width,
+                    triggers.crop_left,
+                    triggers.crop_right,
+                    triggers.bounds_crop_left,
+                    triggers.bounds_crop_right,
+                );
+                let c_cy = oracle_obs_scene_cropped_size(
+                    height,
+                    triggers.crop_top,
+                    triggers.crop_bottom,
+                    triggers.bounds_crop_top,
+                    triggers.bounds_crop_bottom,
+                );
+                prop_assert_eq!(sz.cx, c_cx);
+                prop_assert_eq!(sz.cy, c_cy);
+            } else {
+                prop_assert_eq!(sz.cx, 0);
+                prop_assert_eq!(sz.cy, 0);
+            }
+        }
     }
 }
