@@ -1,6 +1,9 @@
 mod oracle_fragments;
+mod oracle_incremental;
 
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::time::UNIX_EPOCH;
 
 /// FNV-1a 64-bit over the bytes that change what the oracle archive contains:
 /// this script, every *.c, *.h, and *.m under `oracle/`, `vendor/`, `libobs/`
@@ -15,7 +18,13 @@ use std::path::{Path, PathBuf};
 fn oracle_input_hash(roots: &[PathBuf], flags: &[&str]) -> u64 {
     let mut h: u64 = 0xcbf29ce484222325;
     let mut mix = |bytes: &[u8]| {
-        for &b in bytes {
+        let (chunks, remainder) = bytes.as_chunks::<8>();
+        for chunk in chunks {
+            let word = u64::from_le_bytes(*chunk);
+            h ^= word;
+            h = h.wrapping_mul(0x100000001b3);
+        }
+        for &b in remainder {
             h ^= u64::from(b);
             h = h.wrapping_mul(0x100000001b3);
         }
@@ -36,6 +45,7 @@ fn oracle_input_hash(roots: &[PathBuf], flags: &[&str]) -> u64 {
     );
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
     hash_file(&manifest.join("oracle_fragments.rs"), &mut mix);
+    hash_file(&manifest.join("oracle_incremental.rs"), &mut mix);
     for fragment in oracle_fragments::paths(&manifest.join("oracle.d")) {
         hash_file(&fragment, &mut mix);
     }
@@ -152,10 +162,23 @@ fn extract_after_pch(src: &Path, pch_line: &str) -> String {
 fn write_field_adapter_extracts(libobs: &Path, extract_dir: &Path, oracle_dir: &Path) {
     let mut sources = Vec::new();
     collect_c_sources(oracle_dir, &mut sources);
-    let oracle_sources = sources
-        .iter()
-        .map(|path| std::fs::read_to_string(path).expect("read oracle source"))
-        .collect::<Vec<_>>();
+    let mut included_inc = HashSet::new();
+    for path in &sources {
+        let source = std::fs::read_to_string(path).expect("read oracle source");
+        let mut rest = source.as_str();
+        while let Some(pos) = rest.find("#include \"") {
+            let after = &rest[pos + "#include \"".len()..];
+            if let Some(end) = after.find('"') {
+                let name = &after[..end];
+                if name.ends_with(".inc") {
+                    included_inc.insert(name.to_owned());
+                }
+                rest = &after[end + 1..];
+            } else {
+                break;
+            }
+        }
+    }
     let mut adapters: Vec<PathBuf> = std::fs::read_dir(libobs)
         .expect("read libobs field adapters")
         .map(|entry| entry.expect("libobs directory entry").path())
@@ -176,20 +199,15 @@ fn write_field_adapter_extracts(libobs: &Path, extract_dir: &Path, oracle_dir: &
             .strip_suffix(".c.h")
             .unwrap();
         let hyphenated = format!("{stem}.inc");
-        let include = format!("#include \"{hyphenated}\"");
-        let output = if oracle_sources
-            .iter()
-            .any(|source| source.contains(&include))
-        {
+        let output = if included_inc.contains(&hyphenated) {
             hyphenated
         } else {
             format!("{}.inc", stem.replace('-', "_"))
         };
         let out_path = extract_dir.join(output);
         let content = extract_after_libobs_pch(&src);
-        if std::fs::read_to_string(&out_path).ok().as_deref() != Some(content.as_str()) {
-            std::fs::write(&out_path, content).expect("write field adapter extract");
-        }
+        oracle_incremental::write_if_changed(&out_path, content.as_bytes())
+            .expect("write field adapter extract");
     }
 }
 
@@ -393,21 +411,25 @@ fn write_port_comparison_units(out_dir: &Path, manifest: &Path) {
             )
         })
         .collect();
-    std::fs::write(out_dir.join("port_comparison_modules.rs"), modules)
-        .expect("write port_comparison_modules.rs");
+    oracle_incremental::write_if_changed(
+        &out_dir.join("port_comparison_modules.rs"),
+        modules.as_bytes(),
+    )
+    .expect("write port_comparison_modules.rs");
 
     let calls: String = units
         .iter()
         .map(|unit| format!("    module(criterion, \"{unit}\", {unit}::benchmarks);\n"))
         .collect();
-    std::fs::write(
-        out_dir.join("port_comparison_units.rs"),
+    oracle_incremental::write_if_changed(
+        &out_dir.join("port_comparison_units.rs"),
         format!(
             "/// Runs every bench unit, one per file in `benches/port_comparison`\
              \n/// (#1997). It grows by one call per unit, so it is long by design.\n\
              #[allow(clippy::too_many_lines, reason = \"one generated call per bench unit\")]\n\
              fn run_units(criterion: &mut Criterion) {{\n{calls}}}\n"
-        ),
+        )
+        .as_bytes(),
     )
     .expect("write port_comparison_units.rs");
 
@@ -418,10 +440,18 @@ fn write_port_comparison_units(out_dir: &Path, manifest: &Path) {
 #[expect(clippy::too_many_lines, reason = "one block per ported module")]
 fn main() {
     let manifest = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap());
-    write_port_comparison_units(
-        &PathBuf::from(std::env::var_os("OUT_DIR").expect("build script runs with OUT_DIR")),
-        &manifest,
-    );
+    let out_dir =
+        PathBuf::from(std::env::var_os("OUT_DIR").expect("build script runs with OUT_DIR"));
+    println!("cargo:rerun-if-env-changed=OBS_ORACLE_NO_INCREMENTAL");
+    let incremental_enabled = std::env::var_os("OBS_ORACLE_NO_INCREMENTAL")
+        .is_none_or(|value| value.is_empty() || value == "0");
+    let is_msvc_env = std::env::var("CARGO_CFG_TARGET_ENV").ok().as_deref() == Some("msvc");
+    let script_files = [
+        manifest.join("build.rs"),
+        manifest.join("oracle_fragments.rs"),
+        manifest.join("oracle_incremental.rs"),
+    ];
+    write_port_comparison_units(&out_dir, &manifest);
     // No canonicalize(): on Windows it yields a verbatim `\\?\` path, and
     // MSVC cannot resolve `#include "util/..."` against such an include dir.
     // CARGO_MANIFEST_DIR is already absolute.
@@ -570,7 +600,6 @@ fn main() {
         .filter(|p| !(windows_gnu && p.file_name().is_some_and(|n| n == "platform_windows.c")))
         .collect();
     sources.sort();
-    oracle.files(sources);
     if let Some(gio) = &gio {
         for include in &gio.include_paths {
             oracle.include(include);
@@ -583,7 +612,7 @@ fn main() {
             }
         }
         None => {
-            let standin = PathBuf::from(std::env::var_os("OUT_DIR").unwrap()).join("xkb-standin");
+            let standin = out_dir.join("xkb-standin");
             write_xkb_keysyms_standin(&standin, &manifest);
             oracle.include(&standin);
         }
@@ -615,7 +644,7 @@ fn main() {
     // original load_cuda_lib(), cuda_functions[] and load_nvenc_lib(),
     // extracted verbatim for oracle/obs_nvenc_loader.c.
     let nvenc_dir = libobs.with_file_name("plugins").join("obs-nvenc");
-    let extract_dir = PathBuf::from(std::env::var_os("OUT_DIR").unwrap()).join("obs-nvenc-extract");
+    let extract_dir = out_dir.join("obs-nvenc-extract");
     std::fs::create_dir_all(&extract_dir).expect("create obs-nvenc-extract");
     let cuda_load = nvenc_dir.join("cuda-load.c.h");
     let nvenc_load = nvenc_dir.join("nvenc-load.c.h");
@@ -639,11 +668,15 @@ fn main() {
             "}",
         ),
     ] {
-        std::fs::write(extract_dir.join(name), extract_c(src, start, end)).expect("write extract");
+        oracle_incremental::write_if_changed(
+            &extract_dir.join(name),
+            extract_c(src, start, end).as_bytes(),
+        )
+        .expect("write extract");
     }
     println!("cargo:rerun-if-changed=legacy/obs-video-render-size.inc");
-    std::fs::write(
-        extract_dir.join("scene-ref-source.inc"),
+    oracle_incremental::write_if_changed(
+        &extract_dir.join("scene-ref-source.inc"),
         [
             extract_c(
                 &libobs.join("obs-source-refs.c.h"),
@@ -666,7 +699,8 @@ fn main() {
                 "}",
             ),
         ]
-        .concat(),
+        .concat()
+        .as_bytes(),
     )
     .expect("write original source lifetime helpers for scene reference parity");
     // The original FFmpeg selector, without its production PCH or reference
@@ -675,12 +709,13 @@ fn main() {
         &libobs.join("graphics/graphics-ffmpeg-orientation.c.h"),
         "#include \"libobs/build/libobs-media.pch.h\"",
     );
-    std::fs::write(
-        extract_dir.join("image-orientation.inc"),
+    oracle_incremental::write_if_changed(
+        &extract_dir.join("image-orientation.inc"),
         orientation
             .split("/* C-reference entry point")
             .next()
-            .expect("selector precedes reference entry point"),
+            .expect("selector precedes reference entry point")
+            .as_bytes(),
     )
     .expect("write image orientation extract");
     let render_test = libobs.join("../test/cmocka/test_video_render_passes.c");
@@ -697,9 +732,13 @@ fn main() {
     let render_mock = render_mock
         .replace("gs_texture_get_record_width", "gs_texture_get_width")
         .replace("gs_texture_get_record_height", "gs_texture_get_height");
-    std::fs::write(extract_dir.join("video-render-passes-mocks.inc"),
-        render_mock.replace("#include <cmocka.h>", "#include <stdlib.h>\n#define assert_true(x) do { if (!(x)) abort(); } while (0)\n#define assert_false(x) assert_true(!(x))\n#define assert_int_equal(a,b) assert_true((a)==(b))\n#define assert_ptr_equal(a,b) assert_true((a)==(b))\n#define assert_null(x) assert_true((x)==NULL)\n#define assert_string_equal(a,b) assert_true(strcmp((a),(b))==0)"))
-        .expect("write render recording double");
+    oracle_incremental::write_if_changed(
+        &extract_dir.join("video-render-passes-mocks.inc"),
+        render_mock
+            .replace("#include <cmocka.h>", "#include <stdlib.h>\n#define assert_true(x) do { if (!(x)) abort(); } while (0)\n#define assert_false(x) assert_true(!(x))\n#define assert_int_equal(a,b) assert_true((a)==(b))\n#define assert_ptr_equal(a,b) assert_true((a)==(b))\n#define assert_null(x) assert_true((x)==NULL)\n#define assert_string_equal(a,b) assert_true(strcmp((a),(b))==0)")
+            .as_bytes(),
+    )
+    .expect("write render recording double");
     // Reuse production field adapters over the real private layouts, without
     // the broad production PCH; each getter oracle supplies its own headers.
     write_field_adapter_extracts(&libobs, &extract_dir, &manifest.join("oracle"));
@@ -727,14 +766,14 @@ fn main() {
         "void obs_source_push_to_enable_signal_changed(",
         "}",
     ));
-    std::fs::write(
-        extract_dir.join("source-push-to-enable-signal.inc"),
-        push_signal,
+    oracle_incremental::write_if_changed(
+        &extract_dir.join("source-push-to-enable-signal.inc"),
+        push_signal.as_bytes(),
     )
     .expect("write push-to signal seam");
 
-    std::fs::write(
-        extract_dir.join("object-ref-weak.inc"),
+    oracle_incremental::write_if_changed(
+        &extract_dir.join("object-ref-weak.inc"),
         [
             extract_c(
                 &libobs.join("obs-weak-object-refs.c.h"),
@@ -747,7 +786,8 @@ fn main() {
                 "}",
             ),
         ]
-        .concat(),
+        .concat()
+        .as_bytes(),
     )
     .expect("write original generic weak reference helpers");
     // Each new oracle extract owns a fragment, never another build.rs block.
@@ -762,16 +802,17 @@ fn main() {
         } else {
             extract_after_pch(&src, &entry.pch)
         };
-        std::fs::write(extract_dir.join(entry.output), text)
+        oracle_incremental::write_if_changed(&extract_dir.join(entry.output), text.as_bytes())
             .expect("write oracle fragment extract");
     }
-    std::fs::write(
-        extract_dir.join("video-scale-effects-caller.inc"),
+    oracle_incremental::write_if_changed(
+        &extract_dir.join("video-scale-effects-caller.inc"),
         extract_c(
             &libobs.join("obs-video.c.h"),
             "static inline gs_effect_t *get_scale_effect(",
             "}",
-        ),
+        )
+        .as_bytes(),
     )
     .expect("write real scale-effect caller extract");
     oracle.include(&extract_dir);
@@ -850,7 +891,20 @@ fn main() {
                 pthreads.define(from, Some(*to));
             }
         }
-        pthreads.compile("obs_c_oracle_w32_pthreads");
+        let pthreads_key = format!(
+            "{}:tree={}",
+            build_config_fingerprint(&pthreads, "obs_c_oracle_w32_pthreads", &script_files),
+            oracle_incremental::hash_tree_files(&[deps.join("w32-pthreads")], &["c", "h"])
+        );
+        compile_cached_archive(
+            &pthreads,
+            "obs_c_oracle_w32_pthreads",
+            &out_dir,
+            &pthreads_key,
+            is_msvc_env,
+            incremental_enabled,
+            true,
+        );
         // platform-windows.c calls these. kernel32 is the default.
         for lib in [
             "shell32", "ole32", "advapi32", "psapi", "rpcrt4", "winmm", "avrt",
@@ -865,6 +919,7 @@ fn main() {
     let scale_effect_caller = libobs
         .with_file_name("test")
         .join("cmocka/video-scale-effects-caller.c");
+    let keysyms_source = manifest.join("../obs-hotkey/src/nix_wayland_keys/keysyms.rs");
     let roots = [
         manifest.join("oracle"),
         manifest.join("link-support"),
@@ -875,6 +930,8 @@ fn main() {
         libobs.with_file_name("deps").join("w32-pthreads"),
         nvenc_dir.clone(),
         scale_effect_caller.clone(),
+        render_test,
+        keysyms_source,
     ];
     // platform-cocoa.m is Objective-C and returns NULL from a bool
     // (cfstr_copy_dstr). It is a separate cc build so that one warning
@@ -917,10 +974,8 @@ fn main() {
     }
     let mut hash_flags: Vec<&str> = flags.clone();
     hash_flags.extend(owned_flags.iter().map(String::as_str));
-    println!(
-        "cargo:rustc-env=OBS_ORACLE_INPUT_HASH={:016x}",
-        oracle_input_hash(&roots, &hash_flags)
-    );
+    let oracle_hash = oracle_input_hash(&roots, &hash_flags);
+    println!("cargo:rustc-env=OBS_ORACLE_INPUT_HASH={oracle_hash:016x}");
     // platform-nix.c calls uuid_generate. macOS has it in libSystem.
     // Linux needs libuuid, which the OBS build already links.
     // FreeBSD also calls libsysinfo's sysinfo() for the total-memory path,
@@ -935,17 +990,57 @@ fn main() {
         }
         _ => {}
     }
-    oracle.compile("obs_c_oracle");
+    let oracle_cfg = build_config_fingerprint(&oracle, "obs_c_oracle", &script_files);
+    let include_layout_roots = [
+        manifest.join("oracle"),
+        manifest.join("vendor"),
+        libobs.clone(),
+        libobs.with_file_name("shared").join("happy-eyeballs"),
+        libobs.with_file_name("deps").join("libcaption"),
+        libobs.with_file_name("deps").join("w32-pthreads"),
+        extract_dir.clone(),
+        out_dir.join("xkb-standin"),
+    ];
+    let tu_config_fingerprint = format!(
+        "{oracle_cfg}:layout={}",
+        oracle_incremental::hash_include_layout(&include_layout_roots)
+    );
+    let whole_archive_key = format!(
+        "{oracle_cfg}:inputs={oracle_hash:016x}:srcs={}",
+        oracle_incremental::hash_sources_list(&sources)
+    );
+    compile_oracle_incremental(
+        &mut oracle,
+        &sources,
+        &out_dir,
+        &manifest,
+        &whole_archive_key,
+        &tu_config_fingerprint,
+        is_msvc_env,
+        incremental_enabled,
+    );
     if windows {
         // COFF cannot discover a fallback in an unselected platform.o.
         // Carry its directive/weak definition into every consumer; a real
         // Rust definition still takes precedence over the fallback.
         let source = manifest.join("link-support/video-info-query-fallback.c");
         println!("cargo:rerun-if-changed={}", source.display());
-        cc::Build::new()
-            .file(source)
-            .cargo_metadata(false)
-            .compile("obs_video_info_query_fallback");
+        let mut fallback = cc::Build::new();
+        fallback.file(&source).cargo_metadata(false);
+        let fallback_key = format!(
+            "{}:tree={}",
+            build_config_fingerprint(&fallback, "obs_video_info_query_fallback", &script_files),
+            oracle_incremental::hash_tree_files(std::slice::from_ref(&source), &["c"])
+        );
+        compile_cached_archive(
+            &fallback,
+            "obs_video_info_query_fallback",
+            &out_dir,
+            &fallback_key,
+            is_msvc_env,
+            incremental_enabled,
+            false,
+        );
         println!("cargo:rustc-link-lib=static:+whole-archive=obs_video_info_query_fallback");
     }
 
@@ -973,7 +1068,20 @@ fn main() {
     ] {
         jansson.file(jansson_src.join(name));
     }
-    jansson.compile("jansson_vendor");
+    let jansson_key = format!(
+        "{}:tree={}",
+        build_config_fingerprint(&jansson, "jansson_vendor", &script_files),
+        oracle_incremental::hash_tree_files(std::slice::from_ref(&jansson_src), &["c", "h"])
+    );
+    compile_cached_archive(
+        &jansson,
+        "jansson_vendor",
+        &out_dir,
+        &jansson_key,
+        is_msvc_env,
+        incremental_enabled,
+        true,
+    );
 
     // libnsgif is ported (graphics/libnsgif, #2466, #2488, #2501, #2510):
     // image-file.c.h's nsgif_* calls in the oracle reach the Rust shims of
@@ -994,7 +1102,19 @@ fn main() {
             .include(libobs.parent().expect("libobs has a parent"))
             .include("oracle/obsconfig")
             .file(manifest.join("oracle/platform_cocoa.m"));
-        objc.compile("obs_c_oracle_cocoa");
+        let objc_key = format!(
+            "{}:inputs={oracle_hash:016x}",
+            build_config_fingerprint(&objc, "obs_c_oracle_cocoa", &script_files)
+        );
+        compile_cached_archive(
+            &objc,
+            "obs_c_oracle_cocoa",
+            &out_dir,
+            &objc_key,
+            is_msvc_env,
+            incremental_enabled,
+            true,
+        );
         for framework in ["Foundation", "CoreFoundation", "IOKit", "Cocoa"] {
             println!("cargo:rustc-link-lib=framework={framework}");
         }
@@ -1033,5 +1153,208 @@ fn write_xkb_keysyms_standin(dir: &Path, manifest: &Path) {
     }
     let dir = dir.join("xkbcommon");
     std::fs::create_dir_all(&dir).expect("create the xkbcommon stand-in directory");
-    std::fs::write(dir.join("xkbcommon-keysyms.h"), header).expect("write the xkbcommon stand-in");
+    oracle_incremental::write_if_changed(&dir.join("xkbcommon-keysyms.h"), header.as_bytes())
+        .expect("write the xkbcommon stand-in");
+}
+
+fn build_config_fingerprint(build: &cc::Build, tag: &str, script_files: &[PathBuf]) -> String {
+    let mut hasher = oracle_incremental::Hasher128::new();
+    hasher.mix_str(tag);
+    for script in script_files {
+        hasher.mix_str(&script.to_string_lossy());
+        let bytes =
+            std::fs::read(script).unwrap_or_else(|e| panic!("read {}: {e}", script.display()));
+        hasher.mix_bytes(&bytes);
+    }
+    for var in [
+        "TARGET",
+        "HOST",
+        "OPT_LEVEL",
+        "DEBUG",
+        "PROFILE",
+        "CARGO_CFG_TARGET_OS",
+        "CARGO_CFG_TARGET_ARCH",
+        "CARGO_CFG_TARGET_ENV",
+        "OUT_DIR",
+        "SDKROOT",
+        "MACOSX_DEPLOYMENT_TARGET",
+    ] {
+        hasher.mix_str(var);
+        hasher.mix_str(&std::env::var(var).unwrap_or_default());
+    }
+    // Hash compiler identity, arguments, and tool-specific env (e.g. MSVC
+    // INCLUDE/LIB) without inherited process env like Cargo's ephemeral
+    // jobserver FDs/FIFOs.
+    let compiler = build.get_compiler();
+    hash_binary_metadata(&mut hasher, compiler.path());
+    for arg in compiler.args() {
+        hasher.mix_str(&arg.to_string_lossy());
+    }
+    for (key, value) in compiler.env() {
+        hasher.mix_str(&key.to_string_lossy());
+        hasher.mix_str(&value.to_string_lossy());
+    }
+    let archiver = build.get_archiver();
+    hasher.mix_str(&archiver.get_program().to_string_lossy());
+    for arg in archiver.get_args() {
+        hasher.mix_str(&arg.to_string_lossy());
+    }
+    hasher.finish_hex()
+}
+
+fn hash_binary_metadata(hasher: &mut oracle_incremental::Hasher128, path: &Path) {
+    hasher.mix_str(&path.to_string_lossy());
+    if let Ok(meta) = std::fs::metadata(path) {
+        hasher.mix_bytes(&meta.len().to_le_bytes());
+        if let Ok(modified) = meta.modified()
+            && let Ok(dur) = modified.duration_since(UNIX_EPOCH)
+        {
+            hasher.mix_bytes(&dur.as_nanos().to_le_bytes());
+        }
+    }
+}
+
+fn compile_cached_archive(
+    build: &cc::Build,
+    lib_name: &str,
+    out_dir: &Path,
+    cache_key: &str,
+    is_msvc_env: bool,
+    incremental_enabled: bool,
+    emit_directives: bool,
+) {
+    if incremental_enabled
+        && oracle_incremental::whole_archive_is_fresh(out_dir, lib_name, cache_key, is_msvc_env)
+    {
+        if emit_directives {
+            cc::emit_link_directives(build, out_dir.join(format!("lib{lib_name}.a")));
+        }
+        return;
+    }
+    oracle_incremental::clear_archive_stamp(out_dir, lib_name);
+    build.compile(lib_name);
+    oracle_incremental::write_archive_stamp(out_dir, lib_name, cache_key)
+        .expect("write archive stamp");
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "build-script helper passes explicit paths and keys without global state"
+)]
+fn compile_oracle_incremental(
+    oracle: &mut cc::Build,
+    sources: &[PathBuf],
+    out_dir: &Path,
+    manifest: &Path,
+    whole_archive_key: &str,
+    tu_config_fingerprint: &str,
+    is_msvc_env: bool,
+    incremental_enabled: bool,
+) {
+    const LIB_NAME: &str = "obs_c_oracle";
+    let tu_state_path = out_dir.join("obs_c_oracle.tu-state-v1");
+
+    if !incremental_enabled {
+        oracle_incremental::clear_archive_stamp(out_dir, LIB_NAME);
+        let _ = std::fs::remove_file(&tu_state_path);
+        oracle.files(sources);
+        oracle.compile(LIB_NAME);
+        return;
+    }
+
+    if oracle_incremental::whole_archive_is_fresh(out_dir, LIB_NAME, whole_archive_key, is_msvc_env)
+    {
+        cc::emit_link_directives(oracle, out_dir.join(format!("lib{LIB_NAME}.a")));
+        return;
+    }
+
+    let compiler = oracle.get_compiler();
+    let supports_mmd =
+        !compiler.is_like_msvc() && (compiler.is_like_gnu() || compiler.is_like_clang());
+    if !supports_mmd {
+        oracle_incremental::clear_archive_stamp(out_dir, LIB_NAME);
+        oracle.files(sources);
+        oracle.compile(LIB_NAME);
+        oracle_incremental::write_archive_stamp(out_dir, LIB_NAME, whole_archive_key)
+            .expect("write obs_c_oracle stamp");
+        return;
+    }
+
+    let previous_state = std::fs::read_to_string(&tu_state_path)
+        .ok()
+        .and_then(|text| oracle_incremental::parse_tu_state(&text));
+    let mut file_hash_cache = HashMap::new();
+    let plan = oracle_incremental::plan_incremental_compile(
+        sources,
+        tu_config_fingerprint,
+        previous_state.as_ref(),
+        out_dir,
+        LIB_NAME,
+        is_msvc_env,
+        &mut file_hash_cache,
+    );
+
+    if plan.dirty.is_empty() && plan.archive_reuse_valid {
+        oracle_incremental::write_archive_stamp(out_dir, LIB_NAME, whole_archive_key)
+            .expect("write obs_c_oracle stamp");
+        cc::emit_link_directives(oracle, out_dir.join(format!("lib{LIB_NAME}.a")));
+        return;
+    }
+
+    oracle_incremental::clear_archive_stamp(out_dir, LIB_NAME);
+    for dirty_src in &plan.dirty {
+        if let Some(prev_entry) = previous_state
+            .as_ref()
+            .and_then(|state| state.entries.get(dirty_src))
+        {
+            let _ = std::fs::remove_file(oracle_incremental::depfile_path_for_object(
+                &prev_entry.obj_path,
+            ));
+        }
+    }
+
+    let compiled_pairs: Vec<(PathBuf, PathBuf)> = if plan.dirty.is_empty() {
+        Vec::new()
+    } else {
+        oracle.flag("-MMD");
+        oracle.files(&plan.dirty);
+        let compiled_objs = oracle.compile_intermediates();
+        assert_eq!(compiled_objs.len(), plan.dirty.len());
+        plan.dirty.iter().cloned().zip(compiled_objs).collect()
+    };
+
+    let compiled_map: HashMap<&Path, &Path> = compiled_pairs
+        .iter()
+        .map(|(src, obj)| (src.as_path(), obj.as_path()))
+        .collect();
+    let all_objects: Vec<PathBuf> = sources
+        .iter()
+        .map(|src| {
+            compiled_map
+                .get(src.as_path())
+                .map(|path| (*path).to_path_buf())
+                .or_else(|| plan.reusable.get(src).cloned())
+                .unwrap_or_else(|| panic!("missing object for {}", src.display()))
+        })
+        .collect();
+
+    let library = oracle.create_archive(LIB_NAME, &all_objects);
+    cc::emit_link_directives(oracle, &library);
+
+    let updated_state = oracle_incremental::build_updated_tu_state(
+        sources,
+        tu_config_fingerprint,
+        previous_state.as_ref(),
+        &plan.reusable,
+        &compiled_pairs,
+        manifest,
+        &mut file_hash_cache,
+    );
+    oracle_incremental::write_if_changed(
+        &tu_state_path,
+        oracle_incremental::serialize_tu_state(&updated_state).as_bytes(),
+    )
+    .expect("write obs_c_oracle tu state");
+    oracle_incremental::write_archive_stamp(out_dir, LIB_NAME, whole_archive_key)
+        .expect("write obs_c_oracle stamp");
 }
