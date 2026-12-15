@@ -37,8 +37,10 @@ mod windows {
         if event.is_null() {
             return libc::EINVAL;
         }
-        // SAFETY: `event` is checked non-null.
-        unsafe { *event = Box::into_raw(Box::new(created)) };
+        // SAFETY: `event` is checked non-null. The pointer is the Win32
+        // HANDLE itself, as in `threading-windows.c`: C code passes it to
+        // `WaitForMultipleObjects` (obs-outputs' RTMP socket thread).
+        unsafe { *event = created.into_raw_handle().cast::<Event>() };
         0
     }
 
@@ -49,8 +51,8 @@ mod windows {
         if event.is_null() {
             return;
         }
-        // SAFETY: `event` is a live box from `os_event_init`, dropped once.
-        unsafe { drop(Box::from_raw(event)) };
+        // SAFETY: `event` is a live handle from `os_event_init`, closed once.
+        drop(unsafe { Event::from_raw_handle(event.cast()) });
     }
 
     /// # Safety
@@ -60,8 +62,8 @@ mod windows {
         if event.is_null() {
             return libc::EINVAL;
         }
-        // SAFETY: `event` is a live `Event` when non-null.
-        unsafe { &*event }.wait_code()
+        // SAFETY: `event` is a live handle from `os_event_init` when non-null.
+        unsafe { Event::borrow_raw_handle(event.cast()) }.wait_code()
     }
 
     /// # Safety
@@ -71,8 +73,8 @@ mod windows {
         if event.is_null() {
             return libc::EINVAL;
         }
-        // SAFETY: `event` is a live `Event` when non-null.
-        unsafe { &*event }.wait_for(milliseconds)
+        // SAFETY: `event` is a live handle from `os_event_init` when non-null.
+        unsafe { Event::borrow_raw_handle(event.cast()) }.wait_for(milliseconds)
     }
 
     /// # Safety
@@ -82,8 +84,8 @@ mod windows {
         if event.is_null() {
             return libc::EINVAL;
         }
-        // SAFETY: `event` is a live `Event` when non-null.
-        let code = unsafe { &*event }.wait_for(0);
+        // SAFETY: `event` is a live handle from `os_event_init` when non-null.
+        let code = unsafe { Event::borrow_raw_handle(event.cast()) }.wait_for(0);
         if code == libc::ETIMEDOUT {
             libc::EAGAIN
         } else {
@@ -98,8 +100,8 @@ mod windows {
         if event.is_null() {
             return libc::EINVAL;
         }
-        // SAFETY: `event` is a live `Event` when non-null.
-        unsafe { &*event }.signal_code()
+        // SAFETY: `event` is a live handle from `os_event_init` when non-null.
+        unsafe { Event::borrow_raw_handle(event.cast()) }.signal_code()
     }
 
     /// # Safety
@@ -109,8 +111,8 @@ mod windows {
         if event.is_null() {
             return;
         }
-        // SAFETY: `event` is a live `Event` when non-null.
-        unsafe { &*event }.reset();
+        // SAFETY: `event` is a live handle from `os_event_init` when non-null.
+        unsafe { Event::borrow_raw_handle(event.cast()) }.reset();
     }
 
     /// # Safety
