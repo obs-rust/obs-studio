@@ -90,6 +90,7 @@ static const char *vst_name(void *unused)
 static void vst_destroy(void *data)
 {
 	VSTPlugin *vstPlugin = (VSTPlugin *)data;
+	vstPlugin->prepareForDestroy();
 	QMetaObject::invokeMethod(vstPlugin, "closeEditor");
 	vstPlugin->deleteLater();
 }
@@ -108,6 +109,18 @@ static bool vst_path_allowed(const char *path)
 	dirs.push_back(OBS_VST_TEST_PLUGIN_DIR);
 #endif
 	return VstPathInsideDirs(path, dirs);
+}
+
+static void vst_filter_add(void *data, obs_source_t *parent)
+{
+	VSTPlugin *vstPlugin = (VSTPlugin *)data;
+	vstPlugin->attachParent(parent);
+}
+
+static void vst_filter_remove(void *data, obs_source_t *parent)
+{
+	VSTPlugin *vstPlugin = (VSTPlugin *)data;
+	vstPlugin->detachParent(parent);
 }
 
 static void vst_update(void *data, obs_data_t *settings)
@@ -162,14 +175,6 @@ static struct obs_audio_data *vst_filter_audio(void *data, struct obs_audio_data
 {
 	VSTPlugin *vstPlugin = (VSTPlugin *)data;
 	vstPlugin->process(audio);
-
-	/*
-	 * OBS can only guarantee getting the filter source's parent and own name
-	 * in this call, so we grab it and return the results for processing
-	 * by the EditorWidget.
-	 */
-	vstPlugin->getSourceNames();
-
 	return audio;
 }
 
@@ -281,6 +286,8 @@ bool obs_module_load(void)
 	vst_filter.destroy = vst_destroy;
 	vst_filter.update = vst_update;
 	vst_filter.filter_audio = vst_filter_audio;
+	vst_filter.filter_add = vst_filter_add;
+	vst_filter.filter_remove = vst_filter_remove;
 	vst_filter.get_properties = vst_properties;
 	vst_filter.save = vst_save;
 
