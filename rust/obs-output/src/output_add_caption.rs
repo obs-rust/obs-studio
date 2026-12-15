@@ -104,6 +104,64 @@ pub trait AddCaptionFields {
 
 /// `add_caption(output, out)`: whether the packet now carries the caption.
 pub fn add_caption<F: AddCaptionFields + ?Sized>(f: &mut F) -> bool {
-    let _ = f;
-    todo!("RED: #6938")
+    let hevc_enabled = f.hevc_enabled();
+    let priority = f.priority();
+    let plan = begin(f.codec(), hevc_enabled, priority);
+    if !plan.takes {
+        return false;
+    }
+    let carrier = plan.carrier;
+
+    if !f.has_track() {
+        f.log_no_track();
+        return false;
+    }
+
+    let mut hevc_header = [0u8; 2];
+    if carrier == Carrier::Hevc {
+        match hevc_sei_header(f.packet_data()) {
+            Some(header) => hevc_header = header,
+            None => {
+                f.log_no_start_code();
+                return false;
+            }
+        }
+    }
+
+    let sei = f.sei_new();
+
+    if f.cc_pending() {
+        let cea708 = f.cea708_new();
+        while f.cc_pending() {
+            let triplet = f.pop_cc();
+            if let Some(cc_data) = cc_keep(triplet) {
+                let [kind, ..] = triplet;
+                f.cea708_add(cea708, kind & 0x3, cc_data);
+            }
+        }
+        f.sei_append_cea708(sei, cea708);
+    } else if f.text_pending() {
+        f.sei_from_text(sei);
+        f.pop_text();
+    }
+
+    let caption = match carrier {
+        Carrier::Avc => {
+            let rendered = f.sei_render(sei);
+            Some([NAL_START.as_slice(), &rendered].concat())
+        }
+        Carrier::Hevc => {
+            let rendered = f.sei_render(sei);
+            let body = rendered.get(1..).unwrap_or_default();
+            Some([NAL_START.get(1..).unwrap_or_default(), &hevc_header, body].concat())
+        }
+        Carrier::Av1 => Some(f.av1_obu(sei)),
+        Carrier::None => None,
+    };
+    if let Some(caption) = &caption {
+        f.replace_packet(caption);
+    }
+
+    f.sei_free(sei);
+    caption.is_some()
 }
