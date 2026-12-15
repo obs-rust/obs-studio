@@ -241,6 +241,8 @@ void gs_vertex_shader::Rebuild(ID3D11Device *dev)
 		}
 	}
 
+	constPack.Invalidate();
+
 	for (gs_shader_param &param : params) {
 		param.nextSampler = nullptr;
 		param.curValue.clear();
@@ -263,6 +265,8 @@ void gs_pixel_shader::Rebuild(ID3D11Device *dev)
 			throw HRError("Failed to create constant buffer", hr);
 		}
 	}
+
+	constPack.Invalidate();
 
 	for (gs_shader_param &param : params) {
 		param.nextSampler = nullptr;
@@ -574,6 +578,9 @@ try {
 	curIndexBuffer = nullptr;
 	curVertexShader = nullptr;
 	curPixelShader = nullptr;
+	lastVertexBuffer = nullptr;
+	lastVertexShader = nullptr;
+	pipelineState.Reset();
 	curSwapChain = nullptr;
 	zstencilStateChanged = true;
 	rasterStateChanged = true;

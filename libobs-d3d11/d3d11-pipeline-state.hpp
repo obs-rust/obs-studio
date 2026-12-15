@@ -1,7 +1,8 @@
 /* Platform-neutral D3D11 pipeline state tracker (obs-rust/obs-studio#6562).
  * Tracks logical vs hardware-bound vertex/pixel shaders, samplers, SRVs, and
- * render targets so consecutive draws can defer redundant unbinds while
- * strictly resolving RTV/SRV hazards and resource-destruction invalidations.
+ * render targets so consecutive draws defer redundant unbinds while strictly
+ * resolving RTV/SRV hazards (including paired NV12/P010 planes sharing one
+ * underlying ID3D11Resource) and resource-destruction invalidations.
  *
  * Platform neutral, so Linux/macOS/Windows cmocka lanes test it directly
  * (test/cmocka/test_d3d11_upload_and_pipeline_state.cpp). */
@@ -12,7 +13,7 @@
 #include <cstdint>
 
 struct D3D11PipelineState {
-	static constexpr size_t kMaxTextures = 16;
+	static constexpr size_t kMaxTextures = 8;
 
 	struct SlotRange {
 		uint32_t start = 0;
@@ -53,15 +54,9 @@ struct D3D11PipelineState {
 		boundRenderTargetResource = nullptr;
 	}
 
-	/* Baseline behavior (RED): unloading sets bound state immediately so
-	 * every gs_technique_end() -> gs_technique_begin_pass() churns D3D11. */
-	void SetVertexShader(const void *vs)
-	{
-		curVertexShader = vs;
-		if (!vs) {
-			boundVertexShader = nullptr;
-		}
-	}
+	/* Updates logical VS without issuing D3D11 unbinds on NULL; hardware bind
+	 * is deferred until FlushVertexShader() at draw time. */
+	void SetVertexShader(const void *vs) { curVertexShader = vs; }
 
 	bool FlushVertexShader(const void *&outVS)
 	{
@@ -73,6 +68,7 @@ struct D3D11PipelineState {
 		return true;
 	}
 
+	/* Returns true if the caller must unbind VS/InputLayout/CB on D3D11. */
 	bool InvalidateVertexShader(const void *vs)
 	{
 		if (!vs) {
@@ -88,26 +84,20 @@ struct D3D11PipelineState {
 		return false;
 	}
 
+	/* Updates logical PS and desired default samplers without issuing D3D11
+	 * unbinds or clearing SRVs on NULL. */
 	void SetPixelShader(const void *ps, const void *const *defaultSamplers)
 	{
 		curPixelShader = ps;
-		if (!ps) {
-			boundPixelShader = nullptr;
-			for (size_t i = 0; i < kMaxTextures; i++) {
-				desiredSamplers[i] = nullptr;
-				boundSamplers[i] = nullptr;
-				boundTextures[i] = nullptr;
-				boundTextureViews[i] = nullptr;
-				boundTextureResources[i] = nullptr;
-			}
-			samplerDirtyMask = (uint32_t{1} << kMaxTextures) - 1u;
-			boundTextureMask = 0;
+		if (!ps || !defaultSamplers) {
 			return;
 		}
-		if (defaultSamplers) {
-			for (size_t i = 0; i < kMaxTextures; i++) {
-				desiredSamplers[i] = defaultSamplers[i];
+		for (size_t i = 0; i < kMaxTextures; i++) {
+			desiredSamplers[i] = defaultSamplers[i];
+			if (desiredSamplers[i] != boundSamplers[i]) {
 				samplerDirtyMask |= (uint32_t{1} << i);
+			} else {
+				samplerDirtyMask &= ~(uint32_t{1} << i);
 			}
 		}
 	}
@@ -122,6 +112,7 @@ struct D3D11PipelineState {
 		return true;
 	}
 
+	/* Returns true if the caller must unbind PS/CB on D3D11. */
 	bool InvalidatePixelShader(const void *ps)
 	{
 		if (!ps) {
@@ -150,6 +141,8 @@ struct D3D11PipelineState {
 		}
 	}
 
+	/* Returns true with the minimal contiguous dirty slot span [start, start+count)
+	 * when at least one sampler slot differs from hardware-bound state. */
 	bool FlushSamplers(SlotRange &range)
 	{
 		if (samplerDirtyMask == 0) {
@@ -174,6 +167,8 @@ struct D3D11PipelineState {
 		return true;
 	}
 
+	/* Immediate sampler override (param.nextSampler) inside UploadParams().
+	 * Returns true only when hardware slot `unit` actually changes. */
 	bool SetSamplerImmediate(size_t unit, const void *samplerState)
 	{
 		if (unit >= kMaxTextures) {
@@ -188,6 +183,8 @@ struct D3D11PipelineState {
 		return true;
 	}
 
+	/* Returns bitmask of hardware sampler slots that held `samplerState` and
+	 * must be unbound on D3D11. */
 	uint32_t InvalidateSampler(const void *samplerState)
 	{
 		if (!samplerState) {
@@ -211,6 +208,9 @@ struct D3D11PipelineState {
 		return unboundMask;
 	}
 
+	/* Tracks both texture handle and exact SRV pointer (so sRGB vs linear view
+	 * switches on the same texture are never skipped). Returns true when the
+	 * caller must emit PSSetShaderResources(unit, 1, &view). */
 	bool BindTexture(size_t unit, const void *tex, const void *view, const void *resource)
 	{
 		if (unit >= kMaxTextures) {
@@ -236,33 +236,85 @@ struct D3D11PipelineState {
 		return resource != nullptr && boundRenderTargetResource == resource;
 	}
 
+	/* Scans only currently-bound SRV slots and clears every slot whose
+	 * underlying ID3D11Resource matches `rtvResource` (catching both direct
+	 * textures and paired NV12/P010 Y/UV planes). Returns the bitmask of slots
+	 * the caller must unbind BEFORE calling OMSetRenderTargets. */
 	uint32_t UnbindHazardSRVsForRenderTarget(const void *rtvResource)
 	{
-		(void)rtvResource;
-		return 0;
+		if (!rtvResource || boundTextureMask == 0) {
+			return 0;
+		}
+		uint32_t clearedMask = 0;
+		for (uint32_t i = 0; i < static_cast<uint32_t>(kMaxTextures); i++) {
+			const uint32_t bit = uint32_t{1} << i;
+			if ((boundTextureMask & bit) == 0) {
+				continue;
+			}
+			if (boundTextureResources[i] == rtvResource) {
+				boundTextures[i] = nullptr;
+				boundTextureViews[i] = nullptr;
+				boundTextureResources[i] = nullptr;
+				boundTextureMask &= ~bit;
+				clearedMask |= bit;
+			}
+		}
+		return clearedMask;
 	}
 
 	void SetBoundRenderTarget(const void *rtvResource) { boundRenderTargetResource = rtvResource; }
 
 	void ClearBoundRenderTarget() { boundRenderTargetResource = nullptr; }
 
+	/* Unbinds any SRV slots referencing `tex` or underlying `resource`
+	 * (texture destruction, swapchain resize, keyed-mutex release). */
 	uint32_t UnbindTexture(const void *tex, const void *resource)
 	{
-		(void)tex;
-		(void)resource;
-		return 0;
+		if ((!tex && !resource) || boundTextureMask == 0) {
+			return 0;
+		}
+		uint32_t clearedMask = 0;
+		for (uint32_t i = 0; i < static_cast<uint32_t>(kMaxTextures); i++) {
+			const uint32_t bit = uint32_t{1} << i;
+			if ((boundTextureMask & bit) == 0) {
+				continue;
+			}
+			if ((tex && boundTextures[i] == tex) || (resource && boundTextureResources[i] == resource)) {
+				boundTextures[i] = nullptr;
+				boundTextureViews[i] = nullptr;
+				boundTextureResources[i] = nullptr;
+				boundTextureMask &= ~bit;
+				clearedMask |= bit;
+			}
+		}
+		return clearedMask;
 	}
 
+	/* Clears all currently-bound SRVs (e.g. device_begin_scene). Returns false
+	 * when no SRV is bound, or true with the minimal occupied slot range. */
 	bool ClearAllBoundTextures(SlotRange &range)
 	{
-		for (size_t i = 0; i < kMaxTextures; i++) {
+		if (boundTextureMask == 0) {
+			return false;
+		}
+		uint32_t first = static_cast<uint32_t>(kMaxTextures);
+		uint32_t last = 0;
+		for (uint32_t i = 0; i < static_cast<uint32_t>(kMaxTextures); i++) {
+			if ((boundTextureMask & (uint32_t{1} << i)) != 0) {
+				if (first == static_cast<uint32_t>(kMaxTextures)) {
+					first = i;
+				}
+				last = i;
+			}
+		}
+		for (uint32_t i = first; i <= last; i++) {
 			boundTextures[i] = nullptr;
 			boundTextureViews[i] = nullptr;
 			boundTextureResources[i] = nullptr;
 		}
 		boundTextureMask = 0;
-		range.start = 0;
-		range.count = static_cast<uint32_t>(kMaxTextures);
+		range.start = first;
+		range.count = (last - first) + 1u;
 		return true;
 	}
 };
