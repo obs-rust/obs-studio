@@ -59,10 +59,14 @@
 //!   C freed nothing there.
 
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use obs_util::util_uint64::mul_div64;
+
+use crate::source_profiler_live::{
+    CrossAdapterTransferStats, LiveGpuProfiler, LiveGpuTreeSnapshot, LiveSourceKind, PassKind,
+};
 
 /// Frames a sample waits before it is collected: `NUM_TEXTURES` in
 /// `obs-internal.h`, the depth of the render buffer.
@@ -251,6 +255,12 @@ pub trait Host {
     fn range_begin(&self, range: Handle);
     fn range_end(&self, range: Handle);
     fn range_get_data(&self, range: Handle) -> RangeData;
+    /// Non-blocking `gs_timer_range_get_data` for the live GPU pass tree:
+    /// returns `None` when the backend reports the range is not ready yet.
+    fn range_try_get_data(&self, range: Handle) -> Option<RangeData> {
+        let data = self.range_get_data(range);
+        (data.frequency != 0 || data.disjoint).then_some(data)
+    }
     fn range_destroy(&self, range: Handle);
     /// The source's output flags include `OBS_SOURCE_ASYNC_VIDEO`.
     fn is_async_video(&self, source: Handle) -> bool;
@@ -295,6 +305,15 @@ pub trait Host {
     /// collection runs a frame later, when the source can already be gone.
     fn source_label(&self, _source: Handle) -> SourceLabel {
         SourceLabel::default()
+    }
+    /// A source's OBS type (input, filter, transition, scene) for live GPU
+    /// pass tree classification and filter-chain normalization (#6900).
+    fn source_kind(&self, _source: Handle) -> LiveSourceKind {
+        LiveSourceKind::Input
+    }
+    /// Active graphics adapter identifier for #6894 multi-adapter span tagging.
+    fn active_adapter_id(&self) -> Option<String> {
+        None
     }
     /// A [`late_line`] (`blog(LOG_WARNING, ...)`).
     fn warn_late(&self, _line: &str) {}
@@ -753,6 +772,14 @@ impl GpuMemory {
                 .then_with(|| a.plugin.cmp(&b.plugin))
         });
         rows
+    }
+
+    /// Current live `(bytes, resources)` held by `source` (#6087 / #6900).
+    fn live_for_source(&self, source: Handle) -> (u64, u64) {
+        self.by_source
+            .get(&source)
+            .and_then(|id| self.owners.get(id))
+            .map_or((0, 0), |o| (o.live.bytes, o.live.resources))
     }
 }
 
@@ -2625,6 +2652,13 @@ pub struct SourceProfiler {
     output_list: Mutex<Vec<OutputSample>>,
     /// The live GPU resources (#6087).
     gpu_memory: Mutex<GpuMemory>,
+    /// Ref-counted in-memory live GPU flame-graph consumers (#6900).
+    /// Never persisted across restarts (#5956).
+    live_gpu_consumers: AtomicUsize,
+    /// Whether live GPU pass tree timing is active for the current frame.
+    live_gpu_active: AtomicBool,
+    /// Pooled 4-frame live GPU pass tree profiler (#6900).
+    live: Mutex<LiveGpuProfiler>,
 }
 
 impl Default for SourceProfiler {
@@ -2686,7 +2720,14 @@ impl SourceProfiler {
             encoder_list: Mutex::new(Vec::new()),
             output_list: Mutex::new(Vec::new()),
             gpu_memory: Mutex::new(GpuMemory::new()),
+            live_gpu_consumers: AtomicUsize::new(0),
+            live_gpu_active: AtomicBool::new(false),
+            live: Mutex::new(LiveGpuProfiler::new()),
         }
+    }
+
+    fn live(&self) -> MutexGuard<'_, LiveGpuProfiler> {
+        self.live.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn graphics(&self) -> MutexGuard<'_, Graphics> {
@@ -2722,6 +2763,78 @@ impl SourceProfiler {
     /// GPU timing is on (`gpu_enabled`).
     pub fn is_gpu_enabled(&self) -> bool {
         self.gpu_enabled.load(Ordering::Relaxed)
+    }
+
+    /// Acquires a ref-counted live GPU flame-graph consumer (#6900).
+    /// Strictly in-memory (never persisted per #5956) and independent of
+    /// batch `Run`s and user profiler settings. Returns the new consumer count.
+    pub fn live_gpu_acquire(&self) -> usize {
+        self.live_gpu_consumers
+            .fetch_add(1, Ordering::Relaxed)
+            .saturating_add(1)
+    }
+
+    /// Releases a ref-counted live GPU flame-graph consumer (#6900).
+    /// Saturates at 0 so mismatched releases cannot underflow. Returns the
+    /// remaining consumer count.
+    pub fn live_gpu_release(&self) -> usize {
+        let mut prev = self.live_gpu_consumers.load(Ordering::Relaxed);
+        loop {
+            let next = prev.saturating_sub(1);
+            match self.live_gpu_consumers.compare_exchange_weak(
+                prev,
+                next,
+                Ordering::Relaxed,
+                Ordering::Relaxed,
+            ) {
+                Ok(_) => return next,
+                Err(actual) => prev = actual,
+            }
+        }
+    }
+
+    /// Number of active live GPU flame-graph consumers (#6900).
+    pub fn live_gpu_consumers(&self) -> usize {
+        self.live_gpu_consumers.load(Ordering::Relaxed)
+    }
+
+    /// Whether the live 4-frame GPU pass tree is currently recording.
+    pub fn is_live_gpu_active(&self) -> bool {
+        self.live_gpu_active.load(Ordering::Relaxed)
+    }
+
+    /// Updates optional #6894 cross-adapter transfer metrics included in live
+    /// GPU flame-graph snapshots.
+    pub fn set_cross_adapter_transfer(&self, stats: Option<CrossAdapterTransferStats>) {
+        self.live().set_cross_adapter_transfer(stats);
+    }
+
+    /// Returns the latest resolved live GPU flame-graph snapshot (#6900).
+    pub fn live_gpu_tree(&self) -> LiveGpuTreeSnapshot {
+        let consumers = self.live_gpu_consumers();
+        let budget = self.frame_interval.load(Ordering::Relaxed);
+        self.live().snapshot(consumers, budget)
+    }
+
+    /// Destroys all pooled live GPU timers and ranges inside a single
+    /// graphics context.
+    fn reset_live_gpu_timers<H: Host>(&self, host: &H) {
+        let (timers, ranges) = self.live().drain_resources();
+        if timers.is_empty() && ranges.is_empty() {
+            return;
+        }
+        host.enter_graphics();
+        for timer in timers {
+            if timer != 0 {
+                host.timer_destroy(timer);
+            }
+        }
+        for range in ranges {
+            if range != 0 {
+                host.range_destroy(range);
+            }
+        }
+        host.leave_graphics();
     }
 
     /// Ring capacity of new entries: five seconds of frames.
@@ -2778,6 +2891,7 @@ impl SourceProfiler {
         self.frame_interval.store(interval, Ordering::Relaxed);
         self.late_window.store(window, Ordering::Relaxed);
         self.shutdown(host);
+        self.reset_live_gpu_timers(host);
     }
 
     /// `profiler_shutdown`: drop every sample and entry, destroy their
@@ -2800,6 +2914,9 @@ impl SourceProfiler {
         destroy_timers(&timers, host);
         self.entries_write().clear();
         self.reset_gpu_timers(host);
+        if self.live_gpu_consumers() == 0 {
+            self.reset_live_gpu_timers(host);
+        }
     }
 
     /// `reset_gpu_timers`.
@@ -2816,46 +2933,89 @@ impl SourceProfiler {
 
     /// `source_profiler_render_begin`: starts this frame's GPU timer range.
     pub fn render_begin<H: Host>(&self, host: &H) {
-        if !self.is_gpu_enabled() {
+        let legacy = self.is_gpu_enabled();
+        let live = self.is_live_gpu_active();
+        if !legacy && !live {
             return;
         }
         host.enter_graphics();
-        let range = {
-            let mut graphics = self.graphics();
-            let idx = graphics.timer_idx;
-            match graphics.timer_ranges.get_mut(idx) {
-                Some(slot) => {
-                    if *slot == 0 {
-                        *slot = host.range_create();
+        if legacy {
+            let range = {
+                let mut graphics = self.graphics();
+                let idx = graphics.timer_idx;
+                match graphics.timer_ranges.get_mut(idx) {
+                    Some(slot) => {
+                        if *slot == 0 {
+                            *slot = host.range_create();
+                        }
+                        *slot
                     }
-                    *slot
+                    None => 0,
                 }
-                None => 0,
+            };
+            host.range_begin(range);
+        }
+        if live {
+            let range = self.live().render_begin(host);
+            if range != 0 {
+                host.range_begin(range);
             }
-        };
-        host.range_begin(range);
+        }
         host.leave_graphics();
     }
 
     /// `source_profiler_render_end`.
     pub fn render_end<H: Host>(&self, host: &H) {
-        if !self.is_gpu_enabled() {
+        let legacy = self.is_gpu_enabled();
+        let live = self.is_live_gpu_active();
+        if !legacy && !live {
             return;
         }
-        let range = {
+        let legacy_range = if legacy {
             let graphics = self.graphics();
             graphics
                 .timer_ranges
                 .get(graphics.timer_idx)
                 .copied()
                 .unwrap_or(0)
+        } else {
+            0
         };
-        if range == 0 {
+        let live_range = if live { self.live().render_end() } else { 0 };
+        if legacy_range == 0 && live_range == 0 {
             return;
         }
         host.enter_graphics();
-        host.range_end(range);
+        if legacy_range != 0 {
+            host.range_end(legacy_range);
+        }
+        if live_range != 0 {
+            host.range_end(live_range);
+        }
         host.leave_graphics();
+    }
+
+    /// Starts a synthetic pipeline stage GPU pass (`obs-video.c.h`, #6900).
+    /// Zero overhead when no live flame-graph consumer is active.
+    pub fn stage_begin<H: Host>(&self, kind: PassKind, host: &H) {
+        if !self.is_live_gpu_active() {
+            return;
+        }
+        let timer = self.live().begin_stage(kind, host);
+        if timer != 0 {
+            host.timer_begin(timer);
+        }
+    }
+
+    /// Ends the innermost synthetic pipeline stage GPU pass (#6900).
+    pub fn stage_end<H: Host>(&self, host: &H) {
+        if !self.is_live_gpu_active() {
+            return;
+        }
+        let timer = self.live().end_stage();
+        if timer != 0 {
+            host.timer_end(timer);
+        }
     }
 
     /// `source_profiler_frame_begin`: applies a pending enable, and
@@ -2884,12 +3044,24 @@ impl SourceProfiler {
             let mut graphics = self.graphics();
             graphics.timer_idx = graphics.timer_idx.wrapping_add(1) % FRAME_BUFFER_SIZE;
         }
+        if !self.is_live_gpu_active() && self.live_gpu_consumers() > 0 {
+            self.live_gpu_active.store(true, Ordering::Relaxed);
+        }
+        if self.is_live_gpu_active() {
+            self.live().begin_frame();
+        }
     }
 
     /// `source_profiler_frame_collect`: pushes each source's sample of the
     /// previous frame into its entry, then applies a pending disable.
     pub fn frame_collect<H: Host>(&self, host: &H) {
-        if !self.is_enabled() {
+        let enabled = self.is_enabled();
+        let live = self.is_live_gpu_active();
+        if !enabled && !live {
+            return;
+        }
+        if !enabled {
+            self.collect_live_only(host);
             return;
         }
         host.collect_scope_begin();
@@ -2903,6 +3075,9 @@ impl SourceProfiler {
         // timers still held when GPU timing is turned off.
         host.enter_graphics();
         let (gpu, gpu_ready) = self.collected_range(host);
+        if live {
+            self.collect_live_frame(host, &encoders);
+        }
 
         // Written after the locks are released and the context is left:
         // blog() runs the frontend's log handler.
@@ -2987,8 +3162,55 @@ impl SourceProfiler {
             self.gpu_enabled.store(false, Ordering::Relaxed);
             self.reset_gpu_timers(host);
         }
+        if live && self.live_gpu_consumers() == 0 {
+            self.live_gpu_active.store(false, Ordering::Relaxed);
+            self.reset_live_gpu_timers(host);
+        }
 
         host.collect_scope_end();
+    }
+
+    /// Live-only collection path when no batch `Run` or user setting is on:
+    /// collects the oldest 4-frame live GPU slot and video encoder lane.
+    fn collect_live_only<H: Host>(&self, host: &H) {
+        let mut encoders = std::mem::take(
+            &mut *self
+                .encoder_list
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner),
+        );
+        host.encoders(&mut encoders);
+        host.enter_graphics();
+        self.collect_live_frame(host, &encoders);
+        host.leave_graphics();
+        *self
+            .encoder_list
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = encoders;
+        if self.live_gpu_consumers() == 0 {
+            self.live_gpu_active.store(false, Ordering::Relaxed);
+            self.reset_live_gpu_timers(host);
+        }
+    }
+
+    /// Collects the oldest 4-frame live GPU slot and attaches per-source live
+    /// GPU memory (#6087) without ever nesting `live` and `gpu_memory` locks.
+    fn collect_live_frame<H: Host>(&self, host: &H, encoders: &[EncoderSample]) {
+        let budget = self.frame_interval.load(Ordering::Relaxed);
+        let consumers = self.live_gpu_consumers();
+        let handles = self.live().collect_frame(host, budget, consumers, encoders);
+        if let Some(handles) = handles
+            && !handles.is_empty()
+        {
+            let memory: BTreeMap<Handle, (u64, u64)> = {
+                let gpu_mem = self.gpu_memory();
+                handles
+                    .into_iter()
+                    .map(|h| (h, gpu_mem.live_for_source(h)))
+                    .collect()
+            };
+            self.live().apply_gpu_memory(&memory);
+        }
     }
 
     /// The GPU timer range of the frame being collected, in the graphics
@@ -3111,8 +3333,19 @@ impl SourceProfiler {
     /// returns 0 and leaves `*timer` alone), else the start time and the
     /// started GPU timer (0 without GPU timing).
     pub fn source_render_begin<H: Host>(&self, host: &H) -> Option<(u64, Handle)> {
-        if !self.is_enabled() {
+        let enabled = self.is_enabled();
+        let live = self.is_live_gpu_active();
+        if !enabled && !live {
             return None;
+        }
+        if live {
+            let live_timer = self.live().begin_source(host);
+            if live_timer != 0 {
+                host.timer_begin(live_timer);
+            }
+        }
+        if !enabled {
+            return Some((0, 0));
         }
         let timer = if self.is_gpu_enabled() {
             let timer = host.timer_create();
@@ -3158,6 +3391,14 @@ impl SourceProfiler {
     /// source's current frame. A timer of a source without samples is
     /// destroyed.
     pub fn source_render_end<H: Host>(&self, source: Handle, start: u64, timer: Handle, host: &H) {
+        if self.is_live_gpu_active() {
+            let label = host.source_label(source);
+            let kind = host.source_kind(source);
+            let live_timer = self.live().end_source(source, label, kind);
+            if live_timer != 0 {
+                host.timer_end(live_timer);
+            }
+        }
         if !self.is_enabled() {
             return;
         }
@@ -3395,6 +3636,8 @@ impl SourceProfiler {
         self.gpu_enable_next.store(false, Ordering::Relaxed);
         self.enabled.store(false, Ordering::Relaxed);
         self.gpu_enabled.store(false, Ordering::Relaxed);
+        self.live_gpu_consumers.store(0, Ordering::Relaxed);
+        self.live_gpu_active.store(false, Ordering::Relaxed);
         self.shutdown(host);
     }
 

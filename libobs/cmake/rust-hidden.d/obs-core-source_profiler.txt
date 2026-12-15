@@ -26,3 +26,9 @@ source_profiler_settings_call
 source_profiler_gpu_create
 source_profiler_gpu_destroy
 source_profiler_gpu_owner_gone
+# Live hierarchical GPU pass tree and synthetic pipeline stages (#6900).
+source_profiler_stage_begin
+source_profiler_stage_end
+source_profiler_live_gpu_acquire
+source_profiler_live_gpu_release
+source_profiler_live_gpu_tree_json

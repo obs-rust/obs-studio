@@ -134,6 +134,10 @@ struct vec4 { float x; };
 #define vec4_set(v, ...) ((void)(v))
 #define profile_start(n) ((void)(n))
 #define profile_end(n) ((void)(n))
+#define SOURCE_PROFILER_STAGE_CANVAS_COMPOSITE 0
+#define SOURCE_PROFILER_STAGE_OUTPUT_SCALE 1
+#define source_profiler_stage_begin(s) ((void)(s))
+#define source_profiler_stage_end() ((void)0)
 #define GS_DEBUG_MARKER_BEGIN(...)
 #define GS_DEBUG_MARKER_END()
 #define gs_set_render_target_with_color_space(t, ...) (target = (t))

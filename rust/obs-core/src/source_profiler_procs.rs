@@ -87,6 +87,46 @@ pub const STARTED: &CStr = c"started";
 /// The calldata name `proc_source_profiler_run_status` and
 /// `proc_source_profiler_run_results` write.
 pub const JSON: &CStr = c"json";
+/// The calldata name `proc_source_profiler_live_gpu_acquire` and `_release`
+/// write (#6900).
+pub const CONSUMERS: &CStr = c"consumers";
+
+/// The calldata and live GPU pass-tree routines (#6900). Kept separate from
+/// [`Host`] so existing batch-run callers remain unchanged.
+pub trait LiveHost {
+    type Data;
+    type Json;
+
+    fn set_int(&self, data: &mut Self::Data, name: &'static CStr, value: i64);
+    fn set_string(&self, data: &mut Self::Data, name: &'static CStr, value: &CStr);
+    fn live_gpu_acquire(&self) -> usize;
+    fn live_gpu_release(&self) -> usize;
+    fn live_gpu_tree_json(&self) -> Self::Json;
+    fn json<'a>(&self, json: &'a Self::Json) -> &'a CStr;
+    fn free_json(&self, json: Self::Json);
+}
+
+/// `proc_source_profiler_live_gpu_acquire`: acquire a live GPU consumer and
+/// report the new consumer count.
+pub fn live_gpu_acquire<H: LiveHost>(host: &H, data: &mut H::Data) {
+    let consumers = i64::try_from(host.live_gpu_acquire()).unwrap_or(i64::MAX);
+    host.set_int(data, CONSUMERS, consumers);
+}
+
+/// `proc_source_profiler_live_gpu_release`: release a live GPU consumer and
+/// report the remaining consumer count.
+pub fn live_gpu_release<H: LiveHost>(host: &H, data: &mut H::Data) {
+    let consumers = i64::try_from(host.live_gpu_release()).unwrap_or(i64::MAX);
+    host.set_int(data, CONSUMERS, consumers);
+}
+
+/// `proc_source_profiler_live_gpu_tree`: copy the live GPU pass-tree JSON
+/// into `json` and release the routine's buffer.
+pub fn live_gpu_tree<H: LiveHost>(host: &H, data: &mut H::Data) {
+    let json = host.live_gpu_tree_json();
+    host.set_string(data, JSON, host.json(&json));
+    host.free_json(json);
+}
 
 /// `proc_source_profiler_run_start`: start a run with the requested GPU mode
 /// and seconds, and report whether it started.
@@ -131,3 +171,11 @@ pub const RUN_STATUS_DECL: &CStr = c"void source_profiler_run_status(out string 
 /// The declaration string `obs_init_handlers()` registers
 /// `proc_source_profiler_run_results` with.
 pub const RUN_RESULTS_DECL: &CStr = c"void source_profiler_run_results(out string json)";
+/// The declaration string for `source_profiler_live_gpu_acquire` (#6900).
+pub const LIVE_GPU_ACQUIRE_DECL: &CStr =
+    c"void source_profiler_live_gpu_acquire(out int consumers)";
+/// The declaration string for `source_profiler_live_gpu_release` (#6900).
+pub const LIVE_GPU_RELEASE_DECL: &CStr =
+    c"void source_profiler_live_gpu_release(out int consumers)";
+/// The declaration string for `source_profiler_live_gpu_tree` (#6900).
+pub const LIVE_GPU_TREE_DECL: &CStr = c"void source_profiler_live_gpu_tree(out string json)";

@@ -246,6 +246,7 @@ pub mod set_video_levels;
 pub mod shutdown_detach;
 pub mod source_load;
 pub mod source_profiler;
+pub mod source_profiler_live;
 pub mod source_profiler_procs;
 pub mod source_save;
 pub mod source_type_enum;

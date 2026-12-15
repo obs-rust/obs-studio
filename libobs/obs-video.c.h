@@ -113,6 +113,7 @@ static inline void render_displays(void)
 		return;
 
 	gs_enter_context(obs->video.graphics);
+	source_profiler_stage_begin(SOURCE_PROFILER_STAGE_DISPLAY_RENDER);
 
 	/* render extra displays/swaps */
 	pthread_mutex_lock(&obs->data.displays_mutex);
@@ -125,6 +126,7 @@ static inline void render_displays(void)
 
 	pthread_mutex_unlock(&obs->data.displays_mutex);
 
+	source_profiler_stage_end();
 	gs_leave_context();
 }
 
@@ -186,6 +188,7 @@ static inline gs_texture_t *render_main_texture(struct obs_core_video_mix *video
 	uint32_t base_height = video->ovi.base_height;
 
 	profile_start(render_main_texture_name);
+	source_profiler_stage_begin(SOURCE_PROFILER_STAGE_CANVAS_COMPOSITE);
 	GS_DEBUG_MARKER_BEGIN(GS_DEBUG_COLOR_MAIN_TEXTURE, render_main_texture_name);
 
 	struct vec4 clear_color;
@@ -223,6 +226,7 @@ static inline gs_texture_t *render_main_texture(struct obs_core_video_mix *video
 	pthread_mutex_unlock(&obs->data.draw_callbacks_mutex);
 
 	GS_DEBUG_MARKER_END();
+	source_profiler_stage_end();
 	profile_end(render_main_texture_name);
 	return video->render_texture;
 }
@@ -273,6 +277,7 @@ static inline gs_texture_t *render_output_texture(struct obs_core_video_mix *mix
 		return texture;
 
 	profile_start(render_output_texture_name);
+	source_profiler_stage_begin(SOURCE_PROFILER_STAGE_OUTPUT_SCALE);
 
 	gs_effect_t *effect = get_scale_effect(mix, width, height);
 	gs_technique_t *tech = gs_effect_get_technique(effect, "Draw");
@@ -311,6 +316,7 @@ static inline gs_texture_t *render_output_texture(struct obs_core_video_mix *mix
 	gs_enable_blending(true);
 	gs_enable_framebuffer_srgb(false);
 
+	source_profiler_stage_end();
 	profile_end(render_output_texture_name);
 
 	return target;
@@ -321,6 +327,7 @@ static void render_convert_texture(struct obs_core_video_mix *video, gs_texture_
 				   gs_texture_t *texture)
 {
 	profile_start(render_convert_texture_name);
+	source_profiler_stage_begin(SOURCE_PROFILER_STAGE_COLOR_CONVERT);
 
 	gs_effect_t *effect = obs->video.conversion_effect;
 	gs_eparam_t *color_vec0 = gs_effect_get_param_by_name(effect, "color_vec0");
@@ -376,6 +383,7 @@ static void render_convert_texture(struct obs_core_video_mix *video, gs_texture_
 
 	video->texture_converted = true;
 
+	source_profiler_stage_end();
 	profile_end(render_convert_texture_name);
 }
 
@@ -389,6 +397,7 @@ static inline void stage_output_texture(struct obs_core_video_mix *video, int cu
 					gs_stagesurf_t *const *const copy_surfaces, size_t channel_count)
 {
 	profile_start(stage_output_texture_name);
+	source_profiler_stage_begin(SOURCE_PROFILER_STAGE_STAGE_READBACK);
 
 	unmap_last_surface(video);
 
@@ -409,6 +418,7 @@ static inline void stage_output_texture(struct obs_core_video_mix *video, int cu
 		video->textures_copied[cur_texture] = true;
 	}
 
+	source_profiler_stage_end();
 	profile_end(stage_output_texture_name);
 }
 
@@ -480,6 +490,7 @@ static const char *output_gpu_encoders_name = "output_gpu_encoders";
 static void output_gpu_encoders(struct obs_core_video_mix *video, bool raw_active)
 {
 	profile_start(output_gpu_encoders_name);
+	source_profiler_stage_begin(SOURCE_PROFILER_STAGE_GPU_ENCODE_COPY);
 
 	if (!video->texture_converted)
 		goto end;
@@ -494,6 +505,7 @@ static void output_gpu_encoders(struct obs_core_video_mix *video, bool raw_activ
 	pthread_mutex_unlock(&video->gpu_encoder_mutex);
 
 end:
+	source_profiler_stage_end();
 	profile_end(output_gpu_encoders_name);
 }
 

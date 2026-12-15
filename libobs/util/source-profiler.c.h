@@ -3024,6 +3024,31 @@ profiler_result_t *source_profiler_get_result(obs_source_t *source)
 	return ret;
 }
 
+/* Live GPU pass tree C fallbacks (the full 4-frame pooled live pass tree lives
+ * in Rust obs-core::source_profiler_live, #6900). */
+void source_profiler_stage_begin(enum source_profiler_stage stage)
+{
+	UNUSED_PARAMETER(stage);
+}
+
+void source_profiler_stage_end(void) {}
+
+size_t source_profiler_live_gpu_acquire(void)
+{
+	return 0;
+}
+
+size_t source_profiler_live_gpu_release(void)
+{
+	return 0;
+}
+
+char *source_profiler_live_gpu_tree_json(void)
+{
+	return bstrdup(
+		"{\"active\":false,\"consumers\":0,\"frame_index\":0,\"skipped_frames\":0,\"frame_budget_ns\":0,\"total_gpu_ns\":0,\"ema_total_gpu_ns\":0,\"adapter_id\":null,\"passes\":[],\"encode_lane\":[],\"cross_adapter_transfer\":null}");
+}
+
 /* File-local macros (BUILD.md): out of the next file in the unity group. */
 #undef FRAME_BUFFER_SIZE
 #undef LATE_WINDOW_SECONDS

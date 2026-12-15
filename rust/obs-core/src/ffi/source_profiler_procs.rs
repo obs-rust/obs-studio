@@ -23,11 +23,13 @@ use obs_callback::proc::ProcHandler;
 use obs_util::ffi::bmem::bfree;
 
 use crate::ffi::source_profiler::{
-    source_profiler_run_results_json, source_profiler_run_start, source_profiler_run_status_json,
-    source_profiler_run_stop,
+    source_profiler_live_gpu_acquire, source_profiler_live_gpu_release,
+    source_profiler_live_gpu_tree_json, source_profiler_run_results_json,
+    source_profiler_run_start, source_profiler_run_status_json, source_profiler_run_stop,
 };
 use crate::source_profiler_procs::{
-    self, Host, RUN_RESULTS_DECL, RUN_START_DECL, RUN_STATUS_DECL, RUN_STOP_DECL,
+    self, Host, LIVE_GPU_ACQUIRE_DECL, LIVE_GPU_RELEASE_DECL, LIVE_GPU_TREE_DECL, LiveHost,
+    RUN_RESULTS_DECL, RUN_START_DECL, RUN_STATUS_DECL, RUN_STOP_DECL,
 };
 
 /// The real `calldata_t` and the routines it fronts.
@@ -119,6 +121,48 @@ impl Host for Calldata {
     }
 }
 
+impl LiveHost for Calldata {
+    type Data = calldata;
+    type Json = *mut c_char;
+
+    fn set_int(&self, data: &mut calldata, name: &'static CStr, value: i64) {
+        // SAFETY: `data` is live and writable, `name` is NUL-terminated,
+        // `sizeof(long long)` is 8 bytes (`calldata_set_int`).
+        unsafe {
+            calldata_set_data(
+                data,
+                name.as_ptr(),
+                (&raw const value).cast(),
+                size_of::<i64>(),
+            )
+        }
+    }
+
+    fn set_string(&self, data: &mut calldata, name: &'static CStr, value: &CStr) {
+        <Self as Host>::set_string(self, data, name, value);
+    }
+
+    fn live_gpu_acquire(&self) -> usize {
+        source_profiler_live_gpu_acquire()
+    }
+
+    fn live_gpu_release(&self) -> usize {
+        source_profiler_live_gpu_release()
+    }
+
+    fn live_gpu_tree_json(&self) -> *mut c_char {
+        source_profiler_live_gpu_tree_json()
+    }
+
+    fn json<'a>(&self, json: &'a *mut c_char) -> &'a CStr {
+        <Self as Host>::json(self, json)
+    }
+
+    fn free_json(&self, json: *mut c_char) {
+        <Self as Host>::free_json(self, json);
+    }
+}
+
 /// # Safety
 ///
 /// `cd` is null or the live calldata of the call.
@@ -177,6 +221,48 @@ pub unsafe extern "C" fn proc_source_profiler_run_results(_data: *mut c_void, cd
     }
 }
 
+/// `proc_source_profiler_live_gpu_acquire` (#6900).
+///
+/// # Safety
+///
+/// Same as [`proc_source_profiler_run_start`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn proc_source_profiler_live_gpu_acquire(
+    _data: *mut c_void,
+    cd: *mut c_void,
+) {
+    if let Some(cd) = unsafe { data(cd) } {
+        source_profiler_procs::live_gpu_acquire(&Calldata, cd);
+    }
+}
+
+/// `proc_source_profiler_live_gpu_release` (#6900).
+///
+/// # Safety
+///
+/// Same as [`proc_source_profiler_run_start`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn proc_source_profiler_live_gpu_release(
+    _data: *mut c_void,
+    cd: *mut c_void,
+) {
+    if let Some(cd) = unsafe { data(cd) } {
+        source_profiler_procs::live_gpu_release(&Calldata, cd);
+    }
+}
+
+/// `proc_source_profiler_live_gpu_tree` (#6900).
+///
+/// # Safety
+///
+/// Same as [`proc_source_profiler_run_start`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn proc_source_profiler_live_gpu_tree(_data: *mut c_void, cd: *mut c_void) {
+    if let Some(cd) = unsafe { data(cd) } {
+        source_profiler_procs::live_gpu_tree(&Calldata, cd);
+    }
+}
+
 /// `add_source_profiler_procs`: the four `proc_handler_add` calls
 /// `obs_init_handlers()` makes, in the C's order, each with a null `data`.
 ///
@@ -211,6 +297,24 @@ pub unsafe extern "C" fn add_source_profiler_procs(procs: *mut ProcHandler) {
             procs,
             RUN_RESULTS_DECL.as_ptr(),
             Some(proc_source_profiler_run_results),
+            ptr::null_mut(),
+        );
+        proc_handler_add(
+            procs,
+            LIVE_GPU_ACQUIRE_DECL.as_ptr(),
+            Some(proc_source_profiler_live_gpu_acquire),
+            ptr::null_mut(),
+        );
+        proc_handler_add(
+            procs,
+            LIVE_GPU_RELEASE_DECL.as_ptr(),
+            Some(proc_source_profiler_live_gpu_release),
+            ptr::null_mut(),
+        );
+        proc_handler_add(
+            procs,
+            LIVE_GPU_TREE_DECL.as_ptr(),
+            Some(proc_source_profiler_live_gpu_tree),
             ptr::null_mut(),
         );
     }

@@ -3379,6 +3379,22 @@ extern void source_profiler_run_stop(void);
 extern char *source_profiler_run_status_json(void);
 extern char *source_profiler_run_results_json(void);
 
+/* Synthetic pipeline stage GPU scopes and ref-counted live GPU pass tree (#6900). */
+enum source_profiler_stage {
+	SOURCE_PROFILER_STAGE_CANVAS_COMPOSITE = 0,
+	SOURCE_PROFILER_STAGE_OUTPUT_SCALE = 1,
+	SOURCE_PROFILER_STAGE_COLOR_CONVERT = 2,
+	SOURCE_PROFILER_STAGE_STAGE_READBACK = 3,
+	SOURCE_PROFILER_STAGE_GPU_ENCODE_COPY = 4,
+	SOURCE_PROFILER_STAGE_DISPLAY_RENDER = 5,
+};
+
+extern void source_profiler_stage_begin(enum source_profiler_stage stage);
+extern void source_profiler_stage_end(void);
+extern size_t source_profiler_live_gpu_acquire(void);
+extern size_t source_profiler_live_gpu_release(void);
+extern char *source_profiler_live_gpu_tree_json(void);
+
 /* The mod_name of the module that registered the source's type, or NULL
  * (#5903) */
 /* EXPORTed for in-tree consumers that link the shared libobs: the Rust source
