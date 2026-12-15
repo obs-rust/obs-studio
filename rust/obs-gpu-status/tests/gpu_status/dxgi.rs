@@ -1,7 +1,9 @@
 //! Windows GPU detection from DXGI adapters (obs-rust/obs-studio#942).
 
+use obs_gpu_status::backend::{GpuRole, VramMetrics};
 use obs_gpu_status::dxgi::{
-    AdapterDesc, DXGI_ADAPTER_FLAG_SOFTWARE, devices_from_dxgi, render_adapter_from_dxgi,
+    AdapterDesc, DXGI_ADAPTER_FLAG_SOFTWARE, DxgiVideoMemoryInfo, classify_adapter_role,
+    devices_from_dxgi, render_adapter_from_dxgi, vram_metrics_from_dxgi,
 };
 use obs_gpu_status::{GpuDevice, RenderAdapter, State, Vendor, classify};
 
@@ -22,6 +24,8 @@ fn adapter_luid(
         device_id,
         flags,
         luid,
+        dedicated_video_memory: 0,
+        shared_system_memory: 0,
     }
 }
 
@@ -223,4 +227,109 @@ fn nvidia_smi_does_not_duplicate_a_named_dxgi_gpu() {
     );
     assert_eq!(devices.len(), 2, "{devices:?}");
     assert_eq!(devices[1].device_id.as_deref(), Some("1e04"));
+}
+
+#[test]
+fn classifies_igpu_vs_dgpu_roles_from_memory_and_name() {
+    const MIB: u64 = 1024 * 1024;
+    const GIB: u64 = 1024 * MIB;
+
+    let intel_uhd = AdapterDesc {
+        description: "Intel(R) UHD Graphics 770".into(),
+        vendor_id: 0x8086,
+        device_id: 0x4680,
+        flags: 0,
+        luid: LUID_A,
+        dedicated_video_memory: 128 * MIB,
+        shared_system_memory: 8 * GIB,
+    };
+    let amd_vega = AdapterDesc {
+        description: "AMD Radeon(TM) Vega 8 Graphics".into(),
+        vendor_id: 0x1002,
+        device_id: 0x15d8,
+        flags: 0,
+        luid: LUID_A,
+        dedicated_video_memory: 2 * GIB,
+        shared_system_memory: 8 * GIB,
+    };
+    let rtx_4090 = AdapterDesc {
+        description: "NVIDIA GeForce RTX 4090".into(),
+        vendor_id: 0x10de,
+        device_id: 0x2684,
+        flags: 0,
+        luid: LUID_B,
+        dedicated_video_memory: 24 * GIB,
+        shared_system_memory: 16 * GIB,
+    };
+    let intel_arc = AdapterDesc {
+        description: "Intel(R) Arc(TM) A770 Graphics".into(),
+        vendor_id: 0x8086,
+        device_id: 0x56a0,
+        flags: 0,
+        luid: LUID_B,
+        dedicated_video_memory: 16 * GIB,
+        shared_system_memory: 16 * GIB,
+    };
+    let unknown = adapter("NVIDIA GeForce RTX 3060", 0x10de, 0x2504, 0);
+
+    assert_eq!(classify_adapter_role(&intel_uhd), GpuRole::Integrated);
+    assert_eq!(classify_adapter_role(&amd_vega), GpuRole::Integrated);
+    assert_eq!(classify_adapter_role(&rtx_4090), GpuRole::Discrete);
+    assert_eq!(classify_adapter_role(&intel_arc), GpuRole::Discrete);
+    assert_eq!(classify_adapter_role(&unknown), GpuRole::Unknown);
+}
+
+#[test]
+fn maps_dxgi_video_memory_info_to_vram_metrics() {
+    const GIB: u64 = 1024 * 1024 * 1024;
+    let rtx = AdapterDesc {
+        description: "NVIDIA GeForce RTX 3060".into(),
+        vendor_id: 0x10de,
+        device_id: 0x2504,
+        flags: 0,
+        luid: LUID_B,
+        dedicated_video_memory: 12 * GIB,
+        shared_system_memory: 16 * GIB,
+    };
+    let info = DxgiVideoMemoryInfo {
+        local_usage: 450_000_000,
+        local_budget: 10 * GIB,
+        non_local_usage: 12_000_000,
+        non_local_budget: 14 * GIB,
+    };
+    assert_eq!(
+        vram_metrics_from_dxgi(&rtx, Some(&info), Some(3_200_000_000)),
+        Some(VramMetrics {
+            used_bytes: Some(3_200_000_000),
+            total_bytes: Some(12 * GIB),
+            obs_used_bytes: Some(450_000_000),
+            obs_budget_bytes: Some(10 * GIB),
+        })
+    );
+
+    // Integrated GPU with zero local budget falls back to non-local segment.
+    let igpu = AdapterDesc {
+        description: "Intel(R) UHD Graphics 770".into(),
+        vendor_id: 0x8086,
+        device_id: 0x4680,
+        flags: 0,
+        luid: LUID_A,
+        dedicated_video_memory: 128 * 1024 * 1024,
+        shared_system_memory: 8 * GIB,
+    };
+    let igpu_info = DxgiVideoMemoryInfo {
+        local_usage: 0,
+        local_budget: 0,
+        non_local_usage: 210_000_000,
+        non_local_budget: 6 * GIB,
+    };
+    assert_eq!(
+        vram_metrics_from_dxgi(&igpu, Some(&igpu_info), None),
+        Some(VramMetrics {
+            used_bytes: Some(210_000_000),
+            total_bytes: Some(8 * GIB),
+            obs_used_bytes: Some(210_000_000),
+            obs_budget_bytes: Some(6 * GIB),
+        })
+    );
 }

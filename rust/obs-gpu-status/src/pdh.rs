@@ -7,7 +7,164 @@
 //! one process's share of one engine. Task Manager's whole-adapter value is
 //! the busiest engine, with each engine summed over processes.
 
-use crate::Utilization;
+use std::collections::BTreeMap;
+
+use crate::backend::{
+    EngineUtilization, GpuCapabilities, GpuTelemetryBackend, ProcessGpuUsage, TelemetryFrame,
+};
+use crate::dxgi::{AdapterDesc, DxgiVideoMemoryInfo};
+use crate::{GpuDevice, RenderAdapter, RenderHint, Utilization};
+
+/// PDH status codes indicating a valid counter reading.
+pub const PDH_CSTATUS_VALID_DATA: u32 = 0;
+pub const PDH_CSTATUS_NEW_DATA: u32 = 1;
+
+/// Returns true iff `c_status` marks a usable PDH counter sample.
+pub fn is_valid_cstatus(_c_status: u32) -> bool {
+    false
+}
+
+/// Filter raw `(instance_name, value, c_status)` counter items to only valid samples.
+pub fn filter_valid_samples(_raw: &[(String, f64, u32)]) -> Vec<(String, f64)> {
+    Vec::new()
+}
+
+/// Parses `\GPU Adapter Memory(*)\Dedicated Usage` instance names:
+/// `luid_0x<high>_0x<low>_phys_<n>` -> `(luid, phys)`.
+pub fn parse_pdh_adapter_memory_instance(_name: &str) -> Option<(u64, u32)> {
+    None
+}
+
+/// Parses `\GPU Process Memory(*)\Dedicated Usage` instance names:
+/// `pid_<pid>_luid_0x<high>_0x<low>_phys_<n>` -> `(pid, luid, phys)`.
+pub fn parse_pdh_process_memory_instance(_name: &str) -> Option<(u32, u64, u32)> {
+    None
+}
+
+/// Per-adapter multi-engine, OBS-share, and top-process summary aggregated from
+/// a single PDH query collection (#6896).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PdhAdapterSummary {
+    pub whole: Utilization,
+    pub obs_percent: Option<u8>,
+    pub engines: EngineUtilization,
+    pub top_processes: Vec<ProcessGpuUsage>,
+    pub adapter_dedicated_used_bytes: Option<u64>,
+}
+
+impl Default for PdhAdapterSummary {
+    fn default() -> Self {
+        Self {
+            whole: Utilization::Unavailable,
+            obs_percent: None,
+            engines: EngineUtilization::default(),
+            top_processes: Vec::new(),
+            adapter_dedicated_used_bytes: None,
+        }
+    }
+}
+
+/// Aggregate a single PDH sample across all LUIDs using Task Manager's SUM/MAX
+/// formula: per physical `(luid, phys, eng)` summed over PIDs (clamped to 100%),
+/// with headline whole-GPU % = MAX across physical engines.
+pub fn aggregate_pdh_samples(
+    _engine_samples: &[(String, f64)],
+    _adapter_memory_samples: &[(String, f64)],
+    _process_memory_samples: &[(String, f64)],
+    _self_pid: u32,
+    _max_top_processes: usize,
+    _resolve_name: impl FnMut(u32) -> Option<String>,
+) -> BTreeMap<u64, PdhAdapterSummary> {
+    BTreeMap::new()
+}
+
+/// WDDM engine class reported by `KMTQAITYPE_NODEMETADATA` (`DXGK_ENGINE_TYPE`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum D3dkmtEngineType {
+    ThreeD,
+    VideoDecode,
+    VideoEncode,
+    VideoProcessing,
+    Copy,
+    Compute,
+    Other,
+}
+
+/// One WDDM engine node's cumulative running time (100 ns ticks) from
+/// `D3DKMTQueryStatistics` (`_NODE` and `_PROCESS_NODE`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct D3dkmtNodeSample {
+    pub node_ordinal: u32,
+    pub engine_type: D3dkmtEngineType,
+    pub global_running_time_100ns: u64,
+    pub self_running_time_100ns: u64,
+}
+
+/// All WDDM engine node samples for one adapter LUID.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct D3dkmtAdapterSample {
+    pub luid: u64,
+    pub nodes: Vec<D3dkmtNodeSample>,
+}
+
+/// Compute `(whole, obs_self_percent, engines)` from two `D3DKMTQueryStatistics`
+/// node snapshots taken `elapsed_100ns` apart.
+pub fn aggregate_d3dkmt_delta(
+    _before: &[D3dkmtNodeSample],
+    _after: &[D3dkmtNodeSample],
+    _elapsed_100ns: u64,
+) -> (Utilization, Option<u8>, EngineUtilization) {
+    (Utilization::Unavailable, None, EngineUtilization::default())
+}
+
+/// Raw counter arrays from one single-query PDH collection.
+#[derive(Debug, Clone, Default)]
+pub struct PdhMultiSample {
+    pub engine_samples: Vec<(String, f64)>,
+    pub adapter_memory_samples: Vec<(String, f64)>,
+    pub process_memory_samples: Vec<(String, f64)>,
+}
+
+/// Host abstraction used by [`WindowsTelemetryBackend`] so the Windows
+/// multi-GPU + PDH -> D3DKMT fallback state machine is tested on every OS.
+pub trait WindowsPlatformProbe: Send {
+    fn enumerate_dxgi(&mut self) -> Vec<AdapterDesc>;
+    fn query_video_memory_info(&mut self, luid: u64) -> Option<DxgiVideoMemoryInfo>;
+    fn collect_pdh(&mut self) -> Option<PdhMultiSample>;
+    fn collect_d3dkmt(&mut self, luids: &[u64]) -> Option<(u64, Vec<D3dkmtAdapterSample>)>;
+    fn self_pid(&self) -> u32;
+    fn process_name(&mut self, pid: u32) -> Option<String>;
+}
+
+/// Platform-neutral Windows telemetry backend implementing [`GpuTelemetryBackend`]
+/// with automatic PDH -> D3DKMT fallback (#6896).
+pub struct WindowsTelemetryBackend<P> {
+    _probe: P,
+}
+
+impl<P: WindowsPlatformProbe> WindowsTelemetryBackend<P> {
+    pub fn new(probe: P) -> Self {
+        Self { _probe: probe }
+    }
+}
+
+impl<P: WindowsPlatformProbe> GpuTelemetryBackend for WindowsTelemetryBackend<P> {
+    fn capabilities(&self) -> GpuCapabilities {
+        GpuCapabilities::default()
+    }
+
+    fn enumerate_gpus(&mut self) -> Vec<GpuDevice> {
+        Vec::new()
+    }
+
+    fn resolve_active_adapter(&self, _hint: RenderHint<'_>) -> RenderAdapter {
+        RenderAdapter::Unknown
+    }
+
+    fn sample(&mut self, _active: &RenderAdapter) -> TelemetryFrame {
+        TelemetryFrame::default()
+    }
+}
 
 /// One parsed `GPU Engine` counter instance name.
 #[derive(Debug, Clone, PartialEq, Eq)]

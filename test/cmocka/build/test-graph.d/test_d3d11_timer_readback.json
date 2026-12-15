@@ -1,0 +1,28 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_d3d11_timer_readback": {
+      "sources": [
+        "test/cmocka/test_d3d11_timer_readback.cpp"
+      ],
+      "cpp_standard": "17",
+      "includes": [
+        "libobs-d3d11"
+      ],
+      "watch_inputs": [
+        "libobs-d3d11/d3d11-timer-readback.hpp"
+      ],
+      "libraries": [
+        "OBS::native-test-cmocka"
+      ]
+    }
+  },
+  "tests": {
+    "test_d3d11_timer_readback": {
+      "target": "test_d3d11_timer_readback",
+      "command": [
+        "${target}"
+      ]
+    }
+  }
+}

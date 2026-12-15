@@ -2,6 +2,7 @@
 //! (obs-rust/obs-studio#942). The mapping is pure so it is tested on every
 //! host; `platform::windows` fills [`AdapterDesc`] from `EnumAdapters1`.
 
+use crate::backend::{GpuRole, VramMetrics};
 use crate::{GpuDevice, RenderAdapter, Vendor};
 
 /// `DXGI_ADAPTER_FLAG_SOFTWARE`: WARP and other software adapters.
@@ -12,7 +13,7 @@ pub const DXGI_ADAPTER_FLAG_SOFTWARE: u32 = 2;
 pub const MICROSOFT_VENDOR_ID: u32 = 0x1414;
 
 /// The fields of `DXGI_ADAPTER_DESC1` the light needs.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct AdapterDesc {
     pub description: String,
     pub vendor_id: u32,
@@ -20,6 +21,41 @@ pub struct AdapterDesc {
     pub flags: u32,
     /// `AdapterLuid` as one number: `HighPart` in the upper 32 bits.
     pub luid: u64,
+    /// `DedicatedVideoMemory` from `DXGI_ADAPTER_DESC1` in bytes (0 when unknown).
+    pub dedicated_video_memory: u64,
+    /// `SharedSystemMemory` from `DXGI_ADAPTER_DESC1` in bytes (0 when unknown).
+    pub shared_system_memory: u64,
+}
+
+/// Process-scoped video memory usage and OS budget from
+/// `IDXGIAdapter3::QueryVideoMemoryInfo` (`LOCAL` and `NON_LOCAL`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct DxgiVideoMemoryInfo {
+    pub local_usage: u64,
+    pub local_budget: u64,
+    pub non_local_usage: u64,
+    pub non_local_budget: u64,
+}
+
+/// Classify a DXGI hardware adapter as integrated vs. discrete from its
+/// dedicated/shared memory split and description (#6896).
+pub fn classify_adapter_role(_desc: &AdapterDesc) -> GpuRole {
+    GpuRole::Unknown
+}
+
+/// Map DXGI adapter memory sizes, optional `IDXGIAdapter3::QueryVideoMemoryInfo`
+/// budgets, and optional PDH adapter-wide dedicated usage into [`VramMetrics`].
+pub fn vram_metrics_from_dxgi(
+    _desc: &AdapterDesc,
+    _info: Option<&DxgiVideoMemoryInfo>,
+    _adapter_dedicated_used: Option<u64>,
+) -> Option<VramMetrics> {
+    None
+}
+
+/// Hardware adapters among `adapters` in deterministic DXGI enumeration order.
+pub fn hardware_adapters_from_dxgi(adapters: &[AdapterDesc]) -> Vec<&AdapterDesc> {
+    adapters.iter().filter(|a| is_hardware(a)).collect()
 }
 
 /// The adapter libobs-d3d11 renders on: `EnumAdapters1(index)`, where

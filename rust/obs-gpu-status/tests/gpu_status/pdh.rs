@@ -3,8 +3,18 @@
 //! 3 do not apply. Instance names follow those captured from Windows 11
 //! (`typeperf "\GPU Engine(*)\Utilization Percentage"`).
 
-use obs_gpu_status::Utilization;
-use obs_gpu_status::pdh::{PdhInstance, parse_pdh_instance, pdh_utilization};
+use obs_gpu_status::backend::{
+    AdapterId, EngineUtilization, GpuRole, GpuTelemetryBackend, TelemetryScope,
+};
+use obs_gpu_status::dxgi::{AdapterDesc, DxgiVideoMemoryInfo};
+use obs_gpu_status::pdh::{
+    D3dkmtAdapterSample, D3dkmtEngineType, D3dkmtNodeSample, PDH_CSTATUS_NEW_DATA,
+    PDH_CSTATUS_VALID_DATA, PdhInstance, PdhMultiSample, WindowsPlatformProbe,
+    WindowsTelemetryBackend, aggregate_d3dkmt_delta, aggregate_pdh_samples, filter_valid_samples,
+    parse_pdh_adapter_memory_instance, parse_pdh_instance, parse_pdh_process_memory_instance,
+    pdh_utilization,
+};
+use obs_gpu_status::{RenderAdapter, Utilization};
 
 const DGPU: u64 = 0x0000_0000_0000_C6E1;
 const IGPU: u64 = 0x0000_0001_0000_D2A4;
@@ -250,4 +260,285 @@ fn ticker_reads_only_the_render_adapter() {
     let (mut t, _) = ticker(vec![Some(vec![Some(vec![]), Some(busy(37.0))])]);
     assert_eq!(t.utilization(IGPU), Utilization::Unavailable);
     assert_eq!(t.utilization(IGPU), Utilization::Unavailable);
+}
+
+#[test]
+fn filters_invalid_cstatus_items_before_aggregation() {
+    let raw = vec![
+        (
+            "pid_1234_luid_0x00000000_0x0000C6E1_phys_0_eng_0_engtype_3D".to_owned(),
+            42.0,
+            PDH_CSTATUS_VALID_DATA,
+        ),
+        (
+            "pid_5678_luid_0x00000000_0x0000C6E1_phys_0_eng_0_engtype_3D".to_owned(),
+            18.0,
+            PDH_CSTATUS_NEW_DATA,
+        ),
+        (
+            "pid_9999_luid_0x00000000_0x0000C6E1_phys_0_eng_0_engtype_3D".to_owned(),
+            99.0,
+            0x8000_07D6, // PDH_CSTATUS_INVALID_DATA
+        ),
+    ];
+    let filtered = filter_valid_samples(&raw);
+    assert_eq!(filtered.len(), 2);
+    assert_eq!(
+        pdh_utilization(&filtered, DGPU, None),
+        Utilization::Percent(60)
+    );
+}
+
+#[test]
+fn parses_memory_counter_instances() {
+    assert_eq!(
+        parse_pdh_adapter_memory_instance("luid_0x00000000_0x0000C6E1_phys_0"),
+        Some((DGPU, 0))
+    );
+    assert_eq!(
+        parse_pdh_process_memory_instance("pid_1234_luid_0x00000001_0x0000d2a4_phys_0"),
+        Some((1234, IGPU, 0))
+    );
+    assert_eq!(parse_pdh_adapter_memory_instance("_Total"), None);
+    assert_eq!(parse_pdh_process_memory_instance("garbage"), None);
+}
+
+#[test]
+fn aggregates_multi_luid_engines_obs_share_and_top_processes_in_one_sample() {
+    let adapter_mem = s(&[
+        ("luid_0x00000000_0x0000C6E1_phys_0", 2_500_000_000.0),
+        ("luid_0x00000001_0x0000D2A4_phys_0", 300_000_000.0),
+    ]);
+    let proc_mem = s(&[
+        (
+            "pid_1234_luid_0x00000000_0x0000C6E1_phys_0",
+            900_000_000.0,
+        ),
+        (
+            "pid_5678_luid_0x00000000_0x0000C6E1_phys_0",
+            1_400_000_000.0,
+        ),
+    ]);
+    let mut summary = aggregate_pdh_samples(
+        &capture(),
+        &adapter_mem,
+        &proc_mem,
+        1234,
+        5,
+        |pid| match pid {
+            1234 => Some("obs64.exe".into()),
+            // Simulate ACCESS_DENIED for elevated/anti-cheat game process 5678:
+            5678 => None,
+            999 => Some("dwm.exe".into()),
+            _ => None,
+        },
+    );
+
+    let dgpu = summary.remove(&DGPU).expect("DGPU entry present");
+    assert_eq!(dgpu.whole, Utilization::Percent(35)); // 3D 20 + 15.4 = 35.4 -> 35
+    assert_eq!(dgpu.obs_percent, Some(30)); // pid 1234 VideoEncode 30 > 3D 20
+    assert_eq!(
+        dgpu.engines,
+        EngineUtilization {
+            render_3d: Some(35),
+            compute: Some(4),
+            video_encode: Some(30),
+            video_decode: None,
+            video_unified: None,
+            copy: Some(2),
+            tiler: None,
+        }
+    );
+    assert_eq!(dgpu.adapter_dedicated_used_bytes, Some(2_500_000_000));
+    assert_eq!(dgpu.top_processes.len(), 2);
+    assert_eq!(dgpu.top_processes[0].pid, 1234);
+    assert_eq!(dgpu.top_processes[0].name, "obs64.exe");
+    assert_eq!(dgpu.top_processes[0].percent, Some(30));
+    assert_eq!(dgpu.top_processes[0].vram_bytes, Some(900_000_000));
+    assert!(dgpu.top_processes[0].is_self);
+    assert_eq!(dgpu.top_processes[1].pid, 5678);
+    assert_eq!(dgpu.top_processes[1].name, "PID 5678");
+    assert_eq!(dgpu.top_processes[1].percent, Some(15));
+    assert!(!dgpu.top_processes[1].is_self);
+
+    let igpu = summary.remove(&IGPU).expect("IGPU entry present");
+    assert_eq!(igpu.whole, Utilization::Percent(80));
+    assert_eq!(igpu.obs_percent, Some(80));
+    assert_eq!(igpu.engines.render_3d, Some(80));
+    assert_eq!(igpu.engines.video_decode, Some(5));
+    assert_eq!(igpu.adapter_dedicated_used_bytes, Some(300_000_000));
+}
+
+#[test]
+fn d3dkmt_delta_computes_whole_obs_and_engine_percentages() {
+    let before = vec![
+        D3dkmtNodeSample {
+            node_ordinal: 0,
+            engine_type: D3dkmtEngineType::ThreeD,
+            global_running_time_100ns: 10_000_000,
+            self_running_time_100ns: 2_000_000,
+        },
+        D3dkmtNodeSample {
+            node_ordinal: 1,
+            engine_type: D3dkmtEngineType::VideoEncode,
+            global_running_time_100ns: 5_000_000,
+            self_running_time_100ns: 5_000_000,
+        },
+    ];
+    // 1 second elapsed = 10_000_000 * 100ns ticks.
+    let after = vec![
+        D3dkmtNodeSample {
+            node_ordinal: 0,
+            engine_type: D3dkmtEngineType::ThreeD,
+            global_running_time_100ns: 16_000_000, // 60% global
+            self_running_time_100ns: 4_500_000,    // 25% OBS
+        },
+        D3dkmtNodeSample {
+            node_ordinal: 1,
+            engine_type: D3dkmtEngineType::VideoEncode,
+            global_running_time_100ns: 8_000_000, // 30% global
+            self_running_time_100ns: 8_000_000,   // 30% OBS
+        },
+    ];
+    let (whole, obs, engines) = aggregate_d3dkmt_delta(&before, &after, 10_000_000);
+    assert_eq!(whole, Utilization::Percent(60));
+    assert_eq!(obs, Some(30));
+    assert_eq!(engines.render_3d, Some(60));
+    assert_eq!(engines.video_encode, Some(30));
+}
+
+struct FakeWindowsProbe {
+    adapters: Vec<AdapterDesc>,
+    pdh_available: bool,
+    d3dkmt_ticks: std::collections::VecDeque<(u64, Vec<D3dkmtAdapterSample>)>,
+}
+
+impl WindowsPlatformProbe for FakeWindowsProbe {
+    fn enumerate_dxgi(&mut self) -> Vec<AdapterDesc> {
+        self.adapters.clone()
+    }
+
+    fn query_video_memory_info(&mut self, luid: u64) -> Option<DxgiVideoMemoryInfo> {
+        Some(DxgiVideoMemoryInfo {
+            local_usage: if luid == DGPU { 500_000_000 } else { 50_000_000 },
+            local_budget: 8_000_000_000,
+            non_local_usage: 0,
+            non_local_budget: 8_000_000_000,
+        })
+    }
+
+    fn collect_pdh(&mut self) -> Option<PdhMultiSample> {
+        if !self.pdh_available {
+            return None;
+        }
+        Some(PdhMultiSample {
+            engine_samples: capture(),
+            adapter_memory_samples: s(&[("luid_0x00000000_0x0000C6E1_phys_0", 2_000_000_000.0)]),
+            process_memory_samples: Vec::new(),
+        })
+    }
+
+    fn collect_d3dkmt(&mut self, _luids: &[u64]) -> Option<(u64, Vec<D3dkmtAdapterSample>)> {
+        self.d3dkmt_ticks.pop_front()
+    }
+
+    fn self_pid(&self) -> u32 {
+        1234
+    }
+
+    fn process_name(&mut self, pid: u32) -> Option<String> {
+        (pid == 1234).then(|| "obs64.exe".into())
+    }
+}
+
+#[test]
+fn windows_backend_falls_back_from_pdh_to_d3dkmt_and_updates_capabilities() {
+    const MIB: u64 = 1024 * 1024;
+    const GIB: u64 = 1024 * MIB;
+    let adapters = vec![
+        AdapterDesc {
+            description: "NVIDIA GeForce RTX 4090".into(),
+            vendor_id: 0x10de,
+            device_id: 0x2684,
+            flags: 0,
+            luid: DGPU,
+            dedicated_video_memory: 24 * GIB,
+            shared_system_memory: 16 * GIB,
+        },
+        AdapterDesc {
+            description: "Intel(R) UHD Graphics 770".into(),
+            vendor_id: 0x8086,
+            device_id: 0x4680,
+            flags: 0,
+            luid: IGPU,
+            dedicated_video_memory: 128 * MIB,
+            shared_system_memory: 8 * GIB,
+        },
+    ];
+
+    // First verify healthy PDH mode exposes top external processes and multi-LUID data.
+    let probe = FakeWindowsProbe {
+        adapters: adapters.clone(),
+        pdh_available: true,
+        d3dkmt_ticks: Default::default(),
+    };
+    let mut backend = WindowsTelemetryBackend::new(probe);
+    let frame = backend.sample(&RenderAdapter::Luid(DGPU));
+    assert!(frame.capabilities.multi_gpu_enumeration);
+    assert!(frame.capabilities.whole_gpu_utilization);
+    assert!(frame.capabilities.per_process_utilization);
+    assert!(frame.capabilities.top_external_processes);
+    assert!(frame.capabilities.vram_budget);
+    assert_eq!(frame.capabilities.scope, TelemetryScope::FullSystem);
+    assert_eq!(frame.gpus.len(), 2);
+    assert_eq!(frame.gpus[0].id, AdapterId::Luid(DGPU));
+    assert_eq!(frame.gpus[0].role, GpuRole::Discrete);
+    assert!(frame.gpus[0].roles.is_obs_active());
+    assert_eq!(frame.gpus[0].utilization, Utilization::Percent(35));
+    assert_eq!(frame.gpus[0].obs_utilization, Some(30));
+    assert_eq!(frame.gpus[1].role, GpuRole::Integrated);
+    assert_eq!(frame.gpus[1].utilization, Utilization::Percent(80));
+
+    // Now simulate corrupted/unavailable PDH -> automatic D3DKMT fallback.
+    let mut ticks = std::collections::VecDeque::new();
+    ticks.push_back((
+        100_000_000,
+        vec![D3dkmtAdapterSample {
+            luid: DGPU,
+            nodes: vec![D3dkmtNodeSample {
+                node_ordinal: 0,
+                engine_type: D3dkmtEngineType::ThreeD,
+                global_running_time_100ns: 1_000_000,
+                self_running_time_100ns: 500_000,
+            }],
+        }],
+    ));
+    ticks.push_back((
+        110_000_000, // +1s
+        vec![D3dkmtAdapterSample {
+            luid: DGPU,
+            nodes: vec![D3dkmtNodeSample {
+                node_ordinal: 0,
+                engine_type: D3dkmtEngineType::ThreeD,
+                global_running_time_100ns: 6_000_000, // 50%
+                self_running_time_100ns: 2_500_000,   // 20%
+            }],
+        }],
+    ));
+    let mut fallback_backend = WindowsTelemetryBackend::new(FakeWindowsProbe {
+        adapters,
+        pdh_available: false,
+        d3dkmt_ticks: ticks,
+    });
+    // Tick 1 primes D3DKMT baseline.
+    let _ = fallback_backend.sample(&RenderAdapter::Luid(DGPU));
+    // Tick 2 computes delta and updates capabilities.
+    let frame2 = fallback_backend.sample(&RenderAdapter::Luid(DGPU));
+    assert!(frame2.capabilities.whole_gpu_utilization);
+    assert!(frame2.capabilities.per_process_utilization);
+    assert!(!frame2.capabilities.top_external_processes);
+    assert_eq!(frame2.capabilities.scope, TelemetryScope::FullSystem);
+    assert_eq!(frame2.gpus[0].utilization, Utilization::Percent(50));
+    assert_eq!(frame2.gpus[0].obs_utilization, Some(20));
+    assert_eq!(frame2.gpus[0].backend_tag, "d3dkmt");
 }

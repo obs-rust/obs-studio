@@ -111,6 +111,8 @@ pub fn dxgi_adapters() -> Vec<AdapterDesc> {
                     flags: desc.flags,
                     luid: (u64::from(desc.adapter_luid_high as u32) << 32)
                         | u64::from(desc.adapter_luid_low),
+                    dedicated_video_memory: desc.dedicated_video_memory as u64,
+                    shared_system_memory: desc.shared_system_memory as u64,
                 });
             }
             release(adapter);
