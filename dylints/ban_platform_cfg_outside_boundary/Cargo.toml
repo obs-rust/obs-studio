@@ -20,6 +20,8 @@ rustc_private = true
 [workspace]
 
 [profile.release]
-opt-level = 0
+# Optimize lint passes walked over every crate without LTO cost
+# (forge-ci/soldr#4789, obs-rust/obs-studio#6885).
+opt-level = 2
 lto = false
 strip = "none"

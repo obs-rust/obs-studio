@@ -208,6 +208,60 @@ def soldr_cargo(args: list[str], extra_env: dict[str, str] | None = None) -> Non
     run(["soldr", "cargo", *args], env=soldr_env(extra_env))
 
 
+LINUX_THP_MIN_RAM_BYTES = 32 * 1024 ** 3
+LINUX_THP_MALLOC_CONF = "thp:always,metadata_thp:always"
+
+
+def linux_memory_limit_bytes() -> int:
+    """Effective Linux memory ceiling (host MemTotal clamped by cgroup limit)."""
+    limits: list[int] = []
+    try:
+        for line in Path("/proc/meminfo").read_text(encoding="utf-8").splitlines():
+            if line.startswith("MemTotal:"):
+                parts = line.split()
+                if len(parts) >= 2 and parts[1].isdigit():
+                    limits.append(int(parts[1]) * 1024)
+                break
+    except OSError:
+        return 0
+    for cgroup_path in (
+        Path("/sys/fs/cgroup/memory.max"),
+        Path("/sys/fs/cgroup/memory/memory.limit_in_bytes"),
+    ):
+        try:
+            raw = cgroup_path.read_text(encoding="utf-8").strip()
+        except OSError:
+            continue
+        if raw.isdigit():
+            val = int(raw)
+            if val > 0:
+                limits.append(val)
+    return min(limits) if limits else 0
+
+
+def linux_thp_available() -> bool:
+    """True when Linux kernel Transparent Huge Pages are not disabled ([never])."""
+    try:
+        state = Path("/sys/kernel/mm/transparent_hugepage/enabled").read_text(encoding="utf-8")
+    except OSError:
+        return False
+    return "[never]" not in state
+
+
+def linux_thp_env(base_env: dict[str, str]) -> dict[str, str]:
+    """RAM-gated Linux jemalloc THP for rustc (~5% speedup on >=32 GiB hosts;
+    forge-ci/soldr#4780, obs-rust/obs-studio#6885). OBS_THP=0 opts out."""
+    if not host_platform.is_linux() or base_env.get("OBS_THP") == "0":
+        return {}
+    if linux_memory_limit_bytes() < LINUX_THP_MIN_RAM_BYTES or not linux_thp_available():
+        return {}
+    extra: dict[str, str] = {}
+    for key in ("MALLOC_CONF", "_RJEM_MALLOC_CONF"):
+        if not base_env.get(key):
+            extra[key] = LINUX_THP_MALLOC_CONF
+    return extra
+
+
 def native_linker_env() -> dict[str, str]:
     """Link the Linux host's Rust test binaries with reld (forge-ci/reld, #5843).
 
@@ -218,10 +272,14 @@ def native_linker_env() -> dict[str, str]:
     >= 2.39 hosts, installs reld's in-process COFF engine (libllvm_ld.so;
     forge-ci/soldr#4281), but this gate does not select it for cross links.
     macOS Mach-O is only a bridge to ld64.lld.
-    `OBS_LINKER=default` declines; a caller's own SOLDR_LINKER wins.
+    `OBS_LINKER=default` declines (forwarding `SOLDR_LINKER=default` so callers
+    can override `[workspace.metadata.soldr] linker = "reld"`); a caller's own
+    SOLDR_LINKER wins.
     """
-    if os.environ.get("OBS_LINKER") == "default" or os.environ.get("SOLDR_LINKER"):
+    if os.environ.get("SOLDR_LINKER"):
         return {}
+    if os.environ.get("OBS_LINKER") == "default":
+        return {"SOLDR_LINKER": "default"} if host_platform.is_linux() else {}
     return {"SOLDR_LINKER": "reld"} if host_platform.is_linux() else {}
 
 
@@ -230,6 +288,7 @@ def soldr_env(extra_env: dict[str, str] | None = None) -> dict[str, str]:
     env = dict(os.environ)
     if env.get("OBS_GATE_ZCCACHE") != "1":
         env["SOLDR_RUSTC_WRAPPER"] = "none"
+    env.update(linux_thp_env(env))
     env.update(extra_env or {})
     return env
 

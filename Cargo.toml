@@ -64,6 +64,17 @@ panic = "abort"
 # The bench profile inherits this, so record.py measures it.
 lto = "thin"
 
+# Build scripts (cc, obs-build, pkg-config) and proc-macros (serde_derive,
+# schemars_derive) run on every dev/test build; optimize them without debuginfo
+# (forge-ci/soldr#4791, obs-rust/obs-studio#6885).
+[profile.dev.build-override]
+opt-level = 3
+debug = false
+
+[profile.test.build-override]
+opt-level = 3
+debug = false
+
 # obs-media-io's video_fourcc parity test checks every u32 against the C
 # oracle; optimized, it takes seconds instead of minutes in `cargo test`.
 [profile.dev.package.obs-media-io]
@@ -93,3 +104,9 @@ opt-level = 3
 # `soldr cargo dylint --all -- --workspace --lib --bins`.
 [workspace.metadata.dylint]
 libraries = [{ path = "dylints/*" }]
+
+# Workspace-wide soldr defaults (#6885): use soldr's managed reld linker
+# (native ELF engine on Linux, lld bridge on Windows/macOS; callers can still
+# override with SOLDR_LINKER=default or OBS_LINKER=default).
+[workspace.metadata.soldr]
+linker = "reld"
