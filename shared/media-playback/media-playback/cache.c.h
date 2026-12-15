@@ -86,7 +86,8 @@ static inline bool mp_cache_sleep(mp_cache_t *c)
 			if (delta_ms > 0) {
 				static const uint32_t timeout_ms = 200;
 				timeout = delta_ms > timeout_ms;
-				os_event_timedwait(c->wake, timeout ? timeout_ms : delta_ms);
+				if (os_event_timedwait(c->wake, timeout ? timeout_ms : delta_ms) == 0)
+					timeout = true;
 			}
 		}
 	}
