@@ -328,8 +328,9 @@ fn multi_output_fanout_shares_single_payload_allocation() {
     let mut out3 = DelayFixture::new();
     out3.active_delay_ns = 10_000_000_000; // 10 s: stays buffered in delay queue
 
-    // Share out0's video encoder across out0 (slot 0), out1 (slot 1), out2 (slot 0).
+    // Share out0's video encoder across out0 (slot 0), out1 (slot 1, slot 0 empty), out2 (slot 0).
     let shared_encoder = out0.video_encoders[0];
+    out1.video_encoders[0] = ptr::null_mut();
     out1.video_encoders[1] = shared_encoder;
     out2.video_encoders[0] = shared_encoder;
 
@@ -381,9 +382,17 @@ fn multi_output_fanout_shares_single_payload_allocation() {
     assert_eq!(p0.data, p1.data, "out0 and out1 must share payload data");
     assert_eq!(p0.data, p2.data, "out0 and out2 must share payload data");
     assert_eq!(p0.data, p3.data, "out0 and out3 must share payload data");
-    assert_ne!(p0.data, raw.as_mut_ptr(), "shared payload must be owned copy");
+    assert_ne!(
+        p0.data,
+        raw.as_mut_ptr(),
+        "shared payload must be owned copy"
+    );
     // SAFETY: p0.data is an owned refcounted payload.
-    assert_eq!(unsafe { refcount(p0.data) }, 4, "refcount must equal 4 live outputs");
+    assert_eq!(
+        unsafe { refcount(p0.data) },
+        4,
+        "refcount must equal 4 live outputs"
+    );
 
     // Per-output metadata (track_idx, pts/dts offsets) must be fully isolated!
     assert_eq!(p0.track_idx, 0);
@@ -461,15 +470,27 @@ fn caption_cow_mutation_isolates_sibling_outputs() {
     assert_eq!(unsafe { refcount(o0.data) }, 3);
 
     // Output 0 injects an AVC caption SEI via copy-on-write (as add_caption() does).
-    let caption_sei = [0x00, 0x00, 0x00, 0x01, 0x06, 0x04, 0x05, 0xB5, 0x00, 0x31, 0x80];
+    let caption_sei = [
+        0x00, 0x00, 0x00, 0x01, 0x06, 0x04, 0x05, 0xB5, 0x00, 0x31, 0x80,
+    ];
     // SAFETY: o0 holds an owned refcounted packet.
     unsafe { cow_append_caption(&mut o0, &caption_sei) };
 
-    assert_ne!(o0.data, o1.data, "caption COW must allocate a distinct buffer");
-    assert_eq!(o1.data, o2.data, "sibling outputs still share original payload");
+    assert_ne!(
+        o0.data, o1.data,
+        "caption COW must allocate a distinct buffer"
+    );
+    assert_eq!(
+        o1.data, o2.data,
+        "sibling outputs still share original payload"
+    );
     // SAFETY: both buffers are live refcounted blocks.
     unsafe {
-        assert_eq!(refcount(o0.data), 1, "caption buffer owned exclusively by o0");
+        assert_eq!(
+            refcount(o0.data),
+            1,
+            "caption buffer owned exclusively by o0"
+        );
         assert_eq!(refcount(o1.data), 2, "shared refcount decremented 3 -> 2");
         let b0 = core::slice::from_raw_parts(o0.data, o0.size);
         let b1 = core::slice::from_raw_parts(o1.data, o1.size);
@@ -493,7 +514,11 @@ fn caption_cow_mutation_isolates_sibling_outputs() {
         );
         obs_encoder_packet_release(&raw mut o1);
     }
-    assert_eq!(live(), allocs_before, "zero leaks after caption COW + release");
+    assert_eq!(
+        live(),
+        allocs_before,
+        "zero leaks after caption COW + release"
+    );
 }
 
 /// First-keyframe SEI prepend (`send_first_video_packet`) builds a temporary
@@ -627,7 +652,11 @@ fn mixed_release_order_and_async_retention_no_uaf_or_leak() {
             obs_encoder_packet_release(&raw mut pkt);
         }
     }
-    assert_eq!(live(), allocs_before, "zero leaks after async retention release");
+    assert_eq!(
+        live(),
+        allocs_before,
+        "zero leaks after async retention release"
+    );
 }
 
 /// Single-output bypass, zero-consumer drop (0 allocations), nested re-entrant
@@ -652,7 +681,11 @@ fn edge_cases_single_output_zero_consumer_nested_and_null() {
             // No consumer acquires the packet.
         });
     }
-    assert_eq!(live(), allocs_before, "0 allocations when no consumer acquires");
+    assert_eq!(
+        live(),
+        allocs_before,
+        "0 allocations when no consumer acquires"
+    );
 
     // 2. Single callback (count == 1): fan-out stays inactive, acquires normally.
     // SAFETY: valid packet.
@@ -704,7 +737,10 @@ fn edge_cases_single_output_zero_consumer_nested_and_null() {
             (acquire_packet(&null_pkt), acquire_packet(&null_pkt))
         })
     };
-    assert_ne!(n0.data, n1.data, "NULL source data must not match fan-out slot");
+    assert_ne!(
+        n0.data, n1.data,
+        "NULL source data must not match fan-out slot"
+    );
     // SAFETY: owned packets.
     unsafe {
         obs_encoder_packet_release(&raw mut n0);

@@ -11,12 +11,8 @@
       ],
       "requires": {
         "all": [
-          "OS_LINUX",
-          "HAVE_OBS_OPENGL"
+          "OS_LINUX"
         ]
-      },
-      "artifact_definitions": {
-        "GRAPHICS_MODULE_PATH": "OBS::libobs-opengl"
       },
       "watch_inputs": [
         "libobs/data"
@@ -29,7 +25,7 @@
       "command": [
         "${target}"
       ],
-      "suite": "graphics",
+      "suite": "core",
       "working_directory": "${runtime}",
       "timeout_seconds": 60,
       "skip_return_code": 77

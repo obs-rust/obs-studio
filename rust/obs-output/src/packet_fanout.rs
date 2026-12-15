@@ -5,6 +5,20 @@
 //! so sibling consumers (`interleave_packets`, `process_delay`) share one
 //! refcounted payload allocation instead of allocating and copying the full
 //! bitstream N times.
+//!
+//! Invariants:
+//! - Inactive when `callback_count <= 1` or `raw_id == 0` (single-output
+//!   encoders and NULL payloads pay zero allocation or sharing overhead).
+//! - Lazy creation: the shared refcounted payload is allocated only when the
+//!   first matching consumer actually requests an owned packet, so frames
+//!   dropped by every callback (e.g. inactive outputs or callbacks waiting for
+//!   their first keyframe) allocate nothing.
+//! - Exact match on `(raw_id, raw_size)`: any callback receiving a distinct
+//!   buffer (such as `send_first_video_packet()`'s temporary SEI-prepended
+//!   copy) bypasses sharing and allocates its own independent refcounted copy.
+//! - Re-entrant scopes save and restore the enclosing slot; leaving a scope
+//!   returns the scope's own retained reference so the caller releases it
+//!   after unlocking `callbacks_mutex`.
 
 #![deny(
     clippy::arithmetic_side_effects,
@@ -38,11 +52,18 @@ impl<P: Copy> FanoutSlot<P> {
     }
 
     /// Starts a fan-out slot for `(raw_id, raw_size)` when `callback_count > 1`
-    /// and `raw_id != 0`.
+    /// and `raw_id != 0`; otherwise returns an inactive slot.
     #[must_use]
-    pub const fn begin(_raw_id: usize, _raw_size: usize, _callback_count: usize) -> Self {
-        // RED stub: baseline does not share payloads across outputs yet.
-        Self::empty()
+    pub const fn begin(raw_id: usize, raw_size: usize, callback_count: usize) -> Self {
+        if callback_count > 1 && raw_id != 0 {
+            Self {
+                raw_id,
+                raw_size,
+                shared: None,
+            }
+        } else {
+            Self::empty()
+        }
     }
 
     /// Whether this slot is active.
@@ -58,19 +79,34 @@ impl<P: Copy> FanoutSlot<P> {
     }
 
     /// Acquires an owned payload handle for `(src_id, src_size)`.
+    ///
+    /// Matching consumers lazily invoke `create` once to build the shared
+    /// refcounted block (whose initial reference belongs to this slot) and
+    /// invoke `share` to acquire each consumer's reference. Non-matching
+    /// packets bypass sharing and call `create` directly.
     pub fn acquire<Create, Share>(
         &mut self,
-        _src_id: usize,
-        _src_size: usize,
+        src_id: usize,
+        src_size: usize,
         create: Create,
-        _share: Share,
+        share: Share,
     ) -> P
     where
         Create: FnOnce() -> P,
         Share: FnOnce(P) -> P,
     {
-        // RED stub: baseline allocates a fresh copy for every output.
-        create()
+        if !self.matches(src_id, src_size) {
+            return create();
+        }
+        let shared = match self.shared {
+            Some(existing) => existing,
+            None => {
+                let created = create();
+                self.shared = Some(created);
+                created
+            }
+        };
+        share(shared)
     }
 
     /// Ends the slot and returns the scope's retained shared handle, if any.

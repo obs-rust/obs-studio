@@ -313,21 +313,6 @@ static int setup(void **state)
 	UNUSED_PARAMETER(state);
 	assert_true(obs_startup("en-US", NULL, NULL));
 
-	struct obs_video_info ovi = {
-		.graphics_module = GRAPHICS_MODULE_PATH,
-		.fps_num = FPS,
-		.fps_den = 1,
-		.base_width = 64,
-		.base_height = 64,
-		.output_width = 64,
-		.output_height = 64,
-		.output_format = VIDEO_FORMAT_RGBA,
-		.colorspace = VIDEO_CS_709,
-		.range = VIDEO_RANGE_FULL,
-		.scale_type = OBS_SCALE_BICUBIC,
-	};
-	assert_int_equal(obs_reset_video(&ovi), OBS_VIDEO_SUCCESS);
-
 	/* Deterministic SEI prefix for send_first_video_packet() test case. */
 	harness.sei_bytes[0] = 0x00;
 	harness.sei_bytes[1] = 0x00;
