@@ -32,9 +32,12 @@
 //! they are not in the name table at all. It walks the UUID table's own chain
 //! (`source->context.hh_uuid.next`) under `sources_mutex`, matches
 //! `info.type == OBS_SOURCE_TYPE_TRANSITION` and the name byte for byte, and
-//! assigns the result of the addref back to `source` - so a transition that is
-//! being destroyed matches and yields NULL, where the other lookups return the
-//! matched context whether or not its reference could be taken.
+//! assigns the result of the addref back to `source`.
+//!
+//! Every lookup returns the addref's answer: a context still listed after its
+//! last reference is gone is being destroyed, and it reads as not found. The
+//! UUID and name lookups used to return it whether or not its reference could
+//! be taken, handing the caller a dying context without a reference (#6486).
 //!
 //! [`Host`] and [`TransitionList`] are the seams: the table, its lock, the
 //! UUID lookup, the reference helper and the fields read stay C, and this
@@ -74,9 +77,8 @@ pub trait UuidTable {
     /// exactly [`UUID_STR_LENGTH`] bytes.
     fn find_uuid(&mut self, uuid: &[u8; UUID_STR_LENGTH]) -> Option<Self::Context>;
     /// `obs_source_addref_safe_()` or `obs_canvas_addref_safe_()`: one more
-    /// strong reference, its result discarded as the C discards it, so a
-    /// context that is being destroyed still ends up as the caller's handle.
-    fn addref_safe(&mut self, context: Self::Context);
+    /// strong reference, or `None` for a context that is being destroyed.
+    fn addref_safe(&mut self, context: Self::Context) -> Option<Self::Context>;
 }
 
 /// The core's source list as `obs_get_transition_by_name()` reads it.
@@ -114,20 +116,19 @@ pub fn uuid_key(uuid: Option<&CStr>) -> Option<&[u8; UUID_STR_LENGTH]> {
 }
 
 /// `get_context_by_uuid()`: the context `uuid` keys in `table`, with one
-/// reference taken on a hit, under the table's mutex. The one UUID lookup
-/// `obs_get_source_by_uuid()` and `obs_get_canvas_by_uuid()` share.
+/// reference taken on a hit, under the table's mutex; `None` for a context
+/// that is being destroyed. The one UUID lookup `obs_get_source_by_uuid()` and
+/// `obs_get_canvas_by_uuid()` share.
 pub fn context_by_uuid<T: UuidTable>(table: &mut T, uuid: Option<&CStr>) -> Option<T::Context> {
     let key = uuid_key(uuid)?;
 
     table.lock();
 
     let found = table.find_uuid(key);
-    if let Some(context) = found {
-        table.addref_safe(context);
-    }
+    let referenced = found.and_then(|context| table.addref_safe(context));
 
     table.unlock();
-    found
+    referenced
 }
 
 /// `obs_get_source_by_uuid()`: the source with `uuid`, with one reference

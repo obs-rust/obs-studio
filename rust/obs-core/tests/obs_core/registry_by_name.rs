@@ -172,12 +172,15 @@ impl NameRegistry for FakeRegistry {
         self.entries[entry].next
     }
 
-    fn addref_safe(&mut self, entry: usize) {
+    fn addref_safe(&mut self, entry: usize) -> Option<usize> {
         assert!(self.locked, "addref_safe() called outside lock");
         self.events.push(Event::AddrefSafe(entry));
         let slot = &mut self.entries[entry];
         if slot.alive && slot.refs > 0 {
             slot.refs += 1;
+            Some(entry)
+        } else {
+            None
         }
     }
 }

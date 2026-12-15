@@ -475,9 +475,11 @@ bool oracle_registry_by_name_adapters(void)
 		     !obs_registry_by_name_is_private(&pool[1]) &&
 		     strcmp(obs_registry_by_name_name(&pool[1]), "second") == 0 &&
 		     obs_registry_by_name_next(&pool[0]) == &pool[1] && obs_registry_by_name_next(&pool[2]) == NULL;
-		obs_registry_by_name_addref_safe(kind, &pool[1]);
-		obs_registry_by_name_addref_safe(kind, &pool[2]);
-		ok = ok && rbn.refs[kind][1] == 0 && rbn.refs[kind][2] == 3;
+		/* The dying entry refuses the reference and the adapter returns that
+		 * NULL; the live one returns itself (#6486). */
+		struct obs_context_data *dying = obs_registry_by_name_addref_safe(kind, &pool[1]);
+		struct obs_context_data *live = obs_registry_by_name_addref_safe(kind, &pool[2]);
+		ok = ok && dying == NULL && live == &pool[2] && rbn.refs[kind][1] == 0 && rbn.refs[kind][2] == 3;
 		obs_registry_by_name_unlock(kind);
 		ok = ok && rbn_depth[kind] == 0;
 		char expected[] = "L?g?b-g?c+U?";

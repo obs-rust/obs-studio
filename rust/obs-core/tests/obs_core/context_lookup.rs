@@ -185,12 +185,15 @@ impl UuidTable for Table {
         })
     }
 
-    fn addref_safe(&mut self, context: usize) {
+    fn addref_safe(&mut self, context: usize) -> Option<usize> {
         self.holding("addref_safe");
         let id = self.id;
         self.record(Event::Addref(id, context));
         if self.entries[context].live() {
             self.entries[context].refs += 1;
+            Some(context)
+        } else {
+            None
         }
     }
 }
@@ -250,12 +253,15 @@ impl NameRegistry for Table {
         self.following(entry)
     }
 
-    fn addref_safe(&mut self, entry: usize) {
+    fn addref_safe(&mut self, entry: usize) -> Option<usize> {
         self.holding("addref_safe");
         let id = self.id;
         self.record(Event::Addref(id, entry));
         if self.entries[entry].live() {
             self.entries[entry].refs += 1;
+            Some(entry)
+        } else {
+            None
         }
     }
 }

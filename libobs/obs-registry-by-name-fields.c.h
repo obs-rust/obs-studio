@@ -74,18 +74,18 @@ struct obs_context_data *obs_registry_by_name_next(const struct obs_context_data
 	return context->next;
 }
 
-void obs_registry_by_name_addref_safe(uint32_t kind, struct obs_context_data *context);
-void obs_registry_by_name_addref_safe(uint32_t kind, struct obs_context_data *context)
+/* One more strong reference on a matched entry, or NULL for one that is being
+ * destroyed (its last reference is already gone), which the lookup then
+ * returns (#6486). */
+struct obs_context_data *obs_registry_by_name_addref_safe(uint32_t kind, struct obs_context_data *context);
+struct obs_context_data *obs_registry_by_name_addref_safe(uint32_t kind, struct obs_context_data *context)
 {
 	switch (kind) {
 	case 0:
-		(void)obs_output_get_ref((obs_output_t *)context);
-		break;
+		return (struct obs_context_data *)obs_output_get_ref((obs_output_t *)context);
 	case 1:
-		(void)obs_encoder_get_ref((obs_encoder_t *)context);
-		break;
+		return (struct obs_context_data *)obs_encoder_get_ref((obs_encoder_t *)context);
 	default:
-		(void)obs_service_get_ref((obs_service_t *)context);
-		break;
+		return (struct obs_context_data *)obs_service_get_ref((obs_service_t *)context);
 	}
 }

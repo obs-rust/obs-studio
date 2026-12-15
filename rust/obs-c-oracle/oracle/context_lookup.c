@@ -519,11 +519,11 @@ struct obs_source *obs_context_lookup_uuid_next(const struct obs_source *source)
 	return cl_inner_uuid_next(source);
 }
 
-void obs_context_lookup_addref_safe(uint32_t kind, struct obs_context_data *context);
-void obs_context_lookup_addref_safe(uint32_t kind, struct obs_context_data *context)
+struct obs_context_data *obs_context_lookup_addref_safe(uint32_t kind, struct obs_context_data *context);
+struct obs_context_data *obs_context_lookup_addref_safe(uint32_t kind, struct obs_context_data *context)
 {
 	cl_check_locked();
-	cl_inner_addref_safe(kind, context);
+	return cl_inner_addref_safe(kind, context);
 }
 
 struct obs_source *obs_context_lookup_source_addref_safe(struct obs_source *source);
@@ -663,7 +663,10 @@ unsigned oracle_context_lookup_adapters(void)
 	struct obs_context_data *found = obs_context_lookup_find_uuid(0, cl_source_seeds[4].uuid);
 	cl_expect(13, found == &pool[4].context);
 
-	obs_context_lookup_addref_safe(0, &pool[1].context);
+	cl_expect(26, obs_context_lookup_addref_safe(0, &pool[1].context) == &pool[1].context);
+	/* The dying transition refuses the reference, and the adapter returns that
+	 * NULL for the lookup to return (#6486). */
+	cl_expect(27, obs_context_lookup_addref_safe(0, found) == NULL);
 	obs_context_lookup_source_addref_safe(&pool[3]);
 	cl_expect(14, cl_refs.sources[1] == 2);
 	cl_expect(15, cl_refs.sources[3] == 2);
@@ -674,7 +677,7 @@ unsigned oracle_context_lookup_adapters(void)
 	found = obs_context_lookup_find_uuid(1, cl_canvas_seeds[1].uuid);
 	cl_expect(17, found == &cl_canvas_pool[1].context);
 	cl_expect(18, obs_context_lookup_first(1, NULL) == &cl_canvas_pool[0].context);
-	obs_context_lookup_addref_safe(1, found);
+	cl_expect(28, obs_context_lookup_addref_safe(1, found) == found);
 	cl_expect(19, cl_refs.canvases[1] == 2);
 	obs_context_lookup_unlock(1, NULL);
 

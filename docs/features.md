@@ -3126,6 +3126,12 @@ area.
 
 ### Stability
 
+- **Looking up a source, canvas, output, encoder or service while it is
+  removed.** A plugin, script or obs-websocket request that looks one up by
+  name or UUID while OBS is destroying it now gets nothing back, as if it
+  were already gone, instead of a pointer without a reference that crashes
+  OBS when the caller releases it or the destroy finishes. *All*, pending
+  merge. Issue [#6486](https://github.com/obs-rust/obs-studio/issues/6486).
 - **Video output formats without a GPU conversion.** A plugin or script
   that resets video (or creates a canvas or view) with GPU conversion off,
   or with an output format OBS has no GPU conversion for, no longer
