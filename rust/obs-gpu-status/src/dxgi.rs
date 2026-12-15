@@ -39,18 +39,85 @@ pub struct DxgiVideoMemoryInfo {
 
 /// Classify a DXGI hardware adapter as integrated vs. discrete from its
 /// dedicated/shared memory split and description (#6896).
-pub fn classify_adapter_role(_desc: &AdapterDesc) -> GpuRole {
-    GpuRole::Unknown
+pub fn classify_adapter_role(desc: &AdapterDesc) -> GpuRole {
+    const MIB: u64 = 1024 * 1024;
+    const GIB: u64 = 1024 * MIB;
+    if desc.dedicated_video_memory == 0 && desc.shared_system_memory == 0 {
+        return GpuRole::Unknown;
+    }
+    // Small dedicated carve-out with larger shared system memory is the
+    // classic WDDM iGPU signature (e.g. Intel UHD 128 MiB / AMD APU 512 MiB).
+    if desc.dedicated_video_memory <= 512 * MIB
+        && desc.shared_system_memory > desc.dedicated_video_memory
+    {
+        return GpuRole::Integrated;
+    }
+    // AMD Ryzen APUs often carve out up to 2 GiB of UMA VRAM (e.g. Vega 8).
+    let lower = desc.description.to_ascii_lowercase();
+    let looks_integrated = lower.contains("uhd graphics")
+        || lower.contains("hd graphics")
+        || lower.contains("iris")
+        || lower.contains("vega 3")
+        || lower.contains("vega 6")
+        || lower.contains("vega 8")
+        || lower.contains("vega 11")
+        || lower.contains("680m")
+        || lower.contains("780m")
+        || lower.contains("890m")
+        || lower.contains("radeon(tm) graphics");
+    if looks_integrated
+        && desc.dedicated_video_memory <= 2 * GIB
+        && desc.shared_system_memory >= desc.dedicated_video_memory
+    {
+        return GpuRole::Integrated;
+    }
+    if desc.dedicated_video_memory > 512 * MIB {
+        GpuRole::Discrete
+    } else {
+        GpuRole::Unknown
+    }
 }
 
 /// Map DXGI adapter memory sizes, optional `IDXGIAdapter3::QueryVideoMemoryInfo`
 /// budgets, and optional PDH adapter-wide dedicated usage into [`VramMetrics`].
 pub fn vram_metrics_from_dxgi(
-    _desc: &AdapterDesc,
-    _info: Option<&DxgiVideoMemoryInfo>,
-    _adapter_dedicated_used: Option<u64>,
+    desc: &AdapterDesc,
+    info: Option<&DxgiVideoMemoryInfo>,
+    adapter_dedicated_used: Option<u64>,
 ) -> Option<VramMetrics> {
-    None
+    let role = classify_adapter_role(desc);
+    let (obs_used_bytes, obs_budget_bytes, used_non_local) = match info {
+        Some(m) if m.local_budget > 0 => (Some(m.local_usage), Some(m.local_budget), false),
+        Some(m) if m.non_local_budget > 0 => {
+            (Some(m.non_local_usage), Some(m.non_local_budget), true)
+        }
+        Some(m) if m.local_usage > 0 => (Some(m.local_usage), None, false),
+        Some(m) if m.non_local_usage > 0 => (Some(m.non_local_usage), None, true),
+        _ => (None, None, false),
+    };
+    let total_bytes = if used_non_local && role == GpuRole::Integrated {
+        (desc.shared_system_memory > 0).then_some(desc.shared_system_memory)
+    } else if desc.dedicated_video_memory > 0 {
+        Some(desc.dedicated_video_memory)
+    } else if desc.shared_system_memory > 0 {
+        Some(desc.shared_system_memory)
+    } else {
+        None
+    };
+    let used_bytes = adapter_dedicated_used.or(obs_used_bytes);
+    if used_bytes.is_none()
+        && total_bytes.is_none()
+        && obs_used_bytes.is_none()
+        && obs_budget_bytes.is_none()
+    {
+        return None;
+    }
+    Some(VramMetrics {
+        used_bytes,
+        total_bytes,
+        obs_used_bytes,
+        obs_budget_bytes,
+    })
 }
 
 /// Hardware adapters among `adapters` in deterministic DXGI enumeration order.

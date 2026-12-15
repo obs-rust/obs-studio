@@ -48,15 +48,14 @@ pub fn usage_sources() -> Vec<Box<dyn crate::usage::UsageSource>> {
     sources
 }
 
-/// Default host [`crate::backend::GpuTelemetryBackend`] for Step 1 (#6895),
-/// wrapping the existing platform enumeration and utilization sources until
-/// Steps 2–4 replace each host's implementation.
+/// Default host [`crate::backend::GpuTelemetryBackend`].
+/// Windows uses the full DXGI + PDH + D3DKMT backend (#6896); Linux and macOS
+/// still use the Step 1 wrapper until Steps 3–4 replace them.
 pub fn telemetry_backend() -> Box<dyn crate::backend::GpuTelemetryBackend> {
-    Box::new(HostTelemetryBackend {
-        sampler: crate::usage::Sampler::new(usage_sources()),
-    })
+    host_telemetry_backend()
 }
 
+#[allow(dead_code)] // Used on hosts not yet migrated off the Step 1 wrapper.
 struct HostTelemetryBackend {
     sampler: crate::usage::Sampler,
 }
@@ -209,6 +208,12 @@ cfg_select! {
 
         /// Only Windows gives console children their own window.
         pub(crate) fn hide_console(_cmd: &mut std::process::Command) {}
+
+        fn host_telemetry_backend() -> Box<dyn crate::backend::GpuTelemetryBackend> {
+            Box::new(HostTelemetryBackend {
+                sampler: crate::usage::Sampler::new(usage_sources()),
+            })
+        }
         /// GPUs on this machine: the sysfs/`/dev/dri` tree, then `nvidia-smi`.
         pub fn system_devices() -> Vec<GpuDevice> {
             let mut devices = crate::detect_devices(std::path::Path::new("/"));
@@ -256,6 +261,10 @@ cfg_select! {
         #[allow(unsafe_code)] // DXGI COM calls; see the module docs
         mod windows;
 
+        fn host_telemetry_backend() -> Box<dyn crate::backend::GpuTelemetryBackend> {
+            windows::telemetry_backend()
+        }
+
         /// GPUs on this machine: DXGI's hardware adapters, then `nvidia-smi`
         /// (obs-rust/obs-studio#942).
         pub fn system_devices() -> Vec<GpuDevice> {
@@ -296,6 +305,12 @@ cfg_select! {
 
         /// Only Windows gives console children their own window.
         pub(crate) fn hide_console(_cmd: &mut std::process::Command) {}
+
+        fn host_telemetry_backend() -> Box<dyn crate::backend::GpuTelemetryBackend> {
+            Box::new(HostTelemetryBackend {
+                sampler: crate::usage::Sampler::new(usage_sources()),
+            })
+        }
         #[allow(unsafe_code)] // Metal, IOKit and objc calls; see the module docs
         mod macos;
 
@@ -339,6 +354,12 @@ cfg_select! {
 
         /// Only Windows gives console children their own window.
         pub(crate) fn hide_console(_cmd: &mut std::process::Command) {}
+
+        fn host_telemetry_backend() -> Box<dyn crate::backend::GpuTelemetryBackend> {
+            Box::new(HostTelemetryBackend {
+                sampler: crate::usage::Sampler::new(usage_sources()),
+            })
+        }
         /// GPUs on this machine: only `nvidia-smi` is consulted.
         pub fn system_devices() -> Vec<GpuDevice> {
             crate::query_nvidia_smi()

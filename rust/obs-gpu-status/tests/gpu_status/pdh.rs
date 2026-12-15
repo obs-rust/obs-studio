@@ -310,29 +310,27 @@ fn aggregates_multi_luid_engines_obs_share_and_top_processes_in_one_sample() {
         ("luid_0x00000001_0x0000D2A4_phys_0", 300_000_000.0),
     ]);
     let proc_mem = s(&[
-        (
-            "pid_1234_luid_0x00000000_0x0000C6E1_phys_0",
-            900_000_000.0,
-        ),
+        ("pid_1234_luid_0x00000000_0x0000C6E1_phys_0", 900_000_000.0),
         (
             "pid_5678_luid_0x00000000_0x0000C6E1_phys_0",
             1_400_000_000.0,
         ),
     ]);
-    let mut summary = aggregate_pdh_samples(
-        &capture(),
-        &adapter_mem,
-        &proc_mem,
-        1234,
-        5,
-        |pid| match pid {
-            1234 => Some("obs64.exe".into()),
-            // Simulate ACCESS_DENIED for elevated/anti-cheat game process 5678:
-            5678 => None,
-            999 => Some("dwm.exe".into()),
-            _ => None,
-        },
-    );
+    let mut summary =
+        aggregate_pdh_samples(
+            &capture(),
+            &adapter_mem,
+            &proc_mem,
+            1234,
+            5,
+            |pid| match pid {
+                1234 => Some("obs64.exe".into()),
+                // Simulate ACCESS_DENIED for elevated/anti-cheat game process 5678:
+                5678 => None,
+                999 => Some("dwm.exe".into()),
+                _ => None,
+            },
+        );
 
     let dgpu = summary.remove(&DGPU).expect("DGPU entry present");
     assert_eq!(dgpu.whole, Utilization::Percent(35)); // 3D 20 + 15.4 = 35.4 -> 35
@@ -420,7 +418,11 @@ impl WindowsPlatformProbe for FakeWindowsProbe {
 
     fn query_video_memory_info(&mut self, luid: u64) -> Option<DxgiVideoMemoryInfo> {
         Some(DxgiVideoMemoryInfo {
-            local_usage: if luid == DGPU { 500_000_000 } else { 50_000_000 },
+            local_usage: if luid == DGPU {
+                500_000_000
+            } else {
+                50_000_000
+            },
             local_budget: 8_000_000_000,
             non_local_usage: 0,
             non_local_budget: 8_000_000_000,
