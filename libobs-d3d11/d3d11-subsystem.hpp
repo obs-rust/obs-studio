@@ -24,6 +24,7 @@
 #include <memory>
 
 #include "d3d11-constant-pack.hpp"
+#include "d3d11-timer-readback.hpp"
 
 #include <windows.h>
 #include <dxgi1_6.h>

@@ -3017,21 +3017,17 @@ void gs_timer_end(gs_timer_t *timer)
 
 bool gs_timer_get_data(gs_timer_t *timer, uint64_t *ticks)
 {
-	uint64_t begin, end;
-	HRESULT hr_begin, hr_end;
-	do {
-		hr_begin = timer->device->context->GetData(timer->query_begin, &begin, sizeof(begin), 0);
-	} while (hr_begin == S_FALSE);
-	do {
-		hr_end = timer->device->context->GetData(timer->query_end, &end, sizeof(end), 0);
-	} while (hr_end == S_FALSE);
-
-	const bool succeeded = SUCCEEDED(hr_begin) && SUCCEEDED(hr_end);
-	if (succeeded) {
-		*ticks = end - begin;
-	}
-
-	return succeeded;
+	static_assert(obs_d3d11::kAsyncGetDataDoNotFlush == D3D11_ASYNC_GETDATA_DONOTFLUSH,
+		      "D3D11_ASYNC_GETDATA_DONOTFLUSH mismatch");
+	ID3D11DeviceContext *ctx = timer->device->context;
+	return obs_d3d11::ReadTimerNonBlocking(
+		[ctx, q = timer->query_begin.Get()](void *out, size_t size, unsigned int flags) -> long {
+			return ctx->GetData(q, out, static_cast<UINT>(size), flags);
+		},
+		[ctx, q = timer->query_end.Get()](void *out, size_t size, unsigned int flags) -> long {
+			return ctx->GetData(q, out, static_cast<UINT>(size), flags);
+		},
+		ticks);
 }
 
 void gs_timer_range_destroy(gs_timer_range_t *range)
@@ -3051,20 +3047,12 @@ void gs_timer_range_end(gs_timer_range_t *range)
 
 bool gs_timer_range_get_data(gs_timer_range_t *range, bool *disjoint, uint64_t *frequency)
 {
-	D3D11_QUERY_DATA_TIMESTAMP_DISJOINT timestamp_disjoint;
-	HRESULT hr;
-	do {
-		hr = range->device->context->GetData(range->query_disjoint, &timestamp_disjoint,
-						     sizeof(timestamp_disjoint), 0);
-	} while (hr == S_FALSE);
-
-	const bool succeeded = SUCCEEDED(hr);
-	if (succeeded) {
-		*disjoint = timestamp_disjoint.Disjoint;
-		*frequency = timestamp_disjoint.Frequency;
-	}
-
-	return succeeded;
+	ID3D11DeviceContext *ctx = range->device->context;
+	return obs_d3d11::ReadTimerRangeNonBlocking<D3D11_QUERY_DATA_TIMESTAMP_DISJOINT>(
+		[ctx, q = range->query_disjoint.Get()](void *out, size_t size, unsigned int flags) -> long {
+			return ctx->GetData(q, out, static_cast<UINT>(size), flags);
+		},
+		disjoint, frequency);
 }
 
 gs_timer::gs_timer(gs_device_t *device) : gs_obj(device, gs_type::gs_timer)
