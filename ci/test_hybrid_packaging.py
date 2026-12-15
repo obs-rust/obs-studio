@@ -202,7 +202,12 @@ set_target_properties(obs-nvenc PROPERTIES PREFIX "")
         manifest = json.loads((ROOT / "build-aux/io.github.obs_rust.OBSStudioRust.json").read_text())
         version = tomllib.loads((ROOT / "rust-toolchain.toml").read_text())["toolchain"]["channel"]
         compiler = next(module for module in manifest["modules"] if module["name"] == "obs-rust-toolchain")
-        self.assertIn(f"rust-{version}-x86_64-unknown-linux-gnu.tar.xz", compiler["sources"][0]["url"])
+        if version.startswith("nightly-"):
+            date = version.removeprefix("nightly-")
+            expected_url = f"https://static.rust-lang.org/dist/{date}/rust-nightly-x86_64-unknown-linux-gnu.tar.xz"
+            self.assertEqual(compiler["sources"][0]["url"], expected_url)
+        else:
+            self.assertIn(f"rust-{version}-x86_64-unknown-linux-gnu.tar.xz", compiler["sources"][0]["url"])
         self.assertRegex(compiler["sources"][0]["sha256"], r"^[a-f0-9]{64}$")
         self.assertEqual(compiler["build-options"], {"strip": False, "no-debuginfo": True},
                          "Flatpak must preserve the prebuilt compiler's loadable ELF segments")
