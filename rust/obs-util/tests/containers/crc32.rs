@@ -79,7 +79,7 @@ fn lengths_alignments_and_seeds_match_bitwise_reference() {
 fn crc32_uses_slicing_by_8() {
     let src = include_str!("../../src/crc32.rs");
     assert!(
-        src.contains("[[u32; 256]; 8]") && src.contains("chunks_exact(8)"),
+        src.contains("[[u32; 256]; 8]") && src.contains("as_chunks::<8>()"),
         "calc_crc32 should use slicing-by-8 tables with 8-byte chunks (#6576)"
     );
 }

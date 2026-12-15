@@ -19,13 +19,13 @@
 
 use core::arch::x86_64::{
     __m128i, __m256i, _mm_cvtepu16_epi32, _mm_cvtsi32_si128, _mm_cvtsi128_si32, _mm_loadl_epi64,
-    _mm_storel_epi64, _mm256_add_epi64, _mm256_and_si256, _mm256_broadcastsi128_si256,
-    _mm256_castsi256_si128, _mm256_cvtepu8_epi32, _mm256_extracti128_si256, _mm256_loadu_si256,
-    _mm256_or_si256, _mm256_packs_epi32, _mm256_packus_epi16, _mm256_permute2x128_si256,
-    _mm256_permutevar8x32_epi32, _mm256_set1_epi16, _mm256_set1_epi32, _mm256_setr_epi32,
-    _mm256_shuffle_epi32, _mm256_shufflelo_epi16, _mm256_slli_epi32, _mm256_srai_epi16,
-    _mm256_srli_epi32, _mm256_srli_si256, _mm256_storeu_si256, _mm256_unpackhi_epi32,
-    _mm256_unpacklo_epi32,
+    _mm_storel_epi64, _mm_unpacklo_epi8, _mm256_add_epi64, _mm256_and_si256,
+    _mm256_broadcastsi128_si256, _mm256_castsi256_si128, _mm256_cvtepu8_epi32,
+    _mm256_extracti128_si256, _mm256_loadu_si256, _mm256_or_si256, _mm256_packs_epi32,
+    _mm256_packus_epi16, _mm256_permute2x128_si256, _mm256_permutevar8x32_epi32, _mm256_set1_epi16,
+    _mm256_set1_epi32, _mm256_setr_epi32, _mm256_shuffle_epi32, _mm256_shufflelo_epi16,
+    _mm256_slli_epi32, _mm256_srai_epi16, _mm256_srli_epi32, _mm256_srli_si256,
+    _mm256_storeu_si256, _mm256_unpackhi_epi32, _mm256_unpacklo_epi32,
 };
 
 /// `_MM_SHUFFLE(2, 3, 0, 1)`: swap the two 32-bit words of each 64-bit half.
@@ -231,6 +231,7 @@ pub(crate) unsafe fn convert_uyvx_to_i444_rows(
 
 /// `_mm256_setr_epi32(0, 0, 1, 1, 2, 2, 3, 3)`: each pair's chroma in the
 /// 32-bit lanes of its two pixels.
+#[inline]
 #[target_feature(enable = "avx2")]
 unsafe fn dup_pairs() -> __m256i {
     _mm256_setr_epi32(0, 0, 1, 1, 2, 2, 3, 3)
@@ -257,24 +258,21 @@ pub(crate) unsafe fn decompress_420_row(
         v_row.as_ptr(),
         out.as_mut_ptr(),
     );
+    // SAFETY: AVX2 is enabled for this function's callers.
+    let dup = unsafe { dup_pairs() };
     for i in 0..blocks {
         // SAFETY: the CPU has AVX2; block `i` covers pairs `4i..4i + 4`,
         // eight luma bytes, four U and four V bytes, and 32 output bytes,
         // all inside the rows the caller guarantees.
         unsafe {
-            let dup = dup_pairs();
             let l = _mm256_slli_epi32(
                 _mm256_cvtepu8_epi32(_mm_loadl_epi64(lum.add(8 * i).cast())),
                 16,
             );
-            let u = _mm256_cvtepu8_epi32(_mm_cvtsi32_si128(core::ptr::read_unaligned(
-                u.add(4 * i).cast::<i32>(),
-            )));
-            let v = _mm256_cvtepu8_epi32(_mm_cvtsi32_si128(core::ptr::read_unaligned(
-                v.add(4 * i).cast::<i32>(),
-            )));
-            let chroma =
-                _mm256_permutevar8x32_epi32(_mm256_or_si256(_mm256_slli_epi32(u, 8), v), dup);
+            let u32_vec = _mm_cvtsi32_si128(core::ptr::read_unaligned(u.add(4 * i).cast::<i32>()));
+            let v32_vec = _mm_cvtsi32_si128(core::ptr::read_unaligned(v.add(4 * i).cast::<i32>()));
+            let pairs = _mm_cvtepu16_epi32(_mm_unpacklo_epi8(v32_vec, u32_vec));
+            let chroma = _mm256_permutevar8x32_epi32(_mm256_broadcastsi128_si256(pairs), dup);
             _mm256_storeu_si256(o.add(32 * i).cast(), _mm256_or_si256(l, chroma));
         }
     }
@@ -307,12 +305,13 @@ pub(crate) unsafe fn decompress_nv12_row_pair(
     let blocks = width_d2 / 4;
     let (lum0, lum1, uv) = (luma0.as_ptr(), luma1.as_ptr(), uv_row.as_ptr());
     let (o0, o1) = (out0.as_mut_ptr(), out1.as_mut_ptr());
+    // SAFETY: AVX2 is enabled for this function's callers.
+    let dup = unsafe { dup_pairs() };
     for i in 0..blocks {
         // SAFETY: the CPU has AVX2; block `i` covers pairs `4i..4i + 4`,
         // eight luma bytes per row, four `u16` U/V pairs and 32 output bytes
         // per row, all inside the rows the caller guarantees.
         unsafe {
-            let dup = dup_pairs();
             let pairs = _mm_cvtepu16_epi32(_mm_loadl_epi64(uv.add(8 * i).cast()));
             let chroma = _mm256_slli_epi32(
                 _mm256_permutevar8x32_epi32(_mm256_broadcastsi128_si256(pairs), dup),

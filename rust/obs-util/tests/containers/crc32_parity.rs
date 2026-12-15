@@ -51,7 +51,10 @@ fn unaligned_lengths_and_large_buffers_match_c_oracle() {
                         c::oracle_calc_crc32(seed, ptr, len),
                     )
                 };
-                assert_eq!(ours, theirs, "shim seed={seed:#x} offset={offset} len={len}");
+                assert_eq!(
+                    ours, theirs,
+                    "shim seed={seed:#x} offset={offset} len={len}"
+                );
                 assert_eq!(
                     calc_crc32(seed, slice),
                     theirs,
