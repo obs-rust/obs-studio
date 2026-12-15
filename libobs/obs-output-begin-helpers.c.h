@@ -43,14 +43,16 @@ static void calculate_batch_size(struct obs_output *output)
 {
 	output->interleaver_max_batch_size = 0;
 
+	/* With no video, obs_get_video_info() leaves ovi unwritten: add no video
+	 * interval rather than divide by an uninitialized fps_num (#6950). */
 	struct obs_video_info ovi;
-	obs_get_video_info(&ovi);
+	bool have_video = obs_get_video_info(&ovi);
 	DARRAY(uint64_t) intervals;
 	da_init(intervals);
 
 	/* Step 1: Calculate the interval between packets of each encoder. */
 	for (size_t i = 0; i < MAX_OUTPUT_VIDEO_ENCODERS; i++) {
-		if (!output->video_encoders[i])
+		if (!have_video || !output->video_encoders[i])
 			continue;
 
 		uint64_t encoder_interval = obs_output_begin_video_interval(
