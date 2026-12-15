@@ -26,6 +26,7 @@
 #include <glad/glad.h>
 
 #include "gl-helpers.h"
+#include "gl-timer-readback.h"
 
 struct gl_platform;
 struct gl_windowinfo;

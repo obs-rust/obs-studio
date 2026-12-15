@@ -247,8 +247,12 @@ fn normalizes_amdgpu_i915_xe_engines_and_vcn_unified_plus_vram() {
          drm-engine-gfx:\t700000000 ns\ndrm-engine-vcn_unified:\t350000000 ns\ndrm-engine-dma:\t100000000 ns\n"
     ))
     .unwrap();
-    let (whole, engines) =
-        fdinfo_engine_breakdown(&[amd_before], &[amd_after.clone()], AMD_PDEV, 1_000_000_000);
+    let (whole, engines) = fdinfo_engine_breakdown(
+        &[amd_before],
+        std::slice::from_ref(&amd_after),
+        AMD_PDEV,
+        1_000_000_000,
+    );
     assert_eq!(whole, Utilization::Percent(70));
     assert_eq!(
         engines,
