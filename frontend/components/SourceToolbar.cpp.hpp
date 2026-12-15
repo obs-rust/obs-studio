@@ -1,10 +1,48 @@
 #include "frontend/build/frontend-components.pch.hpp"
 
-SourceToolbar::SourceToolbar(QWidget *parent, OBSSource source)
-	: QWidget(parent),
-	  weakSource(OBSGetWeakRef(source)),
-	  props(obs_source_properties(source))
+SourceToolbar::SourceToolbar(QWidget *parent, OBSSource source) : QWidget(parent), weakSource(OBSGetWeakRef(source)) {}
+
+SourceToolbar::~SourceToolbar()
 {
+	propGuard.Invalidate();
+}
+
+obs_properties_t *SourceToolbar::EnsureProperties(obs_source_t *source)
+{
+	if (props && propGuard.IsLoaded()) {
+		return props;
+	}
+	if (!source) {
+		return nullptr;
+	}
+
+	const SourceToolbarLazy::PropertyLoadToken token = propGuard.BeginRequest();
+	OBSProperties loaded(obs_source_properties(source));
+	if (!CommitLoadedProperties(token, std::move(loaded))) {
+		return nullptr;
+	}
+	return props;
+}
+
+void SourceToolbar::InvalidateProperties()
+{
+	propGuard.Invalidate();
+	props = nullptr;
+}
+
+bool SourceToolbar::CommitLoadedProperties(const SourceToolbarLazy::PropertyLoadToken &token, OBSProperties loadedProps)
+{
+	if (!propGuard.AcceptResult(token)) {
+		return false;
+	}
+	OBSSource current = GetSource();
+	if (!current) {
+		propGuard.Invalidate();
+		props = nullptr;
+		return false;
+	}
+	props = std::move(loadedProps);
+	return true;
 }
 
 void SourceToolbar::SaveOldProperties(obs_source_t *source)
@@ -38,7 +76,7 @@ void SourceToolbar::SetUndoProperties(obs_source_t *source, bool repeatable)
 		OBSSourceAutoRelease scene_source = obs_get_source_by_uuid(scene_uuid.c_str());
 		main->SetCurrentScene(scene_source.Get(), true);
 
-		main->UpdateContextBar();
+		main->UpdateContextBarDeferred(true);
 	};
 
 	OBSDataAutoRelease new_settings = obs_data_create();

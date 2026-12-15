@@ -15,8 +15,11 @@ class ComboSelectToolbar : public SourceToolbar {
 
 protected:
 	std::unique_ptr<Ui_DeviceSelectToolbar> ui;
-	const char *prop_name;
+	const char *prop_name = nullptr;
 	bool is_int = false;
+	bool propertiesPopulated = false;
+
+	void PopulatePropertiesOnDemand();
 
 public:
 	ComboSelectToolbar(QWidget *parent, OBSSource source);

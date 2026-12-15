@@ -8,8 +8,10 @@ class GameCaptureToolbar : public SourceToolbar {
 	Q_OBJECT
 
 	std::unique_ptr<Ui_GameCaptureToolbar> ui;
+	bool propertiesPopulated = false;
 
 	void UpdateWindowVisibility();
+	void PopulatePropertiesOnDemand();
 
 public:
 	GameCaptureToolbar(QWidget *parent, OBSSource source);

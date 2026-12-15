@@ -91,7 +91,18 @@ static bool is_network_media_source(obs_source_t *source, const char *id)
 
 void OBSBasic::UpdateContextBarDeferred(bool force)
 {
-	QMetaObject::invokeMethod(this, &OBSBasic::UpdateContextBar, Qt::QueuedConnection, force);
+	if (!contextBarCoalescer.Schedule(force)) {
+		return;
+	}
+
+	QMetaObject::invokeMethod(
+		this,
+		[this]() {
+			if (std::optional<bool> pendingForce = contextBarCoalescer.Consume()) {
+				UpdateContextBar(*pendingForce);
+			}
+		},
+		Qt::QueuedConnection);
 }
 
 void OBSBasic::SourceToolBarActionsSetEnabled()
@@ -190,42 +201,43 @@ std::optional<QWidget *> OBSBasic::createContextBarWidget(obs_source_t *source)
 
 void OBSBasic::UpdateContextBar(bool force)
 {
+	contextBarCoalescer.CancelSubsumed(force);
 	SourceToolBarActionsSetEnabled();
 
-	if (!ui->contextContainer->isVisible() && !force) {
+	OBSSceneItem item = GetCurrentSceneItem();
+	obs_source_t *source = item ? obs_sceneitem_get_source(item) : nullptr;
+
+	OBSSource currentSource;
+	if (QLayoutItem *la = ui->emptySpace->layout()->itemAt(0)) {
+		if (SourceToolbar *toolbar = dynamic_cast<SourceToolbar *>(la->widget())) {
+			currentSource = toolbar->GetSource();
+		} else if (MediaControls *mediaControls = dynamic_cast<MediaControls *>(la->widget())) {
+			currentSource = mediaControls->GetSource();
+		} else if (DeviceCaptureToolbar *deviceToolbar = dynamic_cast<DeviceCaptureToolbar *>(la->widget())) {
+			currentSource = deviceToolbar->GetSource();
+		}
+	}
+
+	const SourceToolbarLazy::ContextBarRebuildAction action = SourceToolbarLazy::DecideContextBarRebuild(
+		ui->contextContainer->isVisible(), contextBarSize == ContextBarSize_Minimized, currentSource.Get(),
+		source, force);
+
+	if (action == SourceToolbarLazy::ContextBarRebuildAction::SkipHidden) {
 		return;
 	}
 
-	OBSSceneItem item = GetCurrentSceneItem();
-
-	if (item) {
-		obs_source_t *source = obs_sceneitem_get_source(item);
-
-		bool updateNeeded = true;
-		QLayoutItem *la = ui->emptySpace->layout()->itemAt(0);
-		if (la) {
-			if (SourceToolbar *toolbar = dynamic_cast<SourceToolbar *>(la->widget())) {
-				if (toolbar->GetSource() == source) {
-					updateNeeded = false;
-				}
-			} else if (MediaControls *mediaControls = dynamic_cast<MediaControls *>(la->widget())) {
-				if (mediaControls->GetSource() == source) {
-					updateNeeded = false;
-				}
-			}
-		}
-
+	if (source) {
 		const char *id = obs_source_get_unversioned_id(source);
 		uint32_t flags = obs_source_get_output_flags(source);
 		ui->sourceInteractButton->setVisible(flags & OBS_SOURCE_INTERACTION);
 
-		if (contextBarSize >= ContextBarSize_Reduced && (updateNeeded || force)) {
+		if (action == SourceToolbarLazy::ContextBarRebuildAction::Rebuild) {
 			ClearContextBar();
 			std::optional<QWidget *> contextBarWidget = createContextBarWidget(source);
 			if (contextBarWidget.has_value()) {
 				ui->emptySpace->layout()->addWidget(contextBarWidget.value());
 			}
-		} else if (contextBarSize == ContextBarSize_Minimized) {
+		} else if (action == SourceToolbarLazy::ContextBarRebuildAction::ClearMinimized) {
 			ClearContextBar();
 		}
 
@@ -287,5 +299,11 @@ void OBSBasic::on_toggleContextBar_toggled(bool visible)
 {
 	config_set_bool(App()->GetUserConfig(), "BasicWindow", "ShowContextToolbars", visible);
 	this->ui->contextContainer->setVisible(visible);
-	UpdateContextBar(true);
+	if (visible) {
+		UpdateContextBar(true);
+	} else {
+		contextBarCoalescer.Reset();
+		ClearContextBar();
+		SourceToolBarActionsSetEnabled();
+	}
 }

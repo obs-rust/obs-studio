@@ -49,8 +49,9 @@ void ColorSourceToolbar::on_choose_clicked()
 		return;
 	}
 
-	obs_property_t *p = obs_properties_get(props, "color");
-	const char *desc = obs_property_description(p);
+	obs_properties_t *loaded = EnsureProperties(source);
+	obs_property_t *p = obs_properties_get(loaded, "color");
+	const char *desc = p ? obs_property_description(p) : "";
 
 	QColorDialog::ColorDialogOptions options;
 

@@ -48,11 +48,12 @@ void UpdateSourceComboToolbarProperties(QComboBox *combo, OBSSource source, obs_
 	}
 
 	combo->blockSignals(true);
+	combo->clear();
 
 	obs_property_t *p = obs_properties_get(props, prop_name);
 	int cur_idx = FillPropertyCombo(combo, p, cur_id, is_int);
 
-	if (cur_idx == -1 || obs_property_list_item_disabled(p, static_cast<size_t>(cur_idx))) {
+	if (cur_idx == -1 || (p && obs_property_list_item_disabled(p, static_cast<size_t>(cur_idx)))) {
 		if (cur_idx == -1) {
 			combo->insertItem(0, QTStr("Basic.Settings.Audio.UnknownAudioDevice"));
 			cur_idx = 0;
@@ -68,11 +69,42 @@ void UpdateSourceComboToolbarProperties(QComboBox *combo, OBSSource source, obs_
 void ComboSelectToolbar::Init()
 {
 	OBSSource source = GetSource();
+	if (!source || !prop_name) {
+		return;
+	}
+
+	std::string cur_id;
+	OBSDataAutoRelease settings = obs_source_get_settings(source);
+	if (is_int) {
+		cur_id = std::to_string(obs_data_get_int(settings, prop_name));
+	} else {
+		const char *val = obs_data_get_string(settings, prop_name);
+		cur_id = val ? val : "";
+	}
+
+	SourceToolbarLazy::SeedLazyComboBox(ui->device, cur_id);
+	propertiesPopulated = false;
+	new SourceToolbarLazy::LazyComboPopupFilter(ui->device, [this]() { PopulatePropertiesOnDemand(); });
+}
+
+void ComboSelectToolbar::PopulatePropertiesOnDemand()
+{
+	if (propertiesPopulated || !prop_name) {
+		return;
+	}
+
+	OBSSource source = GetSource();
 	if (!source) {
 		return;
 	}
 
-	UpdateSourceComboToolbarProperties(ui->device, source, props, prop_name, is_int);
+	obs_properties_t *loaded = EnsureProperties(source);
+	if (!loaded) {
+		return;
+	}
+
+	UpdateSourceComboToolbarProperties(ui->device, source, loaded, prop_name, is_int);
+	propertiesPopulated = true;
 }
 
 void UpdateSourceComboToolbarValue(QComboBox *combo, OBSSource source, int idx, const char *prop_name, bool is_int)

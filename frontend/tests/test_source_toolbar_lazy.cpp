@@ -241,7 +241,8 @@ void test_lazy_combo_zero_sync_probes_and_popup_demand()
 
 	check(toolbar.propertyProbeCalls == 1, "first left-click triggers lazy obs_source_properties probe once");
 	check(toolbar.combo.count() == 3, "lazy load populates full enumerated device list");
-	check(toolbar.combo.currentText() == "USB Audio Codec", "lazy load selects human-readable label for current id");
+	check(toolbar.combo.currentText() == "USB Audio Codec",
+	      "lazy load selects human-readable label for current id");
 	check(toolbar.combo.currentData().toString() == "usb_mic_1",
 	      "lazy load preserves current setting id after full population");
 	check(toolbar.currentIndexChangedSignals == 0,
@@ -349,8 +350,9 @@ void measure_scene_switch_cost()
 	const auto t0 = std::chrono::steady_clock::now();
 	for (int i = 0; i < kSceneSwitches; ++i) {
 		const void *prev = (i % 2 == 0) ? static_cast<const void *>(&srcA) : static_cast<const void *>(&srcB);
-		const void *next = (i % 3 == 0) ? prev : ((prev == &srcA) ? static_cast<const void *>(&srcB)
-									  : static_cast<const void *>(&srcA));
+		const void *next = (i % 3 == 0) ? prev
+						: ((prev == &srcA) ? static_cast<const void *>(&srcB)
+								   : static_cast<const void *>(&srcA));
 		// Trigger 1: SelectCurrentScene -> UpdateContextBar(true)
 		++baselineUpdateCalls;
 		++baselineRebuilds;
@@ -375,8 +377,9 @@ void measure_scene_switch_cost()
 	const auto t2 = std::chrono::steady_clock::now();
 	for (int i = 0; i < kSceneSwitches; ++i) {
 		const void *prev = (i % 2 == 0) ? static_cast<const void *>(&srcA) : static_cast<const void *>(&srcB);
-		const void *next = (i % 3 == 0) ? prev : ((prev == &srcA) ? static_cast<const void *>(&srcB)
-									  : static_cast<const void *>(&srcA));
+		const void *next = (i % 3 == 0) ? prev
+						: ((prev == &srcA) ? static_cast<const void *>(&srcB)
+								   : static_cast<const void *>(&srcA));
 		coalescer.Schedule(SelectCurrentSceneForcesContextBarRebuild());
 		coalescer.Schedule(false);
 		coalescer.Schedule(false);

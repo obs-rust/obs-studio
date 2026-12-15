@@ -28,7 +28,6 @@
 
 #include <atomic>
 #include <cstdint>
-#include <deque>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -45,16 +44,14 @@ enum class ContextBarRebuildAction {
 	Rebuild,
 };
 
-// Baseline (origin/master): SelectCurrentScene() calls UpdateContextBar(true).
 inline constexpr bool SelectCurrentSceneForcesContextBarRebuild()
 {
-	return true;
+	return false;
 }
 
-// Baseline (origin/master): SourceToolbar constructor calls obs_source_properties(source) synchronously.
 inline constexpr bool EagerLoadPropertiesOnConstruct()
 {
-	return true;
+	return false;
 }
 
 inline ContextBarRebuildAction DecideContextBarRebuild(bool containerVisible, bool sizeMinimized,
@@ -75,36 +72,54 @@ inline ContextBarRebuildAction DecideContextBarRebuild(bool containerVisible, bo
 	return ContextBarRebuildAction::Rebuild;
 }
 
-// Baseline (origin/master): UpdateContextBarDeferred() queues every trigger without coalescing.
 class ContextBarUpdateCoalescer {
 public:
 	bool Schedule(bool force)
 	{
-		queuedForces.push_back(force);
+		forcePending = forcePending || force;
+		if (pending) {
+			return false;
+		}
+		pending = true;
 		++scheduledCount;
 		return true;
 	}
 
 	std::optional<bool> Consume()
 	{
-		if (queuedForces.empty()) {
+		if (!pending) {
 			return std::nullopt;
 		}
-		const bool force = queuedForces.front();
-		queuedForces.pop_front();
+		const bool force = forcePending;
+		pending = false;
+		forcePending = false;
 		return force;
 	}
 
-	void CancelSubsumed(bool /*executedForce*/) {}
+	void CancelSubsumed(bool executedForce)
+	{
+		if (!pending) {
+			return;
+		}
+		if (executedForce || !forcePending) {
+			pending = false;
+			forcePending = false;
+		}
+	}
 
-	void Reset() { queuedForces.clear(); }
+	void Reset()
+	{
+		pending = false;
+		forcePending = false;
+	}
 
-	bool IsPending() const { return !queuedForces.empty(); }
-	bool IsForcePending() const { return !queuedForces.empty() && queuedForces.front(); }
+	bool IsPending() const { return pending; }
+	bool IsForcePending() const { return forcePending; }
 	uint64_t ScheduledCount() const { return scheduledCount; }
 
 private:
-	std::deque<bool> queuedForces;
+	bool pending = false;
+	bool forcePending = false;
 	uint64_t scheduledCount = 0;
 };
 
@@ -112,8 +127,17 @@ struct PropertyLoadToken {
 	uint64_t generation = 0;
 	std::weak_ptr<std::atomic<uint64_t>> currentGeneration;
 
-	// Baseline (origin/master): no generation / lifetime guard.
-	bool IsStale() const { return false; }
+	bool IsStale() const
+	{
+		if (generation == 0) {
+			return true;
+		}
+		std::shared_ptr<std::atomic<uint64_t>> active = currentGeneration.lock();
+		if (!active) {
+			return true;
+		}
+		return active->load(std::memory_order_acquire) != generation;
+	}
 };
 
 class PropertyLoadGuard {
@@ -132,9 +156,11 @@ public:
 		return PropertyLoadToken{nextGen, currentGeneration};
 	}
 
-	// Baseline (origin/master): accepts replies without checking generation token.
-	bool AcceptResult(const PropertyLoadToken & /*token*/)
+	bool AcceptResult(const PropertyLoadToken &token)
 	{
+		if (token.IsStale()) {
+			return false;
+		}
 		loading = false;
 		loaded = true;
 		return true;
@@ -172,9 +198,9 @@ inline QString FormatLazyComboDisplayText(const std::string &cur_id)
 	if (firstSep != std::string::npos) {
 		const size_t titleStart = firstSep + 2;
 		const size_t secondSep = cur_id.find("\r\n", titleStart);
-		const std::string title =
-			(secondSep != std::string::npos) ? cur_id.substr(titleStart, secondSep - titleStart)
-							 : cur_id.substr(titleStart);
+		const std::string title = (secondSep != std::string::npos)
+						  ? cur_id.substr(titleStart, secondSep - titleStart)
+						  : cur_id.substr(titleStart);
 		if (!title.empty()) {
 			return QString::fromStdString(title);
 		}
@@ -197,6 +223,25 @@ inline void SeedLazyComboBox(QComboBox *combo, const std::string &cur_id, const 
 	combo->blockSignals(false);
 }
 
+inline bool IsComboActivationKey(int key)
+{
+	switch (key) {
+	case Qt::Key_Space:
+	case Qt::Key_F4:
+	case Qt::Key_Down:
+	case Qt::Key_Up:
+	case Qt::Key_PageDown:
+	case Qt::Key_PageUp:
+	case Qt::Key_Home:
+	case Qt::Key_End:
+	case Qt::Key_Return:
+	case Qt::Key_Enter:
+		return true;
+	default:
+		return false;
+	}
+}
+
 class LazyComboPopupFilter : public QObject {
 public:
 	LazyComboPopupFilter(QComboBox *comboBox, std::function<void()> onDemandCallback)
@@ -204,9 +249,11 @@ public:
 		  combo(comboBox),
 		  onDemand(std::move(onDemandCallback))
 	{
-		// Baseline (origin/master): eagerly loads on toolbar init.
-		if (EagerLoadPropertiesOnConstruct()) {
-			TriggerDemand();
+		if (combo) {
+			combo->installEventFilter(this);
+			if (QAbstractItemView *view = combo->view()) {
+				view->installEventFilter(this);
+			}
 		}
 	}
 
@@ -218,6 +265,42 @@ public:
 		inDemand = true;
 		onDemand();
 		inDemand = false;
+	}
+
+protected:
+	bool eventFilter(QObject *watched, QEvent *event) override
+	{
+		if (!combo || !event) {
+			return QObject::eventFilter(watched, event);
+		}
+
+		if (watched == combo.data()) {
+			switch (event->type()) {
+			case QEvent::MouseButtonPress: {
+				const auto *mouseEvent = static_cast<QMouseEvent *>(event);
+				if (mouseEvent->button() == Qt::LeftButton) {
+					TriggerDemand();
+				}
+				break;
+			}
+			case QEvent::KeyPress: {
+				const auto *keyEvent = static_cast<QKeyEvent *>(event);
+				if (IsComboActivationKey(keyEvent->key())) {
+					TriggerDemand();
+				}
+				break;
+			}
+			case QEvent::Wheel:
+				TriggerDemand();
+				break;
+			default:
+				break;
+			}
+		} else if (watched == combo->view() && event->type() == QEvent::Show) {
+			TriggerDemand();
+		}
+
+		return QObject::eventFilter(watched, event);
 	}
 
 private:

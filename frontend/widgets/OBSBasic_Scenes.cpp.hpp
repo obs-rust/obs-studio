@@ -536,7 +536,7 @@ void OBSBasic::on_scenes_currentItemChanged(QListWidgetItem *current, QListWidge
 
 	OnEvent(OBS_FRONTEND_EVENT_PREVIEW_SCENE_CHANGED);
 
-	UpdateContextBar();
+	UpdateContextBarDeferred();
 }
 
 void OBSBasic::EditSceneName()

@@ -1,12 +1,29 @@
 #include "frontend/build/frontend-components.pch.hpp"
 
+static QString game_capture_mode_label(obs_module_t *mod, const std::string &mode)
+{
+	if (!mod) {
+		return QString::fromStdString(mode);
+	}
+	const char *key = nullptr;
+	if (mode == "any_fullscreen") {
+		key = "GameCapture.AnyFullscreen";
+	} else if (mode == "window") {
+		key = "GameCapture.CaptureWindow";
+	} else if (mode == "hotkey") {
+		key = "GameCapture.UseHotkey";
+	}
+	if (!key) {
+		return QString::fromStdString(mode);
+	}
+	const char *text = obs_module_get_locale_text(mod, key);
+	return text ? QString::fromUtf8(text) : QString::fromStdString(mode);
+}
+
 GameCaptureToolbar::GameCaptureToolbar(QWidget *parent, OBSSource source)
 	: SourceToolbar(parent, source),
 	  ui(new Ui_GameCaptureToolbar)
 {
-	obs_property_t *p;
-	int cur_idx;
-
 	ui->setupUi(this);
 
 	obs_module_t *mod = obs_get_module("win-capture");
@@ -18,29 +35,65 @@ GameCaptureToolbar::GameCaptureToolbar(QWidget *parent, OBSSource source)
 	ui->windowLabel->setText(obs_module_get_locale_text(mod, "WindowCapture.Window"));
 
 	OBSDataAutoRelease settings = obs_source_get_settings(source);
-	std::string cur_mode = obs_data_get_string(settings, "capture_mode");
-	std::string cur_window = obs_data_get_string(settings, "window");
+	const char *modeVal = obs_data_get_string(settings, "capture_mode");
+	const char *windowVal = obs_data_get_string(settings, "window");
+	std::string cur_mode = modeVal ? modeVal : "";
+	std::string cur_window = windowVal ? windowVal : "";
 
-	ui->mode->blockSignals(true);
-	p = obs_properties_get(props, "capture_mode");
-	cur_idx = FillPropertyCombo(ui->mode, p, cur_mode);
-	ui->mode->setCurrentIndex(cur_idx);
-	ui->mode->blockSignals(false);
+	SourceToolbarLazy::SeedLazyComboBox(ui->mode, cur_mode, game_capture_mode_label(mod, cur_mode));
+	SourceToolbarLazy::SeedLazyComboBox(ui->window, cur_window);
 
-	ui->window->blockSignals(true);
-	p = obs_properties_get(props, "window");
-	cur_idx = FillPropertyCombo(ui->window, p, cur_window);
-	ui->window->setCurrentIndex(cur_idx);
-	ui->window->blockSignals(false);
-
-	if (cur_idx != -1 && obs_property_list_item_disabled(p, static_cast<size_t>(cur_idx))) {
-		SetComboItemEnabled(ui->window, cur_idx, false);
-	}
+	new SourceToolbarLazy::LazyComboPopupFilter(ui->mode, [this]() { PopulatePropertiesOnDemand(); });
+	new SourceToolbarLazy::LazyComboPopupFilter(ui->window, [this]() { PopulatePropertiesOnDemand(); });
 
 	UpdateWindowVisibility();
 }
 
 GameCaptureToolbar::~GameCaptureToolbar() {}
+
+void GameCaptureToolbar::PopulatePropertiesOnDemand()
+{
+	if (propertiesPopulated) {
+		return;
+	}
+
+	OBSSource source = GetSource();
+	if (!source) {
+		return;
+	}
+
+	obs_properties_t *loaded = EnsureProperties(source);
+	if (!loaded) {
+		return;
+	}
+
+	OBSDataAutoRelease settings = obs_source_get_settings(source);
+	const char *modeVal = obs_data_get_string(settings, "capture_mode");
+	const char *windowVal = obs_data_get_string(settings, "window");
+	std::string cur_mode = modeVal ? modeVal : "";
+	std::string cur_window = windowVal ? windowVal : "";
+
+	ui->mode->blockSignals(true);
+	ui->mode->clear();
+	obs_property_t *p = obs_properties_get(loaded, "capture_mode");
+	int cur_idx = FillPropertyCombo(ui->mode, p, cur_mode);
+	ui->mode->setCurrentIndex(cur_idx);
+	ui->mode->blockSignals(false);
+
+	ui->window->blockSignals(true);
+	ui->window->clear();
+	p = obs_properties_get(loaded, "window");
+	cur_idx = FillPropertyCombo(ui->window, p, cur_window);
+	ui->window->setCurrentIndex(cur_idx);
+	ui->window->blockSignals(false);
+
+	if (cur_idx != -1 && p && obs_property_list_item_disabled(p, static_cast<size_t>(cur_idx))) {
+		SetComboItemEnabled(ui->window, cur_idx, false);
+	}
+
+	UpdateWindowVisibility();
+	propertiesPopulated = true;
+}
 
 void GameCaptureToolbar::UpdateWindowVisibility()
 {
