@@ -51,6 +51,7 @@ struct mp_media {
 	int scale_src_height;
 	int scale_space;
 	int scale_range;
+	bool scale_ready;
 
 	DARRAY(AVPacket *) packet_pool;
 	struct mp_decode v;

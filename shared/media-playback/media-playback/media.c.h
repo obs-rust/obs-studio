@@ -234,6 +234,7 @@ static void mp_media_free_scaling(mp_media_t *m)
 	sws_freeContext(m->swscale);
 	m->swscale = NULL;
 	av_freep(&m->scale_pic[0]);
+	m->scale_ready = false;
 }
 
 static bool mp_media_init_scaling(mp_media_t *m, const AVFrame *f)
@@ -263,6 +264,7 @@ static bool mp_media_init_scaling(mp_media_t *m, const AVFrame *f)
 	m->scale_src_height = f->height;
 	m->scale_space = space;
 	m->scale_range = range;
+	m->scale_ready = false;
 	return true;
 }
 
@@ -299,12 +301,30 @@ static bool mp_media_check_scaling(mp_media_t *m)
 			sws_setColorspaceDetails(m->swscale, coeff, range, coeff, range, 0, FIXED_1_0, FIXED_1_0);
 			m->scale_space = space;
 			m->scale_range = range;
+			m->scale_ready = false;
 		}
 		return true;
 	}
 
 	mp_media_free_scaling(m);
 	return mp_media_init_scaling(m, f);
+}
+
+static bool mp_media_scale_frame(mp_media_t *m)
+{
+	const AVFrame *f = m->v.frame;
+	if (!m->swscale || m->scale_ready)
+		return true;
+	if (!f->width || !f->height)
+		return false;
+
+	int ret = sws_scale(m->swscale, (const uint8_t *const *)f->data, f->linesize, 0, f->height, m->scale_pic,
+			    m->scale_linesizes);
+	if (ret < 0)
+		return false;
+
+	m->scale_ready = true;
+	return true;
 }
 
 bool mp_media_prepare_frames(mp_media_t *m);
@@ -334,8 +354,12 @@ bool mp_media_prepare_frames(mp_media_t *m)
 		 * threading issue) */
 		m->obsframe.data[0] = NULL;
 
-		if (m->has_video && !mp_decode_frame(&m->v))
-			return false;
+		if (m->has_video) {
+			if (!m->v.frame_ready)
+				m->scale_ready = false;
+			if (!mp_decode_frame(&m->v))
+				return false;
+		}
 		if (m->has_audio && !mp_decode_frame(&m->a))
 			return false;
 
@@ -350,8 +374,16 @@ bool mp_media_prepare_frames(mp_media_t *m)
 	if (mp_media_ready_to_start(m))
 		m->seek_exact = false;
 
-	if (m->has_video && m->v.frame_ready && !mp_media_check_scaling(m))
-		return false;
+	if (m->has_video && m->v.frame_ready) {
+		if (!mp_media_check_scaling(m))
+			return false;
+		/* Run software pixel-format conversion before the inter-frame sleep
+		 * so waking at the presentation deadline delivers the frame directly (#6564). */
+		if (m->swscale && !m->scale_ready && (m->v_cb || m->v_preload_cb || m->v_seek_cb) &&
+		    (m->is_local_file || m->v.got_first_keyframe || mp_decode_is_keyframe(&m->v, m->v.frame))) {
+			(void)mp_media_scale_frame(m);
+		}
+	}
 
 	return true;
 }
@@ -447,13 +479,17 @@ void mp_media_next_video(mp_media_t *m, bool preload)
 		m->v_output_interval = d->frame_pts - m->v_output_pts;
 		m->v_output_pts = d->frame_pts;
 
-		if (!m->v_cb)
+		if (!m->v_cb) {
+			m->scale_ready = false;
 			return;
+		}
 	} else if (!d->frame_ready) {
 		return;
 	}
 
 	if (!f->width || !f->height) {
+		if (!preload)
+			m->scale_ready = false;
 		blog(LOG_ERROR, "MP: media frame width or height are zero ('%s': %" PRIu32 "x%" PRIu32 ")", m->path,
 		     f->width, f->height);
 		return;
@@ -461,10 +497,13 @@ void mp_media_next_video(mp_media_t *m, bool preload)
 
 	bool flip = false;
 	if (m->swscale) {
-		int ret = sws_scale(m->swscale, (const uint8_t *const *)f->data, f->linesize, 0, f->height,
-				    m->scale_pic, m->scale_linesizes);
-		if (ret < 0)
+		if (!mp_media_scale_frame(m)) {
+			if (!preload)
+				m->scale_ready = false;
 			return;
+		}
+		if (!preload)
+			m->scale_ready = false;
 
 		flip = m->scale_linesizes[0] < 0 && m->scale_linesizes[1] == 0;
 		for (size_t i = 0; i < 4; i++) {
@@ -473,6 +512,8 @@ void mp_media_next_video(mp_media_t *m, bool preload)
 		}
 
 	} else {
+		if (!preload)
+			m->scale_ready = false;
 		flip = f->linesize[0] < 0 && f->linesize[1] == 0;
 
 		for (size_t i = 0; i < MAX_AV_PLANES; i++) {
@@ -619,6 +660,7 @@ static void seek_to(mp_media_t *m, int64_t pos, bool exact)
 
 	if (m->has_video && m->is_local_file) {
 		mp_decode_flush(&m->v);
+		m->scale_ready = false;
 		if (m->seek_next_ts && m->pause && m->v_preload_cb && mp_media_prepare_frames(m))
 			mp_media_next_video(m, true);
 	}
@@ -699,7 +741,8 @@ static inline bool mp_media_sleep(mp_media_t *m)
 			if (delta_ms > 0) {
 				static const uint32_t timeout_ms = 200;
 				timeout = delta_ms > timeout_ms;
-				os_event_timedwait(m->wake, timeout ? timeout_ms : delta_ms);
+				if (os_event_timedwait(m->wake, timeout ? timeout_ms : delta_ms) == 0)
+					timeout = true;
 			}
 		}
 	}
@@ -793,6 +836,8 @@ static int interrupt_callback(void *data)
 }
 
 #define RIST_PROTO "rist"
+#define MP_LIVE_PROBESIZE (512 * 1024)
+#define MP_LIVE_ANALYZE_DURATION_US 500000
 
 static bool init_avformat(mp_media_t *m)
 {
@@ -828,6 +873,12 @@ static bool init_avformat(mp_media_t *m)
 		fmt->flags |= AVFMT_FLAG_NOBUFFER;
 	}
 	if (!m->is_local_file) {
+		if (m->buffering == 0) {
+			/* Cap FFmpeg's default 5 MB / 5 s probe window on unbuffered live
+			 * streams while keeping any explicit overrides from ffmpeg_options (#6564). */
+			av_dict_set_int(&opts, "probesize", MP_LIVE_PROBESIZE, AV_DICT_DONT_OVERWRITE);
+			av_dict_set_int(&opts, "analyzeduration", MP_LIVE_ANALYZE_DURATION_US, AV_DICT_DONT_OVERWRITE);
+		}
 		mp_media_set_network_timeouts(&opts, m->path);
 		fmt->interrupt_callback.callback = interrupt_callback;
 		fmt->interrupt_callback.opaque = m;
@@ -1326,4 +1377,6 @@ void mp_media_seek(mp_media_t *m, int64_t pos)
 #undef MAX_TS_VAR
 #undef MAX_HOLD_NS
 #undef RIST_PROTO
+#undef MP_LIVE_PROBESIZE
+#undef MP_LIVE_ANALYZE_DURATION_US
 #undef MAX_MEASURE_BYTES
