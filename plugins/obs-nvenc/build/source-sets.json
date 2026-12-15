@@ -2,6 +2,7 @@
   "common": [
     "build/obs-nvenc.caps-cache+.h.c",
     "build/obs-nvenc.core+.h.c",
+    "build/obs-nvenc.cuda-pool+.h.c",
     "build/obs-nvenc.override+.h.c"
   ],
   "linux": [
@@ -24,6 +25,7 @@
   "headers": [
     "cuda-helpers.h",
     "nvenc-caps-cache.h",
+    "nvenc-cuda-pool.h",
     "nvenc-helpers.h",
     "nvenc-internal.h",
     "nvenc-override.h",

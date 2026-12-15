@@ -1,0 +1,26 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_nvenc_cuda_async": {
+      "sources": [
+        "test/cmocka/test_nvenc_cuda_async.c",
+        "plugins/obs-nvenc/nvenc-cuda-pool.c.h"
+      ],
+      "includes": [
+        "plugins/obs-nvenc"
+      ],
+      "watch_inputs": [
+        "plugins/obs-nvenc/nvenc-cuda-pool.h",
+        "plugins/obs-nvenc/build/obs-nvenc-cuda-pool.pch.h"
+      ],
+      "libraries": [
+        "OBS::native-test-cmocka"
+      ]
+    }
+  },
+  "tests": {
+    "test_nvenc_cuda_async": {
+      "target": "test_nvenc_cuda_async"
+    }
+  }
+}
