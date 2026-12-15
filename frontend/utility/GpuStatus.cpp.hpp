@@ -21,7 +21,7 @@ static QString Localized(const QJsonValue &key, const QJsonArray &args, const QS
 		return english;
 	}
 	QString out = QString::fromUtf8(text);
-	for (const QJsonValue arg : args) {
+	for (const QJsonValue &arg : args) {
 		out = out.arg(arg.toString());
 	}
 	return out;
@@ -46,13 +46,13 @@ static void ParseTelemetryModel(const QJsonObject &obj, Info &info)
 	auto &m = info.model;
 	m.adapter = info.adapter.toStdString();
 	m.summary = info.summary.toStdString();
-	for (const QString &d : info.details) {
+	for (const QString &d : std::as_const(info.details)) {
 		m.details.push_back(d.toStdString());
 	}
-	for (const QString &c : info.causes) {
+	for (const QString &c : std::as_const(info.causes)) {
 		m.causes.push_back(c.toStdString());
 	}
-	for (const QString &l : info.logLines) {
+	for (const QString &l : std::as_const(info.logLines)) {
 		m.logLines.push_back(l.toStdString());
 	}
 
@@ -81,7 +81,8 @@ static void ParseTelemetryModel(const QJsonObject &obj, Info &info)
 	m.capabilities.engines.copy = engCaps["copy"].toBool(false);
 	m.capabilities.engines.tiler = engCaps["tiler"].toBool(false);
 
-	for (const QJsonValue value : obj["gpus"].toArray()) {
+	const QJsonArray gpusArr = obj["gpus"].toArray();
+	for (const QJsonValue &value : gpusArr) {
 		const QJsonObject g = value.toObject();
 		GpuStatusViewModel::AdapterSnapshot snap;
 		snap.index = g["index"].toInt(0);
@@ -115,7 +116,8 @@ static void ParseTelemetryModel(const QJsonObject &obj, Info &info)
 			snap.vram = vm;
 		}
 
-		for (const QJsonValue pv : g["topProcesses"].toArray()) {
+		const QJsonArray topProcs = g["topProcesses"].toArray();
+		for (const QJsonValue &pv : topProcs) {
 			const QJsonObject p = pv.toObject();
 			GpuStatusViewModel::ProcessUsage pu;
 			pu.pid = static_cast<uint32_t>(std::max(0, p["pid"].toInt(0)));
@@ -142,7 +144,8 @@ static Info Parse(int state, const char *json)
 	info.summary = Localized(obj["summaryKey"], obj["summaryArgs"].toArray(), obj["summary"].toString());
 	QJsonObject readout = obj["readout"].toObject();
 	info.label = Localized(readout["key"], readout["args"].toArray(), readout["text"].toString());
-	for (const QJsonValue value : readout["details"].toArray()) {
+	const QJsonArray detailsArr = readout["details"].toArray();
+	for (const QJsonValue &value : detailsArr) {
 		QJsonObject detail = value.toObject();
 		info.details << Localized(detail["key"], detail["args"].toArray(), detail["text"].toString());
 	}
@@ -151,10 +154,12 @@ static Info Parse(int state, const char *json)
 	for (qsizetype i = 0; i < causes.size(); i++) {
 		info.causes << Localized(causeKeys.at(i), {}, causes.at(i).toString());
 	}
-	for (const QJsonValue line : obj["logLines"].toArray()) {
+	const QJsonArray logLinesArr = obj["logLines"].toArray();
+	for (const QJsonValue &line : logLinesArr) {
 		info.logLines << line.toString();
 	}
-	for (const QJsonValue value : obj["detectedGpus"].toArray()) {
+	const QJsonArray detectedGpusArr = obj["detectedGpus"].toArray();
+	for (const QJsonValue &value : detectedGpusArr) {
 		QJsonObject gpu = value.toObject();
 		QString name = gpu["name"].toString();
 		if (name.isEmpty()) {
@@ -360,7 +365,8 @@ Info Query()
 
 	// The sampling thread's log lines (#1022), logged once by whoever asks first.
 	if (char *log = obs_gpu_status_take_log()) {
-		for (const QString &line : QString::fromUtf8(log).split('\n', Qt::SkipEmptyParts)) {
+		const QStringList lines = QString::fromUtf8(log).split('\n', Qt::SkipEmptyParts);
+		for (const QString &line : lines) {
 			blog(LOG_WARNING, "%s", line.toUtf8().constData());
 		}
 		obs_gpu_status_free(log);
@@ -406,10 +412,10 @@ void Init()
 	const char *color = info.state == State::Yellow ? "YELLOW" : "RED";
 	blog(LOG_WARNING, "==== GPU acceleration: %s ====", color);
 	blog(LOG_WARNING, "%s", info.summary.toUtf8().constData());
-	for (const QString &gpu : info.gpus) {
+	for (const QString &gpu : std::as_const(info.gpus)) {
 		blog(LOG_WARNING, "  detected GPU: %s", gpu.toUtf8().constData());
 	}
-	for (const QString &cause : info.causes) {
+	for (const QString &cause : std::as_const(info.causes)) {
 		blog(LOG_WARNING, "  possible cause: %s", cause.toUtf8().constData());
 	}
 #endif

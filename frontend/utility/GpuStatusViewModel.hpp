@@ -3,6 +3,7 @@
 #include "GpuStatusTimerPolicy.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <optional>
@@ -275,13 +276,42 @@ inline std::vector<EngineDisplayItem> BuildEngineItems(const AdapterSnapshot &gp
 
 inline std::optional<int> VramBudgetPercent(const VramMetrics &vram, const Capabilities &caps)
 {
-	if (!caps.vramBudget || !vram.obsUsedBytes.has_value() || !vram.obsBudgetBytes.has_value() ||
-	    *vram.obsBudgetBytes == 0) {
+	const auto used = vram.obsUsedBytes;
+	const auto budget = vram.obsBudgetBytes;
+	if (!caps.vramBudget || !used.has_value() || !budget.has_value() || *budget == 0) {
 		return std::nullopt;
 	}
-	const double pct =
-		(static_cast<double>(*vram.obsUsedBytes) * 100.0) / static_cast<double>(*vram.obsBudgetBytes);
-	return std::clamp(static_cast<int>(pct + 0.5), 0, 999);
+	const double pct = (static_cast<double>(*used) * 100.0) / static_cast<double>(*budget);
+	return std::clamp(static_cast<int>(std::lround(pct)), 0, 999);
+}
+
+inline std::optional<std::string> FormatVramSummaryLine(const VramMetrics &v, const Capabilities &caps,
+							const Strings &s, bool includeBudgetWarning)
+{
+	const auto used = v.usedBytes;
+	const auto total = v.totalBytes;
+	const auto obsUsed = v.obsUsedBytes;
+	if (!caps.vramUsage || (!used.has_value() && !obsUsed.has_value())) {
+		return std::nullopt;
+	}
+
+	std::string line = s.vramPrefix + ": ";
+	if (used.has_value() && total.has_value() && *total > 0) {
+		line += FormatBytes(*used) + " / " + FormatBytes(*total);
+	} else if (used.has_value()) {
+		line += FormatBytes(*used);
+	} else if (obsUsed.has_value()) {
+		line += FormatBytes(*obsUsed);
+	}
+	if (obsUsed.has_value() && used.has_value()) {
+		line += " (" + s.obsPrefix + ": " + FormatBytes(*obsUsed) + ")";
+	}
+	if (includeBudgetWarning) {
+		if (const auto budgetPct = VramBudgetPercent(v, caps); budgetPct.has_value() && *budgetPct >= 85) {
+			line += " — " + s.vramBudgetHigh + " (" + std::to_string(*budgetPct) + "%)";
+		}
+	}
+	return line;
 }
 
 inline std::string JoinStrings(const std::vector<std::string> &items, const std::string &sep)
@@ -296,6 +326,97 @@ inline std::string JoinStrings(const std::vector<std::string> &items, const std:
 	return oss.str();
 }
 
+inline void AppendActiveGpuHeaderAndLoad(const AdapterSnapshot &active, const ReportModel &model, bool splitRoles,
+					 const std::string &scopeNote, const Strings &s,
+					 std::vector<std::string> &lines)
+{
+	std::string header = active.name.empty() ? model.adapter : active.name;
+	for (const auto &b : FormatRoleBadges(active.roles, splitRoles, false, s)) {
+		header += " [" + b + "]";
+	}
+	if (!header.empty()) {
+		lines.push_back(std::move(header));
+	}
+
+	const auto util = active.utilization;
+	const auto obsUtil = active.obsUtilization;
+	if (!util.has_value()) {
+		if (!scopeNote.empty()) {
+			lines.push_back(scopeNote);
+		}
+		return;
+	}
+
+	const int total = std::clamp(*util, 0, 100);
+	if (model.capabilities.perProcessUtilization && obsUtil.has_value()) {
+		const int obs = std::clamp(*obsUtil, 0, total);
+		const int other = std::max(0, total - obs);
+		lines.push_back(s.totalPrefix + ": " + std::to_string(total) + "% (" + s.obsPrefix + ": " +
+				std::to_string(obs) + "% · " + s.otherPrefix + ": " + std::to_string(other) + "%)");
+		return;
+	}
+
+	std::string line = s.wholeGpuPrefix + ": " + std::to_string(total) + "%";
+	if (!scopeNote.empty()) {
+		line += " (" + scopeNote + ")";
+	}
+	lines.push_back(std::move(line));
+}
+
+inline void AppendActiveGpuDetails(const AdapterSnapshot &active, const ReportModel &model,
+				   const std::string &scopeNote, const Strings &s, std::vector<std::string> &lines)
+{
+	if (const auto engines = BuildEngineItems(active, model.capabilities, s); !engines.empty()) {
+		std::vector<std::string> parts;
+		parts.reserve(engines.size());
+		for (const auto &e : engines) {
+			parts.push_back(e.label + ": " + std::to_string(e.percent) + "%");
+		}
+		lines.push_back(JoinStrings(parts, " · "));
+	}
+
+	if (const auto &vram = active.vram; vram.has_value()) {
+		if (auto vramLine = FormatVramSummaryLine(*vram, model.capabilities, s, true); vramLine.has_value()) {
+			lines.push_back(std::move(*vramLine));
+		}
+	}
+
+	// Scope note when per-process utilization was shown but scope still carries a caveat
+	// (e.g., macOS ExcludesMediaEngine or Linux SameUser).
+	if (!scopeNote.empty() && model.capabilities.perProcessUtilization && active.utilization.has_value() &&
+	    active.obsUtilization.has_value()) {
+		lines.push_back(scopeNote);
+	}
+}
+
+inline void AppendMultiGpuMiniList(const ReportModel &model, const AdapterSnapshot *active, bool splitRoles,
+				   const Strings &s, std::vector<std::string> &lines)
+{
+	if (model.gpus.size() < 2) {
+		return;
+	}
+	for (const auto &g : model.gpus) {
+		const bool isActive = (&g == active) || g.roles.Any();
+		std::string row = isActive ? "★ " : "  ";
+		if (const std::string pill = RolePill(g.role, s); !pill.empty()) {
+			row += "[" + pill + "] ";
+		}
+		row += g.name;
+		if (const auto util = g.utilization; util.has_value()) {
+			row += " — " + std::to_string(std::clamp(*util, 0, 100)) + "%";
+		}
+		if (splitRoles) {
+			for (const auto &b : FormatRoleBadges(g.roles, true, false, s)) {
+				row += " [" + b + "]";
+			}
+		}
+		lines.push_back(std::move(row));
+	}
+	if (model.idleDgpuAdvisory) {
+		lines.push_back(s.idleDgpuTooltip);
+	}
+}
+
 inline std::vector<std::string> BuildTooltipLines(const ReportModel &model, const Strings &s = Strings())
 {
 	std::vector<std::string> lines;
@@ -304,104 +425,13 @@ inline std::vector<std::string> BuildTooltipLines(const ReportModel &model, cons
 	const std::string scopeNote = ScopeNotice(model.capabilities.scope, s);
 
 	if (active != nullptr) {
-		auto badges = FormatRoleBadges(active->roles, splitRoles, false, s);
-		std::string header = active->name.empty() ? model.adapter : active->name;
-		for (const auto &b : badges) {
-			header += " [" + b + "]";
-		}
-		if (!header.empty()) {
-			lines.push_back(header);
-		}
-
-		// Load line
-		if (active->utilization.has_value()) {
-			const int total = std::clamp(*active->utilization, 0, 100);
-			if (model.capabilities.perProcessUtilization && active->obsUtilization.has_value()) {
-				const int obs = std::clamp(*active->obsUtilization, 0, total);
-				const int other = std::max(0, total - obs);
-				std::string line = s.totalPrefix + ": " + std::to_string(total) + "% (" + s.obsPrefix +
-						   ": " + std::to_string(obs) + "% · " + s.otherPrefix + ": " +
-						   std::to_string(other) + "%)";
-				lines.push_back(line);
-			} else {
-				std::string line = s.wholeGpuPrefix + ": " + std::to_string(total) + "%";
-				if (!scopeNote.empty()) {
-					line += " (" + scopeNote + ")";
-				}
-				lines.push_back(line);
-			}
-		} else if (!scopeNote.empty()) {
-			lines.push_back(scopeNote);
-		}
-
-		// Engine breakdown line
-		auto engines = BuildEngineItems(*active, model.capabilities, s);
-		if (!engines.empty()) {
-			std::vector<std::string> parts;
-			parts.reserve(engines.size());
-			for (const auto &e : engines) {
-				parts.push_back(e.label + ": " + std::to_string(e.percent) + "%");
-			}
-			lines.push_back(JoinStrings(parts, " · "));
-		}
-
-		// VRAM line
-		if (model.capabilities.vramUsage && active->vram.has_value()) {
-			const auto &v = *active->vram;
-			if (v.usedBytes.has_value() || v.obsUsedBytes.has_value()) {
-				std::string line = s.vramPrefix + ": ";
-				if (v.usedBytes.has_value() && v.totalBytes.has_value() && *v.totalBytes > 0) {
-					line += FormatBytes(*v.usedBytes) + " / " + FormatBytes(*v.totalBytes);
-				} else if (v.usedBytes.has_value()) {
-					line += FormatBytes(*v.usedBytes);
-				} else {
-					line += FormatBytes(*v.obsUsedBytes);
-				}
-				if (v.obsUsedBytes.has_value() && v.usedBytes.has_value()) {
-					line += " (" + s.obsPrefix + ": " + FormatBytes(*v.obsUsedBytes) + ")";
-				}
-				if (auto budgetPct = VramBudgetPercent(v, model.capabilities);
-				    budgetPct.has_value() && *budgetPct >= 85) {
-					line += " — " + s.vramBudgetHigh + " (" + std::to_string(*budgetPct) + "%)";
-				}
-				lines.push_back(line);
-			}
-		}
-
-		// Scope note when per-process utilization was shown but scope still carries a caveat
-		// (e.g., macOS ExcludesMediaEngine or Linux SameUser).
-		if (!scopeNote.empty() && model.capabilities.perProcessUtilization && active->utilization.has_value() &&
-		    active->obsUtilization.has_value()) {
-			lines.push_back(scopeNote);
-		}
+		AppendActiveGpuHeaderAndLoad(*active, model, splitRoles, scopeNote, s, lines);
+		AppendActiveGpuDetails(*active, model, scopeNote, s, lines);
 	} else if (!model.summary.empty()) {
 		lines.push_back(model.summary);
 	}
 
-	// Multi-GPU mini-list when 2+ GPUs are detected
-	if (model.gpus.size() >= 2) {
-		for (const auto &g : model.gpus) {
-			const bool isActive = (&g == active) || g.roles.Any();
-			std::string row = isActive ? "★ " : "  ";
-			const std::string pill = RolePill(g.role, s);
-			if (!pill.empty()) {
-				row += "[" + pill + "] ";
-			}
-			row += g.name;
-			if (g.utilization.has_value()) {
-				row += " — " + std::to_string(std::clamp(*g.utilization, 0, 100)) + "%";
-			}
-			if (splitRoles) {
-				for (const auto &b : FormatRoleBadges(g.roles, true, false, s)) {
-					row += " [" + b + "]";
-				}
-			}
-			lines.push_back(row);
-		}
-		if (model.idleDgpuAdvisory) {
-			lines.push_back(s.idleDgpuTooltip);
-		}
-	}
+	AppendMultiGpuMiniList(model, active, splitRoles, s, lines);
 
 	for (const auto &d : model.details) {
 		if (!d.empty()) {

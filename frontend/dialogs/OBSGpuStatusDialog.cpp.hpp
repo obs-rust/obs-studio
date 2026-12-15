@@ -405,78 +405,70 @@ void OBSGpuStatusDialog::ClearLayout(QVBoxLayout *layout)
 	}
 }
 
+static QWidget *BuildSystemGpuRow(const GpuStatusViewModel::AdapterSnapshot &gpu,
+				  const GpuStatusViewModel::Capabilities &caps, bool splitRoles, bool compactMode,
+				  const GpuStatusViewModel::Strings &strings, QWidget *parent)
+{
+	auto *rowWidget = new QWidget(parent);
+	auto *rowLayout = new QVBoxLayout(rowWidget);
+	rowLayout->setContentsMargins(0, compactMode ? 1 : 3, 0, compactMode ? 1 : 3);
+	rowLayout->setSpacing(compactMode ? 2 : 4);
+
+	auto *topLine = new QHBoxLayout();
+	topLine->setSpacing(6);
+
+	auto *nameLabel = new QLabel(QString::fromStdString(gpu.name), rowWidget);
+	QFont nf = nameLabel->font();
+	nf.setBold(gpu.roles.Any());
+	nameLabel->setFont(nf);
+	topLine->addWidget(nameLabel);
+
+	if (const std::string pill = GpuStatusViewModel::RolePill(gpu.role, strings); !pill.empty()) {
+		topLine->addWidget(MakeBadgeLabel(QString::fromStdString(pill), false, rowWidget));
+	}
+	for (const auto &badge : GpuStatusViewModel::FormatRoleBadges(gpu.roles, splitRoles, true, strings)) {
+		topLine->addWidget(MakeBadgeLabel(QString::fromStdString(badge), true, rowWidget));
+	}
+	topLine->addStretch(1);
+
+	const std::optional<int> util = gpu.utilization;
+	const int clampedUtil = util.has_value() ? std::clamp(*util, 0, 100) : 0;
+	const QString pctText = util.has_value() ? QString::number(clampedUtil) + "%" : QString("n/a");
+	auto *pctLabel = new QLabel(pctText, rowWidget);
+	QFont pf = pctLabel->font();
+	pf.setBold(true);
+	pctLabel->setFont(pf);
+	topLine->addWidget(pctLabel);
+	rowLayout->addLayout(topLine);
+
+	if (compactMode) {
+		return rowWidget;
+	}
+
+	auto *bar = new QProgressBar(rowWidget);
+	bar->setRange(0, 100);
+	bar->setValue(clampedUtil);
+	bar->setTextVisible(false);
+	bar->setFixedHeight(8);
+	rowLayout->addWidget(bar);
+
+	if (const auto &vram = gpu.vram; vram.has_value()) {
+		if (const auto vramLine = GpuStatusViewModel::FormatVramSummaryLine(*vram, caps, strings, false);
+		    vramLine.has_value()) {
+			rowLayout->addWidget(new QLabel(QString::fromStdString(*vramLine), rowWidget));
+		}
+	}
+	return rowWidget;
+}
+
 void OBSGpuStatusDialog::RebuildSystemGpus(const GpuStatusViewModel::ReportModel &model,
 					   const GpuStatusViewModel::Strings &strings)
 {
 	ClearLayout(systemGpusLayout);
 	const bool splitRoles = model.HasSplitPipelineRoles();
-
 	for (const auto &gpu : model.gpus) {
-		auto *rowWidget = new QWidget(systemGpusCard);
-		auto *rowLayout = new QVBoxLayout(rowWidget);
-		rowLayout->setContentsMargins(0, compactMode ? 1 : 3, 0, compactMode ? 1 : 3);
-		rowLayout->setSpacing(compactMode ? 2 : 4);
-
-		auto *topLine = new QHBoxLayout();
-		topLine->setSpacing(6);
-
-		auto *nameLabel = new QLabel(QString::fromStdString(gpu.name), rowWidget);
-		QFont nf = nameLabel->font();
-		nf.setBold(gpu.roles.Any());
-		nameLabel->setFont(nf);
-		topLine->addWidget(nameLabel);
-
-		const std::string pill = GpuStatusViewModel::RolePill(gpu.role, strings);
-		if (!pill.empty()) {
-			topLine->addWidget(MakeBadgeLabel(QString::fromStdString(pill), false, rowWidget));
-		}
-
-		for (const auto &badge : GpuStatusViewModel::FormatRoleBadges(gpu.roles, splitRoles, true, strings)) {
-			topLine->addWidget(MakeBadgeLabel(QString::fromStdString(badge), true, rowWidget));
-		}
-
-		topLine->addStretch(1);
-
-		const QString pctText = gpu.utilization.has_value()
-						? QString::number(std::clamp(*gpu.utilization, 0, 100)) + "%"
-						: QString("n/a");
-		auto *pctLabel = new QLabel(pctText, rowWidget);
-		QFont pf = pctLabel->font();
-		pf.setBold(true);
-		pctLabel->setFont(pf);
-		topLine->addWidget(pctLabel);
-		rowLayout->addLayout(topLine);
-
-		if (!compactMode) {
-			auto *bar = new QProgressBar(rowWidget);
-			bar->setRange(0, 100);
-			bar->setValue(gpu.utilization.has_value() ? std::clamp(*gpu.utilization, 0, 100) : 0);
-			bar->setTextVisible(false);
-			bar->setFixedHeight(8);
-			rowLayout->addWidget(bar);
-
-			if (model.capabilities.vramUsage && gpu.vram.has_value() &&
-			    (gpu.vram->usedBytes.has_value() || gpu.vram->obsUsedBytes.has_value())) {
-				std::string vramLine = strings.vramPrefix + ": ";
-				if (gpu.vram->usedBytes.has_value() && gpu.vram->totalBytes.has_value() &&
-				    *gpu.vram->totalBytes > 0) {
-					vramLine += GpuStatusViewModel::FormatBytes(*gpu.vram->usedBytes) + " / " +
-						    GpuStatusViewModel::FormatBytes(*gpu.vram->totalBytes);
-				} else if (gpu.vram->usedBytes.has_value()) {
-					vramLine += GpuStatusViewModel::FormatBytes(*gpu.vram->usedBytes);
-				} else {
-					vramLine += GpuStatusViewModel::FormatBytes(*gpu.vram->obsUsedBytes);
-				}
-				if (gpu.vram->obsUsedBytes.has_value() && gpu.vram->usedBytes.has_value()) {
-					vramLine += " (" + strings.obsPrefix + ": " +
-						    GpuStatusViewModel::FormatBytes(*gpu.vram->obsUsedBytes) + ")";
-				}
-				auto *vramLabel = new QLabel(QString::fromStdString(vramLine), rowWidget);
-				rowLayout->addWidget(vramLabel);
-			}
-		}
-
-		systemGpusLayout->addWidget(rowWidget);
+		systemGpusLayout->addWidget(
+			BuildSystemGpuRow(gpu, model.capabilities, splitRoles, compactMode, strings, systemGpusCard));
 	}
 }
 
@@ -515,6 +507,38 @@ void OBSGpuStatusDialog::RebuildEngines(const GpuStatusViewModel::ReportModel &m
 	}
 }
 
+static QWidget *BuildTopConsumerRow(const GpuStatusViewModel::ProcessUsage &proc,
+				    const GpuStatusViewModel::Strings &strings, QWidget *parent)
+{
+	auto *row = new QWidget(parent);
+	auto *hl = new QHBoxLayout(row);
+	hl->setContentsMargins(0, 1, 0, 1);
+	hl->setSpacing(8);
+
+	QString name = QString::fromStdString(proc.name);
+	if (proc.isSelf) {
+		name += " [" + QString::fromStdString(strings.badgeObs) + "]";
+	}
+	auto *nameLabel = new QLabel(name, row);
+	if (proc.isSelf) {
+		QFont f = nameLabel->font();
+		f.setBold(true);
+		nameLabel->setFont(f);
+	}
+	hl->addWidget(nameLabel, 1);
+
+	if (const auto vram = proc.vramBytes; vram.has_value()) {
+		hl->addWidget(new QLabel(QString::fromStdString(GpuStatusViewModel::FormatBytes(*vram)), row));
+	}
+	if (const auto pctVal = proc.percent; pctVal.has_value()) {
+		auto *pct = new QLabel(QString::number(std::clamp(*pctVal, 0, 100)) + "%", row);
+		pct->setMinimumWidth(40);
+		pct->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+		hl->addWidget(pct);
+	}
+	return row;
+}
+
 void OBSGpuStatusDialog::RebuildTopConsumers(const GpuStatusViewModel::ReportModel &model,
 					     const GpuStatusViewModel::Strings &strings,
 					     const GpuStatusViewModel::DialogVisibilityPlan &plan)
@@ -524,34 +548,7 @@ void OBSGpuStatusDialog::RebuildTopConsumers(const GpuStatusViewModel::ReportMod
 
 	if (plan.showTopProcessRows && active != nullptr) {
 		for (const auto &proc : active->topProcesses) {
-			auto *row = new QWidget(consumersCard);
-			auto *hl = new QHBoxLayout(row);
-			hl->setContentsMargins(0, 1, 0, 1);
-			hl->setSpacing(8);
-
-			QString name = QString::fromStdString(proc.name);
-			if (proc.isSelf) {
-				name += " [" + QString::fromStdString(strings.badgeObs) + "]";
-			}
-			auto *nameLabel = new QLabel(name, row);
-			if (proc.isSelf) {
-				QFont f = nameLabel->font();
-				f.setBold(true);
-				nameLabel->setFont(f);
-			}
-			hl->addWidget(nameLabel, 1);
-
-			if (proc.vramBytes.has_value()) {
-				hl->addWidget(new QLabel(
-					QString::fromStdString(GpuStatusViewModel::FormatBytes(*proc.vramBytes)), row));
-			}
-			if (proc.percent.has_value()) {
-				auto *pct = new QLabel(QString::number(std::clamp(*proc.percent, 0, 100)) + "%", row);
-				pct->setMinimumWidth(40);
-				pct->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
-				hl->addWidget(pct);
-			}
-			consumersLayout->addWidget(row);
+			consumersLayout->addWidget(BuildTopConsumerRow(proc, strings, consumersCard));
 		}
 	}
 
