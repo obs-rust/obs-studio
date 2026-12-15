@@ -19,7 +19,8 @@
 #![allow(clippy::as_conversions, clippy::cast_precision_loss)]
 
 use obs_source::volume_mul::{
-    mul_block, mul_data, mul_data_grouped, mul_data_scalar, mul_data_zipped,
+    mul_block, mul_block_scalar, mul_data, mul_data_grouped, mul_data_scalar, mul_data_zipped,
+    simd_lanes,
 };
 use proptest::prelude::*;
 
@@ -288,4 +289,158 @@ proptest! {
         mul_block(&mut out, f32::from_bits(v));
         mul_data(&mut out, &vol);
     }
+}
+
+const SIMD_TEST_LENS: [usize; 7] = [128, 256, 512, 1023, 1024, 1025, 4096];
+
+const SIMD_SPECIALS: [f32; 16] = [
+    0.0,
+    -0.0,
+    1.0,
+    -1.0,
+    0.5,
+    0.316_227_77,
+    f32::from_bits(1),
+    f32::from_bits(0x8000_0001),
+    f32::from_bits(0x007f_ffff),
+    f32::MIN_POSITIVE,
+    f32::MAX,
+    f32::MIN,
+    f32::INFINITY,
+    f32::NEG_INFINITY,
+    f32::from_bits(0x7fc0_0123),
+    f32::from_bits(0x7f80_0001),
+];
+
+fn simd_test_pattern(len: usize, seed: usize) -> Vec<f32> {
+    (0..len)
+        .map(|i| {
+            let idx = i.wrapping_add(seed);
+            if idx % 19 < SIMD_SPECIALS.len() {
+                SIMD_SPECIALS[idx % 19]
+            } else {
+                ((idx % 97) as f32 - 48.0) / 16.0
+            }
+        })
+        .collect()
+}
+
+#[test]
+fn simd_mul_block_matches_scalar_all_lengths_and_alignments() {
+    let lens: Vec<usize> = (0..=67).chain(SIMD_TEST_LENS).collect();
+    for &vol in &[
+        0.0f32,
+        -0.0,
+        1.0,
+        -1.0,
+        0.5,
+        0.316_227_77,
+        f32::from_bits(1),
+        f32::MIN_POSITIVE,
+        f32::MAX,
+        f32::INFINITY,
+        f32::NEG_INFINITY,
+        f32::from_bits(0x7fc0_0123),
+        f32::from_bits(0x7f80_0001),
+    ] {
+        for &len in &lens {
+            let offsets: &[usize] = if len <= 67 { &[0, 1, 3, 7] } else { &[0, 3] };
+            for &offset in offsets {
+                let mut got = vec![CANARY; offset + len + 8];
+                let pat = simd_test_pattern(len, offset);
+                got[offset..offset + len].copy_from_slice(&pat);
+                let mut want = got.clone();
+
+                mul_block(&mut got[offset..offset + len], vol);
+                mul_block_scalar(&mut want[offset..offset + len], vol);
+
+                for i in 0..got.len() {
+                    let both_nan = i >= offset
+                        && i < offset + len
+                        && pat[i - offset].is_nan()
+                        && vol.is_nan();
+                    assert!(
+                        (both_nan && got[i].is_nan() && want[i].is_nan())
+                            || got[i].to_bits() == want[i].to_bits(),
+                        "mul_block len={len} offset={offset} vol={vol:#?} idx={i}: got={:#010x} want={:#010x}",
+                        got[i].to_bits(),
+                        want[i].to_bits()
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn simd_mul_data_matches_scalar_all_lengths_and_alignments() {
+    let lens: Vec<usize> = (0..=67).chain(SIMD_TEST_LENS).collect();
+    for &len in &lens {
+        let offsets: &[(usize, usize)] = if len <= 67 {
+            &[(0, 0), (1, 0), (0, 3), (3, 7)]
+        } else {
+            &[(0, 0), (1, 3)]
+        };
+        for &(out_off, vol_off) in offsets {
+            let mut got = vec![CANARY; out_off + len + 8];
+            let pat = simd_test_pattern(len, out_off + 3);
+            got[out_off..out_off + len].copy_from_slice(&pat);
+            let mut want = got.clone();
+
+            let mut vol_buf = vec![CANARY; vol_off + len + 8];
+            let vol_pat = simd_test_pattern(len, vol_off + 11);
+            vol_buf[vol_off..vol_off + len].copy_from_slice(&vol_pat);
+
+            mul_data(
+                &mut got[out_off..out_off + len],
+                &vol_buf[vol_off..vol_off + len],
+            );
+            mul_data_scalar(
+                &mut want[out_off..out_off + len],
+                &vol_buf[vol_off..vol_off + len],
+            );
+
+            for i in 0..got.len() {
+                let both_nan = i >= out_off
+                    && i < out_off + len
+                    && pat[i - out_off].is_nan()
+                    && vol_pat[i - out_off].is_nan();
+                assert!(
+                    (both_nan && got[i].is_nan() && want[i].is_nan())
+                        || got[i].to_bits() == want[i].to_bits(),
+                    "mul_data len={len} offsets=({out_off},{vol_off}) idx={i}: got={:#010x} want={:#010x}",
+                    got[i].to_bits(),
+                    want[i].to_bits()
+                );
+            }
+        }
+    }
+
+    // Mismatched lengths across vector boundaries must only touch min(out, vol).
+    for (out_len, vol_len) in [(0, 17), (17, 0), (33, 65), (65, 33), (1025, 513)] {
+        let mut got = simd_test_pattern(out_len, 5);
+        let mut want = got.clone();
+        let vol = simd_test_pattern(vol_len, 13);
+        mul_data(&mut got, &vol);
+        mul_data_scalar(&mut want, &vol);
+        for (i, (&g, &w)) in got.iter().zip(&want).enumerate() {
+            let both_nan = g.is_nan() && w.is_nan();
+            assert!(both_nan || g.to_bits() == w.to_bits(), "mismatch idx={i}");
+        }
+    }
+}
+
+#[test]
+fn simd_dispatch_uses_full_vector_width() {
+    let lanes = simd_lanes();
+    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+    if std::arch::is_x86_feature_detected!("avx2") {
+        assert_eq!(lanes, 8, "expected 8-wide AVX2 volume_mul kernel dispatch");
+    } else {
+        assert!(lanes >= 1);
+    }
+    #[cfg(target_arch = "aarch64")]
+    assert_eq!(lanes, 4, "expected 4-wide AArch64 NEON volume_mul kernel dispatch");
+    #[cfg(not(any(target_arch = "x86", target_arch = "x86_64", target_arch = "aarch64")))]
+    assert_eq!(lanes, 1);
 }
