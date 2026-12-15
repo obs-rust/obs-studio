@@ -236,26 +236,27 @@ void SourceTreeModel::SyncRoutes()
 	});
 }
 
-template<SourceTreeModel::Event event> void SourceTreeModel::SceneSignal(void *data, calldata_t *cd)
+// Not "event": MSVC lets the inherited QObject::event hide a template parameter of that name (#6914).
+template<SourceTreeModel::Event kind> void SourceTreeModel::SceneSignal(void *data, calldata_t *cd)
 {
 	auto *context = static_cast<SceneConnections *>(data);
 	auto *model = context->model;
 	OBSScene scene = context->scene;
 	OBSSceneItem item = nullptr;
-	if constexpr (event != Event::SceneRemoved) {
+	if constexpr (kind != Event::SceneRemoved) {
 		item = static_cast<obs_sceneitem_t *>(calldata_ptr(cd, "item"));
 	}
 	bool value = false;
-	if constexpr (event == Event::Visible) {
+	if constexpr (kind == Event::Visible) {
 		value = calldata_bool(cd, "visible");
 	}
-	if constexpr (event == Event::Locked) {
+	if constexpr (kind == Event::Locked) {
 		value = calldata_bool(cd, "locked");
 	}
 
 	// OBS may signal from another thread. Keep the payload alive and resolve
 	// the current row only on the model thread, after any moves or resets.
-	QMetaObject::invokeMethod(model, [model, scene, item, value] { model->Deliver(event, scene, item, value); });
+	QMetaObject::invokeMethod(model, [model, scene, item, value] { model->Deliver(kind, scene, item, value); });
 }
 
 void SourceTreeModel::Deliver(Event event, OBSScene scene, OBSSceneItem item, bool value)
