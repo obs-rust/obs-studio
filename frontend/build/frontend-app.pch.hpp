@@ -18,9 +18,18 @@
 
 #include <QDir>
 #include <QDirIterator>
+#include <QEvent>
 #include <QFile>
 #include <QFileSystemWatcher>
 #include <QMetaEnum>
 #include <QRandomGenerator>
+#include <QRegularExpression>
 #include <QSet>
 #include <QTimer>
+#include <QWidget>
+
+#include <cctype>
+#include <cmath>
+#include <cstring>
+#include <string_view>
+#include <system_error>

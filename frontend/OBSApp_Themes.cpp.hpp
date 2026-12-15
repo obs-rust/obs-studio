@@ -26,30 +26,176 @@ struct CFParser {
 	cf_parser *operator->() { return &cfp; }
 };
 
+struct ThemeScanState {
+	bool inBlockComment = false;
+	bool inLineComment = false;
+	bool inSingleQuote = false;
+	bool inDoubleQuote = false;
+};
+
+static bool AdvanceActiveQuoteOrComment(const char *buf, qsizetype n, qsizetype &i, ThemeScanState &st)
+{
+	const char ch = buf[i];
+	if (st.inLineComment) {
+		st.inLineComment = (ch != '\n');
+		return true;
+	}
+	if (st.inBlockComment) {
+		if (ch == '*' && i + 1 < n && buf[i + 1] == '/') {
+			st.inBlockComment = false;
+			++i;
+		}
+		return true;
+	}
+	if (st.inSingleQuote || st.inDoubleQuote) {
+		const char quote = st.inSingleQuote ? '\'' : '"';
+		if (ch == '\\') {
+			++i;
+		} else if (ch == quote) {
+			st.inSingleQuote = false;
+			st.inDoubleQuote = false;
+		}
+		return true;
+	}
+	return false;
+}
+
+static bool TryEnterQuoteOrComment(const char *buf, qsizetype n, qsizetype &i, ThemeScanState &st)
+{
+	const char ch = buf[i];
+	if (ch == '/' && i + 1 < n) {
+		if (buf[i + 1] == '*') {
+			st.inBlockComment = true;
+			++i;
+			return true;
+		}
+		if (buf[i + 1] == '/') {
+			st.inLineComment = true;
+			++i;
+			return true;
+		}
+	}
+	if (ch == '\'' || ch == '"') {
+		st.inSingleQuote = (ch == '\'');
+		st.inDoubleQuote = (ch == '"');
+		return true;
+	}
+	return false;
+}
+
+static bool MatchesThemeMarkerAt(const char *buf, qsizetype n, qsizetype i, std::string_view marker)
+{
+	const qsizetype mLen = static_cast<qsizetype>(marker.size());
+	if (i + mLen > n || buf[i] != marker[0]) {
+		return false;
+	}
+	if (std::memcmp(buf + i, marker.data(), marker.size()) != 0) {
+		return false;
+	}
+	if (i + mLen == n) {
+		return true;
+	}
+	const unsigned char next = static_cast<unsigned char>(buf[i + mLen]);
+	return !std::isalnum(next) && next != '_';
+}
+
+struct ThemeBlockScan {
+	bool foundMarker = false;
+	bool seekingOpen = false;
+	int braceDepth = 0;
+};
+
+static bool StepThemeBlockScan(const char *buf, qsizetype n, qsizetype &i, std::string_view marker,
+			       ThemeBlockScan &scan)
+{
+	if (!scan.foundMarker) {
+		if (MatchesThemeMarkerAt(buf, n, i, marker)) {
+			scan.foundMarker = true;
+			scan.seekingOpen = true;
+			i += static_cast<qsizetype>(marker.size()) - 1;
+		}
+		return false;
+	}
+	if (scan.seekingOpen) {
+		if (buf[i] == '{') {
+			scan.seekingOpen = false;
+			scan.braceDepth = 1;
+		}
+		return false;
+	}
+	if (buf[i] == '{') {
+		++scan.braceDepth;
+	} else if (buf[i] == '}' && --scan.braceDepth == 0) {
+		return true;
+	}
+	return false;
+}
+
+/* Locate the byte offset just past the closing '}' of a top-level
+ * `@OBSTheme* { ... }` block, ignoring comments and quoted strings. */
+static qsizetype FindThemeBlockEnd(const QByteArray &data, std::string_view marker, bool &foundMarker)
+{
+	foundMarker = false;
+	if (marker.empty()) {
+		return -1;
+	}
+
+	const char *buf = data.constData();
+	const qsizetype n = data.size();
+	ThemeScanState st;
+	ThemeBlockScan scan;
+
+	for (qsizetype i = 0; i < n; ++i) {
+		if (AdvanceActiveQuoteOrComment(buf, n, i, st) || TryEnterQuoteOrComment(buf, n, i, st)) {
+			continue;
+		}
+		if (StepThemeBlockScan(buf, n, i, marker, scan)) {
+			foundMarker = true;
+			return i + 1;
+		}
+	}
+
+	foundMarker = scan.foundMarker;
+	return -1;
+}
+
 /* Return the prefix of a theme file through the closing '}' of its
  * `@OBSThemeMeta { ... }` block so startup metadata scanning skips lexing
  * the remaining 50-100 KB of QSS rules (#6577). */
 static QByteArray SliceThemeMetaBlock(const QByteArray &data)
 {
-	const qsizetype metaIdx = data.indexOf("@OBSThemeMeta");
-	if (metaIdx < 0) {
-		return data;
+	bool found = false;
+	const qsizetype end = FindThemeBlockEnd(data, "@OBSThemeMeta", found);
+	return end >= 0 ? data.left(end) : data;
+}
+
+/* Return the prefix through the closing '}' of `@OBSThemeVars { ... }`, or an
+ * empty array when the file defines no `@OBSThemeVars` block, so variable
+ * parsing never lexes the trailing 50-100 KB of QSS rules (#6891). */
+static QByteArray SliceThemeVarsBlock(const QByteArray &data)
+{
+	bool found = false;
+	const qsizetype end = FindThemeBlockEnd(data, "@OBSThemeVars", found);
+	if (!found) {
+		return {};
 	}
-	const qsizetype openBrace = data.indexOf('{', metaIdx);
-	if (openBrace < 0) {
-		return data;
-	}
-	bool inString = false;
-	for (qsizetype i = openBrace + 1; i < data.size(); ++i) {
-		const char ch = data.at(i);
-		if (ch == '\\' && inString) {
-			++i;
-			continue;
+	return end >= 0 ? data.left(end) : data;
+}
+
+static QByteArray ReadThemeMetaPrefix(QFile &themeFile)
+{
+	QByteArray data;
+	constexpr qint64 kChunkSize = 2048;
+	while (!themeFile.atEnd()) {
+		const QByteArray chunk = themeFile.read(kChunkSize);
+		if (chunk.isEmpty()) {
+			break;
 		}
-		if (ch == '"') {
-			inString = !inString;
-		} else if (ch == '}' && !inString) {
-			return data.left(i + 1);
+		data.append(chunk);
+		bool found = false;
+		const qsizetype end = FindThemeBlockEnd(data, "@OBSThemeMeta", found);
+		if (end >= 0) {
+			return data.left(end);
 		}
 	}
 	return data;
@@ -63,8 +209,7 @@ static optional<OBSTheme> ParseThemeMeta(const QString &path)
 	}
 
 	OBSTheme meta;
-	const QByteArray data = themeFile.readAll();
-	const QByteArray metaSlice = SliceThemeMetaBlock(data);
+	const QByteArray metaSlice = ReadThemeMetaPrefix(themeFile);
 	CFParser cfp;
 	int ret;
 
@@ -302,14 +447,19 @@ static bool ParseMath(CFParser &cfp, QStringList &values, vector<OBSThemeVariabl
 	return !values.isEmpty();
 }
 
-static vector<OBSThemeVariable> ParseThemeVariables(const char *themeData)
+static vector<OBSThemeVariable> ParseThemeVariables(const QByteArray &themeData)
 {
 	CFParser cfp;
 	int ret;
 
 	std::vector<OBSThemeVariable> vars;
 
-	if (!cf_parser_parse(cfp, themeData, nullptr)) {
+	const QByteArray varsSlice = SliceThemeVarsBlock(themeData);
+	if (varsSlice.isEmpty()) {
+		return vars;
+	}
+
+	if (!cf_parser_parse(cfp, varsSlice.constData(), nullptr)) {
 		return vars;
 	}
 
@@ -465,98 +615,103 @@ static vector<OBSThemeVariable> ParseThemeVariables(const char *themeData)
 	return vars;
 }
 
-void OBSApp::FindThemes()
+static void ScanThemeDirectory(const std::string &themeDir, const QStringList &filters,
+			       QHash<QString, OBSTheme> &discovered)
 {
-
-	QStringList filters;
-	filters << "*.obt" // OBS Base Theme
-		<< "*.ovt" // OBS Variant Theme
-		<< "*.oha" // OBS High-contrast Adjustment layer
-		;
-
-	{
-		string themeDir;
-		GetDataFilePath("themes/", themeDir);
-		QDirIterator it(QString::fromStdString(themeDir), filters, QDir::Files);
-		while (it.hasNext()) {
-			auto theme = ParseThemeMeta(it.next());
-			if (theme && !themes.contains(theme->id)) {
-				themes[theme->id] = std::move(*theme);
-			}
+	if (themeDir.empty()) {
+		return;
+	}
+	QDirIterator it(QString::fromStdString(themeDir), filters, QDir::Files);
+	while (it.hasNext()) {
+		auto theme = ParseThemeMeta(it.next());
+		if (theme && !discovered.contains(theme->id)) {
+			discovered[theme->id] = std::move(*theme);
 		}
 	}
+}
 
-	{
-		const std::string themeDir = App()->userConfigLocation.u8string() + "/" OBS_CONFIG_DIRECTORY "/themes";
-
-		QDirIterator it(QString::fromStdString(themeDir), filters, QDir::Files);
-
-		while (it.hasNext()) {
-			auto theme = ParseThemeMeta(it.next());
-			if (theme && !themes.contains(theme->id)) {
-				themes[theme->id] = std::move(*theme);
-			}
-		}
+static bool ValidateThemeAncestorLink(const OBSTheme &theme, const OBSTheme &parent)
+{
+	if (theme.isBaseTheme && !parent.isBaseTheme) {
+		blog(LOG_ERROR, R"(Ancestor "%s" of base theme "%s" is not a base theme!)", QT_TO_UTF8(parent.id),
+		     QT_TO_UTF8(theme.id));
+		return false;
 	}
+	if (parent.id == theme.id || theme.dependencies.contains(parent.id)) {
+		blog(LOG_ERROR, R"(Dependency chain of "%s" ("%s") contains recursion!)", QT_TO_UTF8(theme.id),
+		     QT_TO_UTF8(parent.id));
+		return false;
+	}
+	if (parent.extends.isEmpty() && !parent.isBaseTheme) {
+		blog(LOG_ERROR, R"(Final ancestor of "%s" ("%s") is not a base theme!)", QT_TO_UTF8(theme.id),
+		     QT_TO_UTF8(parent.id));
+		return false;
+	}
+	return true;
+}
+
+static bool ResolveThemeAncestors(OBSTheme &theme, const QHash<QString, OBSTheme> &discovered)
+{
+	if (theme.extends.isEmpty()) {
+		if (!theme.isBaseTheme) {
+			blog(LOG_ERROR, R"(Theme "%s" is not base, but does not specify parent!)",
+			     QT_TO_UTF8(theme.id));
+			return false;
+		}
+		return true;
+	}
+
+	QString parentId = theme.extends;
+	while (!parentId.isEmpty()) {
+		const auto parentIt = discovered.constFind(parentId);
+		if (parentIt == discovered.cend()) {
+			blog(LOG_ERROR, R"(Theme "%s" is missing ancestor "%s"!)", QT_TO_UTF8(theme.id),
+			     QT_TO_UTF8(parentId));
+			return false;
+		}
+
+		const OBSTheme &parent = parentIt.value();
+		if (!ValidateThemeAncestorLink(theme, parent)) {
+			return false;
+		}
+
+		/* Mark this theme as a variant of first parent that is a base theme. */
+		if (!theme.isBaseTheme && parent.isBaseTheme && theme.parent.isEmpty()) {
+			theme.parent = parent.id;
+		}
+
+		theme.dependencies.push_front(parent.id);
+		parentId = parent.extends;
+	}
+
+	return true;
+}
+
+static QHash<QString, OBSTheme> DiscoverThemes(const std::string &installThemeDir, const std::string &userThemeDir)
+{
+	QHash<QString, OBSTheme> discovered;
+	const QStringList filters = {
+		QStringLiteral("*.obt"), // OBS Base Theme
+		QStringLiteral("*.ovt"), // OBS Variant Theme
+		QStringLiteral("*.oha"), // OBS High-contrast Adjustment layer
+	};
+
+	ScanThemeDirectory(installThemeDir, filters, discovered);
+	ScanThemeDirectory(userThemeDir, filters, discovered);
 
 	/* Build dependency tree for all themes, removing ones that have items missing. */
 	QSet<QString> invalid;
-
-	for (OBSTheme &theme : themes) {
-		if (theme.extends.isEmpty()) {
-			if (!theme.isBaseTheme) {
-				blog(LOG_ERROR, R"(Theme "%s" is not base, but does not specify parent!)",
-				     QT_TO_UTF8(theme.id));
-				invalid.insert(theme.id);
-			}
-
-			continue;
-		}
-
-		QString parentId = theme.extends;
-		while (!parentId.isEmpty()) {
-			OBSTheme *parent = GetTheme(parentId);
-			if (!parent) {
-				blog(LOG_ERROR, R"(Theme "%s" is missing ancestor "%s"!)", QT_TO_UTF8(theme.id),
-				     QT_TO_UTF8(parentId));
-				invalid.insert(theme.id);
-				break;
-			}
-
-			if (theme.isBaseTheme && !parent->isBaseTheme) {
-				blog(LOG_ERROR, R"(Ancestor "%s" of base theme "%s" is not a base theme!)",
-				     QT_TO_UTF8(parent->id), QT_TO_UTF8(theme.id));
-				invalid.insert(theme.id);
-				break;
-			}
-
-			if (parent->id == theme.id || theme.dependencies.contains(parent->id)) {
-				blog(LOG_ERROR, R"(Dependency chain of "%s" ("%s") contains recursion!)",
-				     QT_TO_UTF8(theme.id), QT_TO_UTF8(parent->id));
-				invalid.insert(theme.id);
-				break;
-			}
-
-			/* Mark this theme as a variant of first parent that is a base theme. */
-			if (!theme.isBaseTheme && parent->isBaseTheme && theme.parent.isEmpty()) {
-				theme.parent = parent->id;
-			}
-
-			theme.dependencies.push_front(parent->id);
-			parentId = parent->extends;
-
-			if (parentId.isEmpty() && !parent->isBaseTheme) {
-				blog(LOG_ERROR, R"(Final ancestor of "%s" ("%s") is not a base theme!)",
-				     QT_TO_UTF8(theme.id), QT_TO_UTF8(parent->id));
-				invalid.insert(theme.id);
-				break;
-			}
+	for (auto it = discovered.begin(); it != discovered.end(); ++it) {
+		if (!ResolveThemeAncestors(it.value(), discovered)) {
+			invalid.insert(it.value().id);
 		}
 	}
 
-	for (const QString &name : invalid) {
-		themes.remove(name);
+	for (const QString &name : std::as_const(invalid)) {
+		discovered.remove(name);
 	}
+
+	return discovered;
 }
 
 static bool ResolveVariable(const QHash<QString, OBSThemeVariable> &vars, OBSThemeVariable &var)
@@ -827,6 +982,90 @@ static QString PrepareQSS(const QHash<QString, OBSThemeVariable> &vars, const QS
 	return out;
 }
 
+static QStringList ParseFontFamilies(const QString &value)
+{
+	QStringList families;
+	const QStringList parts = value.split(',');
+	for (const QString &part : parts) {
+		QString name = part.trimmed();
+		const bool quoted = name.size() >= 2 && (name.front() == '\'' || name.front() == '"') &&
+				    name.back() == name.front();
+		if (quoted) {
+			name = name.sliced(1, name.size() - 2);
+		}
+		if (!name.isEmpty()) {
+			families << name;
+		}
+	}
+	return families;
+}
+
+static void ApplyFontSize(QFont &font, double value, const QString &unit)
+{
+	if (value <= 0.0) {
+		return;
+	}
+	if (unit == QStringLiteral("px")) {
+		font.setPixelSize(static_cast<int>(std::lround(value)));
+	} else {
+		font.setPointSizeF(value);
+	}
+}
+
+/* Takes font-family and font-size out of one rule body and applies them to
+ * font. Returns true if it took either. */
+static bool TakeFontDeclarations(QString &body, QFont &font)
+{
+	static const QRegularExpression family(QStringLiteral(R"(\s*font-family\s*:\s*([^;]+);)"));
+	static const QRegularExpression size(QStringLiteral(R"(\s*font-size\s*:\s*([0-9]*\.?[0-9]+)\s*(pt|px)\s*;)"));
+
+	bool took = false;
+	const QRegularExpressionMatch familyMatch = family.match(body);
+	if (familyMatch.hasMatch()) {
+		const QStringList families = ParseFontFamilies(familyMatch.captured(1));
+		if (!families.isEmpty()) {
+			/* Clear any platform styleName (e.g. "Medium"/"Book" from
+			 * qt6ct/GTK3/KDE) so Fontconfig matches the theme family cleanly. */
+			font.setStyleName(QString());
+			font.setFamilies(families);
+		}
+		body.remove(familyMatch.capturedStart(0), familyMatch.capturedLength(0));
+		took = true;
+	}
+
+	const QRegularExpressionMatch sizeMatch = size.match(body);
+	if (sizeMatch.hasMatch()) {
+		ApplyFontSize(font, sizeMatch.captured(1).toDouble(), sizeMatch.captured(2));
+		body.remove(sizeMatch.capturedStart(0), sizeMatch.capturedLength(0));
+		took = true;
+	}
+	return took;
+}
+
+/* A font on the bare QWidget rule forces Qt's QStyleSheetStyle to detach the
+ * QFont and emit a synchronous FontChange storm for every polished widget
+ * (costing 300-700 ms on Windows during main-window setup). Hoist that base
+ * font to QApplication::setFont(), paired with OBSProxyStyle::polish(qApp) and
+ * OBSApp::notify() guards so per-class platform-theme overrides and async
+ * qt6ct/KDE font updates never override it (#6080, #6891). */
+static bool HoistBaseFont(QString &stylesheet, QFont &font)
+{
+	static const QRegularExpression rule(QStringLiteral(R"((?:^|(?<=[}/]))\s*QWidget\s*\{([^{}]*)\})"));
+
+	bool hoisted = false;
+	qsizetype from = 0;
+	QRegularExpressionMatch match = rule.match(stylesheet, from);
+	while (match.hasMatch()) {
+		QString body = match.captured(1);
+		hoisted = TakeFontDeclarations(body, font) || hoisted;
+		stylesheet.replace(match.capturedStart(1), match.capturedLength(1), body);
+		from = match.capturedStart(1) + body.size() + 1;
+		match = rule.match(stylesheet, from);
+	}
+
+	return hoisted;
+}
+
 template<typename T> static void FillEnumMap(QHash<QString, T> &map)
 {
 	QMetaEnum meta = QMetaEnum::fromType<T>();
@@ -916,6 +1155,211 @@ static double getPaddingForDensityId(int id)
 	return paddingValue;
 }
 
+static const map<string, string> themeMigrations = {
+	{"Yami", DEFAULT_THEME},
+	{"Grey", "com.obsproject.Yami.Grey"},
+	{"Rachni", "com.obsproject.Yami.Rachni"},
+	{"Light", "com.obsproject.Yami.Light"},
+	{"Dark", "com.obsproject.Yami.Classic"},
+	{"Acri", "com.obsproject.Yami.Acri"},
+	{"System", "com.obsproject.System"},
+};
+
+struct PreparedThemeData {
+	QString themeId;
+	int64_t fontScale = 0;
+	int density = 0;
+	bool highContrast = false;
+	QStringList filenames;
+	QHash<QString, OBSThemeVariable> vars;
+	QString stylesheet;
+	bool usesFontScale = false;
+	bool usesDensity = false;
+};
+
+struct OBSApp::PrefetchedThemes {
+	QHash<QString, OBSTheme> themes;
+	std::optional<PreparedThemeData> prepared;
+};
+
+static QStringList BuildThemeLoadOrder(const QHash<QString, OBSTheme> &themes, const OBSTheme &theme, bool highContrast)
+{
+	QStringList themeIds(theme.dependencies);
+	themeIds << theme.id;
+
+	if (!highContrast) {
+		return themeIds;
+	}
+
+	for (const OBSTheme &candidate : themes) {
+		if (candidate.isHighContrast && candidate.parent == theme.id) {
+			themeIds << candidate.id;
+			break;
+		}
+	}
+
+	return themeIds;
+}
+
+static void DetectAppearanceVarUsage(const QHash<QString, OBSThemeVariable> &vars, bool &usesFontScale,
+				     bool &usesDensity)
+{
+	for (const OBSThemeVariable &var : vars) {
+		if (var.type == OBSThemeVariable::Alias) {
+			const QString target = var.value.toString();
+			usesFontScale = usesFontScale || target == QStringLiteral("obsFontScale");
+			usesDensity = usesDensity || target == QStringLiteral("obsPadding");
+		} else if (var.type == OBSThemeVariable::Calc || var.type == OBSThemeVariable::Max ||
+			   var.type == OBSThemeVariable::Min) {
+			const QStringList tokens = var.value.toStringList();
+			usesFontScale = usesFontScale || tokens.contains(QStringLiteral("obsFontScale"));
+			usesDensity = usesDensity || tokens.contains(QStringLiteral("obsPadding"));
+		}
+	}
+}
+
+static std::optional<PreparedThemeData> PrepareThemeData(const QHash<QString, OBSTheme> &themes, const OBSTheme &theme,
+							 int64_t fontScaleValue, int density, bool highContrast)
+{
+	PreparedThemeData result;
+	result.themeId = theme.id;
+	result.fontScale = fontScaleValue;
+	result.density = density;
+	result.highContrast = highContrast;
+
+	/* Inject Appearance settings into theme vars */
+	OBSThemeVariable fontScale;
+	fontScale.name = "obsFontScale";
+	fontScale.type = OBSThemeVariable::Number;
+	fontScale.value = QVariant::fromValue(fontScaleValue);
+
+	OBSThemeVariable padding;
+	padding.name = "obsPadding";
+	padding.type = OBSThemeVariable::Number;
+	padding.value = QVariant::fromValue(getPaddingForDensityId(density));
+
+	result.vars[fontScale.name] = std::move(fontScale);
+	result.vars[padding.name] = std::move(padding);
+
+	QStringList contents;
+	const QStringList themeIds = BuildThemeLoadOrder(themes, theme, highContrast);
+	for (const QString &themeId : themeIds) {
+		const auto it = themes.constFind(themeId);
+		if (it == themes.cend()) {
+			return std::nullopt;
+		}
+		QFile file(it.value().location);
+		result.filenames << file.fileName();
+
+		if (!file.open(QIODeviceBase::ReadOnly)) {
+			return std::nullopt;
+		}
+		const QByteArray content = file.readAll();
+		for (OBSThemeVariable &var : ParseThemeVariables(content)) {
+			result.vars[var.name] = std::move(var);
+		}
+		contents.emplaceBack(QString::fromUtf8(content));
+	}
+
+	DetectAppearanceVarUsage(result.vars, result.usesFontScale, result.usesDensity);
+	result.stylesheet = PrepareQSS(result.vars, contents);
+	return result;
+}
+
+static std::optional<std::string> LookupMigratedThemeId(config_t *userConfig)
+{
+	if (!config_has_user_value(userConfig, "General", "CurrentTheme3") ||
+	    config_has_user_value(userConfig, "Appearance", "Theme")) {
+		return std::nullopt;
+	}
+	const char *old = config_get_string(userConfig, "General", "CurrentTheme3");
+	if (!old) {
+		return std::nullopt;
+	}
+	const auto it = themeMigrations.find(old);
+	if (it == themeMigrations.end()) {
+		return std::nullopt;
+	}
+	return it->second;
+}
+
+void OBSApp::PrefetchThemes()
+{
+	string installThemeDir;
+	GetDataFilePath("themes/", installThemeDir);
+	const string userThemeDir = userConfigLocation.u8string() + "/" OBS_CONFIG_DIRECTORY "/themes";
+
+	QString configuredTheme = config_get_string(userConfig, "Appearance", "Theme");
+	if (const auto migrated = LookupMigratedThemeId(userConfig)) {
+		configuredTheme = QString::fromStdString(*migrated);
+	}
+	const QString fallbackTheme = GetPlatformFallbackTheme(DEFAULT_THEME);
+	const int64_t fontScale = config_get_int(userConfig, "Appearance", "FontScale");
+	const int density = static_cast<int>(config_get_int(userConfig, "Appearance", "Density"));
+	const bool highContrast = HighContrastEnabled();
+
+	try {
+		themePrefetchFuture = std::async(std::launch::async, [installThemeDir = std::move(installThemeDir),
+								      userThemeDir, configuredTheme, fallbackTheme,
+								      fontScale, density, highContrast]() {
+			auto out = std::make_shared<PrefetchedThemes>();
+			out->themes = DiscoverThemes(installThemeDir, userThemeDir);
+
+			QString targetId = configuredTheme;
+			if (targetId.isEmpty() || !out->themes.contains(targetId)) {
+				targetId = fallbackTheme;
+			}
+			const auto it = out->themes.constFind(targetId);
+			if (it != out->themes.cend()) {
+				out->prepared =
+					PrepareThemeData(out->themes, it.value(), fontScale, density, highContrast);
+			}
+			return out;
+		});
+	} catch (const std::system_error &err) {
+		blog(LOG_WARNING, "Theme prefetch thread could not start (%s); falling back to synchronous discovery",
+		     err.what());
+	}
+}
+
+void OBSApp::FindThemes()
+{
+	if (themePrefetchFuture.valid()) {
+		prefetchedThemes = themePrefetchFuture.get();
+		if (prefetchedThemes) {
+			themes = std::move(prefetchedThemes->themes);
+			return;
+		}
+	}
+
+	string installThemeDir;
+	GetDataFilePath("themes/", installThemeDir);
+	const string userThemeDir = userConfigLocation.u8string() + "/" OBS_CONFIG_DIRECTORY "/themes";
+	themes = DiscoverThemes(installThemeDir, userThemeDir);
+}
+
+void OBSApp::PropagateHoistedBaseFont(bool clearCachedSheetFont)
+{
+	QEvent fontChange(QEvent::ApplicationFontChange);
+	const QWidgetList rawWidgets = QApplication::allWidgets();
+	QList<QPointer<QWidget>> widgets;
+	widgets.reserve(rawWidgets.size());
+	for (QWidget *w : rawWidgets) {
+		widgets.emplace_back(w);
+	}
+	for (const QPointer<QWidget> &w : std::as_const(widgets)) {
+		if (!w) {
+			continue;
+		}
+		if (clearCachedSheetFont && w->property("_q_styleSheetWidgetFont").isValid()) {
+			w->setProperty("_q_styleSheetWidgetFont", QVariant());
+		}
+		if (w) {
+			QCoreApplication::sendEvent(w.data(), &fontChange);
+		}
+	}
+}
+
 OBSTheme *OBSApp::GetTheme(const QString &name)
 {
 	if (!themes.contains(name)) {
@@ -932,105 +1376,62 @@ bool OBSApp::SetTheme(const QString &name)
 		return false;
 	}
 
+	const int64_t fontScaleValue = config_get_int(App()->GetUserConfig(), "Appearance", "FontScale");
+	const int density = static_cast<int>(config_get_int(App()->GetUserConfig(), "Appearance", "Density"));
+	const bool highContrast = HighContrastEnabled();
+
+	std::optional<PreparedThemeData> prepared;
+	if (prefetchedThemes && prefetchedThemes->prepared && prefetchedThemes->prepared->themeId == theme->id &&
+	    prefetchedThemes->prepared->fontScale == fontScaleValue && prefetchedThemes->prepared->density == density &&
+	    prefetchedThemes->prepared->highContrast == highContrast) {
+		prepared = std::move(prefetchedThemes->prepared);
+	}
+	prefetchedThemes.reset();
+
+	if (!prepared) {
+		prepared = PrepareThemeData(themes, *theme, fontScaleValue, density, highContrast);
+		if (!prepared) {
+			return false;
+		}
+	}
+
 	if (themeWatcher && themeWatcher->files().size() > 0) {
 		themeWatcher->blockSignals(true);
 		themeWatcher->removePaths(themeWatcher->files());
 	}
 
-	setStyleSheet("");
-	currentTheme = theme;
+	QFont baseFont(defaultFont);
+	const bool hoisted = HoistBaseFont(prepared->stylesheet, baseFont);
+	const QPalette palette = PreparePalette(prepared->vars, defaultPalette);
 
-	QStringList contents;
-	QHash<QString, OBSThemeVariable> vars;
-	/* Build list of themes to load (in order) */
-	QStringList themeIds(theme->dependencies);
-	themeIds << theme->id;
+	{
+		struct ReentryGuard {
+			bool &flag;
+			explicit ReentryGuard(bool &f) : flag(f) { flag = true; }
+			~ReentryGuard() { flag = false; }
+		} guard(applyingHoistedFont);
 
-	/* Inject Appearance settings into theme vars */
-	OBSThemeVariable fontScale;
-	fontScale.name = "obsFontScale";
-	fontScale.type = OBSThemeVariable::Number;
-	fontScale.value = QVariant::fromValue(config_get_int(App()->GetUserConfig(), "Appearance", "FontScale"));
-
-	const int density = static_cast<int>(config_get_int(App()->GetUserConfig(), "Appearance", "Density"));
-
-	OBSThemeVariable padding;
-	padding.name = "obsPadding";
-	padding.type = OBSThemeVariable::Number;
-	padding.value = QVariant::fromValue(getPaddingForDensityId(density));
-
-	vars[fontScale.name] = std::move(fontScale);
-	vars[padding.name] = std::move(padding);
-
-	/* Find and add high contrast adjustment layer if available */
-	if (HighContrastEnabled()) {
-		for (const OBSTheme &theme_ : themes) {
-			if (!theme_.isHighContrast) {
-				continue;
-			}
-			if (theme_.parent != theme->id) {
-				continue;
-			}
-			themeIds << theme_.id;
-			break;
+		if (hoisted) {
+			hoistedBaseFont = baseFont;
+		} else {
+			hoistedBaseFont.reset();
 		}
+		if (themeProxyStyle) {
+			themeProxyStyle->setHoistedBaseFont(hoistedBaseFont);
+		}
+
+		if (!styleSheet().isEmpty()) {
+			setStyleSheet("");
+		}
+		currentTheme = theme;
+		currentTheme->usesFontScale = prepared->usesFontScale;
+		currentTheme->usesDensity = prepared->usesDensity;
+
+		setFont(baseFont);
+		PropagateHoistedBaseFont(true);
+		setPalette(palette);
+		setStyleSheet(prepared->stylesheet);
 	}
-
-	QStringList filenames;
-	for (const QString &themeId : themeIds) {
-		OBSTheme *cur = GetTheme(themeId);
-
-		QFile file(cur->location);
-		filenames << file.fileName();
-
-		if (!file.open(QIODeviceBase::ReadOnly)) {
-			return false;
-		}
-		const QByteArray content = file.readAll();
-
-		for (OBSThemeVariable &var : ParseThemeVariables(content.constData())) {
-			vars[var.name] = std::move(var);
-		}
-
-		contents.emplaceBack(content.constData());
-	}
-
-	/* Check if OBS appearance settings are used in the theme */
-	currentTheme->usesFontScale = false;
-	currentTheme->usesDensity = false;
-	for (const OBSThemeVariable &var : vars) {
-		switch (var.type) {
-		case OBSThemeVariable::Color:
-		case OBSThemeVariable::Size:
-		case OBSThemeVariable::Number:
-		case OBSThemeVariable::String:
-			continue;
-		case OBSThemeVariable::Alias:
-			if (var.value.toString() == "obsFontScale") {
-				currentTheme->usesFontScale = true;
-			}
-
-			if (var.value.toString() == "obsPadding") {
-				currentTheme->usesDensity = true;
-			}
-			break;
-		case OBSThemeVariable::Calc:
-		case OBSThemeVariable::Max:
-		case OBSThemeVariable::Min:
-			if (var.value.toStringList().contains("obsFontScale")) {
-				currentTheme->usesFontScale = true;
-			}
-			if (var.value.toStringList().contains("obsPadding")) {
-				currentTheme->usesDensity = true;
-			}
-			break;
-		}
-	}
-
-	const QString stylesheet = PrepareQSS(vars, contents);
-	const QPalette palette = PreparePalette(vars, defaultPalette);
-	setPalette(palette);
-	setStyleSheet(stylesheet);
 
 #ifdef _DEBUG
 	/* Write resulting QSS to file in config dir "themes" folder. */
@@ -1047,7 +1448,7 @@ bool OBSApp::SetTheme(const QString &name)
 
 	QFile debugFile(debugOut);
 	if (debugFile.open(QIODeviceBase::WriteOnly)) {
-		debugFile.write(stylesheet.toUtf8());
+		debugFile.write(prepared->stylesheet.toUtf8());
 		debugFile.flush();
 	}
 #endif
@@ -1057,7 +1458,7 @@ bool OBSApp::SetTheme(const QString &name)
 	emit StyleChanged();
 
 	if (themeWatcher) {
-		themeWatcher->addPaths(filenames);
+		themeWatcher->addPaths(prepared->filenames);
 		/* Give it 250 ms before re-enabling the watcher to prevent too
 		 * many reloads when edited with an auto-saving IDE. */
 		QTimer::singleShot(250, this, [&] { themeWatcher->blockSignals(false); });
@@ -1072,20 +1473,13 @@ void OBSApp::themeFileChanged(const QString &path)
 	SetTheme(currentTheme->id);
 }
 
-static map<string, string> themeMigrations = {
-	{"Yami", DEFAULT_THEME},
-	{"Grey", "com.obsproject.Yami.Grey"},
-	{"Rachni", "com.obsproject.Yami.Rachni"},
-	{"Light", "com.obsproject.Yami.Light"},
-	{"Dark", "com.obsproject.Yami.Classic"},
-	{"Acri", "com.obsproject.Yami.Acri"},
-	{"System", "com.obsproject.System"},
-};
-
 bool OBSApp::InitTheme()
 {
 	defaultPalette = palette();
-	setStyle(CreatePlatformThemeStyle());
+	defaultFont = font();
+	QStyle *platformStyle = CreatePlatformThemeStyle();
+	themeProxyStyle = qobject_cast<OBSProxyStyle *>(platformStyle);
+	setStyle(platformStyle);
 
 	/* Set search paths for custom 'theme:' URI prefix */
 	string searchDir;
@@ -1104,13 +1498,8 @@ bool OBSApp::InitTheme()
 	FindThemes();
 
 	/* Migrate old theme config key */
-	if (config_has_user_value(userConfig, "General", "CurrentTheme3") &&
-	    !config_has_user_value(userConfig, "Appearance", "Theme")) {
-		const char *old = config_get_string(userConfig, "General", "CurrentTheme3");
-
-		if (themeMigrations.count(old)) {
-			config_set_string(userConfig, "Appearance", "Theme", themeMigrations[old].c_str());
-		}
+	if (const auto migrated = LookupMigratedThemeId(userConfig)) {
+		config_set_string(userConfig, "Appearance", "Theme", migrated->c_str());
 	}
 
 	QString themeName = config_get_string(userConfig, "Appearance", "Theme");

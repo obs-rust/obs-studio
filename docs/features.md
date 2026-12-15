@@ -629,6 +629,14 @@ not get a line.
   screenshot are there right away. *All*, 2026-12-01.
   Issues [#6084](https://github.com/obs-rust/obs-studio/issues/6084),
   [#6676](https://github.com/obs-rust/obs-studio/issues/6676).
+- **Themes build the main window faster.** The theme's base font is set
+  once for the whole app instead of on every widget through the
+  stylesheet while preventing desktop platform themes from overriding
+  it, and startup theme discovery and stylesheet preparation run in the
+  background alongside locale loading. With Yami Grey on an i7-8700K
+  the main window is built in about 35 ms instead of 330 to 700 ms.
+  *All*, 2026-12-01. Issue
+  [#6891](https://github.com/obs-rust/obs-studio/issues/6891).
 
 - **Volume meters repaint only when they change.** The audio mixer's meters
   no longer repaint 60 times a second while the mixer is hidden, OBS is

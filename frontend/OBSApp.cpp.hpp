@@ -998,6 +998,9 @@ void OBSApp::InitCrashHandler()
 
 OBSApp::~OBSApp()
 {
+	if (themePrefetchFuture.valid()) {
+		themePrefetchFuture.wait();
+	}
 	if (libobs_initialized) {
 		applicationShutdown();
 	}
@@ -1106,6 +1109,7 @@ void OBSApp::AppInit()
 	if (!InitGlobalConfig()) {
 		throw "Failed to initialize global config";
 	}
+	PrefetchThemes();
 	if (!InitLocale()) {
 		throw "Failed to load locale";
 	}
@@ -1438,16 +1442,60 @@ QStyle *OBSApp::GetInvisibleCursorStyle()
 	return invisibleCursorStyle.get();
 }
 
+static bool MatchesHoistedFont(const QFont &actual, const QFont &expected)
+{
+	if (actual.families() != expected.families() || actual.styleName() != expected.styleName()) {
+		return false;
+	}
+	if (expected.pixelSize() > 0) {
+		return actual.pixelSize() == expected.pixelSize();
+	}
+	return std::fabs(actual.pointSizeF() - expected.pointSizeF()) < 0.01;
+}
+
+bool OBSApp::HandleHoistedFontChange(QObject *receiver)
+{
+	/* Platform themes such as qt6ct, hyprqt6engine and plasma-integration
+	 * apply queued QApplication::setFont() overrides asynchronously after
+	 * InitTheme(). Re-assert the hoisted theme base font immediately so
+	 * bare widgets never drift away from the theme font size (#6891). */
+	if (QThread::currentThread() != thread() || applyingHoistedFont || !hoistedBaseFont.has_value()) {
+		return false;
+	}
+
+	const QFont targetFont = *hoistedBaseFont;
+	const bool appChanged = !MatchesHoistedFont(QApplication::font(), targetFont);
+	const bool classChanged = receiver && receiver->isWidgetType() &&
+				  !MatchesHoistedFont(QApplication::font(static_cast<QWidget *>(receiver)), targetFont);
+	if (!appChanged && !classChanged) {
+		return false;
+	}
+
+	struct ReentryGuard {
+		bool &flag;
+		explicit ReentryGuard(bool &f) : flag(f) { flag = true; }
+		~ReentryGuard() { flag = false; }
+	} guard(applyingHoistedFont);
+
+	QApplication::setFont(targetFont);
+	PropagateHoistedBaseFont(false);
+	return true;
+}
+
 // Global handler to receive all QEvent::Show events so we can apply
 // display affinity on any newly created windows and dialogs without
 // caring where they are coming from (e.g. plugins).
 bool OBSApp::notify(QObject *receiver, QEvent *e)
 {
+	if (e->type() == QEvent::ApplicationFontChange && HandleHoistedFontChange(receiver)) {
+		return true;
+	}
+
 	QWidget *w;
 	QWindow *window;
 	int windowType;
 
-	if (!receiver->isWidgetType()) {
+	if (!receiver || !receiver->isWidgetType()) {
 		goto skip;
 	}
 

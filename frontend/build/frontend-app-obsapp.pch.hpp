@@ -42,6 +42,8 @@
 #endif
 
 #include <QSessionManager>
+#include <QThread>
 
 #include <chrono>
+#include <cmath>
 #include <sstream>

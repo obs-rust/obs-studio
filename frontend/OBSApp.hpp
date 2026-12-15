@@ -19,6 +19,7 @@
 
 #include <utility/AppIdentity.hpp>
 #include <utility/NativeEventFilter.hpp>
+#include <utility/OBSProxyStyle.hpp>
 #include <utility/OBSTheme.hpp>
 #include <utility/ThumbnailManager.hpp>
 #include <widgets/OBSMainWindow.hpp>
@@ -30,6 +31,7 @@
 
 #include <QAbstractNativeEventFilter>
 #include <QApplication>
+#include <QFont>
 #include <QHash>
 #include <QPalette>
 #include <QPointer>
@@ -38,6 +40,9 @@
 #include <array>
 #include <deque>
 #include <functional>
+#include <future>
+#include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -119,12 +124,23 @@ private:
 	inline void ResetHotkeyState(bool inFocus);
 
 	QPalette defaultPalette;
+	QFont defaultFont;
+	std::optional<QFont> hoistedBaseFont;
+	bool applyingHoistedFont = false;
+	QPointer<OBSProxyStyle> themeProxyStyle;
 	OBSTheme *currentTheme = nullptr;
 	QHash<QString, OBSTheme> themes;
 	QPointer<QFileSystemWatcher> themeWatcher;
 	std::unique_ptr<QStyle> invisibleCursorStyle;
 
+	struct PrefetchedThemes;
+	std::future<std::shared_ptr<PrefetchedThemes>> themePrefetchFuture;
+	std::shared_ptr<PrefetchedThemes> prefetchedThemes;
+
 	void FindThemes();
+	void PrefetchThemes();
+	bool HandleHoistedFontChange(QObject *receiver);
+	void PropagateHoistedBaseFont(bool clearCachedSheetFont);
 
 	bool notify(QObject *receiver, QEvent *e) override;
 

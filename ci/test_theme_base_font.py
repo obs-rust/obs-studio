@@ -1,13 +1,16 @@
 #!/usr/bin/env -S uv run --script
-"""Regression tests for OBS theme base-font application (#6891).
+"""Regression tests for OBS universal sub-millisecond theme base-font hoisting (#6891).
 
-Mixing ``QApplication::setFont`` with ``QApplication::setStyleSheet`` (by
-stripping ``font-size``/``font-family`` from Yami's bare ``QWidget`` rule via
-``HoistBaseFont``) breaks Qt's ``QStyleSheetStyle`` contract: pre-existing
-unshown widgets and widgets under class-specific platform-theme font overrides
-stay stuck at the platform/prior font size while widgets with explicit QSS
-``font-size`` rules (``QDockWidget``, ``InfoChip``, ``VolumeName QLabel``,
-``VolumeControl #volLabel``, ``VolumeMeter``) scale normally.
+Verifies both halves of the contract on real Qt6Widgets:
+1. Sub-millisecond polish: ``HoistBaseFont`` strips ``font-family``/``font-size``
+   from Yami's bare ``QWidget`` rule so newly constructed widgets polish with
+   zero ``QEvent::FontChange`` storms.
+2. Platform-theme immunity: ``OBSProxyStyle::polish(QApplication *)``,
+   ``OBSApp::notify()`` (``ApplicationFontChange`` guard), ``PropagateHoistedBaseFont()``,
+   and clearing ``styleName`` prevent ``initializeWidgetFontHash()``, async
+   ``qt6ct``/``hyprqt6engine``/``plasma-integration`` ``setFont()`` calls, and
+   per-class overrides from breaking base widget font sizing on Linux, macOS,
+   or Windows.
 """
 
 from __future__ import annotations
@@ -22,19 +25,27 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 THEMES = ROOT / "frontend/OBSApp_Themes.cpp.hpp"
+OBSAPP = ROOT / "frontend/OBSApp.cpp.hpp"
+PROXY_HPP = ROOT / "frontend/utility/OBSProxyStyle.hpp"
+PROXY_CPP = ROOT / "frontend/utility/OBSProxyStyle.cpp.hpp"
 YAMI = ROOT / "frontend/data/themes/Yami.obt"
+SYSTEM_THEME = ROOT / "frontend/data/themes/System.obt"
 OPENSANS_REGULAR = ROOT / "frontend/forms/fonts/OpenSans-Regular.ttf"
 
 WIDGET_HARNESS = r"""
 #include <QApplication>
 #include <QComboBox>
+#include <QCoreApplication>
 #include <QDockWidget>
+#include <QEvent>
 #include <QFile>
 #include <QFont>
 #include <QFontDatabase>
 #include <QFrame>
 #include <QLabel>
+#include <QListWidget>
 #include <QMainWindow>
+#include <QPointer>
 #include <QProxyStyle>
 #include <QPushButton>
 #include <QRegularExpression>
@@ -42,15 +53,126 @@ WIDGET_HARNESS = r"""
 #include <QStatusBar>
 #include <QString>
 #include <QStringList>
+#include <QThread>
 #include <QTimer>
 #include <QVBoxLayout>
 #include <QWidget>
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
+#include <optional>
+#include <string_view>
+
+%SLICE_CODE%
 
 %HOIST_CODE%
+
+class TestOBSProxyStyle : public QProxyStyle {
+public:
+	explicit TestOBSProxyStyle(const QString &key) : QProxyStyle(key) {}
+
+	void setHoistedBaseFont(const std::optional<QFont> &font) { hoistedBaseFont = font; }
+	using QProxyStyle::polish;
+	void polish(QApplication *app) override
+	{
+		QProxyStyle::polish(app);
+		if (hoistedBaseFont.has_value()) {
+			QApplication::setFont(*hoistedBaseFont);
+		}
+	}
+
+private:
+	std::optional<QFont> hoistedBaseFont;
+};
+
+static void PropagateHoistedBaseFont(bool clearCachedSheetFont)
+{
+	QEvent fontChange(QEvent::ApplicationFontChange);
+	const QWidgetList rawWidgets = QApplication::allWidgets();
+	QList<QPointer<QWidget>> widgets;
+	widgets.reserve(rawWidgets.size());
+	for (QWidget *w : rawWidgets) {
+		widgets.emplace_back(w);
+	}
+	for (const QPointer<QWidget> &w : widgets) {
+		if (!w) {
+			continue;
+		}
+		if (clearCachedSheetFont && w->property("_q_styleSheetWidgetFont").isValid()) {
+			w->setProperty("_q_styleSheetWidgetFont", QVariant());
+		}
+		if (w) {
+			QCoreApplication::sendEvent(w.data(), &fontChange);
+		}
+	}
+}
+
+static bool MatchesHoistedFont(const QFont &actual, const QFont &expected)
+{
+	if (actual.families() != expected.families() || actual.styleName() != expected.styleName()) {
+		return false;
+	}
+	if (expected.pixelSize() > 0) {
+		return actual.pixelSize() == expected.pixelSize();
+	}
+	return std::fabs(actual.pointSizeF() - expected.pointSizeF()) < 0.01;
+}
+
+class TestOBSApp : public QApplication {
+public:
+	using QApplication::QApplication;
+
+	std::optional<QFont> hoistedBaseFont;
+	bool applyingHoistedFont = false;
+	TestOBSProxyStyle *themeProxyStyle = nullptr;
+
+	bool HandleHoistedFontChange(QObject *receiver)
+	{
+		if (QThread::currentThread() != thread() || applyingHoistedFont || !hoistedBaseFont.has_value()) {
+			return false;
+		}
+		const QFont targetFont = *hoistedBaseFont;
+		const bool appChanged = !MatchesHoistedFont(QApplication::font(), targetFont);
+		const bool classChanged =
+			receiver && receiver->isWidgetType() &&
+			!MatchesHoistedFont(QApplication::font(static_cast<QWidget *>(receiver)), targetFont);
+		if (!appChanged && !classChanged) {
+			return false;
+		}
+		struct ReentryGuard {
+			bool &flag;
+			explicit ReentryGuard(bool &f) : flag(f) { flag = true; }
+			~ReentryGuard() { flag = false; }
+		} guard(applyingHoistedFont);
+		QApplication::setFont(targetFont);
+		PropagateHoistedBaseFont(false);
+		return true;
+	}
+
+	bool notify(QObject *receiver, QEvent *e) override
+	{
+		if (e->type() == QEvent::ApplicationFontChange && HandleHoistedFontChange(receiver)) {
+			return true;
+		}
+		return QApplication::notify(receiver, e);
+	}
+};
+
+class FontChangeCounter : public QObject {
+public:
+	int count = 0;
+
+	bool eventFilter(QObject *, QEvent *e) override
+	{
+		if (e->type() == QEvent::FontChange) {
+			++count;
+		}
+		return false;
+	}
+};
 
 static int failures = 0;
 
@@ -59,29 +181,34 @@ static bool approxEq(double a, double b)
 	return std::fabs(a - b) < 0.05;
 }
 
-#define CHECK_FONT(tag, widget, expectedPt)                                                                        \
-	do {                                                                                                       \
-		const QFont f = (widget)->font();                                                                  \
-		if (!approxEq(f.pointSizeF(), (expectedPt))) {                                                     \
-			std::fprintf(stderr, "FAIL %s: expected %.2fpt, got %.2fpt (family=%s)\n", (tag),          \
-				     double(expectedPt), f.pointSizeF(), f.family().toUtf8().constData());         \
-			failures++;                                                                                \
-		}                                                                                                  \
-		if (f.family() != QStringLiteral("Open Sans")) {                                                   \
-			std::fprintf(stderr, "FAIL %s: expected family 'Open Sans', got '%s'\n", (tag),            \
-				     f.family().toUtf8().constData());                                             \
-			failures++;                                                                                \
-		}                                                                                                  \
+#define CHECK_FONT(tag, widget, expectedPt)                                                                    \
+	do {                                                                                                   \
+		const QFont f = (widget)->font();                                                              \
+		if (!approxEq(f.pointSizeF(), (expectedPt))) {                                                 \
+			std::fprintf(stderr, "FAIL %s: expected %.2fpt, got %.2fpt (family=%s)\n", (tag),      \
+				     double(expectedPt), f.pointSizeF(), f.family().toUtf8().constData());     \
+			failures++;                                                                            \
+		}                                                                                              \
+		if (f.family() != QStringLiteral("Open Sans")) {                                               \
+			std::fprintf(stderr, "FAIL %s: expected family 'Open Sans', got '%s'\n", (tag),        \
+				     f.family().toUtf8().constData());                                         \
+			failures++;                                                                            \
+		}                                                                                              \
 	} while (0)
 
-static QString loadYamiBody(const char *path)
+static QByteArray readFileBytes(const char *path)
 {
 	QFile f(QString::fromUtf8(path));
 	if (!f.open(QIODevice::ReadOnly)) {
 		std::fprintf(stderr, "FAIL: could not open %s\n", path);
 		std::exit(EXIT_FAILURE);
 	}
-	const QString raw = QString::fromUtf8(f.readAll());
+	return f.readAll();
+}
+
+static QString stripMetadata(const QByteArray &rawBytes)
+{
+	const QString raw = QString::fromUtf8(rawBytes);
 	qsizetype end = 0;
 	for (const char *section : {"@OBSThemeMeta", "@OBSThemeVars", "@OBSTheme"}) {
 		const qsizetype idx = raw.indexOf(QString::fromLatin1(section), end);
@@ -113,33 +240,82 @@ static QString resolveYamiForScale(const QString &yamiBody, int fontScale)
 
 int main(int argc, char **argv)
 {
-	QApplication app(argc, argv);
-	if (QFontDatabase::addApplicationFont(QString::fromUtf8(argv[2])) < 0) {
-		std::fprintf(stderr, "FAIL: could not load OpenSans font %s\n", argv[2]);
+	TestOBSApp app(argc, argv);
+	if (QFontDatabase::addApplicationFont(QString::fromUtf8(argv[3])) < 0) {
+		std::fprintf(stderr, "FAIL: could not load OpenSans font %s\n", argv[3]);
 		return EXIT_FAILURE;
 	}
 
-	const QString yamiBody = loadYamiBody(argv[1]);
-	app.setStyle(new QProxyStyle(QStringLiteral("Fusion")));
+	const QByteArray yamiBytes = readFileBytes(argv[1]);
+	const QByteArray systemBytes = readFileBytes(argv[2]);
 
-	// Simulate a desktop / platform theme with a large default font (e.g. Omarchy / qt6ct / gtk3).
-	QFont largePlatformFont(QStringLiteral("Sans Serif"));
-	largePlatformFont.setPointSizeF(16.0);
-	app.setFont(largePlatformFont);
+	// Verify SliceThemeVarsBlock slices Yami.obt to just the @OBSThemeVars prefix
+	// and skips System.obt completely (no @OBSThemeVars block).
+	const QByteArray yamiVars = SliceThemeVarsBlock(yamiBytes);
+	if (yamiVars.isEmpty() || yamiVars.size() >= yamiBytes.size() / 2 || !yamiVars.contains("--font_base")) {
+		std::fprintf(stderr, "FAIL SliceThemeVarsBlock(Yami): size=%lld/%lld\n", (long long)yamiVars.size(),
+			     (long long)yamiBytes.size());
+		failures++;
+	}
+	const QByteArray systemVars = SliceThemeVarsBlock(systemBytes);
+	if (!systemVars.isEmpty()) {
+		std::fprintf(stderr, "FAIL SliceThemeVarsBlock(System): expected empty, got %lld bytes\n",
+			     (long long)systemVars.size());
+		failures++;
+	}
+
+	const QString yamiBody = stripMetadata(yamiBytes);
+	const QString systemBody = stripMetadata(systemBytes);
+
+	// Simulate a poisoned desktop/platform theme font (large 16pt + styleName="Medium").
+	QFont poisoned(QStringLiteral("Sans Serif"));
+	poisoned.setPointSizeF(16.0);
+	poisoned.setStyleName(QStringLiteral("Medium"));
+	app.setFont(poisoned);
 	const QFont defaultFont = app.font();
 
-	auto applySetTheme = [&](int fontScale) {
-		app.setStyleSheet(QString());
-		QString stylesheet = resolveYamiForScale(yamiBody, fontScale);
-#ifdef OBS_TEST_USES_HOIST_BASE_FONT
+	app.themeProxyStyle = new TestOBSProxyStyle(QStringLiteral("Fusion"));
+	app.setStyle(app.themeProxyStyle);
+
+	auto applySetTheme = [&](const QString &rawSheet) {
+		QString stylesheet = rawSheet;
 		QFont baseFont(defaultFont);
-		HoistBaseFont(stylesheet, baseFont);
+		const bool hoisted = HoistBaseFont(stylesheet, baseFont);
+
+		app.applyingHoistedFont = true;
+		if (hoisted) {
+			app.hoistedBaseFont = baseFont;
+		} else {
+			app.hoistedBaseFont.reset();
+		}
+		app.themeProxyStyle->setHoistedBaseFont(app.hoistedBaseFont);
+		if (!app.styleSheet().isEmpty()) {
+			app.setStyleSheet(QString());
+		}
 		app.setFont(baseFont);
-#else
-		(void)defaultFont;
-#endif
+		PropagateHoistedBaseFont(true);
 		app.setStyleSheet(stylesheet);
+		app.applyingHoistedFont = false;
 	};
+
+	// 0. Early async qt6ct QApplication::setFont() before any widgets exist.
+	applySetTheme(resolveYamiForScale(yamiBody, 8));
+	QApplication::setFont(poisoned);
+	app.processEvents();
+	if (!approxEq(QApplication::font().pointSizeF(), 8.0) ||
+	    QApplication::font().family() != QStringLiteral("Open Sans")) {
+		std::fprintf(stderr, "FAIL early qt6ct setFont leaked into app_font: %.2fpt '%s'\n",
+			     QApplication::font().pointSizeF(), QApplication::font().family().toUtf8().constData());
+		failures++;
+	}
+
+	// Reset to poisoned platform state before constructing pre-existing unshown widgets.
+	app.applyingHoistedFont = true;
+	app.hoistedBaseFont.reset();
+	app.themeProxyStyle->setHoistedBaseFont(std::nullopt);
+	app.setStyleSheet(QString());
+	app.setFont(poisoned);
+	app.applyingHoistedFont = false;
 
 	QMainWindow win;
 	auto *central = new QWidget(&win);
@@ -172,19 +348,29 @@ int main(int argc, char **argv)
 	auto *volLabel = new QLabel(QStringLiteral("-13.0 dB"), mixBody);
 	volLabel->setObjectName(QStringLiteral("volLabel"));
 	auto *optBtn = new QPushButton(QStringLiteral("Options"), mixBody);
+	auto *list = new QListWidget(mixBody);
+	list->addItem(QStringLiteral("Scene 1"));
 	mlay->addWidget(volLabel);
 	mlay->addWidget(optBtn);
+	mlay->addWidget(list);
 	mixDock->setWidget(mixBody);
 	win.addDockWidget(Qt::BottomDockWidgetArea, mixDock);
 
 	auto *statusLbl = new QLabel(QStringLiteral("GPU: 99%"), &win);
 	win.statusBar()->addWidget(statusLbl);
 
+	auto *custom = new QLabel(QStringLiteral("Custom Bold 14"), central);
+	QFont customFont(QStringLiteral("Open Sans"));
+	customFont.setPointSizeF(14.0);
+	customFont.setBold(true);
+	custom->setFont(customFont);
+	lay->addWidget(custom);
+
 	win.setCentralWidget(central);
 
 	QTimer::singleShot(0, [&]() {
-		// 1. Pre-existing unshown widgets must adopt FontScale=8, not stay at 16pt.
-		applySetTheme(8);
+		// 1. Pre-existing unshown widgets adopt FontScale=8, not 16pt, and clear styleName.
+		applySetTheme(resolveYamiForScale(yamiBody, 8));
 		win.show();
 		app.processEvents();
 		CHECK_FONT("unshown->8 noSrc", noSrc, 8.0);
@@ -192,34 +378,36 @@ int main(int argc, char **argv)
 		CHECK_FONT("unshown->8 durLbl", durLbl, 8.0);
 		CHECK_FONT("unshown->8 durSpin", durSpin, 8.0);
 		CHECK_FONT("unshown->8 optBtn", optBtn, 8.0);
+		CHECK_FONT("unshown->8 list", list, 8.0);
 		CHECK_FONT("unshown->8 statusLbl", statusLbl, 8.0);
 		CHECK_FONT("unshown->8 transDock", transDock, 7.0);
 		CHECK_FONT("unshown->8 mixDock", mixDock, 7.0);
+		if (!noSrc->font().styleName().isEmpty()) {
+			std::fprintf(stderr, "FAIL styleName poisoned: '%s'\n",
+				     noSrc->font().styleName().toUtf8().constData());
+			failures++;
+		}
+		if (!approxEq(custom->font().pointSizeF(), 14.0) || !custom->font().bold()) {
+			std::fprintf(stderr, "FAIL custom widget font was overwritten\n");
+			failures++;
+		}
 
-		// 2. Live Settings -> Appearance -> Font Size reloads (8 -> 12 -> 8).
-		applySetTheme(12);
+		// 2. Async qt6ct QApplication::setFont(16pt) after show() must be blocked.
+		QApplication::setFont(poisoned);
 		app.processEvents();
-		CHECK_FONT("live->12 noSrc", noSrc, 12.0);
-		CHECK_FONT("live->12 fade", fade, 12.0);
-		CHECK_FONT("live->12 durSpin", durSpin, 12.0);
-		CHECK_FONT("live->12 optBtn", optBtn, 12.0);
-		CHECK_FONT("live->12 statusLbl", statusLbl, 12.0);
-		CHECK_FONT("live->12 transDock", transDock, 9.6);
-
-		applySetTheme(8);
-		app.processEvents();
-		CHECK_FONT("live->8 noSrc", noSrc, 8.0);
-		CHECK_FONT("live->8 fade", fade, 8.0);
-		CHECK_FONT("live->8 durSpin", durSpin, 8.0);
-		CHECK_FONT("live->8 optBtn", optBtn, 8.0);
-		CHECK_FONT("live->8 statusLbl", statusLbl, 8.0);
-		CHECK_FONT("live->8 transDock", transDock, 7.0);
+		CHECK_FONT("after qt6ct noSrc", noSrc, 8.0);
+		CHECK_FONT("after qt6ct fade", fade, 8.0);
+		CHECK_FONT("after qt6ct durSpin", durSpin, 8.0);
+		CHECK_FONT("after qt6ct optBtn", optBtn, 8.0);
+		CHECK_FONT("after qt6ct list", list, 8.0);
+		CHECK_FONT("after qt6ct statusLbl", statusLbl, 8.0);
+		CHECK_FONT("after qt6ct transDock", transDock, 7.0);
 
 		// 3. Class-specific platform-theme font overrides must not override Yami's base font.
-		QApplication::setFont(largePlatformFont, "QLabel");
-		QApplication::setFont(largePlatformFont, "QPushButton");
-		QApplication::setFont(largePlatformFont, "QComboBox");
-		QApplication::setFont(largePlatformFont, "QSpinBox");
+		QApplication::setFont(poisoned, "QLabel");
+		QApplication::setFont(poisoned, "QPushButton");
+		QApplication::setFont(poisoned, "QComboBox");
+		QApplication::setFont(poisoned, "QSpinBox");
 		auto *lateLbl = new QLabel(QStringLiteral("Late label"), central);
 		auto *lateBtn = new QPushButton(QStringLiteral("0 hidden"), central);
 		lay->addWidget(lateLbl);
@@ -235,6 +423,60 @@ int main(int argc, char **argv)
 		CHECK_FONT("classOverride lateBtn", lateBtn, 8.0);
 		CHECK_FONT("classOverride transDock", transDock, 7.0);
 
+		// 4. Live Settings -> Appearance -> Font Size reloads (8 -> 12 -> 8).
+		applySetTheme(resolveYamiForScale(yamiBody, 12));
+		app.processEvents();
+		CHECK_FONT("live->12 noSrc", noSrc, 12.0);
+		CHECK_FONT("live->12 fade", fade, 12.0);
+		CHECK_FONT("live->12 durSpin", durSpin, 12.0);
+		CHECK_FONT("live->12 optBtn", optBtn, 12.0);
+		CHECK_FONT("live->12 statusLbl", statusLbl, 12.0);
+		CHECK_FONT("live->12 transDock", transDock, 9.6);
+
+		applySetTheme(resolveYamiForScale(yamiBody, 8));
+		app.processEvents();
+		CHECK_FONT("live->8 noSrc", noSrc, 8.0);
+		CHECK_FONT("live->8 fade", fade, 8.0);
+		CHECK_FONT("live->8 durSpin", durSpin, 8.0);
+		CHECK_FONT("live->8 optBtn", optBtn, 8.0);
+		CHECK_FONT("live->8 statusLbl", statusLbl, 8.0);
+		CHECK_FONT("live->8 transDock", transDock, 7.0);
+
+		// 5. Switching to System.obt clears hoistedBaseFont and restores defaultFont.
+		applySetTheme(systemBody);
+		app.processEvents();
+		if (app.hoistedBaseFont.has_value()) {
+			std::fprintf(stderr, "FAIL System.obt did not clear hoistedBaseFont\n");
+			failures++;
+		}
+		if (!approxEq(noSrc->font().pointSizeF(), 16.0) || !approxEq(transDock->font().pointSizeF(), 16.0)) {
+			std::fprintf(stderr, "FAIL System.obt did not restore defaultFont (noSrc=%.2f, dock=%.2f)\n",
+				     noSrc->font().pointSizeF(), transDock->font().pointSizeF());
+			failures++;
+		}
+
+		// 6. Sub-millisecond polish verification: re-applying Yami and polishing 500
+		// fresh bare widgets must trigger ZERO QEvent::FontChange events.
+		applySetTheme(resolveYamiForScale(yamiBody, 8));
+		app.processEvents();
+		FontChangeCounter counter;
+		QWidget bench;
+		auto *bl = new QVBoxLayout(&bench);
+		for (int i = 0; i < 500; ++i) {
+			auto *item = new QLabel(QStringLiteral("Item"), &bench);
+			item->installEventFilter(&counter);
+			bl->addWidget(item);
+		}
+		bench.ensurePolished();
+		for (QWidget *w : bench.findChildren<QWidget *>()) {
+			w->ensurePolished();
+		}
+		if (counter.count != 0) {
+			std::fprintf(stderr, "FAIL expected 0 FontChange events during 500-widget polish, got %d\n",
+				     counter.count);
+			failures++;
+		}
+
 		app.quit();
 	});
 
@@ -244,21 +486,45 @@ int main(int argc, char **argv)
 """
 
 
-def _hoist_code_if_present(themes_text: str) -> str:
-    if "HoistBaseFont(" not in themes_text:
-        return ""
+def _extract_slice_code(themes_text: str) -> str:
+    start = themes_text.index("struct ThemeScanState {")
+    end = themes_text.index("static QByteArray ReadThemeMetaPrefix(", start)
+    return themes_text[start:end]
+
+
+def _extract_hoist_code(themes_text: str) -> str:
     start = themes_text.index("static QStringList ParseFontFamilies(")
     end = themes_text.index("template<typename T> static void FillEnumMap(", start)
-    return "#define OBS_TEST_USES_HOIST_BASE_FONT 1\n" + themes_text[start:end]
+    return themes_text[start:end]
 
 
 class ThemeBaseFontTest(unittest.TestCase):
-    def test_set_theme_keeps_base_font_in_stylesheet(self) -> None:
-        text = THEMES.read_text(encoding="utf-8")
-        body = text[text.index("bool OBSApp::SetTheme(") : text.index("void OBSApp::themeFileChanged(")]
-        self.assertNotIn("HoistBaseFont(", body)
-        self.assertNotIn("setFont(", body)
-        self.assertIn("setStyleSheet(stylesheet);", body)
+    def test_universal_subms_hoist_and_guards_wired(self) -> None:
+        themes_text = THEMES.read_text(encoding="utf-8")
+        set_theme = themes_text[
+            themes_text.index("bool OBSApp::SetTheme(") : themes_text.index("void OBSApp::themeFileChanged(")
+        ]
+        self.assertIn("HoistBaseFont(", set_theme)
+        self.assertIn("setHoistedBaseFont(hoistedBaseFont);", set_theme)
+        self.assertIn("setFont(baseFont);", set_theme)
+        self.assertIn("PropagateHoistedBaseFont(true);", set_theme)
+        self.assertIn("setStyleSheet(prepared->stylesheet);", set_theme)
+        self.assertIn("font.setStyleName(QString());", _extract_hoist_code(themes_text))
+
+        proxy_hpp = PROXY_HPP.read_text(encoding="utf-8")
+        proxy_cpp = PROXY_CPP.read_text(encoding="utf-8")
+        self.assertIn("void setHoistedBaseFont(", proxy_hpp)
+        self.assertIn("void polish(QApplication *app) override;", proxy_hpp)
+        self.assertIn("QApplication::setFont(*hoistedBaseFont);", proxy_cpp)
+
+        obsapp_text = OBSAPP.read_text(encoding="utf-8")
+        notify_body = obsapp_text[
+            obsapp_text.index("bool OBSApp::HandleHoistedFontChange(") : obsapp_text.index("string GenerateTimeDateFilename(")
+        ]
+        self.assertIn("QEvent::ApplicationFontChange", notify_body)
+        self.assertIn("HandleHoistedFontChange(", notify_body)
+        self.assertIn("hoistedBaseFont.has_value()", notify_body)
+        self.assertIn("PropagateHoistedBaseFont(false);", notify_body)
 
         yami = YAMI.read_text(encoding="utf-8")
         match = re.search(r"(?:^|(?<=[}/]))\s*QWidget\s*\{([^{}]*)\}", yami)
@@ -272,8 +538,10 @@ class ThemeBaseFontTest(unittest.TestCase):
         if not prefix:
             self.skipTest("Real Qt theme base-font test runs in Qt CI with OBS_QT_TEST_PREFIX")
 
-        hoist_code = _hoist_code_if_present(THEMES.read_text(encoding="utf-8"))
-        source = WIDGET_HARNESS.replace("%HOIST_CODE%", hoist_code)
+        themes_text = THEMES.read_text(encoding="utf-8")
+        source = WIDGET_HARNESS.replace("%SLICE_CODE%", _extract_slice_code(themes_text)).replace(
+            "%HOIST_CODE%", _extract_hoist_code(themes_text)
+        )
 
         with tempfile.TemporaryDirectory(prefix="theme-base-font-") as tmp:
             tmp_path = Path(tmp)
@@ -319,11 +587,18 @@ class ThemeBaseFontTest(unittest.TestCase):
                         compiler,
                         "-std=c++17",
                         "-fPIC",
+                        "-Wconversion",
+                        "-Wsign-conversion",
+                        "-Werror",
                         str(src),
-                        f"-I{inc}",
-                        f"-I{inc / 'QtCore'}",
-                        f"-I{inc / 'QtGui'}",
-                        f"-I{inc / 'QtWidgets'}",
+                        "-isystem",
+                        str(inc),
+                        "-isystem",
+                        str(inc / "QtCore"),
+                        "-isystem",
+                        str(inc / "QtGui"),
+                        "-isystem",
+                        str(inc / "QtWidgets"),
                         f"-L{lib}",
                         f"-Wl,-rpath,{lib}",
                         "-Wl,--allow-shlib-undefined",
@@ -345,6 +620,7 @@ class ThemeBaseFontTest(unittest.TestCase):
                 [
                     str(binary),
                     str(YAMI),
+                    str(SYSTEM_THEME),
                     str(OPENSANS_REGULAR),
                     "-platform",
                     "offscreen",

@@ -18,11 +18,29 @@ class StartupThemesAndV4l2Test(unittest.TestCase):
         )[0]
         self.assertIn("@OBSThemeMeta", body)
         self.assertIn("metaSlice", body)
+        self.assertIn("@OBSThemeVars", body)
+        self.assertIn("ReadThemeMetaPrefix", body)
+
+    def test_parse_theme_variables_slices_to_vars_block_and_prefetches_in_parallel(self):
+        themes_text = (ROOT / "frontend/OBSApp_Themes.cpp.hpp").read_text(encoding="utf-8")
+        vars_body = themes_text.split("static vector<OBSThemeVariable> ParseThemeVariables(", 1)[1].split(
+            "static QHash<QString, OBSTheme> DiscoverThemes(", 1
+        )[0]
+        self.assertIn("SliceThemeVarsBlock(", vars_body)
+        self.assertIn("varsSlice", vars_body)
+        self.assertIn("void OBSApp::PrefetchThemes()", themes_text)
+        self.assertIn("std::launch::async", themes_text)
+
+        obsapp_text = (ROOT / "frontend/OBSApp.cpp.hpp").read_text(encoding="utf-8")
+        app_init = obsapp_text.split("void OBSApp::AppInit()", 1)[1].split(
+            "void OBSApp::checkForUncleanShutdown()", 1
+        )[0]
+        self.assertIn("PrefetchThemes();", app_init)
 
     def test_prepare_qss_uses_single_pass_substitution(self):
         text = (ROOT / "frontend/OBSApp_Themes.cpp.hpp").read_text(encoding="utf-8")
         body = text.split("static QString PrepareQSS(", 1)[1].split(
-            "template<typename T> static void FillEnumMap(", 1
+            "static QStringList ParseFontFamilies(", 1
         )[0]
         self.assertNotIn("stylesheet = stylesheet.replace(needle, replace);", body)
         self.assertIn("QHash<QString, QString> resolved", body)

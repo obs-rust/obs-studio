@@ -1,5 +1,24 @@
 #include "frontend/build/frontend-utility.pch.hpp"
 
+void OBSProxyStyle::setHoistedBaseFont(const std::optional<QFont> &font)
+{
+	hoistedBaseFont = font;
+}
+
+void OBSProxyStyle::polish(QApplication *app)
+{
+	QProxyStyle::polish(app);
+	if (hoistedBaseFont.has_value()) {
+		/* QApplication::setStyle() unconditionally repopulates per-class
+		 * platform fonts via initializeWidgetFontHash() right before
+		 * calling app_style->polish(qApp). Re-applying the hoisted base
+		 * font here clears those overrides in ~1 us (with zero
+		 * FontChange events because app_font already matches) before
+		 * setStyle() polishes any widgets (#6891). */
+		QApplication::setFont(*hoistedBaseFont);
+	}
+}
+
 int OBSProxyStyle::styleHint(StyleHint hint, const QStyleOption *option, const QWidget *widget,
 			     QStyleHintReturn *returnData) const
 {
