@@ -95,7 +95,7 @@
 #include "libobs/obs-output-get-name-fields.c.h"
 #include "libobs/obs-output-get-video-conversion-fields.c.h"
 #include "libobs/obs-output-handler-getters-fields.c.h"
-#include "libobs/obs-output-hook-data-capture.c.h"
+#include "libobs/obs-output-hook-data-capture-fields.c.h"
 #include "libobs/obs-output-identity-fields.c.h"
 #include "libobs/obs-output-info-lookup-fields.c.h"
 #include "libobs/obs-output-initialize-encoders-fields.c.h"

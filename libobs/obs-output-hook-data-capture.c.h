@@ -1,17 +1,10 @@
 #include "libobs/build/libobs.pch.h"
 
 /* The body obs_output_begin_data_capture() runs to connect the capture
- * (#6917). Moved verbatim out of obs-output.c.h. */
-
-/* Defined later in libobs.core-output. */
-static inline bool flag_encoded(const struct obs_output *output);
-static inline bool flag_video(const struct obs_output *output);
-static inline bool flag_audio(const struct obs_output *output);
-static inline void reset_packet_data(obs_output_t *output);
-static inline bool preserve_active(struct obs_output *output);
-static inline void start_audio_encoders(struct obs_output *output, encoded_callback_t encoded_callback);
-static inline void start_video_encoders(struct obs_output *output, encoded_callback_t encoded_callback);
-static inline void start_raw_audio(obs_output_t *output);
+ * (#6917). Moved verbatim out of obs-output.c.h. The C reference's original
+ * (libobs.ported-output-hook-data-capture):
+ * obs-output-hook-data-capture-support.c.h gives it the unity-local helpers
+ * of libobs.core-output, and the callbacks the capture connects. */
 
 static void hook_data_capture(struct obs_output *output)
 {

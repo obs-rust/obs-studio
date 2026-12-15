@@ -1,0 +1,5 @@
+# obs_output_hook_data_capture(): obs-output-hook-data-capture.c.h, the body
+# obs_output_begin_data_capture() runs to connect the capture
+# (hook_data_capture(), #6917). Declared only in libobs sources, not in a
+# public header, so the shim stays hidden.
+obs_output_hook_data_capture
