@@ -11,6 +11,7 @@
 use std::path::Path;
 use std::process::Command;
 
+pub mod backend;
 pub mod dxgi;
 pub mod fdinfo;
 #[allow(unsafe_code)]

@@ -3,6 +3,10 @@
 
 use std::fmt::Write as _;
 
+use crate::backend::{
+    CrossAdapterTransferStats, EngineCapabilities, EngineUtilization, GpuCapabilities,
+    GpuPipelineRoles, GpuSnapshot, LabelQualifier, ProcessGpuUsage, TelemetryFrame, VramMetrics,
+};
 use crate::usage::{Readout, Text, UsageSample};
 use crate::{FrameStats, GpuDevice, State, Vendor, classify};
 
@@ -29,6 +33,8 @@ pub struct Report {
     pub usage: Option<UsageSample>,
     /// The last reading is too old to show ([`crate::usage::current`]).
     pub usage_stale: bool,
+    /// Multi-GPU telemetry snapshot and runtime capability flags (#6895).
+    pub telemetry: Option<TelemetryFrame>,
 }
 
 /// Locale keys of [`SOFTWARE_CAUSES`], in the same order (#945).
@@ -134,7 +140,27 @@ impl Report {
             cause_keys,
             usage: None,
             usage_stale: false,
+            telemetry: None,
         }
+    }
+
+    /// Attach multi-GPU telemetry and runtime capability flags (#6895).
+    pub fn with_telemetry(self, telemetry: Option<TelemetryFrame>) -> Self {
+        Self { telemetry, ..self }
+    }
+
+    /// Whether OBS is rendering on an integrated GPU while a discrete GPU is
+    /// idle, without altering [`Self::state`].
+    pub fn idle_dgpu_advisory(&self) -> bool {
+        let Some(adapter) = self.adapter.as_deref() else {
+            return false;
+        };
+        if crate::is_software_renderer(adapter) {
+            return false;
+        }
+        self.telemetry
+            .as_ref()
+            .is_some_and(TelemetryFrame::idle_dgpu_advisory)
     }
 
     /// Attach the render adapter's utilization ([`crate::usage::Sampler`]).
@@ -151,19 +177,14 @@ impl Report {
         }
     }
 
-    /// The status bar label for this state and [`Self::usage`] (#1025).
+    /// The status bar label for this state and [`Self::usage`] (#1025, #6895).
     /// Software rendering says so instead of a percent: a GPU OBS does not
     /// use can sit at 0 % (#1004). Graphics init failure is "n/a"; its
     /// summary already says why.
     pub fn readout(&self) -> Readout {
-        let n_a = Text {
-            key: "Basic.StatusBar.Gpu.Unavailable",
-            args: vec![],
-            english: "GPU: n/a".to_owned(),
-        };
         let Some(adapter) = self.adapter.as_deref() else {
             return Readout {
-                label: n_a,
+                label: unavailable_label(LabelQualifier::Default),
                 details: vec![],
             };
         };
@@ -177,7 +198,20 @@ impl Report {
                 details: vec![],
             };
         }
-        let Some(usage) = self.usage else {
+        let qualifier = self
+            .telemetry
+            .as_ref()
+            .map_or(LabelQualifier::Default, TelemetryFrame::active_qualifier);
+        let percent = if self.usage_stale {
+            None
+        } else {
+            self.usage.map(|u| u.percent).or_else(|| {
+                self.telemetry
+                    .as_ref()
+                    .and_then(TelemetryFrame::active_percent)
+            })
+        };
+        let Some(percent) = percent else {
             let detail = if self.usage_stale {
                 Text {
                     key: "Basic.StatusBar.Gpu.Stale",
@@ -192,16 +226,12 @@ impl Report {
                 }
             };
             return Readout {
-                label: n_a,
+                label: unavailable_label(qualifier),
                 details: vec![detail],
             };
         };
         Readout {
-            label: Text {
-                key: "Basic.StatusBar.Gpu.Usage",
-                args: vec![usage.percent.to_string()],
-                english: format!("GPU: {}%", usage.percent),
-            },
+            label: usage_label(qualifier, percent),
             details: vec![],
         }
     }
@@ -285,7 +315,9 @@ impl Report {
             text_fields(&mut j, t);
             j.push('}');
         }
-        j.push_str("]},\"logLines\":[");
+        j.push_str("]}");
+        append_telemetry_fields(&mut j, self);
+        j.push_str(",\"logLines\":[");
         for (i, line) in self.log_lines.iter().enumerate() {
             if i > 0 {
                 j.push(',');
@@ -299,6 +331,239 @@ impl Report {
 
 fn ms(ns: u64) -> f64 {
     ns as f64 / 1_000_000.0
+}
+
+fn usage_label(qualifier: LabelQualifier, percent: u8) -> Text {
+    let pct = percent.to_string();
+    match qualifier {
+        LabelQualifier::Default => Text {
+            key: "Basic.StatusBar.Gpu.Usage",
+            args: vec![pct],
+            english: format!("GPU: {percent}%"),
+        },
+        LabelQualifier::Integrated => Text {
+            key: "Basic.StatusBar.Gpu.UsageIntegrated",
+            args: vec![pct],
+            english: format!("iGPU: {percent}%"),
+        },
+        LabelQualifier::Discrete => Text {
+            key: "Basic.StatusBar.Gpu.UsageDiscrete",
+            args: vec![pct],
+            english: format!("dGPU: {percent}%"),
+        },
+        LabelQualifier::Indexed(idx) => Text {
+            key: "Basic.StatusBar.Gpu.UsageIndexed",
+            args: vec![idx.to_string(), pct],
+            english: format!("GPU{idx}: {percent}%"),
+        },
+    }
+}
+
+fn unavailable_label(qualifier: LabelQualifier) -> Text {
+    match qualifier {
+        LabelQualifier::Default => Text {
+            key: "Basic.StatusBar.Gpu.Unavailable",
+            args: vec![],
+            english: "GPU: n/a".to_owned(),
+        },
+        LabelQualifier::Integrated => Text {
+            key: "Basic.StatusBar.Gpu.UnavailableIntegrated",
+            args: vec![],
+            english: "iGPU: n/a".to_owned(),
+        },
+        LabelQualifier::Discrete => Text {
+            key: "Basic.StatusBar.Gpu.UnavailableDiscrete",
+            args: vec![],
+            english: "dGPU: n/a".to_owned(),
+        },
+        LabelQualifier::Indexed(idx) => Text {
+            key: "Basic.StatusBar.Gpu.UnavailableIndexed",
+            args: vec![idx.to_string()],
+            english: format!("GPU{idx}: n/a"),
+        },
+    }
+}
+
+fn append_telemetry_fields(out: &mut String, report: &Report) {
+    let caps = report
+        .telemetry
+        .as_ref()
+        .map_or_else(GpuCapabilities::default, |t| t.capabilities);
+    out.push_str(",\"capabilities\":");
+    append_capabilities(out, caps);
+    out.push_str(",\"gpus\":[");
+    if let Some(telemetry) = &report.telemetry {
+        for (i, gpu) in telemetry.gpus.iter().enumerate() {
+            if i > 0 {
+                out.push(',');
+            }
+            append_gpu_snapshot(out, gpu);
+        }
+    }
+    let _ = write!(
+        out,
+        "],\"idleDgpuAdvisory\":{}",
+        report.idle_dgpu_advisory()
+    );
+    out.push_str(",\"crossAdapterTransfer\":");
+    match report
+        .telemetry
+        .as_ref()
+        .and_then(|t| t.cross_adapter_transfer.as_ref())
+    {
+        Some(xfer) => append_cross_adapter_transfer(out, xfer),
+        None => out.push_str("null"),
+    }
+}
+
+fn append_capabilities(out: &mut String, c: GpuCapabilities) {
+    let _ = write!(
+        out,
+        "{{\"multiGpuEnumeration\":{},\"wholeGpuUtilization\":{},\"perProcessUtilization\":{},\"topExternalProcesses\":{},\"engineBreakdown\":",
+        c.multi_gpu_enumeration,
+        c.whole_gpu_utilization,
+        c.per_process_utilization,
+        c.top_external_processes,
+    );
+    append_engine_capabilities(out, c.engine_breakdown);
+    let _ = write!(
+        out,
+        ",\"vramUsage\":{},\"vramBudget\":{},\"idleDgpuDetection\":{},\"gpuPassTimers\":{},\"crossAdapterTransfer\":{},\"scope\":",
+        c.vram_usage,
+        c.vram_budget,
+        c.idle_dgpu_detection,
+        c.gpu_pass_timers,
+        c.cross_adapter_transfer,
+    );
+    string(out, Some(c.scope.as_str()));
+    out.push('}');
+}
+
+fn append_engine_capabilities(out: &mut String, e: EngineCapabilities) {
+    let _ = write!(
+        out,
+        "{{\"render3d\":{},\"compute\":{},\"videoEncode\":{},\"videoDecode\":{},\"videoUnified\":{},\"copy\":{},\"tiler\":{}}}",
+        e.render_3d, e.compute, e.video_encode, e.video_decode, e.video_unified, e.copy, e.tiler,
+    );
+}
+
+fn append_gpu_snapshot(out: &mut String, g: &GpuSnapshot) {
+    let _ = write!(out, "{{\"index\":{},\"id\":", g.index);
+    string(out, Some(&g.id.display_id()));
+    out.push_str(",\"name\":");
+    string(out, Some(&g.name));
+    out.push_str(",\"vendor\":");
+    string(out, Some(g.vendor.as_str()));
+    out.push_str(",\"role\":");
+    string(out, Some(g.role.as_str()));
+    out.push_str(",\"roles\":");
+    append_pipeline_roles(out, g.roles);
+    out.push_str(",\"utilization\":");
+    match g.utilization {
+        crate::Utilization::Percent(p) => {
+            let _ = write!(out, "{p}");
+        }
+        crate::Utilization::Unavailable => out.push_str("null"),
+    }
+    out.push_str(",\"obsUtilization\":");
+    opt_u8(out, g.obs_utilization);
+    out.push_str(",\"engines\":");
+    append_engine_utilization(out, g.engines);
+    out.push_str(",\"vram\":");
+    match g.vram {
+        Some(v) => append_vram(out, v),
+        None => out.push_str("null"),
+    }
+    out.push_str(",\"topProcesses\":[");
+    for (i, p) in g.top_processes.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        append_process(out, p);
+    }
+    out.push_str("],\"backendTag\":");
+    string(out, Some(&g.backend_tag));
+    out.push('}');
+}
+
+fn append_pipeline_roles(out: &mut String, r: GpuPipelineRoles) {
+    let _ = write!(
+        out,
+        "{{\"capture\":{},\"composite\":{},\"encode\":{}}}",
+        r.capture, r.composite, r.encode,
+    );
+}
+
+fn append_engine_utilization(out: &mut String, e: EngineUtilization) {
+    out.push_str("{\"render3d\":");
+    opt_u8(out, e.render_3d);
+    out.push_str(",\"compute\":");
+    opt_u8(out, e.compute);
+    out.push_str(",\"videoEncode\":");
+    opt_u8(out, e.video_encode);
+    out.push_str(",\"videoDecode\":");
+    opt_u8(out, e.video_decode);
+    out.push_str(",\"videoUnified\":");
+    opt_u8(out, e.video_unified);
+    out.push_str(",\"copy\":");
+    opt_u8(out, e.copy);
+    out.push_str(",\"tiler\":");
+    opt_u8(out, e.tiler);
+    out.push('}');
+}
+
+fn append_vram(out: &mut String, v: VramMetrics) {
+    out.push_str("{\"usedBytes\":");
+    opt_u64(out, v.used_bytes);
+    out.push_str(",\"totalBytes\":");
+    opt_u64(out, v.total_bytes);
+    out.push_str(",\"obsUsedBytes\":");
+    opt_u64(out, v.obs_used_bytes);
+    out.push_str(",\"obsBudgetBytes\":");
+    opt_u64(out, v.obs_budget_bytes);
+    out.push('}');
+}
+
+fn append_process(out: &mut String, p: &ProcessGpuUsage) {
+    let _ = write!(out, "{{\"pid\":{},\"name\":", p.pid);
+    string(out, Some(&p.name));
+    out.push_str(",\"percent\":");
+    opt_u8(out, p.percent);
+    out.push_str(",\"vramBytes\":");
+    opt_u64(out, p.vram_bytes);
+    let _ = write!(out, ",\"isSelf\":{}}}", p.is_self);
+}
+
+fn append_cross_adapter_transfer(out: &mut String, x: &CrossAdapterTransferStats) {
+    out.push_str("{\"sourceAdapter\":");
+    string(out, Some(&x.source_adapter.display_id()));
+    out.push_str(",\"destAdapter\":");
+    string(out, Some(&x.dest_adapter.display_id()));
+    let _ = write!(
+        out,
+        ",\"copyLatencyNs\":{},\"throughputMbS\":{},\"droppedFrames\":{},\"transport\":",
+        x.copy_latency_ns, x.throughput_mb_s, x.dropped_frames,
+    );
+    string(out, Some(&x.transport));
+    out.push('}');
+}
+
+fn opt_u8(out: &mut String, v: Option<u8>) {
+    match v {
+        Some(n) => {
+            let _ = write!(out, "{n}");
+        }
+        None => out.push_str("null"),
+    }
+}
+
+fn opt_u64(out: &mut String, v: Option<u64>) {
+    match v {
+        Some(n) => {
+            let _ = write!(out, "{n}");
+        }
+        None => out.push_str("null"),
+    }
 }
 
 /// Append `"text":…,"key":…,"args":[…]` for a localized text.
@@ -361,7 +626,7 @@ impl Vendor {
         }
     }
 
-    fn display(self) -> &'static str {
+    pub(crate) fn display(self) -> &'static str {
         match self {
             Self::Nvidia => "NVIDIA",
             Self::Amd => "AMD",

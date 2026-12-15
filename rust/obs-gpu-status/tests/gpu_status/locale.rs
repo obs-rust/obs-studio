@@ -109,6 +109,80 @@ fn every_readout_text_has_an_en_us_string_matching_the_english_text() {
 }
 
 #[test]
+fn every_multi_gpu_readout_text_has_an_en_us_string_matching_the_english_text() {
+    use obs_gpu_status::backend::{
+        AdapterId, GpuCapabilities, GpuPipelineRoles, GpuRole, GpuSnapshot, TelemetryFrame,
+    };
+
+    let strings = en_us();
+    let sample = Some(usage::UsageSample {
+        percent: 99,
+        source: usage::Source::Amdgpu,
+    });
+    let mk = |index, role, active| GpuSnapshot {
+        index,
+        id: AdapterId::Index(index),
+        name: format!("GPU{index}"),
+        vendor: Vendor::Amd,
+        role,
+        roles: if active {
+            GpuPipelineRoles::all_on_one()
+        } else {
+            GpuPipelineRoles::default()
+        },
+        utilization: Utilization::Unavailable,
+        obs_utilization: None,
+        engines: Default::default(),
+        vram: None,
+        top_processes: vec![],
+        backend_tag: "test".into(),
+    };
+    let frames = vec![
+        TelemetryFrame {
+            capabilities: GpuCapabilities::default(),
+            gpus: vec![
+                mk(0, GpuRole::Discrete, false),
+                mk(1, GpuRole::Integrated, true),
+            ],
+            cross_adapter_transfer: None,
+        },
+        TelemetryFrame {
+            capabilities: GpuCapabilities::default(),
+            gpus: vec![
+                mk(0, GpuRole::Discrete, true),
+                mk(1, GpuRole::Integrated, false),
+            ],
+            cross_adapter_transfer: None,
+        },
+        TelemetryFrame {
+            capabilities: GpuCapabilities::default(),
+            gpus: vec![
+                mk(0, GpuRole::Discrete, true),
+                mk(1, GpuRole::Discrete, false),
+            ],
+            cross_adapter_transfer: None,
+        },
+    ];
+    let mut keys = std::collections::BTreeSet::new();
+    for frame in frames {
+        let base = Report::new(Some("AMD Radeon"), vec![], None).with_telemetry(Some(frame));
+        for out in [base.clone().readout(), base.with_usage(sample).readout()] {
+            keys.insert(out.label.key);
+            let template = strings
+                .get(out.label.key)
+                .unwrap_or_else(|| panic!("missing {}", out.label.key));
+            assert_eq!(
+                render(template, &out.label.args),
+                out.label.english,
+                "{}",
+                out.label.key
+            );
+        }
+    }
+    assert_eq!(keys.len(), 6, "{keys:?}");
+}
+
+#[test]
 fn json_carries_the_keys_and_args() {
     let r = Report::new(Some("Mesa llvmpipe"), vec![], None);
     let j = r.to_json();
