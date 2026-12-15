@@ -176,20 +176,17 @@ pub fn balance(left: &mut [f32], right: &mut [f32], balance: f32, law: Law) {
         Law::Square => ((1.0f32 - balance).sqrt(), balance.sqrt()),
         Law::Linear => (1.0f32 - balance, balance),
     };
-    crate::platform::mul_block(left, left_gain);
-    crate::platform::mul_block(right, right_gain);
+    for sample in left.iter_mut() {
+        *sample *= left_gain;
+    }
+    for sample in right.iter_mut() {
+        *sample *= right_gain;
+    }
 }
 
 /// The first loop of the downmix: adds `other` into `first`, sample by
 /// sample, over the shorter of the two.
 pub fn add_plane(first: &mut [f32], other: &[f32]) {
-    crate::platform::add_plane(first, other);
-}
-
-/// [`add_plane`] for the baseline target.
-#[doc(hidden)]
-#[inline(always)]
-pub fn add_plane_scalar(first: &mut [f32], other: &[f32]) {
     for (sum, sample) in first.iter_mut().zip(other) {
         *sum += *sample;
     }
@@ -201,15 +198,16 @@ pub fn scale_plane(first: &mut [f32], channels: usize) {
     // `(float)channels` rounds to nearest, as `as f32` does.
     #[allow(clippy::as_conversions)]
     let channels_i = 1.0f32 / channels as f32;
-    crate::platform::mul_block(first, channels_i);
+    for sample in first.iter_mut() {
+        *sample *= channels_i;
+    }
 }
 
 /// The third loop of the downmix: copies `first` to `other`, over the
 /// shorter of the two.
 pub fn copy_plane(first: &[f32], other: &mut [f32]) {
-    let n = first.len().min(other.len());
-    if let (Some(src), Some(dst)) = (first.get(..n), other.get_mut(..n)) {
-        dst.copy_from_slice(src);
+    for (copy, sample) in other.iter_mut().zip(first) {
+        *copy = *sample;
     }
 }
 
