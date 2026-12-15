@@ -120,6 +120,7 @@ private:
 
 	void setMuted(bool mute);
 	void setMonitoring(bool enabled);
+	void updateMixerButtons(bool showAsMuted, bool showAsMonitored, bool showWarningIcon);
 
 public slots:
 	void setUseDisabledColors(bool greyscale);

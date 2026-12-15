@@ -62,11 +62,11 @@ struct VolumeMeterBackgroundKey {
 		       physicalHeight == o.physicalHeight && dprBits == o.dprBits && vertical == o.vertical &&
 		       channels == o.channels && meterThickness == o.meterThickness &&
 		       disabledColors == o.disabledColors && backgroundColor == o.backgroundColor &&
-		       nominalColor == o.nominalColor && warningColor == o.warningColor &&
-		       errorColor == o.errorColor && majorTickColor == o.majorTickColor &&
-		       minimumLevelBits == o.minimumLevelBits && warningLevelBits == o.warningLevelBits &&
-		       errorLevelBits == o.errorLevelBits && fontHash == o.fontHash &&
-		       tickTokenWidth == o.tickTokenWidth && tickTokenHeight == o.tickTokenHeight;
+		       nominalColor == o.nominalColor && warningColor == o.warningColor && errorColor == o.errorColor &&
+		       majorTickColor == o.majorTickColor && minimumLevelBits == o.minimumLevelBits &&
+		       warningLevelBits == o.warningLevelBits && errorLevelBits == o.errorLevelBits &&
+		       fontHash == o.fontHash && tickTokenWidth == o.tickTokenWidth &&
+		       tickTokenHeight == o.tickTokenHeight;
 	}
 
 	bool operator!=(const VolumeMeterBackgroundKey &o) const { return !(*this == o); }
