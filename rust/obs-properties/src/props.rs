@@ -10,8 +10,67 @@
 //! caller passes, and the getters return it unchanged.
 
 use std::cell::RefCell;
+use std::collections::hash_map::RandomState;
+use std::collections::{HashMap, VecDeque};
 use std::ffi::{CStr, CString, c_void};
+use std::hash::{BuildHasher, Hasher};
 use std::rc::{Rc, Weak};
+use std::sync::OnceLock;
+
+/// Minimum direct item count before allocating a hash index for O(1) lookups.
+/// Tiny property sets (<= 4 items) avoid the HashMap allocation altogether.
+const INDEX_THRESHOLD: usize = 4;
+const HASH_K: u64 = 0x517c_c1b7_2722_0a95;
+
+#[derive(Clone, Copy, Debug)]
+struct FastBuildHasher(u64);
+
+impl FastBuildHasher {
+    fn new() -> Self {
+        static SEED: OnceLock<u64> = OnceLock::new();
+        Self(*SEED.get_or_init(|| RandomState::new().hash_one(0u64)))
+    }
+}
+
+struct FastHasher {
+    state: u64,
+}
+
+impl BuildHasher for FastBuildHasher {
+    type Hasher = FastHasher;
+
+    #[inline]
+    fn build_hasher(&self) -> Self::Hasher {
+        FastHasher { state: self.0 }
+    }
+}
+
+impl FastHasher {
+    #[inline]
+    fn mix(&mut self, word: u64) {
+        self.state = (self.state.rotate_left(5) ^ word).wrapping_mul(HASH_K);
+    }
+}
+
+impl Hasher for FastHasher {
+    #[inline]
+    fn finish(&self) -> u64 {
+        self.state ^ (self.state >> 33)
+    }
+
+    #[inline]
+    fn write(&mut self, bytes: &[u8]) {
+        let (chunks, rem) = bytes.as_chunks::<8>();
+        for &chunk in chunks {
+            self.mix(u64::from_le_bytes(chunk));
+        }
+        if !rem.is_empty() {
+            let mut buf = [0u8; 8];
+            buf[..rem.len()].copy_from_slice(rem);
+            self.mix(u64::from_le_bytes(buf) ^ (bytes.len() as u64));
+        }
+    }
+}
 
 #[cfg(debug_assertions)]
 thread_local! {
@@ -24,12 +83,6 @@ thread_local! {
 fn record_linear_scan_step() {
     #[cfg(debug_assertions)]
     LINEAR_SCAN_STEPS.with(|n| n.set(n.get() + 1));
-}
-
-#[inline]
-fn record_destroy_shifts(count: usize) {
-    #[cfg(debug_assertions)]
-    DESTROY_SHIFTS.with(|n| n.set(n.get() + count as u64));
 }
 
 #[inline]
@@ -206,25 +259,100 @@ pub struct Props {
     pub param: usize,
     pub destroy: Option<DestroyFn>,
     pub flags: u32,
-    pub items: Vec<PropRc>,
-    /// True once a `Data::Group` has been added to this set, so flat sets skip
-    /// recursive group scans and O(N^2) `remove(0)` teardown.
-    pub has_groups: bool,
+    pub items: VecDeque<PropRc>,
+    /// Number of items popped from the front of `items`, so `Prop::pos` hints
+    /// stay O(1) valid across front pops without updating siblings.
+    front_removed: usize,
+    /// Lazy O(1) name -> property index for direct items of this set.
+    /// `None` while `items.len() <= INDEX_THRESHOLD`; populated and kept in
+    /// sync once the set grows past the threshold.
+    index: Option<HashMap<Rc<CStr>, PropRc, FastBuildHasher>>,
+    /// Direct child group properties (`(group_prop, content_set)`) in insertion
+    /// order so flat sets allocate nothing and grouped sets recurse only into
+    /// actual groups instead of scanning non-group items.
+    groups: Vec<(PropRc, PropsRc)>,
     /// The group property whose content this set is.
     pub parent: Weak<RefCell<Prop>>,
 }
 
+impl Props {
+    fn get_direct(&self, name: &CStr) -> Option<PropRc> {
+        if let Some(index) = &self.index {
+            return index.get(name).cloned();
+        }
+        self.items
+            .iter()
+            .find(|p| {
+                record_linear_scan_step();
+                p.borrow().name.as_ref() == name
+            })
+            .cloned()
+    }
+
+    fn contains_direct(&self, name: &CStr) -> bool {
+        if let Some(index) = &self.index {
+            return index.contains_key(name);
+        }
+        self.items.iter().any(|p| {
+            record_linear_scan_step();
+            p.borrow().name.as_ref() == name
+        })
+    }
+
+    fn unlink_at(&mut self, idx: usize) -> PropRc {
+        let prop = if idx == 0 {
+            self.front_removed = self.front_removed.saturating_add(1);
+            self.items.pop_front().expect("index 0 exists")
+        } else {
+            self.items.remove(idx).expect("index exists")
+        };
+        if self.items.is_empty() {
+            self.front_removed = 0;
+        }
+        if matches!(prop.borrow().data, Data::Group { .. })
+            && let Some(gi) = self.groups.iter().position(|(gp, _)| Rc::ptr_eq(gp, &prop))
+        {
+            self.groups.remove(gi);
+        }
+        prop
+    }
+
+    fn remove_direct(&mut self, name: &CStr) -> Option<PropRc> {
+        if let Some(index) = &mut self.index {
+            let prop = index.remove(name)?;
+            let hint = prop.borrow().pos;
+            let idx = if let Some(i) = hint.checked_sub(self.front_removed)
+                && self.items.get(i).is_some_and(|p| Rc::ptr_eq(p, &prop))
+            {
+                i
+            } else {
+                self.items.iter().position(|p| {
+                    record_linear_scan_step();
+                    Rc::ptr_eq(p, &prop)
+                })?
+            };
+            return Some(self.unlink_at(idx));
+        }
+        let idx = self.items.iter().position(|p| {
+            record_linear_scan_step();
+            p.borrow().name.as_ref() == name
+        })?;
+        Some(self.unlink_at(idx))
+    }
+}
+
 #[derive(Debug)]
 pub struct Prop {
-    pub name: CString,
+    pub name: Rc<CStr>,
     pub desc: Option<CString>,
     pub long_desc: Option<CString>,
     pub priv_: usize,
     pub kind: i32,
     pub visible: bool,
     pub enabled: bool,
-    /// Cached index in `parent.items` for O(1) `next()` traversal; falls back
-    /// to a linear scan and self-heals if an earlier sibling was removed.
+    /// Cached logical index (`front_removed + deque_idx`) in `parent.items`
+    /// for O(1) `next()` traversal; falls back to a linear scan and self-heals
+    /// if an earlier non-front sibling was removed.
     pub pos: usize,
     pub parent: Weak<RefCell<Props>>,
     pub modified: Option<ModifiedFn>,
@@ -250,8 +378,10 @@ pub fn create() -> PropsRc {
         param: 0,
         destroy: None,
         flags: 0,
-        items: Vec::new(),
-        has_groups: false,
+        items: VecDeque::new(),
+        front_removed: 0,
+        index: None,
+        groups: Vec::new(),
         parent: Weak::new(),
     }))
 }
@@ -289,22 +419,42 @@ pub fn destroy(props: &PropsRc, run: &mut dyn FnMut(PendingDestroy)) {
     if let Some(d) = own {
         run(d);
     }
-    if !props.borrow().has_groups {
-        // No item is a `Data::Group`, so `destroy_prop` is a no-op with no
-        // callbacks; clear in O(N) instead of O(N^2) `remove(0)`.
-        props.borrow_mut().items.clear();
-        return;
-    }
     loop {
-        let item = {
+        let next_group = {
             let mut p = props.borrow_mut();
-            if p.items.is_empty() {
+            if p.groups.is_empty() {
+                // No item is a `Data::Group`, so `destroy_prop` is a no-op with
+                // no callbacks; clear in O(N) in one shot.
+                p.items.clear();
+                p.index = None;
+                p.front_removed = 0;
                 break;
             }
-            record_destroy_shifts(p.items.len() - 1);
-            p.items.remove(0)
+            let mut found = None;
+            while let Some(item) = p.items.pop_front() {
+                p.front_removed = p.front_removed.saturating_add(1);
+                if let Some(index) = &mut p.index {
+                    index.remove(item.borrow().name.as_ref());
+                }
+                if matches!(item.borrow().data, Data::Group { .. }) {
+                    if let Some(gi) = p.groups.iter().position(|(gp, _)| Rc::ptr_eq(gp, &item)) {
+                        p.groups.remove(gi);
+                    }
+                    found = Some(item);
+                    break;
+                }
+            }
+            if p.items.is_empty() {
+                p.index = None;
+                p.groups.clear();
+                p.front_removed = 0;
+            }
+            found
         };
-        destroy_prop(&item, run);
+        match next_group {
+            Some(group) => destroy_prop(&group, run),
+            None => break,
+        }
     }
 }
 
@@ -321,7 +471,7 @@ fn destroy_prop(item: &PropRc, run: &mut dyn FnMut(PendingDestroy)) {
 }
 
 pub fn first(props: &PropsRc) -> Option<PropRc> {
-    props.borrow().items.first().cloned()
+    props.borrow().items.front().cloned()
 }
 
 /// `obs_property_next`: the following property of the same set.
@@ -331,55 +481,44 @@ pub fn next(prop: &PropRc) -> Option<PropRc> {
         (b.parent.upgrade()?, b.pos)
     };
     let set = parent.borrow();
-    let i = if set.items.get(hint).is_some_and(|p| Rc::ptr_eq(p, prop)) {
-        hint
+    let i = if let Some(idx) = hint.checked_sub(set.front_removed)
+        && set.items.get(idx).is_some_and(|p| Rc::ptr_eq(p, prop))
+    {
+        idx
     } else {
         let idx = set.items.iter().position(|p| Rc::ptr_eq(p, prop))?;
-        prop.borrow_mut().pos = idx;
+        prop.borrow_mut().pos = set.front_removed.saturating_add(idx);
         idx
     };
     set.items.get(i + 1).cloned()
 }
 
-fn group_contents(props: &PropsRc) -> Vec<PropsRc> {
+enum GroupTargets {
+    Empty,
+    One(PropsRc),
+    Many(Vec<PropsRc>),
+}
+
+fn group_targets(props: &PropsRc) -> GroupTargets {
     let set = props.borrow();
-    if !set.has_groups {
-        return Vec::new();
+    match set.groups.as_slice() {
+        [] => GroupTargets::Empty,
+        [(_, only)] => GroupTargets::One(Rc::clone(only)),
+        many => {
+            record_temp_vec_clone();
+            GroupTargets::Many(many.iter().map(|(_, c)| Rc::clone(c)).collect())
+        }
     }
-    let out: Vec<PropsRc> = set
-        .items
-        .iter()
-        .filter_map(|p| {
-            record_linear_scan_step();
-            match &p.borrow().data {
-                Data::Group { content, .. } => Some(content.clone()),
-                _ => None,
-            }
-        })
-        .collect();
-    if !out.is_empty() {
-        record_temp_vec_clone();
-    }
-    out
 }
 
 /// `obs_properties_get`: this set first, then every group, recursively.
 pub fn get(props: &PropsRc, name: &CStr) -> Option<PropRc> {
     let set = props.borrow();
-    if let Some(p) = set.items.iter().find(|p| {
-        record_linear_scan_step();
-        p.borrow().name.as_c_str() == name
-    }) {
-        return Some(p.clone());
+    if let Some(p) = set.get_direct(name) {
+        return Some(p);
     }
-    if !set.has_groups {
-        return None;
-    }
-    for item in &set.items {
-        record_linear_scan_step();
-        if let Data::Group { content, .. } = &item.borrow().data
-            && let Some(found) = get(content, name)
-        {
+    for (_, content) in &set.groups {
+        if let Some(found) = get(content, name) {
             return Some(found);
         }
     }
@@ -405,22 +544,12 @@ pub fn topmost(props: &PropsRc) -> PropsRc {
 /// `contains_prop`.
 fn contains(props: &PropsRc, name: &CStr) -> bool {
     let set = props.borrow();
-    if set.items.iter().any(|p| {
-        record_linear_scan_step();
-        p.borrow().name.as_c_str() == name
-    }) {
+    if set.contains_direct(name) {
         return true;
     }
-    if !set.has_groups {
-        return false;
-    }
-    set.items.iter().any(|item| {
-        record_linear_scan_step();
-        match &item.borrow().data {
-            Data::Group { content, .. } => contains(content, name),
-            _ => false,
-        }
-    })
+    set.groups
+        .iter()
+        .any(|(_, content)| contains(content, name))
 }
 
 /// `has_prop`: the name is in use anywhere in the tree this set belongs to.
@@ -435,20 +564,20 @@ pub fn has_prop(props: &PropsRc, name: &CStr) -> bool {
 pub fn remove_by_name(props: &PropsRc, name: &CStr, run: &mut dyn FnMut(PendingDestroy)) {
     let removed = {
         let mut set = props.borrow_mut();
-        set.items
-            .iter()
-            .position(|p| {
-                record_linear_scan_step();
-                p.borrow().name.as_c_str() == name
-            })
-            .map(|i| set.items.remove(i))
+        set.remove_direct(name)
     };
     if let Some(p) = removed {
         destroy_prop(&p, run);
         return;
     }
-    for g in group_contents(props) {
-        remove_by_name(&g, name, run);
+    match group_targets(props) {
+        GroupTargets::Empty => {}
+        GroupTargets::One(g) => remove_by_name(&g, name, run),
+        GroupTargets::Many(groups) => {
+            for g in groups {
+                remove_by_name(&g, name, run);
+            }
+        }
     }
 }
 
@@ -463,20 +592,14 @@ pub fn apply_settings_order(props: &PropsRc) -> Vec<PropRc> {
 }
 
 fn collect_with_callback(props: &PropsRc, out: &mut Vec<PropRc>) {
-    let items = props.borrow().items.clone();
-    if !items.is_empty() {
-        record_temp_vec_clone();
-    }
-    for p in items {
-        if let Data::Group { content, .. } = &p.borrow().data {
+    let set = props.borrow();
+    for p in &set.items {
+        let b = p.borrow();
+        if let Data::Group { content, .. } = &b.data {
             collect_with_callback(content, out);
         }
-        let has_cb = {
-            let b = p.borrow();
-            b.modified.is_some() || b.modified2.is_some()
-        };
-        if has_cb {
-            out.push(p);
+        if b.modified.is_some() || b.modified2.is_some() {
+            out.push(Rc::clone(p));
         }
     }
 }
@@ -510,11 +633,15 @@ pub fn add(
 }
 
 fn push(props: &PropsRc, name: &CStr, desc: Option<&CStr>, kind: i32, data: Data) -> PropRc {
-    let is_group = matches!(data, Data::Group { .. });
+    let group_content = match &data {
+        Data::Group { content, .. } => Some(Rc::clone(content)),
+        _ => None,
+    };
     let mut set = props.borrow_mut();
-    let pos = set.items.len();
+    let pos = set.front_removed.saturating_add(set.items.len());
+    let shared_name: Rc<CStr> = Rc::from(name);
     let p = Rc::new(RefCell::new(Prop {
-        name: name.to_owned(),
+        name: Rc::clone(&shared_name),
         desc: dup(desc),
         long_desc: None,
         priv_: 0,
@@ -527,10 +654,23 @@ fn push(props: &PropsRc, name: &CStr, desc: Option<&CStr>, kind: i32, data: Data
         modified2: None,
         data,
     }));
-    if is_group {
-        set.has_groups = true;
+    if let Some(content) = group_content {
+        set.groups.push((Rc::clone(&p), content));
     }
-    set.items.push(p.clone());
+    if let Some(index) = &mut set.index {
+        index.insert(shared_name, Rc::clone(&p));
+    } else if set.items.len() >= INDEX_THRESHOLD {
+        let mut index = HashMap::with_capacity_and_hasher(
+            (set.items.len() + 1).next_power_of_two(),
+            FastBuildHasher::new(),
+        );
+        for item in &set.items {
+            index.insert(Rc::clone(&item.borrow().name), Rc::clone(item));
+        }
+        index.insert(shared_name, Rc::clone(&p));
+        set.index = Some(index);
+    }
+    set.items.push_back(Rc::clone(&p));
     p
 }
 
@@ -572,9 +712,11 @@ pub fn add_list(
 
 /// `check_property_group_recursion`.
 fn group_recursion(parent: &PropsRc, group: &PropsRc) -> bool {
-    group_contents(group)
+    group
+        .borrow()
+        .groups
         .iter()
-        .any(|c| Rc::ptr_eq(c, parent) || Rc::ptr_eq(c, group) || group_recursion(parent, c))
+        .any(|(_, c)| Rc::ptr_eq(c, parent) || Rc::ptr_eq(c, group) || group_recursion(parent, c))
 }
 
 /// `obs_properties_add_group`. `has_prop` runs for the name, then (C order)
@@ -588,7 +730,8 @@ pub fn add_group(
     group: Option<&PropsRc>,
     mut on_exists: impl FnMut(&CStr),
 ) -> Result<PropRc, AddError> {
-    if has_prop(props, name) {
+    let top = topmost(props);
+    if contains(&top, name) {
         on_exists(name);
         return Err(AddError::Exists);
     }
@@ -596,20 +739,16 @@ pub fn add_group(
     if Rc::ptr_eq(props, group) || group_recursion(props, group) {
         return Err(AddError::BadGroup);
     }
-    let names: Vec<CString> = group
-        .borrow()
-        .items
-        .iter()
-        .map(|p| p.borrow().name.clone())
-        .collect();
-    if !names.is_empty() {
-        record_temp_vec_clone();
-    }
-    for n in &names {
-        if has_prop(props, n) {
-            on_exists(n);
-            return Err(AddError::BadGroup);
-        }
+    let conflict = {
+        let g = group.borrow();
+        g.items.iter().find_map(|p| {
+            let prop_name = &p.borrow().name;
+            contains(&top, prop_name).then(|| Rc::clone(prop_name))
+        })
+    };
+    if let Some(conflict) = conflict {
+        on_exists(&conflict);
+        return Err(AddError::BadGroup);
     }
     let p = push(
         props,
@@ -687,15 +826,16 @@ mod tests {
         let p0 = add(&props, c"a", None, ty::BOOL, Data::None).unwrap();
         let p1 = add(&props, c"b", None, ty::BOOL, Data::None).unwrap();
         let p2 = add(&props, c"c", None, ty::BOOL, Data::None).unwrap();
-        assert!(!props.borrow().has_groups);
+        assert!(props.borrow().groups.is_empty());
         assert!(Rc::ptr_eq(&next(&p0).unwrap(), &p1));
         assert!(Rc::ptr_eq(&next(&p1).unwrap(), &p2));
         assert!(next(&p2).is_none());
 
         remove_by_name(&props, c"a", &mut |_| {});
-        // `p1` still had `pos == 1` until `next(&p1)` self-heals it to 0.
+        // Removing from the front advances `front_removed`, so `p1`'s `pos == 1`
+        // resolves to deque index 0 in O(1) without scanning.
         assert!(Rc::ptr_eq(&next(&p1).unwrap(), &p2));
-        assert_eq!(p1.borrow().pos, 0);
+        assert_eq!(p1.borrow().pos, 1);
         assert!(next(&p2).is_none());
 
         destroy(&props, &mut |_| {});
