@@ -186,6 +186,14 @@ OBSGpuStatusDialog::OBSGpuStatusDialog(QWidget *parent, QueryFn queryFnIn)
 	flameGraphPlaceholder = placeholderLabel;
 	flameGraphGroup->list()->addRow(flameGraphPlaceholder);
 	flameGraphGroup->setExpanded(false);
+	flameGraph = new GpuFlameGraphWidget(flameGraphGroup);
+	SetFlameGraphWidget(flameGraph);
+	connect(flameGraphGroup, &idian::CollapsibleGroup::expandedChanged, this, [this](bool expanded) {
+		SetCompactMode(expanded);
+		if (flameGraph) {
+			flameGraph->SetExpanded(expanded);
+		}
+	});
 	contentLayout->addWidget(flameGraphGroup);
 
 	// Existing Software-rendering causes
@@ -290,6 +298,9 @@ void OBSGpuStatusDialog::showEvent(QShowEvent *event)
 	QDialog::showEvent(event);
 	dialogShown = true;
 	ApplyRefreshTimer(true);
+	if (flameGraph) {
+		flameGraph->SetHostShown(true);
+	}
 	RefreshNow();
 }
 
@@ -298,12 +309,18 @@ void OBSGpuStatusDialog::hideEvent(QHideEvent *event)
 	QDialog::hideEvent(event);
 	dialogShown = false;
 	ApplyRefreshTimer(false);
+	if (flameGraph) {
+		flameGraph->SetHostShown(false);
+	}
 }
 
 void OBSGpuStatusDialog::closeEvent(QCloseEvent *event)
 {
 	dialogShown = false;
 	ApplyRefreshTimer(false);
+	if (flameGraph) {
+		flameGraph->SetHostShown(false);
+	}
 	QDialog::closeEvent(event);
 }
 
@@ -389,6 +406,18 @@ void OBSGpuStatusDialog::Refresh(const GpuStatus::Info &info)
 	logCard->setVisible(plan.showLogSection);
 	if (plan.showLogSection) {
 		logTextEdit->setPlainText(info.logLines.join("\n"));
+	}
+
+	if (flameGraph) {
+		flameGraph->SetGpuPassTimersSupported(info.model.capabilities.gpuPassTimers);
+		if (const auto *active = info.model.ActiveGpu(); active && active->utilization.has_value() &&
+								 info.model.capabilities.perProcessUtilization &&
+								 active->obsUtilization.has_value()) {
+			const int other = std::max(0, *active->utilization - *active->obsUtilization);
+			flameGraph->SetExternalGpuPercent(static_cast<double>(other));
+		} else {
+			flameGraph->SetExternalGpuPercent(std::nullopt);
+		}
 	}
 }
 
