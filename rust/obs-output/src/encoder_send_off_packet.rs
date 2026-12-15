@@ -91,6 +91,14 @@ pub trait SendOff {
     fn send(&mut self, index: usize, with_time: bool);
     /// Unlocks the encoder's `callbacks_mutex`.
     fn unlock_callbacks(&mut self);
+    /// Enters the shared refcounted packet fan-out scope under
+    /// `callbacks_mutex` for `callback_count` callbacks.
+    fn begin_fanout(&mut self, _callback_count: usize) {}
+    /// Leaves the fan-out scope before unlocking `callbacks_mutex`.
+    fn end_fanout(&mut self) {}
+    /// Releases any shared fan-out reference after unlocking
+    /// `callbacks_mutex`.
+    fn release_fanout(&mut self) {}
     /// `encoded_frames++`.
     fn count_encoded_frame(&mut self);
 }
