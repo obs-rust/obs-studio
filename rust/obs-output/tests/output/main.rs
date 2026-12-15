@@ -188,6 +188,8 @@ mod output_raw_audio_monitoring_callback_parity;
 mod output_raw_video_callback;
 mod output_raw_video_callback_parity;
 mod output_reconnect;
+mod output_reconnect_attempt;
+mod output_reconnect_attempt_parity;
 mod output_reconnect_callback;
 mod output_reconnect_callback_parity;
 mod output_reconnect_parity;

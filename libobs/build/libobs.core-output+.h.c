@@ -116,7 +116,7 @@
 #include "libobs/obs-output-raw-audio-callback-fields.c.h"
 #include "libobs/obs-output-raw-audio-monitoring-callback-fields.c.h"
 #include "libobs/obs-output-raw-video-callback-fields.c.h"
-#include "libobs/obs-output-reconnect-attempt.c.h"
+#include "libobs/obs-output-reconnect-attempt-fields.c.h"
 #include "libobs/obs-output-reconnect-callback-fields.c.h"
 #include "libobs/obs-output-reconnect-settings-fields.c.h"
 #include "libobs/obs-output-reconnecting-fields.c.h"

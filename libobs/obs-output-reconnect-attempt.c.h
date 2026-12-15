@@ -2,9 +2,12 @@
 
 /* The reconnect attempt obs_output_signal_stop() starts when an output
  * disconnects and may reconnect (#6928). Moved verbatim out of
- * obs-output.c.h. */
+ * obs-output.c.h. The C reference's original
+ * (libobs.ported-output-reconnect-attempt):
+ * obs-output-reconnect-attempt-support.c.h gives it the unity-local helpers
+ * of libobs.core-output. */
 
-/* Defined later in libobs.core-output. */
+/* Defined in obs-output-reconnect-attempt-support.c.h. */
 static inline bool delay_active(const struct obs_output *output);
 static inline void signal_reconnect(struct obs_output *output);
 static void *reconnect_thread(void *param);

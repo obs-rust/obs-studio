@@ -1,0 +1,5 @@
+# obs_output_reconnect_attempt(): obs-output-reconnect-attempt.c.h, the
+# reconnect attempt obs_output_signal_stop() starts when an output
+# disconnects and may reconnect (output_reconnect(), #6928). Declared only in
+# libobs sources, not in a public header, so the shim stays hidden.
+obs_output_reconnect_attempt
