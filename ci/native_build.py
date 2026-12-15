@@ -39,9 +39,6 @@ def main(argv: list[str]) -> int:
         print("native-build: could not determine the Rust host target", file=sys.stderr)
         return 1
     output = Path(os.environ.get("OBS_NATIVE_TOOL_OUTPUT") or REPOSITORY / "build_cargo" / "tool")
-    # Match the native Rust consumer safeguard in docs/ci-tooling.md. The
-    # tool inherits it too, as the exported shell variable did.
-    os.environ["SOLDR_RUSTC_WRAPPER"] = "none"
     build = subprocess.run(
         [
             "soldr", "cargo", "build", "--locked",
