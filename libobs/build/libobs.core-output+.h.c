@@ -70,6 +70,7 @@
 #include "libobs/obs-output-active-fields.c.h"
 #include "libobs/obs-output-actual-start-fields.c.h"
 #include "libobs/obs-output-actual-stop-fields.c.h"
+#include "libobs/obs-output-add-caption.c.h"
 #include "libobs/obs-output-audio-fields.c.h"
 #include "libobs/obs-output-begin-data-capture-fields.c.h"
 #include "libobs/obs-output-begin-helpers-fields.c.h"
