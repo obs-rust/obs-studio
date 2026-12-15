@@ -148,8 +148,35 @@ static bool enum_luids(void *param, uint32_t idx, uint64_t luid)
 	return true;
 }
 
+/* QuickSync only runs on Intel GPUs. Without one (an i7-8700K with its
+ * iGPU disabled behind an RTX card, for example) the obs-qsv-test process
+ * still started and cost ~70 ms of every launch to report nothing. */
+static bool has_intel_adapter()
+{
+	CComPtr<IDXGIFactory1> factory;
+	if (FAILED(CreateDXGIFactory1(__uuidof(IDXGIFactory1), (void **)&factory))) {
+		return true; /* Unknown: let the test process decide. */
+	}
+	CComPtr<IDXGIAdapter1> adapter;
+	for (UINT i = 0; factory->EnumAdapters1(i, &adapter) == S_OK; i++) {
+		DXGI_ADAPTER_DESC1 desc;
+		const bool intel = SUCCEEDED(adapter->GetDesc1(&desc)) && desc.VendorId == INTEL_VENDOR_ID;
+		adapter.Release();
+		if (intel) {
+			return true;
+		}
+	}
+	return false;
+}
+
 void check_adapters(struct adapter_info *adapter_info_list, size_t *adapter_count_out)
 {
+	if (!has_intel_adapter()) {
+		blog(LOG_INFO, "No Intel GPU found, skipping the QSV test");
+		*adapter_count_out = 0;
+		return;
+	}
+
 	char *test_exe = os_get_executable_path_ptr("obs-qsv-test.exe");
 	struct dstr cmd = {0};
 	struct dstr caps_str = {0};
