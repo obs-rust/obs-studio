@@ -415,14 +415,93 @@ pub struct SizePlan {
 
 /// Batched per-item render plan for `render_item()` and `render_item_texture()`.
 #[must_use]
-#[allow(clippy::todo)]
-pub fn item_plan(_input: &ItemInput, _draw_transform: Option<&Matrix4>) -> ItemPlan {
-    todo!("batched render item plan")
+pub fn item_plan(input: &ItemInput, draw_transform: Option<&Matrix4>) -> ItemPlan {
+    let use_texrender = texture_enabled(&input.triggers);
+    let action = texrender_action(input.has_texrender, use_texrender, input.format_matches);
+    let draw_child = child(input.user_visible, input.show_active, input.hide_active);
+    let srgb = linear_srgb(use_texrender, input.triggers.blend_method);
+
+    if use_texrender {
+        let eff = effect(input.triggers.scale_filter, input.scale_x, input.scale_y);
+        let mult = multiplier(
+            input.current_space,
+            input.source_space,
+            input.sdr_white_level,
+        );
+        let tech = technique(eff.upscale, input.current_space, input.source_space);
+        ItemPlan {
+            use_texrender: true,
+            texrender_action: action,
+            child: draw_child,
+            linear_srgb: srgb,
+            texcoords_centered: false,
+            clear_white: clear_white(input.triggers.blend_type),
+            crop_offset_x: crate::crop::crop_offset(
+                input.triggers.crop_left,
+                input.triggers.bounds_crop_left,
+            ),
+            crop_offset_y: crate::crop::crop_offset(
+                input.triggers.crop_top,
+                input.triggers.bounds_crop_top,
+            ),
+            effect: eff,
+            multiplier: mult,
+            technique: tech,
+            blend_row: blend_row(input.triggers.blend_type),
+        }
+    } else {
+        let centered = if draw_child == Child::Source {
+            draw_transform.is_some_and(texcoords_centered)
+        } else {
+            false
+        };
+        ItemPlan {
+            use_texrender: false,
+            texrender_action: action,
+            child: draw_child,
+            linear_srgb: srgb,
+            texcoords_centered: centered,
+            clear_white: false,
+            crop_offset_x: 0.0,
+            crop_offset_y: 0.0,
+            effect: EffectPlan {
+                effect: Effect::Default,
+                point_sampler: false,
+                base_dimension: false,
+                upscale: false,
+            },
+            multiplier: 1.0,
+            technique: Technique::Draw,
+            blend_row: BLEND_NORMAL,
+        }
+    }
 }
 
 /// Batched texrender size check and cropped dimensions (`size_empty`, `cx`, `cy`).
 #[must_use]
-#[allow(clippy::todo)]
-pub fn texrender_size(_triggers: &Triggers, _width: u32, _height: u32) -> SizePlan {
-    todo!("batched texrender size plan")
+pub fn texrender_size(triggers: &Triggers, width: u32, height: u32) -> SizePlan {
+    if size_empty(width, height) {
+        return SizePlan {
+            size_empty: true,
+            cx: 0,
+            cy: 0,
+        };
+    }
+    SizePlan {
+        size_empty: false,
+        cx: crate::crop::cropped_size(
+            width,
+            triggers.crop_left,
+            triggers.crop_right,
+            triggers.bounds_crop_left,
+            triggers.bounds_crop_right,
+        ),
+        cy: crate::crop::cropped_size(
+            height,
+            triggers.crop_top,
+            triggers.crop_bottom,
+            triggers.bounds_crop_top,
+            triggers.bounds_crop_bottom,
+        ),
+    }
 }

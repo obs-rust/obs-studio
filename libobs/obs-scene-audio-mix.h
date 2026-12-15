@@ -18,6 +18,7 @@
 
 #pragma once
 
+#include <stdbool.h>
 #include <stddef.h>
 
 /* The two mix kernels of scene_audio_render() in obs-scene.c, on plain
@@ -42,3 +43,10 @@ void obs_scene_audio_mix_with_buf(float *out, const float *in, const float *buf,
 
 /* scene_mix_audio(): out[pos + i] += in[i] for i in [0, count). */
 void obs_scene_audio_mix_add(float *out, const float *in, size_t pos, size_t count);
+
+/* Batched multi-plane mix for scene_audio_render(): skips immediately when
+ * audio_is_duplicated is true, otherwise runs obs_scene_audio_mix_with_buf()
+ * (when buf != NULL) or obs_scene_audio_mix_add() (when buf == NULL) across
+ * all plane_count active (mix, channel) planes in one call. */
+void obs_scene_audio_mix_planes(float *const *out_planes, const float *const *in_planes, size_t plane_count,
+				const float *buf, size_t pos, size_t count, bool audio_is_duplicated);

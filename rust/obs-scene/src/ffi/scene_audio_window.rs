@@ -23,7 +23,7 @@
 use std::os::raw::c_int;
 use std::slice;
 
-use crate::audio_window::{self as core, Child, CountInput, PickInput};
+use crate::audio_window::{self as core, Child};
 
 /// `OBS_SCENE_AUDIO_WINDOW_SOURCE`: `item->source`.
 pub const OBS_SCENE_AUDIO_WINDOW_SOURCE: c_int = 0;
@@ -176,24 +176,8 @@ pub unsafe extern "C" fn obs_scene_audio_window_pick_batch(
             slice::from_raw_parts_mut(children_out, count),
         )
     };
-    let mut picked = [Child::Source; 64];
-    let mut offset = 0;
-    while offset < count {
-        let chunk = (count - offset).min(picked.len());
-        let mut chunk_in = [PickInput::default(); 64];
-        for i in 0..chunk {
-            let item = in_slice[offset + i];
-            chunk_in[i] = PickInput {
-                visible: item.visible,
-                show_active: item.show_active,
-                hide_active: item.hide_active,
-            };
-        }
-        core::pick_batch(&chunk_in[..chunk], &mut picked[..chunk]);
-        for i in 0..chunk {
-            out_slice[offset + i] = child_value(picked[i]);
-        }
-        offset += chunk;
+    for (src, dst) in in_slice.iter().zip(out_slice.iter_mut()) {
+        *dst = child_value(core::pick(src.visible, src.show_active, src.hide_active));
     }
 }
 
@@ -220,20 +204,8 @@ pub unsafe extern "C" fn obs_scene_audio_window_counts_batch(
             slice::from_raw_parts_mut(counts_out, count),
         )
     };
-    let mut chunk_in = [CountInput::default(); 64];
-    let mut offset = 0;
-    while offset < count {
-        let chunk = (count - offset).min(chunk_in.len());
-        for i in 0..chunk {
-            let item = in_slice[offset + i];
-            chunk_in[i] = CountInput {
-                pending: item.pending,
-                visible: item.visible,
-                hide_active: item.hide_active,
-            };
-        }
-        core::counts_batch(&chunk_in[..chunk], &mut out_slice[offset..offset + chunk]);
-        offset += chunk;
+    for (src, dst) in in_slice.iter().zip(out_slice.iter_mut()) {
+        *dst = core::counts(src.pending, src.visible, src.hide_active);
     }
 }
 
