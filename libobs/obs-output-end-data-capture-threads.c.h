@@ -1,13 +1,10 @@
 #include "libobs/build/libobs.pch.h"
 
 /* The two bodies obs_output_end_data_capture_internal() runs on the output's
- * end-capture thread (#6862). Moved verbatim out of obs-output.c.h. */
-
-/* Defined later in libobs.core-output. */
-static inline void stop_audio_encoders(obs_output_t *output, encoded_callback_t encoded_callback);
-static inline void stop_video_encoders(obs_output_t *output, encoded_callback_t encoded_callback);
-static inline void stop_raw_audio(obs_output_t *output);
-static inline void default_raw_video_callback(void *param, struct video_data *frame);
+ * end-capture thread (#6862). Moved verbatim out of obs-output.c.h. The C
+ * reference's originals (libobs.ported-output-end-data-capture-threads):
+ * obs-output-end-data-capture-threads-support.c.h gives them the unity-local
+ * helpers of libobs.core-output, and the callbacks the capture connected. */
 
 static void *end_data_capture_thread(void *data)
 {

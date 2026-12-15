@@ -323,6 +323,7 @@ pub mod output_begin_helpers;
 pub mod output_create;
 pub mod output_destroy;
 pub mod output_end_data_capture;
+pub mod output_end_data_capture_threads;
 pub mod output_remove_encoder;
 pub mod output_signal_stop;
 

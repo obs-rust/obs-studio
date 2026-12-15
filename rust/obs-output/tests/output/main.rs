@@ -352,6 +352,8 @@ mod output_destroy;
 mod output_destroy_parity;
 mod output_end_data_capture;
 mod output_end_data_capture_parity;
+mod output_end_data_capture_threads;
+mod output_end_data_capture_threads_parity;
 mod output_force_stop;
 mod output_force_stop_parity;
 mod output_pause_entry;
