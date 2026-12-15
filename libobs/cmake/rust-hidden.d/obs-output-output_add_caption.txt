@@ -1,0 +1,5 @@
+# obs_output_add_caption(): obs-output-add-caption.c.h, the caption
+# insertion obs_output_interleave_add_caption() runs on each video packet the
+# interleaver sends (add_caption(), #6938). Declared only in libobs sources,
+# not in a public header, so the shim stays hidden.
+obs_output_add_caption

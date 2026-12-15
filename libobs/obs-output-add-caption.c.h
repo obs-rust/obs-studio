@@ -1,23 +1,10 @@
 #include "libobs/build/libobs.pch.h"
 
 /* The caption insertion the interleaver runs on each video packet it
- * sends (#6938). Moved verbatim out of obs-output.c.h. */
-
-static size_t extract_buffer_from_sei(sei_t *sei, uint8_t **data_out)
-{
-	if (!sei || !sei->head) {
-		return 0;
-	}
-	/* We should only need to get one payload, because the SEI that was
-	 * generated should only have one message, so no need to iterate. If
-	 * we did iterate, we would need to generate multiple OBUs. */
-	sei_message_t *msg = sei_message_head(sei);
-	int payload_size = (int)sei_message_size(msg);
-	uint8_t *payload_data = sei_message_data(msg);
-	*data_out = bmalloc((size_t)payload_size);
-	memcpy(*data_out, payload_data, (size_t)payload_size);
-	return (size_t)payload_size;
-}
+ * sends (#6938). Moved verbatim out of obs-output.c.h. The C reference's
+ * original (libobs.ported-output-add-caption):
+ * obs-output-add-caption-support.c.h gives it extract_buffer_from_sei(),
+ * which stays in libobs.core-output (obs-output-add-caption-fields.c.h). */
 
 static const uint8_t nal_start[4] = {0, 0, 0, 1};
 

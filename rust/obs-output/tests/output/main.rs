@@ -130,6 +130,8 @@ mod output_active;
 mod output_active_parity;
 mod output_actual_start;
 mod output_actual_start_parity;
+mod output_add_caption;
+mod output_add_caption_parity;
 mod output_audio;
 mod output_audio_parity;
 
