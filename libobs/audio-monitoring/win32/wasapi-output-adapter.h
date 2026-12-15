@@ -22,7 +22,10 @@ struct wasapi_monitor_host {
 /* The IAudioClient3 low-latency probe of wasapi-output-probe.c.h: the
  * interface query, the engine period, the shared stream at the minimum period,
  * the legacy one-second Initialize() fallback and the release, in the C's
- * order. It logs its own two lines and reports whether the stream is
- * initialized; the lifecycle core asks for it as one step, as the C's
- * audio_monitor_init_wasapi() ran it inline. */
+ * order. The decision is the safe core in
+ * rust/obs-audio-monitoring/src/wasapi_probe.rs, which asks this file for each
+ * step; the trampoline builds the call's state and calls it. It logs its own
+ * two lines and reports whether the stream is initialized; the lifecycle core
+ * asks for it as one step, as the C's audio_monitor_init_wasapi() ran it
+ * inline. */
 bool wasapi_monitor_initialize_stream(struct wasapi_monitor_host *host, struct audio_monitor *monitor);

@@ -49,7 +49,7 @@
     clippy::unreachable
 )]
 
-use crate::wasapi_period::SharedPeriodRange;
+use crate::wasapi_period::{LEGACY_SHARED_BUFFER_HNS, SharedPeriodRange};
 
 /// A line the probe logs. The host formats it with the C's `format` string and
 /// the `[audio monitoring: '%s']` prefix, naming the monitor's source, so the
@@ -101,6 +101,41 @@ pub trait Host {
 
 /// The `IAudioClient3` probe and its legacy fallback, as one step of the
 /// monitor's open: whether the stream is initialised.
+///
+/// The C's `low_latency_initialized` is this function's `low_latency`: every
+/// branch that does not set it reaches the fallback, and the fallback is the
+/// only path that can report a failed stream.
 pub fn initialize_stream<H: Host>(host: &mut H) -> bool {
-    todo!()
+    let mut low_latency = false;
+
+    if let Some(client3) = host.query_client3() {
+        let (hr3, period) = host.get_shared_mode_engine_period(client3);
+        // `SUCCEEDED(hr3) && min_period > 0`: an engine period of 0 frames is
+        // no period to open the shared stream at, whatever the call answered.
+        if hr3 >= 0 && period.min_frames > 0 {
+            let hr3 = host.initialize_shared_audio_stream(client3, period.min_frames);
+            if hr3 >= 0 {
+                low_latency = true;
+                // Read before the log, so the host is borrowed once.
+                let sample_rate = host.sample_rate();
+                host.log(Log::LowLatency {
+                    period_frames: period.min_frames,
+                    sample_rate,
+                });
+            }
+        }
+        // Every path that got the interface gives it back, and the success
+        // line is already out: the C releases after the log.
+        host.release_client3(client3);
+    }
+
+    if !low_latency {
+        let hr = host.initialize_legacy(LEGACY_SHARED_BUFFER_HNS);
+        if hr < 0 {
+            host.log(Log::InitializeFailed { hr });
+            return false;
+        }
+    }
+
+    true
 }
