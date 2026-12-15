@@ -3679,6 +3679,12 @@ area.
 
 ### Security hardening
 
+- **Stream secrets left out of the log.** When an SRT, RIST, MPEG-TS or
+  custom FFmpeg output fails to connect or close, the log shows the server's
+  address and port but no longer its passphrase, stream ID, user name and
+  password, or stream key, so a log shared for help does not give them away.
+  *All*, pending merge. Issue
+  [#6932](https://github.com/obs-rust/obs-studio/issues/6932).
 - Malformed data from an RTMP server (a zero or negative chunk size, deep or
   broken AMF data, oversized fields) can no longer hang the stream, crash
   OBS or corrupt memory. *All*, 2026-10-11. Issues

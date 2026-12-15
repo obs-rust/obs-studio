@@ -1004,6 +1004,7 @@ _obs_cross_plugin(
     build/obs-ffmpeg.nvenc+.h.c
     build/obs-ffmpeg.output+.h.c
     build/obs-ffmpeg.source+.h.c
+    build/obs-ffmpeg.url-log+.h.c
     build/obs-ffmpeg.video-encoders+.h.c
   INCLUDES shared/media-playback shared/opts-parser plugins/obs-ffmpeg/hosts/${_obs_ffmpeg_net_host}
   DEFINES ENABLE_FFMPEG_LOGGING ENABLE_FFMPEG_NVENC NEW_MPEGTS_OUTPUT

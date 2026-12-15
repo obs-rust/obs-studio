@@ -1,0 +1,26 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_ffmpeg_url_for_log": {
+      "sources": [
+        "test/cmocka/test_ffmpeg_url_for_log.c",
+        "plugins/obs-ffmpeg/obs-ffmpeg-url-log.c.h"
+      ],
+      "includes": [
+        "plugins/obs-ffmpeg"
+      ],
+      "libraries": [
+        "OBS::native-test-cmocka"
+      ],
+      "watch_inputs": [
+        "plugins/obs-ffmpeg/obs-ffmpeg-url-log.h",
+        "plugins/obs-ffmpeg/build/obs-ffmpeg-url-log.pch.h"
+      ]
+    }
+  },
+  "tests": {
+    "test_ffmpeg_url_for_log": {
+      "target": "test_ffmpeg_url_for_log"
+    }
+  }
+}

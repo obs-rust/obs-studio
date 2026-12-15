@@ -18,6 +18,7 @@
 #pragma once
 #include <obs-module.h>
 #include "obs-ffmpeg-url.h"
+#include "obs-ffmpeg-url-log.h"
 #include <librist/librist.h>
 #include <librist/version.h>
 
@@ -138,7 +139,9 @@ static int librist_close(URLContext *h)
 	if (s->ctx)
 		ret = rist_destroy(s->ctx);
 	if (ret < 0) {
-		blog(LOG_ERROR, "[obs-ffmpeg mpegts muxer / librist]: Failed to close properly %s", h->url);
+		char url_log[OBS_FFMPEG_URL_LOG_SIZE];
+		blog(LOG_ERROR, "[obs-ffmpeg mpegts muxer / librist]: Failed to close properly %s",
+		     obs_ffmpeg_url_for_log(url_log, sizeof(url_log), h->url));
 		return -1;
 	}
 	s->ctx = NULL;
@@ -217,7 +220,9 @@ static int librist_open(URLContext *h, const char *uri)
 	ret = rist_parse_address2(uri, &peer_config);
 #endif
 	if (ret < 0) {
-		blog(LOG_ERROR, "[obs-ffmpeg mpegts muxer / librist]: Failed to parse url: %s", uri);
+		char url_log[OBS_FFMPEG_URL_LOG_SIZE];
+		blog(LOG_ERROR, "[obs-ffmpeg mpegts muxer / librist]: Failed to parse url: %s",
+		     obs_ffmpeg_url_for_log(url_log, sizeof(url_log), uri));
 		librist_close(h);
 		return OBS_OUTPUT_BAD_PATH;
 	}

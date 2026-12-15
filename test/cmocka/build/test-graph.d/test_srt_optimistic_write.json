@@ -3,7 +3,8 @@
   "targets": {
     "test_srt_optimistic_write": {
       "sources": [
-        "test/cmocka/test_srt_optimistic_write.c"
+        "test/cmocka/test_srt_optimistic_write.c",
+        "plugins/obs-ffmpeg/obs-ffmpeg-url-log.c.h"
       ],
       "libraries": [
         "OBS::libobs",

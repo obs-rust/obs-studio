@@ -3,7 +3,8 @@
   "targets": {
     "test_rist_open_cleanup": {
       "sources": [
-        "test/cmocka/test_rist_open_cleanup.c"
+        "test/cmocka/test_rist_open_cleanup.c",
+        "plugins/obs-ffmpeg/obs-ffmpeg-url-log.c.h"
       ],
       "libraries": [
         "OBS::libobs",

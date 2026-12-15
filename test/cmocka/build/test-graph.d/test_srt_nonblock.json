@@ -3,7 +3,8 @@
   "targets": {
     "test_srt_nonblock": {
       "sources": [
-        "test/cmocka/test_srt_nonblock.c"
+        "test/cmocka/test_srt_nonblock.c",
+        "plugins/obs-ffmpeg/obs-ffmpeg-url-log.c.h"
       ],
       "libraries": [
         "OBS::libobs",

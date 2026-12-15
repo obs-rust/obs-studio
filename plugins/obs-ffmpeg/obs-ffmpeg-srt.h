@@ -18,6 +18,7 @@
 #pragma once
 #include <obs-module.h>
 #include "obs-ffmpeg-url.h"
+#include "obs-ffmpeg-url-log.h"
 #include <srt/srt.h>
 #include <libavformat/avformat.h>
 
@@ -274,9 +275,9 @@ static int libsrt_listen(int eid, SRTSOCKET fd, const struct sockaddr *addr, soc
 		return err;
 	}
 
+	/* The stream ID can carry a secret (#6932): log its length only. */
 	if (!libsrt_getsockopt(h, ret, SRTO_STREAMID, "SRTO_STREAMID", streamid, &streamid_len))
-		blog(LOG_INFO, "[obs-ffmpeg mpegts muxer / libsrt]: Accept streamid [%s], length %d", streamid,
-		     streamid_len);
+		blog(LOG_INFO, "[obs-ffmpeg mpegts muxer / libsrt]: Accept streamid, length %d", streamid_len);
 
 	return ret;
 }
@@ -291,12 +292,14 @@ static int libsrt_listen_connect(int eid, SRTSOCKET fd, const struct sockaddr *a
 
 	ret = libsrt_network_wait_fd_timeout(h, eid, 1, timeout, &h->interrupt_callback);
 	if (ret < 0) {
+		char url_log[OBS_FFMPEG_URL_LOG_SIZE];
+		obs_ffmpeg_url_for_log(url_log, sizeof(url_log), h->url);
 		if (will_try_next) {
 			blog(LOG_WARNING,
 			     "[obs-ffmpeg mpegts muxer / libsrt]: Connection to %s failed (%s), trying next address",
-			     h->url, av_err2str(ret));
+			     url_log, av_err2str(ret));
 		} else {
-			blog(LOG_ERROR, "[obs-ffmpeg mpegts muxer / libsrt]: Connection to %s failed: %s", h->url,
+			blog(LOG_ERROR, "[obs-ffmpeg mpegts muxer / libsrt]: Connection to %s failed: %s", url_log,
 			     av_err2str(ret));
 		}
 	} else {
