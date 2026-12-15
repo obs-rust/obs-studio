@@ -143,6 +143,8 @@ mod output_caption_queue;
 mod output_caption_queue_parity;
 mod output_caption_text1;
 mod output_caption_text1_parity;
+mod output_caption_text2;
+mod output_caption_text2_parity;
 mod output_congestion;
 mod output_congestion_parity;
 mod output_dup_last_error;
