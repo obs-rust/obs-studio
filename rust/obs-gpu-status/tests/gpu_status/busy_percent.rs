@@ -91,3 +91,62 @@ fn garbage_or_out_of_range_is_unavailable() {
         Utilization::Unavailable
     );
 }
+
+#[test]
+fn suspended_amdgpu_reports_zero_without_waking_d3cold() {
+    let t = tree("suspended");
+    card(&t.0, "0000:01:00.0", "card0", Some("99\n"));
+    let power = t.0.join("sys/devices/pci0000:00/0000:01:00.0/power");
+    fs::create_dir_all(&power).unwrap();
+    fs::write(power.join("runtime_status"), "suspended\n").unwrap();
+    // Must honor runtime_status == "suspended" and report 0% instead of reading 99.
+    assert_eq!(
+        obs_gpu_status::amdgpu_busy_percent(&t.0, "0000:01:00.0"),
+        Utilization::Percent(0)
+    );
+    assert_eq!(
+        obs_gpu_status::read_amdgpu_metrics(&t.0, "0000:01:00.0"),
+        None
+    );
+}
+
+#[test]
+fn parses_amdgpu_metrics_v1_v2_v3_headers() {
+    // v1.3 dGPU table: gfx@16, umc@18, mm@20.
+    let mut v1 = vec![0u8; 32];
+    v1[0..2].copy_from_slice(&32u16.to_le_bytes());
+    v1[2] = 1; // format_revision
+    v1[3] = 3; // content_revision
+    v1[16..18].copy_from_slice(&73u16.to_le_bytes()); // gfx
+    v1[18..20].copy_from_slice(&41u16.to_le_bytes()); // umc
+    v1[20..22].copy_from_slice(&28u16.to_le_bytes()); // mm/vcn
+    let m1 = obs_gpu_status::parse_amdgpu_metrics(&v1).expect("v1 metrics");
+    assert_eq!(m1.format_revision, 1);
+    assert_eq!(m1.gfx_activity, Some(73));
+    assert_eq!(m1.umc_activity, Some(41));
+    assert_eq!(m1.mm_activity, Some(28));
+
+    // v2.2 APU table: gfx@28, mm@30 (centi-percent 5500 -> 55%).
+    let mut v2 = vec![0u8; 40];
+    v2[0..2].copy_from_slice(&40u16.to_le_bytes());
+    v2[2] = 2;
+    v2[3] = 2;
+    v2[28..30].copy_from_slice(&5500u16.to_le_bytes());
+    v2[30..32].copy_from_slice(&0xFFFFu16.to_le_bytes()); // N/A
+    let m2 = obs_gpu_status::parse_amdgpu_metrics(&v2).expect("v2 metrics");
+    assert_eq!(m2.format_revision, 2);
+    assert_eq!(m2.gfx_activity, Some(55));
+    assert_eq!(m2.mm_activity, None);
+
+    // v3.0 APU table: gfx@42, mm@44.
+    let mut v3 = vec![0u8; 48];
+    v3[0..2].copy_from_slice(&48u16.to_le_bytes());
+    v3[2] = 3;
+    v3[3] = 0;
+    v3[42..44].copy_from_slice(&64u16.to_le_bytes());
+    v3[44..46].copy_from_slice(&19u16.to_le_bytes());
+    let m3 = obs_gpu_status::parse_amdgpu_metrics(&v3).expect("v3 metrics");
+    assert_eq!(m3.format_revision, 3);
+    assert_eq!(m3.gfx_activity, Some(64));
+    assert_eq!(m3.mm_activity, Some(19));
+}

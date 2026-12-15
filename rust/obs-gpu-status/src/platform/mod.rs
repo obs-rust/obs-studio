@@ -49,8 +49,8 @@ pub fn usage_sources() -> Vec<Box<dyn crate::usage::UsageSource>> {
 }
 
 /// Default host [`crate::backend::GpuTelemetryBackend`].
-/// Windows uses the full DXGI + PDH + D3DKMT backend (#6896); Linux and macOS
-/// still use the Step 1 wrapper until Steps 3–4 replace them.
+/// Windows (#6896) and Linux (#6897) use their native multi-GPU backends;
+/// macOS uses the Step 1 wrapper until Step 4 (#6899) lands.
 pub fn telemetry_backend() -> Box<dyn crate::backend::GpuTelemetryBackend> {
     host_telemetry_backend()
 }
@@ -205,14 +205,13 @@ impl crate::usage::UsageSource for PdhSource {
 
 cfg_select! {
     target_os = "linux" => {
+        mod linux;
 
         /// Only Windows gives console children their own window.
         pub(crate) fn hide_console(_cmd: &mut std::process::Command) {}
 
         fn host_telemetry_backend() -> Box<dyn crate::backend::GpuTelemetryBackend> {
-            Box::new(HostTelemetryBackend {
-                sampler: crate::usage::Sampler::new(usage_sources()),
-            })
+            linux::telemetry_backend()
         }
         /// GPUs on this machine: the sysfs/`/dev/dri` tree, then `nvidia-smi`.
         pub fn system_devices() -> Vec<GpuDevice> {
@@ -222,9 +221,13 @@ cfg_select! {
         }
 
         /// The PCI device behind the render node that EGL reports for the
-        /// display (obs-rust/obs-studio#1020).
+        /// display (obs-rust/obs-studio#1020), with GLX `GL_RENDERER` matching (#6897).
         pub fn render_adapter(hint: crate::RenderHint<'_>) -> crate::RenderAdapter {
-            crate::render_adapter(std::path::Path::new("/"), hint.render_node)
+            crate::render_adapter_with_renderer(
+                std::path::Path::new("/"),
+                hint.render_node,
+                hint.renderer_name,
+            )
         }
 
         fn nvml_candidates() -> &'static [&'static str] {
@@ -306,13 +309,14 @@ cfg_select! {
         /// Only Windows gives console children their own window.
         pub(crate) fn hide_console(_cmd: &mut std::process::Command) {}
 
+        #[allow(unsafe_code)] // Metal, IOKit and objc calls; see the module docs
+        mod macos;
+
         fn host_telemetry_backend() -> Box<dyn crate::backend::GpuTelemetryBackend> {
             Box::new(HostTelemetryBackend {
                 sampler: crate::usage::Sampler::new(usage_sources()),
             })
         }
-        #[allow(unsafe_code)] // Metal, IOKit and objc calls; see the module docs
-        mod macos;
 
         /// GPUs on this machine. macOS has no sysfs or DXGI, so only
         /// `nvidia-smi` is consulted.
