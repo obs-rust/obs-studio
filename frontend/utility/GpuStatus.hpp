@@ -1,5 +1,7 @@
 #pragma once
 
+#include "GpuStatusViewModel.hpp"
+
 #include <QString>
 #include <QStringList>
 
@@ -15,17 +17,22 @@ struct Info {
 	State state = State::Green;
 	QString adapter;
 	QString summary;
-	/* The status bar label ("GPU: 37%", "GPU: n/a", "CPU rendering") and the
-	 * tooltip lines below the summary (#1025). */
+	/* The status bar label ("GPU: 37%", "iGPU: 99%", "dGPU: 37%", "GPU0: 37%",
+	 * "GPU: n/a", "CPU rendering") and the tooltip lines below the summary (#1025, #6901). */
 	QString label;
 	QStringList details;
 	QStringList causes;
 	QStringList gpus;
 	/* OBS log lines that explain the state. */
 	QStringList logLines;
+	/* Structured capability-driven multi-GPU telemetry model (#6901). */
+	GpuStatusViewModel::ReportModel model;
 	/* The gpuAcceleration object obs-websocket returns in GetStats. */
 	std::string json;
 };
+
+/* Localized UI strings for GpuStatusViewModel tooltips and dialog cards. */
+GpuStatusViewModel::Strings LocalizedStrings();
 
 /* False in builds without rust/obs-gpu-status; nothing is shown then. */
 bool Available();

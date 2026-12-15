@@ -8,17 +8,38 @@
 /* utility/GpuStatus.cpp */
 #include "frontend/utility/GpuStatus.hpp"
 #include "frontend/utility/platform.hpp"
+#include "frontend/dialogs/OBSGpuStatusDialog.hpp"
 
 #ifdef OBS_GPU_STATUS
 #include "frontend/utility/obs-gpu-status.h"
 #endif
 
+#include <Idian/CollapsibleGroup.hpp>
+#include <Idian/Row.hpp>
+#include <Idian/RowInfo.hpp>
+#include <Idian/RowList.hpp>
+
 #include <OBSApp.hpp>
 #include <obs.h>
 
+#include <QApplication>
+#include <QClipboard>
+#include <QFrame>
+#include <QHBoxLayout>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QLabel>
+#include <QPainter>
+#include <QPixmap>
+#include <QPlainTextEdit>
+#include <QProgressBar>
+#include <QPushButton>
+#include <QScrollArea>
+#include <QTimer>
+#include <QToolButton>
+#include <QVBoxLayout>
 
+#include <algorithm>
 #include <cstring>
 #include <mutex>

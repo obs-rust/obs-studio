@@ -7,6 +7,7 @@
 #include <QPointer>
 #include <QStatusBar>
 
+class OBSGpuStatusDialog;
 class QPushButton;
 class QTimer;
 
@@ -63,6 +64,7 @@ private:
 
 	QPointer<QPushButton> gpuStatusButton;
 	QPointer<QTimer> gpuStatusTimer;
+	QPointer<OBSGpuStatusDialog> gpuStatusDialog;
 
 	QPointer<QTimer> refreshTimer;
 	QPointer<QTimer> messageTimer;

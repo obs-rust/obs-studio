@@ -42,6 +42,7 @@ public:
 	bool isChecked();
 
 	void setExpanded(bool expand = true);
+	bool isExpanded() const;
 
 	Row *row() { return rowWidget; }
 	RowList *list() { return propertyList; }
@@ -61,5 +62,6 @@ protected:
 
 signals:
 	void toggled(bool checked);
+	void expandedChanged(bool expanded);
 };
 } // namespace idian

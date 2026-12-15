@@ -609,6 +609,11 @@ void OBSBasicStatusBar::UpdateIcons()
 	recordingInactivePixmap = GetPixmap("recording-inactive.svg");
 	recordingPauseInactivePixmap = GetPixmap("recording-pause-inactive.svg");
 
+	/* Reset monotonic width lock when theme/font changes (#6901). */
+	if (gpuStatusButton) {
+		gpuStatusButton->setMinimumWidth(0);
+	}
+
 	bool streaming = obs_frontend_streaming_active();
 
 	if (!streaming) {
@@ -687,8 +692,16 @@ void OBSBasicStatusBar::UpdateGpuStatus()
 	const char *key = info.state == GpuStatus::State::Green    ? "Basic.StatusBar.GpuStatus.Green"
 			  : info.state == GpuStatus::State::Yellow ? "Basic.StatusBar.GpuStatus.Yellow"
 								   : "Basic.StatusBar.GpuStatus.Red";
-	QStringList tooltip = {QTStr(key), info.summary};
-	tooltip << info.details;
+	QStringList tooltip;
+	if (!info.model.gpus.empty()) {
+		const auto lines = GpuStatusViewModel::BuildTooltipLines(info.model, GpuStatus::LocalizedStrings());
+		for (const auto &line : lines) {
+			tooltip << QString::fromStdString(line);
+		}
+	} else {
+		tooltip << QTStr(key) << info.summary << info.details
+			<< QString::fromStdString(GpuStatus::LocalizedStrings().tooltipFooter);
+	}
 	gpuStatusButton->setIcon(QIcon(dot));
 	gpuStatusButton->setText(info.label);
 	/* Grow only, so "GPU: 9%" -> "GPU: 10%" does not shift the bar. */
@@ -701,31 +714,14 @@ void OBSBasicStatusBar::UpdateGpuStatus()
 
 void OBSBasicStatusBar::ShowGpuStatusDialog()
 {
-	GpuStatus::Info info = GpuStatus::Query();
 	UpdateGpuStatus();
-
-	QString text = "<p>" + info.summary.toHtmlEscaped() + "</p>";
-	text += "<p><b>" + QTStr("Basic.StatusBar.GpuStatus.Adapter").toHtmlEscaped() + "</b> " +
-		(info.adapter.isEmpty() ? QString("-") : info.adapter.toHtmlEscaped()) + "</p>";
-	text += "<p><b>" + QTStr("Basic.StatusBar.GpuStatus.Detected").toHtmlEscaped() + "</b> " +
-		(info.gpus.isEmpty() ? QString("-") : info.gpus.join(", ").toHtmlEscaped()) + "</p>";
-	if (!info.causes.isEmpty()) {
-		text += "<p><b>" + QTStr("Basic.StatusBar.GpuStatus.Causes").toHtmlEscaped() + "</b></p><ul>";
-		for (const QString &cause : info.causes) {
-			text += "<li>" + cause.toHtmlEscaped() + "</li>";
-		}
-		text += "</ul>";
+	if (!gpuStatusDialog) {
+		gpuStatusDialog = new OBSGpuStatusDialog(window());
 	}
-
-	if (!info.logLines.isEmpty()) {
-		text += "<p><b>" + QTStr("Basic.StatusBar.GpuStatus.Log").toHtmlEscaped() + "</b></p><pre>" +
-			info.logLines.join("\n").toHtmlEscaped() + "</pre>";
-	}
-
-	QMessageBox box(info.state == GpuStatus::State::Green ? QMessageBox::Information : QMessageBox::Warning,
-			QTStr("Basic.StatusBar.Gpu.Title"), text, QMessageBox::Ok, this);
-	box.setTextFormat(Qt::RichText);
-	box.exec();
+	gpuStatusDialog->RefreshNow();
+	gpuStatusDialog->show();
+	gpuStatusDialog->raise();
+	gpuStatusDialog->activateWindow();
 }
 
 void OBSBasicStatusBar::ApplyGpuStatusTimer(bool shown)

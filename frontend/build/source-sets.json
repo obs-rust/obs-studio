@@ -45,7 +45,9 @@
   ],
   "GPU_STATUS": [
     "build/frontend.gpu-status+.hpp.cpp",
-    "utility/GpuStatus.hpp"
+    "dialogs/OBSGpuStatusDialog.hpp",
+    "utility/GpuStatus.hpp",
+    "utility/GpuStatusViewModel.hpp"
   ],
   "IDIAN_PLAYGROUND": [
     "dialogs/OBSIdianPlayground.hpp",
