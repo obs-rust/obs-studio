@@ -1,0 +1,10 @@
+# audio-monitoring/win32/wasapi-output.c.h (#6800): the lifecycle half is the
+# safe core in rust/obs-audio-monitoring/src/wasapi_monitor.rs, reached
+# through src/ffi/wasapi_monitor.rs. audio_monitor_create/reset/destroy are
+# declared in obs-internal.h and the other two in wasapi-output-monitor.h,
+# both without EXPORT, so the shims stay hidden the same way.
+audio_monitor_create
+audio_monitor_destroy
+audio_monitor_free_for_reconnect
+audio_monitor_init_wasapi
+audio_monitor_reset

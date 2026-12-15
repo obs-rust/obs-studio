@@ -33,4 +33,7 @@ mod spsc_fifo;
 mod triple_buffer;
 mod video_sync;
 mod video_sync_parity;
+mod wasapi_fake;
+mod wasapi_monitor;
+mod wasapi_monitor_parity;
 mod wasapi_period;
