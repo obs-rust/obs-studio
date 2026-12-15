@@ -277,6 +277,7 @@ mod source_profiler_gpu_memory;
 mod source_profiler_gpu_self_time;
 mod source_profiler_gpu_timers;
 mod source_profiler_late_line;
+mod source_profiler_live_gpu;
 mod source_profiler_outputs;
 mod source_profiler_parity;
 mod source_profiler_plugin_totals;

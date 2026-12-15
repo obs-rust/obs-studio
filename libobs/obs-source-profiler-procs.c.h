@@ -41,6 +41,26 @@ static void proc_source_profiler_run_results(void *data, calldata_t *cd)
 	bfree(json);
 }
 
+static void proc_source_profiler_live_gpu_acquire(void *data, calldata_t *cd)
+{
+	UNUSED_PARAMETER(data);
+	calldata_set_int(cd, "consumers", (long long)source_profiler_live_gpu_acquire());
+}
+
+static void proc_source_profiler_live_gpu_release(void *data, calldata_t *cd)
+{
+	UNUSED_PARAMETER(data);
+	calldata_set_int(cd, "consumers", (long long)source_profiler_live_gpu_release());
+}
+
+static void proc_source_profiler_live_gpu_tree(void *data, calldata_t *cd)
+{
+	UNUSED_PARAMETER(data);
+	char *json = source_profiler_live_gpu_tree_json();
+	calldata_set_string(cd, "json", json);
+	bfree(json);
+}
+
 void add_source_profiler_procs(proc_handler_t *procs);
 void add_source_profiler_procs(proc_handler_t *procs)
 {
@@ -51,4 +71,10 @@ void add_source_profiler_procs(proc_handler_t *procs)
 			 NULL);
 	proc_handler_add(procs, "void source_profiler_run_results(out string json)", proc_source_profiler_run_results,
 			 NULL);
+	proc_handler_add(procs, "void source_profiler_live_gpu_acquire(out int consumers)",
+			 proc_source_profiler_live_gpu_acquire, NULL);
+	proc_handler_add(procs, "void source_profiler_live_gpu_release(out int consumers)",
+			 proc_source_profiler_live_gpu_release, NULL);
+	proc_handler_add(procs, "void source_profiler_live_gpu_tree(out string json)",
+			 proc_source_profiler_live_gpu_tree, NULL);
 }

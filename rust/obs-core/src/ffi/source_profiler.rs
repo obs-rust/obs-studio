@@ -32,6 +32,7 @@ use crate::source_profiler::{
     OutputSample, ProfilerResult, RangeData, SettingsCall, SettingsObject, SourceLabel,
     SourceProfiler, results_json, status_json,
 };
+use crate::source_profiler_live::{LiveSourceKind, PassKind, live_gpu_tree_json};
 
 /// `LOG_WARNING` in `util/base.h`.
 const LOG_WARNING: c_int = 200;
@@ -338,6 +339,17 @@ impl Host for LibobsHost {
             frequency,
         }
     }
+    fn range_try_get_data(&self, range: Handle) -> Option<RangeData> {
+        let mut disjoint = false;
+        let mut frequency = 0u64;
+        // SAFETY: a live range and local out-values; returns false immediately
+        // when the backend query is not ready yet (non-blocking).
+        unsafe { gs_timer_range_get_data(pointer(range), &raw mut disjoint, &raw mut frequency) }
+            .then_some(RangeData {
+                disjoint,
+                frequency,
+            })
+    }
     fn range_destroy(&self, range: Handle) {
         // SAFETY: a range the profiler owns, destroyed once.
         unsafe { gs_timer_range_destroy(pointer(range)) }
@@ -447,6 +459,11 @@ impl Host for LibobsHost {
                 plugin: owned(obs_source_get_owner_mod_name(pointer(source))),
             }
         }
+    }
+    fn source_kind(&self, source: Handle) -> LiveSourceKind {
+        // SAFETY: called during source_render_end while the source is live.
+        let ty = unsafe { obs_source_get_type(pointer(source)) };
+        LiveSourceKind::from_obs_type(ty)
     }
     fn warn_late(&self, line: &str) {
         // A name with a NUL byte cannot come from C; the line is cut there.
@@ -773,4 +790,37 @@ pub extern "C" fn source_profiler_run_status_json() -> *mut c_char {
 #[unsafe(no_mangle)]
 pub extern "C" fn source_profiler_run_results_json() -> *mut c_char {
     json_copy(&results_json(&PROFILER.run_results()))
+}
+
+/// Starts a synthetic pipeline stage GPU pass (`obs-video.c.h`, #6900).
+#[unsafe(no_mangle)]
+pub extern "C" fn source_profiler_stage_begin(stage: c_int) {
+    if let Some(kind) = PassKind::from_stage_id(stage) {
+        PROFILER.stage_begin(kind, &LibobsHost);
+    }
+}
+
+/// Ends the innermost synthetic pipeline stage GPU pass (`obs-video.c.h`, #6900).
+#[unsafe(no_mangle)]
+pub extern "C" fn source_profiler_stage_end() {
+    PROFILER.stage_end(&LibobsHost);
+}
+
+/// Acquires a ref-counted live GPU flame-graph consumer (#6900).
+#[unsafe(no_mangle)]
+pub extern "C" fn source_profiler_live_gpu_acquire() -> usize {
+    PROFILER.live_gpu_acquire()
+}
+
+/// Releases a ref-counted live GPU flame-graph consumer (#6900).
+#[unsafe(no_mangle)]
+pub extern "C" fn source_profiler_live_gpu_release() -> usize {
+    PROFILER.live_gpu_release()
+}
+
+/// Serializes the latest live GPU pass tree snapshot (#6900): a `bmalloc`'d
+/// JSON string the caller frees with `bfree`.
+#[unsafe(no_mangle)]
+pub extern "C" fn source_profiler_live_gpu_tree_json() -> *mut c_char {
+    json_copy(&live_gpu_tree_json(&PROFILER.live_gpu_tree()))
 }
