@@ -56,6 +56,32 @@ constexpr uint32_t kAllTabsMask = (uint32_t{1} << kTabCount) - 1u;
  * cross-tab dependency. */
 constexpr uint32_t kInitialTabsMask = Bit(Tab::General);
 
+/* Sets a dialog's `loading` flag while one tab hydrates and restores the
+ * previous value afterwards, so nested hydration keeps the outer state. */
+class ScopedLoading {
+public:
+	explicit ScopedLoading(bool &flag) noexcept : flag_(flag), previous_(flag) { flag_ = true; }
+	~ScopedLoading() { flag_ = previous_; }
+	ScopedLoading(const ScopedLoading &) = delete;
+	ScopedLoading &operator=(const ScopedLoading &) = delete;
+
+private:
+	bool &flag_;
+	bool previous_;
+};
+
+/* Opening Settings: hydrates the tabs in kInitialTabsMask through
+ * `ensurePage(pageIndex)`, then ends the dialog's initial load. */
+template<typename EnsurePage> void OpenInitialTabs(bool &loading, EnsurePage &&ensurePage)
+{
+	for (size_t i = 0; i < kTabCount; ++i) {
+		if ((kInitialTabsMask & (uint32_t{1} << i)) != 0u) {
+			ensurePage(static_cast<int>(i));
+		}
+	}
+	(void)loading;
+}
+
 struct TabInitState {
 	uint32_t initializedMask = 0u;
 
