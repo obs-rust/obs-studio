@@ -177,39 +177,218 @@ class ObjectFixture:
 
 
 REAL_GIT = subject.Git
+_GIT_FALLBACK_MARKERS = ("shallow", "info/grafts", "refs/replace", "packed-refs", "objects/info/alternates")
+_SHA40_RE = re.compile(r"(?<![0-9a-f])[0-9a-f]{40}(?![0-9a-f])")
+
+
+def _read_raw_object(git_dir: Path, sha: str) -> bytes | None:
+    try:
+        return (git_dir / "objects" / sha[:2] / sha[2:]).read_bytes()
+    except OSError:
+        return None
+
+
+def _parse_commit_meta(git_dir: Path, sha: str) -> tuple[str, tuple[str, ...], bytes] | None:
+    raw = _read_raw_object(git_dir, sha)
+    if raw is None:
+        return None
+    try:
+        data = zlib.decompress(raw)
+    except zlib.error:
+        return None
+    if hashlib.sha1(data).hexdigest() != sha or not data.startswith(b"commit "):
+        return None
+    _, sep, body = data.partition(b"\0")
+    if not sep:
+        return None
+    header = body.partition(b"\n\n")[0].decode("ascii", errors="strict")
+    tree = ""
+    parents: list[str] = []
+    for line in header.splitlines():
+        if line.startswith("tree "):
+            tree = line[5:]
+        elif line.startswith("parent "):
+            parents.append(line[7:])
+    return (tree, tuple(parents), raw) if tree else None
+
+
+def _collect_tree_snapshots(git_dir: Path, tree_sha: str, out: dict[str, bytes]) -> bool:
+    if tree_sha in out:
+        return True
+    raw = _read_raw_object(git_dir, tree_sha)
+    if raw is None:
+        return False
+    try:
+        data = zlib.decompress(raw)
+    except zlib.error:
+        return False
+    if hashlib.sha1(data).hexdigest() != tree_sha or not data.startswith(b"tree "):
+        return False
+    out[tree_sha] = raw
+    _, _, payload = data.partition(b"\0")
+    pos = 0
+    while pos < len(payload):
+        nul = payload.index(b"\0", pos)
+        mode = payload[pos:nul].partition(b" ")[0]
+        child_sha = payload[nul + 1 : nul + 21].hex()
+        pos = nul + 21
+        if mode == b"40000":
+            if not _collect_tree_snapshots(git_dir, child_sha, out):
+                return False
+        elif child_sha not in out:
+            child_raw = _read_raw_object(git_dir, child_sha)
+            if child_raw is None:
+                return False
+            out[child_sha] = child_raw
+    return True
+
+
+def _scan_loose_objects(git_dir: Path) -> tuple[tuple[str, bytes], ...]:
+    objects_dir = git_dir / "objects"
+    snapshots: list[tuple[str, bytes]] = []
+    for prefix in os.scandir(objects_dir):
+        if len(prefix.name) == 2 and prefix.is_dir():
+            for entry in os.scandir(prefix.path):
+                if entry.is_file():
+                    snapshots.append((prefix.name + entry.name, Path(entry.path).read_bytes()))
+    return tuple(snapshots)
+
+
+def _format_commit_payload(oid: str, payload: bytes) -> str:
+    header_bytes, _, message_bytes = payload.partition(b"\n\n")
+    tree = ""
+    parents: list[str] = []
+    for line in header_bytes.decode("ascii").splitlines():
+        if line.startswith("tree "):
+            tree = line[5:]
+        elif line.startswith("parent "):
+            parents.append(line[7:])
+    message = message_bytes.decode("utf-8", errors="replace")
+    return f"{oid}\0{tree}\0{' '.join(parents)}\0{message}\n"
 
 
 class FixtureGit(REAL_GIT):
     """Reuse successful immutable reads across identical fixture copies.
 
-    Keys contain the exact command and full object IDs. Shallow repositories
-    always go through Git: shallow boundaries change ancestry without changing
-    object IDs. Failures are never cached. All distinct queries execute real Git.
+    Keys contain the exact command and full object IDs (or verified tree pairs
+    for direct-child diffs). Shallow repositories always go through Git:
+    shallow boundaries change ancestry without changing object IDs. Failures
+    are never cached. Distinct queries execute real Git (using a managed
+    `git cat-file --batch` reader per fixture root for commit metadata).
     """
 
-    reads = {}
+    reads: dict = {}
+    _batch_procs: dict[Path, subprocess.Popen] = {}
+    _managed_roots: set[Path] = set()
+
+    @classmethod
+    def manage_root(cls, root: Path) -> None:
+        cls._managed_roots.add(root)
+
+    @classmethod
+    def close_root(cls, root: Path) -> None:
+        cls._managed_roots.discard(root)
+        proc = cls._batch_procs.pop(root, None)
+        if proc is None:
+            return
+        for stream in (proc.stdin, proc.stdout):
+            if stream is not None:
+                try:
+                    stream.close()
+                except OSError:
+                    pass
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
+
+    @classmethod
+    def close_all(cls) -> None:
+        for root in list(cls._batch_procs):
+            cls.close_root(root)
+        cls._managed_roots.clear()
+
+    def _batch_commit_show(self, sha: str) -> str | None:
+        if self.root not in self._managed_roots:
+            return None
+        proc = self._batch_procs.get(self.root)
+        if proc is None or proc.poll() is not None:
+            proc = subprocess.Popen(
+                ["git", "-C", str(self.root), "cat-file", "--batch"],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+            )
+            self._batch_procs[self.root] = proc
+        assert proc.stdin is not None and proc.stdout is not None
+        try:
+            proc.stdin.write(f"{sha}^{{commit}}\n".encode("ascii"))
+            proc.stdin.flush()
+            header = proc.stdout.readline().decode("ascii", errors="replace").strip()
+            parts = header.split()
+            if len(parts) != 3 or parts[1] != "commit":
+                return None
+            oid, _, size_text = parts
+            payload = proc.stdout.read(int(size_text) + 1)[:-1]
+            return _format_commit_payload(oid, payload)
+        except (OSError, ValueError):
+            self.close_root(self.root)
+            self._managed_roots.add(self.root)
+            return None
+
+    def _direct_child_diff(self, git_dir: Path, args: tuple[str, ...], config: bytes) -> str | None:
+        if args[:-1] != ("diff", "--no-ext-diff", "--no-renames", "--name-only", "-z") or "..." not in args[-1]:
+            return None
+        base_sha, head_sha = args[-1].split("...", 1)
+        base_meta = _parse_commit_meta(git_dir, base_sha)
+        head_meta = _parse_commit_meta(git_dir, head_sha)
+        if base_meta is None or head_meta is None or head_meta[1] != (base_sha,):
+            return None
+        key = ("direct-diff", base_meta[0], head_meta[0], config)
+        if cached := self.reads.get(key):
+            output, snapshots = cached
+            if all(_read_raw_object(git_dir, oid) == raw for oid, raw in snapshots):
+                return output
+        output = super().run(*args)
+        tree_objs: dict[str, bytes] = {}
+        if _collect_tree_snapshots(git_dir, base_meta[0], tree_objs) and _collect_tree_snapshots(git_dir, head_meta[0], tree_objs):
+            self.reads[key] = (output, tuple(tree_objs.items()))
+        return output
 
     def run(self, *args):
         git_dir = self.root / ".git"
-        if (args[0] not in {"show", "diff"}
-                or any((git_dir / path).exists() for path in
-                       ("shallow", "info/grafts", "refs/replace", "packed-refs", "objects/info/alternates"))):
+        if args[0] not in {"show", "diff"} or any((git_dir / path).exists() for path in _GIT_FALLBACK_MARKERS):
             return super().run(*args)
-        ids = re.findall(r"(?<![0-9a-f])[0-9a-f]{40}(?![0-9a-f])", " ".join(args))
-        if not ids or not all((self.root / ".git/objects" / sha[:2] / sha[2:]).is_file() for sha in ids):
+        ids = _SHA40_RE.findall(" ".join(args))
+        if not ids or not all((git_dir / "objects" / sha[:2] / sha[2:]).is_file() for sha in ids):
             return super().run(*args)
-        key = (args, (git_dir / "config").read_bytes())
+        config = (git_dir / "config").read_bytes()
+        if args[0] == "diff":
+            direct = self._direct_child_diff(git_dir, args, config)
+            if direct is not None:
+                return direct
+        key = (args, config)
         if cached := self.reads.get(key):
-            output, objects = cached
-            try:
-                if all(hashlib.sha1(zlib.decompress((git_dir / "objects" / sha[:2] / sha[2:]).read_bytes())).hexdigest() == sha
-                       for sha in objects):
-                    return output
-            except (OSError, zlib.error):
-                pass
-        output = super().run(*args)
-        objects = tuple(path.parent.name + path.name for path in (git_dir / "objects").glob("??/*") if path.is_file())
-        self.reads[key] = (output, objects)
+            output, snapshots = cached
+            if all(_read_raw_object(git_dir, oid) == raw for oid, raw in snapshots):
+                return output
+        is_commit_show = (
+            len(args) == 5
+            and args[:3] == ("show", "--no-patch", "--format=%H%x00%T%x00%P%x00%B")
+            and args[3].endswith("^{commit}")
+            and args[4] == "--"
+        )
+        output = self._batch_commit_show(ids[0]) if is_commit_show else None
+        if output is None:
+            output = super().run(*args)
+        if is_commit_show:
+            raw = _read_raw_object(git_dir, ids[0])
+            snapshots = ((ids[0], raw),) if raw is not None else ()
+        else:
+            snapshots = _scan_loose_objects(git_dir)
+        if snapshots:
+            self.reads[key] = (output, snapshots)
         return output
 
 
@@ -237,6 +416,7 @@ class TrustContract(unittest.TestCase):
         builder.head = builder.commit([builder.att(FMT)])
         cls.template = builder
         FixtureGit.reads = {}
+        cls.addClassCleanup(FixtureGit.close_all)
         patcher = patch.object(subject, "Git", FixtureGit)
         patcher.start()
         cls.addClassCleanup(patcher.stop)
@@ -245,6 +425,8 @@ class TrustContract(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory(prefix="pr-attestation-")
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
+        FixtureGit.manage_root(self.root)
+        self.addCleanup(FixtureGit.close_root, self.root)
         # copytree copies bytes, never hardlinks: index, shallow boundaries,
         # objects and working files are independently mutable in every test.
         shutil.copytree(self.template.root, self.root, dirs_exist_ok=True)
