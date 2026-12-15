@@ -4,7 +4,8 @@
     "test_ffmpeg_output_stop": {
       "sources": [
         "test/cmocka/test_ffmpeg_output_stop.c",
-        "plugins/obs-ffmpeg/obs-ffmpeg-output.c.h"
+        "plugins/obs-ffmpeg/obs-ffmpeg-output.c.h",
+        "plugins/obs-ffmpeg/obs-ffmpeg-url-log.c.h"
       ],
       "libraries": [
         "OBS::libobs",

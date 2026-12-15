@@ -467,7 +467,9 @@ static inline int open_output_file(struct ffmpeg_output *stream, struct ffmpeg_d
 	} else if (allowed_proto) {
 		ret = avio_open2(&data->output->pb, data->config.url, AVIO_FLAG_WRITE, NULL, &dict);
 	} else {
-		info("[ffmpeg mpegts muxer]: Invalid protocol: %s", data->config.url);
+		char url_log[OBS_FFMPEG_URL_LOG_SIZE];
+		info("[ffmpeg mpegts muxer]: Invalid protocol: %s",
+		     obs_ffmpeg_url_for_log(url_log, sizeof(url_log), data->config.url));
 		return OBS_OUTPUT_BAD_PATH;
 	}
 
@@ -491,7 +493,9 @@ static inline int open_output_file(struct ffmpeg_output *stream, struct ffmpeg_d
 				break;
 			}
 		} else {
-			ffmpeg_mpegts_log_error(LOG_WARNING, data, "Couldn't open '%s', %s", data->config.url,
+			char url_log[OBS_FFMPEG_URL_LOG_SIZE];
+			ffmpeg_mpegts_log_error(LOG_WARNING, data, "Couldn't open '%s', %s",
+						obs_ffmpeg_url_for_log(url_log, sizeof(url_log), data->config.url),
 						av_err2str(ret));
 			av_dict_free(&dict);
 		}
@@ -517,8 +521,9 @@ static inline int open_output_file(struct ffmpeg_output *stream, struct ffmpeg_d
 	} else {
 		ret = allocate_custom_aviocontext(stream, rist);
 		if (ret < 0) {
-			info("Couldn't allocate custom avio_context for url: '%s', %s", data->config.url,
-			     av_err2str(ret));
+			char url_log[OBS_FFMPEG_URL_LOG_SIZE];
+			info("Couldn't allocate custom avio_context for url: '%s', %s",
+			     obs_ffmpeg_url_for_log(url_log, sizeof(url_log), data->config.url), av_err2str(ret));
 			return OBS_OUTPUT_ERROR;
 		}
 	}
@@ -575,8 +580,11 @@ static void close_mpegts_url(struct ffmpeg_output *stream, bool is_rist)
 	avio_context_free(&s);
 	s = NULL;
 
-	if (err)
-		info("[ffmpeg mpegts muxer]: Error closing URL %s", stream->ff_data.config.url);
+	if (err) {
+		char url_log[OBS_FFMPEG_URL_LOG_SIZE];
+		info("[ffmpeg mpegts muxer]: Error closing URL %s",
+		     obs_ffmpeg_url_for_log(url_log, sizeof(url_log), stream->ff_data.config.url));
+	}
 }
 
 void ffmpeg_mpegts_data_free(struct ffmpeg_output *stream, struct ffmpeg_data *data);
@@ -1344,7 +1352,9 @@ static bool write_header(struct ffmpeg_output *stream, struct ffmpeg_data *data)
 	/* Allocate the stream private data and write the stream header. */
 	ret = avformat_write_header(data->output, &dict);
 	if (ret < 0) {
-		ffmpeg_mpegts_log_error(LOG_WARNING, data, "Error setting stream header for '%s': %s", data->config.url,
+		char url_log[OBS_FFMPEG_URL_LOG_SIZE];
+		ffmpeg_mpegts_log_error(LOG_WARNING, data, "Error setting stream header for '%s': %s",
+					obs_ffmpeg_url_for_log(url_log, sizeof(url_log), data->config.url),
 					av_err2str(ret));
 		return false;
 	}

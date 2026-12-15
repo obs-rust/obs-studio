@@ -3,7 +3,8 @@
   "targets": {
     "test_ffmpeg_output_connecting": {
       "sources": [
-        "test/cmocka/test_ffmpeg_output_connecting.c"
+        "test/cmocka/test_ffmpeg_output_connecting.c",
+        "plugins/obs-ffmpeg/obs-ffmpeg-url-log.c.h"
       ],
       "libraries": [
         "OBS::libobs",

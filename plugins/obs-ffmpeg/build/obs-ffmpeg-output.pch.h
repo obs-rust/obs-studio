@@ -16,5 +16,6 @@
 #include "plugins/obs-ffmpeg/obs-ffmpeg-output.h"
 #include "plugins/obs-ffmpeg/obs-ffmpeg-formats.h"
 #include "plugins/obs-ffmpeg/obs-ffmpeg-compat.h"
+#include "plugins/obs-ffmpeg/obs-ffmpeg-url-log.h"
 #include <libavutil/channel_layout.h>
 #include <libavutil/mastering_display_metadata.h>

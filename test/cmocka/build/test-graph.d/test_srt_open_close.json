@@ -3,7 +3,8 @@
   "targets": {
     "test_srt_open_close": {
       "sources": [
-        "test/cmocka/test_srt_open_close.c"
+        "test/cmocka/test_srt_open_close.c",
+        "plugins/obs-ffmpeg/obs-ffmpeg-url-log.c.h"
       ],
       "libraries": [
         "OBS::libobs",

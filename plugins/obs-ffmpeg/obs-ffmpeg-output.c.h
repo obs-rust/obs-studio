@@ -477,7 +477,9 @@ static inline bool open_output_file(struct ffmpeg_data *data)
 	if ((format->flags & AVFMT_NOFILE) == 0) {
 		ret = avio_open2(&data->output->pb, data->config.url, AVIO_FLAG_WRITE, NULL, &dict);
 		if (ret < 0) {
-			ffmpeg_log_error(LOG_WARNING, data, "Couldn't open '%s', %s", data->config.url,
+			char url_log[OBS_FFMPEG_URL_LOG_SIZE];
+			ffmpeg_log_error(LOG_WARNING, data, "Couldn't open '%s', %s",
+					 obs_ffmpeg_url_for_log(url_log, sizeof(url_log), data->config.url),
 					 av_err2str(ret));
 			av_dict_free(&dict);
 			return false;
@@ -486,7 +488,9 @@ static inline bool open_output_file(struct ffmpeg_data *data)
 
 	ret = avformat_write_header(data->output, &dict);
 	if (ret < 0) {
-		ffmpeg_log_error(LOG_WARNING, data, "Error opening '%s': %s", data->config.url, av_err2str(ret));
+		char url_log[OBS_FFMPEG_URL_LOG_SIZE];
+		ffmpeg_log_error(LOG_WARNING, data, "Error opening '%s': %s",
+				 obs_ffmpeg_url_for_log(url_log, sizeof(url_log), data->config.url), av_err2str(ret));
 		return false;
 	}
 
