@@ -179,10 +179,11 @@ OBSGpuStatusDialog::OBSGpuStatusDialog(QWidget *parent, QueryFn queryFnIn)
 				      TrKey("Basic.StatusBar.GpuInspector.Section.FlameGraph", "Live GPU Flame Graph"),
 				      TrKey("Basic.StatusBar.GpuInspector.FlameGraph.Subtitle",
 					    "Expand to inspect per-pass GPU timings (zero overhead while collapsed)")));
-	flameGraphPlaceholder = new QLabel(TrKey("Basic.StatusBar.GpuInspector.FlameGraph.Placeholder",
-						 "Live GPU flame graph view attaches here when available."),
-					   flameGraphGroup);
-	flameGraphPlaceholder->setWordWrap(true);
+	auto *placeholderLabel = new QLabel(TrKey("Basic.StatusBar.GpuInspector.FlameGraph.Placeholder",
+						  "Live GPU flame graph view attaches here when available."),
+					    flameGraphGroup);
+	placeholderLabel->setWordWrap(true);
+	flameGraphPlaceholder = placeholderLabel;
 	flameGraphGroup->list()->addRow(flameGraphPlaceholder);
 	flameGraphGroup->setExpanded(false);
 	contentLayout->addWidget(flameGraphGroup);
