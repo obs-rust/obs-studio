@@ -110,7 +110,7 @@ struct Data {
 }
 
 struct Input {
-    identity: Arc<()>,
+    id: u64,
     callback: usize,
     param: usize,
     divisor: u32,
@@ -126,6 +126,77 @@ struct Input {
     /// C's `cur_frame`, which starts at 0 and is incremented before use, so
     /// the first scaled frame is buffer 1.
     cur: usize,
+    /// `frame_gen` of the last `cur_frame()` pass that visited this
+    /// registration. 0 means never visited (or cleared on generation wrap).
+    last_visited_gen: u64,
+}
+
+struct InputsState {
+    inputs: Vec<Input>,
+    /// Monotonic registration ID; starts at 1 (0 is never assigned).
+    next_id: u64,
+    /// Bumped whenever `connect()` or `disconnect()` mutates `inputs`.
+    topology_version: u64,
+    /// Monotonic per-frame generation counter; 0 is reserved as sentinel.
+    frame_gen: u64,
+    /// `(callback, param)` pairs of registrations that were already visited in
+    /// the active `cur_frame()` pass and then removed by `disconnect()` before
+    /// `cur_frame()` finished. Empty in steady state (zero allocations).
+    disconnected_visited: Vec<(usize, usize)>,
+    /// True while `cur_frame()` is actively iterating `inputs`.
+    in_frame: bool,
+}
+
+impl InputsState {
+    fn new() -> Self {
+        Self {
+            inputs: Vec::new(),
+            next_id: 1,
+            topology_version: 0,
+            frame_gen: 0,
+            disconnected_visited: Vec::new(),
+            in_frame: false,
+        }
+    }
+
+    fn alloc_id(&mut self) -> u64 {
+        let id = self.next_id;
+        self.next_id = self.next_id.wrapping_add(1);
+        if self.next_id == 0 {
+            self.next_id = 1;
+        }
+        id
+    }
+
+    fn advance_frame_gen(&mut self) -> u64 {
+        self.frame_gen = self.frame_gen.wrapping_add(1);
+        if self.frame_gen == 0 {
+            for input in &mut self.inputs {
+                input.last_visited_gen = 0;
+            }
+            self.frame_gen = 1;
+        }
+        self.frame_gen
+    }
+}
+
+struct FrameAbortGuard<'a> {
+    inputs: &'a ReMutex<InputsState>,
+    armed: bool,
+}
+
+impl Drop for FrameAbortGuard<'_> {
+    fn drop(&mut self) {
+        if self.armed {
+            let mut guard = self.inputs.lock();
+            guard.with_mut(|state| {
+                state.in_frame = false;
+                if !state.disconnected_visited.is_empty() {
+                    state.disconnected_visited.clear();
+                }
+            });
+        }
+    }
 }
 
 /// What one input needs for this frame. The scaler and the convert buffer
@@ -137,7 +208,8 @@ enum Prep {
         param: usize,
     },
     Scale {
-        identity: Arc<()>,
+        id: u64,
+        hint_idx: usize,
         callback: usize,
         param: usize,
         cur: usize,
@@ -153,8 +225,8 @@ enum Scaled {
 }
 
 struct Shared {
-    data: ReMutex<Data>,
-    inputs: ReMutex<Vec<Input>>,
+    data: Mutex<Data>,
+    inputs: ReMutex<InputsState>,
     sem: std::pin::Pin<Box<Sem>>,
     stop: AtomicBool,
     skipped: AtomicI64,
@@ -199,14 +271,14 @@ impl VideoOutput {
         }
         let sem = Sem::try_new(0).ok_or(())?;
         let shared = Arc::new(Shared {
-            data: ReMutex::new(Data {
+            data: Mutex::new(Data {
                 slots,
                 cache_size: info.cache_size,
                 available: info.cache_size,
                 first_added: 0,
                 last_added: 0,
             }),
-            inputs: ReMutex::new(Vec::new()),
+            inputs: ReMutex::new(InputsState::new()),
             sem,
             stop: AtomicBool::new(false),
             skipped: AtomicI64::new(0),
@@ -307,8 +379,9 @@ impl VideoOutput {
         // `create_scaler` calls `blog`, and a log handler on this thread can
         // connect again. The guard stays held so other threads still wait,
         // matching the C input mutex around `video_input_init`.
-        let prepared = guard.with_mut(|inputs| {
-            if inputs
+        let prepared = guard.with_mut(|state| {
+            if state
+                .inputs
                 .iter()
                 .any(|input| input.callback == callback && input.param == param)
             {
@@ -350,18 +423,26 @@ impl VideoOutput {
         } else {
             (None, [None, None, None])
         };
-        guard.with_mut(|inputs| {
+        guard.with_mut(|state| {
             // Scaler creation may reenter connect through a log callback.
             // Recheck after it returns so the same input is stored only once.
-            if inputs
+            if state
+                .inputs
                 .iter()
                 .any(|input| input.callback == callback && input.param == param)
             {
                 return false;
             }
-            let first = inputs.is_empty();
-            inputs.push(Input {
-                identity: Arc::new(()),
+            let first = state.inputs.is_empty();
+            let id = state.alloc_id();
+            let last_visited_gen =
+                if state.in_frame && state.disconnected_visited.contains(&(callback, param)) {
+                    state.frame_gen
+                } else {
+                    0
+                };
+            state.inputs.push(Input {
+                id,
                 callback,
                 param,
                 divisor,
@@ -370,7 +451,9 @@ impl VideoOutput {
                 scaler,
                 buffers,
                 cur: 0,
+                last_visited_gen,
             });
+            state.topology_version = state.topology_version.wrapping_add(1);
             if first {
                 if self.shared.gpu_refs.load(Ordering::SeqCst) == 0 {
                     self.reset_frames();
@@ -386,12 +469,20 @@ impl VideoOutput {
             return false;
         }
         let mut guard = self.shared.inputs.lock();
-        let removed = guard.with_mut(|inputs| {
-            let idx = inputs
+        let removed = guard.with_mut(|state| {
+            let idx = state
+                .inputs
                 .iter()
                 .position(|input| input.callback == callback && input.param == param)?;
-            inputs.remove(idx);
-            Some(inputs.is_empty())
+            let input = state.inputs.remove(idx);
+            state.topology_version = state.topology_version.wrapping_add(1);
+            if state.in_frame && input.last_visited_gen == state.frame_gen {
+                let key = (input.callback, input.param);
+                if !state.disconnected_visited.contains(&key) {
+                    state.disconnected_visited.push(key);
+                }
+            }
+            Some(state.inputs.is_empty())
         });
         let Some(empty) = removed else {
             return false;
@@ -420,8 +511,9 @@ impl VideoOutput {
             return false;
         }
         let mut guard = self.shared.inputs.lock();
-        guard.with_mut(|inputs| {
-            let Some(input) = inputs
+        guard.with_mut(|state| {
+            let Some(input) = state
+                .inputs
                 .iter_mut()
                 .find(|input| input.callback == callback && input.param == param)
             else {
@@ -434,35 +526,41 @@ impl VideoOutput {
     }
 
     pub(crate) fn lock_frame(&self, count: i32, timestamp: u64) -> Option<FrameView> {
-        let mut guard = self.shared.data.lock();
-        guard.with_mut(|data| {
-            if data.available == 0 {
-                let slot = &mut data.slots[data.last_added];
-                slot.count = slot.count.wrapping_add(count);
-                slot.skipped = slot.skipped.wrapping_add(count);
-                return None;
-            }
-            if data.available != data.cache_size {
-                data.last_added += 1;
-                if data.last_added == data.cache_size {
-                    data.last_added = 0;
-                }
-            }
+        let mut data_guard = self
+            .shared
+            .data
+            .lock()
+            .unwrap_or_else(|err| err.into_inner());
+        let data = &mut *data_guard;
+        if data.available == 0 {
             let slot = &mut data.slots[data.last_added];
-            slot.timestamp = timestamp;
-            slot.count = count;
-            slot.skipped = 0;
-            let frame = slot.frame.as_mut().expect("locked slot has a frame");
-            Some(frame_view(frame, timestamp))
-        })
+            slot.count = slot.count.wrapping_add(count);
+            slot.skipped = slot.skipped.wrapping_add(count);
+            return None;
+        }
+        if data.available != data.cache_size {
+            data.last_added += 1;
+            if data.last_added == data.cache_size {
+                data.last_added = 0;
+            }
+        }
+        let slot = &mut data.slots[data.last_added];
+        slot.timestamp = timestamp;
+        slot.count = count;
+        slot.skipped = 0;
+        let frame = slot.frame.as_mut().expect("locked slot has a frame");
+        Some(frame_view(frame, timestamp))
     }
 
     pub(crate) fn unlock_frame(&self) {
-        let mut guard = self.shared.data.lock();
-        guard.with_mut(|data| {
-            data.available = data.available.wrapping_sub(1);
-            let _ = self.shared.sem.post();
-        });
+        let mut data_guard = self
+            .shared
+            .data
+            .lock()
+            .unwrap_or_else(|err| err.into_inner());
+        let data = &mut *data_guard;
+        data.available = data.available.wrapping_sub(1);
+        let _ = self.shared.sem.post();
     }
 
     fn output_scale(&self) -> RawScale {
@@ -484,7 +582,6 @@ impl Drop for VideoOutput {
 
 fn thread_main(shared: Arc<Shared>, frame_time: u64) {
     shared.host.thread_start();
-    let mut visited: Vec<(Arc<()>, usize, usize)> = Vec::new();
     loop {
         if shared.sem.wait() != 0 {
             break;
@@ -493,7 +590,7 @@ fn thread_main(shared: Arc<Shared>, frame_time: u64) {
             break;
         }
         shared.host.profile_begin();
-        while !shared.stop.load(Ordering::SeqCst) && !cur_frame(&shared, frame_time, &mut visited) {
+        while !shared.stop.load(Ordering::SeqCst) && !cur_frame(&shared, frame_time) {
             shared.total.fetch_add(1, Ordering::SeqCst);
         }
         shared.total.fetch_add(1, Ordering::SeqCst);
@@ -502,109 +599,136 @@ fn thread_main(shared: Arc<Shared>, frame_time: u64) {
     }
 }
 
-fn cur_frame(shared: &Shared, frame_time: u64, visited: &mut Vec<(Arc<()>, usize, usize)>) -> bool {
+fn cur_frame(shared: &Shared, frame_time: u64) -> bool {
     let source = {
-        let mut guard = shared.data.lock();
-        guard.with_mut(|data| {
-            let slot = &mut data.slots[data.first_added];
-            let timestamp = slot.timestamp;
-            let frame = slot.frame.as_mut().expect("cache slot has a frame");
-            frame_view(frame, timestamp)
-        })
+        let mut data_guard = shared.data.lock().unwrap_or_else(|err| err.into_inner());
+        let data = &mut *data_guard;
+        let slot = &mut data.slots[data.first_added];
+        let timestamp = slot.timestamp;
+        let frame = slot.frame.as_mut().expect("cache slot has a frame");
+        frame_view(frame, timestamp)
     };
 
-    {
-        let mut guard = shared.inputs.lock();
-        // Callbacks may remove inputs and reconnect the same callback/param.
-        // Visit each registration at most once, and defer a replacement of an
-        // already visited callback/param until the next frame. New subscribers
-        // with a different callback/param still receive this frame.
-        visited.clear();
-        loop {
-            let prep = guard.with_mut(|inputs| {
-                let input = inputs.iter_mut().find(|input| {
-                    !visited.iter().any(|(id, callback, param)| {
-                        Arc::ptr_eq(id, &input.identity)
-                            || (*callback == input.callback && *param == input.param)
-                    })
-                })?;
-                visited.push((Arc::clone(&input.identity), input.callback, input.param));
-                Some(prepare_input(input, source.timestamp))
-            });
-            let Some(prep) = prep else {
-                break;
-            };
-            match prep {
-                Prep::Next => {}
-                Prep::Direct { callback, param } => {
-                    // The `&mut` has ended. The guard stays held, so other
-                    // threads still wait. This thread's callback may connect.
-                    shared.host.deliver(callback, param, &source);
-                }
-                Prep::Scale {
-                    identity,
-                    callback,
-                    param,
-                    cur,
-                    mut scaler,
-                    mut buffer,
-                } => {
-                    // `video_scaler_scale` blogs when `sws_scale` fails. The
-                    // scaler and the buffer are not in the list for that call.
-                    let ok = scaler.scale(&source, &mut buffer);
-                    let scaled = guard.with_mut(|inputs| {
-                        let Some(input) = inputs
-                            .iter_mut()
-                            .find(|input| Arc::ptr_eq(&input.identity, &identity))
-                        else {
-                            return Scaled::Gone;
-                        };
-                        input.scaler = Some(scaler);
-                        let slot = input.buffers[cur].insert(buffer);
-                        if ok {
-                            Scaled::Ready(frame_view(slot, source.timestamp))
-                        } else {
-                            Scaled::Failed
-                        }
-                    });
-                    match scaled {
-                        Scaled::Ready(view) => shared.host.deliver(callback, param, &view),
-                        Scaled::Failed => shared.host.warn_scale_failed(),
-                        Scaled::Gone => {}
-                    }
-                }
-            }
-        }
-        // Release cloned `Arc<()>` handles before sleeping on the semaphore
-        // while retaining the vector's capacity for the next frame.
-        visited.clear();
-    }
-
-    let mut guard = shared.data.lock();
-    guard.with_mut(|data| {
-        let slot = &mut data.slots[data.first_added];
-        slot.timestamp = slot.timestamp.wrapping_add(frame_time);
-        slot.count = slot.count.wrapping_sub(1);
-        let complete = slot.count == 0;
-        let skipped_flag = slot.skipped > 0;
-        if complete {
-            data.first_added += 1;
-            if data.first_added == data.cache_size {
-                data.first_added = 0;
-            }
-            data.available += 1;
-            if data.available == data.cache_size {
-                data.last_added = data.first_added;
-            }
-        } else if skipped_flag {
-            slot.skipped = slot.skipped.wrapping_sub(1);
-            shared.skipped.fetch_add(1, Ordering::SeqCst);
-        }
-        complete
-    })
+    deliver_to_inputs(shared, &source);
+    advance_frame_slot(shared, frame_time)
 }
 
-fn prepare_input(input: &mut Input, timestamp: u64) -> Prep {
+fn deliver_to_inputs(shared: &Shared, source: &FrameView) {
+    let mut guard = shared.inputs.lock();
+    let mut abort_guard = FrameAbortGuard {
+        inputs: &shared.inputs,
+        armed: true,
+    };
+    // Callbacks may remove inputs and reconnect the same callback/param.
+    // Visit each registration at most once via `frame_gen`, and defer a
+    // replacement of an already visited callback/param until the next
+    // frame (tracked via `disconnected_visited` only when a visited
+    // registration is disconnected during this pass). New subscribers with
+    // a different callback/param still receive this frame.
+    let mut cursor = 0usize;
+    let (frame_gen, mut observed_version) = guard.with_mut(|state| {
+        let frame_gen = state.advance_frame_gen();
+        state.in_frame = true;
+        if !state.disconnected_visited.is_empty() {
+            state.disconnected_visited.clear();
+        }
+        (frame_gen, state.topology_version)
+    });
+    loop {
+        let prep = guard.with_mut(|state| {
+            if state.topology_version != observed_version {
+                observed_version = state.topology_version;
+                cursor = 0;
+            }
+            while cursor < state.inputs.len() {
+                let idx = cursor;
+                cursor += 1;
+                let input = &mut state.inputs[idx];
+                if input.last_visited_gen != frame_gen {
+                    input.last_visited_gen = frame_gen;
+                    return Some(prepare_input(input, idx, source.timestamp));
+                }
+            }
+            state.in_frame = false;
+            if !state.disconnected_visited.is_empty() {
+                state.disconnected_visited.clear();
+            }
+            None
+        });
+        let Some(prep) = prep else {
+            abort_guard.armed = false;
+            break;
+        };
+        match prep {
+            Prep::Next => {}
+            Prep::Direct { callback, param } => {
+                // The `&mut` has ended. The guard stays held, so other
+                // threads still wait. This thread's callback may connect.
+                shared.host.deliver(callback, param, source);
+            }
+            Prep::Scale {
+                id,
+                hint_idx,
+                callback,
+                param,
+                cur,
+                mut scaler,
+                mut buffer,
+            } => {
+                // `video_scaler_scale` blogs when `sws_scale` fails. The
+                // scaler and the buffer are not in the list for that call.
+                let ok = scaler.scale(source, &mut buffer);
+                let scaled = guard.with_mut(|state| {
+                    let input = match state.inputs.get_mut(hint_idx) {
+                        Some(input) if input.id == id => input,
+                        _ => match state.inputs.iter_mut().find(|input| input.id == id) {
+                            Some(input) => input,
+                            None => return Scaled::Gone,
+                        },
+                    };
+                    input.scaler = Some(scaler);
+                    let slot = input.buffers[cur].insert(buffer);
+                    if ok {
+                        Scaled::Ready(frame_view(slot, source.timestamp))
+                    } else {
+                        Scaled::Failed
+                    }
+                });
+                match scaled {
+                    Scaled::Ready(view) => shared.host.deliver(callback, param, &view),
+                    Scaled::Failed => shared.host.warn_scale_failed(),
+                    Scaled::Gone => {}
+                }
+            }
+        }
+    }
+}
+
+fn advance_frame_slot(shared: &Shared, frame_time: u64) -> bool {
+    let mut data_guard = shared.data.lock().unwrap_or_else(|err| err.into_inner());
+    let data = &mut *data_guard;
+    let slot = &mut data.slots[data.first_added];
+    slot.timestamp = slot.timestamp.wrapping_add(frame_time);
+    slot.count = slot.count.wrapping_sub(1);
+    let complete = slot.count == 0;
+    let skipped_flag = slot.skipped > 0;
+    if complete {
+        data.first_added += 1;
+        if data.first_added == data.cache_size {
+            data.first_added = 0;
+        }
+        data.available += 1;
+        if data.available == data.cache_size {
+            data.last_added = data.first_added;
+        }
+    } else if skipped_flag {
+        slot.skipped = slot.skipped.wrapping_sub(1);
+        shared.skipped.fetch_add(1, Ordering::SeqCst);
+    }
+    complete
+}
+
+fn prepare_input(input: &mut Input, hint_idx: usize, timestamp: u64) -> Prep {
     // A grouped encoder's phase starts at the group's start frame: the frames
     // rendered before it are dropped and leave the counter alone.
     if input.start_timestamp != 0 {
@@ -633,7 +757,8 @@ fn prepare_input(input: &mut Input, timestamp: u64) -> Prep {
     let cur = input.cur;
     let buffer = input.buffers[cur].take().expect("convert buffer present");
     Prep::Scale {
-        identity: Arc::clone(&input.identity),
+        id: input.id,
+        hint_idx,
         callback,
         param,
         cur,
@@ -1024,8 +1149,12 @@ mod tests {
         assert_eq!(delivered, 3, "replacement missed the next frame");
         assert_eq!(*state.hit.lock().unwrap(), vec![2, 1, 2]);
         let mut guard = output.shared.inputs.lock();
-        guard.with_mut(|inputs| {
-            let replacement = inputs.iter().find(|input| input.callback == 1).unwrap();
+        guard.with_mut(|state| {
+            let replacement = state
+                .inputs
+                .iter()
+                .find(|input| input.callback == 1)
+                .unwrap();
             assert!(replacement.scaler.is_none());
             assert!(replacement.buffers.iter().all(Option::is_none));
         });
@@ -1261,12 +1390,14 @@ mod tests {
         );
     }
 
+    type ReentryAction = Box<dyn FnMut(&VideoOutput, usize, bool) + Send>;
+
     struct ReentryScript {
         output: AtomicPtr<VideoOutput>,
         hit: Mutex<Vec<usize>>,
         frames_done: Mutex<usize>,
         cv: Condvar,
-        action: Mutex<Box<dyn FnMut(&VideoOutput, usize, bool) + Send>>,
+        action: Mutex<ReentryAction>,
     }
 
     struct ScriptHost(Arc<ReentryScript>);
@@ -1473,142 +1604,296 @@ mod tests {
     }
 
     #[test]
-    fn disconnect_during_scaled_checkout_handles_gone_and_shifted_index() {
-        // Subcase A: output 1 disconnects itself while checked out for scaling (Scaled::Gone).
-        {
-            let mut fired = false;
-            let script = Arc::new(ReentryScript {
-                output: AtomicPtr::new(std::ptr::null_mut()),
-                hit: Mutex::new(Vec::new()),
-                frames_done: Mutex::new(0),
-                cv: Condvar::new(),
-                action: Mutex::new(Box::new(move |output, id, is_scale| {
-                    if is_scale && id == 1 && !fired {
-                        fired = true;
-                        assert!(output.disconnect(1, 0));
-                    }
-                })),
-            });
-            let output = VideoOutput::open(
-                OpenInfo {
-                    format: VideoFormat::Rgba as i32,
-                    width: 8,
-                    height: 4,
-                    cache_size: 2,
-                    range: 0,
-                    colorspace: 0,
-                },
-                33_333_333,
-                Box::new(ScriptHost(Arc::clone(&script))),
-            )
-            .unwrap();
-            script
-                .output
-                .store(std::ptr::from_ref(&output).cast_mut(), Ordering::Release);
-            for id in 1u32..=3 {
-                let conv = RawScale {
-                    format: VideoFormat::Rgba as i32,
-                    width: id,
-                    height: 4,
-                    range: 0,
-                    colorspace: 0,
-                };
-                assert!(output.connect(Some(conv), 1, id as usize, 0));
-            }
-            assert!(output.lock_frame(1, 1_000).is_some());
-            output.unlock_frame();
-            wait_script_frames(&script, 1);
-            output.stop();
-            assert_eq!(*script.hit.lock().unwrap(), vec![2, 3]);
+    fn disconnect_self_during_scaled_checkout_drops_cleanly_and_delivers_rest() {
+        let mut fired = false;
+        let script = Arc::new(ReentryScript {
+            output: AtomicPtr::new(std::ptr::null_mut()),
+            hit: Mutex::new(Vec::new()),
+            frames_done: Mutex::new(0),
+            cv: Condvar::new(),
+            action: Mutex::new(Box::new(move |output, id, is_scale| {
+                if is_scale && id == 1 && !fired {
+                    fired = true;
+                    assert!(output.disconnect(1, 0));
+                }
+            })),
+        });
+        let output = VideoOutput::open(
+            OpenInfo {
+                format: VideoFormat::Rgba as i32,
+                width: 8,
+                height: 4,
+                cache_size: 2,
+                range: 0,
+                colorspace: 0,
+            },
+            33_333_333,
+            Box::new(ScriptHost(Arc::clone(&script))),
+        )
+        .unwrap();
+        script
+            .output
+            .store(std::ptr::from_ref(&output).cast_mut(), Ordering::Release);
+        for id in 1u32..=3 {
+            let conv = RawScale {
+                format: VideoFormat::Rgba as i32,
+                width: id,
+                height: 4,
+                range: 0,
+                colorspace: 0,
+            };
+            assert!(output.connect(Some(conv), 1, id as usize, 0));
         }
-
-        // Subcase B: during output 2's scale(), disconnect earlier output 1 so output 2's
-        // Vec index shifts from 1 -> 0 while its scaler and buffer are checked out.
-        {
-            let mut fired = false;
-            let script = Arc::new(ReentryScript {
-                output: AtomicPtr::new(std::ptr::null_mut()),
-                hit: Mutex::new(Vec::new()),
-                frames_done: Mutex::new(0),
-                cv: Condvar::new(),
-                action: Mutex::new(Box::new(move |output, id, is_scale| {
-                    if is_scale && id == 2 && !fired {
-                        fired = true;
-                        assert!(output.disconnect(1, 0));
-                    }
-                })),
-            });
-            let output = VideoOutput::open(
-                OpenInfo {
-                    format: VideoFormat::Rgba as i32,
-                    width: 8,
-                    height: 4,
-                    cache_size: 2,
-                    range: 0,
-                    colorspace: 0,
-                },
-                33_333_333,
-                Box::new(ScriptHost(Arc::clone(&script))),
-            )
-            .unwrap();
-            script
-                .output
-                .store(std::ptr::from_ref(&output).cast_mut(), Ordering::Release);
-            for id in 1u32..=3 {
-                let conv = RawScale {
-                    format: VideoFormat::Rgba as i32,
-                    width: id,
-                    height: 4,
-                    range: 0,
-                    colorspace: 0,
-                };
-                assert!(output.connect(Some(conv), 1, id as usize, 0));
-            }
-            assert!(output.lock_frame(1, 1_000).is_some());
-            output.unlock_frame();
-            wait_script_frames(&script, 1);
-            assert_eq!(*script.hit.lock().unwrap(), vec![1, 2, 3]);
-
-            // Second frame confirms output 2 got its scaler & buffers back cleanly.
-            script.hit.lock().unwrap().clear();
-            assert!(output.lock_frame(1, 2_000).is_some());
-            output.unlock_frame();
-            wait_script_frames(&script, 2);
-            output.stop();
-            assert_eq!(*script.hit.lock().unwrap(), vec![2, 3]);
-        }
+        assert!(output.lock_frame(1, 1_000).is_some());
+        output.unlock_frame();
+        wait_script_frames(&script, 1);
+        output.stop();
+        assert_eq!(*script.hit.lock().unwrap(), vec![2, 3]);
     }
 
     #[test]
-    #[ignore = "manual microbenchmark; run with --release -- --ignored --nocapture"]
-    fn bench_cur_frame_throughput() {
-        use std::time::Instant;
-
-        struct BenchHost;
-        impl VideoHost for BenchHost {
-            fn thread_start(&self) {}
-            fn profile_begin(&self) {}
-            fn profile_end(&self) {}
-            fn reenable(&self) {}
-            fn deliver(&self, callback: usize, param: usize, frame: &FrameView) {
-                std::hint::black_box((callback, param, frame.timestamp, frame.data[0]));
-            }
-            fn warn_scale_failed(&self) {}
-            fn scaler_error(&self, _bad_conversion: bool) {}
-            fn log_skipped(&self, _skipped: i64, _total: i64) {}
-            fn create_scaler(
-                &self,
-                _dst: &RawScale,
-                _src: &RawScale,
-            ) -> Result<Box<dyn Scaler>, ScalerFail> {
-                Ok(Box::new(ZeroAllocScaler))
-            }
+    fn disconnect_earlier_during_scaled_checkout_restores_shifted_input() {
+        // During output 2's scale(), disconnect earlier output 1 so output 2's
+        // Vec index shifts from 1 -> 0 while its scaler and buffer are checked out.
+        let mut fired = false;
+        let script = Arc::new(ReentryScript {
+            output: AtomicPtr::new(std::ptr::null_mut()),
+            hit: Mutex::new(Vec::new()),
+            frames_done: Mutex::new(0),
+            cv: Condvar::new(),
+            action: Mutex::new(Box::new(move |output, id, is_scale| {
+                if is_scale && id == 2 && !fired {
+                    fired = true;
+                    assert!(output.disconnect(1, 0));
+                }
+            })),
+        });
+        let output = VideoOutput::open(
+            OpenInfo {
+                format: VideoFormat::Rgba as i32,
+                width: 8,
+                height: 4,
+                cache_size: 2,
+                range: 0,
+                colorspace: 0,
+            },
+            33_333_333,
+            Box::new(ScriptHost(Arc::clone(&script))),
+        )
+        .unwrap();
+        script
+            .output
+            .store(std::ptr::from_ref(&output).cast_mut(), Ordering::Release);
+        for id in 1u32..=3 {
+            let conv = RawScale {
+                format: VideoFormat::Rgba as i32,
+                width: id,
+                height: 4,
+                range: 0,
+                colorspace: 0,
+            };
+            assert!(output.connect(Some(conv), 1, id as usize, 0));
         }
+        assert!(output.lock_frame(1, 1_000).is_some());
+        output.unlock_frame();
+        wait_script_frames(&script, 1);
+        assert_eq!(*script.hit.lock().unwrap(), vec![1, 2, 3]);
+
+        // Second frame confirms output 2 got its scaler & buffers back cleanly.
+        script.hit.lock().unwrap().clear();
+        assert!(output.lock_frame(1, 2_000).is_some());
+        output.unlock_frame();
+        wait_script_frames(&script, 2);
+        output.stop();
+        assert_eq!(*script.hit.lock().unwrap(), vec![2, 3]);
+    }
+
+    #[test]
+    fn frame_gen_and_input_id_wraparound_deliver_all_outputs() {
+        let script = Arc::new(ReentryScript {
+            output: AtomicPtr::new(std::ptr::null_mut()),
+            hit: Mutex::new(Vec::new()),
+            frames_done: Mutex::new(0),
+            cv: Condvar::new(),
+            action: Mutex::new(Box::new(|_, _, _| {})),
+        });
+        let output = VideoOutput::open(
+            OpenInfo {
+                format: VideoFormat::Rgba as i32,
+                width: 4,
+                height: 4,
+                cache_size: 2,
+                range: 0,
+                colorspace: 0,
+            },
+            33_333_333,
+            Box::new(ScriptHost(Arc::clone(&script))),
+        )
+        .unwrap();
+        output.stop();
+        script
+            .output
+            .store(std::ptr::from_ref(&output).cast_mut(), Ordering::Release);
+
+        // Force `next_id` wraparound across u64::MAX -> 1 (skipping 0).
+        {
+            let mut guard = output.shared.inputs.lock();
+            guard.with_mut(|state| {
+                state.next_id = u64::MAX;
+            });
+        }
+        assert!(output.connect(None, 1, 10, 0));
+        assert!(output.connect(None, 1, 20, 0));
+        {
+            let mut guard = output.shared.inputs.lock();
+            guard.with_mut(|state| {
+                assert_eq!(state.inputs[0].id, u64::MAX);
+                assert_eq!(state.inputs[1].id, 1);
+                // Seed frame_gen at u64::MAX and tag one input with 1 (the post-wrap
+                // generation) and one with u64::MAX to prove wrap clears stale tags.
+                state.frame_gen = u64::MAX;
+                state.inputs[0].last_visited_gen = 1;
+                state.inputs[1].last_visited_gen = u64::MAX;
+            });
+        }
+
+        // Drive two frames directly through `cur_frame`.
+        {
+            let mut data = output.shared.data.lock().unwrap();
+            data.available = 0;
+            data.first_added = 0;
+            data.last_added = 0;
+            data.slots[0].timestamp = 1_000;
+            data.slots[0].count = 2;
+            data.slots[0].skipped = 0;
+        }
+        assert!(!super::cur_frame(&output.shared, 33_333_333));
+        assert_eq!(*script.hit.lock().unwrap(), vec![10, 20]);
+        {
+            let mut guard = output.shared.inputs.lock();
+            guard.with_mut(|state| {
+                assert_eq!(state.frame_gen, 1);
+                assert_eq!(state.inputs[0].last_visited_gen, 1);
+                assert_eq!(state.inputs[1].last_visited_gen, 1);
+            });
+        }
+
+        script.hit.lock().unwrap().clear();
+        assert!(super::cur_frame(&output.shared, 33_333_333));
+        assert_eq!(*script.hit.lock().unwrap(), vec![10, 20]);
+        {
+            let mut guard = output.shared.inputs.lock();
+            guard.with_mut(|state| {
+                assert_eq!(state.frame_gen, 2);
+            });
+        }
+    }
+
+    struct BenchHost;
+
+    impl VideoHost for BenchHost {
+        fn thread_start(&self) {}
+        fn profile_begin(&self) {}
+        fn profile_end(&self) {}
+        fn reenable(&self) {}
+        fn deliver(&self, callback: usize, param: usize, frame: &FrameView) {
+            std::hint::black_box((callback, param, frame.timestamp, frame.data[0]));
+        }
+        fn warn_scale_failed(&self) {}
+        fn scaler_error(&self, _bad_conversion: bool) {}
+        fn log_skipped(&self, _skipped: i64, _total: i64) {}
+        fn create_scaler(
+            &self,
+            _dst: &RawScale,
+            _src: &RawScale,
+        ) -> Result<Box<dyn Scaler>, ScalerFail> {
+            Ok(Box::new(ZeroAllocScaler))
+        }
+    }
+
+    fn bench_cur_frame_case(scaled: bool, num_outputs: usize) {
+        use std::time::Instant;
 
         const WARMUP: usize = 5_000;
         const ITERS: usize = 50_000;
         const TRIALS: usize = 7;
 
+        let output = VideoOutput::open(
+            OpenInfo {
+                format: VideoFormat::Rgba as i32,
+                width: 16,
+                height: 16,
+                cache_size: 1,
+                range: 0,
+                colorspace: 0,
+            },
+            16_666_667,
+            Box::new(BenchHost),
+        )
+        .unwrap();
+        // Stop the background video thread so we drive `cur_frame` directly on this pinned CPU.
+        output.stop();
+
+        let conv = if scaled {
+            Some(RawScale {
+                format: VideoFormat::Rgba as i32,
+                width: 8,
+                height: 8,
+                range: 0,
+                colorspace: 0,
+            })
+        } else {
+            None
+        };
+        for i in 1..=num_outputs {
+            assert!(output.connect(conv, 1, i, 0));
+        }
+
+        // Populate slot 0 with a huge repeat count so every `cur_frame()` runs the full hot path.
+        let total_calls = (1 + WARMUP + ITERS * TRIALS + 16) as i32;
+        {
+            let mut data = output.shared.data.lock().unwrap();
+            data.available = 0;
+            data.first_added = 0;
+            data.last_added = 0;
+            data.slots[0].timestamp = 1_000;
+            data.slots[0].count = total_calls;
+            data.slots[0].skipped = 0;
+        }
+
+        let (f1_allocs, f1_bytes) = crate::tests::video::alloc_count::alloc_stats_during(|| {
+            let _ = super::cur_frame(&output.shared, 16_666_667);
+        });
+        for _ in 0..WARMUP {
+            let _ = super::cur_frame(&output.shared, 16_666_667);
+        }
+        let (steady_allocs, steady_bytes) =
+            crate::tests::video::alloc_count::alloc_stats_during(|| {
+                for _ in 0..ITERS {
+                    let _ = super::cur_frame(&output.shared, 16_666_667);
+                }
+            });
+
+        let mut ns_per_frame = Vec::with_capacity(TRIALS);
+        for _ in 0..TRIALS {
+            let t0 = Instant::now();
+            for _ in 0..ITERS {
+                let _ = super::cur_frame(&output.shared, 16_666_667);
+            }
+            ns_per_frame.push(t0.elapsed().as_nanos() as f64 / ITERS as f64);
+        }
+        ns_per_frame.sort_by(f64::total_cmp);
+        let median = ns_per_frame[TRIALS / 2];
+
+        let mode = if scaled { "scaled" } else { "direct" };
+        eprintln!(
+            "{mode:<10} {num_outputs:>7} {f1_allocs:>12} {f1_bytes:>12} {steady_allocs:>14} {steady_bytes:>14} {median:>12.2}",
+        );
+    }
+
+    #[test]
+    #[ignore = "manual microbenchmark; run with --release -- --ignored --nocapture"]
+    fn bench_cur_frame_throughput() {
         eprintln!(
             "{:<10} {:>7} {:>12} {:>12} {:>14} {:>14} {:>12}",
             "mode",
@@ -1619,93 +1904,9 @@ mod tests {
             "steady_bytes",
             "median_ns/f"
         );
-
         for scaled in [false, true] {
-            let mode = if scaled { "scaled" } else { "direct" };
             for num_outputs in [1usize, 4, 8, 16] {
-                let output = VideoOutput::open(
-                    OpenInfo {
-                        format: VideoFormat::Rgba as i32,
-                        width: 16,
-                        height: 16,
-                        cache_size: 1,
-                        range: 0,
-                        colorspace: 0,
-                    },
-                    16_666_667,
-                    Box::new(BenchHost),
-                )
-                .unwrap();
-                // Stop the background video thread so we drive `cur_frame` directly on this pinned CPU.
-                output.stop();
-
-                let conv = if scaled {
-                    Some(RawScale {
-                        format: VideoFormat::Rgba as i32,
-                        width: 8,
-                        height: 8,
-                        range: 0,
-                        colorspace: 0,
-                    })
-                } else {
-                    None
-                };
-                for i in 1..=num_outputs {
-                    assert!(output.connect(conv, 1, i, 0));
-                }
-
-                // Populate slot 0 with a huge repeat count so every `cur_frame()` runs the full hot path.
-                let total_calls = (1 + WARMUP + ITERS * TRIALS + 16) as i32;
-                {
-                    let mut guard = output.shared.data.lock();
-                    guard.with_mut(|data| {
-                        data.available = 0;
-                        data.first_added = 0;
-                        data.last_added = 0;
-                        data.slots[0].timestamp = 1_000;
-                        data.slots[0].count = total_calls;
-                        data.slots[0].skipped = 0;
-                    });
-                }
-
-                let mut visited: Vec<(Arc<()>, usize, usize)> = Vec::new();
-
-                // Frame 1 (cold per-thread state)
-                let (f1_allocs, f1_bytes) =
-                    crate::tests::video::alloc_count::alloc_stats_during(|| {
-                        let _ = super::cur_frame(&output.shared, 16_666_667, &mut visited);
-                    });
-
-                // Warmup
-                for _ in 0..WARMUP {
-                    let _ = super::cur_frame(&output.shared, 16_666_667, &mut visited);
-                }
-
-                // Steady-state allocation check
-                let (steady_allocs, steady_bytes) =
-                    crate::tests::video::alloc_count::alloc_stats_during(|| {
-                        for _ in 0..ITERS {
-                            let _ = super::cur_frame(&output.shared, 16_666_667, &mut visited);
-                        }
-                    });
-
-                // Timed trials
-                let mut ns_per_frame = Vec::with_capacity(TRIALS);
-                for _ in 0..TRIALS {
-                    let t0 = Instant::now();
-                    for _ in 0..ITERS {
-                        let _ = super::cur_frame(&output.shared, 16_666_667, &mut visited);
-                    }
-                    let elapsed = t0.elapsed().as_nanos() as f64;
-                    ns_per_frame.push(elapsed / ITERS as f64);
-                }
-                ns_per_frame.sort_by(|a, b| a.total_cmp(b));
-                let median = ns_per_frame[TRIALS / 2];
-
-                eprintln!(
-                    "{:<10} {:>7} {:>12} {:>12} {:>14} {:>14} {:>12.2}",
-                    mode, num_outputs, f1_allocs, f1_bytes, steady_allocs, steady_bytes, median
-                );
+                bench_cur_frame_case(scaled, num_outputs);
             }
         }
     }
