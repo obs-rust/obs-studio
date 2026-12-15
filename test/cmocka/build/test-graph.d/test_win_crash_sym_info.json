@@ -4,7 +4,8 @@
     "test_win_crash_sym_info": {
       "sources": [
         "test/cmocka/test_win_crash_sym_info.c",
-        "libobs/obs-win-crash-report.c.h"
+        "libobs/obs-win-crash-report.c.h",
+        "libobs/obs-win-crash-handler-text.c.h"
       ],
       "libraries": [
         "OBS::libobs",

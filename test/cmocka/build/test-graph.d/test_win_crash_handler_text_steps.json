@@ -1,0 +1,31 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_win_crash_handler_text_steps": {
+      "sources": [
+        "test/cmocka/test_win_crash_handler_text_steps.c",
+        "libobs/obs-win-crash-handler-text.c.h"
+      ],
+      "includes": [
+        "libobs"
+      ],
+      "watch_inputs": [
+        "libobs/build/libobs-windows-crash-handler-text.pch.h",
+        "libobs/obs-win-crash-handler-text.h"
+      ],
+      "libraries": [
+        "OBS::libobs",
+        "OBS::native-test-cmocka"
+      ],
+      "sanitizers": "address,undefined"
+    }
+  },
+  "tests": {
+    "test_win_crash_handler_text_steps": {
+      "target": "test_win_crash_handler_text_steps",
+      "command": [
+        "${target}"
+      ]
+    }
+  }
+}
