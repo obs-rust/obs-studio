@@ -216,6 +216,7 @@ pub mod info_lookup;
 pub mod interleave;
 pub mod output_active;
 pub mod output_actual_start;
+pub mod output_add_caption;
 pub mod output_audio;
 pub mod output_begin;
 pub mod output_can_pause;
