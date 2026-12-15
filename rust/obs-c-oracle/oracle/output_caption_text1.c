@@ -1,9 +1,10 @@
 /* Original legacy caption text wrapper, against a candidate, each over the
- * recording obs_output_output_caption_text2() below.
+ * recording oracle_output_caption_text1_text2() below.
  *
- * The stand-in has libobs's own name because the Rust shim calls it by that
- * name; obs-output.c.h's real one (the caption queue) is Tier 2's. It never
- * dereferences its arguments.
+ * The original reaches the stand-in through a rename of the
+ * obs_output_output_caption_text2() it calls; the Rust shim through
+ * caption_text1_with(), since obs_output_output_caption_text2() is Rust too
+ * (#6910) and keeps its own name. It never dereferences its arguments.
  *
  * The MSVC UCRT headers define snprintf and friends inline in every object
  * that includes them, which lets a COFF link pull this member into an
@@ -14,8 +15,15 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <string.h>
+#include "libobs/build/libobs.pch.h"
+
+void oracle_output_caption_text1_text2(obs_output_t *output, const char *text, double display_duration);
+void oracle_obs_output_output_caption_text1(obs_output_t *output, const char *text);
+
 #define obs_output_output_caption_text1 oracle_obs_output_output_caption_text1
+#define obs_output_output_caption_text2 oracle_output_caption_text1_text2
 #include "obs-output-output-caption-text1.c.h"
+#undef obs_output_output_caption_text2
 #undef obs_output_output_caption_text1
 
 struct oct1_trace {
@@ -32,7 +40,7 @@ struct oct1_trace {
 
 static struct oct1_trace *oct1_active;
 
-void obs_output_output_caption_text2(obs_output_t *output, const char *text, double display_duration)
+void oracle_output_caption_text1_text2(obs_output_t *output, const char *text, double display_duration)
 {
 	struct oct1_trace *trace = oct1_active;
 	if (!trace)

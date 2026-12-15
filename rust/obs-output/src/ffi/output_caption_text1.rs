@@ -1,19 +1,18 @@
 //! The public legacy caption text call. The NULL guard and the duration
-//! live in the safe core; the queueing stays in the C
-//! `obs_output_output_caption_text2()`, called with the caller's pointers.
+//! live in the safe core; the queueing is
+//! `obs_output_output_caption_text2()` (Rust too, #6910), called with the
+//! caller's pointers.
+use crate::ffi::output_caption_text2::obs_output_output_caption_text2;
 use crate::output_caption_text1::caption_text1;
 use core::ffi::{c_char, c_int, c_void};
 use core::ptr::NonNull;
 
 unsafe extern "C" {
-    // EXPORT, in obs-output.c.h.
-    fn obs_output_output_caption_text2(
-        output: *mut c_void,
-        text: *const c_char,
-        display_duration: f64,
-    );
     fn blog(level: c_int, format: *const c_char, ...);
 }
+
+/// `obs_output_output_caption_text2()`'s signature.
+pub type CaptionText2 = unsafe extern "C" fn(*mut c_void, *const c_char, f64);
 
 /// Queue `text` on every caption track of `output`, two seconds a page.
 ///
@@ -23,6 +22,18 @@ unsafe extern "C" {
 /// reads it (an active output).
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn obs_output_output_caption_text1(output: *mut c_void, text: *const c_char) {
+    // SAFETY: the caller's contract, passed on.
+    unsafe { caption_text1_with(output, text, obs_output_output_caption_text2) }
+}
+
+/// [`obs_output_output_caption_text1`] forwarding to `text2` instead of
+/// `obs_output_output_caption_text2()`, so the Tier 3 test can record the
+/// forward. Rust-mangled, so libobs does not export it.
+///
+/// # Safety
+/// As [`obs_output_output_caption_text1`], with `text2` in place of
+/// `obs_output_output_caption_text2()`.
+pub unsafe fn caption_text1_with(output: *mut c_void, text: *const c_char, text2: CaptionText2) {
     caption_text1(
         NonNull::new(output),
         || {
@@ -39,7 +50,7 @@ pub unsafe extern "C" fn obs_output_output_caption_text1(output: *mut c_void, te
         |output, duration| {
             // SAFETY: the caller's live output and text, passed through
             // unchanged under the caller's contract.
-            unsafe { obs_output_output_caption_text2(output.as_ptr(), text, duration) }
+            unsafe { text2(output.as_ptr(), text, duration) }
         },
     );
 }

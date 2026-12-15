@@ -222,6 +222,7 @@ pub mod output_can_pause;
 pub mod output_caption;
 pub mod output_caption_queue;
 pub mod output_caption_text1;
+pub mod output_caption_text2;
 pub mod output_congestion;
 pub mod output_dup_last_error;
 pub mod output_encoded_callback;

@@ -1,6 +1,8 @@
 #include "libobs/build/libobs.pch.h"
 
-/* Defined later in the same core-output unity group. */
+/* Defined in obs-output.c.h for the core-output unity group, and in
+ * obs-output-caption-text2-support.c.h for the C reference's
+ * libobs.ported-output-caption-text2 (#6910). */
 static inline bool active(const struct obs_output *output);
 
 static struct caption_text *caption_text_new(const char *text, size_t bytes, struct caption_text *tail,
