@@ -229,3 +229,106 @@ fn duplicated_fds_use_the_latest_counter_snapshot() {
         expected
     );
 }
+
+#[test]
+fn normalizes_amdgpu_i915_xe_engines_and_vcn_unified_plus_vram() {
+    use obs_gpu_status::backend::EngineUtilization;
+    use obs_gpu_status::fdinfo::{fdinfo_engine_breakdown, fdinfo_resident_vram};
+
+    let amd_before = parse_fdinfo(&format!(
+        "drm-driver:\tamdgpu\ndrm-pdev:\t{AMD_PDEV}\ndrm-client-id:\t11\n\
+         drm-resident-vram:\t512 MiB\n\
+         drm-engine-gfx:\t0 ns\ndrm-engine-vcn_unified:\t0 ns\ndrm-engine-dma:\t0 ns\n"
+    ))
+    .unwrap();
+    let amd_after = parse_fdinfo(&format!(
+        "drm-driver:\tamdgpu\ndrm-pdev:\t{AMD_PDEV}\ndrm-client-id:\t11\n\
+         drm-resident-vram:\t512 MiB\n\
+         drm-engine-gfx:\t700000000 ns\ndrm-engine-vcn_unified:\t350000000 ns\ndrm-engine-dma:\t100000000 ns\n"
+    ))
+    .unwrap();
+    let (whole, engines) =
+        fdinfo_engine_breakdown(&[amd_before], &[amd_after.clone()], AMD_PDEV, 1_000_000_000);
+    assert_eq!(whole, Utilization::Percent(70));
+    assert_eq!(
+        engines,
+        EngineUtilization {
+            render_3d: Some(70),
+            compute: None,
+            video_encode: None,
+            video_decode: None,
+            video_unified: Some(35),
+            copy: Some(10),
+            tiler: None,
+        }
+    );
+    // Duplicate fds for client 11 deduplicate VRAM instead of doubling.
+    assert_eq!(
+        fdinfo_resident_vram(&[amd_after.clone(), amd_after], AMD_PDEV),
+        Some(512 * 1024 * 1024)
+    );
+
+    // Intel xe cycles + video class.
+    let xe_before = parse_fdinfo(
+        "drm-driver:\txe\ndrm-pdev:\t0000:03:00.0\ndrm-client-id:\t5\n\
+         drm-cycles-rcs:\t100\ndrm-total-cycles-rcs:\t1000\n\
+         drm-cycles-vcs:\t0\ndrm-total-cycles-vcs:\t1000\n",
+    )
+    .unwrap();
+    let xe_after = parse_fdinfo(
+        "drm-driver:\txe\ndrm-pdev:\t0000:03:00.0\ndrm-client-id:\t5\n\
+         drm-cycles-rcs:\t500\ndrm-total-cycles-rcs:\t2000\n\
+         drm-cycles-vcs:\t250\ndrm-total-cycles-vcs:\t2000\n",
+    )
+    .unwrap();
+    let (xe_whole, xe_eng) =
+        fdinfo_engine_breakdown(&[xe_before], &[xe_after], "0000:03:00.0", 1_000_000_000);
+    assert_eq!(xe_whole, Utilization::Percent(40));
+    assert_eq!(xe_eng.render_3d, Some(40));
+    assert_eq!(xe_eng.video_unified, Some(25));
+}
+
+#[test]
+fn aggregates_multi_process_fdinfo_with_dedup_and_top_consumers() {
+    use obs_gpu_status::fdinfo::{FdinfoProcessSnapshot, aggregate_fdinfo_processes};
+
+    let before = vec![
+        FdinfoProcessSnapshot {
+            pid: 100,
+            name: "obs".into(),
+            clients: vec![
+                parse_fdinfo(&amdgpu(1, 0)).unwrap(),
+                parse_fdinfo(&amdgpu(1, 0)).unwrap(),
+            ],
+        },
+        FdinfoProcessSnapshot {
+            pid: 200,
+            name: "Hyprland".into(),
+            clients: vec![parse_fdinfo(&amdgpu(2, 0)).unwrap()],
+        },
+    ];
+    let after = vec![
+        FdinfoProcessSnapshot {
+            pid: 100,
+            name: "obs".into(),
+            clients: vec![
+                parse_fdinfo(&amdgpu(1, 550_000_000)).unwrap(),
+                parse_fdinfo(&amdgpu(1, 550_000_000)).unwrap(),
+            ],
+        },
+        FdinfoProcessSnapshot {
+            pid: 200,
+            name: "Hyprland".into(),
+            clients: vec![parse_fdinfo(&amdgpu(2, 200_000_000)).unwrap()],
+        },
+    ];
+    let summary = aggregate_fdinfo_processes(&before, &after, AMD_PDEV, 1_000_000_000, 100, 5);
+    assert_eq!(summary.total, Utilization::Percent(75));
+    assert_eq!(summary.obs_percent, Some(55));
+    assert_eq!(summary.obs_vram_bytes, Some(4096 * 1024));
+    assert_eq!(summary.top_processes.len(), 2);
+    assert_eq!(summary.top_processes[0].pid, 100);
+    assert!(summary.top_processes[0].is_self);
+    assert_eq!(summary.top_processes[1].pid, 200);
+    assert_eq!(summary.top_processes[1].percent, Some(20));
+}

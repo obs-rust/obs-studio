@@ -495,3 +495,221 @@ fn unsupported_new_process_api_falls_back_to_old_api() {
     let nvml = Nvml::load(Box::new(lib)).unwrap();
     assert_eq!(nvml.process_utilization(&pci(BUS_ID), OBS_PID), Some(25));
 }
+
+#[repr(C)]
+struct NvmlMemoryV2Fake {
+    version: u32,
+    total: u64,
+    reserved: u64,
+    free: u64,
+    used: u64,
+}
+
+#[repr(C)]
+struct NvmlProcessInfoV3Fake {
+    pid: u32,
+    used_gpu_memory: u64,
+    gpu_instance_id: u32,
+    compute_instance_id: u32,
+}
+
+extern "C" fn fake_encoder_util(
+    device: *mut c_void,
+    util: *mut u32,
+    sampling_us: *mut u32,
+) -> i32 {
+    if device as usize != HANDLE {
+        return NVML_ERROR_NOT_FOUND;
+    }
+    unsafe {
+        *util = 48;
+        *sampling_us = 100_000;
+    }
+    NVML_SUCCESS
+}
+
+extern "C" fn fake_decoder_util(
+    device: *mut c_void,
+    util: *mut u32,
+    sampling_us: *mut u32,
+) -> i32 {
+    if device as usize != HANDLE {
+        return NVML_ERROR_NOT_FOUND;
+    }
+    unsafe {
+        *util = 17;
+        *sampling_us = 100_000;
+    }
+    NVML_SUCCESS
+}
+
+extern "C" fn fake_memory_v2(device: *mut c_void, mem: *mut NvmlMemoryV2Fake) -> i32 {
+    if device as usize != HANDLE {
+        return NVML_ERROR_NOT_FOUND;
+    }
+    unsafe {
+        (*mem).total = 12_000_000_000;
+        (*mem).reserved = 200_000_000;
+        (*mem).free = 8_800_000_000;
+        (*mem).used = 3_000_000_000;
+    }
+    NVML_SUCCESS
+}
+
+extern "C" fn fake_graphics_procs_v3(
+    device: *mut c_void,
+    count: *mut u32,
+    infos: *mut NvmlProcessInfoV3Fake,
+) -> i32 {
+    if device as usize != HANDLE {
+        return NVML_ERROR_NOT_FOUND;
+    }
+    unsafe {
+        if *count < 2 {
+            *count = 2;
+            return 7; // NVML_ERROR_INSUFFICIENT_SIZE
+        }
+        *count = 2;
+        *infos.add(0) = NvmlProcessInfoV3Fake {
+            pid: OBS_PID,
+            used_gpu_memory: 500_000_000,
+            gpu_instance_id: 0xFFFF_FFFF,
+            compute_instance_id: 0xFFFF_FFFF,
+        };
+        *infos.add(1) = NvmlProcessInfoV3Fake {
+            pid: 9001,
+            used_gpu_memory: 1_200_000_000,
+            gpu_instance_id: 0xFFFF_FFFF,
+            compute_instance_id: 0xFFFF_FFFF,
+        };
+    }
+    NVML_SUCCESS
+}
+
+#[test]
+fn reads_encoder_decoder_memory_v2_and_running_processes_v3_with_retry() {
+    let lib = FakeLib::full(init_ok as *const (), rates_37 as *const ())
+        .with(
+            c"nvmlDeviceGetEncoderUtilization",
+            fake_encoder_util as *const (),
+        )
+        .with(
+            c"nvmlDeviceGetDecoderUtilization",
+            fake_decoder_util as *const (),
+        )
+        .with(c"nvmlDeviceGetMemoryInfo_v2", fake_memory_v2 as *const ())
+        .with(
+            c"nvmlDeviceGetGraphicsRunningProcesses_v3",
+            fake_graphics_procs_v3 as *const (),
+        );
+    let nvml = Nvml::load(Box::new(lib)).unwrap();
+    assert_eq!(nvml.encoder_utilization(&pci(BUS_ID)), Some(48));
+    assert_eq!(nvml.decoder_utilization(&pci(BUS_ID)), Some(17));
+    let mem = nvml.memory_info(&pci(BUS_ID)).expect("memory_info");
+    assert_eq!(mem.total_bytes, 12_000_000_000);
+    assert_eq!(mem.used_bytes, 3_000_000_000);
+    let procs = nvml
+        .running_processes(&pci(BUS_ID))
+        .expect("running_processes");
+    assert_eq!(procs.len(), 2);
+    assert_eq!(procs[0].pid, OBS_PID);
+    assert_eq!(procs[0].used_gpu_memory, Some(500_000_000));
+}
+
+#[test]
+fn linux_backend_degrades_cleanly_in_flatpak_pid_namespace() {
+    use obs_gpu_status::backend::{GpuRole, GpuTelemetryBackend, TelemetryScope};
+    use obs_gpu_status::fdinfo::FdinfoProcessSnapshot;
+    use obs_gpu_status::linux_model::{LinuxNvmlSample, LinuxPlatformProbe, LinuxTelemetryBackend};
+    use obs_gpu_status::nvml::{NvmlMemoryInfo, NvmlRunningProcess};
+    use obs_gpu_status::{AmdGpuMetrics, DrmCardInfo, GpuDevice, RenderHint, Vendor};
+
+    struct FlatpakNvidiaProbe;
+    impl LinuxPlatformProbe for FlatpakNvidiaProbe {
+        fn detect_drm_cards(&mut self) -> Vec<DrmCardInfo> {
+            vec![DrmCardInfo {
+                card_index: 0,
+                pci: Some(BUS_ID.into()),
+                vendor: Vendor::Nvidia,
+                device_id: Some("2504".into()),
+                render_node: true,
+                role: GpuRole::Discrete,
+                vram_total_bytes: None,
+                vram_used_bytes: None,
+                is_runtime_suspended: false,
+            }]
+        }
+        fn extra_nvidia_devices(&mut self) -> Vec<GpuDevice> {
+            vec![GpuDevice {
+                vendor: Vendor::Nvidia,
+                device_id: Some("2504".into()),
+                name: Some("NVIDIA GeForce RTX 3060".into()),
+                render_node: true,
+            }]
+        }
+        fn resolve_adapter(&self, _hint: RenderHint<'_>) -> RenderAdapter {
+            pci(BUS_ID)
+        }
+        fn amdgpu_metrics(&mut self, _pci: &str) -> Option<AmdGpuMetrics> {
+            None
+        }
+        fn amdgpu_busy(&mut self, _pci: &str) -> Utilization {
+            Utilization::Unavailable
+        }
+        fn nvml_sample(
+            &mut self,
+            _pci: &str,
+            _self_pid: u32,
+            skip_host_pids: bool,
+        ) -> Option<LinuxNvmlSample> {
+            assert!(
+                skip_host_pids,
+                "Flatpak PID namespace must skip host-PID matching"
+            );
+            Some(LinuxNvmlSample {
+                whole: Some(37),
+                encoder: Some(48),
+                decoder: Some(17),
+                memory: Some(NvmlMemoryInfo {
+                    total_bytes: 12_000_000_000,
+                    used_bytes: 3_000_000_000,
+                    free_bytes: 9_000_000_000,
+                }),
+                obs_percent: None,
+                running_processes: vec![NvmlRunningProcess {
+                    pid: 9999,
+                    used_gpu_memory: Some(500_000_000),
+                }],
+            })
+        }
+        fn intel_pmu_utilization(&mut self, _pci: &str) -> Option<Utilization> {
+            None
+        }
+        fn read_fdinfo_processes(&mut self) -> (u64, Vec<FdinfoProcessSnapshot>, bool) {
+            (1_000_000_000, Vec::new(), false)
+        }
+        fn is_pid_namespaced(&self) -> bool {
+            true
+        }
+        fn self_pid(&self) -> u32 {
+            2
+        }
+        fn process_name(&mut self, _pid: u32) -> Option<String> {
+            None
+        }
+    }
+
+    let mut backend = LinuxTelemetryBackend::new(FlatpakNvidiaProbe);
+    let frame = backend.sample(&pci(BUS_ID));
+    assert!(frame.capabilities.whole_gpu_utilization);
+    assert!(!frame.capabilities.per_process_utilization);
+    assert!(!frame.capabilities.top_external_processes);
+    assert_eq!(frame.capabilities.scope, TelemetryScope::ObsOnlySandboxed);
+    assert!(frame.capabilities.engine_breakdown.video_encode);
+    assert!(frame.capabilities.engine_breakdown.video_decode);
+    assert_eq!(frame.gpus.len(), 1);
+    assert_eq!(frame.gpus[0].utilization, Utilization::Percent(37));
+    assert_eq!(frame.gpus[0].engines.video_encode, Some(48));
+    assert_eq!(frame.gpus[0].engines.video_decode, Some(17));
+    assert!(frame.gpus[0].top_processes.is_empty());
+}

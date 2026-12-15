@@ -210,6 +210,7 @@ fn sample_usage() {
             adapter = crate::platform::render_adapter(RenderHint {
                 render_node: render_node.as_deref(),
                 adapter_index,
+                renderer_name: None,
             });
         }
         let start = Instant::now();
