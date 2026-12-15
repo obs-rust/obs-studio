@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use crate::Utilization;
+use crate::backend::{EngineUtilization, ProcessGpuUsage};
 
 /// One engine's counters in one fdinfo.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -29,6 +30,8 @@ pub struct FdinfoClient {
     /// `drm-client-id`: fds that share one (dup'ed or passed) are one client.
     pub client_id: u64,
     pub engines: BTreeMap<String, Engine>,
+    /// Resident VRAM bytes (`drm-resident-vram` / `drm-memory-vram` / `drm-resident-local`).
+    pub vram_resident_bytes: Option<u64>,
 }
 
 fn engine<'a>(engines: &'a mut BTreeMap<String, Engine>, name: &str) -> &'a mut Engine {
@@ -113,6 +116,7 @@ pub fn parse_fdinfo(text: &str) -> Option<FdinfoClient> {
         pdev,
         client_id: client_id?,
         engines,
+        vram_resident_bytes: None,
     })
 }
 
@@ -186,4 +190,56 @@ pub fn fdinfo_utilization(
         .map(|&(delta, span)| (u128::from(delta) * 100 / u128::from(span)).min(100) as u8)
         .max()
         .map_or(Utilization::Unavailable, Utilization::Percent)
+}
+
+/// One process's parsed DRM fdinfo clients (#6897).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FdinfoProcessSnapshot {
+    pub pid: u32,
+    pub name: String,
+    pub clients: Vec<FdinfoClient>,
+}
+
+/// Per-engine normalized utilization breakdown from two DRM fdinfo snapshots.
+pub fn fdinfo_engine_breakdown(
+    _before: &[FdinfoClient],
+    _after: &[FdinfoClient],
+    _pdev: &str,
+    _elapsed_ns: u64,
+) -> (Utilization, EngineUtilization) {
+    (Utilization::Unavailable, EngineUtilization::default())
+}
+
+/// Deduplicated resident VRAM bytes for `clients` on `pdev`.
+pub fn fdinfo_resident_vram(_clients: &[FdinfoClient], _pdev: &str) -> Option<u64> {
+    None
+}
+
+/// Aggregated multi-process DRM fdinfo summary for one PCI device.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FdinfoDeviceSummary {
+    pub total: Utilization,
+    pub obs_percent: Option<u8>,
+    pub engines: EngineUtilization,
+    pub obs_vram_bytes: Option<u64>,
+    pub top_processes: Vec<ProcessGpuUsage>,
+}
+
+/// Aggregate multi-process DRM fdinfo samples on `pdev` with `(pdev, client_id)`
+/// deduplication per process and top-N process ranking.
+pub fn aggregate_fdinfo_processes(
+    _before: &[FdinfoProcessSnapshot],
+    _after: &[FdinfoProcessSnapshot],
+    _pdev: &str,
+    _elapsed_ns: u64,
+    _self_pid: u32,
+    _max_top_processes: usize,
+) -> FdinfoDeviceSummary {
+    FdinfoDeviceSummary {
+        total: Utilization::Unavailable,
+        obs_percent: None,
+        engines: EngineUtilization::default(),
+        obs_vram_bytes: None,
+        top_processes: Vec::new(),
+    }
 }

@@ -238,5 +238,77 @@ fn host_render_adapter_does_not_panic() {
     let _ = obs_gpu_status::platform::render_adapter(obs_gpu_status::RenderHint {
         adapter_index: Some(0),
         render_node: Some("/dev/dri/renderD128"),
+        renderer_name: None,
     });
+}
+
+#[cfg(unix)]
+#[test]
+fn detect_drm_cards_sorts_numerically_by_card_index() {
+    let t = tree("numeric-sort");
+    gpu(
+        &t.0,
+        "0000:08:00.0",
+        "card10",
+        "renderD130",
+        "0x1002",
+        "0x15d8",
+    );
+    gpu(
+        &t.0,
+        "0000:01:00.0",
+        "card0",
+        "renderD128",
+        "0x10de",
+        "0x2684",
+    );
+    gpu(
+        &t.0,
+        "0000:00:02.0",
+        "card2",
+        "renderD129",
+        "0x8086",
+        "0x4680",
+    );
+    let cards = obs_gpu_status::detect_drm_cards(&t.0);
+    let indices: Vec<usize> = cards.iter().map(|c| c.card_index).collect();
+    assert_eq!(indices, vec![0, 2, 10]);
+}
+
+#[cfg(unix)]
+#[test]
+fn glx_renderer_name_resolves_multi_gpu_card_before_ambiguous() {
+    let t = tree("glx-match");
+    gpu(
+        &t.0,
+        "0000:01:00.0",
+        "card0",
+        "renderD128",
+        "0x10de",
+        "0x2684",
+    );
+    gpu(
+        &t.0,
+        "0000:08:00.0",
+        "card1",
+        "renderD129",
+        "0x1002",
+        "0x15d8",
+    );
+    assert_eq!(
+        obs_gpu_status::render_adapter_with_renderer(
+            &t.0,
+            None,
+            Some("AMD Radeon Vega 8 Graphics (radeonsi, raven)"),
+        ),
+        RenderAdapter::Pci("0000:08:00.0".into())
+    );
+    assert_eq!(
+        obs_gpu_status::render_adapter_with_renderer(
+            &t.0,
+            None,
+            Some("NVIDIA GeForce RTX 4090/PCIe/SSE2"),
+        ),
+        RenderAdapter::Pci("0000:01:00.0".into())
+    );
 }

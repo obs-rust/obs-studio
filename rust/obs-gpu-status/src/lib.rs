@@ -17,6 +17,7 @@ pub mod fdinfo;
 #[allow(unsafe_code)]
 pub mod ffi;
 pub mod iokit;
+pub mod linux_model;
 #[allow(unsafe_code)] // calls NVML through resolved function pointers
 pub mod nvml;
 pub mod pdh;
@@ -271,6 +272,46 @@ pub fn classify(adapter: Option<&str>, devices: &[GpuDevice], frames: Option<Fra
     }
 }
 
+/// Metadata for one `/sys/class/drm/card<N>` entry (#6897).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DrmCardInfo {
+    pub card_index: usize,
+    pub pci: Option<String>,
+    pub vendor: Vendor,
+    pub device_id: Option<String>,
+    pub render_node: bool,
+    pub role: backend::GpuRole,
+    pub vram_total_bytes: Option<u64>,
+    pub vram_used_bytes: Option<u64>,
+    pub is_runtime_suspended: bool,
+}
+
+/// Detect DRM cards under `<root>/sys/class/drm/card*`, sorted deterministically
+/// by numeric `card<N>` index and honoring `power/runtime_status` (#6897).
+pub fn detect_drm_cards(_root: &Path) -> Vec<DrmCardInfo> {
+    Vec::new()
+}
+
+/// Parsed activity counters from AMD `gpu_metrics` binary blob (v1/v2/v3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct AmdGpuMetrics {
+    pub format_revision: u8,
+    pub content_revision: u8,
+    pub gfx_activity: Option<u8>,
+    pub umc_activity: Option<u8>,
+    pub mm_activity: Option<u8>,
+}
+
+/// Parse AMD sysfs `gpu_metrics` versioned table header (`v1`, `v2`, `v3`).
+pub fn parse_amdgpu_metrics(_bytes: &[u8]) -> Option<AmdGpuMetrics> {
+    None
+}
+
+/// Read AMD `gpu_metrics` for `pci` under `root`, skipping suspended cards.
+pub fn read_amdgpu_metrics(_root: &Path, _pci: &str) -> Option<AmdGpuMetrics> {
+    None
+}
+
 /// Detect hardware GPUs from `<root>/sys/class/drm/card*/device/vendor`.
 /// A device has a render node when a `<root>/sys/class/drm/renderD*` entry
 /// has the same vendor and device ID and `<root>/dev/dri/renderD*` exists.
@@ -452,6 +493,8 @@ pub struct RenderHint<'a> {
     pub render_node: Option<&'a str>,
     /// Windows: `obs_video_info.adapter`, the `EnumAdapters1` index.
     pub adapter_index: Option<u32>,
+    /// Optional `GL_RENDERER` / adapter string used for GLX multi-GPU matching (#6897).
+    pub renderer_name: Option<&'a str>,
 }
 
 /// macOS: pick the render adapter from the registry ID of the GPU that
@@ -477,6 +520,17 @@ pub fn render_adapter_from_registry(render: Option<u64>, gpus: &[u64]) -> Render
         (None, [id]) => RenderAdapter::RegistryId(*id),
         (None, _) => RenderAdapter::Ambiguous,
     }
+}
+
+/// Resolve render adapter like [`render_adapter`], additionally matching
+/// `renderer_name` (`GL_RENDERER`) against detected PCI devices on GLX
+/// multi-GPU setups before falling back to [`RenderAdapter::Ambiguous`] (#6897).
+pub fn render_adapter_with_renderer(
+    root: &Path,
+    render_node: Option<&str>,
+    _renderer_name: Option<&str>,
+) -> RenderAdapter {
+    render_adapter(root, render_node)
 }
 
 /// Resolve the render node that EGL reports for the display

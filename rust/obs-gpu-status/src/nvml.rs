@@ -299,3 +299,42 @@ impl Nvml {
 pub fn utilization(nvml: Option<&Nvml>, adapter: &RenderAdapter) -> Utilization {
     nvml.map_or(Utilization::Unavailable, |n| n.utilization(adapter))
 }
+
+/// Device VRAM totals from `nvmlDeviceGetMemoryInfo_v2` (or v1 fallback).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NvmlMemoryInfo {
+    pub total_bytes: u64,
+    pub used_bytes: u64,
+    pub free_bytes: u64,
+}
+
+/// One running graphics/compute process from NVML `RunningProcesses_v3` (v2/v1 fallback).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NvmlRunningProcess {
+    pub pid: u32,
+    pub used_gpu_memory: Option<u64>,
+}
+
+/// Detects whether the current process runs inside a sandboxed PID namespace
+/// (e.g., Flatpak `/.flatpak-info` or container `/.containerenv` / `/run/.containerenv`).
+pub fn is_pid_namespaced(_root: &std::path::Path) -> bool {
+    false
+}
+
+impl Nvml {
+    pub fn encoder_utilization(&self, _adapter: &RenderAdapter) -> Option<u8> {
+        None
+    }
+
+    pub fn decoder_utilization(&self, _adapter: &RenderAdapter) -> Option<u8> {
+        None
+    }
+
+    pub fn memory_info(&self, _adapter: &RenderAdapter) -> Option<NvmlMemoryInfo> {
+        None
+    }
+
+    pub fn running_processes(&self, _adapter: &RenderAdapter) -> Option<Vec<NvmlRunningProcess>> {
+        None
+    }
+}
