@@ -25,8 +25,8 @@ find_one() {
   [ -n "$found" ] || { echo "FAIL: $1 was not built under $build" >&2; exit 1; }
   realpath "$found"
 }
-archive=$(find "$build" -type f -name liblibobs_rust.a -path '*/release/*' | head -1)
-[ -n "$archive" ] || { echo "FAIL: no release liblibobs_rust.a under $build" >&2; exit 1; }
+archive=$(find "$build" -type f -name liblibobs_rust.a \( -path '*/tier2/*' -o -path '*/release/*' \) | head -1)
+[ -n "$archive" ] || { echo "FAIL: no tier2 or release liblibobs_rust.a under $build" >&2; exit 1; }
 archive=$(realpath "$archive")
 opengl=$(find_one libobs-opengl.so)
 

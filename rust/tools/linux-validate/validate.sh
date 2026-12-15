@@ -243,11 +243,6 @@ echo "== ported C objects excluded from production libobs: $(wc -w <<<"$ported_o
 build="$BUILD/tree"
 rust_libdir="$build/libobs"
 c_libdir="$build/libobs-c-reference"
-# RUNPATH whatever the toolchain's default: the loader searches a DT_RPATH
-# before LD_LIBRARY_PATH, which would keep mode ON from putting
-# libobs-c-reference in front of the libobs the tests link.
-runpath_flags=(-DCMAKE_EXE_LINKER_FLAGS=-Wl,--enable-new-dtags
-  -DCMAKE_SHARED_LINKER_FLAGS=-Wl,--enable-new-dtags -DCMAKE_MODULE_LINKER_FLAGS=-Wl,--enable-new-dtags)
 
 if [ "$stage" = test ]; then
   [ -f "$build/CTestTestfile.cmake" ] || { echo "FAIL: no build tree at $build for OBS_TIER2_STAGE=test"; exit 1; }
@@ -263,6 +258,70 @@ else
       cmake "$@"
     fi
   }
+  # RUNPATH whatever the toolchain's default: the loader searches a DT_RPATH
+  # before LD_LIBRARY_PATH, which would keep mode ON from putting
+  # libobs-c-reference in front of the libobs the tests link.
+  # Use lld (from PATH or bundled in rustc's gcc-ld dir) when available (#6580):
+  # lld links all 1,300+ cmocka binaries ~7-8x faster than GNU ld.bfd and needs
+  # --undefined-version for rust-exports.map's Windows-only names (never passed
+  # to GNU ld.bfd, which rejects it).
+  tier2_linker_mode="${OBS_TIER2_LINKER:-auto}"
+  case "$tier2_linker_mode" in
+  auto | lld | default | bfd) ;;
+  *) echo "FAIL: OBS_TIER2_LINKER must be auto, lld, default, or bfd, got '$tier2_linker_mode'" >&2; exit 2 ;;
+  esac
+  tier2_link_common="-Wl,--enable-new-dtags"
+  if [ "$tier2_linker_mode" = auto ] || [ "$tier2_linker_mode" = lld ]; then
+    tier2_lld_b_flag=""
+    tier2_lld_found=0
+    if command -v ld.lld >/dev/null 2>&1; then
+      tier2_lld_found=1
+    elif command -v rustc >/dev/null 2>&1; then
+      tier2_rustc_sysroot=$(cd "$SRC" && rustc --print sysroot 2>/dev/null || true)
+      if [ -n "$tier2_rustc_sysroot" ]; then
+        for tier2_lld_cand in "$tier2_rustc_sysroot"/lib/rustlib/*/bin/gcc-ld/ld.lld; do
+          if [ -x "$tier2_lld_cand" ]; then
+            tier2_lld_b_flag="-B$(dirname "$tier2_lld_cand")"
+            tier2_lld_found=1
+            break
+          fi
+        done
+      fi
+    fi
+    if [ "$tier2_lld_found" -eq 1 ]; then
+      tier2_link_common="$tier2_link_common${tier2_lld_b_flag:+ $tier2_lld_b_flag} -fuse-ld=lld -Wl,--undefined-version"
+    elif [ "$tier2_linker_mode" = lld ]; then
+      echo "FAIL: OBS_TIER2_LINKER=lld requested, but ld.lld was not found on PATH or in rustc sysroot" >&2
+      exit 2
+    fi
+  fi
+  tier2_linker_flags=(
+    "-DCMAKE_EXE_LINKER_FLAGS=$tier2_link_common"
+    "-DCMAKE_SHARED_LINKER_FLAGS=$tier2_link_common"
+    "-DCMAKE_MODULE_LINKER_FLAGS=$tier2_link_common"
+  )
+  # Line-table debuginfo (-g1) for Tier 2 RelWithDebInfo matches sanitize.py
+  # (#3457, #6580): preserves file:line backtraces for per-target ASan/UBSan
+  # while cutting object/binary/artifact sizes by ~40-55%. Shipping
+  # RelWithDebInfo builds never run validate.sh and stay untouched.
+  tier2_debug_info="${OBS_TIER2_DEBUG_INFO:-g1}"
+  case "$tier2_debug_info" in
+  g1)
+    tier2_debug_flags=(
+      "-DCMAKE_C_FLAGS_RELWITHDEBINFO=-O2 -g1 -DNDEBUG"
+      "-DCMAKE_CXX_FLAGS_RELWITHDEBINFO=-O2 -g1 -DNDEBUG"
+    )
+    ;;
+  full)
+    tier2_debug_flags=(-UCMAKE_C_FLAGS_RELWITHDEBINFO -UCMAKE_CXX_FLAGS_RELWITHDEBINFO)
+    ;;
+  *) echo "FAIL: OBS_TIER2_DEBUG_INFO must be g1 or full, got '$tier2_debug_info'" >&2; exit 2 ;;
+  esac
+  tier2_rust_profile="${OBS_RUST_PROFILE:-tier2}"
+  case "$tier2_rust_profile" in
+  tier2 | release) ;;
+  *) echo "FAIL: OBS_RUST_PROFILE must be tier2 or release, got '$tier2_rust_profile'" >&2; exit 2 ;;
+  esac
   # A Ninja link pool sized from memory: unpooled, 66 concurrent ld.lld links
   # of the static Rust test binaries OOM-killed the Dell slots (#6125).
   # Passed through tier2_configure, so a kept tree re-configures when it changes.
@@ -272,11 +331,13 @@ else
   tier2_configure -S "$SRC" -B "$build" -G Ninja \
     "-DCMAKE_JOB_POOLS=link=$link_jobs" -DCMAKE_JOB_POOL_LINK=link \
     -DCMAKE_BUILD_TYPE=RelWithDebInfo -DOBS_RELWITHDEBINFO_IPO=OFF \
+    "${tier2_debug_flags[@]}" \
+    "-DOBS_RUST_PROFILE=$tier2_rust_profile" \
     -DENABLE_UNIT_TESTS=ON -DOBS_BUILD_C_REFERENCE=ON -DOBS_LIBOBS_BACKEND=HYBRID \
     "${launcher_args[@]}" \
     -DOBS_LIBOBS_MODULE_CACHE= -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
     ${OBS_EXTRA_CFLAGS:+"-DCMAKE_C_FLAGS=$OBS_EXTRA_CFLAGS" "-DCMAKE_CXX_FLAGS=$OBS_EXTRA_CFLAGS"} \
-    "${runpath_flags[@]}" \
+    "${tier2_linker_flags[@]}" \
     ${OBS_EXTRA_CMAKE_ARGS:-} \
     -DENABLE_FRONTEND=OFF -DENABLE_SCRIPTING=OFF -DENABLE_BROWSER=OFF \
     -DENABLE_WEBSOCKET=OFF -DENABLE_AJA=OFF -DENABLE_WEBRTC=OFF \

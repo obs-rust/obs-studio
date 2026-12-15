@@ -15,15 +15,21 @@ endif()
 FetchContent_Declare(Corrosion GIT_REPOSITORY https://github.com/corrosion-rs/corrosion.git GIT_TAG v0.5.2)
 FetchContent_MakeAvailable(Corrosion)
 
-# Pin the release profile so the staticlib always builds with
-# panic=abort (set only for [profile.release] in Cargo.toml): without
-# PROFILE, Corrosion picks dev for Debug or unset CMAKE_BUILD_TYPE, and a
-# panic in a no_mangle shim would then unwind across the C ABI (UB).
+# Pin a panic=abort Cargo profile for the staticlib (#80, #6580): default
+# `release` keeps shipping ThinLTO; Tier 2 may opt into `tier2` (inherits
+# release's panic=abort, lto=off). Reject any other profile so a dev/unwind
+# archive can never be linked across the C ABI.
+set(OBS_RUST_PROFILE "release" CACHE STRING "Cargo profile for libobs-rust (release or tier2)")
+mark_as_advanced(OBS_RUST_PROFILE)
+if(NOT OBS_RUST_PROFILE STREQUAL "release" AND NOT OBS_RUST_PROFILE STREQUAL "tier2")
+  message(FATAL_ERROR "OBS_RUST_PROFILE must be 'release' or 'tier2', got '${OBS_RUST_PROFILE}'")
+endif()
+
 corrosion_import_crate(
   MANIFEST_PATH "${CMAKE_SOURCE_DIR}/Cargo.toml"
   CRATES libobs-rust
   CRATE_TYPES staticlib
-  PROFILE release
+  PROFILE "${OBS_RUST_PROFILE}"
 )
 obs_serialize_cargo_build(libobs-rust)
 
@@ -52,7 +58,7 @@ endif()
 file(
   GENERATE OUTPUT "${CMAKE_BINARY_DIR}/libobs-modcache-rust.json"
   CONTENT
-    "{\"location\": \"$<TARGET_FILE:libobs_rust-static>\"${_obs_rust_features}, \"target\": \"${Rust_CARGO_TARGET}\", \"profile\": \"release\", \"cc\": \"${CMAKE_C_COMPILER}\", \"cross_lto\": \"${OBS_CROSS_LTO}\"}\n"
+    "{\"location\": \"$<TARGET_FILE:libobs_rust-static>\"${_obs_rust_features}, \"target\": \"${Rust_CARGO_TARGET}\", \"profile\": \"${OBS_RUST_PROFILE}\", \"cc\": \"${CMAKE_C_COMPILER}\", \"cross_lto\": \"${OBS_CROSS_LTO}\"}\n"
 )
 
 # A hit links the cached archive; cargo does not run. Corrosion still
