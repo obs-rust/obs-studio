@@ -1,0 +1,5 @@
+# obs_output_reconnect_thread_run(): obs-output-reconnect-thread.c.h, the
+# body of the thread output_reconnect() starts for each reconnect attempt
+# (reconnect_thread(), #6944). Declared only in libobs sources, not in a
+# public header, so the shim stays hidden.
+obs_output_reconnect_thread_run
