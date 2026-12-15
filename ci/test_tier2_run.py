@@ -208,7 +208,10 @@ class Tier2VolumeTest(unittest.TestCase):
         self.assertIn("DOCKER_TASK_PRUNE=/build/tree/cargo/build /build/tree-debug/cargo/build", run)
         self.assertNotIn("CARGO_INCREMENTAL=0", run)  # incremental stays on; the prune bounds it
         self.assertIn("prune-target --keep-latest --force", log)
-        self.assertRegex(run, r"-v docker-task-soldr-[0-9]+\.[0-9]+\.[0-9]+:/opt/docker-task-soldr:ro")
+        self.assertRegex(
+            run,
+            r"-v docker-task-soldr-[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?:/opt/docker-task-soldr:ro",
+        )
         # One du per budgeted volume after the run...
         self.assertEqual(sum(1 for l in log.splitlines() if "--entrypoint du" in l), 4, log)
         # ...and none again within the hour (DOCKER_TASK_BUDGET_SECS).

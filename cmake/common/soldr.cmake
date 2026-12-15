@@ -17,14 +17,14 @@ include_guard(GLOBAL)
 
 # Keep in step with `version:` of zackees/setup-soldr in .github/workflows/
 # (ci/test_soldr_pin.py checks it).
-set(OBS_SOLDR_VERSION 0.9.65)
-# From soldr-v${OBS_SOLDR_VERSION}-SHA256SUMS.txt on the release.
-set(_obs_soldr_sha256_x86_64-unknown-linux-gnu bab93a7c1bdc27bef80ed765b88378380cdcfc1a345e9bb6ec49ac2aab7caa33)
-set(_obs_soldr_sha256_aarch64-unknown-linux-gnu 1cfdcfa4902cee611e5b308435ad29f902831572caaae0d99251a6d72642aca8)
-set(_obs_soldr_sha256_x86_64-apple-darwin 38ad032af155e9979e90c226c88c7d24b867f218b8ae8e7a6fc0976a3a1f6750)
-set(_obs_soldr_sha256_aarch64-apple-darwin 5b260835695ead5b677e7700beae542c8b8cd131c4980ed1154950b73df65930)
-set(_obs_soldr_sha256_x86_64-pc-windows-msvc 78cbe562c0672ee996ac0a2cc8a6b7472ac95b719166a753cc84a115c5129237)
-set(_obs_soldr_sha256_aarch64-pc-windows-msvc 7a101ecbe6ef875e0957ee26444d91e18af2e19ec7364702a1cd50cbd3773850)
+set(OBS_SOLDR_VERSION 0.9.68+patch.f4e073915414)
+# From soldr-v0.9.68-patch.f4e073915414-SHA256SUMS.txt on the release.
+set(_obs_soldr_sha256_x86_64-unknown-linux-gnu 07b4a2994c05d48da31209389d26e1ca5acf395450c2bf9ddce2e5ef36e8fd21)
+set(_obs_soldr_sha256_aarch64-unknown-linux-gnu 551bfbeac18b18522c05016875168fdda20c2128f8bdb810d8123afda4ff406c)
+set(_obs_soldr_sha256_x86_64-apple-darwin 6c3af20327e55b8b1ecfac056d00f822de217115fa3fc169a4a33d015d837f92)
+set(_obs_soldr_sha256_aarch64-apple-darwin bab626118a64b2ee0233382f986968524eda732efdc4deef362661c98cdec6e9)
+set(_obs_soldr_sha256_x86_64-pc-windows-msvc 5390dbb2a0726abfa69885eef04eb7ba3b7f7dd8981eaac2af49bb4e9a7c9d3e)
+set(_obs_soldr_sha256_aarch64-pc-windows-msvc 7d4da1c1fdeab5e36df3e09b8b62d1c56ede069eb14b53b31d8ce31bea54d8e8)
 
 # Cross aliases: Rust/LLVM triple, CMake system name and processor.
 set(_obs_cross_win-x64 x86_64-pc-windows-msvc Windows AMD64)
@@ -71,10 +71,12 @@ function(obs_soldr_find out)
   endif()
 
   _obs_soldr_host_triple(triple)
-  set(OBS_SOLDR_DOWNLOAD_DIR "${CMAKE_BINARY_DIR}/_deps/soldr-${OBS_SOLDR_VERSION}" CACHE PATH "Where to unpack soldr")
-  set(name "soldr-v${OBS_SOLDR_VERSION}-${triple}.tar.zst")
+  string(REPLACE "+" "-" _obs_soldr_file_ver "${OBS_SOLDR_VERSION}")
+  string(REPLACE "+" "%2B" _obs_soldr_tag_ver "${OBS_SOLDR_VERSION}")
+  set(OBS_SOLDR_DOWNLOAD_DIR "${CMAKE_BINARY_DIR}/_deps/soldr-${_obs_soldr_file_ver}" CACHE PATH "Where to unpack soldr")
+  set(name "soldr-v${_obs_soldr_file_ver}-${triple}.tar.zst")
   set(archive "${OBS_SOLDR_DOWNLOAD_DIR}/${name}")
-  set(url "https://github.com/zackees/soldr/releases/download/v${OBS_SOLDR_VERSION}/${name}")
+  set(url "https://github.com/zackees/soldr/releases/download/v${_obs_soldr_tag_ver}/${name}")
   if(NOT EXISTS "${archive}")
     message(STATUS "soldr: downloading ${url}")
     file(

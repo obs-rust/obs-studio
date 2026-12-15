@@ -577,6 +577,7 @@ class PinnedSoldr(unittest.TestCase):
             output = f"soldr {push.soldr_pin()}\n" if args[-1] == "--version" else executable + "\n"
             return subprocess.CompletedProcess(args, 0, output, "")
         with mock.patch.dict(os.environ, original, clear=True), \
+                mock.patch.object(push, "_download_patched_soldr", return_value=executable), \
                 mock.patch.object(push.subprocess, "run", side_effect=command):
             with push.soldr_environment("uv"):
                 self.assertEqual(os.environ["PATH"].split(os.pathsep)[0], str(Path(executable).parent))
@@ -586,8 +587,9 @@ class PinnedSoldr(unittest.TestCase):
                 self.assertNotIn("RUSTUP_TOOLCHAIN", os.environ)
                 self.assertNotIn("RUSTC", os.environ)
             self.assertEqual(dict(os.environ), original)
-        self.assertIn(f"soldr=={push.soldr_pin()}", calls[0][0])
-        self.assertIn("--no-build", calls[0][0])
+        if "+" not in push.soldr_pin():
+            self.assertIn(f"soldr=={push.soldr_pin()}", calls[0][0])
+            self.assertIn("--no-build", calls[0][0])
         for _, environment in calls:
             self.assertEqual(environment["SOLDR_CACHE_DIR"], original["SOLDR_CACHE_DIR"])
             for key in original.keys() - {"PATH", "HOME", "SOLDR_CACHE_DIR"}:
