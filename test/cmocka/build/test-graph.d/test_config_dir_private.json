@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_config_dir_private": {
+      "sources": [
+        "test/cmocka/test_config_dir_private.c"
+      ],
+      "requires": {
+        "not": "OS_WINDOWS"
+      },
+      "includes": [
+        "."
+      ],
+      "libraries": [
+        "OBS::native-test-cmocka"
+      ],
+      "watch_inputs": [
+        "frontend/utility/config-dir-private-host-posix.c.h",
+        "frontend/utility/config-dir-private.h",
+        "frontend/build/frontend-utility-config-dir-private-host-posix.pch.h"
+      ]
+    }
+  },
+  "tests": {
+    "test_config_dir_private": {
+      "target": "test_config_dir_private",
+      "requires": {
+        "not": "OS_WINDOWS"
+      }
+    }
+  }
+}

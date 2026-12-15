@@ -3691,6 +3691,13 @@ area.
   password, or stream key, so a log shared for help does not give them away.
   *All*, pending merge. Issue
   [#6932](https://github.com/obs-rust/obs-studio/issues/6932).
+- **Settings private to their user.** OBS's settings folder, which holds
+  stream keys, service sign-in tokens and the obs-websocket password, and a
+  profiles folder moved elsewhere, are no longer readable by other users of
+  the computer. Existing installs are fixed on their next start. Another
+  account or a shared group that used to read OBS's settings or logs can no
+  longer do so. *Linux, macOS, FreeBSD*, pending merge. Issue
+  [#6526](https://github.com/obs-rust/obs-studio/issues/6526).
 - Malformed data from an RTMP server (a zero or negative chunk size, deep or
   broken AMF data, oversized fields) can no longer hang the stream, crash
   OBS or corrupt memory. *All*, 2026-10-11. Issues

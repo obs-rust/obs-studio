@@ -354,6 +354,46 @@ static bool do_mkdir(const char *path)
 	return true;
 }
 
+/* The configuration roots hold stream keys, OAuth tokens and the
+ * obs-websocket password, and os_mkdir() creates them readable by every local
+ * user on POSIX hosts (#6526). Existing installs are fixed on their next start.
+ * Not fatal: OBS runs as before when the permissions cannot be changed. The
+ * lines name the root by role, not by path, because logs get shared. */
+static void MakeConfigRootPrivate(const char *root, const char *role)
+{
+	errno = 0;
+	const enum config_dir_privacy privacy = config_dir_make_private(root);
+	const int error = errno;
+	switch (privacy) {
+	case CONFIG_DIR_MADE_PRIVATE:
+		blog(LOG_INFO, "Removed group and other access from the %s directory", role);
+		break;
+	case CONFIG_DIR_NOT_OWNED:
+		blog(LOG_WARNING, "The %s directory belongs to another user; its permissions were left as they are",
+		     role);
+		break;
+	case CONFIG_DIR_ERROR:
+		blog(LOG_WARNING, "Could not make the %s directory private: %s", role, strerror(error));
+		break;
+	case CONFIG_DIR_ALREADY_PRIVATE:
+	case CONFIG_DIR_HOST_ACL:
+		break;
+	}
+}
+
+/* Kept out of MakeUserDirs so its cognitive complexity stays at the
+ * threshold (#5453). */
+static bool MakeAppConfigRootPrivate()
+{
+	char path[512];
+
+	if (GetAppConfigPath(path, sizeof(path), "obs-studio") <= 0) {
+		return false;
+	}
+	MakeConfigRootPrivate(path, "configuration");
+	return true;
+}
+
 static bool MakeUserDirs()
 {
 	char path[512];
@@ -402,7 +442,7 @@ static bool MakeUserDirs()
 		return false;
 	}
 
-	return true;
+	return MakeAppConfigRootPrivate();
 }
 
 constexpr std::string_view OBSProfileSubDirectory = OBS_CONFIG_DIRECTORY "/basic/profiles";
@@ -447,6 +487,14 @@ static bool MakeUserProfileDirs()
 			return false;
 		}
 	}
+
+	/* The profiles hold the stream keys and tokens. Their root is the
+	 * configuration root unless the user moved the profiles, and then it
+	 * is OBS's own directory in the location they picked, not that
+	 * location itself. */
+	const std::filesystem::path profilesRoot =
+		App()->userProfilesLocation / std::filesystem::u8path(OBS_CONFIG_DIRECTORY);
+	MakeConfigRootPrivate(profilesRoot.u8string().c_str(), "profiles");
 
 	return true;
 }

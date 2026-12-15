@@ -9,6 +9,7 @@
 #include "frontend/OBSApp.hpp"
 #include <utility/GpuStatus.hpp>
 
+#include <utility/config-dir-private.h>
 #include <utility/output-filename-format.h>
 #include <utility/output-filename-reserve.h>
 
@@ -43,5 +44,7 @@
 
 #include <QSessionManager>
 
+#include <cerrno>
 #include <chrono>
+#include <cstring>
 #include <sstream>
