@@ -31,7 +31,7 @@ class SourceTreeModel : public QAbstractListModel {
 	bool hasGroups = false;
 
 	void SyncRoutes();
-	template<Event event> static void SceneSignal(void *data, calldata_t *cd);
+	template<Event kind> static void SceneSignal(void *data, calldata_t *cd);
 	void Deliver(Event event, OBSScene scene, OBSSceneItem item, bool value);
 
 	static void OBSFrontendEvent(enum obs_frontend_event event, void *ptr);
