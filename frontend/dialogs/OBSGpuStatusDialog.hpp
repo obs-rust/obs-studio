@@ -20,6 +20,8 @@ namespace idian {
 class CollapsibleGroup;
 }
 
+class GpuFlameGraphWidget;
+
 /* Single-instance, non-modal, resizable Multi-GPU Inspector dialog (#6901 / #6893).
  *
  * All platform differences are driven strictly from GpuStatusViewModel::Capabilities
@@ -100,6 +102,7 @@ private:
 
 	idian::CollapsibleGroup *flameGraphGroup = nullptr;
 	QWidget *flameGraphPlaceholder = nullptr;
+	QPointer<GpuFlameGraphWidget> flameGraph;
 	QPointer<QWidget> flameGraphWidget;
 
 	QFrame *causesCard = nullptr;

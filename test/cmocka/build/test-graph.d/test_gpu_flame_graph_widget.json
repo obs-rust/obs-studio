@@ -1,0 +1,31 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_gpu_flame_graph_widget": {
+      "sources": [
+        "frontend/tests/test_gpu_flame_graph_widget.cpp"
+      ],
+      "requires": {
+        "all": [
+          "OS_LINUX",
+          "HAVE_QT6_WIDGETS"
+        ]
+      },
+      "cpp_standard": "17",
+      "libraries": [
+        "Qt6::Widgets"
+      ],
+      "watch_inputs": [
+        "frontend/utility/GpuFlameGraphLayout.hpp"
+      ]
+    }
+  },
+  "tests": {
+    "test_gpu_flame_graph_widget": {
+      "target": "test_gpu_flame_graph_widget",
+      "suite": "qt",
+      "timeout_seconds": 120,
+      "qt_runtime": "Qt6::Core"
+    }
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "executables": {
+    "test_gpu_flame_graph_layout": {
+      "sources": [
+        "frontend/tests/test_gpu_flame_graph_layout.cpp"
+      ],
+      "requires": "HAVE_FRONTEND_PLAIN_TEST_OWNER",
+      "watch_inputs": [
+        "frontend/utility/GpuFlameGraphLayout.hpp"
+      ]
+    }
+  },
+  "tests": {
+    "test_gpu_flame_graph_layout": {
+      "executable": "test_gpu_flame_graph_layout"
+    }
+  }
+}
