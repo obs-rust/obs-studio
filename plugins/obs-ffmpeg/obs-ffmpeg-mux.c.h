@@ -1260,9 +1260,33 @@ static void insert_packet(mux_packets_t *packets, struct encoder_packet *packet,
 	da_push_back(*packets, &pkt);
 }
 
+/* Reverses a[lo..hi), hi > lo. */
+static void replay_sort_reverse(struct encoder_packet *a, size_t lo, size_t hi)
+{
+	for (size_t i = lo, j = hi - 1; i < j; i++, j--) {
+		struct encoder_packet tmp = a[i];
+		a[i] = a[j];
+		a[j] = tmp;
+	}
+}
+
+/* Whether dts_usec never decreases over a[0..num). */
+static bool replay_sort_in_order(const struct encoder_packet *a, size_t num)
+{
+	for (size_t i = 1; i < num; i++) {
+		if (a[i].dts_usec < a[i - 1].dts_usec)
+			return false;
+	}
+	return true;
+}
+
 /* Orders a replay snapshot by dts_usec in O(N log N), giving the order the
  * old per-packet insertion sort gave: equal timestamps end up in reverse
- * arrival order. Reversing first and then merge sorting stably keeps that. */
+ * arrival order. Reversing first and then merge sorting stably keeps that.
+ *
+ * Interleaved encoder output is almost always in order already: then each
+ * run of equal timestamps is reversed in place, with no scratch copy of the
+ * packets and no merge pass (#6672). */
 void replay_buffer_sort_packets(mux_packets_t *packets)
 {
 	size_t num = packets->num;
@@ -1270,11 +1294,18 @@ void replay_buffer_sort_packets(mux_packets_t *packets)
 		return;
 
 	struct encoder_packet *a = packets->array;
-	for (size_t i = 0, j = num - 1; i < j; i++, j--) {
-		struct encoder_packet tmp = a[i];
-		a[i] = a[j];
-		a[j] = tmp;
+	if (replay_sort_in_order(a, num)) {
+		for (size_t lo = 0; lo < num;) {
+			size_t hi = lo + 1;
+			while (hi < num && a[hi].dts_usec == a[lo].dts_usec)
+				hi++;
+			replay_sort_reverse(a, lo, hi);
+			lo = hi;
+		}
+		return;
 	}
+
+	replay_sort_reverse(a, 0, num);
 
 	struct encoder_packet *buf = bmalloc(num * sizeof(*buf));
 	struct encoder_packet *src = a;
