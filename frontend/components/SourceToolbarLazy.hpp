@@ -246,12 +246,13 @@ class LazyComboPopupFilter : public QObject {
 public:
 	LazyComboPopupFilter(QComboBox *comboBox, std::function<void()> onDemandCallback)
 		: QObject(comboBox),
-		  combo(comboBox),
+		  comboObj(comboBox),
+		  viewObj(comboBox ? comboBox->view() : nullptr),
 		  onDemand(std::move(onDemandCallback))
 	{
-		if (combo) {
-			combo->installEventFilter(this);
-			if (QAbstractItemView *view = combo->view()) {
+		if (comboBox) {
+			comboBox->installEventFilter(this);
+			if (QAbstractItemView *view = comboBox->view()) {
 				view->installEventFilter(this);
 			}
 		}
@@ -270,11 +271,11 @@ public:
 protected:
 	bool eventFilter(QObject *watched, QEvent *event) override
 	{
-		if (!combo || !event) {
+		if (!comboObj || !event) {
 			return QObject::eventFilter(watched, event);
 		}
 
-		if (watched == combo.data()) {
+		if (watched == comboObj.data()) {
 			switch (event->type()) {
 			case QEvent::MouseButtonPress: {
 				const auto *mouseEvent = static_cast<QMouseEvent *>(event);
@@ -296,7 +297,7 @@ protected:
 			default:
 				break;
 			}
-		} else if (watched == combo->view() && event->type() == QEvent::Show) {
+		} else if (watched == viewObj.data() && event->type() == QEvent::Show) {
 			TriggerDemand();
 		}
 
@@ -304,7 +305,8 @@ protected:
 	}
 
 private:
-	QPointer<QComboBox> combo;
+	QPointer<QObject> comboObj;
+	QPointer<QObject> viewObj;
 	std::function<void()> onDemand;
 	bool inDemand = false;
 };
