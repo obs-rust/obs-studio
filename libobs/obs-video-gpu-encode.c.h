@@ -25,14 +25,275 @@ _Static_assert(OBS_ENCODER_GPU_GATES_FORMAT_P010 == VIDEO_FORMAT_P010, "VIDEO_FO
 
 #define NBSP "\xC2\xA0"
 static const char *gpu_encode_frame_name = "gpu_encode_frame";
+static const uint32_t gpu_encode_invalid_handle = UINT32_MAX;
+
+struct gpu_encode_job {
+	obs_encoder_t *encoder;
+	struct obs_tex_frame tf;
+	uint64_t lock_key;
+	uint64_t expected_next_key;
+	uint64_t actual_next_key;
+	struct encoder_packet pkt;
+	bool received;
+	bool success;
+	bool send_off_done;
+	bool shares_output;
+	bool shares_non_interleaved_output;
+	bool has_successor;
+};
+
+struct gpu_encode_output_ref {
+	struct obs_output *output;
+	size_t job_index;
+	bool non_interleaved;
+};
+
+struct gpu_encode_frame_sync {
+	pthread_mutex_t mutex;
+	pthread_cond_t cond;
+	bool *encode_done;
+	size_t waiters;
+	bool active;
+};
+
+struct gpu_encode_worker {
+	pthread_t thread;
+	os_sem_t *start_sem;
+	os_sem_t *done_sem;
+	struct gpu_encode_job *job;
+	struct gpu_encode_frame_sync *sync;
+	size_t job_index;
+	volatile bool stop;
+	bool started;
+};
+
+struct gpu_encode_pool {
+	DARRAY(struct gpu_encode_worker *) workers;
+};
+
+static void gpu_encode_run_job(struct gpu_encode_job *job, struct gpu_encode_frame_sync *sync, size_t job_index)
+{
+	obs_encoder_t *encoder = job->encoder;
+	uint64_t next_key = job->expected_next_key;
+	bool received = false;
+	bool success = false;
+
+	/* Get the frame encode request timestamp. This
+	 * needs to be read just before the encode request.
+	 */
+	uint64_t fer_ts = os_gettime_ns();
+
+	profile_start(gpu_encode_frame_name);
+	const uint64_t profiler_start = obs_encoder_profiler_begin();
+	if (encoder->info.encode_texture2) {
+		struct encoder_texture tex = {0};
+
+		tex.handle = job->tf.handle;
+		tex.tex[0] = job->tf.tex;
+		tex.tex[1] = job->tf.tex_uv;
+		tex.tex[2] = NULL;
+		success = encoder->info.encode_texture2(encoder->context.data, &tex, encoder->cur_pts, job->lock_key,
+							&next_key, &job->pkt, &received);
+	} else {
+		success = encoder->info.encode_texture(encoder->context.data, job->tf.handle, encoder->cur_pts,
+						       job->lock_key, &next_key, &job->pkt, &received);
+	}
+	obs_encoder_profiler_end(encoder, profiler_start);
+	profile_end(gpu_encode_frame_name);
+
+	/* On keyed-mutex hosts (shared handle valid), if an encoder returns
+	 * without advancing the keyed mutex while a downstream encoder waits on
+	 * expected_next_key (= lock_key + 1), wait for predecessors to finish
+	 * their encode calls and advance the keyed mutex so downstream encoders
+	 * cannot deadlock. */
+	if (sync && sync->active) {
+		if (next_key != job->expected_next_key && job->has_successor) {
+			pthread_mutex_lock(&sync->mutex);
+			sync->waiters++;
+			while (job_index > 0 && !sync->encode_done[job_index - 1])
+				pthread_cond_wait(&sync->cond, &sync->mutex);
+			sync->waiters--;
+			pthread_mutex_unlock(&sync->mutex);
+
+			struct obs_tex_frame advance = job->tf;
+			advance.lock_key = job->lock_key;
+			obs_enter_graphics();
+			obs_host_tex_frame_acquire(&advance);
+			obs_host_tex_frame_release(&advance);
+			obs_leave_graphics();
+			next_key = job->expected_next_key;
+		}
+
+		pthread_mutex_lock(&sync->mutex);
+		sync->encode_done[job_index] = true;
+		if (sync->waiters > 0)
+			pthread_cond_broadcast(&sync->cond);
+		pthread_mutex_unlock(&sync->mutex);
+	}
+
+	job->actual_next_key = next_key;
+	job->success = success;
+	job->received = received;
+
+	/* Generate and enqueue the frame timing metrics, namely
+	 * the CTS (composition time), FER (frame encode request), FERC
+	 * (frame encode request complete) and current PTS. PTS is used to
+	 * associate the frame timing data with the encode packet. */
+	if (obs_encoder_gpu_gates_record_timing(job->tf.timestamp)) {
+		struct encoder_packet_time *ept = da_push_back_new(encoder->encoder_packet_times);
+		// Get the frame encode request complete timestamp
+		if (success) {
+			ept->ferc = os_gettime_ns();
+		} else {
+			// Encode had error, set ferc to 0
+			ept->ferc = 0;
+		}
+
+		ept->pts = encoder->cur_pts;
+		ept->cts = job->tf.timestamp;
+		ept->fer = fer_ts;
+	}
+
+	/* Disjoint outputs and successful interleaved AV outputs deliver in
+	 * parallel. Shared non-interleaved outputs (default_encoded_callback
+	 * has no mutex) and failures on a shared output (full_stop writes
+	 * output->stop_code) run sequentially on gpu_encode_thread after join. */
+	bool defer_send_off = job->shares_non_interleaved_output || (!success && job->shares_output);
+	if (!defer_send_off) {
+		send_off_encoder_packet(encoder, success, received, &job->pkt);
+		job->send_off_done = true;
+		encoder->cur_pts = obs_encoder_audio_start_video_pts(encoder->cur_pts, encoder->timebase_num,
+								     encoder->frame_rate_divisor);
+	}
+}
+
+static void *gpu_encode_worker_thread(void *data)
+{
+	struct gpu_encode_worker *worker = data;
+
+	os_set_thread_name("obs gpu encode worker");
+
+	while (os_sem_wait(worker->start_sem) == 0) {
+		if (os_atomic_load_bool(&worker->stop))
+			break;
+
+		gpu_encode_run_job(worker->job, worker->sync, worker->job_index);
+		profile_reenable_thread();
+
+		os_sem_post(worker->done_sem);
+	}
+
+	return NULL;
+}
+
+static bool gpu_encode_pool_ensure(struct gpu_encode_pool *pool, size_t needed)
+{
+	while (pool->workers.num < needed) {
+		struct gpu_encode_worker *w = bzalloc(sizeof(*w));
+		if (os_sem_init(&w->start_sem, 0) != 0) {
+			bfree(w);
+			return false;
+		}
+		if (os_sem_init(&w->done_sem, 0) != 0) {
+			os_sem_destroy(w->start_sem);
+			bfree(w);
+			return false;
+		}
+		if (pthread_create(&w->thread, NULL, gpu_encode_worker_thread, w) != 0) {
+			os_sem_destroy(w->done_sem);
+			os_sem_destroy(w->start_sem);
+			bfree(w);
+			return false;
+		}
+		w->started = true;
+		da_push_back(pool->workers, &w);
+	}
+	return true;
+}
+
+static void gpu_encode_pool_destroy(struct gpu_encode_pool *pool)
+{
+	for (size_t i = 0; i < pool->workers.num; i++) {
+		struct gpu_encode_worker *w = pool->workers.array[i];
+		if (w->started) {
+			os_atomic_set_bool(&w->stop, true);
+			os_sem_post(w->start_sem);
+			pthread_join(w->thread, NULL);
+		}
+		if (w->done_sem)
+			os_sem_destroy(w->done_sem);
+		if (w->start_sem)
+			os_sem_destroy(w->start_sem);
+		bfree(w);
+	}
+	da_free(pool->workers);
+}
+
+static void gpu_encode_mark_shared_outputs(struct darray *output_refs_da, struct gpu_encode_job *jobs, size_t num_jobs)
+{
+	DARRAY(struct gpu_encode_output_ref) refs;
+	refs.da = *output_refs_da;
+	da_resize(refs, 0);
+
+	for (size_t j = 0; j < num_jobs; j++) {
+		obs_encoder_t *encoder = jobs[j].encoder;
+		pthread_mutex_lock(&encoder->outputs_mutex);
+		for (size_t o = 0; o < encoder->outputs.num; o++) {
+			struct obs_output *out = encoder->outputs.array[o];
+			struct gpu_encode_output_ref ref = {
+				.output = out,
+				.job_index = j,
+				.non_interleaved = (out->info.flags & OBS_OUTPUT_AUDIO) == 0,
+			};
+			da_push_back(refs, &ref);
+		}
+		pthread_mutex_unlock(&encoder->outputs_mutex);
+	}
+
+	for (size_t a = 0; a < refs.num; a++) {
+		for (size_t b = a + 1; b < refs.num; b++) {
+			if (refs.array[a].output == refs.array[b].output &&
+			    refs.array[a].job_index != refs.array[b].job_index) {
+				size_t ja = refs.array[a].job_index;
+				size_t jb = refs.array[b].job_index;
+				jobs[ja].shares_output = true;
+				jobs[jb].shares_output = true;
+				if (refs.array[a].non_interleaved) {
+					jobs[ja].shares_non_interleaved_output = true;
+					jobs[jb].shares_non_interleaved_output = true;
+				}
+			}
+		}
+	}
+
+	*output_refs_da = refs.da;
+}
+
 static void *gpu_encode_thread(void *data)
 {
 	struct obs_core_video_mix *video = data;
 	uint64_t interval = video_output_get_frame_time(video->video);
 	DARRAY(obs_encoder_t *) encoders;
+	DARRAY(struct gpu_encode_job) jobs;
+	DARRAY(struct gpu_encode_output_ref) output_refs;
+	DARRAY(bool) encode_done;
+	struct gpu_encode_pool pool = {0};
+	struct gpu_encode_frame_sync sync = {0};
+	bool sync_initialized = false;
 	int wait_frames = NUM_ENCODE_TEXTURE_FRAMES_TO_WAIT;
 
 	da_init(encoders);
+	da_init(jobs);
+	da_init(output_refs);
+	da_init(encode_done);
+
+	if (pthread_mutex_init(&sync.mutex, NULL) == 0) {
+		if (pthread_cond_init(&sync.cond, NULL) == 0) {
+			sync_initialized = true;
+		} else {
+			pthread_mutex_destroy(&sync.mutex);
+		}
+	}
 
 	os_set_thread_name("obs gpu encode thread");
 	const char *gpu_encode_thread_name = profile_store_name(
@@ -45,7 +306,6 @@ static void *gpu_encode_thread(void *data)
 		uint64_t lock_key;
 		uint64_t next_key;
 		size_t lock_count = 0;
-		uint64_t fer_ts = 0;
 
 		if (os_atomic_load_bool(&video->gpu_encode_stop))
 			break;
@@ -80,21 +340,14 @@ static void *gpu_encode_thread(void *data)
 
 		/* -------------- */
 
+		da_resize(jobs, 0);
+
 		for (size_t i = 0; i < encoders.num; i++) {
-			struct encoder_packet pkt = {0};
-			bool received = false;
-			bool success = false;
 			uint32_t skip = 0;
 
 			obs_encoder_t *encoder = encoders.array[i];
 			obs_weak_encoder_t **paired = encoder->paired_encoders.array;
 			size_t num_paired = encoder->paired_encoders.num;
-
-			struct obs_encoder_packet_timebase timebase = obs_encoder_packet_ts_timebase(
-				encoder->timebase_num, encoder->timebase_den, encoder->frame_rate_divisor);
-			pkt.timebase_num = timebase.num;
-			pkt.timebase_den = timebase.den;
-			pkt.encoder = encoder;
 
 			if (os_atomic_load_bool(&encoder->gpu_encode_failed))
 				continue;
@@ -161,55 +414,92 @@ static void *gpu_encode_thread(void *data)
 
 			next_key = obs_encoder_gpu_gates_next_key(++lock_count, encoders.num, next_key);
 
-			/* Get the frame encode request timestamp. This
-			 * needs to be read just before the encode request.
-			 */
-			fer_ts = os_gettime_ns();
+			struct obs_encoder_packet_timebase timebase = obs_encoder_packet_ts_timebase(
+				encoder->timebase_num, encoder->timebase_den, encoder->frame_rate_divisor);
 
-			profile_start(gpu_encode_frame_name);
-			const uint64_t profiler_start = obs_encoder_profiler_begin();
-			if (encoder->info.encode_texture2) {
-				struct encoder_texture tex = {0};
-
-				tex.handle = tf.handle;
-				tex.tex[0] = tf.tex;
-				tex.tex[1] = tf.tex_uv;
-				tex.tex[2] = NULL;
-				success = encoder->info.encode_texture2(encoder->context.data, &tex, encoder->cur_pts,
-									lock_key, &next_key, &pkt, &received);
-			} else {
-				success = encoder->info.encode_texture(encoder->context.data, tf.handle,
-								       encoder->cur_pts, lock_key, &next_key, &pkt,
-								       &received);
-			}
-			obs_encoder_profiler_end(encoder, profiler_start);
-			profile_end(gpu_encode_frame_name);
-
-			/* Generate and enqueue the frame timing metrics, namely
-			 * the CTS (composition time), FER (frame encode request), FERC
-			 * (frame encode request complete) and current PTS. PTS is used to
-			 * associate the frame timing data with the encode packet. */
-			if (obs_encoder_gpu_gates_record_timing(tf.timestamp)) {
-				struct encoder_packet_time *ept = da_push_back_new(encoder->encoder_packet_times);
-				// Get the frame encode request complete timestamp
-				if (success) {
-					ept->ferc = os_gettime_ns();
-				} else {
-					// Encode had error, set ferc to 0
-					ept->ferc = 0;
-				}
-
-				ept->pts = encoder->cur_pts;
-				ept->cts = tf.timestamp;
-				ept->fer = fer_ts;
-			}
-
-			send_off_encoder_packet(encoder, success, received, &pkt);
+			struct gpu_encode_job *job = da_push_back_new(jobs);
+			job->encoder = encoder;
+			job->tf = tf;
+			job->lock_key = lock_key;
+			job->expected_next_key = next_key;
+			job->actual_next_key = next_key;
+			job->pkt.timebase_num = timebase.num;
+			job->pkt.timebase_den = timebase.den;
+			job->pkt.encoder = encoder;
 
 			lock_key = next_key;
+		}
 
-			encoder->cur_pts = obs_encoder_audio_start_video_pts(encoder->cur_pts, encoder->timebase_num,
-									     encoder->frame_rate_divisor);
+		if (jobs.num == 1) {
+			gpu_encode_run_job(&jobs.array[0], NULL, 0);
+			next_key = jobs.array[0].actual_next_key;
+		} else if (jobs.num > 1) {
+			for (size_t j = 0; j < jobs.num; j++)
+				jobs.array[j].has_successor = (j + 1 < jobs.num);
+
+			gpu_encode_mark_shared_outputs(&output_refs.da, jobs.array, jobs.num);
+
+			bool can_parallel = (sync_initialized || tf.handle == gpu_encode_invalid_handle) &&
+					    gpu_encode_pool_ensure(&pool, jobs.num - 1);
+
+			if (can_parallel) {
+				sync.active = (tf.handle != gpu_encode_invalid_handle);
+				if (sync.active) {
+					da_resize(encode_done, jobs.num);
+					memset(encode_done.array, 0, jobs.num * sizeof(bool));
+					sync.encode_done = encode_done.array;
+					sync.waiters = 0;
+				} else {
+					sync.encode_done = NULL;
+				}
+
+				for (size_t j = 1; j < jobs.num; j++) {
+					struct gpu_encode_worker *w = pool.workers.array[j - 1];
+					w->job = &jobs.array[j];
+					w->sync = &sync;
+					w->job_index = j;
+					os_sem_post(w->start_sem);
+				}
+
+				gpu_encode_run_job(&jobs.array[0], &sync, 0);
+
+				for (size_t j = 1; j < jobs.num; j++)
+					os_sem_wait(pool.workers.array[j - 1]->done_sem);
+
+				for (size_t j = 0; j < jobs.num; j++) {
+					struct gpu_encode_job *job = &jobs.array[j];
+					if (!job->send_off_done) {
+						send_off_encoder_packet(job->encoder, job->success, job->received,
+									&job->pkt);
+						job->send_off_done = true;
+						job->encoder->cur_pts = obs_encoder_audio_start_video_pts(
+							job->encoder->cur_pts, job->encoder->timebase_num,
+							job->encoder->frame_rate_divisor);
+					}
+				}
+
+				next_key = jobs.array[jobs.num - 1].actual_next_key;
+			} else {
+				/* Fallback when worker creation failed: run sequentially with
+				 * chained keyed-mutex handoff identical to single-threaded path. */
+				uint64_t seq_lock_key = tf.lock_key;
+				uint64_t seq_next_key = tf.lock_key;
+				for (size_t j = 0; j < jobs.num; j++) {
+					struct gpu_encode_job *job = &jobs.array[j];
+					seq_next_key =
+						obs_encoder_gpu_gates_next_key(j + 1, encoders.num, seq_next_key);
+					job->lock_key = seq_lock_key;
+					job->expected_next_key = seq_next_key;
+					job->actual_next_key = seq_next_key;
+					job->has_successor = false;
+					job->shares_output = false;
+					job->shares_non_interleaved_output = false;
+					gpu_encode_run_job(job, NULL, j);
+					seq_lock_key = job->actual_next_key;
+					seq_next_key = job->actual_next_key;
+				}
+				next_key = seq_next_key;
+			}
 		}
 
 		/* -------------- */
@@ -238,11 +528,20 @@ static void *gpu_encode_thread(void *data)
 			obs_encoder_release(encoders.array[i]);
 
 		da_resize(encoders, 0);
+		da_resize(jobs, 0);
 
 		profile_end(gpu_encode_thread_name);
 		profile_reenable_thread();
 	}
 
+	gpu_encode_pool_destroy(&pool);
+	if (sync_initialized) {
+		pthread_cond_destroy(&sync.cond);
+		pthread_mutex_destroy(&sync.mutex);
+	}
+	da_free(encode_done);
+	da_free(output_refs);
+	da_free(jobs);
 	da_free(encoders);
 	return NULL;
 }
