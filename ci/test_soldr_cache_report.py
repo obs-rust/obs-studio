@@ -153,8 +153,8 @@ class WorkflowWiring(unittest.TestCase):
         self.assertNotIn("matrix.os", step)
         self.assertIn("command -v aws", step)
 
-    def test_wrapper_stays_bypassed(self) -> None:
-        self.assertIn("  SOLDR_RUSTC_WRAPPER: none\n", WORKFLOW.read_text(encoding="utf-8"))
+    def test_wrapper_is_enabled_in_workflow(self) -> None:
+        self.assertNotIn("SOLDR_RUSTC_WRAPPER: none", WORKFLOW.read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

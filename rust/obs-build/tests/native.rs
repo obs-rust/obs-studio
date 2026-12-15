@@ -2848,7 +2848,7 @@ fn production_archive_command_uses_the_native_rust_cache_safeguard() {
         assert!(command.status().unwrap().success());
         let invocation = fs::read_to_string(&marker).unwrap();
         let mut lines = invocation.lines();
-        assert_eq!(lines.next(), Some("none"));
+        assert_eq!(lines.next(), Some("unset"));
         let arguments: Vec<_> = lines.collect();
         assert_eq!(
             arguments

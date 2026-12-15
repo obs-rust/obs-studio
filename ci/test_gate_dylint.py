@@ -87,9 +87,9 @@ class GateDylintTest(unittest.TestCase):
         argv = run.call_args.args[0]
         self.assertEqual(argv[:2], ["soldr", "dylint"])
         self.assertEqual(argv[2:], ["--all", "--", "--workspace", "--lib", "--bins"])
-        # Same cache policy as soldr_cargo (zackees/zccache#1943).
+        # Same cache policy as soldr_cargo: managed zccache wrapper enabled (#3437).
         env = run.call_args.kwargs["env"]
-        self.assertEqual(env.get("SOLDR_RUSTC_WRAPPER"), "none")
+        self.assertNotEqual(env.get("SOLDR_RUSTC_WRAPPER"), "none")
         # soldr's managed driver even where a cargo-dylint is on PATH, as in CI.
         self.assertEqual(env.get("SOLDR_FORCE_MANAGED_CARGO_SUBCOMMANDS"), "1")
         # Run alone, it shares target/ (and its CI cache) with Clippy.
@@ -148,7 +148,7 @@ class ClientDylintTest(unittest.TestCase):
                     check, target = self.lint_step(call.args[0])
                     env = call.kwargs["env"]
                     self.assertEqual({name: env[name] for name in paths if name in env}, inherited)
-                    self.assertEqual(env["SOLDR_RUSTC_WRAPPER"], "none")
+                    self.assertNotEqual(env.get("SOLDR_RUSTC_WRAPPER"), "none")
                     if check == "dylint":
                         self.assertEqual(env["SOLDR_FORCE_MANAGED_CARGO_SUBCOMMANDS"], "1")
                     if check in ("clippy", "dylint"):

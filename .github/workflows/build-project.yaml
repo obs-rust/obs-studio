@@ -150,9 +150,6 @@ concurrency:
   group: build-project-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 env:
-  # Pinned soldr can replay stale Rust output (zackees/zccache#1943).
-  # Keep cook/target reuse and standalone C/C++ compiler caching enabled.
-  SOLDR_RUSTC_WRAPPER: none
   # Clean CI builds avoid Cargo incremental metadata overhead (#6885); local dev
   # keeps incremental enabled (ci/test_tier2_run.py).
   CARGO_INCREMENTAL: "0"
