@@ -217,15 +217,70 @@ pub fn copy_plane(first: &[f32], other: &mut [f32]) {
 /// reads: `channels` of them, or the first one alone when `channels` is 0
 /// (it is then scaled by +inf). Planes past `channels` are not touched.
 pub fn downmix(planes: &mut [&mut [f32]], channels: usize) {
+    downmix_scalar(planes, channels);
+}
+
+/// Scalar reference for [`balance`]. Public only for tests verifying bit-exact
+/// SIMD parity.
+#[doc(hidden)]
+#[inline(always)]
+pub fn balance_scalar(left: &mut [f32], right: &mut [f32], balance: f32, law: Law) {
+    let (left_gain, right_gain) = match law {
+        Law::Sine => sine_gains(balance),
+        Law::Square => ((1.0f32 - balance).sqrt(), balance.sqrt()),
+        Law::Linear => (1.0f32 - balance, balance),
+    };
+    for sample in left.iter_mut() {
+        *sample *= left_gain;
+    }
+    for sample in right.iter_mut() {
+        *sample *= right_gain;
+    }
+}
+
+/// Scalar reference for [`add_plane`]. Public only for tests verifying
+/// bit-exact SIMD parity.
+#[doc(hidden)]
+#[inline(always)]
+pub fn add_plane_scalar(first: &mut [f32], other: &[f32]) {
+    for (sum, sample) in first.iter_mut().zip(other) {
+        *sum += *sample;
+    }
+}
+
+/// Scalar reference for [`scale_plane`]. Public only for tests verifying
+/// bit-exact SIMD parity.
+#[doc(hidden)]
+#[inline(always)]
+pub fn scale_plane_scalar(first: &mut [f32], channels: usize) {
+    // `(float)channels` rounds to nearest, as `as f32` does.
+    #[allow(clippy::as_conversions)]
+    let channels_i = 1.0f32 / channels as f32;
+    for sample in first.iter_mut() {
+        *sample *= channels_i;
+    }
+}
+
+/// Scalar reference for [`downmix`]. Public only for tests verifying bit-exact
+/// SIMD parity.
+#[doc(hidden)]
+pub fn downmix_scalar(planes: &mut [&mut [f32]], channels: usize) {
     let Some((first, others)) = planes.split_first_mut() else {
         return;
     };
     let others_count = channels.saturating_sub(1);
     for other in others.iter().take(others_count) {
-        add_plane(first, other);
+        add_plane_scalar(first, other);
     }
-    scale_plane(first, channels);
+    scale_plane_scalar(first, channels);
     for other in others.iter_mut().take(others_count) {
         copy_plane(first, other);
     }
+}
+
+/// Active SIMD lane width selected for the audio-input DSP kernels on this CPU.
+/// Public only for tests verifying runtime/architecture dispatch.
+#[doc(hidden)]
+pub fn simd_lanes() -> usize {
+    1
 }

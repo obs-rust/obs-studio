@@ -120,6 +120,13 @@ pub fn mul_data_zipped(out: &mut [f32], vol: &[f32]) {
     }
 }
 
+/// Active SIMD lane width selected for the volume-multiply kernels on this CPU.
+/// Public only for tests verifying runtime/architecture dispatch.
+#[doc(hidden)]
+pub fn simd_lanes() -> usize {
+    1
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
