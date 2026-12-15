@@ -702,15 +702,64 @@ static inline void video_sleep(struct obs_core_video *video, uint64_t interval_n
 	pthread_mutex_unlock(&obs->video.mixes_mutex);
 }
 
+struct obs_video_idle_frame_state {
+	bool display_managed;
+	size_t enabled_displays;
+	size_t draw_callbacks;
+	size_t rendered_callbacks;
+};
+
+static inline struct obs_video_idle_frame_state query_idle_frame_state(bool *saw_display)
+{
+	struct obs_video_idle_frame_state state = {0};
+
+	if (obs->data.valid) {
+		pthread_mutex_lock(&obs->data.displays_mutex);
+		struct obs_display *display = obs->data.first_display;
+		if (display && saw_display)
+			*saw_display = true;
+		while (display) {
+			if (obs_display_enabled(display))
+				state.enabled_displays++;
+			display = display->next;
+		}
+		pthread_mutex_unlock(&obs->data.displays_mutex);
+
+		state.display_managed = saw_display ? *saw_display : false;
+	}
+
+	pthread_mutex_lock(&obs->data.draw_callbacks_mutex);
+	state.draw_callbacks = obs->data.draw_callbacks.num;
+	state.rendered_callbacks = obs->data.rendered_callbacks.num;
+	pthread_mutex_unlock(&obs->data.draw_callbacks_mutex);
+
+	return state;
+}
+
 static const char *output_frame_gs_context_name = "gs_context(video->graphics)";
 static const char *output_frame_render_video_name = "render_video";
 static const char *output_frame_download_frame_name = "download_frame";
 static const char *output_frame_gs_flush_name = "gs_flush";
 static const char *output_frame_output_video_data_name = "output_video_data";
-static inline void output_frame(struct obs_core_video_mix *video)
+static inline void output_frame(struct obs_core_video_mix *video, const struct obs_video_idle_frame_state *idle_state)
 {
 	const bool raw_active = video->raw_was_active;
 	const bool gpu_active = video->gpu_was_active;
+
+	const struct obs_video_idle_skip_input idle_input = {
+		.raw_active = raw_active,
+		.gpu_active = gpu_active,
+		.display_managed = idle_state ? idle_state->display_managed : false,
+		.enabled_displays = idle_state ? idle_state->enabled_displays : 0,
+		.draw_callbacks = idle_state ? idle_state->draw_callbacks : 0,
+		.rendered_callbacks = idle_state ? idle_state->rendered_callbacks : 0,
+		.pending_frames = video->gpu_encode_pending_posts > 0 ? (size_t)video->gpu_encode_pending_posts : 0,
+		.encoder_only_mix = video->encoder_only_mix,
+	};
+	if (obs_video_can_skip_idle_render(&idle_input)) {
+		os_atomic_store_bool(&video->texture_rendered, false);
+		return;
+	}
 
 	int cur_texture = video->cur_texture;
 	int prev_texture = obs_video_step_ring(cur_texture).prev;
@@ -759,16 +808,20 @@ static inline void output_frame(struct obs_core_video_mix *video)
 	video->cur_texture = obs_video_step_ring(video->cur_texture).next;
 }
 
-static inline void output_frames(void)
+static inline void output_frames(bool *saw_display)
 {
 	DARRAY(struct obs_core_video_mix *) removed;
 	da_init(removed);
+
+	/* Snapshot display and callback state before taking mixes_mutex so
+	 * displays_mutex is never nested inside mixes_mutex. */
+	const struct obs_video_idle_frame_state idle_state = query_idle_frame_state(saw_display);
 
 	pthread_mutex_lock(&obs->video.mixes_mutex);
 	for (size_t i = 0, num = obs->video.mixes.num; i < num; i++) {
 		struct obs_core_video_mix *mix = obs->video.mixes.array[i];
 		if (mix->view) {
-			output_frame(mix);
+			output_frame(mix, &idle_state);
 		} else {
 			obs->video.mixes.array[i] = NULL;
 			da_push_back(removed, &mix);
@@ -868,7 +921,7 @@ bool obs_graphics_thread_loop(struct obs_graphics_context *context)
 
 	source_profiler_render_begin();
 	profile_start(output_frame_name);
-	output_frames();
+	output_frames(&context->saw_display);
 	profile_end(output_frame_name);
 
 	profile_start(render_displays_name);
@@ -929,6 +982,7 @@ void *obs_graphics_thread(void *param)
 	context.fps_total_frames = 0;
 	context.last_time = 0;
 	context.video_thread_name = video_thread_name;
+	context.saw_display = false;
 
 	while (obs_host_graphics_thread_loop(&context))
 		;
