@@ -80,16 +80,49 @@ bool cuda_ctx_init(struct nvenc_data *enc, obs_data_t *settings, const bool text
 	}
 #endif
 	CU_FAILED(cu->cuCtxCreate(&enc->cu_ctx, 0, device))
+	nvenc_cuda_staging_init(&enc->cu_staging);
+	if (cu->cuStreamCreate) {
+		CUresult stream_res = cu->cuStreamCreate(&enc->cu_stream, CU_STREAM_NON_BLOCKING);
+		if (stream_res != CUDA_SUCCESS) {
+			warn("cuStreamCreate(CU_STREAM_NON_BLOCKING) failed (%d), falling back to legacy stream",
+			     (int)stream_res);
+			enc->cu_stream = NULL;
+		}
+	}
 	CU_FAILED(cu->cuCtxPopCurrent(NULL))
 
 	return true;
 }
 
+static int cuda_host_mem_free(void *p, void *ctx)
+{
+	(void)ctx;
+	if (!cu || !cu->cuMemFreeHost)
+		return 0;
+	return (int)cu->cuMemFreeHost(p);
+}
+
 void cuda_ctx_free(struct nvenc_data *enc)
 {
 	if (enc->cu_ctx) {
+		cu->cuCtxPushCurrent(enc->cu_ctx);
+		if (enc->cu_stream) {
+			if (cu->cuStreamSynchronize)
+				cu->cuStreamSynchronize(enc->cu_stream);
+			if (cu->cuStreamDestroy)
+				cu->cuStreamDestroy(enc->cu_stream);
+			enc->cu_stream = NULL;
+		}
+		struct nvenc_cuda_host_ops free_ops = {
+			.mem_free_host = cu->cuMemFreeHost ? cuda_host_mem_free : NULL,
+			.ctx = enc,
+		};
+		nvenc_cuda_staging_free(&enc->cu_staging, &free_ops);
+		cu->cuCtxPopCurrent(NULL);
+
 		cu->cuCtxPopCurrent(NULL);
 		cu->cuCtxDestroy(enc->cu_ctx);
+		enc->cu_ctx = NULL;
 	}
 }
 
@@ -209,84 +242,106 @@ void cuda_free_surfaces(struct nvenc_data *enc)
 /* ------------------------------------------------------------------------- */
 /* Actual encoding stuff                                                     */
 
+static int cuda_host_mem_alloc(void **pp, size_t bytesize, unsigned int flags, void *ctx)
+{
+	(void)ctx;
+	unsigned int cu_flags = (flags & NVENC_CUDA_HOSTALLOC_WRITECOMBINED) ? CU_MEMHOSTALLOC_WRITECOMBINED : 0u;
+	return (int)cu->cuMemHostAlloc(pp, bytesize, cu_flags);
+}
+
+static int cuda_host_mem_register(void *p, size_t bytesize, unsigned int flags, void *ctx)
+{
+	struct nvenc_data *enc = ctx;
+	CUresult res = cu->cuMemHostRegister(p, bytesize, flags);
+	cuda_error_check(enc, res, __func__, "cu->cuMemHostRegister");
+	return (int)res;
+}
+
+static int cuda_host_mem_unregister(void *p, void *ctx)
+{
+	(void)ctx;
+	return (int)cu->cuMemHostUnregister(p);
+}
+
+static int cuda_host_memcpy2d_sync(const void *src_host, size_t src_pitch, void *dst_array, size_t dst_y,
+				   size_t width_bytes, size_t height, void *ctx)
+{
+	struct nvenc_data *enc = ctx;
+	CUDA_MEMCPY2D m = {0};
+	m.srcMemoryType = CU_MEMORYTYPE_HOST;
+	m.srcHost = src_host;
+	m.srcPitch = src_pitch;
+	m.dstMemoryType = CU_MEMORYTYPE_ARRAY;
+	m.dstArray = (CUarray)dst_array;
+	m.dstY = dst_y;
+	m.WidthInBytes = width_bytes;
+	m.Height = height;
+
+	CUresult res = cu->cuMemcpy2D(&m);
+	cuda_error_check(enc, res, __func__, "cu->cuMemcpy2D(&m)");
+	return (int)res;
+}
+
+static int cuda_host_memcpy2d_async(const void *src_host, size_t src_pitch, void *dst_array, size_t dst_y,
+				    size_t width_bytes, size_t height, void *stream, void *ctx)
+{
+	struct nvenc_data *enc = ctx;
+	CUDA_MEMCPY2D m = {0};
+	m.srcMemoryType = CU_MEMORYTYPE_HOST;
+	m.srcHost = src_host;
+	m.srcPitch = src_pitch;
+	m.dstMemoryType = CU_MEMORYTYPE_ARRAY;
+	m.dstArray = (CUarray)dst_array;
+	m.dstY = dst_y;
+	m.WidthInBytes = width_bytes;
+	m.Height = height;
+
+	CUresult res = cu->cuMemcpy2DAsync(&m, (CUstream)stream);
+	cuda_error_check(enc, res, __func__, "cu->cuMemcpy2DAsync(&m, stream)");
+	return (int)res;
+}
+
+static int cuda_host_stream_sync(void *stream, void *ctx)
+{
+	struct nvenc_data *enc = ctx;
+	CUresult res = cu->cuStreamSynchronize((CUstream)stream);
+	cuda_error_check(enc, res, __func__, "cu->cuStreamSynchronize(stream)");
+	return (int)res;
+}
+
 static inline bool copy_frame(struct nvenc_data *enc, struct encoder_frame *frame, struct nv_cuda_surface *surf)
 {
-	bool success = true;
-	size_t height = enc->cy;
-	size_t width = enc->cx;
-	CUDA_MEMCPY2D m = {0};
+	enum nvenc_cuda_format fmt;
+	if (enc->surface_format == NV_ENC_BUFFER_FORMAT_NV12) {
+		fmt = NVENC_CUDA_FMT_NV12;
+	} else if (enc->surface_format == NV_ENC_BUFFER_FORMAT_YUV420_10BIT) {
+		fmt = NVENC_CUDA_FMT_P010;
+	} else {
+		fmt = NVENC_CUDA_FMT_I444;
+	}
 
-	m.srcMemoryType = CU_MEMORYTYPE_HOST;
-	m.dstMemoryType = CU_MEMORYTYPE_ARRAY;
-	m.dstArray = surf->tex;
-	m.WidthInBytes = width;
-	m.Height = height;
+	uint8_t *planes[NVENC_CUDA_MAX_PLANES] = {frame->data[0], frame->data[1], frame->data[2]};
+	uint32_t linesizes[NVENC_CUDA_MAX_PLANES] = {frame->linesize[0], frame->linesize[1], frame->linesize[2]};
+
+	struct nvenc_cuda_host_ops ops = {
+		.mem_host_alloc = (cu->cuMemHostAlloc && cu->cuMemFreeHost) ? cuda_host_mem_alloc : NULL,
+		.mem_free_host = cu->cuMemFreeHost ? cuda_host_mem_free : NULL,
+		.mem_host_register = cuda_host_mem_register,
+		.mem_host_unregister = cuda_host_mem_unregister,
+		.memcpy2d_sync = cuda_host_memcpy2d_sync,
+		.memcpy2d_async = cu->cuMemcpy2DAsync ? cuda_host_memcpy2d_async : NULL,
+		.stream_synchronize = cu->cuStreamSynchronize ? cuda_host_stream_sync : NULL,
+		.ctx = enc,
+	};
 
 	CU_FAILED(cu->cuCtxPushCurrent(enc->cu_ctx))
 
-	if (enc->surface_format == NV_ENC_BUFFER_FORMAT_NV12) {
-		/* Page-locks the host memory so that it can be DMAd directly
-		 * rather than CUDA doing an internal copy to page-locked
-		 * memory before actually DMA-ing to the GPU. */
-		CU_CHECK(cu->cuMemHostRegister(frame->data[0], frame->linesize[0] * height, 0))
-		CU_CHECK(cu->cuMemHostRegister(frame->data[1], frame->linesize[1] * height / 2, 0))
-
-		m.srcPitch = frame->linesize[0];
-		m.srcHost = frame->data[0];
-		CU_FAILED(cu->cuMemcpy2D(&m))
-
-		m.srcPitch = frame->linesize[1];
-		m.srcHost = frame->data[1];
-		m.dstY += height;
-		m.Height /= 2;
-		CU_FAILED(cu->cuMemcpy2D(&m))
-	} else if (enc->surface_format == NV_ENC_BUFFER_FORMAT_YUV420_10BIT) {
-		CU_CHECK(cu->cuMemHostRegister(frame->data[0], frame->linesize[0] * height, 0))
-		CU_CHECK(cu->cuMemHostRegister(frame->data[1], frame->linesize[1] * height / 2, 0))
-
-		// P010 lines are double the size (16 bit per pixel)
-		m.WidthInBytes *= 2;
-
-		m.srcPitch = frame->linesize[0];
-		m.srcHost = frame->data[0];
-		CU_FAILED(cu->cuMemcpy2D(&m))
-
-		m.srcPitch = frame->linesize[1];
-		m.srcHost = frame->data[1];
-		m.dstY += height;
-		m.Height /= 2;
-		CU_FAILED(cu->cuMemcpy2D(&m))
-	} else { // I444
-		CU_CHECK(cu->cuMemHostRegister(frame->data[0], frame->linesize[0] * height, 0))
-		CU_CHECK(cu->cuMemHostRegister(frame->data[1], frame->linesize[1] * height, 0))
-		CU_CHECK(cu->cuMemHostRegister(frame->data[2], frame->linesize[2] * height, 0))
-
-		m.srcPitch = frame->linesize[0];
-		m.srcHost = frame->data[0];
-		CU_FAILED(cu->cuMemcpy2D(&m))
-
-		m.srcPitch = frame->linesize[1];
-		m.srcHost = frame->data[1];
-		m.dstY += height;
-		CU_FAILED(cu->cuMemcpy2D(&m))
-
-		m.srcPitch = frame->linesize[2];
-		m.srcHost = frame->data[2];
-		m.dstY += height;
-		CU_FAILED(cu->cuMemcpy2D(&m))
-	}
-
-unmap:
-	if (frame->data[0])
-		cu->cuMemHostUnregister(frame->data[0]);
-	if (frame->data[1])
-		cu->cuMemHostUnregister(frame->data[1]);
-	if (frame->data[2])
-		cu->cuMemHostUnregister(frame->data[2]);
+	int rc = nvenc_cuda_upload_frame(&enc->cu_staging, fmt, enc->cx, enc->cy, planes, linesizes, surf->tex,
+					 enc->cu_stream, &ops, NULL, NULL);
 
 	CU_FAILED(cu->cuCtxPopCurrent(NULL))
 
-	return success;
+	return rc == 0;
 }
 
 bool cuda_encode(void *data, struct encoder_frame *frame, struct encoder_packet *packet, bool *received_packet)

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "cuda-helpers.h"
+#include "nvenc-cuda-pool.h"
 #include "nvenc-helpers.h"
 
 #include <util/deque.h>
@@ -116,6 +117,8 @@ struct nvenc_data {
 	struct nvenc_properties props;
 
 	CUcontext cu_ctx;
+	CUstream cu_stream;
+	struct nvenc_cuda_staging_pool cu_staging;
 };
 
 /* ------------------------------------------------------------------------- */

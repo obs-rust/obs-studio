@@ -52,41 +52,107 @@ unmap:
 	return success;
 }
 
-static inline bool copy_tex_data(struct nvenc_data *enc, const bool p010, GLuint tex[2], struct nv_cuda_surface *surf)
+struct cuda_gl_copy_ctx {
+	struct nvenc_data *enc;
+	struct encoder_texture *tex;
+};
+
+static void cuda_gl_enter_graphics(void *ctx)
 {
-	bool success = true;
-	CUgraphicsResource mapped_tex[2] = {0};
-	CUarray mapped_cuda;
+	(void)ctx;
+	obs_enter_graphics();
+}
 
-	if (!get_res_for_tex_ids(enc, tex[0], tex[1], &mapped_tex[0], &mapped_tex[1]))
-		return false;
+static void cuda_gl_leave_graphics(void *ctx)
+{
+	(void)ctx;
+	obs_leave_graphics();
+}
 
-	CU_CHECK(cu->cuGraphicsMapResources(2, mapped_tex, 0))
+static int cuda_gl_get_resources(void *res_out[2], void *ctx)
+{
+	struct cuda_gl_copy_ctx *gctx = ctx;
+	GLuint tex_id_y = *(GLuint *)gs_texture_get_obj(gctx->tex->tex[0]);
+	GLuint tex_id_uv = *(GLuint *)gs_texture_get_obj(gctx->tex->tex[1]);
+	CUgraphicsResource res_y = NULL;
+	CUgraphicsResource res_uv = NULL;
 
+	if (!get_res_for_tex_ids(gctx->enc, tex_id_y, tex_id_uv, &res_y, &res_uv))
+		return -1;
+
+	res_out[0] = res_y;
+	res_out[1] = res_uv;
+	return 0;
+}
+
+static int cuda_gl_graphics_map(unsigned int count, void *const *resources, void *stream, void *ctx)
+{
+	struct cuda_gl_copy_ctx *gctx = ctx;
+	CUgraphicsResource mapped[2] = {(CUgraphicsResource)resources[0], (CUgraphicsResource)resources[1]};
+	CUresult res = cu->cuGraphicsMapResources(count, mapped, (CUstream)stream);
+	cuda_error_check(gctx->enc, res, __func__, "cu->cuGraphicsMapResources");
+	return (int)res;
+}
+
+static int cuda_gl_get_mapped_array(void **array_out, void *resource, void *ctx)
+{
+	struct cuda_gl_copy_ctx *gctx = ctx;
+	CUarray arr = NULL;
+	CUresult res = cu->cuGraphicsSubResourceGetMappedArray(&arr, (CUgraphicsResource)resource, 0, 0);
+	cuda_error_check(gctx->enc, res, __func__, "cu->cuGraphicsSubResourceGetMappedArray");
+	*array_out = arr;
+	return (int)res;
+}
+
+static int cuda_gl_memcpy2d_sync(void *src_array, void *dst_array, size_t dst_y, size_t width_bytes, size_t height,
+				 void *ctx)
+{
+	struct cuda_gl_copy_ctx *gctx = ctx;
 	CUDA_MEMCPY2D m = {0};
 	m.dstMemoryType = CU_MEMORYTYPE_ARRAY;
 	m.srcMemoryType = CU_MEMORYTYPE_ARRAY;
-	m.dstArray = surf->tex;
-	m.WidthInBytes = p010 ? enc->cx * 2 : enc->cx;
-	m.Height = enc->cy;
+	m.srcArray = (CUarray)src_array;
+	m.dstArray = (CUarray)dst_array;
+	m.dstY = dst_y;
+	m.WidthInBytes = width_bytes;
+	m.Height = height;
 
-	// Map and copy Y texture
-	CU_CHECK(cu->cuGraphicsSubResourceGetMappedArray(&mapped_cuda, mapped_tex[0], 0, 0));
-	m.srcArray = mapped_cuda;
-	CU_CHECK(cu->cuMemcpy2D(&m))
+	CUresult res = cu->cuMemcpy2D(&m);
+	cuda_error_check(gctx->enc, res, __func__, "cu->cuMemcpy2D(&m)");
+	return (int)res;
+}
 
-	// Map and copy UV texture
-	CU_CHECK(cu->cuGraphicsSubResourceGetMappedArray(&mapped_cuda, mapped_tex[1], 0, 0))
-	m.srcArray = mapped_cuda;
-	m.dstY += enc->cy;
-	m.Height = enc->cy / 2;
+static int cuda_gl_memcpy2d_async(void *src_array, void *dst_array, size_t dst_y, size_t width_bytes, size_t height,
+				  void *stream, void *ctx)
+{
+	struct cuda_gl_copy_ctx *gctx = ctx;
+	CUDA_MEMCPY2D m = {0};
+	m.dstMemoryType = CU_MEMORYTYPE_ARRAY;
+	m.srcMemoryType = CU_MEMORYTYPE_ARRAY;
+	m.srcArray = (CUarray)src_array;
+	m.dstArray = (CUarray)dst_array;
+	m.dstY = dst_y;
+	m.WidthInBytes = width_bytes;
+	m.Height = height;
 
-	CU_CHECK(cu->cuMemcpy2D(&m))
+	CUresult res = cu->cuMemcpy2DAsync(&m, (CUstream)stream);
+	cuda_error_check(gctx->enc, res, __func__, "cu->cuMemcpy2DAsync(&m, stream)");
+	return (int)res;
+}
 
-unmap:
-	cu->cuGraphicsUnmapResources(2, mapped_tex, 0);
+static int cuda_gl_graphics_unmap(unsigned int count, void *const *resources, void *stream, void *ctx)
+{
+	(void)ctx;
+	CUgraphicsResource mapped[2] = {(CUgraphicsResource)resources[0], (CUgraphicsResource)resources[1]};
+	return (int)cu->cuGraphicsUnmapResources(count, mapped, (CUstream)stream);
+}
 
-	return success;
+static int cuda_gl_stream_sync(void *stream, void *ctx)
+{
+	struct cuda_gl_copy_ctx *gctx = ctx;
+	CUresult res = cu->cuStreamSynchronize((CUstream)stream);
+	cuda_error_check(gctx->enc, res, __func__, "cu->cuStreamSynchronize(stream)");
+	return (int)res;
 }
 
 bool cuda_opengl_encode(void *data, struct encoder_texture *tex, int64_t pts, uint64_t lock_key, uint64_t *next_key,
@@ -96,7 +162,6 @@ bool cuda_opengl_encode(void *data, struct encoder_texture *tex, int64_t pts, ui
 	struct nv_cuda_surface *surf;
 	struct nv_bitstream *bs;
 	const bool p010 = obs_encoder_video_tex_active(enc->encoder, VIDEO_FORMAT_P010);
-	GLuint input_tex[2];
 
 	if (tex == NULL || tex->tex[0] == NULL) {
 		error("Encode failed: bad texture handle");
@@ -112,17 +177,27 @@ bool cuda_opengl_encode(void *data, struct encoder_texture *tex, int64_t pts, ui
 	/* ------------------------------------ */
 	/* copy to CUDA data                    */
 
+	struct cuda_gl_copy_ctx gctx = {.enc = enc, .tex = tex};
+	struct nvenc_cuda_gl_ops ops = {
+		.enter_graphics = cuda_gl_enter_graphics,
+		.leave_graphics = cuda_gl_leave_graphics,
+		.get_resources = cuda_gl_get_resources,
+		.graphics_map = cuda_gl_graphics_map,
+		.graphics_get_mapped_array = cuda_gl_get_mapped_array,
+		.memcpy2d_array_sync = cuda_gl_memcpy2d_sync,
+		.memcpy2d_array_async = cu->cuMemcpy2DAsync ? cuda_gl_memcpy2d_async : NULL,
+		.graphics_unmap = cuda_gl_graphics_unmap,
+		.stream_synchronize = cu->cuStreamSynchronize ? cuda_gl_stream_sync : NULL,
+		.ctx = &gctx,
+	};
+
 	CU_FAILED(cu->cuCtxPushCurrent(enc->cu_ctx))
-	obs_enter_graphics();
-	input_tex[0] = *(GLuint *)gs_texture_get_obj(tex->tex[0]);
-	input_tex[1] = *(GLuint *)gs_texture_get_obj(tex->tex[1]);
 
-	bool success = copy_tex_data(enc, p010, input_tex, surf);
+	int rc = nvenc_cuda_gl_copy_surface(enc->cx, enc->cy, p010, surf->tex, enc->cu_stream, &ops, NULL);
 
-	obs_leave_graphics();
 	CU_FAILED(cu->cuCtxPopCurrent(NULL))
 
-	if (!success)
+	if (rc != 0)
 		return false;
 
 	/* ------------------------------------ */

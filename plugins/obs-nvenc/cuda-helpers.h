@@ -7,9 +7,12 @@
 /* Missing from FFmpeg headers */
 typedef CUresult CUDAAPI tcuMemHostRegister(void *p, size_t bytesize, unsigned int Flags);
 typedef CUresult CUDAAPI tcuMemHostUnregister(void *p);
+typedef CUresult CUDAAPI tcuMemHostAlloc(void **pp, size_t bytesize, unsigned int Flags);
+typedef CUresult CUDAAPI tcuMemFreeHost(void *p);
 
 #define CUDA_ERROR_INVALID_GRAPHICS_CONTEXT 219
 #define CUDA_ARRAY3D_SURFACE_LDST 0x02
+#define CU_MEMHOSTALLOC_WRITECOMBINED 0x04
 
 typedef struct CudaFunctions {
 	tcuInit *cuInit;
@@ -32,6 +35,14 @@ typedef struct CudaFunctions {
 
 	tcuMemHostRegister *cuMemHostRegister;
 	tcuMemHostUnregister *cuMemHostUnregister;
+
+	/* Optional symbols (may be NULL on drivers/stubs lacking them; callers fall back). */
+	tcuStreamCreate *cuStreamCreate;
+	tcuStreamDestroy_v2 *cuStreamDestroy;
+	tcuStreamSynchronize *cuStreamSynchronize;
+	tcuMemcpy2DAsync_v2 *cuMemcpy2DAsync;
+	tcuMemHostAlloc *cuMemHostAlloc;
+	tcuMemFreeHost *cuMemFreeHost;
 
 #ifndef _WIN32
 	tcuGLGetDevices_v2 *cuGLGetDevices;
