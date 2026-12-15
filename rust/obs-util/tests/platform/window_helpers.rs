@@ -557,6 +557,19 @@ fn characterize_fill_list_entry_name_and_value() {
 }
 
 #[test]
+fn edge_fill_list_prints_a_separator_terminated_exe_as_null() {
+    let mut host = FakeHost::with_window();
+    host.images.insert(FOREIGN_PROCESS, b"C:\\app\\".to_vec());
+
+    // The C copies the bytes after the last separator, which are none, so its
+    // `dstr` stays NULL: the name prints as `(null)` and encodes as nothing.
+    assert_eq!(
+        fill_window_list(&host, INCLUDE_MINIMIZED, &mut accept_all),
+        vec![entry(b"[(null)]: MyTitle", b"MyTitle:MyClass:")]
+    );
+}
+
+#[test]
 fn edge_fill_list_encodes_escapes() {
     let mut host = FakeHost::new();
     host.top_level(app_window(b"My#Class", b"My:Title"));

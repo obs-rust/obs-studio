@@ -1,4 +1,4 @@
-#include "build/libobs-windows-window-helpers.pch.h"
+#include "build/libobs-ported-window-helpers-windows.pch.h"
 
 _Static_assert(WINDOW_PRIORITY_CLASS == MS_WINDOW_MATCH_PRIORITY_CLASS, "window-match.h priority");
 _Static_assert(WINDOW_PRIORITY_TITLE == MS_WINDOW_MATCH_PRIORITY_TITLE, "window-match.h priority");

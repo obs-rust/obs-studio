@@ -287,6 +287,7 @@ pub mod view;
 pub mod win_crash_report;
 pub mod win_symbol_paths;
 pub mod win_system_info;
+pub mod window_helpers_list;
 pub mod window_helpers_metadata;
 pub mod window_match;
 pub mod windows_keys;

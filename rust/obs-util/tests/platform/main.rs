@@ -50,5 +50,7 @@ mod window_helpers;
 mod window_helpers_metadata;
 #[cfg(windows)]
 mod window_helpers_metadata_parity;
+#[cfg(windows)]
+mod window_helpers_parity;
 mod window_match;
 mod window_match_parity;
