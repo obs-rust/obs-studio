@@ -1640,9 +1640,10 @@ fn query_batch_indexed_matches_per_binding_poll_and_writes_latch_first() {
 
         let mut batch_queries = Vec::new();
         let mut batch_actions = Vec::new();
+        let count = batched.len();
         let slots = std::cell::RefCell::new(batched);
         let batch_mods = query_batch_indexed(
-            slots.borrow().len(),
+            count,
             *no_press,
             *strict,
             |k| {

@@ -207,6 +207,35 @@ pub extern "C" fn obs_hotkeys_query_modifiers() -> u32 {
     core::query_modifiers(key_is_pressed)
 }
 
+fn layout_valid(layout: obs_hotkey_binding_layout, count: usize) -> bool {
+    let Some(key_end) = layout
+        .key_offset
+        .checked_add(std::mem::size_of::<obs_key_combination>())
+    else {
+        return false;
+    };
+    let Some(pressed_end) = layout
+        .pressed_offset
+        .checked_add(std::mem::size_of::<bool>())
+    else {
+        return false;
+    };
+    let Some(latch_end) = layout
+        .modifiers_match_offset
+        .checked_add(std::mem::size_of::<bool>())
+    else {
+        return false;
+    };
+    let Some(total) = count.checked_mul(layout.stride) else {
+        return false;
+    };
+    layout.stride > 0
+        && key_end <= layout.stride
+        && pressed_end <= layout.stride
+        && latch_end <= layout.stride
+        && total <= isize::MAX as usize
+}
+
 /// Batched 40 Hz poll of `obs->hotkeys.bindings`: queries modifiers once and
 /// steps all `count` bindings in a single C->Rust call without per-binding
 /// `obs_hotkey_binding_fields()` seam round trips.
@@ -224,29 +253,80 @@ pub unsafe extern "C" fn obs_hotkeys_query_bindings(
     no_press: bool,
     strict_modifiers: bool,
 ) {
-    // RED stub: delegates through the old per-binding FFI seam to prove the
-    // RED test fails until batching is implemented.
-    let modifiers = obs_hotkeys_query_modifiers();
-    if count == 0 || bindings.is_null() || layout.is_null() {
-        return;
-    }
-    // SAFETY: `layout` is non-null per the check above.
-    let stride = unsafe { (*layout).stride };
-    if stride == 0 {
-        return;
-    }
-    let Some(total) = count.checked_mul(stride) else {
+    let valid_layout = if count == 0 || bindings.is_null() || layout.is_null() {
+        None
+    } else {
+        // SAFETY: `layout` is non-null per the check above.
+        let parsed = unsafe { *layout };
+        layout_valid(parsed, count).then_some(parsed)
+    };
+    let Some(layout) = valid_layout else {
+        // Match `query_hotkeys()` in `obs-hotkey.c.h`: modifier keys are still
+        // queried once even when there are no bindings to walk.
+        let _ = core::query_modifiers(key_is_pressed);
         return;
     };
-    if total > isize::MAX as usize {
-        return;
-    }
+
     let base = bindings.cast::<u8>();
-    for index in 0..count {
-        // SAFETY: `index * stride <= total <= isize::MAX` and `bindings` holds
-        // `count` elements per caller contract.
-        let elem = unsafe { base.add(index.wrapping_mul(stride)) }.cast::<obs_hotkey_binding>();
-        // SAFETY: per caller contract.
-        unsafe { obs_hotkey_binding_query(elem, modifiers, no_press, strict_modifiers) };
-    }
+    let _ = core::query_batch_indexed(
+        count,
+        no_press,
+        strict_modifiers,
+        key_is_pressed,
+        |index| {
+            let offset = index.wrapping_mul(layout.stride);
+            // SAFETY: `layout_valid` guarantees `count * stride <= isize::MAX`
+            // and every field lies within `0..stride`; `bindings` has `count`
+            // live elements per the caller contract.
+            let elem = unsafe { base.add(offset) };
+            // SAFETY: as above; `read_unaligned` tolerates any field alignment.
+            let key = unsafe {
+                elem.add(layout.key_offset)
+                    .cast::<obs_key_combination>()
+                    .read_unaligned()
+            };
+            // SAFETY: as above; `bool` has alignment 1.
+            let pressed = unsafe { elem.add(layout.pressed_offset).cast::<bool>().read() };
+            // SAFETY: as above; `bool` has alignment 1.
+            let modifiers_match = unsafe {
+                elem.add(layout.modifiers_match_offset)
+                    .cast::<bool>()
+                    .read()
+            };
+            Binding {
+                key: KeyCombination {
+                    modifiers: key.modifiers,
+                    key: key.key,
+                },
+                pressed,
+                modifiers_match,
+            }
+        },
+        |index, latch| {
+            let offset = index.wrapping_mul(layout.stride);
+            // SAFETY: `layout_valid` guarantees the latch offset lies within
+            // `0..stride` of the live element; no reference aliases it while
+            // the hotkey mutex is held.
+            unsafe {
+                base.add(offset)
+                    .add(layout.modifiers_match_offset)
+                    .cast::<bool>()
+                    .write(latch);
+            }
+        },
+        |index, action| {
+            let offset = index.wrapping_mul(layout.stride);
+            // SAFETY: `index * stride <= total <= isize::MAX`; the binding is
+            // not touched again after press/release, as in C.
+            let binding = unsafe { base.add(offset) }.cast::<obs_hotkey_binding>();
+            match action {
+                Action::None => {}
+                // SAFETY: a live binding; libobs's wrapper sets its pressed
+                // flag, counts its hotkey, and calls the callback, as in C.
+                Action::Press => unsafe { obs_hotkey_binding_press(binding) },
+                // SAFETY: as above.
+                Action::Release => unsafe { obs_hotkey_binding_release(binding) },
+            }
+        },
+    );
 }

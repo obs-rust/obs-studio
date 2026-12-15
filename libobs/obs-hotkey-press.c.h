@@ -114,3 +114,18 @@ uint32_t obs_hotkeys_query_modifiers(void)
 		modifiers |= INTERACT_COMMAND_KEY;
 	return modifiers;
 }
+
+#ifndef obs_hotkey_binding_query
+/* Batched 40 Hz poll of the bindings array for libobs-c-reference; skipped
+ * when obs_hotkey_binding_query is macro-renamed (the C oracle and standalone
+ * C hotkey tests) so it never collides with the Rust shim. */
+void obs_hotkeys_query_bindings(obs_hotkey_binding_t *bindings, size_t count,
+				const struct obs_hotkey_binding_layout *layout, bool no_press, bool strict_modifiers)
+{
+	uint32_t modifiers = obs_hotkeys_query_modifiers();
+	if (!bindings || !layout)
+		return;
+	for (size_t i = 0; i < count; i++)
+		handle_binding(&bindings[i], modifiers, no_press, strict_modifiers, NULL);
+}
+#endif
