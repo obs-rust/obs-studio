@@ -3121,6 +3121,13 @@ area.
   for a missing transition now names obs_transition_video_render_direct
   instead of obs_transition_video_render. *All*, 2026-11-09. Issue
   [#4091](https://github.com/obs-rust/obs-studio/issues/4091).
+- A script or plugin that adds a tick callback from inside a tick callback
+  no longer makes another callback miss that frame, and one that removes a
+  newer callback no longer runs itself twice in that frame; a callback
+  added during a frame first runs in the next one. *All*, 2026-12-15.
+  Issue [#6898](https://github.com/obs-rust/obs-studio/issues/6898),
+  upstream
+  [obsproject/obs-studio#14338](https://github.com/obsproject/obs-studio/issues/14338).
 
 ### Stability
 
