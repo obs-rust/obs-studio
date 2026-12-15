@@ -286,10 +286,138 @@ pub struct DrmCardInfo {
     pub is_runtime_suspended: bool,
 }
 
+fn is_runtime_suspended(dev_dir: &Path) -> bool {
+    std::fs::read_to_string(dev_dir.join("power/runtime_status"))
+        .is_ok_and(|s| s.trim().eq_ignore_ascii_case("suspended"))
+}
+
+fn read_sysfs_u64(path: &Path) -> Option<u64> {
+    std::fs::read_to_string(path).ok()?.trim().parse().ok()
+}
+
+fn classify_linux_gpu_role(
+    vendor: Vendor,
+    pci: Option<&str>,
+    vram_total_bytes: Option<u64>,
+    dev_dir: &Path,
+) -> backend::GpuRole {
+    const MIB: u64 = 1024 * 1024;
+    const GIB: u64 = 1024 * MIB;
+    match vendor {
+        Vendor::Nvidia => backend::GpuRole::Discrete,
+        Vendor::Intel => {
+            if pci == Some("0000:00:02.0") {
+                backend::GpuRole::Integrated
+            } else if let Some(vram) = vram_total_bytes {
+                if vram > 2 * GIB {
+                    backend::GpuRole::Discrete
+                } else {
+                    backend::GpuRole::Integrated
+                }
+            } else {
+                backend::GpuRole::Integrated
+            }
+        }
+        Vendor::Amd => {
+            let gtt_total = read_sysfs_u64(&dev_dir.join("mem_info_gtt_total"));
+            if let Some(vram) = vram_total_bytes {
+                if vram <= 512 * MIB
+                    || (vram <= 2 * GIB && gtt_total.is_some_and(|gtt| gtt >= vram))
+                {
+                    backend::GpuRole::Integrated
+                } else {
+                    backend::GpuRole::Discrete
+                }
+            } else {
+                backend::GpuRole::Unknown
+            }
+        }
+    }
+}
+
+fn parse_card_index(name: &str) -> Option<usize> {
+    let digits = name.strip_prefix("card")?;
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    digits.parse().ok()
+}
+
 /// Detect DRM cards under `<root>/sys/class/drm/card*`, sorted deterministically
 /// by numeric `card<N>` index and honoring `power/runtime_status` (#6897).
-pub fn detect_drm_cards(_root: &Path) -> Vec<DrmCardInfo> {
-    Vec::new()
+pub fn detect_drm_cards(root: &Path) -> Vec<DrmCardInfo> {
+    let drm = root.join("sys/class/drm");
+    let Ok(entries) = std::fs::read_dir(&drm) else {
+        return Vec::new();
+    };
+    let read_id = |dir: &Path, file: &str| -> Option<String> {
+        let raw = std::fs::read_to_string(dir.join("device").join(file)).ok()?;
+        let raw = raw.trim();
+        Some(raw.strip_prefix("0x").unwrap_or(raw).to_ascii_lowercase())
+    };
+    let mut cards: Vec<(usize, std::path::PathBuf)> = Vec::new();
+    let mut render_nodes = Vec::new();
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let dir = entry.path();
+        if let Some(idx) = parse_card_index(&name) {
+            cards.push((idx, dir));
+        } else if is_drm_name(&name, "renderD") && root.join("dev/dri").join(&name).exists() {
+            render_nodes.push((read_id(&dir, "vendor"), read_id(&dir, "device")));
+        }
+    }
+    cards.sort_by_key(|(idx, _)| *idx);
+    cards
+        .into_iter()
+        .filter_map(|(card_index, dir)| {
+            let vendor_id = read_id(&dir, "vendor");
+            let vendor = Vendor::from_pci_id(vendor_id.as_deref()?)?;
+            let device_id = read_id(&dir, "device");
+            let render_node = render_nodes.contains(&(vendor_id, device_id.clone()));
+            let pci = pci_address_of(&dir);
+            let dev_dir = dir.join("device");
+            let suspended = is_runtime_suspended(&dev_dir);
+            // Never read VRAM or activity sysfs files when runtime-suspended (D3cold).
+            let (vram_total_bytes, vram_used_bytes) = if suspended {
+                (None, None)
+            } else {
+                (
+                    read_sysfs_u64(&dev_dir.join("mem_info_vram_total")),
+                    read_sysfs_u64(&dev_dir.join("mem_info_vram_used")),
+                )
+            };
+            let role = classify_linux_gpu_role(vendor, pci.as_deref(), vram_total_bytes, &dev_dir);
+            Some(DrmCardInfo {
+                card_index,
+                pci,
+                vendor,
+                device_id,
+                render_node,
+                role,
+                vram_total_bytes,
+                vram_used_bytes,
+                is_runtime_suspended: suspended,
+            })
+        })
+        .collect()
+}
+
+fn read_le_u16(bytes: &[u8], offset: usize) -> Option<u16> {
+    let slice = bytes.get(offset..offset + 2)?;
+    Some(u16::from_le_bytes([slice[0], slice[1]]))
+}
+
+fn decode_amd_activity(raw: u16) -> Option<u8> {
+    if raw == 0xFFFF {
+        return None;
+    }
+    if raw <= 100 {
+        Some(raw as u8)
+    } else if raw <= 10_000 {
+        Some(((u32::from(raw) + 50) / 100).min(100) as u8)
+    } else {
+        None
+    }
 }
 
 /// Parsed activity counters from AMD `gpu_metrics` binary blob (v1/v2/v3).
@@ -303,55 +431,81 @@ pub struct AmdGpuMetrics {
 }
 
 /// Parse AMD sysfs `gpu_metrics` versioned table header (`v1`, `v2`, `v3`).
-pub fn parse_amdgpu_metrics(_bytes: &[u8]) -> Option<AmdGpuMetrics> {
-    None
+pub fn parse_amdgpu_metrics(bytes: &[u8]) -> Option<AmdGpuMetrics> {
+    if bytes.len() < 4 {
+        return None;
+    }
+    let structure_size = read_le_u16(bytes, 0)? as usize;
+    if structure_size < 4 || structure_size > bytes.len() {
+        return None;
+    }
+    let format_revision = bytes[2];
+    let content_revision = bytes[3];
+    let (gfx_activity, umc_activity, mm_activity) = match format_revision {
+        1 => (
+            read_le_u16(bytes, 16).and_then(decode_amd_activity),
+            read_le_u16(bytes, 18).and_then(decode_amd_activity),
+            read_le_u16(bytes, 20).and_then(decode_amd_activity),
+        ),
+        2 => (
+            read_le_u16(bytes, 28).and_then(decode_amd_activity),
+            None,
+            read_le_u16(bytes, 30).and_then(decode_amd_activity),
+        ),
+        3 => (
+            read_le_u16(bytes, 42).and_then(decode_amd_activity),
+            None,
+            read_le_u16(bytes, 44).and_then(decode_amd_activity),
+        ),
+        _ => return None,
+    };
+    Some(AmdGpuMetrics {
+        format_revision,
+        content_revision,
+        gfx_activity,
+        umc_activity,
+        mm_activity,
+    })
+}
+
+fn find_drm_card_dir(root: &Path, pci: &str) -> Option<std::path::PathBuf> {
+    let entries = std::fs::read_dir(root.join("sys/class/drm")).ok()?;
+    let mut cards: Vec<(usize, std::path::PathBuf)> = entries
+        .flatten()
+        .filter_map(|e| {
+            let idx = parse_card_index(&e.file_name().to_string_lossy())?;
+            Some((idx, e.path()))
+        })
+        .collect();
+    cards.sort_by_key(|(idx, _)| *idx);
+    cards
+        .into_iter()
+        .find(|(_, path)| pci_address_of(path).as_deref() == Some(pci))
+        .map(|(_, path)| path)
 }
 
 /// Read AMD `gpu_metrics` for `pci` under `root`, skipping suspended cards.
-pub fn read_amdgpu_metrics(_root: &Path, _pci: &str) -> Option<AmdGpuMetrics> {
-    None
+pub fn read_amdgpu_metrics(root: &Path, pci: &str) -> Option<AmdGpuMetrics> {
+    let card_dir = find_drm_card_dir(root, pci)?;
+    let dev_dir = card_dir.join("device");
+    if is_runtime_suspended(&dev_dir) {
+        return None;
+    }
+    let bytes = std::fs::read(dev_dir.join("gpu_metrics")).ok()?;
+    parse_amdgpu_metrics(&bytes)
 }
 
 /// Detect hardware GPUs from `<root>/sys/class/drm/card*/device/vendor`.
 /// A device has a render node when a `<root>/sys/class/drm/renderD*` entry
 /// has the same vendor and device ID and `<root>/dev/dri/renderD*` exists.
 pub fn detect_devices(root: &Path) -> Vec<GpuDevice> {
-    let drm = root.join("sys/class/drm");
-    let Ok(entries) = std::fs::read_dir(&drm) else {
-        return Vec::new();
-    };
-    let read_id = |dir: &Path, file: &str| -> Option<String> {
-        let raw = std::fs::read_to_string(dir.join("device").join(file)).ok()?;
-        let raw = raw.trim();
-        Some(raw.strip_prefix("0x").unwrap_or(raw).to_ascii_lowercase())
-    };
-    let mut cards = Vec::new();
-    let mut render_nodes = Vec::new();
-    for entry in entries.flatten() {
-        let name = entry.file_name().to_string_lossy().into_owned();
-        let dir = entry.path();
-        // `card0` and `renderD128`, not connectors such as `card0-HDMI-A-1`.
-        if let Some(n) = name.strip_prefix("card") {
-            if n.bytes().all(|b| b.is_ascii_digit()) && !n.is_empty() {
-                cards.push(dir);
-            }
-        } else if name.starts_with("renderD") && root.join("dev/dri").join(&name).exists() {
-            render_nodes.push((read_id(&dir, "vendor"), read_id(&dir, "device")));
-        }
-    }
-    cards
-        .iter()
-        .filter_map(|dir| {
-            let vendor_id = read_id(dir, "vendor");
-            let vendor = Vendor::from_pci_id(vendor_id.as_deref()?)?;
-            let device_id = read_id(dir, "device");
-            let render_node = render_nodes.contains(&(vendor_id, device_id.clone()));
-            Some(GpuDevice {
-                vendor,
-                device_id,
-                name: None,
-                render_node,
-            })
+    detect_drm_cards(root)
+        .into_iter()
+        .map(|c| GpuDevice {
+            vendor: c.vendor,
+            device_id: c.device_id,
+            name: None,
+            render_node: c.render_node,
         })
         .collect()
 }
@@ -522,15 +676,80 @@ pub fn render_adapter_from_registry(render: Option<u64>, gpus: &[u64]) -> Render
     }
 }
 
+fn renderer_vendor_hint(renderer: &str) -> Option<Vendor> {
+    let lower = renderer.to_ascii_lowercase();
+    if lower.contains("nvidia") || lower.contains("geforce") || lower.contains("quadro") {
+        Some(Vendor::Nvidia)
+    } else if lower.contains("amd")
+        || lower.contains("radeon")
+        || lower.contains("radeonsi")
+        || lower.contains("ati ")
+    {
+        Some(Vendor::Amd)
+    } else if lower.contains("intel") || lower.contains("iris") || lower.contains("uhd graphics") {
+        Some(Vendor::Intel)
+    } else {
+        None
+    }
+}
+
 /// Resolve render adapter like [`render_adapter`], additionally matching
 /// `renderer_name` (`GL_RENDERER`) against detected PCI devices on GLX
 /// multi-GPU setups before falling back to [`RenderAdapter::Ambiguous`] (#6897).
 pub fn render_adapter_with_renderer(
     root: &Path,
     render_node: Option<&str>,
-    _renderer_name: Option<&str>,
+    renderer_name: Option<&str>,
 ) -> RenderAdapter {
-    render_adapter(root, render_node)
+    let base = render_adapter(root, render_node);
+    if base != RenderAdapter::Ambiguous {
+        return base;
+    }
+    let Some(renderer) = renderer_name else {
+        return RenderAdapter::Ambiguous;
+    };
+    if is_software_renderer(renderer) {
+        return RenderAdapter::Unknown;
+    }
+    let Some(vendor) = renderer_vendor_hint(renderer) else {
+        return RenderAdapter::Ambiguous;
+    };
+    let cards = detect_drm_cards(root);
+    let matches: Vec<&DrmCardInfo> = cards
+        .iter()
+        .filter(|c| c.vendor == vendor && c.pci.is_some())
+        .collect();
+    if matches.len() == 1 {
+        return matches[0]
+            .pci
+            .clone()
+            .map_or(RenderAdapter::Ambiguous, RenderAdapter::Pci);
+    }
+    // Tie-break same-vendor iGPU vs dGPU using integrated hints in GL_RENDERER.
+    let lower = renderer.to_ascii_lowercase();
+    let wants_integrated = lower.contains("vega")
+        || lower.contains("raven")
+        || lower.contains("renoir")
+        || lower.contains("cezanne")
+        || lower.contains("phoenix")
+        || lower.contains("uhd")
+        || lower.contains("iris");
+    let role_target = if wants_integrated {
+        backend::GpuRole::Integrated
+    } else {
+        backend::GpuRole::Discrete
+    };
+    let role_matches: Vec<&DrmCardInfo> = matches
+        .into_iter()
+        .filter(|c| c.role == role_target)
+        .collect();
+    if role_matches.len() == 1 {
+        return role_matches[0]
+            .pci
+            .clone()
+            .map_or(RenderAdapter::Ambiguous, RenderAdapter::Pci);
+    }
+    RenderAdapter::Ambiguous
 }
 
 /// Resolve the render node that EGL reports for the display
@@ -611,23 +830,19 @@ pub enum Utilization {
     Unavailable,
 }
 
-/// amdgpu's whole-adapter busy percent (obs-rust/obs-studio#1024): the
-/// `gpu_busy_percent` file of the `card<n>` under `root`'s
-/// `sys/class/drm` whose PCI address is `pci` (from [`render_adapter`]).
-/// The cheapest AMD source; a fallback when fdinfo has no engine times.
+/// amdgpu's whole-adapter busy percent (obs-rust/obs-studio#1024, #6897):
+/// checks `power/runtime_status` first so runtime-suspended (D3cold) laptop
+/// dGPUs report `0%` without waking them.
 pub fn amdgpu_busy_percent(root: &Path, pci: &str) -> Utilization {
-    let Ok(entries) = std::fs::read_dir(root.join("sys/class/drm")) else {
+    let Some(card_dir) = find_drm_card_dir(root, pci) else {
         return Utilization::Unavailable;
     };
-    entries
-        .flatten()
-        .filter(|e| {
-            e.file_name()
-                .to_str()
-                .is_some_and(|n| is_drm_name(n, "card"))
-        })
-        .find(|e| pci_address_of(&e.path()).as_deref() == Some(pci))
-        .and_then(|e| std::fs::read_to_string(e.path().join("device/gpu_busy_percent")).ok())
+    let dev_dir = card_dir.join("device");
+    if is_runtime_suspended(&dev_dir) {
+        return Utilization::Percent(0);
+    }
+    std::fs::read_to_string(dev_dir.join("gpu_busy_percent"))
+        .ok()
         .and_then(|s| s.trim().parse::<u8>().ok())
         .filter(|&p| p <= 100)
         .map_or(Utilization::Unavailable, Utilization::Percent)

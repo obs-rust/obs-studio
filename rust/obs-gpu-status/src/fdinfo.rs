@@ -41,12 +41,27 @@ fn engine<'a>(engines: &'a mut BTreeMap<String, Engine>, name: &str) -> &'a mut 
     })
 }
 
+fn parse_mem_bytes(value: &str) -> Option<u64> {
+    let mut parts = value.split_whitespace();
+    let num: u64 = parts.next()?.parse().ok()?;
+    let mult: u64 = match parts.next() {
+        None | Some("B") => 1,
+        Some("KiB") => 1024,
+        Some("MiB") => 1024 * 1024,
+        Some("GiB") => 1024 * 1024 * 1024,
+        _ => return None,
+    };
+    num.checked_mul(mult)
+}
+
 /// Parse one fdinfo text; `None` if it is not a DRM client with an id.
 pub fn parse_fdinfo(text: &str) -> Option<FdinfoClient> {
     let mut driver = None;
     let mut pdev = None;
     let mut client_id = None;
     let mut engines: BTreeMap<String, Engine> = BTreeMap::new();
+    let mut resident_vram: Option<u64> = None;
+    let mut fallback_vram: Option<u64> = None;
 
     let mut times = BTreeMap::new();
     let mut cycles = BTreeMap::new();
@@ -69,6 +84,17 @@ pub fn parse_fdinfo(text: &str) -> Option<FdinfoClient> {
             pdev = Some(value.to_owned());
         } else if key == "drm-client-id" {
             client_id = number();
+        } else if matches!(
+            key,
+            "drm-resident-vram" | "drm-resident-local" | "drm-resident-memory"
+        ) {
+            if let Some(bytes) = parse_mem_bytes(value) {
+                resident_vram = Some(resident_vram.map_or(bytes, |cur| cur.max(bytes)));
+            }
+        } else if matches!(key, "drm-memory-vram" | "drm-memory-local") {
+            if let Some(bytes) = parse_mem_bytes(value) {
+                fallback_vram = Some(fallback_vram.map_or(bytes, |cur| cur.max(bytes)));
+            }
         } else if let Some(name) = key.strip_prefix("drm-engine-capacity-") {
             if let Some(n) = number().filter(|&n| n > 0) {
                 engine(&mut engines, name).capacity = n;
@@ -116,7 +142,7 @@ pub fn parse_fdinfo(text: &str) -> Option<FdinfoClient> {
         pdev,
         client_id: client_id?,
         engines,
-        vram_resident_bytes: None,
+        vram_resident_bytes: resident_vram.or(fallback_vram),
     })
 }
 
@@ -200,19 +226,88 @@ pub struct FdinfoProcessSnapshot {
     pub clients: Vec<FdinfoClient>,
 }
 
+fn normalize_fdinfo_engine(name: &str, out: &mut EngineUtilization, pct: u8) {
+    let slot = match name.to_ascii_lowercase().as_str() {
+        "render" | "gfx" | "rcs" | "3d" => &mut out.render_3d,
+        "compute" | "ccs" => &mut out.compute,
+        "copy" | "dma" | "bcs" | "sdma" => &mut out.copy,
+        "enc" | "vcn_enc" | "uvd_enc" | "enc_ll" => &mut out.video_encode,
+        "dec" | "vcn_dec" | "uvd" | "jpeg" => &mut out.video_decode,
+        "vcn_unified" | "vcn" | "video" | "vcs" | "video-enhance" | "vecs" => {
+            &mut out.video_unified
+        }
+        _ => return,
+    };
+    *slot = Some(slot.map_or(pct, |cur| cur.max(pct)));
+}
+
 /// Per-engine normalized utilization breakdown from two DRM fdinfo snapshots.
 pub fn fdinfo_engine_breakdown(
-    _before: &[FdinfoClient],
-    _after: &[FdinfoClient],
-    _pdev: &str,
-    _elapsed_ns: u64,
+    before: &[FdinfoClient],
+    after: &[FdinfoClient],
+    pdev: &str,
+    elapsed_ns: u64,
 ) -> (Utilization, EngineUtilization) {
-    (Utilization::Unavailable, EngineUtilization::default())
+    if elapsed_ns == 0 {
+        return (Utilization::Unavailable, EngineUtilization::default());
+    }
+    let before = clients_on(before, pdev);
+    let after = clients_on(after, pdev);
+
+    let mut busy: BTreeMap<&str, (u64, u64)> = BTreeMap::new();
+    for (id, now) in &after {
+        let was = before.get(id);
+        for (name, e) in &now.engines {
+            let old = was
+                .and_then(|c| c.engines.get(name))
+                .copied()
+                .unwrap_or_default();
+            let delta = e.busy.saturating_sub(old.busy);
+            let span = match e.total {
+                Some(total) => total.saturating_sub(old.total.unwrap_or(0)),
+                None => elapsed_ns.saturating_mul(e.capacity),
+            };
+            let slot = busy.entry(name).or_default();
+            slot.0 = slot.0.saturating_add(delta);
+            slot.1 = slot.1.max(span);
+        }
+    }
+
+    let mut engines = EngineUtilization::default();
+    let mut max_pct: Option<u8> = None;
+    for (name, &(delta, span)) in &busy {
+        if span == 0 {
+            continue;
+        }
+        let pct = (u128::from(delta) * 100 / u128::from(span)).min(100) as u8;
+        max_pct = Some(max_pct.map_or(pct, |cur| cur.max(pct)));
+        normalize_fdinfo_engine(name, &mut engines, pct);
+    }
+    (
+        max_pct.map_or(Utilization::Unavailable, Utilization::Percent),
+        engines,
+    )
 }
 
 /// Deduplicated resident VRAM bytes for `clients` on `pdev`.
-pub fn fdinfo_resident_vram(_clients: &[FdinfoClient], _pdev: &str) -> Option<u64> {
-    None
+pub fn fdinfo_resident_vram(clients: &[FdinfoClient], pdev: &str) -> Option<u64> {
+    let mut by_id: BTreeMap<u64, u64> = BTreeMap::new();
+    for c in clients.iter().filter(|c| c.pdev.as_deref() == Some(pdev)) {
+        if let Some(bytes) = c.vram_resident_bytes {
+            let slot = by_id.entry(c.client_id).or_insert(0);
+            *slot = (*slot).max(bytes);
+        }
+    }
+    if by_id.is_empty() {
+        None
+    } else {
+        Some(
+            by_id
+                .values()
+                .copied()
+                .fold(0u64, |acc, v| acc.saturating_add(v)),
+        )
+    }
 }
 
 /// Aggregated multi-process DRM fdinfo summary for one PCI device.
@@ -228,18 +323,72 @@ pub struct FdinfoDeviceSummary {
 /// Aggregate multi-process DRM fdinfo samples on `pdev` with `(pdev, client_id)`
 /// deduplication per process and top-N process ranking.
 pub fn aggregate_fdinfo_processes(
-    _before: &[FdinfoProcessSnapshot],
-    _after: &[FdinfoProcessSnapshot],
-    _pdev: &str,
-    _elapsed_ns: u64,
-    _self_pid: u32,
-    _max_top_processes: usize,
+    before: &[FdinfoProcessSnapshot],
+    after: &[FdinfoProcessSnapshot],
+    pdev: &str,
+    elapsed_ns: u64,
+    self_pid: u32,
+    max_top_processes: usize,
 ) -> FdinfoDeviceSummary {
+    let before_all: Vec<FdinfoClient> = before
+        .iter()
+        .flat_map(|p| p.clients.iter().cloned())
+        .collect();
+    let after_all: Vec<FdinfoClient> = after
+        .iter()
+        .flat_map(|p| p.clients.iter().cloned())
+        .collect();
+    let (total, engines) = fdinfo_engine_breakdown(&before_all, &after_all, pdev, elapsed_ns);
+
+    let before_by_pid: BTreeMap<u32, &[FdinfoClient]> = before
+        .iter()
+        .map(|p| (p.pid, p.clients.as_slice()))
+        .collect();
+
+    let mut obs_percent = None;
+    let mut obs_vram_bytes = None;
+    let mut top_processes = Vec::new();
+
+    for proc_after in after {
+        let proc_before = before_by_pid.get(&proc_after.pid).copied().unwrap_or(&[]);
+        let (util, _) = fdinfo_engine_breakdown(proc_before, &proc_after.clients, pdev, elapsed_ns);
+        let pct = match util {
+            Utilization::Percent(p) => Some(p),
+            Utilization::Unavailable => None,
+        };
+        let vram = fdinfo_resident_vram(&proc_after.clients, pdev);
+        if pct.is_none() && vram.is_none() {
+            continue;
+        }
+        let is_self = proc_after.pid == self_pid;
+        if is_self {
+            obs_percent = pct;
+            obs_vram_bytes = vram;
+        }
+        top_processes.push(ProcessGpuUsage {
+            pid: proc_after.pid,
+            name: proc_after.name.clone(),
+            percent: pct,
+            vram_bytes: vram,
+            is_self,
+        });
+    }
+
+    top_processes.sort_by(|a, b| {
+        b.percent
+            .unwrap_or(0)
+            .cmp(&a.percent.unwrap_or(0))
+            .then_with(|| b.vram_bytes.unwrap_or(0).cmp(&a.vram_bytes.unwrap_or(0)))
+            .then_with(|| b.is_self.cmp(&a.is_self))
+            .then_with(|| a.pid.cmp(&b.pid))
+    });
+    top_processes.truncate(max_top_processes);
+
     FdinfoDeviceSummary {
-        total: Utilization::Unavailable,
-        obs_percent: None,
-        engines: EngineUtilization::default(),
-        obs_vram_bytes: None,
-        top_processes: Vec::new(),
+        total,
+        obs_percent,
+        engines,
+        obs_vram_bytes,
+        top_processes,
     }
 }

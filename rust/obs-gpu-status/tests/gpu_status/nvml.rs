@@ -513,11 +513,7 @@ struct NvmlProcessInfoV3Fake {
     compute_instance_id: u32,
 }
 
-extern "C" fn fake_encoder_util(
-    device: *mut c_void,
-    util: *mut u32,
-    sampling_us: *mut u32,
-) -> i32 {
+extern "C" fn fake_encoder_util(device: *mut c_void, util: *mut u32, sampling_us: *mut u32) -> i32 {
     if device as usize != HANDLE {
         return NVML_ERROR_NOT_FOUND;
     }
@@ -528,11 +524,7 @@ extern "C" fn fake_encoder_util(
     NVML_SUCCESS
 }
 
-extern "C" fn fake_decoder_util(
-    device: *mut c_void,
-    util: *mut u32,
-    sampling_us: *mut u32,
-) -> i32 {
+extern "C" fn fake_decoder_util(device: *mut c_void, util: *mut u32, sampling_us: *mut u32) -> i32 {
     if device as usize != HANDLE {
         return NVML_ERROR_NOT_FOUND;
     }

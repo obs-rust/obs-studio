@@ -1783,6 +1783,24 @@ void gs_timer_end(gs_timer_t *timer)
 	gl_success_hot("glQueryCounter");
 }
 
+static int gl_timer_query_available(unsigned int query, void *ctx)
+{
+	(void)ctx;
+	GLint available = 0;
+	glGetQueryObjectiv(query, GL_QUERY_RESULT_AVAILABLE, &available);
+	gl_success("glGetQueryObjectiv");
+	return available != GL_FALSE;
+}
+
+static uint64_t gl_timer_query_result(unsigned int query, void *ctx)
+{
+	(void)ctx;
+	GLuint64 value = 0;
+	glGetQueryObjectui64v(query, GL_QUERY_RESULT, &value);
+	gl_success("glGetQueryObjectui64v");
+	return (uint64_t)value;
+}
+
 bool gs_timer_get_data(gs_timer_t *timer, uint64_t *ticks)
 {
 	if (timer->device->timer_chain) {
@@ -1799,17 +1817,8 @@ bool gs_timer_get_data(gs_timer_t *timer, uint64_t *ticks)
 		return false;
 	}
 
-	GLint available = 0;
-	glGetQueryObjectiv(timer->queries[1], GL_QUERY_RESULT_AVAILABLE, &available);
-
-	GLuint64 begin, end;
-	glGetQueryObjectui64v(timer->queries[0], GL_QUERY_RESULT, &begin);
-	gl_success("glGetQueryObjectui64v");
-	glGetQueryObjectui64v(timer->queries[1], GL_QUERY_RESULT, &end);
-	gl_success("glGetQueryObjectui64v");
-
-	*ticks = end - begin;
-	return true;
+	return obs_gl_timer_read_nonblocking(timer->queries[0], timer->queries[1], gl_timer_query_available,
+					     gl_timer_query_result, NULL, ticks);
 }
 
 void gs_timer_range_destroy(gs_timer_range_t *range)

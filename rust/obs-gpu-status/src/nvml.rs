@@ -28,8 +28,12 @@ pub trait Symbols: Send + Sync {
 
 const NVML_SUCCESS: i32 = 0;
 const NVML_ERROR_NOT_SUPPORTED: i32 = 3;
-const NVML_ERROR_ARGUMENT_VERSION_MISMATCH: i32 = 25;
+const NVML_ERROR_NOT_FOUND: i32 = 6;
 const NVML_ERROR_INSUFFICIENT_SIZE: i32 = 7;
+const NVML_ERROR_ARGUMENT_VERSION_MISMATCH: i32 = 25;
+
+/// Sentinel value NVML reports when per-process VRAM is unavailable.
+const NVML_VALUE_NOT_AVAILABLE: u64 = u64::MAX;
 
 /// `nvmlUtilization_t`.
 #[repr(C)]
@@ -38,9 +42,54 @@ struct NvmlUtilization {
     memory: u32,
 }
 
+/// `nvmlMemory_t` (v1).
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct NvmlMemoryV1 {
+    total: u64,
+    free: u64,
+    used: u64,
+}
+
+/// `nvmlMemory_v2_t`.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct NvmlMemoryV2 {
+    version: u32,
+    total: u64,
+    reserved: u64,
+    free: u64,
+    used: u64,
+}
+
+const NVML_MEMORY_V2: u32 = std::mem::size_of::<NvmlMemoryV2>() as u32 | (2 << 24);
+
+/// `nvmlProcessInfo_t` (v2/v3 layout — `pid`, `usedGpuMemory`, `gpuInstanceId`, `computeInstanceId`).
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct NvmlProcessInfoV3 {
+    pid: u32,
+    used_gpu_memory: u64,
+    gpu_instance_id: u32,
+    compute_instance_id: u32,
+}
+
+/// `nvmlProcessInfo_v1_t`.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct NvmlProcessInfoV1 {
+    pid: u32,
+    used_gpu_memory: u64,
+}
+
 type InitFn = unsafe extern "C" fn() -> i32;
 type HandleByPciBusIdFn = unsafe extern "C" fn(*const c_char, *mut *mut c_void) -> i32;
 type UtilizationRatesFn = unsafe extern "C" fn(*mut c_void, *mut NvmlUtilization) -> i32;
+type EncoderDecoderUtilFn = unsafe extern "C" fn(*mut c_void, *mut u32, *mut u32) -> i32;
+type MemoryInfoV2Fn = unsafe extern "C" fn(*mut c_void, *mut NvmlMemoryV2) -> i32;
+type MemoryInfoV1Fn = unsafe extern "C" fn(*mut c_void, *mut NvmlMemoryV1) -> i32;
+type RunningProcsV3Fn = unsafe extern "C" fn(*mut c_void, *mut u32, *mut NvmlProcessInfoV3) -> i32;
+type RunningProcsV1Fn = unsafe extern "C" fn(*mut c_void, *mut u32, *mut NvmlProcessInfoV1) -> i32;
 type ProcessUtilizationFn =
     unsafe extern "C" fn(*mut c_void, *mut NvmlProcessSample, *mut u32, u64) -> i32;
 
@@ -95,6 +144,14 @@ type ProcessSample = (u32, u64, u32);
 pub struct Nvml {
     handle_by_pci_bus_id: HandleByPciBusIdFn,
     utilization_rates: UtilizationRatesFn,
+    encoder_utilization: Option<EncoderDecoderUtilFn>,
+    decoder_utilization: Option<EncoderDecoderUtilFn>,
+    memory_info_v2: Option<MemoryInfoV2Fn>,
+    memory_info_v1: Option<MemoryInfoV1Fn>,
+    graphics_procs_v3: Option<RunningProcsV3Fn>,
+    graphics_procs_v1: Option<RunningProcsV1Fn>,
+    compute_procs_v3: Option<RunningProcsV3Fn>,
+    compute_procs_v1: Option<RunningProcsV1Fn>,
     /// Optional, preferred: newer drivers serve graphics processes only
     /// through it (driver 595 returns no samples from the older function).
     processes_utilization_info: Option<ProcessesUtilizationInfoFn>,
@@ -119,9 +176,40 @@ impl Nvml {
                 function::<UtilizationRatesFn>(&*lib, c"nvmlDeviceGetUtilizationRates")?,
             )
         };
-        // SAFETY: as above; the share is optional, so a missing symbol is None.
-        let (processes_utilization_info, process_utilization) = unsafe {
+        // SAFETY: optional symbols read with their documented NVML C signatures.
+        let (
+            encoder_utilization,
+            decoder_utilization,
+            memory_info_v2,
+            memory_info_v1,
+            graphics_procs_v3,
+            graphics_procs_v1,
+            compute_procs_v3,
+            compute_procs_v1,
+            processes_utilization_info,
+            process_utilization,
+        ) = unsafe {
             (
+                function::<EncoderDecoderUtilFn>(&*lib, c"nvmlDeviceGetEncoderUtilization"),
+                function::<EncoderDecoderUtilFn>(&*lib, c"nvmlDeviceGetDecoderUtilization"),
+                function::<MemoryInfoV2Fn>(&*lib, c"nvmlDeviceGetMemoryInfo_v2"),
+                function::<MemoryInfoV1Fn>(&*lib, c"nvmlDeviceGetMemoryInfo"),
+                function::<RunningProcsV3Fn>(&*lib, c"nvmlDeviceGetGraphicsRunningProcesses_v3")
+                    .or_else(|| {
+                        function::<RunningProcsV3Fn>(
+                            &*lib,
+                            c"nvmlDeviceGetGraphicsRunningProcesses_v2",
+                        )
+                    }),
+                function::<RunningProcsV1Fn>(&*lib, c"nvmlDeviceGetGraphicsRunningProcesses"),
+                function::<RunningProcsV3Fn>(&*lib, c"nvmlDeviceGetComputeRunningProcesses_v3")
+                    .or_else(|| {
+                        function::<RunningProcsV3Fn>(
+                            &*lib,
+                            c"nvmlDeviceGetComputeRunningProcesses_v2",
+                        )
+                    }),
+                function::<RunningProcsV1Fn>(&*lib, c"nvmlDeviceGetComputeRunningProcesses"),
                 function::<ProcessesUtilizationInfoFn>(
                     &*lib,
                     c"nvmlDeviceGetProcessesUtilizationInfo",
@@ -136,6 +224,14 @@ impl Nvml {
         Some(Self {
             handle_by_pci_bus_id,
             utilization_rates,
+            encoder_utilization,
+            decoder_utilization,
+            memory_info_v2,
+            memory_info_v1,
+            graphics_procs_v3,
+            graphics_procs_v1,
+            compute_procs_v3,
+            compute_procs_v1,
             processes_utilization_info,
             process_utilization,
             last_seen: std::sync::Mutex::new(std::collections::HashMap::new()),
@@ -316,25 +412,196 @@ pub struct NvmlRunningProcess {
 }
 
 /// Detects whether the current process runs inside a sandboxed PID namespace
-/// (e.g., Flatpak `/.flatpak-info` or container `/.containerenv` / `/run/.containerenv`).
-pub fn is_pid_namespaced(_root: &std::path::Path) -> bool {
+/// (e.g., Flatpak `/.flatpak-info` or container `/run/.containerenv` or nested `NSpid`).
+pub fn is_pid_namespaced(root: &std::path::Path) -> bool {
+    if root.join(".flatpak-info").exists() || root.join("run/.containerenv").exists() {
+        return true;
+    }
+    if let Ok(status) = std::fs::read_to_string(root.join("proc/self/status")) {
+        for line in status.lines() {
+            if let Some(rest) = line.strip_prefix("NSpid:") {
+                let count = rest.split_whitespace().count();
+                if count > 1 {
+                    return true;
+                }
+            }
+        }
+    }
     false
 }
 
+fn query_procs_v3(get: RunningProcsV3Fn, device: *mut c_void) -> Option<Vec<NvmlRunningProcess>> {
+    let mut count = 0u32;
+    for _ in 0..3 {
+        if count == 0 {
+            // SAFETY: null buffer with count 0 asks NVML for the entry count.
+            let ret = unsafe { get(device, &mut count, std::ptr::null_mut()) };
+            if ret == NVML_SUCCESS {
+                return Some(Vec::new());
+            }
+            if ret != NVML_ERROR_INSUFFICIENT_SIZE || count == 0 {
+                return None;
+            }
+        }
+        let mut buf = vec![NvmlProcessInfoV3::default(); count as usize];
+        // SAFETY: `buf` holds `count` writable `NvmlProcessInfoV3` items.
+        let ret = unsafe { get(device, &mut count, buf.as_mut_ptr()) };
+        if ret == NVML_ERROR_INSUFFICIENT_SIZE {
+            continue;
+        }
+        if ret != NVML_SUCCESS {
+            return None;
+        }
+        buf.truncate(count as usize);
+        return Some(
+            buf.into_iter()
+                .map(|p| NvmlRunningProcess {
+                    pid: p.pid,
+                    used_gpu_memory: (p.used_gpu_memory != NVML_VALUE_NOT_AVAILABLE)
+                        .then_some(p.used_gpu_memory),
+                })
+                .collect(),
+        );
+    }
+    None
+}
+
+fn query_procs_v1(get: RunningProcsV1Fn, device: *mut c_void) -> Option<Vec<NvmlRunningProcess>> {
+    let mut count = 0u32;
+    for _ in 0..3 {
+        if count == 0 {
+            // SAFETY: null buffer with count 0 asks NVML for the entry count.
+            let ret = unsafe { get(device, &mut count, std::ptr::null_mut()) };
+            if ret == NVML_SUCCESS {
+                return Some(Vec::new());
+            }
+            if ret != NVML_ERROR_INSUFFICIENT_SIZE || count == 0 {
+                return None;
+            }
+        }
+        let mut buf = vec![NvmlProcessInfoV1::default(); count as usize];
+        // SAFETY: `buf` holds `count` writable `NvmlProcessInfoV1` items.
+        let ret = unsafe { get(device, &mut count, buf.as_mut_ptr()) };
+        if ret == NVML_ERROR_INSUFFICIENT_SIZE {
+            continue;
+        }
+        if ret != NVML_SUCCESS {
+            return None;
+        }
+        buf.truncate(count as usize);
+        return Some(
+            buf.into_iter()
+                .map(|p| NvmlRunningProcess {
+                    pid: p.pid,
+                    used_gpu_memory: (p.used_gpu_memory != NVML_VALUE_NOT_AVAILABLE)
+                        .then_some(p.used_gpu_memory),
+                })
+                .collect(),
+        );
+    }
+    None
+}
+
 impl Nvml {
-    pub fn encoder_utilization(&self, _adapter: &RenderAdapter) -> Option<u8> {
-        None
+    pub fn encoder_utilization(&self, adapter: &RenderAdapter) -> Option<u8> {
+        let get = self.encoder_utilization?;
+        let device = self.device(adapter)?;
+        let (mut util, mut period_us) = (0u32, 0u32);
+        // SAFETY: `device` is a live NVML device handle; both out pointers are valid.
+        let ret = unsafe { get(device, &mut util, &mut period_us) };
+        if ret != NVML_SUCCESS {
+            return None;
+        }
+        u8::try_from(util).ok().filter(|&p| p <= 100)
     }
 
-    pub fn decoder_utilization(&self, _adapter: &RenderAdapter) -> Option<u8> {
-        None
+    pub fn decoder_utilization(&self, adapter: &RenderAdapter) -> Option<u8> {
+        let get = self.decoder_utilization?;
+        let device = self.device(adapter)?;
+        let (mut util, mut period_us) = (0u32, 0u32);
+        // SAFETY: `device` is a live NVML device handle; both out pointers are valid.
+        let ret = unsafe { get(device, &mut util, &mut period_us) };
+        if ret != NVML_SUCCESS {
+            return None;
+        }
+        u8::try_from(util).ok().filter(|&p| p <= 100)
     }
 
-    pub fn memory_info(&self, _adapter: &RenderAdapter) -> Option<NvmlMemoryInfo> {
-        None
+    pub fn memory_info(&self, adapter: &RenderAdapter) -> Option<NvmlMemoryInfo> {
+        let device = self.device(adapter)?;
+        if let Some(get_v2) = self.memory_info_v2 {
+            let mut m = NvmlMemoryV2 {
+                version: NVML_MEMORY_V2,
+                ..Default::default()
+            };
+            // SAFETY: versioned `NvmlMemoryV2` struct with valid handle.
+            let ret = unsafe { get_v2(device, &mut m) };
+            if ret == NVML_SUCCESS {
+                return Some(NvmlMemoryInfo {
+                    total_bytes: m.total,
+                    used_bytes: m.used,
+                    free_bytes: m.free,
+                });
+            }
+            if ret != NVML_ERROR_NOT_SUPPORTED && ret != NVML_ERROR_ARGUMENT_VERSION_MISMATCH {
+                return None;
+            }
+        }
+        let get_v1 = self.memory_info_v1?;
+        let mut m = NvmlMemoryV1::default();
+        // SAFETY: valid `NvmlMemoryV1` out pointer with live handle.
+        if unsafe { get_v1(device, &mut m) } == NVML_SUCCESS {
+            Some(NvmlMemoryInfo {
+                total_bytes: m.total,
+                used_bytes: m.used,
+                free_bytes: m.free,
+            })
+        } else {
+            None
+        }
     }
 
-    pub fn running_processes(&self, _adapter: &RenderAdapter) -> Option<Vec<NvmlRunningProcess>> {
-        None
+    /// Running graphics and compute processes on `adapter`, merged by PID.
+    pub fn running_processes(&self, adapter: &RenderAdapter) -> Option<Vec<NvmlRunningProcess>> {
+        let device = self.device(adapter)?;
+        let gfx = self
+            .graphics_procs_v3
+            .and_then(|f| query_procs_v3(f, device))
+            .or_else(|| {
+                self.graphics_procs_v1
+                    .and_then(|f| query_procs_v1(f, device))
+            });
+        let comp = self
+            .compute_procs_v3
+            .and_then(|f| query_procs_v3(f, device))
+            .or_else(|| {
+                self.compute_procs_v1
+                    .and_then(|f| query_procs_v1(f, device))
+            });
+        if gfx.is_none() && comp.is_none() {
+            return None;
+        }
+        let mut by_pid: std::collections::BTreeMap<u32, Option<u64>> =
+            std::collections::BTreeMap::new();
+        for p in gfx.into_iter().flatten().chain(comp.into_iter().flatten()) {
+            by_pid
+                .entry(p.pid)
+                .and_modify(|cur| {
+                    if let Some(m) = p.used_gpu_memory {
+                        *cur = Some(cur.map_or(m, |c| c.saturating_add(m)));
+                    }
+                })
+                .or_insert(p.used_gpu_memory);
+        }
+        let _ = NVML_ERROR_NOT_FOUND;
+        Some(
+            by_pid
+                .into_iter()
+                .map(|(pid, used_gpu_memory)| NvmlRunningProcess {
+                    pid,
+                    used_gpu_memory,
+                })
+                .collect(),
+        )
     }
 }

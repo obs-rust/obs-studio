@@ -9,13 +9,16 @@
 typedef int (*obs_gl_query_available_fn)(unsigned int query, void *ctx);
 typedef uint64_t (*obs_gl_query_result_fn)(unsigned int query, void *ctx);
 
-/* RED stub: reproduces the old gl-subsystem.c.h bug that queried
- * GL_QUERY_RESULT_AVAILABLE and ignored it, blocking on GL_QUERY_RESULT. */
+/* Honors GL_QUERY_RESULT_AVAILABLE on both timestamp queries, returning false
+ * immediately without blocking on glGetQueryObjectui64v(..., GL_QUERY_RESULT)
+ * when either query is not ready. */
 static inline bool obs_gl_timer_read_nonblocking(unsigned int query_begin, unsigned int query_end,
 						 obs_gl_query_available_fn is_available,
 						 obs_gl_query_result_fn get_result, void *ctx, uint64_t *ticks)
 {
-	(void)is_available(query_end, ctx);
+	if (!is_available(query_end, ctx) || !is_available(query_begin, ctx))
+		return false;
+
 	const uint64_t begin = get_result(query_begin, ctx);
 	const uint64_t end = get_result(query_end, ctx);
 	*ticks = end - begin;
