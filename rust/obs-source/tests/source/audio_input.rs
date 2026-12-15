@@ -1007,8 +1007,16 @@ fn simd_balance_matches_scalar_all_lengths_and_alignments() {
                     balance(&mut gl[off..off + len], &mut gr[off..off + len], bal, law);
                     balance_scalar(&mut wl[off..off + len], &mut wr[off..off + len], bal, law);
 
-                    check_slice_parity(&gl, &wl, &format!("balance-L {law:?} bal={bal} len={len} off={off}"));
-                    check_slice_parity(&gr, &wr, &format!("balance-R {law:?} bal={bal} len={len} off={off}"));
+                    check_slice_parity(
+                        &gl,
+                        &wl,
+                        &format!("balance-L {law:?} bal={bal} len={len} off={off}"),
+                    );
+                    check_slice_parity(
+                        &gr,
+                        &wr,
+                        &format!("balance-R {law:?} bal={bal} len={len} off={off}"),
+                    );
                 }
             }
         }
@@ -1066,7 +1074,11 @@ fn simd_add_plane_matches_scalar_all_lengths_and_alignments() {
         let other = simd_pattern(b_len, 12);
         add_plane(&mut got, &other);
         add_plane_scalar(&mut want, &other);
-        check_slice_parity(&got, &want, &format!("add_plane mismatch ({a_len},{b_len})"));
+        check_slice_parity(
+            &got,
+            &want,
+            &format!("add_plane mismatch ({a_len},{b_len})"),
+        );
     }
 }
 
@@ -1173,7 +1185,10 @@ fn simd_dispatch_uses_full_vector_width() {
         assert!(lanes >= 1);
     }
     #[cfg(target_arch = "aarch64")]
-    assert_eq!(lanes, 4, "expected 4-wide AArch64 NEON audio_input kernel dispatch");
+    assert_eq!(
+        lanes, 4,
+        "expected 4-wide AArch64 NEON audio_input kernel dispatch"
+    );
     #[cfg(not(any(target_arch = "x86", target_arch = "x86_64", target_arch = "aarch64")))]
     assert_eq!(lanes, 1);
 }
