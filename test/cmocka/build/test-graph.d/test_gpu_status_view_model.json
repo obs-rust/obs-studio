@@ -1,0 +1,25 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_gpu_status_view_model": {
+      "sources": [
+        "frontend/tests/test_gpu_status_view_model.cpp"
+      ],
+      "requires": "HAVE_FRONTEND_PLAIN_TEST_OWNER",
+      "cpp_standard": "20",
+      "watch_inputs": [
+        "frontend/utility/GpuStatusViewModel.hpp",
+        "frontend/utility/GpuStatusTimerPolicy.hpp"
+      ]
+    }
+  },
+  "tests": {
+    "test_gpu_status_view_model": {
+      "target": "test_gpu_status_view_model",
+      "requires": "HAVE_FRONTEND_PLAIN_TEST_OWNER",
+      "command": [
+        "${target}"
+      ]
+    }
+  }
+}

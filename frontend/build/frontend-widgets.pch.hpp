@@ -159,6 +159,7 @@
 #include <utility/AppIdentity.hpp>
 
 #include <dialogs/LogUploadDialog.hpp>
+#include <dialogs/OBSGpuStatusDialog.hpp>
 #ifdef ENABLE_IDIAN_PLAYGROUND
 #include <dialogs/OBSIdianPlayground.hpp>
 #endif

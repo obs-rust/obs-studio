@@ -87,6 +87,11 @@ void CollapsibleGroup::toggleVisibility()
 	setExpanded(visible);
 }
 
+bool CollapsibleGroup::isExpanded() const
+{
+	return propertyList && propertyList->isVisible();
+}
+
 void CollapsibleGroup::setExpanded(bool expand)
 {
 	Utils::toggleClass(this, "expanded", expand);
@@ -94,5 +99,6 @@ void CollapsibleGroup::setExpanded(bool expand)
 
 	propertyList->setVisible(expand);
 	expandButton->setChecked(expand);
+	emit expandedChanged(expand);
 }
 } // namespace idian

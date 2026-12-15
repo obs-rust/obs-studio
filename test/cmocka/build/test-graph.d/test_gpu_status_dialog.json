@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_gpu_status_dialog": {
+      "sources": [
+        "frontend/tests/test_gpu_status_dialog.cpp"
+      ],
+      "requires": {
+        "all": [
+          "OS_LINUX",
+          "HAVE_QT6_WIDGETS"
+        ]
+      },
+      "cpp_standard": "17",
+      "libraries": [
+        "Qt6::Widgets"
+      ],
+      "watch_inputs": [
+        "frontend/utility/GpuStatusViewModel.hpp",
+        "frontend/utility/GpuStatusTimerPolicy.hpp"
+      ]
+    }
+  },
+  "tests": {
+    "test_gpu_status_dialog": {
+      "target": "test_gpu_status_dialog",
+      "suite": "qt",
+      "timeout_seconds": 120,
+      "qt_runtime": "Qt6::Core"
+    }
+  }
+}

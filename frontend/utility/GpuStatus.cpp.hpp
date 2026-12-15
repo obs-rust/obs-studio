@@ -21,10 +21,116 @@ static QString Localized(const QJsonValue &key, const QJsonArray &args, const QS
 		return english;
 	}
 	QString out = QString::fromUtf8(text);
-	for (const QJsonValue arg : args) {
+	for (const auto &arg : args) {
 		out = out.arg(arg.toString());
 	}
 	return out;
+}
+
+static std::optional<int> OptInt(const QJsonValue &v)
+{
+	return v.isDouble() ? std::optional<int>(v.toInt()) : std::nullopt;
+}
+
+static std::optional<uint64_t> OptU64(const QJsonValue &v)
+{
+	if (!v.isDouble()) {
+		return std::nullopt;
+	}
+	const double d = v.toDouble();
+	return d >= 0.0 ? std::optional<uint64_t>(static_cast<uint64_t>(d)) : std::nullopt;
+}
+
+static void ParseTelemetryModel(const QJsonObject &obj, Info &info)
+{
+	auto &m = info.model;
+	m.adapter = info.adapter.toStdString();
+	m.summary = info.summary.toStdString();
+	for (const QString &d : std::as_const(info.details)) {
+		m.details.push_back(d.toStdString());
+	}
+	for (const QString &c : std::as_const(info.causes)) {
+		m.causes.push_back(c.toStdString());
+	}
+	for (const QString &l : std::as_const(info.logLines)) {
+		m.logLines.push_back(l.toStdString());
+	}
+
+	m.idleDgpuAdvisory = obj["idleDgpuAdvisory"].toBool(false);
+
+	const QJsonObject caps = obj["capabilities"].toObject();
+	m.capabilities.multiGpuEnumeration = caps["multiGpuEnumeration"].toBool(false);
+	m.capabilities.wholeGpuUtilization = caps["wholeGpuUtilization"].toBool(false);
+	m.capabilities.perProcessUtilization = caps["perProcessUtilization"].toBool(false);
+	m.capabilities.topExternalProcesses = caps["topExternalProcesses"].toBool(false);
+	m.capabilities.vramUsage = caps["vramUsage"].toBool(false);
+	m.capabilities.vramBudget = caps["vramBudget"].toBool(false);
+	m.capabilities.idleDgpuDetection = caps["idleDgpuDetection"].toBool(false);
+	m.capabilities.gpuPassTimers = caps["gpuPassTimers"].toBool(false);
+	m.capabilities.crossAdapterTransfer = caps["crossAdapterTransfer"].toBool(false);
+	if (caps["scope"].isString()) {
+		m.capabilities.scope = caps["scope"].toString().toStdString();
+	}
+
+	const QJsonObject engCaps = caps["engineBreakdown"].toObject();
+	m.capabilities.engines.render3d = engCaps["render3d"].toBool(false);
+	m.capabilities.engines.compute = engCaps["compute"].toBool(false);
+	m.capabilities.engines.videoEncode = engCaps["videoEncode"].toBool(false);
+	m.capabilities.engines.videoDecode = engCaps["videoDecode"].toBool(false);
+	m.capabilities.engines.videoUnified = engCaps["videoUnified"].toBool(false);
+	m.capabilities.engines.copy = engCaps["copy"].toBool(false);
+	m.capabilities.engines.tiler = engCaps["tiler"].toBool(false);
+
+	const QJsonArray gpusArr = obj["gpus"].toArray();
+	for (const auto &value : gpusArr) {
+		const QJsonObject g = value.toObject();
+		GpuStatusViewModel::AdapterSnapshot snap;
+		snap.index = g["index"].toInt(0);
+		snap.id = g["id"].toString().toStdString();
+		snap.name = g["name"].toString().toStdString();
+		snap.vendor = g["vendor"].toString().toStdString();
+		snap.role = g["role"].toString().toStdString();
+		const QJsonObject roles = g["roles"].toObject();
+		snap.roles.capture = roles["capture"].toBool(false);
+		snap.roles.composite = roles["composite"].toBool(false);
+		snap.roles.encode = roles["encode"].toBool(false);
+		snap.utilization = OptInt(g["utilization"]);
+		snap.obsUtilization = OptInt(g["obsUtilization"]);
+
+		const QJsonObject eng = g["engines"].toObject();
+		snap.engines.render3d = OptInt(eng["render3d"]);
+		snap.engines.compute = OptInt(eng["compute"]);
+		snap.engines.videoEncode = OptInt(eng["videoEncode"]);
+		snap.engines.videoDecode = OptInt(eng["videoDecode"]);
+		snap.engines.videoUnified = OptInt(eng["videoUnified"]);
+		snap.engines.copy = OptInt(eng["copy"]);
+		snap.engines.tiler = OptInt(eng["tiler"]);
+
+		if (g["vram"].isObject()) {
+			const QJsonObject v = g["vram"].toObject();
+			GpuStatusViewModel::VramMetrics vm;
+			vm.usedBytes = OptU64(v["usedBytes"]);
+			vm.totalBytes = OptU64(v["totalBytes"]);
+			vm.obsUsedBytes = OptU64(v["obsUsedBytes"]);
+			vm.obsBudgetBytes = OptU64(v["obsBudgetBytes"]);
+			snap.vram = vm;
+		}
+
+		const QJsonArray topProcs = g["topProcesses"].toArray();
+		for (const auto &pv : topProcs) {
+			const QJsonObject p = pv.toObject();
+			GpuStatusViewModel::ProcessUsage pu;
+			pu.pid = static_cast<uint32_t>(std::max(0, p["pid"].toInt(0)));
+			pu.name = p["name"].toString().toStdString();
+			pu.percent = OptInt(p["percent"]);
+			pu.vramBytes = OptU64(p["vramBytes"]);
+			pu.isSelf = p["isSelf"].toBool(false);
+			snap.topProcesses.push_back(std::move(pu));
+		}
+
+		snap.backendTag = g["backendTag"].toString().toStdString();
+		m.gpus.push_back(std::move(snap));
+	}
 }
 
 static Info Parse(int state, const char *json)
@@ -38,7 +144,8 @@ static Info Parse(int state, const char *json)
 	info.summary = Localized(obj["summaryKey"], obj["summaryArgs"].toArray(), obj["summary"].toString());
 	QJsonObject readout = obj["readout"].toObject();
 	info.label = Localized(readout["key"], readout["args"].toArray(), readout["text"].toString());
-	for (const QJsonValue value : readout["details"].toArray()) {
+	const QJsonArray detailsArr = readout["details"].toArray();
+	for (const auto &value : detailsArr) {
 		QJsonObject detail = value.toObject();
 		info.details << Localized(detail["key"], detail["args"].toArray(), detail["text"].toString());
 	}
@@ -47,10 +154,12 @@ static Info Parse(int state, const char *json)
 	for (qsizetype i = 0; i < causes.size(); i++) {
 		info.causes << Localized(causeKeys.at(i), {}, causes.at(i).toString());
 	}
-	for (const QJsonValue line : obj["logLines"].toArray()) {
+	const QJsonArray logLinesArr = obj["logLines"].toArray();
+	for (const auto &line : logLinesArr) {
 		info.logLines << line.toString();
 	}
-	for (const QJsonValue value : obj["detectedGpus"].toArray()) {
+	const QJsonArray detectedGpusArr = obj["detectedGpus"].toArray();
+	for (const auto &value : detectedGpusArr) {
 		QJsonObject gpu = value.toObject();
 		QString name = gpu["name"].toString();
 		if (name.isEmpty()) {
@@ -61,9 +170,51 @@ static Info Parse(int state, const char *json)
 		}
 		info.gpus << name;
 	}
+	ParseTelemetryModel(obj, info);
 	return info;
 }
 #endif
+
+GpuStatusViewModel::Strings LocalizedStrings()
+{
+	GpuStatusViewModel::Strings s;
+	const auto tr = [](const char *key, const std::string &fallback) -> std::string {
+		const char *text = nullptr;
+		if (App() && App()->TranslateString(key, &text) && text && *text) {
+			return std::string(text);
+		}
+		return fallback;
+	};
+	s.badgeObs = tr("Basic.StatusBar.GpuInspector.Badge.Obs", s.badgeObs);
+	s.badgeObsActive = tr("Basic.StatusBar.GpuInspector.Badge.ObsActive", s.badgeObsActive);
+	s.badgeCapture = tr("Basic.StatusBar.GpuInspector.Badge.Capture", s.badgeCapture);
+	s.badgeComposite = tr("Basic.StatusBar.GpuInspector.Badge.Composite", s.badgeComposite);
+	s.badgeEncode = tr("Basic.StatusBar.GpuInspector.Badge.Encode", s.badgeEncode);
+	s.roleIntegrated = tr("Basic.StatusBar.GpuInspector.Role.Integrated", s.roleIntegrated);
+	s.roleDiscrete = tr("Basic.StatusBar.GpuInspector.Role.Discrete", s.roleDiscrete);
+	s.engine3d = tr("Basic.StatusBar.GpuInspector.Engine.3D", s.engine3d);
+	s.engineRenderer = tr("Basic.StatusBar.GpuInspector.Engine.Renderer", s.engineRenderer);
+	s.engineTiler = tr("Basic.StatusBar.GpuInspector.Engine.Tiler", s.engineTiler);
+	s.engineCompute = tr("Basic.StatusBar.GpuInspector.Engine.Compute", s.engineCompute);
+	s.engineVideoEncode = tr("Basic.StatusBar.GpuInspector.Engine.VideoEncode", s.engineVideoEncode);
+	s.engineVideoDecode = tr("Basic.StatusBar.GpuInspector.Engine.VideoDecode", s.engineVideoDecode);
+	s.engineVideoUnified = tr("Basic.StatusBar.GpuInspector.Engine.VideoUnified", s.engineVideoUnified);
+	s.engineCopy = tr("Basic.StatusBar.GpuInspector.Engine.Copy", s.engineCopy);
+	s.scopeSameUser = tr("Basic.StatusBar.GpuInspector.Scope.SameUser", s.scopeSameUser);
+	s.scopeSandboxed = tr("Basic.StatusBar.GpuInspector.Scope.Sandboxed", s.scopeSandboxed);
+	s.scopeExcludesMediaEngine =
+		tr("Basic.StatusBar.GpuInspector.Scope.ExcludesMediaEngine", s.scopeExcludesMediaEngine);
+	s.scopeUnavailable = tr("Basic.StatusBar.GpuInspector.Scope.Unavailable", s.scopeUnavailable);
+	s.idleDgpuTooltip = tr("Basic.StatusBar.GpuInspector.IdleDgpu.Tooltip", s.idleDgpuTooltip);
+	s.vramBudgetHigh = tr("Basic.StatusBar.GpuInspector.Vram.BudgetHigh", s.vramBudgetHigh);
+	s.tooltipFooter = tr("Basic.StatusBar.GpuInspector.Tooltip.Footer", s.tooltipFooter);
+	s.totalPrefix = tr("Basic.StatusBar.GpuInspector.Label.Total", s.totalPrefix);
+	s.wholeGpuPrefix = tr("Basic.StatusBar.GpuInspector.Label.WholeGpu", s.wholeGpuPrefix);
+	s.obsPrefix = tr("Basic.StatusBar.GpuInspector.Label.Obs", s.obsPrefix);
+	s.otherPrefix = tr("Basic.StatusBar.GpuInspector.Label.Other", s.otherPrefix);
+	s.vramPrefix = tr("Basic.StatusBar.GpuInspector.Label.Vram", s.vramPrefix);
+	return s;
+}
 
 #ifdef OBS_GPU_STATUS
 typedef const unsigned char *(*GlGetStringFn)(unsigned int);
@@ -214,7 +365,8 @@ Info Query()
 
 	// The sampling thread's log lines (#1022), logged once by whoever asks first.
 	if (char *log = obs_gpu_status_take_log()) {
-		for (const QString &line : QString::fromUtf8(log).split('\n', Qt::SkipEmptyParts)) {
+		const QStringList lines = QString::fromUtf8(log).split('\n', Qt::SkipEmptyParts);
+		for (const QString &line : lines) {
 			blog(LOG_WARNING, "%s", line.toUtf8().constData());
 		}
 		obs_gpu_status_free(log);
@@ -260,10 +412,10 @@ void Init()
 	const char *color = info.state == State::Yellow ? "YELLOW" : "RED";
 	blog(LOG_WARNING, "==== GPU acceleration: %s ====", color);
 	blog(LOG_WARNING, "%s", info.summary.toUtf8().constData());
-	for (const QString &gpu : info.gpus) {
+	for (const QString &gpu : std::as_const(info.gpus)) {
 		blog(LOG_WARNING, "  detected GPU: %s", gpu.toUtf8().constData());
 	}
-	for (const QString &cause : info.causes) {
+	for (const QString &cause : std::as_const(info.causes)) {
 		blog(LOG_WARNING, "  possible cause: %s", cause.toUtf8().constData());
 	}
 #endif

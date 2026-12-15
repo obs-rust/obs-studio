@@ -7,8 +7,9 @@ use std::ffi::{CStr, CString, c_char, c_int};
 use std::sync::{Mutex, Once};
 use std::time::{Duration, Instant};
 
+use crate::backend::TelemetryFrame;
 use crate::report::Report;
-use crate::usage::{Sampler, UsageSample};
+use crate::usage::{Sampler, Source, UsageSample};
 use crate::{FrameWindow, LogCapture, RenderAdapter, RenderHint};
 
 /// The graphics log lines [`obs_gpu_status_log_line`] kept.
@@ -85,21 +86,33 @@ pub unsafe extern "C" fn obs_gpu_status_report(
                 .into_owned(),
         )
     };
+    if let Some(ref name) = adapter {
+        let mut hint = USAGE_HINT.lock().unwrap_or_else(|e| e.into_inner());
+        if hint.renderer_name.as_deref() != Some(name.as_str()) {
+            hint.renderer_name = Some(name.clone());
+            hint.generation += 1;
+        }
+    }
     let frames = FRAMES
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .stats(interval_ns);
     let devices = DEVICES.get(crate::platform::system_devices);
     let log_lines = LOG.lock().unwrap_or_else(|e| e.into_inner()).lines();
-    let published = *USAGE.lock().unwrap_or_else(|e| e.into_inner());
-    let (usage, stale) = published.map_or((None, false), |p| {
-        let usage = crate::usage::current(p.sample, p.taken, p.interval, Instant::now());
-        (usage, p.sample.is_some() && usage.is_none())
-    });
+    let published = USAGE.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let (usage, stale, telemetry) = match published {
+        Some(p) => {
+            let usage = crate::usage::current(p.sample, p.taken, p.interval, Instant::now());
+            let stale = p.sample.is_some() && usage.is_none();
+            (usage, stale, Some(p.telemetry))
+        }
+        None => (None, false, None),
+    };
     let report = Report::new(adapter.as_deref(), devices, frames)
         .with_log_lines(log_lines)
         .with_usage(usage)
-        .with_usage_stale(stale);
+        .with_usage_stale(stale)
+        .with_telemetry(telemetry);
     if !state.is_null() {
         // SAFETY: the caller passes a writable int.
         unsafe { *state = report.state as c_int };
@@ -126,20 +139,24 @@ pub unsafe extern "C" fn obs_gpu_status_free(json: *mut c_char) {
 struct UsageHint {
     render_node: Option<String>,
     adapter_index: Option<u32>,
+    renderer_name: Option<String>,
     generation: u64,
 }
 
 static USAGE_HINT: Mutex<UsageHint> = Mutex::new(UsageHint {
     render_node: None,
     adapter_index: None,
+    renderer_name: None,
     generation: 0,
 });
 
-/// The sampling thread's last reading (`None` without a source), when it
-/// was taken, and the pause before the next one (#1022).
-#[derive(Clone, Copy)]
+/// The sampling thread's last reading (`None` without a source), multi-GPU
+/// telemetry frame (#6901), when it was taken, and the pause before the next
+/// one (#1022).
+#[derive(Clone)]
 struct Published {
     sample: Option<UsageSample>,
+    telemetry: TelemetryFrame,
     taken: Instant,
     interval: Duration,
 }
@@ -195,6 +212,7 @@ pub unsafe extern "C" fn obs_gpu_status_usage_start(
 /// The sampling thread: resolve the render adapter when the hint changes,
 /// then sample, pausing [`crate::usage::next_interval`] after each sample.
 fn sample_usage() {
+    let mut telemetry = crate::platform::telemetry_backend();
     let mut sampler = Sampler::new(crate::platform::usage_sources());
     let mut generation = 0;
     let mut adapter = RenderAdapter::Unknown;
@@ -203,18 +221,29 @@ fn sample_usage() {
             let hint = USAGE_HINT.lock().unwrap_or_else(|e| e.into_inner());
             (hint.generation != generation).then(|| {
                 generation = hint.generation;
-                (hint.render_node.clone(), hint.adapter_index)
+                (
+                    hint.render_node.clone(),
+                    hint.adapter_index,
+                    hint.renderer_name.clone(),
+                )
             })
         };
-        if let Some((render_node, adapter_index)) = changed {
-            adapter = crate::platform::render_adapter(RenderHint {
+        if let Some((render_node, adapter_index, renderer_name)) = changed {
+            adapter = telemetry.resolve_active_adapter(RenderHint {
                 render_node: render_node.as_deref(),
                 adapter_index,
-                renderer_name: None,
+                renderer_name: renderer_name.as_deref(),
             });
         }
         let start = Instant::now();
-        let sample = sampler.sample(&adapter);
+        let frame = telemetry.sample(&adapter);
+        let sample = frame
+            .active_percent()
+            .map(|percent| UsageSample {
+                percent,
+                source: source_from_tag(frame.active_gpu().map_or("", |g| g.backend_tag.as_str())),
+            })
+            .or_else(|| sampler.sample(&adapter));
         let interval = crate::usage::next_interval(start.elapsed());
         let demotions = sampler.take_demotions();
         if !demotions.is_empty() {
@@ -223,10 +252,20 @@ fn sample_usage() {
         }
         *USAGE.lock().unwrap_or_else(|e| e.into_inner()) = Some(Published {
             sample,
+            telemetry: frame,
             taken: Instant::now(),
             interval,
         });
         std::thread::sleep(interval);
+    }
+}
+
+fn source_from_tag(tag: &str) -> Source {
+    match tag {
+        "nvml" => Source::Nvml,
+        "amdgpu" => Source::Amdgpu,
+        "iokit" => Source::Iokit,
+        _ => Source::Pdh,
     }
 }
 
