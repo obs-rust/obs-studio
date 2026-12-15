@@ -1,17 +1,17 @@
 {
   "app": {
     "by_dir": {
-      "frontend": 85497,
-      "libobs": 128720,
-      "plugins": 159566,
-      "shared": 16083
+      "frontend": 86819,
+      "libobs": 130466,
+      "plugins": 161008,
+      "shared": 16155
     },
-    "percent": 21.25,
-    "ported_lines": 82842,
-    "total_lines": 389866
+    "percent": 21.21,
+    "ported_lines": 83675,
+    "total_lines": 394448
   },
-  "commit": "2d5051c0",
-  "date": "2026-12-14",
+  "commit": "25602e18",
+  "date": "2026-12-15",
   "excluded": [
     "rust/obs-c-oracle/legacy/ (Tier 3 oracle copy of the original C)",
     "test/ and any tests/ or test/ directory (tests, not product code)",
@@ -29,9 +29,9 @@
     "all": {
       "areas": {
         "core": {
-          "percent": 55.75,
-          "ported_lines": 51782,
-          "total_lines": 92876
+          "percent": 55.59,
+          "ported_lines": 52437,
+          "total_lines": 94325
         },
         "graphics": {
           "percent": 77.65,
@@ -39,29 +39,29 @@
           "total_lines": 16341
         },
         "media-io": {
-          "percent": 83.37,
+          "percent": 78.35,
           "ported_lines": 2892,
-          "total_lines": 3469
+          "total_lines": 3691
         },
         "util": {
-          "percent": 96.54,
-          "ported_lines": 15479,
-          "total_lines": 16034
+          "percent": 97.19,
+          "ported_lines": 15657,
+          "total_lines": 16109
         }
       },
-      "files": 1466,
-      "hybrid_lines": 45878,
-      "percent": 64.36,
-      "ported_lines": 82842,
-      "total_lines": 128720
+      "files": 1489,
+      "hybrid_lines": 46791,
+      "percent": 64.14,
+      "ported_lines": 83675,
+      "total_lines": 130466
     },
     "hosts": {
       "linux": {
         "areas": {
           "core": {
-            "percent": 57.62,
-            "ported_lines": 50429,
-            "total_lines": 87517
+            "percent": 57.42,
+            "ported_lines": 51084,
+            "total_lines": 88966
           },
           "graphics": {
             "percent": 78.2,
@@ -69,19 +69,19 @@
             "total_lines": 16131
           },
           "media-io": {
-            "percent": 83.37,
+            "percent": 78.35,
             "ported_lines": 2892,
-            "total_lines": 3469
+            "total_lines": 3691
           },
           "util": {
             "percent": 100.0,
-            "ported_lines": 12674,
-            "total_lines": 12674
+            "ported_lines": 12699,
+            "total_lines": 12699
           }
         },
-        "files": 1431,
-        "hybrid_lines": 41181,
-        "percent": 65.62,
+        "files": 1452,
+        "hybrid_lines": 42197,
+        "percent": 65.27,
         "ported_files": [
           "audio-monitoring/monitoring-mix-engine-reference.c.h",
           "audio-monitoring/monitoring-mix-period.c.h",
@@ -489,6 +489,8 @@
           "obs-output-can-pause.c.h",
           "obs-output-caption-queue.c.h",
           "obs-output-caption-text.c.h",
+          "obs-output-caption-text2-support.c.h",
+          "obs-output-caption-text2.c.h",
           "obs-output-caption.c.h",
           "obs-output-congestion.c.h",
           "obs-output-connect-time.c.h",
@@ -508,6 +510,9 @@
           "obs-output-encoder-setters-support.c.h",
           "obs-output-end-data-capture-entry.c.h",
           "obs-output-end-data-capture-support.c.h",
+          "obs-output-end-data-capture-threads-entry.c.h",
+          "obs-output-end-data-capture-threads-support.c.h",
+          "obs-output-end-data-capture-threads.c.h",
           "obs-output-end-data-capture.c.h",
           "obs-output-enum-types-with-protocol.c.h",
           "obs-output-flags.c.h",
@@ -519,6 +524,9 @@
           "obs-output-get-video-conversion-support.c.h",
           "obs-output-get-video-conversion.c.h",
           "obs-output-handler-getters.c.h",
+          "obs-output-hook-data-capture-entry.c.h",
+          "obs-output-hook-data-capture-support.c.h",
+          "obs-output-hook-data-capture.c.h",
           "obs-output-identity-getters.c.h",
           "obs-output-info-lookup.c.h",
           "obs-output-initialize-encoders-support.c.h",
@@ -560,6 +568,9 @@
           "obs-output-raw-video-callback-entry.c.h",
           "obs-output-raw-video-callback-support.c.h",
           "obs-output-raw-video-callback.c.h",
+          "obs-output-reconnect-attempt-entry.c.h",
+          "obs-output-reconnect-attempt-support.c.h",
+          "obs-output-reconnect-attempt.c.h",
           "obs-output-reconnect-callback.c.h",
           "obs-output-reconnect-settings.c.h",
           "obs-output-reconnect.c.h",
@@ -589,6 +600,8 @@
           "obs-output-slots.c.h",
           "obs-output-start-entry-support.c.h",
           "obs-output-start-entry.c.h",
+          "obs-output-start-stop-encoders-entry.c.h",
+          "obs-output-start-stop-encoders.c.h",
           "obs-output-start-stop-raw-audio-entry.c.h",
           "obs-output-start-stop-raw-audio-support.c.h",
           "obs-output-start-stop-raw-audio.c.h",
@@ -597,6 +610,9 @@
           "obs-output-starting-queries.c.h",
           "obs-output-stop-entry-support.c.h",
           "obs-output-stop-entry.c.h",
+          "obs-output-stop-signal-entry.c.h",
+          "obs-output-stop-signal-support.c.h",
+          "obs-output-stop-signal.c.h",
           "obs-output-stop-stats.c.h",
           "obs-output-stop.c.h",
           "obs-output-strong-ref.c.h",
@@ -981,15 +997,15 @@
           "util/threading-posix.c.h",
           "util/utf8.c.h"
         ],
-        "ported_lines": 78610,
-        "total_lines": 119791
+        "ported_lines": 79290,
+        "total_lines": 121487
       },
       "macos": {
         "areas": {
           "core": {
-            "percent": 57.02,
-            "ported_lines": 46409,
-            "total_lines": 81384
+            "percent": 56.82,
+            "ported_lines": 47064,
+            "total_lines": 82833
           },
           "graphics": {
             "percent": 78.2,
@@ -997,19 +1013,19 @@
             "total_lines": 16131
           },
           "media-io": {
-            "percent": 83.37,
+            "percent": 78.35,
             "ported_lines": 2892,
-            "total_lines": 3469
+            "total_lines": 3691
           },
           "util": {
             "percent": 100.0,
-            "ported_lines": 12617,
-            "total_lines": 12617
+            "ported_lines": 12642,
+            "total_lines": 12642
           }
         },
-        "files": 1408,
-        "hybrid_lines": 39068,
-        "percent": 65.61,
+        "files": 1429,
+        "hybrid_lines": 40084,
+        "percent": 65.23,
         "ported_files": [
           "audio-monitoring/monitoring-mix-engine-reference.c.h",
           "audio-monitoring/monitoring-mix-period.c.h",
@@ -1401,6 +1417,8 @@
           "obs-output-can-pause.c.h",
           "obs-output-caption-queue.c.h",
           "obs-output-caption-text.c.h",
+          "obs-output-caption-text2-support.c.h",
+          "obs-output-caption-text2.c.h",
           "obs-output-caption.c.h",
           "obs-output-congestion.c.h",
           "obs-output-connect-time.c.h",
@@ -1420,6 +1438,9 @@
           "obs-output-encoder-setters-support.c.h",
           "obs-output-end-data-capture-entry.c.h",
           "obs-output-end-data-capture-support.c.h",
+          "obs-output-end-data-capture-threads-entry.c.h",
+          "obs-output-end-data-capture-threads-support.c.h",
+          "obs-output-end-data-capture-threads.c.h",
           "obs-output-end-data-capture.c.h",
           "obs-output-enum-types-with-protocol.c.h",
           "obs-output-flags.c.h",
@@ -1431,6 +1452,9 @@
           "obs-output-get-video-conversion-support.c.h",
           "obs-output-get-video-conversion.c.h",
           "obs-output-handler-getters.c.h",
+          "obs-output-hook-data-capture-entry.c.h",
+          "obs-output-hook-data-capture-support.c.h",
+          "obs-output-hook-data-capture.c.h",
           "obs-output-identity-getters.c.h",
           "obs-output-info-lookup.c.h",
           "obs-output-initialize-encoders-support.c.h",
@@ -1472,6 +1496,9 @@
           "obs-output-raw-video-callback-entry.c.h",
           "obs-output-raw-video-callback-support.c.h",
           "obs-output-raw-video-callback.c.h",
+          "obs-output-reconnect-attempt-entry.c.h",
+          "obs-output-reconnect-attempt-support.c.h",
+          "obs-output-reconnect-attempt.c.h",
           "obs-output-reconnect-callback.c.h",
           "obs-output-reconnect-settings.c.h",
           "obs-output-reconnect.c.h",
@@ -1501,6 +1528,8 @@
           "obs-output-slots.c.h",
           "obs-output-start-entry-support.c.h",
           "obs-output-start-entry.c.h",
+          "obs-output-start-stop-encoders-entry.c.h",
+          "obs-output-start-stop-encoders.c.h",
           "obs-output-start-stop-raw-audio-entry.c.h",
           "obs-output-start-stop-raw-audio-support.c.h",
           "obs-output-start-stop-raw-audio.c.h",
@@ -1509,6 +1538,9 @@
           "obs-output-starting-queries.c.h",
           "obs-output-stop-entry-support.c.h",
           "obs-output-stop-entry.c.h",
+          "obs-output-stop-signal-entry.c.h",
+          "obs-output-stop-signal-support.c.h",
+          "obs-output-stop-signal.c.h",
           "obs-output-stop-stats.c.h",
           "obs-output-stop.c.h",
           "obs-output-strong-ref.c.h",
@@ -1891,15 +1923,15 @@
           "util/threading-posix.c.h",
           "util/utf8.c.h"
         ],
-        "ported_lines": 74533,
-        "total_lines": 113601
+        "ported_lines": 75213,
+        "total_lines": 115297
       },
       "windows": {
         "areas": {
           "core": {
-            "percent": 57.21,
-            "ported_lines": 47350,
-            "total_lines": 82771
+            "percent": 57.0,
+            "ported_lines": 48005,
+            "total_lines": 84220
           },
           "graphics": {
             "percent": 77.72,
@@ -1907,19 +1939,19 @@
             "total_lines": 16326
           },
           "media-io": {
-            "percent": 83.37,
+            "percent": 78.35,
             "ported_lines": 2892,
-            "total_lines": 3469
+            "total_lines": 3691
           },
           "util": {
-            "percent": 95.84,
-            "ported_lines": 12773,
-            "total_lines": 13328
+            "percent": 96.63,
+            "ported_lines": 12951,
+            "total_lines": 13403
           }
         },
-        "files": 1419,
-        "hybrid_lines": 40190,
-        "percent": 65.32,
+        "files": 1442,
+        "hybrid_lines": 41103,
+        "percent": 65.06,
         "ported_files": [
           "audio-monitoring/monitor-delay.c.h",
           "audio-monitoring/monitor-speaker-layout.c.h",
@@ -2313,6 +2345,8 @@
           "obs-output-can-pause.c.h",
           "obs-output-caption-queue.c.h",
           "obs-output-caption-text.c.h",
+          "obs-output-caption-text2-support.c.h",
+          "obs-output-caption-text2.c.h",
           "obs-output-caption.c.h",
           "obs-output-congestion.c.h",
           "obs-output-connect-time.c.h",
@@ -2332,6 +2366,9 @@
           "obs-output-encoder-setters-support.c.h",
           "obs-output-end-data-capture-entry.c.h",
           "obs-output-end-data-capture-support.c.h",
+          "obs-output-end-data-capture-threads-entry.c.h",
+          "obs-output-end-data-capture-threads-support.c.h",
+          "obs-output-end-data-capture-threads.c.h",
           "obs-output-end-data-capture.c.h",
           "obs-output-enum-types-with-protocol.c.h",
           "obs-output-flags.c.h",
@@ -2343,6 +2380,9 @@
           "obs-output-get-video-conversion-support.c.h",
           "obs-output-get-video-conversion.c.h",
           "obs-output-handler-getters.c.h",
+          "obs-output-hook-data-capture-entry.c.h",
+          "obs-output-hook-data-capture-support.c.h",
+          "obs-output-hook-data-capture.c.h",
           "obs-output-identity-getters.c.h",
           "obs-output-info-lookup.c.h",
           "obs-output-initialize-encoders-support.c.h",
@@ -2384,6 +2424,9 @@
           "obs-output-raw-video-callback-entry.c.h",
           "obs-output-raw-video-callback-support.c.h",
           "obs-output-raw-video-callback.c.h",
+          "obs-output-reconnect-attempt-entry.c.h",
+          "obs-output-reconnect-attempt-support.c.h",
+          "obs-output-reconnect-attempt.c.h",
           "obs-output-reconnect-callback.c.h",
           "obs-output-reconnect-settings.c.h",
           "obs-output-reconnect.c.h",
@@ -2413,6 +2456,8 @@
           "obs-output-slots.c.h",
           "obs-output-start-entry-support.c.h",
           "obs-output-start-entry.c.h",
+          "obs-output-start-stop-encoders-entry.c.h",
+          "obs-output-start-stop-encoders.c.h",
           "obs-output-start-stop-raw-audio-entry.c.h",
           "obs-output-start-stop-raw-audio-support.c.h",
           "obs-output-start-stop-raw-audio.c.h",
@@ -2421,6 +2466,9 @@
           "obs-output-starting-queries.c.h",
           "obs-output-stop-entry-support.c.h",
           "obs-output-stop-entry.c.h",
+          "obs-output-stop-signal-entry.c.h",
+          "obs-output-stop-signal-support.c.h",
+          "obs-output-stop-signal.c.h",
           "obs-output-stop-stats.c.h",
           "obs-output-stop.c.h",
           "obs-output-strong-ref.c.h",
@@ -2806,14 +2854,15 @@
           "util/threading-windows.c.h",
           "util/utf8-host-windows.c.h",
           "util/utf8.c.h",
+          "util/windows/window-helpers-metadata.c.h",
           "util/windows/window-match.c.h"
         ],
-        "ported_lines": 75704,
-        "total_lines": 115894
+        "ported_lines": 76537,
+        "total_lines": 117640
       }
     }
   },
   "rust": {
-    "lines": 324823
+    "lines": 333229
   }
 }
