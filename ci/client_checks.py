@@ -34,6 +34,25 @@ def git(root: Path, *args: str) -> str:
     return subprocess.run(["git", *args], cwd=root, text=True, capture_output=True, check=True).stdout
 
 
+def git_bytes(root: Path, *args: str) -> bytes:
+    return subprocess.run(["git", *args], cwd=root, capture_output=True, check=True).stdout
+
+
+def _parse_clean_index(stage_raw: bytes) -> tuple[str, ...]:
+    """Extract tracked paths from `git ls-files --stage -v -z` and reject hidden/unmerged entries."""
+    tracked: list[str] = []
+    for entry in stage_raw.split(b"\0"):
+        if not entry:
+            continue
+        meta, sep, path = entry.partition(b"\t")
+        # Require a normal cached entry (H) at stage 0: `h` (assume-unchanged)
+        # or `S` (skip-worktree) can hide dirty worktree edits from `git status`.
+        if not sep or not meta.startswith(b"H ") or not meta.endswith(b" 0"):
+            raise ValueError("client checks require a clean committed tree")
+        tracked.append(os.fsdecode(path))
+    return tuple(tracked)
+
+
 @dataclass(frozen=True)
 class Inputs:
     base: str
@@ -47,21 +66,31 @@ class Inputs:
     def read(cls, root: Path, base: str) -> Inputs:
         if not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", base):
             raise ValueError("--base must be an immutable full commit SHA")
-        git(root, "cat-file", "-e", f"{base}^{{commit}}")
-        if git(root, "status", "--porcelain", "--untracked-files=normal").strip():
+        revs = git(root, "rev-parse", f"{base}^{{commit}}", "HEAD", "HEAD^{tree}").splitlines()
+        if len(revs) != 3:
+            raise ValueError("unable to resolve immutable base, HEAD, and tree")
+        _, head, tree = revs
+        if git_bytes(
+            root,
+            "-c",
+            "core.trustctime=true",
+            "status",
+            "--porcelain=v1",
+            "-z",
+            "--untracked-files=all",
+            "--ignore-submodules=none",
+        ):
             raise ValueError("client checks require a clean committed tree")
-        head = git(root, "rev-parse", "HEAD").strip()
-        tracked = tuple(filter(None, git(root, "ls-files", "-z").split("\0")))
+        stage_raw = git_bytes(root, "ls-files", "--stage", "-v", "-z")
+        tracked = _parse_clean_index(stage_raw)
         changed = tuple(filter(None, git(root, "diff", "--no-ext-diff", "--no-renames", "--name-only", "-z", base, head).split("\0")))
+        # Git's HEAD^{tree} + clean index stage table cryptographically binds
+        # every tracked file's exact path, mode, blob hash, and submodule commit
+        # without re-reading every tracked file from disk twice.
         digest = hashlib.sha256()
-        for name in tracked:
-            path = root / name
-            digest.update(os.fsencode(name) + b"\0")
-            # Submodule commits are bound by the tree; do not traverse their files.
-            if path.is_file():
-                digest.update(path.read_bytes())
-            digest.update(b"\0")
-        return cls(base, head, git(root, "rev-parse", "HEAD^{tree}").strip(), changed, tracked, digest.hexdigest())
+        digest.update(tree.encode("ascii") + b"\0")
+        digest.update(stage_raw)
+        return cls(base, head, tree, changed, tracked, digest.hexdigest())
 
 
 def command(args: list[str], *, env: dict[str, str] | None = None) -> None:

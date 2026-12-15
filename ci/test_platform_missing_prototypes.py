@@ -22,6 +22,7 @@ nor declared in a tracked header.
 
 from __future__ import annotations
 
+import os
 import re
 import unittest
 from pathlib import Path
@@ -39,19 +40,22 @@ NOT_A_NAME = {"if", "for", "while", "switch", "return", "sizeof", "do", "else"}
 
 def tracked_headers() -> list[Path]:
     """Every header a translation unit may see a prototype in."""
-    return [
-        path
-        for path in ROOT.rglob("*")
-        if path.suffix in {".h", ".hpp"}
-        and not path.name.endswith(".c.h")
-        and ".git" not in path.parts
-        and "target" not in path.parts
-    ]
+    headers: list[Path] = []
+    for dirpath, dirnames, filenames in os.walk(ROOT):
+        dirnames[:] = sorted(
+            (d for d in dirnames if d not in {".git", "target"}),
+            key=lambda d: (0 if d in {"libobs-opengl", "libobs"} else 1, d),
+        )
+        base = Path(dirpath)
+        for name in sorted(filenames):
+            if (name.endswith(".h") or name.endswith(".hpp")) and not name.endswith(".c.h"):
+                headers.append(base / name)
+    return headers
 
 
 def has_prototype(name: str, headers: dict[Path, str]) -> bool:
     pattern = re.compile(rf"\b{re.escape(name)}\s*\([^;]{{0,400}}?\)\s*;", re.S)
-    return any(pattern.search(text) for text in headers.values())
+    return any(name in text and pattern.search(text) for text in headers.values())
 
 
 def offending_definitions(headers: dict[Path, str]) -> list[str]:
