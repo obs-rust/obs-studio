@@ -53,4 +53,6 @@ pub mod utf8;
 #[cfg(windows)]
 #[path = "utf8_windows.rs"]
 pub mod utf8;
+#[cfg(windows)]
+pub mod window_helpers_metadata;
 pub mod window_match;

@@ -1,0 +1,6 @@
+ms_build_window_strings
+ms_get_uwp_actual_window
+ms_get_window_class
+ms_get_window_exe
+ms_get_window_title
+ms_is_uwp_window
