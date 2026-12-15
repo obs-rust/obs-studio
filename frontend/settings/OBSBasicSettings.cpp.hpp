@@ -5358,55 +5358,60 @@ void OBSBasicSettings::UpdateAdvOutStreamDelayEstimate()
 	ui->streamDelayInfo->setText(msg);
 }
 
+static const char *AdvOutTrackBitrateKey(int trackIndex)
+{
+	switch (trackIndex) {
+	case 2:
+		return "Track2Bitrate";
+	case 3:
+		return "Track3Bitrate";
+	case 4:
+		return "Track4Bitrate";
+	case 5:
+		return "Track5Bitrate";
+	case 6:
+		return "Track6Bitrate";
+	default:
+		return "Track1Bitrate";
+	}
+}
+
+static int SavedAdvOutStreamDelayBitrate(config_t *config, const OBSProfile &profile)
+{
+	const int trackIndex = static_cast<int>(config_get_int(config, "AdvOut", "TrackIndex"));
+	const int aBitrate = static_cast<int>(config_get_uint(config, "AdvOut", AdvOutTrackBitrateKey(trackIndex)));
+
+	int vBitrate = 0;
+	const std::filesystem::path jsonFilePath = profile.path / std::filesystem::u8path("streamEncoder.json");
+	if (!jsonFilePath.empty()) {
+		OBSDataAutoRelease saved = obs_data_create_from_json_file_safe(jsonFilePath.u8string().c_str(), "bak");
+		if (saved) {
+			vBitrate = static_cast<int>(obs_data_get_int(saved, "bitrate"));
+		}
+	}
+
+	return vBitrate + aBitrate;
+}
+
+static int SavedStreamDelayBitrate(config_t *config, const OBSProfile &profile, bool simpleOutput)
+{
+	if (simpleOutput) {
+		const int vBitrate = static_cast<int>(config_get_uint(config, "SimpleOutput", "VBitrate"));
+		const int aBitrate = static_cast<int>(config_get_uint(config, "SimpleOutput", "ABitrate"));
+		return vBitrate + aBitrate;
+	}
+
+	return SavedAdvOutStreamDelayBitrate(config, profile);
+}
+
 void OBSBasicSettings::UpdateStreamDelayEstimate()
 {
 	if (!tabInitState.IsInitialized(SettingsTabPolicy::Tab::Output)) {
 		if (tabInitState.IsInitialized(SettingsTabPolicy::Tab::Advanced)) {
-			int seconds = ui->streamDelaySec->value();
-			int vBitrate = 0;
-			int aBitrate = 0;
-			if (CurrentIsSimpleOutputMode()) {
-				vBitrate =
-					static_cast<int>(config_get_uint(main->Config(), "SimpleOutput", "VBitrate"));
-				aBitrate =
-					static_cast<int>(config_get_uint(main->Config(), "SimpleOutput", "ABitrate"));
-			} else {
-				const int trackIndex =
-					static_cast<int>(config_get_int(main->Config(), "AdvOut", "TrackIndex"));
-				const char *trackKey = "Track1Bitrate";
-				switch (trackIndex) {
-				case 2:
-					trackKey = "Track2Bitrate";
-					break;
-				case 3:
-					trackKey = "Track3Bitrate";
-					break;
-				case 4:
-					trackKey = "Track4Bitrate";
-					break;
-				case 5:
-					trackKey = "Track5Bitrate";
-					break;
-				case 6:
-					trackKey = "Track6Bitrate";
-					break;
-				default:
-					break;
-				}
-				aBitrate = static_cast<int>(config_get_uint(main->Config(), "AdvOut", trackKey));
-
-				const OBSProfile &currentProfile = main->GetCurrentProfile();
-				const std::filesystem::path jsonFilePath =
-					currentProfile.path / std::filesystem::u8path("streamEncoder.json");
-				if (!jsonFilePath.empty()) {
-					OBSDataAutoRelease saved = obs_data_create_from_json_file_safe(
-						jsonFilePath.u8string().c_str(), "bak");
-					if (saved) {
-						vBitrate = static_cast<int>(obs_data_get_int(saved, "bitrate"));
-					}
-				}
-			}
-			ui->streamDelayInfo->setText(MakeMemorySizeString(vBitrate + aBitrate, seconds));
+			const int seconds = ui->streamDelaySec->value();
+			const int totalBitrate = SavedStreamDelayBitrate(main->Config(), main->GetCurrentProfile(),
+									 CurrentIsSimpleOutputMode());
+			ui->streamDelayInfo->setText(MakeMemorySizeString(totalBitrate, seconds));
 		}
 		UpdateAutomaticReplayBufferCheckboxes();
 		return;
@@ -6479,8 +6484,7 @@ void OBSBasicSettings::UpdateMultitrackVideo()
 				multitrack_video_name = obs_data_get_string(settings, "multitrack_video_name");
 			}
 			auto disabled_text = QTStr("Basic.Settings.MultitrackVideoDisabledSettings")
-						     .arg(CurrentServiceName())
-						     .arg(multitrack_video_name);
+						     .arg(CurrentServiceName(), multitrack_video_name);
 			ui->multitrackVideoNotice->setText(disabled_text);
 		}
 		update_simple_output_settings(mtv_enabled);
@@ -6590,8 +6594,7 @@ void OBSBasicSettings::UpdateMultitrackVideo()
 		}
 
 		auto disabled_text = QTStr("Basic.Settings.MultitrackVideoDisabledSettings")
-					     .arg(ui->service->currentText())
-					     .arg(multitrack_video_name);
+					     .arg(ui->service->currentText(), multitrack_video_name);
 
 		ui->multitrackVideoNotice->setText(disabled_text);
 
