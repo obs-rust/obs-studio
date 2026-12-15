@@ -59,6 +59,18 @@ pub struct obs_hotkey_binding_fields {
     pub modifiers_match: *mut bool,
 }
 
+/// `struct obs_hotkey_binding_layout` (`obs-internal.h`): stride and field
+/// byte offsets of `struct obs_hotkey_binding` for the batched 40 Hz poll.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[allow(non_camel_case_types)]
+pub struct obs_hotkey_binding_layout {
+    pub stride: usize,
+    pub key_offset: usize,
+    pub pressed_offset: usize,
+    pub modifiers_match_offset: usize,
+}
+
 unsafe extern "C" {
     fn obs_hotkey_binding_fields(binding: *mut obs_hotkey_binding) -> obs_hotkey_binding_fields;
     fn obs_hotkey_key_is_pressed(key: c_int) -> bool;
@@ -193,4 +205,48 @@ pub unsafe extern "C" fn obs_hotkey_binding_inject(
 #[unsafe(no_mangle)]
 pub extern "C" fn obs_hotkeys_query_modifiers() -> u32 {
     core::query_modifiers(key_is_pressed)
+}
+
+/// Batched 40 Hz poll of `obs->hotkeys.bindings`: queries modifiers once and
+/// steps all `count` bindings in a single C->Rust call without per-binding
+/// `obs_hotkey_binding_fields()` seam round trips.
+///
+/// # Safety
+///
+/// When `count > 0` and `bindings` and `layout` are non-null, `bindings` must
+/// point to `count` contiguous live elements laid out per `*layout`, and the
+/// caller must hold the hotkey mutex.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn obs_hotkeys_query_bindings(
+    bindings: *mut obs_hotkey_binding,
+    count: usize,
+    layout: *const obs_hotkey_binding_layout,
+    no_press: bool,
+    strict_modifiers: bool,
+) {
+    // RED stub: delegates through the old per-binding FFI seam to prove the
+    // RED test fails until batching is implemented.
+    let modifiers = obs_hotkeys_query_modifiers();
+    if count == 0 || bindings.is_null() || layout.is_null() {
+        return;
+    }
+    // SAFETY: `layout` is non-null per the check above.
+    let stride = unsafe { (*layout).stride };
+    if stride == 0 {
+        return;
+    }
+    let Some(total) = count.checked_mul(stride) else {
+        return;
+    };
+    if total > isize::MAX as usize {
+        return;
+    }
+    let base = bindings.cast::<u8>();
+    for index in 0..count {
+        // SAFETY: `index * stride <= total <= isize::MAX` and `bindings` holds
+        // `count` elements per caller contract.
+        let elem = unsafe { base.add(index.wrapping_mul(stride)) }.cast::<obs_hotkey_binding>();
+        // SAFETY: per caller contract.
+        unsafe { obs_hotkey_binding_query(elem, modifiers, no_press, strict_modifiers) };
+    }
 }

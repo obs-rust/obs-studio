@@ -38,7 +38,8 @@ use obs_hotkey::nix_hotkey_state::{
     INTERACT_ALT_KEY, INTERACT_COMMAND_KEY, INTERACT_CONTROL_KEY, INTERACT_SHIFT_KEY,
 };
 use obs_hotkey::press::{
-    Action, Binding, KeyCombination, MODIFIER_KEYS, inject, modifiers_match, query, query_modifiers,
+    Action, Binding, KeyCombination, MODIFIER_KEYS, inject, modifiers_match, query,
+    query_batch_indexed, query_modifiers,
 };
 use proptest::prelude::*;
 
@@ -1561,5 +1562,110 @@ proptest! {
             prop_assert!(!bi.pressed);
             prop_assert!(modifiers_match(bi.key.modifiers, event_modifiers, strict));
         }
+    }
+}
+
+#[test]
+fn query_batch_indexed_empty_still_queries_modifiers() {
+    let mut queried = Vec::new();
+    let held = BTreeSet::from([OBS_KEY_SHIFT, OBS_KEY_META]);
+    let mods = query_batch_indexed(
+        0,
+        false,
+        true,
+        |k| {
+            queried.push(k);
+            held.contains(&k)
+        },
+        |_| unreachable!("no bindings"),
+        |_, _| unreachable!("no bindings"),
+        |_, _| unreachable!("no bindings"),
+    );
+    assert_eq!(mods, SHIFT | CMD);
+    assert_eq!(queried, MODIFIER_QUERIES);
+}
+
+#[test]
+fn query_batch_indexed_matches_per_binding_poll_and_writes_latch_first() {
+    let initial = vec![
+        binding(CTRL, a(), false, false),
+        binding(0, b(), false, false),
+        binding(ALT, KEY_NONE, false, false),
+        binding(0, KEY_NONE, false, false),
+        binding(CTRL | SHIFT, c(), false, false),
+    ];
+
+    let steps: &[(Vec<i32>, bool, bool)] = &[
+        (vec![], false, true),
+        (vec![OBS_KEY_CONTROL, a()], false, true),
+        (vec![OBS_KEY_CONTROL, a()], false, true),
+        (vec![OBS_KEY_CONTROL, a()], false, true),
+        (vec![OBS_KEY_CONTROL], false, true),
+        (vec![b()], true, true),
+        (vec![b()], false, true),
+        (vec![OBS_KEY_ALT], false, true),
+        (vec![OBS_KEY_ALT, b()], false, false),
+        (vec![], false, false),
+    ];
+
+    let mut batched = initial.clone();
+    let mut single = initial;
+
+    for (held_keys, no_press, strict) in steps {
+        let held: BTreeSet<i32> = held_keys.iter().copied().collect();
+
+        let mut single_queries = Vec::new();
+        let mut single_actions = Vec::new();
+        let single_mods = query_modifiers(|k| {
+            single_queries.push(k);
+            held.contains(&k)
+        });
+        for (i, slot) in single.iter_mut().enumerate() {
+            let action = query(slot, single_mods, *no_press, *strict, |k| {
+                single_queries.push(k);
+                held.contains(&k)
+            });
+            match action {
+                Action::None => {}
+                Action::Press => {
+                    single_actions.push((i, action, slot.modifiers_match));
+                    slot.pressed = true;
+                }
+                Action::Release => {
+                    single_actions.push((i, action, slot.modifiers_match));
+                    slot.pressed = false;
+                }
+            }
+        }
+
+        let mut batch_queries = Vec::new();
+        let mut batch_actions = Vec::new();
+        let slots = std::cell::RefCell::new(batched);
+        let batch_mods = query_batch_indexed(
+            slots.borrow().len(),
+            *no_press,
+            *strict,
+            |k| {
+                batch_queries.push(k);
+                held.contains(&k)
+            },
+            |i| slots.borrow()[i],
+            |i, latch| slots.borrow_mut()[i].modifiers_match = latch,
+            |i, action| {
+                let latch = slots.borrow()[i].modifiers_match;
+                batch_actions.push((i, action, latch));
+                match action {
+                    Action::Press => slots.borrow_mut()[i].pressed = true,
+                    Action::Release => slots.borrow_mut()[i].pressed = false,
+                    Action::None => {}
+                }
+            },
+        );
+        batched = slots.into_inner();
+
+        assert_eq!(batch_mods, single_mods);
+        assert_eq!(batch_queries, single_queries);
+        assert_eq!(batch_actions, single_actions);
+        assert_eq!(batched, single);
     }
 }
