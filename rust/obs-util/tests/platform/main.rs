@@ -46,6 +46,7 @@ mod portal_inhibit;
 mod portal_inhibit_parity;
 mod scratch_cleanup;
 mod sleep_duration;
+mod window_helpers;
 mod window_helpers_metadata;
 #[cfg(windows)]
 mod window_helpers_metadata_parity;
