@@ -169,6 +169,41 @@ pub trait Transition: transition_stop::Transition {
     fn set_sample(&self, samples: Self::Samples, frame: usize, value: f32);
     /// `memcpy(audio->output[0].data[0], from, TOTAL_AUDIO_SIZE)`.
     fn copy_audio(&self, audio: Self::Mix, from: Self::Samples);
+    /// Adds `input[i] * gains[i]` into `output[pos + i]` for each gain.
+    /// Defaults to per-sample [`Transition::sample`] / [`Transition::set_sample`];
+    /// slice-backed implementations override with [`mix_add_slice`].
+    fn mix_add_samples(
+        &self,
+        output: Self::Samples,
+        pos: usize,
+        input: Self::Samples,
+        gains: &[f32],
+    ) {
+        for (i, &value) in gains.iter().enumerate() {
+            // pos + i < AUDIO_FRAMES: the place rule caps pos, count is the rest.
+            let frame = pos.wrapping_add(i);
+            let sum = self.sample(output, frame) + self.sample(input, i) * value;
+            self.set_sample(output, frame, sum);
+        }
+    }
+}
+
+/// Fills `dst` with `transition_sample_time::sample_time(clock, ts, sample_rate, i)`
+/// for `i in 0..dst.len()`, bit-for-bit identical to the per-sample helper.
+pub fn fill_sample_times(_clock: Clock, _ts: u64, _sample_rate: usize, _dst: &mut [f32]) {}
+
+/// Adds `input[i] * gains[i]` into `out[i]` for `i in 0..min(len)`, using
+/// strictly non-FMA IEEE-754 arithmetic (`out[i] + (input[i] * gains[i])`).
+pub fn mix_add_slice(_out: &mut [f32], _input: &[f32], _gains: &[f32]) {}
+
+/// Scalar baseline of [`mix_add_slice`]. Public only for differential tests
+/// checking that SIMD paths agree bit for bit.
+#[doc(hidden)]
+#[inline(always)]
+pub fn mix_add_slice_scalar(out: &mut [f32], input: &[f32], gains: &[f32]) {
+    for ((o, &i), &g) in out.iter_mut().zip(input).zip(gains) {
+        *o += i * g;
+    }
 }
 
 /// What the caller of [`audio_render`] asks for: its mix, the mixes and
