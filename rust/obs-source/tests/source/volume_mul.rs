@@ -230,19 +230,28 @@ proptest! {
         }
     }
 
-    /// The runtime-dispatched `mul_data` (AVX2 when the CPU has it, #3413)
-    /// gives exactly the bits of the baseline loop, NaN payloads included,
-    /// over lengths that cover every AVX2 and SSE remainder.
+    /// The runtime-dispatched `mul_data` (AVX2 when the CPU has it, #3413, #6576)
+    /// gives the exact bits of the baseline loop over lengths that cover every
+    /// AVX2 and SSE remainder (single-NaN payloads included; two NaNs match any
+    /// NaN per [`same`], matching Tier 3 C parity).
     #[test]
     fn edge_dispatched_data_matches_the_scalar_bits(
         samples in prop::collection::vec(any_f32(), 0..300),
         vol in prop::collection::vec(any_f32(), 0..300),
     ) {
-        let bits = |v: &[f32]| v.iter().map(|f| f.to_bits()).collect::<Vec<u32>>();
-        let (mut dispatched, mut scalar) = (samples.clone(), samples);
+        let (mut dispatched, mut scalar) = (samples.clone(), samples.clone());
         mul_data(&mut dispatched, &vol);
         mul_data_scalar(&mut scalar, &vol);
-        prop_assert_eq!(bits(&dispatched), bits(&scalar));
+        let n = samples.len().min(vol.len());
+        for (i, (&d, &s)) in dispatched.iter().zip(&scalar).enumerate() {
+            let v = if i < n { vol[i] } else { 0.0 };
+            prop_assert!(
+                same(d, s, samples[i], v),
+                "sample {i}: dispatched {:08x} != scalar {:08x}",
+                d.to_bits(),
+                s.to_bits()
+            );
+        }
     }
 
     /// Both loop forms of `mul_data` (4-sample groups on x86_64, a zip loop
@@ -355,10 +364,8 @@ fn simd_mul_block_matches_scalar_all_lengths_and_alignments() {
                 mul_block_scalar(&mut want[offset..offset + len], vol);
 
                 for i in 0..got.len() {
-                    let both_nan = i >= offset
-                        && i < offset + len
-                        && pat[i - offset].is_nan()
-                        && vol.is_nan();
+                    let both_nan =
+                        i >= offset && i < offset + len && pat[i - offset].is_nan() && vol.is_nan();
                     assert!(
                         (both_nan && got[i].is_nan() && want[i].is_nan())
                             || got[i].to_bits() == want[i].to_bits(),
@@ -440,7 +447,10 @@ fn simd_dispatch_uses_full_vector_width() {
         assert!(lanes >= 1);
     }
     #[cfg(target_arch = "aarch64")]
-    assert_eq!(lanes, 4, "expected 4-wide AArch64 NEON volume_mul kernel dispatch");
+    assert_eq!(
+        lanes, 4,
+        "expected 4-wide AArch64 NEON volume_mul kernel dispatch"
+    );
     #[cfg(not(any(target_arch = "x86", target_arch = "x86_64", target_arch = "aarch64")))]
     assert_eq!(lanes, 1);
 }
