@@ -340,7 +340,9 @@ proptest! {
 #[test]
 fn batch_planes_match_per_plane_kernels() {
     let count = 257usize;
-    let gain: Vec<f32> = (0..count).map(|i| if i < 120 { 1.0 } else { 0.25 }).collect();
+    let gain: Vec<f32> = (0..count)
+        .map(|i| if i < 120 { 1.0 } else { 0.25 })
+        .collect();
     let mut outs_add: Vec<Vec<f32>> = (0..12)
         .map(|p| (0..count).map(|i| base(i + p * 7)).collect())
         .collect();
@@ -372,6 +374,10 @@ fn batch_planes_match_per_plane_kernels() {
 
     for p in 0..12 {
         check_floats(&format!("mix_add_planes[{p}]"), &outs_add[p], &want_add[p]);
-        check_floats(&format!("mix_with_buf_planes[{p}]"), &outs_buf[p], &want_buf[p]);
+        check_floats(
+            &format!("mix_with_buf_planes[{p}]"),
+            &outs_buf[p],
+            &want_buf[p],
+        );
     }
 }

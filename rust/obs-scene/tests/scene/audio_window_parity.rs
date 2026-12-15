@@ -480,12 +480,7 @@ fn batch_audio_window_null_safety_and_call_counts() {
         batched_pass1_calls += 1;
         obs_scene_audio_window_counts_batch(count_inputs.as_ptr(), counted.as_mut_ptr(), n);
         batched_pass1_calls += 1;
-        let ts = obs_scene_audio_window_earliest_batch(
-            0,
-            ts_inputs.as_ptr(),
-            n,
-            &raw mut silent,
-        );
+        let ts = obs_scene_audio_window_earliest_batch(0, ts_inputs.as_ptr(), n, &raw mut silent);
         batched_pass1_calls += 1;
         ts
     };
