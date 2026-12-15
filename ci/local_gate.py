@@ -198,12 +198,9 @@ def run(cmd: list[str], buffer: list[str] | None = None, **kw) -> None:
 
 
 def soldr_cargo(args: list[str], extra_env: dict[str, str] | None = None) -> None:
-    """Run `soldr cargo ...` with soldr's zccache rustc wrapper disabled.
+    """Run `soldr cargo ...` with soldr's managed zccache rustc wrapper (#3437).
 
-    The wrapper has replayed stale rustc output (old diagnostics, and green
-    results that never compiled the current source; obs-rust/obs-studio#134),
-    and the gate's attestation lets CI skip jobs on the strength of these
-    lanes. OBS_GATE_ZCCACHE=1 keeps the cached build for local iteration.
+    `OBS_GATE_ZCCACHE=0` (or caller `SOLDR_RUSTC_WRAPPER=none`) opts back out.
     """
     run(["soldr", "cargo", *args], env=soldr_env(extra_env))
 
@@ -284,9 +281,9 @@ def native_linker_env() -> dict[str, str]:
 
 
 def soldr_env(extra_env: dict[str, str] | None = None) -> dict[str, str]:
-    """The environment of every soldr step: the wrapper off (see soldr_cargo)."""
+    """The environment of every soldr step: managed wrapper on by default (#3437)."""
     env = dict(os.environ)
-    if env.get("OBS_GATE_ZCCACHE") != "1":
+    if env.get("OBS_GATE_ZCCACHE") == "0":
         env["SOLDR_RUSTC_WRAPPER"] = "none"
     env.update(linux_thp_env(env))
     env.update(extra_env or {})

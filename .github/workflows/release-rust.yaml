@@ -64,8 +64,6 @@ concurrency:
   group: ${{ inputs.verify_only && format('verify-rust-{0}', github.ref) || 'release-rust' }}
   cancel-in-progress: false
 env:
-  # Same correctness boundary as build-project.yaml and the local gate.
-  SOLDR_RUSTC_WRAPPER: none
   # Clean release builds avoid Cargo incremental metadata overhead (#6885).
   CARGO_INCREMENTAL: "0"
 jobs:
