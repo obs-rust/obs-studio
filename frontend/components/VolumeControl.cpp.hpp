@@ -782,46 +782,50 @@ void VolumeControl::processMixerState()
 
 	if (buttonsState.NeedsUpdate(showAsMuted, showAsMonitored, showWarningIcon)) {
 		buttonsState.Commit(showAsMuted, showAsMonitored, showWarningIcon);
-
-		QSignalBlocker blockMute(muteButton);
-		QSignalBlocker blockMonitor(monitorButton);
-
-		muteButton->setChecked(showAsMuted);
-		monitorButton->setChecked(showAsMonitored);
-
-		QString muteTooltip = showAsMuted ? QTStr("Unmute") : QTStr("Mute");
-		muteButton->setToolTip(muteTooltip);
-
-		QString monitorTooltip = showAsMonitored ? QTStr("Basic.AudioMixer.Monitoring.Disable")
-							 : QTStr("Basic.AudioMixer.Monitoring.Enable");
-		monitorButton->setToolTip(monitorTooltip);
-
-		if (showWarningIcon) {
-			muteButton->setIcon(getWarningIcon());
-		} else if (showAsMuted) {
-			muteButton->setIcon(getMutedIcon());
-		} else {
-			muteButton->setIcon(getUnmutedIcon());
-		}
-
-		if (showAsMonitored) {
-			monitorButton->setIcon(getMonitorOnIcon());
-		} else {
-			monitorButton->setIcon(getMonitorOffIcon());
-		}
-
-		// Qt doesn't support overriding the QPushButton icon using pseudo state selectors like :checked
-		// in QSS so we set a checked class selector on the button to be used instead.
-		idian::Utils::toggleClass(muteButton, "checked", showAsMuted);
-		idian::Utils::toggleClass(monitorButton, "checked", showAsMonitored);
-
-		idian::Utils::toggleClass(muteButton, "mute-warning", showWarningIcon);
-
-		style()->polish(muteButton);
-		style()->polish(monitorButton);
+		updateMixerButtons(showAsMuted, showAsMonitored, showWarningIcon);
 	}
 
 	updateCategoryLabel();
+}
+
+void VolumeControl::updateMixerButtons(bool showAsMuted, bool showAsMonitored, bool showWarningIcon)
+{
+	QSignalBlocker blockMute(muteButton);
+	QSignalBlocker blockMonitor(monitorButton);
+
+	muteButton->setChecked(showAsMuted);
+	monitorButton->setChecked(showAsMonitored);
+
+	QString muteTooltip = showAsMuted ? QTStr("Unmute") : QTStr("Mute");
+	muteButton->setToolTip(muteTooltip);
+
+	QString monitorTooltip = showAsMonitored ? QTStr("Basic.AudioMixer.Monitoring.Disable")
+						 : QTStr("Basic.AudioMixer.Monitoring.Enable");
+	monitorButton->setToolTip(monitorTooltip);
+
+	if (showWarningIcon) {
+		muteButton->setIcon(getWarningIcon());
+	} else if (showAsMuted) {
+		muteButton->setIcon(getMutedIcon());
+	} else {
+		muteButton->setIcon(getUnmutedIcon());
+	}
+
+	if (showAsMonitored) {
+		monitorButton->setIcon(getMonitorOnIcon());
+	} else {
+		monitorButton->setIcon(getMonitorOffIcon());
+	}
+
+	// Qt doesn't support overriding the QPushButton icon using pseudo state selectors like :checked
+	// in QSS so we set a checked class selector on the button to be used instead.
+	idian::Utils::toggleClass(muteButton, "checked", showAsMuted);
+	idian::Utils::toggleClass(monitorButton, "checked", showAsMonitored);
+
+	idian::Utils::toggleClass(muteButton, "mute-warning", showWarningIcon);
+
+	style()->polish(muteButton);
+	style()->polish(monitorButton);
 }
 
 void VolumeControl::handleMuteButton(bool mute)

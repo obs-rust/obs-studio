@@ -23,15 +23,16 @@ class OBSQTDisplay : public QWidget {
 	void InstallWindowFilter();
 	void ApplyDisplayEnableAction(DisplayEnableAction action);
 	void SyncDisplayVisibility();
+	void OnWindowVisibleChanged(bool visible);
 
 protected:
 	virtual void paintEvent(QPaintEvent *event) override;
 	virtual void moveEvent(QMoveEvent *event) override;
 	virtual void resizeEvent(QResizeEvent *event) override;
-	virtual void showEvent(QShowEvent *event) override;
-	virtual void hideEvent(QHideEvent *event) override;
-	virtual void changeEvent(QEvent *event) override;
-	virtual bool eventFilter(QObject *obj, QEvent *event) override;
+	void showEvent(QShowEvent *event) override;
+	void hideEvent(QHideEvent *event) override;
+	void changeEvent(QEvent *event) override;
+	bool eventFilter(QObject *obj, QEvent *event) override;
 	virtual bool nativeEvent(const QByteArray &eventType, void *message, qintptr *result) override;
 
 signals:

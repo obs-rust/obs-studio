@@ -41,8 +41,8 @@ struct CategoryState {
 	/* Active (1<<0), Global (1<<2), Pinned (1<<3), Hidden (1<<4),
 	 * Unassigned (1<<5), Preview (1<<6). Locked (1<<1) does not affect
 	 * category label text or QSS classes. */
-	static constexpr std::uint32_t kCategoryStatusMask =
-		(1u << 0) | (1u << 2) | (1u << 3) | (1u << 4) | (1u << 5) | (1u << 6);
+	static constexpr std::uint32_t kCategoryStatusMask = (1u << 0) | (1u << 2) | (1u << 3) | (1u << 4) | (1u << 5) |
+							     (1u << 6);
 
 	bool applied = false;
 	std::uint32_t lastCategoryBits = 0;

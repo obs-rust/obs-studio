@@ -60,20 +60,7 @@ OBSQTDisplay::OBSQTDisplay(QWidget *parent, Qt::WindowFlags flags) : QWidget(par
 	};
 
 	connect(windowHandle(), &QWindow::visibleChanged, this, windowVisible);
-	connect(windowHandle(), &QWindow::visibleChanged, this, [this](bool visible) {
-		if (!visible && !display) {
-			visibilityPolicy.OnDisplayDestroyed();
-			return;
-		}
-		if (!display) {
-			return;
-		}
-		QWindow *win = windowHandle();
-		const bool isExposed = win ? win->isExposed() : false;
-		const bool isMinimized = window() ? window()->isMinimized() : false;
-		ApplyDisplayEnableAction(visibilityPolicy.UpdateVisibility(visible && isVisible(), isExposed,
-									   isMinimized, obs_display_enabled(display)));
-	});
+	connect(windowHandle(), &QWindow::visibleChanged, this, &OBSQTDisplay::OnWindowVisibleChanged);
 	connect(windowHandle(), &QWindow::screenChanged, this, screenChanged);
 
 	windowHandle()->installEventFilter(new SurfaceEventFilter(this));
@@ -137,6 +124,22 @@ void OBSQTDisplay::SyncDisplayVisibility()
 
 	ApplyDisplayEnableAction(
 		visibilityPolicy.UpdateVisibility(isVisible(), isExposed, isMinimized, currentEnabled));
+}
+
+void OBSQTDisplay::OnWindowVisibleChanged(bool visible)
+{
+	if (!visible && !display) {
+		visibilityPolicy.OnDisplayDestroyed();
+		return;
+	}
+	if (!display) {
+		return;
+	}
+	QWindow *win = windowHandle();
+	const bool isExposed = win ? win->isExposed() : false;
+	const bool isMinimized = window() ? window()->isMinimized() : false;
+	ApplyDisplayEnableAction(visibilityPolicy.UpdateVisibility(visible && isVisible(), isExposed, isMinimized,
+								   obs_display_enabled(display)));
 }
 
 void OBSQTDisplay::SetDisplayEnabled(bool enable)
