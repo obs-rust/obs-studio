@@ -680,10 +680,16 @@ fn one_dispatch_per_conversion() {
     // Each parity check calls both the safe core and the Rust shim once,
     // alongside the C and scalar C oracles. Start partway into a frame.
     fn check(convert: impl FnOnce()) {
-        #[cfg(target_arch = "x86_64")]
+        #[cfg(any(
+            target_arch = "x86_64",
+            all(target_arch = "aarch64", target_endian = "little")
+        ))]
         crate::platform::FORMAT_DISPATCHES.set(0);
         convert();
-        #[cfg(target_arch = "x86_64")]
+        #[cfg(any(
+            target_arch = "x86_64",
+            all(target_arch = "aarch64", target_endian = "little")
+        ))]
         assert_eq!(crate::platform::FORMAT_DISPATCHES.get(), 2);
     }
 

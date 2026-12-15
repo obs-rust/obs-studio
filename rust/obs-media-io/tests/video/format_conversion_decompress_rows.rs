@@ -9,7 +9,10 @@
 //! unsafe, so a host without AVX2 skips them; the public conversions run on
 //! every host through `format_conversion` and `format_conversion_parity`.
 
-#![cfg(target_arch = "x86_64")]
+#![cfg(any(
+    target_arch = "x86_64",
+    all(target_arch = "aarch64", target_endian = "little")
+))]
 
 use crate::format_conversion::{
     decompress_420_row_scalar, decompress_422_row_scalar, decompress_nv12_row_scalar,
@@ -37,6 +40,7 @@ fn nv12_chroma(u_row: &[u8], v_row: &[u8]) -> Vec<u8> {
         .collect()
 }
 
+#[cfg(target_arch = "x86_64")]
 #[test]
 #[allow(unsafe_code)] // the AVX2 kernels are `unsafe fn` for their row slices
 fn avx2_decompress_rows_match_scalar() {
@@ -97,6 +101,7 @@ fn avx2_decompress_rows_match_scalar() {
 }
 
 /// One full AVX2 vector: four chroma pairs, eight pixels.
+#[cfg(target_arch = "x86_64")]
 #[test]
 #[allow(unsafe_code)] // as above
 fn avx2_decompress_rows_match_pinned_bytes() {
@@ -157,4 +162,59 @@ fn avx2_decompress_rows_match_pinned_bytes() {
         crate::platform::format_conversion_avx2::decompress_422_row(&input, &mut out, 1, false);
     }
     assert_eq!(out, uyvy);
+}
+
+#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+#[test]
+#[allow(unsafe_code)] // the NEON kernels are `unsafe fn` for their row slices
+fn neon_decompress_rows_match_scalar() {
+    // Cover below one vector, exact vectors (8 pairs / 4 words), and tails.
+    for width_d2 in 1..=25 {
+        let luma = row(width_d2 * 2, 1);
+        let u_row = row(width_d2, 2);
+        let v_row = row(width_d2, 3);
+        let uv_row = nv12_chroma(&u_row, &v_row);
+
+        let mut want = vec![CANARY; width_d2 * 8];
+        decompress_420_row_scalar(&luma, &u_row, &v_row, &mut want, width_d2);
+        let mut got = vec![CANARY; width_d2 * 8];
+        // SAFETY: NEON is baseline on AArch64 and every row covers `width_d2` pairs.
+        unsafe {
+            crate::platform::format_conversion_neon::decompress_420_row(
+                &luma, &u_row, &v_row, &mut got, width_d2,
+            );
+        }
+        assert_eq!(got, want, "NEON I420, {width_d2} pairs");
+
+        let mut want = vec![CANARY; width_d2 * 8];
+        decompress_nv12_row_scalar(&luma, &uv_row, &mut want, width_d2);
+        let mut got = vec![CANARY; width_d2 * 8];
+        // SAFETY: as above.
+        unsafe {
+            crate::platform::format_conversion_neon::decompress_nv12_row(
+                &luma, &uv_row, &mut got, width_d2,
+            );
+        }
+        assert_eq!(got, want, "NEON NV12, {width_d2} pairs");
+
+        let input = row(width_d2 * 4, 4);
+        for leading_lum in [false, true] {
+            let mut want = vec![CANARY; width_d2 * 8];
+            decompress_422_row_scalar(&input, &mut want, width_d2, leading_lum);
+            let mut got = vec![CANARY; width_d2 * 8];
+            // SAFETY: as above; `input` holds `4 * width_d2` bytes.
+            unsafe {
+                crate::platform::format_conversion_neon::decompress_422_row(
+                    &input,
+                    &mut got,
+                    width_d2,
+                    leading_lum,
+                );
+            }
+            assert_eq!(
+                got, want,
+                "NEON 4:2:2 (leading_lum {leading_lum}), {width_d2} words"
+            );
+        }
+    }
 }

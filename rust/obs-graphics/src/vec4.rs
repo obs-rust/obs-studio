@@ -28,6 +28,7 @@ impl Vec4 {
     }
 
     /// Dot product, summed in the order of the SSE `vec4_dot`.
+    #[inline]
     #[must_use]
     pub fn dot(self, other: Self) -> f32 {
         let m0 = self.x * other.x;
@@ -37,16 +38,17 @@ impl Vec4 {
         (m3 + m1) + (m2 + m0)
     }
 
-    /// Row vector times matrix (`vec4_transform`): each component is the
-    /// dot product of `self` with a column of `m`.
+    /// Row vector times matrix (`vec4_transform`): computes the 4x4 transform
+    /// directly by scaling each row of `m` by the corresponding lane of `self`
+    /// and summing in the exact SSE `vec4_dot` order `(m3 + m1) + (m2 + m0)`,
+    /// avoiding a full matrix transpose while remaining bit-identical to the C.
+    #[inline]
     #[must_use]
     pub fn transform(self, m: &Matrix4) -> Self {
-        let cols = m.transpose();
-        Self::new(
-            cols.x.dot(self),
-            cols.y.dot(self),
-            cols.z.dot(self),
-            cols.t.dot(self),
-        )
+        let x = ((m.t.x * self.w) + (m.y.x * self.y)) + ((m.z.x * self.z) + (m.x.x * self.x));
+        let y = ((m.t.y * self.w) + (m.y.y * self.y)) + ((m.z.y * self.z) + (m.x.y * self.x));
+        let z = ((m.t.z * self.w) + (m.y.z * self.y)) + ((m.z.z * self.z) + (m.x.z * self.x));
+        let w = ((m.t.w * self.w) + (m.y.w * self.y)) + ((m.z.w * self.z) + (m.x.w * self.x));
+        Self::new(x, y, z, w)
     }
 }

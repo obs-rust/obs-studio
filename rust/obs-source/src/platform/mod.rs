@@ -59,6 +59,22 @@ cfg_select! {
                 crate::volume_mul::mul_data_scalar(out, vol);
             }
         }
+        #[target_feature(enable = "avx2")]
+        fn add_plane_avx2(first: &mut [f32], other: &[f32]) {
+            crate::audio_input::add_plane_scalar(first, other);
+        }
+
+        pub(crate) fn add_plane(first: &mut [f32], other: &[f32]) {
+            if std::arch::is_x86_feature_detected!("avx2") {
+                // SAFETY: the CPU has AVX2, checked on the line above.
+                #[allow(unsafe_code)]
+                unsafe {
+                    add_plane_avx2(first, other);
+                }
+            } else {
+                crate::audio_input::add_plane_scalar(first, other);
+            }
+        }
     }
     _ => {
         pub(crate) fn mul_block(out: &mut [f32], vol: f32) {
@@ -67,6 +83,10 @@ cfg_select! {
 
         pub(crate) fn mul_data(out: &mut [f32], vol: &[f32]) {
             crate::volume_mul::mul_data_scalar(out, vol);
+        }
+
+        pub(crate) fn add_plane(first: &mut [f32], other: &[f32]) {
+            crate::audio_input::add_plane_scalar(first, other);
         }
     }
 }

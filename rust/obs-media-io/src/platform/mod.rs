@@ -131,23 +131,53 @@ cfg_select! {
             width_d2 >= 4 && std::arch::is_x86_feature_detected!("avx2")
         }
     }
+    all(target_arch = "aarch64", target_endian = "little") => {
+        /// The AArch64 NEON format conversion kernels (#6576); the module
+        /// allows unsafe NEON intrinsics.
+        pub(crate) mod format_conversion_neon;
+        use crate::format_conversion as scalar;
+
+        #[cfg(test)]
+        std::thread_local! {
+            pub(crate) static FORMAT_DISPATCHES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+        }
+
+        /// Sixteen pixels (four blocks) per NEON `vld4q_u8` iteration; rows
+        /// must not overlap within a chunk (`stride >= 16`). Shorter or
+        /// overlapping rows stay on the scalar block loop.
+        #[inline]
+        fn neon_compress_available(blocks: usize, stride: usize) -> bool {
+            #[cfg(test)]
+            FORMAT_DISPATCHES.set(FORMAT_DISPATCHES.get() + 1);
+            blocks >= 4 && stride >= 16
+        }
+
+        /// Eight pairs (16 pixels) for planar I420/NV12, or four words (8
+        /// pixels) for packed 4:2:2; shorter rows stay on the scalar row.
+        #[inline]
+        fn neon_row_available(width_d2: usize, min_pairs: usize) -> bool {
+            #[cfg(test)]
+            FORMAT_DISPATCHES.set(FORMAT_DISPATCHES.get() + 1);
+            width_d2 >= min_pairs
+        }
+    }
     _ => {
         use crate::format_conversion as scalar;
     }
 }
 
-// Bind dimensions to the selected kernel so a caller cannot reuse an AVX2
+// Bind dimensions to the selected kernel so a caller cannot reuse a SIMD
 // selection with a different block count or stride. Only the slices change
 // from row to row. Other hosts keep direct calls to the scalar code.
 macro_rules! row_kernel {
     ($name:ident, $scalar:ident, $fallback:path, ($($dim:ident: $dt:ty),+),
-     $eligible:expr, ($($row:ident: $ty:ty),+)) => {
+     $x86_eligible:expr, $neon_eligible:expr, ($($row:ident: $ty:ty),+)) => {
         #[inline]
-        #[allow(unsafe_code)] // AVX2 requires the feature check below
+        #[allow(unsafe_code)] // AVX2/NEON kernels require the eligibility check below
         pub(crate) fn $name($($dim: $dt),+) -> impl Fn($($ty),+) {
             cfg_select! {
                 target_arch = "x86_64" => {{
-                    let kernel: unsafe fn($($ty),+, $($dt),+) = if $eligible {
+                    let kernel: unsafe fn($($ty),+, $($dt),+) = if $x86_eligible {
                         format_conversion_avx2::$name
                     } else {
                         $fallback
@@ -155,6 +185,18 @@ macro_rules! row_kernel {
                     // SAFETY: only capable CPUs and eligible dimensions select
                     // AVX2. The conversion loop slices every plane to cover the
                     // same dimensions captured here.
+                    move |$($row),+| unsafe { kernel($($row),+, $($dim),+) }
+                }}
+                all(target_arch = "aarch64", target_endian = "little") => {{
+                    let kernel: unsafe fn($($ty),+, $($dt),+) = if $neon_eligible {
+                        format_conversion_neon::$name
+                    } else {
+                        scalar::$scalar
+                    };
+                    // SAFETY: NEON is baseline on AArch64 and only eligible
+                    // non-overlapping dimensions select the NEON kernel. The
+                    // conversion loop slices every plane to cover the same
+                    // dimensions captured here.
                     move |$($row),+| unsafe { kernel($($row),+, $($dim),+) }
                 }}
                 _ => {
@@ -168,41 +210,41 @@ macro_rules! row_kernel {
 row_kernel!(
     compress_uyvx_to_i420_rows, compress_uyvx_to_i420_scalar,
     format_conversion_x86::compress_uyvx_to_i420_rows,
-    (blocks: usize, stride: usize), avx2_available(blocks, stride),
+    (blocks: usize, stride: usize), avx2_available(blocks, stride), neon_compress_available(blocks, stride),
     (line1: &[u8], line2: &[u8], luma: &mut [u8], u: &mut [u8], v: &mut [u8])
 );
 
 row_kernel!(
     compress_uyvx_to_nv12_rows, compress_uyvx_to_nv12_scalar,
     format_conversion_x86::compress_uyvx_to_nv12_rows,
-    (blocks: usize, stride: usize), avx2_available(blocks, stride),
+    (blocks: usize, stride: usize), avx2_available(blocks, stride), neon_compress_available(blocks, stride),
     (line1: &[u8], line2: &[u8], luma: &mut [u8], uv: &mut [u8])
 );
 
 row_kernel!(
     convert_uyvx_to_i444_rows, convert_uyvx_to_i444_scalar,
     format_conversion_x86::convert_uyvx_to_i444_rows,
-    (blocks: usize, stride: usize), avx2_available(blocks, stride),
+    (blocks: usize, stride: usize), avx2_available(blocks, stride), neon_compress_available(blocks, stride),
     (line1: &[u8], line2: &[u8], luma: &mut [u8], u: &mut [u8], v: &mut [u8])
 );
 
 row_kernel!(
     decompress_420_row, decompress_420_row_scalar,
     crate::format_conversion::decompress_420_row_scalar,
-    (pairs: usize), avx2_row_available(pairs),
+    (pairs: usize), avx2_row_available(pairs), neon_row_available(pairs, 8),
     (luma: &[u8], u: &[u8], v: &[u8], out: &mut [u8])
 );
 
 row_kernel!(
     decompress_nv12_row, decompress_nv12_row_scalar,
     crate::format_conversion::decompress_nv12_row_scalar,
-    (pairs: usize), avx2_row_available(pairs),
+    (pairs: usize), avx2_row_available(pairs), neon_row_available(pairs, 8),
     (luma: &[u8], uv: &[u8], out: &mut [u8])
 );
 
 row_kernel!(
     decompress_422_row, decompress_422_row_scalar,
     crate::format_conversion::decompress_422_row_scalar,
-    (pairs: usize, leading_lum: bool), avx2_row_available(pairs),
+    (pairs: usize, leading_lum: bool), avx2_row_available(pairs), neon_row_available(pairs, 4),
     (input: &[u8], out: &mut [u8])
 );
