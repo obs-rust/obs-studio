@@ -1,0 +1,28 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_qsv11_handle_cache": {
+      "sources": [
+        "test/cmocka/test_qsv11_handle_cache.cpp"
+      ],
+      "cpp_standard": "17",
+      "includes": [
+        "plugins/obs-qsv11"
+      ],
+      "watch_inputs": [
+        "plugins/obs-qsv11/qsv-d3d11-cache.hpp"
+      ],
+      "libraries": [
+        "OBS::native-test-cmocka"
+      ]
+    }
+  },
+  "tests": {
+    "test_qsv11_handle_cache": {
+      "target": "test_qsv11_handle_cache",
+      "command": [
+        "${target}"
+      ]
+    }
+  }
+}
