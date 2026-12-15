@@ -18,10 +18,13 @@ re-running unrelated lanes while preserving:
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
+import io
 import os
 import re
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -44,6 +47,7 @@ def load_push_scope():
     spec = importlib.util.spec_from_file_location("push_scope", PUSH_SCOPE_PATH)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
     spec.loader.exec_module(module)
     return module
 
@@ -364,7 +368,8 @@ class PushScopeHelperTest(unittest.TestCase):
                 ),
                 mock.patch.dict(os.environ, {"GITHUB_OUTPUT": str(out)}),
             ):
-                self.assertEqual(mod.main(), 0)
+                with contextlib.redirect_stdout(io.StringIO()):
+                    self.assertEqual(mod.main(), 0)
             lines = dict(line.split("=", 1) for line in out.read_text(encoding="utf-8").splitlines())
             self.assertEqual(
                 lines,

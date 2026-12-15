@@ -545,6 +545,22 @@ def cross_targets(files: list[str], read: Callable[[str], str]) -> str:
     return ",".join(sorted(CROSS_ALIASES[os] for os in oses))
 
 
+# Workflow edits on master pushes exercise every master push lane (without
+# escalating to release OBS app builds, which stay on tags/release/schedule).
+MASTER_WORKFLOW_FULL_SCOPE = frozenset({
+    ".github/workflows/build-project.yaml",
+    ".github/workflows/push.yaml",
+})
+
+
+def is_master_workflow_edit(files: list[str], event: str, ref: str) -> bool:
+    return (
+        event == "push"
+        and ref == "master"
+        and bool(set(files) & MASTER_WORKFLOW_FULL_SCOPE)
+    )
+
+
 def core_native_lanes(core: bool, event: str, ref: str) -> frozenset[str]:
     """Keep PR routing; queue/master core validation runs both native hosts."""
     if core and event == "pull_request":
@@ -621,6 +637,11 @@ def scope(
     )
     macos |= MACOS in native
     windows |= WINDOWS in native
+    workflow_full = is_master_workflow_edit(files, event, ref)
+    macos |= workflow_full
+    windows |= workflow_full
+    qt |= workflow_full
+    tier2 |= workflow_full
     docs_only = bool(files) and all(is_docs(path) for path in files)
     if event == "merge_group" and docs_only:
         # Documentation inside a core/frontend tree is still docs-only.
@@ -639,7 +660,7 @@ def scope(
         windows_link=bool(files) and not docs_only,
         cmocka_link=not docs_only and any(lane_hit("cmocka_link", p, linked) for p in files),
         # Exercise the cross lane when its own implementation/orchestration changes.
-        cross_lint=(event == "merge_group" and bool(files) and not docs_only) or bool(set(files) & {
+        cross_lint=workflow_full or (event == "merge_group" and bool(files) and not docs_only) or bool(set(files) & {
             "ci/local_gate.py", "ci/test_local_gate.py", "ci/ci_scope.py",
             "local-gate.toml", ".github/workflows/build-project.yaml",
         }),
