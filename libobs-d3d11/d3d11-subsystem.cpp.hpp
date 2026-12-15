@@ -875,10 +875,131 @@ void gs_device::UpdateViewProjMatrix()
 	}
 }
 
+static_assert(GS_MAX_TEXTURES == D3D11PipelineState::kMaxTextures,
+	      "GS_MAX_TEXTURES must match D3D11PipelineState::kMaxTextures");
+
+static inline ID3D11Resource *get_texture_resource(const gs_texture_t *tex)
+{
+	if (!tex) {
+		return nullptr;
+	}
+	if (tex->type == GS_TEXTURE_3D) {
+		return static_cast<const gs_texture_3d *>(tex)->texture.Get();
+	}
+	return static_cast<const gs_texture_2d *>(tex)->texture.Get();
+}
+
+void gs_device::UnbindShaderResourceSlots(uint32_t slotMask)
+{
+	ID3D11ShaderResourceView *nullViews[GS_MAX_TEXTURES] = {};
+	uint32_t slot = 0;
+	while (slot < GS_MAX_TEXTURES) {
+		if ((slotMask & (uint32_t{1} << slot)) == 0) {
+			slot++;
+			continue;
+		}
+		const uint32_t start = slot;
+		while (slot < GS_MAX_TEXTURES && (slotMask & (uint32_t{1} << slot)) != 0) {
+			curTextures[slot] = nullptr;
+			slot++;
+		}
+		context->PSSetShaderResources(start, slot - start, nullViews);
+	}
+}
+
+void gs_device::UnbindSamplerSlots(uint32_t slotMask)
+{
+	ID3D11SamplerState *nullSamplers[GS_MAX_TEXTURES] = {};
+	uint32_t slot = 0;
+	while (slot < GS_MAX_TEXTURES) {
+		if ((slotMask & (uint32_t{1} << slot)) == 0) {
+			slot++;
+			continue;
+		}
+		const uint32_t start = slot;
+		while (slot < GS_MAX_TEXTURES && (slotMask & (uint32_t{1} << slot)) != 0) {
+			slot++;
+		}
+		context->PSSetSamplers(start, slot - start, nullSamplers);
+	}
+}
+
+void gs_device::UnbindTextureFromDevice(gs_texture_t *tex)
+{
+	if (!tex) {
+		return;
+	}
+
+	ID3D11Resource *res = get_texture_resource(tex);
+	const uint32_t srvMask = pipelineState.UnbindTexture(tex, res);
+	if (srvMask != 0) {
+		UnbindShaderResourceSlots(srvMask);
+	}
+
+	if (curRenderTarget == tex) {
+		curRenderTarget = nullptr;
+		curFramebufferInvalidate = true;
+	}
+
+	if (res && pipelineState.IsResourceBoundAsRenderTarget(res)) {
+		context->OMSetRenderTargets(0, nullptr, nullptr);
+		pipelineState.ClearBoundRenderTarget();
+		curFramebufferInvalidate = true;
+	}
+}
+
+void gs_device::FlushVertexShader()
+{
+	const void *outVS = nullptr;
+	if (!pipelineState.FlushVertexShader(outVS)) {
+		return;
+	}
+
+	const gs_vertex_shader *vs = static_cast<const gs_vertex_shader *>(outVS);
+	ID3D11VertexShader *shader = vs ? vs->shader.Get() : nullptr;
+	ID3D11InputLayout *layout = vs ? vs->layout.Get() : nullptr;
+	ID3D11Buffer *constants = vs ? vs->constants.Get() : nullptr;
+
+	context->VSSetShader(shader, nullptr, 0);
+	context->IASetInputLayout(layout);
+	context->VSSetConstantBuffers(0, 1, &constants);
+}
+
+void gs_device::FlushPixelShader()
+{
+	const void *outPS = nullptr;
+	if (!pipelineState.FlushPixelShader(outPS)) {
+		return;
+	}
+
+	const gs_pixel_shader *ps = static_cast<const gs_pixel_shader *>(outPS);
+	ID3D11PixelShader *shader = ps ? ps->shader.Get() : nullptr;
+	ID3D11Buffer *constants = ps ? ps->constants.Get() : nullptr;
+
+	context->PSSetShader(shader, nullptr, 0);
+	context->PSSetConstantBuffers(0, 1, &constants);
+}
+
+void gs_device::FlushSamplers()
+{
+	D3D11PipelineState::SlotRange range;
+	if (!pipelineState.FlushSamplers(range)) {
+		return;
+	}
+
+	ID3D11SamplerState *states[GS_MAX_TEXTURES];
+	for (uint32_t i = 0; i < range.count; i++) {
+		states[i] = static_cast<ID3D11SamplerState *>(
+			const_cast<void *>(pipelineState.desiredSamplers[range.start + i]));
+	}
+	context->PSSetSamplers(range.start, range.count, states);
+}
+
 void gs_device::FlushOutputViews()
 {
 	if (curFramebufferInvalidate) {
 		ID3D11RenderTargetView *rtv = nullptr;
+		ID3D11Resource *rtvRes = nullptr;
 		if (curRenderTarget) {
 			const int i = curRenderSide;
 			rtv = curFramebufferSrgb ? curRenderTarget->renderTargetLinear[i].Get()
@@ -887,12 +1008,18 @@ void gs_device::FlushOutputViews()
 				blog(LOG_ERROR, "device_draw (D3D11): texture is not a render target");
 				return;
 			}
+			rtvRes = curRenderTarget->texture.Get();
 		}
 		ID3D11DepthStencilView *dsv = nullptr;
 		if (curZStencilBuffer) {
 			dsv = curZStencilBuffer->view;
 		}
+		const uint32_t hazardMask = pipelineState.UnbindHazardSRVsForRenderTarget(rtvRes);
+		if (hazardMask != 0) {
+			UnbindShaderResourceSlots(hazardMask);
+		}
 		context->OMSetRenderTargets(1, &rtv, dsv);
+		pipelineState.SetBoundRenderTarget(rtvRes);
 		curFramebufferInvalidate = false;
 	}
 }
@@ -1495,7 +1622,13 @@ static void device_resize_internal(gs_device_t *device, uint32_t cx, uint32_t cy
 	try {
 		const gs_color_format format = get_swap_format_from_space(space, device->curSwapChain->initData.format);
 
+		const uint32_t srvMask = device->pipelineState.UnbindTexture(
+			&device->curSwapChain->target, device->curSwapChain->target.texture.Get());
+		if (srvMask != 0) {
+			device->UnbindShaderResourceSlots(srvMask);
+		}
 		device->context->OMSetRenderTargets(0, NULL, NULL);
+		device->pipelineState.ClearBoundRenderTarget();
 		device->curSwapChain->Resize(cx, cy, format);
 		device->curSwapChain->space = space;
 		device->curFramebufferInvalidate = true;
@@ -1866,7 +1999,16 @@ void device_load_indexbuffer(gs_device_t *device, gs_indexbuffer_t *indexbuffer)
 static void device_load_texture_internal(gs_device_t *device, gs_texture_t *tex, int unit,
 					 ID3D11ShaderResourceView *view)
 {
-	if (device->curTextures[unit] == tex) {
+	if (unit < 0 || unit >= GS_MAX_TEXTURES) {
+		return;
+	}
+
+	ID3D11Resource *srvRes = get_texture_resource(tex);
+	if (srvRes && device->pipelineState.IsResourceBoundAsRenderTarget(srvRes) && device->curFramebufferInvalidate) {
+		device->FlushOutputViews();
+	}
+
+	if (!device->pipelineState.BindTexture(static_cast<size_t>(unit), tex, view, srvRes)) {
 		return;
 	}
 
@@ -1900,6 +2042,10 @@ void device_load_samplerstate(gs_device_t *device, gs_samplerstate_t *samplersta
 {
 	ID3D11SamplerState *state = NULL;
 
+	if (unit < 0 || unit >= GS_MAX_TEXTURES) {
+		return;
+	}
+
 	if (device->curSamplers[unit] == samplerstate) {
 		return;
 	}
@@ -1909,54 +2055,44 @@ void device_load_samplerstate(gs_device_t *device, gs_samplerstate_t *samplersta
 	}
 
 	device->curSamplers[unit] = samplerstate;
-	device->context->PSSetSamplers(static_cast<UINT>(unit), 1, &state);
+	device->pipelineState.SetDesiredSampler(static_cast<size_t>(unit), state);
 }
 
 void device_load_vertexshader(gs_device_t *device, gs_shader_t *vertshader)
 {
-	ID3D11VertexShader *shader = NULL;
-	ID3D11InputLayout *layout = NULL;
-	ID3D11Buffer *constants = NULL;
-
 	if (device->curVertexShader == vertshader) {
 		return;
 	}
 
 	gs_vertex_shader *vs = static_cast<gs_vertex_shader *>(vertshader);
 
-	if (vertshader) {
-		if (vertshader->type != GS_SHADER_VERTEX) {
-			blog(LOG_ERROR, "device_load_vertexshader (D3D11): "
-					"Specified shader is not a vertex "
-					"shader");
-			return;
-		}
-
-		shader = vs->shader;
-		layout = vs->layout;
-		constants = vs->constants;
+	if (vertshader && vertshader->type != GS_SHADER_VERTEX) {
+		blog(LOG_ERROR, "device_load_vertexshader (D3D11): "
+				"Specified shader is not a vertex "
+				"shader");
+		return;
 	}
 
 	device->curVertexShader = vs;
-	device->context->VSSetShader(shader, NULL, 0);
-	device->context->IASetInputLayout(layout);
-	device->context->VSSetConstantBuffers(0, 1, &constants);
+	device->pipelineState.SetVertexShader(vs);
 }
 
 static inline void clear_textures(gs_device_t *device)
 {
-	ID3D11ShaderResourceView *views[GS_MAX_TEXTURES];
-	memset(views, 0, sizeof(views));
-	memset(device->curTextures, 0, sizeof(device->curTextures));
-	device->context->PSSetShaderResources(0, GS_MAX_TEXTURES, views);
+	D3D11PipelineState::SlotRange range;
+	if (!device->pipelineState.ClearAllBoundTextures(range)) {
+		return;
+	}
+
+	ID3D11ShaderResourceView *views[GS_MAX_TEXTURES] = {};
+	for (uint32_t i = 0; i < range.count; i++) {
+		device->curTextures[range.start + i] = nullptr;
+	}
+	device->context->PSSetShaderResources(range.start, range.count, views);
 }
 
 void device_load_pixelshader(gs_device_t *device, gs_shader_t *pixelshader)
 {
-	ID3D11PixelShader *shader = NULL;
-	ID3D11Buffer *constants = NULL;
-	ID3D11SamplerState *states[GS_MAX_TEXTURES];
-
 	if (device->curPixelShader == pixelshader) {
 		return;
 	}
@@ -1971,24 +2107,22 @@ void device_load_pixelshader(gs_device_t *device, gs_shader_t *pixelshader)
 			return;
 		}
 
-		shader = ps->shader;
-		constants = ps->constants;
+		ID3D11SamplerState *states[GS_MAX_TEXTURES];
 		ps->GetSamplerStates(states);
-	} else {
-		memset(states, 0, sizeof(states));
-	}
 
-	clear_textures(device);
-
-	device->curPixelShader = ps;
-	device->context->PSSetShader(shader, NULL, 0);
-	device->context->PSSetConstantBuffers(0, 1, &constants);
-	device->context->PSSetSamplers(0, GS_MAX_TEXTURES, states);
-
-	for (int i = 0; i < GS_MAX_TEXTURES; i++) {
-		if (device->curSamplers[i] && device->curSamplers[i]->state != states[i]) {
-			device->curSamplers[i] = nullptr;
+		const void *statePtrs[GS_MAX_TEXTURES];
+		for (int i = 0; i < GS_MAX_TEXTURES; i++) {
+			statePtrs[i] = states[i];
+			if (device->curSamplers[i] && device->curSamplers[i]->state != states[i]) {
+				device->curSamplers[i] = nullptr;
+			}
 		}
+
+		device->curPixelShader = ps;
+		device->pipelineState.SetPixelShader(ps, statePtrs);
+	} else {
+		device->curPixelShader = nullptr;
+		device->pipelineState.SetPixelShader(nullptr, nullptr);
 	}
 }
 
@@ -2288,6 +2422,9 @@ void device_draw(gs_device_t *device, enum gs_draw_mode draw_mode, uint32_t star
 			gs_effect_update_params(effect);
 		}
 
+		device->FlushVertexShader();
+		device->FlushPixelShader();
+		device->FlushSamplers();
 		device->LoadVertexBufferData();
 		device->UpdateBlendState();
 		device->UpdateRasterState();
@@ -2402,6 +2539,7 @@ void device_present(gs_device_t *device)
 	gs_swap_chain *const curSwapChain = device->curSwapChain;
 	if (curSwapChain) {
 		device->context->OMSetRenderTargets(0, nullptr, nullptr);
+		device->pipelineState.ClearBoundRenderTarget();
 		device->curFramebufferInvalidate = true;
 
 		const UINT interval = curSwapChain->hWaitable ? 1 : 0;
@@ -2695,8 +2833,15 @@ void device_projection_pop(gs_device_t *device)
 
 void gs_swapchain_destroy(gs_swapchain_t *swapchain)
 {
-	if (swapchain->device->curSwapChain == swapchain) {
-		device_load_swapchain(swapchain->device, nullptr);
+	if (!swapchain) {
+		return;
+	}
+
+	if (swapchain->device) {
+		swapchain->device->UnbindTextureFromDevice(&swapchain->target);
+		if (swapchain->device->curSwapChain == swapchain) {
+			device_load_swapchain(swapchain->device, nullptr);
+		}
 	}
 
 	delete swapchain;
@@ -2704,6 +2849,9 @@ void gs_swapchain_destroy(gs_swapchain_t *swapchain)
 
 void gs_texture_destroy(gs_texture_t *tex)
 {
+	if (tex && tex->device) {
+		tex->device->UnbindTextureFromDevice(tex);
+	}
 	delete tex;
 }
 
@@ -2777,6 +2925,9 @@ void *gs_texture_get_obj(gs_texture_t *tex)
 
 void gs_cubetexture_destroy(gs_texture_t *cubetex)
 {
+	if (cubetex && cubetex->device) {
+		cubetex->device->UnbindTextureFromDevice(cubetex);
+	}
 	delete cubetex;
 }
 
@@ -2802,6 +2953,9 @@ enum gs_color_format gs_cubetexture_get_color_format(const gs_texture_t *cubetex
 
 void gs_voltexture_destroy(gs_texture_t *voltex)
 {
+	if (voltex && voltex->device) {
+		voltex->device->UnbindTextureFromDevice(voltex);
+	}
 	delete voltex;
 }
 
@@ -2886,6 +3040,11 @@ void gs_samplerstate_destroy(gs_samplerstate_t *samplerstate)
 			if (samplerstate->device->curSamplers[i] == samplerstate) {
 				samplerstate->device->curSamplers[i] = nullptr;
 			}
+		}
+		const uint32_t unboundMask =
+			samplerstate->device->pipelineState.InvalidateSampler(samplerstate->state.Get());
+		if (unboundMask != 0) {
+			samplerstate->device->UnbindSamplerSlots(unboundMask);
 		}
 	}
 
@@ -3272,6 +3431,13 @@ extern "C" EXPORT int device_texture_release_sync(gs_texture_t *tex, uint64_t ke
 	ComQIPtr<IDXGIKeyedMutex> keyedMutex(tex2d->texture);
 	if (!keyedMutex) {
 		return -1;
+	}
+
+	if (tex2d->device) {
+		const uint32_t srvMask = tex2d->device->pipelineState.UnbindTexture(tex, tex2d->texture.Get());
+		if (srvMask != 0) {
+			tex2d->device->UnbindShaderResourceSlots(srvMask);
+		}
 	}
 
 	HRESULT hr = keyedMutex->ReleaseSync(key);
