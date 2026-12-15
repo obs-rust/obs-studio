@@ -194,7 +194,6 @@ pub fn query_modifiers(mut is_pressed: impl FnMut(i32) -> bool) -> u32 {
 /// steps each binding `0..count` via [`query`], writes any changed
 /// `modifiers_match` latch before taking the action, and dispatches non-empty
 /// actions in order without holding a borrow across `on_action`.
-#[allow(unused_variables, unused_mut)]
 pub fn query_batch_indexed(
     count: usize,
     no_press: bool,
@@ -204,5 +203,17 @@ pub fn query_batch_indexed(
     mut write_latch: impl FnMut(usize, bool),
     mut on_action: impl FnMut(usize, Action),
 ) -> u32 {
-    0
+    let modifiers = query_modifiers(&mut is_pressed);
+    for index in 0..count {
+        let before = read(index);
+        let mut after = before;
+        let action = query(&mut after, modifiers, no_press, strict, &mut is_pressed);
+        if after.modifiers_match != before.modifiers_match {
+            write_latch(index, after.modifiers_match);
+        }
+        if action != Action::None {
+            on_action(index, action);
+        }
+    }
+    modifiers
 }

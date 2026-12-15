@@ -311,6 +311,7 @@ struct obs_hotkey_binding_count_fields obs_hotkey_binding_count_fields(obs_hotke
 	};
 }
 
+#ifdef obs_hotkey_binding_query
 struct obs_query_hotkeys_helper {
 	uint32_t modifiers;
 	bool no_press;
@@ -336,6 +337,19 @@ static inline void query_hotkeys(void)
 	};
 	enum_bindings(query_hotkey, &param);
 }
+#else
+static inline void query_hotkeys(void)
+{
+	static const struct obs_hotkey_binding_layout layout = {
+		.stride = sizeof(obs_hotkey_binding_t),
+		.key_offset = offsetof(obs_hotkey_binding_t, key),
+		.pressed_offset = offsetof(obs_hotkey_binding_t, pressed),
+		.modifiers_match_offset = offsetof(obs_hotkey_binding_t, modifiers_match),
+	};
+	obs_hotkeys_query_bindings(obs->hotkeys.bindings.array, obs->hotkeys.bindings.num, &layout,
+				   obs->hotkeys.thread_disable_press, obs->hotkeys.strict_modifiers);
+}
+#endif
 
 #define NBSP "\xC2\xA0"
 
