@@ -125,6 +125,14 @@ class Tier2ProofInputsTest(unittest.TestCase):
         for c in unbuilt:
             self.assertTrue(excluded(f"rust/{c}/src/lib.rs"), f"{c} is never built by Tier 2")
 
+    def test_tier2_closure_not_recomputed_per_crate(self):
+        from unittest import mock
+
+        cached = tier2_closure()
+        with mock.patch(f"{__name__}.tier2_closure", return_value=cached) as closure_spy:
+            self.test_crates_tier2_never_builds_are_dropped()
+        self.assertEqual(closure_spy.call_count, 1)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -226,6 +226,32 @@ class SelfTestTest(unittest.TestCase):
         self.assertIn("timed out after 1800 s", output.getvalue())
         self.assertIn("timed out after 600 s", output.getvalue())
 
+    def test_slow_modules_are_scheduled_first(self):
+        submitted = []
+
+        def fake_run(cmd, **kw):
+            name = cmd[cmd.index("-p") + 1]
+            submitted.append(name)
+            return subprocess.CompletedProcess(cmd, 0, f"ok {name}\n", "")
+
+        files = [
+            Path("test_alpha.py"),
+            Path("test_beta.py"),
+            Path("test_pulse_monitor_device.py"),
+            Path("test_tier2_configure.py"),
+        ]
+        with (
+            mock.patch.object(Path, "glob", return_value=files),
+            mock.patch.object(local_gate, "self_test_workers", return_value=1),
+            mock.patch.object(local_gate.subprocess, "run", side_effect=fake_run),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            local_gate.self_test()
+        self.assertEqual(
+            submitted,
+            ["test_tier2_configure.py", "test_pulse_monitor_device.py", "test_alpha.py", "test_beta.py"],
+        )
+
 
 class EnvironmentHintTest(unittest.TestCase):
     """Environment failures get a one-line hint naming the documented fix

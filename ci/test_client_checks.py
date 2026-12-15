@@ -10,6 +10,9 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
+
+import client_checks
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -150,6 +153,132 @@ class ClientChecksTest(unittest.TestCase):
         result = self.checks(swift=True, env={"PATH": os.path.dirname(shutil.which("uv")) + ":/usr/bin:/bin"})
         self.assertNotEqual(result.returncode, 0)
         self.assertNotIn("Ci-Attestation:", self.git("log", "-1", "--format=%B").stdout)
+
+
+class InputsReadTest(unittest.TestCase):
+    """Inputs.read binds HEAD^{tree} + clean index/worktree without linear file reads."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(prefix="client-checks-inputs-")
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name) / "repo"
+        self.root.mkdir()
+        self.git("init", "-q")
+        self.git("config", "user.name", "Inputs fixture")
+        self.git("config", "user.email", "inputs@example.invalid")
+        self.git("config", "commit.gpgsign", "false")
+        self.write("alpha.txt", "hello\n")
+        self.write("nested/beta space.txt", "world\n")
+        (self.root / "link.txt").symlink_to("alpha.txt")
+        self.commit("initial")
+        self.base = self.git("rev-parse", "HEAD").stdout.strip()
+
+    def write(self, rel: str, text: str) -> Path:
+        path = self.root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+        return path
+
+    def git(self, *args: str, cwd: Path | None = None) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(["git", *args], cwd=cwd or self.root, text=True, capture_output=True, check=True)
+
+    def commit(self, msg: str = "update") -> str:
+        self.git("add", "-A")
+        self.git("commit", "--allow-empty", "-qm", msg)
+        return self.git("rev-parse", "HEAD").stdout.strip()
+
+    def assert_rejected(self, reason: str) -> None:
+        with self.assertRaises(ValueError, msg=reason):
+            client_checks.Inputs.read(self.root, self.base)
+
+    def test_clean_snapshot_binds_tree_without_linear_file_reads(self):
+        with mock.patch.object(Path, "read_bytes", side_effect=AssertionError("must not read tracked files from disk")):
+            first = client_checks.Inputs.read(self.root, self.base)
+            second = client_checks.Inputs.read(self.root, self.base)
+        self.assertEqual(first, second)
+        self.assertEqual(first.head, self.base)
+        self.assertEqual(first.tree, self.git("rev-parse", "HEAD^{tree}").stdout.strip())
+        self.assertEqual(len(first.digest), 64)
+        self.assertIn("alpha.txt", first.tracked)
+        self.assertIn("nested/beta space.txt", first.tracked)
+        self.write("alpha.txt", "changed\n")
+        self.commit("modify alpha")
+        with mock.patch.object(Path, "read_bytes", side_effect=AssertionError("must not read tracked files from disk")):
+            updated = client_checks.Inputs.read(self.root, self.base)
+        self.assertNotEqual(updated.tree, first.tree)
+        self.assertNotEqual(updated.digest, first.digest)
+        self.assertEqual(updated.changed, ("alpha.txt",))
+
+    def test_rejects_worktree_index_mode_symlink_and_untracked_mutations(self):
+        # Unstaged edit
+        self.write("alpha.txt", "dirty\n")
+        self.assert_rejected("unstaged edit")
+        self.git("checkout", "--", "alpha.txt")
+
+        # Staged edit
+        self.write("alpha.txt", "staged\n")
+        self.git("add", "alpha.txt")
+        self.assert_rejected("staged edit")
+        self.git("reset", "--hard", "HEAD")
+
+        # Untracked nested file
+        untracked = self.write("fresh_dir/untracked.txt", "nope\n")
+        self.assert_rejected("nested untracked file")
+        untracked.unlink()
+        untracked.parent.rmdir()
+
+        # Deleted tracked file
+        (self.root / "alpha.txt").unlink()
+        self.assert_rejected("deleted tracked file")
+        self.git("checkout", "--", "alpha.txt")
+
+        # Mode change
+        (self.root / "alpha.txt").chmod(0o755)
+        self.assert_rejected("mode change")
+        self.git("checkout", "--", "alpha.txt")
+
+        # Symlink target change
+        (self.root / "link.txt").unlink()
+        (self.root / "link.txt").symlink_to("nested/beta space.txt")
+        self.assert_rejected("symlink change")
+        self.git("checkout", "--", "link.txt")
+
+        # Clean again after restoring
+        self.assertEqual(client_checks.Inputs.read(self.root, self.base).head, self.base)
+
+    def test_rejects_index_hidden_files_and_dirty_submodules(self):
+        # assume-unchanged hides worktree edits from plain git status
+        self.git("update-index", "--assume-unchanged", "alpha.txt")
+        self.write("alpha.txt", "hidden\n")
+        self.assert_rejected("assume-unchanged edit")
+        self.git("update-index", "--no-assume-unchanged", "alpha.txt")
+        self.git("checkout", "--", "alpha.txt")
+
+        # skip-worktree also hides worktree edits from plain git status
+        self.git("update-index", "--skip-worktree", "alpha.txt")
+        self.write("alpha.txt", "hidden-skip\n")
+        self.assert_rejected("skip-worktree edit")
+        self.git("update-index", "--no-skip-worktree", "alpha.txt")
+        self.git("checkout", "--", "alpha.txt")
+
+        # Dirty submodule (both modified tracked file and untracked file inside submodule)
+        sub_src = Path(self.tmp.name) / "sub_src"
+        sub_src.mkdir()
+        self.git("init", "-q", cwd=sub_src)
+        self.git("config", "user.name", "Sub", cwd=sub_src)
+        self.git("config", "user.email", "sub@example.invalid", cwd=sub_src)
+        self.git("config", "commit.gpgsign", "false", cwd=sub_src)
+        (sub_src / "sub.txt").write_text("sub\n", encoding="utf-8")
+        self.git("add", "sub.txt", cwd=sub_src)
+        self.git("commit", "-qm", "sub init", cwd=sub_src)
+        self.git("-c", "protocol.file.allow=always", "submodule", "add", "-q", str(sub_src), "submod")
+        self.commit("add submodule")
+        self.assertEqual(client_checks.Inputs.read(self.root, self.base).tree, self.git("rev-parse", "HEAD^{tree}").stdout.strip())
+        (self.root / "submod" / "sub.txt").write_text("dirty-sub\n", encoding="utf-8")
+        self.assert_rejected("dirty submodule tracked edit")
+        self.git("checkout", "--", "sub.txt", cwd=self.root / "submod")
+        (self.root / "submod" / "extra.txt").write_text("untracked-sub\n", encoding="utf-8")
+        self.assert_rejected("dirty submodule untracked file")
 
 
 if __name__ == "__main__":
