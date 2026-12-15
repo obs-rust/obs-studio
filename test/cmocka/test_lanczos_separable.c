@@ -795,6 +795,10 @@ static int group_setup(void **state)
 		fprintf(stderr, "GPU tests skipped: obs_startup failed (no display?)\n");
 		return 0;
 	}
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+	obs_add_data_path(TEST_LIBOBS_DATA_PATH);
+#pragma GCC diagnostic pop
 
 	struct obs_video_info ovi = {
 		.graphics_module = GRAPHICS_MODULE_PATH,

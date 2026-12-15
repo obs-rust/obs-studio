@@ -568,6 +568,7 @@ struct obs_core_video_mix {
 	gs_stagesurf_t *copy_surfaces_encode[NUM_TEXTURES];
 	gs_texture_t *render_texture;
 	gs_texture_t *output_texture;
+	gs_texture_t *lanczos_temp_texture;
 	enum gs_color_space render_space;
 	bool texture_rendered;
 	bool textures_copied[NUM_TEXTURES];

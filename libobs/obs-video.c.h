@@ -230,6 +230,110 @@ static inline gs_effect_t *get_scale_effect(struct obs_core_video_mix *mix, uint
 	return obs_video_scale_effect_pointer(video, obs_video_scale_effect_choice(&input));
 }
 
+static inline void obs_video_draw_scale_pass(gs_technique_t *tech, gs_eparam_t *image, gs_eparam_t *bres,
+					     gs_eparam_t *bres_i, gs_texture_t *src, gs_texture_t *dst,
+					     uint32_t src_width, uint32_t src_height, uint32_t dst_width,
+					     uint32_t dst_height, bool src_srgb, bool dst_srgb)
+{
+	gs_set_render_target(dst, NULL);
+	set_render_size(dst_width, dst_height);
+
+	if (bres) {
+		struct vec2 base;
+		vec2_set(&base, (float)src_width, (float)src_height);
+		gs_effect_set_vec2(bres, &base);
+	}
+
+	if (bres_i) {
+		struct vec2 base_i;
+		vec2_set(&base_i, 1.0f / (float)src_width, 1.0f / (float)src_height);
+		gs_effect_set_vec2(bres_i, &base_i);
+	}
+
+	if (src_srgb)
+		gs_effect_set_texture_srgb(image, src);
+	else
+		gs_effect_set_texture(image, src);
+
+	gs_enable_framebuffer_srgb(dst_srgb);
+	gs_enable_blending(false);
+
+	const size_t passes = gs_technique_begin(tech);
+	for (size_t i = 0; i < passes; i++) {
+		gs_technique_begin_pass(tech, i);
+		gs_draw_sprite(src, 0, dst_width, dst_height);
+		gs_technique_end_pass(tech);
+	}
+	gs_technique_end(tech);
+}
+
+static inline bool render_output_texture_lanczos(struct obs_core_video_mix *mix, gs_texture_t *texture,
+						 gs_texture_t *target, gs_effect_t *effect, uint32_t width,
+						 uint32_t height)
+{
+	const uint32_t base_width = mix->ovi.base_width;
+	const uint32_t base_height = mix->ovi.base_height;
+	gs_eparam_t *image = gs_effect_get_param_by_name(effect, "image");
+	gs_eparam_t *bres = gs_effect_get_param_by_name(effect, "base_dimension");
+	gs_eparam_t *bres_i = gs_effect_get_param_by_name(effect, "base_dimension_i");
+
+	if (height == base_height) {
+		gs_technique_t *tech_h = gs_effect_get_technique(effect, "DrawHorizontal");
+		if (!tech_h)
+			return false;
+		obs_video_draw_scale_pass(tech_h, image, bres, bres_i, texture, target, base_width, base_height, width,
+					  height, true, true);
+		gs_enable_blending(true);
+		gs_enable_framebuffer_srgb(false);
+		return true;
+	}
+
+	if (width == base_width) {
+		gs_technique_t *tech_v = gs_effect_get_technique(effect, "DrawVertical");
+		if (!tech_v)
+			return false;
+		obs_video_draw_scale_pass(tech_v, image, bres, bres_i, texture, target, base_width, base_height, width,
+					  height, true, true);
+		gs_enable_blending(true);
+		gs_enable_framebuffer_srgb(false);
+		return true;
+	}
+
+	gs_technique_t *tech_h = gs_effect_get_technique(effect, "DrawHorizontal");
+	gs_technique_t *tech_v = gs_effect_get_technique(effect, "DrawVertical");
+	if (!tech_h || !tech_v)
+		return false;
+
+	const uint64_t hv_pixels = (uint64_t)width * (uint64_t)base_height;
+	const uint64_t vh_pixels = (uint64_t)base_width * (uint64_t)height;
+	const bool h_first = hv_pixels <= vh_pixels;
+	const uint32_t mid_width = h_first ? width : base_width;
+	const uint32_t mid_height = h_first ? base_height : height;
+
+	gs_texture_t *temp = mix->lanczos_temp_texture;
+	if (!temp || gs_texture_get_width(temp) != mid_width || gs_texture_get_height(temp) != mid_height) {
+		gs_texture_destroy(temp);
+		temp = gs_texture_create(mid_width, mid_height, GS_RGBA16F, 1, NULL, GS_RENDER_TARGET);
+		mix->lanczos_temp_texture = temp;
+	}
+	if (!temp)
+		return false;
+
+	gs_technique_t *pass1_tech = h_first ? tech_h : tech_v;
+	gs_technique_t *pass2_tech = h_first ? tech_v : tech_h;
+
+	/* Pass 1 outputs linear signed RGBA16F so negative Lanczos lobes and
+	 * overshoot are preserved without 8-bit UNORM clamping or quantization. */
+	obs_video_draw_scale_pass(pass1_tech, image, bres, bres_i, texture, temp, base_width, base_height, mid_width,
+				  mid_height, true, false);
+	obs_video_draw_scale_pass(pass2_tech, image, bres, bres_i, temp, target, mid_width, mid_height, width, height,
+				  false, true);
+
+	gs_enable_blending(true);
+	gs_enable_framebuffer_srgb(false);
+	return true;
+}
+
 static const char *render_output_texture_name = "render_output_texture";
 static inline gs_texture_t *render_output_texture(struct obs_core_video_mix *mix, gs_texture_t *texture)
 {
@@ -243,6 +347,12 @@ static inline gs_texture_t *render_output_texture(struct obs_core_video_mix *mix
 	profile_start(render_output_texture_name);
 
 	gs_effect_t *effect = get_scale_effect(mix, width, height);
+	if (effect && effect == obs->video.lanczos_effect &&
+	    render_output_texture_lanczos(mix, texture, target, effect, width, height)) {
+		profile_end(render_output_texture_name);
+		return target;
+	}
+
 	gs_technique_t *tech = gs_effect_get_technique(effect, "Draw");
 
 	gs_eparam_t *image = gs_effect_get_param_by_name(effect, "image");

@@ -6,7 +6,8 @@
         "test/cmocka/test_lanczos_separable.c"
       ],
       "definitions": [
-        "LANCZOS_SCALE_EFFECT=\"${source}/libobs/data/lanczos_scale.effect\""
+        "LANCZOS_SCALE_EFFECT=\"${source}/libobs/data/lanczos_scale.effect\"",
+        "TEST_LIBOBS_DATA_PATH=\"${source}/libobs/data/\""
       ],
       "libraries": [
         "OBS::libobs",
