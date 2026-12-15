@@ -533,46 +533,6 @@ bool obs_output_interleave_add_caption(obs_output_t *output, struct encoder_pack
 _Static_assert(OBS_OUTPUT_RAW_AUDIO_FLAG_VIDEO == OBS_OUTPUT_VIDEO, "OBS_OUTPUT_VIDEO");
 _Static_assert(OBS_OUTPUT_RAW_AUDIO_FRAMES == AUDIO_OUTPUT_FRAMES, "AUDIO_OUTPUT_FRAMES");
 
-static void hook_data_capture(struct obs_output *output)
-{
-	encoded_callback_t encoded_callback;
-	bool has_video = flag_video(output);
-	bool has_audio = flag_audio(output);
-
-	if (flag_encoded(output)) {
-		pthread_mutex_lock(&output->interleaved_mutex);
-		reset_packet_data(output);
-		pthread_mutex_unlock(&output->interleaved_mutex);
-
-		encoded_callback = obs_output_raw_audio_interleave(has_video, has_audio) ? interleave_packets
-											 : default_encoded_callback;
-
-		if (obs_output_raw_audio_delay_on(output->delay_sec)) {
-			output->active_delay_ns = obs_output_raw_audio_delay_ns(output->delay_sec);
-			output->delay_cur_flags = output->delay_flags;
-			output->delay_callback = encoded_callback;
-			encoded_callback = process_delay;
-			os_atomic_set_bool(&output->delay_active, true);
-
-			blog(LOG_INFO,
-			     "Output '%s': %" PRIu32 " second delay "
-			     "active, preserve on disconnect is %s",
-			     output->context.name, output->delay_sec, preserve_active(output) ? "on" : "off");
-		}
-
-		if (has_audio)
-			start_audio_encoders(output, encoded_callback);
-		if (has_video)
-			start_video_encoders(output, encoded_callback);
-	} else {
-		if (has_video)
-			start_raw_video(output->video, obs_output_get_video_conversion(output), 1,
-					default_raw_video_callback, output);
-		if (has_audio)
-			start_raw_audio(output);
-	}
-}
-
 static inline void signal_start(struct obs_output *output)
 {
 	do_output_signal(output, "start");
