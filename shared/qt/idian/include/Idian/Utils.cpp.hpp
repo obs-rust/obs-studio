@@ -152,12 +152,7 @@ void Utils::applyColorToIcon(QLabel *label)
 
 QPixmap Utils::recolorPixmap(const QPixmap &src, const QColor &color)
 {
-	QImage img = src.toImage();
-	QPainter p(&img);
-	p.setCompositionMode(QPainter::CompositionMode_SourceIn);
-	p.fillRect(img.rect(), color);
-	p.end();
-	return QPixmap::fromImage(img);
+	return tintedPixmap(src, color);
 }
 
 // Updates the dynamic property 'class' on a widget with values in response to certain interaction events.

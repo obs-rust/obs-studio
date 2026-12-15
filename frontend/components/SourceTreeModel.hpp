@@ -1,5 +1,10 @@
 #pragma once
 
+#include "SourceTreeUpdates.hpp"
+
+#include <memory>
+#include <vector>
+
 #include <obs-frontend-api.h>
 #include <obs.hpp>
 
@@ -13,9 +18,21 @@ class SourceTreeModel : public QAbstractListModel {
 	friend class SourceTree;
 	friend class SourceTreeItem;
 
+	enum class Event { SceneRemoved, Removed, Visible, Locked, Selected, Deselected };
+	struct SceneConnections {
+		SourceTreeModel *model;
+		OBSScene scene;
+		std::vector<OBSSignal> connections;
+	};
+
 	SourceTree *st;
 	QVector<OBSSceneItem> items;
+	SourceTreeRoutes<obs_sceneitem_t *, obs_scene_t *, std::shared_ptr<SceneConnections>> routes;
 	bool hasGroups = false;
+
+	void SyncRoutes();
+	template<Event event> static void SceneSignal(void *data, calldata_t *cd);
+	void Deliver(Event event, OBSScene scene, OBSSceneItem item, bool value);
 
 	static void OBSFrontendEvent(enum obs_frontend_event event, void *ptr);
 	void Clear();
