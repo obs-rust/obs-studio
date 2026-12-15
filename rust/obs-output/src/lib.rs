@@ -151,6 +151,7 @@
 
 #![deny(unsafe_code)]
 
+pub mod audio_encoder_worker;
 pub mod caption_text;
 pub mod delay;
 pub mod encoder_add_connection;
