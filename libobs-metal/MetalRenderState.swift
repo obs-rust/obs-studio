@@ -76,4 +76,7 @@ struct MetalRenderState {
 
     var projections = [matrix_float4x4]()
     var inFlightRenderTargets = Set<MetalTexture>()
+    var activeTimers = [MetalTimer]()
+    var pendingTimers = [MetalTimer]()
+    var pendingTimerRanges = [MetalTimerRange]()
 }
