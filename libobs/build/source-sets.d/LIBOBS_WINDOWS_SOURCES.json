@@ -17,7 +17,6 @@
   "util/windows/window-match.h",
   "build/libobs.windows+.h.c",
   "build/libobs.windows-crash-handler+.h.c",
-  "build/libobs.windows-crash-handler-text+.h.c",
   "build/libobs.rust-window-helpers-windows+.h.c",
   "build/libobs.graphics-ffmpeg-host-windows+.h.c",
   "build/libobs.rust-window-helpers-metadata-windows+.h.c"

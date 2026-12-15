@@ -1,4 +1,4 @@
-#include "libobs/build/libobs-windows-crash-handler-text.pch.h"
+#include "libobs/build/libobs-ported-win-crash-handler-text.pch.h"
 
 #define SUCCESS_FORMAT_64                                                                    \
 	"%016" PRIX64 " %016" PRIX64 " %016" PRIX64 " %016" PRIX64 " "                    \
