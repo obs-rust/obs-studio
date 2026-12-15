@@ -8,6 +8,16 @@
 #undef obs_video_draw_mix_texture
 #undef obs_video_render_convert_plane
 
+#if defined(__MINGW32__)
+/* MinGW has no /alternatename: weak definitions (below) play its part. They
+ * are declared weak before the adapter's first use, as GCC requires. */
+__attribute__((weak)) void obs_video_draw_mix_texture(size_t mix_idx,
+						      uintptr_t (*call)(uint32_t, uintptr_t, uintptr_t));
+__attribute__((weak)) void obs_video_render_convert_plane(gs_effect_t *effect, gs_texture_t *target,
+							  const char *tech_name,
+							  uintptr_t (*call)(uint32_t, uintptr_t, uintptr_t));
+#endif
+
 #include "obs-video-render-passes-adapter.inc"
 
 /* COFF fallback when CARGO_INCREMENTAL=0 packs video_render_passes into a
@@ -16,6 +26,17 @@
 #if defined(_MSC_VER)
 #pragma comment(linker, "/alternatename:obs_video_draw_mix_texture=oracle_c_video_draw_mix_texture")
 #pragma comment(linker, "/alternatename:obs_video_render_convert_plane=oracle_c_video_render_convert_plane")
+#elif defined(__MINGW32__)
+void obs_video_draw_mix_texture(size_t mix_idx, uintptr_t (*call)(uint32_t, uintptr_t, uintptr_t))
+{
+	oracle_c_video_draw_mix_texture(mix_idx, call);
+}
+
+void obs_video_render_convert_plane(gs_effect_t *effect, gs_texture_t *target, const char *tech_name,
+				    uintptr_t (*call)(uint32_t, uintptr_t, uintptr_t))
+{
+	oracle_c_video_render_convert_plane(effect, target, tech_name, call);
+}
 #endif
 
 size_t oracle_video_render_passes(bool rust, bool convert, size_t index, size_t count, uint32_t w, uint32_t h,
