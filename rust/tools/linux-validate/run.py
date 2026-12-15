@@ -146,7 +146,10 @@ def task_arguments(env: Mapping[str, str], version_override: str) -> list[str]:
         # A host dir for the build-tree tarballs (#937); see validate.sh.
         arguments += host_directory(env, "OBS_TIER2_PACK_DIR", "/pack")
         arguments += ["--env", "OBS_TIER2_PACK=/pack"]
-    arguments += passthrough(env, ("OBS_EXTRA_CFLAGS", "OBS_EXTRA_CMAKE_ARGS"))
+    arguments += passthrough(
+        env,
+        ("OBS_EXTRA_CFLAGS", "OBS_EXTRA_CMAKE_ARGS", "OBS_TIER2_LINKER", "OBS_TIER2_DEBUG_INFO", "OBS_RUST_PROFILE"),
+    )
     if version_override:
         arguments += ["--env", f"OBS_VERSION_OVERRIDE={version_override}"]
     return arguments
