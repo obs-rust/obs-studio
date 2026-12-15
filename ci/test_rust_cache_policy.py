@@ -53,6 +53,16 @@ class RustCachePolicyTest(unittest.TestCase):
                 self.assertNotRegex(text, r"(?m)^\s+ZCCACHE_DISABLE:")
                 self.assertNotRegex(text, r"(?m)^\s+CCACHE_DISABLE:")
 
+    def test_ci_workflows_disable_cargo_incremental(self):
+        """Clean CI builds avoid Cargo incremental metadata overhead (#6885);
+        local dev keeps incremental enabled (ci/test_tier2_run.py)."""
+        for name in WORKFLOWS:
+            with self.subTest(workflow=name):
+                text = (ROOT / ".github/workflows" / name).read_text()
+                env = re.search(r"^env:\n((?:[ \t].*\n|\n)+)", text, re.M)
+                self.assertIsNotNone(env)
+                self.assertRegex(env[1], r'(?m)^  CARGO_INCREMENTAL: "0"$')
+
 
 if __name__ == "__main__":
     unittest.main()

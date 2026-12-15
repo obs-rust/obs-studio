@@ -153,6 +153,9 @@ env:
   # Pinned soldr can replay stale Rust output (zackees/zccache#1943).
   # Keep cook/target reuse and standalone C/C++ compiler caching enabled.
   SOLDR_RUSTC_WRAPPER: none
+  # Clean CI builds avoid Cargo incremental metadata overhead (#6885); local dev
+  # keeps incremental enabled (ci/test_tier2_run.py).
+  CARGO_INCREMENTAL: "0"
   # Queue validation executes commands; compiler artifacts may still be restored.
   SOLDR_VERDICTS: ${{ (github.event_name == 'merge_group' || github.event_name == 'pull_request') && 'off' || 'auto' }}
   # A Windows runner's Python decodes with the ANSI code page, so the ci/

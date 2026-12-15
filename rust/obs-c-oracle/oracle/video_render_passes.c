@@ -10,6 +10,14 @@
 
 #include "obs-video-render-passes-adapter.inc"
 
+/* COFF fallback when CARGO_INCREMENTAL=0 packs video_render_passes into a
+ * shared CGU pulled by non-obs-core test harnesses; real obs-core Rust symbols
+ * still take precedence whenever obs-core is linked (#6885). */
+#if defined(_MSC_VER)
+#pragma comment(linker, "/alternatename:obs_video_draw_mix_texture=oracle_c_video_draw_mix_texture")
+#pragma comment(linker, "/alternatename:obs_video_render_convert_plane=oracle_c_video_render_convert_plane")
+#endif
+
 size_t oracle_video_render_passes(bool rust, bool convert, size_t index, size_t count, uint32_t w, uint32_t h,
 				  size_t plane, char *output);
 

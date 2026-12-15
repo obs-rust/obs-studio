@@ -102,9 +102,65 @@ class SoldrCacheTest(unittest.TestCase):
         # macOS Mach-O is a bridge to ld64.lld, and Windows cross-links do not
         # opt in even though soldr 0.9.65 installs libllvm_ld.so on glibc >= 2.39
         # hosts (forge-ci/soldr#4281, forge-ci/reld#255).
+        # OBS_LINKER=default exports SOLDR_LINKER=default so callers can still
+        # decline [workspace.metadata.soldr] linker = "reld" (#6885).
         self.assertEqual(set(self.host_test_links(linux=False).values()), {""})
-        self.assertEqual(set(self.host_test_links(linux=True, env={"OBS_LINKER": "default"}).values()), {""})
+        self.assertEqual(set(self.host_test_links(linux=True, env={"OBS_LINKER": "default"}).values()), {"default"})
         self.assertEqual(set(self.host_test_links(linux=True, env={"SOLDR_LINKER": "mold"}).values()), {"mold"})
+
+    def test_linux_thp_enabled_only_on_high_ram_linux_hosts(self):
+        """RAM-gated Linux jemalloc THP speeds up rustc (~5%) on >=32 GiB hosts
+        without raising OOM risk on small runners (forge-ci/soldr#4780, #6885)."""
+        gib = 1024 ** 3
+        expected = "thp:always,metadata_thp:always"
+        with (
+            mock.patch.object(local_gate.host_platform, "is_linux", return_value=True),
+            mock.patch.object(local_gate, "linux_memory_limit_bytes", return_value=64 * gib),
+            mock.patch.object(local_gate, "linux_thp_available", return_value=True),
+            mock.patch.dict(os.environ, {}, clear=True),
+        ):
+            env = local_gate.soldr_env()
+            self.assertEqual(env.get("MALLOC_CONF"), expected)
+            self.assertEqual(env.get("_RJEM_MALLOC_CONF"), expected)
+
+        # Low-RAM host (< 32 GiB): never inject THP.
+        with (
+            mock.patch.object(local_gate.host_platform, "is_linux", return_value=True),
+            mock.patch.object(local_gate, "linux_memory_limit_bytes", return_value=16 * gib),
+            mock.patch.object(local_gate, "linux_thp_available", return_value=True),
+            mock.patch.dict(os.environ, {}, clear=True),
+        ):
+            env = local_gate.soldr_env()
+            self.assertNotIn("MALLOC_CONF", env)
+            self.assertNotIn("_RJEM_MALLOC_CONF", env)
+
+        # Kernel THP disabled ([never]) or OBS_THP=0 or non-Linux: omit.
+        for is_linux, thp_avail, caller in (
+            (False, True, {}),
+            (True, False, {}),
+            (True, True, {"OBS_THP": "0"}),
+        ):
+            with (
+                self.subTest(is_linux=is_linux, thp_avail=thp_avail, caller=caller),
+                mock.patch.object(local_gate.host_platform, "is_linux", return_value=is_linux),
+                mock.patch.object(local_gate, "linux_memory_limit_bytes", return_value=64 * gib),
+                mock.patch.object(local_gate, "linux_thp_available", return_value=thp_avail),
+                mock.patch.dict(os.environ, caller, clear=True),
+            ):
+                env = local_gate.soldr_env()
+                self.assertNotIn("MALLOC_CONF", env)
+                self.assertNotIn("_RJEM_MALLOC_CONF", env)
+
+        # Caller-specified MALLOC_CONF / _RJEM_MALLOC_CONF always wins.
+        with (
+            mock.patch.object(local_gate.host_platform, "is_linux", return_value=True),
+            mock.patch.object(local_gate, "linux_memory_limit_bytes", return_value=64 * gib),
+            mock.patch.object(local_gate, "linux_thp_available", return_value=True),
+            mock.patch.dict(os.environ, {"MALLOC_CONF": "custom"}, clear=True),
+        ):
+            env = local_gate.soldr_env()
+            self.assertEqual(env.get("MALLOC_CONF"), "custom")
+            self.assertEqual(env.get("_RJEM_MALLOC_CONF"), expected)
 
 
 class SelfTestTest(unittest.TestCase):
