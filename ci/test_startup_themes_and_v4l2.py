@@ -22,7 +22,7 @@ class StartupThemesAndV4l2Test(unittest.TestCase):
     def test_prepare_qss_uses_single_pass_substitution(self):
         text = (ROOT / "frontend/OBSApp_Themes.cpp.hpp").read_text(encoding="utf-8")
         body = text.split("static QString PrepareQSS(", 1)[1].split(
-            "static QStringList ParseFontFamilies(", 1
+            "template<typename T> static void FillEnumMap(", 1
         )[0]
         self.assertNotIn("stylesheet = stylesheet.replace(needle, replace);", body)
         self.assertIn("QHash<QString, QString> resolved", body)
