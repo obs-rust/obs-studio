@@ -1,0 +1,25 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_volume_meter_cache_and_display_policy": {
+      "sources": [
+        "frontend/tests/test_volume_meter_cache_and_display_policy.cpp"
+      ],
+      "requires": "HAVE_FRONTEND_PLAIN_TEST_OWNER",
+      "watch_inputs": [
+        "frontend/components/VolumeControlStatePolicy.hpp",
+        "frontend/components/VolumeMeterCacheKey.hpp",
+        "frontend/widgets/DisplayVisibilityPolicy.hpp"
+      ]
+    }
+  },
+  "tests": {
+    "test_volume_meter_cache_and_display_policy": {
+      "target": "test_volume_meter_cache_and_display_policy",
+      "requires": "HAVE_FRONTEND_PLAIN_TEST_OWNER",
+      "command": [
+        "${target}"
+      ]
+    }
+  }
+}
