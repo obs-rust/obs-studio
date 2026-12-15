@@ -26,6 +26,7 @@
 #include "d3d11-constant-pack.hpp"
 #include "d3d11-cross-adapter.hpp"
 #include "d3d11-timer-readback.hpp"
+#include "d3d11-pipeline-state.hpp"
 
 #include <windows.h>
 #include <dxgi1_6.h>
@@ -673,6 +674,7 @@ struct gs_shader_param {
 	std::vector<uint8_t> curValue;
 	std::vector<uint8_t> defaultValue;
 	bool changed;
+	struct gs_shader *shader = nullptr;
 
 	gs_shader_param(shader_var &var, uint32_t &texCounter);
 };
@@ -693,8 +695,10 @@ struct gs_shader : gs_obj {
 	D3D11_BUFFER_DESC bd = {};
 	std::vector<uint8_t> data;
 	ShaderConstantPack constPack;
+	std::vector<size_t> texParamIndices;
 
-	inline void UpdateParam(ShaderConstantPack &constData, gs_shader_param &param, bool &upload);
+	inline void UpdateTextureParam(gs_shader_param &param);
+	inline void UpdateParam(ShaderConstantPack &constData, gs_shader_param &param);
 	void UploadParams();
 
 	void BuildConstantBuffer();
@@ -991,6 +995,7 @@ struct gs_device {
 
 	gs_vertex_buffer *lastVertexBuffer = nullptr;
 	gs_vertex_shader *lastVertexShader = nullptr;
+	D3D11PipelineState pipelineState;
 
 	bool zstencilStateChanged = true;
 	bool rasterStateChanged = true;
@@ -1038,6 +1043,12 @@ struct gs_device {
 	void UpdateViewProjMatrix();
 
 	void FlushOutputViews();
+	void FlushVertexShader();
+	void FlushPixelShader();
+	void FlushSamplers();
+	void UnbindShaderResourceSlots(uint32_t slotMask);
+	void UnbindSamplerSlots(uint32_t slotMask);
+	void UnbindTextureFromDevice(gs_texture_t *tex);
 
 	void RebuildDevice();
 
