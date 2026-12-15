@@ -73,7 +73,12 @@ function(obs_soldr_find out)
   _obs_soldr_host_triple(triple)
   string(REPLACE "+" "-" _obs_soldr_file_ver "${OBS_SOLDR_VERSION}")
   string(REPLACE "+" "%2B" _obs_soldr_tag_ver "${OBS_SOLDR_VERSION}")
-  set(OBS_SOLDR_DOWNLOAD_DIR "${CMAKE_BINARY_DIR}/_deps/soldr-${_obs_soldr_file_ver}" CACHE PATH "Where to unpack soldr")
+  set(
+    OBS_SOLDR_DOWNLOAD_DIR
+    "${CMAKE_BINARY_DIR}/_deps/soldr-${_obs_soldr_file_ver}"
+    CACHE PATH
+    "Where to unpack soldr"
+  )
   set(name "soldr-v${_obs_soldr_file_ver}-${triple}.tar.zst")
   set(archive "${OBS_SOLDR_DOWNLOAD_DIR}/${name}")
   set(url "https://github.com/zackees/soldr/releases/download/v${_obs_soldr_tag_ver}/${name}")
