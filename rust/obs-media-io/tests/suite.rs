@@ -5,4 +5,4 @@ mod audio;
 #[path = "remux/main.rs"]
 mod remux;
 #[path = "video/main.rs"]
-mod video;
+pub(crate) mod video;
