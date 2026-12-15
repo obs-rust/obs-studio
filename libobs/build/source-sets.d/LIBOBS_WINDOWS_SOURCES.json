@@ -3,6 +3,7 @@
   "audio-monitoring/win32/wasapi-output.h",
   "graphics/graphics-ffmpeg-host-pq.h",
   "graphics/graphics-ffmpeg-host-wic-checks.h",
+  "obs-win-crash-handler-rules.h",
   "obs-win-crash-report.h",
   "obs-windows-keys.h",
   "obs-windows-symbol-paths.h",
@@ -18,6 +19,7 @@
   "build/libobs.windows+.h.c",
   "build/libobs.windows-crash-handler+.h.c",
   "build/libobs.rust-window-helpers-windows+.h.c",
+  "build/libobs.windows-crash-handler-rules+.h.c",
   "build/libobs.graphics-ffmpeg-host-windows+.h.c",
   "build/libobs.rust-window-helpers-metadata-windows+.h.c"
 ]

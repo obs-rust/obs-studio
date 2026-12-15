@@ -22,3 +22,6 @@
  * and the report's text (obs-win-crash-handler-text.c). */
 #include "libobs/obs-win-crash-report.h"
 #include "libobs/obs-win-crash-handler-text.h"
+
+/* and the crash handler's own rules (obs-win-crash-handler-rules.c). */
+#include "libobs/obs-win-crash-handler-rules.h"

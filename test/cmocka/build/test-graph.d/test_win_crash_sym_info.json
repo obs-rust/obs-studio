@@ -5,7 +5,16 @@
       "sources": [
         "test/cmocka/test_win_crash_sym_info.c",
         "libobs/obs-win-crash-report.c.h",
-        "libobs/obs-win-crash-handler-text.c.h"
+        "libobs/obs-win-crash-handler-text.c.h",
+        "libobs/obs-win-crash-handler-rules.c.h"
+      ],
+      "includes": [
+        "libobs"
+      ],
+      "watch_inputs": [
+        "libobs/build/libobs-windows-crash-handler.pch.h",
+        "libobs/build/libobs-windows-crash-handler-rules.pch.h",
+        "libobs/obs-win-crash-handler-rules.h"
       ],
       "libraries": [
         "OBS::libobs",
