@@ -106,9 +106,9 @@ class NativeB2Portability(unittest.TestCase):
     def test_service_handler_getters_supply_platform_link_services(self):
         # Replay the deferred support on both hosts: the live Rust logger also
         # selects host utilities, including the Windows filename formatter.
-        fragment = ROOT / "test/cmocka/tests.d/service_handler_getters_link_support.cmake"
+        fragment = ROOT / "test/cmocka/consolidated-link-support.cmake"
         name = "test_service_handler_getters_rust"
-        support = "service_handler_getters_platform_link_support"
+        support = "obs-rust-test-service-platform-link-support"
         for windows in (False, True):
             with self.subTest(windows=windows), tempfile.TemporaryDirectory() as directory:
                 source = Path(directory)
@@ -135,7 +135,7 @@ endfunction()
                           'add_executable(test_service_reference dummy.c)',
                           f'include("{fragment.as_posix()}")', "function(check_links)",
                           f"get_target_property(links {name} LINK_LIBRARIES)"]
-                for library in (support, "LibUUID::LibUUID", "PkgConfig::_service_handler_getters_gio"):
+                for library in (support, "LibUUID::LibUUID", "PkgConfig::_obs_link_support_gio"):
                     lines += [f"if(NOT {library} IN_LIST links)",
                               f'message(FATAL_ERROR "missing {library}")', "endif()"]
                 for library in ("Rpcrt4", "winmm"):
@@ -159,7 +159,7 @@ endfunction()
         # then link its crash/log/video providers without any libobs dependency.
         names = ("test_scene_audio_window_steps_rust", "test_scene_bounds_place_rust",
                  "test_scene_render_plan_steps_rust")
-        fragment = ROOT / "test/cmocka/tests.d/scene_item_locked_setter_link_support.cmake"
+        fragment = ROOT / "test/cmocka/consolidated-link-support.cmake"
         for windows in (False, True):
             with self.subTest(windows=windows), tempfile.TemporaryDirectory() as directory:
                 source = Path(directory)
@@ -190,26 +190,26 @@ int main(void) {
                          "add_library(OBS::caption INTERFACE IMPORTED)",
                          "add_library(Uthash::Uthash INTERFACE IMPORTED)",
                          "add_library(OBS::w32-pthreads INTERFACE IMPORTED)"]
-                for name in (*names, "test_scene_reference", "test_source_reference"):
+                for name in (*names, "test_scene_reference", "test_encoder_reference"):
                     lines.append(f'add_executable({name} "{dummy.as_posix()}")')
                     if name != "test_scene_reference":
                         lines.append(f"target_link_libraries({name} PRIVATE libobs_rust-static)")
                 lines += [f'include("{fragment.as_posix()}")', "function(check_links)"]
                 for name in names:
                     lines += [f"get_target_property(links {name} LINK_LIBRARIES)",
-                              "if(NOT scene_item_locked_setter_platform_link_support IN_LIST links)",
+                              "if(NOT obs-rust-test-platform-link-support IN_LIST links)",
                               f'message(FATAL_ERROR "{name}: missing platform services")', "endif()"]
                     for library in ("Rpcrt4", "winmm"):
                         condition = "NOT " if windows else ""
                         lines += [f"if({condition}{library} IN_LIST links)",
                                   f'message(FATAL_ERROR "{name}: incorrect {library} selection")', "endif()"]
-                for name in ("test_scene_reference", "test_source_reference"):
+                for name in ("test_scene_reference", "test_encoder_reference"):
                     lines += [f"get_target_property(links {name} LINK_LIBRARIES)",
-                              "if(scene_item_locked_setter_platform_link_support IN_LIST links)",
+                              "if(obs-rust-test-platform-link-support IN_LIST links)",
                               f'message(FATAL_ERROR "{name}: unexpected platform services")', "endif()"]
                 lines += [f'add_executable(scene_platform_probe "{probe.as_posix()}")',
                           f'target_include_directories(scene_platform_probe PRIVATE "{(ROOT / "libobs").as_posix()}")',
-                          "target_link_libraries(scene_platform_probe PRIVATE scene_item_locked_setter_platform_link_support)",
+                          "target_link_libraries(scene_platform_probe PRIVATE obs-rust-test-platform-link-support)",
                           "add_test(NAME scene_platform_probe COMMAND scene_platform_probe)",
                           "endfunction()", "cmake_language(DEFER CALL check_links)"]
                 (source / "CMakeLists.txt").write_text("\n".join(lines))
@@ -339,11 +339,11 @@ int main(void) {
         self.assertNotIn("abort()", body)
 
     def test_source_handler_getter_legacy_consumers_link_live_adapter(self):
-        # Exercise the deferred CMake rule, including duplicate suppression for
-        # graph targets and exclusion of targets that do not link the archive.
+        # Exercise the consolidated deferred CMake rule, ensuring Rust-static
+        # consumers receive the live demand-linked archive while C references do not.
         names = ("test_source_duplicate_steps_rust", "test_source_filter_chain_steps_rust",
                  "test_transition_clock_steps_rust", "test_transition_sample_time_steps_rust")
-        fragment = (ROOT / "test/cmocka/tests.d/source_handler_getter_link_support.cmake").as_posix()
+        fragment = (ROOT / "test/cmocka/consolidated-link-support.cmake").as_posix()
         adapter = (ROOT / "test/cmocka/source-handler-getter-link-support.c").as_posix()
         with tempfile.TemporaryDirectory() as directory:
             source = Path(directory)
@@ -352,20 +352,22 @@ int main(void) {
                      "add_library(libobs_rust-static INTERFACE)",
                      "add_library(OBS::caption INTERFACE IMPORTED)",
                      "add_library(Uthash::Uthash INTERFACE IMPORTED)",
+                     f'set(CMAKE_SOURCE_DIR "{ROOT.as_posix()}")',
                      f'set(CMAKE_CURRENT_SOURCE_DIR "{(ROOT / "test/cmocka").as_posix()}")']
             for name in (*names, "test_source_graph", "test_source_c_reference"):
                 lines.append(f'add_executable({name} "{adapter}")' if name == "test_source_graph"
                              else f'add_executable({name} "{(source / "dummy.c").as_posix()}")')
                 if name != "test_source_c_reference":
                     lines.append(f"target_link_libraries({name} PRIVATE libobs_rust-static)")
-            lines += [f'include("{fragment}")', "function(check_sources)"]
+            lines += [f'include("{fragment}")', "function(check_sources)",
+                      "get_target_property(archive_sources obs-rust-test-link-support SOURCES)",
+                      f'if(NOT "{adapter}" IN_LIST archive_sources)',
+                      'message(FATAL_ERROR "obs-rust-test-link-support missing source-handler-getter-link-support.c")', "endif()"]
             for name in (*names, "test_source_graph", "test_source_c_reference"):
-                expected = 0 if name == "test_source_c_reference" else 1
-                lines += [f"get_target_property(sources {name} SOURCES)", "set(count 0)",
-                          "foreach(item IN LISTS sources)", f'if(item STREQUAL "{adapter}")',
-                          "math(EXPR count \"${count}+1\")", "endif()", "endforeach()",
-                          f"if(NOT count EQUAL {expected})",
-                          f'message(FATAL_ERROR "{name}: adapter count ${{count}}")', "endif()"]
+                expected = "NOT " if name != "test_source_c_reference" else ""
+                lines += [f"get_target_property(links {name} LINK_LIBRARIES)",
+                          f"if({expected}obs-rust-test-link-support IN_LIST links)",
+                          f'message(FATAL_ERROR "{name}: unexpected link-support archive binding")', "endif()"]
             lines += ["endfunction()", "cmake_language(DEFER CALL check_sources)"]
             (source / "CMakeLists.txt").write_text("\n".join(lines))
             result = subprocess.run(["cmake", "-S", str(source), "-B", str(source / "build")],
@@ -408,7 +410,7 @@ int main(void) {
         text = (ROOT / stub).read_text()
         self.assertIn("obs_sceneitem_parent_fields", text)
         self.assertEqual(text.count("abort();"), 1)
-        legacy = (ROOT / "test/cmocka/tests.d/scene_item_parent_getter_link_support.cmake").read_text()
+        legacy = (ROOT / "test/cmocka/consolidated-link-support.cmake").read_text()
         self.assertIn("scene-item-parent-getter-link-stub.c", legacy)
         self.assertIn("libobs_rust-static", legacy)
 
@@ -429,7 +431,7 @@ int main(void) {
             text = (ROOT / path).read_text()
             self.assertIn("return os_atomic_load_bool(&item->user_visible);", text)
             self.assertNotIn("abort(", text)
-        legacy = (ROOT / "test/cmocka/tests.d/scene_item_visible_link_support.cmake").read_text()
+        legacy = (ROOT / "test/cmocka/consolidated-link-support.cmake").read_text()
         self.assertIn("scene-item-visible-link-support.c", legacy)
         self.assertIn("libobs_rust-static", legacy)
         self.assertIn("OBS::w32-pthreads", legacy)
@@ -456,7 +458,7 @@ int main(void) {
         self.assertIn("obs_scene_source_fields", text)
         self.assertIn("obs_sceneitem_source_fields", text)
         self.assertEqual(text.count("abort();"), 2)
-        legacy = (ROOT / "test/cmocka/tests.d/scene_source_getter_link_support.cmake").read_text()
+        legacy = (ROOT / "test/cmocka/consolidated-link-support.cmake").read_text()
         self.assertIn("scene-source-getter-link-stubs.c", legacy)
         self.assertIn("libobs_rust-static", legacy)
         self.assertIn('_target STREQUAL "test_scene_item_crop_rust"', legacy)
@@ -481,7 +483,7 @@ int main(void) {
             self.assertIn("return &item->is_group;", text)
             self.assertIn("return &item->source->context.data;", text)
             self.assertNotIn("abort(", text)
-        legacy = (ROOT / "test/cmocka/tests.d/scene_item_group_scene_link_support.cmake").read_text()
+        legacy = (ROOT / "test/cmocka/consolidated-link-support.cmake").read_text()
         self.assertIn("scene-item-group-scene-link-support.c", legacy)
         self.assertIn("libobs_rust-static", legacy)
         self.assertIn("OBS::w32-pthreads", legacy)
@@ -506,7 +508,7 @@ int main(void) {
         for symbol in ("obs_scene_group_query_fields", "obs_sceneitem_group_query_fields"):
             self.assertIn(symbol, text)
         self.assertEqual(text.count("abort();"), 2)
-        legacy = (ROOT / "test/cmocka/tests.d/scene_group_query_link_support.cmake").read_text()
+        legacy = (ROOT / "test/cmocka/consolidated-link-support.cmake").read_text()
         self.assertIn("scene-group-query-link-stubs.c", legacy)
         self.assertIn("libobs_rust-static", legacy)
 
@@ -556,7 +558,7 @@ int main(void) {
                 self.assertIn("SIMDe::SIMDe", target["header_libraries"])
                 self.assertIn({"name": "OBS::w32-pthreads", "requires": "OS_WINDOWS"},
                               target["libraries"])
-        legacy = (ROOT / "test/cmocka/tests.d/source_boolean_query_link_support.cmake").read_text()
+        legacy = (ROOT / "test/cmocka/consolidated-link-support.cmake").read_text()
         self.assertIn("source-boolean-query-link-stubs.c", legacy)
         self.assertIn("source-getter-log-link-stub.c", legacy)
         self.assertIn("$<$<PLATFORM_ID:Windows>:OBS::w32-pthreads>", legacy)
@@ -575,7 +577,7 @@ int main(void) {
                 self.assertIn("SIMDe::SIMDe", target["header_libraries"])
                 self.assertIn({"name": "OBS::w32-pthreads", "requires": "OS_WINDOWS"},
                               target["libraries"])
-        legacy = (ROOT / "test/cmocka/tests.d/source_state_getter_link_support.cmake").read_text()
+        legacy = (ROOT / "test/cmocka/consolidated-link-support.cmake").read_text()
         self.assertIn("source-state-getter-link-stubs.c", legacy)
         self.assertIn("source-getter-log-link-stub.c", legacy)
         self.assertIn("$<$<PLATFORM_ID:Windows>:OBS::w32-pthreads>", legacy)
@@ -592,7 +594,7 @@ int main(void) {
                 self.assertIn("test/cmocka/source-push-query-link-stubs.c", target["sources"])
                 self.assertIn("test/cmocka/source-getter-log-link-stub.c", target["sources"])
                 self.assertIn({"name": "OBS::w32-pthreads", "requires": "OS_WINDOWS"}, target["libraries"])
-        legacy = (ROOT / "test/cmocka/tests.d/source_push_query_link_support.cmake").read_text()
+        legacy = (ROOT / "test/cmocka/consolidated-link-support.cmake").read_text()
         self.assertIn("source-push-query-link-stubs.c", legacy)
         self.assertIn("source-getter-log-link-stub.c", legacy)
         self.assertIn("$<$<PLATFORM_ID:Windows>:OBS::w32-pthreads>", legacy)
@@ -606,7 +608,7 @@ int main(void) {
         for name in supported:
             with self.subTest(name=name):
                 self.assertIn(dependency, graph["targets"][name]["libraries"])
-        legacy = (ROOT / "test/cmocka/tests.d/source_deinterlace_getter_link_support.cmake").read_text()
+        legacy = (ROOT / "test/cmocka/consolidated-link-support.cmake").read_text()
         self.assertIn("$<$<PLATFORM_ID:Windows>:OBS::w32-pthreads>", legacy)
 
     def test_async_flag_link_support_imports_windows_pthreads(self):
@@ -618,7 +620,7 @@ int main(void) {
         for name in supported:
             with self.subTest(name=name):
                 self.assertIn(dependency, graph["targets"][name]["libraries"])
-        legacy = (ROOT / "test/cmocka/tests.d/source_async_flag_getter_link_support.cmake").read_text()
+        legacy = (ROOT / "test/cmocka/consolidated-link-support.cmake").read_text()
         self.assertIn("$<$<PLATFORM_ID:Windows>:OBS::w32-pthreads>", legacy)
 
     def test_filter_relationship_link_support_imports_windows_pthreads(self):
@@ -630,7 +632,7 @@ int main(void) {
         for name in supported:
             with self.subTest(name=name):
                 self.assertIn(dependency, graph["targets"][name]["libraries"])
-        legacy = (ROOT / "test/cmocka/tests.d/source_filter_relationship_getter_link_support.cmake").read_text()
+        legacy = (ROOT / "test/cmocka/consolidated-link-support.cmake").read_text()
         self.assertIn("$<$<PLATFORM_ID:Windows>:OBS::w32-pthreads>", legacy)
 
     def test_scene_static_consumers_supply_private_mutex_adapters(self):

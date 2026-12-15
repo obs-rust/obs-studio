@@ -41,8 +41,7 @@ fn canonical_encoder_refcounts_swap_is_registered() {
         fs::read_to_string(root.join("test/cmocka/encoder-refcounts-link-support.c")).unwrap();
     assert!(support.contains(&format!("#include \"{FIELDS}\"")));
     let fragment =
-        fs::read_to_string(root.join("test/cmocka/tests.d/encoder_refcounts_link_support.cmake"))
-            .unwrap();
+        fs::read_to_string(root.join("test/cmocka/consolidated-link-support.cmake")).unwrap();
     assert!(fragment.contains("libobs_rust-static"));
     assert!(fragment.contains("encoder-refcounts-link-support.c"));
 }

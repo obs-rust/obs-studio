@@ -38,6 +38,7 @@ foreach(consumer test_source_configure_steps_rust test_scene_configure_steps_rus
   add_executable(${{consumer}} EXCLUDE_FROM_ALL "{(source / 'main.c').as_posix()}")
   target_link_libraries(${{consumer}} PRIVATE libobs_rust-static)
 endforeach()
+include("{(ROOT / 'test/cmocka/consolidated-link-support.cmake').as_posix()}")
 file(GLOB fragments "{FRAGMENTS.as_posix()}/*_link_support.cmake")
 foreach(fragment IN LISTS fragments)
   file(READ "${{fragment}}" fragment_text)

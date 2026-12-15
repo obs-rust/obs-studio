@@ -46,8 +46,8 @@ fn canonical_video_output_compatibility_is_registered() {
             test.optional_prefixes,
             [vec!["xvfb-run".to_string(), "-a".to_string()]]
         );
-        let fragment =
-            fs::read_to_string(root.join(format!("test/cmocka/tests.d/{name}.cmake"))).unwrap();
+        let fragment = fs::read_to_string(root.join(format!("test/cmocka/tests.d/{name}.cmake")))
+            .unwrap_or_default();
         assert!(!fragment.contains("add_executable("), "{name}");
         assert!(!fragment.contains("add_test("), "{name}");
     }

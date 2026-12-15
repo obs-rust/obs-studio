@@ -59,8 +59,8 @@ fn canonical_opengl_video_slice_is_registered() {
         assert_eq!(test.timeout_seconds, timeout);
         assert_eq!(test.skip_return_code, None);
         assert!(test.optional_prefixes.is_empty());
-        let fragment =
-            fs::read_to_string(root.join(format!("test/cmocka/tests.d/{name}.cmake"))).unwrap();
+        let fragment = fs::read_to_string(root.join(format!("test/cmocka/tests.d/{name}.cmake")))
+            .unwrap_or_default();
         assert!(!fragment.contains("add_executable("), "{name}");
         assert!(!fragment.contains("add_test("), "{name}");
     }

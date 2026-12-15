@@ -530,7 +530,21 @@ function(obs_rust_static_consumers support native_owner)
         # members that introduce another callback in the opposite direction.
         # Keep the direct support edge visible to existing graph assertions. CMake
         # replaces its non-group occurrence with this same group during generation.
-        set(support_link "${support};$<LINK_GROUP:RESCAN,${_target_rust_lib},${support}>")
+        set(_rescan_members "${_target_rust_lib}")
+        set(_rescan_tail)
+        foreach(_link IN LISTS links)
+          if(TARGET "${_link}" AND _link MATCHES "^obs-rust-test-")
+            if(_link STREQUAL "obs-rust-test-stubs-link-support")
+              list(APPEND _rescan_tail "${_link}")
+            else()
+              list(APPEND _rescan_members "${_link}")
+            endif()
+          endif()
+        endforeach()
+        list(APPEND _rescan_members "${support}" ${_rescan_tail})
+        list(REMOVE_DUPLICATES _rescan_members)
+        list(JOIN _rescan_members "," _rescan_csv)
+        set(support_link "${support};$<LINK_GROUP:RESCAN,${_rescan_csv}>")
       endif()
       # Resolve static allocators/parser/logging before OBS's DLL import members.
       # An indirect consumer also needs this explicit first provider.

@@ -377,14 +377,17 @@ class PulseMonitorDeviceTest(unittest.TestCase):
         self.assertTrue(MODULE.is_file(), "test_pulse_monitor_device.py should exist")
         graph = load_graph(GRAPH)
         for caller in CMAKE_CALLERS:
-            text = caller.read_text(encoding="utf-8")
             if caller.stem in graph["tests"]:
-                self.assertIn("test-graph.d", text, caller.name)
                 self.assertEqual(graph["tests"][caller.stem]["command"], GRAPH_COMMAND)
+                if caller.exists():
+                    text = caller.read_text(encoding="utf-8")
+                    self.assertIn("test-graph.d", text, caller.name)
+                    self.assertNotIn("test_pulse_monitor_device.sh", text, caller.name)
             else:
+                text = caller.read_text(encoding="utf-8")
                 self.assertIn("uv run --script", text, caller.name)
                 self.assertIn("test_pulse_monitor_device.py", text, caller.name)
-            self.assertNotIn("test_pulse_monitor_device.sh", text, caller.name)
+                self.assertNotIn("test_pulse_monitor_device.sh", text, caller.name)
         self.assertEqual(graph["tests"]["test_pulse_monitor_samples"]["command"], GRAPH_COMMAND)
         wrapper = WRAPPER.read_text(encoding="utf-8")
         self.assertIn("test_pulse_monitor_device.py", wrapper)

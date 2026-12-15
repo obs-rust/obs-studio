@@ -70,10 +70,8 @@ fn canonical_hotkeys_background_status_consumers_are_switched() {
             "test_wayland_hotkeys",
         ]
     );
-    let support = fs::read_to_string(
-        root.join("test/cmocka/tests.d/hotkeys_background_status_link_support.cmake"),
-    )
-    .unwrap();
+    let support =
+        fs::read_to_string(root.join("test/cmocka/consolidated-link-support.cmake")).unwrap();
     for consumer in consumers {
         assert!(support.lines().any(|line| line.trim() == consumer));
     }

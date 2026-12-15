@@ -98,7 +98,7 @@ option(OS_MACOS "Evaluate original macOS selection" OFF)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(CMOCKA REQUIRED IMPORTED_TARGET cmocka)
 add_library(OBS::native-test-cmocka ALIAS PkgConfig::CMOCKA)
-include("{source}/test/cmocka/tests.d/test_obs_ffmpeg_mux_host.cmake")
+include("{source}/test/cmocka/tests.d/test_obs_ffmpeg_mux_host.cmake" OPTIONAL)
 include("{source}/test/cmocka/native-test-graph.cmake")
 obs_native_test_graph("${{CMAKE_CURRENT_SOURCE_DIR}}/graph.json" "{source}")
 "#

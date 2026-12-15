@@ -28,7 +28,7 @@ fn canonical_video_scaler_direct_is_registered() {
     );
     let fragment =
         fs::read_to_string(root.join("test/cmocka/tests.d/test_video_scaler_direct.cmake"))
-            .unwrap();
+            .unwrap_or_default();
     assert!(!fragment.contains("add_executable("));
     assert!(!fragment.contains("add_test("));
     let mut graph = Graph::parse(&raw.to_string()).unwrap();

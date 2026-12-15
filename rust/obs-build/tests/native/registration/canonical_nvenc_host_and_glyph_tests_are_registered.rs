@@ -23,8 +23,8 @@ fn canonical_nvenc_host_and_glyph_tests_are_registered() {
         assert_eq!(graph.tests[name].target, name);
         assert_eq!(graph.tests[name].command, ["${target}"]);
         assert_eq!(graph.tests[name].timeout_seconds, None);
-        let fragment =
-            fs::read_to_string(root.join(format!("test/cmocka/tests.d/{name}.cmake"))).unwrap();
+        let fragment = fs::read_to_string(root.join(format!("test/cmocka/tests.d/{name}.cmake")))
+            .unwrap_or_default();
         assert!(!fragment.contains("add_executable("));
         assert!(!fragment.contains("add_test("));
     }

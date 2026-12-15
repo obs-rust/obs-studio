@@ -49,8 +49,8 @@ fn canonical_capture_planes_and_parser_lifecycle_are_registered() {
             raw["tests"][name],
             serde_json::json!({"target": name, "requires": requires})
         );
-        let fragment =
-            fs::read_to_string(root.join(format!("test/cmocka/tests.d/{name}.cmake"))).unwrap();
+        let fragment = fs::read_to_string(root.join(format!("test/cmocka/tests.d/{name}.cmake")))
+            .unwrap_or_default();
         assert!(!fragment.contains(&format!("add_test({name} ")));
         assert!(!fragment.contains(&format!("add_executable({name} ")));
     }

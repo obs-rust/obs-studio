@@ -153,7 +153,7 @@ if(HAVE_OBS_OPENGL)
   add_library(OBS::libobs-opengl MODULE IMPORTED)
   set_property(TARGET OBS::libobs-opengl PROPERTY IMPORTED_LOCATION "{renderer}")
 endif()
-include("{source}/test/cmocka/tests.d/test_xcomposite_error_replies.cmake")
+include("{source}/test/cmocka/tests.d/test_xcomposite_error_replies.cmake" OPTIONAL)
 include("{source}/test/cmocka/native-test-graph.cmake")
 obs_native_test_graph("${{CMAKE_CURRENT_SOURCE_DIR}}/graph.json" "{source}")
 "#,

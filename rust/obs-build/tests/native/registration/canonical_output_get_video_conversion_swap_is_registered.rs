@@ -90,10 +90,8 @@ fn files_are_wired(root: &Path) {
     let link = fs::read_to_string(root.join("test/cmocka/output-video-conversion-link-support.c"))
         .unwrap();
     assert!(link.contains(&fields));
-    let fragment = fs::read_to_string(
-        root.join("test/cmocka/tests.d/output_video_conversion_link_support.cmake"),
-    )
-    .unwrap();
+    let fragment =
+        fs::read_to_string(root.join("test/cmocka/consolidated-link-support.cmake")).unwrap();
     assert!(fragment.contains("libobs_rust-static"));
     assert!(fragment.contains("output-video-conversion-link-support.c"));
     let shim =

@@ -436,6 +436,9 @@ if(OS_MACOS)
 endif()
 obs_native_test_graph("${CMAKE_CURRENT_SOURCE_DIR}/build/test-graph.d" "${CMAKE_SOURCE_DIR}")
 include("${CMAKE_CURRENT_SOURCE_DIR}/parallel-environment.cmake")
+# Consolidated link-support registration runs once after tests.d and
+# native-test-graph targets exist, before shared-link-support deduplication.
+include("${CMAKE_CURRENT_SOURCE_DIR}/consolidated-link-support.cmake")
 # Enqueue last: link-support fragments above add their sources through DEFER.
 include("${CMAKE_CURRENT_SOURCE_DIR}/shared-link-support.cmake")
 cmake_language(DEFER CALL obs_share_test_link_support)

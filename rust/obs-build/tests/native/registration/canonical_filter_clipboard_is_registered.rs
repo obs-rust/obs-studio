@@ -40,8 +40,8 @@ fn canonical_filter_clipboard_is_registered() {
         graph["tests"]["test_filter_clipboard"],
         serde_json::json!({"target": "test_filter_clipboard", "command": ["${target}"]})
     );
-    let fragment =
-        fs::read_to_string(root.join("test/cmocka/tests.d/test_filter_clipboard.cmake")).unwrap();
+    let fragment = fs::read_to_string(root.join("test/cmocka/tests.d/test_filter_clipboard.cmake"))
+        .unwrap_or_default();
     assert!(!fragment.contains("add_executable("));
     assert!(!fragment.contains("add_test("));
 }

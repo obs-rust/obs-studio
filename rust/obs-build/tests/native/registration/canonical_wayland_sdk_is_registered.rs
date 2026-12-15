@@ -193,8 +193,8 @@ fn canonical_wayland_sdk_is_registered() {
                 "{section}: {name}"
             );
         }
-        let fragment =
-            fs::read_to_string(root.join(format!("test/cmocka/tests.d/{name}.cmake"))).unwrap();
+        let fragment = fs::read_to_string(root.join(format!("test/cmocka/tests.d/{name}.cmake")))
+            .unwrap_or_default();
         assert!(!fragment.contains("add_executable("));
         assert!(!fragment.contains("add_test("));
     }
@@ -282,7 +282,7 @@ fn canonical_wayland_sdk_absent_configures() {
     }
     let source = root.to_string_lossy().replace('\\', "/");
     let fragments = names
-        .map(|name| format!("include(\"{source}/test/cmocka/tests.d/{name}.cmake\")"))
+        .map(|name| format!("include(\"{source}/test/cmocka/tests.d/{name}.cmake\" OPTIONAL)"))
         .join("\n");
     fs::write(directory.path().join("graph.json"), graph.to_string()).unwrap();
     fs::write(

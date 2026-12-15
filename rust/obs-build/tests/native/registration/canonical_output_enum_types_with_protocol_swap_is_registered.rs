@@ -81,10 +81,8 @@ fn files_are_wired(root: &Path) {
         fs::read_to_string(root.join("test/cmocka/output-enum-types-with-protocol-link-support.c"))
             .unwrap();
     assert!(link.contains(&fields));
-    let fragment = fs::read_to_string(
-        root.join("test/cmocka/tests.d/output_enum_types_with_protocol_link_support.cmake"),
-    )
-    .unwrap();
+    let fragment =
+        fs::read_to_string(root.join("test/cmocka/consolidated-link-support.cmake")).unwrap();
     assert!(fragment.contains("libobs_rust-static"));
     assert!(fragment.contains("output-enum-types-with-protocol-link-support.c"));
     assert!(fragment.contains("core-texture-activity-link-stubs.c"));

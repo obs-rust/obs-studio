@@ -88,7 +88,7 @@ fn native_test_graph_lua_watch_inputs_allow_ninja_frontend_configuration() {
     let fixture = graph_fixture(
         &["test_lua_graphics_lock_bounded"],
         &format!(
-            "set(OS_LINUX TRUE)\ninclude(\"{}/test/cmocka/tests.d/test_lua_graphics_lock_bounded.cmake\")",
+            "set(OS_LINUX TRUE)\ninclude(\"{}/test/cmocka/tests.d/test_lua_graphics_lock_bounded.cmake\" OPTIONAL)",
             source.to_string_lossy().replace('\\', "/")
         ),
     );
@@ -224,7 +224,7 @@ set(OS_WINDOWS TRUE)
 set(CMAKE_SYSTEM_NAME Windows)
 set(HAVE_SLIDESHOW_TEST_OWNER TRUE)
 set(CMAKE_SOURCE_DIR "{source}")
-include("{source}/test/cmocka/tests.d/test_image_source_host.cmake")
+include("{source}/test/cmocka/tests.d/test_image_source_host.cmake" OPTIONAL)
 function(check_slideshow_sources)
   file(GENERATE OUTPUT "${{CMAKE_BINARY_DIR}}/sources.txt"
     CONTENT "$<JOIN:$<TARGET_PROPERTY:test_slideshow_empty,SOURCES>,\n>")

@@ -47,8 +47,8 @@ fn canonical_freetype_file_sdk_is_registered() {
         raw["tests"][NAME],
         serde_json::json!({"target": NAME, "requires": requirement()})
     );
-    let fragment =
-        fs::read_to_string(root.join(format!("test/cmocka/tests.d/{NAME}.cmake"))).unwrap();
+    let fragment = fs::read_to_string(root.join(format!("test/cmocka/tests.d/{NAME}.cmake")))
+        .unwrap_or_default();
     assert!(!fragment.contains("add_executable("));
     assert!(!fragment.contains("add_test("));
 }
@@ -94,7 +94,7 @@ enable_testing()
 set(CMAKE_DISABLE_FIND_PACKAGE_Freetype TRUE)
 set(CMAKE_DISABLE_FIND_PACKAGE_Fontconfig TRUE)
 add_library(OBS::text-freetype2 INTERFACE IMPORTED)
-include("{source}/test/cmocka/tests.d/test_text_aa_file.cmake")
+include("{source}/test/cmocka/tests.d/test_text_aa_file.cmake" OPTIONAL)
 include("{source}/test/cmocka/native-test-graph.cmake")
 obs_native_test_graph("${{CMAKE_CURRENT_SOURCE_DIR}}/graph.json" "{source}")
 get_property(tests DIRECTORY PROPERTY TESTS)

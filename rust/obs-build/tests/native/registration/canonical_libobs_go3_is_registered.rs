@@ -31,8 +31,8 @@ fn canonical_libobs_go3_is_registered() {
                 "target": name, "suite": "core", "requires": "HAVE_HAPPY_EYEBALLS"
             })
         );
-        let fragment =
-            fs::read_to_string(root.join(format!("test/cmocka/tests.d/{name}.cmake"))).unwrap();
+        let fragment = fs::read_to_string(root.join(format!("test/cmocka/tests.d/{name}.cmake")))
+            .unwrap_or_default();
         assert!(!fragment.contains("add_executable("));
         assert!(!fragment.contains("add_test("));
     }

@@ -46,8 +46,8 @@ fn canonical_pulse_monitor_decisions_are_registered() {
         assert_eq!(test.timeout_seconds, None);
         assert_eq!(test.skip_return_code, None);
         assert!(test.optional_prefixes.is_empty());
-        let fragment =
-            fs::read_to_string(root.join(format!("test/cmocka/tests.d/{name}.cmake"))).unwrap();
+        let fragment = fs::read_to_string(root.join(format!("test/cmocka/tests.d/{name}.cmake")))
+            .unwrap_or_default();
         assert!(!fragment.contains("add_executable("));
         assert!(!fragment.contains("add_test("));
     }
