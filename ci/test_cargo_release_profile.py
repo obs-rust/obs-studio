@@ -61,6 +61,36 @@ class CargoReleaseProfileTest(unittest.TestCase):
         ]
         self.assertEqual(errors, [], "\n".join(errors))
 
+    def test_dev_and_test_build_overrides_optimize_build_scripts_and_proc_macros(self):
+        """Build scripts and proc-macros run on every dev/test build; optimize
+        them without debuginfo (forge-ci/soldr#4791, obs-rust/obs-studio#6885)."""
+        manifest = tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))
+        for profile in ("dev", "test"):
+            override = manifest.get("profile", {}).get(profile, {}).get("build-override", {})
+            with self.subTest(profile=profile):
+                self.assertEqual(override.get("opt-level"), 3)
+                self.assertIs(override.get("debug"), False)
+
+    def test_dylint_libraries_build_optimized(self):
+        """Dylint late/early passes walk every crate; building the lint library
+        at opt-level >= 2 cuts Dylint wall time without LTO overhead
+        (forge-ci/soldr#4789, obs-rust/obs-studio#6885)."""
+        manifests = sorted(ROOT.glob("dylints/*/Cargo.toml"))
+        self.assertTrue(manifests)
+        for path in manifests:
+            release = tomllib.loads(path.read_text(encoding="utf-8")).get("profile", {}).get("release", {})
+            with self.subTest(manifest=str(path.relative_to(ROOT))):
+                opt = release.get("opt-level")
+                self.assertIsInstance(opt, int)
+                self.assertGreaterEqual(opt, 2)
+                self.assertIs(release.get("lto"), False)
+
+    def test_workspace_metadata_soldr_selects_reld_linker(self):
+        """Use soldr's managed reld linker workspace-wide (#6885)."""
+        manifest = tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))
+        soldr_meta = manifest.get("workspace", {}).get("metadata", {}).get("soldr", {})
+        self.assertEqual(soldr_meta.get("linker"), "reld")
+
 
 if __name__ == "__main__":
     unittest.main()
