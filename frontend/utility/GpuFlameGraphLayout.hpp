@@ -196,6 +196,143 @@ inline void AppendNodeRecursive(const PassNode &node, int row, double startX, do
 	}
 }
 
+inline uint64_t ComputeRootTotalNs(const FlameSnapshot &snap, const PassNode *zoomed, bool useEma)
+{
+	if (zoomed != nullptr) {
+		return PickTotalNs(*zoomed, useEma);
+	}
+	uint64_t total = useEma && snap.emaTotalGpuNs > 0 ? snap.emaTotalGpuNs : snap.totalGpuNs;
+	if (total == 0) {
+		for (const auto &p : snap.passes) {
+			total += PickTotalNs(p, useEma);
+		}
+	}
+	return total;
+}
+
+inline void AppendUnzoomedRootAndStages(const FlameSnapshot &snap, uint64_t rootTotalNs, double pxPerNs,
+					uint64_t budgetNs, bool useEma, std::optional<double> externalGpuPercent,
+					int &nextId, int &maxRow, std::vector<LayoutBar> &outBars)
+{
+	const double obsWidth = static_cast<double>(rootTotalNs) * pxPerNs;
+	LayoutBar obsRoot;
+	obsRoot.id = nextId++;
+	obsRoot.row = 0;
+	obsRoot.x = 0.0;
+	obsRoot.width = obsWidth;
+	obsRoot.name = "OBS Graphics Render";
+	obsRoot.kind = "frame_root";
+	obsRoot.lane = "graphics_render";
+	obsRoot.adapterId = snap.adapterId;
+	obsRoot.totalNs = rootTotalNs;
+	obsRoot.selfNs = rootTotalNs;
+	obsRoot.budgetPercent = (static_cast<double>(rootTotalNs) * 100.0) / static_cast<double>(budgetNs);
+	outBars.push_back(std::move(obsRoot));
+
+	double cursor = obsWidth;
+	const double budgetPx = static_cast<double>(budgetNs) * pxPerNs;
+	if (externalGpuPercent.has_value() && *externalGpuPercent > 0.5 && cursor < budgetPx) {
+		const double extPct = std::clamp(*externalGpuPercent, 0.0, 100.0);
+		const double extWidth = std::min(budgetPx - cursor, (extPct / 100.0) * budgetPx);
+		if (extWidth >= 1.0) {
+			LayoutBar extBar;
+			extBar.id = nextId++;
+			extBar.row = 0;
+			extBar.x = cursor;
+			extBar.width = extWidth;
+			extBar.name = "Other Apps / Contention";
+			extBar.kind = "external_gpu";
+			extBar.lane = "graphics_render";
+			extBar.adapterId = snap.adapterId;
+			extBar.totalNs = static_cast<uint64_t>(extWidth / pxPerNs);
+			extBar.selfNs = extBar.totalNs;
+			extBar.budgetPercent = extPct;
+			outBars.push_back(std::move(extBar));
+			cursor += extWidth;
+		}
+	}
+	if (cursor + 1.0 < budgetPx) {
+		LayoutBar idleBar;
+		idleBar.id = nextId++;
+		idleBar.row = 0;
+		idleBar.x = cursor;
+		idleBar.width = budgetPx - cursor;
+		idleBar.name = "Idle Headroom";
+		idleBar.kind = "idle";
+		idleBar.lane = "graphics_render";
+		idleBar.adapterId = snap.adapterId;
+		idleBar.totalNs = static_cast<uint64_t>((budgetPx - cursor) / pxPerNs);
+		idleBar.selfNs = idleBar.totalNs;
+		idleBar.budgetPercent = (static_cast<double>(idleBar.totalNs) * 100.0) / static_cast<double>(budgetNs);
+		outBars.push_back(std::move(idleBar));
+	}
+
+	double stageX = 0.0;
+	for (size_t i = 0; i < snap.passes.size(); ++i) {
+		std::vector<int> path = {static_cast<int>(i)};
+		const double stageW = static_cast<double>(PickTotalNs(snap.passes[i], useEma)) * pxPerNs;
+		AppendNodeRecursive(snap.passes[i], 1, stageX, pxPerNs, budgetNs, useEma, path, nextId, maxRow,
+				    outBars);
+		stageX += stageW;
+	}
+}
+
+inline void PopulateEncodeLane(const FlameSnapshot &snap, double canvasWidthPx, double pxPerNs, uint64_t budgetNs,
+			       bool useEma, int &nextId, LayoutResult &res)
+{
+	if (snap.encodeLane.empty()) {
+		return;
+	}
+	res.hasEncodeLane = true;
+	double encX = 0.0;
+	for (const auto &enc : snap.encodeLane) {
+		const uint64_t ns = useEma && enc.emaNs > 0 ? enc.emaNs : enc.frameNs;
+		const double w = std::max(2.0, static_cast<double>(ns) * pxPerNs);
+		LayoutBar bar;
+		bar.id = nextId++;
+		bar.row = 0;
+		bar.x = encX;
+		bar.width = std::min(w, std::max(0.0, canvasWidthPx - encX));
+		bar.name = enc.name;
+		bar.plugin = enc.plugin;
+		bar.kind = "hardware_encode";
+		bar.lane = "hardware_encode";
+		bar.adapterId = enc.adapterId;
+		bar.totalNs = ns;
+		bar.selfNs = ns;
+		bar.budgetPercent = (static_cast<double>(ns) * 100.0) / static_cast<double>(budgetNs);
+		res.encodeBars.push_back(std::move(bar));
+		encX += w + 2.0;
+	}
+}
+
+inline void PopulateTransferLane(const FlameSnapshot &snap, double canvasWidthPx, double pxPerNs, uint64_t budgetNs,
+				 int &nextId, LayoutResult &res)
+{
+	if (!snap.crossAdapterTransfer.has_value()) {
+		return;
+	}
+	res.hasTransferLane = true;
+	const auto &xfer = *snap.crossAdapterTransfer;
+	LayoutBar bar;
+	bar.id = nextId++;
+	bar.row = 0;
+	bar.x = 0.0;
+	bar.width = std::clamp(static_cast<double>(xfer.copyLatencyNs) * pxPerNs, 4.0, canvasWidthPx);
+	char labelBuf[256];
+	std::snprintf(labelBuf, sizeof(labelBuf), "%s -> %s (%s, %.1f MB/s%s)", xfer.sourceAdapterId.c_str(),
+		      xfer.destAdapterId.c_str(), xfer.transport.c_str(), xfer.throughputMbS,
+		      xfer.droppedOffloads > 0 ? ", drops" : "");
+	bar.name = labelBuf;
+	bar.kind = "cross_adapter_transfer";
+	bar.lane = "cross_adapter_transfer";
+	bar.adapterId = xfer.sourceAdapterId + " -> " + xfer.destAdapterId;
+	bar.totalNs = xfer.copyLatencyNs;
+	bar.selfNs = xfer.copyLatencyNs;
+	bar.budgetPercent = (static_cast<double>(xfer.copyLatencyNs) * 100.0) / static_cast<double>(budgetNs);
+	res.transferBar = std::move(bar);
+}
+
 inline LayoutResult ComputeLayout(const FlameSnapshot &snap, double canvasWidthPx, bool useEma,
 				  const std::vector<int> &zoomPath = {},
 				  std::optional<double> externalGpuPercent = std::nullopt)
@@ -207,18 +344,7 @@ inline LayoutResult ComputeLayout(const FlameSnapshot &snap, double canvasWidthP
 
 	const uint64_t budgetNs = snap.frameBudgetNs > 0 ? snap.frameBudgetNs : 16666667ULL;
 	const PassNode *zoomed = ResolveZoomPath(snap.passes, zoomPath);
-
-	uint64_t rootTotalNs = 0;
-	if (zoomed != nullptr) {
-		rootTotalNs = PickTotalNs(*zoomed, useEma);
-	} else {
-		rootTotalNs = useEma && snap.emaTotalGpuNs > 0 ? snap.emaTotalGpuNs : snap.totalGpuNs;
-		if (rootTotalNs == 0) {
-			for (const auto &p : snap.passes) {
-				rootTotalNs += PickTotalNs(p, useEma);
-			}
-		}
-	}
+	const uint64_t rootTotalNs = ComputeRootTotalNs(snap, zoomed, useEma);
 
 	double baseScaleNs = zoomed != nullptr ? static_cast<double>(std::max<uint64_t>(rootTotalNs, 1ULL))
 					       : static_cast<double>(std::max(budgetNs, rootTotalNs)) * 1.08;
@@ -236,121 +362,24 @@ inline LayoutResult ComputeLayout(const FlameSnapshot &snap, double canvasWidthP
 		AppendNodeRecursive(*zoomed, 0, 0.0, pxPerNs, budgetNs, useEma, zoomPath, nextId, maxRow,
 				    res.graphicsBars);
 	} else {
-		// Row 0: Frame Root (OBS Graphics Render | Other Apps | Idle)
-		const double obsWidth = static_cast<double>(rootTotalNs) * pxPerNs;
-		LayoutBar obsRoot;
-		obsRoot.id = nextId++;
-		obsRoot.row = 0;
-		obsRoot.x = 0.0;
-		obsRoot.width = obsWidth;
-		obsRoot.name = "OBS Graphics Render";
-		obsRoot.kind = "frame_root";
-		obsRoot.lane = "graphics_render";
-		obsRoot.adapterId = snap.adapterId;
-		obsRoot.totalNs = rootTotalNs;
-		obsRoot.selfNs = rootTotalNs;
-		obsRoot.budgetPercent = (static_cast<double>(rootTotalNs) * 100.0) / static_cast<double>(budgetNs);
-		res.graphicsBars.push_back(std::move(obsRoot));
-
-		double cursor = obsWidth;
-		const double budgetPx = static_cast<double>(budgetNs) * pxPerNs;
-		if (externalGpuPercent.has_value() && *externalGpuPercent > 0.5 && cursor < budgetPx) {
-			const double extPct = std::clamp(*externalGpuPercent, 0.0, 100.0);
-			const double extWidth = std::min(budgetPx - cursor, (extPct / 100.0) * budgetPx);
-			if (extWidth >= 1.0) {
-				LayoutBar extBar;
-				extBar.id = nextId++;
-				extBar.row = 0;
-				extBar.x = cursor;
-				extBar.width = extWidth;
-				extBar.name = "Other Apps / Contention";
-				extBar.kind = "external_gpu";
-				extBar.lane = "graphics_render";
-				extBar.adapterId = snap.adapterId;
-				extBar.totalNs = static_cast<uint64_t>(extWidth / pxPerNs);
-				extBar.selfNs = extBar.totalNs;
-				extBar.budgetPercent = extPct;
-				res.graphicsBars.push_back(std::move(extBar));
-				cursor += extWidth;
-			}
-		}
-		if (cursor + 1.0 < budgetPx) {
-			LayoutBar idleBar;
-			idleBar.id = nextId++;
-			idleBar.row = 0;
-			idleBar.x = cursor;
-			idleBar.width = budgetPx - cursor;
-			idleBar.name = "Idle Headroom";
-			idleBar.kind = "idle";
-			idleBar.lane = "graphics_render";
-			idleBar.adapterId = snap.adapterId;
-			idleBar.totalNs = static_cast<uint64_t>((budgetPx - cursor) / pxPerNs);
-			idleBar.selfNs = idleBar.totalNs;
-			idleBar.budgetPercent =
-				(static_cast<double>(idleBar.totalNs) * 100.0) / static_cast<double>(budgetNs);
-			res.graphicsBars.push_back(std::move(idleBar));
-		}
-
-		double stageX = 0.0;
-		for (size_t i = 0; i < snap.passes.size(); ++i) {
-			std::vector<int> path = {static_cast<int>(i)};
-			const double stageW = static_cast<double>(PickTotalNs(snap.passes[i], useEma)) * pxPerNs;
-			AppendNodeRecursive(snap.passes[i], 1, stageX, pxPerNs, budgetNs, useEma, path, nextId, maxRow,
-					    res.graphicsBars);
-			stageX += stageW;
-		}
+		AppendUnzoomedRootAndStages(snap, rootTotalNs, pxPerNs, budgetNs, useEma, externalGpuPercent, nextId,
+					    maxRow, res.graphicsBars);
 	}
 	res.graphicsRows = maxRow + 1;
 
-	// Parallel Hardware Encode lane (#6046)
-	if (!snap.encodeLane.empty()) {
-		res.hasEncodeLane = true;
-		double encX = 0.0;
-		for (const auto &enc : snap.encodeLane) {
-			const uint64_t ns = useEma && enc.emaNs > 0 ? enc.emaNs : enc.frameNs;
-			const double w = std::max(2.0, static_cast<double>(ns) * pxPerNs);
-			LayoutBar bar;
-			bar.id = nextId++;
-			bar.row = 0;
-			bar.x = encX;
-			bar.width = std::min(w, std::max(0.0, canvasWidthPx - encX));
-			bar.name = enc.name;
-			bar.plugin = enc.plugin;
-			bar.kind = "hardware_encode";
-			bar.lane = "hardware_encode";
-			bar.adapterId = enc.adapterId;
-			bar.totalNs = ns;
-			bar.selfNs = ns;
-			bar.budgetPercent = (static_cast<double>(ns) * 100.0) / static_cast<double>(budgetNs);
-			res.encodeBars.push_back(std::move(bar));
-			encX += w + 2.0;
+	PopulateEncodeLane(snap, canvasWidthPx, pxPerNs, budgetNs, useEma, nextId, res);
+	PopulateTransferLane(snap, canvasWidthPx, pxPerNs, budgetNs, nextId, res);
+	return res;
+}
+
+inline const LayoutBar *HitTestRowBars(const std::vector<LayoutBar> &bars, double x, int requiredRow)
+{
+	for (const auto &bar : bars) {
+		if ((requiredRow < 0 || bar.row == requiredRow) && x >= bar.x && x <= bar.x + bar.width) {
+			return &bar;
 		}
 	}
-
-	// Conditional Cross-GPU Transfer (PCIe Offload) lane (#6894)
-	if (snap.crossAdapterTransfer.has_value()) {
-		res.hasTransferLane = true;
-		const auto &xfer = *snap.crossAdapterTransfer;
-		LayoutBar bar;
-		bar.id = nextId++;
-		bar.row = 0;
-		bar.x = 0.0;
-		bar.width = std::clamp(static_cast<double>(xfer.copyLatencyNs) * pxPerNs, 4.0, canvasWidthPx);
-		char labelBuf[256];
-		std::snprintf(labelBuf, sizeof(labelBuf), "%s -> %s (%s, %.1f MB/s%s)", xfer.sourceAdapterId.c_str(),
-			      xfer.destAdapterId.c_str(), xfer.transport.c_str(), xfer.throughputMbS,
-			      xfer.droppedOffloads > 0 ? ", drops" : "");
-		bar.name = labelBuf;
-		bar.kind = "cross_adapter_transfer";
-		bar.lane = "cross_adapter_transfer";
-		bar.adapterId = xfer.sourceAdapterId + " -> " + xfer.destAdapterId;
-		bar.totalNs = xfer.copyLatencyNs;
-		bar.selfNs = xfer.copyLatencyNs;
-		bar.budgetPercent = (static_cast<double>(xfer.copyLatencyNs) * 100.0) / static_cast<double>(budgetNs);
-		res.transferBar = std::move(bar);
-	}
-
-	return res;
+	return nullptr;
 }
 
 inline const LayoutBar *HitTest(const LayoutResult &layout, double x, double y,
@@ -364,35 +393,23 @@ inline const LayoutBar *HitTest(const LayoutResult &layout, double x, double y,
 
 	if (y < graphicsBottom) {
 		const int row = static_cast<int>((y - m.topPadding) / rowStep);
-		for (const auto &bar : layout.graphicsBars) {
-			if (bar.row == row && x >= bar.x && x <= bar.x + bar.width) {
-				return &bar;
-			}
-		}
-		return nullptr;
+		return HitTestRowBars(layout.graphicsBars, x, row);
 	}
 
 	double cursorY = graphicsBottom;
 	if (layout.hasEncodeLane) {
 		const double laneTop = cursorY + m.dividerHeight;
 		if (y >= laneTop && y <= laneTop + m.rowHeight) {
-			for (const auto &bar : layout.encodeBars) {
-				if (x >= bar.x && x <= bar.x + bar.width) {
-					return &bar;
-				}
-			}
-			return nullptr;
+			return HitTestRowBars(layout.encodeBars, x, -1);
 		}
 		cursorY = laneTop + rowStep;
 	}
 
 	if (layout.hasTransferLane && layout.transferBar.has_value()) {
 		const double laneTop = cursorY + m.dividerHeight;
-		if (y >= laneTop && y <= laneTop + m.rowHeight) {
-			const auto &bar = *layout.transferBar;
-			if (x >= bar.x && x <= bar.x + bar.width) {
-				return &bar;
-			}
+		const auto &bar = *layout.transferBar;
+		if (y >= laneTop && y <= laneTop + m.rowHeight && x >= bar.x && x <= bar.x + bar.width) {
+			return &bar;
 		}
 	}
 	return nullptr;

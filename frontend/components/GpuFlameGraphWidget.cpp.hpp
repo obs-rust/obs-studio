@@ -74,7 +74,8 @@ GpuFlameGraphLayout::PassNode ParsePassNode(const QJsonObject &o)
 	n.emaSelfNs = static_cast<uint64_t>(std::max(0.0, o["ema_self_ns"].toDouble(0.0)));
 	n.gpuMemoryBytes = static_cast<uint64_t>(std::max(0.0, o["gpu_memory_bytes"].toDouble(0.0)));
 	n.gpuResources = static_cast<uint64_t>(std::max(0.0, o["gpu_resources"].toDouble(0.0)));
-	for (const QJsonValue child : o["children"].toArray()) {
+	const QJsonArray children = o["children"].toArray();
+	for (const auto &child : children) {
 		n.children.push_back(ParsePassNode(child.toObject()));
 	}
 	return n;
@@ -580,11 +581,13 @@ GpuFlameGraphLayout::FlameSnapshot GpuFlameGraphWidget::ParseSnapshotJson(const 
 		snap.adapterId = obj["adapter_id"].toString().toStdString();
 	}
 
-	for (const QJsonValue pv : obj["passes"].toArray()) {
+	const QJsonArray passes = obj["passes"].toArray();
+	for (const auto &pv : passes) {
 		snap.passes.push_back(ParsePassNode(pv.toObject()));
 	}
 
-	for (const QJsonValue ev : obj["encode_lane"].toArray()) {
+	const QJsonArray encodeLane = obj["encode_lane"].toArray();
+	for (const auto &ev : encodeLane) {
 		const QJsonObject eo = ev.toObject();
 		GpuFlameGraphLayout::EncodeSpan enc;
 		enc.name = eo["name"].toString().toStdString();
