@@ -216,7 +216,9 @@ fn batch_planes_ffi_null_duplicated_and_call_count() {
     let plane_count = 48usize;
     let pos = 13usize;
     let count = 111usize;
-    let gain: Vec<f32> = (0..count).map(|i| if i % 2 == 0 { 1.0 } else { 0.5 }).collect();
+    let gain: Vec<f32> = (0..count)
+        .map(|i| if i % 2 == 0 { 1.0 } else { 0.5 })
+        .collect();
     let mut rust_outs: Vec<Vec<f32>> = (0..plane_count)
         .map(|p| random_floats(FRAMES, 10 + p as u64))
         .collect();
@@ -300,7 +302,11 @@ fn batch_planes_ffi_null_duplicated_and_call_count() {
         unsafe {
             oracle_obs_scene_audio_mix_add(c_add_outs[p].as_mut_ptr(), ins[p].as_ptr(), pos, count);
         }
-        assert_eq!(bits(&rust_add_outs[p]), bits(&c_add_outs[p]), "add plane {p}");
+        assert_eq!(
+            bits(&rust_add_outs[p]),
+            bits(&c_add_outs[p]),
+            "add plane {p}"
+        );
     }
 }
 

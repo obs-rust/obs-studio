@@ -699,10 +699,30 @@ fn batch_ffi_null_safety_and_call_counts() {
         hide_active: false,
     };
     let identity = matrix4 {
-        x: vec4 { x: 1.0, y: 0.0, z: 0.0, w: 0.0 },
-        y: vec4 { x: 0.0, y: 1.0, z: 0.0, w: 0.0 },
-        z: vec4 { x: 0.0, y: 0.0, z: 1.0, w: 0.0 },
-        t: vec4 { x: 5.0, y: 8.0, z: 0.0, w: 1.0 },
+        x: vec4 {
+            x: 1.0,
+            y: 0.0,
+            z: 0.0,
+            w: 0.0,
+        },
+        y: vec4 {
+            x: 0.0,
+            y: 1.0,
+            z: 0.0,
+            w: 0.0,
+        },
+        z: vec4 {
+            x: 0.0,
+            y: 0.0,
+            z: 1.0,
+            w: 0.0,
+        },
+        t: vec4 {
+            x: 5.0,
+            y: 8.0,
+            z: 0.0,
+            w: 1.0,
+        },
     };
 
     // Count FFI hops: unbatched direct = 5, batched direct = 1.
