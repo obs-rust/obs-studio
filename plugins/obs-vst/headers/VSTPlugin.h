@@ -28,6 +28,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include <obs-module.h>
 #include "aeffectx.h"
 #include "vst-plugin-callbacks.hpp"
+#include "VstHotPath.hpp"
 #include "EditorWidget.h"
 
 #include "vst-platform-types.hpp"
@@ -37,10 +38,9 @@ class EditorWidget;
 class VSTPlugin : public QObject {
 	Q_OBJECT
 
-	/* Because effect is always changed in UI thread, so lockEffect is only necessary for these situations:
-	1. access effect object outside of UI thread;
-	2. close/delete effect object any where. */
-	std::recursive_mutex lockEffect;
+	/* Lock-free audio-thread reader slot; published only when effect and
+	 * buffers are ready, and drained before teardown in unloadEffect(). */
+	obs_vst::VstActiveEffectSlot<AEffect> activeEffectSlot;
 	AEffect *effect = nullptr;
 	obs_source_t *sourceContext;
 	obs_weak_source_t *weakSource = nullptr;
@@ -58,15 +58,20 @@ class VSTPlugin : public QObject {
 
 	AEffect *loadEffect();
 
-	std::atomic_bool effectReady = false;
+	obs_vst::VstCachedNames cachedNames;
+	std::mutex signalMutex;
+	obs_weak_source_t *weakParent = nullptr;
+	bool filterSignalConnected = false;
 
-	std::string sourceName;
-	std::string filterName;
-	char effectName[64];
+	static void onFilterRenamed(void *data, calldata_t *cd);
+	static void onParentRenamed(void *data, calldata_t *cd);
+	void disconnectSignals();
+
+	char effectName[64] = {};
 	// Remove below... or comment out
-	char vendorString[64];
+	char vendorString[64] = {};
 
-	VstTimeInfo mTimeInfo;
+	VstTimeInfo mTimeInfo = {};
 
 #include "vst-module-members.inc"
 
@@ -83,12 +88,14 @@ public:
 	~VSTPlugin();
 	void loadEffectFromPath(const std::string &path);
 	void unloadEffect();
+	void attachParent(obs_source_t *parent);
+	void detachParent(obs_source_t *parent);
+	void prepareForDestroy();
 	std::string getEffectPath();
 	std::string getChunk();
 	void setChunk(const std::string &data);
 	void setProgram(const int programNumber);
 	int getProgram();
-	void getSourceNames();
 	obs_audio_data *process(struct obs_audio_data *audio);
 	bool openInterfaceWhenActive = false;
 	bool vstLoaded();

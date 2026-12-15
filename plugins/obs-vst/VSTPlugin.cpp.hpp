@@ -82,15 +82,123 @@ VSTPlugin::VSTPlugin(obs_source_t *sourceContext)
 	: sourceContext{sourceContext},
 	  weakSource{obs_source_get_weak_source(sourceContext)}
 {
+	if (sourceContext) {
+		cachedNames.setFilterName(obs_source_get_name(sourceContext));
+		signal_handler_t *sh = obs_source_get_signal_handler(sourceContext);
+		if (sh) {
+			signal_handler_connect(sh, "rename", onFilterRenamed, this);
+			filterSignalConnected = true;
+		}
+	}
 }
 
 VSTPlugin::~VSTPlugin()
 {
+	disconnectSignals();
+
 	unloadEffect();
 
 	cleanupChannelBuffers();
 
 	obs_weak_source_release(weakSource);
+}
+
+void VSTPlugin::onFilterRenamed(void *data, calldata_t *cd)
+{
+	VSTPlugin *self = static_cast<VSTPlugin *>(data);
+	const char *newName = calldata_string(cd, "new_name");
+	self->cachedNames.setFilterName(newName);
+}
+
+void VSTPlugin::onParentRenamed(void *data, calldata_t *cd)
+{
+	VSTPlugin *self = static_cast<VSTPlugin *>(data);
+	const char *newName = calldata_string(cd, "new_name");
+	self->cachedNames.setSourceName(newName);
+}
+
+void VSTPlugin::attachParent(obs_source_t *parent)
+{
+	std::lock_guard<std::mutex> lock(signalMutex);
+	if (weakParent) {
+		obs_source_t *prevParent = obs_weak_source_get_source(weakParent);
+		if (prevParent) {
+			signal_handler_t *prevSh = obs_source_get_signal_handler(prevParent);
+			if (prevSh) {
+				signal_handler_disconnect(prevSh, "rename", onParentRenamed, this);
+			}
+			obs_source_release(prevParent);
+		}
+		obs_weak_source_release(weakParent);
+		weakParent = nullptr;
+	}
+
+	if (parent) {
+		cachedNames.setSourceName(obs_source_get_name(parent));
+		signal_handler_t *sh = obs_source_get_signal_handler(parent);
+		if (sh) {
+			signal_handler_connect(sh, "rename", onParentRenamed, this);
+			weakParent = obs_source_get_weak_source(parent);
+		}
+	} else {
+		cachedNames.clearSourceName();
+	}
+}
+
+void VSTPlugin::detachParent(obs_source_t *parent)
+{
+	std::lock_guard<std::mutex> lock(signalMutex);
+	if (parent) {
+		signal_handler_t *sh = obs_source_get_signal_handler(parent);
+		if (sh) {
+			signal_handler_disconnect(sh, "rename", onParentRenamed, this);
+		}
+	}
+	if (weakParent) {
+		if (!parent) {
+			obs_source_t *prevParent = obs_weak_source_get_source(weakParent);
+			if (prevParent) {
+				signal_handler_t *prevSh = obs_source_get_signal_handler(prevParent);
+				if (prevSh) {
+					signal_handler_disconnect(prevSh, "rename", onParentRenamed, this);
+				}
+				obs_source_release(prevParent);
+			}
+		}
+		obs_weak_source_release(weakParent);
+		weakParent = nullptr;
+	}
+	cachedNames.clearSourceName();
+}
+
+void VSTPlugin::disconnectSignals()
+{
+	std::lock_guard<std::mutex> lock(signalMutex);
+	if (filterSignalConnected && sourceContext) {
+		signal_handler_t *sh = obs_source_get_signal_handler(sourceContext);
+		if (sh) {
+			signal_handler_disconnect(sh, "rename", onFilterRenamed, this);
+		}
+		filterSignalConnected = false;
+	}
+	if (weakParent) {
+		obs_source_t *parent = obs_weak_source_get_source(weakParent);
+		if (parent) {
+			signal_handler_t *sh = obs_source_get_signal_handler(parent);
+			if (sh) {
+				signal_handler_disconnect(sh, "rename", onParentRenamed, this);
+			}
+			obs_source_release(parent);
+		}
+		obs_weak_source_release(weakParent);
+		weakParent = nullptr;
+	}
+}
+
+void VSTPlugin::prepareForDestroy()
+{
+	disconnectSignals();
+	activeEffectSlot.unpublishAndWait();
 }
 
 void VSTPlugin::createChannelBuffers(size_t count)
@@ -101,12 +209,12 @@ void VSTPlugin::createChannelBuffers(size_t count)
 	numChannels = std::max((size_t)0, count);
 
 	if (numChannels > 0) {
-		inputs = (float **)bmalloc(sizeof(float *) * numChannels);
-		outputs = (float **)bmalloc(sizeof(float *) * numChannels);
-		channelrefs = (float **)bmalloc(sizeof(float *) * numChannels);
+		inputs = (float **)bzalloc(sizeof(float *) * numChannels);
+		outputs = (float **)bzalloc(sizeof(float *) * numChannels);
+		channelrefs = (float **)bzalloc(sizeof(float *) * numChannels);
 		for (size_t channel = 0; channel < numChannels; channel++) {
-			inputs[channel] = (float *)bmalloc(sizeof(float) * static_cast<size_t>(blocksize));
-			outputs[channel] = (float *)bmalloc(sizeof(float) * static_cast<size_t>(blocksize));
+			inputs[channel] = (float *)bzalloc(sizeof(float) * static_cast<size_t>(blocksize));
+			outputs[channel] = (float *)bzalloc(sizeof(float) * static_cast<size_t>(blocksize));
 		}
 	}
 }
@@ -156,10 +264,7 @@ void VSTPlugin::loadEffectFromPath(const std::string &path)
 			return;
 		}
 
-		{
-			std::lock_guard<std::recursive_mutex> lock(lockEffect);
-			effect = effectTemp;
-		}
+		effect = effectTemp;
 
 		// Check plug-in's magic number
 		// If incorrect, then the file either was not loaded properly,
@@ -211,7 +316,13 @@ void VSTPlugin::loadEffectFromPath(const std::string &path)
 
 		effect->dispatcher(effect, effMainsChanged, 0, 1, nullptr, 0);
 
-		effectReady = true;
+		obs_vst::ActiveEffectPayload<AEffect> payload;
+		payload.effect = effect;
+		payload.inputs = inputs;
+		payload.outputs = outputs;
+		payload.channelrefs = channelrefs;
+		payload.numChannels = numChannels;
+		activeEffectSlot.publish(payload);
 
 		if (openInterfaceWhenActive) {
 			openEditor();
@@ -219,54 +330,18 @@ void VSTPlugin::loadEffectFromPath(const std::string &path)
 	}
 }
 
-static void silenceChannel(float **channelData, size_t numChannels, long numFrames)
-{
-	for (size_t channel = 0; channel < numChannels; ++channel) {
-		for (long frame = 0; frame < numFrames; ++frame) {
-			channelData[channel][frame] = 0.0f;
-		}
-	}
-}
-
 obs_audio_data *VSTPlugin::process(struct obs_audio_data *audio)
 {
-	// Here we check the status firstly,
-	// which help avoid waiting for lock while unloadEffect() is running.
-	bool effectValid = (effect && effectReady && numChannels > 0);
-	if (!effectValid) {
+	if (!audio || audio->frames == 0) {
 		return audio;
 	}
 
-	std::lock_guard<std::recursive_mutex> lock(lockEffect);
-
-	if (effect && effectReady && numChannels > 0) {
-		uint passes = (audio->frames + BLOCK_SIZE - 1) / BLOCK_SIZE;
-		uint extra = audio->frames % BLOCK_SIZE;
-		for (uint pass = 0; pass < passes; pass++) {
-			uint frames = pass == passes - 1 && extra ? extra : BLOCK_SIZE;
-			silenceChannel(outputs, numChannels, BLOCK_SIZE);
-
-			for (size_t d = 0; d < numChannels; d++) {
-				if (d < MAX_AV_PLANES && audio->data[d] != nullptr) {
-					channelrefs[d] = ((float *)audio->data[d]) + (pass * BLOCK_SIZE);
-				} else {
-					channelrefs[d] = inputs[d];
-				}
-			};
-
-			effect->processReplacing(effect, channelrefs, outputs, static_cast<int>(frames));
-
-			// only copy back the channels the plugin may have generated
-			for (size_t c = 0; c < (size_t)effect->numOutputs && c < MAX_AV_PLANES; c++) {
-				if (audio->data[c]) {
-					for (size_t i = 0; i < frames; i++) {
-						channelrefs[c][i] = outputs[c][i];
-					}
-				}
-			}
-		}
+	auto guard = activeEffectSlot.tryAcquire();
+	if (!guard) {
+		return audio;
 	}
 
+	obs_vst::processAudioBlocks(*guard, audio->data, MAX_AV_PLANES, audio->frames, BLOCK_SIZE);
 	return audio;
 }
 
@@ -274,17 +349,13 @@ void VSTPlugin::unloadEffect()
 {
 	closeEditor();
 
-	{
-		std::lock_guard<std::recursive_mutex> lock(lockEffect);
+	/* Atomically unpublish and drain any in-flight RT audio callback before
+	 * shutting down the effect or unloading the library. */
+	activeEffectSlot.unpublishAndWait();
 
-		// Reset the status firstly to avoid VSTPlugin::process is blocked
-		effectReady = false;
-
-		if (effect) {
-			effect->dispatcher(effect, effMainsChanged, 0, 0, nullptr, 0);
-			effect->dispatcher(effect, effClose, 0, 0, nullptr, 0.0f);
-		}
-
+	if (effect) {
+		effect->dispatcher(effect, effMainsChanged, 0, 0, nullptr, 0);
+		effect->dispatcher(effect, effClose, 0, 0, nullptr, 0.0f);
 		effect = nullptr;
 	}
 
@@ -342,16 +413,8 @@ void VSTPlugin::openEditor()
 		editorWidget = new EditorWidget(nullptr, this);
 		editorWidget->buildEffectContainer(effect);
 
-		if (sourceName.empty()) {
-			sourceName = "VST 2.x";
-		}
-
-		if (filterName.empty()) {
-			editorWidget->setWindowTitle(QString("%1 - %2").arg(sourceName.c_str(), effectName));
-		} else {
-			editorWidget->setWindowTitle(
-				QString("%1: %2 - %3").arg(sourceName.c_str(), filterName.c_str(), effectName));
-		}
+		const std::string title = cachedNames.formatEditorTitle(effectName);
+		editorWidget->setWindowTitle(QString::fromUtf8(title.c_str()));
 		editorWidget->show();
 	}
 }
@@ -440,20 +503,4 @@ void VSTPlugin::setProgram(const int programNumber)
 int VSTPlugin::getProgram()
 {
 	return static_cast<int>(effect->dispatcher(effect, effGetProgram, 0, 0, NULL, 0.0f));
-}
-
-void VSTPlugin::getSourceNames()
-{
-	/* Only call inside the vst_filter_audio function!
-	 * Compare before assigning so steady-state audio packets perform zero
-	 * std::string heap allocations on the real-time audio thread (#6570). */
-	obs_source_t *parent = obs_filter_get_parent(sourceContext);
-	const char *parentName = parent ? obs_source_get_name(parent) : nullptr;
-	const char *ownName = obs_source_get_name(sourceContext);
-	if (parentName && sourceName.compare(parentName) != 0) {
-		sourceName.assign(parentName);
-	}
-	if (ownName && filterName.compare(ownName) != 0) {
-		filterName.assign(ownName);
-	}
 }

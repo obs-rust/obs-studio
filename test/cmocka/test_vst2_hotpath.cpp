@@ -33,6 +33,7 @@ extern "C" {
  *     and formats editor window titles thread-safely. */
 
 static std::atomic<size_t> g_allocations{0};
+static void (*const volatile g_raw_free)(void *) = &std::free;
 
 void *operator new(size_t size)
 {
@@ -43,33 +44,14 @@ void *operator new(size_t size)
 	throw std::bad_alloc();
 }
 
-void *operator new[](size_t size)
-{
-	g_allocations.fetch_add(1, std::memory_order_relaxed);
-	if (void *p = std::malloc(size ? size : 1)) {
-		return p;
-	}
-	throw std::bad_alloc();
-}
-
 void operator delete(void *p) noexcept
 {
-	std::free(p);
+	g_raw_free(p);
 }
 
 void operator delete(void *p, size_t) noexcept
 {
-	std::free(p);
-}
-
-void operator delete[](void *p) noexcept
-{
-	std::free(p);
-}
-
-void operator delete[](void *p, size_t) noexcept
-{
-	std::free(p);
+	g_raw_free(p);
 }
 
 namespace {
@@ -394,12 +376,12 @@ static void test_active_slot_concurrent_process_and_unload_reload(void **state)
 		effect->numOutputs = 2;
 		effect->processReplacing = mockSimplePassthrough;
 
-		auto *in0 = new float[kBlock]();
-		auto *in1 = new float[kBlock]();
-		auto *out0 = new float[kBlock]();
-		auto *out1 = new float[kBlock]();
-		float *inPtrs[kChannels] = {in0, in1};
-		float *outPtrs[kChannels] = {out0, out1};
+		std::vector<float> in0(kBlock, 0.0f);
+		std::vector<float> in1(kBlock, 0.0f);
+		std::vector<float> out0(kBlock, 0.0f);
+		std::vector<float> out1(kBlock, 0.0f);
+		float *inPtrs[kChannels] = {in0.data(), in1.data()};
+		float *outPtrs[kChannels] = {out0.data(), out1.data()};
 		float *refPtrs[kChannels] = {nullptr, nullptr};
 
 		obs_vst::ActiveEffectPayload<MockEffect> payload;
@@ -423,10 +405,6 @@ static void test_active_slot_concurrent_process_and_unload_reload(void **state)
 		// Poisoning and deleting immediately catches any UAF under ASan / TSan / assertions.
 		effect->alive.store(false, std::memory_order_release);
 		effect->magic = kPoisonMagic;
-		delete[] in0;
-		delete[] in1;
-		delete[] out0;
-		delete[] out1;
 		delete effect;
 	}
 
