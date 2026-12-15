@@ -316,9 +316,9 @@ class WorkflowTest(unittest.TestCase):
         self.assertIn("uv run --no-project ci/cache_ledger.py", text)
         self.assertIn("cache ledger unavailable", text)
 
-    def test_caching_stays_bypassed(self):
+    def test_wrapper_is_enabled(self):
         text = WORKFLOW.read_text(encoding="utf-8")
-        self.assertIn("SOLDR_RUSTC_WRAPPER: none", text)
+        self.assertNotIn("SOLDR_RUSTC_WRAPPER: none", text)
 
 
 if __name__ == "__main__":
