@@ -1,0 +1,10 @@
+# obs_output_end_data_capture_thread(), obs_output_shutdown_unstarted_encoders()
+# and obs_output_shutdown_unstarted_encoders_thread():
+# obs-output-end-data-capture-threads.c.h, the two bodies
+# obs_output_end_data_capture_internal() runs on the output's end-capture
+# thread (end_data_capture_thread(), shutdown_unstarted_encoders() and
+# shutdown_unstarted_encoders_thread(), #6862). Declared only in libobs
+# sources, not in a public header, so the shims stay hidden.
+obs_output_end_data_capture_thread
+obs_output_shutdown_unstarted_encoders
+obs_output_shutdown_unstarted_encoders_thread
