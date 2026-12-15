@@ -2,9 +2,12 @@
 
 /* The thread output_reconnect() starts for each reconnect attempt: it waits
  * out the retry delay, then for a capture still ending, and starts the output
- * again (#6944). Moved verbatim out of obs-output.c.h. */
+ * again (#6944). Moved verbatim out of obs-output.c.h. The C reference's
+ * original (libobs.ported-output-reconnect-thread):
+ * obs-output-reconnect-thread-support.c.h gives it the unity-local helper of
+ * libobs.core-output. */
 
-/* Defined in obs-output.c.h. */
+/* Defined in obs-output-reconnect-thread-support.c.h. */
 static inline bool data_capture_ending(const struct obs_output *output);
 
 /* The capture the failure ended still ends on its own thread, which stops

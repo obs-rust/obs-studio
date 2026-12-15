@@ -197,6 +197,8 @@ mod output_reconnect_callback_parity;
 mod output_reconnect_parity;
 mod output_reconnect_settings;
 mod output_reconnect_settings_parity;
+mod output_reconnect_thread;
+mod output_reconnect_thread_parity;
 mod output_reconnecting;
 mod output_reconnecting_parity;
 mod output_reset_raw_output;
