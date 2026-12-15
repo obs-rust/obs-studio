@@ -38,6 +38,7 @@ unsafe extern "C" {
 struct Live {
     encoder: *mut c_void,
     group: *mut c_void,
+    shutdown: bool,
 }
 
 // SAFETY (every method below): the encoder is the caller's live one, which
@@ -51,8 +52,11 @@ impl Encoder for Live {
         unsafe { obs_encoder_remove_connection_entry_type(self.encoder) }
     }
     fn disconnect_audio(&mut self) {
-        // SAFETY: see the impl.
-        unsafe { obs_encoder_remove_connection_entry_disconnect_audio(self.encoder) }
+        // SAFETY: see the impl. Disconnect from audio-io first so no in-flight
+        // or future receive_audio() calls exist, then drain/abort and join the
+        // async audio worker before obs_encoder_shutdown() or teardown.
+        unsafe { obs_encoder_remove_connection_entry_disconnect_audio(self.encoder) };
+        crate::ffi::audio_encoder_worker::detach(self.encoder, self.shutdown);
     }
     fn gpu_encode_available(&mut self) -> bool {
         // SAFETY: see the impl.
@@ -131,6 +135,7 @@ pub unsafe extern "C" fn remove_connection(encoder: *mut c_void, shutdown: bool)
         &mut Live {
             encoder,
             group: ::core::ptr::null_mut(),
+            shutdown,
         },
         shutdown,
     );

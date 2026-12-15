@@ -305,8 +305,32 @@ impl ReceiveAudio for Live {
     }
 }
 
+/// Runs the synchronous `receive_audio()` core directly on the caller's thread.
+///
+/// Called both by the dedicated async audio encoder worker thread and as the
+/// direct synchronous fallback when no async worker is attached (such as in
+/// Tier 3 oracle probes).
+///
+/// # Safety
+/// Same as [`receive_audio`].
+pub(crate) unsafe fn receive_audio_sync(encoder: *mut c_void, input: *const AudioData) {
+    core_receive_audio(&mut Live {
+        encoder,
+        input,
+        audio: AudioData::default(),
+        taken: AudioData::default(),
+        enc_frame: EncoderFrame::default(),
+        paired: ptr::null_mut(),
+    });
+}
+
 /// `receive_audio()`: the raw-audio callback of an audio encoder, `param`
 /// the encoder; `mix_idx` is not used.
+///
+/// When an async worker is attached via `add_connection()`, copies the planar
+/// audio chunk into the encoder's lock-free SPSC ring and returns immediately
+/// on the RT `audio-io` thread. Otherwise falls back to synchronous
+/// [`receive_audio_sync`].
 ///
 /// # Safety
 /// As for the C function: `param` is a live, connected audio encoder,
@@ -316,12 +340,10 @@ impl ReceiveAudio for Live {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn receive_audio(param: *mut c_void, mix_idx: usize, input: *mut AudioData) {
     let _ = mix_idx;
-    core_receive_audio(&mut Live {
-        encoder: param,
-        input,
-        audio: AudioData::default(),
-        taken: AudioData::default(),
-        enc_frame: EncoderFrame::default(),
-        paired: ptr::null_mut(),
-    });
+    // SAFETY: `input` is a valid packet for the duration of this callback.
+    if unsafe { crate::ffi::audio_encoder_worker::try_enqueue(param, input) } {
+        return;
+    }
+    // SAFETY: fallback synchronous execution under the same safety contract.
+    unsafe { receive_audio_sync(param, input) };
 }

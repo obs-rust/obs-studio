@@ -6,7 +6,12 @@
 //! in C. The one struct crossing is the public `struct video_scale_info`,
 //! which C fills and C reads back.
 use crate::encoder_add_connection::{Encoder, add_connection as core};
+use crate::ffi::encoder_audio_getters::AudioFields;
+use crate::ffi::encoder_receive_audio::receive_audio;
 use ::core::ffi::{c_int, c_void};
+use ::core::ptr;
+use obs_media_io::ffi::audio_io::{audio_data, audio_output_callback_t};
+use obs_media_io::ffi::audio_output::AudioOutput;
 use obs_media_io::ffi::video_io::video_scale_info;
 
 unsafe extern "C" {
@@ -33,6 +38,21 @@ unsafe extern "C" {
     fn obs_encoder_add_connection_entry_group_encoders(group: *const c_void) -> usize;
     fn obs_encoder_add_connection_entry_add_ready_group(encoder: *mut c_void);
     fn obs_encoder_add_connection_entry_set_active(encoder: *mut c_void);
+    fn obs_encoder_receive_audio_planes(encoder: *const c_void) -> usize;
+    fn obs_encoder_receive_audio_blocksize(encoder: *const c_void) -> usize;
+    fn obs_encoder_audio_getters_fields(encoder: *const c_void) -> AudioFields;
+    fn obs_get_audio() -> *mut c_void;
+}
+
+/// `receive_audio` typed as `audio_output_callback_t` for callback-identity
+/// checks against `AudioOutput`'s mix registry.
+fn receive_audio_callback() -> audio_output_callback_t {
+    // SAFETY: `crate::ffi::encoder_receive_audio::AudioData` and
+    // `obs_media_io::ffi::audio_io::audio_data` have identical `#[repr(C)]`
+    // layouts (`struct audio_data`).
+    let f: unsafe extern "C" fn(*mut c_void, usize, *mut audio_data) =
+        unsafe { ::core::mem::transmute(receive_audio as *const ()) };
+    Some(f)
 }
 
 /// The caller's encoder, the video info `video_info()` filled (zeroed
@@ -55,8 +75,30 @@ impl Encoder for Live {
         unsafe { obs_encoder_add_connection_entry_type(self.encoder) }
     }
     fn connect_audio(&mut self) {
-        // SAFETY: see the impl.
-        unsafe { obs_encoder_add_connection_entry_connect_audio(self.encoder) }
+        // SAFETY: see the impl. Attach the async worker *before* connecting to
+        // audio-io so the first RT callback can offload immediately. Oracle
+        // dummy encoders have planes == 0 / blocksize == 0 and attach nothing.
+        // For non-core custom `audio_t` mixes that already have an external
+        // (non-encoder) observer callback registered, stay synchronous so
+        // reverse-registration observer ordering is preserved.
+        unsafe {
+            let planes = obs_encoder_receive_audio_planes(self.encoder);
+            let blocksize = obs_encoder_receive_audio_blocksize(self.encoder);
+            if planes > 0 && blocksize > 0 {
+                let fields = obs_encoder_audio_getters_fields(self.encoder);
+                let media = fields.media.as_ref().copied().unwrap_or(ptr::null_mut());
+                let mixer_idx = fields.mixer_index.as_ref().copied().unwrap_or(0);
+                let is_core_audio = !media.is_null() && media == obs_get_audio();
+                let has_external_observer = !is_core_audio
+                    && !media.is_null()
+                    && (&*(media as *const AudioOutput))
+                        .mix_has_other_callback(mixer_idx, receive_audio_callback());
+                if !has_external_observer {
+                    crate::ffi::audio_encoder_worker::attach(self.encoder, planes, blocksize);
+                }
+            }
+            obs_encoder_add_connection_entry_connect_audio(self.encoder);
+        }
     }
     fn video_info(&mut self) {
         // SAFETY: see the impl.

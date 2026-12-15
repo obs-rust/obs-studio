@@ -144,6 +144,7 @@ pub unsafe extern "C" fn obs_encoder_start(
     new_packet: encoded_callback_t,
     param: *mut c_void,
 ) {
+    crate::ffi::audio_encoder_worker::reap_pending_joins();
     core::start(&mut Live {
         encoder,
         new_packet,

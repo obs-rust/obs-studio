@@ -778,6 +778,33 @@ impl AudioOutput {
         self.shared.active_mix_mask.load(Ordering::Acquire) != 0
     }
 
+    /// Returns true if `mix_idx` currently has at least one connected output
+    /// callback whose function pointer differs from `callback`. Used by audio
+    /// encoder connection setup to preserve synchronous reverse-registration
+    /// completion order when a custom `audio_t` has a pre-registered external
+    /// observer callback on the same mix.
+    pub fn mix_has_other_callback(
+        &self,
+        mix_idx: usize,
+        callback: audio_output_callback_t,
+    ) -> bool {
+        if mix_idx >= MAX_AUDIO_MIXES {
+            return false;
+        }
+        let shared = &*self.shared;
+        shared.input_mutex.lock();
+        // SAFETY: the lock is held; the slice borrow ends before unlock.
+        let has_other = unsafe { (*shared.mixes[mix_idx].inputs.get()).iter() }.any(|input| {
+            match (input.callback, callback) {
+                (Some(a), Some(b)) => !std::ptr::fn_addr_eq(a, b),
+                (None, None) => false,
+                _ => true,
+            }
+        });
+        shared.input_mutex.unlock();
+        has_other
+    }
+
     /// Test hooks for the Tier-3 parity test: the same tick and mix
     /// introspection the C oracle exports as `oracle_audio_*`.
     ///

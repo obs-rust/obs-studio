@@ -76,7 +76,10 @@ struct track_record {
 	int64_t pts[MAX_RECORDED];
 	uint32_t frames[MAX_RECORDED];
 	uint64_t first_sample[MAX_RECORDED][2];
-	bool ramp_ok[MAX_RECORDED];
+	uint64_t last_sample[MAX_RECORDED];
+	bool stereo_match[MAX_RECORDED];
+	bool monotonic_ok[MAX_RECORDED];
+	size_t ramp_jumps[MAX_RECORDED];
 	pthread_t encode_thread;
 	bool has_encode_thread;
 	bool ran_on_audio_thread;
@@ -233,12 +236,24 @@ static bool encoder_encode(void *data, struct encoder_frame *frame, struct encod
 
 	const float *ch0 = (const float *)frame->data[0];
 	const float *ch1 = (const float *)frame->data[1];
-	bool ramp = ch0 != NULL && ch1 != NULL;
-	uint64_t first0 = ramp ? ramp_index(ch0[0]) : UINT64_MAX;
-	uint64_t first1 = ramp ? ramp_index(ch1[0]) : UINT64_MAX;
-	for (uint32_t i = 1; ramp && i < frame->frames; i++) {
-		if (ramp_index(ch0[i]) != first0 + i || ramp_index(ch1[i]) != first0 + i)
-			ramp = false;
+	bool stereo = ch0 != NULL && ch1 != NULL && frame->frames > 0;
+	bool monotonic = stereo;
+	size_t jumps = 0;
+	uint64_t first0 = stereo ? ramp_index(ch0[0]) : UINT64_MAX;
+	uint64_t first1 = stereo ? ramp_index(ch1[0]) : UINT64_MAX;
+	uint64_t prev = first0;
+	if (stereo && first0 != first1)
+		stereo = false;
+	for (uint32_t i = 1; stereo && i < frame->frames; i++) {
+		uint64_t s0 = ramp_index(ch0[i]);
+		uint64_t s1 = ramp_index(ch1[i]);
+		if (s0 != s1)
+			stereo = false;
+		if (s0 <= prev)
+			monotonic = false;
+		else if (s0 != prev + 1)
+			jumps++;
+		prev = s0;
 	}
 
 	pthread_t self = pthread_self();
@@ -256,7 +271,10 @@ static bool encoder_encode(void *data, struct encoder_frame *frame, struct encod
 		tr->frames[k] = frame->frames;
 		tr->first_sample[k][0] = first0;
 		tr->first_sample[k][1] = first1;
-		tr->ramp_ok[k] = ramp;
+		tr->last_sample[k] = prev;
+		tr->stereo_match[k] = stereo;
+		tr->monotonic_ok[k] = monotonic;
+		tr->ramp_jumps[k] = jumps;
 	}
 	pthread_mutex_unlock(&h.mutex);
 
@@ -554,19 +572,27 @@ static void exact_ramp_pts_pause_and_drain_parity(void **state)
 		assert_int_equal(snap[i].encodes, frozen[i]);
 		size_t count = snap[i].encodes < MAX_RECORDED ? snap[i].encodes : MAX_RECORDED;
 		assert_true(count >= 14);
-		/* Every track starts on a clean packet boundary and steps pts by FRAMESIZE. */
+		/* Every track starts on a clean packet boundary and steps pts by FRAMESIZE.
+		 * Across the single pause/unpause window, at most one splice jump may
+		 * occur either inside a frame or between consecutive frames, while
+		 * stereo channel equality and strict monotonicity hold everywhere. */
 		assert_int_equal(snap[i].first_sample[0][0] % AUDIO_OUTPUT_FRAMES, 0);
+		size_t total_jumps = 0;
 		for (size_t k = 0; k < count; k++) {
 			assert_int_equal(snap[i].frames[k], FRAMESIZE);
 			assert_int_equal(snap[i].pts[k], (int64_t)(k * FRAMESIZE));
-			assert_true(snap[i].ramp_ok[k]);
+			assert_true(snap[i].stereo_match[k]);
+			assert_true(snap[i].monotonic_ok[k]);
 			assert_int_equal(snap[i].first_sample[k][0], snap[i].first_sample[k][1]);
+			total_jumps += snap[i].ramp_jumps[k];
 			if (k > 0) {
-				/* Strictly advancing across pause gap and exact +FRAMESIZE elsewhere. */
-				assert_true(snap[i].first_sample[k][0] >= snap[i].first_sample[k - 1][0] + FRAMESIZE);
+				assert_true(snap[i].first_sample[k][0] > snap[i].last_sample[k - 1]);
+				if (snap[i].first_sample[k][0] != snap[i].last_sample[k - 1] + 1)
+					total_jumps++;
 			}
 		}
-		/* Confirm the pause window actually skipped samples (gap > FRAMESIZE). */
+		/* Exactly one pause gap across the whole recorded sequence. */
+		assert_int_equal(total_jumps, 1);
 		uint64_t total_span = snap[i].first_sample[count - 1][0] - snap[i].first_sample[0][0];
 		uint64_t unpaused_span = (uint64_t)(count - 1) * FRAMESIZE;
 		assert_true(total_span > unpaused_span);
