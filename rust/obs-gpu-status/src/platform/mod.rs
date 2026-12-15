@@ -309,11 +309,6 @@ cfg_select! {
         /// Only Windows gives console children their own window.
         pub(crate) fn hide_console(_cmd: &mut std::process::Command) {}
 
-        fn host_telemetry_backend() -> Box<dyn crate::backend::GpuTelemetryBackend> {
-            Box::new(HostTelemetryBackend {
-                sampler: crate::usage::Sampler::new(usage_sources()),
-            })
-        }
         #[allow(unsafe_code)] // Metal, IOKit and objc calls; see the module docs
         mod macos;
 
