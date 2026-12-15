@@ -1166,6 +1166,37 @@ class TrustContract(unittest.TestCase):
         finally:
             other.doCleanups()
 
+    def test_direct_child_diff_reuses_tree_pair_without_respawning_git(self):
+        first = self.complete_client(missing={"general/all/client-lint"})
+        second = self.complete_client(missing={"python/all/self-test"})
+        self.assertEqual(self.evaluate(head=first)["trusted"], True)
+        diff_calls = []
+        real_run = REAL_GIT.run
+
+        def track(git, *args):
+            if args and args[0] == "diff":
+                diff_calls.append(args)
+            return real_run(git, *args)
+
+        with patch.object(REAL_GIT, "run", track):
+            self.assertEqual(self.evaluate(head=second)["trusted"], True)
+        self.assertEqual(diff_calls, [], f"direct-child diff with identical trees spawned git: {diff_calls}")
+        # A different tree still detects trust-surface changes.
+        self.write("ci/new-surface.py", "# untrusted\n")
+        self.git("add", "ci/new-surface.py")
+        dirty_tree = self.git("write-tree")
+        self.assert_runs(self.evaluate(head=self.commit(tree=dirty_tree)), "trust-surface")
+
+    def test_fixture_cache_hit_verifies_objects_without_re_decompressing(self):
+        reader = FixtureGit(self.root)
+        expected = reader.commit(self.head)
+        with patch.object(zlib, "decompress", side_effect=AssertionError("cache hit must not re-decompress objects")):
+            self.assertEqual(reader.commit(self.head), expected)
+        # Corrupting the referenced commit object still invalidates the hit.
+        (self.root / ".git/objects" / self.head[:2] / self.head[2:]).write_bytes(b"corrupt")
+        with self.assertRaises(subject.GitError):
+            reader.commit(self.head)
+
 
 if __name__ == "__main__":
     unittest.main()

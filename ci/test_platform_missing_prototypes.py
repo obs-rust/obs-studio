@@ -93,6 +93,35 @@ class PlatformMissingPrototypesTest(unittest.TestCase):
             "-Werror=missing-prototypes (#2703):\n  " + "\n  ".join(findings),
         )
 
+    def test_tracked_headers_prunes_target_and_git_before_descending(self):
+        import os
+        import tempfile
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory(prefix="proto-prune-") as tmp:
+            root = Path(tmp)
+            (root / "libobs").mkdir()
+            (root / "libobs" / "keep.h").write_text("void ok(void);\n", encoding="utf-8")
+            (root / "libobs" / "skip.c.h").write_text("void skip(void) {}\n", encoding="utf-8")
+            (root / "target" / "huge").mkdir(parents=True)
+            (root / "target" / "huge" / "ignored.h").write_text("void nope(void);\n", encoding="utf-8")
+            (root / ".git" / "objects").mkdir(parents=True)
+            (root / ".git" / "objects" / "ignored.h").write_text("void nope(void);\n", encoding="utf-8")
+            visited: list[str] = []
+            real_walk = os.walk
+
+            def spy_walk(top, *args, **kwargs):
+                for dirpath, dirnames, filenames in real_walk(top, *args, **kwargs):
+                    visited.append(dirpath)
+                    yield dirpath, dirnames, filenames
+
+            with mock.patch.object(Path, "rglob", side_effect=AssertionError("must prune via os.walk, not rglob")), \
+                    mock.patch.object(os, "walk", side_effect=spy_walk), \
+                    mock.patch(f"{__name__}.ROOT", root):
+                found = tracked_headers()
+            self.assertEqual(found, [root / "libobs" / "keep.h"])
+            self.assertFalse(any("target" in Path(d).parts or ".git" in Path(d).parts for d in visited), visited)
+
 
 if __name__ == "__main__":
     unittest.main()
