@@ -59,6 +59,10 @@ pub trait Host {
     /// format and layout into the owned sample allocation, which holds at
     /// least that many; false, copying nothing, when there is no allocation.
     fn copy(&mut self, input: &Self::Input, frames: i32) -> bool;
+    /// Directly convert `frames` frames of same-rate, same-layout input into
+    /// the owned sample allocation, which holds at least that many; false,
+    /// converting nothing, when there is no allocation.
+    fn convert_direct(&mut self, input: &Self::Input, frames: i32) -> bool;
     /// Emit a log event.
     fn log(&mut self, event: Event);
 }

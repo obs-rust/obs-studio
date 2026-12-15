@@ -136,6 +136,9 @@ impl Host for Adapter {
         }
         true
     }
+    fn convert_direct(&mut self, _input: &Input, _frames: i32) -> bool {
+        todo!("direct same-rate format conversion (#6571)")
+    }
     fn log(&mut self, event: Event) {
         let (kind, code, input, output, rate) = match event {
             Event::Allocation => (0, 0, 0, 0, 0.0),
