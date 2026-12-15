@@ -381,6 +381,19 @@ static void MakeConfigRootPrivate(const char *root, const char *role)
 	}
 }
 
+/* Kept out of MakeUserDirs so its cognitive complexity stays at the
+ * threshold (#5453). */
+static bool MakeAppConfigRootPrivate()
+{
+	char path[512];
+
+	if (GetAppConfigPath(path, sizeof(path), "obs-studio") <= 0) {
+		return false;
+	}
+	MakeConfigRootPrivate(path, "configuration");
+	return true;
+}
+
 static bool MakeUserDirs()
 {
 	char path[512];
@@ -429,12 +442,7 @@ static bool MakeUserDirs()
 		return false;
 	}
 
-	if (GetAppConfigPath(path, sizeof(path), "obs-studio") <= 0) {
-		return false;
-	}
-	MakeConfigRootPrivate(path, "configuration");
-
-	return true;
+	return MakeAppConfigRootPrivate();
 }
 
 constexpr std::string_view OBSProfileSubDirectory = OBS_CONFIG_DIRECTORY "/basic/profiles";
