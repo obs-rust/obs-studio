@@ -80,7 +80,54 @@ pub trait ReconnectAttemptFields {
 }
 
 /// `output_reconnect(output, was_reconnecting)`.
-pub fn output_reconnect<F: ReconnectAttemptFields + ?Sized>(output: &mut F, was_reconnecting: bool) {
-    let _ = (output, was_reconnecting);
-    todo!("RED: the Rust output_reconnect() (#6928)")
+pub fn output_reconnect<F: ReconnectAttemptFields + ?Sized>(
+    output: &mut F,
+    was_reconnecting: bool,
+) {
+    if was_reconnecting && output.stop_requested() {
+        output.set_reconnecting(false);
+        return;
+    }
+
+    if !was_reconnecting {
+        let msec = first_delay(output.retry_sec());
+        output.set_retry_cur_msec(msec);
+        output.set_retries(0);
+    }
+
+    let retries = output.retries();
+    if give_up(retries, output.retry_max()) {
+        output.set_stop_code(OBS_OUTPUT_DISCONNECTED);
+        output.set_reconnecting(false);
+        if output.delay_active() {
+            output.clear_delay_active();
+        }
+        output.end_data_capture();
+        return;
+    }
+
+    if !was_reconnecting {
+        output.set_reconnecting(true);
+        output.reset_stop_event();
+    }
+
+    if grows(retries) {
+        let msec = next_delay(output.retry_cur_msec(), output.retry_exp());
+        output.set_retry_cur_msec(msec);
+    }
+
+    // `give_up()` stopped at `retry_max`, so `retries` is below `i32::MAX`.
+    output.set_retries(retries.wrapping_add(1));
+
+    output.set_stop_code(OBS_OUTPUT_DISCONNECTED);
+    // Before the thread exists, so a stop from now on joins it (#6503).
+    output.set_thread_active(true);
+    if output.create_thread() {
+        output.log_reconnecting();
+        output.signal_reconnect();
+    } else {
+        output.log_create_failed();
+        output.set_thread_active(false);
+        output.set_reconnecting(false);
+    }
 }
