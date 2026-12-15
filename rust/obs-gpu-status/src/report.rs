@@ -617,12 +617,13 @@ impl State {
 }
 
 impl Vendor {
-    /// `"nvidia"`, `"amd"` or `"intel"`.
+    /// `"nvidia"`, `"amd"`, `"intel"` or `"apple"`.
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Nvidia => "nvidia",
             Self::Amd => "amd",
             Self::Intel => "intel",
+            Self::Apple => "apple",
         }
     }
 
@@ -631,6 +632,7 @@ impl Vendor {
             Self::Nvidia => "NVIDIA",
             Self::Amd => "AMD",
             Self::Intel => "Intel",
+            Self::Apple => "Apple",
         }
     }
 }
