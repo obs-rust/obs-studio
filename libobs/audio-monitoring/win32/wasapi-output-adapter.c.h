@@ -17,7 +17,13 @@
  * audio_monitor_init_wasapi() call are the C's locals of that function, so
  * they live in a host the core allocates for the call and drops at the end;
  * the core calls wasapi_monitor_finish_wasapi_init() for the C's `fail:`
- * label, which is reached on success too. */
+ * label, which is reached on success too.
+ *
+ * The IAudioClient3 low-latency probe that init_wasapi() runs between the mix
+ * format and the resampler is wasapi-output-probe.c.h, a unit of its own
+ * (#6800, unit B). It reads the same host's wfex, so struct
+ * wasapi_monitor_host is in wasapi-output-adapter.h together with the probe's
+ * declaration. */
 
 /* The COM classes and interfaces the adapter creates and asks for, moved here
  * out of wasapi-output.c.h with the calls that use them (#6800). */
@@ -29,7 +35,6 @@ ACTUALLY_DEFINE_GUID(CLSID_MMDeviceEnumerator, 0xBCDE0395, 0xE52F, 0x467C, 0x8E,
 ACTUALLY_DEFINE_GUID(IID_IMMDeviceEnumerator, 0xA95664D2, 0x9614, 0x4F35, 0xA7, 0x46, 0xDE, 0x8D, 0xB6, 0x36, 0x17,
 		     0xE6);
 ACTUALLY_DEFINE_GUID(IID_IAudioClient, 0x1CB9AD4C, 0xDBFA, 0x4C32, 0xB1, 0x78, 0xC2, 0xF5, 0x68, 0xA7, 0x03, 0xB2);
-ACTUALLY_DEFINE_GUID(IID_IAudioClient3, 0x7ED4EE07, 0x8E67, 0x4CD4, 0x8C, 0x1A, 0x2B, 0x7A, 0x59, 0x87, 0xAD, 0x42);
 ACTUALLY_DEFINE_GUID(IID_IAudioRenderClient, 0xF294ACFC, 0x3146, 0x4483, 0xA7, 0xBF, 0xAD, 0xDC, 0xA7, 0xC2, 0x60,
 		     0xE2);
 
@@ -44,12 +49,6 @@ extern bool devices_match(const char *id1, const char *id2);
 
 #define warn(format, ...) do_log(LOG_WARNING, format, ##__VA_ARGS__)
 #define info(format, ...) do_log(LOG_INFO, format, ##__VA_ARGS__)
-
-struct wasapi_monitor_host {
-	IMMDeviceEnumerator *immde;
-	IMMDevice *device;
-	WAVEFORMATEX *wfex;
-};
 
 /* The mix format the endpoint reported, as the core reads it. */
 struct wasapi_mix_format {
@@ -119,7 +118,6 @@ int32_t wasapi_monitor_get_default_endpoint(struct wasapi_monitor_host *host);
 int32_t wasapi_monitor_get_device(struct wasapi_monitor_host *host);
 int32_t wasapi_monitor_activate(struct wasapi_monitor_host *host, struct audio_monitor *monitor);
 int32_t wasapi_monitor_get_mix_format(struct wasapi_monitor_host *host, struct audio_monitor *monitor);
-bool wasapi_monitor_initialize_stream(struct wasapi_monitor_host *host, struct audio_monitor *monitor);
 bool wasapi_monitor_create_resampler(struct audio_monitor *monitor, struct wasapi_resample_format to,
 				     struct wasapi_resample_format from);
 void wasapi_monitor_destroy_resampler(struct audio_monitor *monitor);
@@ -342,47 +340,6 @@ int32_t wasapi_monitor_activate(struct wasapi_monitor_host *host, struct audio_m
 int32_t wasapi_monitor_get_mix_format(struct wasapi_monitor_host *host, struct audio_monitor *monitor)
 {
 	return monitor->client->lpVtbl->GetMixFormat(monitor->client, &host->wfex);
-}
-
-/* The IAudioClient3 probe and its legacy fallback, the block that stays C for
- * its own port: it logs its own two lines and reports whether the stream is
- * initialized. */
-bool wasapi_monitor_initialize_stream(struct wasapi_monitor_host *host, struct audio_monitor *monitor)
-{
-	bool low_latency_initialized = false;
-	IAudioClient3 *client3 = NULL;
-	HRESULT hr;
-
-	if (SUCCEEDED(
-		    monitor->client->lpVtbl->QueryInterface(monitor->client, &IID_IAudioClient3, (void **)&client3)) &&
-	    client3) {
-		UINT32 default_period = 0;
-		UINT32 fundamental_period = 0;
-		UINT32 min_period = 0;
-		UINT32 max_period = 0;
-		HRESULT hr3 = client3->lpVtbl->GetSharedModeEnginePeriod(client3, host->wfex, &default_period,
-									 &fundamental_period, &min_period, &max_period);
-		if (SUCCEEDED(hr3) && min_period > 0) {
-			hr3 = client3->lpVtbl->InitializeSharedAudioStream(client3, 0, min_period, host->wfex, NULL);
-			if (SUCCEEDED(hr3)) {
-				low_latency_initialized = true;
-				info("%s: initialized low-latency WASAPI shared stream (%u frames @ %lu Hz)",
-				     "audio_monitor_init_wasapi", min_period, host->wfex->nSamplesPerSec);
-			}
-		}
-		client3->lpVtbl->Release(client3);
-	}
-
-	if (!low_latency_initialized) {
-		hr = monitor->client->lpVtbl->Initialize(monitor->client, AUDCLNT_SHAREMODE_SHARED, 0, 10000000, 0,
-							 host->wfex, NULL);
-		if (FAILED(hr)) {
-			warn("%s: Failed to initialize: %08lX", "audio_monitor_init_wasapi", (unsigned long)hr);
-			return false;
-		}
-	}
-
-	return true;
 }
 
 struct wasapi_output_info wasapi_monitor_output_info(void)

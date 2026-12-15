@@ -1,5 +1,6 @@
 /* Test-only oracle host for
- * libobs/audio-monitoring/win32/wasapi-output.c.h (#6800, the lifecycle half).
+ * libobs/audio-monitoring/win32/wasapi-output.c.h (#6800): the lifecycle half
+ * and the IAudioClient3 probe its audio_monitor_init_wasapi() runs inline.
  *
  * The header renames every libobs and COM call the file makes, then includes
  * the file's own precompiled header, so the declarations of the renamed
@@ -16,6 +17,7 @@
  * object answers both interfaces. */
 #pragma once
 
+#include <stdarg.h>
 #include <stddef.h>
 
 /* The exported functions of the two files, renamed for the oracle. */
@@ -109,3 +111,31 @@ int oracle_wasapi_source_has_video(void);
 int oracle_wasapi_callback_added(void);
 int oracle_wasapi_registered(void);
 int oracle_wasapi_created(void);
+
+/* ---- the IAudioClient3 probe's driver ------------------------------- */
+
+/* One scenario per branch of the probe: the stream at the engine's minimum
+ * period, no IAudioClient3, a failing GetSharedModeEnginePeriod(), a minimum
+ * period of 0, a failing InitializeSharedAudioStream(), and a legacy
+ * Initialize() that fails. */
+enum oracle_wasapi_probe_scenario {
+	ORACLE_WASAPI_PROBE_LOW_LATENCY = 0,
+	ORACLE_WASAPI_PROBE_NO_CLIENT3 = 1,
+	ORACLE_WASAPI_PROBE_ENGINE_PERIOD_FAILS = 2,
+	ORACLE_WASAPI_PROBE_NO_MIN_PERIOD = 3,
+	ORACLE_WASAPI_PROBE_SHARED_STREAM_FAILS = 4,
+	ORACLE_WASAPI_PROBE_LEGACY_FAILS = 5,
+};
+
+/* Runs one probe scenario and leaves the trace of the probe's steps, the
+ * formatted log line and the two Initialize() arguments behind. */
+void oracle_wasapi_probe_run(int scenario);
+
+/* What the C's audio_monitor_init_wasapi() returned. */
+int oracle_wasapi_probe_initialized(void);
+/* The last line it logged, formatted; "" when it logged none. */
+const char *oracle_wasapi_probe_log(void);
+/* The period it gave InitializeSharedAudioStream(), 0 when it made no call. */
+unsigned oracle_wasapi_probe_shared_period(void);
+/* The duration it gave the legacy Initialize(), 0 when it made no call. */
+int64_t oracle_wasapi_probe_legacy_duration(void);

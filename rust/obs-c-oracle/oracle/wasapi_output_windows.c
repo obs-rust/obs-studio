@@ -6,11 +6,12 @@
  * plain structs whose first member is their vtable, so the file's real COM
  * calls run against them and every call it makes is recorded in order.
  *
- * What it does not exercise: the low-latency probe. The fake engine period is
- * 0, so the C takes its legacy Initialize() fallback every time and the two
- * blocks stay comparable without asserting the probe's internals (that is the
- * IAudioClient3 unit's test). The resampler, the audio output info and the
- * source settings are fakes because none of them is this unit: the file only
+ * The lifecycle scenarios leave the low-latency probe at its defaults (no
+ * minimum engine period), so the C takes its legacy Initialize() fallback and
+ * the two blocks stay comparable without asserting the probe's internals. The
+ * probe's own driver, oracle_wasapi_probe_run(), sets the knobs and records
+ * the probe's steps alone. The resampler, the audio output info and the
+ * source settings are fakes because none of them is either unit: the file only
  * creates and destroys the resampler, and inits it from the output's format.
  *
  * The renamed calls' declarations come from the real headers through
@@ -24,8 +25,48 @@
 static const char *trace_events[ORACLE_WASAPI_TRACE_MAX];
 static size_t trace_len;
 
+/* The probe's window: a probe run records the probe's own steps and nothing
+ * around them, so its trace is comparable with the Rust core's. The window
+ * opens once the mix format is in hand and shuts at the first event that is
+ * not one of the probe's; 2 keeps it shut for the rest of the call. */
+static int probe_window;
+static int probe_requested;
+
+static int probe_event(const char *event)
+{
+	static const char *const events[] = {
+		"query_client3",
+		"get_shared_mode_engine_period",
+		"initialize_shared_audio_stream",
+		"release_client3",
+		"initialize_stream",
+		"log",
+	};
+	size_t i;
+
+	for (i = 0; i < sizeof(events) / sizeof(events[0]); i++) {
+		if (strcmp(event, events[i]) == 0)
+			return 1;
+	}
+	return 0;
+}
+
+/* A probe step's call, recorded only while its window is open: the lifecycle
+ * runs the same COM calls and its own traces stay exactly what they were. */
+static void probe_trace(const char *event)
+{
+	if (probe_window == 1)
+		oracle_wasapi_trace(event);
+}
+
 void oracle_wasapi_trace(const char *event)
 {
+	if (probe_window == 2)
+		return;
+	if (probe_window == 1 && !probe_event(event)) {
+		probe_window = 2;
+		return;
+	}
 	if (trace_len < ORACLE_WASAPI_TRACE_MAX)
 		trace_events[trace_len++] = event;
 }
@@ -66,7 +107,24 @@ enum fail_step {
 
 static int fail_step;
 
-/* The knob the Rust fake calls `initialize_stream`. */
+/* The IAudioClient3 probe's knobs (#6800, unit B): whether QueryInterface
+ * hands the interface out, what the engine period says and what
+ * InitializeSharedAudioStream() answers. Their defaults are the lifecycle's
+ * world (the interface exists, the minimum period is 0, so the C takes the
+ * legacy fallback) and a probe scenario sets the ones it needs. */
+static int probe_has_client3 = 1;
+static HRESULT probe_engine_period_hr = S_OK;
+static UINT32 probe_min_period;
+static HRESULT probe_shared_hr = E_NOTIMPL;
+
+/* What the two Initialize() calls were given, so the test can compare them
+ * across the two sides: the frames of the low-latency call and the buffer
+ * duration of the legacy one, 0 when the call was never made. */
+static UINT32 probe_shared_period;
+static REFERENCE_TIME probe_legacy_duration;
+
+/* What the legacy Initialize() answers, the probe's last step: 0 takes the C
+ * to `Failed to initialize:` and out of audio_monitor_init_wasapi(). */
 static int initialize_stream_ok = 1;
 
 const char *oracle_wasapi_obs_source_get_name(const obs_source_t *source)
@@ -160,11 +218,19 @@ const struct audio_output_info *oracle_wasapi_audio_output_get_info(const audio_
 	return &fake_info;
 }
 
+/* The last line the file logged, formatted the way blog() formats it: a probe
+ * scenario compares its text with the Rust core's. */
+static char last_log[ORACLE_WASAPI_TRACE_MAX];
+
 void oracle_wasapi_blog(int level, const char *format, ...)
 {
+	va_list args;
+
 	UNUSED_PARAMETER(level);
-	UNUSED_PARAMETER(format);
 	oracle_wasapi_trace("log");
+	va_start(args, format);
+	vsnprintf(last_log, sizeof(last_log), format, args);
+	va_end(args);
 }
 
 size_t oracle_wasapi_utf8_to_wcs(const char *str, size_t len, wchar_t *dst, size_t dst_size)
@@ -410,6 +476,9 @@ static HRESULT STDMETHODCALLTYPE client_qi(IAudioClient3 *self, REFIID riid, voi
 		return E_POINTER;
 	*out = NULL;
 	if (IsEqualIID(riid, &IID_IAudioClient3)) {
+		probe_trace("query_client3");
+		if (!probe_has_client3)
+			return E_NOINTERFACE;
 		*out = (IAudioClient3 *)&fake_client3_object;
 		return S_OK;
 	}
@@ -427,6 +496,8 @@ static ULONG STDMETHODCALLTYPE client_release(IAudioClient3 *self)
 	 * object; only the client the monitor keeps is the traced step. */
 	if ((void *)self == (void *)&fake_client_object)
 		oracle_wasapi_trace("release_client");
+	else if ((void *)self == (void *)&fake_client3_object)
+		probe_trace("release_client3");
 	return unknown_release(self);
 }
 
@@ -437,10 +508,10 @@ static HRESULT STDMETHODCALLTYPE client_initialize(IAudioClient3 *self, AUDCLNT_
 	UNUSED_PARAMETER(self);
 	UNUSED_PARAMETER(mode);
 	UNUSED_PARAMETER(flags);
-	UNUSED_PARAMETER(duration);
 	UNUSED_PARAMETER(periodicity);
 	UNUSED_PARAMETER(format);
 	UNUSED_PARAMETER(session);
+	probe_legacy_duration = duration;
 	oracle_wasapi_trace("initialize_stream");
 	if (!initialize_stream_ok)
 		return E_FAIL;
@@ -498,6 +569,12 @@ static HRESULT STDMETHODCALLTYPE client_get_mix_format(IAudioClient3 *self, WAVE
 	if (!*format)
 		return E_OUTOFMEMORY;
 	memcpy(*format, &fake_format, sizeof(fake_format));
+	/* The probe's window opens here: from the mix format on, a probe run
+	 * records its own steps and the lifecycle's trace is untouched. */
+	if (probe_requested) {
+		trace_len = 0;
+		probe_window = 1;
+	}
 	return S_OK;
 }
 
@@ -579,8 +656,9 @@ static HRESULT STDMETHODCALLTYPE client_get_buffer_size_limits(IAudioClient3 *se
 	return E_NOTIMPL;
 }
 
-/* The fake engine period is 0, so the C's probe gate
- * (`SUCCEEDED(hr3) && min_period > 0`) is false and it takes the legacy
+/* The engine's shared-mode period range. Its minimum is 0 by default, which
+ * is the lifecycle's world: the C's probe gate
+ * (`SUCCEEDED(hr3) && min_period > 0`) is then false and it takes the legacy
  * Initialize() every time. */
 static HRESULT STDMETHODCALLTYPE client_get_shared_period(IAudioClient3 *self, const WAVEFORMATEX *format,
 							  UINT32 *default_period, UINT32 *fundamental_period,
@@ -588,15 +666,16 @@ static HRESULT STDMETHODCALLTYPE client_get_shared_period(IAudioClient3 *self, c
 {
 	UNUSED_PARAMETER(self);
 	UNUSED_PARAMETER(format);
+	probe_trace("get_shared_mode_engine_period");
 	if (default_period)
 		*default_period = 0;
 	if (fundamental_period)
 		*fundamental_period = 0;
 	if (min_period)
-		*min_period = 0;
+		*min_period = probe_min_period;
 	if (max_period)
 		*max_period = 0;
-	return S_OK;
+	return probe_engine_period_hr;
 }
 
 static HRESULT STDMETHODCALLTYPE client_get_current_shared_period(IAudioClient3 *self, WAVEFORMATEX **format,
@@ -615,10 +694,11 @@ static HRESULT STDMETHODCALLTYPE client_initialize_shared(IAudioClient3 *self, D
 {
 	UNUSED_PARAMETER(self);
 	UNUSED_PARAMETER(flags);
-	UNUSED_PARAMETER(period);
 	UNUSED_PARAMETER(format);
 	UNUSED_PARAMETER(session);
-	return E_NOTIMPL;
+	probe_trace("initialize_shared_audio_stream");
+	probe_shared_period = period;
+	return probe_shared_hr;
 }
 
 static HRESULT STDMETHODCALLTYPE render_qi(IAudioRenderClient *self, REFIID riid, void **out)
@@ -807,12 +887,17 @@ static void record(void)
 	field_registered = (int)obs->audio.monitors.num;
 }
 
-void oracle_wasapi_run(int scenario)
+/* The host every scenario starts from: one core, one source without video, a
+ * stereo 48 kHz mix format and a 44.1 kHz output, with the probe's window
+ * shut. */
+static void setup_host(void)
 {
 	trace_len = 0;
 	fake_monitor = NULL;
 	fake_callback = 0;
 	fail_step = STEP_NONE;
+	probe_window = 0;
+	probe_requested = 0;
 
 	fake_core = calloc(1, sizeof(struct obs_core));
 	obs = fake_core;
@@ -833,6 +918,18 @@ void oracle_wasapi_run(int scenario)
 	fake_info.format = AUDIO_FORMAT_FLOAT_PLANAR;
 
 	fake_settings_device_id = NULL;
+}
+
+static void teardown_host(void)
+{
+	free(fake_source);
+	free(fake_core);
+	obs = NULL;
+}
+
+void oracle_wasapi_run(int scenario)
+{
+	setup_host();
 
 	switch (scenario) {
 	case ORACLE_WASAPI_INIT_FAILS_AT_BUFFER_SIZE:
@@ -863,9 +960,93 @@ void oracle_wasapi_run(int scenario)
 		oracle_wasapi_monitor_destroy(fake_monitor);
 	}
 
-	free(fake_source);
-	free(fake_core);
-	obs = NULL;
+	teardown_host();
+}
+
+/* ---- the probe's driver --------------------------------------------- */
+
+static int probe_initialized;
+
+/* One audio_monitor_init_wasapi() of the C reference on a zeroed monitor, from
+ * the default endpoint, with the probe's knobs set as the scenario asks. The
+ * probe block it runs is the one wasapi-output-probe.c.h holds, and only the
+ * probe's own steps stay in the trace. */
+void oracle_wasapi_probe_run(int scenario)
+{
+	struct audio_monitor monitor;
+
+	setup_host();
+	obs->audio.monitoring_device_id = default_id;
+
+	probe_has_client3 = 1;
+	probe_engine_period_hr = S_OK;
+	probe_min_period = 0;
+	probe_shared_hr = E_NOTIMPL;
+	probe_shared_period = 0;
+	probe_legacy_duration = 0;
+	initialize_stream_ok = 1;
+	last_log[0] = 0;
+
+	switch (scenario) {
+	case ORACLE_WASAPI_PROBE_LOW_LATENCY:
+		probe_min_period = 240;
+		probe_shared_hr = S_OK;
+		break;
+	case ORACLE_WASAPI_PROBE_NO_CLIENT3:
+		probe_has_client3 = 0;
+		break;
+	case ORACLE_WASAPI_PROBE_ENGINE_PERIOD_FAILS:
+		probe_min_period = 240;
+		probe_engine_period_hr = E_FAIL;
+		break;
+	case ORACLE_WASAPI_PROBE_NO_MIN_PERIOD:
+		break;
+	case ORACLE_WASAPI_PROBE_SHARED_STREAM_FAILS:
+		probe_min_period = 240;
+		probe_shared_hr = E_FAIL;
+		break;
+	case ORACLE_WASAPI_PROBE_LEGACY_FAILS:
+		initialize_stream_ok = 0;
+		break;
+	}
+
+	probe_requested = 1;
+
+	memset(&monitor, 0, sizeof(monitor));
+	monitor.source = fake_source;
+	probe_initialized = oracle_wasapi_audio_monitor_init_wasapi(&monitor) ? 1 : 0;
+
+	/* The probe's window shuts here: what the C does to give the monitor back
+	 * is not part of the comparison. */
+	probe_requested = 0;
+	probe_window = 2;
+
+	if (monitor.render)
+		monitor.render->lpVtbl->Release(monitor.render);
+	if (monitor.client)
+		monitor.client->lpVtbl->Release(monitor.client);
+
+	teardown_host();
+}
+
+int oracle_wasapi_probe_initialized(void)
+{
+	return probe_initialized;
+}
+
+const char *oracle_wasapi_probe_log(void)
+{
+	return last_log;
+}
+
+unsigned oracle_wasapi_probe_shared_period(void)
+{
+	return probe_shared_period;
+}
+
+int64_t oracle_wasapi_probe_legacy_duration(void)
+{
+	return probe_legacy_duration;
 }
 
 int oracle_wasapi_sample_rate(void)

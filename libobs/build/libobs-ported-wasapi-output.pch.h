@@ -11,6 +11,7 @@
 
 #include "audio-monitoring/win32/wasapi-output.h"
 #include "audio-monitoring/win32/wasapi-output-monitor.h"
+#include "audio-monitoring/win32/wasapi-output-adapter.h"
 
 #include "audio-monitoring/monitor-delay.h"
 #include "audio-monitoring/monitor-speaker-layout.h"

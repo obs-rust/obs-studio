@@ -37,3 +37,4 @@ mod wasapi_fake;
 mod wasapi_monitor;
 mod wasapi_monitor_parity;
 mod wasapi_period;
+mod wasapi_probe_parity;

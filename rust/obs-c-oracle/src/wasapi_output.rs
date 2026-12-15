@@ -1,12 +1,15 @@
 //! `oracle_*` build of `libobs/audio-monitoring/win32/wasapi-output.c.h`
-//! (#6800, the lifecycle half), over the fake COM host of
+//! (#6800): the lifecycle half and the IAudioClient3 probe its
+//! `audio_monitor_init_wasapi()` runs inline, over the fake COM host of
 //! oracle/wasapi_output_windows.c: the unmodified C compiled with its three
 //! exported functions renamed, so it can link next to the Rust shims.
 //!
-//! The driver runs one scenario and leaves the trace of the calls it made and
-//! the fields of the monitor it built behind for the parity test.
+//! The lifecycle driver runs one scenario and leaves the trace of the calls it
+//! made and the fields of the monitor it built behind for the parity test; the
+//! probe driver runs one `audio_monitor_init_wasapi()` and leaves the probe's
+//! own trace, its log line and its two `Initialize()` arguments.
 
-use core::ffi::{c_char, c_int};
+use core::ffi::{c_char, c_int, c_longlong, c_uint};
 
 unsafe extern "C" {
     /// Runs one `enum oracle_wasapi_scenario` from a clean host and leaves the
@@ -37,4 +40,33 @@ unsafe extern "C" {
     pub fn oracle_wasapi_registered() -> c_int;
     /// `audio_monitor_create()` gave a monitor.
     pub fn oracle_wasapi_created() -> c_int;
+}
+
+/// `enum oracle_wasapi_probe_scenario` in oracle/wasapi_output_host.h.
+pub const PROBE_LOW_LATENCY: c_int = 0;
+/// No `IAudioClient3`: `QueryInterface()` returns `E_NOINTERFACE`.
+pub const PROBE_NO_CLIENT3: c_int = 1;
+/// `GetSharedModeEnginePeriod()` fails.
+pub const PROBE_ENGINE_PERIOD_FAILS: c_int = 2;
+/// The engine period is 0, so the minimum period is not usable.
+pub const PROBE_NO_MIN_PERIOD: c_int = 3;
+/// `InitializeSharedAudioStream()` fails at the minimum period.
+pub const PROBE_SHARED_STREAM_FAILS: c_int = 4;
+/// The legacy `Initialize()` fails too.
+pub const PROBE_LEGACY_FAILS: c_int = 5;
+
+unsafe extern "C" {
+    /// Runs one `enum oracle_wasapi_probe_scenario` and leaves the probe's
+    /// trace, log line and `Initialize()` arguments behind.
+    pub fn oracle_wasapi_probe_run(scenario: c_int);
+    /// What `audio_monitor_init_wasapi()` returned.
+    pub fn oracle_wasapi_probe_initialized() -> c_int;
+    /// The last line the probe logged, formatted; `""` when it logged none.
+    pub fn oracle_wasapi_probe_log() -> *const c_char;
+    /// The frames `InitializeSharedAudioStream()` was given, 0 when it was
+    /// never called.
+    pub fn oracle_wasapi_probe_shared_period() -> c_uint;
+    /// The duration the legacy `Initialize()` was given, 0 when it was never
+    /// called.
+    pub fn oracle_wasapi_probe_legacy_duration() -> c_longlong;
 }
