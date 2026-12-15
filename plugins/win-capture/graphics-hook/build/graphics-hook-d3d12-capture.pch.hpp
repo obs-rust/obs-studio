@@ -17,5 +17,6 @@
 
 #include <detours.h>
 
+#include "plugins/win-capture/graphics-hook/d3d12-wrapped-cache.hpp"
 #include "plugins/win-capture/graphics-hook/dxgi-helpers.hpp"
 #endif
