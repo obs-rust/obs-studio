@@ -852,14 +852,8 @@ fn fake_binding_layout() -> BindingLayout {
 }
 
 /// Runs `ops` on the Rust side using `obs_hotkeys_query_bindings()` for every
-/// `Op::Poll`, and compares against the C oracle's per-binding `query_hotkeys()`
-/// loop. Every batched poll must make zero `obs_hotkey_binding_fields()` calls
-/// while matching every `IsPressed`, `Press`, `Release`, `Callback`, binding
-/// state, hotkey pressed count, and remaining script entry.
-fn check_batched(specs: &[Spec], hotkeys: usize, ops: &[Op]) -> Result<(), TestCaseError> {
-    install_hooks();
-    let c_outcomes = run(Side::C, specs, hotkeys, ops);
-
+/// `Op::Poll` and returns the outcome after each step.
+fn run_batched(specs: &[Spec], hotkeys: usize, ops: &[Op]) -> Vec<Outcome> {
     let layout = fake_binding_layout();
     let mut bindings: Vec<FakeBinding> = specs
         .iter()
@@ -953,6 +947,18 @@ fn check_batched(specs: &[Spec], hotkeys: usize, ops: &[Op]) -> Result<(), TestC
             script_left,
         });
     }
+    rust_outcomes
+}
+
+/// Runs `ops` on the Rust side using `obs_hotkeys_query_bindings()` for every
+/// `Op::Poll`, and compares against the C oracle's per-binding `query_hotkeys()`
+/// loop. Every batched poll must make zero `obs_hotkey_binding_fields()` calls
+/// while matching every `IsPressed`, `Press`, `Release`, `Callback`, binding
+/// state, hotkey pressed count, and remaining script entry.
+fn check_batched(specs: &[Spec], hotkeys: usize, ops: &[Op]) -> Result<(), TestCaseError> {
+    install_hooks();
+    let c_outcomes = run(Side::C, specs, hotkeys, ops);
+    let rust_outcomes = run_batched(specs, hotkeys, ops);
 
     prop_assert_eq!(c_outcomes.len(), rust_outcomes.len());
     for (step, ((op, c), r)) in ops
