@@ -21,7 +21,7 @@ static QString Localized(const QJsonValue &key, const QJsonArray &args, const QS
 		return english;
 	}
 	QString out = QString::fromUtf8(text);
-	for (const auto &arg : args) {
+	for (const auto arg : args) {
 		out = out.arg(arg.toString());
 	}
 	return out;
@@ -82,7 +82,7 @@ static void ParseTelemetryModel(const QJsonObject &obj, Info &info)
 	m.capabilities.engines.tiler = engCaps["tiler"].toBool(false);
 
 	const QJsonArray gpusArr = obj["gpus"].toArray();
-	for (const auto &value : gpusArr) {
+	for (const auto value : gpusArr) {
 		const QJsonObject g = value.toObject();
 		GpuStatusViewModel::AdapterSnapshot snap;
 		snap.index = g["index"].toInt(0);
@@ -117,7 +117,7 @@ static void ParseTelemetryModel(const QJsonObject &obj, Info &info)
 		}
 
 		const QJsonArray topProcs = g["topProcesses"].toArray();
-		for (const auto &pv : topProcs) {
+		for (const auto pv : topProcs) {
 			const QJsonObject p = pv.toObject();
 			GpuStatusViewModel::ProcessUsage pu;
 			pu.pid = static_cast<uint32_t>(std::max(0, p["pid"].toInt(0)));
@@ -145,7 +145,7 @@ static Info Parse(int state, const char *json)
 	QJsonObject readout = obj["readout"].toObject();
 	info.label = Localized(readout["key"], readout["args"].toArray(), readout["text"].toString());
 	const QJsonArray detailsArr = readout["details"].toArray();
-	for (const auto &value : detailsArr) {
+	for (const auto value : detailsArr) {
 		QJsonObject detail = value.toObject();
 		info.details << Localized(detail["key"], detail["args"].toArray(), detail["text"].toString());
 	}
@@ -155,11 +155,11 @@ static Info Parse(int state, const char *json)
 		info.causes << Localized(causeKeys.at(i), {}, causes.at(i).toString());
 	}
 	const QJsonArray logLinesArr = obj["logLines"].toArray();
-	for (const auto &line : logLinesArr) {
+	for (const auto line : logLinesArr) {
 		info.logLines << line.toString();
 	}
 	const QJsonArray detectedGpusArr = obj["detectedGpus"].toArray();
-	for (const auto &value : detectedGpusArr) {
+	for (const auto value : detectedGpusArr) {
 		QJsonObject gpu = value.toObject();
 		QString name = gpu["name"].toString();
 		if (name.isEmpty()) {
