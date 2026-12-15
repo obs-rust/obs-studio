@@ -16,7 +16,9 @@ use obs_gpu_status::backend::{
 };
 use obs_gpu_status::report::Report;
 use obs_gpu_status::usage::{DEMOTE_AFTER, SLOW_SAMPLE, Source, UsageSample};
-use obs_gpu_status::{FrameStats, GpuDevice, RenderAdapter, RenderHint, State, Utilization, Vendor};
+use obs_gpu_status::{
+    FrameStats, GpuDevice, RenderAdapter, RenderHint, State, Utilization, Vendor,
+};
 
 const VEGA_ADAPTER: &str = "AMD Radeon Vega 8 Graphics (radeonsi, raven)";
 const RTX_ADAPTER: &str = "NVIDIA GeForce RTX 4090/PCIe/SSE2";

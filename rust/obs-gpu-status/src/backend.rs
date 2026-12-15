@@ -67,12 +67,20 @@ pub enum AdapterId {
 
 impl AdapterId {
     pub fn matches_render_adapter(&self, adapter: &RenderAdapter) -> bool {
-        let _ = adapter;
-        false
+        match (self, adapter) {
+            (Self::Pci(a), RenderAdapter::Pci(b)) => a.eq_ignore_ascii_case(b),
+            (Self::Luid(a), RenderAdapter::Luid(b)) => a == b,
+            (Self::RegistryId(a), RenderAdapter::RegistryId(b)) => a == b,
+            _ => false,
+        }
     }
 
     pub fn display_id(&self) -> String {
-        String::new()
+        match self {
+            Self::Pci(pci) => pci.clone(),
+            Self::Luid(id) | Self::RegistryId(id) => format!("{id:#x}"),
+            Self::Index(idx) => format!("gpu{idx}"),
+        }
     }
 }
 
@@ -90,8 +98,13 @@ pub struct EngineCapabilities {
 
 impl EngineCapabilities {
     pub const fn any(self) -> bool {
-        let _ = self;
-        false
+        self.render_3d
+            || self.compute
+            || self.video_encode
+            || self.video_decode
+            || self.video_unified
+            || self.copy
+            || self.tiler
     }
 }
 
@@ -212,20 +225,61 @@ pub struct TelemetryFrame {
 }
 
 impl TelemetryFrame {
+    /// The primary GPU OBS composites on (or first active OBS GPU).
     pub fn active_gpu(&self) -> Option<&GpuSnapshot> {
-        None
+        self.gpus
+            .iter()
+            .find(|g| g.roles.composite)
+            .or_else(|| self.gpus.iter().find(|g| g.roles.is_obs_active()))
     }
 
+    /// Whole-adapter utilization percent of [`Self::active_gpu`], if available.
     pub fn active_percent(&self) -> Option<u8> {
-        None
+        match self.active_gpu()?.utilization {
+            Utilization::Percent(p) => Some(p),
+            Utilization::Unavailable => None,
+        }
     }
 
+    /// Strategy D adaptive compact status-bar qualifier (#6878, #6895):
+    /// - Single GPU or unresolved active GPU -> `Default` (`GPU: %1%`).
+    /// - Multi-GPU with unique active role -> `Integrated` (`iGPU: %1%`) or
+    ///   `Discrete` (`dGPU: %1%`).
+    /// - Multi-GPU with tied or unknown role -> `Indexed(index)` (`GPU%1: %2%`).
     pub fn active_qualifier(&self) -> LabelQualifier {
-        LabelQualifier::Default
+        if self.gpus.len() <= 1 {
+            return LabelQualifier::Default;
+        }
+        let Some(active) = self.active_gpu() else {
+            return LabelQualifier::Default;
+        };
+        let same_role = self.gpus.iter().filter(|g| g.role == active.role).count();
+        match (active.role, same_role) {
+            (GpuRole::Integrated, 1) => LabelQualifier::Integrated,
+            (GpuRole::Discrete, 1) => LabelQualifier::Discrete,
+            _ => LabelQualifier::Indexed(active.index),
+        }
     }
 
+    /// True when OBS composites on an integrated GPU while another discrete GPU
+    /// is not used by OBS and sits idle (`<= IDLE_DGPU_MAX_PERCENT` or
+    /// `Unavailable`).
     pub fn idle_dgpu_advisory(&self) -> bool {
-        false
+        let Some(active) = self.active_gpu() else {
+            return false;
+        };
+        if active.role != GpuRole::Integrated {
+            return false;
+        }
+        self.gpus.iter().any(|g| {
+            g.index != active.index
+                && g.role == GpuRole::Discrete
+                && !g.roles.is_obs_active()
+                && match g.utilization {
+                    Utilization::Percent(p) => p <= IDLE_DGPU_MAX_PERCENT,
+                    Utilization::Unavailable => true,
+                }
+        })
     }
 }
 
@@ -265,11 +319,27 @@ impl TelemetryRunner {
     }
 
     pub fn capabilities(&self) -> GpuCapabilities {
-        let _ = (SLOW_SAMPLE, DEMOTE_AFTER, &self.clock, &self.slow);
+        if self.demoted {
+            return GpuCapabilities::default();
+        }
         self.backend.capabilities()
     }
 
     pub fn sample(&mut self, active: &RenderAdapter) -> TelemetryFrame {
-        self.backend.sample(active)
+        if self.demoted {
+            return TelemetryFrame::default();
+        }
+        let start = (self.clock)();
+        let frame = self.backend.sample(active);
+        let took = (self.clock)().saturating_duration_since(start);
+        if took > SLOW_SAMPLE {
+            self.slow.push(took);
+            if self.slow.len() >= DEMOTE_AFTER as usize {
+                self.demoted = true;
+            }
+        } else {
+            self.slow.clear();
+        }
+        frame
     }
 }
