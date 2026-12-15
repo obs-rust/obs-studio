@@ -234,6 +234,54 @@ fn sem_init_negative_matches() {
     }
 }
 
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn SetEvent(handle: *mut c_void) -> i32;
+    fn WaitForMultipleObjects(
+        count: u32,
+        handles: *const *mut c_void,
+        wait_all: i32,
+        ms: u32,
+    ) -> u32;
+}
+
+/// `os_event_t *` is the Win32 event HANDLE itself, as in
+/// `threading-windows.c`. obs-outputs' RTMP socket thread hands
+/// `buffer_has_data_event` and `socket_available_event` straight to
+/// `WaitForMultipleObjects`; a boxed Rust struct made that wait fail, and
+/// every stream with network optimizations on reconnected in a loop.
+#[test]
+fn event_pointer_is_a_win32_handle() {
+    for api in [rust_event(), oracle_event()] {
+        let mut auto: *mut u8 = ptr::null_mut();
+        let mut manual: *mut u8 = ptr::null_mut();
+        assert_eq!(unsafe { (api.init)(&mut auto, 0) }, 0);
+        assert_eq!(unsafe { (api.init)(&mut manual, MANUAL) }, 0);
+
+        let handles = [auto.cast::<c_void>(), manual.cast::<c_void>()];
+        // WAIT_TIMEOUT: both handles are valid and unsignalled.
+        assert_eq!(
+            unsafe { WaitForMultipleObjects(2, handles.as_ptr(), 0, 0) },
+            0x102
+        );
+
+        assert_eq!(unsafe { (api.signal)(manual) }, 0);
+        // WAIT_OBJECT_0 + 1: the manual event the shim signalled.
+        assert_eq!(
+            unsafe { WaitForMultipleObjects(2, handles.as_ptr(), 0, 0) },
+            1
+        );
+
+        assert_ne!(unsafe { SetEvent(handles[0]) }, 0);
+        assert_eq!(unsafe { (api.try_)(auto) }, 0);
+
+        unsafe {
+            (api.destroy)(auto);
+            (api.destroy)(manual);
+        }
+    }
+}
+
 #[test]
 fn sem_post_at_max_matches() {
     let mut rust_sem: *mut Sem = ptr::null_mut();
