@@ -289,17 +289,17 @@ struct Group {
 
 /// The encoders of a run.
 #[derive(Debug, Clone, Copy)]
-struct Setup {
-    videos: usize,
-    audios: usize,
-    video_timebase: (u32, u32),
-    audio_den: u32,
-    framesize: usize,
+pub(super) struct Setup {
+    pub(super) videos: usize,
+    pub(super) audios: usize,
+    pub(super) video_timebase: (u32, u32),
+    pub(super) audio_den: u32,
+    pub(super) framesize: usize,
 }
 
 impl Setup {
     /// The C test's: video 1/30, audio 1/48000 with 1024-sample frames.
-    fn c_test(videos: usize, audios: usize) -> Self {
+    pub(super) fn c_test(videos: usize, audios: usize) -> Self {
         Self {
             videos,
             audios,
@@ -312,7 +312,7 @@ impl Setup {
 
 /// The fields of `struct obs_output` the interleaver reads, its encoders,
 /// the stub results and the recorded calls.
-struct Fixture {
+pub(super) struct Fixture {
     mutex: *mut c_void,
     callbacks_mutex: *mut c_void,
     queue: darray,
@@ -322,8 +322,8 @@ struct Fixture {
     audio_offsets: [i64; A],
     highest_audio_ts: i64,
     highest_video_ts: [i64; V],
-    video_encoders: [*mut c_void; V],
-    audio_encoders: [*mut c_void; A],
+    pub(super) video_encoders: [*mut c_void; V],
+    pub(super) audio_encoders: [*mut c_void; A],
     times: [darray; V],
     groups: darray,
     callbacks: darray,
@@ -367,7 +367,7 @@ fn held(m: *mut c_void) -> bool {
 
 impl Fixture {
     /// The C test's `setup()`, with the run's encoders.
-    fn new(setup: Setup) -> Box<Self> {
+    pub(super) fn new(setup: Setup) -> Box<Self> {
         let mut encoders = Vec::new();
         for i in 0..setup.videos {
             encoders.push(Encoder {
@@ -453,8 +453,20 @@ impl Fixture {
         f
     }
 
-    fn ptr(&mut self) -> *mut c_void {
+    pub(super) fn ptr(&mut self) -> *mut c_void {
         ptr::from_mut(self).cast()
+    }
+
+    pub(super) fn set_active(&mut self, active: bool) {
+        self.active = active;
+    }
+
+    pub(super) fn set_started_with_offsets(&mut self, video_track: usize, video_offset: i64) {
+        self.received_audio = true;
+        self.received_video[video_track] = true;
+        self.video_offsets[video_track] = video_offset;
+        self.highest_audio_ts = i64::MIN;
+        self.highest_video_ts[video_track] = i64::MIN;
     }
 
     fn set_callbacks(&mut self, n: usize) {
@@ -547,7 +559,7 @@ impl Fixture {
         unsafe { std::slice::from_raw_parts(d.array.cast::<X>(), d.num) }.to_vec()
     }
 
-    fn packets(&self) -> Vec<encoder_packet> {
+    pub(super) fn packets(&self) -> Vec<encoder_packet> {
         Self::items(&self.queue)
     }
 

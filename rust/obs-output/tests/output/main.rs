@@ -217,6 +217,7 @@ mod output_supported_codecs;
 mod output_supported_codecs_parity;
 mod output_type_info;
 mod output_type_info_parity;
+mod packet_fanout;
 mod packet_reset;
 mod packet_reset_parity;
 mod profiler_enum;

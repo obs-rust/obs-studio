@@ -115,6 +115,7 @@ pub mod output_supported_codecs;
 pub mod output_type_info;
 mod output_type_lookup;
 pub mod output_video_checks;
+pub mod packet_fanout;
 pub mod packet_reset;
 pub mod profiler_enum;
 pub mod service;
