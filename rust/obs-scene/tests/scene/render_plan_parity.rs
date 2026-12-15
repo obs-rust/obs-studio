@@ -643,7 +643,7 @@ proptest! {
 }
 
 #[test]
-fn batch_ffi_null_safety_and_call_counts() {
+fn batch_ffi_null_safety() {
     // NULL pointers must not UB or crash.
     // SAFETY: testing explicit NULL guards.
     unsafe {
@@ -651,21 +651,35 @@ fn batch_ffi_null_safety_and_call_counts() {
         shim::obs_scene_render_texrender_size(std::ptr::null(), 1920, 1080, std::ptr::null_mut());
     }
 
-    let direct_triggers = obs_scene_render_triggers {
-        crop_left: 0,
-        crop_top: 0,
-        crop_right: 0,
-        crop_bottom: 0,
-        bounds_crop_left: 0,
-        bounds_crop_top: 0,
-        bounds_crop_right: 0,
-        bounds_crop_bottom: 0,
-        scale_filter: core::SCALE_DISABLE,
-        blend_method: 0,
-        blend_type: core::BLEND_NORMAL,
-        is_scene: false,
-        is_group: false,
+    let direct_in = obs_scene_render_item_input {
+        triggers: obs_scene_render_triggers::default(),
+        scale_x: 1.0,
+        scale_y: 1.0,
+        sdr_white_level: 300.0,
+        current_space: core::CS_SRGB,
+        source_space: core::CS_SRGB,
+        has_texrender: false,
+        format_matches: false,
+        user_visible: true,
+        show_active: false,
+        hide_active: false,
     };
+
+    // NULL draw_transform safely sets texcoords_centered = false.
+    let mut null_mat_plan = obs_scene_render_item_plan {
+        texcoords_centered: true,
+        ..Default::default()
+    };
+    // SAFETY: `direct_in` and `null_mat_plan` are valid; `draw_transform` is explicitly NULL.
+    unsafe {
+        shim::obs_scene_render_item_plan(&direct_in, std::ptr::null(), &raw mut null_mat_plan);
+    }
+    assert!(!null_mat_plan.texcoords_centered);
+}
+
+#[test]
+fn batch_ffi_call_counts() {
+    let direct_triggers = obs_scene_render_triggers::default();
     let direct_in = obs_scene_render_item_input {
         triggers: direct_triggers,
         scale_x: 1.0,
@@ -730,17 +744,6 @@ fn batch_ffi_null_safety_and_call_counts() {
     }
     assert_eq!(unbatched_direct_calls, 5);
     assert_eq!(batched_direct_calls, 1);
-
-    // NULL draw_transform safely sets texcoords_centered = false.
-    let mut null_mat_plan = obs_scene_render_item_plan {
-        texcoords_centered: true,
-        ..Default::default()
-    };
-    // SAFETY: `direct_in` and `null_mat_plan` are valid; `draw_transform` is explicitly NULL.
-    unsafe {
-        shim::obs_scene_render_item_plan(&direct_in, std::ptr::null(), &raw mut null_mat_plan);
-    }
-    assert!(!null_mat_plan.texcoords_centered);
 
     // Texrender path: unbatched = 14 calls (incl. 2 crop sizes + 2 crop offsets), batched = 2 calls.
     let mut tex_in = direct_in;
