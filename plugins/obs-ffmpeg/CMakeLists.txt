@@ -100,7 +100,7 @@ target_compile_options(
 
 if(OS_WINDOWS)
   if(CMAKE_VS_PLATFORM_NAME STREQUAL x64)
-    target_sources(obs-ffmpeg PRIVATE build/obs-ffmpeg.amf-windows+.hpp.cpp texture-amf-opts.hpp)
+    target_sources(obs-ffmpeg PRIVATE build/obs-ffmpeg.amf-windows+.hpp.cpp amf-surface-pool.hpp texture-amf-opts.hpp)
     target_link_libraries(obs-ffmpeg PRIVATE AMF::AMF)
     target_compile_definitions(obs-ffmpeg PRIVATE OBS_FFMPEG_AMF)
   endif()
