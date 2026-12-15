@@ -6,7 +6,8 @@
     "build/frontend.app-obsapp+.hpp.cpp",
     "OBSApp.hpp",
     "build/frontend.app+.hpp.cpp",
-    "ui-config.h"
+    "ui-config.h",
+    "utility/config-dir-private.h"
   ],
   "BROWSERPANELS": [
     "build/frontend.browserpanels+.hpp.cpp",
@@ -126,6 +127,7 @@
     "build/frontend.signal-posix+.hpp.cpp"
   ],
   "FREEBSD": [
+    "build/frontend.utility-config-dir-private-host-posix+.h.c",
     "build/frontend.freebsd+.hpp.cpp",
     "build/frontend.native-event-filter+.hpp.cpp",
     "build/frontend.x11+.hpp.cpp"
@@ -148,6 +150,7 @@
     "utility/update-helpers.hpp"
   ],
   "LINUX": [
+    "build/frontend.utility-config-dir-private-host-posix+.h.c",
     "build/frontend.linux+.hpp.cpp",
     "build/frontend.native-event-filter+.hpp.cpp",
     "build/frontend.x11+.hpp.cpp"
@@ -156,6 +159,7 @@
     "build/frontend.plugin-manager-mm+.hpp.mm"
   ],
   "MACOS": [
+    "build/frontend.utility-config-dir-private-host-posix+.h.c",
     "build/frontend.macos+.hpp.cpp",
     "dialogs/OBSPermissions.hpp",
     "forms/OBSPermissions.ui",
@@ -168,6 +172,7 @@
   ],
   "WINDOWS": [
     "cmake/windows/obs.manifest",
+    "build/frontend.utility-config-dir-private-host-windows+.h.c",
     "build/frontend.windows+.hpp.cpp",
     "build/frontend.windows-obs-main+.hpp.cpp",
     "dialogs/OBSUpdate.hpp",
