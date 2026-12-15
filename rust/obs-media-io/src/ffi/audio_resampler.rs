@@ -1,8 +1,11 @@
 //! Original resampler C ABI and FFmpeg kernel boundary. No FFmpeg structure
 //! layout is assumed by Rust; version-dependent layout allocation stays in C.
 use super::audio_io::{get_audio_planes, get_audio_size, resample_info};
+use crate::audio_convert::{self, DirectOp};
+use crate::audio_io::audio_format_from_c;
 use crate::audio_resampler::{Event, Host, Info, Resampler};
-use core::{ffi::c_void, ptr};
+use crate::audio_resampler_drift;
+use core::{ffi::c_void, ptr, slice};
 
 unsafe extern "C" {
     fn obs_audio_resampler_alloc(
@@ -52,10 +55,515 @@ fn info(raw: resample_info) -> Info {
 struct Adapter {
     context: *mut c_void,
     output: [*mut u8; 8],
-    /// Planes of the output, and bytes per frame in each, for the
-    /// same-format copy (#6571).
+    /// Output plane count and bytes per frame in each output plane (#6571).
     planes: usize,
     frame_bytes: usize,
+    /// Input plane count and bytes per frame in each input plane (#6571).
+    src_planes: usize,
+    src_frame_bytes: usize,
+    /// Channel count and selected direct conversion kernel, if any (#6571).
+    channels: usize,
+    direct_op: Option<DirectOp>,
+    #[cfg(target_arch = "x86_64")]
+    avx2_fn: Option<avx2::KernelFn>,
+}
+
+impl Adapter {
+    fn new() -> Self {
+        Self {
+            context: ptr::null_mut(),
+            output: [ptr::null_mut(); 8],
+            planes: 0,
+            frame_bytes: 0,
+            src_planes: 0,
+            src_frame_bytes: 0,
+            channels: 0,
+            direct_op: None,
+            #[cfg(target_arch = "x86_64")]
+            avx2_fn: None,
+        }
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+mod avx2 {
+    use crate::audio_convert::{DirectOp, S16_SCALE, S32_SCALE, U8_SCALE};
+    use core::arch::x86_64::{
+        __m256, _mm_loadl_epi64, _mm_loadu_si128, _mm256_castps_si256, _mm256_cvtepi16_epi32,
+        _mm256_cvtepi32_ps, _mm256_cvtepu8_epi32, _mm256_loadu_ps, _mm256_loadu_si256,
+        _mm256_mul_ps, _mm256_permute2f128_ps, _mm256_permute4x64_epi64, _mm256_set1_ps,
+        _mm256_shuffle_ps, _mm256_slli_epi32, _mm256_srai_epi32, _mm256_storeu_ps,
+        _mm256_storeu_si256, _mm256_sub_ps, _mm256_unpackhi_ps, _mm256_unpacklo_ps,
+    };
+
+    /// Pre-selected AVX2 prefix kernel: processes `frames & !7` frames directly
+    /// from validated input/output plane pointer arrays.
+    pub(super) type KernelFn = unsafe fn(*const *const u8, *const *mut u8, usize, usize, usize);
+
+    pub(super) fn select(op: DirectOp, channels: usize, src_planes: usize) -> Option<KernelFn> {
+        if !std::is_x86_feature_detected!("avx2") {
+            return None;
+        }
+        let f: KernelFn = match (op, channels, src_planes) {
+            (DirectOp::S16ToFloat, _, _) => run_s16_to_f32_contiguous,
+            (DirectOp::S32ToFloat, _, _) => run_s32_to_f32_contiguous,
+            (DirectOp::U8ToFloat, _, _) => run_u8_to_f32_contiguous,
+            (DirectOp::S16ToFloatPlanar, 2, _) => run_s16_stereo_to_f32p,
+            (DirectOp::S16ToFloatPlanar, 8, _) => run_s16_8ch_to_f32p,
+            (DirectOp::S32ToFloatPlanar, 2, _) => run_s32_stereo_to_f32p,
+            (DirectOp::S32ToFloatPlanar, 8, _) => run_s32_8ch_to_f32p,
+            (DirectOp::FloatToFloatPlanar | DirectOp::S32ToS32Planar, 2, _) => {
+                run_deinterleave_u32_stereo
+            }
+            (DirectOp::FloatToFloatPlanar | DirectOp::S32ToS32Planar, 8, _) => {
+                run_deinterleave_u32_8ch
+            }
+            (DirectOp::FloatPlanarToFloat | DirectOp::S32PlanarToS32, 2, _) => {
+                run_interleave_u32_stereo
+            }
+            (DirectOp::FloatPlanarToFloat | DirectOp::S32PlanarToS32, 8, _) => {
+                run_interleave_u32_8ch
+            }
+            _ => return None,
+        };
+        Some(f)
+    }
+
+    #[inline]
+    #[target_feature(enable = "avx2")]
+    unsafe fn transpose_8x8(r: &mut [__m256; 8]) {
+        let t0 = _mm256_unpacklo_ps(r[0], r[1]);
+        let t1 = _mm256_unpackhi_ps(r[0], r[1]);
+        let t2 = _mm256_unpacklo_ps(r[2], r[3]);
+        let t3 = _mm256_unpackhi_ps(r[2], r[3]);
+        let t4 = _mm256_unpacklo_ps(r[4], r[5]);
+        let t5 = _mm256_unpackhi_ps(r[4], r[5]);
+        let t6 = _mm256_unpacklo_ps(r[6], r[7]);
+        let t7 = _mm256_unpackhi_ps(r[6], r[7]);
+
+        let s0 = _mm256_shuffle_ps::<0x44>(t0, t2);
+        let s1 = _mm256_shuffle_ps::<0xEE>(t0, t2);
+        let s2 = _mm256_shuffle_ps::<0x44>(t1, t3);
+        let s3 = _mm256_shuffle_ps::<0xEE>(t1, t3);
+        let s4 = _mm256_shuffle_ps::<0x44>(t4, t6);
+        let s5 = _mm256_shuffle_ps::<0xEE>(t4, t6);
+        let s6 = _mm256_shuffle_ps::<0x44>(t5, t7);
+        let s7 = _mm256_shuffle_ps::<0xEE>(t5, t7);
+
+        r[0] = _mm256_permute2f128_ps::<0x20>(s0, s4);
+        r[1] = _mm256_permute2f128_ps::<0x20>(s1, s5);
+        r[2] = _mm256_permute2f128_ps::<0x20>(s2, s6);
+        r[3] = _mm256_permute2f128_ps::<0x20>(s3, s7);
+        r[4] = _mm256_permute2f128_ps::<0x31>(s0, s4);
+        r[5] = _mm256_permute2f128_ps::<0x31>(s1, s5);
+        r[6] = _mm256_permute2f128_ps::<0x31>(s2, s6);
+        r[7] = _mm256_permute2f128_ps::<0x31>(s3, s7);
+    }
+
+    #[target_feature(enable = "avx2")]
+    unsafe fn run_s16_to_f32_contiguous(
+        src_planes: *const *const u8,
+        dst_planes: *const *mut u8,
+        vec_frames: usize,
+        channels: usize,
+        plane_count: usize,
+    ) {
+        let count = if plane_count == 1 {
+            vec_frames * channels
+        } else {
+            vec_frames
+        };
+        let scale = _mm256_set1_ps(S16_SCALE);
+        for p in 0..plane_count {
+            // SAFETY: caller validated `plane_count` non-null planes sized for `count` samples.
+            unsafe {
+                let src = *src_planes.add(p);
+                let dst = *dst_planes.add(p);
+                let mut i = 0;
+                while i + 16 <= count {
+                    let a = _mm_loadu_si128(src.add(i * 2).cast());
+                    let b = _mm_loadu_si128(src.add((i + 8) * 2).cast());
+                    let fa = _mm256_mul_ps(_mm256_cvtepi32_ps(_mm256_cvtepi16_epi32(a)), scale);
+                    let fb = _mm256_mul_ps(_mm256_cvtepi32_ps(_mm256_cvtepi16_epi32(b)), scale);
+                    _mm256_storeu_ps(dst.add(i * 4).cast(), fa);
+                    _mm256_storeu_ps(dst.add((i + 8) * 4).cast(), fb);
+                    i += 16;
+                }
+                while i + 8 <= count {
+                    let a = _mm_loadu_si128(src.add(i * 2).cast());
+                    let fa = _mm256_mul_ps(_mm256_cvtepi32_ps(_mm256_cvtepi16_epi32(a)), scale);
+                    _mm256_storeu_ps(dst.add(i * 4).cast(), fa);
+                    i += 8;
+                }
+            }
+        }
+    }
+
+    #[target_feature(enable = "avx2")]
+    unsafe fn run_s32_to_f32_contiguous(
+        src_planes: *const *const u8,
+        dst_planes: *const *mut u8,
+        vec_frames: usize,
+        channels: usize,
+        plane_count: usize,
+    ) {
+        let count = if plane_count == 1 {
+            vec_frames * channels
+        } else {
+            vec_frames
+        };
+        let scale = _mm256_set1_ps(S32_SCALE);
+        for p in 0..plane_count {
+            // SAFETY: caller validated `plane_count` non-null planes sized for `count` samples.
+            unsafe {
+                let src = *src_planes.add(p);
+                let dst = *dst_planes.add(p);
+                let mut i = 0;
+                while i + 16 <= count {
+                    let a = _mm256_loadu_si256(src.add(i * 4).cast());
+                    let b = _mm256_loadu_si256(src.add((i + 8) * 4).cast());
+                    let fa = _mm256_mul_ps(_mm256_cvtepi32_ps(a), scale);
+                    let fb = _mm256_mul_ps(_mm256_cvtepi32_ps(b), scale);
+                    _mm256_storeu_ps(dst.add(i * 4).cast(), fa);
+                    _mm256_storeu_ps(dst.add((i + 8) * 4).cast(), fb);
+                    i += 16;
+                }
+                while i + 8 <= count {
+                    let a = _mm256_loadu_si256(src.add(i * 4).cast());
+                    let fa = _mm256_mul_ps(_mm256_cvtepi32_ps(a), scale);
+                    _mm256_storeu_ps(dst.add(i * 4).cast(), fa);
+                    i += 8;
+                }
+            }
+        }
+    }
+
+    #[target_feature(enable = "avx2")]
+    unsafe fn run_u8_to_f32_contiguous(
+        src_planes: *const *const u8,
+        dst_planes: *const *mut u8,
+        vec_frames: usize,
+        channels: usize,
+        plane_count: usize,
+    ) {
+        let count = if plane_count == 1 {
+            vec_frames * channels
+        } else {
+            vec_frames
+        };
+        let bias = _mm256_set1_ps(128.0);
+        let scale = _mm256_set1_ps(U8_SCALE);
+        for p in 0..plane_count {
+            // SAFETY: caller validated `plane_count` non-null planes sized for `count` samples.
+            unsafe {
+                let src = *src_planes.add(p);
+                let dst = *dst_planes.add(p);
+                let mut i = 0;
+                while i + 8 <= count {
+                    let a = _mm_loadl_epi64(src.add(i).cast());
+                    let f = _mm256_mul_ps(
+                        _mm256_sub_ps(_mm256_cvtepi32_ps(_mm256_cvtepu8_epi32(a)), bias),
+                        scale,
+                    );
+                    _mm256_storeu_ps(dst.add(i * 4).cast(), f);
+                    i += 8;
+                }
+            }
+        }
+    }
+
+    #[target_feature(enable = "avx2")]
+    unsafe fn run_s16_stereo_to_f32p(
+        src_planes: *const *const u8,
+        dst_planes: *const *mut u8,
+        vec_frames: usize,
+        _channels: usize,
+        _plane_count: usize,
+    ) {
+        let scale = _mm256_set1_ps(S16_SCALE);
+        // SAFETY: caller validated 1 input plane and 2 output planes sized for `vec_frames`.
+        unsafe {
+            let src = *src_planes;
+            let dst0 = *dst_planes;
+            let dst1 = *dst_planes.add(1);
+            let mut i = 0;
+            while i + 8 <= vec_frames {
+                let v = _mm256_loadu_si256(src.add(i * 4).cast());
+                let l_i32 = _mm256_srai_epi32::<16>(_mm256_slli_epi32::<16>(v));
+                let r_i32 = _mm256_srai_epi32::<16>(v);
+                _mm256_storeu_ps(
+                    dst0.add(i * 4).cast(),
+                    _mm256_mul_ps(_mm256_cvtepi32_ps(l_i32), scale),
+                );
+                _mm256_storeu_ps(
+                    dst1.add(i * 4).cast(),
+                    _mm256_mul_ps(_mm256_cvtepi32_ps(r_i32), scale),
+                );
+                i += 8;
+            }
+        }
+    }
+
+    #[target_feature(enable = "avx2")]
+    unsafe fn run_s32_stereo_to_f32p(
+        src_planes: *const *const u8,
+        dst_planes: *const *mut u8,
+        vec_frames: usize,
+        _channels: usize,
+        _plane_count: usize,
+    ) {
+        let scale = _mm256_set1_ps(S32_SCALE);
+        // SAFETY: caller validated 1 input plane and 2 output planes sized for `vec_frames`.
+        unsafe {
+            let src = *src_planes;
+            let dst0 = *dst_planes;
+            let dst1 = *dst_planes.add(1);
+            let mut i = 0;
+            while i + 8 <= vec_frames {
+                let a = _mm256_loadu_ps(src.add(i * 8).cast());
+                let b = _mm256_loadu_ps(src.add(i * 8 + 32).cast());
+                let l_i32 = _mm256_permute4x64_epi64::<0xD8>(_mm256_castps_si256(
+                    _mm256_shuffle_ps::<0x88>(a, b),
+                ));
+                let r_i32 = _mm256_permute4x64_epi64::<0xD8>(_mm256_castps_si256(
+                    _mm256_shuffle_ps::<0xDD>(a, b),
+                ));
+                _mm256_storeu_ps(
+                    dst0.add(i * 4).cast(),
+                    _mm256_mul_ps(_mm256_cvtepi32_ps(l_i32), scale),
+                );
+                _mm256_storeu_ps(
+                    dst1.add(i * 4).cast(),
+                    _mm256_mul_ps(_mm256_cvtepi32_ps(r_i32), scale),
+                );
+                i += 8;
+            }
+        }
+    }
+
+    #[target_feature(enable = "avx2")]
+    unsafe fn run_deinterleave_u32_stereo(
+        src_planes: *const *const u8,
+        dst_planes: *const *mut u8,
+        vec_frames: usize,
+        _channels: usize,
+        _plane_count: usize,
+    ) {
+        // SAFETY: caller validated 1 input plane and 2 output planes sized for `vec_frames`.
+        unsafe {
+            let src = *src_planes;
+            let dst0 = *dst_planes;
+            let dst1 = *dst_planes.add(1);
+            let mut i = 0;
+            while i + 8 <= vec_frames {
+                let a = _mm256_loadu_ps(src.add(i * 8).cast());
+                let b = _mm256_loadu_ps(src.add(i * 8 + 32).cast());
+                let l =
+                    _mm256_permute4x64_epi64::<0xD8>(_mm256_castps_si256(
+                        _mm256_shuffle_ps::<0x88>(a, b),
+                    ));
+                let r =
+                    _mm256_permute4x64_epi64::<0xD8>(_mm256_castps_si256(
+                        _mm256_shuffle_ps::<0xDD>(a, b),
+                    ));
+                _mm256_storeu_si256(dst0.add(i * 4).cast(), l);
+                _mm256_storeu_si256(dst1.add(i * 4).cast(), r);
+                i += 8;
+            }
+        }
+    }
+
+    #[target_feature(enable = "avx2")]
+    unsafe fn run_interleave_u32_stereo(
+        src_planes: *const *const u8,
+        dst_planes: *const *mut u8,
+        vec_frames: usize,
+        _channels: usize,
+        _plane_count: usize,
+    ) {
+        // SAFETY: caller validated 2 input planes and 1 output plane sized for `vec_frames`.
+        unsafe {
+            let src0 = *src_planes;
+            let src1 = *src_planes.add(1);
+            let dst = *dst_planes;
+            let mut i = 0;
+            while i + 8 <= vec_frames {
+                let l = _mm256_loadu_ps(src0.add(i * 4).cast());
+                let r = _mm256_loadu_ps(src1.add(i * 4).cast());
+                let lo = _mm256_unpacklo_ps(l, r);
+                let hi = _mm256_unpackhi_ps(l, r);
+                let out0 = _mm256_permute2f128_ps::<0x20>(lo, hi);
+                let out1 = _mm256_permute2f128_ps::<0x31>(lo, hi);
+                _mm256_storeu_ps(dst.add(i * 8).cast(), out0);
+                _mm256_storeu_ps(dst.add(i * 8 + 32).cast(), out1);
+                i += 8;
+            }
+        }
+    }
+
+    #[target_feature(enable = "avx2")]
+    unsafe fn run_deinterleave_u32_8ch(
+        src_planes: *const *const u8,
+        dst_planes: *const *mut u8,
+        vec_frames: usize,
+        _channels: usize,
+        _plane_count: usize,
+    ) {
+        // SAFETY: caller validated 1 input plane and 8 output planes sized for `vec_frames`.
+        unsafe {
+            let src = *src_planes;
+            let dst = [
+                *dst_planes,
+                *dst_planes.add(1),
+                *dst_planes.add(2),
+                *dst_planes.add(3),
+                *dst_planes.add(4),
+                *dst_planes.add(5),
+                *dst_planes.add(6),
+                *dst_planes.add(7),
+            ];
+            let mut i = 0;
+            while i + 8 <= vec_frames {
+                let base = src.add(i * 32);
+                let mut rows = [
+                    _mm256_loadu_ps(base.cast()),
+                    _mm256_loadu_ps(base.add(32).cast()),
+                    _mm256_loadu_ps(base.add(64).cast()),
+                    _mm256_loadu_ps(base.add(96).cast()),
+                    _mm256_loadu_ps(base.add(128).cast()),
+                    _mm256_loadu_ps(base.add(160).cast()),
+                    _mm256_loadu_ps(base.add(192).cast()),
+                    _mm256_loadu_ps(base.add(224).cast()),
+                ];
+                transpose_8x8(&mut rows);
+                for (ch, row) in rows.into_iter().enumerate() {
+                    _mm256_storeu_ps(dst[ch].add(i * 4).cast(), row);
+                }
+                i += 8;
+            }
+        }
+    }
+
+    #[target_feature(enable = "avx2")]
+    unsafe fn run_interleave_u32_8ch(
+        src_planes: *const *const u8,
+        dst_planes: *const *mut u8,
+        vec_frames: usize,
+        _channels: usize,
+        _plane_count: usize,
+    ) {
+        // SAFETY: caller validated 8 input planes and 1 output plane sized for `vec_frames`.
+        unsafe {
+            let src = [
+                *src_planes,
+                *src_planes.add(1),
+                *src_planes.add(2),
+                *src_planes.add(3),
+                *src_planes.add(4),
+                *src_planes.add(5),
+                *src_planes.add(6),
+                *src_planes.add(7),
+            ];
+            let dst = *dst_planes;
+            let mut i = 0;
+            while i + 8 <= vec_frames {
+                let mut rows = [
+                    _mm256_loadu_ps(src[0].add(i * 4).cast()),
+                    _mm256_loadu_ps(src[1].add(i * 4).cast()),
+                    _mm256_loadu_ps(src[2].add(i * 4).cast()),
+                    _mm256_loadu_ps(src[3].add(i * 4).cast()),
+                    _mm256_loadu_ps(src[4].add(i * 4).cast()),
+                    _mm256_loadu_ps(src[5].add(i * 4).cast()),
+                    _mm256_loadu_ps(src[6].add(i * 4).cast()),
+                    _mm256_loadu_ps(src[7].add(i * 4).cast()),
+                ];
+                transpose_8x8(&mut rows);
+                let base = dst.add(i * 32);
+                for (f, row) in rows.into_iter().enumerate() {
+                    _mm256_storeu_ps(base.add(f * 32).cast(), row);
+                }
+                i += 8;
+            }
+        }
+    }
+
+    #[target_feature(enable = "avx2")]
+    unsafe fn run_s16_8ch_to_f32p(
+        src_planes: *const *const u8,
+        dst_planes: *const *mut u8,
+        vec_frames: usize,
+        _channels: usize,
+        _plane_count: usize,
+    ) {
+        let scale = _mm256_set1_ps(S16_SCALE);
+        // SAFETY: caller validated 1 input plane and 8 output planes sized for `vec_frames`.
+        unsafe {
+            let src = *src_planes;
+            let dst = [
+                *dst_planes,
+                *dst_planes.add(1),
+                *dst_planes.add(2),
+                *dst_planes.add(3),
+                *dst_planes.add(4),
+                *dst_planes.add(5),
+                *dst_planes.add(6),
+                *dst_planes.add(7),
+            ];
+            let mut i = 0;
+            while i + 8 <= vec_frames {
+                let base = src.add(i * 16);
+                let mut rows = [_mm256_set1_ps(0.0); 8];
+                for (f, slot) in rows.iter_mut().enumerate() {
+                    let v = _mm_loadu_si128(base.add(f * 16).cast());
+                    *slot = _mm256_mul_ps(_mm256_cvtepi32_ps(_mm256_cvtepi16_epi32(v)), scale);
+                }
+                transpose_8x8(&mut rows);
+                for (ch, row) in rows.into_iter().enumerate() {
+                    _mm256_storeu_ps(dst[ch].add(i * 4).cast(), row);
+                }
+                i += 8;
+            }
+        }
+    }
+
+    #[target_feature(enable = "avx2")]
+    unsafe fn run_s32_8ch_to_f32p(
+        src_planes: *const *const u8,
+        dst_planes: *const *mut u8,
+        vec_frames: usize,
+        _channels: usize,
+        _plane_count: usize,
+    ) {
+        let scale = _mm256_set1_ps(S32_SCALE);
+        // SAFETY: caller validated 1 input plane and 8 output planes sized for `vec_frames`.
+        unsafe {
+            let src = *src_planes;
+            let dst = [
+                *dst_planes,
+                *dst_planes.add(1),
+                *dst_planes.add(2),
+                *dst_planes.add(3),
+                *dst_planes.add(4),
+                *dst_planes.add(5),
+                *dst_planes.add(6),
+                *dst_planes.add(7),
+            ];
+            let mut i = 0;
+            while i + 8 <= vec_frames {
+                let base = src.add(i * 32);
+                let mut rows = [_mm256_set1_ps(0.0); 8];
+                for (f, slot) in rows.iter_mut().enumerate() {
+                    let v = _mm256_loadu_si256(base.add(f * 32).cast());
+                    *slot = _mm256_mul_ps(_mm256_cvtepi32_ps(v), scale);
+                }
+                transpose_8x8(&mut rows);
+                for (ch, row) in rows.into_iter().enumerate() {
+                    _mm256_storeu_ps(dst[ch].add(i * 4).cast(), row);
+                }
+                i += 8;
+            }
+        }
+    }
 }
 // The private input token can only be constructed by the unsafe C entry point.
 struct Input(*const *const u8);
@@ -64,6 +572,23 @@ impl Host for Adapter {
     fn alloc(&mut self, dst: Info, src: Info) -> bool {
         self.planes = get_audio_planes(dst.format, dst.speakers);
         self.frame_bytes = get_audio_size(dst.format, dst.speakers, 1);
+        self.src_planes = get_audio_planes(src.format, src.speakers);
+        self.src_frame_bytes = get_audio_size(src.format, src.speakers, 1);
+        let channels = audio_resampler_drift::output_channels(dst.speakers);
+        self.channels = usize::try_from(channels).unwrap_or(0);
+        self.direct_op = if dst.rate == src.rate && dst.speakers == src.speakers {
+            audio_format_from_c(src.format)
+                .zip(audio_format_from_c(dst.format))
+                .and_then(|(s, d)| audio_convert::direct_op(s, d, channels))
+        } else {
+            None
+        };
+        #[cfg(target_arch = "x86_64")]
+        {
+            self.avx2_fn = self
+                .direct_op
+                .and_then(|op| avx2::select(op, self.channels, self.src_planes));
+        }
         // SAFETY: stack descriptions live through the call; C retains neither.
         self.context = unsafe { obs_audio_resampler_alloc(&description(dst), &description(src)) };
         !self.context.is_null()
@@ -136,8 +661,94 @@ impl Host for Adapter {
         }
         true
     }
-    fn convert_direct(&mut self, _input: &Input, _frames: i32) -> bool {
-        todo!("direct same-rate format conversion (#6571)")
+    fn convert_direct(&mut self, input: &Input, frames: i32) -> bool {
+        let Some(op) = self.direct_op else {
+            return false;
+        };
+        let Ok(frames) = usize::try_from(frames) else {
+            return false;
+        };
+        let dst_count = self.planes.min(self.output.len());
+        let src_count = self.src_planes.min(self.output.len());
+        if dst_count == 0 || src_count == 0 || self.output[..dst_count].iter().any(|p| p.is_null())
+        {
+            return false;
+        }
+        if frames == 0 {
+            return true;
+        }
+        if input.0.is_null() {
+            return false;
+        }
+        if frames.checked_mul(self.src_frame_bytes).is_none()
+            || frames.checked_mul(self.frame_bytes).is_none()
+        {
+            return false;
+        }
+        for idx in 0..src_count {
+            // SAFETY: caller supplies `src_count` readable plane pointers.
+            if unsafe { (*input.0.add(idx)).is_null() } {
+                return false;
+            }
+        }
+        if op == DirectOp::Copy {
+            let dst_bytes = frames * self.frame_bytes;
+            for idx in 0..dst_count {
+                // SAFETY: same plane byte size, non-null and non-overlapping.
+                unsafe { ptr::copy_nonoverlapping(*input.0.add(idx), self.output[idx], dst_bytes) };
+            }
+            return true;
+        }
+        #[cfg(target_arch = "x86_64")]
+        let done = if frames >= 8
+            && let Some(kernel) = self.avx2_fn
+        {
+            let vec_frames = frames & !7;
+            // SAFETY: `kernel` was selected after `is_x86_feature_detected!("avx2")`,
+            // and all `src_count`/`dst_count` plane pointers were validated non-null.
+            unsafe {
+                kernel(
+                    input.0,
+                    self.output.as_ptr(),
+                    vec_frames,
+                    self.channels,
+                    dst_count,
+                );
+            }
+            if vec_frames == frames {
+                return true;
+            }
+            vec_frames
+        } else {
+            0
+        };
+        #[cfg(not(target_arch = "x86_64"))]
+        let done = 0usize;
+        let rem = frames - done;
+        let src_off = done * self.src_frame_bytes;
+        let dst_off = done * self.frame_bytes;
+        let rem_src_bytes = rem * self.src_frame_bytes;
+        let rem_dst_bytes = rem * self.frame_bytes;
+        let mut in_slices: [&[u8]; 8] = [&[]; 8];
+        for (idx, slot) in in_slices.iter_mut().take(src_count).enumerate() {
+            // SAFETY: validated non-null plane with `src_off + rem_src_bytes` bytes.
+            *slot =
+                unsafe { slice::from_raw_parts((*input.0.add(idx)).add(src_off), rem_src_bytes) };
+        }
+        let mut out_slices: [&mut [u8]; 8] = Default::default();
+        for (idx, slot) in out_slices.iter_mut().take(dst_count).enumerate() {
+            // SAFETY: validated non-null owned output plane with `dst_off + rem_dst_bytes` bytes.
+            *slot =
+                unsafe { slice::from_raw_parts_mut(self.output[idx].add(dst_off), rem_dst_bytes) };
+        }
+        audio_convert::convert_direct(
+            op,
+            self.channels,
+            rem,
+            &in_slices[..src_count],
+            &mut out_slices[..dst_count],
+        );
+        true
     }
     fn log(&mut self, event: Event) {
         let (kind, code, input, output, rate) = match event {
@@ -178,17 +789,7 @@ pub unsafe extern "C" fn audio_resampler_create(
     let (Some(dst), Some(src)) = (unsafe { dst.as_ref() }, unsafe { src.as_ref() }) else {
         return ptr::null_mut();
     };
-    Resampler::create(
-        Adapter {
-            context: ptr::null_mut(),
-            output: [ptr::null_mut(); 8],
-            planes: 0,
-            frame_bytes: 0,
-        },
-        info(*dst),
-        info(*src),
-    )
-    .map_or(ptr::null_mut(), |rs| {
+    Resampler::create(Adapter::new(), info(*dst), info(*src)).map_or(ptr::null_mut(), |rs| {
         Box::into_raw(Box::new(AudioResampler(rs)))
     })
 }
@@ -262,16 +863,7 @@ impl CheckedResampler {
             return None;
         }
         Some(Self {
-            core: Resampler::create(
-                Adapter {
-                    context: ptr::null_mut(),
-                    output: [ptr::null_mut(); 8],
-                    planes: 0,
-                    frame_bytes: 0,
-                },
-                dst,
-                src,
-            )?,
+            core: Resampler::create(Adapter::new(), dst, src)?,
             src,
             dst,
         })

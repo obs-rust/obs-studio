@@ -1,6 +1,7 @@
 //! Ownership and orchestration of the FFmpeg audio resampler. The host retains
 //! the SIMD kernels and version-specific FFmpeg types; this core owns the call
 //! order, capacity, compensation state and timestamps.
+use crate::audio_convert;
 use crate::audio_io::{AudioFormat, audio_format_from_c};
 use crate::audio_resampler_drift::{self as drift, Compensation};
 
@@ -67,6 +68,17 @@ pub trait Host {
     fn log(&mut self, event: Event);
 }
 
+/// Same-rate, same-layout bypass mode before drift compensation engages (#6571).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FastPath {
+    /// Always use FFmpeg `swr_convert`.
+    None,
+    /// Identical rate, format and layout: copy planes directly.
+    Copy,
+    /// Same rate and layout, supported lossless/bit-exact format conversion.
+    Convert,
+}
+
 /// Resampler state. The opaque public handle has no exposed C layout.
 pub struct Resampler<H: Host> {
     /// Kernel host, including the output plane allocation.
@@ -79,19 +91,37 @@ pub struct Resampler<H: Host> {
     dst: Info,
     channels: u32,
     capacity: i32,
-    /// Output and input share rate, format and layout (#6571).
-    same_format: bool,
+    /// Pre-engagement fast path when rate and layout match (#6571).
+    fast_path: FastPath,
 }
 
-/// Whether FFmpeg would only copy: the same rate, a known format and a
-/// known layout on both sides. Such a context neither resamples, rematrixes
-/// nor converts, so it buffers nothing (`swr_get_delay()` is 0), and when
+/// Whether FFmpeg neither resamples nor rematrixes, and Rust can copy or
+/// directly convert bit-for-bit before compensation engages (#6571).
+/// Such a context buffers nothing (`swr_get_delay()` is 0), and when
 /// compensation first engages `swr_set_compensation()` initializes it into a
 /// resampling one, so skipping it until then leaves the same FFmpeg state.
-fn passes_through(dst: Info, src: Info) -> bool {
-    dst == src
-        && audio_format_from_c(dst.format).is_some_and(|format| format != AudioFormat::Unknown)
-        && drift::output_channels(dst.speakers) > 0
+fn select_fast_path(dst: Info, src: Info) -> FastPath {
+    let channels = drift::output_channels(dst.speakers);
+    if dst.rate != src.rate || dst.speakers != src.speakers || channels == 0 {
+        return FastPath::None;
+    }
+    let (Some(src_fmt), Some(dst_fmt)) = (
+        audio_format_from_c(src.format),
+        audio_format_from_c(dst.format),
+    ) else {
+        return FastPath::None;
+    };
+    if src_fmt == AudioFormat::Unknown || dst_fmt == AudioFormat::Unknown {
+        return FastPath::None;
+    }
+    if src_fmt == dst_fmt {
+        return FastPath::Copy;
+    }
+    if audio_convert::direct_op(src_fmt, dst_fmt, channels).is_some() {
+        FastPath::Convert
+    } else {
+        FastPath::None
+    }
 }
 
 impl<H: Host> Resampler<H> {
@@ -126,7 +156,7 @@ impl<H: Host> Resampler<H> {
             dst,
             channels,
             capacity: 0,
-            same_format: passes_through(dst, src),
+            fast_path: select_fast_path(dst, src),
         })
     }
 
@@ -154,22 +184,27 @@ impl<H: Host> Resampler<H> {
                 }
             }
         }
-        // Same format, not compensating: copy instead of four FFmpeg calls
-        // per packet (#6571). Compensation never disengages, so once it has
-        // engaged every packet goes through FFmpeg.
-        if self.same_format && !self.compensation.engaged {
+        // Same rate and layout, not compensating: copy or convert directly
+        // instead of four FFmpeg calls per packet (#6571). Compensation never
+        // disengages, so once it has engaged every packet goes through FFmpeg.
+        if self.fast_path != FastPath::None && !self.compensation.engaged {
             let count = frames.cast_signed();
             if count > self.capacity {
                 self.host
                     .resize(self.channels, count, drift::sample_format(self.dst.format));
                 self.capacity = count;
             }
-            if self.host.copy(&input, count) {
+            let ok = match self.fast_path {
+                FastPath::Copy => self.host.copy(&input, count),
+                FastPath::Convert => self.host.convert_direct(&input, count),
+                FastPath::None => false,
+            };
+            if ok {
                 *offset = 0;
                 drift::count(&mut self.compensation, frames, count);
                 return Some(frames);
             }
-            // No planes to copy into: FFmpeg reports it, as before.
+            // No planes to write into: FFmpeg reports it, as before.
         }
         let delay = self.host.delay(i64::from(self.src.rate));
         // The C casts FFmpeg's int64 estimate to int before adding padding.

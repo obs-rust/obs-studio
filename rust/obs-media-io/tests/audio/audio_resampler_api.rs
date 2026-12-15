@@ -771,11 +771,16 @@ fn c_direct_convert_exhaustive_i16_and_edges() {
             .collect();
         assert_eq!(got, want, "stereo S32->FLTP ch {ch}");
     }
+}
+
+#[test]
+fn c_direct_convert_u8_f32_specials_and_s32_lossless() {
+    let _lock = KERNEL_LOCK.lock().unwrap_or_else(|e| e.into_inner());
 
     // Exhaustive U8 (0..=255) -> FLTP mono.
     let all_u8: Vec<u8> = (0u8..=255).collect();
     let mut rs = CheckedResampler::create(info(48000, 8, 1), info(48000, 1, 1)).unwrap();
-    let (count, offset, out) = rs.resample(&[all_u8.clone()], 256).unwrap();
+    let (count, offset, out) = rs.resample(std::slice::from_ref(&all_u8), 256).unwrap();
     assert_eq!((count, offset, out.len()), (256, 0, 1));
     let got: Vec<u32> = read_floats(&out[0]).iter().map(|v| v.to_bits()).collect();
     let want: Vec<u32> = all_u8
@@ -806,7 +811,9 @@ fn c_direct_convert_exhaustive_i16_and_edges() {
     ];
     let special_bytes: Vec<u8> = special_bits.iter().flat_map(|b| b.to_ne_bytes()).collect();
     let mut rs = CheckedResampler::create(info(48000, 8, 8), info(48000, 4, 8)).unwrap();
-    let (count, offset, out) = rs.resample(&[special_bytes.clone()], 2).unwrap();
+    let (count, offset, out) = rs
+        .resample(std::slice::from_ref(&special_bytes), 2)
+        .unwrap();
     assert_eq!((count, offset, out.len()), (2, 0, 8));
     for ch in 0..8 {
         let got: Vec<u32> = out[ch]
@@ -926,5 +933,91 @@ fn c_direct_convert_odd_lengths_and_all_layouts() {
         let (count, offset, out) = rs_s16.resample(&[Vec::new()], 0).unwrap();
         assert_eq!((count, offset, out.len()), (0, 0, chs));
         assert!(out.iter().all(Vec::is_empty));
+    }
+}
+
+#[test]
+fn portable_audio_convert_matches_checked_resampler() {
+    use obs_media_io::audio_convert::{convert_direct, direct_op};
+    use obs_media_io::audio_io::{
+        audio_format_from_c, audio_planes, audio_size, speaker_layout_from_c,
+    };
+
+    let _lock = KERNEL_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let pairs = [
+        (2, 8),
+        (3, 8),
+        (1, 8),
+        (4, 8),
+        (6, 8),
+        (7, 8),
+        (5, 8),
+        (8, 4),
+        (2, 4),
+        (3, 4),
+        (1, 4),
+        (6, 4),
+        (7, 4),
+        (5, 4),
+        (2, 6),
+        (6, 2),
+        (3, 7),
+        (7, 3),
+        (1, 5),
+        (5, 1),
+    ];
+    let layouts = [(1i32, 1u32), (2, 2), (3, 3), (6, 6), (8, 8)];
+    let lengths = [1u32, 7, 8, 9, 15, 16, 63, 64, 128];
+
+    for &(src_c, dst_c) in &pairs {
+        let src_fmt = audio_format_from_c(src_c).unwrap();
+        let dst_fmt = audio_format_from_c(dst_c).unwrap();
+        for &(layout_c, chs) in &layouts {
+            let layout = speaker_layout_from_c(layout_c).unwrap();
+            let op = direct_op(src_fmt, dst_fmt, chs).unwrap();
+            let src_planes = audio_planes(src_fmt, layout);
+            let dst_planes = audio_planes(dst_fmt, layout);
+            let mut rs = CheckedResampler::create(
+                info(48000, dst_c, layout_c),
+                info(48000, src_c, layout_c),
+            )
+            .unwrap();
+
+            for &len in &lengths {
+                let src_bytes = audio_size(src_fmt, layout, len);
+                let dst_bytes = audio_size(dst_fmt, layout, len);
+                let input: Vec<Vec<u8>> = (0..src_planes)
+                    .map(|p| {
+                        (0..src_bytes)
+                            .map(|i| {
+                                u8::try_from(
+                                    (i * 37 + p * 13 + usize::try_from(len).unwrap()) & 0xff,
+                                )
+                                .unwrap()
+                            })
+                            .collect()
+                    })
+                    .collect();
+
+                let (count, offset, avx_out) = rs.resample(&input, len).unwrap();
+                assert_eq!((count, offset), (len, 0));
+
+                let in_refs: Vec<&[u8]> = input.iter().map(Vec::as_slice).collect();
+                let mut portable_out: Vec<Vec<u8>> = vec![vec![0u8; dst_bytes]; dst_planes];
+                let mut out_refs: Vec<&mut [u8]> =
+                    portable_out.iter_mut().map(Vec::as_mut_slice).collect();
+                convert_direct(
+                    op,
+                    usize::try_from(chs).unwrap(),
+                    usize::try_from(len).unwrap(),
+                    &in_refs,
+                    &mut out_refs,
+                );
+                assert_eq!(
+                    portable_out, avx_out,
+                    "portable vs CheckedResampler mismatch: {src_fmt:?}->{dst_fmt:?} chs={chs} len={len}"
+                );
+            }
+        }
     }
 }
