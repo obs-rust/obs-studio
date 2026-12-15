@@ -147,9 +147,10 @@ fn original_c_is_the_characterized_lookup() {
     assert_eq!(tag, 1 + 2 * LIST as u32 + 1);
     assert_eq!(trace, "L2g2b+U2");
 
-    // Dying entry (refs == 0): addref returns NULL ('-'), original still returns entry!
+    // Dying entry (refs == 0): addref returns NULL ('-'), and so does the
+    // lookup (#6486): the entry is not handed out without a reference.
     let (tag, trace) = original(&["dying"], &[0], &[0], 0, false, Some("dying"));
-    assert_eq!(tag, 1);
+    assert_eq!(tag, 0);
     assert_eq!(trace, "L0g0a-U0");
 
     // Hash-table lookup matches by name.

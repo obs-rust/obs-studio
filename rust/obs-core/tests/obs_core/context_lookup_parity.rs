@@ -200,11 +200,17 @@ fn original_c_is_the_characterized_lookup() {
         );
     }
 
-    // A transition whose last reference is going away still matches, and the
-    // UUID path returns it like the C discards the addref answer.
+    // A transition whose last reference is going away still matches, but the
+    // addref refuses it and the UUID path returns that NULL (#6486), where it
+    // used to hand the dying source out without a reference.
     assert_eq!(
         original(SOURCE_UUID, 0, false, false, Some(SOURCES[4])),
-        (5, "L0gse-U0".to_owned())
+        (0, "L0gse-U0".to_owned())
+    );
+    assert_eq!(
+        probe(SOURCE_UUID, 0, false, false, Some(SOURCES[4])),
+        0,
+        "the Rust UUID lookup of a dying source diverged from the C"
     );
 
     // The transition walk assigns the addref result back, so a dying match is
