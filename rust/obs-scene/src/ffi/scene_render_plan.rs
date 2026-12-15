@@ -295,3 +295,143 @@ pub extern "C" fn obs_scene_render_technique(
 ) -> obs_scene_render_enum {
     technique_value(core::technique(upscale, current_space, source_space))
 }
+
+/// `struct obs_scene_render_item_input` (`obs-scene-render-plan.h`).
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[allow(non_camel_case_types)]
+pub struct obs_scene_render_item_input {
+    pub triggers: obs_scene_render_triggers,
+    pub scale_x: f32,
+    pub scale_y: f32,
+    pub sdr_white_level: f32,
+    pub current_space: c_int,
+    pub source_space: c_int,
+    pub has_texrender: bool,
+    pub format_matches: bool,
+    pub user_visible: bool,
+    pub show_active: bool,
+    pub hide_active: bool,
+}
+
+/// `struct obs_scene_render_item_plan` (`obs-scene-render-plan.h`).
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[allow(non_camel_case_types)]
+pub struct obs_scene_render_item_plan {
+    /// An `enum obs_scene_render_texrender` value.
+    pub texrender_action: c_int,
+    /// An `enum obs_scene_render_child_id` value.
+    pub child: c_int,
+    /// Row index into `obs_blend_mode_params[]`.
+    pub blend_row: c_int,
+    /// An `enum obs_scene_render_technique_id` value.
+    pub technique: c_int,
+    pub effect: obs_scene_render_effect_plan,
+    pub multiplier: f32,
+    pub crop_offset_x: f32,
+    pub crop_offset_y: f32,
+    pub use_texrender: bool,
+    pub linear_srgb: bool,
+    pub texcoords_centered: bool,
+    pub clear_white: bool,
+}
+
+/// `struct obs_scene_render_size_plan` (`obs-scene-render-plan.h`).
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[allow(non_camel_case_types)]
+pub struct obs_scene_render_size_plan {
+    pub cx: u32,
+    pub cy: u32,
+    pub size_empty: bool,
+}
+
+/// `void obs_scene_render_item_plan(const struct obs_scene_render_item_input *input,
+/// const struct matrix4 *draw_transform, struct obs_scene_render_item_plan *plan)`.
+///
+/// # Safety
+///
+/// When non-null, `input` and `draw_transform` must be valid for reads and
+/// `plan` valid for writes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn obs_scene_render_item_plan(
+    input: *const obs_scene_render_item_input,
+    draw_transform: *const matrix4,
+    plan: *mut obs_scene_render_item_plan,
+) {
+    if input.is_null() || plan.is_null() {
+        return;
+    }
+    // SAFETY: `input` is non-null and readable per caller contract.
+    let raw = unsafe { ptr::read(input) };
+    let mat = if draw_transform.is_null() {
+        None
+    } else {
+        // SAFETY: `draw_transform` is non-null and readable per caller contract.
+        Some(Matrix4::from(unsafe { ptr::read(draw_transform) }))
+    };
+    let core_in = core::ItemInput {
+        triggers: Triggers::from(raw.triggers),
+        scale_x: raw.scale_x,
+        scale_y: raw.scale_y,
+        sdr_white_level: raw.sdr_white_level,
+        current_space: raw.current_space,
+        source_space: raw.source_space,
+        has_texrender: raw.has_texrender,
+        format_matches: raw.format_matches,
+        user_visible: raw.user_visible,
+        show_active: raw.show_active,
+        hide_active: raw.hide_active,
+    };
+    let p = core::item_plan(&core_in, mat.as_ref());
+    let out = obs_scene_render_item_plan {
+        texrender_action: texrender_value(p.texrender_action).cast_signed(),
+        child: child_value(p.child).cast_signed(),
+        blend_row: p.blend_row,
+        technique: technique_value(p.technique).cast_signed(),
+        effect: obs_scene_render_effect_plan {
+            effect: effect_value(p.effect.effect),
+            point_sampler: p.effect.point_sampler,
+            base_dimension: p.effect.base_dimension,
+            upscale: p.effect.upscale,
+        },
+        multiplier: p.multiplier,
+        crop_offset_x: p.crop_offset_x,
+        crop_offset_y: p.crop_offset_y,
+        use_texrender: p.use_texrender,
+        linear_srgb: p.linear_srgb,
+        texcoords_centered: p.texcoords_centered,
+        clear_white: p.clear_white,
+    };
+    // SAFETY: `plan` is non-null and writable per caller contract.
+    unsafe { ptr::write(plan, out) };
+}
+
+/// `void obs_scene_render_texrender_size(const struct obs_scene_render_triggers *triggers,
+/// uint32_t width, uint32_t height, struct obs_scene_render_size_plan *plan)`.
+///
+/// # Safety
+///
+/// When non-null, `triggers` must be valid for reads and `plan` valid for writes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn obs_scene_render_texrender_size(
+    triggers: *const obs_scene_render_triggers,
+    width: u32,
+    height: u32,
+    plan: *mut obs_scene_render_size_plan,
+) {
+    if triggers.is_null() || plan.is_null() {
+        return;
+    }
+    // SAFETY: `triggers` is non-null and readable per caller contract.
+    let t = Triggers::from(unsafe { ptr::read(triggers) });
+    let s = core::texrender_size(&t, width, height);
+    let out = obs_scene_render_size_plan {
+        cx: s.cx,
+        cy: s.cy,
+        size_empty: s.size_empty,
+    };
+    // SAFETY: `plan` is non-null and writable per caller contract.
+    unsafe { ptr::write(plan, out) };
+}

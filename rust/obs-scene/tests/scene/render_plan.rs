@@ -15,10 +15,10 @@ use obs_graphics::matrix4::Matrix4;
 use obs_graphics::vec4::Vec4;
 use obs_scene::render_plan::{
     BLEND_DARKEN, BLEND_METHOD_SRGB_OFF, BLEND_NORMAL, CS_709_EXTENDED, CS_709_SCRGB, CS_SRGB,
-    CS_SRGB_16F, Child, Effect, EffectPlan, SCALE_AREA, SCALE_BICUBIC, SCALE_BILINEAR,
+    CS_SRGB_16F, Child, Effect, EffectPlan, ItemInput, SCALE_AREA, SCALE_BICUBIC, SCALE_BILINEAR,
     SCALE_DISABLE, SCALE_LANCZOS, SCALE_POINT, Technique, Texrender, Triggers, blend_row, child,
-    clear_white, effect, linear_srgb, multiplier, size_empty, technique, texcoords_centered,
-    texrender_action, texture_enabled,
+    clear_white, effect, item_plan, linear_srgb, multiplier, size_empty, technique,
+    texcoords_centered, texrender_action, texrender_size, texture_enabled,
 };
 use proptest::prelude::*;
 
@@ -961,4 +961,80 @@ proptest! {
         };
         prop_assert_eq!(got.to_bits(), want.to_bits());
     }
+}
+
+#[test]
+fn batch_item_plan_direct_and_texrender_paths() {
+    // Direct draw: 1 batched decision covers texture_enabled, texrender_action,
+    // child, linear_srgb and texcoords_centered.
+    let direct_in = ItemInput {
+        triggers: no_triggers(),
+        scale_x: 1.0,
+        scale_y: 1.0,
+        sdr_white_level: 300.0,
+        current_space: CS_SRGB,
+        source_space: CS_SRGB,
+        has_texrender: false,
+        format_matches: false,
+        user_visible: true,
+        show_active: false,
+        hide_active: false,
+    };
+    let identity = identity_with(12.0, -4.0);
+    let p = item_plan(&direct_in, Some(&identity));
+    assert!(!p.use_texrender);
+    assert_eq!(p.texrender_action, Texrender::None);
+    assert_eq!(p.child, Child::Source);
+    assert!(p.linear_srgb);
+    assert!(p.texcoords_centered);
+
+    // Texrender draw: 1 batched item_plan + 1 texrender_size covers all
+    // render_item() + render_item_texture() decisions.
+    let mut trig = no_triggers();
+    trig.crop_left = 10;
+    trig.bounds_crop_left = 4;
+    trig.crop_top = 7;
+    trig.bounds_crop_top = 3;
+    trig.crop_right = 20;
+    trig.crop_bottom = 10;
+    trig.scale_filter = SCALE_AREA;
+    trig.blend_method = BLEND_METHOD_SRGB_OFF;
+    trig.blend_type = BLEND_DARKEN;
+    let tex_in = ItemInput {
+        triggers: trig,
+        scale_x: 2.0,
+        scale_y: 1.5,
+        sdr_white_level: 320.0,
+        current_space: CS_709_SCRGB,
+        source_space: CS_SRGB,
+        has_texrender: true,
+        format_matches: true,
+        user_visible: true,
+        show_active: true,
+        hide_active: false,
+    };
+    let tp = item_plan(&tex_in, Some(&identity));
+    assert!(tp.use_texrender);
+    assert_eq!(tp.texrender_action, Texrender::Keep);
+    assert_eq!(tp.child, Child::Show);
+    assert!(!tp.linear_srgb);
+    assert!(tp.clear_white);
+    assert_eq!(tp.crop_offset_x.to_bits(), 14.0_f32.to_bits());
+    assert_eq!(tp.crop_offset_y.to_bits(), 10.0_f32.to_bits());
+    assert_eq!(tp.effect.effect, Effect::Area);
+    assert!(tp.effect.base_dimension);
+    assert!(tp.effect.upscale);
+    assert_eq!(tp.multiplier.to_bits(), (320.0_f32 / 80.0).to_bits());
+    assert_eq!(tp.technique, Technique::DrawUpscaleMultiply);
+    assert_eq!(tp.blend_row, BLEND_DARKEN);
+
+    let sz = texrender_size(&trig, 1920, 1080);
+    assert!(!sz.size_empty);
+    assert_eq!(sz.cx, 1920 - 34);
+    assert_eq!(sz.cy, 1080 - 20);
+
+    let empty = texrender_size(&trig, 0, 1080);
+    assert!(empty.size_empty);
+    assert_eq!(empty.cx, 0);
+    assert_eq!(empty.cy, 0);
 }

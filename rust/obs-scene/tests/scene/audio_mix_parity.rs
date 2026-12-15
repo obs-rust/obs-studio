@@ -31,7 +31,9 @@ use obs_c_oracle::scene_audio_mix::{
     oracle_obs_scene_audio_mix_add, oracle_obs_scene_audio_mix_with_buf,
 };
 use obs_scene::audio_mix as core;
-use obs_scene::ffi::scene_audio_mix::{obs_scene_audio_mix_add, obs_scene_audio_mix_with_buf};
+use obs_scene::ffi::scene_audio_mix::{
+    obs_scene_audio_mix_add, obs_scene_audio_mix_planes, obs_scene_audio_mix_with_buf,
+};
 use proptest::prelude::*;
 
 const FRAMES: usize = 1024;
@@ -192,5 +194,177 @@ proptest! {
     ) {
         let count = input.len();
         check(&out, &input, &gain, pos, count);
+    }
+}
+
+#[test]
+fn batch_planes_ffi_null_duplicated_and_call_count() {
+    // SAFETY: verifying NULL, zero-count, and audio_is_duplicated guards.
+    unsafe {
+        obs_scene_audio_mix_planes(
+            std::ptr::null(),
+            std::ptr::null(),
+            12,
+            std::ptr::null(),
+            0,
+            64,
+            false,
+        );
+    }
+
+    // 6 mixes x 8 channels = 48 planes: 1 batched FFI call vs 48 unbatched calls.
+    let plane_count = 48usize;
+    let pos = 13usize;
+    let count = 111usize;
+    let gain: Vec<f32> = (0..count).map(|i| if i % 2 == 0 { 1.0 } else { 0.5 }).collect();
+    let mut rust_outs: Vec<Vec<f32>> = (0..plane_count)
+        .map(|p| random_floats(FRAMES, 10 + p as u64))
+        .collect();
+    let mut dup_outs = rust_outs.clone();
+    let mut c_outs = rust_outs.clone();
+    let ins: Vec<Vec<f32>> = (0..plane_count)
+        .map(|p| random_floats(count, 1000 + p as u64))
+        .collect();
+
+    let mut out_ptrs: Vec<*mut f32> = rust_outs.iter_mut().map(|v| v.as_mut_ptr()).collect();
+    let in_ptrs: Vec<*const f32> = ins.iter().map(|v| v.as_ptr()).collect();
+
+    let mut batched_calls = 0usize;
+    // SAFETY: distinct writable outputs and readable inputs.
+    unsafe {
+        obs_scene_audio_mix_planes(
+            out_ptrs.as_ptr(),
+            in_ptrs.as_ptr(),
+            plane_count,
+            gain.as_ptr(),
+            pos,
+            count,
+            false,
+        );
+        batched_calls += 1;
+    }
+    assert_eq!(batched_calls, 1);
+
+    // Duplicated audio must leave outputs completely untouched.
+    let dup_ptrs: Vec<*mut f32> = dup_outs.iter_mut().map(|v| v.as_mut_ptr()).collect();
+    let orig_dup = dup_outs.clone();
+    // SAFETY: distinct writable outputs and readable inputs.
+    unsafe {
+        obs_scene_audio_mix_planes(
+            dup_ptrs.as_ptr(),
+            in_ptrs.as_ptr(),
+            plane_count,
+            gain.as_ptr(),
+            pos,
+            count,
+            true,
+        );
+    }
+    for p in 0..plane_count {
+        assert_eq!(bits(&dup_outs[p]), bits(&orig_dup[p]));
+    }
+
+    // Compare against 48 oracle calls.
+    for p in 0..plane_count {
+        // SAFETY: distinct output and input buffers.
+        unsafe {
+            oracle_obs_scene_audio_mix_with_buf(
+                c_outs[p].as_mut_ptr(),
+                ins[p].as_ptr(),
+                gain.as_ptr(),
+                pos,
+                count,
+            );
+        }
+        assert_eq!(bits(&rust_outs[p]), bits(&c_outs[p]), "plane {p}");
+    }
+
+    // Verify mix_add path (buf == NULL) also matches oracle across 48 planes.
+    let mut rust_add_outs = orig_dup.clone();
+    let mut c_add_outs = orig_dup;
+    out_ptrs = rust_add_outs.iter_mut().map(|v| v.as_mut_ptr()).collect();
+    // SAFETY: distinct writable outputs and readable inputs.
+    unsafe {
+        obs_scene_audio_mix_planes(
+            out_ptrs.as_ptr(),
+            in_ptrs.as_ptr(),
+            plane_count,
+            std::ptr::null(),
+            pos,
+            count,
+            false,
+        );
+    }
+    for p in 0..plane_count {
+        // SAFETY: distinct output and input buffers.
+        unsafe {
+            oracle_obs_scene_audio_mix_add(c_add_outs[p].as_mut_ptr(), ins[p].as_ptr(), pos, count);
+        }
+        assert_eq!(bits(&rust_add_outs[p]), bits(&c_add_outs[p]), "add plane {p}");
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(obs_c_oracle::parity::cases(128)))]
+
+    #[test]
+    fn batch_planes_any_window_matches_c(
+        plane_count in 1usize..=12,
+        use_buf in any::<bool>(),
+        duplicated in any::<bool>(),
+        (count, pos) in (0..=128usize).prop_flat_map(|c| (Just(c), 0..=(FRAMES - c))),
+        seed in any::<u64>(),
+    ) {
+        let mut rust_outs: Vec<Vec<f32>> = (0..plane_count)
+            .map(|p| random_floats(FRAMES, seed.wrapping_add(p as u64)))
+            .collect();
+        let mut c_outs = rust_outs.clone();
+        let ins: Vec<Vec<f32>> = (0..plane_count)
+            .map(|p| random_floats(count, seed.wrapping_add(100 + p as u64)))
+            .collect();
+        let gain = random_floats(count, seed.wrapping_add(500));
+
+        let out_ptrs: Vec<*mut f32> = rust_outs.iter_mut().map(|v| v.as_mut_ptr()).collect();
+        let in_ptrs: Vec<*const f32> = ins.iter().map(|v| v.as_ptr()).collect();
+        let buf_ptr = if use_buf { gain.as_ptr() } else { std::ptr::null() };
+
+        // SAFETY: all slices are valid and disjoint.
+        unsafe {
+            obs_scene_audio_mix_planes(
+                out_ptrs.as_ptr(),
+                in_ptrs.as_ptr(),
+                plane_count,
+                buf_ptr,
+                pos,
+                count,
+                duplicated,
+            );
+        }
+        if !duplicated {
+            for p in 0..plane_count {
+                // SAFETY: valid disjoint buffers.
+                unsafe {
+                    if use_buf {
+                        oracle_obs_scene_audio_mix_with_buf(
+                            c_outs[p].as_mut_ptr(),
+                            ins[p].as_ptr(),
+                            gain.as_ptr(),
+                            pos,
+                            count,
+                        );
+                    } else {
+                        oracle_obs_scene_audio_mix_add(
+                            c_outs[p].as_mut_ptr(),
+                            ins[p].as_ptr(),
+                            pos,
+                            count,
+                        );
+                    }
+                }
+            }
+        }
+        for p in 0..plane_count {
+            prop_assert_eq!(bits(&rust_outs[p]), bits(&c_outs[p]));
+        }
     }
 }

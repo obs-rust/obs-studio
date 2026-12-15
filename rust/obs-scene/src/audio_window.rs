@@ -178,3 +178,53 @@ pub fn mixes(apply_buf: bool, visible: bool, hide_active: bool) -> bool {
 pub fn adds(audio_is_duplicated: bool) -> bool {
     !audio_is_duplicated
 }
+
+/// Inputs for one item in [`pick_batch`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct PickInput {
+    pub visible: bool,
+    pub show_active: bool,
+    pub hide_active: bool,
+}
+
+/// Inputs for one item in [`counts_batch`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct CountInput {
+    pub pending: bool,
+    pub visible: bool,
+    pub hide_active: bool,
+}
+
+/// Batched [`pick`] over a slice of scene items.
+#[allow(clippy::todo)]
+pub fn pick_batch(_inputs: &[PickInput], _out: &mut [Child]) {
+    todo!("batched audio window pick")
+}
+
+/// Batched [`counts`] over a slice of scene items.
+#[allow(clippy::todo)]
+pub fn counts_batch(_inputs: &[CountInput], _out: &mut [bool]) {
+    todo!("batched audio window counts")
+}
+
+/// Batched [`earliest`] fold + [`silent`] check over a slice of source timestamps.
+#[must_use]
+#[allow(clippy::todo)]
+pub fn earliest_batch(_timestamp: u64, _source_ts: &[u64]) -> (u64, bool) {
+    todo!("batched audio window earliest")
+}
+
+/// Combined [`frames`] + [`mixes`] decision for Pass 2 of `scene_audio_render()`.
+#[must_use]
+#[allow(clippy::todo)]
+pub fn item_mix(
+    _pending: bool,
+    _source_ts: u64,
+    _timestamp: u64,
+    _sample_rate: u64,
+    _apply_buf: bool,
+    _visible: bool,
+    _hide_active: bool,
+) -> Option<Frames> {
+    todo!("batched audio window item_mix")
+}
