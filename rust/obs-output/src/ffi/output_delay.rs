@@ -174,8 +174,7 @@ unsafe extern "C" {
     fn obs_output_delay_can_begin_data_capture(output: *const c_void) -> bool;
     // obs-output.c, EXPORT.
     fn obs_output_begin_data_capture(output: *mut c_void, flags: u32) -> bool;
-    // obs-encoder.c: create_instance is hidden in libobs, release EXPORT.
-    fn obs_encoder_packet_create_instance(dst: *mut encoder_packet, src: *const encoder_packet);
+    // obs-encoder.c: release is EXPORT.
     fn obs_encoder_packet_release(packet: *mut encoder_packet);
     // libobs's pthread (w32-pthreads on Windows); the mutex is opaque here.
     fn pthread_mutex_lock(mutex: *mut c_void) -> c_int;
@@ -428,11 +427,10 @@ impl DelayOutput for COutput {
     }
 
     fn copy_packet(&mut self, src: &encoder_packet) -> encoder_packet {
-        let mut dst = encoder_packet::default();
         // SAFETY: `src` is the encoder's packet, valid for `size` bytes of
-        // data; `dst` is written whole.
-        unsafe { obs_encoder_packet_create_instance(&raw mut dst, src) };
-        dst
+        // data; shares the active fan-out payload when one matches or creates
+        // an independent owned copy otherwise.
+        unsafe { super::packet_fanout::acquire_packet(src) }
     }
 
     fn deliver(&mut self, packet: encoder_packet, time: Option<encoder_packet_time>) {

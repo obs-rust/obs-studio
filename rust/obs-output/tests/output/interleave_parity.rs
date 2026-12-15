@@ -457,10 +457,6 @@ impl Fixture {
         ptr::from_mut(self).cast()
     }
 
-    pub(super) fn set_active(&mut self, active: bool) {
-        self.active = active;
-    }
-
     pub(super) fn set_started_with_offsets(&mut self, video_track: usize, video_offset: i64) {
         self.received_audio = true;
         self.received_video[video_track] = true;

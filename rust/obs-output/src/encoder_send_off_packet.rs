@@ -145,12 +145,16 @@ pub fn send_off<S: SendOff>(send_off: &mut S, success: bool, received: bool) {
     }
 
     send_off.lock_callbacks();
-    let mut index = send_off.callback_count();
+    let count = send_off.callback_count();
+    send_off.begin_fanout(count);
+    let mut index = count;
     while let Some(previous) = index.checked_sub(1) {
         send_off.send(previous, found);
         index = previous;
     }
+    send_off.end_fanout();
     send_off.unlock_callbacks();
+    send_off.release_fanout();
 
     if send_off.packet_type() == VIDEO {
         send_off.count_encoded_frame();
