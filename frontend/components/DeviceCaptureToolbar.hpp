@@ -20,6 +20,8 @@ public:
 	DeviceCaptureToolbar(QWidget *parent, OBSSource source);
 	~DeviceCaptureToolbar();
 
+	OBSSource GetSource() { return OBSGetStrongRef(weakSource); }
+
 public slots:
 	void on_activateButton_clicked();
 };

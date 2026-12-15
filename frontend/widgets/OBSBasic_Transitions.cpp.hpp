@@ -753,7 +753,7 @@ void OBSBasic::SelectCurrentScene(OBSSource scene, bool force)
 		}
 	}
 
-	UpdateContextBar(true);
+	UpdateContextBarDeferred(SourceToolbarLazy::SelectCurrentSceneForcesContextBarRebuild());
 	UpdatePreviewProgramIndicators();
 
 	if (scene) {

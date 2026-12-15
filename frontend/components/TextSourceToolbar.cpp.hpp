@@ -89,9 +89,10 @@ void TextSourceToolbar::on_selectColor_clicked()
 
 	bool freetype = strncmp(obs_source_get_id(source), "text_ft2_source", 15) == 0;
 
-	obs_property_t *p = obs_properties_get(props, freetype ? "color1" : "color");
+	obs_properties_t *loaded = EnsureProperties(source);
+	obs_property_t *p = obs_properties_get(loaded, freetype ? "color1" : "color");
 
-	const char *desc = obs_property_description(p);
+	const char *desc = p ? obs_property_description(p) : "";
 
 	QColorDialog::ColorDialogOptions options;
 

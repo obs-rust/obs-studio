@@ -22,6 +22,7 @@
 
 #include <OBSApp.hpp>
 #include <components/AccessibleAlignmentSelector.hpp>
+#include <components/SourceToolbarLazy.hpp>
 #include <oauth/Auth.hpp>
 #include <utility/BasicOutputHandler.hpp>
 #include <utility/close-top-level.hpp>
@@ -443,6 +444,7 @@ public:
 	 */
 private:
 	ContextBarSize contextBarSize = ContextBarSize_Normal;
+	SourceToolbarLazy::ContextBarUpdateCoalescer contextBarCoalescer;
 
 	void SourceToolBarActionsSetEnabled();
 
