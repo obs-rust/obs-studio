@@ -425,10 +425,10 @@ fn indexed_lookup_hashes_name_once() {
     }
 }
 
-/// #6576: `Data::apply` reuses the source items' precomputed name hashes and
-/// acquires the target object's write lock once for the whole batch.
+/// #6576: flat `Data::apply` reuses the source items' precomputed name
+/// hashes and acquires the target object's write lock once for the batch.
 #[test]
-fn apply_reuses_stored_hashes_and_batches_target_lock() {
+fn apply_flat_reuses_stored_hashes_and_batches_target_lock() {
     let src = Data::new();
     for i in 0..40 {
         src.set_int(&format!("key_{i:02}"), i);
@@ -437,19 +437,14 @@ fn apply_reuses_stored_hashes_and_batches_target_lock() {
     src.set_obj("null_obj", None);
     src.set_array("null_arr", None);
 
-    // Flat apply into an empty target: 0 rehashes, 1 target write lock.
+    // Empty target: 0 rehashes, 1 target write lock.
     let dst_empty = Data::new();
     let hashes_before = obs_data::data::name_hash_count();
     let locks_before = obs_data::data::data_write_lock_count();
     dst_empty.apply(&src);
-    let hashes_empty = obs_data::data::name_hash_count() - hashes_before;
-    let locks_empty = obs_data::data::data_write_lock_count() - locks_before;
     if cfg!(debug_assertions) {
-        assert_eq!(hashes_empty, 0, "apply into empty target must not rehash");
-        assert_eq!(
-            locks_empty, 1,
-            "apply into empty target must acquire target write lock once"
-        );
+        assert_eq!(obs_data::data::name_hash_count() - hashes_before, 0);
+        assert_eq!(obs_data::data::data_write_lock_count() - locks_before, 1);
     }
     assert_eq!(dst_empty.get_int("key_00"), 0);
     assert_eq!(dst_empty.get_int("key_39"), 39);
@@ -457,8 +452,7 @@ fn apply_reuses_stored_hashes_and_batches_target_lock() {
     assert!(!dst_empty.has_user_value("null_obj"));
     assert!(!dst_empty.has_user_value("null_arr"));
 
-    // Flat apply overwriting overlapping keys and appending new keys while
-    // preserving existing defaults: 0 rehashes, 1 target write lock.
+    // Overlapping target preserving defaults: 0 rehashes, 1 target write lock.
     let dst_overlap = Data::new();
     for i in 0..20 {
         dst_overlap.set_default_int(&format!("key_{i:02}"), -1);
@@ -468,24 +462,21 @@ fn apply_reuses_stored_hashes_and_batches_target_lock() {
     let hashes_before = obs_data::data::name_hash_count();
     let locks_before = obs_data::data::data_write_lock_count();
     dst_overlap.apply(&src);
-    let hashes_overlap = obs_data::data::name_hash_count() - hashes_before;
-    let locks_overlap = obs_data::data::data_write_lock_count() - locks_before;
     if cfg!(debug_assertions) {
-        assert_eq!(
-            hashes_overlap, 0,
-            "overlapping apply must not rehash stored keys"
-        );
-        assert_eq!(
-            locks_overlap, 1,
-            "overlapping apply must acquire target write lock once"
-        );
+        assert_eq!(obs_data::data::name_hash_count() - hashes_before, 0);
+        assert_eq!(obs_data::data::data_write_lock_count() - locks_before, 1);
     }
     assert_eq!(dst_overlap.get_int("key_05"), 5);
     assert_eq!(dst_overlap.get_default_int("key_05"), -1);
     assert_eq!(dst_overlap.get_int("key_39"), 39);
     assert_eq!(dst_overlap.get_int("untouched"), 777);
+}
 
-    // Nested object and array deep copies also avoid rehashing.
+/// #6576: nested object/array `Data::apply` deep-copies without rehashing,
+/// and self-apply is a zero-lock no-op.
+#[test]
+fn apply_nested_and_self_preserve_semantics_without_rehashing() {
+    let src = Data::new();
     let child = Data::new();
     child.set_string("nested_k", Some("hello"));
     let arr_elem = Data::new();
@@ -495,47 +486,43 @@ fn apply_reuses_stored_hashes_and_batches_target_lock() {
     src.set_obj("child", Some(&child));
     src.set_array("arr", Some(&arr));
 
-    let dst_nested = Data::new();
+    let dst = Data::new();
     let hashes_before = obs_data::data::name_hash_count();
-    dst_nested.apply(&src);
-    let hashes_nested = obs_data::data::name_hash_count() - hashes_before;
+    dst.apply(&src);
     if cfg!(debug_assertions) {
-        assert_eq!(hashes_nested, 0, "nested apply must not rehash stored keys");
+        assert_eq!(obs_data::data::name_hash_count() - hashes_before, 0);
     }
     assert_eq!(
-        dst_nested.get_obj("child").unwrap().get_string("nested_k"),
+        dst.get_obj("child").unwrap().get_string("nested_k"),
         "hello"
     );
     assert_eq!(
-        dst_nested
-            .get_array("arr")
+        dst.get_array("arr")
             .unwrap()
             .item(0)
             .unwrap()
             .get_int("elem"),
         42
     );
-    // Deep copy: mutating src's child does not mutate dst_nested's child.
     child.set_string("nested_k", Some("changed"));
     assert_eq!(
-        dst_nested.get_obj("child").unwrap().get_string("nested_k"),
+        dst.get_obj("child").unwrap().get_string("nested_k"),
         "hello"
     );
 
-    // Self-apply is a no-op with 0 locks and 0 hashes.
     let hashes_before = obs_data::data::name_hash_count();
     let locks_before = obs_data::data::data_write_lock_count();
-    dst_nested.apply(&dst_nested);
+    dst.apply(&dst);
     if cfg!(debug_assertions) {
         assert_eq!(obs_data::data::name_hash_count() - hashes_before, 0);
         assert_eq!(obs_data::data::data_write_lock_count() - locks_before, 0);
     }
 }
 
-/// #6576: `has_*`, `get_*`, `unset_*`, `get_vec*`, and `get_fps` read or
-/// mutate items under the object's read lock without cloning `Arc<ItemNode>`.
+/// #6576: `get_string`, `get_obj`, `get_array`, `has_*`, and `unset_*`
+/// access items under the object's read lock without cloning `Arc<ItemNode>`.
 #[test]
-fn getters_has_unset_and_fps_skip_item_handle_clone() {
+fn getters_has_and_unset_skip_item_handle_clone() {
     let data = Data::new();
     data.set_string("s", Some("user"));
     data.set_default_string("s", Some("def"));
@@ -561,6 +548,42 @@ fn getters_has_unset_and_fps_skip_item_handle_clone() {
     data.set_default_array("a", Some(&arr_d));
     data.set_autoselect_array("a", Some(&arr_a));
 
+    let handles_before = obs_data::data::item_handle_count();
+
+    assert_eq!(data.get_string("s"), "user");
+    assert_eq!(data.get_default_string("s"), "def");
+    assert_eq!(data.get_autoselect_string("s"), "auto");
+    assert_eq!(data.get_obj("o").unwrap().get_int("v"), 1);
+    assert_eq!(data.get_default_obj("o").unwrap().get_int("v"), 2);
+    assert_eq!(data.get_autoselect_obj("o").unwrap().get_int("v"), 3);
+    assert_eq!(data.get_array("a").unwrap().count(), 1);
+    assert_eq!(data.get_default_array("a").unwrap().count(), 1);
+    assert_eq!(data.get_autoselect_array("a").unwrap().count(), 1);
+    assert!(data.has_user_value("s"));
+    assert!(data.has_default_value("s"));
+    assert!(data.has_autoselect_value("s"));
+    assert!(!data.has_user_value("missing"));
+
+    data.unset_user_value("s");
+    assert!(!data.has_user_value("s"));
+    assert_eq!(data.get_string("s"), "def");
+    data.unset_default_value("s");
+    assert!(!data.has_default_value("s"));
+    assert_eq!(data.get_string("s"), "auto");
+    data.unset_autoselect_value("s");
+    assert!(!data.has_autoselect_value("s"));
+    assert_eq!(data.get_string("s"), "");
+
+    if cfg!(debug_assertions) {
+        assert_eq!(obs_data::data::item_handle_count() - handles_before, 0);
+    }
+}
+
+/// #6576: `get_vec*`, `get_quat`, `get_fps`, and `clear` avoid cloning
+/// `Arc<ItemNode>` handles.
+#[test]
+fn vec_fps_and_clear_skip_item_handle_clone() {
+    let data = Data::new();
     data.set_vec2("v2", obs_data::Vec2 { x: 1.0, y: 2.0 });
     data.set_vec3(
         "v3",
@@ -608,23 +631,6 @@ fn getters_has_unset_and_fps_skip_item_handle_clone() {
 
     let handles_before = obs_data::data::item_handle_count();
 
-    assert_eq!(data.get_string("s"), "user");
-    assert_eq!(data.get_default_string("s"), "def");
-    assert_eq!(data.get_autoselect_string("s"), "auto");
-
-    assert_eq!(data.get_obj("o").unwrap().get_int("v"), 1);
-    assert_eq!(data.get_default_obj("o").unwrap().get_int("v"), 2);
-    assert_eq!(data.get_autoselect_obj("o").unwrap().get_int("v"), 3);
-
-    assert_eq!(data.get_array("a").unwrap().count(), 1);
-    assert_eq!(data.get_default_array("a").unwrap().count(), 1);
-    assert_eq!(data.get_autoselect_array("a").unwrap().count(), 1);
-
-    assert!(data.has_user_value("s"));
-    assert!(data.has_default_value("s"));
-    assert!(data.has_autoselect_value("s"));
-    assert!(!data.has_user_value("missing"));
-
     assert_eq!(data.get_vec2("v2").unwrap().y, 2.0);
     assert_eq!(data.get_vec3("v3").unwrap().z, 3.0);
     assert_eq!(data.get_vec4("v4").unwrap().w, 4.0);
@@ -637,24 +643,10 @@ fn getters_has_unset_and_fps_skip_item_handle_clone() {
     assert!(fps_opt.ok);
     assert_eq!(fps_opt.option.as_deref(), Some("Highest FPS"));
 
-    data.unset_user_value("s");
-    assert!(!data.has_user_value("s"));
-    assert_eq!(data.get_string("s"), "def");
-    data.unset_default_value("s");
-    assert!(!data.has_default_value("s"));
-    assert_eq!(data.get_string("s"), "auto");
-    data.unset_autoselect_value("s");
-    assert!(!data.has_autoselect_value("s"));
-    assert_eq!(data.get_string("s"), "");
-
     data.clear();
-    assert!(!data.has_user_value("o"));
+    assert!(!data.has_user_value("v2"));
 
-    let handles = obs_data::data::item_handle_count() - handles_before;
     if cfg!(debug_assertions) {
-        assert_eq!(
-            handles, 0,
-            "named getters/has/unset/fps must not clone Arc<ItemNode> via Data::item"
-        );
+        assert_eq!(obs_data::data::item_handle_count() - handles_before, 0);
     }
 }

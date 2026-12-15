@@ -668,7 +668,7 @@ pub unsafe extern "C" fn obs_data_get_json_pretty_with_defaults(
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn obs_data_get_last_json(data: *mut c_void) -> *const c_char {
-    borrow_data(data)
+    peek_data(data)
         .map(|data| data.json_ptr())
         .unwrap_or(ptr::null())
 }
@@ -728,7 +728,7 @@ pub unsafe extern "C" fn obs_data_save_json_pretty_safe(
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn obs_data_apply(target: *mut c_void, apply_data: *mut c_void) {
-    if let (Some(target), Some(apply_data)) = (borrow_data(target), borrow_data(apply_data)) {
+    if let (Some(target), Some(apply_data)) = (peek_data(target), peek_data(apply_data)) {
         target.apply(&apply_data);
     }
 }
@@ -736,7 +736,7 @@ pub unsafe extern "C" fn obs_data_apply(target: *mut c_void, apply_data: *mut c_
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn obs_data_erase(data: *mut c_void, name: *const c_char) {
     if let Some(name) = c_str(name)
-        && let Some(data) = borrow_data(data)
+        && let Some(data) = peek_data(data)
     {
         data.erase(&name);
     }
@@ -744,7 +744,7 @@ pub unsafe extern "C" fn obs_data_erase(data: *mut c_void, name: *const c_char) 
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn obs_data_clear(data: *mut c_void) {
-    if let Some(data) = borrow_data(data) {
+    if let Some(data) = peek_data(data) {
         data.clear();
     }
 }
