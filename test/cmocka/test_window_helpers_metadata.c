@@ -193,6 +193,7 @@ static void characterize_title_no_title(void **state)
 	struct dstr name = {0};
 	HWND window = make_window(L"ObsWindowHelpersMetadataNoTitle", L"", NULL);
 
+	UNUSED_PARAMETER(state);
 	assert_non_null(window);
 	dstr_copy(&name, SENTINEL);
 	ms_get_window_title(&name, window);
@@ -207,6 +208,7 @@ static void characterize_title_short(void **state)
 	struct dstr name = {0};
 	HWND window = make_window(L"ObsWindowHelpersMetadataShortTitle", L"short title", NULL);
 
+	UNUSED_PARAMETER(state);
 	assert_non_null(window);
 	dstr_copy(&name, SENTINEL);
 	ms_get_window_title(&name, window);
@@ -222,6 +224,7 @@ static void characterize_title_1024_stack(void **state)
 	struct dstr name = {0};
 	HWND window;
 
+	UNUSED_PARAMETER(state);
 	for (size_t i = 0; i < 1024; i++)
 		text[i] = L'x';
 	text[1024] = 0;
@@ -246,6 +249,7 @@ static void characterize_title_1025_heap(void **state)
 	struct dstr name = {0};
 	HWND window;
 
+	UNUSED_PARAMETER(state);
 	for (size_t i = 0; i < 1025; i++)
 		text[i] = L'y';
 	text[1025] = 0;
@@ -269,6 +273,7 @@ static void characterize_title_get_window_text_failure(void **state)
 	struct dstr name = {0};
 	HWND window = make_window(L"ObsWindowHelpersMetadataNoText", L"ignored", no_text_proc);
 
+	UNUSED_PARAMETER(state);
 	assert_non_null(window);
 	dstr_copy(&name, SENTINEL);
 	ms_get_window_title(&name, window);
@@ -284,6 +289,7 @@ static void characterize_class_writes(void **state)
 	struct dstr window_class = {0};
 	HWND window = make_window(L"ObsWindowHelpersMetadataClass", L"", NULL);
 
+	UNUSED_PARAMETER(state);
 	assert_non_null(window);
 	dstr_copy(&window_class, SENTINEL);
 	ms_get_window_class(&window_class, window);
@@ -298,6 +304,7 @@ static void characterize_class_failure(void **state)
 	struct dstr window_class = {0};
 	HWND invalid = (HWND)(uintptr_t)0x1;
 
+	UNUSED_PARAMETER(state);
 	dstr_copy(&window_class, SENTINEL);
 	ms_get_window_class(&window_class, invalid);
 	expect_dstr(&window_class, SENTINEL);
@@ -313,6 +320,7 @@ static void characterize_exe_own_process_false(void **state)
 	struct dstr name = {0};
 	HWND window = make_window(L"ObsWindowHelpersMetadataOwnProcess", L"", NULL);
 
+	UNUSED_PARAMETER(state);
 	assert_non_null(window);
 	dstr_copy(&name, SENTINEL);
 	assert_false(ms_get_window_exe(&name, window));
@@ -327,6 +335,7 @@ static void characterize_exe_invalid_window_unknown(void **state)
 	struct dstr name = {0};
 	HWND invalid = (HWND)(uintptr_t)0x1;
 
+	UNUSED_PARAMETER(state);
 	dstr_copy(&name, SENTINEL);
 	assert_true(ms_get_window_exe(&name, invalid));
 	expect_dstr(&name, "unknown");
@@ -341,6 +350,7 @@ static void characterize_uwp_window_classes(void **state)
 	HWND winui = make_window(L"WinUIDesktopWin32WindowClass", L"", NULL);
 	HWND other = make_window(L"ObsWindowHelpersMetadataOther", L"", NULL);
 
+	UNUSED_PARAMETER(state);
 	assert_non_null(frame);
 	assert_non_null(winui);
 	assert_non_null(other);
@@ -360,6 +370,7 @@ static void characterize_uwp_actual_no_child(void **state)
 {
 	HWND parent = make_window(L"ObsWindowHelpersMetadataNoChild", L"", NULL);
 
+	UNUSED_PARAMETER(state);
 	assert_non_null(parent);
 	assert_null(ms_get_uwp_actual_window(parent));
 
@@ -372,6 +383,7 @@ static void characterize_uwp_actual_same_pid_child_null(void **state)
 	HWND registered;
 	HWND child;
 
+	UNUSED_PARAMETER(state);
 	assert_non_null(parent);
 	registered = make_window(L"ObsWindowHelpersMetadataSamePidChild", L"", NULL);
 	assert_non_null(registered);
