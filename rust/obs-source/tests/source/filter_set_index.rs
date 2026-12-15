@@ -90,6 +90,9 @@ impl FilterChain for Model {
         assert!(self.locked.get());
         self.push(Event::Move(from, to));
         let mut list = self.list.borrow_mut();
+        // The trait's contract, which `da_move_item()` relies on: both ends
+        // are entries of the list (#6511).
+        assert!(from < list.len() && to < list.len(), "moved past the list");
         let filter = list.remove(from);
         list.insert(to, filter);
     }
@@ -234,4 +237,29 @@ fn the_first_copy_of_a_filter_found_is_the_one_moved() {
     model.list.borrow_mut()[2] = 0;
     set_index(Some(&model), Some(0), 1, no_log);
     assert_eq!(model.list(), [1, 0, 0]);
+}
+
+#[test]
+fn an_index_at_or_past_the_count_moves_nothing() {
+    // `da_move_item()` past `filters.num` reads and writes past the array
+    // (#6511): the filter is found, then nothing is moved, retargeted or
+    // signalled, and the lock is released.
+    for count in 1..=FILTERS {
+        for idx in 0..count {
+            for index in [count, count + 1, FILTERS, usize::MAX - 1, usize::MAX] {
+                let model = Model::new(count);
+                set_index(Some(&model), Some(idx), index, no_log);
+                let mut events = vec![Event::Lock];
+                for at in 0..=idx {
+                    events.extend([Event::Count, Event::At(at)]);
+                }
+                events.push(Event::Unlock);
+                assert_eq!(model.events(), events, "{count} {idx} {index}");
+                assert_eq!(model.list(), (0..count).collect::<Vec<_>>());
+                model.assert_untargeted();
+                assert_eq!(model.signals(), 0);
+                assert!(!model.locked.get());
+            }
+        }
+    }
 }

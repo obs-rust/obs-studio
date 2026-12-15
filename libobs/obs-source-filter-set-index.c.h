@@ -14,6 +14,9 @@ static bool set_filter_index(obs_source_t *source, obs_source_t *filter, size_t 
 	size_t idx = da_find(source->filters, &filter, 0);
 	if (idx == DARRAY_INVALID)
 		return false;
+	/* da_move_item() would read and write past the list (#6511). */
+	if (index >= source->filters.num)
+		return false;
 
 	da_move_item(source->filters, idx, index);
 	reorder_filter_targets(source);
