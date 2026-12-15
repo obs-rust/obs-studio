@@ -1,4 +1,4 @@
-#include "build/libobs-windows.pch.h"
+#include "build/libobs-windows-wasapi-output.pch.h"
 
 #define ACTUALLY_DEFINE_GUID(name, l, w1, w2, b1, b2, b3, b4, b5, b6, b7, b8) \
 	EXTERN_C const GUID DECLSPEC_SELECTANY name = {l, w1, w2, {b1, b2, b3, b4, b5, b6, b7, b8}}
@@ -18,28 +18,6 @@ ACTUALLY_DEFINE_GUID(IID_IAudioClient, 0x1CB9AD4C, 0xDBFA, 0x4C32, 0xB1, 0x78, 0
 ACTUALLY_DEFINE_GUID(IID_IAudioClient3, 0x7ED4EE07, 0x8E67, 0x4CD4, 0x8C, 0x1A, 0x2B, 0x7A, 0x59, 0x87, 0xAD, 0x42);
 ACTUALLY_DEFINE_GUID(IID_IAudioRenderClient, 0xF294ACFC, 0x3146, 0x4483, 0xA7, 0xBF, 0xAD, 0xDC, 0xA7, 0xC2, 0x60,
 		     0xE2);
-
-struct audio_monitor {
-	obs_source_t *source;
-	IAudioClient *client;
-	IAudioRenderClient *render;
-
-	uint64_t last_recv_time;
-	uint64_t prev_video_ts;
-	uint64_t time_since_prev;
-	audio_resampler_t *resampler;
-	uint32_t sample_rate;
-	uint32_t channels;
-	bool source_has_video;
-	bool ignore;
-
-	int64_t lowest_audio_offset;
-	struct deque delay_buffer;
-	uint32_t delay_size;
-
-	DARRAY(float) buf;
-	SRWLOCK playback_mutex;
-};
 
 /* #define DEBUG_AUDIO */
 
