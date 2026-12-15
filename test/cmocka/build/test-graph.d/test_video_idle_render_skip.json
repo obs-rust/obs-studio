@@ -18,6 +18,7 @@
       },
       "watch_inputs": [
         "libobs/data",
+        "libobs/obs-video-idle-skip.h",
         "libobs/obs-video.c.h"
       ],
       "requires": {

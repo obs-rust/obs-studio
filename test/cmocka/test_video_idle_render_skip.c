@@ -1,13 +1,13 @@
 /*
- * Live libobs + pure-C regression tests for idle full-canvas GPU render
- * skipping in libobs/obs-video.c.h (Refs #6559, Refs #6578).
+ * Pure-C predicate + live libobs regression tests for idle full-canvas GPU
+ * render skipping in libobs/obs-video.c.h (Refs #6559, Refs #6578).
  *
  * When a display lifecycle is active (at least one obs_display has been
- * created), no display is enabled, no raw/GPU video output is active, and no
- * main draw/rendered callbacks are registered, the graphics thread must still
- * tick sources (tick_sources) while skipping render_main_texture() +
- * gs_flush(). Enabling any guard (display, draw callback, rendered callback,
- * or raw video callback) must immediately resume rendering on the next tick.
+ * created), no display is enabled, no raw/GPU video output is active, no
+ * main draw/rendered callbacks are registered, and no pending GPU-encode posts
+ * remain, output_frame() skips render_main_texture() + gs_flush() while
+ * tick_sources() stays live. Enabling any single guard resumes rendering on
+ * the very next tick.
  */
 #include <stdarg.h>
 #include <stddef.h>
@@ -18,6 +18,225 @@
 #include <stdlib.h>
 #include <string.h>
 #include <cmocka.h>
+
+#include "obs-video-idle-skip.h"
+
+/* ------------------------------------------------------------------------- */
+/* Pure-C predicate & 600-tick state-machine unit tests (all platforms)      */
+
+static struct obs_video_idle_skip_input make_idle_input(void)
+{
+	struct obs_video_idle_skip_input in = {
+		.raw_active = false,
+		.gpu_active = false,
+		.display_managed = true,
+		.enabled_displays = 0,
+		.draw_callbacks = 0,
+		.rendered_callbacks = 0,
+		.pending_frames = 0,
+		.encoder_only_mix = false,
+	};
+	return in;
+}
+
+static void test_predicate_null_and_idle(void **state)
+{
+	(void)state;
+	assert_false(obs_video_can_skip_idle_render(NULL));
+
+	const struct obs_video_idle_skip_input idle = make_idle_input();
+	assert_true(obs_video_can_skip_idle_render(&idle));
+}
+
+static void test_predicate_each_guard_forces_render(void **state)
+{
+	(void)state;
+
+	struct obs_video_idle_skip_input in = make_idle_input();
+	in.raw_active = true;
+	assert_false(obs_video_can_skip_idle_render(&in));
+
+	in = make_idle_input();
+	in.gpu_active = true;
+	assert_false(obs_video_can_skip_idle_render(&in));
+
+	in = make_idle_input();
+	in.enabled_displays = 1;
+	assert_false(obs_video_can_skip_idle_render(&in));
+
+	in = make_idle_input();
+	in.enabled_displays = 2;
+	assert_false(obs_video_can_skip_idle_render(&in));
+
+	in = make_idle_input();
+	in.draw_callbacks = 1;
+	assert_false(obs_video_can_skip_idle_render(&in));
+
+	in = make_idle_input();
+	in.rendered_callbacks = 1;
+	assert_false(obs_video_can_skip_idle_render(&in));
+
+	in = make_idle_input();
+	in.pending_frames = 1;
+	assert_false(obs_video_can_skip_idle_render(&in));
+}
+
+static void test_predicate_headless_and_encoder_only(void **state)
+{
+	(void)state;
+
+	/* Headless libobs caller (no display ever observed): keep rendering so
+	 * direct obs_get_main_texture() / obs_render_main_texture() consumers
+	 * keep working. */
+	struct obs_video_idle_skip_input headless = make_idle_input();
+	headless.display_managed = false;
+	assert_false(obs_video_can_skip_idle_render(&headless));
+
+	/* Encoder-only mixes have no canvas/display readers: skip when idle
+	 * even if displays are enabled or display_managed is false, unless a
+	 * recording/encoder/callback/pending guard is active. */
+	struct obs_video_idle_skip_input enc = make_idle_input();
+	enc.display_managed = false;
+	enc.enabled_displays = 2;
+	enc.encoder_only_mix = true;
+	assert_true(obs_video_can_skip_idle_render(&enc));
+
+	enc.raw_active = true;
+	assert_false(obs_video_can_skip_idle_render(&enc));
+	enc.raw_active = false;
+
+	enc.gpu_active = true;
+	assert_false(obs_video_can_skip_idle_render(&enc));
+	enc.gpu_active = false;
+
+	enc.draw_callbacks = 1;
+	assert_false(obs_video_can_skip_idle_render(&enc));
+	enc.draw_callbacks = 0;
+
+	enc.rendered_callbacks = 1;
+	assert_false(obs_video_can_skip_idle_render(&enc));
+	enc.rendered_callbacks = 0;
+
+	enc.pending_frames = 1;
+	assert_false(obs_video_can_skip_idle_render(&enc));
+}
+
+struct sim_display {
+	bool enabled;
+};
+
+struct sim_loop {
+	bool saw_display;
+	bool texture_rendered;
+	size_t ticks;
+	size_t renders;
+	size_t flushes;
+};
+
+static void sim_step(struct sim_loop *loop, const struct sim_display *displays, size_t num_displays, bool raw_active,
+		     bool gpu_active, size_t draw_callbacks, size_t rendered_callbacks, size_t pending_frames)
+{
+	/* tick_sources() always runs even when GPU compositing is skipped. */
+	loop->ticks++;
+
+	if (num_displays > 0)
+		loop->saw_display = true;
+
+	size_t enabled_displays = 0;
+	for (size_t i = 0; i < num_displays; i++) {
+		if (displays[i].enabled)
+			enabled_displays++;
+	}
+
+	const struct obs_video_idle_skip_input in = {
+		.raw_active = raw_active,
+		.gpu_active = gpu_active,
+		.display_managed = loop->saw_display,
+		.enabled_displays = enabled_displays,
+		.draw_callbacks = draw_callbacks,
+		.rendered_callbacks = rendered_callbacks,
+		.pending_frames = pending_frames,
+		.encoder_only_mix = false,
+	};
+
+	if (obs_video_can_skip_idle_render(&in)) {
+		loop->texture_rendered = false;
+		return;
+	}
+
+	loop->renders++;
+	loop->texture_rendered = true;
+	loop->flushes++;
+}
+
+static void test_sim_600_idle_ticks_and_transitions(void **state)
+{
+	(void)state;
+	struct sim_loop loop = {0};
+	struct sim_display displays[2] = {
+		{.enabled = false},
+		{.enabled = false},
+	};
+
+	/* 600 idle ticks (10 seconds @ 60 fps) with one disabled display:
+	 * 600 source ticks, 0 renders, 0 flushes. */
+	for (int i = 0; i < 600; i++)
+		sim_step(&loop, displays, 1, false, false, 0, 0, 0);
+
+	assert_int_equal(loop.ticks, 600);
+	assert_int_equal(loop.renders, 0);
+	assert_int_equal(loop.flushes, 0);
+	assert_false(loop.texture_rendered);
+
+	/* Second enabled display alongside a disabled display forces render on
+	 * the very next tick; disabling it re-enters skip on the following tick. */
+	displays[1].enabled = true;
+	sim_step(&loop, displays, 2, false, false, 0, 0, 0);
+	assert_int_equal(loop.renders, 1);
+	assert_int_equal(loop.flushes, 1);
+	assert_true(loop.texture_rendered);
+
+	displays[1].enabled = false;
+	sim_step(&loop, displays, 2, false, false, 0, 0, 0);
+	assert_int_equal(loop.renders, 1);
+	assert_int_equal(loop.flushes, 1);
+	assert_false(loop.texture_rendered);
+
+	/* Destroying all displays after display-managed mode stays idle-skipped. */
+	sim_step(&loop, NULL, 0, false, false, 0, 0, 0);
+	assert_int_equal(loop.renders, 1);
+	assert_int_equal(loop.flushes, 1);
+
+	/* Each remaining guard triggers an immediate single-tick resume and
+	 * returns to idle skip immediately when cleared. */
+	sim_step(&loop, displays, 1, true, false, 0, 0, 0);
+	assert_int_equal(loop.renders, 2);
+	sim_step(&loop, displays, 1, false, false, 0, 0, 0);
+	assert_int_equal(loop.renders, 2);
+
+	sim_step(&loop, displays, 1, false, true, 0, 0, 0);
+	assert_int_equal(loop.renders, 3);
+	sim_step(&loop, displays, 1, false, false, 0, 0, 0);
+	assert_int_equal(loop.renders, 3);
+
+	sim_step(&loop, displays, 1, false, false, 1, 0, 0);
+	assert_int_equal(loop.renders, 4);
+	sim_step(&loop, displays, 1, false, false, 0, 0, 0);
+	assert_int_equal(loop.renders, 4);
+
+	sim_step(&loop, displays, 1, false, false, 0, 1, 0);
+	assert_int_equal(loop.renders, 5);
+	sim_step(&loop, displays, 1, false, false, 0, 0, 0);
+	assert_int_equal(loop.renders, 5);
+
+	sim_step(&loop, displays, 1, false, false, 0, 0, 1);
+	assert_int_equal(loop.renders, 6);
+	sim_step(&loop, displays, 1, false, false, 0, 0, 0);
+	assert_int_equal(loop.renders, 6);
+	assert_int_equal(loop.flushes, 6);
+}
+
+#ifdef GRAPHICS_MODULE_PATH
 
 #include <X11/Xlib.h>
 
@@ -105,7 +324,7 @@ static void register_probe_source(void)
 }
 
 /* ------------------------------------------------------------------------- */
-/* Helpers                                                                   */
+/* Live OpenGL helpers                                                       */
 
 static void wait_ticks(long delta)
 {
@@ -129,8 +348,8 @@ static void wait_counter_advance(volatile long *counter, long min_delta, const c
 
 	while (os_atomic_load_long(counter) < target) {
 		if (os_gettime_ns() - start > WAIT_NS) {
-			fprintf(stderr, "timed out waiting for %s to advance by %ld (current=%ld, target=%ld)\n",
-				label, min_delta, os_atomic_load_long(counter), target);
+			fprintf(stderr, "timed out waiting for %s to advance by %ld (current=%ld, target=%ld)\n", label,
+				min_delta, os_atomic_load_long(counter), target);
 			fail();
 		}
 		os_event_timedwait(tick_event, 50);
@@ -347,9 +566,6 @@ static int case_teardown(void **state)
 	return 0;
 }
 
-/* ------------------------------------------------------------------------- */
-/* Group setup / teardown                                                    */
-
 static int group_setup(void **state)
 {
 	(void)state;
@@ -418,14 +634,26 @@ static int group_teardown(void **state)
 	return 0;
 }
 
+#endif /* GRAPHICS_MODULE_PATH */
+
 int main(void)
 {
 	const struct CMUnitTest tests[] = {
+		cmocka_unit_test(test_predicate_null_and_idle),
+		cmocka_unit_test(test_predicate_each_guard_forces_render),
+		cmocka_unit_test(test_predicate_headless_and_encoder_only),
+		cmocka_unit_test(test_sim_600_idle_ticks_and_transitions),
+#ifdef GRAPHICS_MODULE_PATH
 		cmocka_unit_test_teardown(test_live_disabled_vs_enabled_displays, case_teardown),
 		cmocka_unit_test_teardown(test_live_callbacks_force_render, case_teardown),
 		cmocka_unit_test_teardown(test_live_raw_video_forces_render, case_teardown),
 		cmocka_unit_test_teardown(test_live_idle_active_idle_transition, case_teardown),
+#endif
 	};
 
+#ifdef GRAPHICS_MODULE_PATH
 	return cmocka_run_group_tests(tests, group_setup, group_teardown);
+#else
+	return cmocka_run_group_tests(tests, NULL, NULL);
+#endif
 }
