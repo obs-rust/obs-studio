@@ -31,52 +31,84 @@ public func device_leave_context(device: UnsafeMutableRawPointer) {
 }
 
 @_cdecl("device_timer_create")
-public func device_timer_create(device: UnsafeRawPointer) {
-    return
+public func device_timer_create(device: UnsafeRawPointer) -> OpaquePointer? {
+    let metalDevice = Unmanaged<MetalDevice>.fromOpaque(device).takeUnretainedValue()
+    let timer = metalDevice.createTimer()
+    return OpaquePointer(Unmanaged.passRetained(timer).toOpaque())
 }
 
 @_cdecl("device_timer_range_create")
-public func device_timer_range_create(device: UnsafeRawPointer) {
+public func device_timer_range_create(device: UnsafeRawPointer) -> OpaquePointer? {
+    let metalDevice = Unmanaged<MetalDevice>.fromOpaque(device).takeUnretainedValue()
+    let range = metalDevice.createTimerRange()
+    return OpaquePointer(Unmanaged.passRetained(range).toOpaque())
 }
 
 @_cdecl("gs_timer_destroy")
-public func gs_timer_destroy(timer: UnsafeRawPointer) {
-    return
+public func gs_timer_destroy(timer: UnsafeMutableRawPointer?) {
+    guard let timer else { return }
+    Unmanaged<MetalTimer>.fromOpaque(timer).release()
 }
 
 @_cdecl("gs_timer_begin")
-public func gs_timer_begin(timer: UnsafeRawPointer) {
-    return
+public func gs_timer_begin(timer: UnsafeMutableRawPointer?) {
+    guard let timer else { return }
+    let metalTimer = Unmanaged<MetalTimer>.fromOpaque(timer).takeUnretainedValue()
+    metalTimer.device.beginTimer(metalTimer)
 }
 
 @_cdecl("gs_timer_end")
-public func gs_timer_end(timer: UnsafeRawPointer) {
-    return
+public func gs_timer_end(timer: UnsafeMutableRawPointer?) {
+    guard let timer else { return }
+    let metalTimer = Unmanaged<MetalTimer>.fromOpaque(timer).takeUnretainedValue()
+    metalTimer.device.endTimer(metalTimer)
 }
 
 @_cdecl("gs_timer_get_data")
-public func gs_timer_get_data(timer: UnsafeRawPointer) -> Bool {
-    return false
+public func gs_timer_get_data(timer: UnsafeMutableRawPointer?, ticks: UnsafeMutablePointer<UInt64>?) -> Bool {
+    guard let timer, let ticks else { return false }
+    let metalTimer = Unmanaged<MetalTimer>.fromOpaque(timer).takeUnretainedValue()
+    guard let ns = metalTimer.readData() else {
+        return false
+    }
+    ticks.pointee = ns
+    return true
 }
 
 @_cdecl("gs_timer_range_destroy")
-public func gs_timer_range_destroy(range: UnsafeRawPointer) {
-    return
+public func gs_timer_range_destroy(range: UnsafeMutableRawPointer?) {
+    guard let range else { return }
+    Unmanaged<MetalTimerRange>.fromOpaque(range).release()
 }
 
 @_cdecl("gs_timer_range_begin")
-public func gs_timer_range_begin(range: UnsafeRawPointer) {
-    return
+public func gs_timer_range_begin(range: UnsafeMutableRawPointer?) {
+    guard let range else { return }
+    let metalRange = Unmanaged<MetalTimerRange>.fromOpaque(range).takeUnretainedValue()
+    metalRange.device.beginTimerRange(metalRange)
 }
 
 @_cdecl("gs_timer_range_end")
-public func gs_timer_range_end(range: UnsafeRawPointer) {
-    return
+public func gs_timer_range_end(range: UnsafeMutableRawPointer?) {
+    guard let range else { return }
+    let metalRange = Unmanaged<MetalTimerRange>.fromOpaque(range).takeUnretainedValue()
+    metalRange.device.endTimerRange(metalRange)
 }
 
 @_cdecl("gs_timer_range_get_data")
-public func gs_timer_range_get_data(range: UnsafeRawPointer, disjoint: Bool, frequency: UInt64) -> Bool {
-    return false
+public func gs_timer_range_get_data(
+    range: UnsafeMutableRawPointer?,
+    disjoint: UnsafeMutablePointer<Bool>?,
+    frequency: UnsafeMutablePointer<UInt64>?
+) -> Bool {
+    guard let range, let disjoint, let frequency else { return false }
+    let metalRange = Unmanaged<MetalTimerRange>.fromOpaque(range).takeUnretainedValue()
+    guard let result = metalRange.readData() else {
+        return false
+    }
+    disjoint.pointee = result.disjoint
+    frequency.pointee = result.frequency
+    return true
 }
 
 @_cdecl("device_debug_marker_begin")

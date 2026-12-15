@@ -256,7 +256,7 @@ impl<P: LinuxPlatformProbe> LinuxTelemetryBackend<P> {
                     (Utilization::Unavailable, String::new())
                 }
             }
-            Vendor::Nvidia => (Utilization::Unavailable, String::new()),
+            Vendor::Nvidia | Vendor::Apple => (Utilization::Unavailable, String::new()),
         };
 
         let vram = if card.vram_used_bytes.is_some()
@@ -382,7 +382,7 @@ impl<P: LinuxPlatformProbe> GpuTelemetryBackend for LinuxTelemetryBackend<P> {
                         }
                         res
                     }
-                    (None, _) => (
+                    (None, _) | (Some(_), Vendor::Apple) => (
                         Utilization::Unavailable,
                         None,
                         EngineUtilization::default(),

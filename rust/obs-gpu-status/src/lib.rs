@@ -44,6 +44,7 @@ pub enum Vendor {
     Nvidia,
     Amd,
     Intel,
+    Apple,
 }
 
 impl Vendor {
@@ -58,6 +59,7 @@ impl Vendor {
             "10de" => Some(Self::Nvidia),
             "1002" => Some(Self::Amd),
             "8086" => Some(Self::Intel),
+            "106b" => Some(Self::Apple),
             _ => None,
         }
     }
@@ -332,6 +334,7 @@ fn classify_linux_gpu_role(
                 backend::GpuRole::Unknown
             }
         }
+        Vendor::Apple => backend::GpuRole::Integrated,
     }
 }
 

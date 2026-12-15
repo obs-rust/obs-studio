@@ -20,6 +20,95 @@ import Foundation
 import Metal
 import simd
 
+/// Non-blocking Metal GPU timer backed by `MTLCounterSampleBuffer`
+/// (`atStageBoundary`) with automatic `MTLCommandBuffer.gpuStartTime/gpuEndTime`
+/// fallback (obs-rust/obs-studio#6899).
+final class MetalTimer: @unchecked Sendable {
+    private let lock = NSLock()
+    private var ready = false
+    private var ticksNs: UInt64 = 0
+
+    unowned let device: MetalDevice
+    var sampleBuffer: MTLCounterSampleBuffer?
+    var startSampleIndex: Int?
+    var endSampleIndex: Int?
+    var hasCommitted = false
+
+    init(device: MetalDevice) {
+        self.device = device
+    }
+
+    func reset() {
+        lock.lock()
+        ready = false
+        ticksNs = 0
+        lock.unlock()
+        sampleBuffer = nil
+        startSampleIndex = nil
+        endSampleIndex = nil
+        hasCommitted = false
+    }
+
+    func complete(nanoseconds: UInt64) {
+        lock.lock()
+        ticksNs = nanoseconds
+        ready = true
+        lock.unlock()
+    }
+
+    func readData() -> UInt64? {
+        lock.lock()
+        defer { lock.unlock() }
+        return ready ? ticksNs : nil
+    }
+}
+
+/// Non-blocking Metal GPU timer range representing one profiled frame (#6899).
+final class MetalTimerRange: @unchecked Sendable {
+    private let lock = NSLock()
+    private var ready = false
+    private var disjoint = false
+
+    unowned let device: MetalDevice
+
+    init(device: MetalDevice) {
+        self.device = device
+    }
+
+    func reset() {
+        lock.lock()
+        ready = false
+        disjoint = false
+        lock.unlock()
+    }
+
+    func complete(disjoint: Bool) {
+        lock.lock()
+        self.disjoint = disjoint
+        self.ready = true
+        lock.unlock()
+    }
+
+    func readData() -> (disjoint: Bool, frequency: UInt64)? {
+        lock.lock()
+        defer { lock.unlock() }
+        return ready ? (disjoint, 1_000_000_000) : nil
+    }
+}
+
+private final class PendingTimerBatch: @unchecked Sendable {
+    let timers: [(timer: MetalTimer, buffer: MTLCounterSampleBuffer?, startIdx: Int?, endIdx: Int?)]
+    let ranges: [MetalTimerRange]
+
+    init(
+        timers: [(timer: MetalTimer, buffer: MTLCounterSampleBuffer?, startIdx: Int?, endIdx: Int?)],
+        ranges: [MetalTimerRange]
+    ) {
+        self.timers = timers
+        self.ranges = ranges
+    }
+}
+
 /// Describes which clear actions to take when an explicit clear is requested
 struct ClearState {
     var colorAction: MTLLoadAction = .dontCare
@@ -46,6 +135,15 @@ class MetalDevice {
     var renderState: MetalRenderState
     var swapChains = [OBSSwapChain]()
     let swapChainQueue = DispatchQueue(label: "swapchainUpdateQueue", qos: .userInteractive)
+
+    // Lazy 4-frame ring of `MTLCounterSampleBuffer` slots (allocated only when
+    // GPU timers are created, preserving zero overhead when idle; #6899).
+    private static let timerRingCount = 4
+    private static let timerSamplesPerSlot = 256
+    private var counterRingInitialized = false
+    private var counterSampleBuffers = [MTLCounterSampleBuffer]()
+    private var counterRingIndex = 0
+    private var counterNextSampleIndex = 0
 
     init(device: MTLDevice) throws {
         self.device = device
@@ -103,6 +201,107 @@ class MetalDevice {
     func dispatchSignal(type: MetalSignalType) {
         if let callback = obsSignalCallbacks[type] {
             callback()
+        }
+    }
+
+    /// Lazily allocate a 4-frame ring of `MTLCounterSampleBuffer` objects when
+    /// the device supports `MTLCounterSamplingPoint.atStageBoundary`.
+    private func ensureCounterRing() {
+        if counterRingInitialized {
+            return
+        }
+        counterRingInitialized = true
+        guard device.supportsCounterSampling(.atStageBoundary),
+            let timestampSet = device.counterSets?.first(where: {
+                $0.name == MTLCommonCounterSet.timestamp.rawValue
+            })
+        else {
+            return
+        }
+        let desc = MTLCounterSampleBufferDescriptor()
+        desc.counterSet = timestampSet
+        desc.storageMode = .shared
+        desc.sampleCount = Self.timerSamplesPerSlot
+        for i in 0..<Self.timerRingCount {
+            desc.label = "obs-gpu-timer-ring-\(i)"
+            if let buf = try? device.makeCounterSampleBuffer(descriptor: desc) {
+                counterSampleBuffers.append(buf)
+            }
+        }
+    }
+
+    func createTimer() -> MetalTimer {
+        ensureCounterRing()
+        return MetalTimer(device: self)
+    }
+
+    func createTimerRange() -> MetalTimerRange {
+        ensureCounterRing()
+        return MetalTimerRange(device: self)
+    }
+
+    func beginTimer(_ timer: MetalTimer) {
+        timer.reset()
+        renderState.activeTimers.append(timer)
+    }
+
+    func endTimer(_ timer: MetalTimer) {
+        if let idx = renderState.activeTimers.lastIndex(where: { $0 === timer }) {
+            renderState.activeTimers.remove(at: idx)
+        }
+        if !renderState.pendingTimers.contains(where: { $0 === timer }) {
+            renderState.pendingTimers.append(timer)
+        }
+    }
+
+    func beginTimerRange(_ range: MetalTimerRange) {
+        range.reset()
+        if !counterSampleBuffers.isEmpty {
+            counterRingIndex = (counterRingIndex + 1) % counterSampleBuffers.count
+            counterNextSampleIndex = 0
+        }
+    }
+
+    func endTimerRange(_ range: MetalTimerRange) {
+        if !renderState.pendingTimerRanges.contains(where: { $0 === range }) {
+            renderState.pendingTimerRanges.append(range)
+        }
+        if renderState.commandBuffer == nil {
+            range.complete(disjoint: false)
+            renderState.pendingTimerRanges.removeAll { $0 === range }
+        }
+    }
+
+    /// Attach stage-boundary timestamp counter sampling to a render pass when
+    /// any `MetalTimer` is active (never `atDrawBoundary` on Apple Silicon TBDR).
+    private func attachStageBoundaryCounters(to renderPassDescriptor: MTLRenderPassDescriptor) {
+        guard let attachment = renderPassDescriptor.sampleBufferAttachments[0] else {
+            return
+        }
+        guard !renderState.activeTimers.isEmpty,
+            !counterSampleBuffers.isEmpty,
+            counterNextSampleIndex + 2 <= Self.timerSamplesPerSlot
+        else {
+            attachment.sampleBuffer = nil
+            return
+        }
+        let buffer = counterSampleBuffers[counterRingIndex]
+        let startIdx = counterNextSampleIndex
+        let endIdx = counterNextSampleIndex + 1
+        counterNextSampleIndex += 2
+
+        attachment.sampleBuffer = buffer
+        attachment.startOfVertexSampleIndex = startIdx
+        attachment.endOfVertexSampleIndex = MTLCounterDontSample
+        attachment.startOfFragmentSampleIndex = MTLCounterDontSample
+        attachment.endOfFragmentSampleIndex = endIdx
+
+        for timer in renderState.activeTimers {
+            timer.sampleBuffer = buffer
+            if timer.startSampleIndex == nil {
+                timer.startSampleIndex = startIdx
+            }
+            timer.endSampleIndex = endIdx
         }
     }
 
@@ -318,6 +517,8 @@ class MetalDevice {
             renderPassDescriptor.stencilAttachment.texture = nil
         }
 
+        attachStageBoundaryCounters(to: renderPassDescriptor)
+
         guard let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: renderPassDescriptor) else {
             throw MetalError.MTLCommandBufferError.encoderCreationFailure
         }
@@ -424,6 +625,8 @@ class MetalDevice {
                 throw MetalError.MTLDeviceError.pipelineStateCreationFailure
             }
         }
+
+        attachStageBoundaryCounters(to: renderPassDescriptor)
 
         guard let commandEncoder = commandBuffer.makeRenderCommandEncoder(descriptor: renderPassDescriptor)
         else {
@@ -581,6 +784,59 @@ class MetalDevice {
     func finishPendingCommands() {
         guard let commandBuffer = renderState.commandBuffer, commandBuffer.status != .committed else {
             return
+        }
+
+        if !renderState.pendingTimers.isEmpty || !renderState.pendingTimerRanges.isEmpty {
+            let capturedTimers = renderState.pendingTimers.map { timer in
+                timer.hasCommitted = true
+                return (
+                    timer: timer,
+                    buffer: timer.sampleBuffer,
+                    startIdx: timer.startSampleIndex,
+                    endIdx: timer.endSampleIndex
+                )
+            }
+            let capturedRanges = renderState.pendingTimerRanges
+            renderState.pendingTimers.removeAll(keepingCapacity: true)
+            renderState.pendingTimerRanges.removeAll(keepingCapacity: true)
+
+            let batch = PendingTimerBatch(timers: capturedTimers, ranges: capturedRanges)
+            commandBuffer.addCompletedHandler { cb in
+                let fallbackNs: UInt64 =
+                    (cb.gpuEndTime > cb.gpuStartTime && cb.gpuStartTime > 0)
+                    ? UInt64((cb.gpuEndTime - cb.gpuStartTime) * 1_000_000_000.0)
+                    : 0
+                for entry in batch.timers {
+                    var resolvedNs: UInt64?
+                    if let buffer = entry.buffer,
+                        let startIdx = entry.startIdx,
+                        let endIdx = entry.endIdx,
+                        endIdx >= startIdx
+                    {
+                        do {
+                            if let data = try buffer.resolveCounterRange(startIdx..<(endIdx + 1)) {
+                                let count = data.count / MemoryLayout<MTLCounterResultTimestamp>.stride
+                                if count >= 2 {
+                                    data.withUnsafeBytes { raw in
+                                        let timestamps = raw.bindMemory(to: MTLCounterResultTimestamp.self)
+                                        let t0 = timestamps[0].timestamp
+                                        let t1 = timestamps[count - 1].timestamp
+                                        if t0 != MTLCounterErrorValue && t1 != MTLCounterErrorValue && t1 >= t0 {
+                                            resolvedNs = t1 - t0
+                                        }
+                                    }
+                                }
+                            }
+                        } catch {
+                            // Fall through to command-buffer gpuStartTime/gpuEndTime.
+                        }
+                    }
+                    entry.timer.complete(nanoseconds: resolvedNs ?? fallbackNs)
+                }
+                for range in batch.ranges {
+                    range.complete(disjoint: false)
+                }
+            }
         }
 
         commandBuffer.commit()
