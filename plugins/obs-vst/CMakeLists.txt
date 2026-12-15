@@ -21,6 +21,7 @@ target_sources(
     build/obs-vst.core+.hpp.cpp
     headers/EditorWidget.h
     headers/vst-plugin-callbacks.hpp
+    headers/VstHotPath.hpp
     headers/VSTPlugin.h
     vst_header/aeffectx.h
 )
