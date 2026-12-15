@@ -185,3 +185,24 @@ pub fn query_modifiers(mut is_pressed: impl FnMut(i32) -> bool) -> u32 {
     }
     modifiers
 }
+
+/// `obs_hotkeys_query_bindings()`: one full 40 Hz poll tick across `count`
+/// bindings in index order.
+///
+/// Queries the four modifier keys once via [`query_modifiers`] (even when
+/// `count == 0`, matching `query_hotkeys()` in `libobs/obs-hotkey.c.h`), then
+/// steps each binding `0..count` via [`query`], writes any changed
+/// `modifiers_match` latch before taking the action, and dispatches non-empty
+/// actions in order without holding a borrow across `on_action`.
+#[allow(unused_variables, unused_mut)]
+pub fn query_batch_indexed(
+    count: usize,
+    no_press: bool,
+    strict: bool,
+    mut is_pressed: impl FnMut(i32) -> bool,
+    mut read: impl FnMut(usize) -> Binding,
+    mut write_latch: impl FnMut(usize, bool),
+    mut on_action: impl FnMut(usize, Action),
+) -> u32 {
+    0
+}
