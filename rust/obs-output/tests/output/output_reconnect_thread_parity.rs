@@ -76,7 +76,11 @@ impl Run {
 
 unsafe extern "C" {
     fn oracle_output_reconnect_thread_layout(out: *mut usize);
-    fn oracle_output_reconnect_thread_run(fun: Option<ThreadFn>, input: *const Input, run: *mut Run);
+    fn oracle_output_reconnect_thread_run(
+        fun: Option<ThreadFn>,
+        input: *const Input,
+        run: *mut Run,
+    );
     fn oracle_output_reconnect_thread_mutants() -> u32;
     fn oracle_output_reconnect_thread_mutant_run(index: u32, input: *const Input, run: *mut Run);
 }
@@ -205,7 +209,12 @@ fn the_original_steps_are_what_tier_1_expects() {
     let c = original(&input(2_000, [SIGNALLED; WAITS], 0, true, true, true, true));
     assert_eq!(
         c.steps(),
-        [(WAIT, 2_000), (EVENT_TRY, 0), (SET_RECONNECTING, 0), (EQUAL, 0)]
+        [
+            (WAIT, 2_000),
+            (EVENT_TRY, 0),
+            (SET_RECONNECTING, 0),
+            (EQUAL, 0)
+        ]
     );
     assert_eq!((c.reconnecting, c.thread_active), (0, 0));
 
@@ -227,7 +236,15 @@ fn the_original_steps_are_what_tier_1_expects() {
     assert_eq!(c.thread_active, 1);
 
     // A stop during the capture wait: no start.
-    let c = original(&input(500, [T, SIGNALLED, T, T, T, T], 3, true, true, true, true));
+    let c = original(&input(
+        500,
+        [T, SIGNALLED, T, T, T, T],
+        3,
+        true,
+        true,
+        true,
+        true,
+    ));
     assert_eq!(
         c.steps(),
         [

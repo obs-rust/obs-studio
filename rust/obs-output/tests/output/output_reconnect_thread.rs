@@ -202,7 +202,12 @@ fn wait_capture_end_answers() {
     assert!(wait_capture_end(&mut Model::new(&[], 0, false, true)));
     assert!(wait_capture_end(&mut Model::new(&[true], 1, false, true)));
     assert!(!wait_capture_end(&mut Model::new(&[false], 1, false, true)));
-    assert!(!wait_capture_end(&mut Model::new(&[true, false], 3, false, true)));
+    assert!(!wait_capture_end(&mut Model::new(
+        &[true, false],
+        3,
+        false,
+        true
+    )));
 }
 
 #[test]

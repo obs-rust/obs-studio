@@ -54,12 +54,35 @@ pub trait ReconnectThreadFields {
 /// `reconnect_wait_capture_end(output)`: false when a stop came (or a wait
 /// failed) while the capture was still ending.
 pub fn wait_capture_end<F: ReconnectThreadFields + ?Sized>(output: &mut F) -> bool {
-    let _ = output;
-    todo!("RED: the Rust reconnect_wait_capture_end() (#6944)")
+    while output.capture_ending() {
+        if !output.wait_timed_out(CAPTURE_END_STEP_MSEC) {
+            return false;
+        }
+    }
+    true
 }
 
 /// `reconnect_thread(output)`.
 pub fn reconnect_thread<F: ReconnectThreadFields + ?Sized>(output: &mut F) {
-    let _ = output;
-    todo!("RED: the Rust reconnect_thread() (#6944)")
+    let msec = output.retry_cur_msec();
+    if output.wait_timed_out(msec) && wait_capture_end(output) {
+        output.actual_start();
+    }
+
+    let stopped = output.stop_requested();
+    if stopped {
+        output.clear_reconnecting();
+    }
+
+    // A failed attempt may already have started the next thread, whose flag
+    // a stop needs to join it: clear it only for this one (#6503).
+    if output.is_current_thread() {
+        output.clear_thread_active();
+    }
+
+    // This thread itself, never the next one; last, so a stop that comes
+    // after the flag is cleared finds nothing to join (#6503).
+    if !stopped {
+        output.detach_self();
+    }
 }

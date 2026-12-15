@@ -221,17 +221,17 @@ static int ora_pthread_detach(pthread_t thread)
 
 /* Planted mutants of the original, each one change. */
 struct ora_shape {
-	bool start_on_stop;       /* starts when the delay wait was cut short */
-	bool no_capture_wait;     /* starts without waiting for the capture end (#6685) */
+	bool start_on_stop;        /* starts when the delay wait was cut short */
+	bool no_capture_wait;      /* starts without waiting for the capture end (#6685) */
 	bool capture_ignores_stop; /* a stop during the capture wait does not stop it */
-	bool capture_step_100;    /* the capture wait steps 100 ms */
-	bool start_after_stop;    /* starts even when the capture wait saw a stop */
-	bool stop_keeps;          /* a stop leaves reconnecting set */
-	bool clear_always;        /* clears the flag for another thread too (#6503) */
-	bool never_clear;         /* never clears the flag */
-	bool detach_always;       /* detaches after a stop too */
-	bool detach_first;        /* detaches before the flag is cleared */
-	bool stop_checked_first;  /* reads the stop before the start */
+	bool capture_step_100;     /* the capture wait steps 100 ms */
+	bool start_after_stop;     /* starts even when the capture wait saw a stop */
+	bool stop_keeps;           /* a stop leaves reconnecting set */
+	bool clear_always;         /* clears the flag for another thread too (#6503) */
+	bool never_clear;          /* never clears the flag */
+	bool detach_always;        /* detaches after a stop too */
+	bool detach_first;         /* detaches before the flag is cleared */
+	bool stop_checked_first;   /* reads the stop before the start */
 };
 
 static ORA_TLS const struct ora_shape *current_shape;
@@ -289,9 +289,9 @@ static void ora_mutant(struct obs_output *output)
 #undef os_event_timedwait
 
 static const struct ora_shape shapes[] = {
-	{.start_on_stop = true},    {.no_capture_wait = true},  {.capture_ignores_stop = true},
-	{.capture_step_100 = true}, {.start_after_stop = true}, {.stop_keeps = true},
-	{.clear_always = true},     {.never_clear = true},      {.detach_always = true},
+	{.start_on_stop = true},    {.no_capture_wait = true},    {.capture_ignores_stop = true},
+	{.capture_step_100 = true}, {.start_after_stop = true},   {.stop_keeps = true},
+	{.clear_always = true},     {.never_clear = true},        {.detach_always = true},
 	{.detach_first = true},     {.stop_checked_first = true},
 };
 
