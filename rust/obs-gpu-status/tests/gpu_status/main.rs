@@ -1,5 +1,6 @@
 //! obs-gpu-status integration tests: gpu_status (one module per former tests/*.rs file, #968).
 
+mod backend;
 mod backoff;
 mod busy_percent;
 // obs-camera-busy (#3724): the frontend's other Rust, same category.

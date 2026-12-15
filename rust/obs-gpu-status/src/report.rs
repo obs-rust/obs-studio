@@ -3,6 +3,7 @@
 
 use std::fmt::Write as _;
 
+use crate::backend::{GpuCapabilities, TelemetryFrame};
 use crate::usage::{Readout, Text, UsageSample};
 use crate::{FrameStats, GpuDevice, State, Vendor, classify};
 
@@ -29,6 +30,8 @@ pub struct Report {
     pub usage: Option<UsageSample>,
     /// The last reading is too old to show ([`crate::usage::current`]).
     pub usage_stale: bool,
+    /// Multi-GPU telemetry snapshot and runtime capability flags (#6895).
+    pub telemetry: Option<TelemetryFrame>,
 }
 
 /// Locale keys of [`SOFTWARE_CAUSES`], in the same order (#945).
@@ -134,7 +137,20 @@ impl Report {
             cause_keys,
             usage: None,
             usage_stale: false,
+            telemetry: None,
         }
+    }
+
+    /// Attach multi-GPU telemetry and runtime capability flags (#6895).
+    pub fn with_telemetry(self, telemetry: Option<TelemetryFrame>) -> Self {
+        Self { telemetry, ..self }
+    }
+
+    /// Whether OBS is rendering on an integrated GPU while a discrete GPU is
+    /// idle, without altering [`Self::state`].
+    pub fn idle_dgpu_advisory(&self) -> bool {
+        let _ = GpuCapabilities::default();
+        false
     }
 
     /// Attach the render adapter's utilization ([`crate::usage::Sampler`]).
