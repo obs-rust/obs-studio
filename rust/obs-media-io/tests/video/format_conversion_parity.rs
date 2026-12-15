@@ -722,3 +722,63 @@ fn one_dispatch_per_conversion() {
         });
     }
 }
+
+/// Exercise SIMD vector widths and non-multiple tail lengths (4..=68 pixels,
+/// strides around 8/16/32 bytes) across all six format conversions against
+/// both the native and scalar C oracles (#6576).
+#[test]
+fn simd_vector_and_tail_boundaries_match_c() {
+    for blocks in [1u32, 2, 3, 4, 5, 7, 8, 9, 12, 16, 17] {
+        let width = blocks * 4;
+        let in_ls = width * 4;
+        for out_ls in [width, width + 4, width + 16] {
+            for kind in [UyvxKind::I420, UyvxKind::Nv12, UyvxKind::I444] {
+                let chroma_ls = match kind {
+                    UyvxKind::I420 => (width / 2).max(2),
+                    UyvxKind::Nv12 => width.max(4),
+                    UyvxKind::I444 => out_ls,
+                };
+                Uyvx {
+                    in_linesize: in_ls,
+                    out_linesize: [out_ls, chroma_ls],
+                    start_y: 0,
+                    end_y: 4,
+                    seed: 0x6576_0000 ^ u64::from(blocks * 31 + out_ls),
+                }
+                .check(kind);
+            }
+        }
+    }
+
+    for pairs in [1u32, 2, 3, 4, 5, 7, 8, 9, 15, 16, 17, 24, 33] {
+        let lum_ls = pairs * 2;
+        let out_ls = pairs * 8;
+        Planar {
+            in_linesize: [lum_ls, pairs, pairs],
+            out_linesize: out_ls,
+            start_y: 0,
+            end_y: 4,
+            seed: 0x6576_4200 ^ u64::from(pairs),
+        }
+        .check_420();
+        Planar {
+            in_linesize: [lum_ls, pairs * 2, 0],
+            out_linesize: out_ls,
+            start_y: 0,
+            end_y: 4,
+            seed: 0x6576_4E12 ^ u64::from(pairs),
+        }
+        .check_nv12();
+        for leading_lum in [false, true] {
+            Packed {
+                in_linesize: pairs * 4,
+                out_linesize: out_ls,
+                start_y: 0,
+                end_y: 4,
+                leading_lum,
+                seed: 0x6576_0422 ^ u64::from(pairs),
+            }
+            .check();
+        }
+    }
+}

@@ -186,3 +186,71 @@ fn cmocka_cases_match_c_oracle() {
         check_transform(v, rows).unwrap();
     }
 }
+
+/// Edge IEEE-754 bit patterns: signed zeros, subnormals, extremes, infinities,
+/// quiet/signaling NaNs, and SSE sum-order cancellation in every column (#6576).
+#[test]
+fn transform_edge_floats_match_c_oracle() {
+    let edges = [
+        0.0f32,
+        -0.0,
+        1.0,
+        -1.0,
+        1e8,
+        -1e8,
+        f32::from_bits(1),
+        f32::from_bits(0x8000_0001),
+        f32::MIN_POSITIVE,
+        -f32::MIN_POSITIVE,
+        f32::MAX,
+        f32::MIN,
+        f32::INFINITY,
+        f32::NEG_INFINITY,
+        f32::NAN,
+        f32::from_bits(0x7f80_0001),
+    ];
+    let sum_order_mat = [
+        [0.0, 0.0, -0.0, 1e8],
+        [1e8, 1e8, -0.0, 1.0],
+        [1.0, -1e8, -0.0, -1e8],
+        [-1e8, 1.0, -0.0, 0.0],
+    ];
+    check_transform([1.0, 1.0, 1.0, 1.0], sum_order_mat).unwrap();
+    check_transform([-0.0, -0.0, -0.0, -0.0], sum_order_mat).unwrap();
+
+    for i in 0..edges.len() {
+        let v = [
+            edges[i],
+            edges[(i + 3) % edges.len()],
+            edges[(i + 7) % edges.len()],
+            edges[(i + 11) % edges.len()],
+        ];
+        let rows = [
+            [
+                edges[(i + 1) % edges.len()],
+                edges[(i + 2) % edges.len()],
+                edges[(i + 4) % edges.len()],
+                edges[(i + 5) % edges.len()],
+            ],
+            [
+                edges[(i + 6) % edges.len()],
+                edges[(i + 8) % edges.len()],
+                edges[(i + 9) % edges.len()],
+                edges[(i + 10) % edges.len()],
+            ],
+            [
+                edges[(i + 12) % edges.len()],
+                edges[(i + 13) % edges.len()],
+                edges[(i + 14) % edges.len()],
+                edges[(i + 15) % edges.len()],
+            ],
+            [
+                edges[(i + 5) % edges.len()],
+                edges[(i + 9) % edges.len()],
+                edges[(i + 13) % edges.len()],
+                edges[i],
+            ],
+        ];
+        check_transform(v, rows).unwrap();
+    }
+}
