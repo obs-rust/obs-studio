@@ -282,13 +282,34 @@ pub trait Host {
 /// sets `ignore` instead of opening WASAPI. Otherwise initialises the playback
 /// lock and the WASAPI client, and reports whether that succeeded.
 pub fn init<H: Host>(host: &mut H, monitor: H::Monitor, source: H::Source) -> bool {
-    todo!()
+    host.set_source(monitor, source);
+
+    if !host.has_device_id() {
+        host.log(monitor, Log::NoDeviceId);
+        return false;
+    }
+
+    if host.output_flags(source) & DO_NOT_SELF_MONITOR != 0 && host.self_monitor_matches(source) {
+        host.set_ignored(monitor);
+        return true;
+    }
+
+    host.init_playback_mutex(monitor);
+
+    init_wasapi(host, monitor)
 }
 
 /// `audio_monitor_init_final()`: records whether the source has video and adds
 /// the capture callback. An ignored monitor is left alone.
 pub fn init_final<H: Host>(host: &mut H, monitor: H::Monitor) {
-    todo!()
+    if host.is_ignored(monitor) {
+        return;
+    }
+
+    let source = host.source(monitor);
+    let source_has_video = host.output_flags(source) & SOURCE_VIDEO != 0;
+    host.set_source_has_video(monitor, source_has_video);
+    host.add_capture_callback(monitor);
 }
 
 /// `audio_monitor_init_wasapi()`: the device, the client, its mix format, the
@@ -296,14 +317,124 @@ pub fn init_final<H: Host>(host: &mut H, monitor: H::Monitor) {
 /// failure the enumerator and the mix format are released through
 /// [`Host::finish_wasapi_init()`] and the client stays behind.
 pub fn init_wasapi<H: Host>(host: &mut H, monitor: H::Monitor) -> bool {
-    todo!()
+    let hr = host.create_enumerator();
+    if hr < 0 {
+        // The enumerator was never created, so the C returns before `fail:`.
+        host.log(monitor, Log::CreateEnumerator { hr });
+        return false;
+    }
+
+    let hr = if host.device_is_default() {
+        host.get_default_endpoint()
+    } else {
+        host.get_device()
+    };
+    if hr < 0 {
+        host.log(monitor, Log::GetDevice { hr });
+        host.finish_wasapi_init();
+        return false;
+    }
+
+    let hr = host.activate_client(monitor);
+    if hr < 0 {
+        host.log(monitor, Log::Activate { hr });
+        host.finish_wasapi_init();
+        return false;
+    }
+
+    let hr = host.get_mix_format(monitor);
+    if hr < 0 {
+        host.log(monitor, Log::GetMixFormat { hr });
+        host.finish_wasapi_init();
+        return false;
+    }
+
+    if !host.initialize_stream(monitor) {
+        host.finish_wasapi_init();
+        return false;
+    }
+
+    let output_info = host.output_info();
+    let format = host.mix_format();
+    let from = ResampleFormat {
+        sample_rate: output_info.sample_rate,
+        speakers: output_info.speakers,
+        planar: true,
+    };
+    let to = ResampleFormat {
+        sample_rate: format.sample_rate,
+        speakers: speaker_layout(format.channel_mask, format.channels),
+        planar: false,
+    };
+
+    // The C stores the device format before it checks the layout, so a device
+    // without one leaves the two fields behind.
+    host.set_device_format(monitor, format.sample_rate, format.channels);
+
+    if to.speakers == UNKNOWN {
+        host.log(
+            monitor,
+            Log::NoSpeakerLayout {
+                channels: format.channels,
+                channel_mask: format.channel_mask,
+            },
+        );
+        host.finish_wasapi_init();
+        return false;
+    }
+
+    if !host.create_resampler(monitor, to, from) {
+        host.finish_wasapi_init();
+        return false;
+    }
+
+    let hr = host.buffer_size(monitor);
+    if hr < 0 {
+        host.log(monitor, Log::GetBufferSize { hr });
+        host.finish_wasapi_init();
+        return false;
+    }
+
+    let hr = host.get_render_client(monitor);
+    if hr < 0 {
+        host.log(monitor, Log::GetRenderClient { hr });
+        host.finish_wasapi_init();
+        return false;
+    }
+
+    let hr = host.start_client(monitor);
+    if hr < 0 {
+        host.log(monitor, Log::Start { hr });
+        host.finish_wasapi_init();
+        return false;
+    }
+
+    host.finish_wasapi_init();
+
+    true
 }
 
 /// `audio_monitor_free()`: removes the callback, stops and releases the client
 /// and the render client, destroys the resampler and frees the queue and the
 /// buffer. An ignored monitor has none of those and returns at once.
 pub fn free<H: Host>(host: &mut H, monitor: H::Monitor) {
-    todo!()
+    if host.is_ignored(monitor) {
+        return;
+    }
+
+    if host.has_source(monitor) {
+        host.remove_capture_callback(monitor);
+    }
+
+    if host.has_client(monitor) {
+        host.stop_client(monitor);
+    }
+
+    host.release_client(monitor);
+    host.release_render(monitor);
+    host.destroy_resampler(monitor);
+    host.deque_clear(monitor);
+    host.free_buffer(monitor);
 }
 
 /// `audio_monitor_free_for_reconnect()`: the C's `free_for_reconnect:` label,
@@ -311,25 +442,74 @@ pub fn free<H: Host>(host: &mut H, monitor: H::Monitor) {
 /// resampler, the queue and the buffer, so the playback path opens the device
 /// again.
 pub fn free_for_reconnect<H: Host>(host: &mut H, monitor: H::Monitor) {
-    todo!()
+    if host.has_client(monitor) {
+        host.stop_client(monitor);
+    }
+
+    if host.has_render(monitor) {
+        host.release_render(monitor);
+    }
+
+    if host.has_client(monitor) {
+        host.stop_client(monitor);
+        host.release_client(monitor);
+    }
+
+    host.destroy_resampler(monitor);
+    host.deque_clear(monitor);
+    host.free_buffer(monitor);
 }
 
 /// `audio_monitor_create()`: a monitor for `source`, or `None` when the init
 /// fails (the C's NULL), after freeing what the init built.
 #[must_use]
 pub fn create<H: Host>(host: &mut H, source: H::Source) -> Option<H::Monitor> {
-    todo!()
+    let monitor = host.new_monitor();
+
+    if !init(host, monitor, source) {
+        free(host, monitor);
+        host.release_monitor(monitor);
+        return None;
+    }
+
+    let out = host.duplicate(monitor);
+    host.release_monitor(monitor);
+
+    host.register_monitor(out);
+    init_final(host, out);
+
+    Some(out)
 }
 
 /// `audio_monitor_reset()`: re-inits the monitor on a second one under the
 /// playback lock and, when that succeeds, frees the old state and installs the
 /// new. On failure the second monitor is freed and the monitor keeps playing.
 pub fn reset<H: Host>(host: &mut H, monitor: H::Monitor) {
-    todo!()
+    let new_monitor = host.new_monitor();
+
+    host.lock_playback(monitor);
+    let source = host.source(monitor);
+    let success = init(host, new_monitor, source);
+    host.unlock_playback(monitor);
+
+    if success {
+        free(host, monitor);
+        host.install(monitor, new_monitor);
+        host.release_monitor(new_monitor);
+        init_final(host, monitor);
+    } else {
+        free(host, new_monitor);
+        host.release_monitor(new_monitor);
+    }
 }
 
 /// `audio_monitor_destroy()`: `None` is NULL and does nothing; otherwise free,
 /// unregister from `obs->audio.monitors` and release the shell.
 pub fn destroy<H: Host>(host: &mut H, monitor: Option<H::Monitor>) {
-    todo!()
+    if let Some(monitor) = monitor {
+        free(host, monitor);
+
+        host.unregister_monitor(monitor);
+        host.release_monitor(monitor);
+    }
 }
