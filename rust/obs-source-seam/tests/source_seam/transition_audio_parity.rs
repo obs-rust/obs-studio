@@ -768,6 +768,28 @@ fn writes_after_the_lock_match() {
     }
 }
 
+/// #6569: non-multiple-of-8 tail lengths (SIMD vector + scalar tail
+/// boundaries) match the C oracle bit for bit in both AUTO and MANUAL modes.
+#[test]
+fn simd_tail_lengths_match_oracle() {
+    // At 48 kHz, frame `pos` starts at `ceil(pos * 1e9 / 48_000)` ns past T0.
+    // Pick offsets covering count = 1024, 1023, 512, 17, 16, 15, 9, 8, 7, 1.
+    for count in [1024u64, 1023, 512, 17, 16, 15, 9, 8, 7, 1] {
+        let pos = 1024 - count;
+        let delta_ns = (pos * 1_000_000_000).div_ceil(48_000);
+        for mode in [AUTO, MANUAL] {
+            let init = Init {
+                mode,
+                start_time: T0,
+                duration: 4 * HALF_BLOCK_NS,
+                children: [child(T0), child(T0 + delta_ns)],
+                ..transitioning(0.375)
+            };
+            check(&init, &[render(0x3F, 8)]);
+        }
+    }
+}
+
 fn audio_strategy() -> impl Strategy<Value = Audio> {
     (
         prop_oneof![

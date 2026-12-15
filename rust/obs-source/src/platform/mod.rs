@@ -20,7 +20,8 @@ pub(crate) const ENUMS_ARE_UNSIGNED: bool = !cfg!(target_env = "msvc");
 pub(crate) const GROUPED_AUDIO_LOOPS: bool = cfg!(target_arch = "x86_64");
 
 // Runtime-dispatched 8-wide AVX2 (x86/x86_64) and unconditional 4-wide NEON
-// (AArch64) kernels for `volume_mul` and `audio_input` (#3218, #3413, #6559, #6576).
+// (AArch64) kernels for `volume_mul`, `audio_input` and `transition_audio`
+// (#3218, #3413, #6559, #6569, #6576).
 // Every operation is non-FMA IEEE-754 single-precision, matching the scalar
 // loops bit for bit.
 cfg_select! {
@@ -29,7 +30,8 @@ cfg_select! {
         mod audio_simd_x86;
 
         pub(crate) use audio_simd_x86::{
-            add_plane, audio_simd_lanes, downmix_equal_planes, mul_block, mul_data, scale_stereo,
+            add_plane, audio_simd_lanes, downmix_equal_planes, mix_add_slice, mul_block, mul_data,
+            scale_stereo,
         };
     }
     target_arch = "aarch64" => {
@@ -37,7 +39,8 @@ cfg_select! {
         mod audio_simd_aarch64;
 
         pub(crate) use audio_simd_aarch64::{
-            add_plane, audio_simd_lanes, downmix_equal_planes, mul_block, mul_data, scale_stereo,
+            add_plane, audio_simd_lanes, downmix_equal_planes, mix_add_slice, mul_block, mul_data,
+            scale_stereo,
         };
     }
     _ => {
@@ -79,6 +82,10 @@ cfg_select! {
             for other in others.iter_mut() {
                 crate::audio_input::copy_plane(first, other);
             }
+        }
+
+        pub(crate) fn mix_add_slice(out: &mut [f32], input: &[f32], gains: &[f32]) {
+            crate::transition_audio::mix_add_slice_scalar(out, input, gains);
         }
     }
 }

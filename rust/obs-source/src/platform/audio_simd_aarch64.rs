@@ -194,3 +194,50 @@ pub(crate) fn downmix_equal_planes(first: &mut [f32], others: &mut [&mut [f32]],
         }
     }
 }
+
+/// Non-FMA AArch64 NEON `out[i] += input[i] * gains[i]` (#6569): separate
+/// `vmulq_f32` and `vaddq_f32` (never FMA) so rounding matches IEEE-754
+/// scalar `o + inp * g` bit for bit.
+pub(crate) fn mix_add_slice(out: &mut [f32], input: &[f32], gains: &[f32]) {
+    let len = out.len().min(input.len()).min(gains.len());
+    let mut i = 0usize;
+    let out_ptr = out.as_mut_ptr();
+    let in_ptr = input.as_ptr();
+    let g_ptr = gains.as_ptr();
+
+    while i + 8 <= len {
+        // SAFETY: NEON is mandatory on AArch64; `i + 8 <= len` stays within
+        // all three slices.
+        unsafe {
+            let o0 = vld1q_f32(out_ptr.add(i));
+            let a0 = vld1q_f32(in_ptr.add(i));
+            let g0 = vld1q_f32(g_ptr.add(i));
+            let o1 = vld1q_f32(out_ptr.add(i + 4));
+            let a1 = vld1q_f32(in_ptr.add(i + 4));
+            let g1 = vld1q_f32(g_ptr.add(i + 4));
+            let r0 = vaddq_f32(o0, vmulq_f32(a0, g0));
+            let r1 = vaddq_f32(o1, vmulq_f32(a1, g1));
+            vst1q_f32(out_ptr.add(i), r0);
+            vst1q_f32(out_ptr.add(i + 4), r1);
+        }
+        i += 8;
+    }
+    while i + 4 <= len {
+        // SAFETY: `i + 4 <= len` stays within all three slices.
+        unsafe {
+            let o0 = vld1q_f32(out_ptr.add(i));
+            let a0 = vld1q_f32(in_ptr.add(i));
+            let g0 = vld1q_f32(g_ptr.add(i));
+            let r0 = vaddq_f32(o0, vmulq_f32(a0, g0));
+            vst1q_f32(out_ptr.add(i), r0);
+        }
+        i += 4;
+    }
+    if i < len {
+        crate::transition_audio::mix_add_slice_scalar(
+            &mut out[i..len],
+            &input[i..len],
+            &gains[i..len],
+        );
+    }
+}

@@ -491,3 +491,65 @@ pub(crate) fn downmix_equal_planes(first: &mut [f32], others: &mut [&mut [f32]],
         }
     }
 }
+
+/// Non-FMA AVX2 `out[i] += input[i] * gains[i]` (#6569): separate
+/// `_mm256_mul_ps` and `_mm256_add_ps` (never FMA) so rounding matches
+/// IEEE-754 scalar `o + inp * g` bit for bit.
+///
+/// # Safety
+///
+/// Caller must ensure the running CPU supports `avx2`.
+#[target_feature(enable = "avx2")]
+unsafe fn mix_add_slice_avx2(out: &mut [f32], input: &[f32], gains: &[f32]) {
+    let len = out.len().min(input.len()).min(gains.len());
+    let mut i = 0usize;
+    let out_ptr = out.as_mut_ptr();
+    let in_ptr = input.as_ptr();
+    let g_ptr = gains.as_ptr();
+
+    while i + 16 <= len {
+        // SAFETY: `i + 16 <= len <= out.len(), input.len(), gains.len()`.
+        unsafe {
+            let o0 = _mm256_loadu_ps(out_ptr.add(i));
+            let a0 = _mm256_loadu_ps(in_ptr.add(i));
+            let g0 = _mm256_loadu_ps(g_ptr.add(i));
+            let o1 = _mm256_loadu_ps(out_ptr.add(i + 8));
+            let a1 = _mm256_loadu_ps(in_ptr.add(i + 8));
+            let g1 = _mm256_loadu_ps(g_ptr.add(i + 8));
+            let r0 = _mm256_add_ps(o0, _mm256_mul_ps(a0, g0));
+            let r1 = _mm256_add_ps(o1, _mm256_mul_ps(a1, g1));
+            _mm256_storeu_ps(out_ptr.add(i), r0);
+            _mm256_storeu_ps(out_ptr.add(i + 8), r1);
+        }
+        i += 16;
+    }
+    while i + 8 <= len {
+        // SAFETY: `i + 8 <= len <= out.len(), input.len(), gains.len()`.
+        unsafe {
+            let o0 = _mm256_loadu_ps(out_ptr.add(i));
+            let a0 = _mm256_loadu_ps(in_ptr.add(i));
+            let g0 = _mm256_loadu_ps(g_ptr.add(i));
+            let r0 = _mm256_add_ps(o0, _mm256_mul_ps(a0, g0));
+            _mm256_storeu_ps(out_ptr.add(i), r0);
+        }
+        i += 8;
+    }
+    if i < len {
+        crate::transition_audio::mix_add_slice_scalar(
+            &mut out[i..len],
+            &input[i..len],
+            &gains[i..len],
+        );
+    }
+}
+
+pub(crate) fn mix_add_slice(out: &mut [f32], input: &[f32], gains: &[f32]) {
+    if std::arch::is_x86_feature_detected!("avx2") {
+        // SAFETY: the CPU has AVX2, checked on the line above.
+        unsafe {
+            mix_add_slice_avx2(out, input, gains);
+        }
+    } else {
+        crate::transition_audio::mix_add_slice_scalar(out, input, gains);
+    }
+}

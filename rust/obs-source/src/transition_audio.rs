@@ -58,11 +58,22 @@
     clippy::todo
 )]
 use std::ffi::CStr;
+use std::num::NonZeroU64;
 
-use crate::transition_clock::{self, Clock};
+use crate::transition_clock::{self, Clock, MODE_MANUAL};
 use crate::transition_render::{self, AUDIO_FRAMES, AudioStep, Place};
 use crate::transition_sample_time;
 use crate::transition_stop::{self, SOURCE_A, SOURCE_B};
+
+/// Mask of all valid audio mixer bits (`0..MAX_AUDIO_MIXES`).
+const ALL_MIXERS_MASK: u32 = (1u32 << MAX_AUDIO_MIXES) - 1;
+
+/// Nanoseconds per second, matching `transition_sample_time::offset`.
+const NSEC_PER_SEC: u64 = 1_000_000_000;
+
+/// Upper bound on `sample_rate` for the division-free incremental offset loop
+/// so `rem + r_step < 2 * sr <= 2^63` never overflows `u64`.
+const MAX_INCREMENTAL_RATE: u64 = 1u64 << 62;
 
 /// The name [`audio_render`] hands `transition_valid()`, which logs it for a
 /// NULL source.
@@ -188,13 +199,82 @@ pub trait Transition: transition_stop::Transition {
     }
 }
 
+/// Returns `Some(constant_t)` when every frame in `0..count` evaluates to the
+/// exact same bit-for-bit transition time `t`, avoiding per-frame computation.
+fn constant_sample_time(clock: Clock, ts: u64, sample_rate: usize, count: usize) -> Option<f32> {
+    if clock.mode == MODE_MANUAL {
+        return Some(clock.manual_val);
+    }
+    if sample_rate == 0 {
+        return Some(transition_clock::time(clock, ts));
+    }
+    let sr = u64::try_from(sample_rate).unwrap_or(u64::MAX);
+    let count_u64 = u64::try_from(count).unwrap_or(u64::MAX);
+    if count_u64 == 0 || sr < count_u64 || sr > MAX_INCREMENTAL_RATE {
+        return None;
+    }
+    let sr_nz = NonZeroU64::new(sr)?;
+    let last_num = count_u64.saturating_sub(1).checked_mul(NSEC_PER_SEC)?;
+    let last_off = last_num / sr_nz;
+    let end_ts = ts.checked_add(last_off)?;
+    if end_ts <= clock.start_time {
+        return Some(0.0);
+    }
+    if ts > clock.start_time
+        && (clock.duration == 0 || ts.wrapping_sub(clock.start_time) >= clock.duration)
+    {
+        return Some(1.0);
+    }
+    None
+}
+
 /// Fills `dst` with `transition_sample_time::sample_time(clock, ts, sample_rate, i)`
 /// for `i in 0..dst.len()`, bit-for-bit identical to the per-sample helper.
-pub fn fill_sample_times(_clock: Clock, _ts: u64, _sample_rate: usize, _dst: &mut [f32]) {}
+///
+/// For normal sample rates (`sample_rate >= dst.len()`), replaces the per-sample
+/// 64-bit divisions with a single division before the loop and exact incremental
+/// quotient/remainder stepping (`off * sr + rem == i * 1_000_000_000`).
+pub fn fill_sample_times(clock: Clock, ts: u64, sample_rate: usize, dst: &mut [f32]) {
+    if dst.is_empty() {
+        return;
+    }
+    if let Some(constant) = constant_sample_time(clock, ts, sample_rate, dst.len()) {
+        dst.fill(constant);
+        return;
+    }
+
+    let sr = u64::try_from(sample_rate).unwrap_or(u64::MAX);
+    let count_u64 = u64::try_from(dst.len()).unwrap_or(u64::MAX);
+    if sr >= count_u64
+        && sr <= MAX_INCREMENTAL_RATE
+        && let Some(sr_nz) = NonZeroU64::new(sr)
+    {
+        let q_step = NSEC_PER_SEC / sr_nz;
+        let r_step = NSEC_PER_SEC % sr_nz;
+        let mut off = 0u64;
+        let mut rem = 0u64;
+        for slot in dst.iter_mut() {
+            *slot = transition_clock::time(clock, ts.wrapping_add(off));
+            off = off.wrapping_add(q_step);
+            rem = rem.wrapping_add(r_step);
+            if rem >= sr {
+                rem = rem.wrapping_sub(sr);
+                off = off.wrapping_add(1);
+            }
+        }
+        return;
+    }
+
+    for (i, slot) in dst.iter_mut().enumerate() {
+        *slot = transition_sample_time::sample_time(clock, ts, sample_rate, i);
+    }
+}
 
 /// Adds `input[i] * gains[i]` into `out[i]` for `i in 0..min(len)`, using
 /// strictly non-FMA IEEE-754 arithmetic (`out[i] + (input[i] * gains[i])`).
-pub fn mix_add_slice(_out: &mut [f32], _input: &[f32], _gains: &[f32]) {}
+pub fn mix_add_slice(out: &mut [f32], input: &[f32], gains: &[f32]) {
+    crate::platform::mix_add_slice(out, input, gains);
+}
 
 /// Scalar baseline of [`mix_add_slice`]. Public only for differential tests
 /// checking that SIMD paths agree bit for bit.
@@ -271,32 +351,67 @@ struct Copied<C> {
     clock: Clock,
 }
 
+/// Precomputed sample times for one child block: either a single constant
+/// across all frames (manual mode, zero sample rate, or clamped pre-start /
+/// post-end auto window) or a per-frame slice in `times_buf`.
+#[derive(Clone, Copy)]
+enum SampleTimes<'a> {
+    Constant(f32),
+    PerFrame(&'a [f32]),
+}
+
+fn prepare_sample_times<'a>(
+    clock: Clock,
+    ts: u64,
+    sample_rate: usize,
+    count: usize,
+    buf: &'a mut [f32; AUDIO_FRAMES],
+) -> SampleTimes<'a> {
+    if let Some(constant) = constant_sample_time(clock, ts, sample_rate, count) {
+        return SampleTimes::Constant(constant);
+    }
+    let Some(dst) = buf.get_mut(..count) else {
+        return SampleTimes::PerFrame(&[]);
+    };
+    fill_sample_times(clock, ts, sample_rate, dst);
+    SampleTimes::PerFrame(dst)
+}
+
 /// `mix_child()`: `count` samples of one channel of the child's audio
 /// `input`, from its first, times the callback's value at each sample's
-/// time, added into `output` from frame `pos`. The context data is read
-/// once, before the first sample.
+/// precomputed time, added into `output` from frame `pos` via
+/// [`Transition::mix_add_samples`]. The context data is read once, before
+/// the first sample, and `call_mix` runs in exact frame order `0..count`.
 #[allow(clippy::too_many_arguments)]
 fn mix_child<T: Transition>(
     transition: &T,
-    clock: Clock,
+    times: SampleTimes<'_>,
     output: T::Samples,
     pos: usize,
     input: T::Samples,
     count: usize,
-    sample_rate: usize,
-    ts: u64,
     mix: T::MixCallback,
+    gains_buf: &mut [f32; AUDIO_FRAMES],
 ) {
     let context_data = transition.context_data();
+    let Some(gains) = gains_buf.get_mut(..count) else {
+        return;
+    };
 
-    for i in 0..count {
-        let t = transition_sample_time::sample_time(clock, ts, sample_rate, i);
-        let value = transition.call_mix(mix, context_data, t);
-        // pos + i < AUDIO_FRAMES: the place rule caps pos, count is the rest.
-        let frame = pos.wrapping_add(i);
-        let sum = transition.sample(output, frame) + transition.sample(input, i) * value;
-        transition.set_sample(output, frame, sum);
+    match times {
+        SampleTimes::Constant(t) => {
+            for slot in gains.iter_mut() {
+                *slot = transition.call_mix(mix, context_data, t);
+            }
+        }
+        SampleTimes::PerFrame(ts) => {
+            for (slot, &t) in gains.iter_mut().zip(ts) {
+                *slot = transition.call_mix(mix, context_data, t);
+            }
+        }
     }
+
+    transition.mix_add_samples(output, pos, input, gains);
 }
 
 /// `transition_process_audio()`: one child's audio mixed into the caller's
@@ -330,6 +445,15 @@ fn process_audio<T: Transition>(
         return;
     };
 
+    let count = AUDIO_FRAMES.saturating_sub(pos);
+    if request.mixers & ALL_MIXERS_MASK == 0 || request.channels == 0 || count == 0 {
+        return;
+    }
+
+    let mut times_buf = [0.0f32; AUDIO_FRAMES];
+    let times = prepare_sample_times(clock, ts, request.sample_rate, count, &mut times_buf);
+    let mut gains_buf = [0.0f32; AUDIO_FRAMES];
+
     let mut bit = 1u32;
     for mix_idx in 0..MAX_AUDIO_MIXES {
         let selected = request.mixers & bit != 0;
@@ -344,14 +468,13 @@ fn process_audio<T: Transition>(
 
             mix_child(
                 transition,
-                clock,
+                times,
                 output,
                 pos,
                 input,
-                AUDIO_FRAMES.saturating_sub(pos),
-                request.sample_rate,
-                ts,
+                count,
                 mix,
+                &mut gains_buf,
             );
         }
     }
