@@ -78,6 +78,41 @@ pub trait HookDataCaptureFields {
 
 /// `hook_data_capture(output)`.
 pub fn hook_data_capture<F: HookDataCaptureFields + ?Sized>(output: &mut F) {
-    let _ = output;
-    todo!("RED: #6917")
+    let flags = output.flags();
+    let video = has_video(flags);
+    let audio = has_audio(flags);
+
+    if encoded(flags) {
+        output.lock_interleaved();
+        output.reset_packet_data();
+        output.unlock_interleaved();
+
+        let mut encoded_callback = if interleave(video, audio) {
+            output.interleave_packets()
+        } else {
+            output.default_encoded_callback()
+        };
+
+        let delay_sec = output.delay_sec();
+        if delay_on(delay_sec) {
+            output.arm_delay(delay_ns(delay_sec), encoded_callback);
+            encoded_callback = output.process_delay();
+            output.log_delay(delay_sec);
+        }
+
+        if audio {
+            output.start_audio_encoders(encoded_callback);
+        }
+        if video {
+            output.start_video_encoders(encoded_callback);
+        }
+    } else {
+        if video {
+            let callback = output.default_raw_video_callback();
+            output.start_raw_video(callback);
+        }
+        if audio {
+            output.start_raw_audio();
+        }
+    }
 }

@@ -244,7 +244,9 @@ static inline void ohdc_start_raw_audio(obs_output_t *output)
 #define interleave_packets ohdc_interleave_packets
 #define default_encoded_callback ohdc_default_encoded_callback
 #define default_raw_video_callback ohdc_default_raw_video_callback
+#undef pthread_mutex_lock
 #define pthread_mutex_lock ohdc_lock
+#undef pthread_mutex_unlock
 #define pthread_mutex_unlock ohdc_unlock
 #define reset_packet_data ohdc_reset_packet_data
 #define os_atomic_set_bool ohdc_set_bool
