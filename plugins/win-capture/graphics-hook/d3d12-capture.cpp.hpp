@@ -8,6 +8,10 @@ typedef HRESULT(STDMETHODCALLTYPE *PFN_ExecuteCommandLists)(ID3D12CommandQueue *
 
 static PFN_ExecuteCommandLists RealExecuteCommandLists = nullptr;
 
+using d3d12_wrapped_cache_t = D3D12WrappedResourceCache<ID3D12Resource, ID3D11Resource>;
+static_assert(d3d12_wrapped_cache_t::MAX_BUFFERS == DXGI_MAX_SWAP_CHAIN_BUFFERS,
+	      "D3D12WrappedResourceCache::MAX_BUFFERS must match DXGI_MAX_SWAP_CHAIN_BUFFERS");
+
 struct d3d12_data {
 	uint32_t cx;
 	uint32_t cy;
@@ -25,6 +29,7 @@ struct d3d12_data {
 	UINT cur_backbuffer;
 	ID3D11Texture2D *copy_tex;
 	HANDLE handle;
+	d3d12_wrapped_cache_t wrapped_cache;
 };
 
 static struct d3d12_data data = {};
@@ -38,15 +43,23 @@ void d3d12_free(void)
 {
 	if (data.copy_tex) {
 		data.copy_tex->Release();
+		data.copy_tex = nullptr;
 	}
-	if (data.device11) {
-		data.device11->Release();
+	data.wrapped_cache.Clear([](ID3D11Resource *res) { res->Release(); },
+				 []() {
+					 if (data.context11) {
+						 data.context11->ClearState();
+						 data.context11->Flush();
+					 }
+				 });
+	if (data.device11on12) {
+		data.device11on12->Release();
 	}
 	if (data.context11) {
 		data.context11->Release();
 	}
-	if (data.device11on12) {
-		data.device11on12->Release();
+	if (data.device11) {
+		data.device11->Release();
 	}
 
 	capture_free();
@@ -280,11 +293,27 @@ static inline void d3d12_shtex_capture(IDXGISwapChain *swap)
 
 	ID3D12Resource *backbuffer12;
 	if (SUCCEEDED(swap->GetBuffer(cur_idx, IID_PPV_ARGS(&backbuffer12)))) {
-		D3D11_RESOURCE_FLAGS rf11 = {};
-		ID3D11Resource *backbuffer;
-		if (SUCCEEDED(data.device11on12->CreateWrappedResource(
-			    backbuffer12, &rf11, D3D12_RESOURCE_STATE_PRESENT, D3D12_RESOURCE_STATE_PRESENT,
-			    IID_PPV_ARGS(&backbuffer)))) {
+		const auto wrapped = data.wrapped_cache.AcquireOrWrap(
+			cur_idx, backbuffer12,
+			[](ID3D12Resource *res12) -> ID3D11Resource * {
+				D3D11_RESOURCE_FLAGS rf11 = {};
+				ID3D11Resource *res11 = nullptr;
+				if (SUCCEEDED(data.device11on12->CreateWrappedResource(
+					    res12, &rf11, D3D12_RESOURCE_STATE_PRESENT, D3D12_RESOURCE_STATE_PRESENT,
+					    IID_PPV_ARGS(&res11)))) {
+					return res11;
+				}
+				return nullptr;
+			},
+			[](ID3D11Resource *res11) { res11->Release(); },
+			[]() {
+				if (data.context11) {
+					data.context11->Flush();
+				}
+			});
+
+		if (wrapped.wrapped) {
+			ID3D11Resource *backbuffer = wrapped.wrapped;
 			data.device11on12->AcquireWrappedResources(&backbuffer, 1);
 			d3d12_copy_texture(data.copy_tex, backbuffer);
 			data.device11on12->ReleaseWrappedResources(&backbuffer, 1);
@@ -296,7 +325,7 @@ static inline void d3d12_shtex_capture(IDXGISwapChain *swap)
 				}
 			}
 
-			backbuffer->Release();
+			d3d12_wrapped_cache_t::FinishFrame(wrapped, [](ID3D11Resource *res11) { res11->Release(); });
 		}
 
 		backbuffer12->Release();
