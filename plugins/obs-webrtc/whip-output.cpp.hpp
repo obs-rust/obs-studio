@@ -34,11 +34,15 @@ WHIPOutput::WHIPOutput(obs_data_t *, obs_output_t *output)
 	  running(false),
 	  start_stop_mutex(),
 	  start_stop_thread(),
+	  tracks_mutex(),
 	  base_ssrc(generate_random_u32()),
 	  peer_connection(nullptr),
 	  audio_track(nullptr),
 	  video_track(nullptr),
+	  send_queue(),
 	  total_bytes_sent(0),
+	  dropped_frames(0),
+	  dropped_log_count(0),
 	  connect_time_ms(0),
 	  start_time_ns(0),
 	  audio_rtp_clock()
@@ -53,35 +57,45 @@ WHIPOutput::~WHIPOutput()
 	if (start_stop_thread.joinable()) {
 		start_stop_thread.join();
 	}
+	send_queue.Stop(false);
 }
 
 bool WHIPOutput::Start()
 {
 	std::lock_guard<std::mutex> l(start_stop_mutex);
 
-	for (uint32_t idx = 0; idx < MAX_OUTPUT_VIDEO_ENCODERS; idx++) {
-		auto encoder = obs_output_get_video_encoder2(output, idx);
-		if (encoder == nullptr) {
-			break;
-		}
-
-		auto v = std::make_shared<videoLayerState>();
-		// base_ssrc is ssrc for audio track. We do `+ 1` for the video, then idx for each Simulcast layer.
-		v->ssrc = base_ssrc + 1 + idx;
-		v->rid = std::to_string(idx);
-		videoLayerStates[encoder] = v;
-	}
-
-	if (!obs_output_can_begin_data_capture(output, 0)) {
-		return false;
-	}
-	if (!obs_output_initialize_encoders(output, 0)) {
-		return false;
-	}
-
 	if (start_stop_thread.joinable()) {
 		start_stop_thread.join();
 	}
+
+	{
+		std::lock_guard<std::mutex> tl(tracks_mutex);
+		videoLayerStates.clear();
+		for (uint32_t idx = 0; idx < MAX_OUTPUT_VIDEO_ENCODERS; idx++) {
+			auto encoder = obs_output_get_video_encoder2(output, idx);
+			if (encoder == nullptr) {
+				break;
+			}
+
+			auto v = std::make_shared<videoLayerState>();
+			// base_ssrc is ssrc for audio track. We do `+ 1` for the video, then idx for each Simulcast layer.
+			v->ssrc = base_ssrc + 1 + idx;
+			v->rid = std::to_string(idx);
+			videoLayerStates[encoder] = v;
+		}
+	}
+
+	if (!obs_output_can_begin_data_capture(output, 0)) {
+		std::lock_guard<std::mutex> tl(tracks_mutex);
+		videoLayerStates.clear();
+		return false;
+	}
+	if (!obs_output_initialize_encoders(output, 0)) {
+		std::lock_guard<std::mutex> tl(tracks_mutex);
+		videoLayerStates.clear();
+		return false;
+	}
+
 	start_stop_thread = std::thread(&WHIPOutput::StartThread, this);
 
 	return true;
@@ -105,28 +119,55 @@ void WHIPOutput::Data(struct encoder_packet *packet)
 		return;
 	}
 
-	if (audio_track && packet->type == OBS_ENCODER_AUDIO) {
-		uint32_t timestamp = whip_rtp_clock_next(&audio_rtp_clock, packet->dts_usec,
-							 audio_sr_reporter->rtpConfig->clockRate);
-		Send(packet->data, packet->size, timestamp, audio_track, audio_sr_reporter);
-	} else if (video_track && packet->type == OBS_ENCODER_VIDEO) {
-		auto rtp_config = video_sr_reporter->rtpConfig;
-		auto videoLayerState = videoLayerStates[packet->encoder];
-		if (videoLayerState == nullptr) {
-			Stop(false);
-			obs_output_signal_stop(output, OBS_OUTPUT_ENCODE_ERROR);
-			return;
+	WHIPPacketMeta meta = {};
+	bool missing_video_layer = false;
+	bool ready_to_enqueue = false;
+
+	{
+		std::lock_guard<std::mutex> tl(tracks_mutex);
+		if (audio_track && audio_sr_reporter && packet->type == OBS_ENCODER_AUDIO) {
+			meta.timestamp = whip_rtp_clock_next(&audio_rtp_clock, packet->dts_usec,
+							     audio_sr_reporter->rtpConfig->clockRate);
+			meta.is_video = false;
+			meta.track = audio_track;
+			meta.sr_reporter = audio_sr_reporter;
+			ready_to_enqueue = true;
+		} else if (video_track && video_sr_reporter && packet->type == OBS_ENCODER_VIDEO) {
+			auto it = videoLayerStates.find(packet->encoder);
+			if (it == videoLayerStates.end() || it->second == nullptr) {
+				missing_video_layer = true;
+			} else {
+				auto rtp_config = video_sr_reporter->rtpConfig;
+				meta.layer_state = it->second;
+				meta.timestamp = whip_rtp_clock_next(&meta.layer_state->rtpClock, packet->dts_usec,
+								     rtp_config->clockRate);
+				meta.is_video = true;
+				meta.track = video_track;
+				meta.sr_reporter = video_sr_reporter;
+				ready_to_enqueue = true;
+			}
 		}
+	}
 
-		rtp_config->sequenceNumber = videoLayerState->sequenceNumber;
-		rtp_config->ssrc = videoLayerState->ssrc;
-		rtp_config->rid = videoLayerState->rid;
-		uint32_t timestamp =
-			whip_rtp_clock_next(&videoLayerState->rtpClock, packet->dts_usec, rtp_config->clockRate);
+	if (missing_video_layer) {
+		Stop(false);
+		obs_output_signal_stop(output, OBS_OUTPUT_ENCODE_ERROR);
+		return;
+	}
 
-		Send(packet->data, packet->size, timestamp, video_track, video_sr_reporter);
+	if (!ready_to_enqueue) {
+		return;
+	}
 
-		videoLayerState->sequenceNumber = rtp_config->sequenceNumber;
+	const WHIPSendEnqueueResult result = send_queue.Enqueue(packet, std::move(meta));
+	if (result == WHIPSendEnqueueResult::DroppedFull) {
+		if (packet->type == OBS_ENCODER_VIDEO) {
+			dropped_frames.fetch_add(1, std::memory_order_relaxed);
+		}
+		const size_t drops = dropped_log_count.fetch_add(1, std::memory_order_relaxed) + 1;
+		if (drops == 1 || (drops % 100) == 0) {
+			do_log(LOG_WARNING, "WHIP send queue full; dropped %zu packet(s)", drops);
+		}
 	}
 }
 
@@ -558,10 +599,58 @@ void WHIPOutput::StartThread()
 	}
 
 	if (!Connect()) {
-		peer_connection->close();
-		peer_connection = nullptr;
-		audio_track = nullptr;
-		video_track = nullptr;
+		std::shared_ptr<rtc::PeerConnection> local_pc;
+		{
+			std::lock_guard<std::mutex> tl(tracks_mutex);
+			local_pc = std::move(peer_connection);
+			audio_track = nullptr;
+			video_track = nullptr;
+			audio_sr_reporter = nullptr;
+			video_sr_reporter = nullptr;
+			videoLayerStates.clear();
+		}
+		if (local_pc != nullptr) {
+			local_pc->close();
+		}
+		return;
+	}
+
+	auto send_fn = [this](const struct encoder_packet &pkt, WHIPPacketMeta &meta) -> WHIPSendOutcome {
+		if (meta.is_video && meta.layer_state && meta.sr_reporter) {
+			auto rtp_config = meta.sr_reporter->rtpConfig;
+			rtp_config->sequenceNumber = meta.layer_state->sequenceNumber;
+			rtp_config->ssrc = meta.layer_state->ssrc;
+			rtp_config->rid = meta.layer_state->rid;
+
+			WHIPSendOutcome outcome =
+				Send(pkt.data, pkt.size, meta.timestamp, meta.track, meta.sr_reporter);
+
+			meta.layer_state->sequenceNumber = rtp_config->sequenceNumber;
+			return outcome;
+		}
+		return Send(pkt.data, pkt.size, meta.timestamp, meta.track, meta.sr_reporter);
+	};
+
+	auto error_fn = [this](const std::string &error, bool) {
+		do_log(LOG_ERROR, "error: %s ", error.c_str());
+	};
+
+	if (!send_queue.Start(std::move(send_fn), std::move(error_fn))) {
+		std::shared_ptr<rtc::PeerConnection> local_pc;
+		{
+			std::lock_guard<std::mutex> tl(tracks_mutex);
+			local_pc = std::move(peer_connection);
+			audio_track = nullptr;
+			video_track = nullptr;
+			audio_sr_reporter = nullptr;
+			video_sr_reporter = nullptr;
+			videoLayerStates.clear();
+		}
+		if (local_pc != nullptr) {
+			local_pc->close();
+		}
+		SendDelete();
+		obs_output_signal_stop(output, OBS_OUTPUT_ERROR);
 		return;
 	}
 
@@ -622,12 +711,32 @@ void WHIPOutput::SendDelete()
 
 void WHIPOutput::StopThread(bool signal)
 {
-	if (peer_connection != nullptr) {
-		peer_connection->close();
-		peer_connection = nullptr;
-		audio_track = nullptr;
-		video_track = nullptr;
+	send_queue.Stop(signal);
+
+	std::shared_ptr<rtc::PeerConnection> local_pc;
+	std::shared_ptr<rtc::Track> local_audio;
+	std::shared_ptr<rtc::Track> local_video;
+	std::shared_ptr<rtc::RtcpSrReporter> local_audio_sr;
+	std::shared_ptr<rtc::RtcpSrReporter> local_video_sr;
+	{
+		std::lock_guard<std::mutex> tl(tracks_mutex);
+		local_pc = std::move(peer_connection);
+		local_audio = std::move(audio_track);
+		local_video = std::move(video_track);
+		local_audio_sr = std::move(audio_sr_reporter);
+		local_video_sr = std::move(video_sr_reporter);
+		audio_rtp_clock = {};
+		videoLayerStates.clear();
 	}
+
+	if (local_pc != nullptr) {
+		local_pc->close();
+	}
+	local_audio = nullptr;
+	local_video = nullptr;
+	local_audio_sr = nullptr;
+	local_video_sr = nullptr;
+	local_pc = nullptr;
 
 	SendDelete();
 
@@ -645,17 +754,18 @@ void WHIPOutput::StopThread(bool signal)
 	}
 
 	total_bytes_sent = 0;
+	dropped_frames = 0;
+	dropped_log_count = 0;
 	connect_time_ms = 0;
 	start_time_ns = 0;
-	audio_rtp_clock = {};
-	videoLayerStates.clear();
 }
 
-void WHIPOutput::Send(void *data, uintptr_t size, uint32_t timestamp, std::shared_ptr<rtc::Track> track,
-		      std::shared_ptr<rtc::RtcpSrReporter> rtcp_sr_reporter)
+WHIPSendOutcome WHIPOutput::Send(const void *data, size_t size, uint32_t timestamp,
+				 const std::shared_ptr<rtc::Track> &track,
+				 const std::shared_ptr<rtc::RtcpSrReporter> &rtcp_sr_reporter)
 {
 	if (track == nullptr || !track->isOpen()) {
-		return;
+		return WHIPSendOutcome::Skipped();
 	}
 
 	auto rtp_config = rtcp_sr_reporter->rtpConfig;
@@ -674,10 +784,11 @@ void WHIPOutput::Send(void *data, uintptr_t size, uint32_t timestamp, std::share
 
 	try {
 		/* Avoid per-packet std::vector<rtc::byte> heap allocation + copy (#6574). */
-		track->send(reinterpret_cast<const rtc::byte *>(data), static_cast<size_t>(size));
-		total_bytes_sent += static_cast<size_t>(size);
+		track->send(reinterpret_cast<const rtc::byte *>(data), size);
+		total_bytes_sent += size;
+		return WHIPSendOutcome::Sent();
 	} catch (const std::exception &e) {
-		do_log(LOG_ERROR, "error: %s ", e.what());
+		return WHIPSendOutcome::Error(e.what());
 	}
 }
 
@@ -720,6 +831,9 @@ void register_whip_output()
 	};
 	info.get_total_bytes = [](void *priv_data) -> uint64_t {
 		return (uint64_t)static_cast<WHIPOutput *>(priv_data)->GetTotalBytes();
+	};
+	info.get_dropped_frames = [](void *priv_data) -> int {
+		return static_cast<WHIPOutput *>(priv_data)->GetDroppedFrames();
 	};
 	info.get_connect_time_ms = [](void *priv_data) -> int {
 		return static_cast<WHIPOutput *>(priv_data)->GetConnectTime();
