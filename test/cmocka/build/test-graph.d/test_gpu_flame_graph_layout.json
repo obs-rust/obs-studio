@@ -1,11 +1,12 @@
 {
   "schema": 1,
-  "executables": {
+  "targets": {
     "test_gpu_flame_graph_layout": {
       "sources": [
         "frontend/tests/test_gpu_flame_graph_layout.cpp"
       ],
       "requires": "HAVE_FRONTEND_PLAIN_TEST_OWNER",
+      "cpp_standard": "17",
       "watch_inputs": [
         "frontend/utility/GpuFlameGraphLayout.hpp"
       ]
@@ -13,7 +14,11 @@
   },
   "tests": {
     "test_gpu_flame_graph_layout": {
-      "executable": "test_gpu_flame_graph_layout"
+      "target": "test_gpu_flame_graph_layout",
+      "requires": "HAVE_FRONTEND_PLAIN_TEST_OWNER",
+      "command": [
+        "${target}"
+      ]
     }
   }
 }
