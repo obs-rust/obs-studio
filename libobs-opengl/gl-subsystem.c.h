@@ -175,6 +175,7 @@ void convert_sampler_info(struct gs_sampler_state *sampler, const struct gs_samp
 	sampler->address_v = convert_address_mode(info->address_v);
 	sampler->address_w = convert_address_mode(info->address_w);
 	sampler->max_anisotropy = info->max_anisotropy;
+	vec4_from_rgba(&sampler->border_color, info->border_color);
 
 	max_anisotropy_max = 1;
 	if (GLAD_GL_EXT_texture_filter_anisotropic) {
@@ -189,8 +190,6 @@ void convert_sampler_info(struct gs_sampler_state *sampler, const struct gs_samp
 		sampler->max_anisotropy = 1;
 	else if (sampler->max_anisotropy > max_anisotropy_max)
 		sampler->max_anisotropy = max_anisotropy_max;
-
-	vec4_from_rgba(&sampler->border_color, info->border_color);
 
 	blog(LOG_DEBUG,
 	     "convert_sampler_info: 1 <= max_anisotropy <= "
@@ -345,8 +344,11 @@ void device_destroy(gs_device_t *device)
 	if (device) {
 		while (device->first_program)
 			gs_program_destroy(device->first_program);
+		device->cur_program = NULL;
+		device->cur_program_obj = 0;
 
-		samplerstate_release(device->raw_load_sampler);
+		gs_samplerstate_destroy(device->raw_load_sampler);
+		device->raw_load_sampler = NULL;
 		gl_delete_vertex_arrays(1, &device->empty_vao);
 
 		da_free(device->proj_stack);
@@ -434,6 +436,40 @@ uint32_t device_get_height(const gs_device_t *device)
 	}
 }
 
+static GLuint create_gl_sampler(const struct gs_sampler_state *ss, GLint min_filter, GLint decode)
+{
+	GLuint obj = 0;
+
+	if (!gl_gen_samplers(1, &obj) || !obj)
+		return 0;
+
+	glSamplerParameteri(obj, GL_TEXTURE_MIN_FILTER, min_filter);
+	gl_success("glSamplerParameteri (MIN_FILTER)");
+	glSamplerParameteri(obj, GL_TEXTURE_MAG_FILTER, ss->mag_filter);
+	gl_success("glSamplerParameteri (MAG_FILTER)");
+	glSamplerParameteri(obj, GL_TEXTURE_WRAP_S, ss->address_u);
+	gl_success("glSamplerParameteri (WRAP_S)");
+	glSamplerParameteri(obj, GL_TEXTURE_WRAP_T, ss->address_v);
+	gl_success("glSamplerParameteri (WRAP_T)");
+	glSamplerParameteri(obj, GL_TEXTURE_WRAP_R, ss->address_w);
+	gl_success("glSamplerParameteri (WRAP_R)");
+	glSamplerParameteri(obj, GL_TEXTURE_SRGB_DECODE_EXT, decode);
+	gl_success("glSamplerParameteri (SRGB_DECODE)");
+
+	if (ss->address_u == GL_CLAMP_TO_BORDER || ss->address_v == GL_CLAMP_TO_BORDER ||
+	    ss->address_w == GL_CLAMP_TO_BORDER) {
+		glSamplerParameterfv(obj, GL_TEXTURE_BORDER_COLOR, ss->border_color.ptr);
+		gl_success("glSamplerParameterfv (BORDER_COLOR)");
+	}
+
+	if (GLAD_GL_EXT_texture_filter_anisotropic) {
+		glSamplerParameteri(obj, GL_TEXTURE_MAX_ANISOTROPY_EXT, ss->max_anisotropy);
+		gl_success("glSamplerParameteri (MAX_ANISOTROPY)");
+	}
+
+	return obj;
+}
+
 gs_samplerstate_t *device_samplerstate_create(gs_device_t *device, const struct gs_sampler_info *info)
 {
 	struct gs_sampler_state *sampler;
@@ -443,6 +479,12 @@ gs_samplerstate_t *device_samplerstate_create(gs_device_t *device, const struct 
 	sampler->ref = 1;
 
 	convert_sampler_info(sampler, info);
+	sampler->objs[0][0] = create_gl_sampler(sampler, sampler->min_filter, GL_SKIP_DECODE_EXT);
+	if (!sampler->objs[0][0]) {
+		samplerstate_release(sampler);
+		return NULL;
+	}
+
 	return sampler;
 }
 
@@ -498,59 +540,57 @@ static void strip_mipmap_filter(GLint *filter)
 	*filter = GL_NEAREST;
 }
 
-static inline void apply_swizzle(struct gs_texture *tex)
+static GLuint get_sampler_obj(gs_samplerstate_t *ss, const gs_texture_t *tex, GLint decode)
 {
-	if (tex->format == GS_A8) {
-		gl_tex_param_i(tex->gl_target, GL_TEXTURE_SWIZZLE_R, GL_ONE);
-		gl_tex_param_i(tex->gl_target, GL_TEXTURE_SWIZZLE_G, GL_ONE);
-		gl_tex_param_i(tex->gl_target, GL_TEXTURE_SWIZZLE_B, GL_ONE);
-		gl_tex_param_i(tex->gl_target, GL_TEXTURE_SWIZZLE_A, GL_RED);
+	if (!ss)
+		return 0;
+
+	int srgb_idx = (decode == GL_DECODE_EXT) ? 1 : 0;
+	int rect_idx = 0;
+	GLint min_filter = ss->min_filter;
+
+	if (tex && tex->gl_target == GL_TEXTURE_RECTANGLE) {
+		strip_mipmap_filter(&min_filter);
+		if (min_filter != ss->min_filter)
+			rect_idx = 1;
 	}
+
+	if (!ss->objs[rect_idx][srgb_idx])
+		ss->objs[rect_idx][srgb_idx] = create_gl_sampler(ss, min_filter, decode);
+
+	return ss->objs[rect_idx][srgb_idx];
 }
 
-static bool load_texture_sampler(gs_texture_t *tex, gs_samplerstate_t *ss)
+static bool device_bind_sampler_unit(gs_device_t *device, GLuint unit, GLuint sampler_obj)
 {
-	bool success = true;
-	GLint min_filter;
+	if (unit >= GS_MAX_TEXTURES)
+		return false;
 
-	if (tex->cur_sampler == ss)
+	if (device->cur_bound_samplers[unit] == sampler_obj)
 		return true;
 
-	if (tex->cur_sampler)
-		samplerstate_release(tex->cur_sampler);
-	tex->cur_sampler = ss;
-	if (!ss)
-		return true;
+	if (!gl_bind_sampler(unit, sampler_obj))
+		return false;
 
-	samplerstate_addref(ss);
+	device->cur_bound_samplers[unit] = sampler_obj;
+	return true;
+}
 
-	min_filter = ss->min_filter;
-	if (gs_texture_is_rect(tex))
-		strip_mipmap_filter(&min_filter);
-
-	if (!gl_tex_param_i(tex->gl_target, GL_TEXTURE_MIN_FILTER, min_filter))
-		success = false;
-	if (!gl_tex_param_i(tex->gl_target, GL_TEXTURE_MAG_FILTER, ss->mag_filter))
-		success = false;
-	if (!gl_tex_param_i(tex->gl_target, GL_TEXTURE_WRAP_S, ss->address_u))
-		success = false;
-	if (!gl_tex_param_i(tex->gl_target, GL_TEXTURE_WRAP_T, ss->address_v))
-		success = false;
-	if (!gl_tex_param_i(tex->gl_target, GL_TEXTURE_WRAP_R, ss->address_w))
-		success = false;
-	if (ss->address_u == GL_CLAMP_TO_BORDER || ss->address_v == GL_CLAMP_TO_BORDER ||
-	    ss->address_w == GL_CLAMP_TO_BORDER) {
-		if (!gl_tex_param_fv(tex->gl_target, GL_TEXTURE_BORDER_COLOR, ss->border_color.ptr))
+static inline bool apply_swizzle(struct gs_texture *tex)
+{
+	if (tex->format == GS_A8) {
+		bool success = true;
+		if (!gl_tex_param_i(tex->gl_target, GL_TEXTURE_SWIZZLE_R, GL_ONE))
 			success = false;
-	}
-	if (GLAD_GL_EXT_texture_filter_anisotropic) {
-		if (!gl_tex_param_i(tex->gl_target, GL_TEXTURE_MAX_ANISOTROPY_EXT, ss->max_anisotropy))
+		if (!gl_tex_param_i(tex->gl_target, GL_TEXTURE_SWIZZLE_G, GL_ONE))
 			success = false;
+		if (!gl_tex_param_i(tex->gl_target, GL_TEXTURE_SWIZZLE_B, GL_ONE))
+			success = false;
+		if (!gl_tex_param_i(tex->gl_target, GL_TEXTURE_SWIZZLE_A, GL_RED))
+			success = false;
+		return success;
 	}
-
-	apply_swizzle(tex);
-
-	return success;
+	return true;
 }
 
 static inline struct gs_shader_param *get_texture_param(gs_device_t *device, int unit)
@@ -573,14 +613,47 @@ static void device_load_texture_internal(gs_device_t *device, gs_texture_t *tex,
 {
 	struct gs_shader_param *param;
 	struct gs_sampler_state *sampler;
-	struct gs_texture *cur_tex = device->cur_textures[unit];
+	struct gs_texture *cur_tex;
 
 	/* need a pixel shader to properly bind textures */
-	if (!device->cur_pixel_shader)
+	if (!device->cur_pixel_shader || unit < 0 || unit >= GS_MAX_TEXTURES)
 		goto fail;
 
-	if (cur_tex == tex)
+	cur_tex = device->cur_textures[unit];
+	param = get_texture_param(device, unit);
+	device->cur_texture_decode[unit] = decode;
+
+	if (cur_tex == tex) {
+		if (!tex || !param)
+			return;
+
+		param->texture = tex;
+
+		if (param->sampler_id == (size_t)-1)
+			sampler = device->raw_load_sampler;
+		else if (param->sampler_id < GS_MAX_TEXTURES)
+			sampler = device->cur_samplers[param->sampler_id];
+		else
+			sampler = NULL;
+
+		GLuint sampler_obj = get_sampler_obj(sampler, tex, decode);
+		if (sampler && !sampler_obj)
+			goto fail;
+		if (!device_bind_sampler_unit(device, (GLuint)unit, sampler_obj))
+			goto fail;
+
+		if (!sampler_obj && tex->srgb_decode != decode) {
+			if (!gl_active_texture((GLenum)(GL_TEXTURE0 + unit)))
+				goto fail;
+			if (!gl_bind_texture(tex->gl_target, tex->texture))
+				goto fail;
+			if (!gl_tex_param_i(tex->gl_target, GL_TEXTURE_SRGB_DECODE_EXT, decode))
+				goto fail;
+			tex->srgb_decode = decode;
+		}
+
 		return;
+	}
 
 	if (!gl_active_texture((GLenum)(GL_TEXTURE0 + unit)))
 		goto fail;
@@ -591,7 +664,6 @@ static void device_load_texture_internal(gs_device_t *device, gs_texture_t *tex,
 		gl_bind_texture(cur_tex->gl_target, 0);
 
 	device->cur_textures[unit] = tex;
-	param = get_texture_param(device, unit);
 	if (!param)
 		return;
 
@@ -600,19 +672,33 @@ static void device_load_texture_internal(gs_device_t *device, gs_texture_t *tex,
 	if (!tex)
 		return;
 
-	if (param->sampler_id != (size_t)-1)
+	if (param->sampler_id == (size_t)-1)
+		sampler = device->raw_load_sampler;
+	else if (param->sampler_id < GS_MAX_TEXTURES)
 		sampler = device->cur_samplers[param->sampler_id];
 	else
-		sampler = device->raw_load_sampler;
+		sampler = NULL;
 
 	if (!gl_bind_texture(tex->gl_target, tex->texture))
 		goto fail;
 
-	if (!gl_tex_param_i(tex->gl_target, GL_TEXTURE_SRGB_DECODE_EXT, decode))
+	if (tex->format == GS_A8 && !tex->swizzle_applied) {
+		if (!apply_swizzle(tex))
+			goto fail;
+		tex->swizzle_applied = true;
+	}
+
+	GLuint sampler_obj = get_sampler_obj(sampler, tex, decode);
+	if (sampler && !sampler_obj)
+		goto fail;
+	if (!device_bind_sampler_unit(device, (GLuint)unit, sampler_obj))
 		goto fail;
 
-	if (sampler && !load_texture_sampler(tex, sampler))
-		goto fail;
+	if (!sampler_obj && tex->srgb_decode != decode) {
+		if (!gl_tex_param_i(tex->gl_target, GL_TEXTURE_SRGB_DECODE_EXT, decode))
+			goto fail;
+		tex->srgb_decode = decode;
+	}
 
 	return;
 
@@ -638,11 +724,19 @@ static bool load_sampler_on_textures(gs_device_t *device, gs_samplerstate_t *ss,
 	for (i = 0; i < shader->params.num; i++) {
 		struct gs_shader_param *param = shader->params.array + i;
 
-		if (param->type == GS_SHADER_PARAM_TEXTURE && param->sampler_id == (uint32_t)sampler_unit &&
+		if (param->type == GS_SHADER_PARAM_TEXTURE && param->sampler_id == (size_t)sampler_unit &&
 		    param->texture) {
-			if (!gl_active_texture((GLenum)(GL_TEXTURE0 + param->texture_id)))
+			GLint decode = GL_SKIP_DECODE_EXT;
+			if (param->texture_id >= 0 && param->texture_id < GS_MAX_TEXTURES &&
+			    device->cur_texture_decode[param->texture_id])
+				decode = device->cur_texture_decode[param->texture_id];
+			else if (param->srgb)
+				decode = GL_DECODE_EXT;
+
+			GLuint sampler_obj = get_sampler_obj(ss, param->texture, decode);
+			if (ss && !sampler_obj)
 				return false;
-			if (!load_texture_sampler(param->texture, ss))
+			if (!device_bind_sampler_unit(device, (GLuint)param->texture_id, sampler_obj))
 				return false;
 		}
 	}
@@ -652,6 +746,11 @@ static bool load_sampler_on_textures(gs_device_t *device, gs_samplerstate_t *ss,
 
 void device_load_samplerstate(gs_device_t *device, gs_samplerstate_t *ss, int unit)
 {
+	if (unit < 0 || unit >= GS_MAX_TEXTURES) {
+		blog(LOG_ERROR, "device_load_samplerstate (GL) failed");
+		return;
+	}
+
 	/* need a pixel shader to properly bind samplers */
 	if (!device->cur_pixel_shader)
 		ss = NULL;
@@ -661,13 +760,11 @@ void device_load_samplerstate(gs_device_t *device, gs_samplerstate_t *ss, int un
 
 	device->cur_samplers[unit] = ss;
 
-	if (!ss)
+	if (!device->cur_pixel_shader)
 		return;
 
 	if (!load_sampler_on_textures(device, ss, unit))
 		blog(LOG_ERROR, "device_load_samplerstate (GL) failed");
-
-	return;
 }
 
 void device_load_vertexshader(gs_device_t *device, gs_shader_t *vertshader)
@@ -1138,17 +1235,14 @@ void device_draw(gs_device_t *device, enum gs_draw_mode draw_mode, uint32_t star
 	else
 		gl_bind_vertex_array(device->empty_vao);
 
-	if (program != device->cur_program && device->cur_program) {
-		glUseProgram(0);
-		gl_success_hot("glUseProgram (zero)");
-	}
-
-	if (program != device->cur_program) {
+	if (program != device->cur_program || device->cur_program_obj != program->obj) {
+		if (device->cur_program_obj != program->obj) {
+			glUseProgram(program->obj);
+			if (!gl_success_hot("glUseProgram"))
+				goto fail;
+			device->cur_program_obj = program->obj;
+		}
 		device->cur_program = program;
-
-		glUseProgram(program->obj);
-		if (!gl_success_hot("glUseProgram"))
-			goto fail;
 	}
 
 	update_viewproj_matrix(device);
@@ -1573,15 +1667,36 @@ enum gs_color_format gs_voltexture_get_color_format(const gs_texture_t *voltex)
 	return GS_UNKNOWN;
 }
 
+static inline bool samplerstate_owns_obj(const struct gs_sampler_state *ss, GLuint obj)
+{
+	if (!obj)
+		return false;
+
+	for (int r = 0; r < 2; r++) {
+		for (int s = 0; s < 2; s++) {
+			if (ss->objs[r][s] == obj)
+				return true;
+		}
+	}
+	return false;
+}
+
 void gs_samplerstate_destroy(gs_samplerstate_t *samplerstate)
 {
 	if (!samplerstate)
 		return;
 
-	if (samplerstate->device)
-		for (int i = 0; i < GS_MAX_TEXTURES; i++)
-			if (samplerstate->device->cur_samplers[i] == samplerstate)
-				samplerstate->device->cur_samplers[i] = NULL;
+	if (samplerstate->device) {
+		gs_device_t *device = samplerstate->device;
+		for (GLuint i = 0; i < GS_MAX_TEXTURES; i++) {
+			if (device->cur_samplers[i] == samplerstate)
+				device->cur_samplers[i] = NULL;
+			if (samplerstate_owns_obj(samplerstate, device->cur_bound_samplers[i])) {
+				gl_bind_sampler(i, 0);
+				device->cur_bound_samplers[i] = 0;
+			}
+		}
+	}
 
 	samplerstate_release(samplerstate);
 }
