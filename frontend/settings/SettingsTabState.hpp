@@ -71,7 +71,9 @@ private:
 };
 
 /* Opening Settings: hydrates the tabs in kInitialTabsMask through
- * `ensurePage(pageIndex)`, then ends the dialog's initial load. */
+ * `ensurePage(pageIndex)`, then ends the dialog's initial load. `loading`
+ * starts true and the page list ignores clicks while it is set, so leaving
+ * it set kept every tab but General from initializing (#6948). */
 template<typename EnsurePage> void OpenInitialTabs(bool &loading, EnsurePage &&ensurePage)
 {
 	for (size_t i = 0; i < kTabCount; ++i) {
@@ -79,7 +81,7 @@ template<typename EnsurePage> void OpenInitialTabs(bool &loading, EnsurePage &&e
 			ensurePage(static_cast<int>(i));
 		}
 	}
-	(void)loading;
+	loading = false;
 }
 
 struct TabInitState {
