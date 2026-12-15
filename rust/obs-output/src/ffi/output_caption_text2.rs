@@ -161,3 +161,18 @@ pub unsafe extern "C" fn caption_text2_bridge(
         display_duration,
     );
 }
+
+/// `EXPORT void obs_output_output_caption_text2(obs_output_t *output, const
+/// char *text, double display_duration)`.
+///
+/// # Safety
+/// As [`caption_text2_bridge`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn obs_output_output_caption_text2(
+    output: *mut c_void,
+    text: *const c_char,
+    display_duration: f64,
+) {
+    // SAFETY: the caller's contract, passed on.
+    unsafe { caption_text2_bridge(output, text, display_duration) }
+}

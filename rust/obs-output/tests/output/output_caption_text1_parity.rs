@@ -1,10 +1,12 @@
 //! Tier 3: the untouched C wrapper against the Rust shim, each over a
-//! recording `obs_output_output_caption_text2()`. Same forwarded output and
+//! recording `obs_output_output_caption_text2()`
+//! (`oracle_output_caption_text1_text2()`: the shim reaches it through
+//! `caption_text1_with()`, since the real one is Rust too, #6910). Same forwarded output and
 //! text pointers, the same duration bit for bit, and either no log (a live
 //! output) or exactly `obs_output_valid()`'s diagnostic (NULL). No
 //! intentional differences.
 use core::ffi::{c_char, c_int, c_void};
-use obs_output::ffi::output_caption_text1::obs_output_output_caption_text1;
+use obs_output::ffi::output_caption_text1::caption_text1_with;
 
 type Wrapper = unsafe extern "C" fn(*mut c_void, *const c_char);
 unsafe extern "C" {
@@ -13,8 +15,21 @@ unsafe extern "C" {
         output_live: bool,
         text_live: bool,
     ) -> bool;
-    fn obs_output_output_caption_text2(output: *mut c_void, text: *const c_char, duration: f64);
+    fn oracle_output_caption_text1_text2(output: *mut c_void, text: *const c_char, duration: f64);
     fn blog(level: c_int, format: *const c_char, ...);
+}
+
+/// The Rust shim over the recording stand-in.
+unsafe extern "C" fn obs_output_output_caption_text1(output: *mut c_void, text: *const c_char) {
+    // SAFETY: the probe's NULL or static pointers, which the stand-in never
+    // dereferences.
+    unsafe { caption_text1_with(output, text, oracle_output_caption_text1_text2) }
+}
+
+/// The recording stand-in under the name the mutants below call.
+unsafe fn obs_output_output_caption_text2(output: *mut c_void, text: *const c_char, duration: f64) {
+    // SAFETY: as for `obs_output_output_caption_text1`.
+    unsafe { oracle_output_caption_text1_text2(output, text, duration) }
 }
 
 fn probe(candidate: Wrapper, output_live: bool, text_live: bool) -> bool {

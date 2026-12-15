@@ -84,6 +84,45 @@ pub trait CaptionText2Fields {
 
 /// `obs_output_output_caption_text2(output, text, display_duration)`.
 pub fn caption_text2<F: CaptionText2Fields + ?Sized>(f: &mut F, display_duration: f64) {
-    let _ = (f, display_duration);
-    todo!("obs_output_output_caption_text2")
+    if !f.valid() || !f.active() {
+        return;
+    }
+
+    f.log_text();
+
+    let mut page = [0u8; PAGE_BUFFER];
+    for idx in 0..MAX_OUTPUT_VIDEO_ENCODERS {
+        let Some(track) = f.track(idx) else {
+            continue;
+        };
+        f.lock(track);
+        f.rewind();
+
+        let mut queued = false;
+        loop {
+            let bytes = f.page(&mut page);
+
+            // The old empty-text behavior: one empty page, but none for
+            // trailing whitespace or invalid bytes after a page.
+            if bytes != 0 || !queued {
+                let text = page.get(..bytes).unwrap_or_default();
+                let node = f.new_node(text, display_duration);
+                // caption_text_new(): the head when the queue has none,
+                // else after the tail.
+                if f.head(track).is_none() {
+                    f.set_head(track, node);
+                } else if let Some(tail) = f.tail(track) {
+                    f.link(tail, node);
+                }
+                f.set_tail(track, node);
+                queued = true;
+            }
+
+            if !f.more() {
+                break;
+            }
+        }
+
+        f.unlock(track);
+    }
 }
