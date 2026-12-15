@@ -83,10 +83,13 @@ static QString loadYamiBody(const char *path)
 	}
 	const QString raw = QString::fromUtf8(f.readAll());
 	qsizetype end = 0;
-	for (const char *section : {"OBSThemeMeta", "OBSThemeVars", "OBSTheme"}) {
-		const qsizetype idx = raw.indexOf(QString::fromLatin1(section), 0);
-		if (idx > end) {
-			end = raw.indexOf('}', idx) + 1;
+	for (const char *section : {"@OBSThemeMeta", "@OBSThemeVars", "@OBSTheme"}) {
+		const qsizetype idx = raw.indexOf(QString::fromLatin1(section), end);
+		if (idx >= end) {
+			const qsizetype close = raw.indexOf('}', idx);
+			if (close >= 0) {
+				end = close + 1;
+			}
 		}
 	}
 	return raw.sliced(end);
@@ -288,21 +291,25 @@ class ThemeBaseFontTest(unittest.TestCase):
                 "target_link_libraries(theme_font_test PRIVATE Qt6::Core Qt6::Gui Qt6::Widgets)\n",
                 encoding="utf-8",
             )
-            cfg = subprocess.run(
-                ["cmake", "-S", str(tmp_path), "-B", str(build), f"-DCMAKE_PREFIX_PATH={prefix}"],
-                capture_output=True,
-                text=True,
-            )
-            if cfg.returncode == 0:
+            cmake = shutil.which("cmake")
+            cfg = None
+            if cmake:
+                cfg = subprocess.run(
+                    [cmake, "-S", str(tmp_path), "-B", str(build), f"-DCMAKE_PREFIX_PATH={prefix}"],
+                    capture_output=True,
+                    text=True,
+                )
+            if cfg is not None and cfg.returncode == 0:
                 bld = subprocess.run(
-                    ["cmake", "--build", str(build)],
+                    [cmake, "--build", str(build)],
                     capture_output=True,
                     text=True,
                 )
                 self.assertEqual(bld.returncode, 0, bld.stdout + bld.stderr)
             else:
                 compiler = shutil.which("c++")
-                self.assertIsNotNone(compiler, f"cmake failed and no c++ compiler found:\n{cfg.stderr}")
+                cfg_err = cfg.stderr if cfg is not None else "cmake not found"
+                self.assertIsNotNone(compiler, f"cmake unavailable/failed and no c++ compiler found:\n{cfg_err}")
                 assert compiler is not None
                 binary = tmp_path / "theme_font_test"
                 inc = prefix_path / "include"
@@ -331,7 +338,9 @@ class ThemeBaseFontTest(unittest.TestCase):
                 )
                 self.assertEqual(bld.returncode, 0, bld.stderr)
             env = dict(os.environ)
-            env["QT_PLUGIN_PATH"] = str(prefix_path / "plugins")
+            plugins_dir = prefix_path / "plugins"
+            if plugins_dir.is_dir():
+                env["QT_PLUGIN_PATH"] = str(plugins_dir)
             run = subprocess.run(
                 [
                     str(binary),
