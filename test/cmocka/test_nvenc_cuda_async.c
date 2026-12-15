@@ -789,19 +789,17 @@ static void test_cuda_layout_rejects_invalid_and_overflow(void **state)
 	uint8_t dummy[64];
 	uint8_t *bad_planes[NVENC_CUDA_MAX_PLANES] = {dummy, NULL, NULL};
 	uint32_t bad_ls[NVENC_CUDA_MAX_PLANES] = {16, 16, 0};
-	assert_int_not_equal(
-		nvenc_cuda_upload_frame(&pool, NVENC_CUDA_FMT_NV12, 16, 8, bad_planes, bad_ls, NULL, NULL, &ops, NULL,
-					NULL),
-		0);
+	assert_int_not_equal(nvenc_cuda_upload_frame(&pool, NVENC_CUDA_FMT_NV12, 16, 8, bad_planes, bad_ls, NULL, NULL,
+						     &ops, NULL, NULL),
+			     0);
 	assert_int_equal(st.alloc_calls, 0);
 	assert_int_equal(st.register_calls, 0);
 
 	uint8_t *short_planes[NVENC_CUDA_MAX_PLANES] = {dummy, dummy, NULL};
 	uint32_t short_ls[NVENC_CUDA_MAX_PLANES] = {15, 16, 0};
-	assert_int_not_equal(
-		nvenc_cuda_upload_frame(&pool, NVENC_CUDA_FMT_NV12, 16, 8, short_planes, short_ls, NULL, NULL, &ops,
-					NULL, NULL),
-		0);
+	assert_int_not_equal(nvenc_cuda_upload_frame(&pool, NVENC_CUDA_FMT_NV12, 16, 8, short_planes, short_ls, NULL,
+						     NULL, &ops, NULL, NULL),
+			     0);
 	assert_int_equal(st.alloc_calls, 0);
 	assert_int_equal(st.register_calls, 0);
 }

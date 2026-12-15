@@ -1,6 +1,7 @@
 #pragma once
 
 #include "cuda-helpers.h"
+#include "nvenc-cuda-pool.h"
 #include "nvenc-helpers.h"
 
 #include <util/deque.h>
@@ -124,6 +125,8 @@ struct nvenc_data {
 	uint32_t offload_transport;
 	bool offload_cross_adapter;
 	char offload_dest_id[128];
+	CUstream cu_stream;
+	struct nvenc_cuda_staging_pool cu_staging;
 };
 
 /* ------------------------------------------------------------------------- */

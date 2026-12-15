@@ -60,7 +60,15 @@ impl fmt::Display for CudaVersion {
 }
 
 /// Symbols resolved when present but not required (not in `cuda_functions[]`).
-pub const OPTIONAL_CUDA_SYMBOLS: &[&str] = &["cuDriverGetVersion"];
+pub const OPTIONAL_CUDA_SYMBOLS: &[&str] = &[
+    "cuDriverGetVersion",
+    "cuStreamCreate",
+    "cuStreamDestroy_v2",
+    "cuStreamSynchronize",
+    "cuMemcpy2DAsync_v2",
+    "cuMemHostAlloc",
+    "cuMemFreeHost",
+];
 
 /// The names in `cuda_functions[]` (`plugins/obs-nvenc/cuda-load.c`), in
 /// order, for `host`; the GL interop entries are absent on Windows.
