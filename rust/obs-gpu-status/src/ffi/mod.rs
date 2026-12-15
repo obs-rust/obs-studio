@@ -86,6 +86,13 @@ pub unsafe extern "C" fn obs_gpu_status_report(
                 .into_owned(),
         )
     };
+    if let Some(ref name) = adapter {
+        let mut hint = USAGE_HINT.lock().unwrap_or_else(|e| e.into_inner());
+        if hint.renderer_name.as_deref() != Some(name.as_str()) {
+            hint.renderer_name = Some(name.clone());
+            hint.generation += 1;
+        }
+    }
     let frames = FRAMES
         .lock()
         .unwrap_or_else(|e| e.into_inner())
@@ -132,12 +139,14 @@ pub unsafe extern "C" fn obs_gpu_status_free(json: *mut c_char) {
 struct UsageHint {
     render_node: Option<String>,
     adapter_index: Option<u32>,
+    renderer_name: Option<String>,
     generation: u64,
 }
 
 static USAGE_HINT: Mutex<UsageHint> = Mutex::new(UsageHint {
     render_node: None,
     adapter_index: None,
+    renderer_name: None,
     generation: 0,
 });
 
@@ -212,14 +221,18 @@ fn sample_usage() {
             let hint = USAGE_HINT.lock().unwrap_or_else(|e| e.into_inner());
             (hint.generation != generation).then(|| {
                 generation = hint.generation;
-                (hint.render_node.clone(), hint.adapter_index)
+                (
+                    hint.render_node.clone(),
+                    hint.adapter_index,
+                    hint.renderer_name.clone(),
+                )
             })
         };
-        if let Some((render_node, adapter_index)) = changed {
+        if let Some((render_node, adapter_index, renderer_name)) = changed {
             adapter = telemetry.resolve_active_adapter(RenderHint {
                 render_node: render_node.as_deref(),
                 adapter_index,
-                renderer_name: None,
+                renderer_name: renderer_name.as_deref(),
             });
         }
         let start = Instant::now();
