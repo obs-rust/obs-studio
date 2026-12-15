@@ -120,6 +120,7 @@
 #include "libobs/obs-output-reconnect-attempt-fields.c.h"
 #include "libobs/obs-output-reconnect-callback-fields.c.h"
 #include "libobs/obs-output-reconnect-settings-fields.c.h"
+#include "libobs/obs-output-reconnect-thread.c.h"
 #include "libobs/obs-output-reconnecting-fields.c.h"
 #include "libobs/obs-output-remove-encoder-fields.c.h"
 #include "libobs/obs-output-reset-raw-output-fields.c.h"
