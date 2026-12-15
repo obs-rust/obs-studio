@@ -266,6 +266,36 @@ fn set_index_matches_c() {
     }
     assert!(moves > 0);
 
+    // A listed filter asked to move to the count or past it (#6511): found,
+    // then nothing moved, retargeted or signalled, on both sides. The
+    // indexes ascend, so a side that still moves fails at `count`, inside
+    // the fixture's array, before an index that would leave it.
+    for count in 1..=FILTERS {
+        for which in 0..count {
+            for index in [count, FILTERS, FILTERS + 1, usize::MAX - 1, usize::MAX] {
+                let case = Case {
+                    present: true,
+                    noise: u8::try_from((count * 7 + which) % 256).unwrap(),
+                    count,
+                    which,
+                    index,
+                };
+                let (out, message) = compare(case);
+                assert_eq!((out[LOGS], message.as_str()), (0, ""), "{case:?}");
+                assert_eq!(out[SIGNALS], 0, "{case:?}");
+                assert_eq!(out[UNCHANGED], 1, "{case:?}");
+                for slot in 0..FILTERS {
+                    assert_eq!(
+                        out[ORDER + slot],
+                        c_long::try_from(slot).unwrap(),
+                        "{case:?}"
+                    );
+                    assert_eq!(out[TARGETS + slot], UNTOUCHED, "{case:?}");
+                }
+            }
+        }
+    }
+
     let mut runner = proptest::test_runner::TestRunner::new(ProptestConfig {
         cases: obs_c_oracle::parity::cases(256),
         failure_persistence: None,

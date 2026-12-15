@@ -641,6 +641,7 @@ test_source_filter_chain_steps_rust
 test_source_filter_index
 test_source_filter_relationship_getters
 test_source_filter_remove
+test_source_filter_set_index_bounds
 test_source_filter_set_order
 test_source_flags_mixers
 test_source_frame_copy
