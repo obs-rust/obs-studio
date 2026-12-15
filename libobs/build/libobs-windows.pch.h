@@ -53,15 +53,6 @@
 
 #include <dxgi.h>
 
-/* util/windows/window-helpers.c */
-#include "util/windows/window-helpers.h"
-#include "util/windows/window-match.h"
-
-#include <util/windows/obfuscate.h>
-
-#include <dwmapi.h>
-#include <psapi.h>
-
 /* audio-monitoring/win32/wasapi-enum-devices.c (MinGW defines the key itself) */
 #ifndef __MINGW32__
 #include <functiondiscoverykeys_devpkey.h>

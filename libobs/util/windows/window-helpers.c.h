@@ -1,8 +1,12 @@
-#include "build/libobs-windows.pch.h"
+#include "build/libobs-windows-window-helpers.pch.h"
 
 _Static_assert(WINDOW_PRIORITY_CLASS == MS_WINDOW_MATCH_PRIORITY_CLASS, "window-match.h priority");
 _Static_assert(WINDOW_PRIORITY_TITLE == MS_WINDOW_MATCH_PRIORITY_TITLE, "window-match.h priority");
 _Static_assert(WINDOW_PRIORITY_EXE == MS_WINDOW_MATCH_PRIORITY_EXE, "window-match.h priority");
+
+/* EnumWindows()'s callback is not static, so the unit that builds standalone
+ * declares it before the definition: -Wmissing-prototypes would flag it. */
+BOOL CALLBACK enum_windows_proc(HWND window, LPARAM lParam);
 
 static inline void encode_dstr(struct dstr *str)
 {
