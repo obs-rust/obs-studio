@@ -64,7 +64,8 @@ static void testVolumeMeterCacheKey()
 	      "1x identical key hits even when force=true");
 
 	// 3. HiDPI regression (1.25x, 1.5x, 2.0x): physical pixmap size != logical size must still hit!
-	for (double dpr : {1.25, 1.5, 2.0}) {
+	constexpr double kDprs[] = {1.25, 1.5, 2.0};
+	for (double dpr : kDprs) {
 		VolumeMeterBackgroundCacheState hidpi;
 		VolumeMeterBackgroundKey key = makeBaseMeterKey(dpr);
 		check(hidpi.Evaluate(key, false, 0, 0, dpr, true, false) ==

@@ -60,9 +60,88 @@ OBSQTDisplay::OBSQTDisplay(QWidget *parent, Qt::WindowFlags flags) : QWidget(par
 	};
 
 	connect(windowHandle(), &QWindow::visibleChanged, this, windowVisible);
+	connect(windowHandle(), &QWindow::visibleChanged, this, [this](bool visible) {
+		if (!visible && !display) {
+			visibilityPolicy.OnDisplayDestroyed();
+			return;
+		}
+		if (!display) {
+			return;
+		}
+		QWindow *win = windowHandle();
+		const bool isExposed = win ? win->isExposed() : false;
+		const bool isMinimized = window() ? window()->isMinimized() : false;
+		ApplyDisplayEnableAction(visibilityPolicy.UpdateVisibility(visible && isVisible(), isExposed,
+									   isMinimized, obs_display_enabled(display)));
+	});
 	connect(windowHandle(), &QWindow::screenChanged, this, screenChanged);
 
 	windowHandle()->installEventFilter(new SurfaceEventFilter(this));
+	InstallWindowFilter();
+}
+
+OBSQTDisplay::~OBSQTDisplay()
+{
+	if (watchedWindow) {
+		watchedWindow->removeEventFilter(this);
+		watchedWindow = nullptr;
+	}
+	visibilityPolicy.OnDisplayDestroyed();
+	display = nullptr;
+}
+
+void OBSQTDisplay::InstallWindowFilter()
+{
+	QWindow *win = windowHandle();
+	if (win == watchedWindow) {
+		return;
+	}
+	if (watchedWindow) {
+		watchedWindow->removeEventFilter(this);
+	}
+	watchedWindow = win;
+	if (watchedWindow) {
+		watchedWindow->installEventFilter(this);
+		connect(watchedWindow, &QObject::destroyed, this, [this](QObject *obj) {
+			if (watchedWindow == obj) {
+				watchedWindow = nullptr;
+			}
+		});
+	}
+}
+
+void OBSQTDisplay::ApplyDisplayEnableAction(DisplayEnableAction action)
+{
+	if (!display) {
+		return;
+	}
+
+	switch (action) {
+	case DisplayEnableAction::Enable:
+		obs_display_set_enabled(display, true);
+		break;
+	case DisplayEnableAction::Disable:
+		obs_display_set_enabled(display, false);
+		break;
+	case DisplayEnableAction::None:
+		break;
+	}
+}
+
+void OBSQTDisplay::SyncDisplayVisibility()
+{
+	QWindow *win = windowHandle();
+	const bool isExposed = win ? win->isExposed() : false;
+	const bool isMinimized = window() ? window()->isMinimized() : false;
+	const bool currentEnabled = display ? obs_display_enabled(display) : false;
+
+	ApplyDisplayEnableAction(
+		visibilityPolicy.UpdateVisibility(isVisible(), isExposed, isMinimized, currentEnabled));
+}
+
+void OBSQTDisplay::SetDisplayEnabled(bool enable)
+{
+	ApplyDisplayEnableAction(visibilityPolicy.SetRequestedEnabled(enable));
 }
 
 QColor OBSQTDisplay::GetDisplayBackgroundColor() const
@@ -114,6 +193,14 @@ void OBSQTDisplay::CreateDisplay()
 	display = obs_display_create(&info, backgroundColor);
 
 	emit DisplayCreated(this);
+
+	if (display) {
+		QWindow *win = windowHandle();
+		const bool isExposed = win ? win->isExposed() : false;
+		const bool isMinimized = window() ? window()->isMinimized() : false;
+		ApplyDisplayEnableAction(visibilityPolicy.OnDisplayCreated(obs_display_enabled(display), isVisible(),
+									   isExposed, isMinimized));
+	}
 }
 
 void OBSQTDisplay::paintEvent(QPaintEvent *event)
@@ -148,6 +235,45 @@ void OBSQTDisplay::resizeEvent(QResizeEvent *event)
 	}
 
 	emit DisplayResized();
+}
+
+void OBSQTDisplay::showEvent(QShowEvent *event)
+{
+	QWidget::showEvent(event);
+	InstallWindowFilter();
+	SyncDisplayVisibility();
+}
+
+void OBSQTDisplay::hideEvent(QHideEvent *event)
+{
+	QWidget::hideEvent(event);
+	if (display) {
+		QWindow *win = windowHandle();
+		const bool isExposed = win ? win->isExposed() : false;
+		const bool isMinimized = window() ? window()->isMinimized() : false;
+		ApplyDisplayEnableAction(
+			visibilityPolicy.UpdateVisibility(false, isExposed, isMinimized, obs_display_enabled(display)));
+	}
+}
+
+void OBSQTDisplay::changeEvent(QEvent *event)
+{
+	QWidget::changeEvent(event);
+	if (event->type() == QEvent::WindowStateChange) {
+		SyncDisplayVisibility();
+	}
+}
+
+bool OBSQTDisplay::eventFilter(QObject *obj, QEvent *event)
+{
+	if (obj == watchedWindow && event->type() == QEvent::Expose) {
+		if (watchedWindow->isExposed() && !display && isVisible()) {
+			CreateDisplay();
+		}
+		SyncDisplayVisibility();
+	}
+
+	return QWidget::eventFilter(obj, event);
 }
 
 QPaintEngine *OBSQTDisplay::paintEngine() const

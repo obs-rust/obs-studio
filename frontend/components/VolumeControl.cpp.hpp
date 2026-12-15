@@ -601,8 +601,19 @@ void VolumeControl::onMonitoringChanged(bool enabled)
 	processMixerState();
 }
 
+void VolumeControl::showEvent(QShowEvent *event)
+{
+	QFrame::showEvent(event);
+	updateCategoryLabel();
+}
+
 void VolumeControl::updateCategoryLabel()
 {
+	if (categoryState.Evaluate(mixerStatus().raw(), isVisible()) !=
+	    VolumeControlPolicy::CategoryUpdateAction::Apply) {
+		return;
+	}
+
 	QString labelText = QTStr("Basic.AudioMixer.Category.Active");
 
 	if (mixerStatus().has(VolumeControl::MixerStatus::Unassigned)) {
@@ -761,9 +772,6 @@ void VolumeControl::processMixerState()
 	mixerStatus().set(VolumeControl::MixerStatus::Active, isActive);
 	mixerStatus().set(VolumeControl::MixerStatus::Unassigned, unassigned);
 
-	QSignalBlocker blockMute(muteButton);
-	QSignalBlocker blockMonitor(monitorButton);
-
 	bool showAsMuted = obsMuted;
 	bool showAsMonitored = obsMonitoring;
 	bool showAsUnassigned = !obsMuted && unassigned;
@@ -772,39 +780,46 @@ void VolumeControl::processMixerState()
 	volumeMeter->setMuted((showAsMuted || showAsUnassigned) && !showAsMonitored);
 	setUseDisabledColors(showAsMuted || !isActive);
 
-	muteButton->setChecked(showAsMuted);
-	monitorButton->setChecked(showAsMonitored);
+	if (buttonsState.NeedsUpdate(showAsMuted, showAsMonitored, showWarningIcon)) {
+		buttonsState.Commit(showAsMuted, showAsMonitored, showWarningIcon);
 
-	QString muteTooltip = showAsMuted ? QTStr("Unmute") : QTStr("Mute");
-	muteButton->setToolTip(muteTooltip);
+		QSignalBlocker blockMute(muteButton);
+		QSignalBlocker blockMonitor(monitorButton);
 
-	QString monitorTooltip = showAsMonitored ? QTStr("Basic.AudioMixer.Monitoring.Disable")
-						 : QTStr("Basic.AudioMixer.Monitoring.Enable");
-	monitorButton->setToolTip(monitorTooltip);
+		muteButton->setChecked(showAsMuted);
+		monitorButton->setChecked(showAsMonitored);
 
-	if (showWarningIcon) {
-		muteButton->setIcon(getWarningIcon());
-	} else if (showAsMuted) {
-		muteButton->setIcon(getMutedIcon());
-	} else {
-		muteButton->setIcon(getUnmutedIcon());
+		QString muteTooltip = showAsMuted ? QTStr("Unmute") : QTStr("Mute");
+		muteButton->setToolTip(muteTooltip);
+
+		QString monitorTooltip = showAsMonitored ? QTStr("Basic.AudioMixer.Monitoring.Disable")
+							 : QTStr("Basic.AudioMixer.Monitoring.Enable");
+		monitorButton->setToolTip(monitorTooltip);
+
+		if (showWarningIcon) {
+			muteButton->setIcon(getWarningIcon());
+		} else if (showAsMuted) {
+			muteButton->setIcon(getMutedIcon());
+		} else {
+			muteButton->setIcon(getUnmutedIcon());
+		}
+
+		if (showAsMonitored) {
+			monitorButton->setIcon(getMonitorOnIcon());
+		} else {
+			monitorButton->setIcon(getMonitorOffIcon());
+		}
+
+		// Qt doesn't support overriding the QPushButton icon using pseudo state selectors like :checked
+		// in QSS so we set a checked class selector on the button to be used instead.
+		idian::Utils::toggleClass(muteButton, "checked", showAsMuted);
+		idian::Utils::toggleClass(monitorButton, "checked", showAsMonitored);
+
+		idian::Utils::toggleClass(muteButton, "mute-warning", showWarningIcon);
+
+		style()->polish(muteButton);
+		style()->polish(monitorButton);
 	}
-
-	if (showAsMonitored) {
-		monitorButton->setIcon(getMonitorOnIcon());
-	} else {
-		monitorButton->setIcon(getMonitorOffIcon());
-	}
-
-	// Qt doesn't support overriding the QPushButton icon using pseudo state selectors like :checked
-	// in QSS so we set a checked class selector on the button to be used instead.
-	idian::Utils::toggleClass(muteButton, "checked", showAsMuted);
-	idian::Utils::toggleClass(monitorButton, "checked", showAsMonitored);
-
-	idian::Utils::toggleClass(muteButton, "mute-warning", showWarningIcon);
-
-	style()->polish(muteButton);
-	style()->polish(monitorButton);
 
 	updateCategoryLabel();
 }
