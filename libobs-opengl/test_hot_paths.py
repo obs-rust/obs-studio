@@ -1026,6 +1026,256 @@ int main(void) {
 """
         )
 
+    def test_context_make_current_cache(self):
+        # X11 EGL & Wayland EGL: skip redundant MakeCurrent on same thread &
+        # already-unbound leave/clear, while ALWAYS unbinding on leave so a
+        # second thread can acquire without EGL_BAD_ACCESS.
+        for host in ("x11", "wayland"):
+            prefix = f"gl_{host}_egl_"
+            with self.subTest(host=host):
+                run(
+                    r"""
+#include <string.h>
+typedef void Display;
+typedef void *EGLDisplay;
+typedef void *EGLSurface;
+typedef void *EGLContext;
+typedef unsigned long pthread_t;
+#define EGL_FALSE 0
+#define EGL_NO_SURFACE ((EGLSurface)0)
+#define EGL_NO_CONTEXT ((EGLContext)0)
+#define EGL_OPENGL_API 0x30A2
+#define GL_BACK 0x0405
+static pthread_t fake_tid = 1;
+static pthread_t pthread_self(void) { return fake_tid; }
+static int pthread_equal(pthread_t a, pthread_t b) { return a == b; }
+static const char *get_egl_error_string(void) { return "ERR"; }
+static int egl_bind_api_calls, make_current_calls, make_current_null_calls, draw_buf_calls;
+static EGLSurface active_surface;
+static EGLContext active_context;
+static pthread_t active_owner;
+static bool bind_ok = true;
+static int eglBindAPI(int api) { (void)api; ++egl_bind_api_calls; return 1; }
+static void glDrawBuffer(int buf) { (void)buf; ++draw_buf_calls; }
+static int eglSwapInterval(EGLDisplay d, int i) { (void)d; (void)i; return 1; }
+static int eglMakeCurrent(EGLDisplay d, EGLSurface draw, EGLSurface read, EGLContext ctx) {
+    (void)d; (void)read;
+    ++make_current_calls;
+    if (ctx == EGL_NO_CONTEXT) {
+        ++make_current_null_calls;
+        if (!bind_ok) return 0;
+        active_surface = EGL_NO_SURFACE;
+        active_context = EGL_NO_CONTEXT;
+        active_owner = 0;
+        return 1;
+    }
+    /* Simulate EGL_BAD_ACCESS if another thread still owns the context! */
+    if (active_context != EGL_NO_CONTEXT && active_owner != fake_tid)
+        return 0;
+    if (!bind_ok) return 0;
+    active_surface = draw;
+    active_context = ctx;
+    active_owner = fake_tid;
+    return 1;
+}
+struct gl_windowinfo {
+    bool interval_set;
+    EGLSurface surface;
+    EGLSurface egl_surface;
+};
+struct gl_platform {
+    EGLDisplay display;
+    EGLDisplay edisplay;
+    EGLContext context;
+    EGLSurface pbuffer;
+    bool context_current;
+    EGLSurface cur_surface;
+    EGLContext cur_context;
+    pthread_t cur_thread;
+};
+struct gs_swap_chain { struct gl_windowinfo *wi; };
+typedef struct gs_swap_chain gs_swapchain_t;
+typedef struct {
+    struct gl_platform *plat;
+    gs_swapchain_t *cur_swap;
+} gs_device_t;
+"""
+                    + (
+                        function("x11-egl", "x11_egl_make_current", optional=True)
+                        + "\n"
+                        + function("x11-egl", "gl_x11_egl_device_enter_context")
+                        + "\n"
+                        + function("x11-egl", "gl_x11_egl_device_leave_context")
+                        + "\n"
+                        + function("x11-egl", "gl_x11_egl_clear_context")
+                        + "\n#define device_enter_context gl_x11_egl_device_enter_context\n"
+                        + function("x11-egl", "gl_x11_egl_device_load_swapchain")
+                        if host == "x11"
+                        else function("wayland-egl", "egl_make_current")
+                        + "\n"
+                        + function("wayland-egl", "wayland_egl_make_current", optional=True)
+                        + "\n"
+                        + function("wayland-egl", "gl_wayland_egl_device_enter_context")
+                        + "\n"
+                        + function("wayland-egl", "gl_wayland_egl_device_leave_context")
+                        + "\n"
+                        + function("wayland-egl", "gl_wayland_egl_clear_context")
+                        + "\n"
+                        + function("wayland-egl", "gl_wayland_egl_device_load_swapchain")
+                    )
+                    + r"""
+int main(void) {
+    struct gl_platform plat = {
+        .display = (EGLDisplay)0x1,
+        .edisplay = (EGLDisplay)0x1,
+        .context = (EGLContext)0xC0,
+        .pbuffer = (EGLSurface)0x10,
+    };
+    struct gl_windowinfo wi1 = {.interval_set = false, .surface = (EGLSurface)0x20, .egl_surface = (EGLSurface)0x20};
+    struct gl_windowinfo wi2 = {.interval_set = false, .surface = (EGLSurface)0x30, .egl_surface = (EGLSurface)0x30};
+    struct gs_swap_chain s1 = {&wi1}, s2 = {&wi2};
+    gs_device_t dev = {&plat, NULL};
+
+    /* 10 repeated enters on same thread & surface -> exactly 1 MakeCurrent */
+    fake_tid = 1;
+    for (int i = 0; i < 10; i++)
+        PREFIX_device_enter_context(&dev);
+    assert(active_context == plat.context && active_owner == 1);
+    printf("HOST repeated enter MakeCurrent=%d\n", make_current_calls);
+    if (make_current_calls != 1)
+        return 1;
+
+    /* Switch swapchain s1 -> s2 -> s2 (no-op) */
+    PREFIX_device_load_swapchain(&dev, &s1);
+    assert(active_surface == (EGLSurface)0x20 && make_current_calls == 2);
+    PREFIX_device_load_swapchain(&dev, &s2);
+    assert(active_surface == (EGLSurface)0x30 && make_current_calls == 3);
+    PREFIX_device_load_swapchain(&dev, &s2);
+    assert(make_current_calls == 3);
+
+    /* Leave MUST unbind (1 null MakeCurrent); redundant leave/clear MUST be 0 */
+    PREFIX_device_leave_context(&dev);
+    assert(active_context == EGL_NO_CONTEXT && active_owner == 0);
+    int after_leave = make_current_calls;
+    PREFIX_device_leave_context(&dev);
+    PREFIX_clear_context(&dev);
+    if (make_current_calls != after_leave)
+        return 1;
+
+    /* Cross-thread handoff: Thread 2 acquires cleanly (no EGL_BAD_ACCESS) */
+    dev.cur_swap = NULL;
+    fake_tid = 2;
+    PREFIX_device_enter_context(&dev);
+    assert(active_context == plat.context && active_owner == 2);
+    PREFIX_device_leave_context(&dev);
+    assert(active_context == EGL_NO_CONTEXT && active_owner == 0);
+
+    /* Thread 1 re-acquires cleanly */
+    fake_tid = 1;
+    PREFIX_device_enter_context(&dev);
+    assert(active_context == plat.context && active_owner == 1);
+    PREFIX_device_leave_context(&dev);
+    return 0;
+}
+""".replace("PREFIX_", prefix).replace("HOST", host)
+                )
+
+        # Windows WGL
+        with self.subTest(host="windows"):
+            run(
+                r"""
+typedef void *HDC;
+typedef void *HGLRC;
+typedef unsigned long DWORD;
+static DWORD fake_tid = 1;
+static DWORD GetCurrentThreadId(void) { return fake_tid; }
+static DWORD GetLastError(void) { return 170; }
+static int make_current_calls;
+static HDC active_hdc;
+static HGLRC active_hrc;
+static DWORD active_owner;
+static bool wglMakeCurrent(HDC hdc, HGLRC hrc) {
+    ++make_current_calls;
+    if (hrc == NULL) {
+        active_hdc = NULL;
+        active_hrc = NULL;
+        active_owner = 0;
+        return true;
+    }
+    if (active_hrc != NULL && active_owner != fake_tid)
+        return false;
+    active_hdc = hdc;
+    active_hrc = hrc;
+    active_owner = fake_tid;
+    return true;
+}
+struct gl_windowinfo { HDC hdc; };
+struct gl_platform {
+    HGLRC hrc;
+    struct gl_windowinfo window;
+    bool context_current;
+    HDC cur_hdc;
+    HGLRC cur_hrc;
+    DWORD cur_thread_id;
+};
+struct gs_swap_chain { struct gl_windowinfo *wi; };
+typedef struct gs_swap_chain gs_swapchain_t;
+typedef struct {
+    struct gl_platform *plat;
+    gs_swapchain_t *cur_swap;
+} gs_device_t;
+"""
+                + function("windows", "wgl_make_current")
+                + "\n"
+                + function("windows", "wgl_make_current_cached", optional=True)
+                + "\n"
+                + function("windows", "gl_clear_context")
+                + "\n"
+                + function("windows", "device_enter_context")
+                + "\n"
+                + function("windows", "device_leave_context")
+                + "\n"
+                + function("windows", "device_load_swapchain")
+                + r"""
+int main(void) {
+    struct gl_platform plat = { .hrc = (HGLRC)0xC0, .window = { .hdc = (HDC)0x10 } };
+    struct gl_windowinfo wi1 = { .hdc = (HDC)0x20 };
+    struct gs_swap_chain s1 = { &wi1 };
+    gs_device_t dev = { &plat, NULL };
+
+    fake_tid = 1;
+    for (int i = 0; i < 10; i++)
+        device_enter_context(&dev);
+    assert(active_hrc == plat.hrc && active_hdc == plat.window.hdc);
+    printf("windows repeated enter wglMakeCurrent=%d\n", make_current_calls);
+    if (make_current_calls != 1)
+        return 1;
+
+    device_load_swapchain(&dev, &s1);
+    assert(active_hdc == (HDC)0x20 && make_current_calls == 2);
+    device_enter_context(&dev);
+    assert(make_current_calls == 2);
+
+    device_leave_context(&dev);
+    assert(active_hrc == NULL);
+    int after_leave = make_current_calls;
+    device_leave_context(&dev);
+    gl_clear_context(&dev);
+    if (make_current_calls != after_leave)
+        return 1;
+
+    /* Cross-thread handoff: Thread 2 acquires cleanly */
+    dev.cur_swap = NULL;
+    fake_tid = 2;
+    device_enter_context(&dev);
+    assert(active_hrc == plat.hrc && active_owner == 2);
+    device_leave_context(&dev);
+    assert(active_hrc == NULL);
+    return 0;
+}
+"""
+            )
+
 
 if __name__ == "__main__":
     unittest.main()
