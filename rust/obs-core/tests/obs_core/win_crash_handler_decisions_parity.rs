@@ -18,6 +18,7 @@
 //! intentional differences.
 
 use obs_c_oracle::win_crash_handler_rules as oracle;
+use obs_core::ffi::win_crash_handler as shim;
 use obs_core::win_crash_handler::{MaskFrame, mask_frame, pass_on, thread_trace};
 use proptest::prelude::*;
 
@@ -180,5 +181,62 @@ proptest! {
             (masked.stack, masked.pc, masked.params),
             (expected.stack, expected.pc, expected.params)
         );
+    }
+}
+
+/// The exported shims: the same decisions across the C ABI, so the `bool`
+/// returns and the 48-byte struct returned by value are exercised as the C
+/// rules call them. The oracle above cannot cover this: it renames the C's
+/// own definitions, so nothing else reaches `obs_core::ffi::win_crash_handler`.
+#[test]
+fn shims_answer_as_the_core_does() {
+    for debugger in [false, true] {
+        for inside in [false, true] {
+            assert_eq!(
+                shim::obs_win_crash_handler_pass_on(debugger, inside),
+                pass_on(debugger, inside),
+                "pass_on({debugger}, {inside})"
+            );
+        }
+    }
+
+    for first_pass in [false, true] {
+        for &thread_id in IDS {
+            for &owner in IDS {
+                for &current_thread in IDS {
+                    let core = thread_trace(first_pass, thread_id, owner, current_thread, HERE);
+                    let exported = shim::obs_win_crash_handler_thread_trace(
+                        first_pass,
+                        thread_id,
+                        owner,
+                        current_thread,
+                        HERE,
+                    );
+                    assert_eq!(
+                        (exported.traced, exported.crashed),
+                        (core.traced, core.crashed),
+                        "thread_trace({first_pass}, {thread_id}, {owner}, {current_thread}, {HERE})"
+                    );
+                }
+            }
+        }
+    }
+
+    for &stack in EDGES {
+        for pc in [0, 1, 0x7FFF_FFFF, u64::MAX] {
+            let params = [stack, pc, stack ^ pc, u64::MAX - stack];
+            let core = mask_frame(MaskFrame { stack, pc, params });
+            let exported =
+                shim::obs_win_crash_handler_mask_frame(shim::obs_win_crash_handler_frame {
+                    stack,
+                    pc,
+                    params,
+                });
+            assert_eq!(
+                (exported.stack, exported.pc, exported.params),
+                (core.stack, core.pc, core.params),
+                "mask_frame({stack}, {pc}, {params:?})"
+            );
+        }
     }
 }

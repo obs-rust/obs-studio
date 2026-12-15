@@ -50,9 +50,7 @@
     clippy::unreachable
 )]
 
-// The RED commit leaves the three decisions' bodies as `todo!()`; the GREEN
-// commit replaces them and removes this allow.
-#![allow(clippy::todo)]
+use crate::win_crash_report as report;
 
 /// The Windows version fields `write_header()` prints.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -366,7 +364,7 @@ pub struct Thread {
 /// untouched - a debugger is present, or the filter is already running
 /// (`inside`).
 pub fn pass_on(debugger: bool, inside: bool) -> bool {
-    todo!()
+    report::pass_on(debugger, || inside)
 }
 
 /// `write_thread_trace()`: the crashed-thread test, then the two skips (not
@@ -378,11 +376,28 @@ pub fn thread_trace(
     current_thread_id: u32,
     current_process_id: u32,
 ) -> Thread {
-    todo!()
+    let crashed = report::is_crashed(thread_id, current_thread_id);
+    let traced = report::in_pass(first_pass, crashed)
+        && !report::other_process(owner_process_id, current_process_id);
+    Thread {
+        traced,
+        crashed: crashed && traced,
+    }
 }
 
 /// `walk_stack()`'s 32-bit build: the low 36 bits of the stack and PC
 /// addresses, the low 32 of each parameter.
 pub fn mask_frame(frame: MaskFrame) -> MaskFrame {
-    todo!()
+    let MaskFrame { stack, pc, params } = frame;
+    let [param0, param1, param2, param3] = params;
+    MaskFrame {
+        stack: report::mask_address(stack),
+        pc: report::mask_address(pc),
+        params: [
+            report::mask_param(param0),
+            report::mask_param(param1),
+            report::mask_param(param2),
+            report::mask_param(param3),
+        ],
+    }
 }

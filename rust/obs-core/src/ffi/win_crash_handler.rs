@@ -1,16 +1,19 @@
-//! C ABI for `libobs/obs-win-crash-handler-text.c.h`, the text of
+//! C ABI for `libobs/obs-win-crash-handler-text.c.h` and
+//! `libobs/obs-win-crash-handler-rules.c.h`, the text and the decisions of
 //! `obs-win-crash-handler.c.h`'s crash report, declared in
-//! `libobs/obs-win-crash-handler-text.h` without `EXPORT`.
+//! `libobs/obs-win-crash-handler-text.h` and
+//! `libobs/obs-win-crash-handler-rules.h` without `EXPORT`.
 //!
 //! `obs-win-crash-handler.c.h` (still C) keeps `time()`/`localtime()`/
 //! `strftime()`, `OBS_VERSION`, `is_64_bit_windows()`, the `win_version`
 //! fields, the module basename choice, symbol resolution and every
-//! Win32/DbgHelp/toolhelp call, and passes their values here. Each shim
-//! formats into a heap buffer sized to its strings with the safe core, which
-//! allocates nothing, then makes the C's `dstr_catf()` append as one
+//! Win32/DbgHelp/toolhelp call, and passes their values here. The five text
+//! shims format into a heap buffer sized to its strings with the safe core,
+//! which allocates nothing, then make the C's `dstr_catf()` append as one
 //! `dstr_ncat()` of the same bytes (the module-list header as the C's two
 //! `dstr_cat()`s), so the array grows at the original point and to the same
-//! capacity. All five stay hidden (`rust-hidden.d`).
+//! capacity. The three decision shims take and return plain values. All eight
+//! stay hidden (`rust-hidden.d`).
 //!
 //! A NULL `str` does nothing. A NULL string the C's `%s` would print as
 //! `(null)` becomes that text here; a NULL thread name stays empty, as the
@@ -24,6 +27,7 @@ use core::ffi::{c_char, c_int, c_uint};
 use obs_util::ffi::dstr::{dstr, dstr_ncat};
 
 use crate::ffi::module_paths::bytes;
+use crate::win_crash_handler as rules;
 use crate::win_crash_handler::{self as text, Frame, Header, WinVersion};
 
 /// One frame or module line: six 17-byte columns, a `MAX_PATH` module and a
@@ -247,5 +251,72 @@ pub unsafe extern "C" fn obs_win_crash_handler_module_list_header(str: *mut dstr
     unsafe {
         ncat(str, prefix);
         ncat(str, table);
+    }
+}
+
+/// `struct obs_win_crash_handler_frame`, the C's `STACKFRAME64` values.
+#[repr(C)]
+#[allow(non_camel_case_types)]
+pub struct obs_win_crash_handler_frame {
+    pub stack: u64,
+    pub pc: u64,
+    pub params: [u64; 4],
+}
+
+/// `struct obs_win_crash_handler_thread`, its two `bool`s.
+#[repr(C)]
+#[allow(non_camel_case_types)]
+pub struct obs_win_crash_handler_thread {
+    pub traced: bool,
+    pub crashed: bool,
+}
+
+/// `bool obs_win_crash_handler_pass_on(bool debugger, bool inside)`.
+#[unsafe(no_mangle)]
+pub extern "C" fn obs_win_crash_handler_pass_on(debugger: bool, inside: bool) -> bool {
+    rules::pass_on(debugger, inside)
+}
+
+/// `struct obs_win_crash_handler_thread
+/// obs_win_crash_handler_thread_trace(bool first_pass, uint32_t thread_id,
+/// uint32_t owner_process_id, uint32_t current_thread_id, uint32_t
+/// current_process_id)`.
+#[unsafe(no_mangle)]
+pub extern "C" fn obs_win_crash_handler_thread_trace(
+    first_pass: bool,
+    thread_id: u32,
+    owner_process_id: u32,
+    current_thread_id: u32,
+    current_process_id: u32,
+) -> obs_win_crash_handler_thread {
+    let thread = rules::thread_trace(
+        first_pass,
+        thread_id,
+        owner_process_id,
+        current_thread_id,
+        current_process_id,
+    );
+    obs_win_crash_handler_thread {
+        traced: thread.traced,
+        crashed: thread.crashed,
+    }
+}
+
+/// `struct obs_win_crash_handler_frame
+/// obs_win_crash_handler_mask_frame(struct obs_win_crash_handler_frame
+/// frame)`.
+#[unsafe(no_mangle)]
+pub extern "C" fn obs_win_crash_handler_mask_frame(
+    frame: obs_win_crash_handler_frame,
+) -> obs_win_crash_handler_frame {
+    let masked = rules::mask_frame(rules::MaskFrame {
+        stack: frame.stack,
+        pc: frame.pc,
+        params: frame.params,
+    });
+    obs_win_crash_handler_frame {
+        stack: masked.stack,
+        pc: masked.pc,
+        params: masked.params,
     }
 }

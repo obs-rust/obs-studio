@@ -15,7 +15,7 @@
     along with this program.  If not, see <http://www.gnu.org/licenses/>.
 ******************************************************************************/
 
-#include "libobs/build/libobs-windows-crash-handler-rules.pch.h"
+#include "libobs/build/libobs-ported-win-crash-handler-rules.pch.h"
 
 /* The crash handler's decisions, moved from obs-win-crash-handler.c: the
  * filter's gate, the choice of the threads each pass traces, and a 32-bit
