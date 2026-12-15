@@ -244,7 +244,10 @@ fn macos_backend_declares_excludes_media_engine_and_degrades_when_sandboxed() {
     // Tick 1 primes AppUsage baseline, Tick 2 produces per-PID deltas.
     let _ = backend.sample(&RenderAdapter::RegistryId(0x1_0000_0b5b));
     let frame = backend.sample(&RenderAdapter::RegistryId(0x1_0000_0b5b));
-    assert_eq!(frame.capabilities.scope, TelemetryScope::ExcludesMediaEngine);
+    assert_eq!(
+        frame.capabilities.scope,
+        TelemetryScope::ExcludesMediaEngine
+    );
     assert!(frame.capabilities.whole_gpu_utilization);
     assert!(frame.capabilities.per_process_utilization);
     assert!(frame.capabilities.top_external_processes);
@@ -269,7 +272,10 @@ fn macos_backend_declares_excludes_media_engine_and_degrades_when_sandboxed() {
         tick: 0,
     });
     let sframe = sandboxed.sample(&RenderAdapter::RegistryId(0x1_0000_0b5b));
-    assert_eq!(sframe.capabilities.scope, TelemetryScope::ExcludesMediaEngine);
+    assert_eq!(
+        sframe.capabilities.scope,
+        TelemetryScope::ExcludesMediaEngine
+    );
     assert!(sframe.capabilities.whole_gpu_utilization);
     assert!(!sframe.capabilities.per_process_utilization);
     assert!(!sframe.capabilities.top_external_processes);
@@ -284,15 +290,16 @@ fn metal_timer_exports_match_c_abi_and_use_stage_boundary_sampling() {
         .unwrap();
     let unimpl = std::fs::read_to_string(root.join("libobs-metal/metal-unimplemented.swift"))
         .expect("metal-unimplemented.swift");
-    let device =
-        std::fs::read_to_string(root.join("libobs-metal/MetalDevice.swift")).expect("MetalDevice.swift");
+    let device = std::fs::read_to_string(root.join("libobs-metal/MetalDevice.swift"))
+        .expect("MetalDevice.swift");
     // C ABI parity: create returns OpaquePointer?, get_data takes out-pointers.
     assert!(
         unimpl.contains("func device_timer_create(") && unimpl.contains("-> OpaquePointer?"),
         "device_timer_create must return OpaquePointer?"
     );
     assert!(
-        unimpl.contains("func gs_timer_get_data(") && unimpl.contains("UnsafeMutablePointer<UInt64>"),
+        unimpl.contains("func gs_timer_get_data(")
+            && unimpl.contains("UnsafeMutablePointer<UInt64>"),
         "gs_timer_get_data must accept ticks: UnsafeMutablePointer<UInt64>"
     );
     assert!(
@@ -307,7 +314,10 @@ fn metal_timer_exports_match_c_abi_and_use_stage_boundary_sampling() {
         "MetalDevice must use StageBoundary counter sampling and async addCompletedHandler"
     );
     assert!(
-        !device.contains("atDrawBoundary"),
+        device
+            .lines()
+            .filter(|l| !l.trim_start().starts_with("//"))
+            .all(|l| !l.contains("atDrawBoundary")),
         "MetalDevice must never use atDrawBoundary on Apple Silicon TBDR"
     );
 }

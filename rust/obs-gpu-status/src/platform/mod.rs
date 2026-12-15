@@ -49,8 +49,7 @@ pub fn usage_sources() -> Vec<Box<dyn crate::usage::UsageSource>> {
 }
 
 /// Default host [`crate::backend::GpuTelemetryBackend`].
-/// Windows (#6896) and Linux (#6897) use their native multi-GPU backends;
-/// macOS uses the Step 1 wrapper until Step 4 (#6899) lands.
+/// Windows (#6896), Linux (#6897), and macOS (#6899) use their native multi-GPU backends.
 pub fn telemetry_backend() -> Box<dyn crate::backend::GpuTelemetryBackend> {
     host_telemetry_backend()
 }
@@ -313,15 +312,12 @@ cfg_select! {
         mod macos;
 
         fn host_telemetry_backend() -> Box<dyn crate::backend::GpuTelemetryBackend> {
-            Box::new(HostTelemetryBackend {
-                sampler: crate::usage::Sampler::new(usage_sources()),
-            })
+            macos::telemetry_backend()
         }
 
-        /// GPUs on this machine. macOS has no sysfs or DXGI, so only
-        /// `nvidia-smi` is consulted.
+        /// GPUs on this machine: all `IOAccelerator` services (#6899).
         pub fn system_devices() -> Vec<GpuDevice> {
-            crate::query_nvidia_smi()
+            macos::system_devices()
         }
 
         /// The GPU that OBS renders on, by registry ID

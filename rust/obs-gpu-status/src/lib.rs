@@ -334,6 +334,7 @@ fn classify_linux_gpu_role(
                 backend::GpuRole::Unknown
             }
         }
+        Vendor::Apple => backend::GpuRole::Integrated,
     }
 }
 
