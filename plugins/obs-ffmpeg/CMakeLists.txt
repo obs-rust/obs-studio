@@ -43,11 +43,13 @@ target_sources(
     obs-ffmpeg-mux-host.h
     build/obs-ffmpeg.output+.h.c
     build/obs-ffmpeg.source+.h.c
+    build/obs-ffmpeg.url-log+.h.c
     build/obs-ffmpeg.video-encoders+.h.c
     obs-ffmpeg-compat.h
     obs-ffmpeg-formats.h
     obs-ffmpeg-mux.h
     obs-ffmpeg-output.h
+    obs-ffmpeg-url-log.h
 )
 
 # Each host's obs-ffmpeg-net-host.h, included by obs-ffmpeg-url.h (#853).

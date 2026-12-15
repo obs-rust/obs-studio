@@ -554,7 +554,7 @@ pub fn build_ffmpeg(
 ) -> Result<FfmpegArtifacts, String> {
     let root = root.canonicalize().map_err(|e| e.to_string())?;
     let mut library = module(build, &root, core, "obs-ffmpeg")?;
-    for group in ["mux", "output", "source", "video-encoders"] {
+    for group in ["mux", "output", "source", "url-log", "video-encoders"] {
         library
             .sources
             .push(root.join(format!("plugins/obs-ffmpeg/build/obs-ffmpeg.{group}+.h.c")));
