@@ -428,21 +428,25 @@ static bool set_priority(ID3D11Device *device, bool hags_enabled)
 		return false;
 	}
 
-	NTSTATUS status = D3DKMTSetProcessSchedulingPriorityClass(
-		GetCurrentProcess(),
-		hags_enabled ? D3DKMT_SCHEDULINGPRIORITYCLASS_HIGH : D3DKMT_SCHEDULINGPRIORITYCLASS_REALTIME);
+	/* The realtime class needs administrator rights. Without them,
+	 * fall back to the high class, so a game in the foreground does not
+	 * starve rendering and encoding. */
+	const D3DKMT_SCHEDULINGPRIORITYCLASS wanted = hags_enabled ? D3DKMT_SCHEDULINGPRIORITYCLASS_HIGH
+								   : D3DKMT_SCHEDULINGPRIORITYCLASS_REALTIME;
+	D3DKMT_SCHEDULINGPRIORITYCLASS used = wanted;
+	NTSTATUS status = D3DKMTSetProcessSchedulingPriorityClass(GetCurrentProcess(), wanted);
+	if (status != 0 && wanted == D3DKMT_SCHEDULINGPRIORITYCLASS_REALTIME) {
+		used = D3DKMT_SCHEDULINGPRIORITYCLASS_HIGH;
+		status = D3DKMTSetProcessSchedulingPriorityClass(GetCurrentProcess(), used);
+	}
 	if (status != 0) {
-		blog(LOG_DEBUG, "%s: Failed to set process priority class: %d", __FUNCTION__, (int)status);
+		blog(LOG_INFO, "%s: Failed to set process priority class: 0x%08X", __FUNCTION__, (unsigned)status);
 		return false;
 	}
 
 	HRESULT hr = dxgiDevice->SetGPUThreadPriority(GPU_PRIORITY_VAL);
-	if (FAILED(hr)) {
-		blog(LOG_DEBUG, "%s: SetGPUThreadPriority failed", __FUNCTION__);
-		return false;
-	}
-
-	blog(LOG_INFO, "D3D11 GPU priority setup success");
+	blog(LOG_INFO, "D3D11 GPU priority setup success (class %s, thread priority %s)",
+	     used == D3DKMT_SCHEDULINGPRIORITYCLASS_REALTIME ? "realtime" : "high", SUCCEEDED(hr) ? "set" : "not set");
 	return true;
 }
 #endif
