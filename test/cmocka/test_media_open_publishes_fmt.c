@@ -102,14 +102,28 @@ static int open_writer(struct fifo_open *f)
 	}
 }
 
-/* Waits for the media thread to leave the open, then joins it. */
+/* Waits for the media thread to leave the open, then joins it. A media thread
+ * that opened the FIFO only after the writer closed waits in open() for the
+ * next writer, so while it runs, a writer opens and closes again every
+ * POKE_INTERVAL_NS: the media thread's open then returns and it reads EOF.
+ * The test writes nothing, so this cannot give the probe any data. */
+#define POKE_INTERVAL_NS 50000000ULL
+
 static void finish_open(struct fifo_open *f)
 {
 	uint64_t start = os_gettime_ns();
+	uint64_t last_poke = start;
 	while (!os_atomic_load_bool(&f->opener.done)) {
-		if (os_gettime_ns() - start > WAIT_LIMIT_NS)
+		uint64_t now = os_gettime_ns();
+		if (now - start > WAIT_LIMIT_NS)
 			fail_msg("the media thread was still opening the FIFO %d s after the writer closed",
 				 WAIT_LIMIT_S);
+		if (now - last_poke > POKE_INTERVAL_NS) {
+			int fd = open(f->path, O_WRONLY | O_NONBLOCK);
+			if (fd >= 0)
+				close(fd);
+			last_poke = now;
+		}
 		os_sleep_ms(1);
 	}
 	assert_int_equal(pthread_join(f->thread, NULL), 0);
