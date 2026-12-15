@@ -452,7 +452,7 @@ class LanczosSeparableTest(unittest.TestCase):
         self.assertIn("gs_texture_t *lanczos_temp_texture;", internal)
 
         obs_c = (LIB / "obs.c.h").read_text(encoding="utf-8")
-        free_fn = function(obs_c, "static void obs_free_render_textures(")
+        free_fn = function(obs_c, "static void obs_free_render_textures(struct obs_core_video_mix *video)\n{")
         self.assertIn("gs_texture_destroy(video->lanczos_temp_texture);", free_fn)
         self.assertIn("video->lanczos_temp_texture = NULL;", free_fn)
 

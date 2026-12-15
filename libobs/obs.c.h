@@ -216,8 +216,10 @@ static void obs_free_render_textures(struct obs_core_video_mix *video)
 	}
 
 	gs_texture_destroy(video->output_texture);
+	gs_texture_destroy(video->lanczos_temp_texture);
 	video->render_texture = NULL;
 	video->output_texture = NULL;
+	video->lanczos_temp_texture = NULL;
 
 	gs_leave_context();
 }
