@@ -13,6 +13,62 @@ use std::cell::RefCell;
 use std::ffi::{CStr, CString, c_void};
 use std::rc::{Rc, Weak};
 
+#[cfg(debug_assertions)]
+thread_local! {
+    static LINEAR_SCAN_STEPS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    static DESTROY_SHIFTS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    static TEMP_VEC_CLONES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+#[inline]
+fn record_linear_scan_step() {
+    #[cfg(debug_assertions)]
+    LINEAR_SCAN_STEPS.with(|n| n.set(n.get() + 1));
+}
+
+#[inline]
+fn record_destroy_shifts(count: usize) {
+    #[cfg(debug_assertions)]
+    DESTROY_SHIFTS.with(|n| n.set(n.get() + count as u64));
+}
+
+#[inline]
+fn record_temp_vec_clone() {
+    #[cfg(debug_assertions)]
+    TEMP_VEC_CLONES.with(|n| n.set(n.get() + 1));
+}
+
+/// How many linear `items` scan steps this thread executed in debug builds
+/// (`#6576` regression counter; 0 in release builds).
+#[doc(hidden)]
+pub fn linear_scan_steps() -> u64 {
+    #[cfg(debug_assertions)]
+    return LINEAR_SCAN_STEPS.with(std::cell::Cell::get);
+    #[cfg(not(debug_assertions))]
+    0
+}
+
+/// How many elements `destroy` shifted via `remove(0)` on this thread in debug
+/// builds (`#6576` regression counter; 0 in release builds).
+#[doc(hidden)]
+pub fn destroy_shift_count() -> u64 {
+    #[cfg(debug_assertions)]
+    return DESTROY_SHIFTS.with(std::cell::Cell::get);
+    #[cfg(not(debug_assertions))]
+    0
+}
+
+/// How many temporary `Vec` clones `obs-properties` allocated in hot traversals
+/// and group checks on this thread in debug builds (`#6576` regression counter;
+/// 0 in release builds).
+#[doc(hidden)]
+pub fn temp_vec_clone_count() -> u64 {
+    #[cfg(debug_assertions)]
+    return TEMP_VEC_CLONES.with(std::cell::Cell::get);
+    #[cfg(not(debug_assertions))]
+    0
+}
+
 pub type PropsRc = Rc<RefCell<Props>>;
 pub type PropRc = Rc<RefCell<Prop>>;
 
@@ -245,6 +301,7 @@ pub fn destroy(props: &PropsRc, run: &mut dyn FnMut(PendingDestroy)) {
             if p.items.is_empty() {
                 break;
             }
+            record_destroy_shifts(p.items.len() - 1);
             p.items.remove(0)
         };
         destroy_prop(&item, run);
@@ -289,29 +346,37 @@ fn group_contents(props: &PropsRc) -> Vec<PropsRc> {
     if !set.has_groups {
         return Vec::new();
     }
-    set.items
+    let out: Vec<PropsRc> = set
+        .items
         .iter()
-        .filter_map(|p| match &p.borrow().data {
-            Data::Group { content, .. } => Some(content.clone()),
-            _ => None,
+        .filter_map(|p| {
+            record_linear_scan_step();
+            match &p.borrow().data {
+                Data::Group { content, .. } => Some(content.clone()),
+                _ => None,
+            }
         })
-        .collect()
+        .collect();
+    if !out.is_empty() {
+        record_temp_vec_clone();
+    }
+    out
 }
 
 /// `obs_properties_get`: this set first, then every group, recursively.
 pub fn get(props: &PropsRc, name: &CStr) -> Option<PropRc> {
     let set = props.borrow();
-    if let Some(p) = set
-        .items
-        .iter()
-        .find(|p| p.borrow().name.as_c_str() == name)
-    {
+    if let Some(p) = set.items.iter().find(|p| {
+        record_linear_scan_step();
+        p.borrow().name.as_c_str() == name
+    }) {
         return Some(p.clone());
     }
     if !set.has_groups {
         return None;
     }
     for item in &set.items {
+        record_linear_scan_step();
         if let Data::Group { content, .. } = &item.borrow().data
             && let Some(found) = get(content, name)
         {
@@ -340,15 +405,21 @@ pub fn topmost(props: &PropsRc) -> PropsRc {
 /// `contains_prop`.
 fn contains(props: &PropsRc, name: &CStr) -> bool {
     let set = props.borrow();
-    if set.items.iter().any(|p| p.borrow().name.as_c_str() == name) {
+    if set.items.iter().any(|p| {
+        record_linear_scan_step();
+        p.borrow().name.as_c_str() == name
+    }) {
         return true;
     }
     if !set.has_groups {
         return false;
     }
-    set.items.iter().any(|item| match &item.borrow().data {
-        Data::Group { content, .. } => contains(content, name),
-        _ => false,
+    set.items.iter().any(|item| {
+        record_linear_scan_step();
+        match &item.borrow().data {
+            Data::Group { content, .. } => contains(content, name),
+            _ => false,
+        }
     })
 }
 
@@ -366,7 +437,10 @@ pub fn remove_by_name(props: &PropsRc, name: &CStr, run: &mut dyn FnMut(PendingD
         let mut set = props.borrow_mut();
         set.items
             .iter()
-            .position(|p| p.borrow().name.as_c_str() == name)
+            .position(|p| {
+                record_linear_scan_step();
+                p.borrow().name.as_c_str() == name
+            })
             .map(|i| set.items.remove(i))
     };
     if let Some(p) = removed {
@@ -390,6 +464,9 @@ pub fn apply_settings_order(props: &PropsRc) -> Vec<PropRc> {
 
 fn collect_with_callback(props: &PropsRc, out: &mut Vec<PropRc>) {
     let items = props.borrow().items.clone();
+    if !items.is_empty() {
+        record_temp_vec_clone();
+    }
     for p in items {
         if let Data::Group { content, .. } = &p.borrow().data {
             collect_with_callback(content, out);
@@ -525,6 +602,9 @@ pub fn add_group(
         .iter()
         .map(|p| p.borrow().name.clone())
         .collect();
+    if !names.is_empty() {
+        record_temp_vec_clone();
+    }
     for n in &names {
         if has_prop(props, n) {
             on_exists(n);
