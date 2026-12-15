@@ -101,7 +101,7 @@ def main(argv: list[str]) -> int:
     task, aliases = parsed
     # The image only needs cmake, ninja, git and curl: the Tier 2 one has them.
     toolchain = pinned(repo / "rust-toolchain.toml", r'^channel *= *"(.*)"')
-    soldr = pinned(repo / "cmake" / "common" / "soldr.cmake", r"^set\(OBS_SOLDR_VERSION ([0-9.]+)\)$")
+    soldr = pinned(repo / "cmake" / "common" / "soldr.cmake", r"^set\(OBS_SOLDR_VERSION ([0-9.]+(?:\+[0-9A-Za-z.-]+)?)\)$")
     args = task_argv(repo, task, aliases, os.environ.get("OBS_CROSS_CMAKE_ARGS", ""), toolchain, soldr)
     os.execvp("uv", args)
     return 0  # Unreachable: exec replaces this process.

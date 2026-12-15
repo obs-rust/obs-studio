@@ -31,7 +31,7 @@ def probe(directory: Path, soldr: str, *, package: str = PACKAGE,  # noqa: C901
         raise ValueError(f"Use a new directory to preserve evidence: {directory}")
     version = subprocess.run([soldr, "--version"], capture_output=True,
                              text=True, check=True).stdout.strip()
-    expected = re.search(r"set\(OBS_SOLDR_VERSION ([0-9.]+)\)",
+    expected = re.search(r"set\(OBS_SOLDR_VERSION ([0-9.]+(?:\+[0-9A-Za-z.-]+)?)\)",
                          (ROOT / "cmake/common/soldr.cmake").read_text())[1]
     if version != f"soldr {expected}":
         raise ValueError(f"Expected the CI pin soldr {expected}; got {version}")

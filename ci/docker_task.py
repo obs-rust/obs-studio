@@ -270,7 +270,7 @@ def prune_images(image: str, keep: int, apply: bool, in_use: str = "", announce:
 def soldr_pin(cmake: Path, triple: str) -> tuple[str, str]:
     """The soldr version and this triple's SHA256, from cmake/common/soldr.cmake."""
     text = cmake.read_text(encoding="utf-8")
-    version = re.search(r"^set\(OBS_SOLDR_VERSION ([0-9.]+)\)$", text, re.MULTILINE)
+    version = re.search(r"^set\(OBS_SOLDR_VERSION ([0-9.]+(?:\+[0-9A-Za-z.-]+)?)\)$", text, re.MULTILINE)
     sha = re.search(rf"^set\(_obs_soldr_sha256_{re.escape(triple)} ([0-9a-f]+)\)$", text, re.MULTILINE)
     return (version.group(1) if version else ""), (sha.group(1) if sha else "")
 
@@ -282,7 +282,9 @@ def ensure_soldr_tools(image: str) -> str:
     architecture = quiet(["docker", "info", "-f", "{{.Architecture}}"]).strip()
     triple = "aarch64-unknown-linux-gnu" if architecture in ("aarch64", "arm64") else "x86_64-unknown-linux-gnu"
     version, sha = soldr_pin(cmake, triple)
-    volume = f"docker-task-soldr-{version}"
+    file_version = version.replace("+", "-")
+    tag_version = version.replace("+", "%2B")
+    volume = f"docker-task-soldr-{file_version}"
     if not volume_exists(volume):
         subprocess.run(
             ["docker", "volume", "create", "--label", f"{LABEL}.scope=tools", volume],
@@ -292,14 +294,15 @@ def ensure_soldr_tools(image: str) -> str:
     # Indented as the shell had it; the leading spaces are harmless in sh.
     fetch = (
         "\n    [ -x /t/soldr ] && exit 0\n"
-        "    url=https://github.com/zackees/soldr/releases/download/v$0/soldr-v$0-$1.tar.zst\n"
+        "    url=https://github.com/zackees/soldr/releases/download/v$0/soldr-v$3-$1.tar.zst\n"
         '    curl -fsSL "$url" -o /tmp/soldr.tar.zst &&\n'
         '      echo "$2  /tmp/soldr.tar.zst" | sha256sum -c - >/dev/null &&\n'
         "      tar --zstd -xf /tmp/soldr.tar.zst -C /t soldr"
     )
     # The fetch's own output belongs on stderr: only the volume name is stdout.
     fetched = subprocess.run(
-        ["docker", "run", "--rm", "-v", f"{volume}:/t", "--entrypoint", "sh", image, "-c", fetch, version, triple, sha],
+        ["docker", "run", "--rm", "-v", f"{volume}:/t", "--entrypoint", "sh", image, "-c", fetch,
+         tag_version, triple, sha, file_version],
         stdout=sys.stderr,
     )
     if fetched.returncode:

@@ -21,6 +21,7 @@ evidence under PUSH_REQUIRE_ATTESTATION).
 
 from __future__ import annotations
 
+import hashlib
 import os
 import argparse
 import json
@@ -31,6 +32,7 @@ import sys
 from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import urlsplit
+from urllib.request import urlretrieve
 
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT / "ci"))
@@ -44,10 +46,41 @@ REQUIRE = os.environ.get("PUSH_REQUIRE_ATTESTATION") == "1"
 def soldr_pin() -> str:
     """Use the download pin already checked against every setup-soldr input."""
     text = (ROOT / "cmake/common/soldr.cmake").read_text(encoding="utf-8")
-    pin = re.search(r"^set\(OBS_SOLDR_VERSION ([0-9.]+)\)$", text, re.M)
+    pin = re.search(r"^set\(OBS_SOLDR_VERSION ([0-9.]+(?:\+[0-9A-Za-z.-]+)?)\)$", text, re.M)
     if not pin:
         raise OSError("./push: missing CI soldr pin in cmake/common/soldr.cmake")
     return pin.group(1)
+
+
+def _download_patched_soldr(version: str) -> str:
+    """Fetch & SHA256-verify a `+patch` pre-release soldr archive from GitHub."""
+    triple = host_target()
+    text = (ROOT / "cmake/common/soldr.cmake").read_text(encoding="utf-8")
+    sha_match = re.search(rf"^set\(_obs_soldr_sha256_{re.escape(triple)} ([0-9a-f]{{64}})\)$", text, re.M)
+    if not sha_match:
+        raise OSError(f"./push: missing SHA256 for {triple} in cmake/common/soldr.cmake")
+    expected_sha = sha_match.group(1)
+    file_ver = version.replace("+", "-")
+    tag_ver = version.replace("+", "%2B")
+    exe = "soldr.exe" if "windows" in triple else "soldr"
+    cache_root = Path(os.environ.get("XDG_CACHE_HOME") or (Path.home() / ".cache")) / "obs-soldr" / file_ver
+    binary = cache_root / "bin" / exe
+    if binary.is_file():
+        return str(binary)
+    cache_root.mkdir(parents=True, exist_ok=True)
+    archive = cache_root / f"soldr-v{file_ver}-{triple}.tar.zst"
+    url = f"https://github.com/zackees/soldr/releases/download/v{tag_ver}/{archive.name}"
+    part = cache_root / f"{archive.name}.part"
+    urlretrieve(url, part)
+    digest = hashlib.sha256(part.read_bytes()).hexdigest()
+    if digest != expected_sha:
+        part.unlink(missing_ok=True)
+        raise OSError(f"./push: SHA256 mismatch for {url}: got {digest}, expected {expected_sha}")
+    part.replace(archive)
+    bin_dir = cache_root / "bin"
+    bin_dir.mkdir(parents=True, exist_ok=True)
+    run(["tar", "--zstd", "-xf", str(archive), "-C", str(bin_dir)], capture=True)
+    return str(binary)
 
 
 @contextmanager
@@ -65,12 +98,15 @@ def soldr_environment(uv: str):
                 os.environ.pop(key)
         executable = os.environ.get("PUSH_SOLDR")
         if not executable:
-            # uv supplies the wheel's scripts directory to this child. Resolve
-            # its executable once so nested uv/prooft commands inherit it too.
-            executable = run([
-                uv, "run", "--no-project", "--no-build", "--with", f"soldr=={version}",
-                "python", "-c", "import shutil; print(shutil.which('soldr') or '')",
-            ], capture=True).stdout.strip()
+            if "+" in version:
+                executable = _download_patched_soldr(version)
+            else:
+                # uv supplies the wheel's scripts directory to this child. Resolve
+                # its executable once so nested uv/prooft commands inherit it too.
+                executable = run([
+                    uv, "run", "--no-project", "--no-build", "--with", f"soldr=={version}",
+                    "python", "-c", "import shutil; print(shutil.which('soldr') or '')",
+                ], capture=True).stdout.strip()
         path = Path(executable).absolute() if executable else None
         if path is None or path.name not in {"soldr", "soldr.exe"}:
             raise OSError(f"./push: soldr {version} requires an executable named soldr (or soldr.exe)")

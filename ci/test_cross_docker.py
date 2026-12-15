@@ -71,7 +71,7 @@ class CrossDockerTest(unittest.TestCase):
         toolchain = self.environment(argv, "RUST_TOOLCHAIN")
         soldr = self.environment(argv, "SOLDR_VERSION")
         self.assertRegex(toolchain, r"^\d+\.\d+\.\d+$")
-        self.assertRegex(soldr, r"^\d+\.\d+\.\d+$")
+        self.assertRegex(soldr, r"^\d+\.\d+\.\d+(?:\+[0-9A-Za-z.-]+)?$")
 
     def environment(self, argv: list[str], name: str) -> str:
         value = next(value for value in argv if value.startswith(name + "="))

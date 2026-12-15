@@ -27,10 +27,17 @@ HOSTS = {
 }
 
 
+VERSION_PATTERN = r"[0-9.]+(?:\+[0-9A-Za-z.-]+)?"
+
+
 def cmake_pin() -> str:
-    m = re.search(r"^set\(OBS_SOLDR_VERSION ([0-9.]+)\)$", SOLDR_CMAKE.read_text(), re.M)
+    m = re.search(rf"^set\(OBS_SOLDR_VERSION ({VERSION_PATTERN})\)$", SOLDR_CMAKE.read_text(), re.M)
     assert m, "OBS_SOLDR_VERSION not found"
     return m.group(1)
+
+
+def version_core_tuple(version: str) -> tuple[int, ...]:
+    return tuple(map(int, version.split("+", 1)[0].split(".")))
 
 
 def workflow_pins() -> dict[str, set[str]]:
@@ -48,7 +55,7 @@ def workflow_pins() -> dict[str, set[str]]:
             for follow in lines[i + 1 :]:
                 if follow.strip() and len(follow) - len(follow.lstrip()) < indent:
                     break
-                m = re.match(r"\s+version:\s*['\"]?([0-9.]+)", follow)
+                m = re.match(rf"\s+version:\s*['\"]?({VERSION_PATTERN})", follow)
                 if m:
                     version = m.group(1)
             pins.setdefault(wf.name, set()).add(version)
@@ -56,15 +63,21 @@ def workflow_pins() -> dict[str, set[str]]:
 
 
 class SoldrPinTest(unittest.TestCase):
+    def test_forge_and_dylint_6_6_0_soldr_is_pinned(self):
+        self.assertGreaterEqual(
+            version_core_tuple(cmake_pin()), (0, 9, 68),
+            "Meta #6876 / #6882 requires soldr >= 0.9.68 (Forge v0.2.0, Dylint 6.6.0, MemDecoder fix)",
+        )
+
     def test_linux_hosted_darwin_toolchain_is_available(self):
         self.assertGreaterEqual(
-            tuple(map(int, cmake_pin().split("."))), (0, 9, 54),
+            version_core_tuple(cmake_pin()), (0, 9, 54),
             "macOS run-only preparation requires soldr toolchain darwin (soldr#4168)",
         )
 
     def test_source_mtimes_keep_nanosecond_precision(self):
         self.assertGreaterEqual(
-            tuple(map(int, cmake_pin().split("."))), (0, 9, 38),
+            version_core_tuple(cmake_pin()), (0, 9, 38),
             "Older Soldr source manifests truncate mtimes to milliseconds (#1359)",
         )
 
