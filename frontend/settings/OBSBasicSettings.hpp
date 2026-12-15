@@ -18,6 +18,7 @@
 
 #pragma once
 
+#include "SettingsTabState.hpp"
 #include "ui_OBSBasicSettings.h"
 
 #include <utility/FFmpegShared.hpp>
@@ -76,6 +77,8 @@ private:
 	int channelIndex = 0;
 	bool llBufferingEnabled = false;
 	bool hotkeysLoaded = false;
+	bool hotkeysLoadQueued = false;
+	SettingsTabPolicy::TabInitState tabInitState;
 	QPointer<OBSHotkeyBackgroundBanner> hotkeyBackgroundBanner;
 
 	int lastSimpleRecQualityIdx = 0;
@@ -200,6 +203,19 @@ private:
 	void LoadAdvancedSettings();
 	void LoadSettings(bool changedOnly);
 
+	void EnsurePageInitialized(int page);
+	void InitOutputPage();
+	void InitAudioPage();
+	void InitVideoPage();
+	void InitAdvancedPage();
+	void PopulateAdvOutputRescaleLists(uint32_t out_cx, uint32_t out_cy);
+	QString CurrentProtocol() const;
+	bool CurrentIsCustomService() const;
+	QString CurrentServiceName() const;
+	bool CurrentIgnoreRecommended() const;
+	bool CurrentIsSimpleOutputMode() const;
+	QString CurrentSpeakerLayout() const;
+
 	OBSPropertiesView *CreateEncoderPropertyView(const char *encoder, const char *path, bool changed = false);
 
 	/* general */
@@ -218,8 +234,8 @@ private:
 	QString lastService;
 	QString protocol;
 	QString lastCustomServer;
-	int prevLangIndex;
-	bool prevBrowserAccel;
+	int prevLangIndex = 0;
+	bool prevBrowserAccel = false;
 
 	void ServiceChanged(bool resetFields = false);
 	QString FindProtocol();
@@ -460,6 +476,8 @@ protected:
 public:
 	OBSBasicSettings(QWidget *parent);
 	~OBSBasicSettings();
+
+	void SetPage(int page);
 
 	inline const QIcon &GetHotkeyConflictIcon() const { return hotkeyConflictIcon; }
 };
