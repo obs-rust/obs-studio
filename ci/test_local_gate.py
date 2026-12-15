@@ -22,8 +22,9 @@ _SPEC.loader.exec_module(local_gate)
 
 
 class SoldrCacheTest(unittest.TestCase):
-    """soldr's zccache can replay stale rustc output (obs-rust/obs-studio#134),
-    so every cargo command the gate attests must bypass the rustc wrapper."""
+    """soldr 0.9.65+ includes the zccache#1935 freshness fix (forge-ci/soldr#4046),
+    so the local gate keeps soldr's managed zccache rustc wrapper enabled by
+    default (#3437) while allowing explicit opt-out via OBS_GATE_ZCCACHE=0."""
 
     def cargo_calls(self, lane, env=None):
         calls = []
@@ -48,25 +49,26 @@ class SoldrCacheTest(unittest.TestCase):
             # The caller's own setting must not leak into the check.
             if "SOLDR_RUSTC_WRAPPER" not in (env or {}):
                 os.environ.pop("SOLDR_RUSTC_WRAPPER", None)
+            if "OBS_GATE_ZCCACHE" not in (env or {}):
+                os.environ.pop("OBS_GATE_ZCCACHE", None)
             lane(False)
             if lane is local_gate.lane_lint:
                 inventory.assert_called_once_with()
         return [(cmd, e) for cmd, e in calls if cmd[:2] == ["soldr", "cargo"]]
 
-    def test_lanes_disable_rustc_wrapper(self):
+    def test_lanes_use_soldr_rustc_wrapper_by_default(self):
         for lane in (local_gate.lane_lint, local_gate.lane_rust_test):
             calls = self.cargo_calls(lane)
             self.assertTrue(calls, f"{lane.__name__} runs no soldr cargo command")
             for cmd, env in calls:
                 with self.subTest(lane=lane.__name__, cmd=" ".join(cmd)):
                     self.assertIsNotNone(env, "cargo runs with the caller's environment")
-                    self.assertEqual(env.get("SOLDR_RUSTC_WRAPPER"), "none")
+                    self.assertNotEqual(env.get("SOLDR_RUSTC_WRAPPER"), "none")
 
-    def test_opt_in_keeps_wrapper(self):
-        # OBS_GATE_ZCCACHE=1 restores the cached build for local iteration;
-        # the caller's SOLDR_RUSTC_WRAPPER is then left alone.
-        for cmd, env in self.cargo_calls(local_gate.lane_rust_test, {"OBS_GATE_ZCCACHE": "1"}):
-            self.assertNotEqual((env or {}).get("SOLDR_RUSTC_WRAPPER"), "none", " ".join(cmd))
+    def test_opt_out_disables_rustc_wrapper(self):
+        # OBS_GATE_ZCCACHE=0 restores the uncached bypass as an opt-out.
+        for cmd, env in self.cargo_calls(local_gate.lane_rust_test, {"OBS_GATE_ZCCACHE": "0"}):
+            self.assertEqual((env or {}).get("SOLDR_RUSTC_WRAPPER"), "none", " ".join(cmd))
 
     def test_soldr_env_leaves_soldr_jobs_to_soldr(self):
         # soldr 0.9.65+ throttles compile concurrency automatically from cgroup

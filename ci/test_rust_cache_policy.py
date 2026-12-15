@@ -1,4 +1,5 @@
-"""Every remote Rust consumer retains the stale-source safeguard (#1286)."""
+"""Every remote Rust consumer uses soldr's managed rustc wrapper (#3437, #6876)
+while keeping Actions build-cache archive transfer off for the 10 GB ci.toml budget."""
 
 import re
 import unittest
@@ -9,7 +10,7 @@ WORKFLOWS = ("build-project.yaml", "release-rust.yaml")
 
 
 class RustCachePolicyTest(unittest.TestCase):
-    def test_bypassed_compiler_store_is_not_transferred(self):
+    def test_actions_build_cache_transfer_stays_off_for_budget(self):
         found = cook_free = 0
         for name in WORKFLOWS:
             text = (ROOT / ".github/workflows" / name).read_text()
@@ -19,7 +20,7 @@ class RustCachePolicyTest(unittest.TestCase):
                 found += 1
                 with self.subTest(workflow=name, callsite=found):
                     self.assertRegex(step, r"(?m)^          build-cache: false$",
-                                     "Do not transfer an embedded store while its Rust consumer is bypassed")
+                                     "Keep Actions build-cache archive transfer off (ci.toml 10 GB budget)")
                     self.assertNotRegex(step, r"(?m)^          cache: false$",
                                         "Preserve the other cache layers")
                     if any(issue in step for issue in ("(#3027)", "(#3034)", "(#3767)", "(#5224)", "(#5844)")):
@@ -33,20 +34,14 @@ class RustCachePolicyTest(unittest.TestCase):
         self.assertEqual(found, 17, "Audit new setup-soldr consumers explicitly")
         self.assertEqual(cook_free, 7, "Audit each consumer that skips cook explicitly")
 
-    def test_all_consumers_inherit_the_rust_wrapper_bypass(self):
+    def test_workflows_do_not_bypass_soldr_rustc_wrapper(self):
         for name in WORKFLOWS:
             with self.subTest(workflow=name):
                 text = (ROOT / ".github/workflows" / name).read_text()
-                # Workflow-level env reaches setup/cook and every native matrix
-                # consumer, including the Linux job-container build.
-                env = re.search(r"^env:\n((?:[ \t].*\n|\n)+)", text, re.M)
-                self.assertIsNotNone(env, "Rust consumers need a shared safeguard")
-                self.assertRegex(env[1], r"(?m)^  SOLDR_RUSTC_WRAPPER: none$")
                 overrides = re.findall(r"(?m)^\s+SOLDR_RUSTC_WRAPPER:\s*(\S+)", text)
-                self.assertTrue(overrides)
-                self.assertEqual(set(overrides), {"none"}, "Do not re-enable an unsafe wrapper in a child job")
+                self.assertEqual(overrides, [], "Leave soldr's managed zccache rustc wrapper enabled (#3437)")
 
-    def test_rust_bypass_does_not_disable_native_compiler_caches(self):
+    def test_native_compiler_caches_stay_enabled(self):
         for name in WORKFLOWS:
             with self.subTest(workflow=name):
                 text = (ROOT / ".github/workflows" / name).read_text()
