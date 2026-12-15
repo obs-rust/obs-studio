@@ -123,22 +123,23 @@ struct obs_source *obs_context_lookup_uuid_next(const struct obs_source *source)
 	return (struct obs_source *)source->context.hh_uuid.next;
 }
 
-void obs_context_lookup_addref_safe(uint32_t kind, struct obs_context_data *context);
-void obs_context_lookup_addref_safe(uint32_t kind, struct obs_context_data *context)
+/* One more strong reference on a matched context, or NULL for one that is
+ * being destroyed (its last reference is already gone), which the lookup then
+ * returns (#6486). */
+struct obs_context_data *obs_context_lookup_addref_safe(uint32_t kind, struct obs_context_data *context);
+struct obs_context_data *obs_context_lookup_addref_safe(uint32_t kind, struct obs_context_data *context)
 {
 	switch (kind) {
 	case 1:
 	case 4:
-		(void)obs_canvas_get_ref((obs_canvas_t *)context);
-		break;
+		return (struct obs_context_data *)obs_canvas_get_ref((obs_canvas_t *)context);
 	default:
-		(void)obs_source_get_ref((obs_source_t *)context);
-		break;
+		return (struct obs_context_data *)obs_source_get_ref((obs_source_t *)context);
 	}
 }
 
-/* The transition walk assigns the result back, where the name and UUID
- * lookups discard it: a matched source that is going away yields NULL. */
+/* The transition walk's reference: like the name and UUID lookups, it returns
+ * the answer, so a matched source that is going away yields NULL. */
 struct obs_source *obs_context_lookup_source_addref_safe(struct obs_source *source);
 struct obs_source *obs_context_lookup_source_addref_safe(struct obs_source *source)
 {

@@ -147,9 +147,10 @@ fn original_c_is_the_characterized_lookup() {
     assert_eq!(tag, 1 + 2 * LIST as u32 + 1);
     assert_eq!(trace, "L2g2b+U2");
 
-    // Dying entry (refs == 0): addref returns NULL ('-'), original still returns entry!
+    // Dying entry (refs == 0): addref returns NULL ('-'), and so does the
+    // lookup (#6486): the entry is not handed out without a reference.
     let (tag, trace) = original(&["dying"], &[0], &[0], 0, false, Some("dying"));
-    assert_eq!(tag, 1);
+    assert_eq!(tag, 0);
     assert_eq!(trace, "L0g0a-U0");
 
     // Hash-table lookup matches by name.
@@ -271,16 +272,16 @@ unsafe extern "C" fn mutant_skip_addref(name: *const c_char) -> *mut c_void {
 unsafe extern "C" fn mutant_no_lock(name: *const c_char) -> *mut c_void {
     unsafe extern "C" {
         fn obs_registry_by_name_first(kind: u32) -> *mut c_void;
-        fn obs_registry_by_name_addref_safe(kind: u32, context: *mut c_void);
+        fn obs_registry_by_name_addref_safe(kind: u32, context: *mut c_void) -> *mut c_void;
     }
     let _ = name;
     // SAFETY: test-only mutant intentionally omitting lock/unlock.
     unsafe {
         let head = obs_registry_by_name_first(0);
-        if !head.is_null() {
-            obs_registry_by_name_addref_safe(0, head);
+        if head.is_null() {
+            return head;
         }
-        head
+        obs_registry_by_name_addref_safe(0, head)
     }
 }
 
@@ -291,7 +292,7 @@ unsafe extern "C" fn mutant_include_private(name: *const c_char) -> *mut c_void 
         fn obs_registry_by_name_first(kind: u32) -> *mut c_void;
         fn obs_registry_by_name_name(context: *const c_void) -> *const c_char;
         fn obs_registry_by_name_next(context: *const c_void) -> *mut c_void;
-        fn obs_registry_by_name_addref_safe(kind: u32, context: *mut c_void);
+        fn obs_registry_by_name_addref_safe(kind: u32, context: *mut c_void) -> *mut c_void;
     }
     // SAFETY: test-only mutant ignoring the private flag.
     unsafe {
@@ -300,7 +301,7 @@ unsafe extern "C" fn mutant_include_private(name: *const c_char) -> *mut c_void 
         let target = CStr::from_ptr(name);
         while !cur.is_null() {
             if CStr::from_ptr(obs_registry_by_name_name(cur)) == target {
-                obs_registry_by_name_addref_safe(2, cur);
+                cur = obs_registry_by_name_addref_safe(2, cur);
                 break;
             }
             cur = obs_registry_by_name_next(cur);
@@ -318,7 +319,7 @@ unsafe extern "C" fn mutant_case_insensitive(name: *const c_char) -> *mut c_void
         fn obs_registry_by_name_is_private(context: *const c_void) -> bool;
         fn obs_registry_by_name_name(context: *const c_void) -> *const c_char;
         fn obs_registry_by_name_next(context: *const c_void) -> *mut c_void;
-        fn obs_registry_by_name_addref_safe(kind: u32, context: *mut c_void);
+        fn obs_registry_by_name_addref_safe(kind: u32, context: *mut c_void) -> *mut c_void;
     }
     // SAFETY: test-only mutant matching ASCII case-insensitively.
     unsafe {
@@ -331,7 +332,7 @@ unsafe extern "C" fn mutant_case_insensitive(name: *const c_char) -> *mut c_void
                     .to_bytes()
                     .eq_ignore_ascii_case(target)
             {
-                obs_registry_by_name_addref_safe(0, cur);
+                cur = obs_registry_by_name_addref_safe(0, cur);
                 break;
             }
             cur = obs_registry_by_name_next(cur);
@@ -349,7 +350,7 @@ unsafe extern "C" fn mutant_pick_oldest(name: *const c_char) -> *mut c_void {
         fn obs_registry_by_name_is_private(context: *const c_void) -> bool;
         fn obs_registry_by_name_name(context: *const c_void) -> *const c_char;
         fn obs_registry_by_name_next(context: *const c_void) -> *mut c_void;
-        fn obs_registry_by_name_addref_safe(kind: u32, context: *mut c_void);
+        fn obs_registry_by_name_addref_safe(kind: u32, context: *mut c_void) -> *mut c_void;
     }
     // SAFETY: test-only mutant returning the last matching entry instead of first.
     unsafe {
@@ -366,7 +367,7 @@ unsafe extern "C" fn mutant_pick_oldest(name: *const c_char) -> *mut c_void {
             cur = obs_registry_by_name_next(cur);
         }
         if !found.is_null() {
-            obs_registry_by_name_addref_safe(0, found);
+            found = obs_registry_by_name_addref_safe(0, found);
         }
         obs_registry_by_name_unlock(0);
         found

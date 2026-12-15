@@ -9,9 +9,10 @@
 //! `next`, skipping private entries (`entry->private`) and stopping at the
 //! first public entry whose `name` matches byte-for-byte (`strcmp`). When a
 //! match is found, the kind's `obs_*_get_ref` (`obs_*_addref_safe_`) is called
-//! under the lock (its return value is discarded, matching C
-//! `get_context_by_name()`). Last, the mutex is unlocked and the matched
-//! handle (or `None`) is returned.
+//! under the lock. Last, the mutex is unlocked and its answer is returned: the
+//! matched handle with one more reference, or `None` for a miss and for an
+//! entry still listed after its last reference is gone, whose destroy is
+//! running. That entry used to be handed out without a reference (#6486).
 
 #![deny(
     clippy::arithmetic_side_effects,
@@ -61,8 +62,9 @@ pub trait NameRegistry {
     fn next(&mut self, entry: Self::Entry) -> Option<Self::Entry>;
 
     /// Acquires a reference on `entry` via the kind's `obs_*_get_ref`, under
-    /// the lock.
-    fn addref_safe(&mut self, entry: Self::Entry);
+    /// the lock: `entry` itself, or `None` when its last reference is already
+    /// gone.
+    fn addref_safe(&mut self, entry: Self::Entry) -> Option<Self::Entry>;
 }
 
 /// Looks up a public entry by exact case-sensitive `name` under the registry's
@@ -93,10 +95,8 @@ pub fn get_context_by_name<R: NameRegistry>(
         }
     };
 
-    if let Some(entry) = found {
-        registry.addref_safe(entry);
-    }
+    let referenced = found.and_then(|entry| registry.addref_safe(entry));
 
     registry.unlock();
-    found
+    referenced
 }

@@ -185,12 +185,15 @@ impl UuidTable for Table {
         })
     }
 
-    fn addref_safe(&mut self, context: usize) {
+    fn addref_safe(&mut self, context: usize) -> Option<usize> {
         self.holding("addref_safe");
         let id = self.id;
         self.record(Event::Addref(id, context));
         if self.entries[context].live() {
             self.entries[context].refs += 1;
+            Some(context)
+        } else {
+            None
         }
     }
 }
@@ -250,12 +253,15 @@ impl NameRegistry for Table {
         self.following(entry)
     }
 
-    fn addref_safe(&mut self, entry: usize) {
+    fn addref_safe(&mut self, entry: usize) -> Option<usize> {
         self.holding("addref_safe");
         let id = self.id;
         self.record(Event::Addref(id, entry));
         if self.entries[entry].live() {
             self.entries[entry].refs += 1;
+            Some(entry)
+        } else {
+            None
         }
     }
 }
@@ -770,6 +776,102 @@ fn transition_lookup_walks_the_uuid_chain_and_takes_one_reference() {
         ],
         "a source of another type is skipped without comparing its name"
     );
+}
+
+/// #6486: a context still in the UUID table after its last reference is gone
+/// (its destroy is running) refuses the addref, and the lookup reads it as not
+/// found instead of handing it out without a reference.
+#[test]
+fn uuid_lookups_return_null_for_a_dying_context() {
+    let mut fixture = Fixture::new();
+    let source = fixture.table(SOURCES).add(Some(UUID), Some("source"));
+    fixture.table(SOURCES).kill(source);
+
+    let key = text(UUID);
+    assert_eq!(source_by_uuid(fixture.table(SOURCES), Some(&key)), None);
+    assert_eq!(fixture.table(SOURCES).refs(source), 0);
+    fixture.assert_unlocked();
+    assert_eq!(
+        fixture.events(),
+        vec![
+            Event::Lock(SOURCES),
+            Event::FindUuid(SOURCES, UUID.as_bytes().to_vec()),
+            Event::Addref(SOURCES, source),
+            Event::Unlock(SOURCES),
+        ],
+        "the addref was attempted and its NULL is the result"
+    );
+
+    fixture.clear_events();
+    let canvas = fixture.table(CANVASES).add(Some(UUID), Some("canvas"));
+    fixture.table(CANVASES).kill(canvas);
+    assert_eq!(canvas_by_uuid(fixture.table(CANVASES), Some(&key)), None);
+    fixture.assert_unlocked();
+}
+
+/// #6486: a dying public source is not found, so the lookup goes on to the
+/// main canvas's list as it does for any public miss.
+#[test]
+fn source_by_name_reads_a_dying_public_source_as_a_miss() {
+    let mut fixture = Fixture::new();
+    let source = fixture.table(PUBLIC_SOURCES).add(Some(UUID), Some("input"));
+    fixture.table(PUBLIC_SOURCES).kill(source);
+
+    let name = text("input");
+    assert_eq!(
+        source_by_name(
+            &mut fixture.public_sources,
+            &mut fixture.main_canvas_sources,
+            Some(&name)
+        ),
+        None,
+        "the dying source was handed out without a reference"
+    );
+    fixture.assert_unlocked();
+    assert_eq!(
+        fixture.events(),
+        vec![
+            Event::Lock(PUBLIC_SOURCES),
+            Event::First(PUBLIC_SOURCES),
+            Event::HasHashTable(PUBLIC_SOURCES),
+            Event::IsPrivate(PUBLIC_SOURCES, source),
+            Event::Name(PUBLIC_SOURCES, source),
+            Event::Addref(PUBLIC_SOURCES, source),
+            Event::Unlock(PUBLIC_SOURCES),
+            Event::Lock(MAIN_CANVAS_SOURCES),
+            Event::First(MAIN_CANVAS_SOURCES),
+            Event::Unlock(MAIN_CANVAS_SOURCES),
+        ]
+    );
+}
+
+/// #6486: the named-canvas and canvas-source lookups read a dying context as
+/// not found too, on the hash path as on the walk.
+#[test]
+fn canvas_name_lookups_return_null_for_a_dying_context() {
+    let mut fixture = Fixture::new();
+    let canvas = fixture
+        .table(NAMED_CANVASES)
+        .add(Some(UUID), Some("second"));
+    fixture.table(NAMED_CANVASES).set_hash();
+    fixture.table(NAMED_CANVASES).kill(canvas);
+    let scene = fixture.table(CANVAS_SOURCES).add(Some(UUID), Some("scene"));
+    fixture.table(CANVAS_SOURCES).kill(scene);
+
+    let canvas_name = text("second");
+    let scene_name = text("scene");
+    assert_eq!(
+        canvas_by_name(fixture.table(NAMED_CANVASES), Some(&canvas_name)),
+        None
+    );
+    fixture.assert_unlocked();
+    assert_eq!(
+        canvas_source_by_name(fixture.table(CANVAS_SOURCES), Some(&scene_name)),
+        None
+    );
+    fixture.assert_unlocked();
+    assert_eq!(fixture.table(NAMED_CANVASES).refs(canvas), 0);
+    assert_eq!(fixture.table(CANVAS_SOURCES).refs(scene), 0);
 }
 
 #[test]

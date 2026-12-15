@@ -6,7 +6,9 @@
  * obs_get_transition_by_name(), moved out of obs.c.h byte for byte. They were
  * the context getters at the top of that file's task section; get_context_by_name()
  * stays in obs-context-name-lookup.h and the core's tables, locks and reference
- * helpers stay where they are. Every one of the seven is declared in obs.h. */
+ * helpers stay where they are. Every one of the seven is declared in obs.h.
+ * Since the move, get_context_by_uuid() returns the addref's answer, so a
+ * context being destroyed reads as not found (#6486). */
 
 static void *get_context_by_uuid(void *ptable, const char *uuid, pthread_mutex_t *mutex, void *(*addref)(void *))
 {
@@ -23,8 +25,10 @@ static void *get_context_by_uuid(void *ptable, const char *uuid, pthread_mutex_t
 	pthread_mutex_lock(mutex);
 
 	HASH_FIND_UUID(*ht, uuid, context);
+	/* A context being destroyed is still in the table at refcount 0: the
+	 * addref refuses it and the lookup reads it as not found (#6486). */
 	if (context)
-		addref(context);
+		context = (struct obs_context_data *)addref(context);
 
 	pthread_mutex_unlock(mutex);
 	return context;

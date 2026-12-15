@@ -25,7 +25,7 @@ unsafe extern "C" {
     fn obs_registry_by_name_is_private(context: *const Context) -> bool;
     fn obs_registry_by_name_name(context: *const Context) -> *const c_char;
     fn obs_registry_by_name_next(context: *const Context) -> *mut Context;
-    fn obs_registry_by_name_addref_safe(kind: u32, context: *mut Context);
+    fn obs_registry_by_name_addref_safe(kind: u32, context: *mut Context) -> *mut Context;
 }
 
 struct Kind {
@@ -83,10 +83,10 @@ impl crate::registry_by_name::NameRegistry for Kind {
         NonNull::new(unsafe { obs_registry_by_name_next(entry.as_ptr()) })
     }
 
-    fn addref_safe(&mut self, entry: NonNull<Context>) {
+    fn addref_safe(&mut self, entry: NonNull<Context>) -> Option<NonNull<Context>> {
         // SAFETY: `entry` is a matched context of this kind under its list
-        // mutex.
-        unsafe { obs_registry_by_name_addref_safe(self.kind, entry.as_ptr()) }
+        // mutex; the adapter answers it or NULL for one being destroyed.
+        NonNull::new(unsafe { obs_registry_by_name_addref_safe(self.kind, entry.as_ptr()) })
     }
 }
 

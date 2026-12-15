@@ -22,8 +22,11 @@ static inline void *get_context_by_name(void *vfirst, const char *name, pthread_
 		}
 	}
 
+	/* A context still listed after its last reference is gone is being
+	 * destroyed: addref() refuses it, and the lookup reads it as not found
+	 * rather than hand it out without a reference (#6486). */
 	if (context)
-		addref(context);
+		context = (struct obs_context_data *)addref(context);
 
 	pthread_mutex_unlock(mutex);
 	return context;

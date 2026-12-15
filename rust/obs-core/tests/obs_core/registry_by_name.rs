@@ -172,12 +172,15 @@ impl NameRegistry for FakeRegistry {
         self.entries[entry].next
     }
 
-    fn addref_safe(&mut self, entry: usize) {
+    fn addref_safe(&mut self, entry: usize) -> Option<usize> {
         assert!(self.locked, "addref_safe() called outside lock");
         self.events.push(Event::AddrefSafe(entry));
         let slot = &mut self.entries[entry];
         if slot.alive && slot.refs > 0 {
             slot.refs += 1;
+            Some(entry)
+        } else {
+            None
         }
     }
 }
@@ -398,15 +401,21 @@ fn null_query_and_null_entry_name_are_safe() {
     );
 }
 
+/// #6486: an entry still listed after its last reference is gone (its destroy
+/// is running) refuses the addref, and the lookup reads it as not found
+/// instead of handing it out without a reference.
 #[test]
-fn dying_entry_calls_addref_and_returns_handle_like_c() {
+fn a_dying_entry_reads_as_not_found() {
     let mut reg = FakeRegistry::new();
     let dying = reg.insert(Some("dying"), false);
     // Simulate a context still linked while its strong count already expired.
     reg.entries[dying].refs = 0;
 
     let found = reg.lookup(Some(c"dying"));
-    assert_eq!(found, Some(dying));
+    assert_eq!(
+        found, None,
+        "the dying entry was handed out without a reference"
+    );
     assert_eq!(reg.entries[dying].refs, 0);
     assert_eq!(
         reg.events,

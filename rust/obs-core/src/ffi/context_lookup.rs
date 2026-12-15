@@ -35,7 +35,7 @@ unsafe extern "C" {
     fn obs_context_lookup_next(context: *const Context) -> *mut Context;
     fn obs_context_lookup_is_transition(source: *const Context) -> bool;
     fn obs_context_lookup_uuid_next(source: *const Context) -> *mut Context;
-    fn obs_context_lookup_addref_safe(kind: u32, context: *mut Context);
+    fn obs_context_lookup_addref_safe(kind: u32, context: *mut Context) -> *mut Context;
     fn obs_context_lookup_source_addref_safe(source: *mut Context) -> *mut Context;
 }
 
@@ -98,10 +98,10 @@ impl crate::context_lookup::UuidTable for Kind {
         })
     }
 
-    fn addref_safe(&mut self, context: NonNull<Context>) {
+    fn addref_safe(&mut self, context: NonNull<Context>) -> Option<NonNull<Context>> {
         // SAFETY: `context` is a matched context of this table under its
-        // mutex.
-        unsafe { obs_context_lookup_addref_safe(self.kind, context.as_ptr()) }
+        // mutex; the adapter answers it or NULL for one being destroyed.
+        NonNull::new(unsafe { obs_context_lookup_addref_safe(self.kind, context.as_ptr()) })
     }
 }
 
@@ -148,9 +148,10 @@ impl crate::registry_by_name::NameRegistry for Kind {
         NonNull::new(unsafe { obs_context_lookup_next(entry.as_ptr()) })
     }
 
-    fn addref_safe(&mut self, entry: NonNull<Context>) {
-        // SAFETY: `entry` is a matched context of this table under its mutex.
-        unsafe { obs_context_lookup_addref_safe(self.kind, entry.as_ptr()) }
+    fn addref_safe(&mut self, entry: NonNull<Context>) -> Option<NonNull<Context>> {
+        // SAFETY: `entry` is a matched context of this table under its mutex;
+        // the adapter answers it or NULL for one being destroyed.
+        NonNull::new(unsafe { obs_context_lookup_addref_safe(self.kind, entry.as_ptr()) })
     }
 }
 

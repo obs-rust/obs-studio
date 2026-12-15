@@ -200,11 +200,17 @@ fn original_c_is_the_characterized_lookup() {
         );
     }
 
-    // A transition whose last reference is going away still matches, and the
-    // UUID path returns it like the C discards the addref answer.
+    // A transition whose last reference is going away still matches, but the
+    // addref refuses it and the UUID path returns that NULL (#6486), where it
+    // used to hand the dying source out without a reference.
     assert_eq!(
         original(SOURCE_UUID, 0, false, false, Some(SOURCES[4])),
-        (5, "L0gse-U0".to_owned())
+        (0, "L0gse-U0".to_owned())
+    );
+    assert_eq!(
+        probe(SOURCE_UUID, 0, false, false, Some(SOURCES[4])),
+        0,
+        "the Rust UUID lookup of a dying source diverged from the C"
     );
 
     // The transition walk assigns the addref result back, so a dying match is
@@ -409,11 +415,11 @@ unsafe extern "C" fn mutant_no_lock(
     }
     // SAFETY: the fixture is armed and the adapters take the same pointers.
     let found = unsafe { obs_context_lookup_find_uuid(0, query) };
-    if !found.is_null() {
-        // SAFETY: a listed context of the source table.
-        unsafe { obs_context_lookup_addref_safe(0, found) };
+    if found.is_null() {
+        return found;
     }
-    found
+    // SAFETY: a listed context of the source table.
+    unsafe { obs_context_lookup_addref_safe(0, found) }
 }
 
 /// Locks and looks up, but never takes the reference.
@@ -448,9 +454,9 @@ unsafe extern "C" fn mutant_wrong_table(
     // SAFETY: the fixture is armed and the adapters take the same pointers.
     unsafe {
         obs_context_lookup_lock(1, ptr::null_mut());
-        let found = obs_context_lookup_find_uuid(0, query);
+        let mut found = obs_context_lookup_find_uuid(0, query);
         if !found.is_null() {
-            obs_context_lookup_addref_safe(0, found);
+            found = obs_context_lookup_addref_safe(0, found);
         }
         obs_context_lookup_unlock(1, ptr::null_mut());
         found
@@ -489,7 +495,7 @@ unsafe extern "C" {
     fn obs_context_lookup_lock(kind: u32, canvas: *mut c_void);
     fn obs_context_lookup_unlock(kind: u32, canvas: *mut c_void);
     fn obs_context_lookup_find_uuid(kind: u32, uuid: *const c_char) -> *mut c_void;
-    fn obs_context_lookup_addref_safe(kind: u32, context: *mut c_void);
+    fn obs_context_lookup_addref_safe(kind: u32, context: *mut c_void) -> *mut c_void;
 }
 
 proptest! {
