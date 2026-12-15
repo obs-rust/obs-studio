@@ -104,6 +104,36 @@ impl Event {
         })
     }
 
+    /// Gives up the Win32 handle without closing it. `threading-windows.c`
+    /// hands the HANDLE itself out as `os_event_t *`, and C callers such as
+    /// obs-outputs' RTMP socket thread pass it straight to
+    /// `WaitForMultipleObjects`, so the C ABI shim must do the same.
+    pub(crate) fn into_raw_handle(self) -> Handle {
+        core::mem::ManuallyDrop::new(self).handle
+    }
+
+    /// An event over a handle from [`Event::into_raw_handle`]. It closes the
+    /// handle when dropped.
+    ///
+    /// # Safety
+    /// `handle` is an open event handle that nothing else will close.
+    pub(crate) unsafe fn from_raw_handle(handle: Handle) -> Self {
+        Self {
+            handle,
+            #[cfg(debug_assertions)]
+            waiting: AtomicUsize::new(0),
+        }
+    }
+
+    /// A view of a handle from [`Event::into_raw_handle`] that never closes it.
+    ///
+    /// # Safety
+    /// `handle` is an open event handle for as long as the view is used.
+    pub(crate) unsafe fn borrow_raw_handle(handle: Handle) -> core::mem::ManuallyDrop<Self> {
+        // SAFETY: forwarded; ManuallyDrop keeps Drop from closing it.
+        core::mem::ManuallyDrop::new(unsafe { Self::from_raw_handle(handle) })
+    }
+
     /// `os_event_signal`.
     pub fn signal(&self) {
         let _ = self.signal_code();
