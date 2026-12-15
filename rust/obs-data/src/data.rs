@@ -241,9 +241,33 @@ pub fn name_hash_count() -> u64 {
     0
 }
 
+/// How many target write locks `set_slot`/`apply` acquired on this thread.
+/// Counted in debug builds only, so tests can verify `Data::apply` batches
+/// its target write lock (#6576).
+#[doc(hidden)]
+pub fn data_write_lock_count() -> u64 {
+    #[cfg(debug_assertions)]
+    return DATA_WRITE_LOCKS.with(std::cell::Cell::get);
+    #[cfg(not(debug_assertions))]
+    0
+}
+
+/// How many `Item` handles `Data::item` cloned on this thread. Counted in
+/// debug builds only, so tests can verify `has_*`/`get_*`/`unset_*` read
+/// items without cloning `Arc<ItemNode>` (#6576).
+#[doc(hidden)]
+pub fn item_handle_count() -> u64 {
+    #[cfg(debug_assertions)]
+    return ITEM_HANDLES.with(std::cell::Cell::get);
+    #[cfg(not(debug_assertions))]
+    0
+}
+
 #[cfg(debug_assertions)]
 thread_local! {
     static NAME_HASHES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    static DATA_WRITE_LOCKS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    static ITEM_HANDLES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
 /// An item name: its bytes, a NUL after them, and their hash. A name with
@@ -1230,8 +1254,7 @@ impl Data {
     }
 
     pub fn get_string(&self, name: &str) -> String {
-        self.item(name)
-            .map(|item| item.get_string())
+        self.read_item(name, ItemInner::user_string)
             .unwrap_or_default()
     }
 
@@ -1250,16 +1273,15 @@ impl Data {
     }
 
     pub fn get_obj(&self, name: &str) -> Option<Data> {
-        self.item(name).and_then(|item| item.get_obj())
+        self.read_item(name, ItemInner::user_obj).flatten()
     }
 
     pub fn get_array(&self, name: &str) -> Option<Array> {
-        self.item(name).and_then(|item| item.get_array())
+        self.read_item(name, ItemInner::user_array).flatten()
     }
 
     pub fn get_default_string(&self, name: &str) -> String {
-        self.item(name)
-            .map(|item| item.get_default_string())
+        self.read_item(name, |item| item.slot_string(Slot::Default))
             .unwrap_or_default()
     }
 
@@ -1279,16 +1301,17 @@ impl Data {
     }
 
     pub fn get_default_obj(&self, name: &str) -> Option<Data> {
-        self.item(name).and_then(|item| item.get_default_obj())
+        self.read_item(name, |item| item.slot_obj(Slot::Default))
+            .flatten()
     }
 
     pub fn get_default_array(&self, name: &str) -> Option<Array> {
-        self.item(name).and_then(|item| item.get_default_array())
+        self.read_item(name, |item| item.slot_array(Slot::Default))
+            .flatten()
     }
 
     pub fn get_autoselect_string(&self, name: &str) -> String {
-        self.item(name)
-            .map(|item| item.get_autoselect_string())
+        self.read_item(name, |item| item.slot_string(Slot::Autoselect))
             .unwrap_or_default()
     }
 
@@ -1308,61 +1331,130 @@ impl Data {
     }
 
     pub fn get_autoselect_obj(&self, name: &str) -> Option<Data> {
-        self.item(name).and_then(|item| item.get_autoselect_obj())
+        self.read_item(name, |item| item.slot_obj(Slot::Autoselect))
+            .flatten()
     }
 
     pub fn get_autoselect_array(&self, name: &str) -> Option<Array> {
-        self.item(name).and_then(|item| item.get_autoselect_array())
+        self.read_item(name, |item| item.slot_array(Slot::Autoselect))
+            .flatten()
     }
 
     pub fn has_user_value(&self, name: &str) -> bool {
-        self.item(name).is_some_and(|item| item.has_user_value())
+        self.read_item(name, |item| item.user.is_some())
+            .unwrap_or(false)
     }
 
     pub fn has_default_value(&self, name: &str) -> bool {
-        self.item(name).is_some_and(|item| item.has_default_value())
+        self.read_item(name, |item| item.default.is_some())
+            .unwrap_or(false)
     }
 
     pub fn has_autoselect_value(&self, name: &str) -> bool {
-        self.item(name)
-            .is_some_and(|item| item.has_autoselect_value())
+        self.read_item(name, |item| item.autoselect.is_some())
+            .unwrap_or(false)
     }
 
     pub fn unset_user_value(&self, name: &str) {
-        if let Some(item) = self.item(name) {
-            item.unset_user_value();
-        }
+        drop(self.write_item(name, |item| item.user.take()));
     }
 
     pub fn unset_default_value(&self, name: &str) {
-        if let Some(item) = self.item(name) {
-            item.unset_default_value();
-        }
+        drop(self.write_item(name, |item| item.default.take()));
     }
 
     pub fn unset_autoselect_value(&self, name: &str) {
-        if let Some(item) = self.item(name) {
-            item.unset_autoselect_value();
-        }
+        drop(self.write_item(name, |item| item.autoselect.take()));
     }
 
     pub fn apply(&self, src: &Data) {
         if Arc::ptr_eq(&self.inner, &src.inner) {
             return;
         }
-        let copies: Vec<(String, Value)> = src
-            .inner
-            .borrow()
-            .items
-            .iter()
-            .filter_map(|node| {
+        // Snapshot `(Name, Value)` under `src`'s read lock, keeping each
+        // item's inline `Name` and precomputed hash instead of allocating a
+        // `String` per item and re-hashing on every `set_slot` (#6576).
+        // `src`'s lock is released before recursing into nested objects or
+        // acquiring `self`'s write lock.
+        let mut copies: Vec<(Name, Value)> = {
+            let src_inner = src.inner.borrow();
+            let mut out = Vec::with_capacity(src_inner.items.len());
+            for node in &src_inner.items {
                 let item = node.borrow();
-                let user = item.user.as_ref()?;
-                Some((node.name.string(), copy_user(user)?))
-            })
-            .collect();
+                let Some(user) = item.user.as_ref() else {
+                    continue;
+                };
+                if matches!(user, Value::Object(None) | Value::Array(None)) {
+                    continue;
+                }
+                out.push((node.name.clone(), user.clone()));
+            }
+            out
+        };
+        if copies.is_empty() {
+            return;
+        }
+        for (_, value) in &mut copies {
+            match value {
+                Value::Object(Some(obj)) => {
+                    let copy = Data::new();
+                    copy.apply(obj);
+                    *value = Value::Object(Some(copy));
+                }
+                Value::Array(Some(array)) => {
+                    let copy = Array::new();
+                    for element in array.elements() {
+                        let child = Data::new();
+                        child.apply(&element);
+                        copy.push(Some(&child));
+                    }
+                    *value = Value::Array(Some(copy));
+                }
+                _ => {}
+            }
+        }
+        #[cfg(debug_assertions)]
+        DATA_WRITE_LOCKS.with(|n| n.set(n.get() + 1));
+        let mut inner = self.inner.borrow_mut();
+        let parent = Arc::downgrade(&self.inner);
+        if inner.items.is_empty() {
+            // `src` names are unique; populate an empty target in one batch
+            // without probing or resizing the name index mid-copy.
+            inner.items.reserve(copies.len());
+            if copies.len() > INDEX_MIN {
+                let mut index = NameIndex::with_capacity_and_hasher(
+                    copies.len(),
+                    BuildHasherDefault::default(),
+                );
+                for (name, value) in copies {
+                    let node = Arc::new(ItemNode::new(
+                        name,
+                        ItemInner::create(Slot::User, value, parent.clone()),
+                    ));
+                    node.pos.store(inner.items.len(), Ordering::Relaxed);
+                    index_insert(&mut index, Arc::clone(&node));
+                    inner.items.push(node);
+                }
+                inner.index = Some(index);
+            } else {
+                for (name, value) in copies {
+                    let node = Arc::new(ItemNode::new(
+                        name,
+                        ItemInner::create(Slot::User, value, parent.clone()),
+                    ));
+                    node.pos.store(inner.items.len(), Ordering::Relaxed);
+                    inner.items.push(node);
+                }
+            }
+            return;
+        }
         for (name, value) in copies {
-            self.set_slot(&name, Slot::User, value);
+            if let Some(item) = inner.find_hashed(name.hash, name.bytes()) {
+                item.borrow_mut().write(Slot::User, value);
+            } else {
+                let item = ItemInner::create(Slot::User, value, parent.clone());
+                inner.push(Arc::new(ItemNode::new(name, item)));
+            }
         }
     }
 
@@ -1377,10 +1469,9 @@ impl Data {
     }
 
     pub fn clear(&self) {
-        let items = self.inner.borrow().items.clone();
-        for item in items {
-            let mut item = item.borrow_mut();
-            item.user = None;
+        let inner = self.inner.borrow();
+        for item in &inner.items {
+            item.borrow_mut().user = None;
         }
     }
 
@@ -1399,6 +1490,13 @@ impl Data {
         inner.find(name).map(|item| f(&item.borrow()))
     }
 
+    /// Runs `f` mutably on the named item under the object's read lock,
+    /// without cloning an `Item` handle (#6576).
+    fn write_item<R>(&self, name: &str, f: impl FnOnce(&mut ItemInner) -> R) -> Option<R> {
+        let inner = self.inner.borrow();
+        inner.find(name).map(|item| f(&mut item.borrow_mut()))
+    }
+
     /// The stable C string of the named item's user (`slot` 0), default
     /// (1) or autoselect (2) value, read under the object's read lock
     /// without taking a handle to the item (#3215).
@@ -1412,10 +1510,11 @@ impl Data {
     }
 
     pub fn item(&self, name: &str) -> Option<Item> {
-        self.inner
-            .borrow()
-            .find(name)
-            .map(|item| Item::from_rc(Arc::clone(item)))
+        self.inner.borrow().find(name).map(|item| {
+            #[cfg(debug_assertions)]
+            ITEM_HANDLES.with(|n| n.set(n.get() + 1));
+            Item::from_rc(Arc::clone(item))
+        })
     }
 
     pub fn set_vec2(&self, name: &str, val: Vec2) {
@@ -1557,29 +1656,19 @@ impl Data {
     }
 
     pub fn get_vec2(&self, name: &str) -> Option<Vec2> {
-        let obj = self.get_obj(name)?;
-        Some(Vec2 {
-            x: obj.get_double("x") as f32,
-            y: obj.get_double("y") as f32,
-        })
+        Some(self.get_obj(name)?.read_vec2())
     }
 
     pub fn get_vec3(&self, name: &str) -> Option<Vec3> {
-        let obj = self.get_obj(name)?;
-        Some(Vec3 {
-            x: obj.get_double("x") as f32,
-            y: obj.get_double("y") as f32,
-            z: obj.get_double("z") as f32,
-            w: 0.0,
-        })
+        Some(self.get_obj(name)?.read_vec3())
     }
 
     pub fn get_vec4(&self, name: &str) -> Option<Vec4> {
-        self.vec4_from(self.get_obj(name)?)
+        Some(self.get_obj(name)?.read_vec4())
     }
 
     pub fn get_quat(&self, name: &str) -> Option<Quat> {
-        let vec = self.vec4_from(self.get_obj(name)?)?;
+        let vec = self.get_obj(name)?.read_vec4();
         Some(Quat {
             x: vec.x,
             y: vec.y,
@@ -1589,29 +1678,19 @@ impl Data {
     }
 
     pub fn get_default_vec2(&self, name: &str) -> Option<Vec2> {
-        let obj = self.get_default_obj(name)?;
-        Some(Vec2 {
-            x: obj.get_double("x") as f32,
-            y: obj.get_double("y") as f32,
-        })
+        Some(self.get_default_obj(name)?.read_vec2())
     }
 
     pub fn get_default_vec3(&self, name: &str) -> Option<Vec3> {
-        let obj = self.get_default_obj(name)?;
-        Some(Vec3 {
-            x: obj.get_double("x") as f32,
-            y: obj.get_double("y") as f32,
-            z: obj.get_double("z") as f32,
-            w: 0.0,
-        })
+        Some(self.get_default_obj(name)?.read_vec3())
     }
 
     pub fn get_default_vec4(&self, name: &str) -> Option<Vec4> {
-        self.vec4_from(self.get_default_obj(name)?)
+        Some(self.get_default_obj(name)?.read_vec4())
     }
 
     pub fn get_default_quat(&self, name: &str) -> Option<Quat> {
-        let vec = self.vec4_from(self.get_default_obj(name)?)?;
+        let vec = self.get_default_obj(name)?.read_vec4();
         Some(Quat {
             x: vec.x,
             y: vec.y,
@@ -1621,29 +1700,19 @@ impl Data {
     }
 
     pub fn get_autoselect_vec2(&self, name: &str) -> Option<Vec2> {
-        let obj = self.get_autoselect_obj(name)?;
-        Some(Vec2 {
-            x: obj.get_double("x") as f32,
-            y: obj.get_double("y") as f32,
-        })
+        Some(self.get_autoselect_obj(name)?.read_vec2())
     }
 
     pub fn get_autoselect_vec3(&self, name: &str) -> Option<Vec3> {
-        let obj = self.get_autoselect_obj(name)?;
-        Some(Vec3 {
-            x: obj.get_double("x") as f32,
-            y: obj.get_double("y") as f32,
-            z: obj.get_double("z") as f32,
-            w: 0.0,
-        })
+        Some(self.get_autoselect_obj(name)?.read_vec3())
     }
 
     pub fn get_autoselect_vec4(&self, name: &str) -> Option<Vec4> {
-        self.vec4_from(self.get_autoselect_obj(name)?)
+        Some(self.get_autoselect_obj(name)?.read_vec4())
     }
 
     pub fn get_autoselect_quat(&self, name: &str) -> Option<Quat> {
-        let vec = self.vec4_from(self.get_autoselect_obj(name)?)?;
+        let vec = self.get_autoselect_obj(name)?.read_vec4();
         Some(Quat {
             x: vec.x,
             y: vec.y,
@@ -1700,22 +1769,24 @@ impl Data {
     /// Reads a frames object. `read_option` is false when the caller passed a
     /// null option pointer.
     pub fn read_fps(&self, read_option: bool) -> FpsRead {
-        if read_option && self.item("option").is_some() {
+        let inner = self.inner.borrow();
+        if read_option && let Some(opt) = inner.find("option") {
             return FpsRead {
                 ok: true,
                 fps: None,
-                option: Some(self.get_string("option")),
+                option: Some(opt.borrow().user_string()),
             };
         }
-        if self.item("numerator").is_none() || self.item("denominator").is_none() {
+        let (Some(num_item), Some(den_item)) = (inner.find("numerator"), inner.find("denominator"))
+        else {
             return FpsRead {
                 ok: false,
                 fps: None,
                 option: None,
             };
-        }
-        let numerator = clamp_u32(self.get_int("numerator"));
-        let denominator = clamp_u32(self.get_int("denominator"));
+        };
+        let numerator = clamp_u32(num_item.borrow().user_int());
+        let denominator = clamp_u32(den_item.borrow().user_int());
         let fps = Fps {
             numerator,
             denominator,
@@ -1728,8 +1799,7 @@ impl Data {
     }
 
     pub(crate) fn option_ptr(&self) -> *const std::ffi::c_char {
-        self.item("option")
-            .map(|item| item.string_ptr())
+        self.read_item("option", |item| item.slot_string_ptr(Slot::User))
             .unwrap_or(std::ptr::null())
     }
 
@@ -1748,6 +1818,8 @@ impl Data {
         // item lock comes second, in the usual order.
         let bytes = name_bytes(name);
         let hash = name_hash(bytes);
+        #[cfg(debug_assertions)]
+        DATA_WRITE_LOCKS.with(|n| n.set(n.get() + 1));
         let mut inner = self.inner.borrow_mut();
         if let Some(item) = inner.find_hashed(hash, bytes) {
             item.borrow_mut().write(slot, value);
@@ -1763,19 +1835,41 @@ impl Data {
 
     fn set_vec(&self, name: &str, slot: Slot, pairs: &[(&str, f64)]) {
         let obj = Data::new();
-        for (key, value) in pairs {
-            obj.set_double(key, *value);
+        {
+            let mut inner = obj.inner.borrow_mut();
+            let parent = Arc::downgrade(&obj.inner);
+            for &(key, value) in pairs {
+                let bytes = name_bytes(key);
+                let hash = name_hash(bytes);
+                let item = ItemInner::create(Slot::User, Value::Double(value), parent.clone());
+                inner.push(Arc::new(ItemNode::new_with_hash(bytes, hash, item)));
+            }
         }
         self.set_slot(name, slot, Value::Object(Some(obj)));
     }
 
-    fn vec4_from(&self, obj: Data) -> Option<Vec4> {
-        Some(Vec4 {
-            x: obj.get_double("x") as f32,
-            y: obj.get_double("y") as f32,
-            z: obj.get_double("z") as f32,
-            w: obj.get_double("w") as f32,
-        })
+    fn read_vec2(&self) -> Vec2 {
+        let inner = self.inner.borrow();
+        let x = inner.find("x").map_or(0.0, |i| i.borrow().user_double()) as f32;
+        let y = inner.find("y").map_or(0.0, |i| i.borrow().user_double()) as f32;
+        Vec2 { x, y }
+    }
+
+    fn read_vec3(&self) -> Vec3 {
+        let inner = self.inner.borrow();
+        let x = inner.find("x").map_or(0.0, |i| i.borrow().user_double()) as f32;
+        let y = inner.find("y").map_or(0.0, |i| i.borrow().user_double()) as f32;
+        let z = inner.find("z").map_or(0.0, |i| i.borrow().user_double()) as f32;
+        Vec3 { x, y, z, w: 0.0 }
+    }
+
+    fn read_vec4(&self) -> Vec4 {
+        let inner = self.inner.borrow();
+        let x = inner.find("x").map_or(0.0, |i| i.borrow().user_double()) as f32;
+        let y = inner.find("y").map_or(0.0, |i| i.borrow().user_double()) as f32;
+        let z = inner.find("z").map_or(0.0, |i| i.borrow().user_double()) as f32;
+        let w = inner.find("w").map_or(0.0, |i| i.borrow().user_double()) as f32;
+        Vec4 { x, y, z, w }
     }
 
     fn dump(&self, pretty: bool, with_defaults: bool) -> String {
@@ -1833,27 +1927,6 @@ pub(crate) enum Rendered {
     Bool(bool),
     Object(Option<Data>),
     Array(Option<Array>),
-}
-
-fn copy_user(value: &Value) -> Option<Value> {
-    match value {
-        Value::Object(None) | Value::Array(None) => None,
-        Value::Object(Some(obj)) => {
-            let copy = Data::new();
-            copy.apply(obj);
-            Some(Value::Object(Some(copy)))
-        }
-        Value::Array(Some(array)) => {
-            let copy = Array::new();
-            for element in array.elements() {
-                let child = Data::new();
-                child.apply(&element);
-                copy.push(Some(&child));
-            }
-            Some(Value::Array(Some(copy)))
-        }
-        other => Some(other.clone()),
-    }
 }
 
 fn make_fps(fps: Fps, option: Option<&str>) -> Data {
