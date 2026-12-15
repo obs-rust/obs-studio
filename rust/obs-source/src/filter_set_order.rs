@@ -95,11 +95,12 @@ pub fn set_order<C: FilterFlags>(
 /// lock, the filter is looked up and moved to `index` — an absolute
 /// position, unlike [`set_order()`]'s movement — every filter retargeted,
 /// and `reorder_filters` signalled after the unlock whenever the filter was
-/// found, even when `index` is the one it already had.
+/// moved, even when `index` is the one it already had.
 ///
-/// `index` is not checked against the count, as `da_move_item()` did not
-/// check it: a caller outside the list is as much undefined behaviour as it
-/// was in C.
+/// An `index` at or past the count moves nothing: the filter is found, and
+/// nothing is retargeted or signalled (#6511). `da_move_item()` would read
+/// and write past the list, and the filters dialog passes `(size_t)-1` when
+/// the neighbour it reads was removed meanwhile.
 pub fn set_index<C: FilterChain>(
     source: Option<&C>,
     filter: Option<C::Filter>,
@@ -122,12 +123,15 @@ pub fn set_index<C: FilterChain>(
     }
 }
 
-/// `set_filter_index()`: whether the filter was found (and moved and every
-/// filter retargeted).
+/// `set_filter_index()`: whether the filter was found inside a list that
+/// reaches `index` (and moved and every filter retargeted).
 fn set_filter_index<C: FilterChain>(source: &C, filter: C::Filter, index: usize) -> bool {
-    let Some(idx) = find(source, filter) else {
+    let Some((idx, count)) = find_counted(source, filter) else {
         return false;
     };
+    if index >= count {
+        return false;
+    }
     source.move_filter(idx, index);
     retarget(source);
     true
@@ -162,14 +166,24 @@ fn move_filter_dir<C: FilterFlags>(source: &C, filter: C::Filter, movement: i32)
 /// `da_find()`: the first index holding `filter`, the count read before
 /// each entry.
 fn find<C: FilterChain>(source: &C, filter: C::Filter) -> Option<usize> {
+    find_counted(source, filter).map(|(index, _)| index)
+}
+
+/// [`find()`], with the count read just before the entry that matched: the
+/// list's length under the held lock, read no more often than `da_find()`
+/// read it.
+fn find_counted<C: FilterChain>(source: &C, filter: C::Filter) -> Option<(usize, usize)> {
     let mut index = 0;
-    while index < source.count() {
+    loop {
+        let count = source.count();
+        if index >= count {
+            return None;
+        }
         if source.filter(index) == filter {
-            return Some(index);
+            return Some((index, count));
         }
         index = index.wrapping_add(1);
     }
-    None
 }
 
 /// `find_next_filter()` (`up`) and `find_prev_filter()`: from `idx`, the

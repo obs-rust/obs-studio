@@ -3668,6 +3668,12 @@ area.
   its own bindings are removed no longer loses one of the new bindings.
   *All*, pending merge. Issue
   [#6516](https://github.com/obs-rust/obs-studio/issues/6516).
+- Dragging a filter in the Filters dialog while a script, plugin or
+  obs-websocket client removes a filter from the same source no longer
+  risks a crash, and neither does a script or plugin that calls
+  `obs_source_filter_set_index()` with an index past the last filter:
+  such a move is ignored. *All*, pending merge. Issue
+  [#6511](https://github.com/obs-rust/obs-studio/issues/6511).
 
 ### Security hardening
 

@@ -37,8 +37,8 @@ impl FilterChain for Live {
         unsafe { obs_source_filter_set_index_at(self.source.as_ptr(), index) }
     }
     fn move_filter(&self, from: usize, to: usize) {
-        // SAFETY: `from` is below the count, under the held lock; `to` is the
-        // caller's index, which the C did not bound either.
+        // SAFETY: `from` and `to` are below a count read under the held lock
+        // (#6511).
         unsafe { obs_source_filter_set_index_move(self.source.as_ptr(), from, to) }
     }
     fn set_target(&self, filter: *mut c_void, target: Option<*mut c_void>) {
@@ -71,8 +71,8 @@ fn null_log(function: &'static CStr, parameter: &'static CStr) {
 /// # Safety
 /// A non-NULL source must be live with an initialized filter list and
 /// signal handler under the original libobs contract; a non-NULL filter is
-/// moved only once it is found in that list, and `index` is the caller's
-/// absolute position, checked no more than `da_move_item()` checked it.
+/// moved only once it is found in that list, and only to an `index` below
+/// its count; any other `index` moves nothing (#6511).
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn obs_source_filter_set_index(
     source: *mut c_void,
