@@ -878,9 +878,7 @@ fn apply_settings_and_add_group_avoid_temp_vec_clones() {
         }
 
         let before = obs_properties::props::temp_vec_clone_count();
-        assert!(
-            !obs_properties_add_group(props, c!("g"), c!("G"), GROUP_NORMAL, inner).is_null()
-        );
+        assert!(!obs_properties_add_group(props, c!("g"), c!("G"), GROUP_NORMAL, inner).is_null());
         reset_calls();
         obs_properties_apply_settings(props, settings);
         let clones = obs_properties::props::temp_vec_clone_count() - before;
