@@ -91,48 +91,72 @@ static void eq_destroy(void *data)
 
 #define EQ_EPSILON (1.0f / 4294967295.0f)
 
-static inline float eq_process(struct eq_data *eq, struct eq_channel_state *c, float sample)
-{
-	float l, m, h;
-
-	c->lf_delay0 += eq->lf * (sample - c->lf_delay0) + EQ_EPSILON;
-	c->lf_delay1 += eq->lf * (c->lf_delay0 - c->lf_delay1);
-	c->lf_delay2 += eq->lf * (c->lf_delay1 - c->lf_delay2);
-	c->lf_delay3 += eq->lf * (c->lf_delay2 - c->lf_delay3);
-
-	l = c->lf_delay3;
-
-	c->hf_delay0 += eq->hf * (sample - c->hf_delay0) + EQ_EPSILON;
-	c->hf_delay1 += eq->hf * (c->hf_delay0 - c->hf_delay1);
-	c->hf_delay2 += eq->hf * (c->hf_delay1 - c->hf_delay2);
-	c->hf_delay3 += eq->hf * (c->hf_delay2 - c->hf_delay3);
-
-	h = c->sample_delay3 - c->hf_delay3;
-	m = c->sample_delay3 - (h + l);
-
-	l *= eq->low_gain;
-	m *= eq->mid_gain;
-	h *= eq->high_gain;
-
-	c->sample_delay3 = c->sample_delay2;
-	c->sample_delay2 = c->sample_delay1;
-	c->sample_delay1 = sample;
-
-	return l + m + h;
-}
-
 static struct obs_audio_data *eq_filter_audio(void *data, struct obs_audio_data *audio)
 {
 	struct eq_data *eq = data;
 	const uint32_t frames = audio->frames;
+	const float lf = eq->lf;
+	const float hf = eq->hf;
+	const float low_gain = eq->low_gain;
+	const float mid_gain = eq->mid_gain;
+	const float high_gain = eq->high_gain;
 
 	for (size_t c = 0; c < eq->channels; c++) {
 		float *adata = (float *)audio->data[c];
 		struct eq_channel_state *channel = &eq->eqs[c];
 
+		float lf_delay0 = channel->lf_delay0;
+		float lf_delay1 = channel->lf_delay1;
+		float lf_delay2 = channel->lf_delay2;
+		float lf_delay3 = channel->lf_delay3;
+
+		float hf_delay0 = channel->hf_delay0;
+		float hf_delay1 = channel->hf_delay1;
+		float hf_delay2 = channel->hf_delay2;
+		float hf_delay3 = channel->hf_delay3;
+
+		float sample_delay1 = channel->sample_delay1;
+		float sample_delay2 = channel->sample_delay2;
+		float sample_delay3 = channel->sample_delay3;
+
 		for (size_t i = 0; i < frames; i++) {
-			adata[i] = eq_process(eq, channel, adata[i]);
+			const float sample = adata[i];
+
+			lf_delay0 += lf * (sample - lf_delay0) + EQ_EPSILON;
+			lf_delay1 += lf * (lf_delay0 - lf_delay1);
+			lf_delay2 += lf * (lf_delay1 - lf_delay2);
+			lf_delay3 += lf * (lf_delay2 - lf_delay3);
+
+			const float l = lf_delay3;
+
+			hf_delay0 += hf * (sample - hf_delay0) + EQ_EPSILON;
+			hf_delay1 += hf * (hf_delay0 - hf_delay1);
+			hf_delay2 += hf * (hf_delay1 - hf_delay2);
+			hf_delay3 += hf * (hf_delay2 - hf_delay3);
+
+			const float h = sample_delay3 - hf_delay3;
+			const float m = sample_delay3 - (h + l);
+
+			sample_delay3 = sample_delay2;
+			sample_delay2 = sample_delay1;
+			sample_delay1 = sample;
+
+			adata[i] = l * low_gain + m * mid_gain + h * high_gain;
 		}
+
+		channel->lf_delay0 = lf_delay0;
+		channel->lf_delay1 = lf_delay1;
+		channel->lf_delay2 = lf_delay2;
+		channel->lf_delay3 = lf_delay3;
+
+		channel->hf_delay0 = hf_delay0;
+		channel->hf_delay1 = hf_delay1;
+		channel->hf_delay2 = hf_delay2;
+		channel->hf_delay3 = hf_delay3;
+
+		channel->sample_delay1 = sample_delay1;
+		channel->sample_delay2 = sample_delay2;
+		channel->sample_delay3 = sample_delay3;
 	}
 
 	return audio;

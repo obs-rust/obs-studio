@@ -288,37 +288,120 @@ static void compressor_destroy(void *data)
 	bfree(cd);
 }
 
+#define COMPRESSOR_CHUNK_FRAMES 256u
+#define COMPRESSOR_SUBNORMAL_FLOOR 1e-20f
+
+static inline float compressor_maxf(float a, float b)
+{
+	return a > b ? a : b;
+}
+
+static float compressor_analyze_channels(struct compressor_data *cd, float **channels, const uint32_t num_samples)
+{
+	const float attack_gain = cd->attack_gain;
+	const float release_gain = cd->release_gain;
+	const float initial_env = cd->envelope;
+	const bool params_finite = isfinite(initial_env) && initial_env >= 0.0f && isfinite(attack_gain) &&
+				   isfinite(release_gain);
+	float *envelope_buf = cd->envelope_buf;
+	float max_env = 0.0f;
+	bool initialized = false;
+	float chan_env[COMPRESSOR_CHUNK_FRAMES];
+
+	for (size_t chan = 0; chan < cd->num_channels; ++chan) {
+		const float *ch = channels[chan];
+		if (!ch)
+			continue;
+
+		float env = initial_env;
+		bool chan_finite = params_finite;
+		float chan_max = 0.0f;
+
+		for (uint32_t base = 0; base < num_samples; base += COMPRESSOR_CHUNK_FRAMES) {
+			uint32_t chunk = num_samples - base;
+			if (chunk > COMPRESSOR_CHUNK_FRAMES)
+				chunk = COMPRESSOR_CHUNK_FRAMES;
+			const float *src = ch + base;
+			float *dst = envelope_buf + base;
+
+			if (chan_finite) {
+				const float env_before = env;
+				if (env < COMPRESSOR_SUBNORMAL_FLOOR)
+					env = 0.0f;
+
+				if (!initialized) {
+					for (uint32_t k = 0; k < chunk; ++k) {
+						const float env_in = fabsf(src[k]);
+						const float g = (env < env_in) ? attack_gain : release_gain;
+						env = env_in + g * (env - env_in);
+						dst[k] = env;
+						chan_max = compressor_maxf(chan_max, env);
+					}
+					if (isfinite(env)) {
+						if (env < COMPRESSOR_SUBNORMAL_FLOOR)
+							env = 0.0f;
+						continue;
+					}
+				} else {
+					for (uint32_t k = 0; k < chunk; ++k) {
+						const float env_in = fabsf(src[k]);
+						const float g = (env < env_in) ? attack_gain : release_gain;
+						env = env_in + g * (env - env_in);
+						chan_env[k] = env;
+					}
+					if (isfinite(env)) {
+						for (uint32_t k = 0; k < chunk; ++k) {
+							const float merged = compressor_maxf(dst[k], chan_env[k]);
+							dst[k] = merged;
+							chan_max = compressor_maxf(chan_max, merged);
+						}
+						if (env < COMPRESSOR_SUBNORMAL_FLOOR)
+							env = 0.0f;
+						continue;
+					}
+				}
+
+				/* Non-finite sample detected in this chunk: replay exact fmaxf path. */
+				env = env_before;
+				chan_finite = false;
+			}
+
+			if (!initialized)
+				memset(dst, 0, chunk * sizeof(dst[0]));
+			for (uint32_t k = 0; k < chunk; ++k) {
+				const float env_in = fabsf(src[k]);
+				if (env < env_in) {
+					env = env_in + attack_gain * (env - env_in);
+				} else {
+					env = env_in + release_gain * (env - env_in);
+				}
+				const float merged = fmaxf(dst[k], env);
+				dst[k] = merged;
+				max_env = fmaxf(max_env, merged);
+			}
+		}
+
+		max_env = fmaxf(max_env, chan_max);
+		initialized = true;
+	}
+
+	if (!initialized)
+		memset(envelope_buf, 0, num_samples * sizeof(envelope_buf[0]));
+
+	float last_env = envelope_buf[num_samples - 1];
+	if (isfinite(last_env) && last_env >= 0.0f && last_env < COMPRESSOR_SUBNORMAL_FLOOR)
+		last_env = 0.0f;
+	cd->envelope = last_env;
+	return max_env;
+}
+
 static float compressor_analyze_envelope(struct compressor_data *cd, float **samples, const uint32_t num_samples)
 {
 	if (cd->envelope_buf_len < num_samples) {
 		compressor_resize_env_buffer(cd, num_samples);
 	}
 
-	const float attack_gain = cd->attack_gain;
-	const float release_gain = cd->release_gain;
-	float max_env = 0.0f;
-
-	memset(cd->envelope_buf, 0, num_samples * sizeof(cd->envelope_buf[0]));
-	for (size_t chan = 0; chan < cd->num_channels; ++chan) {
-		if (!samples[chan])
-			continue;
-
-		float *envelope_buf = cd->envelope_buf;
-		float env = cd->envelope;
-		for (uint32_t i = 0; i < num_samples; ++i) {
-			const float env_in = fabsf(samples[chan][i]);
-			if (env < env_in) {
-				env = env_in + attack_gain * (env - env_in);
-			} else {
-				env = env_in + release_gain * (env - env_in);
-			}
-			const float merged = fmaxf(envelope_buf[i], env);
-			envelope_buf[i] = merged;
-			max_env = fmaxf(max_env, merged);
-		}
-	}
-	cd->envelope = cd->envelope_buf[num_samples - 1];
-	return max_env;
+	return compressor_analyze_channels(cd, samples, num_samples);
 }
 
 static float analyze_sidechain(struct compressor_data *cd, const uint32_t num_samples)
@@ -329,55 +412,78 @@ static float analyze_sidechain(struct compressor_data *cd, const uint32_t num_sa
 
 	get_sidechain_data(cd, num_samples);
 
-	const float attack_gain = cd->attack_gain;
-	const float release_gain = cd->release_gain;
-	float **sidechain_buf = cd->sidechain_buf;
-	float max_env = 0.0f;
-
-	memset(cd->envelope_buf, 0, num_samples * sizeof(cd->envelope_buf[0]));
-	for (size_t chan = 0; chan < cd->num_channels; ++chan) {
-		if (!sidechain_buf[chan])
-			continue;
-
-		float *envelope_buf = cd->envelope_buf;
-		float env = cd->envelope;
-		for (uint32_t i = 0; i < num_samples; ++i) {
-			const float env_in = fabsf(sidechain_buf[chan][i]);
-
-			if (env < env_in) {
-				env = env_in + attack_gain * (env - env_in);
-			} else {
-				env = env_in + release_gain * (env - env_in);
-			}
-			const float merged = fmaxf(envelope_buf[i], env);
-			envelope_buf[i] = merged;
-			max_env = fmaxf(max_env, merged);
-		}
-	}
-	cd->envelope = cd->envelope_buf[num_samples - 1];
-	return max_env;
+	return compressor_analyze_channels(cd, cd->sidechain_buf, num_samples);
 }
 
 static inline void process_compression(const struct compressor_data *cd, float **samples, uint32_t num_samples)
 {
+	const float slope = cd->slope;
+	const float threshold = cd->threshold;
+	const float output_gain = cd->output_gain;
+	const size_t num_channels = cd->num_channels;
+	const float *env_buf = cd->envelope_buf;
+
+	/* Unity ratio (slope == 0): fminf(0, 0 * x) == 0 so gain is always 1.0f. */
+	if (slope == 0.0f) {
+		if (output_gain == 1.0f)
+			return;
+		for (size_t c = 0; c < num_channels; ++c) {
+			float *dst = samples[c];
+			if (!dst)
+				continue;
+			for (size_t i = 0; i < num_samples; ++i)
+				dst[i] *= output_gain;
+		}
+		return;
+	}
+
 	/* Below the threshold the gain is exactly db_to_mul(0) = 1. The margin
 	 * keeps log10f rounding from deciding a sample near the threshold, so
 	 * those still take the exact path and the output stays bit-identical
 	 * (#3190). */
-	const float below_threshold = db_to_mul(cd->threshold) * 0.9999f;
+	const float below_threshold = db_to_mul(threshold) * 0.9999f;
+	float gains[COMPRESSOR_CHUNK_FRAMES];
 
-	for (size_t i = 0; i < num_samples; ++i) {
-		float gain = 1.0f;
-		if (!(cd->envelope_buf[i] < below_threshold)) {
-			const float env_db = mul_to_db(cd->envelope_buf[i]);
-			gain = cd->slope * (cd->threshold - env_db);
-			gain = db_to_mul(fminf(0, gain));
+	for (uint32_t base = 0; base < num_samples; base += COMPRESSOR_CHUNK_FRAMES) {
+		uint32_t chunk = num_samples - base;
+		if (chunk > COMPRESSOR_CHUNK_FRAMES)
+			chunk = COMPRESSOR_CHUNK_FRAMES;
+
+		bool all_unity = (output_gain == 1.0f);
+		float cached_env = -1.0f;
+		float cached_gain = output_gain;
+		const float *env_slice = env_buf + base;
+
+		for (uint32_t k = 0; k < chunk; ++k) {
+			const float env = env_slice[k];
+			float total_gain;
+			if (env < below_threshold) {
+				total_gain = output_gain;
+			} else if (env == cached_env) {
+				total_gain = cached_gain;
+				all_unity = false;
+			} else {
+				const float env_db = mul_to_db(env);
+				float gain = slope * (threshold - env_db);
+				gain = db_to_mul(fminf(0.0f, gain));
+				total_gain = gain * output_gain;
+				cached_env = env;
+				cached_gain = total_gain;
+				all_unity = false;
+			}
+			gains[k] = total_gain;
 		}
 
-		for (size_t c = 0; c < cd->num_channels; ++c) {
-			if (samples[c]) {
-				samples[c][i] *= gain * cd->output_gain;
-			}
+		if (all_unity)
+			continue;
+
+		for (size_t c = 0; c < num_channels; ++c) {
+			float *dst = samples[c];
+			if (!dst)
+				continue;
+			dst += base;
+			for (uint32_t k = 0; k < chunk; ++k)
+				dst[k] *= gains[k];
 		}
 	}
 }
@@ -435,7 +541,9 @@ static struct obs_audio_data *compressor_filter_audio(void *data, struct obs_aud
 	if (num_samples == 0)
 		return audio;
 
-	float **samples = (float **)audio->data;
+	float *samples[MAX_AV_PLANES];
+	for (size_t c = 0; c < cd->num_channels; ++c)
+		samples[c] = (float *)audio->data[c];
 
 	obs_weak_source_t *weak_sidechain = NULL;
 	if (os_atomic_load_bool(&cd->has_sidechain)) {
@@ -566,3 +674,5 @@ struct obs_source_info compressor_filter = {
 #undef DEFAULT_AUDIO_BUF_MS
 #undef MS_IN_S
 #undef MS_IN_S_F
+#undef COMPRESSOR_CHUNK_FRAMES
+#undef COMPRESSOR_SUBNORMAL_FLOOR
