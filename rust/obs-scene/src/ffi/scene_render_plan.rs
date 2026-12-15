@@ -363,49 +363,60 @@ pub unsafe extern "C" fn obs_scene_render_item_plan(
     if input.is_null() || plan.is_null() {
         return;
     }
-    // SAFETY: `input` is non-null and readable per caller contract.
-    let raw = unsafe { ptr::read(input) };
-    let mat = if draw_transform.is_null() {
-        None
+    // SAFETY: `input` is non-null and readable, `plan` is non-null and writable.
+    let (raw, out) = unsafe { (&*input, &mut *plan) };
+    let t = Triggers::from(raw.triggers);
+    let use_texrender = core::texture_enabled(&t);
+    let action = core::texrender_action(raw.has_texrender, use_texrender, raw.format_matches);
+    let draw_child = core::child(raw.user_visible, raw.show_active, raw.hide_active);
+    let srgb = core::linear_srgb(use_texrender, t.blend_method);
+
+    out.use_texrender = use_texrender;
+    out.texrender_action = texrender_value(action).cast_signed();
+    out.child = child_value(draw_child).cast_signed();
+    out.linear_srgb = srgb;
+
+    if use_texrender {
+        let eff = core::effect(t.scale_filter, raw.scale_x, raw.scale_y);
+        out.effect = obs_scene_render_effect_plan {
+            effect: effect_value(eff.effect),
+            point_sampler: eff.point_sampler,
+            base_dimension: eff.base_dimension,
+            upscale: eff.upscale,
+        };
+        out.multiplier = core::multiplier(raw.current_space, raw.source_space, raw.sdr_white_level);
+        out.technique = technique_value(core::technique(
+            eff.upscale,
+            raw.current_space,
+            raw.source_space,
+        ))
+        .cast_signed();
+        out.blend_row = core::blend_row(t.blend_type);
+        out.clear_white = core::clear_white(t.blend_type);
+        out.crop_offset_x = crate::crop::crop_offset(t.crop_left, t.bounds_crop_left);
+        out.crop_offset_y = crate::crop::crop_offset(t.crop_top, t.bounds_crop_top);
+        out.texcoords_centered = false;
     } else {
-        // SAFETY: `draw_transform` is non-null and readable per caller contract.
-        Some(Matrix4::from(unsafe { ptr::read(draw_transform) }))
-    };
-    let core_in = core::ItemInput {
-        triggers: Triggers::from(raw.triggers),
-        scale_x: raw.scale_x,
-        scale_y: raw.scale_y,
-        sdr_white_level: raw.sdr_white_level,
-        current_space: raw.current_space,
-        source_space: raw.source_space,
-        has_texrender: raw.has_texrender,
-        format_matches: raw.format_matches,
-        user_visible: raw.user_visible,
-        show_active: raw.show_active,
-        hide_active: raw.hide_active,
-    };
-    let p = core::item_plan(&core_in, mat.as_ref());
-    let out = obs_scene_render_item_plan {
-        texrender_action: texrender_value(p.texrender_action).cast_signed(),
-        child: child_value(p.child).cast_signed(),
-        blend_row: p.blend_row,
-        technique: technique_value(p.technique).cast_signed(),
-        effect: obs_scene_render_effect_plan {
-            effect: effect_value(p.effect.effect),
-            point_sampler: p.effect.point_sampler,
-            base_dimension: p.effect.base_dimension,
-            upscale: p.effect.upscale,
-        },
-        multiplier: p.multiplier,
-        crop_offset_x: p.crop_offset_x,
-        crop_offset_y: p.crop_offset_y,
-        use_texrender: p.use_texrender,
-        linear_srgb: p.linear_srgb,
-        texcoords_centered: p.texcoords_centered,
-        clear_white: p.clear_white,
-    };
-    // SAFETY: `plan` is non-null and writable per caller contract.
-    unsafe { ptr::write(plan, out) };
+        out.texcoords_centered = if draw_child == Child::Source && !draw_transform.is_null() {
+            // SAFETY: `draw_transform` is non-null and readable per caller contract.
+            let m = Matrix4::from(unsafe { ptr::read(draw_transform) });
+            core::texcoords_centered(&m)
+        } else {
+            false
+        };
+        out.clear_white = false;
+        out.crop_offset_x = 0.0;
+        out.crop_offset_y = 0.0;
+        out.effect = obs_scene_render_effect_plan {
+            effect: OBS_SCENE_RENDER_EFFECT_DEFAULT,
+            point_sampler: false,
+            base_dimension: false,
+            upscale: false,
+        };
+        out.multiplier = 1.0;
+        out.technique = OBS_SCENE_RENDER_TECH_DRAW.cast_signed();
+        out.blend_row = core::BLEND_NORMAL;
+    }
 }
 
 /// `void obs_scene_render_texrender_size(const struct obs_scene_render_triggers *triggers,
@@ -424,14 +435,11 @@ pub unsafe extern "C" fn obs_scene_render_texrender_size(
     if triggers.is_null() || plan.is_null() {
         return;
     }
-    // SAFETY: `triggers` is non-null and readable per caller contract.
-    let t = Triggers::from(unsafe { ptr::read(triggers) });
+    // SAFETY: `triggers` is non-null and readable, `plan` is non-null and writable.
+    let (raw, out) = unsafe { (&*triggers, &mut *plan) };
+    let t = Triggers::from(*raw);
     let s = core::texrender_size(&t, width, height);
-    let out = obs_scene_render_size_plan {
-        cx: s.cx,
-        cy: s.cy,
-        size_empty: s.size_empty,
-    };
-    // SAFETY: `plan` is non-null and writable per caller contract.
-    unsafe { ptr::write(plan, out) };
+    out.cx = s.cx;
+    out.cy = s.cy;
+    out.size_empty = s.size_empty;
 }

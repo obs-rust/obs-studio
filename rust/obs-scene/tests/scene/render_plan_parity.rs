@@ -748,55 +748,94 @@ fn batch_ffi_null_safety_and_call_counts() {
     assert_eq!(sz.cy, 1080);
 }
 
+fn any_batch_triggers() -> BoxedStrategy<obs_scene_render_triggers> {
+    (
+        (
+            any_i32_biased(),
+            any_i32_biased(),
+            any_i32_biased(),
+            any_i32_biased(),
+        ),
+        (
+            any_i32_biased(),
+            any_i32_biased(),
+            any_i32_biased(),
+            any_i32_biased(),
+        ),
+        prop_oneof![-2i32..9, any::<i32>()],
+        prop_oneof![-1i32..4, any::<i32>()],
+        prop_oneof![-2i32..9, any::<i32>()],
+        any::<bool>(),
+        any::<bool>(),
+    )
+        .prop_map(
+            |(c, b, scale_filter, blend_method, blend_type, is_scene, is_group)| {
+                obs_scene_render_triggers {
+                    crop_left: c.0,
+                    crop_top: c.1,
+                    crop_right: c.2,
+                    crop_bottom: c.3,
+                    bounds_crop_left: b.0,
+                    bounds_crop_top: b.1,
+                    bounds_crop_right: b.2,
+                    bounds_crop_bottom: b.3,
+                    scale_filter,
+                    blend_method,
+                    blend_type,
+                    is_scene,
+                    is_group,
+                }
+            },
+        )
+        .boxed()
+}
+
+fn any_batch_input() -> BoxedStrategy<obs_scene_render_item_input> {
+    (
+        any_batch_triggers(),
+        any_scale(),
+        any_scale(),
+        any::<u32>(),
+        prop_oneof![-1i32..5, any::<i32>()],
+        prop_oneof![-1i32..5, any::<i32>()],
+        any::<[bool; 5]>(),
+    )
+        .prop_map(
+            |(triggers, scale_x, scale_y, white_bits, current_space, source_space, f)| {
+                obs_scene_render_item_input {
+                    triggers,
+                    scale_x,
+                    scale_y,
+                    sdr_white_level: f32::from_bits(white_bits),
+                    current_space,
+                    source_space,
+                    has_texrender: f[0],
+                    format_matches: f[1],
+                    user_visible: f[2],
+                    show_active: f[3],
+                    hide_active: f[4],
+                }
+            },
+        )
+        .boxed()
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(obs_c_oracle::parity::cases(2000)))]
 
     #[test]
     fn batch_item_plan_and_size_match_oracle(
-        c in [any_i32_biased(), any_i32_biased(), any_i32_biased(), any_i32_biased()],
-        b in [any_i32_biased(), any_i32_biased(), any_i32_biased(), any_i32_biased()],
-        scale_filter in prop_oneof![-2i32..9, any::<i32>()],
-        blend_method in prop_oneof![-1i32..4, any::<i32>()],
-        blend_type in prop_oneof![-2i32..9, any::<i32>()],
-        flags in any::<[bool; 7]>(),
-        sx in any_scale(),
-        sy in any_scale(),
-        white_bits in any::<u32>(),
-        current_space in prop_oneof![-1i32..5, any::<i32>()],
-        source_space in prop_oneof![-1i32..5, any::<i32>()],
-        mat_bits in any_matrix(),
+        input in any_batch_input(),
+        mat_bits in any_matrix().boxed(),
         width in prop_oneof![Just(0u32), 1u32..4096, any::<u32>()],
         height in prop_oneof![Just(0u32), 1u32..4096, any::<u32>()],
     ) {
-        let triggers = obs_scene_render_triggers {
-            crop_left: c[0],
-            crop_top: c[1],
-            crop_right: c[2],
-            crop_bottom: c[3],
-            bounds_crop_left: b[0],
-            bounds_crop_top: b[1],
-            bounds_crop_right: b[2],
-            bounds_crop_bottom: b[3],
-            scale_filter,
-            blend_method,
-            blend_type,
-            is_scene: flags[0],
-            is_group: flags[1],
-        };
-        let white = f32::from_bits(white_bits);
-        let input = obs_scene_render_item_input {
-            triggers,
-            scale_x: sx,
-            scale_y: sy,
-            sdr_white_level: white,
-            current_space,
-            source_space,
-            has_texrender: flags[2],
-            format_matches: flags[3],
-            user_visible: flags[4],
-            show_active: flags[5],
-            hide_active: flags[6],
-        };
+        let triggers = input.triggers;
+        let sx = input.scale_x;
+        let sy = input.scale_y;
+        let white = input.sdr_white_level;
+        let current_space = input.current_space;
+        let source_space = input.source_space;
         let f = |i: usize| f32::from_bits(mat_bits[i]);
         let row = |i: usize| vec4 { x: f(i), y: f(i + 1), z: f(i + 2), w: f(i + 3) };
         let orow = |i: usize| OracleVec4 { x: f(i), y: f(i + 1), z: f(i + 2), w: f(i + 3) };

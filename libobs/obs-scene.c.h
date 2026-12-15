@@ -361,36 +361,6 @@ _Static_assert(OBS_SCENE_ITEM_BLEND_MULTIPLY == OBS_BLEND_MULTIPLY, "OBS_BLEND_M
 _Static_assert(OBS_SCENE_ITEM_BLEND_LIGHTEN == OBS_BLEND_LIGHTEN, "OBS_BLEND_LIGHTEN");
 _Static_assert(OBS_SCENE_ITEM_BLEND_DARKEN == OBS_BLEND_DARKEN, "OBS_BLEND_DARKEN");
 
-static inline bool item_texture_enabled(const struct obs_scene_item *item)
-{
-	const struct obs_scene_render_triggers triggers = {
-		.crop_left = item->crop.left,
-		.crop_top = item->crop.top,
-		.crop_right = item->crop.right,
-		.crop_bottom = item->crop.bottom,
-		.bounds_crop_left = item->bounds_crop.left,
-		.bounds_crop_top = item->bounds_crop.top,
-		.bounds_crop_right = item->bounds_crop.right,
-		.bounds_crop_bottom = item->bounds_crop.bottom,
-		.scale_filter = (int)item->scale_filter,
-		.blend_method = (int)item->blend_method,
-		.blend_type = (int)item->blend_type,
-		.is_scene = item->source && item->source->info.type == OBS_SOURCE_TYPE_SCENE,
-		.is_group = item->is_group,
-	};
-	return obs_scene_render_texture_enabled(&triggers);
-}
-
-/* The child render_item() draws: the show transition is asked for only when
- * the item is visible, and the hide transition only when it is not. */
-static inline enum obs_scene_render_child_id item_render_child(const struct obs_scene_item *item)
-{
-	const bool user_visible = os_atomic_load_bool(&item->user_visible);
-	const bool show_active = user_visible && scene_transition_active(item->show_transition);
-	const bool hide_active = !user_visible && scene_transition_active(item->hide_transition);
-	return obs_scene_render_child(user_visible, show_active, hide_active);
-}
-
 static gs_effect_t *render_effect(int effect)
 {
 	switch (effect) {
@@ -429,8 +399,7 @@ static const char *render_technique_name(enum obs_scene_render_technique_id tech
 	return "Draw";
 }
 
-static void render_item_texture(struct obs_scene_item *item, enum gs_color_space current_space,
-				enum gs_color_space source_space)
+static void render_item_texture(struct obs_scene_item *item, const struct obs_scene_render_item_plan *plan)
 {
 	gs_texture_t *tex = gs_texrender_get_texture(item->item_render);
 	if (!tex) {
@@ -442,16 +411,14 @@ static void render_item_texture(struct obs_scene_item *item, enum gs_color_space
 	uint32_t cx = gs_texture_get_width(tex);
 	uint32_t cy = gs_texture_get_height(tex);
 
-	struct obs_scene_render_effect_plan plan;
-	obs_scene_render_effect((int)item->scale_filter, item->output_scale.x, item->output_scale.y, &plan);
-	gs_effect_t *effect = render_effect(plan.effect);
+	gs_effect_t *effect = render_effect(plan->effect.effect);
 
-	if (plan.point_sampler) {
+	if (plan->effect.point_sampler) {
 		gs_eparam_t *image = gs_effect_get_param_by_name(effect, "image");
 		gs_effect_set_next_sampler(image, obs->video.point_sampler);
 	}
 
-	if (plan.base_dimension) {
+	if (plan->effect.base_dimension) {
 		gs_eparam_t *const scale_param = gs_effect_get_param_by_name(effect, "base_dimension");
 		if (scale_param) {
 			struct vec2 base_res = {(float)cx, (float)cy};
@@ -467,21 +434,17 @@ static void render_item_texture(struct obs_scene_item *item, enum gs_color_space
 		}
 	}
 
-	const float multiplier =
-		obs_scene_render_multiplier((int)current_space, (int)source_space, obs_get_video_sdr_white_level());
-	const char *tech_name =
-		render_technique_name(obs_scene_render_technique(plan.upscale, (int)current_space, (int)source_space));
+	const char *tech_name = render_technique_name((enum obs_scene_render_technique_id)plan->technique);
 
 	gs_eparam_t *const multiplier_param = gs_effect_get_param_by_name(effect, "multiplier");
 	if (multiplier_param)
-		gs_effect_set_float(multiplier_param, multiplier);
+		gs_effect_set_float(multiplier_param, plan->multiplier);
 
 	gs_blend_state_push();
 
 	/* The row: obs_scene_render_blend_row(), Normal for a mode outside the
 	 * table (#6770). */
-	const struct obs_blend_mode_param *blend =
-		&obs_blend_mode_params[obs_scene_render_blend_row((int)item->blend_type)];
+	const struct obs_blend_mode_param *blend = &obs_blend_mode_params[plan->blend_row];
 	gs_blend_function_separate(blend->src_color, blend->dst_color, blend->src_alpha, blend->dst_alpha);
 	gs_blend_op(blend->op);
 
@@ -498,11 +461,11 @@ static void render_item_texture(struct obs_scene_item *item, enum gs_color_space
  * while its source has no size (a Media Source that cleared its frame at the
  * end), so render the running transition anyway: with no size it draws
  * nothing, as for an item drawn directly. */
-static void render_empty_item_transition(struct obs_scene_item *item)
+static void render_empty_item_transition(struct obs_scene_item *item, enum obs_scene_render_child_id child)
 {
 	obs_source_t *transition = NULL;
 
-	switch (item_render_child(item)) {
+	switch (child) {
 	case OBS_SCENE_RENDER_CHILD_SHOW:
 		transition = item->show_transition;
 		break;
@@ -524,19 +487,50 @@ static inline void render_item(struct obs_scene_item *item)
 {
 	GS_DEBUG_MARKER_BEGIN_FORMAT(GS_DEBUG_COLOR_ITEM, "Item: %s", obs_source_get_name(item->source));
 
-	const bool use_texrender = item_texture_enabled(item);
-
 	obs_source_t *const source = item->source;
 	const enum gs_color_space current_space = gs_get_color_space();
 	const enum gs_color_space source_space = obs_source_get_color_space(source, 1, &current_space);
 	const enum gs_color_format format = gs_get_format_from_space(source_space);
 
-	/* The texrender's format is asked for only when one is there and
-	 * wanted. */
-	const bool format_matches = item->item_render && use_texrender &&
-				    (gs_texrender_get_format(item->item_render) == format);
-	const enum obs_scene_render_texrender action =
-		obs_scene_render_texrender_action(item->item_render != NULL, use_texrender, format_matches);
+	const bool has_texrender = item->item_render != NULL;
+	const bool format_matches = has_texrender && (gs_texrender_get_format(item->item_render) == format);
+	const bool user_visible = os_atomic_load_bool(&item->user_visible);
+	const bool show_active = user_visible && scene_transition_active(item->show_transition);
+	const bool hide_active = !user_visible && scene_transition_active(item->hide_transition);
+
+	const struct obs_scene_render_item_input input = {
+		.triggers =
+			{
+				.crop_left = item->crop.left,
+				.crop_top = item->crop.top,
+				.crop_right = item->crop.right,
+				.crop_bottom = item->crop.bottom,
+				.bounds_crop_left = item->bounds_crop.left,
+				.bounds_crop_top = item->bounds_crop.top,
+				.bounds_crop_right = item->bounds_crop.right,
+				.bounds_crop_bottom = item->bounds_crop.bottom,
+				.scale_filter = (int)item->scale_filter,
+				.blend_method = (int)item->blend_method,
+				.blend_type = (int)item->blend_type,
+				.is_scene = source && source->info.type == OBS_SOURCE_TYPE_SCENE,
+				.is_group = item->is_group,
+			},
+		.scale_x = item->output_scale.x,
+		.scale_y = item->output_scale.y,
+		.sdr_white_level = (obs && obs->video.graphics) ? obs->video.sdr_white_level : 300.f,
+		.current_space = (int)current_space,
+		.source_space = (int)source_space,
+		.has_texrender = has_texrender,
+		.format_matches = format_matches,
+		.user_visible = user_visible,
+		.show_active = show_active,
+		.hide_active = hide_active,
+	};
+	struct obs_scene_render_item_plan plan;
+	obs_scene_render_item_plan(&input, &item->draw_transform, &plan);
+
+	const enum obs_scene_render_texrender action = (enum obs_scene_render_texrender)plan.texrender_action;
+	const enum obs_scene_render_child_id child = (enum obs_scene_render_child_id)plan.child;
 
 	if (action == OBS_SCENE_RENDER_TEXRENDER_DESTROY || action == OBS_SCENE_RENDER_TEXRENDER_RECREATE) {
 		gs_texrender_destroy(item->item_render);
@@ -550,14 +544,16 @@ static inline void render_item(struct obs_scene_item *item)
 	if (item->item_render) {
 		uint32_t width = obs_source_get_width(item->source);
 		uint32_t height = obs_source_get_height(item->source);
+		struct obs_scene_render_size_plan size_plan;
+		obs_scene_render_texrender_size(&input.triggers, width, height, &size_plan);
 
-		if (obs_scene_render_size_empty(width, height)) {
-			render_empty_item_transition(item);
+		if (size_plan.size_empty) {
+			render_empty_item_transition(item, child);
 			goto cleanup;
 		}
 
-		uint32_t cx = calc_cx(item, width);
-		uint32_t cy = calc_cy(item, height);
+		uint32_t cx = size_plan.cx;
+		uint32_t cy = size_plan.cy;
 
 		if (cx && cy && gs_texrender_begin_with_color_space(item->item_render, cx, cy, source_space)) {
 			float cx_scale = (float)width / (float)cx;
@@ -566,7 +562,7 @@ static inline void render_item(struct obs_scene_item *item)
 
 			/* White for Darken (#1406), see
 			 * obs_scene_render_clear_white(). */
-			if (obs_scene_render_clear_white((int)item->blend_type))
+			if (plan.clear_white)
 				vec4_set(&clear_color, 1.0f, 1.0f, 1.0f, 1.0f);
 			else
 				vec4_zero(&clear_color);
@@ -574,10 +570,9 @@ static inline void render_item(struct obs_scene_item *item)
 			gs_ortho(0.0f, (float)width, 0.0f, (float)height, -100.0f, 100.0f);
 
 			gs_matrix_scale3f(cx_scale, cy_scale, 1.0f);
-			gs_matrix_translate3f(-obs_scene_crop_offset(item->crop.left, item->bounds_crop.left),
-					      -obs_scene_crop_offset(item->crop.top, item->bounds_crop.top), 0.0f);
+			gs_matrix_translate3f(-plan.crop_offset_x, -plan.crop_offset_y, 0.0f);
 
-			switch (item_render_child(item)) {
+			switch (child) {
 			case OBS_SCENE_RENDER_CHILD_SHOW: {
 				const uint32_t show_cx = obs_source_get_width(item->source);
 				const uint32_t show_cy = obs_source_get_height(item->source);
@@ -603,14 +598,14 @@ static inline void render_item(struct obs_scene_item *item)
 		}
 	}
 
-	const bool linear_srgb = obs_scene_render_linear_srgb(item->item_render != NULL, (int)item->blend_method);
+	const bool linear_srgb = item->item_render ? plan.linear_srgb : true;
 	const bool previous = gs_set_linear_srgb(linear_srgb);
 	gs_matrix_push();
 	gs_matrix_mul(&item->draw_transform);
 	if (item->item_render) {
-		render_item_texture(item, current_space, source_space);
+		render_item_texture(item, &plan);
 	} else {
-		switch (item_render_child(item)) {
+		switch (child) {
 		case OBS_SCENE_RENDER_CHILD_SHOW: {
 			const uint32_t cx = obs_source_get_width(item->source);
 			const uint32_t cy = obs_source_get_height(item->source);
@@ -626,7 +621,8 @@ static inline void render_item(struct obs_scene_item *item)
 			break;
 		}
 		case OBS_SCENE_RENDER_CHILD_SOURCE: {
-			const bool centered = obs_scene_texcoords_centered(&item->draw_transform);
+			const bool centered = plan.use_texrender ? obs_scene_texcoords_centered(&item->draw_transform)
+								 : plan.texcoords_centered;
 			obs_source_set_texcoords_centered(item->source, centered);
 			obs_source_video_render(item->source);
 			obs_source_set_texcoords_centered(item->source, false);
@@ -1087,33 +1083,35 @@ static uint32_t canvas_getheight(obs_weak_canvas_t *weak)
  * timestamp and mix, and mixes. It reads each item and source field only
  * where the old expressions read it, in their order. */
 
-/* The source an item's audio is read from. The reads of the old
- * `visible && active(show) ? show : !visible && active(hide) ? hide : source`:
- * visible, the show transition when visible, then, when it is not picked,
- * visible again and the hide transition when not visible. */
-static inline struct obs_source *audio_window_source(struct obs_scene_item *item)
+/* Collects the inputs for obs_scene_audio_window_pick_batch() with the exact
+ * short-circuit reads of the original `visible && active(show) ? show :
+ * !visible && active(hide) ? hide : source`. */
+static inline struct obs_scene_audio_window_pick_input audio_window_pick_collect(const struct obs_scene_item *item)
 {
-	bool visible = os_atomic_load_bool(&item->visible);
-	bool show_active = false;
-	bool hide_active = false;
+	struct obs_scene_audio_window_pick_input in = {0};
 
-	if (visible)
-		show_active = scene_transition_active(item->show_transition);
-	if (!show_active) {
-		visible = os_atomic_load_bool(&item->visible);
-		if (!visible)
-			hide_active = scene_transition_active(item->hide_transition);
+	in.visible = os_atomic_load_bool(&item->visible);
+	if (in.visible)
+		in.show_active = scene_transition_active(item->show_transition);
+	if (!in.show_active) {
+		in.visible = os_atomic_load_bool(&item->visible);
+		if (!in.visible)
+			in.hide_active = scene_transition_active(item->hide_transition);
 	}
+	return in;
+}
 
-	switch (obs_scene_audio_window_pick(visible, show_active, hide_active)) {
+static inline struct obs_source *audio_window_child_source(const struct obs_scene_item *item, int child)
+{
+	switch (child) {
 	case OBS_SCENE_AUDIO_WINDOW_SHOW:
 		return item->show_transition;
 	case OBS_SCENE_AUDIO_WINDOW_HIDE:
 		return item->hide_transition;
 	case OBS_SCENE_AUDIO_WINDOW_SOURCE:
-		break;
+	default:
+		return item->source;
 	}
-	return item->source;
 }
 
 /* The reads of the old `item->visible || active(hide)`: visible, and the
@@ -1128,31 +1126,62 @@ static inline void audio_window_heard(const struct obs_scene_item *item, bool *v
 static bool scene_audio_render(void *data, uint64_t *ts_out, struct obs_source_audio_mix *audio_output, uint32_t mixers,
 			       size_t channels, size_t sample_rate)
 {
+	enum { SCENE_AUDIO_BATCH_SIZE = 64 };
 	uint64_t timestamp = 0;
+	bool silent = true;
 	float buf[AUDIO_OUTPUT_FRAMES];
 	struct obs_source_audio_mix child_audio;
 	struct obs_scene *scene = data;
 	struct obs_scene_item *item;
+	struct obs_scene_item *batch_items[SCENE_AUDIO_BATCH_SIZE];
+	struct obs_source *batch_sources[SCENE_AUDIO_BATCH_SIZE];
+	struct obs_scene_audio_window_pick_input pick_inputs[SCENE_AUDIO_BATCH_SIZE];
+	struct obs_scene_audio_window_count_input count_inputs[SCENE_AUDIO_BATCH_SIZE];
+	int children[SCENE_AUDIO_BATCH_SIZE];
+	bool counted[SCENE_AUDIO_BATCH_SIZE];
+	uint64_t ts_batch[SCENE_AUDIO_BATCH_SIZE];
 
 	audio_lock(scene);
 
 	item = scene->first_item;
 	while (item) {
-		struct obs_source *source = audio_window_source(item);
-		const bool pending = obs_source_audio_pending(source);
-		bool visible = false;
-		bool hide_active = false;
+		size_t n = 0;
+		while (item && n < SCENE_AUDIO_BATCH_SIZE) {
+			batch_items[n] = item;
+			pick_inputs[n] = audio_window_pick_collect(item);
+			n++;
+			item = item->next;
+		}
 
-		if (!pending)
-			audio_window_heard(item, &visible, &hide_active);
+		obs_scene_audio_window_pick_batch(pick_inputs, children, n);
 
-		if (obs_scene_audio_window_counts(pending, visible, hide_active))
-			timestamp = obs_scene_audio_window_earliest(timestamp, obs_source_get_audio_timestamp(source));
+		for (size_t i = 0; i < n; i++) {
+			struct obs_source *source = audio_window_child_source(batch_items[i], children[i]);
+			const bool pending = obs_source_audio_pending(source);
+			bool visible = false;
+			bool hide_active = false;
 
-		item = item->next;
+			if (!pending)
+				audio_window_heard(batch_items[i], &visible, &hide_active);
+
+			batch_sources[i] = source;
+			count_inputs[i].pending = pending;
+			count_inputs[i].visible = visible;
+			count_inputs[i].hide_active = hide_active;
+		}
+
+		obs_scene_audio_window_counts_batch(count_inputs, counted, n);
+
+		size_t ts_count = 0;
+		for (size_t i = 0; i < n; i++) {
+			if (counted[i])
+				ts_batch[ts_count++] = obs_source_get_audio_timestamp(batch_sources[i]);
+		}
+		if (ts_count > 0)
+			timestamp = obs_scene_audio_window_earliest_batch(timestamp, ts_batch, ts_count, &silent);
 	}
 
-	if (obs_scene_audio_window_silent(timestamp)) {
+	if (silent) {
 		/* just process all pending audio actions if no audio playing,
 		 * otherwise audio actions will just never be processed */
 		item = scene->first_item;
@@ -1167,53 +1196,66 @@ static bool scene_audio_render(void *data, uint64_t *ts_out, struct obs_source_a
 
 	item = scene->first_item;
 	while (item) {
-		struct obs_scene_audio_window window;
-		uint64_t source_ts = 0;
-		bool apply_buf;
-		bool pending;
-		bool visible = false;
-		bool hide_active = false;
-		struct obs_source *source = audio_window_source(item);
-
-		apply_buf = apply_scene_item_volume(item, buf, timestamp, sample_rate);
-
-		pending = obs_source_audio_pending(source);
-		if (!pending)
-			source_ts = obs_source_get_audio_timestamp(source);
-
-		window = obs_scene_audio_window_frames(pending, source_ts, timestamp, sample_rate);
-		if (!window.mix) {
+		size_t n = 0;
+		while (item && n < SCENE_AUDIO_BATCH_SIZE) {
+			batch_items[n] = item;
+			pick_inputs[n] = audio_window_pick_collect(item);
+			n++;
 			item = item->next;
-			continue;
 		}
 
-		if (!apply_buf)
-			audio_window_heard(item, &visible, &hide_active);
+		obs_scene_audio_window_pick_batch(pick_inputs, children, n);
 
-		if (!obs_scene_audio_window_mixes(apply_buf, visible, hide_active)) {
-			item = item->next;
-			continue;
-		}
+		for (size_t i = 0; i < n; i++) {
+			struct obs_scene_item *cur = batch_items[i];
+			struct obs_source *source = audio_window_child_source(cur, children[i]);
+			struct obs_scene_audio_window window;
+			uint64_t source_ts = 0;
+			bool apply_buf;
+			bool pending;
+			bool visible = false;
+			bool hide_active = false;
 
-		obs_source_get_audio_mix(source, &child_audio);
+			apply_buf = apply_scene_item_volume(cur, buf, timestamp, sample_rate);
 
-		if (obs_scene_audio_window_adds(source->audio_is_duplicated)) {
+			pending = obs_source_audio_pending(source);
+			if (!pending)
+				source_ts = obs_source_get_audio_timestamp(source);
+
+			if (!pending && !apply_buf)
+				audio_window_heard(cur, &visible, &hide_active);
+
+			window = obs_scene_audio_window_item_mix(pending, source_ts, timestamp, sample_rate, apply_buf,
+								 visible, hide_active);
+			if (!window.mix)
+				continue;
+
+			obs_source_get_audio_mix(source, &child_audio);
+
+			float *out_planes[MAX_AUDIO_MIXES * MAX_AUDIO_CHANNELS];
+			const float *in_planes[MAX_AUDIO_MIXES * MAX_AUDIO_CHANNELS];
+			size_t plane_count = 0;
 			for (size_t mix = 0; mix < MAX_AUDIO_MIXES; mix++) {
-				if ((mixers & (1 << mix)) == 0)
+				if ((mixers & (1u << mix)) == 0)
 					continue;
 
 				for (size_t ch = 0; ch < channels; ch++) {
-					float *out = audio_output->output[mix].data[ch];
-					float *in = child_audio.output[mix].data[ch];
-					if (apply_buf)
-						obs_scene_audio_mix_with_buf(out, in, buf, window.pos, window.count);
-					else
-						obs_scene_audio_mix_add(out, in, window.pos, window.count);
+					out_planes[plane_count] = audio_output->output[mix].data[ch];
+					in_planes[plane_count] = child_audio.output[mix].data[ch];
+					plane_count++;
+					if (plane_count == MAX_AUDIO_MIXES * MAX_AUDIO_CHANNELS) {
+						obs_scene_audio_mix_planes(out_planes, in_planes, plane_count,
+									   apply_buf ? buf : NULL, window.pos,
+									   window.count, source->audio_is_duplicated);
+						plane_count = 0;
+					}
 				}
 			}
+			if (plane_count > 0) {
+				obs_scene_audio_mix_planes(out_planes, in_planes, plane_count, apply_buf ? buf : NULL,
+							   window.pos, window.count, source->audio_is_duplicated);
+			}
 		}
-
-		item = item->next;
 	}
 
 	*ts_out = timestamp;

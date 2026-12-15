@@ -75,10 +75,6 @@ pub unsafe extern "C" fn obs_scene_audio_mix_add(
     audio_mix::mix_add(out, input);
 }
 
-/// Maximum number of active `(mix, channel)` planes in a single stack chunk
-/// (`MAX_AUDIO_MIXES * MAX_AUDIO_CHANNELS == 6 * 8`).
-const MAX_STACK_PLANES: usize = 48;
-
 /// `void obs_scene_audio_mix_planes(float *const *out_planes,
 /// const float *const *in_planes, size_t plane_count, const float *buf,
 /// size_t pos, size_t count, bool audio_is_duplicated)`.
@@ -116,41 +112,24 @@ pub unsafe extern "C" fn obs_scene_audio_mix_planes(
             slice::from_raw_parts(in_planes, plane_count),
         )
     };
-    let gain = if buf.is_null() {
-        None
+    let planes = outs.iter().zip(ins.iter()).filter_map(|(&o, &inp)| {
+        if o.is_null() || inp.is_null() {
+            return None;
+        }
+        // SAFETY: caller guarantees distinct writable `out[pos..pos+count]`
+        // and readable `in[..count]` for every non-null plane pair.
+        Some(unsafe {
+            (
+                slice::from_raw_parts_mut(o.add(pos), count),
+                slice::from_raw_parts(inp, count),
+            )
+        })
+    });
+    if buf.is_null() {
+        audio_mix::mix_add_planes_iter(planes);
     } else {
         // SAFETY: `buf` is non-null and readable for `count` floats.
-        Some(unsafe { slice::from_raw_parts(buf, count) })
-    };
-    let mut offset = 0;
-    while offset < plane_count {
-        let end = (offset + MAX_STACK_PLANES).min(plane_count);
-        let mut pairs: [(&mut [f32], &[f32]); MAX_STACK_PLANES] =
-            core::array::from_fn(|_| (&mut [][..], &[][..]));
-        let mut n = 0;
-        for i in offset..end {
-            let o = outs[i];
-            let inp = ins[i];
-            if o.is_null() || inp.is_null() {
-                continue;
-            }
-            // SAFETY: caller guarantees distinct writable `out[pos..pos+count]`
-            // and readable `in[..count]` for every non-null plane pair.
-            pairs[n] = unsafe {
-                (
-                    slice::from_raw_parts_mut(o.add(pos), count),
-                    slice::from_raw_parts(inp, count),
-                )
-            };
-            n += 1;
-        }
-        if n > 0 {
-            if let Some(gain) = gain {
-                audio_mix::mix_with_buf_planes(&mut pairs[..n], gain);
-            } else {
-                audio_mix::mix_add_planes(&mut pairs[..n]);
-            }
-        }
-        offset = end;
+        let gain = unsafe { slice::from_raw_parts(buf, count) };
+        audio_mix::mix_with_buf_planes_iter(planes, gain);
     }
 }

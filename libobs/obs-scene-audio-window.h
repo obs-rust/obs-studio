@@ -108,3 +108,36 @@ bool obs_scene_audio_window_mixes(bool apply_buf, bool visible, bool hide_active
 /* Whether the item's mix, once read (obs_source_get_audio_mix()), is added
  * to the scene's. audio_is_duplicated: the picked source's flag. */
 bool obs_scene_audio_window_adds(bool audio_is_duplicated);
+
+/* Inputs for one item in obs_scene_audio_window_pick_batch(). */
+struct obs_scene_audio_window_pick_input {
+	bool visible;
+	bool show_active;
+	bool hide_active;
+};
+
+/* Inputs for one item in obs_scene_audio_window_counts_batch(). */
+struct obs_scene_audio_window_count_input {
+	bool pending;
+	bool visible;
+	bool hide_active;
+};
+
+/* Batched obs_scene_audio_window_pick() over count items. */
+void obs_scene_audio_window_pick_batch(const struct obs_scene_audio_window_pick_input *inputs, int *children_out,
+				       size_t count);
+
+/* Batched obs_scene_audio_window_counts() over count items. */
+void obs_scene_audio_window_counts_batch(const struct obs_scene_audio_window_count_input *inputs, bool *counts_out,
+					 size_t count);
+
+/* Batched obs_scene_audio_window_earliest() fold + obs_scene_audio_window_silent()
+ * check over count source timestamps. silent_out may be NULL. */
+uint64_t obs_scene_audio_window_earliest_batch(uint64_t timestamp, const uint64_t *source_ts, size_t count,
+					       bool *silent_out);
+
+/* Combined obs_scene_audio_window_frames() + obs_scene_audio_window_mixes()
+ * decision for Pass 2 of scene_audio_render(). */
+struct obs_scene_audio_window obs_scene_audio_window_item_mix(bool pending, uint64_t source_ts, uint64_t timestamp,
+							      size_t sample_rate, bool apply_buf, bool visible,
+							      bool hide_active);

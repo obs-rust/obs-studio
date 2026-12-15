@@ -196,35 +196,40 @@ pub struct CountInput {
 }
 
 /// Batched [`pick`] over a slice of scene items.
-#[allow(clippy::todo)]
-pub fn pick_batch(_inputs: &[PickInput], _out: &mut [Child]) {
-    todo!("batched audio window pick")
+pub fn pick_batch(inputs: &[PickInput], out: &mut [Child]) {
+    for (inp, slot) in inputs.iter().zip(out.iter_mut()) {
+        *slot = pick(inp.visible, inp.show_active, inp.hide_active);
+    }
 }
 
 /// Batched [`counts`] over a slice of scene items.
-#[allow(clippy::todo)]
-pub fn counts_batch(_inputs: &[CountInput], _out: &mut [bool]) {
-    todo!("batched audio window counts")
+pub fn counts_batch(inputs: &[CountInput], out: &mut [bool]) {
+    for (inp, slot) in inputs.iter().zip(out.iter_mut()) {
+        *slot = counts(inp.pending, inp.visible, inp.hide_active);
+    }
 }
 
 /// Batched [`earliest`] fold + [`silent`] check over a slice of source timestamps.
 #[must_use]
-#[allow(clippy::todo)]
-pub fn earliest_batch(_timestamp: u64, _source_ts: &[u64]) -> (u64, bool) {
-    todo!("batched audio window earliest")
+pub fn earliest_batch(timestamp: u64, source_ts: &[u64]) -> (u64, bool) {
+    let min_ts = source_ts.iter().copied().fold(timestamp, earliest);
+    (min_ts, silent(min_ts))
 }
 
 /// Combined [`frames`] + [`mixes`] decision for Pass 2 of `scene_audio_render()`.
 #[must_use]
-#[allow(clippy::todo)]
 pub fn item_mix(
-    _pending: bool,
-    _source_ts: u64,
-    _timestamp: u64,
-    _sample_rate: u64,
-    _apply_buf: bool,
-    _visible: bool,
-    _hide_active: bool,
+    pending: bool,
+    source_ts: u64,
+    timestamp: u64,
+    sample_rate: u64,
+    apply_buf: bool,
+    visible: bool,
+    hide_active: bool,
 ) -> Option<Frames> {
-    todo!("batched audio window item_mix")
+    let w = frames(pending, source_ts, timestamp, sample_rate)?;
+    if !mixes(apply_buf, visible, hide_active) {
+        return None;
+    }
+    Some(w)
 }
