@@ -39,6 +39,8 @@
 )]
 
 pub use crate::output_start_stop_encoders::Track;
+use crate::output_stop::{delay_on, encoded, has_audio, has_video, service};
+use crate::raw_audio::interleave;
 
 /// The steps of the three functions on one output, each call one step.
 pub trait EndCaptureThreadsFields {
@@ -88,18 +90,62 @@ pub trait EndCaptureThreadsFields {
 
 /// `end_data_capture_thread(output)`.
 pub fn end_data_capture_thread<F: EndCaptureThreadsFields + ?Sized>(output: &mut F) {
-    let _ = output;
-    todo!("end_data_capture_thread")
+    let flags = output.flags();
+    let video = has_video(flags);
+    let audio = has_audio(flags);
+
+    if encoded(flags) {
+        let encoded_callback = if delay_on(output.active_delay_ns()) {
+            output.process_delay()
+        } else if interleave(video, audio) {
+            output.interleave_packets()
+        } else {
+            output.default_encoded_callback()
+        };
+        if video {
+            output.stop_video_encoders(encoded_callback);
+        }
+        if audio {
+            output.stop_audio_encoders(encoded_callback);
+        }
+    } else {
+        if video {
+            let callback = output.default_raw_video_callback();
+            output.stop_raw_video(callback);
+        }
+        if audio {
+            output.stop_raw_audio();
+        }
+    }
+
+    if service(flags) {
+        output.deactivate_service();
+    }
+    if delay_on(output.active_delay_ns()) {
+        output.cleanup_delay();
+    }
+
+    // Signal consumers may run at once on another thread: `active` is
+    // cleared before they wake.
+    output.clear_active();
+    output.signal_deactivate();
+    output.signal_stopping();
+    output.clear_end_thread_active();
 }
 
 /// `shutdown_unstarted_encoders(output)`.
 pub fn shutdown_unstarted_encoders<F: EndCaptureThreadsFields + ?Sized>(output: &mut F) {
-    let _ = output;
-    todo!("shutdown_unstarted_encoders")
+    for track in [Track::Video, Track::Audio] {
+        for idx in 0..track.slots() {
+            if output.has_encoder(track, idx) {
+                output.shutdown_unstarted(track, idx);
+            }
+        }
+    }
 }
 
 /// `shutdown_unstarted_encoders_thread(output)`.
 pub fn shutdown_unstarted_encoders_thread<F: EndCaptureThreadsFields + ?Sized>(output: &mut F) {
-    let _ = output;
-    todo!("shutdown_unstarted_encoders_thread")
+    shutdown_unstarted_encoders(output);
+    output.clear_end_thread_active();
 }
