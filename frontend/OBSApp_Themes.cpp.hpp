@@ -766,7 +766,7 @@ static QString FormatThemeVariableValue(const QHash<QString, OBSThemeVariable> &
 	if (replace.endsWith(u"px")) {
 		QStringView replaceValue = QStringView(replace).sliced(0, replace.length() - 2);
 		int val = static_cast<int>(std::roundf(static_cast<float>(replaceValue.toDouble())));
-		replace = QString::number(val) + u"px";
+		replace = QString::number(val) + QStringLiteral("px");
 	}
 
 	return replace;
