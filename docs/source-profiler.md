@@ -79,7 +79,7 @@ At the end of a timed run the vendor emits the vendor event `SourceProfilerRunFi
 - `plugin` is the `mod_name` of the module that registered the source's type, or `core` for a type that libobs registers. Script sources show as `frontend-tools` (#5906).
 - `name` is the name the source had at its first profiled tick. A source removed during the run keeps its line with `"removed":true`.
 - Plugins and sources come highest render time first, then by name.
-- `gpu_render_avg_ns` and `gpu_render_max_ns` are the GPU self time (#5957), on a row with GPU frames only: a run with GPU timing on a renderer with GPU timers (OpenGL, D3D11; the Metal renderer has none). A GPU timer covers everything drawn inside its pass, so the self time of a pass is its timer minus the timers of the passes drawn directly inside it, at least 0. For a source it is the sum over its passes in a frame, and for a plugin the sum over its sources.
+- `gpu_render_avg_ns` and `gpu_render_max_ns` are the GPU self time (#5957), on a row with GPU frames only: a run with GPU timing on a renderer with GPU timers (OpenGL, D3D11, and Metal via `MTLCounterSampleBuffer` `atStageBoundary` / command-buffer completion fallback per #6899). A GPU timer covers everything drawn inside its pass, so the self time of a pass is its timer minus the timers of the passes drawn directly inside it, at least 0. For a source it is the sum over its passes in a frame, and for a plugin the sum over its sources.
 - The GPU average is over the frames with a GPU value, which are fewer than the profiled frames: GPU timing starts one frame late, and a frame has no value when a timer has no data, the GPU timers were disjoint, or a pass drawn inside has no value. A plugin frame has a value only when each of its sources has one.
 - `source_profiler_fill_result()` (the upstream API) keeps the inclusive GPU time of a source.
 - **Frame queue (#5992)**, on the rows of async video sources only (NDI, media, capture cards: sources that send their own frames):
@@ -122,3 +122,22 @@ At the end of a timed run the vendor emits the vendor event `SourceProfilerRunFi
   - Not counted: memory that a plugin allocates through the graphics API directly (CUDA, NVENC surfaces, its own D3D11, Metal or OpenGL objects), and the few buffers `gs_create()` makes before the table starts.
   - The table is on from startup, also outside a run: a run needs the resources that exist when it starts and the destroys of resources made before it. Each create and destroy costs one map insert or remove under a lock; a thread-local write before and after each source callback sets the owner. Nothing costs per frame unless a source makes resources per frame.
   - A plugin row gets `gpu_mem_bytes`, `gpu_mem_peak_bytes`, `gpu_mem_resources`, `gpu_mem_creates` and `gpu_mem_destroys`, the sums of its sources, only when one had resources; a plugin with GPU memory and no other values gets a row.
+
+## Live GPU pass tree & flame graph (#6900, #6902)
+
+For interactive GPU bottleneck inspection inside the Multi-GPU Inspector dialog
+([gpu-status.md](gpu-status.md)), libobs exposes a ref-counted live GPU pass tree
+snapshot without disturbing legacy batch runs or C-oracle parity:
+
+| Proc | Does |
+|---|---|
+| `void source_profiler_live_gpu_acquire(out int consumers)` | Increments the live GPU consumer reference count and enables non-blocking GPU pass timers on the next frame. |
+| `void source_profiler_live_gpu_release(out int consumers)` | Decrements the reference count; when it reaches `0` (and no batch run or upstream setting asks for GPU timing), GPU pass timers stop immediately with 0% idle overhead. |
+| `void source_profiler_live_gpu_tree(out string json)` | Returns the latest published hierarchical GPU pass tree JSON snapshot (`active`, `consumers`, `frame_index`, `skipped_frames`, `frame_budget_ns`, `total_gpu_ns`, `ema_total_gpu_ns`, `adapter_id`, `passes`, `encode_lane`, `cross_adapter_transfer`). |
+
+- **4-frame pooled timer ring & non-blocking readback:** `rust/obs-core/src/source_profiler_live.rs` pools `gs_timer_t` / `gs_timer_range_t` slots across 4 frames in flight so `gs_timer_get_data()` reads completed frames without stalling the graphics thread (`D3D11_ASYNC_GETDATA_DONOTFLUSH` on D3D11, `GL_QUERY_RESULT_AVAILABLE` on OpenGL, `MTLCounterSampleBuffer` `atStageBoundary` on Metal).
+- **Normalized hierarchy & synthetic stages:** `libobs/obs-video.c.h` brackets synthetic top-level pipeline stages (`Canvas Composite`, `Display Render`), and `source_profiler_live.rs` normalizes inverted filter-chain recursion into `Source -> Filter` nesting while attaching live per-source GPU memory (`gpu_memory_bytes`, `gpu_resources`) and 60-frame EMA smoothing (`ema_total_ns`, `ema_self_ns`).
+- **Parallel lanes & #6894 forward compatibility:** Active video encoders populate the parallel `encode_lane` (reusing #6046 encoder timings); every span carries an optional `adapter_id`, and `cross_adapter_transfer` carries optional cross-GPU PCIe offload telemetry for #6894.
+- **Zero idle overhead:** The `GpuFlameGraphWidget` inside `OBSGpuStatusDialog` starts strictly collapsed (`setExpanded(false)`, never persisted across restarts per #5956) and gates acquisition solely on `(expanded && shown && !paused && gpuPassTimers)`. Closing, hiding, pausing, or collapsing releases the consumer immediately.
+
+![Live GPU Flame Graph standalone closeup on an RTX 2080 Ti showing nested source and filter GPU pass bars and hover readout](images/gpu-flame-graph-widget.png)
