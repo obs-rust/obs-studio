@@ -1,7 +1,24 @@
 //! Lock-free bounded SPSC async audio encoder worker (Refs #6559, Refs #6569).
 //!
-//! RED baseline stub: executes consumer synchronously on the caller's thread
-//! until the GREEN lock-free SPSC worker replaces it.
+//! Offloads planar audio encoding from the real-time `audio-io: audio thread`
+//! onto a dedicated per-encoder worker thread via a bounded, power-of-two SPSC
+//! ring buffer:
+//! - Producer (RT audio thread): never blocks on a mutex/condvar and never
+//!   allocates after slot warm-up. Writes into its exclusively owned slot
+//!   (`tail & mask`), publishes `tail + 1` with `Release`, and wakes the
+//!   worker via `Thread::unpark()` only when the worker is parked. On ring
+//!   overflow, drops the packet immediately and increments `dropped`.
+//! - Consumer (worker thread): swaps its reusable local `AudioPacket` with
+//!   slot `head & mask` in O(1), publishes `head + 1` with `Release` *before*
+//!   running the encoder callback (freeing the slot immediately during slow
+//!   encodes and holding zero locks across the callback), and parks using a
+//!   `SeqCst` Dekker handshake when the ring is empty.
+//! - Shutdown: `StopMode::Drain` encodes all already-enqueued packets before
+//!   exiting; `StopMode::Abort` exits immediately without processing remaining
+//!   queued packets. If `stop_and_join()` is called from inside the worker
+//!   thread itself (e.g. `full_stop()` on an encode error), it returns the
+//!   `JoinHandle` for deferred reaping on another thread rather than
+//!   self-joining.
 
 #![deny(
     clippy::arithmetic_side_effects,
@@ -17,12 +34,21 @@
 
 use crate::encoder_receive_audio::MAX_AV_PLANES;
 use std::io;
-use std::sync::Mutex;
-use std::sync::atomic::{AtomicU64, AtomicU8, Ordering};
-use std::thread::{self, JoinHandle, ThreadId};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, AtomicUsize, Ordering, fence};
+use std::sync::{Arc, Mutex};
+use std::thread::{self, JoinHandle, Thread, ThreadId};
 
 /// Default bounded ring capacity (64 packets ~= 1.36 s at 48 kHz / 1024 frames).
 pub const DEFAULT_RING_CAPACITY: usize = 64;
+
+const STOP_RUNNING: u8 = 0;
+const STOP_DRAIN: u8 = 1;
+const STOP_ABORT: u8 = 2;
+
+/// Cache-line padded wrapper preventing false sharing between producer `tail`
+/// and consumer `head`.
+#[repr(align(64))]
+struct CachePadded<T>(T);
 
 /// Result of attempting to enqueue one planar audio packet onto the worker.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -122,36 +148,132 @@ impl AudioPacket {
     }
 }
 
-type ConsumerFn = Box<dyn FnMut(&mut AudioPacket) + Send + 'static>;
-
-/// Baseline synchronous stub (RED): runs `consumer` inline on the producer
-/// thread with no background worker or SPSC ring.
-pub struct AudioEncoderWorker {
-    consumer: Mutex<(ConsumerFn, AudioPacket)>,
-    creator_tid: ThreadId,
+struct RingInner {
+    slots: Box<[Mutex<AudioPacket>]>,
+    capacity: usize,
+    mask: usize,
+    head: CachePadded<AtomicUsize>,
+    tail: CachePadded<AtomicUsize>,
+    worker_parked: AtomicBool,
     stop_state: AtomicU8,
     enqueued: AtomicU64,
     processed: AtomicU64,
     dropped: AtomicU64,
 }
 
-impl AudioEncoderWorker {
-    /// Spawns a worker (RED baseline stub: synchronous inline execution).
-    pub fn spawn<F>(_capacity: usize, consumer: F) -> io::Result<Self>
-    where
-        F: FnMut(&mut AudioPacket) + Send + 'static,
-    {
-        Ok(Self {
-            consumer: Mutex::new((Box::new(consumer), AudioPacket::default())),
-            creator_tid: thread::current().id(),
-            stop_state: AtomicU8::new(0),
+impl RingInner {
+    fn new(capacity: usize) -> Self {
+        let cap = capacity.max(2).next_power_of_two();
+        let mask = cap.wrapping_sub(1);
+        let slots: Vec<Mutex<AudioPacket>> = (0..cap)
+            .map(|_| Mutex::new(AudioPacket::default()))
+            .collect();
+        Self {
+            slots: slots.into_boxed_slice(),
+            capacity: cap,
+            mask,
+            head: CachePadded(AtomicUsize::new(0)),
+            tail: CachePadded(AtomicUsize::new(0)),
+            worker_parked: AtomicBool::new(false),
+            stop_state: AtomicU8::new(STOP_RUNNING),
             enqueued: AtomicU64::new(0),
             processed: AtomicU64::new(0),
             dropped: AtomicU64::new(0),
+        }
+    }
+}
+
+/// Runs the consumer side of the SPSC ring on the dedicated worker thread.
+fn worker_loop<F>(inner: &RingInner, mut consumer: F)
+where
+    F: FnMut(&mut AudioPacket),
+{
+    let mut local_pkt = AudioPacket::default();
+
+    loop {
+        let stop = inner.stop_state.load(Ordering::Acquire);
+        if stop == STOP_ABORT {
+            break;
+        }
+
+        let head = inner.head.0.load(Ordering::Relaxed);
+        let tail = inner.tail.0.load(Ordering::Acquire);
+        if head != tail {
+            let slot_idx = head & inner.mask;
+            let swapped = if let Some(slot_mutex) = inner.slots.get(slot_idx) {
+                if let Ok(mut guard) = slot_mutex.lock() {
+                    core::mem::swap(&mut *guard, &mut local_pkt);
+                    true
+                } else {
+                    false
+                }
+            } else {
+                false
+            };
+
+            // Release the slot back to the producer *before* encoding so the
+            // ring slot stays free during slow encode calls and no lock is
+            // ever held across the consumer callback.
+            inner.head.0.store(head.wrapping_add(1), Ordering::Release);
+
+            if swapped {
+                consumer(&mut local_pkt);
+                inner.processed.fetch_add(1, Ordering::Relaxed);
+            }
+            continue;
+        }
+
+        if stop != STOP_RUNNING {
+            break;
+        }
+
+        // Dekker handshake: publish parked=true with SeqCst before rechecking
+        // tail and stop_state so producer's SeqCst fence never misses a wake.
+        inner.worker_parked.store(true, Ordering::SeqCst);
+        if inner.tail.0.load(Ordering::Acquire) != head
+            || inner.stop_state.load(Ordering::Acquire) != STOP_RUNNING
+        {
+            inner.worker_parked.store(false, Ordering::Relaxed);
+            continue;
+        }
+
+        thread::park();
+        inner.worker_parked.store(false, Ordering::Relaxed);
+    }
+}
+
+/// Dedicated per-encoder async audio worker backed by a bounded SPSC ring.
+pub struct AudioEncoderWorker {
+    inner: Arc<RingInner>,
+    worker_thread: Thread,
+    worker_tid: ThreadId,
+    join_handle: Mutex<Option<JoinHandle<()>>>,
+}
+
+impl AudioEncoderWorker {
+    /// Spawns a dedicated worker thread consuming packets from a bounded SPSC
+    /// ring of at least `capacity` slots (rounded up to a power of two).
+    pub fn spawn<F>(capacity: usize, consumer: F) -> io::Result<Self>
+    where
+        F: FnMut(&mut AudioPacket) + Send + 'static,
+    {
+        let inner = Arc::new(RingInner::new(capacity));
+        let worker_inner = Arc::clone(&inner);
+        let handle = thread::Builder::new()
+            .name(String::from("audio-enc"))
+            .spawn(move || worker_loop(&worker_inner, consumer))?;
+        let worker_thread = handle.thread().clone();
+        let worker_tid = worker_thread.id();
+        Ok(Self {
+            inner,
+            worker_thread,
+            worker_tid,
+            join_handle: Mutex::new(Some(handle)),
         })
     }
 
-    /// Enqueues one packet (RED baseline stub: executes inline synchronously).
+    /// Lock-free producer enqueue on the RT audio thread. Never blocks on the
+    /// consumer; drops the packet cleanly when the bounded ring is full.
     pub fn enqueue(
         &self,
         planes: usize,
@@ -160,64 +282,111 @@ impl AudioEncoderWorker {
         timestamp: u64,
         src: &[Option<&[u8]>],
     ) -> EnqueueResult {
-        if self.stop_state.load(Ordering::Acquire) != 0 {
+        if self.inner.stop_state.load(Ordering::Acquire) != STOP_RUNNING {
             return EnqueueResult::Stopped;
         }
-        let Ok(mut guard) = self.consumer.lock() else {
-            return EnqueueResult::Stopped;
+
+        let tail = self.inner.tail.0.load(Ordering::Relaxed);
+        let head = self.inner.head.0.load(Ordering::Acquire);
+        if tail.wrapping_sub(head) >= self.inner.capacity {
+            self.inner.dropped.fetch_add(1, Ordering::Relaxed);
+            fence(Ordering::SeqCst);
+            if self.inner.worker_parked.load(Ordering::Acquire) {
+                self.worker_thread.unpark();
+            }
+            return EnqueueResult::Full;
+        }
+
+        let slot_idx = tail & self.inner.mask;
+        let Some(slot_mutex) = self.inner.slots.get(slot_idx) else {
+            self.inner.dropped.fetch_add(1, Ordering::Relaxed);
+            return EnqueueResult::Full;
         };
-        let (consumer, packet) = &mut *guard;
-        packet.write_from_planes(planes, bytes_per_plane, frames, timestamp, src);
-        self.enqueued.fetch_add(1, Ordering::Relaxed);
-        consumer(packet);
-        self.processed.fetch_add(1, Ordering::Relaxed);
+        let Ok(mut slot) = slot_mutex.try_lock() else {
+            // SPSC invariant guarantees disjoint slot ownership; try_lock keeps
+            // the producer strictly non-blocking even defensively.
+            self.inner.dropped.fetch_add(1, Ordering::Relaxed);
+            return EnqueueResult::Full;
+        };
+        slot.write_from_planes(planes, bytes_per_plane, frames, timestamp, src);
+        drop(slot);
+
+        self.inner
+            .tail
+            .0
+            .store(tail.wrapping_add(1), Ordering::Release);
+        self.inner.enqueued.fetch_add(1, Ordering::Relaxed);
+
+        fence(Ordering::SeqCst);
+        if self.inner.worker_parked.load(Ordering::Acquire) {
+            self.worker_thread.unpark();
+        }
         EnqueueResult::Enqueued
     }
 
     /// Number of packets dropped due to ring overflow.
     #[must_use]
     pub fn dropped_packets(&self) -> u64 {
-        self.dropped.load(Ordering::Relaxed)
+        self.inner.dropped.load(Ordering::Relaxed)
     }
 
     /// Number of packets accepted into the ring.
     #[must_use]
     pub fn enqueued_packets(&self) -> u64 {
-        self.enqueued.load(Ordering::Relaxed)
+        self.inner.enqueued.load(Ordering::Relaxed)
     }
 
     /// Number of packets processed by the consumer.
     #[must_use]
     pub fn processed_packets(&self) -> u64 {
-        self.processed.load(Ordering::Relaxed)
+        self.inner.processed.load(Ordering::Relaxed)
     }
 
     /// Thread ID of the worker thread.
     #[must_use]
     pub fn worker_thread_id(&self) -> ThreadId {
-        self.creator_tid
+        self.worker_tid
     }
 
     /// Whether the caller is currently executing on this worker's thread.
     #[must_use]
     pub fn is_current_thread(&self) -> bool {
-        thread::current().id() == self.creator_tid
+        thread::current().id() == self.worker_tid
     }
 
     /// Signals the worker to stop without joining.
     pub fn signal_stop(&self, mode: StopMode) {
         let code = match mode {
-            StopMode::Drain => 1,
-            StopMode::Abort => 2,
+            StopMode::Drain => STOP_DRAIN,
+            StopMode::Abort => STOP_ABORT,
         };
-        self.stop_state.fetch_max(code, Ordering::Release);
+        self.inner.stop_state.fetch_max(code, Ordering::Release);
+        fence(Ordering::SeqCst);
+        self.worker_thread.unpark();
     }
 
-    /// Stops and joins the worker thread, returning the handle if called from
-    /// inside the worker thread itself (so callers can defer reaping without
-    /// self-join deadlock).
+    /// Stops and joins the worker thread. If called from inside the worker
+    /// thread itself (e.g. `full_stop()` on an encode error), returns the
+    /// `JoinHandle` so callers can reap it on another thread without
+    /// self-joining.
     pub fn stop_and_join(&self, mode: StopMode) -> Option<JoinHandle<()>> {
         self.signal_stop(mode);
+        let handle = self
+            .join_handle
+            .lock()
+            .ok()
+            .and_then(|mut slot| slot.take());
+        let handle = handle?;
+        if self.is_current_thread() {
+            return Some(handle);
+        }
+        let _ = handle.join();
         None
+    }
+}
+
+impl Drop for AudioEncoderWorker {
+    fn drop(&mut self) {
+        let _ = self.stop_and_join(StopMode::Abort);
     }
 }

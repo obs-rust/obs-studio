@@ -91,7 +91,10 @@ fn rt_enqueue_is_decoupled_from_slow_consumer() {
     let pending = worker.stop_and_join(StopMode::Drain);
     assert!(pending.is_none());
 
-    let seen_tid = consumer_tid.lock().expect("tid lock").expect("consumer ran");
+    let seen_tid = consumer_tid
+        .lock()
+        .expect("tid lock")
+        .expect("consumer ran");
     assert_ne!(seen_tid, producer_tid);
     assert_eq!(worker.processed_packets(), 1);
 }
@@ -194,8 +197,14 @@ fn ring_overflow_drops_without_blocking_and_recovers() {
         }
     }
 
-    assert_eq!(enqueued_extra, 4, "expected exactly ring capacity (4) queued");
-    assert_eq!(dropped_extra, 4, "expected remaining 4 packets dropped cleanly");
+    assert_eq!(
+        enqueued_extra, 4,
+        "expected exactly ring capacity (4) queued"
+    );
+    assert_eq!(
+        dropped_extra, 4,
+        "expected remaining 4 packets dropped cleanly"
+    );
     assert_eq!(worker.dropped_packets(), 4);
 
     release.signal();
@@ -209,7 +218,14 @@ fn ring_overflow_drops_without_blocking_and_recovers() {
 
 #[test]
 fn fifo_planar_payload_timestamps_and_null_planes_match_exact() {
-    let seen = Arc::new(Mutex::new(Vec::<(u64, u32, usize, Option<Vec<u8>>, Option<Vec<u8>>, Option<Vec<u8>>)>::new()));
+    let seen = Arc::new(Mutex::new(Vec::<(
+        u64,
+        u32,
+        usize,
+        Option<Vec<u8>>,
+        Option<Vec<u8>>,
+        Option<Vec<u8>>,
+    )>::new()));
     let seen_c = Arc::clone(&seen);
 
     let worker = AudioEncoderWorker::spawn(16, move |pkt| {
@@ -225,10 +241,18 @@ fn fifo_planar_payload_timestamps_and_null_planes_match_exact() {
     .expect("spawn worker");
 
     for seq in 0..12u64 {
-        let frames = if seq % 3 == 0 { 0 } else { 128 + (seq as u32) * 16 };
+        let frames = if seq.is_multiple_of(3) {
+            0
+        } else {
+            128 + (seq as u32) * 16
+        };
         let bpp = (frames as usize) * 4;
-        let p0: Vec<u8> = (0..bpp).map(|i| ((i + seq as usize) & 0xFF) as u8).collect();
-        let p2: Vec<u8> = (0..bpp).map(|i| ((i * 3 + seq as usize) & 0xFF) as u8).collect();
+        let p0: Vec<u8> = (0..bpp)
+            .map(|i| ((i + seq as usize) & 0xFF) as u8)
+            .collect();
+        let p2: Vec<u8> = (0..bpp)
+            .map(|i| ((i * 3 + seq as usize) & 0xFF) as u8)
+            .collect();
         let res = worker.enqueue(
             3,
             bpp,
@@ -245,7 +269,11 @@ fn fifo_planar_payload_timestamps_and_null_planes_match_exact() {
     assert_eq!(got.len(), 12);
     for (seq, entry) in got.iter().enumerate() {
         let seq_u64 = seq as u64;
-        let frames = if seq_u64 % 3 == 0 { 0 } else { 128 + (seq_u64 as u32) * 16 };
+        let frames = if seq_u64.is_multiple_of(3) {
+            0
+        } else {
+            128 + (seq_u64 as u32) * 16
+        };
         let bpp = (frames as usize) * 4;
         let expected_p0: Vec<u8> = (0..bpp).map(|i| ((i + seq) & 0xFF) as u8).collect();
         let expected_p2: Vec<u8> = (0..bpp).map(|i| ((i * 3 + seq) & 0xFF) as u8).collect();
@@ -324,7 +352,10 @@ fn abort_skips_queued_packets_and_supports_self_stop_without_deadlock() {
         deferred.is_some(),
         "self-stop on worker thread must return deferred JoinHandle instead of self-joining"
     );
-    deferred.expect("deferred handle").join().expect("reap worker");
+    deferred
+        .expect("deferred handle")
+        .join()
+        .expect("reap worker");
 
     assert_eq!(processed.load(Ordering::Acquire), 1);
     assert_eq!(
