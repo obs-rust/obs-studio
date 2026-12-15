@@ -295,39 +295,37 @@ fn zero_overhead_when_collapsed_no_timers_created() {
     assert!(p.live_gpu_tree().passes.is_empty());
 }
 
-#[test]
-fn preserves_pass_tree_normalizes_filter_chain_and_attaches_gpu_memory() {
+const SCENE_H: Handle = 10;
+const FILTER_OUTER_H: Handle = 20;
+const FILTER_INNER_H: Handle = 21;
+const WEBCAM_H: Handle = 30;
+const PREVIEW_H: Handle = 40;
+
+fn setup_filtered_scene() -> (LiveTestHost, SourceProfiler) {
     let host = LiveTestHost::new();
     let p = SourceProfiler::new();
     p.reset_video(60, 1, &host);
 
-    const SCENE: Handle = 10;
-    const FILTER_OUTER: Handle = 20;
-    const FILTER_INNER: Handle = 21;
-    const WEBCAM: Handle = 30;
-    const PREVIEW: Handle = 40;
-
-    host.register_source(SCENE, "Main Scene", None, LiveSourceKind::Scene);
+    host.register_source(SCENE_H, "Main Scene", None, LiveSourceKind::Scene);
     host.register_source(
-        FILTER_OUTER,
+        FILTER_OUTER_H,
         "Blur",
         Some("obs-filters"),
         LiveSourceKind::Filter,
     );
     host.register_source(
-        FILTER_INNER,
+        FILTER_INNER_H,
         "Color Correction",
         Some("obs-filters"),
         LiveSourceKind::Filter,
     );
-    host.register_source(WEBCAM, "Webcam", Some("v4l2"), LiveSourceKind::Input);
-    host.register_source(PREVIEW, "Preview Quad", None, LiveSourceKind::Input);
+    host.register_source(WEBCAM_H, "Webcam", Some("v4l2"), LiveSourceKind::Input);
+    host.register_source(PREVIEW_H, "Preview Quad", None, LiveSourceKind::Input);
 
-    // Attach live GPU memory (#6087) to Webcam and Color Correction.
     p.gpu_create(
         0xAA01,
         Some(GpuOwner {
-            source: WEBCAM,
+            source: WEBCAM_H,
             name: "Webcam",
             plugin: Some("v4l2"),
         }),
@@ -336,7 +334,7 @@ fn preserves_pass_tree_normalizes_filter_chain_and_attaches_gpu_memory() {
     p.gpu_create(
         0xAA02,
         Some(GpuOwner {
-            source: WEBCAM,
+            source: WEBCAM_H,
             name: "Webcam",
             plugin: Some("v4l2"),
         }),
@@ -345,7 +343,7 @@ fn preserves_pass_tree_normalizes_filter_chain_and_attaches_gpu_memory() {
     p.gpu_create(
         0xAA03,
         Some(GpuOwner {
-            source: FILTER_INNER,
+            source: FILTER_INNER_H,
             name: "Color Correction",
             plugin: Some("obs-filters"),
         }),
@@ -353,18 +351,6 @@ fn preserves_pass_tree_normalizes_filter_chain_and_attaches_gpu_memory() {
     );
 
     assert_eq!(p.live_gpu_acquire(), 1);
-
-    // 4-frame ring: run LIVE_FRAME_BUFFER_SIZE frames so frame 1 is collected.
-    // Tick order per frame (9 passes):
-    //   CanvasComposite = 4_000_000 ns (4.0 ms)
-    //   Scene           = 3_500_000 ns
-    //   FilterOuter     = 3_000_000 ns (self = 1_000_000)
-    //   FilterInner     = 2_000_000 ns (self = 500_000)
-    //   Webcam          = 1_500_000 ns (self = 1_500_000)
-    //   OutputScale     =   600_000 ns
-    //   ColorConvert    =   400_000 ns
-    //   DisplayRender   =   500_000 ns (self = 200_000)
-    //   Preview         =   300_000 ns (self = 300_000)
     for _ in 0..LIVE_FRAME_BUFFER_SIZE {
         host.queue_ticks(&[
             Some(4_000_000),
@@ -380,15 +366,21 @@ fn preserves_pass_tree_normalizes_filter_chain_and_attaches_gpu_memory() {
         render_one_frame_with_filters(
             &p,
             &host,
-            SCENE,
-            FILTER_OUTER,
-            FILTER_INNER,
-            WEBCAM,
-            PREVIEW,
+            SCENE_H,
+            FILTER_OUTER_H,
+            FILTER_INNER_H,
+            WEBCAM_H,
+            PREVIEW_H,
         );
     }
+    (host, p)
+}
 
+#[test]
+fn preserves_synthetic_stages_and_normalizes_filter_chain() {
+    let (_host, p) = setup_filtered_scene();
     let snap = p.live_gpu_tree();
+
     assert!(snap.active);
     assert_eq!(snap.consumers, 1);
     assert_eq!(snap.frame_index, 1);
@@ -397,7 +389,6 @@ fn preserves_pass_tree_normalizes_filter_chain_and_attaches_gpu_memory() {
     assert_eq!(snap.adapter_id.as_deref(), Some("pci:0000:01:00.0"));
     assert_eq!(snap.passes.len(), 4);
 
-    // Root stages: CanvasComposite, OutputScale, ColorConvert, DisplayRender.
     assert_eq!(snap.passes[0].kind, PassKind::CanvasComposite);
     assert_eq!(snap.passes[0].total_ns, 4_000_000);
     assert_eq!(snap.passes[0].self_ns, 500_000);
@@ -406,8 +397,13 @@ fn preserves_pass_tree_normalizes_filter_chain_and_attaches_gpu_memory() {
     assert_eq!(snap.passes[3].kind, PassKind::DisplayRender);
     assert_eq!(snap.passes[3].self_ns, 200_000);
     assert_eq!(snap.passes[3].children[0].name, "Preview Quad");
+}
 
-    // Inside CanvasComposite -> Main Scene -> Webcam (normalized from Blur -> Color Correction -> Webcam!).
+#[test]
+fn normalizes_filters_and_attaches_live_gpu_memory() {
+    let (_host, p) = setup_filtered_scene();
+    let snap = p.live_gpu_tree();
+
     let scene_node = &snap.passes[0].children[0];
     assert_eq!(scene_node.kind, PassKind::Scene);
     assert_eq!(scene_node.name, "Main Scene");
@@ -416,13 +412,11 @@ fn preserves_pass_tree_normalizes_filter_chain_and_attaches_gpu_memory() {
     let cam_node = &scene_node.children[0];
     assert_eq!(cam_node.kind, PassKind::Source);
     assert_eq!(cam_node.name, "Webcam");
-    // Webcam carries total GPU cost of source + filters (3.0 ms), self = 1.5 ms.
     assert_eq!(cam_node.total_ns, 3_000_000);
     assert_eq!(cam_node.self_ns, 1_500_000);
     assert_eq!(cam_node.gpu_memory_bytes, 10_368_000);
     assert_eq!(cam_node.gpu_resources, 2);
 
-    // Filters attached under Webcam in execution order: Color Correction first, then Blur!
     assert_eq!(cam_node.children.len(), 2);
     assert_eq!(cam_node.children[0].kind, PassKind::Filter);
     assert_eq!(cam_node.children[0].name, "Color Correction");
