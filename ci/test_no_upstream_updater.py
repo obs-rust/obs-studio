@@ -31,12 +31,14 @@ OBS_RUST_RSA_KEY_LINE = "MIICIjANBgkqhkiG9w0BAQEFAAOCAg8AMIICCgKCAgEAramOrg+JnU+
 UPSTREAM_RSA_KEY_LINE = "MIICIjANBgkqhkiG9w0BAQEFAAOCAg8AMIICCgKCAgEAl3sverw9HQ+rYQNn9Ca7"
 UPDATER_SOURCES = (
     "frontend/utility/AutoUpdateThread.cpp.hpp",
+    "frontend/utility/LinuxUpdateThread.cpp.hpp",
     "frontend/utility/OBSSparkle.mm.hpp",
     "frontend/utility/MacUpdateThread.cpp.hpp",
 )
-# Every file that names an update feed or download URL (#1759).
+# Every file that names an update feed or download URL (#1759, #6911).
 FEED_SOURCES = UPDATER_SOURCES + (
     "frontend/utility/obs-rust-update.hpp",
+    "frontend/utility/ObsRustUpdateManifest.hpp",
     "ci/update_feed.py",
 )
 OBS_RUST = "https://github.com/obs-rust/obs-studio/"
@@ -75,13 +77,19 @@ class NoUpstreamUpdaterTests(unittest.TestCase):
     def test_updater_sources_use_obs_rust_feed(self) -> None:
         for rel in UPDATER_SOURCES:
             with self.subTest(file=rel):
-                self.assertNotIn("obsproject.com", text(rel))
-                self.assertIn(FEED_PREFIX, text(rel))
+                src = text(rel)
+                self.assertNotIn("obsproject.com", src)
+                # Sources either embed FEED_PREFIX directly or use OBS_RUST_STABLE_FEED_URL from obs-rust-update.hpp.
+                self.assertTrue(FEED_PREFIX in src or "OBS_RUST_STABLE_FEED_URL" in src,
+                                f"{rel} does not reference obs-rust stable feed")
 
     def test_no_feed_url_points_outside_obs_rust(self) -> None:
         # Stable and nightly feeds alike: only obs-rust/obs-studio releases.
         for rel in FEED_SOURCES:
-            urls = [u for u in URL_RE.findall(text(rel)) if u not in NOT_FEEDS]
+            src = text(rel)
+            urls = [u for u in URL_RE.findall(src) if u not in NOT_FEEDS]
+            if not urls and "OBS_RUST_STABLE_FEED_URL" in src:
+                continue
             with self.subTest(file=rel):
                 self.assertTrue(urls, f"{rel} names no feed URL")
             for url in urls:
@@ -137,12 +145,46 @@ class NoUpstreamUpdaterTests(unittest.TestCase):
         self.assertNotIn("updater.exe", source)
 
     def test_shared_frontend_still_starts_the_updaters(self) -> None:
-        self.assertRegex(text("frontend/utility/platform.hpp"),
-                         r"#if defined\(_WIN32\) \|\| defined\(ENABLE_SPARKLE_UPDATER\)\n#define OBS_PLATFORM_HAS_UPDATE_BRANCHES")
-        # The shared updater code asks the host for the Windows updater
-        # thread (#873); the Windows host still builds AutoUpdateThread.
+        self.assertRegex(
+            text("frontend/utility/platform.hpp"),
+            r"#if defined\(_WIN32\) \|\| defined\(ENABLE_SPARKLE_UPDATER\) \|\| defined\(__linux__\)\n"
+            r"#define OBS_PLATFORM_HAS_UPDATE_BRANCHES",
+        )
+        # The shared updater code asks the host for the built-in updater
+        # thread (#873, #6911); Windows builds AutoUpdateThread and Linux builds LinuxUpdateThread.
         self.assertIn("CreatePlatformUpdateThread(manualUpdate, false)", text("frontend/widgets/OBSBasic_Updater.cpp.hpp"))
         self.assertIn("new AutoUpdateThread(", text("frontend/utility/platform-windows.cpp.hpp"))
+        self.assertIn("new LinuxUpdateThread(", text("frontend/utility/platform-x11.cpp.hpp"))
+        self.assertIn("#define OBS_BASIC_UPDATER 1", text("frontend/widgets/obsbasic-linux.hpp"))
+
+    def test_linux_updater_uses_signed_feed_and_keeps_whatsnew_off(self) -> None:
+        linux_src = text("frontend/utility/LinuxUpdateThread.cpp.hpp")
+        self.assertIn("FetchAndVerifyFile", linux_src)
+        self.assertIn("ObsRustFeedUrl(", linux_src)
+        self.assertIn("ParseObsRustManifestMetadata", linux_src)
+        self.assertIn("DecideObsRustUpdate", linux_src)
+        self.assertIn("feature-linux-update.cmake", text("frontend/cmake/os-linux.cmake"))
+        sets = json.loads(text("frontend/build/source-sets.json"))
+        self.assertIn("LINUX_UPDATE", sets)
+        self.assertIn("build/frontend.crypto-mbedtls+.hpp.cpp", sets["LINUX_UPDATE"])
+        self.assertIn("build/frontend.linux-updatethread+.hpp.cpp", sets["LINUX_UPDATE"])
+        self.assertIn('option(ENABLE_WHATSNEW "Enable WhatsNew dialog" OFF)', text("frontend/cmake/feature-whatsnew.cmake"))
+
+    def test_macos_first_click_and_null_safety(self) -> None:
+        updater = text("frontend/widgets/OBSBasic_Updater.cpp.hpp")
+        self.assertIn("ShouldTriggerSparkleCheckAfterInit(manualUpdate)", updater)
+        self.assertIn("kObsRustUpdateCheckIntervalSec", updater)
+        self.assertNotIn("60 * 60 * 24 * 4", updater)
+
+        controls = text("frontend/widgets/OBSBasic_MainControls.cpp.hpp")
+        finished = controls.split("void OBSBasic::updateCheckFinished()", 1)[1].split("void OBSBasic::", 1)[0]
+        self.assertIn("if (ui->actionCheckForUpdates)", finished)
+        self.assertIn("if (ui->actionRepair)", finished)
+
+        basic = text("frontend/widgets/OBSBasic.cpp.hpp")
+        crash_block = basic.split("#ifndef OBS_BASIC_CRASH_LOGS", 1)[1].split("#endif", 1)[0]
+        self.assertNotIn("actionCheckForUpdates", crash_block)
+        self.assertIn("#ifndef OBS_BASIC_UPDATER", basic)
 
     def test_upstream_appcast_jobs_are_gone(self) -> None:
         publish = text(".github/workflows/publish.yaml")

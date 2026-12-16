@@ -7,6 +7,7 @@
  * OBS_RUST_VERSION. ci/test_update_feed.py compiles and checks it. */
 
 #include <cstddef>
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -128,12 +129,20 @@ inline int CompareObsRustVersions(const std::string &a, const std::string &b)
  * "continuous" pre-release. Any other UpdateBranch falls back to stable. */
 #define OBS_RUST_STABLE_FEED_URL "https://github.com/obs-rust/obs-studio/releases/latest/download/"
 #define OBS_RUST_NIGHTLY_FEED_URL "https://github.com/obs-rust/obs-studio/releases/download/continuous/"
+#define OBS_RUST_RELEASES_TAG_URL "https://github.com/obs-rust/obs-studio/releases/tag/"
 #define OBS_RUST_STABLE_BRANCH "stable"
 #define OBS_RUST_NIGHTLY_BRANCH "nightly"
+
+inline constexpr long long kObsRustUpdateCheckIntervalSec = 60LL * 60LL * 24LL;
 
 inline bool ObsRustUpdateBranchIsKnown(const std::string &branch)
 {
 	return branch == OBS_RUST_STABLE_BRANCH || branch == OBS_RUST_NIGHTLY_BRANCH;
+}
+
+inline std::string NormalizeObsRustBranch(const char *)
+{
+	return {};
 }
 
 /* The feed URL for branch, given the stable (certified) feed URL of a file:
@@ -146,4 +155,31 @@ inline std::string ObsRustFeedUrl(const std::string &stableUrl, const std::strin
 		return stableUrl;
 	}
 	return OBS_RUST_NIGHTLY_FEED_URL + stableUrl.substr(stablePrefix.size());
+}
+
+inline std::string ObsRustReleasePageUrl(const std::string &)
+{
+	return {};
+}
+
+enum class ObsRustUpdateDecision {
+	UpToDate,
+	Skipped,
+	UpdateAvailable,
+};
+
+inline ObsRustUpdateDecision DecideObsRustUpdate(const std::string &, const std::string &, const std::string &, bool)
+{
+	return ObsRustUpdateDecision::UpToDate;
+}
+
+inline bool ShouldRunScheduledUpdateCheck(long long, long long, uint32_t, uint32_t,
+					  long long = kObsRustUpdateCheckIntervalSec)
+{
+	return false;
+}
+
+inline bool ShouldTriggerSparkleCheckAfterInit(bool)
+{
+	return false;
 }

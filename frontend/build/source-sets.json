@@ -246,6 +246,8 @@
     "build/frontend.components-4+.hpp.cpp",
     "components/TextSourceToolbar.hpp",
     "components/UIValidation.hpp",
+    "build/frontend.components-updatebadge+.hpp.cpp",
+    "components/UpdateBadgeButton.hpp",
     "components/UrlPushButton.hpp",
     "components/VisibilityItemDelegate.hpp",
     "components/VisibilityItemWidget.hpp",

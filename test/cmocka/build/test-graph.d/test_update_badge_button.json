@@ -1,0 +1,56 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_update_badge_button": {
+      "sources": [
+        "test/cmocka/test_update_badge_button.cpp",
+        "frontend/build/frontend.components-updatebadge+.hpp.cpp"
+      ],
+      "cpp_standard": "17",
+      "requires": {
+        "all": [
+          "OS_LINUX",
+          "HAVE_QT_WIDGETS_TEST_OWNER",
+          "HAVE_QT_WIDGETS_TESTLIB_OWNER"
+        ]
+      },
+      "includes": [
+        "frontend"
+      ],
+      "libraries": [
+        "Qt6::Widgets",
+        "Qt6::Test",
+        "OBS::native-test-cmocka"
+      ],
+      "qt": {
+        "moc": [
+          "frontend/components/UpdateBadgeButton.hpp"
+        ]
+      },
+      "sanitizers": "address,undefined",
+      "watch_inputs": [
+        "frontend/build/frontend-components-updatebadge.pch.hpp",
+        "frontend/components/UpdateBadgeButton.cpp.hpp",
+        "frontend/utility/UpdateBadgePolicy.hpp"
+      ]
+    }
+  },
+  "tests": {
+    "test_update_badge_button": {
+      "target": "test_update_badge_button",
+      "requires": {
+        "all": [
+          "OS_LINUX",
+          "HAVE_QT_WIDGETS_TEST_OWNER",
+          "HAVE_QT_WIDGETS_TESTLIB_OWNER"
+        ]
+      },
+      "command": [
+        "${target}"
+      ],
+      "environment": {
+        "ASAN_OPTIONS": "detect_leaks=0"
+      }
+    }
+  }
+}

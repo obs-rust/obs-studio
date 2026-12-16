@@ -1,0 +1,28 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_obs_rust_update_policy": {
+      "sources": [
+        "frontend/tests/test_obs_rust_update_policy.cpp"
+      ],
+      "requires": "HAVE_FRONTEND_PLAIN_TEST_OWNER",
+      "libraries": [
+        "nlohmann_json::nlohmann_json"
+      ],
+      "watch_inputs": [
+        "frontend/utility/obs-rust-update.hpp",
+        "frontend/utility/ObsRustUpdateManifest.hpp",
+        "frontend/utility/UpdateBadgePolicy.hpp"
+      ]
+    }
+  },
+  "tests": {
+    "test_obs_rust_update_policy": {
+      "target": "test_obs_rust_update_policy",
+      "requires": "HAVE_FRONTEND_PLAIN_TEST_OWNER",
+      "command": [
+        "${target}"
+      ]
+    }
+  }
+}
