@@ -1025,8 +1025,6 @@ static int stop_start_race_child(int unused)
 	if (os_event_timedwait(race.start_done, STEP_TIMEOUT_MS) != 0)
 		return RESULT_RACE_START_HUNG;
 	pthread_join(start_thread, NULL);
-	texture_encode_gate_entered = NULL;
-	release_texture_encode_gate = NULL;
 	if (!wait_inactive(output_a, STEP_TIMEOUT_MS))
 		return RESULT_RACE_A_END_CAPTURE_HUNG;
 	if (os_event_timedwait(race.stop_done, STEP_TIMEOUT_MS) != 0)
@@ -1284,8 +1282,6 @@ static int gpu_stop_keeps_mix_active_child(int unused)
 		return RESULT_RACE_STOP_HUNG;
 	}
 	pthread_join(stop_thread, NULL);
-	texture_encode_gate_entered = NULL;
-	release_texture_encode_gate = NULL;
 
 	obs_output_release(output);
 	obs_encoder_release(encoder);
@@ -1349,8 +1345,6 @@ static int gpu_error_during_stop_child(int unused)
 		return RESULT_GPU_ERROR_STOP_HUNG;
 	}
 	pthread_join(stop_thread, NULL);
-	texture_encode_gate_entered = NULL;
-	release_texture_encode_gate = NULL;
 
 	obs_output_release(output_a);
 	obs_encoder_release(encoder_b);

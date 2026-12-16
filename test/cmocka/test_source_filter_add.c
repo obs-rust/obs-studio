@@ -56,7 +56,7 @@ static bool obs_up;
 
 /* What happened, in order, while recording: signals, callbacks and the log
  * lines about adding filters, separated by '|'. */
-static bool recording;
+static volatile bool recording;
 static struct dstr events;
 static int null_lines;
 
@@ -73,7 +73,7 @@ static bool probe_stuck;
 
 static void record(const char *text)
 {
-	if (!recording)
+	if (!os_atomic_load_bool(&recording))
 		return;
 	if (events.len)
 		dstr_cat(&events, "|");
@@ -139,7 +139,7 @@ static const char *lock_state(void)
 static void log_handler(int lvl, const char *msg, va_list args, void *p)
 {
 	(void)p;
-	if (recording) {
+	if (os_atomic_load_bool(&recording)) {
 		char line[256];
 		va_list copy;
 		va_copy(copy, args);
@@ -171,12 +171,12 @@ static void record_start(obs_source_t *probe)
 	dstr_free(&events);
 	null_lines = 0;
 	probe_source = probe;
-	recording = true;
+	os_atomic_set_bool(&recording, true);
 }
 
 static void record_expect(const char *expected)
 {
-	recording = false;
+	os_atomic_set_bool(&recording, false);
 	probe_source = NULL;
 	join_stuck_probe();
 	assert_string_equal(events.array ? events.array : "", expected);
@@ -549,7 +549,7 @@ static void no_task(void *param)
 static int teardown(void **state)
 {
 	(void)state;
-	recording = false;
+	os_atomic_set_bool(&recording, false);
 	probe_source = NULL;
 	readd_target = NULL;
 	dstr_free(&events);

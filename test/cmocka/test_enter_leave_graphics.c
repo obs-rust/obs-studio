@@ -133,26 +133,40 @@ static int shutdown_core(void **state)
 
 /* The core's graphics context, as the graphics thread sees it while it
  * renders the main texture. */
-static graphics_t *volatile render_context;
+/* Set by the render callback on the graphics thread, read by the test. */
+static pthread_mutex_t render_context_mutex = PTHREAD_MUTEX_INITIALIZER;
+static graphics_t *render_context;
+
+static graphics_t *get_render_context(void)
+{
+	pthread_mutex_lock(&render_context_mutex);
+	graphics_t *context = render_context;
+	pthread_mutex_unlock(&render_context_mutex);
+	return context;
+}
 
 static void record_render_context(void *param, uint32_t cx, uint32_t cy)
 {
 	UNUSED_PARAMETER(param);
 	UNUSED_PARAMETER(cx);
 	UNUSED_PARAMETER(cy);
+	pthread_mutex_lock(&render_context_mutex);
 	if (!render_context)
 		render_context = gs_get_context();
+	pthread_mutex_unlock(&render_context_mutex);
 }
 
 static graphics_t *core_graphics(void)
 {
+	pthread_mutex_lock(&render_context_mutex);
 	render_context = NULL;
+	pthread_mutex_unlock(&render_context_mutex);
 	obs_add_main_render_callback(record_render_context, NULL);
-	for (int waited = 0; !render_context && waited < TIMEOUT_MS; waited += 5)
+	for (int waited = 0; !get_render_context() && waited < TIMEOUT_MS; waited += 5)
 		os_sleep_ms(5);
 	obs_remove_main_render_callback(record_render_context, NULL);
-	assert_non_null(render_context);
-	return render_context;
+	assert_non_null(get_render_context());
+	return get_render_context();
 }
 
 /* ------------------------------------------------------------------------ */

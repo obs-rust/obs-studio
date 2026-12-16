@@ -80,8 +80,26 @@ static bool obs_up;
 static pthread_t video_thread;
 
 /* The source under test and what the next tick queues for it. */
+/* The source under test and the batch the next tick queues: the test
+ * thread writes them, the tick and the media callbacks read them. */
+static pthread_mutex_t arm_mutex = PTHREAD_MUTEX_INITIALIZER;
 static obs_source_t *current;
 static step volatile armed;
+
+static obs_source_t *get_current(void)
+{
+	pthread_mutex_lock(&arm_mutex);
+	obs_source_t *source = current;
+	pthread_mutex_unlock(&arm_mutex);
+	return source;
+}
+
+static void set_current(obs_source_t *source)
+{
+	pthread_mutex_lock(&arm_mutex);
+	current = source;
+	pthread_mutex_unlock(&arm_mutex);
+}
 static volatile long armed_tick;
 static step on_restart;
 static step on_restart_signal;
@@ -150,7 +168,7 @@ static void call(void *data, enum kind kind, int64_t value)
 	obs_source_t *source = data;
 	struct seen *s = record(source, kind);
 	s->value = value;
-	s->data_ok = data == current;
+	s->data_ok = data == get_current();
 	recorded_done();
 }
 
@@ -239,10 +257,14 @@ static void on_tick(void *param, float seconds)
 	(void)seconds;
 	video_thread = pthread_self();
 	long tick = os_atomic_inc_long(&ticks);
+	pthread_mutex_lock(&arm_mutex);
 	step s = armed;
-	if (s && current) {
+	obs_source_t *source = current;
+	if (s && source)
 		armed = NULL;
-		s(current);
+	pthread_mutex_unlock(&arm_mutex);
+	if (s && source) {
+		s(source);
 		os_atomic_set_long(&armed_tick, tick);
 	}
 }
@@ -263,7 +285,9 @@ static void wait_ticks(long n)
 static long run_batch(step s)
 {
 	os_atomic_set_long(&armed_tick, 0);
+	pthread_mutex_lock(&arm_mutex);
 	armed = s;
+	pthread_mutex_unlock(&arm_mutex);
 	for (int ms = 0; !os_atomic_load_long(&armed_tick); ms++) {
 		assert_true(ms < WAIT_MS);
 		os_sleep_ms(1);
@@ -344,14 +368,14 @@ static obs_source_t *make(void)
 	assert_ptr_equal(source->context.data, source);
 	signal_handler_connect_global(obs_source_get_signal_handler(source), on_signal, source);
 	reset_seen();
-	current = source;
+	set_current(source);
 	return source;
 }
 
 static void release(obs_source_t *source)
 {
 	signal_handler_disconnect_global(obs_source_get_signal_handler(source), on_signal, source);
-	current = NULL;
+	set_current(NULL);
 	wait_ticks(1);
 	obs_source_remove(source);
 	obs_source_release(source);
