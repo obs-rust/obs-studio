@@ -1,9 +1,9 @@
 /* Precompiled header (BUILD.md) for the two libobs unity groups of the Windows
  * WASAPI audio monitor (#6800): libobs.ported-wasapi-output. C, the C
- * reference of the lifecycle half, and libobs.rust-wasapi-output. C, the C
- * half the hybrid keeps. Every implementation file in either group includes
- * this header and nothing else: the includes and macro setup below are theirs,
- * in group and file order. */
+ * reference of both halves, and libobs.rust-wasapi-output. C, the adapter the
+ * hybrid keeps. Every implementation file in either group includes this header
+ * and nothing else: the includes and macro setup below are theirs, in group
+ * and file order. */
 
 #pragma once
 

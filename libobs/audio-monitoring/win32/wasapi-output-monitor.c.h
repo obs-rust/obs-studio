@@ -2,9 +2,9 @@
 
 /* The lifecycle half of audio-monitoring/win32/wasapi-output.c.h (#6800),
  * moved here statement for statement: the C reference of the unit that
- * rust/obs-audio-monitoring replaces. The playback half stays in
- * wasapi-output.c.h, which both builds compile; the two halves are one file's
- * worth of code split so that the hybrid can drop this one.
+ * rust/obs-audio-monitoring replaces. The playback half is
+ * wasapi-output.c.h, the other half of the same unit; the reference build
+ * compiles both, the hybrid neither.
  *
  * audio_monitor_init_wasapi() and audio_monitor_free_for_reconnect() lose
  * their `static` because the playback half calls them from its own

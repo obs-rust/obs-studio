@@ -1,0 +1,639 @@
+//! Tier 1 tests for `obs_audio_monitoring::wasapi_playback`: the playback half
+//! of `libobs/audio-monitoring/win32/wasapi-output.c.h`, its two functions
+//! `process_audio_delay()` and `on_audio_playback()`.
+//!
+//! Every test drives the fake host (`wasapi_fake.rs`) over one of the C's own
+//! playback scenarios, `enum oracle_wasapi_playback_scenario`: the calls the
+//! core made, the queue and the stall count it left behind, and the frames and
+//! samples it wrote. [`setup()`] and [`call()`] are the same driver the Tier 3
+//! parity test (`wasapi_playback_parity.rs`) runs both sides of, so a scenario
+//! here is the scenario there.
+
+use std::ptr;
+
+use obs_audio_monitoring::wasapi_monitor::Host as MonitorHost;
+use obs_audio_monitoring::wasapi_playback::{self, Audio, EPSILON, close_float};
+
+use super::wasapi_fake::{Fake, MonitorId, Packet, Source, SourceId};
+
+/// The C's `FAILED(hr)` side: any negative HRESULT.
+const E_FAIL: i32 = -1;
+
+/// One playback scenario, numbered as `enum oracle_wasapi_playback_scenario`
+/// in `oracle/wasapi_output_host.h`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Scenario {
+    /// 0: a source with no video plays every packet straight to the device.
+    Play = 0,
+    /// 1: the same, with the source's volume at 0.5.
+    Volume = 1,
+    /// 2: the same, with the volume within `EPSILON` of 1.
+    VolumeWithinEpsilon = 2,
+    /// 3: another thread holds the playback lock.
+    TryLockFails = 3,
+    /// 4: the source is being deactivated (`activate_refs` 0).
+    NoActivateRefs = 4,
+    /// 5: `audio_resampler_resample()` fails.
+    ResampleFails = 5,
+    /// 6: `GetCurrentPadding()` fails.
+    PaddingFails = 6,
+    /// 7: `GetBuffer()` fails.
+    GetBufferFails = 7,
+    /// 8: `ReleaseBuffer()` fails.
+    ReleaseBufferFails = 8,
+    /// 9: an unbuffered, decoupled source with video: no delay queue.
+    Decoupled = 9,
+    /// 10: the audio runs 100 ms ahead of the video.
+    Hold = 10,
+    /// 11: the front packet drags and the new one is behind it.
+    Drag = 11,
+    /// 12: the queue is stale and is cleared first.
+    Stale = 12,
+    /// 13: the video has stood still for 100 ms and one packet.
+    Stalled = 13,
+}
+
+impl Scenario {
+    /// The oracle's `int` for this scenario.
+    pub(crate) const fn as_i32(self) -> i32 {
+        self as i32
+    }
+
+    /// Every scenario, in the oracle's order.
+    pub(crate) const ALL: [Self; 14] = [
+        Self::Play,
+        Self::Volume,
+        Self::VolumeWithinEpsilon,
+        Self::TryLockFails,
+        Self::NoActivateRefs,
+        Self::ResampleFails,
+        Self::PaddingFails,
+        Self::GetBufferFails,
+        Self::ReleaseBufferFails,
+        Self::Decoupled,
+        Self::Hold,
+        Self::Drag,
+        Self::Stale,
+        Self::Stalled,
+    ];
+}
+
+/// The packet's planes: the fake's resampler writes the call's own buffer, so
+/// the callback is handed one silent plane.
+const PLANES: [*mut u8; 1] = [ptr::null_mut()];
+
+/// The audio the callback is handed: one plane, 1024 frames, and the timestamp
+/// every scenario starts from.
+fn audio() -> Audio<'static> {
+    Audio {
+        planes: &PLANES,
+        frames: 1024,
+        timestamp: 1_000_000_000,
+    }
+}
+
+/// A packet already in the delay queue: 64 frames of the fake's ramp, which is
+/// what `audio_resampler_resample()` would have produced for it.
+fn queued_packet(channels: u32, ts: u64) -> Packet {
+    let samples = 64 * channels as usize;
+    Packet {
+        ts,
+        frames: 64,
+        samples: (1..=samples).map(|sample| sample as f32).collect(),
+    }
+}
+
+/// The host a scenario runs on: a source, a monitor with a live stream
+/// (`client`, `render` and `resampler` set, 48 kHz stereo) and the scenario's
+/// own knobs.
+pub(crate) fn setup(scenario: Scenario) -> (Fake, SourceId, MonitorId) {
+    let mut fake = Fake::new();
+    let source = fake.add_source(Source::default());
+    let monitor = MonitorHost::new_monitor(&mut fake);
+    {
+        let m = fake.monitor_mut(monitor);
+        m.source = Some(source);
+        m.client = true;
+        m.render = true;
+        m.resampler = true;
+        m.sample_rate = 48_000;
+        m.channels = 2;
+    }
+
+    match scenario {
+        Scenario::Play => {}
+        Scenario::Volume => fake.source_mut(source).user_volume = 0.5,
+        Scenario::VolumeWithinEpsilon => fake.source_mut(source).user_volume = 1.0 + 5e-5,
+        Scenario::TryLockFails => fake.playback_try_lock = false,
+        Scenario::NoActivateRefs => fake.source_mut(source).activate_refs = 0,
+        Scenario::ResampleFails => fake.playback_resample = false,
+        Scenario::PaddingFails => fake.playback_padding = E_FAIL,
+        Scenario::GetBufferFails => fake.playback_get_buffer = E_FAIL,
+        Scenario::ReleaseBufferFails => fake.playback_release_buffer = E_FAIL,
+        Scenario::Decoupled => {
+            fake.monitor_mut(monitor).source_has_video = true;
+            fake.source_mut(source).async_unbuffered = true;
+            fake.source_mut(source).async_decoupled = true;
+        }
+        Scenario::Hold => {
+            fake.monitor_mut(monitor).source_has_video = true;
+            fake.source_mut(source).last_frame_ts = 900_000_000;
+        }
+        Scenario::Drag => {
+            fake.monitor_mut(monitor).source_has_video = true;
+            fake.source_mut(source).last_frame_ts = 1_000_000_000;
+            let packet = queued_packet(2, 800_000_000);
+            fake.monitor_mut(monitor).delay_buffer.push_back(packet);
+        }
+        Scenario::Stale => {
+            fake.monitor_mut(monitor).source_has_video = true;
+            fake.source_mut(source).last_frame_ts = 1_000_000_000;
+            fake.playback_now_ns = 1_000_000_001;
+            let packet = queued_packet(2, 700_000_000);
+            fake.monitor_mut(monitor).delay_buffer.push_back(packet);
+        }
+        Scenario::Stalled => {
+            fake.monitor_mut(monitor).source_has_video = true;
+            fake.source_mut(source).last_frame_ts = 500_000_000;
+            let m = fake.monitor_mut(monitor);
+            m.prev_video_ts = 500_000_000;
+            m.time_since_prev = 100_000_001;
+        }
+    }
+
+    (fake, source, monitor)
+}
+
+/// One scenario's packet, as the capture callback receives it.
+pub(crate) fn call(fake: &mut Fake, monitor: MonitorId, source: SourceId) {
+    wasapi_playback::on_audio_playback(fake, monitor, source, audio());
+}
+
+/// The floats one call's resample produces: `frames * channels`.
+const RESAMPLED: usize = 128;
+/// Their sum: `1 + 2 + ... + 128`.
+const RESAMPLED_SUM: f64 = 8256.0;
+
+/// The trace of a playback call that loses the stream: the monitor keeps its
+/// source and its format but drops everything it opened.
+const FREE_FOR_RECONNECT: [&str; 7] = [
+    "stop",
+    "release_render",
+    "stop",
+    "release_client",
+    "resampler_destroy",
+    "deque_free",
+    "buffer_free",
+];
+
+#[test]
+fn a_packet_plays_straight_to_the_device() {
+    let (mut fake, source, monitor) = setup(Scenario::Play);
+
+    call(&mut fake, monitor, source);
+
+    assert_eq!(
+        fake.trace,
+        vec![
+            "resample",
+            "get_current_padding",
+            "get_buffer",
+            "release_buffer"
+        ]
+    );
+    assert_eq!(fake.playback_output_frames, 64);
+    assert_eq!(fake.playback_output_checksum, RESAMPLED_SUM);
+    // The call's locals are given back, the monitor keeps its stream and its
+    // queue and the lock is released.
+    assert!(fake.playbacks.is_empty());
+    let m = fake.monitor(monitor);
+    assert!(m.client);
+    assert!(m.render);
+    assert!(m.resampler);
+    assert!(!m.locked);
+    assert!(m.delay_buffer.is_empty());
+    assert!(m.buf.is_empty());
+    assert_eq!(m.last_recv_time, 0, "no video, so no delay queue");
+}
+
+#[test]
+fn a_volume_off_one_is_applied_and_one_within_epsilon_is_not() {
+    let (mut quiet, quiet_source, quiet_monitor) = setup(Scenario::Volume);
+    call(&mut quiet, quiet_monitor, quiet_source);
+    assert_eq!(
+        quiet.trace,
+        vec![
+            "resample",
+            "get_current_padding",
+            "get_buffer",
+            "release_buffer"
+        ]
+    );
+    assert_eq!(quiet.playback_output_checksum, RESAMPLED_SUM / 2.0);
+
+    // `close_float(vol, 1.0f, EPSILON)` is `fabsf(vol - 1.0f) <= 1e-4f`: 5e-5
+    // is inside it, so the packet plays unattenuated.
+    let (mut plain, plain_source, plain_monitor) = setup(Scenario::VolumeWithinEpsilon);
+    call(&mut plain, plain_monitor, plain_source);
+    assert_eq!(plain.playback_output_checksum, RESAMPLED_SUM);
+}
+
+#[test]
+fn a_held_lock_returns_before_anything_is_read() {
+    let (mut fake, source, monitor) = setup(Scenario::TryLockFails);
+
+    call(&mut fake, monitor, source);
+
+    // The C returns at the failed `TryAcquireSRWLockExclusive()`: no unlock,
+    // no locals, nothing read.
+    assert!(fake.trace.is_empty());
+    assert!(fake.playbacks.is_empty());
+    assert!(!fake.monitor(monitor).locked);
+    assert_eq!(fake.playback_output_frames, 0);
+}
+
+#[test]
+fn an_inactive_source_unlocks_and_plays_nothing() {
+    let (mut fake, source, monitor) = setup(Scenario::NoActivateRefs);
+
+    call(&mut fake, monitor, source);
+
+    // `activate_refs == 0` is the C's `goto unlock` before the locals exist.
+    assert!(fake.trace.is_empty());
+    assert!(fake.playbacks.is_empty());
+    assert!(!fake.monitor(monitor).locked);
+}
+
+#[test]
+fn a_failed_resample_unlocks_and_drops_the_call() {
+    let (mut fake, source, monitor) = setup(Scenario::ResampleFails);
+
+    call(&mut fake, monitor, source);
+
+    // The locals exist, so `unlock` destroys them; the stream is kept.
+    assert_eq!(fake.trace, vec!["resample"]);
+    assert!(fake.playbacks.is_empty());
+    let m = fake.monitor(monitor);
+    assert!(!m.locked);
+    assert!(m.client);
+    assert_eq!(fake.playback_output_frames, 0);
+}
+
+#[test]
+fn a_failed_padding_read_drops_the_stream_for_a_reconnect() {
+    let (mut fake, source, monitor) = setup(Scenario::PaddingFails);
+
+    call(&mut fake, monitor, source);
+
+    assert_eq!(
+        fake.trace,
+        [
+            &["resample", "get_current_padding"][..],
+            &FREE_FOR_RECONNECT[..]
+        ]
+        .concat()
+    );
+    let m = fake.monitor(monitor);
+    assert!(!m.client);
+    assert!(!m.render);
+    assert!(!m.resampler);
+    assert!(!m.locked);
+    assert!(fake.playbacks.is_empty());
+    assert_eq!(fake.playback_output_frames, 0);
+}
+
+#[test]
+fn a_failed_get_buffer_drops_the_stream_for_a_reconnect() {
+    let (mut fake, source, monitor) = setup(Scenario::GetBufferFails);
+
+    call(&mut fake, monitor, source);
+
+    assert_eq!(
+        fake.trace,
+        [
+            &["resample", "get_current_padding", "get_buffer"][..],
+            &FREE_FOR_RECONNECT[..]
+        ]
+        .concat()
+    );
+    let m = fake.monitor(monitor);
+    assert!(!m.client);
+    assert!(!m.render);
+    assert!(!m.resampler);
+    assert!(!m.locked);
+    assert_eq!(fake.playback_output_frames, 0);
+}
+
+#[test]
+fn a_failed_release_buffer_drops_the_stream_for_a_reconnect() {
+    let (mut fake, source, monitor) = setup(Scenario::ReleaseBufferFails);
+
+    call(&mut fake, monitor, source);
+
+    assert_eq!(
+        fake.trace,
+        [
+            &[
+                "resample",
+                "get_current_padding",
+                "get_buffer",
+                "release_buffer"
+            ][..],
+            &FREE_FOR_RECONNECT[..]
+        ]
+        .concat()
+    );
+    // The frames were written before the release failed.
+    assert_eq!(fake.playback_output_frames, 64);
+    assert_eq!(fake.playback_output_checksum, RESAMPLED_SUM);
+    let m = fake.monitor(monitor);
+    assert!(!m.client);
+    assert!(!m.render);
+    assert!(!m.resampler);
+    assert!(!m.locked);
+}
+
+#[test]
+fn a_decoupled_source_skips_the_delay_queue() {
+    let (mut fake, source, monitor) = setup(Scenario::Decoupled);
+
+    call(&mut fake, monitor, source);
+
+    // `source_has_video && !decoupled` is false: the packet is played without
+    // the stale cut, the queue or the stall tracker.
+    assert_eq!(
+        fake.trace,
+        vec![
+            "resample",
+            "get_current_padding",
+            "get_buffer",
+            "release_buffer"
+        ]
+    );
+    let m = fake.monitor(monitor);
+    assert!(m.delay_buffer.is_empty());
+    assert_eq!(m.last_recv_time, 0);
+    assert_eq!(m.prev_video_ts, 0);
+    assert_eq!(fake.playback_output_checksum, RESAMPLED_SUM);
+}
+
+#[test]
+fn a_packet_ahead_of_the_video_is_held() {
+    let (mut fake, source, monitor) = setup(Scenario::Hold);
+
+    call(&mut fake, monitor, source);
+
+    // 100 ms ahead of the video is past `SYNC_NS`: the packet is queued and
+    // nothing is written to the device.
+    assert_eq!(
+        fake.trace,
+        vec!["resample", "get_current_padding", "now_ns", "sync_offset"]
+    );
+    let m = fake.monitor(monitor);
+    assert_eq!(m.delay_buffer.len(), 1);
+    assert_eq!(
+        m.delay_buffer.front().map(|packet| packet.ts),
+        Some(1_000_000_000)
+    );
+    assert!(m.buf.is_empty());
+    assert_eq!(m.last_recv_time, 1_000_000_000);
+    assert_eq!(m.prev_video_ts, 900_000_000);
+    assert_eq!(m.time_since_prev, 0);
+    assert_eq!(fake.playback_output_frames, 0);
+}
+
+#[test]
+fn a_dragging_packet_is_cut_while_another_is_queued() {
+    let (mut fake, source, monitor) = setup(Scenario::Drag);
+
+    call(&mut fake, monitor, source);
+
+    // The front packet is 200 ms behind the video, so it is popped and, with
+    // the new packet still queued, dropped; the new one then plays.
+    assert_eq!(
+        fake.trace,
+        vec![
+            "resample",
+            "get_current_padding",
+            "now_ns",
+            "sync_offset",
+            "get_buffer",
+            "release_buffer"
+        ]
+    );
+    let m = fake.monitor(monitor);
+    assert!(m.delay_buffer.is_empty());
+    assert_eq!(m.buf.len(), RESAMPLED * 4, "`buf.num` is the byte count");
+    assert_eq!(m.prev_video_ts, 1_000_000_000);
+    assert_eq!(fake.playback_output_frames, 64);
+    assert_eq!(fake.playback_output_checksum, RESAMPLED_SUM);
+}
+
+#[test]
+fn a_stale_queue_is_cleared_before_the_packet_plays() {
+    let (mut fake, source, monitor) = setup(Scenario::Stale);
+
+    call(&mut fake, monitor, source);
+
+    // The last packet arrived more than a second ago: the queue is emptied
+    // before the new packet is pushed, so it plays at once.
+    assert_eq!(
+        fake.trace,
+        vec![
+            "resample",
+            "get_current_padding",
+            "now_ns",
+            "deque_free",
+            "sync_offset",
+            "get_buffer",
+            "release_buffer"
+        ]
+    );
+    let m = fake.monitor(monitor);
+    assert!(m.delay_buffer.is_empty());
+    assert_eq!(m.last_recv_time, 1_000_000_001);
+    assert_eq!(fake.playback_output_frames, 64);
+    assert_eq!(fake.playback_output_checksum, RESAMPLED_SUM);
+}
+
+#[test]
+fn a_stalled_video_stream_plays_the_packet() {
+    let (mut fake, source, monitor) = setup(Scenario::Stalled);
+
+    call(&mut fake, monitor, source);
+
+    // The same video timestamp adds the packet's 1333333 ns to the count,
+    // which is past `VIDEO_STALL_NS`: the gate is shut and the packet plays
+    // however far ahead it is.
+    assert_eq!(
+        fake.trace,
+        vec![
+            "resample",
+            "get_current_padding",
+            "now_ns",
+            "sync_offset",
+            "get_buffer",
+            "release_buffer"
+        ]
+    );
+    let m = fake.monitor(monitor);
+    assert_eq!(m.prev_video_ts, 500_000_000);
+    assert_eq!(m.time_since_prev, 101_333_334);
+    assert!(m.delay_buffer.is_empty());
+    assert_eq!(fake.playback_output_frames, 64);
+    assert_eq!(fake.playback_output_checksum, RESAMPLED_SUM);
+}
+
+#[test]
+fn a_closed_stream_is_opened_again_before_the_packet_plays() {
+    let mut fake = Fake::new();
+    let source = fake.add_source(Source::default());
+    let monitor = MonitorHost::new_monitor(&mut fake);
+    fake.monitor_mut(monitor).source = Some(source);
+
+    call(&mut fake, monitor, source);
+
+    // `!has_client && !audio_monitor_init_wasapi()`: the callback opens the
+    // endpoint itself, exactly as `audio_monitor_create()` would, and then
+    // plays the packet.
+    assert_eq!(
+        fake.trace,
+        vec![
+            "create_enumerator",
+            "get_default_endpoint",
+            "activate",
+            "release_device",
+            "get_mix_format",
+            "initialize_stream",
+            "output_info",
+            "resampler_create",
+            "buffer_size",
+            "get_render_client",
+            "start",
+            "finish_init",
+            "resample",
+            "get_current_padding",
+            "get_buffer",
+            "release_buffer",
+        ]
+    );
+    let m = fake.monitor(monitor);
+    assert!(m.client);
+    assert!(m.render);
+    assert!(m.resampler);
+    assert_eq!(m.sample_rate, 48_000);
+    assert_eq!(m.channels, 2);
+    assert_eq!(fake.playback_output_frames, 64);
+}
+
+#[test]
+fn a_failed_reopen_drops_the_stream_for_a_reconnect() {
+    let mut fake = Fake::new();
+    let source = fake.add_source(Source::default());
+    let monitor = MonitorHost::new_monitor(&mut fake);
+    fake.monitor_mut(monitor).source = Some(source);
+    fake.initialize_stream = false;
+
+    call(&mut fake, monitor, source);
+
+    // `!has_client && !audio_monitor_init_wasapi()`: the callback opens the
+    // endpoint, fails before `Start()`, and drops the half-built stream for a
+    // reconnect. No playback was created, so nothing is resampled or written.
+    assert_eq!(
+        fake.trace,
+        vec![
+            "create_enumerator",
+            "get_default_endpoint",
+            "activate",
+            "release_device",
+            "get_mix_format",
+            "initialize_stream",
+            "finish_init",
+            "stop",
+            "stop",
+            "release_client",
+            "resampler_destroy",
+            "deque_free",
+            "buffer_free",
+        ]
+    );
+    let m = fake.monitor(monitor);
+    assert!(!m.client);
+    assert!(!m.render);
+    assert!(!m.resampler);
+    assert!(!m.locked);
+    assert!(fake.playbacks.is_empty());
+    assert_eq!(fake.playback_output_frames, 0);
+    assert_eq!(fake.playback_output_checksum, 0.0);
+}
+
+#[test]
+fn the_device_padding_moves_the_front_packet_back() {
+    // 24000 frames at 48 kHz is 500 ms of audio still to play: the packet's
+    // front is 500 ms behind its timestamp, so a packet 400 ms ahead of the
+    // video drags instead of rushing.
+    let (mut fake, source, monitor) = setup(Scenario::Play);
+    fake.monitor_mut(monitor).source_has_video = true;
+    fake.source_mut(source).last_frame_ts = 1_000_000_000;
+    let playback = wasapi_playback::Host::create_playback(&mut fake, monitor);
+
+    assert!(wasapi_playback::process_audio_delay(
+        &mut fake,
+        monitor,
+        playback,
+        1_400_000_000,
+        24_000
+    ));
+
+    // The same packet with no padding rushes, so it is held.
+    let (mut fake, source, monitor) = setup(Scenario::Play);
+    fake.monitor_mut(monitor).source_has_video = true;
+    fake.source_mut(source).last_frame_ts = 1_000_000_000;
+    let playback = wasapi_playback::Host::create_playback(&mut fake, monitor);
+
+    assert!(!wasapi_playback::process_audio_delay(
+        &mut fake,
+        monitor,
+        playback,
+        1_400_000_000,
+        0
+    ));
+    assert_eq!(fake.monitor(monitor).delay_buffer.len(), 1);
+}
+
+#[test]
+fn the_sync_offset_is_added_in_the_unsigned_timestamp_domain() {
+    for (sync_offset, expected) in [(1_i64, 1_000_000_001_u64), (-1, 999_999_999)] {
+        let (mut fake, source, monitor) = setup(Scenario::Play);
+        // A video timestamp just past the packet's: the packet is far enough
+        // ahead to be held, so its queued timestamp can be read back.
+        fake.monitor_mut(monitor).source_has_video = true;
+        fake.source_mut(source).last_frame_ts = 1_000_000;
+        fake.source_mut(source).sync_offset = sync_offset;
+
+        call(&mut fake, monitor, source);
+
+        let m = fake.monitor(monitor);
+        assert_eq!(
+            m.delay_buffer.front().map(|packet| packet.ts),
+            Some(expected)
+        );
+    }
+}
+
+#[test]
+fn close_float_matches_the_c_bound() {
+    // `fabsf(f1 - f2) <= precision`: inclusive at the bound, either sign.
+    assert!(close_float(0.0, EPSILON, EPSILON));
+    assert!(close_float(0.0, -EPSILON, EPSILON));
+    assert!(!close_float(0.0, 2.0 * EPSILON, EPSILON));
+    // The next float past EPSILON is already outside.
+    assert!(!close_float(
+        0.0,
+        f32::from_bits(EPSILON.to_bits() + 1),
+        EPSILON
+    ));
+    // 1 + 5e-5 rounds to a float less than EPSILON above 1.
+    assert!(close_float(1.0, 1.0 + 5e-5, EPSILON));
+    assert!(!close_float(0.5, 1.0, EPSILON));
+}

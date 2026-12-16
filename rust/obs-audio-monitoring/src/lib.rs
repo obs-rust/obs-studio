@@ -25,8 +25,9 @@
 //! [`wasapi_monitor`] is the lifecycle half of the Windows WASAPI monitor,
 //! `audio-monitoring/win32/wasapi-output.c.h` (#6800), and [`wasapi_probe`] the
 //! `IAudioClient3` low-latency probe that half runs,
-//! `audio-monitoring/win32/wasapi-output-probe.c.h`; the playback path stays in
-//! C.
+//! `audio-monitoring/win32/wasapi-output-probe.c.h`; [`wasapi_playback`] is its
+//! playback half, `on_audio_playback()` and `process_audio_delay()` of the
+//! same file.
 
 #![deny(unsafe_code)]
 
@@ -51,6 +52,7 @@ pub mod spsc_fifo;
 pub mod triple_buffer;
 pub mod wasapi_monitor;
 pub mod wasapi_period;
+pub mod wasapi_playback;
 pub mod wasapi_probe;
 
 #[allow(unsafe_code)]

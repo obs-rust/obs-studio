@@ -1,18 +1,21 @@
 /* Test-only oracle: the unmodified
- * libobs/audio-monitoring/win32/wasapi-output.c.h (#6800, the lifecycle half),
- * with its three exported functions renamed to oracle_* so they can link next
- * to the Rust shims, over a fake COM host: the IMMDeviceEnumerator, IMMDevice,
- * IAudioClient3 (also used as the IAudioClient) and IAudioRenderClient are
- * plain structs whose first member is their vtable, so the file's real COM
- * calls run against them and every call it makes is recorded in order.
+ * libobs/audio-monitoring/win32/wasapi-output.c.h (#6800), both halves - the
+ * lifecycle half and the playback half - with the functions the Rust shims
+ * also define renamed to oracle_* so the two link next to each other, over a
+ * fake COM host: the IMMDeviceEnumerator, IMMDevice, IAudioClient3 (also used
+ * as the IAudioClient) and IAudioRenderClient are plain structs whose first
+ * member is their vtable, so the file's real COM calls run against them and
+ * every call it makes is recorded in order.
  *
  * The lifecycle scenarios leave the low-latency probe at its defaults (no
  * minimum engine period), so the C takes its legacy Initialize() fallback and
  * the two blocks stay comparable without asserting the probe's internals. The
  * probe's own driver, oracle_wasapi_probe_run(), sets the knobs and records
- * the probe's steps alone. The resampler, the audio output info and the
- * source settings are fakes because none of them is either unit: the file only
- * creates and destroys the resampler, and inits it from the output's format.
+ * the probe's steps alone; the playback's, oracle_wasapi_playback_run(), runs
+ * one packet through on_audio_playback(). The resampler, the audio output info
+ * and the source settings are fakes because none of them is either unit: the
+ * file only creates and destroys the resampler, inits it from the output's
+ * format and hands it the packet.
  *
  * The renamed calls' declarations come from the real headers through
  * wasapi_output_host.h, so their signatures cannot drift from libobs. */
@@ -126,6 +129,42 @@ static REFERENCE_TIME probe_legacy_duration;
 /* What the legacy Initialize() answers, the probe's last step: 0 takes the C
  * to `Failed to initialize:` and out of audio_monitor_init_wasapi(). */
 static int initialize_stream_ok = 1;
+
+/* The playback path's knobs and buffers (#6800, unit C). The defaults are a
+ * healthy stream: the lock is free, the source is active at volume 1, the
+ * resampler and all three COM calls succeed, the clock reads one second and
+ * the packet arrives at that same timestamp. A scenario sets what it needs;
+ * the Rust fake of tests/audio_monitoring/wasapi_fake.rs has the same knobs. */
+#define PLAYBACK_CHANNELS 2
+#define PLAYBACK_MAX_FRAMES 256
+#define PLAYBACK_MAX_SAMPLES (PLAYBACK_MAX_FRAMES * PLAYBACK_CHANNELS)
+
+static int playback_try_lock = 1;
+static int playback_activate_refs = 1;
+static float playback_user_volume = 1.0f;
+static int playback_resample = 1;
+static uint32_t playback_resample_frames = 64;
+static uint64_t playback_ts_offset;
+static HRESULT playback_padding_hr = S_OK;
+static UINT32 playback_padding;
+static int playback_source_has_video;
+static int playback_decoupled;
+static HRESULT playback_get_buffer_hr = S_OK;
+static HRESULT playback_release_buffer_hr = S_OK;
+static uint64_t playback_now_ns;
+static uint64_t playback_last_frame_ts;
+static int64_t playback_sync_offset;
+static uint64_t playback_timestamp;
+static uint32_t playback_frames;
+static int playback_stale;
+static uint64_t playback_prev_video_ts;
+static uint64_t playback_time_since_prev;
+
+static uint8_t playback_input[PLAYBACK_MAX_SAMPLES * sizeof(float)];
+static float playback_resample_buffer[PLAYBACK_MAX_SAMPLES];
+static float playback_output[PLAYBACK_MAX_SAMPLES];
+static UINT32 playback_output_frames;
+static double playback_output_checksum;
 
 const char *oracle_wasapi_obs_source_get_name(const obs_source_t *source)
 {
@@ -263,24 +302,46 @@ void oracle_wasapi_audio_resampler_destroy(audio_resampler_t *resampler)
 	oracle_wasapi_trace("resampler_destroy");
 }
 
-/* The playback half's calls into the resampler and the source's sync offset.
- * No scenario drives the playback path, so these exist to link it. */
+/* The playback half's resampler and sync offset. The resampler hands the
+ * adapter its own buffer of the configured frame count, filled with a ramp
+ * the Rust fake fills the same way, and records the step. */
 bool oracle_wasapi_audio_resampler_resample(audio_resampler_t *resampler, uint8_t *output[], uint32_t *out_frames,
 					    uint64_t *ts_offset, const uint8_t *const input[], uint32_t in_frames)
 {
+	uint32_t i;
+	uint32_t samples;
+
 	UNUSED_PARAMETER(resampler);
-	UNUSED_PARAMETER(output);
-	UNUSED_PARAMETER(out_frames);
-	UNUSED_PARAMETER(ts_offset);
 	UNUSED_PARAMETER(input);
 	UNUSED_PARAMETER(in_frames);
-	return false;
+	oracle_wasapi_trace("resample");
+	if (!playback_resample)
+		return false;
+
+	samples = playback_resample_frames * PLAYBACK_CHANNELS;
+	for (i = 0; i < samples; i++)
+		playback_resample_buffer[i] = (float)(i + 1);
+
+	if (output)
+		output[0] = (uint8_t *)playback_resample_buffer;
+	if (out_frames)
+		*out_frames = playback_resample_frames;
+	if (ts_offset)
+		*ts_offset = playback_ts_offset;
+	return true;
 }
 
 int64_t oracle_wasapi_obs_source_get_sync_offset(const obs_source_t *source)
 {
 	UNUSED_PARAMETER(source);
-	return 0;
+	oracle_wasapi_trace("sync_offset");
+	return playback_sync_offset;
+}
+
+uint64_t oracle_wasapi_os_gettime_ns(void)
+{
+	oracle_wasapi_trace("now_ns");
+	return playback_now_ns;
 }
 
 int oracle_wasapi_mutex_lock(pthread_mutex_t *mutex)
@@ -540,10 +601,11 @@ static HRESULT STDMETHODCALLTYPE client_get_stream_latency(IAudioClient3 *self, 
 static HRESULT STDMETHODCALLTYPE client_get_current_padding(IAudioClient3 *self, UINT32 *padding)
 {
 	UNUSED_PARAMETER(self);
+	oracle_wasapi_trace("get_current_padding");
 	if (!padding)
 		return E_POINTER;
-	*padding = 0;
-	return S_OK;
+	*padding = playback_padding;
+	return playback_padding_hr;
 }
 
 static HRESULT STDMETHODCALLTYPE client_is_format_supported(IAudioClient3 *self, AUDCLNT_SHAREMODE mode,
@@ -720,18 +782,36 @@ static ULONG STDMETHODCALLTYPE render_release(IAudioRenderClient *self)
 static HRESULT STDMETHODCALLTYPE render_get_buffer(IAudioRenderClient *self, UINT32 frames, BYTE **data)
 {
 	UNUSED_PARAMETER(self);
-	UNUSED_PARAMETER(frames);
+	oracle_wasapi_trace("get_buffer");
 	if (data)
 		*data = NULL;
-	return E_NOTIMPL;
+	if (FAILED(playback_get_buffer_hr))
+		return playback_get_buffer_hr;
+	if (!data)
+		return E_POINTER;
+	if (frames > PLAYBACK_MAX_FRAMES)
+		return E_INVALIDARG;
+	playback_output_frames = frames;
+	*data = (BYTE *)playback_output;
+	return S_OK;
 }
 
+/* ReleaseBuffer() is where the C's write is complete, so the output the
+ * scenario compares is read here: the frames it hands the device and the sum
+ * of the floats it wrote, which the Rust fake records the same way. */
 static HRESULT STDMETHODCALLTYPE render_release_buffer(IAudioRenderClient *self, UINT32 frames, DWORD flags)
 {
+	uint32_t i;
+	uint32_t samples = frames * PLAYBACK_CHANNELS;
+
 	UNUSED_PARAMETER(self);
-	UNUSED_PARAMETER(frames);
 	UNUSED_PARAMETER(flags);
-	return S_OK;
+	oracle_wasapi_trace("release_buffer");
+	playback_output_frames = frames;
+	playback_output_checksum = 0.0;
+	for (i = 0; i < samples; i++)
+		playback_output_checksum += (double)playback_output[i];
+	return playback_release_buffer_hr;
 }
 
 static IMMDeviceEnumeratorVtbl enumerator_vtbl;
@@ -898,6 +978,7 @@ static void setup_host(void)
 	fail_step = STEP_NONE;
 	probe_window = 0;
 	probe_requested = 0;
+	init_vtables();
 
 	fake_core = calloc(1, sizeof(struct obs_core));
 	obs = fake_core;
@@ -1047,6 +1128,190 @@ unsigned oracle_wasapi_probe_shared_period(void)
 int64_t oracle_wasapi_probe_legacy_duration(void)
 {
 	return probe_legacy_duration;
+}
+
+/* ---- the playback path's driver ------------------------------------- */
+
+/* The monitor the last scenario left behind, in the order of
+ * enum oracle_wasapi_playback_field. */
+enum { PLAYBACK_FIELD_COUNT = 11 };
+
+static int64_t playback_fields[PLAYBACK_FIELD_COUNT];
+
+/* One packet the way wasapi_playback_push_packet() queues it: the timestamp,
+ * the frame count and the resampled floats, which the Rust fake queues the
+ * same way. */
+static void playback_queue_packet(struct audio_monitor *monitor, uint64_t ts, uint32_t frames)
+{
+	float samples[PLAYBACK_MAX_SAMPLES];
+	uint32_t i;
+
+	for (i = 0; i < frames * PLAYBACK_CHANNELS; i++)
+		samples[i] = (float)(i + 1);
+
+	deque_push_back(&monitor->delay_buffer, &ts, sizeof(ts));
+	deque_push_back(&monitor->delay_buffer, &frames, sizeof(frames));
+	deque_push_back(&monitor->delay_buffer, samples, frames * PLAYBACK_CHANNELS * sizeof(float));
+}
+
+static void record_playback(struct audio_monitor *monitor)
+{
+	uint64_t front_ts = 0;
+
+	if (monitor->delay_buffer.size)
+		deque_peek_front(&monitor->delay_buffer, &front_ts, sizeof(front_ts));
+	playback_fields[ORACLE_WASAPI_PLAYBACK_QUEUE_SIZE] = (int64_t)monitor->delay_buffer.size;
+	playback_fields[ORACLE_WASAPI_PLAYBACK_QUEUE_FRONT_TS] = (int64_t)front_ts;
+	playback_fields[ORACLE_WASAPI_PLAYBACK_LAST_RECV_TIME] = (int64_t)monitor->last_recv_time;
+	playback_fields[ORACLE_WASAPI_PLAYBACK_PREV_VIDEO_TS] = (int64_t)monitor->prev_video_ts;
+	playback_fields[ORACLE_WASAPI_PLAYBACK_TIME_SINCE_PREV] = (int64_t)monitor->time_since_prev;
+	playback_fields[ORACLE_WASAPI_PLAYBACK_HAS_CLIENT] = monitor->client != NULL;
+	playback_fields[ORACLE_WASAPI_PLAYBACK_HAS_RENDER] = monitor->render != NULL;
+	playback_fields[ORACLE_WASAPI_PLAYBACK_HAS_RESAMPLER] = monitor->resampler != NULL;
+	playback_fields[ORACLE_WASAPI_PLAYBACK_BUF_SIZE] = (int64_t)monitor->buf.num;
+	playback_fields[ORACLE_WASAPI_PLAYBACK_OUTPUT_FRAMES] = (int64_t)playback_output_frames;
+	playback_fields[ORACLE_WASAPI_PLAYBACK_OUTPUT_CHECKSUM] = (int64_t)playback_output_checksum;
+}
+
+/* One on_audio_playback() of the C reference on a monitor with a live client,
+ * render client and resampler, from the same knobs the Rust fake carries. The
+ * lifecycle half is not re-entered: the client is already there, so the C
+ * never runs its init. */
+void oracle_wasapi_playback_run(int scenario)
+{
+	struct audio_monitor monitor;
+	struct audio_data audio;
+
+	setup_host();
+	obs->audio.monitoring_device_id = default_id;
+
+	playback_try_lock = 1;
+	playback_activate_refs = 1;
+	playback_user_volume = 1.0f;
+	playback_resample = 1;
+	playback_resample_frames = 64;
+	playback_ts_offset = 0;
+	playback_padding_hr = S_OK;
+	playback_padding = 0;
+	playback_source_has_video = 0;
+	playback_decoupled = 0;
+	playback_get_buffer_hr = S_OK;
+	playback_release_buffer_hr = S_OK;
+	playback_now_ns = 1000000000;
+	playback_last_frame_ts = 0;
+	playback_sync_offset = 0;
+	playback_timestamp = 1000000000;
+	playback_output_frames = 0;
+	playback_output_checksum = 0.0;
+
+	fake_source->activate_refs = playback_activate_refs;
+	fake_source->user_volume = playback_user_volume;
+	fake_source->last_frame_ts = playback_last_frame_ts;
+	fake_source->async_unbuffered = false;
+	fake_source->async_decoupled = false;
+
+	memset(&monitor, 0, sizeof(monitor));
+	monitor.source = fake_source;
+	monitor.client = (IAudioClient *)&fake_client_object;
+	monitor.render = (IAudioRenderClient *)&fake_render_object;
+	monitor.resampler = (audio_resampler_t *)fake_resampler;
+	monitor.sample_rate = 48000;
+	monitor.channels = PLAYBACK_CHANNELS;
+	InitializeSRWLock(&monitor.playback_mutex);
+
+	switch (scenario) {
+	case ORACLE_WASAPI_PLAYBACK_VOLUME:
+		playback_user_volume = 0.5f;
+		fake_source->user_volume = playback_user_volume;
+		break;
+	case ORACLE_WASAPI_PLAYBACK_VOLUME_WITHIN_EPSILON:
+		playback_user_volume = 1.0f + 5e-5f;
+		fake_source->user_volume = playback_user_volume;
+		break;
+	case ORACLE_WASAPI_PLAYBACK_TRY_LOCK_FAILS:
+		playback_try_lock = 0;
+		break;
+	case ORACLE_WASAPI_PLAYBACK_NO_ACTIVATE_REFS:
+		playback_activate_refs = 0;
+		fake_source->activate_refs = 0;
+		break;
+	case ORACLE_WASAPI_PLAYBACK_RESAMPLE_FAILS:
+		playback_resample = 0;
+		break;
+	case ORACLE_WASAPI_PLAYBACK_PADDING_FAILS:
+		playback_padding_hr = E_FAIL;
+		break;
+	case ORACLE_WASAPI_PLAYBACK_GET_BUFFER_FAILS:
+		playback_get_buffer_hr = E_FAIL;
+		break;
+	case ORACLE_WASAPI_PLAYBACK_RELEASE_BUFFER_FAILS:
+		playback_release_buffer_hr = E_FAIL;
+		break;
+	case ORACLE_WASAPI_PLAYBACK_DECOUPLED:
+		monitor.source_has_video = true;
+		fake_source->async_unbuffered = true;
+		fake_source->async_decoupled = true;
+		break;
+	case ORACLE_WASAPI_PLAYBACK_HOLD:
+		/* The front packet is 100 ms ahead of the video: within the sync
+		 * gate, so it is held rather than played. */
+		monitor.source_has_video = true;
+		playback_last_frame_ts = 900000000;
+		fake_source->last_frame_ts = playback_last_frame_ts;
+		break;
+	case ORACLE_WASAPI_PLAYBACK_DRAG:
+		/* The queued packet is 200 ms behind the video and another is
+		 * queued after it, so it is dropped and the new one plays. */
+		monitor.source_has_video = true;
+		playback_last_frame_ts = 1000000000;
+		fake_source->last_frame_ts = playback_last_frame_ts;
+		playback_queue_packet(&monitor, 800000000, 64);
+		break;
+	case ORACLE_WASAPI_PLAYBACK_STALE:
+		/* The queued packet arrived more than a second ago: the queue is
+		 * cut before the new packet is queued. */
+		monitor.source_has_video = true;
+		playback_last_frame_ts = 1000000000;
+		fake_source->last_frame_ts = playback_last_frame_ts;
+		playback_now_ns = 1000000001;
+		monitor.last_recv_time = 0;
+		playback_queue_packet(&monitor, 700000000, 64);
+		break;
+	case ORACLE_WASAPI_PLAYBACK_STALLED:
+		/* The video stood still for more than 100 ms, so the audio plays
+		 * without being synced to it. */
+		monitor.source_has_video = true;
+		playback_last_frame_ts = 500000000;
+		fake_source->last_frame_ts = playback_last_frame_ts;
+		monitor.prev_video_ts = 500000000;
+		monitor.time_since_prev = 100000001;
+		break;
+	}
+
+	memset(&audio, 0, sizeof(audio));
+	audio.frames = 1024;
+	audio.timestamp = playback_timestamp;
+	audio.data[0] = playback_input;
+
+	fake_monitor = &monitor;
+	/* The scenario that wants TryAcquireSRWLockExclusive() to fail holds the
+	 * real lock across the call; every other scenario finds it free. */
+	if (!playback_try_lock)
+		AcquireSRWLockExclusive(&monitor.playback_mutex);
+	oracle_wasapi_on_audio_playback(&monitor, fake_source, &audio, false);
+	if (!playback_try_lock)
+		ReleaseSRWLockExclusive(&monitor.playback_mutex);
+	record_playback(&monitor);
+
+	fake_monitor = NULL;
+	teardown_host();
+}
+
+int64_t oracle_wasapi_playback_field(size_t which)
+{
+	if (which >= PLAYBACK_FIELD_COUNT)
+		return -1;
+	return playback_fields[which];
 }
 
 int oracle_wasapi_sample_rate(void)

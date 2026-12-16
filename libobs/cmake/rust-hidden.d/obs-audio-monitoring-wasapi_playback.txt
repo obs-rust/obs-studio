@@ -1,0 +1,6 @@
+# audio-monitoring/win32/wasapi-output.c.h (#6800): the playback half is the
+# safe core in rust/obs-audio-monitoring/src/wasapi_playback.rs, reached
+# through src/ffi/wasapi_playback.rs. on_audio_playback() is declared in
+# wasapi-output-monitor.h without EXPORT, so the shim stays hidden the same
+# way.
+on_audio_playback

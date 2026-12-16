@@ -16,4 +16,10 @@
 #define IID_IAudioRenderClient oracle_adapter_IID_IAudioRenderClient
 
 #include "wasapi_output_host.h"
+/* The adapter's two inline frees record steps like the reference units': the
+ * playback half's stale cut empties the queue, and the lifecycle steps free
+ * the queue and the scratch buffer. */
+#undef da_free
+#define deque_free(dq) oracle_wasapi_deque_free(dq)
+#define da_free(d) oracle_wasapi_free_buffer(&(d).da)
 #include "audio-monitoring/win32/wasapi-output-adapter.c.h"

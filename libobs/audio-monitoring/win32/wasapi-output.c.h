@@ -1,15 +1,16 @@
 #include "build/libobs-ported-wasapi-output.pch.h"
 
-/* The playback half of audio-monitoring/win32/wasapi-output.c.h (#6800): the
- * capture callback that resamples the source's audio and writes it to the
- * device, and the delay decisions it runs. The monitor's lifecycle moved to
- * wasapi-output-monitor.c.h, which the C reference builds and
- * rust/obs-audio-monitoring/src/wasapi_monitor.rs replaces; the two halves
- * call each other only through the declarations of wasapi-output-monitor.h.
+/* The playback half of the Windows WASAPI audio monitor (#6800), whose
+ * lifecycle half is wasapi-output-monitor.c.h: the capture callback that
+ * resamples the source's audio and writes it to the device, and the delay
+ * decisions it runs. The reference build compiles both halves, and the hybrid
+ * replaces both with rust/obs-audio-monitoring/src/wasapi_monitor.rs and
+ * wasapi_playback.rs. The two halves call each other only through the
+ * declarations of wasapi-output-monitor.h.
  *
  * Every field read and every COM call here is a step of
  * wasapi-output-adapter.c.h, so the playback core of
- * rust/obs-audio-monitoring/src/wasapi_playback.rs can replace this file
+ * rust/obs-audio-monitoring/src/wasapi_playback.rs replaces this file
  * statement for statement. The locals the C keeps across those steps -- the
  * resampled planes, the frame count, the timestamp offset, the pad and the
  * render buffer -- live in struct wasapi_playback, which the adapter owns. */
