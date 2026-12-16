@@ -172,6 +172,12 @@ static bool ora_actual_start(obs_output_t *output)
 
 static void ora_set_bool(volatile bool *ptr, bool val)
 {
+	/* reconnect_thread_active is atomic (#7014) but stays a plain step of
+	 * the state each entry records, not a call of its own. */
+	if (ptr == &current->output.reconnect_thread_active) {
+		*ptr = val;
+		return;
+	}
 	ora_next(ORA_SET_RECONNECTING, ptr == &current->output.reconnecting, val ? 1u : 0u);
 	*ptr = val;
 }

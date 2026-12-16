@@ -113,7 +113,7 @@ void obs_output_reconnect_attempt_reset_stop_event(obs_output_t *output)
 void obs_output_reconnect_attempt_set_thread_active(obs_output_t *output, bool value);
 void obs_output_reconnect_attempt_set_thread_active(obs_output_t *output, bool value)
 {
-	output->reconnect_thread_active = value;
+	os_atomic_set_bool(&output->reconnect_thread_active, value);
 }
 
 /* reconnect_thread() on a new thread, stored in output->reconnect_thread;

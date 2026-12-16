@@ -459,7 +459,7 @@ static void a_reconnect_waits_for_the_capture_to_end(void **state)
 	     ms < WAIT_MS && os_atomic_load_long(&slow.begun) < 2 && os_atomic_load_long(&slow.refused) == 0; ms++)
 		os_sleep_ms(1);
 	/* The thread of a refused restart still returns: let it. */
-	for (int ms = 0; ms < WAIT_MS && out->reconnect_thread_active; ms++)
+	for (int ms = 0; ms < WAIT_MS && os_atomic_load_bool(&out->reconnect_thread_active); ms++)
 		os_sleep_ms(1);
 
 	long starts = os_atomic_load_long(&slow.starts);

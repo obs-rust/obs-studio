@@ -72,7 +72,7 @@ bool obs_output_reconnect_thread_is_current(const obs_output_t *output)
 void obs_output_reconnect_thread_clear_thread_active(obs_output_t *output);
 void obs_output_reconnect_thread_clear_thread_active(obs_output_t *output)
 {
-	output->reconnect_thread_active = false;
+	os_atomic_set_bool(&output->reconnect_thread_active, false);
 }
 
 /* The calling thread detaches itself, never output->reconnect_thread (#6503). */
