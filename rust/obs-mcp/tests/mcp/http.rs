@@ -78,7 +78,13 @@ impl RunningHttp {
         (status, body)
     }
 
-    fn post_mcp(&self, host: &str, origin: Option<&str>, auth: Option<&str>, body: &str) -> (u16, String) {
+    fn post_mcp(
+        &self,
+        host: &str,
+        origin: Option<&str>,
+        auth: Option<&str>,
+        body: &str,
+    ) -> (u16, String) {
         let mut req = format!(
             "POST /mcp HTTP/1.1\r\nHost: {host}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n",
             body.len()
@@ -197,7 +203,12 @@ fn http_transport_rejects_missing_and_wrong_bearer_token() {
     let running = RunningHttp::start();
     let host = format!("127.0.0.1:{}", running.addr.port());
 
-    let (status, _) = running.post_mcp(&host, None, None, r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#);
+    let (status, _) = running.post_mcp(
+        &host,
+        None,
+        None,
+        r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#,
+    );
     assert_eq!(status, 401);
 
     let (status, _) = running.post_mcp(
@@ -265,7 +276,8 @@ fn config_generates_valid_opencode_local_and_remote_snippets() {
         json!(["/usr/bin/obs-studio-rust", "--mcp-attach"])
     );
 
-    let remote: Value = serde_json::from_str(&opencode_remote_config(&ctx)).expect("opencode remote");
+    let remote: Value =
+        serde_json::from_str(&opencode_remote_config(&ctx)).expect("opencode remote");
     assert_eq!(remote["mcp"]["obs-studio-rust"]["type"], "remote");
     assert_eq!(
         remote["mcp"]["obs-studio-rust"]["url"],

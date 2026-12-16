@@ -300,7 +300,10 @@ fn macos_default_endpoint_falls_back_when_xdg_runtime_dir_unset() {
         true,
     )
     .expect("xdg precedence");
-    assert_eq!(xdg, PathBuf::from("/run/user/501/obs-studio-rust/control.sock"));
+    assert_eq!(
+        xdg,
+        PathBuf::from("/run/user/501/obs-studio-rust/control.sock")
+    );
 
     // On macOS without XDG_RUNTIME_DIR, fall back to a per-uid private dir in TMPDIR.
     let mac = resolve_default_endpoint(None, Some(OsStr::new("/var/folders/xx/T")), 501, true)

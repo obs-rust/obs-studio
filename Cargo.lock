@@ -758,6 +758,8 @@ version = "0.1.0"
 dependencies = [
  "libloading",
  "obs-mcp",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
