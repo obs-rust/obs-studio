@@ -1,5 +1,6 @@
 #pragma once
 
+#include <stdint.h>
 #include <stdio.h>
 
 // Most of this file shouldnt be accessed from C.
@@ -18,6 +19,7 @@ struct adapter_info {
 	bool is_dgpu;
 	bool supports_av1;
 	bool supports_hevc;
+	uint64_t luid;
 };
 
 #define MAX_ADAPTERS 10

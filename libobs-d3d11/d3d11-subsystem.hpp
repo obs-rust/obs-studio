@@ -24,6 +24,7 @@
 #include <memory>
 
 #include "d3d11-constant-pack.hpp"
+#include "d3d11-cross-adapter.hpp"
 #include "d3d11-timer-readback.hpp"
 
 #include <windows.h>
@@ -1049,3 +1050,7 @@ struct gs_device {
 };
 
 extern "C" EXPORT int device_texture_acquire_sync(gs_texture_t *tex, uint64_t key, uint32_t ms);
+
+obs_d3d11::StageMapStatus d3d11_stagesurface_map_nonblocking(gs_stagesurf_t *stagesurf, uint8_t **data,
+							     uint32_t *linesize);
+obs_d3d11::CrossAdapterPlan d3d11_probe_cross_adapter_plan(const gs_device_t *device, bool hdr_p010);

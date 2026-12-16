@@ -10,6 +10,7 @@
 #include <opts-parser.h>
 #include <obs-module.h>
 #include <obs-avc.h>
+#include <obs-gpu-offload-routing.h>
 
 #include <unordered_map>
 #include <cstdlib>

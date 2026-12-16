@@ -21,16 +21,32 @@ static HANDLE get_lib(struct nvenc_data *enc, const char *lib)
 
 typedef HRESULT(WINAPI *CREATEDXGIFACTORY1PROC)(REFIID, void **);
 
+static IDXGIAdapter *nvenc_find_adapter_by_luid(IDXGIFactory1 *factory, uint64_t target_luid)
+{
+	IDXGIAdapter *cand = NULL;
+	for (UINT idx = 0; factory->lpVtbl->EnumAdapters(factory, idx, &cand) == S_OK; idx++) {
+		DXGI_ADAPTER_DESC desc;
+		if (SUCCEEDED(cand->lpVtbl->GetDesc(cand, &desc))) {
+			const uint64_t luid =
+				obs_gpu_offload_pack_luid(desc.AdapterLuid.LowPart, desc.AdapterLuid.HighPart);
+			if (luid == target_luid) {
+				return cand;
+			}
+		}
+		cand->lpVtbl->Release(cand);
+		cand = NULL;
+	}
+	return NULL;
+}
+
 bool d3d11_init(struct nvenc_data *enc, obs_data_t *settings)
 {
-	UNUSED_PARAMETER(settings);
-
 	HMODULE dxgi = get_lib(enc, "DXGI.dll");
 	HMODULE d3d11 = get_lib(enc, "D3D11.dll");
 	CREATEDXGIFACTORY1PROC create_dxgi;
 	PFN_D3D11_CREATE_DEVICE create_device;
 	IDXGIFactory1 *factory;
-	IDXGIAdapter *adapter;
+	IDXGIAdapter *adapter = NULL;
 	ID3D11Device *device;
 	ID3D11DeviceContext *context;
 	HRESULT hr;
@@ -53,12 +69,32 @@ bool d3d11_init(struct nvenc_data *enc, obs_data_t *settings)
 		return false;
 	}
 
-	hr = factory->lpVtbl->EnumAdapters(factory, 0, &adapter);
-	factory->lpVtbl->Release(factory);
-	if (FAILED(hr)) {
-		error_hr("EnumAdapters failed");
-		return false;
+	const uint64_t target_luid = settings ? (uint64_t)obs_data_get_int(settings, "gpu_offload_luid") : 0ULL;
+	if (target_luid != 0ULL) {
+		adapter = nvenc_find_adapter_by_luid(factory, target_luid);
+		if (!adapter) {
+			factory->lpVtbl->Release(factory);
+			error("Requested NVENC offload adapter LUID 0x%" PRIx64 " not found", target_luid);
+			return false;
+		}
+		info("Bound NVENC D3D11 device to explicit offload adapter LUID 0x%" PRIx64, target_luid);
+	} else {
+		struct obs_video_info ovi;
+		UINT adapter_idx = 0;
+		if (obs_get_video_info(&ovi)) {
+			adapter_idx = ovi.adapter;
+		}
+		hr = factory->lpVtbl->EnumAdapters(factory, adapter_idx, &adapter);
+		if (FAILED(hr) && adapter_idx != 0) {
+			hr = factory->lpVtbl->EnumAdapters(factory, 0, &adapter);
+		}
+		if (FAILED(hr)) {
+			factory->lpVtbl->Release(factory);
+			error_hr("EnumAdapters failed");
+			return false;
+		}
 	}
+	factory->lpVtbl->Release(factory);
 
 	hr = create_device(adapter, D3D_DRIVER_TYPE_UNKNOWN, NULL, 0, NULL, 0, D3D11_SDK_VERSION, &device, NULL,
 			   &context);
