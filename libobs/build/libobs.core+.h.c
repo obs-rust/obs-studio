@@ -73,6 +73,7 @@
 #include "libobs/obs-hotkey-unregister-fields.c.h"
 #include "libobs/obs-hotkey.c.h"
 #include "libobs/obs-hotkeys-background-status-changed-fields.c.h"
+#include "libobs/obs-hotkeys-free.c.h"
 #include "libobs/obs-latest-input-type-id-fields.c.h"
 #include "libobs/obs-load-sources-fields.c.h"
 #include "libobs/obs-module-create-disabled-fields.c.h"
