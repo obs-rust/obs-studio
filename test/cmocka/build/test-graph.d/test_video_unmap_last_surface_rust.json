@@ -6,12 +6,6 @@
         "test/cmocka/test_video_unmap_last_surface.c",
         "test/cmocka/source-update-properties-link-support.c"
       ],
-      "compile_options": [
-        {
-          "name": "/O1",
-          "requires": "MSVC"
-        }
-      ],
       "includes": [
         "libobs",
         "deps/libcaption",
