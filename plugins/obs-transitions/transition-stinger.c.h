@@ -15,6 +15,12 @@ enum fade_style { FADE_STYLE_FADE_OUT_FADE_IN, FADE_STYLE_CROSS_FADE };
 struct stinger_info {
 	obs_source_t *source;
 
+	/* The update replaces the clip and matte sources and the mix
+	 * callbacks on the graphics thread while the audio render, the child
+	 * listings and a transition start read them on other threads (#7017):
+	 * children_mutex guards the four fields, and those readers take their
+	 * own references. */
+	pthread_mutex_t children_mutex;
 	obs_source_t *media_source;
 	obs_source_t *matte_source;
 
@@ -77,6 +83,14 @@ static float stinger_get_fade_multiplier(struct stinger_info *s, bool a)
 	return multiplier;
 }
 
+static void stinger_get_children(struct stinger_info *s, obs_source_t **media, obs_source_t **matte)
+{
+	pthread_mutex_lock(&s->children_mutex);
+	*media = obs_source_get_ref(s->media_source);
+	*matte = obs_source_get_ref(s->matte_source);
+	pthread_mutex_unlock(&s->children_mutex);
+}
+
 static const char *stinger_get_name(void *type_data)
 {
 	UNUSED_PARAMETER(type_data);
@@ -103,19 +117,12 @@ static void stinger_update(void *data, obs_data_t *settings)
 	obs_data_set_bool(media_settings, "is_stinger", true);
 	obs_data_set_bool(media_settings, "is_track_matte", s->track_matte_enabled);
 
-	if (s->media_source && s->transitioning)
-		obs_source_remove_active_child(s->source, s->media_source);
-
-	obs_source_release(s->media_source);
 	struct dstr name;
 	dstr_init_copy(&name, obs_source_get_name(s->source));
 	dstr_cat(&name, " (Stinger)");
-	s->media_source = obs_source_create_private("ffmpeg_source", name.array, media_settings);
+	obs_source_t *media_source = obs_source_create_private("ffmpeg_source", name.array, media_settings);
 	dstr_free(&name);
 	obs_data_release(media_settings);
-
-	if (s->media_source && s->transitioning)
-		obs_source_add_active_child(s->source, s->media_source);
 
 	int64_t point = obs_data_get_int(settings, "transition_point");
 
@@ -136,14 +143,7 @@ static void stinger_update(void *data, obs_data_t *settings)
 
 	s->do_texrender = s->track_matte_enabled && s->matte_layout < MATTE_LAYOUT_SEPARATE_FILE;
 
-	if (s->matte_source) {
-		if (s->transitioning)
-			obs_source_remove_active_child(s->source, s->matte_source);
-
-		obs_source_release(s->matte_source);
-		s->matte_source = NULL;
-	}
-
+	obs_source_t *matte_source = NULL;
 	if (s->track_matte_enabled && s->matte_layout == MATTE_LAYOUT_SEPARATE_FILE) {
 		const char *tm_path = obs_data_get_string(settings, "track_matte_path");
 
@@ -151,13 +151,11 @@ static void stinger_update(void *data, obs_data_t *settings)
 		obs_data_set_string(tm_media_settings, "local_file", tm_path);
 		obs_data_set_bool(tm_media_settings, "looping", false);
 
-		s->matte_source = obs_source_create_private("ffmpeg_source", NULL, tm_media_settings);
+		matte_source = obs_source_create_private("ffmpeg_source", NULL, tm_media_settings);
 		obs_data_release(tm_media_settings);
-		if (s->matte_source && s->transitioning)
-			obs_source_add_active_child(s->source, s->matte_source);
 
 		// no need to output sound from the matte video
-		obs_source_set_muted(s->matte_source, true);
+		obs_source_set_muted(matte_source, true);
 	}
 
 	struct stinger_monitoring monitoring = stinger_monitoring_load(
@@ -165,22 +163,47 @@ static void stinger_update(void *data, obs_data_t *settings)
 		obs_data_get_bool(settings, "enable_monitoring"), obs_data_get_bool(settings, "monitor_only"),
 		obs_data_get_int(settings, "audio_monitoring"));
 	s->monitoring = monitoring.enabled;
-	obs_source_set_monitoring_enabled(s->media_source, s->monitoring);
-	obs_source_set_muted(s->media_source, monitoring.mute);
+	obs_source_set_monitoring_enabled(media_source, s->monitoring);
+	obs_source_set_muted(media_source, monitoring.mute);
 
 	s->fade_style = (enum fade_style)obs_data_get_int(settings, "audio_fade_style");
 
+	float (*new_mix_a)(void *data, float t);
+	float (*new_mix_b)(void *data, float t);
 	switch (s->fade_style) {
 	default:
 	case FADE_STYLE_FADE_OUT_FADE_IN:
-		s->mix_a = mix_a_fade_in_out;
-		s->mix_b = mix_b_fade_in_out;
+		new_mix_a = mix_a_fade_in_out;
+		new_mix_b = mix_b_fade_in_out;
 		break;
 	case FADE_STYLE_CROSS_FADE:
-		s->mix_a = mix_a_cross_fade;
-		s->mix_b = mix_b_cross_fade;
+		new_mix_a = mix_a_cross_fade;
+		new_mix_b = mix_b_cross_fade;
 		break;
 	}
+
+	/* publish the new sources whole, then let go of the old ones (#7017) */
+	pthread_mutex_lock(&s->children_mutex);
+	obs_source_t *old_media = s->media_source;
+	obs_source_t *old_matte = s->matte_source;
+	s->media_source = media_source;
+	s->matte_source = matte_source;
+	s->mix_a = new_mix_a;
+	s->mix_b = new_mix_b;
+	pthread_mutex_unlock(&s->children_mutex);
+
+	if (s->transitioning) {
+		if (old_media)
+			obs_source_remove_active_child(s->source, old_media);
+		if (old_matte)
+			obs_source_remove_active_child(s->source, old_matte);
+		if (media_source)
+			obs_source_add_active_child(s->source, media_source);
+		if (matte_source)
+			obs_source_add_active_child(s->source, matte_source);
+	}
+	obs_source_release(old_media);
+	obs_source_release(old_matte);
 
 	if (s->track_matte_enabled != track_matte_was_enabled) {
 		obs_enter_graphics();
@@ -207,6 +230,11 @@ static void *stinger_create(obs_data_t *settings, obs_source_t *source)
 		bfree(s);
 		return NULL;
 	}
+	if (pthread_mutex_init(&s->children_mutex, NULL) != 0) {
+		pthread_mutex_destroy(&s->point_mutex);
+		bfree(s);
+		return NULL;
+	}
 	s->source = source;
 	s->mix_a = mix_a_fade_in_out;
 	s->mix_b = mix_b_fade_in_out;
@@ -220,6 +248,7 @@ static void *stinger_create(obs_data_t *settings, obs_source_t *source)
 	if (!s->matte_effect) {
 		blog(LOG_ERROR, "Could not open stinger_matte_transition.effect: %s", error_string);
 		bfree(error_string);
+		pthread_mutex_destroy(&s->children_mutex);
 		pthread_mutex_destroy(&s->point_mutex);
 		bfree(s);
 		return NULL;
@@ -251,6 +280,7 @@ static void stinger_destroy(void *data)
 
 	obs_leave_graphics();
 
+	pthread_mutex_destroy(&s->children_mutex);
 	pthread_mutex_destroy(&s->point_mutex);
 	bfree(s);
 }
@@ -522,22 +552,32 @@ static bool stinger_audio_render(void *data, uint64_t *ts_out, struct obs_source
 		return false;
 	}
 
-	if (s->media_source && !obs_source_audio_pending(s->media_source)) {
-		ts = obs_source_get_audio_timestamp(s->media_source);
-		if (!ts)
+	pthread_mutex_lock(&s->children_mutex);
+	obs_source_t *media_source = obs_source_get_ref(s->media_source);
+	float (*audio_mix_a)(void *data, float t) = s->mix_a;
+	float (*audio_mix_b)(void *data, float t) = s->mix_b;
+	pthread_mutex_unlock(&s->children_mutex);
+
+	if (media_source && !obs_source_audio_pending(media_source)) {
+		ts = obs_source_get_audio_timestamp(media_source);
+		if (!ts) {
+			obs_source_release(media_source);
 			return false;
+		}
 	}
 
-	bool success = obs_transition_audio_render(s->source, ts_out, audio, mixers, channels, sample_rate, s->mix_a,
-						   s->mix_b);
-	if (!ts)
+	bool success = obs_transition_audio_render(s->source, ts_out, audio, mixers, channels, sample_rate, audio_mix_a,
+						   audio_mix_b);
+	if (!ts) {
+		obs_source_release(media_source);
 		return success;
+	}
 
 	if (!*ts_out || ts < *ts_out)
 		*ts_out = ts;
 
 	struct obs_source_audio_mix child_audio;
-	obs_source_get_audio_mix(s->media_source, &child_audio);
+	obs_source_get_audio_mix(media_source, &child_audio);
 
 	for (size_t mix = 0; mix < MAX_AUDIO_MIXES; mix++) {
 		if ((mixers & (1 << mix)) == 0)
@@ -553,6 +593,7 @@ static bool stinger_audio_render(void *data, uint64_t *ts_out, struct obs_source
 		}
 	}
 
+	obs_source_release(media_source);
 	return true;
 }
 
@@ -560,19 +601,25 @@ static void stinger_transition_start(void *data)
 {
 	struct stinger_info *s = data;
 	enum obs_media_state state;
+	obs_source_t *media_source;
+	obs_source_t *matte_source;
 
-	if (s->media_source) {
+	stinger_get_children(s, &media_source, &matte_source);
+
+	if (media_source) {
 		calldata_t cd = {0};
 
-		proc_handler_t *ph = obs_source_get_proc_handler(s->media_source);
-		proc_handler_t *matte_ph = s->matte_source ? obs_source_get_proc_handler(s->matte_source) : NULL;
+		proc_handler_t *ph = obs_source_get_proc_handler(media_source);
+		proc_handler_t *matte_ph = matte_source ? obs_source_get_proc_handler(matte_source) : NULL;
 
-		state = obs_source_media_get_state(s->media_source);
+		state = obs_source_media_get_state(media_source);
 		if (s->transitioning || state == OBS_MEDIA_STATE_PLAYING) {
 			proc_handler_call(ph, "restart", &cd);
 			if (matte_ph) {
 				proc_handler_call(matte_ph, "restart", &cd);
 			}
+			obs_source_release(media_source);
+			obs_source_release(matte_source);
 			return;
 		}
 
@@ -596,61 +643,85 @@ static void stinger_transition_start(void *data)
 
 		stinger_set_transition_point(s, point);
 
-		if (s->track_matte_enabled && s->matte_source) {
+		if (s->track_matte_enabled && matte_source) {
 			proc_handler_call(matte_ph, "get_duration", &cd);
 			uint64_t tm_duration_ns = (uint64_t)calldata_int(&cd, "duration");
 
 			s->duration_ns = ((tm_duration_ns > s->duration_ns) ? (tm_duration_ns) : (s->duration_ns));
 
-			obs_source_add_active_child(s->source, s->matte_source);
+			obs_source_add_active_child(s->source, matte_source);
 		}
 
 		obs_transition_enable_fixed(s->source, true, (uint32_t)(s->duration_ns / 1000000));
 
 		calldata_free(&cd);
 
-		obs_source_add_active_child(s->source, s->media_source);
+		obs_source_add_active_child(s->source, media_source);
 	}
 
 	s->transitioning = true;
+	obs_source_release(media_source);
+	obs_source_release(matte_source);
 }
 
 static void stinger_transition_stop(void *data)
 {
 	struct stinger_info *s = data;
+	obs_source_t *media_source;
+	obs_source_t *matte_source;
 
-	if (s->media_source)
-		obs_source_remove_active_child(s->source, s->media_source);
+	stinger_get_children(s, &media_source, &matte_source);
 
-	if (s->matte_source)
-		obs_source_remove_active_child(s->source, s->matte_source);
+	if (media_source)
+		obs_source_remove_active_child(s->source, media_source);
 
-	proc_handler_t *ph = obs_source_get_proc_handler(s->media_source);
+	if (matte_source)
+		obs_source_remove_active_child(s->source, matte_source);
+
+	proc_handler_t *ph = obs_source_get_proc_handler(media_source);
 
 	calldata_t cd = {0};
 	proc_handler_call(ph, "preload_first_frame", &cd);
 
 	s->transitioning = false;
+	obs_source_release(media_source);
+	obs_source_release(matte_source);
 }
 
 static void stinger_enum_active_sources(void *data, obs_source_enum_proc_t enum_callback, void *param)
 {
 	struct stinger_info *s = data;
-	if (s->media_source && s->transitioning)
-		enum_callback(s->source, s->media_source, param);
+	obs_source_t *media_source;
+	obs_source_t *matte_source;
 
-	if (s->matte_source && s->transitioning)
-		enum_callback(s->source, s->matte_source, param);
+	stinger_get_children(s, &media_source, &matte_source);
+
+	if (media_source && s->transitioning)
+		enum_callback(s->source, media_source, param);
+
+	if (matte_source && s->transitioning)
+		enum_callback(s->source, matte_source, param);
+
+	obs_source_release(media_source);
+	obs_source_release(matte_source);
 }
 
 static void stinger_enum_all_sources(void *data, obs_source_enum_proc_t enum_callback, void *param)
 {
 	struct stinger_info *s = data;
-	if (s->media_source)
-		enum_callback(s->source, s->media_source, param);
+	obs_source_t *media_source;
+	obs_source_t *matte_source;
 
-	if (s->matte_source)
-		enum_callback(s->source, s->matte_source, param);
+	stinger_get_children(s, &media_source, &matte_source);
+
+	if (media_source)
+		enum_callback(s->source, media_source, param);
+
+	if (matte_source)
+		enum_callback(s->source, matte_source, param);
+
+	obs_source_release(media_source);
+	obs_source_release(matte_source);
 }
 
 #define FILE_FILTER " (*.mp4 *.ts *.mov *.wmv *.flv *.mkv *.avi *.gif *.webm);;"

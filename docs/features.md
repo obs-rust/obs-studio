@@ -2415,6 +2415,12 @@ area.
   [#5391](https://github.com/obs-rust/obs-studio/issues/5391), upstream
   [obsproject/obs-studio@646836a](https://github.com/obsproject/obs-studio/commit/646836a3118ca961653c69da1ece902bc3dd9f92),
   [obsproject/obs-studio#14144](https://github.com/obsproject/obs-studio/issues/14144).
+- Changing a Stinger's clip, track matte file or audio fade style while
+  OBS runs (the properties dialog, obs-websocket) no longer writes the new
+  clip source and mix callbacks under the audio thread and the child
+  listings without a lock: the update publishes them whole under a mutex
+  and each reader takes its own reference. *All*, pending merge. Issue
+  [#7017](https://github.com/obs-rust/obs-studio/issues/7017).
 - Double-rate deinterlacing (Yadif 2x, Linear 2x, Discard 2x) shows every
   field when the source field rate is not the canvas rate, so 50i on a 60
   fps canvas is no longer choppy. *All*, 2026-10-12. Issue
