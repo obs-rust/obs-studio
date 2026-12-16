@@ -756,6 +756,9 @@ jobs:
     env:
       # zccache is the ubuntu-ci preset's compiler launcher (setup_zccache).
       ZCCACHE_CACHE_DIR: ${{ github.workspace }}/.zccache
+      # Fail-fast Forge v0.2.0 codegen backend on native GNU Linux builds (#6884);
+      # --release staticlib LTO builds pin llvm locally in rust-target.cmake.
+      SOLDR_CODEGEN_BACKEND: forge
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -1787,6 +1790,11 @@ jobs:
     # A docs-only PR or queue run changes no Rust, C or CMake: skipped, and
     # passing CI Gate; the Format job still runs the ci/ self-tests (#2079).
     if: (github.event_name == 'merge_group' || needs.ci-mode.outputs.skip_rust-tests-linux != 'true') && needs.check-event.outputs.docs_only != 'true'
+    env:
+      # Fail-fast Forge v0.2.0 codegen backend on native GNU Linux CI builds (#6884).
+      # Cross-target steps inside ci/local_gate.py (e.g. windows_gnu_no_run) override
+      # to auto so non-native targets never fail fast.
+      SOLDR_CODEGEN_BACKEND: forge
     defaults:
       run:
         shell: bash
@@ -3138,6 +3146,9 @@ jobs:
       tier2-linux-proof: ${{ needs.ci-mode.outputs.tier2-linux_name }}
     env:
       TIER2_PREBAKED: ${{ needs.check-event.outputs.tier2_prebaked }}
+      # Fail-fast Forge v0.2.0 codegen backend on native GNU Linux Tier 2 (#6884).
+      # --release staticlib LTO builds pin llvm locally in rust-target.cmake.
+      SOLDR_CODEGEN_BACKEND: forge
     defaults:
       run:
         shell: bash

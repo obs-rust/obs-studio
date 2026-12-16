@@ -70,6 +70,36 @@ class SoldrCacheTest(unittest.TestCase):
         for cmd, env in self.cargo_calls(local_gate.lane_rust_test, {"OBS_GATE_ZCCACHE": "0"}):
             self.assertEqual((env or {}).get("SOLDR_RUSTC_WRAPPER"), "none", " ".join(cmd))
 
+    def test_soldr_env_preserves_codegen_backend_and_never_forces_llvm(self):
+        # Local runs leave SOLDR_CODEGEN_BACKEND unset so soldr defaults to auto;
+        # explicit caller overrides (forge or llvm) are preserved verbatim (#6884).
+        with mock.patch.dict(os.environ, {}, clear=True):
+            env = local_gate.soldr_env()
+            self.assertNotIn("SOLDR_CODEGEN_BACKEND", env)
+        for value in ("forge", "llvm", "auto"):
+            with self.subTest(value=value), mock.patch.dict(os.environ, {"SOLDR_CODEGEN_BACKEND": value}, clear=True):
+                self.assertEqual(local_gate.soldr_env().get("SOLDR_CODEGEN_BACKEND"), value)
+
+    def test_cross_target_steps_do_not_fail_fast_under_inherited_forge(self):
+        # When rust-tests-linux sets job-level SOLDR_CODEGEN_BACKEND=forge,
+        # windows_gnu_no_run (--target x86_64-pc-windows-gnu) must not inherit
+        # fail-fast forge (#6884).
+        calls = []
+
+        def fake_run(cmd, **kw):
+            calls.append((cmd, kw.get("env")))
+            return subprocess.CompletedProcess(cmd, 0)
+
+        with (
+            mock.patch.dict(os.environ, {"SOLDR_CODEGEN_BACKEND": "forge"}, clear=True),
+            mock.patch.object(local_gate, "run", side_effect=fake_run),
+            mock.patch.object(local_gate, "toolchain_gcc_ld", return_value="/sysroot/gcc-ld"),
+        ):
+            local_gate.windows_gnu_no_run(["--workspace"])
+        cargo_calls = [(cmd, env) for cmd, env in calls if cmd[:2] == ["soldr", "cargo"]]
+        self.assertEqual(len(cargo_calls), 1)
+        self.assertEqual(cargo_calls[0][1].get("SOLDR_CODEGEN_BACKEND"), "auto")
+
     def test_soldr_env_leaves_soldr_jobs_to_soldr(self):
         # soldr 0.9.65+ throttles compile concurrency automatically from cgroup
         # and host memory headroom/pressure (forge-ci/soldr#4520, #4526), so the
