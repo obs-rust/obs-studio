@@ -28,6 +28,14 @@
 #include "obs-internal.h"
 #include "obs-scene.h"
 
+/* obs_get_transition_by_name() is deprecated but still exported; its
+ * behavior is pinned like every other export. */
+#if defined(_MSC_VER)
+#pragma warning(disable : 4996)
+#else
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+#endif
+
 #define TRANSITION_ID "lookup_unnamed_source_transition"
 
 /* ------------------------------------------------------------------------- */
@@ -128,6 +136,20 @@ static void data_destroy(void *data)
 	(void)data;
 }
 
+/* A transition is always composite, and obs_register_source() refuses a
+ * composite source without audio_render. */
+static bool transition_audio_render(void *data, uint64_t *ts_out, struct obs_source_audio_mix *audio, uint32_t mixers,
+				    size_t channels, size_t sample_rate)
+{
+	(void)data;
+	(void)ts_out;
+	(void)audio;
+	(void)mixers;
+	(void)channels;
+	(void)sample_rate;
+	return false;
+}
+
 /* The strong-reference count behind a source's weak control. */
 static long refs_of(obs_source_t *source)
 {
@@ -150,6 +172,7 @@ static void transition_lookup_passes_an_unnamed_transition(void **state)
 		.get_name = transition_name,
 		.create = data_create,
 		.destroy = data_destroy,
+		.audio_render = transition_audio_render,
 	};
 	obs_register_source(&transition);
 
@@ -157,6 +180,9 @@ static void transition_lookup_passes_an_unnamed_transition(void **state)
 	obs_source_t *unnamed = obs_source_create_private(TRANSITION_ID, NULL, NULL);
 	assert_non_null(unnamed);
 	assert_null(unnamed->context.name);
+	/* Registered: a source of an unknown id is not a transition, and the
+	 * lookup would never reach its name. */
+	assert_int_equal(unnamed->info.type, OBS_SOURCE_TYPE_TRANSITION);
 	assert_null(obs_get_transition_by_name("missing"));
 	assert_null(obs_get_transition_by_name(""));
 
