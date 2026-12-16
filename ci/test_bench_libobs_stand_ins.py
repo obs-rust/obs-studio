@@ -56,6 +56,9 @@ LINKED_REAL_EXPORTS = (
 # output through a private seam too. The encoder group started count is
 # absent: #5319 exports it from obs-output, and the oracle defines its
 # private adapters (oracle/encoder_group_num_started.c).
+# The binding removal seam is absent: #6991 exports it from obs-hotkey; the
+# bench stands in for the storage adapter it calls, which the cargo tests
+# define and the oracle compiles under its own names.
 SYMBOLS = (
     "obs_encoder_interleave_info",
     "obs_hotkey_binding_fields",
@@ -72,7 +75,12 @@ SYMBOLS = (
     "obs_hotkey_seam_lock",
     "obs_hotkey_seam_output_context",
     "obs_hotkey_seam_pair_id",
-    "obs_hotkey_seam_remove_bindings",
+    "obs_hotkey_remove_bindings_count",
+    "obs_hotkey_remove_bindings_id",
+    "obs_hotkey_remove_bindings_pressed",
+    "obs_hotkey_remove_bindings_release",
+    "obs_hotkey_remove_bindings_move",
+    "obs_hotkey_remove_bindings_truncate",
     "obs_hotkey_seam_saved_volume_keys_swapped",
     "obs_hotkey_seam_service_context",
     "obs_hotkey_seam_signal",
