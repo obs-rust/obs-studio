@@ -17,6 +17,8 @@ if(OS_LINUX OR OS_MACOS)
     set(_preflight_target_subdir "${Rust_CARGO_TARGET}/")
   endif()
   list(APPEND _preflight_cargo_environment "CARGO_TARGET_DIR=${_preflight_target_dir}")
+  # rustc_codegen_forge v0.2.0 does not support -C lto on staticlib targets (#6883).
+  list(APPEND _preflight_cargo_environment "SOLDR_CODEGEN_BACKEND=llvm")
   file(
     GLOB_RECURSE _preflight_rust_sources
     CONFIGURE_DEPENDS

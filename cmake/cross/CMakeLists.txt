@@ -296,11 +296,12 @@ function(_obs_cross_shared_libobs name)
   target_link_directories(${name}-native INTERFACE "${OBS_CROSS_DEPS}/lib")
   target_link_libraries(${name} PRIVATE ${name}-native)
   if(_host STREQUAL WINDOWS)
-    # The Rust standard library pulls winsock and NT APIs in through its
+    # The Rust standard library pulls winsock, NT, and WaitOnAddress
+    # (synchronization.lib, Rust 1.99+/nightly-2026-11-13) APIs in through its
     # objects; the shipped libobs link gets these from the same system libs.
     target_link_libraries(
       ${name}-native
-      INTERFACE ${_common_deps} avrt dwmapi dxgi winmm rpcrt4 ws2_32 ntdll bcrypt userenv
+      INTERFACE ${_common_deps} avrt dwmapi dxgi winmm rpcrt4 ws2_32 ntdll bcrypt userenv synchronization
     )
     # The Rust staticlib's object directives request MSVCRT.lib / OLDNAMES.lib
     # with Windows' case, while the Linux-side xwin SDK ships msvcrt.lib /
