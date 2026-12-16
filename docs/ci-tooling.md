@@ -176,6 +176,24 @@ Because `rustc_codegen_forge` v0.2.0 rejects `-C lto` on `staticlib` crates,
 the Linux `--release` dependency cook in `release-rust.yaml`) explicitly pin
 `SOLDR_CODEGEN_BACKEND=llvm` at the step or target level.
 
+#### Dell E640 daemon & cache tuning (`SOLDR_DURABILITY`, `SOLDR_CACHE_LIFECYCLE`)
+
+Clean CI workflows (`build-project.yaml` and `release-rust.yaml`) set
+`CARGO_INCREMENTAL="0"` and `SOLDR_DURABILITY=none` (#6885) so ephemeral and
+Dell CI runners skip unnecessary incremental metadata and crash-recovery
+fsyncs. Local developer builds keep Cargo incremental compilation enabled
+(`ci/test_tier2_run.py` guards this).
+
+Dell-routable lanes in `build-project.yaml` also set
+`SOLDR_CACHE_LIFECYCLE=job` when scheduled on persistent self-hosted Dell
+runners (leaving background cache persistence to the long-lived `soldr` daemon
+instead of flushing after every command) and `SOLDR_CACHE_LIFECYCLE=command`
+on GitHub-hosted fallback runners.
+
+`ZCCACHE_STAGED_REFLINK_DIR` remains deferred until upstream
+`forge-ci/soldr#4986` lands in a pinned `soldr` release and XFS/reflink Dell
+slot mounts are available.
+
 #### Linux C/C++ and PCH caching
 
 Ubuntu app compiler snapshots restore only within the same runner, architecture,
