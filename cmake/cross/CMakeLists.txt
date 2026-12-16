@@ -132,6 +132,12 @@ foreach(_var TWITCH_HASH RESTREAM_HASH YOUTUBE_CLIENTID_HASH YOUTUBE_SECRET_HASH
 endforeach()
 configure_file("${OBS_SOURCE_ROOT}/frontend/cmake/templates/ui-config.h.in" "${CMAKE_BINARY_DIR}/frontend/ui-config.h")
 
+# The source-set compile options that carry OBS_VERSION expand this value;
+# the cross check only compiles and compares no version identity.
+set(OBS_VERSION "cross-check")
+set(OBS_VERSION_CANONICAL "cross-check")
+set(OBS_COMMIT "cross-check")
+
 # obsconfig.h from the real template, as libobs/CMakeLists.txt makes it.
 set(OBS_DATA_PATH "../../data")
 set(OBS_PLUGIN_PATH "../../obs-plugins")
@@ -375,9 +381,6 @@ if(OBS_CROSS_LINK)
   # generated object libraries (version strings and the core module list), none
   # of which the compile-only cross check needs. The link does.
   add_subdirectory("${OBS_SOURCE_ROOT}/deps/libcaption" "${CMAKE_BINARY_DIR}/deps/libcaption")
-  set(OBS_VERSION "cross-check")
-  set(OBS_VERSION_CANONICAL "cross-check")
-  set(OBS_COMMIT "cross-check")
   # A real manifest: test_core_module_manifest requires these two, and a count
   # of 0 made it fail under Wine. The native list is every enabled core module.
   set(OBS_CORE_MODULE_COUNT 2)
@@ -411,7 +414,8 @@ set_source_files_properties(
   PROPERTIES COMPILE_OPTIONS -fobjc-arc
 )
 set_source_files_properties(
-  "${OBS_SOURCE_ROOT}/libobs/build/libobs.windows-crash-handler+.h.c"
+  "${OBS_SOURCE_ROOT}/libobs/build/libobs.rust-win-crash-handler+.h.c"
+  "${OBS_SOURCE_ROOT}/libobs/build/libobs.ported-win-crash-handler+.h.c"
   PROPERTIES COMPILE_DEFINITIONS OBS_VERSION="cross-check"
 )
 

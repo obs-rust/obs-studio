@@ -15,7 +15,7 @@
     along with this program.  If not, see <http://www.gnu.org/licenses/>.
 ******************************************************************************/
 
-#include "libobs/build/libobs-windows-crash-handler.pch.h"
+#include "libobs/build/libobs-ported-win-crash-handler.pch.h"
 
 /* The crash handler's Windows half: the DbgHelp function table, the symbol
  * and CPU buffers, the module and thread walks, and the unhandled exception
@@ -67,8 +67,7 @@ static inline bool get_dbghelp_imports(struct exception_handler_data *data)
 
 static inline void init_sym_info(struct exception_handler_data *data)
 {
-	obs_win_crash_handler_host_sym_set_options(data,
-						   SYMOPT_UNDNAME | SYMOPT_FAIL_CRITICAL_ERRORS | SYMOPT_LOAD_ANYTHING);
+	obs_win_crash_handler_host_sym_set_options(data);
 
 	if (!obs_win_crash_handler_host_sym_initialize_called())
 		obs_win_crash_handler_host_sym_initialize(data, true);

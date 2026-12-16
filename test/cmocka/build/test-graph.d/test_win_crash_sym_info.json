@@ -12,7 +12,7 @@
         "libobs"
       ],
       "watch_inputs": [
-        "libobs/build/libobs-windows-crash-handler.pch.h",
+        "libobs/build/libobs-ported-win-crash-handler.pch.h",
         "libobs/build/libobs-ported-win-crash-handler-rules.pch.h",
         "libobs/obs-win-crash-handler-rules.h"
       ],

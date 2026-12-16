@@ -1,5 +1,7 @@
 /* Precompiled header (BUILD.md) for the libobs unity group
- * libobs.windows-crash-handler. C. The crash handler is built with
+ * libobs.ported-win-crash-handler. C, the C reference of the crash handler
+ * body. The hybrid group libobs.rust-win-crash-handler includes this header
+ * with the adapter's calls external. The crash handler is built with
  * OBS_VERSION defined on the command line, so it must not see obsversion.h
  * (through obs-internal.h) the way libobs-windows.pch.h's files do.
  * Its implementation file includes this header and nothing else. */

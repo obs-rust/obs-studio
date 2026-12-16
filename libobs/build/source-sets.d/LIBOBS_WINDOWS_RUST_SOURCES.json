@@ -1,3 +1,4 @@
 [
-  "build/libobs.rust-wasapi-probe+.h.c"
+  "build/libobs.rust-wasapi-probe+.h.c",
+  "build/libobs.rust-win-crash-handler+.h.c"
 ]

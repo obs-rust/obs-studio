@@ -806,10 +806,7 @@ fn steps_sym_refresh_no_sym_info() {
         .replace("symbol_name:1800\n", "")
         .replace("symbol_name:4200\n", "");
     assert_eq!(run.trace, expected_trace);
-    let expected_report = full_report()
-        .replace("obs64.exe!main+0x1a", "obs64.exe!0x1500")
-        .replace("obs64.exe!0x1800", "obs64.exe!0x1800")
-        .replace("kernel32.dll!0x4200", "kernel32.dll!0x4200");
+    let expected_report = full_report().replace("obs64.exe!main+0x1a", "obs64.exe!0x1500");
     assert_eq!(report_text(&run), expected_report);
     assert_eq!(run.return_value, 0);
     assert!(run.bcrash_called);

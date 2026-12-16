@@ -26,7 +26,7 @@
 #define _UNICODE
 #endif
 
-#include "libobs/build/libobs-windows-crash-handler.pch.h"
+#include "libobs/build/libobs-ported-win-crash-handler.pch.h"
 #include <setjmp.h>
 #include <stdarg.h>
 #include <stddef.h>
@@ -327,11 +327,11 @@ static uint32_t obs_win_crash_handler_host_exception_code(struct exception_handl
 	return ORACLE_FIXED_EXCEPTION_CODE;
 }
 
-/* RED: the adapter takes the options; GREEN makes it no-argument. */
-static void obs_win_crash_handler_host_sym_set_options(struct exception_handler_data *data, uint32_t options)
+/* The adapter sets SYMOPT_UNDNAME | SYMOPT_FAIL_CRITICAL_ERRORS |
+ * SYMOPT_LOAD_ANYTHING itself; the fake only records the call. */
+static void obs_win_crash_handler_host_sym_set_options(struct exception_handler_data *data)
 {
 	(void)data;
-	(void)options;
 	trace_text("sym_set_options\n");
 }
 

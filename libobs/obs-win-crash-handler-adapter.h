@@ -239,10 +239,9 @@ OBS_WIN_CRASH_HANDLER_ADAPTER_API uint32_t obs_win_crash_handler_host_exception_
 	return (uint32_t)data->exception->ExceptionRecord->ExceptionCode;
 }
 
-OBS_WIN_CRASH_HANDLER_ADAPTER_API void obs_win_crash_handler_host_sym_set_options(struct exception_handler_data *data,
-										  uint32_t options)
+OBS_WIN_CRASH_HANDLER_ADAPTER_API void obs_win_crash_handler_host_sym_set_options(struct exception_handler_data *data)
 {
-	data->sym_set_options(options);
+	data->sym_set_options(SYMOPT_UNDNAME | SYMOPT_FAIL_CRITICAL_ERRORS | SYMOPT_LOAD_ANYTHING);
 }
 
 OBS_WIN_CRASH_HANDLER_ADAPTER_API bool obs_win_crash_handler_host_sym_initialize_called(void)
@@ -415,6 +414,11 @@ obs_win_crash_handler_host_set_frame_values(struct stack_trace *trace, struct ob
 	trace->frame.Params[1] = (DWORD64)frame.params[1];
 	trace->frame.Params[2] = (DWORD64)frame.params[2];
 	trace->frame.Params[3] = (DWORD64)frame.params[3];
+}
+
+OBS_WIN_CRASH_HANDLER_ADAPTER_API uint64_t obs_win_crash_handler_host_frame_pc(struct stack_trace *trace)
+{
+	return (uint64_t)trace->frame.AddrPC.Offset;
 }
 
 struct obs_win_crash_handler_module_lookup {
