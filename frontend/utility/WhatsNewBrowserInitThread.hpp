@@ -7,7 +7,7 @@ class WhatsNewBrowserInitThread : public QThread {
 
 	QString url;
 
-	virtual void run() override;
+	void run() override;
 
 signals:
 	void Result(const QString &url);

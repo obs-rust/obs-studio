@@ -45,6 +45,24 @@ inline std::vector<std::string> Split(const std::string &s, char sep)
 	}
 }
 
+inline bool IsAlphaNum(char c)
+{
+	return (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z');
+}
+
+inline bool IsValidPreReleaseId(const std::string &id)
+{
+	if (id.empty()) {
+		return false;
+	}
+	for (char c : id) {
+		if (!IsAlphaNum(c)) {
+			return false;
+		}
+	}
+	return true;
+}
+
 inline bool Parse(const std::string &text, Version &out)
 {
 	size_t dash = text.find('-');
@@ -59,17 +77,13 @@ inline bool Parse(const std::string &text, Version &out)
 		out.core[i] = std::stoull(core[i]);
 	}
 	out.pre.clear();
-	if (dash != std::string::npos) {
-		out.pre = Split(text.substr(dash + 1), '.');
-		for (const std::string &id : out.pre) {
-			if (id.empty()) {
-				return false;
-			}
-			for (char c : id) {
-				if (!((c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z'))) {
-					return false;
-				}
-			}
+	if (dash == std::string::npos) {
+		return true;
+	}
+	out.pre = Split(text.substr(dash + 1), '.');
+	for (const std::string &id : out.pre) {
+		if (!IsValidPreReleaseId(id)) {
+			return false;
 		}
 	}
 	return true;
@@ -87,6 +101,20 @@ inline int CompareIdentifiers(const std::string &a, const std::string &b)
 	}
 	int c = a.compare(b);
 	return c < 0 ? -1 : (c > 0 ? 1 : 0);
+}
+
+inline int ComparePreRelease(const std::vector<std::string> &a, const std::vector<std::string> &b)
+{
+	if (a.empty() || b.empty()) {
+		return (int)a.empty() - (int)b.empty();
+	}
+	for (size_t i = 0; i < a.size() && i < b.size(); i++) {
+		int c = CompareIdentifiers(a[i], b[i]);
+		if (c) {
+			return c;
+		}
+	}
+	return a.size() < b.size() ? -1 : (a.size() > b.size() ? 1 : 0);
 }
 
 } // namespace obs_rust_update
@@ -112,16 +140,7 @@ inline int CompareObsRustVersions(const std::string &a, const std::string &b)
 			return va.core[i] < vb.core[i] ? -1 : 1;
 		}
 	}
-	if (va.pre.empty() || vb.pre.empty()) {
-		return (int)va.pre.empty() - (int)vb.pre.empty();
-	}
-	for (size_t i = 0; i < va.pre.size() && i < vb.pre.size(); i++) {
-		int c = CompareIdentifiers(va.pre[i], vb.pre[i]);
-		if (c) {
-			return c;
-		}
-	}
-	return va.pre.size() < vb.pre.size() ? -1 : (va.pre.size() > vb.pre.size() ? 1 : 0);
+	return ComparePreRelease(va.pre, vb.pre);
 }
 
 /* Update channels (#1759). "stable" reads the certified feed on the Latest

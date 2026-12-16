@@ -29,6 +29,40 @@ QString ChannelDisplayLabel(const std::string &branch)
 	return label;
 }
 
+std::string ResolveConfiguredBranch()
+{
+	const char *configBranch = config_get_string(App()->GetAppConfig(), "General", "UpdateBranch");
+	const std::string branch = NormalizeObsRustBranch(configBranch);
+	if (configBranch && branch != configBranch) {
+		config_set_string(App()->GetAppConfig(), "General", "UpdateBranch", branch.c_str());
+	}
+	return branch;
+}
+
+void ClearMainWindowUpdateBadge()
+{
+	if (OBSBasic *main = OBSBasic::Get()) {
+		QMetaObject::invokeMethod(main, &OBSBasic::ClearAvailableUpdate, Qt::QueuedConnection);
+	}
+}
+
+void NotifyMainWindowUpdate(const ObsRustUpdateInfo &release, const std::string &current, const std::string &branch,
+			    bool showDialog)
+{
+	OBSBasic *main = OBSBasic::Get();
+	if (!main) {
+		return;
+	}
+	const std::string html = FormatObsRustUpdateNotesHtml(release, current, true);
+	QMetaObject::invokeMethod(main, &OBSBasic::NotifyUpdateAvailable, Qt::QueuedConnection,
+				  QString::fromStdString(release.version), QString::fromStdString(current),
+				  QString::fromStdString(branch), QString::fromStdString(release.tag),
+				  QString::fromStdString(release.releaseUrl), QString::fromStdString(html), true);
+	if (showDialog) {
+		QMetaObject::invokeMethod(main, &OBSBasic::ShowPendingUpdateDialog, Qt::QueuedConnection);
+	}
+}
+
 } // namespace
 
 void LinuxUpdateThread::infoMsg(const QString &title, const QString &text)
@@ -39,6 +73,25 @@ void LinuxUpdateThread::infoMsg(const QString &title, const QString &text)
 void LinuxUpdateThread::info(const QString &title, const QString &text)
 {
 	QMetaObject::invokeMethod(this, &LinuxUpdateThread::infoMsg, Qt::BlockingQueuedConnection, title, text);
+}
+
+void LinuxUpdateThread::notifyNoUpdates(const std::string &current, const std::string &branch)
+{
+	if (!manualUpdate) {
+		return;
+	}
+	info(QTStr("Updater.NoUpdatesAvailable.Title"),
+	     QTStr("Updater.NoUpdatesAvailable.Details")
+		     .arg(QString::fromStdString(current), ChannelDisplayLabel(branch)));
+}
+
+static bool FetchLinuxManifest(const std::string &branch, std::string &text)
+{
+	const std::string manifestUrl = ObsRustFeedUrl(OBS_RUST_STABLE_FEED_URL "manifest.json", branch);
+	const std::string manifestCache = branch == OBS_RUST_STABLE_BRANCH
+						  ? "obs-studio/updates/manifest.json"
+						  : "obs-studio/updates/manifest-" + branch + ".json";
+	return FetchAndVerifyFile("manifest", manifestCache.c_str(), manifestUrl.c_str(), &text);
 }
 
 void LinuxUpdateThread::run()
@@ -66,23 +119,10 @@ try {
 		App()->SetBranchData(text);
 	}
 
-	const char *configBranch = config_get_string(App()->GetAppConfig(), "General", "UpdateBranch");
-	const std::string branch = NormalizeObsRustBranch(configBranch);
-	if (configBranch && branch != configBranch) {
-		config_set_string(App()->GetAppConfig(), "General", "UpdateBranch", branch.c_str());
-	}
-
+	const std::string branch = ResolveConfiguredBranch();
 	text.clear();
-	const std::string manifestUrl = ObsRustFeedUrl(OBS_RUST_STABLE_FEED_URL "manifest.json", branch);
-	const std::string manifestCache = branch == OBS_RUST_STABLE_BRANCH
-						  ? "obs-studio/updates/manifest.json"
-						  : "obs-studio/updates/manifest-" + branch + ".json";
-	if (!FetchAndVerifyFile("manifest", manifestCache.c_str(), manifestUrl.c_str(), &text)) {
-		if (manualUpdate) {
-			info(QTStr("Updater.NoUpdatesAvailable.Title"),
-			     QTStr("Updater.NoUpdatesAvailable.Details")
-				     .arg(QString::fromStdString(current), ChannelDisplayLabel(branch)));
-		}
+	if (!FetchLinuxManifest(branch, text)) {
+		notifyNoUpdates(current, branch);
 		return;
 	}
 
@@ -94,8 +134,8 @@ try {
 	release.channel = branch;
 
 	const char *skipUpdateVer = config_get_string(App()->GetAppConfig(), "General", "SkipUpdateVersion");
-	const std::string skipStr = skipUpdateVer ? skipUpdateVer : "";
-	const ObsRustUpdateDecision decision = DecideObsRustUpdate(current, release.version, skipStr, manualUpdate);
+	const ObsRustUpdateDecision decision =
+		DecideObsRustUpdate(current, release.version, skipUpdateVer ? skipUpdateVer : "", manualUpdate);
 
 	blog(LOG_INFO, "Update check: running %s, latest %s release %s", current.c_str(), branch.c_str(),
 	     release.version.c_str());
@@ -105,36 +145,15 @@ try {
 			       static_cast<long long>(time(nullptr)));
 	}
 
-	if (decision == ObsRustUpdateDecision::UpToDate) {
-		if (OBSBasic *main = OBSBasic::Get()) {
-			QMetaObject::invokeMethod(main, &OBSBasic::ClearAvailableUpdate, Qt::QueuedConnection);
-		}
-		if (manualUpdate) {
-			info(QTStr("Updater.NoUpdatesAvailable.Title"),
-			     QTStr("Updater.NoUpdatesAvailable.Details")
-				     .arg(QString::fromStdString(current), ChannelDisplayLabel(branch)));
+	if (decision != ObsRustUpdateDecision::UpdateAvailable) {
+		ClearMainWindowUpdateBadge();
+		if (decision == ObsRustUpdateDecision::UpToDate) {
+			notifyNoUpdates(current, branch);
 		}
 		return;
 	}
 
-	if (decision == ObsRustUpdateDecision::Skipped) {
-		if (OBSBasic *main = OBSBasic::Get()) {
-			QMetaObject::invokeMethod(main, &OBSBasic::ClearAvailableUpdate, Qt::QueuedConnection);
-		}
-		return;
-	}
-
-	const std::string html = FormatObsRustUpdateNotesHtml(release, current, true);
-	if (OBSBasic *main = OBSBasic::Get()) {
-		QMetaObject::invokeMethod(main, &OBSBasic::NotifyUpdateAvailable, Qt::QueuedConnection,
-					  QString::fromStdString(release.version), QString::fromStdString(current),
-					  QString::fromStdString(branch), QString::fromStdString(release.tag),
-					  QString::fromStdString(release.releaseUrl), QString::fromStdString(html),
-					  true);
-		if (manualUpdate) {
-			QMetaObject::invokeMethod(main, &OBSBasic::ShowPendingUpdateDialog, Qt::QueuedConnection);
-		}
-	}
+	NotifyMainWindowUpdate(release, current, branch, manualUpdate);
 } catch (std::string &text) {
 	blog(LOG_WARNING, "%s: %s", __FUNCTION__, text.c_str());
 }

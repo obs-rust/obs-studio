@@ -8,6 +8,7 @@
 /* utility/CrashHandler_Windows.cpp */
 #include "frontend/utility/CrashHandler.hpp"
 
+#include <OBSApp.hpp>
 #include <util/util.hpp>
 
 #include <vector>

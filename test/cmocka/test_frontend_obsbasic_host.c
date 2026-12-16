@@ -8,10 +8,11 @@
 #include "frontend/widgets/obsbasic-windows.hpp"
 
 /*
- * The main window's platform behavior (obs-rust/obs-studio#871) comes from
- * self-guarded host headers that name features instead of platforms. On
- * Linux only the Ctrl+Q quit shortcut is on: no Windows or macOS window
- * setup, updater, crash-log menu, process priority or macOS tray masks.
+ * The main window's platform behavior (obs-rust/obs-studio#871, #6911) comes
+ * from self-guarded host headers that name features instead of platforms. On
+ * Linux the Ctrl+Q quit shortcut and the built-in update checker are on;
+ * Windows/macOS-only setup, crash-log menu, process priority and macOS tray
+ * masks stay off.
  */
 
 static void test_linux_features(void **state)
@@ -23,9 +24,6 @@ static void test_linux_features(void **state)
 #endif
 #ifdef OBS_BASIC_MACOS
 	defined |= 2;
-#endif
-#ifdef OBS_BASIC_UPDATER
-	defined |= 4;
 #endif
 #ifdef OBS_BASIC_CRASH_LOGS
 	defined |= 8;
@@ -43,6 +41,12 @@ static void test_linux_features(void **state)
 	quit_shortcut = 1;
 #endif
 	assert_int_equal(quit_shortcut, 1);
+
+	int updater = 0;
+#ifdef OBS_BASIC_UPDATER
+	updater = 1;
+#endif
+	assert_int_equal(updater, 1);
 }
 
 int main(void)

@@ -187,47 +187,56 @@ try {
 
 /* ------------------------------------------------------------------------ */
 
-bool FetchAndVerifyFile(const char *name, const char *file, const char *url, std::string *out,
-			const std::vector<std::string> &extraHeaders)
+static std::vector<std::string> BuildFetchHeaders(const char *filePath, const std::vector<std::string> &extraHeaders)
 {
-	long responseCode;
-	std::vector<std::string> headers;
-	std::string error;
-	std::string signature;
-	std::string data;
+	std::vector<std::string> headers(extraHeaders.begin(), extraHeaders.end());
 	uint8_t fileHash[BLAKE2_HASH_LENGTH];
-	bool success;
-
-	BPtr<char> filePath = GetAppConfigPathPtr(file);
-
-	if (!extraHeaders.empty()) {
-		headers.insert(headers.end(), extraHeaders.begin(), extraHeaders.end());
-	}
-
-	/* ----------------------------------- *
-	 * avoid downloading file again        */
 
 	if (CalculateFileHash(filePath, fileHash)) {
 		auto hash = QByteArray::fromRawData((const char *)fileHash, BLAKE2_HASH_LENGTH);
-
 		QString header = "If-None-Match: " + hash.toHex();
 		headers.push_back(header.toStdString());
 	}
 
-	/* ----------------------------------- *
-	 * get current install GUID            */
-
 	std::string guid = GetProgramGUID();
-
 	if (!guid.empty()) {
-		std::string header = "X-OBS2-GUID: " + guid;
-		headers.push_back(std::move(header));
+		headers.push_back("X-OBS2-GUID: " + guid);
 	}
+	return headers;
+}
+
+static void FetchDetachedSignature(const char *url, std::string &signature)
+{
+	std::string sigUrl = std::string(url) + ".sig";
+	std::string sigHeader;
+	std::string error;
+	long sigResponseCode = 0;
+	if (!GetRemoteFile(sigUrl.c_str(), signature, error, &sigResponseCode, nullptr, "", nullptr, {}, &sigHeader) ||
+	    sigResponseCode != 200) {
+		signature.clear();
+		return;
+	}
+	while (!signature.empty() &&
+	       (signature.back() == '\n' || signature.back() == '\r' || signature.back() == ' ')) {
+		signature.pop_back();
+	}
+}
+
+bool FetchAndVerifyFile(const char *name, const char *file, const char *url, std::string *out,
+			const std::vector<std::string> &extraHeaders)
+{
+	long responseCode;
+	std::string error;
+	std::string signature;
+	std::string data;
+
+	BPtr<char> filePath = GetAppConfigPathPtr(file);
+	std::vector<std::string> headers = BuildFetchHeaders(filePath, extraHeaders);
 
 	/* ----------------------------------- *
 	 * get file from server                */
 
-	success = GetRemoteFile(url, data, error, &responseCode, nullptr, "", nullptr, headers, &signature);
+	bool success = GetRemoteFile(url, data, error, &responseCode, nullptr, "", nullptr, headers, &signature);
 
 	if (!success || (responseCode != 200 && responseCode != 304)) {
 		if (responseCode == 404) {
@@ -238,55 +247,28 @@ bool FetchAndVerifyFile(const char *name, const char *file, const char *url, std
 	}
 
 	/* ----------------------------------- *
-	 * fetch a detached signature          */
-
-	/* Static hosts (GitHub release assets) can't send X-Signature, so the
-	 * hex signature is published next to the file as <url>.sig. */
-	if (responseCode == 200 && signature.empty()) {
-		std::string sigUrl = std::string(url) + ".sig";
-		std::string sigHeader;
-		long sigResponseCode = 0;
-		if (GetRemoteFile(sigUrl.c_str(), signature, error, &sigResponseCode, nullptr, "", nullptr, {},
-				  &sigHeader) &&
-		    sigResponseCode == 200) {
-			while (!signature.empty() &&
-			       (signature.back() == '\n' || signature.back() == '\r' || signature.back() == ' ')) {
-				signature.pop_back();
-			}
-		} else {
-			signature.clear();
-		}
-	}
-
-	/* ----------------------------------- *
-	 * verify file signature               */
+	 * verify and persist or load cache    */
 
 	if (responseCode == 200) {
-		success = CheckDataSignature(name, data, signature);
-		if (!success) {
+		/* Static hosts (GitHub release assets) can't send X-Signature, so the
+		 * hex signature is published next to the file as <url>.sig. */
+		if (signature.empty()) {
+			FetchDetachedSignature(url, signature);
+		}
+		if (!CheckDataSignature(name, data, signature)) {
 			throw strprintf("Invalid %s signature", name);
 		}
-	}
-
-	/* ----------------------------------- *
-	 * write or load file                  */
-
-	if (responseCode == 200) {
 		if (!QuickWriteFile(filePath, data)) {
 			throw strprintf("Could not write file '%s'", filePath.Get());
 		}
-	} else if (out) { /* Only read file if caller wants data */
-		if (!QuickReadFile(filePath, data)) {
-			throw strprintf("Could not read file '%s'", filePath.Get());
-		}
+	} else if (out && !QuickReadFile(filePath, data)) {
+		throw strprintf("Could not read file '%s'", filePath.Get());
 	}
 
 	if (out) {
 		*out = data;
 	}
 
-	/* ----------------------------------- *
-	 * success                             */
 	return true;
 }
 
