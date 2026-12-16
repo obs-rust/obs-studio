@@ -16,15 +16,18 @@ FRONTEND_DIR = ROOT / "frontend"
 
 
 class ReleaseLinkGuardsTest(unittest.TestCase):
-    def test_libobs_rust_windows_links_synchronization_lib(self):
-        """Rust 1.99+ (`nightly-2026-11-13`) std::sys::sync requires synchronization.lib
-        for WaitOnAddress / WakeByAddress* in Windows MSVC libobs builds (#6958, #6952)."""
+    def test_libobs_rust_windows_links_synchronization_and_ntdll_libs(self):
+        """Rust 1.99+ (`nightly-2026-11-13`) std requires synchronization.lib
+        (WaitOnAddress / WakeByAddress*) and ntdll.lib (NtReadFile / NtWriteFile /
+        RtlNtStatusToDosError / NtQueryVolumeInformationFile) in Windows MSVC libobs builds."""
         text = RUST_OS_WINDOWS_CMAKE.read_text(encoding="utf-8")
-        self.assertRegex(
-            text,
-            r"target_link_libraries\(\s*libobs_rust-static\s+INTERFACE\s+[^\)]*\bsynchronization\b",
-            "libobs/cmake/rust-os-windows.cmake must link synchronization for Rust 1.99+ std::sys::sync",
-        )
+        for lib in ("synchronization", "ntdll"):
+            with self.subTest(lib=lib):
+                self.assertRegex(
+                    text,
+                    rf"target_link_libraries\(\s*libobs_rust-static\s+INTERFACE\s+[^\)]*\b{lib}\b",
+                    f"libobs/cmake/rust-os-windows.cmake must link {lib} for Rust 1.99+ std",
+                )
 
     def test_frontend_qjsonarray_loops_bind_by_value(self):
         """Qt 6 QJsonArray const iterators yield QJsonValueConstRef by value; binding

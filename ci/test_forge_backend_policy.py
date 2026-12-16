@@ -70,12 +70,17 @@ class ForgeCodegenBackendPolicyTest(unittest.TestCase):
                     f"cross/non-Linux job {job} must not pin SOLDR_CODEGEN_BACKEND=forge (#6884)",
                 )
 
-    def test_release_workflow_pins_llvm_on_linux_for_hot_loop_parity(self):
+    def test_release_workflow_pins_llvm_on_linux_and_auto_elsewhere(self):
         block = job_block(RELEASE_RUST, "build")
         self.assertRegex(
             block,
-            r"(?m)^    env:\n(?:      .*\n)*?      SOLDR_CODEGEN_BACKEND:\s*\$\{\{\s*matrix\.os == 'linux' && 'llvm' \|\| ''\s*\}\}\s*$",
-            "release-rust.yaml build job must pin SOLDR_CODEGEN_BACKEND=llvm on matrix.os == 'linux' for release packaging (#6886)",
+            r"(?m)^    env:\n(?:      .*\n)*?      SOLDR_CODEGEN_BACKEND:\s*\$\{\{\s*matrix\.os == 'linux' && 'llvm' \|\| 'auto'\s*\}\}\s*$",
+            "release-rust.yaml build job must set SOLDR_CODEGEN_BACKEND=llvm on Linux and auto elsewhere (empty string is invalid in soldr)",
+        )
+        self.assertNotRegex(
+            block,
+            r"SOLDR_CODEGEN_BACKEND:.*\|\|\s*''",
+            "Never pass empty SOLDR_CODEGEN_BACKEND='' to soldr (rejected as invalid on macOS/Windows)",
         )
 
     def test_docs_document_llvm_fallback(self):

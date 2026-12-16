@@ -192,8 +192,9 @@ jobs:
       # SIMD/audio hot loops past the 1.10x release-criteria bound
       # (volmeter/true_peak 3.17x vs C / 6.66x slower than LLVM;
       # audio_mix/time_to_frames 1.26x vs C), while dev/test/CI Linux jobs
-      # keep Forge fail-fast (#6884).
-      SOLDR_CODEGEN_BACKEND: ${{ matrix.os == 'linux' && 'llvm' || '' }}
+      # keep Forge fail-fast (#6884). Non-Linux legs pass explicit 'auto'
+      # because soldr rejects an empty SOLDR_CODEGEN_BACKEND=.
+      SOLDR_CODEGEN_BACKEND: ${{ matrix.os == 'linux' && 'llvm' || 'auto' }}
     steps:
       # fetch-depth 0: versionconfig.cmake derives the base OBS version from tags.
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -281,10 +282,6 @@ jobs:
           s3-region: nyc3
           s3-cache-limit: 50G
         env:
-          # rustc_codegen_forge v0.2.0 rejects -C lto on staticlib crates; keep
-          # the Linux --release dependency cook on LLVM to match libobs-rust's
-          # staticlib LTO release build (libobs/cmake/rust-target.cmake).
-          SOLDR_CODEGEN_BACKEND: ${{ matrix.os == 'linux' && 'llvm' || '' }}
           SOLDR_S3_CACHE_ACCESS_KEY: ${{ secrets.SOLDR_S3_CACHE_ACCESS_KEY }}
           SOLDR_S3_CACHE_SECRET_KEY: ${{ secrets.SOLDR_S3_CACHE_SECRET_KEY }}
 
