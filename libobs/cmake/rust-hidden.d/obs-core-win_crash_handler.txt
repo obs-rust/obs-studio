@@ -11,3 +11,10 @@ obs_win_crash_handler_module_list_header
 obs_win_crash_handler_pass_on
 obs_win_crash_handler_thread_banner
 obs_win_crash_handler_thread_trace
+
+# The handler body in the hybrid: the trampoline in
+# obs-win-crash-handler-trampoline.c.h calls the Rust exception dispatch, and
+# obs-windows.c.h calls initialize_crash_handler() in libobs, both declared
+# without EXPORT as the C reference's body functions are.
+initialize_crash_handler
+obs_win_crash_handler_exception_handler

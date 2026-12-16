@@ -66,7 +66,8 @@ endforeach()
 # compile_options are appended to each of the unit's groups, per compiler family:
 # gnu is GCC, Clang and AppleClang (C and Objective-C), msvc is MSVC. They are
 # source properties of the including directory (libobs/), as the per-group
-# set_property blocks in libobs/CMakeLists.txt were. Optional
+# set_property blocks in libobs/CMakeLists.txt were; CMake ${variables} in an
+# option are expanded when the fragment is read. Optional
 # headers (relative to libobs/) are listed on libobs-objects wherever one of the
 # unit's sets is built (libobs_add_ported_sources below), for IDEs and install
 # checks; they compile nothing.
@@ -129,7 +130,8 @@ foreach(_fragment IN LISTS _libobs_port_fragments)
       set(_flags "")
       foreach(_flag_index RANGE ${_flag_last})
         string(JSON _flag GET "${_options}" "${_family}" ${_flag_index})
-        list(APPEND _flags "${_flag}")
+        string(CONFIGURE "${_flag}" _configured_flag)
+        list(APPEND _flags "${_configured_flag}")
       endforeach()
       set_property(SOURCE ${_unit_groups} APPEND PROPERTY COMPILE_OPTIONS "$<$<${_condition}>:${_flags}>")
     endforeach()

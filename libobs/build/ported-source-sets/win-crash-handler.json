@@ -1,0 +1,10 @@
+{
+  "LIBOBS_WINDOWS_PORTED_SOURCES": [
+    "build/libobs.ported-win-crash-handler+.h.c"
+  ],
+  "compile_options": {
+    "msvc": [
+      "/DOBS_VERSION=\"${OBS_VERSION_CANONICAL}\""
+    ]
+  }
+}

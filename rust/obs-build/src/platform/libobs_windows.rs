@@ -40,7 +40,7 @@ pub fn configure(
     library
         .source_compile_options
         .extend([SourceCompileOptions {
-            sources: vec![root.join("libobs/build/libobs.windows-crash-handler+.h.c")],
+            sources: vec![root.join("libobs/build/libobs.rust-win-crash-handler+.h.c")],
             options: vec![format!("/DOBS_VERSION=\"{}\"", version.join("."))],
         }]);
     for name in [
@@ -163,6 +163,11 @@ pub fn configure_variant(
         }
     } else {
         append_sources(sets, "LIBOBS_WINDOWS_PORTED_SOURCES", root, library)?;
+        let version = api_version(root)?;
+        library.source_compile_options.push(SourceCompileOptions {
+            sources: vec![root.join("libobs/build/libobs.ported-win-crash-handler+.h.c")],
+            options: vec![format!("/DOBS_VERSION=\"{}\"", version.join("."))],
+        });
         library.source_compile_options.push(SourceCompileOptions {
             sources: vec![root.join("libobs/build/libobs.ported-data+.h.c")],
             options: vec!["/wd4996".into()],
