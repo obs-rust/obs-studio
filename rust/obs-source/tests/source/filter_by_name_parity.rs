@@ -15,8 +15,9 @@ type GetLog = unsafe extern "C" fn(*mut *mut c_void, *mut *mut c_void);
 type SetLog = unsafe extern "C" fn(*mut c_void, *mut c_void);
 
 /// The oracle's case: how many filters are listed, which name is looked
-/// up, which filter refuses a reference, whether a source is passed, and
-/// the byte the fixture is filled with.
+/// up, which filter refuses a reference, whether a source is passed, the
+/// byte the fixture is filled with, and which filter has a NULL name (-1
+/// for none; a private filter created without a name, #6485).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 struct BnCase {
@@ -25,6 +26,7 @@ struct BnCase {
     refuse: i8,
     present: u8,
     noise: u8,
+    unnamed: i8,
 }
 
 unsafe extern "C" {
@@ -107,10 +109,50 @@ fn compare(case: BnCase) -> Seen {
 }
 
 /// The first listed filter whose stored name is `lookup`, as the C's walk
-/// finds it.
-fn first_match(count: i8, lookup: i8) -> Option<usize> {
+/// finds it. The `unnamed` filter has no name, so it never matches.
+fn first_match(count: i8, lookup: i8, unnamed: i8) -> Option<usize> {
     let name = LOOKUPS.get(usize::try_from(lookup).ok()?).copied()??;
-    (0..usize::try_from(count).ok()?).find(|i| STORED.get(*i).copied() == Some(name))
+    let unnamed = usize::try_from(unnamed).ok();
+    (0..usize::try_from(count).ok()?)
+        .find(|i| Some(*i) != unnamed && STORED.get(*i).copied() == Some(name))
+}
+
+/// A filter with a NULL name, at every place in every list, before and
+/// after the match: it never matches, is never referenced, and the walk
+/// goes on past it (#6485).
+fn unnamed_filters_match_c() {
+    let mut past = 0usize;
+    for count in 0i8..=i8::try_from(FILTERS).unwrap() {
+        for lookup in 0..NAME_NULL {
+            for unnamed in 0..i8::try_from(FILTERS).unwrap() {
+                let case = BnCase {
+                    count,
+                    lookup,
+                    refuse: -1,
+                    present: 1,
+                    noise: 0xa5,
+                    unnamed,
+                };
+                let seen = compare(case);
+                assert_eq!(seen[LOGS], 0, "{case:?}");
+                assert_eq!(seen[UNLOCKED], 1, "{case:?}");
+                assert_eq!(seen[UNTOUCHED], 1, "{case:?}");
+                match first_match(count, lookup, unnamed) {
+                    Some(at) => {
+                        past += usize::from(at > usize::try_from(unnamed).unwrap());
+                        assert_eq!(seen[REFS], 1, "{case:?}");
+                        assert_eq!(seen[REF_AT], c_long::try_from(at).unwrap(), "{case:?}");
+                        assert_eq!(seen[RETURNED], c_long::try_from(at).unwrap(), "{case:?}");
+                    }
+                    None => {
+                        assert_eq!(seen[REFS], 0, "{case:?}");
+                        assert_eq!(seen[RETURNED], NULL_FILTER, "{case:?}");
+                    }
+                }
+            }
+        }
+    }
+    assert!(past > 0);
 }
 
 #[test]
@@ -127,6 +169,7 @@ fn get_filter_by_name_matches_c() {
             refuse: -1,
             present: u8::from(present),
             noise: 0x5a,
+            unnamed: -1,
         };
         let seen = compare(case);
         assert_eq!((seen[LOGS], seen[LEVEL]), (1, LOG_DEBUG), "{case:?}");
@@ -149,6 +192,7 @@ fn get_filter_by_name_matches_c() {
                         refuse,
                         present,
                         noise: u8::try_from(grid % 256).unwrap().wrapping_mul(37),
+                        unnamed: -1,
                     };
                     let seen = compare(case);
                     // A NULL source or a NULL name stops before the walk,
@@ -169,7 +213,7 @@ fn get_filter_by_name_matches_c() {
                     }
                     // The walk finds the first filter with the name, unless
                     // that filter refuses its reference.
-                    let expected = match first_match(count, lookup) {
+                    let expected = match first_match(count, lookup, -1) {
                         Some(at) if refuse == i8::try_from(at).unwrap() => {
                             assert_eq!(seen[RETURNED], NULL_FILTER, "{case:?}");
                             assert_eq!(seen[REFS], 1, "{case:?}");
@@ -194,6 +238,8 @@ fn get_filter_by_name_matches_c() {
     }
     assert!(found > 0);
 
+    unnamed_filters_match_c();
+
     let mut runner = proptest::test_runner::TestRunner::new(ProptestConfig {
         cases: obs_c_oracle::parity::cases(256),
         failure_persistence: None,
@@ -201,14 +247,22 @@ fn get_filter_by_name_matches_c() {
     });
     runner
         .run(
-            &(0..=4i8, 0..=4i8, -1..=3i8, any::<bool>(), any::<u8>()),
-            |(count, lookup, refuse, present, noise)| {
+            &(
+                0..=4i8,
+                0..=4i8,
+                -1..=3i8,
+                any::<bool>(),
+                any::<u8>(),
+                -1..=3i8,
+            ),
+            |(count, lookup, refuse, present, noise, unnamed)| {
                 compare(BnCase {
                     count,
                     lookup,
                     refuse,
                     present: u8::from(present),
                     noise,
+                    unnamed,
                 });
                 Ok(())
             },
