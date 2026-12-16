@@ -349,6 +349,15 @@ impl TelemetryFrame {
         })
     }
 
+    /// Enables `capabilities.cross_adapter_transfer` when the host OS supports
+    /// cross-adapter PCIe offload (Windows/Linux) and at least two GPUs are
+    /// enumerated. Apple Silicon macOS (UMA) stays strictly `false`.
+    pub fn apply_platform_offload_capability(&mut self) {
+        if obs_gpu_offload::host_supports_pcie_offload() && self.gpus.len() >= 2 {
+            self.capabilities.cross_adapter_transfer = true;
+        }
+    }
+
     /// Overlays live cross-adapter offload telemetry and split-GPU pipeline
     /// roles from `obs-gpu-offload` (#6981 / #6894).
     ///
@@ -467,6 +476,7 @@ impl TelemetryRunner {
         }
         let start = (self.clock)();
         let mut frame = self.backend.sample(active);
+        frame.apply_platform_offload_capability();
         if obs_gpu_offload::is_offload_active() {
             let offload = obs_gpu_offload::snapshot_active();
             frame.apply_live_offload(offload.as_ref());

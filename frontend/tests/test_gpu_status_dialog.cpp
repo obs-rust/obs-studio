@@ -41,11 +41,15 @@ public:
 
 		auto *layout = new QVBoxLayout(this);
 		idleBanner = new QFrame(this);
+		offloadSaturationBanner = new QFrame(this);
 		systemGpusCard = new QFrame(this);
+		splitGpuCard = new QFrame(this);
 		enginesCard = new QFrame(this);
 		consumersCard = new QFrame(this);
 		layout->addWidget(idleBanner);
+		layout->addWidget(offloadSaturationBanner);
 		layout->addWidget(systemGpusCard);
+		layout->addWidget(splitGpuCard);
 		layout->addWidget(enginesCard);
 		layout->addWidget(consumersCard);
 
@@ -57,7 +61,9 @@ public:
 	{
 		const auto plan = GpuStatusViewModel::ComputeDialogPlan(model);
 		idleBanner->setVisible(plan.showIdleDgpuBanner);
+		offloadSaturationBanner->setVisible(plan.showOffloadSaturationBanner);
 		systemGpusCard->setVisible(plan.showSystemGpusCard);
+		splitGpuCard->setVisible(plan.showSplitGpuCard);
 		enginesCard->setVisible(plan.showEnginesCard);
 		consumersCard->setVisible(plan.showTopConsumersCard);
 	}
@@ -65,6 +71,8 @@ public:
 	bool TimerActive() const { return timer && timer->isActive(); }
 	bool Shown() const { return dialogShown; }
 	bool IdleBannerVisible() const { return !idleBanner->isHidden(); }
+	bool OffloadSaturationVisible() const { return !offloadSaturationBanner->isHidden(); }
+	bool SplitGpuVisible() const { return !splitGpuCard->isHidden(); }
 	bool EnginesVisible() const { return !enginesCard->isHidden(); }
 	bool ConsumersVisible() const { return !consumersCard->isHidden(); }
 
@@ -105,7 +113,9 @@ private:
 	int ticks = 0;
 	QTimer *timer = nullptr;
 	QFrame *idleBanner = nullptr;
+	QFrame *offloadSaturationBanner = nullptr;
 	QFrame *systemGpusCard = nullptr;
+	QFrame *splitGpuCard = nullptr;
 	QFrame *enginesCard = nullptr;
 	QFrame *consumersCard = nullptr;
 };
@@ -167,8 +177,35 @@ int main(int argc, char **argv)
 	minimal.gpus = {bareGpu};
 	singleInstance->ApplyModel(minimal);
 	check(!singleInstance->IdleBannerVisible(), "idle-dGPU banner hidden when advisory is false");
+	check(!singleInstance->OffloadSaturationVisible(), "offload saturation banner hidden on single GPU");
+	check(!singleInstance->SplitGpuVisible(), "split-GPU card hidden on single GPU / UMA");
 	check(!singleInstance->EnginesVisible(), "engines card hidden when no engines supported");
 	check(!singleInstance->ConsumersVisible(), "consumers card hidden when no processes or scope notice");
+
+	// Split-GPU active shows Split-GPU card and hides saturation banner.
+	GpuStatusViewModel::ReportModel split;
+	split.capabilities.crossAdapterTransfer = true;
+	GpuStatusViewModel::AdapterSnapshot gpuA;
+	gpuA.id = "0000:01:00.0";
+	gpuA.name = "RTX 2080 Ti";
+	gpuA.roles = {true, true, false};
+	GpuStatusViewModel::AdapterSnapshot gpuB;
+	gpuB.id = "0000:00:02.0";
+	gpuB.name = "Intel Arc";
+	gpuB.roles = {false, false, true};
+	split.gpus = {gpuA, gpuB};
+	split.crossAdapterTransfer = GpuStatusViewModel::CrossAdapterTransferSummary{
+		"0000:01:00.0", "0000:00:02.0", 420000, 746.5, 0, "DMABUF-PRIME-Linear"};
+	singleInstance->ApplyModel(split);
+	check(singleInstance->SplitGpuVisible(), "split-GPU card shown when offload is active");
+	check(!singleInstance->OffloadSaturationVisible(), "saturation banner hidden while offload active");
+
+	// Saturation advisory shows banner when offload is inactive.
+	split.crossAdapterTransfer.reset();
+	split.offloadSaturationAdvisory = true;
+	singleInstance->ApplyModel(split);
+	check(singleInstance->OffloadSaturationVisible(), "saturation banner shown when primary GPU saturated");
+	check(singleInstance->SplitGpuVisible(), "split-GPU card stays visible for multi-GPU controls");
 
 	// Spontaneous hideEvent (minimize) stops the 1 Hz timer immediately (#6578).
 	QHideEvent hideEv;

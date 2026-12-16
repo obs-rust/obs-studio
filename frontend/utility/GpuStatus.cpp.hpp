@@ -218,6 +218,17 @@ GpuStatusViewModel::Strings LocalizedStrings()
 		tr("Basic.StatusBar.GpuInspector.Scope.ExcludesMediaEngine", s.scopeExcludesMediaEngine);
 	s.scopeUnavailable = tr("Basic.StatusBar.GpuInspector.Scope.Unavailable", s.scopeUnavailable);
 	s.idleDgpuTooltip = tr("Basic.StatusBar.GpuInspector.IdleDgpu.Tooltip", s.idleDgpuTooltip);
+	s.offloadSaturationTooltip =
+		tr("Basic.StatusBar.GpuInspector.Offload.SaturationTooltip", s.offloadSaturationTooltip);
+	s.offloadActiveBadge = tr("Basic.StatusBar.GpuInspector.Offload.Active", s.offloadActiveBadge);
+	s.offloadInactiveBadge = tr("Basic.StatusBar.GpuInspector.Offload.Inactive", s.offloadInactiveBadge);
+	s.offloadLatencyLabel = tr("Basic.StatusBar.GpuInspector.Offload.Latency", s.offloadLatencyLabel);
+	s.offloadThroughputLabel = tr("Basic.StatusBar.GpuInspector.Offload.Throughput", s.offloadThroughputLabel);
+	s.offloadDroppedLabel = tr("Basic.StatusBar.GpuInspector.Offload.Dropped", s.offloadDroppedLabel);
+	s.offloadAutoTarget = tr("Basic.StatusBar.GpuInspector.Offload.AutoTarget", s.offloadAutoTarget);
+	s.offloadPolicyAuto = tr("Basic.StatusBar.GpuInspector.Offload.PolicyAuto", s.offloadPolicyAuto);
+	s.offloadPolicyRaw = tr("Basic.StatusBar.GpuInspector.Offload.PolicyRaw", s.offloadPolicyRaw);
+	s.offloadPolicyYuv = tr("Basic.StatusBar.GpuInspector.Offload.PolicyYuv", s.offloadPolicyYuv);
 	s.vramBudgetHigh = tr("Basic.StatusBar.GpuInspector.Vram.BudgetHigh", s.vramBudgetHigh);
 	s.tooltipFooter = tr("Basic.StatusBar.GpuInspector.Tooltip.Footer", s.tooltipFooter);
 	s.totalPrefix = tr("Basic.StatusBar.GpuInspector.Label.Total", s.totalPrefix);
@@ -395,7 +406,74 @@ static void GetGpuStatusProc(void *, calldata_t *cd)
 	Info info = Query();
 	calldata_set_string(cd, "json", info.json.c_str());
 }
+
+static void PublishGpuOffloadProc(void *, calldata_t *cd)
+{
+	const char *src = calldata_string(cd, "source_adapter_id");
+	const char *dst = calldata_string(cd, "dest_adapter_id");
+	const char *transport = calldata_string(cd, "transport");
+	const long long latency = calldata_int(cd, "copy_latency_ns");
+	const double throughput = calldata_float(cd, "throughput_mb_s");
+	const long long dropped = calldata_int(cd, "dropped_offloads");
+	obs_gpu_status_publish_offload(src, dst, transport, latency > 0 ? static_cast<uint64_t>(latency) : 0ULL,
+				       throughput, dropped > 0 ? static_cast<uint64_t>(dropped) : 0ULL);
+}
+
+static void ClearGpuOffloadProc(void *, calldata_t *)
+{
+	obs_gpu_status_clear_offload();
+}
 #endif
+
+GpuStatusViewModel::OffloadConfig LoadOffloadConfig()
+{
+	GpuStatusViewModel::OffloadConfig cfg;
+	config_t *userCfg = App() ? App()->GetUserConfig() : nullptr;
+	if (!userCfg) {
+		return cfg;
+	}
+	cfg.enabled = config_get_bool(userCfg, "Video", "GpuOffloadEnabled");
+	if (const char *target = config_get_string(userCfg, "Video", "GpuOffloadTargetAdapter"); target && *target) {
+		cfg.targetAdapterId = target;
+	}
+	if (const char *policy = config_get_string(userCfg, "Video", "GpuOffloadPolicy"); policy && *policy) {
+		cfg.policy = policy;
+	}
+	return cfg;
+}
+
+void SaveOffloadConfig(const GpuStatusViewModel::OffloadConfig &config)
+{
+	config_t *userCfg = App() ? App()->GetUserConfig() : nullptr;
+	if (!userCfg) {
+		return;
+	}
+	config_set_bool(userCfg, "Video", "GpuOffloadEnabled", config.enabled);
+	config_set_string(userCfg, "Video", "GpuOffloadTargetAdapter", config.targetAdapterId.c_str());
+	config_set_string(userCfg, "Video", "GpuOffloadPolicy", config.policy.c_str());
+	config_save_safe(userCfg, "tmp", nullptr);
+}
+
+void ApplyOffloadEncoderSettings(obs_data_t *settings)
+{
+	if (!settings) {
+		return;
+	}
+	const auto cfg = LoadOffloadConfig();
+	if (!cfg.enabled) {
+		return;
+	}
+	obs_data_set_bool(settings, "gpu_offload_enabled", true);
+	obs_data_set_string(settings, "gpu_offload_policy", cfg.policy.c_str());
+	if (cfg.targetAdapterId.empty()) {
+		return;
+	}
+	if (const auto luid = GpuStatusViewModel::ParseHexLuid(cfg.targetAdapterId); luid.has_value()) {
+		obs_data_set_int(settings, "gpu_offload_luid", static_cast<long long>(*luid));
+	} else {
+		obs_data_set_string(settings, "gpu_offload_device", cfg.targetAdapterId.c_str());
+	}
+}
 
 void Prefetch()
 {
@@ -409,8 +487,14 @@ void Init()
 #ifdef OBS_GPU_STATUS
 	static bool registered = false;
 	if (!registered) {
-		proc_handler_add(obs_get_proc_handler(), "void get_gpu_status(out string json)", GetGpuStatusProc,
-				 nullptr);
+		proc_handler_t *ph = obs_get_proc_handler();
+		proc_handler_add(ph, "void get_gpu_status(out string json)", GetGpuStatusProc, nullptr);
+		proc_handler_add(ph,
+				 "void gpu_offload_publish(in string source_adapter_id, in string dest_adapter_id, "
+				 "in string transport, in int copy_latency_ns, in float throughput_mb_s, "
+				 "in int dropped_offloads)",
+				 PublishGpuOffloadProc, nullptr);
+		proc_handler_add(ph, "void gpu_offload_clear()", ClearGpuOffloadProc, nullptr);
 		registered = true;
 	}
 	StartUsageSampler();

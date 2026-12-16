@@ -9,6 +9,7 @@
 #include "frontend/utility/AdvancedOutput.hpp"
 
 #include <utility/audio-encoders.hpp>
+#include <utility/GpuStatus.hpp>
 #include <utility/replay-buffer-naming.h>
 #include <utility/service-encoder-settings.h>
 #include <utility/StartMultiTrackVideoStreamingGuard.hpp>

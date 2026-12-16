@@ -7,6 +7,8 @@
 
 #include <functional>
 
+class QCheckBox;
+class QComboBox;
 class QFrame;
 class QLabel;
 class QPlainTextEdit;
@@ -47,11 +49,15 @@ public:
 	 * idian::CollapsibleGroup slot. */
 	void SetFlameGraphWidget(QWidget *widget);
 	idian::CollapsibleGroup *FlameGraphGroup() const { return flameGraphGroup; }
+	GpuFlameGraphWidget *FlameGraph() const;
 
 	bool IsRefreshTimerActive() const;
 	bool IsDialogShown() const { return dialogShown; }
 	bool IsIdleDgpuBannerVisible() const;
+	bool IsOffloadSaturationBannerVisible() const;
 	bool IsSystemGpusCardVisible() const;
+	bool IsSplitGpuCardVisible() const;
+	bool IsSplitGpuControlsVisible() const;
 	bool IsEnginesCardVisible() const;
 	bool IsTopConsumersCardVisible() const;
 
@@ -64,11 +70,16 @@ private slots:
 	void OnRefreshTick();
 	void OnCopyDiagnostics();
 	void OnSwitchHelpToggled(bool checked);
+	void OnOffloadConfigChanged();
 
 private:
 	void ApplyRefreshTimer(bool shown);
 	void RebuildSystemGpus(const GpuStatusViewModel::ReportModel &model,
 			       const GpuStatusViewModel::Strings &strings);
+	void RebuildSplitGpu(const GpuStatusViewModel::ReportModel &model, const GpuStatusViewModel::Strings &strings,
+			     const GpuStatusViewModel::DialogVisibilityPlan &plan);
+	void SyncOffloadControls(const GpuStatusViewModel::ReportModel &model,
+				 const GpuStatusViewModel::Strings &strings, bool showControls);
 	void RebuildEngines(const GpuStatusViewModel::ReportModel &model, const GpuStatusViewModel::Strings &strings);
 	void RebuildTopConsumers(const GpuStatusViewModel::ReportModel &model,
 				 const GpuStatusViewModel::Strings &strings,
@@ -79,6 +90,7 @@ private:
 	GpuStatus::Info lastInfo;
 	bool dialogShown = false;
 	bool compactMode = false;
+	bool updatingOffloadControls = false;
 
 	QPointer<QTimer> refreshTimer;
 
@@ -91,8 +103,18 @@ private:
 	QToolButton *switchHelpToggle = nullptr;
 	QLabel *switchHelpLabel = nullptr;
 
+	QFrame *offloadSaturationBanner = nullptr;
+	QLabel *offloadSaturationLabel = nullptr;
+
 	QFrame *systemGpusCard = nullptr;
 	QVBoxLayout *systemGpusLayout = nullptr;
+
+	QFrame *splitGpuCard = nullptr;
+	QVBoxLayout *splitGpuTelemetryLayout = nullptr;
+	QWidget *splitGpuControlsWidget = nullptr;
+	QCheckBox *offloadEnableCheck = nullptr;
+	QComboBox *offloadTargetCombo = nullptr;
+	QComboBox *offloadPolicyCombo = nullptr;
 
 	QFrame *enginesCard = nullptr;
 	QVBoxLayout *enginesLayout = nullptr;
