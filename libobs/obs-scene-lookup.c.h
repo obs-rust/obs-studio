@@ -30,7 +30,9 @@ obs_sceneitem_t *obs_scene_find_source(obs_scene_t *scene, const char *name)
 
 	item = scene->first_item;
 	while (item) {
-		if (strcmp(item->source->context.name, name) == 0)
+		/* A source created private without a name has none to
+		 * match (#6964). */
+		if (item->source->context.name && strcmp(item->source->context.name, name) == 0)
 			break;
 
 		item = item->next;
@@ -52,7 +54,9 @@ obs_sceneitem_t *obs_scene_find_source_recursive(obs_scene_t *scene, const char 
 
 	item = scene->first_item;
 	while (item) {
-		if (strcmp(item->source->context.name, name) == 0)
+		/* A source created private without a name has none to
+		 * match (#6964). */
+		if (item->source->context.name && strcmp(item->source->context.name, name) == 0)
 			break;
 
 		if (item->is_group) {
