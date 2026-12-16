@@ -114,8 +114,8 @@ static void populated_registry(void **state)
 
 	obs_hotkey_id a = obs_hotkey_register_frontend("free.a", "Free A", hotkey_func, NULL);
 	obs_hotkey_id b = obs_hotkey_register_frontend("free.b", "Free B", hotkey_func, NULL);
-	obs_hotkey_pair_id pair = obs_hotkey_pair_register_frontend("free.on", "On", "free.off", "Off", pair_func,
-								    pair_func, NULL, NULL);
+	obs_hotkey_pair_id pair =
+		obs_hotkey_pair_register_frontend("free.on", "On", "free.off", "Off", pair_func, pair_func, NULL, NULL);
 	assert_int_not_equal(a, OBS_INVALID_HOTKEY_ID);
 	assert_int_not_equal(b, OBS_INVALID_HOTKEY_ID);
 	assert_int_not_equal(pair, OBS_INVALID_HOTKEY_PAIR_ID);
