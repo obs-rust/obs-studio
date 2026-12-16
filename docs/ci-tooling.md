@@ -152,6 +152,30 @@ restored-target fingerprint hazard documented in the cache audit. If a
 build behaves impossibly, retry with that variable set before debugging the
 code.
 
+#### Forge codegen backend (`SOLDR_CODEGEN_BACKEND`)
+
+Native GNU Linux CI build, test, Tier 2, and release jobs set
+`SOLDR_CODEGEN_BACKEND=forge` (#6884) so `soldr` fails fast if the Forge v0.2.0
+codegen backend cannot load for the pinned `nightly-2026-11-13` toolchain
+(rather than silently falling back to LLVM). macOS, Windows, and cross-compile
+jobs leave `SOLDR_CODEGEN_BACKEND` unset (`auto`), and cross-target helpers in
+`ci/local_gate.py` override an inherited `forge` value to `auto` so non-native
+targets never fail fast.
+
+Local builds through `ci/local_gate.py` default to `auto` (leaving
+`SOLDR_CODEGEN_BACKEND` unset) and preserve any caller override. To force LLVM
+as a fallback escape hatch when diagnosing a codegen issue, run with:
+
+```bash
+SOLDR_CODEGEN_BACKEND=llvm soldr cargo test --workspace
+```
+
+Because `rustc_codegen_forge` v0.2.0 rejects `-C lto` on `staticlib` crates,
+`--release` `staticlib` LTO builds (`libobs-rust` via
+`libobs/cmake/rust-target.cmake`, `obs-preflight-ffi`, `ci/mcp_build.py`, and
+the Linux `--release` dependency cook in `release-rust.yaml`) explicitly pin
+`SOLDR_CODEGEN_BACKEND=llvm` at the step or target level.
+
 #### Linux C/C++ and PCH caching
 
 Ubuntu app compiler snapshots restore only within the same runner, architecture,

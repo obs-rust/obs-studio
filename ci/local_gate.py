@@ -280,8 +280,24 @@ def native_linker_env() -> dict[str, str]:
     return {"SOLDR_LINKER": "reld"} if host_platform.is_linux() else {}
 
 
+def cross_target_codegen_env() -> dict[str, str]:
+    """Never let a job-level SOLDR_CODEGEN_BACKEND=forge fail fast on cross targets (#6884).
+
+    Native GNU Linux CI jobs pin SOLDR_CODEGEN_BACKEND=forge so host builds fail
+    fast if Forge cannot load. Cross-compile steps invoked from the same job
+    (such as windows_gnu_no_run) fall back to soldr's default `auto` selection.
+    """
+    if os.environ.get("SOLDR_CODEGEN_BACKEND") == "forge":
+        return {"SOLDR_CODEGEN_BACKEND": "auto"}
+    return {}
+
+
 def soldr_env(extra_env: dict[str, str] | None = None) -> dict[str, str]:
-    """The environment of every soldr step: managed wrapper on by default (#3437)."""
+    """The environment of every soldr step: managed wrapper on by default (#3437).
+
+    Leaves SOLDR_CODEGEN_BACKEND unset by default so soldr uses `auto` locally,
+    while preserving any caller override (`forge`, `llvm`, `auto`) (#6884).
+    """
     env = dict(os.environ)
     if env.get("OBS_GATE_ZCCACHE") == "0":
         env["SOLDR_RUSTC_WRAPPER"] = "none"
@@ -290,7 +306,12 @@ def soldr_env(extra_env: dict[str, str] | None = None) -> dict[str, str]:
     return env
 
 
-def soldr_dylint(args: list[str], buffer: list[str] | None = None, beside_clippy: bool = False) -> None:
+def soldr_dylint(
+    args: list[str],
+    buffer: list[str] | None = None,
+    beside_clippy: bool = False,
+    extra_env: dict[str, str] | None = None,
+) -> None:
     """Run the repo Dylints through soldr's native `soldr dylint` (#2293).
 
     `soldr cargo dylint` defers to whatever cargo-dylint is on PATH, which
@@ -307,6 +328,8 @@ def soldr_dylint(args: list[str], buffer: list[str] | None = None, beside_clippy
         # target dir while the Clippy that runs beside it holds a .cargo-lock.
         # Run alone, Dylint shares target/ and its CI cache instead.
         env["CARGO_TARGET_DIR"] = str(ROOT / "target-dylint")
+    if extra_env:
+        env.update(extra_env)
     env = soldr_env(env)
     # The lint libraries' rust-toolchain.toml (dylints/*) pins the Dylint
     # nightly (unified with root on nightly-2026-11-13, #6883), and soldr
@@ -938,9 +961,16 @@ def cross_lint(targets: tuple[str, ...], link: bool) -> None:
         # command already builds these with the same cross SDK. Keep Dylint
         # and the client/release lint-only contract on their existing scope.
         clippy_scope = ["--workspace", "--all-targets"] if link and target == "aarch64-apple-darwin" else scope
-        soldr_cargo(["clippy", *clippy_scope, "--locked", "--target", target, "--", "-D", "warnings"])
+        cross_env = cross_target_codegen_env()
+        if cross_env:
+            soldr_cargo(["clippy", *clippy_scope, "--locked", "--target", target, "--", "-D", "warnings"], cross_env)
+        else:
+            soldr_cargo(["clippy", *clippy_scope, "--locked", "--target", target, "--", "-D", "warnings"])
         print(f"== client {target}: clippy passed", flush=True)
-        soldr_dylint(["--all", "--", *scope, "--target", target])
+        if cross_env:
+            soldr_dylint(["--all", "--", *scope, "--target", target], extra_env=cross_env)
+        else:
+            soldr_dylint(["--all", "--", *scope, "--target", target])
         print(f"== client {target}: dylint passed", flush=True)
         if link:
             # Every test binary, C oracle included, must also compile and link
@@ -950,7 +980,11 @@ def cross_lint(targets: tuple[str, ...], link: bool) -> None:
 
 
 def cross_test_link(target: str) -> None:
-    soldr_cargo(["test", "--workspace", "--no-run", "--locked", "--target", target])
+    cross_env = cross_target_codegen_env()
+    if cross_env:
+        soldr_cargo(["test", "--workspace", "--no-run", "--locked", "--target", target], cross_env)
+    else:
+        soldr_cargo(["test", "--workspace", "--no-run", "--locked", "--target", target])
 
 
 def lane_cross(fix: bool) -> None:
@@ -1035,7 +1069,10 @@ def windows_gnu_no_run(packages: list[str]) -> None:
     gcc_ld = toolchain_gcc_ld()
     soldr_cargo(
         ["test", *packages, "--locked", "--no-run", "--target", "x86_64-pc-windows-gnu"],
-        {"CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS": f"-C link-arg=-B{gcc_ld} -C link-arg=-fuse-ld=lld"},
+        {
+            "CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS": f"-C link-arg=-B{gcc_ld} -C link-arg=-fuse-ld=lld",
+            **cross_target_codegen_env(),
+        },
     )
 
 
