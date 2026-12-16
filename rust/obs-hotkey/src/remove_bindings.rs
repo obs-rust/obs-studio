@@ -24,12 +24,30 @@ pub trait Bindings {
 /// start after each release. A release clears the pressed flag first, so
 /// this ends.
 pub fn release_bindings<B: Bindings>(bindings: &mut B, id: usize) {
-    let _ = (bindings, id);
+    while let Some(index) =
+        (0..bindings.count()).find(|&i| bindings.hotkey_id(i) == id && bindings.pressed(i))
+    {
+        bindings.release(index);
+    }
 }
 
 /// Release, then remove every binding of `id` in one pass with no callback
 /// running, keeping the others in order (#6516). True if any was removed.
 pub fn remove_bindings<B: Bindings>(bindings: &mut B, id: usize) -> bool {
     release_bindings(bindings, id);
-    false
+
+    let num = bindings.count();
+    let mut kept = 0;
+    for i in 0..num {
+        if bindings.hotkey_id(i) == id {
+            continue;
+        }
+        if kept != i {
+            bindings.move_binding(i, kept);
+        }
+        kept += 1;
+    }
+
+    bindings.truncate(kept);
+    kept != num
 }
