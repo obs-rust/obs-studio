@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <iomanip>
 #include <optional>
 #include <sstream>
 #include <string>
@@ -95,6 +96,15 @@ struct AdapterSnapshot {
 	std::string backendTag;
 };
 
+struct CrossAdapterTransferSummary {
+	std::string sourceAdapter;
+	std::string destAdapter;
+	uint64_t copyLatencyNs = 0;
+	double throughputMbS = 0.0;
+	uint64_t droppedFrames = 0;
+	std::string transport;
+};
+
 struct ReportModel {
 	std::string adapter;
 	std::string summary;
@@ -104,6 +114,8 @@ struct ReportModel {
 	Capabilities capabilities;
 	std::vector<AdapterSnapshot> gpus;
 	bool idleDgpuAdvisory = false;
+	bool offloadSaturationAdvisory = false;
+	std::optional<CrossAdapterTransferSummary> crossAdapterTransfer;
 
 	const AdapterSnapshot *ActiveGpu() const
 	{
@@ -153,6 +165,8 @@ struct Strings {
 	std::string scopeExcludesMediaEngine = "GPU (3D/Compute; excludes Media Engine)";
 	std::string scopeUnavailable = "GPU telemetry unavailable";
 	std::string idleDgpuTooltip = "Advisory: OBS is running on the integrated GPU while a discrete GPU is idle.";
+	std::string offloadSaturationTooltip =
+		"Advisory: Primary GPU is saturated (>95%) while a secondary GPU is idle; consider GPU-split offload.";
 	std::string vramBudgetHigh = "VRAM budget pressure";
 	std::string tooltipFooter = "Click for breakdown & live GPU flame graph";
 	std::string totalPrefix = "Total";
@@ -389,6 +403,23 @@ inline void AppendActiveGpuDetails(const AdapterSnapshot &active, const ReportMo
 	}
 }
 
+inline void AppendCrossAdapterSummaryLine(const ReportModel &model, const Strings &s, std::vector<std::string> &lines)
+{
+	if (const auto &xfer = model.crossAdapterTransfer; xfer.has_value()) {
+		std::ostringstream oss;
+		oss << std::fixed << std::setprecision(2);
+		oss << "PCIe Offload (" << (xfer->transport.empty() ? "async" : xfer->transport)
+		    << "): " << (static_cast<double>(xfer->copyLatencyNs) / 1e6) << " ms · " << std::setprecision(1)
+		    << xfer->throughputMbS << " MB/s";
+		if (xfer->droppedFrames > 0) {
+			oss << " · " << xfer->droppedFrames << " dropped";
+		}
+		lines.push_back(oss.str());
+	} else if (model.offloadSaturationAdvisory && !s.offloadSaturationTooltip.empty()) {
+		lines.push_back(s.offloadSaturationTooltip);
+	}
+}
+
 inline void AppendMultiGpuMiniList(const ReportModel &model, const AdapterSnapshot *active, bool splitRoles,
 				   const Strings &s, std::vector<std::string> &lines)
 {
@@ -415,6 +446,7 @@ inline void AppendMultiGpuMiniList(const ReportModel &model, const AdapterSnapsh
 	if (model.idleDgpuAdvisory) {
 		lines.push_back(s.idleDgpuTooltip);
 	}
+	AppendCrossAdapterSummaryLine(model, s, lines);
 }
 
 inline std::vector<std::string> BuildTooltipLines(const ReportModel &model, const Strings &s = Strings())

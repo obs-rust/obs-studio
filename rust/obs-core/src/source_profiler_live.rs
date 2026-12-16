@@ -582,7 +582,13 @@ impl LiveGpuProfiler {
         };
         self.ema_frame_total = Some(ema_total_gpu_ns);
 
-        let encode_lane = self.collect_encode_lane(encoders, &slot_adapter, frame_index);
+        let live_transfer = self.effective_cross_adapter_transfer();
+        let encode_adapter = live_transfer
+            .as_ref()
+            .filter(|x| !x.dest_adapter_id.is_empty())
+            .map(|x| x.dest_adapter_id.clone())
+            .or_else(|| slot_adapter.clone());
+        let encode_lane = self.collect_encode_lane(encoders, &encode_adapter, frame_index);
 
         let mut source_handles = Vec::new();
         collect_source_handles(&normalized, &mut source_handles);
@@ -598,7 +604,7 @@ impl LiveGpuProfiler {
             adapter_id: slot_adapter,
             passes: normalized,
             encode_lane,
-            cross_adapter_transfer: self.cross_adapter_transfer.clone(),
+            cross_adapter_transfer: live_transfer,
         };
 
         Some(source_handles)
@@ -657,6 +663,27 @@ impl LiveGpuProfiler {
         lane
     }
 
+    fn effective_cross_adapter_transfer(&self) -> Option<CrossAdapterTransferStats> {
+        if let Some(manual) = &self.cross_adapter_transfer {
+            return Some(manual.clone());
+        }
+        if !obs_gpu_offload::is_offload_active() {
+            return None;
+        }
+        let snap = obs_gpu_offload::snapshot_active()?;
+        if !snap.active {
+            return None;
+        }
+        Some(CrossAdapterTransferStats {
+            source_adapter_id: snap.source_adapter_id,
+            dest_adapter_id: snap.dest_adapter_id,
+            copy_latency_ns: snap.copy_latency_ns,
+            throughput_mb_s: snap.throughput_mb_s,
+            dropped_offloads: snap.dropped_offloads,
+            transport: snap.transport,
+        })
+    }
+
     pub(crate) fn set_cross_adapter_transfer(&mut self, stats: Option<CrossAdapterTransferStats>) {
         self.cross_adapter_transfer = stats.clone();
         self.snapshot.cross_adapter_transfer = stats;
@@ -668,6 +695,9 @@ impl LiveGpuProfiler {
         snap.consumers = consumers;
         if snap.frame_budget_ns == 0 {
             snap.frame_budget_ns = frame_budget_ns;
+        }
+        if snap.cross_adapter_transfer.is_none() {
+            snap.cross_adapter_transfer = self.effective_cross_adapter_transfer();
         }
         snap
     }

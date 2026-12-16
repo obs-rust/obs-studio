@@ -604,6 +604,7 @@ version = "0.1.0"
 dependencies = [
  "libc",
  "obs-callback",
+ "obs-gpu-offload",
  "obs-graphics",
  "obs-media-io",
  "obs-util",
@@ -626,6 +627,7 @@ dependencies = [
  "obs-callback",
  "obs-core",
  "obs-encoder",
+ "obs-gpu-offload",
  "obs-graphics",
  "obs-happy-eyeballs",
  "obs-hotkey",

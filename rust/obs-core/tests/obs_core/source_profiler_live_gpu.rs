@@ -736,3 +736,50 @@ fn live_gpu_procs_seam_round_trips_consumers_and_json() {
     source_profiler_procs::live_gpu_release(&host, &mut data);
     assert_eq!(data.consumers, Some(0));
 }
+
+#[test]
+fn live_gpu_profiler_automatically_wires_active_offload_and_encode_adapter_id() {
+    use obs_gpu_offload::{
+        CrossAdapterTransferSnapshot, clear_active_snapshot, publish_active_snapshot,
+    };
+
+    clear_active_snapshot();
+    let p = SourceProfiler::new();
+    p.live_gpu_acquire();
+    let snap_idle = p.live_gpu_tree();
+    assert!(snap_idle.cross_adapter_transfer.is_none());
+
+    publish_active_snapshot(CrossAdapterTransferSnapshot {
+        active: true,
+        source_adapter_id: "0000:01:00.0".into(),
+        dest_adapter_id: "0000:00:02.0".into(),
+        copy_latency_ns: 950_000,
+        throughput_mb_s: 1492.0,
+        queue_depth: 1,
+        ring_capacity: 3,
+        dropped_offloads: 2,
+        submitted_frames: 120,
+        completed_frames: 118,
+        transport: "D3D12-CrossAdapter".into(),
+        pixel_format: "P010".into(),
+        roles: Vec::new(),
+    });
+
+    let snap_live = p.live_gpu_tree();
+    let xfer = snap_live
+        .cross_adapter_transfer
+        .as_ref()
+        .expect("live cross-adapter transfer propagated");
+    assert_eq!(xfer.source_adapter_id, "0000:01:00.0");
+    assert_eq!(xfer.dest_adapter_id, "0000:00:02.0");
+    assert_eq!(xfer.copy_latency_ns, 950_000);
+    assert_eq!(xfer.dropped_offloads, 2);
+    assert_eq!(xfer.transport, "D3D12-CrossAdapter");
+
+    let json = live_gpu_tree_json(&snap_live);
+    assert!(json.contains("\"transport\":\"D3D12-CrossAdapter\""));
+    assert!(json.contains("\"dropped_offloads\":2"));
+
+    clear_active_snapshot();
+    p.live_gpu_release();
+}

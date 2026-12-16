@@ -14,6 +14,13 @@ use crate::{GpuDevice, RenderAdapter, RenderHint, Utilization, Vendor};
 /// integrated GPU.
 pub const IDLE_DGPU_MAX_PERCENT: u8 = 15;
 
+/// Primary GPU 3D/Compute saturation threshold above which an idle secondary
+/// hardware-encode GPU triggers [`TelemetryFrame::offload_saturation_advisory`] (#6981 / #6894).
+pub const OFFLOAD_SATURATION_MIN_PERCENT: u8 = 95;
+
+/// Secondary GPU utilization ceiling for [`TelemetryFrame::offload_saturation_advisory`].
+pub const OFFLOAD_IDLE_SECONDARY_MAX_PERCENT: u8 = 25;
+
 /// Hardware role of a detected GPU.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum GpuRole {
@@ -81,6 +88,28 @@ impl AdapterId {
             Self::Luid(id) | Self::RegistryId(id) => format!("{id:#x}"),
             Self::Index(idx) => format!("gpu{idx}"),
         }
+    }
+
+    /// Parses a string adapter identifier emitted by [`Self::display_id`] or
+    /// `obs-gpu-offload` back into an [`AdapterId`].
+    pub fn from_display_id(id: &str) -> Self {
+        let trimmed = id.trim();
+        let hex_luid = trimmed
+            .strip_prefix("luid:")
+            .or_else(|| trimmed.strip_prefix("LUID:"))
+            .or_else(|| trimmed.strip_prefix("0x"))
+            .or_else(|| trimmed.strip_prefix("0X"));
+        if let Some(hex) = hex_luid
+            && let Ok(val) = u64::from_str_radix(hex.trim_start_matches("0x"), 16)
+        {
+            return Self::Luid(val);
+        }
+        if let Some(rest) = trimmed.strip_prefix("gpu")
+            && let Ok(idx) = rest.parse::<usize>()
+        {
+            return Self::Index(idx);
+        }
+        Self::Pci(trimmed.to_owned())
     }
 }
 
@@ -281,6 +310,109 @@ impl TelemetryFrame {
                 }
         })
     }
+
+    /// Non-intrusive GPU-split offload advisory (#6981 / #6894): true when
+    /// cross-adapter offload is not yet active, the active GPU's 3D/Compute
+    /// (or overall) utilization exceeds [`OFFLOAD_SATURATION_MIN_PERCENT`]
+    /// (95%), and at least one other GPU not currently used by OBS sits idle
+    /// (`<= OFFLOAD_IDLE_SECONDARY_MAX_PERCENT` or `Unavailable`).
+    pub fn offload_saturation_advisory(&self) -> bool {
+        if self.cross_adapter_transfer.is_some() || self.gpus.len() < 2 {
+            return false;
+        }
+        let Some(active) = self.active_gpu() else {
+            return false;
+        };
+        let primary_load = active
+            .engines
+            .render_3d
+            .into_iter()
+            .chain(active.engines.compute)
+            .chain(match active.utilization {
+                Utilization::Percent(p) => Some(p),
+                Utilization::Unavailable => None,
+            })
+            .max();
+        let Some(load) = primary_load else {
+            return false;
+        };
+        if load <= OFFLOAD_SATURATION_MIN_PERCENT {
+            return false;
+        }
+        self.gpus.iter().any(|g| {
+            g.index != active.index
+                && !g.roles.is_obs_active()
+                && match g.utilization {
+                    Utilization::Percent(p) => p <= OFFLOAD_IDLE_SECONDARY_MAX_PERCENT,
+                    Utilization::Unavailable => true,
+                }
+        })
+    }
+
+    /// Overlays live cross-adapter offload telemetry and split-GPU pipeline
+    /// roles from `obs-gpu-offload` (#6981 / #6894).
+    ///
+    /// Zero-work pass-through when `offload` is `None` or inactive.
+    pub fn apply_live_offload(
+        &mut self,
+        offload: Option<&obs_gpu_offload::CrossAdapterTransferSnapshot>,
+    ) {
+        let Some(snap) = offload else {
+            return;
+        };
+        if !snap.active {
+            return;
+        }
+        self.capabilities.cross_adapter_transfer = true;
+        let throughput_mb_s = if snap.throughput_mb_s.is_finite() && snap.throughput_mb_s >= 0.0 {
+            snap.throughput_mb_s.round().min(f64::from(u32::MAX)) as u32
+        } else {
+            0
+        };
+        self.cross_adapter_transfer = Some(CrossAdapterTransferStats {
+            source_adapter: AdapterId::from_display_id(&snap.source_adapter_id),
+            dest_adapter: AdapterId::from_display_id(&snap.dest_adapter_id),
+            copy_latency_ns: snap.copy_latency_ns,
+            throughput_mb_s,
+            dropped_frames: snap.dropped_offloads,
+            transport: snap.transport.clone(),
+        });
+
+        if !snap.roles.is_empty() {
+            for gpu in &mut self.gpus {
+                let id_str = gpu.id.display_id();
+                if let Some(role) = snap
+                    .roles
+                    .iter()
+                    .find(|r| r.adapter_id.eq_ignore_ascii_case(&id_str))
+                {
+                    gpu.roles = GpuPipelineRoles {
+                        capture: role.capture,
+                        composite: role.composite,
+                        encode: role.encode,
+                    };
+                }
+            }
+            return;
+        }
+
+        for gpu in &mut self.gpus {
+            let id_str = gpu.id.display_id();
+            if id_str.eq_ignore_ascii_case(&snap.source_adapter_id) {
+                gpu.roles = GpuPipelineRoles {
+                    capture: true,
+                    composite: true,
+                    encode: false,
+                };
+            } else if id_str.eq_ignore_ascii_case(&snap.dest_adapter_id) {
+                gpu.roles = GpuPipelineRoles {
+                    capture: false,
+                    composite: false,
+                    encode: true,
+                };
+            }
+        }
+    }
 }
 
 /// Single unifying trait implemented once per host OS in `src/platform/`.
@@ -322,7 +454,11 @@ impl TelemetryRunner {
         if self.demoted {
             return GpuCapabilities::default();
         }
-        self.backend.capabilities()
+        let mut caps = self.backend.capabilities();
+        if obs_gpu_offload::is_offload_active() {
+            caps.cross_adapter_transfer = true;
+        }
+        caps
     }
 
     pub fn sample(&mut self, active: &RenderAdapter) -> TelemetryFrame {
@@ -330,7 +466,11 @@ impl TelemetryRunner {
             return TelemetryFrame::default();
         }
         let start = (self.clock)();
-        let frame = self.backend.sample(active);
+        let mut frame = self.backend.sample(active);
+        if obs_gpu_offload::is_offload_active() {
+            let offload = obs_gpu_offload::snapshot_active();
+            frame.apply_live_offload(offload.as_ref());
+        }
         let took = (self.clock)().saturating_duration_since(start);
         if took > SLOW_SAMPLE {
             self.slow.push(took);

@@ -195,12 +195,30 @@ static void test_6894_split_pipeline_roles_badges()
 	gpuB.utilization = 51;
 
 	split.gpus = {gpuA, gpuB};
+	CrossAdapterTransferSummary xfer;
+	xfer.sourceAdapter = "0000:00:02.0";
+	xfer.destAdapter = "0000:01:00.0";
+	xfer.copyLatencyNs = 620000;
+	xfer.throughputMbS = 746.5;
+	xfer.droppedFrames = 2;
+	xfer.transport = "D3D12-CrossAdapter";
+	split.crossAdapterTransfer = xfer;
 
 	check(split.HasSplitPipelineRoles(), "detects #6894 split roles across two GPUs");
 	auto lines = BuildTooltipLines(split);
 	check(has_line_containing(lines, "NVIDIA RTX 4080 [Composite] [Encode]"),
 	      "active composite GPU shows split [Composite] [Encode] badges");
 	check(has_line_containing(lines, "Intel UHD 770 — 24% [Capture]"), "capture GPU shows [Capture] badge");
+	check(has_line_containing(lines, "PCIe Offload (D3D12-CrossAdapter): 0.62 ms · 746.5 MB/s · 2 dropped"),
+	      "tooltip renders live cross-adapter offload latency, throughput, and drops");
+
+	// Offload saturation advisory renders when GPU A >95% and offload is inactive
+	ReportModel sat;
+	sat.gpus = {gpuA, gpuB};
+	sat.offloadSaturationAdvisory = true;
+	auto satLines = BuildTooltipLines(sat);
+	check(has_line_containing(satLines, "Primary GPU is saturated (>95%)"),
+	      "tooltip shows offload saturation advisory when GPU A >95% and secondary GPU is idle");
 
 	// Timer gating delegates cleanly to GpuStatusTimerPolicy (#6578)
 	check(DialogRefreshIntervalMs(true, false) == 0, "hidden/minimized dialog stops 1 Hz timer");

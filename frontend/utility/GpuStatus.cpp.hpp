@@ -57,6 +57,18 @@ static void ParseTelemetryModel(const QJsonObject &obj, Info &info)
 	}
 
 	m.idleDgpuAdvisory = obj["idleDgpuAdvisory"].toBool(false);
+	m.offloadSaturationAdvisory = obj["offloadSaturationAdvisory"].toBool(false);
+	if (obj["crossAdapterTransfer"].isObject()) {
+		const QJsonObject xo = obj["crossAdapterTransfer"].toObject();
+		GpuStatusViewModel::CrossAdapterTransferSummary xfer;
+		xfer.sourceAdapter = xo["sourceAdapter"].toString().toStdString();
+		xfer.destAdapter = xo["destAdapter"].toString().toStdString();
+		xfer.copyLatencyNs = static_cast<uint64_t>(std::max(0.0, xo["copyLatencyNs"].toDouble(0.0)));
+		xfer.throughputMbS = xo["throughputMbS"].toDouble(0.0);
+		xfer.droppedFrames = static_cast<uint64_t>(std::max(0.0, xo["droppedFrames"].toDouble(0.0)));
+		xfer.transport = xo["transport"].toString().toStdString();
+		m.crossAdapterTransfer = std::move(xfer);
+	}
 
 	const QJsonObject caps = obj["capabilities"].toObject();
 	m.capabilities.multiGpuEnumeration = caps["multiGpuEnumeration"].toBool(false);
