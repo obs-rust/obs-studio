@@ -54,6 +54,7 @@ pub mod combination_background_id;
 pub mod context_release;
 pub mod dispatch;
 pub mod enumeration;
+pub mod hotkeys_free;
 pub mod identity_getters;
 pub mod identity_setters;
 pub mod inject_entry;

@@ -33,6 +33,8 @@ mod dispatch_parity;
 mod enumeration;
 mod enumeration_parity;
 mod hotkey_name_map;
+mod hotkeys_free;
+mod hotkeys_free_parity;
 mod identity_getters;
 mod identity_getters_parity;
 mod identity_setters;

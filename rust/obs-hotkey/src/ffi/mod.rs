@@ -17,6 +17,7 @@ pub mod context_release;
 pub mod dispatch;
 pub mod enumeration;
 pub mod hotkey_name_map;
+pub mod hotkeys_free;
 pub mod identity_getters;
 pub mod identity_setters;
 pub mod inject_entry;
