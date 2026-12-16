@@ -18,5 +18,7 @@
 #include "util/platform.h"
 #include "util/windows/win-version.h"
 
-/* obs-win-crash-handler.c calls the crash report rules (obs-win-crash-report.c). */
+/* obs-win-crash-handler.c calls the crash report rules (obs-win-crash-report.c)
+ * and the report's text (obs-win-crash-handler-text.c). */
 #include "libobs/obs-win-crash-report.h"
+#include "libobs/obs-win-crash-handler-text.h"

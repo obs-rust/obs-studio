@@ -1,0 +1,8 @@
+# obs-win-crash-handler-text.c: the crash report's text obs-win-crash-handler.c
+# calls inside libobs. Declared in obs-win-crash-handler-text.h without
+# EXPORT, so the shims stay hidden the same way.
+obs_win_crash_handler_frame
+obs_win_crash_handler_header
+obs_win_crash_handler_module_line
+obs_win_crash_handler_module_list_header
+obs_win_crash_handler_thread_banner

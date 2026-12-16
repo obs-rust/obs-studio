@@ -1,0 +1,6 @@
+{
+  "LIBOBS_WINDOWS_PORTED_SOURCES": [
+    "build/libobs.ported-win-crash-handler-text+.h.c"
+  ],
+  "headers": ["obs-win-crash-handler-text.h"]
+}

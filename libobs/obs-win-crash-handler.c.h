@@ -227,13 +227,7 @@ static BOOL CALLBACK enum_all_modules(PCTSTR module_name, DWORD64 module_base, U
 		strlwr(data->module_name.array);
 	}
 
-#ifdef _WIN64
-	dstr_catf(&data->module_list, "%016" PRIX64 "-%016" PRIX64 " %s\r\n", module_base, module_base + module_size,
-		  name_utf8);
-#else
-	dstr_catf(&data->module_list, "%08" PRIX64 "-%08" PRIX64 " %s\r\n", module_base, module_base + module_size,
-		  name_utf8);
-#endif
+	obs_win_crash_handler_module_line(&data->module_list, sizeof(void *) == 8, module_base, module_size, name_utf8);
 	return true;
 }
 
@@ -260,18 +254,11 @@ static inline void write_header(struct exception_handler_data *data)
 
 	const char *release_id = get_win_release_id();
 
-	dstr_catf(&data->str,
-		  "Unhandled exception: %x\r\n"
-		  "Date/Time: %s\r\n"
-		  "Fault address: %" PRIX64 " (%s)\r\n"
-		  "libobs version: " OBS_VERSION " (%s-bit)\r\n"
-		  "Windows version: %d.%d build %d (release: %s; revision: %d; "
-		  "%s-bit)\r\n"
-		  "CPU: %s\r\n\r\n",
-		  data->exception->ExceptionRecord->ExceptionCode, date_time, data->main_trace.instruction_ptr,
-		  data->module_name.array, obs_bitness, data->win_version.major, data->win_version.minor,
-		  data->win_version.build, release_id, data->win_version.revis, is_64_bit_windows() ? "64" : "32",
-		  data->cpu_info.array);
+	obs_win_crash_handler_header(&data->str, data->exception->ExceptionRecord->ExceptionCode, date_time,
+				     data->main_trace.instruction_ptr, data->module_name.array, OBS_VERSION,
+				     obs_bitness, data->win_version.major, data->win_version.minor,
+				     data->win_version.build, release_id, data->win_version.revis,
+				     is_64_bit_windows() ? "64" : "32", data->cpu_info.array);
 }
 
 struct module_info {
@@ -333,21 +320,7 @@ static inline bool walk_stack(struct exception_handler_data *data, HANDLE thread
 		success = false;
 	}
 
-#ifdef _WIN64
-#define SUCCESS_FORMAT                         \
-	"%016I64X %016I64X %016I64X %016I64X " \
-	"%016I64X %016I64X %s!%s+0x%I64x\r\n"
-#define FAIL_FORMAT                            \
-	"%016I64X %016I64X %016I64X %016I64X " \
-	"%016I64X %016I64X %s!0x%I64x\r\n"
-#else
-#define SUCCESS_FORMAT                             \
-	"%08.8I64X %08.8I64X %08.8I64X %08.8I64X " \
-	"%08.8I64X %08.8I64X %s!%s+0x%I64x\r\n"
-#define FAIL_FORMAT                                \
-	"%08.8I64X %08.8I64X %08.8I64X %08.8I64X " \
-	"%08.8I64X %08.8I64X %s!0x%I64x\r\n"
-
+#ifndef _WIN64
 	trace->frame.AddrStack.Offset = obs_win_crash_report_mask_address(trace->frame.AddrStack.Offset);
 	trace->frame.AddrPC.Offset = obs_win_crash_report_mask_address(trace->frame.AddrPC.Offset);
 	trace->frame.Params[0] = obs_win_crash_report_mask_param(trace->frame.Params[0]);
@@ -356,28 +329,13 @@ static inline bool walk_stack(struct exception_handler_data *data, HANDLE thread
 	trace->frame.Params[3] = obs_win_crash_report_mask_param(trace->frame.Params[3]);
 #endif
 
-	if (success && obs_win_crash_report_names_symbol(data->sym_info->Flags)) {
-		dstr_catf(&data->str, SUCCESS_FORMAT, trace->frame.AddrStack.Offset, trace->frame.AddrPC.Offset,
-			  trace->frame.Params[0], trace->frame.Params[1], trace->frame.Params[2],
-			  trace->frame.Params[3], p, sym_name, func_offset);
-	} else {
-		dstr_catf(&data->str, FAIL_FORMAT, trace->frame.AddrStack.Offset, trace->frame.AddrPC.Offset,
-			  trace->frame.Params[0], trace->frame.Params[1], trace->frame.Params[2],
-			  trace->frame.Params[3], p, trace->frame.AddrPC.Offset);
-	}
+	obs_win_crash_handler_frame(
+		&data->str, sizeof(void *) == 8, trace->frame.AddrStack.Offset, trace->frame.AddrPC.Offset,
+		trace->frame.Params[0], trace->frame.Params[1], trace->frame.Params[2], trace->frame.Params[3], p,
+		success && obs_win_crash_report_names_symbol(data->sym_info->Flags) ? sym_name : NULL, func_offset);
 
 	return true;
 }
-
-#ifdef _WIN64
-#define TRACE_TOP                                             \
-	"Stack            EIP              Arg0             " \
-	"Arg1             Arg2             Arg3             Address\r\n"
-#else
-#define TRACE_TOP                     \
-	"Stack    EIP      Arg0     " \
-	"Arg1     Arg2     Arg3     Address\r\n"
-#endif
 
 static inline char *get_thread_name(HANDLE thread)
 {
@@ -436,8 +394,8 @@ static inline void write_thread_trace(struct exception_handler_data *data, THREA
 
 	thread_name = get_thread_name(thread);
 
-	dstr_catf(&data->str, "\r\nThread %lX:%s%s\r\n" TRACE_TOP, entry->th32ThreadID, thread_name ? thread_name : "",
-		  crash_thread ? " (Crashed)" : "");
+	obs_win_crash_handler_thread_banner(&data->str, entry->th32ThreadID, thread_name ? thread_name : "",
+					    crash_thread, sizeof(void *) == 8);
 
 	bfree(thread_name);
 
@@ -477,12 +435,7 @@ static inline void write_thread_traces(struct exception_handler_data *data)
 
 static inline void write_module_list(struct exception_handler_data *data)
 {
-	dstr_cat(&data->str, "\r\nLoaded modules:\r\n");
-#ifdef _WIN64
-	dstr_cat(&data->str, "Base Address                      Module\r\n");
-#else
-	dstr_cat(&data->str, "Base Address      Module\r\n");
-#endif
+	obs_win_crash_handler_module_list_header(&data->str, sizeof(void *) == 8);
 	dstr_cat_dstr(&data->str, &data->module_list);
 }
 
@@ -541,6 +494,3 @@ void initialize_crash_handler(void)
 #undef GET_DBGHELP_IMPORT
 #undef PROCESSOR_REG_KEY
 #undef CPU_ERROR
-#undef SUCCESS_FORMAT
-#undef FAIL_FORMAT
-#undef TRACE_TOP
