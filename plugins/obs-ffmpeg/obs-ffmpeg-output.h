@@ -94,7 +94,10 @@ struct ffmpeg_output {
 	volatile bool active;
 	struct ffmpeg_data ff_data;
 
-	bool connecting;
+	/* Set by start, cleared by the connect thread when it ends. */
+	volatile bool connecting;
+	/* A connect thread was created and is not joined yet. */
+	volatile bool start_thread_joinable;
 	pthread_t start_thread;
 
 	uint64_t total_bytes;
@@ -105,7 +108,9 @@ struct ffmpeg_output {
 	struct output_stop stop_state; /* #14320: trailing B-frames at stop */
 	volatile bool stopping;
 
-	bool write_thread_active;
+	/* The write thread runs and nobody joins or detaches it yet: whoever
+	 * clears this flag first does. */
+	volatile bool write_thread_active;
 	pthread_mutex_t write_mutex;
 	/* Held while the raw video and audio callbacks encode and while
 	 * ffmpeg_deactivate() frees the encoders: libobs disconnects the

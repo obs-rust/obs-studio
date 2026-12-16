@@ -689,7 +689,7 @@ static void ffmpeg_output_destroy(void *data)
 	struct ffmpeg_output *output = data;
 
 	if (output) {
-		if (output->connecting)
+		if (os_atomic_exchange_bool(&output->start_thread_joinable, false))
 			pthread_join(output->start_thread, NULL);
 
 		ffmpeg_output_full_stop(output);
@@ -1042,8 +1042,9 @@ static void *write_thread(void *data)
 		if (ret != 0) {
 			int code = OBS_OUTPUT_ERROR;
 
-			pthread_detach(output->write_thread);
-			output->write_thread_active = false;
+			/* Detach only when stop is not joining this thread. */
+			if (os_atomic_exchange_bool(&output->write_thread_active, false))
+				pthread_detach(pthread_self());
 
 			if (ret == -ENOSPC)
 				code = OBS_OUTPUT_NO_SPACE;
@@ -1197,11 +1198,12 @@ static bool try_connect(struct ffmpeg_output *output)
 		ffmpeg_output_full_stop(output);
 		return false;
 	}
+	/* Before data capture starts, so that a stop always joins it. */
+	os_atomic_set_bool(&output->write_thread_active, true);
 
 	obs_output_set_video_conversion(output->output, NULL);
 	obs_output_set_audio_conversion(output->output, &aci);
 	obs_output_begin_data_capture(output->output, 0);
-	output->write_thread_active = true;
 	return true;
 }
 
@@ -1212,7 +1214,7 @@ static void *start_thread(void *data)
 	if (!try_connect(output))
 		obs_output_signal_stop(output->output, OBS_OUTPUT_CONNECT_FAILED);
 
-	output->connecting = false;
+	os_atomic_set_bool(&output->connecting, false);
 	return NULL;
 }
 
@@ -1221,18 +1223,24 @@ static bool ffmpeg_output_start(void *data)
 	struct ffmpeg_output *output = data;
 	int ret;
 
-	if (output->connecting)
+	if (os_atomic_load_bool(&output->connecting))
 		return false;
+
+	/* The attempt before this one has ended: reclaim its thread. */
+	if (os_atomic_exchange_bool(&output->start_thread_joinable, false))
+		pthread_join(output->start_thread, NULL);
 
 	os_atomic_set_bool(&output->stopping, false);
 	output->audio_start_ts = 0;
 	output->video_start_ts = 0;
 	output->total_bytes = 0;
 
-	output->connecting = true;
+	os_atomic_set_bool(&output->connecting, true);
 	ret = pthread_create(&output->start_thread, NULL, start_thread, output);
 	if (ret != 0)
-		output->connecting = false;
+		os_atomic_set_bool(&output->connecting, false);
+	else
+		os_atomic_set_bool(&output->start_thread_joinable, true);
 	return ret == 0;
 }
 
@@ -1264,11 +1272,10 @@ static void ffmpeg_output_stop(void *data, uint64_t ts)
  * encoders hold back before the file is finished. */
 static void ffmpeg_deactivate(struct ffmpeg_output *output, bool drain)
 {
-	if (output->write_thread_active) {
+	if (os_atomic_exchange_bool(&output->write_thread_active, false)) {
 		os_event_signal(output->stop_event);
 		os_sem_post(output->write_sem);
 		pthread_join(output->write_thread, NULL);
-		output->write_thread_active = false;
 	}
 
 	/* The raw callbacks may still be connected (libobs disconnects them
