@@ -20,6 +20,12 @@ workspace = true
 # for it, because the Tier 3 oracle carries the same adapter over the fake
 # libpulse of `oracle/pulse_wrapper_shim.c`.
 pulseaudio = []
+# The Windows WASAPI monitor and probe shims (`ffi::wasapi_monitor`,
+# `ffi::wasapi_probe`) call C adapters that only libobs defines, hidden.
+# libobs-rust turns this on; a plugin staticlib that only reuses the ring
+# buffers (obs-asio-native) builds without it, so its archive references no
+# libobs-internal name (#7029).
+libobs-adapters = []
 
 [lib]
 test = false

@@ -50,7 +50,8 @@ obs-output = { path = "../obs-output" }
 obs-scene = { path = "../obs-scene" }
 obs-source = { path = "../obs-source" }
 obs-source-seam = { path = "../obs-source-seam" }
-obs-audio-monitoring = { path = "../obs-audio-monitoring" }
+# libobs defines the WASAPI adapters these shims call (#7029).
+obs-audio-monitoring = { path = "../obs-audio-monitoring", features = ["libobs-adapters"] }
 obs-data = { path = "../obs-data" }
 obs-properties = { path = "../obs-properties" }
 # The output-filename C ABI (#6114) is hidden from libobs: the frontend owns
