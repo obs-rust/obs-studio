@@ -40,7 +40,9 @@ static bool obs_up;
 static char order[16];
 static size_t order_len;
 
-/* The name the "destroyed" line must carry. */
+/* The name the "destroyed" line must carry, under select_mutex: the test
+ * thread sets it, the thread that logs reads it. */
+static pthread_mutex_t select_mutex = PTHREAD_MUTEX_INITIALIZER;
 static const char *destroyed_name;
 static int destroyed_lines;
 
@@ -73,7 +75,9 @@ static void reset_record(void)
 {
 	order_len = 0;
 	order[0] = '\0';
+	pthread_mutex_lock(&select_mutex);
 	destroyed_name = NULL;
+	pthread_mutex_unlock(&select_mutex);
 	destroyed_lines = 0;
 	destroy_calls = 0;
 	destroyed_data = NULL;
@@ -95,6 +99,7 @@ static void log_handler(int lvl, const char *msg, va_list args, void *p)
 	(void)p;
 	char text[512];
 	vsnprintf(text, sizeof(text), msg, args);
+	pthread_mutex_lock(&select_mutex);
 	if (destroyed_name) {
 		char expected[256];
 		snprintf(expected, sizeof(expected), "encoder '%s' destroyed", destroyed_name);
@@ -103,6 +108,7 @@ static void log_handler(int lvl, const char *msg, va_list args, void *p)
 			record('L');
 		}
 	}
+	pthread_mutex_unlock(&select_mutex);
 	if (lvl > LOG_WARNING)
 		return;
 	fprintf(stderr, "%s\n", text);
@@ -294,7 +300,9 @@ static void test_initialized_encoder(void **state)
 	assert_int_equal(encoder->outputs.num, 0);
 	void *data = encoder->context.data;
 	assert_non_null(encoder->context.prev_next);
+	pthread_mutex_lock(&select_mutex);
 	destroyed_name = "encoder destroy initialized";
+	pthread_mutex_unlock(&select_mutex);
 
 	obs_encoder_release(encoder);
 
@@ -324,7 +332,9 @@ static void test_neighbours_stay_listed(void **state)
 	/* New encoders go to the head: newer -> middle -> older. */
 	assert_ptr_equal(newer->context.next, &encoder->context);
 	assert_ptr_equal(encoder->context.next, &older->context);
+	pthread_mutex_lock(&select_mutex);
 	destroyed_name = "encoder destroy middle";
+	pthread_mutex_unlock(&select_mutex);
 
 	obs_encoder_release(encoder);
 
@@ -347,7 +357,9 @@ static void test_uninitialized_encoder(void **state)
 	obs_encoder_t *encoder = obs_audio_encoder_create(AUDIO_ID, "encoder destroy idle", NULL, 0, NULL);
 	assert_non_null(encoder);
 	assert_null(encoder->context.data);
+	pthread_mutex_lock(&select_mutex);
 	destroyed_name = "encoder destroy idle";
+	pthread_mutex_unlock(&select_mutex);
 
 	obs_encoder_release(encoder);
 
@@ -369,7 +381,9 @@ static void test_unregistered_type(void **state)
 	assert_non_null(encoder);
 	assert_true(encoder->owns_info_id);
 	assert_null(encoder->context.data);
+	pthread_mutex_lock(&select_mutex);
 	destroyed_name = "encoder destroy missing";
+	pthread_mutex_unlock(&select_mutex);
 
 	obs_encoder_release(encoder);
 
@@ -398,7 +412,9 @@ static void test_outputs_lose_encoder(void **state)
 	watched_output = output;
 	slot0_at_destroy = encoder;
 	slot_last_at_destroy = encoder;
+	pthread_mutex_lock(&select_mutex);
 	destroyed_name = "encoder destroy held";
+	pthread_mutex_unlock(&select_mutex);
 
 	obs_encoder_release(encoder);
 
@@ -438,7 +454,9 @@ static void test_group_left(void **state)
 	drop_reference(encoder);
 	watched_group = group;
 	group_at_destroy = group;
+	pthread_mutex_lock(&select_mutex);
 	destroyed_name = "encoder destroy grouped";
+	pthread_mutex_unlock(&select_mutex);
 
 	obs_encoder_release(encoder);
 

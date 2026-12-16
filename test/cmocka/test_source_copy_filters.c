@@ -35,6 +35,7 @@
 #include <obs.h>
 #include <util/base.h>
 #include <util/dstr.h>
+#include <util/threading.h>
 
 #define BOX_ID "copy_filters_box"
 #define FILTER_ID "copy_filters_filter"
@@ -43,14 +44,14 @@
 static bool obs_up;
 
 /* The LOG_DEBUG lines naming a copy function, while capturing. */
-static bool capturing;
+static volatile bool capturing;
 static struct dstr captured;
 static int captured_lines;
 
 static void log_handler(int lvl, const char *msg, va_list args, void *p)
 {
 	(void)p;
-	if (capturing) {
+	if (os_atomic_load_bool(&capturing)) {
 		char line[256];
 		va_list copy;
 		va_copy(copy, args);
@@ -73,12 +74,12 @@ static void capture_start(void)
 {
 	dstr_free(&captured);
 	captured_lines = 0;
-	capturing = true;
+	os_atomic_set_bool(&capturing, true);
 }
 
 static void capture_expect(const char *expected, int lines)
 {
-	capturing = false;
+	os_atomic_set_bool(&capturing, false);
 	assert_string_equal(captured.array ? captured.array : "", expected);
 	assert_int_equal(captured_lines, lines);
 	dstr_free(&captured);
@@ -390,7 +391,7 @@ static void no_task(void *param)
 static int teardown(void **state)
 {
 	(void)state;
-	capturing = false;
+	os_atomic_set_bool(&capturing, false);
 	dstr_free(&captured);
 	if (obs_up)
 		obs_queue_task(OBS_TASK_DESTROY, no_task, NULL, true);

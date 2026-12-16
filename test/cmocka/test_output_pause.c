@@ -119,6 +119,9 @@ struct captured_log {
 	int level;
 	char message[256];
 };
+/* Guards the log selector: the test thread sets it, the thread that
+ * logs reads it. */
+static pthread_mutex_t select_mutex = PTHREAD_MUTEX_INITIALIZER;
 static struct captured_log *capture;
 
 #if defined(__GNUC__) || defined(__clang__)
@@ -129,12 +132,15 @@ static void log_handler(int lvl, const char *msg, va_list args, void *p)
 	(void)p;
 	char text[256];
 	vsnprintf(text, sizeof(text), msg, args);
+	pthread_mutex_lock(&select_mutex);
 	if (capture && (strncmp(text, "output pause-", 13) == 0 || strncmp(text, "obs_output_pause", 16) == 0)) {
 		capture->calls++;
 		capture->level = lvl;
 		snprintf(capture->message, sizeof(capture->message), "%s", text);
+		pthread_mutex_unlock(&select_mutex);
 		return;
 	}
+	pthread_mutex_unlock(&select_mutex);
 	if (lvl > LOG_WARNING)
 		return;
 	fprintf(stderr, "%s\n", text);
@@ -342,9 +348,13 @@ static void set_encoders(obs_output_t *output, bool video, bool audio)
 static bool pause_logged(obs_output_t *output, bool pause, struct captured_log *log)
 {
 	memset(log, 0, sizeof(*log));
+	pthread_mutex_lock(&select_mutex);
 	capture = log;
+	pthread_mutex_unlock(&select_mutex);
 	bool result = obs_output_pause(output, pause);
+	pthread_mutex_lock(&select_mutex);
 	capture = NULL;
+	pthread_mutex_unlock(&select_mutex);
 	return result;
 }
 

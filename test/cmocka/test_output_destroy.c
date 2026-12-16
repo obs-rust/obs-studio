@@ -40,7 +40,9 @@ static bool obs_up;
 static char order[16];
 static size_t order_len;
 
-/* The name the "destroyed" line must carry. */
+/* The name the "destroyed" line must carry, under select_mutex: the test
+ * thread sets it, the thread that logs reads it. */
+static pthread_mutex_t select_mutex = PTHREAD_MUTEX_INITIALIZER;
 static const char *destroyed_name;
 static int destroyed_lines;
 
@@ -79,7 +81,9 @@ static void reset_record(void)
 {
 	order_len = 0;
 	order[0] = '\0';
+	pthread_mutex_lock(&select_mutex);
 	destroyed_name = NULL;
+	pthread_mutex_unlock(&select_mutex);
 	destroyed_lines = 0;
 	stop_ts = UINT64_MAX;
 	listed_at_stop = true;
@@ -105,6 +109,7 @@ static void log_handler(int lvl, const char *msg, va_list args, void *p)
 	(void)p;
 	char text[512];
 	vsnprintf(text, sizeof(text), msg, args);
+	pthread_mutex_lock(&select_mutex);
 	if (destroyed_name) {
 		char expected[256];
 		snprintf(expected, sizeof(expected), "output '%s' destroyed", destroyed_name);
@@ -113,6 +118,7 @@ static void log_handler(int lvl, const char *msg, va_list args, void *p)
 			record('L');
 		}
 	}
+	pthread_mutex_unlock(&select_mutex);
 	if (lvl > LOG_WARNING)
 		return;
 	fprintf(stderr, "%s\n", text);
@@ -324,7 +330,9 @@ static void test_idle_output(void **state)
 	obs_output_t *output = new_output(RAW_ID, "destroy idle");
 	void *data = output->context.data;
 	assert_non_null(output->context.prev_next);
+	pthread_mutex_lock(&select_mutex);
 	destroyed_name = "destroy idle";
+	pthread_mutex_unlock(&select_mutex);
 
 	obs_output_release(output);
 
@@ -349,7 +357,9 @@ static void test_neighbours_stay_listed(void **state)
 	assert_ptr_equal(newer->context.next, &output->context);
 	assert_ptr_equal(output->context.next, &older->context);
 	reset_record();
+	pthread_mutex_lock(&select_mutex);
 	destroyed_name = "destroy middle";
+	pthread_mutex_unlock(&select_mutex);
 
 	obs_output_release(output);
 
@@ -375,7 +385,9 @@ static void test_active_output_stopped(void **state)
 	assert_true(os_atomic_load_bool(&output->active));
 	order_len = 0;
 	order[0] = '\0';
+	pthread_mutex_lock(&select_mutex);
 	destroyed_name = "destroy active";
+	pthread_mutex_unlock(&select_mutex);
 
 	obs_output_release(output);
 
@@ -398,7 +410,9 @@ static void test_invalid_output_not_stopped(void **state)
 	obs_output_t *output = new_output(RAW_ID, "destroy invalid");
 	output->valid = false;
 	os_atomic_set_bool(&output->active, true);
+	pthread_mutex_lock(&select_mutex);
 	destroyed_name = "destroy invalid";
+	pthread_mutex_unlock(&select_mutex);
 
 	obs_output_release(output);
 
@@ -422,7 +436,9 @@ static void test_service_unlinked(void **state)
 	assert_ptr_equal(output->service, service);
 	watched_service = service;
 	service_output_at_destroy = output;
+	pthread_mutex_lock(&select_mutex);
 	destroyed_name = "destroy service";
+	pthread_mutex_unlock(&select_mutex);
 
 	obs_output_release(output);
 
@@ -463,7 +479,9 @@ static void test_encoders_detached(void **state)
 	assert_int_equal(references(audio), audio_refs + 2);
 	watched_video = video;
 	watched_audio = audio;
+	pthread_mutex_lock(&select_mutex);
 	destroyed_name = "destroy encoders";
+	pthread_mutex_unlock(&select_mutex);
 
 	obs_output_release(output);
 
@@ -493,7 +511,9 @@ static void test_unregistered_type(void **state)
 	assert_null(output->context.data);
 	assert_true(output->owns_info_id);
 	assert_non_null(output->context.prev_next);
+	pthread_mutex_lock(&select_mutex);
 	destroyed_name = "destroy missing";
+	pthread_mutex_unlock(&select_mutex);
 
 	obs_output_release(output);
 

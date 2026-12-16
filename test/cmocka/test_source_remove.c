@@ -32,6 +32,7 @@
 #include <obs.h>
 #include <util/base.h>
 #include <util/dstr.h>
+#include <util/threading.h>
 
 #define BOX_ID "source_remove_box"
 
@@ -39,13 +40,13 @@ static bool obs_up;
 
 /* What happened, in order, while recording: signals and the validity
  * check's log lines, separated by '|'. */
-static bool recording;
+static volatile bool recording;
 static struct dstr events;
 static int null_lines;
 
 static void record(const char *text)
 {
-	if (!recording)
+	if (!os_atomic_load_bool(&recording))
 		return;
 	if (events.len)
 		dstr_cat(&events, "|");
@@ -55,7 +56,7 @@ static void record(const char *text)
 static void log_handler(int lvl, const char *msg, va_list args, void *p)
 {
 	(void)p;
-	if (recording) {
+	if (os_atomic_load_bool(&recording)) {
 		char line[256];
 		va_list copy;
 		va_copy(copy, args);
@@ -76,12 +77,12 @@ static void record_start(void)
 {
 	dstr_free(&events);
 	null_lines = 0;
-	recording = true;
+	os_atomic_set_bool(&recording, true);
 }
 
 static void record_expect(const char *expected)
 {
-	recording = false;
+	os_atomic_set_bool(&recording, false);
 	assert_string_equal(events.array ? events.array : "", expected);
 	dstr_free(&events);
 }
@@ -377,7 +378,7 @@ static void released_source_gets_no_reference(void **state)
 static int teardown(void **state)
 {
 	(void)state;
-	recording = false;
+	os_atomic_set_bool(&recording, false);
 	dstr_free(&events);
 	if (obs_up)
 		obs_queue_task(OBS_TASK_DESTROY, no_task, NULL, true);

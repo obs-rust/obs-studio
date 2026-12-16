@@ -38,7 +38,9 @@ static bool obs_up;
 static char order[16];
 static size_t order_len;
 
-/* The name and id the log lines must carry. */
+/* The name and id the log lines must carry, under select_mutex: the test
+ * thread sets them, the thread that logs reads them. */
+static pthread_mutex_t select_mutex = PTHREAD_MUTEX_INITIALIZER;
 static const char *expected_name;
 static const char *expected_id;
 
@@ -65,8 +67,10 @@ static void reset_record(void)
 {
 	order_len = 0;
 	order[0] = '\0';
+	pthread_mutex_lock(&select_mutex);
 	expected_name = NULL;
 	expected_id = NULL;
+	pthread_mutex_unlock(&select_mutex);
 	defaults_settings = NULL;
 	create_calls = 0;
 	created_output = NULL;
@@ -85,6 +89,7 @@ static void log_handler(int lvl, const char *msg, va_list args, void *p)
 	(void)p;
 	char text[512];
 	vsnprintf(text, sizeof(text), msg, args);
+	pthread_mutex_lock(&select_mutex);
 	if (expected_name && expected_id) {
 		char expected[256];
 		snprintf(expected, sizeof(expected), "Output ID '%s' not found", expected_id);
@@ -97,6 +102,7 @@ static void log_handler(int lvl, const char *msg, va_list args, void *p)
 		if (lvl == LOG_DEBUG && strcmp(text, expected) == 0)
 			record('L');
 	}
+	pthread_mutex_unlock(&select_mutex);
 	if (lvl > LOG_WARNING)
 		return;
 	fprintf(stderr, "%s\n", text);
@@ -223,8 +229,10 @@ static int group_teardown(void **state)
 static obs_output_t *create(const char *id, const char *name, obs_data_t *settings)
 {
 	reset_record();
+	pthread_mutex_lock(&select_mutex);
 	expected_name = name;
 	expected_id = id;
+	pthread_mutex_unlock(&select_mutex);
 	return obs_output_create(id, name, settings, NULL);
 }
 

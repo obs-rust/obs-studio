@@ -18,6 +18,7 @@
 #include <cmocka.h>
 
 #include <util/platform.h>
+#include <util/threading.h>
 
 #define SLEEP_NS 100000000ULL /* 100 ms */
 #define HANDLER_NS 100000ULL /* 100 us spent in each signal handler */
@@ -41,7 +42,7 @@ static void on_signal(int sig)
 static void *interrupter(void *arg)
 {
 	pthread_t target = *(pthread_t *)arg;
-	while (!sleeping_done) {
+	while (!os_atomic_load_bool(&sleeping_done)) {
 		pthread_kill(target, SIGUSR1);
 		struct timespec gap = {0, 200000};
 		nanosleep(&gap, NULL);
@@ -60,14 +61,14 @@ static void sleepto_keeps_deadline_under_signals(void **unused)
 	assert_int_equal(sigaction(SIGUSR1, &sa, NULL), 0);
 
 	pthread_t self = pthread_self(), thr;
-	sleeping_done = false;
+	os_atomic_set_bool(&sleeping_done, false);
 	assert_int_equal(pthread_create(&thr, NULL, interrupter, &self), 0);
 
 	uint64_t deadline = os_gettime_ns() + SLEEP_NS;
 	assert_true(os_sleepto_ns(deadline));
 	uint64_t woke = os_gettime_ns();
 
-	sleeping_done = true;
+	os_atomic_set_bool(&sleeping_done, true);
 	pthread_join(thr, NULL);
 	signal(SIGUSR1, SIG_IGN);
 

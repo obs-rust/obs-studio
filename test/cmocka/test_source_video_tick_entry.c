@@ -107,7 +107,9 @@ static void on_tick(void *param, float seconds)
 {
 	(void)param;
 	(void)seconds;
+	pthread_mutex_lock(&event_mutex);
 	obs_source_t *source = watched;
+	pthread_mutex_unlock(&event_mutex);
 	if (source) {
 		if (source->async_rendered || source->deinterlace_rendered)
 			os_atomic_inc_long(&rendered_at_tick_start);
@@ -211,7 +213,7 @@ static void on_video_tick(void *data, float seconds)
 	obs_source_t *source = data;
 	bool texrender_free = render_texrender && source->filter_texrender ? take_texrender(source) : false;
 	record("video_tick", data, seconds, source->async_rendered, source->deinterlace_rendered, texrender_free);
-	if (set_rendered) {
+	if (os_atomic_load_bool(&set_rendered)) {
 		source->async_rendered = true;
 		source->deinterlace_rendered = true;
 	}
@@ -293,7 +295,7 @@ static bool skip_without_core(void)
 
 static obs_source_t *make(const char *id)
 {
-	set_rendered = false;
+	os_atomic_set_bool(&set_rendered, false);
 	raise_activate_on_show = false;
 	drop_activate_on_hide = false;
 	render_texrender = false;
@@ -302,7 +304,9 @@ static obs_source_t *make(const char *id)
 	assert_non_null(source);
 	assert_ptr_equal(source->context.data, strcmp(id, NO_DATA_ID) == 0 ? NULL : source);
 	wait_ticks(2);
+	pthread_mutex_lock(&event_mutex);
 	watched = source;
+	pthread_mutex_unlock(&event_mutex);
 	wait_ticks(1);
 	reset_events();
 	return source;
@@ -310,14 +314,16 @@ static obs_source_t *make(const char *id)
 
 static void free_source(obs_source_t *source)
 {
-	set_rendered = false;
+	os_atomic_set_bool(&set_rendered, false);
 	raise_activate_on_show = false;
 	drop_activate_on_hide = false;
 	render_texrender = false;
 	os_atomic_set_long(&source->show_refs, 0);
 	os_atomic_set_long(&source->activate_refs, 0);
 	wait_ticks(2);
+	pthread_mutex_lock(&event_mutex);
 	watched = NULL;
+	pthread_mutex_unlock(&event_mutex);
 	wait_ticks(1);
 	obs_source_release(source);
 	obs_wait_for_destroy_queue();
@@ -412,12 +418,12 @@ static void rendered_flags_cleared_after_plugin_tick(void **state)
 		return;
 	obs_source_t *source = make(FULL_ID);
 
-	set_rendered = true;
+	os_atomic_set_bool(&set_rendered, true);
 	wait_ticks(1);
 	reset_events();
 	os_atomic_set_long(&rendered_at_tick_start, 0);
 	wait_events(20);
-	set_rendered = false;
+	os_atomic_set_bool(&set_rendered, false);
 	struct event list[20];
 	size_t n = snapshot(list, 20);
 	size_t calls = 0;

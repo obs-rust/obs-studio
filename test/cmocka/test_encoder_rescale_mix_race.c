@@ -192,7 +192,7 @@ static void run_create(struct run *run, long slot)
 
 	run->output = obs_output_create("test_rescale_race_output", "out", NULL, NULL);
 	obs_output_set_video_encoder(run->output, run->encoder);
-	run->started = false;
+	os_atomic_set_bool(&run->started, false);
 	run->done = false;
 	run->ok = false;
 }
@@ -207,7 +207,7 @@ static void run_stop(struct run *run)
 static void *start_thread(void *param)
 {
 	struct run *run = param;
-	run->started = true;
+	os_atomic_set_bool(&run->started, true);
 	run->ok = obs_output_start(run->output);
 	run->done = true;
 	return NULL;
@@ -293,7 +293,7 @@ static void double_checked_mix_outlives_other_encoder(void **state)
 		fprintf(stderr, "could not start the thread for encoder A\n");
 		fail();
 	}
-	while (!a.started)
+	while (!os_atomic_load_bool(&a.started))
 		os_sleep_ms(1);
 	os_sleep_ms(PARK_MS);
 

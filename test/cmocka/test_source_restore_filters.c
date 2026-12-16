@@ -60,10 +60,10 @@ static bool obs_up;
 /* What happened, in order, while recording: filter signals of the source
  * under test, filter loads, old filter releases and the validity lines,
  * separated by '|'. */
-static bool recording;
+static volatile bool recording;
 static struct dstr events;
 static int null_lines;
-static int all_lines;
+static volatile long all_lines;
 
 /* The source under test. */
 static obs_source_t *watched;
@@ -76,7 +76,7 @@ static bool probe_stuck;
 
 static void record(const char *text)
 {
-	if (!recording)
+	if (!os_atomic_load_bool(&recording))
 		return;
 	if (events.len)
 		dstr_cat(&events, "|");
@@ -138,13 +138,13 @@ static const char *lock_state(void)
 static void log_handler(int lvl, const char *msg, va_list args, void *p)
 {
 	(void)p;
-	if (recording) {
+	if (os_atomic_load_bool(&recording)) {
 		char line[256];
 		va_list copy;
 		va_copy(copy, args);
 		vsnprintf(line, sizeof(line), msg, copy);
 		va_end(copy);
-		all_lines++;
+		os_atomic_inc_long(&all_lines);
 		if (lvl == LOG_DEBUG && strstr(line, "obs_source_restore_filters")) {
 			struct dstr text = {0};
 			dstr_printf(&text, "%s(%s)", line, lock_state());
@@ -163,14 +163,14 @@ static void record_start(obs_source_t *source)
 {
 	dstr_free(&events);
 	null_lines = 0;
-	all_lines = 0;
+	os_atomic_set_long(&all_lines, 0);
 	watched = source;
-	recording = true;
+	os_atomic_set_bool(&recording, true);
 }
 
 static void record_expect(const char *expected)
 {
-	recording = false;
+	os_atomic_set_bool(&recording, false);
 	watched = NULL;
 	watched_filter = NULL;
 	join_stuck_probe();
@@ -191,7 +191,7 @@ static void on_filter_signal(void *data, calldata_t *cd)
 {
 	obs_source_t *source = calldata_ptr(cd, "source");
 	obs_source_t *filter = calldata_ptr(cd, "filter");
-	if (!recording || !watched || source != watched)
+	if (!os_atomic_load_bool(&recording) || !watched || source != watched)
 		return;
 	struct dstr text = {0};
 	dstr_printf(&text, "%s(%s,%s)", (const char *)data, name_of(source), name_of(filter));
@@ -217,7 +217,7 @@ static const char *filter_name(void *type_data)
 static void *filter_create(obs_data_t *settings, obs_source_t *source)
 {
 	(void)settings;
-	if (recording && watched) {
+	if (os_atomic_load_bool(&recording) && watched) {
 		struct dstr text = {0};
 		/* A blank name gets a generated one, numbered across the run. */
 		const char *name = name_of(source);
@@ -255,7 +255,7 @@ static uint32_t box_size(void *data)
 static void watch_removed(void *data, obs_source_t *parent)
 {
 	(void)data;
-	if (!recording || !watched)
+	if (!os_atomic_load_bool(&recording) || !watched)
 		return;
 	struct dstr text = {0};
 	dstr_printf(&text, "released(%s,%d,%s)", name_of(parent), (int)obs_source_filter_count(watched), lock_state());
@@ -476,7 +476,7 @@ static void reuses_matching_filters(void **state)
 	obs_source_restore_filters(src, array);
 	record_expect("");
 	/* Nothing logs when every item is reused. */
-	assert_int_equal(all_lines, 0);
+	assert_int_equal(os_atomic_load_long(&all_lines), 0);
 
 	expect_chain(src, "c>a,a>b,b>src");
 	assert_string_equal(obs_source_get_id(c), FILTER_ID);
@@ -605,7 +605,7 @@ static void empty_array_drops_every_filter(void **state)
 	record_start(src);
 	obs_source_restore_filters(src, array);
 	record_expect("");
-	assert_int_equal(all_lines, 0);
+	assert_int_equal(os_atomic_load_long(&all_lines), 0);
 	expect_chain(src, "");
 
 	obs_data_array_release(array);
@@ -686,7 +686,7 @@ static void no_task(void *param)
 static int teardown(void **state)
 {
 	(void)state;
-	recording = false;
+	os_atomic_set_bool(&recording, false);
 	watched = NULL;
 	watched_filter = NULL;
 	dstr_free(&events);
