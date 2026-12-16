@@ -66,6 +66,9 @@ struct Case {
     omit_public: u8,
     empty: u8,
     query: *const c_char,
+    /// Bit 0: the "fade" transition's name is NULL, bit 1: the "dying" one's
+    /// (#6964).
+    unnamed: u8,
 }
 
 unsafe extern "C" {
@@ -121,8 +124,49 @@ fn with_case<R>(
         omit_public: u8::from(omit_public),
         empty: u8::from(empty),
         query: query.as_ref().map_or(ptr::null(), |text| text.as_ptr()),
+        unnamed: 0,
     };
     f(&case)
+}
+
+/// A transition lookup for `query` with the transitions `unnamed` names
+/// (bit 0 "fade", bit 1 "dying") stored as NULL: the C original's result tag
+/// and the probe's difference from the Rust shim.
+fn unnamed_transition(unnamed: u8, query: &str) -> (u32, u32) {
+    let query = CString::new(query).unwrap();
+    let case = Case {
+        kind: TRANSITION_NAME,
+        hash_tables: 0,
+        omit_public: 0,
+        empty: 0,
+        query: query.as_ptr(),
+        unnamed,
+    };
+    let mut trace = [0 as c_char; 256];
+    // SAFETY: the query outlives both calls, the trace buffer is writable for
+    // its length, and the oracle owns its fixture.
+    unsafe {
+        (
+            oracle_context_lookup_original(&case, trace.as_mut_ptr(), trace.len()),
+            oracle_context_lookup_probe(shim, &case),
+        )
+    }
+}
+
+/// A private transition created without a name keeps a NULL name (#6964):
+/// the walk never matches it and goes on past it, in the C original and the
+/// Rust shim alike.
+#[test]
+fn an_unnamed_transition_never_matches() {
+    for unnamed in 1u8..=3 {
+        for query in ["fade", "dying", "scene", "absent", ""] {
+            let (tag, diff) = unnamed_transition(unnamed, query);
+            assert_eq!(diff, 0, "unnamed {unnamed:b} query {query:?}");
+            // Only a named, live "fade" is found (pool tag 1).
+            let found = u32::from(query == "fade" && unnamed & 1 == 0);
+            assert_eq!(tag, found, "unnamed {unnamed:b} query {query:?}");
+        }
+    }
 }
 
 fn probe_with(

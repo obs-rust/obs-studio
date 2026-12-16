@@ -301,6 +301,7 @@ test_latest_input_type_id
 test_latest_input_type_id_api
 test_lexer
 test_libobs_reference_hosts
+test_lookup_unnamed_source
 test_lua_graphics_lock
 test_lua_graphics_lock_bounded
 test_mac_vmic_clock

@@ -44,6 +44,10 @@ struct oracle_cl_case {
 	uint8_t omit_public; /* leave obs->data.public_sources empty */
 	uint8_t empty;       /* leave every table empty */
 	const char *query;   /* the argument; NULL only for the uuid kinds */
+	uint8_t unnamed;     /* bit 0: the "fade" transition's name is NULL,
+			      bit 1: the "dying" one's, as a private source
+			      created without a name keeps it (#6964); both
+			      are listed only in the uuid table */
 };
 
 /* One lookup through a shim: kind, the canvas it lends (kind 4), the query. */
@@ -293,6 +297,8 @@ static void cl_arm(const struct oracle_cl_case *c)
 
 		cl_copy(cl_source_names[i], sizeof(cl_source_names[i]), seed->name);
 		source->context.name = cl_source_names[i];
+		if ((i == 0 && (c->unnamed & 0x1)) || (i == 4 && (c->unnamed & 0x2)))
+			source->context.name = NULL;
 		source->context.uuid = seed->uuid;
 		source->context.private = seed->private != 0;
 		source->info.type = (enum obs_source_type)seed->type;
@@ -582,6 +588,8 @@ static bool cl_valid(const struct oracle_cl_case *c)
 		return false;
 	/* A NULL name on a non-empty name list is the original C's UB. */
 	if (!c->query && c->kind >= 2)
+		return false;
+	if (c->unnamed > 0x3)
 		return false;
 	return true;
 }

@@ -1,6 +1,8 @@
 //! Exact pointer and mutex-order parity against the unchanged extracted C.
 //! Null name inputs to direct/recursive lookup with a non-null scene are C UB
-//! and excluded. Group lookup's null names remain covered. No behavior changes.
+//! and excluded. A NULL stored name (a source created private without a name,
+//! #6964) is covered for all three name lookups at every place in the tree,
+//! and group lookup's null names remain covered. No behavior changes.
 use core::ffi::{c_char, c_void};
 use obs_scene::ffi::lookup::{
     obs_scene_find_sceneitem_by_id, obs_scene_find_source, obs_scene_find_source_recursive,

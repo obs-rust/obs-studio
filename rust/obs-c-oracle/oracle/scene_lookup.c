@@ -130,7 +130,30 @@ unsigned oracle_scene_lookup_probe(uint32_t seed, int64_t id, name_lookup direct
 		errors |= 32;
 	if (memcmp(before, items, sizeof(items)) || memcmp(before + sizeof(items), sources, sizeof(sources)))
 		errors |= 64;
-	/* Only group lookup permits null stored names. */
+	/* A source created private without a name keeps a NULL name (#6964). At
+	 * every place in the tree, no name lookup matches it, and the walk goes
+	 * on past it. */
+	for (unsigned u = 0; u < 12; u++) {
+		char *kept = sources[u].context.name;
+		sources[u].context.name = NULL;
+		for (unsigned f = 0; f < 3; f++) {
+			for (unsigned n = 0; n < 7; n++) {
+				lookup_trace_len = 0;
+				obs_sceneitem_t *want = expected[f](&scenes[0], names[n]);
+				size_t len = lookup_trace_len;
+				memcpy(trace, lookup_trace, len * sizeof(*trace));
+				lookup_trace_len = 0;
+				if (actual[f](&scenes[0], names[n]) != want)
+					errors |= 1U << f;
+				if (len != lookup_trace_len || memcmp(trace, lookup_trace, len * sizeof(*trace)))
+					errors |= 16;
+				if (want && !want->source->context.name)
+					errors |= 256;
+			}
+		}
+		sources[u].context.name = kept;
+	}
+	/* NULL stored names, once more for group lookup alone. */
 	sources[0].context.name = NULL;
 	if (group(&scenes[0], "a") != oracle_obs_scene_get_group(&scenes[0], "a"))
 		errors |= 4;
