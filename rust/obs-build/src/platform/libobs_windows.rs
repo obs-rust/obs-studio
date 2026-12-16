@@ -106,6 +106,8 @@ pub fn configure_variant(
     rust_archive: Option<&Path>,
 ) -> Result<(), String> {
     if let Some(archive) = rust_archive {
+        // The C halves that call a Rust-only entry: hybrid only (#7002).
+        append_sources(sets, "LIBOBS_WINDOWS_RUST_SOURCES", root, library)?;
         let archive = dunce::canonicalize(archive).map_err(|e| e.to_string())?;
         library
             .link_options

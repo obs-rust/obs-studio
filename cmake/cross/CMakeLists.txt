@@ -224,7 +224,7 @@ if(_host STREQUAL WINDOWS)
 endif()
 # The C halves only the Rust build adds; the Rust itself is checked by the
 # cross lane (ci/local_gate.py, `soldr cargo clippy --target`).
-_obs_cross_object_library(libobs-cross-rust-shims ${LIBOBS_RUST_SOURCES})
+_obs_cross_object_library(libobs-cross-rust-shims ${LIBOBS_RUST_SOURCES} ${LIBOBS_${_host}_RUST_SOURCES})
 
 # Opt-in link step (OBS_CROSS_LINK): a real shared libobs for the alias from
 # the same sources the shipped Rust build links, against the prebuilt
@@ -237,7 +237,7 @@ _obs_cross_object_library(libobs-cross-rust-shims ${LIBOBS_RUST_SOURCES})
 # Rust for them (libobs/cmake/sources.cmake), so linking both would collide
 # (base.c and base-variadic.c both define blogva).
 function(_obs_cross_shared_libobs name)
-  set(_sources ${LIBOBS_SOURCES} ${LIBOBS_${_host}_SOURCES} ${LIBOBS_RUST_SOURCES})
+  set(_sources ${LIBOBS_SOURCES} ${LIBOBS_${_host}_SOURCES} ${LIBOBS_RUST_SOURCES} ${LIBOBS_${_host}_RUST_SOURCES})
   _obs_cross_object_library(${name}-objects ${_sources})
   add_library(${name} SHARED)
   target_link_libraries(${name} PRIVATE ${name}-objects)

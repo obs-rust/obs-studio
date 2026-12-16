@@ -19,7 +19,7 @@ SPEC.loader.exec_module(PORTED)
 PORTED_ON_EVERY_HOST_FLOOR = 90
 # Production sets: every libobs binary compiles these groups.
 PRODUCTION_SETS = ("LIBOBS_SOURCES", "LIBOBS_RUST_SOURCES", "LIBOBS_LINUX_SOURCES",
-                   "LIBOBS_WINDOWS_SOURCES", "LIBOBS_MACOS_SOURCES")
+                   "LIBOBS_WINDOWS_SOURCES", "LIBOBS_WINDOWS_RUST_SOURCES", "LIBOBS_MACOS_SOURCES")
 
 
 CALL = re.compile(r"\b([A-Za-z_]\w*)\s*\(")

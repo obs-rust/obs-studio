@@ -34,6 +34,7 @@ SETS = {
     "LIBOBS_WINDOWS_SOURCES": (True, False, False),
     "LIBOBS_WINDOWS_OBFUSCATE_SOURCES": (True, False, False),
     "LIBOBS_WINDOWS_PORTED_SOURCES": (True, False, False),
+    "LIBOBS_WINDOWS_RUST_SOURCES": (True, False, False),
     "LIBOBS_MACOS_SOURCES": (False, True, False),
     "LIBOBS_MACOS_PORTED_SOURCES": (False, True, False),
     "LIBOBS_LINUX_SOURCES": (False, False, True),
