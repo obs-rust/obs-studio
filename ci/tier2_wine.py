@@ -53,6 +53,12 @@ QUARANTINE: dict[str, str] = {
         "wrapping util_mul_div64 while obs.dll uses MSVC-style exact 128-bit math. "
         "A cross-toolchain difference, not a Wine gap, and the C test must not be edited."
     ),
+    "test_window_helpers_list": (
+        "CreateWindowExW() fails with 1400 (ERROR_INVALID_WINDOW_HANDLE) for every class the test "
+        "registers and for Wine's own ApplicationFrameWindow and WinUIDesktopWin32WindowClass, so the "
+        "runner has no window station to create windows in: every case fails at setup. The same "
+        "executable creates its windows and passes on Windows."
+    ),
     "test_window_helpers_metadata": (
         "CreateWindowExW() fails with 1400 (ERROR_INVALID_WINDOW_HANDLE) for every class the test "
         "registers and for Wine's own ApplicationFrameWindow and WinUIDesktopWin32WindowClass, so the "

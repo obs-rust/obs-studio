@@ -55,6 +55,7 @@ pub mod text_lookup;
 pub mod threading;
 pub mod utf8;
 pub mod util_uint64;
+pub mod window_helpers;
 pub mod window_helpers_metadata;
 pub mod window_match;
 
