@@ -311,13 +311,6 @@ struct obs_hotkey_binding_count_fields obs_hotkey_binding_count_fields(obs_hotke
 	};
 }
 
-void obs_hotkeys_background_clear_shortcuts(struct obs_hotkeys_background *background)
-{
-	for (size_t i = 0; i < background->shortcuts.num; i++)
-		bfree(background->shortcuts.array[i].trigger);
-	da_resize(background->shortcuts, 0);
-}
-
 struct obs_query_hotkeys_helper {
 	uint32_t modifiers;
 	bool no_press;

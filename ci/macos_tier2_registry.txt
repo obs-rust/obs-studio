@@ -249,6 +249,7 @@ test_happy_eyeballs_cloexec
 test_happy_eyeballs_gai_error
 test_hevc
 test_hotkey_background_app_id
+test_hotkey_background_clear_shortcuts
 test_hotkey_background_control
 test_hotkey_background_enum
 test_hotkey_background_enum_library
