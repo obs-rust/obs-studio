@@ -11,6 +11,7 @@ pub mod ffi;
 pub mod format;
 pub mod platform;
 pub mod ring;
+pub mod session;
 pub mod telemetry;
 
 pub use format::{
@@ -21,6 +22,10 @@ pub use platform::{default_transport_candidates, host_supports_pcie_offload};
 pub use ring::{
     FrameMeta, OffloadRing, OffloadSlotState, ReadLease, RingConfig, RingStats, TransportKind,
     WriteLease,
+};
+pub use session::{
+    DEFAULT_PUBLISH_INTERVAL_NS, OffloadSession, OffloadSessionConfig, OffloadSessionSummary,
+    active_session_count, is_live_profiler_active, set_live_profiler_active,
 };
 pub use telemetry::{
     CrossAdapterTransferSnapshot, PipelineRoleAssignment, clear_active_snapshot, is_offload_active,

@@ -1,0 +1,29 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_gpu_offload_session": {
+      "sources": [
+        "test/cmocka/test_gpu_offload_session.c"
+      ],
+      "watch_inputs": [
+        "libobs/obs-gpu-offload.h",
+        "libobs/obs-gpu-offload-session.h"
+      ],
+      "libraries": [
+        "OBS::libobs",
+        "Uthash::Uthash",
+        "SIMDe::SIMDe",
+        "OBS::native-test-cmocka"
+      ]
+    }
+  },
+  "tests": {
+    "test_gpu_offload_session": {
+      "target": "test_gpu_offload_session",
+      "command": [
+        "${target}"
+      ],
+      "timeout_seconds": 30
+    }
+  }
+}

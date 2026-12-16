@@ -61,6 +61,12 @@ static void proc_source_profiler_live_gpu_tree(void *data, calldata_t *cd)
 	bfree(json);
 }
 
+static void proc_gpu_offload_get_api(void *data, calldata_t *cd)
+{
+	UNUSED_PARAMETER(data);
+	calldata_set_ptr(cd, "api", NULL);
+}
+
 void add_source_profiler_procs(proc_handler_t *procs);
 void add_source_profiler_procs(proc_handler_t *procs)
 {
@@ -77,4 +83,5 @@ void add_source_profiler_procs(proc_handler_t *procs)
 			 proc_source_profiler_live_gpu_release, NULL);
 	proc_handler_add(procs, "void source_profiler_live_gpu_tree(out string json)",
 			 proc_source_profiler_live_gpu_tree, NULL);
+	proc_handler_add(procs, "void gpu_offload_get_api(out ptr api)", proc_gpu_offload_get_api, NULL);
 }

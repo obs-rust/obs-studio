@@ -1,9 +1,10 @@
 //! Pixel format sizing, SDR/HDR color metadata, PCIe bandwidth budgets, and
 //! adaptive Copy-Engine RGBA vs. NV12/P010 pre-conversion policy (#6894).
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[repr(u32)]
 pub enum OffloadPixelFormat {
+    #[default]
     Rgba8 = 0,
     Bgra8 = 1,
     Rgba16f = 2,

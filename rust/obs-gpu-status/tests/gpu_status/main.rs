@@ -1,5 +1,8 @@
 //! obs-gpu-status integration tests: gpu_status (one module per former tests/*.rs file, #968).
 
+/// Serializes tests that mutate process-global `obs_gpu_offload` telemetry/sessions.
+pub(crate) static OFFLOAD_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 mod backend;
 mod backoff;
 mod busy_percent;
