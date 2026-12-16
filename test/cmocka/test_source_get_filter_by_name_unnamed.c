@@ -42,6 +42,14 @@ static void probe_destroy(void *data)
 	(void)data;
 }
 
+/* A synchronous video input must report a size, or obs_register_source()
+ * refuses it. */
+static uint32_t probe_size(void *data)
+{
+	(void)data;
+	return 0;
+}
+
 static const struct obs_source_info parent_info = {
 	.id = "filter_by_name_unnamed_parent",
 	.type = OBS_SOURCE_TYPE_INPUT,
@@ -49,6 +57,8 @@ static const struct obs_source_info parent_info = {
 	.get_name = probe_name,
 	.create = probe_create,
 	.destroy = probe_destroy,
+	.get_width = probe_size,
+	.get_height = probe_size,
 };
 
 static const struct obs_source_info filter_info = {
@@ -176,7 +186,8 @@ static int setup(void **unused)
 	obs_register_source(&parent_info);
 	obs_register_source(&filter_info);
 	parent = obs_source_create_private(parent_info.id, "parent", NULL);
-	return parent ? 0 : -1;
+	/* Registered, not a placeholder for an unknown id. */
+	return parent && parent->info.get_width ? 0 : -1;
 }
 
 static int teardown(void **unused)
