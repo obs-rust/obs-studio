@@ -130,9 +130,12 @@ GPU sources, 12 active shader filters):
 Codebase audit confirms **zero OS `#[cfg]` / `#ifdef` branches** in `rust/obs-gpu-status`
 outside `src/platform/`, in `rust/obs-core/src/source_profiler_live.rs`, or in the Qt
 frontend (`GpuStatusViewModel.hpp`, `GpuFlameGraphLayout.hpp`, `OBSGpuStatusDialog`,
-`GpuFlameGraphWidget`). The data model preserves #6894 forward compatibility
-(`GpuCapabilities`, `GpuPipelineRoles { capture, composite, encode }`, per-span
-`adapter_id`, and `CrossAdapterTransfer`).
+`GpuFlameGraphWidget`). The data model is wired directly to live #6894 cross-adapter
+offload telemetry ([gpu-offload.md](gpu-offload.md)): when GPU-split offload is active,
+`obs-gpu-status` automatically overlays live `GpuPipelineRoles { capture, composite, encode }`
+badges and `CrossAdapterTransfer` latency/throughput/drop metrics (and fires
+`offloadSaturationAdvisory` when the primary GPU exceeds 95% while a secondary GPU sits
+idle), while staying a **1.74 ns** atomic fast path (0% overhead) in single-GPU mode.
 
 ## Where it lives
 

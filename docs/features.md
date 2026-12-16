@@ -215,7 +215,31 @@ not get a line.
   [#6933](https://github.com/obs-rust/obs-studio/pull/6933),
   [#6935](https://github.com/obs-rust/obs-studio/pull/6935),
   [#6937](https://github.com/obs-rust/obs-studio/pull/6937),
-  [#6947](https://github.com/obs-rust/obs-studio/pull/6947).
+  [#6947](https://github.com/obs-rust/obs-studio/pull/6947),
+  [#6951](https://github.com/obs-rust/obs-studio/pull/6951),
+  [#6972](https://github.com/obs-rust/obs-studio/pull/6972).
+- **GPU-split video capture & async PCIe offload.** Offloads hardware video
+  encoding and cross-adapter capture across two GPUs on Windows and Linux via a
+  stall-free, drop-oldest Rust ring (`obs-gpu-offload`) with adaptive SM-vs-PCIe
+  format selection, non-blocking D3D11/D3D12 copy-queue and Linux `dma-buf`
+  PRIME linear transfers, explicit secondary-GPU LUID / `/dev/dri/renderD*`
+  binding across NVENC, QSV, AMF, and VAAPI (eliminating silent CPU fallback),
+  co-located GPU A display/game/PipeWire capture helpers, and live split-role
+  badges, saturation advisory, and `Cross-Adapter Transfer` flame-graph
+  telemetry in the Multi-GPU Inspector (0% idle overhead in single-GPU mode;
+  [gpu-offload.md](gpu-offload.md)). *Windows, Linux*, 2026-12-16. Issues
+  [#6894](https://github.com/obs-rust/obs-studio/issues/6894),
+  [#6977](https://github.com/obs-rust/obs-studio/issues/6977),
+  [#6978](https://github.com/obs-rust/obs-studio/issues/6978),
+  [#6979](https://github.com/obs-rust/obs-studio/issues/6979),
+  [#6980](https://github.com/obs-rust/obs-studio/issues/6980),
+  [#6981](https://github.com/obs-rust/obs-studio/issues/6981),
+  [#6982](https://github.com/obs-rust/obs-studio/issues/6982), PRs
+  [#6984](https://github.com/obs-rust/obs-studio/pull/6984),
+  [#6985](https://github.com/obs-rust/obs-studio/pull/6985),
+  [#6986](https://github.com/obs-rust/obs-studio/pull/6986),
+  [#6987](https://github.com/obs-rust/obs-studio/pull/6987),
+  [#6989](https://github.com/obs-rust/obs-studio/pull/6989).
 
 ### Video capture
 
