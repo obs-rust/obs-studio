@@ -11,6 +11,7 @@
         "libobs/obs-hotkey-background-control-fields.c.h",
         "libobs/obs-hotkey-context-release-fields.c.h",
         "libobs/obs-hotkeys-free-fields.c.h",
+        "libobs/obs-hotkey-remove-bindings.c.h",
         "libobs/obs-hotkey-background-state.c.h",
         "libobs/obs-hotkey-combination-background-id.c.h",
         "libobs/obs-hotkey-dispatch.c.h",
@@ -80,6 +81,9 @@
         ],
         "hotkeys_free": [
           "libobs/obs-hotkeys-free-fields.c.h"
+        ],
+        "hotkey_remove_bindings": [
+          "libobs/obs-hotkey-remove-bindings.c.h"
         ],
         "hotkey_unregister_entry": [
           "libobs/obs-hotkey-unregister-entry-fields.c.h"
