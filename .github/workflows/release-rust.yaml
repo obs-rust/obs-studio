@@ -66,6 +66,8 @@ concurrency:
 env:
   # Clean release builds avoid Cargo incremental metadata overhead (#6885).
   CARGO_INCREMENTAL: "0"
+  # Ephemeral CI runners skip crash-recovery fsyncs (#6885).
+  SOLDR_DURABILITY: none
 jobs:
   check:
     timeout-minutes: 15
