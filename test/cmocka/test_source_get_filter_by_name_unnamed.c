@@ -62,7 +62,9 @@ static const struct obs_source_info filter_info = {
 
 static obs_source_t *parent;
 
-/* A filter added to the parent's list; the list holds its own reference. */
+/* A filter added to the parent's list; the list holds its own reference.
+ * obs_source_filter_add() inserts at index 0, so the newest filter is the
+ * first one the lookup reaches. */
 static obs_source_t *add_filter(const char *name)
 {
 	obs_source_t *filter = obs_source_create_private(filter_info.id, name, NULL);
@@ -114,9 +116,11 @@ static void remove_all(obs_source_t *const *filters, size_t count)
 static void a_named_filter_after_an_unnamed_one_is_found(void **state)
 {
 	(void)state;
-	/* The unnamed filter is first, so the walk reaches it before the match. */
-	obs_source_t *unnamed = add_filter(NULL);
+	/* Added last, the unnamed filter is first: the walk reaches it before the
+	 * match. */
 	obs_source_t *named = add_filter("named");
+	obs_source_t *unnamed = add_filter(NULL);
+	assert_ptr_equal(parent->filters.array[0], unnamed);
 	assert_null(unnamed->context.name);
 	const long unnamed_refs = refs_of(unnamed);
 	const long named_refs = refs_of(named);
@@ -139,19 +143,20 @@ static void a_named_filter_after_an_unnamed_one_is_found(void **state)
 static void an_unknown_name_passes_an_unnamed_filter(void **state)
 {
 	(void)state;
-	/* Alone, first and last: the walk reaches the unnamed filter every time. */
+	/* Alone, last and first: the walk reaches the unnamed filter every time. */
 	obs_source_t *unnamed = add_filter(NULL);
 	assert_null(obs_source_get_filter_by_name(parent, "missing"));
 	assert_null(obs_source_get_filter_by_name(parent, ""));
 	assert_parent_mutex_free();
 
 	obs_source_t *named = add_filter("named");
+	assert_ptr_equal(parent->filters.array[1], unnamed);
 	assert_null(obs_source_get_filter_by_name(parent, "missing"));
 	assert_parent_mutex_free();
 	obs_source_filter_remove(parent, unnamed);
 
 	unnamed = add_filter(NULL);
-	assert_ptr_equal(parent->filters.array[1], unnamed);
+	assert_ptr_equal(parent->filters.array[0], unnamed);
 	const long unnamed_refs = refs_of(unnamed);
 	const long named_refs = refs_of(named);
 	assert_null(obs_source_get_filter_by_name(parent, "missing"));
