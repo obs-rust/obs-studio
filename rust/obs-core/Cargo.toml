@@ -17,6 +17,7 @@ test = false
 [dependencies]
 libc.workspace = true
 obs-graphics = { path = "../obs-graphics" }
+obs-gpu-offload = { path = "../obs-gpu-offload" }
 obs-media-io = { path = "../obs-media-io" }
 obs-util = { path = "../obs-util" }
 obs-callback = { path = "../obs-callback" }

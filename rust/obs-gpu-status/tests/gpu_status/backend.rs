@@ -408,6 +408,133 @@ fn telemetry_runner_demotes_slow_backend_and_clears_capabilities() {
 }
 
 #[test]
+fn live_offload_overlay_wires_split_roles_and_saturation_advisory() {
+    use obs_gpu_offload::{
+        CrossAdapterTransferSnapshot, PipelineRoleAssignment, clear_active_snapshot,
+        publish_active_snapshot,
+    };
+
+    clear_active_snapshot();
+
+    let mut frame = TelemetryFrame {
+        capabilities: GpuCapabilities {
+            multi_gpu_enumeration: true,
+            whole_gpu_utilization: true,
+            ..GpuCapabilities::default()
+        },
+        gpus: vec![
+            GpuSnapshot {
+                index: 0,
+                id: AdapterId::Pci("0000:01:00.0".into()),
+                name: "RTX 4090".into(),
+                vendor: Vendor::Nvidia,
+                role: GpuRole::Discrete,
+                roles: GpuPipelineRoles::all_on_one(),
+                utilization: Utilization::Percent(98),
+                obs_utilization: None,
+                engines: EngineUtilization {
+                    render_3d: Some(98),
+                    ..EngineUtilization::default()
+                },
+                vram: None,
+                top_processes: vec![],
+                backend_tag: "test".into(),
+            },
+            GpuSnapshot {
+                index: 1,
+                id: AdapterId::Pci("0000:00:02.0".into()),
+                name: "Intel UHD".into(),
+                vendor: Vendor::Intel,
+                role: GpuRole::Integrated,
+                roles: GpuPipelineRoles::default(),
+                utilization: Utilization::Percent(4),
+                obs_utilization: None,
+                engines: EngineUtilization::default(),
+                vram: None,
+                top_processes: vec![],
+                backend_tag: "test".into(),
+            },
+        ],
+        cross_adapter_transfer: None,
+    };
+
+    // Single-GPU active with GPU A saturated (>95%) and GPU B idle -> advisory fires!
+    assert!(frame.offload_saturation_advisory());
+
+    // Zero-overhead pass-through when offload is inactive
+    frame.apply_live_offload(None);
+    assert!(frame.cross_adapter_transfer.is_none());
+    assert!(!frame.capabilities.cross_adapter_transfer);
+
+    // Publish live cross-adapter offload snapshot -> roles split & advisory clears!
+    let snap = CrossAdapterTransferSnapshot {
+        active: true,
+        source_adapter_id: "0000:01:00.0".into(),
+        dest_adapter_id: "0000:00:02.0".into(),
+        copy_latency_ns: 620_000,
+        throughput_mb_s: 746.5,
+        queue_depth: 1,
+        ring_capacity: 3,
+        dropped_offloads: 1,
+        submitted_frames: 600,
+        completed_frames: 599,
+        transport: "DMABUF-PRIME-Sysmem".into(),
+        pixel_format: "NV12".into(),
+        roles: vec![
+            PipelineRoleAssignment {
+                adapter_id: "0000:01:00.0".into(),
+                capture: true,
+                composite: true,
+                encode: false,
+            },
+            PipelineRoleAssignment {
+                adapter_id: "0000:00:02.0".into(),
+                capture: false,
+                composite: false,
+                encode: true,
+            },
+        ],
+    };
+    publish_active_snapshot(snap.clone());
+    frame.apply_live_offload(Some(&snap));
+
+    assert!(frame.capabilities.cross_adapter_transfer);
+    assert!(!frame.offload_saturation_advisory());
+    assert_eq!(
+        frame.gpus[0].roles,
+        GpuPipelineRoles {
+            capture: true,
+            composite: true,
+            encode: false,
+        }
+    );
+    assert_eq!(
+        frame.gpus[1].roles,
+        GpuPipelineRoles {
+            capture: false,
+            composite: false,
+            encode: true,
+        }
+    );
+    let xfer = frame
+        .cross_adapter_transfer
+        .as_ref()
+        .expect("live transfer attached");
+    assert_eq!(xfer.transport, "DMABUF-PRIME-Sysmem");
+    assert_eq!(xfer.copy_latency_ns, 620_000);
+    assert_eq!(xfer.dropped_frames, 1);
+
+    let report = obs_gpu_status::report::Report::new(Some("RTX 4090"), vec![], None)
+        .with_telemetry(Some(frame));
+    let json = report.to_json();
+    assert!(json.contains("\"offloadSaturationAdvisory\":false"));
+    assert!(json.contains("\"transport\":\"DMABUF-PRIME-Sysmem\""));
+    assert!(json.contains("\"droppedFrames\":1"));
+
+    clear_active_snapshot();
+}
+
+#[test]
 fn zero_platform_cfg_outside_platform_and_ffi_boundary() {
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     for entry in std::fs::read_dir(&src).unwrap() {

@@ -163,6 +163,20 @@ impl Report {
             .is_some_and(TelemetryFrame::idle_dgpu_advisory)
     }
 
+    /// True when the active GPU is >95% saturated while another GPU sits idle
+    /// and cross-adapter offload is not yet enabled (#6981 / #6894).
+    pub fn offload_saturation_advisory(&self) -> bool {
+        let Some(adapter) = self.adapter.as_deref() else {
+            return false;
+        };
+        if crate::is_software_renderer(adapter) {
+            return false;
+        }
+        self.telemetry
+            .as_ref()
+            .is_some_and(TelemetryFrame::offload_saturation_advisory)
+    }
+
     /// Attach the render adapter's utilization ([`crate::usage::Sampler`]).
     pub fn with_usage(self, usage: Option<UsageSample>) -> Self {
         Self { usage, ..self }
@@ -402,8 +416,9 @@ fn append_telemetry_fields(out: &mut String, report: &Report) {
     }
     let _ = write!(
         out,
-        "],\"idleDgpuAdvisory\":{}",
-        report.idle_dgpu_advisory()
+        "],\"idleDgpuAdvisory\":{},\"offloadSaturationAdvisory\":{}",
+        report.idle_dgpu_advisory(),
+        report.offload_saturation_advisory()
     );
     out.push_str(",\"crossAdapterTransfer\":");
     match report
