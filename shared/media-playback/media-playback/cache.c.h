@@ -402,6 +402,16 @@ static bool mp_cache_reset(mp_cache_t *c)
 
 	if (!active && c->v_preload_cb)
 		mp_cache_next_video(c, true);
+
+	/* A Play after the stop flag was read above (Stop and Play on the
+	 * same tick) starts playback again: the stop is superseded and must
+	 * not be reported, or the source reports a playing media as ended
+	 * (#7000). mp_cache_play() sets active under the mutex. */
+	if (stopping) {
+		pthread_mutex_lock(&c->mutex);
+		stopping = !c->active;
+		pthread_mutex_unlock(&c->mutex);
+	}
 	if (stopping && c->stop_cb)
 		c->stop_cb(c->opaque);
 	return true;

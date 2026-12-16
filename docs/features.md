@@ -2414,9 +2414,12 @@ area.
   [obsproject/obs-websocket#1190](https://github.com/obsproject/obs-websocket/issues/1190).
 - Play after Stop or after the end of the file starts a Media Source again
   from the beginning, from the hotkey or obs-websocket
-  TriggerMediaInputAction. *All*, 2026-10-13. Issue
-  [#504](https://github.com/obs-rust/obs-studio/issues/504), PR
-  [#505](https://github.com/obs-rust/obs-studio/pull/505), upstream
+  TriggerMediaInputAction. Stop and Play sent together no longer leave the
+  playing source reported as Ended. *All*, 2026-10-13. Issues
+  [#504](https://github.com/obs-rust/obs-studio/issues/504),
+  [#7000](https://github.com/obs-rust/obs-studio/issues/7000), PRs
+  [#505](https://github.com/obs-rust/obs-studio/pull/505),
+  [#7004](https://github.com/obs-rust/obs-studio/pull/7004), upstream
   [obsproject/obs-websocket#1046](https://github.com/obsproject/obs-websocket/issues/1046).
 - A Media Source follows a stream whose frame size or pixel format changes,
   and the picture no longer freezes or becomes garbled. *All*, 2026-10-13.

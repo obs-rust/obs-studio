@@ -714,6 +714,16 @@ bool mp_media_reset(mp_media_t *m)
 
 	if (!active && m->is_local_file && m->v_preload_cb)
 		mp_media_next_video(m, true);
+
+	/* A Play after the stop flag was read above (Stop and Play on the
+	 * same tick) starts playback again: the stop is superseded and must
+	 * not be reported, or the source reports a playing media as ended
+	 * (#7000). mp_media_play() sets active under the mutex. */
+	if (stopping) {
+		pthread_mutex_lock(&m->mutex);
+		stopping = !m->active;
+		pthread_mutex_unlock(&m->mutex);
+	}
 	if (stopping && m->stop_cb)
 		m->stop_cb(m->opaque);
 	return true;
