@@ -122,13 +122,10 @@ public:
 
 		listWidget->setCurrentRow(0);
 
-		/* Open initializes ONLY the mask declared by SettingsTabPolicy::kInitialTabsMask. */
-		for (size_t i = 0; i < kTabCount; ++i) {
-			if ((kInitialTabsMask & (uint32_t{1} << i)) != 0u) {
-				EnsurePageInitialized(static_cast<int>(i));
-			}
-		}
-		loading = false;
+		/* The real constructor's open sequence (OBSBasicSettings.cpp.hpp):
+		 * it initializes ONLY kInitialTabsMask and must leave `loading`
+		 * cleared itself (#6948). */
+		SettingsTabPolicy::OpenInitialTabs(loading, [this](int page) { EnsurePageInitialized(page); });
 	}
 
 	void EnsurePageInitialized(int page)
@@ -140,11 +137,9 @@ public:
 		if (!tabState.TryBeginInit(tab)) {
 			return;
 		}
-		const bool prevLoading = loading;
-		loading = true;
+		SettingsTabPolicy::ScopedLoading loadingGuard(loading);
 		initCount[static_cast<size_t>(page)]++;
 		LoadTab(tab);
-		loading = prevLoading;
 	}
 
 	void SetPage(int page)
@@ -385,6 +380,34 @@ void test_open_initializes_only_active_tab()
 	}
 }
 
+/* #6948: the page list ignores clicks while `loading` is set, so a dialog
+ * that leaves it set after opening never initializes another tab. */
+void test_open_ends_loading_so_clicks_initialize_tabs()
+{
+	MockConfig cfg;
+	LazySettingsHarness dlg(cfg);
+
+	check(!dlg.loading, "opening Settings clears the loading flag");
+
+	dlg.listWidget->setCurrentRow(static_cast<int>(Tab::Stream));
+	check(dlg.tabState.IsInitialized(Tab::Stream), "clicking Stream after open initializes it");
+	check(dlg.service->currentText() == QString::fromStdString(cfg.service),
+	      "clicking Stream after open shows the configured service");
+	check(!dlg.loading, "initializing a clicked tab leaves the loading flag cleared");
+
+	bool flag = false;
+	{
+		SettingsTabPolicy::ScopedLoading outer(flag);
+		check(flag, "ScopedLoading sets the flag");
+		{
+			SettingsTabPolicy::ScopedLoading inner(flag);
+			check(flag, "nested ScopedLoading keeps the flag set");
+		}
+		check(flag, "nested ScopedLoading restores the outer value");
+	}
+	check(!flag, "ScopedLoading restores the previous value");
+}
+
 void test_save_skips_unvisited_tabs_and_preserves_config()
 {
 	/* Direct bitmask guard assertions when only General is initialized. */
@@ -600,6 +623,7 @@ int main(int argc, char **argv)
 	QApplication app(argc, argv);
 
 	test_open_initializes_only_active_tab();
+	test_open_ends_loading_so_clicks_initialize_tabs();
 	test_save_skips_unvisited_tabs_and_preserves_config();
 	test_visit_initializes_once_and_saves_cleanly();
 	test_cross_tab_dependencies_and_reset_discard();
