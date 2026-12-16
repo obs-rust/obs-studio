@@ -407,16 +407,9 @@ fn telemetry_runner_demotes_slow_backend_and_clears_capabilities() {
     assert_eq!(frame.capabilities.scope, TelemetryScope::Unavailable);
 }
 
-#[test]
-fn live_offload_overlay_wires_split_roles_and_saturation_advisory() {
-    use obs_gpu_offload::{
-        CrossAdapterTransferSnapshot, PipelineRoleAssignment, clear_active_snapshot,
-        publish_active_snapshot,
-    };
-
-    clear_active_snapshot();
-
-    let mut frame = TelemetryFrame {
+/// Two adapters, all pipeline roles on GPU A (saturated) and GPU B idle.
+fn split_gpu_frame() -> TelemetryFrame {
+    TelemetryFrame {
         capabilities: GpuCapabilities {
             multi_gpu_enumeration: true,
             whole_gpu_utilization: true,
@@ -456,18 +449,13 @@ fn live_offload_overlay_wires_split_roles_and_saturation_advisory() {
             },
         ],
         cross_adapter_transfer: None,
-    };
+    }
+}
 
-    // Single-GPU active with GPU A saturated (>95%) and GPU B idle -> advisory fires!
-    assert!(frame.offload_saturation_advisory());
-
-    // Zero-overhead pass-through when offload is inactive
-    frame.apply_live_offload(None);
-    assert!(frame.cross_adapter_transfer.is_none());
-    assert!(!frame.capabilities.cross_adapter_transfer);
-
-    // Publish live cross-adapter offload snapshot -> roles split & advisory clears!
-    let snap = CrossAdapterTransferSnapshot {
+/// A live cross-adapter offload from GPU A (capture, composite) to GPU B
+/// (encode).
+fn live_offload_snapshot() -> obs_gpu_offload::CrossAdapterTransferSnapshot {
+    obs_gpu_offload::CrossAdapterTransferSnapshot {
         active: true,
         source_adapter_id: "0000:01:00.0".into(),
         dest_adapter_id: "0000:00:02.0".into(),
@@ -481,20 +469,40 @@ fn live_offload_overlay_wires_split_roles_and_saturation_advisory() {
         transport: "DMABUF-PRIME-Sysmem".into(),
         pixel_format: "NV12".into(),
         roles: vec![
-            PipelineRoleAssignment {
+            obs_gpu_offload::PipelineRoleAssignment {
                 adapter_id: "0000:01:00.0".into(),
                 capture: true,
                 composite: true,
                 encode: false,
             },
-            PipelineRoleAssignment {
+            obs_gpu_offload::PipelineRoleAssignment {
                 adapter_id: "0000:00:02.0".into(),
                 capture: false,
                 composite: false,
                 encode: true,
             },
         ],
-    };
+    }
+}
+
+#[test]
+fn live_offload_overlay_wires_split_roles_and_saturation_advisory() {
+    use obs_gpu_offload::{clear_active_snapshot, publish_active_snapshot};
+
+    clear_active_snapshot();
+
+    let mut frame = split_gpu_frame();
+
+    // Single-GPU active with GPU A saturated (>95%) and GPU B idle -> advisory fires!
+    assert!(frame.offload_saturation_advisory());
+
+    // Zero-overhead pass-through when offload is inactive
+    frame.apply_live_offload(None);
+    assert!(frame.cross_adapter_transfer.is_none());
+    assert!(!frame.capabilities.cross_adapter_transfer);
+
+    // Publish live cross-adapter offload snapshot -> roles split & advisory clears!
+    let snap = live_offload_snapshot();
     publish_active_snapshot(snap.clone());
     frame.apply_live_offload(Some(&snap));
 
