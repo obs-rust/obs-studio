@@ -153,6 +153,9 @@ pub fn configure_variant(
             "userenv",
             "ws2_32",
             "dbghelp",
+            // std's WaitOnAddress/WakeByAddress* (nightly-2026-11-13, #6967),
+            // as cmake/cross/CMakeLists.txt links for the CMake build.
+            "synchronization",
         ] {
             library.link_options.push(format!("{name}.lib"));
         }
