@@ -11,10 +11,15 @@ publish.workspace = true
 crate-type = ["cdylib", "staticlib"]
 test = false
 doctest = false
+[features]
+default = []
+# Binds the module to libobs C symbols; kept opt-in so `--workspace` test
+# builds on Windows do not unify `obs-mcp/libobs` into non-libobs binaries (#7036).
+libobs = ["obs-mcp/libobs"]
 [lints]
 workspace = true
 [dependencies]
-obs-mcp = { path = "../obs-mcp", features = ["libobs"] }
+obs-mcp = { path = "../obs-mcp" }
 serde = { workspace = true, default-features = true, features = ["derive"] }
 serde_json = { workspace = true, features = ["std"] }
 [target.'cfg(unix)'.dependencies]

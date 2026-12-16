@@ -13,6 +13,8 @@ class McpModuleCrossPlatformTests(unittest.TestCase):
         self.assertIn("[dependencies]", cargo)
         deps_section = cargo.split("[dependencies]", 1)[1].split("[target.", 1)[0]
         self.assertIn("obs-mcp", deps_section)
+        # Keep obs-mcp/libobs opt-in so `--workspace` Windows test builds do not unify libobs into CLI binaries.
+        self.assertIn('libobs = ["obs-mcp/libobs"]', cargo)
 
     def test_obs_mcp_module_has_windows_platform_backend(self) -> None:
         platform_mod = (ROOT / "rust/obs-mcp-module/src/platform/mod.rs").read_text(

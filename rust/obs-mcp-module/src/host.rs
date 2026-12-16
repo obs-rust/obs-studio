@@ -1,13 +1,10 @@
 //! Cross-platform OBS frontend module host managing IPC + opt-in HTTP MCP workers (#7036).
 use crate::platform::{self, HostLibrary};
+#[cfg(not(feature = "libobs"))]
+use obs_mcp::server::Server;
+#[cfg(feature = "libobs")]
 use obs_mcp::{
     backend::{AttachedFrontend, FrontendOutputName, FrontendOutputRequest, ObsBackend},
-    config::{
-        ClientSnippetContext, McpSettings, claude_code_config, cursor_config,
-        opencode_local_config, opencode_remote_config, vscode_config,
-    },
-    http::{HttpConfig, HttpServer, generate_token},
-    platform::{EndpointOptions, SocketServer, endpoint},
     server::ToolError,
     tools::{
         EmptyInput,
@@ -15,11 +12,20 @@ use obs_mcp::{
         scenes::{NameInput, SceneOutput},
     },
 };
+use obs_mcp::{
+    config::{
+        ClientSnippetContext, McpSettings, claude_code_config, cursor_config,
+        opencode_local_config, opencode_remote_config, vscode_config,
+    },
+    http::{HttpConfig, HttpServer, generate_token},
+    platform::{EndpointOptions, SocketServer, endpoint},
+};
 use serde_json::json;
+#[cfg(feature = "libobs")]
+use std::{ffi::CString, rc::Rc};
 use std::{
-    ffi::{CStr, CString, c_char, c_void},
+    ffi::{CStr, c_char, c_void},
     path::PathBuf,
-    rc::Rc,
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -36,6 +42,13 @@ pub type Release = unsafe extern "C" fn(*mut c_void);
 pub type ModuleConfigPath = unsafe extern "C" fn(*mut c_void, *const c_char) -> *mut c_char;
 
 #[derive(Clone, Copy)]
+#[cfg_attr(
+    not(feature = "libobs"),
+    allow(
+        dead_code,
+        reason = "frontend/libobs symbol fields are invoked when the libobs feature is enabled"
+    )
+)]
 pub struct HostSymbols {
     pub add_event: Registration,
     pub remove_event: Registration,
@@ -133,6 +146,46 @@ fn resolve_settings_path(symbols: &HostSymbols) -> Option<PathBuf> {
     }
 }
 
+#[cfg(feature = "libobs")]
+fn serve_ipc(
+    server: SocketServer,
+    symbols: HostSymbols,
+    stop: &Arc<AtomicBool>,
+) -> std::io::Result<()> {
+    let backend =
+        Rc::new(ObsBackend::attached(Rc::new(Frontend(symbols))).with_cancellation(stop.clone()));
+    server.run(stop, || ObsBackend::server(&backend))
+}
+
+#[cfg(not(feature = "libobs"))]
+fn serve_ipc(
+    server: SocketServer,
+    _symbols: HostSymbols,
+    stop: &Arc<AtomicBool>,
+) -> std::io::Result<()> {
+    server.run(stop, Server::new)
+}
+
+#[cfg(feature = "libobs")]
+fn serve_http(
+    server: HttpServer,
+    symbols: HostSymbols,
+    stop: &Arc<AtomicBool>,
+) -> std::io::Result<()> {
+    let backend =
+        Rc::new(ObsBackend::attached(Rc::new(Frontend(symbols))).with_cancellation(stop.clone()));
+    server.run(stop, || ObsBackend::server(&backend))
+}
+
+#[cfg(not(feature = "libobs"))]
+fn serve_http(
+    server: HttpServer,
+    _symbols: HostSymbols,
+    stop: &Arc<AtomicBool>,
+) -> std::io::Result<()> {
+    server.run(stop, Server::new)
+}
+
 fn spawn_ipc(symbols: HostSymbols) -> Result<(Worker, String), String> {
     let stop_flag = Arc::new(AtomicBool::new(false));
     let thread_stop = stop_flag.clone();
@@ -148,11 +201,8 @@ fn spawn_ipc(symbols: HostSymbols) -> Result<(Worker, String), String> {
         let resolved = endpoint(&EndpointOptions::default())
             .map(|p| p.display().to_string())
             .unwrap_or_default();
-        let backend = Rc::new(
-            ObsBackend::attached(Rc::new(Frontend(symbols))).with_cancellation(thread_stop.clone()),
-        );
         if tx.send(Ok(resolved)).is_ok()
-            && let Err(e) = server.run(&thread_stop, || ObsBackend::server(&backend))
+            && let Err(e) = serve_ipc(server, symbols, &thread_stop)
         {
             eprintln!("OBS control socket: {e}");
         }
@@ -186,11 +236,8 @@ fn spawn_http(symbols: HostSymbols, config: HttpConfig) -> Result<(Worker, Strin
             }
         };
         let url = server.url();
-        let backend = Rc::new(
-            ObsBackend::attached(Rc::new(Frontend(symbols))).with_cancellation(thread_stop.clone()),
-        );
         if tx.send(Ok(url)).is_ok()
-            && let Err(e) = server.run(&thread_stop, || ObsBackend::server(&backend))
+            && let Err(e) = serve_http(server, symbols, &thread_stop)
         {
             eprintln!("OBS control HTTP: {e}");
         }
@@ -429,9 +476,11 @@ pub fn client_config_json(client: &str, bridge_command: &str) -> String {
     }
 }
 
+#[cfg(feature = "libobs")]
 #[derive(Clone, Copy)]
 struct Frontend(HostSymbols);
 
+#[cfg(feature = "libobs")]
 impl Frontend {
     fn name_of(&self, get: GetSource, name: GetName, release: Release) -> Option<String> {
         // SAFETY: getter returns an owned OBS reference; copied name is used before release.
@@ -449,11 +498,13 @@ impl Frontend {
     }
 }
 
+#[cfg(feature = "libobs")]
 struct SceneChange {
     symbols: HostSymbols,
     name: CString,
 }
 
+#[cfg(feature = "libobs")]
 unsafe extern "C" fn change_scene(data: *mut c_void) {
     // SAFETY: synchronous graphics queue borrows the stack request until this returns.
     let request = unsafe { &*data.cast::<SceneChange>() };
@@ -467,6 +518,7 @@ unsafe extern "C" fn change_scene(data: *mut c_void) {
     }
 }
 
+#[cfg(feature = "libobs")]
 impl AttachedFrontend for Frontend {
     fn set_output(&self, request: FrontendOutputRequest) -> Result<ActiveOutput, ToolError> {
         let (active, command) = match (request.kind, request.active) {
