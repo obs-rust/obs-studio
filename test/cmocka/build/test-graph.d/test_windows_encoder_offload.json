@@ -1,0 +1,36 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_windows_encoder_offload": {
+      "sources": [
+        "test/cmocka/test_windows_encoder_offload.cpp"
+      ],
+      "cpp_standard": "17",
+      "includes": [
+        "libobs-d3d11",
+        "libobs"
+      ],
+      "watch_inputs": [
+        "libobs-d3d11/d3d11-cross-adapter.hpp",
+        "libobs/obs-gpu-offload-encoder.h",
+        "libobs/obs-gpu-offload-routing.h",
+        "libobs/obs-gpu-offload-session.h"
+      ],
+      "libraries": [
+        "OBS::libobs",
+        "Uthash::Uthash",
+        "SIMDe::SIMDe",
+        "OBS::native-test-cmocka"
+      ]
+    }
+  },
+  "tests": {
+    "test_windows_encoder_offload": {
+      "target": "test_windows_encoder_offload",
+      "command": [
+        "${target}"
+      ],
+      "timeout_seconds": 30
+    }
+  }
+}

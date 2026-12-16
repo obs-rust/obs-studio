@@ -924,6 +924,22 @@ static void *nvenc_create_internal(enum codec_type codec, obs_data_t *settings, 
 
 	enc->codec = codec;
 
+	if (enc->offload_cross_adapter) {
+		char src_id[32];
+		char dst_id[32];
+		obs_gpu_offload_format_luid_id(enc->offload_source_luid, src_id, sizeof(src_id), "primary");
+		obs_gpu_offload_format_luid_id(enc->offload_target_luid, dst_id, sizeof(dst_id), "secondary");
+		video_t *video = obs_encoder_video(encoder);
+		const struct video_output_info *voi = video ? video_output_get_info(video) : NULL;
+		const double fps = (voi && voi->fps_den > 0) ? ((double)voi->fps_num / (double)voi->fps_den) : 60.0;
+		const bool hdr = (enc->in_format == VIDEO_FORMAT_P010) ||
+				 obs_encoder_video_tex_active(encoder, VIDEO_FORMAT_P010);
+		const char *policy = settings ? obs_data_get_string(settings, "gpu_offload_policy") : "auto";
+		obs_gpu_offload_encoder_start(&enc->offload, "obs-nvenc", src_id, dst_id, enc->offload_transport,
+					      enc->cx, enc->cy, fps, hdr, policy,
+					      OBS_GPU_OFFLOAD_DEFAULT_RING_CAPACITY);
+	}
+
 	return enc;
 
 fail:
@@ -1058,6 +1074,8 @@ static bool get_encoded_packet(struct nvenc_data *enc, bool finalize);
 static void nvenc_destroy(void *data)
 {
 	struct nvenc_data *enc = data;
+
+	obs_gpu_offload_encoder_stop(&enc->offload, "obs-nvenc");
 
 	if (enc->encode_started) {
 		NV_ENC_PIC_PARAMS params = {NV_ENC_PIC_PARAMS_VER};

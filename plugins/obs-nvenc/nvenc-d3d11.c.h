@@ -69,7 +69,29 @@ bool d3d11_init(struct nvenc_data *enc, obs_data_t *settings)
 		return false;
 	}
 
+	struct obs_video_info ovi;
+	UINT render_adapter_idx = 0;
+	if (obs_get_video_info(&ovi)) {
+		render_adapter_idx = ovi.adapter;
+	}
+	enc->offload_source_luid = 0ULL;
+	enc->offload_target_luid = 0ULL;
+	enc->offload_cross_adapter = false;
+	enc->offload_transport = OBS_GPU_OFFLOAD_TRANSPORT_DISABLED;
+
+	IDXGIAdapter *render_adapter = NULL;
+	if (SUCCEEDED(factory->lpVtbl->EnumAdapters(factory, render_adapter_idx, &render_adapter)) && render_adapter) {
+		DXGI_ADAPTER_DESC render_desc;
+		if (SUCCEEDED(render_adapter->lpVtbl->GetDesc(render_adapter, &render_desc))) {
+			enc->offload_source_luid = obs_gpu_offload_pack_luid(render_desc.AdapterLuid.LowPart,
+									     render_desc.AdapterLuid.HighPart);
+		}
+		render_adapter->lpVtbl->Release(render_adapter);
+	}
+
 	const uint64_t target_luid = settings ? (uint64_t)obs_data_get_int(settings, "gpu_offload_luid") : 0ULL;
+	const bool offload_enabled = (settings && obs_data_get_bool(settings, "gpu_offload_enabled")) ||
+				     (target_luid != 0ULL);
 	if (target_luid != 0ULL) {
 		adapter = nvenc_find_adapter_by_luid(factory, target_luid);
 		if (!adapter) {
@@ -79,13 +101,8 @@ bool d3d11_init(struct nvenc_data *enc, obs_data_t *settings)
 		}
 		info("Bound NVENC D3D11 device to explicit offload adapter LUID 0x%" PRIx64, target_luid);
 	} else {
-		struct obs_video_info ovi;
-		UINT adapter_idx = 0;
-		if (obs_get_video_info(&ovi)) {
-			adapter_idx = ovi.adapter;
-		}
-		hr = factory->lpVtbl->EnumAdapters(factory, adapter_idx, &adapter);
-		if (FAILED(hr) && adapter_idx != 0) {
+		hr = factory->lpVtbl->EnumAdapters(factory, render_adapter_idx, &adapter);
+		if (FAILED(hr) && render_adapter_idx != 0) {
 			hr = factory->lpVtbl->EnumAdapters(factory, 0, &adapter);
 		}
 		if (FAILED(hr)) {
@@ -95,6 +112,23 @@ bool d3d11_init(struct nvenc_data *enc, obs_data_t *settings)
 		}
 	}
 	factory->lpVtbl->Release(factory);
+
+	DXGI_ADAPTER_DESC bound_desc;
+	if (SUCCEEDED(adapter->lpVtbl->GetDesc(adapter, &bound_desc))) {
+		enc->offload_target_luid =
+			obs_gpu_offload_pack_luid(bound_desc.AdapterLuid.LowPart, bound_desc.AdapterLuid.HighPart);
+	}
+	if (offload_enabled && enc->offload_target_luid != 0ULL &&
+	    enc->offload_source_luid != enc->offload_target_luid) {
+		enc->offload_cross_adapter = true;
+		HMODULE d3d12 = LoadLibraryA("D3D12.dll");
+		if (d3d12) {
+			enc->offload_transport = OBS_GPU_OFFLOAD_TRANSPORT_D3D12_CROSS_ADAPTER;
+			FreeLibrary(d3d12);
+		} else {
+			enc->offload_transport = OBS_GPU_OFFLOAD_TRANSPORT_D3D11_ASYNC_STAGING;
+		}
+	}
 
 	hr = create_device(adapter, D3D_DRIVER_TYPE_UNKNOWN, NULL, 0, NULL, 0, D3D11_SDK_VERSION, &device, NULL,
 			   &context);
@@ -272,16 +306,35 @@ bool d3d11_encode(void *data, struct encoder_texture *texture, int64_t pts, uint
 		return false;
 	}
 
-	deque_push_back(&enc->dts_list, &pts, sizeof(pts));
-
 	/* ------------------------------------ */
 	/* copy to output tex                   */
 
-	km->lpVtbl->AcquireSync(km, lock_key, INFINITE);
+	if (enc->offload.active) {
+		const uint64_t t_start = os_gettime_ns();
+		const HRESULT sync_hr = km->lpVtbl->AcquireSync(km, lock_key, 0);
+		if (sync_hr == (HRESULT)WAIT_TIMEOUT || sync_hr == (HRESULT)WAIT_ABANDONED) {
+			obs_gpu_offload_encoder_drop_frame(&enc->offload, os_gettime_ns());
+			*next_key = lock_key;
+			*received_packet = false;
+			return true;
+		}
+		uint64_t fence = 0ULL;
+		const bool ring_ok = obs_gpu_offload_encoder_begin_transfer(
+			&enc->offload, pts, (uint64_t)texture->handle, t_start, NULL, &fence);
+		context->lpVtbl->CopyResource(context, (ID3D11Resource *)output_tex, (ID3D11Resource *)input_tex);
+		km->lpVtbl->ReleaseSync(km, *next_key);
+		if (ring_ok) {
+			obs_gpu_offload_encoder_complete_transfer(&enc->offload, fence, os_gettime_ns());
+		}
+		deque_push_back(&enc->dts_list, &pts, sizeof(pts));
+	} else {
+		deque_push_back(&enc->dts_list, &pts, sizeof(pts));
+		km->lpVtbl->AcquireSync(km, lock_key, INFINITE);
 
-	context->lpVtbl->CopyResource(context, (ID3D11Resource *)output_tex, (ID3D11Resource *)input_tex);
+		context->lpVtbl->CopyResource(context, (ID3D11Resource *)output_tex, (ID3D11Resource *)input_tex);
 
-	km->lpVtbl->ReleaseSync(km, *next_key);
+		km->lpVtbl->ReleaseSync(km, *next_key);
+	}
 
 	/* ------------------------------------ */
 	/* map output tex so nvenc can use it   */

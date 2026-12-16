@@ -89,6 +89,8 @@ struct obs_qsv {
 	os_performance_token_t *performance_token;
 
 	uint32_t roi_increment;
+
+	struct obs_gpu_offload_encoder_state offload;
 };
 
 /* ------------------------------------------------------------------------- */
@@ -142,6 +144,7 @@ static void obs_qsv_destroy(void *data)
 	struct obs_qsv *obsqsv = (struct obs_qsv *)data;
 
 	if (obsqsv) {
+		obs_gpu_offload_encoder_stop(&obsqsv->offload, "obs-qsv11");
 		os_end_high_performance(obsqsv->performance_token);
 		clear_data(obsqsv);
 		da_free(obsqsv->packet_data);
@@ -934,7 +937,24 @@ static void *obs_qsv_create_tex(enum qsv_codec codec, obs_data_t *settings, obs_
 	}
 
 	blog(LOG_INFO, ">>> new qsv encoder");
-	return obs_qsv_create(codec, settings, encoder, true);
+	struct obs_qsv *obsqsv = obs_qsv_create(codec, settings, encoder, true);
+	if (obsqsv && route == OBS_GPU_OFFLOAD_ROUTE_ASYNC_RING) {
+		char src_id[32];
+		char dst_id[32];
+		const uint64_t src_luid = (ovi.adapter < MAX_ADAPTERS) ? adapters[ovi.adapter].luid : 0ULL;
+		obs_gpu_offload_format_luid_id(src_luid, src_id, sizeof(src_id), "primary");
+		obs_gpu_offload_format_luid_id(adapters[target_idx].luid, dst_id, sizeof(dst_id), "secondary");
+		video_t *video = obs_encoder_video(encoder);
+		const struct video_output_info *voi = video ? video_output_get_info(video) : NULL;
+		const double fps = (voi && voi->fps_den > 0) ? ((double)voi->fps_num / (double)voi->fps_den) : 60.0;
+		const bool hdr = obs_encoder_video_tex_active(encoder, VIDEO_FORMAT_P010);
+		const char *policy = settings ? obs_data_get_string(settings, "gpu_offload_policy") : "auto";
+		obs_gpu_offload_encoder_start(&obsqsv->offload, "obs-qsv11", src_id, dst_id,
+					      OBS_GPU_OFFLOAD_TRANSPORT_D3D12_CROSS_ADAPTER,
+					      obs_encoder_get_width(encoder), obs_encoder_get_height(encoder), fps, hdr,
+					      policy, OBS_GPU_OFFLOAD_DEFAULT_RING_CAPACITY);
+	}
+	return obsqsv;
 }
 
 static void *obs_qsv_create_tex_h264(obs_data_t *settings, obs_encoder_t *encoder)
@@ -1351,12 +1371,25 @@ static bool obs_qsv_encode_tex(void *data, struct encoder_texture *tex, int64_t 
 		obs_qsv_setup_rois(obsqsv);
 	}
 
+	uint64_t offload_fence = 0ULL;
+	bool offload_ring_ok = false;
+	if (obsqsv->offload.active) {
+		offload_ring_ok = obs_gpu_offload_encoder_begin_transfer(&obsqsv->offload, pts, (uint64_t)tex->handle,
+									 os_gettime_ns(), NULL, &offload_fence);
+	}
+
 	ret = qsv_encoder_encode_tex(obsqsv->context, qsvPTS, (void *)tex, lock_key, next_key, &pBS);
 
 	if (ret < 0) {
+		if (obsqsv->offload.active) {
+			obs_gpu_offload_encoder_drop_frame(&obsqsv->offload, os_gettime_ns());
+		}
 		warn("encode failed");
 		pthread_mutex_unlock(&g_QsvLock);
 		return false;
+	}
+	if (offload_ring_ok) {
+		obs_gpu_offload_encoder_complete_transfer(&obsqsv->offload, offload_fence, os_gettime_ns());
 	}
 
 	if (obsqsv->codec == QSV_CODEC_AVC) {

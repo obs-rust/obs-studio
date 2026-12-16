@@ -178,9 +178,16 @@ struct amf_texencode : amf_base, public AMFSurfaceObserver {
 
 	ComPtr<ID3D11Device> device;
 	ComPtr<ID3D11DeviceContext> context;
+	obs_gpu_offload_encoder_state offload{};
+	uint64_t offload_source_luid = 0;
+	uint64_t offload_target_luid = 0;
 
 	inline amf_texencode() : amf_base(false) {}
-	~amf_texencode() { os_atomic_set_bool(&destroying, true); }
+	~amf_texencode()
+	{
+		obs_gpu_offload_encoder_stop(&offload, "texture-amf");
+		os_atomic_set_bool(&destroying, true);
+	}
 
 	void AMF_STD_CALL OnSurfaceDataRelease(amf::AMFSurface *surf) override
 	{
@@ -401,6 +408,19 @@ try {
 
 	enc->device = device;
 	enc->context = context;
+	enc->offload_target_luid = obs_gpu_offload_pack_luid(desc.AdapterLuid.LowPart, desc.AdapterLuid.HighPart);
+	enc->offload_source_luid = 0ULL;
+	obs_video_info ovi{};
+	if (obs_get_video_info(&ovi)) {
+		ComPtr<IDXGIAdapter> src_adapter;
+		if (SUCCEEDED(factory->EnumAdapters(ovi.adapter, &src_adapter)) && src_adapter) {
+			DXGI_ADAPTER_DESC src_desc{};
+			if (SUCCEEDED(src_adapter->GetDesc(&src_desc))) {
+				enc->offload_source_luid = obs_gpu_offload_pack_luid(src_desc.AdapterLuid.LowPart,
+										     src_desc.AdapterLuid.HighPart);
+			}
+		}
+	}
 	return true;
 
 } catch (const HRError &err) {
@@ -410,6 +430,35 @@ try {
 } catch (const char *err) {
 	error("%s: %s", __FUNCTION__, err);
 	return false;
+}
+
+static void amf_maybe_start_offload(amf_texencode *enc, obs_data_t *settings)
+{
+	if (!enc || !settings) {
+		return;
+	}
+	const uint64_t req_luid = static_cast<uint64_t>(obs_data_get_int(settings, "gpu_offload_luid"));
+	const bool offload_enabled = obs_data_get_bool(settings, "gpu_offload_enabled") || (req_luid != 0ULL);
+	if (!offload_enabled || enc->offload_target_luid == 0ULL ||
+	    enc->offload_source_luid == enc->offload_target_luid) {
+		return;
+	}
+	uint32_t transport = OBS_GPU_OFFLOAD_TRANSPORT_D3D11_ASYNC_STAGING;
+	if (HMODULE d3d12 = LoadLibraryA("D3D12.dll")) {
+		transport = OBS_GPU_OFFLOAD_TRANSPORT_D3D12_CROSS_ADAPTER;
+		FreeLibrary(d3d12);
+	}
+	char src_id[32];
+	char dst_id[32];
+	obs_gpu_offload_format_luid_id(enc->offload_source_luid, src_id, sizeof(src_id), "primary");
+	obs_gpu_offload_format_luid_id(enc->offload_target_luid, dst_id, sizeof(dst_id), "secondary");
+	video_t *video = obs_encoder_video(enc->encoder);
+	const struct video_output_info *voi = video ? video_output_get_info(video) : nullptr;
+	const double fps = (voi && voi->fps_den > 0) ? (static_cast<double>(voi->fps_num) / voi->fps_den) : 60.0;
+	const bool hdr = (enc->amf_format == AMF_SURFACE_P010);
+	const char *policy = obs_data_get_string(settings, "gpu_offload_policy");
+	obs_gpu_offload_encoder_start(&enc->offload, enc->encoder_str, src_id, dst_id, transport, enc->cx, enc->cy, fps,
+				      hdr, policy, OBS_GPU_OFFLOAD_DEFAULT_RING_CAPACITY);
 }
 
 static void add_output_tex(amf_texencode *enc, ComPtr<ID3D11Texture2D> &output_tex, ID3D11Texture2D *from)
@@ -886,10 +935,30 @@ try {
 	/* ------------------------------------ */
 	/* copy to output tex                   */
 
-	km->AcquireSync(lock_key, INFINITE);
-	context->CopyResource((ID3D11Resource *)output_tex.Get(), (ID3D11Resource *)input_tex.Get());
-	/* IDXGIKeyedMutex::ReleaseSync flushes the D3D11 queue implicitly (#6572). */
-	km->ReleaseSync(*next_key);
+	if (enc->offload.active) {
+		const uint64_t t_start = os_gettime_ns();
+		const HRESULT sync_hr = km->AcquireSync(lock_key, 0);
+		if (sync_hr == static_cast<HRESULT>(WAIT_TIMEOUT) || sync_hr == static_cast<HRESULT>(WAIT_ABANDONED)) {
+			obs_gpu_offload_encoder_drop_frame(&enc->offload, os_gettime_ns());
+			*next_key = lock_key;
+			*received_packet = false;
+			return true;
+		}
+		uint64_t fence = 0ULL;
+		const bool ring_ok =
+			obs_gpu_offload_encoder_begin_transfer(&enc->offload, pts, handle, t_start, nullptr, &fence);
+		context->CopyResource((ID3D11Resource *)output_tex.Get(), (ID3D11Resource *)input_tex.Get());
+		/* IDXGIKeyedMutex::ReleaseSync flushes the D3D11 queue implicitly (#6572). */
+		km->ReleaseSync(*next_key);
+		if (ring_ok) {
+			obs_gpu_offload_encoder_complete_transfer(&enc->offload, fence, os_gettime_ns());
+		}
+	} else {
+		km->AcquireSync(lock_key, INFINITE);
+		context->CopyResource((ID3D11Resource *)output_tex.Get(), (ID3D11Resource *)input_tex.Get());
+		/* IDXGIKeyedMutex::ReleaseSync flushes the D3D11 queue implicitly (#6572). */
+		km->ReleaseSync(*next_key);
+	}
 
 	/* ------------------------------------ */
 	/* map output tex to amf surface        */
@@ -1785,6 +1854,7 @@ try {
 	}
 
 	amf_avc_create_internal(enc.get(), settings);
+	amf_maybe_start_offload(enc.get(), settings);
 	return enc.release();
 
 } catch (const amf_error &err) {
@@ -2192,6 +2262,7 @@ try {
 	}
 
 	amf_hevc_create_internal(enc.get(), settings);
+	amf_maybe_start_offload(enc.get(), settings);
 	return enc.release();
 
 } catch (const amf_error &err) {
@@ -2608,6 +2679,7 @@ try {
 	}
 
 	amf_av1_create_internal(enc.get(), settings);
+	amf_maybe_start_offload(enc.get(), settings);
 	return enc.release();
 
 } catch (const amf_error &err) {

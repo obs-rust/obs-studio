@@ -28,6 +28,7 @@
 #include <stdio.h>
 #include <inttypes.h>
 #include <obs-gpu-offload-routing.h>
+#include <obs-gpu-offload-encoder.h>
 
 /* nvenc.c */
 #include "plugins/obs-nvenc/nvenc-override.h"

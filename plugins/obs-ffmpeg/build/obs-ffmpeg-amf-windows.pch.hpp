@@ -11,6 +11,7 @@
 #include <obs-module.h>
 #include <obs-avc.h>
 #include <obs-gpu-offload-routing.h>
+#include <obs-gpu-offload-encoder.h>
 
 #include <unordered_map>
 #include <cstdlib>

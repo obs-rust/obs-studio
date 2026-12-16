@@ -116,6 +116,12 @@ struct nvenc_data {
 	struct nvenc_properties props;
 
 	CUcontext cu_ctx;
+
+	struct obs_gpu_offload_encoder_state offload;
+	uint64_t offload_source_luid;
+	uint64_t offload_target_luid;
+	uint32_t offload_transport;
+	bool offload_cross_adapter;
 };
 
 /* ------------------------------------------------------------------------- */
