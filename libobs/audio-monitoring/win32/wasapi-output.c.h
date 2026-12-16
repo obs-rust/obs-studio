@@ -6,45 +6,44 @@
  * wasapi-output-monitor.c.h, which the C reference builds and
  * rust/obs-audio-monitoring/src/wasapi_monitor.rs replaces; the two halves
  * call each other only through the declarations of wasapi-output-monitor.h.
- * Everything here stays C. */
+ *
+ * Every field read and every COM call here is a step of
+ * wasapi-output-adapter.c.h, so the playback core of
+ * rust/obs-audio-monitoring/src/wasapi_playback.rs can replace this file
+ * statement for statement. The locals the C keeps across those steps -- the
+ * resampled planes, the frame count, the timestamp offset, the pad and the
+ * render buffer -- live in struct wasapi_playback, which the adapter owns. */
 
 /* #define DEBUG_AUDIO */
 
-static bool process_audio_delay(struct audio_monitor *monitor, float **data, uint32_t *frames, uint64_t ts,
-				uint32_t pad)
+static bool process_audio_delay(struct wasapi_playback *playback, uint64_t ts, uint32_t pad)
 {
-	obs_source_t *s = monitor->source;
-	uint64_t last_frame_ts = s->last_frame_ts;
-	uint64_t cur_time = os_gettime_ns();
+	struct audio_monitor *monitor = playback->monitor;
+	uint64_t last_frame_ts = wasapi_playback_last_frame_ts(monitor);
+	uint64_t cur_time = wasapi_playback_now_ns();
 	uint64_t front_ts;
 	uint64_t cur_ts;
 	int64_t diff;
-	uint32_t blocksize = monitor->channels * sizeof(float);
 
 	/* cut off audio if long-since leftover audio in delay buffer */
-	if (audio_monitor_delay_stale(&monitor->last_recv_time, cur_time))
-		deque_free(&monitor->delay_buffer);
+	if (wasapi_playback_stale(monitor, cur_time))
+		wasapi_playback_deque_clear(monitor);
 
 	/* Signed offsets intentionally wrap in the unsigned timestamp domain. */
-	ts += (uint64_t)obs_source_get_sync_offset(monitor->source);
+	ts += (uint64_t)wasapi_playback_sync_offset(monitor);
 
-	deque_push_back(&monitor->delay_buffer, &ts, sizeof(ts));
-	deque_push_back(&monitor->delay_buffer, frames, sizeof(*frames));
-	deque_push_back(&monitor->delay_buffer, *data, *frames * blocksize);
+	wasapi_playback_push_packet(playback, ts);
 
-	audio_monitor_track_video_ts(&monitor->prev_video_ts, &monitor->time_since_prev, last_frame_ts,
-				     util_mul_div64(*frames, 1000000000ULL, monitor->sample_rate));
+	wasapi_playback_track_video_ts(playback, last_frame_ts);
 
-	while (monitor->delay_buffer.size != 0) {
-		size_t size;
+	while (wasapi_playback_queue_size(monitor) != 0) {
 		bool bad_diff;
 		enum audio_monitor_delay_verdict verdict;
 
-		deque_peek_front(&monitor->delay_buffer, &cur_ts, sizeof(ts));
-		diff = audio_monitor_delay_diff(cur_ts, util_mul_div64(pad, 1000000000ULL, monitor->sample_rate),
-						last_frame_ts, &front_ts);
+		cur_ts = wasapi_playback_peek_ts(monitor);
+		diff = audio_monitor_delay_diff(cur_ts, wasapi_playback_pad_ns(monitor, pad), last_frame_ts, &front_ts);
 		bad_diff = audio_monitor_delay_unsynced(last_frame_ts, diff) ||
-			   audio_monitor_delay_stalled(monitor->time_since_prev);
+			   audio_monitor_delay_stalled(wasapi_playback_time_since_prev(monitor));
 		verdict = audio_monitor_delay_judge_diff(bad_diff, diff);
 
 		/* delay audio if rushing */
@@ -54,31 +53,25 @@ static bool process_audio_delay(struct audio_monitor *monitor, float **data, uin
 			     "audio rushing, cutting audio, "
 			     "diff: %lld, delay buffer size: %lu, "
 			     "v: %llu: a: %llu",
-			     diff, (int)monitor->delay_buffer.size, last_frame_ts, front_ts);
+			     diff, (int)wasapi_playback_queue_size(monitor), last_frame_ts, front_ts);
 #endif
 			return false;
 		}
 
-		deque_pop_front(&monitor->delay_buffer, NULL, sizeof(ts));
-		deque_pop_front(&monitor->delay_buffer, frames, sizeof(*frames));
-
-		size = *frames * blocksize;
-		da_resize(monitor->buf, size);
-		deque_pop_front(&monitor->delay_buffer, monitor->buf.array, size);
+		wasapi_playback_pop_packet(playback);
 
 		/* cut audio if dragging */
-		if (verdict == AUDIO_MONITOR_DELAY_DRAG && monitor->delay_buffer.size > 0) {
+		if (verdict == AUDIO_MONITOR_DELAY_DRAG && wasapi_playback_queue_size(monitor) > 0) {
 #ifdef DEBUG_AUDIO
 			blog(LOG_INFO,
 			     "audio dragging, cutting audio, "
 			     "diff: %lld, delay buffer size: %lu, "
 			     "v: %llu: a: %llu",
-			     diff, (int)monitor->delay_buffer.size, last_frame_ts, front_ts);
+			     diff, (int)wasapi_playback_queue_size(monitor), last_frame_ts, front_ts);
 #endif
 			continue;
 		}
 
-		*data = monitor->buf.array;
 		return true;
 	}
 
@@ -90,64 +83,49 @@ void on_audio_playback(void *param, obs_source_t *source, const struct audio_dat
 	UNUSED_PARAMETER(muted);
 
 	struct audio_monitor *monitor = param;
-	uint8_t *resample_data[MAX_AV_PLANES];
-	float vol = source->user_volume;
-	uint32_t resample_frames;
-	uint64_t ts_offset;
-	bool success;
-	BYTE *output;
+	struct wasapi_playback *playback = NULL;
+	float vol;
 
-	if (!TryAcquireSRWLockExclusive(&monitor->playback_mutex)) {
+	if (!wasapi_playback_try_lock(monitor)) {
 		return;
 	}
-	if (os_atomic_load_long(&source->activate_refs) == 0) {
+	if (wasapi_playback_activate_refs(source) == 0) {
 		goto unlock;
 	}
 
-	if (!monitor->client && !audio_monitor_init_wasapi(monitor)) {
+	if (!wasapi_playback_has_client(monitor) && !audio_monitor_init_wasapi(monitor)) {
 		goto free_for_reconnect;
 	}
 
-	success = audio_resampler_resample(monitor->resampler, resample_data, &resample_frames, &ts_offset,
-					   (const uint8_t *const *)audio_data->data, (uint32_t)audio_data->frames);
-	if (!success) {
+	playback = wasapi_playback_create(monitor);
+
+	if (!wasapi_playback_resample(playback, audio_data)) {
 		goto unlock;
 	}
 
-	UINT32 pad = 0;
-	HRESULT hr = monitor->client->lpVtbl->GetCurrentPadding(monitor->client, &pad);
-	if (FAILED(hr)) {
+	if (FAILED(wasapi_playback_get_current_padding(playback))) {
 		goto free_for_reconnect;
 	}
 
-	bool decouple_audio = source->async_unbuffered && source->async_decoupled;
-
-	if (monitor->source_has_video && !decouple_audio) {
-		uint64_t ts = audio_data->timestamp - ts_offset;
-
-		if (!process_audio_delay(monitor, (float **)(&resample_data[0]), &resample_frames, ts, pad)) {
+	if (wasapi_playback_source_has_video(monitor) && !wasapi_playback_decoupled(source)) {
+		if (!process_audio_delay(playback, wasapi_playback_audio_ts(playback, audio_data),
+					 wasapi_playback_pad(playback))) {
 			goto unlock;
 		}
 	}
 
-	IAudioRenderClient *const render = monitor->render;
-	hr = render->lpVtbl->GetBuffer(render, resample_frames, &output);
-	if (FAILED(hr)) {
+	if (FAILED(wasapi_playback_get_buffer(playback))) {
 		goto free_for_reconnect;
 	}
 
 	/* apply volume */
+	vol = wasapi_playback_user_volume(source);
 	if (!close_float(vol, 1.0f, EPSILON)) {
-		register float *cur = (float *)resample_data[0];
-		register float *end = cur + resample_frames * monitor->channels;
-
-		while (cur < end)
-			*(cur++) *= vol;
+		wasapi_playback_apply_volume(playback, vol);
 	}
-	memcpy(output, resample_data[0], resample_frames * monitor->channels * sizeof(float));
+	wasapi_playback_copy_to_output(playback);
 
-	hr = render->lpVtbl->ReleaseBuffer(render, resample_frames, 0);
-	if (FAILED(hr)) {
+	if (FAILED(wasapi_playback_release_buffer(playback))) {
 		goto free_for_reconnect;
 	}
 
@@ -156,5 +134,6 @@ void on_audio_playback(void *param, obs_source_t *source, const struct audio_dat
 free_for_reconnect:
 	audio_monitor_free_for_reconnect(monitor);
 unlock:
-	ReleaseSRWLockExclusive(&monitor->playback_mutex);
+	wasapi_playback_destroy(playback);
+	wasapi_playback_unlock(monitor);
 }
