@@ -2,7 +2,7 @@ use crate::Error;
 use crate::platform::ModuleUse;
 use std::ffi::{CStr, c_char, c_void};
 use std::mem;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::ptr::{self, NonNull};
 use vst3::{ComPtr, Steinberg::IPluginFactory};
 
@@ -145,4 +145,14 @@ fn symbol(bundle: &OwnedCf, name: &CStr) -> Option<NonNull<c_void>> {
             OwnedCf::from_created(CFStringCreateWithCString(ptr::null(), name.as_ptr(), UTF8))?;
         NonNull::new(CFBundleGetFunctionPointerForName(bundle.as_ptr(), name.as_ptr()).cast_mut())
     }
+}
+
+/// The folders the VST3 scanner searches on this host.
+pub(crate) fn search_roots() -> Vec<PathBuf> {
+    let mut roots = vec![PathBuf::from("/Library/Audio/Plug-Ins/VST3")];
+    roots.extend(
+        std::env::var_os("HOME")
+            .map(|home| PathBuf::from(home).join("Library/Audio/Plug-Ins/VST3")),
+    );
+    roots
 }

@@ -1,7 +1,7 @@
 use crate::Error;
 use crate::platform::ModuleUse;
 use libloading::os::windows::Library;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use vst3::{ComPtr, Steinberg::IPluginFactory};
 
 pub(crate) const WINDOWS_COM_ORDER: bool = true;
@@ -81,4 +81,20 @@ impl Module {
     pub(crate) fn factory(&self) -> &ComPtr<IPluginFactory> {
         &self.factory
     }
+}
+
+/// The folders the VST3 scanner searches on this host.
+pub(crate) fn search_roots() -> Vec<PathBuf> {
+    let mut roots = Vec::new();
+    roots.extend(
+        std::env::var_os("ProgramFiles")
+            .map(|path| PathBuf::from(path).join("Common Files").join("VST3")),
+    );
+    roots.extend(std::env::var_os("LOCALAPPDATA").map(|path| {
+        PathBuf::from(path)
+            .join("Programs")
+            .join("Common")
+            .join("VST3")
+    }));
+    roots
 }

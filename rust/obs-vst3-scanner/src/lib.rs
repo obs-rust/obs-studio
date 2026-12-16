@@ -46,7 +46,7 @@ pub fn command(cache: Option<&Path>) -> ExitCode {
 fn run_installed(cache: Option<&Path>) -> ExitCode {
     run(
         cache,
-        &platform::search_roots(),
+        &obs_vst3::search_roots(),
         &mut io::stdout().lock(),
         &mut io::stderr().lock(),
     )

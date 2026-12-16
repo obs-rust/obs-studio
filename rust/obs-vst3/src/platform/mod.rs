@@ -21,7 +21,7 @@ cfg_select! {
     }
 }
 
-pub(crate) use host::{Module, WINDOWS_COM_ORDER};
+pub(crate) use host::{Module, WINDOWS_COM_ORDER, search_roots};
 
 #[derive(Clone, Copy)]
 pub(crate) enum ModuleUse {

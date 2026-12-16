@@ -1,5 +1,5 @@
 use std::ffi::c_int;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 #[link(name = "kernel32")]
 unsafe extern "system" {
@@ -23,21 +23,6 @@ pub(crate) fn prepare_process() {
         SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
         SetDllDirectoryW([0_u16].as_ptr());
     }
-}
-
-pub(crate) fn search_roots() -> Vec<PathBuf> {
-    let mut roots = Vec::new();
-    roots.extend(
-        std::env::var_os("ProgramFiles")
-            .map(|path| PathBuf::from(path).join("Common Files").join("VST3")),
-    );
-    roots.extend(std::env::var_os("LOCALAPPDATA").map(|path| {
-        PathBuf::from(path)
-            .join("Programs")
-            .join("Common")
-            .join("VST3")
-    }));
-    roots
 }
 
 pub(crate) fn is_candidate(path: &Path) -> bool {

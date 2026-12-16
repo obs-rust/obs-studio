@@ -803,6 +803,11 @@ static void vst3Update(void *data, obs_data_t *settings)
 #ifdef OBS_VST3_RUST_HOST
 		filterData->vst3Path = std::move(location.first);
 		filterData->vst3Name = std::move(location.second);
+		if (filterData->vst3Path.empty() && *obs_data_get_string(settings, "vst3_path")) {
+			warnvst3(
+				"not loading '%s' from %s: it is not installed in a VST3 folder; pick the plug-in again",
+				filterData->vst3Name.c_str(), obs_data_get_string(settings, "vst3_path"));
+		}
 #else
 		if (vst3ScanDone.load(std::memory_order_acquire) && !list->getPathById(vst3PluginId).empty()) {
 			filterData->vst3Path = list->getPathById(vst3PluginId);

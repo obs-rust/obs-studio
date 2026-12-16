@@ -1,4 +1,4 @@
-// The selected platform modules provide scan roots and OS setup.
+// The selected platform modules provide candidate checks and OS setup.
 cfg_select! {
     target_os = "windows" => {
         #[path = "../ffi/windows.rs"]
@@ -21,4 +21,4 @@ cfg_select! {
     }
 }
 
-pub(crate) use host::{is_candidate, metadata_root, prepare_process, search_roots};
+pub(crate) use host::{is_candidate, metadata_root, prepare_process};
