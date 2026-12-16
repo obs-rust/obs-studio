@@ -406,10 +406,14 @@ pub struct WindowsTelemetryBackend<P> {
 }
 
 impl<P: WindowsPlatformProbe> WindowsTelemetryBackend<P> {
-    pub fn new(probe: P) -> Self {
+    pub fn new(mut probe: P) -> Self {
+        // The usage thread resolves the render adapter before its first
+        // sample: with an empty list, two GPUs left no adapter active and
+        // the status bar said "GPU: n/a".
+        let cached_adapters = probe.enumerate_dxgi();
         Self {
             probe,
-            cached_adapters: Vec::new(),
+            cached_adapters,
             mode: WindowsUtilMode::Pdh,
             has_vram_usage: false,
             has_vram_budget: false,
