@@ -792,6 +792,7 @@ test_viewport_stencil_entrypoints
 test_vlc_drain_gate
 test_voltexture_metadata
 test_volume_meter_snapshot
+test_vst_plugin_path
 test_vt_callback_ownership
 test_vt_colour_dictionary
 test_vt_encoder_list_once
