@@ -18,4 +18,10 @@ pub trait Shortcuts {
 }
 
 /// Free every shortcut's trigger, then empty the array.
-pub fn clear_shortcuts<S: Shortcuts>(_shortcuts: &mut S) {}
+pub fn clear_shortcuts<S: Shortcuts>(shortcuts: &mut S) {
+    for index in 0..shortcuts.count() {
+        let trigger = shortcuts.trigger(index);
+        shortcuts.free(trigger);
+    }
+    shortcuts.empty();
+}
