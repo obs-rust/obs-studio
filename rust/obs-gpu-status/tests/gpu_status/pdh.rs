@@ -571,5 +571,8 @@ fn windows_backend_resolves_the_render_adapter_before_its_first_sample() {
         adapter_index: Some(0),
         renderer_name: None,
     };
-    assert_eq!(backend.resolve_active_adapter(hint), RenderAdapter::Luid(DGPU));
+    assert_eq!(
+        backend.resolve_active_adapter(hint),
+        RenderAdapter::Luid(DGPU)
+    );
 }
