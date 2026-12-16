@@ -39,6 +39,7 @@ obs-encoder = { path = "../obs-encoder" }
 obs-util = { path = "../obs-util" }
 obs-audio-controls = { path = "../obs-audio-controls" }
 obs-callback = { path = "../obs-callback" }
+obs-gpu-offload = { path = "../obs-gpu-offload" }
 obs-graphics = { path = "../obs-graphics" }
 obs-hotkey = { path = "../obs-hotkey" }
 obs-codec = { path = "../obs-codec" }

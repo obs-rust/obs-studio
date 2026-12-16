@@ -1,0 +1,15 @@
+[package]
+autotests = false
+name = "obs-gpu-offload"
+version = "0.1.0"
+description = "Cross-adapter GPU offload ring, drop-oldest backpressure, adaptive format policy, and telemetry (#6894)"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[lib]
+test = false
