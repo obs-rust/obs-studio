@@ -39,6 +39,27 @@ pub trait Registry {
 /// Free every hotkey (name, description, registerer reference), then every
 /// pair, in hash order, then the bindings, then every set translation. No
 /// notification is sent.
-pub fn free_all<R: Registry>(_registry: &mut R) {
-    // RED stub (#6973): the port follows.
+pub fn free_all<R: Registry>(registry: &mut R) {
+    // Deleting the current entry makes the next one the head, so taking the
+    // head each time is the C HASH_ITER order.
+    while let Some(hotkey) = registry.first_hotkey() {
+        registry.remove_hotkey(hotkey);
+        registry.free_name(hotkey);
+        registry.free_description(hotkey);
+        registry.release_registerer(hotkey);
+        registry.free_hotkey(hotkey);
+    }
+
+    while let Some(pair) = registry.first_pair() {
+        registry.remove_pair(pair);
+        registry.free_pair(pair);
+    }
+
+    registry.free_bindings();
+
+    for key in 0..registry.translation_count() {
+        if registry.has_translation(key) {
+            registry.clear_translation(key);
+        }
+    }
 }

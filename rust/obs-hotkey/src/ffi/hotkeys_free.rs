@@ -97,3 +97,13 @@ impl Registry for LiveRegistry {
 pub unsafe fn hotkeys_free() {
     core::free_all(&mut LiveRegistry);
 }
+
+/// `obs_hotkeys_free()` (obs-internal.h).
+///
+/// # Safety
+/// The core exists and the hotkey thread has stopped.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn obs_hotkeys_free() {
+    // SAFETY: forwarded caller contract.
+    unsafe { hotkeys_free() }
+}
