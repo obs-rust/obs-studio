@@ -170,6 +170,10 @@ static void image_source_update(void *data, obs_data_t *settings)
 	const bool linear_alpha = obs_data_get_bool(settings, "linear_alpha");
 	const bool is_slide = obs_data_get_bool(settings, "is_slide");
 
+	/* A background decode reads file and linear_alpha: let it end before
+	 * they change (#7018). */
+	image_source_join_decode(context);
+
 	if (context->file)
 		bfree(context->file);
 
