@@ -235,7 +235,6 @@ void gs_stagesurface_unmap(gs_stagesurf_t *stagesurf)
 
 /* Non-blocking fence readiness poll for cross-GPU PBO offload rings (#6979).
  * Uses zero timeout so obs_graphics_thread never blocks on GPU completion. */
-extern bool gl_stagesurface_fence_ready_nonblocking(GLsync fence);
 bool gl_stagesurface_fence_ready_nonblocking(GLsync fence)
 {
 	if (!fence)
