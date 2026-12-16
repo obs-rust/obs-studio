@@ -209,15 +209,87 @@ pub unsafe extern "C" fn obs_hotkey_seam_add_binding(
     });
 }
 
+// The binding removal (`obs_hotkey_seam_remove_bindings`) is the Rust port
+// (#6991) on both sides; it reaches the bindings through these adapter
+// entries (`obs-hotkey-remove-bindings-fields.c.h`). While a removal parity
+// world is current they forward to the oracle's adapter
+// (remove_bindings_parity.rs); otherwise they act on this registry and the
+// truncate that ends every removal is logged.
+
+unsafe extern "C" {
+    fn oracle_hotkey_remove_bindings_active() -> bool;
+    fn oracle_rbd_count() -> usize;
+    fn oracle_rbd_id(index: usize) -> usize;
+    fn oracle_rbd_pressed(index: usize) -> bool;
+    fn oracle_rbd_release(index: usize);
+    fn oracle_rbd_move(from: usize, to: usize);
+    fn oracle_rbd_truncate(len: usize);
+}
+
+fn removal_world() -> bool {
+    // SAFETY: reads a thread-local pointer.
+    unsafe { oracle_hotkey_remove_bindings_active() }
+}
+
 #[unsafe(no_mangle)]
-pub extern "C" fn obs_hotkey_seam_remove_bindings(id: usize) -> bool {
-    let removed = REGISTRY.with_borrow_mut(|r| {
+pub extern "C" fn obs_hotkey_remove_bindings_count() -> usize {
+    if removal_world() {
+        // SAFETY: a world is current on this thread.
+        return unsafe { oracle_rbd_count() };
+    }
+    REGISTRY.with_borrow(|r| r.bindings.len())
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn obs_hotkey_remove_bindings_id(index: usize) -> usize {
+    if removal_world() {
+        // SAFETY: as above; the port passes indices below the count.
+        return unsafe { oracle_rbd_id(index) };
+    }
+    REGISTRY.with_borrow(|r| r.bindings[index].hotkey_id)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn obs_hotkey_remove_bindings_pressed(index: usize) -> bool {
+    if removal_world() {
+        // SAFETY: as above.
+        return unsafe { oracle_rbd_pressed(index) };
+    }
+    REGISTRY.with_borrow(|r| r.bindings[index].pressed)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn obs_hotkey_remove_bindings_release(index: usize) {
+    if removal_world() {
+        // SAFETY: as above.
+        return unsafe { oracle_rbd_release(index) };
+    }
+    // Bindings added here are never pressed.
+    log(format!("release {index}"));
+    REGISTRY.with_borrow_mut(|r| r.bindings[index].pressed = false);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn obs_hotkey_remove_bindings_move(from: usize, to: usize) {
+    if removal_world() {
+        // SAFETY: as above.
+        return unsafe { oracle_rbd_move(from, to) };
+    }
+    REGISTRY.with_borrow_mut(|r| r.bindings.swap(from, to));
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn obs_hotkey_remove_bindings_truncate(len: usize) {
+    if removal_world() {
+        // SAFETY: as above.
+        return unsafe { oracle_rbd_truncate(len) };
+    }
+    let before = REGISTRY.with_borrow_mut(|r| {
         let before = r.bindings.len();
-        r.bindings.retain(|b| b.hotkey_id != id);
-        r.bindings.len() != before
+        r.bindings.truncate(len);
+        before
     });
-    log(format!("remove {id} {removed}"));
-    removed
+    log(format!("remove {} of {before}", before - len));
 }
 
 /// # Safety

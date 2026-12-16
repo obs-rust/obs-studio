@@ -111,12 +111,6 @@ void obs_hotkey_seam_add_binding(obs_hotkey_t *hotkey, obs_key_combination_t com
 	abort();
 }
 
-bool obs_hotkey_seam_remove_bindings(obs_hotkey_id id)
-{
-	(void)id;
-	abort();
-}
-
 void obs_hotkey_seam_signal(const char *signal, obs_hotkey_t *hotkey)
 {
 	(void)signal;

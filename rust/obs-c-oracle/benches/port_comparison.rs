@@ -257,8 +257,33 @@ mod libobs_stand_ins {
     }
 
     #[unsafe(no_mangle)]
-    pub extern "C" fn obs_hotkey_seam_remove_bindings() -> ! {
-        called("obs_hotkey_seam_remove_bindings")
+    pub extern "C" fn obs_hotkey_remove_bindings_count() -> ! {
+        called("obs_hotkey_remove_bindings_count")
+    }
+
+    #[unsafe(no_mangle)]
+    pub extern "C" fn obs_hotkey_remove_bindings_id() -> ! {
+        called("obs_hotkey_remove_bindings_id")
+    }
+
+    #[unsafe(no_mangle)]
+    pub extern "C" fn obs_hotkey_remove_bindings_pressed() -> ! {
+        called("obs_hotkey_remove_bindings_pressed")
+    }
+
+    #[unsafe(no_mangle)]
+    pub extern "C" fn obs_hotkey_remove_bindings_release() -> ! {
+        called("obs_hotkey_remove_bindings_release")
+    }
+
+    #[unsafe(no_mangle)]
+    pub extern "C" fn obs_hotkey_remove_bindings_move() -> ! {
+        called("obs_hotkey_remove_bindings_move")
+    }
+
+    #[unsafe(no_mangle)]
+    pub extern "C" fn obs_hotkey_remove_bindings_truncate() -> ! {
+        called("obs_hotkey_remove_bindings_truncate")
     }
 
     #[unsafe(no_mangle)]
