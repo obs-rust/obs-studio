@@ -537,7 +537,7 @@ jobs:
       # step below to `soldr rustup` without adding this, and both app builds
       # then died with `command not found: soldr` (#2699).
       - name: Set Up soldr 🦀
-        uses: zackees/setup-soldr@a14f71b8c925674dc21ae65766f5b4d8ebb8e7b5 # forge-ci/setup-soldr#785: patched soldr 0.9.68+patch.f4e073915414 (Forge v0.2.0, Dylint 6.6.0, stability fixes)
+        uses: zackees/setup-soldr@8b802fd904bd0881985af22e9d19239249f3145e # forge-ci/setup-soldr#785: patched soldr 0.9.68+patch.f4e073915414 (Forge v0.2.0, Dylint 6.6.0, stability fixes)
         with:
           job-status: ${{ job.status }}
           # One scope for every caller (push.yaml, ci.yml), so PRs replay
@@ -1521,7 +1521,7 @@ jobs:
       # step below to `soldr rustup` without adding this, and both app builds
       # then died with `The term 'soldr' is not recognized` (#2699).
       - name: Set Up soldr 🦀
-        uses: zackees/setup-soldr@a14f71b8c925674dc21ae65766f5b4d8ebb8e7b5 # forge-ci/setup-soldr#785: patched soldr 0.9.68+patch.f4e073915414 (Forge v0.2.0, Dylint 6.6.0, stability fixes)
+        uses: zackees/setup-soldr@8b802fd904bd0881985af22e9d19239249f3145e # forge-ci/setup-soldr#785: patched soldr 0.9.68+patch.f4e073915414 (Forge v0.2.0, Dylint 6.6.0, stability fixes)
         with:
           job-status: ${{ job.status }}
           # One scope for every caller (push.yaml, ci.yml), so PRs replay
@@ -1865,7 +1865,7 @@ jobs:
       # merge-group runs restore. Local act/act2 saves stay enabled.
       - name: Set Up soldr 🦀
         id: setup-soldr
-        uses: zackees/setup-soldr@a14f71b8c925674dc21ae65766f5b4d8ebb8e7b5 # forge-ci/setup-soldr#785: patched soldr 0.9.68+patch.f4e073915414 (Forge v0.2.0, Dylint 6.6.0, stability fixes)
+        uses: zackees/setup-soldr@8b802fd904bd0881985af22e9d19239249f3145e # forge-ci/setup-soldr#785: patched soldr 0.9.68+patch.f4e073915414 (Forge v0.2.0, Dylint 6.6.0, stability fixes)
         with:
           job-status: ${{ job.status }}
           # One scope for every caller (push.yaml, ci.yml), so PRs replay
@@ -2203,7 +2203,7 @@ jobs:
         run: git submodule update --init --depth 1 deps/libdshowcapture/src
 
       - name: Set Up soldr 🦀
-        uses: zackees/setup-soldr@a14f71b8c925674dc21ae65766f5b4d8ebb8e7b5 # forge-ci/setup-soldr#785: patched soldr 0.9.68+patch.f4e073915414 (Forge v0.2.0, Dylint 6.6.0, stability fixes)
+        uses: zackees/setup-soldr@8b802fd904bd0881985af22e9d19239249f3145e # forge-ci/setup-soldr#785: patched soldr 0.9.68+patch.f4e073915414 (Forge v0.2.0, Dylint 6.6.0, stability fixes)
         with:
           job-status: ${{ job.status }}
           verdict-scope: build-project
@@ -2311,7 +2311,7 @@ jobs:
           clean: ${{ steps.compiled-seed.outputs.clean != 'false' }}
 
       - name: Set Up soldr 🦀
-        uses: zackees/setup-soldr@a14f71b8c925674dc21ae65766f5b4d8ebb8e7b5 # forge-ci/setup-soldr#785: patched soldr 0.9.68+patch.f4e073915414 (Forge v0.2.0, Dylint 6.6.0, stability fixes)
+        uses: zackees/setup-soldr@8b802fd904bd0881985af22e9d19239249f3145e # forge-ci/setup-soldr#785: patched soldr 0.9.68+patch.f4e073915414 (Forge v0.2.0, Dylint 6.6.0, stability fixes)
         with:
           job-status: ${{ job.status }}
           # One scope for every caller (push.yaml, ci.yml), so PRs replay
@@ -2422,7 +2422,7 @@ jobs:
           persist-credentials: false
 
       - name: Set Up soldr 🦀
-        uses: zackees/setup-soldr@a14f71b8c925674dc21ae65766f5b4d8ebb8e7b5 # forge-ci/setup-soldr#785: patched soldr 0.9.68+patch.f4e073915414 (Forge v0.2.0, Dylint 6.6.0, stability fixes)
+        uses: zackees/setup-soldr@8b802fd904bd0881985af22e9d19239249f3145e # forge-ci/setup-soldr#785: patched soldr 0.9.68+patch.f4e073915414 (Forge v0.2.0, Dylint 6.6.0, stability fixes)
         with:
           job-status: ${{ job.status }}
           # Same scope and layer as rust-cross-lint, so it replays master's cache.
@@ -2477,7 +2477,7 @@ jobs:
           persist-credentials: false
 
       - name: Set Up soldr 🦀
-        uses: zackees/setup-soldr@a14f71b8c925674dc21ae65766f5b4d8ebb8e7b5 # forge-ci/setup-soldr#785: patched soldr 0.9.68+patch.f4e073915414 (Forge v0.2.0, Dylint 6.6.0, stability fixes)
+        uses: zackees/setup-soldr@8b802fd904bd0881985af22e9d19239249f3145e # forge-ci/setup-soldr#785: patched soldr 0.9.68+patch.f4e073915414 (Forge v0.2.0, Dylint 6.6.0, stability fixes)
         with:
           job-status: ${{ job.status }}
           # Same scope and layer as rust-windows-link, so it replays its cache.
@@ -2558,7 +2558,7 @@ jobs:
         run: git submodule update --init --depth 1 plugins/obs-websocket
 
       - name: Set Up soldr 🦀
-        uses: zackees/setup-soldr@a14f71b8c925674dc21ae65766f5b4d8ebb8e7b5 # forge-ci/setup-soldr#785: patched soldr 0.9.68+patch.f4e073915414 (Forge v0.2.0, Dylint 6.6.0, stability fixes)
+        uses: zackees/setup-soldr@8b802fd904bd0881985af22e9d19239249f3145e # forge-ci/setup-soldr#785: patched soldr 0.9.68+patch.f4e073915414 (Forge v0.2.0, Dylint 6.6.0, stability fixes)
         with:
           job-status: ${{ job.status }}
           # Same scope and layer as rust-cross-lint, so it replays master's cache.
@@ -2616,7 +2616,7 @@ jobs:
           persist-credentials: false
 
       - name: Set Up soldr 🦀
-        uses: zackees/setup-soldr@a14f71b8c925674dc21ae65766f5b4d8ebb8e7b5 # forge-ci/setup-soldr#785: patched soldr 0.9.68+patch.f4e073915414 (Forge v0.2.0, Dylint 6.6.0, stability fixes)
+        uses: zackees/setup-soldr@8b802fd904bd0881985af22e9d19239249f3145e # forge-ci/setup-soldr#785: patched soldr 0.9.68+patch.f4e073915414 (Forge v0.2.0, Dylint 6.6.0, stability fixes)
         with:
           job-status: ${{ job.status }}
           verdict-scope: build-project
@@ -2691,7 +2691,7 @@ jobs:
           clean: ${{ steps.compiled-seed.outputs.clean != 'false' }}
 
       - name: Set Up soldr 🦀
-        uses: zackees/setup-soldr@a14f71b8c925674dc21ae65766f5b4d8ebb8e7b5 # forge-ci/setup-soldr#785: patched soldr 0.9.68+patch.f4e073915414 (Forge v0.2.0, Dylint 6.6.0, stability fixes)
+        uses: zackees/setup-soldr@8b802fd904bd0881985af22e9d19239249f3145e # forge-ci/setup-soldr#785: patched soldr 0.9.68+patch.f4e073915414 (Forge v0.2.0, Dylint 6.6.0, stability fixes)
         with:
           job-status: ${{ job.status }}
           # One scope for every caller (push.yaml, ci.yml), so PRs replay
@@ -2776,7 +2776,7 @@ jobs:
           fi
 
       - name: Set Up soldr 🦀
-        uses: zackees/setup-soldr@a14f71b8c925674dc21ae65766f5b4d8ebb8e7b5 # forge-ci/setup-soldr#785: patched soldr 0.9.68+patch.f4e073915414 (Forge v0.2.0, Dylint 6.6.0, stability fixes)
+        uses: zackees/setup-soldr@8b802fd904bd0881985af22e9d19239249f3145e # forge-ci/setup-soldr#785: patched soldr 0.9.68+patch.f4e073915414 (Forge v0.2.0, Dylint 6.6.0, stability fixes)
         with:
           job-status: ${{ job.status }}
           verdict-scope: build-project
@@ -2985,7 +2985,7 @@ jobs:
       # merge-group runs restore. Local act/act2 saves stay enabled.
       - name: Set Up soldr 🦀
         id: setup-soldr
-        uses: zackees/setup-soldr@a14f71b8c925674dc21ae65766f5b4d8ebb8e7b5 # forge-ci/setup-soldr#785: patched soldr 0.9.68+patch.f4e073915414 (Forge v0.2.0, Dylint 6.6.0, stability fixes)
+        uses: zackees/setup-soldr@8b802fd904bd0881985af22e9d19239249f3145e # forge-ci/setup-soldr#785: patched soldr 0.9.68+patch.f4e073915414 (Forge v0.2.0, Dylint 6.6.0, stability fixes)
         with:
           job-status: ${{ job.status }}
           # One scope for every caller (push.yaml, ci.yml), so PRs replay
@@ -3424,7 +3424,7 @@ jobs:
       # the shims put soldr's cargo/rustc (rust-toolchain.toml) on PATH.
       - name: Set Up soldr 🦀
         id: setup-soldr
-        uses: zackees/setup-soldr@a14f71b8c925674dc21ae65766f5b4d8ebb8e7b5 # forge-ci/setup-soldr#785: patched soldr 0.9.68+patch.f4e073915414 (Forge v0.2.0, Dylint 6.6.0, stability fixes)
+        uses: zackees/setup-soldr@8b802fd904bd0881985af22e9d19239249f3145e # forge-ci/setup-soldr#785: patched soldr 0.9.68+patch.f4e073915414 (Forge v0.2.0, Dylint 6.6.0, stability fixes)
         with:
           job-status: ${{ job.status }}
           # One scope for every caller (push.yaml, ci.yml), so PRs replay
@@ -4036,7 +4036,7 @@ jobs:
           uv run --no-project ci/macos_test_workspace.py place --source "${GITHUB_WORKSPACE}" --destination "${COMMON_PARENT}/src"
 
       - name: Set Up soldr 🦀
-        uses: zackees/setup-soldr@a14f71b8c925674dc21ae65766f5b4d8ebb8e7b5 # forge-ci/setup-soldr#785: patched soldr 0.9.68+patch.f4e073915414 (Forge v0.2.0, Dylint 6.6.0, stability fixes)
+        uses: zackees/setup-soldr@8b802fd904bd0881985af22e9d19239249f3145e # forge-ci/setup-soldr#785: patched soldr 0.9.68+patch.f4e073915414 (Forge v0.2.0, Dylint 6.6.0, stability fixes)
         with:
           job-status: ${{ job.status }}
           # Cross-release archives and Corrosion use separate target trees (#5224).
@@ -4211,7 +4211,7 @@ jobs:
       # Production hybrid libobs builds Rust ports through Corrosion; shims select
       # pinned soldr. Native C/C++ caches remain separate from the Rust bypass.
       - name: Set Up soldr 🦀
-        uses: zackees/setup-soldr@a14f71b8c925674dc21ae65766f5b4d8ebb8e7b5 # forge-ci/setup-soldr#785: patched soldr 0.9.68+patch.f4e073915414 (Forge v0.2.0, Dylint 6.6.0, stability fixes)
+        uses: zackees/setup-soldr@8b802fd904bd0881985af22e9d19239249f3145e # forge-ci/setup-soldr#785: patched soldr 0.9.68+patch.f4e073915414 (Forge v0.2.0, Dylint 6.6.0, stability fixes)
         with:
           job-status: ${{ job.status }}
           # One scope for every caller (push.yaml, ci.yml), so PRs replay
@@ -4386,7 +4386,7 @@ jobs:
       # Production hybrid libobs builds Rust ports through Corrosion; shims select
       # pinned soldr. Native C/C++ caches remain separate from the Rust bypass.
       - name: Set Up soldr 🦀
-        uses: zackees/setup-soldr@a14f71b8c925674dc21ae65766f5b4d8ebb8e7b5 # forge-ci/setup-soldr#785: patched soldr 0.9.68+patch.f4e073915414 (Forge v0.2.0, Dylint 6.6.0, stability fixes)
+        uses: zackees/setup-soldr@8b802fd904bd0881985af22e9d19239249f3145e # forge-ci/setup-soldr#785: patched soldr 0.9.68+patch.f4e073915414 (Forge v0.2.0, Dylint 6.6.0, stability fixes)
         with:
           job-status: ${{ job.status }}
           # One scope for every caller (push.yaml, ci.yml), so PRs replay

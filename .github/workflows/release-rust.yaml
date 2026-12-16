@@ -264,7 +264,7 @@ jobs:
 
       # Corrosion runs cargo inside the CMake build; same soldr as build-project.yaml.
       - name: Set up soldr 🦀
-        uses: zackees/setup-soldr@a14f71b8c925674dc21ae65766f5b4d8ebb8e7b5 # forge-ci/setup-soldr#785: patched soldr 0.9.68+patch.f4e073915414 (Forge v0.2.0, Dylint 6.6.0, stability fixes)
+        uses: zackees/setup-soldr@8b802fd904bd0881985af22e9d19239249f3145e # forge-ci/setup-soldr#785: patched soldr 0.9.68+patch.f4e073915414 (Forge v0.2.0, Dylint 6.6.0, stability fixes)
         with:
           job-status: ${{ job.status }}
           version: 0.9.68+patch.f4e073915414
