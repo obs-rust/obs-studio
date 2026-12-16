@@ -9,6 +9,7 @@
 #include "obs-module.h"
 #include "plugins/frontend-tools/scripts.hpp"
 #include "plugins/frontend-tools/frontend-tools-host.h"
+#include "plugins/frontend-tools/script-path.h"
 
 #include <QFileDialog>
 #include <QHBoxLayout>
