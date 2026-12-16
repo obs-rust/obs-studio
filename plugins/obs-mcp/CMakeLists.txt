@@ -1,6 +1,10 @@
 cmake_minimum_required(VERSION 3.28...3.30)
 
-if(NOT ENABLE_MCP OR NOT ENABLE_FRONTEND)
+if(NOT ENABLE_MCP)
+  return()
+endif()
+
+if(NOT ENABLE_FRONTEND)
   return()
 endif()
 

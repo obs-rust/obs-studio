@@ -90,28 +90,18 @@ def imports(data: bytes) -> list[str]:
     return names
 
 
-def problems(zf: zipfile.ZipFile, *, require_mcp: bool = False) -> list[str]:
-    names = [n for n in zf.namelist() if not n.endswith("/")]
-    lower = {n.lower() for n in names}
+def _missing_mcp_entries(lower: set[str]) -> list[str]:
+    return [
+        f"{expected} is not in the zip"
+        for expected in (EXPECTED_MCP_PLUGIN, EXPECTED_MCP_BRIDGE)
+        if expected.lower() not in lower
+    ]
+
+
+def _missing_vc_runtime_imports(
+    zf: zipfile.ZipFile, names: list[str], lower: set[str]
+) -> list[str]:
     out: list[str] = []
-    if EXPECTED_EXE not in names:
-        out.append(f"{EXPECTED_EXE} is not in the zip")
-    if require_mcp:
-        if EXPECTED_MCP_PLUGIN.lower() not in lower:
-            out.append(f"{EXPECTED_MCP_PLUGIN} is not in the zip")
-        if EXPECTED_MCP_BRIDGE.lower() not in lower:
-            out.append(f"{EXPECTED_MCP_BRIDGE} is not in the zip")
-    if not any(n.startswith("core/") and n.lower().endswith(".dll") for n in names):
-        out.append("no plugin DLLs under core/")
-    # The browser source falls back to Chromium's en-US strings for every
-    # language whose pack is not shipped (OBS_CEF_LOCALES), so en-US must be.
-    if BROWSER_DLL in lower and BROWSER_FALLBACK_LOCALE.lower() not in lower:
-        out.append(f"{BROWSER_DLL} is in the zip but {BROWSER_FALLBACK_LOCALE} is not")
-    pdbs = [n for n in names if n.lower().endswith(".pdb")]
-    if pdbs:
-        out.append(
-            f"{len(pdbs)} PDBs in the zip (first: {pdbs[0]}); ship them in the symbols zip"
-        )
     for n in names:
         if not n.lower().endswith((".exe", ".dll")):
             continue
@@ -129,6 +119,29 @@ def problems(zf: zipfile.ZipFile, *, require_mcp: bool = False) -> list[str]:
                 out.append(
                     f"{n} imports {dep}, which the zip does not contain in a loader search directory"
                 )
+    return out
+
+
+def problems(zf: zipfile.ZipFile, *, require_mcp: bool = False) -> list[str]:
+    names = [n for n in zf.namelist() if not n.endswith("/")]
+    lower = {n.lower() for n in names}
+    out: list[str] = []
+    if EXPECTED_EXE not in names:
+        out.append(f"{EXPECTED_EXE} is not in the zip")
+    if require_mcp:
+        out.extend(_missing_mcp_entries(lower))
+    if not any(n.startswith("core/") and n.lower().endswith(".dll") for n in names):
+        out.append("no plugin DLLs under core/")
+    # The browser source falls back to Chromium's en-US strings for every
+    # language whose pack is not shipped (OBS_CEF_LOCALES), so en-US must be.
+    if BROWSER_DLL in lower and BROWSER_FALLBACK_LOCALE.lower() not in lower:
+        out.append(f"{BROWSER_DLL} is in the zip but {BROWSER_FALLBACK_LOCALE} is not")
+    pdbs = [n for n in names if n.lower().endswith(".pdb")]
+    if pdbs:
+        out.append(
+            f"{len(pdbs)} PDBs in the zip (first: {pdbs[0]}); ship them in the symbols zip"
+        )
+    out.extend(_missing_vc_runtime_imports(zf, names, lower))
     return out
 
 
