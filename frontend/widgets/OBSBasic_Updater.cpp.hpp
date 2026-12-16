@@ -19,8 +19,6 @@
 
 #include "frontend/build/frontend-widgets.pch.hpp"
 
-#define UPDATE_CHECK_INTERVAL (60 * 60 * 24 * 4) /* 4 days, for the built-in updater */
-
 struct QCef;
 struct QCefCookieManager;
 
@@ -165,9 +163,7 @@ void OBSBasic::TimedCheckForUpdates()
 	}
 
 	long long t = (long long)time(nullptr);
-	long long secs = t - lastUpdate;
-
-	if (secs > UPDATE_CHECK_INTERVAL) {
+	if (ShouldRunScheduledUpdateCheck(t, lastUpdate, lastVersion, LIBOBS_API_VER, kObsRustUpdateCheckIntervalSec)) {
 		CheckForUpdates(false);
 	}
 #endif
@@ -176,19 +172,28 @@ void OBSBasic::TimedCheckForUpdates()
 void OBSBasic::CheckForUpdates(bool manualUpdate)
 {
 	if (PlatformSupportsBuiltinUpdater()) {
-		ui->actionCheckForUpdates->setEnabled(false);
-		ui->actionRepair->setEnabled(false);
-
 		if (updateCheckThread && updateCheckThread->isRunning()) {
 			return;
 		}
-		updateCheckThread.reset(CreatePlatformUpdateThread(manualUpdate, false));
+		QThread *thread = CreatePlatformUpdateThread(manualUpdate, false);
+		if (!thread) {
+			return;
+		}
+		if (ui->actionCheckForUpdates) {
+			ui->actionCheckForUpdates->setEnabled(false);
+		}
+		if (ui->actionRepair) {
+			ui->actionRepair->setEnabled(false);
+		}
+		updateCheckThread.reset(thread);
 		updateCheckThread->start();
 		return;
 	}
 
 #if defined(ENABLE_SPARKLE_UPDATER)
-	ui->actionCheckForUpdates->setEnabled(false);
+	if (ui->actionCheckForUpdates) {
+		ui->actionCheckForUpdates->setEnabled(false);
+	}
 
 	if (updateCheckThread && updateCheckThread->isRunning()) {
 		return;
@@ -210,6 +215,20 @@ void OBSBasic::MacBranchesFetched(const QString &branch, bool manualUpdate)
 
 	if (!updater) {
 		updater = new OBSSparkle(QT_TO_UTF8(branch), ui->actionCheckForUpdates);
+		connect(updater, &OBSSparkle::updateAvailable, this,
+			[this](const QString &version, const QString &channel) {
+#ifdef OBS_RUST_VERSION
+				const QString current = QStringLiteral(OBS_RUST_VERSION);
+#else
+				const QString current = QString::fromStdString(App()->GetVersionString(false));
+#endif
+				NotifyUpdateAvailable(version, current, channel, QString(), QString(), QString(),
+						      false);
+			});
+		connect(updater, &OBSSparkle::noUpdateAvailable, this, &OBSBasic::ClearAvailableUpdate);
+		if (ShouldTriggerSparkleCheckAfterInit(manualUpdate)) {
+			updater->checkForUpdates(true);
+		}
 		return;
 	}
 
@@ -221,5 +240,69 @@ void OBSBasic::MacBranchesFetched(const QString &branch, bool manualUpdate)
 #endif
 }
 
-/* File-local macros (BUILD.md): out of the next file in the unity group. */
-#undef UPDATE_CHECK_INTERVAL
+void OBSBasic::NotifyUpdateAvailable(const QString &version, const QString &currentVersion, const QString &channel,
+				     const QString &tag, const QString &releaseUrl, const QString &notesHtml,
+				     bool downloadOnly)
+{
+	if (isClosing()) {
+		return;
+	}
+	hasPendingUpdate = true;
+	pendingUpdate.version = version;
+	pendingUpdate.currentVersion = currentVersion;
+	pendingUpdate.channel = channel;
+	pendingUpdate.tag = tag;
+	pendingUpdate.releaseUrl = releaseUrl;
+	pendingUpdate.notesHtml = notesHtml;
+	pendingUpdate.downloadOnly = downloadOnly;
+
+	if (ui && ui->statusbar) {
+		ui->statusbar->ShowUpdateBadge(version, currentVersion, channel);
+	}
+}
+
+void OBSBasic::ClearAvailableUpdate()
+{
+	hasPendingUpdate = false;
+	pendingUpdate = {};
+	if (ui && ui->statusbar) {
+		ui->statusbar->HideUpdateBadge();
+	}
+}
+
+void OBSBasic::ShowPendingUpdateDialog()
+{
+	if (isClosing() || !hasPendingUpdate) {
+		return;
+	}
+
+	if (!pendingUpdate.downloadOnly) {
+		CheckForUpdates(true);
+		return;
+	}
+
+	OBSUpdate updateDlg(this, true, pendingUpdate.notesHtml, QTStr("Updater.DownloadUpdate"), true);
+	const int result = updateDlg.exec();
+
+	if (result == OBSUpdate::Yes) {
+		if (!pendingUpdate.releaseUrl.isEmpty()) {
+			QDesktopServices::openUrl(QUrl(pendingUpdate.releaseUrl));
+		}
+	} else if (result == OBSUpdate::No) {
+		config_set_int(App()->GetAppConfig(), "General", "LastUpdateCheck",
+			       static_cast<long long>(time(nullptr)));
+	} else if (result == OBSUpdate::Skip) {
+		config_set_string(App()->GetAppConfig(), "General", "SkipUpdateVersion",
+				  QT_TO_UTF8(pendingUpdate.version));
+		ClearAvailableUpdate();
+	}
+}
+
+void OBSBasic::OnUpdateBadgeClicked()
+{
+	if (hasPendingUpdate && pendingUpdate.downloadOnly) {
+		ShowPendingUpdateDialog();
+		return;
+	}
+	CheckForUpdates(true);
+}

@@ -38,7 +38,6 @@ UPDATER_SOURCES = (
 # Every file that names an update feed or download URL (#1759, #6911).
 FEED_SOURCES = UPDATER_SOURCES + (
     "frontend/utility/obs-rust-update.hpp",
-    "frontend/utility/ObsRustUpdateManifest.hpp",
     "ci/update_feed.py",
 )
 OBS_RUST = "https://github.com/obs-rust/obs-studio/"
@@ -97,8 +96,9 @@ class NoUpstreamUpdaterTests(unittest.TestCase):
                     self.assertTrue(url.startswith(OBS_RUST) or url == OBS_RUST.rstrip("/"),
                                     f"{rel}: {url} is not an obs-rust URL")
         self.assertIn(NIGHTLY_PREFIX, text("frontend/utility/obs-rust-update.hpp"))
-        # The Sparkle delegate takes its URLs from obs-rust-update.hpp only.
+        # The Sparkle delegate and manifest parser take their URLs from obs-rust-update.hpp only.
         self.assertEqual(URL_RE.findall(text("frontend/utility/OBSUpdateDelegate.mm.hpp")), [])
+        self.assertEqual(URL_RE.findall(text("frontend/utility/ObsRustUpdateManifest.hpp")), [])
 
     def test_mac_unknown_branch_falls_back_silently(self) -> None:
         # A pre-release first start sets UpdateBranch=beta (upstream's

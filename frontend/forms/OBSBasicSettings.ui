@@ -319,6 +319,13 @@
                      </property>
                     </widget>
                    </item>
+                   <item row="2" column="1">
+                    <widget class="QPushButton" name="checkForUpdatesButton">
+                     <property name="text">
+                      <string>Basic.MainMenu.Help.CheckForUpdates</string>
+                     </property>
+                    </widget>
+                   </item>
                    <item row="1" column="0">
                     <spacer name="horizontalSpacer_29">
                      <property name="orientation">
@@ -8922,6 +8929,7 @@
   <tabstop>hideOBSFromCapture</tabstop>
   <tabstop>updateChannelBox</tabstop>
   <tabstop>enableAutoUpdates</tabstop>
+  <tabstop>checkForUpdatesButton</tabstop>
   <tabstop>warnBeforeStreamStart</tabstop>
   <tabstop>warnBeforeStreamStop</tabstop>
   <tabstop>warnBeforeRecordStop</tabstop>

@@ -605,11 +605,21 @@ OBSBasicSettings::OBSBasicSettings(QWidget *parent)
 	ui->updateChannelLabel = nullptr;
 	ui->updateChannelBox = nullptr;
 	ui->enableAutoUpdates = nullptr;
+	ui->checkForUpdatesButton = nullptr;
 #else
 	// Hide update section if disabled
 	if (App()->IsUpdaterDisabled()) {
 		ui->updateSettingsGroupBox->hide();
 	}
+	connect(ui->checkForUpdatesButton, &QPushButton::clicked, this, [this]() {
+		if (ui->updateChannelBox && WidgetChanged(ui->updateChannelBox)) {
+			int branchIdx = ui->updateChannelBox->currentIndex();
+			QString branchName = ui->updateChannelBox->itemData(branchIdx).toString();
+			config_set_string(App()->GetAppConfig(), "General", "UpdateBranch", QT_TO_UTF8(branchName));
+			config_save_safe(App()->GetAppConfig(), "tmp", nullptr);
+		}
+		main->CheckForUpdates(true);
+	});
 #endif
 
 	// Remove the Advanced Audio section if monitoring is not supported, as the monitoring device selection is the only item in the group box.

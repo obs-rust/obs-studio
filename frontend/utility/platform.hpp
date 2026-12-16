@@ -32,7 +32,7 @@ class QWidget;
 
 /* Features the shared frontend code compiles in. Defined here once so the
  * shared files do not test platform macros themselves (#847). */
-#if defined(_WIN32) || defined(ENABLE_SPARKLE_UPDATER)
+#if defined(_WIN32) || defined(ENABLE_SPARKLE_UPDATER) || defined(__linux__)
 #define OBS_PLATFORM_HAS_UPDATE_BRANCHES 1
 #endif
 
@@ -169,16 +169,18 @@ void ShowPlatformPermissionsDialog(QWidget *parent);
 /* True where an always-on-top toggle recreates every window. */
 bool PlatformRecreatesWindowsOnTopToggle();
 
-/* Updates (#873). */
+/* Updates (#873, #6911). */
 class QThread;
-/* True where OBS updates itself (the Windows updater), not through Sparkle
- * or a package manager. */
+/* True where OBS runs a built-in update checker thread (Windows or Linux),
+ * not through Sparkle. */
 bool PlatformSupportsBuiltinUpdater();
 /* The built-in updater's check (or repair) thread; nullptr where there is
  * none. */
 QThread *CreatePlatformUpdateThread(bool manualUpdate, bool repair);
 /* Whether a What's New item that lists its platforms applies to this host. */
 bool IsWhatsNewItemForPlatform(bool onWindows, bool onMacos, bool onLinux);
+/* Whether the host OS requests reduced UI animations (#6911). */
+bool PlatformPrefersReducedMotion();
 
 /* Settings and hotkey editor platform policy (#869). */
 bool PlatformNeedsNonNativeColorDialog();

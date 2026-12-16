@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QDialog>
+#include <QString>
 
 #include "ui_OBSUpdate.h"
 
@@ -14,7 +15,8 @@ class OBSUpdate : public QDialog {
 public:
 	enum ReturnVal { No, Yes, Skip };
 
-	OBSUpdate(QWidget *parent, bool manualUpdate, const QString &text);
+	OBSUpdate(QWidget *parent, bool manualUpdate, const QString &text, const QString &primaryButtonText = QString(),
+		  bool allowSkip = true);
 
 public slots:
 	void on_yes_clicked();

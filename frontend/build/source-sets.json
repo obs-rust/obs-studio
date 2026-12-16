@@ -144,14 +144,19 @@
     "build/frontend.plugin-manager-linux+.hpp.cpp",
     "LoaderPaths_Linux.hpp"
   ],
-  "LINUX_WHATSNEW": [
+  "LINUX_UPDATE": [
     "build/frontend.whatsnew+.hpp.cpp",
     "utility/WhatsNewBrowserInitThread.hpp",
     "utility/WhatsNewInfoThread.hpp",
     "build/frontend.crypto-mbedtls+.hpp.cpp",
     "utility/crypto-helpers.hpp",
+    "utility/models/branches.hpp",
     "utility/models/whatsnew.hpp",
-    "utility/update-helpers.hpp"
+    "utility/obs-rust-update.hpp",
+    "utility/ObsRustUpdateManifest.hpp",
+    "utility/update-helpers.hpp",
+    "build/frontend.linux-updatethread+.hpp.cpp",
+    "utility/LinuxUpdateThread.hpp"
   ],
   "LINUX": [
     "build/frontend.utility-config-dir-private-host-posix+.h.c",
@@ -179,12 +184,11 @@
     "build/frontend.utility-config-dir-private-host-windows+.h.c",
     "build/frontend.windows+.hpp.cpp",
     "build/frontend.windows-obs-main+.hpp.cpp",
-    "dialogs/OBSUpdate.hpp",
-    "forms/OBSUpdate.ui",
     "obs.rc",
     "build/frontend.windows-autoupdatethread+.hpp.cpp",
     "utility/AutoUpdateThread.hpp",
     "utility/obs-rust-update.hpp",
+    "utility/ObsRustUpdateManifest.hpp",
     "build/frontend.windows-nativeeventfilter+.hpp.cpp",
     "build/frontend.whatsnew+.hpp.cpp",
     "utility/WhatsNewBrowserInitThread.hpp",
@@ -285,6 +289,8 @@
     "dialogs/OBSMissingFiles.hpp",
     "build/frontend.dialogs-2+.hpp.cpp",
     "dialogs/OBSRemux.hpp",
+    "build/frontend.dialogs-obsupdate+.hpp.cpp",
+    "dialogs/OBSUpdate.hpp",
     "dialogs/OBSWhatsNew.hpp"
   ],
   "UI_DOCKS": [
@@ -325,6 +331,7 @@
     "forms/OBSImporter.ui",
     "forms/OBSMissingFiles.ui",
     "forms/OBSRemux.ui",
+    "forms/OBSUpdate.ui",
     "forms/StatusBarWidget.ui",
     "forms/PluginManagerWindow.ui",
     "forms/obs.qrc",

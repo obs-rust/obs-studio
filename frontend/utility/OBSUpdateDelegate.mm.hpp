@@ -55,6 +55,30 @@
 	return [NSString stringWithUTF8String:url.c_str()];
 }
 
+- (void)updater:(SPUUpdater *)updater didFindValidUpdate:(SUAppcastItem *)item
+{
+	(void)updater;
+	if (!self.sparkleOwner || item == nil) {
+		return;
+	}
+	NSString *ver = item.displayVersionString;
+	if (ver == nil || ver.length == 0) {
+		ver = item.versionString;
+	}
+	const char *verUtf8 = ver ? ver.UTF8String : "";
+	const char *branchUtf8 = self.branch ? self.branch.UTF8String : OBS_RUST_STABLE_BRANCH;
+	self.sparkleOwner->notifyUpdateAvailable(QString::fromUtf8(verUtf8), QString::fromUtf8(branchUtf8));
+}
+
+- (void)updaterDidNotFindUpdate:(SPUUpdater *)updater
+{
+	(void)updater;
+	if (!self.sparkleOwner) {
+		return;
+	}
+	self.sparkleOwner->notifyNoUpdateAvailable();
+}
+
 - (void)dealloc
 {
 	@autoreleasepool {

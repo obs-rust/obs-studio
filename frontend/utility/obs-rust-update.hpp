@@ -140,9 +140,12 @@ inline bool ObsRustUpdateBranchIsKnown(const std::string &branch)
 	return branch == OBS_RUST_STABLE_BRANCH || branch == OBS_RUST_NIGHTLY_BRANCH;
 }
 
-inline std::string NormalizeObsRustBranch(const char *)
+inline std::string NormalizeObsRustBranch(const char *configBranch)
 {
-	return {};
+	if (configBranch && ObsRustUpdateBranchIsKnown(configBranch)) {
+		return configBranch;
+	}
+	return OBS_RUST_STABLE_BRANCH;
 }
 
 /* The feed URL for branch, given the stable (certified) feed URL of a file:
@@ -157,9 +160,19 @@ inline std::string ObsRustFeedUrl(const std::string &stableUrl, const std::strin
 	return OBS_RUST_NIGHTLY_FEED_URL + stableUrl.substr(stablePrefix.size());
 }
 
-inline std::string ObsRustReleasePageUrl(const std::string &)
+/* Verified GitHub release page URL for an obs-studio-rust-v<semver> tag.
+ * Returns an empty string if the tag is malformed or carries path/query chars. */
+inline std::string ObsRustReleasePageUrl(const std::string &tag)
 {
-	return {};
+	static const std::string tagPrefix = "obs-studio-rust-v";
+	if (tag.compare(0, tagPrefix.size(), tagPrefix) != 0) {
+		return {};
+	}
+	const std::string version = tag.substr(tagPrefix.size());
+	if (!ObsRustVersionIsValid(version)) {
+		return {};
+	}
+	return std::string(OBS_RUST_RELEASES_TAG_URL) + tag;
 }
 
 enum class ObsRustUpdateDecision {
@@ -168,18 +181,35 @@ enum class ObsRustUpdateDecision {
 	UpdateAvailable,
 };
 
-inline ObsRustUpdateDecision DecideObsRustUpdate(const std::string &, const std::string &, const std::string &, bool)
+inline ObsRustUpdateDecision DecideObsRustUpdate(const std::string &currentVersion, const std::string &remoteVersion,
+						 const std::string &skipVersion, bool manualCheck)
 {
-	return ObsRustUpdateDecision::UpToDate;
+	if (!ObsRustVersionIsValid(currentVersion) || !ObsRustVersionIsValid(remoteVersion)) {
+		return ObsRustUpdateDecision::UpToDate;
+	}
+	if (CompareObsRustVersions(remoteVersion, currentVersion) <= 0) {
+		return ObsRustUpdateDecision::UpToDate;
+	}
+	if (!manualCheck && !skipVersion.empty() && remoteVersion == skipVersion) {
+		return ObsRustUpdateDecision::Skipped;
+	}
+	return ObsRustUpdateDecision::UpdateAvailable;
 }
 
-inline bool ShouldRunScheduledUpdateCheck(long long, long long, uint32_t, uint32_t,
-					  long long = kObsRustUpdateCheckIntervalSec)
+inline bool ShouldRunScheduledUpdateCheck(long long nowSec, long long lastCheckSec, uint32_t lastVersion,
+					  uint32_t currentApiVer,
+					  long long intervalSec = kObsRustUpdateCheckIntervalSec)
 {
-	return false;
+	if (lastVersion < currentApiVer) {
+		return true;
+	}
+	if (lastCheckSec <= 0 || nowSec < lastCheckSec) {
+		return true;
+	}
+	return (nowSec - lastCheckSec) >= intervalSec;
 }
 
-inline bool ShouldTriggerSparkleCheckAfterInit(bool)
+inline bool ShouldTriggerSparkleCheckAfterInit(bool manualUpdate)
 {
-	return false;
+	return manualUpdate;
 }

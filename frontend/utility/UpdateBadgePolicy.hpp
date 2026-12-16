@@ -24,24 +24,31 @@ inline constexpr uint32_t kColorBaseRgb = 0xe8631a;
 inline constexpr uint32_t kColorMidRgb = 0xff8a3d;
 inline constexpr uint32_t kColorHighlightRgb = 0xffa05c;
 
-inline bool ShouldBeVisible(const State &)
+inline bool ShouldBeVisible(const State &state)
 {
-	return false;
+	return state.updateAvailable;
 }
 
-inline bool ShouldAnimate(const State &)
+inline bool ShouldAnimate(const State &state)
 {
-	return false;
+	return state.updateAvailable && state.widgetShown && !state.windowMinimized && !state.reducedMotion;
 }
 
-inline int AnimationIntervalMs(const State &)
+inline int AnimationIntervalMs(const State &state)
 {
-	return -1;
+	return ShouldAnimate(state) ? kAnimationIntervalMs : 0;
 }
 
 inline float AdvancePhase(float phase)
 {
-	return phase;
+	float next = phase + kPhaseStep;
+	if (next >= 1.0f || next < 0.0f) {
+		next = next - static_cast<float>(static_cast<int>(next));
+		if (next < 0.0f) {
+			next += 1.0f;
+		}
+	}
+	return next;
 }
 
 } // namespace UpdateBadgePolicy

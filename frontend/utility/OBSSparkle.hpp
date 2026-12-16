@@ -1,6 +1,7 @@
 #pragma once
 
-#import <QObject>
+#include <QObject>
+#include <QString>
 
 class QAction;
 #ifdef __OBJC__
@@ -14,6 +15,13 @@ public:
 	OBSSparkle(const char *branch, QAction *checkForUpdatesAction);
 	void setBranch(const char *branch);
 	void checkForUpdates(bool manualCheck);
+
+	void notifyUpdateAvailable(const QString &version, const QString &channel);
+	void notifyNoUpdateAvailable();
+
+signals:
+	void updateAvailable(const QString &version, const QString &channel);
+	void noUpdateAvailable();
 
 private:
 #ifdef __OBJC__

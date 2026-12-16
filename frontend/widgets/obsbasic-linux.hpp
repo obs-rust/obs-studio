@@ -15,8 +15,9 @@
     along with this program.  If not, see <http://www.gnu.org/licenses/>.
 ******************************************************************************/
 
-/* Main window features on Linux (#871): Ctrl+Q quits. No include guard:
- * this file defines nothing elsewhere. */
+/* Main window features on Linux (#871, #6911): Ctrl+Q quits and the built-in
+ * update checker is enabled. No include guard: this file defines nothing elsewhere. */
 #ifdef __linux__
 #define OBS_BASIC_QUIT_SHORTCUT 1
+#define OBS_BASIC_UPDATER 1
 #endif

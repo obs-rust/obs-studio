@@ -908,17 +908,35 @@ bool PlatformRecreatesWindowsOnTopToggle()
 
 bool PlatformSupportsBuiltinUpdater()
 {
+#ifdef __linux__
+	return true;
+#else
 	return false;
+#endif
 }
 
-QThread *CreatePlatformUpdateThread(bool, bool)
+QThread *CreatePlatformUpdateThread(bool manualUpdate, bool repair)
 {
+#ifdef __linux__
+	if (repair) {
+		return nullptr;
+	}
+	return new LinuxUpdateThread(manualUpdate);
+#else
+	UNUSED_PARAMETER(manualUpdate);
+	UNUSED_PARAMETER(repair);
 	return nullptr;
+#endif
 }
 
 bool IsWhatsNewItemForPlatform(bool, bool, bool onLinux)
 {
 	return onLinux;
+}
+
+bool PlatformPrefersReducedMotion()
+{
+	return !QApplication::isEffectEnabled(Qt::UI_General);
 }
 
 #undef OBS_NVENC_TEST_NAME

@@ -10,5 +10,6 @@
 #pragma clang diagnostic ignored "-Wnullability-completeness"
 
 /* utility/OBSUpdateDelegate.mm */
+#import "frontend/utility/OBSSparkle.hpp"
 #import "frontend/utility/OBSUpdateDelegate.h"
 #include "frontend/utility/obs-rust-update.hpp"

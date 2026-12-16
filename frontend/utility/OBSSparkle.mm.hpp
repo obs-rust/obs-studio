@@ -5,6 +5,7 @@ OBSSparkle::OBSSparkle(const char *branch, QAction *checkForUpdatesAction)
 	@autoreleasepool {
 		updaterDelegate = [[OBSUpdateDelegate alloc] init];
 		updaterDelegate.branch = [NSString stringWithUTF8String:branch];
+		updaterDelegate.sparkleOwner = this;
 
 		if (os_get_emulation_status()) {
 			updaterDelegate.feedUrl =
@@ -35,4 +36,15 @@ void OBSSparkle::checkForUpdates(bool manualCheck)
 			[updaterDelegate.updaterController.updater checkForUpdatesInBackground];
 		}
 	}
+}
+
+void OBSSparkle::notifyUpdateAvailable(const QString &version, const QString &channel)
+{
+	QMetaObject::invokeMethod(
+		this, [this, version, channel]() { emit updateAvailable(version, channel); }, Qt::QueuedConnection);
+}
+
+void OBSSparkle::notifyNoUpdateAvailable()
+{
+	QMetaObject::invokeMethod(this, [this]() { emit noUpdateAvailable(); }, Qt::QueuedConnection);
 }

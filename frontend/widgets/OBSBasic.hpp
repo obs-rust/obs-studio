@@ -715,6 +715,12 @@ private slots:
 
 public slots:
 	void updateCheckFinished();
+	void NotifyUpdateAvailable(const QString &version, const QString &currentVersion, const QString &channel,
+				   const QString &tag, const QString &releaseUrl, const QString &notesHtml,
+				   bool downloadOnly);
+	void ClearAvailableUpdate();
+	void ShowPendingUpdateDialog();
+	void OnUpdateBadgeClicked();
 	void on_actionAdvAudioProperties_triggered();
 
 public:
@@ -1704,9 +1710,21 @@ public:
 	 * -------------------------------------
 	 */
 private:
+	struct PendingUpdateInfo {
+		QString version;
+		QString currentVersion;
+		QString channel;
+		QString tag;
+		QString releaseUrl;
+		QString notesHtml;
+		bool downloadOnly = false;
+	};
+
 	QScopedPointer<QThread> whatsNewInitThread;
 	QScopedPointer<QThread> updateCheckThread;
 	QScopedPointer<QThread> introCheckThread;
+	bool hasPendingUpdate = false;
+	PendingUpdateInfo pendingUpdate;
 
 	void TimedCheckForUpdates();
 	void CheckForUpdates(bool manualUpdate);
