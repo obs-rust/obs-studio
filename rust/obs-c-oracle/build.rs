@@ -558,6 +558,16 @@ fn main() {
         // builds keep the check (obs-rust/obs-studio#2648).
         oracle.flag("-Wno-float-conversion");
         flags.push("-Wno-float-conversion");
+        // audio-monitoring/win32/wasapi-output-monitor.c.h is shipped MSVC C:
+        // it defines its GUIDs as `extern const GUID x = {...}`, which GCC
+        // warns about by default with no -W flag to name, and it spells the
+        // logging context with __FUNCTION__, a GNU extension -Wpedantic
+        // rejects. The shipped build compiles the file with MSVC only; this
+        // cross build exists to prove the C compiles and links for the ABI,
+        // so keep the warnings and drop only their promotion to errors
+        // (obs-rust/obs-studio#6800).
+        oracle.flag("-Wno-error");
+        flags.push("-Wno-error");
         for (from, to) in GNU_ORACLE_RENAMES {
             oracle.define(from, Some(*to));
             owned_flags.push(format!("-D{from}={to}"));

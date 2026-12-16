@@ -11,17 +11,6 @@
 
 #include <propsys.h>
 
-/* audio-monitoring/win32/wasapi-output.c */
-#include "audio-monitoring/monitor-delay.h"
-#include "audio-monitoring/monitor-speaker-layout.h"
-#include "audio-monitoring/monitor-video-sync.h"
-#include "obs-host/monitoring-mix.h"
-#include "media-io/audio-resampler.h"
-#include "util/deque.h"
-#include "util/platform.h"
-#include "util/darray.h"
-#include "util/util_uint64.h"
-
 /* obs-core-modules-loader-win.c */
 #include "obs-core-modules.h"
 

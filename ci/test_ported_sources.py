@@ -171,6 +171,11 @@ class PortedSourceTest(unittest.TestCase):
         self.assertIn("audio-monitoring/monitor-video-sync.c.h.o", PORTED.ported_objects(ROOT, "windows"))
         self.assertNotIn("audio-monitoring/monitor-video-sync.c.h.o", objects)
         self.assertNotIn("audio-monitoring/monitor-video-sync.c.h.o", PORTED.ported_objects(ROOT, "macos"))
+        self.assertIn("audio-monitoring/win32/wasapi-output-monitor.c.h.o",
+                      PORTED.ported_objects(ROOT, "windows"))
+        self.assertNotIn("audio-monitoring/win32/wasapi-output-monitor.c.h.o", objects)
+        self.assertNotIn("audio-monitoring/win32/wasapi-output-monitor.c.h.o",
+                         PORTED.ported_objects(ROOT, "macos"))
         self.assertIn("util/windows/window-match.c.h.o", PORTED.ported_objects(ROOT, "windows"))
         self.assertNotIn("util/windows/window-match.c.h.o", objects)
         self.assertNotIn("util/windows/window-match.c.h.o", PORTED.ported_objects(ROOT, "macos"))

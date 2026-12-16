@@ -284,6 +284,8 @@ pub mod video_scaler_plan;
 pub mod video_stop_requested;
 pub mod video_unmap_last_surface;
 pub mod view;
+#[cfg(windows)]
+pub mod wasapi_output;
 pub mod win_crash_handler;
 pub mod win_crash_report;
 pub mod win_symbol_paths;

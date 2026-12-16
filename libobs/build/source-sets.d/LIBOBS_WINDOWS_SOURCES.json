@@ -1,6 +1,7 @@
 [
   "audio-monitoring/monitor-delay.h",
   "audio-monitoring/win32/wasapi-output.h",
+  "audio-monitoring/win32/wasapi-output-monitor.h",
   "graphics/graphics-ffmpeg-host-pq.h",
   "graphics/graphics-ffmpeg-host-wic-checks.h",
   "obs-win-crash-report.h",
@@ -16,6 +17,8 @@
   "util/windows/window-helpers.h",
   "util/windows/window-match.h",
   "build/libobs.windows+.h.c",
+  "build/libobs.rust-wasapi-output+.h.c",
+  "build/libobs.rust-wasapi-probe+.h.c",
   "build/libobs.windows-crash-handler+.h.c",
   "build/libobs.rust-window-helpers-windows+.h.c",
   "build/libobs.graphics-ffmpeg-host-windows+.h.c",

@@ -1,0 +1,9 @@
+# audio-monitoring/win32/wasapi-output-probe.c.h (#6800, unit B): the
+# IAudioClient3 low-latency probe is the safe core in
+# rust/obs-audio-monitoring/src/wasapi_probe.rs, reached through
+# src/ffi/wasapi_probe.rs. wasapi_monitor_initialize_stream() is declared in
+# wasapi-output-adapter.h without EXPORT and calls the Rust entry inside
+# libobs, so the shim stays hidden the same way. The rest of the module is the
+# C side of the boundary: functions of that file the Rust half calls, which no
+# other translation unit names.
+wasapi_probe_initialize_stream

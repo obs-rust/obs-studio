@@ -21,6 +21,12 @@
 //! [`null_monitoring`] that of `audio-monitoring/null/null-audio-monitoring.c.h`
 //! (the backend Linux and FreeBSD select without PulseAudio). Their C ABI
 //! shims live in [`ffi`].
+//!
+//! [`wasapi_monitor`] is the lifecycle half of the Windows WASAPI monitor,
+//! `audio-monitoring/win32/wasapi-output.c.h` (#6800), and [`wasapi_probe`] the
+//! `IAudioClient3` low-latency probe that half runs,
+//! `audio-monitoring/win32/wasapi-output-probe.c.h`; the playback path stays in
+//! C.
 
 #![deny(unsafe_code)]
 
@@ -43,7 +49,9 @@ pub mod speaker_layout;
 pub mod spsc_fifo;
 #[allow(unsafe_code)]
 pub mod triple_buffer;
+pub mod wasapi_monitor;
 pub mod wasapi_period;
+pub mod wasapi_probe;
 
 #[allow(unsafe_code)]
 pub mod ffi;

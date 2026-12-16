@@ -10,3 +10,7 @@ pub mod pulse_format;
 pub mod pulse_monitor;
 pub mod pulse_stream_flags;
 pub mod speaker_layout;
+#[cfg(windows)]
+pub mod wasapi_monitor;
+#[cfg(windows)]
+pub mod wasapi_probe;
