@@ -354,6 +354,8 @@ mod weak_object_refs;
 mod weak_object_refs_parity;
 mod win_crash_handler;
 mod win_crash_handler_alloc;
+mod win_crash_handler_body;
+mod win_crash_handler_body_parity;
 mod win_crash_handler_decisions;
 mod win_crash_handler_decisions_parity;
 mod win_crash_handler_parity;

@@ -49,6 +49,11 @@
     clippy::unimplemented,
     clippy::unreachable
 )]
+// RED: the bodies of the body-port API below are `todo!()` until the GREEN
+// commit fills them in. Remove with the bodies.
+#![allow(clippy::todo)]
+
+use core::ffi::CStr;
 
 use crate::win_crash_report as report;
 
@@ -400,4 +405,205 @@ pub fn mask_frame(frame: MaskFrame) -> MaskFrame {
             report::mask_param(param3),
         ],
     }
+}
+
+/// One DbgHelp export `get_dbghelp_imports()` loads from dbghelp.dll, in
+/// the C's order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DbgHelpSymbol {
+    SymInitialize,
+    SymCleanup,
+    SymSetOptions,
+    SymFunctionTableAccess64,
+    SymGetModuleBase64,
+    SymFromAddrW,
+    SymGetModuleInfo64,
+    SymRefreshModuleList,
+    StackWalk64,
+    EnumerateLoadedModulesW64,
+    MiniDumpWriteDump,
+}
+
+impl DbgHelpSymbol {
+    /// Every symbol, in the C's load order.
+    pub const ALL: [Self; 11] = [
+        Self::SymInitialize,
+        Self::SymCleanup,
+        Self::SymSetOptions,
+        Self::SymFunctionTableAccess64,
+        Self::SymGetModuleBase64,
+        Self::SymFromAddrW,
+        Self::SymGetModuleInfo64,
+        Self::SymRefreshModuleList,
+        Self::StackWalk64,
+        Self::EnumerateLoadedModulesW64,
+        Self::MiniDumpWriteDump,
+    ];
+
+    /// The C's symbol index, 0 through 10.
+    pub fn index(self) -> usize {
+        todo!()
+    }
+
+    /// The export's name as the C passes it to `GetProcAddress()`.
+    pub fn name(self) -> &'static CStr {
+        todo!()
+    }
+}
+
+/// What `host_symbol_name()` resolved: the symbol's offset, flags and the
+/// length of the name it wrote into the caller's buffer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Symbol {
+    pub offset: u64,
+    pub flags: u32,
+    pub name_len: usize,
+}
+
+/// One entry of a toolhelp thread snapshot.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ThreadEntry {
+    pub thread_id: u32,
+    pub owner_process_id: u32,
+}
+
+/// The filter's re-entry flag: set once the filter starts handling an
+/// exception, and never reset (the C's `inside_handler`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Gate {
+    inside: bool,
+}
+
+impl Gate {
+    /// A filter that has not run yet.
+    pub const fn new() -> Self {
+        Self { inside: false }
+    }
+
+    /// Whether the filter lets this exception on untouched: a debugger is
+    /// present, or the filter is already running.
+    pub fn pass_on(&self, _debugger: bool) -> bool {
+        todo!()
+    }
+
+    /// Marks the filter as running.
+    pub fn enter(&mut self) {
+        todo!()
+    }
+
+    /// Whether the filter has started handling an exception.
+    pub fn is_inside(&self) -> bool {
+        self.inside
+    }
+}
+
+/// Whether `initialize_crash_handler()` has installed the filter (the C's
+/// `initialized`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct InitGate {
+    initialized: bool,
+}
+
+impl InitGate {
+    /// A handler that has not installed its filter yet.
+    pub const fn new() -> Self {
+        Self { initialized: false }
+    }
+
+    /// Whether the filter still has to be installed.
+    pub fn should_install(&self) -> bool {
+        !self.initialized
+    }
+
+    /// Marks the filter as installed.
+    pub fn mark_installed(&mut self) {
+        todo!()
+    }
+}
+
+/// The exception the filter returned `EXCEPTION_CONTINUE_SEARCH` for; the
+/// value `ExceptionFilter()` returns is a LONG.
+pub const EXCEPTION_CONTINUE_SEARCH: i32 = 0;
+
+/// The Windows calls and buffers `obs-win-crash-handler.c.h` keeps at each
+/// step of the filter. Each method is the call the C makes there; `Host` is
+/// implemented by the FFI adapter on Windows and by a fake in tests.
+pub trait Host {
+    type Snapshot: Copy;
+    type Thread: Copy;
+    type Trace: Copy;
+    type Exception: Copy;
+
+    fn load_dbghelp(&mut self) -> bool;
+    fn load_dbghelp_symbol(&mut self, symbol: DbgHelpSymbol) -> bool;
+    fn begin_exception(&mut self, exception: Self::Exception);
+    fn get_system_time(&mut self);
+    fn exception_code(&mut self) -> u32;
+    fn sym_set_options(&mut self);
+    fn sym_initialize_called(&mut self) -> bool;
+    fn sym_initialize(&mut self, invade: bool);
+    fn sym_refresh_module_list(&mut self);
+    fn alloc_sym_info(&mut self);
+    fn has_sym_info(&mut self) -> bool;
+    fn win_version(&mut self) -> WinVersion;
+    fn open_processor_key(&mut self) -> bool;
+    fn read_processor_name(&mut self, out: &mut [u8]) -> Option<usize>;
+    fn close_processor_key(&mut self);
+    fn main_trace(&self) -> Self::Trace;
+    fn local_trace(&mut self) -> Self::Trace;
+    fn instruction_ptr(&self, trace: Self::Trace) -> u64;
+    fn init_instruction_data(&mut self, trace: Self::Trace);
+    fn frame_pc(&self, trace: Self::Trace) -> u64;
+    fn frame_values(&self, trace: Self::Trace) -> MaskFrame;
+    fn set_frame_values(&mut self, trace: Self::Trace, frame: MaskFrame);
+    fn stack_walk(&mut self, thread: Self::Thread, trace: Self::Trace) -> bool;
+    fn module_name_for_address(&mut self, address: u64, out: &mut [u8]) -> usize;
+    fn lowercase_name(&mut self, name: &mut [u8]);
+    fn symbol_name(&mut self, address: u64, out: &mut [u8]) -> Option<Symbol>;
+    fn enumerate_modules<F>(&mut self, visit: F)
+    where
+        F: FnMut(&mut Self, &[u8], u64, u32) -> bool;
+    fn append_report(&mut self, text: &[u8]);
+    fn append_module_list(&mut self, text: &[u8]);
+    fn append_module_list_to_report(&mut self);
+    fn bcrash(&mut self);
+    fn current_thread_id(&self) -> u32;
+    fn current_process_id(&self) -> u32;
+    fn create_thread_snapshot(&mut self) -> Option<Self::Snapshot>;
+    fn snapshot_first(&mut self, snapshot: Self::Snapshot) -> Option<ThreadEntry>;
+    fn snapshot_next(&mut self, snapshot: Self::Snapshot) -> Option<ThreadEntry>;
+    fn close_snapshot(&mut self, snapshot: Self::Snapshot);
+    fn open_thread(&mut self, thread_id: u32) -> Option<Self::Thread>;
+    fn close_thread(&mut self, thread: Self::Thread);
+    fn read_thread_context(&mut self, thread: Self::Thread, trace: Self::Trace);
+    fn thread_name(&mut self, thread: Self::Thread, out: &mut Vec<u8>) -> bool;
+    fn release_thread_name(&mut self);
+    fn date_time(&mut self, out: &mut [u8]) -> usize;
+    fn is_64_bit(&mut self) -> bool;
+    fn obs_version(&self) -> &'static [u8];
+    fn release_id(&self) -> &'static [u8];
+    fn windows_is_64_bit(&mut self) -> bool;
+    fn is_debugger_present(&mut self) -> bool;
+    fn install_filter(&mut self);
+}
+
+/// `handle_exception()`: everything the filter does once it has let this
+/// exception in, up to appending the module list.
+pub fn handle_exception<H: Host>(_host: &mut H, _exception: H::Exception) {
+    todo!()
+}
+
+/// `exception_handler()`: whether a debugger is present or the filter is
+/// already running, then the report and `bcrash()`.
+pub fn exception_handler<H: Host>(
+    _host: &mut H,
+    _exception: H::Exception,
+    _gate: &mut Gate,
+) -> i32 {
+    todo!()
+}
+
+/// `initialize_crash_handler()`: install the filter once.
+pub fn initialize_crash_handler<H: Host>(_host: &mut H, _init: &mut InitGate) {
+    todo!()
 }
