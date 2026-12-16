@@ -39,6 +39,7 @@
 #include "plugins/win-dshow/encode-dstr.hpp"
 #include "plugins/win-dshow/dshow-rotation.h"
 #include "plugins/win-dshow/dshow-audio-rate.h"
+#include "plugins/win-dshow/dshow-dialogs.h"
 
 #include <algorithm>
 #include <limits>

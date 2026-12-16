@@ -51,13 +51,28 @@ struct dshow_dialog_close_ops {
 	void *ctx;
 };
 
+static inline bool dshow_close_dialog_visit(void *window, const void *cb_ctx)
+{
+	const struct dshow_dialog_close_ops *ops = (const struct dshow_dialog_close_ops *)cb_ctx;
+	if (ops->is_visible(window, ops->ctx)) {
+		ops->post_close(window, ops->ctx);
+	}
+	return true;
+}
+
 static inline bool dshow_close_thread_dialogs_with(void *thread, const struct dshow_dialog_close_ops *ops)
 {
-	/* Pre-fix stub: DShowInput::~DShowInput() waits on the thread without
-	 * closing open configuration dialogs first. */
-	(void)thread;
-	(void)ops;
-	return false;
+	if (!thread || !ops || !ops->get_thread_id || !ops->enum_thread_windows || !ops->is_visible ||
+	    !ops->post_close) {
+		return false;
+	}
+
+	uint32_t thread_id = ops->get_thread_id(thread, ops->ctx);
+	if (thread_id == 0) {
+		return false;
+	}
+
+	return ops->enum_thread_windows(thread_id, dshow_close_dialog_visit, ops, ops->ctx);
 }
 
 #ifdef _WIN32
