@@ -11,7 +11,9 @@
 # - LIBOBS_PORTED_SOURCES: C with a Rust port in rust/libobs-rust. Only the
 #   explicit C reference/rollback compiles these; production links Rust instead.
 # - LIBOBS_RUST_SOURCES: the C halves the hybrid adds (C variadics).
-# - LIBOBS_<HOST>_SOURCES / _PORTED_SOURCES: the same split, per host.
+# - LIBOBS_<HOST>_SOURCES / _PORTED_SOURCES / _RUST_SOURCES: the same split,
+#   per host. A host's _RUST_SOURCES holds C halves that call into a Rust-only
+#   entry, which the C reference (no Rust staticlib) cannot link (#7002).
 # - LIBOBS_HEVC_PORTED_SOURCES, LIBOBS_PULSE_PORTED_SOURCES,
 #   LIBOBS_NIX_GIO_PORTED_SOURCES,
 #   LIBOBS_WAYLAND_PORTED_SOURCES, LIBOBS_WAYLAND_GIO_PORTED_SOURCES: ported
@@ -162,8 +164,12 @@ function(libobs_add_ported_sources set)
 endfunction()
 
 # Adds a host's lists (libobs/CMakeLists.txt): its sources to the
-# objects both libobs binaries share, its ported C to the explicit C targets.
+# objects both libobs binaries share, its ported C to the explicit C targets,
+# its hybrid-only C to the Rust target alone.
 macro(libobs_add_host_sources host)
   target_sources(libobs-objects PRIVATE ${LIBOBS_${host}_SOURCES})
   libobs_add_ported_sources(LIBOBS_${host}_PORTED_SOURCES)
+  if(OBS_LIBOBS_RUST_TARGET AND LIBOBS_${host}_RUST_SOURCES)
+    target_sources(${OBS_LIBOBS_RUST_TARGET} PRIVATE ${LIBOBS_${host}_RUST_SOURCES})
+  endif()
 endmacro()

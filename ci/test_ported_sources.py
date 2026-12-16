@@ -4,6 +4,7 @@ import importlib.util
 from pathlib import Path
 import tempfile
 import json
+import re
 import unittest
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -18,7 +19,29 @@ SPEC.loader.exec_module(PORTED)
 PORTED_ON_EVERY_HOST_FLOOR = 90
 # Production sets: every libobs binary compiles these groups.
 PRODUCTION_SETS = ("LIBOBS_SOURCES", "LIBOBS_RUST_SOURCES", "LIBOBS_LINUX_SOURCES",
-                   "LIBOBS_WINDOWS_SOURCES", "LIBOBS_MACOS_SOURCES")
+                   "LIBOBS_WINDOWS_SOURCES", "LIBOBS_WINDOWS_RUST_SOURCES", "LIBOBS_MACOS_SOURCES")
+
+
+CALL = re.compile(r"\b([A-Za-z_]\w*)\s*\(")
+MACRO = re.compile(r"#\s*define\s+([A-Za-z_]\w*)")
+
+
+def _calls_and_definitions(text, names):
+    """The names of <names> that <text> calls, and those it defines (a
+    function body follows the parameter list, or a #define)."""
+    calls, definitions = set(), set(MACRO.findall(text)) & names
+    for match in CALL.finditer(text):
+        name = match.group(1)
+        if name not in names:
+            continue
+        calls.add(name)
+        index, depth = match.end(), 1
+        while index < len(text) and depth:
+            depth += {"(": 1, ")": -1}.get(text[index], 0)
+            index += 1
+        if text[index:].lstrip().startswith("{"):
+            definitions.add(name)
+    return calls, definitions
 
 
 def ported_on_every_host():
@@ -212,6 +235,39 @@ class PortedSourceTest(unittest.TestCase):
         for host in ("linux", "windows", "macos"):
             with self.subTest(host=host):
                 self.assertEqual(sorted(production & set(PORTED.ported_objects(ROOT, host))), [])
+
+    def test_reference_rust_groups_call_no_rust_only_entry(self):
+        """A rust-* group the C reference links calls only what its C defines.
+
+        The C reference (libobs-c-reference) links every group of
+        LIBOBS_SOURCES and LIBOBS_<HOST>_SOURCES, but not the Rust staticlib.
+        A rust-* group there that calls an entry only Rust defines (a name in
+        libobs/cmake/rust-hidden.d) leaves it unresolved in that link: the
+        WASAPI probe's trampoline did on Windows (#7002, LNK2019 on the
+        native MSVC Tier 2 lane only). Such a group belongs in the host's
+        hybrid-only set, LIBOBS_<HOST>_RUST_SOURCES.
+        """
+        rust_only = set()
+        for fragment in (ROOT / "libobs/cmake/rust-hidden.d").glob("*.txt"):
+            for line in fragment.read_text().splitlines():
+                line = line.strip()
+                if line and not line.startswith("#"):
+                    rust_only.add(line)
+        self.assertTrue(rust_only)
+        sets = PORTED.source_sets(ROOT)
+        for host in PORTED.HOSTS:
+            reference = ["LIBOBS_SOURCES", f"LIBOBS_{host.upper()}_SOURCES", *PORTED.ported_set_names(host)]
+            groups = [group for name in reference for group in sets.get(name, []) if group.endswith((".c", ".m"))]
+            defined, called = set(), {}
+            for group in groups:
+                for member in PORTED.group_members(ROOT, group):
+                    names, definitions = _calls_and_definitions((ROOT / "libobs" / member).read_text(), rust_only)
+                    defined |= definitions
+                    if Path(group).name.startswith("libobs.rust-"):
+                        for name in names:
+                            called.setdefault(name, []).append(member)
+            with self.subTest(host=host):
+                self.assertEqual({name: called[name] for name in sorted(set(called) - defined)}, {})
 
     def test_host_and_optional_groups_select_the_actual_members(self):
         with tempfile.TemporaryDirectory() as temporary:
