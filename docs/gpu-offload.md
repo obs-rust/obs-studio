@@ -77,11 +77,30 @@ overrides):
 | 4K120 SDR (GPU A 50%, PCIe 4.0 x4 chipset) | `NV12` | Yes | 1493.0 MB/s | 22.5% |
 | 4K120 HDR (GPU A 50%, PCIe 4.0 x8) | `P010` | Yes | 2986.0 MB/s | 22.5% |
 
-## Live Integration with Multi-GPU Inspector & Flame Graph (#6981)
+## Live Integration with Multi-GPU Inspector & Flame Graph (#6981, #7024)
 
-Live offload telemetry from `obs-gpu-offload` flows automatically into `#6893`'s UI
-surfaces when active (and remains `null` with 0% overhead in single-GPU mode):
+Enabling **Offload hardware encoding to secondary GPU** in `OBSGpuStatusDialog` persists
+`[Video] GpuOffloadEnabled / GpuOffloadTargetAdapter / GpuOffloadPolicy`, injects the
+target secondary adapter (`gpu_offload_luid` on Windows, `gpu_offload_device` on Linux)
+and policy into hardware encoders via `GpuStatus::ApplyOffloadEncoderSettings()`, and
+automatically drives the encoder's ref-counted offload session (`obs_gpu_offload_session_t`)
+through `libobs`'s `gpu_offload_get_api` vtable across `obs-nvenc`, `obs-qsv11`,
+`texture-amf`, and `obs-ffmpeg-vaapi`:
 
+- **Ref-counted multi-encoder sessions (`rust/obs-gpu-offload/src/session.rs`):**
+  - Concurrent offload encoders (e.g. simultaneous streaming + recording) aggregate total
+    throughput, queue depth, ring capacity, drops, conservative max copy latency, and the
+    union of adapter pipeline roles (`Capture`, `Composite`, `Encode`).
+  - Stopping one encoder republishes the remaining active session(s) instead of clearing
+    live telemetry; stopping the final session clears the snapshot back to the 0% idle
+    `AtomicBool` fast path and logs a one-line session summary (`frames`, `dropped`,
+    `ema/p50/p95` latency, mean throughput).
+- **Rate-limited vs. live-profiler-gated telemetry:**
+  - While the live GPU flame graph is collapsed/hidden, encoder hot paths rate-limit
+    snapshot updates to `<= 4 Hz` (250 ms) with immediate updates only on drop-count changes.
+  - Opening the Live GPU Flame Graph (`source_profiler_live_gpu_acquire`) activates
+    per-frame `CrossAdapterTransfer` timing updates (`is_live_profiler_active() == true`),
+    dropping straight back to 4 Hz on collapse/hide/close.
 - **Multi-GPU Inspector & Hover Tooltip ([gpu-status.md](gpu-status.md)):**
   - Displays live split pipeline role badges (`[Capture]`, `[Composite]`, `[Encode]`) per
     adapter.
@@ -109,19 +128,24 @@ dark theme):
 
 ![OBS Studio Rust GPU Inspector dialog with Live GPU Flame Graph expanded showing compact Split-GPU offload route, Canvas Composite passes on GPU A, Hardware Encode lane on GPU B, and Cross-GPU Transfer (PCIe Offload) lane](images/gpu-flame-graph-split-gpu.png)
 
-## Measured Overhead & Zero-Leakage Audit (#6982)
+## Measured Overhead, Benchmarks & Zero-Leakage Audit (#6982)
 
-Measured in release mode (`rustc --edition 2024 -O`) on Linux (`NVIDIA GeForce RTX 2080 Ti`,
-driver `595.99.02`, PCIe Gen 3 x16):
+Measured in release mode (`uv run --script tools/verify-gpu-offload.py`, `rustc --edition=2024 -O`)
+on Linux (`NVIDIA GeForce RTX 2080 Ti`, single physical GPU host; physical dual-GPU PCIe
+hardware runs can be verified with the same script on >= 2-GPU Windows/Linux machines):
 
 | Benchmark | Measured result | Frame-budget impact (60 fps) |
 |---|---|---|
-| Single-GPU idle check (`is_offload_active()`, 50M calls) | **1.74 ns/call** (87.12 ms total) | **~0.00001%** (effectively 0%) |
+| Single-GPU idle check (`is_offload_active` + session/profiler atomics, 50M calls) | **5.25 ns/call** | **~0.00003%** (effectively 0%) |
 | `OffloadRing` full round-trip (acquire/commit/read/release, 10M frames) | **47.74 ns/frame** (20.9M frames/s) | **< 0.0003%** |
-| `OffloadRing` drop-oldest stress (consumer 100% paused, 10M submits) | **11.38 ns/frame** (87.8M submits/s, 9,999,997 drops, 0 stalls) | **< 0.00007%** |
+| Single-encoder `OffloadSession` (4 Hz rate-limited, live profiler OFF, 1M frames) | **70.92 ns/frame** | **< 0.00043%** |
+| Single-encoder `OffloadSession` (live profiler ON, per-frame publish, 100k frames) | **307.20 ns/frame** | **< 0.0019%** |
+| Multi-encoder 2x concurrent (stream + record, 4 Hz, 400k frames) | **72.40 ns/frame** | **< 0.00044%** |
+| `OffloadRing` drop-oldest stress (consumer 100% paused, 5M submits) | **10.34 ns/frame** (4,999,997 drops, 0 stalls) | **< 0.00007%** |
 
 Codebase audit confirms **zero OS `#[cfg]` / `#ifdef` branches** in:
-- `rust/obs-gpu-offload/src/{lib,format,ring,telemetry}.rs` and `src/ffi/mod.rs`
+- `rust/obs-gpu-offload/src/{lib,format,ring,session,telemetry}.rs` and `src/ffi/mod.rs`
+- `libobs/{obs-gpu-offload,obs-gpu-offload-routing,obs-gpu-offload-session,obs-gpu-offload-encoder}.h`
 - `rust/obs-gpu-status/src/{lib,backend,report,usage}.rs`
 - `rust/obs-core/src/source_profiler_live.rs`
 - `frontend/utility/{GpuStatusViewModel,GpuStatus,GpuFlameGraphLayout}.*`,
@@ -129,18 +153,28 @@ Codebase audit confirms **zero OS `#[cfg]` / `#ifdef` branches** in:
 
 ## Where It Lives
 
-- Core Rust crate & C FFI: `rust/obs-gpu-offload/src/{lib,format,ring,telemetry,ffi/mod,platform/mod}.rs`,
-  `libobs/obs-gpu-offload.h`, `libobs/cmake/rust-hidden.d/obs-gpu-offload-mod.txt` (#6977).
-- Windows backend & explicit LUID encoder binding: `libobs-d3d11/d3d11-cross-adapter.hpp`,
-  `libobs-d3d11/d3d11-subsystem.{hpp,cpp.hpp}`, `libobs/obs-gpu-offload-routing.h`,
-  `plugins/obs-nvenc/{nvenc,nvenc-d3d11}.c.h`, `plugins/obs-qsv11/{common_utils.h,common_utils_windows.cpp.hpp,obs-qsv11.c.h}`,
-  `plugins/obs-ffmpeg/texture-amf.cpp.hpp` (#6978).
-- Linux backend & secondary render-node binding: `libobs-opengl/gl-cross-adapter.h`,
-  `libobs-opengl/gl-stagesurf.c.h`, `plugins/obs-ffmpeg/{vaapi-device-select.h,vaapi-device-select.c.h,obs-ffmpeg-vaapi.c.h}`,
-  `plugins/obs-nvenc/nvenc-cuda.c.h` (#6979).
-- Co-located GPU A capture helpers & GPU B compositing: `libobs-d3d11/{d3d11-duplicator-offload.hpp,d3d11-duplicator.cpp.hpp}`,
+- Core Rust crate, ref-counted session bridge & vtable:
+  `rust/obs-gpu-offload/src/{lib,format,ring,session,telemetry,ffi/mod,platform/mod}.rs`,
+  `libobs/{obs-gpu-offload,obs-gpu-offload-session,obs-gpu-offload-encoder}.h`,
+  `libobs/cmake/rust-hidden.d/obs-gpu-offload-mod.txt`,
+  `rust/obs-core/src/ffi/source_profiler_procs.rs` (`gpu_offload_get_api`).
+- Windows backend, explicit LUID binding & per-encoder offload loops:
+  `libobs-d3d11/d3d11-cross-adapter.hpp`, `libobs-d3d11/d3d11-subsystem.{hpp,cpp.hpp}`,
+  `libobs/obs-gpu-offload-routing.h`, `plugins/obs-nvenc/{nvenc,nvenc-d3d11,nvenc-internal}.*`,
+  `plugins/obs-qsv11/{common_utils.h,common_utils_windows.cpp.hpp,obs-qsv11.c.h}`,
+  `plugins/obs-ffmpeg/texture-amf.cpp.hpp`.
+- Linux backend, secondary render-node binding & per-encoder offload loops:
+  `libobs-opengl/gl-cross-adapter.h`, `libobs-opengl/gl-stagesurf.c.h`,
+  `plugins/obs-ffmpeg/{vaapi-device-select.h,vaapi-device-select.c.h,obs-ffmpeg-vaapi.c.h}`,
+  `plugins/obs-nvenc/{nvenc-cuda,nvenc-opengl}.c.h`.
+- Co-located GPU A capture helpers & GPU B compositing:
+  `libobs-d3d11/{d3d11-duplicator-offload.hpp,d3d11-duplicator.cpp.hpp}`,
   `plugins/win-capture/{game-capture-offload.h,game-capture.c.h}`,
   `plugins/linux-pipewire/{pipewire-offload.h,pipewire.c.h}` (#6980).
-- Live telemetry & UI wiring: `rust/obs-gpu-status/src/{backend,report}.rs`,
+- Live telemetry, Inspector UI, E2E tests & benchmark tool:
+  `rust/obs-gpu-status/src/{backend,report}.rs`,
   `rust/obs-core/src/source_profiler_live.rs`,
-  `frontend/utility/{GpuStatusViewModel.hpp,GpuStatus.cpp.hpp}` (#6981).
+  `frontend/utility/{GpuStatusViewModel.hpp,GpuStatus.cpp.hpp}`,
+  `frontend/dialogs/OBSGpuStatusDialog.cpp.hpp`,
+  `test/cmocka/test_{gpu_offload_session,windows_encoder_offload,linux_encoder_offload,gpu_offload_e2e}.*`,
+  `tools/verify-gpu-offload.py`.

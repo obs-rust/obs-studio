@@ -133,9 +133,11 @@ frontend (`GpuStatusViewModel.hpp`, `GpuFlameGraphLayout.hpp`, `OBSGpuStatusDial
 `GpuFlameGraphWidget`). The data model is wired directly to live #6894 cross-adapter
 offload telemetry ([gpu-offload.md](gpu-offload.md)): when GPU-split offload is active,
 `obs-gpu-status` automatically overlays live `GpuPipelineRoles { capture, composite, encode }`
-badges and `CrossAdapterTransfer` latency/throughput/drop metrics (and fires
-`offloadSaturationAdvisory` when the primary GPU exceeds 95% while a secondary GPU sits
-idle), while staying a **1.74 ns** atomic fast path (0% overhead) in single-GPU mode.
+badges and `CrossAdapterTransfer` latency/throughput/drop metrics driven automatically by
+the ref-counted encoder offload sessions across `obs-nvenc`, `obs-qsv11`, `texture-amf`,
+and `obs-ffmpeg-vaapi` (and fires `offloadSaturationAdvisory` when the primary GPU exceeds
+95% while a secondary GPU sits idle), while staying a **5.25 ns** atomic fast path (0%
+overhead) in single-GPU mode.
 
 ## Where it lives
 
