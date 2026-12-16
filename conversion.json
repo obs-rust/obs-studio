@@ -1,16 +1,16 @@
 {
   "app": {
     "by_dir": {
-      "frontend": 87461,
-      "libobs": 131032,
-      "plugins": 161008,
-      "shared": 16155
+      "frontend": 87473,
+      "libobs": 131822,
+      "plugins": 161271,
+      "shared": 16175
     },
-    "percent": 21.33,
-    "ported_lines": 84390,
-    "total_lines": 395656
+    "percent": 21.42,
+    "ported_lines": 84992,
+    "total_lines": 396741
   },
-  "commit": "6fc82c74",
+  "commit": "2b881144",
   "date": "2026-12-16",
   "excluded": [
     "rust/obs-c-oracle/legacy/ (Tier 3 oracle copy of the original C)",
@@ -29,9 +29,9 @@
     "all": {
       "areas": {
         "core": {
-          "percent": 55.68,
-          "ported_lines": 52814,
-          "total_lines": 94846
+          "percent": 55.85,
+          "ported_lines": 53416,
+          "total_lines": 95636
         },
         "graphics": {
           "percent": 77.65,
@@ -49,19 +49,19 @@
           "total_lines": 16154
         }
       },
-      "files": 1499,
-      "hybrid_lines": 46642,
-      "percent": 64.4,
-      "ported_lines": 84390,
-      "total_lines": 131032
+      "files": 1507,
+      "hybrid_lines": 46830,
+      "percent": 64.47,
+      "ported_lines": 84992,
+      "total_lines": 131822
     },
     "hosts": {
       "linux": {
         "areas": {
           "core": {
             "percent": 57.51,
-            "ported_lines": 51461,
-            "total_lines": 89487
+            "ported_lines": 51585,
+            "total_lines": 89690
           },
           "graphics": {
             "percent": 78.2,
@@ -79,9 +79,9 @@
             "total_lines": 12699
           }
         },
-        "files": 1461,
-        "hybrid_lines": 42341,
-        "percent": 65.3,
+        "files": 1465,
+        "hybrid_lines": 42420,
+        "percent": 65.29,
         "ported_files": [
           "audio-monitoring/monitoring-mix-engine-reference.c.h",
           "audio-monitoring/monitoring-mix-period.c.h",
@@ -407,6 +407,7 @@
           "obs-hotkey-pair.c.h",
           "obs-hotkey-press.c.h",
           "obs-hotkey-register.c.h",
+          "obs-hotkey-remove-bindings.c.h",
           "obs-hotkey-routed-callback.c.h",
           "obs-hotkey-routing-controls.c.h",
           "obs-hotkey-save-load.c.h",
@@ -415,6 +416,7 @@
           "obs-hotkey-unregister.c.h",
           "obs-hotkey-update-atomic.c.h",
           "obs-hotkeys-background-status-changed.c.h",
+          "obs-hotkeys-free.c.h",
           "obs-key-combination-host-posix.c.h",
           "obs-load-effect.c.h",
           "obs-load-sources.c.h",
@@ -1004,15 +1006,15 @@
           "util/threading-posix.c.h",
           "util/utf8.c.h"
         ],
-        "ported_lines": 79667,
-        "total_lines": 122008
+        "ported_lines": 79791,
+        "total_lines": 122211
       },
       "macos": {
         "areas": {
           "core": {
-            "percent": 56.92,
-            "ported_lines": 47441,
-            "total_lines": 83354
+            "percent": 56.93,
+            "ported_lines": 47565,
+            "total_lines": 83557
           },
           "graphics": {
             "percent": 78.2,
@@ -1030,9 +1032,9 @@
             "total_lines": 12642
           }
         },
-        "files": 1438,
-        "hybrid_lines": 40228,
-        "percent": 65.27,
+        "files": 1442,
+        "hybrid_lines": 40307,
+        "percent": 65.26,
         "ported_files": [
           "audio-monitoring/monitoring-mix-engine-reference.c.h",
           "audio-monitoring/monitoring-mix-period.c.h",
@@ -1356,6 +1358,7 @@
           "obs-hotkey-pair.c.h",
           "obs-hotkey-press.c.h",
           "obs-hotkey-register.c.h",
+          "obs-hotkey-remove-bindings.c.h",
           "obs-hotkey-routed-callback.c.h",
           "obs-hotkey-routing-controls.c.h",
           "obs-hotkey-save-load.c.h",
@@ -1364,6 +1367,7 @@
           "obs-hotkey-unregister.c.h",
           "obs-hotkey-update-atomic.c.h",
           "obs-hotkeys-background-status-changed.c.h",
+          "obs-hotkeys-free.c.h",
           "obs-load-effect.c.h",
           "obs-load-sources.c.h",
           "obs-main-render-callbacks.c.h",
@@ -1937,15 +1941,15 @@
           "util/threading-posix.c.h",
           "util/utf8.c.h"
         ],
-        "ported_lines": 75590,
-        "total_lines": 115818
+        "ported_lines": 75714,
+        "total_lines": 116021
       },
       "windows": {
         "areas": {
           "core": {
-            "percent": 57.09,
-            "ported_lines": 48382,
-            "total_lines": 84741
+            "percent": 57.27,
+            "ported_lines": 48984,
+            "total_lines": 85531
           },
           "graphics": {
             "percent": 77.72,
@@ -1963,15 +1967,16 @@
             "total_lines": 13448
           }
         },
-        "files": 1452,
-        "hybrid_lines": 40954,
-        "percent": 65.35,
+        "files": 1460,
+        "hybrid_lines": 41142,
+        "percent": 65.43,
         "ported_files": [
           "audio-monitoring/monitor-delay.c.h",
           "audio-monitoring/monitor-speaker-layout.c.h",
           "audio-monitoring/monitor-video-sync.c.h",
           "audio-monitoring/monitoring-mix-engine-reference.c.h",
           "audio-monitoring/monitoring-mix-period.c.h",
+          "audio-monitoring/win32/wasapi-output-monitor.c.h",
           "callback/calldata.c.h",
           "callback/decl.c.h",
           "callback/proc.c.h",
@@ -2291,6 +2296,7 @@
           "obs-hotkey-pair.c.h",
           "obs-hotkey-press.c.h",
           "obs-hotkey-register.c.h",
+          "obs-hotkey-remove-bindings.c.h",
           "obs-hotkey-routed-callback.c.h",
           "obs-hotkey-routing-controls.c.h",
           "obs-hotkey-save-load.c.h",
@@ -2299,6 +2305,7 @@
           "obs-hotkey-unregister.c.h",
           "obs-hotkey-update-atomic.c.h",
           "obs-hotkeys-background-status-changed.c.h",
+          "obs-hotkeys-free.c.h",
           "obs-load-effect.c.h",
           "obs-load-sources.c.h",
           "obs-main-render-callbacks.c.h",
@@ -2836,6 +2843,8 @@
           "obs-weak-object-expired.c.h",
           "obs-weak-object-identity.c.h",
           "obs-weak-object-refs.c.h",
+          "obs-win-crash-handler-rules.c.h",
+          "obs-win-crash-handler-text.c.h",
           "obs-win-crash-report.c.h",
           "obs-windows-keys.c.h",
           "obs-windows-symbol-paths.c.h",
@@ -2879,12 +2888,12 @@
           "util/windows/window-helpers.c.h",
           "util/windows/window-match.c.h"
         ],
-        "ported_lines": 77252,
-        "total_lines": 118206
+        "ported_lines": 77854,
+        "total_lines": 118996
       }
     }
   },
   "rust": {
-    "lines": 335917
+    "lines": 339942
   }
 }
