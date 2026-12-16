@@ -3,8 +3,7 @@
 QStringList VstPlatformSearchDirs()
 {
 	QStringList dir_list;
-	dir_list << "/Library/Audio/Plug-Ins/VST/"
-		 << "~/Library/Audio/Plug-ins/VST/";
+	dir_list << "/Library/Audio/Plug-Ins/VST/" << qEnvironmentVariable("HOME") + "/Library/Audio/Plug-Ins/VST/";
 	return dir_list;
 }
 
