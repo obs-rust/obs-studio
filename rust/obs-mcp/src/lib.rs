@@ -42,4 +42,6 @@ pub fn serve<R: BufRead, W: Write>(reader: R, writer: W) -> io::Result<()> {
 }
 
 pub mod client;
+pub mod config;
+pub mod http;
 pub mod platform;

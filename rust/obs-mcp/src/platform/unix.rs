@@ -21,20 +21,39 @@ use std::{
     time::Duration,
 };
 const MAX_FRAME: usize = 16 * 1024 * 1024;
+/// Resolve the default Unix socket path from explicit env/host inputs.
+/// # Errors
+/// Fails if no runtime directory is configured.
+pub fn resolve_default_endpoint(
+    xdg_runtime_dir: Option<&std::ffi::OsStr>,
+    _tmpdir: Option<&std::ffi::OsStr>,
+    _uid: u32,
+    _is_macos: bool,
+) -> io::Result<PathBuf> {
+    xdg_runtime_dir
+        .filter(|p| !p.is_empty())
+        .map(|p| PathBuf::from(p).join("obs-studio-rust/control.sock"))
+        .ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::NotFound,
+                "XDG_RUNTIME_DIR is unset; provide a socket path",
+            )
+        })
+}
 /// Resolve an explicit endpoint or the per-user runtime endpoint.
 /// # Errors
 /// Fails if no runtime directory is configured.
 pub fn endpoint(options: &EndpointOptions) -> io::Result<PathBuf> {
     options.socket.clone().map_or_else(
         || {
-            std::env::var_os("XDG_RUNTIME_DIR")
-                .map(|p| PathBuf::from(p).join("obs-studio-rust/control.sock"))
-                .ok_or_else(|| {
-                    io::Error::new(
-                        io::ErrorKind::NotFound,
-                        "XDG_RUNTIME_DIR is unset; provide a socket path",
-                    )
-                })
+            // SAFETY: geteuid has no preconditions.
+            let uid = unsafe { libc::geteuid() };
+            resolve_default_endpoint(
+                std::env::var_os("XDG_RUNTIME_DIR").as_deref(),
+                std::env::var_os("TMPDIR").as_deref(),
+                uid,
+                cfg!(target_os = "macos"),
+            )
         },
         Ok,
     )
