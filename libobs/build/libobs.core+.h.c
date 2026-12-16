@@ -55,7 +55,7 @@
 #include "libobs/obs-hotkey-background-state-fields.c.h"
 #include "libobs/obs-hotkey-background-trigger-fields.c.h"
 #include "libobs/obs-hotkey-combination-background-id-fields.c.h"
-#include "libobs/obs-hotkey-context-release.c.h"
+#include "libobs/obs-hotkey-context-release-fields.c.h"
 #include "libobs/obs-hotkey-dispatch-fields.c.h"
 #include "libobs/obs-hotkey-enum-fields.c.h"
 #include "libobs/obs-hotkey-identity-fields.c.h"
