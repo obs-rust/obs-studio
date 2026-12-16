@@ -781,11 +781,22 @@ static inline bool init_hook_info(struct game_capture *gc)
 	reset_frame_interval(gc);
 
 	obs_enter_graphics();
-	if (!gs_shared_texture_available()) {
+	const bool shared_tex_available = gs_shared_texture_available();
+	obs_leave_graphics();
+
+	const bool d3d12_copy_ring_available = GetModuleHandleA("d3d12.dll") != NULL;
+	const struct obs_gc_transport_inputs transport_in = {
+		.game_adapter_luid = 0ULL,
+		.obs_adapter_luid = 0ULL,
+		.user_force_shmem = gc->config.force_shmem,
+		.shared_tex_available = shared_tex_available,
+		.d3d12_copy_ring_available = d3d12_copy_ring_available,
+	};
+	const enum obs_gc_capture_transport transport = obs_gc_select_capture_transport(&transport_in);
+	if (transport == OBS_GC_TRANSPORT_SHMEM_FALLBACK && !gc->config.force_shmem) {
 		warn("init_hook_info: shared texture capture unavailable");
 		gc->global_hook_info->force_shmem = true;
 	}
-	obs_leave_graphics();
 
 	return true;
 }

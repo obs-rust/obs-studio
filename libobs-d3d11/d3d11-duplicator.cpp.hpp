@@ -17,6 +17,79 @@
 
 #include "libobs-d3d11/build/d3d11.pch.hpp"
 
+static inline uint64_t pack_dxgi_luid(const LUID &luid)
+{
+	return (static_cast<uint64_t>(static_cast<uint32_t>(luid.HighPart)) << 32) |
+	       static_cast<uint64_t>(luid.LowPart);
+}
+
+static inline bool find_monitor_on_adapter(IDXGIAdapter1 *candAdapter, int targetIdx, int &seen, IDXGIOutput **outFound)
+{
+	for (UINT outIdx = 0;; outIdx++) {
+		ComPtr<IDXGIOutput> candOut;
+		if (candAdapter->EnumOutputs(outIdx, candOut.Assign()) == DXGI_ERROR_NOT_FOUND) {
+			return false;
+		}
+		if (seen++ == targetIdx) {
+			*outFound = candOut.Detach();
+			return true;
+		}
+	}
+}
+
+static inline bool get_monitor_on_any_adapter(gs_device_t *device, int monitor_idx, IDXGIOutput **dxgiOutput,
+					      ComPtr<ID3D11Device> &captureDeviceOut,
+					      obs_d3d11::DuplicatorCapturePlan *planOut)
+{
+	if (monitor_idx < 0 || !device || !device->factory) {
+		return false;
+	}
+
+	DXGI_ADAPTER_DESC obsDesc{};
+	const uint64_t obsLuid = SUCCEEDED(device->adapter->GetDesc(&obsDesc)) ? pack_dxgi_luid(obsDesc.AdapterLuid)
+									       : 0ULL;
+
+	int seen = 0;
+	for (UINT adapterIdx = 0;; adapterIdx++) {
+		ComPtr<IDXGIAdapter1> candAdapter;
+		if (device->factory->EnumAdapters1(adapterIdx, candAdapter.Assign()) == DXGI_ERROR_NOT_FOUND) {
+			break;
+		}
+		ComPtr<IDXGIOutput> candOut;
+		if (!find_monitor_on_adapter(candAdapter, monitor_idx, seen, candOut.Assign())) {
+			continue;
+		}
+		DXGI_ADAPTER_DESC1 candDesc{};
+		if (FAILED(candAdapter->GetDesc1(&candDesc))) {
+			return false;
+		}
+		const uint64_t candLuid = pack_dxgi_luid(candDesc.AdapterLuid);
+		const auto plan = obs_d3d11::SelectDuplicatorCapturePlan(obsLuid, adapterIdx, candLuid, true);
+		if (plan.mode != obs_d3d11::DuplicatorCaptureMode::CoLocatedCrossAdapterRing) {
+			return false;
+		}
+		ComPtr<ID3D11Device> helperDev;
+		ComPtr<ID3D11DeviceContext> helperCtx;
+		const D3D_FEATURE_LEVEL levels[] = {D3D_FEATURE_LEVEL_11_0};
+		if (FAILED(D3D11CreateDevice(candAdapter, D3D_DRIVER_TYPE_UNKNOWN, nullptr, 0, levels, 1,
+					     D3D11_SDK_VERSION, helperDev.Assign(), nullptr, helperCtx.Assign()))) {
+			return false;
+		}
+		blog(LOG_INFO,
+		     "d3d11-duplicator: monitor %d owned by adapter %u (LUID 0x%llx != OBS LUID 0x%llx); "
+		     "starting co-located cross-adapter capture helper (ring=%u)",
+		     monitor_idx, plan.owner_adapter_index, static_cast<unsigned long long>(plan.owner_adapter_luid),
+		     static_cast<unsigned long long>(obsLuid), plan.ring_capacity);
+		captureDeviceOut = std::move(helperDev);
+		if (planOut) {
+			*planOut = plan;
+		}
+		*dxgiOutput = candOut.Detach();
+		return true;
+	}
+	return false;
+}
+
 static inline bool get_monitor(gs_device_t *device, int monitor_idx, IDXGIOutput **dxgiOutput)
 {
 	HRESULT hr;
@@ -38,10 +111,16 @@ void gs_duplicator::Start()
 	ComPtr<IDXGIOutput5> output5;
 	ComPtr<IDXGIOutput1> output1;
 	ComPtr<IDXGIOutput> output;
+	ComPtr<ID3D11Device> helperDevice;
+	ID3D11Device *dupDevice = device->device;
 	HRESULT hr;
 
 	if (!get_monitor(device, idx, output.Assign())) {
-		throw "Invalid monitor index";
+		obs_d3d11::DuplicatorCapturePlan plan{};
+		if (!get_monitor_on_any_adapter(device, idx, output.Assign(), helperDevice, &plan)) {
+			throw "Invalid monitor index";
+		}
+		dupDevice = helperDevice;
 	}
 
 	hr = output->QueryInterface(IID_PPV_ARGS(output5.Assign()));
@@ -52,7 +131,7 @@ void gs_duplicator::Start()
 			DXGI_FORMAT_R16G16B16A16_FLOAT,
 			DXGI_FORMAT_B8G8R8A8_UNORM,
 		};
-		hr = output5->DuplicateOutput1(device->device, 0, _countof(supportedFormats), supportedFormats,
+		hr = output5->DuplicateOutput1(dupDevice, 0, _countof(supportedFormats), supportedFormats,
 					       duplicator.Assign());
 		if (FAILED(hr)) {
 			throw HRError("Failed to DuplicateOutput1", hr);
@@ -69,7 +148,7 @@ void gs_duplicator::Start()
 			throw HRError("Failed to query IDXGIOutput1", hr);
 		}
 
-		hr = output1->DuplicateOutput(device->device, duplicator.Assign());
+		hr = output1->DuplicateOutput(dupDevice, duplicator.Assign());
 		if (FAILED(hr)) {
 			throw HRError("Failed to DuplicateOutput", hr);
 		}
