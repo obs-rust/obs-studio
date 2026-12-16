@@ -13,6 +13,7 @@ deferred tier: every non-docs PR and queue run.
 from __future__ import annotations
 
 import re
+import subprocess
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -42,14 +43,16 @@ class LinkArgsTest(unittest.TestCase):
 
     def test_main_adds_target_then_links_through_soldr(self):
         calls = []
-        with mock.patch.object(windows_link_check.local_gate, "add_target", lambda t: calls.append(("add", t))), \
+        with mock.patch.object(windows_link_check, "check_plugin_staticlibs"), \
+             mock.patch.object(windows_link_check.local_gate, "add_target", lambda t: calls.append(("add", t))), \
              mock.patch.object(windows_link_check.local_gate, "soldr_cargo", lambda a: calls.append(("cargo", a))), \
              mock.patch.dict("os.environ", {"OBS_CMOCKA_LINK": "false"}):
             self.assertEqual(windows_link_check.main(), 0)
         self.assertEqual(calls, [("add", "x86_64-pc-windows-msvc"), ("cargo", windows_link_check.link_args())])
 
     def test_categories_do_not_serialize_cmocka_passes(self):
-        with mock.patch.object(windows_link_check.local_gate, "add_target"), \
+        with mock.patch.object(windows_link_check, "check_plugin_staticlibs"), \
+             mock.patch.object(windows_link_check.local_gate, "add_target"), \
              mock.patch.object(windows_link_check.local_gate, "soldr_cargo") as cargo, \
              mock.patch("cmocka_link_check.link") as link, \
              mock.patch.dict("os.environ", {"OBS_CMOCKA_LINK": "false"}):
@@ -58,7 +61,8 @@ class LinkArgsTest(unittest.TestCase):
         link.assert_not_called()
 
     def test_selected_tier2_pass_links_after_categories(self):
-        with mock.patch.object(windows_link_check.local_gate, "add_target"), \
+        with mock.patch.object(windows_link_check, "check_plugin_staticlibs"), \
+             mock.patch.object(windows_link_check.local_gate, "add_target"), \
              mock.patch.object(windows_link_check.local_gate, "soldr_cargo"), \
              mock.patch.object(windows_link_check.cmocka_link_check, "link") as link, \
              mock.patch.dict(windows_link_check.os.environ, {"OBS_CMOCKA_LINK": "true"}):
@@ -73,7 +77,8 @@ class LinkArgsTest(unittest.TestCase):
         import subprocess
 
         failure = subprocess.CalledProcessError(1, ["cmake", "--build"])
-        with mock.patch.object(windows_link_check.local_gate, "add_target"), \
+        with mock.patch.object(windows_link_check, "check_plugin_staticlibs"), \
+             mock.patch.object(windows_link_check.local_gate, "add_target"), \
              mock.patch.object(windows_link_check.local_gate, "soldr_cargo"), \
              mock.patch.object(windows_link_check.cmocka_link_check, "link", side_effect=[None, failure]), \
              mock.patch.dict(windows_link_check.os.environ, {"OBS_CMOCKA_LINK": "true"}):
@@ -86,10 +91,44 @@ class LinkArgsTest(unittest.TestCase):
         def fail(_args):
             raise subprocess.CalledProcessError(101, ["soldr", "cargo"])
 
-        with mock.patch.object(windows_link_check.local_gate, "add_target", lambda t: None), \
+        with mock.patch.object(windows_link_check, "check_plugin_staticlibs"), \
+             mock.patch.object(windows_link_check.local_gate, "add_target", lambda t: None), \
              mock.patch.object(windows_link_check.local_gate, "soldr_cargo", fail):
             with self.assertRaises(subprocess.CalledProcessError):
                 windows_link_check.main()
+
+
+class PluginStaticlibTest(unittest.TestCase):
+    def run_check(self, references):
+        calls = []
+        ar = subprocess.CompletedProcess([], 0, stdout="/llvm/bin/llvm-lib\n")
+        with mock.patch.object(windows_link_check.subprocess, "run", return_value=ar), \
+             mock.patch.object(windows_link_check.local_gate, "soldr_cargo", lambda a: calls.append(a)), \
+             mock.patch.object(windows_link_check.test_plugin_staticlib_adapters, "check_archive",
+                               side_effect=lambda archive, tool: calls.append((archive.name, tool)) or references), \
+             mock.patch.dict(windows_link_check.os.environ, {"CARGO_TARGET_DIR": "/t"}):
+            windows_link_check.check_plugin_staticlibs()
+        return calls
+
+    def test_builds_win_asio_staticlib_alone_then_reads_its_archive(self):
+        calls = self.run_check([])
+        self.assertEqual(calls, [
+            ["build", "-p", "obs-asio-native", "--locked", "--target", "x86_64-pc-windows-msvc"],
+            ("obs_asio.lib", "/llvm/bin/llvm-readobj"),
+        ])
+
+    def test_adapter_reference_fails(self):
+        with self.assertRaisesRegex(SystemExit, "wasapi_monitor_get_device"):
+            self.run_check(["obs_asio.lib(m.o): wasapi_monitor_get_device"])
+
+    def test_main_checks_plugin_staticlibs_after_the_link(self):
+        order = []
+        with mock.patch.object(windows_link_check.local_gate, "add_target"), \
+             mock.patch.object(windows_link_check.local_gate, "soldr_cargo", lambda a: order.append("link")), \
+             mock.patch.object(windows_link_check, "check_plugin_staticlibs", lambda: order.append("plugins")), \
+             mock.patch.dict(windows_link_check.os.environ, {"OBS_CMOCKA_LINK": "false"}):
+            self.assertEqual(windows_link_check.main(), 0)
+        self.assertEqual(order, ["link", "plugins"])
 
 
 class WorkflowTest(unittest.TestCase):

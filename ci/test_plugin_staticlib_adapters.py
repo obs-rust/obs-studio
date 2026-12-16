@@ -1,0 +1,113 @@
+#!/usr/bin/env -S uv run --script
+"""Check that a plugin's Rust staticlib names no libobs-internal adapter (#7029).
+
+uv run ci/test_plugin_staticlib_adapters.py --archive PATH --readobj llvm-readobj
+
+win-asio links the obs-asio-native staticlib next to libobs's import library.
+libobs defines the WASAPI monitor and probe adapters (`wasapi_monitor_*`,
+`wasapi_probe_*`) hidden, so an archive member that references one fails the
+plugin's MSVC link with LNK2001 once COFF selection pulls the member in, which
+depends on how the codegen units fall. Only the release build links the
+plugin, so this probe reads the archive itself: no member may reference one
+of those names at all. `ci/windows_link_check.py` runs it on the Windows
+build of obs-asio-native, with soldr's llvm-readobj (its LLVM bundle has no
+llvm-nm).
+"""
+
+from __future__ import annotations
+
+import argparse
+import re
+import subprocess
+import unittest
+from pathlib import Path
+
+# Name prefixes of C adapters that only libobs defines, hidden.
+LIBOBS_ADAPTER = re.compile(r"(?:wasapi_monitor|wasapi_probe)_\w+")
+
+
+def adapter_references(dump: str) -> list[str]:
+    """Return `member: symbol` for each undefined libobs-internal adapter.
+
+    `dump` is `llvm-readobj --symbols` output for a COFF archive.
+    """
+    references = []
+    member = None
+    name = None
+    for raw in dump.splitlines():
+        line = raw.strip()
+        if line.startswith("File: "):
+            member = line.removeprefix("File: ")
+        elif line.startswith("Name: "):
+            name = line.removeprefix("Name: ")
+        elif line.startswith("Section: "):
+            if name is None:
+                raise ValueError(f"symbol section without a name in {member}")
+            if line.startswith("Section: IMAGE_SYM_UNDEFINED") and LIBOBS_ADAPTER.fullmatch(name):
+                references.append(f"{member}: {name}")
+            name = None
+    return references
+
+
+def record(member: str, name: str, section: str) -> str:
+    return f"File: {member}\nSymbols [\n  Symbol {{\n    Name: {name}\n    Value: 0\n    Section: {section}\n  }}\n]\n"
+
+
+UNDEFINED = "IMAGE_SYM_UNDEFINED (0)"
+
+
+class PluginStaticlibAdapterTests(unittest.TestCase):
+    def test_wasapi_monitor_adapter_is_rejected(self) -> None:
+        dump = record("obs_asio.lib(obs_audio_monitoring-abc.cgu.4.rcgu.o)", "wasapi_monitor_get_device", UNDEFINED)
+        self.assertEqual(
+            adapter_references(dump), ["obs_asio.lib(obs_audio_monitoring-abc.cgu.4.rcgu.o): wasapi_monitor_get_device"]
+        )
+
+    def test_wasapi_probe_adapter_is_rejected(self) -> None:
+        dump = record("obs_asio.lib(m.o)", "wasapi_probe_query_client3", UNDEFINED)
+        self.assertEqual(adapter_references(dump), ["obs_asio.lib(m.o): wasapi_probe_query_client3"])
+
+    def test_defined_exported_and_mangled_names_are_allowed(self) -> None:
+        dump = "".join(
+            [
+                record("obs_asio.lib(a.o)", "wasapi_monitor_get_device", ".text (3)"),
+                record("obs_asio.lib(a.o)", "blog", UNDEFINED),
+                record("obs_asio.lib(a.o)", "__imp_CoCreateInstance", UNDEFINED),
+                record("obs_asio.lib(a.o)", "_RNvCs_wasapi_monitor_helper", UNDEFINED),
+            ]
+        )
+        self.assertEqual(adapter_references(dump), [])
+
+    def test_section_without_name_is_rejected(self) -> None:
+        with self.assertRaisesRegex(ValueError, "without a name"):
+            adapter_references("File: a.o\n  Section: IMAGE_SYM_UNDEFINED (0)\n")
+
+
+def check_archive(archive: Path, readobj: str) -> list[str]:
+    """Return the archive's adapter references; fail closed on an empty dump."""
+    result = subprocess.run(
+        [readobj, "--symbols", str(archive)],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    if "IMAGE_SYM_UNDEFINED" not in result.stdout:
+        raise ValueError(f"{archive} lists no undefined COFF symbols; wrong tool or an empty archive")
+    return adapter_references(result.stdout)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--archive", type=Path)
+    parser.add_argument("--readobj", default="llvm-readobj")
+    args, rest = parser.parse_known_args()
+    if args.archive is None:
+        unittest.main(argv=[__file__, *rest])
+    else:
+        try:
+            references = check_archive(args.archive, args.readobj)
+        except ValueError as error:
+            parser.error(str(error))
+        if references:
+            parser.exit(1, f"{args.archive} references libobs-internal adapters:\n" + "\n".join(references) + "\n")
+        print(f"{args.archive.name}: no libobs-internal adapter references")
