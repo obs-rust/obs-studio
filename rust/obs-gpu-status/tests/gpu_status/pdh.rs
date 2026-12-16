@@ -544,3 +544,32 @@ fn windows_backend_falls_back_from_pdh_to_d3dkmt_and_updates_capabilities() {
     assert_eq!(frame2.gpus[0].obs_utilization, Some(20));
     assert_eq!(frame2.gpus[0].backend_tag, "d3dkmt");
 }
+
+/// The usage thread resolves the render adapter before its first sample
+/// (`sample_usage` in src/ffi). With two GPUs it must already find the adapter
+/// OBS renders on: an empty adapter cache made it `Unknown`, so no GPU was
+/// active and the status bar said "GPU: n/a" while the inspector showed
+/// every GPU's percent (seen with two RTX 2060 adapters).
+#[test]
+fn windows_backend_resolves_the_render_adapter_before_its_first_sample() {
+    let card = |luid| AdapterDesc {
+        description: "NVIDIA GeForce RTX 2060".into(),
+        vendor_id: 0x10de,
+        device_id: 0x1f08,
+        flags: 0,
+        luid,
+        dedicated_video_memory: 6 * 1024 * 1024 * 1024,
+        shared_system_memory: 8 * 1024 * 1024 * 1024,
+    };
+    let backend = WindowsTelemetryBackend::new(FakeWindowsProbe {
+        adapters: vec![card(DGPU), card(IGPU)],
+        pdh_available: true,
+        d3dkmt_ticks: Default::default(),
+    });
+    let hint = obs_gpu_status::RenderHint {
+        render_node: None,
+        adapter_index: Some(0),
+        renderer_name: None,
+    };
+    assert_eq!(backend.resolve_active_adapter(hint), RenderAdapter::Luid(DGPU));
+}
