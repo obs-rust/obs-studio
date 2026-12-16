@@ -26,6 +26,17 @@ class ReleaseLinkGuardsTest(unittest.TestCase):
             "libobs/cmake/rust-os-windows.cmake must link synchronization for Rust 1.99+ std::sys::sync",
         )
 
+    def test_libobs_rust_windows_links_ntdll(self):
+        """Rust 1.99+ (`nightly-2026-11-13`) std calls NtReadFile, NtWriteFile,
+        NtQueryVolumeInformationFile and RtlNtStatusToDosError from ntdll.lib; the
+        native MSVC libobs link must pass it as the cross and cargo links do (#6974)."""
+        text = RUST_OS_WINDOWS_CMAKE.read_text(encoding="utf-8")
+        self.assertRegex(
+            text,
+            r"target_link_libraries\(\s*libobs_rust-static\s+INTERFACE\s+[^\)]*\bntdll\b",
+            "libobs/cmake/rust-os-windows.cmake must link ntdll for Rust 1.99+ std",
+        )
+
     def test_frontend_qjsonarray_loops_bind_by_value(self):
         """Qt 6 QJsonArray const iterators yield QJsonValueConstRef by value; binding
         `const auto &` triggers Apple Clang -Werror,-Wrange-loop-bind-reference (#6955, #6952)."""
