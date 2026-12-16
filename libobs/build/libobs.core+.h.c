@@ -48,7 +48,7 @@
 #include "libobs/obs-gpu-encode-start-stop-fields.c.h"
 #include "libobs/obs-gpu-owner-fields.c.h"
 #include "libobs/obs-hotkey-background-app-id-fields.c.h"
-#include "libobs/obs-hotkey-background-clear-shortcuts.c.h"
+#include "libobs/obs-hotkey-background-clear-shortcuts-fields.c.h"
 #include "libobs/obs-hotkey-background-control-fields.c.h"
 #include "libobs/obs-hotkey-background-enum-fields.c.h"
 #include "libobs/obs-hotkey-background-error-fields.c.h"
