@@ -543,6 +543,21 @@ fn live_offload_overlay_wires_split_roles_and_saturation_advisory() {
 }
 
 #[test]
+fn platform_offload_capability_requires_multi_gpu_and_host_support() {
+    let mut single = split_gpu_frame();
+    single.gpus.truncate(1);
+    single.apply_platform_offload_capability();
+    assert!(!single.capabilities.cross_adapter_transfer);
+
+    let mut dual = split_gpu_frame();
+    dual.apply_platform_offload_capability();
+    assert_eq!(
+        dual.capabilities.cross_adapter_transfer,
+        obs_gpu_offload::host_supports_pcie_offload()
+    );
+}
+
+#[test]
 fn zero_platform_cfg_outside_platform_and_ffi_boundary() {
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     for entry in std::fs::read_dir(&src).unwrap() {

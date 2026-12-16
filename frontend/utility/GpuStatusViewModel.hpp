@@ -105,6 +105,12 @@ struct CrossAdapterTransferSummary {
 	std::string transport;
 };
 
+struct OffloadConfig {
+	bool enabled = false;
+	std::string targetAdapterId; // empty = Auto secondary GPU
+	std::string policy = "auto"; // "auto", "copy_engine_raw", "pre_convert_yuv"
+};
+
 struct ReportModel {
 	std::string adapter;
 	std::string summary;
@@ -167,6 +173,15 @@ struct Strings {
 	std::string idleDgpuTooltip = "Advisory: OBS is running on the integrated GPU while a discrete GPU is idle.";
 	std::string offloadSaturationTooltip =
 		"Advisory: Primary GPU is saturated (>95%) while a secondary GPU is idle; consider GPU-split offload.";
+	std::string offloadActiveBadge = "Active";
+	std::string offloadInactiveBadge = "Inactive";
+	std::string offloadLatencyLabel = "Copy Latency";
+	std::string offloadThroughputLabel = "PCIe Throughput";
+	std::string offloadDroppedLabel = "Dropped";
+	std::string offloadAutoTarget = "Auto (secondary GPU)";
+	std::string offloadPolicyAuto = "Auto (SM vs PCIe)";
+	std::string offloadPolicyRaw = "Copy Engine Raw (zero SM contention)";
+	std::string offloadPolicyYuv = "Pre-convert NV12/P010 (save PCIe)";
 	std::string vramBudgetHigh = "VRAM budget pressure";
 	std::string tooltipFooter = "Click for breakdown & live GPU flame graph";
 	std::string totalPrefix = "Total";
@@ -183,7 +198,10 @@ struct EngineDisplayItem {
 
 struct DialogVisibilityPlan {
 	bool showIdleDgpuBanner = false;
+	bool showOffloadSaturationBanner = false;
 	bool showSystemGpusCard = false;
+	bool showSplitGpuCard = false;
+	bool showSplitGpuControls = false;
 	bool showEnginesCard = false;
 	bool showTopConsumersCard = false;
 	bool showTopProcessRows = false;
@@ -403,6 +421,100 @@ inline void AppendActiveGpuDetails(const AdapterSnapshot &active, const ReportMo
 	}
 }
 
+inline bool EqualsAsciiCaseInsensitive(const std::string &a, const std::string &b)
+{
+	if (a.size() != b.size()) {
+		return false;
+	}
+	for (size_t i = 0; i < a.size(); ++i) {
+		const unsigned char ca = static_cast<unsigned char>(a[i]);
+		const unsigned char cb = static_cast<unsigned char>(b[i]);
+		const unsigned char la = (ca >= 'A' && ca <= 'Z') ? static_cast<unsigned char>(ca + 32) : ca;
+		const unsigned char lb = (cb >= 'A' && cb <= 'Z') ? static_cast<unsigned char>(cb + 32) : cb;
+		if (la != lb) {
+			return false;
+		}
+	}
+	return true;
+}
+
+inline std::string FindAdapterNameById(const ReportModel &model, const std::string &adapterId)
+{
+	for (const auto &g : model.gpus) {
+		if (!adapterId.empty() && EqualsAsciiCaseInsensitive(g.id, adapterId)) {
+			return g.name.empty() ? adapterId : g.name;
+		}
+	}
+	return adapterId;
+}
+
+inline std::vector<const AdapterSnapshot *> SecondaryGpuCandidates(const ReportModel &model)
+{
+	std::vector<const AdapterSnapshot *> out;
+	const AdapterSnapshot *active = model.ActiveGpu();
+	for (const auto &g : model.gpus) {
+		if (&g != active) {
+			out.push_back(&g);
+		}
+	}
+	return out;
+}
+
+inline std::string FormatLatencyMs(uint64_t copyLatencyNs)
+{
+	char buf[32];
+	std::snprintf(buf, sizeof(buf), "%.2f ms", static_cast<double>(copyLatencyNs) / 1e6);
+	return std::string(buf);
+}
+
+inline std::string FormatThroughputMbS(double throughputMbS)
+{
+	char buf[40];
+	const double clamped = std::isfinite(throughputMbS) && throughputMbS >= 0.0 ? throughputMbS : 0.0;
+	std::snprintf(buf, sizeof(buf), "%.1f MB/s", clamped);
+	return std::string(buf);
+}
+
+inline std::string FormatOffloadRouteLabel(const ReportModel &model, const CrossAdapterTransferSummary &xfer,
+					   const Strings &s)
+{
+	const std::string srcName = FindAdapterNameById(model, xfer.sourceAdapter);
+	const std::string dstName = FindAdapterNameById(model, xfer.destAdapter);
+	return srcName + " (" + s.badgeCapture + " · " + s.badgeComposite + ")  →  " + dstName + " (" + s.badgeEncode +
+	       ")";
+}
+
+inline std::optional<uint64_t> ParseHexLuid(const std::string &adapterId)
+{
+	std::string s = adapterId;
+	if (s.rfind("luid:", 0) == 0 || s.rfind("LUID:", 0) == 0) {
+		s = s.substr(5);
+	}
+	if (s.rfind("0x", 0) == 0 || s.rfind("0X", 0) == 0) {
+		s = s.substr(2);
+	} else {
+		return std::nullopt;
+	}
+	if (s.empty() || s.size() > 16) {
+		return std::nullopt;
+	}
+	uint64_t val = 0;
+	for (char c : s) {
+		uint64_t digit = 0;
+		if (c >= '0' && c <= '9') {
+			digit = static_cast<uint64_t>(c - '0');
+		} else if (c >= 'a' && c <= 'f') {
+			digit = static_cast<uint64_t>(10 + (c - 'a'));
+		} else if (c >= 'A' && c <= 'F') {
+			digit = static_cast<uint64_t>(10 + (c - 'A'));
+		} else {
+			return std::nullopt;
+		}
+		val = (val << 4U) | digit;
+	}
+	return val;
+}
+
 inline void AppendCrossAdapterSummaryLine(const ReportModel &model, const Strings &s, std::vector<std::string> &lines)
 {
 	if (const auto &xfer = model.crossAdapterTransfer; xfer.has_value()) {
@@ -446,7 +558,6 @@ inline void AppendMultiGpuMiniList(const ReportModel &model, const AdapterSnapsh
 	if (model.idleDgpuAdvisory) {
 		lines.push_back(s.idleDgpuTooltip);
 	}
-	AppendCrossAdapterSummaryLine(model, s, lines);
 }
 
 inline std::vector<std::string> BuildTooltipLines(const ReportModel &model, const Strings &s = Strings())
@@ -464,6 +575,7 @@ inline std::vector<std::string> BuildTooltipLines(const ReportModel &model, cons
 	}
 
 	AppendMultiGpuMiniList(model, active, splitRoles, s, lines);
+	AppendCrossAdapterSummaryLine(model, s, lines);
 
 	for (const auto &d : model.details) {
 		if (!d.empty()) {
@@ -481,7 +593,12 @@ inline DialogVisibilityPlan ComputeDialogPlan(const ReportModel &model, const St
 {
 	DialogVisibilityPlan plan;
 	plan.showIdleDgpuBanner = model.idleDgpuAdvisory;
+	plan.showOffloadSaturationBanner = model.offloadSaturationAdvisory && !model.crossAdapterTransfer.has_value();
 	plan.showSystemGpusCard = !model.gpus.empty();
+
+	const bool hasActiveSplit = model.crossAdapterTransfer.has_value() || model.HasSplitPipelineRoles();
+	plan.showSplitGpuControls = model.capabilities.crossAdapterTransfer && model.gpus.size() >= 2;
+	plan.showSplitGpuCard = hasActiveSplit || plan.showSplitGpuControls;
 
 	const AdapterSnapshot *active = model.ActiveGpu();
 	if (active != nullptr) {

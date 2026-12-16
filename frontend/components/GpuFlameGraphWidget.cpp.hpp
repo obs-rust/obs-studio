@@ -136,9 +136,12 @@ public:
 	explicit FlameCanvas(QWidget *parent = nullptr) : QWidget(parent)
 	{
 		setMouseTracking(true);
-		setMinimumHeight(140);
-		setSizePolicy(QSizePolicy::Expanding, QSizePolicy::MinimumExpanding);
+		setFixedHeight(targetHeight);
+		setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
 	}
+
+	QSize sizeHint() const override { return QSize(500, targetHeight); }
+	QSize minimumSizeHint() const override { return QSize(200, targetHeight); }
 
 	void SetData(const GpuFlameGraphLayout::LayoutResult *layoutPtr, uint64_t budgetNsIn, bool zoomedIn)
 	{
@@ -146,7 +149,12 @@ public:
 		budgetNs = budgetNsIn;
 		zoomed = zoomedIn;
 		if (layout) {
-			setMinimumHeight(std::max(140, static_cast<int>(layout->TotalHeight(metrics))));
+			const int h = std::max(140, static_cast<int>(std::ceil(layout->TotalHeight(metrics))));
+			if (targetHeight != h || minimumHeight() != h || maximumHeight() != h) {
+				targetHeight = h;
+				setFixedHeight(targetHeight);
+				updateGeometry();
+			}
 		}
 		update();
 	}
@@ -213,7 +221,8 @@ protected:
 			const QString budgetLabel =
 				QString::number(static_cast<double>(budgetNs) / 1000000.0, 'f', 1) + " ms";
 			p.setPen(QColor(0xd9, 0x30, 0x25));
-			p.drawText(QRectF(std::max(4.0, layout->budgetX - 90.0), 2.0, 86.0, 16.0),
+			const double labelRight = std::min(layout->budgetX - 4.0, w - 64.0);
+			p.drawText(QRectF(std::max(4.0, labelRight - 86.0), 2.0, 86.0, 16.0),
 				   Qt::AlignRight | Qt::AlignVCenter, budgetLabel);
 		}
 	}
@@ -317,6 +326,7 @@ private:
 	const GpuFlameGraphLayout::LayoutResult *layout = nullptr;
 	GpuFlameGraphLayout::LayoutMetrics metrics;
 	uint64_t budgetNs = 16666667;
+	int targetHeight = 140;
 	bool zoomed = false;
 	int hoveredBarId = -1;
 };
@@ -326,6 +336,7 @@ GpuFlameGraphWidget::GpuFlameGraphWidget(QWidget *parent, Backend backendIn)
 	  backend(backendIn.acquire ? std::move(backendIn) : DefaultLibobsBackend())
 {
 	setObjectName("GpuFlameGraphWidget");
+	setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Minimum);
 
 	auto *root = new QVBoxLayout(this);
 	root->setContentsMargins(6, 6, 6, 6);
@@ -563,6 +574,14 @@ void GpuFlameGraphWidget::RebuildLayout()
 	layout = GpuFlameGraphLayout::ComputeLayout(snapshot, canvasW, useEma, zoomPath, externalGpuPercent);
 	if (canvas) {
 		canvas->SetData(&layout, snapshot.frameBudgetNs, !zoomPath.empty());
+		updateGeometry();
+		if (QLayout *wl = QWidget::layout()) {
+			wl->invalidate();
+			wl->activate();
+		}
+		if (QWidget *p = parentWidget()) {
+			p->updateGeometry();
+		}
 	}
 }
 

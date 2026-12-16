@@ -7,6 +7,8 @@
 
 #include <string>
 
+struct obs_data;
+
 /* GPU acceleration status (obs-rust/obs-studio#846): is OBS rendering on a
  * hardware GPU? The classification lives in rust/obs-gpu-status. */
 namespace GpuStatus {
@@ -55,5 +57,13 @@ void Init();
 /* Probe the system's GPUs on a thread now, so Init() does not wait for it
  * (nvidia-smi takes tens of milliseconds). */
 void Prefetch();
+
+/* Split-GPU / Cross-Adapter PCIe offload configuration (#6894).
+ * Stored in user config ([Video] GpuOffloadEnabled / GpuOffloadTargetAdapter /
+ * GpuOffloadPolicy) and injected into hardware encoder settings when enabled
+ * (zero-overhead no-op when disabled). */
+GpuStatusViewModel::OffloadConfig LoadOffloadConfig();
+void SaveOffloadConfig(const GpuStatusViewModel::OffloadConfig &config);
+void ApplyOffloadEncoderSettings(struct obs_data *settings);
 
 } // namespace GpuStatus

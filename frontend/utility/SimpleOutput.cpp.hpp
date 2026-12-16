@@ -381,6 +381,7 @@ void SimpleOutput::Update()
 		}
 	}
 
+	GpuStatus::ApplyOffloadEncoderSettings(videoSettings);
 	obs_encoder_update(videoStreaming, videoSettings);
 	obs_encoder_update(audioStreaming, audioSettings);
 	obs_encoder_update(audioArchive, audioSettings);

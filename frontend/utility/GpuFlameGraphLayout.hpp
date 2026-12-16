@@ -320,8 +320,8 @@ inline void PopulateTransferLane(const FlameSnapshot &snap, double canvasWidthPx
 	bar.x = 0.0;
 	bar.width = std::clamp(static_cast<double>(xfer.copyLatencyNs) * pxPerNs, 4.0, canvasWidthPx);
 	char labelBuf[256];
-	std::snprintf(labelBuf, sizeof(labelBuf), "%s -> %s (%s, %.1f MB/s%s)", xfer.sourceAdapterId.c_str(),
-		      xfer.destAdapterId.c_str(), xfer.transport.c_str(), xfer.throughputMbS,
+	std::snprintf(labelBuf, sizeof(labelBuf), "%s (%s -> %s, %.1f MB/s%s)", xfer.transport.c_str(),
+		      xfer.sourceAdapterId.c_str(), xfer.destAdapterId.c_str(), xfer.throughputMbS,
 		      xfer.droppedOffloads > 0 ? ", drops" : "");
 	bar.name = labelBuf;
 	bar.kind = "cross_adapter_transfer";

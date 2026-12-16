@@ -231,6 +231,7 @@ void AdvancedOutput::UpdateStreamSettings()
 		obs_encoder_set_preferred_video_format(videoStreaming, VIDEO_FORMAT_NV12);
 	}
 
+	GpuStatus::ApplyOffloadEncoderSettings(settings);
 	obs_encoder_update(videoStreaming, settings);
 	if (whipSimulcastEncoders != nullptr) {
 		whipSimulcastEncoders->Update(settings, static_cast<int>(obs_data_get_int(settings, "bitrate")));
@@ -240,6 +241,7 @@ void AdvancedOutput::UpdateStreamSettings()
 inline void AdvancedOutput::UpdateRecordingSettings()
 {
 	OBSData settings = GetDataFromJsonFile("recordEncoder.json");
+	GpuStatus::ApplyOffloadEncoderSettings(settings);
 	obs_encoder_update(videoRecording, settings);
 }
 
@@ -300,6 +302,7 @@ inline void AdvancedOutput::SetupStreaming()
 	if (strcmp(id, "rtmp_custom") == 0) {
 		OBSDataAutoRelease settings = obs_data_create();
 		obs_service_apply_encoder_settings(main->GetService(), settings, nullptr);
+		GpuStatus::ApplyOffloadEncoderSettings(settings);
 		obs_encoder_update(videoStreaming, settings);
 	}
 }

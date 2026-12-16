@@ -3,6 +3,7 @@
 /* C ABI of rust/obs-gpu-status (src/ffi/mod.rs), linked into the frontend
  * only when ENABLE_RUST_LIBOBS is on (obs-rust/obs-studio#846). */
 
+#include <stdbool.h>
 #include <stdint.h>
 
 #ifdef __cplusplus
@@ -43,6 +44,12 @@ void obs_gpu_status_log_line(const char *line);
  * example a source that is too slow), one per line, or NULL. Free a non-NULL
  * result with obs_gpu_status_free. */
 char *obs_gpu_status_take_log(void);
+
+/* Cross-adapter GPU-split offload status bridge (#6894). */
+bool obs_gpu_status_offload_supported(void);
+void obs_gpu_status_publish_offload(const char *source_adapter_id, const char *dest_adapter_id, const char *transport,
+				    uint64_t copy_latency_ns, double throughput_mb_s, uint64_t dropped_offloads);
+void obs_gpu_status_clear_offload(void);
 
 #ifdef __cplusplus
 }

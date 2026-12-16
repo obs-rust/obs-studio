@@ -214,11 +214,44 @@ static void test_6894_split_pipeline_roles_badges()
 
 	// Offload saturation advisory renders when GPU A >95% and offload is inactive
 	ReportModel sat;
+	sat.capabilities.crossAdapterTransfer = true;
 	sat.gpus = {gpuA, gpuB};
 	sat.offloadSaturationAdvisory = true;
 	auto satLines = BuildTooltipLines(sat);
 	check(has_line_containing(satLines, "Primary GPU is saturated (>95%)"),
 	      "tooltip shows offload saturation advisory when GPU A >95% and secondary GPU is idle");
+
+	// Dialog visibility plan for split-GPU card, controls, and saturation banner
+	auto splitPlan = ComputeDialogPlan(split);
+	check(splitPlan.showSplitGpuCard, "active split-GPU transfer shows Split-GPU card");
+	check(splitPlan.showSplitGpuControls, "multi-GPU offload-capable host shows Split-GPU controls");
+	check(!splitPlan.showOffloadSaturationBanner, "saturation banner hidden while offload is active");
+
+	auto satPlan = ComputeDialogPlan(sat);
+	check(satPlan.showOffloadSaturationBanner, "saturation banner shown when GPU A >95% and offload inactive");
+	check(satPlan.showSplitGpuCard && satPlan.showSplitGpuControls,
+	      "multi-GPU idle offload host shows Split-GPU card & controls");
+
+	// Single-GPU / macOS UMA hides Split-GPU card and controls (zero clutter)
+	ReportModel singleGpu;
+	singleGpu.gpus = {gpuB};
+	auto singlePlan = ComputeDialogPlan(singleGpu);
+	check(!singlePlan.showSplitGpuCard && !singlePlan.showSplitGpuControls,
+	      "single-GPU / UMA hides Split-GPU card and controls");
+
+	// Route formatting, secondary candidates, and hex LUID parsing
+	gpuA.id = "0000:00:02.0";
+	gpuB.id = "0000:01:00.0";
+	split.gpus = {gpuA, gpuB};
+	const std::string route = FormatOffloadRouteLabel(split, xfer, Strings());
+	check(route.find("Intel UHD 770") != std::string::npos && route.find("NVIDIA RTX 4080") != std::string::npos,
+	      "FormatOffloadRouteLabel resolves human-readable GPU names");
+	check(FormatLatencyMs(620000) == "0.62 ms", "FormatLatencyMs formats nanoseconds to ms");
+	check(FormatThroughputMbS(746.5) == "746.5 MB/s", "FormatThroughputMbS formats MB/s");
+	check(SecondaryGpuCandidates(split).size() == 1, "SecondaryGpuCandidates excludes active composite GPU");
+	check(ParseHexLuid("0x1a2b3c4d").value_or(0) == 0x1a2b3c4dULL, "ParseHexLuid parses 0x hex LUID");
+	check(ParseHexLuid("luid:0x1002").value_or(0) == 0x1002ULL, "ParseHexLuid parses luid:0x prefix");
+	check(!ParseHexLuid("/dev/dri/renderD129").has_value(), "ParseHexLuid rejects Linux DRM node paths");
 
 	// Timer gating delegates cleanly to GpuStatusTimerPolicy (#6578)
 	check(DialogRefreshIntervalMs(true, false) == 0, "hidden/minimized dialog stops 1 Hz timer");

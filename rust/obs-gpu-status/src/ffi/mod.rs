@@ -100,7 +100,7 @@ pub unsafe extern "C" fn obs_gpu_status_report(
     let devices = DEVICES.get(crate::platform::system_devices);
     let log_lines = LOG.lock().unwrap_or_else(|e| e.into_inner()).lines();
     let published = USAGE.lock().unwrap_or_else(|e| e.into_inner()).clone();
-    let (usage, stale, telemetry) = match published {
+    let (usage, stale, mut telemetry) = match published {
         Some(p) => {
             let usage = crate::usage::current(p.sample, p.taken, p.interval, Instant::now());
             let stale = p.sample.is_some() && usage.is_none();
@@ -108,6 +108,13 @@ pub unsafe extern "C" fn obs_gpu_status_report(
         }
         None => (None, false, None),
     };
+    if let Some(ref mut t) = telemetry {
+        t.apply_platform_offload_capability();
+        if obs_gpu_offload::is_offload_active() {
+            let offload = obs_gpu_offload::snapshot_active();
+            t.apply_live_offload(offload.as_ref());
+        }
+    }
     let report = Report::new(adapter.as_deref(), devices, frames)
         .with_log_lines(log_lines)
         .with_usage(usage)
@@ -236,7 +243,12 @@ fn sample_usage() {
             });
         }
         let start = Instant::now();
-        let frame = telemetry.sample(&adapter);
+        let mut frame = telemetry.sample(&adapter);
+        frame.apply_platform_offload_capability();
+        if obs_gpu_offload::is_offload_active() {
+            let offload = obs_gpu_offload::snapshot_active();
+            frame.apply_live_offload(offload.as_ref());
+        }
         let sample = frame
             .active_percent()
             .map(|percent| UsageSample {
@@ -294,4 +306,76 @@ pub extern "C" fn obs_gpu_status_take_log() -> *mut c_char {
     }
     // Source names and times only: no interior NUL.
     CString::new(lines.join("\n")).map_or(std::ptr::null_mut(), CString::into_raw)
+}
+
+/// Returns `true` on platforms that support cross-adapter PCIe offload
+/// (Windows and Linux; `false` on Apple Silicon macOS UMA).
+#[unsafe(no_mangle)]
+pub extern "C" fn obs_gpu_status_offload_supported() -> bool {
+    obs_gpu_offload::host_supports_pcie_offload()
+}
+
+/// Publishes an active cross-adapter PCIe offload snapshot into the shared
+/// frontend telemetry overlay so `obs_gpu_status_report` reflects split-GPU
+/// roles and transfer metrics immediately.
+///
+/// # Safety
+/// `source_adapter_id`, `dest_adapter_id`, and `transport` must each be null
+/// or a valid NUL-terminated UTF-8 string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn obs_gpu_status_publish_offload(
+    source_adapter_id: *const c_char,
+    dest_adapter_id: *const c_char,
+    transport: *const c_char,
+    copy_latency_ns: u64,
+    throughput_mb_s: f64,
+    dropped_offloads: u64,
+) {
+    let to_str = |p: *const c_char| -> String {
+        if p.is_null() {
+            String::new()
+        } else {
+            // SAFETY: Caller guarantees NUL-terminated C string when non-null.
+            unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned()
+        }
+    };
+    let src = to_str(source_adapter_id);
+    let dst = to_str(dest_adapter_id);
+    let transport_str = to_str(transport);
+    let roles = vec![
+        obs_gpu_offload::PipelineRoleAssignment {
+            adapter_id: src.clone(),
+            capture: true,
+            composite: true,
+            encode: false,
+        },
+        obs_gpu_offload::PipelineRoleAssignment {
+            adapter_id: dst.clone(),
+            capture: false,
+            composite: false,
+            encode: true,
+        },
+    ];
+    obs_gpu_offload::publish_active_snapshot(obs_gpu_offload::CrossAdapterTransferSnapshot {
+        active: true,
+        source_adapter_id: src,
+        dest_adapter_id: dst,
+        copy_latency_ns,
+        throughput_mb_s,
+        queue_depth: 1,
+        ring_capacity: 3,
+        dropped_offloads,
+        submitted_frames: 0,
+        completed_frames: 0,
+        transport: transport_str,
+        pixel_format: String::new(),
+        roles,
+    });
+}
+
+/// Clears any published frontend cross-adapter offload snapshot (returning to
+/// zero-overhead single-GPU mode).
+#[unsafe(no_mangle)]
+pub extern "C" fn obs_gpu_status_clear_offload() {
+    obs_gpu_offload::clear_active_snapshot();
 }

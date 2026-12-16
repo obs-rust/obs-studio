@@ -95,6 +95,20 @@ surfaces when active (and remains `null` with 0% overhead in single-GPU mode):
     `GpuFlameGraphWidget` renders the conditional **Cross-Adapter Transfer** lane alongside
     the parallel **Hardware Encode** lane.
 
+### GPU Status Pane (`OBSGpuStatusDialog`) Captures
+
+Clicking the status-bar **GPU** button opens `OBSGpuStatusDialog`, which shows live split
+pipeline badges (`Capture`, `Composite`, `Encode`), the **Split-GPU / PCIe Offload** card
+(live transport, route, copy latency, PCIe throughput, dropped offloads, and persisted
+secondary-GPU encode controls), and the expanded **Live GPU Flame Graph** with the
+parallel **Hardware Encode** and **Cross-GPU Transfer (PCIe Offload)** lanes (rendered
+directly from the Qt6 `OBSGpuStatusDialog` + `GpuFlameGraphWidget` widgets in OBS's Yami
+dark theme):
+
+![OBS Studio Rust GPU Inspector dialog showing Split-GPU / PCIe Offload active across RTX 2080 Ti (Capture, Composite) and Intel Arc A380 (Encode) with live latency, throughput, drops, and interactive controls](images/gpu-inspector-split-gpu.png)
+
+![OBS Studio Rust GPU Inspector dialog with Live GPU Flame Graph expanded showing compact Split-GPU offload route, Canvas Composite passes on GPU A, Hardware Encode lane on GPU B, and Cross-GPU Transfer (PCIe Offload) lane](images/gpu-flame-graph-split-gpu.png)
+
 ## Measured Overhead & Zero-Leakage Audit (#6982)
 
 Measured in release mode (`rustc --edition 2024 -O`) on Linux (`NVIDIA GeForce RTX 2080 Ti`,

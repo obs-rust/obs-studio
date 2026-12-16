@@ -150,12 +150,77 @@ OBSGpuStatusDialog::OBSGpuStatusDialog(QWidget *parent, QueryFn queryFnIn)
 	idleDgpuBanner->setVisible(false);
 	contentLayout->addWidget(idleDgpuBanner);
 
+	// Offload saturation advisory banner (primary GPU >95% while secondary GPU is idle)
+	offloadSaturationBanner = new QFrame(scrollContent);
+	offloadSaturationBanner->setObjectName("offloadSaturationBanner");
+	offloadSaturationBanner->setFrameShape(QFrame::StyledPanel);
+	offloadSaturationBanner->setStyleSheet(
+		"QFrame#offloadSaturationBanner { border: 1px solid #d29922; border-radius: 4px; }");
+	auto *satLayout = new QVBoxLayout(offloadSaturationBanner);
+	satLayout->setContentsMargins(10, 8, 10, 8);
+	satLayout->setSpacing(4);
+	offloadSaturationLabel =
+		new QLabel(TrKey("Basic.StatusBar.GpuInspector.Offload.SaturationBanner",
+				 "Primary GPU is saturated (>95%) while a secondary GPU is idle. "
+				 "Enable Split-GPU Offload below to move hardware encoding to the secondary GPU."),
+			   offloadSaturationBanner);
+	offloadSaturationLabel->setWordWrap(true);
+	satLayout->addWidget(offloadSaturationLabel);
+	offloadSaturationBanner->setVisible(false);
+	contentLayout->addWidget(offloadSaturationBanner);
+
 	// System GPUs (Live · 1s)
 	systemGpusCard = MakeSectionCard(
 		scrollContent, TrKey("Basic.StatusBar.GpuInspector.Section.SystemGpus", "System GPUs (Live · 1s)"),
 		&systemGpusLayout);
 	systemGpusCard->setVisible(false);
 	contentLayout->addWidget(systemGpusCard);
+
+	// Split-GPU / PCIe Offload (#6894)
+	QVBoxLayout *splitGpuBodyLayout = nullptr;
+	splitGpuCard = MakeSectionCard(
+		scrollContent, TrKey("Basic.StatusBar.GpuInspector.Section.SplitGpu", "Split-GPU / PCIe Offload"),
+		&splitGpuBodyLayout);
+	splitGpuCard->setObjectName("splitGpuOffloadCard");
+	splitGpuTelemetryLayout = new QVBoxLayout();
+	splitGpuTelemetryLayout->setContentsMargins(0, 0, 0, 0);
+	splitGpuTelemetryLayout->setSpacing(6);
+	splitGpuBodyLayout->addLayout(splitGpuTelemetryLayout);
+
+	splitGpuControlsWidget = new QWidget(splitGpuCard);
+	auto *controlsLayout = new QVBoxLayout(splitGpuControlsWidget);
+	controlsLayout->setContentsMargins(0, 4, 0, 0);
+	controlsLayout->setSpacing(6);
+
+	offloadEnableCheck = new QCheckBox(TrKey("Basic.StatusBar.GpuInspector.Offload.Enable",
+						 "Offload hardware encoding to secondary GPU"),
+					   splitGpuControlsWidget);
+	connect(offloadEnableCheck, &QCheckBox::toggled, this, &OBSGpuStatusDialog::OnOffloadConfigChanged);
+	controlsLayout->addWidget(offloadEnableCheck);
+
+	auto *pickerRow = new QHBoxLayout();
+	pickerRow->setContentsMargins(0, 0, 0, 0);
+	pickerRow->setSpacing(8);
+
+	auto *targetLabel = new QLabel(TrKey("Basic.StatusBar.GpuInspector.Offload.TargetGpu", "Encode GPU:"),
+				       splitGpuControlsWidget);
+	offloadTargetCombo = new QComboBox(splitGpuControlsWidget);
+	connect(offloadTargetCombo, &QComboBox::currentIndexChanged, this, &OBSGpuStatusDialog::OnOffloadConfigChanged);
+	pickerRow->addWidget(targetLabel);
+	pickerRow->addWidget(offloadTargetCombo, 1);
+
+	auto *policyLabel =
+		new QLabel(TrKey("Basic.StatusBar.GpuInspector.Offload.Policy", "Transfer:"), splitGpuControlsWidget);
+	offloadPolicyCombo = new QComboBox(splitGpuControlsWidget);
+	connect(offloadPolicyCombo, &QComboBox::currentIndexChanged, this, &OBSGpuStatusDialog::OnOffloadConfigChanged);
+	pickerRow->addWidget(policyLabel);
+	pickerRow->addWidget(offloadPolicyCombo, 1);
+
+	controlsLayout->addLayout(pickerRow);
+	splitGpuControlsWidget->setVisible(false);
+	splitGpuBodyLayout->addWidget(splitGpuControlsWidget);
+	splitGpuCard->setVisible(false);
+	contentLayout->addWidget(splitGpuCard);
 
 	// Active GPU Engines
 	enginesCard = MakeSectionCard(scrollContent,
@@ -268,6 +333,11 @@ void OBSGpuStatusDialog::SetFlameGraphWidget(QWidget *widget)
 	flameGraphGroup->list()->addRow(widget);
 }
 
+GpuFlameGraphWidget *OBSGpuStatusDialog::FlameGraph() const
+{
+	return flameGraph;
+}
+
 bool OBSGpuStatusDialog::IsRefreshTimerActive() const
 {
 	return refreshTimer && refreshTimer->isActive();
@@ -278,9 +348,24 @@ bool OBSGpuStatusDialog::IsIdleDgpuBannerVisible() const
 	return idleDgpuBanner && !idleDgpuBanner->isHidden();
 }
 
+bool OBSGpuStatusDialog::IsOffloadSaturationBannerVisible() const
+{
+	return offloadSaturationBanner && !offloadSaturationBanner->isHidden();
+}
+
 bool OBSGpuStatusDialog::IsSystemGpusCardVisible() const
 {
 	return systemGpusCard && !systemGpusCard->isHidden();
+}
+
+bool OBSGpuStatusDialog::IsSplitGpuCardVisible() const
+{
+	return splitGpuCard && !splitGpuCard->isHidden();
+}
+
+bool OBSGpuStatusDialog::IsSplitGpuControlsVisible() const
+{
+	return splitGpuControlsWidget && !splitGpuControlsWidget->isHidden();
 }
 
 bool OBSGpuStatusDialog::IsEnginesCardVisible() const
@@ -377,10 +462,16 @@ void OBSGpuStatusDialog::Refresh(const GpuStatus::Info &info)
 	const auto plan = GpuStatusViewModel::ComputeDialogPlan(info.model, strings);
 
 	idleDgpuBanner->setVisible(plan.showIdleDgpuBanner);
+	offloadSaturationBanner->setVisible(plan.showOffloadSaturationBanner);
 
 	systemGpusCard->setVisible(plan.showSystemGpusCard);
 	if (plan.showSystemGpusCard) {
 		RebuildSystemGpus(info.model, strings);
+	}
+
+	splitGpuCard->setVisible(plan.showSplitGpuCard);
+	if (plan.showSplitGpuCard) {
+		RebuildSplitGpu(info.model, strings, plan);
 	}
 
 	enginesCard->setVisible(plan.showEnginesCard);
@@ -428,6 +519,8 @@ void OBSGpuStatusDialog::ClearLayout(QVBoxLayout *layout)
 	}
 	while (QLayoutItem *item = layout->takeAt(0)) {
 		if (QWidget *w = item->widget()) {
+			w->hide();
+			w->setParent(nullptr);
 			w->deleteLater();
 		}
 		delete item;
@@ -499,6 +592,146 @@ void OBSGpuStatusDialog::RebuildSystemGpus(const GpuStatusViewModel::ReportModel
 		systemGpusLayout->addWidget(
 			BuildSystemGpuRow(gpu, model.capabilities, splitRoles, compactMode, strings, systemGpusCard));
 	}
+}
+
+static QFrame *MakeMetricTile(const QString &title, const QString &value, bool warn, QWidget *parent)
+{
+	auto *tile = new QFrame(parent);
+	tile->setObjectName("offloadMetricTile");
+	tile->setFrameShape(QFrame::StyledPanel);
+	tile->setStyleSheet(warn ? "QFrame#offloadMetricTile { border: 1px solid #d29922; border-radius: 4px; }"
+				 : "QFrame#offloadMetricTile { border: 1px solid palette(mid); border-radius: 4px; }");
+	auto *vl = new QVBoxLayout(tile);
+	vl->setContentsMargins(10, 6, 10, 6);
+	vl->setSpacing(2);
+
+	auto *lbl = new QLabel(title, tile);
+	QFont lf = lbl->font();
+	lf.setPointSizeF(std::max(8.0, lf.pointSizeF() - 1.0));
+	lbl->setFont(lf);
+	lbl->setStyleSheet("QLabel { color: palette(placeholder-text); border: none; background: transparent; }");
+	vl->addWidget(lbl);
+
+	auto *val = new QLabel(value, tile);
+	QFont vf = val->font();
+	vf.setBold(true);
+	val->setFont(vf);
+	val->setStyleSheet("QLabel { border: none; background: transparent; }");
+	vl->addWidget(val);
+	return tile;
+}
+
+void OBSGpuStatusDialog::RebuildSplitGpu(const GpuStatusViewModel::ReportModel &model,
+					 const GpuStatusViewModel::Strings &strings,
+					 const GpuStatusViewModel::DialogVisibilityPlan &plan)
+{
+	ClearLayout(splitGpuTelemetryLayout);
+
+	if (const auto &xfer = model.crossAdapterTransfer; xfer.has_value()) {
+		auto *headerWidget = new QWidget(splitGpuCard);
+		auto *hl = new QHBoxLayout(headerWidget);
+		hl->setContentsMargins(0, 0, 0, 0);
+		hl->setSpacing(6);
+
+		auto *activeBadge = new QLabel(QString::fromStdString(strings.offloadActiveBadge), headerWidget);
+		activeBadge->setStyleSheet("QLabel { padding: 1px 6px; border-radius: 3px; "
+					   "background-color: #2ea043; color: #ffffff; font-weight: bold; }");
+		hl->addWidget(activeBadge);
+
+		const QString transportText = xfer->transport.empty() ? QString("Async PCIe")
+								      : QString::fromStdString(xfer->transport);
+		hl->addWidget(MakeBadgeLabel(transportText, false, headerWidget));
+		hl->addStretch(1);
+		splitGpuTelemetryLayout->addWidget(headerWidget);
+
+		auto *routeLabel = new QLabel(
+			QString::fromStdString(GpuStatusViewModel::FormatOffloadRouteLabel(model, *xfer, strings)),
+			splitGpuCard);
+		routeLabel->setWordWrap(true);
+		QFont rf = routeLabel->font();
+		rf.setBold(true);
+		routeLabel->setFont(rf);
+		splitGpuTelemetryLayout->addWidget(routeLabel);
+
+		if (!compactMode) {
+			auto *metricsWidget = new QWidget(splitGpuCard);
+			auto *ml = new QHBoxLayout(metricsWidget);
+			ml->setContentsMargins(0, 0, 0, 0);
+			ml->setSpacing(8);
+			ml->addWidget(MakeMetricTile(
+				QString::fromStdString(strings.offloadLatencyLabel),
+				QString::fromStdString(GpuStatusViewModel::FormatLatencyMs(xfer->copyLatencyNs)), false,
+				metricsWidget));
+			ml->addWidget(MakeMetricTile(
+				QString::fromStdString(strings.offloadThroughputLabel),
+				QString::fromStdString(GpuStatusViewModel::FormatThroughputMbS(xfer->throughputMbS)),
+				false, metricsWidget));
+			ml->addWidget(MakeMetricTile(QString::fromStdString(strings.offloadDroppedLabel),
+						     QString::number(xfer->droppedFrames), xfer->droppedFrames > 0,
+						     metricsWidget));
+			splitGpuTelemetryLayout->addWidget(metricsWidget);
+		}
+	}
+
+	SyncOffloadControls(model, strings, plan.showSplitGpuControls && !compactMode);
+}
+
+void OBSGpuStatusDialog::SyncOffloadControls(const GpuStatusViewModel::ReportModel &model,
+					     const GpuStatusViewModel::Strings &strings, bool showControls)
+{
+	splitGpuControlsWidget->setVisible(showControls);
+	if (!showControls) {
+		return;
+	}
+
+	updatingOffloadControls = true;
+	const auto cfg = GpuStatus::LoadOffloadConfig();
+	offloadEnableCheck->setChecked(cfg.enabled || model.crossAdapterTransfer.has_value());
+
+	offloadTargetCombo->clear();
+	offloadTargetCombo->addItem(QString::fromStdString(strings.offloadAutoTarget), QString());
+	int targetIdx = 0;
+	for (const auto *gpu : GpuStatusViewModel::SecondaryGpuCandidates(model)) {
+		QString label = QString::fromStdString(gpu->name);
+		if (const std::string pill = GpuStatusViewModel::RolePill(gpu->role, strings); !pill.empty()) {
+			label += " [" + QString::fromStdString(pill) + "]";
+		}
+		offloadTargetCombo->addItem(label, QString::fromStdString(gpu->id));
+		if (!cfg.targetAdapterId.empty() &&
+		    GpuStatusViewModel::EqualsAsciiCaseInsensitive(gpu->id, cfg.targetAdapterId)) {
+			targetIdx = offloadTargetCombo->count() - 1;
+		}
+	}
+	offloadTargetCombo->setCurrentIndex(targetIdx);
+
+	offloadPolicyCombo->clear();
+	offloadPolicyCombo->addItem(QString::fromStdString(strings.offloadPolicyAuto), QString("auto"));
+	offloadPolicyCombo->addItem(QString::fromStdString(strings.offloadPolicyRaw), QString("copy_engine_raw"));
+	offloadPolicyCombo->addItem(QString::fromStdString(strings.offloadPolicyYuv), QString("pre_convert_yuv"));
+	int policyIdx = offloadPolicyCombo->findData(QString::fromStdString(cfg.policy));
+	offloadPolicyCombo->setCurrentIndex(policyIdx >= 0 ? policyIdx : 0);
+
+	const bool controlsEnabled = offloadEnableCheck->isChecked();
+	offloadTargetCombo->setEnabled(controlsEnabled);
+	offloadPolicyCombo->setEnabled(controlsEnabled);
+	updatingOffloadControls = false;
+}
+
+void OBSGpuStatusDialog::OnOffloadConfigChanged()
+{
+	if (updatingOffloadControls) {
+		return;
+	}
+	GpuStatusViewModel::OffloadConfig cfg;
+	cfg.enabled = offloadEnableCheck->isChecked();
+	cfg.targetAdapterId = offloadTargetCombo->currentData().toString().toStdString();
+	cfg.policy = offloadPolicyCombo->currentData().toString().toStdString();
+	if (cfg.policy.empty()) {
+		cfg.policy = "auto";
+	}
+	offloadTargetCombo->setEnabled(cfg.enabled);
+	offloadPolicyCombo->setEnabled(cfg.enabled);
+	GpuStatus::SaveOffloadConfig(cfg);
 }
 
 void OBSGpuStatusDialog::RebuildEngines(const GpuStatusViewModel::ReportModel &model,
