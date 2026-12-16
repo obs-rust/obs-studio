@@ -62,18 +62,21 @@ mod dll {
     }
 
     /// The backend cdylib's path. Cargo keeps a dev-dependency's cdylib in
-    /// `deps/`, beside the test executable; building the crate itself
-    /// (`soldr cargo build -p obs-graphics-d3d11`) puts it in the profile
-    /// directory one level up instead. Check both.
+    /// `deps/` (or under the profile directory `target/<triple>/debug/` when
+    /// Cargo's `build-dir` layout places the test binary under
+    /// `debug/build/<crate>/<hash>/out/`). Walk ancestors from the test
+    /// executable up to the profile directory so both layouts resolve.
     pub(super) fn path() -> PathBuf {
         let exe_dir = std::env::current_exe()
             .unwrap()
             .parent()
             .unwrap()
             .to_path_buf();
-        let beside = exe_dir.join("libobs_d3d11.dll");
-        if beside.exists() {
-            return beside;
+        for ancestor in exe_dir.ancestors().take(6) {
+            let candidate = ancestor.join("libobs_d3d11.dll");
+            if candidate.exists() {
+                return candidate;
+            }
         }
         exe_dir.parent().unwrap().join("libobs_d3d11.dll")
     }
