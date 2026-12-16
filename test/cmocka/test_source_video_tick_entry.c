@@ -171,7 +171,7 @@ static void on_show(void *data)
 {
 	obs_source_t *source = data;
 	record("show", data, 0.0f, false, false, false);
-	if (raise_activate_on_show)
+	if (os_atomic_load_bool(&raise_activate_on_show))
 		os_atomic_set_long(&source->activate_refs, 1);
 }
 
@@ -179,7 +179,7 @@ static void on_hide(void *data)
 {
 	obs_source_t *source = data;
 	record("hide", data, 0.0f, false, false, false);
-	if (drop_activate_on_hide)
+	if (os_atomic_load_bool(&drop_activate_on_hide))
 		os_atomic_set_long(&source->activate_refs, 0);
 }
 
@@ -211,7 +211,8 @@ static bool take_texrender(obs_source_t *source)
 static void on_video_tick(void *data, float seconds)
 {
 	obs_source_t *source = data;
-	bool texrender_free = render_texrender && source->filter_texrender ? take_texrender(source) : false;
+	bool texrender_free =
+		os_atomic_load_bool(&render_texrender) && source->filter_texrender ? take_texrender(source) : false;
 	record("video_tick", data, seconds, source->async_rendered, source->deinterlace_rendered, texrender_free);
 	if (os_atomic_load_bool(&set_rendered)) {
 		source->async_rendered = true;
@@ -296,9 +297,9 @@ static bool skip_without_core(void)
 static obs_source_t *make(const char *id)
 {
 	os_atomic_set_bool(&set_rendered, false);
-	raise_activate_on_show = false;
-	drop_activate_on_hide = false;
-	render_texrender = false;
+	os_atomic_set_bool(&raise_activate_on_show, false);
+	os_atomic_set_bool(&drop_activate_on_hide, false);
+	os_atomic_set_bool(&render_texrender, false);
 	os_atomic_set_long(&rendered_at_tick_start, 0);
 	obs_source_t *source = obs_source_create_private(id, "source", NULL);
 	assert_non_null(source);
@@ -315,9 +316,9 @@ static obs_source_t *make(const char *id)
 static void free_source(obs_source_t *source)
 {
 	os_atomic_set_bool(&set_rendered, false);
-	raise_activate_on_show = false;
-	drop_activate_on_hide = false;
-	render_texrender = false;
+	os_atomic_set_bool(&raise_activate_on_show, false);
+	os_atomic_set_bool(&drop_activate_on_hide, false);
+	os_atomic_set_bool(&render_texrender, false);
 	os_atomic_set_long(&source->show_refs, 0);
 	os_atomic_set_long(&source->activate_refs, 0);
 	wait_ticks(2);
@@ -458,7 +459,7 @@ static void activate_count_loaded_after_show_edge(void **state)
 		return;
 	obs_source_t *source = make(FULL_ID);
 
-	raise_activate_on_show = true;
+	os_atomic_set_bool(&raise_activate_on_show, true);
 	os_atomic_set_long(&source->show_refs, 1);
 	for (int ms = 0; !source->active; ms++) {
 		assert_true(ms < WAIT_MS);
@@ -476,8 +477,8 @@ static void activate_count_loaded_after_show_edge(void **state)
 	assert_true(source->showing);
 	assert_true(source->active);
 
-	raise_activate_on_show = false;
-	drop_activate_on_hide = true;
+	os_atomic_set_bool(&raise_activate_on_show, false);
+	os_atomic_set_bool(&drop_activate_on_hide, true);
 	reset_events();
 	os_atomic_set_long(&source->show_refs, 0);
 	for (int ms = 0; source->active; ms++) {
@@ -519,11 +520,11 @@ static void filter_texrender_reset_every_tick(void **state)
 	obs_leave_graphics();
 
 	source->filter_texrender = texrender;
-	render_texrender = true;
+	os_atomic_set_bool(&render_texrender, true);
 	wait_ticks(1);
 	reset_events();
 	wait_events(20);
-	render_texrender = false;
+	os_atomic_set_bool(&render_texrender, false);
 	struct event list[20];
 	size_t n = snapshot(list, 20);
 	size_t calls = 0;
