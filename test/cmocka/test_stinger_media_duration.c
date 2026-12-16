@@ -401,6 +401,29 @@ static obs_scene_t *solid_scene(const char *name, enum colour colour)
 }
 
 /* ------------------------------------------------------------------------ */
+/* parking the graphics thread in a Stinger update (#7017) */
+
+static struct obs_source_info parking_ffmpeg_source;
+static void *(*ffmpeg_create)(obs_data_t *settings, obs_source_t *source);
+static long park_at_create;
+static long create_parked;
+static os_sem_t *create_resume;
+
+/* The Stinger creates its clip and track matte sources in its update, which
+ * runs on the graphics thread. Armed with n, the nth create from then on
+ * parks there until the case lets it go. It says so through a relaxed
+ * store, so the case learns it without ordering itself after the update. */
+static void *parking_ffmpeg_create(obs_data_t *settings, obs_source_t *source)
+{
+	if (__atomic_load_n(&park_at_create, __ATOMIC_RELAXED) &&
+	    __atomic_sub_fetch(&park_at_create, 1, __ATOMIC_RELAXED) == 0) {
+		__atomic_store_n(&create_parked, 1, __ATOMIC_RELAXED);
+		os_sem_wait(create_resume);
+	}
+	return ffmpeg_create(settings, source);
+}
+
+/* ------------------------------------------------------------------------ */
 
 static int group_setup(void **state)
 {
@@ -437,7 +460,12 @@ static int group_setup(void **state)
 		return 0;
 	}
 
-	obs_register_source(&ffmpeg_source);
+	/* the clip source, with a create that update_parked_in_new_matte can
+	 * park (#7017) */
+	parking_ffmpeg_source = ffmpeg_source;
+	ffmpeg_create = ffmpeg_source.create;
+	parking_ffmpeg_source.create = parking_ffmpeg_create;
+	obs_register_source(&parking_ffmpeg_source);
 	obs_register_source(&solid_source);
 
 	if (obs_open_module(&transitions, TRANSITIONS_MODULE_PATH, TRANSITIONS_DATA_PATH) != MODULE_SUCCESS ||
@@ -722,6 +750,93 @@ static void good_header_preloaded_plays_whole_clip(void **state)
 	check("good header, preloaded", &w);
 }
 
+/* Replacing a Stinger's clip (a file change from the properties dialog or
+ * obs-websocket) runs its update on the graphics thread, while the audio
+ * thread mixes the clip's audio and the UI and the audio thread list the
+ * transition's children. The update wrote the new clip source and the audio
+ * mix callbacks into the fields the others read, with nothing ordering the
+ * two (#7017). The case parks the update in its second create (the track
+ * matte file, after the clip is written) and lists the children from the
+ * test thread meanwhile; ThreadSanitizer reports the pair when nothing orders
+ * them. Outside ThreadSanitizer it checks that the update finishes and the
+ * listing returns. */
+
+static void count_child(obs_source_t *parent, obs_source_t *child, void *param)
+{
+	UNUSED_PARAMETER(parent);
+	UNUSED_PARAMETER(child);
+	(*(size_t *)param)++;
+}
+
+static size_t clip_children(obs_source_t *stinger)
+{
+	size_t n = 0;
+	obs_source_enum_full_tree(stinger, count_child, &n);
+	return n;
+}
+
+static bool wait_clip_children(obs_source_t *stinger, size_t want, int ms)
+{
+	for (int i = 0; i < ms / 10; i++) {
+		if (clip_children(stinger) == want)
+			return true;
+		os_sleep_ms(10);
+	}
+	return false;
+}
+
+static void update_parked_in_new_matte(void **state)
+{
+	UNUSED_PARAMETER(state);
+	if (!obs_up)
+		skip();
+
+	assert_int_equal(os_sem_init(&create_resume, 0), 0);
+
+	obs_data_t *settings = obs_data_create();
+	obs_data_set_string(settings, "path", good_path);
+	obs_source_t *stinger = obs_source_create_private("obs_stinger_transition", "parked stinger", settings);
+	obs_data_release(settings);
+	assert_non_null(stinger);
+
+	/* the first update (deferred to the graphics thread) makes the clip */
+	assert_true(wait_clip_children(stinger, 1, 3000));
+
+	/* replace the clip and add a matte file: park in the second create */
+	__atomic_store_n(&create_parked, 0, __ATOMIC_RELAXED);
+	__atomic_store_n(&park_at_create, 2, __ATOMIC_RELAXED);
+	settings = obs_data_create();
+	obs_data_set_string(settings, "path", short_path);
+	obs_data_set_bool(settings, "track_matte_enabled", true);
+	obs_data_set_int(settings, "track_matte_layout", 2 /* MATTE_LAYOUT_SEPARATE_FILE */);
+	obs_data_set_string(settings, "track_matte_path", good_path);
+	obs_source_update(stinger, settings);
+	obs_data_release(settings);
+
+	bool parked = false;
+	for (int i = 0; i < 300 && !parked; i++) {
+		os_sleep_ms(10);
+		parked = __atomic_load_n(&create_parked, __ATOMIC_RELAXED) != 0;
+	}
+
+	size_t listed = 0;
+	if (parked)
+		obs_source_enum_active_sources(stinger, count_child, &listed);
+
+	os_sem_post(create_resume);
+
+	/* the update finishes: the new clip and its matte */
+	bool updated = wait_clip_children(stinger, 2, 3000);
+
+	__atomic_store_n(&park_at_create, 0, __ATOMIC_RELAXED);
+	obs_source_release(stinger);
+	os_sem_destroy(create_resume);
+
+	assert_true(parked);
+	assert_int_equal(listed, 0); /* not transitioning */
+	assert_true(updated);
+}
+
 int main(void)
 {
 	const struct CMUnitTest tests[] = {
@@ -730,6 +845,7 @@ int main(void)
 		cmocka_unit_test(short_header_preloaded_plays_whole_clip),
 		cmocka_unit_test(good_header_plays_whole_clip),
 		cmocka_unit_test(good_header_preloaded_plays_whole_clip),
+		cmocka_unit_test(update_parked_in_new_matte),
 	};
 
 	return cmocka_run_group_tests(tests, group_setup, group_teardown);
