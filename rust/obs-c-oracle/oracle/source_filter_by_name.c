@@ -27,13 +27,16 @@ static const char *const bn_lookups[] = {"alpha", "beta", "gamma", "delta", NULL
 
 /* One call on a source listing `count` filters. The lookup asks for
  * bn_lookups[lookup]; `refuse` (or -1) is the filter get_ref answers NULL
- * for. `present` false passes a NULL source. */
+ * for. `present` false passes a NULL source. `unnamed` (or -1) is the filter
+ * whose context.name is NULL, as a private filter created without a name
+ * keeps it (#6485). */
 struct bn_case {
 	int8_t count;
 	int8_t lookup;
 	int8_t refuse;
 	uint8_t present;
 	uint8_t noise;
+	int8_t unnamed;
 };
 
 /* What one side did, in indexes into `out` (BN_OUT_COUNT long): the filter
@@ -125,7 +128,8 @@ bool oracle_filter_by_name_run(bn_query query, bn_get_log get, bn_set_log set, c
 			       size_t out_count)
 {
 	if (out_count < BN_OUT_COUNT || c->count < 0 || c->count > BN_FILTERS || c->lookup < 0 ||
-	    c->lookup >= BN_LOOKUPS || c->refuse < -1 || c->refuse >= BN_FILTERS)
+	    c->lookup >= BN_LOOKUPS || c->refuse < -1 || c->refuse >= BN_FILTERS || c->unnamed < -1 ||
+	    c->unnamed >= BN_FILTERS)
 		return false;
 
 	struct bn_fixture *f = malloc(sizeof(*f));
@@ -141,8 +145,10 @@ bool oracle_filter_by_name_run(bn_query query, bn_get_log get, bn_set_log set, c
 	f->out = out;
 	out[BN_OUT_FILTER] = BN_NULL;
 	out[BN_OUT_LEVEL] = -1;
+	char *stored[BN_FILTERS];
 	for (size_t i = 0; i < BN_FILTERS; i++) {
-		f->filters[i].context.name = bn_stored[i];
+		stored[i] = (int)i == c->unnamed ? NULL : bn_stored[i];
+		f->filters[i].context.name = stored[i];
 		f->list[i] = &f->filters[i];
 	}
 	f->parent.filters.array = f->list;
@@ -152,7 +158,7 @@ bool oracle_filter_by_name_run(bn_query query, bn_get_log get, bn_set_log set, c
 	/* The real adapters reach the fields they name. */
 	bool valid = true;
 	for (size_t i = 0; i < BN_FILTERS; i++) {
-		valid = valid && obs_source_filter_by_name_name(&f->filters[i]) == bn_stored[i];
+		valid = valid && obs_source_filter_by_name_name(&f->filters[i]) == stored[i];
 	}
 	valid = valid && obs_source_filter_by_name_count(&f->parent) == (size_t)c->count;
 	for (size_t i = 0; i < (size_t)c->count; i++) {
