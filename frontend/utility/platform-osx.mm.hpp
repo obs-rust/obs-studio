@@ -1024,3 +1024,13 @@ bool IsWhatsNewItemForPlatform(bool, bool macos, bool)
 {
 	return macos;
 }
+
+bool PlatformPrefersReducedMotion()
+{
+	@autoreleasepool {
+		if ([[NSWorkspace sharedWorkspace] accessibilityDisplayShouldReduceMotion]) {
+			return true;
+		}
+	}
+	return !QApplication::isEffectEnabled(Qt::UI_General);
+}

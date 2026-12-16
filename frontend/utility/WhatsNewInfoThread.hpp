@@ -8,7 +8,7 @@ bool FetchAndVerifyFile(const char *name, const char *file, const char *url, std
 class WhatsNewInfoThread : public QThread {
 	Q_OBJECT
 
-	virtual void run() override;
+	void run() override;
 
 signals:
 	void Result(const std::string &text);

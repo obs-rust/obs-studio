@@ -1134,6 +1134,19 @@ not get a line.
   downgrades. *Windows, macOS*, 2026-10-22. Issue
   [#1759](https://github.com/obs-rust/obs-studio/issues/1759).
 
+- **Cross-platform in-app update checker and always-visible update badge.**
+  Settings > General > Updates (auto-check toggle, Stable/Nightly channel
+  selector, and inline **Check for Updates** button) and Help > Check For
+  Updates now work uniformly on Linux, Windows, and macOS on a 24-hour check
+  cadence, verifying OBS-Studio-Rust's RSA-signed `manifest.json` on Linux
+  and Windows and Sparkle on macOS. When a newer release is available, a
+  high-contrast neon-orange status-bar pill (`Update Available (v…)`) stays
+  visible (pausing animation when hidden, minimized, or under reduced motion)
+  and opens the platform's upgrade-to-latest flow (Windows ZIP upgrade, macOS
+  Sparkle, or Linux verified GitHub release download dialog) on click; also
+  fixes macOS first-click manual update checks. *All platforms*, 2026-12-16.
+  Issue [#6911](https://github.com/obs-rust/obs-studio/issues/6911).
+
 - **Hybrid daily builds ship as nightlies before release approval.** The
   daily OBS-Studio-Rust pre-release, the `continuous` AppImage and the
   nightly update feed publish while the hybrid release approval is pending.

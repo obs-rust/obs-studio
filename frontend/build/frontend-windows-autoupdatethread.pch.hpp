@@ -11,6 +11,7 @@
 
 #include <OBSApp.hpp>
 #include <dialogs/OBSUpdate.hpp>
+#include <utility/ObsRustUpdateManifest.hpp>
 #include <utility/obs-rust-update.hpp>
 #include <utility/RemoteTextThread.hpp>
 #include <utility/WhatsNewInfoThread.hpp>

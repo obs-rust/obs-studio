@@ -71,19 +71,22 @@ static bool IsHexDigest(const string &s)
 
 static void ParseObsRustManifest(const string &text, ObsRustRelease &out)
 {
+	ObsRustUpdateInfo common;
+	string parseError;
+	if (!ParseObsRustManifestMetadata(text, common, parseError)) {
+		throw parseError;
+	}
+	out.version = common.version;
+	out.tag = common.tag;
+	out.notes = common.notes;
+
 	nlohmann::json manifest = nlohmann::json::parse(text);
-	out.version = manifest.at("version").get<string>();
-	out.tag = manifest.at("tag").get<string>();
-	out.notes = manifest.value("notes", string());
 	const nlohmann::json &zip = manifest.at("windows").at(WindowsArch());
 	out.name = zip.at("name").get<string>();
 	out.url = zip.at("url").get<string>();
 	out.sha256 = zip.at("sha256").get<string>();
 	out.size = zip.at("size").get<uint64_t>();
 
-	if (!ObsRustVersionIsValid(out.version) || out.tag != "obs-studio-rust-v" + out.version) {
-		throw strprintf("Invalid version in update manifest: %s (%s)", out.version.c_str(), out.tag.c_str());
-	}
 	string prefix = WIN_RELEASE_DOWNLOAD_URL + out.tag + "/";
 	if (out.url.compare(0, prefix.size(), prefix) != 0 || out.name.find_first_of("/\\") != string::npos ||
 	    out.url != prefix + out.name) {
@@ -199,6 +202,16 @@ try {
 		config_set_string(App()->GetAppConfig(), "General", "UpdateBranch", WIN_DEFAULT_BRANCH);
 	}
 
+	auto channelDisplayLabel = [&branch]() -> QString {
+		const char *key = branch == OBS_RUST_NIGHTLY_BRANCH ? "Basic.Settings.General.ChannelName.nightly"
+								    : "Basic.Settings.General.ChannelName.stable";
+		QString label = QTStr(key);
+		if (label.startsWith("Basic.Settings.")) {
+			return branch == OBS_RUST_NIGHTLY_BRANCH ? QStringLiteral("Nightly") : QStringLiteral("Stable");
+		}
+		return label;
+	};
+
 	/* ----------------------------------- *
 	 * get the latest release of the branch */
 
@@ -208,7 +221,9 @@ try {
 								  : "obs-studio\\updates\\manifest-" + branch + ".json";
 	if (!FetchAndVerifyFile("manifest", manifestCache.c_str(), manifestUrl.c_str(), &text)) {
 		if (manualUpdate) {
-			info(QTStr("Updater.NoUpdatesAvailable.Title"), QTStr("Updater.NoUpdatesAvailable.Text"));
+			info(QTStr("Updater.NoUpdatesAvailable.Title"),
+			     QTStr("Updater.NoUpdatesAvailable.Details")
+				     .arg(QString::fromStdString(current), channelDisplayLabel()));
 		}
 		return;
 	}
@@ -226,8 +241,16 @@ try {
 	     release.version.c_str());
 
 	if (!updatesAvailable && !repairMode) {
+		if (!manualUpdate) {
+			config_set_int(App()->GetAppConfig(), "General", "LastUpdateCheck", (long long)time(nullptr));
+		}
+		if (OBSBasic *main = OBSBasic::Get()) {
+			QMetaObject::invokeMethod(main, &OBSBasic::ClearAvailableUpdate, Qt::QueuedConnection);
+		}
 		if (manualUpdate) {
-			info(QTStr("Updater.NoUpdatesAvailable.Title"), QTStr("Updater.NoUpdatesAvailable.Text"));
+			info(QTStr("Updater.NoUpdatesAvailable.Title"),
+			     QTStr("Updater.NoUpdatesAvailable.Details")
+				     .arg(QString::fromStdString(current), channelDisplayLabel()));
 		}
 		return;
 	} else if (updatesAvailable && repairMode) {
@@ -243,7 +266,12 @@ try {
 	 * skip this version if set to skip    */
 
 	const char *skipUpdateVer = config_get_string(App()->GetAppConfig(), "General", "SkipUpdateVersion");
-	if (!manualUpdate && !repairMode && skipUpdateVer && release.version == skipUpdateVer) {
+	const string skipStr = skipUpdateVer ? skipUpdateVer : "";
+	if (!repairMode &&
+	    DecideObsRustUpdate(current, release.version, skipStr, manualUpdate) == ObsRustUpdateDecision::Skipped) {
+		if (OBSBasic *main = OBSBasic::Get()) {
+			QMetaObject::invokeMethod(main, &OBSBasic::ClearAvailableUpdate, Qt::QueuedConnection);
+		}
 		return;
 	}
 
@@ -255,7 +283,24 @@ try {
 			return;
 		}
 	} else {
-		int queryResult = queryUpdate(manualUpdate, release.notes.c_str());
+		ObsRustUpdateInfo updateInfo;
+		updateInfo.version = release.version;
+		updateInfo.tag = release.tag;
+		updateInfo.channel = branch;
+		updateInfo.notes = release.notes;
+		updateInfo.releaseUrl = ObsRustReleasePageUrl(release.tag);
+		const string notesHtml = FormatObsRustUpdateNotesHtml(updateInfo, current, false);
+
+		if (OBSBasic *main = OBSBasic::Get()) {
+			QMetaObject::invokeMethod(main, &OBSBasic::NotifyUpdateAvailable, Qt::QueuedConnection,
+						  QString::fromStdString(release.version),
+						  QString::fromStdString(current), QString::fromStdString(branch),
+						  QString::fromStdString(release.tag),
+						  QString::fromStdString(updateInfo.releaseUrl),
+						  QString::fromStdString(notesHtml), false);
+		}
+
+		int queryResult = queryUpdate(manualUpdate, notesHtml.c_str());
 
 		if (queryResult == OBSUpdate::No) {
 			if (!manualUpdate) {
@@ -267,6 +312,9 @@ try {
 		} else if (queryResult == OBSUpdate::Skip) {
 			config_set_string(App()->GetAppConfig(), "General", "SkipUpdateVersion",
 					  release.version.c_str());
+			if (OBSBasic *main = OBSBasic::Get()) {
+				QMetaObject::invokeMethod(main, &OBSBasic::ClearAvailableUpdate, Qt::QueuedConnection);
+			}
 			return;
 		}
 	}

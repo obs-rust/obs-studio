@@ -120,6 +120,7 @@
 #include "frontend/widgets/OBSBasicStatusBar.hpp"
 #include "ui_StatusBarWidget.h"
 
+#include <components/UpdateBadgeButton.hpp>
 #include <QBoxLayout>
 #include <QMessageBox>
 #include <QPainter>
@@ -248,7 +249,9 @@
 
 /* widgets/OBSBasic_Updater.cpp */
 
+#include <dialogs/OBSUpdate.hpp>
 #include <dialogs/OBSWhatsNew.hpp>
+#include <utility/obs-rust-update.hpp>
 
 #ifdef ENABLE_SPARKLE_UPDATER
 #include <utility/MacUpdateThread.hpp>

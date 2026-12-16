@@ -7,6 +7,7 @@
  * OBS_RUST_VERSION. ci/test_update_feed.py compiles and checks it. */
 
 #include <cstddef>
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -44,6 +45,24 @@ inline std::vector<std::string> Split(const std::string &s, char sep)
 	}
 }
 
+inline bool IsAlphaNum(char c)
+{
+	return (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z');
+}
+
+inline bool IsValidPreReleaseId(const std::string &id)
+{
+	if (id.empty()) {
+		return false;
+	}
+	for (char c : id) {
+		if (!IsAlphaNum(c)) {
+			return false;
+		}
+	}
+	return true;
+}
+
 inline bool Parse(const std::string &text, Version &out)
 {
 	size_t dash = text.find('-');
@@ -58,17 +77,13 @@ inline bool Parse(const std::string &text, Version &out)
 		out.core[i] = std::stoull(core[i]);
 	}
 	out.pre.clear();
-	if (dash != std::string::npos) {
-		out.pre = Split(text.substr(dash + 1), '.');
-		for (const std::string &id : out.pre) {
-			if (id.empty()) {
-				return false;
-			}
-			for (char c : id) {
-				if (!((c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z'))) {
-					return false;
-				}
-			}
+	if (dash == std::string::npos) {
+		return true;
+	}
+	out.pre = Split(text.substr(dash + 1), '.');
+	for (const std::string &id : out.pre) {
+		if (!IsValidPreReleaseId(id)) {
+			return false;
 		}
 	}
 	return true;
@@ -86,6 +101,20 @@ inline int CompareIdentifiers(const std::string &a, const std::string &b)
 	}
 	int c = a.compare(b);
 	return c < 0 ? -1 : (c > 0 ? 1 : 0);
+}
+
+inline int ComparePreRelease(const std::vector<std::string> &a, const std::vector<std::string> &b)
+{
+	if (a.empty() || b.empty()) {
+		return (int)a.empty() - (int)b.empty();
+	}
+	for (size_t i = 0; i < a.size() && i < b.size(); i++) {
+		int c = CompareIdentifiers(a[i], b[i]);
+		if (c) {
+			return c;
+		}
+	}
+	return a.size() < b.size() ? -1 : (a.size() > b.size() ? 1 : 0);
 }
 
 } // namespace obs_rust_update
@@ -111,16 +140,7 @@ inline int CompareObsRustVersions(const std::string &a, const std::string &b)
 			return va.core[i] < vb.core[i] ? -1 : 1;
 		}
 	}
-	if (va.pre.empty() || vb.pre.empty()) {
-		return (int)va.pre.empty() - (int)vb.pre.empty();
-	}
-	for (size_t i = 0; i < va.pre.size() && i < vb.pre.size(); i++) {
-		int c = CompareIdentifiers(va.pre[i], vb.pre[i]);
-		if (c) {
-			return c;
-		}
-	}
-	return va.pre.size() < vb.pre.size() ? -1 : (va.pre.size() > vb.pre.size() ? 1 : 0);
+	return ComparePreRelease(va.pre, vb.pre);
 }
 
 /* Update channels (#1759). "stable" reads the certified feed on the Latest
@@ -128,12 +148,23 @@ inline int CompareObsRustVersions(const std::string &a, const std::string &b)
  * "continuous" pre-release. Any other UpdateBranch falls back to stable. */
 #define OBS_RUST_STABLE_FEED_URL "https://github.com/obs-rust/obs-studio/releases/latest/download/"
 #define OBS_RUST_NIGHTLY_FEED_URL "https://github.com/obs-rust/obs-studio/releases/download/continuous/"
+#define OBS_RUST_RELEASES_TAG_URL "https://github.com/obs-rust/obs-studio/releases/tag/"
 #define OBS_RUST_STABLE_BRANCH "stable"
 #define OBS_RUST_NIGHTLY_BRANCH "nightly"
+
+inline constexpr long long kObsRustUpdateCheckIntervalSec = 60LL * 60LL * 24LL;
 
 inline bool ObsRustUpdateBranchIsKnown(const std::string &branch)
 {
 	return branch == OBS_RUST_STABLE_BRANCH || branch == OBS_RUST_NIGHTLY_BRANCH;
+}
+
+inline std::string NormalizeObsRustBranch(const char *configBranch)
+{
+	if (configBranch && ObsRustUpdateBranchIsKnown(configBranch)) {
+		return configBranch;
+	}
+	return OBS_RUST_STABLE_BRANCH;
 }
 
 /* The feed URL for branch, given the stable (certified) feed URL of a file:
@@ -146,4 +177,58 @@ inline std::string ObsRustFeedUrl(const std::string &stableUrl, const std::strin
 		return stableUrl;
 	}
 	return OBS_RUST_NIGHTLY_FEED_URL + stableUrl.substr(stablePrefix.size());
+}
+
+/* Verified GitHub release page URL for an obs-studio-rust-v<semver> tag.
+ * Returns an empty string if the tag is malformed or carries path/query chars. */
+inline std::string ObsRustReleasePageUrl(const std::string &tag)
+{
+	static const std::string tagPrefix = "obs-studio-rust-v";
+	if (tag.compare(0, tagPrefix.size(), tagPrefix) != 0) {
+		return {};
+	}
+	const std::string version = tag.substr(tagPrefix.size());
+	if (!ObsRustVersionIsValid(version)) {
+		return {};
+	}
+	return std::string(OBS_RUST_RELEASES_TAG_URL) + tag;
+}
+
+enum class ObsRustUpdateDecision {
+	UpToDate,
+	Skipped,
+	UpdateAvailable,
+};
+
+inline ObsRustUpdateDecision DecideObsRustUpdate(const std::string &currentVersion, const std::string &remoteVersion,
+						 const std::string &skipVersion, bool manualCheck)
+{
+	if (!ObsRustVersionIsValid(currentVersion) || !ObsRustVersionIsValid(remoteVersion)) {
+		return ObsRustUpdateDecision::UpToDate;
+	}
+	if (CompareObsRustVersions(remoteVersion, currentVersion) <= 0) {
+		return ObsRustUpdateDecision::UpToDate;
+	}
+	if (!manualCheck && !skipVersion.empty() && remoteVersion == skipVersion) {
+		return ObsRustUpdateDecision::Skipped;
+	}
+	return ObsRustUpdateDecision::UpdateAvailable;
+}
+
+inline bool ShouldRunScheduledUpdateCheck(long long nowSec, long long lastCheckSec, uint32_t lastVersion,
+					  uint32_t currentApiVer,
+					  long long intervalSec = kObsRustUpdateCheckIntervalSec)
+{
+	if (lastVersion < currentApiVer) {
+		return true;
+	}
+	if (lastCheckSec <= 0 || nowSec < lastCheckSec) {
+		return true;
+	}
+	return (nowSec - lastCheckSec) >= intervalSec;
+}
+
+inline bool ShouldTriggerSparkleCheckAfterInit(bool manualUpdate)
+{
+	return manualUpdate;
 }

@@ -84,8 +84,12 @@ void OBSBasic::CreateFiltersWindow(obs_source_t *source)
 
 void OBSBasic::updateCheckFinished()
 {
-	ui->actionCheckForUpdates->setEnabled(true);
-	ui->actionRepair->setEnabled(true);
+	if (ui->actionCheckForUpdates) {
+		ui->actionCheckForUpdates->setEnabled(true);
+	}
+	if (ui->actionRepair) {
+		ui->actionRepair->setEnabled(true);
+	}
 }
 
 void OBSBasic::ResetUI()
@@ -336,14 +340,23 @@ void OBSBasic::on_actionRepair_triggered()
 		return;
 	}
 
-	ui->actionCheckForUpdates->setEnabled(false);
-	ui->actionRepair->setEnabled(false);
-
 	if (updateCheckThread && updateCheckThread->isRunning()) {
 		return;
 	}
 
-	updateCheckThread.reset(CreatePlatformUpdateThread(false, true));
+	QThread *repairThread = CreatePlatformUpdateThread(false, true);
+	if (!repairThread) {
+		return;
+	}
+
+	if (ui->actionCheckForUpdates) {
+		ui->actionCheckForUpdates->setEnabled(false);
+	}
+	if (ui->actionRepair) {
+		ui->actionRepair->setEnabled(false);
+	}
+
+	updateCheckThread.reset(repairThread);
 	updateCheckThread->start();
 }
 

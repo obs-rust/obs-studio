@@ -10,6 +10,7 @@
 class OBSGpuStatusDialog;
 class QPushButton;
 class QTimer;
+class UpdateBadgeButton;
 
 class OBSBasicStatusBar : public QStatusBar {
 	Q_OBJECT
@@ -65,6 +66,7 @@ private:
 	QPointer<QPushButton> gpuStatusButton;
 	QPointer<QTimer> gpuStatusTimer;
 	QPointer<OBSGpuStatusDialog> gpuStatusDialog;
+	QPointer<UpdateBadgeButton> updateBadgeButton;
 
 	QPointer<QTimer> refreshTimer;
 	QPointer<QTimer> messageTimer;
@@ -84,11 +86,16 @@ private:
 	static void OBSOutputReconnect(void *data, calldata_t *params);
 	static void OBSOutputReconnectSuccess(void *data, calldata_t *params);
 
+signals:
+	void UpdateBadgeClicked();
+
 public slots:
 	void UpdateCPUUsage();
 
 	void clearMessage();
 	void showMessage(const QString &message, int timeout = 0);
+	void ShowUpdateBadge(const QString &version, const QString &currentVersion, const QString &channel);
+	void HideUpdateBadge();
 
 private slots:
 	void Reconnect(int timeoutSeconds);

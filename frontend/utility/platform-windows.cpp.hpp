@@ -1183,3 +1183,12 @@ bool IsWhatsNewItemForPlatform(bool windows, bool, bool)
 {
 	return windows;
 }
+
+bool PlatformPrefersReducedMotion()
+{
+	BOOL animationsEnabled = TRUE;
+	if (SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &animationsEnabled, 0) && !animationsEnabled) {
+		return true;
+	}
+	return !QApplication::isEffectEnabled(Qt::UI_General);
+}

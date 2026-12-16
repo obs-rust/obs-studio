@@ -75,5 +75,8 @@ extern "C" {
 #include "json11.hpp"
 
 #include "frontend/utility/OBSProxyStyle.hpp"
+#ifdef __linux__
+#include "frontend/utility/LinuxUpdateThread.hpp"
+#endif
 
 #include <QWindow>

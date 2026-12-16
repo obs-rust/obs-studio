@@ -310,6 +310,7 @@ OBSBasic::OBSBasic(QWidget *parent) : OBSMainWindow(parent), undo_s(ui), ui(new 
 	cpuUsageTimer = new QTimer(this);
 	connect(cpuUsageTimer.data(), &QTimer::timeout, ui->statusbar, &OBSBasicStatusBar::UpdateCPUUsage);
 	cpuUsageTimer->start(3000);
+	connect(ui->statusbar, &OBSBasicStatusBar::UpdateBadgeClicked, this, &OBSBasic::OnUpdateBadgeClicked);
 
 	diskSpaceMonitor = std::make_unique<DiskSpaceMonitor>();
 	diskFullTimer = new QTimer(this);
@@ -1145,7 +1146,7 @@ void OBSBasic::OBSInit()
 		QMetaObject::invokeMethod(this, &OBSBasic::on_autoConfigure_triggered, Qt::QueuedConnection);
 	}
 
-#if defined(OBS_BASIC_UPDATER) && (OBS_RELEASE_CANDIDATE > 0 || OBS_BETA > 0)
+#if defined(OBS_BASIC_UPDATER) && !defined(OBS_RUST_VERSION) && (OBS_RELEASE_CANDIDATE > 0 || OBS_BETA > 0)
 	/* Automatically set branch to "beta" the first time a pre-release build is run. */
 	if (!config_get_bool(App()->GetAppConfig(), "General", "AutoBetaOptIn")) {
 		config_set_string(App()->GetAppConfig(), "General", "UpdateBranch", "beta");
@@ -1181,10 +1182,12 @@ void OBSBasic::OBSInit()
 	delete ui->actionShowCrashLogs;
 	delete ui->actionUploadLastCrashLog;
 	delete ui->menuCrashLogs;
-	delete ui->actionCheckForUpdates;
 	ui->actionShowCrashLogs = nullptr;
 	ui->actionUploadLastCrashLog = nullptr;
 	ui->menuCrashLogs = nullptr;
+#endif
+#ifndef OBS_BASIC_UPDATER
+	delete ui->actionCheckForUpdates;
 	ui->actionCheckForUpdates = nullptr;
 #endif
 
@@ -1200,10 +1203,12 @@ void OBSBasic::OBSInit()
 
 #ifdef OBS_BASIC_UPDATER
 	if (App()->IsUpdaterDisabled()) {
-		ui->actionCheckForUpdates->setEnabled(false);
-#ifdef OBS_BASIC_WINDOWS
-		ui->actionRepair->setEnabled(false);
-#endif
+		if (ui->actionCheckForUpdates) {
+			ui->actionCheckForUpdates->setEnabled(false);
+		}
+		if (ui->actionRepair) {
+			ui->actionRepair->setEnabled(false);
+		}
 	}
 #endif
 

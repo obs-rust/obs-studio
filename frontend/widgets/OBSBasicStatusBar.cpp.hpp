@@ -51,6 +51,20 @@ OBSBasicStatusBar::OBSBasicStatusBar(QWidget *parent)
 		/* Armed by showEvent: a hidden status bar keeps no 1 Hz wakeup (#6578). */
 	}
 
+	updateBadgeButton = new UpdateBadgeButton(statusWidget);
+	updateBadgeButton->SetReducedMotion(PlatformPrefersReducedMotion());
+	connect(updateBadgeButton, &QPushButton::clicked, this, &OBSBasicStatusBar::UpdateBadgeClicked);
+	if (auto *row = qobject_cast<QBoxLayout *>(statusWidget->layout())) {
+		int insertIndex = gpuStatusButton ? row->indexOf(gpuStatusButton)
+						  : row->indexOf(statusWidget->ui->cpuFrame);
+		if (insertIndex < 0) {
+			insertIndex = 0;
+		}
+		row->insertWidget(insertIndex, updateBadgeButton);
+	} else {
+		addPermanentWidget(updateBadgeButton);
+	}
+
 	addPermanentWidget(statusWidget, 1);
 	setMinimumHeight(statusWidget->height());
 
@@ -646,6 +660,33 @@ void OBSBasicStatusBar::showMessage(const QString &message, int timeout)
 void OBSBasicStatusBar::clearMessage()
 {
 	statusWidget->ui->message->setText("");
+}
+
+void OBSBasicStatusBar::ShowUpdateBadge(const QString &version, const QString &currentVersion, const QString &channel)
+{
+	if (!updateBadgeButton) {
+		return;
+	}
+	const char *channelKey = channel == QStringLiteral("nightly") ? "Basic.Settings.General.ChannelName.nightly"
+								      : "Basic.Settings.General.ChannelName.stable";
+	QString channelLabel = QTStr(channelKey);
+	if (channelLabel.startsWith("Basic.Settings.")) {
+		channelLabel = channel == QStringLiteral("nightly") ? QStringLiteral("Nightly")
+								    : QStringLiteral("Stable");
+	}
+	const QString label = QTStr("Basic.StatusBar.UpdateAvailable").arg(version);
+	const QString tooltip =
+		QTStr("Basic.StatusBar.UpdateAvailable.Tooltip").arg(currentVersion, version, channelLabel);
+	updateBadgeButton->SetReducedMotion(PlatformPrefersReducedMotion());
+	updateBadgeButton->SetUpdateAvailable(label, tooltip, label);
+}
+
+void OBSBasicStatusBar::HideUpdateBadge()
+{
+	if (!updateBadgeButton) {
+		return;
+	}
+	updateBadgeButton->ClearUpdateAvailable();
 }
 
 static QColor GpuStatusColor(GpuStatus::State state)

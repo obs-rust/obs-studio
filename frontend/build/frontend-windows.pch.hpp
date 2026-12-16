@@ -5,16 +5,10 @@
 
 #pragma once
 
-/* dialogs/OBSUpdate.cpp */
-#include "frontend/dialogs/OBSUpdate.hpp"
-
-#include <OBSApp.hpp>
-
-#include "ui_OBSUpdate.h"
-
 /* utility/CrashHandler_Windows.cpp */
 #include "frontend/utility/CrashHandler.hpp"
 
+#include <OBSApp.hpp>
 #include <util/util.hpp>
 
 #include <vector>

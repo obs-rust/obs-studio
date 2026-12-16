@@ -776,7 +776,7 @@ int main(int argc, char *argv[])
 				"--verbose: Make log more verbose.\n"
 				"--always-on-top: Start in 'always on top' mode.\n\n"
 				"--unfiltered_log: Make log unfiltered.\n\n"
-				"--disable-updater: Disable built-in updater (Windows/Mac only)\n\n"
+				"--disable-updater: Disable built-in updater\n\n"
 				"--disable-missing-files-check: Disable the missing files dialog which can appear on startup.\n\n"
 				"--disable-shutdown-check: Do not show the crash dialog after an unclean shutdown; log it and launch normally.\n\n";
 
