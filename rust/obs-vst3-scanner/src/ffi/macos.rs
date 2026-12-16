@@ -1,15 +1,6 @@
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 pub(crate) fn prepare_process() {}
-
-pub(crate) fn search_roots() -> Vec<PathBuf> {
-    let mut roots = vec![PathBuf::from("/Library/Audio/Plug-Ins/VST3")];
-    roots.extend(
-        std::env::var_os("HOME")
-            .map(|home| PathBuf::from(home).join("Library/Audio/Plug-Ins/VST3")),
-    );
-    roots
-}
 
 pub(crate) fn is_candidate(path: &Path) -> bool {
     path.is_dir()

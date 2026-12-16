@@ -2,7 +2,7 @@ use crate::Error;
 use crate::platform::ModuleUse;
 use libloading::os::unix::Library;
 use std::ffi::c_void;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use vst3::ComPtr;
 use vst3::Steinberg::IPluginFactory;
 
@@ -75,4 +75,14 @@ impl Module {
     pub(crate) fn factory(&self) -> &ComPtr<IPluginFactory> {
         &self.factory
     }
+}
+
+/// The folders the VST3 scanner searches on this host.
+pub(crate) fn search_roots() -> Vec<PathBuf> {
+    let mut roots = vec![
+        PathBuf::from("/usr/lib/vst3"),
+        PathBuf::from("/usr/local/lib/vst3"),
+    ];
+    roots.extend(std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".vst3")));
+    roots
 }

@@ -1,3 +1,5 @@
+use std::path::PathBuf;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Location<'a> {
     pub path: &'a str,
@@ -14,11 +16,21 @@ pub enum SelectionChange<'a> {
     },
 }
 
+/// Whether a module path saved in a scene collection lies inside one of the
+/// VST3 folders the scanner searches (#6488).
+pub fn inside_roots(path: &str, roots: &[PathBuf]) -> bool {
+    let _ = (path, roots);
+    todo!("#6488")
+}
+
+/// Pick the module for a class: the scanner's catalog first, then the path
+/// the scene collection saved, but only when that path is inside `roots`.
 pub fn change<'a>(
     current: &str,
     has_processor: bool,
     requested: &str,
     cached: Location<'a>,
+    roots: &[PathBuf],
     scan: impl FnOnce() -> Option<Location<'a>>,
 ) -> SelectionChange<'a> {
     if requested.is_empty() {
@@ -27,6 +39,7 @@ pub fn change<'a>(
     if current == requested {
         return SelectionChange::Retain;
     }
+    let _ = roots;
     SelectionChange::Install {
         location: scan()
             .filter(|location| !location.path.is_empty())

@@ -515,9 +515,14 @@ pub unsafe extern "C" fn vst3_filter_class_change(
         path: &path,
         name: &name,
     };
-    match change(&current, has_processor, &requested, cached, || {
-        state.and_then(|state| state.0.location(&requested))
-    }) {
+    match change(
+        &current,
+        has_processor,
+        &requested,
+        cached,
+        &crate::platform::search_roots(),
+        || state.and_then(|state| state.0.location(&requested)),
+    ) {
         SelectionChange::Clear => 0,
         SelectionChange::Retain => 1,
         SelectionChange::Install { location, initial } => {

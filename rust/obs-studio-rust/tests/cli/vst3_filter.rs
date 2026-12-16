@@ -297,39 +297,51 @@ mod route {
 
 mod settings {
     use obs_vst3::filter::settings::*;
+    use std::path::PathBuf;
 
-    const SAVED: Location<'_> = Location {
-        path: "/old/Gain.vst3",
-        name: "Old name",
-    };
     const SCANNED: Location<'_> = Location {
         path: "/new/Gain.vst3",
         name: "Gain",
     };
 
+    /// An absolute VST3 folder on every host (`/old` is relative on Windows).
+    fn root() -> PathBuf {
+        std::env::temp_dir().join("obs-vst3-roots").join("VST3")
+    }
+
+    fn inside(rest: &str) -> String {
+        root().join(rest).to_str().unwrap().to_owned()
+    }
+
     #[test]
     fn initial_scene_load_prefers_scanner_and_falls_back_to_saved_metadata() {
+        let roots = [root()];
+        let path = inside("Gain.vst3");
+        let saved = Location {
+            path: &path,
+            name: "Old name",
+        };
         assert_eq!(
-            change("", false, "gain", SAVED, || Some(SCANNED)),
+            change("", false, "gain", saved, &roots, || Some(SCANNED)),
             SelectionChange::Install {
                 location: SCANNED,
                 initial: true
             }
         );
         assert_eq!(
-            change("", false, "gain", SAVED, || None),
+            change("", false, "gain", saved, &roots, || None),
             SelectionChange::Install {
-                location: SAVED,
+                location: saved,
                 initial: true
             }
         );
         assert_eq!(
-            change("", false, "gain", SAVED, || Some(Location {
+            change("", false, "gain", saved, &roots, || Some(Location {
                 path: "",
                 name: "Invalid"
             })),
             SelectionChange::Install {
-                location: SAVED,
+                location: saved,
                 initial: true
             }
         );
@@ -337,21 +349,93 @@ mod settings {
 
     #[test]
     fn clear_and_same_class_avoid_scanner_and_swap_does_not_restore_old_state() {
+        let roots = [root()];
+        let path = inside("Gain.vst3");
+        let saved = Location {
+            path: &path,
+            name: "Old name",
+        };
         assert_eq!(
-            change("gain", true, "", SAVED, || panic!("unexpected scan")),
+            change("gain", true, "", saved, &roots, || panic!(
+                "unexpected scan"
+            )),
             SelectionChange::Clear
         );
         assert_eq!(
-            change("gain", false, "gain", SAVED, || panic!("unexpected scan")),
+            change("gain", false, "gain", saved, &roots, || panic!(
+                "unexpected scan"
+            )),
             SelectionChange::Retain
         );
         assert_eq!(
-            change("gain", false, "other", SAVED, || Some(SCANNED)),
+            change("gain", false, "other", saved, &roots, || Some(SCANNED)),
             SelectionChange::Install {
                 location: SCANNED,
                 initial: false
             }
         );
+    }
+
+    /// #6488: a scene collection names a class the catalog does not have,
+    /// with a module path of its own choosing. The filter must not load it.
+    #[test]
+    fn saved_module_outside_the_vst3_folders_is_not_loaded() {
+        let roots = [root()];
+        let elsewhere = std::env::temp_dir()
+            .join("obs-vst3-roots")
+            .join("Downloads")
+            .join("Gain.vst3");
+        let climbs = inside("../Downloads/Gain.vst3");
+        for path in [elsewhere.to_str().unwrap(), climbs.as_str(), "Gain.vst3"] {
+            let saved = Location {
+                path,
+                name: "Old name",
+            };
+            assert_eq!(
+                change("", false, "gain", saved, &roots, || None),
+                SelectionChange::Install {
+                    location: Location {
+                        path: "",
+                        name: "Old name"
+                    },
+                    initial: true
+                },
+                "{path}"
+            );
+        }
+        // The catalog's own path is the scanner's, so it stays trusted.
+        let saved = Location {
+            path: elsewhere.to_str().unwrap(),
+            name: "Old name",
+        };
+        assert_eq!(
+            change("", false, "gain", saved, &roots, || Some(SCANNED)),
+            SelectionChange::Install {
+                location: SCANNED,
+                initial: true
+            }
+        );
+    }
+
+    #[test]
+    fn module_paths_are_inside_a_root_only_component_by_component() {
+        let roots = [root()];
+        assert!(inside_roots(&inside("Gain.vst3"), &roots));
+        assert!(inside_roots(&inside("Vendor/Gain.vst3"), &roots));
+        let sibling = std::env::temp_dir()
+            .join("obs-vst3-roots")
+            .join("VST3-extra")
+            .join("Gain.vst3");
+        for path in [
+            sibling.to_str().unwrap(),
+            &inside("../Gain.vst3"),
+            &inside("Vendor/../../Gain.vst3"),
+            "Gain.vst3",
+            "",
+        ] {
+            assert!(!inside_roots(path, &roots), "{path}");
+        }
+        assert!(!inside_roots(&inside("Gain.vst3"), &[]));
     }
 
     #[test]

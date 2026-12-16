@@ -1,6 +1,6 @@
 use crate::Error;
 use crate::platform::ModuleUse;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use vst3::{ComPtr, Steinberg::IPluginFactory};
 
 pub(crate) const WINDOWS_COM_ORDER: bool = false;
@@ -15,4 +15,8 @@ impl Module {
     pub(crate) fn factory(&self) -> &ComPtr<IPluginFactory> {
         match *self {}
     }
+}
+
+pub(crate) fn search_roots() -> Vec<PathBuf> {
+    Vec::new()
 }
