@@ -484,33 +484,40 @@ inline std::string FormatOffloadRouteLabel(const ReportModel &model, const Cross
 	       ")";
 }
 
+inline std::optional<uint64_t> HexNibble(char c)
+{
+	if (c >= '0' && c <= '9') {
+		return static_cast<uint64_t>(c) - static_cast<uint64_t>('0');
+	}
+	if (c >= 'a' && c <= 'f') {
+		return 10ULL + (static_cast<uint64_t>(c) - static_cast<uint64_t>('a'));
+	}
+	if (c >= 'A' && c <= 'F') {
+		return 10ULL + (static_cast<uint64_t>(c) - static_cast<uint64_t>('A'));
+	}
+	return std::nullopt;
+}
+
 inline std::optional<uint64_t> ParseHexLuid(const std::string &adapterId)
 {
 	std::string s = adapterId;
 	if (s.rfind("luid:", 0) == 0 || s.rfind("LUID:", 0) == 0) {
 		s = s.substr(5);
 	}
-	if (s.rfind("0x", 0) == 0 || s.rfind("0X", 0) == 0) {
-		s = s.substr(2);
-	} else {
+	if (s.rfind("0x", 0) != 0 && s.rfind("0X", 0) != 0) {
 		return std::nullopt;
 	}
+	s = s.substr(2);
 	if (s.empty() || s.size() > 16) {
 		return std::nullopt;
 	}
 	uint64_t val = 0;
 	for (char c : s) {
-		uint64_t digit = 0;
-		if (c >= '0' && c <= '9') {
-			digit = static_cast<uint64_t>(c - '0');
-		} else if (c >= 'a' && c <= 'f') {
-			digit = static_cast<uint64_t>(10 + (c - 'a'));
-		} else if (c >= 'A' && c <= 'F') {
-			digit = static_cast<uint64_t>(10 + (c - 'A'));
-		} else {
+		const auto digit = HexNibble(c);
+		if (!digit.has_value()) {
 			return std::nullopt;
 		}
-		val = (val << 4U) | digit;
+		val = (val << 4U) | *digit;
 	}
 	return val;
 }
