@@ -560,6 +560,16 @@ static void load_script_data(obs_data_t *load_data, bool, void *)
 		const char *path = obs_data_get_string(obj, "path");
 		OBSDataAutoRelease settings = obs_data_get_obj(obj, "settings");
 
+		/* A collection runs the scripts it names without asking; one on
+		 * another machine needs no file here at all (#6488). */
+		if (script_path_is_network(path)) {
+			blog(LOG_WARNING,
+			     "[Scripting] Not loading %s: the scene collection names a script on a network path. "
+			     "Copy it to this computer and add it in Tools > Scripts.",
+			     path);
+			continue;
+		}
+
 		obs_script_t *script = obs_script_create(path, settings);
 		if (script) {
 			scriptData->scripts.emplace_back(script);

@@ -3067,6 +3067,13 @@ area.
 
 ### Scripting
 
+- **Scene collections no longer run scripts from network shares.** Loading a
+  scene collection that names a script on a network path
+  (`\\server\share\x.lua`, `//server/...`, `\\?\UNC\...`) skips that script
+  and logs why; copy it to this computer and add it in Tools > Scripts.
+  Scripts on this computer load as before. *All*, pending merge. Issue
+  [#6488](https://github.com/obs-rust/obs-studio/issues/6488).
+
 - A source type a Lua script registers is named after the script in the source
   profiler's late line and plugin totals, instead of after `frontend-tools`.
   *All*, 2026-11-30. Issue
