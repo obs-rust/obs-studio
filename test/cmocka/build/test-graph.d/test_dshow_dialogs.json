@@ -1,0 +1,36 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_dshow_dialogs": {
+      "sources": [
+        "test/cmocka/test_dshow_dialogs.c"
+      ],
+      "libraries": [
+        "OBS::native-test-cmocka",
+        {
+          "name": "user32",
+          "requires": "OS_WINDOWS"
+        },
+        {
+          "name": "ole32",
+          "requires": "OS_WINDOWS"
+        }
+      ],
+      "includes": [
+        "plugins/win-dshow"
+      ],
+      "watch_inputs": [
+        "plugins/win-dshow/dshow-dialogs.h"
+      ]
+    }
+  },
+  "tests": {
+    "test_dshow_dialogs": {
+      "target": "test_dshow_dialogs",
+      "command": [
+        "${target}"
+      ],
+      "timeout_seconds": 60
+    }
+  }
+}

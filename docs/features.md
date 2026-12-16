@@ -1273,6 +1273,13 @@ area.
 
 ### Video capture
 
+- Removing a Video Capture Device source or shutting down OBS while a
+  DirectShow device configuration dialog is open no longer hangs waiting for
+  the capture thread to exit; visible dialogs on the DirectShow thread are
+  closed during shutdown. *Windows*, pending merge. Issue
+  [#6369](https://github.com/obs-rust/obs-studio/issues/6369), upstream
+  [obsproject/obs-studio@85d055175](https://github.com/obsproject/obs-studio/commit/85d055175).
+
 - Windows Graphics Capture is no longer capped at 60 fps: on Windows 11 24H2
   and later, when the capture session exposes it, a WGC source's minimum
   update interval is set to half the OBS frame interval, so frames can arrive

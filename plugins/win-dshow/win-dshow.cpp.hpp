@@ -253,6 +253,7 @@ struct DShowInput {
 		}
 
 		ReleaseSemaphore(semaphore, 1, nullptr);
+		dshow_close_thread_dialogs(thread);
 
 		WaitForSingleObject(thread, INFINITE);
 	}

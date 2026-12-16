@@ -101,6 +101,7 @@ test_display_seam
 test_display_size
 test_display_state
 test_dshow_audio_rate
+test_dshow_dialogs
 test_dshow_rotation
 test_dstr
 test_dstr_libc

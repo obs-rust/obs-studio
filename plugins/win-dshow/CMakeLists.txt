@@ -30,6 +30,7 @@ target_sources(
   PRIVATE
     build/win-dshow.windows+.hpp.cpp
     build/win-dshow.decode-windows+.h.c
+    dshow-dialogs.h
     dshow-rotation.h
     encode-dstr.hpp
     ffmpeg-decode.h
