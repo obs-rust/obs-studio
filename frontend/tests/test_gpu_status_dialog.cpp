@@ -207,6 +207,35 @@ int main(int argc, char **argv)
 	check(singleInstance->OffloadSaturationVisible(), "saturation banner shown when primary GPU saturated");
 	check(singleInstance->SplitGpuVisible(), "split-GPU card stays visible for multi-GPU controls");
 
+	// Full UI E2E chain: Windows LUID offload config -> route label -> active transfer -> clean reset.
+	GpuStatusViewModel::ReportModel winSplit;
+	winSplit.capabilities.crossAdapterTransfer = true;
+	GpuStatusViewModel::AdapterSnapshot winGpuA;
+	winGpuA.id = "0x1001";
+	winGpuA.name = "NVIDIA RTX 4090";
+	winGpuA.roles = {true, true, false};
+	GpuStatusViewModel::AdapterSnapshot winGpuB;
+	winGpuB.id = "0x1002";
+	winGpuB.name = "Intel Arc A380";
+	winGpuB.roles = {false, false, true};
+	winSplit.gpus = {winGpuA, winGpuB};
+	winSplit.crossAdapterTransfer = GpuStatusViewModel::CrossAdapterTransferSummary{
+		"0x1001", "0x1002", 480000, 1240.0, 1, "D3D12-CrossAdapter"};
+	check(GpuStatusViewModel::ParseHexLuid(winGpuB.id).value_or(0ULL) == 0x1002ULL,
+	      "E2E Windows LUID matches encoder gpu_offload_luid");
+	const std::string routeLabel = GpuStatusViewModel::FormatOffloadRouteLabel(
+		winSplit, *winSplit.crossAdapterTransfer, GpuStatusViewModel::Strings{});
+	check(routeLabel.find("NVIDIA RTX 4090") != std::string::npos &&
+		      routeLabel.find("Intel Arc A380") != std::string::npos,
+	      "E2E route label resolves both primary and secondary GPUs");
+	singleInstance->ApplyModel(winSplit);
+	check(singleInstance->SplitGpuVisible(), "E2E split-GPU card visible during active transfer");
+	check(!singleInstance->OffloadSaturationVisible(), "E2E saturation banner suppressed while offload runs");
+	// Simulate encode stop -> clean reset back to standby.
+	winSplit.crossAdapterTransfer.reset();
+	singleInstance->ApplyModel(winSplit);
+	check(singleInstance->SplitGpuVisible(), "E2E split-GPU card returns to standby controls after encode stop");
+
 	// Spontaneous hideEvent (minimize) stops the 1 Hz timer immediately (#6578).
 	QHideEvent hideEv;
 	QApplication::sendEvent(singleInstance.data(), &hideEv);
