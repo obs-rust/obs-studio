@@ -1,17 +1,17 @@
 {
   "app": {
     "by_dir": {
-      "frontend": 86819,
-      "libobs": 130466,
+      "frontend": 87461,
+      "libobs": 131032,
       "plugins": 161008,
       "shared": 16155
     },
-    "percent": 21.21,
-    "ported_lines": 83675,
-    "total_lines": 394448
+    "percent": 21.33,
+    "ported_lines": 84390,
+    "total_lines": 395656
   },
-  "commit": "25602e18",
-  "date": "2026-12-15",
+  "commit": "6fc82c74",
+  "date": "2026-12-16",
   "excluded": [
     "rust/obs-c-oracle/legacy/ (Tier 3 oracle copy of the original C)",
     "test/ and any tests/ or test/ directory (tests, not product code)",
@@ -29,9 +29,9 @@
     "all": {
       "areas": {
         "core": {
-          "percent": 55.59,
-          "ported_lines": 52437,
-          "total_lines": 94325
+          "percent": 55.68,
+          "ported_lines": 52814,
+          "total_lines": 94846
         },
         "graphics": {
           "percent": 77.65,
@@ -44,24 +44,24 @@
           "total_lines": 3691
         },
         "util": {
-          "percent": 97.19,
-          "ported_lines": 15657,
-          "total_lines": 16109
+          "percent": 99.02,
+          "ported_lines": 15995,
+          "total_lines": 16154
         }
       },
-      "files": 1489,
-      "hybrid_lines": 46791,
-      "percent": 64.14,
-      "ported_lines": 83675,
-      "total_lines": 130466
+      "files": 1499,
+      "hybrid_lines": 46642,
+      "percent": 64.4,
+      "ported_lines": 84390,
+      "total_lines": 131032
     },
     "hosts": {
       "linux": {
         "areas": {
           "core": {
-            "percent": 57.42,
-            "ported_lines": 51084,
-            "total_lines": 88966
+            "percent": 57.51,
+            "ported_lines": 51461,
+            "total_lines": 89487
           },
           "graphics": {
             "percent": 78.2,
@@ -79,9 +79,9 @@
             "total_lines": 12699
           }
         },
-        "files": 1452,
-        "hybrid_lines": 42197,
-        "percent": 65.27,
+        "files": 1461,
+        "hybrid_lines": 42341,
+        "percent": 65.3,
         "ported_files": [
           "audio-monitoring/monitoring-mix-engine-reference.c.h",
           "audio-monitoring/monitoring-mix-period.c.h",
@@ -391,6 +391,7 @@
           "obs-hotkey-bindings.c.h",
           "obs-hotkey-combination-background-id-lock.c.h",
           "obs-hotkey-combination-background-id.c.h",
+          "obs-hotkey-context-release.c.h",
           "obs-hotkey-dispatch.c.h",
           "obs-hotkey-enum.c.h",
           "obs-hotkey-identity-getters.c.h",
@@ -476,6 +477,9 @@
           "obs-output-actual-start.c.h",
           "obs-output-actual-stop-support.c.h",
           "obs-output-actual-stop.c.h",
+          "obs-output-add-caption-entry.c.h",
+          "obs-output-add-caption-support.c.h",
+          "obs-output-add-caption.c.h",
           "obs-output-audio-support.c.h",
           "obs-output-audio.c.h",
           "obs-output-begin-data-capture-support.c.h",
@@ -573,6 +577,9 @@
           "obs-output-reconnect-attempt.c.h",
           "obs-output-reconnect-callback.c.h",
           "obs-output-reconnect-settings.c.h",
+          "obs-output-reconnect-thread-entry.c.h",
+          "obs-output-reconnect-thread-support.c.h",
+          "obs-output-reconnect-thread.c.h",
           "obs-output-reconnect.c.h",
           "obs-output-reconnecting.c.h",
           "obs-output-remove-encoder-support.c.h",
@@ -997,15 +1004,15 @@
           "util/threading-posix.c.h",
           "util/utf8.c.h"
         ],
-        "ported_lines": 79290,
-        "total_lines": 121487
+        "ported_lines": 79667,
+        "total_lines": 122008
       },
       "macos": {
         "areas": {
           "core": {
-            "percent": 56.82,
-            "ported_lines": 47064,
-            "total_lines": 82833
+            "percent": 56.92,
+            "ported_lines": 47441,
+            "total_lines": 83354
           },
           "graphics": {
             "percent": 78.2,
@@ -1023,9 +1030,9 @@
             "total_lines": 12642
           }
         },
-        "files": 1429,
-        "hybrid_lines": 40084,
-        "percent": 65.23,
+        "files": 1438,
+        "hybrid_lines": 40228,
+        "percent": 65.27,
         "ported_files": [
           "audio-monitoring/monitoring-mix-engine-reference.c.h",
           "audio-monitoring/monitoring-mix-period.c.h",
@@ -1333,6 +1340,7 @@
           "obs-hotkey-bindings.c.h",
           "obs-hotkey-combination-background-id-lock.c.h",
           "obs-hotkey-combination-background-id.c.h",
+          "obs-hotkey-context-release.c.h",
           "obs-hotkey-dispatch.c.h",
           "obs-hotkey-enum.c.h",
           "obs-hotkey-identity-getters.c.h",
@@ -1404,6 +1412,9 @@
           "obs-output-actual-start.c.h",
           "obs-output-actual-stop-support.c.h",
           "obs-output-actual-stop.c.h",
+          "obs-output-add-caption-entry.c.h",
+          "obs-output-add-caption-support.c.h",
+          "obs-output-add-caption.c.h",
           "obs-output-audio-support.c.h",
           "obs-output-audio.c.h",
           "obs-output-begin-data-capture-support.c.h",
@@ -1501,6 +1512,9 @@
           "obs-output-reconnect-attempt.c.h",
           "obs-output-reconnect-callback.c.h",
           "obs-output-reconnect-settings.c.h",
+          "obs-output-reconnect-thread-entry.c.h",
+          "obs-output-reconnect-thread-support.c.h",
+          "obs-output-reconnect-thread.c.h",
           "obs-output-reconnect.c.h",
           "obs-output-reconnecting.c.h",
           "obs-output-remove-encoder-support.c.h",
@@ -1923,15 +1937,15 @@
           "util/threading-posix.c.h",
           "util/utf8.c.h"
         ],
-        "ported_lines": 75213,
-        "total_lines": 115297
+        "ported_lines": 75590,
+        "total_lines": 115818
       },
       "windows": {
         "areas": {
           "core": {
-            "percent": 57.0,
-            "ported_lines": 48005,
-            "total_lines": 84220
+            "percent": 57.09,
+            "ported_lines": 48382,
+            "total_lines": 84741
           },
           "graphics": {
             "percent": 77.72,
@@ -1944,14 +1958,14 @@
             "total_lines": 3691
           },
           "util": {
-            "percent": 96.63,
-            "ported_lines": 12951,
-            "total_lines": 13403
+            "percent": 98.82,
+            "ported_lines": 13289,
+            "total_lines": 13448
           }
         },
-        "files": 1442,
-        "hybrid_lines": 41103,
-        "percent": 65.06,
+        "files": 1452,
+        "hybrid_lines": 40954,
+        "percent": 65.35,
         "ported_files": [
           "audio-monitoring/monitor-delay.c.h",
           "audio-monitoring/monitor-speaker-layout.c.h",
@@ -2261,6 +2275,7 @@
           "obs-hotkey-bindings.c.h",
           "obs-hotkey-combination-background-id-lock.c.h",
           "obs-hotkey-combination-background-id.c.h",
+          "obs-hotkey-context-release.c.h",
           "obs-hotkey-dispatch.c.h",
           "obs-hotkey-enum.c.h",
           "obs-hotkey-identity-getters.c.h",
@@ -2332,6 +2347,9 @@
           "obs-output-actual-start.c.h",
           "obs-output-actual-stop-support.c.h",
           "obs-output-actual-stop.c.h",
+          "obs-output-add-caption-entry.c.h",
+          "obs-output-add-caption-support.c.h",
+          "obs-output-add-caption.c.h",
           "obs-output-audio-support.c.h",
           "obs-output-audio.c.h",
           "obs-output-begin-data-capture-support.c.h",
@@ -2429,6 +2447,9 @@
           "obs-output-reconnect-attempt.c.h",
           "obs-output-reconnect-callback.c.h",
           "obs-output-reconnect-settings.c.h",
+          "obs-output-reconnect-thread-entry.c.h",
+          "obs-output-reconnect-thread-support.c.h",
+          "obs-output-reconnect-thread.c.h",
           "obs-output-reconnect.c.h",
           "obs-output-reconnecting.c.h",
           "obs-output-remove-encoder-support.c.h",
@@ -2855,14 +2876,15 @@
           "util/utf8-host-windows.c.h",
           "util/utf8.c.h",
           "util/windows/window-helpers-metadata.c.h",
+          "util/windows/window-helpers.c.h",
           "util/windows/window-match.c.h"
         ],
-        "ported_lines": 76537,
-        "total_lines": 117640
+        "ported_lines": 77252,
+        "total_lines": 118206
       }
     }
   },
   "rust": {
-    "lines": 333229
+    "lines": 335917
   }
 }
