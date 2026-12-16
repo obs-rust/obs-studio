@@ -28,207 +28,92 @@ _Static_assert(SYMFLAG_EXPORT == OBS_WIN_CRASH_REPORT_SYMFLAG_EXPORT, "SYMFLAG_E
 _Static_assert(sizeof(DWORD) == sizeof(uint32_t), "DWORD");
 _Static_assert(sizeof(ULONG) == sizeof(uint32_t), "ULONG");
 _Static_assert(sizeof(DWORD64) == sizeof(uint64_t), "DWORD64");
-
-typedef BOOL(WINAPI *ENUMERATELOADEDMODULES64)(HANDLE process,
-					       PENUMLOADED_MODULES_CALLBACK64 enum_loaded_modules_callback,
-					       PVOID user_context);
-typedef DWORD(WINAPI *SYMSETOPTIONS)(DWORD sym_options);
-typedef BOOL(WINAPI *SYMINITIALIZE)(HANDLE process, PCTSTR user_search_path, BOOL invade_process);
-typedef BOOL(WINAPI *SYMCLEANUP)(HANDLE process);
-typedef BOOL(WINAPI *STACKWALK64)(DWORD machine_type, HANDLE process, HANDLE thread, LPSTACKFRAME64 stack_frame,
-				  PVOID context_record, PREAD_PROCESS_MEMORY_ROUTINE64 read_memory_routine,
-				  PFUNCTION_TABLE_ACCESS_ROUTINE64 function_table_access_routine,
-				  PGET_MODULE_BASE_ROUTINE64 get_module_base_routine,
-				  PTRANSLATE_ADDRESS_ROUTINE64 translate_address);
-typedef BOOL(WINAPI *SYMREFRESHMODULELIST)(HANDLE process);
-
-typedef PVOID(WINAPI *SYMFUNCTIONTABLEACCESS64)(HANDLE process, DWORD64 addr_base);
-typedef DWORD64(WINAPI *SYMGETMODULEBASE64)(HANDLE process, DWORD64 addr);
-typedef BOOL(WINAPI *SYMFROMADDR)(HANDLE process, DWORD64 address, PDWORD64 displacement, PSYMBOL_INFOW symbol);
-typedef BOOL(WINAPI *SYMGETMODULEINFO64)(HANDLE process, DWORD64 addr, PIMAGEHLP_MODULE64 module_info);
-
-typedef DWORD64(WINAPI *SYMLOADMODULE64)(HANDLE process, HANDLE file, PSTR image_name, PSTR module_name,
-					 DWORD64 base_of_dll, DWORD size_of_dll);
-
-typedef BOOL(WINAPI *MINIDUMPWRITEDUMP)(HANDLE process, DWORD process_id, HANDLE file, MINIDUMP_TYPE dump_type,
-					PMINIDUMP_EXCEPTION_INFORMATION exception_param,
-					PMINIDUMP_USER_STREAM_INFORMATION user_stream_param,
-					PMINIDUMP_CALLBACK_INFORMATION callback_param);
-
-typedef HINSTANCE(WINAPI *SHELLEXECUTEA)(HWND hwnd, LPCTSTR operation, LPCTSTR file, LPCTSTR parameters,
-					 LPCTSTR directory, INT show_flags);
-
-typedef HRESULT(WINAPI *GETTHREADDESCRIPTION)(HANDLE thread, PWSTR *desc);
-
-struct stack_trace {
-	CONTEXT context;
-	DWORD64 instruction_ptr;
-	STACKFRAME64 frame;
-	DWORD image_type;
-};
-
-struct exception_handler_data {
-	SYMINITIALIZE sym_initialize;
-	SYMCLEANUP sym_cleanup;
-	SYMSETOPTIONS sym_set_options;
-	SYMFUNCTIONTABLEACCESS64 sym_function_table_access64;
-	SYMGETMODULEBASE64 sym_get_module_base64;
-	SYMFROMADDR sym_from_addr;
-	SYMGETMODULEINFO64 sym_get_module_info64;
-	SYMREFRESHMODULELIST sym_refresh_module_list;
-	STACKWALK64 stack_walk64;
-	ENUMERATELOADEDMODULES64 enumerate_loaded_modules64;
-	MINIDUMPWRITEDUMP minidump_write_dump;
-
-	HMODULE dbghelp;
-	SYMBOL_INFOW *sym_info;
-	PEXCEPTION_POINTERS exception;
-	struct win_version_info win_version;
-	SYSTEMTIME time_info;
-	HANDLE process;
-
-	struct stack_trace main_trace;
-
-	struct dstr str;
-	struct dstr cpu_info;
-	struct dstr module_name;
-	struct dstr module_list;
-};
-
-static inline void exception_handler_data_free(struct exception_handler_data *data)
-{
-	LocalFree(data->sym_info);
-	dstr_free(&data->str);
-	dstr_free(&data->cpu_info);
-	dstr_free(&data->module_name);
-	dstr_free(&data->module_list);
-	FreeLibrary(data->dbghelp);
-}
-
-/* GetProcAddress returns a FARPROC and the typed members are function pointers:
- * a cast between the two is C4152 at /W4. Copy the address through a union
- * instead, the way LOAD_MODULE_SYMBOL (libobs/obs-module.c.h) does for
- * os_dlsym. No code is generated for the copy. */
-#define GET_DBGHELP_IMPORT(target, str)                           \
-	do {                                                      \
-		union {                                           \
-			FARPROC proc;                             \
-			__typeof__(data->target) fn;              \
-		} _sym;                                           \
-		_sym.proc = GetProcAddress(data->dbghelp, str);   \
-		data->target = _sym.fn;                           \
-		if (!data->target)                                \
-			return false;                             \
-	} while (false)
+/* The filter's state. File-local rather than function-local so the C oracle
+ * can reset both flags between scenarios; at run time it is one flag each,
+ * as before. */
+static bool inside_handler = false;
+static bool initialized = false;
 
 static inline bool get_dbghelp_imports(struct exception_handler_data *data)
 {
-	data->dbghelp = LoadLibraryW(L"DbgHelp");
-	if (!data->dbghelp)
+	if (!obs_win_crash_handler_host_load_dbghelp(data))
 		return false;
 
-	GET_DBGHELP_IMPORT(sym_initialize, "SymInitialize");
-	GET_DBGHELP_IMPORT(sym_cleanup, "SymCleanup");
-	GET_DBGHELP_IMPORT(sym_set_options, "SymSetOptions");
-	GET_DBGHELP_IMPORT(sym_function_table_access64, "SymFunctionTableAccess64");
-	GET_DBGHELP_IMPORT(sym_get_module_base64, "SymGetModuleBase64");
-	GET_DBGHELP_IMPORT(sym_from_addr, "SymFromAddrW");
-	GET_DBGHELP_IMPORT(sym_get_module_info64, "SymGetModuleInfo64");
-	GET_DBGHELP_IMPORT(sym_refresh_module_list, "SymRefreshModuleList");
-	GET_DBGHELP_IMPORT(stack_walk64, "StackWalk64");
-	GET_DBGHELP_IMPORT(enumerate_loaded_modules64, "EnumerateLoadedModulesW64");
-	GET_DBGHELP_IMPORT(minidump_write_dump, "MiniDumpWriteDump");
+	if (!obs_win_crash_handler_host_load_dbghelp_symbol(data, 0, "SymInitialize"))
+		return false;
+	if (!obs_win_crash_handler_host_load_dbghelp_symbol(data, 1, "SymCleanup"))
+		return false;
+	if (!obs_win_crash_handler_host_load_dbghelp_symbol(data, 2, "SymSetOptions"))
+		return false;
+	if (!obs_win_crash_handler_host_load_dbghelp_symbol(data, 3, "SymFunctionTableAccess64"))
+		return false;
+	if (!obs_win_crash_handler_host_load_dbghelp_symbol(data, 4, "SymGetModuleBase64"))
+		return false;
+	if (!obs_win_crash_handler_host_load_dbghelp_symbol(data, 5, "SymFromAddrW"))
+		return false;
+	if (!obs_win_crash_handler_host_load_dbghelp_symbol(data, 6, "SymGetModuleInfo64"))
+		return false;
+	if (!obs_win_crash_handler_host_load_dbghelp_symbol(data, 7, "SymRefreshModuleList"))
+		return false;
+	if (!obs_win_crash_handler_host_load_dbghelp_symbol(data, 8, "StackWalk64"))
+		return false;
+	if (!obs_win_crash_handler_host_load_dbghelp_symbol(data, 9, "EnumerateLoadedModulesW64"))
+		return false;
+	if (!obs_win_crash_handler_host_load_dbghelp_symbol(data, 10, "MiniDumpWriteDump"))
+		return false;
 
 	return true;
 }
 
-static inline void init_instruction_data(struct stack_trace *trace)
-{
-#if defined(_M_ARM64)
-	trace->instruction_ptr = trace->context.Pc;
-	trace->frame.AddrPC.Offset = trace->instruction_ptr;
-	trace->frame.AddrFrame.Offset = trace->context.Fp;
-	trace->frame.AddrStack.Offset = trace->context.Sp;
-	trace->image_type = IMAGE_FILE_MACHINE_ARM64;
-#elif defined(_WIN64)
-	trace->instruction_ptr = trace->context.Rip;
-	trace->frame.AddrPC.Offset = trace->instruction_ptr;
-	trace->frame.AddrFrame.Offset = trace->context.Rbp;
-	trace->frame.AddrStack.Offset = trace->context.Rsp;
-	trace->image_type = IMAGE_FILE_MACHINE_AMD64;
-#else
-	trace->instruction_ptr = trace->context.Eip;
-	trace->frame.AddrPC.Offset = trace->instruction_ptr;
-	trace->frame.AddrFrame.Offset = trace->context.Ebp;
-	trace->frame.AddrStack.Offset = trace->context.Esp;
-	trace->image_type = IMAGE_FILE_MACHINE_I386;
-#endif
-
-	trace->frame.AddrFrame.Mode = AddrModeFlat;
-	trace->frame.AddrPC.Mode = AddrModeFlat;
-	trace->frame.AddrStack.Mode = AddrModeFlat;
-}
-
-extern bool sym_initialize_called;
-
 static inline void init_sym_info(struct exception_handler_data *data)
 {
-	data->sym_set_options(SYMOPT_UNDNAME | SYMOPT_FAIL_CRITICAL_ERRORS | SYMOPT_LOAD_ANYTHING);
+	obs_win_crash_handler_host_sym_set_options(data,
+						   SYMOPT_UNDNAME | SYMOPT_FAIL_CRITICAL_ERRORS | SYMOPT_LOAD_ANYTHING);
 
-	if (!sym_initialize_called)
-		data->sym_initialize(data->process, NULL, true);
+	if (!obs_win_crash_handler_host_sym_initialize_called())
+		obs_win_crash_handler_host_sym_initialize(data, true);
 	else
-		data->sym_refresh_module_list(data->process);
+		obs_win_crash_handler_host_sym_refresh_module_list(data);
 
-	/* MaxNameLen counts WCHARs, so the name needs 256 of them, not 256
-	 * bytes. */
-	data->sym_info = LocalAlloc(LPTR, sizeof(*data->sym_info) + 256 * sizeof(WCHAR));
-	if (data->sym_info) {
-		data->sym_info->SizeOfStruct = sizeof(SYMBOL_INFOW);
-		data->sym_info->MaxNameLen = 256;
-	}
+	obs_win_crash_handler_host_alloc_sym_info(data);
 }
 
 static inline void init_version_info(struct exception_handler_data *data)
 {
-	get_win_ver(&data->win_version);
+	int32_t major, minor, build, revis;
+
+	obs_win_crash_handler_host_win_version(data, &major, &minor, &build, &revis);
+	data->win_version.major = major;
+	data->win_version.minor = minor;
+	data->win_version.build = build;
+	data->win_version.revis = revis;
 }
 
-#define PROCESSOR_REG_KEY L"HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0"
 #define CPU_ERROR "<unable to query>"
 
 static inline void init_cpu_info(struct exception_handler_data *data)
 {
-	HKEY key;
-	LSTATUS status;
+	const char *name = NULL;
+	size_t len = 0;
 
-	status = RegOpenKeyW(HKEY_LOCAL_MACHINE, PROCESSOR_REG_KEY, &key);
-	if (status == ERROR_SUCCESS) {
-		/* The size is in bytes, and the value may be stored without its
-		 * terminator: keep the last wchar_t zero. */
-		wchar_t str[1024] = {0};
-		DWORD size = sizeof(str) - sizeof(wchar_t);
-
-		status = RegQueryValueExW(key, L"ProcessorNameString", NULL, NULL, (LPBYTE)str, &size);
-		if (status == ERROR_SUCCESS)
-			dstr_from_wcs(&data->cpu_info, str);
-		else
+	if (obs_win_crash_handler_host_open_processor_key(data)) {
+		if (!obs_win_crash_handler_host_read_processor_name(data, &name, &len))
 			dstr_copy(&data->cpu_info, CPU_ERROR);
-
-		RegCloseKey(key);
+		obs_win_crash_handler_host_close_processor_key(data);
 	} else {
 		dstr_copy(&data->cpu_info, CPU_ERROR);
 	}
 }
 
-static BOOL CALLBACK enum_all_modules(PCTSTR module_name, DWORD64 module_base, ULONG module_size,
-				      struct exception_handler_data *data)
+static bool enum_all_modules(const char *name_utf8, size_t len, uint64_t module_base, uint32_t module_size, void *ctx)
 {
-	char name_utf8[MAX_PATH];
-	os_wcs_to_utf8(module_name, 0, name_utf8, MAX_PATH);
+	struct exception_handler_data *data = ctx;
 
-	if (obs_win_crash_report_contains(data->main_trace.instruction_ptr, module_base, module_size)) {
+	(void)len;
 
+	if (obs_win_crash_report_contains(
+		    obs_win_crash_handler_host_instruction_ptr(obs_win_crash_handler_host_main_trace(data)),
+		    module_base, module_size)) {
 		dstr_copy(&data->module_name, name_utf8);
 		strlwr(data->module_name.array);
 	}
@@ -239,222 +124,154 @@ static BOOL CALLBACK enum_all_modules(PCTSTR module_name, DWORD64 module_base, U
 
 static inline void init_module_info(struct exception_handler_data *data)
 {
-	data->enumerate_loaded_modules64(data->process, (PENUMLOADED_MODULES_CALLBACK64)enum_all_modules, data);
+	obs_win_crash_handler_host_enumerate_modules(data, enum_all_modules, data);
 }
-
-extern const char *get_win_release_id(void);
 
 static inline void write_header(struct exception_handler_data *data)
 {
 	char date_time[80];
-	time_t now = time(0);
-	struct tm ts;
-
-	ts = *localtime(&now);
-	strftime(date_time, sizeof(date_time), "%Y-%m-%d, %X", &ts);
-
 	const char *obs_bitness;
-	if (sizeof(void *) == 8)
-		obs_bitness = "64";
-	else
-		obs_bitness = "32";
+	const char *release_id;
+	const char *windows_bitness;
+	uint32_t exception_code;
+	uint64_t fault_address;
+	const char *obs_version;
 
-	const char *release_id = get_win_release_id();
+	obs_win_crash_handler_host_date_time(data, date_time, sizeof(date_time));
+	exception_code = obs_win_crash_handler_host_exception_code(data);
+	fault_address = obs_win_crash_handler_host_instruction_ptr(obs_win_crash_handler_host_main_trace(data));
+	obs_version = obs_win_crash_handler_host_obs_version();
+	release_id = obs_win_crash_handler_host_release_id();
+	windows_bitness = obs_win_crash_handler_host_windows_is_64_bit() ? "64" : "32";
+	obs_bitness = obs_win_crash_handler_host_is_64_bit() ? "64" : "32";
 
-	obs_win_crash_handler_header(&data->str, data->exception->ExceptionRecord->ExceptionCode, date_time,
-				     data->main_trace.instruction_ptr, data->module_name.array, OBS_VERSION,
-				     obs_bitness, data->win_version.major, data->win_version.minor,
-				     data->win_version.build, release_id, data->win_version.revis,
-				     is_64_bit_windows() ? "64" : "32", data->cpu_info.array);
-}
-
-struct module_info {
-	DWORD64 addr;
-	char name_utf8[MAX_PATH];
-};
-
-static BOOL CALLBACK enum_module(PCTSTR module_name, DWORD64 module_base, ULONG module_size, struct module_info *info)
-{
-	if (obs_win_crash_report_contains(info->addr, module_base, module_size)) {
-
-		os_wcs_to_utf8(module_name, 0, info->name_utf8, MAX_PATH);
-		strlwr(info->name_utf8);
-		return false;
-	}
-
-	return true;
-}
-
-static inline void get_module_name(struct exception_handler_data *data, struct module_info *info)
-{
-	data->enumerate_loaded_modules64(data->process, (PENUMLOADED_MODULES_CALLBACK64)enum_module, info);
+	obs_win_crash_handler_header(&data->str, (unsigned int)exception_code, date_time, fault_address,
+				     data->module_name.array, obs_version, obs_bitness, data->win_version.major,
+				     data->win_version.minor, data->win_version.build, release_id,
+				     data->win_version.revis, windows_bitness, data->cpu_info.array);
 }
 
 static inline bool walk_stack(struct exception_handler_data *data, HANDLE thread, struct stack_trace *trace)
 {
-	struct module_info module_info = {0};
-	/* sym_from_addr fills this through a pointer, so MSVC's flow analysis
-	 * cannot see that the read below is guarded by its return value: C4701
-	 * at /W4. Starting it at zero costs nothing and cannot be observed,
-	 * because it is only printed when that call succeeded. */
-	DWORD64 func_offset = 0;
+	char module_name[MAX_PATH] = {0};
 	char sym_name[256];
-	char *p;
+	uint64_t func_offset = 0;
+	uint32_t flags = 0;
+	size_t sym_name_len = 0;
+	const char *p;
 	struct obs_win_crash_handler_frame frame;
+	bool success;
 
-	bool success = data->stack_walk64(trace->image_type, data->process, thread, &trace->frame, &trace->context,
-					  NULL, data->sym_function_table_access64, data->sym_get_module_base64, NULL);
+	success = obs_win_crash_handler_host_stack_walk(data, thread, trace);
 	if (!success)
 		return false;
 
-	module_info.addr = trace->frame.AddrPC.Offset;
-	get_module_name(data, &module_info);
+	obs_win_crash_handler_host_module_name_for_address(data, (uint64_t)trace->frame.AddrPC.Offset, module_name,
+							   sizeof(module_name));
 
-	if (!!module_info.name_utf8[0]) {
-		p = strrchr(module_info.name_utf8, '\\');
-		p = p ? (p + 1) : module_info.name_utf8;
+	if (module_name[0]) {
+		const char *slash = strrchr(module_name, '\\');
+		p = slash ? (slash + 1) : module_name;
 	} else {
-		strcpy(module_info.name_utf8, "<unknown>");
-		p = module_info.name_utf8;
+		strcpy(module_name, "<unknown>");
+		p = module_name;
 	}
 
-	if (data->sym_info) {
-		success =
-			!!data->sym_from_addr(data->process, trace->frame.AddrPC.Offset, &func_offset, data->sym_info);
-
-		if (success)
-			os_wcs_to_utf8(data->sym_info->Name, 0, sym_name, 256);
+	if (obs_win_crash_handler_host_has_sym_info(data)) {
+		success = obs_win_crash_handler_host_symbol_name(data, (uint64_t)trace->frame.AddrPC.Offset, sym_name,
+								 sizeof(sym_name), &func_offset, &flags, &sym_name_len);
 	} else {
 		success = false;
 	}
 
-	frame.stack = trace->frame.AddrStack.Offset;
-	frame.pc = trace->frame.AddrPC.Offset;
-	frame.params[0] = trace->frame.Params[0];
-	frame.params[1] = trace->frame.Params[1];
-	frame.params[2] = trace->frame.Params[2];
-	frame.params[3] = trace->frame.Params[3];
+	frame = obs_win_crash_handler_host_frame_values(trace);
 
 #ifndef _WIN64
 	/* The frame's high bits are garbage on a 32-bit build, so the masks
 	 * are written back: StackWalk64 reads the frame again next time
 	 * round. */
 	frame = obs_win_crash_handler_mask_frame(frame);
-	trace->frame.AddrStack.Offset = frame.stack;
-	trace->frame.AddrPC.Offset = frame.pc;
-	trace->frame.Params[0] = frame.params[0];
-	trace->frame.Params[1] = frame.params[1];
-	trace->frame.Params[2] = frame.params[2];
-	trace->frame.Params[3] = frame.params[3];
+	obs_win_crash_handler_host_set_frame_values(trace, frame);
 #endif
 
-	obs_win_crash_handler_frame(
-		&data->str, sizeof(void *) == 8, frame.stack, frame.pc, frame.params[0], frame.params[1],
-		frame.params[2], frame.params[3], p,
-		success && obs_win_crash_report_names_symbol(data->sym_info->Flags) ? sym_name : NULL, func_offset);
+	obs_win_crash_handler_frame(&data->str, sizeof(void *) == 8, frame.stack, frame.pc, frame.params[0],
+				    frame.params[1], frame.params[2], frame.params[3], p,
+				    success && obs_win_crash_report_names_symbol(flags) ? sym_name : NULL, func_offset);
 
 	return true;
 }
 
-static inline char *get_thread_name(HANDLE thread)
-{
-	static GETTHREADDESCRIPTION get_thread_desc = NULL;
-	static bool failed = false;
-
-	if (!get_thread_desc) {
-		if (failed) {
-			return NULL;
-		}
-
-		HMODULE k32 = LoadLibraryW(L"kernel32.dll");
-		get_thread_desc = (GETTHREADDESCRIPTION)GetProcAddress(k32, "GetThreadDescription");
-		if (!get_thread_desc) {
-			failed = true;
-			return NULL;
-		}
-	}
-
-	wchar_t *w_name;
-	HRESULT hr = get_thread_desc(thread, &w_name);
-	if (FAILED(hr) || !w_name) {
-		return NULL;
-	}
-
-	struct dstr name = {0};
-	dstr_from_wcs(&name, w_name);
-	if (obs_win_crash_report_name_prefix(name.len))
-		dstr_insert_ch(&name, 0, ' ');
-	LocalFree(w_name);
-
-	return name.array;
-}
-
-static inline void write_thread_trace(struct exception_handler_data *data, THREADENTRY32 *entry, bool first_thread)
+static inline void write_thread_trace(struct exception_handler_data *data, uint32_t thread_id,
+				      uint32_t owner_process_id, bool first_thread)
 {
 	struct obs_win_crash_handler_thread thread;
-	struct stack_trace trace = {0};
+	struct stack_trace *trace;
 	struct stack_trace *ptrace;
 	HANDLE thread_handle;
-	char *thread_name;
+	const char *thread_name = NULL;
+	size_t thread_name_len = 0;
 
-	thread = obs_win_crash_handler_thread_trace(first_thread, entry->th32ThreadID, entry->th32OwnerProcessID,
-						    GetCurrentThreadId(), GetCurrentProcessId());
+	thread = obs_win_crash_handler_thread_trace(first_thread, thread_id, owner_process_id,
+						    obs_win_crash_handler_host_current_thread_id(),
+						    obs_win_crash_handler_host_current_process_id());
 	if (!thread.traced)
 		return;
 
-	thread_handle = OpenThread(THREAD_ALL_ACCESS, false, entry->th32ThreadID);
+	thread_handle = obs_win_crash_handler_host_open_thread(thread_id);
 	if (!thread_handle)
 		return;
 
-	trace.context.ContextFlags = CONTEXT_ALL;
-	GetThreadContext(thread_handle, &trace.context);
-	init_instruction_data(&trace);
+	trace = obs_win_crash_handler_host_local_trace(data);
+	obs_win_crash_handler_host_read_thread_context(thread_handle, trace);
+	init_instruction_data(trace);
 
-	thread_name = get_thread_name(thread_handle);
+	if (obs_win_crash_handler_host_thread_name(data, thread_handle, &thread_name, &thread_name_len)) {
+		obs_win_crash_handler_host_prefix_thread_name(data);
+		thread_name = data->thread_name.array;
+	}
 
-	obs_win_crash_handler_thread_banner(&data->str, entry->th32ThreadID, thread_name ? thread_name : "",
-					    thread.crashed, sizeof(void *) == 8);
+	obs_win_crash_handler_thread_banner(&data->str, thread_id, thread_name ? thread_name : "", thread.crashed,
+					    sizeof(void *) == 8);
 
-	bfree(thread_name);
+	obs_win_crash_handler_host_release_thread_name(data);
 
-	ptrace = thread.crashed ? &data->main_trace : &trace;
+	ptrace = thread.crashed ? obs_win_crash_handler_host_main_trace(data) : trace;
 
 	while (walk_stack(data, thread_handle, ptrace))
 		;
 
-	CloseHandle(thread_handle);
+	obs_win_crash_handler_host_close_thread(thread_handle);
 }
 
 static inline void write_thread_traces(struct exception_handler_data *data)
 {
-	THREADENTRY32 entry = {0};
-	HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, GetCurrentProcessId());
+	HANDLE snapshot = obs_win_crash_handler_host_create_thread_snapshot();
+	uint32_t thread_id = 0;
+	uint32_t owner_process_id = 0;
 	bool success;
 
-	if (snapshot == INVALID_HANDLE_VALUE)
+	if (!snapshot)
 		return;
 
-	entry.dwSize = sizeof(entry);
-
-	success = !!Thread32First(snapshot, &entry);
+	success = obs_win_crash_handler_host_snapshot_first(data, snapshot, &thread_id, &owner_process_id);
 	while (success) {
-		write_thread_trace(data, &entry, true);
-		success = !!Thread32Next(snapshot, &entry);
+		write_thread_trace(data, thread_id, owner_process_id, true);
+		success = obs_win_crash_handler_host_snapshot_next(data, snapshot, &thread_id, &owner_process_id);
 	}
 
-	success = !!Thread32First(snapshot, &entry);
+	success = obs_win_crash_handler_host_snapshot_first(data, snapshot, &thread_id, &owner_process_id);
 	while (success) {
-		write_thread_trace(data, &entry, false);
-		success = !!Thread32Next(snapshot, &entry);
+		write_thread_trace(data, thread_id, owner_process_id, false);
+		success = obs_win_crash_handler_host_snapshot_next(data, snapshot, &thread_id, &owner_process_id);
 	}
 
-	CloseHandle(snapshot);
+	obs_win_crash_handler_host_close_snapshot(snapshot);
 }
 
 static inline void write_module_list(struct exception_handler_data *data)
 {
 	obs_win_crash_handler_module_list_header(&data->str, sizeof(void *) == 8);
-	dstr_cat_dstr(&data->str, &data->module_list);
+	obs_win_crash_handler_host_append_module_list_to_report(data);
 }
 
 /* ------------------------------------------------------------------------- */
@@ -464,15 +281,13 @@ static inline void handle_exception(struct exception_handler_data *data, PEXCEPT
 	if (!get_dbghelp_imports(data))
 		return;
 
-	data->exception = exception;
-	data->process = GetCurrentProcess();
-	data->main_trace.context = *exception->ContextRecord;
-	GetSystemTime(&data->time_info);
+	obs_win_crash_handler_host_begin_exception(data, exception);
+	obs_win_crash_handler_host_get_system_time(data);
 
 	init_sym_info(data);
 	init_version_info(data);
 	init_cpu_info(data);
-	init_instruction_data(&data->main_trace);
+	init_instruction_data(obs_win_crash_handler_host_main_trace(data));
 	init_module_info(data);
 
 	write_header(data);
@@ -483,10 +298,9 @@ static inline void handle_exception(struct exception_handler_data *data, PEXCEPT
 static LONG CALLBACK exception_handler(PEXCEPTION_POINTERS exception)
 {
 	struct exception_handler_data data = {0};
-	static bool inside_handler = false;
 
 	/* don't use if a debugger is present, or when re-entered */
-	if (obs_win_crash_handler_pass_on(IsDebuggerPresent() != 0, inside_handler))
+	if (obs_win_crash_handler_pass_on(obs_win_crash_handler_host_is_debugger_present(&data), inside_handler))
 		return EXCEPTION_CONTINUE_SEARCH;
 
 	inside_handler = true;
@@ -500,8 +314,6 @@ static LONG CALLBACK exception_handler(PEXCEPTION_POINTERS exception)
 
 void initialize_crash_handler(void)
 {
-	static bool initialized = false;
-
 	if (!initialized) {
 		SetUnhandledExceptionFilter(exception_handler);
 		initialized = true;
@@ -509,6 +321,4 @@ void initialize_crash_handler(void)
 }
 
 /* File-local macros (BUILD.md): out of the next file in the unity group. */
-#undef GET_DBGHELP_IMPORT
-#undef PROCESSOR_REG_KEY
 #undef CPU_ERROR

@@ -25,3 +25,7 @@
 
 /* and the crash handler's own rules (obs-win-crash-handler-rules.c). */
 #include "libobs/obs-win-crash-handler-rules.h"
+
+/* and the private Windows adapter (obs-win-crash-handler-adapter.h), which
+ * owns exception_handler_data and every Win32/DbgHelp/toolhelp call. */
+#include "libobs/obs-win-crash-handler-adapter.h"
