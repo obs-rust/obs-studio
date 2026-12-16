@@ -452,6 +452,7 @@ dependencies = [
  "obs-core",
  "obs-data",
  "obs-encoder",
+ "obs-gpu-offload",
  "obs-graphics",
  "obs-hotkey",
  "obs-media-io",
@@ -679,6 +680,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "obs-gpu-offload"
+version = "0.1.0"
+
+[[package]]
 name = "obs-gpu-status"
 version = "0.1.0"
 dependencies = [
@@ -687,7 +692,9 @@ dependencies = [
  "obs-dock-layout",
  "obs-exit-watchdog",
  "obs-fallback-warning",
+ "obs-gpu-offload",
  "obs-output-filename",
+ "proptest",
 ]
 
 [[package]]

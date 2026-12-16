@@ -22,6 +22,9 @@ mod ffi;
 mod fallback_warning;
 mod frame_window;
 mod frames;
+// obs-gpu-offload (#6894): cross-adapter GPU offload ring & telemetry.
+#[path = "../../../obs-gpu-offload/tests/gpu_offload/main.rs"]
+mod gpu_offload;
 mod iokit;
 mod locale;
 mod log_lines;

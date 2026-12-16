@@ -1,0 +1,18 @@
+# obs-gpu-offload (#6977 / #6894): cross-adapter offload ring, format policy,
+# and telemetry FFI shims linked into libobs-rust. Internal to libobs (no
+# EXPORT on the C header), so keep hidden from the public libobs ABI.
+obs_gpu_offload_ring_create
+obs_gpu_offload_ring_destroy
+obs_gpu_offload_ring_acquire_write
+obs_gpu_offload_ring_commit_write
+obs_gpu_offload_ring_cancel_write
+obs_gpu_offload_ring_reset
+obs_gpu_offload_ring_acquire_read
+obs_gpu_offload_ring_release_read
+obs_gpu_offload_ring_stats
+obs_gpu_offload_select_format
+obs_gpu_offload_is_active
+obs_gpu_offload_publish_snapshot
+obs_gpu_offload_clear_snapshot
+obs_gpu_offload_snapshot_json
+obs_gpu_offload_free_string
