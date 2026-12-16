@@ -233,6 +233,20 @@ impl OffloadRing {
         Some(ReadLease { slot, meta })
     }
 
+    /// Inspect metadata for a slot currently in `Reading` state.
+    pub fn reading_slot_meta(&self, slot: usize) -> Option<FrameMeta> {
+        match self.slots.get(slot)? {
+            OffloadSlotState::Reading(meta) => Some(*meta),
+            _ => None,
+        }
+    }
+
+    /// Record a non-blocking external backpressure drop (e.g. staging map
+    /// returned `StillDrawing` before ring commit).
+    pub fn record_external_drop(&mut self) {
+        self.dropped_offloads = self.dropped_offloads.saturating_add(1);
+    }
+
     /// Complete consumption of a slot, updating EMA latency and throughput.
     pub fn release_read(&mut self, slot: usize, completed_at_ns: u64) -> bool {
         let Some(state) = self.slots.get_mut(slot) else {

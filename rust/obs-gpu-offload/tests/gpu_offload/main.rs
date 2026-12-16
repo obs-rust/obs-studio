@@ -214,6 +214,9 @@ fn adaptive_format_policy_balances_sm_saturation_and_pcie_bandwidth() {
 
 #[test]
 fn telemetry_registry_has_zero_idle_overhead_and_serializes_snapshot() {
+    let _guard = crate::OFFLOAD_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     clear_active_snapshot();
     assert!(!is_offload_active());
     assert!(snapshot_active().is_none());
@@ -280,6 +283,9 @@ fn c_ffi_ring_and_format_policy_round_trip() {
     };
     use std::ffi::{CStr, CString};
 
+    let _guard = crate::OFFLOAD_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     unsafe {
         let ring = obs_gpu_offload_ring_create(3, TransportKind::D3d12CrossAdapter as u32);
         assert!(!ring.is_null());
@@ -383,6 +389,7 @@ fn zero_platform_cfg_outside_platform_boundary() {
         "lib.rs",
         "format.rs",
         "ring.rs",
+        "session.rs",
         "telemetry.rs",
         "ffi/mod.rs",
     ] {
@@ -471,5 +478,291 @@ proptest::proptest! {
             );
             assert!(st.queue_depth + reading_count <= cap);
         }
+    }
+}
+
+#[test]
+fn offload_session_refcounted_multi_encoder_lifecycle_and_aggregation() {
+    let _guard = crate::OFFLOAD_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    clear_active_snapshot();
+    obs_gpu_offload::set_live_profiler_active(false);
+    assert_eq!(obs_gpu_offload::active_session_count(), 0);
+    assert!(!is_offload_active());
+
+    let mut s1 = obs_gpu_offload::OffloadSession::start(obs_gpu_offload::OffloadSessionConfig {
+        source_adapter_id: "luid:0000:0001".to_string(),
+        dest_adapter_id: "luid:0000:0002".to_string(),
+        transport: TransportKind::D3d12CrossAdapter,
+        pixel_format: OffloadPixelFormat::Nv12,
+        ring_capacity: 3,
+        publish_interval_ns: 250_000_000,
+    });
+    assert_eq!(obs_gpu_offload::active_session_count(), 1);
+    assert!(is_offload_active());
+
+    let snap1 = snapshot_active().expect("s1 publishes initial active snapshot");
+    assert_eq!(snap1.source_adapter_id, "luid:0000:0001");
+    assert_eq!(snap1.dest_adapter_id, "luid:0000:0002");
+    assert_eq!(snap1.transport, "D3D12-CrossAdapter");
+    assert_eq!(snap1.pixel_format, "NV12");
+    assert_eq!(snap1.ring_capacity, 3);
+    assert_eq!(snap1.roles.len(), 2);
+
+    // Second concurrent encoder session (e.g. simultaneous recording + streaming).
+    let mut s2 = obs_gpu_offload::OffloadSession::start(obs_gpu_offload::OffloadSessionConfig {
+        source_adapter_id: "luid:0000:0001".to_string(),
+        dest_adapter_id: "luid:0000:0002".to_string(),
+        transport: TransportKind::D3d12CrossAdapter,
+        pixel_format: OffloadPixelFormat::Nv12,
+        ring_capacity: 3,
+        publish_interval_ns: 250_000_000,
+    });
+    assert_eq!(obs_gpu_offload::active_session_count(), 2);
+
+    // Record frames past the 250ms publish interval on both sessions.
+    assert!(s1.record_completed_transfer(
+        16_666_667,
+        1920,
+        1080,
+        3_110_400,
+        1_000_000_000,
+        1_000_400_000,
+    ));
+    assert!(s2.record_completed_transfer(
+        16_666_667,
+        1920,
+        1080,
+        3_110_400,
+        1_000_000_000,
+        1_000_800_000,
+    ));
+
+    let agg = snapshot_active().expect("aggregated snapshot active");
+    assert_eq!(agg.ring_capacity, 6);
+    assert_eq!(agg.completed_frames, 2);
+    assert_eq!(agg.copy_latency_ns, 800_000); // conservative max across active sessions
+    assert!(agg.throughput_mb_s > 10_000.0);
+
+    // Dropping session 1 MUST NOT clear live telemetry while session 2 is active.
+    drop(s1);
+    assert_eq!(obs_gpu_offload::active_session_count(), 1);
+    assert!(is_offload_active());
+    let after_s1 = snapshot_active().expect("s2 keeps telemetry alive");
+    assert_eq!(after_s1.ring_capacity, 3);
+    assert_eq!(after_s1.completed_frames, 1);
+
+    // Dropping the last session clears telemetry cleanly back to 0% idle overhead.
+    drop(s2);
+    assert_eq!(obs_gpu_offload::active_session_count(), 0);
+    assert!(!is_offload_active());
+    assert!(snapshot_active().is_none());
+}
+
+#[test]
+fn offload_session_rate_limits_to_4hz_when_idle_and_per_frame_when_live_profiler_active() {
+    let _guard = crate::OFFLOAD_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    clear_active_snapshot();
+    obs_gpu_offload::set_live_profiler_active(false);
+
+    let mut session =
+        obs_gpu_offload::OffloadSession::start(obs_gpu_offload::OffloadSessionConfig {
+            source_adapter_id: "/dev/dri/renderD128".to_string(),
+            dest_adapter_id: "/dev/dri/renderD129".to_string(),
+            transport: TransportKind::DmabufPrimeP2p,
+            pixel_format: OffloadPixelFormat::Nv12,
+            ring_capacity: 3,
+            publish_interval_ns: 250_000_000,
+        });
+
+    // First frame at t=1.0s publishes; next 10 frames within 250ms do NOT republish.
+    assert!(session.record_completed_transfer(
+        16_666_667,
+        1920,
+        1080,
+        3_110_400,
+        1_000_000_000,
+        1_000_500_000,
+    ));
+    let snap_t1 = snapshot_active().unwrap();
+    assert_eq!(snap_t1.completed_frames, 1);
+
+    for i in 2..=11u64 {
+        let base = 1_000_000_000 + i * 16_666_667;
+        assert!(session.record_completed_transfer(
+            i * 16_666_667,
+            1920,
+            1080,
+            3_110_400,
+            base,
+            base + 500_000,
+        ));
+    }
+    // Snapshot stayed at frame 1 (rate limited under 250ms).
+    assert_eq!(snapshot_active().unwrap().completed_frames, 1);
+
+    // Frame past 250ms window publishes immediately.
+    assert!(session.record_completed_transfer(
+        12 * 16_666_667,
+        1920,
+        1080,
+        3_110_400,
+        1_300_000_000,
+        1_300_500_000,
+    ));
+    assert_eq!(snapshot_active().unwrap().completed_frames, 12);
+
+    // Enable live profiler: next frame publishes immediately even within 16ms!
+    obs_gpu_offload::set_live_profiler_active(true);
+    assert!(obs_gpu_offload::is_live_profiler_active());
+    assert!(session.record_completed_transfer(
+        13 * 16_666_667,
+        1920,
+        1080,
+        3_110_400,
+        1_316_666_667,
+        1_317_266_667,
+    ));
+    assert_eq!(snapshot_active().unwrap().completed_frames, 13);
+
+    obs_gpu_offload::set_live_profiler_active(false);
+    drop(session);
+    assert!(!is_offload_active());
+}
+
+#[test]
+fn offload_session_summary_computes_p50_p95_and_drop_propagation() {
+    let _guard = crate::OFFLOAD_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    clear_active_snapshot();
+    obs_gpu_offload::set_live_profiler_active(false);
+
+    let mut session =
+        obs_gpu_offload::OffloadSession::start(obs_gpu_offload::OffloadSessionConfig {
+            source_adapter_id: "luid:0000:0001".to_string(),
+            dest_adapter_id: "luid:0000:0002".to_string(),
+            transport: TransportKind::D3d11AsyncStaging,
+            pixel_format: OffloadPixelFormat::Rgba8,
+            ring_capacity: 3,
+            publish_interval_ns: 250_000_000,
+        });
+
+    // 20 frames with latencies 100us..=2000us (100us step)
+    for i in 1..=20u64 {
+        let start = 2_000_000_000 + i * 16_666_667;
+        let lat = i * 100_000;
+        assert!(session.record_completed_transfer(
+            i * 16_666_667,
+            1920,
+            1080,
+            8_294_400,
+            start,
+            start + lat,
+        ));
+    }
+    session.record_dropped_frame(2_500_000_000);
+    session.record_dropped_frame(2_500_000_001);
+
+    let summary = session.summary();
+    assert_eq!(summary.completed_frames, 20);
+    assert_eq!(summary.dropped_offloads, 2);
+    assert!(summary.p50_copy_latency_ns >= 1_000_000 && summary.p50_copy_latency_ns <= 1_100_000);
+    assert!(summary.p95_copy_latency_ns >= 1_900_000 && summary.p95_copy_latency_ns <= 2_000_000);
+    assert!(summary.mean_throughput_mb_s > 0.0);
+    assert_eq!(snapshot_active().unwrap().dropped_offloads, 2);
+
+    drop(session);
+}
+
+#[test]
+fn c_ffi_offload_session_refcounted_and_policy_helpers() {
+    use obs_gpu_offload::ffi::{
+        ObsGpuOffloadSessionConfig, ObsGpuOffloadSessionSummary,
+        obs_gpu_offload_active_session_count, obs_gpu_offload_is_active,
+        obs_gpu_offload_is_live_profiler_active, obs_gpu_offload_parse_policy_mode,
+        obs_gpu_offload_pixel_format_name, obs_gpu_offload_session_create,
+        obs_gpu_offload_session_destroy, obs_gpu_offload_session_record_drop,
+        obs_gpu_offload_session_record_transfer, obs_gpu_offload_session_ring,
+        obs_gpu_offload_session_summary, obs_gpu_offload_set_live_profiler_active,
+        obs_gpu_offload_transport_name,
+    };
+    use std::ffi::{CStr, CString};
+
+    let _guard = crate::OFFLOAD_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    clear_active_snapshot();
+
+    unsafe {
+        assert_eq!(obs_gpu_offload_active_session_count(), 0);
+        assert!(!obs_gpu_offload_is_active());
+
+        let auto_s = CString::new("auto").unwrap();
+        let raw_s = CString::new("copy_engine_raw").unwrap();
+        let yuv_s = CString::new("pre_convert_yuv").unwrap();
+        assert_eq!(obs_gpu_offload_parse_policy_mode(auto_s.as_ptr()), 0);
+        assert_eq!(obs_gpu_offload_parse_policy_mode(raw_s.as_ptr()), 1);
+        assert_eq!(obs_gpu_offload_parse_policy_mode(yuv_s.as_ptr()), 2);
+        assert_eq!(
+            CStr::from_ptr(obs_gpu_offload_transport_name(
+                TransportKind::DmabufPrimeP2p as u32
+            ))
+            .to_str()
+            .unwrap(),
+            "DMABUF-PRIME-P2P"
+        );
+        assert_eq!(
+            CStr::from_ptr(obs_gpu_offload_pixel_format_name(
+                OffloadPixelFormat::P010 as u32
+            ))
+            .to_str()
+            .unwrap(),
+            "P010"
+        );
+
+        let src = CString::new("luid:0000:0001").unwrap();
+        let dst = CString::new("luid:0000:0002").unwrap();
+        let cfg = ObsGpuOffloadSessionConfig {
+            source_adapter_id: src.as_ptr(),
+            dest_adapter_id: dst.as_ptr(),
+            transport: TransportKind::D3d12CrossAdapter as u32,
+            pixel_format: OffloadPixelFormat::Nv12 as u32,
+            ring_capacity: 3,
+            publish_interval_ns: 250_000_000,
+        };
+
+        let s1 = obs_gpu_offload_session_create(&cfg);
+        assert!(!s1.is_null());
+        assert!(!obs_gpu_offload_session_ring(s1).is_null());
+        assert_eq!(obs_gpu_offload_active_session_count(), 1);
+        assert!(obs_gpu_offload_is_active());
+
+        obs_gpu_offload_set_live_profiler_active(true);
+        assert!(obs_gpu_offload_is_live_profiler_active());
+        assert!(obs_gpu_offload_session_record_transfer(
+            s1,
+            16_666_667,
+            1920,
+            1080,
+            3_110_400,
+            1_000_000_000,
+            1_000_450_000,
+        ));
+        obs_gpu_offload_session_record_drop(s1, 1_000_500_000);
+
+        let mut summary = ObsGpuOffloadSessionSummary::default();
+        assert!(obs_gpu_offload_session_summary(s1, &mut summary));
+        assert_eq!(summary.completed_frames, 1);
+        assert_eq!(summary.dropped_offloads, 1);
+        assert_eq!(summary.p50_copy_latency_ns, 450_000);
+
+        obs_gpu_offload_set_live_profiler_active(false);
+        obs_gpu_offload_session_destroy(s1);
+        assert_eq!(obs_gpu_offload_active_session_count(), 0);
+        assert!(!obs_gpu_offload_is_active());
     }
 }

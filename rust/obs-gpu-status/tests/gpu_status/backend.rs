@@ -489,6 +489,9 @@ fn live_offload_snapshot() -> obs_gpu_offload::CrossAdapterTransferSnapshot {
 fn live_offload_overlay_wires_split_roles_and_saturation_advisory() {
     use obs_gpu_offload::{clear_active_snapshot, publish_active_snapshot};
 
+    let _guard = crate::OFFLOAD_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     clear_active_snapshot();
 
     let mut frame = split_gpu_frame();

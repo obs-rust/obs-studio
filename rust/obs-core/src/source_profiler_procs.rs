@@ -179,3 +179,7 @@ pub const LIVE_GPU_RELEASE_DECL: &CStr =
     c"void source_profiler_live_gpu_release(out int consumers)";
 /// The declaration string for `source_profiler_live_gpu_tree` (#6900).
 pub const LIVE_GPU_TREE_DECL: &CStr = c"void source_profiler_live_gpu_tree(out string json)";
+/// The declaration string for `gpu_offload_get_api` (#6894).
+pub const GPU_OFFLOAD_GET_API_DECL: &CStr = c"void gpu_offload_get_api(out ptr api)";
+/// Calldata key for `gpu_offload_get_api`.
+pub const API_PTR: &CStr = c"api";

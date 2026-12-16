@@ -28,8 +28,8 @@ use crate::ffi::source_profiler::{
     source_profiler_run_start, source_profiler_run_status_json, source_profiler_run_stop,
 };
 use crate::source_profiler_procs::{
-    self, Host, LIVE_GPU_ACQUIRE_DECL, LIVE_GPU_RELEASE_DECL, LIVE_GPU_TREE_DECL, LiveHost,
-    RUN_RESULTS_DECL, RUN_START_DECL, RUN_STATUS_DECL, RUN_STOP_DECL,
+    self, API_PTR, GPU_OFFLOAD_GET_API_DECL, Host, LIVE_GPU_ACQUIRE_DECL, LIVE_GPU_RELEASE_DECL,
+    LIVE_GPU_TREE_DECL, LiveHost, RUN_RESULTS_DECL, RUN_START_DECL, RUN_STATUS_DECL, RUN_STOP_DECL,
 };
 
 /// The real `calldata_t` and the routines it fronts.
@@ -263,6 +263,30 @@ pub unsafe extern "C" fn proc_source_profiler_live_gpu_tree(_data: *mut c_void, 
     }
 }
 
+/// `proc_gpu_offload_get_api` (#6894): hands plugins a static pointer to the
+/// `obs_gpu_offload_api` vtable so encoder plugins can run offload sessions
+/// without adding exported symbols to `libobs`.
+///
+/// # Safety
+///
+/// Same as [`proc_source_profiler_run_start`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn proc_gpu_offload_get_api(_data: *mut c_void, cd: *mut c_void) {
+    if let Some(cd) = unsafe { data(cd) } {
+        let ptr_val: *const c_void = obs_gpu_offload::ffi::obs_gpu_offload_api_table().cast();
+        // SAFETY: `cd` is valid calldata and `API_PTR` is NUL-terminated;
+        // `calldata_set_ptr` stores `sizeof(void *)` bytes of the pointer value.
+        unsafe {
+            calldata_set_data(
+                cd,
+                API_PTR.as_ptr(),
+                (&raw const ptr_val).cast(),
+                size_of::<*const c_void>(),
+            );
+        }
+    }
+}
+
 /// `add_source_profiler_procs`: the four `proc_handler_add` calls
 /// `obs_init_handlers()` makes, in the C's order, each with a null `data`.
 ///
@@ -315,6 +339,12 @@ pub unsafe extern "C" fn add_source_profiler_procs(procs: *mut ProcHandler) {
             procs,
             LIVE_GPU_TREE_DECL.as_ptr(),
             Some(proc_source_profiler_live_gpu_tree),
+            ptr::null_mut(),
+        );
+        proc_handler_add(
+            procs,
+            GPU_OFFLOAD_GET_API_DECL.as_ptr(),
+            Some(proc_gpu_offload_get_api),
             ptr::null_mut(),
         );
     }

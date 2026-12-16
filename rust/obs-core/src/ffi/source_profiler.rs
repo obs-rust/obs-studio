@@ -809,13 +809,17 @@ pub extern "C" fn source_profiler_stage_end() {
 /// Acquires a ref-counted live GPU flame-graph consumer (#6900).
 #[unsafe(no_mangle)]
 pub extern "C" fn source_profiler_live_gpu_acquire() -> usize {
-    PROFILER.live_gpu_acquire()
+    let consumers = PROFILER.live_gpu_acquire();
+    obs_gpu_offload::set_live_profiler_active(consumers > 0);
+    consumers
 }
 
 /// Releases a ref-counted live GPU flame-graph consumer (#6900).
 #[unsafe(no_mangle)]
 pub extern "C" fn source_profiler_live_gpu_release() -> usize {
-    PROFILER.live_gpu_release()
+    let consumers = PROFILER.live_gpu_release();
+    obs_gpu_offload::set_live_profiler_active(consumers > 0);
+    consumers
 }
 
 /// Serializes the latest live GPU pass tree snapshot (#6900): a `bmalloc`'d
