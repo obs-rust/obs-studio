@@ -25,7 +25,7 @@ void obs_output_destroy(obs_output_t *output)
 		 * forced stop was left pending for): it ends, pending stop
 		 * included, before anything is freed (#6678). Its end of
 		 * capture can signal the stopping event while it still runs. */
-		while (os_atomic_load_bool(&output->stop_running))
+		while (os_atomic_load_long(&output->stop_state))
 			os_sleep_ms(1);
 
 		os_event_wait(output->stopping_event);

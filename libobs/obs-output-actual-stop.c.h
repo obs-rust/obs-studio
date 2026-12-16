@@ -106,21 +106,19 @@ static void actual_stop_once(obs_output_t *output, bool force, uint64_t ts)
 	da_clear(output->keyframe_group_tracking);
 }
 
-/* Ends a stop that holds the output's stop_running: true when a forced stop
- * came in while it ran, which the caller then runs, still holding it. A
- * forced stop that marks itself pending after the check below finds the
- * flag clear and takes it itself (obs_output_actual_stop()). */
+/* Ends a stop that holds the output's stop_state: true when a forced stop
+ * came in while it ran, which the caller then runs, still holding it. One
+ * exchange decides, so a forced stop that comes in later finds the state
+ * clear and takes it itself (obs_output_actual_stop()). When this returns
+ * false, the exchange that cleared the state was the stop's last access to
+ * the output: obs_output_destroy() may free it from then on (#7032). */
 static bool stop_end(obs_output_t *output)
 {
+	long state = os_atomic_load_long(&output->stop_state);
 	for (;;) {
-		if (os_atomic_exchange_bool(&output->stop_forced_pending, false))
-			return true;
-		os_atomic_set_bool(&output->stop_running, false);
-		if (!os_atomic_load_bool(&output->stop_forced_pending))
-			return false;
-		/* Taken by a later stop: it runs the pending one. */
-		if (os_atomic_exchange_bool(&output->stop_running, true))
-			return false;
+		long next = (state & OBS_OUTPUT_STOP_FORCED_PENDING) ? OBS_OUTPUT_STOP_RUNNING : 0;
+		if (os_atomic_compare_exchange_long(&output->stop_state, &state, next))
+			return next != 0;
 	}
 }
 
@@ -141,14 +139,16 @@ static bool stop_end(obs_output_t *output)
  * still active: the pending forced stop ends the delay there (#6682). */
 void obs_output_actual_stop(obs_output_t *output, bool force, uint64_t ts)
 {
-	if (!os_atomic_exchange_bool(&output->stop_running, true)) {
+	if (os_atomic_compare_swap_long(&output->stop_state, 0, OBS_OUTPUT_STOP_RUNNING)) {
 		actual_stop_once(output, force, ts);
 	} else {
 		if (!force)
 			return;
-		os_atomic_set_bool(&output->stop_forced_pending, true);
-		/* The running stop ended before it saw the mark: run it here. */
-		if (os_atomic_exchange_bool(&output->stop_running, true))
+		/* Marked for the running stop; when that stop ended before the
+		 * mark, the mark takes the state, and the pending stop runs
+		 * here. */
+		if (os_atomic_exchange_long(&output->stop_state,
+					    OBS_OUTPUT_STOP_RUNNING | OBS_OUTPUT_STOP_FORCED_PENDING) != 0)
 			return;
 	}
 

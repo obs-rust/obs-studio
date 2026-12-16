@@ -26,9 +26,9 @@
  * intentional differences.
  *
  * The one-stop-at-a-time guard (#6491): a script may start with a stop
- * already running (stop_running set), and the plugin's stop may stop the
+ * already running (stop_state running), and the plugin's stop may stop the
  * output again from inside it, forced or not, as another thread's stop that
- * comes in while this one runs. The log's state has both guard flags. */
+ * comes in while this one runs. The log's state has both guard bits. */
 #define _NO_CRT_STDIO_INLINE
 #include "libobs/build/libobs.pch.h"
 #include <stdlib.h>
@@ -136,8 +136,8 @@ static int64_t state_of(struct obs_output *output)
 		       (int64_t)os_atomic_load_bool(&output->reconnecting) << 5 |
 		       (int64_t)(os_event_try(output->stopping_event) == 0) << 6 |
 		       (int64_t)(os_event_try(output->reconnect_stop_event) == 0) << 7 |
-		       (int64_t)os_atomic_load_bool(&output->stop_running) << 8 |
-		       (int64_t)os_atomic_load_bool(&output->stop_forced_pending) << 9;
+		       (int64_t)((os_atomic_load_long(&output->stop_state) & OBS_OUTPUT_STOP_RUNNING) != 0) << 8 |
+		       (int64_t)((os_atomic_load_long(&output->stop_state) & OBS_OUTPUT_STOP_FORCED_PENDING) != 0) << 9;
 	uint64_t code = (uint32_t)output->stop_code;
 	uint64_t frames = (uint16_t)output->keyframe_group_tracking.num;
 	return (int64_t)((code << 32) | ((uint64_t)bits << 16) | frames);
@@ -682,14 +682,11 @@ static void mutant_stop_once(obs_output_t *output, bool force, uint64_t ts)
 
 static bool mutant_stop_end(obs_output_t *output)
 {
+	long state = os_atomic_load_long(&output->stop_state);
 	for (;;) {
-		if (os_atomic_exchange_bool(&output->stop_forced_pending, false))
-			return true;
-		os_atomic_set_bool(&output->stop_running, false);
-		if (!os_atomic_load_bool(&output->stop_forced_pending))
-			return false;
-		if (os_atomic_exchange_bool(&output->stop_running, true))
-			return false;
+		long next = (state & OBS_OUTPUT_STOP_FORCED_PENDING) ? OBS_OUTPUT_STOP_RUNNING : 0;
+		if (os_atomic_compare_exchange_long(&output->stop_state, &state, next))
+			return next != 0;
 	}
 }
 
@@ -701,13 +698,13 @@ static void mutant_actual_stop(obs_output_t *output, bool force, uint64_t ts)
 		mutant_stop_once(output, force, ts);
 		return;
 	}
-	if (!os_atomic_exchange_bool(&output->stop_running, true)) {
+	if (os_atomic_compare_swap_long(&output->stop_state, 0, OBS_OUTPUT_STOP_RUNNING)) {
 		mutant_stop_once(output, force, ts);
 	} else {
 		if (!force || m->drop_deferred)
 			return;
-		os_atomic_set_bool(&output->stop_forced_pending, true);
-		if (os_atomic_exchange_bool(&output->stop_running, true))
+		if (os_atomic_exchange_long(&output->stop_state,
+					    OBS_OUTPUT_STOP_RUNNING | OBS_OUTPUT_STOP_FORCED_PENDING) != 0)
 			return;
 	}
 
@@ -789,7 +786,7 @@ static void run(struct at_log *log, stop_fn stop, const struct at_script *s)
 	os_atomic_set_bool(&output->delay_active, s->delay_active != 0);
 	os_atomic_set_bool(&output->delay_capturing, s->delay_capturing != 0);
 	os_atomic_set_bool(&output->delivered_packet, s->delivered_packet != 0);
-	os_atomic_set_bool(&output->stop_running, s->busy != 0);
+	os_atomic_set_long(&output->stop_state, s->busy ? OBS_OUTPUT_STOP_RUNNING : 0);
 	for (uint32_t i = 0; i < s->keyframes; i++) {
 		struct keyframe_group_data *group = da_push_back_new(output->keyframe_group_tracking);
 		group->group_id = i + 1;

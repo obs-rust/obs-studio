@@ -42,15 +42,17 @@ use crate::output_stop::{StopPlan, encoded, plan};
 
 /// One output, as `obs_output_actual_stop()` sees it.
 pub trait Output {
-    /// Takes the output's `stop_running` (#6491): true when no stop was
+    /// Takes the output's `stop_state` (#6491): true when no stop was
     /// running, so this one runs.
     fn begin_stop(&mut self) -> bool;
-    /// Marks a forced stop pending for the running stop, then takes
-    /// `stop_running` if that stop ended before it saw the mark: true when
-    /// this caller runs it.
+    /// Marks a forced stop pending for the running stop, in one exchange
+    /// that takes `stop_state` if that stop already ended: true when this
+    /// caller runs it.
     fn defer_forced_stop(&mut self) -> bool;
-    /// Ends a stop that holds `stop_running`: true when a forced stop came
-    /// in while it ran, which the caller runs next, still holding it.
+    /// Ends a stop that holds `stop_state`: true when a forced stop came
+    /// in while it ran, which the caller runs next, still holding it. When
+    /// false, the exchange that cleared the state was the stop's last
+    /// access to the output, which may be freed from then on (#7032).
     fn end_stop(&mut self) -> bool;
     /// `stopping(output)`: a stop is in progress (the stopping event is not
     /// signalled).
