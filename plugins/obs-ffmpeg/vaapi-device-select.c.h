@@ -41,3 +41,14 @@ const char *vaapi_select_device(const char *configured, const char *const *candi
 
 	return configured;
 }
+
+const char *vaapi_select_offload_device(const char *configured, const char *offload_device,
+					const char *const *candidates, size_t num_candidates,
+					vaapi_device_usable_cb usable, void *param)
+{
+	if (is_set(offload_device)) {
+		return usable(offload_device, param) ? offload_device : NULL;
+	}
+
+	return vaapi_select_device(configured, candidates, num_candidates, usable, param);
+}

@@ -36,3 +36,13 @@ typedef bool (*vaapi_device_usable_cb)(const char *path, void *param);
  */
 const char *vaapi_select_device(const char *configured, const char *const *candidates, size_t num_candidates,
 				vaapi_device_usable_cb usable, void *param);
+
+/**
+ * Resolve an explicit secondary render node (/dev/dri/renderD*) for cross-GPU
+ * offload (#6979 / #6894). When `offload_device` is non-empty, returns it only
+ * if usable (returning NULL rather than silently redirecting back to GPU A).
+ * When `offload_device` is empty, delegates to `vaapi_select_device`.
+ */
+const char *vaapi_select_offload_device(const char *configured, const char *offload_device,
+					const char *const *candidates, size_t num_candidates,
+					vaapi_device_usable_cb usable, void *param);

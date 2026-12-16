@@ -1,0 +1,31 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_gl_cross_adapter": {
+      "sources": [
+        "test/cmocka/test_gl_cross_adapter.c",
+        "plugins/obs-ffmpeg/build/obs-ffmpeg.vaapi-device-select+.h.c"
+      ],
+      "includes": [
+        "libobs-opengl",
+        "."
+      ],
+      "watch_inputs": [
+        "libobs-opengl/gl-cross-adapter.h",
+        "plugins/obs-ffmpeg/vaapi-device-select.h",
+        "plugins/obs-ffmpeg/vaapi-device-select.c.h"
+      ],
+      "libraries": [
+        "OBS::native-test-cmocka"
+      ]
+    }
+  },
+  "tests": {
+    "test_gl_cross_adapter": {
+      "target": "test_gl_cross_adapter",
+      "command": [
+        "${target}"
+      ]
+    }
+  }
+}

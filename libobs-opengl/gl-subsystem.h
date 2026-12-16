@@ -25,8 +25,11 @@
 
 #include <glad/glad.h>
 
+#include "gl-cross-adapter.h"
 #include "gl-helpers.h"
 #include "gl-timer-readback.h"
+
+extern bool gl_stagesurface_fence_ready_nonblocking(GLsync fence);
 
 struct gl_platform;
 struct gl_windowinfo;
