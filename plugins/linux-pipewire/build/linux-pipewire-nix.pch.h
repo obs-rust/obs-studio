@@ -41,6 +41,7 @@
 
 /* pipewire.c */
 #include "pipewire.h"
+#include "pipewire-offload.h"
 
 #include "reconnect-policy.h"
 
@@ -51,6 +52,7 @@
 #include <glib/gstdio.h>
 
 #include <fcntl.h>
+#include <stdlib.h>
 #include <spa/param/video/format-utils.h>
 #include <spa/buffer/meta.h>
 #include <spa/debug/format.h>

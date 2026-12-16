@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_cross_adapter_capture": {
+      "sources": [
+        "test/cmocka/test_cross_adapter_capture.cpp"
+      ],
+      "cpp_standard": "17",
+      "includes": [
+        "libobs-d3d11",
+        "plugins/win-capture",
+        "plugins/linux-pipewire"
+      ],
+      "watch_inputs": [
+        "libobs-d3d11/d3d11-duplicator-offload.hpp",
+        "plugins/win-capture/game-capture-offload.h",
+        "plugins/linux-pipewire/pipewire-offload.h"
+      ],
+      "libraries": [
+        "OBS::native-test-cmocka"
+      ]
+    }
+  },
+  "tests": {
+    "test_cross_adapter_capture": {
+      "target": "test_cross_adapter_capture",
+      "command": [
+        "${target}"
+      ]
+    }
+  }
+}

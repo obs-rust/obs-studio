@@ -6,6 +6,7 @@
 #pragma once
 
 /* d3d11-duplicator.cpp */
+#include "d3d11-duplicator-offload.hpp"
 #include "d3d11-subsystem.hpp"
 #include <unordered_map>
 

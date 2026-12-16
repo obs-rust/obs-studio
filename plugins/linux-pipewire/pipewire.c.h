@@ -367,11 +367,15 @@ static inline struct spa_pod *build_format(obs_pipewire_stream *obs_pw_stream, s
 
 		spa_pod_builder_push_choice(b, &modifier_frame, SPA_CHOICE_Enum, 0);
 
-		/* The first element of choice pods is the preferred value. Here
-		 * we arbitrarily pick the first modifier as the preferred one.
-		 */
-		/* the modifier bit flag is below the sign bit */
-		spa_pod_builder_long(b, (int64_t)modifiers[0]);
+		/* The first element of choice pods is the preferred value.
+		 * In cross-GPU compositing mode (OBS on GPU B capturing GPU A),
+		 * prefer DRM_FORMAT_MOD_LINEAR to avoid redundant tiled-to-linear
+		 * intermediate copies (#6980 / #6894). */
+		const char *offload_env = getenv("OBS_GPU_OFFLOAD_COMPOSITE");
+		const bool cross_gpu_compositing = offload_env && offload_env[0] == '1';
+		const uint64_t preferred_modifier =
+			obs_pw_preferred_modifier(modifiers, modifier_count, cross_gpu_compositing);
+		spa_pod_builder_long(b, (int64_t)preferred_modifier);
 
 		/* modifiers from  an array */
 		for (uint32_t i = 0; i < modifier_count; i++)
