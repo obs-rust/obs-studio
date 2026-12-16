@@ -62,10 +62,9 @@ mod dll {
     }
 
     /// The backend cdylib's path. Cargo keeps a dev-dependency's cdylib in
-    /// `deps/` (or under the profile directory `target/<triple>/debug/` when
-    /// Cargo's `build-dir` layout places the test binary under
-    /// `debug/build/<crate>/<hash>/out/`). Walk ancestors from the test
-    /// executable up to the profile directory so both layouts resolve.
+    /// `deps/` (legacy layout), under `build/obs-graphics-d3d11/<hash>/out/`
+    /// (Cargo 1.100+ `build-dir` layout), or in the profile directory
+    /// `target/<triple>/debug/` when built directly. Check all three.
     pub(super) fn path() -> PathBuf {
         let exe_dir = std::env::current_exe()
             .unwrap()
@@ -76,6 +75,23 @@ mod dll {
             let candidate = ancestor.join("libobs_d3d11.dll");
             if candidate.exists() {
                 return candidate;
+            }
+            if ancestor.file_name().is_some_and(|name| name == "build") {
+                let d3d11_dir = ancestor.join("obs-graphics-d3d11");
+                if let Ok(entries) = std::fs::read_dir(&d3d11_dir) {
+                    let newest = entries
+                        .flatten()
+                        .map(|entry| entry.path().join("out").join("libobs_d3d11.dll"))
+                        .filter(|p| p.exists())
+                        .max_by_key(|p| {
+                            std::fs::metadata(p)
+                                .and_then(|m| m.modified())
+                                .unwrap_or(std::time::SystemTime::UNIX_EPOCH)
+                        });
+                    if let Some(found) = newest {
+                        return found;
+                    }
+                }
             }
         }
         exe_dir.parent().unwrap().join("libobs_d3d11.dll")
