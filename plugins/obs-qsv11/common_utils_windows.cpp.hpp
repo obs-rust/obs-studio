@@ -16,8 +16,16 @@ mfxStatus Initialize(mfxVersion ver, mfxSession *pSession, mfxFrameAllocator *pm
 	mfxU32 adapter_idx = ovi.adapter;
 	mfxU32 idx_adjustment = 0;
 
-	// Select current adapter - will be iGPU if exists due to adapter reordering
-	if (codec == QSV_CODEC_AV1 && !adapters[adapter_idx].supports_av1) {
+	/* Honor explicit secondary-GPU offload adapter selected in obs_qsv_create_tex (#6978). */
+	if (adapter_index < adapter_count && adapters[adapter_index].is_intel &&
+	    (codec != QSV_CODEC_AV1 || adapters[adapter_index].supports_av1)) {
+		adapter_idx = (mfxU32)adapter_index;
+		for (mfxU32 i = 0; i < adapter_idx; i++) {
+			if (!adapters[i].is_intel) {
+				idx_adjustment++;
+			}
+		}
+	} else if (codec == QSV_CODEC_AV1 && !adapters[adapter_idx].supports_av1) {
 		for (mfxU32 i = 0; i < MAX_ADAPTERS; i++) {
 			if (!adapters[i].is_intel) {
 				idx_adjustment++;
@@ -140,11 +148,19 @@ void util_cpuid(int cpuinfo[4], int flags)
 	return __cpuid(cpuinfo, flags);
 }
 
+struct qsv_enum_luid_ctx {
+	struct dstr *cmd;
+	struct adapter_info *list;
+	size_t max_count;
+};
+
 static bool enum_luids(void *param, uint32_t idx, uint64_t luid)
 {
-	struct dstr *cmd = (struct dstr *)param;
-	dstr_catf(cmd, " %" PRIx64, luid);
-	UNUSED_PARAMETER(idx);
+	struct qsv_enum_luid_ctx *ctx = (struct qsv_enum_luid_ctx *)param;
+	dstr_catf(ctx->cmd, " %" PRIx64, luid);
+	if (idx < ctx->max_count) {
+		ctx->list[idx].luid = luid;
+	}
 	return true;
 }
 
@@ -189,7 +205,8 @@ void check_adapters(struct adapter_info *adapter_info_list, size_t *adapter_coun
 	dstr_insert_ch(&cmd, 0, '\"');
 	dstr_cat(&cmd, "\"");
 
-	enum_graphics_device_luids(enum_luids, &cmd);
+	struct qsv_enum_luid_ctx luid_ctx = {&cmd, adapter_info_list, *adapter_count_out};
+	enum_graphics_device_luids(enum_luids, &luid_ctx);
 
 	pp = os_process_pipe_create(cmd.array, "r");
 	if (!pp) {

@@ -2869,6 +2869,43 @@ bool gs_stagesurface_map(gs_stagesurf_t *stagesurf, uint8_t **data, uint32_t *li
 	return true;
 }
 
+/* Non-blocking staging map for cross-adapter offload polling (#6978 / #6894).
+ * Uses D3D11_MAP_FLAG_DO_NOT_WAIT so obs_graphics_thread never stalls waiting
+ * for GPU A copy completion. */
+obs_d3d11::StageMapStatus d3d11_stagesurface_map_nonblocking(gs_stagesurf_t *stagesurf, uint8_t **data,
+							     uint32_t *linesize)
+{
+	if (!stagesurf || !stagesurf->device || !stagesurf->device->context) {
+		return obs_d3d11::StageMapStatus::Failed;
+	}
+
+	return obs_d3d11::MapStagingNonBlocking<D3D11_MAPPED_SUBRESOURCE>(
+		[stagesurf](unsigned int flags, D3D11_MAPPED_SUBRESOURCE *mapped) -> long {
+			return static_cast<long>(stagesurf->device->context->Map(stagesurf->texture, 0, D3D11_MAP_READ,
+										 static_cast<UINT>(flags), mapped));
+		},
+		data, linesize);
+}
+
+obs_d3d11::CrossAdapterPlan d3d11_probe_cross_adapter_plan(const gs_device_t *device, bool hdr_p010)
+{
+	bool has_d3d12_dll = GetModuleHandleA("d3d12.dll") != nullptr;
+	if (!has_d3d12_dll) {
+		HMODULE mod = LoadLibraryExA("d3d12.dll", nullptr, LOAD_LIBRARY_AS_DATAFILE);
+		if (mod) {
+			has_d3d12_dll = true;
+			FreeLibrary(mod);
+		}
+	}
+	obs_d3d11::CrossAdapterCapabilities caps{};
+	caps.d3d12_available = has_d3d12_dll && (device != nullptr);
+	caps.d3d12_cross_adapter_heap = caps.d3d12_available;
+	caps.d3d12_row_major_planar_yuv = caps.d3d12_available;
+	caps.d3d12_shared_fence = caps.d3d12_available;
+	caps.d3d11_staging_available = (device != nullptr);
+	return obs_d3d11::SelectCrossAdapterPlan(caps, hdr_p010);
+}
+
 void gs_stagesurface_unmap(gs_stagesurf_t *stagesurf)
 {
 	stagesurf->device->context->Unmap(stagesurf->texture, 0);

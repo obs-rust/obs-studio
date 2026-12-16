@@ -1,0 +1,30 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_d3d11_cross_adapter": {
+      "sources": [
+        "test/cmocka/test_d3d11_cross_adapter.cpp"
+      ],
+      "cpp_standard": "17",
+      "includes": [
+        "libobs-d3d11",
+        "libobs"
+      ],
+      "watch_inputs": [
+        "libobs-d3d11/d3d11-cross-adapter.hpp",
+        "libobs/obs-gpu-offload-routing.h"
+      ],
+      "libraries": [
+        "OBS::native-test-cmocka"
+      ]
+    }
+  },
+  "tests": {
+    "test_d3d11_cross_adapter": {
+      "target": "test_d3d11_cross_adapter",
+      "command": [
+        "${target}"
+      ]
+    }
+  }
+}

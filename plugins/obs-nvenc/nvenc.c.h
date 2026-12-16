@@ -944,16 +944,38 @@ static void *nvenc_create_base(enum codec_type codec, obs_data_t *settings, obs_
 	 */
 	const int gpu = (int)obs_data_get_int(settings, "device");
 	const bool gpu_set = obs_data_has_user_value(settings, "device");
+	const uint64_t offload_luid = (uint64_t)obs_data_get_int(settings, "gpu_offload_luid");
+	const bool offload_enabled = obs_data_get_bool(settings, "gpu_offload_enabled") || (offload_luid != 0ULL);
 #ifndef _WIN32
 	const bool force_tex = obs_data_get_bool(settings, "force_cuda_tex");
 #else
 	const bool force_tex = false;
 #endif
 
-	if (gpu_set && gpu != -1 && texture && !force_tex) {
-		blog(LOG_INFO, "[obs-nvenc] different GPU selected by user, falling back "
-			       "to non-texture encoder");
-		goto reroute;
+	const bool cpu_scaling = obs_encoder_scaling_enabled(encoder) && !obs_encoder_gpu_scaling_enabled(encoder);
+	const bool gpu_tex_active = obs_encoder_video_tex_active(encoder, VIDEO_FORMAT_NV12) ||
+				    obs_encoder_video_tex_active(encoder, VIDEO_FORMAT_P010);
+	const bool cross_gpu_requested = (gpu_set && gpu != -1) || (offload_luid != 0ULL);
+
+	if (texture && cross_gpu_requested && !force_tex) {
+		struct obs_gpu_offload_route_inputs route_in = {
+			.same_adapter = false,
+			.offload_enabled = offload_enabled,
+			.transport_available = true,
+			.gpu_tex_active = gpu_tex_active,
+			.cpu_scaling_active = cpu_scaling,
+			.target_adapter_valid = true,
+		};
+		if (obs_gpu_offload_decide_encoder_route(&route_in) == OBS_GPU_OFFLOAD_ROUTE_ASYNC_RING) {
+			blog(LOG_INFO,
+			     "[obs-nvenc] secondary GPU offload active (LUID 0x%" PRIx64
+			     "), keeping texture/offload path",
+			     offload_luid);
+		} else {
+			blog(LOG_INFO, "[obs-nvenc] different GPU selected by user, falling back "
+				       "to non-texture encoder");
+			goto reroute;
+		}
 	}
 
 	if (obs_encoder_scaling_enabled(encoder)) {

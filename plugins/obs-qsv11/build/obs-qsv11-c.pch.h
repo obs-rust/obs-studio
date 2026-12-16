@@ -19,6 +19,7 @@
 #include <util/threading.h>
 #include <obs-hevc.h>
 #include <obs-avc.h>
+#include <obs-gpu-offload-routing.h>
 
 #include "plugins/obs-qsv11/QSV_Encoder.h"
 

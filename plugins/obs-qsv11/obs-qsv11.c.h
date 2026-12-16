@@ -855,38 +855,81 @@ static void *obs_qsv_create_hevc(obs_data_t *settings, obs_encoder_t *encoder)
 	return obs_qsv_create(QSV_CODEC_HEVC, settings, encoder, false);
 }
 
+static bool obs_qsv_find_offload_adapter(enum qsv_codec codec, uint64_t target_luid, size_t *out_idx)
+{
+	for (size_t i = 0; i < adapter_count && i < MAX_ADAPTERS; i++) {
+		if (!adapters[i].is_intel) {
+			continue;
+		}
+		if (codec == QSV_CODEC_AV1 && !adapters[i].supports_av1) {
+			continue;
+		}
+		if (codec == QSV_CODEC_HEVC && !adapters[i].supports_hevc) {
+			continue;
+		}
+		if (target_luid != 0ULL && adapters[i].luid != target_luid) {
+			continue;
+		}
+		*out_idx = i;
+		return true;
+	}
+	return false;
+}
+
 static void *obs_qsv_create_tex(enum qsv_codec codec, obs_data_t *settings, obs_encoder_t *encoder,
 				const char *fallback_id)
 {
 	struct obs_video_info ovi;
 	obs_get_video_info(&ovi);
 
-	if (!adapters[ovi.adapter].is_intel) {
-		blog(LOG_INFO, ">>> app not on intel GPU, fall back to old qsv encoder");
-		return obs_encoder_create_rerouted(encoder, (const char *)fallback_id);
-	}
-
-	if (codec == QSV_CODEC_AV1 && !adapters[ovi.adapter].supports_av1) {
-		blog(LOG_INFO, ">>> cap on different device, fall back to non-texture sharing AV1 qsv encoder");
-		return obs_encoder_create_rerouted(encoder, (const char *)fallback_id);
-	}
+	const uint64_t target_luid = (uint64_t)obs_data_get_int(settings, "gpu_offload_luid");
+	const bool offload_enabled = obs_data_get_bool(settings, "gpu_offload_enabled") || (target_luid != 0ULL);
+	const bool render_on_intel = ovi.adapter < MAX_ADAPTERS && adapters[ovi.adapter].is_intel &&
+				     (codec != QSV_CODEC_AV1 || adapters[ovi.adapter].supports_av1);
 
 	bool gpu_texture_active = obs_encoder_video_tex_active(encoder, VIDEO_FORMAT_NV12);
-
 	if (codec != QSV_CODEC_AVC) {
 		gpu_texture_active = gpu_texture_active || obs_encoder_video_tex_active(encoder, VIDEO_FORMAT_P010);
 	}
+	const bool cpu_scaling = obs_encoder_scaling_enabled(encoder) && !obs_encoder_gpu_scaling_enabled(encoder);
 
-	if (!gpu_texture_active) {
-		blog(LOG_INFO, ">>> gpu tex not active, fall back to old qsv encoder");
+	size_t target_idx = ovi.adapter;
+	bool target_valid = render_on_intel;
+	bool same_adapter = render_on_intel && (target_luid == 0ULL || adapters[ovi.adapter].luid == target_luid);
+
+	if (!same_adapter && offload_enabled) {
+		target_valid = obs_qsv_find_offload_adapter(codec, target_luid, &target_idx);
+	}
+
+	struct obs_gpu_offload_route_inputs route_in = {
+		.same_adapter = same_adapter,
+		.offload_enabled = offload_enabled,
+		.transport_available = true,
+		.gpu_tex_active = gpu_texture_active,
+		.cpu_scaling_active = cpu_scaling,
+		.target_adapter_valid = target_valid,
+	};
+	const enum obs_gpu_offload_route_action route = obs_gpu_offload_decide_encoder_route(&route_in);
+
+	if (route == OBS_GPU_OFFLOAD_ROUTE_LEGACY_FALLBACK) {
+		if (!render_on_intel) {
+			blog(LOG_INFO,
+			     ">>> app not on intel GPU (or cap on different device), fall back to old qsv encoder");
+		} else if (!gpu_texture_active) {
+			blog(LOG_INFO, ">>> gpu tex not active, fall back to old qsv encoder");
+		} else if (cpu_scaling) {
+			blog(LOG_INFO, ">>> encoder CPU scaling active, fall back to old qsv encoder");
+		}
 		return obs_encoder_create_rerouted(encoder, (const char *)fallback_id);
 	}
 
-	if (obs_encoder_scaling_enabled(encoder)) {
-		if (!obs_encoder_gpu_scaling_enabled(encoder)) {
-			blog(LOG_INFO, ">>> encoder CPU scaling active, fall back to old qsv encoder");
-			return obs_encoder_create_rerouted(encoder, (const char *)fallback_id);
-		}
+	if (route == OBS_GPU_OFFLOAD_ROUTE_ASYNC_RING) {
+		adapter_index = target_idx;
+		blog(LOG_INFO,
+		     ">>> secondary Intel GPU offload active (adapter=%zu, LUID=0x%" PRIx64
+		     "), keeping qsv texture/offload path",
+		     target_idx, adapters[target_idx].luid);
+	} else if (obs_encoder_scaling_enabled(encoder)) {
 		blog(LOG_INFO, ">>> encoder GPU scaling active");
 	}
 

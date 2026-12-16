@@ -31,6 +31,7 @@ struct adapter_caps {
 	bool supports_avc = false;
 	bool supports_hevc = false;
 	bool supports_av1 = false;
+	uint64_t luid = 0;
 };
 
 /* ------------------------------------------------------------------------- */
@@ -300,7 +301,58 @@ static HMODULE get_lib(const char *lib)
 
 typedef HRESULT(WINAPI *CREATEDXGIFACTORY1PROC)(REFIID, void **);
 
-static bool amf_init_d3d11(amf_texencode *enc)
+static bool amf_caps_support_codec(const adapter_caps &c, amf_codec_type codec)
+{
+	switch (codec) {
+	case amf_codec_type::AVC:
+		return c.supports_avc;
+	case amf_codec_type::HEVC:
+		return c.supports_hevc;
+	case amf_codec_type::AV1:
+		return c.supports_av1;
+	}
+	return false;
+}
+
+static bool amf_resolve_adapter_index(obs_data_t *settings, amf_codec_type codec, uint32_t *out_idx,
+				      bool *out_cross_adapter)
+{
+	obs_video_info ovi{};
+	obs_get_video_info(&ovi);
+
+	const uint64_t target_luid = settings ? static_cast<uint64_t>(obs_data_get_int(settings, "gpu_offload_luid"))
+					      : 0ULL;
+	const bool offload_enabled = (settings && obs_data_get_bool(settings, "gpu_offload_enabled")) ||
+				     (target_luid != 0ULL);
+
+	const auto cur_it = caps.find(ovi.adapter);
+	const bool cur_ok = cur_it != caps.end() && amf_caps_support_codec(cur_it->second, codec);
+	const bool same_adapter = cur_ok && (target_luid == 0ULL || cur_it->second.luid == target_luid);
+
+	if (same_adapter) {
+		*out_idx = ovi.adapter;
+		*out_cross_adapter = false;
+		return true;
+	}
+	if (!offload_enabled) {
+		return false;
+	}
+
+	for (const auto &entry : caps) {
+		if (!amf_caps_support_codec(entry.second, codec)) {
+			continue;
+		}
+		if (target_luid != 0ULL && entry.second.luid != target_luid) {
+			continue;
+		}
+		*out_idx = entry.first;
+		*out_cross_adapter = true;
+		return true;
+	}
+	return false;
+}
+
+static bool amf_init_d3d11(amf_texencode *enc, uint32_t adapter_idx)
 try {
 	HMODULE dxgi = get_lib("DXGI.dll");
 	HMODULE d3d11 = get_lib("D3D11.dll");
@@ -330,10 +382,7 @@ try {
 		throw HRError("CreateDXGIFactory1 failed", hr);
 	}
 
-	obs_video_info ovi;
-	obs_get_video_info(&ovi);
-
-	hr = factory->EnumAdapters(ovi.adapter, &adapter);
+	hr = factory->EnumAdapters(adapter_idx, &adapter);
 	if (FAILED(hr)) {
 		throw HRError("EnumAdapters failed", hr);
 	}
@@ -1164,11 +1213,8 @@ static void amf_destroy(void *data)
 	delete enc;
 }
 
-static void check_texture_encode_capability(obs_encoder_t *encoder, amf_codec_type codec)
+static uint32_t check_texture_encode_capability(obs_encoder_t *encoder, obs_data_t *settings, amf_codec_type codec)
 {
-	obs_video_info ovi;
-	obs_get_video_info(&ovi);
-	bool avc = amf_codec_type::AVC == codec;
 	bool hevc = amf_codec_type::HEVC == codec;
 	bool av1 = amf_codec_type::AV1 == codec;
 
@@ -1199,10 +1245,17 @@ static void check_texture_encode_capability(obs_encoder_t *encoder, amf_codec_ty
 		}
 	}
 
-	if ((avc && !caps[ovi.adapter].supports_avc) || (hevc && !caps[ovi.adapter].supports_hevc) ||
-	    (av1 && !caps[ovi.adapter].supports_av1)) {
+	uint32_t target_idx = 0;
+	bool cross_adapter = false;
+	const bool resolved = amf_resolve_adapter_index(settings, codec, &target_idx, &cross_adapter);
+	const struct obs_gpu_offload_route_inputs route_in = {
+		!cross_adapter, cross_adapter, true, true, false, resolved,
+	};
+	const enum obs_gpu_offload_route_action route = obs_gpu_offload_decide_encoder_route(&route_in);
+	if (route == OBS_GPU_OFFLOAD_ROUTE_LEGACY_FALLBACK) {
 		throw "Wrong adapter";
 	}
+	return target_idx;
 }
 
 #include "plugins/obs-ffmpeg/texture-amf-opts.hpp"
@@ -1721,13 +1774,13 @@ static void amf_avc_create_internal(amf_base *enc, obs_data_t *settings)
 
 static void *amf_avc_create_texencode(obs_data_t *settings, obs_encoder_t *encoder)
 try {
-	check_texture_encode_capability(encoder, amf_codec_type::AVC);
+	const uint32_t adapter_idx = check_texture_encode_capability(encoder, settings, amf_codec_type::AVC);
 
 	std::unique_ptr<amf_texencode> enc = std::make_unique<amf_texencode>();
 	enc->encoder = encoder;
 	enc->encoder_str = "texture-amf-h264";
 
-	if (!amf_init_d3d11(enc.get())) {
+	if (!amf_init_d3d11(enc.get(), adapter_idx)) {
 		throw "Failed to create D3D11";
 	}
 
@@ -2128,13 +2181,13 @@ static void amf_hevc_create_internal(amf_base *enc, obs_data_t *settings)
 
 static void *amf_hevc_create_texencode(obs_data_t *settings, obs_encoder_t *encoder)
 try {
-	check_texture_encode_capability(encoder, amf_codec_type::HEVC);
+	const uint32_t adapter_idx = check_texture_encode_capability(encoder, settings, amf_codec_type::HEVC);
 
 	std::unique_ptr<amf_texencode> enc = std::make_unique<amf_texencode>();
 	enc->encoder = encoder;
 	enc->encoder_str = "texture-amf-h265";
 
-	if (!amf_init_d3d11(enc.get())) {
+	if (!amf_init_d3d11(enc.get(), adapter_idx)) {
 		throw "Failed to create D3D11";
 	}
 
@@ -2544,13 +2597,13 @@ static void amf_av1_create_internal(amf_base *enc, obs_data_t *settings)
 
 static void *amf_av1_create_texencode(obs_data_t *settings, obs_encoder_t *encoder)
 try {
-	check_texture_encode_capability(encoder, amf_codec_type::AV1);
+	const uint32_t adapter_idx = check_texture_encode_capability(encoder, settings, amf_codec_type::AV1);
 
 	std::unique_ptr<amf_texencode> enc = std::make_unique<amf_texencode>();
 	enc->encoder = encoder;
 	enc->encoder_str = "texture-amf-av1";
 
-	if (!amf_init_d3d11(enc.get())) {
+	if (!amf_init_d3d11(enc.get(), adapter_idx)) {
 		throw "Failed to create D3D11";
 	}
 
@@ -2656,7 +2709,7 @@ static bool enum_luids(void *param, uint32_t idx, uint64_t luid)
 {
 	std::stringstream &cmd = *(std::stringstream *)param;
 	cmd << " " << std::hex << luid;
-	UNUSED_PARAMETER(idx);
+	caps[idx].luid = luid;
 	return true;
 }
 
