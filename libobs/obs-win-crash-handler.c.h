@@ -17,6 +17,12 @@
 
 #include "libobs/build/libobs-windows-crash-handler.pch.h"
 
+/* The crash handler's Windows half: the DbgHelp function table, the symbol
+ * and CPU buffers, the module and thread walks, and the unhandled exception
+ * filter. Its rules - the filter's gate, which threads each pass traces and a
+ * 32-bit build's masks - live in obs-win-crash-handler-rules.c and are declared
+ * in obs-win-crash-handler-rules.h without EXPORT. */
+
 /* The crash report rules (obs-win-crash-report.c) take no Windows type. */
 _Static_assert(SYMFLAG_EXPORT == OBS_WIN_CRASH_REPORT_SYMFLAG_EXPORT, "SYMFLAG_EXPORT");
 _Static_assert(sizeof(DWORD) == sizeof(uint32_t), "DWORD");
@@ -243,6 +249,7 @@ static inline void write_header(struct exception_handler_data *data)
 	char date_time[80];
 	time_t now = time(0);
 	struct tm ts;
+
 	ts = *localtime(&now);
 	strftime(date_time, sizeof(date_time), "%Y-%m-%d, %X", &ts);
 
@@ -293,6 +300,7 @@ static inline bool walk_stack(struct exception_handler_data *data, HANDLE thread
 	DWORD64 func_offset = 0;
 	char sym_name[256];
 	char *p;
+	struct obs_win_crash_handler_frame frame;
 
 	bool success = data->stack_walk64(trace->image_type, data->process, thread, &trace->frame, &trace->context,
 					  NULL, data->sym_function_table_access64, data->sym_get_module_base64, NULL);
@@ -320,18 +328,29 @@ static inline bool walk_stack(struct exception_handler_data *data, HANDLE thread
 		success = false;
 	}
 
+	frame.stack = trace->frame.AddrStack.Offset;
+	frame.pc = trace->frame.AddrPC.Offset;
+	frame.params[0] = trace->frame.Params[0];
+	frame.params[1] = trace->frame.Params[1];
+	frame.params[2] = trace->frame.Params[2];
+	frame.params[3] = trace->frame.Params[3];
+
 #ifndef _WIN64
-	trace->frame.AddrStack.Offset = obs_win_crash_report_mask_address(trace->frame.AddrStack.Offset);
-	trace->frame.AddrPC.Offset = obs_win_crash_report_mask_address(trace->frame.AddrPC.Offset);
-	trace->frame.Params[0] = obs_win_crash_report_mask_param(trace->frame.Params[0]);
-	trace->frame.Params[1] = obs_win_crash_report_mask_param(trace->frame.Params[1]);
-	trace->frame.Params[2] = obs_win_crash_report_mask_param(trace->frame.Params[2]);
-	trace->frame.Params[3] = obs_win_crash_report_mask_param(trace->frame.Params[3]);
+	/* The frame's high bits are garbage on a 32-bit build, so the masks
+	 * are written back: StackWalk64 reads the frame again next time
+	 * round. */
+	frame = obs_win_crash_handler_mask_frame(frame);
+	trace->frame.AddrStack.Offset = frame.stack;
+	trace->frame.AddrPC.Offset = frame.pc;
+	trace->frame.Params[0] = frame.params[0];
+	trace->frame.Params[1] = frame.params[1];
+	trace->frame.Params[2] = frame.params[2];
+	trace->frame.Params[3] = frame.params[3];
 #endif
 
 	obs_win_crash_handler_frame(
-		&data->str, sizeof(void *) == 8, trace->frame.AddrStack.Offset, trace->frame.AddrPC.Offset,
-		trace->frame.Params[0], trace->frame.Params[1], trace->frame.Params[2], trace->frame.Params[3], p,
+		&data->str, sizeof(void *) == 8, frame.stack, frame.pc, frame.params[0], frame.params[1],
+		frame.params[2], frame.params[3], p,
 		success && obs_win_crash_report_names_symbol(data->sym_info->Flags) ? sym_name : NULL, func_offset);
 
 	return true;
@@ -372,39 +391,38 @@ static inline char *get_thread_name(HANDLE thread)
 
 static inline void write_thread_trace(struct exception_handler_data *data, THREADENTRY32 *entry, bool first_thread)
 {
-	bool crash_thread = obs_win_crash_report_is_crashed(entry->th32ThreadID, GetCurrentThreadId());
+	struct obs_win_crash_handler_thread thread;
 	struct stack_trace trace = {0};
 	struct stack_trace *ptrace;
-	HANDLE thread;
+	HANDLE thread_handle;
 	char *thread_name;
 
-	if (!obs_win_crash_report_in_pass(first_thread, crash_thread))
+	thread = obs_win_crash_handler_thread_trace(first_thread, entry->th32ThreadID, entry->th32OwnerProcessID,
+						    GetCurrentThreadId(), GetCurrentProcessId());
+	if (!thread.traced)
 		return;
 
-	if (obs_win_crash_report_other_process(entry->th32OwnerProcessID, GetCurrentProcessId()))
-		return;
-
-	thread = OpenThread(THREAD_ALL_ACCESS, false, entry->th32ThreadID);
-	if (!thread)
+	thread_handle = OpenThread(THREAD_ALL_ACCESS, false, entry->th32ThreadID);
+	if (!thread_handle)
 		return;
 
 	trace.context.ContextFlags = CONTEXT_ALL;
-	GetThreadContext(thread, &trace.context);
+	GetThreadContext(thread_handle, &trace.context);
 	init_instruction_data(&trace);
 
-	thread_name = get_thread_name(thread);
+	thread_name = get_thread_name(thread_handle);
 
 	obs_win_crash_handler_thread_banner(&data->str, entry->th32ThreadID, thread_name ? thread_name : "",
-					    crash_thread, sizeof(void *) == 8);
+					    thread.crashed, sizeof(void *) == 8);
 
 	bfree(thread_name);
 
-	ptrace = crash_thread ? &data->main_trace : &trace;
+	ptrace = thread.crashed ? &data->main_trace : &trace;
 
-	while (walk_stack(data, thread, ptrace))
+	while (walk_stack(data, thread_handle, ptrace))
 		;
 
-	CloseHandle(thread);
+	CloseHandle(thread_handle);
 }
 
 static inline void write_thread_traces(struct exception_handler_data *data)
@@ -468,7 +486,7 @@ static LONG CALLBACK exception_handler(PEXCEPTION_POINTERS exception)
 	static bool inside_handler = false;
 
 	/* don't use if a debugger is present, or when re-entered */
-	if (obs_win_crash_report_pass_on(IsDebuggerPresent(), &inside_handler))
+	if (obs_win_crash_handler_pass_on(IsDebuggerPresent() != 0, inside_handler))
 		return EXCEPTION_CONTINUE_SEARCH;
 
 	inside_handler = true;

@@ -4,6 +4,7 @@
   "audio-monitoring/win32/wasapi-output-monitor.h",
   "graphics/graphics-ffmpeg-host-pq.h",
   "graphics/graphics-ffmpeg-host-wic-checks.h",
+  "obs-win-crash-handler-rules.h",
   "obs-win-crash-report.h",
   "obs-windows-keys.h",
   "obs-windows-symbol-paths.h",
