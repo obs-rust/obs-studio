@@ -108,7 +108,7 @@ void obs_output_actual_stop_entry_signal_reconnect_stop(obs_output_t *output)
 
 bool obs_output_actual_stop_entry_reconnect_thread_active(const obs_output_t *output)
 {
-	return output->reconnect_thread_active;
+	return os_atomic_load_bool(&output->reconnect_thread_active);
 }
 
 void obs_output_actual_stop_entry_join_reconnect_thread(obs_output_t *output)

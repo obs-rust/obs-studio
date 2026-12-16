@@ -25,7 +25,7 @@ static void actual_stop_once(obs_output_t *output, bool force, uint64_t ts)
 	was_reconnecting = reconnecting(output) && !delay_active(output);
 	if (reconnecting(output)) {
 		os_event_signal(output->reconnect_stop_event);
-		if (output->reconnect_thread_active)
+		if (os_atomic_load_bool(&output->reconnect_thread_active))
 			pthread_join(output->reconnect_thread, NULL);
 	}
 

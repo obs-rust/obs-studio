@@ -50,7 +50,7 @@ static void *reconnect_thread(void *param)
 	 * it. Clear the flag only while this is still the current thread
 	 * (#6503). */
 	if (pthread_equal(output->reconnect_thread, pthread_self()))
-		output->reconnect_thread_active = false;
+		os_atomic_set_bool(&output->reconnect_thread_active, false);
 
 	/* Detach this thread itself, never output->reconnect_thread, which may
 	 * name the next one (#6503); a stop joins it instead. Last, so a stop

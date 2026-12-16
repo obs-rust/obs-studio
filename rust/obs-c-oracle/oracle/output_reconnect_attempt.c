@@ -139,6 +139,12 @@ static int ora_event_reset(os_event_t *event)
 static void ora_set_bool(volatile bool *ptr, bool val)
 {
 	struct obs_output *o = &current->output;
+	/* reconnect_thread_active is atomic (#7014) but stays a plain step of
+	 * the state each entry records, not a call of its own. */
+	if (ptr == &o->reconnect_thread_active) {
+		*ptr = val;
+		return;
+	}
 	if (ptr == &o->reconnecting)
 		ora_next(ORA_SET_RECONNECTING, true, val ? 1u : 0u);
 	else if (ptr == &o->delay_active)
