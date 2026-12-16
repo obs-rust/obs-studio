@@ -676,9 +676,12 @@ not get a line.
   pictures still load as before. An Image source added while OBS runs (the
   Add Source dialog, an obs-websocket `CreateInput`) decodes at once again,
   even while a scene collection is still loading, so its size and a
-  screenshot are there right away. *All*, 2026-12-01.
+  screenshot are there right away. Changing an Image source's file while
+  its picture still decodes waits for that decode instead of freeing the
+  path it reads. *All*, 2026-12-01.
   Issues [#6084](https://github.com/obs-rust/obs-studio/issues/6084),
-  [#6676](https://github.com/obs-rust/obs-studio/issues/6676).
+  [#6676](https://github.com/obs-rust/obs-studio/issues/6676),
+  [#7018](https://github.com/obs-rust/obs-studio/issues/7018).
 
 - **Volume meters repaint only when they change.** The audio mixer's meters
   no longer repaint 60 times a second while the mixer is hidden, OBS is
