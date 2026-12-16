@@ -562,6 +562,7 @@ test_scene_transform_update_steps
 test_scene_transform_update_steps_rust
 test_sck_stall
 test_sck_stop_wait
+test_script_network_path
 test_serializer
 test_service_encoder_settings
 test_service_find
