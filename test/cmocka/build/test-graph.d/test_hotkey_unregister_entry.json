@@ -9,6 +9,7 @@
         "libobs/obs-hotkey-key-translation.c.h",
         "libobs/obs-hotkey-register.c.h",
         "libobs/obs-hotkey-background-control-fields.c.h",
+        "libobs/obs-hotkey-context-release.c.h",
         "libobs/obs-hotkey-background-state.c.h",
         "libobs/obs-hotkey-combination-background-id.c.h",
         "libobs/obs-hotkey-dispatch.c.h",
@@ -77,6 +78,9 @@
         ],
         "hotkey_pair_register_fields": [
           "libobs/obs-hotkey-pair-register-fields.c.h"
+        ],
+        "hotkey_context_release": [
+          "libobs/obs-hotkey-context-release.c.h"
         ],
         "hotkey_unregister_entry": [
           "libobs/obs-hotkey-unregister-entry-fields.c.h"
