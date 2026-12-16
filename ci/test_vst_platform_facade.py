@@ -68,7 +68,7 @@ QString qEnvironmentVariable(const char *name){return QString(getenv(name));}
 
 def checks(host,win64,bsd):
     win=host=='windows';mac=host=='macos';linux=host=='linux' and not bsd
-    expected=(['/Library/Audio/Plug-Ins/VST/','~/Library/Audio/Plug-ins/VST/'] if mac else
+    expected=(['/Library/Audio/Plug-Ins/VST/','/home/test/Library/Audio/Plug-Ins/VST/'] if mac else
               ['/pf/Steinberg/VstPlugins/','/common/Steinberg/Shared Components/','/common/VST2','/common/Steinberg/VST2','/common/VSTPlugins/','/pf/VSTPlugins/'] if win else
               [f'{base}/{name}/' for base in ('/usr/lib','/usr/lib64','/usr/local/lib','/usr/local/lib64') for name in ('vst','lxvst','linux_vst')]+['/home/test/.vst/','/home/test/.lxvst/'] if linux else [])
     def strings(values):

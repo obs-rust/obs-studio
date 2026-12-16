@@ -1,0 +1,25 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_vst_plugin_path": {
+      "sources": [
+        "test/cmocka/test_vst_plugin_path.cpp"
+      ],
+      "includes": [
+        "."
+      ],
+      "libraries": [
+        "OBS::native-test-cmocka"
+      ],
+      "cpp_standard": "17",
+      "watch_inputs": [
+        "plugins/obs-vst/headers/vst-path.hpp"
+      ]
+    }
+  },
+  "tests": {
+    "test_vst_plugin_path": {
+      "target": "test_vst_plugin_path"
+    }
+  }
+}

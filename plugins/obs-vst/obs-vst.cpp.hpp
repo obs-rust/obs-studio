@@ -94,6 +94,22 @@ static void vst_destroy(void *data)
 	vstPlugin->deleteLater();
 }
 
+/* A scene collection names the module by path; only the folders the plug-in
+ * list is built from may provide it (#6488). */
+static bool vst_path_allowed(const char *path)
+{
+	std::vector<std::string> dirs;
+	for (const QString &dir : VstPlatformSearchDirs()) {
+		dirs.push_back(dir.toStdString());
+	}
+#ifdef OBS_VST_TEST_PLUGIN_DIR
+	/* Only the test copy of this module (test_vst_editor_close) defines it:
+	 * its plug-in is built outside the system's plug-in folders. */
+	dirs.push_back(OBS_VST_TEST_PLUGIN_DIR);
+#endif
+	return VstPathInsideDirs(path, dirs);
+}
+
 static void vst_update(void *data, obs_data_t *settings)
 {
 	VSTPlugin *vstPlugin = (VSTPlugin *)data;
@@ -105,6 +121,13 @@ static void vst_update(void *data, obs_data_t *settings)
 	path = VstPlatformMigratePath(settings, path);
 
 	if (!*path) {
+		vstPlugin->unloadEffect();
+		return;
+	}
+	if (!vst_path_allowed(path)) {
+		blog(LOG_WARNING,
+		     "VST filter: not loading %s: it is not in a VST plug-in folder; pick the plug-in again in the filter's properties",
+		     path);
 		vstPlugin->unloadEffect();
 		return;
 	}

@@ -3825,6 +3825,13 @@ area.
   behind it: OBS logs "WIC: unsupported image size" and the image fails
   to load. *Windows*, pending merge. Issue
   [#6499](https://github.com/obs-rust/obs-studio/issues/6499).
+- **Scene collections load VST 2.x plug-ins only from the plug-in folders.**
+  A VST 2.x filter whose saved plug-in path is outside the folders the
+  filter's plug-in list comes from (or `VST_PATH` on Linux) no longer loads
+  it: the filter stays empty, the log says why, and picking the plug-in
+  again in the filter's properties loads it. On macOS, plug-ins in
+  `~/Library/Audio/Plug-Ins/VST` now show up in that list. *All*, pending
+  merge. Issue [#6488](https://github.com/obs-rust/obs-studio/issues/6488).
 
 ### Building from source
 

@@ -24,6 +24,12 @@ if(OS_LINUX AND (NOT DEFINED ENABLE_UI OR ENABLE_UI) AND (NOT DEFINED ENABLE_FRO
     )
     target_include_directories(test_vst_editor_close_module PRIVATE "${_vst_dir}/vst_header" "${_vst_dir}/hosts/linux")
     target_link_libraries(test_vst_editor_close_module PRIVATE OBS::libobs Qt6::Widgets)
+    # The filter loads a module only from a VST plug-in folder (#6488); the
+    # test plug-in's build folder is one for this test copy of the module.
+    target_compile_definitions(
+      test_vst_editor_close_module
+      PRIVATE "OBS_VST_TEST_PLUGIN_DIR=\"$<TARGET_FILE_DIR:test_vst_editor_close_plugin>\""
+    )
     set_target_properties(test_vst_editor_close_module PROPERTIES PREFIX "" AUTOMOC ON)
 
     # Executable and CTest metadata are in build/test-graph.d.
