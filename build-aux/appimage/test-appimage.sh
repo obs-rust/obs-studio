@@ -391,12 +391,15 @@ fi
 # profile run below then requires every inventoried module to load.
 #   obs-webrtc.so: the WHIP service and output (obs-rust/obs-studio#1744)
 #   obs-vst3.so: the VST3 audio filter (obs-rust/obs-studio#5532)
+#   obs-mcp.so: the built-in MCP control server (obs-rust/obs-studio#7036)
 for m in obs-webrtc.so obs-vst3.so; do
     grep -qx "$m" "$INVENTORY" || fail "the AppImage does not ship $m"
 done
 VST3_SCANNER=obs-vst3-scanner
 if [ "$CONFIG_NAME" = obs-studio-rust ]; then
     VST3_SCANNER=obs-studio-rust-vst3-scanner
+    grep -qx "obs-mcp.so" "$INVENTORY" || fail "the AppImage does not ship obs-mcp.so"
+    [ -x "$APPDIR/usr/bin/obs-studio-rust" ] || fail "the AppImage does not ship the obs-studio-rust MCP attach bridge next to OBS"
 fi
 [ -x "$APPDIR/usr/bin/$VST3_SCANNER" ] || fail "the AppImage does not ship the VST3 scanner next to OBS"
 

@@ -1147,6 +1147,18 @@ not get a line.
   fixes macOS first-click manual update checks. *All platforms*, 2026-12-16.
   Issue [#6911](https://github.com/obs-rust/obs-studio/issues/6911).
 
+- **Turnkey in-app MCP server, cross-platform attach bridge, and Tools → MCP Server Settings.**
+  OBS-Studio-Rust release builds now ship the built-in `obs-mcp` plugin and the
+  lightweight `obs-studio-rust` attach CLI (`--mcp-attach`) across Windows
+  (owner-only named pipe `\\.\pipe\obs-rust-control`), macOS (private per-user
+  socket fallback without `XDG_RUNTIME_DIR`), and Linux (`0600` Unix socket,
+  including Flatpak `xdg-run/obs-studio-rust`), plus an opt-in (default OFF)
+  `127.0.0.1` Streamable HTTP (`2025-06-18`) transport protected by bearer-token
+  auth and strict `Host`/`Origin` validation. **Tools → MCP Server Settings**
+  shows live status, toggles, and one-click copyable configs for OpenCode
+  (`local` and `remote`), Claude Code, Cursor, and VS Code. *All platforms*,
+  2026-12-16. Issue [#7036](https://github.com/obs-rust/obs-studio/issues/7036).
+
 - **Hybrid daily builds ship as nightlies before release approval.** The
   daily OBS-Studio-Rust pre-release, the `continuous` AppImage and the
   nightly update feed publish while the hybrid release approval is pending.

@@ -92,6 +92,15 @@ class T(unittest.TestCase):
     def test_zip_without_browser_needs_no_locale(self):
         self.assertEqual(w.problems(make(self.good())), [])
 
+    def test_require_mcp_checks_plugin_and_bridge(self):
+        f = self.good()
+        missing = w.problems(make(f), require_mcp=True)
+        self.assertTrue(any("obs-mcp.dll" in p for p in missing), missing)
+        self.assertTrue(any("obs-studio-rust.exe" in p for p in missing), missing)
+        f["core/obs-mcp/obs-mcp.dll"] = pe(["KERNEL32.dll"])
+        f["bin/64bit/obs-studio-rust.exe"] = pe(["KERNEL32.dll"])
+        self.assertEqual(w.problems(make(f), require_mcp=True), [])
+
     def test_version_banner(self):
         v = "0.1.0-beta.20261013"
         banner = f"OBS-Studio-Rust {v} (based on OBS 33.0.0-beta6-947-gc553fd90a)\n"

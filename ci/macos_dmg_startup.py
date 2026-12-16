@@ -40,6 +40,13 @@ def main():
         app = root / "OBS-Studio-Rust.app"
         run("ditto", mount / app.name, app)
         run("lipo", app / "Contents/MacOS/OBS-Studio-Rust", "-verify_arch", target)
+        mcp_bridge = app / "Contents/MacOS/obs-studio-rust"
+        mcp_plugin = app / "Contents/PlugIns/obs-mcp.plugin"
+        if not mcp_bridge.is_file():
+            raise RuntimeError(f"missing packaged MCP attach bridge: {mcp_bridge}")
+        if not mcp_plugin.exists():
+            raise RuntimeError(f"missing packaged MCP plugin: {mcp_plugin}")
+        run("lipo", mcp_bridge, "-verify_arch", target)
         run("codesign", "--verify", "--deep", "--strict", app)
         run("codesign", "-dvv", app)
         verify_notarization(dmg, app)
