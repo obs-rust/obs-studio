@@ -335,36 +335,6 @@ struct obs_context_data *obs_hotkey_seam_source_context(obs_source_t *source)
 	return &source->context;
 }
 
-extern void obs_hotkey_unregister_release_registerer(obs_hotkey_t *hotkey);
-#define release_registerer obs_hotkey_unregister_release_registerer
-
-void obs_hotkeys_free(void)
-{
-	obs_hotkey_t *hotkey, *tmp;
-	HASH_ITER (hh, obs->hotkeys.hotkeys, hotkey, tmp) {
-		HASH_DEL(obs->hotkeys.hotkeys, hotkey);
-		bfree(hotkey->name);
-		bfree(hotkey->description);
-		release_registerer(hotkey);
-		bfree(hotkey);
-	}
-
-	obs_hotkey_pair_t *pair, *tmp2;
-	HASH_ITER (hh, obs->hotkeys.hotkey_pairs, pair, tmp2) {
-		HASH_DEL(obs->hotkeys.hotkey_pairs, pair);
-		bfree(pair);
-	}
-
-	da_free(obs->hotkeys.bindings);
-
-	for (size_t i = 0; i < OBS_KEY_LAST_VALUE; i++) {
-		if (obs->hotkeys.translations[i]) {
-			bfree(obs->hotkeys.translations[i]);
-			obs->hotkeys.translations[i] = NULL;
-		}
-	}
-}
-
 struct obs_hotkey_binding_fields obs_hotkey_binding_fields(obs_hotkey_binding_t *binding)
 {
 	return (struct obs_hotkey_binding_fields){
@@ -472,5 +442,3 @@ void *obs_hotkey_thread(void *arg)
 #undef HASH_FIND_HKEY
 #undef NBSP
 #undef VOLUME_KEYS_FIXED
-
-#undef release_registerer
