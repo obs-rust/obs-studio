@@ -6,12 +6,6 @@
         "test/cmocka/test_video_stop_requested.c",
         "test/cmocka/source-update-properties-link-support.c"
       ],
-      "compile_options": [
-        {
-          "name": "/O1",
-          "requires": "MSVC"
-        }
-      ],
       "includes": [
         "libobs",
         "deps/libcaption",

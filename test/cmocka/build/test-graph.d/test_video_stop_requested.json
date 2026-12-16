@@ -6,12 +6,6 @@
         "test/cmocka/test_video_stop_requested.c",
         "libobs/obs-video-stop-requested-reference.c.h"
       ],
-      "compile_options": [
-        {
-          "name": "/O1",
-          "requires": "MSVC"
-        }
-      ],
       "includes": [
         "libobs",
         "deps/libcaption"
