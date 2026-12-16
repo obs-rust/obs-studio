@@ -249,7 +249,6 @@ cfg_select! {
         }
     }
     windows => {
-
         /// Keeps a child process from opening a console window. The frontend
         /// is a GUI-subsystem executable with no console, so Windows creates a
         /// new one for each console child (`nvidia-smi`), which flashes on
@@ -294,8 +293,7 @@ cfg_select! {
 
         /// An open PDH query for the label (#1022).
         fn open_engine_counters() -> Option<Box<dyn crate::pdh::EngineCounters>> {
-            windows::EngineQuery::open()
-                .map(|q| Box::new(q) as Box<dyn crate::pdh::EngineCounters>)
+            windows::EngineQuery::open().map(|q| Box::new(q) as Box<dyn crate::pdh::EngineCounters>)
         }
 
         /// `IOAccelerator` statistics exist only on macOS.
@@ -304,7 +302,6 @@ cfg_select! {
         }
     }
     target_os = "macos" => {
-
         /// Only Windows gives console children their own window.
         pub(crate) fn hide_console(_cmd: &mut std::process::Command) {}
 
@@ -351,7 +348,6 @@ cfg_select! {
         }
     }
     _ => {
-
         /// Only Windows gives console children their own window.
         pub(crate) fn hide_console(_cmd: &mut std::process::Command) {}
 

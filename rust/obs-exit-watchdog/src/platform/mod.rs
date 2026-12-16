@@ -19,13 +19,13 @@ cfg_select! {
         mod linux;
         pub use unix::terminate;
         mod no_helper;
-        pub use no_helper::{
-            Helper, Wait, arm_helper, capture_remote, helper_wait, read_section, spawn_helper,
-            terminate_parent,
-        };
         pub use linux::{
             IMAGES_SUPPORTED, STACK_SUPPORTED, Thread, capture_stack, current_thread, images,
             prepare_stack,
+        };
+        pub use no_helper::{
+            Helper, Wait, arm_helper, capture_remote, helper_wait, read_section, spawn_helper,
+            terminate_parent,
         };
     }
     target_os = "macos" => {
@@ -35,13 +35,13 @@ cfg_select! {
         mod macos;
         pub use unix::terminate;
         mod no_helper;
-        pub use no_helper::{
-            Helper, Wait, arm_helper, capture_remote, helper_wait, read_section, spawn_helper,
-            terminate_parent,
-        };
         pub use macos::{
             IMAGES_SUPPORTED, STACK_SUPPORTED, Thread, capture_stack, current_thread, images,
             prepare_stack,
+        };
+        pub use no_helper::{
+            Helper, Wait, arm_helper, capture_remote, helper_wait, read_section, spawn_helper,
+            terminate_parent,
         };
     }
     unix => {
@@ -92,8 +92,10 @@ cfg_select! {
         };
         #[allow(unsafe_code)] // Toolhelp module snapshot
         mod windows_images;
+        pub use unsupported::{
+            STACK_SUPPORTED, Thread, capture_stack, current_thread, prepare_stack,
+        };
         pub use windows_images::{IMAGES_SUPPORTED, images};
-        pub use unsupported::{STACK_SUPPORTED, Thread, capture_stack, current_thread, prepare_stack};
         #[allow(dead_code)] // only its remote-stack stub is used here
         mod no_helper;
         pub use no_helper::capture_remote;

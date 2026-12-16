@@ -38,7 +38,7 @@ pub fn benchmarks(criterion: &mut Criterion) {
     super::pair(
         criterion,
         "core_setup_rules_task/task_step",
-        || walk(|s, t, v| obs_core_setup_rules_task_step(s, t, v)),
+        || walk(obs_core_setup_rules_task_step),
         // SAFETY: plain values; only the four task types, which the C and
         // the port route alike.
         || walk(|s, t, v| unsafe { oracle_obs_core_setup_rules_task_step(s, t, v) }),

@@ -1438,39 +1438,86 @@ pub fn native_test_framework_options(target: &str, name: &str) -> Vec<String> {
 
 cfg_select! {
     unix => {
-        fn native_program_wrapper(program: &str, executable: &Path, root: &Path, output: &Path) -> Result<PathBuf, String> {
+        fn native_program_wrapper(
+            program: &str,
+            executable: &Path,
+            root: &Path,
+            output: &Path,
+        ) -> Result<PathBuf, String> {
             use std::os::unix::fs::PermissionsExt;
             let template = root.join("test/cmocka/xvfb-run-or-display.sh.in");
-            if program != "xvfb-run" || !template.is_file() { return Ok(executable.into()); }
-            let executable = executable.to_str().ok_or("non-UTF8 native test display program")?;
-            let quoted = executable.replace('\\', r"\\").replace('"', r#"\""#).replace('$', r"\$").replace('`', r"\`");
-            let content = std::fs::read_to_string(template).map_err(|error| error.to_string())?.replace("@OBS_XVFB_RUN_REAL@", &quoted);
+            if program != "xvfb-run" || !template.is_file() {
+                return Ok(executable.into());
+            }
+            let executable = executable
+                .to_str()
+                .ok_or("non-UTF8 native test display program")?;
+            let quoted = executable
+                .replace('\\', r"\\")
+                .replace('"', r#"\""#)
+                .replace('$', r"\$")
+                .replace('`', r"\`");
+            let content = std::fs::read_to_string(template)
+                .map_err(|error| error.to_string())?
+                .replace("@OBS_XVFB_RUN_REAL@", &quoted);
             let script = output.join("test-programs/xvfb-run-or-display.sh");
-            std::fs::create_dir_all(script.parent().ok_or("native test wrapper has no parent")?).map_err(|error| error.to_string())?;
+            std::fs::create_dir_all(script.parent().ok_or("native test wrapper has no parent")?)
+                .map_err(|error| error.to_string())?;
             crate::frontend::write(&script, &content)?;
-            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).map_err(|error| error.to_string())?;
+            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755))
+                .map_err(|error| error.to_string())?;
             dunce::canonicalize(&script).map_err(|error| error.to_string())
         }
-        fn native_program_suffixes() -> Vec<String> { vec![String::new()] }
+        fn native_program_suffixes() -> Vec<String> {
+            vec![String::new()]
+        }
         fn native_program_executable(path: &Path) -> bool {
             use std::os::unix::fs::PermissionsExt;
-            path.metadata().is_ok_and(|metadata| metadata.is_file() && metadata.permissions().mode() & 0o111 != 0)
+            path.metadata().is_ok_and(|metadata| {
+                metadata.is_file() && metadata.permissions().mode() & 0o111 != 0
+            })
         }
     }
     windows => {
-        fn native_program_wrapper(_: &str, executable: &Path, _: &Path, _: &Path) -> Result<PathBuf, String> { Ok(executable.into()) }
+        fn native_program_wrapper(
+            _: &str,
+            executable: &Path,
+            _: &Path,
+            _: &Path,
+        ) -> Result<PathBuf, String> {
+            Ok(executable.into())
+        }
         fn native_program_suffixes() -> Vec<String> {
-            let extensions = std::env::var("PATHEXT").unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".into());
+            let extensions =
+                std::env::var("PATHEXT").unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".into());
             let mut suffixes = vec![String::new()];
-            suffixes.extend(extensions.split(';').filter(|extension| !extension.is_empty()).map(str::to_owned));
+            suffixes.extend(
+                extensions
+                    .split(';')
+                    .filter(|extension| !extension.is_empty())
+                    .map(str::to_owned),
+            );
             suffixes
         }
-        fn native_program_executable(path: &Path) -> bool { path.is_file() }
+        fn native_program_executable(path: &Path) -> bool {
+            path.is_file()
+        }
     }
     _ => {
-        fn native_program_wrapper(_: &str, executable: &Path, _: &Path, _: &Path) -> Result<PathBuf, String> { Ok(executable.into()) }
-        fn native_program_suffixes() -> Vec<String> { vec![String::new()] }
-        fn native_program_executable(path: &Path) -> bool { path.is_file() }
+        fn native_program_wrapper(
+            _: &str,
+            executable: &Path,
+            _: &Path,
+            _: &Path,
+        ) -> Result<PathBuf, String> {
+            Ok(executable.into())
+        }
+        fn native_program_suffixes() -> Vec<String> {
+            vec![String::new()]
+        }
+        fn native_program_executable(path: &Path) -> bool {
+            path.is_file()
+        }
     }
 }
 

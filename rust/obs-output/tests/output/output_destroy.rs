@@ -281,9 +281,9 @@ fn expected(m: &Model) -> Vec<Call> {
             calls.push(Call::DestroyTrack(idx));
         }
     }
-    for idx in 0..MAX_OUTPUT_AUDIO_ENCODERS {
+    for (idx, &has_audio) in m.audio.iter().enumerate().take(MAX_OUTPUT_AUDIO_ENCODERS) {
         calls.push(Call::HasEncoder(SlotKind::Audio, idx));
-        if m.audio[idx] {
+        if has_audio {
             calls.push(Call::RemoveOutput(SlotKind::Audio, idx));
             calls.push(Call::Release(SlotKind::Audio, idx));
         }
@@ -596,8 +596,13 @@ fn every_route_in_order() {
                 m.video[i] = (i as u32 + layout).is_multiple_of(3) || fill;
                 m.tracks[i] = (i as u32 + layout).is_multiple_of(2);
             }
-            for i in 0..MAX_OUTPUT_AUDIO_ENCODERS {
-                m.audio[i] = (i as u32 + layout) % 2 == 1 || fill;
+            for (i, slot) in m
+                .audio
+                .iter_mut()
+                .enumerate()
+                .take(MAX_OUTPUT_AUDIO_ENCODERS)
+            {
+                *slot = (i as u32 + layout) % 2 == 1 || fill;
             }
             let m = run(m);
             if !m.null {

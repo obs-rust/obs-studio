@@ -7,24 +7,24 @@
 cfg_select! {
     target_os = "macos" => {
         mod macos;
-        pub use macos::SystemLoader;
         pub(crate) use macos::HOST;
+        pub use macos::SystemLoader;
     }
     unix => {
         #[allow(unsafe_code)] // dlopen via libloading and calling resolved symbols
         mod unix;
-        pub use unix::SystemLoader;
         pub(crate) use unix::HOST;
+        pub use unix::SystemLoader;
     }
     windows => {
         #[allow(unsafe_code)] // LoadLibraryExW via libloading and calling resolved symbols
         mod windows;
-        pub use windows::SystemLoader;
         pub(crate) use windows::HOST;
+        pub use windows::SystemLoader;
     }
     _ => {
         mod macos;
-        pub use macos::SystemLoader;
         pub(crate) use macos::HOST;
+        pub use macos::SystemLoader;
     }
 }

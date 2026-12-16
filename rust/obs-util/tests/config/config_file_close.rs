@@ -24,6 +24,10 @@ static SERIAL: Mutex<()> = Mutex::new(());
 /// Interposed `close`: really closes, then reports `EIO` once when armed and
 /// the descriptor is a marked file.
 #[unsafe(no_mangle)]
+#[expect(
+    suspicious_runtime_symbol_definitions,
+    reason = "intentionally interposes libc close(2) in this Linux-only regression test binary"
+)]
 pub extern "C" fn close(fd: c_int) -> c_int {
     let marked = std::fs::read_link(format!("/proc/self/fd/{fd}"))
         .map(|p| p.to_string_lossy().contains(MARKER))

@@ -18,7 +18,7 @@ pub fn release(count: Option<&CLongAtomic>) -> bool {
 pub fn acquire<T: Copy>(control: Option<(&CLongAtomic, T)>) -> Option<T> {
     let (count, target) = control?;
     count
-        .fetch_update(SeqCst, SeqCst, |owners| {
+        .try_update(SeqCst, SeqCst, |owners| {
             (owners >= 0).then(|| owners.wrapping_add(1))
         })
         .ok()

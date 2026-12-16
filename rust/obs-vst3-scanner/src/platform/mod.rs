@@ -15,7 +15,10 @@ cfg_select! {
         #[allow(unsafe_code)]
         mod host;
     }
-    _ => { mod unsupported; use unsupported as host; }
+    _ => {
+        mod unsupported;
+        use unsupported as host;
+    }
 }
 
 pub(crate) use host::{is_candidate, metadata_root, prepare_process, search_roots};

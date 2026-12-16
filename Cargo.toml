@@ -105,8 +105,11 @@ opt-level = 3
 [workspace.metadata.dylint]
 libraries = [{ path = "dylints/*" }]
 
-# Workspace-wide soldr defaults (#6885): use soldr's managed reld linker
+# Workspace-wide soldr defaults (#6885, #6883): use soldr's managed reld linker
 # (native ELF engine on Linux, lld bridge on Windows/macOS; callers can still
-# override with SOLDR_LINKER=default or OBS_LINKER=default).
+# override with SOLDR_LINKER=default or OBS_LINKER=default) and forbid unstable
+# `#![feature(...)]` in workspace crates while running on the unified nightly
+# (nested `dylints/*` workspaces and third-party deps stay unaffected).
 [workspace.metadata.soldr]
 linker = "reld"
+allow_features = []

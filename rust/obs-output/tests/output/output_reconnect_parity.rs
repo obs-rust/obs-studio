@@ -174,9 +174,9 @@ fn shim_walk(n: i32, retry_sec: i32, exp: f32) -> Vec<u32> {
         n,
         retry_sec,
         exp,
-        |retry_sec| obs_output_reconnect_first_delay(retry_sec),
-        |retries| obs_output_reconnect_grows(retries),
-        |cur, exp| obs_output_reconnect_next_delay(cur, exp),
+        obs_output_reconnect_first_delay,
+        obs_output_reconnect_grows,
+        obs_output_reconnect_next_delay,
     )
 }
 

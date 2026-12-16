@@ -102,11 +102,8 @@ fn mirrors_admission() {
                         0
                     }
                 );
-                for i in 0..3 {
-                    assert_eq!(
-                        f.calls[i].get(),
-                        u32::from(admitted && mask & (1 << i) != 0)
-                    );
+                for (i, call) in f.calls.iter().enumerate() {
+                    assert_eq!(call.get(), u32::from(admitted && mask & (1 << i) != 0));
                 }
             }
         }

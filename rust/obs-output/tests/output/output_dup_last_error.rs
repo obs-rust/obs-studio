@@ -154,8 +154,8 @@ fn first_video_slot_with_an_error_wins() {
             audio_errors: [true; A],
             ..Model::default()
         };
-        for idx in hit..V {
-            m.video_errors[idx] = true;
+        for err in m.video_errors.iter_mut().take(V).skip(hit) {
+            *err = true;
         }
         check(&mut m);
         assert_eq!(m.copies.first().map(|c| c.of), Some(Field::Video(hit)));
@@ -170,8 +170,8 @@ fn audio_slots_are_asked_after_every_video_slot() {
             audio_slots: [true; A],
             ..Model::default()
         };
-        for idx in hit..A {
-            m.audio_errors[idx] = true;
+        for err in m.audio_errors.iter_mut().take(A).skip(hit) {
+            *err = true;
         }
         check(&mut m);
         assert_eq!(m.copies.first().map(|c| c.of), Some(Field::Audio(hit)));

@@ -156,7 +156,6 @@ const FILTER_LINE: &str = "obs_source_filter_set_index: Null 'filter' parameter"
 
 #[test]
 #[expect(
-    clippy::cognitive_complexity,
     clippy::too_many_lines,
     reason = "parity grid: one block per family of C case"
 )]

@@ -81,7 +81,8 @@ impl Shortcuts for Vec<Shortcut> {
         self.remove(idx);
     }
     fn free(&mut self) {
-        *self = Vec::new();
+        self.clear();
+        self.shrink_to_fit();
     }
 }
 

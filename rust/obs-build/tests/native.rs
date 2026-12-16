@@ -1953,10 +1953,6 @@ fn native_test_graph_checks_selection_references_and_commands() {
 
 #[test]
 #[expect(
-    clippy::cognitive_complexity,
-    reason = "scenario table: one block per ported step"
-)]
-#[expect(
     clippy::too_many_lines,
     reason = "scenario table: one block per ported step"
 )]

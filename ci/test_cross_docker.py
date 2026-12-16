@@ -70,7 +70,7 @@ class CrossDockerTest(unittest.TestCase):
         argv = self.argv()
         toolchain = self.environment(argv, "RUST_TOOLCHAIN")
         soldr = self.environment(argv, "SOLDR_VERSION")
-        self.assertRegex(toolchain, r"^\d+\.\d+\.\d+$")
+        self.assertRegex(toolchain, r"^nightly-\d{4}-\d{2}-\d{2}$")
         self.assertRegex(soldr, r"^\d+\.\d+\.\d+(?:\+[0-9A-Za-z.-]+)?$")
 
     def environment(self, argv: list[str], name: str) -> str:

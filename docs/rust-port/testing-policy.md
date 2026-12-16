@@ -543,16 +543,20 @@ uses the `full` profile, which reports SLOW but times nothing out.
 ## Rules that apply everywhere
 
 - Use `soldr cargo ...`, never bare `cargo`.
-- The Rust toolchain is pinned in `rust-toolchain.toml` to the latest version
-  natively supported by the soldr version CI uses (`version:` of the
-  `setup-soldr` step in `.github/workflows/build-project.yaml`). Check what a
-  soldr release supports in its own `rust-toolchain.toml` (zackees/soldr, at
-  that tag). Never pin beyond it; bump the toolchain only together with, and
-  after, a soldr bump that supports it. The Tier 2 Docker image installs the
-  same pinned version (`rust/tools/linux-validate/run.py`). `./lint` enforces
-  this: `ci/test_toolchain.py` holds the expected version
-  (`SOLDR_SUPPORTED_RUST`) and fails if `rust-toolchain.toml`, the MSRV, or
-  any Dockerfile, workflow or doc pin differs.
+- The Rust toolchain is pinned in `rust-toolchain.toml` (unified with
+  `dylints/*/rust-toolchain.toml`) to the dated nightly supported by the soldr
+  version CI uses (`version:` of the `setup-soldr` step in
+  `.github/workflows/build-project.yaml`), with `[workspace.metadata.soldr]
+  allow_features = []` in `Cargo.toml` forbidding unstable `#![feature(...)]`
+  in workspace crates while keeping `rust-version` at the two-component MSRV
+  train (#6876, #6883). Never pin beyond what CI soldr's Forge + Dylint
+  catalogue supports; bump the toolchain only after a soldr bump that supports
+  it. The Tier 2 Docker image installs the same pinned version
+  (`rust/tools/linux-validate/run.py`). `./lint` enforces this:
+  `ci/test_toolchain.py` holds the expected channel (`SOLDR_SUPPORTED_RUST`)
+  and fails if `rust-toolchain.toml`, any `dylints/*/rust-toolchain.toml`,
+  `allow_features = []`, the MSRV, or any active Dockerfile/workflow pin
+  differs.
 - `soldr cargo clippy --all-targets -- -D warnings` and `soldr cargo fmt --check`
   must be clean.
 - **Cargo feature sets** (#2056). `--workspace` runs unify features, so they

@@ -235,10 +235,6 @@ fn blocks_colour_table() {
 }
 
 #[test]
-#[expect(
-    clippy::cognitive_complexity,
-    reason = "scenario table: one block per ported step"
-)]
 fn blocks_graphic_control() {
     for d in 0u8..8 {
         let gce = [

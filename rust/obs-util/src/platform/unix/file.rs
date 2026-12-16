@@ -121,9 +121,15 @@ pub fn set_errno(value: c_int) {
     // SAFETY: the C library returns the calling thread's errno location.
     unsafe {
         cfg_select! {
-            any(target_os = "macos", target_os = "freebsd") => { *libc::__error() = value; }
-            target_os = "openbsd" => { *libc::__errno() = value; }
-            _ => { *libc::__errno_location() = value; }
+            any(target_os = "macos", target_os = "freebsd") => {
+                *libc::__error() = value;
+            }
+            target_os = "openbsd" => {
+                *libc::__errno() = value;
+            }
+            _ => {
+                *libc::__errno_location() = value;
+            }
         }
     }
 }

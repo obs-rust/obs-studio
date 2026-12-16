@@ -256,9 +256,9 @@ fn straddling_packet_has_its_front_cut() {
     assert!(kept);
     assert_eq!(new.timestamp, 1_000 + 10_000_000);
     assert_eq!(new.frames, 1024 - 480);
-    for i in 0..MAX_AV_PLANES {
+    for (i, &data) in new.data.iter().enumerate().take(MAX_AV_PLANES) {
         let moved = if i < 2 { 480 * 4 } else { 0 };
-        assert_eq!(new.data[i], plane(i).wrapping_add(moved), "plane {i}");
+        assert_eq!(data, plane(i).wrapping_add(moved), "plane {i}");
     }
     let mut ops = vec![
         Op::Flags,
@@ -281,13 +281,9 @@ fn every_plane_count_moves_only_its_planes() {
         let old = packet(1_000, 1024);
         let (kept, new) = run(&mut m, &old);
         assert!(kept);
-        for i in 0..MAX_AV_PLANES {
+        for (i, &data) in new.data.iter().enumerate().take(MAX_AV_PLANES) {
             let moved = if i < planes { 480 * 2 } else { 0 };
-            assert_eq!(
-                new.data[i],
-                plane(i).wrapping_add(moved),
-                "{planes}: plane {i}"
-            );
+            assert_eq!(data, plane(i).wrapping_add(moved), "{planes}: plane {i}");
         }
         assert_eq!(m.ops[6..], cut_ops(planes)[..], "{planes}");
     }
@@ -366,8 +362,8 @@ fn expected(m: &Model, old: &AudioData) -> (bool, AudioData, u64, Vec<Op>) {
     let cut_ns = video - old.timestamp;
     new.timestamp = video;
     let cut_frames = (u128::from(cut_ns) * rate / NS) as u64;
-    for i in 0..m.planes {
-        new.data[i] = new.data[i].wrapping_add(m.audio_size * cut_frames as usize);
+    for data in new.data.iter_mut().take(m.planes) {
+        *data = data.wrapping_add(m.audio_size * cut_frames as usize);
     }
     new.frames = old.frames - cut_frames as u32;
     ops.extend(cut_ops(m.planes));

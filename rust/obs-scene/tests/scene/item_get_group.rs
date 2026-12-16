@@ -148,8 +148,8 @@ fn linked_first_matching_parent_group() {
     model.items = items;
     linked_query(&mut model, None); // non-groups, even with a matching parent
     model.items[0].context = model.child_parent;
-    for i in 1..4 {
-        model.items[i].is_group = true;
+    for item in model.items.iter_mut().take(4).skip(1) {
+        item.is_group = true;
     }
     model.items[1].context = Some(2);
     model.items[2].context = model.child_parent;

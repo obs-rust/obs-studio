@@ -286,6 +286,9 @@ where
     }
     if !debug {
         cargo.arg("--release");
+        // rustc_codegen_forge v0.2.0 rejects `-C lto` on staticlib crates
+        // (libobs-rust, obs-frontend, etc.) with [profile.release] lto = "thin".
+        cargo.env("SOLDR_CODEGEN_BACKEND", "llvm");
     }
     cargo
         .env(

@@ -7,5 +7,5 @@ pub fn field<T>(value: Option<T>, null: T) -> T {
 
 /// Prefer a non-null metadata display name, otherwise invoke the callback.
 pub fn name<T>(display: Option<T>, callback: Option<impl FnOnce() -> T>, null: T) -> T {
-    display.unwrap_or_else(|| callback.map_or_else(|| null, |call| call()))
+    display.unwrap_or_else(|| callback.map_or(null, |call| call()))
 }

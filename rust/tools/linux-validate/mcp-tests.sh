@@ -37,12 +37,22 @@ mkdir -p "$modules"
 for plugin in image-source obs-ffmpeg obs-x264; do
   ln -s "$(find_one "$plugin.so")" "$modules/$plugin.so"
 done
+echo "== MCP: build obs-tests-app test binary"
+OBS_BUILD_RUST_ARCHIVE="$archive" \
+  soldr cargo test --no-run -p obs-studio-rust --features bundled-native \
+    --target-dir "$build.mcp-tests" --test obs-tests-app
+
 # ffmpeg_muxer starts the obs-ffmpeg-mux helper from the executable's own
-# directory, which here is the test binary's (cargo's deps dir).
-mkdir -p "$build.mcp-tests/debug/deps"
-# (named OBS_FFMPEG_MUX_NAME by the build, e.g. obs-studio-rust-ffmpeg-mux)
+# directory. Cargo 1.100+ (build-dir layout) places test binaries under
+# `debug/build/<crate>/<hash>/out/` rather than `debug/deps/`, so copy the
+# helper next to every built `obs_tests_app*` test executable.
 mux=$(find_one '*ffmpeg-mux')
-cp "$mux" "$build.mcp-tests/debug/deps/$(basename "$mux")"
+mux_name=$(basename "$mux")
+mkdir -p "$build.mcp-tests/debug/deps"
+cp "$mux" "$build.mcp-tests/debug/deps/$mux_name"
+while IFS= read -r test_bin; do
+  cp "$mux" "$(dirname "$test_bin")/$mux_name"
+done < <(find "$build.mcp-tests/debug" -maxdepth 5 -type f -executable -name 'obs_tests_app*' ! -name '*.d')
 
 echo "== MCP: archive=$archive graphics=$opengl modules=$(ls "$modules" | tr '\n' ' ')"
 

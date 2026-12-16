@@ -64,7 +64,8 @@ def build_native(soldr, env, target):
                 flags = "\x1f".join(shlex.split(env.get("RUSTFLAGS", "")))
             env["CARGO_ENCODED_RUSTFLAGS"] = "\x1f".join(filter(None, [
                 flags, "-Clink-arg=-Wl,-rpath," + str(binary_dir)]))
-        status, library = run_build(command, env)
+        step_env = {**env, "SOLDR_CODEGEN_BACKEND": "llvm"} if index == 0 else env
+        status, library = run_build(command, step_env)
         if status:
             return status
         if index and is_linux():

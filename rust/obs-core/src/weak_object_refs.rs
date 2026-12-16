@@ -25,7 +25,7 @@ pub fn get_weak<T: Copy>(control: Option<(T, &CLongAtomic)>) -> Option<T> {
 /// Promote a weak handle only while the strong count is nonnegative.
 pub fn get_object<T: Copy>(weak: Option<(&CLongAtomic, T)>) -> Option<T> {
     weak.and_then(|(refs, object)| {
-        refs.fetch_update(SeqCst, SeqCst, |owners| {
+        refs.try_update(SeqCst, SeqCst, |owners| {
             (owners >= 0).then(|| owners.wrapping_add(1))
         })
         .ok()

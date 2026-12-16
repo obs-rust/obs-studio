@@ -439,11 +439,7 @@ fn every_task_walk_matches() {
     for m in 0u32..8 {
         let values = [m & 1 != 0, m & 2 != 0, m & 4 != 0];
         for task_type in TASK_TYPES {
-            let rust = task_walk(
-                |s, t, v| obs_core_setup_rules_task_step(s, t, v),
-                task_type,
-                values,
-            );
+            let rust = task_walk(obs_core_setup_rules_task_step, task_type, values);
             if known_type(task_type) {
                 // SAFETY: plain values.
                 let c = task_walk(
@@ -537,14 +533,14 @@ fn every_gate_order_and_mix_matches() {
     for m in 0u32..32 {
         let values = [0, 1, 2, 3, 4].map(|n| m & (1 << n) != 0);
         assert_eq!(
-            gates(|s, v| obs_core_setup_rules_video_gate(s, v), values),
+            gates(obs_core_setup_rules_video_gate, values),
             gates(c_gate, values),
             "{m}"
         );
         if m < 16 {
             let values = [0, 1, 2, 3].map(|n| m & (1 << n) != 0);
             assert_eq!(
-                mix(|s, v| obs_core_setup_rules_mix_step(s, v), values),
+                mix(obs_core_setup_rules_mix_step, values),
                 mix(c_mix, values),
                 "{m}"
             );
@@ -582,7 +578,7 @@ fn every_data_file_search_matches() {
                 &has,
             );
             assert_eq!(
-                search(|f| obs_core_setup_rules_data_file_found(f), &has),
+                search(obs_core_setup_rules_data_file_found, &has),
                 c,
                 "{has:?}"
             );

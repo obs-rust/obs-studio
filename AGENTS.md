@@ -142,7 +142,7 @@ Environment failures: [troubleshooting](docs/rust-port/troubleshooting.md).
   descends from while the crate is ahead of that stable. The release `check` job enforces it
   (`ci/check_release_version.py` refuses a version that does not sort after the newest stable), but
   the fix is always the same: bump the crate, e.g. to `1.0.1` after shipping `1.0.0`.
-- Pin `rust-toolchain.toml` to the latest Rust the CI soldr version supports natively, never beyond; bump it only after a soldr bump (see the testing policy).
+- Pin `rust-toolchain.toml` (unified with `dylints/*/rust-toolchain.toml`) to the dated nightly supported by the CI soldr version's Forge + Dylint catalogue, and keep `[workspace.metadata.soldr] allow_features = []` in `Cargo.toml` so workspace crates stay stable-compatible; bump it only after a soldr bump (see the testing policy).
 - Never edit existing C tests or public C headers to make a port pass.
 - Name crates, binaries and tags per
   [docs/rust-port/naming.md](docs/rust-port/naming.md) (`ci/test_naming.py`

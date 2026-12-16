@@ -614,11 +614,11 @@ fn packets_held_then_released_in_order() {
     // the one it just queued
     out.send_packet_at(t0 + 10 * SEC, 4);
     assert_eq!(out.events.len(), 4);
-    for i in 1..4 {
-        assert_eq!(out.events[i].kind, Kind::Packet);
-        assert_eq!(out.events[i].pts, i as i64);
-        assert_eq!(out.events[i].first_byte, 0xA0 + i as u8);
-        assert!(!out.events[i].locked);
+    for (i, event) in out.events.iter().enumerate().take(4).skip(1) {
+        assert_eq!(event.kind, Kind::Packet);
+        assert_eq!(event.pts, i as i64);
+        assert_eq!(event.first_byte, 0xA0 + i as u8);
+        assert!(!event.locked);
     }
     assert_eq!(out.queued(), 1);
     assert_eq!(packet_of(out.queued_at(0)).0.pts, 4);

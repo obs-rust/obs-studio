@@ -638,10 +638,6 @@ impl StandIn {
 /// or off, muted or not, Monitor Only's mark set or not.
 #[test]
 #[expect(
-    clippy::cognitive_complexity,
-    reason = "scenario table: one block per ported step"
-)]
-#[expect(
     clippy::too_many_lines,
     reason = "scenario table: one block per ported step"
 )]
