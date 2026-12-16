@@ -147,8 +147,7 @@ void oracle_obs_hotkeys_context_release(struct obs_context_data *context);
  * stay current on this thread until oracle_hotkey_context_release_end(). */
 struct obs_context_data *oracle_hotkey_context_release_begin(const struct hcr_script *script,
 							     struct hcr_result *result);
-struct obs_context_data *oracle_hotkey_context_release_begin(const struct hcr_script *script,
-							     struct hcr_result *result)
+struct obs_context_data *oracle_hotkey_context_release_begin(const struct hcr_script *script, struct hcr_result *result)
 {
 	assert(!hcr_current);
 	assert(script->pair_count <= HCR_MAX);

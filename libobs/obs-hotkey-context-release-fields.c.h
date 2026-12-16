@@ -14,6 +14,7 @@ size_t obs_hotkey_context_release_next_pair_id(void);
 obs_hotkey_pair_t *obs_hotkey_context_release_find_pair(size_t id);
 size_t obs_hotkey_context_release_pair_member(const obs_hotkey_pair_t *pair, size_t index);
 void obs_hotkey_context_release_remove_pair(obs_hotkey_pair_t *pair);
+void obs_hotkey_context_release_free_pair(obs_hotkey_pair_t *pair);
 size_t obs_hotkey_context_release_hotkey_count(const struct obs_context_data *context);
 size_t obs_hotkey_context_release_hotkey_at(const struct obs_context_data *context, size_t index);
 void obs_hotkey_context_release_free_hotkeys(struct obs_context_data *context);
@@ -60,6 +61,11 @@ size_t obs_hotkey_context_release_pair_member(const obs_hotkey_pair_t *pair, siz
 void obs_hotkey_context_release_remove_pair(obs_hotkey_pair_t *pair)
 {
 	HASH_DEL(obs->hotkeys.hotkey_pairs, pair);
+}
+
+void obs_hotkey_context_release_free_pair(obs_hotkey_pair_t *pair)
+{
+	bfree(pair);
 }
 
 size_t obs_hotkey_context_release_hotkey_count(const struct obs_context_data *context)

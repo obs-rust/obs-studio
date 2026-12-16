@@ -12,6 +12,7 @@ unsafe extern "C" {
     fn obs_hotkey_context_release_find_pair(id: usize) -> *mut c_void;
     fn obs_hotkey_context_release_pair_member(pair: *const c_void, index: usize) -> usize;
     fn obs_hotkey_context_release_remove_pair(pair: *mut c_void);
+    fn obs_hotkey_context_release_free_pair(pair: *mut c_void);
     fn obs_hotkey_context_release_hotkey_count(context: *const c_void) -> usize;
     fn obs_hotkey_context_release_hotkey_at(context: *const c_void, index: usize) -> usize;
     fn obs_hotkey_context_release_free_hotkeys(context: *mut c_void);
@@ -64,8 +65,9 @@ impl Registry for LiveRegistry {
         unsafe { obs_hotkey_context_release_remove_pair(pair.0) }
     }
     fn free_pair(&mut self, pair: Pair) {
-        // SAFETY: the detached pair is bmalloc-allocated and not used again.
-        unsafe { obs_util::ffi::darray::bfree(pair.0) }
+        // SAFETY: the detached pair is not used again; libobs's own bfree
+        // frees it, as its bzalloc made it.
+        unsafe { obs_hotkey_context_release_free_pair(pair.0) }
     }
     fn hotkey_count(&self, context: Context) -> usize {
         // SAFETY: the caller's context stays live for the whole release.
@@ -111,4 +113,25 @@ pub unsafe fn unregister_pair_call(id: usize) {
 /// `context` is a live `struct obs_context_data` being torn down.
 pub unsafe fn context_release(context: *mut c_void) {
     core::release(&mut LiveRegistry, Context(context));
+}
+
+/// `obs_hotkey_unregister_pair_call()`, the pair remover the public pair
+/// unregister reaches.
+///
+/// # Safety
+/// The caller holds the hotkey lock.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn obs_hotkey_unregister_pair_call(id: usize) {
+    // SAFETY: forwarded caller contract.
+    unsafe { unregister_pair_call(id) }
+}
+
+/// `obs_hotkeys_context_release()` (obs-internal.h).
+///
+/// # Safety
+/// `context` is a live `struct obs_context_data` being torn down.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn obs_hotkeys_context_release(context: *mut c_void) {
+    // SAFETY: forwarded caller contract.
+    unsafe { context_release(context) }
 }

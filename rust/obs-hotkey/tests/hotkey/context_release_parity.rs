@@ -60,7 +60,8 @@ impl Default for Outcome {
 }
 
 unsafe extern "C" {
-    fn oracle_hotkey_context_release_begin(script: *const Script, out: *mut Outcome) -> *mut c_void;
+    fn oracle_hotkey_context_release_begin(script: *const Script, out: *mut Outcome)
+    -> *mut c_void;
     fn oracle_hotkey_context_release_end();
     fn oracle_obs_hotkeys_context_release(context: *mut c_void);
     fn oracle_obs_hotkey_unregister_pair_call(id: usize);

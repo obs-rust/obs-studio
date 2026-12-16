@@ -42,13 +42,45 @@ pub trait Registry {
 
 /// Unregister both halves of a pair, then remove and free it. Future and
 /// already removed identifiers do nothing. The caller holds the lock.
-pub fn unregister_pair<R: Registry>(_registry: &mut R, _id: usize) {
-    // RED: not ported yet.
+pub fn unregister_pair<R: Registry>(registry: &mut R, id: usize) {
+    if id >= registry.next_pair_id() {
+        return;
+    }
+    let Some(pair) = registry.find_pair(id) else {
+        return;
+    };
+    let first = registry.pair_member(pair, 0);
+    registry.unregister(first);
+    let second = registry.pair_member(pair, 1);
+    registry.unregister(second);
+    registry.remove_pair(pair);
+    registry.free_pair(pair);
 }
 
 /// Unregister every hotkey, then every pair, the context registered, free
 /// both id arrays and release its saved hotkey data, under the registry
 /// lock. Without a core nothing happens, not even the frees.
-pub fn release<R: Registry>(_registry: &mut R, _context: R::Context) {
-    // RED: not ported yet.
+pub fn release<R: Registry>(registry: &mut R, context: R::Context) {
+    if !registry.lock() {
+        return;
+    }
+    // The count is read again on each pass, as the C loop does.
+    let mut index = 0;
+    while index < registry.hotkey_count(context) {
+        let id = registry.hotkey_at(context, index);
+        registry.unregister(id);
+        index += 1;
+    }
+    registry.free_hotkeys(context);
+
+    let mut index = 0;
+    while index < registry.pair_count(context) {
+        let id = registry.pair_at(context, index);
+        unregister_pair(registry, id);
+        index += 1;
+    }
+    registry.free_pairs(context);
+
+    registry.release_data(context);
+    registry.unlock();
 }
