@@ -188,10 +188,12 @@ jobs:
       # The full release string: the build embeds it (log banner, About, bundle,
       # VERSIONINFO) and "Collect and verify" checks the package for it (#631).
       OBS_RUST_VERSION: ${{ needs.check.outputs.version }}
-      # Fail-fast Forge v0.2.0 codegen backend on native GNU Linux builds only (#6884);
-      # macOS/Windows and cross targets stay on soldr's default (auto), and --release
-      # staticlib LTO steps override to llvm locally.
-      SOLDR_CODEGEN_BACKEND: ${{ matrix.os == 'linux' && 'forge' || '' }}
+      # Keep final release packaging on LLVM (#6886): Forge v0.2.0 regresses
+      # SIMD/audio hot loops past the 1.10x release-criteria bound
+      # (volmeter/true_peak 3.17x vs C / 6.66x slower than LLVM;
+      # audio_mix/time_to_frames 1.26x vs C), while dev/test/CI Linux jobs
+      # keep Forge fail-fast (#6884).
+      SOLDR_CODEGEN_BACKEND: ${{ matrix.os == 'linux' && 'llvm' || '' }}
     steps:
       # fetch-depth 0: versionconfig.cmake derives the base OBS version from tags.
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2

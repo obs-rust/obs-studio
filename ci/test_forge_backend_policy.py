@@ -70,12 +70,12 @@ class ForgeCodegenBackendPolicyTest(unittest.TestCase):
                     f"cross/non-Linux job {job} must not pin SOLDR_CODEGEN_BACKEND=forge (#6884)",
                 )
 
-    def test_release_workflow_pins_forge_on_linux_only(self):
+    def test_release_workflow_pins_llvm_on_linux_for_hot_loop_parity(self):
         block = job_block(RELEASE_RUST, "build")
         self.assertRegex(
             block,
-            r"(?m)^    env:\n(?:      .*\n)*?      SOLDR_CODEGEN_BACKEND:\s*\$\{\{\s*matrix\.os == 'linux' && 'forge' \|\| ''\s*\}\}\s*$",
-            "release-rust.yaml build job must pin SOLDR_CODEGEN_BACKEND=forge on matrix.os == 'linux' only (#6884)",
+            r"(?m)^    env:\n(?:      .*\n)*?      SOLDR_CODEGEN_BACKEND:\s*\$\{\{\s*matrix\.os == 'linux' && 'llvm' \|\| ''\s*\}\}\s*$",
+            "release-rust.yaml build job must pin SOLDR_CODEGEN_BACKEND=llvm on matrix.os == 'linux' for release packaging (#6886)",
         )
 
     def test_docs_document_llvm_fallback(self):

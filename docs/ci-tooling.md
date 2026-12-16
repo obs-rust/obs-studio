@@ -154,13 +154,21 @@ code.
 
 #### Forge codegen backend (`SOLDR_CODEGEN_BACKEND`)
 
-Native GNU Linux CI build, test, Tier 2, and release jobs set
+Native GNU Linux CI build, test, and Tier 2 jobs in `build-project.yaml` set
 `SOLDR_CODEGEN_BACKEND=forge` (#6884) so `soldr` fails fast if the Forge v0.2.0
 codegen backend cannot load for the pinned `nightly-2026-11-13` toolchain
 (rather than silently falling back to LLVM). macOS, Windows, and cross-compile
 jobs leave `SOLDR_CODEGEN_BACKEND` unset (`auto`), and cross-target helpers in
 `ci/local_gate.py` override an inherited `forge` value to `auto` so non-native
 targets never fail fast.
+
+Final release packaging (`release-rust.yaml` `build` on Linux) pins
+`SOLDR_CODEGEN_BACKEND=llvm` (#6886): controlled Criterion A/B runtime
+benchmarks showed Forge v0.2.0 regressing two release-gated hot loops past
+`docs/rust-port/release-criteria.md`'s 1.10x Rust/C bound
+(`volmeter/true_peak/1024`: 3.17x vs C / 6.66x slower than LLVM;
+`audio_mix/time_to_frames`: 1.26x vs C / 1.56x slower than LLVM), while LLVM on
+`nightly-2026-11-13` passes 35/35 non-exempt benchmarks.
 
 Local builds through `ci/local_gate.py` default to `auto` (leaving
 `SOLDR_CODEGEN_BACKEND` unset) and preserve any caller override. To force LLVM
@@ -173,8 +181,8 @@ SOLDR_CODEGEN_BACKEND=llvm soldr cargo test --workspace
 Because `rustc_codegen_forge` v0.2.0 rejects `-C lto` on `staticlib` crates,
 `--release` `staticlib` LTO builds (`libobs-rust` via
 `libobs/cmake/rust-target.cmake`, `obs-preflight-ffi`, `ci/mcp_build.py`, and
-the Linux `--release` dependency cook in `release-rust.yaml`) explicitly pin
-`SOLDR_CODEGEN_BACKEND=llvm` at the step or target level.
+the Linux `--release` dependency cook in `release-rust.yaml`) also explicitly
+pin `SOLDR_CODEGEN_BACKEND=llvm` at the step or target level.
 
 #### Dell E640 daemon & cache tuning (`SOLDR_DURABILITY`, `SOLDR_CACHE_LIFECYCLE`)
 
