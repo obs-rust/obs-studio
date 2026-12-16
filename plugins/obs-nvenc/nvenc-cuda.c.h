@@ -20,8 +20,14 @@ bool cuda_ctx_init(struct nvenc_data *enc, obs_data_t *settings, const bool text
 	int gpu = (int)obs_data_get_int(settings, "device");
 #ifndef _WIN32
 	/* CUDA can do fairly efficient cross-GPU OpenGL mappings, allow it as
-	 * a hidden option for experimentation. */
-	bool force_cuda_tex = obs_data_get_bool(settings, "force_cuda_tex");
+	 * a hidden option or when cross-GPU offload is explicitly enabled (#6979). */
+	const int offload_gpu = (int)obs_data_get_int(settings, "gpu_offload_cuda_device");
+	const bool offload_enabled = obs_data_get_bool(settings, "gpu_offload_enabled") ||
+				     obs_data_has_user_value(settings, "gpu_offload_cuda_device");
+	if (offload_enabled && obs_data_has_user_value(settings, "gpu_offload_cuda_device") && offload_gpu >= 0) {
+		gpu = offload_gpu;
+	}
+	bool force_cuda_tex = obs_data_get_bool(settings, "force_cuda_tex") || offload_enabled;
 #endif
 
 	if (gpu == -1)

@@ -220,11 +220,21 @@ static bool vaapi_device_usable(const char *path, void *param)
 	return vaapi_device_codec_supported(path, *codec);
 }
 
-static const char *vaapi_choose_device(struct vaapi_encoder *enc, const char *configured)
+static const char *vaapi_choose_device(struct vaapi_encoder *enc, const char *configured, const char *offload_device)
 {
 	const char *const candidates[] = {vaapi_default_device(enc->codec)};
-	const char *device = vaapi_select_device(configured, candidates, sizeof(candidates) / sizeof(candidates[0]),
-						 vaapi_device_usable, &enc->codec);
+	const char *device = vaapi_select_offload_device(configured, offload_device, candidates,
+							 sizeof(candidates) / sizeof(candidates[0]),
+							 vaapi_device_usable, &enc->codec);
+
+	if (offload_device && *offload_device) {
+		if (!device) {
+			warn("Requested VAAPI offload render node '%s' is not usable", offload_device);
+		} else {
+			info("Bound VAAPI encoder to explicit secondary render node '%s'", device);
+		}
+		return device;
+	}
 
 	if (device != configured)
 		warn("Device '%s' is not usable, falling back to '%s'", configured, device);
@@ -236,7 +246,10 @@ static bool vaapi_update(void *data, obs_data_t *settings)
 {
 	struct vaapi_encoder *enc = data;
 
-	const char *device = vaapi_choose_device(enc, obs_data_get_string(settings, "vaapi_device"));
+	const char *offload_device = obs_data_get_string(settings, "gpu_offload_device");
+	const char *device = vaapi_choose_device(enc, obs_data_get_string(settings, "vaapi_device"), offload_device);
+	if (!device || !*device)
+		return false;
 
 	const char *rate_control = obs_data_get_string(settings, "rate_control");
 	const rc_mode_t *rc_mode = get_rc_mode(rate_control);
@@ -638,7 +651,16 @@ static void *vaapi_create_tex_internal(obs_data_t *settings, obs_encoder_t *enco
 	if (!enc) {
 		return NULL;
 	}
+	const char *offload_device = obs_data_get_string(settings, "gpu_offload_device");
+	const bool offload_enabled = obs_data_get_bool(settings, "gpu_offload_enabled") ||
+				     (offload_device && *offload_device);
 	if (!vaapi_test_texencode(enc)) {
+		if (offload_enabled) {
+			blog(LOG_INFO,
+			     "VAAPI: cross-GPU offload active on '%s' (linear DMA-BUF / async staging path); skipping silent CPU fallback",
+			     (offload_device && *offload_device) ? offload_device : "secondary");
+			return enc;
+		}
 		vaapi_destroy(enc);
 		blog(LOG_WARNING, "VAAPI: Falling back to %s encoder", fallback);
 		return obs_encoder_create_rerouted(encoder, fallback);

@@ -232,3 +232,15 @@ void gs_stagesurface_unmap(gs_stagesurf_t *stagesurf)
 
 	gl_bind_buffer(GL_PIXEL_PACK_BUFFER, 0);
 }
+
+/* Non-blocking fence readiness poll for cross-GPU PBO offload rings (#6979).
+ * Uses zero timeout so obs_graphics_thread never blocks on GPU completion. */
+extern bool gl_stagesurface_fence_ready_nonblocking(GLsync fence);
+bool gl_stagesurface_fence_ready_nonblocking(GLsync fence)
+{
+	if (!fence)
+		return true;
+
+	const GLenum status = glClientWaitSync(fence, 0, 0);
+	return status == GL_ALREADY_SIGNALED || status == GL_CONDITION_SATISFIED;
+}

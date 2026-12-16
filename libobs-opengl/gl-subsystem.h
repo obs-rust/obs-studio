@@ -25,6 +25,7 @@
 
 #include <glad/glad.h>
 
+#include "gl-cross-adapter.h"
 #include "gl-helpers.h"
 #include "gl-timer-readback.h"
 
