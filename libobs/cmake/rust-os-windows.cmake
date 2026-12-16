@@ -1,3 +1,7 @@
+# Rust 1.99+ (`nightly-2026-11-13`) `std::sys::sync` calls WaitOnAddress /
+# WakeByAddress* from synchronization.lib; Corrosion 0.5.2 does not add it.
+target_link_libraries(libobs_rust-static INTERFACE synchronization)
+
 # One fragment per FFI module (cmake/rust-exports.d/README.md).
 file(GLOB _obs_rust_export_fragments CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/cmake/rust-exports.d/*.txt")
 list(SORT _obs_rust_export_fragments)

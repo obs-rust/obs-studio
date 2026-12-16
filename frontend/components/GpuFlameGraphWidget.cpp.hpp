@@ -75,7 +75,7 @@ GpuFlameGraphLayout::PassNode ParsePassNode(const QJsonObject &o)
 	n.gpuMemoryBytes = static_cast<uint64_t>(std::max(0.0, o["gpu_memory_bytes"].toDouble(0.0)));
 	n.gpuResources = static_cast<uint64_t>(std::max(0.0, o["gpu_resources"].toDouble(0.0)));
 	const QJsonArray children = o["children"].toArray();
-	for (const auto &child : children) {
+	for (const auto child : children) {
 		n.children.push_back(ParsePassNode(child.toObject()));
 	}
 	return n;
@@ -582,12 +582,12 @@ GpuFlameGraphLayout::FlameSnapshot GpuFlameGraphWidget::ParseSnapshotJson(const 
 	}
 
 	const QJsonArray passes = obj["passes"].toArray();
-	for (const auto &pv : passes) {
+	for (const auto pv : passes) {
 		snap.passes.push_back(ParsePassNode(pv.toObject()));
 	}
 
 	const QJsonArray encodeLane = obj["encode_lane"].toArray();
-	for (const auto &ev : encodeLane) {
+	for (const auto ev : encodeLane) {
 		const QJsonObject eo = ev.toObject();
 		GpuFlameGraphLayout::EncodeSpan enc;
 		enc.name = eo["name"].toString().toStdString();
