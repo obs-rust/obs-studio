@@ -123,6 +123,7 @@ struct nvenc_data {
 	uint64_t offload_target_luid;
 	uint32_t offload_transport;
 	bool offload_cross_adapter;
+	char offload_dest_id[128];
 };
 
 /* ------------------------------------------------------------------------- */

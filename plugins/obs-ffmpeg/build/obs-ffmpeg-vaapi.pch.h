@@ -57,3 +57,4 @@
 
 #include "plugins/obs-ffmpeg/vaapi-probe-policy.h"
 #include "plugins/obs-ffmpeg/vaapi-tex-cache.h"
+#include <obs-gpu-offload-encoder.h>
