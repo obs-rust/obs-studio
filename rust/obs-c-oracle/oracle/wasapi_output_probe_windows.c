@@ -8,5 +8,10 @@
  * wasapi_output_host.h renames the libobs and COM calls to the oracle's fakes,
  * so this file needs none of its own. Windows-only. */
 
+/* wasapi_output_windows.c also defines IID_IAudioClient3, from the inline
+ * probe block; GCC keeps both as strong symbols (see
+ * wasapi_output_adapter_windows.c), so this unit's copy gets its own name. */
+#define IID_IAudioClient3 oracle_probe_IID_IAudioClient3
+
 #include "wasapi_output_host.h"
 #include "audio-monitoring/win32/wasapi-output-probe.c.h"
