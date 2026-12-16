@@ -3748,6 +3748,13 @@ area.
   account or a shared group that used to read OBS's settings or logs can no
   longer do so. *Linux, macOS, FreeBSD*, pending merge. Issue
   [#6526](https://github.com/obs-rust/obs-studio/issues/6526).
+- **Scene collections load VST3 effects only from the VST3 folders.** A
+  scene collection that names a VST3 effect this computer doesn't have no
+  longer loads the module from the path saved in the collection unless that
+  path is in a VST3 folder (the folders the plug-in list is built from). The
+  filter stays empty, the log says why, and picking the effect again in the
+  filter's properties loads it. *All*, pending merge. Issue
+  [#6488](https://github.com/obs-rust/obs-studio/issues/6488).
 - Malformed data from an RTMP server (a zero or negative chunk size, deep or
   broken AMF data, oversized fields) can no longer hang the stream, crash
   OBS or corrupt memory. *All*, 2026-10-11. Issues
