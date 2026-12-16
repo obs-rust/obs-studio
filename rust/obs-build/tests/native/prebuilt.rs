@@ -774,16 +774,13 @@ fn resolved_host_tools() -> BTreeMap<String, PathBuf> {
 }
 
 fn host_tool_executable(path: &Path) -> bool {
-    if !path.is_file() {
-        return false;
-    }
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt as _;
-        path.metadata().unwrap().permissions().mode() & 0o111 != 0
+        path.is_file() && path.metadata().unwrap().permissions().mode() & 0o111 != 0
     }
     #[cfg(not(unix))]
-    true
+    path.is_file()
 }
 
 fn logical_tool(value: &str, tools: &BTreeMap<String, PathBuf>) -> Value {

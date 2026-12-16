@@ -153,6 +153,10 @@ pub fn configure_variant(
             "userenv",
             "ws2_32",
             "dbghelp",
+            // std's futex-based Mutex/Once call WaitOnAddress and
+            // WakeByAddress* (Rust 1.99+/nightly-2026-11-13), as
+            // cmake/cross/CMakeLists.txt links for the same reason.
+            "synchronization",
         ] {
             library.link_options.push(format!("{name}.lib"));
         }
