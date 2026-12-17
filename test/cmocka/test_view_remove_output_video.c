@@ -165,6 +165,63 @@ static void view_remove_clears_raw_output_video(void **state)
 	obs_output_release(main_out);
 }
 
+/* #7015: the graphics thread used to clear output->video when it freed the
+ * removed view's mix, a write that raced obs_output_video() and the size
+ * getters on the caller's thread. obs_view_remove() now detaches the outputs
+ * itself, so the output is detached when it returns. The graphics thread is
+ * parked in a tick callback across the call, so it cannot do the detach. */
+static volatile bool park_armed;
+static os_event_t *video_parked;
+static os_event_t *video_resume;
+
+static void park_tick(void *param, float seconds)
+{
+	(void)param;
+	(void)seconds;
+	if (!os_atomic_exchange_bool(&park_armed, false))
+		return;
+	os_event_signal(video_parked);
+	os_event_timedwait(video_resume, 20000);
+}
+
+static void view_remove_detaches_before_it_returns(void **state)
+{
+	(void)state;
+	if (!obs_up)
+		skip();
+	if (reset_video_64() != OBS_VIDEO_SUCCESS)
+		skip();
+
+	obs_view_t *view = obs_view_create();
+	assert_non_null(view);
+	video_t *view_video = obs_view_add(view);
+	assert_non_null(view_video);
+
+	obs_output_t *out = obs_output_create(RAW_VIEW_OUTPUT_ID, "parked view output", NULL, NULL);
+	assert_non_null(out);
+	obs_output_set_media(out, view_video, NULL);
+	assert_ptr_equal(obs_output_video(out), view_video);
+
+	os_atomic_set_bool(&park_armed, true);
+	if (os_event_timedwait(video_parked, TIMEOUT_MS) != 0) {
+		os_atomic_set_bool(&park_armed, false);
+		obs_view_remove(view);
+		obs_view_destroy(view);
+		obs_output_release(out);
+		fail_msg("the graphics thread did not reach its tick");
+	}
+
+	obs_view_remove(view);
+	video_t *left = obs_output_video(out);
+	os_event_signal(video_resume);
+
+	obs_view_destroy(view);
+	obs_output_release(out);
+
+	if (left != NULL)
+		fail_msg("obs_view_remove() returned with the output still on the view's video_t %p", (void *)left);
+}
+
 static int group_setup(void **state)
 {
 	(void)state;
@@ -177,14 +234,20 @@ static int group_setup(void **state)
 		return -1;
 	}
 	register_raw_view_output();
+	if (os_event_init(&video_parked, OS_EVENT_TYPE_AUTO) != 0 ||
+	    os_event_init(&video_resume, OS_EVENT_TYPE_AUTO) != 0)
+		return -1;
+	obs_add_tick_callback(park_tick, NULL);
 	return 0;
 }
 
 static int group_teardown(void **state)
 {
 	(void)state;
-	if (obs_up)
+	if (obs_up) {
+		obs_remove_tick_callback(park_tick, NULL);
 		obs_shutdown();
+	}
 	return 0;
 }
 
@@ -192,6 +255,7 @@ int main(void)
 {
 	const struct CMUnitTest tests[] = {
 		cmocka_unit_test(view_remove_clears_raw_output_video),
+		cmocka_unit_test(view_remove_detaches_before_it_returns),
 	};
 	return cmocka_run_group_tests(tests, group_setup, group_teardown);
 }
