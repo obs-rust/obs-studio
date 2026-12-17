@@ -61,6 +61,17 @@ static void oracle_enum_trace(const char *format, ...)
 	oracle_enum_trace_count += 1;
 }
 
+/* Prototypes for the trace and step entry points, so clang's
+ * -Wmissing-prototypes (the macOS lanes) stays quiet. */
+void oracle_pulse_enum_trace_reset(void);
+size_t oracle_pulse_enum_trace_len(void);
+const char *oracle_pulse_enum_trace_at(size_t index);
+int_fast32_t oracle_enum_init(void);
+int_fast32_t oracle_enum_get_sink_info_list(pa_sink_info_cb_t cb, void *userdata);
+void oracle_enum_unref(void);
+void oracle_enum_signal(int wait_for_accept);
+bool oracle_enum_call_callback(obs_enum_audio_device_cb cb, void *data, const char *description, const char *name);
+
 /* Cleared before each scenario of the parity test. */
 void oracle_pulse_enum_trace_reset(void)
 {

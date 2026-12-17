@@ -78,17 +78,27 @@ pub fn output_info<H: Host>(
     description: Option<&CStr>,
     name: Option<&CStr>,
 ) {
-    let _ = (host, eol, description, name);
+    if eol {
+        host.signal();
+        return;
+    }
+    if host.cont() {
+        let cont = host.call_callback(description, name);
+        host.set_cont(cont);
+    }
+    host.signal();
 }
 
 /// `obs_enum_audio_monitoring_devices()`: initialize the wrapper, walk the
 /// sink list and unref, ignoring both return values as the C does.
 pub fn enumerate_devices<H: Host>(host: &mut H) {
-    let _ = host;
+    host.init();
+    host.get_sink_info_list();
+    host.unref();
 }
 
 /// `obs_audio_monitoring_available()`: the PulseAudio backend always has a
 /// monitoring device to offer.
 pub fn available() -> bool {
-    false
+    true
 }
