@@ -14,7 +14,9 @@
 //! cannot record a field write, a lock, an allocation or an inline deque
 //! call, so neither side records those — they are compared as state.
 
-use obs_audio_monitoring::coreaudio_output::{Host, Log, OutputInfo, QueueFormat, ResampleFormat, StreamFormat};
+use obs_audio_monitoring::coreaudio_output::{
+    Host, Log, OutputInfo, QueueFormat, ResampleFormat, StreamFormat,
+};
 
 pub type MonitorId = usize;
 pub type SourceId = usize;
@@ -530,7 +532,9 @@ impl Host for Fake {
         0
     }
     fn push_allocated_buffer(&mut self, monitor: MonitorId, index: u32) {
-        self.monitor_mut(monitor).empty_buffers.push((index + 1) as usize);
+        self.monitor_mut(monitor)
+            .empty_buffers
+            .push((index + 1) as usize);
     }
     fn buffer(&mut self, _monitor: MonitorId, index: u32) -> BufferId {
         (index + 1) as usize
@@ -587,7 +591,11 @@ impl Host for Fake {
         self.calls[call].resample_frames
     }
     fn has_plane(&mut self, call: CallId, index: u32) -> bool {
-        self.calls[call].planes.get(index as usize).copied().unwrap_or(false)
+        self.calls[call]
+            .planes
+            .get(index as usize)
+            .copied()
+            .unwrap_or(false)
     }
     fn scale_plane(&mut self, _call: CallId, _index: u32, _vol: f32) {}
     fn apply_volume(&mut self, _call: CallId, _vol: f32) {}

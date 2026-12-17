@@ -29,7 +29,9 @@ use super::coreaudio_fake::{BufferId, Fake, MonitorId, Source, SourceId};
 /// name and the call it came from.
 fn log_text(log: &Log) -> String {
     match *log {
-        Log::EnqueueBufferFailed { status } => format!("fill_buffer: AudioQueueEnqueueBuffer failed: {status}"),
+        Log::EnqueueBufferFailed { status } => {
+            format!("fill_buffer: AudioQueueEnqueueBuffer failed: {status}")
+        }
         Log::FailedToEnqueueBuffer => "fill_buffer: Failed to enqueue buffer".to_string(),
         Log::QueueCreateFailed { status } => {
             format!("audio_monitor_init: AudioStreamBasicDescription failed: {status}")
@@ -37,15 +39,22 @@ fn log_text(log: &Log) -> String {
         Log::SetCurrentDeviceFailed { status } => {
             format!("audio_monitor_init: set current device failed: {status}")
         }
-        Log::SetVolumeFailed { status } => format!("audio_monitor_init: set volume failed: {status}"),
+        Log::SetVolumeFailed { status } => {
+            format!("audio_monitor_init: set volume failed: {status}")
+        }
         Log::AllocateBufferFailed { status } => {
             format!("audio_monitor_init: allocation of buffer failed: {status}")
         }
         Log::InitMutexFailed => "audio_monitor_init: Failed to init mutex".to_string(),
         Log::CreateResamplerFailed => "audio_monitor_init: Failed to create resampler".to_string(),
         Log::StartFailed { status } => format!("audio_monitor_init: start failed: {status}"),
-        Log::HalInitialized { channels, sample_rate } => {
-            format!("coreaudio: initialized zero-copy HAL monitoring ({channels} ch @ {sample_rate:.0} Hz)")
+        Log::HalInitialized {
+            channels,
+            sample_rate,
+        } => {
+            format!(
+                "coreaudio: initialized zero-copy HAL monitoring ({channels} ch @ {sample_rate:.0} Hz)"
+            )
         }
     }
 }
@@ -90,7 +99,11 @@ struct Outcome {
 
 fn strings(count: usize, at: unsafe extern "C" fn(usize) -> *const c_char) -> Vec<String> {
     (0..count)
-        .map(|index| unsafe { CStr::from_ptr(at(index)) }.to_string_lossy().into_owned())
+        .map(|index| {
+            unsafe { CStr::from_ptr(at(index)) }
+                .to_string_lossy()
+                .into_owned()
+        })
         .collect()
 }
 
@@ -114,7 +127,8 @@ fn oracle_outcome(scenario: i32) -> Outcome {
             rings: u32::try_from(unsafe { oracle::oracle_coreaudio_out_ring_count() }).unwrap_or(0),
             io_proc: unsafe { oracle::oracle_coreaudio_out_io_proc() } != 0,
             queue: unsafe { oracle::oracle_coreaudio_out_queue() } != 0,
-            buffers: u32::try_from(unsafe { oracle::oracle_coreaudio_out_buffer_count() }).unwrap_or(0),
+            buffers: u32::try_from(unsafe { oracle::oracle_coreaudio_out_buffer_count() })
+                .unwrap_or(0),
             resampler: unsafe { oracle::oracle_coreaudio_out_resampler() } != 0,
             empty_buffers: unsafe { oracle::oracle_coreaudio_out_empty_buffers() },
             new_data: unsafe { oracle::oracle_coreaudio_out_new_data() },
@@ -145,7 +159,8 @@ fn outcome(fake: &mut Fake, monitor: Option<MonitorId>, source: SourceId) -> Out
                 use_hal: mon.use_hal,
                 hal_device_id: mon.hal_device_id,
                 hal_device_channels: mon.hal_device_channels,
-                rings: u32::try_from(mon.hal_rings.iter().filter(|&&ring| ring).count()).unwrap_or(0),
+                rings: u32::try_from(mon.hal_rings.iter().filter(|&&ring| ring).count())
+                    .unwrap_or(0),
                 io_proc: mon.io_proc,
                 queue: mon.queue,
                 buffers: u32::try_from(mon.buffers.iter().filter(|&&buf| buf).count()).unwrap_or(0),
@@ -165,7 +180,11 @@ fn outcome(fake: &mut Fake, monitor: Option<MonitorId>, source: SourceId) -> Out
     destroy(fake, monitor);
 
     Outcome {
-        trace: fake.trace.iter().map(|event| (*event).to_string()).collect(),
+        trace: fake
+            .trace
+            .iter()
+            .map(|event| (*event).to_string())
+            .collect(),
         logs: fake.logs.iter().map(log_text).collect(),
         created: monitor.is_some(),
         state,

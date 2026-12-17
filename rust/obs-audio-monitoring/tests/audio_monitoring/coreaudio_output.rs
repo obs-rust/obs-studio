@@ -7,8 +7,8 @@
 //! against the unchanged C.
 
 use obs_audio_monitoring::coreaudio_output::{
-    Log, buffer_audio, create, destroy, fill_buffer, free, init, init_final, init_hal, on_audio_pause,
-    on_audio_playback, reset,
+    Log, buffer_audio, create, destroy, fill_buffer, free, init, init_final, init_hal,
+    on_audio_pause, on_audio_playback, reset,
 };
 use obs_audio_monitoring::pulse_monitor::DO_NOT_SELF_MONITOR;
 
@@ -49,10 +49,13 @@ fn create_hal_registers_and_logs() {
     assert_eq!(fake.sources[s].pause_callbacks, 1);
     assert!(fake.trace.contains(&"io_proc_create"));
     assert!(fake.trace.contains(&"device_start"));
-    assert_eq!(fake.logs, vec![Log::HalInitialized {
-        channels: 2,
-        sample_rate: 48000.0
-    }]);
+    assert_eq!(
+        fake.logs,
+        vec![Log::HalInitialized {
+            channels: 2,
+            sample_rate: 48000.0
+        }]
+    );
 }
 
 #[test]
@@ -126,7 +129,10 @@ fn init_hal_ring_failure_cleans_up() {
     assert!(!fake.monitor(m).io_proc);
     assert_eq!(fake.monitor(m).hal_rings.iter().filter(|&&r| r).count(), 0);
     // Every ring slot is destroyed, the first one included.
-    assert_eq!(fake.trace.iter().filter(|&&t| t == "ring_destroy").count(), 8);
+    assert_eq!(
+        fake.trace.iter().filter(|&&t| t == "ring_destroy").count(),
+        8
+    );
     assert_eq!(fake.monitor(m).hal_device_id, 0);
     assert!(!fake.monitor(m).resampler);
 }
@@ -155,7 +161,10 @@ fn init_hal_io_proc_failure_destroys_resampler_and_rings() {
     assert!(!fake.monitor(m).use_hal);
     assert!(!fake.monitor(m).resampler);
     assert!(fake.trace.contains(&"resampler_destroy"));
-    assert_eq!(fake.trace.iter().filter(|&&t| t == "ring_destroy").count(), 8);
+    assert_eq!(
+        fake.trace.iter().filter(|&&t| t == "ring_destroy").count(),
+        8
+    );
     assert!(!fake.trace.contains(&"device_start"));
 }
 
@@ -288,7 +297,13 @@ fn playback_queue_pushes_and_starts_when_wait_over() {
     assert_eq!(fake.monitor(m).wait_size, 0);
     assert!(fake.monitor(m).empty_buffers.is_empty());
     assert_eq!(fake.monitor(m).new_data.len(), 40000 - 3 * 11520);
-    assert_eq!(fake.trace.iter().filter(|&&t| t == "buffer_enqueue").count(), 3);
+    assert_eq!(
+        fake.trace
+            .iter()
+            .filter(|&&t| t == "buffer_enqueue")
+            .count(),
+        3
+    );
     assert!(fake.trace.contains(&"queue_start"));
 }
 
@@ -327,7 +342,10 @@ fn buffer_audio_refills_then_pauses_when_all_buffers_back() {
     // Three buffers back and nothing left to fill: pause and wait again.
     assert!(fake.monitor(m).paused);
     assert_eq!(fake.monitor(m).wait_size, 34560);
-    assert_eq!(fake.trace.iter().filter(|&&t| t == "queue_pause").count(), 1);
+    assert_eq!(
+        fake.trace.iter().filter(|&&t| t == "queue_pause").count(),
+        1
+    );
 }
 
 #[test]
@@ -342,7 +360,10 @@ fn free_hal_stops_device_and_destroys_rings() {
     free(&mut fake, m);
     assert!(fake.trace.contains(&"device_stop"));
     assert!(fake.trace.contains(&"io_proc_destroy"));
-    assert_eq!(fake.trace.iter().filter(|&&t| t == "ring_destroy").count(), 8);
+    assert_eq!(
+        fake.trace.iter().filter(|&&t| t == "ring_destroy").count(),
+        8
+    );
     assert!(!fake.monitor(m).use_hal);
     assert!(!fake.monitor(m).active);
     // The HAL teardown returns before the queue half's resampler and deques.
@@ -363,7 +384,10 @@ fn free_queue_stops_disposes_and_frees() {
     fake.monitor_mut(m).new_data = vec![1, 2, 3];
     free(&mut fake, m);
     assert!(fake.trace.contains(&"queue_stop"));
-    assert_eq!(fake.trace.iter().filter(|&&t| t == "buffer_free").count(), 2);
+    assert_eq!(
+        fake.trace.iter().filter(|&&t| t == "buffer_free").count(),
+        2
+    );
     assert!(fake.trace.contains(&"queue_dispose"));
     assert!(fake.trace.contains(&"resampler_destroy"));
     assert!(fake.monitor(m).new_data.is_empty());

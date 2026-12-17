@@ -66,6 +66,10 @@
     clippy::unreachable
 )]
 
+use crate::coreaudio_pacing::{self, usize_from};
+use crate::pulse_monitor::DO_NOT_SELF_MONITOR;
+use obs_media_io::audio_io::{audio_channels, speaker_layout_from_c};
+
 /// `MAX_AUDIO_CHANNELS` (`media-io/audio-io.h`): the ring slots and the
 /// channel clamp of every HAL loop.
 pub const MAX_AUDIO_CHANNELS: u32 = 8;
@@ -291,7 +295,8 @@ pub trait Host {
     /// Whether the CFString came back NULL.
     fn cfstring_is_null(&mut self, cf_uid: Self::CfString) -> bool;
     /// `AudioObjectGetPropertyData` for `kAudioHardwarePropertyTranslateUIDToDevice`.
-    fn translate_uid_to_device(&mut self, cf_uid: Self::CfString, device: &mut Self::Device) -> i32;
+    fn translate_uid_to_device(&mut self, cf_uid: Self::CfString, device: &mut Self::Device)
+    -> i32;
     /// `CFRelease(cf_uid)`.
     fn cf_release(&mut self, cf_uid: Self::CfString);
 
@@ -306,7 +311,12 @@ pub trait Host {
     /// `obs_monitoring_mix_ring_clear(hal_rings[index])`.
     fn clear_ring(&mut self, monitor: Self::Monitor, index: u32);
     /// `audio_resampler_create(&to, &from)` into `monitor->resampler`.
-    fn create_resampler(&mut self, monitor: Self::Monitor, to: ResampleFormat, from: ResampleFormat);
+    fn create_resampler(
+        &mut self,
+        monitor: Self::Monitor,
+        to: ResampleFormat,
+        from: ResampleFormat,
+    );
     /// `monitor->resampler != NULL`.
     fn has_resampler(&mut self, monitor: Self::Monitor) -> bool;
     /// `audio_resampler_destroy()` and the monitor's resampler cleared.
@@ -381,88 +391,491 @@ pub trait Host {
     fn unregister_monitor(&mut self, monitor: Self::Monitor);
 }
 
+/// `sizeof(float)`.
+const FLOAT_BYTES: u32 = 4;
+
+/// The C's `channels > MAX_AUDIO_CHANNELS ? MAX_AUDIO_CHANNELS : channels`,
+/// the clamp every HAL loop uses.
+fn channels_clamped(channels: u32) -> u32 {
+    if channels > MAX_AUDIO_CHANNELS {
+        MAX_AUDIO_CHANNELS
+    } else {
+        channels
+    }
+}
+
+/// `sizeof(float) * (size_t)channels * (size_t)frames` of
+/// `on_audio_playback()`, in `size_t` with the C's wrapping.
+fn playback_bytes(channels: u32, frames: u32) -> usize {
+    usize_from(FLOAT_BYTES)
+        .wrapping_mul(usize_from(channels))
+        .wrapping_mul(usize_from(frames))
+}
+
+/// The C's `(uint32_t)hal_desc.sample_rate`, which `init_hal()` has just
+/// checked to be positive.
+#[allow(clippy::as_conversions)] // the C's float-to-uint32 cast
+fn rate_from_f64(rate: f64) -> u32 {
+    rate as u32
+}
+
+/// The C's `fail:` label of `audio_monitor_init_hal()`: active off, the
+/// resampler gone if it was created, every ring slot destroyed and the
+/// device cleared.
+fn init_hal_fail<H: Host>(host: &mut H, monitor: H::Monitor) -> bool {
+    host.set_active(monitor, false);
+    if host.has_resampler(monitor) {
+        host.destroy_resampler(monitor);
+    }
+    for i in 0..MAX_AUDIO_CHANNELS {
+        host.destroy_ring(monitor, i);
+    }
+    host.clear_hal_device(monitor);
+    false
+}
+
 /// `resolve_hal_output_device()`: the device for `uid`, or `None` (the C's
 /// `false` with `*out_id` left at `kAudioObjectUnknown`).
 pub fn resolve_hal_output_device<H: Host>(host: &mut H, out: &mut H::Device) -> bool {
-    let _ = (host, out);
-    todo!()
+    let uid = host.device_id();
+    *out = host.unknown_device();
+    if !host.has_device_id() {
+        return false;
+    }
+
+    if host.device_id_is_default(uid) {
+        let mut device = host.unknown_device();
+        let stat = host.default_output_device(&mut device);
+        *out = device;
+        return stat == NO_ERR && !host.device_is_unknown(*out);
+    }
+
+    let cf_uid = host.cfstring_from_uid(uid);
+    if host.cfstring_is_null(cf_uid) {
+        return false;
+    }
+
+    let mut device = host.unknown_device();
+    let stat = host.translate_uid_to_device(cf_uid, &mut device);
+    *out = device;
+    host.cf_release(cf_uid);
+    stat == NO_ERR && !host.device_is_unknown(*out)
 }
 
 /// `audio_monitor_init_hal()`: the HAL device, rings, resampler and IOProc,
 /// or the C's `fail:` cleanup and `false`.
 pub fn init_hal<H: Host>(host: &mut H, monitor: H::Monitor, info: OutputInfo) -> bool {
-    let _ = (host, monitor, info);
-    todo!()
+    let mut dev_id = host.unknown_device();
+    if !resolve_hal_output_device(host, &mut dev_id) {
+        return false;
+    }
+
+    // The adapter fills this by value in the C; the core passes it as an out
+    // parameter, so it starts zeroed.
+    let mut hal_desc = StreamFormat {
+        format_id: 0,
+        format_flags: 0,
+        bits_per_channel: 0,
+        sample_rate: 0.0,
+        channels: 0,
+    };
+    let stat = host.stream_format(dev_id, &mut hal_desc);
+    if stat != NO_ERR {
+        return false;
+    }
+
+    if hal_desc.format_id != FORMAT_LINEAR_PCM
+        || hal_desc.format_flags & FORMAT_FLAG_IS_FLOAT == 0
+        || hal_desc.bits_per_channel != 32
+        || hal_desc.sample_rate <= 0.0
+    {
+        return false;
+    }
+
+    let ch = channels_clamped(host.channels(monitor));
+    for i in 0..ch {
+        if !host.create_ring(monitor, i) {
+            return init_hal_fail(host, monitor);
+        }
+    }
+
+    let from = ResampleFormat {
+        sample_rate: info.sample_rate,
+        speakers: info.speakers,
+        planar: true,
+    };
+    let to = ResampleFormat {
+        sample_rate: rate_from_f64(hal_desc.sample_rate),
+        speakers: info.speakers,
+        planar: true,
+    };
+    host.create_resampler(monitor, to, from);
+    if !host.has_resampler(monitor) {
+        return init_hal_fail(host, monitor);
+    }
+
+    host.set_hal_device(monitor, dev_id, hal_desc.channels);
+    host.set_active(monitor, true);
+
+    let stat = host.create_io_proc(monitor, dev_id);
+    if stat != NO_ERR {
+        return init_hal_fail(host, monitor);
+    }
+
+    let stat = host.start_device(monitor);
+    if stat != NO_ERR {
+        host.destroy_io_proc(monitor);
+        return init_hal_fail(host, monitor);
+    }
+
+    host.set_hal(monitor, true);
+    host.log(
+        monitor,
+        Log::HalInitialized {
+            channels: ch,
+            sample_rate: hal_desc.sample_rate,
+        },
+    );
+    true
 }
 
 /// `fill_buffer()`: one buffer filled from `new_data` and enqueued; `false`
 /// when a whole buffer is not queued or when a failed enqueue was recovered
 /// (the C keeps filling, the pacing's recovery ends the loop).
 pub fn fill_buffer<H: Host>(host: &mut H, monitor: H::Monitor) -> bool {
-    let _ = (host, monitor);
-    todo!()
+    if !coreaudio_pacing::can_fill(host.new_data_size(monitor), host.buffer_size(monitor)) {
+        return false;
+    }
+
+    let buf = host.pop_empty_buffer(monitor);
+    host.fill_buffer_data(monitor, buf);
+
+    let stat = host.enqueue_buffer(monitor, buf);
+    if stat != NO_ERR {
+        host.log(monitor, Log::EnqueueBufferFailed { status: stat });
+        host.log(monitor, Log::FailedToEnqueueBuffer);
+        host.stop_queue(monitor, false);
+
+        if coreaudio_pacing::recover_failed_enqueue() {
+            host.push_buffer(monitor, buf);
+            host.set_paused(monitor, true);
+            let buffer_size = host.buffer_size(monitor);
+            host.set_wait_size(monitor, coreaudio_pacing::wait_size(buffer_size));
+            return false;
+        }
+    }
+    true
 }
 
 /// `on_audio_pause()`: clear every HAL ring under `use_hal`, else free
 /// `new_data` under the lock.
 pub fn on_audio_pause<H: Host>(host: &mut H, monitor: H::Monitor) {
-    let _ = (host, monitor);
-    todo!()
+    if host.use_hal(monitor) {
+        let ch = channels_clamped(host.channels(monitor));
+        for i in 0..ch {
+            host.clear_ring(monitor, i);
+        }
+        return;
+    }
+    host.lock(monitor);
+    host.free_new_data(monitor);
+    host.unlock(monitor);
 }
 
 /// `on_audio_playback()`: one packet through the resampler to the rings
 /// (HAL) or the queue (legacy), volume applied where the C applies it.
-pub fn on_audio_playback<H: Host>(host: &mut H, monitor: H::Monitor, source: H::Source, audio: H::AudioData) {
-    let _ = (host, monitor, source, audio);
-    todo!()
+pub fn on_audio_playback<H: Host>(
+    host: &mut H,
+    monitor: H::Monitor,
+    source: H::Source,
+    audio: H::AudioData,
+) {
+    let vol = host.user_volume(source);
+
+    if !host.active(monitor) {
+        return;
+    }
+
+    if host.activate_refs(source) == 0 {
+        return;
+    }
+
+    let Some(call) = host.call_create(monitor) else {
+        return;
+    };
+
+    let ok = host.resample(call, audio);
+    if !ok || host.resample_frames(call) == 0 {
+        host.call_destroy(call);
+        return;
+    }
+
+    if host.use_hal(monitor) {
+        let ch = channels_clamped(host.channels(monitor));
+        let apply_vol = coreaudio_pacing::needs_volume(vol);
+        for c in 0..ch {
+            if !host.has_plane(call, c) {
+                continue;
+            }
+            if apply_vol {
+                host.scale_plane(call, c, vol);
+            }
+            host.ring_write(monitor, c, call);
+        }
+        host.call_destroy(call);
+        return;
+    }
+
+    let channels = host.channels(monitor);
+    let frames = host.resample_frames(call);
+    let bytes = playback_bytes(channels, frames);
+
+    // apply volume
+    if coreaudio_pacing::needs_volume(vol) {
+        host.apply_volume(call, vol);
+    }
+
+    host.lock(monitor);
+    host.push_new_data(monitor, call, bytes);
+
+    if coreaudio_pacing::wait_over(host.new_data_size(monitor), host.wait_size(monitor)) {
+        host.set_wait_size(monitor, 0);
+
+        while host.empty_buffers_size(monitor) > 0 {
+            if !fill_buffer(host, monitor) {
+                break;
+            }
+        }
+
+        if host.paused(monitor) {
+            host.start_queue_unchecked(monitor);
+            host.set_paused(monitor, false);
+        }
+    }
+
+    host.unlock(monitor);
+    host.call_destroy(call);
 }
 
 /// `coreaudio_buffer_audio()`: a returned buffer refilled, and the queue
 /// paused once every buffer is back.
 pub fn buffer_audio<H: Host>(host: &mut H, monitor: H::Monitor, buf: H::Buffer) {
-    let _ = (host, monitor, buf);
-    todo!()
+    host.lock(monitor);
+    host.push_empty_buffer(monitor, buf);
+    while host.empty_buffers_size(monitor) > 0 {
+        if !fill_buffer(host, monitor) {
+            break;
+        }
+    }
+    if coreaudio_pacing::all_back(host.empty_buffers_size(monitor), host.pointer_size()) {
+        host.set_paused(monitor, true);
+        let buffer_size = host.buffer_size(monitor);
+        host.set_wait_size(monitor, coreaudio_pacing::wait_size(buffer_size));
+        host.pause_queue(monitor);
+    }
+    host.unlock(monitor);
 }
 
 /// `audio_monitor_init()`: the source, the sizes, the self-monitor rule,
 /// the HAL attempt and the AudioQueue build.
 pub fn init<H: Host>(host: &mut H, monitor: H::Monitor, source: H::Source) -> bool {
-    let _ = (host, monitor, source);
-    todo!()
+    let info = host.output_info();
+    let channels = speaker_layout_from_c(info.speakers).map_or(0, audio_channels);
+
+    let desc = QueueFormat {
+        sample_rate: f64::from(info.sample_rate),
+        format_id: FORMAT_LINEAR_PCM,
+        format_flags: FORMAT_FLAG_IS_FLOAT | FORMAT_FLAG_IS_PACKED,
+        bytes_per_packet: FLOAT_BYTES.wrapping_mul(channels),
+        frames_per_packet: 1,
+        bytes_per_frame: FLOAT_BYTES.wrapping_mul(channels),
+        channels_per_frame: channels,
+        bits_per_channel: FLOAT_BYTES.wrapping_mul(8),
+    };
+
+    host.set_source(monitor, source);
+
+    host.set_channels(monitor, channels);
+    let buffer_size = coreaudio_pacing::buffer_size(channels, info.sample_rate);
+    host.set_buffer_size(monitor, buffer_size);
+    host.set_wait_size(monitor, coreaudio_pacing::wait_size(buffer_size));
+
+    host.init_mutex_value(monitor);
+
+    let uid = host.device_id();
+    if !host.has_device_id() {
+        return false;
+    }
+
+    if host.output_flags(source) & DO_NOT_SELF_MONITOR != 0
+        && host.self_monitor_matches(source, uid)
+    {
+        host.set_ignore(monitor);
+        return true;
+    }
+
+    if init_hal(host, monitor, info) {
+        return true;
+    }
+
+    let stat = host.create_queue(monitor, desc);
+    if stat != NO_ERR {
+        host.log(monitor, Log::QueueCreateFailed { status: stat });
+        return false;
+    }
+
+    if !host.device_id_is_default(uid) {
+        let cf_uid = host.cfstring_from_uid(uid);
+
+        let stat = host.set_queue_device(monitor, cf_uid);
+        host.cf_release(cf_uid);
+
+        if stat != NO_ERR {
+            host.log(monitor, Log::SetCurrentDeviceFailed { status: stat });
+            return false;
+        }
+    }
+
+    let stat = host.set_queue_volume(monitor);
+    if stat != NO_ERR {
+        host.log(monitor, Log::SetVolumeFailed { status: stat });
+        return false;
+    }
+
+    // The C's `for (size_t i = 0; i < 3; i++)`: the queue's buffers.
+    for i in 0..3u32 {
+        let stat = host.allocate_buffer(monitor, i);
+        if stat != NO_ERR {
+            host.log(monitor, Log::AllocateBufferFailed { status: stat });
+            return false;
+        }
+
+        host.push_allocated_buffer(monitor, i);
+    }
+
+    if !host.init_mutex(monitor) {
+        host.log(monitor, Log::InitMutexFailed);
+        return false;
+    }
+
+    let from = ResampleFormat {
+        sample_rate: info.sample_rate,
+        speakers: info.speakers,
+        planar: true,
+    };
+    let to = ResampleFormat {
+        sample_rate: info.sample_rate,
+        speakers: info.speakers,
+        planar: false,
+    };
+
+    host.create_resampler(monitor, to, from);
+    if !host.has_resampler(monitor) {
+        host.log(monitor, Log::CreateResamplerFailed);
+        return false;
+    }
+
+    let stat = host.start_queue(monitor);
+    if stat != NO_ERR {
+        host.log(monitor, Log::StartFailed { status: stat });
+        return false;
+    }
+
+    host.set_active(monitor, true);
+    true
 }
 
 /// `audio_monitor_init_final()`: the callbacks, unless the monitor ignores
 /// itself.
 pub fn init_final<H: Host>(host: &mut H, monitor: H::Monitor) {
-    let _ = (host, monitor);
-    todo!()
+    if host.ignored(monitor) {
+        return;
+    }
+
+    host.add_callbacks(monitor);
 }
 
 /// `audio_monitor_free()`: callbacks off, HAL or queue torn down, resampler,
 /// deques and mutex freed.
 pub fn free<H: Host>(host: &mut H, monitor: H::Monitor) {
-    let _ = (host, monitor);
-    todo!()
+    if host.has_source(monitor) {
+        host.remove_callbacks(monitor);
+    }
+
+    if host.use_hal(monitor) {
+        host.set_active(monitor, false);
+        if host.has_io_proc(monitor) {
+            host.stop_device(monitor);
+            host.destroy_io_proc(monitor);
+        }
+        for i in 0..MAX_AUDIO_CHANNELS {
+            host.destroy_ring(monitor, i);
+        }
+        host.destroy_resampler(monitor);
+        host.set_hal(monitor, false);
+        return;
+    }
+
+    if host.active(monitor) {
+        host.stop_queue(monitor, true);
+    }
+
+    // The C's `for (size_t i = 0; i < 3; i++)`: the queue's buffers.
+    for i in 0..3u32 {
+        if host.has_buffer(monitor, i) {
+            let buf = host.buffer(monitor, i);
+            host.free_buffer(monitor, buf);
+        }
+    }
+
+    if host.has_queue(monitor) {
+        host.dispose_queue(monitor);
+    }
+
+    host.destroy_resampler(monitor);
+    host.free_deques(monitor);
+    host.destroy_mutex(monitor);
 }
 
 /// `audio_monitor_create()`: a monitor for `source`, or `None` (the C's
 /// NULL) after freeing what the init built.
 #[must_use]
 pub fn create<H: Host>(host: &mut H, source: H::Source) -> Option<H::Monitor> {
-    let _ = (host, source);
-    todo!()
+    let monitor = host.new_monitor();
+
+    if !init(host, monitor, source) {
+        free(host, monitor);
+        host.release_monitor(monitor);
+        return None;
+    }
+
+    host.register_monitor(monitor);
+
+    init_final(host, monitor);
+    Some(monitor)
 }
 
 /// `audio_monitor_reset()`: free, zero, re-init in place, callbacks again on
 /// success.
 pub fn reset<H: Host>(host: &mut H, monitor: H::Monitor) {
-    let _ = (host, monitor);
-    todo!()
+    let source = host.source(monitor);
+    free(host, monitor);
+    host.zero_monitor(monitor);
+
+    let ok = init(host, monitor, source);
+    if ok {
+        init_final(host, monitor);
+    }
 }
 
 /// `audio_monitor_destroy()`: `None` is NULL and does nothing; otherwise
 /// free, unregister and release the shell.
 pub fn destroy<H: Host>(host: &mut H, monitor: Option<H::Monitor>) {
-    let _ = (host, monitor);
-    todo!()
+    if let Some(monitor) = monitor {
+        free(host, monitor);
+
+        host.unregister_monitor(monitor);
+
+        host.release_monitor(monitor);
+    }
 }
