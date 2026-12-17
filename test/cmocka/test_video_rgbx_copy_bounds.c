@@ -54,6 +54,8 @@ struct probe {
 	/* the frames filled so far, by their plane 0 pointer */
 	uint8_t *filled[MAX_BUFFERS];
 	size_t num_filled;
+	/* plane 0 of the delivery before */
+	uint8_t *last;
 	long checked;
 	long changed;
 	bool too_many;
@@ -95,6 +97,14 @@ static void probe_frame(void *param, struct video_data *frame)
 	uint8_t *data = frame->data[0];
 	if (os_event_try(p->done) == 0)
 		return;
+
+	/* When the video thread is late, video_output_lock_frame() adds the
+	 * frames it missed to the last cached frame's count, and the video
+	 * output sends that same buffer again with no new copy (#7028). Such
+	 * a repeat still holds this probe's marker: it is not a checked frame. */
+	if (data == p->last)
+		return;
+	p->last = data;
 
 	if (seen(p, data)) {
 		bool kept = true;
