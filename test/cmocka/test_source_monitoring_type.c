@@ -57,6 +57,8 @@
 
 static bool obs_up;
 static int source_count;
+/* how late the capture delivers each packet, in ms (a capture with latency) */
+static volatile long capture_lag_ms;
 
 /* ------------------------------------------------------------------------ */
 /* the capture */
@@ -80,7 +82,7 @@ static void *capture_thread(void *param)
 	uint64_t t0 = os_gettime_ns();
 	for (uint64_t n = 0; !os_atomic_load_bool(&c->stop); n++) {
 		uint64_t ts = t0 + n * PACKET_NS;
-		os_sleepto_ns(ts + PACKET_NS);
+		os_sleepto_ns(ts + PACKET_NS + (uint64_t)os_atomic_load_long(&capture_lag_ms) * MSEC);
 
 		struct obs_source_audio audio = {
 			.data = {(const uint8_t *)left, (const uint8_t *)right},
@@ -288,6 +290,7 @@ static int case_teardown(void **state)
 	obs_source_remove(live);
 	obs_source_release(live);
 	live = NULL;
+	os_atomic_set_long(&capture_lag_ms, 0);
 	return 0;
 }
 
@@ -465,6 +468,31 @@ static void leaving_monitor_only_undoes_its_mute(void **state)
 		fail();
 }
 
+/* #7021: the same with a capture whose packets arrive 300 ms late, so libobs
+ * buffers that much audio. Audio stamped before Monitor Only's mute is still
+ * waiting to be mixed when the source is back on the program, and it plays
+ * unmuted, as it should: the case must not count it against Monitor Only.
+ * TSan made libobs buffer like this in the nightly. Runs last, since audio
+ * buffering never shrinks. */
+static void leaving_monitor_only_with_a_late_capture(void **state)
+{
+	UNUSED_PARAMETER(state);
+	if (!obs_up)
+		skip();
+	os_atomic_set_long(&capture_lag_ms, 300);
+	bool ok = true;
+	ok &= expect("late capture, None", &NONE_UNMUTED);
+	set_type(OBS_MONITORING_TYPE_MONITOR_ONLY);
+	ok &= expect("late capture, Monitor Only", &MONITOR_ONLY);
+	set_type(OBS_MONITORING_TYPE_NONE);
+	ok &= expect("late capture, Monitor Only, then None", &NONE_UNMUTED);
+	set_type(OBS_MONITORING_TYPE_MONITOR_ONLY);
+	set_type(OBS_MONITORING_TYPE_MONITOR_ONLY);
+	ok &= expect("late capture, Monitor Only twice", &MONITOR_ONLY);
+	if (!ok)
+		fail();
+}
+
 /* None keeps a mute set by anything but Monitor Only: one from before
  * Monitor Only, and one set again after Monitor Only's was undone by hand */
 static void none_keeps_other_mutes(void **state)
@@ -528,6 +556,7 @@ int main(void)
 		cmocka_unit_test_setup_teardown(leaving_monitor_only_undoes_its_mute, case_setup, case_teardown),
 		cmocka_unit_test_setup_teardown(none_keeps_other_mutes, case_setup, case_teardown),
 		cmocka_unit_test_setup_teardown(getter_reports_monitoring_and_mute, case_setup, case_teardown),
+		cmocka_unit_test_setup_teardown(leaving_monitor_only_with_a_late_capture, case_setup, case_teardown),
 	};
 
 	return cmocka_run_group_tests(tests, group_setup, group_teardown);
