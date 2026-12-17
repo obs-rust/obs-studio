@@ -44,7 +44,7 @@ struct Live(*mut c_void);
 impl Output for Live {
     fn begin_stop(&mut self) -> bool {
         // SAFETY: the output is the caller's live one; the adapter exchanges
-        // its stop_running atomic.
+        // its stop_state atomic.
         unsafe { obs_output_actual_stop_entry_begin_stop(self.0) }
     }
     fn defer_forced_stop(&mut self) -> bool {

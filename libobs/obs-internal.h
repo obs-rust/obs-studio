@@ -2301,6 +2301,10 @@ struct obs_output_profiler_counters {
 	volatile long max_ns;
 };
 
+/* The bits of obs_output::stop_state. */
+#define OBS_OUTPUT_STOP_RUNNING 1L
+#define OBS_OUTPUT_STOP_FORCED_PENDING 2L
+
 struct obs_output {
 	struct obs_context_data context;
 	struct obs_output_info info;
@@ -2349,11 +2353,13 @@ struct obs_output {
 	/* start() was called and data capture has not begun yet (a network
 	 * output that is still connecting, for example) */
 	volatile bool starting;
-	/* obs_output_actual_stop() runs on one thread at a time (#6491): a
-	 * stop is running, and a forced stop came in while it ran (the running
-	 * stop runs it next) */
-	volatile bool stop_running;
-	volatile bool stop_forced_pending;
+	/* obs_output_actual_stop() runs on one thread at a time (#6491):
+	 * OBS_OUTPUT_STOP_RUNNING while a stop runs, and with it
+	 * OBS_OUTPUT_STOP_FORCED_PENDING when a forced stop came in meanwhile
+	 * (the running stop runs it next). One word, so that the exchange that
+	 * clears it is a stop's last access to the output: obs_output_destroy()
+	 * frees the output as soon as it reads 0 (#7032). */
+	volatile long stop_state;
 	volatile bool paused;
 	video_t *video;
 	audio_t *audio;

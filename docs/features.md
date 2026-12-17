@@ -2324,6 +2324,11 @@ area.
   forced stop could be lost and the delayed output kept running. *All*,
   pending merge. Issue
   [#6682](https://github.com/obs-rust/obs-studio/issues/6682).
+- Removing an output while a stop of it ends on another thread no longer
+  frees the output just before that stop reads it one last time. Before,
+  the stop let removal go ahead and then still checked whether a forced
+  stop was waiting, which could crash OBS. *All*, pending merge. Issue
+  [#7032](https://github.com/obs-rust/obs-studio/issues/7032).
 - A plugin or script that asks about an encoder type with no ID (NULL),
   for its name, codec, type, caps, defaults or properties, or that
   registers an encoder type with no ID, no longer crashes OBS once any

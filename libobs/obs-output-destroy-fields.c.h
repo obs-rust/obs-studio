@@ -81,7 +81,7 @@ void obs_output_destroy_entry_actual_stop(obs_output_t *output, bool force, uint
 
 void obs_output_destroy_entry_wait_stop_done(obs_output_t *output)
 {
-	while (os_atomic_load_bool(&output->stop_running))
+	while (os_atomic_load_long(&output->stop_state))
 		os_sleep_ms(1);
 }
 

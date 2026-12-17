@@ -47,8 +47,9 @@ pub trait Output {
     fn reconnecting(&mut self) -> bool;
     /// `obs_output_actual_stop(output, force, ts)`.
     fn actual_stop(&mut self, force: bool, ts: u64);
-    /// Waits until the output's `stop_running` is clear: no stop of it
-    /// runs on any thread (#6678).
+    /// Waits until the output's `stop_state` is clear: no stop of it
+    /// runs on any thread (#6678), and none touches the output again
+    /// (#7032).
     fn wait_stop_done(&mut self);
     /// `os_event_wait(output->stopping_event)`.
     fn wait_stopping(&mut self);

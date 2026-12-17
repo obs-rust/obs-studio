@@ -11,7 +11,7 @@
  * stand-in shared by both sides: the list removal, obs_output_actual_stop()
  * (with its force flag and timestamp), the sleep of the wait for a stop
  * still running elsewhere (#6678; it ends that stop: the script's
- * stop_running clears), the event wait, the end-capture
+ * stop_state clears), the event wait, the end-capture
  * join, the plugin's destroy (with where the service points and the list
  * state at that moment), free_packets(), each encoder's output removal and
  * release (with the slot), each caption track's destroy, and every free
@@ -178,8 +178,8 @@ static void od_actual_stop(obs_output_t *output, bool force, uint64_t ts)
 /* One sleep while a stop of the output runs elsewhere: that stop ends. */
 static void od_sleep_ms(uint32_t ms)
 {
-	record(OP_SLEEP, ms, os_atomic_load_bool(&current_run->output->stop_running));
-	os_atomic_set_bool(&current_run->output->stop_running, false);
+	record(OP_SLEEP, ms, os_atomic_load_long(&current_run->output->stop_state) != 0);
+	os_atomic_set_long(&current_run->output->stop_state, 0);
 }
 
 static void od_event_wait(os_event_t *event)
@@ -359,7 +359,7 @@ static void mutant_destroy(obs_output_t *output)
 	bool stop_done_wait = !m->no_stop_done_wait && !m->stop_done_wait_after_wait &&
 			      (!m->stop_done_wait_only_after_stop || should_stop);
 	if (stop_done_wait)
-		while (os_atomic_load_bool(&output->stop_running))
+		while (os_atomic_load_long(&output->stop_state))
 			os_sleep_ms(1);
 
 	if (m->join_before_wait) {
@@ -369,7 +369,7 @@ static void mutant_destroy(obs_output_t *output)
 		if (!m->no_wait)
 			os_event_wait(output->stopping_event);
 		if (m->stop_done_wait_after_wait)
-			while (os_atomic_load_bool(&output->stop_running))
+			while (os_atomic_load_long(&output->stop_state))
 				os_sleep_ms(1);
 		if (!m->no_join)
 			join_end_data_capture_thread(output);
@@ -513,7 +513,7 @@ static void run(struct od_log *log, destroy_fn fn, const struct od_script *s)
 	output->valid = s->valid != 0;
 	os_atomic_set_bool(&output->active, s->active != 0);
 	os_atomic_set_bool(&output->reconnecting, s->reconnecting != 0);
-	os_atomic_set_bool(&output->stop_running, s->stop_running != 0);
+	os_atomic_set_long(&output->stop_state, s->stop_running ? OBS_OUTPUT_STOP_RUNNING : 0);
 	output->stopping_event = (os_event_t *)&od_stopping_event;
 	output->reconnect_stop_event = (os_event_t *)&od_reconnect_event;
 	output->info.destroy = od_plugin_destroy;

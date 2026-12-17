@@ -48,31 +48,30 @@ bool obs_output_actual_stop_entry_has_caption_track(const obs_output_t *output, 
 void obs_output_actual_stop_entry_free_captions(obs_output_t *output, size_t idx);
 void obs_output_actual_stop_entry_clear_keyframe_tracking(obs_output_t *output);
 
-/* One stop at a time (#6491): the "stop running" flag and the forced stop
- * that came in meanwhile, the atomics of the original's guard. */
+/* One stop at a time (#6491): the output's stop_state, the atomics of the
+ * original's guard. */
 bool obs_output_actual_stop_entry_begin_stop(obs_output_t *output)
 {
-	return !os_atomic_exchange_bool(&output->stop_running, true);
+	return os_atomic_compare_swap_long(&output->stop_state, 0, OBS_OUTPUT_STOP_RUNNING);
 }
 
 bool obs_output_actual_stop_entry_defer_forced_stop(obs_output_t *output)
 {
-	os_atomic_set_bool(&output->stop_forced_pending, true);
-	/* The running stop ended before it saw the mark: run it here. */
-	return !os_atomic_exchange_bool(&output->stop_running, true);
+	/* Marked for the running stop; when that stop ended before the mark,
+	 * the mark takes the state, and the pending stop runs here. */
+	return os_atomic_exchange_long(&output->stop_state, OBS_OUTPUT_STOP_RUNNING | OBS_OUTPUT_STOP_FORCED_PENDING) ==
+	       0;
 }
 
+/* When this returns false, the exchange that cleared the state was the
+ * stop's last access to the output (#7032). */
 bool obs_output_actual_stop_entry_end_stop(obs_output_t *output)
 {
+	long state = os_atomic_load_long(&output->stop_state);
 	for (;;) {
-		if (os_atomic_exchange_bool(&output->stop_forced_pending, false))
-			return true;
-		os_atomic_set_bool(&output->stop_running, false);
-		if (!os_atomic_load_bool(&output->stop_forced_pending))
-			return false;
-		/* Taken by a later stop: it runs the pending one. */
-		if (os_atomic_exchange_bool(&output->stop_running, true))
-			return false;
+		long next = (state & OBS_OUTPUT_STOP_FORCED_PENDING) ? OBS_OUTPUT_STOP_RUNNING : 0;
+		if (os_atomic_compare_exchange_long(&output->stop_state, &state, next))
+			return next != 0;
 	}
 }
 
