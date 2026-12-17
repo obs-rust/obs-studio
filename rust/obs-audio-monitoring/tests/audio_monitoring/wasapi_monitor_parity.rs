@@ -77,7 +77,7 @@ impl State {
 }
 
 /// The trace the oracle recorded, as owned strings.
-fn c_trace() -> Vec<String> {
+pub(crate) fn c_trace() -> Vec<String> {
     let len = unsafe { oracle::oracle_wasapi_trace_len() };
     (0..len)
         .map(|index| {

@@ -1,8 +1,9 @@
-//! The fake host the `wasapi_monitor` Tier 1 and Tier 3 tests drive: every
-//! method of [`Host`] is a field or a recording double, so a test can see the
-//! order the core asks for the C's steps in ([`Fake::trace`]), the logs it
-//! emits ([`Fake::logs`]) and the state it leaves in the monitor
-//! ([`Fake::monitors`]).
+//! The fake host the `wasapi_monitor` and `wasapi_playback` Tier 1 and Tier 3
+//! tests drive: every method of either [`Host`] is a field or a recording
+//! double, so a test can see the order the core asks for the C's steps in
+//! ([`Fake::trace`]), the logs it emits ([`Fake::logs`]) and the state it
+//! leaves in the monitor ([`Fake::monitors`]) and the call's locals
+//! ([`Fake::playbacks`]).
 //!
 //! A monitor is an entry in [`Fake::monitors`] and a source one in
 //! [`Fake::sources`]: the C's pointers, without the pointers.
@@ -13,15 +14,42 @@
 //! C cannot record a field write, a lock, an allocation or an inline deque
 //! call, so neither side records those — they are compared as state.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 
+use obs_audio_monitoring::monitor_delay;
 use obs_audio_monitoring::speaker_layout::speaker_layout;
-use obs_audio_monitoring::wasapi_monitor::{Host, Log, MixFormat, OutputInfo, ResampleFormat};
+use obs_audio_monitoring::wasapi_monitor::{
+    self, Host, Log, MixFormat, OutputInfo, ResampleFormat,
+};
+use obs_audio_monitoring::wasapi_playback::{self, Audio};
+use obs_util::util_uint64::mul_div64;
+
+/// One packet of the delay queue, in the three `deque_push_back()` calls the
+/// C makes for it: the timestamp, the frame count and the resampled floats.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Packet {
+    /// The packet's timestamp, the first `sizeof(uint64_t)` of the queue.
+    pub ts: u64,
+    /// Its frame count.
+    pub frames: u32,
+    /// Its `frames * channels` floats.
+    pub samples: Vec<f32>,
+}
+
+impl Packet {
+    /// The bytes it takes in the deque: the C's `delay_buffer.size`.
+    #[must_use]
+    pub fn size(&self) -> usize {
+        size_of::<u64>() + size_of::<u32>() + self.samples.len() * size_of::<f32>()
+    }
+}
 
 /// An entry in [`Fake::monitors`]: a `struct audio_monitor *`.
 pub type MonitorId = usize;
 /// An entry in [`Fake::sources`]: an `obs_source_t *`.
 pub type SourceId = usize;
+/// An entry in [`Fake::playbacks`]: a `struct wasapi_playback *`.
+pub type PlaybackId = usize;
 
 /// `obs_source_t`, whose fields the monitor reads.
 #[derive(Clone, Debug)]
@@ -34,6 +62,18 @@ pub struct Source {
     pub settings_device_id: Option<&'static [u8]>,
     /// Whether the monitor's capture callback is on the source.
     pub callback: bool,
+    /// `source->activate_refs`.
+    pub activate_refs: i64,
+    /// `source->user_volume`.
+    pub user_volume: f32,
+    /// `source->last_frame_ts`.
+    pub last_frame_ts: u64,
+    /// `source->async_unbuffered`.
+    pub async_unbuffered: bool,
+    /// `source->async_decoupled`.
+    pub async_decoupled: bool,
+    /// `obs_source_get_sync_offset()`.
+    pub sync_offset: i64,
 }
 
 impl Default for Source {
@@ -43,6 +83,12 @@ impl Default for Source {
             output_flags: 0,
             settings_device_id: None,
             callback: false,
+            activate_refs: 1,
+            user_volume: 1.0,
+            last_frame_ts: 0,
+            async_unbuffered: false,
+            async_decoupled: false,
+            sync_offset: 0,
         }
     }
 }
@@ -68,6 +114,35 @@ pub struct FakeMonitor {
     pub ignore: bool,
     /// Whether the playback lock is held.
     pub locked: bool,
+    /// `monitor->last_recv_time`.
+    pub last_recv_time: u64,
+    /// `monitor->prev_video_ts`.
+    pub prev_video_ts: u64,
+    /// `monitor->time_since_prev`.
+    pub time_since_prev: u64,
+    /// `monitor->delay_buffer`: the packet queue, whose C size in bytes is the
+    /// sum of each packet's [`Packet::size`].
+    pub delay_buffer: VecDeque<Packet>,
+    /// `monitor->buf`: the scratch buffer the popped packet is moved into.
+    pub buf: Vec<f32>,
+}
+
+/// `struct wasapi_playback`, one call's C locals, as far as a test can see
+/// them.
+#[derive(Clone, Debug)]
+pub struct FakePlayback {
+    /// `playback->monitor`.
+    pub monitor: MonitorId,
+    /// `playback->resample_frames`.
+    pub resample_frames: u32,
+    /// `playback->ts_offset`, read from the resampler.
+    pub ts_offset: u64,
+    /// `playback->pad`.
+    pub pad: u32,
+    /// `playback->resample_data[0]`, the resampled floats.
+    pub resample: Vec<f32>,
+    /// `playback->output`, the render buffer `GetBuffer()` handed out.
+    pub output: Vec<f32>,
 }
 
 /// The fake host. Its public fields are the knobs a test turns; everything the
@@ -112,7 +187,33 @@ pub struct Fake {
     pub render_client: i32,
     /// `Start()`.
     pub start: i32,
+
+    /// Every playback call's locals, by id.
+    pub playbacks: BTreeMap<PlaybackId, FakePlayback>,
+    /// `TryAcquireSRWLockExclusive()`: whether it succeeds.
+    pub playback_try_lock: bool,
+    /// `audio_resampler_resample()`: whether it succeeds.
+    pub playback_resample: bool,
+    /// The frames it produces.
+    pub playback_resample_frames: u32,
+    /// The `ts_offset` it stores.
+    pub playback_ts_offset: u64,
+    /// `GetCurrentPadding()`.
+    pub playback_padding: i32,
+    /// The pad it reads.
+    pub playback_padding_value: u32,
+    /// `GetBuffer()`.
+    pub playback_get_buffer: i32,
+    /// `ReleaseBuffer()`.
+    pub playback_release_buffer: i32,
+    /// `os_gettime_ns()`.
+    pub playback_now_ns: u64,
+    /// The frames `ReleaseBuffer()` was given.
+    pub playback_output_frames: u32,
+    /// The sum of the floats it wrote.
+    pub playback_output_checksum: f64,
     next_monitor: MonitorId,
+    next_playback: PlaybackId,
 }
 
 impl Default for Fake {
@@ -143,7 +244,21 @@ impl Default for Fake {
             buffer_size: 0,
             render_client: 0,
             start: 0,
+
+            playbacks: BTreeMap::new(),
+            playback_try_lock: true,
+            playback_resample: true,
+            playback_resample_frames: 64,
+            playback_ts_offset: 0,
+            playback_padding: 0,
+            playback_padding_value: 0,
+            playback_get_buffer: 0,
+            playback_release_buffer: 0,
+            playback_now_ns: 1_000_000_000,
+            playback_output_frames: 0,
+            playback_output_checksum: 0.0,
             next_monitor: 1,
+            next_playback: 1,
         }
     }
 }
@@ -183,6 +298,24 @@ impl Fake {
     /// The source with this id, mutably.
     pub fn source_mut(&mut self, source: SourceId) -> &mut Source {
         self.sources.get_mut(&source).expect("a live source")
+    }
+
+    /// The playback with this id.
+    #[must_use]
+    pub fn playback(&self, playback: PlaybackId) -> &FakePlayback {
+        self.playbacks.get(&playback).expect("a live playback")
+    }
+
+    /// The playback with this id, mutably.
+    pub fn playback_mut(&mut self, playback: PlaybackId) -> &mut FakePlayback {
+        self.playbacks.get_mut(&playback).expect("a live playback")
+    }
+
+    /// The floats one call's resample produces: `resample_frames * channels`.
+    #[must_use]
+    pub fn playback_samples(&self, playback: PlaybackId) -> usize {
+        let locals = self.playback(playback);
+        locals.resample_frames as usize * self.monitor(locals.monitor).channels as usize
     }
 
     /// How many times the core made this call.
@@ -454,11 +587,275 @@ impl Host for Fake {
         self.trace.push("finish_init");
     }
 
-    fn deque_clear(&mut self, _monitor: Self::Monitor) {
+    fn deque_clear(&mut self, monitor: Self::Monitor) {
         self.trace.push("deque_free");
+        self.monitor_mut(monitor).delay_buffer.clear();
     }
 
-    fn free_buffer(&mut self, _monitor: Self::Monitor) {
+    fn free_buffer(&mut self, monitor: Self::Monitor) {
         self.trace.push("buffer_free");
+        self.monitor_mut(monitor).buf.clear();
+    }
+}
+
+/// The playback half's host: the same monitor and source, plus the call's own
+/// locals and the knobs the C's COM calls and resampler take. The lifecycle
+/// steps it does not own it hands to the `wasapi_monitor` core over the same
+/// fake, so a playback call that loses the stream frees it exactly as
+/// `audio_monitor_free_for_reconnect()` does.
+impl wasapi_playback::Host for Fake {
+    type Monitor = MonitorId;
+    type Source = SourceId;
+    type Playback = PlaybackId;
+
+    fn create_playback(&mut self, monitor: Self::Monitor) -> Self::Playback {
+        let id = self.next_playback;
+        self.next_playback += 1;
+        self.playbacks.insert(
+            id,
+            FakePlayback {
+                monitor,
+                resample_frames: 0,
+                ts_offset: 0,
+                pad: 0,
+                resample: Vec::new(),
+                output: Vec::new(),
+            },
+        );
+        id
+    }
+
+    fn destroy_playback(&mut self, playback: Self::Playback) {
+        // The C's `wasapi_playback_destroy(NULL)` is a no-op; the core only
+        // destroys what it created, so a missing id means it did not.
+        assert!(
+            self.playbacks.remove(&playback).is_some(),
+            "a live playback"
+        );
+    }
+
+    fn try_lock(&mut self, monitor: Self::Monitor) -> bool {
+        if self.playback_try_lock {
+            self.monitor_mut(monitor).locked = true;
+            true
+        } else {
+            false
+        }
+    }
+
+    fn unlock(&mut self, monitor: Self::Monitor) {
+        self.monitor_mut(monitor).locked = false;
+    }
+
+    fn activate_refs(&mut self, source: Self::Source) -> i64 {
+        Fake::source(self, source).activate_refs
+    }
+
+    fn user_volume(&mut self, source: Self::Source) -> f32 {
+        Fake::source(self, source).user_volume
+    }
+
+    fn has_client(&mut self, monitor: Self::Monitor) -> bool {
+        self.monitor(monitor).client
+    }
+
+    fn init_wasapi(&mut self, monitor: Self::Monitor) -> bool {
+        wasapi_monitor::init_wasapi(self, monitor)
+    }
+
+    fn free_for_reconnect(&mut self, monitor: Self::Monitor) {
+        wasapi_monitor::free_for_reconnect(self, monitor);
+    }
+
+    fn resample(&mut self, playback: Self::Playback, audio: Audio<'_>) -> bool {
+        // The fake's resampler never reads the packet: it hands back the ramp
+        // and the offset the scenario asked for.
+        let _ = audio;
+        self.trace.push("resample");
+        if !self.playback_resample {
+            return false;
+        }
+
+        let frames = self.playback_resample_frames;
+        let ts_offset = self.playback_ts_offset;
+        let samples = self.playback_ramp(playback, frames);
+        let locals = self.playback_mut(playback);
+        locals.resample_frames = frames;
+        locals.ts_offset = ts_offset;
+        locals.resample = samples;
+        true
+    }
+
+    fn audio_ts(&mut self, playback: Self::Playback, audio: Audio<'_>) -> u64 {
+        audio
+            .timestamp
+            .wrapping_sub(self.playback(playback).ts_offset)
+    }
+
+    fn get_current_padding(&mut self, playback: Self::Playback) -> i32 {
+        self.trace.push("get_current_padding");
+        let hr = self.playback_padding;
+        let pad = self.playback_padding_value;
+        self.playback_mut(playback).pad = pad;
+        hr
+    }
+
+    fn pad(&mut self, playback: Self::Playback) -> u32 {
+        self.playback(playback).pad
+    }
+
+    fn source_has_video(&mut self, monitor: Self::Monitor) -> bool {
+        self.monitor(monitor).source_has_video
+    }
+
+    fn decoupled(&mut self, source: Self::Source) -> bool {
+        let source = Fake::source(self, source);
+        source.async_unbuffered && source.async_decoupled
+    }
+
+    fn get_buffer(&mut self, playback: Self::Playback) -> i32 {
+        self.trace.push("get_buffer");
+        let hr = self.playback_get_buffer;
+        if hr >= 0 {
+            let samples = self.playback_samples(playback);
+            self.playback_mut(playback).output = vec![0.0; samples];
+        }
+        hr
+    }
+
+    fn apply_volume(&mut self, playback: Self::Playback, volume: f32) {
+        for sample in &mut self.playback_mut(playback).resample {
+            *sample *= volume;
+        }
+    }
+
+    fn copy_to_output(&mut self, playback: Self::Playback) {
+        let locals = self.playback_mut(playback);
+        assert_eq!(
+            locals.output.len(),
+            locals.resample.len(),
+            "the render buffer"
+        );
+        locals.output.copy_from_slice(&locals.resample);
+    }
+
+    fn release_buffer(&mut self, playback: Self::Playback) -> i32 {
+        self.trace.push("release_buffer");
+        let locals = self.playback(playback);
+        let checksum = locals.output.iter().map(|sample| f64::from(*sample)).sum();
+        self.playback_output_frames = locals.resample_frames;
+        self.playback_output_checksum = checksum;
+        self.playback_release_buffer
+    }
+
+    fn last_frame_ts(&mut self, monitor: Self::Monitor) -> u64 {
+        let source = self
+            .monitor(monitor)
+            .source
+            .expect("a monitor with a source");
+        Fake::source(self, source).last_frame_ts
+    }
+
+    fn now_ns(&mut self) -> u64 {
+        self.trace.push("now_ns");
+        self.playback_now_ns
+    }
+
+    fn stale(&mut self, monitor: Self::Monitor, cur_time: u64) -> bool {
+        let monitor = self.monitor_mut(monitor);
+        monitor_delay::stale(&mut monitor.last_recv_time, cur_time)
+    }
+
+    fn deque_clear(&mut self, monitor: Self::Monitor) {
+        self.trace.push("deque_free");
+        self.monitor_mut(monitor).delay_buffer.clear();
+    }
+
+    fn sync_offset(&mut self, monitor: Self::Monitor) -> i64 {
+        self.trace.push("sync_offset");
+        let source = self
+            .monitor(monitor)
+            .source
+            .expect("a monitor with a source");
+        Fake::source(self, source).sync_offset
+    }
+
+    fn push_packet(&mut self, playback: Self::Playback, ts: u64) {
+        let locals = self.playback(playback);
+        let packet = Packet {
+            ts,
+            frames: locals.resample_frames,
+            samples: locals.resample.clone(),
+        };
+        self.monitor_mut(locals.monitor)
+            .delay_buffer
+            .push_back(packet);
+    }
+
+    fn track_video_ts(&mut self, playback: Self::Playback, last_frame_ts: u64) {
+        let monitor = self.playback(playback).monitor;
+        let frames = u64::from(self.playback(playback).resample_frames);
+        let sample_rate = u64::from(self.monitor(monitor).sample_rate);
+        let packet_ns = mul_div64(frames, 1_000_000_000, sample_rate);
+        let monitor = self.monitor_mut(monitor);
+        monitor_delay::track_video_ts(
+            &mut monitor.prev_video_ts,
+            &mut monitor.time_since_prev,
+            last_frame_ts,
+            packet_ns,
+        );
+    }
+
+    fn queue_size(&mut self, monitor: Self::Monitor) -> usize {
+        self.monitor(monitor)
+            .delay_buffer
+            .iter()
+            .map(Packet::size)
+            .sum()
+    }
+
+    fn peek_ts(&mut self, monitor: Self::Monitor) -> u64 {
+        self.monitor(monitor)
+            .delay_buffer
+            .front()
+            .map_or(0, |packet| packet.ts)
+    }
+
+    fn pad_ns(&mut self, monitor: Self::Monitor, pad: u32) -> u64 {
+        let sample_rate = u64::from(self.monitor(monitor).sample_rate);
+        mul_div64(u64::from(pad), 1_000_000_000, sample_rate)
+    }
+
+    fn time_since_prev(&mut self, monitor: Self::Monitor) -> u64 {
+        self.monitor(monitor).time_since_prev
+    }
+
+    fn pop_packet(&mut self, playback: Self::Playback) {
+        let monitor = self.playback(playback).monitor;
+        let packet = self
+            .monitor_mut(monitor)
+            .delay_buffer
+            .pop_front()
+            .expect("a queued packet");
+        let samples = packet.samples;
+        // `size = frames * channels * sizeof(float); da_resize(monitor->buf,
+        // size);` passes that byte count as an element count, so the C's
+        // `buf.num` is the bytes, not the floats.
+        let bytes = samples.len() * size_of::<f32>();
+        self.monitor_mut(monitor).buf = vec![0.0; bytes];
+        let locals = self.playback_mut(playback);
+        locals.resample_frames = packet.frames;
+        locals.resample = samples;
+    }
+}
+
+impl Fake {
+    /// The floats the fake resampler produces for a call of `frames` frames:
+    /// `(i+1)` for each, as `audio_resampler_resample()`'s fake does.
+    #[must_use]
+    pub fn playback_ramp(&self, playback: PlaybackId, frames: u32) -> Vec<f32> {
+        let channels = self.monitor(self.playback(playback).monitor).channels;
+        let samples = frames as usize * channels as usize;
+        (1..=samples).map(|sample| sample as f32).collect()
     }
 }

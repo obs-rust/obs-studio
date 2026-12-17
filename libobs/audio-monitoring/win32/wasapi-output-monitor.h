@@ -40,9 +40,10 @@ struct audio_monitor {
 
 /* The two halves of audio-monitoring/win32/wasapi-output.c.h are separate
  * files now, so the playback half's calls into the lifecycle half need these
- * declarations. In the hybrid the Rust shims define the two
- * audio_monitor_* entry points; on_audio_playback stays C and the adapter
- * passes it to obs_source_add/remove_audio_capture_callback(). */
+ * declarations. In the hybrid the Rust shims define all three: the two
+ * audio_monitor_* entry points from wasapi_monitor.rs and on_audio_playback
+ * from wasapi_playback.rs, and the adapter passes on_audio_playback to
+ * obs_source_add/remove_audio_capture_callback(). */
 bool audio_monitor_init_wasapi(struct audio_monitor *monitor);
 void audio_monitor_free_for_reconnect(struct audio_monitor *monitor);
 void on_audio_playback(void *param, obs_source_t *source, const struct audio_data *audio_data, bool muted);

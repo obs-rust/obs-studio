@@ -1,10 +1,9 @@
-/* Unity group (BUILD.md): the C halves of the Windows WASAPI audio monitor
- * (#6800) that the hybrid keeps. The playback path resamples the source's
- * audio and writes it to the device; the adapter answers the steps of the
- * safe core in rust/obs-audio-monitoring/src/wasapi_monitor.rs over struct
- * audio_monitor, which never crosses into Rust. */
+/* Unity group (BUILD.md): the C half of the Windows WASAPI audio monitor
+ * (#6800) that the hybrid keeps. The adapter answers the steps of the two safe
+ * cores, rust/obs-audio-monitoring/src/wasapi_monitor.rs and
+ * wasapi_playback.rs, over struct audio_monitor and struct wasapi_playback,
+ * which never cross into Rust; both halves of the file are Rust. */
 
 #include "libobs/build/libobs-ported-wasapi-output.pch.h"
 
 #include "libobs/audio-monitoring/win32/wasapi-output-adapter.c.h"
-#include "libobs/audio-monitoring/win32/wasapi-output.c.h"

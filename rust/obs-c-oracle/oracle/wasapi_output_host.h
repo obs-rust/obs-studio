@@ -43,6 +43,20 @@
 #define obs_source_get_sync_offset oracle_wasapi_obs_source_get_sync_offset
 #define audio_resampler_resample oracle_wasapi_audio_resampler_resample
 
+/* The playback half's calls. `on_audio_playback` is the callback the adapter
+ * registers, so the oracle's copy is renamed: the Rust shim of the same name
+ * is linked into the test binaries next to it. The delay decisions and the
+ * video stall tracker are the oracle's own copies (oracle/monitor_delay.c),
+ * and the clock is a fake below. */
+#define on_audio_playback oracle_wasapi_on_audio_playback
+#define os_gettime_ns oracle_wasapi_os_gettime_ns
+#define audio_monitor_delay_stale oracle_audio_monitor_delay_stale
+#define audio_monitor_delay_diff oracle_audio_monitor_delay_diff
+#define audio_monitor_delay_unsynced oracle_audio_monitor_delay_unsynced
+#define audio_monitor_delay_stalled oracle_audio_monitor_delay_stalled
+#define audio_monitor_delay_judge_diff oracle_audio_monitor_delay_judge_diff
+#define audio_monitor_track_video_ts oracle_audio_monitor_track_video_ts
+
 /* The monitor darray's lock. */
 #define pthread_mutex_lock oracle_wasapi_mutex_lock
 #define pthread_mutex_unlock oracle_wasapi_mutex_unlock
@@ -139,3 +153,51 @@ const char *oracle_wasapi_probe_log(void);
 unsigned oracle_wasapi_probe_shared_period(void);
 /* The duration it gave the legacy Initialize(), 0 when it made no call. */
 int64_t oracle_wasapi_probe_legacy_duration(void);
+
+/* ---- the playback path's driver ------------------------------------- */
+
+/* One scenario per branch of on_audio_playback() and process_audio_delay():
+ * the play itself with and without the volume, a lock that is held, a source
+ * that is gone, a resample that fails, each of the three COM calls that can
+ * fail, a decoupled source, and the delay queue's hold, drag, stale cut and
+ * video stall. */
+enum oracle_wasapi_playback_scenario {
+	ORACLE_WASAPI_PLAYBACK_PLAY = 0,
+	ORACLE_WASAPI_PLAYBACK_VOLUME = 1,
+	ORACLE_WASAPI_PLAYBACK_VOLUME_WITHIN_EPSILON = 2,
+	ORACLE_WASAPI_PLAYBACK_TRY_LOCK_FAILS = 3,
+	ORACLE_WASAPI_PLAYBACK_NO_ACTIVATE_REFS = 4,
+	ORACLE_WASAPI_PLAYBACK_RESAMPLE_FAILS = 5,
+	ORACLE_WASAPI_PLAYBACK_PADDING_FAILS = 6,
+	ORACLE_WASAPI_PLAYBACK_GET_BUFFER_FAILS = 7,
+	ORACLE_WASAPI_PLAYBACK_RELEASE_BUFFER_FAILS = 8,
+	ORACLE_WASAPI_PLAYBACK_DECOUPLED = 9,
+	ORACLE_WASAPI_PLAYBACK_HOLD = 10,
+	ORACLE_WASAPI_PLAYBACK_DRAG = 11,
+	ORACLE_WASAPI_PLAYBACK_STALE = 12,
+	ORACLE_WASAPI_PLAYBACK_STALLED = 13,
+};
+
+/* The monitor the scenario left behind, in the order of
+ * rust/obs-c-oracle/src/wasapi_output.rs. */
+enum oracle_wasapi_playback_field {
+	ORACLE_WASAPI_PLAYBACK_QUEUE_SIZE = 0,
+	ORACLE_WASAPI_PLAYBACK_QUEUE_FRONT_TS = 1,
+	ORACLE_WASAPI_PLAYBACK_LAST_RECV_TIME = 2,
+	ORACLE_WASAPI_PLAYBACK_PREV_VIDEO_TS = 3,
+	ORACLE_WASAPI_PLAYBACK_TIME_SINCE_PREV = 4,
+	ORACLE_WASAPI_PLAYBACK_HAS_CLIENT = 5,
+	ORACLE_WASAPI_PLAYBACK_HAS_RENDER = 6,
+	ORACLE_WASAPI_PLAYBACK_HAS_RESAMPLER = 7,
+	ORACLE_WASAPI_PLAYBACK_BUF_SIZE = 8,
+	ORACLE_WASAPI_PLAYBACK_OUTPUT_FRAMES = 9,
+	ORACLE_WASAPI_PLAYBACK_OUTPUT_CHECKSUM = 10,
+};
+
+/* Runs one playback scenario from a clean host and leaves its trace and the
+ * monitor's fields behind. */
+void oracle_wasapi_playback_run(int scenario);
+
+/* The value at `which` in enum oracle_wasapi_playback_field, or -1 past the
+ * end. */
+int64_t oracle_wasapi_playback_field(size_t which);

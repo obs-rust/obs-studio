@@ -457,6 +457,200 @@ void wasapi_monitor_free_buffer(struct audio_monitor *monitor)
 	da_free(monitor->buf);
 }
 
+/* ---- on_audio_playback and process_audio_delay ---------------------- */
+
+struct wasapi_playback *wasapi_playback_create(struct audio_monitor *monitor)
+{
+	struct wasapi_playback *playback = bzalloc(sizeof(struct wasapi_playback));
+
+	playback->monitor = monitor;
+	return playback;
+}
+
+void wasapi_playback_destroy(struct wasapi_playback *playback)
+{
+	if (playback)
+		bfree(playback);
+}
+
+bool wasapi_playback_try_lock(struct audio_monitor *monitor)
+{
+	return TryAcquireSRWLockExclusive(&monitor->playback_mutex);
+}
+
+void wasapi_playback_unlock(struct audio_monitor *monitor)
+{
+	ReleaseSRWLockExclusive(&monitor->playback_mutex);
+}
+
+int64_t wasapi_playback_activate_refs(obs_source_t *source)
+{
+	return os_atomic_load_long(&source->activate_refs);
+}
+
+float wasapi_playback_user_volume(const obs_source_t *source)
+{
+	return source->user_volume;
+}
+
+bool wasapi_playback_has_client(const struct audio_monitor *monitor)
+{
+	return monitor->client != NULL;
+}
+
+bool wasapi_playback_resample(struct wasapi_playback *playback, const struct audio_data *audio_data)
+{
+	return audio_resampler_resample(playback->monitor->resampler, playback->resample_data,
+					&playback->resample_frames, &playback->ts_offset,
+					(const uint8_t *const *)audio_data->data, (uint32_t)audio_data->frames);
+}
+
+uint64_t wasapi_playback_audio_ts(const struct wasapi_playback *playback, const struct audio_data *audio_data)
+{
+	return audio_data->timestamp - playback->ts_offset;
+}
+
+int32_t wasapi_playback_get_current_padding(struct wasapi_playback *playback)
+{
+	UINT32 pad = 0;
+	HRESULT hr = playback->monitor->client->lpVtbl->GetCurrentPadding(playback->monitor->client, &pad);
+
+	playback->pad = pad;
+	return hr;
+}
+
+uint32_t wasapi_playback_pad(const struct wasapi_playback *playback)
+{
+	return playback->pad;
+}
+
+bool wasapi_playback_decoupled(const obs_source_t *source)
+{
+	return source->async_unbuffered && source->async_decoupled;
+}
+
+bool wasapi_playback_source_has_video(const struct audio_monitor *monitor)
+{
+	return monitor->source_has_video;
+}
+
+int32_t wasapi_playback_get_buffer(struct wasapi_playback *playback)
+{
+	IAudioRenderClient *const render = playback->monitor->render;
+
+	return render->lpVtbl->GetBuffer(render, playback->resample_frames, &playback->output);
+}
+
+void wasapi_playback_apply_volume(struct wasapi_playback *playback, float volume)
+{
+	register float *cur = (float *)playback->resample_data[0];
+	register float *end = cur + playback->resample_frames * playback->monitor->channels;
+
+	while (cur < end)
+		*(cur++) *= volume;
+}
+
+void wasapi_playback_copy_to_output(struct wasapi_playback *playback)
+{
+	memcpy(playback->output, playback->resample_data[0],
+	       playback->resample_frames * playback->monitor->channels * sizeof(float));
+}
+
+int32_t wasapi_playback_release_buffer(struct wasapi_playback *playback)
+{
+	IAudioRenderClient *const render = playback->monitor->render;
+
+	return render->lpVtbl->ReleaseBuffer(render, playback->resample_frames, 0);
+}
+
+/* ---- process_audio_delay -------------------------------------------- */
+
+uint64_t wasapi_playback_last_frame_ts(const struct audio_monitor *monitor)
+{
+	return monitor->source->last_frame_ts;
+}
+
+uint64_t wasapi_playback_now_ns(void)
+{
+	return os_gettime_ns();
+}
+
+int64_t wasapi_playback_sync_offset(const struct audio_monitor *monitor)
+{
+	return obs_source_get_sync_offset(monitor->source);
+}
+
+bool wasapi_playback_stale(struct audio_monitor *monitor, uint64_t cur_time)
+{
+	return audio_monitor_delay_stale(&monitor->last_recv_time, cur_time);
+}
+
+void wasapi_playback_deque_clear(struct audio_monitor *monitor)
+{
+	deque_free(&monitor->delay_buffer);
+}
+
+void wasapi_playback_push_packet(struct wasapi_playback *playback, uint64_t ts)
+{
+	struct audio_monitor *monitor = playback->monitor;
+
+	deque_push_back(&monitor->delay_buffer, &ts, sizeof(ts));
+	deque_push_back(&monitor->delay_buffer, &playback->resample_frames, sizeof(playback->resample_frames));
+	deque_push_back(&monitor->delay_buffer, playback->resample_data[0],
+			playback->resample_frames * monitor->channels * sizeof(float));
+}
+
+void wasapi_playback_track_video_ts(struct wasapi_playback *playback, uint64_t last_frame_ts)
+{
+	struct audio_monitor *monitor = playback->monitor;
+
+	audio_monitor_track_video_ts(&monitor->prev_video_ts, &monitor->time_since_prev, last_frame_ts,
+				     util_mul_div64(playback->resample_frames, 1000000000ULL, monitor->sample_rate));
+}
+
+uint64_t wasapi_playback_time_since_prev(const struct audio_monitor *monitor)
+{
+	return monitor->time_since_prev;
+}
+
+size_t wasapi_playback_queue_size(const struct audio_monitor *monitor)
+{
+	return monitor->delay_buffer.size;
+}
+
+uint64_t wasapi_playback_peek_ts(struct audio_monitor *monitor)
+{
+	uint64_t cur_ts = 0;
+
+	deque_peek_front(&monitor->delay_buffer, &cur_ts, sizeof(cur_ts));
+	return cur_ts;
+}
+
+uint64_t wasapi_playback_pad_ns(const struct audio_monitor *monitor, uint32_t pad)
+{
+	return util_mul_div64(pad, 1000000000ULL, monitor->sample_rate);
+}
+
+/* Pops the front packet into the scratch buffer and makes it the call's
+ * output, as the C's `*data = monitor->buf.array` does. */
+uint32_t wasapi_playback_pop_packet(struct wasapi_playback *playback)
+{
+	struct audio_monitor *monitor = playback->monitor;
+	uint32_t frames = 0;
+	size_t size;
+
+	deque_pop_front(&monitor->delay_buffer, NULL, sizeof(uint64_t));
+	deque_pop_front(&monitor->delay_buffer, &frames, sizeof(frames));
+
+	size = frames * monitor->channels * sizeof(float);
+	da_resize(monitor->buf, size);
+	deque_pop_front(&monitor->delay_buffer, monitor->buf.array, size);
+
+	playback->resample_frames = frames;
+	playback->resample_data[0] = (uint8_t *)monitor->buf.array;
+	return frames;
+}
+
 /* File-local macros (BUILD.md): out of the next file in the unity group. */
 #undef ACTUALLY_DEFINE_GUID
 #undef do_log

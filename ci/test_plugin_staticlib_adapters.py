@@ -4,10 +4,11 @@
 uv run ci/test_plugin_staticlib_adapters.py --archive PATH --readobj llvm-readobj
 
 win-asio links the obs-asio-native staticlib next to libobs's import library.
-libobs defines the WASAPI monitor and probe adapters (`wasapi_monitor_*`,
-`wasapi_probe_*`) hidden, so an archive member that references one fails the
-plugin's MSVC link with LNK2001 once COFF selection pulls the member in, which
-depends on how the codegen units fall. Only the release build links the
+libobs defines the WASAPI monitor, playback and probe adapters
+(`wasapi_monitor_*`, `wasapi_playback_*`, `wasapi_probe_*`) hidden, so an
+archive member that references one fails the plugin's MSVC link with LNK2001
+once COFF selection pulls the member in, which depends on how the codegen
+units fall. Only the release build links the
 plugin, so this probe reads the archive itself: no member may reference one
 of those names at all. `ci/windows_link_check.py` runs it on the Windows
 build of obs-asio-native, with soldr's llvm-readobj (its LLVM bundle has no
@@ -23,7 +24,7 @@ import unittest
 from pathlib import Path
 
 # Name prefixes of C adapters that only libobs defines, hidden.
-LIBOBS_ADAPTER = re.compile(r"(?:wasapi_monitor|wasapi_probe)_\w+")
+LIBOBS_ADAPTER = re.compile(r"(?:wasapi_monitor|wasapi_playback|wasapi_probe)_\w+")
 
 
 def adapter_references(dump: str) -> list[str]:
@@ -66,6 +67,10 @@ class PluginStaticlibAdapterTests(unittest.TestCase):
     def test_wasapi_probe_adapter_is_rejected(self) -> None:
         dump = record("obs_asio.lib(m.o)", "wasapi_probe_query_client3", UNDEFINED)
         self.assertEqual(adapter_references(dump), ["obs_asio.lib(m.o): wasapi_probe_query_client3"])
+
+    def test_wasapi_playback_adapter_is_rejected(self) -> None:
+        dump = record("obs_asio.lib(p.o)", "wasapi_playback_push_packet", UNDEFINED)
+        self.assertEqual(adapter_references(dump), ["obs_asio.lib(p.o): wasapi_playback_push_packet"])
 
     def test_defined_exported_and_mangled_names_are_allowed(self) -> None:
         dump = "".join(

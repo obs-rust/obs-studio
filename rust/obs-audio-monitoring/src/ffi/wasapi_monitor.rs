@@ -1,16 +1,18 @@
 //! C ABI for `libobs/audio-monitoring/win32/wasapi-output.c.h` (#6800, the
 //! lifecycle half).
 //!
-//! `wasapi-output.c` includes the two halves of the file it used to hold: the
-//! playback path that stays C, and `wasapi-output-adapter.c.h`, which keeps
-//! `struct audio_monitor` and every COM object and answers these five symbols
-//! for the safe core in [`crate::wasapi_monitor`]. No COM type and no field of
-//! the struct crosses the boundary: a monitor and a source are opaque pointers,
-//! and the core only ever asks the adapter to take one of its steps.
+//! `wasapi-output.c.h` holds the playback half and includes the adapter,
+//! `wasapi-output-adapter.c.h`, which keeps `struct audio_monitor` and every
+//! COM object and answers these five symbols for the safe core in
+//! [`crate::wasapi_monitor`]. The playback half's core,
+//! [`crate::wasapi_playback`], asks the same adapter for its own steps
+//! (`ffi/wasapi_playback.rs`). No COM type and no field of either struct
+//! crosses either boundary: a monitor and a source are opaque pointers, and
+//! each core only ever asks the adapter to take one of its steps.
 //!
 //! The five are declared in `obs-internal.h` and
 //! `audio-monitoring/win32/wasapi-output-monitor.h`, both without `EXPORT`, and
-//! hidden through `rust-hidden.d`: the C half of the same file calls
+//! hidden through `rust-hidden.d`: the playback core calls
 //! `audio_monitor_init_wasapi()` and `audio_monitor_free_for_reconnect()`, and
 //! the rest of libobs calls `audio_monitor_create()`, `_reset()` and
 //! `_destroy()`. `init()`, `init_final()` and `free()` are called only from

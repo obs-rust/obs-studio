@@ -11,8 +11,9 @@
 //! `Initialize()` fallback, `wasapi-output.c:158-187`) stays C in the
 //! `IAudioClient3` port of its own; the core here asks for it as the single
 //! step [`Host::initialize_stream()`], which logs its own two lines and
-//! reports whether the stream is initialized. `on_audio_playback()` and
-//! `process_audio_delay()` stay C as well.
+//! reports whether the stream is initialized. The playback half of the file
+//! (`on_audio_playback()` and `process_audio_delay()`) is
+//! [`crate::wasapi_playback`]'s.
 //!
 //! What the core owns is every branch and log line of the eight functions
 //! above. What it does not own is the state the C keeps: the

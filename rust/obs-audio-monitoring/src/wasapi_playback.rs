@@ -1,0 +1,267 @@
+//! Safe core of the playback half of the Windows WASAPI audio monitor
+//! (#6800, unit C): `on_audio_playback()` and `process_audio_delay()` of
+//! `libobs/audio-monitoring/win32/wasapi-output.c.h`.
+//!
+//! `on_audio_playback()` is the capture callback libobs runs for every packet
+//! of a monitored source: it takes the monitor's playback lock, skips the
+//! packet unless the source is still active and the stream is open, resamples
+//! the packet, holds it back while it runs ahead of the source's video, and
+//! otherwise writes it to the device with the source's volume. Every branch
+//! that loses the stream frees it for a reconnect, and every path gives the
+//! lock and the call's `struct wasapi_playback` back.
+//!
+//! `process_audio_delay()` is the delay queue's decision for one packet: the
+//! stale cut, the packet's timestamp with the source's sync offset, the video
+//! stall tracker, and then the front packet's verdict — hold the packet while
+//! the audio rushes, cut it while it drags and more is queued, play it
+//! otherwise.
+//!
+//! What the core owns is every branch, their order and the values they pass.
+//! What it does not own is the monitor, its COM objects, the resampler, the
+//! delay deque and the call's C locals: they stay behind [`Host`], whose
+//! shipped implementation (`ffi/wasapi_playback.rs` over
+//! `audio-monitoring/win32/wasapi-output-adapter.c.h`) keeps every pointer on
+//! its side of the ABI. The delay decisions themselves are
+//! [`crate::monitor_delay`]'s, which the host applies to the fields it holds,
+//! as the C's `audio_monitor_delay_*()` calls do.
+
+#![deny(
+    clippy::arithmetic_side_effects,
+    clippy::as_conversions,
+    clippy::indexing_slicing,
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::todo,
+    clippy::unimplemented,
+    clippy::unreachable
+)]
+
+use crate::monitor_delay::{self, Verdict};
+
+/// `EPSILON` of `graphics/math-defs.h`: the volume is 1 within this.
+pub const EPSILON: f32 = 1e-4;
+
+/// `close_float()` of `graphics/math-defs.h`: `fabsf(f1 - f2) <= precision`.
+#[must_use]
+pub fn close_float(f1: f32, f2: f32, precision: f32) -> bool {
+    (f1 - f2).abs() <= precision
+}
+
+/// `const struct audio_data *`: the source's packet, without the pointer.
+/// `data` is the C's `data[MAX_AV_PLANES]` and `frames` its `uint32_t`.
+#[derive(Clone, Copy)]
+pub struct Audio<'a> {
+    /// `audio_data->data`, the packet's planes.
+    pub planes: &'a [*mut u8],
+    /// `audio_data->frames`.
+    pub frames: u32,
+    /// `audio_data->timestamp`.
+    pub timestamp: u64,
+}
+
+/// The C state the playback rules run on. Each method is one call of
+/// `wasapi-output-adapter.c.h`, and the ones that read a COM object, the
+/// source or the monitor name that read.
+pub trait Host {
+    /// `struct audio_monitor *`.
+    type Monitor: Copy;
+    /// `obs_source_t *`.
+    type Source: Copy;
+    /// `struct wasapi_playback *`: this call's C locals.
+    type Playback: Copy;
+
+    /// `wasapi_playback_create(monitor)`: the call's locals, which
+    /// [`destroy_playback()`](Host::destroy_playback) gives back.
+    fn create_playback(&mut self, monitor: Self::Monitor) -> Self::Playback;
+    /// `wasapi_playback_destroy(playback)`, which accepts NULL in the C.
+    fn destroy_playback(&mut self, playback: Self::Playback);
+    /// `TryAcquireSRWLockExclusive(&monitor->playback_mutex)`.
+    fn try_lock(&mut self, monitor: Self::Monitor) -> bool;
+    /// `ReleaseSRWLockExclusive(&monitor->playback_mutex)`.
+    fn unlock(&mut self, monitor: Self::Monitor);
+    /// `os_atomic_load_long(&source->activate_refs)`.
+    fn activate_refs(&mut self, source: Self::Source) -> i64;
+    /// `source->user_volume`.
+    fn user_volume(&mut self, source: Self::Source) -> f32;
+    /// `monitor->client != NULL`.
+    fn has_client(&mut self, monitor: Self::Monitor) -> bool;
+    /// `audio_monitor_init_wasapi(monitor)`: the lifecycle core's open.
+    fn init_wasapi(&mut self, monitor: Self::Monitor) -> bool;
+    /// `audio_monitor_free_for_reconnect(monitor)`: the stream is dropped and
+    /// the monitor kept, so the next packet opens it again.
+    fn free_for_reconnect(&mut self, monitor: Self::Monitor);
+    /// `audio_resampler_resample()` into the call's planes and frame count.
+    fn resample(&mut self, playback: Self::Playback, audio: Audio<'_>) -> bool;
+    /// `audio_data->timestamp - playback->ts_offset`.
+    fn audio_ts(&mut self, playback: Self::Playback, audio: Audio<'_>) -> u64;
+    /// `monitor->client->lpVtbl->GetCurrentPadding()`, which also stores the
+    /// pad [`pad()`](Host::pad) reads.
+    fn get_current_padding(&mut self, playback: Self::Playback) -> i32;
+    /// The pad the last `GetCurrentPadding()` read.
+    fn pad(&mut self, playback: Self::Playback) -> u32;
+    /// `monitor->source_has_video`.
+    fn source_has_video(&mut self, monitor: Self::Monitor) -> bool;
+    /// `source->async_unbuffered && source->async_decoupled`.
+    fn decoupled(&mut self, source: Self::Source) -> bool;
+    /// `monitor->render->lpVtbl->GetBuffer()` into the call's output.
+    fn get_buffer(&mut self, playback: Self::Playback) -> i32;
+    /// `resample_data[0] *= volume` over the call's frame count and channels.
+    fn apply_volume(&mut self, playback: Self::Playback, volume: f32);
+    /// `memcpy(output, resample_data[0], frames * channels * sizeof(float))`.
+    fn copy_to_output(&mut self, playback: Self::Playback);
+    /// `monitor->render->lpVtbl->ReleaseBuffer()`.
+    fn release_buffer(&mut self, playback: Self::Playback) -> i32;
+
+    /// `monitor->source->last_frame_ts`.
+    fn last_frame_ts(&mut self, monitor: Self::Monitor) -> u64;
+    /// `os_gettime_ns()`.
+    fn now_ns(&mut self) -> u64;
+    /// `audio_monitor_delay_stale(&monitor->last_recv_time, cur_time)`, which
+    /// stores `cur_time` either way.
+    fn stale(&mut self, monitor: Self::Monitor, cur_time: u64) -> bool;
+    /// `deque_free(&monitor->delay_buffer)`.
+    fn deque_clear(&mut self, monitor: Self::Monitor);
+    /// `obs_source_get_sync_offset(monitor->source)`.
+    fn sync_offset(&mut self, monitor: Self::Monitor) -> i64;
+    /// The packet's timestamp, its frame count and its samples at the back of
+    /// the delay queue.
+    fn push_packet(&mut self, playback: Self::Playback, ts: u64);
+    /// `audio_monitor_track_video_ts()` for the packet the call pushed.
+    fn track_video_ts(&mut self, playback: Self::Playback, last_frame_ts: u64);
+    /// `monitor->delay_buffer.size`.
+    fn queue_size(&mut self, monitor: Self::Monitor) -> usize;
+    /// The front packet's timestamp.
+    fn peek_ts(&mut self, monitor: Self::Monitor) -> u64;
+    /// `util_mul_div64(pad, 1000000000, monitor->sample_rate)`.
+    fn pad_ns(&mut self, monitor: Self::Monitor, pad: u32) -> u64;
+    /// `monitor->time_since_prev`.
+    fn time_since_prev(&mut self, monitor: Self::Monitor) -> u64;
+    /// Pops the front packet into the call's scratch buffer and makes it the
+    /// call's output.
+    fn pop_packet(&mut self, playback: Self::Playback);
+}
+
+/// `process_audio_delay()`: whether the call plays the front packet now.
+///
+/// `playback` is the call's C locals, whose monitor is `monitor`; `ts` is the
+/// packet's timestamp and `pad` the device padding `GetCurrentPadding()` read.
+pub fn process_audio_delay<H: Host>(
+    host: &mut H,
+    monitor: H::Monitor,
+    playback: H::Playback,
+    ts: u64,
+    pad: u32,
+) -> bool {
+    let last_frame_ts = host.last_frame_ts(monitor);
+    let cur_time = host.now_ns();
+
+    // cut off audio if long-since leftover audio in delay buffer
+    if host.stale(monitor, cur_time) {
+        host.deque_clear(monitor);
+    }
+
+    // Signed offsets intentionally wrap in the unsigned timestamp domain.
+    let ts = ts.wrapping_add(host.sync_offset(monitor).cast_unsigned());
+
+    host.push_packet(playback, ts);
+    host.track_video_ts(playback, last_frame_ts);
+
+    while host.queue_size(monitor) != 0 {
+        let cur_ts = host.peek_ts(monitor);
+        let diff = monitor_delay::diff(cur_ts, host.pad_ns(monitor, pad), last_frame_ts).diff;
+        let bad_diff = monitor_delay::unsynced(last_frame_ts, diff)
+            || monitor_delay::stalled(host.time_since_prev(monitor));
+        let verdict = monitor_delay::judge(bad_diff, diff);
+
+        // delay audio if rushing
+        if verdict == Verdict::Hold {
+            return false;
+        }
+
+        host.pop_packet(playback);
+
+        // cut audio if dragging
+        if verdict == Verdict::Drag && host.queue_size(monitor) != 0 {
+            continue;
+        }
+
+        return true;
+    }
+
+    false
+}
+
+/// `on_audio_playback()`: the capture callback for one packet.
+///
+/// `muted` is not read: the C marks it `UNUSED_PARAMETER`, because the
+/// source's volume, not the mute flag, decides what is applied.
+pub fn on_audio_playback<H: Host>(
+    host: &mut H,
+    monitor: H::Monitor,
+    source: H::Source,
+    audio: Audio<'_>,
+) {
+    if !host.try_lock(monitor) {
+        return;
+    }
+
+    let mut playback = None;
+    let mut drop_stream = false;
+
+    'call: {
+        if host.activate_refs(source) == 0 {
+            break 'call;
+        }
+
+        if !host.has_client(monitor) && !host.init_wasapi(monitor) {
+            drop_stream = true;
+            break 'call;
+        }
+
+        let locals = host.create_playback(monitor);
+        playback = Some(locals);
+
+        if !host.resample(locals, audio) {
+            break 'call;
+        }
+
+        if host.get_current_padding(locals) < 0 {
+            drop_stream = true;
+            break 'call;
+        }
+
+        if host.source_has_video(monitor) && !host.decoupled(source) {
+            let ts = host.audio_ts(locals, audio);
+            let pad = host.pad(locals);
+            if !process_audio_delay(host, monitor, locals, ts, pad) {
+                break 'call;
+            }
+        }
+
+        if host.get_buffer(locals) < 0 {
+            drop_stream = true;
+            break 'call;
+        }
+
+        // apply volume
+        let vol = host.user_volume(source);
+        if !close_float(vol, 1.0, EPSILON) {
+            host.apply_volume(locals, vol);
+        }
+        host.copy_to_output(locals);
+
+        if host.release_buffer(locals) < 0 {
+            drop_stream = true;
+            break 'call;
+        }
+    }
+
+    if drop_stream {
+        host.free_for_reconnect(monitor);
+    }
+    if let Some(locals) = playback {
+        host.destroy_playback(locals);
+    }
+    host.unlock(monitor);
+}
