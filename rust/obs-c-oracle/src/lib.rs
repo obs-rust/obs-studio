@@ -303,6 +303,8 @@ pub mod win_system_info;
 pub mod window_helpers_list;
 pub mod window_helpers_metadata;
 pub mod window_match;
+#[cfg(windows)]
+pub mod windows_hotkeys;
 pub mod windows_keys;
 
 /// Build directory of the original C archive, for symbol-isolation checks.
