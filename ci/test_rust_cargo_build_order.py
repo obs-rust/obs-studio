@@ -143,6 +143,8 @@ chmod +x "$OBS_NATIVE_TOOL_OUTPUT/x86_64-unknown-linux-gnu/debug/obs-build"
         imports = {
             "libobs/cmake/rust.cmake": "libobs-rust",
             "frontend/cmake/frontend-rust.cmake": "obs-frontend",
+            "plugins/obs-mcp/CMakeLists.txt": "obs-mcp-module",
+            "plugins/obs-mcp/attach/CMakeLists.txt": "obs-studio-rust",
             "plugins/obs-nvenc/CMakeLists.txt": "obs-nvenc-plugin",
         }
         for path, crate in imports.items():

@@ -29,6 +29,7 @@ sha2 = { workspace = true, features = ["alloc", "oid"] }
 tungstenite = { workspace = true, features = ["handshake"] }
 
 [lib]
+crate-type = ["rlib", "staticlib"]
 test = false
 
 [[test]]

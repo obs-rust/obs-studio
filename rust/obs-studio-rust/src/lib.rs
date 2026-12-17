@@ -5,7 +5,15 @@
 //! (op 7). Events (op 5) are not subscribed to and are skipped if they arrive.
 //! Protocol reference: `docs/generated/protocol.md` in obs-websocket.
 
-#![forbid(unsafe_code)]
+#![deny(unsafe_code)]
+
+pub mod cli;
+#[allow(
+    unsafe_code,
+    reason = "C ABI entry point for CMake-packaged obs-studio-rust attach CLI"
+)]
+mod ffi;
+mod mcp;
 
 use std::fmt;
 use std::io::{Read, Write};

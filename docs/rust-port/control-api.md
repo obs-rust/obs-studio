@@ -47,12 +47,23 @@ results (#5944).
 
 ## Attachment
 
-A loadable in-app module serves the same newline-delimited JSON-RPC Server on
-$XDG_RUNTIME_DIR/obs-studio-rust/control.sock (0600). It uses the running OBS
-instance; headless stdio still owns its own instance. `--mcp-attach [socket]`
-proxies stdio to that socket. Socket ownership and cleanup follow module
-lifecycle. OS code stays in src/platform or src/ffi. Windows named pipes require
-a follow-up; unsupported attachment returns a clear error.
+A loadable in-app module (`obs-mcp`, backed by `obs-mcp-module`) ships with
+packaged OBS-Studio-Rust builds and serves the same JSON-RPC 2.0 MCP server
+(`2025-06-18`) on an owner-only local endpoint:
+- Linux: `$XDG_RUNTIME_DIR/obs-studio-rust/control.sock` (`0600`)
+- macOS: `$TMPDIR/obs-studio-rust-<uid>/control.sock` (`0600`, or
+  `$XDG_RUNTIME_DIR` when set)
+- Windows: `\\.\pipe\obs-rust-control` (owner-only DACL `D:P(A;;GA;;;OW)`,
+  `PIPE_REJECT_REMOTE_CLIENTS`)
+
+An opt-in (default OFF) loopback Streamable HTTP transport (`127.0.0.1:<port>/mcp`)
+with constant-time bearer-token authentication and strict `Host`/`Origin`
+validation is configurable in **Tools → MCP Server Settings** (#7036).
+
+`obs-studio-rust --mcp-attach [endpoint]` proxies stdio to the running app
+without starting a second OBS instance. Headless stdio (`--mcp`) still owns its
+own instance. Socket/pipe ownership and cleanup follow module lifecycle. OS
+code stays in `src/platform` or `src/ffi`.
 
 ## Delivery
 
@@ -72,11 +83,11 @@ directory. It shares the app's libobs and stops its worker on frontend scripting
 shutdown, before scene cleanup (EXIT is a fallback). It never starts a second
 OBS instance or changes the application's global coordinate mode.
 
-`obs-studio-rust --mcp-attach [socket]` relays stdio to that instance. The same
-newline JSON-RPC Server handles both transports. At most 32 clients share the
+`obs-studio-rust --mcp-attach [endpoint]` relays stdio to that instance across
+Linux, macOS, and Windows. The same newline JSON-RPC Server handles local IPC
+and opt-in `127.0.0.1` Streamable HTTP transports. At most 32 clients share the
 control thread; requests are serial, bounded to 16 MiB per buffered frame.
 `wait_for` blocks the control thread, while OBS render/audio threads continue.
-Windows named pipes are unsupported pending #4455.
 
 For headless CI use `obs-studio-rust --mcp-listen [socket]` (native build).
 Keep its stdin open for the test's lifetime; EOF stops the socket and libobs.

@@ -35,6 +35,8 @@ VC_RUNTIME = re.compile(
     r"^(vcruntime|msvcp|concrt|vcomp|vccorlib|mfc|vcamp)\d+(_\d+)?(d)?\.dll$"
 )
 EXPECTED_EXE = "bin/64bit/obs64.exe"
+EXPECTED_MCP_BRIDGE = "bin/64bit/obs-studio-rust.exe"
+EXPECTED_MCP_PLUGIN = "core/obs-mcp/obs-mcp.dll"
 BROWSER_DLL = "core/obs-browser/libcef.dll"
 BROWSER_FALLBACK_LOCALE = "core/obs-browser/locales/en-US.pak"
 
@@ -88,23 +90,18 @@ def imports(data: bytes) -> list[str]:
     return names
 
 
-def problems(zf: zipfile.ZipFile) -> list[str]:
-    names = [n for n in zf.namelist() if not n.endswith("/")]
-    lower = {n.lower() for n in names}
+def _missing_mcp_entries(lower: set[str]) -> list[str]:
+    return [
+        f"{expected} is not in the zip"
+        for expected in (EXPECTED_MCP_PLUGIN, EXPECTED_MCP_BRIDGE)
+        if expected.lower() not in lower
+    ]
+
+
+def _missing_vc_runtime_imports(
+    zf: zipfile.ZipFile, names: list[str], lower: set[str]
+) -> list[str]:
     out: list[str] = []
-    if EXPECTED_EXE not in names:
-        out.append(f"{EXPECTED_EXE} is not in the zip")
-    if not any(n.startswith("core/") and n.lower().endswith(".dll") for n in names):
-        out.append("no plugin DLLs under core/")
-    # The browser source falls back to Chromium's en-US strings for every
-    # language whose pack is not shipped (OBS_CEF_LOCALES), so en-US must be.
-    if BROWSER_DLL in lower and BROWSER_FALLBACK_LOCALE.lower() not in lower:
-        out.append(f"{BROWSER_DLL} is in the zip but {BROWSER_FALLBACK_LOCALE} is not")
-    pdbs = [n for n in names if n.lower().endswith(".pdb")]
-    if pdbs:
-        out.append(
-            f"{len(pdbs)} PDBs in the zip (first: {pdbs[0]}); ship them in the symbols zip"
-        )
     for n in names:
         if not n.lower().endswith((".exe", ".dll")):
             continue
@@ -125,6 +122,29 @@ def problems(zf: zipfile.ZipFile) -> list[str]:
     return out
 
 
+def problems(zf: zipfile.ZipFile, *, require_mcp: bool = False) -> list[str]:
+    names = [n for n in zf.namelist() if not n.endswith("/")]
+    lower = {n.lower() for n in names}
+    out: list[str] = []
+    if EXPECTED_EXE not in names:
+        out.append(f"{EXPECTED_EXE} is not in the zip")
+    if require_mcp:
+        out.extend(_missing_mcp_entries(lower))
+    if not any(n.startswith("core/") and n.lower().endswith(".dll") for n in names):
+        out.append("no plugin DLLs under core/")
+    # The browser source falls back to Chromium's en-US strings for every
+    # language whose pack is not shipped (OBS_CEF_LOCALES), so en-US must be.
+    if BROWSER_DLL in lower and BROWSER_FALLBACK_LOCALE.lower() not in lower:
+        out.append(f"{BROWSER_DLL} is in the zip but {BROWSER_FALLBACK_LOCALE} is not")
+    pdbs = [n for n in names if n.lower().endswith(".pdb")]
+    if pdbs:
+        out.append(
+            f"{len(pdbs)} PDBs in the zip (first: {pdbs[0]}); ship them in the symbols zip"
+        )
+    out.extend(_missing_vc_runtime_imports(zf, names, lower))
+    return out
+
+
 def version_problem(output: str, expected: str | None) -> str | None:
     """Why `obs64.exe --version` output is not the Rust beta `expected`, or None."""
     if not expected:
@@ -137,7 +157,7 @@ def version_problem(output: str, expected: str | None) -> str | None:
 
 def check(zip_path: str, run: bool, expect_version: str | None = None) -> int:
     with zipfile.ZipFile(zip_path) as zf:
-        found = problems(zf)
+        found = problems(zf, require_mcp=bool(expect_version))
         for p in found:
             print(f"::error::{p}")
         if found:

@@ -4,39 +4,66 @@ fn into_c_string(text: String) -> *mut c_char {
     CString::new(text).unwrap_or_default().into_raw()
 }
 
+#[cfg(not(feature = "embedded-host"))]
 #[unsafe(no_mangle)]
 pub extern "C" fn obs_module_ver() -> u32 {
     crate::host::version()
 }
 
+#[cfg(not(feature = "embedded-host"))]
 #[unsafe(no_mangle)]
 pub extern "C" fn obs_module_set_pointer(module: *mut c_void) {
     crate::host::set_module_pointer(module);
 }
 
+#[cfg(not(feature = "embedded-host"))]
 #[unsafe(no_mangle)]
 pub extern "C" fn obs_module_load() -> bool {
     crate::host::load()
 }
 
+#[cfg(not(feature = "embedded-host"))]
 #[unsafe(no_mangle)]
 pub extern "C" fn obs_module_unload() {
     crate::host::unload();
 }
 
+#[cfg(not(feature = "embedded-host"))]
 #[unsafe(no_mangle)]
 pub extern "C" fn obs_module_name() -> *const c_char {
     c"OBS Control API".as_ptr()
 }
 
+#[cfg(not(feature = "embedded-host"))]
 #[unsafe(no_mangle)]
 pub extern "C" fn obs_module_description() -> *const c_char {
     c"Owner-only MCP socket and opt-in loopback HTTP server for the running OBS instance".as_ptr()
 }
 
+#[cfg(not(feature = "embedded-host"))]
 #[unsafe(no_mangle)]
 pub extern "C" fn obs_module_author() -> *const c_char {
     c"obs-rust".as_ptr()
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn obs_mcp_module_version() -> u32 {
+    crate::host::version()
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn obs_mcp_module_set_pointer(module: *mut c_void) {
+    crate::host::set_module_pointer(module);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn obs_mcp_module_load() -> bool {
+    crate::host::load()
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn obs_mcp_module_unload() {
+    crate::host::unload();
 }
 
 #[unsafe(no_mangle)]

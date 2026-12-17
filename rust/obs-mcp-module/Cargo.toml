@@ -8,7 +8,7 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 [lib]
-crate-type = ["cdylib", "staticlib"]
+crate-type = ["staticlib"]
 test = false
 doctest = false
 [features]
@@ -16,6 +16,9 @@ default = []
 # Binds the module to libobs C symbols; kept opt-in so `--workspace` test
 # builds on Windows do not unify `obs-mcp/libobs` into non-libobs binaries (#7036).
 libobs = ["obs-mcp/libobs"]
+# Suppresses OBS plugin C exports (`obs_module_*`) when linked as a staticlib
+# into the CMake `plugins/obs-mcp` module, which provides the Qt UI host.
+embedded-host = ["libobs"]
 [lints]
 workspace = true
 [dependencies]
