@@ -867,10 +867,13 @@ fn main() {
         // C and the Rust port's adapter alike.
         .include(manifest.join("oracle/ffmpeg-shim"))
         // audio-monitoring/osx/coreaudio-enum-devices.c.h and its adapter
-        // include CoreFoundation/CFString.h and CoreAudio/CoreAudio.h, which
-        // the Rust test runners do not have. The stand-in declares the types,
-        // selectors and calls they use (oracle/coreaudio-shim), for the
-        // original C and the Rust port's adapter alike.
+        // include CoreFoundation/CFString.h and CoreAudio/CoreAudio.h;
+        // audio-monitoring/osx/coreaudio-output.c.h and its adapter include
+        // CoreAudio/CoreAudio.h, AudioToolbox/AudioQueue.h and
+        // CoreFoundation/CFString.h, which the Rust test runners do not have.
+        // The stand-in declares the types, selectors and calls they use
+        // (oracle/coreaudio-shim), for the original C and the Rust port's
+        // adapter alike.
         .include(manifest.join("oracle/coreaudio-shim"))
         .std("c11");
     // The real build is gnu17, whose glibc headers see _DEFAULT_SOURCE (POSIX
