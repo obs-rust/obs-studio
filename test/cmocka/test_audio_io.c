@@ -208,6 +208,65 @@ static void connect_disconnect(void **state)
 	audio_output_close(audio);
 }
 
+/* Relaxed atomics give ThreadSanitizer no happens-before edge, so a test
+ * that signals through them still sees a missing order in the code under
+ * test (a libobs os_atomic_* would add one and hide it). */
+#ifdef _MSC_VER
+#define relaxed_load(p) (*(volatile long *)(p))
+#define relaxed_store(p, v) (*(volatile long *)(p) = (v))
+#define relaxed_inc(p) (os_atomic_inc_long(p) - 1)
+#else
+#define relaxed_load(p) __atomic_load_n((p), __ATOMIC_RELAXED)
+#define relaxed_store(p, v) __atomic_store_n((p), (v), __ATOMIC_RELAXED)
+#define relaxed_inc(p) __atomic_fetch_add((p), 1, __ATOMIC_RELAXED)
+#endif
+
+struct drain_probe {
+	long calls;
+	long inside;
+	int written;
+};
+
+static void slow_output(void *param, size_t mix_idx, struct audio_data *data)
+{
+	struct drain_probe *probe = param;
+	(void)mix_idx;
+	(void)data;
+	if (relaxed_inc(&probe->calls) != 0)
+		return;
+	relaxed_store(&probe->inside, 1);
+	/* the test thread disconnects while this callback still runs */
+	os_sleep_ms(200);
+	probe->written = 1;
+}
+
+/* disconnect() of an input whose callback is running on the audio thread
+ * returns only after that callback has returned, and everything the
+ * callback did comes before the return: a caller may free what the
+ * callback used (obs_encoder_shutdown clears the encoder fields that
+ * receive_audio read, #7016). In the C the callback runs under
+ * input_mutex. The plain read below is the check ThreadSanitizer makes. */
+static void disconnect_waits_for_running_callback(void **state)
+{
+	UNUSED_PARAMETER(state);
+	assert_true(obs_up);
+
+	audio_t *audio = NULL;
+	struct audio_output_info info = stereo_info();
+	assert_int_equal(audio_output_open(&audio, &info), AUDIO_OUTPUT_SUCCESS);
+
+	struct drain_probe probe = {0};
+	assert_true(audio_output_connect(audio, 0, NULL, slow_output, &probe));
+	for (int i = 0; i < 3000 && !relaxed_load(&probe.inside); i++)
+		os_sleep_ms(1);
+	assert_true(relaxed_load(&probe.inside));
+
+	audio_output_disconnect(audio, 0, slow_output, &probe);
+	assert_int_equal(probe.written, 1);
+
+	audio_output_close(audio);
+}
+
 /* NULL-only getters: get_info and active guard NULL, the rest do not. */
 static void null_surface(void **state)
 {
@@ -330,6 +389,7 @@ int main(void)
 		cmocka_unit_test(open_getters_stereo),
 		cmocka_unit_test(open_getters_planar),
 		cmocka_unit_test(connect_disconnect),
+		cmocka_unit_test(disconnect_waits_for_running_callback),
 		cmocka_unit_test(input_thread_runs),
 	};
 	return cmocka_run_group_tests(tests, group_setup, group_teardown);
