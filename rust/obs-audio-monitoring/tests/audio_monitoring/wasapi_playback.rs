@@ -53,6 +53,10 @@ pub(crate) enum Scenario {
     Stalled = 13,
 }
 
+// The oracle's numbering: only the Tier 3 parity test
+// (`wasapi_playback_parity.rs`, `#![cfg(windows)]`) reads it, so it is absent
+// on the other hosts where the Tier 1 cases still build this enum.
+#[cfg(windows)]
 impl Scenario {
     /// The oracle's `int` for this scenario.
     pub(crate) const fn as_i32(self) -> i32 {
