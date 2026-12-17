@@ -64,12 +64,14 @@ uint64_t obs_profiler_enum_serial(uint32_t list, const struct obs_context_data *
 		    : ((const struct obs_encoder *)context)->profiler_serial;
 }
 
-/* An encoder's info.type, an output's info.flags. */
+/* An encoder's type, an output's info.flags. The encoder's comes from
+ * orig_info, written only at create: obs_encoder_initialize copies orig_info
+ * over info on another thread while this enumeration runs (#7016). */
 uint32_t obs_profiler_enum_kind_word(uint32_t list, const struct obs_context_data *context);
 uint32_t obs_profiler_enum_kind_word(uint32_t list, const struct obs_context_data *context)
 {
 	return list ? ((const struct obs_output *)context)->info.flags
-		    : (uint32_t)((const struct obs_encoder *)context)->info.type;
+		    : (uint32_t)((const struct obs_encoder *)context)->orig_info.type;
 }
 
 static volatile long *obs_profiler_enum_ns_field(uint32_t list, struct obs_context_data *context)

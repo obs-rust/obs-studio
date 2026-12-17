@@ -1,6 +1,7 @@
 //! Private field-address conversion and atomic loads under the original C contract.
 use core::ffi::{CStr, c_char, c_int, c_void};
 use core::sync::atomic::{AtomicBool, Ordering};
+use obs_util::ffi::tsan;
 
 #[repr(C)]
 pub struct Fields {
@@ -24,10 +25,16 @@ unsafe fn load(encoder: *const c_void, field: impl FnOnce(Fields) -> *const bool
     }
     // SAFETY: NULL is rejected before C takes member addresses. The caller
     // retains the encoder, and C accesses these bool fields atomically too.
-    unsafe {
+    let flag = unsafe {
         let pointer = field(obs_encoder_state_queries_fields(encoder));
-        Some(AtomicBool::from_ptr(pointer.cast_mut()).load(Ordering::SeqCst))
-    }
+        AtomicBool::from_ptr(pointer.cast_mut())
+    };
+    let value = flag.load(Ordering::SeqCst);
+    // TSan does not see the Rust load: it acquires what the C writer's
+    // os_atomic_set_bool released, so a caller that saw the encoder go
+    // inactive reads what remove_connection wrote before (#7016).
+    tsan::acquire(flag);
+    Some(value)
 }
 
 /// # Safety
