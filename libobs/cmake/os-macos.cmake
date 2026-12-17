@@ -11,9 +11,6 @@ target_link_libraries(
 )
 
 libobs_add_host_sources(MACOS)
-# audio-monitoring/osx/coreaudio-enum-devices.c: the adapter the hybrid keeps,
-# next to the Rust coreaudio_enum_devices shims (#7068).
-target_sources(libobs-objects PRIVATE build/libobs.rust-coreaudio-enum-devices+.h.c)
 
 foreach(target libobs-objects libobs)
   target_compile_options(${target} PUBLIC "$<$<NOT:$<COMPILE_LANGUAGE:Swift>>:-Wno-shorten-64-to-32>")

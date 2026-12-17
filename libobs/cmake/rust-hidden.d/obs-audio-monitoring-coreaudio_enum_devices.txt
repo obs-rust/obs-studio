@@ -1,0 +1,5 @@
+# coreaudio-enum-devices.c: get_desktop_default_id() has no EXPORT, so the
+# shim stays hidden the same way. devices_match() is named by the
+# pulse_context fragment, whose module shares the symbol on the PulseAudio
+# hosts.
+get_desktop_default_id

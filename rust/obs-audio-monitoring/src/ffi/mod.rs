@@ -1,6 +1,11 @@
 //! C ABI shims, one module per C file.
 
 pub mod coreaudio_devices;
+// The CoreAudio enumeration shims call the hidden `coreaudio_enum_*`
+// adapter, which only libobs provides; a plugin staticlib reusing this
+// crate must not carry them. libobs-rust turns on `libobs-adapters`.
+#[cfg(all(target_os = "macos", feature = "libobs-adapters"))]
+pub mod coreaudio_enum_devices;
 pub mod coreaudio_pacing;
 pub mod monitor_delay;
 pub mod monitoring_mix;

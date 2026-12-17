@@ -1,0 +1,5 @@
+# coreaudio-enum-devices.c and coreaudio-monitoring-available.c: the
+# CoreAudio monitor's two EXPORT functions, now defined by
+# obs-audio-monitoring::ffi::coreaudio_enum_devices on macOS.
+obs_audio_monitoring_available
+obs_enum_audio_monitoring_devices
