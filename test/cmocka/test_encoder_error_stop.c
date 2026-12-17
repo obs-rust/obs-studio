@@ -933,6 +933,16 @@ static void *stop_output_c_thread(void *param)
 	return NULL;
 }
 
+/* The race children exit without obs_shutdown(), but each stopped output still
+ * has an unjoined end of capture thread. Destroying an inactive output joins it
+ * and frees nothing the child still uses. */
+static void release_inactive_outputs(obs_output_t *a, obs_output_t *b, obs_output_t *c)
+{
+	obs_output_release(a);
+	obs_output_release(b);
+	obs_output_release(c);
+}
+
 static int stop_start_race_child(int unused)
 {
 	UNUSED_PARAMETER(unused);
@@ -1048,7 +1058,10 @@ static int stop_start_race_child(int unused)
 		return RESULT_RACE_B_END_CAPTURE_HUNG;
 	watched_texture_encoders[0] = NULL;
 	/* This child is process-isolated. Exit without teardown so the regression
-	 * assertion remains B's frames and bounded stop, not A's cleanup path. */
+	 * assertion remains B's frames and bounded stop, not A's cleanup path.
+	 * Release only the outputs, which are inactive: destroy joins their end of
+	 * capture threads, which would otherwise leak (#7020). */
+	release_inactive_outputs(output_a, output_b, NULL);
 	return RESULT_OK;
 }
 
@@ -1221,6 +1234,9 @@ static int gpu_encoder_teardown_wakes_every_waiting_start_child(int unused)
 		"GPU encode teardown broadcast: B and C were both in the teardown wait (%ld, %ld waits), "
 		"then both restarted and encoded frames\n",
 		os_atomic_load_long(&start_waiters_b), os_atomic_load_long(&start_waiters_c));
+	/* All three outputs are inactive: join their end of capture threads, as in
+	 * stop_start_race_child (#7020). */
+	release_inactive_outputs(output_a, output_b, output_c);
 	return RESULT_OK;
 }
 
