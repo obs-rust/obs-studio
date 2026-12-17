@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
 """Reproducible Split-GPU / PCIe Offload hardware probe & release benchmark.
 
 Probes physical GPUs on the host, runs release-mode (`rustc -O`) single-GPU
