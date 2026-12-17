@@ -36,13 +36,6 @@ pub fn configure(
     append_sources(sets, "LIBOBS_WINDOWS_OBFUSCATE_SOURCES", root, library)?;
     library.file_name = Some("obs.dll".into());
     library.include_dirs.push(root.join("deps/w32-pthreads"));
-    let version = api_version(root)?;
-    library
-        .source_compile_options
-        .extend([SourceCompileOptions {
-            sources: vec![root.join("libobs/build/libobs.rust-win-crash-handler+.h.c")],
-            options: vec![format!("/DOBS_VERSION=\"{}\"", version.join("."))],
-        }]);
     for name in [
         "kernel32", "user32", "gdi32", "winspool", "shell32", "ole32", "oleaut32", "uuid",
         "comdlg32", "advapi32", "avrt", "dwmapi", "dxgi", "winmm", "rpcrt4",
@@ -108,6 +101,13 @@ pub fn configure_variant(
     if let Some(archive) = rust_archive {
         // The C halves that call a Rust-only entry: hybrid only (#7002).
         append_sources(sets, "LIBOBS_WINDOWS_RUST_SOURCES", root, library)?;
+        // Only the hybrid builds this group; options for a source outside the
+        // target fail the C reference build.
+        let version = api_version(root)?;
+        library.source_compile_options.push(SourceCompileOptions {
+            sources: vec![root.join("libobs/build/libobs.rust-win-crash-handler+.h.c")],
+            options: vec![format!("/DOBS_VERSION=\"{}\"", version.join("."))],
+        });
         let archive = dunce::canonicalize(archive).map_err(|e| e.to_string())?;
         library
             .link_options
