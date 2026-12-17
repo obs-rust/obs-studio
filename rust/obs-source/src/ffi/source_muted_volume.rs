@@ -9,9 +9,16 @@
 //! reads they were and `user_muted` the C's `os_atomic_load_bool()`. Like
 //! the C, nothing checks the source: the callers pass a live one.
 //!
-//! No intentional differences from C.
+//! Intentional difference from C (#7085): the two stop times
+//! (`push_to_mute_stop_time`, `push_to_talk_stop_time`) are loaded and
+//! stored as relaxed 64-bit atomics through their address. `source_muted()`
+//! writes and reads them under `audio_mutex` on the audio output path and
+//! `get_source_volume()` under `audio_buf_mutex` on the mix thread, so the
+//! C's plain accesses were a data race. Both paths still share one stop time
+//! per key and every value is the C's.
 
 use core::ffi::{c_int, c_void};
+use core::sync::atomic::{AtomicU64, Ordering};
 
 use crate::muted_volume::{self, Flags, Host, Key};
 
@@ -20,8 +27,7 @@ unsafe extern "C" {
     fn obs_source_muted_volume_user_pressed(source: *const c_void, key: c_int) -> bool;
     fn obs_source_muted_volume_pressed(source: *const c_void, key: c_int) -> bool;
     fn obs_source_muted_volume_delay(source: *const c_void, key: c_int) -> u64;
-    fn obs_source_muted_volume_stop_time(source: *const c_void, key: c_int) -> u64;
-    fn obs_source_muted_volume_set_stop_time(source: *mut c_void, key: c_int, stop_time: u64);
+    fn obs_source_muted_volume_stop_time_ptr(source: *mut c_void, key: c_int) -> *mut u64;
     fn obs_source_muted_volume_enabled(source: *const c_void) -> bool;
     fn obs_source_muted_volume_user_muted(source: *const c_void) -> bool;
     fn obs_source_muted_volume_muted(source: *const c_void) -> bool;
@@ -33,6 +39,21 @@ const fn key_number(key: Key) -> c_int {
     match key {
         Key::Mute => 0,
         Key::Talk => 1,
+    }
+}
+
+/// The key's stop-time field of a live source, as an atomic.
+///
+/// # Safety
+/// `source` is a live source; the field stays valid while it lives.
+unsafe fn stop_time_field<'a>(source: *mut c_void, key: Key) -> &'a AtomicU64 {
+    // SAFETY: the adapter returns the address of an aligned `uint64_t` in
+    // the live source, which every accessor of it now reaches atomically.
+    unsafe {
+        AtomicU64::from_ptr(obs_source_muted_volume_stop_time_ptr(
+            source,
+            key_number(key),
+        ))
     }
 }
 
@@ -62,11 +83,11 @@ impl Host for Libobs {
     }
     fn stop_time(&self, source: *mut c_void, key: Key) -> u64 {
         // SAFETY: a live source.
-        unsafe { obs_source_muted_volume_stop_time(source, key_number(key)) }
+        unsafe { stop_time_field(source, key) }.load(Ordering::Relaxed)
     }
     fn set_stop_time(&self, source: *mut c_void, key: Key, stop_time: u64) {
-        // SAFETY: a live source; the C writes the field without a lock too.
-        unsafe { obs_source_muted_volume_set_stop_time(source, key_number(key), stop_time) }
+        // SAFETY: a live source.
+        unsafe { stop_time_field(source, key) }.store(stop_time, Ordering::Relaxed);
     }
     fn enabled(&self, source: *mut c_void) -> bool {
         // SAFETY: a live source.

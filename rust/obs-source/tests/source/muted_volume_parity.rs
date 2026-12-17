@@ -8,7 +8,9 @@
 //! flags with edge stop times, delays and clocks, the characterized press
 //! and release sequence, and random call sequences on one source. Seven
 //! mutants of the exports, built on the same adapters, must not.
-//! No intentional differences or exclusions.
+//! The production host reaches the stop times as relaxed atomics (#7085);
+//! single-threaded, that is the same value the C reads and writes, so the
+//! parity holds as before. No intentional differences or exclusions.
 use core::ffi::{c_int, c_void};
 use obs_source::ffi::source_muted_volume as rust;
 use obs_source::{ptm_gate, volume_apply};
@@ -43,8 +45,7 @@ unsafe extern "C" {
     fn obs_source_muted_volume_user_pressed(source: *const c_void, key: c_int) -> bool;
     fn obs_source_muted_volume_pressed(source: *const c_void, key: c_int) -> bool;
     fn obs_source_muted_volume_delay(source: *const c_void, key: c_int) -> u64;
-    fn obs_source_muted_volume_stop_time(source: *const c_void, key: c_int) -> u64;
-    fn obs_source_muted_volume_set_stop_time(source: *mut c_void, key: c_int, stop_time: u64);
+    fn obs_source_muted_volume_stop_time_ptr(source: *mut c_void, key: c_int) -> *mut u64;
     fn obs_source_muted_volume_enabled(source: *const c_void) -> bool;
     fn obs_source_muted_volume_user_muted(source: *const c_void) -> bool;
     fn obs_source_muted_volume_muted(source: *const c_void) -> bool;
@@ -115,14 +116,11 @@ fn mutant_gate(mutant: Mutant, user: bool, source: *mut c_void, os_time: u64) ->
                     key
                 };
                 let delay = obs_source_muted_volume_delay(source, delay_key);
-                obs_source_muted_volume_set_stop_time(
-                    source,
-                    key,
-                    ptm_gate::stop_time(os_time, delay),
-                );
+                obs_source_muted_volume_stop_time_ptr(source, key)
+                    .write(ptm_gate::stop_time(os_time, delay));
             }
         }
-        let stop = |key: c_int| obs_source_muted_volume_stop_time(source, key);
+        let stop = |key: c_int| obs_source_muted_volume_stop_time_ptr(source, key).read();
         let mute_active = pressed(0) || ptm_gate::held(os_time, stop(0));
         let talk_active = pressed(1) || ptm_gate::held(os_time, stop(1));
         let muted_flag = || {
