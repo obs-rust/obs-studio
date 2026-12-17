@@ -1,4 +1,4 @@
-#include "libobs/build/libobs.pch.h"
+#include "libobs/build/libobs-ported-wait-for-queued-destroys.pch.h"
 
 /* obs_wait_for_queued_destroys(), moved out of obs.c.h byte for byte
  * (#7101). It drains the core's destruction task queue unless the caller
