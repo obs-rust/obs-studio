@@ -7,9 +7,10 @@
  *
  * Every call appends a line to the trace (oracle/pulse_wrapper_shim.h), the
  * knobs decide the failures, and a script decides the states
- * pa_context_get_state() and pa_operation_get_state() report. The one
- * asynchronous call the wrapper makes, pa_context_get_server_info(), invokes
- * its callback at once, as a server that answered before the caller looked
+ * pa_context_get_state() and pa_operation_get_state() report. The two
+ * asynchronous calls the wrapper makes, pa_context_get_server_info() and
+ * pa_context_get_sink_info_list() (once a test scripts sinks), invoke their
+ * callbacks at once, as a server that answered before the caller looked
  * would: the wrapper's own signal, wait and operation-state loop then run
  * deterministically.
  *
@@ -33,6 +34,8 @@
 
 #define SHIM_TRACE_SIZE 16384
 #define SHIM_MAX_STATES 32
+#define SHIM_MAX_SINKS 8
+#define SHIM_SINK_TEXT_MAX 64
 
 static char shim_trace[SHIM_TRACE_SIZE];
 static size_t shim_trace_len;
@@ -44,6 +47,13 @@ static size_t shim_context_state_index;
 static int shim_operation_states[SHIM_MAX_STATES];
 static size_t shim_operation_state_count;
 static size_t shim_operation_state_index;
+
+static int shim_sink_scripted;
+static size_t shim_sink_count;
+static const char *shim_sink_descriptions[SHIM_MAX_SINKS];
+static const char *shim_sink_names[SHIM_MAX_SINKS];
+static char shim_sink_description_text[SHIM_MAX_SINKS][SHIM_SINK_TEXT_MAX];
+static char shim_sink_name_text[SHIM_MAX_SINKS][SHIM_SINK_TEXT_MAX];
 
 /* Distinct non-NULL handles, aligned and never dereferenced: each side only
  * passes them back to us and compares them. */
@@ -110,6 +120,8 @@ void oracle_pulse_shim_reset(void)
 	shim_operation_state_count = 0;
 	shim_operation_state_index = 0;
 	shim_operation_index = 0;
+	shim_sink_scripted = 0;
+	shim_sink_count = 0;
 }
 
 void oracle_pulse_shim_set(int knob, int value)
@@ -137,6 +149,35 @@ void oracle_pulse_shim_operation_states(const int *states, size_t count)
 		memcpy(shim_operation_states, states, count * sizeof(states[0]));
 	shim_operation_state_count = count;
 	shim_operation_state_index = 0;
+}
+
+/* A copy of `text` in `buffer`, truncated to fit, or NULL for NULL. */
+static const char *shim_store_text(char *buffer, const char *text)
+{
+	if (!text)
+		return NULL;
+	size_t length = strlen(text);
+	if (length >= SHIM_SINK_TEXT_MAX)
+		length = SHIM_SINK_TEXT_MAX - 1;
+	memcpy(buffer, text, length);
+	buffer[length] = '\0';
+	return buffer;
+}
+
+void oracle_pulse_shim_sinks(const struct oracle_pulse_sink *sinks, size_t count)
+{
+	shim_sink_scripted = 1;
+	if (!sinks)
+		count = 0;
+	if (count > SHIM_MAX_SINKS)
+		count = SHIM_MAX_SINKS;
+	shim_sink_count = 0;
+	for (size_t index = 0; index < count; index++) {
+		shim_sink_descriptions[index] =
+			shim_store_text(shim_sink_description_text[index], sinks[index].description);
+		shim_sink_names[index] = shim_store_text(shim_sink_name_text[index], sinks[index].name);
+		shim_sink_count += 1;
+	}
 }
 
 size_t oracle_pulse_shim_take_trace(char *out, size_t capacity)
@@ -285,7 +326,7 @@ pa_operation *pa_context_subscribe(pa_context *c, pa_subscription_mask_t m, pa_c
 
 /* <pulse/introspect.h> */
 
-/* The one call that answers: the wrapper's callback runs before it returns,
+/* The server info answers: the wrapper's callback runs before it returns,
  * and the wrapper's wait loop finds the operation done. */
 pa_operation *pa_context_get_server_info(pa_context *c, pa_server_info_cb_t cb, void *userdata)
 {
@@ -309,10 +350,23 @@ pa_operation *pa_context_get_server_info(pa_context *c, pa_server_info_cb_t cb, 
 	return shim_operation();
 }
 
+/* The sink list answers the same way once a test has scripted sinks: the
+ * callback runs for every sink, then for the end of the list (eol 1, no sink
+ * info), and the wrapper's wait loop finds the operation done. With no script
+ * the callback is never called. */
 pa_operation *pa_context_get_sink_info_list(pa_context *c, pa_sink_info_cb_t cb, void *userdata)
 {
 	shim_append("context.sink_info_list:%d:%d\n", c != NULL, cb != NULL);
-	(void)userdata;
+	if (cb && shim_sink_scripted) {
+		for (size_t index = 0; index < shim_sink_count; index++) {
+			pa_sink_info info;
+			memset(&info, 0, sizeof(info));
+			info.name = shim_sink_names[index];
+			info.description = shim_sink_descriptions[index];
+			cb(c, &info, 0, userdata);
+		}
+		cb(c, NULL, 1, userdata);
+	}
 	return shim_operation();
 }
 
