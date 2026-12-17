@@ -19,4 +19,15 @@ if(OS_WINDOWS)
   obs_msvc_exempt_c4201(obs-studio-rust-cli)
 endif()
 
-set_target_properties_obs(obs-studio-rust-cli PROPERTIES FOLDER plugins/obs-mcp OUTPUT_NAME obs-studio-rust)
+if(OS_MACOS)
+  # macOS APFS is case-insensitive by default, so `obs-studio-rust` inside
+  # Contents/MacOS/ would collide with the main GUI binary `OBS-Studio-Rust`.
+  set(_obs_mcp_cli_output_name obs-studio-rust-cli)
+else()
+  set(_obs_mcp_cli_output_name obs-studio-rust)
+endif()
+
+set_target_properties_obs(
+  obs-studio-rust-cli
+  PROPERTIES FOLDER plugins/obs-mcp OUTPUT_NAME "${_obs_mcp_cli_output_name}"
+)
