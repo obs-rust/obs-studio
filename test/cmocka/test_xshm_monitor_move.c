@@ -22,6 +22,7 @@
 #include <string.h>
 
 #include <util/platform.h>
+#include <util/threading.h>
 
 #define MON_W 320
 #define MON_H 240
@@ -151,6 +152,35 @@ static int wait_area_x(struct xshm_data *data, int x, int timeout_ms)
 	}
 }
 
+/* The cursor's x as the video thread sees it. The plugin moves the cursor
+ * on the video thread without a lock, so a tick callback, which runs on that
+ * thread, copies it for the test (#7020). */
+static volatile bool seen_cursor;
+static volatile long seen_cursor_x;
+static volatile long seen_ticks;
+
+static void copy_cursor(void *param, float seconds)
+{
+	UNUSED_PARAMETER(seconds);
+	struct xshm_data *data = param;
+	xcb_xcursor_t *cursor = data->cursor;
+	if (cursor)
+		os_atomic_set_long(&seen_cursor_x, (long)cursor->x_org);
+	os_atomic_set_bool(&seen_cursor, cursor != NULL);
+	os_atomic_inc_long(&seen_ticks);
+}
+
+/* The cursor's x, copied by a tick that began after the call. */
+static int cursor_x_now(void)
+{
+	const long start = os_atomic_load_long(&seen_ticks);
+	for (int ms = 0; os_atomic_load_long(&seen_ticks) < start + 2; ms++) {
+		assert_true(ms < 2000);
+		os_sleep_ms(1);
+	}
+	return (int)os_atomic_load_long(&seen_cursor_x);
+}
+
 static void cursor_follows_monitor_move(void **state)
 {
 	(void)state;
@@ -176,20 +206,23 @@ static void cursor_follows_monitor_move(void **state)
 
 	struct xshm_data *data = obs_obj_get_data(source);
 	assert_non_null(data);
+	obs_add_tick_callback(copy_cursor, data);
 	assert_true(wait_area_x(data, 640, 2000) >= 0);
-	assert_non_null(data->cursor);
-	fprintf(stderr, "start: area x %d, cursor x %d\n", (int)data->adj_x_org, data->cursor->x_org);
-	assert_int_equal(data->cursor->x_org, 640);
+	const int start_cursor_x = cursor_x_now();
+	assert_true(os_atomic_load_bool(&seen_cursor));
+	fprintf(stderr, "start: area x %d, cursor x %d\n", (int)data->adj_x_org, start_cursor_x);
+	assert_int_equal(start_cursor_x, 640);
 
 	/* Same size, new place. */
 	delete_monitor();
 	assert_true(set_monitor(320));
 	const int ms = wait_area_x(data, 320, 2000);
 	os_sleep_ms(100);
-	fprintf(stderr, "moved: area x %d after %d ms, cursor x %d\n", (int)data->adj_x_org, ms, data->cursor->x_org);
+	const int cursor_x = cursor_x_now();
 	const int area_x = (int)data->adj_x_org;
-	const int cursor_x = data->cursor->x_org;
+	fprintf(stderr, "moved: area x %d after %d ms, cursor x %d\n", area_x, ms, cursor_x);
 
+	obs_remove_tick_callback(copy_cursor, data);
 	obs_source_dec_showing(source);
 	obs_source_release(source);
 	delete_monitor();
