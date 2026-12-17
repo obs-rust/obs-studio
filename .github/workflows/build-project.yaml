@@ -537,13 +537,13 @@ jobs:
       # step below to `soldr rustup` without adding this, and both app builds
       # then died with `command not found: soldr` (#2699).
       - name: Set Up soldr 🦀
-        uses: zackees/setup-soldr@8b802fd904bd0881985af22e9d19239249f3145e # forge-ci/setup-soldr#785: patched soldr 0.9.68+patch.f4e073915414 (Forge v0.2.0, Dylint 6.6.0, stability fixes)
+        uses: zackees/setup-soldr@8b30a502e928b909ac9e6d0f0808687c5f3e40e7 # forge-ci/setup-soldr#790: patched soldr 0.9.68+patch.afb40697c387 (#4986 reflink dir, #5107 broker skew fix)
         with:
           job-status: ${{ job.status }}
           # One scope for every caller (push.yaml, ci.yml), so PRs replay
           # the verdicts master publishes (forge-ci/setup-soldr#604).
           verdict-scope: build-project
-          version: 0.9.68+patch.f4e073915414
+          version: 0.9.68+patch.afb40697c387
           build-cache: false
           # Fleet cache (forge-ci/cache): the tier that a merge_group run may
           # publish to, which actions/cache structurally cannot. Inert unless
@@ -1521,13 +1521,13 @@ jobs:
       # step below to `soldr rustup` without adding this, and both app builds
       # then died with `The term 'soldr' is not recognized` (#2699).
       - name: Set Up soldr 🦀
-        uses: zackees/setup-soldr@8b802fd904bd0881985af22e9d19239249f3145e # forge-ci/setup-soldr#785: patched soldr 0.9.68+patch.f4e073915414 (Forge v0.2.0, Dylint 6.6.0, stability fixes)
+        uses: zackees/setup-soldr@8b30a502e928b909ac9e6d0f0808687c5f3e40e7 # forge-ci/setup-soldr#790: patched soldr 0.9.68+patch.afb40697c387 (#4986 reflink dir, #5107 broker skew fix)
         with:
           job-status: ${{ job.status }}
           # One scope for every caller (push.yaml, ci.yml), so PRs replay
           # the verdicts master publishes (forge-ci/setup-soldr#604).
           verdict-scope: build-project
-          version: 0.9.68+patch.f4e073915414
+          version: 0.9.68+patch.afb40697c387
           build-cache: false
           # Cook the workspace dependencies the app build compiles anyway.
           prebuild-deps-flags: --release
@@ -1865,14 +1865,14 @@ jobs:
       # merge-group runs restore. Local act/act2 saves stay enabled.
       - name: Set Up soldr 🦀
         id: setup-soldr
-        uses: zackees/setup-soldr@8b802fd904bd0881985af22e9d19239249f3145e # forge-ci/setup-soldr#785: patched soldr 0.9.68+patch.f4e073915414 (Forge v0.2.0, Dylint 6.6.0, stability fixes)
+        uses: zackees/setup-soldr@8b30a502e928b909ac9e6d0f0808687c5f3e40e7 # forge-ci/setup-soldr#790: patched soldr 0.9.68+patch.afb40697c387 (#4986 reflink dir, #5107 broker skew fix)
         with:
           job-status: ${{ job.status }}
           # One scope for every caller (push.yaml, ci.yml), so PRs replay
           # the verdicts master publishes (forge-ci/setup-soldr#604).
           verdict-scope: build-project
           # soldr 0.9.54 embeds zccache 1.15.14+ (has zackees/zccache#1937).
-          version: 0.9.68+patch.f4e073915414
+          version: 0.9.68+patch.afb40697c387
           build-cache: false
           # Fast Gate's consumer is `cargo test`, so cook the `test` profile
           # it compiles in: a `--release` cook on core runs left that build
@@ -2203,11 +2203,11 @@ jobs:
         run: git submodule update --init --depth 1 deps/libdshowcapture/src
 
       - name: Set Up soldr 🦀
-        uses: zackees/setup-soldr@8b802fd904bd0881985af22e9d19239249f3145e # forge-ci/setup-soldr#785: patched soldr 0.9.68+patch.f4e073915414 (Forge v0.2.0, Dylint 6.6.0, stability fixes)
+        uses: zackees/setup-soldr@8b30a502e928b909ac9e6d0f0808687c5f3e40e7 # forge-ci/setup-soldr#790: patched soldr 0.9.68+patch.afb40697c387 (#4986 reflink dir, #5107 broker skew fix)
         with:
           job-status: ${{ job.status }}
           verdict-scope: build-project
-          version: 0.9.68+patch.f4e073915414
+          version: 0.9.68+patch.afb40697c387
           build-cache: false
           # Compile-only C/C++ lane; opt-in Rust linking uses a cross-target
           # release tree, not this host dev cook (#3767).
@@ -2311,13 +2311,13 @@ jobs:
           clean: ${{ steps.compiled-seed.outputs.clean != 'false' }}
 
       - name: Set Up soldr 🦀
-        uses: zackees/setup-soldr@8b802fd904bd0881985af22e9d19239249f3145e # forge-ci/setup-soldr#785: patched soldr 0.9.68+patch.f4e073915414 (Forge v0.2.0, Dylint 6.6.0, stability fixes)
+        uses: zackees/setup-soldr@8b30a502e928b909ac9e6d0f0808687c5f3e40e7 # forge-ci/setup-soldr#790: patched soldr 0.9.68+patch.afb40697c387 (#4986 reflink dir, #5107 broker skew fix)
         with:
           job-status: ${{ job.status }}
           # One scope for every caller (push.yaml, ci.yml), so PRs replay
           # the verdicts master publishes (forge-ci/setup-soldr#604).
           verdict-scope: build-project
-          version: 0.9.68+patch.f4e073915414
+          version: 0.9.68+patch.afb40697c387
           build-cache: false
           # One Linux layer with Fast Gate: a second profile is a second 1.2 GB
           # entry of the `deps` family (#2661).
@@ -2422,12 +2422,12 @@ jobs:
           persist-credentials: false
 
       - name: Set Up soldr 🦀
-        uses: zackees/setup-soldr@8b802fd904bd0881985af22e9d19239249f3145e # forge-ci/setup-soldr#785: patched soldr 0.9.68+patch.f4e073915414 (Forge v0.2.0, Dylint 6.6.0, stability fixes)
+        uses: zackees/setup-soldr@8b30a502e928b909ac9e6d0f0808687c5f3e40e7 # forge-ci/setup-soldr#790: patched soldr 0.9.68+patch.afb40697c387 (#4986 reflink dir, #5107 broker skew fix)
         with:
           job-status: ${{ job.status }}
           # Same scope and layer as rust-cross-lint, so it replays master's cache.
           verdict-scope: build-project
-          version: 0.9.68+patch.f4e073915414
+          version: 0.9.68+patch.afb40697c387
           build-cache: false
           prebuild-deps-flags: --profile dev -- --tests
           cache-key-suffix: linux-host-v3
@@ -2477,12 +2477,12 @@ jobs:
           persist-credentials: false
 
       - name: Set Up soldr 🦀
-        uses: zackees/setup-soldr@8b802fd904bd0881985af22e9d19239249f3145e # forge-ci/setup-soldr#785: patched soldr 0.9.68+patch.f4e073915414 (Forge v0.2.0, Dylint 6.6.0, stability fixes)
+        uses: zackees/setup-soldr@8b30a502e928b909ac9e6d0f0808687c5f3e40e7 # forge-ci/setup-soldr#790: patched soldr 0.9.68+patch.afb40697c387 (#4986 reflink dir, #5107 broker skew fix)
         with:
           job-status: ${{ job.status }}
           # Same scope and layer as rust-windows-link, so it replays its cache.
           verdict-scope: build-project
-          version: 0.9.68+patch.f4e073915414
+          version: 0.9.68+patch.afb40697c387
           build-cache: false
           prebuild-deps-flags: --profile dev -- --tests
           cache-key-suffix: linux-host-v3
@@ -2558,12 +2558,12 @@ jobs:
         run: git submodule update --init --depth 1 plugins/obs-websocket
 
       - name: Set Up soldr 🦀
-        uses: zackees/setup-soldr@8b802fd904bd0881985af22e9d19239249f3145e # forge-ci/setup-soldr#785: patched soldr 0.9.68+patch.f4e073915414 (Forge v0.2.0, Dylint 6.6.0, stability fixes)
+        uses: zackees/setup-soldr@8b30a502e928b909ac9e6d0f0808687c5f3e40e7 # forge-ci/setup-soldr#790: patched soldr 0.9.68+patch.afb40697c387 (#4986 reflink dir, #5107 broker skew fix)
         with:
           job-status: ${{ job.status }}
           # Same scope and layer as rust-cross-lint, so it replays master's cache.
           verdict-scope: build-project
-          version: 0.9.68+patch.f4e073915414
+          version: 0.9.68+patch.afb40697c387
           build-cache: false
           # Cross-release archives and Corrosion use separate target trees (#5224).
           prebuild-deps: none
@@ -2616,11 +2616,11 @@ jobs:
           persist-credentials: false
 
       - name: Set Up soldr 🦀
-        uses: zackees/setup-soldr@8b802fd904bd0881985af22e9d19239249f3145e # forge-ci/setup-soldr#785: patched soldr 0.9.68+patch.f4e073915414 (Forge v0.2.0, Dylint 6.6.0, stability fixes)
+        uses: zackees/setup-soldr@8b30a502e928b909ac9e6d0f0808687c5f3e40e7 # forge-ci/setup-soldr#790: patched soldr 0.9.68+patch.afb40697c387 (#4986 reflink dir, #5107 broker skew fix)
         with:
           job-status: ${{ job.status }}
           verdict-scope: build-project
-          version: 0.9.68+patch.f4e073915414
+          version: 0.9.68+patch.afb40697c387
           build-cache: false
           # Cross target tree; no host Rust consumer reuses a cook (#5844).
           prebuild-deps: none
@@ -2691,13 +2691,13 @@ jobs:
           clean: ${{ steps.compiled-seed.outputs.clean != 'false' }}
 
       - name: Set Up soldr 🦀
-        uses: zackees/setup-soldr@8b802fd904bd0881985af22e9d19239249f3145e # forge-ci/setup-soldr#785: patched soldr 0.9.68+patch.f4e073915414 (Forge v0.2.0, Dylint 6.6.0, stability fixes)
+        uses: zackees/setup-soldr@8b30a502e928b909ac9e6d0f0808687c5f3e40e7 # forge-ci/setup-soldr#790: patched soldr 0.9.68+patch.afb40697c387 (#4986 reflink dir, #5107 broker skew fix)
         with:
           job-status: ${{ job.status }}
           # One scope for every caller (push.yaml, ci.yml), so PRs replay
           # the verdicts master publishes (forge-ci/setup-soldr#604).
           verdict-scope: build-project
-          version: 0.9.68+patch.f4e073915414
+          version: 0.9.68+patch.afb40697c387
           build-cache: false
           # One Linux layer with Fast Gate: a second profile is a second 1.2 GB
           # entry of the `deps` family (#2661).
@@ -2776,11 +2776,11 @@ jobs:
           fi
 
       - name: Set Up soldr 🦀
-        uses: zackees/setup-soldr@8b802fd904bd0881985af22e9d19239249f3145e # forge-ci/setup-soldr#785: patched soldr 0.9.68+patch.f4e073915414 (Forge v0.2.0, Dylint 6.6.0, stability fixes)
+        uses: zackees/setup-soldr@8b30a502e928b909ac9e6d0f0808687c5f3e40e7 # forge-ci/setup-soldr#790: patched soldr 0.9.68+patch.afb40697c387 (#4986 reflink dir, #5107 broker skew fix)
         with:
           job-status: ${{ job.status }}
           verdict-scope: build-project
-          version: 0.9.68+patch.f4e073915414
+          version: 0.9.68+patch.afb40697c387
           build-cache: false
           prebuild-deps-flags: --profile dev -- --tests
           cache-key-suffix: linux-host-v3
@@ -2985,14 +2985,14 @@ jobs:
       # merge-group runs restore. Local act/act2 saves stay enabled.
       - name: Set Up soldr 🦀
         id: setup-soldr
-        uses: zackees/setup-soldr@8b802fd904bd0881985af22e9d19239249f3145e # forge-ci/setup-soldr#785: patched soldr 0.9.68+patch.f4e073915414 (Forge v0.2.0, Dylint 6.6.0, stability fixes)
+        uses: zackees/setup-soldr@8b30a502e928b909ac9e6d0f0808687c5f3e40e7 # forge-ci/setup-soldr#790: patched soldr 0.9.68+patch.afb40697c387 (#4986 reflink dir, #5107 broker skew fix)
         with:
           job-status: ${{ job.status }}
           # One scope for every caller (push.yaml, ci.yml), so PRs replay
           # the verdicts master publishes (forge-ci/setup-soldr#604).
           verdict-scope: build-project
           # soldr 0.9.54 embeds zccache 1.15.14+ (has zackees/zccache#1937).
-          version: 0.9.68+patch.f4e073915414
+          version: 0.9.68+patch.afb40697c387
           build-cache: false
           prebuild-deps-flags: --profile dev -- --tests
           save-cache-remote: ${{ github.ref == 'refs/heads/master' }}
@@ -3424,13 +3424,13 @@ jobs:
       # the shims put soldr's cargo/rustc (rust-toolchain.toml) on PATH.
       - name: Set Up soldr 🦀
         id: setup-soldr
-        uses: zackees/setup-soldr@8b802fd904bd0881985af22e9d19239249f3145e # forge-ci/setup-soldr#785: patched soldr 0.9.68+patch.f4e073915414 (Forge v0.2.0, Dylint 6.6.0, stability fixes)
+        uses: zackees/setup-soldr@8b30a502e928b909ac9e6d0f0808687c5f3e40e7 # forge-ci/setup-soldr#790: patched soldr 0.9.68+patch.afb40697c387 (#4986 reflink dir, #5107 broker skew fix)
         with:
           job-status: ${{ job.status }}
           # One scope for every caller (push.yaml, ci.yml), so PRs replay
           # the verdicts master publishes (forge-ci/setup-soldr#604).
           verdict-scope: build-project
-          version: 0.9.68+patch.f4e073915414
+          version: 0.9.68+patch.afb40697c387
           build-cache: false
           # Corrosion builds Rust in its own target dir under the CMake tree,
           # so a cooked workspace target/ is loaded (12 s) and never used
@@ -4036,12 +4036,12 @@ jobs:
           uv run --no-project ci/macos_test_workspace.py place --source "${GITHUB_WORKSPACE}" --destination "${COMMON_PARENT}/src"
 
       - name: Set Up soldr 🦀
-        uses: zackees/setup-soldr@8b802fd904bd0881985af22e9d19239249f3145e # forge-ci/setup-soldr#785: patched soldr 0.9.68+patch.f4e073915414 (Forge v0.2.0, Dylint 6.6.0, stability fixes)
+        uses: zackees/setup-soldr@8b30a502e928b909ac9e6d0f0808687c5f3e40e7 # forge-ci/setup-soldr#790: patched soldr 0.9.68+patch.afb40697c387 (#4986 reflink dir, #5107 broker skew fix)
         with:
           job-status: ${{ job.status }}
           # Cross-release archives and Corrosion use separate target trees (#5224).
           verdict-scope: build-project
-          version: 0.9.68+patch.f4e073915414
+          version: 0.9.68+patch.afb40697c387
           build-cache: false
           prebuild-deps: none
           cargo-registry-cache: true
@@ -4211,7 +4211,7 @@ jobs:
       # Production hybrid libobs builds Rust ports through Corrosion; shims select
       # pinned soldr. Native C/C++ caches remain separate from the Rust bypass.
       - name: Set Up soldr 🦀
-        uses: zackees/setup-soldr@8b802fd904bd0881985af22e9d19239249f3145e # forge-ci/setup-soldr#785: patched soldr 0.9.68+patch.f4e073915414 (Forge v0.2.0, Dylint 6.6.0, stability fixes)
+        uses: zackees/setup-soldr@8b30a502e928b909ac9e6d0f0808687c5f3e40e7 # forge-ci/setup-soldr#790: patched soldr 0.9.68+patch.afb40697c387 (#4986 reflink dir, #5107 broker skew fix)
         with:
           job-status: ${{ job.status }}
           # One scope for every caller (push.yaml, ci.yml), so PRs replay
@@ -4219,7 +4219,7 @@ jobs:
           verdict-scope: build-project
           # soldr 0.9.59 embeds zccache 1.15.18, which names MSVC staticlib
           # outputs <crate>-<hash>.lib (zackees/zccache#1937).
-          version: 0.9.68+patch.f4e073915414
+          version: 0.9.68+patch.afb40697c387
           build-cache: false
           # validate.sh/.ps1 build Rust with --target <triple> into
           # build/cargo-native-* and through Corrosion, so a cooked workspace
@@ -4386,7 +4386,7 @@ jobs:
       # Production hybrid libobs builds Rust ports through Corrosion; shims select
       # pinned soldr. Native C/C++ caches remain separate from the Rust bypass.
       - name: Set Up soldr 🦀
-        uses: zackees/setup-soldr@8b802fd904bd0881985af22e9d19239249f3145e # forge-ci/setup-soldr#785: patched soldr 0.9.68+patch.f4e073915414 (Forge v0.2.0, Dylint 6.6.0, stability fixes)
+        uses: zackees/setup-soldr@8b30a502e928b909ac9e6d0f0808687c5f3e40e7 # forge-ci/setup-soldr#790: patched soldr 0.9.68+patch.afb40697c387 (#4986 reflink dir, #5107 broker skew fix)
         with:
           job-status: ${{ job.status }}
           # One scope for every caller (push.yaml, ci.yml), so PRs replay
@@ -4394,7 +4394,7 @@ jobs:
           verdict-scope: build-project
           # soldr 0.9.59 embeds zccache 1.15.18, which names MSVC staticlib
           # outputs <crate>-<hash>.lib (zackees/zccache#1937).
-          version: 0.9.68+patch.f4e073915414
+          version: 0.9.68+patch.afb40697c387
           build-cache: false
           # validate.sh/.ps1 build Rust with --target <triple> into
           # build/cargo-native-* and through Corrosion, so a cooked workspace
