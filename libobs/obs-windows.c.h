@@ -314,10 +314,6 @@ void log_system_info(void)
 	log_conflicting_software();
 }
 
-struct obs_hotkeys_platform {
-	int vk_codes[OBS_KEY_LAST_VALUE];
-};
-
 /* The system info log rules, obs-windows-system-info.c, have no windows.h:
  * check what they assume. */
 _Static_assert(sizeof(LSTATUS) == sizeof(int32_t), "a registry status is an int32_t");
@@ -494,127 +490,6 @@ _Static_assert(OBS_WINDOWS_KEYS_VK_VOLUME_UP == VK_VOLUME_UP, "VK_VOLUME_UP");
 _Static_assert(OBS_WINDOWS_KEYS_VK_XBUTTON1 == VK_XBUTTON1, "VK_XBUTTON1");
 _Static_assert(OBS_WINDOWS_KEYS_VK_XBUTTON2 == VK_XBUTTON2, "VK_XBUTTON2");
 _Static_assert(OBS_WINDOWS_KEYS_VK_ZOOM == VK_ZOOM, "VK_ZOOM");
-
-bool obs_hotkeys_platform_init(struct obs_core_hotkeys *hotkeys)
-{
-	hotkeys->platform_context = bzalloc(sizeof(obs_hotkeys_platform_t));
-
-	for (size_t i = 0; i < OBS_KEY_LAST_VALUE; i++)
-		hotkeys->platform_context->vk_codes[i] = obs_windows_keys_virtual_key((obs_key_t)i);
-
-	return true;
-}
-
-void obs_hotkeys_platform_free(struct obs_core_hotkeys *hotkeys)
-{
-	bfree(hotkeys->platform_context);
-	hotkeys->platform_context = NULL;
-}
-
-static bool vk_down(DWORD vk)
-{
-	short state = GetAsyncKeyState((int)vk);
-	bool down = (state & 0x8000) != 0;
-
-	return down;
-}
-
-bool obs_hotkeys_platform_is_pressed(obs_hotkeys_platform_t *context, obs_key_t key)
-{
-	if (obs_windows_keys_either_win(key)) {
-		return vk_down(VK_LWIN) || vk_down(VK_RWIN);
-	}
-
-	UNUSED_PARAMETER(context);
-	return vk_down((DWORD)obs_key_to_virtual_key(key));
-}
-
-void obs_key_to_str(obs_key_t key, struct dstr *str)
-{
-	wchar_t name[128] = L"";
-	UINT scan_code;
-	int vk;
-	int number = 0;
-
-	switch (obs_windows_keys_name(key, &number)) {
-	case OBS_WINDOWS_KEYS_NAME_NONE:
-		return;
-
-	case OBS_WINDOWS_KEYS_NAME_F:
-		dstr_printf(str, "F%d", number);
-		return;
-	case OBS_WINDOWS_KEYS_NAME_MOUSE:
-		if (obs->hotkeys.translations[key]) {
-			dstr_copy(str, obs->hotkeys.translations[key]);
-		} else {
-			dstr_printf(str, "Mouse %d", number);
-		}
-		return;
-	case OBS_WINDOWS_KEYS_NAME_PAUSE:
-		dstr_copy(str, obs_get_hotkey_translation(key, "Pause"));
-		return;
-
-	case OBS_WINDOWS_KEYS_NAME_META:
-		dstr_copy(str, obs_get_hotkey_translation(key, "Windows"));
-		return;
-
-	case OBS_WINDOWS_KEYS_NAME_SYSTEM:
-		break;
-	}
-
-	vk = obs_key_to_virtual_key(key);
-	scan_code = obs_windows_keys_scan_code(vk, MapVirtualKey(vk, 0));
-
-	if (obs_windows_keys_system_name(key, scan_code) && GetKeyNameTextW((LONG)scan_code, name, 128) != 0) {
-		dstr_from_wcs(str, name);
-	} else if (key != OBS_KEY_NONE) {
-		dstr_copy(str, obs_key_to_name(key));
-	}
-}
-
-obs_key_t obs_key_from_virtual_key(int code)
-{
-	obs_hotkeys_platform_t *platform = obs->hotkeys.platform_context;
-
-	return obs_windows_keys_from_virtual_key(platform->vk_codes, code);
-}
-
-/* obs_key_to_virtual_key()'s table, read only for a key other than Meta. */
-static const int *windows_vk_codes(void)
-{
-	return obs->hotkeys.platform_context->vk_codes;
-}
-
-int obs_key_to_virtual_key(obs_key_t key)
-{
-	return obs_windows_keys_to_virtual_key(key, windows_vk_codes);
-}
-
-static inline void add_combo_key(obs_key_t key, struct dstr *str)
-{
-	struct dstr key_str = {0};
-
-	obs_key_to_str(key, &key_str);
-
-	if (!dstr_is_empty(&key_str)) {
-		if (!dstr_is_empty(str)) {
-			dstr_cat(str, " + ");
-		}
-		dstr_cat_dstr(str, &key_str);
-	}
-
-	dstr_free(&key_str);
-}
-
-void obs_key_combination_to_str(obs_key_combination_t combination, struct dstr *str)
-{
-	obs_key_t keys[OBS_WINDOWS_KEYS_COMBINATION_MAX];
-	size_t num = obs_windows_keys_combination(combination.modifiers, combination.key, keys);
-
-	for (size_t i = 0; i < num; i++) {
-		add_combo_key(keys[i], str);
-	}
-}
 
 bool sym_initialize_called = false;
 
