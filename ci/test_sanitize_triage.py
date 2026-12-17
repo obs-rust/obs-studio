@@ -17,7 +17,9 @@ listed, and the known list comes first in the summary.
 
 A frame in valgrind's own replacement functions
 (`/usr/src/valgrind*/memcheck/../shared/vg_replace_strmem.c`) is not an OBS
-frame, although its path has `shared/` in it (#4045).
+frame, although its path has `shared/` in it (#4045). Nor is a test's own
+interposer of a libc pthread function (test_pthread_init_failures): a driver
+race under it stays external (#7020).
 
 A ported Rust function in libobs.so has no source line in an ASan stack, only
 its module (`libobs/libobs.so.30+0x...`). It is still OBS's first frame: a
@@ -105,6 +107,51 @@ WARNING: ThreadSanitizer: data race (pid=1)
     #1 <null> <null> (libglib-2.0.so.0+0x5e9c2)
 
 SUMMARY: ThreadSanitizer: data race libobs/obs-source.c.h:1409 in obs_source_video_tick
+==================
+"""
+
+INTERPOSED_RACE = """\
+==================
+WARNING: ThreadSanitizer: data race (pid=1)
+  Write of size 1 at 0x722000010010 by thread T18:
+    #0 pthread_mutex_destroy ../../../../src/libsanitizer/tsan/tsan_interceptors_posix.cpp:1415 (libtsan.so.2+0x58f51)
+    #1 pthread_mutex_destroy /home/runner/work/obs-studio/obs-studio/test/cmocka/test_pthread_init_failures.c:171 (test_pthread_init_failures+0x5c46)
+    #2 <null> <null> (libgallium-26.2.4-1ubuntu1~26.04.1.so+0xa1687f)
+    #3 obs_graphics_present_flush /home/runner/work/obs-studio/obs-studio/libobs/graphics/present-entrypoints-fields.c.h:73 (libobs.so.30+0x30e9d9)
+
+  Previous atomic read of size 1 at 0x722000010010 by thread T8:
+    #0 pthread_mutex_lock ../../../../src/libsanitizer/tsan/tsan_interceptors_posix.cpp:1424 (libtsan.so.2+0x5c08a)
+    #1 <null> <null> (libgallium-26.2.4-1ubuntu1~26.04.1.so+0x6f79ac)
+
+SUMMARY: ThreadSanitizer: data race test/cmocka/test_pthread_init_failures.c:171 in pthread_mutex_destroy
+==================
+"""
+INTERPOSED_OBS_RACE = """\
+==================
+WARNING: ThreadSanitizer: data race (pid=1)
+  Write of size 1 at 0x722000010010 by thread T18:
+    #0 pthread_mutex_destroy ../../../../src/libsanitizer/tsan/tsan_interceptors_posix.cpp:1415 (libtsan.so.2+0x58f51)
+    #1 pthread_mutex_destroy /home/runner/work/obs-studio/obs-studio/test/cmocka/test_pthread_init_failures.c:171 (test_pthread_init_failures+0x5c46)
+    #2 os_event_destroy /home/runner/work/obs-studio/obs-studio/libobs/util/threading-posix.c.h:50 (libobs.so.30+0x1)
+
+  Previous atomic read of size 1 at 0x722000010010 by thread T8:
+    #0 pthread_mutex_lock ../../../../src/libsanitizer/tsan/tsan_interceptors_posix.cpp:1424 (libtsan.so.2+0x5c08a)
+    #1 os_event_wait /home/runner/work/obs-studio/obs-studio/libobs/util/threading-posix.c.h:62 (libobs.so.30+0x2)
+
+SUMMARY: ThreadSanitizer: data race test/cmocka/test_pthread_init_failures.c:171 in pthread_mutex_destroy
+==================
+"""
+TEST_RACE = """\
+==================
+WARNING: ThreadSanitizer: data race (pid=1)
+  Write of size 8 at 0x7208000a0000 by thread T1:
+    #0 apply_gate /home/runner/work/obs-studio/obs-studio/test/cmocka/test_source_muted_volume.c:182 (test_source_muted_volume+0x1)
+
+  Previous read of size 8 at 0x7208000a0000 by thread T2:
+    #0 free ../../../../src/libsanitizer/tsan/tsan_interceptors_posix.cpp:735 (libtsan.so.2+0x8ccc3)
+    #1 <null> <null> (libglib-2.0.so.0+0x5e9c2)
+
+SUMMARY: ThreadSanitizer: data race test/cmocka/test_source_muted_volume.c:182 in apply_gate
 ==================
 """
 
@@ -240,6 +287,24 @@ class RaceTriageTest(unittest.TestCase):
         code, md = triage(tool="tsan", text=GLIB_RACE, summary="test_x exit=0\ntest_y exit=0\n")
         self.assertEqual(code, 0, md)
         self.assertIn("2/2 clean", md)
+
+    def test_test_interposer_frame_is_not_an_obs_frame(self):
+        """A test that interposes a libc pthread function (test_pthread_init_failures)
+        is on the stack of every driver race under it: the interposer is libc's
+        function, not OBS code, so the race stays external (#7020)."""
+        code, md = triage(tool="tsan", text=INTERPOSED_RACE)
+        self.assertEqual(code, 0, md)
+        self.assertIn("External", md)
+
+    def test_obs_frame_under_an_interposer_still_counts(self):
+        code, md = triage(tool="tsan", text=INTERPOSED_OBS_RACE)
+        self.assertEqual(code, 1, md)
+        self.assertIn("libobs/util/threading-posix.c.h:50", md)
+
+    def test_test_function_frame_still_counts(self):
+        code, md = triage(tool="tsan", text=TEST_RACE)
+        self.assertEqual(code, 1, md)
+        self.assertIn("test_source_muted_volume.c:182", md)
 
 
 VG_STRMEM = """\

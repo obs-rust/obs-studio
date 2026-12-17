@@ -29,6 +29,7 @@
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <stdatomic.h>
 #include <string.h>
 
 #include <libavcodec/avcodec.h>
@@ -362,11 +363,31 @@ struct monitor {
 	uint64_t packets;
 };
 
+/* source->last_frame_ts, copied on the video thread. Its writers hold
+ * async_mutex: the video thread's async_tick() and the media thread's
+ * obs_source_preload_video(). The audio callback cannot take async_mutex: it
+ * runs with filter_mutex held, and async_tick() takes filter_mutex under
+ * async_mutex. A tick callback holds no source mutex, so it can. It runs on
+ * the video thread before the sources tick, so the copy is the value a read
+ * between two ticks sees (#7020). */
+static _Atomic uint64_t seen_last_frame_ts;
+
+static void copy_last_frame_ts(void *param, float seconds)
+{
+	UNUSED_PARAMETER(seconds);
+	obs_source_t *source = param;
+	pthread_mutex_lock(&source->async_mutex);
+	uint64_t last_frame_ts = source->last_frame_ts;
+	pthread_mutex_unlock(&source->async_mutex);
+	atomic_store(&seen_last_frame_ts, last_frame_ts);
+}
+
 static void on_audio(void *param, obs_source_t *source, const struct audio_data *audio, bool muted)
 {
 	UNUSED_PARAMETER(muted);
+	UNUSED_PARAMETER(source);
 	struct monitor *m = param;
-	uint64_t last_frame_ts = source->last_frame_ts;
+	uint64_t last_frame_ts = atomic_load(&seen_last_frame_ts);
 
 	pthread_mutex_lock(&m->mutex);
 	audio_monitor_track_video_ts(&m->prev_video_ts, &m->time_since_prev, last_frame_ts,
@@ -410,6 +431,8 @@ static void cover_restart(enum clip c)
 
 	struct monitor m = {0};
 	pthread_mutex_init(&m.mutex, NULL);
+	atomic_store(&seen_last_frame_ts, 0);
+	obs_add_tick_callback(copy_last_frame_ts, media);
 	obs_source_add_audio_capture_callback(media, on_audio, &m);
 	obs_set_output_source(0, obs_scene_get_source(scene));
 
@@ -425,6 +448,7 @@ static void cover_restart(enum clip c)
 	struct monitor again = snapshot(&m);
 
 	obs_source_remove_audio_capture_callback(media, on_audio, &m);
+	obs_remove_tick_callback(copy_last_frame_ts, media);
 	obs_set_output_source(0, NULL);
 	obs_source_remove(obs_scene_get_source(scene));
 	obs_source_remove(obs_scene_get_source(other));
