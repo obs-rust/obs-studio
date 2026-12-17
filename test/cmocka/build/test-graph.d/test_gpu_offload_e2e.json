@@ -1,0 +1,30 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_gpu_offload_e2e": {
+      "sources": [
+        "test/cmocka/test_gpu_offload_e2e.c"
+      ],
+      "watch_inputs": [
+        "libobs/obs-gpu-offload-encoder.h",
+        "libobs/obs-gpu-offload-routing.h",
+        "libobs/obs-gpu-offload-session.h"
+      ],
+      "libraries": [
+        "OBS::libobs",
+        "Uthash::Uthash",
+        "SIMDe::SIMDe",
+        "OBS::native-test-cmocka"
+      ]
+    }
+  },
+  "tests": {
+    "test_gpu_offload_e2e": {
+      "target": "test_gpu_offload_e2e",
+      "command": [
+        "${target}"
+      ],
+      "timeout_seconds": 30
+    }
+  }
+}
