@@ -350,6 +350,8 @@ mod video_unmap_last_surface_parity;
 mod view;
 mod view_layout;
 mod view_parity;
+mod wait_for_queued_destroys;
+mod wait_for_queued_destroys_parity;
 mod weak_object_expired;
 mod weak_object_expired_parity;
 mod weak_object_identity;
