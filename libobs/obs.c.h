@@ -362,6 +362,16 @@ void obs_main_view_free(struct obs_view *view)
 			blog(LOG_INFO, "\t%d " #type "(s) were remaining", unfreed); \
 	} while (false)
 
+void obs_wait_for_queued_destroys(void)
+{
+	os_task_queue_t *queue = obs->destruction_task_thread;
+	if (os_task_queue_inside(queue))
+		return;
+	/* A destroy can queue more (a scene releasing its items' sources). */
+	while (os_task_queue_wait(queue))
+		;
+}
+
 static void obs_free_data(void)
 {
 	struct obs_core_data *data = &obs->data;

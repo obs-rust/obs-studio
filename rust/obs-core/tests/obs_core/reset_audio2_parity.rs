@@ -261,10 +261,11 @@ fn shim_matches_the_original() {
     for s in fixed_setups() {
         assert_eq!(probe(s, shim).0, 0, "{s:?}");
     }
-    // The reset path makes every step: the free, the separator, the
-    // message and the open, after the active check with an output.
-    assert_eq!(probe(setup(true, true, false, true), shim), (0, true, 5));
-    assert_eq!(probe(setup(true, false, false, true), shim), (0, true, 4));
+    // The reset path makes every step: the wait for queued destroys
+    // (#7015), the free, the separator, the message and the open, after the
+    // active check with an output.
+    assert_eq!(probe(setup(true, true, false, true), shim), (0, true, 6));
+    assert_eq!(probe(setup(true, false, false, true), shim), (0, true, 5));
     assert_eq!(probe(setup(true, true, true, true), shim), (0, false, 1));
     assert_eq!(probe(setup(false, true, true, true), shim), (0, false, 0));
 }

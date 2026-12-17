@@ -3,7 +3,8 @@
  * test these adapters are the only definitions of their real names, so the
  * Rust shim reaches this fixture. Both sides reach the same recording
  * stand-ins: audio_output_active() (the handle it is asked about and the
- * answer set), obs_free_audio() (clears the output and the two buffering
+ * answer set), obs_wait_for_queued_destroys() (only its place in the step
+ * log, #7015), obs_free_audio() (clears the output and the two buffering
  * fields, as its memset does), obs_init_audio() (the info passed: name,
  * rate, format, layout and callback, and the two buffering fields as they
  * are when it is called; opens the stand-in output on success) and blog()
@@ -32,8 +33,8 @@
 #define RA2_TEXT 192
 
 struct ra2_event {
-	/* 'a' audio_output_active, 'f' obs_free_audio, 'i' obs_init_audio,
-	 * 'b' blog. */
+	/* 'a' audio_output_active, 'w' obs_wait_for_queued_destroys,
+	 * 'f' obs_free_audio, 'i' obs_init_audio, 'b' blog. */
 	char kind;
 	int level;
 	/* blog: its %d arguments; obs_init_audio: rate, format, layout, the
@@ -108,6 +109,11 @@ static bool ra2_callback(void *param, uint64_t start_ts, uint64_t end_ts, uint64
 	return false;
 }
 
+static void ra2_wait_destroys(void)
+{
+	ra2_push('w');
+}
+
 static void ra2_free_audio(void)
 {
 	ra2_push('f');
@@ -162,6 +168,7 @@ bool oracle_obs_reset_audio2(const struct obs_audio_info2 *oai);
 #define obs ra2_read_core()
 #define blog oracle_reset_audio2_blog
 #define audio_output_active ra2_output_active
+#define obs_wait_for_queued_destroys ra2_wait_destroys
 #define obs_free_audio ra2_free_audio
 #define obs_init_audio ra2_init_audio
 #define audio_callback ra2_callback
@@ -172,6 +179,7 @@ bool oracle_obs_reset_audio2(const struct obs_audio_info2 *oai);
 #undef audio_callback
 #undef obs_init_audio
 #undef obs_free_audio
+#undef obs_wait_for_queued_destroys
 #undef audio_output_active
 #undef blog
 #undef obs

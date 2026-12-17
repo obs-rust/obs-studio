@@ -26,6 +26,7 @@ bool obs_reset_audio2_output_active(void)
 void obs_reset_audio2_free(void);
 void obs_reset_audio2_free(void)
 {
+	obs_wait_for_queued_destroys(); /* #7015 */
 	obs_free_audio();
 }
 

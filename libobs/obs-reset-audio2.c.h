@@ -15,6 +15,7 @@ bool obs_reset_audio2(const struct obs_audio_info2 *oai)
 	    obs_core_setup_rules_audio_refused(OBS_CORE_SETUP_RULES_AUDIO_ACTIVE, audio_output_active(audio->audio)))
 		return false;
 
+	obs_wait_for_queued_destroys(); /* #7015 */
 	obs_free_audio();
 	if (!oai)
 		return true;
