@@ -117,11 +117,16 @@ void obs_output_reconnect_attempt_set_thread_active(obs_output_t *output, bool v
 }
 
 /* reconnect_thread() on a new thread, stored in output->reconnect_thread;
- * pthread_create()'s result. */
+ * pthread_create()'s result. Counted running before it exists, so a
+ * destroy from now on waits for it (#7015). */
 int obs_output_reconnect_attempt_create_thread(obs_output_t *output);
 int obs_output_reconnect_attempt_create_thread(obs_output_t *output)
 {
-	return pthread_create(&output->reconnect_thread, NULL, &reconnect_thread, output);
+	os_atomic_inc_long(&output->reconnect_threads_running);
+	int ret = pthread_create(&output->reconnect_thread, NULL, &reconnect_thread, output);
+	if (ret != 0)
+		os_atomic_dec_long(&output->reconnect_threads_running);
+	return ret;
 }
 
 void obs_output_reconnect_attempt_log_create_failed(void);

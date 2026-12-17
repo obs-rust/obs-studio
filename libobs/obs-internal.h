@@ -2339,6 +2339,10 @@ struct obs_output {
 	os_event_t *reconnect_stop_event;
 	volatile bool reconnecting;
 	volatile bool reconnect_thread_active;
+	/* Reconnect threads created and not yet past their last access to the
+	 * output. A thread that reconnected detaches itself and nothing joins
+	 * it: obs_output_destroy() waits for 0 before it frees (#7015). */
+	volatile long reconnect_threads_running;
 
 	uint32_t starting_drawn_count;
 	uint32_t starting_lagged_count;

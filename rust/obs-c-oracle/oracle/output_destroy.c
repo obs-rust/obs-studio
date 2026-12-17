@@ -273,8 +273,20 @@ static void destroy_caption_track(struct caption_track_data **ctrack_ptr)
 	record(OP_TRACK_DESTROY, offset_of(ctrack_ptr), *ctrack_ptr == (struct caption_track_data *)&od_track);
 }
 
+/* The wait for reconnect threads still running against the output (#7015),
+ * which both sides call right after the wait for a stop: no probe starts a
+ * reconnect thread, so it returns at once and records nothing (the
+ * test_output_reconnect_route cmocka case pins the wait itself). The oracle
+ * library's real definition is the reconnect-thread probe's, built over
+ * that probe's pthread stand-ins. */
+static void od_reconnect_thread_wait_running(obs_output_t *output)
+{
+	UNUSED_PARAMETER(output);
+}
+
 /* The build maps os_event_* (and, for the w32-pthreads targets, pthread_*)
  * to oracle_* on the command line. */
+#define obs_output_reconnect_thread_wait_running od_reconnect_thread_wait_running
 #undef os_event_wait
 #undef os_event_destroy
 #undef pthread_mutex_destroy

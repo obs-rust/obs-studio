@@ -52,8 +52,12 @@ static void output_reconnect(struct obs_output *output, bool was_reconnecting)
 	output->stop_code = OBS_OUTPUT_DISCONNECTED;
 	/* Before the thread exists, so a stop from now on joins it (#6503). */
 	os_atomic_set_bool(&output->reconnect_thread_active, true);
+	/* Counted running before it exists, so a destroy from now on waits for
+	 * it (#7015). */
+	os_atomic_inc_long(&output->reconnect_threads_running);
 	ret = pthread_create(&output->reconnect_thread, NULL, &reconnect_thread, output);
 	if (ret != 0) {
+		os_atomic_dec_long(&output->reconnect_threads_running);
 		blog(LOG_WARNING, "Failed to create reconnect thread");
 		os_atomic_set_bool(&output->reconnect_thread_active, false);
 		os_atomic_set_bool(&output->reconnecting, false);

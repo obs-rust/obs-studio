@@ -7,6 +7,9 @@ static inline void join_end_data_capture_thread(struct obs_output *output);
 static inline void clear_raw_audio_buffers(obs_output_t *output);
 static void destroy_caption_track(struct caption_track_data **ctrack_ptr);
 
+/* Defined by obs-output-reconnect-thread-fields.c.h in core-output. */
+void obs_output_reconnect_thread_wait_running(obs_output_t *output);
+
 void obs_output_destroy(obs_output_t *output)
 {
 	if (output) {
@@ -27,6 +30,11 @@ void obs_output_destroy(obs_output_t *output)
 		 * capture can signal the stopping event while it still runs. */
 		while (os_atomic_load_long(&output->stop_state))
 			os_sleep_ms(1);
+
+		/* A reconnect thread that reconnected is not joined by the stop:
+		 * it detached itself and still finishes its start and its tail
+		 * against the output (#7015). */
+		obs_output_reconnect_thread_wait_running(output);
 
 		os_event_wait(output->stopping_event);
 		join_end_data_capture_thread(output);
