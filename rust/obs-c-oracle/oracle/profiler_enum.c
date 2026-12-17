@@ -370,7 +370,11 @@ static void run_script(struct pe_log *log, encoder_fn encoders, output_fn output
 		} else {
 			struct obs_encoder *encoder = &run->encoders[i];
 			encoder->profiler_serial = o->serial;
+			/* Like obs_encoder_create, which sets info and orig_info from one
+			 * obs_encoder_info: the adapter reads orig_info.type (#7016), the
+			 * verbatim C info.type. */
 			encoder->info.type = (enum obs_encoder_type)o->kind_word;
+			encoder->orig_info.type = encoder->info.type;
 			encoder->profiler_ns = (long)o->ns;
 			encoder->profiler_calls = (long)o->calls;
 			encoder->profiler_max_ns = (long)o->max_ns;

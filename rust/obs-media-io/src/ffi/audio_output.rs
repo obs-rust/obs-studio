@@ -67,6 +67,7 @@ use crate::ffi::audio_io::{
     get_audio_channels, is_audio_planar, resample_info,
 };
 use crate::video_io::MAX_AV_PLANES;
+use obs_util::ffi::tsan;
 use obs_util::util_uint64::mul_div64;
 
 const LOG_ERROR: c_int = 100;
@@ -307,6 +308,11 @@ impl Shared {
             {
                 self.input_mutex.unlock();
                 audio_input_free(&mut removed);
+                // The callback and the free come before every waiting
+                // disconnect's return. The channel orders them, but TSan does
+                // not see it, and the C ran the callback under input_mutex
+                // (#7016).
+                tsan::release(&self.dispatch);
                 for waiter in dispatch.waiters {
                     let _ = waiter.send(());
                 }
@@ -770,6 +776,8 @@ impl AudioOutput {
         }
         if let Some(rx) = drain {
             let _ = rx.recv();
+            // Pairs with the driver's release after the callback returned.
+            tsan::acquire(&shared.dispatch);
         }
     }
 
