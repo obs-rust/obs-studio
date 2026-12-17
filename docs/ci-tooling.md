@@ -184,7 +184,7 @@ Because `rustc_codegen_forge` v0.2.0 rejects `-C lto` on `staticlib` crates,
 the Linux `--release` dependency cook in `release-rust.yaml`) also explicitly
 pin `SOLDR_CODEGEN_BACKEND=llvm` at the step or target level.
 
-#### Dell E640 daemon & cache tuning (`SOLDR_DURABILITY`, `SOLDR_CACHE_LIFECYCLE`)
+#### Dell E640 daemon & cache tuning (`SOLDR_DURABILITY`, `SOLDR_CACHE_LIFECYCLE`, `ZCCACHE_STAGED_REFLINK_DIR`)
 
 Clean CI workflows (`build-project.yaml` and `release-rust.yaml`) set
 `CARGO_INCREMENTAL="0"` and `SOLDR_DURABILITY=none` (#6885) so ephemeral and
@@ -193,14 +193,16 @@ fsyncs. Local developer builds keep Cargo incremental compilation enabled
 (`ci/test_tier2_run.py` guards this).
 
 Dell-routable lanes in `build-project.yaml` also set
-`SOLDR_CACHE_LIFECYCLE=job` when scheduled on persistent self-hosted Dell
-runners (leaving background cache persistence to the long-lived `soldr` daemon
-instead of flushing after every command) and `SOLDR_CACHE_LIFECYCLE=command`
-on GitHub-hosted fallback runners.
-
-`ZCCACHE_STAGED_REFLINK_DIR` remains deferred until upstream
-`forge-ci/soldr#4986` lands in a pinned `soldr` release and XFS/reflink Dell
-slot mounts are available.
+`SOLDR_CACHE_LIFECYCLE=job` and
+`ZCCACHE_STAGED_REFLINK_DIR=/var/cache/obs-runner/zccache-staged-reflinks`
+when scheduled on persistent self-hosted Dell runners (leaving background cache
+persistence to the long-lived `soldr` daemon instead of flushing after every
+command, and sharing staged zccache payload extents across runner slots via
+reflinks per `forge-ci/soldr#4986`, with broker env-label skew tolerance from
+`forge-ci/soldr#5107`). On GitHub-hosted fallback runners, those lanes set
+`SOLDR_CACHE_LIFECYCLE=command` and `ZCCACHE_STAGED_REFLINK_DIR=""` (empty
+strings are ignored by `configured_root()`, and non-reflink filesystems fall
+back cleanly to normal copies).
 
 #### Linux C/C++ and PCH caching
 

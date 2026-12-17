@@ -1799,6 +1799,7 @@ jobs:
       SOLDR_CODEGEN_BACKEND: forge
       # Persistent Dell lanes flush at job boundaries; hosted runners flush per command (#6885).
       SOLDR_CACHE_LIFECYCLE: ${{ inputs.mq-heavy-labels != '' && 'job' || 'command' }}
+      ZCCACHE_STAGED_REFLINK_DIR: ${{ inputs.mq-heavy-labels != '' && '/var/cache/obs-runner/zccache-staged-reflinks' || '' }}
     defaults:
       run:
         shell: bash
@@ -2172,6 +2173,7 @@ jobs:
     if: ${{ (github.event_name != 'pull_request' || needs.ci-mode.outputs.fast_path != 'true') && !inputs.flatpak-measurement-only && needs.check-event.outputs.cross_targets != '' }}
     env:
       SOLDR_CACHE_LIFECYCLE: ${{ inputs.mq-heavy-labels != '' && 'job' || 'command' }}
+      ZCCACHE_STAGED_REFLINK_DIR: ${{ inputs.mq-heavy-labels != '' && '/var/cache/obs-runner/zccache-staged-reflinks' || '' }}
     defaults:
       run:
         shell: bash
@@ -2284,6 +2286,7 @@ jobs:
     if: ${{ !inputs.flatpak-measurement-only && !inputs.native-cache-measurement-only && always() && !cancelled() && ((github.event_name == 'pull_request' && needs.check-event.outputs.docs_only != 'true' && needs.ci-mode.outputs.skip_rust-cross-lint != 'true') || (github.event_name == 'merge_group' && needs.check-event.outputs.cross_lint == 'true' && !(needs.check-event.outputs.macos == 'true' && needs.check-event.outputs.deferred == 'true' && needs.check-event.outputs.windows_link == 'true' && needs.check-event.outputs.docs_only != 'true')) || (github.event_name != 'pull_request' && github.event_name != 'merge_group' && (needs.check-event.outputs.deferred != 'true' || needs.check-event.outputs.macos == 'true' || needs.check-event.outputs.windows == 'true' || needs.check-event.outputs.cross_lint == 'true'))) }}
     env:
       SOLDR_CACHE_LIFECYCLE: ${{ inputs.mq-heavy-labels != '' && 'job' || 'command' }}
+      ZCCACHE_STAGED_REFLINK_DIR: ${{ inputs.mq-heavy-labels != '' && '/var/cache/obs-runner/zccache-staged-reflinks' || '' }}
     defaults:
       run:
         shell: bash
@@ -2394,6 +2397,7 @@ jobs:
     if: ${{ (github.event_name != 'pull_request' || needs.ci-mode.outputs.fast_path != 'true') && !inputs.flatpak-measurement-only && !inputs.native-cache-measurement-only && needs.check-event.outputs.deferred == 'true' && needs.check-event.outputs.docs_only != 'true' && needs.check-event.outputs.windows_link == 'true' }}
     env:
       SOLDR_CACHE_LIFECYCLE: ${{ inputs.mq-heavy-labels != '' && 'job' || 'command' }}
+      ZCCACHE_STAGED_REFLINK_DIR: ${{ inputs.mq-heavy-labels != '' && '/var/cache/obs-runner/zccache-staged-reflinks' || '' }}
     defaults:
       run:
         shell: bash
@@ -2525,6 +2529,7 @@ jobs:
         exclude: ${{ fromJSON(github.event_name == 'merge_group' && needs.check-event.outputs.windows == 'true' && '[{"alias":"win-x64"}]' || '[]') }}
     env:
       SOLDR_CACHE_LIFECYCLE: ${{ inputs.mq-heavy-labels != '' && 'job' || 'command' }}
+      ZCCACHE_STAGED_REFLINK_DIR: ${{ inputs.mq-heavy-labels != '' && '/var/cache/obs-runner/zccache-staged-reflinks' || '' }}
     defaults:
       run:
         shell: bash
@@ -2664,6 +2669,7 @@ jobs:
     if: ${{ !inputs.flatpak-measurement-only && !inputs.native-cache-measurement-only && ((github.event_name == 'pull_request' && needs.check-event.outputs.docs_only != 'true' && needs.ci-mode.outputs.skip_rust-cross-lint != 'true') || (github.event_name != 'merge_group' && needs.check-event.outputs.full == 'true')) }}
     env:
       SOLDR_CACHE_LIFECYCLE: ${{ inputs.mq-heavy-labels != '' && 'job' || 'command' }}
+      ZCCACHE_STAGED_REFLINK_DIR: ${{ inputs.mq-heavy-labels != '' && '/var/cache/obs-runner/zccache-staged-reflinks' || '' }}
     defaults:
       run:
         shell: bash
@@ -2747,6 +2753,7 @@ jobs:
     env:
       COMMON_PARENT: /opt/obs-ci-${{ github.run_id }}-${{ github.run_attempt }}
       SOLDR_CACHE_LIFECYCLE: ${{ inputs.mq-heavy-labels != '' && 'job' || 'command' }}
+      ZCCACHE_STAGED_REFLINK_DIR: ${{ inputs.mq-heavy-labels != '' && '/var/cache/obs-runner/zccache-staged-reflinks' || '' }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
 
@@ -3166,6 +3173,7 @@ jobs:
       SOLDR_CODEGEN_BACKEND: forge
       # Persistent Dell lanes flush at job boundaries; hosted runners flush per command (#6885).
       SOLDR_CACHE_LIFECYCLE: ${{ (needs.reserve-tier2-linux-build.outputs.runs-on != '' || ((github.event_name != 'merge_group' || vars.FORGE_POOL_LEASE_CLASS == '' || vars.FORGE_POOL_LABELS == '') && inputs.mq-heavy-labels != '')) && 'job' || 'command' }}
+      ZCCACHE_STAGED_REFLINK_DIR: ${{ (needs.reserve-tier2-linux-build.outputs.runs-on != '' || ((github.event_name != 'merge_group' || vars.FORGE_POOL_LEASE_CLASS == '' || vars.FORGE_POOL_LABELS == '') && inputs.mq-heavy-labels != '')) && '/var/cache/obs-runner/zccache-staged-reflinks' || '' }}
     defaults:
       run:
         shell: bash
@@ -4008,6 +4016,7 @@ jobs:
     env:
       COMMON_PARENT: /opt/obs-ci-${{ github.run_id }}-${{ github.run_attempt }}
       SOLDR_CACHE_LIFECYCLE: ${{ inputs.mq-heavy-labels != '' && 'job' || 'command' }}
+      ZCCACHE_STAGED_REFLINK_DIR: ${{ inputs.mq-heavy-labels != '' && '/var/cache/obs-runner/zccache-staged-reflinks' || '' }}
     defaults:
       run:
         shell: bash
