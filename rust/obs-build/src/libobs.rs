@@ -288,7 +288,7 @@ struct Plan {
 /// Optional fields of a `ported-source-sets/<unit>.json` beside its set keys.
 const UNIT_FIELDS: [&str; 2] = ["compile_options", "headers"];
 
-fn read_source_sets(root: &Path) -> Result<BTreeMap<String, Vec<String>>, String> {
+pub(crate) fn read_source_sets(root: &Path) -> Result<BTreeMap<String, Vec<String>>, String> {
     let build = root.join("libobs/build");
     // One JSON list per set, named after it (#3235).
     let set_dir = build.join("source-sets.d");
