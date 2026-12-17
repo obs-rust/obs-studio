@@ -221,7 +221,13 @@ pub trait Host {
     /// `pulseaudio_monitor_last()`.
     fn last_monitor(&mut self, count: usize) -> bool;
     /// `pulseaudio_monitor_reset_on_sink_event()`.
-    fn reset_on_sink_event(&mut self, event: u32, event_idx: u32, sink_idx: u32, fallback: bool) -> bool;
+    fn reset_on_sink_event(
+        &mut self,
+        event: u32,
+        event_idx: u32,
+        sink_idx: u32,
+        fallback: bool,
+    ) -> bool;
     /// `pulseaudio_monitor_sink_format()`.
     fn sink_format(&mut self, format: i32) -> i32;
     /// `pulseaudio_monitor_sink_channels()`.
@@ -438,115 +444,553 @@ pub trait Host {
 
 /// `bytes_per_sec()`: the stream's byte rate.
 #[must_use]
-pub fn bytes_per_sec<H: Host>(_host: &mut H, _monitor: H::Monitor) -> u64 {
-    todo!()
+pub fn bytes_per_sec<H: Host>(host: &mut H, monitor: H::Monitor) -> u64 {
+    let bytes_per_frame = host.bytes_per_frame(monitor);
+    bytes_per_frame.wrapping_mul(host.samples_per_sec(monitor))
 }
 
 /// `drop_backlog()`: drops what a stall left queued.
-pub fn drop_backlog<H: Host>(_host: &mut H, _monitor: H::Monitor) {
-    todo!()
+pub fn drop_backlog<H: Host>(host: &mut H, monitor: H::Monitor) {
+    let Some(timing) = host.timing(monitor) else {
+        return;
+    };
+    if !timing.valid || timing.write_index_corrupt || timing.read_index_corrupt {
+        return;
+    }
+
+    let rate = bytes_per_sec(host, monitor);
+    let queued_size = host.queued_size(monitor);
+    let queued = host.queued_bytes(
+        timing.write_index,
+        timing.read_index,
+        if timing.playing { timing.age_usec } else { 0 },
+        rate,
+        queued_size,
+    );
+
+    let attr_tlength = host.attr_tlength(monitor);
+    let tlength = if timing.has_attr && timing.attr_tlength > attr_tlength {
+        timing.attr_tlength
+    } else {
+        attr_tlength
+    };
+
+    let now_ns = host.now_ns();
+    let queued_ns = host.mul_div(queued, 1_000_000, rate);
+    let tlength_ns = host.mul_div(u64::from(tlength), 1_000_000, rate);
+    let excess = host.backlog_excess(monitor, now_ns, queued_ns, tlength_ns);
+    if excess == 0 {
+        return;
+    }
+
+    let bytes_per_frame = host.bytes_per_frame(monitor);
+    let queued_size = host.queued_size(monitor);
+    let drop = host.drop_split(excess, rate, bytes_per_frame, queued_size);
+    host.deque_pop(monitor, drop.unwritten);
+    host.add_rewind(monitor, drop.rewind);
+
+    let behind_ms = host.mul_div(queued, 1000, rate);
+    let dropped_ms = excess / 1000;
+    let device = host.device(monitor);
+    host.log_dropped(device.as_deref(), behind_ms, dropped_ms);
 }
 
 /// `do_stream_write()`: grows the server buffer, uncorks the stream and
 /// writes what is queued.
-pub fn do_stream_write<H: Host>(_host: &mut H, _monitor: H::Monitor) {
-    todo!()
+pub fn do_stream_write<H: Host>(host: &mut H, monitor: H::Monitor) {
+    host.context_lock();
+    host.playback_lock(monitor);
+
+    let queued_size = host.queued_size(monitor);
+    let attr_tlength = host.attr_tlength(monitor);
+    if host.grow(queued_size, attr_tlength) {
+        host.grow_buffer_attr(monitor);
+        host.set_buffer_attr(monitor);
+    }
+
+    if host.stream_is_corked(monitor) {
+        let queued_size = host.queued_size(monitor);
+        let attr_tlength = host.attr_tlength(monitor);
+        if host.uncork(queued_size, attr_tlength) {
+            host.stream_cork(monitor, false);
+        } else {
+            host.playback_unlock(monitor);
+            host.context_unlock();
+            return;
+        }
+    }
+
+    drop_backlog(host, monitor);
+
+    loop {
+        let queued_size = host.queued_size(monitor);
+        if !host.write_more(queued_size) {
+            break;
+        }
+        let queued_size = host.queued_size(monitor);
+        let Some(write) = host.begin_write(monitor, queued_size) else {
+            break;
+        };
+
+        let bytes = host.write_bytes(write);
+        let queued_size = host.queued_size(monitor);
+        if host.write_short(bytes, queued_size) {
+            host.cancel_write(write);
+            host.free_write(write);
+            break;
+        }
+
+        host.write_data(write, bytes);
+        host.free_write(write);
+    }
+
+    host.playback_unlock(monitor);
+    host.context_unlock();
 }
 
 /// `on_audio_playback()`: resamples one captured packet, applies the source
 /// volume and queues it for `do_stream_write()`.
 pub fn on_audio_playback<H: Host>(
-    _host: &mut H,
-    _monitor: H::Monitor,
-    _source: H::Source,
-    _audio: &Audio,
+    host: &mut H,
+    monitor: H::Monitor,
+    source: H::Source,
+    audio: &Audio,
 ) {
-    todo!()
+    let playback = host.playback_create(monitor);
+    let volume = host.user_volume(source);
+
+    if !host.playback_try_lock(monitor) {
+        host.playback_destroy(playback);
+        return;
+    }
+
+    let activate_refs = host.activate_refs(source);
+    if !host.playback_idle(activate_refs) && host.resample(playback, audio) {
+        let frames = host.playback_frames(playback);
+        let bytes_per_frame = host.bytes_per_frame(monitor);
+        let bytes = host.playback_bytes(bytes_per_frame, frames);
+
+        if host.needs_volume(volume) {
+            host.playback_volume(playback, volume);
+        }
+
+        host.playback_push(playback, bytes);
+        host.count_packet(monitor, frames);
+    }
+
+    host.playback_unlock(monitor);
+    host.playback_destroy(playback);
+    do_stream_write(host, monitor);
 }
 
 /// `pulseaudio_server_info()`: logs the server and wakes the wrapper.
-pub fn server_info<H: Host>(_host: &mut H, _info: Option<H::Info>) {
-    todo!()
+pub fn server_info<H: Host>(host: &mut H, info: Option<H::Info>) {
+    let (name, version) = match info {
+        Some(info) => (host.server_name(info), host.server_version(info)),
+        None => (None, None),
+    };
+    host.log_server(name.as_deref(), version.as_deref());
+    host.context_signal();
 }
 
 /// `pulseaudio_sink_info()`: adopts the sink's format and channel count.
-pub fn sink_info<H: Host>(
-    _host: &mut H,
-    _monitor: H::Monitor,
-    _info: Option<H::Info>,
-    _eol: i32,
-) {
-    todo!()
+pub fn sink_info<H: Host>(host: &mut H, monitor: H::Monitor, info: Option<H::Info>, eol: i32) {
+    match host.sink_result(eol) {
+        SinkResult::Error => {
+            host.set_format(monitor, SAMPLE_INVALID);
+            host.context_signal();
+            return;
+        }
+        SinkResult::End => {
+            host.context_signal();
+            return;
+        }
+        SinkResult::Info => {}
+    }
+
+    let Some(info) = info else {
+        host.context_signal();
+        return;
+    };
+
+    let raw_format = host.sink_info_format(info);
+    let rate = host.sink_info_rate(info);
+    let raw_channels = host.sink_info_channels(info);
+    let format_name = host.sample_format_name(raw_format);
+    host.log_sink_format(format_name.as_deref(), rate, raw_channels);
+
+    let format = host.sink_format(raw_format);
+    if format != raw_format {
+        let from = host.sample_format_name(raw_format);
+        let to = host.sample_format_name(format);
+        host.log_format_unsupported(from.as_deref(), to.as_deref());
+    }
+
+    let channels = host.sink_channels(raw_channels);
+    if channels != raw_channels {
+        host.log_channels_unsupported(raw_channels, channels);
+    }
+
+    host.set_format(monitor, format);
+    let index = host.sink_info_index(info);
+    host.set_sink_fields(monitor, index, rate, channels);
+    host.context_signal();
 }
 
 /// `pulseaudio_stop_playback()`: disconnects and drops the stream, then logs
 /// the packet counts.
-pub fn stop_playback<H: Host>(_host: &mut H, _monitor: H::Monitor) {
-    todo!()
+pub fn stop_playback<H: Host>(host: &mut H, monitor: H::Monitor) {
+    if host.has_stream(monitor) {
+        host.context_lock();
+        host.stream_disconnect(monitor);
+        host.context_unlock();
+
+        host.stream_clear_write_callback(monitor);
+
+        host.context_lock();
+        host.stream_unref(monitor);
+        host.context_unlock();
+        host.set_stream_none(monitor);
+    }
+
+    let device = host.device(monitor);
+    host.log_stopped(device.as_deref());
+    let packets = host.packets(monitor);
+    let frames = host.frames(monitor);
+    host.log_counts(packets, frames);
+    host.clear_counts(monitor);
 }
 
 /// `audio_monitor_init()`: opens the context, stream and sink subscription.
-pub fn init<H: Host>(_host: &mut H, _monitor: H::Monitor, _source: H::Source) -> bool {
-    todo!()
+pub fn init<H: Host>(host: &mut H, monitor: H::Monitor, source: H::Source) -> bool {
+    host.init_mutex(monitor);
+    host.set_source(monitor, source);
+
+    let Some(id) = host.monitoring_device_id() else {
+        return false;
+    };
+    if !host.has_device(Some(&id)) {
+        return false;
+    }
+
+    let output_flags = host.source_output_flags(source);
+    if host.self_monitor_check(output_flags) {
+        let settings = host.source_settings(source);
+        let s_dev_id = host.settings_device_id(settings);
+        let matched = host.devices_match(s_dev_id.as_deref(), Some(&id));
+        host.release_settings(settings);
+
+        if matched {
+            host.set_ignore(monitor, true);
+            host.log_feedback(s_dev_id.as_deref());
+            return true;
+        }
+    }
+
+    host.init_context();
+
+    if host.is_default(Some(&id)) {
+        host.set_default_device(monitor);
+    } else {
+        host.set_device(monitor, &id);
+    }
+
+    if host.device(monitor).is_none() {
+        return false;
+    }
+
+    if host.get_server_info(monitor) < 0 {
+        host.log_no_server_info();
+        return false;
+    }
+
+    let device = host.device(monitor);
+    if host.get_sink_info(monitor, device.as_deref()) < 0 {
+        host.log_no_sink_info();
+        return false;
+    }
+
+    let format = host.format(monitor);
+    if host.fallback_sink(format, Some(&id)) {
+        let device = host.device(monitor);
+        host.log_fallback(device.as_deref());
+        host.free_device(monitor);
+        host.set_default_device(monitor);
+        host.set_fallback(monitor, true);
+
+        let device = host.device(monitor);
+        if !host.sink_named(device.as_deref()) || host.get_sink_info(monitor, device.as_deref()) < 0
+        {
+            host.log_no_sink_info();
+            return false;
+        }
+    }
+
+    let format = host.format(monitor);
+    if host.format_invalid(format) {
+        host.log_invalid_source_info();
+        return false;
+    }
+
+    if !host.sample_spec_valid(monitor) {
+        host.log_invalid_spec();
+        return false;
+    }
+
+    if !host.create_resampler(monitor) {
+        host.log_resampler_failed(b"audio_monitor_init");
+        return false;
+    }
+
+    host.set_speakers(monitor);
+    host.set_frame_size(monitor);
+
+    if !host.create_stream(monitor) {
+        host.log_no_stream();
+        return false;
+    }
+
+    host.prepare_attr(monitor);
+
+    let device = host.device(monitor);
+    let fallback = host.fallback(monitor);
+    if host.connect_playback(monitor, device.as_deref(), fallback, Some(&id)) < 0 {
+        stop_playback(host, monitor);
+        host.log_no_connect();
+        return false;
+    }
+
+    sink_events_start(host);
+    let device = host.device(monitor);
+    let fallback = host.fallback(monitor);
+    host.log_started(device.as_deref(), fallback);
+    true
 }
 
 /// `handle_sink_event()`: resets every monitor whose sink event matters.
-pub fn handle_sink_event<H: Host>(_host: &mut H, _event: H::Event) {
-    todo!()
+pub fn handle_sink_event<H: Host>(host: &mut H, event: H::Event) {
+    host.monitors_lock();
+    let mut index = 0;
+    while index < host.monitor_count() {
+        let monitor = host.monitor_at(index);
+        index += 1;
+        if host.ignore(monitor) {
+            continue;
+        }
+
+        let sink_idx = if host.has_stream(monitor) {
+            host.sink_idx(monitor)
+        } else {
+            INVALID_INDEX
+        };
+        let event_type = host.event_type(event);
+        let event_index = host.event_index(event);
+        let fallback = host.fallback(monitor);
+        if host.reset_on_sink_event(event_type, event_index, sink_idx, fallback) {
+            reset(host, monitor);
+        }
+    }
+    host.monitors_unlock();
+
+    host.free_event(event);
 }
 
 /// `on_sink_event()`: queues a sink event for `handle_sink_event()`.
-pub fn on_sink_event<H: Host>(_host: &mut H, _event_type: u32, _index: u32) {
-    todo!()
+pub fn on_sink_event<H: Host>(host: &mut H, event_type: u32, index: u32) {
+    if !host.event_queued(event_type) {
+        return;
+    }
+
+    host.sink_lock();
+    if host.has_queue() {
+        let event = host.event_new(event_type, index);
+        host.queue_sink_event(event);
+    }
+    host.sink_unlock();
 }
 
 /// `sink_events_stopped()`: whether the queue is gone.
-pub fn sink_events_stopped<H: Host>(_host: &mut H) -> bool {
-    todo!()
+pub fn sink_events_stopped<H: Host>(host: &mut H) -> bool {
+    host.sink_lock();
+    let stopped = !host.has_queue();
+    host.sink_unlock();
+    stopped
 }
 
 /// `handle_server_lost()`: waits out the backoff, then resets monitoring.
-pub fn handle_server_lost<H: Host>(_host: &mut H) {
-    todo!()
+pub fn handle_server_lost<H: Host>(host: &mut H) {
+    let mut waited = 0_u32;
+    while waited < host.server_lost_delay() {
+        if sink_events_stopped(host) {
+            return;
+        }
+        host.sleep_ms(SERVER_LOST_SLEEP_MS);
+        waited = waited.wrapping_add(SERVER_LOST_SLEEP_MS);
+    }
+    if sink_events_stopped(host) {
+        return;
+    }
+
+    host.sink_lock();
+    host.set_server_lost_queued(false);
+    host.sink_unlock();
+
+    host.log_server_lost();
+    host.reset_audio_monitoring();
+
+    if host.context_good() {
+        host.set_server_lost_delay(SERVER_LOST_FIRST_DELAY_MS);
+    } else {
+        let delay = host.server_lost_delay().wrapping_mul(2);
+        host.set_server_lost_delay(if delay > SERVER_LOST_MAX_DELAY_MS {
+            SERVER_LOST_MAX_DELAY_MS
+        } else {
+            delay
+        });
+    }
 }
 
 /// `on_context_failed()`: queues one reconnect pass.
-pub fn on_context_failed<H: Host>(_host: &mut H) {
-    todo!()
+pub fn on_context_failed<H: Host>(host: &mut H) {
+    host.sink_lock();
+    if host.has_queue() && !host.server_lost_queued() {
+        host.set_server_lost_queued(true);
+        host.queue_server_lost();
+    }
+    host.sink_unlock();
 }
 
 /// `sink_events_start()`: creates the queue and subscribes to sink events.
-pub fn sink_events_start<H: Host>(_host: &mut H) {
-    todo!()
+pub fn sink_events_start<H: Host>(host: &mut H) {
+    host.sink_lock();
+    if !host.has_queue() {
+        host.create_queue();
+    }
+    host.sink_unlock();
+
+    host.set_failed_callback();
+    host.subscribe_sinks();
 }
 
 /// `sink_events_stop()`: destroys the queue and clears the backoff.
-pub fn sink_events_stop<H: Host>(_host: &mut H) {
-    todo!()
+pub fn sink_events_stop<H: Host>(host: &mut H) {
+    host.sink_lock();
+    let queue = host.take_queue();
+    host.sink_unlock();
+
+    host.destroy_queue(queue);
+
+    host.sink_lock();
+    host.set_server_lost_queued(false);
+    host.set_server_lost_delay(SERVER_LOST_FIRST_DELAY_MS);
+    host.sink_unlock();
 }
 
 /// `audio_monitor_init_final()`: adds the capture callback.
-pub fn init_final<H: Host>(_host: &mut H, _monitor: H::Monitor) {
-    todo!()
+pub fn init_final<H: Host>(host: &mut H, monitor: H::Monitor) {
+    if host.ignore(monitor) {
+        return;
+    }
+    host.add_capture_callback(monitor);
 }
 
 /// `audio_monitor_free()`: releases everything the monitor owns.
-pub fn free<H: Host>(_host: &mut H, _monitor: H::Monitor) {
-    todo!()
+pub fn free<H: Host>(host: &mut H, monitor: H::Monitor) {
+    if host.ignore(monitor) {
+        return;
+    }
+
+    if host.source(monitor).is_some() {
+        host.remove_capture_callback(monitor);
+    }
+
+    host.destroy_resampler(monitor);
+    host.deque_free(monitor);
+
+    if host.has_stream(monitor) {
+        stop_playback(host, monitor);
+    }
+    host.unref_context();
+    host.free_device(monitor);
 }
 
 /// `audio_monitor_create()`: opens a monitor and registers it.
-pub fn create<H: Host>(_host: &mut H, _source: H::Source) -> Option<H::Monitor> {
-    todo!()
+pub fn create<H: Host>(host: &mut H, source: H::Source) -> Option<H::Monitor> {
+    let monitor = host.new_monitor();
+
+    if !init(host, monitor, source) {
+        free(host, monitor);
+        host.release_monitor(monitor);
+        return None;
+    }
+
+    let out = host.duplicate_monitor(monitor);
+    host.release_monitor(monitor);
+
+    host.monitors_lock();
+    host.register_monitor(out);
+    host.monitors_unlock();
+
+    init_final(host, out);
+    Some(out)
 }
 
 /// `audio_monitor_reset()`: reopens a monitor in place.
-pub fn reset<H: Host>(_host: &mut H, _monitor: H::Monitor) {
-    todo!()
+pub fn reset<H: Host>(host: &mut H, monitor: H::Monitor) {
+    let new_monitor = host.new_monitor();
+
+    let Some(source) = host.source(monitor) else {
+        free(host, new_monitor);
+        host.release_monitor(new_monitor);
+        return;
+    };
+
+    if init(host, new_monitor, source) {
+        free(host, monitor);
+        host.install_monitor(monitor, new_monitor);
+        host.release_monitor(new_monitor);
+        init_final(host, monitor);
+        return;
+    }
+
+    free(host, new_monitor);
+    host.release_monitor(new_monitor);
+
+    if !host.has_stream(monitor) {
+        return;
+    }
+
+    host.context_lock();
+    let context_good = host
+        .stream_context_state(monitor)
+        .is_some_and(|state| host.context_state_good(state));
+    host.context_unlock();
+
+    if !context_good {
+        let source = host.source(monitor);
+        free(host, monitor);
+        host.mark_ignored(monitor, source);
+    }
 }
 
 /// `audio_monitor_destroy()`: unregisters, stops the queue when last and
 /// frees the monitor.
-pub fn destroy<H: Host>(_host: &mut H, _monitor: Option<H::Monitor>) {
-    todo!()
+pub fn destroy<H: Host>(host: &mut H, monitor: Option<H::Monitor>) {
+    let Some(monitor) = monitor else {
+        return;
+    };
+
+    free(host, monitor);
+
+    host.monitors_lock();
+    host.unregister_monitor(monitor);
+    let count = host.monitor_count();
+    let last = host.last_monitor(count);
+    host.monitors_unlock();
+
+    if last {
+        sink_events_stop(host);
+    }
+
+    host.release_monitor(monitor);
 }

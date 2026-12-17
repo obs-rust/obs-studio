@@ -1331,6 +1331,11 @@ unsafe extern "C" fn server_lost_task_shim(_event: *mut c_void) {
 }
 
 /// `audio_monitor_create()`.
+///
+/// # Safety
+///
+/// `source` is an `obs_source_t *` libobs keeps alive for as long as the
+/// monitor, as the C requires.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn audio_monitor_create(source: *mut c_void) -> *mut c_void {
     let mut host = Adapter;
@@ -1338,6 +1343,11 @@ pub unsafe extern "C" fn audio_monitor_create(source: *mut c_void) -> *mut c_voi
 }
 
 /// `audio_monitor_reset()`.
+///
+/// # Safety
+///
+/// `monitor` is a monitor `audio_monitor_create()` returned that the caller
+/// still owns; the C dereferences it.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn audio_monitor_reset(monitor: *mut c_void) {
     let mut host = Adapter;
@@ -1345,6 +1355,11 @@ pub unsafe extern "C" fn audio_monitor_reset(monitor: *mut c_void) {
 }
 
 /// `audio_monitor_destroy()`.
+///
+/// # Safety
+///
+/// `monitor` is a monitor `audio_monitor_create()` returned, released once,
+/// or NULL (the C checks it).
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn audio_monitor_destroy(monitor: *mut c_void) {
     let mut host = Adapter;
