@@ -1,0 +1,39 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_auto_config_start_page": {
+      "sources": [
+        "frontend/tests/test_auto_config_start_page.cpp"
+      ],
+      "requires": {
+        "all": [
+          "OS_LINUX",
+          "HAVE_QT6_WIDGETS"
+        ]
+      },
+      "cpp_standard": "17",
+      "qt": {
+        "uic": [
+          "frontend/forms/AutoConfigStartPage.ui"
+        ]
+      },
+      "definitions": [
+        "FRONTEND_LOCALE=\"${source}/frontend/data/locale/en-US.ini\""
+      ],
+      "libraries": [
+        "Qt6::Widgets"
+      ],
+      "watch_inputs": [
+        "frontend/data/locale/en-US.ini"
+      ]
+    }
+  },
+  "tests": {
+    "test_auto_config_start_page": {
+      "target": "test_auto_config_start_page",
+      "suite": "qt",
+      "timeout_seconds": 120,
+      "qt_runtime": "Qt6::Core"
+    }
+  }
+}
