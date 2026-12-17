@@ -23,7 +23,8 @@
 use obs_graphics::matrix4::Matrix4;
 use obs_graphics::vec2::Vec2;
 
-use crate::extent::Extent;
+use crate::extent::{self, Extent};
+use crate::group_transform::transform_val;
 
 /// `OBS_BOUNDS_NONE`.
 pub const BOUNDS_NONE: i32 = 0;
@@ -66,19 +67,87 @@ pub trait Resize {
     fn clear_group_resize(&mut self, group: Self::Item);
 }
 
+/// `vec2_sub(dst, a, b)`.
+fn sub(a: Vec2, b: Vec2) -> Vec2 {
+    Vec2::new(a.x - b.x, a.y - b.y)
+}
+
 /// `resize_scene_base(scene, &minv, &maxv, &scale)`: the content's extent,
 /// or `None` (false) for an empty scene, which stores 0x0.
-pub fn resize_scene_base<T: Resize>(_t: &mut T, _scene: T::Scene) -> Option<Extent> {
-    todo!("#7084")
+pub fn resize_scene_base<T: Resize>(t: &mut T, scene: T::Scene) -> Option<Extent> {
+    let mut extent = extent::init();
+
+    let Some(first) = t.first_item(scene) else {
+        t.store_size(scene, 0, 0);
+        return None;
+    };
+
+    let mut item = Some(first);
+    while let Some(current) = item {
+        let box_transform = t.box_transform(current);
+        extent::add(&mut extent, &box_transform);
+        item = t.next(current);
+    }
+
+    // The list is read again from its head, as in C.
+    let mut item = t.first_item(scene);
+    if let Some(first) = item {
+        let min_rel = if t.absolute_coordinates(first) {
+            extent.min
+        } else {
+            t.size_from_absolute(first, extent.min)
+        };
+
+        while let Some(current) = item {
+            let pos = t.pos(current);
+            t.set_pos(current, sub(pos, min_rel));
+            t.update_transform(current);
+            item = t.next(current);
+        }
+    }
+
+    let size = extent::size(&extent);
+    t.store_size(scene, size.cx, size.cy);
+    Some(extent)
 }
 
 /// `resize_scene(scene)`.
-pub fn resize_scene<T: Resize>(_t: &mut T, _scene: T::Scene) {
-    todo!("#7084")
+pub fn resize_scene<T: Resize>(t: &mut T, scene: T::Scene) {
+    let _ = resize_scene_base(t, scene);
 }
 
 /// `resize_group(group, scene_resize)`; the group's scene and its parent are
 /// locked by the caller.
-pub fn resize_group<T: Resize>(_t: &mut T, _group: T::Item, _scene_resize: bool) {
-    todo!("#7084")
+pub fn resize_group<T: Resize>(t: &mut T, group: T::Item, scene_resize: bool) {
+    let scene = t.group_scene(group);
+
+    if t.defer_count(group) > 0 {
+        return;
+    }
+
+    let Some(extent) = resize_scene_base(t, scene) else {
+        return;
+    };
+
+    if t.bounds_type(group) == BOUNDS_NONE && !scene_resize {
+        // Where the content's origin is drawn now, and where the group's
+        // origin is drawn after the update: the group moves by the
+        // difference, in its own coordinates.
+        let target = transform_val(extent.min, &t.draw_transform(group));
+
+        t.update_transform(group);
+
+        let now = transform_val(Vec2::new(0.0, 0.0), &t.draw_transform(group));
+
+        let mut delta = sub(target, now);
+        if !t.absolute_coordinates(group) {
+            delta = t.size_from_absolute(group, delta);
+        }
+        let pos = t.pos(group);
+        t.set_pos(group, Vec2::new(pos.x + delta.x, pos.y + delta.y));
+    }
+
+    t.clear_group_resize(group);
+
+    t.update_transform(group);
 }
