@@ -41,15 +41,21 @@
 #define FRAME_TIMEOUT_MS 20000
 /* more than any video output cache */
 #define MAX_BUFFERS 64
+/* a raw video callback this slow outlasts more than two 60 fps frames, so
+ * the video output's cache fills and it sends its last frame again (#7028) */
+#define SLOW_CALLBACK_MS 40
 
 static bool obs_up;
 
 struct probe {
 	enum video_format format;
 	size_t frame_bytes;
+	uint32_t delay_ms;
 	/* the frames filled so far, by their plane 0 pointer */
 	uint8_t *filled[MAX_BUFFERS];
 	size_t num_filled;
+	/* plane 0 of the delivery before */
+	uint8_t *last;
 	long checked;
 	long changed;
 	bool too_many;
@@ -92,6 +98,14 @@ static void probe_frame(void *param, struct video_data *frame)
 	if (os_event_try(p->done) == 0)
 		return;
 
+	/* When the video thread is late, video_output_lock_frame() adds the
+	 * frames it missed to the last cached frame's count, and the video
+	 * output sends that same buffer again with no new copy (#7028). Such
+	 * a repeat still holds this probe's marker: it is not a checked frame. */
+	if (data == p->last)
+		return;
+	p->last = data;
+
 	if (seen(p, data)) {
 		bool kept = true;
 		for (size_t i = 0; i < p->frame_bytes; i++) {
@@ -114,6 +128,8 @@ static void probe_frame(void *param, struct video_data *frame)
 	memset(data, MARKER, p->frame_bytes);
 	if (p->checked >= CHECKED_FRAMES)
 		os_event_signal(p->done);
+	else if (p->delay_ms)
+		os_sleep_ms(p->delay_ms);
 }
 
 static bool reset_video(enum video_format format, bool gpu_conversion)
@@ -135,10 +151,11 @@ static bool reset_video(enum video_format format, bool gpu_conversion)
 	return obs_reset_video(&ovi) == OBS_VIDEO_SUCCESS;
 }
 
-static void run_probe(struct probe *p, enum video_format format, bool gpu_conversion)
+static void run_probe(struct probe *p, enum video_format format, bool gpu_conversion, uint32_t delay_ms)
 {
 	memset(p, 0, sizeof(*p));
 	p->format = format;
+	p->delay_ms = delay_ms;
 	p->frame_bytes = frame_bytes(format);
 	assert_true(reset_video(format, gpu_conversion));
 
@@ -162,7 +179,7 @@ static void expect_untouched(enum video_format format, bool gpu_conversion)
 		return;
 	}
 	struct probe p;
-	run_probe(&p, format, gpu_conversion);
+	run_probe(&p, format, gpu_conversion, 0);
 	if (p.changed)
 		fail_msg("format %s, gpu_conversion %d: %ld of %ld frames written by the RGBX copy",
 			 get_video_format_name(format), (int)gpu_conversion, p.changed, p.checked);
@@ -194,14 +211,14 @@ static void bgr3_without_gpu_conversion_is_not_written(void **state)
 	expect_untouched(VIDEO_FORMAT_BGR3, false);
 }
 
-static void expect_copied(enum video_format format)
+static void expect_copied(enum video_format format, uint32_t delay_ms)
 {
 	if (!obs_up) {
 		skip();
 		return;
 	}
 	struct probe p;
-	run_probe(&p, format, false);
+	run_probe(&p, format, false, delay_ms);
 	assert_int_equal(p.changed, p.checked);
 }
 
@@ -209,14 +226,22 @@ static void bgra_without_gpu_conversion_is_copied(void **state)
 {
 	(void)state;
 	/* the control: the copy runs for the format it is written for */
-	expect_copied(VIDEO_FORMAT_BGRA);
+	expect_copied(VIDEO_FORMAT_BGRA, 0);
+}
+
+static void bgra_copy_is_seen_with_a_slow_callback(void **state)
+{
+	(void)state;
+	/* #7028: a late video thread (TSan) sends a cached frame again with
+	 * no new copy; the control must still see every copy that ran */
+	expect_copied(VIDEO_FORMAT_BGRA, SLOW_CALLBACK_MS);
 }
 
 static void nv12_without_gpu_conversion_is_copied(void **state)
 {
 	(void)state;
 	/* the rows past plane 0 land in the chroma plane, inside the frame */
-	expect_copied(VIDEO_FORMAT_NV12);
+	expect_copied(VIDEO_FORMAT_NV12, 0);
 }
 
 static int group_setup(void **state)
@@ -247,6 +272,7 @@ int main(void)
 {
 	const struct CMUnitTest tests[] = {
 		cmocka_unit_test(bgra_without_gpu_conversion_is_copied),
+		cmocka_unit_test(bgra_copy_is_seen_with_a_slow_callback),
 		cmocka_unit_test(nv12_without_gpu_conversion_is_copied),
 		cmocka_unit_test(y800_without_gpu_conversion_is_not_written),
 		cmocka_unit_test(yuy2_without_gpu_conversion_is_not_written),
