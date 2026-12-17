@@ -155,10 +155,6 @@ static uint64_t playback_now_ns;
 static uint64_t playback_last_frame_ts;
 static int64_t playback_sync_offset;
 static uint64_t playback_timestamp;
-static uint32_t playback_frames;
-static int playback_stale;
-static uint64_t playback_prev_video_ts;
-static uint64_t playback_time_since_prev;
 
 static uint8_t playback_input[PLAYBACK_MAX_SAMPLES * sizeof(float)];
 static float playback_resample_buffer[PLAYBACK_MAX_SAMPLES];
