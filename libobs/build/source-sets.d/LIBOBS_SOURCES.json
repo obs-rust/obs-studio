@@ -239,6 +239,5 @@
   "build/libobs.media-texture-file-data-convert+.h.c",
   "build/libobs.media-texture-file-data-session+.h.c",
   "build/libobs.media-resampler-kernel+.h.c",
-  "build/libobs.ported-canvas-channel-setter+.h.c",
   "build/libobs.source-private-settings+.h.c"
 ]
