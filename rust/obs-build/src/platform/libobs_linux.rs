@@ -36,11 +36,8 @@ pub fn configure(
     }
     if options.pulseaudio {
         add_package(library, target, "libpulse")?;
-        library
-            .sources
-            .push(root.join("libobs/build/libobs.pulse+.h.c"));
         // The Rust archive calls the wrapper's `obs_pulse_*` adapter, which
-        // lives in its own group since the port; CMake adds both.
+        // lives in its own group since the port; CMake adds it too.
         library
             .sources
             .push(root.join("libobs/build/libobs.pulse-wrapper+.h.c"));
@@ -49,6 +46,11 @@ pub fn configure(
         library
             .sources
             .push(root.join("libobs/build/libobs.rust-pulse-enum-devices+.h.c"));
+        // The Rust pulse_output shims call the monitor's C half; CMake adds
+        // it to libobs-objects.
+        library
+            .sources
+            .push(root.join("libobs/build/libobs.rust-pulse-output+.h.c"));
     } else {
         library
             .sources
