@@ -140,6 +140,11 @@ static struct obs_source_info capture_info = {
 static pthread_mutex_t heard_mutex;
 static size_t program_frames; /* program frames carrying the tone */
 static size_t monitor_frames; /* monitor feed frames carrying the tone */
+/* program audio stamped before this is from the step before: libobs mixes
+ * audio by its timestamps, as late as it buffers, and applies a mute from
+ * the time it was set, so that audio rightly plays as the step before set
+ * it (#7021) */
+static uint64_t count_from;
 
 static size_t count_tone(const float *left, uint32_t frames)
 {
@@ -156,7 +161,8 @@ static void raw_audio(void *param, size_t mix_idx, struct audio_data *data)
 	UNUSED_PARAMETER(mix_idx);
 	size_t n = count_tone((const float *)data->data[0], data->frames);
 	pthread_mutex_lock(&heard_mutex);
-	program_frames += n;
+	if (data->timestamp >= count_from)
+		program_frames += n;
 	pthread_mutex_unlock(&heard_mutex);
 }
 
@@ -179,9 +185,10 @@ static void read_heard(size_t *program, size_t *monitor)
 	pthread_mutex_unlock(&heard_mutex);
 }
 
-static void reset_heard(void)
+static void reset_heard(uint64_t from)
 {
 	pthread_mutex_lock(&heard_mutex);
+	count_from = from;
 	program_frames = 0;
 	monitor_frames = 0;
 	pthread_mutex_unlock(&heard_mutex);
@@ -336,6 +343,8 @@ static bool expect(const char *what, const struct expected *e)
 {
 	bool ok = true;
 	bool in_program = !e->muted;
+	/* every setter of this step ran before now */
+	uint64_t step_start = os_gettime_ns();
 
 	enum obs_monitoring_type type = get_type();
 	if (type != e->type) {
@@ -346,7 +355,7 @@ static bool expect(const char *what, const struct expected *e)
 	/* what is left of the previous step leaves the mix first */
 	obs_set_output_source(0, NULL);
 	os_sleep_ms(100);
-	reset_heard();
+	reset_heard(step_start);
 	obs_set_output_source(0, live);
 
 	size_t program = 0, monitor = 0;
