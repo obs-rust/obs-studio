@@ -167,6 +167,7 @@ void obs_view_remove(obs_view_t *view)
 	if (!view)
 		return;
 
+	obs_view_detach_outputs(view);
 	obs_view_mixes_lock();
 	for (size_t i = 0, num = obs_view_mix_count(); i < num; i++) {
 		if (obs_view_mix_view(i) == view)
