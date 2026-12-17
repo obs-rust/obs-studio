@@ -394,6 +394,12 @@ static size_t heard_percent(size_t packet_frames, int64_t audio_offset)
 	return percent;
 }
 
+/* How far apart two times are, in ns, whichever comes first. */
+static long long ns_apart(uint64_t a, uint64_t b)
+{
+	return llabs((long long)(int64_t)(a - b));
+}
+
 /* Puts a source on the program whose audio clock runs `rate` times as fast as
  * the system clock, with markers, and returns the largest distance between
  * a marker's start in the program and the time its packet was sent, in ns. */
@@ -434,15 +440,29 @@ static int64_t largest_marker_delay(double rate)
 	pthread_mutex_unlock(&program.mutex);
 	stop_av(c);
 
+	/* A marker can be lost. Once a packet from a fast sender would play
+	 * more than 70 ms after it arrived, libobs places it at its arrival
+	 * (#4143), over the tail of the audio before it, and a marker cut
+	 * below MARKER_MIN_FRAMES is not heard (#7062). So each marker heard
+	 * is paired with the nearest marker sent after the one the previous
+	 * heard marker took, not with the marker sent at its own index. That
+	 * is unambiguous while a delay stays under half the time between two
+	 * markers sent (MARKER_EVERY packets, about 450 ms), well above
+	 * MAX_MARKER_DELAY, and a delay that builds up passes MAX_MARKER_DELAY
+	 * before it gets there. */
 	pthread_mutex_lock(&program.mutex);
-	size_t markers = heard < c->num_sent ? heard : c->num_sent;
+	size_t markers = 0;
 	int64_t largest = 0;
-	fprintf(stderr, "sender clock x%.2f, marker delays (ms):", rate);
-	for (size_t k = 0; k < markers; k++) {
-		int64_t delay = (int64_t)(program.marker_starts[k] - c->sent[k]);
-		fprintf(stderr, " %lld", (long long)(delay / 1000000));
+	fprintf(stderr, "sender clock x%.2f, marker delays (marker sent: ms):", rate);
+	for (size_t k = 0, i = 0; k < heard && i < c->num_sent; k++, i++) {
+		uint64_t start = program.marker_starts[k];
+		while (i + 1 < c->num_sent && ns_apart(start, c->sent[i + 1]) < ns_apart(start, c->sent[i]))
+			i++;
+		int64_t delay = (int64_t)(start - c->sent[i]);
+		fprintf(stderr, " %zu: %lld", i, (long long)(delay / 1000000));
 		if (llabs((long long)delay) > llabs((long long)largest))
 			largest = delay;
+		markers++;
 	}
 	fprintf(stderr, " (%zu sent, %zu heard)\n", c->num_sent, heard);
 	pthread_mutex_unlock(&program.mutex);
