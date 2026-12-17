@@ -1,0 +1,9 @@
+# obs-windows-hotkeys.c: the four EXPORT functions of obs-hotkey.h, now
+# defined by obs-hotkey::ffi::windows_hotkeys on Windows.
+# obs_key_combination_to_str is also defined by ffi::key_combination on
+# Unix, where its own fragment marks it unix; here it has no marker, so
+# Windows exports the Rust shim.
+obs_key_combination_to_str
+obs_key_from_virtual_key
+obs_key_to_str
+obs_key_to_virtual_key

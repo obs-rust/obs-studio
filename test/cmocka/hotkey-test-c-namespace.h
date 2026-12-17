@@ -180,6 +180,9 @@
 #ifndef obs_hotkeys_load_source
 #define obs_hotkeys_load_source obs_test_c_obs_hotkeys_load_source
 #endif
+#ifndef obs_hotkeys_platform_is_pressed
+#define obs_hotkeys_platform_is_pressed obs_test_c_obs_hotkeys_platform_is_pressed
+#endif
 #ifndef obs_hotkeys_query_modifiers
 #define obs_hotkeys_query_modifiers obs_test_c_obs_hotkeys_query_modifiers
 #endif

@@ -98,6 +98,9 @@ mod unregister_entry;
 mod unregister_entry_parity;
 mod update_atomic;
 mod update_atomic_parity;
+mod windows_hotkeys;
+mod windows_hotkeys_fake;
+mod windows_hotkeys_parity;
 mod windows_keys;
 mod windows_keys_parity;
 

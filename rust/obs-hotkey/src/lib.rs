@@ -13,8 +13,8 @@
 //! `libobs/obs-nix-x11-hotkeys.c.h`, `libobs/obs-nix-x11-input.c.h`,
 //! `libobs/obs-nix-x11-keys.c.h`, `libobs/obs-cocoa-keys.c.h`,
 //! `libobs/obs-key-combination-host-posix.c.h`,
-//! `libobs/obs-hotkey-key-translation.c.h` and
-//! `libobs/obs-windows-keys.c.h`.
+//! `libobs/obs-hotkey-key-translation.c.h`,
+//! `libobs/obs-windows-hotkeys.c.h` and `libobs/obs-windows-keys.c.h`.
 //!
 //! The safe cores are [`name_map`], [`bindings`], [`translations`],
 //! [`owned_translations`], [`background_enum`],
@@ -24,7 +24,8 @@
 //! [`portal_shortcut_status`], [`nix_wayland_key_names`],
 //! [`nix_wayland_keys`], [`nix_wayland_seats`],
 //! [`nix_x11_hotkeys`], [`nix_x11_input`], [`nix_x11_keys`], [`cocoa_keys`],
-//! [`key_combination`], [`key_translation`] and [`windows_keys`].
+//! [`key_combination`], [`key_translation`], [`windows_hotkeys`] and
+//! [`windows_keys`].
 //! The X11 and Wayland key names share one crate-private table,
 //! `key_route`. The C ABI shims live in [`ffi`].
 
@@ -88,6 +89,7 @@ pub mod translations;
 pub mod unregister;
 pub mod unregister_entry;
 pub mod update_atomic;
+pub mod windows_hotkeys;
 pub mod windows_keys;
 
 #[allow(unsafe_code)]
