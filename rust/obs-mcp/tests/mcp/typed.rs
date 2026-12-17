@@ -186,6 +186,9 @@ struct Counts {
 #[derive(Serialize, JsonSchema)]
 struct Totals {
     frames: u64,
+    width: u32,
+    offset: i64,
+    ratio: f64,
     nested: Vec<Option<u16>>,
 }
 struct Count;
@@ -200,6 +203,9 @@ impl TypedTool for Count {
     fn call(&self, input: Counts) -> Result<Totals, ToolError> {
         Ok(Totals {
             frames: input.frames,
+            width: input.width,
+            offset: input.offset,
+            ratio: input.ratio,
             nested: vec![Some(1)],
         })
     }
@@ -213,7 +219,10 @@ fn listed_schemas_use_only_standard_formats() {
     let mut found = Vec::new();
     nonstandard_formats(&listed, "tools/list", &mut found);
     nonstandard_formats(&obs_mcp::tools::schema_snapshot(), "snapshot", &mut found);
-    assert!(found.is_empty(), "non-standard JSON Schema formats: {found:#?}");
+    assert!(
+        found.is_empty(),
+        "non-standard JSON Schema formats: {found:#?}"
+    );
     // Dropping the format keeps the numeric constraints schemars derives.
     let input = &listed["tools"][0]["inputSchema"]["properties"];
     assert_eq!(input["frames"]["type"], "integer");
