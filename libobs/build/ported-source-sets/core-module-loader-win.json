@@ -1,0 +1,8 @@
+{
+  "LIBOBS_WINDOWS_PORTED_SOURCES": [
+    "build/libobs.ported-core-module-loader-win+.h.c"
+  ],
+  "headers": [
+    "obs-core-modules-loader-win-adapter.h"
+  ]
+}

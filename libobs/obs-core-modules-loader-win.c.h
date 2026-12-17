@@ -15,47 +15,44 @@
     along with this program.  If not, see <http://www.gnu.org/licenses/>.
 ******************************************************************************/
 
-#include "libobs/build/libobs-windows.pch.h"
+#include "libobs/build/libobs-ported-core-module-loader-win.pch.h"
 
-const char *core_module_bin = "../../core/%module%/%module%";
-const char *core_module_data = "../../core/%module%/data";
-
-extern bool find_core_module(struct obs_runtime_module_info *info, obs_find_module_callback2_t callback, void *data);
+/* The Windows core module loader (#7073): loads every module named in
+ * obs_core_modules[] from the core module directories next to the executable.
+ * Every path template, absolute-path lookup, dstr operation, core module
+ * table read, find and log is a step of
+ * obs-core-modules-loader-win-adapter.c.h, so the core in
+ * rust/obs-core/src/module_load_core_win.rs replaces this file statement for
+ * statement. The loop, its order, the break on a missing module and the
+ * cleanup order stay here. */
 
 void load_core_modules(obs_find_module_callback2_t callback, void *data)
 {
-	char *core_bin_path = os_get_abs_path_ptr(core_module_bin);
-	char *core_data_path = os_get_abs_path_ptr(core_module_data);
+	char *core_bin_path = core_module_loader_abs_path(core_module_loader_bin());
+	char *core_data_path = core_module_loader_abs_path(core_module_loader_data());
 
-	for (unsigned int i = 0; i < obs_core_modules_count; i++) {
-		const char *name = obs_core_modules[i];
+	for (unsigned int i = 0; i < core_module_loader_count(); i++) {
+		const char *name = core_module_loader_name(i);
 		struct dstr bin_path;
 		struct dstr data_path;
-		dstr_init_copy(&bin_path, core_bin_path);
-		dstr_init_copy(&data_path, core_data_path);
-		dstr_replace(&bin_path, "%module%", name);
-		dstr_replace(&data_path, "%module%", name);
+		core_module_loader_init_copy(&bin_path, core_bin_path);
+		core_module_loader_init_copy(&data_path, core_data_path);
+		core_module_loader_replace_module(&bin_path, name);
+		core_module_loader_replace_module(&data_path, name);
+		core_module_loader_forward_slashes(&bin_path);
+		core_module_loader_forward_slashes(&data_path);
 
-		// Convert Windows backslash to forward slash
-		dstr_replace(&bin_path, "\\", "/");
-		dstr_replace(&data_path, "\\", "/");
+		bool found = core_module_loader_find(bin_path.array, data_path.array, name, callback, data);
 
-		struct obs_runtime_module_info module_info = {.path_info = {.binary = bin_path.array,
-									    .data = data_path.array},
-							      .type = OBS_MODULE_TYPE_CORE,
-							      .name = name};
-
-		bool found = find_core_module(&module_info, callback, data);
-
-		dstr_free(&bin_path);
-		dstr_free(&data_path);
+		core_module_loader_free_path(&bin_path);
+		core_module_loader_free_path(&data_path);
 
 		if (!found) {
-			blog(LOG_ERROR, "Failed to load core module %s", name);
+			core_module_loader_log_failed(name);
 			break;
 		}
 	}
 
-	bfree(core_bin_path);
-	bfree(core_data_path);
+	core_module_loader_free_abs_path(core_bin_path);
+	core_module_loader_free_abs_path(core_data_path);
 }
