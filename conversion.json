@@ -1,17 +1,17 @@
 {
   "app": {
     "by_dir": {
-      "frontend": 87473,
-      "libobs": 131822,
-      "plugins": 161271,
+      "frontend": 88443,
+      "libobs": 131871,
+      "plugins": 162013,
       "shared": 16175
     },
-    "percent": 21.42,
-    "ported_lines": 84992,
-    "total_lines": 396741
+    "percent": 21.45,
+    "ported_lines": 85488,
+    "total_lines": 398502
   },
-  "commit": "2b881144",
-  "date": "2026-12-16",
+  "commit": "edb936e7",
+  "date": "2026-12-17",
   "excluded": [
     "rust/obs-c-oracle/legacy/ (Tier 3 oracle copy of the original C)",
     "test/ and any tests/ or test/ directory (tests, not product code)",
@@ -29,9 +29,9 @@
     "all": {
       "areas": {
         "core": {
-          "percent": 55.85,
-          "ported_lines": 53416,
-          "total_lines": 95636
+          "percent": 56.34,
+          "ported_lines": 53912,
+          "total_lines": 95685
         },
         "graphics": {
           "percent": 77.65,
@@ -49,19 +49,19 @@
           "total_lines": 16154
         }
       },
-      "files": 1507,
-      "hybrid_lines": 46830,
-      "percent": 64.47,
-      "ported_lines": 84992,
-      "total_lines": 131822
+      "files": 1509,
+      "hybrid_lines": 46383,
+      "percent": 64.83,
+      "ported_lines": 85488,
+      "total_lines": 131871
     },
     "hosts": {
       "linux": {
         "areas": {
           "core": {
             "percent": 57.51,
-            "ported_lines": 51585,
-            "total_lines": 89690
+            "ported_lines": 51618,
+            "total_lines": 89756
           },
           "graphics": {
             "percent": 78.2,
@@ -79,9 +79,9 @@
             "total_lines": 12699
           }
         },
-        "files": 1465,
-        "hybrid_lines": 42420,
-        "percent": 65.29,
+        "files": 1467,
+        "hybrid_lines": 42453,
+        "percent": 65.28,
         "ported_files": [
           "audio-monitoring/monitoring-mix-engine-reference.c.h",
           "audio-monitoring/monitoring-mix-period.c.h",
@@ -378,6 +378,7 @@
           "obs-gpu-owner.c.h",
           "obs-hevc.c.h",
           "obs-hotkey-background-app-id.c.h",
+          "obs-hotkey-background-clear-shortcuts.c.h",
           "obs-hotkey-background-control.c.h",
           "obs-hotkey-background-enum.c.h",
           "obs-hotkey-background-error.c.h",
@@ -1006,15 +1007,15 @@
           "util/threading-posix.c.h",
           "util/utf8.c.h"
         ],
-        "ported_lines": 79791,
-        "total_lines": 122211
+        "ported_lines": 79824,
+        "total_lines": 122277
       },
       "macos": {
         "areas": {
           "core": {
-            "percent": 56.93,
-            "ported_lines": 47565,
-            "total_lines": 83557
+            "percent": 56.92,
+            "ported_lines": 47598,
+            "total_lines": 83623
           },
           "graphics": {
             "percent": 78.2,
@@ -1032,9 +1033,9 @@
             "total_lines": 12642
           }
         },
-        "files": 1442,
-        "hybrid_lines": 40307,
-        "percent": 65.26,
+        "files": 1444,
+        "hybrid_lines": 40340,
+        "percent": 65.25,
         "ported_files": [
           "audio-monitoring/monitoring-mix-engine-reference.c.h",
           "audio-monitoring/monitoring-mix-period.c.h",
@@ -1329,6 +1330,7 @@
           "obs-gpu-owner.c.h",
           "obs-hevc.c.h",
           "obs-hotkey-background-app-id.c.h",
+          "obs-hotkey-background-clear-shortcuts.c.h",
           "obs-hotkey-background-control.c.h",
           "obs-hotkey-background-enum.c.h",
           "obs-hotkey-background-error.c.h",
@@ -1941,15 +1943,15 @@
           "util/threading-posix.c.h",
           "util/utf8.c.h"
         ],
-        "ported_lines": 75714,
-        "total_lines": 116021
+        "ported_lines": 75747,
+        "total_lines": 116087
       },
       "windows": {
         "areas": {
           "core": {
-            "percent": 57.27,
-            "ported_lines": 48984,
-            "total_lines": 85531
+            "percent": 57.82,
+            "ported_lines": 49480,
+            "total_lines": 85580
           },
           "graphics": {
             "percent": 77.72,
@@ -1967,9 +1969,9 @@
             "total_lines": 13448
           }
         },
-        "files": 1460,
-        "hybrid_lines": 41142,
-        "percent": 65.43,
+        "files": 1462,
+        "hybrid_lines": 40695,
+        "percent": 65.82,
         "ported_files": [
           "audio-monitoring/monitor-delay.c.h",
           "audio-monitoring/monitor-speaker-layout.c.h",
@@ -1977,6 +1979,7 @@
           "audio-monitoring/monitoring-mix-engine-reference.c.h",
           "audio-monitoring/monitoring-mix-period.c.h",
           "audio-monitoring/win32/wasapi-output-monitor.c.h",
+          "audio-monitoring/win32/wasapi-output.c.h",
           "callback/calldata.c.h",
           "callback/decl.c.h",
           "callback/proc.c.h",
@@ -2267,6 +2270,7 @@
           "obs-gpu-owner.c.h",
           "obs-hevc.c.h",
           "obs-hotkey-background-app-id.c.h",
+          "obs-hotkey-background-clear-shortcuts.c.h",
           "obs-hotkey-background-control.c.h",
           "obs-hotkey-background-enum.c.h",
           "obs-hotkey-background-error.c.h",
@@ -2845,6 +2849,7 @@
           "obs-weak-object-refs.c.h",
           "obs-win-crash-handler-rules.c.h",
           "obs-win-crash-handler-text.c.h",
+          "obs-win-crash-handler.c.h",
           "obs-win-crash-report.c.h",
           "obs-windows-keys.c.h",
           "obs-windows-symbol-paths.c.h",
@@ -2888,12 +2893,12 @@
           "util/windows/window-helpers.c.h",
           "util/windows/window-match.c.h"
         ],
-        "ported_lines": 77854,
-        "total_lines": 118996
+        "ported_lines": 78350,
+        "total_lines": 119045
       }
     }
   },
   "rust": {
-    "lines": 339942
+    "lines": 344266
   }
 }
