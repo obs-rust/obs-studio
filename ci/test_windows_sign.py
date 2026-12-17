@@ -126,6 +126,35 @@ class WindowsSign(unittest.TestCase):
         self.assertLess(sign, wf.index("Repack signed Windows package"))
         self.assertLess(wf.index("Repack signed Windows package"), wf.index("- name: Collect and verify"))
 
+    def test_signing_retries_once_after_a_transient_failure(self):
+        # obs-rust/obs-studio#7096: one unreachable timestamp server on the
+        # arm64 leg failed the whole nightly. The first attempt may fail; a
+        # wait and a second, identical attempt run only then, and
+        # verification still fails closed on anything left unsigned.
+        wf = (ROOT / ".github/workflows/release-rust.yaml").read_text()
+        first = wf.index("- name: Sign Windows binaries (Azure Artifact Signing) 🔏")
+        wait = wf.index("- name: Wait before retrying Windows signing ⏳")
+        retry = wf.index("- name: Retry signing Windows binaries (Azure Artifact Signing) 🔏")
+        verify = wf.index("- name: Verify Windows signatures 🔎")
+        self.assertLess(first, wait)
+        self.assertLess(wait, retry)
+        self.assertLess(retry, verify)
+        first_step, wait_step, retry_step = wf[first:wait], wf[wait:retry], wf[retry:verify]
+        self.assertIn("id: sign_windows", first_step)
+        self.assertIn("continue-on-error: true", first_step)
+        failed = "steps.sign_windows.outcome == 'failure'"
+        self.assertIn(failed, wait_step)
+        self.assertIn("Start-Sleep", wait_step)
+        self.assertIn(failed, retry_step)
+        self.assertNotIn("continue-on-error", retry_step)
+
+        # The retry signs exactly what the first attempt signed, the same way.
+        def action(step):
+            body = step[step.index("uses: azure/artifact-signing-action@"):]
+            return "\n".join(line.strip() for line in body.strip().splitlines()
+                             if line.strip() and not line.strip().startswith("#"))
+        self.assertEqual(action(first_step), action(retry_step))
+
 
 if __name__ == "__main__":
     unittest.main()
