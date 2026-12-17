@@ -750,6 +750,11 @@ bool obs_init_audio(struct audio_output_info *ai);
 void stop_audio(void);
 void obs_free_audio(void);
 void set_audio_thread(void *unused);
+/* obs.c: obs_reset_audio2() calls it before obs_free_audio(). A source
+ * destroy queued on the destruction thread reads the monitoring mix and
+ * destroys the source's audio monitor; it finishes before the audio it uses
+ * is freed (#7015). Returns at once on the destruction thread itself. */
+void obs_wait_for_queued_destroys(void);
 
 /* user sources, output channels, and displays */
 struct obs_core_data {
