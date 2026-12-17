@@ -58,6 +58,10 @@ SKIP_EXIT = "77"
 # Not OBS, although a path below may name an OBS folder: valgrind reports its
 # own replacements as .../memcheck/../shared/vg_replace_strmem.c (#4045).
 EXTERNAL = re.compile(r"/nix/store/|/usr/(?:include|lib)/|/usr/src/valgrind")
+# Not OBS either: a test that interposes a libc pthread function
+# (test_pthread_init_failures) puts its wrapper on the stack of every driver
+# race under it, as valgrind does with its replacements (#7020).
+INTERPOSER = re.compile(r"#\d+ (?:0x[0-9a-f]+ in )?pthread_\w+ \S*/test/cmocka/")
 
 
 def obs_frame(line):
@@ -78,7 +82,9 @@ def frames(lines):
 
 
 def first_obs(lines, depth):
-    for line in frames(lines)[:depth]:
+    # An interposer frame is skipped, not counted in the depth: the frame
+    # under it is the caller the depth is meant to reach.
+    for line in [f for f in frames(lines) if not INTERPOSER.search(f)][:depth]:
         loc = obs_frame(line)
         if loc:
             return loc
