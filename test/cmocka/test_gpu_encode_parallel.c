@@ -45,6 +45,11 @@
 #define MAX_SLOTS 8
 #define TIMEOUT_MS 10000
 #define BARRIER_TIMEOUT_MS 1000
+/* An attempt that times out is re-armed: the main thread can arm in the middle
+ * of a frame, after one slot of that frame has already passed, and the other
+ * slots then wait for it until the barrier times out (#7059). A real
+ * serialization times out on every attempt. */
+#define RENDEZVOUS_ATTEMPTS 5
 
 struct rendezvous {
 	pthread_mutex_t mutex;
@@ -75,6 +80,9 @@ static void rendezvous_destroy(struct rendezvous *r)
 static void rendezvous_arm(struct rendezvous *r, int target)
 {
 	pthread_mutex_lock(&r->mutex);
+	/* A waiter released by the previous attempt still has to leave. */
+	while (r->active > 0)
+		pthread_cond_wait(&r->cond, &r->mutex);
 	r->target = target;
 	r->active = 0;
 	r->max_active = 0;
@@ -136,6 +144,8 @@ static void rendezvous_enter(struct rendezvous *r, int slot)
 	}
 
 	r->active--;
+	if (r->active == 0)
+		pthread_cond_broadcast(&r->cond);
 	pthread_mutex_unlock(&r->mutex);
 }
 
@@ -158,6 +168,22 @@ static bool rendezvous_wait_done(struct rendezvous *r, int *out_max_active, bool
 	*out_reached = r->reached;
 	pthread_mutex_unlock(&r->mutex);
 	return false;
+}
+
+/* Arms, waits and disarms until all `target` slots meet once, or
+ * RENDEZVOUS_ATTEMPTS attempts time out. Reports the largest max_active seen. */
+static void rendezvous_run(struct rendezvous *r, int target, int *out_max_active, bool *out_reached)
+{
+	*out_max_active = 0;
+	*out_reached = false;
+	for (int attempt = 0; attempt < RENDEZVOUS_ATTEMPTS && !*out_reached; attempt++) {
+		int max_active = 0;
+		rendezvous_arm(r, target);
+		rendezvous_wait_done(r, &max_active, out_reached);
+		rendezvous_disarm(r);
+		if (max_active > *out_max_active)
+			*out_max_active = max_active;
+	}
 }
 
 /* ------------------------------------------------------------------------- */
@@ -562,13 +588,9 @@ static void multi_encoder_encode_and_delivery_run_in_parallel(void **state)
 	bool deliver_reached = false;
 
 	if (warmup_ok) {
-		rendezvous_arm(&g_harness.encode_rv, 3);
-		rendezvous_wait_done(&g_harness.encode_rv, &encode_max, &encode_reached);
-		rendezvous_disarm(&g_harness.encode_rv);
+		rendezvous_run(&g_harness.encode_rv, 3, &encode_max, &encode_reached);
 
-		rendezvous_arm(&g_harness.deliver_rv, 3);
-		rendezvous_wait_done(&g_harness.deliver_rv, &deliver_max, &deliver_reached);
-		rendezvous_disarm(&g_harness.deliver_rv);
+		rendezvous_run(&g_harness.deliver_rv, 3, &deliver_max, &deliver_reached);
 	}
 
 	for (int i = 0; i < 3; i++) {
@@ -641,9 +663,7 @@ static void multi_encoder_shared_non_interleaved_output_serializes_delivery(void
 	bool encode_reached = false;
 	bool got_more = false;
 	if (warmup_ok) {
-		rendezvous_arm(&g_harness.encode_rv, 2);
-		rendezvous_wait_done(&g_harness.encode_rv, &encode_max, &encode_reached);
-		rendezvous_disarm(&g_harness.encode_rv);
+		rendezvous_run(&g_harness.encode_rv, 2, &encode_max, &encode_reached);
 		long base_pkts = os_atomic_load_long(&g_harness.out[0].packets);
 		got_more = wait_counter_at_least(&g_harness.out[0].packets, base_pkts + 6);
 	}
