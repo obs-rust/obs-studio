@@ -49,6 +49,9 @@ bool obs_output_destroy_entry_has_last_error(const obs_output_t *output);
 void obs_output_destroy_entry_free_last_error(obs_output_t *output);
 void obs_output_destroy_entry_free_output(obs_output_t *output);
 
+/* Defined by obs-output-reconnect-thread-fields.c.h, later in this group. */
+void obs_output_reconnect_thread_wait_running(obs_output_t *output);
+
 void obs_output_destroy_entry_remove_from_list(obs_output_t *output)
 {
 	obs_context_data_remove(&output->context);
@@ -79,10 +82,13 @@ void obs_output_destroy_entry_actual_stop(obs_output_t *output, bool force, uint
 	obs_output_actual_stop(output, force, ts);
 }
 
+/* Also waits for a reconnect thread that reconnected and detached itself:
+ * it still runs against the output (#7015). */
 void obs_output_destroy_entry_wait_stop_done(obs_output_t *output)
 {
 	while (os_atomic_load_long(&output->stop_state))
 		os_sleep_ms(1);
+	obs_output_reconnect_thread_wait_running(output);
 }
 
 void obs_output_destroy_entry_wait_stopping(obs_output_t *output)

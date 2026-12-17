@@ -16,10 +16,30 @@ void obs_output_reconnect_thread_run(struct obs_output *output);
 /* Defined in obs-output.c.h. */
 static inline bool data_capture_ending(const struct obs_output *output);
 
+/* The last access to the output on this thread: after a reconnect the thread
+ * has detached itself and only this count keeps a destroy from freeing the
+ * output under it (#7015). */
 static inline void *reconnect_thread(void *param)
 {
-	obs_output_reconnect_thread_run(param);
+	struct obs_output *output = param;
+
+	obs_output_reconnect_thread_run(output);
+	os_atomic_dec_long(&output->reconnect_threads_running);
 	return NULL;
+}
+
+/* For obs_output_destroy(): waits until no reconnect thread runs against the
+ * output. A stop joins a thread that waits to reconnect, but one that
+ * reconnected is detached and still finishes its start and its tail. On a
+ * reconnect thread itself (a plugin's start that releases the last
+ * reference), that thread is the one not to wait for. */
+void obs_output_reconnect_thread_wait_running(obs_output_t *output);
+void obs_output_reconnect_thread_wait_running(obs_output_t *output)
+{
+	long self = pthread_equal(output->reconnect_thread, pthread_self()) ? 1 : 0;
+
+	while (os_atomic_load_long(&output->reconnect_threads_running) > self)
+		os_sleep_ms(1);
 }
 
 uint32_t obs_output_reconnect_thread_retry_cur_msec(const obs_output_t *output);

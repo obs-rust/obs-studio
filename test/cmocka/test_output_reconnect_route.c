@@ -52,6 +52,7 @@
 
 #define OUTPUT_ID "test_output_reconnect_route_output"
 #define SLOW_OUTPUT_ID "test_output_reconnect_route_slow_output"
+#define PARK_OUTPUT_ID "test_output_reconnect_route_park_output"
 #define SERVICE_ID "test_output_reconnect_route_service"
 #define SERVICE_PROTOCOL "TESTRECONNECT"
 #define LONG_DELAY_SEC 60
@@ -175,6 +176,39 @@ static void slow_output_stop(void *data, uint64_t ts)
 	obs_output_end_data_capture(data);
 }
 
+/* The output of the release-after-reconnect case: its first start begins
+ * the capture; the start the reconnect thread runs begins it too (which
+ * ends the reconnecting state), then stays in the plugin until the
+ * output's stop and a while longer, as a connect that returns late does. */
+static struct {
+	os_event_t *parked;
+	os_event_t *stopped;
+	volatile long starts;
+	volatile bool start_returned;
+} park;
+
+static bool park_output_start(void *data)
+{
+	obs_output_t *out = data;
+	if (os_atomic_inc_long(&park.starts) == 1)
+		return obs_output_begin_data_capture(out, 0);
+
+	if (!obs_output_begin_data_capture(out, 0))
+		return false;
+	os_event_signal(park.parked);
+	os_event_timedwait(park.stopped, WAIT_MS);
+	os_sleep_ms(200);
+	os_atomic_set_bool(&park.start_returned, true);
+	return true;
+}
+
+static void park_output_stop(void *data, uint64_t ts)
+{
+	UNUSED_PARAMETER(ts);
+	os_event_signal(park.stopped);
+	obs_output_end_data_capture(data);
+}
+
 static const char *service_name(void *unused)
 {
 	UNUSED_PARAMETER(unused);
@@ -249,6 +283,18 @@ static int group_setup(void **state)
 		.stop = slow_output_stop,
 	};
 	obs_register_output(&slow_info);
+
+	struct obs_output_info park_info = {
+		.id = PARK_OUTPUT_ID,
+		.flags = OBS_OUTPUT_SERVICE,
+		.protocols = SERVICE_PROTOCOL,
+		.get_name = output_name,
+		.create = slow_output_create,
+		.destroy = output_destroy,
+		.start = park_output_start,
+		.stop = park_output_stop,
+	};
+	obs_register_output(&park_info);
 
 	struct obs_service_info service_info = {
 		.id = SERVICE_ID,
@@ -485,6 +531,65 @@ static void a_reconnect_waits_for_the_capture_to_end(void **state)
 	assert_true(active);
 }
 
+/* A reconnect that succeeded is over for a stop: the start's capture
+ * ended the reconnecting state, so the stop no longer joins the reconnect
+ * thread, which then detaches itself. That thread still runs the rest of
+ * the start (the plugin's start, the frame counts) and its own tail, which
+ * reads and clears fields of the output. A release in between freed the
+ * output under it (TSan: obs_output_destroy against
+ * obs_output_reconnect_thread_is_current; at shutdown, the core's frame
+ * counts against the same thread, #7015). The release must wait for the
+ * thread. */
+static void a_release_after_a_reconnect_waits_for_its_thread(void **state)
+{
+	UNUSED_PARAMETER(state);
+	if (!obs_up)
+		skip();
+
+	memset(&slow, 0, sizeof(slow));
+	memset(&park, 0, sizeof(park));
+	assert_int_equal(os_event_init(&slow.deactivating, OS_EVENT_TYPE_MANUAL), 0);
+	assert_int_equal(os_event_init(&slow.release, OS_EVENT_TYPE_MANUAL), 0);
+	assert_int_equal(os_event_init(&park.parked, OS_EVENT_TYPE_MANUAL), 0);
+	assert_int_equal(os_event_init(&park.stopped, OS_EVENT_TYPE_MANUAL), 0);
+	/* The service's deactivate does not hold the end of the capture. */
+	os_event_signal(slow.release);
+	obs_service_t *service = obs_service_create(SERVICE_ID, "reconnect route test service", NULL, NULL);
+	assert_non_null(service);
+	obs_output_t *out = obs_output_create(PARK_OUTPUT_ID, "reconnect route park output", NULL, NULL);
+	assert_non_null(out);
+	obs_output_set_service(out, service);
+	obs_output_set_reconnect_settings(out, 20, 0);
+
+	assert_true(obs_output_start(out));
+	obs_output_signal_stop(out, OBS_OUTPUT_DISCONNECTED);
+
+	/* The reconnect thread's start has begun the capture: reconnecting is
+	 * over, the thread is still in the plugin. */
+	int parked = os_event_timedwait(park.parked, WAIT_MS);
+	bool reconnecting = obs_output_reconnecting(out);
+
+	obs_output_release(out);
+	bool returned = os_atomic_load_bool(&park.start_returned);
+	if (!returned) {
+		/* Let the thread finish against the freed output before the
+		 * next case, so its report stays with this one. */
+		fprintf(stderr,
+			"obs_output_release() returned with the reconnect thread still in the output's start\n");
+		os_sleep_ms(500);
+	}
+	obs_service_release(service);
+	os_event_destroy(slow.deactivating);
+	os_event_destroy(slow.release);
+	os_event_destroy(park.parked);
+	os_event_destroy(park.stopped);
+
+	assert_int_equal(parked, 0);
+	assert_false(reconnecting);
+	assert_int_equal(os_atomic_load_long(&park.starts), 2);
+	assert_true(returned);
+}
+
 int main(void)
 {
 	const struct CMUnitTest tests[] = {
@@ -494,6 +599,7 @@ int main(void)
 		cmocka_unit_test_setup_teardown(a_clean_stop_asks_the_callback_and_stops, setup, teardown),
 		cmocka_unit_test_setup_teardown(a_stop_while_reconnecting_ends_it, setup, teardown),
 		cmocka_unit_test_setup_teardown(a_reconnect_waits_for_the_capture_to_end, setup, teardown),
+		cmocka_unit_test_setup_teardown(a_release_after_a_reconnect_waits_for_its_thread, setup, teardown),
 	};
 	return cmocka_run_group_tests(tests, group_setup, group_teardown);
 }
