@@ -1,0 +1,3 @@
+# obs-core-modules-loader-win.c: obs-module-load-core.c.h calls it inside
+# libobs; not declared with EXPORT, so the shim stays hidden.
+load_core_modules

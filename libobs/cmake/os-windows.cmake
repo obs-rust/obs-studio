@@ -42,9 +42,6 @@ configure_file(cmake/windows/obs-module.rc.in libobs.rc)
 
 target_sources(libobs-objects PRIVATE libobs.rc)
 libobs_add_host_sources(WINDOWS)
-# obs-core-modules-loader-win.c: the adapter the hybrid keeps, next to the
-# Rust module_load_core_win shims (#7073).
-target_sources(libobs-objects PRIVATE build/libobs.rust-core-module-loader-win+.h.c)
 
 target_compile_options(libobs-objects PUBLIC $<$<COMPILE_LANGUAGE:C,CXX>:/EHc->)
 

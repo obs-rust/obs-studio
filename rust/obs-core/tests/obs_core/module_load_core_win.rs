@@ -150,9 +150,9 @@ fn one_module_is_found_with_its_name_substituted() {
             "replace_module|C:\\obs\\core\\%module%\\data|obs",
             "forward_slashes|C:\\obs\\core\\obs\\obs",
             "forward_slashes|C:\\obs\\core\\obs\\data",
-            "find|obs|C:\\obs\\core\\obs\\obs|C:\\obs\\core\\obs\\data",
-            "free_path|C:\\obs\\core\\obs\\obs",
-            "free_path|C:\\obs\\core\\obs\\data",
+            "find|obs|C:/obs/core/obs/obs|C:/obs/core/obs/data",
+            "free_path|C:/obs/core/obs/obs",
+            "free_path|C:/obs/core/obs/data",
             "count",
             "free_abs_path|C:\\obs\\core\\%module%\\%module%",
             "free_abs_path|C:\\obs\\core\\%module%\\data",
@@ -217,7 +217,7 @@ fn a_missing_second_module_stops_the_walk_after_one_log() {
     assert_eq!(
         &fake.steps[fake.steps.len() - 4..],
         [
-            "free_path|C:\\obs\\core\\obs-ffmpeg\\data",
+            "free_path|C:/obs/core/obs-ffmpeg/data",
             "log_failed|obs-ffmpeg",
             "free_abs_path|C:\\obs\\core\\%module%\\%module%",
             "free_abs_path|C:\\obs\\core\\%module%\\data",
@@ -240,7 +240,7 @@ fn a_missing_first_module_stops_before_the_second() {
     assert_eq!(
         &fake.steps[fake.steps.len() - 4..],
         [
-            "free_path|C:\\obs\\core\\obs\\data",
+            "free_path|C:/obs/core/obs/data",
             "log_failed|obs",
             "free_abs_path|C:\\obs\\core\\%module%\\%module%",
             "free_abs_path|C:\\obs\\core\\%module%\\data",

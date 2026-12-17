@@ -49,6 +49,34 @@ pub trait Host {
 }
 
 /// The Windows `load_core_modules`.
-pub fn load_core_modules<H: Host>(_host: &mut H) {
-    todo!()
+pub fn load_core_modules<H: Host>(host: &mut H) {
+    let bin_template = host.bin_template();
+    let core_bin_path = host.abs_path(bin_template);
+    let data_template = host.data_template();
+    let core_data_path = host.abs_path(data_template);
+
+    let mut i = 0;
+    while i < host.module_count() {
+        let name = host.module_name(i);
+        let bin_path = host.init_copy(core_bin_path);
+        let data_path = host.init_copy(core_data_path);
+        host.replace_module(bin_path, name);
+        host.replace_module(data_path, name);
+        host.forward_slashes(bin_path);
+        host.forward_slashes(data_path);
+
+        let found = host.find(bin_path, data_path, name);
+
+        host.free_path(bin_path);
+        host.free_path(data_path);
+
+        if !found {
+            host.log_failed(name);
+            break;
+        }
+        i += 1;
+    }
+
+    host.free_abs_path(core_bin_path);
+    host.free_abs_path(core_data_path);
 }
