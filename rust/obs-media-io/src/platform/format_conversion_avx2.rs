@@ -11,8 +11,9 @@
 //! The decompress kernels expand eight pixels per store for the three
 //! scalar-C `decompress_*` functions: four I420 chroma pairs, four NV12
 //! pairs, and eight packed 4:2:2 words an iteration, each finishing on the
-//! scalar row. The caller checks `avx2` and a width of at least one full
-//! vector; the scalar row covers the rest.
+//! scalar row. NV12 converts both output rows of a pair in one pass, sharing
+//! the UV load and expanded chroma. The caller checks `avx2` and a width of at
+//! least one full vector; the scalar row covers the rest.
 
 #![allow(unsafe_code)] // AVX2 intrinsics, gated by the caller's feature check
 
@@ -286,40 +287,49 @@ pub(crate) unsafe fn decompress_420_row(
     );
 }
 
-/// Expands one NV12 output row: eight pixels (four pairs) per iteration.
+/// Expands one NV12 output row pair: the shared chroma row is widened,
+/// duplicated and shifted once per block, then ORed with each luma row.
 ///
 /// # Safety
 ///
-/// The CPU has AVX2, `luma` holds `2 * width_d2` bytes, `uv_row` holds
-/// `2 * width_d2` bytes, and `out` holds `8 * width_d2` bytes.
+/// The CPU has AVX2, `luma0` and `luma1` each hold `2 * width_d2` bytes,
+/// `uv_row` holds `2 * width_d2` bytes, and `out0` and `out1` each hold
+/// `8 * width_d2` bytes.
 #[target_feature(enable = "avx2")]
-pub(crate) unsafe fn decompress_nv12_row(
-    luma: &[u8],
+pub(crate) unsafe fn decompress_nv12_row_pair(
+    luma0: &[u8],
+    luma1: &[u8],
     uv_row: &[u8],
-    out: &mut [u8],
+    out0: &mut [u8],
+    out1: &mut [u8],
     width_d2: usize,
 ) {
     let blocks = width_d2 / 4;
-    let (lum, uv, o) = (luma.as_ptr(), uv_row.as_ptr(), out.as_mut_ptr());
+    let (lum0, lum1, uv) = (luma0.as_ptr(), luma1.as_ptr(), uv_row.as_ptr());
+    let (o0, o1) = (out0.as_mut_ptr(), out1.as_mut_ptr());
     for i in 0..blocks {
         // SAFETY: the CPU has AVX2; block `i` covers pairs `4i..4i + 4`,
-        // eight luma bytes, four `u16` U/V pairs and 32 output bytes, all
-        // inside the rows the caller guarantees.
+        // eight luma bytes per row, four `u16` U/V pairs and 32 output bytes
+        // per row, all inside the rows the caller guarantees.
         unsafe {
             let dup = dup_pairs();
-            let l = _mm256_cvtepu8_epi32(_mm_loadl_epi64(lum.add(8 * i).cast()));
             let pairs = _mm_cvtepu16_epi32(_mm_loadl_epi64(uv.add(8 * i).cast()));
             let chroma = _mm256_slli_epi32(
                 _mm256_permutevar8x32_epi32(_mm256_broadcastsi128_si256(pairs), dup),
                 8,
             );
-            _mm256_storeu_si256(o.add(32 * i).cast(), _mm256_or_si256(l, chroma));
+            let l0 = _mm256_cvtepu8_epi32(_mm_loadl_epi64(lum0.add(8 * i).cast()));
+            let l1 = _mm256_cvtepu8_epi32(_mm_loadl_epi64(lum1.add(8 * i).cast()));
+            _mm256_storeu_si256(o0.add(32 * i).cast(), _mm256_or_si256(l0, chroma));
+            _mm256_storeu_si256(o1.add(32 * i).cast(), _mm256_or_si256(l1, chroma));
         }
     }
-    crate::format_conversion::decompress_nv12_row_scalar(
-        &luma[8 * blocks..],
+    crate::format_conversion::decompress_nv12_row_pair_scalar(
+        &luma0[8 * blocks..],
+        &luma1[8 * blocks..],
         &uv_row[8 * blocks..],
-        &mut out[32 * blocks..],
+        &mut out0[32 * blocks..],
+        &mut out1[32 * blocks..],
         width_d2 - 4 * blocks,
     );
 }

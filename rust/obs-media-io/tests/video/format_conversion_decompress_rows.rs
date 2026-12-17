@@ -63,16 +63,21 @@ fn avx2_decompress_rows_match_scalar() {
         }
         assert_eq!(got, want, "I420, {width_d2} pairs");
 
-        let mut want = vec![CANARY; width_d2 * 8];
-        decompress_nv12_row_scalar(&luma, &uv_row, &mut want, width_d2);
-        let mut got = vec![CANARY; width_d2 * 8];
-        // SAFETY: as above.
+        let luma1 = row(width_d2 * 2, 5);
+        let mut want0 = vec![CANARY; width_d2 * 8];
+        let mut want1 = vec![CANARY; width_d2 * 8];
+        decompress_nv12_row_scalar(&luma, &uv_row, &mut want0, width_d2);
+        decompress_nv12_row_scalar(&luma1, &uv_row, &mut want1, width_d2);
+        let mut got0 = vec![CANARY; width_d2 * 8];
+        let mut got1 = vec![CANARY; width_d2 * 8];
+        // SAFETY: as above; both rows cover `width_d2` pairs.
         unsafe {
-            crate::platform::format_conversion_avx2::decompress_nv12_row(
-                &luma, &uv_row, &mut got, width_d2,
+            crate::platform::format_conversion_avx2::decompress_nv12_row_pair(
+                &luma, &luma1, &uv_row, &mut got0, &mut got1, width_d2,
             );
         }
-        assert_eq!(got, want, "NV12, {width_d2} pairs");
+        assert_eq!(got0, want0, "NV12 row pair first row, {width_d2} pairs");
+        assert_eq!(got1, want1, "NV12 row pair second row, {width_d2} pairs");
 
         let input = row(width_d2 * 4, 4);
         for leading_lum in [false, true] {
@@ -130,14 +135,22 @@ fn avx2_decompress_rows_match_pinned_bytes() {
         0x00, 0x05, 0x30, 0x31, 0x00, 0x06, 0x30, 0x31, 0x00, 0x07, 0x40, 0x41, 0x00, 0x08, 0x40,
         0x41, 0x00,
     ];
-    let mut out = vec![CANARY; PAIRS * 8];
+    let luma1 = [0x09u8, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0x10];
+    let mut out0 = vec![CANARY; PAIRS * 8];
+    let mut out1 = vec![CANARY; PAIRS * 8];
     // SAFETY: as above.
     unsafe {
-        crate::platform::format_conversion_avx2::decompress_nv12_row(
-            &luma, &uv_row, &mut out, PAIRS,
+        crate::platform::format_conversion_avx2::decompress_nv12_row_pair(
+            &luma, &luma1, &uv_row, &mut out0, &mut out1, PAIRS,
         );
     }
-    assert_eq!(out, nv12);
+    assert_eq!(out0, nv12);
+    let nv12_1: [u8; 32] = [
+        0x09, 0x10, 0x11, 0x00, 0x0a, 0x10, 0x11, 0x00, 0x0b, 0x20, 0x21, 0x00, 0x0c, 0x20, 0x21,
+        0x00, 0x0d, 0x30, 0x31, 0x00, 0x0e, 0x30, 0x31, 0x00, 0x0f, 0x40, 0x41, 0x00, 0x10, 0x40,
+        0x41, 0x00,
+    ];
+    assert_eq!(out1, nv12_1);
 
     // Each input word, then its duplicate with the other luma byte: YUY2
     // `[Y0, U, Y1, V]` takes `Y1` into the first byte, UYVY

@@ -377,6 +377,20 @@ pub(crate) fn decompress_nv12_row_scalar(
     }
 }
 
+/// Scalar fallback for [`decompress_nv12`] row pairs: the two rows share
+/// one chroma row.
+pub(crate) fn decompress_nv12_row_pair_scalar(
+    luma0: &[u8],
+    luma1: &[u8],
+    uv_row: &[u8],
+    out0: &mut [u8],
+    out1: &mut [u8],
+    width_d2: usize,
+) {
+    decompress_nv12_row_scalar(luma0, uv_row, out0, width_d2);
+    decompress_nv12_row_scalar(luma1, uv_row, out1, width_d2);
+}
+
 /// The scalar body of [`decompress_422`] for one output row: each input
 /// `u32` then its duplicate with the other luma byte picked.
 pub(crate) fn decompress_422_row_scalar(
@@ -457,7 +471,8 @@ pub fn decompress_420<S, D>(
 }
 
 /// Expands NV12 into one `Y | uv << 8` value per pixel, where `uv` is the
-/// interleaved U V pair read as a native-endian `u16`.
+/// interleaved U V pair read as a native-endian `u16`. Both output rows of
+/// each row pair share one UV load and expanded chroma.
 ///
 /// Rows go in pairs from `start_y / 2` to `end_y / 2`, both rounded down.
 /// The width is `min(in_linesize[0], out_linesize)` rounded down to even.
@@ -474,7 +489,7 @@ pub fn decompress_nv12<S, D>(
 {
     let [lum, uv] = input;
     let width_d2 = in_linesize[0].min(out_linesize) / 2;
-    let convert = crate::platform::decompress_nv12_row(width_d2 as usize);
+    let convert = crate::platform::decompress_nv12_row_pair(width_d2 as usize);
     for y in start_y / 2..end_y / 2 {
         let chroma = y.wrapping_mul(in_linesize[1]) as usize;
         let lum0 = y.wrapping_mul(2).wrapping_mul(in_linesize[0]) as usize;
@@ -490,14 +505,15 @@ pub fn decompress_nv12<S, D>(
         let luma1 = lum.bytes(lum1, width_d2 * 2);
         let uv_row = uv.bytes(chroma, width_d2 * 2);
 
-        // As `decompress_420`: whole rows through the row kernel unless a
-        // short `out_linesize` overlaps them, where the C's per-pair order
+        // As `decompress_420`: whole rows through the row-pair kernel unless
+        // a short `out_linesize` overlaps them, where the C's per-pair order
         // decides the result.
         if out_linesize as usize >= width_d2 * 8 {
-            let row = output.bytes_mut(output0, width_d2 * 8);
-            convert(luma0, uv_row, row);
-            let row = output.bytes_mut(output1, width_d2 * 8);
-            convert(luma1, uv_row, row);
+            let span = out_linesize as usize + width_d2 * 8;
+            let (row0, row1) = output
+                .bytes_mut(output0, span)
+                .split_at_mut(out_linesize as usize);
+            convert(luma0, luma1, uv_row, row0, row1);
         } else {
             for x in 0..width_d2 {
                 let out = u32::from(u16::from_ne_bytes([uv_row[2 * x], uv_row[2 * x + 1]])) << 8;

@@ -194,10 +194,10 @@ row_kernel!(
 );
 
 row_kernel!(
-    decompress_nv12_row, decompress_nv12_row_scalar,
-    crate::format_conversion::decompress_nv12_row_scalar,
+    decompress_nv12_row_pair, decompress_nv12_row_pair_scalar,
+    crate::format_conversion::decompress_nv12_row_pair_scalar,
     (pairs: usize), avx2_row_available(pairs),
-    (luma: &[u8], uv: &[u8], out: &mut [u8])
+    (luma0: &[u8], luma1: &[u8], uv: &[u8], out0: &mut [u8], out1: &mut [u8])
 );
 
 row_kernel!(
