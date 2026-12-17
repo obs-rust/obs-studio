@@ -22,12 +22,25 @@ bool cuda_ctx_init(struct nvenc_data *enc, obs_data_t *settings, const bool text
 	/* CUDA can do fairly efficient cross-GPU OpenGL mappings, allow it as
 	 * a hidden option or when cross-GPU offload is explicitly enabled (#6979). */
 	const int offload_gpu = (int)obs_data_get_int(settings, "gpu_offload_cuda_device");
+	const char *offload_dev = obs_data_get_string(settings, "gpu_offload_device");
 	const bool offload_enabled = obs_data_get_bool(settings, "gpu_offload_enabled") ||
-				     obs_data_has_user_value(settings, "gpu_offload_cuda_device");
+				     obs_data_has_user_value(settings, "gpu_offload_cuda_device") ||
+				     (offload_dev && *offload_dev);
 	if (offload_enabled && obs_data_has_user_value(settings, "gpu_offload_cuda_device") && offload_gpu >= 0) {
 		gpu = offload_gpu;
 	}
 	bool force_cuda_tex = obs_data_get_bool(settings, "force_cuda_tex") || offload_enabled;
+	if (offload_enabled) {
+		enc->offload_cross_adapter = true;
+		enc->offload_transport = texture ? OBS_GPU_OFFLOAD_TRANSPORT_DMABUF_PRIME_SYSMEM
+						 : OBS_GPU_OFFLOAD_TRANSPORT_VULKAN_HOST_STAGING;
+		if (offload_dev && *offload_dev) {
+			(void)snprintf(enc->offload_dest_id, sizeof(enc->offload_dest_id), "%s", offload_dev);
+		} else {
+			(void)snprintf(enc->offload_dest_id, sizeof(enc->offload_dest_id), "cuda:%d",
+				       gpu >= 0 ? gpu : 0);
+		}
+	}
 #endif
 
 	if (gpu == -1)
@@ -309,8 +322,24 @@ bool cuda_encode(void *data, struct encoder_frame *frame, struct encoder_packet 
 	/* ------------------------------------ */
 	/* copy to CUDA surface                 */
 
-	if (!copy_frame(enc, frame, surf))
+	uint64_t offload_fence = 0ULL;
+	bool offload_ring_ok = false;
+	if (enc->offload.active) {
+		offload_ring_ok = obs_gpu_offload_encoder_begin_transfer(&enc->offload, frame->pts,
+									 (uint64_t)(uintptr_t)surf->tex,
+									 os_gettime_ns(), NULL, &offload_fence);
+	}
+
+	if (!copy_frame(enc, frame, surf)) {
+		if (enc->offload.active) {
+			obs_gpu_offload_encoder_drop_frame(&enc->offload, os_gettime_ns());
+		}
 		return false;
+	}
+
+	if (offload_ring_ok) {
+		obs_gpu_offload_encoder_complete_transfer(&enc->offload, offload_fence, os_gettime_ns());
+	}
 
 	/* ------------------------------------ */
 	/* map output tex so nvenc can use it   */

@@ -926,9 +926,13 @@ static void *nvenc_create_internal(enum codec_type codec, obs_data_t *settings, 
 
 	if (enc->offload_cross_adapter) {
 		char src_id[32];
-		char dst_id[32];
+		char dst_id[128];
 		obs_gpu_offload_format_luid_id(enc->offload_source_luid, src_id, sizeof(src_id), "primary");
-		obs_gpu_offload_format_luid_id(enc->offload_target_luid, dst_id, sizeof(dst_id), "secondary");
+		if (enc->offload_dest_id[0]) {
+			(void)snprintf(dst_id, sizeof(dst_id), "%s", enc->offload_dest_id);
+		} else {
+			obs_gpu_offload_format_luid_id(enc->offload_target_luid, dst_id, sizeof(dst_id), "secondary");
+		}
 		video_t *video = obs_encoder_video(encoder);
 		const struct video_output_info *voi = video ? video_output_get_info(video) : NULL;
 		const double fps = (voi && voi->fps_den > 0) ? ((double)voi->fps_num / (double)voi->fps_den) : 60.0;

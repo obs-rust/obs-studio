@@ -112,6 +112,13 @@ bool cuda_opengl_encode(void *data, struct encoder_texture *tex, int64_t pts, ui
 	/* ------------------------------------ */
 	/* copy to CUDA data                    */
 
+	uint64_t offload_fence = 0ULL;
+	bool offload_ring_ok = false;
+	if (enc->offload.active) {
+		offload_ring_ok = obs_gpu_offload_encoder_begin_transfer(
+			&enc->offload, pts, (uint64_t)(uintptr_t)tex->tex[0], os_gettime_ns(), NULL, &offload_fence);
+	}
+
 	CU_FAILED(cu->cuCtxPushCurrent(enc->cu_ctx))
 	obs_enter_graphics();
 	input_tex[0] = *(GLuint *)gs_texture_get_obj(tex->tex[0]);
@@ -122,8 +129,16 @@ bool cuda_opengl_encode(void *data, struct encoder_texture *tex, int64_t pts, ui
 	obs_leave_graphics();
 	CU_FAILED(cu->cuCtxPopCurrent(NULL))
 
-	if (!success)
+	if (!success) {
+		if (enc->offload.active) {
+			obs_gpu_offload_encoder_drop_frame(&enc->offload, os_gettime_ns());
+		}
 		return false;
+	}
+
+	if (offload_ring_ok) {
+		obs_gpu_offload_encoder_complete_transfer(&enc->offload, offload_fence, os_gettime_ns());
+	}
 
 	/* ------------------------------------ */
 	/* map output tex so nvenc can use it   */
