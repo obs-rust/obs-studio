@@ -65,6 +65,21 @@ class DellSoldrKnobsTest(unittest.TestCase):
                 self.assertIn("'command'", val)
                 self.assertNotIn("runner.", val, "runner context is invalid in job-level env:")
 
+    def test_dell_routable_jobs_set_zccache_staged_reflink_dir(self):
+        """Dell-routable lanes share staged reflink payloads on /var/cache/obs-runner; hosted lanes leave it empty."""
+        for job in DELL_ROUTABLE_JOBS:
+            with self.subTest(job=job):
+                block = job_block(BUILD_PROJECT, job)
+                m = re.search(
+                    r"(?m)^    env:\n(?:      .*\n)*?      ZCCACHE_STAGED_REFLINK_DIR:\s*(.+?)\s*$",
+                    block,
+                )
+                self.assertIsNotNone(m, f"{job} must set job-level ZCCACHE_STAGED_REFLINK_DIR (#6885)")
+                val = m.group(1)
+                self.assertIn("'/var/cache/obs-runner/zccache-staged-reflinks'", val)
+                self.assertIn("|| ''", val)
+                self.assertNotIn("runner.", val, "runner context is invalid in job-level env:")
+
     def test_workspace_perf_settings_and_guardrails(self):
         """Verify Cargo.toml perf levers and never-violate guardrails (#6885)."""
         raw = CARGO_TOML.read_text(encoding="utf-8")
@@ -83,11 +98,12 @@ class DellSoldrKnobsTest(unittest.TestCase):
             )
         self.assertIn("CARGO_INCREMENTAL=0", TIER2_RUN_TEST.read_text(encoding="utf-8"))
 
-    def test_docs_cover_dell_knobs_and_reflink_deferral(self):
+    def test_docs_cover_dell_knobs_and_reflink_dir(self):
         doc = CI_TOOLING_DOC.read_text(encoding="utf-8")
         self.assertIn("SOLDR_DURABILITY=none", doc)
         self.assertIn("SOLDR_CACHE_LIFECYCLE=job", doc)
-        self.assertIn("ZCCACHE_STAGED_REFLINK_DIR", doc)
+        self.assertIn("ZCCACHE_STAGED_REFLINK_DIR=/var/cache/obs-runner/zccache-staged-reflinks", doc)
+        self.assertNotIn("`ZCCACHE_STAGED_REFLINK_DIR` remains deferred", doc)
 
 
 if __name__ == "__main__":
