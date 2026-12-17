@@ -363,18 +363,23 @@ struct monitor {
 	uint64_t packets;
 };
 
-/* source->last_frame_ts, copied on the video thread, which writes it under
- * async_mutex. The audio callback cannot take async_mutex: it runs with
- * filter_mutex held, and async_tick() takes filter_mutex under async_mutex.
- * A tick callback runs on the video thread before the sources tick, so the
- * copy is the value an unlocked read between two ticks sees (#7020). */
+/* source->last_frame_ts, copied on the video thread. Its writers hold
+ * async_mutex: the video thread's async_tick() and the media thread's
+ * obs_source_preload_video(). The audio callback cannot take async_mutex: it
+ * runs with filter_mutex held, and async_tick() takes filter_mutex under
+ * async_mutex. A tick callback holds no source mutex, so it can. It runs on
+ * the video thread before the sources tick, so the copy is the value a read
+ * between two ticks sees (#7020). */
 static _Atomic uint64_t seen_last_frame_ts;
 
 static void copy_last_frame_ts(void *param, float seconds)
 {
 	UNUSED_PARAMETER(seconds);
 	obs_source_t *source = param;
-	atomic_store(&seen_last_frame_ts, source->last_frame_ts);
+	pthread_mutex_lock(&source->async_mutex);
+	uint64_t last_frame_ts = source->last_frame_ts;
+	pthread_mutex_unlock(&source->async_mutex);
+	atomic_store(&seen_last_frame_ts, last_frame_ts);
 }
 
 static void on_audio(void *param, obs_source_t *source, const struct audio_data *audio, bool muted)
