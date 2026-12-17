@@ -198,19 +198,39 @@ void oracle_pulse_output_blog(int level, const char *format, ...)
 	(void)format;
 }
 
+/* The adapter's bmem calls and the wrapper's have to reach one allocator, as
+ * they do in libobs: the reference's `pulse_out_set_default_device()` takes
+ * the monitor's device id from `get_default_id()` in the wrapper's
+ * translation unit (oracle/pulse_wrapper.c), which allocates it with that
+ * unit's `bzalloc()`, and `pulse_out_free_device()` below releases it. Under
+ * cargo test the test binary's libobs allocator is obs-util's `bmalloc()`,
+ * which on POSIX returns an ALIGNMENT-aligned pointer inside a larger malloc
+ * block (util/bmem.c's ALIGNMENT_HACK), so freeing one of its blocks with
+ * plain free() corrupts the heap: every scenario that opens a monitor on the
+ * default device aborted with "double free or corruption (out)". Forward
+ * these to that one allocator rather than malloc(). */
+#undef bmalloc
+#undef brealloc
+#undef bmemdup
+#undef bfree
+
+void *bmalloc(size_t size);
+void *brealloc(void *ptr, size_t size);
+void bfree(void *ptr);
+
 void *oracle_pulse_output_bmalloc(size_t size)
 {
-	return malloc(size ? size : 1);
+	return bmalloc(size ? size : 1);
 }
 
 void *oracle_pulse_output_brealloc(void *ptr, size_t size)
 {
-	return realloc(ptr, size ? size : 1);
+	return brealloc(ptr, size ? size : 1);
 }
 
 void *oracle_pulse_output_bmemdup(const void *ptr, size_t size)
 {
-	void *copy = malloc(size ? size : 1);
+	void *copy = bmalloc(size ? size : 1);
 	if (copy && ptr && size)
 		memcpy(copy, ptr, size);
 	return copy;
@@ -218,7 +238,7 @@ void *oracle_pulse_output_bmemdup(const void *ptr, size_t size)
 
 void oracle_pulse_output_bfree(void *ptr)
 {
-	free(ptr);
+	bfree(ptr);
 }
 
 const char *oracle_pulse_output_obs_source_get_name(const obs_source_t *source)
