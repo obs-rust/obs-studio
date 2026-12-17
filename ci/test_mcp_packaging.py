@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import subprocess
 import tempfile
+import tomllib
 import unittest
 from pathlib import Path
 
@@ -87,6 +88,13 @@ include("{plugins.as_posix()}")
         self.assertIn("obs-studio-rust", attach_src)
         self.assertIn("obs_serialize_cargo_build(obs-studio-rust)", attach_src)
         self.assertIn("OUTPUT_NAME obs-studio-rust", attach_src)
+
+    def test_obs_mcp_module_is_staticlib_only(self) -> None:
+        manifest = tomllib.loads(
+            (ROOT / "rust/obs-mcp-module/Cargo.toml").read_text(encoding="utf-8")
+        )
+        crate_types = manifest.get("lib", {}).get("crate-type", [])
+        self.assertEqual(crate_types, ["staticlib"])
 
     def test_obs_mcp_plugin_registers_tools_menu_dialog(self) -> None:
         plugin_src = (ROOT / "plugins/obs-mcp/obs-mcp-plugin.cpp.hpp").read_text(encoding="utf-8")
