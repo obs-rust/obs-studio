@@ -3,8 +3,10 @@
 //!
 //! Built on Linux and FreeBSD only: `ffi/mod.rs` leaves the module out on
 //! macOS (`obs-cocoa.m` keeps its C definition), and the shim below is
-//! `cfg(unix)`, so Windows (`obs-windows.c`) keeps its own too. The export
-//! is marked `unix` in `libobs/cmake/rust-exports.d`.
+//! `cfg(unix)`. Windows gets its `obs_key_combination_to_str()` from
+//! `ffi::windows_hotkeys`, the port of `obs-windows-hotkeys.c.h`. The
+//! export is marked `unix` in `libobs/cmake/rust-exports.d` for this
+//! module, and `ffi::windows_hotkeys` lists it for Windows.
 //!
 //! Each name is written by the C `obs_key_to_str()` (the X11 or Wayland
 //! platform's, still C) into a fresh `struct dstr = {0}`, appended to the

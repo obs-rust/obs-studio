@@ -15,6 +15,20 @@
 //! `obs-windows-hotkeys-adapter.c.h`) keeps every pointer on its side of the
 //! ABI.
 
+#![deny(
+    clippy::arithmetic_side_effects,
+    clippy::as_conversions,
+    clippy::indexing_slicing,
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::todo,
+    clippy::unimplemented,
+    clippy::unreachable
+)]
+
+use core::mem::size_of;
+
 use crate::windows_keys::{self as wk, COMBINATION_MAX};
 
 pub use crate::windows_keys::{OBS_KEY_LAST_VALUE, OBS_KEY_NONE, OBS_KEY_PAUSE, VK_LWIN, VK_RWIN};
@@ -137,44 +151,119 @@ pub trait Host {
 /// Answers true even when the allocation fails, as the C does (it then
 /// dereferences the NULL; the safe core stores `None` and skips the fill).
 pub fn platform_init<H: Host>(host: &mut H, hotkeys: H::Hotkeys) -> bool {
-    let _ = (host, hotkeys);
-    todo!()
+    let platform = host.bzalloc(size_of::<[i32; OBS_KEY_LAST_VALUE]>());
+    host.set_platform_context(hotkeys, platform);
+
+    if let Some(platform) = platform {
+        for index in 0..OBS_KEY_LAST_VALUE {
+            let Ok(key) = i32::try_from(index) else {
+                break;
+            };
+            let vk = host.virtual_key(key);
+            host.set_vk_code(platform, key, vk);
+        }
+    }
+
+    true
 }
 
 /// `obs_hotkeys_platform_free()`: free the platform and clear the pointer.
 pub fn platform_free<H: Host>(host: &mut H, hotkeys: H::Hotkeys) {
-    let _ = (host, hotkeys);
-    todo!()
+    let platform = host.platform_context(hotkeys);
+    host.bfree(platform);
+    host.set_platform_context(hotkeys, None);
 }
 
+/// `vk_down(vk)`: whether the key's down bit (bit 15) is set.
+fn vk_down<H: Host>(host: &mut H, vk: i32) -> bool {
+    let state = host.get_async_key_state(vk);
+
+    state < 0
+}
 /// `obs_hotkeys_platform_is_pressed()`: either Windows key for
 /// `OBS_KEY_META`, else the key's own virtual key. The `context` argument
 /// is ignored, as in the C.
 pub fn platform_is_pressed<H: Host>(host: &mut H, key: i32) -> bool {
-    let _ = (host, key);
-    todo!()
+    if host.either_win(key) {
+        return vk_down(host, VK_LWIN) || vk_down(host, VK_RWIN);
+    }
+
+    let vk = host.to_virtual_key(key);
+
+    vk_down(host, vk)
 }
 
 /// `obs_key_to_str()`: name `key` into `str`.
 pub fn key_to_str<H: Host>(host: &mut H, key: i32, str: &mut H::Dstr) {
-    let _ = (host, key, str);
-    todo!()
+    let mut name = [0u16; 128];
+
+    match host.name(key) {
+        wk::Name::None => return,
+        wk::Name::F(number) => {
+            host.dstr_printf_f(str, number);
+            return;
+        }
+        wk::Name::Mouse(number) => {
+            if let Some(text) = host.translation(key) {
+                host.dstr_copy(str, Some(&text));
+            } else {
+                host.dstr_printf_mouse(str, number);
+            }
+            return;
+        }
+        wk::Name::Pause => {
+            let text = host.get_hotkey_translation(key, c"Pause");
+            host.dstr_copy(str, text.as_deref());
+            return;
+        }
+        wk::Name::Meta => {
+            let text = host.get_hotkey_translation(key, c"Windows");
+            host.dstr_copy(str, text.as_deref());
+            return;
+        }
+        wk::Name::System => {}
+    }
+
+    let vk = host.to_virtual_key(key);
+    let mapped = host.map_virtual_key(vk, 0);
+    let scan_code = host.scan_code(vk, mapped);
+
+    if host.system_name(key, scan_code) && host.get_key_name_text_w(scan_code, &mut name) != 0 {
+        host.dstr_from_wcs(str, &name);
+    } else if key != OBS_KEY_NONE {
+        let fallback = host.key_to_name(key);
+        host.dstr_copy(str, fallback.as_deref());
+    }
 }
 
 /// `obs_key_from_virtual_key()`: the first key whose `vk_codes` entry is
 /// `code`, or `OBS_KEY_NONE`.
 pub fn key_from_virtual_key<H: Host>(host: &mut H, code: i32) -> i32 {
-    let _ = (host, code);
-    todo!()
+    host.key_from_virtual_key(code)
 }
 
 /// `obs_key_to_virtual_key()`: `VK_LWIN` for `OBS_KEY_META`, else the key's
 /// entry in the platform's `vk_codes` table.
 pub fn key_to_virtual_key<H: Host>(host: &mut H, key: i32) -> i32 {
-    let _ = (host, key);
-    todo!()
+    host.to_virtual_key(key)
 }
 
+/// `add_combo_key()`: name one combination part into `str`, joining with
+/// `" + "` when both the part and `str` are non-empty.
+fn add_combo_key<H: Host>(host: &mut H, key: i32, str: &mut H::Dstr) {
+    let mut key_str = H::Dstr::default();
+
+    key_to_str(host, key, &mut key_str);
+
+    if !host.dstr_is_empty(&key_str) {
+        if !host.dstr_is_empty(str) {
+            host.dstr_cat(str, b" + ");
+        }
+        host.dstr_cat_dstr(str, &key_str);
+    }
+
+    host.dstr_free(&mut key_str);
+}
 /// `obs_key_combination_to_str()`: name every part of `combination()` into
 /// `str`, in order.
 pub fn key_combination_to_str<H: Host>(
@@ -182,6 +271,10 @@ pub fn key_combination_to_str<H: Host>(
     combination: KeyCombination,
     str: &mut H::Dstr,
 ) {
-    let _ = (host, combination, str);
-    todo!()
+    let mut keys = [OBS_KEY_NONE; COMBINATION_MAX];
+    let num = host.combination(combination.modifiers, combination.key, &mut keys);
+
+    for key in keys.iter().take(num) {
+        add_combo_key(host, *key, str);
+    }
 }

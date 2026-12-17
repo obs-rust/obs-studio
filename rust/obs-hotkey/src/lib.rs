@@ -13,8 +13,8 @@
 //! `libobs/obs-nix-x11-hotkeys.c.h`, `libobs/obs-nix-x11-input.c.h`,
 //! `libobs/obs-nix-x11-keys.c.h`, `libobs/obs-cocoa-keys.c.h`,
 //! `libobs/obs-key-combination-host-posix.c.h`,
-//! `libobs/obs-hotkey-key-translation.c.h` and
-//! `libobs/obs-windows-keys.c.h`.
+//! `libobs/obs-hotkey-key-translation.c.h`,
+//! `libobs/obs-windows-hotkeys.c.h` and `libobs/obs-windows-keys.c.h`.
 //!
 //! The safe cores are [`name_map`], [`bindings`], [`translations`],
 //! [`owned_translations`], [`background_enum`],

@@ -50,4 +50,5 @@ pub mod translations;
 pub mod unregister;
 pub mod unregister_entry;
 pub mod update_atomic;
+pub mod windows_hotkeys;
 pub mod windows_keys;
