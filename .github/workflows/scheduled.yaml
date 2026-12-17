@@ -63,6 +63,10 @@ jobs:
         with:
           save-cache: ${{ github.ref == 'refs/heads/master' }}
       - name: Compare the CEF pins with Chrome's extended stable 🔍
+        # Anonymous api.github.com calls share 60 an hour per runner IP and
+        # ran out on some nights (#7066); the script sends it only there.
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: uv run --no-project ci/cef_support.py
 
   build-project:
