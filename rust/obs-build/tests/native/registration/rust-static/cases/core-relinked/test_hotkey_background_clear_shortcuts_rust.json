@@ -1,0 +1,45 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_hotkey_background_clear_shortcuts_rust": {
+      "sources": [
+        "test/cmocka/test_hotkey_background_clear_shortcuts.c",
+        "libobs/obs-hotkey-background-clear-shortcuts-fields.c.h"
+      ],
+      "pch": "libobs/build/libobs.pch.h",
+      "unity_groups": {
+        "clear_shortcuts": [
+          "test/cmocka/test_hotkey_background_clear_shortcuts.c",
+          "libobs/obs-hotkey-background-clear-shortcuts-fields.c.h"
+        ]
+      },
+      "definitions": [
+        "HOTKEY_BACKGROUND_CLEAR_SHORTCUTS_EXTERNAL"
+      ],
+      "libraries": [
+        "libobs_rust-static",
+        "OBS::libobs",
+        "OBS::caption",
+        "Uthash::Uthash",
+        "OBS::native-test-cmocka",
+        {
+          "name": "OBS::w32-pthreads",
+          "requires": "OS_WINDOWS"
+        }
+      ],
+      "header_libraries": [
+        "SIMDe::SIMDe"
+      ],
+      "requires": "HAVE_LIBOBS_RUST_STATIC"
+    }
+  },
+  "tests": {
+    "test_hotkey_background_clear_shortcuts_rust": {
+      "target": "test_hotkey_background_clear_shortcuts_rust",
+      "command": [
+        "${target}"
+      ],
+      "requires": "HAVE_LIBOBS_RUST_STATIC"
+    }
+  }
+}

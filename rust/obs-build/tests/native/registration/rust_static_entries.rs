@@ -33,7 +33,8 @@ fn read(path: &Path) -> Result<Value, String> {
 /// `_rust` twin of one that keeps testing its original C source (the canvas
 /// video-info validity and mix-clearing swaps, #5310 and #5326, the hotkey
 /// background status notification, #5303, the hotkey background-state
-/// query, #5259, and the hotkey dispatch, #5329).
+/// query, #5259, the hotkey dispatch, #5329, and the background shortcut
+/// clearing, #7011).
 const UNSUFFIXED: [&str; 2] = ["hotkey-control", "core-relinked"];
 
 struct Entries {

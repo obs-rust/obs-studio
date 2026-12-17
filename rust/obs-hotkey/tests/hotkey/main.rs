@@ -2,6 +2,8 @@
 
 mod background_app_id;
 mod background_app_id_parity;
+mod background_clear_shortcuts;
+mod background_clear_shortcuts_parity;
 mod background_control;
 mod background_control_parity;
 mod background_enum;

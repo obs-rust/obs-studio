@@ -1,0 +1,1 @@
+obs_hotkeys_background_clear_shortcuts
