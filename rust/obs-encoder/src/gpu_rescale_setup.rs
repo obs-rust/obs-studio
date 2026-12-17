@@ -79,7 +79,51 @@ pub trait Encoder {
     fn use_new_mix(&mut self, mix: Self::Mix);
 }
 
+/// The search of both passes: the first mix serving `target` gains the
+/// encoder. The C loop re-reads the length before each mix.
+fn find_mix<E: Encoder>(encoder: &mut E, current: E::Mix, target: &Output) -> bool {
+    let mut idx = 0;
+    while idx < encoder.mix_count() {
+        if encoder.matches(idx, current, target) {
+            encoder.use_mix(idx);
+            return true;
+        }
+        idx += 1;
+    }
+    false
+}
+
 /// `maybe_set_up_gpu_rescale(encoder)`.
-pub fn set_up<E: Encoder>(_encoder: &mut E) {
-    todo!("#7077")
+pub fn set_up<E: Encoder>(encoder: &mut E) {
+    if !encoder.wanted() {
+        return;
+    }
+    let target = encoder.target();
+    let Some(current) = encoder.current_mix() else {
+        return;
+    };
+    if !encoder.encoder_only(current) {
+        encoder.store_original_video();
+    }
+
+    encoder.lock_mixes();
+    let found = find_mix(encoder, current, &target);
+    encoder.unlock_mixes();
+    if found {
+        return;
+    }
+
+    let Some(mix) = encoder.create_mix(current, &target) else {
+        return;
+    };
+    encoder.claim_mix(mix, current);
+
+    encoder.lock_mixes();
+    if find_mix(encoder, current, &target) {
+        encoder.free_mix(mix);
+    } else {
+        encoder.add_mix(mix);
+        encoder.use_new_mix(mix);
+    }
+    encoder.unlock_mixes();
 }

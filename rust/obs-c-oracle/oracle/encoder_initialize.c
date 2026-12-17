@@ -300,6 +300,7 @@ static bool ei_encode(void *data, struct encoder_frame *frame, struct encoder_pa
 #define blog ei_blog
 #define obs_encoder_shutdown ei_shutdown
 #define maybe_set_up_gpu_rescale ei_gpu_rescale
+#define obs_encoder_set_up_gpu_rescale ei_gpu_rescale
 #define gpu_encode_available ei_gpu_encode_available
 #define intitialize_audio_encoder ei_init_audio
 #define video_output_get_info ei_video_info
@@ -446,6 +447,7 @@ static bool mutant_initialize(obs_encoder_t *encoder)
 #undef video_output_get_info
 #undef intitialize_audio_encoder
 #undef gpu_encode_available
+#undef obs_encoder_set_up_gpu_rescale
 #undef maybe_set_up_gpu_rescale
 #undef obs_encoder_shutdown
 #undef blog
