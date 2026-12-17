@@ -11,10 +11,13 @@ pub mod pulse_monitor;
 pub mod pulse_stream_flags;
 pub mod speaker_layout;
 // The WASAPI shims call adapters that only libobs defines, hidden
-// (`wasapi_monitor_*`, `wasapi_playback_*`, `wasapi_probe_*`). A plugin
-// staticlib that reuses this crate (obs-asio's ring buffers) must not carry
-// them: MSVC pulls their codegen unit into win-asio and the link fails
-// (#7029). libobs-rust turns on `libobs-adapters`.
+// (`wasapi_enum_*`, `wasapi_monitor_*`, `wasapi_playback_*`,
+// `wasapi_probe_*`). A plugin staticlib that reuses this crate (obs-asio's
+// ring buffers) must not carry them: MSVC pulls their codegen unit into
+// win-asio and the link fails (#7029). libobs-rust turns on
+// `libobs-adapters`.
+#[cfg(all(windows, feature = "libobs-adapters"))]
+pub mod wasapi_enum_devices;
 #[cfg(all(windows, feature = "libobs-adapters"))]
 pub mod wasapi_monitor;
 #[cfg(all(windows, feature = "libobs-adapters"))]

@@ -285,6 +285,8 @@ pub mod video_stop_requested;
 pub mod video_unmap_last_surface;
 pub mod view;
 #[cfg(windows)]
+pub mod wasapi_enum_devices;
+#[cfg(windows)]
 pub mod wasapi_output;
 pub mod win_crash_handler;
 #[cfg(windows)]

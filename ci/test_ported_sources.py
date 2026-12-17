@@ -205,6 +205,16 @@ class PortedSourceTest(unittest.TestCase):
         self.assertNotIn("audio-monitoring/win32/wasapi-output-monitor.c.h.o", objects)
         self.assertNotIn("audio-monitoring/win32/wasapi-output-monitor.c.h.o",
                          PORTED.ported_objects(ROOT, "macos"))
+        self.assertIn("audio-monitoring/win32/wasapi-enum-devices.c.h.o",
+                      PORTED.ported_objects(ROOT, "windows"))
+        self.assertNotIn("audio-monitoring/win32/wasapi-enum-devices.c.h.o", objects)
+        self.assertNotIn("audio-monitoring/win32/wasapi-enum-devices.c.h.o",
+                         PORTED.ported_objects(ROOT, "macos"))
+        self.assertIn("audio-monitoring/win32/wasapi-monitoring-available.c.h.o",
+                      PORTED.ported_objects(ROOT, "windows"))
+        self.assertNotIn("audio-monitoring/win32/wasapi-monitoring-available.c.h.o", objects)
+        self.assertNotIn("audio-monitoring/win32/wasapi-monitoring-available.c.h.o",
+                         PORTED.ported_objects(ROOT, "macos"))
         self.assertIn("util/windows/window-match.c.h.o", PORTED.ported_objects(ROOT, "windows"))
         self.assertNotIn("util/windows/window-match.c.h.o", objects)
         self.assertNotIn("util/windows/window-match.c.h.o", PORTED.ported_objects(ROOT, "macos"))
