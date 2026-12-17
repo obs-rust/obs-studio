@@ -21,6 +21,7 @@
 #include "libobs/obs-encoder-frame-rate-divisor-fields.c.h"
 #include "libobs/obs-encoder-full-stop-fields.c.h"
 #include "libobs/obs-encoder-get-name-fields.c.h"
+#include "libobs/obs-encoder-gpu-rescale-setup.c.h"
 #include "libobs/obs-encoder-gpu-scaling-getters-fields.c.h"
 #include "libobs/obs-encoder-group-lifecycle-fields.c.h"
 #include "libobs/obs-encoder-group-num-started-fields.c.h"
