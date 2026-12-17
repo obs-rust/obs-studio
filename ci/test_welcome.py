@@ -21,9 +21,12 @@ import io
 import re
 import unittest
 from collections.abc import Collection
+from datetime import datetime, timezone
 from pathlib import Path
 
 import welcome
+
+REPO_FULL_NAME = "obs-rust/obs-studio"
 
 ROOT = Path(__file__).resolve().parent.parent
 WELCOME_DIR = ROOT / ".github" / "welcome"
@@ -195,6 +198,127 @@ class WelcomeDecisionTest(unittest.TestCase):
             )
 
 
+NOW = datetime(2026, 12, 17, 20, 0, tzinfo=timezone.utc)
+
+
+def listed_pr(
+    number,
+    *,
+    created="2026-12-17T19:00:00Z",
+    state="open",
+    merged_at=None,
+    association="FIRST_TIME_CONTRIBUTOR",
+    author="newcomer",
+):
+    """One entry of GET /repos/{repo}/pulls, as the sweep reads it."""
+    return {
+        "number": number,
+        "state": state,
+        "created_at": created,
+        "updated_at": merged_at or created,
+        "merged_at": merged_at,
+        "user": {"login": author, "type": "User"},
+        "author_association": association,
+    }
+
+
+class SweepTest(unittest.TestCase):
+    """The scheduled sweep that replaced pull_request_target (#6999).
+
+    The welcome for a PR no longer runs in the pull request's own event. A
+    schedule on the base branch lists recent PRs and turns each one into the
+    event the decision already understands, so every rule above still holds.
+    """
+
+    def payloads(self, pulls):
+        return welcome.sweep_payloads(pulls, REPO_FULL_NAME, now=NOW)
+
+    def test_a_pr_opened_inside_the_window_is_an_opened_event(self):
+        [payload] = self.payloads([listed_pr(7)])
+        self.assertEqual(payload["action"], "opened")
+        self.assertEqual(payload["pull_request"]["number"], 7)
+        self.assertEqual(payload["repository"]["full_name"], REPO_FULL_NAME)
+
+    def test_a_pr_merged_inside_the_window_is_a_merged_close(self):
+        [payload] = self.payloads(
+            [
+                listed_pr(
+                    8,
+                    created="2026-12-01T00:00:00Z",
+                    state="closed",
+                    merged_at="2026-12-17T18:00:00Z",
+                    association="CONTRIBUTOR",
+                )
+            ]
+        )
+        self.assertEqual(payload["action"], "closed")
+        self.assertTrue(payload["pull_request"]["merged"])
+
+    def test_a_pr_opened_and_merged_inside_the_window_gives_both_events(self):
+        actions = [
+            p["action"]
+            for p in self.payloads(
+                [listed_pr(9, state="closed", merged_at="2026-12-17T19:30:00Z")]
+            )
+        ]
+        self.assertEqual(sorted(actions), ["closed", "opened"])
+
+    def test_old_and_unmerged_prs_give_nothing(self):
+        self.assertEqual(
+            self.payloads(
+                [
+                    listed_pr(10, created="2026-12-10T00:00:00Z"),
+                    listed_pr(
+                        11,
+                        created="2026-12-10T00:00:00Z",
+                        state="closed",
+                    ),
+                    listed_pr(
+                        12,
+                        created="2026-12-01T00:00:00Z",
+                        state="closed",
+                        merged_at="2026-12-10T00:00:00Z",
+                    ),
+                ]
+            ),
+            [],
+        )
+
+    def test_the_sweep_posts_once_per_thread_and_skips_what_is_posted(self):
+        posted = {(7, "first-pr")}
+        pulls = [listed_pr(7), listed_pr(13, author="other")]
+        posts = welcome.sweep(
+            pulls,
+            REPO_FULL_NAME,
+            now=NOW,
+            already_posted=lambda number, marker: (number, marker) in posted,
+            merged_pr_count=lambda _author: 1,
+        )
+        self.assertEqual([(p.number, p.marker) for p in posts], [(13, "first-pr")])
+
+    def test_the_sweep_counts_each_authors_merges_once(self):
+        calls = []
+
+        def merged_pr_count(author):
+            calls.append(author)
+            return 2
+
+        merged = dict(
+            created="2026-12-01T00:00:00Z",
+            state="closed",
+            merged_at="2026-12-17T18:00:00Z",
+            association="CONTRIBUTOR",
+        )
+        welcome.sweep(
+            [listed_pr(20, **merged), listed_pr(21, **merged)],
+            REPO_FULL_NAME,
+            now=NOW,
+            already_posted=lambda _n, _m: False,
+            merged_pr_count=merged_pr_count,
+        )
+        self.assertEqual(calls, ["newcomer"])
+
+
 class TemplateTest(unittest.TestCase):
     """The text a contributor reads."""
 
@@ -253,13 +377,17 @@ class WorkflowTest(unittest.TestCase):
     def setUp(self):
         self.text = WORKFLOW.read_text(encoding="utf-8")
 
-    def test_it_runs_on_issues_and_pull_request_target(self):
+    def test_it_runs_on_issues_and_a_schedule(self):
         self.assertRegex(
             self.text, r"(?m)^on:\n(?:.*\n)*?  issues:\n(?:.*\n)*?    types: \[opened\]"
         )
-        self.assertRegex(
-            self.text, r"pull_request_target:\n(?:.*\n)*?    types: \[opened, synchronize, reopened, closed\]"
-        )
+        self.assertRegex(self.text, r"(?m)^  schedule:\n    - cron: ")
+
+    def test_it_never_uses_pull_request_target(self):
+        # #6999: pull_request_target runs a write token in a pull request's
+        # context, and GitHub now blocks it on public repositories by default.
+        # The PR welcomes come from the scheduled sweep on the base branch.
+        self.assertNotIn("pull_request_target", self.text)
 
     def test_it_asks_only_for_the_permissions_it_needs(self):
         self.assertIn("issues: write", self.text)
@@ -282,24 +410,19 @@ class WorkflowTest(unittest.TestCase):
         self.assertIn("issues: write", self.text)
         self.assertIn("pull-requests: write", self.text)
 
-    def test_its_uv_cache_is_keyed_to_the_pull_request(self):
-        # CACHE-013: a PR save carries a delimited pr-<N> key component so the
-        # cache janitor can delete it when the PR closes (#962).
-        self.assertIn("cache-suffix:", self.text)
-        self.assertIn("format('pr-{0}', github.event.pull_request.number)", self.text)
-
     def test_it_never_checks_out_the_fork_head(self):
-        # pull_request_target runs with a write token; checking out the pull
-        # request's head would run the contributor's code against it.
-        welcome = self.text.split("  fork-workflow-approval:", 1)[0]
-        self.assertNotIn("head.sha", welcome)
-        self.assertNotIn("head_ref", welcome)
+        # The job holds a write token; checking out a pull request's head
+        # would run the contributor's code against it.
+        self.assertNotIn("head.sha", self.text)
+        self.assertNotIn("head_ref", self.text)
+        self.assertNotIn("ref:", self.text)
 
     def test_it_runs_the_script_on_the_base_tree(self):
         # --no-project: a workflow's `uv run` never depends on project
         # discovery (ci/test_uv_run.py, TOOL-003).
         self.assertIn("uv run --no-project ci/welcome.py", self.text)
         self.assertIn("GITHUB_EVENT_PATH", self.text)
+        self.assertIn("ci/welcome.py --sweep", self.text)
 
     def test_actions_are_pinned_to_a_commit(self):
         for use in re.findall(r"uses: (\S+)", self.text):
