@@ -32,9 +32,12 @@
     clippy::unwrap_used,
     clippy::expect_used,
     clippy::panic,
+    clippy::todo,
     clippy::unimplemented,
     clippy::unreachable
 )]
+
+use crate::monitor_delay::{self, Verdict};
 
 /// `EPSILON` of `graphics/math-defs.h`: the volume is 1 within this.
 pub const EPSILON: f32 = 1e-4;
@@ -144,13 +147,49 @@ pub trait Host {
 /// `playback` is the call's C locals, whose monitor is `monitor`; `ts` is the
 /// packet's timestamp and `pad` the device padding `GetCurrentPadding()` read.
 pub fn process_audio_delay<H: Host>(
-    _host: &mut H,
-    _monitor: H::Monitor,
-    _playback: H::Playback,
-    _ts: u64,
-    _pad: u32,
+    host: &mut H,
+    monitor: H::Monitor,
+    playback: H::Playback,
+    ts: u64,
+    pad: u32,
 ) -> bool {
-    todo!()
+    let last_frame_ts = host.last_frame_ts(monitor);
+    let cur_time = host.now_ns();
+
+    // cut off audio if long-since leftover audio in delay buffer
+    if host.stale(monitor, cur_time) {
+        host.deque_clear(monitor);
+    }
+
+    // Signed offsets intentionally wrap in the unsigned timestamp domain.
+    let ts = ts.wrapping_add(host.sync_offset(monitor).cast_unsigned());
+
+    host.push_packet(playback, ts);
+    host.track_video_ts(playback, last_frame_ts);
+
+    while host.queue_size(monitor) != 0 {
+        let cur_ts = host.peek_ts(monitor);
+        let diff = monitor_delay::diff(cur_ts, host.pad_ns(monitor, pad), last_frame_ts).diff;
+        let bad_diff = monitor_delay::unsynced(last_frame_ts, diff)
+            || monitor_delay::stalled(host.time_since_prev(monitor));
+        let verdict = monitor_delay::judge(bad_diff, diff);
+
+        // delay audio if rushing
+        if verdict == Verdict::Hold {
+            return false;
+        }
+
+        host.pop_packet(playback);
+
+        // cut audio if dragging
+        if verdict == Verdict::Drag && host.queue_size(monitor) != 0 {
+            continue;
+        }
+
+        return true;
+    }
+
+    false
 }
 
 /// `on_audio_playback()`: the capture callback for one packet.
@@ -158,10 +197,71 @@ pub fn process_audio_delay<H: Host>(
 /// `muted` is not read: the C marks it `UNUSED_PARAMETER`, because the
 /// source's volume, not the mute flag, decides what is applied.
 pub fn on_audio_playback<H: Host>(
-    _host: &mut H,
-    _monitor: H::Monitor,
-    _source: H::Source,
-    _audio: Audio<'_>,
+    host: &mut H,
+    monitor: H::Monitor,
+    source: H::Source,
+    audio: Audio<'_>,
 ) {
-    todo!()
+    if !host.try_lock(monitor) {
+        return;
+    }
+
+    let mut playback = None;
+    let mut drop_stream = false;
+
+    'call: {
+        if host.activate_refs(source) == 0 {
+            break 'call;
+        }
+
+        if !host.has_client(monitor) && !host.init_wasapi(monitor) {
+            drop_stream = true;
+            break 'call;
+        }
+
+        let locals = host.create_playback(monitor);
+        playback = Some(locals);
+
+        if !host.resample(locals, audio) {
+            break 'call;
+        }
+
+        if host.get_current_padding(locals) < 0 {
+            drop_stream = true;
+            break 'call;
+        }
+
+        if host.source_has_video(monitor) && !host.decoupled(source) {
+            let ts = host.audio_ts(locals, audio);
+            let pad = host.pad(locals);
+            if !process_audio_delay(host, monitor, locals, ts, pad) {
+                break 'call;
+            }
+        }
+
+        if host.get_buffer(locals) < 0 {
+            drop_stream = true;
+            break 'call;
+        }
+
+        // apply volume
+        let vol = host.user_volume(source);
+        if !close_float(vol, 1.0, EPSILON) {
+            host.apply_volume(locals, vol);
+        }
+        host.copy_to_output(locals);
+
+        if host.release_buffer(locals) < 0 {
+            drop_stream = true;
+            break 'call;
+        }
+    }
+
+    if drop_stream {
+        host.free_for_reconnect(monitor);
+    }
+    if let Some(locals) = playback {
+        host.destroy_playback(locals);
+    }
+    host.unlock(monitor);
 }
