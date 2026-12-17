@@ -77,7 +77,7 @@ static inline bool obs_gpu_offload_handle_start(struct obs_gpu_offload_handle *h
 		return false;
 	}
 	const uint32_t policy_mode = api->parse_policy_mode ? api->parse_policy_mode(policy_str)
-							    : OBS_GPU_OFFLOAD_POLICY_AUTO;
+							    : (uint32_t)OBS_GPU_OFFLOAD_POLICY_AUTO;
 	obs_gpu_offload_session_t *session = api->session_create(cfg);
 	if (!session) {
 		return false;

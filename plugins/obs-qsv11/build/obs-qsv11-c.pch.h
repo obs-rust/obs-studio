@@ -20,6 +20,7 @@
 #include <obs-hevc.h>
 #include <obs-avc.h>
 #include <obs-gpu-offload-routing.h>
+#include <obs-gpu-offload-encoder.h>
 
 #include "plugins/obs-qsv11/QSV_Encoder.h"
 
