@@ -138,6 +138,16 @@ class PortedSourceTest(unittest.TestCase):
                          PORTED.ported_objects(ROOT, "macos"))
         self.assertNotIn("audio-monitoring/pulse/pulseaudio-monitoring-available.c.h.o",
                          PORTED.ported_objects(ROOT, "macos"))
+        self.assertIn("audio-monitoring/osx/coreaudio-enum-devices.c.h.o",
+                      PORTED.ported_objects(ROOT, "macos"))
+        self.assertIn("audio-monitoring/osx/coreaudio-monitoring-available.c.h.o",
+                      PORTED.ported_objects(ROOT, "macos"))
+        self.assertNotIn("audio-monitoring/osx/coreaudio-enum-devices.c.h.o", objects)
+        self.assertNotIn("audio-monitoring/osx/coreaudio-monitoring-available.c.h.o", objects)
+        self.assertNotIn("audio-monitoring/osx/coreaudio-enum-devices.c.h.o",
+                         PORTED.ported_objects(ROOT, "windows"))
+        self.assertNotIn("audio-monitoring/osx/coreaudio-monitoring-available.c.h.o",
+                         PORTED.ported_objects(ROOT, "windows"))
         self.assertIn("obs-hotkey-save-load.c.h.o", objects)
         self.assertIn("obs-hotkey-save-load.c.h.o", PORTED.ported_objects(ROOT, "windows"))
         self.assertIn("obs-hotkey-save-load.c.h.o", PORTED.ported_objects(ROOT, "macos"))

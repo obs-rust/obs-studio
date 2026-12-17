@@ -1,9 +1,17 @@
-#include "build/libobs-macos.pch.h"
+#include "build/libobs-ported-coreaudio-enum-devices.pch.h"
+
+/* The CoreAudio audio monitor's device enumeration (#7068): the device list
+ * the settings UI shows and the ids devices_match() compares. Every Apple
+ * property call, property address, CFString conversion, allocation, log and
+ * callback is a step of coreaudio-enum-devices-adapter.c.h, so the core in
+ * rust/obs-audio-monitoring/src/coreaudio_enum_devices.rs replaces this file
+ * statement for statement. The walk, its branches and its cleanup order stay
+ * here. */
 
 static bool obs_enum_audio_monitoring_device(obs_enum_audio_device_cb cb, void *data, AudioDeviceID id,
 					     bool allow_inputs)
 {
-	UInt32 size = 0;
+	UInt32 size;
 	CFStringRef cf_name = NULL;
 	CFStringRef cf_uid = NULL;
 	char *name = NULL;
@@ -11,72 +19,62 @@ static bool obs_enum_audio_monitoring_device(obs_enum_audio_device_cb cb, void *
 	OSStatus stat;
 	bool cont = true;
 
-	AudioObjectPropertyAddress addr = {kAudioDevicePropertyStreams, kAudioDevicePropertyScopeOutput,
-					   kAudioObjectPropertyElementMain};
-
 	/* Check if the device is capable of audio output. */
-	AudioObjectGetPropertyDataSize(id, &addr, 0, NULL, &size);
+	size = coreaudio_enum_device_streams_size(id);
 	if (!coreaudio_device_listed(allow_inputs, size))
 		return true;
 
-	size = sizeof(CFStringRef);
-
-	addr.mSelector = kAudioDevicePropertyDeviceUID;
-	stat = AudioObjectGetPropertyData(id, &addr, 0, NULL, &size, &cf_uid);
-	if (!success(stat, "get audio device UID"))
+	stat = coreaudio_enum_device_uid(id, &cf_uid);
+	if (!coreaudio_enum_success(stat, __FUNCTION__, "get audio device UID"))
 		goto fail;
 
-	addr.mSelector = kAudioDevicePropertyDeviceNameCFString;
-	stat = AudioObjectGetPropertyData(id, &addr, 0, NULL, &size, &cf_name);
-	if (!success(stat, "get audio device name"))
+	stat = coreaudio_enum_device_name(id, &cf_name);
+	if (!coreaudio_enum_success(stat, __FUNCTION__, "get audio device name"))
 		goto fail;
 
-	name = cfstr_copy_cstr(cf_name, kCFStringEncodingUTF8);
+	name = coreaudio_enum_copy_cstr(cf_name);
 	if (!name) {
-		blog(LOG_WARNING, "%s: failed to convert name", __FUNCTION__);
+		coreaudio_enum_log_conversion(__FUNCTION__, "name");
 		goto fail;
 	}
 
-	uid = cfstr_copy_cstr(cf_uid, kCFStringEncodingUTF8);
+	uid = coreaudio_enum_copy_cstr(cf_uid);
 	if (!uid) {
-		blog(LOG_WARNING, "%s: failed to convert uid", __FUNCTION__);
+		coreaudio_enum_log_conversion(__FUNCTION__, "uid");
 		goto fail;
 	}
 
-	cont = cb(data, name, uid);
+	cont = coreaudio_enum_call_callback(cb, data, name, uid);
 
 fail:
-	bfree(name);
-	bfree(uid);
+	coreaudio_enum_bfree(name);
+	coreaudio_enum_bfree(uid);
 	if (cf_name)
-		CFRelease(cf_name);
+		coreaudio_enum_cf_release(cf_name);
 	if (cf_uid)
-		CFRelease(cf_uid);
+		coreaudio_enum_cf_release(cf_uid);
 	return cont;
 }
 
 static void enum_audio_devices(obs_enum_audio_device_cb cb, void *data, bool allow_inputs)
 {
-	AudioObjectPropertyAddress addr = {kAudioHardwarePropertyDevices, kAudioObjectPropertyScopeGlobal,
-					   kAudioObjectPropertyElementMain};
-
 	UInt32 size = 0;
 	UInt32 first_size;
 	UInt32 count;
 	OSStatus stat;
 	AudioDeviceID *ids;
 
-	stat = AudioObjectGetPropertyDataSize(kAudioObjectSystemObject, &addr, 0, NULL, &size);
-	if (!success(stat, "get data size"))
+	stat = coreaudio_enum_device_list_size(&size);
+	if (!coreaudio_enum_success(stat, __FUNCTION__, "get data size"))
 		return;
 
-	ids = malloc(size);
+	ids = coreaudio_enum_malloc(size);
 	if (!ids)
 		return;
 	first_size = size;
 
-	stat = AudioObjectGetPropertyData(kAudioObjectSystemObject, &addr, 0, NULL, &size, ids);
-	if (success(stat, "get data")) {
+	stat = coreaudio_enum_get_device_list(ids, &size);
+	if (coreaudio_enum_success(stat, __FUNCTION__, "get data")) {
 		count = coreaudio_device_count(first_size, size, sizeof(AudioDeviceID));
 		for (UInt32 i = 0; i < count; i++) {
 			if (!obs_enum_audio_monitoring_device(cb, data, ids[i], allow_inputs))
@@ -84,7 +82,7 @@ static void enum_audio_devices(obs_enum_audio_device_cb cb, void *data, bool all
 		}
 	}
 
-	free(ids);
+	coreaudio_enum_free(ids);
 }
 
 void obs_enum_audio_monitoring_devices(obs_enum_audio_device_cb cb, void *data)
@@ -97,27 +95,23 @@ static bool alloc_default_id(void *data, const char *name, const char *id)
 	char **p_id = data;
 	UNUSED_PARAMETER(name);
 
-	*p_id = bstrdup(id);
+	*p_id = coreaudio_enum_bstrdup(id);
 	return false;
 }
 
 static void get_default_id(char **p_id)
 {
-	AudioObjectPropertyAddress addr = {kAudioHardwarePropertyDefaultOutputDevice, kAudioObjectPropertyScopeGlobal,
-					   kAudioObjectPropertyElementMain};
-
 	if (*p_id)
 		return;
 
 	OSStatus stat;
 	AudioDeviceID id = 0;
-	UInt32 size = sizeof(id);
 
-	stat = AudioObjectGetPropertyData(kAudioObjectSystemObject, &addr, 0, NULL, &size, &id);
-	if (success(stat, "AudioObjectGetPropertyData"))
+	stat = coreaudio_enum_default_output_device(&id);
+	if (coreaudio_enum_success(stat, __FUNCTION__, "AudioObjectGetPropertyData"))
 		obs_enum_audio_monitoring_device(alloc_default_id, p_id, id, true);
 	if (!*p_id)
-		*p_id = bzalloc(1);
+		*p_id = coreaudio_enum_bzalloc(1);
 }
 
 struct device_name_info {
@@ -130,7 +124,7 @@ static bool enum_device_name(void *data, const char *name, const char *id)
 	struct device_name_info *info = data;
 
 	if (strcmp(info->id, id) == 0) {
-		info->name = bstrdup(name);
+		info->name = coreaudio_enum_bstrdup(name);
 		return false;
 	}
 
@@ -167,9 +161,9 @@ bool devices_match(const char *id1, const char *id2)
 	name2 = info.name;
 
 	match = coreaudio_device_names_match(name1, name2);
-	bfree(default_id);
-	bfree(name1);
-	bfree(name2);
+	coreaudio_enum_bfree(default_id);
+	coreaudio_enum_bfree(name1);
+	coreaudio_enum_bfree(name2);
 
 	return match;
 }
@@ -180,7 +174,7 @@ static bool find_loopback_cb(void *param, const char *name, const char *id)
 	char **p_id = param;
 
 	if (!coreaudio_device_is_input(id)) {
-		*p_id = bstrdup(id);
+		*p_id = coreaudio_enum_bstrdup(id);
 		return false;
 	}
 	return true;
@@ -191,25 +185,21 @@ void get_desktop_default_id(char **p_id)
 	if (*p_id)
 		return;
 
-	AudioObjectPropertyAddress addr = {kAudioHardwarePropertyDefaultSystemOutputDevice,
-					   kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain};
-
 	AudioDeviceID id = 0;
-	UInt32 size = sizeof(id);
-	OSStatus stat = AudioObjectGetPropertyData(kAudioObjectSystemObject, &addr, 0, NULL, &size, &id);
+	OSStatus stat = coreaudio_enum_system_output_device(&id);
 
-	if (success(stat, "AudioObjectGetPropertyData")) {
+	if (coreaudio_enum_success(stat, __FUNCTION__, "AudioObjectGetPropertyData")) {
 		/* Try system default output first */
 		obs_enum_audio_monitoring_device(alloc_default_id, p_id, id, false);
 
 		/* If not a loopback, try to find a virtual (non-input) device instead */
 		if (*p_id && coreaudio_device_is_input(*p_id)) {
-			bfree(*p_id);
+			coreaudio_enum_bfree(*p_id);
 			*p_id = NULL;
 			enum_audio_devices(find_loopback_cb, p_id, false);
 		}
 	}
 
 	if (!*p_id)
-		*p_id = bzalloc(1);
+		*p_id = coreaudio_enum_bzalloc(1);
 }
