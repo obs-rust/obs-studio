@@ -187,6 +187,7 @@ pub mod proc;
 pub mod profiler;
 pub mod profiler_io;
 pub mod profiler_snapshot;
+pub mod pulse_enum_devices;
 pub mod pulse_format;
 pub mod pulse_monitor_steps;
 pub mod pulse_stream_flags;

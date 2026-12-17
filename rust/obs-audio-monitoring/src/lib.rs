@@ -7,7 +7,10 @@
 //! (the monitor's open and write steps of `pulseaudio-output.c`),
 //! [`pulse_context`] that of `audio-monitoring/pulse/pulseaudio-wrapper.c.h`
 //! (the shared context, mainloop and stream wrappers every PulseAudio unit of
-//! the monitoring code goes through),
+//! the monitoring code goes through), [`pulse_enum_devices`] that of
+//! `audio-monitoring/pulse/pulseaudio-enum-devices.c.h` and
+//! `audio-monitoring/pulse/pulseaudio-monitoring-available.c.h` (the sink
+//! list the settings UI shows and the backend's constant answer),
 //! [`monitor_delay`] that of `audio-monitoring/monitor-delay.c.h` (the stale
 //! cut and the front packet's verdict of the WASAPI monitor's
 //! `process_audio_delay()`) and `audio-monitoring/monitor-video-sync.c.h`
@@ -44,6 +47,7 @@ pub mod null_monitoring;
 #[allow(unsafe_code)]
 pub mod platform;
 pub mod pulse_context;
+pub mod pulse_enum_devices;
 pub mod pulse_format;
 pub mod pulse_monitor;
 pub mod pulse_stream_flags;

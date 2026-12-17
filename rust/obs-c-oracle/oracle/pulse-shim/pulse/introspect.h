@@ -1,9 +1,11 @@
 /* Test-only stand-in for libpulse's <pulse/introspect.h>, for the
- * pulseaudio-wrapper oracle (oracle/pulse_wrapper.c) and its adapter. As
+ * pulseaudio-wrapper oracle (oracle/pulse_wrapper.c) and its adapter, and for
+ * the device enumeration oracle (oracle/pulse_enum_devices.c). As
  * <pulse/thread-mainloop.h> next to it: libpulse's own header where
- * installed, else pa_server_info (the wrapper reads its default sink name)
- * and the five queries. The sink and source infos are opaque: the stand-in
- * never makes one, so only their pointers cross. */
+ * installed, else pa_server_info (the wrapper reads its default sink name),
+ * pa_sink_info's name and description (the enumeration's callback reads both)
+ * and the five queries. pa_source_info stays opaque: the stand-in never makes
+ * one, so only its pointer crosses. */
 
 #pragma once
 
@@ -27,7 +29,14 @@
 #include <pulse/def.h>
 #include <pulse/sample.h>
 
-typedef struct pa_sink_info pa_sink_info;
+/* The two fields the enumeration's callback reads, in libpulse's own order
+ * (name first, description third): oracle/pulse_wrapper_shim.c fills them by
+ * name after zeroing the struct, so the rest of the layout does not matter. */
+typedef struct pa_sink_info {
+	const char *name;
+	uint32_t index;
+	const char *description;
+} pa_sink_info;
 typedef struct pa_source_info pa_source_info;
 
 typedef struct pa_server_info {

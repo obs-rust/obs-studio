@@ -21,6 +21,9 @@ mod pulse_context;
 // asks for the feature; this crate's `ffi::pulse_context` is empty elsewhere).
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
 mod pulse_context_parity;
+mod pulse_enum_devices;
+mod pulse_enum_devices_parity;
+mod pulse_enum_fake;
 mod pulse_flags;
 mod pulse_format;
 mod pulse_format_parity;

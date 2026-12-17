@@ -44,6 +44,11 @@ pub fn configure(
         library
             .sources
             .push(root.join("libobs/build/libobs.pulse-wrapper+.h.c"));
+        // The Rust pulse_enum_devices shims call this adapter's sink list
+        // request and callback trampoline; CMake adds it to libobs-objects.
+        library
+            .sources
+            .push(root.join("libobs/build/libobs.rust-pulse-enum-devices+.h.c"));
     } else {
         library
             .sources

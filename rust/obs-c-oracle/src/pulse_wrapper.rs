@@ -63,6 +63,16 @@ impl Knob {
     }
 }
 
+/// One sink `pa_context_get_sink_info_list()` reports, mirroring
+/// `struct oracle_pulse_sink` of oracle/pulse_wrapper_shim.h: the description
+/// and name libpulse hands the callback. NULL is the C's NULL.
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct PulseSink {
+    pub description: *const c_char,
+    pub name: *const c_char,
+}
+
 unsafe extern "C" {
     /// The original C, renamed: its five statics back to their initial
     /// values.
@@ -140,6 +150,10 @@ unsafe extern "C" {
     /// The states `pa_operation_get_state()` reports, in order (clamped past
     /// the end); `count == 0` is a single `PA_OPERATION_DONE`.
     pub fn oracle_pulse_shim_operation_states(states: *const c_int, count: usize);
+    /// The sinks `pa_context_get_sink_info_list()` reports, in order, each
+    /// followed by the end-of-list event (eol 1, no sink info). Once called,
+    /// the fake answers the list synchronously; the strings are copied.
+    pub fn oracle_pulse_shim_sinks(sinks: *const PulseSink, count: usize);
     /// The trace so far, one NUL-terminated line per libpulse call; resets it.
     pub fn oracle_pulse_shim_take_trace(out: *mut c_char, capacity: usize) -> usize;
 }

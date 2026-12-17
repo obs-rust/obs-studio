@@ -58,10 +58,11 @@ unsafe extern "C" fn forwarded_callback() {}
 
 /// Both sides of a scenario drive the fake server's global script, and each
 /// side keeps its statics in C: one scenario at a time, whatever the test
-/// harness' thread count.
+/// harness' thread count. `pulse_enum_devices_parity.rs` takes this lock too,
+/// since its scenarios drive the same shim and wrapper statics.
 static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-fn serial() -> std::sync::MutexGuard<'static, ()> {
+pub(crate) fn serial() -> std::sync::MutexGuard<'static, ()> {
     SERIAL
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
