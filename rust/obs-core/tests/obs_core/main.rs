@@ -27,6 +27,8 @@ mod base_effect;
 mod base_effect_parity;
 mod canvas_channel_getter;
 mod canvas_channel_getter_parity;
+mod canvas_channel_setter;
+mod canvas_channel_setter_parity;
 mod canvas_clear_mix;
 mod canvas_clear_mix_parity;
 mod canvas_draw;
