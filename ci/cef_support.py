@@ -18,6 +18,7 @@ here could fix it.
 """
 
 import json
+import os
 from typing import Any
 import re
 import sys
@@ -27,7 +28,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 PRESETS = ROOT / "CMakePresets.json"
 FLATPAK = ROOT / "build-aux" / "io.github.obs_rust.OBSStudioRust.json"
-MIRROR = "https://api.github.com/repos/obs-rust/cef/releases?per_page=100"
+GITHUB_API = "https://api.github.com/"
+MIRROR = f"{GITHUB_API}repos/obs-rust/cef/releases?per_page=100"
 # Platform -> the platform part of the mirror's cef_binary_<branch>_<part> archive names.
 ASSET_PLATFORMS = {
     "flatpak": "linux_x86_64",
@@ -120,11 +122,18 @@ def check(
 
 
 def fetch(source: str):
-    """JSON from a URL, or from a file path."""
+    """JSON from a URL, or from a file path.
+
+    The GitHub API gets GITHUB_TOKEN when it is set: anonymous calls share 60
+    an hour per IP, which a hosted runner's neighbours can use up (#7066). No
+    other host is sent the token.
+    """
     if source.startswith("https://"):
-        request = urllib.request.Request(
-            source, headers={"User-Agent": "obs-rust-cef-support"}
-        )
+        headers = {"User-Agent": "obs-rust-cef-support"}
+        token = os.environ.get("GITHUB_TOKEN")
+        if token and source.startswith(GITHUB_API):
+            headers["Authorization"] = f"Bearer {token}"
+        request = urllib.request.Request(source, headers=headers)
         with urllib.request.urlopen(request, timeout=30) as response:
             return json.load(response)
     return json.loads(Path(source).read_text(encoding="utf-8"))
