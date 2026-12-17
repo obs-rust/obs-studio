@@ -122,6 +122,11 @@ static struct obs_core *rt_current_core(void)
 #define obs_context_name_deduplicate_table rt_deduplicate_table
 #define obs rt_current_core()
 #include "libobs/obs-context-runtime.c.h"
+/* The real adapters: the Rust shims of obs-core::ffi::context_runtime call
+ * these names, and inside this macro region their `obs` is the fixture's core,
+ * so the unnamed counter is the one the fixture drives. */
+#include "context-runtime-fields.inc"
+
 #undef obs
 #undef obs_context_name_deduplicate_table
 #undef obs_context_name_dup

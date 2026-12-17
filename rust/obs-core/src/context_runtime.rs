@@ -14,8 +14,11 @@
 //! and the uthash lookup. `table` is the void-pointer head of a name table and
 //! is handed to the lookup untouched; the caller owns the table and its mutex,
 //! the counter's storage and the allocator. The live adapters in
-//! `libobs/obs-context-runtime-fields.c.h` keep calling the C bodies until
-//! GREEN supplies the FFI entry points for them.
+//! `libobs/obs-context-runtime-fields.c.h` provide the two C steps, and the
+//! hidden shims in [`crate::ffi::context_runtime`] call them: those shims
+//! forward to the [`crate::ffi::context_names`] ABI, whose unique-name hints
+//! (#6515) stay in force, so this safe core (suffix from 2, no hints) is the
+//! C reference's behaviour.
 //!
 //! Kept as the C has it, characterized and not endorsed (#1788):
 //!
@@ -36,12 +39,12 @@
     clippy::unwrap_used,
     clippy::expect_used,
     clippy::panic,
+    clippy::todo,
     clippy::unimplemented,
     clippy::unreachable
 )]
-// RED: the three entry-point bodies below are `todo!()` until the GREEN
-// commit fills them in. Remove with the bodies.
-#![allow(clippy::todo)]
+
+use crate::context_names::{Lookup, deduplicate, name_dup};
 
 /// The two C-side steps the runtime helpers need.
 pub trait Host {
@@ -60,14 +63,15 @@ pub trait Host {
 ///
 /// `None` for a private context without a name; `"__unnamed%04lld"` from the
 /// counter, which counts up, for a NULL or empty name; else a copy of `name`.
-pub fn dup_name<H: Host>(_host: &mut H, _name: Option<&[u8]>, _private: bool) -> Option<Vec<u8>> {
-    todo!()
+pub fn dup_name<H: Host>(host: &mut H, name: Option<&[u8]>, private: bool) -> Option<Vec<u8>> {
+    let counter = host.unnamed_index();
+    name_dup(name, private, counter)
 }
 
 /// `context_name_exists()`: `HASH_FIND_STR` of `name` in the table whose head
 /// is `table`.
-pub fn name_exists<H: Host>(_host: &mut H, _table: usize, _name: Option<&[u8]>) -> bool {
-    todo!()
+pub fn name_exists<H: Host>(host: &mut H, table: usize, name: Option<&[u8]>) -> bool {
+    host.exists(table, name)
 }
 
 /// `obs_context_deduplicate_name()`: `None` when the name is free, else the
@@ -77,9 +81,12 @@ pub fn name_exists<H: Host>(_host: &mut H, _table: usize, _name: Option<&[u8]>) 
 /// The lookup is asked the name itself first, then each candidate in order,
 /// and nothing after the free one.
 pub fn deduplicate_name<H: Host>(
-    _host: &mut H,
-    _table: usize,
-    _name: Option<&[u8]>,
+    host: &mut H,
+    table: usize,
+    name: Option<&[u8]>,
 ) -> Option<Vec<u8>> {
-    todo!()
+    deduplicate(name, |lookup| match lookup {
+        Lookup::Name(name) => host.exists(table, name),
+        Lookup::Candidate(candidate) => host.exists(table, Some(candidate)),
+    })
 }

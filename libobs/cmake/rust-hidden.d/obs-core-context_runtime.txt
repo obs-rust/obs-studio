@@ -1,0 +1,5 @@
+# obs-context-runtime.c.h: the setname, setup and table-names adapters in
+# libobs call the two entry points inside libobs. They are not EXPORTed and
+# have no public header, so the shims stay hidden the same way.
+obs_context_runtime_dup_name
+obs_context_runtime_deduplicate_name

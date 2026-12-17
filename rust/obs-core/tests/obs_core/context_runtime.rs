@@ -6,9 +6,9 @@
 //! counter's value and the table's contents are knobs, so the order and the
 //! arguments are pinned, not just the answers.
 //!
-//! The three entry points are `todo!()` in this commit, so every case below
-//! fails until GREEN fills them in; that is the RED commit's point. The
-//! expectations are the C's: `dup_name()` hands `&obs->data.unnamed_index` to
+//! The three entry points were `todo!()` stubs in the RED commit, so every
+//! case below failed until GREEN filled them in. The expectations are the
+//! C's: `dup_name()` hands `&obs->data.unnamed_index` to
 //! `obs_context_name_dup()` on every call (the counter is an argument, only
 //! counted up for an unnamed name), and `obs_context_deduplicate_name()` asks
 //! `context_name_exists(phash, name)` (which is `HASH_FIND_STR`) about the
