@@ -24,6 +24,7 @@
 #endif
 
 #ifndef OBS_ORACLE_PULSE_SAMPLE_REAL
+#include <stddef.h>
 #include <stdint.h>
 
 #define PA_CHANNELS_MAX 32U
@@ -56,4 +57,9 @@ typedef struct pa_sample_spec {
 	uint32_t rate;
 	uint8_t channels;
 } pa_sample_spec;
+
+int pa_sample_spec_valid(const pa_sample_spec *spec);
+size_t pa_frame_size(const pa_sample_spec *spec);
+size_t pa_usec_to_bytes(pa_usec_t t, const pa_sample_spec *spec);
+const char *pa_sample_format_to_string(pa_sample_format_t f);
 #endif

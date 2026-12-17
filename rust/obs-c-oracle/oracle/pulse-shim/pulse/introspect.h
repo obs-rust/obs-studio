@@ -36,6 +36,8 @@ typedef struct pa_sink_info {
 	const char *name;
 	uint32_t index;
 	const char *description;
+	pa_sample_spec sample_spec;
+	pa_channel_map channel_map;
 } pa_sink_info;
 typedef struct pa_source_info pa_source_info;
 

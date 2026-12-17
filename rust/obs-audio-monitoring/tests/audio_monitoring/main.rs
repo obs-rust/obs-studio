@@ -34,7 +34,13 @@ mod pulse_format;
 mod pulse_format_parity;
 mod pulse_monitor;
 mod pulse_monitor_parity;
+mod pulse_output;
+mod pulse_output_fake;
 mod pulse_parity;
+// The shims the oracle compares against call the C adapter, which only Linux
+// and FreeBSD with PulseAudio monitoring compile.
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
+mod pulse_output_parity;
 mod speaker_layout;
 mod speaker_layout_parity;
 mod spsc_fifo;

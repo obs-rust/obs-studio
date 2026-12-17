@@ -1,7 +1,9 @@
-/* Precompiled header (BUILD.md) for the libobs.rust-pulse-output unity group
- * of the PulseAudio audio monitor (#7072). Every implementation file in the
- * group includes this header and nothing else: the includes and macro setup
- * below are theirs, in group and file order. */
+/* Precompiled header (BUILD.md) for the two libobs unity groups of the
+ * PulseAudio audio monitor (#7072): libobs.ported-pulse-output. C, the C
+ * reference of audio-monitoring/pulse/pulseaudio-output.c, and
+ * libobs.rust-pulse-output. C, the adapter the hybrid keeps. Every
+ * implementation file in either group includes this header and nothing else:
+ * the includes and macro setup below are theirs, in group and file order. */
 
 #pragma once
 
