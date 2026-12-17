@@ -11,6 +11,7 @@
 //! export, built on the same adapters, must not.
 //! No intentional differences or exclusions.
 use core::ffi::{c_char, c_int, c_void};
+use core::sync::atomic::{AtomicU64, Ordering};
 use obs_source::ffi::source_frame_copy::obs_source_frame_copy_shape;
 use obs_source::ffi::source_set_video_frame_internal::obs_source_set_video_frame_internal as rust_set;
 use obs_source::frame_copy::video_format::{BGRA, I420, NV12};
@@ -67,13 +68,30 @@ unsafe extern "C" {
     fn obs_source_preload_internal_create_preload(source: *mut c_void, frame: *const c_void);
     fn obs_source_preload_internal_copy(source: *mut c_void, frame: *const c_void);
     fn obs_source_preload_internal_lock_async(source: *mut c_void);
-    fn obs_source_preload_internal_set_last_frame_ts(source: *mut c_void, frame: *const c_void);
+    fn obs_source_preload_internal_last_frame_ts_ptr(source: *mut c_void) -> *mut u64;
+    fn obs_source_preload_internal_frame_timestamp(frame: *const c_void) -> u64;
     fn obs_source_preload_internal_unlock_async(source: *mut c_void);
     fn obs_source_set_frame_internal_enter_graphics();
     fn obs_source_set_frame_internal_set_texture_size(source: *mut c_void);
     fn obs_source_set_frame_internal_update_textures(source: *mut c_void);
     fn obs_source_set_frame_internal_mark_fresh(source: *mut c_void);
     fn obs_source_set_frame_internal_leave_graphics();
+}
+
+/// `source->last_frame_ts = frame->timestamp`, stored as the shim stores it
+/// (a relaxed atomic through the field's address, #7089).
+///
+/// # Safety
+/// A live source and frame.
+unsafe fn set_last_frame_ts(source: *mut c_void, frame: *const c_void) {
+    // SAFETY: the caller's live source and frame; the adapter returns the
+    // address of the source's aligned `uint64_t last_frame_ts`.
+    unsafe {
+        AtomicU64::from_ptr(obs_source_preload_internal_last_frame_ts_ptr(source)).store(
+            obs_source_preload_internal_frame_timestamp(frame),
+            Ordering::Relaxed,
+        );
+    }
 }
 
 /// A frame shape: format, width, height.
@@ -375,7 +393,7 @@ fn mutant_set(mutant: Mutant, source: *mut c_void, frame: *const c_void) {
             obs_source_set_frame_internal_leave_graphics();
         }
         obs_source_preload_internal_lock_async(source);
-        obs_source_preload_internal_set_last_frame_ts(source, frame);
+        set_last_frame_ts(source, frame);
         obs_source_preload_internal_unlock_async(source);
         if !matches!(mutant, Mutant::TimestampOutsideGraphics) {
             obs_source_set_frame_internal_leave_graphics();

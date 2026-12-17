@@ -12,9 +12,12 @@
 //! C's own. A NULL source logs the `obs_source_valid()` line of the public
 //! entry, `obs_source_output_video`.
 //!
-//! No intentional differences from C.
+//! Intentional difference from C (#7089): the `last_frame_ts = 0` store is
+//! a relaxed 64-bit atomic through the field's address, since the audio
+//! monitors read the field with no lock.
 
 use core::ffi::{CStr, c_char, c_int, c_long, c_void};
+use core::sync::atomic::{AtomicU64, Ordering};
 
 use crate::output_video_internal::{self, Host};
 
@@ -26,7 +29,7 @@ unsafe extern "C" {
     fn obs_source_output_internal_lock_async(source: *mut c_void);
     fn obs_source_output_internal_set_async_active(source: *mut c_void, active: bool);
     fn obs_source_output_internal_mark_stale(source: *mut c_void);
-    fn obs_source_output_internal_clear_last_frame_ts(source: *mut c_void);
+    fn obs_source_output_internal_last_frame_ts_ptr(source: *mut c_void) -> *mut u64;
     fn obs_source_output_internal_free_cache(source: *mut c_void);
     fn obs_source_output_internal_unlock_async(source: *mut c_void);
     fn obs_source_output_internal_frame_received(source: *mut c_void);
@@ -94,8 +97,10 @@ impl Host for Libobs {
         unsafe { obs_source_output_internal_mark_stale(source) }
     }
     fn clear_last_frame_ts(&self, source: *mut c_void) {
-        // SAFETY: a live source with its async_mutex held.
-        unsafe { obs_source_output_internal_clear_last_frame_ts(source) }
+        // SAFETY: a live source with its async_mutex held; the adapter
+        // returns the address of its aligned `uint64_t last_frame_ts`.
+        unsafe { AtomicU64::from_ptr(obs_source_output_internal_last_frame_ts_ptr(source)) }
+            .store(0, Ordering::Relaxed);
     }
     fn free_async_cache(&self, source: *mut c_void) {
         // SAFETY: a live source with its async_mutex held.

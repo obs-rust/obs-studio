@@ -48,10 +48,12 @@ void obs_source_output_internal_mark_stale(obs_source_t *source)
 	os_atomic_set_bool(&source->async_textures_stale, true);
 }
 
-void obs_source_output_internal_clear_last_frame_ts(obs_source_t *source);
-void obs_source_output_internal_clear_last_frame_ts(obs_source_t *source)
+/* last_frame_ts by address, stored as a relaxed 64-bit atomic by the Rust
+ * side: the audio monitors read it with no lock (#7089). */
+uint64_t *obs_source_output_internal_last_frame_ts_ptr(obs_source_t *source);
+uint64_t *obs_source_output_internal_last_frame_ts_ptr(obs_source_t *source)
 {
-	source->last_frame_ts = 0;
+	return &source->last_frame_ts;
 }
 
 void obs_source_output_internal_free_cache(obs_source_t *source);

@@ -71,6 +71,10 @@ bool obs_source_deinterlace_seam_get_async_unbuffered(const obs_source_t *source
 uint64_t obs_source_deinterlace_seam_get_last_sys_timestamp(const obs_source_t *source);
 uint64_t obs_source_deinterlace_seam_get_last_frame_ts(const obs_source_t *source);
 void obs_source_deinterlace_seam_set_last_frame_ts(obs_source_t *source, uint64_t value);
+/* last_frame_ts by address. The Rust deinterlace stores it through this as a
+ * relaxed 64-bit atomic, since the audio monitors read it with no lock
+ * (#7089); the plain setter above stays for the seam's C test. */
+uint64_t *obs_source_deinterlace_seam_last_frame_ts_ptr(obs_source_t *source);
 uint64_t obs_source_deinterlace_seam_get_deinterlace_offset(const obs_source_t *source);
 void obs_source_deinterlace_seam_set_deinterlace_offset(obs_source_t *source, uint64_t value);
 uint64_t obs_source_deinterlace_seam_get_deinterlace_frame_ts(const obs_source_t *source);

@@ -375,8 +375,11 @@ static void mmix_on_source_play(void *param, obs_source_t *source, const struct 
 	}
 
 	const bool decouple_audio = source->async_unbuffered && source->async_decoupled;
+	/* last_frame_ts by address: the video thread writes it under
+	 * async_mutex, which this path cannot take (it holds filter_mutex), so
+	 * the hybrid engine loads it as a relaxed 64-bit atomic (#7089). */
 	obs_monitoring_mix_source_push(mix_source->engine, planes, mix_data->channels, audio_data->frames,
-				       audio_data->timestamp, os_gettime_ns(), source->last_frame_ts,
+				       audio_data->timestamp, os_gettime_ns(), &source->last_frame_ts,
 				       source->sync_offset, decouple_audio);
 }
 

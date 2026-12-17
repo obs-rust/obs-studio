@@ -13,6 +13,7 @@
 //! same adapters, must not.
 //! No intentional differences or exclusions.
 use core::ffi::{c_char, c_int, c_long, c_void};
+use core::sync::atomic::{AtomicU64, Ordering};
 use obs_source::ffi::source_output_video_internal::obs_source_output_video_internal as rust_output;
 use obs_util::ffi::base::{base_get_log_handler, base_set_log_handler};
 use proptest::prelude::*;
@@ -61,7 +62,7 @@ unsafe extern "C" {
     fn obs_source_output_internal_lock_async(source: *mut c_void);
     fn obs_source_output_internal_set_async_active(source: *mut c_void, active: bool);
     fn obs_source_output_internal_mark_stale(source: *mut c_void);
-    fn obs_source_output_internal_clear_last_frame_ts(source: *mut c_void);
+    fn obs_source_output_internal_last_frame_ts_ptr(source: *mut c_void) -> *mut u64;
     fn obs_source_output_internal_free_cache(source: *mut c_void);
     fn obs_source_output_internal_unlock_async(source: *mut c_void);
     fn obs_source_output_internal_frame_received(source: *mut c_void);
@@ -366,7 +367,8 @@ fn mutant_output(mutant: Mutant, source: *mut c_void, frame: *const c_void) {
             if !matches!(mutant, Mutant::NullFrameKeepsStale) {
                 obs_source_output_internal_mark_stale(source);
             }
-            obs_source_output_internal_clear_last_frame_ts(source);
+            AtomicU64::from_ptr(obs_source_output_internal_last_frame_ts_ptr(source))
+                .store(0, Ordering::Relaxed);
             obs_source_output_internal_free_cache(source);
             obs_source_output_internal_unlock_async(source);
             return;

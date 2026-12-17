@@ -85,6 +85,11 @@ void obs_source_deinterlace_seam_set_last_frame_ts(obs_source_t *source, uint64_
 	source->last_frame_ts = value;
 }
 
+uint64_t *obs_source_deinterlace_seam_last_frame_ts_ptr(obs_source_t *source)
+{
+	return &source->last_frame_ts;
+}
+
 uint64_t obs_source_deinterlace_seam_get_deinterlace_offset(const obs_source_t *source)
 {
 	return source->deinterlace_offset;

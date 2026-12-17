@@ -5,6 +5,7 @@
 
 use core::ffi::c_long;
 use core::slice;
+use core::sync::atomic::{AtomicU64, Ordering};
 
 use crate::contiguous_ring::{ContiguousSpscFifo, RingBacking};
 use crate::monitoring_mix::{
@@ -47,6 +48,9 @@ pub unsafe extern "C" fn obs_monitoring_mix_source_destroy(handle: *mut Monitori
 /// # Safety
 /// - `handle` must be a valid pointer from [`obs_monitoring_mix_source_create`].
 /// - `planes` must point to at least `channels` non-null pointers, each valid for `frames` `f32`s.
+/// - `last_frame_ts` must be the address of the live source's aligned `uint64_t last_frame_ts`,
+///   which every writer stores atomically. It is loaded as a relaxed 64-bit atomic: the video
+///   thread writes it under `async_mutex`, which the audio path cannot take (#7089).
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn obs_monitoring_mix_source_push(
     handle: *const MonitoringMixSourceHandle,
@@ -55,7 +59,7 @@ pub unsafe extern "C" fn obs_monitoring_mix_source_push(
     frames: u32,
     timestamp: u64,
     now_ns: u64,
-    last_frame_ts: u64,
+    last_frame_ts: *const u64,
     sync_offset: i64,
     decouple_audio: bool,
 ) {
@@ -66,9 +70,13 @@ pub unsafe extern "C" fn obs_monitoring_mix_source_push(
         || ch_count == 0
         || ch_count > MAX_AUDIO_CHANNELS
         || frame_count == 0
+        || last_frame_ts.is_null()
     {
         return;
     }
+    // SAFETY: the caller passes the live source's field (see above).
+    let last_frame_ts =
+        unsafe { AtomicU64::from_ptr(last_frame_ts.cast_mut()) }.load(Ordering::Relaxed);
 
     // SAFETY: caller guarantees `handle` is live for the duration of the callback.
     let source = unsafe { &(*handle).0 };

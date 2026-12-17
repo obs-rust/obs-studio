@@ -20,7 +20,7 @@
 static bool process_audio_delay(struct wasapi_playback *playback, uint64_t ts, uint32_t pad)
 {
 	struct audio_monitor *monitor = playback->monitor;
-	uint64_t last_frame_ts = wasapi_playback_last_frame_ts(monitor);
+	uint64_t last_frame_ts = *wasapi_playback_last_frame_ts(monitor);
 	uint64_t cur_time = wasapi_playback_now_ns();
 	uint64_t front_ts;
 	uint64_t cur_ts;

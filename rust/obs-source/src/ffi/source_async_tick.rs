@@ -12,10 +12,15 @@
 //! nothing checks the source: `obs_source_video_tick()` passes a live one.
 //! Frame pointers cross as they are; nothing here reads a frame.
 //!
-//! No intentional differences from C.
+//! Intentional difference from C (#7089): `last_frame_ts` is stored as a
+//! relaxed 64-bit atomic through its address. The audio monitors read it on
+//! the source's audio path with no lock (they hold `filter_mutex`, which
+//! `async_tick()` takes under `async_mutex`), so the C's plain store was a
+//! data race. The value and the order of the writes are the C's.
 
 use core::ffi::{c_int, c_void};
 use core::ptr::{NonNull, null_mut};
+use core::sync::atomic::{AtomicU64, Ordering};
 
 use crate::async_tick::{self, Host, Slot};
 
@@ -31,7 +36,7 @@ unsafe extern "C" {
     fn obs_source_async_tick_last_sys_timestamp(source: *const c_void) -> u64;
     fn obs_source_async_tick_set_last_sys_timestamp(source: *mut c_void, ts: u64);
     fn obs_source_async_tick_last_frame_ts(source: *const c_void) -> u64;
-    fn obs_source_async_tick_set_last_frame_ts(source: *mut c_void, ts: u64);
+    fn obs_source_async_tick_last_frame_ts_ptr(source: *mut c_void) -> *mut u64;
     fn obs_source_async_tick_unbuffered(source: *const c_void) -> bool;
     fn obs_source_async_tick_queued(source: *const c_void) -> usize;
     fn obs_source_async_tick_queued_frame(source: *const c_void, index: usize) -> *mut c_void;
@@ -123,8 +128,10 @@ impl Host for Libobs {
         unsafe { obs_source_async_tick_last_frame_ts(source.0) }
     }
     fn set_last_frame_ts(&self, source: Source, ts: u64) {
-        // SAFETY: a live source.
-        unsafe { obs_source_async_tick_set_last_frame_ts(source.0, ts) }
+        // SAFETY: a live source; the adapter returns the address of its
+        // aligned `uint64_t last_frame_ts`, which lives as long as it.
+        unsafe { AtomicU64::from_ptr(obs_source_async_tick_last_frame_ts_ptr(source.0)) }
+            .store(ts, Ordering::Relaxed);
     }
     fn async_unbuffered(&self, source: Source) -> bool {
         // SAFETY: a live source.

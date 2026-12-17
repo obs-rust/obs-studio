@@ -80,10 +80,13 @@ uint64_t obs_source_async_tick_last_frame_ts(const obs_source_t *source)
 	return source->last_frame_ts;
 }
 
-void obs_source_async_tick_set_last_frame_ts(obs_source_t *source, uint64_t ts);
-void obs_source_async_tick_set_last_frame_ts(obs_source_t *source, uint64_t ts)
+/* last_frame_ts by address: the audio monitors read it on the source's audio
+ * path with no lock, so the Rust side stores it as a relaxed 64-bit atomic
+ * (#7089). */
+uint64_t *obs_source_async_tick_last_frame_ts_ptr(obs_source_t *source);
+uint64_t *obs_source_async_tick_last_frame_ts_ptr(obs_source_t *source)
 {
-	source->last_frame_ts = ts;
+	return &source->last_frame_ts;
 }
 
 bool obs_source_async_tick_unbuffered(const obs_source_t *source);

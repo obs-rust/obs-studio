@@ -565,9 +565,9 @@ int32_t wasapi_playback_release_buffer(struct wasapi_playback *playback)
 
 /* ---- process_audio_delay -------------------------------------------- */
 
-uint64_t wasapi_playback_last_frame_ts(const struct audio_monitor *monitor)
+const uint64_t *wasapi_playback_last_frame_ts(const struct audio_monitor *monitor)
 {
-	return monitor->source->last_frame_ts;
+	return &monitor->source->last_frame_ts;
 }
 
 uint64_t wasapi_playback_now_ns(void)

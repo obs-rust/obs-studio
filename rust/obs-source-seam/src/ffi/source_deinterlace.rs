@@ -33,11 +33,14 @@
 //! for the release of the previous frame, since `async_tick()` takes the
 //! two the other way round (#6494).
 //!
-//! No intentional differences from C.
+//! Intentional difference from C (#7089): `last_frame_ts` is stored as a
+//! relaxed 64-bit atomic through its address, since the audio monitors read
+//! it with no lock.
 
 use std::ffi::{CStr, c_char, c_int, c_long, c_void};
 use std::marker::PhantomData;
 use std::ptr;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use obs_source::deinterlace::{self as core, MAX_AV_PLANES, Source};
 use obs_source::deinterlace_draw::Effect;
@@ -78,7 +81,7 @@ unsafe extern "C" {
     fn obs_source_deinterlace_seam_get_async_unbuffered(source: *const c_void) -> bool;
     fn obs_source_deinterlace_seam_get_last_sys_timestamp(source: *const c_void) -> u64;
     fn obs_source_deinterlace_seam_get_last_frame_ts(source: *const c_void) -> u64;
-    fn obs_source_deinterlace_seam_set_last_frame_ts(source: *mut c_void, value: u64);
+    fn obs_source_deinterlace_seam_last_frame_ts_ptr(source: *mut c_void) -> *mut u64;
     fn obs_source_deinterlace_seam_get_deinterlace_offset(source: *const c_void) -> u64;
     fn obs_source_deinterlace_seam_set_deinterlace_offset(source: *mut c_void, value: u64);
     fn obs_source_deinterlace_seam_get_deinterlace_frame_ts(source: *const c_void) -> u64;
@@ -529,8 +532,10 @@ impl<L: Calls> Source for Seam<L> {
         unsafe { obs_source_deinterlace_seam_get_last_frame_ts(self.0) }
     }
     fn set_last_frame_ts(&self, value: u64) {
-        // SAFETY: see the impl.
-        unsafe { obs_source_deinterlace_seam_set_last_frame_ts(self.0, value) }
+        // SAFETY: see the impl; the adapter returns the address of the
+        // source's aligned `uint64_t last_frame_ts`.
+        unsafe { AtomicU64::from_ptr(obs_source_deinterlace_seam_last_frame_ts_ptr(self.0)) }
+            .store(value, Ordering::Relaxed);
     }
     fn offset(&self) -> u64 {
         // SAFETY: see the impl.

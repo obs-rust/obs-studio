@@ -67,7 +67,10 @@ int32_t wasapi_playback_release_buffer(struct wasapi_playback *playback);
 
 /* process_audio_delay()'s steps: the source's clock and video timestamp, the
  * packet's sync offset, the queue and the scratch buffer. */
-uint64_t wasapi_playback_last_frame_ts(const struct audio_monitor *monitor);
+/* The source's last_frame_ts by address: the video thread writes it under
+ * async_mutex, so the Rust core loads it as a relaxed 64-bit atomic
+ * (#7089). */
+const uint64_t *wasapi_playback_last_frame_ts(const struct audio_monitor *monitor);
 uint64_t wasapi_playback_now_ns(void);
 int64_t wasapi_playback_sync_offset(const struct audio_monitor *monitor);
 void wasapi_playback_push_packet(struct wasapi_playback *playback, uint64_t ts);
