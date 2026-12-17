@@ -1,7 +1,6 @@
 {
   "description": "macOS host code.",
   "groups": [
-    "macos",
     "macos-*"
   ],
   "depends": [

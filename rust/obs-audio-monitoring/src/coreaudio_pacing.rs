@@ -99,6 +99,6 @@ const FLOAT_BYTES: usize = 4;
 
 /// A `uint32_t` as `size_t`, as the C's conversions. `usize` is at least 32
 /// bits on every host libobs builds for.
-fn usize_from(v: u32) -> usize {
+pub(crate) fn usize_from(v: u32) -> usize {
     usize::try_from(v).unwrap_or(usize::MAX)
 }

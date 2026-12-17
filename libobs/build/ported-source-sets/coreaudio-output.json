@@ -1,0 +1,9 @@
+{
+  "LIBOBS_MACOS_PORTED_SOURCES": [
+    "build/libobs.ported-coreaudio-output+.h.c"
+  ],
+  "headers": [
+    "audio-monitoring/osx/coreaudio-output-adapter.h",
+    "audio-monitoring/osx/coreaudio-output-monitor.h"
+  ]
+}

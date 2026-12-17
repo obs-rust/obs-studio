@@ -18,7 +18,9 @@
 //! `audio-monitoring/monitor-speaker-layout.c.h` (the speaker layout the
 //! WASAPI monitor resamples to), [`coreaudio_pacing`] that of
 //! `audio-monitoring/osx/coreaudio-pacing.c.h` (the queue pacing of the
-//! CoreAudio monitor's `coreaudio-output.c`), [`coreaudio_devices`] that
+//! CoreAudio monitor's `coreaudio-output.c`), [`coreaudio_output`] that of
+//! `audio-monitoring/osx/coreaudio-output.c.h` (the CoreAudio monitor's HAL
+//! IOProc and AudioQueue paths, #7071), and [`coreaudio_devices`] that
 //! of `audio-monitoring/osx/coreaudio-device-rules.c.h` (the device rules of
 //! the CoreAudio monitoring device list, `coreaudio-enum-devices.c`),
 //! [`coreaudio_enum_devices`] that of
@@ -44,6 +46,7 @@ pub mod contiguous_ring;
 pub mod coreaudio_devices;
 pub mod coreaudio_enum_devices;
 pub mod coreaudio_hal;
+pub mod coreaudio_output;
 pub mod coreaudio_pacing;
 pub mod linux_audio;
 pub mod monitor_delay;

@@ -21,8 +21,9 @@ workspace = true
 # libpulse of `oracle/pulse_wrapper_shim.c`.
 pulseaudio = []
 # The Windows WASAPI monitor, playback and probe shims (`ffi::wasapi_monitor`,
-# `ffi::wasapi_playback`, `ffi::wasapi_probe`) call C adapters that only libobs
-# defines, hidden.
+# `ffi::wasapi_playback`, `ffi::wasapi_probe`) and the macOS CoreAudio output
+# shims (`ffi::coreaudio_output`) call C adapters that only libobs defines,
+# hidden.
 # libobs-rust turns this on; a plugin staticlib that only reuses the ring
 # buffers (obs-asio-native) builds without it, so its archive references no
 # libobs-internal name (#7029).

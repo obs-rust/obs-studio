@@ -16,6 +16,13 @@ pub mod pulse_format;
 pub mod pulse_monitor;
 pub mod pulse_stream_flags;
 pub mod speaker_layout;
+// The CoreAudio output shims call the macOS adapter (`coreaudio_out_*`) the
+// same way, and only macOS defines the monitor through libobs: the pulse,
+// null and WASAPI backends keep their own `audio_monitor_create/reset/destroy`
+// and callbacks, so the module is macOS-only and behind `libobs-adapters`.
+#[cfg(all(target_os = "macos", feature = "libobs-adapters"))]
+pub mod coreaudio_output;
+
 // The WASAPI shims call adapters that only libobs defines, hidden
 // (`wasapi_enum_*`, `wasapi_monitor_*`, `wasapi_playback_*`,
 // `wasapi_probe_*`). A plugin staticlib that reuses this crate (obs-asio's

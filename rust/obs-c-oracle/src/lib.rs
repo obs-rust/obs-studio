@@ -59,6 +59,7 @@ pub mod core_module_loader_win;
 pub mod core_setup_rules;
 pub mod coreaudio_device_rules;
 pub mod coreaudio_enum_devices;
+pub mod coreaudio_output;
 pub mod coreaudio_pacing;
 pub mod crc32;
 pub mod darray;

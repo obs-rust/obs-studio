@@ -1,0 +1,11 @@
+# audio-monitoring/osx/coreaudio-output.c.h (#7071): the monitor's rules are
+# the safe core in rust/obs-audio-monitoring/src/coreaudio_output.rs, reached
+# through src/ffi/coreaudio_output.rs. on_audio_pause() and
+# coreaudio_buffer_audio() are declared in coreaudio-output-monitor.h without
+# EXPORT, so the shims stay hidden the same way. The other four names this
+# port defines are the same C declarations the WASAPI port replaces on
+# Windows -- audio_monitor_create/reset/destroy (obs-internal.h) and
+# on_audio_playback() -- and the generated linker lists hide a name once for
+# every platform, so the WASAPI fragments already carry them.
+coreaudio_buffer_audio
+on_audio_pause
