@@ -23,7 +23,10 @@
 //! Every field stays C, reached through the [`Host`] trait one read or
 //! write at a time.
 //!
-//! No intentional differences from C.
+//! Intentional difference from C: the production host loads and stores the
+//! two stop times atomically (relaxed), since the two steps run on
+//! different threads under different locks (#7085). The order and values of
+//! the reads and writes here are the C's.
 
 #![deny(
     clippy::arithmetic_side_effects,
