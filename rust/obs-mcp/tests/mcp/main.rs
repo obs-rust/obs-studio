@@ -33,4 +33,5 @@ mod profiler;
 mod waiting;
 
 mod client;
+mod http;
 mod transport;

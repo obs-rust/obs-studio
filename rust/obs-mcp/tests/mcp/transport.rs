@@ -284,3 +284,73 @@ fn shutdown_discards_requests_already_buffered_after_cancellation() {
     drop(guard);
     assert_eq!(calls.load(Ordering::Acquire), 1);
 }
+
+#[cfg(unix)]
+#[test]
+fn macos_default_endpoint_falls_back_when_xdg_runtime_dir_unset() {
+    use obs_mcp::platform::resolve_default_endpoint;
+    use std::ffi::OsStr;
+    use std::path::PathBuf;
+
+    // XDG_RUNTIME_DIR still takes precedence when set.
+    let xdg = resolve_default_endpoint(
+        Some(OsStr::new("/run/user/501")),
+        Some(OsStr::new("/var/folders/xx/T")),
+        501,
+        true,
+    )
+    .expect("xdg precedence");
+    assert_eq!(
+        xdg,
+        PathBuf::from("/run/user/501/obs-studio-rust/control.sock")
+    );
+
+    // On macOS without XDG_RUNTIME_DIR, fall back to a per-uid private dir in TMPDIR.
+    let mac = resolve_default_endpoint(None, Some(OsStr::new("/var/folders/xx/T")), 501, true)
+        .expect("macos TMPDIR fallback");
+    assert_eq!(
+        mac,
+        PathBuf::from("/var/folders/xx/T/obs-studio-rust-501/control.sock")
+    );
+
+    // Overly long TMPDIR falls back to /tmp so sun_path stays under macOS's 104-byte limit.
+    let long_tmp = format!("/{}", "a".repeat(95));
+    let capped = resolve_default_endpoint(None, Some(OsStr::new(&long_tmp)), 501, true)
+        .expect("macos sun_path fallback");
+    assert_eq!(
+        capped,
+        PathBuf::from("/tmp/obs-studio-rust-501/control.sock")
+    );
+    assert!(capped.as_os_str().len() < 100);
+
+    // Non-macOS Unix keeps requiring XDG_RUNTIME_DIR when unset.
+    assert!(resolve_default_endpoint(None, Some(OsStr::new("/tmp")), 1000, false).is_err());
+}
+
+#[cfg(windows)]
+#[test]
+fn named_pipe_proxy_does_not_hang_on_notification() {
+    use obs_mcp::platform::proxy_with;
+    use std::io::Cursor;
+    let options = EndpointOptions {
+        socket: Some(std::path::PathBuf::from(
+            r"\\.\pipe\obs-rust-7036-notification",
+        )),
+    };
+    let _serving = serve(&options);
+    let mut requests = Cursor::new(
+        concat!(
+            "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n",
+            "{\"jsonrpc\":\"2.0\",\"id\":11,\"method\":\"ping\"}\n"
+        )
+        .as_bytes()
+        .to_vec(),
+    );
+    let mut responses = Vec::new();
+    proxy_with(&options, &mut requests, &mut responses).unwrap();
+    let line = String::from_utf8(responses).unwrap();
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(line.trim_end()).unwrap()["id"],
+        11
+    );
+}

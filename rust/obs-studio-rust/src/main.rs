@@ -11,8 +11,10 @@ use obs_studio_rust::{Client, DEFAULT_PORT, describe_stream_status};
 const USAGE: &str = "\
 Usage: obs-studio-rust [OPTIONS] <COMMAND>
        obs-studio-rust --mcp
+       obs-studio-rust --mcp-attach [ENDPOINT]
+       obs-studio-rust --mcp-listen [ENDPOINT]
 
-Control OBS Studio streaming over obs-websocket v5.
+Control OBS Studio streaming over obs-websocket v5, or connect MCP clients.
 
 Commands:
   status    Show whether OBS is streaming
@@ -26,9 +28,13 @@ Options:
   --port <PORT>          obs-websocket port [default: 4455]
   --password <PASSWORD>  obs-websocket password [env: OBS_WEBSOCKET_PASSWORD]
   --json                Print response data as JSON
-  --record-dir <DIR>     With --mcp: where record_start writes files [default: temp dir]
+  --record-dir <DIR>     With --mcp/--mcp-listen: where record_start writes files
   --mcp                  Start libobs and serve MCP over stdin/stdout (needs a
                          build with --features bundled-native); logs go to stderr
+  --mcp-attach [PATH]    Bridge stdin/stdout to a running OBS-Studio-Rust app's
+                         owner-only local MCP socket/named pipe
+  --mcp-listen [PATH]    Start headless libobs and listen on the owner-only
+                         local MCP socket/named pipe (needs bundled-native)
   -h, --help             Print help
   -V, --version          Print version
 ";

@@ -838,8 +838,18 @@ pub fn proxy_with(
         if reader.read_until(b'\n', &mut request)? == 0 {
             return Ok(());
         }
+        let is_notification = std::str::from_utf8(&request)
+            .ok()
+            .map(str::trim)
+            .is_some_and(|line| {
+                !line.is_empty()
+                    && matches!(crate::protocol::parse_request(line), Ok(req) if req.id.is_none())
+            });
         connection.writer.write_all(&request)?;
         connection.writer.flush()?;
+        if is_notification {
+            continue;
+        }
         let mut response = Vec::new();
         if connection.reader.read_until(b'\n', &mut response)? == 0 {
             return Ok(());
@@ -847,6 +857,38 @@ pub fn proxy_with(
         writer.write_all(&response)?;
         writer.flush()?;
     }
+}
+
+#[link(name = "advapi32")]
+#[allow(non_snake_case)]
+unsafe extern "system" {
+    fn SystemFunction036(buf: *mut c_void, len: u32) -> u8;
+}
+
+/// Fills `buf` with cryptographically secure random bytes via Win32 `RtlGenRandom`.
+///
+/// # Errors
+/// Returns an I/O error if the OS RNG fails or `buf` exceeds `u32::MAX`.
+pub fn fill_random(buf: &mut [u8]) -> io::Result<()> {
+    let len = u32::try_from(buf.len()).map_err(|_| io::Error::other("buffer too large"))?;
+    // SAFETY: `buf` is valid for `len` writable bytes.
+    if unsafe { SystemFunction036(buf.as_mut_ptr().cast(), len) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+/// Writes `bytes` to `path`, creating parent directories as needed.
+///
+/// # Errors
+/// Returns filesystem errors.
+pub fn write_private_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::write(path, bytes)
 }
 
 #[must_use]

@@ -21,20 +21,49 @@ use std::{
     time::Duration,
 };
 const MAX_FRAME: usize = 16 * 1024 * 1024;
+/// Maximum Unix `sun_path` length with headroom for macOS (104 bytes including NUL).
+const MAX_UNIX_SOCKET_PATH: usize = 100;
+/// Resolve the default Unix socket path from explicit env/host inputs.
+/// # Errors
+/// Fails if no runtime directory is configured.
+pub fn resolve_default_endpoint(
+    xdg_runtime_dir: Option<&std::ffi::OsStr>,
+    tmpdir: Option<&std::ffi::OsStr>,
+    uid: u32,
+    is_macos: bool,
+) -> io::Result<PathBuf> {
+    if let Some(dir) = xdg_runtime_dir.filter(|p| !p.is_empty()) {
+        return Ok(PathBuf::from(dir).join("obs-studio-rust/control.sock"));
+    }
+    if is_macos {
+        let leaf = format!("obs-studio-rust-{uid}/control.sock");
+        if let Some(dir) = tmpdir.filter(|p| !p.is_empty()) {
+            let candidate = PathBuf::from(dir).join(&leaf);
+            if candidate.as_os_str().len() < MAX_UNIX_SOCKET_PATH {
+                return Ok(candidate);
+            }
+        }
+        return Ok(PathBuf::from("/tmp").join(leaf));
+    }
+    Err(io::Error::new(
+        io::ErrorKind::NotFound,
+        "XDG_RUNTIME_DIR is unset; provide a socket path",
+    ))
+}
 /// Resolve an explicit endpoint or the per-user runtime endpoint.
 /// # Errors
 /// Fails if no runtime directory is configured.
 pub fn endpoint(options: &EndpointOptions) -> io::Result<PathBuf> {
     options.socket.clone().map_or_else(
         || {
-            std::env::var_os("XDG_RUNTIME_DIR")
-                .map(|p| PathBuf::from(p).join("obs-studio-rust/control.sock"))
-                .ok_or_else(|| {
-                    io::Error::new(
-                        io::ErrorKind::NotFound,
-                        "XDG_RUNTIME_DIR is unset; provide a socket path",
-                    )
-                })
+            // SAFETY: geteuid has no preconditions.
+            let uid = unsafe { libc::geteuid() };
+            resolve_default_endpoint(
+                std::env::var_os("XDG_RUNTIME_DIR").as_deref(),
+                std::env::var_os("TMPDIR").as_deref(),
+                uid,
+                cfg!(target_os = "macos"),
+            )
         },
         Ok,
     )
@@ -275,4 +304,30 @@ pub fn proxy(options: &EndpointOptions) -> io::Result<()> {
 #[must_use]
 pub fn default_graphics_module() -> String {
     "libobs-opengl".to_owned()
+}
+/// Fills `buf` with cryptographically secure random bytes from `/dev/urandom`.
+/// # Errors
+/// Returns I/O errors opening or reading `/dev/urandom`.
+pub fn fill_random(buf: &mut [u8]) -> io::Result<()> {
+    fs::File::open("/dev/urandom")?.read_exact(buf)
+}
+/// Writes `bytes` to `path` with owner-only (`0600`) file permissions.
+/// # Errors
+/// Returns filesystem errors.
+pub fn write_private_file(path: &std::path::Path, bytes: &[u8]) -> io::Result<()> {
+    use std::os::unix::fs::OpenOptionsExt;
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        fs::create_dir_all(parent)?;
+    }
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(path)?;
+    file.write_all(bytes)?;
+    file.flush()?;
+    fs::set_permissions(path, fs::Permissions::from_mode(0o600))
 }

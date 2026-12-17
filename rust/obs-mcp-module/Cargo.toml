@@ -8,11 +8,19 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 [lib]
-crate-type = ["cdylib"]
+crate-type = ["cdylib", "staticlib"]
 test = false
 doctest = false
+[features]
+default = []
+# Binds the module to libobs C symbols; kept opt-in so `--workspace` test
+# builds on Windows do not unify `obs-mcp/libobs` into non-libobs binaries (#7036).
+libobs = ["obs-mcp/libobs"]
 [lints]
 workspace = true
+[dependencies]
+obs-mcp = { path = "../obs-mcp" }
+serde = { workspace = true, default-features = true, features = ["derive"] }
+serde_json = { workspace = true, features = ["std"] }
 [target.'cfg(unix)'.dependencies]
-obs-mcp = { path = "../obs-mcp", features = ["libobs"] }
 libloading = { workspace = true, default-features = true }

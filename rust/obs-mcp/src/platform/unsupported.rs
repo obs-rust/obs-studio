@@ -30,6 +30,12 @@ pub fn proxy(_: &EndpointOptions) -> io::Result<()> {
 pub fn default_graphics_module() -> String {
     "libobs-d3d11".to_owned()
 }
+pub fn fill_random(_: &mut [u8]) -> io::Result<()> {
+    Err(unavailable())
+}
+pub fn write_private_file(_: &std::path::Path, _: &[u8]) -> io::Result<()> {
+    Err(unavailable())
+}
 
 pub struct SocketServer;
 impl SocketServer {

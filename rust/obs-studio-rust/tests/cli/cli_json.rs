@@ -242,6 +242,8 @@ fn json_does_not_change_local_help_or_version() {
         let text = String::from_utf8(output.stdout).unwrap();
         assert!(text.starts_with("Usage: obs-studio-rust"));
         assert!(text.contains("--json"));
+        assert!(text.contains("--mcp-attach"));
+        assert!(text.contains("--mcp-listen"));
     }
     for option in ["-V", "--version"] {
         let output = cli(&["--json", option]);

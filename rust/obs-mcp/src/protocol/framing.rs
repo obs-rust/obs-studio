@@ -38,7 +38,12 @@ pub fn write_message<W: Write>(writer: &mut W, response: &Response) -> io::Resul
 }
 
 /// Validates one line as a JSON-RPC 2.0 request or notification.
-fn parse_request(line: &str) -> Result<Request, Response> {
+///
+/// # Errors
+///
+/// Returns a JSON-RPC error [`Response`] (-32700 or -32600) when `line` is not
+/// a valid JSON-RPC 2.0 request or notification.
+pub fn parse_request(line: &str) -> Result<Request, Response> {
     let value: Value = serde_json::from_str(line)
         .map_err(|e| Response::err(None, error_code::PARSE_ERROR, format!("parse error: {e}")))?;
     let id = value

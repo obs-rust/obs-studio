@@ -3,5 +3,5 @@
 mod framing;
 mod message;
 
-pub use framing::{read_message, write_message};
+pub use framing::{parse_request, read_message, write_message};
 pub use message::{ErrorObject, Id, Request, Response, error_code};
