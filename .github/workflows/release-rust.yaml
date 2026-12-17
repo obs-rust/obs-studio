@@ -408,6 +408,40 @@ jobs:
 
       - name: Sign Windows binaries (Azure Artifact Signing) 🔏
         if: matrix.os == 'windows' && steps.wincatalog.outputs.sign == 'true'
+        id: sign_windows
+        # A timestamp server that cannot be reached fails SignTool for the
+        # whole leg (#7096); the steps below retry once, and verification
+        # still fails closed on anything left unsigned.
+        continue-on-error: true
+        uses: azure/artifact-signing-action@208f8af4bf26cf2af8597424e3cb5582801523ba # v2.0.0
+        with:
+          # Only the Azure CLI session from the OIDC login above; no client secret.
+          exclude-environment-credential: true
+          exclude-workload-identity-credential: true
+          exclude-managed-identity-credential: true
+          exclude-shared-token-cache-credential: true
+          exclude-visual-studio-credential: true
+          exclude-visual-studio-code-credential: true
+          exclude-azure-cli-credential: false
+          exclude-azure-powershell-credential: true
+          exclude-azure-developer-cli-credential: true
+          exclude-interactive-browser-credential: true
+          endpoint: ${{ secrets.AZURE_SIGNING_ENDPOINT }}
+          signing-account-name: ${{ secrets.AZURE_SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ secrets.AZURE_SIGNING_PROFILE }}
+          files-catalog: ${{ runner.temp }}/obs-azure-${{ matrix.target }}.txt
+          file-digest: SHA256
+          timestamp-digest: SHA256
+
+      - name: Wait before retrying Windows signing ⏳
+        if: matrix.os == 'windows' && steps.wincatalog.outputs.sign == 'true' && steps.sign_windows.outcome == 'failure'
+        shell: pwsh
+        run: |
+          Write-Host '::warning::Windows signing failed once; retrying in 60 s (#7096).'
+          Start-Sleep -Seconds 60
+
+      - name: Retry signing Windows binaries (Azure Artifact Signing) 🔏
+        if: matrix.os == 'windows' && steps.wincatalog.outputs.sign == 'true' && steps.sign_windows.outcome == 'failure'
         uses: azure/artifact-signing-action@208f8af4bf26cf2af8597424e3cb5582801523ba # v2.0.0
         with:
           # Only the Azure CLI session from the OIDC login above; no client secret.

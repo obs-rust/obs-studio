@@ -149,10 +149,22 @@ build() {
         if (( debug )) {
           xcodebuild ${@}
         } else {
-          if [[ ${GITHUB_EVENT_NAME} == push ]] {
-            xcodebuild ${@} 2>&1 | xcbeautify --renderer terminal
-          } else {
-            xcodebuild ${@} 2>&1 | xcbeautify --renderer github-actions
+          local renderer=github-actions
+          if [[ ${GITHUB_EVENT_NAME} == push ]] renderer=terminal
+
+          # xcbeautify drops the xcodebuild lines that explain a script-phase
+          # or signing failure, leaving only "script execution error" (#7096).
+          # Keep the raw output and show it when the build fails.
+          local raw_log="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/xcodebuild-${$}-${RANDOM}.log"
+          local -i xc_status=0
+          xcodebuild ${@} 2>&1 | tee ${raw_log} | xcbeautify --renderer ${renderer} || xc_status=$?
+          if (( xc_status )) {
+            log_group "xcodebuild failed (exit ${xc_status}): raw errors and last 200 lines of ${raw_log}"
+            grep -nE '(error|fatal|failed|FAILED|returned [1-9])' ${raw_log} | tail -n 100 || :
+            print -- '----------------------------------------------------------------'
+            tail -n 200 ${raw_log} || :
+            log_group
+            return ${xc_status}
           }
         }
       }
