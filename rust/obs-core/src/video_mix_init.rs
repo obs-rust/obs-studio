@@ -29,12 +29,10 @@
     clippy::unwrap_used,
     clippy::expect_used,
     clippy::panic,
+    clippy::todo,
     clippy::unimplemented,
     clippy::unreachable
 )]
-// RED: the two entry-point bodies below are `todo!()` until the GREEN commit
-// fills them in. Remove with the bodies.
-#![allow(clippy::todo)]
 
 /// `OBS_VIDEO_SUCCESS`.
 pub const SUCCESS: i32 = 0;
@@ -146,12 +144,106 @@ pub trait Host {
 
 /// `obs_init_video_mix()`: the mix initialized in the original's order, and
 /// the `OBS_VIDEO_*` code it returned.
-pub fn init_video_mix<H: Host>(_host: &mut H, _ovi: H::Ovi, _mix: H::Mix) -> i32 {
-    todo!()
+pub fn init_video_mix<H: Host>(host: &mut H, ovi: H::Ovi, mix: H::Mix) -> i32 {
+    host.mark_gpu_encoder_mutex(mix);
+    host.mark_gpu_encoder_lifecycle_mutex(mix);
+
+    host.make_video_info(ovi);
+    host.copy_ovi(mix, ovi);
+
+    host.lock_mixes();
+    let mixes = host.mix_count();
+    if mixes != 0 {
+        host.share_main_fps(mix);
+    }
+    host.unlock_mixes();
+
+    let gpu_conversion = host.set_gpu_conversion(mix, ovi);
+    host.clear_activity(mix);
+    host.set_video_matrix(mix);
+
+    let errorcode = host.open_video_output(mix);
+    if errorcode != VIDEO_OUTPUT_SUCCESS {
+        if errorcode == VIDEO_OUTPUT_INVALIDPARAM {
+            host.log_invalid_video_parameters();
+            return INVALID_PARAM;
+        }
+        host.log_video_output_open_failed();
+        return FAIL;
+    }
+
+    if !host.init_gpu_encoder_mutex(mix) {
+        host.log_gpu_encoder_mutex_failed();
+        fail_video_output(host, mix);
+        return FAIL;
+    }
+    if !host.init_gpu_encoder_lifecycle_mutex(mix) {
+        host.log_gpu_encoder_lifecycle_mutex_failed();
+        fail_gpu_encoder_mutex(host, mix);
+        return FAIL;
+    }
+    if !host.init_gpu_encoder_teardown_cond(mix) {
+        host.log_gpu_encoder_teardown_cond_failed();
+        fail_gpu_encoder_lifecycle_mutex(host, mix);
+        return FAIL;
+    }
+    host.clear_tearing_down(mix);
+
+    host.enter_graphics();
+    if gpu_conversion && !host.init_gpu_conversion(mix) {
+        host.leave_graphics();
+        host.free_render_textures(mix);
+        host.log_gpu_conversion_textures_failed();
+        fail_gpu_encoder_teardown_cond(host, mix);
+        return FAIL;
+    }
+    if !host.init_textures(mix) {
+        host.leave_graphics();
+        host.free_render_textures(mix);
+        host.log_video_mix_textures_failed();
+        fail_gpu_encoder_teardown_cond(host, mix);
+        return FAIL;
+    }
+
+    host.leave_graphics();
+    SUCCESS
 }
 
 /// `obs_create_video_mix()`: the mix allocated and initialized; `None` (the
 /// original's NULL) after freeing it when the initialization failed.
-pub fn create_video_mix<H: Host>(_host: &mut H, _ovi: H::Ovi) -> Option<H::Mix> {
-    todo!()
+pub fn create_video_mix<H: Host>(host: &mut H, ovi: H::Ovi) -> Option<H::Mix> {
+    let mix = host.alloc_mix();
+    if init_video_mix(host, ovi, mix) != SUCCESS {
+        host.free_mix(mix);
+        return None;
+    }
+    Some(mix)
+}
+
+/// `fail_gpu_encoder_teardown_cond`: the condition variable destroyed, then
+/// the two mutexes and the video output unwound.
+fn fail_gpu_encoder_teardown_cond<H: Host>(host: &mut H, mix: H::Mix) {
+    host.destroy_gpu_encoder_teardown_cond(mix);
+    fail_gpu_encoder_lifecycle_mutex(host, mix);
+}
+
+/// `fail_gpu_encoder_lifecycle_mutex`: the lifecycle mutex destroyed and
+/// marked, then the encoder mutex and the video output unwound.
+fn fail_gpu_encoder_lifecycle_mutex<H: Host>(host: &mut H, mix: H::Mix) {
+    host.destroy_gpu_encoder_lifecycle_mutex(mix);
+    host.mark_gpu_encoder_lifecycle_mutex(mix);
+    fail_gpu_encoder_mutex(host, mix);
+}
+
+/// `fail_gpu_encoder_mutex`: the encoder mutex destroyed and marked, then the
+/// video output closed.
+fn fail_gpu_encoder_mutex<H: Host>(host: &mut H, mix: H::Mix) {
+    host.destroy_gpu_encoder_mutex(mix);
+    host.mark_gpu_encoder_mutex(mix);
+    fail_video_output(host, mix);
+}
+
+/// `fail_video_output`: the video output closed and its pointer cleared.
+fn fail_video_output<H: Host>(host: &mut H, mix: H::Mix) {
+    host.close_video_output(mix);
 }

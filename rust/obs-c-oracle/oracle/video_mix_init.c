@@ -564,6 +564,11 @@ struct obs_core_video_mix *oracle_obs_create_video_mix(struct obs_video_info *ov
 
 #include "libobs/obs-video-mix-init.c.h"
 
+/* The real adapters: the Rust shims call these names, and inside this macro
+ * region their own calls reach the recording doubles above, so both runs land
+ * in the same log. */
+#include "libobs/obs-video-mix-init-fields.c.h"
+
 #undef obs
 #undef obs_create_video_mix
 #undef pthread_cond_destroy

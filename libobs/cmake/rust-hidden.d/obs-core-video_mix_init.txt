@@ -1,0 +1,4 @@
+# obs-video-mix-init.c.h: obs_create_video_mix() is declared in
+# obs-internal.h without EXPORT, reached only from inside libobs.
+# obs_init_video_mix() stays static in the C unit, so it is not a shim.
+obs_create_video_mix

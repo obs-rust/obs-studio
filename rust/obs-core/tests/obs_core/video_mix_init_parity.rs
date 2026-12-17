@@ -602,18 +602,23 @@ fn a_failure_unwinds_and_frees_the_mix() {
 /// mix's info; the share copies that frame rate only when a main mix exists.
 #[test]
 fn the_share_runs_only_with_a_main_mix() {
+    // Counted by token, not by substring: consecutive reads share one space
+    // (" obs obs "), so `matches(" obs ")` would miss the second one.
+    fn core_reads(trace: &str) -> usize {
+        trace.split(' ').filter(|token| *token == "obs").count()
+    }
     let _guard = lock();
     let empty = c_run(&Case::OK);
-    assert_eq!(empty.trace.matches(" obs ").count(), 4);
+    assert_eq!(core_reads(&empty.trace), 4);
     let listed = c_run(&Case::OK.without(|c| c.mixes = 1));
-    assert_eq!(listed.trace.matches(" obs ").count(), 5);
+    assert_eq!(core_reads(&listed.trace), 5);
     assert_eq!(listed.state.ovi_fps_num, 60);
     assert_eq!(listed.state.ovi_fps_den, 1);
     let shared = c_run(&Case::OK.without(|c| {
         c.mixes = 1;
         c.main_mix = 1;
     }));
-    assert_eq!(shared.trace.matches(" obs ").count(), 6);
+    assert_eq!(core_reads(&shared.trace), 6);
     assert_eq!(shared.state.ovi_fps_num, 30);
     assert_eq!(shared.state.ovi_fps_den, 1);
     assert_eq!(shared.state.main_fps_num, 30);
