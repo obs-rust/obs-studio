@@ -198,6 +198,7 @@ pub mod module_lists;
 pub mod module_load_all;
 pub mod module_load_callback;
 pub mod module_load_core;
+pub mod module_load_core_win;
 pub mod module_load_locale;
 pub mod module_load_metadata;
 pub mod module_load_plugins;

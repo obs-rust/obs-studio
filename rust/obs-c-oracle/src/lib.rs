@@ -54,6 +54,8 @@ pub mod cf_tokenizer;
 pub mod cocoa_keys;
 pub mod config_file;
 pub mod context_names;
+#[cfg(windows)]
+pub mod core_module_loader_win;
 pub mod core_setup_rules;
 pub mod coreaudio_device_rules;
 pub mod coreaudio_pacing;
