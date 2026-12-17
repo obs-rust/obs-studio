@@ -182,10 +182,7 @@ impl Host for Setter {
 /// callbacks. The caller synchronizes channel changes as the original API does.
 pub unsafe fn set_channel_bridge(canvas: *mut c_void, channel: u32, source: *mut c_void) {
     let source = (!source.is_null()).then_some(source);
-    // SAFETY: the bridge's contract supplies the host's preconditions.
-    unsafe {
-        canvas_channel_setter::set_channel(&mut Setter, Canvas(canvas), channel, source);
-    }
+    canvas_channel_setter::set_channel(&mut Setter, Canvas(canvas), channel, source);
 }
 
 /// `obs_canvas_set_channel`, public in `obs.h`.

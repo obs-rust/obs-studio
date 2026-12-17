@@ -2,6 +2,8 @@
 //! source layouts, the view lock and the signal handlers; this module only
 //! decides which of its operations run, and in which order.
 
+use crate::canvas_rules::{channel_ok, global_signals};
+
 /// One C operation of a channel replacement, in the original's order.
 pub trait Host {
     /// The canvas whose channel is replaced.
@@ -58,6 +60,42 @@ pub fn set_channel<H: Host>(
     channel: u32,
     source: Option<H::Source>,
 ) {
-    let _ = (host, canvas, channel, source);
-    todo!()
+    if !channel_ok(channel) {
+        return;
+    }
+
+    let view = host.view(canvas);
+    host.lock(view);
+
+    let source = host.source_get_ref(source);
+    let prev_source = host.view_channel(view, channel);
+
+    if source == prev_source {
+        host.source_release(source);
+        host.unlock(view);
+        return;
+    }
+
+    let mut data = host.data(canvas, channel, prev_source, source);
+    host.signal_local(canvas, &mut data);
+    if global_signals(host.flags(canvas)) {
+        host.signal_global(&mut data);
+    }
+
+    let source = host.source_after_signals(&data, source);
+    host.view_set_channel(view, channel, source);
+
+    host.free_data(data);
+    host.unlock(view);
+
+    if let Some(source) = source {
+        let view_type = host.view_get_type(view);
+        host.source_activate(source, view_type);
+    }
+
+    if let Some(prev_source) = prev_source {
+        let view_type = host.view_get_type(view);
+        host.source_deactivate(prev_source, view_type);
+        host.source_release(Some(prev_source));
+    }
 }
