@@ -2,7 +2,15 @@
 """Welcome a first-time contributor, once per person (#2506).
 
     uv run ci/welcome.py --event "$GITHUB_EVENT_PATH" --repo "$GITHUB_REPOSITORY"
+    uv run ci/welcome.py --sweep --repo "$GITHUB_REPOSITORY"
     uv run ci/welcome.py --event payload.json --dry-run
+
+PRs no longer arrive as events (#6999). pull_request_target ran a write token
+in a pull request's context, and GitHub now blocks it on public repositories
+by default. A schedule on the base branch runs `--sweep` instead: it lists the
+PRs opened or merged in the last day and feeds each one to decide() as the
+event it stands for. The once-only marker keeps repeated sweeps to one
+comment per thread. Issues still arrive as `issues: opened` events.
 
 The trigger was #2483: a first-time contributor filed an issue, sent a fix
 with a failing test first, and then waited for a maintainer to approve the CI
@@ -12,11 +20,11 @@ waiting?").
 
 The decision from the issue:
 
-- **B, first PR of an account** (`pull_request_target: opened`) and a first
+- **B, first PR of an account** (opened, seen by the sweep) and a first
   **issue** of an account (`issues: opened`) get the same `first-pr` message,
   so nobody is welcomed twice for one thing.
-- **C, first merged PR of an account** (`pull_request_target: closed`,
-  merged) gets the `first-merge` message.
+- **C, first merged PR of an account** (merged, seen by the sweep) gets the
+  `first-merge` message.
 - **D** (CI red on a first-timer's PR) is deliberately not implemented: it is
   the only event that can repeat for one person, so it is left for a later
   PR on its own.
@@ -47,6 +55,7 @@ import urllib.parse
 import urllib.request
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -174,6 +183,100 @@ def decide(
     )
 
 
+# The sweep looks back this far. The schedule runs every 15 minutes, so a
+# day leaves room for skipped or delayed scheduled runs; the once-only marker
+# keeps a PR seen by many sweeps to one comment.
+SWEEP_WINDOW = timedelta(hours=24)
+# Pages of the most recently updated PRs the sweep reads at most.
+SWEEP_PAGES = 5
+
+
+def _when(stamp: str | None) -> datetime | None:
+    if not stamp:
+        return None
+    return datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+
+
+def sweep_payloads(
+    pulls: list[dict], repo: str, *, now: datetime, window: timedelta = SWEEP_WINDOW
+) -> list[dict]:
+    """The events the recent PRs stand for, as decide() reads them (#6999).
+
+    A PR opened inside the window is an `opened` event; a PR merged inside
+    it is a merged `closed` event. A PR can be both.
+    """
+    cutoff = now - window
+    payloads = []
+    for pr in pulls:
+        created = _when(pr.get("created_at"))
+        merged = _when(pr.get("merged_at"))
+        target = {
+            "number": pr.get("number"),
+            "merged": merged is not None,
+            "user": pr.get("user") or {},
+            "author_association": pr.get("author_association"),
+        }
+        events = []
+        if created is not None and created >= cutoff:
+            events.append("opened")
+        if merged is not None and merged >= cutoff:
+            events.append("closed")
+        for action in events:
+            payloads.append(
+                {
+                    "action": action,
+                    "repository": {"full_name": repo},
+                    "pull_request": dict(target),
+                }
+            )
+    return payloads
+
+
+def sweep(
+    pulls: list[dict],
+    repo: str,
+    *,
+    now: datetime,
+    already_posted: Callable[[int, str], bool],
+    merged_pr_count: Callable[[str], int],
+) -> list[Post]:
+    """Every welcome the recent PRs call for, once per thread and marker."""
+    counts: dict[str, int] = {}
+
+    def counted(author: str) -> int:
+        if author not in counts:
+            counts[author] = merged_pr_count(author)
+        return counts[author]
+
+    posts: list[Post] = []
+    seen: set[tuple[int, str]] = set()
+    for payload in sweep_payloads(pulls, repo, now=now):
+        post = decide(payload, already_posted=already_posted, merged_pr_count=counted)
+        if post is not None and (post.number, post.marker) not in seen:
+            seen.add((post.number, post.marker))
+            posts.append(post)
+    return posts
+
+
+def recent_pulls(repo: str, token: str, *, now: datetime, fetch=None) -> list[dict]:
+    """PRs updated inside the sweep window, newest first."""
+    fetch = fetch or api
+    cutoff = now - SWEEP_WINDOW
+    pulls: list[dict] = []
+    for page in range(1, SWEEP_PAGES + 1):
+        batch = fetch(
+            f"/repos/{repo}/pulls?state=all&sort=updated&direction=desc"
+            f"&per_page=100&page={page}",
+            token,
+        )
+        if not isinstance(batch, list):
+            raise ValueError("unexpected pulls payload")
+        pulls.extend(batch)
+        if len(batch) < 100 or (_when(batch[-1].get("updated_at")) or cutoff) < cutoff:
+            break
+    return pulls
+
+
 def api(path: str, token: str, *, method: str = "GET", body: dict | None = None):
     request = urllib.request.Request(
         f"{API}{path}" if path.startswith("/") else path,
@@ -213,6 +316,44 @@ def merged_pr_count(author: str, repo: str, token: str, fetch=api) -> int:
     return int(result["total_count"])
 
 
+def post_comment(post: Post, repo: str, token: str, *, dry_run: bool) -> None:
+    if dry_run:
+        print(f"welcome: would post {post.marker} on #{post.number}\n\n{post.body}")
+        return
+    api(
+        f"/repos/{repo}/issues/{post.number}/comments",
+        token,
+        method="POST",
+        body={"body": post.body},
+    )
+    print(f"welcome: posted {post.marker} on #{post.number}")
+
+
+def run_sweep(repo: str, token: str, *, dry_run: bool) -> int:
+    now = datetime.now(timezone.utc)
+    try:
+        posts = sweep(
+            recent_pulls(repo, token, now=now),
+            repo,
+            now=now,
+            already_posted=lambda number, marker: posted_marker(
+                number, marker, repo, token
+            ),
+            merged_pr_count=lambda author: merged_pr_count(author, repo, token),
+        )
+    except Exception as exc:  # a bot must never redden CI
+        print(f"welcome: could not sweep ({exc}); posting nothing", file=sys.stderr)
+        return 0
+    if not posts:
+        print("welcome: nothing to post")
+    for post in posts:
+        try:
+            post_comment(post, repo, token, dry_run=dry_run)
+        except Exception as exc:
+            print(f"welcome: could not post on #{post.number} ({exc})", file=sys.stderr)
+    return 0
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(
         description="Welcome a first-time contributor (#2506)."
@@ -226,12 +367,19 @@ def main(argv=None) -> int:
     parser.add_argument(
         "--dry-run", action="store_true", help="print the comment instead of posting it"
     )
+    parser.add_argument(
+        "--sweep",
+        action="store_true",
+        help="welcome the PRs opened or merged in the last day (the schedule)",
+    )
     args = parser.parse_args(argv)
 
     token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN", "")
     if not token:
         print("welcome: no GH_TOKEN/GITHUB_TOKEN; posting nothing")
         return 0
+    if args.sweep:
+        return run_sweep(args.repo, token, dry_run=args.dry_run)
     if not args.event or not Path(args.event).is_file():
         print("welcome: no event payload; posting nothing")
         return 0
@@ -252,16 +400,7 @@ def main(argv=None) -> int:
     if post is None:
         print("welcome: nothing to post")
         return 0
-    if args.dry_run:
-        print(f"welcome: would post {post.marker} on #{post.number}\n\n{post.body}")
-        return 0
-    api(
-        f"/repos/{args.repo}/issues/{post.number}/comments",
-        token,
-        method="POST",
-        body={"body": post.body},
-    )
-    print(f"welcome: posted {post.marker} on #{post.number}")
+    post_comment(post, args.repo, token, dry_run=args.dry_run)
     return 0
 
 

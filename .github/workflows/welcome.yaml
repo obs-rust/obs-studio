@@ -8,12 +8,14 @@ name: Welcome first-time contributors
 # is deliberately not here: it can repeat for one person, so it would be the
 # message that reads as noise. It can come later on its own.
 #
-# pull_request_target, not pull_request: a fork PR's own run has a read-only
-# token, and the comment must come from the repository. This workflow
-# therefore runs with a write token against a contributor's pull request, so
-# it does not check out that pull request and it runs no code from it: the
-# checkout below is the base branch, and the only thing executed is this
-# repository's ci/welcome.py. Never add a `ref:` naming the pull request here.
+# No pull-request-target trigger (#6999). It runs a write token in a pull
+# request's context, and GitHub blocks it on public repositories by default.
+# PRs are welcomed by a scheduled sweep on the base branch instead: ci/welcome.py
+# --sweep lists the PRs opened or merged in the last day and posts each
+# welcome once (a hidden marker in the comment). Nothing here is triggered by
+# a pull request, checks one out, or runs code from one: the checkout is the
+# default branch, and the only thing executed is this repository's
+# ci/welcome.py. Never add a `ref:` naming a pull request here.
 #
 # The rules (who is skipped, the once-only marker, the fail-closed API calls)
 # live in ci/welcome.py and are pinned by ci/test_welcome.py.
@@ -21,25 +23,28 @@ name: Welcome first-time contributors
 on:
   issues:
     types: [opened]
-  pull_request_target:
-    types: [opened, synchronize, reopened, closed]
+  schedule:
+    - cron: "7,22,37,52 * * * *"
+  workflow_dispatch:
 
-# Only what posting a comment needs: no write access to the tree, so a fork
-# cannot reach a write token here. The comment scopes (issues, pull-requests)
-# sit on the job itself, which is where the token that writes them is minted
-# (ci-lint SEC-002); the top-level block stays read-only.
+# Only what posting a comment needs: no write access to the tree. The comment
+# scopes (issues, pull-requests) sit on the job itself, which is where the
+# token that writes them is minted (ci-lint SEC-002); the top-level block
+# stays read-only.
 permissions:
   contents: read
 
 concurrency:
-  group: welcome-${{ github.event.issue.number || github.event.pull_request.number }}
+  group: welcome-${{ github.event.issue.number || 'sweep' }}
   cancel-in-progress: false
 
 jobs:
   welcome:
+    # The schedule guard every scheduled workflow carries, and never in a fork
+    # for issues either.
     if: >-
-      github.repository == 'obs-rust/obs-studio' &&
-      (github.event_name == 'issues' || github.event.action == 'opened' || github.event.action == 'closed')
+      (github.event_name != 'schedule' || github.repository == 'obs-rust/obs-studio') &&
+      github.repository == 'obs-rust/obs-studio'
     runs-on: ubuntu-24.04
     # The write scopes the welcome comment needs, on this job only (SEC-002);
     # listed in ci.toml's [allow].permissions.
@@ -48,51 +53,19 @@ jobs:
       pull-requests: write
     timeout-minutes: 10
     steps:
-      # The base branch: ci/welcome.py and .github/welcome/*.md as reviewed.
+      # The default branch: ci/welcome.py and .github/welcome/*.md as reviewed.
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
       - uses: astral-sh/setup-uv@bec219d24cd3e171d82865faccec33120bb574f4 # v10.1.0
         with:
-          # The pattern every workflow here uses; this one never runs on
-          # master (issues / pull_request_target), so it never saves.
+          # As in every workflow here, only a master run saves the cache.
           save-cache: ${{ github.ref == 'refs/heads/master' }}
-          # A PR save carries a delimited pr-<N> key so the janitor can delete
-          # it when the PR closes (CACHE-013, #962).
-          cache-suffix: ${{ github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || '' }}
-      - name: Welcome
+      - name: Welcome a first issue
+        if: github.event_name == 'issues'
         env:
           GH_TOKEN: ${{ github.token }}
         run: uv run --no-project ci/welcome.py --event "$GITHUB_EVENT_PATH" --repo "$GITHUB_REPOSITORY"
-
-  fork-workflow-approval:
-    name: Fork workflow approval status
-    if: >-
-      github.event_name == 'pull_request_target' &&
-      github.repository == 'obs-rust/obs-studio' &&
-      github.event.action != 'closed' &&
-      github.base_ref == 'master' &&
-      github.event.pull_request.head.repo.full_name != github.repository
-    runs-on: ubuntu-24.04
-    permissions:
-      actions: read
-    timeout-minutes: 2
-    steps:
-      - name: Report workflow approval status
+      - name: Welcome recent PRs
+        if: github.event_name != 'issues'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          head_sha=$(jq -er '.pull_request.head.sha' "$GITHUB_EVENT_PATH")
-          head_repo_id=$(jq -er '.pull_request.head.repo.id' "$GITHUB_EVENT_PATH")
-          head_branch=$(jq -er '.pull_request.head.ref' "$GITHUB_EVENT_PATH")
-          runs=$(gh api --method GET "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs" \
-            -f event=pull_request -f "head_sha=$head_sha" -f "branch=$head_branch")
-          run_id=$(jq -r --argjson repo_id "$head_repo_id" \
-            '[.workflow_runs[] | select(.head_repository.id == $repo_id)][0]
-             | select(.status == "action_required" or .conclusion == "action_required") | .id' <<<"$runs")
-          if [[ -n "$run_id" ]]; then
-            jobs=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${run_id}/jobs" --jq '.total_count')
-            if [[ "$jobs" == 0 ]]; then
-              printf '### Awaiting workflow approval\n\nA maintainer must approve [this CI run](%s/%s/actions/runs/%s) before any jobs can start.\n' \
-                "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$run_id" >> "$GITHUB_STEP_SUMMARY"
-            fi
-          fi
+        run: uv run --no-project ci/welcome.py --sweep --repo "$GITHUB_REPOSITORY"
