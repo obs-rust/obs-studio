@@ -2,15 +2,15 @@
   "app": {
     "by_dir": {
       "frontend": 88443,
-      "libobs": 132217,
+      "libobs": 132627,
       "plugins": 162017,
       "shared": 16175
     },
-    "percent": 21.54,
-    "ported_lines": 85901,
-    "total_lines": 398852
+    "percent": 21.6,
+    "ported_lines": 86235,
+    "total_lines": 399262
   },
-  "commit": "6610ff00",
+  "commit": "55a61227",
   "date": "2026-12-17",
   "excluded": [
     "rust/obs-c-oracle/legacy/ (Tier 3 oracle copy of the original C)",
@@ -29,9 +29,9 @@
     "all": {
       "areas": {
         "core": {
-          "percent": 56.57,
-          "ported_lines": 54325,
-          "total_lines": 96031
+          "percent": 56.68,
+          "ported_lines": 54659,
+          "total_lines": 96441
         },
         "graphics": {
           "percent": 77.65,
@@ -49,19 +49,19 @@
           "total_lines": 16154
         }
       },
-      "files": 1512,
-      "hybrid_lines": 46316,
-      "percent": 64.97,
-      "ported_lines": 85901,
-      "total_lines": 132217
+      "files": 1519,
+      "hybrid_lines": 46392,
+      "percent": 65.02,
+      "ported_lines": 86235,
+      "total_lines": 132627
     },
     "hosts": {
       "linux": {
         "areas": {
           "core": {
-            "percent": 57.5,
-            "ported_lines": 51674,
-            "total_lines": 89874
+            "percent": 57.59,
+            "ported_lines": 51950,
+            "total_lines": 90212
           },
           "graphics": {
             "percent": 78.2,
@@ -79,9 +79,9 @@
             "total_lines": 12699
           }
         },
-        "files": 1468,
-        "hybrid_lines": 42515,
-        "percent": 65.26,
+        "files": 1474,
+        "hybrid_lines": 42577,
+        "percent": 65.31,
         "ported_files": [
           "audio-monitoring/monitoring-mix-engine-reference.c.h",
           "audio-monitoring/monitoring-mix-period.c.h",
@@ -297,6 +297,8 @@
           "obs-encoder-full-stop.c.h",
           "obs-encoder-get-name.c.h",
           "obs-encoder-gpu-gates.c.h",
+          "obs-encoder-gpu-rescale-setup-entry.c.h",
+          "obs-encoder-gpu-rescale-setup.c.h",
           "obs-encoder-gpu-rescale.c.h",
           "obs-encoder-gpu-scaling-getters.c.h",
           "obs-encoder-group-lifecycle.c.h",
@@ -725,6 +727,8 @@
           "obs-scene-reorder-items-support.c.h",
           "obs-scene-reorder-items.c.h",
           "obs-scene-reorder-items2.c.h",
+          "obs-scene-resize-entry.c.h",
+          "obs-scene-resize.c.h",
           "obs-scene-size-support.c.h",
           "obs-scene-size.c.h",
           "obs-scene-source-getters.c.h",
@@ -1009,15 +1013,15 @@
           "util/threading-posix.c.h",
           "util/utf8.c.h"
         ],
-        "ported_lines": 79880,
-        "total_lines": 122395
+        "ported_lines": 80156,
+        "total_lines": 122733
       },
       "macos": {
         "areas": {
           "core": {
-            "percent": 57.06,
-            "ported_lines": 47823,
-            "total_lines": 83810
+            "percent": 57.16,
+            "ported_lines": 48099,
+            "total_lines": 84148
           },
           "graphics": {
             "percent": 78.2,
@@ -1035,9 +1039,9 @@
             "total_lines": 12642
           }
         },
-        "files": 1445,
-        "hybrid_lines": 40302,
-        "percent": 65.34,
+        "files": 1451,
+        "hybrid_lines": 40364,
+        "percent": 65.39,
         "ported_files": [
           "audio-monitoring/monitoring-mix-engine-reference.c.h",
           "audio-monitoring/monitoring-mix-period.c.h",
@@ -1251,6 +1255,8 @@
           "obs-encoder-full-stop.c.h",
           "obs-encoder-get-name.c.h",
           "obs-encoder-gpu-gates.c.h",
+          "obs-encoder-gpu-rescale-setup-entry.c.h",
+          "obs-encoder-gpu-rescale-setup.c.h",
           "obs-encoder-gpu-rescale.c.h",
           "obs-encoder-gpu-scaling-getters.c.h",
           "obs-encoder-group-lifecycle.c.h",
@@ -1665,6 +1671,8 @@
           "obs-scene-reorder-items-support.c.h",
           "obs-scene-reorder-items.c.h",
           "obs-scene-reorder-items2.c.h",
+          "obs-scene-resize-entry.c.h",
+          "obs-scene-resize.c.h",
           "obs-scene-size-support.c.h",
           "obs-scene-size.c.h",
           "obs-scene-source-getters.c.h",
@@ -1947,15 +1955,15 @@
           "util/threading-posix.c.h",
           "util/utf8.c.h"
         ],
-        "ported_lines": 75972,
-        "total_lines": 116274
+        "ported_lines": 76248,
+        "total_lines": 116612
       },
       "windows": {
         "areas": {
           "core": {
-            "percent": 57.88,
-            "ported_lines": 49640,
-            "total_lines": 85767
+            "percent": 57.99,
+            "ported_lines": 49974,
+            "total_lines": 86177
           },
           "graphics": {
             "percent": 77.72,
@@ -1973,9 +1981,9 @@
             "total_lines": 13448
           }
         },
-        "files": 1463,
-        "hybrid_lines": 40722,
-        "percent": 65.85,
+        "files": 1470,
+        "hybrid_lines": 40798,
+        "percent": 65.9,
         "ported_files": [
           "audio-monitoring/monitor-delay.c.h",
           "audio-monitoring/monitor-speaker-layout.c.h",
@@ -2155,6 +2163,7 @@
           "obs-core-global-getters.c.h",
           "obs-core-hotkeys-init.c.h",
           "obs-core-initialized.c.h",
+          "obs-core-modules-loader-win.c.h",
           "obs-core-monitoring-device.c.h",
           "obs-core-output-protocol-registry.c.h",
           "obs-core-private-data.c.h",
@@ -2193,6 +2202,8 @@
           "obs-encoder-full-stop.c.h",
           "obs-encoder-get-name.c.h",
           "obs-encoder-gpu-gates.c.h",
+          "obs-encoder-gpu-rescale-setup-entry.c.h",
+          "obs-encoder-gpu-rescale-setup.c.h",
           "obs-encoder-gpu-rescale.c.h",
           "obs-encoder-gpu-scaling-getters.c.h",
           "obs-encoder-group-lifecycle.c.h",
@@ -2607,6 +2618,8 @@
           "obs-scene-reorder-items-support.c.h",
           "obs-scene-reorder-items.c.h",
           "obs-scene-reorder-items2.c.h",
+          "obs-scene-resize-entry.c.h",
+          "obs-scene-resize.c.h",
           "obs-scene-size-support.c.h",
           "obs-scene-size.c.h",
           "obs-scene-source-getters.c.h",
@@ -2899,12 +2912,12 @@
           "util/windows/window-helpers.c.h",
           "util/windows/window-match.c.h"
         ],
-        "ported_lines": 78510,
-        "total_lines": 119232
+        "ported_lines": 78844,
+        "total_lines": 119642
       }
     }
   },
   "rust": {
-    "lines": 345973
+    "lines": 346818
   }
 }
