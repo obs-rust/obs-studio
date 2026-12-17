@@ -130,6 +130,8 @@ pub trait Host {
     fn mix_count(&self) -> usize;
     fn mix_view(&self, index: usize) -> Handle;
     fn mix_clear_view(&self, index: usize);
+    /// Detaches every output holding one of the view's `video_t`s (#7015).
+    fn detach_outputs(&self, view: Handle);
     fn mix_info(&self, index: usize) -> Handle;
 }
 
@@ -271,11 +273,15 @@ pub fn add2<H: Host>(host: &H, view: Handle, ovi: Handle) -> Handle {
     host.mix_add(view, ovi)
 }
 
-/// `obs_view_remove`: detaches the view from every mix that renders it.
+/// `obs_view_remove`: detaches the outputs on the view's `video_t`s, then
+/// the view from every mix that renders it. The outputs are detached here,
+/// on the caller's thread, not when the graphics thread frees the mix
+/// (#7015).
 pub fn remove<H: Host>(host: &H, view: Handle) {
     if view == 0 {
         return;
     }
+    host.detach_outputs(view);
     host.mixes_lock();
     for i in 0..host.mix_count() {
         if host.mix_view(i) == view {

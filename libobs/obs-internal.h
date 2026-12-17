@@ -491,6 +491,7 @@ extern void obs_view_mixes_unlock(void);
 extern size_t obs_view_mix_count(void);
 extern struct obs_view *obs_view_mix_view(size_t i);
 extern void obs_view_mix_clear_view(size_t i);
+extern void obs_view_detach_outputs(struct obs_view *view);
 extern struct obs_video_info *obs_view_mix_info(size_t i);
 
 /* The legacy fields' compatibility mirror (#6149), in obs-view-mirror.c for

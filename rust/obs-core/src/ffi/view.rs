@@ -59,6 +59,7 @@ unsafe extern "C" {
     fn obs_view_mix_count() -> usize;
     fn obs_view_mix_view(i: usize) -> *mut c_void;
     fn obs_view_mix_clear_view(i: usize);
+    fn obs_view_detach_outputs(view: *mut c_void);
     fn obs_view_mix_info(i: usize) -> *mut c_void;
 
     fn obs_source_get_ref(source: *mut c_void) -> *mut c_void;
@@ -346,6 +347,9 @@ impl Host for LibobsHost {
     }
     fn mix_clear_view(&self, index: usize) {
         unsafe { obs_view_mix_clear_view(index) }
+    }
+    fn detach_outputs(&self, view: Handle) {
+        unsafe { obs_view_detach_outputs(p(view)) }
     }
     fn mix_info(&self, index: usize) -> Handle {
         unsafe { h(obs_view_mix_info(index)) }

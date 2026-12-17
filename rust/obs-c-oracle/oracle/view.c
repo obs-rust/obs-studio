@@ -361,6 +361,14 @@ void obs_view_mix_clear_view(size_t i)
 	mixes[i].view = NULL;
 }
 
+/* Detaching the view's outputs needs libobs's output list; the double only
+ * traces the step. */
+void obs_view_detach_outputs(struct obs_view *view)
+{
+	(void)view;
+	trace("detach_outputs", NULL, 0);
+}
+
 struct obs_video_info *obs_view_mix_info(size_t i)
 {
 	return mixes[i].ovi;

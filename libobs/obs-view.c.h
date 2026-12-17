@@ -110,6 +110,41 @@ void obs_view_mix_clear_view(size_t i)
 	obs->video.mixes.array[i]->view = NULL;
 }
 
+/* obs_view_remove()'s first step (#6487, #7015): detach every output that
+ * holds one of the view's video_t, on the caller's thread, while the mixes
+ * are still listed and alive. The graphics thread frees a view-less mix
+ * later; clearing output->video there raced the caller's reads of it. The
+ * two mutexes are taken one after the other, never nested. */
+void obs_view_detach_outputs(struct obs_view *view)
+{
+	DARRAY(video_t *) videos;
+	da_init(videos);
+
+	pthread_mutex_lock(&obs->video.mixes_mutex);
+	for (size_t i = 0; i < obs->video.mixes.num; i++) {
+		struct obs_core_video_mix *mix = obs->video.mixes.array[i];
+		if (mix->view == view && mix->video)
+			da_push_back(videos, &mix->video);
+	}
+	pthread_mutex_unlock(&obs->video.mixes_mutex);
+
+	if (videos.num > 0) {
+		pthread_mutex_lock(&obs->data.outputs_mutex);
+		for (struct obs_output *output = obs->data.first_output; output;
+		     output = (struct obs_output *)output->context.next) {
+			for (size_t i = 0; i < videos.num; i++) {
+				if (output->video == videos.array[i]) {
+					output->video = NULL;
+					break;
+				}
+			}
+		}
+		pthread_mutex_unlock(&obs->data.outputs_mutex);
+	}
+
+	da_free(videos);
+}
+
 struct obs_video_info *obs_view_mix_info(size_t i)
 {
 	return &obs->video.mixes.array[i]->ovi;

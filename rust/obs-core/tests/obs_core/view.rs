@@ -168,6 +168,10 @@ impl Host for Fake {
         self.mixes.borrow_mut()[index].0 = 0;
         self.push(format!("mix_clear {index}"));
     }
+    fn detach_outputs(&self, view: Handle) {
+        assert!(!self.mixes_locked.get());
+        self.push(format!("detach_outputs {view:#x}"));
+    }
     fn mix_info(&self, index: usize) -> Handle {
         self.mixes.borrow()[index].1
     }
@@ -485,7 +489,13 @@ fn view_remove_and_enum() {
     remove(&h, a);
     assert_eq!(
         h.take(),
-        ["mixes_lock", "mix_clear 0", "mix_clear 2", "mixes_unlock"]
+        [
+            format!("detach_outputs {a:#x}"),
+            "mixes_lock".into(),
+            "mix_clear 0".into(),
+            "mix_clear 2".into(),
+            "mixes_unlock".into(),
+        ]
     );
     let mut seen = Vec::new();
     enum_video_info(&h, a, |ovi| {
