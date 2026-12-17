@@ -5,6 +5,7 @@
 
 #include <util/deque.h>
 #include <opts-parser.h>
+#include <obs-gpu-offload-encoder.h>
 
 #ifdef _WIN32
 #define INITGUID
