@@ -17,14 +17,14 @@ include_guard(GLOBAL)
 
 # Keep in step with `version:` of zackees/setup-soldr in .github/workflows/
 # (ci/test_soldr_pin.py checks it).
-set(OBS_SOLDR_VERSION 0.9.68+patch.f4e073915414)
-# From soldr-v0.9.68-patch.f4e073915414-SHA256SUMS.txt on the release.
-set(_obs_soldr_sha256_x86_64-unknown-linux-gnu 07b4a2994c05d48da31209389d26e1ca5acf395450c2bf9ddce2e5ef36e8fd21)
-set(_obs_soldr_sha256_aarch64-unknown-linux-gnu 551bfbeac18b18522c05016875168fdda20c2128f8bdb810d8123afda4ff406c)
-set(_obs_soldr_sha256_x86_64-apple-darwin 6c3af20327e55b8b1ecfac056d00f822de217115fa3fc169a4a33d015d837f92)
-set(_obs_soldr_sha256_aarch64-apple-darwin bab626118a64b2ee0233382f986968524eda732efdc4deef362661c98cdec6e9)
-set(_obs_soldr_sha256_x86_64-pc-windows-msvc 5390dbb2a0726abfa69885eef04eb7ba3b7f7dd8981eaac2af49bb4e9a7c9d3e)
-set(_obs_soldr_sha256_aarch64-pc-windows-msvc 7d4da1c1fdeab5e36df3e09b8b62d1c56ede069eb14b53b31d8ce31bea54d8e8)
+set(OBS_SOLDR_VERSION 0.9.68+patch.afb40697c387)
+# From soldr-v0.9.68-patch.afb40697c387-SHA256SUMS.txt on the release.
+set(_obs_soldr_sha256_x86_64-unknown-linux-gnu f41603c863e8d7aaed2f7b52bb98db0ccd1088b68034d9c55ed24a43d41cf667)
+set(_obs_soldr_sha256_aarch64-unknown-linux-gnu 17cb08fc3a35ee5b09e4031a6474520d6460b013c5c2d26394455f461ea6560b)
+set(_obs_soldr_sha256_x86_64-apple-darwin 2ef5f5b452c604bf32f9a8e8261449becf10d74230a97e7bb6f3b045b114914f)
+set(_obs_soldr_sha256_aarch64-apple-darwin d9e8b3e7cab20d02fe604f2adda1e114f3b86459783d688c46a49ebcdb121810)
+set(_obs_soldr_sha256_x86_64-pc-windows-msvc d6cd60ded9941a7b3527f4d97aa014fa44599a33e5c3592f967ae642f9e71dbd)
+set(_obs_soldr_sha256_aarch64-pc-windows-msvc 64fdaefbd774fcfcc30cd47216d73ab5de0868cde2041bf8fcc6df4a4a20dfd9)
 
 # Cross aliases: Rust/LLVM triple, CMake system name and processor.
 set(_obs_cross_win-x64 x86_64-pc-windows-msvc Windows AMD64)

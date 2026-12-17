@@ -55,7 +55,7 @@ VIA_PREFIXES = {
 # table (and ci.toml) moves the layers from "kept" to "deleted on the next
 # merge-queue run": #3061 pinned this commit on 2026-10-30 and v2 keys stopped
 # being written, while `deps` still resolved to cook-base-v2- (#3166).
-SETUP_SOLDR_PIN = "8b802fd904bd0881985af22e9d19239249f3145e"  # forge-ci/setup-soldr#789: authenticated release asset download (#4209); patched soldr 0.9.68+patch.f4e073915414; preserves cook-base-v4
+SETUP_SOLDR_PIN = "8b30a502e928b909ac9e6d0f0808687c5f3e40e7"  # forge-ci/setup-soldr#790: patched soldr 0.9.68+patch.afb40697c387 (#4986 reflink dir, #5107 broker skew fix); preserves cook-base-v4
 SETUP_SOLDR_COOK_PREFIX = "cook-base-v4-"  # src/lib/cook-cache.ts: COOK_BASE_KEY_PREFIX = "cook-base-v4"
 
 
