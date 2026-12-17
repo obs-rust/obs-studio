@@ -6,6 +6,7 @@ pub mod encoder_module;
 pub mod ffi;
 pub mod full_stop;
 pub mod get_name;
+pub mod gpu_rescale_setup;
 pub mod initialize;
 pub mod last_error;
 pub mod media_getters;

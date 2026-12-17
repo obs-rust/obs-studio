@@ -1,9 +1,11 @@
 #include "libobs/build/libobs.pch.h"
 
 /* maybe_set_up_gpu_rescale() and its helper, moved verbatim out of
- * obs-encoder.c.h before their Rust port (#7077). Its one caller is the
- * obs_encoder_initialize_entry_gpu_rescale() step of the Rust
- * obs_encoder_initialize() (obs-encoder-initialize-fields.c.h). */
+ * obs-encoder.c.h, kept for the C reference (group
+ * libobs.ported-encoder-gpu-rescale-setup), where
+ * obs_encoder_set_up_gpu_rescale() in obs-encoder-gpu-rescale-setup-entry.c.h
+ * calls it. The hybrid runs the Rust port (obs-encoder::gpu_rescale_setup,
+ * #7077) over obs-encoder-gpu-rescale-setup-fields.c.h. */
 
 /**
  * GPU based rescaling is currently implemented via core video mixes,

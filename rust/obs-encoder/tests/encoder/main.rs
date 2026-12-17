@@ -4,6 +4,8 @@ mod full_stop;
 mod full_stop_parity;
 mod get_name;
 mod get_name_parity;
+mod gpu_rescale_setup;
+mod gpu_rescale_setup_parity;
 mod initialize;
 mod initialize_parity;
 mod last_error;

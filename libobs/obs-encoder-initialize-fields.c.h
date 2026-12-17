@@ -9,7 +9,7 @@
  * C reference keeps the original's. Hidden in libobs: not EXPORT. The
  * helpers it calls are defined later in the core-output unity group. */
 static inline bool gpu_encode_available(const struct obs_encoder *encoder);
-static void maybe_set_up_gpu_rescale(struct obs_encoder *encoder);
+void obs_encoder_set_up_gpu_rescale(obs_encoder_t *encoder);
 
 void obs_encoder_initialize_entry_lock_init(obs_encoder_t *encoder);
 bool obs_encoder_initialize_entry_has_media(const obs_encoder_t *encoder);
@@ -65,7 +65,7 @@ void obs_encoder_initialize_entry_shutdown(obs_encoder_t *encoder)
 
 void obs_encoder_initialize_entry_gpu_rescale(obs_encoder_t *encoder)
 {
-	maybe_set_up_gpu_rescale(encoder);
+	obs_encoder_set_up_gpu_rescale(encoder);
 }
 
 bool obs_encoder_initialize_entry_has_create(const obs_encoder_t *encoder)

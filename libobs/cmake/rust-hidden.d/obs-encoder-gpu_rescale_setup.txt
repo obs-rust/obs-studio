@@ -1,0 +1,5 @@
+# obs_encoder_set_up_gpu_rescale(): maybe_set_up_gpu_rescale() of
+# obs-encoder-gpu-rescale-setup.c.h, which obs_encoder_initialize()'s GPU
+# rescale step calls inside libobs (#7077). Not in any public header, so the
+# shim stays hidden.
+obs_encoder_set_up_gpu_rescale
