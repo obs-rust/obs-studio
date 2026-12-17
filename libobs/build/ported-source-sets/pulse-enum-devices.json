@@ -1,0 +1,8 @@
+{
+  "LIBOBS_PULSE_PORTED_SOURCES": [
+    "build/libobs.ported-pulse-enum-devices+.h.c"
+  ],
+  "headers": [
+    "audio-monitoring/pulse/pulseaudio-enum-devices-adapter.h"
+  ]
+}

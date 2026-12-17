@@ -4,12 +4,9 @@
 
 #pragma once
 
-/* audio-monitoring/pulse/pulseaudio-enum-devices.c */
-#include <obs-internal.h>
-#include "audio-monitoring/pulse/pulseaudio-wrapper.h"
-
 /* audio-monitoring/pulse/pulseaudio-output.c */
 #include "obs-internal.h"
+#include "audio-monitoring/pulse/pulseaudio-wrapper.h"
 #include "util/util_uint64.h"
 #include "audio-monitoring/pulse/pulseaudio-monitor-format.h"
 #include "audio-monitoring/pulse/pulseaudio-monitor-steps.h"

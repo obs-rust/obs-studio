@@ -1,14 +1,21 @@
-#include "build/libobs-pulse.pch.h"
+#include "build/libobs-ported-pulse-enum-devices.pch.h"
 
-static void pulseaudio_output_info(pa_context *c, const pa_sink_info *i, int eol, void *userdata)
+/* The PulseAudio audio monitor's device enumeration (#7058): the sink list
+ * the settings UI shows. The libpulse callback (`pa_sink_info_cb_t`) and the
+ * call to the caller's callback are steps of
+ * pulseaudio-enum-devices-adapter.c.h, so the core in
+ * rust/obs-audio-monitoring/src/pulse_enum_devices.rs replaces this file
+ * statement for statement. The callback state (struct enum_cb) stays in the
+ * C; the Rust half keeps its own. */
+
+static void pulseaudio_output_info(void *userdata, int eol, const char *description, const char *name)
 {
-	UNUSED_PARAMETER(c);
 	if (eol != 0)
 		goto skip;
 
 	struct enum_cb *ecb = (struct enum_cb *)userdata;
 	if (ecb->cont)
-		ecb->cont = ecb->cb(ecb->data, i->description, i->name);
+		ecb->cont = pulse_enum_call_callback(ecb->cb, ecb->data, description, name);
 
 skip:
 	pulseaudio_signal(0);
@@ -22,8 +29,7 @@ void obs_enum_audio_monitoring_devices(obs_enum_audio_device_cb cb, void *data)
 	ecb->cont = 1;
 
 	pulseaudio_init();
-	pa_sink_info_cb_t pa_cb = pulseaudio_output_info;
-	pulseaudio_get_sink_info_list(pa_cb, (void *)ecb);
+	pulse_enum_get_sink_info_list(pulseaudio_output_info, ecb);
 	pulseaudio_unref();
 
 	bfree(ecb);
