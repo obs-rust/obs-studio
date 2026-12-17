@@ -716,7 +716,6 @@ class OsLaneTest(unittest.TestCase):
             "libobs/build/libobs.obfuscate-windows+.h.c": {"windows"},
             "libobs/build/libobs-obfuscate.pch.h": {"windows"},
             "libobs/build/libobs.graphics-ffmpeg-host-windows+.h.c": {"windows"},
-            "libobs/build/libobs.macos+.h.c": {"macos"},
             "libobs/build/libobs.graphics-ffmpeg-host-posix+.h.c": {"linux", "macos"},
             "libobs/build/libobs.nix+.h.c": {"linux"},
         }

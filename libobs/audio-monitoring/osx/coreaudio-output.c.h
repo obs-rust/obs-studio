@@ -1,386 +1,275 @@
-#include "build/libobs-macos.pch.h"
+#include "build/libobs-ported-coreaudio-output.pch.h"
 
-enum {
-	COREAUDIO_HAL_RING_CAPACITY_FRAMES = 32768,
-	COREAUDIO_HAL_SCRATCH_FRAMES = 512,
-};
+/* The CoreAudio audio monitor (#7071): the HAL IOProc path and the legacy
+ * AudioQueue path in one file, statement for statement the unit that
+ * rust/obs-audio-monitoring/src/coreaudio_output.rs replaces. The reference
+ * build compiles this file; the hybrid keeps only the adapter,
+ * coreaudio-output-adapter.c.h, and the Rust shims supply the entry points
+ * this file calls.
+ *
+ * struct audio_monitor, the ring constants and the callbacks' declarations
+ * are in coreaudio-output-monitor.h; every field access and every CoreAudio
+ * or libobs call is a step of coreaudio-output-adapter.h, so the reference
+ * reads one adapter call per statement. The one step kept opaque is the
+ * real-time HAL IOProc body, an adapter function the create step passes to
+ * AudioDeviceCreateIOProcID(); see coreaudio-output-adapter.c.h. */
 
-struct audio_monitor {
-	obs_source_t *source;
-
-	/* Low-latency CoreAudio HAL IOProc path (#6353, #6434) */
-	bool use_hal;
-	AudioDeviceID hal_device_id;
-	AudioDeviceIOProcID hal_io_proc_id;
-	struct obs_monitoring_mix_ring_handle *hal_rings[MAX_AUDIO_CHANNELS];
-	uint32_t hal_device_channels;
-
-	/* Legacy AudioQueue fallback path */
-	AudioQueueRef queue;
-	AudioQueueBufferRef buffers[3];
-
-	pthread_mutex_t mutex;
-	struct deque empty_buffers;
-	struct deque new_data;
-	audio_resampler_t *resampler;
-	size_t buffer_size;
-	size_t wait_size;
-	uint32_t channels;
-
-	volatile bool active;
-	bool paused;
-	bool ignore;
-};
-
-static bool resolve_hal_output_device(const char *uid, AudioDeviceID *out_id)
+static bool resolve_hal_output_device(const char *uid, uint32_t *out_id)
 {
 	if (!uid || !*uid || !out_id)
 		return false;
 
-	*out_id = kAudioObjectUnknown;
-	if (strcmp(uid, "default") == 0) {
-		AudioObjectPropertyAddress addr = {kAudioHardwarePropertyDefaultOutputDevice,
-						   kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain};
-		UInt32 size = sizeof(*out_id);
-		OSStatus stat = AudioObjectGetPropertyData(kAudioObjectSystemObject, &addr, 0, NULL, &size, out_id);
-		return stat == noErr && *out_id != kAudioObjectUnknown;
+	*out_id = coreaudio_out_unknown_device();
+	if (coreaudio_out_device_id_is_default(uid)) {
+		int32_t stat = 0;
+		uint32_t device = coreaudio_out_default_output_device(&stat);
+
+		*out_id = device;
+		return stat == noErr && !coreaudio_out_device_is_unknown(*out_id);
 	}
 
-	CFStringRef cf_uid =
-		CFStringCreateWithBytes(NULL, (const UInt8 *)uid, (CFIndex)strlen(uid), kCFStringEncodingUTF8, false);
-	if (!cf_uid)
+	CFStringRef cf_uid = coreaudio_out_cfstring_from_uid(uid);
+	if (coreaudio_out_cfstring_is_null(cf_uid))
 		return false;
 
-	AudioObjectPropertyAddress addr = {kAudioHardwarePropertyTranslateUIDToDevice, kAudioObjectPropertyScopeGlobal,
-					   kAudioObjectPropertyElementMain};
-	UInt32 size = sizeof(*out_id);
-	OSStatus stat =
-		AudioObjectGetPropertyData(kAudioObjectSystemObject, &addr, sizeof(cf_uid), &cf_uid, &size, out_id);
-	CFRelease(cf_uid);
-	return stat == noErr && *out_id != kAudioObjectUnknown;
+	uint32_t device = coreaudio_out_unknown_device();
+	int32_t stat = coreaudio_out_translate_uid_to_device(cf_uid, &device);
+	*out_id = device;
+	coreaudio_out_cf_release(cf_uid);
+	return stat == noErr && !coreaudio_out_device_is_unknown(*out_id);
 }
 
-/* CoreAudio RT HAL IOProc (#6353): zero locks, zero allocs, zero deque copies,
- * zero blog(). Pulls directly from lock-free per-channel SPSC rings. */
-static OSStatus coreaudio_hal_io_proc(AudioObjectID inDevice, const AudioTimeStamp *inNow,
-				      const AudioBufferList *inInputData, const AudioTimeStamp *inInputTime,
-				      AudioBufferList *outOutputData, const AudioTimeStamp *inOutputTime,
-				      void *inClientData)
+static bool audio_monitor_init_hal(struct audio_monitor *monitor, struct coreaudio_out_output_info info,
+				   const char *uid)
 {
-	UNUSED_PARAMETER(inDevice);
-	UNUSED_PARAMETER(inNow);
-	UNUSED_PARAMETER(inInputData);
-	UNUSED_PARAMETER(inInputTime);
-	UNUSED_PARAMETER(inOutputTime);
-
-	struct audio_monitor *monitor = inClientData;
-	if (!monitor || !outOutputData || outOutputData->mNumberBuffers == 0)
-		return noErr;
-
-	const bool active = os_atomic_load_bool(&monitor->active);
-	const uint32_t mon_ch = monitor->channels > MAX_AUDIO_CHANNELS ? MAX_AUDIO_CHANNELS : monitor->channels;
-
-	if (outOutputData->mNumberBuffers == 1 && outOutputData->mBuffers[0].mNumberChannels > 1) {
-		AudioBuffer *buf = &outOutputData->mBuffers[0];
-		const uint32_t dev_ch = buf->mNumberChannels;
-		const uint32_t frames = buf->mDataByteSize / (uint32_t)(sizeof(float) * dev_ch);
-		float *dst = (float *)buf->mData;
-		if (!dst || frames == 0)
-			return noErr;
-
-		if (!active) {
-			memset(dst, 0, buf->mDataByteSize);
-			return noErr;
-		}
-
-		const uint32_t copy_ch = mon_ch < dev_ch ? mon_ch : dev_ch;
-		float scratch[COREAUDIO_HAL_SCRATCH_FRAMES];
-		uint32_t frame_off = 0;
-		while (frame_off < frames) {
-			const uint32_t step = (frames - frame_off) > COREAUDIO_HAL_SCRATCH_FRAMES
-						      ? COREAUDIO_HAL_SCRATCH_FRAMES
-						      : (frames - frame_off);
-			for (uint32_t c = 0; c < copy_ch; ++c) {
-				obs_monitoring_mix_ring_read(monitor->hal_rings[c], scratch, step);
-				for (uint32_t f = 0; f < step; ++f) {
-					dst[(size_t)(frame_off + f) * dev_ch + c] = scratch[f];
-				}
-			}
-			for (uint32_t c = copy_ch; c < dev_ch; ++c) {
-				for (uint32_t f = 0; f < step; ++f) {
-					dst[(size_t)(frame_off + f) * dev_ch + c] = 0.0f;
-				}
-			}
-			frame_off += step;
-		}
-		return noErr;
-	}
-
-	/* Planar / multi-buffer HAL layout */
-	for (UInt32 b = 0; b < outOutputData->mNumberBuffers; ++b) {
-		AudioBuffer *buf = &outOutputData->mBuffers[b];
-		float *dst = (float *)buf->mData;
-		if (!dst || buf->mDataByteSize == 0)
-			continue;
-		const uint32_t frames = buf->mDataByteSize / (uint32_t)sizeof(float);
-		if (!active || b >= mon_ch || buf->mNumberChannels != 1) {
-			memset(dst, 0, buf->mDataByteSize);
-			continue;
-		}
-		obs_monitoring_mix_ring_read(monitor->hal_rings[b], dst, frames);
-	}
-	return noErr;
-}
-
-static bool audio_monitor_init_hal(struct audio_monitor *monitor, const struct audio_output_info *info, const char *uid)
-{
-	AudioDeviceID dev_id = kAudioObjectUnknown;
+	uint32_t dev_id = coreaudio_out_unknown_device();
 	if (!resolve_hal_output_device(uid, &dev_id))
 		return false;
 
-	AudioStreamBasicDescription hal_desc;
-	memset(&hal_desc, 0, sizeof(hal_desc));
-	UInt32 size = sizeof(hal_desc);
-	AudioObjectPropertyAddress fmt_addr = {kAudioDevicePropertyStreamFormat, kAudioDevicePropertyScopeOutput,
-					       kAudioObjectPropertyElementMain};
-	if (AudioObjectGetPropertyData(dev_id, &fmt_addr, 0, NULL, &size, &hal_desc) != noErr)
+	int32_t stat = 0;
+	struct coreaudio_out_stream_format hal_desc = coreaudio_out_stream_format(dev_id, &stat);
+	if (stat != noErr)
 		return false;
 
-	if (hal_desc.mFormatID != kAudioFormatLinearPCM || !(hal_desc.mFormatFlags & kAudioFormatFlagIsFloat) ||
-	    hal_desc.mBitsPerChannel != 32 || hal_desc.mSampleRate <= 0.0) {
+	if (hal_desc.format_id != kAudioFormatLinearPCM || !(hal_desc.format_flags & kAudioFormatFlagIsFloat) ||
+	    hal_desc.bits_per_channel != 32 || hal_desc.sample_rate <= 0.0) {
 		return false;
 	}
 
-	const uint32_t ch = monitor->channels > MAX_AUDIO_CHANNELS ? MAX_AUDIO_CHANNELS : monitor->channels;
+	const uint32_t channels = coreaudio_out_channels(monitor);
+	const uint32_t ch = channels > MAX_AUDIO_CHANNELS ? MAX_AUDIO_CHANNELS : channels;
 	for (uint32_t i = 0; i < ch; ++i) {
-		monitor->hal_rings[i] = obs_monitoring_mix_ring_create(COREAUDIO_HAL_RING_CAPACITY_FRAMES);
-		if (!monitor->hal_rings[i])
+		if (!coreaudio_out_create_ring(monitor, i))
 			goto fail;
 	}
 
-	struct resample_info from = {.samples_per_sec = info->samples_per_sec,
-				     .speakers = info->speakers,
-				     .format = AUDIO_FORMAT_FLOAT_PLANAR};
-	struct resample_info to = {.samples_per_sec = (uint32_t)hal_desc.mSampleRate,
-				   .speakers = info->speakers,
-				   .format = AUDIO_FORMAT_FLOAT_PLANAR};
+	struct coreaudio_out_resample_format from = {.sample_rate = info.sample_rate,
+						     .speakers = info.speakers,
+						     .planar = true};
+	struct coreaudio_out_resample_format to = {.sample_rate = (uint32_t)hal_desc.sample_rate,
+						   .speakers = info.speakers,
+						   .planar = true};
 
-	monitor->resampler = audio_resampler_create(&to, &from);
-	if (!monitor->resampler)
+	coreaudio_out_create_resampler(monitor, to, from);
+	if (!coreaudio_out_has_resampler(monitor))
 		goto fail;
 
-	monitor->hal_device_id = dev_id;
-	monitor->hal_device_channels = hal_desc.mChannelsPerFrame;
-	os_atomic_set_bool(&monitor->active, true);
+	coreaudio_out_set_hal_device(monitor, dev_id, hal_desc.channels);
+	coreaudio_out_set_active(monitor, true);
 
-	OSStatus stat = AudioDeviceCreateIOProcID(dev_id, coreaudio_hal_io_proc, monitor, &monitor->hal_io_proc_id);
+	stat = coreaudio_out_create_io_proc(monitor, dev_id);
 	if (stat != noErr)
 		goto fail;
 
-	stat = AudioDeviceStart(dev_id, monitor->hal_io_proc_id);
+	stat = coreaudio_out_start_device(monitor);
 	if (stat != noErr) {
-		AudioDeviceDestroyIOProcID(dev_id, monitor->hal_io_proc_id);
-		monitor->hal_io_proc_id = NULL;
+		coreaudio_out_destroy_io_proc(monitor);
 		goto fail;
 	}
 
-	monitor->use_hal = true;
-	blog(LOG_INFO, "coreaudio: initialized zero-copy HAL monitoring (%u ch @ %.0f Hz)", ch, hal_desc.mSampleRate);
+	coreaudio_out_set_hal(monitor, true);
+	coreaudio_out_log_hal_initialized(monitor, ch, hal_desc.sample_rate);
 	return true;
 
 fail:
-	os_atomic_set_bool(&monitor->active, false);
-	if (monitor->resampler) {
-		audio_resampler_destroy(monitor->resampler);
-		monitor->resampler = NULL;
-	}
+	coreaudio_out_set_active(monitor, false);
+	if (coreaudio_out_has_resampler(monitor))
+		coreaudio_out_destroy_resampler(monitor);
 	for (uint32_t i = 0; i < MAX_AUDIO_CHANNELS; ++i) {
-		obs_monitoring_mix_ring_destroy(monitor->hal_rings[i]);
-		monitor->hal_rings[i] = NULL;
+		coreaudio_out_destroy_ring(monitor, i);
 	}
-	monitor->hal_device_id = kAudioObjectUnknown;
-	monitor->hal_io_proc_id = NULL;
+	coreaudio_out_clear_hal_device(monitor);
 	return false;
 }
 
 static inline bool fill_buffer(struct audio_monitor *monitor)
 {
-	AudioQueueBufferRef buf;
-	OSStatus stat;
-
-	if (!coreaudio_monitor_can_fill(monitor->new_data.size, monitor->buffer_size)) {
+	if (!coreaudio_monitor_can_fill(coreaudio_out_new_data_size(monitor), coreaudio_out_buffer_size(monitor))) {
 		return false;
 	}
 
-	deque_pop_front(&monitor->empty_buffers, &buf, sizeof(buf));
-	deque_pop_front(&monitor->new_data, buf->mAudioData, monitor->buffer_size);
+	AudioQueueBufferRef buf = coreaudio_out_pop_empty_buffer(monitor);
+	coreaudio_out_fill_buffer_data(monitor, buf);
 
-	buf->mAudioDataByteSize = (UInt32)monitor->buffer_size;
-
-	stat = AudioQueueEnqueueBuffer(monitor->queue, buf, 0, NULL);
-	if (!success(stat, "AudioQueueEnqueueBuffer")) {
-		blog(LOG_WARNING, "%s: %s", __FUNCTION__, "Failed to enqueue buffer");
-		AudioQueueStop(monitor->queue, false);
+	int32_t stat = coreaudio_out_enqueue_buffer(monitor, buf);
+	if (stat != noErr) {
+		coreaudio_out_log_enqueue_buffer_failed(monitor, stat);
+		coreaudio_out_log_failed_to_enqueue_buffer(monitor);
+		coreaudio_out_stop_queue(monitor, false);
 
 		if (coreaudio_monitor_recover_failed_enqueue()) {
-			deque_push_back(&monitor->empty_buffers, &buf, sizeof(buf));
-			monitor->paused = true;
-			monitor->wait_size = coreaudio_monitor_wait_size(monitor->buffer_size);
+			coreaudio_out_push_buffer(monitor, buf);
+			coreaudio_out_set_paused(monitor, true);
+			size_t buffer_size = coreaudio_out_buffer_size(monitor);
+			coreaudio_out_set_wait_size(monitor, coreaudio_monitor_wait_size(buffer_size));
 		}
 	}
 	return true;
 }
 
-static void on_audio_pause(void *data, calldata_t *calldata)
+void on_audio_pause(void *data, calldata_t *calldata)
 {
 	UNUSED_PARAMETER(calldata);
 	struct audio_monitor *monitor = data;
-	if (monitor->use_hal) {
-		const uint32_t ch = monitor->channels > MAX_AUDIO_CHANNELS ? MAX_AUDIO_CHANNELS : monitor->channels;
+	if (coreaudio_out_use_hal(monitor)) {
+		const uint32_t channels = coreaudio_out_channels(monitor);
+		const uint32_t ch = channels > MAX_AUDIO_CHANNELS ? MAX_AUDIO_CHANNELS : channels;
 		for (uint32_t i = 0; i < ch; ++i) {
-			obs_monitoring_mix_ring_clear(monitor->hal_rings[i]);
+			coreaudio_out_clear_ring(monitor, i);
 		}
 		return;
 	}
-	pthread_mutex_lock(&monitor->mutex);
-	deque_free(&monitor->new_data);
-	pthread_mutex_unlock(&monitor->mutex);
+	coreaudio_out_lock(monitor);
+	coreaudio_out_free_new_data(monitor);
+	coreaudio_out_unlock(monitor);
 }
 
-static void on_audio_playback(void *param, obs_source_t *source, const struct audio_data *audio_data,
-			      bool muted __unused)
+void on_audio_playback(void *param, obs_source_t *source, const struct audio_data *audio_data, bool muted)
 {
+	UNUSED_PARAMETER(muted);
 	struct audio_monitor *monitor = param;
-	float vol = source->user_volume;
-	uint32_t bytes;
+	float vol = coreaudio_out_user_volume(source);
 
-	if (!os_atomic_load_bool(&monitor->active)) {
+	if (!coreaudio_out_active(monitor)) {
 		return;
 	}
 
-	if (os_atomic_load_long(&source->activate_refs) == 0) {
+	if (coreaudio_out_activate_refs(source) == 0) {
 		return;
 	}
 
-	uint8_t *resample_data[MAX_AV_PLANES];
-	uint32_t resample_frames;
-	uint64_t ts_offset;
-	bool ok;
-
-	ok = audio_resampler_resample(monitor->resampler, resample_data, &resample_frames, &ts_offset,
-				      (const uint8_t *const *)audio_data->data, (uint32_t)audio_data->frames);
-	if (!ok || resample_frames == 0) {
+	struct coreaudio_out_call *call = coreaudio_out_call_create(monitor);
+	if (!call) {
 		return;
 	}
 
-	if (monitor->use_hal) {
-		const uint32_t ch = monitor->channels > MAX_AUDIO_CHANNELS ? MAX_AUDIO_CHANNELS : monitor->channels;
+	bool ok = coreaudio_out_resample(call, (uint8_t *const *)audio_data->data, (uint32_t)audio_data->frames);
+	if (!ok || coreaudio_out_resample_frames(call) == 0) {
+		coreaudio_out_call_destroy(call);
+		return;
+	}
+
+	if (coreaudio_out_use_hal(monitor)) {
+		const uint32_t channels = coreaudio_out_channels(monitor);
+		const uint32_t ch = channels > MAX_AUDIO_CHANNELS ? MAX_AUDIO_CHANNELS : channels;
 		const bool apply_vol = coreaudio_monitor_needs_volume(vol);
 		for (uint32_t c = 0; c < ch; ++c) {
-			float *plane = (float *)resample_data[c];
-			if (!plane)
+			if (!coreaudio_out_has_plane(call, c))
 				continue;
 			if (apply_vol) {
-				for (uint32_t f = 0; f < resample_frames; ++f) {
-					plane[f] *= vol;
-				}
+				coreaudio_out_scale_plane(call, c, vol);
 			}
-			obs_monitoring_mix_ring_write(monitor->hal_rings[c], plane, resample_frames);
+			coreaudio_out_ring_write(monitor, c, call);
 		}
+		coreaudio_out_call_destroy(call);
 		return;
 	}
 
-	bytes = sizeof(float) * monitor->channels * resample_frames;
+	size_t bytes =
+		sizeof(float) * (size_t)coreaudio_out_channels(monitor) * (size_t)coreaudio_out_resample_frames(call);
 
 	/* apply volume */
 	if (coreaudio_monitor_needs_volume(vol)) {
-		register float *cur = (float *)resample_data[0];
-		register float *end = cur + resample_frames * monitor->channels;
-
-		while (cur < end)
-			*(cur++) *= vol;
+		coreaudio_out_apply_volume(call, vol);
 	}
 
-	pthread_mutex_lock(&monitor->mutex);
-	deque_push_back(&monitor->new_data, resample_data[0], bytes);
+	coreaudio_out_lock(monitor);
+	coreaudio_out_push_new_data(monitor, call, bytes);
 
-	if (coreaudio_monitor_wait_over(monitor->new_data.size, monitor->wait_size)) {
-		monitor->wait_size = 0;
+	if (coreaudio_monitor_wait_over(coreaudio_out_new_data_size(monitor), coreaudio_out_wait_size(monitor))) {
+		coreaudio_out_set_wait_size(monitor, 0);
 
-		while (monitor->empty_buffers.size > 0) {
+		while (coreaudio_out_empty_buffers_size(monitor) > 0) {
 			if (!fill_buffer(monitor)) {
 				break;
 			}
 		}
 
-		if (monitor->paused) {
-			AudioQueueStart(monitor->queue, NULL);
-			monitor->paused = false;
+		if (coreaudio_out_paused(monitor)) {
+			coreaudio_out_start_queue_unchecked(monitor);
+			coreaudio_out_set_paused(monitor, false);
 		}
 	}
 
-	pthread_mutex_unlock(&monitor->mutex);
+	coreaudio_out_unlock(monitor);
+	coreaudio_out_call_destroy(call);
 }
 
-static void coreaudio_buffer_audio(void *data, AudioQueueRef aq, AudioQueueBufferRef buf)
+void coreaudio_buffer_audio(void *data, AudioQueueRef aq, AudioQueueBufferRef buf)
 {
+	UNUSED_PARAMETER(aq);
 	struct audio_monitor *monitor = data;
 
-	pthread_mutex_lock(&monitor->mutex);
-	deque_push_back(&monitor->empty_buffers, &buf, sizeof(buf));
-	while (monitor->empty_buffers.size > 0) {
+	coreaudio_out_lock(monitor);
+	coreaudio_out_push_empty_buffer(monitor, buf);
+	while (coreaudio_out_empty_buffers_size(monitor) > 0) {
 		if (!fill_buffer(monitor)) {
 			break;
 		}
 	}
-	if (coreaudio_monitor_all_back(monitor->empty_buffers.size, sizeof(buf))) {
-		monitor->paused = true;
-		monitor->wait_size = coreaudio_monitor_wait_size(monitor->buffer_size);
-		AudioQueuePause(monitor->queue);
+	if (coreaudio_monitor_all_back(coreaudio_out_empty_buffers_size(monitor), coreaudio_out_pointer_size())) {
+		coreaudio_out_set_paused(monitor, true);
+		size_t buffer_size = coreaudio_out_buffer_size(monitor);
+		coreaudio_out_set_wait_size(monitor, coreaudio_monitor_wait_size(buffer_size));
+		coreaudio_out_pause_queue(monitor);
 	}
-	pthread_mutex_unlock(&monitor->mutex);
-
-	UNUSED_PARAMETER(aq);
+	coreaudio_out_unlock(monitor);
 }
 
 extern bool devices_match(const char *id1, const char *id2);
 
 static bool audio_monitor_init(struct audio_monitor *monitor, obs_source_t *source)
 {
-	const struct audio_output_info *info = audio_output_get_info(obs->audio.audio);
-	uint32_t channels = get_audio_channels(info->speakers);
-	OSStatus stat;
+	struct coreaudio_out_output_info info = coreaudio_out_output_info();
+	uint32_t channels = get_audio_channels((enum speaker_layout)info.speakers);
+	int32_t stat;
 
-	AudioStreamBasicDescription desc = {.mSampleRate = (Float64)info->samples_per_sec,
-					    .mFormatID = kAudioFormatLinearPCM,
-					    .mFormatFlags = kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked,
-					    .mBytesPerPacket = sizeof(float) * channels,
-					    .mFramesPerPacket = 1,
-					    .mBytesPerFrame = sizeof(float) * channels,
-					    .mChannelsPerFrame = channels,
-					    .mBitsPerChannel = sizeof(float) * 8};
+	struct coreaudio_out_queue_format desc = {.sample_rate = (double)info.sample_rate,
+						  .format_id = kAudioFormatLinearPCM,
+						  .format_flags = kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked,
+						  .bytes_per_packet = (uint32_t)(sizeof(float) * channels),
+						  .frames_per_packet = 1,
+						  .bytes_per_frame = (uint32_t)(sizeof(float) * channels),
+						  .channels_per_frame = channels,
+						  .bits_per_channel = (uint32_t)(sizeof(float) * 8)};
 
-	monitor->source = source;
+	coreaudio_out_set_source(monitor, source);
 
-	monitor->channels = channels;
-	monitor->buffer_size = coreaudio_monitor_buffer_size(channels, info->samples_per_sec);
-	monitor->wait_size = coreaudio_monitor_wait_size(monitor->buffer_size);
+	coreaudio_out_set_channels(monitor, channels);
+	size_t buffer_size = coreaudio_monitor_buffer_size(channels, info.sample_rate);
+	coreaudio_out_set_buffer_size(monitor, buffer_size);
+	coreaudio_out_set_wait_size(monitor, coreaudio_monitor_wait_size(buffer_size));
 
-	pthread_mutex_init_value(&monitor->mutex);
+	coreaudio_out_init_mutex_value(monitor);
 
-	const char *uid = obs->audio.monitoring_device_id;
-	if (!uid || !*uid) {
+	const char *uid = coreaudio_out_device_id();
+	if (!coreaudio_out_has_device_id()) {
 		return false;
 	}
 
-	if (source->info.output_flags & OBS_SOURCE_DO_NOT_SELF_MONITOR) {
-		obs_data_t *s = obs_source_get_settings(source);
-		const char *s_dev_id = obs_data_get_string(s, "device_id");
-		bool match = devices_match(s_dev_id, uid);
-		obs_data_release(s);
-
-		if (match) {
-			monitor->ignore = true;
+	if (coreaudio_out_output_flags(source) & OBS_SOURCE_DO_NOT_SELF_MONITOR) {
+		if (coreaudio_out_self_monitor_matches(source, uid)) {
+			coreaudio_out_set_ignore(monitor);
 			return true;
 		}
 	}
@@ -389,141 +278,134 @@ static bool audio_monitor_init(struct audio_monitor *monitor, obs_source_t *sour
 		return true;
 	}
 
-	stat = AudioQueueNewOutput(&desc, coreaudio_buffer_audio, monitor, NULL, NULL, 0, &monitor->queue);
-	if (!success(stat, "AudioStreamBasicDescription")) {
+	stat = coreaudio_out_create_queue(monitor, desc);
+	if (stat != noErr) {
+		coreaudio_out_log_queue_create_failed(monitor, stat);
 		return false;
 	}
 
-	if (strcmp(uid, "default") != 0) {
-		CFStringRef cf_uid = CFStringCreateWithBytes(NULL, (const UInt8 *)uid, (CFIndex)strlen(uid),
-							     kCFStringEncodingUTF8, false);
+	if (!coreaudio_out_device_id_is_default(uid)) {
+		CFStringRef cf_uid = coreaudio_out_cfstring_from_uid(uid);
 
-		stat = AudioQueueSetProperty(monitor->queue, kAudioQueueProperty_CurrentDevice, &cf_uid,
-					     sizeof(cf_uid));
-		CFRelease(cf_uid);
+		stat = coreaudio_out_set_queue_device(monitor, cf_uid);
+		coreaudio_out_cf_release(cf_uid);
 
-		if (!success(stat, "set current device")) {
+		if (stat != noErr) {
+			coreaudio_out_log_set_current_device_failed(monitor, stat);
 			return false;
 		}
 	}
 
-	stat = AudioQueueSetParameter(monitor->queue, kAudioQueueParam_Volume, 1.0);
-	if (!success(stat, "set volume")) {
+	stat = coreaudio_out_set_queue_volume(monitor);
+	if (stat != noErr) {
+		coreaudio_out_log_set_volume_failed(monitor, stat);
 		return false;
 	}
 
 	for (size_t i = 0; i < 3; i++) {
-		stat = AudioQueueAllocateBuffer(monitor->queue, (UInt32)monitor->buffer_size, &monitor->buffers[i]);
-		if (!success(stat, "allocation of buffer")) {
+		stat = coreaudio_out_allocate_buffer(monitor, (uint32_t)i);
+		if (stat != noErr) {
+			coreaudio_out_log_allocate_buffer_failed(monitor, stat);
 			return false;
 		}
 
-		deque_push_back(&monitor->empty_buffers, &monitor->buffers[i], sizeof(monitor->buffers[i]));
+		coreaudio_out_push_allocated_buffer(monitor, (uint32_t)i);
 	}
 
-	if (pthread_mutex_init(&monitor->mutex, NULL) != 0) {
-		blog(LOG_WARNING, "%s: %s", __FUNCTION__, "Failed to init mutex");
+	if (!coreaudio_out_init_mutex(monitor)) {
+		coreaudio_out_log_init_mutex_failed(monitor);
 		return false;
 	}
 
-	struct resample_info from = {.samples_per_sec = info->samples_per_sec,
-				     .speakers = info->speakers,
-				     .format = AUDIO_FORMAT_FLOAT_PLANAR};
-	struct resample_info to = {.samples_per_sec = info->samples_per_sec,
-				   .speakers = info->speakers,
-				   .format = AUDIO_FORMAT_FLOAT};
+	struct coreaudio_out_resample_format from = {.sample_rate = info.sample_rate,
+						     .speakers = info.speakers,
+						     .planar = true};
+	struct coreaudio_out_resample_format to = {.sample_rate = info.sample_rate,
+						   .speakers = info.speakers,
+						   .planar = false};
 
-	monitor->resampler = audio_resampler_create(&to, &from);
-	if (!monitor->resampler) {
-		blog(LOG_WARNING, "%s: %s", __FUNCTION__, "Failed to create resampler");
+	coreaudio_out_create_resampler(monitor, to, from);
+	if (!coreaudio_out_has_resampler(monitor)) {
+		coreaudio_out_log_create_resampler_failed(monitor);
 		return false;
 	}
 
-	stat = AudioQueueStart(monitor->queue, NULL);
-	if (!success(stat, "start")) {
+	stat = coreaudio_out_start_queue(monitor);
+	if (stat != noErr) {
+		coreaudio_out_log_start_failed(monitor, stat);
 		return false;
 	}
 
-	monitor->active = true;
+	coreaudio_out_set_active(monitor, true);
 	return true;
 }
 
 static void audio_monitor_free(struct audio_monitor *monitor)
 {
-	if (monitor->source) {
-		obs_source_remove_audio_capture_callback(monitor->source, on_audio_playback, monitor);
-		obs_source_remove_audio_pause_callback(monitor->source, on_audio_pause, monitor);
+	if (coreaudio_out_has_source(monitor)) {
+		coreaudio_out_remove_callbacks(monitor);
 	}
-	if (monitor->use_hal) {
-		os_atomic_set_bool(&monitor->active, false);
-		if (monitor->hal_io_proc_id) {
-			AudioDeviceStop(monitor->hal_device_id, monitor->hal_io_proc_id);
-			AudioDeviceDestroyIOProcID(monitor->hal_device_id, monitor->hal_io_proc_id);
-			monitor->hal_io_proc_id = NULL;
+	if (coreaudio_out_use_hal(monitor)) {
+		coreaudio_out_set_active(monitor, false);
+		if (coreaudio_out_has_io_proc(monitor)) {
+			coreaudio_out_stop_device(monitor);
+			coreaudio_out_destroy_io_proc(monitor);
 		}
 		for (uint32_t i = 0; i < MAX_AUDIO_CHANNELS; ++i) {
-			obs_monitoring_mix_ring_destroy(monitor->hal_rings[i]);
-			monitor->hal_rings[i] = NULL;
+			coreaudio_out_destroy_ring(monitor, i);
 		}
-		audio_resampler_destroy(monitor->resampler);
-		monitor->use_hal = false;
+		coreaudio_out_destroy_resampler(monitor);
+		coreaudio_out_set_hal(monitor, false);
 		return;
 	}
-	if (monitor->active) {
-		AudioQueueStop(monitor->queue, true);
+	if (coreaudio_out_active(monitor)) {
+		coreaudio_out_stop_queue(monitor, true);
 	}
 	for (size_t i = 0; i < 3; i++) {
-		if (monitor->buffers[i]) {
-			AudioQueueFreeBuffer(monitor->queue, monitor->buffers[i]);
+		if (coreaudio_out_has_buffer(monitor, (uint32_t)i)) {
+			coreaudio_out_free_buffer(monitor, coreaudio_out_buffer(monitor, (uint32_t)i));
 		}
 	}
-	if (monitor->queue) {
-		AudioQueueDispose(monitor->queue, true);
+	if (coreaudio_out_has_queue(monitor)) {
+		coreaudio_out_dispose_queue(monitor);
 	}
 
-	audio_resampler_destroy(monitor->resampler);
-	deque_free(&monitor->empty_buffers);
-	deque_free(&monitor->new_data);
-	pthread_mutex_destroy(&monitor->mutex);
+	coreaudio_out_destroy_resampler(monitor);
+	coreaudio_out_free_deques(monitor);
+	coreaudio_out_destroy_mutex(monitor);
 }
 
 static void audio_monitor_init_final(struct audio_monitor *monitor)
 {
-	if (monitor->ignore)
+	if (coreaudio_out_ignored(monitor))
 		return;
 
-	obs_source_add_audio_capture_callback(monitor->source, on_audio_playback, monitor);
-	obs_source_add_audio_pause_callback(monitor->source, on_audio_pause, monitor);
+	coreaudio_out_add_callbacks(monitor);
 }
 
 struct audio_monitor *audio_monitor_create(obs_source_t *source)
 {
-	struct audio_monitor *monitor = bzalloc(sizeof(*monitor));
+	struct audio_monitor *monitor = coreaudio_out_new_monitor();
 
 	if (!audio_monitor_init(monitor, source)) {
-		goto fail;
+		audio_monitor_free(monitor);
+		coreaudio_out_release_monitor(monitor);
+		return NULL;
 	}
 
-	pthread_mutex_lock(&obs->audio.monitoring_mutex);
-	da_push_back(obs->audio.monitors, &monitor);
-	pthread_mutex_unlock(&obs->audio.monitoring_mutex);
+	coreaudio_out_register_monitor(monitor);
 
 	audio_monitor_init_final(monitor);
 	return monitor;
-
-fail:
-	audio_monitor_free(monitor);
-	bfree(monitor);
-	return NULL;
 }
 
 void audio_monitor_reset(struct audio_monitor *monitor)
 {
 	bool ok;
 
-	obs_source_t *source = monitor->source;
+	obs_source_t *source = coreaudio_out_source(monitor);
 	audio_monitor_free(monitor);
-	memset(monitor, 0, sizeof(*monitor));
+	coreaudio_out_zero_monitor(monitor);
 
 	ok = audio_monitor_init(monitor, source);
 	if (ok)
@@ -535,10 +417,8 @@ void audio_monitor_destroy(struct audio_monitor *monitor)
 	if (monitor) {
 		audio_monitor_free(monitor);
 
-		pthread_mutex_lock(&obs->audio.monitoring_mutex);
-		da_erase_item(obs->audio.monitors, &monitor);
-		pthread_mutex_unlock(&obs->audio.monitoring_mutex);
+		coreaudio_out_unregister_monitor(monitor);
 
-		bfree(monitor);
+		coreaudio_out_release_monitor(monitor);
 	}
 }
