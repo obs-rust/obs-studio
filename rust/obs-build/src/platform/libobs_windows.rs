@@ -36,13 +36,6 @@ pub fn configure(
     append_sources(sets, "LIBOBS_WINDOWS_OBFUSCATE_SOURCES", root, library)?;
     library.file_name = Some("obs.dll".into());
     library.include_dirs.push(root.join("deps/w32-pthreads"));
-    let version = api_version(root)?;
-    library
-        .source_compile_options
-        .extend([SourceCompileOptions {
-            sources: vec![root.join("libobs/build/libobs.rust-win-crash-handler+.h.c")],
-            options: vec![format!("/DOBS_VERSION=\"{}\"", version.join("."))],
-        }]);
     for name in [
         "kernel32", "user32", "gdi32", "winspool", "shell32", "ole32", "oleaut32", "uuid",
         "comdlg32", "advapi32", "avrt", "dwmapi", "dxgi", "winmm", "rpcrt4",
@@ -108,6 +101,13 @@ pub fn configure_variant(
     if let Some(archive) = rust_archive {
         // The C halves that call a Rust-only entry: hybrid only (#7002).
         append_sources(sets, "LIBOBS_WINDOWS_RUST_SOURCES", root, library)?;
+        // Only the hybrid builds this group; options for a source outside the
+        // target fail the C reference build.
+        let version = api_version(root)?;
+        library.source_compile_options.push(SourceCompileOptions {
+            sources: vec![root.join("libobs/build/libobs.rust-win-crash-handler+.h.c")],
+            options: vec![format!("/DOBS_VERSION=\"{}\"", version.join("."))],
+        });
         let archive = dunce::canonicalize(archive).map_err(|e| e.to_string())?;
         library
             .link_options
@@ -258,4 +258,73 @@ pub(super) fn add_resource(
         .resource_input_files
         .extend([template, bootstrap, root.join("libobs/obs-config.h")]);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The C reference and the hybrid each get compiler options only for
+    /// sources they build: `compile_target` rejects options naming a source
+    /// outside the target, which broke the Windows reference build when the
+    /// hybrid-only crash-handler group's options sat in `configure` (#7010).
+    #[test]
+    fn each_variant_sets_options_only_on_its_own_sources() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let sets = crate::libobs::read_source_sets(&root).unwrap();
+        let archive = tempfile::NamedTempFile::new().unwrap();
+        for rust_archive in [None, Some(archive.path())] {
+            let mut library = SharedLibrary::default();
+            configure_variant(
+                &root,
+                &Options::default(),
+                &sets,
+                &mut library,
+                rust_archive,
+            )
+            .unwrap();
+            let mut other = SharedLibrary::default();
+            append_sources(
+                &sets,
+                if rust_archive.is_some() {
+                    "LIBOBS_WINDOWS_PORTED_SOURCES"
+                } else {
+                    "LIBOBS_WINDOWS_RUST_SOURCES"
+                },
+                &root,
+                &mut other,
+            )
+            .unwrap();
+            for entry in &library.source_compile_options {
+                for source in &entry.sources {
+                    assert!(
+                        !other.sources.contains(source),
+                        "{} names options for the other variant's {}",
+                        if rust_archive.is_some() {
+                            "hybrid"
+                        } else {
+                            "reference"
+                        },
+                        source.display()
+                    );
+                }
+            }
+            let crash_handler = root.join(if rust_archive.is_some() {
+                "libobs/build/libobs.rust-win-crash-handler+.h.c"
+            } else {
+                "libobs/build/libobs.ported-win-crash-handler+.h.c"
+            });
+            assert!(
+                library.source_compile_options.iter().any(|entry| entry
+                    .sources
+                    .contains(&crash_handler)
+                    && entry
+                        .options
+                        .iter()
+                        .any(|o| o.starts_with("/DOBS_VERSION="))),
+                "{} needs OBS_VERSION",
+                crash_handler.display()
+            );
+        }
+    }
 }
