@@ -2,15 +2,15 @@
   "app": {
     "by_dir": {
       "frontend": 88443,
-      "libobs": 131871,
-      "plugins": 162013,
+      "libobs": 132217,
+      "plugins": 162017,
       "shared": 16175
     },
-    "percent": 21.45,
-    "ported_lines": 85488,
-    "total_lines": 398502
+    "percent": 21.54,
+    "ported_lines": 85901,
+    "total_lines": 398852
   },
-  "commit": "edb936e7",
+  "commit": "6610ff00",
   "date": "2026-12-17",
   "excluded": [
     "rust/obs-c-oracle/legacy/ (Tier 3 oracle copy of the original C)",
@@ -29,9 +29,9 @@
     "all": {
       "areas": {
         "core": {
-          "percent": 56.34,
-          "ported_lines": 53912,
-          "total_lines": 95685
+          "percent": 56.57,
+          "ported_lines": 54325,
+          "total_lines": 96031
         },
         "graphics": {
           "percent": 77.65,
@@ -49,19 +49,19 @@
           "total_lines": 16154
         }
       },
-      "files": 1509,
-      "hybrid_lines": 46383,
-      "percent": 64.83,
-      "ported_lines": 85488,
-      "total_lines": 131871
+      "files": 1512,
+      "hybrid_lines": 46316,
+      "percent": 64.97,
+      "ported_lines": 85901,
+      "total_lines": 132217
     },
     "hosts": {
       "linux": {
         "areas": {
           "core": {
-            "percent": 57.51,
-            "ported_lines": 51618,
-            "total_lines": 89756
+            "percent": 57.5,
+            "ported_lines": 51674,
+            "total_lines": 89874
           },
           "graphics": {
             "percent": 78.2,
@@ -79,15 +79,17 @@
             "total_lines": 12699
           }
         },
-        "files": 1467,
-        "hybrid_lines": 42453,
-        "percent": 65.28,
+        "files": 1468,
+        "hybrid_lines": 42515,
+        "percent": 65.26,
         "ported_files": [
           "audio-monitoring/monitoring-mix-engine-reference.c.h",
           "audio-monitoring/monitoring-mix-period.c.h",
           "audio-monitoring/null/null-audio-monitoring-reference.c.h",
+          "audio-monitoring/pulse/pulseaudio-enum-devices.c.h",
           "audio-monitoring/pulse/pulseaudio-monitor-format.c.h",
           "audio-monitoring/pulse/pulseaudio-monitor-steps.c.h",
+          "audio-monitoring/pulse/pulseaudio-monitoring-available.c.h",
           "audio-monitoring/pulse/pulseaudio-stream-flags.c.h",
           "audio-monitoring/pulse/pulseaudio-wrapper.c.h",
           "callback/calldata.c.h",
@@ -1007,15 +1009,15 @@
           "util/threading-posix.c.h",
           "util/utf8.c.h"
         ],
-        "ported_lines": 79824,
-        "total_lines": 122277
+        "ported_lines": 79880,
+        "total_lines": 122395
       },
       "macos": {
         "areas": {
           "core": {
-            "percent": 56.92,
-            "ported_lines": 47598,
-            "total_lines": 83623
+            "percent": 57.06,
+            "ported_lines": 47823,
+            "total_lines": 83810
           },
           "graphics": {
             "percent": 78.2,
@@ -1033,13 +1035,15 @@
             "total_lines": 12642
           }
         },
-        "files": 1444,
-        "hybrid_lines": 40340,
-        "percent": 65.25,
+        "files": 1445,
+        "hybrid_lines": 40302,
+        "percent": 65.34,
         "ported_files": [
           "audio-monitoring/monitoring-mix-engine-reference.c.h",
           "audio-monitoring/monitoring-mix-period.c.h",
           "audio-monitoring/osx/coreaudio-device-rules.c.h",
+          "audio-monitoring/osx/coreaudio-enum-devices.c.h",
+          "audio-monitoring/osx/coreaudio-monitoring-available.c.h",
           "audio-monitoring/osx/coreaudio-pacing.c.h",
           "callback/calldata.c.h",
           "callback/decl.c.h",
@@ -1943,15 +1947,15 @@
           "util/threading-posix.c.h",
           "util/utf8.c.h"
         ],
-        "ported_lines": 75747,
-        "total_lines": 116087
+        "ported_lines": 75972,
+        "total_lines": 116274
       },
       "windows": {
         "areas": {
           "core": {
-            "percent": 57.82,
-            "ported_lines": 49480,
-            "total_lines": 85580
+            "percent": 57.88,
+            "ported_lines": 49640,
+            "total_lines": 85767
           },
           "graphics": {
             "percent": 77.72,
@@ -1969,15 +1973,17 @@
             "total_lines": 13448
           }
         },
-        "files": 1462,
-        "hybrid_lines": 40695,
-        "percent": 65.82,
+        "files": 1463,
+        "hybrid_lines": 40722,
+        "percent": 65.85,
         "ported_files": [
           "audio-monitoring/monitor-delay.c.h",
           "audio-monitoring/monitor-speaker-layout.c.h",
           "audio-monitoring/monitor-video-sync.c.h",
           "audio-monitoring/monitoring-mix-engine-reference.c.h",
           "audio-monitoring/monitoring-mix-period.c.h",
+          "audio-monitoring/win32/wasapi-enum-devices.c.h",
+          "audio-monitoring/win32/wasapi-monitoring-available.c.h",
           "audio-monitoring/win32/wasapi-output-monitor.c.h",
           "audio-monitoring/win32/wasapi-output.c.h",
           "callback/calldata.c.h",
@@ -2893,12 +2899,12 @@
           "util/windows/window-helpers.c.h",
           "util/windows/window-match.c.h"
         ],
-        "ported_lines": 78350,
-        "total_lines": 119045
+        "ported_lines": 78510,
+        "total_lines": 119232
       }
     }
   },
   "rust": {
-    "lines": 344266
+    "lines": 345973
   }
 }
