@@ -327,14 +327,15 @@ HRESULT WINAPI oracle_wasapi_enum_prop_variant_clear(PROPVARIANT *pvar)
 static void trace_callback(const char *name, const char *id)
 {
 	char event[ORACLE_ENUM_EVENT_MAX];
-	const char *parts[3];
+	const char *parts[4];
 	size_t len = 0;
 	size_t i;
 
 	parts[0] = "callback:";
 	parts[1] = name;
-	parts[2] = id;
-	for (i = 0; i < 3; i++) {
+	parts[2] = ":";
+	parts[3] = id;
+	for (i = 0; i < 4; i++) {
 		size_t part_len = strlen(parts[i]);
 		if (part_len > ORACLE_ENUM_EVENT_MAX - 1 - len)
 			part_len = ORACLE_ENUM_EVENT_MAX - 1 - len;

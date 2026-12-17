@@ -1,0 +1,6 @@
+# audio-monitoring/win32/wasapi-enum-devices.c.h (#7051): the safe core in
+# rust/obs-audio-monitoring/src/wasapi_enum_devices.rs, reached through
+# src/ffi/wasapi_enum_devices.rs. Both are declared EXPORT in obs.h, so the
+# staticlib exports them.
+obs_audio_monitoring_available
+obs_enum_audio_monitoring_devices

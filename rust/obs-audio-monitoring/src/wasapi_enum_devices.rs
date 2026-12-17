@@ -115,18 +115,142 @@ pub trait Host {
 /// index order, calling the callback for each, and release the enumerator
 /// before the collection.
 pub fn enumerate_devices<H: Host>(host: &mut H) {
-    todo!()
+    let enumerator = match host.create_enumerator() {
+        Some(enumerator) => enumerator,
+        None => return,
+    };
+    let collection = match host.enum_audio_endpoints(enumerator) {
+        Some(collection) => collection,
+        None => {
+            host.release_enumerator(enumerator);
+            return;
+        }
+    };
+    let count = match host.endpoint_count(collection) {
+        Some(count) => count,
+        None => {
+            host.release_enumerator(enumerator);
+            host.release_collection(collection);
+            return;
+        }
+    };
+
+    for index in 0..count {
+        if !device_info(host, collection, index) {
+            break;
+        }
+    }
+
+    host.release_enumerator(enumerator);
+    host.release_collection(collection);
+}
+
+/// `get_device_info()`: one endpoint's id, friendly name and callback, then
+/// the C's `fail:` label in its order -- the store, the device, the id -- for
+/// whatever the scenario created. `true` keeps the walk going, which is also
+/// what a failure returns: the C skips the device and continues.
+fn device_info<H: Host>(host: &mut H, collection: H::Collection, index: u32) -> bool {
+    let mut device = None;
+    let mut id = None;
+    let mut store = None;
+    let mut cont = true;
+
+    if let Some(item) = host.item(collection, index) {
+        device = Some(item);
+        if let Some(item_id) = host.device_id(item) {
+            id = Some(item_id);
+            if let Some(item_store) = host.open_property_store(item) {
+                store = Some(item_store);
+                if let Some(name) = host.friendly_name(item_store) {
+                    cont = host.call_callback(name, item_id);
+                    host.clear_name(name);
+                }
+            }
+        }
+    }
+
+    if let Some(store) = store {
+        host.release_store(store);
+    }
+    if let Some(device) = device {
+        host.release_device(device);
+    }
+    if let Some(id) = id {
+        host.free_id(id);
+    }
+
+    cont
 }
 
 /// `devices_match()`: whether two device ids name the same endpoint. `None`
 /// is the C's NULL. `"default"` on either side resolves through
 /// [`Host::default_endpoint`] at most once for the pair.
 pub fn devices_match<H: Host>(host: &mut H, id1: Option<&[u8]>, id2: Option<&[u8]>) -> bool {
-    todo!()
+    let (Some(id1), Some(id2)) = (id1, id2) else {
+        return false;
+    };
+
+    let mut default_id = None;
+    let id1 = resolve_default(host, id1, &mut default_id);
+    let id2 = resolve_default(host, id2, &mut default_id);
+
+    id1 == id2
+}
+
+/// One side of `devices_match()`: the id itself, or the default endpoint's
+/// when it is the `"default"` alias. The pair shares one cache, so the
+/// endpoint is looked up once however many sides carry the alias.
+fn resolve_default<H: Host>(host: &mut H, id: &[u8], default_id: &mut Option<Vec<u8>>) -> Vec<u8> {
+    if id == b"default" {
+        default_endpoint_id(host, default_id)
+    } else {
+        id.to_vec()
+    }
+}
+
+/// `get_default_id()`: the default endpoint's UTF-8 id, or the empty string
+/// when any of the three calls failed. The cache is `None` until the first
+/// call and the empty string once a call failed, which is what the C's
+/// `if (*p_id) return;` sees on the second side.
+fn default_endpoint_id<H: Host>(host: &mut H, cache: &mut Option<Vec<u8>>) -> Vec<u8> {
+    if let Some(id) = cache {
+        return id.clone();
+    }
+
+    let id = query_default_endpoint_id(host);
+    *cache = Some(id.clone());
+    id
+}
+
+/// The lookup `get_default_id()` makes: the enumerator, the default render
+/// endpoint, its id, then the enumerator, the device and the id released in
+/// the C's fail-label order.
+fn query_default_endpoint_id<H: Host>(host: &mut H) -> Vec<u8> {
+    let Some(enumerator) = host.create_enumerator() else {
+        return Vec::new();
+    };
+    let Some(device) = host.default_endpoint(enumerator) else {
+        host.release_enumerator(enumerator);
+        return Vec::new();
+    };
+
+    let id = host.device_id(device);
+    let text = match id {
+        Some(id) => host.id_text(id),
+        None => Vec::new(),
+    };
+
+    host.release_enumerator(enumerator);
+    host.release_device(device);
+    if let Some(id) = id {
+        host.free_id(id);
+    }
+
+    text
 }
 
 /// `obs_audio_monitoring_available()`: the Windows backend always has a
 /// monitoring device to offer.
 pub fn available() -> bool {
-    todo!()
+    true
 }
