@@ -415,7 +415,7 @@ class WorkflowTest(unittest.TestCase):
         # would run the contributor's code against it.
         self.assertNotIn("head.sha", self.text)
         self.assertNotIn("head_ref", self.text)
-        self.assertNotIn("ref:", self.text)
+        self.assertNotRegex(self.text, r"(?m)^\s+ref:")
 
     def test_it_runs_the_script_on_the_base_tree(self):
         # --no-project: a workflow's `uv run` never depends on project

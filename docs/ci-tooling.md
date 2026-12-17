@@ -1543,7 +1543,7 @@ Jobs that stay hosted on purpose: Format (about 2.5 min), Event Data and PR
 CI Mode (full-history checkout), Validate Data (full checkout and
 validators), the lane-proof jobs (`actions/upload-artifact` is not on the
 forge-quick action allowlist, RUN-004), the queue Cache Janitor (#4847), and
-`welcome.yaml` (fork-triggered `pull_request_target`). `claim-bot.yaml` calls
+`welcome.yaml` (issue events and its PR sweep, #6999). `claim-bot.yaml` calls
 the org reusable workflow `obs-rust/.github`, whose runner is set there.
 `ci/test_mq_runner_routing.py` pins this routing. Push and scheduled runs
 otherwise keep hosted runners. Kill switch: delete the variable

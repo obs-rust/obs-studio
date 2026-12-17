@@ -92,16 +92,15 @@ class ForkCiContractTest(unittest.TestCase):
                     self.assertIn(f"${{{{ {guard} &&", line)
                 self.assertNotIn("secrets: inherit", job)
 
-    def test_approval_summary_is_base_owned_and_read_only(self):
-        approval = workflow_jobs("welcome.yaml")["fork-workflow-approval"]
-        self.assertIn("    if: >-\n", approval)
-        self.assertIn("github.event_name == 'pull_request_target'", approval)
-        self.assertIn(SAME_REPO.replace(" == ", " != "), approval)
-        self.assertEqual(runner(approval), "ubuntu-24.04")
-        self.assertIn("    permissions:\n      actions: read\n    timeout-minutes:", approval)
-        self.assertNotRegex(approval, r"\b(?:uses:|secrets\s*[:.\[])")
-        self.assertIn("Awaiting workflow approval", approval)
-        self.assertIn("GITHUB_STEP_SUMMARY", approval)
+    def test_no_job_runs_in_a_fork_prs_context_with_a_token(self):
+        # #6999: the approval summary ran on pull_request_target, which runs a
+        # base token in a fork PR's context and which GitHub now blocks on
+        # public repositories by default. Fork runs that wait for approval are
+        # listed by the coordinator work list (`start-ci`) instead.
+        self.assertNotIn("fork-workflow-approval", workflow_jobs("welcome.yaml"))
+        for path in sorted(WORKFLOWS.glob("*.y*ml")):
+            with self.subTest(workflow=path.name):
+                self.assertNotRegex(path.read_text(), r"(?m)^  pull_request_target:")
 
 
 if __name__ == "__main__":
