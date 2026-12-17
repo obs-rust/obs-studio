@@ -1,0 +1,8 @@
+{
+  "LIBOBS_MACOS_PORTED_SOURCES": [
+    "build/libobs.ported-coreaudio-enum-devices+.h.c"
+  ],
+  "headers": [
+    "audio-monitoring/osx/coreaudio-enum-devices-adapter.h"
+  ]
+}

@@ -4,7 +4,8 @@
     "test_coreaudio_enum_alloc": {
       "sources": [
         "test/cmocka/test_coreaudio_enum_alloc.c",
-        "libobs/audio-monitoring/osx/coreaudio-device-rules.c.h"
+        "libobs/audio-monitoring/osx/coreaudio-device-rules.c.h",
+        "libobs/audio-monitoring/osx/coreaudio-enum-devices-adapter.c.h"
       ],
       "includes_before": [
         "test/cmocka/coreaudio-enum-stubs"
@@ -18,6 +19,7 @@
       ],
       "watch_inputs": [
         "libobs/audio-monitoring/osx/coreaudio-device-rules.h",
+        "libobs/audio-monitoring/osx/coreaudio-enum-devices-adapter.h",
         "libobs/util/dstr.h",
         "test/cmocka/coreaudio-enum-stubs"
       ]

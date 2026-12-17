@@ -4,17 +4,14 @@
 
 #pragma once
 
-/* audio-monitoring/osx/coreaudio-enum-devices.c */
+/* audio-monitoring/osx/coreaudio-output.c */
 #include <CoreFoundation/CFString.h>
 #include <CoreAudio/CoreAudio.h>
 
 #include "obs-internal.h"
-#include "util/dstr.h"
-#include "util/apple/cfstring-utils.h"
 
 #include "audio-monitoring/osx/mac-helpers.h"
 
-/* audio-monitoring/osx/coreaudio-output.c */
 #include <AudioUnit/AudioUnit.h>
 #include <AudioToolbox/AudioQueue.h>
 

@@ -3,6 +3,8 @@
 
 mod coreaudio_devices;
 mod coreaudio_devices_parity;
+mod coreaudio_enum_fake;
+mod coreaudio_enum_parity;
 mod coreaudio_hal;
 mod coreaudio_pacing;
 mod coreaudio_pacing_parity;

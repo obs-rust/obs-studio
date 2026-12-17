@@ -18,12 +18,16 @@
 //! `audio-monitoring/monitor-speaker-layout.c.h` (the speaker layout the
 //! WASAPI monitor resamples to), [`coreaudio_pacing`] that of
 //! `audio-monitoring/osx/coreaudio-pacing.c.h` (the queue pacing of the
-//! CoreAudio monitor's `coreaudio-output.c`), and [`coreaudio_devices`] that
+//! CoreAudio monitor's `coreaudio-output.c`), [`coreaudio_devices`] that
 //! of `audio-monitoring/osx/coreaudio-device-rules.c.h` (the device rules of
-//! the CoreAudio monitoring device list, `coreaudio-enum-devices.c`), and
-//! [`null_monitoring`] that of `audio-monitoring/null/null-audio-monitoring.c.h`
-//! (the backend Linux and FreeBSD select without PulseAudio). Their C ABI
-//! shims live in [`ffi`].
+//! the CoreAudio monitoring device list, `coreaudio-enum-devices.c`),
+//! [`coreaudio_enum_devices`] that of
+//! `audio-monitoring/osx/coreaudio-enum-devices.c.h` and
+//! `coreaudio-monitoring-available.c.h` (the CoreAudio monitor's device
+//! enumeration, `devices_match()`, `get_desktop_default_id()` and its
+//! availability answer), and [`null_monitoring`] that of
+//! `audio-monitoring/null/null-audio-monitoring.c.h` (the backend Linux and
+//! FreeBSD select without PulseAudio). Their C ABI shims live in [`ffi`].
 //!
 //! [`wasapi_monitor`] is the lifecycle half of the Windows WASAPI monitor,
 //! `audio-monitoring/win32/wasapi-output.c.h` (#6800), and [`wasapi_probe`] the
@@ -38,6 +42,7 @@
 #[allow(unsafe_code)]
 pub mod contiguous_ring;
 pub mod coreaudio_devices;
+pub mod coreaudio_enum_devices;
 pub mod coreaudio_hal;
 pub mod coreaudio_pacing;
 pub mod linux_audio;
