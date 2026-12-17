@@ -33,6 +33,15 @@
  * the step of #4143. The resampling cases send RATE_COMPENSATED times as fast
  * as real time and count, through an audio capture callback, the packets that
  * come out of the source's resampler with another length.
+ *
+ * The audio monitors (the monitoring mix and the WASAPI monitor) read the
+ * source's last_frame_ts from its audio path with no lock, while the video
+ * thread writes it under async_mutex (#7089). They cannot take async_mutex:
+ * the audio path holds filter_mutex, which async_tick() takes under
+ * async_mutex. So the field is a relaxed 64-bit atomic: every writer stores
+ * it atomically and the monitors load it atomically. The monitor case reads
+ * it from an audio capture callback the way the monitors do while frames are
+ * shown; under ThreadSanitizer a plain store on the video thread is a race.
  */
 
 #include <stdarg.h>
@@ -45,7 +54,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include <obs.h>
+#include <obs-internal.h>
 #include <util/platform.h>
 #include <util/threading.h>
 #include <util/util_uint64.h>
@@ -543,6 +552,71 @@ static size_t resampled_packets(double rate, int64_t audio_offset)
 	return changed;
 }
 
+/* What an audio monitor sees of the video clock: the source's last_frame_ts,
+ * loaded the way the monitors load it (#7089). */
+struct monitored {
+	pthread_mutex_t mutex;
+	size_t packets;
+	size_t with_video;
+};
+
+static void read_video_clock(void *param, obs_source_t *source, const struct audio_data *audio, bool muted)
+{
+	UNUSED_PARAMETER(audio);
+	UNUSED_PARAMETER(muted);
+	struct monitored *m = param;
+	const uint64_t last_frame_ts = __atomic_load_n(&source->last_frame_ts, __ATOMIC_RELAXED);
+
+	pthread_mutex_lock(&m->mutex);
+	m->packets++;
+	if (last_frame_ts)
+		m->with_video++;
+	pthread_mutex_unlock(&m->mutex);
+}
+
+/* Runs the source on the program with its audio on the video clock and
+ * returns how many of its packets an audio monitor saw a shown frame for. */
+static size_t packets_with_video_clock(void)
+{
+	struct monitored m = {0};
+	pthread_mutex_init(&m.mutex, NULL);
+
+	obs_data_t *settings = obs_data_create();
+	obs_data_set_int(settings, "packet_frames", 1024);
+	obs_data_set_int(settings, "audio_offset", 0);
+	live = obs_source_create(SOURCE_ID, "own clock source", settings, NULL);
+	obs_data_release(settings);
+	struct av *c = live ? obs_obj_get_data(live) : NULL;
+	if (!c || c->source != live) {
+		fprintf(stderr, "could not create the source\n");
+		fail();
+	}
+	obs_source_add_audio_capture_callback(live, read_video_clock, &m);
+
+	obs_set_output_source(0, live);
+	os_atomic_set_bool(&c->stop, false);
+	if (pthread_create(&c->thread, NULL, av_thread, c) != 0) {
+		fprintf(stderr, "could not start the source thread\n");
+		fail();
+	}
+	c->thread_started = true;
+	os_sleep_ms(SETTLE_MS);
+	stop_av(c);
+	obs_source_remove_audio_capture_callback(live, read_video_clock, &m);
+
+	pthread_mutex_lock(&m.mutex);
+	size_t packets = m.packets, with_video = m.with_video;
+	pthread_mutex_unlock(&m.mutex);
+	pthread_mutex_destroy(&m.mutex);
+
+	fprintf(stderr, "a monitor saw the video clock for %zu of %zu packets\n", with_video, packets);
+	if (packets < 10) {
+		fprintf(stderr, "too few packets came through\n");
+		fail();
+	}
+	return with_video;
+}
+
 /* ------------------------------------------------------------------------ */
 /* cases */
 
@@ -612,6 +686,15 @@ static void audio_on_the_video_clock_is_not_resampled(void **state)
 	assert_int_equal(resampled_packets(RATE_COMPENSATED, 0), 0);
 }
 
+/* #7089: an audio monitor reads the video clock while frames are shown. */
+static void a_monitor_reads_the_video_clock_while_frames_show(void **state)
+{
+	UNUSED_PARAMETER(state);
+	if (!obs_up)
+		skip();
+	assert_true(packets_with_video_clock() > 0);
+}
+
 int main(void)
 {
 	const struct CMUnitTest tests[] = {
@@ -622,6 +705,7 @@ int main(void)
 		cmocka_unit_test_teardown(fast_sender_clock_does_not_build_up_delay, case_teardown),
 		cmocka_unit_test_teardown(a_fast_sender_on_its_own_clock_is_resampled, case_teardown),
 		cmocka_unit_test_teardown(audio_on_the_video_clock_is_not_resampled, case_teardown),
+		cmocka_unit_test_teardown(a_monitor_reads_the_video_clock_while_frames_show, case_teardown),
 	};
 
 	return cmocka_run_group_tests(tests, group_setup, group_teardown);
