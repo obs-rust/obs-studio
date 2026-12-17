@@ -87,7 +87,9 @@ include("{plugins.as_posix()}")
         self.assertIn("corrosion_import_crate(", attach_src)
         self.assertIn("obs-studio-rust", attach_src)
         self.assertIn("obs_serialize_cargo_build(obs-studio-rust)", attach_src)
-        self.assertIn("OUTPUT_NAME obs-studio-rust", attach_src)
+        self.assertIn("OS_MACOS", attach_src)
+        self.assertIn("obs-studio-rust-cli", attach_src)
+        self.assertIn("obs-studio-rust", attach_src)
 
     def test_obs_mcp_module_is_staticlib_only(self) -> None:
         manifest = tomllib.loads(
@@ -110,9 +112,13 @@ include("{plugins.as_posix()}")
         self.assertIn("obs-mcp", win_check)
         self.assertIn("obs-studio-rust.exe", win_check)
 
+        app_run = (ROOT / "build-aux/appimage/AppRun").read_text(encoding="utf-8")
+        self.assertIn("--mcp-attach", app_run)
+        self.assertIn("usr/bin/obs-studio-rust", app_run)
+
         mac_check = (ROOT / "ci/macos_dmg_startup.py").read_text(encoding="utf-8")
         self.assertIn("obs-mcp.plugin", mac_check)
-        self.assertIn("Contents/MacOS/obs-studio-rust", mac_check)
+        self.assertIn("Contents/MacOS/obs-studio-rust-cli", mac_check)
 
         flatpak = json.loads(
             (ROOT / "build-aux/io.github.obs_rust.OBSStudioRust.json").read_text(encoding="utf-8")

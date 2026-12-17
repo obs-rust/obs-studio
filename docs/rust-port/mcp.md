@@ -55,8 +55,12 @@ to `~/.config/opencode/opencode.json` (or your project's `opencode.json`):
 }
 ```
 
-Use the full path printed in **Tools → MCP Server Settings** if
-`obs-studio-rust` is not on your `PATH`.
+Use the full path printed in **Tools → MCP Server Settings** if the attach CLI
+is not on your `PATH`:
+- **Linux (`.deb`):** `/usr/bin/obs-studio-rust`
+- **Linux (AppImage):** `/path/to/OBS-Studio-Rust.AppImage` (`AppRun` forwards `--mcp-attach` directly to the bundled attach CLI)
+- **macOS:** `/Applications/OBS-Studio-Rust.app/Contents/MacOS/obs-studio-rust-cli`
+- **Windows:** `<install-dir>\bin\64bit\obs-studio-rust.exe`
 
 ## Building headless MCP from a source checkout
 

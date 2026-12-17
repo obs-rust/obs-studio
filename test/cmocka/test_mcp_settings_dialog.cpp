@@ -189,6 +189,7 @@ static void enabling_http_and_applying_updates_status_and_regenerates_token(void
 static void resolves_installed_bridge_binary_when_present(void **state)
 {
 	(void)state;
+	qunsetenv("APPIMAGE");
 	QTemporaryDir tmp;
 	assert_true(tmp.isValid());
 	assert_true(OBSMcpSettingsDialog::ResolveInstalledBridgeCommand(tmp.path()) ==
@@ -199,6 +200,25 @@ static void resolves_installed_bridge_binary_when_present(void **state)
 	assert_true(f.open(QIODevice::WriteOnly));
 	f.close();
 	assert_true(OBSMcpSettingsDialog::ResolveInstalledBridgeCommand(tmp.path()).endsWith("obs-studio-rust"));
+
+	// macOS ships obs-studio-rust-cli alongside OBS-Studio-Rust (avoiding APFS
+	// case-insensitive collision); it must be preferred when present.
+	const QString macCli = QDir(tmp.path()).filePath(QStringLiteral("obs-studio-rust-cli"));
+	QFile macFile(macCli);
+	assert_true(macFile.open(QIODevice::WriteOnly));
+	macFile.close();
+	assert_true(OBSMcpSettingsDialog::ResolveInstalledBridgeCommand(tmp.path()).endsWith("obs-studio-rust-cli"));
+
+	// AppImage sets APPIMAGE to the stable outer file path (not the ephemeral
+	// /tmp/.mount_* directory).
+	const QString appimagePath = QDir(tmp.path()).filePath(QStringLiteral("OBS-Studio-Rust.AppImage"));
+	QFile appimageFile(appimagePath);
+	assert_true(appimageFile.open(QIODevice::WriteOnly));
+	appimageFile.close();
+	qputenv("APPIMAGE", appimagePath.toUtf8());
+	assert_true(
+		OBSMcpSettingsDialog::ResolveInstalledBridgeCommand(tmp.path()).endsWith("OBS-Studio-Rust.AppImage"));
+	qunsetenv("APPIMAGE");
 }
 
 int main(int argc, char **argv)

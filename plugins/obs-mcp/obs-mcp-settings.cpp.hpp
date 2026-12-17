@@ -28,9 +28,13 @@ void CopyToClipboard(const QString &text)
 
 QString OBSMcpSettingsDialog::ResolveInstalledBridgeCommand(const QString &appDir)
 {
+	const QString appimage = qEnvironmentVariable("APPIMAGE");
+	if (!appimage.isEmpty() && QFileInfo::exists(appimage)) {
+		return QDir::toNativeSeparators(appimage);
+	}
 	if (!appDir.isEmpty()) {
 		const QDir dir(appDir);
-		for (const char *name : {"obs-studio-rust.exe", "obs-studio-rust"}) {
+		for (const char *name : {"obs-studio-rust.exe", "obs-studio-rust-cli", "obs-studio-rust"}) {
 			const QString candidate = dir.filePath(QString::fromLatin1(name));
 			if (QFileInfo::exists(candidate)) {
 				return QDir::toNativeSeparators(candidate);
