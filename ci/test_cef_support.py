@@ -9,10 +9,14 @@ workflow runs it daily, since the release data changes without a commit here.
     uv run python -m unittest ci/test_cef_support.py
 """
 
+import contextlib
+import io
 import json
+import os
 import re
 import unittest
 from pathlib import Path
+from unittest import mock
 
 
 import cef_support
@@ -34,6 +38,20 @@ def cef_support_job(text: str) -> str:
     return match.group(1)
 
 
+def fetched_headers(urls: list[str]) -> list[tuple[str, str | None]]:
+    """(URL, Authorization header) of each request fetch() makes for urls."""
+    sent = []
+
+    def urlopen(request, timeout):
+        sent.append((request.full_url, request.get_header("Authorization")))
+        return contextlib.nullcontext(io.BytesIO(b"[]"))
+
+    with mock.patch.object(cef_support.urllib.request, "urlopen", urlopen):
+        for url in urls:
+            cef_support.fetch(url)
+    return sent
+
+
 class CefSupport(unittest.TestCase):
     def test_the_job_does_not_fail_the_nightly_run(self):
         """A red run marks every code scanning configuration "Workflow runs failing" (#3144)."""
@@ -48,6 +66,27 @@ class CefSupport(unittest.TestCase):
         before = job.split("continue-on-error:", 1)[0]
         self.assertIn("#2380", before)
         self.assertIn("#1864", before)
+
+    def test_the_check_step_gets_the_workflow_token(self):
+        """Anonymous api.github.com calls share 60 an hour per runner IP (#7066)."""
+        job = cef_support_job(WORKFLOW.read_text(encoding="utf-8"))
+        step = job.split("run: uv run --no-project ci/cef_support.py", 1)[0]
+        step = step.rsplit("      - name:", 1)[1]
+        self.assertIn("GITHUB_TOKEN: ${{ github.token }}", step)
+
+    def test_fetch_sends_the_token_only_to_the_github_api(self):
+        with mock.patch.dict(os.environ, {"GITHUB_TOKEN": "t0ken"}):
+            sent = fetched_headers([cef_support.MIRROR, cef_support.RELEASES])
+        self.assertEqual(
+            sent,
+            [(cef_support.MIRROR, "Bearer t0ken"), (cef_support.RELEASES, None)],
+        )
+
+    def test_fetch_sends_no_token_without_one(self):
+        env = {k: v for k, v in os.environ.items() if k != "GITHUB_TOKEN"}
+        with mock.patch.dict(os.environ, env, clear=True):
+            sent = fetched_headers([cef_support.MIRROR])
+        self.assertEqual(sent, [(cef_support.MIRROR, None)])
 
     def test_extended_stable_branch_from_the_release_data(self):
         self.assertEqual(cef_support.extended_stable(FIXTURE), (156, 8078))
