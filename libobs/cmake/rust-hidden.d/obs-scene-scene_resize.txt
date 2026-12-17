@@ -1,0 +1,6 @@
+# obs_scene_resize() and obs_scene_resize_group(): resize_scene() and
+# resize_group() of obs-scene-resize.c.h, which the scene's render pass, the
+# duplicate, the group insert, the group add/remove and reorder_items2 call
+# inside libobs (#7084). Not in any public header, so the shims stay hidden.
+obs_scene_resize
+obs_scene_resize_group

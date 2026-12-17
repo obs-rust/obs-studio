@@ -1,15 +1,18 @@
 #include "libobs/build/libobs.pch.h"
 
 /* resize_scene_base(), resize_scene() and resize_group(), moved verbatim out
- * of obs-scene.c.h before their Rust port (#7084). They stay static in
- * libobs.core-source: scene_video_render()'s prune pass in obs-scene.c.h and
- * the adapters of obs_scene_duplicate(), obs_scene_insert_group(),
- * obs_sceneitem_group_add_item()/_remove_item() and
- * obs_scene_reorder_items2() call them. scene_store_size() and
- * size_from_absolute() are static in obs-scene.c.h, later in this unity
- * group. */
-static inline void scene_store_size(struct obs_scene *scene, uint32_t cx, uint32_t cy);
-static inline void size_from_absolute(struct vec2 *dst, const struct vec2 *v, const obs_sceneitem_t *item);
+ * of obs-scene.c.h, kept for the C reference (group
+ * libobs.ported-scene-resize), where obs_scene_resize() and
+ * obs_scene_resize_group() in obs-scene-resize-entry.c.h call them. The
+ * hybrid runs the Rust port (obs-scene::scene_resize, #7084) over
+ * obs-scene-resize-fields.c.h. scene_store_size() and size_from_absolute()
+ * are static in obs-scene.c.h, in libobs.core-source, which
+ * obs-scene-resize-fields.c.h hands over. */
+void obs_scene_resize_store_size(obs_scene_t *scene, uint32_t cx, uint32_t cy);
+void obs_scene_resize_size_from_absolute(struct vec2 *dst, const struct vec2 *v, const obs_sceneitem_t *item);
+
+#define scene_store_size obs_scene_resize_store_size
+#define size_from_absolute obs_scene_resize_size_from_absolute
 
 /* The fold and the size are obs-scene-extent.c.h. The scene still walks
  * its items and still shifts the children so the content starts at the
@@ -104,3 +107,6 @@ static void resize_group(obs_sceneitem_t *group, bool scene_resize)
 
 	update_item_transform(group, false);
 }
+
+#undef size_from_absolute
+#undef scene_store_size
