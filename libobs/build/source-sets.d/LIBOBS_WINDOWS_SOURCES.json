@@ -22,5 +22,6 @@
   "build/libobs.rust-wasapi-enum-devices+.h.c",
   "build/libobs.rust-window-helpers-windows+.h.c",
   "build/libobs.graphics-ffmpeg-host-windows+.h.c",
-  "build/libobs.rust-window-helpers-metadata-windows+.h.c"
+  "build/libobs.rust-window-helpers-metadata-windows+.h.c",
+  "build/libobs.rust-core-module-loader-win+.h.c"
 ]

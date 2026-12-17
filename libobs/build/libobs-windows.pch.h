@@ -4,14 +4,6 @@
 
 #pragma once
 
-/* obs-core-modules-loader-win.c */
-#include "obs-core-modules.h"
-
-#include <obs-internal.h>
-#include <obs.h>
-#include <util/dstr.h>
-#include <util/platform.h>
-
 /* obs-windows.c */
 #include "util/windows/win-registry.h"
 #include "util/windows/win-version.h"
