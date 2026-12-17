@@ -173,10 +173,14 @@ struct gate {
 	uint64_t delay[2];
 };
 
+/* The gate's fields are read under audio_mutex by the thread that pushes
+ * the source's audio, which for the mix's live source starts when the
+ * source is created: write and read them under it too (#7020). */
 static void apply_gate(obs_source_t *source, const struct gate *g)
 {
 	if (g->disabled)
 		obs_source_set_enabled(source, false);
+	pthread_mutex_lock(&source->audio_mutex);
 	os_atomic_set_bool(&source->user_muted, g->user_muted);
 	source->muted = g->muted;
 	source->push_to_mute_enabled = g->enabled[PTM];
@@ -189,11 +193,15 @@ static void apply_gate(obs_source_t *source, const struct gate *g)
 	source->push_to_talk_stop_time = g->stop[PTT];
 	source->push_to_mute_delay = g->delay[PTM];
 	source->push_to_talk_delay = g->delay[PTT];
+	pthread_mutex_unlock(&source->audio_mutex);
 }
 
-static uint64_t stop_time(const obs_source_t *source, enum key key)
+static uint64_t stop_time(obs_source_t *source, enum key key)
 {
-	return key == PTM ? source->push_to_mute_stop_time : source->push_to_talk_stop_time;
+	pthread_mutex_lock(&source->audio_mutex);
+	uint64_t stop = key == PTM ? source->push_to_mute_stop_time : source->push_to_talk_stop_time;
+	pthread_mutex_unlock(&source->audio_mutex);
+	return stop;
 }
 
 /* The stop time a pressed key wrote at a moment in [lo, hi]. */
@@ -531,7 +539,10 @@ static bool run_mix_case(const struct mix_case *c)
 	assert_non_null(live);
 	/* before the first packet and before the source is in the mix */
 	apply_gate(live, &c->gate);
+	/* the mix reads it under audio_buf_mutex */
+	pthread_mutex_lock(&live->audio_buf_mutex);
 	live->volume = VOLUME;
+	pthread_mutex_unlock(&live->audio_buf_mutex);
 
 	/* what is left of the previous case leaves the mix first */
 	os_sleep_ms(100);

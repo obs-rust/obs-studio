@@ -67,6 +67,10 @@ static volatile bool render_texrender;
 static volatile long rendered_at_tick_start;
 
 static obs_source_t *watched;
+/* A texrender for the video thread to install as the source's
+ * filter_texrender, under event_mutex: libobs reads that field on the video
+ * thread without a lock, so the test does not write it from another (#7020). */
+static gs_texrender_t *pending_texrender;
 
 static void record(const char *what, const void *data, float seconds, bool async_rendered, bool deinterlace_rendered,
 		   bool texrender_free)
@@ -218,6 +222,12 @@ static void on_video_tick(void *data, float seconds)
 		source->async_rendered = true;
 		source->deinterlace_rendered = true;
 	}
+	pthread_mutex_lock(&event_mutex);
+	gs_texrender_t *texrender = pending_texrender;
+	pending_texrender = NULL;
+	pthread_mutex_unlock(&event_mutex);
+	if (texrender)
+		source->filter_texrender = texrender;
 }
 
 static int group_setup(void **state)
@@ -449,6 +459,23 @@ static size_t find(const struct event *list, size_t n, size_t from, const char *
 	return from;
 }
 
+/* Waits until the video thread records `what` for `data`. The event lock
+ * orders this thread after it; a poll of the source's own flags, which the
+ * video thread writes without a lock, does not (#7020). */
+static void wait_for(const char *what, const void *data)
+{
+	static struct event list[MAX_EVENTS];
+	for (int ms = 0;; ms++) {
+		size_t n = snapshot(list, MAX_EVENTS);
+		for (size_t i = find(list, n, 0, what); i < n; i = find(list, n, i + 1, what)) {
+			if (list[i].data == data)
+				return;
+		}
+		assert_true(ms < WAIT_MS);
+		os_sleep_ms(1);
+	}
+}
+
 /* A show callback that raises the activate count activates the source in
  * the same tick, before the plugin's video_tick; a hide callback that drops
  * it deactivates the source in the same tick. */
@@ -461,10 +488,7 @@ static void activate_count_loaded_after_show_edge(void **state)
 
 	os_atomic_set_bool(&raise_activate_on_show, true);
 	os_atomic_set_long(&source->show_refs, 1);
-	for (int ms = 0; !source->active; ms++) {
-		assert_true(ms < WAIT_MS);
-		os_sleep_ms(1);
-	}
+	wait_for("activate", source);
 	wait_ticks(1);
 	struct event list[MAX_EVENTS];
 	size_t n = snapshot(list, MAX_EVENTS);
@@ -481,10 +505,7 @@ static void activate_count_loaded_after_show_edge(void **state)
 	os_atomic_set_bool(&drop_activate_on_hide, true);
 	reset_events();
 	os_atomic_set_long(&source->show_refs, 0);
-	for (int ms = 0; source->active; ms++) {
-		assert_true(ms < WAIT_MS);
-		os_sleep_ms(1);
-	}
+	wait_for("deactivate", source);
 	wait_ticks(1);
 	n = snapshot(list, MAX_EVENTS);
 	size_t hide = find(list, n, 0, "hide");
@@ -519,8 +540,19 @@ static void filter_texrender_reset_every_tick(void **state)
 	assert_false(gs_texrender_begin(texrender, 4, 4));
 	obs_leave_graphics();
 
-	source->filter_texrender = texrender;
+	pthread_mutex_lock(&event_mutex);
+	pending_texrender = texrender;
+	pthread_mutex_unlock(&event_mutex);
 	os_atomic_set_bool(&render_texrender, true);
+	for (int ms = 0;; ms++) {
+		pthread_mutex_lock(&event_mutex);
+		bool installed = !pending_texrender;
+		pthread_mutex_unlock(&event_mutex);
+		if (installed)
+			break;
+		assert_true(ms < WAIT_MS);
+		os_sleep_ms(1);
+	}
 	wait_ticks(1);
 	reset_events();
 	wait_events(20);
