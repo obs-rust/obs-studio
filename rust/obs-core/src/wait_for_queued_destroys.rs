@@ -23,12 +23,10 @@
     clippy::unwrap_used,
     clippy::expect_used,
     clippy::panic,
+    clippy::todo,
     clippy::unimplemented,
     clippy::unreachable
 )]
-// RED: the entry-point body below is `todo!()` until the GREEN commit fills
-// it in; GREEN removes this allow and adds `clippy::todo` to the deny list.
-#![allow(clippy::todo)]
 
 /// The destruction task queue, as the wait sees it.
 pub trait Host {
@@ -56,6 +54,10 @@ pub trait Host {
 ///
 /// The queue is read once; inside true returns without waiting; otherwise the
 /// waits continue until one reports no work, since a destroy can queue more.
-pub fn wait_for_queued_destroys<H: Host>(_host: &mut H) {
-    todo!()
+pub fn wait_for_queued_destroys<H: Host>(host: &mut H) {
+    let queue = host.destruction_queue();
+    if host.inside(queue) {
+        return;
+    }
+    while host.wait(queue) {}
 }

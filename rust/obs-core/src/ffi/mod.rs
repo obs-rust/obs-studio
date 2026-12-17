@@ -165,6 +165,7 @@ pub mod video_stats_queries;
 pub mod video_stop_requested;
 pub mod video_unmap_last_surface;
 pub mod view;
+pub mod wait_for_queued_destroys;
 pub mod weak_object_expired;
 pub mod weak_object_identity;
 pub mod weak_object_refs;

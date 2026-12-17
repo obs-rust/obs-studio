@@ -6,11 +6,11 @@
 //! the wait answers are knobs, so the order and the handles are pinned, not
 //! just the outcomes.
 //!
-//! The entry point is `todo!()` in this commit, so every case below fails
-//! until GREEN fills it in; that is the RED commit's point. The expectations
-//! are the C's: the queue is read once; inside true returns without waiting;
-//! inside false waits until a wait answers false (re-waiting on every true,
-//! because a destroy can queue more), and every call gets that one handle.
+//! The entry point was a `todo!()` stub in the RED commit, so every case
+//! below failed until GREEN filled it in. The expectations are the C's: the
+//! queue is read once; inside true returns without waiting; inside false
+//! waits until a wait answers false (re-waiting on every true, because a
+//! destroy can queue more), and every call gets that one handle.
 
 use obs_core::wait_for_queued_destroys::{Host, wait_for_queued_destroys};
 use std::collections::VecDeque;
