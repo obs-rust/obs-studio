@@ -11,7 +11,6 @@ host scope when only 1 physical GPU is installed).
 from __future__ import annotations
 
 import json
-import os
 import platform
 import shutil
 import subprocess
@@ -187,41 +186,45 @@ fn main() {
 """
 
 
+def _probe_linux_gpus() -> list[str]:
+    lspci = shutil.which("lspci")
+    if not lspci:
+        return []
+    res = subprocess.run([lspci], capture_output=True, text=True, check=False)
+    keywords = ("vga compatible", "3d controller", "display controller")
+    return [line.strip() for line in res.stdout.splitlines() if any(k in line.lower() for k in keywords)]
+
+
+def _probe_windows_gpus() -> list[str]:
+    ps = shutil.which("powershell") or shutil.which("pwsh")
+    if not ps:
+        return []
+    cmd = "Get-CimInstance Win32_VideoController | Select-Object -ExpandProperty Name"
+    res = subprocess.run([ps, "-NoProfile", "-Command", cmd], capture_output=True, text=True, check=False)
+    return [line.strip() for line in res.stdout.splitlines() if line.strip()]
+
+
+def _probe_macos_gpus() -> list[str]:
+    res = subprocess.run(
+        ["system_profiler", "SPDisplaysDataType", "-json"], capture_output=True, text=True, check=False
+    )
+    if res.returncode != 0:
+        return []
+    try:
+        data = json.loads(res.stdout)
+    except json.JSONDecodeError:
+        return []
+    return [str(item["sppci_model"]) for item in data.get("SPDisplaysDataType", []) if item.get("sppci_model")]
+
+
 def probe_physical_gpus() -> list[str]:
-    system = platform.system()
-    gpus: list[str] = []
-    if system == "Linux":
-        lspci = shutil.which("lspci")
-        if lspci:
-            res = subprocess.run([lspci], capture_output=True, text=True, check=False)
-            for line in res.stdout.splitlines():
-                lower = line.lower()
-                if any(k in lower for k in ("vga compatible", "3d controller", "display controller")):
-                    gpus.append(line.strip())
-    elif system == "Windows":
-        ps = shutil.which("powershell") or shutil.which("pwsh")
-        if ps:
-            res = subprocess.run(
-                [ps, "-NoProfile", "-Command", "Get-CimInstance Win32_VideoController | Select-Object -ExpandProperty Name"],
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-            gpus = [line.strip() for line in res.stdout.splitlines() if line.strip()]
-    elif system == "Darwin":
-        res = subprocess.run(
-            ["system_profiler", "SPDisplaysDataType", "-json"], capture_output=True, text=True, check=False
-        )
-        if res.returncode == 0:
-            try:
-                data = json.loads(res.stdout)
-                for item in data.get("SPDisplaysDataType", []):
-                    name = item.get("sppci_model")
-                    if name:
-                        gpus.append(str(name))
-            except json.JSONDecodeError:
-                pass
-    return gpus
+    probes = {
+        "Linux": _probe_linux_gpus,
+        "Windows": _probe_windows_gpus,
+        "Darwin": _probe_macos_gpus,
+    }
+    fn = probes.get(platform.system())
+    return fn() if fn else []
 
 
 def run_release_benchmark() -> dict[str, float | int]:
