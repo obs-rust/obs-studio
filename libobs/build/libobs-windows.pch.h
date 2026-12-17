@@ -4,13 +4,6 @@
 
 #pragma once
 
-/* audio-monitoring/win32/wasapi-enum-devices.c */
-#include "obs-internal.h"
-
-#include "audio-monitoring/win32/wasapi-output.h"
-
-#include <propsys.h>
-
 /* obs-core-modules-loader-win.c */
 #include "obs-core-modules.h"
 
@@ -41,8 +34,3 @@
 #include "util/windows/device-enum.h"
 
 #include <dxgi.h>
-
-/* audio-monitoring/win32/wasapi-enum-devices.c (MinGW defines the key itself) */
-#ifndef __MINGW32__
-#include <functiondiscoverykeys_devpkey.h>
-#endif

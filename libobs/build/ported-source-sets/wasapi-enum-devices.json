@@ -1,0 +1,8 @@
+{
+  "LIBOBS_WINDOWS_PORTED_SOURCES": [
+    "build/libobs.ported-wasapi-enum-devices+.h.c"
+  ],
+  "headers": [
+    "audio-monitoring/win32/wasapi-enum-devices-adapter.h"
+  ]
+}

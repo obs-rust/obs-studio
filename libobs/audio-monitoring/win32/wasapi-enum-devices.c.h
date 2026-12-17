@@ -1,73 +1,50 @@
-#include "build/libobs-windows.pch.h"
+#include "build/libobs-ported-wasapi-enum-devices.pch.h"
 
-#ifdef __MINGW32__
-
-#ifdef DEFINE_PROPERTYKEY
-#undef DEFINE_PROPERTYKEY
-#endif
-#define DEFINE_PROPERTYKEY(id, a, b, c, d, e, f, g, h, i, j, k, l) \
-	const PROPERTYKEY id = {{a,                                \
-				 b,                                \
-				 c,                                \
-				 {                                 \
-					 d,                        \
-					 e,                        \
-					 f,                        \
-					 g,                        \
-					 h,                        \
-					 i,                        \
-					 j,                        \
-					 k,                        \
-				 }},                               \
-				l};
-DEFINE_PROPERTYKEY(PKEY_Device_FriendlyName, 0xa45c254e, 0xdf1c, 0x4efd, 0x80, 0x20, 0x67, 0xd1, 0x46, 0xa8, 0x50, 0xe0,
-		   14);
-
-#endif
+/* The Windows WASAPI audio monitor's device enumeration (#7051): the endpoint
+ * list the settings UI shows and devices_match(), which decides whether a
+ * monitoring device id names the default endpoint. Every COM call, every
+ * conversion and the callback are steps of wasapi-enum-devices-adapter.c.h,
+ * so the core in rust/obs-audio-monitoring/src/wasapi_enum_devices.rs replaces
+ * this file statement for statement. The locals the C keeps across those steps
+ * -- the enumerator, the collection, the per-device objects and the converted
+ * id -- stay in the C; the Rust half sees them as opaque handles. */
 
 static bool get_device_info(obs_enum_audio_device_cb cb, void *data, IMMDeviceCollection *collection, UINT idx)
 {
 	IPropertyStore *store = NULL;
 	IMMDevice *device = NULL;
-	PROPVARIANT name_var;
-	char utf8_name[512];
+	PROPVARIANT *name_var = NULL;
 	WCHAR *w_id = NULL;
-	char utf8_id[512];
 	bool cont = true;
 	HRESULT hr;
 
-	hr = collection->lpVtbl->Item(collection, idx, &device);
+	hr = wasapi_enum_item(collection, idx, &device);
 	if (FAILED(hr)) {
 		goto fail;
 	}
 
-	hr = device->lpVtbl->GetId(device, &w_id);
+	hr = wasapi_enum_device_id(device, &w_id);
 	if (FAILED(hr)) {
 		goto fail;
 	}
 
-	hr = device->lpVtbl->OpenPropertyStore(device, STGM_READ, &store);
+	hr = wasapi_enum_open_property_store(device, &store);
 	if (FAILED(hr)) {
 		goto fail;
 	}
 
-	PropVariantInit(&name_var);
-	hr = store->lpVtbl->GetValue(store, &PKEY_Device_FriendlyName, &name_var);
-	if (FAILED(hr)) {
+	name_var = wasapi_enum_friendly_name(store);
+	if (!name_var) {
 		goto fail;
 	}
 
-	os_wcs_to_utf8(w_id, 0, utf8_id, 512);
-	os_wcs_to_utf8(name_var.pwszVal, 0, utf8_name, 512);
-
-	cont = cb(data, utf8_name, utf8_id);
-	PropVariantClear(&name_var);
+	cont = wasapi_enum_call_callback(cb, data, name_var, w_id);
+	wasapi_enum_clear_name(name_var);
 
 fail:
-	safe_release(store);
-	safe_release(device);
-	if (w_id)
-		CoTaskMemFree(w_id);
+	wasapi_enum_release_store(store);
+	wasapi_enum_release_device(device);
+	wasapi_enum_free_id(w_id);
 	return cont;
 }
 
@@ -78,17 +55,17 @@ void obs_enum_audio_monitoring_devices(obs_enum_audio_device_cb cb, void *data)
 	UINT count;
 	HRESULT hr;
 
-	hr = CoCreateInstance(&CLSID_MMDeviceEnumerator, NULL, CLSCTX_ALL, &IID_IMMDeviceEnumerator, &enumerator);
+	hr = wasapi_enum_create_enumerator(&enumerator);
 	if (FAILED(hr)) {
 		goto fail;
 	}
 
-	hr = enumerator->lpVtbl->EnumAudioEndpoints(enumerator, eRender, DEVICE_STATE_ACTIVE, &collection);
+	hr = wasapi_enum_enum_endpoints(enumerator, &collection);
 	if (FAILED(hr)) {
 		goto fail;
 	}
 
-	hr = collection->lpVtbl->GetCount(collection, &count);
+	hr = wasapi_enum_endpoint_count(collection, &count);
 	if (FAILED(hr)) {
 		goto fail;
 	}
@@ -100,8 +77,8 @@ void obs_enum_audio_monitoring_devices(obs_enum_audio_device_cb cb, void *data)
 	}
 
 fail:
-	safe_release(enumerator);
-	safe_release(collection);
+	wasapi_enum_release_enumerator(enumerator);
+	wasapi_enum_release_collection(collection);
 }
 
 static void get_default_id(char **p_id)
@@ -114,32 +91,29 @@ static void get_default_id(char **p_id)
 	if (*p_id)
 		return;
 
-	hr = CoCreateInstance(&CLSID_MMDeviceEnumerator, NULL, CLSCTX_ALL, &IID_IMMDeviceEnumerator, &immde);
+	hr = wasapi_enum_create_enumerator(&immde);
 	if (FAILED(hr)) {
 		goto fail;
 	}
 
-	hr = immde->lpVtbl->GetDefaultAudioEndpoint(immde, eRender, eConsole, &device);
+	hr = wasapi_enum_default_endpoint(immde, &device);
 	if (FAILED(hr)) {
 		goto fail;
 	}
 
-	hr = device->lpVtbl->GetId(device, &w_id);
+	hr = wasapi_enum_device_id(device, &w_id);
 	if (FAILED(hr)) {
 		goto fail;
 	}
 
-	os_wcs_to_utf8_ptr(w_id, 0, p_id);
+	wasapi_enum_id_text(w_id, p_id);
 
 fail:
 	if (!*p_id)
 		*p_id = bzalloc(1);
-	if (immde)
-		immde->lpVtbl->Release(immde);
-	if (device)
-		device->lpVtbl->Release(device);
-	if (w_id)
-		CoTaskMemFree(w_id);
+	wasapi_enum_release_enumerator(immde);
+	wasapi_enum_release_device(device);
+	wasapi_enum_free_id(w_id);
 }
 
 bool devices_match(const char *id1, const char *id2)
@@ -164,6 +138,3 @@ bool devices_match(const char *id1, const char *id2)
 
 	return match;
 }
-#ifdef __MINGW32__
-#undef DEFINE_PROPERTYKEY
-#endif
