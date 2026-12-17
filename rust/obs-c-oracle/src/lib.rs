@@ -56,6 +56,7 @@ pub mod config_file;
 pub mod context_names;
 pub mod core_setup_rules;
 pub mod coreaudio_device_rules;
+pub mod coreaudio_enum_devices;
 pub mod coreaudio_pacing;
 pub mod crc32;
 pub mod darray;

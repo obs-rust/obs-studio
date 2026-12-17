@@ -38,6 +38,7 @@
 #[allow(unsafe_code)]
 pub mod contiguous_ring;
 pub mod coreaudio_devices;
+pub mod coreaudio_enum_devices;
 pub mod coreaudio_hal;
 pub mod coreaudio_pacing;
 pub mod linux_audio;
