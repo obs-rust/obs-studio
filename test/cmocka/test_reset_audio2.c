@@ -14,7 +14,9 @@
  * - on an active output it returns false, logs nothing and leaves the
  *   output and its settings as they were, also for a NULL info;
  * - with no core (before obs_startup(), after obs_shutdown()) it returns
- *   false and logs nothing, also for a NULL info.
+ *   false and logs nothing, also for a NULL info;
+ * - it returns only after a source destroy already running on the
+ *   destruction thread has finished (#7015).
  *
  * Audio only: no video, graphics module or display is needed. */
 #include <stdarg.h>
@@ -28,6 +30,7 @@
 
 #include <obs.h>
 #include <util/base.h>
+#include <util/platform.h>
 #include <util/threading.h>
 
 #define MAX_MESSAGES 4
@@ -255,6 +258,83 @@ static void active_output_refuses_reset(void **state)
 	expect_info2(44100, SPEAKERS_5POINT1, false, 510);
 }
 
+/* A source destroy still running on the destruction thread (#7015): the
+ * deferred destroy reads the core's monitoring mix and destroys the source's
+ * audio monitor after the plugin's destroy returns, so a reset that frees
+ * the audio under it races it (TSan: monitoring_mix read against the store
+ * of NULL in obs_free_audio()). The reset waits for the destroys already
+ * queued. The plugin's destroy here stays in for 300 ms and records whether
+ * the reset returned meanwhile. */
+#define PARKED_SOURCE_ID "test_reset_audio2_parked_source"
+#define PARK_MS 300
+
+static os_event_t *destroy_entered;
+static os_event_t *destroy_left;
+static volatile bool reset_returned;
+static volatile bool reset_returned_during_destroy;
+
+static const char *parked_get_name(void *type_data)
+{
+	(void)type_data;
+	return "parked destroy";
+}
+
+static void *parked_create(obs_data_t *settings, obs_source_t *source)
+{
+	(void)settings;
+	return source;
+}
+
+static void parked_destroy(void *data)
+{
+	(void)data;
+	os_event_signal(destroy_entered);
+	os_sleep_ms(PARK_MS);
+	os_atomic_set_bool(&reset_returned_during_destroy, os_atomic_load_bool(&reset_returned));
+	os_event_signal(destroy_left);
+}
+
+static void waits_for_a_source_destroy_in_progress(void **state)
+{
+	(void)state;
+
+	struct obs_source_info info = {
+		.id = PARKED_SOURCE_ID,
+		.type = OBS_SOURCE_TYPE_INPUT,
+		.output_flags = OBS_SOURCE_AUDIO,
+		.get_name = parked_get_name,
+		.create = parked_create,
+		.destroy = parked_destroy,
+	};
+	obs_register_source(&info);
+
+	assert_int_equal(os_event_init(&destroy_entered, OS_EVENT_TYPE_MANUAL), 0);
+	assert_int_equal(os_event_init(&destroy_left, OS_EVENT_TYPE_MANUAL), 0);
+	os_atomic_set_bool(&reset_returned, false);
+	os_atomic_set_bool(&reset_returned_during_destroy, false);
+
+	assert_true(obs_reset_audio2(&cases[0].info));
+	obs_source_t *source = obs_source_create_private(PARKED_SOURCE_ID, "parked", NULL);
+	assert_non_null(source);
+	obs_source_set_monitoring_enabled(source, true);
+
+	obs_source_release(source);
+	assert_int_equal(os_event_timedwait(destroy_entered, 10000), 0);
+
+	assert_true(obs_reset_audio2(&cases[1].info));
+	os_atomic_set_bool(&reset_returned, true);
+
+	assert_int_equal(os_event_timedwait(destroy_left, 10000), 0);
+	if (os_atomic_load_bool(&reset_returned_during_destroy)) {
+		fprintf(stderr, "obs_reset_audio2() returned while a source destroy was still running\n");
+		fail();
+	}
+	expect_info2(44100, SPEAKERS_5POINT1, false, 510);
+
+	os_event_destroy(destroy_entered);
+	os_event_destroy(destroy_left);
+}
+
 /* No core: refused before the core is read, with no reset message, before
  * the first obs_startup() and again after obs_shutdown(). */
 static void no_core_returns_false(void **state)
@@ -288,6 +368,7 @@ int main(void)
 		cmocka_unit_test_setup_teardown(null_info_closes_until_next_reset, startup, shutdown_core),
 		cmocka_unit_test_setup_teardown(logs_one_reset_message, startup, shutdown_core),
 		cmocka_unit_test_setup_teardown(active_output_refuses_reset, startup, shutdown_core),
+		cmocka_unit_test_setup_teardown(waits_for_a_source_destroy_in_progress, startup, shutdown_core),
 	};
 
 	return cmocka_run_group_tests(tests, NULL, NULL);
