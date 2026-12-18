@@ -133,6 +133,8 @@
       "generator": "Ninja",
       "binaryDir": "${sourceDir}/build_macos",
       "cacheVariables": {
+        "CMAKE_SYSTEM_NAME": {"type": "STRING", "value": "Darwin"},
+        "CMAKE_CXX_SCAN_FOR_MODULES": false,
         "CMAKE_OSX_DEPLOYMENT_TARGET": {"type": "STRING", "value": "13.0"},
         "OBS_CODESIGN_IDENTITY": {"type": "STRING", "value": "-"},
         "OBS_CODESIGN_TEAM": {"type": "STRING", "value": ""},

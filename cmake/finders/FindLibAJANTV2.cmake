@@ -105,9 +105,9 @@ endif()
 include(SelectLibraryConfigurations)
 select_library_configurations(LibAJANTV2)
 
-if(CMAKE_HOST_SYSTEM_NAME MATCHES "Darwin|Windows")
+if(CMAKE_SYSTEM_NAME MATCHES "Darwin|Windows")
   set(LibAJANTV2_ERROR_REASON "Ensure obs-deps is provided as part of CMAKE_PREFIX_PATH.")
-elseif(CMAKE_HOST_SYSTEM_NAME MATCHES "Linux|FreeBSD")
+elseif(CMAKE_SYSTEM_NAME MATCHES "Linux|FreeBSD")
   set(LibAJANTV2_ERROR_REASON "Ensure ajantv2 static libraries are available in local library paths.")
 endif()
 
@@ -129,11 +129,11 @@ if(LibAJANTV2_FOUND)
     ${LibAJANTV2_INCLUDE_DIR}/ajantv2
     ${LibAJANTV2_INCLUDE_DIR}/ajantv2/includes
   )
-  if(CMAKE_HOST_SYSTEM_NAME MATCHES "Windows")
+  if(CMAKE_SYSTEM_NAME MATCHES "Windows")
     list(APPEND LibAJANTV2_INCLUDE_DIRS ${LibAJANTV2_INCLUDE_DIR}/ajantv2/src/win)
-  elseif(CMAKE_HOST_SYSTEM_NAME MATCHES "Darwin")
+  elseif(CMAKE_SYSTEM_NAME MATCHES "Darwin")
     list(APPEND LibAJANTV2_INCLUDE_DIRS ${LibAJANTV2_INCLUDE_DIR}/ajantv2/src/mac)
-  elseif(CMAKE_HOST_SYSTEM_NAME MATCHES "Linux")
+  elseif(CMAKE_SYSTEM_NAME MATCHES "Linux")
     list(APPEND LibAJANTV2_INCLUDE_DIRS ${LibAJANTV2_INCLUDE_DIR}/ajantv2/src/lin)
   endif()
 

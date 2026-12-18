@@ -21,6 +21,12 @@ endif()
 
 include(buildspec)
 
+# The finders read install names with ${CMAKE_OTOOL}; a Linux cross build passes LLVM's llvm-otool
+# (ci/macos_app_build.py, #7181), a Mac uses its own otool.
+if(NOT CMAKE_OTOOL)
+  set(CMAKE_OTOOL otool)
+endif()
+
 # SWIG hard codes the directory to its library directory at compile time. As obs-deps need to be relocatable, we need to
 # force SWIG to look for its files in a directory relative to the PREFIX_PATH. The best way to ensure this is to set the
 # SWIG_LIB environment variable.
