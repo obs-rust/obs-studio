@@ -78,6 +78,7 @@ jobs:
           verdict-scope: analyze-project
           version: 0.9.68+patch.afb40697c387
           build-cache: false
+          save-cache-remote: ${{ github.ref == 'refs/heads/master' }}
           shims: true
 
       - name: Set Up Environment 🔧

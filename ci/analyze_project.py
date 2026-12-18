@@ -45,8 +45,6 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Callable
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-
 ROOT = Path(__file__).resolve().parents[1]
 ANALYTICS = ROOT / 'analytics'
 BUILD_DIR = ROOT / 'build_macos'
