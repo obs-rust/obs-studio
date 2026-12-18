@@ -12,6 +12,7 @@ import io
 import os
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -637,6 +638,60 @@ class FormatScopeTest(unittest.TestCase):
         for config in (".clang-format", "libobs/.clang-format", ".gersemirc", "ci/local_gate.py"):
             with self.subTest(config=config):
                 self.assertEqual(local_gate.format_scope(self.FILES, [config], ci=False), self.FILES)
+
+
+class LintFormatsNewFilesTest(unittest.TestCase):
+    """./lint run before `git add` formats the new files too. They are not in
+    `git ls-files`, so they were never given to clang-format or gersemi, and CI
+    failed on them once committed (#7174, #7161 run 50232551601)."""
+
+    class Stop(Exception):
+        pass
+
+    def formatted(self, changed: list[str]) -> list[str]:
+        tracked = ["frontend/a.cpp", "frontend/b.cpp", "cmake/old.cmake"]
+        untracked = ["cmake/new.cmake"]
+        outputs = {
+            ("ls-files", "-z"): "\0".join(tracked) + "\0",
+            ("ls-files", "--others", "--exclude-standard"): "\n".join(untracked) + "\n",
+            ("merge-base", "HEAD", "origin/master"): "base\n",
+            ("diff", "--name-only", "base"): "\n".join(c for c in changed if c not in untracked) + "\n",
+        }
+
+        def fake(cmd, **kw):
+            out = outputs.get(tuple(cmd[1:]), "")
+            if kw.get("text"):
+                return subprocess.CompletedProcess(cmd, 0, out, "")
+            return subprocess.CompletedProcess(cmd, 0, out.encode(), b"")
+
+        seen = []
+
+        def stop(files, fix):
+            seen.append(list(files))
+            raise self.Stop
+
+        env = {k: v for k, v in os.environ.items() if k != "GITHUB_ACTIONS"}
+        with tempfile.TemporaryDirectory() as tmp:
+            for name in tracked + untracked:
+                (Path(tmp) / name).parent.mkdir(parents=True, exist_ok=True)
+                (Path(tmp) / name).write_text("x\n")
+            with (
+                mock.patch.object(local_gate, "ROOT", Path(tmp)),
+                mock.patch.dict(os.environ, env, clear=True),
+                mock.patch.object(local_gate.subprocess, "run", side_effect=fake),
+                mock.patch.object(local_gate, "clang_format", side_effect=stop),
+                mock.patch.object(sys, "stdout", new=io.StringIO()),
+                self.assertRaises(self.Stop),
+            ):
+                local_gate.lane_lint(False)
+        return seen[0]
+
+    def test_a_new_file_is_formatted_with_the_changed_ones(self):
+        self.assertEqual(self.formatted(["frontend/a.cpp", "cmake/new.cmake"]), ["frontend/a.cpp", "cmake/new.cmake"])
+
+    def test_a_new_file_is_formatted_when_every_file_is(self):
+        # A formatter configuration change widens the check to every file.
+        self.assertIn("cmake/new.cmake", self.formatted([".gersemirc", "cmake/new.cmake"]))
 
 
 class FormatScopeUpstreamConfigTest(unittest.TestCase):
