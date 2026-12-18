@@ -2,6 +2,10 @@
 
 #include <stdint.h>
 
+/* The DXGI calls behind the three steps (#7145). This is the platform-named
+ * half, so the shared group PCH does not name a Windows header. */
+#include <dxgi.h>
+
 #ifdef __cplusplus
 extern "C" {
 #endif

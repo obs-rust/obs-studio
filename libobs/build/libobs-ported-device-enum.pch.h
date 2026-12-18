@@ -10,5 +10,3 @@
 /* util/windows/device-enum.c */
 #include "util/windows/device-enum.h"
 #include "util/windows/device-enum-adapter.h"
-
-#include <dxgi.h>

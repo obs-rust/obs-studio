@@ -27,9 +27,6 @@
     clippy::unimplemented,
     clippy::unreachable
 )]
-// RED: the entry point below is `todo!()` until the GREEN commit fills it in.
-// Remove with the body.
-#![allow(clippy::todo)]
 
 /// What the adapter found at one index, the C's `enum device_enum_adapter`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -68,8 +65,28 @@ pub trait Host {
 /// Returns `true` when the factory was created and the walk ran (whatever the
 /// callback answered), `false` when the factory could not be created.
 pub fn enum_graphics_device_luids<H: Host>(
-    _host: &mut H,
-    _device_luid: impl FnMut(u32, u64) -> bool,
+    host: &mut H,
+    mut device_luid: impl FnMut(u32, u64) -> bool,
 ) -> bool {
-    todo!()
+    if !host.create_factory() {
+        return false;
+    }
+
+    let mut index: u32 = 0;
+    loop {
+        match host.adapter_at(index) {
+            Adapter::None => break,
+            // The adapter released it and the C moves on to the next index.
+            Adapter::Undescribed => {}
+            Adapter::Described(luid) => {
+                if !device_luid(index, luid) {
+                    break;
+                }
+            }
+        }
+        index = index.wrapping_add(1);
+    }
+
+    host.release_factory();
+    true
 }

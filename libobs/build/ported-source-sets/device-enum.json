@@ -1,0 +1,6 @@
+{
+  "LIBOBS_WINDOWS_PORTED_SOURCES": [
+    "build/libobs.ported-device-enum+.h.c"
+  ],
+  "headers": ["util/windows/device-enum-adapter.h"]
+}
