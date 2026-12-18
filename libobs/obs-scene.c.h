@@ -31,6 +31,8 @@ static void get_ungrouped_transform(obs_sceneitem_t *group, obs_sceneitem_t *ite
 				    float *rot);
 /* In obs-sceneitem-init-hotkeys-fields.c.h, later in this unity group (#7219). */
 static void init_hotkeys(obs_scene_t *scene, obs_sceneitem_t *item, const char *name);
+/* In obs-sceneitem-parent-group-fields.c.h, later in this unity group (#7222). */
+static obs_sceneitem_t *get_sceneitem_parent_group(obs_scene_t *scene, obs_sceneitem_t *group_subitem);
 static bool obs_sceneitem_hotkey_show(void *data, obs_hotkey_pair_id id, obs_hotkey_t *hotkey, bool pressed);
 static bool obs_sceneitem_hotkey_hide(void *data, obs_hotkey_pair_id id, obs_hotkey_t *hotkey, bool pressed);
 static void obs_sceneitem_hotkey_renamed(void *param, calldata_t *data);
@@ -1301,21 +1303,6 @@ static int sceneitems_check2(obs_scene_t *scene, struct obs_sceneitem_order_info
 	int check = obs_scene_item_order_reorder_check(cur_items, cur_size, items, size);
 	bfree(cur_items);
 	return check;
-}
-
-static obs_sceneitem_t *get_sceneitem_parent_group(obs_scene_t *scene, obs_sceneitem_t *group_subitem)
-{
-	if (group_subitem->is_group)
-		return NULL;
-
-	obs_sceneitem_t *item = scene->first_item;
-	while (item) {
-		if (item->is_group && item->source->context.data == group_subitem->parent)
-			return item;
-		item = item->next;
-	}
-
-	return NULL;
 }
 
 /* Private callable seam: the shared walk stays here for reorder callers. */

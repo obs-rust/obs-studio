@@ -14,6 +14,7 @@ pub mod item_group_add_remove;
 pub mod item_id;
 pub mod item_init_hotkeys;
 pub mod item_parent_getter;
+pub mod item_parent_group;
 pub mod item_private_settings;
 pub mod item_release;
 pub mod item_remove;
