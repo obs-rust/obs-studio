@@ -322,6 +322,11 @@ static void gs_technique_end_pass(gs_technique_t *t) { (void)t; }
 static void gs_technique_end(gs_technique_t *t) { (void)t; }
 #define profile_start(n) ((void)(n))
 #define profile_end(n) ((void)(n))
+/* Every render_output_texture() return path must close the stage it opens. */
+static int profiler_stage_depth = 0;
+#define source_profiler_stage_begin(s) ((void)(s), profiler_stage_depth++)
+#define source_profiler_stage_end() ((void)profiler_stage_depth--)
+#define SOURCE_PROFILER_STAGE_OUTPUT_SCALE 1
 """
 
 CASES = r"""
@@ -334,6 +339,7 @@ int main(void)
     /* 1. 4K -> 1080p: 2-pass H then V through RGBA16F (1920x2160) temp texture. */
     reset_log();
     assert(render_output_texture(&mix, &src) == &dst);
+    assert(profiler_stage_depth == 0);
     assert(draw_count == 2);
     assert(tex_creates == 1 && tex_destroys == 0);
     assert(mix.lanczos_temp_texture != NULL);
@@ -356,6 +362,7 @@ int main(void)
     gs_texture_t *saved_temp = mix.lanczos_temp_texture;
     reset_log();
     assert(render_output_texture(&mix, &src) == &dst);
+    assert(profiler_stage_depth == 0);
     assert(draw_count == 2 && tex_creates == 1 && tex_destroys == 0);
     assert(mix.lanczos_temp_texture == saved_temp);
 
@@ -365,6 +372,7 @@ int main(void)
     mix.ovi.base_width = 1080; mix.ovi.base_height = 1920;
     reset_log();
     assert(render_output_texture(&mix, &src) == &dst);
+    assert(profiler_stage_depth == 0);
     assert(draw_count == 2);
     assert(tex_creates == 2 && tex_destroys == 1);
     assert(mix.lanczos_temp_texture->width == 1080 && mix.lanczos_temp_texture->height == 1080);
@@ -383,6 +391,7 @@ int main(void)
     mix.ovi.base_width = 1920; mix.ovi.base_height = 1080;
     reset_log();
     assert(render_output_texture(&mix, &src) == &dst);
+    assert(profiler_stage_depth == 0);
     assert(draw_count == 1 && tex_creates == 2 && mix.lanczos_temp_texture == NULL);
     assert(strcmp(draws[0].tech, "DrawHorizontal") == 0);
     assert(draws[0].src == &src && draws[0].dst == &dst);
@@ -393,6 +402,7 @@ int main(void)
     dst.width = 1920; dst.height = 720;
     reset_log();
     assert(render_output_texture(&mix, &src) == &dst);
+    assert(profiler_stage_depth == 0);
     assert(draw_count == 1 && tex_creates == 2 && mix.lanczos_temp_texture == NULL);
     assert(strcmp(draws[0].tech, "DrawVertical") == 0);
     assert(draws[0].src == &src && draws[0].dst == &dst);
@@ -404,6 +414,7 @@ int main(void)
     g_active_effect = &g_bicubic_effect;
     reset_log();
     assert(render_output_texture(&mix, &src) == &dst);
+    assert(profiler_stage_depth == 0);
     assert(draw_count == 1 && tex_creates == 2 && mix.lanczos_temp_texture == NULL);
     assert(strcmp(draws[0].tech, "Draw") == 0);
     assert(cur_blending == true && cur_dst_srgb == false);
@@ -413,6 +424,7 @@ int main(void)
     fail_tex_create = true;
     reset_log();
     assert(render_output_texture(&mix, &src) == &dst);
+    assert(profiler_stage_depth == 0);
     assert(draw_count == 1 && mix.lanczos_temp_texture == NULL);
     assert(strcmp(draws[0].tech, "Draw") == 0);
     assert(cur_blending == true && cur_dst_srgb == false);
@@ -422,6 +434,7 @@ int main(void)
     g_lanczos_effect.has_separable = false;
     reset_log();
     assert(render_output_texture(&mix, &src) == &dst);
+    assert(profiler_stage_depth == 0);
     assert(draw_count == 1 && strcmp(draws[0].tech, "Draw") == 0);
     g_lanczos_effect.has_separable = true;
 
