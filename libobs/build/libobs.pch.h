@@ -163,6 +163,9 @@
 /* obs-video-stop-requested.c */
 #include "obs-video-stop-requested.h"
 
+/* obs-video-tick-callbacks.c */
+#include "obs-video-tick-callbacks.h"
+
 /* obs-video-unmap-last-surface.c */
 #include "obs-video-unmap-last-surface.h"
 

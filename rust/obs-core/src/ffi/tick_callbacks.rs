@@ -24,6 +24,66 @@ unsafe extern "C" {
     fn obs_core_tick_callbacks_array(core: *mut c_void) -> *mut darray;
     fn obs_core_tick_callbacks_lock(core: *mut c_void);
     fn obs_core_tick_callbacks_unlock(core: *mut c_void);
+    fn obs_video_tick_callbacks_array(data: *mut c_void) -> *mut darray;
+}
+
+struct Array {
+    array: *mut darray,
+}
+impl Registry for Array {
+    type Entry = Entry;
+    fn lock(&mut self) {
+        // The caller already holds draw_callbacks_mutex around the pass.
+    }
+    fn unlock(&mut self) {
+        // The caller owns the lock; dispatch never releases it.
+    }
+    fn len(&self) -> usize {
+        // SAFETY: the caller holds the draw mutex, so storage is borrowed only
+        // for this dispatch and stays live until the shim returns.
+        unsafe { (*self.array).num }
+    }
+    fn get(&self, index: usize) -> Entry {
+        // SAFETY: policy bounds the index by len under the caller's draw
+        // mutex. Copying the row retains no reference across mutation.
+        unsafe { (*self.array).array.cast::<Entry>().add(index).read() }
+    }
+    fn insert(&mut self, index: usize, entry: Entry) {
+        // SAFETY: initialized C darray, valid insertion index and readable row.
+        // bmalloc-backed storage stays owned by C, including shutdown's da_free.
+        unsafe {
+            darray_insert(
+                size_of::<Entry>(),
+                self.array,
+                index,
+                (&raw const entry).cast(),
+            )
+        };
+    }
+    fn erase(&mut self, index: usize) {
+        // SAFETY: policy supplies an in-bounds index under the caller's draw
+        // mutex.
+        unsafe { darray_erase(size_of::<Entry>(), self.array, index) };
+    }
+}
+
+/// Dispatch one graphics pass over the C-owned tick callback array.
+///
+/// # Safety
+/// The caller must hold the recursive `draw_callbacks_mutex` and pass a live
+/// `struct obs_core_data *` for the whole call, as the original C contract
+/// requires.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn obs_video_tick_callbacks_call(data: *mut c_void, seconds: f32) {
+    // SAFETY: the caller guarantees a live core and holds the draw mutex.
+    let array = unsafe { obs_video_tick_callbacks_array(data) };
+    tick_callbacks::dispatch(&Array { array }, |entry| {
+        if let Some(tick) = entry.tick {
+            // SAFETY: dispatch reads live rows under the caller's draw mutex;
+            // callback and parameter lifetimes follow the existing C contract.
+            unsafe { tick(entry.param, seconds) };
+        }
+    });
 }
 struct Access {
     core: *mut c_void,
