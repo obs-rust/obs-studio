@@ -89,10 +89,23 @@ impl ClientSnippetContext {
         http_url: &str,
         http_token: &str,
     ) -> Self {
-        let _ = flatpak_id;
+        // The sandboxed path (`/app/bin/...`) does not exist on the host;
+        // `flatpak run` starts the bridge in a sandbox that shares
+        // `xdg-run/obs-studio-rust` with the running app.
+        let (bridge_command, bridge_args) = match flatpak_id.filter(|id| !id.is_empty()) {
+            Some(id) => (
+                "flatpak".to_owned(),
+                vec![
+                    "run".to_owned(),
+                    "--command=obs-studio-rust".to_owned(),
+                    id.to_owned(),
+                ],
+            ),
+            None => (bridge_command.to_owned(), Vec::new()),
+        };
         Self {
-            bridge_command: bridge_command.to_owned(),
-            bridge_args: Vec::new(),
+            bridge_command,
+            bridge_args,
             http_url: http_url.to_owned(),
             http_token: http_token.to_owned(),
         }
