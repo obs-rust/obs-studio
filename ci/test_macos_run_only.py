@@ -111,6 +111,62 @@ class WorkflowTest(unittest.TestCase):
         self.assertNotIn(producer, gate_jobs.expected_jobs(scope(["docs/features.md"], event="merge_group")))
 
 
+class AppBuildTest(unittest.TestCase):
+    """The arm64 app is cross-built on Linux and only started on macOS (#7123)."""
+
+    def test_arm64_leg_builds_on_linux_without_xcode_or_signing(self):
+        build = jobs()["macos-build"]
+        self.assertIn("name: macOS 🍏", build)
+        header, steps = build.split("    steps:", 1)
+        runs_on = header.split("runs-on:", 1)[1].split("\n", 1)[0]
+        self.assertIn("matrix.target == 'arm64'", runs_on)
+        self.assertIn("ubuntu-26.04", runs_on)
+        self.assertIn("macos-26", runs_on)
+        self.assertIn("ci/macos_app_build.py --arch arm64", steps)
+        self.assertIn("obs-studio-macos-arm64-${{ needs.check-event.outputs.commitHash }}-app", steps)
+        for text in ("Native Release Reuse", "Native Transport", "native_cache_"):
+            with self.subTest(text=text):
+                self.assertNotIn(text, steps)
+        for block in re.split(r"^      - ", steps, flags=re.M):
+            for forbidden in ("xcodebuild", "xcode-select", "setup-macos-codesigning", "Xcode_26"):
+                if forbidden in block:
+                    gate = block.split("\n        run:")[0].split("\n        with:")[0]
+                    self.assertIn("matrix.target == 'x86_64'", gate, f"{forbidden} must be x86_64 only: {block[:80]}")
+
+    def test_arm64_artifact_is_always_uploaded_for_one_day(self):
+        steps = jobs()["macos-build"].split("    steps:", 1)[1]
+        upload = steps.split("- name: Upload arm64 app", 1)[1].split("\n      - ", 1)[0]
+        for text in ("matrix.target == 'arm64'", "actions/upload-artifact@", "retention-days: 1",
+                     "OBS-Studio-Rust-arm64.app.tar.gz", ".sha256", "sign-manifest.json", "if-no-files-found: error"):
+            self.assertIn(text, upload)
+
+    def test_startup_job_only_runs_the_unsigned_app_on_macos(self):
+        startup = jobs()["macos-app-startup"]
+        self.assertIn("name: macOS 🍏 startup (arm64)", startup)
+        self.assertIn("runs-on: macos-26", startup)
+        self.assertIn("needs: [check-event, macos-build]", startup)
+        self.assertIn("timeout-minutes: 20", startup)
+        self.assertIn("schedule", startup)
+        self.assertIn("workflow_dispatch", startup)
+        self.assertIn("actions/download-artifact@", startup)
+        self.assertIn("sha256", startup)
+        self.assertIn("codesign --verify --deep --strict", startup)
+        self.assertIn("|| true", startup)
+        for mode in ("fresh", "migrate-default", "migrate-custom", "existing"):
+            self.assertIn(mode, startup)
+        self.assertIn("test/packaged-startup.py", startup)
+        for command in ("cmake", "soldr", "clang", "swiftc", "xcodebuild", "brew install"):
+            with self.subTest(command=command):
+                self.assertNotIn(command, startup)
+
+    def test_macos_native_cache_plumbing_is_gone(self):
+        text = (ROOT / ".github/workflows/build-project.yaml").read_text()
+        ci = (ROOT / ".github/workflows/ci.yml").read_text()
+        identity = (ROOT / "ci/native_cache_identity.py").read_text()
+        self.assertNotIn("platform: macos", text + ci)
+        self.assertNotIn("xcrun", identity)
+
+
 class WorkspaceTest(unittest.TestCase):
     def test_restore_removes_privileged_common_parent_and_propagates_real_errors(self):
         import macos_test_workspace as workspace
