@@ -31,13 +31,14 @@
     clippy::unwrap_used,
     clippy::expect_used,
     clippy::panic,
+    clippy::todo,
     clippy::unimplemented,
     clippy::unreachable
 )]
-// RED (#7182): the port skeleton is `todo!()` until GREEN supplies the order.
-#![allow(clippy::todo)]
 
 use core::ffi::c_long;
+
+use crate::video_output_step::{ActivationInput, activation};
 
 /// The core state `update_active_states()` touches: the mix list, its mutex,
 /// and each mix's flags, counters and frame-data buffers.
@@ -96,6 +97,31 @@ pub trait Host {
 
 /// `update_active_states()`: update every listed video mix's activity flags
 /// and clear the frame data of each output or GPU encoder that became active.
-pub fn update_active_states<H: Host>(_host: &mut H) {
-    todo!()
+pub fn update_active_states<H: Host>(host: &mut H) {
+    host.lock_mixes();
+    let count = host.mix_count();
+    for index in 0..count {
+        let mix = host.mix_at(index);
+        let input = ActivationInput {
+            raw_was_active: host.raw_was_active(mix),
+            gpu_was_active: host.gpu_was_active(mix),
+            was_active: host.was_active(mix),
+            raw_active: host.raw_active(mix),
+            gpu_encoder_active: host.gpu_encoder_active(mix),
+        };
+        let step = activation(&input);
+        if step.clear_base {
+            host.clear_base_frame_data(mix);
+        }
+        if step.clear_raw {
+            host.clear_raw_frame_data(mix);
+        }
+        if step.clear_gpu {
+            host.clear_gpu_frame_data(mix);
+        }
+        host.set_gpu_was_active(mix, step.gpu_active);
+        host.set_raw_was_active(mix, step.raw_active);
+        host.set_was_active(mix, step.active);
+    }
+    host.unlock_mixes();
 }

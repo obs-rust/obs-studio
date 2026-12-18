@@ -1,4 +1,4 @@
-#include "libobs/build/libobs.pch.h"
+#include "libobs/build/libobs-ported-video-active-states.pch.h"
 
 /* clear_base_frame_data(), clear_raw_frame_data(), clear_gpu_frame_data(),
  * update_active_state() and update_active_states(), moved out of obs-video.c.h

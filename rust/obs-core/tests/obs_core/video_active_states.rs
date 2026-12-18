@@ -97,7 +97,12 @@ impl Host {
     fn step(&mut self) -> Vec<Event> {
         self.events.clear();
         update_active_states(self);
-        assert!(!self.locked, "mixes_mutex left held");
+        assert!(
+            self.mixes
+                .iter()
+                .all(|mix| mix.sentinel == 0xA5A5_5A5A_DEAD_BEEF),
+            "no mix field outside the port's reach changed"
+        );
         assert_eq!(self.events.first(), Some(&Event::Lock));
         assert_eq!(self.events.last(), Some(&Event::Unlock));
         assert_eq!(
