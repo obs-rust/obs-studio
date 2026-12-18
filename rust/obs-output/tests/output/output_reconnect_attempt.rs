@@ -40,6 +40,9 @@ struct Model {
     create_ok: bool,
     reconnecting: bool,
     thread_active: bool,
+    /// The delay a reconnect attempt racing on the new thread stores as
+    /// soon as the thread exists (#7014).
+    racing_msec: Option<u32>,
     ops: Vec<Op>,
     stop_reads: usize,
 }
@@ -57,6 +60,7 @@ impl Model {
             create_ok: true,
             reconnecting: false,
             thread_active: false,
+            racing_msec: None,
             ops: Vec::new(),
             stop_reads: 0,
         }
@@ -119,6 +123,11 @@ impl ReconnectAttemptFields for Model {
     fn create_thread(&mut self) -> bool {
         assert!(self.thread_active, "thread created before its flag (#6503)");
         self.ops.push(Op::CreateThread);
+        if self.create_ok
+            && let Some(msec) = self.racing_msec
+        {
+            self.cur_msec = msec;
+        }
         self.create_ok
     }
     fn log_create_failed(&mut self) {
@@ -337,6 +346,25 @@ fn a_started_thread_logs_then_signals() {
         false,
     );
     assert_eq!(m.ops[m.ops.len() - 4..], STARTED);
+}
+
+/// #7014: once the thread exists, its next attempt can fail fast and grow
+/// the delay before the line and the signal go out; they report the delay
+/// this attempt waits.
+#[test]
+fn the_line_reports_the_delay_before_the_thread_runs() {
+    let m = run(
+        Model {
+            racing_msec: Some(3_000),
+            ..Model::new()
+        },
+        false,
+    );
+    assert!(
+        m.ops.contains(&Op::LogReconnecting(2_000)),
+        "ops {:?}",
+        m.ops
+    );
 }
 
 /// The C, step by step.
