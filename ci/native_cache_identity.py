@@ -18,7 +18,7 @@ import tempfile
 import host_platform as host
 
 
-AXES = {('windows', 'x64'), ('windows', 'arm64'), ('macos', 'x86_64'), ('macos', 'arm64')}
+AXES = {('windows', 'x64'), ('windows', 'arm64')}
 
 
 def command(arguments):
@@ -33,13 +33,6 @@ def command(arguments):
 
 
 def tool_versions(platform, architecture):
-    if platform == 'macos':
-        if not host.is_macos():
-            raise ValueError('macOS identity requires a macOS runner')
-        return {'xcode': command(['xcodebuild', '-version']),
-                'compiler': command(['xcrun', 'clang++', '--version']),
-                'sdk': command(['xcrun', '--sdk', 'macosx', '--show-sdk-version']),
-                'sdk_build': command(['xcrun', '--sdk', 'macosx', '--show-sdk-build-version'])}
     if not host.is_windows():
         raise ValueError('Windows identity requires a Windows runner')
     vswhere = Path(os.environ['ProgramFiles(x86)']) / 'Microsoft Visual Studio/Installer/vswhere.exe'
@@ -75,29 +68,24 @@ def capture(platform, architecture, configuration):
     if (platform, architecture) not in AXES or configuration not in ('Release', 'RelWithDebInfo', 'Debug', 'MinSizeRel'):
         raise ValueError('unsupported native cache axis/configuration')
     versions = tool_versions(platform, architecture)
-    if platform == 'macos':
-        compiler = fingerprint({'xcode': versions['xcode'], 'compiler': versions['compiler']})
-        sdk = fingerprint({'version': versions['sdk'], 'build': versions['sdk_build']})
-        cache_format = 'xcode-compilation-cas-v1'
-    else:
-        path = Path(versions['compiler_path'])
-        if path.stat().st_size > 128 << 20:
-            raise ValueError('compiler binary size budget exceeded')
-        checksum = hashlib.sha256()
-        with path.open('rb') as stream:
-            for chunk in iter(lambda: stream.read(1 << 20), b''):
-                checksum.update(chunk)
-        compiler = fingerprint({'visual_studio': versions['visual_studio'], 'default': versions['default_tools'],
-                                'available': versions['available_tools'], 'cl_sha256': checksum.hexdigest()})
-        sdk = fingerprint(versions['sdk_versions'])
-        cache_format = 'ccache-4.14.1'
+    path = Path(versions['compiler_path'])
+    if path.stat().st_size > 128 << 20:
+        raise ValueError('compiler binary size budget exceeded')
+    checksum = hashlib.sha256()
+    with path.open('rb') as stream:
+        for chunk in iter(lambda: stream.read(1 << 20), b''):
+            checksum.update(chunk)
+    compiler = fingerprint({'visual_studio': versions['visual_studio'], 'default': versions['default_tools'],
+                            'available': versions['available_tools'], 'cl_sha256': checksum.hexdigest()})
+    sdk = fingerprint(versions['sdk_versions'])
+    cache_format = 'ccache-4.14.1'
     return {'platform': platform, 'architecture': architecture, 'configuration': configuration,
             'compiler': compiler, 'sdk': sdk, 'cache_format': cache_format}
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--platform', choices=('windows', 'macos'), required=True)
+    parser.add_argument('--platform', choices=('windows',), required=True)
     parser.add_argument('--architecture', required=True)
     parser.add_argument('--configuration', required=True)
     parser.add_argument('--output', type=Path, required=True)

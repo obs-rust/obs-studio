@@ -187,7 +187,7 @@ class NativeReuseWorkflowTest(unittest.TestCase):
 
     def test_real_build_uses_release_restore_then_verifies_and_restores_source(self):
         text = (Path(__file__).resolve().parent.parent / '.github/workflows/build-project.yaml').read_text()
-        for name in ('macos-build', 'windows-build'):
+        for name in ('windows-build',):
             body = re.search(rf'^  {name}:\n(.*?)(?=^  [a-z0-9-]+:|\Z)', text, re.S | re.M).group(1)
             with self.subTest(job=name):
                 prepare = body.index('- name: Prepare Native Release Reuse')
