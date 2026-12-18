@@ -3,6 +3,7 @@
 #include "../wizards/AutoConfigResultsForm.hpp"
 
 #include <QApplication>
+#include <QCheckBox>
 #include <QSettings>
 #include <QPushButton>
 #include <QTemporaryDir>
@@ -21,6 +22,18 @@ public:
 		return strings.value(key).toString();
 	}
 };
+
+static void checkUsageCheckboxes()
+{
+	QWizardPage page;
+	Ui_AutoConfigStartPage ui;
+	ui.setupUi(&page);
+	const auto *stream = page.findChild<QCheckBox *>("streaming");
+	const auto *record = page.findChild<QCheckBox *>("recording");
+	if (!stream || !record || stream->text() != "I'll stream" || record->text() != "I'll record") {
+		qFatal("Expected independent I'll stream and I'll record checkboxes");
+	}
+}
 
 static void checkStartPage(bool virtualCamera)
 {
@@ -252,6 +265,7 @@ int main(int argc, char **argv)
 	QApplication app(argc, argv);
 	EnglishLocale locale;
 	app.installTranslator(&locale);
+	checkUsageCheckboxes();
 	checkStartPage(false);
 	checkStartPage(true);
 	using AutoConfigPolicy::OutputMode;
