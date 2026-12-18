@@ -28,7 +28,9 @@ too.
 from __future__ import annotations
 
 import importlib.util
+import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -40,6 +42,7 @@ ROOT = Path(__file__).resolve().parent.parent
 MODULE = ROOT / 'ci' / 'run_swift_format.py'
 ACTION = ROOT / '.github' / 'actions' / 'run-swift-format' / 'action.yaml'
 CI_TOML = ROOT / 'ci.toml'
+WORKFLOW = ROOT / '.github' / 'workflows' / 'check-format.yaml'
 ACTION_PATH = '.github/actions/run-swift-format/action.yaml'
 CALL = 'uv run --no-project --script ${{ github.workspace }}/ci/run_swift_format.py'
 SETUP_UV = 'astral-sh/setup-uv'
@@ -104,40 +107,18 @@ class GuardTest(unittest.TestCase):
         self.assertIn(NOTICE, completed.stdout)
 
 
-class InstallDependenciesTest(unittest.TestCase):
-    def test_brew_update_and_zsh_install(self) -> None:
+class ResolveTest(unittest.TestCase):
+    def test_the_binary_sits_beside_swiftc(self) -> None:
         module = load_module()
-        with tempfile.TemporaryDirectory() as scratch:
-            directory = Path(scratch)
-            argv_log = directory / 'argv.txt'
-            retry = write_stub(
-                directory / 'retry', f'echo "$@" >> "{argv_log}"\nexit 0'
-            )
-            github_path = directory / 'github_path'
-            module.RETRY = retry
-            previous = os.environ.get('GITHUB_PATH')
-            os.environ['GITHUB_PATH'] = str(github_path)
-            try:
-                status = module.install_dependencies()
-            finally:
-                if previous is None:
-                    os.environ.pop('GITHUB_PATH', None)
-                else:
-                    os.environ['GITHUB_PATH'] = previous
+        closure = json.dumps({'swiftc': '/sdk/swift/package/bin/swiftc'})
+        self.assertEqual(
+            module.closure_swift_format(closure), '/sdk/swift/package/bin/swift-format'
+        )
 
-            self.assertEqual(status, 0)
-            self.assertEqual(
-                argv_log.read_text(encoding='utf-8').splitlines(),
-                ['brew update', 'brew install --quiet zsh'],
-            )
-            exported = github_path.read_text(encoding='utf-8').splitlines()
-            self.assertEqual(
-                exported,
-                [
-                    '/home/linuxbrew/.linuxbrew/bin',
-                    '/home/linuxbrew/.linuxbrew/sbin',
-                ],
-            )
+    def test_a_closure_without_swiftc_is_an_error(self) -> None:
+        module = load_module()
+        with self.assertRaises(ValueError):
+            module.closure_swift_format('{}')
 
 
 class FormatTest(unittest.TestCase):
@@ -154,27 +135,21 @@ class FormatTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as scratch:
             directory = Path(scratch)
             argv_log = directory / 'argv.txt'
-            retry = write_stub(
-                directory / 'retry', f'echo "$@ " >> "{argv_log}"\nexit 0'
-            )
             stub = write_stub(
                 directory / 'swift-format',
                 'echo "$0 $@ " >> "'
                 + str(argv_log)
                 + '"\n'
-                + 'if [ "$1" = --version ]; then printf "main (swift-format 508.0.0)\\n"; exit 0; fi\n'
+                + 'if [ "$1" = --version ]; then printf "6.3.2\\n"; exit 0; fi\n'
                 + stub_body,
             )
-            module.RETRY = retry
-            module.SWIFT_FORMAT = stub
             previous = os.environ.get('CHANGED_FILES')
-            previous_path = os.environ.get('PATH')
+            previous_binary = os.environ.get('SWIFT_FORMAT')
             os.environ['CHANGED_FILES'] = ','.join(files)
-            os.environ['PATH'] = f'{directory}{os.pathsep}{previous_path or ""}'
             try:
-                status = module.format_swift(condition, write=write)
+                status = module.format_swift(condition, write=write, swift_format=str(stub))
             finally:
-                for key, value in (('CHANGED_FILES', previous), ('PATH', previous_path)):
+                for key, value in (('CHANGED_FILES', previous), ('SWIFT_FORMAT', previous_binary)):
                     if value is None:
                         os.environ.pop(key, None)
                     else:
@@ -193,9 +168,9 @@ class FormatTest(unittest.TestCase):
                 f'printf "let a=1\\n"; exit 0',
             )
         self.assertEqual(status, 2)
-        self.assertIn('brew update', argv)
-        self.assertIn('brew install --quiet swift-format', argv)
-        self.assertIn(f'{module.SWIFT_FORMAT} {target}', argv)
+        self.assertIn(f'/swift-format {target}', argv)
+        self.assertNotIn('brew', argv)
+        self.assertNotIn('xcrun', argv)
 
     def test_fail_never_does_not_fail_the_step(self) -> None:
         module = load_module()
@@ -222,18 +197,43 @@ class FormatTest(unittest.TestCase):
             rewritten = target.read_text(encoding='utf-8')
         self.assertEqual(status, 0)
         self.assertEqual(rewritten, 'let a = 1\n')
-        self.assertIn(f'{module.SWIFT_FORMAT} -i {target}', argv)
+        self.assertIn(f'/swift-format -i {target}', argv)
 
 
 class VersionTest(unittest.TestCase):
-    def test_the_upstream_version_string_is_parsed(self) -> None:
+    def test_the_version_string_is_parsed(self) -> None:
         module = load_module()
+        self.assertEqual(module.parse_version('6.3.2'), (6, 3, 2))
         self.assertEqual(module.parse_version('main (swift-format 508.0.0)'), (508, 0, 0))
 
-    def test_an_old_formatter_fails_the_check(self) -> None:
+    def test_the_pin_is_the_closure_version(self) -> None:
         module = load_module()
-        self.assertLess(module.parse_version('swift-format 507.0.0'), module.MINIMUM_VERSION)
-        self.assertGreaterEqual((508, 0, 0), module.MINIMUM_VERSION)
+        self.assertEqual(module.EXPECTED_VERSION, (6, 3, 2))
+
+    def test_a_version_mismatch_fails_the_check(self) -> None:
+        module = load_module()
+        with tempfile.TemporaryDirectory() as scratch:
+            directory = Path(scratch)
+            target = directory / 'A.swift'
+            target.write_text('let a = 1\n', encoding='utf-8')
+            for reported in ('508.0.0', '6.3.3', '7.0.0'):
+                with self.subTest(reported=reported):
+                    stub = write_stub(
+                        directory / 'swift-format',
+                        f'if [ "$1" = --version ]; then echo {reported}; exit 0; fi\n'
+                        'cat "$1"',
+                    )
+                    previous = os.environ.get('CHANGED_FILES')
+                    os.environ['CHANGED_FILES'] = str(target)
+                    try:
+                        status = module.format_swift('error', swift_format=str(stub))
+                    finally:
+                        os.environ.pop('SWIFT_FORMAT', None)
+                        if previous is None:
+                            os.environ.pop('CHANGED_FILES', None)
+                        else:
+                            os.environ['CHANGED_FILES'] = previous
+                    self.assertEqual(status, 2)
 
 
 class ActionYamlTest(unittest.TestCase):
@@ -246,7 +246,7 @@ class ActionYamlTest(unittest.TestCase):
             for line in self.text.splitlines()
             if line.strip().startswith('run: uv run')
         ]
-        self.assertEqual(len(calls), 3, calls)
+        self.assertEqual(len(calls), 2, calls)
         for call in calls:
             self.assertTrue(call.startswith(CALL), call)
             self.assertNotIn('&&', call)
@@ -254,7 +254,14 @@ class ActionYamlTest(unittest.TestCase):
 
     def test_no_shell_override_is_left(self) -> None:
         self.assertNotIn('shell: zsh', self.text)
-        self.assertNotIn('brew ', self.text)
+        self.assertNotIn('brew', self.text)
+        self.assertNotIn('xcrun', self.text)
+        self.assertNotIn('install-deps', self.text)
+
+    def test_the_binary_path_is_an_input(self) -> None:
+        self.assertIn('swiftFormat:', self.text)
+        self.assertIn('inputs.swiftFormat', self.text)
+        self.assertIn('--swift-format', self.text)
 
     def test_uv_is_installed_above_the_guard(self) -> None:
         lines = self.text.splitlines()
@@ -268,6 +275,29 @@ class ActionYamlTest(unittest.TestCase):
         self.assertIn('save-cache:', self.text)
         self.assertIn('cache-suffix:', self.text)
         self.assertIn('pr-{0}', self.text)
+
+
+class WorkflowTest(unittest.TestCase):
+    def job(self) -> str:
+        text = WORKFLOW.read_text(encoding='utf-8')
+        start = text.index('\n  swift-format:')
+        end = text.find('\n  ', start + 3)
+        following = re.search(r'\n  [a-z][\w-]*:\n', text[start + 3 :])
+        end = start + 3 + following.start() if following else len(text)
+        return text[start:end]
+
+    def test_the_job_runs_on_linux(self) -> None:
+        job = self.job()
+        runs_on = re.search(r'runs-on: (\S+)', job)
+        self.assertIsNotNone(runs_on)
+        self.assertFalse(runs_on.group(1).startswith('macos'), runs_on.group(1))
+        self.assertEqual(runs_on.group(1), 'ubuntu-26.04')
+
+    def test_the_job_gets_the_binary_from_soldr(self) -> None:
+        job = self.job()
+        self.assertIn('zackees/setup-soldr@', job)
+        self.assertIn('run_swift_format.py resolve', job)
+        self.assertLess(job.index('setup-soldr'), job.index('run-swift-format'))
 
 
 class ExceptionTest(unittest.TestCase):

@@ -5,6 +5,10 @@ inputs:
     description: Controls whether failed checks also fail the workflow run
     required: false
     default: never
+  swiftFormat:
+    description: Path to the pinned swift-format binary (from soldr's Darwin closure)
+    required: false
+    default: ''
   workingDirectory:
     description: Working directory for checks
     required: false
@@ -13,8 +17,8 @@ runs:
   using: composite
   steps:
     # Every step below is one Python call (#962, GEN-005, ci/run_swift_format.py).
-    # The caller (check-format.yaml's swift-format job) installs no toolchain, so
-    # the action brings uv itself.
+    # The caller (check-format.yaml's swift-format job) sets up soldr and passes
+    # swift-format from its Darwin closure (#7129), so the action brings uv itself.
     - name: Set Up uv 🐍
       uses: astral-sh/setup-uv@bec219d24cd3e171d82865faccec33120bb574f4 # v10.1.0
       with:
@@ -35,11 +39,6 @@ runs:
         checkGlob: "'*.swift'"
         diffFilter: 'ACM'
 
-    - name: Install Dependencies 🛍️
-      if: runner.os == 'Linux' && fromJSON(steps.checks.outputs.hasChangedFiles)
-      shell: bash
-      run: uv run --no-project --script ${{ github.workspace }}/ci/run_swift_format.py install-deps
-
     - name: Run swift-format 🔥
       if: fromJSON(steps.checks.outputs.hasChangedFiles)
       id: result
@@ -47,4 +46,5 @@ runs:
       working-directory: ${{ github.workspace }}
       env:
         CHANGED_FILES: ${{ steps.checks.outputs.changedFiles }}
-      run: uv run --no-project --script ${{ github.workspace }}/ci/run_swift_format.py format --fail-condition "${{ inputs.failCondition }}"
+        SWIFT_FORMAT: ${{ inputs.swiftFormat }}
+      run: uv run --no-project --script ${{ github.workspace }}/ci/run_swift_format.py format --fail-condition "${{ inputs.failCondition }}" --swift-format "${{ inputs.swiftFormat }}"

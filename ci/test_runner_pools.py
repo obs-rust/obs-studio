@@ -41,7 +41,7 @@ class PoolTest(unittest.TestCase):
 class SwiftGateTest(unittest.TestCase):
     def test_swift_format_runs_only_for_swift_changes(self):
         j = job(FORMAT, "swift-format")
-        self.assertIn("runs-on: macos-26", j)
+        self.assertIn("runs-on: ubuntu-26.04", j)
         self.assertIn("needs: checks", j)
         self.assertIn("inputs.swift", j)
         self.assertIn("inputs.skip-swift", j)
