@@ -2,10 +2,16 @@
 
 /* Thin live adapters for the Rust port of the context name pair (#6398):
  * the private struct obs_context_data mutex and name fields, the uthash
- * table operations on hh, the table mutex, obs_context_deduplicate_name(),
- * the duplicate warning and the name's replacement stay in C while Rust
- * decides which calls are made, and in which order. A table is passed as
- * the address of its head. */
+ * table operations on hh, the table mutex, the duplicate warning and the
+ * name's replacement stay in C while Rust decides which calls are made, and
+ * in which order. obs_context_deduplicate_name() moved to
+ * obs-context-runtime-fields.c.h. A table is passed as the address of its
+ * head. */
+
+/* The context runtime entry point (#7091) this file calls, defined by the
+ * hidden Rust shims in the hybrid or obs-context-runtime-support.c.h in the C
+ * reference. */
+char *obs_context_runtime_deduplicate_name(void *phash, const char *name);
 
 void obs_context_table_name_set_mutex(struct obs_context_data *context, pthread_mutex_t *mutex);
 void obs_context_table_name_set_mutex(struct obs_context_data *context, pthread_mutex_t *mutex)
@@ -32,7 +38,7 @@ char *obs_context_table_name_deduplicate(void *ptable, const struct obs_context_
 {
 	struct obs_context_data **table = ptable;
 
-	return obs_context_deduplicate_name(*table, context->name);
+	return obs_context_runtime_deduplicate_name(*table, context->name);
 }
 
 void obs_context_table_name_warn_duplicate(const struct obs_context_data *context, const char *new_name);
@@ -79,11 +85,12 @@ void obs_context_table_name_delete(void *ptable, struct obs_context_data *contex
 	obs_context_name_hints_forget();
 }
 
-/* obs_context_deduplicate_name() of obs-context-runtime.c.h, for the
- * original obs_context_data_insert_name() in the C reference's isolated
- * group libobs.ported-context-table-names (obs-context-table-names-support.c.h). */
+/* obs_context_deduplicate_name() of obs-context-runtime.c.h through
+ * obs-context-runtime-fields.c.h, for the original
+ * obs_context_data_insert_name() in the C reference's isolated group
+ * libobs.ported-context-table-names (obs-context-table-names-support.c.h). */
 char *obs_context_table_names_entry_deduplicate(void *phash, const char *name);
 char *obs_context_table_names_entry_deduplicate(void *phash, const char *name)
 {
-	return obs_context_deduplicate_name(phash, name);
+	return obs_context_runtime_deduplicate_name(phash, name);
 }

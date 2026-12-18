@@ -316,7 +316,14 @@ void oracle_obs_context_init_control(struct obs_context_data *context, void *obj
 #undef obs_context_init_control
 #undef obs_context_data_free
 #undef obs_context_data_init
+/* The setup adapter calls the runtime adapter's dup_name(); route it to this
+ * fixture's recorder, as the original did before it moved to
+ * obs-context-runtime-fields.c.h. */
+#define obs_context_runtime_dup_name cx_dup_name
+
 #include "context-setup-fields.inc"
+#undef obs_context_runtime_dup_name
+
 #undef bfree
 #undef obs_context_data_remove
 #undef obs_hotkeys_context_release

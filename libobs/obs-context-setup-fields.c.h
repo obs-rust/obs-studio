@@ -2,10 +2,16 @@
 
 /* Thin live adapters for the Rust port of the context setup trio (#6406):
  * the private struct obs_context_data fields, the zeroing, the mutex calls,
- * the signal and proc handlers, the UUID copy and generation, dup_name(),
- * the obs_data references, the hotkey release, the list removal, the frees
- * and the weak-reference control block stay in C while Rust decides which
- * calls are made, and in which order. */
+ * the signal and proc handlers, the UUID copy and generation, the obs_data
+ * references, the hotkey release, the list removal, the frees and the
+ * weak-reference control block stay in C while Rust decides which calls are
+ * made, and in which order. dup_name() moved to
+ * obs-context-runtime-fields.c.h. */
+
+/* The context runtime entry point (#7091) this file calls, defined by the
+ * hidden Rust shims in the hybrid or obs-context-runtime-support.c.h in the C
+ * reference. */
+char *obs_context_runtime_dup_name(const char *name, bool private);
 
 /* memset(context, 0, sizeof(*context)), then its private flag and type. */
 void obs_context_setup_reset(struct obs_context_data *context, enum obs_obj_type type, bool private);
@@ -63,11 +69,11 @@ void obs_context_setup_generate_uuid(struct obs_context_data *context)
 	context->uuid = os_generate_uuid();
 }
 
-/* context->name = dup_name(name, context->private). */
+/* context->name = obs_context_runtime_dup_name(name, context->private). */
 void obs_context_setup_assign_name(struct obs_context_data *context, const char *name);
 void obs_context_setup_assign_name(struct obs_context_data *context, const char *name)
 {
-	context->name = dup_name(name, context->private);
+	context->name = obs_context_runtime_dup_name(name, context->private);
 }
 
 /* context->settings = obs_data_newref(settings). */
@@ -179,11 +185,12 @@ void obs_context_setup_set_destroy(struct obs_context_data *context, obs_destroy
 	context->destroy = destroy;
 }
 
-/* dup_name() of obs-context-runtime.c.h, for the original trio in the C
+/* dup_name() of obs-context-runtime.c.h through
+ * obs-context-runtime-fields.c.h, for the original trio in the C
  * reference's isolated group libobs.ported-context-setup
  * (obs-context-setup-support.c.h). */
 char *obs_context_setup_entry_dup_name(const char *name, bool private);
 char *obs_context_setup_entry_dup_name(const char *name, bool private)
 {
-	return dup_name(name, private);
+	return obs_context_runtime_dup_name(name, private);
 }
