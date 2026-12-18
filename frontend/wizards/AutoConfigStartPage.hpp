@@ -16,9 +16,4 @@ public:
 	~AutoConfigStartPage();
 
 	virtual int nextId() const override;
-
-public slots:
-	void on_prioritizeStreaming_clicked();
-	void on_prioritizeRecording_clicked();
-	void PrioritizeVCam();
 };

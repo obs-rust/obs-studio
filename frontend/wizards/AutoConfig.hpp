@@ -1,5 +1,7 @@
 #pragma once
 
+#include "../utility/AutoConfigPolicy.hpp"
+
 #include <QWizard>
 
 class AutoConfigStreamPage;
@@ -12,12 +14,7 @@ class AutoConfig : public QWizard {
 	friend class AutoConfigStreamPage;
 	friend class AutoConfigTestPage;
 
-	enum class Type {
-		Invalid,
-		Streaming,
-		Recording,
-		VirtualCam,
-	};
+	using Type = AutoConfigPolicy::Type;
 
 	enum class Service {
 		Twitch,
@@ -115,10 +112,5 @@ public:
 	AutoConfig(QWidget *parent);
 	~AutoConfig();
 
-	enum Page {
-		StartPage,
-		VideoPage,
-		StreamPage,
-		TestPage,
-	};
+	using Page = AutoConfigPolicy::Page;
 };

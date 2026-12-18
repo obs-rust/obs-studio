@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <ui version="4.0">
  <class>AutoConfigStartPage</class>
- <widget class="QWidget" name="AutoConfigStartPage">
+ <widget class="QWizardPage" name="AutoConfigStartPage">
   <property name="geometry">
    <rect>
     <x>0</x>
@@ -13,11 +13,20 @@
   <property name="windowTitle">
    <string notr="true"/>
   </property>
+  <property name="title">
+   <string>Basic.AutoConfig.StartPage.Title</string>
+  </property>
+  <property name="subTitle">
+   <string>Basic.AutoConfig.StartPage.Steps</string>
+  </property>
   <layout class="QVBoxLayout" name="verticalLayout">
+   <property name="spacing">
+    <number>4</number>
+   </property>
    <item>
-    <widget class="QRadioButton" name="prioritizeStreaming">
+    <widget class="QRadioButton" name="streaming">
      <property name="text">
-      <string>Basic.AutoConfig.StartPage.PrioritizeStreaming</string>
+      <string>Basic.AutoConfig.StartPage.Streaming</string>
      </property>
      <property name="checked">
       <bool>true</bool>
@@ -25,11 +34,100 @@
     </widget>
    </item>
    <item>
-    <widget class="QRadioButton" name="prioritizeRecording">
+    <widget class="QLabel" name="streamingDescription">
      <property name="text">
-      <string>Basic.AutoConfig.StartPage.PrioritizeRecording</string>
+      <string notr="true"/>
+     </property>
+     <property name="wordWrap">
+      <bool>true</bool>
+     </property>
+     <property name="indent">
+      <number>20</number>
      </property>
     </widget>
+   </item>
+   <item>
+    <widget class="QRadioButton" name="recording">
+     <property name="text">
+      <string>Basic.AutoConfig.StartPage.Recording</string>
+     </property>
+    </widget>
+   </item>
+   <item>
+    <widget class="QLabel" name="recordingDescription">
+     <property name="text">
+      <string notr="true"/>
+     </property>
+     <property name="wordWrap">
+      <bool>true</bool>
+     </property>
+     <property name="indent">
+      <number>20</number>
+     </property>
+    </widget>
+   </item>
+   <item>
+    <widget class="QRadioButton" name="virtualCam">
+     <property name="text">
+      <string>Basic.AutoConfig.StartPage.VirtualCam</string>
+     </property>
+    </widget>
+   </item>
+   <item>
+    <widget class="QLabel" name="virtualCamDescription">
+     <property name="text">
+      <string notr="true"/>
+     </property>
+     <property name="wordWrap">
+      <bool>true</bool>
+     </property>
+     <property name="indent">
+      <number>20</number>
+     </property>
+    </widget>
+   </item>
+   <item>
+    <widget class="QLabel" name="latency">
+     <property name="text">
+      <string>Basic.AutoConfig.StartPage.Latency</string>
+     </property>
+     <property name="wordWrap">
+      <bool>true</bool>
+     </property>
+    </widget>
+   </item>
+   <item>
+    <widget class="QLabel" name="testScope">
+     <property name="text">
+      <string>Basic.AutoConfig.TestScope</string>
+     </property>
+     <property name="wordWrap">
+      <bool>true</bool>
+     </property>
+    </widget>
+   </item>
+   <item>
+    <widget class="QLabel" name="runAnytime">
+     <property name="text">
+      <string>Basic.AutoConfig.RunAnytime</string>
+     </property>
+     <property name="wordWrap">
+      <bool>true</bool>
+     </property>
+    </widget>
+   </item>
+   <item>
+    <spacer name="noticeSpacer">
+     <property name="orientation">
+      <enum>Qt::Orientation::Vertical</enum>
+     </property>
+     <property name="sizeHint" stdset="0">
+      <size>
+       <width>0</width>
+       <height>8</height>
+      </size>
+     </property>
+    </spacer>
    </item>
    <item>
     <widget class="QLabel" name="forkNotice">
@@ -46,84 +144,6 @@
       <bool>true</bool>
      </property>
     </widget>
-   </item>
-   <item>
-    <spacer name="verticalSpacer_2">
-     <property name="orientation">
-      <enum>Qt::Orientation::Vertical</enum>
-     </property>
-     <property name="sizeType">
-      <enum>QSizePolicy::Policy::Expanding</enum>
-     </property>
-     <property name="sizeHint" stdset="0">
-      <size>
-       <width>40</width>
-       <height>40</height>
-      </size>
-     </property>
-    </spacer>
-   </item>
-   <item>
-    <widget class="QLabel" name="label_2">
-     <property name="font">
-      <font>
-       <bold>true</bold>
-      </font>
-     </property>
-     <property name="text">
-      <string>Basic.AutoConfig.Info</string>
-     </property>
-     <property name="wordWrap">
-      <bool>true</bool>
-     </property>
-    </widget>
-   </item>
-   <item>
-    <spacer name="verticalSpacer_3">
-     <property name="orientation">
-      <enum>Qt::Orientation::Vertical</enum>
-     </property>
-     <property name="sizeType">
-      <enum>QSizePolicy::Policy::Fixed</enum>
-     </property>
-     <property name="sizeHint" stdset="0">
-      <size>
-       <width>5</width>
-       <height>5</height>
-      </size>
-     </property>
-    </spacer>
-   </item>
-   <item>
-    <widget class="QLabel" name="label">
-     <property name="font">
-      <font>
-       <bold>true</bold>
-      </font>
-     </property>
-     <property name="text">
-      <string>Basic.AutoConfig.RunAnytime</string>
-     </property>
-     <property name="wordWrap">
-      <bool>true</bool>
-     </property>
-    </widget>
-   </item>
-   <item>
-    <spacer name="verticalSpacer">
-     <property name="orientation">
-      <enum>Qt::Orientation::Vertical</enum>
-     </property>
-     <property name="sizeType">
-      <enum>QSizePolicy::Policy::Fixed</enum>
-     </property>
-     <property name="sizeHint" stdset="0">
-      <size>
-       <width>20</width>
-       <height>40</height>
-      </size>
-     </property>
-    </spacer>
    </item>
   </layout>
  </widget>

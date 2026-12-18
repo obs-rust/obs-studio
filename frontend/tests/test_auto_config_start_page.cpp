@@ -1,5 +1,5 @@
 // Exercise the same generated form on first launch and when Tools opens a fresh wizard.
-#include "ui_AutoConfigStartPage.h"
+#include "../wizards/AutoConfigStartForm.hpp"
 
 #include <QApplication>
 #include <QSettings>
@@ -24,13 +24,83 @@ static void checkStartPage(bool virtualCamera)
 	QWizard wizard;
 	auto *page = new QWizardPage;
 	Ui_AutoConfigStartPage ui;
-	ui.setupUi(page);
-	if (virtualCamera) {
-		ui.verticalLayout->insertWidget(2, new QRadioButton("Virtual camera", page));
-	}
+	using namespace AutoConfigPolicy;
+	Type selected = Type::Streaming;
+	setupStartForm(ui, page, virtualCamera, [&](Type type) { selected = type; });
 	wizard.addPage(page);
 	wizard.show();
 	QApplication::processEvents();
+
+	if (page->title() != "How will you use OBS-Studio-Rust?" ||
+	    page->subTitle() != "Your choice determines which setup steps come next.") {
+		qFatal("Expected the start page to explain which setup steps come next");
+	}
+	QStringList labels;
+	for (auto *label : page->findChildren<QLabel *>()) {
+		if (label->isVisible()) {
+			labels << label->text();
+		}
+	}
+	QStringList choices;
+	for (auto *button : page->findChildren<QRadioButton *>()) {
+		if (button->isVisible()) {
+			choices << button->text();
+		}
+	}
+	QStringList expected{"Streaming (and recording)", "Recording only"};
+	if (virtualCamera) {
+		expected << "Virtual camera only";
+	}
+	if (choices != expected ||
+	    !labels.contains(
+		    "Choose video settings, then your streaming service. Enter your stream key or connect "
+		    "your account. A short, optional bandwidth test helps pick your bitrate and resolution.") ||
+	    !labels.contains("No stream key needed. We test your encoder and pick a high-quality recording setup.") ||
+	    labels.contains("No tests. Keeps your canvas resolution at 30 fps.") != virtualCamera) {
+		qFatal("Expected each available choice and its setup description");
+	}
+	if (!labels.contains("These choices don't change buffering or latency.") ||
+	    !labels.contains(
+		    "We test your encoder for streaming or recording. Only streaming offers an upload bandwidth test.") ||
+	    !labels.contains("This can be run at any time by going to the Tools menu.")) {
+		qFatal("Missing latency, test scope or Tools information");
+	}
+	const QString visible = page->title() + page->subTitle() + choices.join(' ') + labels.join(' ');
+	if (visible.contains("Optimize", Qt::CaseInsensitive)) {
+		qFatal("Setup choices must not promise optimization");
+	}
+
+	if (!ui.streaming->isChecked()) {
+		qFatal("Expected streaming by default");
+	}
+	auto checkChoice = [&](QRadioButton *button, QLabel *description, Type type, const char *key, Page first,
+			       Page second) {
+		button->click();
+		const auto path = route(selected);
+		if (!button->isChecked() || selected != type || QString(path.description) != key ||
+		    path.afterStart != first || path.afterVideo != second) {
+			qFatal("Wrong setup path for %s", key);
+		}
+		if (description->text() != QCoreApplication::translate("AutoConfigStartPage", key) ||
+		    button->accessibleDescription() != description->text() ||
+		    ui.verticalLayout->indexOf(description) != ui.verticalLayout->indexOf(button) + 1) {
+			qFatal("Wrong description for %s", key);
+		}
+	};
+	checkChoice(ui.recording, ui.recordingDescription, Type::Recording,
+		    "Basic.AutoConfig.StartPage.Recording.Description", VideoPage, TestPage);
+	checkChoice(ui.streaming, ui.streamingDescription, Type::Streaming,
+		    "Basic.AutoConfig.StartPage.Streaming.Description", VideoPage, StreamPage);
+	if (virtualCamera) {
+		checkChoice(ui.virtualCam, ui.virtualCamDescription, Type::VirtualCam,
+			    "Basic.AutoConfig.StartPage.VirtualCam.Description", TestPage, TestPage);
+	}
+	for (auto *label : page->findChildren<QLabel *>()) {
+		if (label->isVisible() && (!page->rect().contains(label->geometry()) ||
+					   label->height() < label->heightForWidth(label->width()))) {
+			qFatal("Clipped wizard text in %s", qPrintable(label->objectName()));
+		}
+	}
 
 	auto *notice = page->findChild<QLabel *>("forkNotice");
 	if (!notice || !notice->isVisible()) {
@@ -56,8 +126,10 @@ static void checkStartPage(bool virtualCamera)
 		qFatal("Missing link to the fork issue tracker");
 	}
 	for (auto *choice : page->findChildren<QRadioButton *>()) {
-		if (!choice->isVisible() || !page->rect().contains(choice->geometry()) ||
-		    notice->geometry().intersects(choice->geometry())) {
+		if (!choice->isVisible()) {
+			continue;
+		}
+		if (!page->rect().contains(choice->geometry()) || notice->geometry().intersects(choice->geometry())) {
 			qFatal("Wizard choice obscured by the notice");
 		}
 	}
