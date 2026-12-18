@@ -18,6 +18,7 @@ roots found from the CMake inputs, not listed by hand.
 
 from __future__ import annotations
 
+import functools
 import re
 import tomllib
 import unittest
@@ -63,14 +64,27 @@ def crates() -> list[str]:
     return sorted(p.parent.name for p in (ROOT / "rust").glob("*/Cargo.toml"))
 
 
+_ORACLE_C_RE = re.compile(r"\brust/[\w-]+/[^\s\"';}]+\.(?:c|h|cpp|hpp)(?=[\s\"';)]|$)")
+
+
+@functools.lru_cache(maxsize=16)
+def _crate_mention_re(names: tuple[str, ...]) -> re.Pattern[str]:
+    ordered = sorted(names, key=len, reverse=True)
+    alt = "|".join(re.escape(c) for c in ordered)
+    return re.compile(rf"(?:rust/|(?<![\w-]))({alt})(?![\w-])")
+
+
 def mentioned_crates(text: str, names: list[str]) -> set[str]:
     # Native C oracle paths are build inputs, not Cargo imports. Preserve
     # manifest and Rust source references when inferring the Rust build roots.
-    text = re.sub(r"\brust/[\w-]+/[^\s\"';}]+\.(?:c|h|cpp|hpp)(?=[\s\"';)]|$)", "", text)
-    return {c for c in names if re.search(rf"rust/{re.escape(c)}\b|\b{re.escape(c)}\b(?!-)", text)}
+    text = _ORACLE_C_RE.sub("", text)
+    if not names:
+        return set()
+    return set(_crate_mention_re(tuple(names)).findall(text))
 
 
-def tier2_roots() -> set[str]:
+@functools.lru_cache(maxsize=1)
+def tier2_roots() -> frozenset[str]:
     names = crates()
     roots = set()
     for top in CMAKE_INPUTS:
@@ -79,7 +93,7 @@ def tier2_roots() -> set[str]:
                 continue
             text = f.read_text(encoding="utf-8", errors="replace")
             roots.update(mentioned_crates(text, names))
-    return roots
+    return frozenset(roots)
 
 
 def tier2_closure() -> set[str]:
@@ -120,10 +134,19 @@ class Tier2ProofInputsTest(unittest.TestCase):
             self.assertTrue(excluded(path), path)
 
     def test_crates_tier2_never_builds_are_dropped(self):
-        unbuilt = [c for c in crates() if c not in tier2_closure()]
+        built = tier2_closure()
+        unbuilt = [c for c in crates() if c not in built]
         self.assertIn("obs-c-oracle", unbuilt)
         for c in unbuilt:
             self.assertTrue(excluded(f"rust/{c}/src/lib.rs"), f"{c} is never built by Tier 2")
+
+    def test_tier2_closure_not_recomputed_per_crate(self):
+        from unittest import mock
+
+        cached = tier2_closure()
+        with mock.patch(f"{__name__}.tier2_closure", return_value=cached) as closure_spy:
+            self.test_crates_tier2_never_builds_are_dropped()
+        self.assertEqual(closure_spy.call_count, 1)
 
 
 if __name__ == "__main__":

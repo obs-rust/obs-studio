@@ -25,8 +25,10 @@ find_one() {
   [ -n "$found" ] || { echo "FAIL: $1 was not built under $build" >&2; exit 1; }
   realpath "$found"
 }
-archive=$(find "$build" -type f -name liblibobs_rust.a -path '*/release/*' | head -1)
-[ -n "$archive" ] || { echo "FAIL: no release liblibobs_rust.a under $build" >&2; exit 1; }
+# Cargo's own staticlib (its .d depfile beside it), never Corrosion's copy in
+# $build/libobs: CI's build directory is itself named tier2 (/__w/_temp/tier2).
+archive=$(find "$build" -type f -name liblibobs_rust.a \( -path '*/cargo/build/*/tier2/liblibobs_rust.a' -o -path '*/cargo/build/*/release/liblibobs_rust.a' \) | head -1)
+[ -n "$archive" ] || { echo "FAIL: no tier2 or release liblibobs_rust.a under $build" >&2; exit 1; }
 archive=$(realpath "$archive")
 opengl=$(find_one libobs-opengl.so)
 

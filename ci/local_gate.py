@@ -358,6 +358,30 @@ SELF_TEST_TIMEOUT = 600
 # hosts can take >600 s even though an isolated run took 160 s (Refs #4896).
 # Leave the pool and ordinary self-test deadlines unchanged.
 SELF_TEST_TIMEOUTS = {"test_pr_attestation.py": 1800}
+# Longest-running self-test modules start first (LPT scheduling) so they overlap
+# the ~430 sub-second modules instead of forming a straggler tail in alphabetical
+# order (Refs #6580).
+SELF_TEST_SLOW_FIRST = (
+    "test_tier2_configure.py",
+    "test_pulse_monitor_device.py",
+    "test_rust_static_link_support.py",
+    "test_client_checks.py",
+    "test_scope_completeness.py",
+    "test_windows_package_arguments.py",
+    "test_sanitize_harness.py",
+    "test_browser_submodule.py",
+    "test_tier2_run.py",
+    "test_app_config_identity.py",
+    "test_platform_missing_prototypes.py",
+    "test_tier2_proof_inputs.py",
+    "test_pr_attestation.py",
+)
+
+
+def ordered_self_test_files(paths: list[Path]) -> list[Path]:
+    """Schedule known slow self-test modules first (LPT), then the rest alphabetically."""
+    rank = {name: index for index, name in enumerate(SELF_TEST_SLOW_FIRST)}
+    return sorted(paths, key=lambda path: (rank.get(path.name, len(rank)), path.name))
 
 
 def self_test_workers() -> int:
@@ -393,7 +417,7 @@ def self_test() -> None:  # noqa: C901
         print("+ ci/ self-tests: soldr-dependent only (OBS_GATE_SKIP_SELF_TEST=1; the Checks job runs the rest)", flush=True)
         run([sys.executable, "-m", "unittest", "discover", "-s", "ci", "-p", SOLDR_SELF_TESTS])
         return
-    files = sorted((ROOT / "ci").glob("test_*.py"))
+    files = ordered_self_test_files(list((ROOT / "ci").glob("test_*.py")))
 
     def one(path: Path) -> tuple[str, int, str, float]:
         start = time.monotonic()
