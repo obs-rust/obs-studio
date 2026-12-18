@@ -528,6 +528,11 @@ void SetApplicationIcon()
 
 void InitPlatformDisplay() {}
 
+QString GetPlatformForeignDisplay()
+{
+	return {};
+}
+
 bool GetPlatformHotkeyOverride(int, obs_key_t &, bool &)
 {
 	return false;
