@@ -136,7 +136,7 @@ Open the `.dmg` for your CPU (`macos-arm64` on Apple Silicon, `macos-x86_64` on 
 
 ## Linux (x86_64)
 
-- **AppImage (any distro):** `chmod +x OBS-Studio-Rust-*-linux-x86_64.AppImage && ./OBS-Studio-Rust-*-linux-x86_64.AppImage`. The AppImage is tested on AlmaLinux 8 (the glibc 2.28 floor), Ubuntu 22.04, Ubuntu 24.04, Arch Linux and NixOS. It has no browser source yet ([#1865](https://github.com/obs-rust/obs-studio/issues/1865)); the `.deb` and the Flatpak include it. For NixOS (`appimage-run` / `nix-ld`) and AppImage plug-in folders, see [docs/install.md](docs/install.md).
+- **AppImage (any distro):** `chmod +x OBS-Studio-Rust-*-linux-x86_64.AppImage && ./OBS-Studio-Rust-*-linux-x86_64.AppImage`. The AppImage is tested on AlmaLinux 8 (the glibc 2.28 floor), Ubuntu 22.04, Ubuntu 24.04, Arch Linux and NixOS. For NixOS (`appimage-run` / `nix-ld`) and AppImage plug-in folders, see [docs/install.md](docs/install.md).
 - **.deb (Ubuntu 26.04):** `sudo apt install ./OBS-Studio-Rust-*-ubuntu-26.04-x86_64.deb`. Installs the GUI as `obs-studio-rust-gui` (`obs-studio-rust` is the `obs-websocket` CLI).
 - **Flatpak bundle:** `flatpak install --user ./OBS-Studio-Rust-*-linux-x86_64.flatpak`, then `flatpak run io.github.obs_rust.OBSStudioRust`. It installs as `io.github.obs_rust.OBSStudioRust` beside upstream (`com.obsproject.Studio`), pulls the Freedesktop runtime from Flathub, and does not update itself yet: install the next release's bundle the same way. See [docs/install.md](docs/install.md) for Flatpak config paths and migration.
 
