@@ -168,6 +168,13 @@ class CMakeTest(unittest.TestCase):
         self.assertIn("add_dependencies(${embed} ${app})", embed)
         self.assertNotRegex(embed, r"add_custom_command\(\s*TARGET \$\{app\}")
 
+    def test_cross_build_runs_the_host_qt_generators(self):
+        # AutoMoc ran the Darwin prebuilt's Mach-O moc (return 126) on Linux (#7181)
+        text = (ROOT / "cmake" / "macos" / "defaults.cmake").read_text()
+        self.assertRegex(text, r"if\(CMAKE_CROSSCOMPILING AND QT_HOST_PATH\)\s+include\([^)]*tier2-host-qt\.cmake")
+        self.assertIn('CALL obs_tier2_bind_host_qt "${QT_HOST_PATH}"', text)
+        self.assertIn("set(CMAKE_FIND_PACKAGE_TARGETS_GLOBAL TRUE)", text)
+
     def test_every_xcode_attribute_in_the_tree_has_a_decision(self):
         decided = [key for _, key in table()]
         missing = {}
