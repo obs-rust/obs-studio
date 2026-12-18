@@ -18,7 +18,16 @@
  * Excluded: a stop whose mix is not found (the original dereferences NULL)
  * and an uninitialized core or dead encoder (outside the original's
  * contract; the real lookup stays covered by get_mix_for_video's own Tier 3
- * and the unchanged Tier 2 tests). No intentional differences. */
+ * and the unchanged Tier 2 tests).
+ *
+ * Intentional difference (#7093): a stop that is not the last counts itself
+ * as a waiter on the pool and unpins after its inactive wait, and the last
+ * stop waits on the teardown condition until no stop waits before it frees
+ * the pool. oracle_fixed_stop_gpu_encode below is the original stop with
+ * only those steps added; the Rust stop must match it on every fixture, and
+ * the original wherever the difference cannot be seen (a stop that returns
+ * because a teardown runs). The teardown wait stand-in also lets one waiting
+ * stop finish on each wait (the fixture presets how many wait). */
 /* The MSVC UCRT headers define snprintf and friends inline in every object
  * that includes them, which lets a COFF link pull this member into an
  * unrelated test; keep them declarations only. */
@@ -79,9 +88,9 @@ static void gess_record(uintptr_t kind, uintptr_t a, uintptr_t b)
  * 0 for none; the wait on which the teardown flag clears (at the latest
  * the eighth); what the pool creation answers; what the broadcast returns. */
 void oracle_gess_reset(bool found, unsigned preload, bool tearing_down, long active, unsigned wait_fail_at,
-		       unsigned clear_at, bool init_answer, int broadcast_answer);
+		       unsigned clear_at, bool init_answer, int broadcast_answer, long waiters);
 void oracle_gess_reset(bool found, unsigned preload, bool tearing_down, long active, unsigned wait_fail_at,
-		       unsigned clear_at, bool init_answer, int broadcast_answer)
+		       unsigned clear_at, bool init_answer, int broadcast_answer, long waiters)
 {
 	gess_count = 0;
 	memset(gess_log, 0, sizeof(gess_log));
@@ -100,6 +109,7 @@ void oracle_gess_reset(bool found, unsigned preload, bool tearing_down, long act
 	}
 	gess_mix.gpu_encoder_tearing_down = tearing_down;
 	gess_mix.gpu_encoder_active = active;
+	gess_mix.gpu_encoder_stop_waiters = waiters;
 	gess_found = found;
 	gess_waits = 0;
 	gess_wait_fail_at = wait_fail_at;
@@ -133,6 +143,12 @@ long oracle_gess_active(void);
 long oracle_gess_active(void)
 {
 	return gess_mix.gpu_encoder_active;
+}
+
+long oracle_gess_waiters(void);
+long oracle_gess_waiters(void)
+{
+	return gess_mix.gpu_encoder_stop_waiters;
 }
 
 bool oracle_gess_tearing_down(void);
@@ -192,6 +208,8 @@ static int gess_cond_wait(pthread_cond_t *cond, pthread_mutex_t *mutex)
 		return 22;
 	if (gess_waits >= gess_clear_at || gess_waits >= GESS_WAIT_LIMIT)
 		gess_mix.gpu_encoder_tearing_down = false;
+	if (gess_mix.gpu_encoder_stop_waiters > 0)
+		gess_mix.gpu_encoder_stop_waiters--;
 	return 0;
 }
 
@@ -287,6 +305,71 @@ void oracle_stop_gpu_encode(obs_encoder_t *encoder);
 #define blog gess_blog
 #include "libobs/obs-gpu-encode-start-stop.c.h"
 #include "gpu_encode_start_stop_fields.inc"
+
+/* The original stop_gpu_encode() with only the #7093 steps added: a stop
+ * that is not the last is a waiter until its inactive wait is over and
+ * unpins after it; the last stop waits until no stop waits. */
+void oracle_fixed_stop_gpu_encode(obs_encoder_t *encoder);
+void oracle_fixed_stop_gpu_encode(obs_encoder_t *encoder)
+{
+	struct obs_core_video_mix *video = get_mix_for_video(encoder->media);
+	bool call_free = false;
+
+	pthread_mutex_lock(&video->gpu_encoder_lifecycle_mutex);
+	if (video->gpu_encoder_tearing_down) {
+		pthread_mutex_unlock(&video->gpu_encoder_lifecycle_mutex);
+		return;
+	}
+
+	pthread_mutex_lock(&video->gpu_encoder_mutex);
+	da_erase_item(video->gpu_encoders, &encoder);
+	if (!video->gpu_encoders.num) {
+		call_free = true;
+		video->gpu_encoder_tearing_down = true;
+	} else {
+		video->gpu_encoder_stop_waiters++;
+	}
+	video_output_dec_texture_encoders(video->video);
+	pthread_mutex_unlock(&video->gpu_encoder_mutex);
+	pthread_mutex_unlock(&video->gpu_encoder_lifecycle_mutex);
+
+	os_event_wait(video->gpu_encode_inactive);
+
+	if (!call_free) {
+		pthread_mutex_lock(&video->gpu_encoder_lifecycle_mutex);
+		if (--video->gpu_encoder_stop_waiters == 0 &&
+		    pthread_cond_broadcast(&video->gpu_encoder_teardown_cond) != 0)
+			blog(LOG_ERROR, "Could not wake GPU encoder starts after teardown");
+		pthread_mutex_unlock(&video->gpu_encoder_lifecycle_mutex);
+		os_atomic_dec_long(&video->gpu_encoder_active);
+		return;
+	}
+
+	pthread_mutex_lock(&video->gpu_encoder_lifecycle_mutex);
+	while (video->gpu_encoder_stop_waiters != 0) {
+		if (pthread_cond_wait(&video->gpu_encoder_teardown_cond, &video->gpu_encoder_lifecycle_mutex) != 0) {
+			blog(LOG_ERROR, "Could not wait for GPU encoder teardown");
+			break;
+		}
+	}
+	pthread_mutex_unlock(&video->gpu_encoder_lifecycle_mutex);
+
+	stop_gpu_encoding_thread(video);
+
+	obs_enter_graphics();
+	pthread_mutex_lock(&video->gpu_encoder_mutex);
+	free_gpu_encoding(video);
+	pthread_mutex_unlock(&video->gpu_encoder_mutex);
+	obs_leave_graphics();
+
+	pthread_mutex_lock(&video->gpu_encoder_lifecycle_mutex);
+	video->gpu_encoder_tearing_down = false;
+	int broadcast_ret = pthread_cond_broadcast(&video->gpu_encoder_teardown_cond);
+	if (broadcast_ret != 0)
+		blog(LOG_ERROR, "Could not wake GPU encoder starts after teardown");
+	pthread_mutex_unlock(&video->gpu_encoder_lifecycle_mutex);
+	os_atomic_dec_long(&video->gpu_encoder_active);
+}
 #undef blog
 #undef os_event_wait
 #define os_event_wait oracle_os_event_wait

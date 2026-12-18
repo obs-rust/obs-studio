@@ -148,6 +148,29 @@ void obs_gpu_encode_textures_dec(struct obs_core_video_mix *video)
 	video_output_dec_texture_encoders(video->video);
 }
 
+/* A stop that is not the last waits on the pool (#7093); under the
+ * lifecycle mutex. */
+void obs_gpu_encode_add_waiter(struct obs_core_video_mix *video);
+void obs_gpu_encode_add_waiter(struct obs_core_video_mix *video)
+{
+	video->gpu_encoder_stop_waiters++;
+}
+
+/* Its wait is over; true when no stop waits any more. Under the lifecycle
+ * mutex. */
+bool obs_gpu_encode_remove_waiter(struct obs_core_video_mix *video);
+bool obs_gpu_encode_remove_waiter(struct obs_core_video_mix *video)
+{
+	return --video->gpu_encoder_stop_waiters == 0;
+}
+
+/* Whether a stop still waits on the pool; under the lifecycle mutex. */
+bool obs_gpu_encode_has_waiters(struct obs_core_video_mix *video);
+bool obs_gpu_encode_has_waiters(struct obs_core_video_mix *video)
+{
+	return video->gpu_encoder_stop_waiters != 0;
+}
+
 void obs_gpu_encode_wait_inactive(struct obs_core_video_mix *video);
 void obs_gpu_encode_wait_inactive(struct obs_core_video_mix *video)
 {
