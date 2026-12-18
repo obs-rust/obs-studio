@@ -207,19 +207,48 @@ fn run(
         Some(result)
     }
 }
-/// Same rate, known format, known layout: what Rust copies (#6571).
-fn passes_through(src: resample_info, dst: resample_info) -> bool {
-    src.samples_per_sec == dst.samples_per_sec
-        && src.format == dst.format
-        && src.speakers == dst.speakers
-        && (1..=8).contains(&src.format)
-        && obs_media_io::audio_resampler_drift::output_channels(src.speakers) > 0
+/// Same rate, known layout, and a format pair handled directly by Rust
+/// (same-format copy or lossless/bit-exact same-rate format conversion, #6571).
+fn uses_fast_path(src: resample_info, dst: resample_info) -> bool {
+    if src.samples_per_sec != dst.samples_per_sec
+        || src.speakers != dst.speakers
+        || obs_media_io::audio_resampler_drift::output_channels(src.speakers) == 0
+    {
+        return false;
+    }
+    if !(1..=8).contains(&src.format) || !(1..=8).contains(&dst.format) {
+        return false;
+    }
+    src.format == dst.format
+        || matches!(dst.format, 4 | 8)
+        || matches!(
+            (src.format, dst.format),
+            (1, 5) | (5, 1) | (2, 6) | (6, 2) | (3, 7) | (7, 3)
+        )
+}
+/// Expected output bytes for `count` frames of all-zero input on a fast-path
+/// conversion: all zeros except U8/U8P (byte 0x00 -> -1.0f32) to FLT/FLTP.
+fn expected_zero_input_samples(src: resample_info, dst: resample_info, count: u32) -> Vec<Vec<u8>> {
+    let channels = usize::try_from(obs_media_io::audio_resampler_drift::output_channels(
+        dst.speakers,
+    ))
+    .unwrap();
+    let planes = if dst.format >= 5 { channels } else { 1 };
+    let stride = width(dst.format) * if dst.format >= 5 { 1 } else { channels };
+    let total_bytes = usize::try_from(count).unwrap() * stride;
+    if matches!(src.format, 1 | 5) && matches!(dst.format, 4 | 8) {
+        let neg_one = (-1.0f32).to_ne_bytes();
+        let plane: Vec<u8> = neg_one.iter().copied().cycle().take(total_bytes).collect();
+        vec![plane; planes]
+    } else {
+        vec![vec![0; total_bytes]; planes]
+    }
 }
 /// The C result with the documented difference applied: no kernel trace to
 /// compare, and before engagement a scripted conversion failure does not
-/// happen because no conversion runs. The input is all zeros, so the copied
-/// samples are zeros.
+/// happen because no conversion runs.
 fn expected_pass_through(
+    src: resample_info,
     dst: resample_info,
     failure: i32,
     packets: &[(u32, i64)],
@@ -230,7 +259,6 @@ fn expected_pass_through(
     ))
     .unwrap();
     let planes = if dst.format >= 5 { channels } else { 1 };
-    let stride = width(dst.format) * if dst.format >= 5 { 1 } else { channels };
     Some(
         c?.into_iter()
             .zip(packets)
@@ -240,8 +268,7 @@ fn expected_pass_through(
                     packet.ok = true;
                     packet.frames = count;
                     packet.offset = 0;
-                    packet.samples =
-                        vec![vec![0; usize::try_from(count).unwrap() * stride]; planes];
+                    packet.samples = expected_zero_input_samples(src, dst, count);
                     packet.untouched = (0..8).map(|plane| plane >= planes).collect();
                 }
                 packet
@@ -253,14 +280,14 @@ fn compare(src: resample_info, dst: resample_info, failure: i32, packets: &[(u32
     let _lock = KERNEL_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let rust = run(false, src, dst, failure, packets);
     let c = run(true, src, dst, failure, packets);
-    if passes_through(src, dst) {
+    if uses_fast_path(src, dst) {
         let rust = rust.map(|packets| {
             packets
                 .into_iter()
                 .map(|packet| Packet { trace: 0, ..packet })
                 .collect::<Vec<_>>()
         });
-        assert_eq!(rust, expected_pass_through(dst, failure, packets, c));
+        assert_eq!(rust, expected_pass_through(src, dst, failure, packets, c));
     } else {
         assert_eq!(rust, c);
     }
@@ -279,6 +306,58 @@ fn same_format_matches_except_the_kernel() {
                 compare(
                     info,
                     info,
+                    failure,
+                    &[
+                        (16, 0),
+                        (1024, 0),
+                        (32, 20_000_000),
+                        (1024, 0),
+                        (480, -20_000_000),
+                    ],
+                );
+            }
+        }
+    }
+}
+#[test]
+fn same_rate_format_conversion_matches_except_the_kernel() {
+    // Direct conversion first, then compensation engages and FFmpeg takes over.
+    let pairs = [
+        (2, 8),
+        (3, 8),
+        (1, 8),
+        (4, 8),
+        (6, 8),
+        (7, 8),
+        (5, 8),
+        (8, 4),
+        (2, 4),
+        (3, 4),
+        (1, 4),
+        (6, 4),
+        (7, 4),
+        (5, 4),
+        (2, 6),
+        (6, 2),
+        (3, 7),
+        (7, 3),
+        (1, 5),
+        (5, 1),
+    ];
+    for failure in 0..=6 {
+        for (src_fmt, dst_fmt) in pairs {
+            for (rate, layout) in [(48000, 1), (44100, 2), (48000, 8)] {
+                compare(
+                    resample_info {
+                        samples_per_sec: rate,
+                        format: src_fmt,
+                        speakers: layout,
+                    },
+                    resample_info {
+                        samples_per_sec: rate,
+                        format: dst_fmt,
+                        speakers: layout,
+                    },
                     failure,
                     &[
                         (16, 0),
