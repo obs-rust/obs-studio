@@ -32,6 +32,45 @@ static void checkStartPage(bool virtualCamera)
 	wizard.show();
 	QApplication::processEvents();
 
+	if (page->title() != "How will you use OBS-Studio-Rust?" ||
+	    page->subTitle() != "Your choice determines which setup steps come next.") {
+		qFatal("Expected the start page to explain which setup steps come next");
+	}
+	QStringList labels;
+	for (auto *label : page->findChildren<QLabel *>()) {
+		if (label->isVisible()) {
+			labels << label->text();
+		}
+	}
+	QStringList choices;
+	for (auto *button : page->findChildren<QRadioButton *>()) {
+		if (button->isVisible()) {
+			choices << button->text();
+		}
+	}
+	QStringList expected{"Streaming (and recording)", "Recording only"};
+	if (virtualCamera) {
+		expected << "Virtual camera only";
+	}
+	if (choices != expected ||
+	    !labels.contains(
+		    "Choose video settings, then your streaming service. Enter your stream key or connect "
+		    "your account. A short, optional bandwidth test helps pick your bitrate and resolution.") ||
+	    !labels.contains("No stream key needed. We test your encoder and pick a high-quality recording setup.") ||
+	    labels.contains("No tests. Keeps your canvas resolution at 30 fps.") != virtualCamera) {
+		qFatal("Expected each available choice and its setup description");
+	}
+	if (!labels.contains("These choices don't change buffering or latency.") ||
+	    !labels.contains(
+		    "We test your encoder for streaming or recording. Only streaming can test your upload bandwidth.") ||
+	    !labels.contains("This can be run at any time by going to the Tools menu.")) {
+		qFatal("Missing latency, test scope or Tools information");
+	}
+	const QString visible = page->title() + page->subTitle() + choices.join(' ') + labels.join(' ');
+	if (visible.contains("Optimize", Qt::CaseInsensitive)) {
+		qFatal("Setup choices must not promise optimization");
+	}
+
 	auto *notice = page->findChild<QLabel *>("forkNotice");
 	if (!notice || !notice->isVisible()) {
 		qFatal("Missing fork notice on the wizard start page");
