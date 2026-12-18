@@ -27,6 +27,14 @@ if(NOT CMAKE_OTOOL)
   set(CMAKE_OTOOL otool)
 endif()
 
+# A Linux cross build runs moc, uic and rcc from the pinned Linux host Qt (QT_HOST_PATH), not the Darwin prebuilt's
+# Mach-O tools; Qt's imported targets are global (CMAKE_FIND_PACKAGE_TARGETS_GLOBAL below), so one deferred call at the
+# top level rebinds them for every directory (#7181).
+if(CMAKE_CROSSCOMPILING AND QT_HOST_PATH)
+  include("${CMAKE_SOURCE_DIR}/cmake/cross/tier2-host-qt.cmake")
+  cmake_language(DEFER DIRECTORY "${CMAKE_SOURCE_DIR}" CALL obs_tier2_bind_host_qt "${QT_HOST_PATH}")
+endif()
+
 # SWIG hard codes the directory to its library directory at compile time. As obs-deps need to be relocatable, we need to
 # force SWIG to look for its files in a directory relative to the PREFIX_PATH. The best way to ensure this is to set the
 # SWIG_LIB environment variable.
