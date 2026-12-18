@@ -512,13 +512,13 @@ jobs:
         if: matrix.target == 'x86_64' && fromJSON(needs.check-event.outputs.codesign)
         id: codesign
         with:
-          codesignIdentity: ${{ secrets.MACOS_SIGNING_IDENTITY }}
-          codesignCertificate: ${{ secrets.MACOS_SIGNING_CERT }}
-          certificatePassword: ${{ secrets.MACOS_SIGNING_CERT_PASSWORD }}
-          keychainPassword: ${{ secrets.MACOS_KEYCHAIN_PASSWORD }}
-          provisioningProfile: ${{ secrets.MACOS_SIGNING_PROVISIONING_PROFILE }}
-          notarizationUser: ${{ secrets.MACOS_NOTARIZATION_USERNAME }}
-          notarizationPassword: ${{ secrets.MACOS_NOTARIZATION_PASSWORD }}
+          codesignIdentity: ${{ (github.event_name != 'pull_request' || inputs.mq-heavy-labels == '') && secrets.MACOS_SIGNING_IDENTITY || '' }}
+          codesignCertificate: ${{ (github.event_name != 'pull_request' || inputs.mq-heavy-labels == '') && secrets.MACOS_SIGNING_CERT || '' }}
+          certificatePassword: ${{ (github.event_name != 'pull_request' || inputs.mq-heavy-labels == '') && secrets.MACOS_SIGNING_CERT_PASSWORD || '' }}
+          keychainPassword: ${{ (github.event_name != 'pull_request' || inputs.mq-heavy-labels == '') && secrets.MACOS_KEYCHAIN_PASSWORD || '' }}
+          provisioningProfile: ${{ (github.event_name != 'pull_request' || inputs.mq-heavy-labels == '') && secrets.MACOS_SIGNING_PROVISIONING_PROFILE || '' }}
+          notarizationUser: ${{ (github.event_name != 'pull_request' || inputs.mq-heavy-labels == '') && secrets.MACOS_NOTARIZATION_USERNAME || '' }}
+          notarizationPassword: ${{ (github.event_name != 'pull_request' || inputs.mq-heavy-labels == '') && secrets.MACOS_NOTARIZATION_PASSWORD || '' }}
 
       # The GPU status light links Rust into every frontend build (#946), so
       # this job needs the Rust toolchain. setup-soldr provisions the one
@@ -553,10 +553,10 @@ jobs:
           s3-region: nyc3
           s3-cache-limit: 50G
         env:
-          SOLDR_S3_CACHE_ACCESS_KEY: ${{ secrets.SOLDR_S3_CACHE_ACCESS_KEY }}
-          SOLDR_S3_CACHE_SECRET_KEY: ${{ secrets.SOLDR_S3_CACHE_SECRET_KEY }}
+          SOLDR_S3_CACHE_ACCESS_KEY: ${{ (github.event_name != 'pull_request' || inputs.mq-heavy-labels == '') && secrets.SOLDR_S3_CACHE_ACCESS_KEY || '' }}
+          SOLDR_S3_CACHE_SECRET_KEY: ${{ (github.event_name != 'pull_request' || inputs.mq-heavy-labels == '') && secrets.SOLDR_S3_CACHE_SECRET_KEY || '' }}
           FLEET_CACHE_URL: ${{ vars.FLEET_CACHE_URL }}
-          FLEET_CACHE_TOKEN: ${{ secrets.FLEET_CACHE_TOKEN }}
+          FLEET_CACHE_TOKEN: ${{ (github.event_name != 'pull_request' || inputs.mq-heavy-labels == '') && secrets.FLEET_CACHE_TOKEN || '' }}
 
       # The x86_64 leg cross-builds on an arm64 runner and needs that
       # target's standard library too.
@@ -582,14 +582,14 @@ jobs:
         if: matrix.target == 'arm64'
         shell: bash
         env:
-          TWITCH_CLIENTID: ${{ secrets.TWITCH_CLIENT_ID }}
-          TWITCH_HASH: ${{ secrets.TWITCH_HASH }}
-          RESTREAM_CLIENTID: ${{ secrets.RESTREAM_CLIENTID }}
-          RESTREAM_HASH: ${{ secrets.RESTREAM_HASH }}
-          YOUTUBE_CLIENTID: ${{ secrets.YOUTUBE_CLIENTID }}
-          YOUTUBE_CLIENTID_HASH: ${{ secrets.YOUTUBE_CLIENTID_HASH }}
-          YOUTUBE_SECRET: ${{ secrets.YOUTUBE_SECRET }}
-          YOUTUBE_SECRET_HASH: ${{ secrets.YOUTUBE_SECRET_HASH }}
+          TWITCH_CLIENTID: ${{ (github.event_name != 'pull_request' || inputs.mq-heavy-labels == '') && secrets.TWITCH_CLIENT_ID || '' }}
+          TWITCH_HASH: ${{ (github.event_name != 'pull_request' || inputs.mq-heavy-labels == '') && secrets.TWITCH_HASH || '' }}
+          RESTREAM_CLIENTID: ${{ (github.event_name != 'pull_request' || inputs.mq-heavy-labels == '') && secrets.RESTREAM_CLIENTID || '' }}
+          RESTREAM_HASH: ${{ (github.event_name != 'pull_request' || inputs.mq-heavy-labels == '') && secrets.RESTREAM_HASH || '' }}
+          YOUTUBE_CLIENTID: ${{ (github.event_name != 'pull_request' || inputs.mq-heavy-labels == '') && secrets.YOUTUBE_CLIENTID || '' }}
+          YOUTUBE_CLIENTID_HASH: ${{ (github.event_name != 'pull_request' || inputs.mq-heavy-labels == '') && secrets.YOUTUBE_CLIENTID_HASH || '' }}
+          YOUTUBE_SECRET: ${{ (github.event_name != 'pull_request' || inputs.mq-heavy-labels == '') && secrets.YOUTUBE_SECRET || '' }}
+          YOUTUBE_SECRET_HASH: ${{ (github.event_name != 'pull_request' || inputs.mq-heavy-labels == '') && secrets.YOUTUBE_SECRET_HASH || '' }}
         run: >-
           uv run --no-project --with cmake==3.31.10 --with ninja==1.13.0
           ci/macos_app_build.py --arch arm64 --config '${{ needs.check-event.outputs.config }}'
@@ -622,14 +622,14 @@ jobs:
         if: matrix.target == 'x86_64'
         uses: ./.github/actions/build-obs
         env:
-          TWITCH_CLIENTID: ${{ secrets.TWITCH_CLIENT_ID }}
-          TWITCH_HASH: ${{ secrets.TWITCH_HASH }}
-          RESTREAM_CLIENTID: ${{ secrets.RESTREAM_CLIENTID }}
-          RESTREAM_HASH: ${{ secrets.RESTREAM_HASH }}
-          YOUTUBE_CLIENTID: ${{ secrets.YOUTUBE_CLIENTID }}
-          YOUTUBE_CLIENTID_HASH: ${{ secrets.YOUTUBE_CLIENTID_HASH }}
-          YOUTUBE_SECRET: ${{ secrets.YOUTUBE_SECRET }}
-          YOUTUBE_SECRET_HASH: ${{ secrets.YOUTUBE_SECRET_HASH }}
+          TWITCH_CLIENTID: ${{ (github.event_name != 'pull_request' || inputs.mq-heavy-labels == '') && secrets.TWITCH_CLIENT_ID || '' }}
+          TWITCH_HASH: ${{ (github.event_name != 'pull_request' || inputs.mq-heavy-labels == '') && secrets.TWITCH_HASH || '' }}
+          RESTREAM_CLIENTID: ${{ (github.event_name != 'pull_request' || inputs.mq-heavy-labels == '') && secrets.RESTREAM_CLIENTID || '' }}
+          RESTREAM_HASH: ${{ (github.event_name != 'pull_request' || inputs.mq-heavy-labels == '') && secrets.RESTREAM_HASH || '' }}
+          YOUTUBE_CLIENTID: ${{ (github.event_name != 'pull_request' || inputs.mq-heavy-labels == '') && secrets.YOUTUBE_CLIENTID || '' }}
+          YOUTUBE_CLIENTID_HASH: ${{ (github.event_name != 'pull_request' || inputs.mq-heavy-labels == '') && secrets.YOUTUBE_CLIENTID_HASH || '' }}
+          YOUTUBE_SECRET: ${{ (github.event_name != 'pull_request' || inputs.mq-heavy-labels == '') && secrets.YOUTUBE_SECRET || '' }}
+          YOUTUBE_SECRET_HASH: ${{ (github.event_name != 'pull_request' || inputs.mq-heavy-labels == '') && secrets.YOUTUBE_SECRET_HASH || '' }}
           XCODE_CAS_PATH: ${{ steps.setup.outputs.xcodeCasPath }}
         with:
           target: ${{ matrix.target }}
@@ -663,8 +663,8 @@ jobs:
           codesign: ${{ fromJSON(needs.check-event.outputs.codesign) && fromJSON(steps.codesign.outputs.haveCodesignIdent) }}
           codesignIdent: ${{ steps.codesign.outputs.codesignIdent }}
           notarize: ${{ fromJSON(needs.check-event.outputs.notarize) && fromJSON(steps.codesign.outputs.haveNotarizationUser) }}
-          codesignUser: ${{ secrets.MACOS_NOTARIZATION_USERNAME }}
-          codesignPass: ${{ secrets.MACOS_NOTARIZATION_PASSWORD }}
+          codesignUser: ${{ (github.event_name != 'pull_request' || inputs.mq-heavy-labels == '') && secrets.MACOS_NOTARIZATION_USERNAME || '' }}
+          codesignPass: ${{ (github.event_name != 'pull_request' || inputs.mq-heavy-labels == '') && secrets.MACOS_NOTARIZATION_PASSWORD || '' }}
 
       - name: Upload Artifacts 📡
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1

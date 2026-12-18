@@ -46,6 +46,9 @@ class ForkCiContractTest(unittest.TestCase):
             "${{ inputs.mq-heavy-labels != '' && fromJSON(inputs.mq-heavy-labels) || 'ubuntu-26.04' }}",
             "${{ inputs.mq-heavy-labels != '' && fromJSON(inputs.mq-heavy-labels) || 'ubuntu-latest' }}",
             "${{ inputs.mq-event-labels != '' && fromJSON(inputs.mq-event-labels) || 'ubuntu-latest' }}",
+            # macos-build: the arm64 leg cross-builds on Linux, the x86_64 leg stays on macos-26 (#7123).
+            "${{ matrix.target == 'arm64' && (inputs.mq-heavy-labels != '' && fromJSON(inputs.mq-heavy-labels) "
+            "|| 'ubuntu-26.04') || 'macos-26' }}",
         }
         tier2 = (
             "${{ needs.reserve-tier2-linux-build.outputs.runs-on != '' "

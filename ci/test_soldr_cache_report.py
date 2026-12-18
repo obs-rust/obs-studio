@@ -135,10 +135,10 @@ class WorkflowWiring(unittest.TestCase):
                 self.assertIn("||", step)
                 self.assertIn("always()", step)
 
-    def test_macos_build_installs_uv_when_native_reuse_did_not(self) -> None:
+    def test_macos_build_installs_uv_for_the_report_on_every_leg(self) -> None:
         job = job_block("macos-build")
         step = step_block(job, "Set Up uv for the soldr Cache Report")
-        self.assertIn("native-cache-reuse-source == ''", step)
+        self.assertIn("if: always()", step)
         self.assertIn("save-cache: ${{ github.ref == 'refs/heads/master' }}", step)
         self.assertLess(job.index("Set Up uv for the soldr Cache Report"), job.index(self.STEP))
 
