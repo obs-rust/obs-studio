@@ -1,21 +1,32 @@
 #include "libobs/build/libobs.pch.h"
 
-/* scene_save_item() and scene_save(), moved verbatim out of obs-scene.c.h
- * before their Rust port (#7117). They stay static in libobs.core-source:
- * the scene and group source types' .save in obs-scene.c.h and
- * obs_sceneitem_save_item() in obs-sceneitem-save-add-fields.c.h call them.
- * get_ungrouped_transform(), pos_to_absolute(), size_to_absolute(),
- * item_canvas_scale(), full_lock(), full_unlock(), scene_load_cx() and
- * scene_load_cy() are static in obs-scene.c.h, later in this unity group. */
-static void get_ungrouped_transform(obs_sceneitem_t *group, obs_sceneitem_t *item, struct vec2 *pos, struct vec2 *scale,
-				    float *rot);
-static inline void pos_to_absolute(struct vec2 *dst, const struct vec2 *v, const obs_sceneitem_t *item);
-static inline void size_to_absolute(struct vec2 *dst, const struct vec2 *v, const obs_sceneitem_t *item);
-static inline void item_canvas_scale(struct vec2 *dst, const obs_sceneitem_t *item);
-static inline void full_lock(struct obs_scene *scene);
-static inline void full_unlock(struct obs_scene *scene);
-static inline uint32_t scene_load_cx(const struct obs_scene *scene);
-static inline uint32_t scene_load_cy(const struct obs_scene *scene);
+/* scene_save_item() and scene_save(), moved verbatim out of obs-scene.c.h,
+ * kept for the C reference (group libobs.ported-scene-save), where
+ * obs_scene_save_item() and obs_scene_save() in obs-scene-save-entry.c.h
+ * call them. The hybrid runs the Rust port (obs-scene::scene_save, #7117)
+ * over obs-scene-save-fields.c.h. get_ungrouped_transform(),
+ * pos_to_absolute(), size_to_absolute(), item_canvas_scale(), full_lock(),
+ * full_unlock(), scene_load_cx() and scene_load_cy() are static in
+ * obs-scene.c.h, in libobs.core-source, which obs-scene-save-fields.c.h
+ * hands over. */
+void obs_scene_save_ungrouped_transform(obs_sceneitem_t *group, obs_sceneitem_t *item, struct vec2 *pos,
+					struct vec2 *scale, float *rot);
+void obs_scene_save_pos_to_absolute(struct vec2 *dst, const struct vec2 *v, const obs_sceneitem_t *item);
+void obs_scene_save_size_to_absolute(struct vec2 *dst, const struct vec2 *v, const obs_sceneitem_t *item);
+void obs_scene_save_item_canvas_scale(struct vec2 *dst, const obs_sceneitem_t *item);
+void obs_scene_save_full_lock(obs_scene_t *scene);
+void obs_scene_save_full_unlock(obs_scene_t *scene);
+uint32_t obs_scene_save_cx(const obs_scene_t *scene);
+uint32_t obs_scene_save_cy(const obs_scene_t *scene);
+
+#define get_ungrouped_transform obs_scene_save_ungrouped_transform
+#define pos_to_absolute obs_scene_save_pos_to_absolute
+#define size_to_absolute obs_scene_save_size_to_absolute
+#define item_canvas_scale obs_scene_save_item_canvas_scale
+#define full_lock obs_scene_save_full_lock
+#define full_unlock obs_scene_save_full_unlock
+#define scene_load_cx obs_scene_save_cx
+#define scene_load_cy obs_scene_save_cy
 
 static void scene_save(void *data, obs_data_t *settings);
 
@@ -141,3 +152,12 @@ static void scene_save(void *data, obs_data_t *settings)
 	obs_data_set_array(settings, "items", array);
 	obs_data_array_release(array);
 }
+
+#undef scene_load_cy
+#undef scene_load_cx
+#undef full_unlock
+#undef full_lock
+#undef item_canvas_scale
+#undef size_to_absolute
+#undef pos_to_absolute
+#undef get_ungrouped_transform
