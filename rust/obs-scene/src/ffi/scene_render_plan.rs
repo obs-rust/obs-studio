@@ -295,3 +295,151 @@ pub extern "C" fn obs_scene_render_technique(
 ) -> obs_scene_render_enum {
     technique_value(core::technique(upscale, current_space, source_space))
 }
+
+/// `struct obs_scene_render_item_input` (`obs-scene-render-plan.h`).
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[allow(non_camel_case_types)]
+pub struct obs_scene_render_item_input {
+    pub triggers: obs_scene_render_triggers,
+    pub scale_x: f32,
+    pub scale_y: f32,
+    pub sdr_white_level: f32,
+    pub current_space: c_int,
+    pub source_space: c_int,
+    pub has_texrender: bool,
+    pub format_matches: bool,
+    pub user_visible: bool,
+    pub show_active: bool,
+    pub hide_active: bool,
+}
+
+/// `struct obs_scene_render_item_plan` (`obs-scene-render-plan.h`).
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[allow(non_camel_case_types)]
+pub struct obs_scene_render_item_plan {
+    /// An `enum obs_scene_render_texrender` value.
+    pub texrender_action: c_int,
+    /// An `enum obs_scene_render_child_id` value.
+    pub child: c_int,
+    /// Row index into `obs_blend_mode_params[]`.
+    pub blend_row: c_int,
+    /// An `enum obs_scene_render_technique_id` value.
+    pub technique: c_int,
+    pub effect: obs_scene_render_effect_plan,
+    pub multiplier: f32,
+    pub crop_offset_x: f32,
+    pub crop_offset_y: f32,
+    pub use_texrender: bool,
+    pub linear_srgb: bool,
+    pub texcoords_centered: bool,
+    pub clear_white: bool,
+}
+
+/// `struct obs_scene_render_size_plan` (`obs-scene-render-plan.h`).
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[allow(non_camel_case_types)]
+pub struct obs_scene_render_size_plan {
+    pub cx: u32,
+    pub cy: u32,
+    pub size_empty: bool,
+}
+
+/// `void obs_scene_render_item_plan(const struct obs_scene_render_item_input *input,
+/// const struct matrix4 *draw_transform, struct obs_scene_render_item_plan *plan)`.
+///
+/// # Safety
+///
+/// When non-null, `input` and `draw_transform` must be valid for reads and
+/// `plan` valid for writes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn obs_scene_render_item_plan(
+    input: *const obs_scene_render_item_input,
+    draw_transform: *const matrix4,
+    plan: *mut obs_scene_render_item_plan,
+) {
+    if input.is_null() || plan.is_null() {
+        return;
+    }
+    // SAFETY: `input` is non-null and readable, `plan` is non-null and writable.
+    let (raw, out) = unsafe { (&*input, &mut *plan) };
+    let t = Triggers::from(raw.triggers);
+    let use_texrender = core::texture_enabled(&t);
+    let action = core::texrender_action(raw.has_texrender, use_texrender, raw.format_matches);
+    let draw_child = core::child(raw.user_visible, raw.show_active, raw.hide_active);
+    let srgb = core::linear_srgb(use_texrender, t.blend_method);
+
+    out.use_texrender = use_texrender;
+    out.texrender_action = texrender_value(action).cast_signed();
+    out.child = child_value(draw_child).cast_signed();
+    out.linear_srgb = srgb;
+
+    if use_texrender {
+        let eff = core::effect(t.scale_filter, raw.scale_x, raw.scale_y);
+        out.effect = obs_scene_render_effect_plan {
+            effect: effect_value(eff.effect),
+            point_sampler: eff.point_sampler,
+            base_dimension: eff.base_dimension,
+            upscale: eff.upscale,
+        };
+        out.multiplier = core::multiplier(raw.current_space, raw.source_space, raw.sdr_white_level);
+        out.technique = technique_value(core::technique(
+            eff.upscale,
+            raw.current_space,
+            raw.source_space,
+        ))
+        .cast_signed();
+        out.blend_row = core::blend_row(t.blend_type);
+        out.clear_white = core::clear_white(t.blend_type);
+        out.crop_offset_x = crate::crop::crop_offset(t.crop_left, t.bounds_crop_left);
+        out.crop_offset_y = crate::crop::crop_offset(t.crop_top, t.bounds_crop_top);
+        out.texcoords_centered = false;
+    } else {
+        out.texcoords_centered = if draw_child == Child::Source && !draw_transform.is_null() {
+            // SAFETY: `draw_transform` is non-null and readable per caller contract.
+            let m = Matrix4::from(unsafe { ptr::read(draw_transform) });
+            core::texcoords_centered(&m)
+        } else {
+            false
+        };
+        out.clear_white = false;
+        out.crop_offset_x = 0.0;
+        out.crop_offset_y = 0.0;
+        out.effect = obs_scene_render_effect_plan {
+            effect: OBS_SCENE_RENDER_EFFECT_DEFAULT,
+            point_sampler: false,
+            base_dimension: false,
+            upscale: false,
+        };
+        out.multiplier = 1.0;
+        out.technique = OBS_SCENE_RENDER_TECH_DRAW.cast_signed();
+        out.blend_row = core::BLEND_NORMAL;
+    }
+}
+
+/// `void obs_scene_render_texrender_size(const struct obs_scene_render_triggers *triggers,
+/// uint32_t width, uint32_t height, struct obs_scene_render_size_plan *plan)`.
+///
+/// # Safety
+///
+/// When non-null, `triggers` must be valid for reads and `plan` valid for writes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn obs_scene_render_texrender_size(
+    triggers: *const obs_scene_render_triggers,
+    width: u32,
+    height: u32,
+    plan: *mut obs_scene_render_size_plan,
+) {
+    if triggers.is_null() || plan.is_null() {
+        return;
+    }
+    // SAFETY: `triggers` is non-null and readable, `plan` is non-null and writable.
+    let (raw, out) = unsafe { (&*triggers, &mut *plan) };
+    let t = Triggers::from(*raw);
+    let s = core::texrender_size(&t, width, height);
+    out.cx = s.cx;
+    out.cy = s.cy;
+    out.size_empty = s.size_empty;
+}

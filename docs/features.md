@@ -758,6 +758,10 @@ not get a line.
   [#1176](https://github.com/obs-rust/obs-studio/pull/1176),
   [#1177](https://github.com/obs-rust/obs-studio/pull/1177),
   [#1178](https://github.com/obs-rust/obs-studio/pull/1178).
+- **Faster scene collection discovery.** OBS spends less time listing large
+  scene collections at startup. *All*, 2026-12-14. Issue
+  [#6577](https://github.com/obs-rust/obs-studio/issues/6577), PR
+  [#6748](https://github.com/obs-rust/obs-studio/pull/6748).
 - **Settings load and save faster.** Storing and reloading scene collections,
   profiles and source settings no longer takes about a third longer than the
   original C code: the JSON round trip is 28-32 % faster than before. *All*,

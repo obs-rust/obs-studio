@@ -12,3 +12,5 @@ obs_scene_texcoords_centered
 obs_scene_render_effect
 obs_scene_render_multiplier
 obs_scene_render_technique
+obs_scene_render_item_plan
+obs_scene_render_texrender_size

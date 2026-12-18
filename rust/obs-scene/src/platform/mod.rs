@@ -45,6 +45,26 @@ cfg_select! {
             crate::audio_mix::mix_with_buf_scalar(out, input, gain);
         }
 
+        #[target_feature(enable = "avx2")]
+        fn mix_add_planes_avx2<'a, I>(planes: I)
+        where
+            I: IntoIterator<Item = (&'a mut [f32], &'a [f32])>,
+        {
+            for (out, input) in planes {
+                crate::audio_mix::mix_add_scalar(out, input);
+            }
+        }
+
+        #[target_feature(enable = "avx2")]
+        fn mix_with_buf_planes_avx2<'a, I>(planes: I, gain: &[f32])
+        where
+            I: IntoIterator<Item = (&'a mut [f32], &'a [f32])>,
+        {
+            for (out, input) in planes {
+                crate::audio_mix::mix_with_buf_scalar(out, input, gain);
+            }
+        }
+
         pub(crate) fn mix_add(out: &mut [f32], input: &[f32]) {
             if std::arch::is_x86_feature_detected!("avx2") {
                 // SAFETY: the CPU has AVX2, checked on the line above.
@@ -68,6 +88,40 @@ cfg_select! {
                 crate::audio_mix::mix_with_buf_scalar(out, input, gain);
             }
         }
+
+        pub(crate) fn mix_add_planes<'a, I>(planes: I)
+        where
+            I: IntoIterator<Item = (&'a mut [f32], &'a [f32])>,
+        {
+            if std::arch::is_x86_feature_detected!("avx2") {
+                // SAFETY: the CPU has AVX2, checked on the line above.
+                #[allow(unsafe_code)]
+                unsafe {
+                    mix_add_planes_avx2(planes);
+                }
+            } else {
+                for (out, input) in planes {
+                    crate::audio_mix::mix_add_scalar(out, input);
+                }
+            }
+        }
+
+        pub(crate) fn mix_with_buf_planes<'a, I>(planes: I, gain: &[f32])
+        where
+            I: IntoIterator<Item = (&'a mut [f32], &'a [f32])>,
+        {
+            if std::arch::is_x86_feature_detected!("avx2") {
+                // SAFETY: the CPU has AVX2, checked on the line above.
+                #[allow(unsafe_code)]
+                unsafe {
+                    mix_with_buf_planes_avx2(planes, gain);
+                }
+            } else {
+                for (out, input) in planes {
+                    crate::audio_mix::mix_with_buf_scalar(out, input, gain);
+                }
+            }
+        }
     }
     _ => {
         pub(crate) fn mix_add(out: &mut [f32], input: &[f32]) {
@@ -76,6 +130,24 @@ cfg_select! {
 
         pub(crate) fn mix_with_buf(out: &mut [f32], input: &[f32], gain: &[f32]) {
             crate::audio_mix::mix_with_buf_scalar(out, input, gain);
+        }
+
+        pub(crate) fn mix_add_planes<'a, I>(planes: I)
+        where
+            I: IntoIterator<Item = (&'a mut [f32], &'a [f32])>,
+        {
+            for (out, input) in planes {
+                crate::audio_mix::mix_add_scalar(out, input);
+            }
+        }
+
+        pub(crate) fn mix_with_buf_planes<'a, I>(planes: I, gain: &[f32])
+        where
+            I: IntoIterator<Item = (&'a mut [f32], &'a [f32])>,
+        {
+            for (out, input) in planes {
+                crate::audio_mix::mix_with_buf_scalar(out, input, gain);
+            }
         }
     }
 }

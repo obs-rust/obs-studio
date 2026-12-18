@@ -2,6 +2,8 @@
 
 #include <obs.hpp>
 
+#include <components/VolumeMeterCacheKey.hpp>
+
 #include <QMutex>
 #include <QPixmap>
 #include <QWidget>
@@ -90,6 +92,10 @@ private:
 	void updateTickLabelTokenSize();
 
 	QPixmap backgroundCache;
+	VolumeMeterCache::VolumeMeterBackgroundCacheState backgroundCacheState;
+	std::uint64_t cachedFontHash{0};
+	bool backgroundCacheDirty{true};
+	VolumeMeterBackgroundKey buildBackgroundKey() const;
 	void updateBackgroundCache(bool force = false);
 
 	QSize tickTextTokenRect;
@@ -207,6 +213,7 @@ public:
 protected:
 	void paintEvent(QPaintEvent *event) override;
 	void showEvent(QShowEvent *event) override;
+	void changeEvent(QEvent *event) override;
 
 private slots:
 	void onSourceDestroyed() { deleteLater(); }

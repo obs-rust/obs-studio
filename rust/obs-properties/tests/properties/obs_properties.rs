@@ -751,3 +751,141 @@ fn test_modified_callbacks() {
         obs_data::ffi::obs_data::obs_data_release(settings);
     }
 }
+
+#[test]
+fn indexed_add_get_remove_avoids_quadratic_linear_scans() {
+    use std::ffi::CString;
+
+    let top_names: Vec<CString> = (0..64)
+        .map(|i| CString::new(format!("top_{i}")).unwrap())
+        .collect();
+    let group_names: Vec<CString> = (0..16)
+        .map(|i| CString::new(format!("grp_{i}")).unwrap())
+        .collect();
+    let miss_names: Vec<CString> = (0..32)
+        .map(|i| CString::new(format!("miss_{i}")).unwrap())
+        .collect();
+
+    unsafe {
+        let props = obs_properties_create();
+        let inner = obs_properties_create();
+        let before = obs_properties::props::linear_scan_steps();
+
+        for name in &group_names {
+            assert!(!obs_properties_add_bool(inner, name.as_ptr(), c!("G")).is_null());
+        }
+        assert!(
+            !obs_properties_add_group(props, c!("group0"), c!("Group 0"), GROUP_NORMAL, inner)
+                .is_null()
+        );
+        for name in &top_names {
+            assert!(!obs_properties_add_bool(props, name.as_ptr(), c!("T")).is_null());
+        }
+        for name in &top_names {
+            assert!(!obs_properties_get(props, name.as_ptr()).is_null());
+        }
+        for name in &group_names {
+            assert!(!obs_properties_get(props, name.as_ptr()).is_null());
+        }
+        for name in &miss_names {
+            assert!(obs_properties_get(props, name.as_ptr()).is_null());
+        }
+        for name in top_names.iter().take(32) {
+            obs_properties_remove_by_name(props, name.as_ptr());
+        }
+
+        let scans = obs_properties::props::linear_scan_steps() - before;
+        obs_properties_destroy(props);
+
+        if cfg!(debug_assertions) {
+            assert!(
+                scans <= 128,
+                "expected O(1) indexed add/get/remove (<= 128 linear scan steps), got {scans}"
+            );
+        }
+    }
+}
+
+#[test]
+fn grouped_destroy_avoids_quadratic_front_shifts() {
+    use std::ffi::CString;
+
+    let names: Vec<CString> = (0..64)
+        .map(|i| CString::new(format!("prop_{i}")).unwrap())
+        .collect();
+
+    unsafe {
+        let props = obs_properties_create();
+        let inner = obs_properties_create();
+        assert!(!obs_properties_add_bool(inner, c!("inside"), c!("Inside")).is_null());
+        assert!(
+            !obs_properties_add_group(props, c!("g"), c!("Group"), GROUP_NORMAL, inner).is_null()
+        );
+        for name in &names {
+            assert!(!obs_properties_add_bool(props, name.as_ptr(), c!("P")).is_null());
+        }
+
+        let before = obs_properties::props::destroy_shift_count();
+        obs_properties_destroy(props);
+        let shifts = obs_properties::props::destroy_shift_count() - before;
+
+        if cfg!(debug_assertions) {
+            assert_eq!(
+                shifts, 0,
+                "grouped destroy shifted {shifts} elements via front Vec::remove(0)"
+            );
+        }
+    }
+}
+
+#[test]
+fn apply_settings_and_add_group_avoid_temp_vec_clones() {
+    use std::ffi::CString;
+
+    let top_names: Vec<CString> = (0..32)
+        .map(|i| CString::new(format!("t_{i}")).unwrap())
+        .collect();
+    let inner_names: Vec<CString> = (0..16)
+        .map(|i| CString::new(format!("i_{i}")).unwrap())
+        .collect();
+
+    unsafe {
+        let settings = obs_data::ffi::obs_data::obs_data_create();
+        let props = obs_properties_create();
+        let inner = obs_properties_create();
+
+        for (idx, name) in inner_names.iter().enumerate() {
+            let p = obs_properties_add_bool(inner, name.as_ptr(), c!("I"));
+            assert!(!p.is_null());
+            if idx == 0 {
+                obs_property_set_modified_callback(p, Some(modified_cb));
+            }
+        }
+        for (idx, name) in top_names.iter().enumerate() {
+            let p = obs_properties_add_bool(props, name.as_ptr(), c!("T"));
+            assert!(!p.is_null());
+            if idx == 31 {
+                obs_property_set_modified_callback(p, Some(modified_cb));
+            }
+        }
+
+        let before = obs_properties::props::temp_vec_clone_count();
+        assert!(!obs_properties_add_group(props, c!("g"), c!("G"), GROUP_NORMAL, inner).is_null());
+        reset_calls();
+        obs_properties_apply_settings(props, settings);
+        let clones = obs_properties::props::temp_vec_clone_count() - before;
+
+        let names: Vec<String> = calls().into_iter().map(|c| c.0).collect();
+        assert_eq!(names, ["i_0", "t_31"]);
+
+        obs_properties_destroy(props);
+        obs_data::ffi::obs_data::obs_data_release(settings);
+
+        if cfg!(debug_assertions) {
+            assert_eq!(
+                clones, 0,
+                "add_group / apply_settings performed {clones} temporary Vec clones"
+            );
+        }
+    }
+}

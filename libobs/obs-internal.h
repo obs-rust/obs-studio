@@ -407,15 +407,29 @@ struct obs_hotkey_binding_fields {
 	bool *modifiers_match;
 };
 
+/* Stride and field byte offsets of struct obs_hotkey_binding for the batched
+ * 40 Hz poll (obs_hotkeys_query_bindings), so the Rust shim walks the
+ * contiguous bindings array in one C->Rust call without mirroring the C
+ * struct layout or calling obs_hotkey_binding_fields() per binding. */
+struct obs_hotkey_binding_layout {
+	size_t stride;
+	size_t key_offset;
+	size_t pressed_offset;
+	size_t modifiers_match_offset;
+};
+
 /* The hotkey press state machine (obs-hotkey-press.c): whether one binding is
- * pressed or released. The hotkey thread calls obs_hotkey_binding_query() for
- * every binding on each poll, and obs_hotkey_inject_event() calls
- * obs_hotkey_binding_inject(), with the hotkey mutex held. It reaches the
- * binding through obs_hotkey_binding_fields(), reads the key state through
- * obs_hotkey_key_is_pressed(), and presses or releases a binding (its
- * hotkey's pressed count and callback) through obs_hotkey_binding_press() and
- * obs_hotkey_binding_release(), in obs-hotkey.c. Not exported. */
+ * pressed or released. The hotkey thread calls obs_hotkeys_query_bindings()
+ * once per 25 ms poll, and obs_hotkey_inject_event() calls
+ * obs_hotkey_binding_inject(), with the hotkey mutex held. The per-binding
+ * entry points reach the binding through obs_hotkey_binding_fields(), read
+ * the key state through obs_hotkey_key_is_pressed(), and press or release a
+ * binding (its hotkey's pressed count and callback) through
+ * obs_hotkey_binding_press() and obs_hotkey_binding_release(), in
+ * obs-hotkey.c. Not exported. */
 uint32_t obs_hotkeys_query_modifiers(void);
+void obs_hotkeys_query_bindings(obs_hotkey_binding_t *bindings, size_t count,
+				const struct obs_hotkey_binding_layout *layout, bool no_press, bool strict_modifiers);
 void obs_hotkey_binding_query(obs_hotkey_binding_t *binding, uint32_t modifiers, bool no_press, bool strict_modifiers);
 void obs_hotkey_binding_inject(obs_hotkey_binding_t *binding, obs_key_combination_t hotkey, bool pressed,
 			       bool strict_modifiers);

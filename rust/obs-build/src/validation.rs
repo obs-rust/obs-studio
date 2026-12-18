@@ -450,6 +450,10 @@ pub fn build_c_tests(
         ),
         ("OBS::native-test-cmocka".into(), cmocka_interface.into()),
         (
+            "jansson::jansson".into(),
+            graph::Dependency::package(&build.target, "jansson")?,
+        ),
+        (
             "m".into(),
             graph::Dependency {
                 link_options: crate::platform::native_test_math_options(&build.target),
@@ -578,9 +582,6 @@ pub fn build_c_tests(
                 },
             );
         }
-        let mut jansson = SharedLibrary::default();
-        add_package(&mut jansson, &build.target, "jansson")?;
-        interfaces.insert("jansson::jansson".into(), jansson.into());
         for name in ["crypt32", "iphlpapi", "winmm", "ws2_32"] {
             interfaces.insert(
                 name.into(),

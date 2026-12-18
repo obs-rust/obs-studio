@@ -178,3 +178,58 @@ pub fn mixes(apply_buf: bool, visible: bool, hide_active: bool) -> bool {
 pub fn adds(audio_is_duplicated: bool) -> bool {
     !audio_is_duplicated
 }
+
+/// Inputs for one item in [`pick_batch`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct PickInput {
+    pub visible: bool,
+    pub show_active: bool,
+    pub hide_active: bool,
+}
+
+/// Inputs for one item in [`counts_batch`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct CountInput {
+    pub pending: bool,
+    pub visible: bool,
+    pub hide_active: bool,
+}
+
+/// Batched [`pick`] over a slice of scene items.
+pub fn pick_batch(inputs: &[PickInput], out: &mut [Child]) {
+    for (inp, slot) in inputs.iter().zip(out.iter_mut()) {
+        *slot = pick(inp.visible, inp.show_active, inp.hide_active);
+    }
+}
+
+/// Batched [`counts`] over a slice of scene items.
+pub fn counts_batch(inputs: &[CountInput], out: &mut [bool]) {
+    for (inp, slot) in inputs.iter().zip(out.iter_mut()) {
+        *slot = counts(inp.pending, inp.visible, inp.hide_active);
+    }
+}
+
+/// Batched [`earliest`] fold + [`silent`] check over a slice of source timestamps.
+#[must_use]
+pub fn earliest_batch(timestamp: u64, source_ts: &[u64]) -> (u64, bool) {
+    let min_ts = source_ts.iter().copied().fold(timestamp, earliest);
+    (min_ts, silent(min_ts))
+}
+
+/// Combined [`frames`] + [`mixes`] decision for Pass 2 of `scene_audio_render()`.
+#[must_use]
+pub fn item_mix(
+    pending: bool,
+    source_ts: u64,
+    timestamp: u64,
+    sample_rate: u64,
+    apply_buf: bool,
+    visible: bool,
+    hide_active: bool,
+) -> Option<Frames> {
+    let w = frames(pending, source_ts, timestamp, sample_rate)?;
+    if !mixes(apply_buf, visible, hide_active) {
+        return None;
+    }
+    Some(w)
+}

@@ -42,9 +42,12 @@ use obs_c_oracle::scene_audio_window::{
 use obs_scene::audio_window::AUDIO_OUTPUT_FRAMES;
 use obs_scene::ffi::scene_audio_window::{
     OBS_SCENE_AUDIO_WINDOW_HIDE, OBS_SCENE_AUDIO_WINDOW_SHOW, OBS_SCENE_AUDIO_WINDOW_SOURCE,
-    obs_scene_audio_window, obs_scene_audio_window_adds, obs_scene_audio_window_counts,
-    obs_scene_audio_window_earliest, obs_scene_audio_window_frames, obs_scene_audio_window_mixes,
-    obs_scene_audio_window_pick, obs_scene_audio_window_silent,
+    obs_scene_audio_window, obs_scene_audio_window_adds, obs_scene_audio_window_count_input,
+    obs_scene_audio_window_counts, obs_scene_audio_window_counts_batch,
+    obs_scene_audio_window_earliest, obs_scene_audio_window_earliest_batch,
+    obs_scene_audio_window_frames, obs_scene_audio_window_item_mix, obs_scene_audio_window_mixes,
+    obs_scene_audio_window_pick, obs_scene_audio_window_pick_batch,
+    obs_scene_audio_window_pick_input, obs_scene_audio_window_silent,
 };
 use proptest::prelude::*;
 
@@ -427,5 +430,193 @@ proptest! {
     #[test]
     fn scene_render_decisions(items in prop::collection::vec(any_item(), 0..9), rate in any_rate()) {
         prop_assert_eq!(render(&rust_side(), &items, rate), render(&c_side(), &items, rate));
+    }
+}
+
+#[test]
+fn batch_audio_window_null_safety_and_call_counts() {
+    // SAFETY: verifying explicit NULL and zero-count guards.
+    unsafe {
+        obs_scene_audio_window_pick_batch(std::ptr::null(), std::ptr::null_mut(), 4);
+        obs_scene_audio_window_counts_batch(std::ptr::null(), std::ptr::null_mut(), 4);
+        let mut silent = false;
+        let ts = obs_scene_audio_window_earliest_batch(0, std::ptr::null(), 4, &raw mut silent);
+        assert_eq!(ts, 0);
+        assert!(silent);
+        assert_eq!(
+            obs_scene_audio_window_earliest_batch(TICK, std::ptr::null(), 0, std::ptr::null_mut()),
+            TICK
+        );
+    }
+
+    // 10-item scene: Pass 1 + silent unbatched = 3*10 + 1 = 31 calls; batched = 3 calls.
+    // Pass 2 decisions (pick + frames + mixes) unbatched = 3*10 = 30 calls; batched = 1 + 10 = 11 calls.
+    let n = 10usize;
+    let pick_inputs = vec![
+        obs_scene_audio_window_pick_input {
+            visible: true,
+            show_active: false,
+            hide_active: false,
+        };
+        n
+    ];
+    let count_inputs = vec![
+        obs_scene_audio_window_count_input {
+            pending: false,
+            visible: true,
+            hide_active: false,
+        };
+        n
+    ];
+    let ts_inputs: Vec<u64> = (0..n).map(|i| TICK + (i as u64) * 1000).collect();
+
+    let mut children = vec![0; n];
+    let mut counted = vec![false; n];
+    let mut silent = true;
+    let mut batched_pass1_calls = 0usize;
+    // SAFETY: slices have length `n`.
+    let earliest = unsafe {
+        obs_scene_audio_window_pick_batch(pick_inputs.as_ptr(), children.as_mut_ptr(), n);
+        batched_pass1_calls += 1;
+        obs_scene_audio_window_counts_batch(count_inputs.as_ptr(), counted.as_mut_ptr(), n);
+        batched_pass1_calls += 1;
+        let ts = obs_scene_audio_window_earliest_batch(0, ts_inputs.as_ptr(), n, &raw mut silent);
+        batched_pass1_calls += 1;
+        ts
+    };
+    assert_eq!(batched_pass1_calls, 3);
+    assert_eq!(earliest, TICK);
+    assert!(!silent);
+    assert!(children.iter().all(|&c| c == OBS_SCENE_AUDIO_WINDOW_SOURCE));
+    assert!(counted.iter().all(|&c| c));
+
+    let mut batched_pass2_calls = 0usize;
+    // SAFETY: slices have length `n`.
+    unsafe {
+        obs_scene_audio_window_pick_batch(pick_inputs.as_ptr(), children.as_mut_ptr(), n);
+        batched_pass2_calls += 1;
+    }
+    for &ts in &ts_inputs {
+        let w = obs_scene_audio_window_item_mix(false, ts, earliest, 48000, false, true, false);
+        batched_pass2_calls += 1;
+        assert!(w.mix);
+    }
+    assert_eq!(batched_pass2_calls, 1 + n);
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(obs_c_oracle::parity::cases(2000)))]
+
+    #[test]
+    fn batch_audio_window_matches_oracle(
+        items in prop::collection::vec(any_item(), 0..70),
+        rate in any_rate(),
+    ) {
+        let pick_in: Vec<obs_scene_audio_window_pick_input> = items
+            .iter()
+            .map(|it| obs_scene_audio_window_pick_input {
+                visible: it.visible,
+                show_active: it.show_active,
+                hide_active: it.hide_active,
+            })
+            .collect();
+        let mut got_children = vec![-1; items.len()];
+        // SAFETY: slices have matching lengths.
+        unsafe {
+            obs_scene_audio_window_pick_batch(
+                pick_in.as_ptr(),
+                got_children.as_mut_ptr(),
+                items.len(),
+            );
+        }
+
+        let count_in: Vec<obs_scene_audio_window_count_input> = items
+            .iter()
+            .map(|it| obs_scene_audio_window_count_input {
+                pending: it.pending,
+                visible: it.visible,
+                hide_active: it.hide_active,
+            })
+            .collect();
+        let mut got_counts = vec![false; items.len()];
+        // SAFETY: slices have matching lengths.
+        unsafe {
+            obs_scene_audio_window_counts_batch(
+                count_in.as_ptr(),
+                got_counts.as_mut_ptr(),
+                items.len(),
+            );
+        }
+
+        let mut ts_batch = Vec::new();
+        let mut c_earliest = 0u64;
+        for (idx, it) in items.iter().enumerate() {
+            // SAFETY: oracle takes plain values.
+            let c_child = unsafe {
+                oracle_obs_scene_audio_window_pick(it.visible, it.show_active, it.hide_active)
+            };
+            prop_assert_eq!(got_children[idx], c_child);
+
+            // SAFETY: oracle takes plain values.
+            let c_count = unsafe {
+                oracle_obs_scene_audio_window_counts(it.pending, it.visible, it.hide_active)
+            };
+            prop_assert_eq!(got_counts[idx], c_count);
+            if c_count {
+                ts_batch.push(it.ts);
+                // SAFETY: oracle takes plain values.
+                c_earliest = unsafe { oracle_obs_scene_audio_window_earliest(c_earliest, it.ts) };
+            }
+        }
+
+        let mut got_silent = false;
+        // SAFETY: valid slice and local bool.
+        let got_earliest = unsafe {
+            obs_scene_audio_window_earliest_batch(
+                0,
+                ts_batch.as_ptr(),
+                ts_batch.len(),
+                &raw mut got_silent,
+            )
+        };
+        // SAFETY: oracle takes plain values.
+        let c_silent = unsafe { oracle_obs_scene_audio_window_silent(c_earliest) };
+        prop_assert_eq!(got_earliest, c_earliest);
+        prop_assert_eq!(got_silent, c_silent);
+
+        if !c_silent {
+            for it in &items {
+                let got = obs_scene_audio_window_item_mix(
+                    it.pending,
+                    it.ts,
+                    got_earliest,
+                    rate,
+                    it.apply_buf,
+                    it.visible,
+                    it.hide_active,
+                );
+                // SAFETY: oracle takes plain values.
+                let c_w = unsafe {
+                    oracle_obs_scene_audio_window_frames(it.pending, it.ts, c_earliest, rate)
+                };
+                // SAFETY: oracle takes plain values.
+                let c_mix = c_w.mix
+                    && unsafe {
+                        oracle_obs_scene_audio_window_mixes(
+                            it.apply_buf,
+                            it.visible,
+                            it.hide_active,
+                        )
+                    };
+                prop_assert_eq!(got.mix, c_mix);
+                if c_mix {
+                    prop_assert_eq!(got.pos, c_w.pos);
+                    prop_assert_eq!(got.count, c_w.count);
+                } else {
+                    prop_assert_eq!(got.pos, 0);
+                    prop_assert_eq!(got.count, 0);
+                }
+            }
+        }
     }
 }
