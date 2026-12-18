@@ -56,10 +56,8 @@ jobs:
       security-events: write # upload-sarif
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     name: macOS 🍏 (clang-analyze)
-    runs-on: macos-26
-    defaults:
-      run:
-        shell: zsh --no-rcs --errexit --pipefail {0}
+    # Linux: clang from `soldr toolchain darwin` analyzes against the Darwin SDK; no Mac, no signing (#7125).
+    runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -73,21 +71,18 @@ jobs:
           save-cache: ${{ github.ref == 'refs/heads/master' }}
           cache-suffix: ${{ github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || '' }}
 
+      - name: Set Up soldr 🦀
+        uses: zackees/setup-soldr@8b30a502e928b909ac9e6d0f0808687c5f3e40e7 # forge-ci/setup-soldr#790: patched soldr 0.9.68+patch.afb40697c387 (reflink dir, broker skew fix)
+        with:
+          job-status: ${{ job.status }}
+          verdict-scope: analyze-project
+          version: 0.9.68+patch.afb40697c387
+          build-cache: false
+          shims: true
+
       - name: Set Up Environment 🔧
         id: setup
         run: uv run --no-project --script ci/analyze_project.py setup
-
-      - name: Set Up Code Signing 🔑
-        uses: ./.github/actions/setup-macos-codesigning
-        id: codesign
-        with:
-          codesignIdentity: ${{ secrets.MACOS_SIGNING_IDENTITY }}
-          codesignCertificate: ${{ secrets.MACOS_SIGNING_CERT }}
-          certificatePassword: ${{ secrets.MACOS_SIGNING_CERT_PASSWORD }}
-          keychainPassword: ${{ secrets.MACOS_KEYCHAIN_PASSWORD }}
-          provisioningProfile: ${{ secrets.MACOS_SIGNING_PROVISIONING_PROFILE }}
-          notarizationUser: ${{ secrets.MACOS_NOTARIZATION_USERNAME }}
-          notarizationPassword: ${{ secrets.MACOS_NOTARIZATION_PASSWORD }}
 
       - name: Build OBS Studio 🧱
         env:
@@ -99,10 +94,6 @@ jobs:
           YOUTUBE_CLIENTID_HASH: ${{ secrets.YOUTUBE_CLIENTID_HASH }}
           YOUTUBE_SECRET: ${{ secrets.YOUTUBE_SECRET }}
           YOUTUBE_SECRET_HASH: ${{ secrets.YOUTUBE_SECRET_HASH }}
-          CODESIGN_IDENT: ${{ steps.codesign.outputs.codesignIdent }}
-          CODESIGN_TEAM: ${{ steps.codesign.outputs.codesignTeam }}
-          PROVISIONING_PROFILE: ${{ steps.codesign.outputs.provisioningProfileUUID }}
-          XCODE_CAS_PATH: ${{ steps.setup.outputs.xcodeCasPath }}
         run: uv run --no-project --script ci/analyze_project.py build
 
       - name: Compile Analytics Data 📊

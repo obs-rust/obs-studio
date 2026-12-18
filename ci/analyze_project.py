@@ -12,15 +12,15 @@ Each step is now a single call:
     uv run --no-project --script ci/analyze_project.py build
     uv run --no-project --script ci/analyze_project.py merge-sarif
 
-`setup` switches Xcode, uninstalls the Homebrew formulas in
-`UNWANTED_FORMULAS` (currently none -- the step's list is empty upstream),
-creates the DerivedData compilation-cache directory and writes
-`xcodeCasPath=` to `$GITHUB_OUTPUT`, which the build step's `XCODE_CAS_PATH`
-reads.
-
-`build` assembles the analyzer argv (`--config Debug --target macos-arm64
---codesign --analyze`, plus `--debug` when `RUNNER_DEBUG` is set), refreshes
-`origin` and runs `.github/scripts/build-macos` with it.
+`setup` provisions the Darwin toolchain closure with `soldr toolchain darwin
+--json` (clang, the 26.5 SDK, the CMake toolchain file); no Homebrew, no Xcode,
+no Mac (#7125). `build` configures the `macos-cross-ci` preset (Debug, arm64,
+`CMAKE_EXPORT_COMPILE_COMMANDS=ON`) on Linux, builds only the generated sources
+(Qt moc/uic/rcc, Corrosion headers, configured headers), then runs
+`clang --analyze --analyzer-output sarif -o analytics/<n>.sarif` for every C,
+C++, Objective-C and Objective-C++ entry of `compile_commands.json`, in
+parallel, with the explicit `CHECKERS` list. Static analysis executes no target
+code, and no signing secret is involved.
 
 `merge-sarif` flattens `analytics/StaticAnalyzer/obs-studio/**/*.plist` to
 `analytics/<name>.sarif` and merges them into `analytics/merged.sarif`: the
@@ -38,23 +38,56 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import shlex
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Callable
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
 ROOT = Path(__file__).resolve().parents[1]
 ANALYTICS = ROOT / 'analytics'
-BUILD_SCRIPT = ROOT / '.github' / 'scripts' / 'build-macos'
-XCODE = '/Applications/Xcode_26.5.app/Contents/Developer'
-UNWANTED_FORMULAS: tuple[str, ...] = ()
-CAS_RELATIVE = Path('Library/Developer/Xcode/DerivedData/CompilationCache.noindex')
+BUILD_DIR = ROOT / 'build_macos'
+COMPILE_COMMANDS = BUILD_DIR / 'compile_commands.json'
+ARCH = 'arm64'
+TRIPLE = 'aarch64-apple-darwin'
+SDK_VERSION = '26.5'
 MERGED = 'merged.sarif'
 
 Runner = Callable[[list[str], Path | None], int]
 LoggedRunner = Callable[[list[str], Path | None, Path], int]
 
 BUILD_LOG = 'analyze-build.log'
+
+# The analyzer's checkers, explicit because upstream clang's default set differs
+# from Xcode's: these are Xcode's "Analyze" defaults for the project
+# (cmake/macos/xcode.cmake sets only warning flags; the analyzer set is Xcode's own).
+CHECKERS: tuple[str, ...] = (
+    'core', 'deadcode', 'cplusplus', 'nullability', 'apiModeling', 'unix',
+    'security.FloatLoopCounter',
+    'security.insecureAPI.UncheckedReturn', 'security.insecureAPI.bcmp', 'security.insecureAPI.bcopy',
+    'security.insecureAPI.bzero', 'security.insecureAPI.getpw', 'security.insecureAPI.gets',
+    'security.insecureAPI.mkstemp', 'security.insecureAPI.mktemp', 'security.insecureAPI.rand',
+    'security.insecureAPI.strcpy', 'security.insecureAPI.vfork',
+    'osx.API', 'osx.SecKeychainAPI', 'osx.NumberObjectConversion',
+    'osx.cocoa.AtSync', 'osx.cocoa.AutoreleaseWrite', 'osx.cocoa.ClassRelease',
+    'osx.cocoa.Dealloc', 'osx.cocoa.IncompatibleMethodTypes', 'osx.cocoa.Loops',
+    'osx.cocoa.MissingSuperCall', 'osx.cocoa.NSAutoreleasePool', 'osx.cocoa.NSError',
+    'osx.cocoa.NilArg', 'osx.cocoa.NonNilReturnValue', 'osx.cocoa.ObjCGenerics',
+    'osx.cocoa.RetainCount', 'osx.cocoa.SelfInit',
+    'osx.cocoa.SuperDealloc', 'osx.cocoa.UnusedIvars', 'osx.cocoa.VariadicMethodTypes',
+    'osx.coreFoundation.CFError', 'osx.coreFoundation.CFNumber', 'osx.coreFoundation.CFRetainRelease',
+    'osx.coreFoundation.containers.OutOfBounds', 'osx.coreFoundation.containers.PointerSizedValues',
+)
+SOURCE_SUFFIXES = {'.c': 'clang', '.m': 'clang', '.cpp': 'clangxx', '.cc': 'clangxx', '.cxx': 'clangxx', '.mm': 'clangxx'}
+# Ninja targets that produce generated sources: Qt autogen (moc/uic/rcc), Corrosion/cbindgen headers, configured headers.
+GENERATED_TARGET_MARKERS = ('_autogen', 'cargo-build_', 'cargo-prebuild_', 'cbindgen', 'generate')
+# Compile-command options that belong to producing an object, not to analyzing.
+DROPPED_WITH_VALUE = {'-o', '-MF', '-MT', '-MQ'}
+DROPPED_FLAGS = {'-c', '-MD', '-MMD', '-MP'}
+
 # Lines of the log's end that a failure without error lines prints.
 TAIL_LINES = 40
 
@@ -111,78 +144,147 @@ def summarize_build_log(log: Path, status: int) -> None:
         print('::endgroup::', flush=True)
 
 
-def write_output(output: Path | None, values: dict[str, str]) -> None:
-    """Append `key=value` lines to `$GITHUB_OUTPUT`, or print them when unstamped."""
-
-    text = ''.join(f'{key}={value}\n' for key, value in values.items())
-    if output is None or not str(output):
-        print(text, end='', flush=True)
-        return
-    with output.open('a', encoding='utf-8') as handle:
-        handle.write(text)
+def toolchain_argv() -> list[str]:
+    return ['soldr', 'toolchain', 'darwin', '--target', TRIPLE, '--sdk-version', SDK_VERSION, '--json']
 
 
-def brew_prefix(environ: dict[str, str]) -> Path:
-    return Path(environ.get('HOMEBREW_PREFIX') or '/opt/homebrew')
+def load_toolchain() -> dict[str, Any]:
+    result = subprocess.run(toolchain_argv(), stdout=subprocess.PIPE, text=True, check=True)
+    return json.loads(result.stdout)
 
 
-def setup(
-    run: Runner = run_command,
-    environ: dict[str, str] | None = None,
-    output: Path | None = None,
-) -> int:
-    """Switch Xcode, clean Homebrew, create the compilation cache, emit its path."""
+def list_ninja_targets() -> list[str]:
+    result = subprocess.run(
+        ['ninja', '-C', str(BUILD_DIR), '-t', 'targets', 'all'], stdout=subprocess.PIPE, text=True, check=True
+    )
+    return [line.split(':', 1)[0] for line in result.stdout.splitlines() if ':' in line]
 
-    environment = dict(os.environ if environ is None else environ)
-    destination = Path(environment['GITHUB_OUTPUT']) if output is None and environment.get('GITHUB_OUTPUT') else output
 
-    print('::group::Enable Xcode 26.5', flush=True)
-    status = run(['sudo', 'xcode-select', '--switch', XCODE], None)
+def generated_targets(targets: list[str]) -> list[str]:
+    """The top-level Ninja targets that only produce generated sources."""
+
+    markers = GENERATED_TARGET_MARKERS
+    return sorted({t for t in targets if '/' not in t and not t.endswith(('.o', '.a')) and any(m in t for m in markers)})
+
+
+def setup(run: Runner = run_command, environ: dict[str, str] | None = None, output: Path | None = None) -> int:
+    """Provision the Darwin toolchain closure (clang, SDK, CMake toolchain file)."""
+
+    print('::group::Provision the Darwin toolchain', flush=True)
+    status = run(toolchain_argv(), None)
     print('::endgroup::', flush=True)
-    if status != 0:
-        return status
-
-    print('::group::Clean Homebrew Environment', flush=True)
-    prefix = brew_prefix(environment)
-    remove = [formula for formula in UNWANTED_FORMULAS if (prefix / 'Cellar' / formula).is_dir()]
-    if remove:
-        status = run(['brew', 'uninstall', '--ignore-dependencies', *remove], None)
-    print('::endgroup::', flush=True)
-    if status != 0:
-        return status
-
-    cas_path = Path(environment.get('HOME') or Path.home()) / CAS_RELATIVE
-    cas_path.mkdir(parents=True, exist_ok=True)
-    write_output(destination, {'xcodeCasPath': str(cas_path)})
-    return 0
+    return status
 
 
-def build_argv(environ: dict[str, str]) -> list[str]:
-    argv = ['--config', 'Debug', '--target', 'macos-arm64', '--codesign', '--analyze']
-    if environ.get('RUNNER_DEBUG'):
-        argv.append('--debug')
-    return argv
+def configure_argv(toolchain: dict[str, Any]) -> list[str]:
+    import macos_app_build
+
+    args = macos_app_build.parse(['--arch', ARCH, '--config', 'Debug'])
+    return [*macos_app_build.configure_argv(ARCH, toolchain, args, None), '-DCMAKE_EXPORT_COMPILE_COMMANDS=ON']
+
+
+def analyzable(entry: dict[str, Any]) -> bool:
+    return Path(entry['file']).suffix in SOURCE_SUFFIXES
+
+
+def analyze_argv(entry: dict[str, Any], toolchain: dict[str, Any], output: Path) -> list[str]:
+    """The `clang --analyze` invocation for one compile-commands entry."""
+
+    tokens = list(entry['arguments']) if 'arguments' in entry else shlex.split(entry['command'])
+    # Drop a compiler launcher in front of the compiler.
+    index = next((i for i, token in enumerate(tokens) if Path(token).name.startswith(('clang', 'cc', 'c++'))), 0)
+    tokens = tokens[index + 1 :]
+    kept: list[str] = []
+    skip = False
+    for token in tokens:
+        if skip:
+            skip = False
+        elif token in DROPPED_WITH_VALUE:
+            skip = True
+        elif token not in DROPPED_FLAGS and token != entry['file']:
+            kept.append(token)
+    argv = [toolchain[SOURCE_SUFFIXES[Path(entry['file']).suffix]], *kept]
+    if not any(token.startswith('--target') or token == '-target' for token in argv):
+        argv.append(f'--target={TRIPLE}')
+    if '-isysroot' not in argv:
+        argv += ['-isysroot', toolchain['sdk']]
+    argv += ['--analyze', '--analyzer-output', 'sarif']
+    for checker in CHECKERS:
+        argv += ['-Xclang', f'-analyzer-checker={checker}']
+    return [*argv, '-o', str(output), entry['file']]
+
+
+def analyze_entries(
+    entries: list[dict[str, Any]],
+    toolchain: dict[str, Any],
+    analytics: Path,
+    jobs: int,
+    run_one: Callable[[list[str], Path | None], tuple[int, str]],
+) -> list[str]:
+    """Analyze every entry in parallel; return the files whose analyzer run failed."""
+
+    analytics.mkdir(parents=True, exist_ok=True)
+    selected = [entry for entry in entries if analyzable(entry)]
+
+    def one(item: tuple[int, dict[str, Any]]) -> tuple[str, int, str]:
+        number, entry = item
+        status, text = run_one(analyze_argv(entry, toolchain, analytics / f'{number}.sarif'), Path(entry['directory']))
+        return entry['file'], status, text
+
+    with ThreadPoolExecutor(max_workers=jobs) as pool:
+        results = list(pool.map(one, enumerate(selected)))
+    failed = []
+    for file, status, text in results:
+        if status != 0:
+            failed.append(file)
+            print(f'::error::analyzer failed on {file} (exit status {status})\n{text}', flush=True)
+    print(f'analyzed {len(selected)} translation unit(s), {len(failed)} failure(s)', flush=True)
+    return failed
+
+
+def run_captured(argv: list[str], cwd: Path | None) -> tuple[int, str]:
+    result = subprocess.run(argv, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, check=False)
+    return result.returncode, result.stdout
 
 
 def build(
     run: Runner = run_command,
     environ: dict[str, str] | None = None,
     run_logged: LoggedRunner = run_command_logged,
+    load: Callable[[], dict[str, Any]] = load_toolchain,
+    list_targets: Callable[[], list[str]] = list_ninja_targets,
+    run_one: Callable[[list[str], Path | None], tuple[int, str]] = run_captured,
+    compile_commands: Path = COMPILE_COMMANDS,
+    analytics: Path = ANALYTICS,
 ) -> int:
-    """Refresh origin, then run the analysis build script with the analyzer argv.
+    """Configure, build the generated sources, then analyze every translation unit.
 
-    The script's output goes to a log file, not the job log: see
-    summarize_build_log()."""
+    The configure and generated-source output goes to a log file, not the job
+    log: see summarize_build_log()."""
 
     environment = dict(os.environ if environ is None else environ)
     status = run(['git', 'fetch', 'origin', '--no-tags', '--no-recurse-submodules', '-q'], ROOT)
     if status != 0:
         return status
-    log_dir = Path(environment['RUNNER_TEMP']) if environment.get('RUNNER_TEMP') else ROOT / 'build_macos'
+    log_dir = Path(environment['RUNNER_TEMP']) if environment.get('RUNNER_TEMP') else BUILD_DIR
+    toolchain = load()
+
     log = log_dir / BUILD_LOG
-    status = run_logged([str(BUILD_SCRIPT), *build_argv(environment)], ROOT, log)
+    status = run_logged(configure_argv(toolchain), ROOT, log)
     summarize_build_log(log, status)
-    return status
+    if status != 0:
+        return status
+
+    targets = generated_targets(list_targets())
+    if targets:
+        status = run_logged(['cmake', '--build', str(BUILD_DIR), '--target', *targets], ROOT, log)
+        summarize_build_log(log, status)
+        if status != 0:
+            return status
+
+    entries = json.loads(compile_commands.read_text(encoding='utf-8'))
+    failed = analyze_entries(entries, toolchain, analytics, os.cpu_count() or 4, run_one)
+    return 1 if failed else 0
 
 
 def flatten_plists(analytics: Path) -> list[Path]:
