@@ -50,12 +50,14 @@ class JobTimeoutTest(unittest.TestCase):
         self.text = WORKFLOW.read_text(encoding="utf-8")
 
     def test_fast_gate_has_hosted_20m_bound_dell_headroom_and_soft_budget(self):
-        """Fast Gate keeps 20m on hosted runners (#2593 A) and gives Dell/self-hosted
-        runs 35m headroom with a 20m (1200s) soft-budget ::warning::."""
+        """Fast Gate keeps 20m on hosted PR runs (#2593 A) and gives Dell/self-hosted
+        runs and master pushes 35m headroom with a 20m (1200s) soft-budget
+        ::warning::. A master push runs the whole Fast Gate, not a PR's touched
+        crates, and the 20m bound cut off healthy master runs (#7192)."""
         block = job_block(self.text, "rust-tests-linux")
         self.assertEqual(
             timeout_line(block),
-            "${{ inputs.mq-heavy-labels != '' && 35 || 20 }}",
+            "${{ (inputs.mq-heavy-labels != '' || github.event_name == 'push') && 35 || 20 }}",
         )
         self.assertIn("FAST_GATE_START_EPOCH=$(date +%s)", block)
         self.assertLess(
