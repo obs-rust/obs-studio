@@ -131,4 +131,5 @@
 #include "libobs/obs-weak-object-expired-fields.c.h"
 #include "libobs/obs-weak-object-identity-fields.c.h"
 #include "libobs/obs-weak-object-refs-fields.c.h"
+#include "libobs/obs-video-init-graphics.c.h"
 #include "libobs/obs.c.h"

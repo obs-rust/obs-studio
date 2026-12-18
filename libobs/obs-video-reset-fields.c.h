@@ -8,9 +8,8 @@
 
 /* obs_init_video() and stop_video() are shared with the ported group (#6475),
  * and the teardown with #6478's; obs-video-init.h and obs-video-free.h declare
- * them, and the precompiled header pulls both in. obs_init_graphics() is
- * obs.c.h's static, later in this core unity group. */
-static int obs_init_graphics(struct obs_video_info *ovi);
+ * them, and obs-video-init-graphics.h declares obs_init_graphics() (#7183).
+ * The precompiled header pulls all three headers in. */
 
 bool obs_video_reset_core(void);
 bool obs_video_reset_core(void)
