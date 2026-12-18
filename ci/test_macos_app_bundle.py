@@ -19,8 +19,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-import macos_app_bundle as bundle  # noqa: E402
+import macos_app_bundle as bundle
 
 CPU = {"arm64": 0x100000C, "x86_64": 0x1000007}
 EXECUTE, DYLIB = 2, 6
