@@ -5178,3 +5178,36 @@ mod mcp_runtime;
 
 #[path = "native/core_module_manifest.rs"]
 pub(crate) mod core_module_manifest;
+
+/// The headless native graph (`./mcp --build`, `obs-sys` bundled) compiles
+/// every obs-ffmpeg unity group CMake adds on Linux. #6643 added
+/// `vaapi-tex-cache` only to CMake, so the headless link failed with
+/// undefined `vaapi_tex_cache_*` references.
+#[test]
+fn headless_ffmpeg_graph_matches_cmake_linux_groups() {
+    let cmake = fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/obs-ffmpeg/CMakeLists.txt"),
+    )
+    .unwrap();
+    let mut cmake_linux: Vec<&str> = cmake
+        .lines()
+        .filter_map(|line| {
+            let (platforms, source) = line
+                .trim()
+                .strip_prefix("$<$<PLATFORM_ID:")?
+                .split_once(">:")?;
+            let group = source
+                .strip_prefix("build/obs-ffmpeg.")?
+                .strip_suffix("+.h.c>")?;
+            platforms.split(',').any(|p| p == "Linux").then_some(group)
+        })
+        .collect();
+    cmake_linux.sort_unstable();
+    let mut headless = obs_build::plugins::LINUX_FFMPEG_GROUPS.to_vec();
+    headless.sort_unstable();
+    assert!(
+        cmake_linux.contains(&"vaapi"),
+        "parser found {cmake_linux:?}"
+    );
+    assert_eq!(headless, cmake_linux);
+}

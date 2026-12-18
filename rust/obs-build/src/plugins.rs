@@ -1,4 +1,5 @@
 //! Native OBS module builds using the same engine as bundled libobs.
+pub use crate::platform::LINUX_FFMPEG_GROUPS;
 use crate::{NativeBuild, SharedLibrary, deps::shared_archive, libobs::add_package};
 use std::path::{Path, PathBuf};
 mod browser;
