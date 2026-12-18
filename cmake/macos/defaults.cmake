@@ -12,7 +12,12 @@ if(NOT OBS_CODESIGN_TEAM)
   endif()
 endif()
 
-include(xcode)
+if(XCODE)
+  include(xcode)
+else()
+  # Ninja cross build (#7122): bundle.cmake emulates what the Xcode attributes do.
+  include(bundle)
+endif()
 
 include(buildspec)
 

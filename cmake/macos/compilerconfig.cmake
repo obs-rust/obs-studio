@@ -6,7 +6,23 @@ option(ENABLE_COMPILER_TRACE "Enable clang time-trace" OFF)
 mark_as_advanced(ENABLE_COMPILER_TRACE)
 
 if(NOT XCODE)
-  message(FATAL_ERROR "Building OBS Studio on macOS requires Xcode generator.")
+  # The Linux cross build (ci/macos_app_build.py, #7122): Ninja with soldr's Darwin toolchain file. Anything else
+  # that is not Xcode is refused, as before.
+  if(NOT CMAKE_CROSSCOMPILING)
+    message(FATAL_ERROR "Building OBS Studio on macOS requires the Xcode generator, or the macos-cross preset.")
+  endif()
+  set(obs_macos_minimum_sdk 26.5) # Keep in sync with check_sdk_requirements() below
+  if(NOT EXISTS "${CMAKE_OSX_SYSROOT}/SDKSettings.json")
+    message(FATAL_ERROR "The macOS SDK at CMAKE_OSX_SYSROOT='${CMAKE_OSX_SYSROOT}' has no SDKSettings.json.")
+  endif()
+  file(READ "${CMAKE_OSX_SYSROOT}/SDKSettings.json" obs_macos_sdk_settings)
+  string(JSON obs_macos_current_sdk GET "${obs_macos_sdk_settings}" Version)
+  if(obs_macos_current_sdk VERSION_LESS obs_macos_minimum_sdk)
+    message(
+      FATAL_ERROR
+      "Your macOS SDK version (${obs_macos_current_sdk}) is too low. The macOS ${obs_macos_minimum_sdk} SDK is required to build OBS."
+    )
+  endif()
 endif()
 
 enable_language(Swift)
@@ -69,7 +85,9 @@ function(check_sdk_requirements)
   endif()
 endfunction()
 
-check_sdk_requirements()
+if(XCODE)
+  check_sdk_requirements()
+endif()
 
 # Enable dSYM generator for release builds
 string(APPEND CMAKE_C_FLAGS_RELEASE " -g")
