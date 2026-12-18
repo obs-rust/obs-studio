@@ -153,6 +153,7 @@ pub mod video_info_query;
 pub mod video_init;
 pub mod video_level_queries;
 pub mod video_mix_info;
+pub mod video_mix_init;
 pub mod video_output_step;
 pub mod video_pacing;
 pub mod video_plan;
