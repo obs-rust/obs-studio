@@ -148,6 +148,7 @@ void obs_sceneitem_fields_unlock(obs_scene_t *scene)
 	item_fields_unlock(scene);
 }
 
+/* In obs-sceneitem-remove-internal.c.h, later in this unity group (#7203). */
 static void obs_sceneitem_remove_internal(obs_sceneitem_t *item);
 
 /* In obs-scenes-remove-all-items.c.h, later in this unity group (#7184). */
@@ -1085,21 +1086,6 @@ static obs_sceneitem_t *obs_scene_add_internal(obs_scene_t *scene, obs_source_t 
 release_source_and_fail:
 	obs_source_release(source);
 	return NULL;
-}
-
-static void obs_sceneitem_remove_internal(obs_sceneitem_t *item)
-{
-	obs_scene_t *parent = item->parent;
-	item->removed = true;
-
-	obs_sceneitem_select(item, false);
-	obs_sceneitem_set_visibility(item, false);
-
-	detach_sceneitem(item);
-	signal_item_remove(parent, item);
-
-	obs_sceneitem_set_transition(item, true, NULL);
-	obs_sceneitem_set_transition(item, false, NULL);
 }
 
 static void signal_parent(obs_scene_t *parent, const char *command, calldata_t *params)

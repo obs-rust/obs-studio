@@ -1,0 +1,27 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_sceneitem_remove_internal": {
+      "sources": [
+        "test/cmocka/test_sceneitem_remove_internal.c"
+      ],
+      "libraries": [
+        "OBS::libobs",
+        "OBS::caption",
+        "OBS::native-test-cmocka"
+      ]
+    }
+  },
+  "tests": {
+    "test_sceneitem_remove_internal": {
+      "target": "test_sceneitem_remove_internal",
+      "optional_prefixes": [
+        [
+          "xvfb-run",
+          "-a"
+        ]
+      ],
+      "optional_prefixes_requires": "OS_LINUX"
+    }
+  }
+}
