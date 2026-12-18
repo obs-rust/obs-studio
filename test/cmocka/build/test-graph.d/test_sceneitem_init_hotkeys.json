@@ -1,0 +1,27 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_sceneitem_init_hotkeys": {
+      "sources": [
+        "test/cmocka/test_sceneitem_init_hotkeys.c"
+      ],
+      "libraries": [
+        "OBS::libobs",
+        "OBS::caption",
+        "OBS::native-test-cmocka"
+      ]
+    }
+  },
+  "tests": {
+    "test_sceneitem_init_hotkeys": {
+      "target": "test_sceneitem_init_hotkeys",
+      "optional_prefixes": [
+        [
+          "xvfb-run",
+          "-a"
+        ]
+      ],
+      "optional_prefixes_requires": "OS_LINUX"
+    }
+  }
+}

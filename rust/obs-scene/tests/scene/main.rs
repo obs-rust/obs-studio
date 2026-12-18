@@ -35,6 +35,7 @@ mod item_group_add_remove;
 mod item_group_add_remove_parity;
 mod item_id;
 mod item_id_parity;
+mod item_init_hotkeys;
 mod item_names;
 mod item_names_parity;
 mod item_order;
