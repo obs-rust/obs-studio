@@ -1,17 +1,17 @@
 {
   "app": {
     "by_dir": {
-      "frontend": 88443,
-      "libobs": 132627,
+      "frontend": 88417,
+      "libobs": 133880,
       "plugins": 162017,
       "shared": 16175
     },
-    "percent": 21.6,
-    "ported_lines": 86235,
-    "total_lines": 399262
+    "percent": 21.73,
+    "ported_lines": 87041,
+    "total_lines": 400489
   },
-  "commit": "55a61227",
-  "date": "2026-12-17",
+  "commit": "ff2a303a",
+  "date": "2026-12-18",
   "excluded": [
     "rust/obs-c-oracle/legacy/ (Tier 3 oracle copy of the original C)",
     "test/ and any tests/ or test/ directory (tests, not product code)",
@@ -29,9 +29,9 @@
     "all": {
       "areas": {
         "core": {
-          "percent": 56.68,
-          "ported_lines": 54659,
-          "total_lines": 96441
+          "percent": 56.77,
+          "ported_lines": 55465,
+          "total_lines": 97694
         },
         "graphics": {
           "percent": 77.65,
@@ -49,19 +49,19 @@
           "total_lines": 16154
         }
       },
-      "files": 1519,
-      "hybrid_lines": 46392,
-      "percent": 65.02,
-      "ported_lines": 86235,
-      "total_lines": 132627
+      "files": 1526,
+      "hybrid_lines": 46839,
+      "percent": 65.01,
+      "ported_lines": 87041,
+      "total_lines": 133880
     },
     "hosts": {
       "linux": {
         "areas": {
           "core": {
-            "percent": 57.59,
-            "ported_lines": 51950,
-            "total_lines": 90212
+            "percent": 57.56,
+            "ported_lines": 52209,
+            "total_lines": 90704
           },
           "graphics": {
             "percent": 78.2,
@@ -79,9 +79,9 @@
             "total_lines": 12699
           }
         },
-        "files": 1474,
-        "hybrid_lines": 42577,
-        "percent": 65.31,
+        "files": 1478,
+        "hybrid_lines": 42810,
+        "percent": 65.26,
         "ported_files": [
           "audio-monitoring/monitoring-mix-engine-reference.c.h",
           "audio-monitoring/monitoring-mix-period.c.h",
@@ -218,6 +218,7 @@
           "obs-avc.c.h",
           "obs-base-effect.c.h",
           "obs-canvas-channel-getter.c.h",
+          "obs-canvas-channel-setter.c.h",
           "obs-canvas-clear-mix.c.h",
           "obs-canvas-draw.c.h",
           "obs-canvas-flags-getter.c.h",
@@ -729,6 +730,8 @@
           "obs-scene-reorder-items2.c.h",
           "obs-scene-resize-entry.c.h",
           "obs-scene-resize.c.h",
+          "obs-scene-save-entry.c.h",
+          "obs-scene-save.c.h",
           "obs-scene-size-support.c.h",
           "obs-scene-size.c.h",
           "obs-scene-source-getters.c.h",
@@ -1013,15 +1016,15 @@
           "util/threading-posix.c.h",
           "util/utf8.c.h"
         ],
-        "ported_lines": 80156,
-        "total_lines": 122733
+        "ported_lines": 80415,
+        "total_lines": 123225
       },
       "macos": {
         "areas": {
           "core": {
-            "percent": 57.16,
-            "ported_lines": 48099,
-            "total_lines": 84148
+            "percent": 57.22,
+            "ported_lines": 48782,
+            "total_lines": 85251
           },
           "graphics": {
             "percent": 78.2,
@@ -1039,15 +1042,16 @@
             "total_lines": 12642
           }
         },
-        "files": 1451,
-        "hybrid_lines": 40364,
-        "percent": 65.39,
+        "files": 1456,
+        "hybrid_lines": 40784,
+        "percent": 65.35,
         "ported_files": [
           "audio-monitoring/monitoring-mix-engine-reference.c.h",
           "audio-monitoring/monitoring-mix-period.c.h",
           "audio-monitoring/osx/coreaudio-device-rules.c.h",
           "audio-monitoring/osx/coreaudio-enum-devices.c.h",
           "audio-monitoring/osx/coreaudio-monitoring-available.c.h",
+          "audio-monitoring/osx/coreaudio-output.c.h",
           "audio-monitoring/osx/coreaudio-pacing.c.h",
           "callback/calldata.c.h",
           "callback/decl.c.h",
@@ -1175,6 +1179,7 @@
           "obs-avc.c.h",
           "obs-base-effect.c.h",
           "obs-canvas-channel-getter.c.h",
+          "obs-canvas-channel-setter.c.h",
           "obs-canvas-clear-mix.c.h",
           "obs-canvas-draw.c.h",
           "obs-canvas-flags-getter.c.h",
@@ -1673,6 +1678,8 @@
           "obs-scene-reorder-items2.c.h",
           "obs-scene-resize-entry.c.h",
           "obs-scene-resize.c.h",
+          "obs-scene-save-entry.c.h",
+          "obs-scene-save.c.h",
           "obs-scene-size-support.c.h",
           "obs-scene-size.c.h",
           "obs-scene-source-getters.c.h",
@@ -1955,15 +1962,15 @@
           "util/threading-posix.c.h",
           "util/utf8.c.h"
         ],
-        "ported_lines": 76248,
-        "total_lines": 116612
+        "ported_lines": 76931,
+        "total_lines": 117715
       },
       "windows": {
         "areas": {
           "core": {
-            "percent": 57.99,
-            "ported_lines": 49974,
-            "total_lines": 86177
+            "percent": 58.0,
+            "ported_lines": 50356,
+            "total_lines": 86819
           },
           "graphics": {
             "percent": 77.72,
@@ -1981,9 +1988,9 @@
             "total_lines": 13448
           }
         },
-        "files": 1470,
-        "hybrid_lines": 40798,
-        "percent": 65.9,
+        "files": 1476,
+        "hybrid_lines": 41058,
+        "percent": 65.87,
         "ported_files": [
           "audio-monitoring/monitor-delay.c.h",
           "audio-monitoring/monitor-speaker-layout.c.h",
@@ -2122,6 +2129,7 @@
           "obs-avc.c.h",
           "obs-base-effect.c.h",
           "obs-canvas-channel-getter.c.h",
+          "obs-canvas-channel-setter.c.h",
           "obs-canvas-clear-mix.c.h",
           "obs-canvas-draw.c.h",
           "obs-canvas-flags-getter.c.h",
@@ -2620,6 +2628,8 @@
           "obs-scene-reorder-items2.c.h",
           "obs-scene-resize-entry.c.h",
           "obs-scene-resize.c.h",
+          "obs-scene-save-entry.c.h",
+          "obs-scene-save.c.h",
           "obs-scene-size-support.c.h",
           "obs-scene-size.c.h",
           "obs-scene-source-getters.c.h",
@@ -2870,6 +2880,7 @@
           "obs-win-crash-handler-text.c.h",
           "obs-win-crash-handler.c.h",
           "obs-win-crash-report.c.h",
+          "obs-windows-hotkeys.c.h",
           "obs-windows-keys.c.h",
           "obs-windows-symbol-paths.c.h",
           "obs-windows-system-info.c.h",
@@ -2912,12 +2923,12 @@
           "util/windows/window-helpers.c.h",
           "util/windows/window-match.c.h"
         ],
-        "ported_lines": 78844,
-        "total_lines": 119642
+        "ported_lines": 79226,
+        "total_lines": 120284
       }
     }
   },
   "rust": {
-    "lines": 346818
+    "lines": 350673
   }
 }
