@@ -23,7 +23,13 @@
  * pointer, start_ts and cur_pts then). After the call the log gets the
  * encoder's start_ts, first_raw_ts, first_received, cur_pts, the
  * references still held, and each input deque's size, capacity and bytes.
- * Planted mutants of the original run through the same probe. */
+ * Planted mutants of the original run through the same probe.
+ *
+ * Intentional difference (#7094): the Rust loads the paired encoder's
+ * start_ts_set again after it reads its start_ts, and uses the time only if
+ * the flag is still set. The fixed copy (the mutant body with
+ * recheck_start_ts_set) must match the Rust on every script, and differs
+ * from the original exactly where that second load happens. */
 #define _NO_CRT_STDIO_INLINE
 #include "libobs/build/libobs.pch.h"
 #include <stdlib.h>
@@ -325,6 +331,8 @@ struct mutant_shape {
 	bool step_on_failure;
 	bool send_after_failure;
 	bool no_send_loop;
+	/* Not a mutant: the intentional difference of #7094. */
+	bool recheck_start_ts_set;
 };
 
 static RA_TLS const struct mutant_shape *current_shape;
@@ -378,8 +386,11 @@ static bool m_buffer_audio(struct obs_encoder *encoder, struct audio_data *data)
 
 	if (obs_encoder_audio_start_paired(encoder->start_ts, has)) {
 		uint64_t v_start_ts = 0;
-		if (paired_encoder && (m->ignore_start_ts_set || os_atomic_load_bool(&paired_encoder->start_ts_set)))
-			v_start_ts = paired_encoder->start_ts;
+		if (paired_encoder && (m->ignore_start_ts_set || os_atomic_load_bool(&paired_encoder->start_ts_set))) {
+			uint64_t start_ts = paired_encoder->start_ts;
+			if (!m->recheck_start_ts_set || os_atomic_load_bool(&paired_encoder->start_ts_set))
+				v_start_ts = start_ts;
+		}
 		struct obs_encoder_audio_start_plan plan;
 
 		if (obs_encoder_audio_start_no_video(v_start_ts)) {
@@ -523,6 +534,10 @@ static const struct mutant_shape shapes[RA_MUTANTS] = {
 	{.send_after_failure = true},  {.no_send_loop = true},
 };
 
+/* The original with only the second start_ts_set load: the Rust's intended
+ * behavior. */
+static const struct mutant_shape fixed_shape = {.recheck_start_ts_set = true};
+
 typedef void (*receive_audio_fn)(void *param, size_t mix_idx, struct audio_data *in);
 
 #define RA_BLOCK sizeof(float)
@@ -663,6 +678,8 @@ static unsigned compare(receive_audio_fn expected, receive_audio_fn actual, cons
 }
 
 unsigned oracle_encoder_receive_audio_probe(receive_audio_fn actual, const struct ra_script *script);
+unsigned oracle_encoder_receive_audio_fixed_probe(receive_audio_fn actual, const struct ra_script *script);
+unsigned oracle_encoder_receive_audio_fixed_differs(const struct ra_script *script);
 unsigned oracle_encoder_receive_audio_mutants(void);
 unsigned oracle_encoder_receive_audio_mutant_probe(unsigned index, const struct ra_script *script);
 size_t oracle_encoder_receive_audio_script_size(void);
@@ -717,6 +734,25 @@ unsigned oracle_encoder_receive_audio_log(receive_audio_fn fn, const struct ra_s
 	unsigned total = log->count;
 	free(log);
 	return total;
+}
+
+/* The fixed copy against the Rust export, on any script. */
+unsigned oracle_encoder_receive_audio_fixed_probe(receive_audio_fn actual, const struct ra_script *script)
+{
+	current_shape = &fixed_shape;
+	unsigned result = compare(mutant_receive_audio, actual, script);
+	current_shape = NULL;
+	return result;
+}
+
+/* The original against the fixed copy: where the intentional difference
+ * is seen. */
+unsigned oracle_encoder_receive_audio_fixed_differs(const struct ra_script *script)
+{
+	current_shape = &fixed_shape;
+	unsigned result = compare(oracle_receive_audio, mutant_receive_audio, script);
+	current_shape = NULL;
+	return result;
 }
 
 unsigned oracle_encoder_receive_audio_mutants(void)

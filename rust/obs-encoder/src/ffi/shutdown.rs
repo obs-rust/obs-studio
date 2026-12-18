@@ -5,6 +5,7 @@
 //! and the last error in C.
 use crate::shutdown::{Encoder, MixStep, shutdown};
 use ::core::ffi::{c_int, c_void};
+use ::core::sync::atomic::{AtomicU64, Ordering};
 
 unsafe extern "C" {
     fn obs_encoder_shutdown_entry_lock_init(encoder: *mut c_void);
@@ -12,6 +13,7 @@ unsafe extern "C" {
     fn obs_encoder_shutdown_entry_plugin_destroy(encoder: *mut c_void);
     fn obs_encoder_shutdown_entry_clear_data(encoder: *mut c_void);
     fn obs_encoder_shutdown_entry_reset_timing(encoder: *mut c_void);
+    fn obs_encoder_shutdown_entry_start_ts(encoder: *mut c_void) -> *mut u64;
     fn obs_encoder_shutdown_entry_lock_mixes();
     fn obs_encoder_shutdown_entry_mix_count() -> usize;
     fn obs_encoder_shutdown_entry_mix_step(encoder: *const c_void, idx: usize) -> c_int;
@@ -60,7 +62,13 @@ impl Encoder for Live {
     }
     fn reset_timing(&mut self) {
         // SAFETY: see the impl.
-        unsafe { obs_encoder_shutdown_entry_reset_timing(self.0) }
+        unsafe { obs_encoder_shutdown_entry_reset_timing(self.0) };
+        // `start_ts` last, after `start_ts_set` is cleared, and atomically:
+        // a paired audio encoder's thread can be loading it (#7094).
+        // SAFETY: the live encoder's own aligned `uint64_t` field; every
+        // access that can race with this one is atomic.
+        unsafe { AtomicU64::from_ptr(obs_encoder_shutdown_entry_start_ts(self.0)) }
+            .store(0, Ordering::SeqCst);
     }
     fn lock_mixes(&mut self) {
         // SAFETY: the core's mixes mutex, initialized with the core.
