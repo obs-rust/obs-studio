@@ -360,3 +360,6 @@
 
 /* obs-video-free.c */
 #include "obs-video-free.h"
+
+/* obs-video-active-states.c */
+#include "obs-video-active-states.h"
