@@ -38,6 +38,7 @@ HOST_QT = ROOT / ".deps" / "host-qt6-6.11.1"
 # (dependencies above) is the matching host build (#7181).
 # _obspython.so needs the target's Python headers and libpython (3.8...<3.12, shared/obs-scripting); a Linux host has
 # neither for Darwin, so use python-build-standalone's pinned macOS build (#7181).
+TARGET_PYTHON_VERSION = "3.11"
 TARGET_PYTHON_URL = "https://github.com/astral-sh/python-build-standalone/releases/download/20240726/{name}"
 TARGET_PYTHON = {
     "arm64": ("cpython-3.11.9+20240726-aarch64-apple-darwin-install_only.tar.gz",
@@ -91,15 +92,15 @@ def host_swig(interpreter: Path | None = None) -> Path:
 
 def target_python_vars(root: Path) -> dict[str, Path]:
     return {
-        "Python_INCLUDE_DIR": root / "include" / "python3.11",
-        "Python_LIBRARY": root / "lib" / "libpython3.11.dylib",
+        "Python_INCLUDE_DIR": root / "include" / f"python{TARGET_PYTHON_VERSION}",
+        "Python_LIBRARY": root / "lib" / f"libpython{TARGET_PYTHON_VERSION}.dylib",
     }
 
 
 def target_python(arch: str, deps: Path) -> dict[str, Path]:
     """The pinned macOS Python FindPython needs for _obspython.so, fetched and checked once into `deps`."""
     name, digest = TARGET_PYTHON[arch]
-    root = deps / name.removesuffix(".tar.gz") / "python"
+    root = (deps / name.removesuffix(".tar.gz")).joinpath("python/")  # the archive's top directory
     variables = target_python_vars(root)
     if all(path.exists() for path in variables.values()):
         return variables

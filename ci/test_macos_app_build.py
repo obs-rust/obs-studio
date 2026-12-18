@@ -276,7 +276,7 @@ class DriverTest(unittest.TestCase):
         self.assertIn('"swig==4.1.0"', header)
         with tempfile.TemporaryDirectory() as tmp:
             (Path(tmp) / "swig").write_text("")
-            self.assertEqual(self.driver.host_swig(Path(tmp) / "python"), Path(tmp) / "swig")
+            self.assertEqual(self.driver.host_swig(Path(tmp) / "interpreter"), Path(tmp) / "swig")
 
     def test_target_python_is_pinned_for_both_arches(self):
         # FindPython needs Darwin headers and libpython for _obspython.so (#7181)
