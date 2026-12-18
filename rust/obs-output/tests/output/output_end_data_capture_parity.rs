@@ -5,7 +5,15 @@
 //! copy and signal (with the token that ties them), the frame log, every
 //! thread start (which body, its argument, and the state it sees), every
 //! join, an inline thread body and the state after the call are compared.
-//! No intentional differences.
+//!
+//! Intentional difference (#7086): the Rust resets the stop code right after
+//! the stop parameters copy it, before a thread starts or "stop" is sent; the
+//! C resets it last. It is seen exactly on [`intentional`] inputs: a live
+//! output, asked to signal, not held by a delay restart, with a code that is
+//! not success. Those inputs are excluded from the verbatim original and
+//! compared with the oracle's fixed copy (the original with only that reset
+//! moved), which must match the Rust on every input; the two C copies must
+//! differ on exactly the excluded inputs.
 use core::ffi::c_void;
 use obs_c_oracle::parity::cases;
 use obs_output::ffi::output_end_data_capture::{
@@ -45,6 +53,12 @@ unsafe extern "C" {
         rust_internal: InternalFn,
         script: *const Script,
     ) -> u32;
+    fn oracle_output_end_data_capture_fixed_probe(
+        public_entry: PublicFn,
+        rust_internal: InternalFn,
+        script: *const Script,
+    ) -> u32;
+    fn oracle_output_end_data_capture_fixed_differs(script: *const Script) -> u32;
     fn oracle_output_end_data_capture_mutants() -> u32;
     fn oracle_output_end_data_capture_mutant_probe(index: u32, script: *const Script) -> u32;
     fn oracle_output_end_data_capture_script_size() -> usize;
@@ -63,6 +77,47 @@ fn probe(script: &Script) -> u32 {
             script,
         )
     }
+}
+
+fn fixed_probe(script: &Script) -> u32 {
+    // SAFETY: as in `probe`.
+    unsafe {
+        oracle_output_end_data_capture_fixed_probe(
+            obs_output_end_data_capture,
+            obs_output_end_data_capture_with_signal,
+            script,
+        )
+    }
+}
+
+fn fixed_differs(script: &Script) -> u32 {
+    // SAFETY: as in `probe`.
+    unsafe { oracle_output_end_data_capture_fixed_differs(script) }
+}
+
+/// The inputs where the moved reset is seen (#7086): a live output asked to
+/// signal (the public entry, or the internal one with the signal), whose
+/// capture a delay restart does not hold, with a code that is not success.
+fn intentional(s: &Script) -> bool {
+    let held = s.active != 0 && s.data_active != 0 && s.delay_active != 0 && s.restart_refs != 0;
+    s.null == 0 && s.mode != 1 && !held && s.stop_code != 0
+}
+
+/// One input: the Rust matches the fixed copy; outside [`intentional`] it
+/// matches the verbatim original too, and the two copies agree exactly
+/// there.
+fn check(script: &Script) -> Result<(), String> {
+    if fixed_probe(script) != 0 {
+        return Err(format!("fixed copy: {script:?}"));
+    }
+    let differs = fixed_differs(script);
+    if (differs & 1 != 0) != intentional(script) || differs & 2 != 0 {
+        return Err(format!("intentional inputs: {differs} {script:?}"));
+    }
+    if !intentional(script) && probe(script) != 0 {
+        return Err(format!("original: {script:?}"));
+    }
+    Ok(())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -141,9 +196,16 @@ fn every_call_matches_c() {
     if !super::isolated(concat!(module_path!(), "::every_call_matches_c")) {
         return;
     }
+    let mut excluded = 0usize;
     for script in grid() {
-        assert_eq!(probe(&script), 0, "{script:?}");
+        if let Err(e) = check(&script) {
+            panic!("{e}");
+        }
+        excluded += usize::from(intentional(&script));
     }
+    // Both entries that signal, every live state but a held capture, and
+    // the failure code: some, not all.
+    assert!(excluded > 0 && excluded < grid().count() / 4, "{excluded}");
 }
 
 /// Each planted mutant of the original differs from it on some call of the
@@ -186,6 +248,6 @@ fn random_calls_match_c() {
         code in any::<i32>(),
     )| {
         let script = script(null, mode, bits, flags, refs, ret, code);
-        prop_assert_eq!(probe(&script), 0, "{:?}", script);
+        prop_assert_eq!(check(&script), Ok(()));
     });
 }
