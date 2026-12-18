@@ -24,12 +24,10 @@
     clippy::unwrap_used,
     clippy::expect_used,
     clippy::panic,
+    clippy::todo,
     clippy::unimplemented,
     clippy::unreachable
 )]
-// RED: the entry-point body below is `todo!()` until the GREEN commit fills
-// it in. Remove with the body.
-#![allow(clippy::todo)]
 
 use core::ffi::CStr;
 
@@ -61,6 +59,20 @@ const SHADER_COMP_NAME: &CStr = c"shader compilation";
 /// The levels the original stores until `obs_set_video_levels()` is called.
 const SDR_WHITE_LEVEL: f32 = 300.0;
 const HDR_NOMINAL_PEAK_LEVEL: f32 = 1000.0;
+
+/// The effect files the original loads, in its order.
+const DEFAULT_EFFECT_FILE: &CStr = c"default.effect";
+/// Loaded only when the first device-type query answers OpenGL.
+const DEFAULT_RECT_EFFECT_FILE: &CStr = c"default_rect.effect";
+const OPAQUE_EFFECT_FILE: &CStr = c"opaque.effect";
+const SOLID_EFFECT_FILE: &CStr = c"solid.effect";
+const REPEAT_EFFECT_FILE: &CStr = c"repeat.effect";
+const CONVERSION_EFFECT_FILE: &CStr = c"format_conversion.effect";
+const BICUBIC_EFFECT_FILE: &CStr = c"bicubic_scale.effect";
+const LANCZOS_EFFECT_FILE: &CStr = c"lanczos_scale.effect";
+const AREA_EFFECT_FILE: &CStr = c"area.effect";
+const BILINEAR_LOWRES_EFFECT_FILE: &CStr = c"bilinear_lowres_scale.effect";
+const PREMULTIPLIED_ALPHA_EFFECT_FILE: &CStr = c"premultiplied_alpha.effect";
 
 /// `gs_sampler_info` fields the original leaves zero except for the
 /// anisotropy.
@@ -182,6 +194,103 @@ pub trait Host {
 
 /// `obs_init_graphics()`: the graphics resources initialized in the original's
 /// order, returning the `OBS_VIDEO_*` code.
-pub fn init_graphics<H: Host>(_host: &mut H, _ovi: H::Ovi) -> i32 {
-    todo!()
+pub fn init_graphics<H: Host>(host: &mut H, ovi: H::Ovi) -> i32 {
+    host.profile_start(OBS_INIT_GRAPHICS_NAME);
+
+    let errorcode = host.create_graphics(ovi);
+    if errorcode != GS_SUCCESS {
+        host.profile_end(OBS_INIT_GRAPHICS_NAME);
+
+        return match errorcode {
+            GS_ERROR_MODULE_NOT_FOUND => OBS_VIDEO_MODULE_NOT_FOUND,
+            GS_ERROR_NOT_SUPPORTED => OBS_VIDEO_NOT_SUPPORTED,
+            _ => OBS_VIDEO_FAIL,
+        };
+    }
+
+    host.store_memory_hook();
+    host.store_sdr_white_level(SDR_WHITE_LEVEL);
+    host.store_hdr_nominal_peak_level(HDR_NOMINAL_PEAK_LEVEL);
+
+    host.profile_start(SHADER_COMP_NAME);
+    host.enter_context();
+
+    load_effect(host, Effect::Default, DEFAULT_EFFECT_FILE);
+    if host.device_type() == GS_DEVICE_OPENGL {
+        load_effect(host, Effect::DefaultRect, DEFAULT_RECT_EFFECT_FILE);
+    }
+    load_effect(host, Effect::Opaque, OPAQUE_EFFECT_FILE);
+    load_effect(host, Effect::Solid, SOLID_EFFECT_FILE);
+    load_effect(host, Effect::Repeat, REPEAT_EFFECT_FILE);
+    load_effect(host, Effect::Conversion, CONVERSION_EFFECT_FILE);
+    load_effect(host, Effect::Bicubic, BICUBIC_EFFECT_FILE);
+    load_effect(host, Effect::Lanczos, LANCZOS_EFFECT_FILE);
+    load_effect(host, Effect::Area, AREA_EFFECT_FILE);
+    load_effect(host, Effect::BilinearLowres, BILINEAR_LOWRES_EFFECT_FILE);
+    load_effect(
+        host,
+        Effect::PremultipliedAlpha,
+        PREMULTIPLIED_ALPHA_EFFECT_FILE,
+    );
+
+    let sampler = PointSampler {
+        filter: 0,
+        address_u: 0,
+        address_v: 0,
+        address_w: 0,
+        max_anisotropy: 1,
+        border_color: 0,
+    };
+    let sampler = host.create_point_sampler(&sampler);
+    host.store_point_sampler(sampler);
+
+    let transparent_tex_data = [0u8; 16];
+    let texture =
+        host.create_transparent_texture(2, 2, GsColorFormat::Rgba, 1, &transparent_tex_data, 0);
+    host.store_transparent_texture(texture);
+
+    let mut success = true;
+    if host.effect(Effect::Default).is_none() {
+        success = false;
+    }
+    if host.device_type() == GS_DEVICE_OPENGL && host.effect(Effect::DefaultRect).is_none() {
+        success = false;
+    }
+    if host.effect(Effect::Opaque).is_none() {
+        success = false;
+    }
+    if host.effect(Effect::Solid).is_none() {
+        success = false;
+    }
+    if host.effect(Effect::Conversion).is_none() {
+        success = false;
+    }
+    if host.effect(Effect::PremultipliedAlpha).is_none() {
+        success = false;
+    }
+    if host.transparent_texture().is_none() {
+        success = false;
+    }
+    if host.point_sampler().is_none() {
+        success = false;
+    }
+
+    host.leave_context();
+    host.profile_end(SHADER_COMP_NAME);
+    host.profile_end(OBS_INIT_GRAPHICS_NAME);
+
+    if success {
+        OBS_VIDEO_SUCCESS
+    } else {
+        OBS_VIDEO_FAIL
+    }
+}
+
+/// One effect: find its data file, create the effect from it, store it in
+/// `which` and free the found name, in the original's order.
+fn load_effect<H: Host>(host: &mut H, which: Effect, file: &'static CStr) {
+    let filename = host.find_data_file(file);
+    let effect = host.create_effect_from_file(filename);
+    host.store_effect(which, effect);
+    host.free_file(filename);
 }
