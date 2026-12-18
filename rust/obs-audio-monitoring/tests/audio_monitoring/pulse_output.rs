@@ -1,0 +1,515 @@
+//! Tier 1 tests for `obs_audio_monitoring::pulse_output` over [`Fake`].
+
+use super::pulse_output_fake::*;
+use obs_audio_monitoring::pulse_format::{SAMPLE_FLOAT32LE, SAMPLE_INVALID, SAMPLE_S16LE};
+use obs_audio_monitoring::pulse_monitor::{CONTEXT_FAILED, DO_NOT_SELF_MONITOR};
+use obs_audio_monitoring::pulse_output::{
+    self, Audio, Host, SERVER_LOST_FIRST_DELAY_MS, SERVER_LOST_MAX_DELAY_MS, Timing,
+};
+use obs_audio_monitoring::pulse_stream_flags::{
+    SUBSCRIPTION_EVENT_CHANGE, SUBSCRIPTION_EVENT_NEW, SUBSCRIPTION_EVENT_REMOVE,
+};
+
+fn monitor_with_audio(f: &mut Fake) -> M {
+    f.add_monitor(Monitor {
+        bytes_per_frame: 4,
+        samples_per_sec: 48_000,
+        format: SAMPLE_S16LE,
+        ..Monitor::default()
+    })
+}
+
+#[test]
+fn bytes_per_sec_multiplies_frame_size() {
+    let mut f = Fake::new();
+    let m = monitor_with_audio(&mut f);
+    assert_eq!(pulse_output::bytes_per_sec(&mut f, m), 192_000);
+    f.mm(m).bytes_per_frame = 6;
+    assert_eq!(pulse_output::bytes_per_sec(&mut f, m), 288_000);
+}
+
+#[test]
+fn drop_backlog_without_timing_or_corrupt_timing_does_nothing() {
+    let mut f = Fake::new();
+    let m = monitor_with_audio(&mut f);
+    f.mm(m).queued_size = 4096;
+    pulse_output::drop_backlog(&mut f, m);
+    assert!(f.trace.is_empty());
+
+    f.mm(m).timing = Some(Timing {
+        valid: true,
+        write_index_corrupt: true,
+        ..Timing::default()
+    });
+    pulse_output::drop_backlog(&mut f, m);
+    assert!(f.trace.is_empty());
+}
+
+#[test]
+fn drop_backlog_drops_excess_from_unwritten_and_rewind() {
+    let mut f = Fake::new();
+    let m = monitor_with_audio(&mut f);
+    f.mm(m).queued_size = 1_000;
+    f.mm(m).attr_tlength = 3_840;
+    f.mm(m).timing = Some(Timing {
+        valid: true,
+        write_index: 500_000,
+        read_index: 0,
+        playing: true,
+        age_usec: 1_000_000,
+        has_attr: true,
+        attr_tlength: 3_840,
+        ..Timing::default()
+    });
+
+    pulse_output::drop_backlog(&mut f, m);
+
+    assert!(f.trace.contains(&"deque_pop".to_string()));
+    assert_eq!(f.m(m).queued_size, 0);
+    assert!(f.m(m).rewind > 0);
+    assert!(f.logs.iter().any(|l| l.starts_with("dropped:")));
+}
+
+#[test]
+fn do_stream_write_writes_queued_audio() {
+    let mut f = Fake::new();
+    let m = monitor_with_audio(&mut f);
+    f.mm(m).queued_size = 1024;
+    f.write_more = true;
+    f.begin_write = true;
+
+    pulse_output::do_stream_write(&mut f, m);
+
+    assert!(f.trace.contains(&"context_lock".to_string()));
+    assert!(f.trace.contains(&"playback_lock".to_string()));
+    assert!(f.trace.contains(&"write_data".to_string()));
+    assert!(f.trace.contains(&"playback_unlock".to_string()));
+    assert!(f.trace.contains(&"context_unlock".to_string()));
+    assert_eq!(f.m(m).queued_size, 0);
+    assert!(!f.context_locked);
+    assert!(!f.playback_locked);
+}
+
+#[test]
+fn do_stream_write_grows_uncorks_and_stops_on_short_write() {
+    let mut f = Fake::new();
+    let m = monitor_with_audio(&mut f);
+    f.mm(m).queued_size = 1024;
+    f.grow = true;
+    f.stream_corked = true;
+    f.uncork = true;
+    f.write_more = true;
+    f.write_short = true;
+
+    pulse_output::do_stream_write(&mut f, m);
+
+    assert!(f.trace.contains(&"grow_buffer_attr".to_string()));
+    assert!(f.trace.contains(&"set_buffer_attr".to_string()));
+    assert!(f.trace.contains(&"stream_cork".to_string()));
+    assert!(f.trace.contains(&"cancel_write".to_string()));
+    assert!(!f.stream_corked);
+    assert_eq!(f.m(m).queued_size, 1024);
+}
+
+#[test]
+fn on_audio_playback_resamples_volumes_and_counts() {
+    let mut f = Fake::new();
+    let m = monitor_with_audio(&mut f);
+    let s = f.add_source(SourceData {
+        activate_refs: 1,
+        user_volume: 0.5,
+        ..SourceData::default()
+    });
+    let data = [1u8; 40];
+    let mut planes: [&[u8]; 8] = [&[]; 8];
+    planes[0] = &data;
+    let audio = Audio {
+        data: planes,
+        frames: 10,
+    };
+
+    pulse_output::on_audio_playback(&mut f, m, s, &audio);
+
+    assert_eq!(f.m(m).packets, 1);
+    assert_eq!(f.m(m).frames, 10);
+    assert!(f.trace.contains(&"playback_volume".to_string()));
+    assert!(f.trace.contains(&"playback_push".to_string()));
+    assert!(!f.playback_locked);
+}
+
+#[test]
+fn on_audio_playback_skips_when_locked_or_idle() {
+    let mut f = Fake::new();
+    let m = monitor_with_audio(&mut f);
+    let s = f.add_source(SourceData {
+        activate_refs: 1,
+        user_volume: 1.0,
+        ..SourceData::default()
+    });
+    f.playback_locked = true;
+    let mut planes: [&[u8]; 8] = [&[]; 8];
+    let data = [0u8; 8];
+    planes[0] = &data;
+    let audio = Audio {
+        data: planes,
+        frames: 2,
+    };
+
+    pulse_output::on_audio_playback(&mut f, m, s, &audio);
+    assert_eq!(f.m(m).packets, 0);
+
+    f.playback_locked = false;
+    f.playback_idle = true;
+    pulse_output::on_audio_playback(&mut f, m, s, &audio);
+    assert_eq!(f.m(m).packets, 0);
+}
+
+#[test]
+fn server_info_logs_and_signals() {
+    let mut f = Fake::new();
+    let info = f.add_info(InfoData {
+        name: Some(b"pulse".to_vec()),
+        version: Some(b"17".to_vec()),
+        ..InfoData::default()
+    });
+    pulse_output::server_info(&mut f, Some(info));
+    assert!(f.logs.iter().any(|l| l.starts_with("server:")));
+    assert!(f.trace.contains(&"context_signal".to_string()));
+
+    pulse_output::server_info(&mut f, None);
+    assert!(f.logs.iter().any(|l| l.contains("None")));
+}
+
+#[test]
+fn sink_info_adopts_supported_format_and_channels() {
+    let mut f = Fake::new();
+    let m = monitor_with_audio(&mut f);
+    let info = f.add_info(InfoData {
+        format: SAMPLE_S16LE,
+        rate: 48_000,
+        channels: 2,
+        index: 7,
+        ..InfoData::default()
+    });
+    f.sink_format_override = Some(SAMPLE_FLOAT32LE);
+
+    pulse_output::sink_info(&mut f, m, Some(info), 0);
+
+    assert_eq!(f.m(m).format, SAMPLE_FLOAT32LE);
+    assert_eq!(f.m(m).sink_idx, 7);
+    assert_eq!(f.m(m).samples_per_sec, 48_000);
+    assert!(f.logs.iter().any(|l| l.starts_with("format:")));
+    assert!(f.trace.contains(&"context_signal".to_string()));
+}
+
+#[test]
+fn sink_info_error_and_end_signal_only() {
+    let mut f = Fake::new();
+    let m = monitor_with_audio(&mut f);
+    pulse_output::sink_info(&mut f, m, None, -1);
+    assert_eq!(f.m(m).format, SAMPLE_INVALID);
+    assert!(f.logs.is_empty());
+
+    pulse_output::sink_info(&mut f, m, None, 1);
+    assert!(f.logs.is_empty());
+    assert_eq!(f.trace.iter().filter(|t| *t == "context_signal").count(), 2);
+}
+
+#[test]
+fn stop_playback_disconnects_and_clears_counts() {
+    let mut f = Fake::new();
+    let m = f.add_monitor(Monitor {
+        stream: true,
+        device: Some(b"dev".to_vec()),
+        packets: 4,
+        frames: 100,
+        ..Monitor::default()
+    });
+
+    pulse_output::stop_playback(&mut f, m);
+
+    assert!(!f.m(m).stream);
+    assert_eq!(f.m(m).packets, 0);
+    assert_eq!(f.m(m).frames, 0);
+    assert!(f.trace.contains(&"stream_disconnect".to_string()));
+    assert!(f.logs.iter().any(|l| l.starts_with("stopped:")));
+    assert!(f.logs.contains(&"counts:4:100".to_string()));
+}
+
+#[test]
+fn init_opens_context_stream_and_registers_callback() {
+    let mut f = Fake::new();
+    let s = f.add_source(SourceData::default());
+    let m = f.add_monitor(Monitor::default());
+    // The fake's get_sink_info does not run a callback, so place the sink
+    // format on the monitor as the C callback would before init checks it.
+    f.mm(m).format = SAMPLE_S16LE;
+
+    assert!(pulse_output::init(&mut f, m, s));
+    assert!(f.trace.contains(&"create_stream".to_string()));
+    assert!(f.trace.contains(&"connect_playback".to_string()));
+    assert!(f.logs.iter().any(|l| l.starts_with("started:")));
+    assert_eq!(f.m(m).sink_idx, 0);
+}
+
+#[test]
+fn init_rejects_missing_monitoring_device_and_failed_connection() {
+    let mut f = Fake::new();
+    let s = f.add_source(SourceData::default());
+    let m = f.add_monitor(Monitor::default());
+    f.monitoring_id = None;
+    assert!(!pulse_output::init(&mut f, m, s));
+    assert!(f.logs.is_empty());
+
+    let mut f = Fake::new();
+    let s = f.add_source(SourceData::default());
+    let m = f.add_monitor(Monitor::default());
+    f.mm(m).format = SAMPLE_S16LE;
+    f.connect = -1;
+    assert!(!pulse_output::init(&mut f, m, s));
+    assert!(f.logs.contains(&"no_connect".to_string()));
+    assert!(!f.m(m).stream);
+}
+
+#[test]
+fn init_self_monitor_checks_feedback_without_opening_context() {
+    let mut f = Fake::new();
+    let settings = f.add_settings(b"dev.monitor");
+    let s = f.add_source(SourceData {
+        output_flags: DO_NOT_SELF_MONITOR,
+        settings: Some(settings),
+        ..SourceData::default()
+    });
+    let m = f.add_monitor(Monitor::default());
+
+    assert!(pulse_output::init(&mut f, m, s));
+    assert!(f.m(m).ignore);
+    assert!(f.logs.iter().any(|l| l.starts_with("feedback:")));
+    assert!(!f.trace.contains(&"init_context".to_string()));
+    assert!(!f.trace.contains(&"create_stream".to_string()));
+}
+
+#[test]
+fn sink_event_callbacks_queue_only_new_or_remove_events() {
+    let mut f = Fake::new();
+    f.create_queue();
+    pulse_output::on_sink_event(&mut f, SUBSCRIPTION_EVENT_NEW, 3);
+    assert!(f.trace.contains(&"queue_sink_event".to_string()));
+    assert_eq!(f.events.len(), 1);
+
+    let before = f.trace.len();
+    pulse_output::on_sink_event(&mut f, SUBSCRIPTION_EVENT_CHANGE, 3);
+    assert_eq!(f.trace.len(), before);
+    assert_eq!(f.events.len(), 1);
+    let _ = SUBSCRIPTION_EVENT_REMOVE;
+}
+
+#[test]
+fn handle_sink_event_resets_matching_monitor_and_frees_event() {
+    let mut f = Fake::new();
+    let s = f.add_source(SourceData::default());
+    let m = f.add_monitor(Monitor {
+        source: Some(s),
+        stream: true,
+        sink_idx: 5,
+        device: Some(b"dev".to_vec()),
+        ..Monitor::default()
+    });
+    f.mm(m).fallback = false;
+    // The fake's dispatch decision is reset_on_sink_event from pulse_stream_flags.
+    f.reset_on_sink_event = true;
+    f.mm(m).format = SAMPLE_S16LE;
+    f.register_monitor(m);
+
+    let event = f.event_new(SUBSCRIPTION_EVENT_REMOVE, 5);
+    pulse_output::handle_sink_event(&mut f, event);
+
+    assert!(f.trace.contains(&"install_monitor".to_string()));
+    assert!(f.events.is_empty());
+    assert_eq!(f.registered, vec![m]);
+}
+
+#[test]
+fn sink_events_stopped_reflects_queue_state() {
+    let mut f = Fake::new();
+    assert!(pulse_output::sink_events_stopped(&mut f));
+    f.create_queue();
+    assert!(!pulse_output::sink_events_stopped(&mut f));
+}
+
+#[test]
+fn handle_server_lost_retries_and_backs_off() {
+    let mut f = Fake::new();
+    f.create_queue();
+    let m = monitor_with_audio(&mut f);
+    f.register_monitor(m);
+    f.server_lost = true;
+    f.delay = SERVER_LOST_FIRST_DELAY_MS;
+    f.context_good = true;
+
+    pulse_output::handle_server_lost(&mut f);
+
+    assert!(!f.server_lost);
+    assert_eq!(f.delay, SERVER_LOST_FIRST_DELAY_MS);
+    assert!(f.logs.contains(&"server_lost".to_string()));
+    assert!(f.trace.contains(&"reset_audio_monitoring".to_string()));
+    assert!(f.trace.contains(&"sleep_ms".to_string()));
+}
+
+#[test]
+fn handle_server_lost_doubles_delay_capped() {
+    let mut f = Fake::new();
+    f.create_queue();
+    f.server_lost = true;
+    f.delay = SERVER_LOST_MAX_DELAY_MS / 2;
+    f.context_good = false;
+
+    pulse_output::handle_server_lost(&mut f);
+
+    assert_eq!(f.delay, SERVER_LOST_MAX_DELAY_MS);
+}
+
+#[test]
+fn on_context_failed_queues_reconnect_once() {
+    let mut f = Fake::new();
+    f.create_queue();
+    pulse_output::on_context_failed(&mut f);
+    assert!(f.server_lost);
+    assert!(f.trace.contains(&"queue_server_lost".to_string()));
+
+    let before = f.trace.iter().filter(|t| *t == "queue_server_lost").count();
+    pulse_output::on_context_failed(&mut f);
+    let after = f.trace.iter().filter(|t| *t == "queue_server_lost").count();
+    assert_eq!(before, after);
+}
+
+#[test]
+fn sink_events_start_and_stop_manage_queue() {
+    let mut f = Fake::new();
+    pulse_output::sink_events_start(&mut f);
+    assert!(f.trace.contains(&"create_queue".to_string()));
+    assert!(f.trace.contains(&"set_failed_callback".to_string()));
+    assert!(f.trace.contains(&"subscribe_sinks".to_string()));
+    assert!(!pulse_output::sink_events_stopped(&mut f));
+
+    f.server_lost = true;
+    f.delay = 1234;
+    pulse_output::sink_events_stop(&mut f);
+    assert!(pulse_output::sink_events_stopped(&mut f));
+    assert!(!f.server_lost);
+    assert_eq!(f.delay, SERVER_LOST_FIRST_DELAY_MS);
+    assert!(f.trace.contains(&"destroy_queue".to_string()));
+}
+
+#[test]
+fn init_final_adds_callback_unless_ignored() {
+    let mut f = Fake::new();
+    let m = f.add_monitor(Monitor::default());
+    pulse_output::init_final(&mut f, m);
+    assert!(f.trace.contains(&"add_capture_callback".to_string()));
+
+    let ignored = f.add_monitor(Monitor {
+        ignore: true,
+        ..Monitor::default()
+    });
+    let before = f.trace.len();
+    pulse_output::init_final(&mut f, ignored);
+    assert_eq!(f.trace.len(), before);
+}
+
+#[test]
+fn free_releases_stream_resampler_and_device() {
+    let mut f = Fake::new();
+    let m = f.add_monitor(Monitor {
+        source: Some(S(1)),
+        stream: true,
+        device: Some(b"dev".to_vec()),
+        ..Monitor::default()
+    });
+    pulse_output::free(&mut f, m);
+    assert!(f.trace.contains(&"remove_capture_callback".to_string()));
+    assert!(f.trace.contains(&"destroy_resampler".to_string()));
+    assert!(f.trace.contains(&"deque_free".to_string()));
+    assert!(f.trace.contains(&"unref_context".to_string()));
+    assert!(f.trace.contains(&"free_device".to_string()));
+    assert_eq!(f.m(m).device, None);
+
+    let ignored = f.add_monitor(Monitor {
+        ignore: true,
+        ..Monitor::default()
+    });
+    let before = f.trace.len();
+    pulse_output::free(&mut f, ignored);
+    assert_eq!(f.trace.len(), before);
+}
+
+#[test]
+fn create_registers_and_destroy_stops_last_queue() {
+    let mut f = Fake::new();
+    let s = f.add_source(SourceData::default());
+    let m = pulse_output::create(&mut f, s).expect("create");
+    assert_eq!(f.registered, vec![m]);
+    assert!(f.trace.contains(&"add_capture_callback".to_string()));
+
+    pulse_output::destroy(&mut f, Some(m));
+    assert!(f.registered.is_empty());
+    assert!(f.trace.contains(&"destroy_queue".to_string()));
+    assert!(f.trace.contains(&"release_monitor".to_string()));
+    assert_eq!(f.m(m).device, None);
+}
+
+#[test]
+fn create_returns_none_when_init_fails_and_destroy_none_is_noop() {
+    let mut f = Fake::new();
+    let s = f.add_source(SourceData::default());
+    f.monitoring_id = None;
+    assert!(pulse_output::create(&mut f, s).is_none());
+    assert!(f.registered.is_empty());
+    assert!(f.trace.contains(&"release_monitor".to_string()));
+
+    let before = f.trace.len();
+    pulse_output::destroy(&mut f, None);
+    assert_eq!(f.trace.len(), before);
+}
+
+#[test]
+fn reset_reopens_in_place_and_ignores_when_context_lost() {
+    let mut f = Fake::new();
+    let s = f.add_source(SourceData::default());
+    let m = f.add_monitor(Monitor {
+        source: Some(s),
+        stream: true,
+        device: Some(b"dev".to_vec()),
+        format: SAMPLE_S16LE,
+        ..Monitor::default()
+    });
+    pulse_output::reset(&mut f, m);
+    assert!(f.trace.contains(&"install_monitor".to_string()));
+    assert_eq!(f.m(m).source, Some(s));
+
+    let mut f = Fake::new();
+    let m = f.add_monitor(Monitor {
+        source: Some(S(99)),
+        stream: true,
+        device: Some(b"dev".to_vec()),
+        ..Monitor::default()
+    });
+    f.monitoring_id = None;
+    f.stream_state = Some(CONTEXT_FAILED);
+    pulse_output::reset(&mut f, m);
+    assert!(f.m(m).ignore);
+    assert!(!f.m(m).stream);
+}
+
+#[test]
+fn reset_without_source_releases_new_monitor() {
+    let mut f = Fake::new();
+    let m = f.add_monitor(Monitor {
+        stream: true,
+        ..Monitor::default()
+    });
+    pulse_output::reset(&mut f, m);
+    assert!(f.trace.contains(&"release_monitor".to_string()));
+    // The existing monitor is left untouched when the new one cannot start.
+    assert!(f.m(m).stream);
+}

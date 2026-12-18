@@ -161,7 +161,7 @@ unsafe extern "C" {
 /// The trace of the libpulse calls since the last take, one entry per line:
 /// the same list whether the original C or the Rust port made the calls.
 pub fn take_trace() -> Vec<String> {
-    let mut buffer = vec![0 as c_char; 16384];
+    let mut buffer = vec![0 as c_char; 65536];
     // SAFETY: a writable buffer of the capacity passed.
     let len = unsafe { oracle_pulse_shim_take_trace(buffer.as_mut_ptr(), buffer.len()) };
     let bytes = buffer.get(..len).unwrap_or_default();

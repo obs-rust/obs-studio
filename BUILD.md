@@ -161,7 +161,7 @@ pay. A group gets a header of its own where its dependencies differ:
   tests compile on their own, have `libobs-ported-*.pch.h` without them),
 - a platform (`libobs-windows.pch.h`, `libobs-nix.pch.h`), named so
   `ci/platform_ifdef_ratchet.py` sees its host,
-- an optional feature (`libobs-pulse.pch.h`, `libobs-wayland.pch.h`),
+- an optional feature (`libobs-ported-pulse-output.pch.h`, `libobs-wayland.pch.h`),
 - a feature macro that must come first (`libobs-platform.pch.h` for
   `_FILE_OFFSET_BITS`, `libobs-ported-posix-threading.pch.h` for
   `_GNU_SOURCE`),

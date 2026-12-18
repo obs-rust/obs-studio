@@ -100,6 +100,13 @@ typedef struct pa_cvolume {
 	pa_volume_t values[32];
 } pa_cvolume;
 
+typedef enum pa_seek_mode {
+	PA_SEEK_RELATIVE = 0,
+	PA_SEEK_ABSOLUTE,
+	PA_SEEK_RELATIVE_ON_READ,
+	PA_SEEK_RELATIVE_END,
+} pa_seek_mode_t;
+
 /* For the pulseaudio-monitor-steps oracle (oracle/pulse_monitor_steps.c). */
 static inline int PA_CONTEXT_IS_GOOD(pa_context_state_t x)
 {
