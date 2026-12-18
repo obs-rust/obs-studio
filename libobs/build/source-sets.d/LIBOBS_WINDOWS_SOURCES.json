@@ -11,6 +11,7 @@
   "obs-windows-system-info.h",
   "util/threading-windows.h",
   "util/windows/CoTaskMemPtr.hpp",
+  "util/windows/device-enum-adapter.h",
   "util/windows/device-enum.h",
   "util/windows/HRError.hpp",
   "util/windows/win-registry.h",
@@ -24,5 +25,7 @@
   "build/libobs.graphics-ffmpeg-host-windows+.h.c",
   "build/libobs.rust-window-helpers-metadata-windows+.h.c",
   "build/libobs.rust-core-module-loader-win+.h.c",
-  "build/libobs.rust-windows-hotkeys+.h.c"
+  "build/libobs.rust-windows-hotkeys+.h.c",
+  "build/libobs.ported-device-enum+.h.c",
+  "build/libobs.rust-device-enum+.h.c"
 ]

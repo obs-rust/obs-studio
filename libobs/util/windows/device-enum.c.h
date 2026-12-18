@@ -1,27 +1,28 @@
-#include "build/libobs-windows.pch.h"
+#include "libobs/build/libobs-ported-device-enum.pch.h"
+
+/* The graphics device enumeration (#7145): creating the DXGI factory,
+ * reading each adapter's description and offering its index and LUID to the
+ * caller are device_enum_* steps of util/windows/device-enum-adapter.c.h, so
+ * the safe core in rust/obs-util/src/device_enum.rs can ask for the same
+ * work in the same order. */
 
 void enum_graphics_device_luids(device_luid_cb device_luid, void *param)
 {
-	IDXGIFactory1 *factory;
-	IDXGIAdapter1 *adapter;
-	HRESULT hr;
+	void *factory = device_enum_factory_create();
 
-	hr = CreateDXGIFactory1(&IID_IDXGIFactory1, (void **)&factory);
-	if (FAILED(hr))
+	if (!factory)
 		return;
 
-	for (UINT i = 0; factory->lpVtbl->EnumAdapters1(factory, i, &adapter) == S_OK; i++) {
-		DXGI_ADAPTER_DESC desc;
+	for (uint32_t i = 0;; i++) {
+		uint64_t luid = 0;
+		enum device_enum_adapter adapter = device_enum_adapter_at(factory, i, &luid);
 
-		hr = adapter->lpVtbl->GetDesc(adapter, &desc);
-		adapter->lpVtbl->Release(adapter);
-		if (FAILED(hr))
-			continue;
+		if (adapter == DEVICE_ENUM_ADAPTER_NONE)
+			break;
 
-		uint64_t luid64 = *(uint64_t *)&desc.AdapterLuid;
-		if (!device_luid(param, i, luid64))
+		if (adapter == DEVICE_ENUM_ADAPTER_DESCRIBED && !device_luid(param, i, luid))
 			break;
 	}
 
-	factory->lpVtbl->Release(factory);
+	device_enum_factory_release(factory);
 }
