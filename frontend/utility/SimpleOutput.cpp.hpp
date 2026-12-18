@@ -268,6 +268,36 @@ int SimpleOutput::GetAudioBitrate() const
 	return FindClosestAvailableSimpleAACBitrate(bitrate);
 }
 
+static void simple_output_update_nvenc_latency(obs_data_t *settings, const char *encoderId, bool lowLatency)
+{
+	if (lowLatency) {
+		obs_data_set_int(settings, "bf", 0);
+		obs_data_set_bool(settings, "lookahead", false);
+		return;
+	}
+
+	OBSDataAutoRelease defaults = obs_encoder_defaults(encoderId);
+	if (!obs_data_has_user_value(settings, "bf")) {
+		obs_data_set_int(settings, "bf", obs_data_get_int(defaults, "bf"));
+	}
+	obs_data_set_bool(settings, "lookahead", obs_data_get_bool(defaults, "lookahead"));
+}
+
+void SimpleOutput::UpdateStreamingLatency(obs_data_t *settings, const char *encoderId)
+{
+	const bool lowLatency = config_get_bool(main->Config(), "SimpleOutput", "StreamLowLatency");
+	if (!lowLatency && !streamLatencyWasEnabled) {
+		return;
+	}
+	streamLatencyWasEnabled = lowLatency;
+
+	if (strcmp(encoderId, "obs_x264") == 0) {
+		obs_data_set_string(settings, "tune", lowLatency ? "zerolatency" : "");
+	} else if (strcmp(encoderId, "obs_nvenc_h264_tex") == 0) {
+		simple_output_update_nvenc_latency(settings, encoderId, lowLatency);
+	}
+}
+
 void SimpleOutput::Update()
 {
 	OBSDataAutoRelease videoSettings = obs_data_create();
@@ -383,6 +413,7 @@ void SimpleOutput::Update()
 		}
 	}
 
+	UpdateStreamingLatency(videoSettings, encoder_id);
 	GpuStatus::ApplyOffloadEncoderSettings(videoSettings);
 	obs_encoder_update(videoStreaming, videoSettings);
 	obs_encoder_update(audioStreaming, audioSettings);

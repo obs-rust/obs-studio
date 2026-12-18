@@ -80,6 +80,58 @@
     </widget>
    </item>
    <item>
+    <widget class="QGroupBox" name="streamLatency">
+     <property name="title">
+      <string>Basic.AutoConfig.VideoPage.Latency</string>
+     </property>
+     <layout class="QVBoxLayout" name="streamLatencyLayout">
+      <item>
+       <widget class="QRadioButton" name="standardLatency">
+        <property name="text">
+         <string>Basic.AutoConfig.VideoPage.Latency.Standard</string>
+        </property>
+        <property name="accessibleDescription">
+         <string>Basic.AutoConfig.VideoPage.Latency.StandardDescription</string>
+        </property>
+        <property name="checked">
+         <bool>true</bool>
+        </property>
+       </widget>
+      </item>
+      <item>
+       <widget class="QLabel" name="standardLatencyDescription">
+        <property name="text">
+         <string>Basic.AutoConfig.VideoPage.Latency.StandardDescription</string>
+        </property>
+        <property name="wordWrap">
+         <bool>true</bool>
+        </property>
+       </widget>
+      </item>
+      <item>
+       <widget class="QRadioButton" name="lowLatency">
+        <property name="text">
+         <string>Basic.AutoConfig.VideoPage.Latency.Low</string>
+        </property>
+        <property name="accessibleDescription">
+         <string>Basic.AutoConfig.VideoPage.Latency.LowDescription</string>
+        </property>
+       </widget>
+      </item>
+      <item>
+       <widget class="QLabel" name="lowLatencyDescription">
+        <property name="text">
+         <string>Basic.AutoConfig.VideoPage.Latency.LowDescription</string>
+        </property>
+        <property name="wordWrap">
+         <bool>true</bool>
+        </property>
+       </widget>
+      </item>
+     </layout>
+    </widget>
+   </item>
+   <item>
     <spacer name="verticalSpacer">
      <property name="orientation">
       <enum>Qt::Orientation::Vertical</enum>
