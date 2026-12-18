@@ -13,6 +13,7 @@ bool obs_encoder_shutdown_entry_has_data(const obs_encoder_t *encoder);
 void obs_encoder_shutdown_entry_plugin_destroy(obs_encoder_t *encoder);
 void obs_encoder_shutdown_entry_clear_data(obs_encoder_t *encoder);
 void obs_encoder_shutdown_entry_reset_timing(obs_encoder_t *encoder);
+uint64_t *obs_encoder_shutdown_entry_start_ts(obs_encoder_t *encoder);
 void obs_encoder_shutdown_entry_lock_mixes(void);
 size_t obs_encoder_shutdown_entry_mix_count(void);
 int obs_encoder_shutdown_entry_mix_step(const obs_encoder_t *encoder, size_t idx);
@@ -51,9 +52,16 @@ void obs_encoder_shutdown_entry_reset_timing(obs_encoder_t *encoder)
 	os_atomic_set_bool(&encoder->first_received, false);
 	encoder->offset_usec = 0;
 	os_atomic_set_bool(&encoder->start_ts_set, false);
-	encoder->start_ts = 0;
+	/* start_ts goes back to 0 in Rust, atomically, right after this: a
+	 * paired audio encoder can be reading it (#7094). */
 	encoder->frame_rate_divisor_counter = 0;
 	os_atomic_set_bool(&encoder->gpu_encode_failed, false);
+}
+
+/* The field the Rust step stores 0 into atomically (#7094). */
+uint64_t *obs_encoder_shutdown_entry_start_ts(obs_encoder_t *encoder)
+{
+	return &encoder->start_ts;
 }
 
 void obs_encoder_shutdown_entry_lock_mixes(void)

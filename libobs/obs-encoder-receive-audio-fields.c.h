@@ -126,10 +126,12 @@ bool obs_encoder_receive_audio_paired_start_ts_set(struct obs_encoder *paired)
 	return os_atomic_load_bool(&paired->start_ts_set);
 }
 
-uint64_t obs_encoder_receive_audio_paired_start_ts(const struct obs_encoder *paired);
-uint64_t obs_encoder_receive_audio_paired_start_ts(const struct obs_encoder *paired)
+/* The field the Rust step loads atomically: the paired encoder's shutdown
+ * can be storing 0 into it (#7094). */
+const uint64_t *obs_encoder_receive_audio_paired_start_ts(const struct obs_encoder *paired);
+const uint64_t *obs_encoder_receive_audio_paired_start_ts(const struct obs_encoder *paired)
 {
-	return paired->start_ts;
+	return &paired->start_ts;
 }
 
 /* obs_encoder_release() of the one held, NULL when none. */

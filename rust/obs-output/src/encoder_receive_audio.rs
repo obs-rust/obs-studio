@@ -28,6 +28,12 @@
 //! Every read, write and call goes through [`ReceiveAudio`], so the encoder,
 //! its deques and output buffers, the paired reference, the pause check,
 //! the encode and the profiler stay in C.
+//!
+//! Intentional difference from the C (#7094): the paired encoder's
+//! `start_ts` is loaded atomically and counts only if `start_ts_set` is
+//! still set after the load. Its shutdown clears the flag and then stores
+//! 0 (atomically too), so a shutdown between the check and the read is
+//! "no video yet" rather than a stale or torn video start.
 
 #![deny(
     clippy::arithmetic_side_effects,
@@ -103,7 +109,7 @@ pub trait ReceiveAudio {
     fn paired_get(&mut self) -> Paired;
     /// `os_atomic_load_bool(&paired->start_ts_set)` of the one held.
     fn paired_start_ts_set(&mut self) -> bool;
-    /// The held paired encoder's `start_ts`.
+    /// The held paired encoder's `start_ts`, loaded atomically (#7094).
     fn paired_start_ts(&mut self) -> u64;
     /// `obs_encoder_release()` of the one held, `NULL` when none.
     fn paired_release(&mut self);
@@ -255,8 +261,16 @@ fn buffer_audio<R: ReceiveAudio>(audio: &mut R) -> bool {
     let has_paired = paired == Paired::Alive;
 
     if audio_start::paired_start(audio.start_ts(), has_paired) {
+        // The time counts only if the flag is still set after the read: a
+        // shutdown of the paired encoder in between clears both, and its
+        // time is then no video yet (#7094).
         let v_start_ts = if audio.paired_start_ts_set() {
-            audio.paired_start_ts()
+            let start_ts = audio.paired_start_ts();
+            if audio.paired_start_ts_set() {
+                start_ts
+            } else {
+                0
+            }
         } else {
             0
         };

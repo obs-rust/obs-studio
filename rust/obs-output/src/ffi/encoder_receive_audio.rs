@@ -12,6 +12,7 @@ use crate::encoder_receive_audio::{
 };
 use core::ffi::c_void;
 use core::ptr;
+use core::sync::atomic::{AtomicU64, Ordering};
 
 /// `struct obs_encoder`, opaque here.
 type Encoder = c_void;
@@ -86,7 +87,7 @@ unsafe extern "C" {
     fn obs_encoder_receive_audio_paired_count(encoder: *const Encoder) -> usize;
     fn obs_encoder_receive_audio_paired_get(encoder: *mut Encoder) -> *mut Encoder;
     fn obs_encoder_receive_audio_paired_start_ts_set(paired: *mut Encoder) -> bool;
-    fn obs_encoder_receive_audio_paired_start_ts(paired: *const Encoder) -> u64;
+    fn obs_encoder_receive_audio_paired_start_ts(paired: *const Encoder) -> *const u64;
     fn obs_encoder_receive_audio_paired_release(paired: *mut Encoder);
     fn obs_encoder_receive_audio_start_ts(encoder: *const Encoder) -> u64;
     fn obs_encoder_receive_audio_set_start_ts(encoder: *mut Encoder, start_ts: u64);
@@ -213,8 +214,14 @@ impl ReceiveAudio for Live {
         unsafe { obs_encoder_receive_audio_paired_start_ts_set(self.paired) }
     }
     fn paired_start_ts(&mut self) -> u64 {
-        // SAFETY: the strong reference `paired_get` took.
-        unsafe { obs_encoder_receive_audio_paired_start_ts(self.paired) }
+        // Atomic: the paired encoder's shutdown can be storing 0 (#7094).
+        // SAFETY: the strong reference `paired_get` took keeps the encoder
+        // and its aligned `uint64_t` field alive; the racing store is
+        // atomic too.
+        unsafe {
+            AtomicU64::from_ptr(obs_encoder_receive_audio_paired_start_ts(self.paired).cast_mut())
+        }
+        .load(Ordering::SeqCst)
     }
     fn paired_release(&mut self) {
         // SAFETY: releases the strong reference `paired_get` took, once;
