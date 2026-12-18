@@ -66,6 +66,7 @@
 #include "libobs/obs-scene-size-fields.c.h"
 #include "libobs/obs-scene-source-fields.c.h"
 #include "libobs/obs-scene-type-create-fields.c.h"
+#include "libobs/obs-scene-video-tick.c.h"
 #include "libobs/obs-scene.c.h"
 #include "libobs/obs-sceneitem-addref-fields.c.h"
 #include "libobs/obs-sceneitem-defer-update-fields.c.h"
