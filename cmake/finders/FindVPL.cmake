@@ -95,9 +95,9 @@ else()
   set(VPL_VERSION 0.0.0)
 endif()
 
-if(CMAKE_HOST_SYSTEM_NAME MATCHES "Darwin|Windows")
+if(CMAKE_SYSTEM_NAME MATCHES "Darwin|Windows")
   set(VPL_ERROR_REASON "Ensure that obs-deps is provided as part of CMAKE_PREFIX_PATH.")
-elseif(CMAKE_HOST_SYSTEM_NAME MATCHES "Linux|FreeBSD")
+elseif(CMAKE_SYSTEM_NAME MATCHES "Linux|FreeBSD")
   set(VPL_ERROR_REASON "Ensure VPL headers are available in local library paths.")
 endif()
 

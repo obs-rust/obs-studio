@@ -12,7 +12,9 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import shutil
 import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -77,10 +79,53 @@ class PresetTest(unittest.TestCase):
         self.assertEqual(variables["OBS_CODESIGN_TEAM"]["value"], "")
         self.assertEqual(variables["OBS_PROVISIONING_PROFILE"]["value"], "")
 
+    def test_cross_preset_names_darwin_as_the_target_system(self):
+        # osconfig.cmake runs before project() loads the toolchain file, so the preset must name the target (#7181)
+        variables = self.presets()["macos-cross"]["cacheVariables"]
+        self.assertEqual(variables["CMAKE_SYSTEM_NAME"]["value"], "Darwin")
+        # no C++ modules in OBS; scanning would run the host clang-scan-deps with host headers (#7181)
+        self.assertIs(variables["CMAKE_CXX_SCAN_FOR_MODULES"], False)
+
     def test_xcode_presets_are_unchanged(self):
         presets = self.presets()
         self.assertEqual(presets["macos"]["generator"], "Xcode")
         self.assertEqual(presets["macos"]["condition"]["rhs"], "Darwin")
+
+
+def osconfig_flags(*defines: str) -> dict[str, str]:
+    """Run cmake/common/osconfig.cmake in script mode and return the OS_* flags it sets."""
+    with tempfile.TemporaryDirectory() as tmp:
+        script = Path(tmp) / "probe.cmake"
+        script.write_text(
+            f'set(CMAKE_CURRENT_SOURCE_DIR "{ROOT.as_posix()}")\n'
+            f'include("{(ROOT / "cmake" / "common" / "osconfig.cmake").as_posix()}")\n'
+            'foreach(flag OS_WINDOWS OS_MACOS OS_LINUX OS_FREEBSD OS_OPENBSD)\n'
+            '  if(${flag})\n    message(STATUS "flag=${flag}")\n  endif()\n'
+            'endforeach()\n'
+            'message(STATUS "path=${CMAKE_MODULE_PATH}")\n'
+        )
+        out = subprocess.run(["cmake", *defines, "-P", str(script)], check=True, capture_output=True, text=True)
+    text = out.stdout + out.stderr
+    return {
+        "flags": " ".join(re.findall(r"flag=(\w+)", text)),
+        "path": (re.search(r"path=(.*)", text) or re.match("", "")).group(0),
+    }
+
+
+@unittest.skipUnless(shutil.which("cmake"), "cmake is not installed")
+class OsConfigTest(unittest.TestCase):
+    """osconfig.cmake picks the target platform, not the host, so a Linux cross build loads cmake/macos (#7181)."""
+
+    def test_cross_target_darwin_selects_macos(self):
+        result = osconfig_flags("-DCMAKE_SYSTEM_NAME=Darwin", "-DCMAKE_HOST_SYSTEM_NAME=Linux")
+        self.assertEqual(result["flags"], "OS_MACOS")
+        self.assertIn("cmake/macos", result["path"])
+        self.assertNotIn("cmake/linux", result["path"])
+
+    def test_native_build_falls_back_to_the_host(self):
+        result = osconfig_flags("-DCMAKE_HOST_SYSTEM_NAME=Linux")
+        self.assertEqual(result["flags"], "OS_LINUX")
+        self.assertIn("cmake/linux", result["path"])
 
 
 class CMakeTest(unittest.TestCase):
@@ -101,6 +146,38 @@ class CMakeTest(unittest.TestCase):
         self.assertIn("create_symlink", helpers)
         self.assertRegex((ROOT / "cmake" / "macos" / "buildspec.cmake").read_text(),
                          r'if\(CMAKE_HOST_SYSTEM_NAME STREQUAL Darwin\)\s+execute_process\(\s+COMMAND "xattr"')
+
+    def test_finders_branch_on_the_target_and_use_cmake_otool(self):
+        # Finders run after project(), where CMAKE_SYSTEM_NAME is the target; on a Linux host the
+        # host name picked the Linux branches and ran bare otool/objdump on Mach-O files (#7181).
+        for path in sorted((ROOT / "cmake" / "finders").glob("*.cmake")):
+            text = path.read_text()
+            with self.subTest(path.name):
+                self.assertNotIn("CMAKE_HOST_SYSTEM_NAME", text)
+                self.assertNotRegex(text, r'sh -c "otool ')
+        self.assertRegex((ROOT / "cmake" / "macos" / "defaults.cmake").read_text(),
+                         r"if\(NOT CMAKE_OTOOL\)\s+set\(CMAKE_OTOOL otool\)")
+
+    def test_embed_commands_attach_to_a_target_of_the_finalize_directory(self):
+        # obs-studio is created in frontend/, finalize runs deferred at the top level, and
+        # add_custom_command(TARGET) rejects a target of another directory (#7181).
+        text = TABLE_FILE.read_text()
+        embed = text[text.index("function(_obs_bundle_embed app)"):]
+        embed = embed[:embed.index("endfunction()")]
+        self.assertIn("add_custom_target(${embed} ALL", embed)
+        self.assertIn("add_dependencies(${embed} ${app})", embed)
+        self.assertNotRegex(embed, r"add_custom_command\(\s*TARGET \$\{app\}")
+
+    def test_cross_build_runs_the_host_qt_generators(self):
+        # AutoMoc ran the Darwin prebuilt's Mach-O moc (return 126) on Linux (#7181)
+        text = (ROOT / "cmake" / "macos" / "defaults.cmake").read_text()
+        self.assertRegex(text, r"if\(CMAKE_CROSSCOMPILING AND QT_HOST_PATH\)\s+include\([^)]*tier2-host-qt\.cmake")
+        self.assertIn('CALL obs_tier2_bind_host_qt "${QT_HOST_PATH}"', text)
+        self.assertIn("set(CMAKE_FIND_PACKAGE_TARGETS_GLOBAL TRUE)", text)
+
+    def test_arc_reaches_objective_c_compiled_as_c_and_cxx(self):
+        # .m/.mm compile as C/CXX (OBJC/OBJCXX are not enabled); dal-plugin failed without ARC (#7181)
+        self.assertIn('"$<$<COMPILE_LANGUAGE:C,CXX,OBJC,OBJCXX>:-fobjc-arc>"', TABLE_FILE.read_text())
 
     def test_every_xcode_attribute_in_the_tree_has_a_decision(self):
         decided = [key for _, key in table()]
@@ -159,6 +236,69 @@ class DriverTest(unittest.TestCase):
         self.assertTrue(any(a.startswith("-DQT_HOST_PATH=") for a in argv))
         self.assertTrue(any(a.startswith("-DCMAKE_CXX_FLAGS=-ffile-prefix-map=") for a in argv))
         self.assertIn("-DOBS_ZCCACHE_LAUNCHER=/zccache-soldr", argv)
+
+    def test_mach_o_tools_come_from_the_soldr_llvm_closure(self):
+        # soldr's Darwin closure has no install_name_tool or otool (forge-ci/soldr#5158); llvm-objcopy and
+        # llvm-objdump act as them when called by those names (#7181).
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            llvm, swift = tmp_path / "llvm" / "bin", tmp_path / "swift" / "bin"
+            llvm.mkdir(parents=True)
+            swift.mkdir(parents=True)
+            (llvm / "llvm-objcopy").write_text("")
+            (swift / "llvm-objdump").write_text("")
+            toolchain = {"ar": str(llvm / "llvm-ar"), "swiftc": str(swift / "swiftc")}
+            tools = self.driver.mach_o_tools(toolchain, tmp_path / "out")
+            name_tool, otool = tools["CMAKE_INSTALL_NAME_TOOL"], tools["CMAKE_OTOOL"]
+            self.assertIn("install-name-tool", name_tool.name)
+            self.assertIn("otool", otool.name)
+            self.assertEqual(name_tool.resolve(), (llvm / "llvm-objcopy").resolve())
+            self.assertEqual(otool.resolve(), (swift / "llvm-objdump").resolve())
+            # idempotent: a second configure reuses the links
+            self.assertEqual(self.driver.mach_o_tools(toolchain, tmp_path / "out"), tools)
+            # a toolchain that ships the tools wins
+            native = {**toolchain, "install_name_tool": "/tc/install_name_tool", "otool": "/tc/otool"}
+            self.assertEqual(self.driver.mach_o_tools(native, tmp_path / "other"),
+                             {"CMAKE_INSTALL_NAME_TOOL": Path("/tc/install_name_tool"), "CMAKE_OTOOL": Path("/tc/otool")})
+
+    def test_mach_o_tools_fail_loudly_when_the_closure_lacks_llvm(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            toolchain = {"ar": f"{tmp}/llvm-ar", "swiftc": f"{tmp}/swiftc"}
+            with self.assertRaises(FileNotFoundError):
+                self.driver.mach_o_tools(toolchain, Path(tmp) / "out")
+
+    def test_configure_passes_the_mach_o_tools(self):
+        tools = {"CMAKE_INSTALL_NAME_TOOL": Path("/t/llvm-install-name-tool"), "CMAKE_OTOOL": Path("/t/llvm-otool")}
+        argv = self.driver.configure_argv("arm64", self.toolchain, self.args, None, tools)
+        self.assertIn("-DCMAKE_INSTALL_NAME_TOOL=/t/llvm-install-name-tool", argv)
+        self.assertIn("-DCMAKE_OTOOL=/t/llvm-otool", argv)
+
+    def test_cmake_sees_raw_cargo_output_under_an_agent_harness(self):
+        # Corrosion parses `cargo --version`; soldr's porcelain JSON broke it (#7181)
+        env = self.driver.cmake_env({"SOLDR_PORCELAIN": "1", "PATH": "/bin"}, {"sdk": "/tc/sdk"})
+        self.assertEqual(env["SOLDR_PORCELAIN"], "0")
+        self.assertEqual(env["PATH"], "/bin")
+        # cc-rs build scripts (obs-data's vendored jansson) need the Darwin SDK (#7181)
+        self.assertEqual(env["SDKROOT"], "/tc/sdk")
+
+    def test_swig_is_a_host_build_from_the_uv_environment(self):
+        # obs-deps' swig is Mach-O; the host swig comes from the script's swig wheel (#7181)
+        header = (ROOT / "ci" / "macos_app_build.py").read_text().split("# ///", 2)[1]
+        self.assertIn('"swig==4.1.0"', header)
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "swig").write_text("")
+            self.assertEqual(self.driver.host_swig(Path(tmp) / "interpreter"), Path(tmp) / "swig")
+
+    def test_target_python_is_pinned_for_both_arches(self):
+        # FindPython needs Darwin headers and libpython for _obspython.so (#7181)
+        for arch in ("arm64", "x86_64"):
+            name, digest = self.driver.TARGET_PYTHON[arch]
+            self.assertIn(self.driver.TRIPLES[arch], name)
+            self.assertIn("cpython-3.11.", name)  # shared/obs-scripting accepts 3.8...<3.12 on macOS
+            self.assertRegex(digest, r"^[0-9a-f]{64}$")
+        variables = self.driver.target_python_vars(Path("/p"))
+        self.assertEqual(variables["Python_LIBRARY"], Path("/p/lib/libpython3.11.dylib"))
+        self.assertEqual(variables["Python_INCLUDE_DIR"], Path("/p/include/python3.11"))
 
     def test_pack_uses_tar_to_keep_symlinks(self):
         self.assertEqual(self.driver.pack_argv(Path("/b/A.app"), Path("/o/a.tgz"))[0], "tar")

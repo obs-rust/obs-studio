@@ -97,7 +97,9 @@ function(_obs_bundle_flags target)
 
   _obs_bundle_attr(${target} CLANG_ENABLE_OBJC_ARC arc)
   if(arc STREQUAL YES)
-    target_compile_options(${target} PRIVATE "$<$<COMPILE_LANGUAGE:OBJC,OBJCXX>:-fobjc-arc>")
+    # OBS does not enable OBJC/OBJCXX, so .m and .mm sources compile as C and CXX; clang ignores the flag for
+    # plain C and C++ (#7181).
+    target_compile_options(${target} PRIVATE "$<$<COMPILE_LANGUAGE:C,CXX,OBJC,OBJCXX>:-fobjc-arc>")
   endif()
   _obs_bundle_attr(${target} CLANG_ENABLE_MODULES modules)
   if(modules STREQUAL YES)
@@ -318,7 +320,13 @@ endfunction()
 # _obs_bundle_embed: XCODE_EMBED_FRAMEWORKS and XCODE_EMBED_PLUGINS of the app copied into the bundle after the build.
 # Prebuilt Qt, CEF and Sparkle are copied unmodified so their signatures stay valid; headers are removed
 # (XCODE_EMBED_*_REMOVE_HEADERS_ON_COPY) and symlinks are kept (copy_directory preserves them).
+# The copies hang off ${app}_embed, a target of this (top-level, deferred) directory that runs after the app links:
+# add_custom_command(TARGET) only accepts a target created in the calling directory, and the app lives in frontend/
+# (#7181).
 function(_obs_bundle_embed app)
+  set(embed ${app}_embed)
+  add_custom_target(${embed} ALL COMMENT "Embed frameworks and plug-ins into ${app}")
+  add_dependencies(${embed} ${app})
   get_property(frameworks TARGET ${app} PROPERTY XCODE_EMBED_FRAMEWORKS)
   get_property(plugins TARGET ${app} PROPERTY XCODE_EMBED_PLUGINS)
   list(REMOVE_DUPLICATES frameworks)
@@ -380,7 +388,7 @@ function(_obs_bundle_embed app)
     list(GET parts 2 destination)
     if(kind STREQUAL directory)
       add_custom_command(
-        TARGET ${app}
+        TARGET ${embed}
         POST_BUILD
         COMMAND "${CMAKE_COMMAND}" -E make_directory "$<TARGET_BUNDLE_CONTENT_DIR:${app}>/${destination}"
         COMMAND "${CMAKE_COMMAND}" -E copy_directory "${source}" "$<TARGET_BUNDLE_CONTENT_DIR:${app}>/${destination}"
@@ -392,7 +400,7 @@ function(_obs_bundle_embed app)
       )
     else()
       add_custom_command(
-        TARGET ${app}
+        TARGET ${embed}
         POST_BUILD
         COMMAND "${CMAKE_COMMAND}" -E make_directory "$<TARGET_BUNDLE_CONTENT_DIR:${app}>/Frameworks"
         COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${source}" "$<TARGET_BUNDLE_CONTENT_DIR:${app}>/${destination}"

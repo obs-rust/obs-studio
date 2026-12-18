@@ -45,9 +45,9 @@ endif()
 
 # Libx264_set_soname: Set SONAME on imported library target
 macro(Libx264_set_soname)
-  if(CMAKE_HOST_SYSTEM_NAME MATCHES "Darwin")
+  if(CMAKE_SYSTEM_NAME MATCHES "Darwin")
     execute_process(
-      COMMAND sh -c "otool -D '${Libx264_LIBRARY}' | grep -v '${Libx264_LIBRARY}'"
+      COMMAND sh -c "'${CMAKE_OTOOL}' -D '${Libx264_LIBRARY}' | grep -v '${Libx264_LIBRARY}'"
       OUTPUT_VARIABLE _output
       RESULT_VARIABLE _result
     )
@@ -55,7 +55,7 @@ macro(Libx264_set_soname)
     if(_result EQUAL 0 AND _output MATCHES "^@rpath/")
       set_property(TARGET Libx264::Libx264 PROPERTY IMPORTED_SONAME "${_output}")
     endif()
-  elseif(CMAKE_HOST_SYSTEM_NAME MATCHES "Linux|FreeBSD")
+  elseif(CMAKE_SYSTEM_NAME MATCHES "Linux|FreeBSD")
     execute_process(
       COMMAND sh -c "objdump -p '${Libx264_LIBRARY}' | grep SONAME"
       OUTPUT_VARIABLE _output
@@ -114,7 +114,7 @@ else()
   set(Libx264_VERSION 0.0.0)
 endif()
 
-if(CMAKE_HOST_SYSTEM_NAME MATCHES "Windows")
+if(CMAKE_SYSTEM_NAME MATCHES "Windows")
   find_library(Libx264_IMPLIB NAMES x264 libx264 DOC "Libx264 import library location")
 
   libx264_find_dll()
@@ -128,9 +128,9 @@ else()
   )
 endif()
 
-if(CMAKE_HOST_SYSTEM_NAME MATCHES "Darwin|Windows")
+if(CMAKE_SYSTEM_NAME MATCHES "Darwin|Windows")
   set(Libx264_ERROR_REASON "Ensure that obs-deps is provided as part of CMAKE_PREFIX_PATH.")
-elseif(CMAKE_HOST_SYSTEM_NAME MATCHES "Linux|FreeBSD")
+elseif(CMAKE_SYSTEM_NAME MATCHES "Linux|FreeBSD")
   set(Libx264_ERROR_REASON "Ensure that x264 is installed on the system.")
 endif()
 
