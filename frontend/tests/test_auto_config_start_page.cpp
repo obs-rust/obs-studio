@@ -1,6 +1,7 @@
 // Exercise the same generated form on first launch and when Tools opens a fresh wizard.
 #include "../wizards/AutoConfigStartForm.hpp"
 #include "../wizards/AutoConfigResultsForm.hpp"
+#include "frontend/tests/foreign_display.hpp"
 
 #include <QApplication>
 #include <QCheckBox>
@@ -415,6 +416,7 @@ static void checkResultsPage(AutoConfigPolicy::OutputMode mode, bool optIn, bool
 
 int main(int argc, char **argv)
 {
+	CheckForeignDisplay();
 	qputenv("QT_QPA_PLATFORM", "offscreen");
 	QApplication app(argc, argv);
 	EnglishLocale locale;
