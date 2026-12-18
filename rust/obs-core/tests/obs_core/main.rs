@@ -311,6 +311,8 @@ mod version;
 mod version_parity;
 mod video_active;
 mod video_active_parity;
+mod video_active_states;
+mod video_active_states_parity;
 mod video_copy_plan;
 mod video_copy_plan_parity;
 mod video_frame_copy;
