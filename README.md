@@ -157,6 +157,7 @@ We're unifying OBS into one hybrid Rust/C/C++ build, migrating **libobs** module
 What OBS-Studio-Rust improves over upstream OBS Studio — every user-visible change and fixed upstream bug is tracked with PR receipts in the **[features ledger](docs/features.md)** and on **[obs-rust.com/#changes](https://obs-rust.com/#changes)**:
 
 - **4.3× faster launch & 19% less memory:** Cold launch to main window drops from `4.09 s` to `0.95 s` (`307 MiB → 250 MiB`) on an NVIDIA streaming rig ([#1168](https://github.com/obs-rust/obs-studio/issues/1168), [#1170](https://github.com/obs-rust/obs-studio/issues/1170), [#1171](https://github.com/obs-rust/obs-studio/issues/1171), [#1172](https://github.com/obs-rust/obs-studio/issues/1172)).
+- **Interactive streaming:** See [what affects latency and buffering](docs/latency-and-buffering.md).
 - **Hardware GPU status indicator:** Instant green/red status-bar indicator showing whether OBS is rendering on your GPU or fell back to software CPU rendering ([docs/gpu-status.md](docs/gpu-status.md)).
 - **Drop-in safe compatibility:** Preserves the `libobs` C ABI, `obs-websocket` v5 protocol, and Lua/Python scripting APIs, migrating your existing scenes and profiles safely beside upstream OBS.
 - **Built for automation & AI agents:** Interactive **[WebSocket v5 reference & live console](https://obs-rust.com/websocket/)**, local **[MCP server](https://obs-rust.com/mcp/)** with typed tools, runnable **[examples](https://obs-rust.com/examples/)**, and a searchable **[LLM corpus](https://obs-rust.com/ai/)**.

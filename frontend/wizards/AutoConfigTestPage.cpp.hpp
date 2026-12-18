@@ -1150,6 +1150,21 @@ void AutoConfigTestPage::AddRecordingResults(AutoConfigPolicy::SavePlan plan)
 	showRecordingProbeResult(*results, wiz->recording);
 }
 
+void AutoConfigTestPage::AddLatencyResults()
+{
+	using namespace AutoConfigPolicy;
+	auto *config = qobject_cast<AutoConfig *>(wizard());
+	auto *profile = OBSBasic::Get()->Config();
+	auto *user = App()->GetUserConfig();
+
+	AutoConfigResultsForm::showLatencyChanges(
+		*ui, *results, config->SavePlan(true), config->lowLatency,
+		config->CurrentOutputMode() == OutputMode::Advanced,
+		[profile, user](LatencyScope scope, const char *section, const char *key) {
+			return config_get_bool(scope == LatencyScope::User ? user : profile, section, key);
+		});
+}
+
 void AutoConfigTestPage::FinalizeResults()
 {
 	using AutoConfigPolicy::OutputMode;
@@ -1170,6 +1185,7 @@ void AutoConfigTestPage::FinalizeResults()
 	if (plan.stream) {
 		AddStreamingResults();
 		AddMultitrackResults();
+		AddLatencyResults();
 	}
 	AddRecordingResults(plan);
 

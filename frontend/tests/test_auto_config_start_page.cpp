@@ -432,7 +432,7 @@ static void checkLatencySettings()
 					int writes = 0;
 					applyLatency(savePlan(usage, mode, optIn, {}, false), low,
 						     [&](LatencyScope scope, const char *section, const char *key,
-							 bool value) {
+							 const char *, bool value) {
 							     auto &settings = scope == LatencyScope::Profile ? profile
 													     : user;
 							     settings.setValue(
@@ -458,6 +458,38 @@ static void checkLatencySettings()
 						qFatal("Unexpected latency settings in the temporary profile or user configuration");
 					}
 				}
+			}
+		}
+	}
+}
+
+static void checkLatencyPreview(AutoConfigPolicy::OutputMode mode, bool low)
+{
+	using namespace AutoConfigPolicy;
+	QWizardPage page;
+	Ui_AutoConfigTestPage ui;
+	ui.setupUi(&page);
+	ui.stackedWidget->setCurrentWidget(ui.finishPage);
+	auto *form = new QFormLayout;
+	ui.finishPageLayout->insertLayout(3, form);
+	const bool advanced = mode == OutputMode::Advanced;
+	AutoConfigResultsForm::showLatencyChanges(ui, *form, savePlan({true, false}, mode, true, {}, false), low,
+						  advanced, [](LatencyScope, const char *section, const char *) {
+							  return QLatin1StringView(section) == "Output";
+						  });
+	if (form->rowCount() != (low ? 3 : 0)) {
+		qFatal("Expected only the latency settings that will change in the results");
+	}
+	for (int row = 0; row < form->rowCount(); row++) {
+		if (form->isRowVisible(row) == advanced) {
+			qFatal("Latency changes should stay hidden until Simple mode is selected");
+		}
+	}
+	if (advanced && low) {
+		ui.switchOutputMode->setChecked(true);
+		for (int row = 0; row < form->rowCount(); row++) {
+			if (!form->isRowVisible(row)) {
+				qFatal("Selecting Simple mode should show the latency changes");
 			}
 		}
 	}
@@ -506,6 +538,9 @@ int main(int argc, char **argv)
 	checkSavePolicy();
 	checkLatencySettings();
 	checkLatencyWidgets();
+	checkLatencyPreview(OutputMode::Simple, true);
+	checkLatencyPreview(OutputMode::Simple, false);
+	checkLatencyPreview(OutputMode::Advanced, true);
 	checkProbeNotice(true);
 	checkProbeNotice(false);
 	checkResultsPage(OutputMode::Advanced, false, true);

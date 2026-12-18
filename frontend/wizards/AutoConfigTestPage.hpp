@@ -47,6 +47,7 @@ class AutoConfigTestPage : public QWizardPage {
 	void AddServiceResults();
 	void AddStreamingResults();
 	void AddMultitrackResults();
+	void AddLatencyResults();
 	void AddRecordingResults(AutoConfigPolicy::SavePlan plan);
 	void FinalizeResults();
 

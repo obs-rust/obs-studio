@@ -139,9 +139,17 @@ template<typename WriteMode> void applyOutputMode(SavePlan plan, WriteMode write
 
 enum class LatencyScope { Profile, User };
 
-template<typename Write> void applyLatency(SavePlan, bool, Write)
+template<typename Write> void applyLatency(SavePlan plan, bool lowLatency, Write write)
 {
-	// RED: latency choices are not applied yet.
+	if (!lowLatency || !plan.stream || !plan.writeSimpleMode) {
+		return;
+	}
+
+	write(LatencyScope::Profile, "SimpleOutput", "StreamLowLatency",
+	      "Basic.Settings.Output.Simple.StreamLowLatency", true);
+	write(LatencyScope::Profile, "Output", "DelayEnable", "Basic.Settings.Advanced.StreamDelay", false);
+	write(LatencyScope::User, "Audio", "LowLatencyAudioBuffering",
+	      "Basic.AutoConfig.TestPage.Result.LowLatencyAudio", true);
 }
 
 } // namespace AutoConfigPolicy

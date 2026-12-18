@@ -115,6 +115,10 @@ not get a line.
   line 1. *All*, 2026-10-15. Issue
   [#809](https://github.com/obs-rust/obs-studio/issues/809), PR
   [#810](https://github.com/obs-rust/obs-studio/pull/810).
+- **Choose lower latency for interactive streams in the Auto-Configuration Wizard.**
+  See the proposed changes before saving, or open the results page’s
+  [latency guide](latency-and-buffering.md). *All*, 2026-12-18. Issue
+  [#7112](https://github.com/obs-rust/obs-studio/issues/7112), PR [#7177](https://github.com/obs-rust/obs-studio/pull/7177).
 - **Choose streaming, recording, or both in the Auto-Configuration Wizard.**
   When you choose both, the wizard tries a separate hardware encoder for a
   high-quality recording and explains if it has to share the stream encoder.

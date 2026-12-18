@@ -15,6 +15,7 @@ public:
 	AutoConfigVideoPage(QWidget *parent = nullptr);
 	~AutoConfigVideoPage();
 
+	void initializePage() override;
 	virtual int nextId() const override;
 	virtual bool validatePage() override;
 };
