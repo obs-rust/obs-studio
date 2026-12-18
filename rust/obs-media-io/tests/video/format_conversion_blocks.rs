@@ -81,15 +81,15 @@ fn plane_pair(row0: &[u8; 8], row1: &[u8; 8]) -> Vec<u8> {
 type Rows420 = fn(&[u8], &[u8], &mut [u8], &mut [u8], &mut [u8], usize, usize);
 type RowsNv12 = fn(&[u8], &[u8], &mut [u8], &mut [u8], usize, usize);
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 const DISPATCH_I420: Rows420 = |a, b, y, u, v, blocks, stride| {
     crate::platform::compress_uyvx_to_i420_rows(blocks, stride)(a, b, y, u, v);
 };
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 const DISPATCH_NV12: RowsNv12 = |a, b, y, uv, blocks, stride| {
     crate::platform::compress_uyvx_to_nv12_rows(blocks, stride)(a, b, y, uv);
 };
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 const DISPATCH_I444: Rows420 = |a, b, y, u, v, blocks, stride| {
     crate::platform::convert_uyvx_to_i444_rows(blocks, stride)(a, b, y, u, v);
 };
@@ -126,7 +126,7 @@ fn i420_blocks_match_pinned_bytes() {
         run_420(compress_uyvx_to_i420_scalar, &line1, &line2),
         expected
     );
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
     assert_eq!(run_420(DISPATCH_I420, &line1, &line2), expected);
 }
 
@@ -139,7 +139,7 @@ fn nv12_blocks_match_pinned_bytes() {
         run_nv12(compress_uyvx_to_nv12_scalar, &line1, &line2),
         expected
     );
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
     assert_eq!(run_nv12(DISPATCH_NV12, &line1, &line2), expected);
 }
 
@@ -156,7 +156,7 @@ fn i444_blocks_match_pinned_bytes() {
         run_444(convert_uyvx_to_i444_scalar, &line1, &line2),
         expected
     );
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
     assert_eq!(run_444(DISPATCH_I444, &line1, &line2), expected);
 }
 
@@ -304,7 +304,7 @@ fn public_i444_places_row_pair_at_start_y() {
 /// the width. Compare the x86 kernel with the scalar for every small block
 /// count and an odd linesize; both are given slices that cover exactly the
 /// bytes the C writes, and the canaries outside them must stay untouched.
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 #[test]
 fn odd_width_and_linesize_match_scalar() {
     let line = |len: usize, seed: u32| -> Vec<u8> {
@@ -313,11 +313,11 @@ fn odd_width_and_linesize_match_scalar() {
             .collect()
     };
 
-    for blocks in 1..=4 {
+    for blocks in 1..=9 {
         let line_len = blocks * 16;
         let (line1, line2) = (line(line_len, 37), line(line_len, 53));
 
-        for stride in [1usize, 2, 3, 5, 6, 7, 9, 12, 13] {
+        for stride in [1usize, 2, 3, 5, 6, 7, 9, 12, 13, 15, 16, 17, 24, 32] {
             let run420 = |f: Rows420| {
                 let mut luma = vec![CANARY; stride + blocks * 4];
                 let mut u = vec![CANARY; blocks * 2];
@@ -357,4 +357,13 @@ fn odd_width_and_linesize_match_scalar() {
             );
         }
     }
+}
+
+#[test]
+fn aarch64_neon_format_kernels_wired() {
+    let src = include_str!("../../src/platform/mod.rs");
+    assert!(
+        src.contains("target_arch = \"aarch64\"") && src.contains("format_conversion_neon"),
+        "platform/mod.rs should wire AArch64 NEON format conversion kernels (#6576)"
+    );
 }

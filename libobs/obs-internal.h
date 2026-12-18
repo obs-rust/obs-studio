@@ -42,6 +42,7 @@
 #include "obs-canvas-flags-fields.h"
 #include "obs-encoder-init-fields.h"
 #include "obs-hotkey-background-app-id-fields.h"
+#include "obs-video-idle-skip.h"
 #include "obs-video-stats.h"
 #include "obs-source-own-clock-drift.h"
 
@@ -569,6 +570,7 @@ struct obs_core_video_mix {
 	gs_stagesurf_t *copy_surfaces_encode[NUM_TEXTURES];
 	gs_texture_t *render_texture;
 	gs_texture_t *output_texture;
+	gs_texture_t *lanczos_temp_texture;
 	enum gs_color_space render_space;
 	bool texture_rendered;
 	bool textures_copied[NUM_TEXTURES];
@@ -966,6 +968,7 @@ struct obs_graphics_context {
 	uint64_t fps_total_ns;
 	uint32_t fps_total_frames;
 	const char *video_thread_name;
+	bool saw_display;
 };
 
 extern void *obs_graphics_thread(void *param);

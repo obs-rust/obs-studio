@@ -29,7 +29,7 @@ use std::ffi::CStr;
 
 use obs_source::transition_audio::{
     AUDIO_RENDER_LOG_NAME, INIT_ALIGNMENT, MAX_AUDIO_MIXES, Request, Transition, audio_render,
-    free, init,
+    fill_sample_times, free, init, mix_add_slice, mix_add_slice_scalar,
 };
 use obs_source::transition_clock::Clock;
 use obs_source::transition_sample_time::sample_time;
@@ -156,6 +156,11 @@ struct State {
     /// Set by a callback: the clock fields it overwrites, as another thread
     /// would.
     clobber: bool,
+    /// Number of batched `mix_add_samples` calls observed when overridden.
+    batched_mix_calls: usize,
+    /// If true, panics if `sample()`/`set_sample()` are called directly instead
+    /// of `mix_add_samples()`.
+    require_batched_mix: bool,
 }
 
 struct Tr {
@@ -239,6 +244,8 @@ impl Tr {
                 events: Vec::new(),
                 times: Vec::new(),
                 clobber: false,
+                batched_mix_calls: 0,
+                require_batched_mix: false,
             }),
         }
     }
@@ -536,6 +543,10 @@ impl Transition for Tr {
     }
     fn sample(&self, (buf, start): (Buf, usize), frame: usize) -> f32 {
         let st = self.st.borrow();
+        assert!(
+            !st.require_batched_mix,
+            "hot path must use batched mix_add_samples instead of per-sample sample()"
+        );
         match buf {
             Buf::Out => st.out[start + frame],
             Buf::Child(id) => st.children[&id].block[start + frame],
@@ -543,7 +554,29 @@ impl Transition for Tr {
     }
     fn set_sample(&self, (buf, start): (Buf, usize), frame: usize, value: f32) {
         assert_eq!(buf, Buf::Out, "the render writes only the caller's mix");
-        self.st.borrow_mut().out[start + frame] = value;
+        let mut st = self.st.borrow_mut();
+        assert!(
+            !st.require_batched_mix,
+            "hot path must use batched mix_add_samples instead of per-sample set_sample()"
+        );
+        st.out[start + frame] = value;
+    }
+    fn mix_add_samples(
+        &self,
+        (out_buf, out_start): (Buf, usize),
+        pos: usize,
+        (in_buf, in_start): (Buf, usize),
+        gains: &[f32],
+    ) {
+        assert_eq!(out_buf, Buf::Out, "the render writes only the caller's mix");
+        let Buf::Child(id) = in_buf else {
+            panic!("the input is a child");
+        };
+        let mut st = self.st.borrow_mut();
+        st.batched_mix_calls += 1;
+        let input = st.children[&id].block[in_start..in_start + gains.len()].to_vec();
+        let out_slice = &mut st.out[out_start + pos..out_start + pos + gains.len()];
+        mix_add_slice(out_slice, &input, gains);
     }
     fn copy_audio(&self, (): (), (buf, start): (Buf, usize)) {
         let Buf::Child(id) = buf else {
@@ -1184,4 +1217,192 @@ fn a_child_being_destroyed_is_left_out() {
     assert!(tr.times(Cb::B).is_empty());
     let evs = tr.events();
     assert!(evs.contains(&Ev::Release(None, false)));
+}
+
+/// #6569: `fill_sample_times` matches `transition_sample_time::sample_time`
+/// bit for bit across manual, auto, clamped, boundary-straddling, zero-rate,
+/// tiny-rate, wraparound, and x87-tie clocks and arbitrary lengths.
+#[test]
+fn fill_sample_times_matches_sample_time_bit_for_bit() {
+    let clocks = [
+        // Manual mode including special floats.
+        Clock {
+            mode: MANUAL,
+            manual_val: 0.0,
+            start_time: T0,
+            duration: 1_000_000_000,
+        },
+        Clock {
+            mode: MANUAL,
+            manual_val: -0.0,
+            start_time: T0,
+            duration: 1_000_000_000,
+        },
+        Clock {
+            mode: MANUAL,
+            manual_val: 0.375,
+            start_time: T0,
+            duration: 1_000_000_000,
+        },
+        Clock {
+            mode: MANUAL,
+            manual_val: f32::NAN,
+            start_time: T0,
+            duration: 1_000_000_000,
+        },
+        // Auto mode: typical 300ms transition, zero duration, large >= 2^53 duration.
+        Clock {
+            mode: AUTO,
+            manual_val: 0.5,
+            start_time: T0,
+            duration: 300_000_000,
+        },
+        Clock {
+            mode: AUTO,
+            manual_val: 0.0,
+            start_time: T0,
+            duration: 0,
+        },
+        Clock {
+            mode: AUTO,
+            manual_val: 0.0,
+            start_time: T0,
+            duration: 4 * HALF_BLOCK_NS,
+        },
+        Clock {
+            mode: AUTO,
+            manual_val: 0.0,
+            start_time: 10,
+            duration: (1u64 << 54) + 3,
+        },
+    ];
+    let timestamps = [
+        0u64,
+        T0 - 50_000_000,    // completely before start_time
+        T0 - HALF_BLOCK_NS, // straddles start_time
+        T0,                 // starts at start_time
+        T0 + HALF_BLOCK_NS, // inside transition
+        T0 + 295_000_000,   // straddles start_time + duration
+        T0 + 500_000_000,   // completely past end
+        u64::MAX - 10_000,  // wraps across u64::MAX mid-block
+    ];
+    let rates = [
+        0usize, 1, 7, 1023, 1024, 1025, 8_000, 44_100, 48_000, 96_000,
+    ];
+    let lengths = [0usize, 1, 7, 8, 9, 15, 16, 512, 1023, 1024];
+
+    for clock in clocks {
+        for ts in timestamps {
+            for rate in rates {
+                for len in lengths {
+                    let mut got = vec![-123.456f32; len];
+                    fill_sample_times(clock, ts, rate, &mut got);
+                    for (i, &g) in got.iter().enumerate() {
+                        let want = sample_time(clock, ts, rate, i);
+                        assert_eq!(
+                            g.to_bits(),
+                            want.to_bits(),
+                            "mismatch at i={i}/{len} clock={clock:?} ts={ts} rate={rate}: got={g} want={want}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// #6569: `mix_add_slice` matches IEEE-754 non-FMA scalar `out[i] += in[i] * gains[i]`
+/// bit for bit across all SIMD/tail lengths, FMA-sensitive inputs, -0.0, subnormals,
+/// infinities, NaNs, and mismatched slice lengths.
+#[test]
+fn mix_add_slice_matches_scalar_bit_for_bit() {
+    let lengths = [
+        0usize, 1, 2, 3, 4, 7, 8, 9, 15, 16, 17, 23, 24, 31, 32, 33, 63, 64, 65, 511, 512, 1023,
+        1024,
+    ];
+    for len in lengths {
+        let mut got = Vec::with_capacity(len);
+        let mut input = Vec::with_capacity(len);
+        let mut gains = Vec::with_capacity(len);
+        for i in 0..len {
+            // Mix FMA-sensitive cancellation cases and varied signs/magnitudes.
+            let (o, a, g) = match i % 11 {
+                // Non-FMA: (1 + 2^-23)*(1 - 2^-23) rounds to 1.0 -> -1.0 + 1.0 == +0.0;
+                // FMA would produce -2^-46 (different bits!).
+                0 => (
+                    -1.0f32,
+                    f32::from_bits(0x3f80_0001),
+                    f32::from_bits(0x3f7f_fffe),
+                ),
+                1 => (-0.0f32, -0.0f32, 0.0f32),
+                2 => (0.0f32, -0.0f32, -0.0f32),
+                3 => (f32::from_bits(1), f32::from_bits(3), 0.5f32), // subnormals
+                4 => (f32::NAN, 1.0f32, 0.5f32),
+                5 => (1.0f32, f32::NAN, 0.5f32),
+                6 => (1.0f32, 0.5f32, f32::NAN),
+                7 => (f32::INFINITY, -1.0f32, 0.25f32),
+                8 => (f32::NEG_INFINITY, f32::INFINITY, 1.0f32),
+                _ => {
+                    let f = f32::from(u16::try_from(i).unwrap());
+                    (
+                        (f * 0.137).sin(),
+                        (f * 0.293).cos() * 1.75,
+                        (f * 0.071).sin() * 0.8,
+                    )
+                }
+            };
+            got.push(o);
+            input.push(a);
+            gains.push(g);
+        }
+        let mut want = got.clone();
+        mix_add_slice(&mut got, &input, &gains);
+        mix_add_slice_scalar(&mut want, &input, &gains);
+        for (i, (g, w)) in got.iter().zip(&want).enumerate() {
+            assert_eq!(
+                g.to_bits(),
+                w.to_bits(),
+                "len={len} idx={i}: got={g} ({:#010x}) want={w} ({:#010x})",
+                g.to_bits(),
+                w.to_bits()
+            );
+        }
+    }
+
+    // Mismatched lengths stop at the shortest slice without touching the tail.
+    let mut got = [1.0f32, 2.0, 3.0, 4.0, 5.0];
+    let mut want = got;
+    let input = [10.0f32, 20.0, 30.0];
+    let gains = [0.5f32, 0.25, 0.125, 99.0];
+    mix_add_slice(&mut got, &input, &gains);
+    mix_add_slice_scalar(&mut want, &input, &gains);
+    for (g, w) in got.iter().zip(&want) {
+        assert_eq!(g.to_bits(), w.to_bits());
+    }
+}
+
+/// #6569: `process_audio` routes active planes through `mix_add_samples`
+/// (instead of per-sample `sample`/`set_sample`) and skips work when no
+/// mixer bit in `0..MAX_AUDIO_MIXES` or no channel is selected.
+#[test]
+fn process_audio_uses_batched_mix_add_samples_and_skips_empty_requests() {
+    let tr = Tr::transitioning(0.5);
+    tr.st.borrow_mut().require_batched_mix = true;
+    let before = tr.out();
+    assert_eq!(tr.render(0x5, 2), Some(T0));
+    let want = mixed(mixed(before, A, 0.25, 0x5, 2, 0), B, 0.5, 0x5, 2, 0);
+    check_out(&tr, &want);
+    // 2 children * 2 active mixes * 2 channels = 8 batched slice calls.
+    assert_eq!(tr.st.borrow().batched_mix_calls, 8);
+
+    // No active mixer bits (including high bits above MAX_AUDIO_MIXES) or 0 channels.
+    for (mixers, channels) in [(0u32, 8usize), (0xFFFF_FFC0, 4), (0x3F, 0)] {
+        let tr = Tr::transitioning(0.5);
+        tr.st.borrow_mut().require_batched_mix = true;
+        let before = tr.out();
+        assert_eq!(tr.render(mixers, channels), Some(T0));
+        check_out(&tr, &before);
+        assert_eq!(tr.st.borrow().batched_mix_calls, 0);
+        assert!(tr.st.borrow().times.is_empty());
+    }
 }

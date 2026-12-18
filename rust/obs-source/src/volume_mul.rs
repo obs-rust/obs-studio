@@ -48,8 +48,9 @@
 
 /// `obs_source_volume_mul_block()`: `out[i] *= vol` for every sample.
 ///
-/// On a CPU with AVX2 this runs [`mul_block_scalar`] compiled with AVX2 so
-/// LLVM widens it to 8-wide vectors; same result, bit for bit.
+/// Dispatches to an 8-wide unrolled AVX2 kernel on x86/x86_64 CPUs with AVX2
+/// and a 4-wide unrolled NEON kernel on AArch64; same result as
+/// [`mul_block_scalar`], bit for bit.
 pub fn mul_block(out: &mut [f32], vol: f32) {
     crate::platform::mul_block(out, vol);
 }
@@ -67,11 +68,11 @@ pub fn mul_block_scalar(out: &mut [f32], vol: f32) {
 /// `obs_source_volume_mul_data()`: `out[i] *= vol[i]` for every sample that
 /// has a volume. The C multiplies `count` samples and reads `count`
 /// volumes; here that count is the shorter of the two slices, and the
-/// samples after it stay as they are. [`mul_data_grouped`] on x86_64,
-/// [`mul_data_zipped`] elsewhere (see the module docs).
+/// samples after it stay as they are.
 ///
-/// On a CPU with AVX2 this runs [`mul_data_scalar`] compiled with AVX2
-/// (#3413); same result, bit for bit.
+/// Dispatches to an 8-wide unrolled AVX2 kernel on x86/x86_64 CPUs with AVX2
+/// and a 4-wide unrolled NEON kernel on AArch64 (#3413, #6576); same result
+/// as [`mul_data_scalar`], bit for bit.
 pub fn mul_data(out: &mut [f32], vol: &[f32]) {
     crate::platform::mul_data(out, vol);
 }
@@ -118,6 +119,13 @@ pub fn mul_data_zipped(out: &mut [f32], vol: &[f32]) {
     for (sample, v) in out.iter_mut().zip(vol) {
         *sample *= *v;
     }
+}
+
+/// Active SIMD lane width selected for the volume-multiply kernels on this CPU.
+/// Public only for tests verifying runtime/architecture dispatch.
+#[doc(hidden)]
+pub fn simd_lanes() -> usize {
+    crate::platform::audio_simd_lanes()
 }
 
 #[cfg(test)]

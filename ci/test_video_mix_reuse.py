@@ -98,13 +98,17 @@ struct obs_core_video_mix {
 struct draw_callback { void (*draw)(void *, uint32_t, uint32_t); void *param; };
 struct rendered_callback { void (*rendered)(void *); void *param; };
 static struct core {
-    struct { struct { size_t num; struct obs_core_video_mix *array[3]; } mixes; } video;
+    struct {
+        struct { size_t num; struct obs_core_video_mix *array[3]; } mixes;
+        void *lanczos_effect;
+    } video;
     struct {
         struct { size_t num; struct draw_callback array[1]; } draw_callbacks;
         struct { size_t num; struct rendered_callback array[1]; } rendered_callbacks;
     } data;
 } storage, *obs = &storage;
 typedef int gs_effect_t, gs_eparam_t, gs_technique_t;
+#define render_output_texture_lanczos(...) false
 struct vec2 { float x; };
 static uint32_t target_width = 1920;
 static gs_texture_t *image_input;

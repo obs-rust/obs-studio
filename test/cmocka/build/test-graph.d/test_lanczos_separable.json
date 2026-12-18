@@ -1,0 +1,48 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_lanczos_separable": {
+      "sources": [
+        "test/cmocka/test_lanczos_separable.c"
+      ],
+      "definitions": [
+        "LANCZOS_SCALE_EFFECT=\"${source}/libobs/data/lanczos_scale.effect\"",
+        "TEST_LIBOBS_DATA_PATH=\"${source}/libobs/data/\""
+      ],
+      "libraries": [
+        "OBS::libobs",
+        "OBS::native-test-cmocka",
+        "m"
+      ],
+      "requires": {
+        "all": [
+          "OS_LINUX",
+          "HAVE_OBS_OPENGL"
+        ]
+      },
+      "artifact_definitions": {
+        "GRAPHICS_MODULE_PATH": "OBS::libobs-opengl"
+      },
+      "watch_inputs": [
+        "libobs/data"
+      ]
+    }
+  },
+  "tests": {
+    "test_lanczos_separable": {
+      "target": "test_lanczos_separable",
+      "command": [
+        "${target}"
+      ],
+      "suite": "graphics",
+      "working_directory": "${runtime}",
+      "timeout_seconds": 180,
+      "optional_prefixes": [
+        [
+          "xvfb-run",
+          "-a"
+        ]
+      ]
+    }
+  }
+}
