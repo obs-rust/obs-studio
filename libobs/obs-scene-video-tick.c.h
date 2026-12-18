@@ -1,9 +1,11 @@
 #include "libobs/build/libobs.pch.h"
 
-/* scene_video_tick(): the scene and group source types' .video_tick
- * (#7164), moved verbatim from obs-scene.c.h. This file sorts before
- * obs-scene.c.h in the core-source unity group, so it defines the scene
- * lock macros it uses there (the same definitions) and drops them after.
+/* scene_video_tick(), moved verbatim out of obs-scene.c.h, kept for the C
+ * reference (group libobs.ported-scene-video-tick), where
+ * obs_scene_video_tick() in obs-scene-video-tick-entry.c.h calls it. The
+ * hybrid runs the Rust port (obs-scene::scene_video_tick, #7164) over
+ * obs-scene-video-tick-fields.c.h. It defines the scene lock macros of
+ * obs-scene.c.h it uses (the same definitions) and drops them after.
  * apply_scene_item_audio_actions() is declared in obs-internal.h. */
 #define audio_lock(scene) pthread_mutex_lock(&scene->audio_mutex)
 #define video_lock(scene) pthread_mutex_lock(&scene->video_mutex)

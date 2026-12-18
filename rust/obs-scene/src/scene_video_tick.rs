@@ -47,6 +47,24 @@ pub trait VideoTick {
 }
 
 /// `scene_video_tick(scene, seconds)`.
-pub fn video_tick<T: VideoTick>(_t: &mut T, _scene: T::Scene) {
-    todo!("#7164")
+pub fn video_tick<T: VideoTick>(t: &mut T, scene: T::Scene) {
+    t.video_lock(scene);
+    let mut item = t.first_item(scene);
+    while let Some(it) = item {
+        if t.has_texrender(it) {
+            t.reset_texrender(it);
+        }
+        item = t.next(it);
+    }
+    t.video_unlock(scene);
+
+    if !t.source_active(scene) {
+        t.audio_lock(scene);
+        let mut item = t.first_item(scene);
+        while let Some(it) = item {
+            t.apply_audio_actions(it);
+            item = t.next(it);
+        }
+        t.audio_unlock(scene);
+    }
 }
