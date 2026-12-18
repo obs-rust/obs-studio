@@ -27,6 +27,7 @@ target_sources(
     build/obs-qsv11.c+.h.c
     build/obs-qsv11.probe+.h.c
     common_utils.h
+    qsv-d3d11-cache.hpp
     qsv-host.h
     $<$<PLATFORM_ID:Linux>:qsv-mids.h>
     qsv-probe.h

@@ -690,7 +690,7 @@ if(_host STREQUAL WINDOWS)
   _obs_cross_plugin(
     obs-nvenc-cross
     DIR plugins/obs-nvenc
-    SOURCES build/obs-nvenc.core+.h.c build/obs-nvenc.windows+.h.c build/obs-nvenc.cuda-load+.h.c build/obs-nvenc.override+.h.c
+    SOURCES build/obs-nvenc.core+.h.c build/obs-nvenc.cuda-pool+.h.c build/obs-nvenc.windows+.h.c build/obs-nvenc.cuda-load+.h.c build/obs-nvenc.override+.h.c
     INCLUDES shared/opts-parser
   )
   _obs_cross_conversion_ratchet(obs-nvenc-cross)

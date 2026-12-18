@@ -204,7 +204,15 @@ void gs_shader::BuildConstantBuffer()
 		}
 	}
 
+	constPack.Reserve(constantSize);
+	constPack.Invalidate();
+	texParamIndices.clear();
+
 	for (size_t i = 0; i < params.size(); i++) {
+		params[i].shader = this;
+		if (params[i].type == GS_SHADER_PARAM_TEXTURE) {
+			texParamIndices.push_back(i);
+		}
 		gs_shader_set_default(&params[i]);
 	}
 }
@@ -327,23 +335,9 @@ void gs_shader::Compile(const char *shaderString, const char *file, const char *
 #endif
 }
 
-inline void gs_shader::UpdateParam(ShaderConstantPack &constData, gs_shader_param &param, bool &upload)
+inline void gs_shader::UpdateTextureParam(gs_shader_param &param)
 {
-	if (param.type != GS_SHADER_PARAM_TEXTURE) {
-		if (!param.curValue.size()) {
-			throw "Not all shader parameters were set";
-		}
-
-		/* zero-pads in case the constant needs to start at a new
-		 * register */
-		constData.Put(param.pos, param.curValue);
-
-		if (param.changed) {
-			upload = true;
-			param.changed = false;
-		}
-
-	} else if (param.curValue.size() == sizeof(struct gs_shader_texture)) {
+	if (param.curValue.size() == sizeof(struct gs_shader_texture)) {
 		struct gs_shader_texture shader_tex;
 		memcpy(&shader_tex, param.curValue.data(), sizeof(shader_tex));
 		if (shader_tex.srgb) {
@@ -354,28 +348,50 @@ inline void gs_shader::UpdateParam(ShaderConstantPack &constData, gs_shader_para
 
 		if (param.nextSampler) {
 			ID3D11SamplerState *state = param.nextSampler->state;
-			device->context->PSSetSamplers(param.textureID, 1, &state);
+			if (device->pipelineState.SetSamplerImmediate(param.textureID, state)) {
+				device->context->PSSetSamplers(param.textureID, 1, &state);
+			}
 			param.nextSampler = nullptr;
 		}
 	}
 }
 
+inline void gs_shader::UpdateParam(ShaderConstantPack &constData, gs_shader_param &param)
+{
+	if (param.type != GS_SHADER_PARAM_TEXTURE) {
+		if (!param.curValue.size()) {
+			throw "Not all shader parameters were set";
+		}
+
+		/* zero-pads in case the constant needs to start at a new
+		 * register */
+		constData.Put(param.pos, param.curValue);
+	} else {
+		UpdateTextureParam(param);
+	}
+}
+
 void gs_shader::UploadParams()
 {
-	ShaderConstantPack &constData = constPack;
-	bool upload = false;
+	if (constPack.CanSkipPack(constantSize)) {
+		for (size_t idx : texParamIndices) {
+			UpdateTextureParam(params[idx]);
+		}
+		return;
+	}
 
+	ShaderConstantPack &constData = constPack;
 	constData.Reset(constantSize);
 
 	for (size_t i = 0; i < params.size(); i++) {
-		UpdateParam(constData, params[i], upload);
+		UpdateParam(constData, params[i]);
 	}
 
 	if (constData.data.size() != constantSize) {
 		throw "Invalid constant data size given to shader";
 	}
 
-	if (upload) {
+	if (constData.NeedsUpload()) {
 		D3D11_MAPPED_SUBRESOURCE map;
 		HRESULT hr;
 
@@ -387,12 +403,59 @@ void gs_shader::UploadParams()
 		memcpy(map.pData, constData.data.data(), constData.data.size());
 		device->context->Unmap(constants, 0);
 	}
+
+	constData.MarkUploaded();
+	for (size_t i = 0; i < params.size(); i++) {
+		if (params[i].type != GS_SHADER_PARAM_TEXTURE) {
+			params[i].changed = false;
+		}
+	}
 }
 
 void gs_shader_destroy(gs_shader_t *shader)
 {
-	if (shader && shader->device->lastVertexShader == shader) {
-		shader->device->lastVertexShader = nullptr;
+	if (!shader) {
+		return;
+	}
+
+	gs_device_t *device = shader->device;
+	if (device) {
+		if (shader->type == GS_SHADER_VERTEX) {
+			if (device->curVertexShader == shader) {
+				device->curVertexShader = nullptr;
+			}
+			if (device->lastVertexShader == shader) {
+				device->lastVertexShader = nullptr;
+			}
+			if (device->pipelineState.InvalidateVertexShader(shader)) {
+				ID3D11Buffer *nullBuf = nullptr;
+				device->context->VSSetShader(nullptr, nullptr, 0);
+				device->context->IASetInputLayout(nullptr);
+				device->context->VSSetConstantBuffers(0, 1, &nullBuf);
+			}
+		} else if (shader->type == GS_SHADER_PIXEL) {
+			if (device->curPixelShader == shader) {
+				device->curPixelShader = nullptr;
+			}
+			if (device->pipelineState.InvalidatePixelShader(shader)) {
+				ID3D11Buffer *nullBuf = nullptr;
+				device->context->PSSetShader(nullptr, nullptr, 0);
+				device->context->PSSetConstantBuffers(0, 1, &nullBuf);
+			}
+			gs_pixel_shader *ps = static_cast<gs_pixel_shader *>(shader);
+			for (const auto &sampler : ps->samplers) {
+				ID3D11SamplerState *state = sampler->sampler.state.Get();
+				for (int i = 0; i < GS_MAX_TEXTURES; i++) {
+					if (device->curSamplers[i] && device->curSamplers[i]->state.Get() == state) {
+						device->curSamplers[i] = nullptr;
+					}
+				}
+				const uint32_t unboundMask = device->pipelineState.InvalidateSampler(state);
+				if (unboundMask != 0) {
+					device->UnbindSamplerSlots(unboundMask);
+				}
+			}
+		}
 	}
 	delete shader;
 }
@@ -462,6 +525,9 @@ static inline void shader_setval_inline(gs_shader_param *param, const void *data
 	if (size_changed || memcmp(param->curValue.data(), data, size) != 0) {
 		memcpy(param->curValue.data(), data, size);
 		param->changed = true;
+		if (param->shader && param->type != GS_SHADER_PARAM_TEXTURE) {
+			param->shader->constPack.MarkDirty();
+		}
 	}
 }
 

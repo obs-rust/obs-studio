@@ -7,10 +7,12 @@
 
 /* common_directx11.cpp */
 #include "plugins/obs-qsv11/common_directx11.h"
+#include "plugins/obs-qsv11/qsv-d3d11-cache.hpp"
 
 #include <obs.h>
 #include <obs-encoder.h>
 #include <map>
+#include <mutex>
 
 /* common_utils_windows.cpp */
 #include "plugins/obs-qsv11/common_utils.h"

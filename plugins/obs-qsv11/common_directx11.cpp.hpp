@@ -9,11 +9,67 @@ std::map<mfxMemId *, mfxHDL> allocResponses;
 std::map<mfxHDL, mfxFrameAllocResponse> allocDecodeResponses;
 std::map<mfxHDL, int> allocDecodeRefCount;
 
-typedef struct {
-	mfxMemId memId;
-	mfxMemId memIdStage;
-	mfxU16 rw;
-} CustomMemId;
+static std::mutex g_dx11AllocMutex;
+
+using Dx11SharedHandleCache = QsvSharedHandleCache<ID3D11Texture2D *, IDXGIKeyedMutex *>;
+static std::mutex g_dx11SharedHandleCacheMutex;
+static std::map<mfxHDL, Dx11SharedHandleCache> g_dx11SharedHandleCaches;
+
+static void dx11_release_shared_pair(ID3D11Texture2D *tex, IDXGIKeyedMutex *km) noexcept
+{
+	if (km) {
+		km->Release();
+	}
+	if (tex) {
+		tex->Release();
+	}
+}
+
+static void dx11_evict_shared_handle(mfxHDL pthis, uint64_t handle) noexcept
+{
+	Dx11SharedHandleCache::EvictedEntry evicted{};
+	{
+		std::lock_guard<std::mutex> lock(g_dx11SharedHandleCacheMutex);
+		auto it = g_dx11SharedHandleCaches.find(pthis);
+		if (it != g_dx11SharedHandleCaches.end()) {
+			evicted = it->second.Evict(handle);
+		}
+	}
+	if (evicted.valid) {
+		dx11_release_shared_pair(evicted.tex, evicted.mutex);
+	}
+}
+
+static void dx11_clear_session_shared_handles(mfxHDL pthis) noexcept
+{
+	std::array<Dx11SharedHandleCache::EvictedEntry, Dx11SharedHandleCache::MaxCapacity()> drained{};
+	size_t count = 0;
+	{
+		std::lock_guard<std::mutex> lock(g_dx11SharedHandleCacheMutex);
+		auto it = g_dx11SharedHandleCaches.find(pthis);
+		if (it != g_dx11SharedHandleCaches.end()) {
+			count = it->second.ClearTo(drained);
+			g_dx11SharedHandleCaches.erase(it);
+		}
+	}
+	for (size_t i = 0; i < count; ++i) {
+		dx11_release_shared_pair(drained[i].tex, drained[i].mutex);
+	}
+}
+
+static void dx11_clear_all_shared_handles() noexcept
+{
+	std::map<mfxHDL, Dx11SharedHandleCache> drained;
+	{
+		std::lock_guard<std::mutex> lock(g_dx11SharedHandleCacheMutex);
+		drained.swap(g_dx11SharedHandleCaches);
+	}
+	for (auto &kv : drained) {
+		kv.second.Clear(dx11_release_shared_pair);
+	}
+}
+
+using CustomMemId = QsvLazyStagingSurface<ID3D11Texture2D *>;
 
 const struct {
 	mfxIMPL impl;     // actual implementation
@@ -105,6 +161,8 @@ void SetHWDeviceContext(CComPtr<ID3D11DeviceContext> devCtx)
 // Free HW device context
 void CleanupHWDevice()
 {
+	dx11_clear_all_shared_handles();
+
 	if (g_pAdapter) {
 		g_pAdapter->Release();
 		g_pAdapter = NULL;
@@ -168,22 +226,34 @@ mfxStatus _simple_alloc(mfxFrameAllocRequest *request, mfxFrameAllocResponse *re
 		return MFX_ERR_UNSUPPORTED;
 	}
 
-	// Allocate custom container to keep texture and stage buffers for each surface
+	// Allocate custom container to keep texture and lazy stage buffers for each surface
 	// Container also stores the intended read and/or write operation.
+	const mfxU16 rw = static_cast<mfxU16>(request->Type & 0xF000u);
 	CustomMemId **mids = (CustomMemId **)calloc(request->NumFrameSuggested, sizeof(CustomMemId *));
 	if (!mids) {
 		return MFX_ERR_MEMORY_ALLOC;
 	}
 
-	for (int i = 0; i < request->NumFrameSuggested; i++) {
+	auto free_partial_mids = [&]() {
+		for (size_t i = 0; i < request->NumFrameSuggested; i++) {
+			if (mids[i]) {
+				mids[i]->Release([](ID3D11Texture2D *tex) { tex->Release(); });
+				free(mids[i]);
+			}
+		}
+		free(mids);
+	};
+
+	for (size_t i = 0; i < request->NumFrameSuggested; i++) {
 		mids[i] = (CustomMemId *)calloc(1, sizeof(CustomMemId));
 		if (!mids[i]) {
+			free_partial_mids();
 			return MFX_ERR_MEMORY_ALLOC;
 		}
-		mids[i]->rw = request->Type & 0xF000; // Set intended read/write operation
+		mids[i]->rw = rw; // Set intended read/write operation
 	}
 
-	request->Type = request->Type & 0x0FFF;
+	request->Type = static_cast<mfxU16>(request->Type & 0x0FFFu);
 
 	// because P8 data (bitstream) for h264 encoder should be allocated by CreateBuffer()
 	// but P8 data (MBData) for MPEG2 encoder should be allocated by CreateTexture2D()
@@ -191,10 +261,11 @@ mfxStatus _simple_alloc(mfxFrameAllocRequest *request, mfxFrameAllocResponse *re
 		D3D11_BUFFER_DESC desc = {0};
 
 		if (!request->NumFrameSuggested) {
+			free_partial_mids();
 			return MFX_ERR_MEMORY_ALLOC;
 		}
 
-		desc.ByteWidth = request->Info.Width * request->Info.Height;
+		desc.ByteWidth = static_cast<UINT>(request->Info.Width) * static_cast<UINT>(request->Info.Height);
 		desc.Usage = D3D11_USAGE_STAGING;
 		desc.BindFlags = 0;
 		desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
@@ -204,10 +275,11 @@ mfxStatus _simple_alloc(mfxFrameAllocRequest *request, mfxFrameAllocResponse *re
 		ID3D11Buffer *buffer = 0;
 		hRes = g_pD3D11Device->CreateBuffer(&desc, 0, &buffer);
 		if (FAILED(hRes)) {
+			free_partial_mids();
 			return MFX_ERR_MEMORY_ALLOC;
 		}
 
-		mids[0]->memId = reinterpret_cast<ID3D11Texture2D *>(buffer);
+		mids[0]->InitBuffer(reinterpret_cast<ID3D11Texture2D *>(buffer), rw);
 	} else {
 		D3D11_TEXTURE2D_DESC desc = {0};
 
@@ -225,6 +297,7 @@ mfxStatus _simple_alloc(mfxFrameAllocRequest *request, mfxFrameAllocResponse *re
 		if ((MFX_MEMTYPE_FROM_VPPIN & request->Type) && (DXGI_FORMAT_B8G8R8A8_UNORM == desc.Format)) {
 			desc.BindFlags = D3D11_BIND_RENDER_TARGET;
 			if (desc.ArraySize > 2) {
+				free_partial_mids();
 				return MFX_ERR_MEMORY_ALLOC;
 			}
 		}
@@ -233,6 +306,7 @@ mfxStatus _simple_alloc(mfxFrameAllocRequest *request, mfxFrameAllocResponse *re
 		    (MFX_MEMTYPE_VIDEO_MEMORY_PROCESSOR_TARGET & request->Type)) {
 			desc.BindFlags = D3D11_BIND_RENDER_TARGET;
 			if (desc.ArraySize > 2) {
+				free_partial_mids();
 				return MFX_ERR_MEMORY_ALLOC;
 			}
 		}
@@ -243,33 +317,17 @@ mfxStatus _simple_alloc(mfxFrameAllocRequest *request, mfxFrameAllocResponse *re
 
 		ID3D11Texture2D *pTexture2D;
 
-		// Create surface textures
+		// Create surface textures; staging textures (memIdStage) are allocated
+		// lazily in simple_lock() only if CPU access is actually requested (#6572).
 		for (size_t i = 0; i < request->NumFrameSuggested / desc.ArraySize; i++) {
 			hRes = g_pD3D11Device->CreateTexture2D(&desc, NULL, &pTexture2D);
 
 			if (FAILED(hRes)) {
+				free_partial_mids();
 				return MFX_ERR_MEMORY_ALLOC;
 			}
 
-			mids[i]->memId = pTexture2D;
-		}
-
-		desc.ArraySize = 1;
-		desc.Usage = D3D11_USAGE_STAGING;
-		desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ; // | D3D11_CPU_ACCESS_WRITE;
-		desc.BindFlags = 0;
-		desc.MiscFlags = 0;
-		//desc.MiscFlags        = D3D11_RESOURCE_MISC_SHARED;
-
-		// Create surface staging textures
-		for (size_t i = 0; i < request->NumFrameSuggested; i++) {
-			hRes = g_pD3D11Device->CreateTexture2D(&desc, NULL, &pTexture2D);
-
-			if (FAILED(hRes)) {
-				return MFX_ERR_MEMORY_ALLOC;
-			}
-
-			mids[i]->memIdStage = pTexture2D;
+			mids[i]->InitTexture(pTexture2D, rw);
 		}
 	}
 
@@ -286,6 +344,8 @@ mfxStatus simple_alloc(mfxHDL pthis, mfxFrameAllocRequest *request, mfxFrameAllo
 	if (request->Type & MFX_MEMTYPE_SYSTEM_MEMORY) {
 		return MFX_ERR_UNSUPPORTED;
 	}
+
+	std::lock_guard<std::mutex> lock(g_dx11AllocMutex);
 
 	if (allocDecodeResponses.find(pthis) != allocDecodeResponses.end() &&
 	    MFX_MEMTYPE_EXTERNAL_FRAME & request->Type && MFX_MEMTYPE_FROM_DECODE & request->Type) {
@@ -323,29 +383,57 @@ mfxStatus simple_lock(mfxHDL pthis, mfxMemId mid, mfxFrameData *ptr)
 	D3D11_MAPPED_SUBRESOURCE lockedRect = {0};
 
 	CustomMemId *memId = (CustomMemId *)mid;
-	ID3D11Texture2D *pSurface = (ID3D11Texture2D *)memId->memId;
-	ID3D11Texture2D *pStage = (ID3D11Texture2D *)memId->memIdStage;
+	ID3D11Texture2D *pSurface = memId->surface;
 
 	D3D11_MAP mapType = D3D11_MAP_READ;
-	UINT mapFlags = D3D11_MAP_FLAG_DO_NOT_WAIT;
 
-	if (NULL == pStage) {
-		hRes = g_pD3D11Ctx->Map(pSurface, 0, mapType, mapFlags, &lockedRect);
+	if (!memId->needs_staging) {
+		hRes = qsv_map_with_backoff<HRESULT>(
+			[&](bool do_not_wait) {
+				return g_pD3D11Ctx->Map(pSurface, 0, mapType,
+							do_not_wait ? D3D11_MAP_FLAG_DO_NOT_WAIT : 0u, &lockedRect);
+			},
+			[]() { Sleep(0); }, [](uint32_t ms) { Sleep(ms); },
+			[](HRESULT hr) { return hr == DXGI_ERROR_WAS_STILL_DRAWING; });
 		desc.Format = DXGI_FORMAT_P8;
 	} else {
 		pSurface->GetDesc(&desc);
+
+		if (!memId->EnsureStage([&](ID3D11Texture2D *) -> ID3D11Texture2D * {
+			    D3D11_TEXTURE2D_DESC stageDesc = desc;
+			    stageDesc.ArraySize = 1;
+			    stageDesc.Usage = D3D11_USAGE_STAGING;
+			    stageDesc.CPUAccessFlags = D3D11_CPU_ACCESS_READ; // | D3D11_CPU_ACCESS_WRITE;
+			    stageDesc.BindFlags = 0;
+			    stageDesc.MiscFlags = 0;
+			    //stageDesc.MiscFlags = D3D11_RESOURCE_MISC_SHARED;
+
+			    ID3D11Texture2D *created = nullptr;
+			    if (FAILED(g_pD3D11Device->CreateTexture2D(&stageDesc, NULL, &created))) {
+				    return nullptr;
+			    }
+			    return created;
+		    })) {
+			return MFX_ERR_LOCK_MEMORY;
+		}
+
+		ID3D11Texture2D *pStage = memId->stage;
 
 		// copy data only in case of user wants to read from stored surface
 		if (memId->rw & WILL_READ) {
 			g_pD3D11Ctx->CopySubresourceRegion(pStage, 0, 0, 0, 0, pSurface, 0, NULL);
 		}
 
-		do {
-			hRes = g_pD3D11Ctx->Map(pStage, 0, mapType, mapFlags, &lockedRect);
-			if (S_OK != hRes && DXGI_ERROR_WAS_STILL_DRAWING != hRes) {
-				return MFX_ERR_LOCK_MEMORY;
-			}
-		} while (DXGI_ERROR_WAS_STILL_DRAWING == hRes);
+		hRes = qsv_map_with_backoff<HRESULT>(
+			[&](bool do_not_wait) {
+				return g_pD3D11Ctx->Map(pStage, 0, mapType,
+							do_not_wait ? D3D11_MAP_FLAG_DO_NOT_WAIT : 0u, &lockedRect);
+			},
+			[]() { Sleep(0); }, [](uint32_t ms) { Sleep(ms); },
+			[](HRESULT hr) { return hr == DXGI_ERROR_WAS_STILL_DRAWING; });
+		if (S_OK != hRes) {
+			return MFX_ERR_LOCK_MEMORY;
+		}
 	}
 
 	if (FAILED(hRes)) {
@@ -397,12 +485,12 @@ mfxStatus simple_unlock(mfxHDL pthis, mfxMemId mid, mfxFrameData *ptr)
 	pthis; // To suppress warning for this unused parameter
 
 	CustomMemId *memId = (CustomMemId *)mid;
-	ID3D11Texture2D *pSurface = (ID3D11Texture2D *)memId->memId;
-	ID3D11Texture2D *pStage = (ID3D11Texture2D *)memId->memIdStage;
+	ID3D11Texture2D *pSurface = memId->surface;
+	ID3D11Texture2D *pStage = memId->stage;
 
-	if (NULL == pStage) {
+	if (!memId->needs_staging) {
 		g_pD3D11Ctx->Unmap(pSurface, 0);
-	} else {
+	} else if (pStage) {
 		g_pD3D11Ctx->Unmap(pStage, 0);
 		// copy data only in case of user wants to write to stored surface
 		if (memId->rw & WILL_WRITE) {
@@ -421,41 +509,85 @@ mfxStatus simple_unlock(mfxHDL pthis, mfxMemId mid, mfxFrameData *ptr)
 
 mfxStatus simple_copytex(mfxHDL pthis, mfxMemId mid, void *tex, mfxU64 lock_key, mfxU64 *next_key)
 {
-	pthis; // To suppress warning for this unused parameter
 	struct encoder_texture *ptex = (struct encoder_texture *)tex;
 
 	CustomMemId *memId = (CustomMemId *)mid;
-	ID3D11Texture2D *pSurface = (ID3D11Texture2D *)memId->memId;
+	ID3D11Texture2D *pSurface = memId->surface;
 
-	IDXGIKeyedMutex *km;
-	ID3D11Texture2D *input_tex;
-	HRESULT hr;
+	const uint64_t handle_key = static_cast<uint64_t>(ptex->handle);
+	IDXGIKeyedMutex *km = nullptr;
+	ID3D11Texture2D *input_tex = nullptr;
+	UINT tex_width = 0;
+	UINT tex_height = 0;
 
-	hr = g_pD3D11Device->OpenSharedResource((HANDLE)(uintptr_t)ptex->handle, IID_ID3D11Texture2D,
-						(void **)&input_tex);
-	if (FAILED(hr)) {
+	{
+		std::lock_guard<std::mutex> lock(g_dx11SharedHandleCacheMutex);
+		auto it = g_dx11SharedHandleCaches.find(pthis);
+		if (it != g_dx11SharedHandleCaches.end()) {
+			const auto hit = it->second.Lookup(handle_key);
+			if (hit.hit) {
+				input_tex = hit.tex;
+				km = hit.mutex;
+				tex_width = hit.width;
+				tex_height = hit.height;
+				input_tex->AddRef();
+				km->AddRef();
+			}
+		}
+	}
+
+	if (!input_tex) {
+		HRESULT hr = g_pD3D11Device->OpenSharedResource((HANDLE)(uintptr_t)ptex->handle, IID_ID3D11Texture2D,
+								(void **)&input_tex);
+		if (FAILED(hr)) {
+			return MFX_ERR_INVALID_HANDLE;
+		}
+
+		hr = input_tex->QueryInterface(IID_IDXGIKeyedMutex, (void **)&km);
+		if (FAILED(hr)) {
+			input_tex->Release();
+			return MFX_ERR_INVALID_HANDLE;
+		}
+
+		input_tex->SetEvictionPriority(DXGI_RESOURCE_PRIORITY_MAXIMUM);
+
+		D3D11_TEXTURE2D_DESC desc = {0};
+		input_tex->GetDesc(&desc);
+		tex_width = desc.Width;
+		tex_height = desc.Height;
+
+		Dx11SharedHandleCache::EvictedEntry evicted{};
+		{
+			std::lock_guard<std::mutex> lock(g_dx11SharedHandleCacheMutex);
+			input_tex->AddRef();
+			km->AddRef();
+			evicted = g_dx11SharedHandleCaches[pthis].Insert(handle_key, input_tex, km, tex_width,
+									 tex_height);
+		}
+		if (evicted.valid) {
+			dx11_release_shared_pair(evicted.tex, evicted.mutex);
+		}
+	}
+
+	HRESULT hr = km->AcquireSync(lock_key, INFINITE);
+	if (hr != S_OK) {
+		if (hr == WAIT_ABANDONED) {
+			km->ReleaseSync(*next_key);
+		}
+		dx11_evict_shared_handle(pthis, handle_key);
+		dx11_release_shared_pair(input_tex, km);
 		return MFX_ERR_INVALID_HANDLE;
 	}
 
-	hr = input_tex->QueryInterface(IID_IDXGIKeyedMutex, (void **)&km);
-	if (FAILED(hr)) {
-		input_tex->Release();
-		return MFX_ERR_INVALID_HANDLE;
-	}
-
-	input_tex->SetEvictionPriority(DXGI_RESOURCE_PRIORITY_MAXIMUM);
-
-	km->AcquireSync(lock_key, INFINITE);
-
-	D3D11_TEXTURE2D_DESC desc = {0};
-	input_tex->GetDesc(&desc);
-	D3D11_BOX SrcBox = {0, 0, 0, desc.Width, desc.Height, 1};
+	D3D11_BOX SrcBox = {0, 0, 0, tex_width, tex_height, 1};
 	g_pD3D11Ctx->CopySubresourceRegion(pSurface, 0, 0, 0, 0, input_tex, 0, &SrcBox);
 
-	km->ReleaseSync(*next_key);
+	hr = km->ReleaseSync(*next_key);
+	if (FAILED(hr)) {
+		dx11_evict_shared_handle(pthis, handle_key);
+	}
 
-	km->Release();
-	input_tex->Release();
+	dx11_release_shared_pair(input_tex, km);
 
 	return MFX_ERR_NONE;
 }
@@ -471,7 +603,7 @@ mfxStatus simple_gethdl(mfxHDL pthis, mfxMemId mid, mfxHDL *handle)
 	mfxHDLPair *pPair = (mfxHDLPair *)handle;
 	CustomMemId *memId = (CustomMemId *)mid;
 
-	pPair->first = memId->memId; // surface texture
+	pPair->first = memId->surface; // surface texture
 	pPair->second = 0;
 
 	return MFX_ERR_NONE;
@@ -483,16 +615,7 @@ mfxStatus _simple_free(mfxFrameAllocResponse *response)
 		for (mfxU32 i = 0; i < response->NumFrameActual; i++) {
 			if (response->mids[i]) {
 				CustomMemId *mid = (CustomMemId *)response->mids[i];
-				ID3D11Texture2D *pSurface = (ID3D11Texture2D *)mid->memId;
-				ID3D11Texture2D *pStage = (ID3D11Texture2D *)mid->memIdStage;
-
-				if (pSurface) {
-					pSurface->Release();
-				}
-				if (pStage) {
-					pStage->Release();
-				}
-
+				mid->Release([](ID3D11Texture2D *tex) { tex->Release(); });
 				free(mid);
 			}
 		}
@@ -508,6 +631,10 @@ mfxStatus simple_free(mfxHDL pthis, mfxFrameAllocResponse *response)
 	if (NULL == response) {
 		return MFX_ERR_NULL_PTR;
 	}
+
+	dx11_clear_session_shared_handles(pthis);
+
+	std::lock_guard<std::mutex> lock(g_dx11AllocMutex);
 
 	if (allocResponses.find(response->mids) == allocResponses.end()) {
 		// Decode free response handling

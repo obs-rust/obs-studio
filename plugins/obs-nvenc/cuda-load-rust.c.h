@@ -45,11 +45,24 @@ static const cuda_function cuda_functions[] = {
 
 static const size_t num_cuda_funcs = sizeof(cuda_functions) / sizeof(cuda_function);
 
+static const cuda_function cuda_optional_functions[] = {
+	{offsetof(CudaFunctions, cuStreamCreate), "cuStreamCreate"},
+	{offsetof(CudaFunctions, cuStreamDestroy), "cuStreamDestroy_v2"},
+	{offsetof(CudaFunctions, cuStreamSynchronize), "cuStreamSynchronize"},
+	{offsetof(CudaFunctions, cuMemcpy2DAsync), "cuMemcpy2DAsync_v2"},
+	{offsetof(CudaFunctions, cuMemHostAlloc), "cuMemHostAlloc"},
+	{offsetof(CudaFunctions, cuMemFreeHost), "cuMemFreeHost"},
+};
+
+static const size_t num_cuda_optional_funcs = sizeof(cuda_optional_functions) / sizeof(cuda_function);
+
 /* rust/obs-nvenc/src/ffi/mod.rs. The row layout matches ObsNvencCudaEntry. */
 #define OBS_NVENC_CUDA_OK 0
 #define OBS_NVENC_CUDA_LIB_FAILED 1
 #define OBS_NVENC_CUDA_FUNCS_FAILED 2
-int obs_nvenc_cuda_fill(void *table, const cuda_function *entries, size_t count, char *err, size_t err_len);
+int obs_nvenc_cuda_fill_with_optional(void *table, const cuda_function *entries, size_t count,
+				      const cuda_function *optional_entries, size_t optional_count, char *err,
+				      size_t err_len);
 
 bool init_cuda_internal(obs_encoder_t *encoder)
 {
@@ -62,7 +75,8 @@ bool init_cuda_internal(obs_encoder_t *encoder)
 
 	char err[1024] = {0};
 	CudaFunctions *table = bzalloc(sizeof(CudaFunctions));
-	int rc = obs_nvenc_cuda_fill(table, cuda_functions, num_cuda_funcs, err, sizeof(err));
+	int rc = obs_nvenc_cuda_fill_with_optional(table, cuda_functions, num_cuda_funcs, cuda_optional_functions,
+						   num_cuda_optional_funcs, err, sizeof(err));
 
 	if (rc == OBS_NVENC_CUDA_LIB_FAILED) {
 		/* "[NVENC] Test process failed: cuda_lib" and what was tried. */

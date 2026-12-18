@@ -96,6 +96,12 @@ struct obs_qsv {
 /* ------------------------------------------------------------------------- */
 
 static pthread_mutex_t g_QsvLock = PTHREAD_MUTEX_INITIALIZER;
+/* Shared device/lifecycle rwlock (#6572): concurrent encodes hold a shared read
+ * lock so independent QSV sessions run SyncOperation, MSDK_SLEEP, and CPU
+ * parse_packet in parallel without serializing on g_QsvLock. Open, close, and
+ * live reconfigure take g_QsvLock followed by an exclusive write lock so shared
+ * device init/teardown and Reset() never race in-flight encodes (#2291). */
+static pthread_rwlock_t g_QsvDeviceLock = PTHREAD_RWLOCK_INITIALIZER;
 static unsigned short g_verMajor;
 static unsigned short g_verMinor;
 
@@ -127,8 +133,10 @@ static void clear_data(struct obs_qsv *obsqsv)
 {
 	if (obsqsv->context) {
 		pthread_mutex_lock(&g_QsvLock);
+		pthread_rwlock_wrlock(&g_QsvDeviceLock);
 		qsv_encoder_close(obsqsv->context);
 		obsqsv->context = NULL;
+		pthread_rwlock_unlock(&g_QsvDeviceLock);
 		pthread_mutex_unlock(&g_QsvLock);
 
 		// bfree(obsqsv->sei);
@@ -754,11 +762,15 @@ static bool obs_qsv_update(void *data, obs_data_t *settings)
 	obsqsv->params.nTargetBitRate = (mfxU16)obs_data_get_int(settings, "bitrate");
 	obsqsv->params.nMaxBitRate = (mfxU16)obs_data_get_int(settings, "max_bitrate");
 
-	/* The reset touches the device every QSV session shares, like open,
-	 * encode and close: libobs runs this on the encoder's own thread
-	 * while the other QSV encoders keep encoding (#2291). */
+	/* The reset touches the device every QSV session shares, like open
+	 * and close: libobs runs this on the encoder's own thread while the
+	 * other QSV encoders keep encoding (#2291). Take g_QsvLock and the
+	 * exclusive write lock on g_QsvDeviceLock so in-flight encodes drain
+	 * before Reset(), without serializing concurrent encodes (#6572). */
 	pthread_mutex_lock(&g_QsvLock);
+	pthread_rwlock_wrlock(&g_QsvDeviceLock);
 	bool ok = qsv_encoder_reconfig(obsqsv->context, &obsqsv->params);
+	pthread_rwlock_unlock(&g_QsvDeviceLock);
 	pthread_mutex_unlock(&g_QsvLock);
 
 	if (!ok) {
@@ -812,7 +824,10 @@ static void *obs_qsv_create(enum qsv_codec codec, obs_data_t *settings, obs_enco
 
 	if (update_settings(obsqsv, settings)) {
 		pthread_mutex_lock(&g_QsvLock);
+		pthread_rwlock_wrlock(&g_QsvDeviceLock);
 		obsqsv->context = qsv_encoder_open(&obsqsv->params, codec, useTexAlloc);
+		qsv_encoder_version(&g_verMajor, &g_verMinor);
+		pthread_rwlock_unlock(&g_QsvDeviceLock);
 		pthread_mutex_unlock(&g_QsvLock);
 
 		if (obsqsv->context == NULL) {
@@ -824,9 +839,10 @@ static void *obs_qsv_create(enum qsv_codec codec, obs_data_t *settings, obs_enco
 		}
 	} else {
 		warn("bad settings specified");
+		pthread_mutex_lock(&g_QsvLock);
+		qsv_encoder_version(&g_verMajor, &g_verMinor);
+		pthread_mutex_unlock(&g_QsvLock);
 	}
-
-	qsv_encoder_version(&g_verMajor, &g_verMinor);
 
 	blog(LOG_INFO,
 	     "\tmajor:          %d\n"
@@ -1298,8 +1314,6 @@ static bool obs_qsv_encode(void *data, struct encoder_frame *frame, struct encod
 		return false;
 	}
 
-	pthread_mutex_lock(&g_QsvLock);
-
 	video_t *video = obs_encoder_video(obsqsv->encoder);
 	const struct video_output_info *voi = video_output_get_info(video);
 
@@ -1313,6 +1327,8 @@ static bool obs_qsv_encode(void *data, struct encoder_frame *frame, struct encod
 		obs_qsv_setup_rois(obsqsv);
 	}
 
+	pthread_rwlock_rdlock(&g_QsvDeviceLock);
+
 	// FIXME: remove null check from the top of this function
 	// if we actually do expect null frames to complete output.
 	if (frame) {
@@ -1322,9 +1338,10 @@ static bool obs_qsv_encode(void *data, struct encoder_frame *frame, struct encod
 		ret = qsv_encoder_encode(obsqsv->context, qsvPTS, NULL, NULL, 0, 0, &pBS);
 	}
 
+	pthread_rwlock_unlock(&g_QsvDeviceLock);
+
 	if (ret < 0) {
 		warn("encode failed");
-		pthread_mutex_unlock(&g_QsvLock);
 		return false;
 	}
 
@@ -1335,8 +1352,6 @@ static bool obs_qsv_encode(void *data, struct encoder_frame *frame, struct encod
 	} else if (obsqsv->codec == QSV_CODEC_HEVC) {
 		parse_packet_hevc(obsqsv, packet, pBS, voi, received_packet);
 	}
-
-	pthread_mutex_unlock(&g_QsvLock);
 
 	return true;
 }
@@ -1355,8 +1370,6 @@ static bool obs_qsv_encode_tex(void *data, struct encoder_texture *tex, int64_t 
 	if (!packet || !received_packet) {
 		return false;
 	}
-
-	pthread_mutex_lock(&g_QsvLock);
 
 	video_t *video = obs_encoder_video(obsqsv->encoder);
 	const struct video_output_info *voi = video_output_get_info(video);
@@ -1378,14 +1391,15 @@ static bool obs_qsv_encode_tex(void *data, struct encoder_texture *tex, int64_t 
 									 os_gettime_ns(), NULL, &offload_fence);
 	}
 
+	pthread_rwlock_rdlock(&g_QsvDeviceLock);
 	ret = qsv_encoder_encode_tex(obsqsv->context, qsvPTS, (void *)tex, lock_key, next_key, &pBS);
+	pthread_rwlock_unlock(&g_QsvDeviceLock);
 
 	if (ret < 0) {
 		if (obsqsv->offload.active) {
 			obs_gpu_offload_encoder_drop_frame(&obsqsv->offload, os_gettime_ns());
 		}
 		warn("encode failed");
-		pthread_mutex_unlock(&g_QsvLock);
 		return false;
 	}
 	if (offload_ring_ok) {
@@ -1399,8 +1413,6 @@ static bool obs_qsv_encode_tex(void *data, struct encoder_texture *tex, int64_t 
 	} else if (obsqsv->codec == QSV_CODEC_HEVC) {
 		parse_packet_hevc(obsqsv, packet, pBS, voi, received_packet);
 	}
-
-	pthread_mutex_unlock(&g_QsvLock);
 
 	return true;
 }
