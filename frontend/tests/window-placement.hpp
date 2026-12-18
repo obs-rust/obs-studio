@@ -56,6 +56,27 @@ static void hidden_window_and_dialog_fit_before_show(void **)
 	assert_true(QGuiApplication::primaryScreen()->availableGeometry().contains(dialog.frameGeometry()));
 }
 
+static void screen_changes_refit_only_visible_windows(void **)
+{
+	WatchWindowScreenGeometry(w);
+	w->show();
+	w->setGeometry(9000, 9000, 2400, 1300);
+	QScreen *screen = QGuiApplication::primaryScreen();
+	QMetaObject::invokeMethod(screen, "availableGeometryChanged", Qt::DirectConnection,
+				  Q_ARG(QRect, screen->availableGeometry()));
+	assert_true(screen->availableGeometry().contains(w->frameGeometry()));
+	w->setGeometry(9000, 9000, 2400, 1300);
+	QMetaObject::invokeMethod(qGuiApp, "screenRemoved", Qt::DirectConnection, Q_ARG(QScreen *, screen));
+	QApplication::processEvents();
+	assert_true(screen->availableGeometry().contains(w->frameGeometry()));
+	w->hide();
+	w->move(9000, 9000);
+	const QRect hidden = w->geometry();
+	QMetaObject::invokeMethod(screen, "availableGeometryChanged", Qt::DirectConnection,
+				  Q_ARG(QRect, screen->availableGeometry()));
+	assert_true(w->geometry() == hidden);
+}
+
 inline int run()
 {
 	const CMUnitTest tests[] = {
@@ -66,7 +87,8 @@ inline int run()
 		cmocka_unit_test(no_cursor_screen_uses_primary),
 		cmocka_unit_test(no_screens_preserves_geometry),
 		cmocka_unit_test_setup_teardown(hidden_window_and_dialog_fit_before_show, setup, teardown),
+		cmocka_unit_test_setup_teardown(screen_changes_refit_only_visible_windows, setup, teardown),
 	};
 	return cmocka_run_group_tests_name("window_placement", tests, nullptr, nullptr);
 }
-}
+} // namespace window_placement_tests

@@ -196,6 +196,8 @@ bool IsAlwaysOnTop(QWidget *window)
 	return (exStyle & WS_EX_TOPMOST) != 0;
 }
 
+void MoveWindowToCurrentDesktop(QWidget *) {}
+
 void SetAlwaysOnTop(QWidget *window, bool enable)
 {
 	HWND hwnd = (HWND)window->winId();

@@ -80,3 +80,5 @@ extern "C" {
 #endif
 
 #include <QWindow>
+
+#include <xcb/xcb.h>
