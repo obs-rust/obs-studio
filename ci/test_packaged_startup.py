@@ -6,12 +6,15 @@ uv run python -m unittest ci/test_packaged_startup.py
 
 from __future__ import annotations
 
+import http.server
 import importlib.util
 import json
 import os
 import re
 import struct
+import sys
 import tempfile
+import threading
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
 from pathlib import Path
@@ -896,3 +899,108 @@ class PackagedVst3Test(unittest.TestCase):
         for response in ({}, {"sourceFilterKinds": ["vst_filter"]}, {"sourceFilterKinds": "vst3_filter"}):
             with self.subTest(response=response), self.assertRaisesRegex(RuntimeError, "vst3_filter"):
                 smoke.require_vst3_filter(response)
+
+
+# A stand-in for the packaged `--mcp-attach` bridge: one JSON-RPC reply per
+# request line, as the real bridge relays them from the running app.
+FAKE_BRIDGE = r"""
+import json, sys
+fmt, scenes = sys.argv[1], sys.argv[2:]
+for line in sys.stdin:
+    message = json.loads(line)
+    if "id" not in message:
+        continue
+    method = message["method"]
+    if method == "initialize":
+        result = {"serverInfo": {"name": "obs-mcp"}, "protocolVersion": "2025-06-18"}
+    elif method == "tools/list":
+        schema = {"type": "object", "properties": {"n": {"type": "integer"}}}
+        if fmt:
+            schema["properties"]["n"]["format"] = fmt
+        result = {"tools": [{"name": "scenes_list", "inputSchema": schema}]}
+    else:
+        result = {"content": [], "isError": False, "structuredContent": {"scenes": scenes}}
+    print(json.dumps({"jsonrpc": "2.0", "id": message["id"], "result": result}), flush=True)
+"""
+
+
+class PackagedMcpTest(unittest.TestCase):
+    """#7189: the packaged MCP server is used live on Windows and macOS."""
+
+    def bridge(self, *args):
+        return [sys.executable, "-c", FAKE_BRIDGE, *args]
+
+    def test_the_attach_bridge_sits_next_to_the_frontend(self):
+        self.assertEqual(
+            smoke.mcp_cli(Path("pkg/bin/64bit/obs64.exe"), "windows"),
+            Path("pkg/bin/64bit/obs-studio-rust.exe"),
+        )
+        self.assertEqual(
+            smoke.mcp_cli(Path("OBS.app/Contents/MacOS/OBS-Studio-Rust"), "macos"),
+            Path("OBS.app/Contents/MacOS/obs-studio-rust-cli"),
+        )
+
+    def test_the_fresh_profile_turns_on_loopback_http(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config = Path(directory)
+            smoke.seed_mcp_settings(config, 4567, "t" * 64)
+            settings = json.loads(
+                (config / "plugin_config/obs-mcp/settings.json").read_text()
+            )
+            self.assertEqual(
+                settings,
+                {
+                    "ipc_enabled": True,
+                    "http_enabled": True,
+                    "http_port": 4567,
+                    "http_token": "t" * 64,
+                },
+            )
+
+    def test_attach_session_lists_tools_and_the_saved_scene(self):
+        tools = smoke.mcp_attach_session(self.bridge("", smoke.SCENE), smoke.SCENE)
+        self.assertEqual(tools, 1)
+
+    def test_attach_session_requires_the_saved_scene(self):
+        with self.assertRaisesRegex(RuntimeError, "scenes_list"):
+            smoke.mcp_attach_session(self.bridge("", "Scene"), smoke.SCENE)
+
+    def test_attach_session_rejects_non_standard_schema_formats(self):
+        with self.assertRaisesRegex(RuntimeError, "format"):
+            smoke.mcp_attach_session(self.bridge("uint64", smoke.SCENE), smoke.SCENE)
+
+    def test_a_silent_bridge_fails_with_its_stderr(self):
+        silent = [sys.executable, "-c", "import sys; sys.stderr.write('no server running'); sys.stdin.read()"]
+        with self.assertRaisesRegex(RuntimeError, "no server running"):
+            smoke.mcp_attach_session(silent, smoke.SCENE, timeout=2)
+
+    def test_http_status_reports_the_bearer_verdict(self):
+        token = "good"
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                self.rfile.read(int(self.headers["Content-Length"]))
+                ok = self.headers.get("Authorization") == f"Bearer {token}"
+                self.send_response(200 if ok and self.path == "/mcp" else 401)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+            def log_message(self, *args):
+                pass
+
+        server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            port = server.server_address[1]
+            self.assertEqual(smoke.mcp_http_status(port, None), 401)
+            self.assertEqual(smoke.mcp_http_status(port, "bad"), 401)
+            self.assertEqual(smoke.mcp_http_status(port, token), 200)
+        finally:
+            server.shutdown()
+            server.server_close()
+
+    def test_fresh_launches_check_the_mcp_server(self):
+        source = (ROOT / "test/packaged-startup.py").read_text(encoding="utf-8")
+        self.assertIn("seed_mcp_settings(config", source)
+        self.assertIn("check_running_mcp(", source)
