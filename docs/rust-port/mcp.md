@@ -28,7 +28,7 @@ to `~/.config/opencode/opencode.json` (or your project's `opencode.json`):
 {
   "$schema": "https://opencode.ai/config.json",
   "mcp": {
-    "obs-studio-rust": {
+    "obs": {
       "type": "local",
       "command": ["obs-studio-rust", "--mcp-attach"],
       "enabled": true
@@ -43,7 +43,7 @@ to `~/.config/opencode/opencode.json` (or your project's `opencode.json`):
 {
   "$schema": "https://opencode.ai/config.json",
   "mcp": {
-    "obs-studio-rust": {
+    "obs": {
       "type": "remote",
       "url": "http://127.0.0.1:4456/mcp",
       "headers": {

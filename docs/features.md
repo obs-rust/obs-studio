@@ -87,6 +87,11 @@ not get a line.
   Issue [#4447](https://github.com/obs-rust/obs-studio/issues/4447),
   PR [#4454](https://github.com/obs-rust/obs-studio/pull/4454).
 
+- **MCP client snippets name the server `obs`.** The configs that Tools → MCP
+  Server Settings generates for OpenCode, Claude Code, Cursor and VS Code use
+  the documented server name, so `mcp__obs__*` permission rules apply to them.
+  *All*, 2026-12-17. Issue [#7115](https://github.com/obs-rust/obs-studio/issues/7115).
+
 - **Virtual device and media control.** MCP can start/stop Virtual Camera, inspect
   its paired mic, restart media, inspect pipeline graphs and read/reset measured
   stage counters. Unmeasured device/sync values stay null. *All* (device support
