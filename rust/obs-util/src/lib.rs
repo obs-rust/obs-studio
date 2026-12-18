@@ -31,6 +31,7 @@ pub mod cpu_usage;
 pub mod crc32;
 pub mod darray;
 pub mod deque;
+pub mod device_enum;
 pub mod dstr;
 pub mod dstr_libc;
 #[allow(unsafe_code)] // the C ABI shims

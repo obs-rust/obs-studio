@@ -210,12 +210,11 @@ fn original_c_registration_and_recursive_dispatch() {
         );
         cores.operation(true, entry(2, 1));
         cores.dispatch(0.75);
-        // Characterized, not endorsed: insertion shifts the live array while
-        // reverse traversal retains its index, skipping the old second row and
-        // visiting the newly inserted row during this same dispatch.
+        // Snapshot dispatch: the insertion waits for the next frame and does
+        // not disturb the remaining row of this pass.
         assert_eq!(
             TRACE.with_borrow(|trace| trace.iter().map(|&(f, p, _)| (f, p)).collect::<Vec<_>>()),
-            [(4, 0), (2, 7)]
+            [(4, 0), (2, 1)]
         );
     }
     let mut runner = TestRunner::new(Config {

@@ -41,6 +41,9 @@ unsafe extern "C" {
     fn obs_gpu_encode_textures_inc(mix: *mut Mix);
     fn obs_gpu_encode_textures_dec(mix: *mut Mix);
     fn obs_gpu_encode_wait_inactive(mix: *mut Mix);
+    fn obs_gpu_encode_add_waiter(mix: *mut Mix);
+    fn obs_gpu_encode_remove_waiter(mix: *mut Mix) -> bool;
+    fn obs_gpu_encode_has_waiters(mix: *mut Mix) -> bool;
 }
 
 /// The lookup `start_gpu_encode()` and `stop_gpu_encode()` make.
@@ -174,6 +177,18 @@ impl<C: GpuEncodeCalls> GpuEncode for Call<'_, C> {
     fn wait_inactive(&mut self, mix: *mut Mix) {
         // SAFETY: as in `pin`; no mutex held.
         unsafe { obs_gpu_encode_wait_inactive(mix) }
+    }
+    fn add_waiter(&mut self, mix: *mut Mix) {
+        // SAFETY: as in `pin`; under the lifecycle mutex.
+        unsafe { obs_gpu_encode_add_waiter(mix) }
+    }
+    fn remove_waiter(&mut self, mix: *mut Mix) -> bool {
+        // SAFETY: as in `pin`; under the lifecycle mutex.
+        unsafe { obs_gpu_encode_remove_waiter(mix) }
+    }
+    fn has_waiters(&mut self, mix: *mut Mix) -> bool {
+        // SAFETY: as in `pin`; under the lifecycle mutex.
+        unsafe { obs_gpu_encode_has_waiters(mix) }
     }
 }
 

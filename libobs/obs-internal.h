@@ -590,6 +590,10 @@ struct obs_core_video_mix {
 	pthread_mutex_t gpu_encoder_lifecycle_mutex;
 	pthread_cond_t gpu_encoder_teardown_cond;
 	bool gpu_encoder_tearing_down;
+	/* Stops that are not the last and still wait for the pool to go
+	 * inactive; the last stop frees the pool only once none is left
+	 * (#7093). Under gpu_encoder_lifecycle_mutex. */
+	long gpu_encoder_stop_waiters;
 	struct deque gpu_encoder_queue;
 	struct deque gpu_encoder_avail_queue;
 	DARRAY(obs_encoder_t *) gpu_encoders;
@@ -897,6 +901,9 @@ extern bool obs_core_is_ui_thread(void);
 extern struct darray *obs_core_tick_callbacks_array(struct obs_core *core);
 extern void obs_core_tick_callbacks_lock(struct obs_core *core);
 extern void obs_core_tick_callbacks_unlock(struct obs_core *core);
+
+/* Core data required; storage is borrowed only under draw_callbacks_mutex. */
+extern struct darray *obs_video_tick_callbacks_array(struct obs_core_data *data);
 
 /* Live core required; storage is borrowed only under draw_callbacks_mutex. */
 extern struct darray *obs_core_main_rendered_callbacks_array(struct obs_core *core);

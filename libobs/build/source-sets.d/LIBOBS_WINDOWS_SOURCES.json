@@ -24,5 +24,6 @@
   "build/libobs.graphics-ffmpeg-host-windows+.h.c",
   "build/libobs.rust-window-helpers-metadata-windows+.h.c",
   "build/libobs.rust-core-module-loader-win+.h.c",
-  "build/libobs.rust-windows-hotkeys+.h.c"
+  "build/libobs.rust-windows-hotkeys+.h.c",
+  "build/libobs.rust-device-enum+.h.c"
 ]

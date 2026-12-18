@@ -54,6 +54,7 @@ pub mod cf_tokenizer;
 pub mod cocoa_keys;
 pub mod config_file;
 pub mod context_names;
+pub mod context_runtime;
 #[cfg(windows)]
 pub mod core_module_loader_win;
 pub mod core_setup_rules;
@@ -67,6 +68,8 @@ pub mod darray;
 pub mod dbus_inhibit;
 pub mod decl;
 pub mod deque;
+#[cfg(windows)]
+pub mod device_enum;
 pub mod display;
 pub mod dstr;
 pub mod dstr_libc;
@@ -282,6 +285,7 @@ pub mod video_graphics_tasks;
 pub mod video_io;
 pub mod video_io_inlines;
 pub mod video_matrices;
+pub mod video_mix_init;
 pub mod video_output_step;
 pub mod video_pacing;
 pub mod video_plan;

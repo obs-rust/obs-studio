@@ -3,5 +3,5 @@
 # offscreen platform plugin is not deployed. Target and test are declared in
 # ../build/test-graph.d/test_source_tree_updates.json.
 if(OS_LINUX)
-  find_package(Qt6 QUIET COMPONENTS Widgets)
+  find_package(Qt6 QUIET COMPONENTS Widgets Network)
 endif()

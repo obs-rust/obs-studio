@@ -1,7 +1,15 @@
 //! Tier 1 for `start_gpu_encode()` / `stop_gpu_encode()` (#6432): every
 //! path of both functions over a recording host, checking each step in the
 //! original's order, the result, the encoder count and the teardown flag.
+//!
+//! Intentional difference from the C (#7093): a stop that is not the last
+//! counts itself as a waiter while it waits for the pool to go inactive,
+//! and unpins after; the last stop frees the pool only once no stop waits.
+//! The C freed it while such a stop could still be about to wait on the
+//! pool's event.
 use obs_core::gpu_encode_start_stop::{GpuEncode, start, stop};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::Duration;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Step {
@@ -29,6 +37,9 @@ enum Step {
     RaiseTextures,
     LowerTextures,
     WaitInactive,
+    AddWaiter,
+    RemoveWaiter,
+    HasWaiters,
 }
 
 use Step::*;
@@ -48,6 +59,9 @@ struct Host {
     clear_at: u32,
     init: bool,
     wake: bool,
+    /// Stops that are not the last and still wait on the pool; a teardown
+    /// wait lets one of them finish.
+    waiters: i64,
     steps: Vec<Step>,
 }
 
@@ -64,6 +78,7 @@ impl Host {
             clear_at: 1,
             init: true,
             wake: true,
+            waiters: 0,
             steps: Vec::new(),
         }
     }
@@ -113,6 +128,9 @@ impl GpuEncode for Host {
         }
         if self.waits >= self.clear_at {
             self.tearing_down = false;
+        }
+        if self.waiters > 0 {
+            self.waiters -= 1;
         }
         true
     }
@@ -168,6 +186,19 @@ impl GpuEncode for Host {
     }
     fn wait_inactive(&mut self, _: bool) {
         self.steps.push(WaitInactive);
+    }
+    fn add_waiter(&mut self, _: bool) {
+        self.steps.push(AddWaiter);
+        self.waiters += 1;
+    }
+    fn remove_waiter(&mut self, _: bool) -> bool {
+        self.steps.push(RemoveWaiter);
+        self.waiters -= 1;
+        self.waiters == 0
+    }
+    fn has_waiters(&mut self, _: bool) -> bool {
+        self.steps.push(HasWaiters);
+        self.waiters != 0
     }
 }
 
@@ -300,34 +331,74 @@ fn a_failed_teardown_wait_logs_unlocks_unpins_and_fails() {
     assert!(host.tearing_down);
 }
 
+fn non_last_stop_steps(none_left: bool, wake: bool) -> Vec<Step> {
+    let mut want = vec![
+        Mix,
+        LockLifecycle,
+        TearingDown,
+        LockEncoders,
+        Erase,
+        Count,
+        AddWaiter,
+        LowerTextures,
+        UnlockEncoders,
+        UnlockLifecycle,
+        WaitInactive,
+        LockLifecycle,
+        RemoveWaiter,
+    ];
+    if none_left {
+        want.push(WakeStarts);
+        if !wake {
+            want.push(LogWakeFailed);
+        }
+    }
+    want.extend([UnlockLifecycle, Unpin]);
+    want
+}
+
+/// #7093: a stop that is not the last waits as a counted waiter, with no
+/// lock held, then wakes a last stop that waits for it, and unpins last.
 #[test]
-fn a_non_last_stop_unpins_before_the_inactive_wait() {
+fn a_non_last_stop_waits_as_a_waiter_and_unpins_after() {
     let mut host = Host::new();
     host.held = true;
     host.others = 1;
     host.active = 2;
     stop(&mut host);
-    assert_eq!(
-        host.steps,
-        [
-            Mix,
-            LockLifecycle,
-            TearingDown,
-            LockEncoders,
-            Erase,
-            Count,
-            Unpin,
-            LowerTextures,
-            UnlockEncoders,
-            UnlockLifecycle,
-            WaitInactive,
-        ]
-    );
-    assert_eq!((host.count(), host.active), (1, 1));
+    assert_eq!(host.steps, non_last_stop_steps(true, true));
+    assert_eq!((host.count(), host.active, host.waiters), (1, 1, 0));
     assert!(!host.tearing_down);
 }
 
+/// Another stop still waits: no wake; a failed wake is logged.
+#[test]
+fn a_non_last_stop_wakes_only_when_no_waiter_is_left() {
+    let mut host = Host::new();
+    host.held = true;
+    host.others = 2;
+    host.active = 3;
+    host.waiters = 1;
+    stop(&mut host);
+    assert_eq!(host.steps, non_last_stop_steps(false, true));
+    assert_eq!(host.waiters, 1);
+
+    let mut host = Host::new();
+    host.held = true;
+    host.others = 1;
+    host.active = 2;
+    host.wake = false;
+    stop(&mut host);
+    assert_eq!(host.steps, non_last_stop_steps(true, false));
+}
+
 fn last_stop_steps(wake: bool) -> Vec<Step> {
+    last_stop_steps_waiting(0, None, wake)
+}
+
+/// The last stop: `waits` teardown waits for other stops' waits (the
+/// `fail` one, 1-based, failing), then the teardown.
+fn last_stop_steps_waiting(waits: usize, fail: Option<usize>, wake: bool) -> Vec<Step> {
     let mut want = vec![
         Mix,
         LockLifecycle,
@@ -340,6 +411,19 @@ fn last_stop_steps(wake: bool) -> Vec<Step> {
         UnlockEncoders,
         UnlockLifecycle,
         WaitInactive,
+        LockLifecycle,
+        HasWaiters,
+    ];
+    for i in 1..=waits {
+        want.push(WaitTeardown);
+        if fail == Some(i) {
+            want.push(LogWaitFailed);
+            break;
+        }
+        want.push(HasWaiters);
+    }
+    want.extend([
+        UnlockLifecycle,
         StopPoolThread,
         EnterGraphics,
         LockEncoders,
@@ -349,7 +433,7 @@ fn last_stop_steps(wake: bool) -> Vec<Step> {
         LockLifecycle,
         SetTearingDown(false),
         WakeStarts,
-    ];
+    ]);
     if !wake {
         want.push(LogWakeFailed);
     }
@@ -380,6 +464,32 @@ fn a_failed_wake_is_logged_and_the_teardown_still_ends() {
     assert!(!host.tearing_down);
 }
 
+/// #7093: the last stop frees the pool only after every stop that still
+/// waits on it is done.
+#[test]
+fn the_last_stop_waits_for_the_other_stops_before_the_teardown() {
+    let mut host = Host::new();
+    host.held = true;
+    host.active = 3;
+    host.waiters = 2;
+    stop(&mut host);
+    assert_eq!(host.steps, last_stop_steps_waiting(2, None, true));
+    assert_eq!((host.active, host.waiters), (2, 0));
+}
+
+/// A failed wait for the other stops is logged; the teardown goes on.
+#[test]
+fn a_failed_wait_for_the_other_stops_is_logged() {
+    let mut host = Host::new();
+    host.held = true;
+    host.active = 3;
+    host.waiters = 3;
+    host.fail_at = 2;
+    stop(&mut host);
+    assert_eq!(host.steps, last_stop_steps_waiting(3, Some(2), true));
+    assert!(!host.tearing_down);
+}
+
 #[test]
 fn a_stop_during_a_teardown_returns_at_once() {
     let mut host = Host::new();
@@ -400,6 +510,207 @@ fn a_stop_of_an_encoder_not_held_still_counts_down() {
     host.others = 1;
     host.active = 1;
     stop(&mut host);
-    assert_eq!(host.steps[4..8], [Erase, Count, Unpin, LowerTextures]);
+    assert_eq!(host.steps[4..8], [Erase, Count, AddWaiter, LowerTextures]);
+    assert_eq!(host.steps.last(), Some(&Unpin));
     assert_eq!((host.count(), host.active), (1, 0));
+}
+
+/// Two stops of one mix on real threads, over one shared mix: the
+/// lifecycle mutex, the teardown condition and the pool as a flag.
+#[derive(Default)]
+struct World {
+    lifecycle: bool,
+    encoders: usize,
+    tearing_down: bool,
+    waiters: i64,
+    active: i64,
+    pool: bool,
+    broadcasts: u64,
+    /// The non-last stop reached its inactive wait.
+    paused: bool,
+    /// The last stop waits for the other stops.
+    last_waiting: bool,
+    last_done: bool,
+    /// The non-last stop's wait found the pool already freed.
+    waited_on_freed_pool: bool,
+}
+
+struct Shared {
+    world: Mutex<World>,
+    cv: Condvar,
+}
+
+/// Long enough for a stop to reach its next step on a loaded runner; the
+/// test never waits it out when the code is right.
+const STEP: Duration = Duration::from_secs(10);
+
+struct Stopper {
+    shared: Arc<Shared>,
+    /// Hold the inactive wait until the other stop finished or waits.
+    pause: bool,
+}
+
+impl Stopper {
+    fn world(&self) -> std::sync::MutexGuard<'_, World> {
+        self.shared.world.lock().unwrap()
+    }
+}
+
+impl GpuEncode for Stopper {
+    type Mix = bool;
+    fn mix(&mut self) -> bool {
+        true
+    }
+    fn found(&self, mix: bool) -> bool {
+        mix
+    }
+    fn pin(&mut self, _: bool) {
+        self.world().active += 1;
+    }
+    fn unpin(&mut self, _: bool) {
+        self.world().active -= 1;
+    }
+    fn lock_lifecycle(&mut self, _: bool) {
+        let w = self.world();
+        let mut w = self.shared.cv.wait_while(w, |w| w.lifecycle).unwrap();
+        w.lifecycle = true;
+    }
+    fn unlock_lifecycle(&mut self, _: bool) {
+        self.world().lifecycle = false;
+        self.shared.cv.notify_all();
+    }
+    fn tearing_down(&mut self, _: bool) -> bool {
+        self.world().tearing_down
+    }
+    fn set_tearing_down(&mut self, _: bool, tearing_down: bool) {
+        self.world().tearing_down = tearing_down;
+    }
+    fn wait_teardown(&mut self, _: bool) -> bool {
+        let mut w = self.world();
+        let seen = w.broadcasts;
+        w.lifecycle = false;
+        w.last_waiting = true;
+        self.shared.cv.notify_all();
+        let (w, timeout) = self
+            .shared
+            .cv
+            .wait_timeout_while(w, STEP, |w| w.broadcasts == seen)
+            .unwrap();
+        let mut w = self.shared.cv.wait_while(w, |w| w.lifecycle).unwrap();
+        w.lifecycle = true;
+        w.last_waiting = false;
+        !timeout.timed_out()
+    }
+    fn wake_starts(&mut self, _: bool) -> bool {
+        self.world().broadcasts += 1;
+        self.shared.cv.notify_all();
+        true
+    }
+    fn log_wait_failed(&mut self) {}
+    fn log_wake_failed(&mut self) {}
+    fn enter_graphics(&mut self) {}
+    fn leave_graphics(&mut self) {}
+    fn lock_encoders(&mut self, _: bool) {}
+    fn unlock_encoders(&mut self, _: bool) {}
+    fn encoder_count(&mut self, _: bool) -> usize {
+        self.world().encoders
+    }
+    fn push_encoder(&mut self, _: bool) {
+        self.world().encoders += 1;
+    }
+    fn erase_encoder(&mut self, _: bool) {
+        self.world().encoders -= 1;
+    }
+    fn init_pool(&mut self, _: bool) -> bool {
+        self.world().pool = true;
+        true
+    }
+    fn free_pool(&mut self, _: bool) {
+        self.world().pool = false;
+    }
+    fn stop_pool_thread(&mut self, _: bool) {}
+    fn raise_textures(&mut self, _: bool) {}
+    fn lower_textures(&mut self, _: bool) {}
+    fn wait_inactive(&mut self, _: bool) {
+        let mut w = self.world();
+        if self.pause {
+            w.paused = true;
+            self.shared.cv.notify_all();
+            w = self
+                .shared
+                .cv
+                .wait_timeout_while(w, STEP, |w| !w.last_done && !w.last_waiting)
+                .unwrap()
+                .0;
+        }
+        if !w.pool {
+            w.waited_on_freed_pool = true;
+        }
+    }
+    fn add_waiter(&mut self, _: bool) {
+        self.world().waiters += 1;
+    }
+    fn remove_waiter(&mut self, _: bool) -> bool {
+        let mut w = self.world();
+        w.waiters -= 1;
+        w.waiters == 0
+    }
+    fn has_waiters(&mut self, _: bool) -> bool {
+        self.world().waiters != 0
+    }
+}
+
+/// #7093: stop B (not the last) is held between its unlock and its
+/// inactive wait while stop A (the last) runs. A must not free the pool
+/// before B's wait is over: B never waits on a freed pool, and the pool is
+/// gone after both. Two threads of its own, at most 2 × `STEP` long.
+#[test]
+fn the_last_stop_never_frees_the_pool_under_a_waiting_stop() {
+    let shared = Arc::new(Shared {
+        world: Mutex::new(World {
+            encoders: 2,
+            active: 2,
+            pool: true,
+            ..World::default()
+        }),
+        cv: Condvar::new(),
+    });
+    let b = {
+        let shared = Arc::clone(&shared);
+        std::thread::spawn(move || {
+            stop(&mut Stopper {
+                shared,
+                pause: true,
+            })
+        })
+    };
+    {
+        let w = shared.world.lock().unwrap();
+        let (w, timeout) = shared
+            .cv
+            .wait_timeout_while(w, STEP, |w| !w.paused)
+            .unwrap();
+        assert!(
+            !timeout.timed_out() && w.paused,
+            "stop B never reached its wait"
+        );
+    }
+    let a = {
+        let shared = Arc::clone(&shared);
+        std::thread::spawn(move || {
+            stop(&mut Stopper {
+                shared: Arc::clone(&shared),
+                pause: false,
+            });
+            shared.world.lock().unwrap().last_done = true;
+            shared.cv.notify_all();
+        })
+    };
+    a.join().unwrap();
+    b.join().unwrap();
+    let w = shared.world.lock().unwrap();
+    assert!(!w.waited_on_freed_pool, "stop B waited on a freed pool");
+    assert!(!w.pool);
+    assert_eq!((w.encoders, w.active, w.waiters), (0, 0, 0));
+    assert!(!w.tearing_down && !w.lifecycle);
 }

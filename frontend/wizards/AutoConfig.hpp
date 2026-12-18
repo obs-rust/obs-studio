@@ -14,27 +14,13 @@ class AutoConfig : public QWizard {
 	friend class AutoConfigStreamPage;
 	friend class AutoConfigTestPage;
 
-	using Type = AutoConfigPolicy::Type;
+	using Encoder = AutoConfigPolicy::Encoder;
 
 	enum class Service {
 		Twitch,
 		YouTube,
 		AmazonIVS,
 		Other,
-	};
-
-	enum class Encoder {
-		x264,
-		NVENC,
-		QSV,
-		AMD,
-		Apple,
-		Stream,
-	};
-
-	enum class Quality {
-		Stream,
-		High,
 	};
 
 	enum class FPSType : int {
@@ -55,10 +41,9 @@ class AutoConfig : public QWizard {
 	AutoConfigStreamPage *streamPage = nullptr;
 
 	Service service = Service::Other;
-	Quality recordingQuality = Quality::Stream;
-	Encoder recordingEncoder = Encoder::Stream;
+	AutoConfigPolicy::RecordingPlan recording;
 	Encoder streamingEncoder = Encoder::x264;
-	Type type = Type::Streaming;
+	AutoConfigPolicy::Usage usage;
 	FPSType fpsType = FPSType::PreferHighFPS;
 	int idealBitrate = 2500;
 	struct {
@@ -79,10 +64,7 @@ class AutoConfig : public QWizard {
 	std::string key;
 
 	bool hardwareEncodingAvailable = false;
-	bool nvencAvailable = false;
-	bool qsvAvailable = false;
-	bool vceAvailable = false;
-	bool appleAvailable = false;
+	AutoConfigPolicy::Hardware hardware;
 
 	int startingBitrate = 2500;
 	bool customServer = false;
@@ -106,7 +88,13 @@ class AutoConfig : public QWizard {
 	virtual void done(int result) override;
 
 	void SaveStreamSettings();
-	void SaveSettings();
+	void SaveSettings(AutoConfigPolicy::SavePlan plan);
+	AutoConfigPolicy::OutputMode CurrentOutputMode() const;
+	AutoConfigPolicy::SavePlan SavePlan(bool switchToSimple) const;
+	QString CurrentFps() const;
+	const char *RecordingQualityId() const;
+	bool SaveStreamKey() const;
+	bool AutomaticAggregateBitrate() const;
 
 public:
 	AutoConfig(QWidget *parent);

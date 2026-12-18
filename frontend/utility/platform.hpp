@@ -157,6 +157,8 @@ QIcon GetPlatformTrayIcon(TrayIconState state);
 /* False where a tray click only opens the menu. */
 bool PlatformTrayActivationTogglesWindow();
 void SetPlatformDockIconVisible(bool visible);
+/* Prepare a hidden window to map on the current virtual desktop. */
+void MoveWindowToCurrentDesktop(QWidget *window);
 
 /* The NVENC capability test program's file name, or nullptr where the host
  * has no NVENC (#873). */

@@ -16,4 +16,6 @@ public:
 	~AutoConfigStartPage();
 
 	virtual int nextId() const override;
+	bool isComplete() const override;
+	bool validatePage() override;
 };

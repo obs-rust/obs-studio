@@ -100,6 +100,8 @@ const char *get_simple_output_encoder(const char *encoder)
 #endif
 	} else if (strcmp(encoder, SIMPLE_ENCODER_AMD_AV1) == 0) {
 		return "av1_texture_amf";
+	} else if (strcmp(encoder, "vaapi") == 0) {
+		return EncoderAvailable("ffmpeg_vaapi_tex") ? "ffmpeg_vaapi_tex" : "obs_x264";
 	} else if (strcmp(encoder, SIMPLE_ENCODER_NVENC) == 0) {
 		return EncoderAvailable("obs_nvenc_h264_tex") ? "obs_nvenc_h264_tex" : "ffmpeg_nvenc";
 #ifdef ENABLE_HEVC
@@ -544,6 +546,19 @@ void SimpleOutput::UpdateRecordingSettings_amd_cqp(int cqp)
 	obs_encoder_update(videoRecording, settings);
 }
 
+void SimpleOutput::UpdateRecordingSettings_vaapi(int qp)
+{
+	if (strcmp(obs_encoder_get_id(videoRecording), "obs_x264") == 0) {
+		UpdateRecordingSettings_x264_crf(qp);
+		return;
+	}
+
+	OBSDataAutoRelease settings = obs_data_create();
+	obs_data_set_string(settings, "rate_control", "CQP");
+	obs_data_set_int(settings, "qp", qp);
+	obs_encoder_update(videoRecording, settings);
+}
+
 void SimpleOutput::UpdateRecordingSettings()
 {
 	bool ultra_hq = (videoQuality == "HQ");
@@ -568,6 +583,9 @@ void SimpleOutput::UpdateRecordingSettings()
 
 	} else if (videoEncoder == SIMPLE_ENCODER_AMD_AV1) {
 		UpdateRecordingSettings_amd_cqp(crf);
+
+	} else if (videoEncoder == "vaapi") {
+		UpdateRecordingSettings_vaapi(crf);
 
 	} else if (videoEncoder == SIMPLE_ENCODER_NVENC) {
 		UpdateRecordingSettings_nvenc(crf);

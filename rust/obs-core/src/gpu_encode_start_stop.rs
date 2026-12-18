@@ -14,12 +14,24 @@
 //! Stop: the mix is looked up (never checked, as the original never checks
 //! it); under the lifecycle mutex a running teardown means another stop owns
 //! it, so it returns; under `gpu_encoder_mutex` the encoder is erased, the
-//! last one marks the teardown and keeps its pin, any other unpins, and the
+//! last one marks the teardown, any other counts itself as a waiter, and the
 //! texture encoder count goes down; both mutexes are released before the
-//! wait for the pool to go inactive; the last one then stops the worker,
+//! wait for the pool to go inactive. Any other stop then, under the
+//! lifecycle mutex, stops waiting and, when no stop waits any more, wakes
+//! the teardown condition (a failed wake logs), and unpins last. The last
+//! one waits, under the lifecycle mutex, on the teardown condition until no
+//! stop waits (a failed wait logs and ends it), then stops the worker,
 //! frees the pool under graphics and `gpu_encoder_mutex`, clears the
 //! teardown and wakes waiting starts under the lifecycle mutex (a failed
 //! wake logs), and unpins last. Every step itself stays with the host.
+//!
+//! Intentional difference from the C (#7093): in the C, a stop that is not
+//! the last unpins under `gpu_encoder_mutex` and then waits on
+//! `gpu_encode_inactive` with no claim on the pool, so the last stop can
+//! free the pool, and destroy that event, first: a wait on a destroyed (or
+//! NULL) event. Here the last stop frees the pool only once every such
+//! stop's wait is over, and those stops keep their pin until then, so the
+//! mix they touch after the wait stays too.
 
 #![deny(
     clippy::arithmetic_side_effects,
@@ -89,6 +101,12 @@ pub trait GpuEncode {
     fn lower_textures(&mut self, mix: Self::Mix);
     /// `os_event_wait(video->gpu_encode_inactive)`.
     fn wait_inactive(&mut self, mix: Self::Mix);
+    /// `video->gpu_encoder_stop_waiters++` (#7093).
+    fn add_waiter(&mut self, mix: Self::Mix);
+    /// `--video->gpu_encoder_stop_waiters == 0` (#7093).
+    fn remove_waiter(&mut self, mix: Self::Mix) -> bool;
+    /// `video->gpu_encoder_stop_waiters != 0` (#7093).
+    fn has_waiters(&mut self, mix: Self::Mix) -> bool;
 }
 
 /// `start_gpu_encode()`: whether the encoder was added.
@@ -153,7 +171,9 @@ pub fn stop<H: GpuEncode>(host: &mut H) {
     if last {
         host.set_tearing_down(mix, true);
     } else {
-        host.unpin(mix);
+        // Keep the pool, and the pin on the mix, until this wait is over
+        // (#7093).
+        host.add_waiter(mix);
     }
     host.lower_textures(mix);
     host.unlock_encoders(mix);
@@ -163,7 +183,27 @@ pub fn stop<H: GpuEncode>(host: &mut H) {
 
     host.wait_inactive(mix);
 
-    if last {
+    if !last {
+        host.lock_lifecycle(mix);
+        if host.remove_waiter(mix) && !host.wake_starts(mix) {
+            host.log_wake_failed();
+        }
+        host.unlock_lifecycle(mix);
+        host.unpin(mix);
+        return;
+    }
+
+    {
+        // No stop may still be about to wait on the pool's event.
+        host.lock_lifecycle(mix);
+        while host.has_waiters(mix) {
+            if !host.wait_teardown(mix) {
+                host.log_wait_failed();
+                break;
+            }
+        }
+        host.unlock_lifecycle(mix);
+
         host.stop_pool_thread(mix);
 
         host.enter_graphics();

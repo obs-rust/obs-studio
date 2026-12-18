@@ -42,6 +42,8 @@ not get a line.
 
 ## Features
 
+- **Activate the running instance.** Starting OBS again shows the existing window; if it cannot respond, the fallback dialog includes its PID and display when available. `--multi` still launches another instance. *All*. Issue [#7135](https://github.com/obs-rust/obs-studio/issues/7135), PR [#7153](https://github.com/obs-rust/obs-studio/pull/7153).
+
 - **Hybrid Rust/C application build.** Completed Rust ports replace their C
   equivalents in the normal application; unported components remain available.
   Property parameter destructors observe the original parameter during replacement
@@ -115,6 +117,16 @@ not get a line.
   line 1. *All*, 2026-10-15. Issue
   [#809](https://github.com/obs-rust/obs-studio/issues/809), PR
   [#810](https://github.com/obs-rust/obs-studio/pull/810).
+- **Choose streaming, recording, or both in the Auto-Configuration Wizard.**
+  When you choose both, the wizard tries a separate hardware encoder for a
+  high-quality recording and explains if it has to share the stream encoder.
+  *All*, 2026-12-17. Issue [#7111](https://github.com/obs-rust/obs-studio/issues/7111),
+  PR [#7167](https://github.com/obs-rust/obs-studio/pull/7167).
+- **Auto-Configuration Wizard output settings.** The results show current and
+  proposed settings, and Advanced Output Mode stays selected unless you opt in
+  to Simple. *All*, 2026-12-17. Issue
+  [#7110](https://github.com/obs-rust/obs-studio/issues/7110), PR
+  [#7152](https://github.com/obs-rust/obs-studio/pull/7152).
 - **Auto-Configuration Wizard setup choices.** The first page explains when
   you need a stream key, which tests run and that your choice leaves buffering
   and latency unchanged. *All*, 2026-12-17. Issue
@@ -1222,6 +1234,14 @@ not get a line.
   *Linux*, 2026-10-24. Issue [#2296](https://github.com/obs-rust/obs-studio/issues/2296).
 
 ## Fixed upstream bugs
+
+- **Windows stay on connected screens.** Restored main and statistics windows
+  fit the available screen, including small fractional-scale desktops. Tray
+  Show refits the main window and its dialogs, and on X11 brings them to the
+  current virtual desktop. Visible main windows refit when screens are removed
+  or their available space changes. *All*, 2026-12-17.
+  Issues [#7132](https://github.com/obs-rust/obs-studio/issues/7132) and
+  [#7133](https://github.com/obs-rust/obs-studio/issues/7133).
 
 Bugs inherited from OBS Studio (and obs-websocket) that are fixed here, by
 area.
@@ -2343,6 +2363,11 @@ area.
   after the new start set it, so the failed start could look like a normal
   stop with no error shown. *All*, pending merge. Issue
   [#7086](https://github.com/obs-rust/obs-studio/issues/7086).
+- Stopping two outputs that share GPU encoding at the same moment (a
+  stream and a recording with hardware encoders, stopped together) no
+  longer can crash OBS: the last one to stop freed the GPU encoding pool
+  while the other one could still be about to wait on it. *All*, pending
+  merge. Issue [#7093](https://github.com/obs-rust/obs-studio/issues/7093).
 - An encoder error while an output is being stopped (a hardware encoder
   that fails just as you stop recording or streaming) no longer runs the
   output's stop twice at the same time. Before, both stops freed the same

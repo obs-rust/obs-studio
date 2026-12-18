@@ -889,6 +889,53 @@ bool PlatformTrayActivationTogglesWindow()
 
 void SetPlatformDockIconVisible(bool) {}
 
+/* dlsym returns an object pointer; POSIX guarantees it can hold a function
+ * address, and copying the bits avoids a reinterpret_cast. */
+template<typename Fn> static Fn ResolveSymbol(void *library, const char *name)
+{
+	void *symbol = dlsym(library, name);
+	Fn fn = nullptr;
+	static_assert(sizeof(fn) == sizeof(symbol), "function and object pointers differ in size");
+	std::memcpy(&fn, &symbol, sizeof(fn));
+	return fn;
+}
+
+void MoveWindowToCurrentDesktop(QWidget *window)
+{
+	if (QApplication::platformName() != "xcb") {
+		return;
+	}
+	const auto native = qGuiApp->nativeInterface<QNativeInterface::QX11Application>();
+	if (!native) {
+		return;
+	}
+
+	/* Qt already owns the XCB connection. Resolve libxcb here so the facade
+	 * does not add a link dependency on XCB for the other Qt backends. */
+	void *library = dlopen("libxcb.so.1", RTLD_LAZY | RTLD_LOCAL);
+	if (!library) {
+		return;
+	}
+	auto intern = ResolveSymbol<decltype(&xcb_intern_atom)>(library, "xcb_intern_atom");
+	auto reply = ResolveSymbol<decltype(&xcb_intern_atom_reply)>(library, "xcb_intern_atom_reply");
+	auto remove = ResolveSymbol<decltype(&xcb_delete_property)>(library, "xcb_delete_property");
+	auto flush = ResolveSymbol<decltype(&xcb_flush)>(library, "xcb_flush");
+	if (intern && reply && remove && flush) {
+		xcb_connection_t *connection = native->connection();
+		const char name[] = "_NET_WM_DESKTOP";
+		auto atom = reply(connection, intern(connection, false, sizeof(name) - 1, name), nullptr);
+		if (atom) {
+			/* With no desktop property, the WM assigns the current desktop
+			 * when this withdrawn window is mapped again. Do not switch the
+			 * user's desktop, and leave Wayland placement to its compositor. */
+			remove(connection, static_cast<xcb_window_t>(window->winId()), atom->atom);
+			flush(connection);
+			free(atom);
+		}
+	}
+	dlclose(library);
+}
+
 /* The Rust brand installs it as obs-studio-rust-nvenc-test (#2296). */
 #ifndef OBS_NVENC_TEST_NAME
 #define OBS_NVENC_TEST_NAME "obs-nvenc-test"

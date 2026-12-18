@@ -737,6 +737,42 @@ class TestDiffGnuOracleTest(unittest.TestCase):
                 self.assertEqual(self.run_test_diff(["rust/obs-c-oracle/build.rs"], platform), [])
 
 
+class CargoMetadataPorcelainTest(unittest.TestCase):
+    """Agent shells set SOLDR_PORCELAIN, which makes `soldr cargo metadata`
+    print soldr's one-line status instead of Cargo's JSON. Every caller that
+    parses that JSON runs soldr with porcelain off (#7171)."""
+
+    class Stop(Exception):
+        pass
+
+    def metadata_env(self, call):
+        seen = []
+
+        def fake_subprocess(cmd, **kw):
+            if cmd[:2] == ["git", "diff"]:
+                return subprocess.CompletedProcess(cmd, 0, stdout="rust/obs-util/src/lib.rs")
+            if cmd[:3] == ["soldr", "cargo", "metadata"]:
+                seen.append(kw.get("env"))
+                raise self.Stop
+            raise AssertionError(cmd)
+
+        with (
+            mock.patch.dict(os.environ, {"SOLDR_PORCELAIN": "1"}),
+            mock.patch.object(local_gate.subprocess, "run", side_effect=fake_subprocess),
+            self.assertRaises(self.Stop),
+        ):
+            call()
+        self.assertEqual(len(seen), 1)
+        self.assertIsNotNone(seen[0], "the metadata child inherits SOLDR_PORCELAIN=1")
+        return seen[0]
+
+    def test_the_test_binary_inventory_reads_cargo_json(self):
+        self.assertEqual(self.metadata_env(local_gate.check_test_binary_inventory)["SOLDR_PORCELAIN"], "0")
+
+    def test_the_pr_test_scope_reads_cargo_json(self):
+        self.assertEqual(self.metadata_env(lambda: local_gate.test_diff("base"))["SOLDR_PORCELAIN"], "0")
+
+
 class LaneGroupTest(unittest.TestCase):
     """The Docker Tier 2 lane shares no build directory with the host lanes, so
     it runs as its own heavy chain beside them instead of after them (#2769)."""
