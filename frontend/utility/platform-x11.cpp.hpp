@@ -345,6 +345,44 @@ void SetApplicationIcon()
 	QApplication::setWindowIcon(QIcon::fromTheme("obs", QIcon(":/res/images/obs.png")));
 }
 
+static WindowActivationToken x11ActivationToken;
+
+void StorePlatformActivationToken(const QString &token)
+{
+	if (!QApplication::platformName().contains("wayland")) {
+		return;
+	}
+	/* Qt 6.11's SNI adaptor exposes ProvideXdgActivationToken through this
+	 * environment variable. Reserve it across SetShowing's deferred show so
+	 * a child dialog cannot consume it first. Explicit hand-offs win. */
+	x11ActivationToken.Store(qgetenv("XDG_ACTIVATION_TOKEN"));
+	x11ActivationToken.Store(token.toUtf8());
+	qunsetenv("XDG_ACTIVATION_TOKEN");
+}
+
+bool ActivatePlatformWindow(QWidget *window, const QString &token)
+{
+	if (!QApplication::platformName().contains("wayland")) {
+		return false;
+	}
+	StorePlatformActivationToken(token);
+	const QByteArray pending = x11ActivationToken.Take();
+	if (!pending.isEmpty()) {
+		qputenv("XDG_ACTIVATION_TOKEN", pending);
+	}
+	blog(LOG_INFO, "%s", WindowActivationToken::LogLine(!pending.isEmpty()));
+	window->show();
+	/* Qt's automatic activation on show may already have consumed the token.
+	 * For a mapped window (single-instance hand-off), request it explicitly.
+	 * Avoid a second tokenless request after successful token consumption. */
+	if (pending.isEmpty() || !qgetenv("XDG_ACTIVATION_TOKEN").isEmpty()) {
+		window->windowHandle()->requestActivate();
+	}
+	/* Do not replay a token if the compositor lacks xdg-activation support. */
+	qunsetenv("XDG_ACTIVATION_TOKEN");
+	return true;
+}
+
 void InitPlatformDisplay()
 {
 	if (QApplication::platformName() == "xcb") {

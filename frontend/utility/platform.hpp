@@ -23,6 +23,7 @@
 #include <QtCore/Qt>
 #include <QMessageBox>
 #include <QPalette>
+#include "frontend/utility/window-activation.hpp"
 
 #include <ctime>
 #include <string>
@@ -159,6 +160,12 @@ bool PlatformTrayActivationTogglesWindow();
 void SetPlatformDockIconVisible(bool visible);
 /* Prepare a hidden window to map on the current virtual desktop. */
 void MoveWindowToCurrentDesktop(QWidget *window);
+/* GUI thread only. Reserve the latest SNI/launch token before showing child
+ * dialogs; an explicit token comes from a single-instance hand-off. */
+void StorePlatformActivationToken(const QString &token = {});
+/* Show and activate with a reserved or explicit token. Returns false when the
+ * platform needs the caller's ordinary show/raise/activate sequence. */
+bool ActivatePlatformWindow(QWidget *window, const QString &token = {});
 
 /* The NVENC capability test program's file name, or nullptr where the host
  * has no NVENC (#873). */

@@ -703,6 +703,9 @@ static bool platform_plugin_found(const char *name)
 
 #include "frontend/tests/window-placement.hpp"
 #include "frontend/tests/window-activation.hpp"
+#ifdef OBS_TEST_WAYLAND_ACTIVATION
+#include "frontend/tests/hosts/linux/window-activation.hpp"
+#endif
 
 int main(int argc, char **argv)
 {
@@ -712,10 +715,13 @@ int main(int argc, char **argv)
 	if (!platform_plugin_found("minimal")) {
 		return 1;
 	}
-#else
+#elif !defined(OBS_TEST_WAYLAND_ACTIVATION)
 	qputenv("QT_QPA_PLATFORM", "offscreen");
 #endif
 	QApplication app(argc, argv);
+#ifdef OBS_TEST_WAYLAND_ACTIVATION
+	return wayland_activation_tests::run();
+#endif
 
 	/* One group per topic (obs-rust/obs-studio#5478): cmocka prints each
 	 * group's name with its results. */
