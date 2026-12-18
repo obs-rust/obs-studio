@@ -375,7 +375,7 @@ bool ActivatePlatformWindow(QWidget *window, const QString &token)
 	/* Qt's automatic activation on show may already have consumed the token.
 	 * For a mapped window (single-instance hand-off), request it explicitly.
 	 * Avoid a second tokenless request after successful token consumption. */
-	if (pending.isEmpty() || !qgetenv("XDG_ACTIVATION_TOKEN").isEmpty()) {
+	if (pending.isEmpty() || !qEnvironmentVariableIsEmpty("XDG_ACTIVATION_TOKEN")) {
 		window->windowHandle()->requestActivate();
 	}
 	/* Do not replay a token if the compositor lacks xdg-activation support. */
