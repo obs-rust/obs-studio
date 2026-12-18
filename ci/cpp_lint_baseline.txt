@@ -101,7 +101,6 @@ frontend/components/VolumeControl.cpp.hpp: readability-function-cognitive-comple
 frontend/components/VolumeControl.hpp: modernize-use-override: annotate this function with 'override' or (rarely) 'final'	1
 frontend/components/VolumeMeter.cpp.hpp: performance-move-const-arg: std::move of the variable 'c' of the trivially-copyable type 'QColor' has no effect; remove std::move()	15
 frontend/components/VolumeMeter.cpp.hpp: readability-function-cognitive-complexity: function 'paintEvent' has cognitive complexity of N (threshold N)	1
-frontend/components/VolumeMeter.cpp.hpp: readability-function-cognitive-complexity: function 'updateBackgroundCache' has cognitive complexity of N (threshold N)	1
 frontend/components/VolumeName.cpp.hpp: performance-unnecessary-value-param: the parameter 'name' of type 'QString' is copied for each invocation but only used as a const reference; consider making it a const reference	1
 frontend/components/VolumeName.hpp: bugprone-derived-method-shadowing-base-method: 'VolumeName::setText' shadows method with the same name in class 'QAbstractButton'	1
 frontend/components/VolumeName.hpp: clazy-overloaded-signal: signal destroyed is overloaded (with qobject.h)	1
@@ -449,8 +448,15 @@ frontend/utility/platform-signal-posix.cpp.hpp: clazy-non-pod-global-static: non
 frontend/utility/platform-signal-posix.cpp.hpp: clazy-non-pod-global-static: non-POD static (QPointer (anonymous namespace)::sigIntNotifier)	1
 frontend/utility/platform-signal-posix.cpp.hpp: clazy-non-pod-global-static: non-POD static (QPointer (anonymous namespace)::sigQuitNotifier)	1
 frontend/utility/platform-signal-posix.cpp.hpp: clazy-non-pod-global-static: non-POD static (QPointer (anonymous namespace)::sigTermNotifier)	1
+frontend/utility/platform-x11.cpp.hpp: bugprone-bitwise-pointer-cast: do not use 'memcpy' to cast between pointers	1
 frontend/utility/platform-x11.cpp.hpp: bugprone-branch-clone: switch has N consecutive identical branches	1
 frontend/utility/platform-x11.cpp.hpp: bugprone-macro-parentheses: macro argument should be enclosed in parentheses	2
+frontend/utility/platform-x11.cpp.hpp: bugprone-multi-level-implicit-pointer-conversion: multilevel pointer conversion from 'int (**)(xcb_connection_t *)' to 'void *', please use explicit cast	1
+frontend/utility/platform-x11.cpp.hpp: bugprone-multi-level-implicit-pointer-conversion: multilevel pointer conversion from 'void **' to 'const void *', please use explicit cast	1
+frontend/utility/platform-x11.cpp.hpp: bugprone-multi-level-implicit-pointer-conversion: multilevel pointer conversion from 'xcb_intern_atom_cookie_t (**)(xcb_connection_t *, unsigned char, unsigned short, const char *)' to 'void *', please use explicit cast	1
+frontend/utility/platform-x11.cpp.hpp: bugprone-multi-level-implicit-pointer-conversion: multilevel pointer conversion from 'xcb_intern_atom_reply_t *(**)(xcb_connection_t *, xcb_intern_atom_cookie_t, xcb_generic_error_t **)' to 'void *', please use explicit cast	1
+frontend/utility/platform-x11.cpp.hpp: bugprone-multi-level-implicit-pointer-conversion: multilevel pointer conversion from 'xcb_void_cookie_t (**)(xcb_connection_t *, unsigned int, unsigned int)' to 'void *', please use explicit cast	1
+frontend/utility/platform-x11.cpp.hpp: clazy-non-pod-global-static: non-POD static (WindowActivationToken x11ActivationToken)	1
 frontend/utility/platform-x11.cpp.hpp: cppcoreguidelines-pro-type-reinterpret-cast: do not use reinterpret_cast	1
 frontend/utility/platform-x11.cpp.hpp: modernize-use-nullptr: use nullptr	5
 frontend/utility/platform-x11.cpp.hpp: readability-function-cognitive-complexity: function 'TranslatePlatformImportedSource' has cognitive complexity of N (threshold N)	1
