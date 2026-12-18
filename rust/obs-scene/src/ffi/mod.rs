@@ -54,6 +54,7 @@ pub mod scene_video_tick;
 pub mod sceneitem_save_add;
 pub mod source_getters;
 pub mod source_type_queries;
+pub mod update_transforms;
 
 pub mod scene_bounds_place;
 

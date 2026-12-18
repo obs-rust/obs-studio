@@ -197,6 +197,11 @@ bool IsAlwaysOnTop(QWidget *window)
 }
 
 void MoveWindowToCurrentDesktop(QWidget *) {}
+void StorePlatformActivationToken(const QString &) {}
+bool ActivatePlatformWindow(QWidget *, const QString &)
+{
+	return false;
+}
 
 void SetAlwaysOnTop(QWidget *window, bool enable)
 {

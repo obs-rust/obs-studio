@@ -30,6 +30,9 @@ fn canonical_top_level_windows_is_registered() {
             "frontend/utility/dock-window.hpp",
             "frontend/utility/window-placement.hpp",
             "frontend/tests/window-placement.hpp",
+            "frontend/utility/window-activation.hpp",
+            "frontend/tests/window-activation.hpp",
+            "frontend/tests/hosts/linux/window-activation.hpp",
         ]
     );
     let test = &graph.tests["test_top_level_windows"];

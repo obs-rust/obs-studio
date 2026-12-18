@@ -43,6 +43,28 @@ inline void showOutputMode(Ui_AutoConfigTestPage &ui, QFormLayout &form, AutoCon
 	update(false);
 }
 
+template<typename Read>
+void showLatencyChanges(Ui_AutoConfigTestPage &ui, QFormLayout &form, AutoConfigPolicy::SavePlan plan, bool lowLatency,
+			bool needsOptIn, Read read)
+{
+	using namespace AutoConfigPolicy;
+	applyLatency(plan, lowLatency,
+		     [&](LatencyScope scope, const char *section, const char *key, const char *label, bool value) {
+			     if (read(scope, section, key) == value) {
+				     return;
+			     }
+
+			     const auto off = translate("Basic.AutoConfig.TestPage.Result.Off");
+			     const auto on = translate("Basic.AutoConfig.TestPage.Result.On");
+			     auto *row = addChange(form, label, value ? off : on, value ? on : off);
+			     if (needsOptIn) {
+				     form.setRowVisible(row, ui.switchOutputMode->isChecked());
+				     QObject::connect(ui.switchOutputMode, &QCheckBox::toggled, &form,
+						      [&form, row](bool checked) { form.setRowVisible(row, checked); });
+			     }
+		     });
+}
+
 inline void showRecordingProbeResult(QFormLayout &form, AutoConfigPolicy::RecordingPlan recording)
 {
 	if (recording.probeFailed) {

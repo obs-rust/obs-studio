@@ -234,6 +234,7 @@ void AutoConfig::done(int result)
 		if (plan.stream) {
 			SaveStreamSettings();
 		}
+		SaveLatencySettings(plan);
 		SaveSettings(plan);
 
 #ifdef YOUTUBE_ENABLED
@@ -370,6 +371,23 @@ void AutoConfig::SaveStreamSettings()
 		config_set_int(main->Config(), "Stream1", "MultitrackVideoMaximumAggregateBitrate",
 			       *multitrackVideo.bitrate);
 	}
+}
+
+void AutoConfig::SaveLatencySettings(AutoConfigPolicy::SavePlan plan)
+{
+	using namespace AutoConfigPolicy;
+	auto *user = App()->GetUserConfig();
+	auto *profile = OBSBasic::Get()->Config();
+
+	applyLatency(plan, lowLatency,
+		     [user, profile](LatencyScope scope, const char *section, const char *key, const char *,
+				     bool value) {
+			     auto *config = scope == LatencyScope::User ? user : profile;
+			     config_set_bool(config, section, key, value);
+			     if (scope == LatencyScope::User) {
+				     (void)config_save_safe(user, "tmp", nullptr);
+			     }
+		     });
 }
 
 void AutoConfig::SaveSettings(AutoConfigPolicy::SavePlan plan)

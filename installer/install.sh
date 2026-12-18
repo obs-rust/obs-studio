@@ -350,6 +350,17 @@ EOF
                 *":$bin_dir:"*) ;;
                 *) say "Note: add $bin_dir to your PATH to run 'obs-studio-rust-gui' directly." ;;
             esac
+            # The AppImage can lack the browser source (#1865). Ask the file itself,
+            # since this script installs any version: its runtime exits 0 and
+            # writes nothing when the path is not inside.
+            browser="usr/lib/obs-studio-rust/obs-modules/core/obs-browser.so"
+            if (cd "$tmp_dir" && "$data_dir/OBS-Studio-Rust.AppImage" --appimage-extract "$browser" >/dev/null 2>&1) &&
+                [ ! -e "$tmp_dir/squashfs-root/$browser" ]; then
+                beta_flag=""
+                [ "$channel" = "beta" ] && beta_flag="--beta "
+                say "Note: this AppImage has no browser source. The Flatpak and the .deb (Ubuntu 26.04) include it:"
+                say "  curl -fsSL https://obs-rust.com/install.sh | sh -s -- ${beta_flag}--format flatpak"
+            fi
             if [ -f /etc/NIXOS ]; then
                 say "NixOS note: run via 'appimage-run $data_dir/OBS-Studio-Rust.AppImage' or enable programs.nix-ld with pkgs.wayland."
             fi

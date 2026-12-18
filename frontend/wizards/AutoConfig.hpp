@@ -69,6 +69,7 @@ class AutoConfig : public QWizard {
 	int startingBitrate = 2500;
 	bool customServer = false;
 	bool bandwidthTest = false;
+	bool lowLatency = false;
 	bool testMultitrackVideo = false;
 	bool testRegions = true;
 	bool twitchAuto = false;
@@ -88,6 +89,7 @@ class AutoConfig : public QWizard {
 	virtual void done(int result) override;
 
 	void SaveStreamSettings();
+	void SaveLatencySettings(AutoConfigPolicy::SavePlan plan);
 	void SaveSettings(AutoConfigPolicy::SavePlan plan);
 	AutoConfigPolicy::OutputMode CurrentOutputMode() const;
 	AutoConfigPolicy::SavePlan SavePlan(bool switchToSimple) const;

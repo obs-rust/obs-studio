@@ -117,6 +117,10 @@ not get a line.
   line 1. *All*, 2026-10-15. Issue
   [#809](https://github.com/obs-rust/obs-studio/issues/809), PR
   [#810](https://github.com/obs-rust/obs-studio/pull/810).
+- **Choose lower latency for interactive streams in the Auto-Configuration Wizard.**
+  See the proposed changes before saving, or open the results page’s
+  [latency guide](latency-and-buffering.md). *All*, 2026-12-18. Issue
+  [#7112](https://github.com/obs-rust/obs-studio/issues/7112), PR [#7177](https://github.com/obs-rust/obs-studio/pull/7177).
 - **Choose streaming, recording, or both in the Auto-Configuration Wizard.**
   When you choose both, the wizard tries a separate hardware encoder for a
   high-quality recording and explains if it has to share the stream encoder.
@@ -628,6 +632,8 @@ not get a line.
 
 ### Scenes and UI
 
+- **Wayland tray activation diagnostics.** Tray Show reserves the desktop's activation token for the main window while restoring child dialogs, and logs whether a token was supplied without revealing it. *Linux*, pending merge. Issue [#7134](https://github.com/obs-rust/obs-studio/issues/7134).
+
 - **Native Portrait (9:16 mobile) + Landscape (16:9 desktop) companion canvas and simultaneous recording.** View → Docks → Portrait / Landscape Canvas provides a built-in companion `obs_canvas_t` that automatically pairs a vertical 9:16 mobile canvas with a horizontal 16:9 desktop canvas (or vice versa), mirrors the active Program scene with Fill (center-crop) or Fit (letterbox) scaling without double-mixing audio, exposes the companion canvas to Enhanced Broadcasting / Multitrack Video, and can simultaneously record `<name>_portrait.<ext>` (or `<name>_landscape.<ext>`) in lockstep with main recording (including pause/unpause and auto-remux). *All*, pending merge. Issue [#6368](https://github.com/obs-rust/obs-studio/issues/6368).
 
 - **accept C hexadecimal prefixes in config integers.** Configuration integer values accept the optional hexadecimal prefix after the sign, matching C. *All*, 2026-10-20. Issue [#1531](https://github.com/obs-rust/obs-studio/issues/1531), PR [#1532](https://github.com/obs-rust/obs-studio/pull/1532).
@@ -994,6 +1000,11 @@ not get a line.
   Windows release ZIP, and the MSI installer once it ships, is signed with the
   project's Azure Artifact Signing certificate; stable releases fail rather
   than publish an unsigned binary. *Windows*, pending merge.
+- **The Linux installer names the missing browser source.** The AppImage has
+  no browser source yet. `install.sh` now says so when the AppImage it
+  installed lacks it, with the command for the Flatpak, which has it. *Linux*,
+  pending merge. Issue
+  [#1865](https://github.com/obs-rust/obs-studio/issues/1865).
 - **Windows BETA MSI installer.** Each Windows release also ships an
   `OBS-Studio-Rust BETA` MSI for x64 and arm64 with an install folder choice, a
   Start menu entry and a clean uninstall; the zip stays the portable option.

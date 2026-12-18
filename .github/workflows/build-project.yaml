@@ -220,6 +220,8 @@ jobs:
 
       # Read names as data, never execute PR code for an allocation decision.
       # Unknown diffs conservatively request Swift; the gate rejects bad scope.
+      # Diff from the merge base (three dots), like admission and the gate:
+      # a base tip that moved past a .swift change must not select Swift (#7170).
       - name: Select Swift from Immutable Event Diff
         id: swift
         env:
@@ -228,12 +230,12 @@ jobs:
         run: |
           swift=true data=true
           if [[ "$BASE" =~ ^[0-9a-f]{40}$ && "$HEAD" =~ ^[0-9a-f]{40}$ ]]; then
-            if git diff --no-ext-diff --name-only "$BASE" "$HEAD" -- '*.swift' > "$RUNNER_TEMP/swift-paths"; then
+            if git diff --no-ext-diff --name-only "$BASE...$HEAD" -- '*.swift' > "$RUNNER_TEMP/swift-paths"; then
               [[ -s "$RUNNER_TEMP/swift-paths" ]] || swift=false
             fi
           fi
           if [[ "$BASE" =~ ^[0-9a-f]{40}$ && "$HEAD" =~ ^[0-9a-f]{40}$ ]]; then
-            if git diff --no-ext-diff --name-only "$BASE" "$HEAD" -- 'plugins/win-capture/data/*.json' 'plugins/rtmp-services/data/*.json' > "$RUNNER_TEMP/data-paths"; then
+            if git diff --no-ext-diff --name-only "$BASE...$HEAD" -- 'plugins/win-capture/data/*.json' 'plugins/rtmp-services/data/*.json' > "$RUNNER_TEMP/data-paths"; then
               [[ -s "$RUNNER_TEMP/data-paths" ]] || data=false
             fi
           fi

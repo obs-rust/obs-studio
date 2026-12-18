@@ -2742,6 +2742,13 @@
                        <item row="6" column="1">
                         <widget class="QComboBox" name="simpleOutStrAEncoder"/>
                        </item>
+                       <item row="7" column="1">
+                        <widget class="QCheckBox" name="simpleStreamLowLatency">
+                         <property name="text">
+                          <string>Basic.Settings.Output.Simple.StreamLowLatency</string>
+                         </property>
+                        </widget>
+                       </item>
                       </layout>
                      </widget>
                     </item>
@@ -8988,6 +8995,7 @@
   <tabstop>simpleOutPreset</tabstop>
   <tabstop>simpleOutAdvanced</tabstop>
   <tabstop>simpleOutCustom</tabstop>
+  <tabstop>simpleStreamLowLatency</tabstop>
   <tabstop>simpleOutRecTrack1</tabstop>
   <tabstop>simpleOutRecTrack2</tabstop>
   <tabstop>simpleOutRecTrack3</tabstop>

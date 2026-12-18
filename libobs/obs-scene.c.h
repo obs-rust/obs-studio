@@ -36,6 +36,11 @@ static void obs_sceneitem_hotkey_renamed(void *param, calldata_t *data);
 
 typedef DARRAY(struct obs_scene_item *) obs_scene_item_ptr_array_t;
 
+/* Defined in obs-scenes-update-transforms.c.h, later in this unity group
+ * (#7178). */
+static void update_transforms_and_prune_sources(obs_scene_t *scene, obs_scene_item_ptr_array_t *remove_items,
+						obs_sceneitem_t *group_sceneitem, bool scene_size_changed);
+
 /* NOTE: For proper mutex lock order (preventing mutual cross-locks), never
  * lock the graphics mutex inside either of the scene mutexes.
  *
@@ -639,44 +644,6 @@ static inline void render_item(struct obs_scene_item *item)
 
 cleanup:
 	GS_DEBUG_MARKER_END();
-}
-
-/* assumes video lock */
-static void update_transforms_and_prune_sources(obs_scene_t *scene, obs_scene_item_ptr_array_t *remove_items,
-						obs_sceneitem_t *group_sceneitem, bool scene_size_changed)
-{
-	struct obs_scene_item *item = scene->first_item;
-	bool rebuild_group = group_sceneitem && os_atomic_load_bool(&group_sceneitem->update_group_resize);
-
-	while (item) {
-		if (obs_source_removed(item->source)) {
-			struct obs_scene_item *del_item = item;
-			item = item->next;
-
-			obs_sceneitem_remove_internal(del_item);
-			da_push_back(*remove_items, &del_item);
-			rebuild_group = true;
-			continue;
-		}
-
-		if (item->is_group) {
-			obs_scene_t *group_scene = item->source->context.data;
-
-			video_lock(group_scene);
-			update_transforms_and_prune_sources(group_scene, remove_items, item, scene_size_changed);
-			video_unlock(group_scene);
-		}
-
-		if (item_needs_transform_update(item, scene_size_changed)) {
-			update_item_transform(item, true);
-			rebuild_group = true;
-		}
-
-		item = item->next;
-	}
-
-	if (rebuild_group && group_sceneitem)
-		resize_group(group_sceneitem, scene_size_changed);
 }
 
 static void scene_video_render(void *data, gs_effect_t *effect)

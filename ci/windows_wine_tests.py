@@ -6,9 +6,9 @@
 
     uv run --no-project ci/windows_wine_tests.py
 
-`cargo test --target x86_64-pc-windows-msvc` builds with soldr's clang-cl
-toolchain (the same graph as ci/windows_link_check.py) and hands each test
-binary to ci/wine-runner.sh, which runs it headless. Tests that fail only
+The Windows MSVC test build (TARGET below) uses soldr's clang-cl toolchain
+(the same graph as ci/windows_link_check.py) and hands each test binary to
+ci/wine-runner.sh, which runs it headless. Tests that fail only
 because Wine lacks an API are listed in WINE_SKIPS; the native
 windows-2025-vs2026 lane still runs them on schedule, dispatch and master.
 """

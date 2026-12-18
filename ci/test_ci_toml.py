@@ -16,6 +16,8 @@ from __future__ import annotations
 
 import importlib.util
 import re
+import shutil
+import tempfile
 import tomllib
 import unittest
 from pathlib import Path
@@ -474,8 +476,10 @@ class CiTomlTest(unittest.TestCase):
         pins = []
         for path in WORKFLOWS.glob("*.y*ml"):
             pins.extend(re.findall(r"zackees/setup-soldr@([0-9a-f]{40})", path.read_text()))
-        # Every job, including the forge-checkpoint and app fleet jobs, uses one pin.
-        self.assertEqual(pins.count(SETUP_SOLDR_PIN), 19)
+        # Every job, including the forge-checkpoint and app fleet jobs, uses one
+        # pin. How many jobs use it is not part of the contract: a count breaks
+        # every PR based before one that adds a job (#7173).
+        self.assertTrue(pins, "no zackees/setup-soldr pin found in the workflows")
         self.assertEqual(set(pins), {SETUP_SOLDR_PIN},
                          "update SETUP_SOLDR_PIN, SETUP_SOLDR_COOK_PREFIX and the deps family with the pin")
         deps = load()["cache"]["family"]["deps"]
@@ -542,6 +546,33 @@ def job_if(path: Path, job_id: str) -> str:
         if one_line:
             return one_line.group(1).strip()
     return ""
+
+
+class SetupSoldrPinCountTest(unittest.TestCase):
+    """The pin check guards the version, not how many jobs use setup-soldr:
+    two PRs that each add a job must both pass once the first merges (#7173)."""
+
+    CHECK = "test_deps_family_matches_the_pinned_setup_soldr_cook_prefix"
+
+    def run_check(self, extra_pin: str) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            for path in WORKFLOWS.glob("*.y*ml"):
+                shutil.copy(path, tmp)
+            Path(tmp, "new-job.yaml").write_text(
+                f"jobs:\n  new:\n    steps:\n      - uses: zackees/setup-soldr@{extra_pin}\n")
+            original = globals()["WORKFLOWS"]
+            globals()["WORKFLOWS"] = Path(tmp)
+            try:
+                getattr(CiTomlTest(self.CHECK), self.CHECK)()
+            finally:
+                globals()["WORKFLOWS"] = original
+
+    def test_a_new_job_at_the_pinned_version_passes(self):
+        self.run_check(SETUP_SOLDR_PIN)
+
+    def test_a_job_at_another_pin_still_fails(self):
+        with self.assertRaises(AssertionError):
+            self.run_check("0" * 40)
 
 
 class RustComplexityRatchetTest(unittest.TestCase):

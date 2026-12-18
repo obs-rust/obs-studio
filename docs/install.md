@@ -27,7 +27,7 @@ curl -fsSL https://obs-rust.com/install.sh | sh -s -- --dry-run
 
 Useful flags:
 - `--version <ver>` — pin a release (e.g. `--version 1.0.0`)
-- `--format <appimage|flatpak|deb>` — Linux package format (default: `appimage`)
+- `--format <appimage|flatpak|deb>` — Linux package format (default: `appimage`). The AppImage has no browser source yet ([#1865](https://github.com/obs-rust/obs-studio/issues/1865)); the Flatpak and the `.deb` include it
 - `--dir <path>` or `OBS_RUST_INSTALL_DIR` — override Linux symlink dir (default `~/.local/bin`) or macOS Applications dir (default `/Applications`, falling back to `~/Applications`)
 - `--no-desktop` — Linux AppImage: skip `.desktop` launcher & icon installation
 

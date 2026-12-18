@@ -164,6 +164,47 @@ class InstallShBehaviorTest(unittest.TestCase):
                 srv.shutdown()
                 srv.server_close()
 
+    def test_linux_appimage_without_the_browser_source_says_so(self) -> None:
+        """The AppImage can lack the browser source; the installer asks the file itself (#1865)."""
+        module = "usr/lib/obs-studio-rust/obs-modules/core/obs-browser.so"
+        extract = f'[ "$1 $2" = "--appimage-extract {module}" ] || exit 0\n'
+        # What the AppImage runtime does: exit 0 either way, and write the file only when it has it.
+        cases = {
+            "without": ("#!/bin/sh\n" + extract + "exit 0\n", True),
+            "with": ("#!/bin/sh\n" + extract + f"mkdir -p squashfs-root/{module.rsplit('/', 1)[0]}\n"
+                     f": >squashfs-root/{module}\n", False),
+            # An AppImage that cannot be read says nothing about its contents.
+            "unreadable": ("#!/bin/sh\nexit 1\n", False),
+        }
+        for name, (script, expect_note) in cases.items():
+            for extra in ([], ["--no-desktop"]):
+                with self.subTest(name=name, extra=extra), tempfile.TemporaryDirectory() as td:
+                    root = Path(td)
+                    serve = root / "serve" / "obs-studio-rust-v1.0.0"
+                    serve.mkdir(parents=True)
+                    asset_name = "OBS-Studio-Rust-1.0.0-linux-x86_64.AppImage"
+                    (serve / asset_name).write_text(script, encoding="utf-8")
+                    digest = hashlib.sha256(script.encode()).hexdigest()
+                    (serve / "SHA256SUMS").write_text(f"{digest}  {asset_name}\n", encoding="utf-8")
+                    srv, base_url = _start_fixture_server(root / "serve")
+                    try:
+                        res = self._run_sh(["--version", "1.0.0", *extra], env={
+                            "HOME": str(root / "home"),
+                            "XDG_DATA_HOME": str(root / "home" / ".local" / "share"),
+                            "OBS_RUST_TEST_UNAME_S": "Linux",
+                            "OBS_RUST_TEST_UNAME_M": "x86_64",
+                            "OBS_RUST_TEST_BASE_URL": base_url,
+                        })
+                    finally:
+                        srv.shutdown()
+                        srv.server_close()
+                    self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+                    if expect_note:
+                        self.assertIn("no browser source", res.stdout)
+                        self.assertIn("sh -s -- --format flatpak", res.stdout)
+                    else:
+                        self.assertNotIn("browser source", res.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

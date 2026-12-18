@@ -1,0 +1,5 @@
+# obs_scene_update_transforms_and_prune_sources():
+# update_transforms_and_prune_sources() of obs-scenes-update-transforms.c.h,
+# the walk scene_video_render() runs inside libobs (#7178). Not in any public
+# header, so the shim stays hidden.
+obs_scene_update_transforms_and_prune_sources
