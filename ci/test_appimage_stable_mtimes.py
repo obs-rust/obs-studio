@@ -33,7 +33,9 @@ spec.loader.exec_module(build)
 
 def mtime_lines() -> str:
     script = build.BUILD
-    return script[script.index('epoch="$(git log'):script.index("cmake --build build_ubuntu")]
+    # Through the touch command's line: the build after it is retried (#7213).
+    touch = script.index('xargs -0 touch -h -c -d "@$epoch"')
+    return script[script.index('epoch="$(git log'):script.index("\n", touch) + 1]
 
 
 class AppImageStableMtimes(unittest.TestCase):
