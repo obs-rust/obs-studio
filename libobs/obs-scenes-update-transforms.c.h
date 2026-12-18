@@ -1,14 +1,16 @@
 #include "libobs/build/libobs.pch.h"
 
-/* update_transforms_and_prune_sources(): the per-frame walk that
- * scene_video_render() runs under a top-level scene's video lock (#7178),
- * moved verbatim from obs-scene.c.h. It sorts after obs-scene.c.h in the
- * core-source unity group, which declares it, so the file-local
- * obs_scene_item_ptr_array_t, obs_sceneitem_remove_internal() and
- * resize_group() are in scope; it defines the scene lock macros it uses
- * (the same definitions as obs-scene.c.h, which drops them at its end) and
- * drops them after. item_needs_transform_update() and
- * update_item_transform() are declared in obs-scene-item-transform-update.h. */
+/* update_transforms_and_prune_sources(), moved verbatim out of
+ * obs-scene.c.h, kept for the C reference (group
+ * libobs.ported-scenes-update-transforms), where
+ * obs_scene_update_transforms_and_prune_sources() in
+ * obs-scenes-update-transforms-entry.c.h calls it and gives it the release
+ * list type and the two statics of obs-scene.c.h it names. The hybrid runs
+ * the Rust port (obs-scene::update_transforms, #7178) over
+ * obs-scenes-update-transforms-fields.c.h. It defines the scene lock macros
+ * of obs-scene.c.h it uses (the same definitions) and drops them after.
+ * item_needs_transform_update() and update_item_transform() are declared in
+ * obs-scene-item-transform-update.h. */
 #define video_lock(scene) pthread_mutex_lock(&scene->video_mutex)
 #define video_unlock(scene) pthread_mutex_unlock(&scene->video_mutex)
 

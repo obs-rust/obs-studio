@@ -59,10 +59,39 @@ pub trait UpdateTransforms {
 /// `update_transforms_and_prune_sources(scene, remove_items, group,
 /// scene_size_changed)`, with the caller holding `scene`'s video lock.
 pub fn update_transforms<T: UpdateTransforms>(
-    _t: &mut T,
-    _scene: T::Scene,
-    _group: Option<T::Item>,
-    _scene_size_changed: bool,
+    t: &mut T,
+    scene: T::Scene,
+    group: Option<T::Item>,
+    scene_size_changed: bool,
 ) {
-    todo!("#7178")
+    let mut item = t.first_item(scene);
+    let mut rebuild_group = group.is_some_and(|g| t.update_group_resize(g));
+
+    while let Some(current) = item {
+        if t.source_removed(current) {
+            item = t.next(current);
+            t.remove_internal(current);
+            t.push_removed(current);
+            rebuild_group = true;
+            continue;
+        }
+
+        if t.is_group(current) {
+            let group_scene = t.group_scene(current);
+            t.video_lock(group_scene);
+            update_transforms(t, group_scene, Some(current), scene_size_changed);
+            t.video_unlock(group_scene);
+        }
+
+        if t.needs_transform_update(current, scene_size_changed) {
+            t.update_item_transform(current);
+            rebuild_group = true;
+        }
+
+        item = t.next(current);
+    }
+
+    if let Some(g) = group.filter(|_| rebuild_group) {
+        t.resize_group(g, scene_size_changed);
+    }
 }
