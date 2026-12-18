@@ -61,6 +61,7 @@
 #include "libobs/obs-scene-reorder-items-fields.c.h"
 #include "libobs/obs-scene-reorder-items2-fields.c.h"
 #include "libobs/obs-scene-resize-fields.c.h"
+#include "libobs/obs-scene-save-fields.c.h"
 #include "libobs/obs-scene-size-fields.c.h"
 #include "libobs/obs-scene-source-fields.c.h"
 #include "libobs/obs-scene-type-create-fields.c.h"

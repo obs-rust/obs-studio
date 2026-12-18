@@ -81,6 +81,8 @@ mod scene_reorder_items2_parity;
 mod scene_reorder_items_parity;
 mod scene_resize;
 mod scene_resize_parity;
+mod scene_save;
+mod scene_save_parity;
 mod scene_size;
 mod scene_size_parity;
 mod scene_type_create;

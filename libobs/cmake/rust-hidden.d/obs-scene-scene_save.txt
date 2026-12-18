@@ -1,0 +1,6 @@
+# obs_scene_save() and obs_scene_save_item(): scene_save() and
+# scene_save_item() of obs-scene-save.c.h, which the scene and group source
+# types' .save and obs_sceneitem_save() call inside libobs (#7117). Not in
+# any public header, so the shims stay hidden.
+obs_scene_save
+obs_scene_save_item
