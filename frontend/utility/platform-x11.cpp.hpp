@@ -345,7 +345,11 @@ void SetApplicationIcon()
 	QApplication::setWindowIcon(QIcon::fromTheme("obs", QIcon(":/res/images/obs.png")));
 }
 
-static WindowActivationToken x11ActivationToken;
+static WindowActivationToken &X11ActivationToken()
+{
+	static WindowActivationToken token;
+	return token;
+}
 
 void StorePlatformActivationToken(const QString &token)
 {
@@ -355,8 +359,8 @@ void StorePlatformActivationToken(const QString &token)
 	/* Qt 6.11's SNI adaptor exposes ProvideXdgActivationToken through this
 	 * environment variable. Reserve it across SetShowing's deferred show so
 	 * a child dialog cannot consume it first. Explicit hand-offs win. */
-	x11ActivationToken.Store(qgetenv("XDG_ACTIVATION_TOKEN"));
-	x11ActivationToken.Store(token.toUtf8());
+	X11ActivationToken().Store(qgetenv("XDG_ACTIVATION_TOKEN"));
+	X11ActivationToken().Store(token.toUtf8());
 	qunsetenv("XDG_ACTIVATION_TOKEN");
 }
 
@@ -366,7 +370,7 @@ bool ActivatePlatformWindow(QWidget *window, const QString &token)
 		return false;
 	}
 	StorePlatformActivationToken(token);
-	const QByteArray pending = x11ActivationToken.Take();
+	const QByteArray pending = X11ActivationToken().Take();
 	if (!pending.isEmpty()) {
 		qputenv("XDG_ACTIVATION_TOKEN", pending);
 	}
