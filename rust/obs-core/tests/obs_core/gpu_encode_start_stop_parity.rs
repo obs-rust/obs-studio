@@ -10,14 +10,11 @@
 //! array, its pin count, its teardown flag and its count of waiting stops.
 //! Excluded: a stop whose mix is not found (the original dereferences NULL).
 //!
-//! Intentional difference (#7093): a stop that is not the last counts
-//! itself as a waiter on the pool until its inactive wait is over, and
-//! unpins after it; the last stop waits until no stop waits before it frees
-//! the pool. Every stop is compared with the oracle's fixed copy
-//! (`oracle_fixed_stop_gpu_encode`: the original with only those steps
-//! added); the verbatim original is compared wherever the difference cannot
-//! be seen, and the two C copies differ on exactly the [`intentional`]
-//! fixtures (a stop that does not return at once for a running teardown).
+//! #7093: a stop that is not the last counts itself as a waiter on the pool
+//! until its inactive wait is over, and unpins after it; the last stop waits
+//! until no stop waits before it frees the pool. The C reference
+//! (`libobs/obs-gpu-encode-start-stop.c.h`, which the oracle compiles) has
+//! the same steps (#7191), so every fixture matches it.
 use core::ffi::c_long;
 use std::sync::Mutex;
 
@@ -111,12 +108,6 @@ struct Args {
     waiters: c_long,
 }
 
-/// The fixtures where the #7093 steps are seen: a stop that gets past the
-/// running-teardown check.
-fn intentional(a: &Args) -> bool {
-    a.stop && !a.tearing_down
-}
-
 fn run(side: Side, a: Args) -> Outcome {
     // SAFETY: the fixture is reset first; the stand-ins only record and
     // answer, and every adapter touches only the fixture mix.
@@ -176,12 +167,11 @@ fn check(a: Args) -> Outcome {
     let rust = run(Side::Rust, a);
     let fixed = run(Side::Fixed, a);
     assert_eq!(rust, fixed, "fixed copy: {a:?}");
+    // The C reference (libobs-c-reference, Tier 2 mode OFF) has the same
+    // #7093 fix (#7191): without it the unchanged test_gpu_encode_parallel
+    // can hang in mode OFF on a stop that waits on the freed pool's event.
     let original = run(Side::Original, a);
-    if intentional(&a) {
-        assert_ne!(original, fixed, "intentional fixture: {a:?}");
-    } else {
-        assert_eq!(rust, original, "original: {a:?}");
-    }
+    assert_eq!(rust, original, "C reference: {a:?}");
     rust
 }
 

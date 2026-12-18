@@ -6,3 +6,4 @@
 # everyone who runs the test benefits from these saved cases.
 cc 4ffc105f6a81a3f387f0630f613549ec33ea3f1756a708d3286f9ed4df85cf08 # shrinks to stop = false, found = false, preload = 0, encoder = 0, tearing_down = false, active = 0, fail_at = 0, clear_at = 0, init = false, broadcast = 0
 cc 9a77c6af91abc52ccdaae8a12661afec02d6772e009ae6e0a47071c6ff33b6c8 # shrinks to stop = false, found = true, preload = 1, encoder = 0, tearing_down = false, active = 0, fail_at = 0, clear_at = 0, init = false, broadcast = 0
+cc 31e60296d621cbcfd483daf7c12400a493f950c7c102d6f1a03a123d1889b646 # shrinks to stop = true, found = false, preload = 0, encoder = 0, tearing_down = false, active = 0, fail_at = 0, clear_at = 0, init = false, broadcast = 0, waiters = 0
