@@ -354,3 +354,26 @@ fn named_pipe_proxy_does_not_hang_on_notification() {
         11
     );
 }
+/// Flatpak's `--filesystem=xdg-run/obs-studio-rust:create` creates the shared
+/// socket directory with mode 0755, which made the server refuse to start in
+/// the Flatpak (#7189). A directory this user owns is made private instead.
+#[cfg(unix)]
+#[test]
+fn own_shared_socket_directory_is_made_private() {
+    use obs_mcp::platform::{SocketServer, connect};
+    use std::os::unix::fs::PermissionsExt;
+    let runtime = tempfile::tempdir().unwrap();
+    std::fs::set_permissions(runtime.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    let shared = runtime.path().join("obs-studio-rust");
+    std::fs::create_dir(&shared).unwrap();
+    std::fs::set_permissions(&shared, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let options = EndpointOptions {
+        socket: Some(shared.join("control.sock")),
+    };
+    let socket = SocketServer::bind(&options).expect("bind in the Flatpak-created directory");
+    let mode =
+        |path: &std::path::Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode(&shared), 0o700);
+    assert_eq!(mode(socket.path()), 0o600);
+    assert!(connect(&options).is_ok());
+}

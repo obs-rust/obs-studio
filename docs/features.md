@@ -94,6 +94,12 @@ not get a line.
   the documented server name, so `mcp__obs__*` permission rules apply to them.
   *All*, 2026-12-17. Issue [#7115](https://github.com/obs-rust/obs-studio/issues/7115).
 
+- **The MCP server works in the Flatpak.** It used to refuse the shared
+  socket directory that Flatpak creates world-readable, so it never started;
+  it now makes that directory private. The configs it generates there start the
+  bridge with `flatpak run --command=obs-studio-rust`, which a host MCP client
+  can run. *Linux (Flatpak)*, 2026-12-18. Issue [#7189](https://github.com/obs-rust/obs-studio/issues/7189).
+
 - **Virtual device and media control.** MCP can start/stop Virtual Camera, inspect
   its paired mic, restart media, inspect pipeline graphs and read/reset measured
   stage counters. Unmeasured device/sync values stay null. *All* (device support

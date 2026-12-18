@@ -265,6 +265,7 @@ fn settings_default_ipc_on_http_off_and_roundtrip_save_load() {
 fn config_generates_valid_opencode_local_and_remote_snippets() {
     let ctx = ClientSnippetContext {
         bridge_command: "/usr/bin/obs-studio-rust".to_owned(),
+        bridge_args: Vec::new(),
         http_url: "http://127.0.0.1:4456/mcp".to_owned(),
         http_token: "deadbeef".to_owned(),
     };
@@ -315,6 +316,7 @@ fn config_snippets_use_the_documented_server_name() {
 
     let ctx = ClientSnippetContext {
         bridge_command: "obs-studio-rust".to_owned(),
+        bridge_args: Vec::new(),
         http_url: "http://127.0.0.1:4456/mcp".to_owned(),
         http_token: "t".to_owned(),
     };
@@ -328,5 +330,55 @@ fn config_snippets_use_the_documented_server_name() {
         let parsed: Value = serde_json::from_str(&snippet).expect("snippet json");
         let names: Vec<&String> = parsed[container].as_object().unwrap().keys().collect();
         assert_eq!(names, documented, "{snippet}");
+    }
+}
+
+/// In a Flatpak the bridge exists only inside the sandbox (`/app/bin`), so a
+/// config copied from the app must start it through `flatpak run`, which
+/// shares `xdg-run/obs-studio-rust` with the running app (#7189).
+#[test]
+fn flatpak_snippets_start_the_bridge_through_flatpak_run() {
+    let url = "http://127.0.0.1:4456/mcp";
+    let id = "io.github.obs_rust.OBSStudioRust";
+    let ctx = ClientSnippetContext::for_host("/app/bin/obs-studio-rust", Some(id), url, "t");
+    let args = json!(["run", "--command=obs-studio-rust", id, "--mcp-attach"]);
+
+    let local: Value = serde_json::from_str(&opencode_local_config(&ctx)).expect("opencode");
+    assert_eq!(
+        local["mcp"]["obs"]["command"],
+        json!([
+            "flatpak",
+            "run",
+            "--command=obs-studio-rust",
+            id,
+            "--mcp-attach"
+        ])
+    );
+    for (snippet, container) in [
+        (claude_code_config(&ctx), "mcpServers"),
+        (cursor_config(&ctx), "mcpServers"),
+        (vscode_config(&ctx), "servers"),
+    ] {
+        let parsed: Value = serde_json::from_str(&snippet).expect("snippet json");
+        assert_eq!(parsed[container]["obs"]["command"], "flatpak", "{snippet}");
+        assert_eq!(parsed[container]["obs"]["args"], args, "{snippet}");
+    }
+    let remote: Value = serde_json::from_str(&opencode_remote_config(&ctx)).expect("remote");
+    assert_eq!(remote["mcp"]["obs"]["url"], url);
+
+    // Outside a Flatpak the installed bridge is started directly.
+    for outside in [None, Some("")] {
+        let ctx = ClientSnippetContext::for_host("/usr/bin/obs-studio-rust", outside, url, "t");
+        let local: Value = serde_json::from_str(&opencode_local_config(&ctx)).expect("opencode");
+        assert_eq!(
+            local["mcp"]["obs"]["command"],
+            json!(["/usr/bin/obs-studio-rust", "--mcp-attach"])
+        );
+        let claude: Value = serde_json::from_str(&claude_code_config(&ctx)).expect("claude");
+        assert_eq!(
+            claude["mcpServers"]["obs"]["command"],
+            "/usr/bin/obs-studio-rust"
+        );
+        assert_eq!(claude["mcpServers"]["obs"]["args"], json!(["--mcp-attach"]));
     }
 }
