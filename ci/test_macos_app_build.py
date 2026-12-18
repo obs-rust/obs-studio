@@ -175,6 +175,10 @@ class CMakeTest(unittest.TestCase):
         self.assertIn('CALL obs_tier2_bind_host_qt "${QT_HOST_PATH}"', text)
         self.assertIn("set(CMAKE_FIND_PACKAGE_TARGETS_GLOBAL TRUE)", text)
 
+    def test_arc_reaches_objective_c_compiled_as_c_and_cxx(self):
+        # .m/.mm compile as C/CXX (OBJC/OBJCXX are not enabled); dal-plugin failed without ARC (#7181)
+        self.assertIn('"$<$<COMPILE_LANGUAGE:C,CXX,OBJC,OBJCXX>:-fobjc-arc>"', TABLE_FILE.read_text())
+
     def test_every_xcode_attribute_in_the_tree_has_a_decision(self):
         decided = [key for _, key in table()]
         missing = {}
