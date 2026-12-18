@@ -82,7 +82,7 @@
 #include "libobs/obs-sceneitem-transition-stop-fields.c.h"
 #include "libobs/obs-scenes-prune-fields.c.h"
 #include "libobs/obs-scenes-remove-all-items-fields.c.h"
-#include "libobs/obs-scenes-reorder-check.c.h"
+#include "libobs/obs-scenes-reorder-check-fields.c.h"
 #include "libobs/obs-scenes-update-transforms-fields.c.h"
 #include "libobs/obs-scenes-would-recurse-fields.c.h"
 #include "libobs/obs-shader-param-introspection-fields.c.h"

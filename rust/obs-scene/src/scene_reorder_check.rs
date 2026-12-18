@@ -39,6 +39,34 @@ pub trait CurrentOrder {
 
 /// `build_current_order_info(scene, ...)`: the scene's (group, item) pairs.
 pub fn current_order<T: CurrentOrder>(t: &mut T, scene: T::Scene) -> Vec<Entry<T::Item>> {
-    let _ = (t, scene);
-    todo!("#7224")
+    let mut items = Vec::new();
+
+    let mut item = t.first_item(scene);
+    while let Some(current) = item {
+        items.push(Entry {
+            group: None,
+            item: current,
+        });
+
+        if t.is_group(current) {
+            let sub_scene = t.group_scene(current);
+
+            t.full_lock(sub_scene);
+
+            let mut sub_item = t.first_item(sub_scene);
+            while let Some(sub) = sub_item {
+                items.push(Entry {
+                    group: Some(current),
+                    item: sub,
+                });
+                sub_item = t.next(sub);
+            }
+
+            t.full_unlock(sub_scene);
+        }
+
+        item = t.next(current);
+    }
+
+    items
 }

@@ -86,6 +86,7 @@ mod scene_load_parity;
 mod scene_prune_sources;
 mod scene_prune_sources_parity;
 mod scene_reorder_check;
+mod scene_reorder_check_parity;
 mod scene_reorder_items;
 mod scene_reorder_items2;
 mod scene_reorder_items2_parity;

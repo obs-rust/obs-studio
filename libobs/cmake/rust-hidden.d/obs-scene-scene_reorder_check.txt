@@ -1,0 +1,5 @@
+# obs_scene_reorder_check_run(): sceneitems_check2() of
+# obs-scenes-reorder-check.c.h, the current-order check that
+# obs_scene_reorder_items2() runs inside libobs (#7224). Not in any public
+# header, so the shim stays hidden.
+obs_scene_reorder_check_run
