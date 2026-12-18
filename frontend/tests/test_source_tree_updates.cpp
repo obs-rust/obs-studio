@@ -12,10 +12,17 @@
 			qFatal("Failed: " #condition);           \
 	} while (false)
 
+#include "instance_activation.hpp"
+
 int main(int argc, char **argv)
 {
 	qputenv("QT_QPA_PLATFORM", "offscreen");
 	QApplication app(argc, argv);
+	const int client = activationClient(app.arguments());
+	if (client >= 0) {
+		return client;
+	}
+	testInstanceActivation();
 	for (int count : {50, 200}) {
 		SourceTreeRoutes<int, int, int> routes;
 		int subscriptions = 0;
