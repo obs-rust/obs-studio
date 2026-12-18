@@ -17,16 +17,16 @@
    <string>Basic.AutoConfig.StartPage.Title</string>
   </property>
   <property name="subTitle">
-   <string>Basic.AutoConfig.StartPage.Steps</string>
+   <string>Basic.AutoConfig.StartPage.UsageSteps</string>
   </property>
   <layout class="QVBoxLayout" name="verticalLayout">
    <property name="spacing">
     <number>4</number>
    </property>
    <item>
-    <widget class="QRadioButton" name="streaming">
+    <widget class="QCheckBox" name="streaming">
      <property name="text">
-      <string>Basic.AutoConfig.StartPage.Streaming</string>
+      <string>Basic.AutoConfig.StartPage.WillStream</string>
      </property>
      <property name="checked">
       <bool>true</bool>
@@ -47,9 +47,9 @@
     </widget>
    </item>
    <item>
-    <widget class="QRadioButton" name="recording">
+    <widget class="QCheckBox" name="recording">
      <property name="text">
-      <string>Basic.AutoConfig.StartPage.Recording</string>
+      <string>Basic.AutoConfig.StartPage.WillRecord</string>
      </property>
     </widget>
    </item>
@@ -67,7 +67,7 @@
     </widget>
    </item>
    <item>
-    <widget class="QRadioButton" name="virtualCam">
+    <widget class="QCheckBox" name="virtualCam">
      <property name="text">
       <string>Basic.AutoConfig.StartPage.VirtualCam</string>
      </property>

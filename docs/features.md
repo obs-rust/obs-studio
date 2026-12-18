@@ -115,6 +115,11 @@ not get a line.
   line 1. *All*, 2026-10-15. Issue
   [#809](https://github.com/obs-rust/obs-studio/issues/809), PR
   [#810](https://github.com/obs-rust/obs-studio/pull/810).
+- **Choose streaming, recording, or both in the Auto-Configuration Wizard.**
+  When you choose both, the wizard tries a separate hardware encoder for a
+  high-quality recording and explains if it has to share the stream encoder.
+  *All*, 2026-12-17. Issue [#7111](https://github.com/obs-rust/obs-studio/issues/7111),
+  PR [#7167](https://github.com/obs-rust/obs-studio/pull/7167).
 - **Auto-Configuration Wizard output settings.** The results show current and
   proposed settings, and Advanced Output Mode stays selected unless you opt in
   to Simple. *All*, 2026-12-17. Issue

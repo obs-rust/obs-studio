@@ -31,6 +31,7 @@ struct SimpleOutput : BasicOutputHandler {
 	void UpdateRecordingSettings_nvenc(int cqp);
 	void UpdateRecordingSettings_nvenc_hevc_av1(int cqp);
 	void UpdateRecordingSettings_amd_cqp(int cqp);
+	void UpdateRecordingSettings_vaapi(int qp);
 	void UpdateRecordingSettings_apple(int quality);
 #ifdef ENABLE_HEVC
 	void UpdateRecordingSettings_apple_hevc(int quality);

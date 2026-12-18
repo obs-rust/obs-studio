@@ -169,7 +169,7 @@ AutoConfig::AutoConfig(QWidget *parent) : QWizard(parent)
 		/* Newer generations of NVENC have a high enough quality to
 		 * bitrate ratio that if NVENC is available, it makes sense to
 		 * just always prefer hardware encoding by default */
-		bool preferHardwareEncoding = nvencAvailable || appleAvailable || os_get_physical_cores() <= 4;
+		bool preferHardwareEncoding = hardware.nvenc || hardware.apple || os_get_physical_cores() <= 4;
 		streamPage->ui->preferHardware->setChecked(preferHardwareEncoding);
 	}
 
@@ -187,21 +187,17 @@ AutoConfig::~AutoConfig()
 	EnableThreadedMessageBoxes(false);
 }
 
+extern bool EncoderAvailable(const char *encoder);
+
 void AutoConfig::TestHardwareEncoding()
 {
-	size_t idx = 0;
-	const char *id;
-	while (obs_enum_encoder_types(idx++, &id)) {
-		if (strcmp(id, "ffmpeg_nvenc") == 0) {
-			hardwareEncodingAvailable = nvencAvailable = true;
-		} else if (strcmp(id, "obs_qsv11") == 0) {
-			hardwareEncodingAvailable = qsvAvailable = true;
-		} else if (strcmp(id, "h264_texture_amf") == 0) {
-			hardwareEncodingAvailable = vceAvailable = true;
-		} else if (PlatformSupportsAppleHardwareEncoder(id)) {
-			hardwareEncodingAvailable = appleAvailable = true;
-		}
-	}
+	const char *appleId = "com.apple.videotoolbox.videoencoder.ave.avc";
+	hardware.nvenc = EncoderAvailable("ffmpeg_nvenc") || EncoderAvailable("obs_nvenc_h264_tex");
+	hardware.qsv = EncoderAvailable("obs_qsv11_v2");
+	hardware.amd = EncoderAvailable("h264_texture_amf");
+	hardware.apple = PlatformSupportsAppleHardwareEncoder(appleId) && EncoderAvailable(appleId);
+	hardware.vaapi = EncoderAvailable("ffmpeg_vaapi_tex");
+	hardwareEncodingAvailable = AutoConfigPolicy::streamEncoder(hardware, true, false) != Encoder::x264;
 }
 
 bool AutoConfig::CanTestServer(const char *serverAddress)
@@ -260,6 +256,8 @@ inline const char *AutoConfig::GetEncoderId(Encoder enc)
 		return SIMPLE_ENCODER_AMD;
 	case Encoder::Apple:
 		return SIMPLE_ENCODER_APPLE_H264;
+	case Encoder::VAAPI:
+		return "vaapi";
 	default:
 		return SIMPLE_ENCODER_X264;
 	}
@@ -280,8 +278,8 @@ AutoConfigPolicy::OutputMode AutoConfig::CurrentOutputMode() const
 
 AutoConfigPolicy::SavePlan AutoConfig::SavePlan(bool switchToSimple) const
 {
-	return AutoConfigPolicy::savePlan(type, CurrentOutputMode(), switchToSimple,
-					  recordingEncoder != Encoder::Stream, fpsType != FPSType::UseCurrent);
+	return AutoConfigPolicy::savePlan(usage, CurrentOutputMode(), switchToSimple, recording,
+					  fpsType != FPSType::UseCurrent);
 }
 
 QString AutoConfig::CurrentFps() const
@@ -293,7 +291,7 @@ QString AutoConfig::CurrentFps() const
 
 const char *AutoConfig::RecordingQualityId() const
 {
-	return recordingQuality == Quality::High ? "Small" : "Stream";
+	return recording.quality == AutoConfigPolicy::Quality::High ? "Small" : "Stream";
 }
 
 bool AutoConfig::SaveStreamKey() const
@@ -379,13 +377,15 @@ void AutoConfig::SaveSettings(AutoConfigPolicy::SavePlan plan)
 	OBSBasic *main = OBSBasic::Get();
 
 	if (plan.recordingEncoder) {
-		config_set_string(main->Config(), "SimpleOutput", "RecEncoder", GetEncoderId(recordingEncoder));
+		config_set_string(main->Config(), "SimpleOutput", "RecEncoder", GetEncoderId(recording.encoder));
 	}
 
 	AutoConfigPolicy::applyOutputMode(plan, [main](const char *mode) {
 		config_set_string(main->Config(), "Output", "Mode", mode);
 	});
-	config_set_string(main->Config(), "SimpleOutput", "RecQuality", RecordingQualityId());
+	if (plan.recordingQuality) {
+		config_set_string(main->Config(), "SimpleOutput", "RecQuality", RecordingQualityId());
+	}
 	config_set_int(main->Config(), "Video", "BaseCX", baseResolutionCX);
 	config_set_int(main->Config(), "Video", "BaseCY", baseResolutionCY);
 	config_set_int(main->Config(), "Video", "OutputCX", idealResolutionCX);
