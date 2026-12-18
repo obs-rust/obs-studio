@@ -67,6 +67,8 @@ pub mod darray;
 pub mod dbus_inhibit;
 pub mod decl;
 pub mod deque;
+#[cfg(windows)]
+pub mod device_enum;
 pub mod display;
 pub mod dstr;
 pub mod dstr_libc;
