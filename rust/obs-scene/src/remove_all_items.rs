@@ -36,6 +36,19 @@ pub trait RemoveAllItems {
 }
 
 /// `remove_all_items(scene)`.
-pub fn remove_all_items<T: RemoveAllItems>(_t: &mut T, _scene: T::Scene) {
-    todo!("#7184")
+pub fn remove_all_items<T: RemoveAllItems>(t: &mut T, scene: T::Scene) {
+    let mut items = Vec::new();
+
+    t.full_lock(scene);
+    let mut item = t.first_item(scene);
+    while let Some(del_item) = item {
+        item = t.next(del_item);
+        t.remove_internal(del_item);
+        items.push(del_item);
+    }
+    t.full_unlock(scene);
+
+    for item in items {
+        t.release(item);
+    }
 }

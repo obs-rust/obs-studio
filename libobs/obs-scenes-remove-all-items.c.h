@@ -1,11 +1,12 @@
 #include "libobs/build/libobs.pch.h"
 
-/* remove_all_items(): the walk that empties a scene (#7184), run by the
- * scene and group types' destroy (scene_destroy()) and by scene_load(),
- * moved verbatim from obs-scene.c.h. It sorts after obs-scene.c.h in the
- * core-source unity group, which declares it, so the file-local
- * obs_scene_item_ptr_array_t, full_lock(), full_unlock() and
- * obs_sceneitem_remove_internal() are in scope. */
+/* remove_all_items(), moved verbatim out of obs-scene.c.h, kept for the C
+ * reference (group libobs.ported-scenes-remove-all-items), where
+ * obs_scene_remove_all_items() in obs-scenes-remove-all-items-entry.c.h
+ * calls it and gives it the item list type and the three statics of
+ * obs-scene.c.h it names. The hybrid runs the Rust port
+ * (obs-scene::remove_all_items, #7184) over
+ * obs-scenes-remove-all-items-fields.c.h. */
 static void remove_all_items(struct obs_scene *scene)
 {
 	struct obs_scene_item *item;

@@ -1,0 +1,5 @@
+# obs_scene_remove_all_items(): remove_all_items() of
+# obs-scenes-remove-all-items.c.h, the walk scene_destroy() and scene_load()
+# run inside libobs (#7184). Not in any public header, so the shim stays
+# hidden.
+obs_scene_remove_all_items
