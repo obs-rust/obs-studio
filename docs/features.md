@@ -105,6 +105,11 @@ not get a line.
   line 1. *All*, 2026-10-15. Issue
   [#809](https://github.com/obs-rust/obs-studio/issues/809), PR
   [#810](https://github.com/obs-rust/obs-studio/pull/810).
+- **Auto-Configuration Wizard fork notice.** On first run and from Tools, the
+  wizard explains that OBS-Studio-Rust is an independent protest fork unaffiliated
+  with the OBS Project and links to the fork’s issue tracker. *All*, 2026-12-17.
+  Issue [#7109](https://github.com/obs-rust/obs-studio/issues/7109), PR
+  [#7113](https://github.com/obs-rust/obs-studio/pull/7113).
 - **Settings from before OBS 31 are migrated.** Settings without
   `LastVersion` no longer open the first-run wizard, which on a headless
   display was hidden and disabled all outputs. *All*, 2026-10-15. Issue
