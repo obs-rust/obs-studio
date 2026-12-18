@@ -1,19 +1,32 @@
 #include "libobs/build/libobs.pch.h"
 
-/* scene_load_item() and scene_load(): the scene and group source types'
- * .load and the item reader under it (#7148), moved verbatim from
- * obs-scene.c.h. This file sorts before obs-scene.c.h in the core-source
- * unity group, so it declares the statics it still calls there. */
-static void remove_all_items(struct obs_scene *scene);
-static inline void scene_store_size(struct obs_scene *scene, uint32_t cx, uint32_t cy);
-static inline void pos_from_absolute(struct vec2 *dst, const struct vec2 *v, const obs_sceneitem_t *item);
-static inline void size_from_absolute(struct vec2 *dst, const struct vec2 *v, const obs_sceneitem_t *item);
-static obs_sceneitem_t *obs_scene_add_internal(obs_scene_t *scene, obs_source_t *source, obs_sceneitem_t *insert_after,
-					       int64_t id);
+/* scene_load_item() and scene_load(), moved verbatim out of obs-scene.c.h,
+ * kept for the C reference (group libobs.ported-scene-load), where
+ * obs_scene_load_item() and obs_scene_load() in obs-scene-load-entry.c.h
+ * call them. The hybrid runs the Rust port (obs-scene::scene_load, #7148)
+ * over obs-scene-load-fields.c.h. remove_all_items(), scene_store_size(),
+ * pos_from_absolute(), size_from_absolute() and obs_scene_add_internal() are
+ * static in obs-scene.c.h, and valid_bounds_type() in
+ * obs-scene-item-bounds-setters-fields.c.h, in libobs.core-source, whose
+ * adapters hand them over. */
+void obs_scene_load_remove_all_items(obs_scene_t *scene);
+void obs_scene_load_store_size(obs_scene_t *scene, uint32_t cx, uint32_t cy);
+void obs_scene_load_pos_from_absolute(struct vec2 *dst, const struct vec2 *v, const obs_sceneitem_t *item);
+void obs_sceneitem_bounds_size_from_absolute(struct vec2 *dst, const struct vec2 *v, const obs_sceneitem_t *item);
+obs_sceneitem_t *obs_scene_load_add_internal(obs_scene_t *scene, obs_source_t *source, obs_sceneitem_t *insert_after,
+					     int64_t id);
+enum obs_bounds_type obs_scene_bounds_valid_type(int64_t type);
 extern const struct obs_source_info group_info;
 
 /* Private immediate reconciliation; supplied by the C reference or Rust. */
 void obs_sceneitem_set_visibility(struct obs_scene_item *item, bool vis);
+
+#define remove_all_items obs_scene_load_remove_all_items
+#define scene_store_size obs_scene_load_store_size
+#define pos_from_absolute obs_scene_load_pos_from_absolute
+#define size_from_absolute obs_sceneitem_bounds_size_from_absolute
+#define obs_scene_add_internal obs_scene_load_add_internal
+#define valid_bounds_type obs_scene_bounds_valid_type
 
 static void scene_load_item(struct obs_scene *scene, obs_data_t *item_data)
 {
@@ -185,3 +198,10 @@ static void scene_load(void *data, obs_data_t *settings)
 
 	obs_data_array_release(items);
 }
+
+#undef valid_bounds_type
+#undef obs_scene_add_internal
+#undef size_from_absolute
+#undef pos_from_absolute
+#undef scene_store_size
+#undef remove_all_items

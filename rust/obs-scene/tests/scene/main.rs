@@ -74,6 +74,7 @@ mod scene_enum_sources_parity;
 mod scene_insert_group;
 mod scene_insert_group_parity;
 mod scene_load;
+mod scene_load_parity;
 mod scene_prune_sources;
 mod scene_prune_sources_parity;
 mod scene_reorder_items;
