@@ -13,14 +13,16 @@ struct Input {
 	XServer xServer;
 };
 
-inline bool IsForeign(const Input &)
+inline bool IsForeign(const Input &input)
 {
-	return false;
+	return input.platform == Platform::Offscreen || input.platform == Platform::Minimal ||
+	       (input.session == Session::Wayland && input.platform == Platform::Xcb &&
+		input.xServer == XServer::Other);
 }
 
 // The caller supplies the translated "%1 (display %2)" pattern.
-inline QString TrayTooltip(const QString &title, const QString &, const QString &)
+inline QString TrayTooltip(const QString &title, const QString &display, const QString &pattern)
 {
-	return title;
+	return display.isEmpty() ? title : pattern.arg(title, display);
 }
 } // namespace DisplayIdentity

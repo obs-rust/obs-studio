@@ -383,8 +383,102 @@ bool ActivatePlatformWindow(QWidget *window, const QString &token)
 	return true;
 }
 
+// Display identity is sampled once, on the GUI thread after QApplication exists.
+// Use Qt's connection: opening another display could inspect a different server.
+#ifdef __linux__
+struct PlatformDisplayIdentityInfo {
+	DisplayIdentity::Input input{DisplayIdentity::Platform::Other, DisplayIdentity::Session::Other,
+				     DisplayIdentity::XServer::Unknown};
+	QString platform;
+	QString display;
+	QString waylandDisplay;
+	QString session;
+	QString vendor;
+};
+
+static const PlatformDisplayIdentityInfo &PlatformDisplayIdentity()
+{
+	static const auto identity = [] {
+		using namespace DisplayIdentity;
+		PlatformDisplayIdentityInfo info;
+		info.platform = QApplication::platformName();
+		info.display = qEnvironmentVariable("DISPLAY");
+		info.waylandDisplay = qEnvironmentVariable("WAYLAND_DISPLAY");
+		info.session = qEnvironmentVariable("XDG_SESSION_TYPE");
+		info.input.session = info.session == "wayland" ? Session::Wayland : Session::Other;
+		if (info.platform == "xcb") {
+			info.input.platform = Platform::Xcb;
+			auto *native = qGuiApp->nativeInterface<QNativeInterface::QX11Application>();
+			auto *connection = native ? native->connection() : nullptr;
+			if (connection && !xcb_connection_has_error(connection)) {
+				const auto *setup = xcb_get_setup(connection);
+				info.vendor =
+					QString::fromLatin1(xcb_setup_vendor(setup), xcb_setup_vendor_length(setup));
+				auto cookie = xcb_query_extension(connection, 8, "XWAYLAND");
+				auto *reply = xcb_query_extension_reply(connection, cookie, nullptr);
+				if (reply) {
+					info.input.xServer = reply->present ? XServer::Xwayland : XServer::Other;
+					free(reply);
+				}
+			}
+		} else if (info.platform.contains("wayland")) {
+			info.input.platform = Platform::Wayland;
+		} else if (info.platform == "offscreen") {
+			info.input.platform = Platform::Offscreen;
+		} else if (info.platform == "minimal") {
+			info.input.platform = Platform::Minimal;
+		}
+		return info;
+	}();
+	return identity;
+}
+
+QString GetPlatformForeignDisplay()
+{
+	const auto &info = PlatformDisplayIdentity();
+	if (!DisplayIdentity::IsForeign(info.input)) {
+		return {};
+	}
+	return info.input.platform == DisplayIdentity::Platform::Xcb && !info.display.isEmpty() ? info.display
+												: info.platform;
+}
+
+static void LogPlatformDisplayIdentity()
+{
+	static bool logged = false;
+	if (logged) {
+		return;
+	}
+	logged = true;
+	const auto &info = PlatformDisplayIdentity();
+	blog(LOG_INFO,
+	     "Display identity:\n  QPA platform: %s\n  DISPLAY: %s\n  WAYLAND_DISPLAY: %s\n  XDG_SESSION_TYPE: %s",
+	     qUtf8Printable(info.platform), qUtf8Printable(info.display), qUtf8Printable(info.waylandDisplay),
+	     qUtf8Printable(info.session));
+	if (info.input.platform == DisplayIdentity::Platform::Xcb) {
+		const char *xwayland = info.input.xServer == DisplayIdentity::XServer::Unknown    ? "unknown"
+				       : info.input.xServer == DisplayIdentity::XServer::Xwayland ? "yes"
+												  : "no";
+		blog(LOG_INFO, "  X server: Xwayland=%s; vendor=%s", xwayland, qUtf8Printable(info.vendor));
+	}
+	const auto foreignDisplay = GetPlatformForeignDisplay();
+	if (!foreignDisplay.isEmpty()) {
+		blog(LOG_WARNING,
+		     "Foreign display '%s': the OBS window may be invisible on the session desktop while its tray icon remains available there. Use the tray's Exit action to quit this instance.",
+		     qUtf8Printable(foreignDisplay));
+	}
+}
+#else
+QString GetPlatformForeignDisplay()
+{
+	return {};
+}
+static void LogPlatformDisplayIdentity() {}
+#endif
+
 void InitPlatformDisplay()
 {
+	LogPlatformDisplayIdentity();
 	if (QApplication::platformName() == "xcb") {
 		auto native = qGuiApp->nativeInterface<QNativeInterface::QX11Application>();
 
