@@ -11,8 +11,8 @@
 //!   ([`output_stop::encoded`]) and no end-capture thread runs, joins the
 //!   finished one and starts the thread that shuts its unstarted encoders
 //!   down (marked joinable unless [`output_stop::thread_failed`]); then it
-//!   sends "stop", resets the stop code to success and sets the stopping
-//!   event. Not asked to signal, it does nothing more.
+//!   sends "stop" and sets the stopping event. Not asked to signal, it does
+//!   nothing more.
 //! - With an active delay, `delay_capturing` is cleared; with no restart
 //!   references ([`output_stop::end_delay`]) the delay ends with the
 //!   capture, otherwise the stopping event is set and it returns.
@@ -21,7 +21,15 @@
 //!   end-capture thread is joined, the stop parameters are copied when
 //!   asked to signal, and the end-capture thread starts (inline after a
 //!   warning when it cannot); then "stop" is sent with the copied
-//!   parameters and the stop code reset.
+//!   parameters.
+//!
+//! Intentional difference from the C (#7086): on both paths the stop code is
+//! reset to success right after the parameters copy it, before a thread
+//! starts or "stop" is sent. The C resets it last, but the end thread sets
+//! the stopping event that a new start waits on, and a "stop" handler can
+//! start the output again: that start clears the code and can fail with its
+//! own, which the late reset overwrote (a TSan race in
+//! `test_encoder_error_stop`). "stop" reports the copied code either way.
 //!
 //! Every read and write of the output goes through [`Output`], in the
 //! original's order, so the private layout, the atomics, the threads, the
@@ -102,6 +110,7 @@ pub fn end_data_capture<O: Output>(output: &mut O, signal: bool) {
             // parameters are copied before the thread below starts, which
             // clears the encoders' last errors that "stop" reports (#2086).
             let params = output.stop_params();
+            output.reset_stop_code();
             if !output.active()
                 && output_stop::encoded(output.flags())
                 && !output.data_capture_ending()
@@ -117,7 +126,6 @@ pub fn end_data_capture<O: Output>(output: &mut O, signal: bool) {
                 }
             }
             output.signal_stop(params);
-            output.reset_stop_code();
             output.signal_stopping();
         }
         return;
@@ -143,7 +151,13 @@ pub fn end_data_capture<O: Output>(output: &mut O, signal: bool) {
 
     // Before the thread starts: stopping the encoders clears the last
     // errors that "stop" reports (#2098).
-    let params = signal.then(|| output.stop_params());
+    // The reset comes before the thread too: once it has run, a new start
+    // can set its own code (#7086).
+    let params = signal.then(|| {
+        let params = output.stop_params();
+        output.reset_stop_code();
+        params
+    });
 
     output.set_end_thread_active(true);
     let ret = output.create_end_thread();
@@ -156,6 +170,5 @@ pub fn end_data_capture<O: Output>(output: &mut O, signal: bool) {
 
     if let Some(params) = params {
         output.signal_stop(params);
-        output.reset_stop_code();
     }
 }

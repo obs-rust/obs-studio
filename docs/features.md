@@ -2337,6 +2337,12 @@ area.
   on the output, and removing the output then could crash OBS. *All*,
   pending merge. Issue
   [#6503](https://github.com/obs-rust/obs-studio/issues/6503).
+- An output started again just as it stops (a script, a plugin or a
+  "stop" handler that restarts it), whose new start fails, now reports
+  that failure. Before, the stop that was ending could reset the error code
+  after the new start set it, so the failed start could look like a normal
+  stop with no error shown. *All*, pending merge. Issue
+  [#7086](https://github.com/obs-rust/obs-studio/issues/7086).
 - An encoder error while an output is being stopped (a hardware encoder
   that fails just as you stop recording or streaming) no longer runs the
   output's stop twice at the same time. Before, both stops freed the same

@@ -23,8 +23,14 @@
  * are the C oracle_obs_output_stop_* of oracle/output_stop.c, so the whole
  * original is C. Every log line goes through a recording log handler, with
  * its level and formatted text; after the call the log gets the state.
- * Planted mutants of the original run through the same probe. No
- * intentional differences. */
+ * Planted mutants of the original run through the same probe.
+ *
+ * Intentional difference (#7086): the Rust resets the stop code right after
+ * the stop parameters copy it, before a thread starts or "stop" is sent; the
+ * original resets it last, after the end thread can have woken a new start.
+ * The fixed copy below is the original's body with only that reset moved
+ * (the mutant body with reset_after_copy): it must match the Rust on every
+ * call, and it differs from the original exactly where the reset is seen. */
 #define _NO_CRT_STDIO_INLINE
 #include "libobs/build/libobs.pch.h"
 #include <stdio.h>
@@ -301,6 +307,8 @@ struct mutant_shape {
 	bool no_warn;
 	bool signals_unasked;
 	bool no_reset_active;
+	/* Not a mutant: the intentional difference of #7086. */
+	bool reset_after_copy;
 };
 
 static ED_TLS const struct mutant_shape *current_shape;
@@ -321,6 +329,8 @@ static void mutant_internal(obs_output_t *output, bool signal)
 			struct calldata params;
 			if (!m->params_after_shutdown_thread)
 				stop_params_init(output, &params);
+			if (m->reset_after_copy)
+				output->stop_code = OBS_OUTPUT_SUCCESS;
 			if ((m->thread_when_active || !active(output)) &&
 			    (m->thread_for_raw || oracle_obs_output_stop_encoded(output->info.flags)) &&
 			    (m->thread_while_ending || !data_capture_ending(output))) {
@@ -344,7 +354,7 @@ static void mutant_internal(obs_output_t *output, bool signal)
 				signal_stop_params(output, &params);
 			else
 				calldata_free(&params);
-			if (!m->no_reset_inactive)
+			if (!m->no_reset_inactive && !m->reset_after_copy)
 				output->stop_code = OBS_OUTPUT_SUCCESS;
 			if (!m->no_stopping_inactive)
 				os_event_signal(output->stopping_event);
@@ -378,8 +388,11 @@ static void mutant_internal(obs_output_t *output, bool signal)
 
 	struct calldata params = {0};
 	bool signals = signal || m->signals_unasked;
-	if (signal && !m->params_after_end_thread)
+	if (signal && !m->params_after_end_thread) {
 		stop_params_init(output, &params);
+		if (m->reset_after_copy)
+			output->stop_code = OBS_OUTPUT_SUCCESS;
+	}
 
 	os_atomic_set_bool(&output->end_data_capture_thread_active, true);
 	ret = pthread_create(&output->end_data_capture_thread, NULL, end_data_capture_thread, output);
@@ -399,7 +412,7 @@ static void mutant_internal(obs_output_t *output, bool signal)
 
 	if (signals) {
 		signal_stop_params(output, &params);
-		if (!m->no_reset_active)
+		if (!m->no_reset_active && !m->reset_after_copy)
 			output->stop_code = OBS_OUTPUT_SUCCESS;
 	}
 }
@@ -423,6 +436,9 @@ static const struct mutant_shape shapes[ED_MUTANTS] = {
 	{.params_after_end_thread = true}, {.no_warn = true},
 	{.signals_unasked = true},         {.no_reset_active = true},
 };
+
+/* The original with only the reset moved: the Rust's intended behavior. */
+static const struct mutant_shape fixed_shape = {.reset_after_copy = true};
 
 /* One side of a comparison: the public entry, or the internal one with the
  * script's signal. */
@@ -525,6 +541,9 @@ static const struct ed_side original = {
 
 unsigned oracle_output_end_data_capture_probe(void (*public_entry)(obs_output_t *output), internal_fn rust_internal,
 					      const struct ed_script *script);
+unsigned oracle_output_end_data_capture_fixed_probe(void (*public_entry)(obs_output_t *output),
+						    internal_fn rust_internal, const struct ed_script *script);
+unsigned oracle_output_end_data_capture_fixed_differs(const struct ed_script *script);
 unsigned oracle_output_end_data_capture_mutants(void);
 unsigned oracle_output_end_data_capture_mutant_probe(unsigned index, const struct ed_script *script);
 size_t oracle_output_end_data_capture_script_size(void);
@@ -553,6 +572,36 @@ unsigned oracle_output_end_data_capture_probe(void (*public_entry)(obs_output_t 
 		.rust_internal = rust_internal,
 	};
 	return compare(&original, &actual, script);
+}
+
+static const struct ed_side fixed = {
+	.public_entry = mutant_public,
+	.internal = mutant_internal,
+};
+
+/* The fixed copy against the Rust exports, on any input. */
+unsigned oracle_output_end_data_capture_fixed_probe(void (*public_entry)(obs_output_t *output),
+						    internal_fn rust_internal, const struct ed_script *script)
+{
+	const struct ed_side actual = {
+		.public_entry = public_entry,
+		.internal = obs_output_end_data_capture_internal,
+		.rust_internal = rust_internal,
+	};
+	current_shape = &fixed_shape;
+	unsigned result = compare(&fixed, &actual, script);
+	current_shape = NULL;
+	return result;
+}
+
+/* The original against the fixed copy: where the intentional difference is
+ * seen. */
+unsigned oracle_output_end_data_capture_fixed_differs(const struct ed_script *script)
+{
+	current_shape = &fixed_shape;
+	unsigned result = compare(&original, &fixed, script);
+	current_shape = NULL;
+	return result;
 }
 
 unsigned oracle_output_end_data_capture_mutants(void)
