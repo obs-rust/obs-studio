@@ -78,6 +78,7 @@
 #include "libobs/obs-sceneitem-save-add-fields.c.h"
 #include "libobs/obs-sceneitem-transition-stop-fields.c.h"
 #include "libobs/obs-scenes-prune-fields.c.h"
+#include "libobs/obs-scenes-update-transforms-fields.c.h"
 #include "libobs/obs-shader-param-introspection-fields.c.h"
 #include "libobs/obs-source-activate-fields.c.h"
 #include "libobs/obs-source-active-child-fields.c.h"

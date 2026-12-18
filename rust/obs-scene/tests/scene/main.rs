@@ -99,6 +99,8 @@ mod source_type_queries;
 mod source_type_queries_parity;
 mod transform_update;
 mod transform_update_parity;
+mod update_transforms;
+mod update_transforms_parity;
 
 mod bounds_place;
 mod bounds_place_parity;
