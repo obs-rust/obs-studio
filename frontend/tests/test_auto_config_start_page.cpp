@@ -1,9 +1,12 @@
 // Exercise the same generated form on first launch and when Tools opens a fresh wizard.
 #include "../wizards/AutoConfigStartForm.hpp"
 #include "../wizards/AutoConfigResultsForm.hpp"
+#include "ui_AutoConfigVideoPage.h"
 
 #include <QApplication>
 #include <QCheckBox>
+#include <QFile>
+#include <QRadioButton>
 #include <QSettings>
 #include <QPushButton>
 #include <QTemporaryDir>
@@ -413,6 +416,81 @@ static void checkResultsPage(AutoConfigPolicy::OutputMode mode, bool optIn, bool
 	}
 }
 
+static void checkLatencySettings()
+{
+	using namespace AutoConfigPolicy;
+	for (auto usage : {Usage{true, false}, Usage{true, true}, Usage{false, true}, Usage{false, false, true}}) {
+		for (auto mode : {OutputMode::Simple, OutputMode::Advanced, OutputMode::Unset}) {
+			for (bool optIn : {false, true}) {
+				for (bool low : {false, true}) {
+					QTemporaryDir directory;
+					const auto profileFile = directory.filePath("basic.ini");
+					const auto userFile = directory.filePath("user.ini");
+					QSettings profile(profileFile, QSettings::IniFormat);
+					QSettings user(userFile, QSettings::IniFormat);
+					profile.setValue("Output/DelayEnable", true);
+					int writes = 0;
+					applyLatency(savePlan(usage, mode, optIn, {}, false), low,
+						     [&](LatencyScope scope, const char *section, const char *key,
+							 bool value) {
+							     auto &settings = scope == LatencyScope::Profile ? profile
+													     : user;
+							     settings.setValue(
+								     QStringLiteral("%1/%2").arg(section, key), value);
+							     writes++;
+						     });
+					const bool applies = low && usage.stream &&
+							     (mode != OutputMode::Advanced || optIn);
+					if (writes != (applies ? 3 : 0)) {
+						qFatal("Expected %d latency key writes, got %d", applies ? 3 : 0,
+						       writes);
+					}
+					const QStringList expectedProfile =
+						applies ? QStringList{"Output/DelayEnable",
+								      "SimpleOutput/StreamLowLatency"}
+							: QStringList{"Output/DelayEnable"};
+					const QStringList expectedUser =
+						applies ? QStringList{"Audio/LowLatencyAudioBuffering"} : QStringList{};
+					if (profile.allKeys() != expectedProfile || user.allKeys() != expectedUser ||
+					    profile.value("Output/DelayEnable").toBool() == applies ||
+					    profile.value("SimpleOutput/StreamLowLatency").toBool() != applies ||
+					    user.value("Audio/LowLatencyAudioBuffering").toBool() != applies) {
+						qFatal("Unexpected latency settings in the temporary profile or user configuration");
+					}
+				}
+			}
+		}
+	}
+}
+
+static void checkLatencyWidgets()
+{
+	QWizardPage video;
+	Ui_AutoConfigVideoPage videoUi;
+	videoUi.setupUi(&video);
+	const auto *standard = video.findChild<QRadioButton *>("standardLatency");
+	auto *low = video.findChild<QRadioButton *>("lowLatency");
+	if (!standard || !low || !standard->isChecked() || low->isChecked() ||
+	    standard->text() != "Standard (recommended)" || low->text() != "Low latency (interactive streams)") {
+		qFatal("Expected a Standard default and a Low latency option on the streaming route");
+	}
+	low->click();
+	if (!low->isChecked() || standard->isChecked()) {
+		qFatal("Expected Low latency to replace the Standard selection");
+	}
+
+	QWizardPage results;
+	Ui_AutoConfigTestPage resultsUi;
+	resultsUi.setupUi(&results);
+	const auto *link = results.findChild<QLabel *>("latencyHelp");
+	if (!QFile::exists(QStringLiteral(LATENCY_HELP_FILE)) || !link || !link->openExternalLinks() ||
+	    !link->text().contains(
+		    "https://github.com/obs-rust/obs-studio/blob/master/docs/latency-and-buffering.md") ||
+	    !link->text().contains("What affects latency?")) {
+		qFatal("Expected the results to link to the latency and buffering help page");
+	}
+}
+
 int main(int argc, char **argv)
 {
 	qputenv("QT_QPA_PLATFORM", "offscreen");
@@ -426,6 +504,8 @@ int main(int argc, char **argv)
 	checkStages();
 	checkEncoderSelection();
 	checkSavePolicy();
+	checkLatencySettings();
+	checkLatencyWidgets();
 	checkProbeNotice(true);
 	checkProbeNotice(false);
 	checkResultsPage(OutputMode::Advanced, false, true);

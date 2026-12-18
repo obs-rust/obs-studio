@@ -137,4 +137,11 @@ template<typename WriteMode> void applyOutputMode(SavePlan plan, WriteMode write
 	}
 }
 
+enum class LatencyScope { Profile, User };
+
+template<typename Write> void applyLatency(SavePlan, bool, Write)
+{
+	// RED: latency choices are not applied yet.
+}
+
 } // namespace AutoConfigPolicy
