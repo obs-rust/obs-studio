@@ -75,6 +75,11 @@ pub struct ClientSnippetContext {
     pub http_token: String,
 }
 
+/// The server name in every generated client snippet: the name the
+/// repository's `.mcp.json` and the obs-rust.com/mcp/ guide use, so tool ids
+/// such as `mcp__obs__scenes_list` match the documented permission rules.
+pub const SERVER_NAME: &str = "obs";
+
 fn pretty(value: &serde_json::Value) -> String {
     serde_json::to_string_pretty(value).unwrap_or_default()
 }
@@ -85,7 +90,7 @@ pub fn opencode_local_config(ctx: &ClientSnippetContext) -> String {
     pretty(&json!({
         "$schema": "https://opencode.ai/config.json",
         "mcp": {
-            "obs-studio-rust": {
+            SERVER_NAME: {
                 "type": "local",
                 "command": [ctx.bridge_command, "--mcp-attach"],
                 "enabled": true
@@ -100,7 +105,7 @@ pub fn opencode_remote_config(ctx: &ClientSnippetContext) -> String {
     pretty(&json!({
         "$schema": "https://opencode.ai/config.json",
         "mcp": {
-            "obs-studio-rust": {
+            SERVER_NAME: {
                 "type": "remote",
                 "url": ctx.http_url,
                 "headers": {
@@ -117,7 +122,7 @@ pub fn opencode_remote_config(ctx: &ClientSnippetContext) -> String {
 pub fn claude_code_config(ctx: &ClientSnippetContext) -> String {
     pretty(&json!({
         "mcpServers": {
-            "obs-studio-rust": {
+            SERVER_NAME: {
                 "command": ctx.bridge_command,
                 "args": ["--mcp-attach"]
             }
@@ -136,7 +141,7 @@ pub fn cursor_config(ctx: &ClientSnippetContext) -> String {
 pub fn vscode_config(ctx: &ClientSnippetContext) -> String {
     pretty(&json!({
         "servers": {
-            "obs-studio-rust": {
+            SERVER_NAME: {
                 "type": "stdio",
                 "command": ctx.bridge_command,
                 "args": ["--mcp-attach"]

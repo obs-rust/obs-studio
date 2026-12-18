@@ -270,44 +270,63 @@ fn config_generates_valid_opencode_local_and_remote_snippets() {
     };
 
     let local: Value = serde_json::from_str(&opencode_local_config(&ctx)).expect("opencode local");
-    assert_eq!(local["mcp"]["obs-studio-rust"]["type"], "local");
+    assert_eq!(local["mcp"]["obs"]["type"], "local");
     assert_eq!(
-        local["mcp"]["obs-studio-rust"]["command"],
+        local["mcp"]["obs"]["command"],
         json!(["/usr/bin/obs-studio-rust", "--mcp-attach"])
     );
 
     let remote: Value =
         serde_json::from_str(&opencode_remote_config(&ctx)).expect("opencode remote");
-    assert_eq!(remote["mcp"]["obs-studio-rust"]["type"], "remote");
+    assert_eq!(remote["mcp"]["obs"]["type"], "remote");
+    assert_eq!(remote["mcp"]["obs"]["url"], "http://127.0.0.1:4456/mcp");
     assert_eq!(
-        remote["mcp"]["obs-studio-rust"]["url"],
-        "http://127.0.0.1:4456/mcp"
-    );
-    assert_eq!(
-        remote["mcp"]["obs-studio-rust"]["headers"]["Authorization"],
+        remote["mcp"]["obs"]["headers"]["Authorization"],
         "Bearer deadbeef"
     );
 
     let claude: Value = serde_json::from_str(&claude_code_config(&ctx)).expect("claude code");
     assert_eq!(
-        claude["mcpServers"]["obs-studio-rust"]["command"],
+        claude["mcpServers"]["obs"]["command"],
         "/usr/bin/obs-studio-rust"
     );
-    assert_eq!(
-        claude["mcpServers"]["obs-studio-rust"]["args"],
-        json!(["--mcp-attach"])
-    );
+    assert_eq!(claude["mcpServers"]["obs"]["args"], json!(["--mcp-attach"]));
 
     let cursor: Value = serde_json::from_str(&cursor_config(&ctx)).expect("cursor");
-    assert_eq!(
-        cursor["mcpServers"]["obs-studio-rust"]["args"],
-        json!(["--mcp-attach"])
-    );
+    assert_eq!(cursor["mcpServers"]["obs"]["args"], json!(["--mcp-attach"]));
 
     let vscode: Value = serde_json::from_str(&vscode_config(&ctx)).expect("vscode");
-    assert_eq!(vscode["servers"]["obs-studio-rust"]["type"], "stdio");
-    assert_eq!(
-        vscode["servers"]["obs-studio-rust"]["args"],
-        json!(["--mcp-attach"])
-    );
+    assert_eq!(vscode["servers"]["obs"]["type"], "stdio");
+    assert_eq!(vscode["servers"]["obs"]["args"], json!(["--mcp-attach"]));
+}
+
+/// Every generated snippet names the server `obs`, the name the repository's
+/// `.mcp.json` and the obs-rust.com/mcp/ guide use, so documented
+/// `mcp__obs__*` permission rules match a config copied from the app.
+#[test]
+fn config_snippets_use_the_documented_server_name() {
+    let repo: Value = serde_json::from_slice(
+        &std::fs::read(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.mcp.json"))
+            .expect("repository .mcp.json"),
+    )
+    .expect("valid .mcp.json");
+    let documented: Vec<&String> = repo["mcpServers"].as_object().unwrap().keys().collect();
+    assert_eq!(documented, ["obs"]);
+
+    let ctx = ClientSnippetContext {
+        bridge_command: "obs-studio-rust".to_owned(),
+        http_url: "http://127.0.0.1:4456/mcp".to_owned(),
+        http_token: "t".to_owned(),
+    };
+    for (snippet, container) in [
+        (opencode_local_config(&ctx), "mcp"),
+        (opencode_remote_config(&ctx), "mcp"),
+        (claude_code_config(&ctx), "mcpServers"),
+        (cursor_config(&ctx), "mcpServers"),
+        (vscode_config(&ctx), "servers"),
+    ] {
+        let parsed: Value = serde_json::from_str(&snippet).expect("snippet json");
+        let names: Vec<&String> = parsed[container].as_object().unwrap().keys().collect();
+        assert_eq!(names, documented, "{snippet}");
+    }
 }
