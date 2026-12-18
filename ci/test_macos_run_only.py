@@ -167,6 +167,70 @@ class AppBuildTest(unittest.TestCase):
         self.assertNotIn("xcrun", identity)
 
 
+def release_jobs():
+    return dict(re.findall(r"^  ([\w-]+):\n(.*?)(?=^  [\w-]+:\n|\Z)",
+                          (ROOT / ".github/workflows/release-rust.yaml").read_text().split("\njobs:\n", 1)[1],
+                          re.M | re.S))
+
+
+class ReleaseSignTest(unittest.TestCase):
+    """The release builds the arm64 app on Linux; one short macOS job signs it (#7124)."""
+
+    def test_only_the_signing_job_signs_packages_or_notarizes(self):
+        found = {}
+        for path in sorted((ROOT / ".github/workflows").glob("*.y*ml")):
+            text = path.read_text()
+            for name, body in re.findall(r"^  ([\w-]+):\n(.*?)(?=^  [\w-]+:\n|\Z)", text, re.M | re.S):
+                if re.search(r"codesign --sign|hdiutil create|notarytool|stapler staple", body):
+                    found[f"{path.name}:{name}"] = body
+        self.assertEqual(sorted(found), [], "signing belongs to ci/macos_sign.py, called by macos_sign")
+        sign = release_jobs()["macos_sign"]
+        self.assertIn("ci/macos_sign.py sign", sign)
+        self.assertIn("ci/macos_sign.py dmg", sign)
+        self.assertIn("ci/macos_sign.py notarize", sign)
+
+    def test_signing_job_compiles_nothing(self):
+        sign = release_jobs()["macos_sign"]
+        self.assertIn("name: Sign and notarize macOS 🔏", sign)
+        self.assertIn("runs-on: macos-26", sign)
+        self.assertIn("needs: [check, build]", sign)
+        self.assertIn("if: needs.check.outputs.macos_sign == 'true'", sign)
+        self.assertIn("timeout-minutes: 45", sign)
+        self.assertIn("uses: ./.github/actions/setup-macos-codesigning", sign)
+        for command in ("cmake", "xcodebuild", "soldr", "swiftc", "clang", "brew install", "rcodesign"):
+            with self.subTest(command=command):
+                self.assertNotIn(command, sign)
+
+    def test_check_decides_macos_sign_for_this_repository_only(self):
+        text = (ROOT / ".github/workflows/release-rust.yaml").read_text()
+        self.assertIn("macos_sign: ${{ steps.sign.outputs.macos_sign }}", text)
+        self.assertIn("obs-rust/obs-studio", release_jobs()["check"].split("id: sign", 1)[1])
+
+    def test_arm64_app_is_built_on_linux_and_uploaded_for_signing(self):
+        build = release_jobs()["build"]
+        self.assertRegex(build, r"- os: macos\n\s+runner: ubuntu-26\.04\n\s+target: arm64")
+        self.assertIn("ci/macos_app_build.py --arch arm64 --config RelWithDebInfo --rust-libobs ON", build)
+        self.assertIn("name: obs-studio-rust-macos-arm64-app", build)
+        for text in ("OBS-Studio-Rust-arm64.app.tar.gz", ".sha256", "sign-manifest.json", "ci/macos_app_bundle.py verify"):
+            self.assertIn(text, build)
+        for block in re.split(r"^      - ", build, flags=re.M):
+            if re.match(r"name: (Select Xcode|Set Up Code Signing|Build OBS-Studio-Rust|Package OBS-Studio-Rust)", block):
+                gate = re.split(r"\n        (?:run|with|env):", block)[0]
+                self.assertIn("matrix.target == 'x86_64'", gate, block[:60])
+
+    def test_forks_get_an_ad_hoc_tarball_instead(self):
+        build = release_jobs()["build"]
+        self.assertIn("needs.check.outputs.macos_sign != 'true'", build)
+        self.assertIn(".tar.xz", build)
+
+    def test_release_and_feed_need_the_signing_job(self):
+        jobs_ = release_jobs()
+        self.assertIn("needs: [check, build, macos_sign]", jobs_["macos_smoke"])
+        self.assertIn("macos_sign", jobs_["release"].split("runs-on:")[0])
+        self.assertIn("needs.macos_sign.result == 'success'", jobs_["release"])
+        self.assertIn("macos_sign", jobs_["nightly_feed"].split("runs-on:")[0])
+
+
 class WorkspaceTest(unittest.TestCase):
     def test_restore_removes_privileged_common_parent_and_propagates_real_errors(self):
         import macos_test_workspace as workspace
