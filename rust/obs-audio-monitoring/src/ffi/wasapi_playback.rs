@@ -19,6 +19,7 @@
 //! no other host links a shim whose steps it never defines.
 
 use core::ffi::c_void;
+use core::sync::atomic::{AtomicU64, Ordering};
 
 use crate::wasapi_playback::{self, Audio, Host};
 
@@ -82,7 +83,7 @@ unsafe extern "C" {
     fn wasapi_playback_copy_to_output(playback: *mut c_void);
     fn wasapi_playback_release_buffer(playback: *mut c_void) -> i32;
 
-    fn wasapi_playback_last_frame_ts(monitor: *const c_void) -> u64;
+    fn wasapi_playback_last_frame_ts(monitor: *const c_void) -> *const u64;
     fn wasapi_playback_now_ns() -> u64;
     fn wasapi_playback_stale(monitor: *mut c_void, cur_time: u64) -> bool;
     fn wasapi_playback_deque_clear(monitor: *mut c_void);
@@ -204,8 +205,11 @@ impl Host for Adapter {
     }
 
     fn last_frame_ts(&mut self, monitor: Self::Monitor) -> u64 {
-        // SAFETY: a monitor the adapter returned.
-        unsafe { wasapi_playback_last_frame_ts(monitor) }
+        // SAFETY: a monitor the adapter returned; the adapter returns the
+        // address of its live source's aligned `uint64_t last_frame_ts`,
+        // which the video thread stores atomically (#7089).
+        unsafe { AtomicU64::from_ptr(wasapi_playback_last_frame_ts(monitor).cast_mut()) }
+            .load(Ordering::Relaxed)
     }
 
     fn now_ns(&mut self) -> u64 {

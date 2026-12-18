@@ -59,10 +59,19 @@ void obs_source_preload_internal_lock_async(obs_source_t *source)
 	pthread_mutex_lock(&source->async_mutex);
 }
 
-void obs_source_preload_internal_set_last_frame_ts(obs_source_t *source, const struct obs_source_frame *frame);
-void obs_source_preload_internal_set_last_frame_ts(obs_source_t *source, const struct obs_source_frame *frame)
+/* source->last_frame_ts = frame->timestamp, as the field's address and the
+ * frame's timestamp: the Rust side stores the field as a relaxed 64-bit
+ * atomic, since the audio monitors read it with no lock (#7089). */
+uint64_t *obs_source_preload_internal_last_frame_ts_ptr(obs_source_t *source);
+uint64_t *obs_source_preload_internal_last_frame_ts_ptr(obs_source_t *source)
 {
-	source->last_frame_ts = frame->timestamp;
+	return &source->last_frame_ts;
+}
+
+uint64_t obs_source_preload_internal_frame_timestamp(const struct obs_source_frame *frame);
+uint64_t obs_source_preload_internal_frame_timestamp(const struct obs_source_frame *frame)
+{
+	return frame->timestamp;
 }
 
 void obs_source_preload_internal_unlock_async(obs_source_t *source);

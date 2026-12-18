@@ -57,7 +57,7 @@ struct obs_monitoring_mix_source_handle *obs_monitoring_mix_source_create(uint32
 void obs_monitoring_mix_source_destroy(struct obs_monitoring_mix_source_handle *handle);
 void obs_monitoring_mix_source_push(const struct obs_monitoring_mix_source_handle *handle, const float *const *planes,
 				    uint32_t channels, uint32_t frames, uint64_t timestamp, uint64_t now_ns,
-				    uint64_t last_frame_ts, int64_t sync_offset, bool decouple_audio);
+				    const uint64_t *last_frame_ts, int64_t sync_offset, bool decouple_audio);
 uint32_t obs_monitoring_mix_source_mix(const struct obs_monitoring_mix_source_handle *handle, float *const *mix_planes,
 				       uint32_t channels, uint32_t max_frames, float volume);
 void obs_monitoring_mix_clamp(float *const *mix_planes, uint32_t channels, uint32_t frames);

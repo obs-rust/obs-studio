@@ -154,11 +154,12 @@ static bool mmix_ref_process_delay(struct obs_monitoring_mix_source_handle *h, c
 
 void obs_monitoring_mix_source_push(const struct obs_monitoring_mix_source_handle *handle, const float *const *planes,
 				    uint32_t channels, uint32_t frames, uint64_t timestamp, uint64_t now_ns,
-				    uint64_t last_frame_ts, int64_t sync_offset, bool decouple_audio)
+				    const uint64_t *last_frame_ts_ptr, int64_t sync_offset, bool decouple_audio)
 {
 	if (!handle || !planes || channels == 0 || frames == 0) {
 		return;
 	}
+	const uint64_t last_frame_ts = *last_frame_ts_ptr;
 
 	struct obs_monitoring_mix_source_handle *h = (struct obs_monitoring_mix_source_handle *)(uintptr_t)handle;
 	const float *delayed_planes[MAX_AUDIO_CHANNELS] = {0};

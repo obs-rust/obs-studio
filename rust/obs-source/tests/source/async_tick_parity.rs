@@ -20,6 +20,7 @@
 //! proptest. Eight mutants, built on the same adapters and the same safe
 //! core, must not match. No intentional differences or exclusions.
 use core::ffi::c_void;
+use core::sync::atomic::{AtomicU64, Ordering};
 use obs_source::async_tick::{self, Host, Slot};
 use obs_source::ffi::source_async_tick as rust;
 use proptest::prelude::*;
@@ -108,7 +109,7 @@ unsafe extern "C" {
     fn obs_source_async_tick_last_sys_timestamp(source: *const c_void) -> u64;
     fn obs_source_async_tick_set_last_sys_timestamp(source: *mut c_void, ts: u64);
     fn obs_source_async_tick_last_frame_ts(source: *const c_void) -> u64;
-    fn obs_source_async_tick_set_last_frame_ts(source: *mut c_void, ts: u64);
+    fn obs_source_async_tick_last_frame_ts_ptr(source: *mut c_void) -> *mut u64;
     fn obs_source_async_tick_unbuffered(source: *const c_void) -> bool;
     fn obs_source_async_tick_queued(source: *const c_void) -> usize;
     fn obs_source_async_tick_queued_frame(source: *const c_void, index: usize) -> *mut c_void;
@@ -258,7 +259,8 @@ impl Host for MutantHost {
     fn set_last_frame_ts(&self, s: Src, ts: u64) {
         self.flush();
         if !self.is(Mutant::NoLastFrameTs) {
-            unsafe { obs_source_async_tick_set_last_frame_ts(s.0, ts) }
+            unsafe { AtomicU64::from_ptr(obs_source_async_tick_last_frame_ts_ptr(s.0)) }
+                .store(ts, Ordering::Relaxed);
         }
     }
     fn async_unbuffered(&self, s: Src) -> bool {

@@ -12,9 +12,12 @@
 //! own. A NULL source logs the `obs_source_valid()` line of the public
 //! entry, `obs_source_preload_video`.
 //!
-//! No intentional differences from C.
+//! Intentional difference from C (#7089): the `last_frame_ts` write is a
+//! relaxed 64-bit atomic store through the field's address, since the audio
+//! monitors read the field with no lock.
 
 use core::ffi::{CStr, c_char, c_int, c_void};
+use core::sync::atomic::{AtomicU64, Ordering};
 
 use crate::ffi::source_frame_copy::obs_source_frame_copy_shape;
 use crate::frame_copy::Shape;
@@ -32,7 +35,8 @@ unsafe extern "C" {
     fn obs_source_preload_internal_create_preload(source: *mut c_void, frame: *const c_void);
     fn obs_source_preload_internal_copy(source: *mut c_void, frame: *const c_void);
     fn obs_source_preload_internal_lock_async(source: *mut c_void);
-    fn obs_source_preload_internal_set_last_frame_ts(source: *mut c_void, frame: *const c_void);
+    fn obs_source_preload_internal_last_frame_ts_ptr(source: *mut c_void) -> *mut u64;
+    fn obs_source_preload_internal_frame_timestamp(frame: *const c_void) -> u64;
     fn obs_source_preload_internal_unlock_async(source: *mut c_void);
     fn blog(level: c_int, format: *const c_char, ...);
 }
@@ -101,8 +105,15 @@ impl Host for Libobs {
         unsafe { obs_source_preload_internal_lock_async(source) }
     }
     fn set_last_frame_ts(&self, source: *mut c_void, frame: *const c_void) {
-        // SAFETY: a live source with its async_mutex held, and a live frame.
-        unsafe { obs_source_preload_internal_set_last_frame_ts(source, frame) }
+        // SAFETY: a live source with its async_mutex held, and a live frame;
+        // the adapter returns the address of the source's aligned
+        // `uint64_t last_frame_ts`.
+        unsafe {
+            AtomicU64::from_ptr(obs_source_preload_internal_last_frame_ts_ptr(source)).store(
+                obs_source_preload_internal_frame_timestamp(frame),
+                Ordering::Relaxed,
+            );
+        }
     }
     fn unlock_async(&self, source: *mut c_void) {
         // SAFETY: a live source whose async_mutex this call locked.

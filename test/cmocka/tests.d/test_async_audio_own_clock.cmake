@@ -9,7 +9,8 @@ if(OS_LINUX AND TARGET OBS::libobs-opengl)
     PRIVATE GRAPHICS_MODULE_PATH="$<TARGET_FILE:OBS::libobs-opengl>"
   )
   target_include_directories(test_async_audio_own_clock PRIVATE ${CMOCKA_INCLUDE_DIR})
-  target_link_libraries(test_async_audio_own_clock PRIVATE OBS::libobs ${CMOCKA_LIBRARIES} m)
+  # OBS::caption for obs-internal.h: the monitor case reads source->last_frame_ts (#7089).
+  target_link_libraries(test_async_audio_own_clock PRIVATE OBS::libobs OBS::caption ${CMOCKA_LIBRARIES} m)
   add_dependencies(test_async_audio_own_clock libobs-opengl)
   add_dependencies(cmocka-tests test_async_audio_own_clock)
   # libobs finds its effect files relative to the working directory.
