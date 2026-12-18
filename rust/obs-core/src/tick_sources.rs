@@ -22,12 +22,10 @@
     clippy::unwrap_used,
     clippy::expect_used,
     clippy::panic,
+    clippy::todo,
     clippy::unimplemented,
     clippy::unreachable
 )]
-// RED: tick() below is `todo!()` until the GREEN commit fills it in; GREEN
-// removes this allow and adds `clippy::todo` to the deny list.
-#![allow(clippy::todo)]
 
 /// The frame pass as the original sees it; each method is one C step.
 pub trait Tick {
@@ -73,7 +71,38 @@ pub trait Tick {
 }
 
 /// Tick the source list once and return `cur_time` unchanged.
-pub fn tick<T: Tick>(t: &mut T, _cur_time: u64, _last_time: u64, _interval_ns: u64) -> u64 {
-    let _ = t;
-    todo!("obs_video_tick_sources")
+pub fn tick<T: Tick>(t: &mut T, cur_time: u64, last_time: u64, interval_ns: u64) -> u64 {
+    let seconds = t.frame_seconds(cur_time, last_time, interval_ns);
+
+    t.lock_draw_callbacks();
+    t.call_tick_callbacks(seconds);
+    t.unlock_draw_callbacks();
+
+    t.clear_snapshot();
+    t.lock_sources();
+    let mut source = t.first_source();
+    while let Some(current) = source {
+        if !t.removed(current)
+            && let Some(reference) = t.get_ref(current)
+        {
+            t.push_snapshot(reference);
+        }
+        source = t.next_source(current);
+    }
+    t.unlock_sources();
+
+    let mut index = 0;
+    while index < t.snapshot_len() {
+        if let Some(source) = t.snapshot_at(index) {
+            if !t.removed(source) {
+                let start = t.profiler_start();
+                t.video_tick(source, seconds);
+                t.profiler_end(source, start);
+            }
+            t.release(source);
+        }
+        index = index.wrapping_add(1);
+    }
+
+    cur_time
 }

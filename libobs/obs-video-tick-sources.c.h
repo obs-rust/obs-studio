@@ -1,4 +1,4 @@
-#include "libobs/build/libobs.pch.h"
+#include "libobs/build/libobs-ported-video-tick-sources.pch.h"
 
 uint64_t obs_video_tick_sources(struct obs_core_data *data, uint64_t cur_time, uint64_t last_time, uint64_t interval_ns)
 {
