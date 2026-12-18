@@ -1,5 +1,6 @@
 // Exercise the same generated form on first launch and when Tools opens a fresh wizard.
 #include "../wizards/AutoConfigStartForm.hpp"
+#include "../wizards/AutoConfigResultsForm.hpp"
 
 #include <QApplication>
 #include <QSettings>
@@ -137,27 +138,111 @@ static void checkStartPage(bool virtualCamera)
 	}
 }
 
-static void checkAcceptKeepsAdvanced()
+static void checkSavePolicy()
 {
+	using namespace AutoConfigPolicy;
+	for (auto mode : {OutputMode::Simple, OutputMode::Advanced, OutputMode::Unset}) {
+		for (auto type : {Type::Streaming, Type::Recording, Type::VirtualCam}) {
+			for (bool optIn : {false, true}) {
+				for (bool separateRecordingEncoder : {false, true}) {
+					for (bool replaceFps : {false, true}) {
+						const auto plan = savePlan(type, mode, optIn, separateRecordingEncoder,
+									   replaceFps);
+						const bool keepAdvanced = mode == OutputMode::Advanced && !optIn;
+						if (plan.writeSimpleMode != !keepAdvanced ||
+						    changesOutputMode(mode, optIn) !=
+							    (mode != OutputMode::Simple && !keepAdvanced) ||
+						    plan.stream != (type == Type::Streaming) ||
+						    plan.recordingEncoder != separateRecordingEncoder ||
+						    plan.fps != replaceFps) {
+							qFatal("Unexpected save plan for mode %d, usage %d, opt-in %d",
+							       int(mode), int(type), optIn);
+						}
+					}
+				}
+			}
+		}
+	}
+}
+
+static void checkResultsPage(AutoConfigPolicy::OutputMode mode, bool optIn, bool accept)
+{
+	using namespace AutoConfigPolicy;
 	QTemporaryDir path;
 	if (!path.isValid()) {
 		qFatal("Could not create a temporary profile");
 	}
-	QSettings profile(path.filePath("basic.ini"), QSettings::IniFormat);
-	profile.setValue("Output/Mode", "Advanced");
+	const auto fileName = path.filePath("basic.ini");
+	QSettings profile(fileName, QSettings::IniFormat);
+	const QString current = mode == OutputMode::Advanced ? "Advanced"
+				: mode == OutputMode::Simple ? "Simple"
+							     : "Not set";
+	if (mode != OutputMode::Unset) {
+		profile.setValue("Output/Mode", current);
+	}
+	profile.sync();
+
 	QWizard wizard;
-	wizard.addPage(new QWizardPage);
+	auto *page = new QWizardPage;
+	Ui_AutoConfigTestPage ui;
+	ui.setupUi(page);
+	auto *form = new QFormLayout;
+	ui.finishPageLayout->insertLayout(3, form);
+	ui.stackedWidget->setCurrentWidget(ui.finishPage);
+	AutoConfigResultsForm::showOutputMode(ui, *form, mode, current);
 	QObject::connect(&wizard, &QDialog::accepted, [&] {
-		const auto current = profile.value("Output/Mode").toByteArray();
-		AutoConfigPolicy::applyOutputMode(current.constData(), false,
-						  [&](const char *mode) { profile.setValue("Output/Mode", mode); });
+		const auto plan = savePlan(Type::Recording, mode, ui.switchOutputMode->isChecked(), true, true);
+		applyOutputMode(plan, [&](const char *value) { profile.setValue("Output/Mode", value); });
 		profile.sync();
 	});
+	wizard.addPage(page);
 	wizard.show();
-	wizard.button(QWizard::FinishButton)->click();
-	const auto mode = profile.value("Output/Mode").toString();
-	if (wizard.result() != QDialog::Accepted || mode != "Advanced") {
-		qFatal("Accept without opt-in must keep Advanced output mode, got %s", qPrintable(mode));
+	QApplication::processEvents();
+
+	const bool advanced = mode == OutputMode::Advanced;
+	if (ui.switchOutputMode->isVisible() != advanced || ui.advancedOutputNotice->isVisible() != advanced ||
+	    ui.switchOutputMode->isChecked()) {
+		qFatal("Expected the opt-in and notice only for Advanced, with opt-in unchecked");
+	}
+	if (advanced &&
+	    (ui.switchOutputMode->text() != "Switch Output Mode from Advanced to Simple so these results take effect" ||
+	     ui.advancedOutputNotice->text() !=
+		     "Encoder, video bitrate, and recording quality changes apply only in "
+		     "Simple mode. Video and any stream service changes apply in either mode." ||
+	     !ui.advancedOutputNotice->wordWrap())) {
+		qFatal("Missing Advanced output warning");
+	}
+
+	const auto modeRowVisible = [&] {
+		const auto labels = ui.finishPage->findChildren<QLabel *>();
+		for (const auto *label : labels) {
+			if (label->isVisible() && label->text() == current + QStringLiteral(" → Simple")) {
+				return true;
+			}
+		}
+		return false;
+	};
+	if (modeRowVisible() != (mode == OutputMode::Unset)) {
+		qFatal("Unexpected output-mode row before opt-in");
+	}
+	if (optIn) {
+		ui.switchOutputMode->click();
+		if (!modeRowVisible()) {
+			qFatal("Opt-in should show Advanced → Simple");
+		}
+		ui.switchOutputMode->click();
+		if (modeRowVisible()) {
+			qFatal("Clearing opt-in should hide the output-mode row");
+		}
+		ui.switchOutputMode->click();
+	}
+
+	wizard.button(accept ? QWizard::FinishButton : QWizard::CancelButton)->click();
+	const QSettings saved(fileName, QSettings::IniFormat);
+	const auto savedMode = saved.value("Output/Mode").toString();
+	const auto expectedMode = accept && (!advanced || optIn) ? QString("Simple") : current;
+	if ((wizard.result() == QDialog::Accepted) != accept || savedMode != expectedMode) {
+		qFatal("Expected saved output mode %s, got %s", qPrintable(expectedMode), qPrintable(savedMode));
 	}
 }
 
@@ -169,6 +254,12 @@ int main(int argc, char **argv)
 	app.installTranslator(&locale);
 	checkStartPage(false);
 	checkStartPage(true);
-	checkAcceptKeepsAdvanced();
+	using AutoConfigPolicy::OutputMode;
+	checkSavePolicy();
+	checkResultsPage(OutputMode::Advanced, false, true);
+	checkResultsPage(OutputMode::Advanced, true, true);
+	checkResultsPage(OutputMode::Advanced, true, false);
+	checkResultsPage(OutputMode::Simple, false, true);
+	checkResultsPage(OutputMode::Unset, false, true);
 	return 0;
 }

@@ -46,6 +46,9 @@ class AutoConfigTestPage : public QWizardPage {
 	void TestStreamEncoderThread();
 	void TestRecordingEncoderThread();
 
+	void ApplyServiceLimits();
+	void AddStreamingResults();
+	void AddMultitrackResults();
 	void FinalizeResults();
 
 	struct ServerInfo {

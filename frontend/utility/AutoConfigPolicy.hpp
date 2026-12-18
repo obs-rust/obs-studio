@@ -24,9 +24,32 @@ constexpr Route route(Type type)
 	return {};
 }
 
-template<typename WriteMode> void applyOutputMode(const char *, bool, WriteMode writeMode)
+enum class OutputMode { Unset, Simple, Advanced };
+
+struct SavePlan {
+	bool writeSimpleMode;
+	bool stream;
+	bool recordingEncoder;
+	bool fps;
+};
+
+constexpr bool changesOutputMode(OutputMode mode, bool switchToSimple)
 {
-	writeMode("Simple");
+	return mode == OutputMode::Unset || (mode == OutputMode::Advanced && switchToSimple);
+}
+
+constexpr SavePlan savePlan(Type type, OutputMode mode, bool switchToSimple, bool separateRecordingEncoder,
+			    bool replaceFps)
+{
+	const bool writeSimpleMode = mode != OutputMode::Advanced || switchToSimple;
+	return {writeSimpleMode, type == Type::Streaming, separateRecordingEncoder, replaceFps};
+}
+
+template<typename WriteMode> void applyOutputMode(SavePlan plan, WriteMode writeMode)
+{
+	if (plan.writeSimpleMode) {
+		writeMode("Simple");
+	}
 }
 
 } // namespace AutoConfigPolicy

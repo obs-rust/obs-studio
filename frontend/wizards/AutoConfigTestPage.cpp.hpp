@@ -944,15 +944,33 @@ void AutoConfigTestPage::TestRecordingEncoderThread()
 	QMetaObject::invokeMethod(this, &AutoConfigTestPage::NextStage);
 }
 
-#define ENCODER_TEXT(x) "Basic.Settings.Output.Simple.Encoder." x
-#define ENCODER_SOFTWARE ENCODER_TEXT("Software")
-#define ENCODER_NVENC ENCODER_TEXT("Hardware.NVENC.H264")
-#define ENCODER_QSV ENCODER_TEXT("Hardware.QSV.H264")
-#define ENCODER_AMD ENCODER_TEXT("Hardware.AMD.H264")
-#define ENCODER_APPLE ENCODER_TEXT("Hardware.Apple.H264")
+extern const char *get_simple_output_encoder(const char *encoder);
 
-#define QUALITY_SAME "Basic.Settings.Output.Simple.RecordingQuality.Stream"
-#define QUALITY_HIGH "Basic.Settings.Output.Simple.RecordingQuality.Small"
+static QString autoConfigEncoderName(const char *id)
+{
+	if (!id || !*id) {
+		return QTStr(TEST_STR("Result.NotSet"));
+	}
+	if (strcmp(id, SIMPLE_ENCODER_X264_LOWCPU) == 0) {
+		return QTStr("Basic.Settings.Output.Simple.Encoder.SoftwareLowCPU");
+	}
+	const char *name = obs_encoder_get_display_name(get_simple_output_encoder(id));
+	return QString::fromUtf8(name ? name : id);
+}
+
+static QString autoConfigQualityName(const char *id)
+{
+	if (!id || !*id) {
+		return QTStr(TEST_STR("Result.NotSet"));
+	}
+	const auto key = std::string("Basic.Settings.Output.Simple.RecordingQuality.") + id;
+	return QTStr(key.c_str());
+}
+
+static QString autoConfigResolution(int64_t width, int64_t height)
+{
+	return QStringLiteral("%1x%2").arg(width).arg(height);
+}
 
 void set_closest_res(int &cx, int &cy, struct obs_service_resolution *res_list, size_t count)
 {
@@ -974,129 +992,172 @@ void set_closest_res(int &cx, int &cy, struct obs_service_resolution *res_list, 
 	}
 }
 
+void AutoConfigTestPage::ApplyServiceLimits()
+{
+	const char *serverType = wiz->customServer ? "rtmp_custom" : "rtmp_common";
+
+	OBSServiceAutoRelease service = obs_service_create(serverType, "temp_service", nullptr, nullptr);
+
+	OBSDataAutoRelease service_settings = obs_data_create();
+	OBSDataAutoRelease vencoder_settings = obs_data_create();
+
+	if (wiz->testMultitrackVideo && wiz->multitrackVideo.testSuccessful &&
+	    !wiz->multitrackVideo.bitrate.has_value()) {
+		wiz->multitrackVideo.bitrate = wiz->idealBitrate;
+	}
+
+	obs_data_set_int(vencoder_settings, "bitrate", wiz->idealBitrate);
+
+	obs_data_set_string(service_settings, "service", wiz->serviceName.c_str());
+	obs_service_update(service, service_settings);
+	obs_service_apply_encoder_settings(service, vencoder_settings, nullptr);
+
+	BPtr<obs_service_resolution> res_list;
+	size_t res_count;
+	int maxFPS;
+	obs_service_get_supported_resolutions(service, &res_list, &res_count);
+	obs_service_get_max_fps(service, &maxFPS);
+
+	if (res_list) {
+		set_closest_res(wiz->idealResolutionCX, wiz->idealResolutionCY, res_list, res_count);
+	}
+	if (maxFPS) {
+		double idealFPS = (double)wiz->idealFPSNum / (double)wiz->idealFPSDen;
+		if (idealFPS > (double)maxFPS) {
+			wiz->idealFPSNum = maxFPS;
+			wiz->idealFPSDen = 1;
+		}
+	}
+
+	wiz->idealBitrate = (int)obs_data_get_int(vencoder_settings, "bitrate");
+}
+
+void AutoConfigTestPage::AddStreamingResults()
+{
+	using AutoConfigResultsForm::addChange;
+	auto *main = OBSBasic::Get();
+	auto *config = main->Config();
+	auto *service = main->GetService();
+	OBSDataAutoRelease settings = obs_service_get_settings(service);
+	const auto notSet = QTStr(TEST_STR("Result.NotSet"));
+	const auto custom = QTStr("Basic.AutoConfig.StreamPage.Service.Custom");
+	const char *serviceType = obs_service_get_type(service);
+	const bool oldCustom = serviceType && strcmp(serviceType, "rtmp_custom") == 0;
+	const auto oldService = oldCustom ? custom : QString::fromUtf8(obs_data_get_string(settings, "service"));
+
+	addChange(*results, "Basic.AutoConfig.StreamPage.Service", oldService.isEmpty() ? notSet : oldService,
+		  wiz->customServer ? custom : QString::fromStdString(wiz->serviceName));
+	const auto serverDisplay = [&](const QString &address, bool customServer) {
+		if (address.isEmpty()) {
+			return notSet;
+		}
+		if (!customServer) {
+			return address;
+		}
+		// Custom URLs may contain credentials, stream IDs or keys.
+		const QUrl url(address);
+		return url.host().isEmpty() ? custom : url.adjusted(QUrl::RemoveUserInfo).authority();
+	};
+	addChange(*results, "Basic.AutoConfig.StreamPage.Server",
+		  serverDisplay(QString::fromUtf8(obs_data_get_string(settings, "server")), oldCustom),
+		  serverDisplay(QString::fromStdString(wiz->server), wiz->customServer));
+	const std::string oldKey = obs_data_get_string(settings, "key");
+	const auto newKey = wiz->SaveStreamKey() ? wiz->key : std::string{};
+	if (oldKey != newKey) {
+		addChange(*results, "Basic.AutoConfig.StreamPage.StreamKey",
+			  oldKey.empty() ? notSet : QTStr(TEST_STR("Result.SavedKey")),
+			  newKey.empty() ? notSet : QTStr(TEST_STR("Result.NewKey")));
+	}
+
+	addChange(*results, "Basic.Settings.Output.VideoBitrate",
+		  QString::number(config_get_int(config, "SimpleOutput", "VBitrate")),
+		  QString::number(wiz->idealBitrate));
+	addChange(*results, TEST_RESULT_SE,
+		  autoConfigEncoderName(config_get_string(config, "SimpleOutput", "StreamEncoder")),
+		  autoConfigEncoderName(wiz->GetEncoderId(wiz->streamingEncoder)));
+	if (config_get_bool(config, "SimpleOutput", "UseAdvanced")) {
+		addChange(*results, "Basic.Settings.Output.Advanced", QTStr("Yes"), QTStr("No"));
+	}
+}
+
+void AutoConfigTestPage::AddMultitrackResults()
+{
+	using AutoConfigResultsForm::addChange;
+	auto *config = OBSBasic::Get()->Config();
+	const auto &multitrack = wiz->multitrackVideo;
+	const auto yesNo = [](bool enabled) {
+		return enabled ? QTStr("Yes") : QTStr("No");
+	};
+	addChange(*results, "Basic.Settings.Stream.MultitrackVideoLabel",
+		  yesNo(config_get_bool(config, "Stream1", "EnableMultitrackVideo")), yesNo(multitrack.testSuccessful));
+
+	const auto automatic = QTStr("Automatic");
+	const auto target = "MultitrackVideoTargetBitrate";
+	if (multitrack.targetBitrate || config_has_user_value(config, "Stream1", target)) {
+		addChange(*results, TEST_STR("Result.MultitrackTargetBitrate"),
+			  config_has_user_value(config, "Stream1", target)
+				  ? QString::number(config_get_int(config, "Stream1", target))
+				  : automatic,
+			  multitrack.targetBitrate ? QString::number(*multitrack.targetBitrate) : automatic);
+	}
+
+	if (multitrack.bitrate) {
+		const auto maximum = "MultitrackVideoMaximumAggregateBitrate";
+		addChange(*results, "Basic.Settings.Stream.MultitrackVideoMaximumAggregateBitrate",
+			  config_get_bool(config, "Stream1", "MultitrackVideoMaximumAggregateBitrateAuto")
+				  ? automatic
+				  : QString::number(config_get_int(config, "Stream1", maximum)),
+			  wiz->AutomaticAggregateBitrate() ? automatic : QString::number(*multitrack.bitrate));
+	}
+	if (multitrack.testSuccessful) {
+		auto *notice = new QLabel(QTStr(TEST_STR("Result.MultitrackFallback")));
+		notice->setWordWrap(true);
+		results->addRow(notice);
+	}
+}
+
 void AutoConfigTestPage::FinalizeResults()
 {
+	using AutoConfigPolicy::OutputMode;
+	using namespace AutoConfigResultsForm;
 	ui->stackedWidget->setCurrentIndex(1);
 	setSubTitle(QTStr(SUBTITLE_COMPLETE));
 
-	QFormLayout *form = results;
+	auto *config = OBSBasic::Get()->Config();
+	const auto mode = wiz->CurrentOutputMode();
+	const char *rawMode = config_get_string(config, "Output", "Mode");
+	auto currentMode = rawMode && *rawMode ? QString::fromUtf8(rawMode) : QTStr(TEST_STR("Result.NotSet"));
+	if (mode == OutputMode::Advanced) {
+		currentMode = QTStr("Basic.Settings.Output.Mode.Adv");
+	}
+	showOutputMode(*ui, *results, mode, currentMode);
 
-	auto encName = [](AutoConfig::Encoder enc) -> QString {
-		switch (enc) {
-		case AutoConfig::Encoder::x264:
-			return QTStr(ENCODER_SOFTWARE);
-		case AutoConfig::Encoder::NVENC:
-			return QTStr(ENCODER_NVENC);
-		case AutoConfig::Encoder::QSV:
-			return QTStr(ENCODER_QSV);
-		case AutoConfig::Encoder::AMD:
-			return QTStr(ENCODER_AMD);
-		case AutoConfig::Encoder::Apple:
-			return QTStr(ENCODER_APPLE);
-		case AutoConfig::Encoder::Stream:
-			return QTStr(QUALITY_SAME);
-		}
-
-		return QTStr(ENCODER_SOFTWARE);
-	};
-
-	auto newLabel = [this](const char *str) -> QLabel * {
-		return new QLabel(QTStr(str), this);
-	};
-
-	if (wiz->type == AutoConfig::Type::Streaming) {
-		const char *serverType = wiz->customServer ? "rtmp_custom" : "rtmp_common";
-
-		OBSServiceAutoRelease service = obs_service_create(serverType, "temp_service", nullptr, nullptr);
-
-		OBSDataAutoRelease service_settings = obs_data_create();
-		OBSDataAutoRelease vencoder_settings = obs_data_create();
-
-		if (wiz->testMultitrackVideo && wiz->multitrackVideo.testSuccessful &&
-		    !wiz->multitrackVideo.bitrate.has_value()) {
-			wiz->multitrackVideo.bitrate = wiz->idealBitrate;
-		}
-
-		obs_data_set_int(vencoder_settings, "bitrate", wiz->idealBitrate);
-
-		obs_data_set_string(service_settings, "service", wiz->serviceName.c_str());
-		obs_service_update(service, service_settings);
-		obs_service_apply_encoder_settings(service, vencoder_settings, nullptr);
-
-		BPtr<obs_service_resolution> res_list;
-		size_t res_count;
-		int maxFPS;
-		obs_service_get_supported_resolutions(service, &res_list, &res_count);
-		obs_service_get_max_fps(service, &maxFPS);
-
-		if (res_list) {
-			set_closest_res(wiz->idealResolutionCX, wiz->idealResolutionCY, res_list, res_count);
-		}
-		if (maxFPS) {
-			double idealFPS = (double)wiz->idealFPSNum / (double)wiz->idealFPSDen;
-			if (idealFPS > (double)maxFPS) {
-				wiz->idealFPSNum = maxFPS;
-				wiz->idealFPSDen = 1;
-			}
-		}
-
-		wiz->idealBitrate = (int)obs_data_get_int(vencoder_settings, "bitrate");
-
-		if (!wiz->customServer) {
-			form->addRow(newLabel("Basic.AutoConfig.StreamPage.Service"),
-				     new QLabel(wiz->serviceName.c_str(), ui->finishPage));
-		}
-		form->addRow(newLabel("Basic.AutoConfig.StreamPage.Server"),
-			     new QLabel(wiz->serverName.c_str(), ui->finishPage));
-		form->addRow(newLabel("Basic.Settings.Stream.MultitrackVideoLabel"),
-			     newLabel(wiz->multitrackVideo.testSuccessful ? "Yes" : "No"));
-
-		if (wiz->multitrackVideo.testSuccessful) {
-			form->addRow(newLabel("Basic.Settings.Output.VideoBitrate"), newLabel("Automatic"));
-			form->addRow(newLabel(TEST_RESULT_SE), newLabel("Automatic"));
-			form->addRow(newLabel("Basic.AutoConfig.TestPage.Result.StreamingResolution"),
-				     newLabel("Automatic"));
-		} else {
-			form->addRow(newLabel("Basic.Settings.Output.VideoBitrate"),
-				     new QLabel(QString::number(wiz->idealBitrate), ui->finishPage));
-			form->addRow(newLabel(TEST_RESULT_SE),
-				     new QLabel(encName(wiz->streamingEncoder), ui->finishPage));
-		}
+	const auto plan = wiz->SavePlan(false);
+	if (plan.stream) {
+		ApplyServiceLimits();
+		AddStreamingResults();
+		AddMultitrackResults();
+	}
+	if (plan.recordingEncoder) {
+		addChange(*results, TEST_RESULT_RE,
+			  autoConfigEncoderName(config_get_string(config, "SimpleOutput", "RecEncoder")),
+			  autoConfigEncoderName(wiz->GetEncoderId(wiz->recordingEncoder)));
 	}
 
-	QString baseRes =
-		QString("%1x%2").arg(QString::number(wiz->baseResolutionCX), QString::number(wiz->baseResolutionCY));
-	QString scaleRes =
-		QString("%1x%2").arg(QString::number(wiz->idealResolutionCX), QString::number(wiz->idealResolutionCY));
-
-	if (wiz->recordingEncoder != AutoConfig::Encoder::Stream ||
-	    wiz->recordingQuality != AutoConfig::Quality::Stream) {
-		form->addRow(newLabel(TEST_RESULT_RE), new QLabel(encName(wiz->recordingEncoder), ui->finishPage));
+	addChange(*results, "Basic.Settings.Output.Simple.RecordingQuality",
+		  autoConfigQualityName(config_get_string(config, "SimpleOutput", "RecQuality")),
+		  autoConfigQualityName(wiz->RecordingQualityId()));
+	addChange(*results, "Basic.Settings.Video.BaseResolution",
+		  autoConfigResolution(config_get_int(config, "Video", "BaseCX"),
+				       config_get_int(config, "Video", "BaseCY")),
+		  autoConfigResolution(wiz->baseResolutionCX, wiz->baseResolutionCY));
+	addChange(*results, "Basic.Settings.Video.ScaledResolution",
+		  autoConfigResolution(config_get_int(config, "Video", "OutputCX"),
+				       config_get_int(config, "Video", "OutputCY")),
+		  autoConfigResolution(wiz->idealResolutionCX, wiz->idealResolutionCY));
+	if (plan.fps) {
+		addChange(*results, "Basic.Settings.Video.FPS", wiz->CurrentFps(), QString::number(wiz->idealFPSNum));
 	}
-
-	QString recQuality;
-
-	switch (wiz->recordingQuality) {
-	case AutoConfig::Quality::High:
-		recQuality = QTStr(QUALITY_HIGH);
-		break;
-	case AutoConfig::Quality::Stream:
-		recQuality = QTStr(QUALITY_SAME);
-		break;
-	}
-
-	form->addRow(newLabel("Basic.Settings.Output.Simple.RecordingQuality"), new QLabel(recQuality, ui->finishPage));
-
-	long double fps = (long double)wiz->idealFPSNum / (long double)wiz->idealFPSDen;
-
-	QString fpsStr = (wiz->idealFPSDen > 1) ? QString::number(static_cast<double>(fps), 'f', 2)
-						: QString::number(static_cast<double>(fps), 'g', 2);
-
-	form->addRow(newLabel("Basic.Settings.Video.BaseResolution"), new QLabel(baseRes, ui->finishPage));
-	form->addRow(newLabel("Basic.Settings.Video.ScaledResolution"), new QLabel(scaleRes, ui->finishPage));
-	form->addRow(newLabel("Basic.Settings.Video.FPS"), new QLabel(fpsStr, ui->finishPage));
-
-	// FIXME: form layout is super squished, probably need to set proper sizepolicy on all widgets?
 }
 
 #define STARTING_SEPARATOR "\n==== Auto-config wizard testing commencing ======\n"
@@ -1204,7 +1265,8 @@ void AutoConfigTestPage::initializePage()
 	DeleteLayout(results);
 	results = new QFormLayout();
 	results->setContentsMargins(0, 0, 0, 0);
-	ui->finishPageLayout->insertLayout(1, results);
+	results->setRowWrapPolicy(QFormLayout::WrapLongRows);
+	ui->finishPageLayout->insertLayout(3, results);
 	ui->stackedWidget->setCurrentIndex(0);
 	NextStage();
 }
@@ -1247,13 +1309,5 @@ int AutoConfigTestPage::nextId() const
 #undef TEST_RESULT_SE
 #undef TEST_RESULT_RE
 #undef wiz
-#undef ENCODER_TEXT
-#undef ENCODER_SOFTWARE
-#undef ENCODER_NVENC
-#undef ENCODER_QSV
-#undef ENCODER_AMD
-#undef ENCODER_APPLE
-#undef QUALITY_SAME
-#undef QUALITY_HIGH
 #undef STARTING_SEPARATOR
 #undef STOPPING_SEPARATOR
