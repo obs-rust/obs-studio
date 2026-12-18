@@ -29,6 +29,7 @@ static void resize_scene(obs_scene_t *scene);
 static void signal_parent(obs_scene_t *parent, const char *name, calldata_t *params);
 static void get_ungrouped_transform(obs_sceneitem_t *group, obs_sceneitem_t *item, struct vec2 *pos, struct vec2 *scale,
 				    float *rot);
+/* In obs-sceneitem-init-hotkeys-fields.c.h, later in this unity group (#7219). */
 static void init_hotkeys(obs_scene_t *scene, obs_sceneitem_t *item, const char *name);
 static bool obs_sceneitem_hotkey_show(void *data, obs_hotkey_pair_id id, obs_hotkey_t *hotkey, bool pressed);
 static bool obs_sceneitem_hotkey_hide(void *data, obs_hotkey_pair_id id, obs_hotkey_t *hotkey, bool pressed);
@@ -977,51 +978,6 @@ static inline void obs_scene_addref(obs_scene_t *scene)
 {
 	if (scene)
 		obs_source_addref(scene->source);
-}
-
-static void init_hotkeys(obs_scene_t *scene, obs_sceneitem_t *item, const char *name)
-{
-	struct obs_data_array *hotkey_array;
-	obs_data_t *hotkey_data = scene->source->context.hotkey_data;
-
-	struct dstr show = {0};
-	struct dstr hide = {0};
-	struct dstr legacy = {0};
-	struct dstr show_desc = {0};
-	struct dstr hide_desc = {0};
-
-	dstr_printf(&show, "libobs.show_scene_item.%" PRIi64, item->id);
-	dstr_printf(&hide, "libobs.hide_scene_item.%" PRIi64, item->id);
-
-	dstr_copy(&show_desc, obs->hotkeys.sceneitem_show);
-	dstr_replace(&show_desc, "%1", name);
-	dstr_copy(&hide_desc, obs->hotkeys.sceneitem_hide);
-	dstr_replace(&hide_desc, "%1", name);
-
-	/* Check if legacy keys exists, migrate if necessary */
-	dstr_printf(&legacy, "libobs.show_scene_item.%s", name);
-	hotkey_array = obs_data_get_array(hotkey_data, legacy.array);
-	if (hotkey_array) {
-		obs_data_set_array(hotkey_data, show.array, hotkey_array);
-		obs_data_array_release(hotkey_array);
-	}
-
-	dstr_printf(&legacy, "libobs.hide_scene_item.%s", name);
-	hotkey_array = obs_data_get_array(hotkey_data, legacy.array);
-	if (hotkey_array) {
-		obs_data_set_array(hotkey_data, hide.array, hotkey_array);
-		obs_data_array_release(hotkey_array);
-	}
-
-	item->toggle_visibility =
-		obs_hotkey_pair_register_source(scene->source, show.array, show_desc.array, hide.array, hide_desc.array,
-						obs_sceneitem_hotkey_show, obs_sceneitem_hotkey_hide, item, item);
-
-	dstr_free(&show);
-	dstr_free(&hide);
-	dstr_free(&legacy);
-	dstr_free(&show_desc);
-	dstr_free(&hide_desc);
 }
 
 static inline bool source_has_audio(obs_source_t *source)

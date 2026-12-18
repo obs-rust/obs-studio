@@ -64,6 +64,7 @@ pub mod item_do_transition;
 pub mod item_force_update_transform;
 pub mod item_group_add_remove;
 pub mod item_id;
+pub mod item_init_hotkeys;
 pub mod item_names;
 pub mod item_order;
 pub mod item_parent_getter;

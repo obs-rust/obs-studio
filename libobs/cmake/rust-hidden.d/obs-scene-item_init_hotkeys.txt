@@ -1,0 +1,5 @@
+# obs_sceneitem_init_hotkeys_run(): init_hotkeys() of
+# obs-sceneitem-init-hotkeys.c.h, which registers a new scene item's
+# visibility hotkey pair for obs_scene_add_internal() inside libobs (#7219).
+# Not in any public header, so the shim stays hidden.
+obs_sceneitem_init_hotkeys_run
