@@ -693,9 +693,9 @@ impl Host for Adapter {
         }
         if op == DirectOp::Copy {
             let dst_bytes = frames * self.frame_bytes;
-            for idx in 0..dst_count {
+            for (idx, &dst) in self.output[..dst_count].iter().enumerate() {
                 // SAFETY: same plane byte size, non-null and non-overlapping.
-                unsafe { ptr::copy_nonoverlapping(*input.0.add(idx), self.output[idx], dst_bytes) };
+                unsafe { ptr::copy_nonoverlapping(*input.0.add(idx), dst, dst_bytes) };
             }
             return true;
         }
