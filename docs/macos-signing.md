@@ -5,17 +5,27 @@ the rules that keep the credentials safe. Background: #2383, #2424, #2430.
 
 ## What gets signed
 
-- **Releases only.** `release-rust.yaml` (tags and `verify_only`
-  dispatches on `master`) signs with the Developer ID and notarizes.
+- **Releases only.** `release-rust.yaml` signs with the Developer ID and
+  notarizes every build in `obs-rust/obs-studio`: daily betas, stable
+  releases, `repair` and `verify_only` dispatches.
   PR, fork and merge-queue builds are ad-hoc signed (`-`) and never see the
   secrets.
+- **Built on Linux, signed on a Mac.** The arm64 app is cross-built on Linux
+  (`ci/macos_app_build.py`, ad-hoc signed by `ld64.lld`). One short macOS job,
+  `macos_sign` (`ci/macos_sign.py`), is the only job that modifies an
+  artifact and it compiles nothing: it verifies the tarball, signs every
+  `sign-manifest.json` entry inside-out with `codesign --timestamp --options
+  runtime` (`--entitlements <file>` where the manifest lists one,
+  `--preserve-metadata=entitlements` for Sparkle and CEF), checks that the
+  main executable carries `frontend/cmake/macos/entitlements.plist`, builds the
+  DMG with `.github/scripts/utils.zsh/create_diskimage`, and signs it. Apple's
+  tools only (`codesign`, `hdiutil`, `notarytool`, `stapler`, `spctl`): no
+  `rcodesign` or other third-party signer. A new prebuilt framework with
+  nested code gets a manifest rule in `cmake/macos/bundle.cmake`. The x86_64
+  app still builds and signs on a Mac until #7126.
 - **Everything inside the bundle.** Xcode's sign-on-copy signs only the top
-  level of each embedded framework. `.github/scripts/.package.zsh` signs the
-  nested code of prebuilt frameworks (Sparkle's helpers, CEF's
-  `Libraries/*.dylib`) from the inside out with `--timestamp --options
-  runtime`, reseals the app, and requires
-  `codesign --verify --strict --deep` before it builds the DMG. A new
-  prebuilt framework with nested code gets a line there.
+  level of each embedded framework, so the manifest lists every code item and
+  the job requires `codesign --verify --strict --deep` before the DMG.
 - **Notarize, then staple.** The DMG goes to `notarytool submit --wait`
   and `stapler staple`. On failure the script prints Apple's notary log, so
   the reason is in the CI output.
@@ -40,6 +50,10 @@ Repository secrets on `obs-rust/obs-studio`, read only by
 | `MACOS_NOTARIZATION_USERNAME` | Apple ID that notarizes |
 | `MACOS_NOTARIZATION_PASSWORD` | app-specific password for that Apple ID |
 
+- They are org secrets, read by `macos_sign` (environment `bouf`, as `build`
+  was) through `.github/actions/setup-macos-codesigning`.
+  `MACOS_SIGNING_PROVISIONING_PROFILE` is not set, and `ci/macos_sign.py`
+  refuses to sign if it is, because a Linux-built app embeds no profile.
 - Set them with `gh secret set` reading from stdin or a prompt. Never paste
   a value into an issue, PR, chat or log.
 - The private key and `.p12` are kept offline by the account holder. The

@@ -431,7 +431,7 @@ class CertifiedReleaseWorkflowTests(unittest.TestCase):
 
     def test_daily_run_writes_the_nightly_feed_onto_continuous(self) -> None:
         nightly = job(self.text, "nightly_feed")
-        self.assertRegex(nightly, r"needs: \[check, release\]")
+        self.assertRegex(nightly, r"needs: \[check, release, macos_sign\]")
         # Only after a published (not verify-only) daily.
         self.assertIn("needs.release.result == 'success'", nightly)
         self.assertIn("needs.check.outputs.verify_only != 'true'", nightly)
