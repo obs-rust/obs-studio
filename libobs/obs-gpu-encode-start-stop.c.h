@@ -66,7 +66,10 @@ void stop_gpu_encode(obs_encoder_t *encoder)
 		call_free = true;
 		video->gpu_encoder_tearing_down = true;
 	} else {
-		os_atomic_dec_long(&video->gpu_encoder_active);
+		/* Keep the pool, and the pin on the mix, until this wait is over
+		 * (#7093, #7191): otherwise the last stop can free the pool, and
+		 * destroy gpu_encode_inactive, before this stop waits on it. */
+		video->gpu_encoder_stop_waiters++;
 	}
 	video_output_dec_texture_encoders(video->video);
 	pthread_mutex_unlock(&video->gpu_encoder_mutex);
@@ -75,7 +78,28 @@ void stop_gpu_encode(obs_encoder_t *encoder)
 
 	os_event_wait(video->gpu_encode_inactive);
 
-	if (call_free) {
+	if (!call_free) {
+		pthread_mutex_lock(&video->gpu_encoder_lifecycle_mutex);
+		if (--video->gpu_encoder_stop_waiters == 0 &&
+		    pthread_cond_broadcast(&video->gpu_encoder_teardown_cond) != 0)
+			blog(LOG_ERROR, "Could not wake GPU encoder starts after teardown");
+		pthread_mutex_unlock(&video->gpu_encoder_lifecycle_mutex);
+		os_atomic_dec_long(&video->gpu_encoder_active);
+		return;
+	}
+
+	{
+		/* No stop may still be about to wait on the pool's event. */
+		pthread_mutex_lock(&video->gpu_encoder_lifecycle_mutex);
+		while (video->gpu_encoder_stop_waiters != 0) {
+			if (pthread_cond_wait(&video->gpu_encoder_teardown_cond, &video->gpu_encoder_lifecycle_mutex) !=
+			    0) {
+				blog(LOG_ERROR, "Could not wait for GPU encoder teardown");
+				break;
+			}
+		}
+		pthread_mutex_unlock(&video->gpu_encoder_lifecycle_mutex);
+
 		stop_gpu_encoding_thread(video);
 
 		obs_enter_graphics();

@@ -2,11 +2,11 @@
 //! path of both functions over a recording host, checking each step in the
 //! original's order, the result, the encoder count and the teardown flag.
 //!
-//! Intentional difference from the C (#7093): a stop that is not the last
-//! counts itself as a waiter while it waits for the pool to go inactive,
-//! and unpins after; the last stop frees the pool only once no stop waits.
-//! The C freed it while such a stop could still be about to wait on the
-//! pool's event.
+//! #7093: a stop that is not the last counts itself as a waiter while it
+//! waits for the pool to go inactive, and unpins after; the last stop frees
+//! the pool only once no stop waits. The upstream C freed it while such a
+//! stop could still be about to wait on the pool's event; the C reference
+//! has the same fix since #7191.
 use obs_core::gpu_encode_start_stop::{GpuEncode, start, stop};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;

@@ -25,13 +25,15 @@
 //! teardown and wakes waiting starts under the lifecycle mutex (a failed
 //! wake logs), and unpins last. Every step itself stays with the host.
 //!
-//! Intentional difference from the C (#7093): in the C, a stop that is not
-//! the last unpins under `gpu_encoder_mutex` and then waits on
+//! Fixed in both (#7093, #7191): in the upstream C, a stop that is not the
+//! last unpins under `gpu_encoder_mutex` and then waits on
 //! `gpu_encode_inactive` with no claim on the pool, so the last stop can
 //! free the pool, and destroy that event, first: a wait on a destroyed (or
-//! NULL) event. Here the last stop frees the pool only once every such
-//! stop's wait is over, and those stops keep their pin until then, so the
-//! mix they touch after the wait stays too.
+//! NULL) event, which hung the unchanged `test_gpu_encode_parallel` against
+//! the C reference. Here, and in `libobs/obs-gpu-encode-start-stop.c.h`,
+//! the last stop frees the pool only once every such stop's wait is over,
+//! and those stops keep their pin until then, so the mix they touch after
+//! the wait stays too.
 
 #![deny(
     clippy::arithmetic_side_effects,
