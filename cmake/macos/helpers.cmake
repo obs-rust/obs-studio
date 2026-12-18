@@ -154,7 +154,7 @@ function(set_target_properties_obs target)
       add_custom_command(
         TARGET ${target}
         POST_BUILD
-        COMMAND /bin/ln -fs obs-frontend-api.dylib libobs-frontend-api.1.dylib
+        COMMAND "${CMAKE_COMMAND}" -E create_symlink obs-frontend-api.dylib libobs-frontend-api.1.dylib
         WORKING_DIRECTORY "$<TARGET_BUNDLE_CONTENT_DIR:${target}>/Frameworks"
         COMMENT "Create symlink for legacy obs-frontend-api"
       )
@@ -163,7 +163,13 @@ function(set_target_properties_obs target)
         target_add_resource(${target} "${CMAKE_CURRENT_SOURCE_DIR}/cmake/macos/qt.conf")
       endif()
 
-      target_add_resource(${target} "${CMAKE_CURRENT_SOURCE_DIR}/cmake/macos/Assets.xcassets")
+      if(XCODE)
+        target_add_resource(${target} "${CMAKE_CURRENT_SOURCE_DIR}/cmake/macos/Assets.xcassets")
+      else()
+        # No actool off a Mac: ship the icon directly (#7122).
+        target_add_resource(${target} "${CMAKE_SOURCE_DIR}/cmake/macos/resources/AppIcon.icns")
+        set_property(TARGET ${target} PROPERTY XCODE_ATTRIBUTE_INFOPLIST_KEY_CFBundleIconFile AppIcon)
+      endif()
       target_add_resource(${target} "${CMAKE_CURRENT_SOURCE_DIR}/../AUTHORS")
 
       if(TARGET obs-dal-plugin)
@@ -429,7 +435,12 @@ function(_bundle_dependencies target)
 
   set(library_paths)
   set(plugins_list)
-  file(GLOB sdk_library_paths /Applications/Xcode*.app)
+  if(CMAKE_HOST_SYSTEM_NAME STREQUAL Darwin)
+    file(GLOB sdk_library_paths /Applications/Xcode*.app)
+  else()
+    # Cross build (#7122): the SDK is not under /Applications.
+    set(sdk_library_paths "${CMAKE_OSX_SYSROOT}")
+  endif()
   set(system_library_path "/usr/lib/")
 
   foreach(library IN LISTS found_dependencies)
