@@ -417,6 +417,14 @@ not get a line.
 
 ### Encoding, streaming and recording
 
+- **No "Connect Account" in Settings > Stream (yet).** OBS Studio Rust
+  builds don't offer the **Connect Account (recommended)** button for
+  Twitch, YouTube or Restream, because upstream's account-linking apps
+  belong to the OBS Project. Use the service's stream key instead; streaming
+  works the same. Account linking returns per service as obs-rust registers
+  its own apps (Twitch and Restream first). *All*, pending merge. Issues
+  [#6279](https://github.com/obs-rust/obs-studio/issues/6279),
+  [#6741](https://github.com/obs-rust/obs-studio/issues/6741).
 - **Missing encoder reasons.** When a profile names a VA-API or Intel QSV
   encoder this OBS does not have, the Missing Encoders dialog says why
   instead of "Unknown", and how to fix it. For VA-API it names the cause:
