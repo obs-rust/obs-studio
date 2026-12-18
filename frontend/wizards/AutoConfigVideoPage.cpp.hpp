@@ -79,7 +79,7 @@ AutoConfigVideoPage::~AutoConfigVideoPage() {}
 
 int AutoConfigVideoPage::nextId() const
 {
-	return AutoConfigPolicy::route(wiz->type).afterVideo;
+	return AutoConfigPolicy::route(wiz->usage).afterVideo;
 }
 
 bool AutoConfigVideoPage::validatePage()

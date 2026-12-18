@@ -1,5 +1,7 @@
 #pragma once
 
+#include "../utility/AutoConfigPolicy.hpp"
+
 #include <QPointer>
 #include <QWizardPage>
 
@@ -24,16 +26,8 @@ class AutoConfigTestPage : public QWizardPage {
 	bool cancel = false;
 	bool started = false;
 
-	enum class Stage {
-		Starting,
-		BandwidthTest,
-		StreamEncoder,
-		RecordingEncoder,
-		Finished,
-	};
-
+	using Stage = AutoConfigPolicy::Stage;
 	Stage stage = Stage::Starting;
-	bool softwareTested = false;
 
 	void StartBandwidthStage();
 	void StartStreamEncoderStage();
@@ -41,6 +35,9 @@ class AutoConfigTestPage : public QWizardPage {
 
 	void FindIdealHardwareResolution();
 	bool TestSoftwareEncoding();
+
+	enum class ProbeResult { StreamFailed, RecordingFailed, Succeeded };
+	ProbeResult ProbeRecordingEncoder();
 
 	void TestBandwidthThread();
 	void TestStreamEncoderThread();
@@ -50,6 +47,7 @@ class AutoConfigTestPage : public QWizardPage {
 	void AddServiceResults();
 	void AddStreamingResults();
 	void AddMultitrackResults();
+	void AddRecordingResults(AutoConfigPolicy::SavePlan plan);
 	void FinalizeResults();
 
 	struct ServerInfo {
