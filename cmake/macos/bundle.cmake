@@ -113,7 +113,10 @@ function(_obs_bundle_flags target)
   endif()
   _obs_bundle_attr(${target} SWIFT_OBJC_BRIDGING_HEADER bridging_header)
   if(bridging_header)
-    target_compile_options(${target} PRIVATE "$<$<COMPILE_LANGUAGE:Swift>:SHELL:-import-objc-header ${bridging_header}>")
+    target_compile_options(
+      ${target}
+      PRIVATE "$<$<COMPILE_LANGUAGE:Swift>:SHELL:-import-objc-header ${bridging_header}>"
+    )
   endif()
   _obs_bundle_attr(${target} WARNING_CFLAGS warning_cflags)
   if(warning_cflags)
@@ -275,8 +278,25 @@ function(_obs_bundle_plist target)
     if(matched)
       set(template_body "${CMAKE_MATCH_1}")
       # keys set above win over the template's: drop the template's duplicates
-      foreach(key CFBundleExecutable CFBundleIdentifier CFBundleName CFBundlePackageType CFBundleShortVersionString CFBundleVersion LSMinimumSystemVersion CFBundleDevelopmentRegion CFBundleInfoDictionaryVersion)
-        string(REGEX REPLACE "[ \t]*<key>${key}</key>[ \t\r\n]*<string>[^<]*</string>[ \t]*\n?" "" template_body "${template_body}")
+      foreach(
+        key
+        CFBundleExecutable
+        CFBundleIdentifier
+        CFBundleName
+        CFBundlePackageType
+        CFBundleShortVersionString
+        CFBundleVersion
+        LSMinimumSystemVersion
+        CFBundleDevelopmentRegion
+        CFBundleInfoDictionaryVersion
+      )
+        string(
+          REGEX REPLACE
+          "[ \t]*<key>${key}</key>[ \t\r\n]*<string>[^<]*</string>[ \t]*\n?"
+          ""
+          template_body
+          "${template_body}"
+        )
       endforeach()
     endif()
   endif()
@@ -432,7 +452,10 @@ function(_obs_bundle_sign_manifest app)
   _obs_bundle_attr(${app} CODE_SIGN_ENTITLEMENTS app_ents)
   list(APPEND entries ".|${app_ents}|")
 
-  set(json "{\n  \"schema\": \"obs-macos-sign-manifest/1\",\n  \"identity\": \"${OBS_CODESIGN_IDENTITY}\",\n  \"entries\": [\n")
+  set(
+    json
+    "{\n  \"schema\": \"obs-macos-sign-manifest/1\",\n  \"identity\": \"${OBS_CODESIGN_IDENTITY}\",\n  \"entries\": [\n"
+  )
   set(first TRUE)
   foreach(entry IN LISTS entries)
     string(REPLACE "|" ";" parts "${entry}")
@@ -446,11 +469,7 @@ function(_obs_bundle_sign_manifest app)
     string(APPEND json "    {\"path\": \"${path}\", \"entitlements\": \"${ents}\", \"options\": \"${options}\"}")
   endforeach()
   string(APPEND json "\n  ]\n}\n")
-  file(
-    GENERATE
-    OUTPUT "$<TARGET_BUNDLE_DIR:${app}>/../sign-manifest.json"
-    CONTENT "${json}"
-  )
+  file(GENERATE OUTPUT "$<TARGET_BUNDLE_DIR:${app}>/../sign-manifest.json" CONTENT "${json}")
 endfunction()
 
 # obs_macos_bundle_finalize: apply the emulations to every target

@@ -19,6 +19,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 TABLE_FILE = ROOT / "cmake" / "macos" / "bundle.cmake"
 SCAN = ("*.cmake", "CMakeLists.txt")
+# Tools the driver must never run bare (soldr wraps Rust, uv wraps Python).
+BARE_TOOLS = frozenset("cargo rustc rustfmt clippy-driver python python3 pip".split())
 # set_target_xcode_properties(<target> PROPERTIES KEY value ...) names attributes without the prefix.
 CALL = re.compile(r"set_target_xcode_properties\((.*?)\n?\s*\)\s*(?=\n|$)", re.S)
 KEY = re.compile(r"(?:^|\bPROPERTIES\b)\s*([A-Z][A-Z0-9_]{3,})(?=\s)", re.M)
@@ -147,7 +149,7 @@ class DriverTest(unittest.TestCase):
 
     def test_never_bare_cargo_or_rustc(self):
         for argv in self.all_argv():
-            self.assertNotIn(argv[0], {"cargo", "rustc", "rustfmt", "clippy-driver", "python", "python3", "pip"}, argv)
+            self.assertNotIn(argv[0], BARE_TOOLS, argv)
 
     def test_configure_uses_the_cross_preset_and_toolchain_file(self):
         argv = self.driver.configure_argv("arm64", self.toolchain, self.args, "/zccache-soldr")
