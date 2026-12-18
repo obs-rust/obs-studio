@@ -19,6 +19,8 @@
 
 using namespace std;
 
+void MoveWindowToCurrentDesktop(QWidget *) {}
+
 // Application icon policy (#725).
 static bool macApplicationIconReady = false;
 

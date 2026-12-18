@@ -1228,6 +1228,14 @@ not get a line.
 
 ## Fixed upstream bugs
 
+- **Windows stay on connected screens.** Restored main and statistics windows
+  fit the available screen, including small fractional-scale desktops. Tray
+  Show refits the main window and its dialogs, and on X11 brings them to the
+  current virtual desktop. Visible main windows refit when screens are removed
+  or their available space changes. *All*, 2026-12-17.
+  Issues [#7132](https://github.com/obs-rust/obs-studio/issues/7132) and
+  [#7133](https://github.com/obs-rust/obs-studio/issues/7133).
+
 Bugs inherited from OBS Studio (and obs-websocket) that are fixed here, by
 area.
 

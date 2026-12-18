@@ -28,6 +28,8 @@
 #include <util/profiler.hpp>
 #include <util/util.hpp>
 
+#include "frontend/utility/window-placement.hpp"
+
 #include <QAbstractNativeEventFilter>
 #include <QApplication>
 #include <QHash>

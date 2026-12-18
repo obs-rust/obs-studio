@@ -3,7 +3,7 @@ use super::*;
 /// #1390: retain all five unchanged top-level window close cases. The
 /// floating dock case (#5409) also watches `dock-window.hpp`. #5478: the
 /// binary was `test_close_top_level`; it also holds the quit, dock window,
-/// moved dock and redock cases.
+/// moved dock and redock cases. #7132/#7133 add the placement module.
 #[test]
 fn canonical_top_level_windows_is_registered() {
     use obs_build::validation::graph::Graph;
@@ -28,6 +28,8 @@ fn canonical_top_level_windows_is_registered() {
         [
             "frontend/utility/close-top-level.hpp",
             "frontend/utility/dock-window.hpp",
+            "frontend/utility/window-placement.hpp",
+            "frontend/tests/window-placement.hpp",
         ]
     );
     let test = &graph.tests["test_top_level_windows"];

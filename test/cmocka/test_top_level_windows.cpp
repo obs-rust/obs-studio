@@ -701,6 +701,8 @@ static bool platform_plugin_found(const char *name)
 }
 #endif
 
+#include "frontend/tests/window-placement.hpp"
+
 int main(int argc, char **argv)
 {
 #ifdef _WIN32
@@ -752,6 +754,7 @@ int main(int argc, char **argv)
 		cmocka_unit_test_setup_teardown(close_key_is_added_once, redock_setup, redock_teardown),
 	};
 	int failed = 0;
+	failed += window_placement_tests::run();
 	failed += cmocka_run_group_tests_name("close", close_tests, NULL, NULL);
 	failed += cmocka_run_group_tests_name("quit", quit_tests, NULL, NULL);
 	failed += cmocka_run_group_tests_name("dock_window", dock_window_tests, NULL, NULL);
