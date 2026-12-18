@@ -134,7 +134,7 @@ void v4l2_busy_describe(struct dstr *out, const char *dev_path, const struct v4l
 	if (holder)
 		dstr_printf(out, "%s is in use by %s (PID %d)", dev_path, holder->name, (int)holder->pid);
 	else
-		dstr_printf(out, "%s is in use by another program", dev_path);
+		dstr_printf(out, "%s is busy (holder unknown)", dev_path);
 }
 
 enum v4l2_force_result v4l2_force_release(const char *proc_root, const char *dev_path, const struct v4l2_holder *holder,
