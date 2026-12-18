@@ -890,14 +890,10 @@ bool PlatformTrayActivationTogglesWindow()
 void SetPlatformDockIconVisible(bool) {}
 
 /* dlsym returns an object pointer; POSIX guarantees it can hold a function
- * address, and copying the bits avoids a reinterpret_cast. */
+ * address. */
 template<typename Fn> static Fn ResolveSymbol(void *library, const char *name)
 {
-	void *symbol = dlsym(library, name);
-	Fn fn = nullptr;
-	static_assert(sizeof(fn) == sizeof(symbol), "function and object pointers differ in size");
-	std::memcpy(&fn, &symbol, sizeof(fn));
-	return fn;
+	return reinterpret_cast<Fn>(dlsym(library, name));
 }
 
 void MoveWindowToCurrentDesktop(QWidget *window)

@@ -451,7 +451,7 @@ frontend/utility/platform-signal-posix.cpp.hpp: clazy-non-pod-global-static: non
 frontend/utility/platform-signal-posix.cpp.hpp: clazy-non-pod-global-static: non-POD static (QPointer (anonymous namespace)::sigTermNotifier)	1
 frontend/utility/platform-x11.cpp.hpp: bugprone-branch-clone: switch has N consecutive identical branches	1
 frontend/utility/platform-x11.cpp.hpp: bugprone-macro-parentheses: macro argument should be enclosed in parentheses	2
-frontend/utility/platform-x11.cpp.hpp: cppcoreguidelines-pro-type-reinterpret-cast: do not use reinterpret_cast	1
+frontend/utility/platform-x11.cpp.hpp: cppcoreguidelines-pro-type-reinterpret-cast: do not use reinterpret_cast	2
 frontend/utility/platform-x11.cpp.hpp: modernize-use-nullptr: use nullptr	5
 frontend/utility/platform-x11.cpp.hpp: readability-function-cognitive-complexity: function 'TranslatePlatformImportedSource' has cognitive complexity of N (threshold N)	1
 frontend/utility/source-select-list.cpp.hpp: readability-function-cognitive-complexity: function 'SourceSelectExistingList' has cognitive complexity of N (threshold N)	1
