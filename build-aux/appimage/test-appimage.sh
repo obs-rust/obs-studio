@@ -36,7 +36,8 @@
 #   4. saved-profile: OBS starts with a returning user's scene that holds a
 #      PipeWire screen capture (through a fake ScreenCast portal), a PipeWire
 #      camera (through a fake Camera portal) and a PulseAudio microphone, all
-#      fed by test producers, and records them. It must stay up, map PipeWire,
+#      fed by test producers, plus a browser source on a local page, and records
+#      them. It must stay up, map PipeWire,
 #      PulseAudio, GLib and one libsrt from the AppImage, load every module it
 #      ships, and start every source. It must load no plugin from the host's
 #      system plugin directories, where a distribution's OBS keeps its own, and
@@ -392,7 +393,8 @@ fi
 #   obs-webrtc.so: the WHIP service and output (obs-rust/obs-studio#1744)
 #   obs-vst3.so: the VST3 audio filter (obs-rust/obs-studio#5532)
 #   obs-mcp.so: the built-in MCP control server (obs-rust/obs-studio#7036)
-for m in obs-webrtc.so obs-vst3.so; do
+#   obs-browser.so: the browser source (obs-rust/obs-studio#1865)
+for m in obs-webrtc.so obs-vst3.so obs-browser.so; do
     grep -qx "$m" "$INVENTORY" || fail "the AppImage does not ship $m"
 done
 VST3_SCANNER=obs-vst3-scanner
@@ -425,7 +427,10 @@ if [ "$SCENARIO" = bundle ]; then
     # host's Mesa, NVIDIA and VA-API drivers are built against the host's copies and
     # look for their backends in the host's directories, and a bundled copy wins
     # over them through the relative RPATH (obs-rust/obs-studio#625).
-    stack="$(find "$APPDIR" -path '*/qt6/plugins' -prune -o \( -type f -o -type l \) \
+    # (CEF's own Vulkan loader sits in the module directory, which only CEF's files
+    # search: it runs CEF's software renderer, obs-rust/obs-studio#1865.)
+    stack="$(find "$APPDIR" \( -path '*/qt6/plugins' -o -path '*/obs-modules/core/libvulkan.so.1' \) -prune -o \
+        \( -type f -o -type l \) \
         \( -name 'libGL.so*' -o -name 'libGLX*' -o -name 'libEGL*' -o -name 'libOpenGL*' -o -name 'libGLdispatch*' \
         -o -name 'libGLESv*' -o -name 'libglapi*' -o -name 'libgbm*' -o -name 'libdrm*' \
         -o -name 'libva.so*' -o -name 'libva-*.so*' -o -name 'libvulkan*' -o -name 'libwayland-client*' -o -name 'libwayland-egl*' -o -name 'libwayland-server*' \
@@ -583,6 +588,23 @@ require_one_libsrt_mapped() {
     elif [[ "$maps" != "$APPDIR"/* ]]; then
         fail "libsrt was not loaded from inside the AppImage ($maps)"
     fi
+}
+
+# OBS ($1) must map one libcef, next to its resources in the AppImage's module
+# directory (a copy elsewhere finds no icudtl.dat and renders nothing), and run
+# its renderer from the AppImage (obs-rust/obs-studio#1865).
+require_browser_running() {
+    local maps p helpers=0
+    maps="$(grep -o '/[^ ]*/libcef\.so' "/proc/$1/maps" | sort -u || true)"
+    echo "libcef mapped into OBS: $(tr '\n' ' ' <<<"${maps:-none}")"
+    [ "$maps" = "$PACKAGE_MODULES/core/libcef.so" ] ||
+        fail "OBS does not map exactly the AppImage's libcef.so from its module directory (${maps:-none})"
+    for p in $(descendants "$1"); do
+        [[ "$(readlink "/proc/$p/exe" 2>/dev/null)" == "$APPDIR"/*/obs-browser-page ]] || continue
+        tr '\0' ' ' <"/proc/$p/cmdline" 2>/dev/null | grep -q -- '--type=renderer' && helpers=$((helpers + 1))
+    done
+    echo "browser renderer processes: $helpers"
+    [ "$helpers" -ge 1 ] || fail "the browser source started no renderer process from the AppImage"
 }
 
 # ============================================================================
@@ -1099,7 +1121,7 @@ cat >"$XDG_CONFIG_HOME/obs-studio/basic/scenes/Test.json" <<'EOF'
     "sources": [
         {
             "id": "scene", "versioned_id": "scene", "name": "Scene",
-            "settings": {"id_counter": 3, "items": [
+            "settings": {"id_counter": 4, "items": [
                 {"name": "Screen", "id": 1, "visible": true, "pos": {"x": 0, "y": 0},
                  "scale": {"x": 1, "y": 1}, "bounds_type": 2, "bounds": {"x": 320, "y": 240},
                  "bounds_align": 0, "align": 5},
@@ -1107,7 +1129,10 @@ cat >"$XDG_CONFIG_HOME/obs-studio/basic/scenes/Test.json" <<'EOF'
                  "scale": {"x": 1, "y": 1}, "bounds_type": 2, "bounds": {"x": 80, "y": 60},
                  "bounds_align": 0, "align": 5},
                 {"name": "Mic", "id": 3, "visible": true, "pos": {"x": 0, "y": 0},
-                 "scale": {"x": 1, "y": 1}, "align": 5}
+                 "scale": {"x": 1, "y": 1}, "align": 5},
+                {"name": "Browser", "id": 4, "visible": true, "pos": {"x": 272, "y": 32},
+                 "scale": {"x": 1, "y": 1}, "bounds_type": 2, "bounds": {"x": 32, "y": 32},
+                 "bounds_align": 0, "align": 5}
             ]}
         },
         {
@@ -1128,10 +1153,24 @@ cat >"$XDG_CONFIG_HOME/obs-studio/basic/scenes/Test.json" <<'EOF'
                 "name": "VST3 passthrough", "enabled": true,
                 "settings": {"vst3_plugin": "0123456789ABCDEF0123456789ABCDEF"}
             }]
+        },
+        {
+            "id": "browser_source", "versioned_id": "browser_source",
+            "name": "Browser", "settings": {"is_local_file": true, "local_file": "@BROWSER_PAGE@",
+                "width": 32, "height": 32, "shutdown": false}
         }
     ]
 }
 EOF
+# The page turns green only from JavaScript, so a page that loads but does not
+# run stays red; verify_recording.py looks for the green (obs-rust/obs-studio#1865).
+BROWSER_PAGE="$PWD/browser.html"
+cat >"$BROWSER_PAGE" <<'EOF'
+<!doctype html><html style="background:#ff0000;width:100%;height:100%"><script>
+document.documentElement.style.background = "#00ff00";
+</script></html>
+EOF
+sed -i "s|@BROWSER_PAGE@|$BROWSER_PAGE|" "$XDG_CONFIG_HOME/obs-studio/basic/scenes/Test.json"
 
 # Optional, local only (no CI runner has v4l2loopback): with VCAM_DEVICE set
 # to a v4l2loopback node passed into the container, OBS also starts the
@@ -1162,6 +1201,7 @@ if [ "$CONFIG_NAME" = obs-studio-rust ]; then
     cat >"$LEGACY_CONFIG/global.ini" <<EOF
 [General]
 LastVersion=4294967295
+BrowserHWAccel=false
 EOF
     mkdir -p "$LEGACY_CONFIG/plugin_manager"
     printf 'preserved plugin settings\n' >"$LEGACY_CONFIG/plugin_manager/migration-proof.txt"
@@ -1240,6 +1280,7 @@ for i in $(seq 1 $((RECORD_SECONDS + 5))); do
         require_mapped_from_appimage "$OBS_PID" libobs.so libpipewire-0.3.so libpulse.so libglib-2.0.so libgio-2.0.so
         cat "/proc/$OBS_PID/maps" >"$OUT/obs-maps.txt"
         require_one_libsrt_mapped "$OBS_PID"
+        require_browser_running "$OBS_PID"
         MAPS_CHECKED=1
         # The main window with live sources and no first-run wizard: the
         # picture the AppStream metadata points at (#2132).

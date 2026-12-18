@@ -165,6 +165,14 @@ class HostDriverStackTest(unittest.TestCase):
         bundled = [name for name in sonames if re.search(selector, name) is None]
         self.assertEqual(bundled, [], "recorded as host libraries, but assembly bundles them")
 
+    def test_a_host_without_cups_has_no_printers(self):
+        # CEF asks the host's CUPS for its printers (obs-rust/obs-studio#1865).
+        # The shim's default status, VA-API's error 0x14, would mean 20 of them.
+        libs = {lib.name: lib for lib in hostlib_build().parse_host_libs(HOSTLIB / "host-libs.json")}
+        self.assertEqual(libs["cups"].kind, "optional")
+        self.assertEqual(libs["cups"].stub_status, 0)
+        self.assertIsNone(libs["va"].stub_status)
+
     def test_unchecked_host_needs_names_only_unknown_host_libraries(self):
         build = hostlib_build()
         libs = build.parse_host_libs(HOSTLIB / "host-libs.json")

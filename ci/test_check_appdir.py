@@ -140,6 +140,37 @@ class CheckAppdirTest(unittest.TestCase):
         self.assertIn("one libsrt (1.5.7)", out)
         self.assertIn("one libvpx (1.17.0)", out)
 
+    def write_browser(self) -> Path:
+        """obs-browser as `cmake --install` lays it out, with the NSS modules."""
+        core = self.appdir / "usr" / "lib" / "obs-modules" / "core"
+        for name in ("obs-browser.so", "obs-browser-page", "libcef.so", "icudtl.dat", "resources.pak",
+                     "chrome_100_percent.pak", "chrome_200_percent.pak", "v8_context_snapshot.bin",
+                     "locales/en-US.pak"):
+            self.write(core / name, b"")
+        for name in ("libsoftokn3.so", "libfreebl3.so", "libfreeblpriv3.so"):
+            self.write(self.appdir / "usr" / "lib" / name, b"")
+        return core
+
+    def test_a_complete_browser_source_passes(self):
+        self.write_browser()
+        code, out, err = self.run_check()
+        self.assertEqual(code, 0, out + err)
+
+    def test_a_second_libcef_fails(self):
+        # The copy in usr/lib finds no resources and renders nothing (#1865).
+        self.write_browser()
+        self.write(self.appdir / "usr" / "lib" / "libcef.so", b"")
+        self.assert_fails("expected exactly one libcef.so, next to obs-browser.so, found 2")
+
+    def test_a_missing_cef_resource_fails(self):
+        (self.write_browser() / "icudtl.dat").unlink()
+        self.assert_fails("the browser source's icudtl.dat is not next to obs-browser.so")
+
+    def test_a_missing_nss_module_fails(self):
+        self.write_browser()
+        (self.appdir / "usr" / "lib" / "libsoftokn3.so").unlink()
+        self.assert_fails("libsoftokn3.so is not bundled; CEF's NSS loads it at runtime")
+
     def test_an_optional_pipewire_module_is_a_note(self):
         code, out, _ = self.run_check()
         self.assertEqual(code, 0)

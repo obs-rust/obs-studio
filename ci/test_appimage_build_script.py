@@ -60,7 +60,10 @@ LATER = {
     "configure": [
         ("-DENABLE_WEBRTC=OFF", "-DENABLE_WEBRTC=ON"),
         # #5532: the x86-64 AppImage ships the VST3 host and scanner.
-        ("-DENABLE_BROWSER=OFF", "-DENABLE_VST3=ON -DENABLE_BROWSER=OFF"),
+        # #1865: it ships the browser source (CEF).
+        ("-DENABLE_BROWSER=OFF", "-DENABLE_VST3=ON -DENABLE_BROWSER=ON -DCEF_ROOT_DIR=\"$cef\""),
+        ("cmake --preset ubuntu-ci", 'cef="$(uv run --no-project build-aux/appimage/fetch_cef.py .deps)"\n'
+         "cmake --preset ubuntu-ci"),
     ],
     "build": [
         ("ccache -s\n", "zccache status || true\n"
@@ -265,6 +268,9 @@ class BuildScriptTest(unittest.TestCase):
             log = Path(scratch) / "cmake.log"
             stub.write_text(f'#!/bin/sh\nprintf "%s\\n" "$@" > "{log}"\n')
             stub.chmod(0o755)
+            uv = Path(scratch) / "uv"  # fetch_cef.py downloads; the build only needs its answer
+            uv.write_text('#!/bin/sh\ncase "$*" in *fetch_cef.py*) echo /cef-root ;; esac\n')
+            uv.chmod(0o755)
             output = Path(scratch) / "output"
             env = {"PATH": f"{scratch}:{os.environ['PATH']}", "GITHUB_OUTPUT": str(output)}
             # The build runs only on the glibc 2.28 image (#926); this host is not it.
@@ -278,6 +284,8 @@ class BuildScriptTest(unittest.TestCase):
             self.assertIn("-DENABLE_RUST_LIBOBS=FALSE", argv)
             self.assertIn("-DENABLE_QSV11=TRUE", argv)
             self.assertIn("-DENABLE_VST3=ON", argv)
+            self.assertIn("-DENABLE_BROWSER=ON", argv)
+            self.assertIn("-DCEF_ROOT_DIR=/cef-root", argv)
             version = next(a for a in argv if a.startswith("-DOBS_VERSION_OVERRIDE="))
             self.assertRegex(version, r"=\d+\.\d+\.\d+.*$")
             self.assertEqual(output.read_text(), "rust=FALSE\n")
