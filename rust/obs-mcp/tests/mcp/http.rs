@@ -279,10 +279,7 @@ fn config_generates_valid_opencode_local_and_remote_snippets() {
     let remote: Value =
         serde_json::from_str(&opencode_remote_config(&ctx)).expect("opencode remote");
     assert_eq!(remote["mcp"]["obs"]["type"], "remote");
-    assert_eq!(
-        remote["mcp"]["obs"]["url"],
-        "http://127.0.0.1:4456/mcp"
-    );
+    assert_eq!(remote["mcp"]["obs"]["url"], "http://127.0.0.1:4456/mcp");
     assert_eq!(
         remote["mcp"]["obs"]["headers"]["Authorization"],
         "Bearer deadbeef"
@@ -293,23 +290,14 @@ fn config_generates_valid_opencode_local_and_remote_snippets() {
         claude["mcpServers"]["obs"]["command"],
         "/usr/bin/obs-studio-rust"
     );
-    assert_eq!(
-        claude["mcpServers"]["obs"]["args"],
-        json!(["--mcp-attach"])
-    );
+    assert_eq!(claude["mcpServers"]["obs"]["args"], json!(["--mcp-attach"]));
 
     let cursor: Value = serde_json::from_str(&cursor_config(&ctx)).expect("cursor");
-    assert_eq!(
-        cursor["mcpServers"]["obs"]["args"],
-        json!(["--mcp-attach"])
-    );
+    assert_eq!(cursor["mcpServers"]["obs"]["args"], json!(["--mcp-attach"]));
 
     let vscode: Value = serde_json::from_str(&vscode_config(&ctx)).expect("vscode");
     assert_eq!(vscode["servers"]["obs"]["type"], "stdio");
-    assert_eq!(
-        vscode["servers"]["obs"]["args"],
-        json!(["--mcp-attach"])
-    );
+    assert_eq!(vscode["servers"]["obs"]["args"], json!(["--mcp-attach"]));
 }
 
 /// Every generated snippet names the server `obs`, the name the repository's
