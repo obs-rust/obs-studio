@@ -306,6 +306,7 @@ static inline gs_texture_t *render_output_texture(struct obs_core_video_mix *mix
 	gs_effect_t *effect = get_scale_effect(mix, width, height);
 	if (effect && effect == obs->video.lanczos_effect &&
 	    render_output_texture_lanczos(mix, texture, target, effect, width, height)) {
+		source_profiler_stage_end();
 		profile_end(render_output_texture_name);
 		return target;
 	}
