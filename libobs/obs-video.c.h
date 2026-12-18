@@ -843,69 +843,18 @@ static inline void output_frames(bool *saw_display)
 
 #define NBSP "\xC2\xA0"
 
-static void clear_base_frame_data(struct obs_core_video_mix *video)
-{
-	os_atomic_store_bool(&video->texture_rendered, false);
-	video->texture_converted = false;
-	deque_free(&video->vframe_info_buffer);
-	video->cur_texture = 0;
-}
-
-static void clear_raw_frame_data(struct obs_core_video_mix *video)
-{
-	memset(video->textures_copied, 0, sizeof(video->textures_copied));
-	deque_free(&video->vframe_info_buffer);
-}
-
-static void clear_gpu_frame_data(struct obs_core_video_mix *video)
-{
-	deque_free(&video->vframe_info_buffer_gpu);
-}
-
 extern THREAD_LOCAL bool is_graphics_thread;
 
 static const char *tick_sources_name = "tick_sources";
 static const char *render_displays_name = "render_displays";
 static const char *output_frame_name = "output_frame";
-static inline void update_active_state(struct obs_core_video_mix *video)
-{
-	struct obs_video_step_activation_input input = {
-		.raw_was_active = video->raw_was_active,
-		.gpu_was_active = video->gpu_was_active,
-		.was_active = video->was_active,
-	};
-
-	input.raw_active = os_atomic_load_long(&video->raw_active);
-	input.gpu_encoder_active = os_atomic_load_long(&video->gpu_encoder_active);
-
-	const struct obs_video_step_activation step = obs_video_step_activation(&input);
-
-	if (step.clear_base)
-		clear_base_frame_data(video);
-	if (step.clear_raw)
-		clear_raw_frame_data(video);
-	if (step.clear_gpu)
-		clear_gpu_frame_data(video);
-
-	video->gpu_was_active = step.gpu_active;
-	video->raw_was_active = step.raw_active;
-	video->was_active = step.active;
-}
-
-static inline void update_active_states(void)
-{
-	pthread_mutex_lock(&obs->video.mixes_mutex);
-	for (size_t i = 0, num = obs->video.mixes.num; i < num; i++)
-		update_active_state(obs->video.mixes.array[i]);
-	pthread_mutex_unlock(&obs->video.mixes_mutex);
-}
 
 bool obs_graphics_thread_loop(struct obs_graphics_context *context)
 {
 	uint64_t frame_start = os_gettime_ns();
 	uint64_t frame_time_ns;
 
-	update_active_states();
+	obs_video_active_states_update();
 
 	profile_start(context->video_thread_name);
 	source_profiler_frame_begin();
