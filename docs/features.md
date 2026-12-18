@@ -105,6 +105,11 @@ not get a line.
   line 1. *All*, 2026-10-15. Issue
   [#809](https://github.com/obs-rust/obs-studio/issues/809), PR
   [#810](https://github.com/obs-rust/obs-studio/pull/810).
+- **Auto-Configuration Wizard setup choices.** The first page explains when
+  you need a stream key, which tests run and that your choice leaves buffering
+  and latency unchanged. *All*, 2026-12-17. Issue
+  [#7107](https://github.com/obs-rust/obs-studio/issues/7107), PR
+  [#7143](https://github.com/obs-rust/obs-studio/pull/7143).
 - **Auto-Configuration Wizard fork notice.** On first run and from Tools, the
   wizard explains that OBS-Studio-Rust is an independent protest fork unaffiliated
   with the OBS Project and links to the fork’s issue tracker. *All*, 2026-12-17.

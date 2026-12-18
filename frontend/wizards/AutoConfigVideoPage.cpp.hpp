@@ -79,7 +79,7 @@ AutoConfigVideoPage::~AutoConfigVideoPage() {}
 
 int AutoConfigVideoPage::nextId() const
 {
-	return wiz->type == AutoConfig::Type::Recording ? AutoConfig::TestPage : AutoConfig::StreamPage;
+	return AutoConfigPolicy::route(wiz->type).afterVideo;
 }
 
 bool AutoConfigVideoPage::validatePage()

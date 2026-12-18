@@ -69,7 +69,7 @@ bool AutoConfigStreamPage::isComplete() const
 
 int AutoConfigStreamPage::nextId() const
 {
-	return AutoConfig::TestPage;
+	return AutoConfig::Page::TestPage;
 }
 
 inline bool AutoConfigStreamPage::IsCustomService() const

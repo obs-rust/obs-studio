@@ -12,6 +12,7 @@
 #include "frontend/wizards/AutoConfigTestPage.hpp"
 #include "frontend/wizards/AutoConfigVideoPage.hpp"
 #include "ui_AutoConfigStartPage.h"
+#include "frontend/wizards/AutoConfigStartForm.hpp"
 #include "ui_AutoConfigStreamPage.h"
 #include "ui_AutoConfigVideoPage.h"
 

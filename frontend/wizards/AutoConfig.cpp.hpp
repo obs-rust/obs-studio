@@ -57,10 +57,10 @@ AutoConfig::AutoConfig(QWidget *parent) : QWizard(parent)
 	}
 	streamPage = new AutoConfigStreamPage();
 
-	setPage(StartPage, new AutoConfigStartPage());
-	setPage(VideoPage, new AutoConfigVideoPage());
-	setPage(StreamPage, streamPage);
-	setPage(TestPage, new AutoConfigTestPage());
+	setPage(Page::StartPage, new AutoConfigStartPage());
+	setPage(Page::VideoPage, new AutoConfigVideoPage());
+	setPage(Page::StreamPage, streamPage);
+	setPage(Page::TestPage, new AutoConfigTestPage());
 	setWindowTitle(QTStr("Basic.AutoConfig"));
 	setWindowFlags(windowFlags() & ~Qt::WindowContextHelpButtonHint);
 
