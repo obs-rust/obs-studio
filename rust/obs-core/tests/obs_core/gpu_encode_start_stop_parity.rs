@@ -36,7 +36,6 @@ unsafe extern "C" {
         waiters: c_long,
     );
     fn oracle_gess_waiters() -> c_long;
-    fn oracle_fixed_stop_gpu_encode(encoder: *mut Encoder);
     fn oracle_gess_encoder(index: usize) -> *mut Encoder;
     fn oracle_gess_encoders(out: *mut usize, max: usize) -> usize;
     fn oracle_gess_active() -> c_long;
@@ -88,8 +87,6 @@ struct Outcome {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Side {
     Original,
-    /// The original stop with only the #7093 steps added.
-    Fixed,
     Rust,
 }
 
@@ -125,13 +122,9 @@ fn run(side: Side, a: Args) -> Outcome {
         );
         let encoder = oracle_gess_encoder(a.encoder);
         let result = match (side, a.stop) {
-            (Side::Original | Side::Fixed, false) => Some(oracle_start_gpu_encode(encoder)),
+            (Side::Original, false) => Some(oracle_start_gpu_encode(encoder)),
             (Side::Original, true) => {
                 oracle_stop_gpu_encode(encoder);
-                None
-            }
-            (Side::Fixed, true) => {
-                oracle_fixed_stop_gpu_encode(encoder);
                 None
             }
             (Side::Rust, false) => Some(start_gpu_encode_with(&mut Recording, encoder)),
@@ -165,8 +158,6 @@ fn check(a: Args) -> Outcome {
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let rust = run(Side::Rust, a);
-    let fixed = run(Side::Fixed, a);
-    assert_eq!(rust, fixed, "fixed copy: {a:?}");
     // The C reference (libobs-c-reference, Tier 2 mode OFF) has the same
     // #7093 fix (#7191): without it the unchanged test_gpu_encode_parallel
     // can hang in mode OFF on a stop that waits on the freed pool's event.
