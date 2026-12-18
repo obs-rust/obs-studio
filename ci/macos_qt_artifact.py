@@ -39,7 +39,12 @@ TARGET_ASSET = "qt6-6.11.1-darwin-universal2-11.0-release.tar.zst"
 TARGET_SHA = "85093eae764f83d167f8850c5b057c0ff5d2f928ad7d49fe2544ce0ca20074b0"
 HOST_ASSET = "qt6-6.11.1-linux-x86_64-glibc2.28-release.tar.zst"
 HOST_SHA = "f0edfc3432bd57058bbb9a2cf18aacceb55a2564b018346778c34eb0e3369dbf"
-CMOCKA_URL = "https://cmocka.org/files/1.1/cmocka-1.1.7.tar.xz"
+# Ordered sources for one pinned archive; keep in step with cmake/cross/tier2.cmake.
+# Debian's orig tarball is byte-identical to upstream (same SHA-256).
+CMOCKA_URLS = (
+    "https://cmocka.org/files/1.1/cmocka-1.1.7.tar.xz",
+    "https://deb.debian.org/debian/pool/main/c/cmocka/cmocka_1.1.7.orig.tar.xz",
+)
 CMOCKA_SHA = "810570eb0b8d64804331f82b29ff47c790ce9cd6b163e98d47a4807047ecad82"
 RELATIVE = "target/macos-qt"
 PLATFORM_PLUGINS = ("minimal", "offscreen")
@@ -121,10 +126,28 @@ def toolchain(work: Path) -> Path:
     return path
 
 
+def download_cmocka(archive: Path) -> None:
+    """Fetch the pinned archive from the first reachable source whose bytes match."""
+    failures = []
+    partial = archive.with_name(archive.name + ".part")
+    for url in CMOCKA_URLS:
+        try:
+            urllib.request.urlretrieve(url, partial)
+        except OSError as error:
+            failures.append(f"{url}: {error}")
+            continue
+        if hashlib.sha256(partial.read_bytes()).hexdigest() == CMOCKA_SHA:
+            partial.replace(archive)
+            return
+        partial.unlink()
+        failures.append(f"{url}: checksum mismatch")
+    raise ValueError("no cmocka source matched the pinned checksum: " + "; ".join(failures))
+
+
 def cmocka(work: Path, toolchain_file: Path) -> Path:
     archive = work / "cmocka-1.1.7.tar.xz"
     if not archive.exists():
-        urllib.request.urlretrieve(CMOCKA_URL, archive)
+        download_cmocka(archive)
     if hashlib.sha256(archive.read_bytes()).hexdigest() != CMOCKA_SHA:
         raise ValueError("cmocka archive checksum mismatch")
     source = work / "cmocka-1.1.7"

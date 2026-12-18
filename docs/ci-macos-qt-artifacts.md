@@ -40,7 +40,7 @@ The SDK pins match the existing job and cross-compile host-tool pins:
 | --- | --- | --- |
 | Darwin Qt 6.11.1 universal2, deployment target 11.0 | <https://github.com/obs-rust/obs-studio-libs/releases/download/qt6-6.11.1/qt6-6.11.1-darwin-universal2-11.0-release.tar.zst> | `85093eae764f83d167f8850c5b057c0ff5d2f928ad7d49fe2544ce0ca20074b0` |
 | Linux x86-64 Qt 6.11.1 host tools | <https://github.com/obs-rust/obs-studio-libs/releases/download/qt6-6.11.1/qt6-6.11.1-linux-x86_64-glibc2.28-release.tar.zst> | `f0edfc3432bd57058bbb9a2cf18aacceb55a2564b018346778c34eb0e3369dbf` |
-| cmocka 1.1.7 source, compiled for Darwin on Linux | <https://cmocka.org/files/1.1/cmocka-1.1.7.tar.xz> | `810570eb0b8d64804331f82b29ff47c790ce9cd6b163e98d47a4807047ecad82` |
+| cmocka 1.1.7 source, compiled for Darwin on Linux | <https://cmocka.org/files/1.1/cmocka-1.1.7.tar.xz>, falling back to Debian's byte-identical <https://deb.debian.org/debian/pool/main/c/cmocka/cmocka_1.1.7.orig.tar.xz> | `810570eb0b8d64804331f82b29ff47c790ce9cd6b163e98d47a4807047ecad82` |
 
 `CMakePresets.json` additionally pins obs-deps' macOS Qt package from
 `obs-rust/obs-deps` release `2026-10-25`, hash
