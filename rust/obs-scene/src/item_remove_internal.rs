@@ -41,6 +41,16 @@ pub trait RemoveInternal {
 }
 
 /// `obs_sceneitem_remove_internal(item)`.
-pub fn remove_internal<T: RemoveInternal>(_t: &mut T, _item: T::Item) {
-    todo!("#7203")
+pub fn remove_internal<T: RemoveInternal>(t: &mut T, item: T::Item) {
+    let parent = t.parent(item);
+    t.set_removed(item);
+
+    t.select(item, false);
+    t.set_visibility(item, false);
+
+    t.detach(item);
+    t.signal_item_remove(parent, item);
+
+    t.clear_transition(item, true);
+    t.clear_transition(item, false);
 }

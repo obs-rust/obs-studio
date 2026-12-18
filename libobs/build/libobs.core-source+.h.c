@@ -75,7 +75,7 @@
 #include "libobs/obs-sceneitem-group-ungroup-fields.c.h"
 #include "libobs/obs-sceneitem-release-fields.c.h"
 #include "libobs/obs-sceneitem-remove-fields.c.h"
-#include "libobs/obs-sceneitem-remove-internal.c.h"
+#include "libobs/obs-sceneitem-remove-internal-fields.c.h"
 #include "libobs/obs-sceneitem-save-add-fields.c.h"
 #include "libobs/obs-sceneitem-transition-stop-fields.c.h"
 #include "libobs/obs-scenes-prune-fields.c.h"
