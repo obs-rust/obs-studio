@@ -970,7 +970,7 @@ class PackagedMcpTest(unittest.TestCase):
             smoke.mcp_attach_session(self.bridge("uint64", smoke.SCENE), smoke.SCENE)
 
     def test_a_silent_bridge_fails_with_its_stderr(self):
-        silent = [sys.executable, "-c", "import sys; sys.stderr.write('no server running'); sys.stdin.read()"]
+        silent = [sys.executable, "-c", "import sys; sys.stderr.write('no server running'); sys.stderr.flush(); sys.stdin.read()"]
         with self.assertRaisesRegex(RuntimeError, "no server running"):
             smoke.mcp_attach_session(silent, smoke.SCENE, timeout=2)
 
