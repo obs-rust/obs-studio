@@ -44,7 +44,7 @@ pub fn schema_snapshot() -> serde_json::Value {
     tools.extend(waiting::schemas());
     tools.extend(profiler::schemas());
     tools.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
-    serde_json::json!({"tools": tools, "toolError": schemars::schema_for!(crate::server::ToolError)})
+    serde_json::json!({"tools": tools, "toolError": crate::server::portable_schema::<crate::server::ToolError>()})
 }
 
 pub mod control;

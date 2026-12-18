@@ -99,6 +99,11 @@ not get a line.
   *All*, 2026-11-09. Issue [#4445](https://github.com/obs-rust/obs-studio/issues/4445),
   PR [#4450](https://github.com/obs-rust/obs-studio/pull/4450).
 
+- **MCP schemas use standard formats only.** Tool input and output schemas no
+  longer carry Rust number formats (`uint64`, `int64`, `double`, ...), so strict
+  MCP clients such as OpenCode connect without hundreds of "unknown format"
+  warnings. *All*, 2026-12-17. Issue [#7108](https://github.com/obs-rust/obs-studio/issues/7108).
+
 - **`--disable-shutdown-check` works again.** After an unclean stop (power
   loss, OOM killer, a hard stop of the VM or container), OBS starts without
   the "Crash Detected" dialog and logs the unclean shutdown as a warning on

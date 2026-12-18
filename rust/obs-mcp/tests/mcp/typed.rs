@@ -128,3 +128,106 @@ fn domain_status_codes_match_websocket_v5() {
     assert_eq!(ToolError::wrong_state("state").code, 604);
     assert_eq!(ToolError::processing("failed").code, 702);
 }
+
+/// JSON Schema 2020-12's `format` vocabulary. Strict MCP clients (OpenCode's
+/// Ajv) warn once per unknown format on every connection, so the server must
+/// not publish schemars' numeric formats (`uint64`, `int32`, `double`, ...).
+const STANDARD_FORMATS: &[&str] = &[
+    "date-time",
+    "date",
+    "time",
+    "duration",
+    "email",
+    "idn-email",
+    "hostname",
+    "idn-hostname",
+    "ipv4",
+    "ipv6",
+    "uri",
+    "uri-reference",
+    "iri",
+    "iri-reference",
+    "uuid",
+    "uri-template",
+    "json-pointer",
+    "relative-json-pointer",
+    "regex",
+];
+
+fn nonstandard_formats(value: &serde_json::Value, path: &str, found: &mut Vec<String>) {
+    match value {
+        serde_json::Value::Object(map) => {
+            for (key, child) in map {
+                if let (true, Some(format)) = (key == "format", child.as_str())
+                    && !STANDARD_FORMATS.contains(&format)
+                {
+                    found.push(format!("{path}: {format}"));
+                }
+                nonstandard_formats(child, &format!("{path}/{key}"), found);
+            }
+        }
+        serde_json::Value::Array(items) => {
+            for (index, child) in items.iter().enumerate() {
+                nonstandard_formats(child, &format!("{path}/{index}"), found);
+            }
+        }
+        _ => {}
+    }
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct Counts {
+    frames: u64,
+    width: u32,
+    offset: i64,
+    ratio: f64,
+}
+#[derive(Serialize, JsonSchema)]
+struct Totals {
+    frames: u64,
+    width: u32,
+    offset: i64,
+    ratio: f64,
+    nested: Vec<Option<u16>>,
+}
+struct Count;
+impl TypedTool for Count {
+    type Input = Counts;
+    type Output = Totals;
+    const NAME: &'static str = "typed_count";
+    const ANNOTATIONS: ToolAnnotations = ToolAnnotations::READ_ONLY;
+    fn description(&self) -> &str {
+        "Typed numbers"
+    }
+    fn call(&self, input: Counts) -> Result<Totals, ToolError> {
+        Ok(Totals {
+            frames: input.frames,
+            width: input.width,
+            offset: input.offset,
+            ratio: input.ratio,
+            nested: vec![Some(1)],
+        })
+    }
+}
+
+#[test]
+fn listed_schemas_use_only_standard_formats() {
+    let mut tools = ToolRegistry::new();
+    tools.register(Box::new(Count));
+    let listed = tools.list();
+    let mut found = Vec::new();
+    nonstandard_formats(&listed, "tools/list", &mut found);
+    nonstandard_formats(&obs_mcp::tools::schema_snapshot(), "snapshot", &mut found);
+    assert!(
+        found.is_empty(),
+        "non-standard JSON Schema formats: {found:#?}"
+    );
+    // Dropping the format keeps the numeric constraints schemars derives.
+    let input = &listed["tools"][0]["inputSchema"]["properties"];
+    assert_eq!(input["frames"]["type"], "integer");
+    assert_eq!(input["frames"]["minimum"], 0);
+    assert_eq!(input["width"]["minimum"], 0);
+    assert_eq!(input["offset"]["type"], "integer");
+    assert_eq!(input["ratio"]["type"], "number");
+}

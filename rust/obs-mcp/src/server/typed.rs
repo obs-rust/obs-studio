@@ -1,6 +1,6 @@
 //! Typed MCP tools and structured domain errors.
 use super::{Content, Tool};
-use schemars::{JsonSchema, schema_for};
+use schemars::{JsonSchema, Schema, schema_for, transform::transform_subschemas};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 
@@ -142,7 +142,7 @@ impl<T: TypedTool> Tool for T {
         input_schema::<T::Input>()
     }
     fn output_schema(&self) -> Option<Value> {
-        Some(json!(schema_for!(T::Output)))
+        Some(portable_schema::<T::Output>())
     }
     fn annotations(&self) -> Option<Value> {
         Some(json!(T::ANNOTATIONS))
@@ -177,16 +177,63 @@ impl<T: TypedTool> Tool for T {
 /// Generated argument schema with an explicit empty properties object.
 #[must_use]
 pub fn input_schema<T: JsonSchema>() -> Value {
-    let mut schema = json!(schema_for!(T));
+    let mut schema = portable_schema::<T>();
     if schema["type"] == "object" && schema.get("properties").is_none() {
         schema["properties"] = json!({});
     }
     schema
 }
+/// JSON Schema 2020-12's own `format` vocabulary.
+const STANDARD_FORMATS: &[&str] = &[
+    "date-time",
+    "date",
+    "time",
+    "duration",
+    "email",
+    "idn-email",
+    "hostname",
+    "idn-hostname",
+    "ipv4",
+    "ipv6",
+    "uri",
+    "uri-reference",
+    "iri",
+    "iri-reference",
+    "uuid",
+    "uri-template",
+    "json-pointer",
+    "relative-json-pointer",
+    "regex",
+];
+
+/// Drops every `format` outside the standard vocabulary, in all subschemas.
+/// schemars marks Rust number types (`uint64`, `int32`, `double`, ...); strict
+/// MCP clients such as OpenCode's Ajv warn about each one on every connection.
+/// The `type` and `minimum` schemars derives still carry the constraint.
+fn strip_nonstandard_formats(schema: &mut Schema) {
+    if let Some(object) = schema.as_object_mut()
+        && object
+            .get("format")
+            .and_then(Value::as_str)
+            .is_some_and(|format| !STANDARD_FORMATS.contains(&format))
+    {
+        object.remove("format");
+    }
+    transform_subschemas(&mut strip_nonstandard_formats, schema);
+}
+
+/// The generated schema of `T` with only standard JSON Schema formats.
+#[must_use]
+pub fn portable_schema<T: JsonSchema>() -> Value {
+    let mut schema = schema_for!(T);
+    strip_nonstandard_formats(&mut schema);
+    json!(schema)
+}
+
 /// The schema contract of a tool, without human-facing prose.
 #[must_use]
 pub fn tool_schema<T: TypedTool>() -> Value {
-    json!({"name": T::NAME, "inputSchema": input_schema::<T::Input>(), "outputSchema": schema_for!(T::Output), "annotations": T::ANNOTATIONS})
+    json!({"name": T::NAME, "inputSchema": input_schema::<T::Input>(), "outputSchema": portable_schema::<T::Output>(), "annotations": T::ANNOTATIONS})
 }
 
 fn parse_input<T: DeserializeOwned>(arguments: &Value) -> Result<T, String> {
