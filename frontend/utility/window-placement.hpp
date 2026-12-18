@@ -11,37 +11,45 @@
 #include <algorithm>
 
 /* All coordinates are logical pixels. The first screen is the primary fallback. */
-inline QRect FitWindowToScreens(QRect rect, const QList<QRect> &screens, QPoint fallback)
+inline QRect ScreenWithLargestOverlap(const QRect &rect, const QList<QRect> &screens)
 {
 	QRect target;
 	qint64 largestOverlap = 0;
 	for (const QRect &screen : screens) {
-		if (screen.isEmpty()) {
-			continue;
-		}
-		const QRect overlap = rect.intersected(screen);
+		const QRect overlap = screen.isEmpty() ? QRect() : rect.intersected(screen);
 		const qint64 area = qint64(overlap.width()) * overlap.height();
 		if (area > largestOverlap) {
 			largestOverlap = area;
 			target = screen;
 		}
 	}
+	return target;
+}
+
+inline QRect FirstScreenWhere(const QList<QRect> &screens, bool (*accept)(const QRect &, QPoint), QPoint point)
+{
+	const auto found = std::find_if(screens.cbegin(), screens.cend(),
+					[&](const QRect &screen) { return accept(screen, point); });
+	return found == screens.cend() ? QRect() : *found;
+}
+
+inline QRect FitTargetScreen(const QRect &rect, const QList<QRect> &screens, QPoint fallback)
+{
+	QRect target = ScreenWithLargestOverlap(rect, screens);
 	if (target.isEmpty()) {
-		for (const QRect &screen : screens) {
-			if (screen.contains(fallback)) {
-				target = screen;
-				break;
-			}
-		}
+		target = FirstScreenWhere(
+			screens, [](const QRect &screen, QPoint point) { return screen.contains(point); }, fallback);
 	}
 	if (target.isEmpty()) {
-		for (const QRect &screen : screens) {
-			if (!screen.isEmpty()) {
-				target = screen;
-				break;
-			}
-		}
+		target = FirstScreenWhere(
+			screens, [](const QRect &screen, QPoint) { return !screen.isEmpty(); }, fallback);
 	}
+	return target;
+}
+
+inline QRect FitWindowToScreens(QRect rect, const QList<QRect> &screens, QPoint fallback)
+{
+	const QRect target = FitTargetScreen(rect, screens, fallback);
 	if (target.isEmpty()) {
 		return rect;
 	}
@@ -60,7 +68,8 @@ inline void FitWindowToCurrentScreens(QWidget *window)
 	if (QScreen *primary = QGuiApplication::primaryScreen()) {
 		screens.append(primary->availableGeometry());
 	}
-	for (QScreen *screen : QGuiApplication::screens()) {
+	const QList<QScreen *> allScreens = QGuiApplication::screens();
+	for (QScreen *screen : allScreens) {
 		if (screen != QGuiApplication::primaryScreen()) {
 			screens.append(screen->availableGeometry());
 		}
@@ -91,7 +100,8 @@ inline void WatchWindowScreenGeometry(QWidget *window)
 	auto watch = [window, refit](QScreen *screen) {
 		QObject::connect(screen, &QScreen::availableGeometryChanged, window, refit);
 	};
-	for (QScreen *screen : QGuiApplication::screens()) {
+	const QList<QScreen *> screens = QGuiApplication::screens();
+	for (QScreen *screen : screens) {
 		watch(screen);
 	}
 	QObject::connect(qGuiApp, &QGuiApplication::screenAdded, window, watch);

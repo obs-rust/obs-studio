@@ -889,6 +889,17 @@ bool PlatformTrayActivationTogglesWindow()
 
 void SetPlatformDockIconVisible(bool) {}
 
+/* dlsym returns an object pointer; POSIX guarantees it can hold a function
+ * address, and copying the bits avoids a reinterpret_cast. */
+template<typename Fn> static Fn ResolveSymbol(void *library, const char *name)
+{
+	void *symbol = dlsym(library, name);
+	Fn fn = nullptr;
+	static_assert(sizeof(fn) == sizeof(symbol), "function and object pointers differ in size");
+	std::memcpy(&fn, &symbol, sizeof(fn));
+	return fn;
+}
+
 void MoveWindowToCurrentDesktop(QWidget *window)
 {
 	if (QApplication::platformName() != "xcb") {
@@ -905,10 +916,10 @@ void MoveWindowToCurrentDesktop(QWidget *window)
 	if (!library) {
 		return;
 	}
-	auto intern = reinterpret_cast<decltype(&xcb_intern_atom)>(dlsym(library, "xcb_intern_atom"));
-	auto reply = reinterpret_cast<decltype(&xcb_intern_atom_reply)>(dlsym(library, "xcb_intern_atom_reply"));
-	auto remove = reinterpret_cast<decltype(&xcb_delete_property)>(dlsym(library, "xcb_delete_property"));
-	auto flush = reinterpret_cast<decltype(&xcb_flush)>(dlsym(library, "xcb_flush"));
+	auto intern = ResolveSymbol<decltype(&xcb_intern_atom)>(library, "xcb_intern_atom");
+	auto reply = ResolveSymbol<decltype(&xcb_intern_atom_reply)>(library, "xcb_intern_atom_reply");
+	auto remove = ResolveSymbol<decltype(&xcb_delete_property)>(library, "xcb_delete_property");
+	auto flush = ResolveSymbol<decltype(&xcb_flush)>(library, "xcb_flush");
 	if (intern && reply && remove && flush) {
 		xcb_connection_t *connection = native->connection();
 		const char name[] = "_NET_WM_DESKTOP";

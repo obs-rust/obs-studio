@@ -21,6 +21,7 @@
 #include <QIcon>
 #include <QScreen>
 
+#include <cstring>
 #include <dlfcn.h>
 
 #if defined(__FreeBSD__) || defined(__DragonFly__)
