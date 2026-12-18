@@ -9,7 +9,7 @@
  * original creates: it runs the core group's own reconnect_thread() on that
  * thread, which then finds itself in output->reconnect_thread as before. */
 bool obs_output_reconnect_attempt_delay_active(const obs_output_t *output);
-void obs_output_reconnect_attempt_signal_reconnect(obs_output_t *output);
+void obs_output_reconnect_attempt_signal_reconnect(obs_output_t *output, uint32_t msec);
 void *obs_output_reconnect_attempt_thread(void *param);
 
 static inline bool delay_active(const struct obs_output *output)
@@ -17,9 +17,9 @@ static inline bool delay_active(const struct obs_output *output)
 	return obs_output_reconnect_attempt_delay_active(output);
 }
 
-static inline void signal_reconnect(struct obs_output *output)
+static inline void signal_reconnect(struct obs_output *output, uint32_t msec)
 {
-	obs_output_reconnect_attempt_signal_reconnect(output);
+	obs_output_reconnect_attempt_signal_reconnect(output, msec);
 }
 
 static void *reconnect_thread(void *param)

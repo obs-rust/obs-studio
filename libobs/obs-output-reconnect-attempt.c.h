@@ -9,13 +9,14 @@
 
 /* Defined in obs-output-reconnect-attempt-support.c.h. */
 static inline bool delay_active(const struct obs_output *output);
-static inline void signal_reconnect(struct obs_output *output);
+static inline void signal_reconnect(struct obs_output *output, uint32_t msec);
 static void *reconnect_thread(void *param);
 
 /* was_reconnecting: reconnecting as obs_output_signal_stop() found it,
  * before it may have set it to hold the delay queue (#5722). */
 static void output_reconnect(struct obs_output *output, bool was_reconnecting)
 {
+	uint32_t msec;
 	int ret;
 
 	if (was_reconnecting && os_event_try(output->reconnect_stop_event) != EAGAIN) {
@@ -50,6 +51,9 @@ static void output_reconnect(struct obs_output *output, bool was_reconnecting)
 	output->reconnect_retries++;
 
 	output->stop_code = OBS_OUTPUT_DISCONNECTED;
+	/* Read before the thread exists: its next attempt can grow the delay
+	 * before the line and the signal below go out (#7014). */
+	msec = output->reconnect_retry_cur_msec;
 	/* Before the thread exists, so a stop from now on joins it (#6503). */
 	os_atomic_set_bool(&output->reconnect_thread_active, true);
 	/* Counted running before it exists, so a destroy from now on waits for
@@ -63,8 +67,8 @@ static void output_reconnect(struct obs_output *output, bool was_reconnecting)
 		os_atomic_set_bool(&output->reconnecting, false);
 	} else {
 		blog(LOG_INFO, "Output '%s': Reconnecting in %.02f seconds..", output->context.name,
-		     (double)(float)(output->reconnect_retry_cur_msec / 1000.0));
+		     (double)(float)(msec / 1000.0));
 
-		signal_reconnect(output);
+		signal_reconnect(output, msec);
 	}
 }
