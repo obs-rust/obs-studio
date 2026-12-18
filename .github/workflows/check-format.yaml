@@ -103,6 +103,7 @@ jobs:
           verdict-scope: check-format
           version: 0.9.68+patch.afb40697c387
           build-cache: false
+          save-cache-remote: ${{ github.ref == 'refs/heads/master' }}
       - name: Resolve swift-format 🔎
         run: uv run --no-project --script ci/run_swift_format.py resolve
       - name: swift-format Check 🔥
