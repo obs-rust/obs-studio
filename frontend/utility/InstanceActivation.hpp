@@ -101,10 +101,53 @@ inline QJsonObject runningInfo(const QString &directory, const QString &name)
 	return info["pid"].toInteger() == pid ? info : QJsonObject{{"pid", pid}};
 }
 
+using Handler = std::function<bool(const QJsonObject &)>;
+
+/* Answer one request: a valid message the handler accepts gets "activated". */
+inline void serve(QLocalSocket *socket, const Handler &handler)
+{
+	if (socket->bytesAvailable() > maxMessage) {
+		socket->abort();
+		return;
+	}
+	if (!socket->canReadLine()) {
+		return;
+	}
+	const auto message = QJsonDocument::fromJson(socket->readLine(maxMessage)).object();
+	if (validRequest(message) && handler(message)) {
+		socket->write("activated\n");
+	}
+	socket->disconnectFromServer();
+}
+
+inline void writeMetadata(const QString &path, const QString &display)
+{
+	QSaveFile file(path);
+	if (file.open(QIODevice::WriteOnly)) {
+		file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner);
+		file.write(QJsonDocument(QJsonObject{{"pid", QCoreApplication::applicationPid()}, {"display", display}})
+				   .toJson());
+		file.commit();
+	}
+}
+
 class Server {
 	QLocalServer server;
 	std::unique_ptr<QLockFile> lock;
 	QString metadata;
+
+	void accept(const Handler &handler)
+	{
+		while (auto socket = server.nextPendingConnection()) {
+			socket->setParent(&server);
+			socket->setReadBufferSize(maxMessage + 1);
+			QObject::connect(socket, &QLocalSocket::disconnected, socket, &QObject::deleteLater);
+			QTimer::singleShot(2000, socket, &QObject::deleteLater);
+			QObject::connect(socket, &QLocalSocket::readyRead, socket,
+					 [socket, handler]() { serve(socket, handler); });
+			serve(socket, handler);
+		}
+	}
 
 public:
 	~Server()
@@ -115,8 +158,7 @@ public:
 		}
 	}
 
-	bool listen(const QString &name, const QString &directory, std::function<bool(const QJsonObject &)> handler,
-		    const QString &display = {})
+	bool listen(const QString &name, const QString &directory, const Handler &handler, const QString &display = {})
 	{
 		lock = std::make_unique<QLockFile>(QDir(directory).filePath(name + ".lock"));
 		// A live owner is never displaced merely because it has been up >30 s.
@@ -132,39 +174,9 @@ public:
 			return false;
 		}
 		metadata = metadataPath(directory, name);
-		QSaveFile file(metadata);
-		if (file.open(QIODevice::WriteOnly)) {
-			file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner);
-			file.write(QJsonDocument(QJsonObject{{"pid", QCoreApplication::applicationPid()},
-							     {"display", display}})
-					   .toJson());
-			file.commit();
-		}
-		QObject::connect(&server, &QLocalServer::newConnection, &server, [this, handler]() {
-			while (auto socket = server.nextPendingConnection()) {
-				socket->setParent(&server);
-				socket->setReadBufferSize(maxMessage + 1);
-				QObject::connect(socket, &QLocalSocket::disconnected, socket, &QObject::deleteLater);
-				QTimer::singleShot(2000, socket, &QObject::deleteLater);
-				auto receive = [socket, handler]() {
-					if (socket->bytesAvailable() > maxMessage) {
-						socket->abort();
-						return;
-					}
-					if (!socket->canReadLine()) {
-						return;
-					}
-					const auto message =
-						QJsonDocument::fromJson(socket->readLine(maxMessage)).object();
-					if (validRequest(message) && handler(message)) {
-						socket->write("activated\n");
-					}
-					socket->disconnectFromServer();
-				};
-				QObject::connect(socket, &QLocalSocket::readyRead, socket, receive);
-				receive();
-			}
-		});
+		writeMetadata(metadata, display);
+		QObject::connect(&server, &QLocalServer::newConnection, &server,
+				 [this, handler]() { accept(handler); });
 		return true;
 	}
 };
