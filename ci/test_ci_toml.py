@@ -476,8 +476,10 @@ class CiTomlTest(unittest.TestCase):
         pins = []
         for path in WORKFLOWS.glob("*.y*ml"):
             pins.extend(re.findall(r"zackees/setup-soldr@([0-9a-f]{40})", path.read_text()))
-        # Every job, including the forge-checkpoint and app fleet jobs, uses one pin.
-        self.assertEqual(pins.count(SETUP_SOLDR_PIN), 19)
+        # Every job, including the forge-checkpoint and app fleet jobs, uses one
+        # pin. How many jobs use it is not part of the contract: a count breaks
+        # every PR based before one that adds a job (#7173).
+        self.assertTrue(pins, "no zackees/setup-soldr pin found in the workflows")
         self.assertEqual(set(pins), {SETUP_SOLDR_PIN},
                          "update SETUP_SOLDR_PIN, SETUP_SOLDR_COOK_PREFIX and the deps family with the pin")
         deps = load()["cache"]["family"]["deps"]
