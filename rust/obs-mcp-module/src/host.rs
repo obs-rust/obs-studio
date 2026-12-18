@@ -461,11 +461,14 @@ pub fn client_config_json(client: &str, bridge_command: &str) -> String {
                 String::new(),
             )
         });
-    let ctx = ClientSnippetContext {
-        bridge_command: bridge_command.to_owned(),
-        http_url,
-        http_token,
-    };
+    // Inside a Flatpak the bridge is only reachable through `flatpak run`.
+    let flatpak_id = std::env::var("FLATPAK_ID").ok();
+    let ctx = ClientSnippetContext::for_host(
+        bridge_command,
+        flatpak_id.as_deref(),
+        &http_url,
+        &http_token,
+    );
     match client {
         "opencode-local" => opencode_local_config(&ctx),
         "opencode-remote" => opencode_remote_config(&ctx),

@@ -70,9 +70,44 @@ impl McpSettings {
 /// Resolved endpoint values used to render copyable MCP client configs.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ClientSnippetContext {
+    /// The program a client starts for the local stdio attach bridge.
     pub bridge_command: String,
+    /// Arguments that come before `--mcp-attach` (a `flatpak run` prefix).
+    pub bridge_args: Vec<String>,
     pub http_url: String,
     pub http_token: String,
+}
+
+impl ClientSnippetContext {
+    /// The context for the running app. `bridge_command` is the installed
+    /// attach bridge as the app sees it; `flatpak_id` is the app's
+    /// `FLATPAK_ID`, set only inside a Flatpak sandbox.
+    #[must_use]
+    pub fn for_host(
+        bridge_command: &str,
+        flatpak_id: Option<&str>,
+        http_url: &str,
+        http_token: &str,
+    ) -> Self {
+        let _ = flatpak_id;
+        Self {
+            bridge_command: bridge_command.to_owned(),
+            bridge_args: Vec::new(),
+            http_url: http_url.to_owned(),
+            http_token: http_token.to_owned(),
+        }
+    }
+
+    fn attach_argv(&self) -> Vec<&str> {
+        let mut argv = vec![self.bridge_command.as_str()];
+        argv.extend(self.bridge_args.iter().map(String::as_str));
+        argv.push("--mcp-attach");
+        argv
+    }
+
+    fn attach_args(&self) -> Vec<&str> {
+        self.attach_argv().split_off(1)
+    }
 }
 
 /// The server name in every generated client snippet: the name the
@@ -92,7 +127,7 @@ pub fn opencode_local_config(ctx: &ClientSnippetContext) -> String {
         "mcp": {
             SERVER_NAME: {
                 "type": "local",
-                "command": [ctx.bridge_command, "--mcp-attach"],
+                "command": ctx.attach_argv(),
                 "enabled": true
             }
         }
@@ -124,7 +159,7 @@ pub fn claude_code_config(ctx: &ClientSnippetContext) -> String {
         "mcpServers": {
             SERVER_NAME: {
                 "command": ctx.bridge_command,
-                "args": ["--mcp-attach"]
+                "args": ctx.attach_args()
             }
         }
     }))
@@ -144,7 +179,7 @@ pub fn vscode_config(ctx: &ClientSnippetContext) -> String {
             SERVER_NAME: {
                 "type": "stdio",
                 "command": ctx.bridge_command,
-                "args": ["--mcp-attach"]
+                "args": ctx.attach_args()
             }
         }
     }))
