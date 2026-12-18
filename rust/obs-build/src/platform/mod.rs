@@ -606,6 +606,17 @@ pub fn configure_outputs(
     Ok(())
 }
 
+/// The obs-ffmpeg unity groups that `plugins/obs-ffmpeg/CMakeLists.txt` adds
+/// only on Linux; the headless native graph must compile the same set.
+pub const LINUX_FFMPEG_GROUPS: &[&str] = &[
+    "host-linux",
+    "mux-host-posix",
+    "vaapi",
+    "vaapi-device-select",
+    "vaapi-probe-policy",
+    "vaapi-tex-cache",
+];
+
 pub fn configure_ffmpeg(
     target: &str,
     root: &Path,
@@ -616,13 +627,7 @@ pub fn configure_ffmpeg(
             "native FFmpeg graph for {target} is not implemented yet"
         ));
     }
-    for group in [
-        "host-linux",
-        "mux-host-posix",
-        "vaapi",
-        "vaapi-device-select",
-        "vaapi-probe-policy",
-    ] {
+    for group in LINUX_FFMPEG_GROUPS {
         library
             .sources
             .push(root.join(format!("plugins/obs-ffmpeg/build/obs-ffmpeg.{group}+.h.c")));
