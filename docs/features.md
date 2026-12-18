@@ -2361,6 +2361,11 @@ area.
   after the new start set it, so the failed start could look like a normal
   stop with no error shown. *All*, pending merge. Issue
   [#7086](https://github.com/obs-rust/obs-studio/issues/7086).
+- Stopping two outputs that share GPU encoding at the same moment (a
+  stream and a recording with hardware encoders, stopped together) no
+  longer can crash OBS: the last one to stop freed the GPU encoding pool
+  while the other one could still be about to wait on it. *All*, pending
+  merge. Issue [#7093](https://github.com/obs-rust/obs-studio/issues/7093).
 - An encoder error while an output is being stopped (a hardware encoder
   that fails just as you stop recording or streaming) no longer runs the
   output's stop twice at the same time. Before, both stops freed the same

@@ -7,8 +7,17 @@
 //! adapters, compiled over the stand-ins the original runs on. Compared:
 //! every call with the address it was given (locks, condition, pin, event,
 //! pool, texture count, log level and text), the result, the mix's encoder
-//! array, its pin count and its teardown flag. Excluded: a stop whose mix
-//! is not found (the original dereferences NULL).
+//! array, its pin count, its teardown flag and its count of waiting stops.
+//! Excluded: a stop whose mix is not found (the original dereferences NULL).
+//!
+//! Intentional difference (#7093): a stop that is not the last counts
+//! itself as a waiter on the pool until its inactive wait is over, and
+//! unpins after it; the last stop waits until no stop waits before it frees
+//! the pool. Every stop is compared with the oracle's fixed copy
+//! (`oracle_fixed_stop_gpu_encode`: the original with only those steps
+//! added); the verbatim original is compared wherever the difference cannot
+//! be seen, and the two C copies differ on exactly the [`intentional`]
+//! fixtures (a stop that does not return at once for a running teardown).
 use core::ffi::c_long;
 use std::sync::Mutex;
 
@@ -27,7 +36,10 @@ unsafe extern "C" {
         clear_at: u32,
         init_answer: bool,
         broadcast_answer: i32,
+        waiters: c_long,
     );
+    fn oracle_gess_waiters() -> c_long;
+    fn oracle_fixed_stop_gpu_encode(encoder: *mut Encoder);
     fn oracle_gess_encoder(index: usize) -> *mut Encoder;
     fn oracle_gess_encoders(out: *mut usize, max: usize) -> usize;
     fn oracle_gess_active() -> c_long;
@@ -72,6 +84,16 @@ struct Outcome {
     encoders: Vec<usize>,
     active: c_long,
     tearing_down: bool,
+    waiters: c_long,
+}
+
+/// Which body runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Side {
+    Original,
+    /// The original stop with only the #7093 steps added.
+    Fixed,
+    Rust,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -86,9 +108,16 @@ struct Args {
     clear_at: u32,
     init: bool,
     broadcast: i32,
+    waiters: c_long,
 }
 
-fn run(original: bool, a: Args) -> Outcome {
+/// The fixtures where the #7093 steps are seen: a stop that gets past the
+/// running-teardown check.
+fn intentional(a: &Args) -> bool {
+    a.stop && !a.tearing_down
+}
+
+fn run(side: Side, a: Args) -> Outcome {
     // SAFETY: the fixture is reset first; the stand-ins only record and
     // answer, and every adapter touches only the fixture mix.
     unsafe {
@@ -101,16 +130,21 @@ fn run(original: bool, a: Args) -> Outcome {
             a.clear_at,
             a.init,
             a.broadcast,
+            a.waiters,
         );
         let encoder = oracle_gess_encoder(a.encoder);
-        let result = match (original, a.stop) {
-            (true, false) => Some(oracle_start_gpu_encode(encoder)),
-            (true, true) => {
+        let result = match (side, a.stop) {
+            (Side::Original | Side::Fixed, false) => Some(oracle_start_gpu_encode(encoder)),
+            (Side::Original, true) => {
                 oracle_stop_gpu_encode(encoder);
                 None
             }
-            (false, false) => Some(start_gpu_encode_with(&mut Recording, encoder)),
-            (false, true) => {
+            (Side::Fixed, true) => {
+                oracle_fixed_stop_gpu_encode(encoder);
+                None
+            }
+            (Side::Rust, false) => Some(start_gpu_encode_with(&mut Recording, encoder)),
+            (Side::Rust, true) => {
                 stop_gpu_encode_with(&mut Recording, encoder);
                 None
             }
@@ -130,6 +164,7 @@ fn run(original: bool, a: Args) -> Outcome {
             encoders: encoders[..held].to_vec(),
             active: oracle_gess_active(),
             tearing_down: oracle_gess_tearing_down(),
+            waiters: oracle_gess_waiters(),
         }
     }
 }
@@ -138,9 +173,15 @@ fn check(a: Args) -> Outcome {
     let _probe = PROBE
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let c = run(true, a);
-    let rust = run(false, a);
-    assert_eq!(rust, c, "{a:?}");
+    let rust = run(Side::Rust, a);
+    let fixed = run(Side::Fixed, a);
+    assert_eq!(rust, fixed, "fixed copy: {a:?}");
+    let original = run(Side::Original, a);
+    if intentional(&a) {
+        assert_ne!(original, fixed, "intentional fixture: {a:?}");
+    } else {
+        assert_eq!(rust, original, "original: {a:?}");
+    }
     rust
 }
 
@@ -156,6 +197,7 @@ fn args(stop: bool) -> Args {
         clear_at: 1,
         init: true,
         broadcast: 0,
+        waiters: 0,
     }
 }
 
@@ -178,18 +220,21 @@ fn every_fixture_matches_c() {
                                 for init in [false, true] {
                                     for broadcast in [0, 22] {
                                         for active in [0, 3] {
-                                            check(Args {
-                                                stop,
-                                                found,
-                                                preload,
-                                                encoder,
-                                                tearing_down,
-                                                active,
-                                                fail_at,
-                                                clear_at,
-                                                init,
-                                                broadcast,
-                                            });
+                                            for waiters in [0, 2] {
+                                                check(Args {
+                                                    stop,
+                                                    found,
+                                                    preload,
+                                                    encoder,
+                                                    tearing_down,
+                                                    active,
+                                                    fail_at,
+                                                    clear_at,
+                                                    init,
+                                                    broadcast,
+                                                    waiters,
+                                                });
+                                            }
                                         }
                                     }
                                 }
@@ -268,6 +313,44 @@ fn a_failed_wake_is_logged() {
     assert!(!outcome.tearing_down);
 }
 
+/// #7093: the last stop waits on the teardown condition, once per stop
+/// still waiting, before it frees the pool.
+#[test]
+fn the_last_stop_waits_for_waiting_stops_before_freeing() {
+    let mut a = args(true);
+    a.preload = 0b001;
+    a.active = 3;
+    a.waiters = 2;
+    let outcome = check(a);
+    let kinds = kinds(&outcome);
+    let free = kinds.iter().position(|&k| k == FREE).unwrap();
+    let waits: Vec<usize> = kinds
+        .iter()
+        .enumerate()
+        .filter(|&(_, &k)| k == WAIT)
+        .map(|(i, _)| i)
+        .collect();
+    assert_eq!(waits.len(), 2);
+    assert!(waits.iter().all(|&i| i < free));
+    assert_eq!(outcome.waiters, 0);
+}
+
+/// #7093: a non-last stop's wait ends its claim on the pool, and the last
+/// claim wakes the teardown condition, before the stop unpins.
+#[test]
+fn a_non_last_stop_wakes_the_teardown_then_unpins() {
+    let mut a = args(true);
+    a.preload = 0b011;
+    a.active = 2;
+    let outcome = check(a);
+    let kinds = kinds(&outcome);
+    let wait = kinds.iter().position(|&k| k == EVENT_WAIT).unwrap();
+    let broadcast = kinds.iter().position(|&k| k == BROADCAST).unwrap();
+    assert!(wait < broadcast);
+    assert_eq!(kinds.last(), Some(&DEC));
+    assert_eq!(outcome.waiters, 0);
+}
+
 #[test]
 fn a_non_last_stop_unpins_and_keeps_the_pool() {
     let mut a = args(true);
@@ -294,6 +377,7 @@ proptest! {
         clear_at in 0u32..10,
         init in any::<bool>(),
         broadcast in prop_oneof![Just(0), any::<i32>()],
+        waiters in 0 as c_long..10,
     ) {
         check(Args {
             stop,
@@ -306,6 +390,7 @@ proptest! {
             clear_at,
             init,
             broadcast,
+            waiters,
         });
     }
 }
