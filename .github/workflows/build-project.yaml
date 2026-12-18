@@ -448,8 +448,9 @@ jobs:
   macos-build:
     timeout-minutes: 90
     name: macOS 🍏
-    runs-on: macos-26
+    runs-on: ${{ matrix.target == 'arm64' && (inputs.mq-heavy-labels != '' && fromJSON(inputs.mq-heavy-labels) || 'ubuntu-26.04') || 'macos-26' }}
     needs: check-event
+    # The arm64 leg is cross-built on Linux (#7123); the x86_64 leg builds with Xcode.
     # OBS app builds are release-gating (#436): release gate, tags, schedule,
     # dispatch and path-triggered full PRs only.
     if: ${{ !inputs.flatpak-measurement-only && fromJSON(needs.check-event.outputs.full) }}
@@ -466,8 +467,16 @@ jobs:
           submodules: recursive
           fetch-depth: 0
 
+      - name: Set Up uv 🐍
+        if: matrix.target == 'arm64'
+        uses: astral-sh/setup-uv@bec219d24cd3e171d82865faccec33120bb574f4 # v10.1.0
+        with:
+          python-version: '3.14'
+          save-cache: ${{ github.ref == 'refs/heads/master' }}
+
       - name: Set Up Environment 🔧
         id: setup
+        if: matrix.target == 'x86_64'
         run: |
           : Set Up Environment 🔧
           if (( ${+RUNNER_DEBUG} )) setopt XTRACE
@@ -495,41 +504,21 @@ jobs:
 
           print "xcodeCasPath=${xcode_cas_path}" >> $GITHUB_OUTPUT
 
-      - name: Set Up uv for Native Release Reuse
-        if: inputs.native-cache-reuse-source != ''
-        uses: astral-sh/setup-uv@bec219d24cd3e171d82865faccec33120bb574f4 # v10.1.0
-        with:
-          save-cache: ${{ github.ref == 'refs/heads/master' }}
-          cache-suffix: ${{ github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || '' }}
-
-      - name: Prepare Native Release Reuse
-        id: native-reuse
-        if: inputs.native-cache-reuse-source != ''
-        shell: bash
-        env:
-          NATIVE_REUSE_SOURCE: ${{ inputs.native-cache-reuse-source }}
-          NATIVE_CACHE_JOB_TOKEN: ${{ github.token }}
-        run: |
-          uv run --no-project ci/native_cache_identity.py --platform macos --architecture '${{ matrix.target }}' --configuration '${{ needs.check-event.outputs.config }}' --output "$RUNNER_TEMP/native-reuse-identity.json" --diagnostics "$RUNNER_TEMP/native-reuse-identity-diagnostics.json"
-          uv run --no-project ci/native_cache_transport.py consume --require-hit --expected-source "$NATIVE_REUSE_SOURCE" --identity "$RUNNER_TEMP/native-reuse-identity.json" --destination "$RUNNER_TEMP/native-reuse-cache" --report "$RUNNER_TEMP/native-reuse-consume.json"
-          uv run --no-project ci/native_cache_freshness.py prepare --root "$GITHUB_WORKSPACE" --state "$RUNNER_TEMP/native-reuse-state.json" --report "$RUNNER_TEMP/native-reuse-prepare.json"
-          echo "cache_path=$RUNNER_TEMP/native-reuse-cache" >> "$GITHUB_OUTPUT"
-
       # No Actions cache for the Xcode CAS: phase A of #1801 moved the app-build
       # caches out of the 10 GiB budget, so every app build starts cold.
 
       - name: Set Up Code Signing 🔑
         uses: ./.github/actions/setup-macos-codesigning
-        if: fromJSON(needs.check-event.outputs.codesign)
+        if: matrix.target == 'x86_64' && fromJSON(needs.check-event.outputs.codesign)
         id: codesign
         with:
-          codesignIdentity: ${{ secrets.MACOS_SIGNING_IDENTITY }}
-          codesignCertificate: ${{ secrets.MACOS_SIGNING_CERT }}
-          certificatePassword: ${{ secrets.MACOS_SIGNING_CERT_PASSWORD }}
-          keychainPassword: ${{ secrets.MACOS_KEYCHAIN_PASSWORD }}
-          provisioningProfile: ${{ secrets.MACOS_SIGNING_PROVISIONING_PROFILE }}
-          notarizationUser: ${{ secrets.MACOS_NOTARIZATION_USERNAME }}
-          notarizationPassword: ${{ secrets.MACOS_NOTARIZATION_PASSWORD }}
+          codesignIdentity: ${{ (github.event_name != 'pull_request' || inputs.mq-heavy-labels == '') && secrets.MACOS_SIGNING_IDENTITY || '' }}
+          codesignCertificate: ${{ (github.event_name != 'pull_request' || inputs.mq-heavy-labels == '') && secrets.MACOS_SIGNING_CERT || '' }}
+          certificatePassword: ${{ (github.event_name != 'pull_request' || inputs.mq-heavy-labels == '') && secrets.MACOS_SIGNING_CERT_PASSWORD || '' }}
+          keychainPassword: ${{ (github.event_name != 'pull_request' || inputs.mq-heavy-labels == '') && secrets.MACOS_KEYCHAIN_PASSWORD || '' }}
+          provisioningProfile: ${{ (github.event_name != 'pull_request' || inputs.mq-heavy-labels == '') && secrets.MACOS_SIGNING_PROVISIONING_PROFILE || '' }}
+          notarizationUser: ${{ (github.event_name != 'pull_request' || inputs.mq-heavy-labels == '') && secrets.MACOS_NOTARIZATION_USERNAME || '' }}
+          notarizationPassword: ${{ (github.event_name != 'pull_request' || inputs.mq-heavy-labels == '') && secrets.MACOS_NOTARIZATION_PASSWORD || '' }}
 
       # The GPU status light links Rust into every frontend build (#946), so
       # this job needs the Rust toolchain. setup-soldr provisions the one
@@ -564,10 +553,10 @@ jobs:
           s3-region: nyc3
           s3-cache-limit: 50G
         env:
-          SOLDR_S3_CACHE_ACCESS_KEY: ${{ secrets.SOLDR_S3_CACHE_ACCESS_KEY }}
-          SOLDR_S3_CACHE_SECRET_KEY: ${{ secrets.SOLDR_S3_CACHE_SECRET_KEY }}
+          SOLDR_S3_CACHE_ACCESS_KEY: ${{ (github.event_name != 'pull_request' || inputs.mq-heavy-labels == '') && secrets.SOLDR_S3_CACHE_ACCESS_KEY || '' }}
+          SOLDR_S3_CACHE_SECRET_KEY: ${{ (github.event_name != 'pull_request' || inputs.mq-heavy-labels == '') && secrets.SOLDR_S3_CACHE_SECRET_KEY || '' }}
           FLEET_CACHE_URL: ${{ vars.FLEET_CACHE_URL }}
-          FLEET_CACHE_TOKEN: ${{ secrets.FLEET_CACHE_TOKEN }}
+          FLEET_CACHE_TOKEN: ${{ (github.event_name != 'pull_request' || inputs.mq-heavy-labels == '') && secrets.FLEET_CACHE_TOKEN || '' }}
 
       # The x86_64 leg cross-builds on an arm64 runner and needs that
       # target's standard library too.
@@ -575,18 +564,73 @@ jobs:
         if: matrix.target == 'x86_64'
         run: soldr rustup target add x86_64-apple-darwin
 
+      - name: Install Linux build dependencies
+        if: matrix.target == 'arm64'
+        shell: bash
+        run: |
+          if dpkg -s cmake ninja-build pkg-config uuid-dev libglib2.0-dev libxkbcommon-dev libncurses6 libtinfo6 libsqlite3-0 >/dev/null 2>&1; then
+            echo "Linux build dependencies already installed"
+          else
+            sudo -E "$(command -v uv)" run --no-project ci/host_apt_mirrors.py
+            sudo apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15 update
+            sudo apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15 install -y --no-install-recommends cmake ninja-build pkg-config uuid-dev libglib2.0-dev libxkbcommon-dev libncurses6 libtinfo6 libsqlite3-0
+          fi
+
+      # Ad-hoc signed at link time by ld64.lld; no bundle seal and no Developer ID (#7123).
+      # The app is run, not signed or notarized, by macos-app-startup below.
+      - name: Cross-build OBS Studio on Linux 🧱
+        if: matrix.target == 'arm64'
+        shell: bash
+        env:
+          TWITCH_CLIENTID: ${{ (github.event_name != 'pull_request' || inputs.mq-heavy-labels == '') && secrets.TWITCH_CLIENT_ID || '' }}
+          TWITCH_HASH: ${{ (github.event_name != 'pull_request' || inputs.mq-heavy-labels == '') && secrets.TWITCH_HASH || '' }}
+          RESTREAM_CLIENTID: ${{ (github.event_name != 'pull_request' || inputs.mq-heavy-labels == '') && secrets.RESTREAM_CLIENTID || '' }}
+          RESTREAM_HASH: ${{ (github.event_name != 'pull_request' || inputs.mq-heavy-labels == '') && secrets.RESTREAM_HASH || '' }}
+          YOUTUBE_CLIENTID: ${{ (github.event_name != 'pull_request' || inputs.mq-heavy-labels == '') && secrets.YOUTUBE_CLIENTID || '' }}
+          YOUTUBE_CLIENTID_HASH: ${{ (github.event_name != 'pull_request' || inputs.mq-heavy-labels == '') && secrets.YOUTUBE_CLIENTID_HASH || '' }}
+          YOUTUBE_SECRET: ${{ (github.event_name != 'pull_request' || inputs.mq-heavy-labels == '') && secrets.YOUTUBE_SECRET || '' }}
+          YOUTUBE_SECRET_HASH: ${{ (github.event_name != 'pull_request' || inputs.mq-heavy-labels == '') && secrets.YOUTUBE_SECRET_HASH || '' }}
+        run: >-
+          uv run --no-project --with cmake==3.31.10 --with ninja==1.13.0
+          ci/macos_app_build.py --arch arm64 --config '${{ needs.check-event.outputs.config }}'
+          --output "$RUNNER_TEMP/macos-app"
+
+      - name: Upload arm64 app 📡
+        if: matrix.target == 'arm64'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          overwrite: true
+          name: obs-studio-macos-arm64-${{ needs.check-event.outputs.commitHash }}-app
+          path: |
+            ${{ runner.temp }}/macos-app/OBS-Studio-Rust-arm64.app.tar.gz
+            ${{ runner.temp }}/macos-app/OBS-Studio-Rust-arm64.app.tar.gz.sha256
+            ${{ runner.temp }}/macos-app/sign-manifest.json
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+
+      - name: Upload arm64 Debug Symbols 🪲
+        if: ${{ matrix.target == 'arm64' && needs.check-event.outputs.config == 'Release' }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          overwrite: true
+          name: obs-studio-macos-arm64-${{ needs.check-event.outputs.commitHash }}-dSYMs
+          path: ${{ runner.temp }}/macos-app/OBS-Studio-Rust.app.dSYM
+          if-no-files-found: error
+
       - name: Build OBS Studio 🧱
+        if: matrix.target == 'x86_64'
         uses: ./.github/actions/build-obs
         env:
-          TWITCH_CLIENTID: ${{ secrets.TWITCH_CLIENT_ID }}
-          TWITCH_HASH: ${{ secrets.TWITCH_HASH }}
-          RESTREAM_CLIENTID: ${{ secrets.RESTREAM_CLIENTID }}
-          RESTREAM_HASH: ${{ secrets.RESTREAM_HASH }}
-          YOUTUBE_CLIENTID: ${{ secrets.YOUTUBE_CLIENTID }}
-          YOUTUBE_CLIENTID_HASH: ${{ secrets.YOUTUBE_CLIENTID_HASH }}
-          YOUTUBE_SECRET: ${{ secrets.YOUTUBE_SECRET }}
-          YOUTUBE_SECRET_HASH: ${{ secrets.YOUTUBE_SECRET_HASH }}
-          XCODE_CAS_PATH: ${{ steps.native-reuse.outputs.cache_path || steps.setup.outputs.xcodeCasPath }}
+          TWITCH_CLIENTID: ${{ (github.event_name != 'pull_request' || inputs.mq-heavy-labels == '') && secrets.TWITCH_CLIENT_ID || '' }}
+          TWITCH_HASH: ${{ (github.event_name != 'pull_request' || inputs.mq-heavy-labels == '') && secrets.TWITCH_HASH || '' }}
+          RESTREAM_CLIENTID: ${{ (github.event_name != 'pull_request' || inputs.mq-heavy-labels == '') && secrets.RESTREAM_CLIENTID || '' }}
+          RESTREAM_HASH: ${{ (github.event_name != 'pull_request' || inputs.mq-heavy-labels == '') && secrets.RESTREAM_HASH || '' }}
+          YOUTUBE_CLIENTID: ${{ (github.event_name != 'pull_request' || inputs.mq-heavy-labels == '') && secrets.YOUTUBE_CLIENTID || '' }}
+          YOUTUBE_CLIENTID_HASH: ${{ (github.event_name != 'pull_request' || inputs.mq-heavy-labels == '') && secrets.YOUTUBE_CLIENTID_HASH || '' }}
+          YOUTUBE_SECRET: ${{ (github.event_name != 'pull_request' || inputs.mq-heavy-labels == '') && secrets.YOUTUBE_SECRET || '' }}
+          YOUTUBE_SECRET_HASH: ${{ (github.event_name != 'pull_request' || inputs.mq-heavy-labels == '') && secrets.YOUTUBE_SECRET_HASH || '' }}
+          XCODE_CAS_PATH: ${{ steps.setup.outputs.xcodeCasPath }}
         with:
           target: ${{ matrix.target }}
           config: ${{ needs.check-event.outputs.config }}
@@ -595,9 +639,8 @@ jobs:
           codesignTeam: ${{ steps.codesign.outputs.codesignTeam }}
           provisioningProfileUUID: ${{ steps.codesign.outputs.provisioningProfileUUID }}
 
-      # The native-reuse uv step above is conditional; the report is not.
       - name: Set Up uv for the soldr Cache Report
-        if: always() && inputs.native-cache-reuse-source == ''
+        if: always()
         uses: astral-sh/setup-uv@bec219d24cd3e171d82865faccec33120bb574f4 # v10.1.0
         with:
           save-cache: ${{ github.ref == 'refs/heads/master' }}
@@ -610,34 +653,9 @@ jobs:
         shell: bash
         run: uv run --no-project ci/soldr_cache_report.py >> "$GITHUB_STEP_SUMMARY" || echo "soldr cache report unavailable" >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Verify Native Installed Binary Freshness
-        if: inputs.native-cache-reuse-source != ''
-        shell: bash
-        run: |
-          uv run --no-project ci/native_cache_identity.py --platform macos --architecture '${{ matrix.target }}' --configuration '${{ needs.check-event.outputs.config }}' --expected "$RUNNER_TEMP/native-reuse-identity.json" --output "$RUNNER_TEMP/native-reuse-final-identity.json" --diagnostics "$RUNNER_TEMP/native-reuse-final-identity-diagnostics.json"
-          uv run --no-project ci/native_cache_freshness.py verify --root "$GITHUB_WORKSPACE" --state "$RUNNER_TEMP/native-reuse-state.json" --platform macos --architecture '${{ matrix.target }}' --report "$RUNNER_TEMP/native-reuse-freshness.json"
-
-      - name: Restore Native Freshness Source
-        if: always() && inputs.native-cache-reuse-source != ''
-        shell: bash
-        run: |
-          if [[ -f "$RUNNER_TEMP/native-reuse-state.json" ]]; then
-            uv run --no-project ci/native_cache_freshness.py restore --root "$GITHUB_WORKSPACE" --state "$RUNNER_TEMP/native-reuse-state.json" --report "$RUNNER_TEMP/native-reuse-restore.json"
-          fi
-
-      - name: Upload Native Build Reuse Evidence
-        if: always() && inputs.native-cache-reuse-source != ''
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          overwrite: true
-          name: native-build-reuse-macos-${{ matrix.target }}-${{ github.run_id }}
-          path: ${{ runner.temp }}/native-reuse-*.json
-          retention-days: 1
-          if-no-files-found: warn
-
       - name: Package OBS Studio 📀
         uses: ./.github/actions/package-obs
-        if: ${{ inputs.native-cache-reuse-source == '' && fromJSON(needs.check-event.outputs.package) }}
+        if: ${{ matrix.target == 'x86_64' && fromJSON(needs.check-event.outputs.package) }}
         with:
           target: ${{ matrix.target }}
           config: ${{ needs.check-event.outputs.config }}
@@ -645,12 +663,12 @@ jobs:
           codesign: ${{ fromJSON(needs.check-event.outputs.codesign) && fromJSON(steps.codesign.outputs.haveCodesignIdent) }}
           codesignIdent: ${{ steps.codesign.outputs.codesignIdent }}
           notarize: ${{ fromJSON(needs.check-event.outputs.notarize) && fromJSON(steps.codesign.outputs.haveNotarizationUser) }}
-          codesignUser: ${{ secrets.MACOS_NOTARIZATION_USERNAME }}
-          codesignPass: ${{ secrets.MACOS_NOTARIZATION_PASSWORD }}
+          codesignUser: ${{ (github.event_name != 'pull_request' || inputs.mq-heavy-labels == '') && secrets.MACOS_NOTARIZATION_USERNAME || '' }}
+          codesignPass: ${{ (github.event_name != 'pull_request' || inputs.mq-heavy-labels == '') && secrets.MACOS_NOTARIZATION_PASSWORD || '' }}
 
       - name: Upload Artifacts 📡
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        if: ${{ inputs.native-cache-reuse-source == '' && fromJSON(needs.check-event.outputs.package) }}
+        if: ${{ matrix.target == 'x86_64' && fromJSON(needs.check-event.outputs.package) }}
         with:
           overwrite: true
           name: obs-studio-macos-${{ matrix.target }}-${{ needs.check-event.outputs.commitHash }}
@@ -658,82 +676,56 @@ jobs:
 
       - name: Upload Debug Symbol Artifacts 🪲
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        if: ${{ needs.check-event.outputs.config == 'Release' }}
+        if: ${{ matrix.target == 'x86_64' && needs.check-event.outputs.config == 'Release' }}
         with:
           overwrite: true
           name: obs-studio-macos-${{ matrix.target }}-${{ needs.check-event.outputs.commitHash }}-dSYMs
           path: ${{ github.workspace }}/build_macos/obs-studio-*-macos-${{ steps.setup.outputs.cpuName }}-dSYMs.tar.xz
 
-      # Identity evidence only; the separate manual publisher has its own token.
-      - name: Set Up uv for Native Transport Identity
-        if: inputs.native-cache-transport-probe
+  # Starts the unsigned Linux-built arm64 app with the four saved-profile modes (#7123).
+  macos-app-startup:
+    timeout-minutes: 20
+    name: macOS 🍏 startup (arm64)
+    runs-on: macos-26
+    needs: [check-event, macos-build]
+    if: ${{ !inputs.flatpak-measurement-only && !inputs.full && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && needs.macos-build.result == 'success' }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Set Up uv 🐍
         uses: astral-sh/setup-uv@bec219d24cd3e171d82865faccec33120bb574f4 # v10.1.0
         with:
           save-cache: ${{ github.ref == 'refs/heads/master' }}
-          cache-suffix: ${{ github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || '' }}
 
-      - name: Record Native Transport Identity
-        if: inputs.native-cache-transport-probe
-        run: >-
-          uv run --no-project ci/native_cache_identity.py --platform macos
-          --architecture '${{ matrix.target }}' --configuration '${{ needs.check-event.outputs.config }}'
-          --output '${{ runner.temp }}/native-cache-identity.json'
-          --diagnostics '${{ runner.temp }}/native-cache-identity-diagnostics.json'
-
-      - name: Bind Native Transport Seed
-        id: native-seed
-        if: inputs.native-cache-transport-probe
-        shell: bash
-        run: >-
-          uv run --no-project ci/native_cache_seed.py
-          --identity '${{ runner.temp }}/native-cache-identity.json'
-          --source-sha '${{ github.sha }}' --output "$GITHUB_OUTPUT"
-
-      - name: Qualify Local Native Cache Archive
-        shell: bash
-        if: inputs.native-cache-transport-probe
-        env:
-          CACHE_SOURCE: ${{ steps.setup.outputs.xcodeCasPath }}
-        run: >-
-          uv run --no-project ci/native_cache_transport.py verify-local
-          --identity '${{ runner.temp }}/native-cache-identity.json' --source "$CACHE_SOURCE"
-          --report '${{ runner.temp }}/native-cache-local.json'
-
-      # The transport job of this run publishes the seed (#782). It travels as
-      # an artifact: the Actions cache has no room for it (#1801).
-      - name: Upload Qualified Native Transport Seed
-        if: inputs.native-cache-reuse-source == '' && inputs.native-cache-transport-probe && github.event_name != 'pull_request' && github.ref == 'refs/heads/master'
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      - name: Download arm64 app
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
-          overwrite: true
-          name: native-cache-seed-macos-${{ steps.native-seed.outputs.suffix }}
-          path: ${{ steps.setup.outputs.xcodeCasPath }}
-          include-hidden-files: true
-          compression-level: 0
-          retention-days: 1
-          if-no-files-found: error
+          name: obs-studio-macos-arm64-${{ needs.check-event.outputs.commitHash }}-app
+          path: ${{ runner.temp }}/macos-app
 
-      - name: Upload Local Native Cache Evidence
-        if: always() && inputs.native-cache-transport-probe
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          overwrite: true
-          name: native-cache-local-macos-${{ matrix.target }}
-          path: ${{ runner.temp }}/native-cache-local.json
-          retention-days: 1
-          if-no-files-found: warn
+      - name: Verify checksum and unpack
+        run: |
+          cd "$RUNNER_TEMP/macos-app"
+          shasum -a 256 -c OBS-Studio-Rust-arm64.app.tar.gz.sha256
+          tar -xzf OBS-Studio-Rust-arm64.app.tar.gz
 
-      - name: Upload Native Transport Identity
-        if: inputs.native-cache-transport-probe
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          overwrite: true
-          name: native-cache-identity-macos-${{ matrix.target }}
-          path: |
-            ${{ runner.temp }}/native-cache-identity.json
-            ${{ runner.temp }}/native-cache-identity-diagnostics.json
-          retention-days: 1
-          if-no-files-found: error
+      # Informational: the app carries link-time ad-hoc signatures only.
+      - name: Report codesign verification
+        run: codesign --verify --deep --strict --verbose=2 "$RUNNER_TEMP/macos-app/OBS-Studio-Rust.app" 2>&1 || true
+
+      - name: Start the packaged app
+        run: |
+          uv sync --script test/packaged-startup.py --locked
+          for mode in fresh migrate-default migrate-custom existing; do
+            echo "::group::config mode $mode"
+            uv run --no-project --locked test/packaged-startup.py --app "$RUNNER_TEMP/macos-app/OBS-Studio-Rust.app" --config-dir "$RUNNER_TEMP/config-$mode" --platform macos --config-mode "$mode"
+            echo "::endgroup::"
+          done
 
   ubuntu-build:
     timeout-minutes: 90
@@ -4556,7 +4548,7 @@ jobs:
   native-cache-transport:
     name: Native Cache Transport (${{ matrix.platform }} ${{ matrix.architecture }})
     if: github.repository == 'obs-rust/obs-studio' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master' && inputs.native-cache-transport-probe
-    needs: [macos-build, windows-build]
+    needs: [windows-build]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     permissions:
@@ -4571,8 +4563,6 @@ jobs:
         include:
           - {platform: windows, architecture: x64, runner: windows-2025-vs2026}
           - {platform: windows, architecture: arm64, runner: windows-2025-vs2026}
-          - {platform: macos, architecture: arm64, runner: macos-26}
-          - {platform: macos, architecture: x86_64, runner: macos-26}
     defaults:
       run:
         shell: bash
@@ -4584,9 +4574,6 @@ jobs:
         with:
           save-cache: ${{ github.ref == 'refs/heads/master' }}
           cache-suffix: ${{ github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || '' }}
-      - name: Select Matching Xcode
-        if: matrix.platform == 'macos'
-        run: sudo xcode-select --switch /Applications/Xcode_26.5.app/Contents/Developer
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
           name: native-cache-identity-${{ matrix.platform }}-${{ matrix.architecture }}

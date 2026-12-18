@@ -319,7 +319,10 @@ class CiScopeTest(unittest.TestCase):
             "rust-tests-linux", "cross-compile", "linux-qt-frontend",
             "rust-tier2-macos-build",
         }
-        routed = heavy  # the two Wine jobs are pinned hosted (#5867, test_mq_runner_routing.py)
+        # macos-build routes only its arm64 leg (#7123); the x86_64 leg stays on macos-26.
+        mixed = {"macos-build": "runs-on: ${{ matrix.target == 'arm64' && (inputs.mq-heavy-labels != '' && "
+                                "fromJSON(inputs.mq-heavy-labels) || 'ubuntu-26.04') || 'macos-26' }}"}
+        routed = heavy | set(mixed)  # the two Wine jobs are pinned hosted (#5867, test_mq_runner_routing.py)
         light = {
             "ci.yml": {
                 "cancel-superseded": "${{ github.event_name == 'merge_group' && vars.FORGE_QUICK_LABELS != '' && fromJSON(vars.FORGE_QUICK_LABELS) || 'ubuntu-latest' }}",
@@ -356,6 +359,9 @@ class CiScopeTest(unittest.TestCase):
                         ))
                         self.assertIn("vars.FORGE_POOL_LEASE_CLASS == ''", runner[1])
                         self.assertTrue(runner[1].endswith(" || 'ubuntu-latest' }}"))
+                        continue
+                    if job in mixed:
+                        self.assertIn(mixed[job], block)
                         continue
                     self.assertIn(
                         "runs-on: ${{ inputs.mq-heavy-labels != '' && "
