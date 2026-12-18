@@ -23,6 +23,7 @@
 #include <QtCore/Qt>
 #include <QMessageBox>
 #include <QPalette>
+#include "frontend/utility/DisplayIdentity.hpp"
 
 #include <ctime>
 #include <string>
@@ -150,6 +151,8 @@ QString GetPlatformScreenName(QScreen *screen);
 bool PlatformUsesDesktopAudioDevice();
 
 /* System tray (#873). */
+/* Foreign/headless display name for tray annotations, empty on a session display. */
+QString GetPlatformForeignDisplay();
 class QIcon;
 enum class TrayIconState { Idle, Active, Paused };
 /* The tray image when the icon theme has none. */

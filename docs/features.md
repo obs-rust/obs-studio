@@ -44,6 +44,10 @@ not get a line.
 
 - **Activate the running instance.** Starting OBS again shows the existing window; if it cannot respond, the fallback dialog includes its PID and display when available. `--multi` still launches another instance. *All*. Issue [#7135](https://github.com/obs-rust/obs-studio/issues/7135), PR [#7153](https://github.com/obs-rust/obs-studio/pull/7153).
 
+- **Foreign display warning.** On Linux, startup logs identify the display server,
+  and a headless or foreign display is named in the tray tooltip and menu so an
+  invisible instance can be found and quit. Issue [#7136](https://github.com/obs-rust/obs-studio/issues/7136).
+
 - **Hybrid Rust/C application build.** Completed Rust ports replace their C
   equivalents in the normal application; unported components remain available.
   Property parameter destructors observe the original parameter during replacement
