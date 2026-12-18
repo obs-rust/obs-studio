@@ -19,7 +19,10 @@
 #include <pulse/sample.h>
 
 #if defined(_WIN32)
-#ifndef _WINSOCKAPI_
+/* The Windows SDK declares struct timeval in <winsock2.h> and marks it with
+ * _WINSOCKAPI_; mingw-w64 declares it in <_timeval.h> (reached through
+ * <time.h>) and marks it with _TIMEVAL_DEFINED. */
+#if !defined(_WINSOCKAPI_) && !defined(_TIMEVAL_DEFINED)
 struct timeval {
 	long tv_sec;
 	long tv_usec;
