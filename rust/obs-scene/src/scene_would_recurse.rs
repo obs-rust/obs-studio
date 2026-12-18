@@ -33,6 +33,18 @@ pub trait WouldRecurse {
 
 /// `move_would_recurse(to, item)`.
 pub fn would_recurse<T: WouldRecurse>(t: &mut T, to: T::Scene, item: T::Item) -> bool {
-    let _ = (t, to, item);
-    todo!("#7231")
+    let item_source = t.item_source(item);
+    let target = t.scene_source(to);
+    if item_source == target {
+        return true;
+    }
+
+    // contains_source_cb(): a match sets the flag and the walk goes on.
+    let mut found = false;
+    t.enum_full_tree(item_source, &mut |child| {
+        if child == target {
+            found = true;
+        }
+    });
+    found
 }

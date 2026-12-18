@@ -1,0 +1,5 @@
+# obs_scene_would_recurse_run(): move_would_recurse() of
+# obs-scenes-would-recurse.c.h, the recursion check that
+# obs_scene_reorder_items2() and obs_sceneitem_group_add_item() run inside
+# libobs (#7231). Not in any public header, so the shim stays hidden.
+obs_scene_would_recurse_run
