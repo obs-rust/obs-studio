@@ -1,0 +1,4 @@
+# obs-video-active-states.c: obs-video.c calls update_active_states() inside
+# libobs. Declared in obs-video-active-states.h without EXPORT, so the shim
+# stays hidden the same way.
+obs_video_active_states_update
