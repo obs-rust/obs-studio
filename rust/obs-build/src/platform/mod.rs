@@ -614,6 +614,7 @@ pub const LINUX_FFMPEG_GROUPS: &[&str] = &[
     "vaapi",
     "vaapi-device-select",
     "vaapi-probe-policy",
+    "vaapi-tex-cache",
 ];
 
 pub fn configure_ffmpeg(
