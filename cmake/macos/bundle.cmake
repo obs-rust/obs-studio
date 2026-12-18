@@ -97,7 +97,9 @@ function(_obs_bundle_flags target)
 
   _obs_bundle_attr(${target} CLANG_ENABLE_OBJC_ARC arc)
   if(arc STREQUAL YES)
-    target_compile_options(${target} PRIVATE "$<$<COMPILE_LANGUAGE:OBJC,OBJCXX>:-fobjc-arc>")
+    # OBS does not enable OBJC/OBJCXX, so .m and .mm sources compile as C and CXX; clang ignores the flag for
+    # plain C and C++ (#7181).
+    target_compile_options(${target} PRIVATE "$<$<COMPILE_LANGUAGE:C,CXX,OBJC,OBJCXX>:-fobjc-arc>")
   endif()
   _obs_bundle_attr(${target} CLANG_ENABLE_MODULES modules)
   if(modules STREQUAL YES)
