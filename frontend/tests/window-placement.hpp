@@ -43,8 +43,8 @@ static void no_screens_preserves_geometry(void **)
 
 static void hidden_window_and_dialog_fit_before_show(void **)
 {
-	QWidget main;
-	QWidget dialog(&main, Qt::Dialog);
+	QWidget &main = *w;
+	QWidget &dialog = *new QWidget(w, Qt::Dialog);
 	main.setGeometry(9000, 9000, 2400, 1300);
 	dialog.setGeometry(9500, 9500, 1000, 900);
 	FitWindowToCurrentScreens(&main);
@@ -65,7 +65,7 @@ inline int run()
 		cmocka_unit_test(overlap_wins_over_cursor),
 		cmocka_unit_test(no_cursor_screen_uses_primary),
 		cmocka_unit_test(no_screens_preserves_geometry),
-		cmocka_unit_test(hidden_window_and_dialog_fit_before_show),
+		cmocka_unit_test_setup_teardown(hidden_window_and_dialog_fit_before_show, setup, teardown),
 	};
 	return cmocka_run_group_tests_name("window_placement", tests, nullptr, nullptr);
 }

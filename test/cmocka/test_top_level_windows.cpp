@@ -68,7 +68,6 @@ extern "C" {
 
 #include "close-top-level.hpp"
 #include "dock-window.hpp"
-#include "frontend/tests/window-placement.hpp"
 
 class Window : public QWidget {
 public:
@@ -701,6 +700,8 @@ static bool platform_plugin_found(const char *name)
 	return false;
 }
 #endif
+
+#include "frontend/tests/window-placement.hpp"
 
 int main(int argc, char **argv)
 {
