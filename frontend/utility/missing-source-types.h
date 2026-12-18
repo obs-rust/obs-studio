@@ -26,7 +26,7 @@ struct missing_source_types {
 
 /* What the notice says about a missing type. */
 enum missing_source_hint {
-	/* obs-browser: not in this build (the AppImage, #1865). */
+	/* obs-browser: not in this build (ENABLE_BROWSER=OFF). */
 	MISSING_SOURCE_HINT_BROWSER,
 	/* vlc-video: not in this build, or VLC is not installed. */
 	MISSING_SOURCE_HINT_VLC,

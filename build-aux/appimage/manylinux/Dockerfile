@@ -6,6 +6,8 @@
 # (recipes/linux) and fetched here, so this image compiles nothing but OBS.
 # The -devel packages also cover what the fetched libraries' .pc files require
 # (GIO: libmount; GObject: libffi), so pkg-config can resolve them.
+# The last line is what the browser source's libcef.so links (#1865); cups only
+# for its headers and symbols, because the AppImage takes it from the host.
 FROM quay.io/pypa/manylinux_2_28_x86_64@sha256:4131ddd7acb9c6c966af02fe7e71edc51e078c2d41f475966697676430bfa2ae
 
 # A stalled mirror served packages at under 1 kB/s until the image step timed
@@ -27,6 +29,7 @@ RUN dnf install -y --setopt=install_weak_deps=False \
         pciutils-devel libuuid-devel jansson-devel libcurl-devel openssl-devel \
         luajit-devel uthash-devel websocketpp-devel \
         libmount-devel libffi-devel \
+        nss nss-softokn nss-softokn-freebl nspr atk at-spi2-atk at-spi2-core cairo pango libXdamage cups-devel \
  && dnf clean all
 
 # uv, from obs-rust/obs-studio-libs (the first tool, since it runs the fetch of

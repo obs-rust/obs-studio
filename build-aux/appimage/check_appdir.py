@@ -71,6 +71,20 @@ _EOL_OPENSSL_GLOBS = ("libssl.so.1*", "libcrypto.so.1*")
 _EOL_OPENSSL_NEEDED_RE = re.compile(rb"lib(?:ssl|crypto)\.so\.1(?:\.[0-9]+)+")
 
 
+# What the browser source needs next to obs-browser.so, where libcef.so looks
+# for it, and the NSS modules CEF opens at runtime (obs-rust/obs-studio#1865).
+CEF_FILES = (
+    "obs-browser-page",
+    "icudtl.dat",
+    "v8_context_snapshot.bin",
+    "resources.pak",
+    "chrome_100_percent.pak",
+    "chrome_200_percent.pak",
+    "locales/en-US.pak",
+)
+NSS_MODULES = ("libsoftokn3.so", "libfreebl3.so", "libfreeblpriv3.so")
+
+
 def _expand(value: str, env: dict[str, str]) -> str:
     """Expand `$NAME`, `${NAME}` and `${NAME:-default}` against `env`."""
     def replace(match: re.Match[str]) -> str:
@@ -327,6 +341,28 @@ def _check_eol_openssl(appdir: Path) -> list[str]:
     return errors
 
 
+def _check_browser(appdir: Path) -> list[str]:
+    """With obs-browser: one libcef.so beside it, its resources, and NSS's modules.
+
+    test-appimage.sh requires obs-browser.so itself.
+    """
+    libdir = appdir / "usr/lib"
+    modules = sorted(libdir.rglob("obs-browser.so"))
+    if not modules:
+        return []
+    core = modules[0].parent
+    found = sorted(libdir.rglob("libcef.so"))
+    errors: list[str] = []
+    if found != [core / "libcef.so"]:
+        where = " ".join(_relative(str(path), appdir) for path in found)
+        errors.append(f"expected exactly one libcef.so, next to obs-browser.so, found {len(found)}: {where}")
+    errors += [f"the browser source's {name} is not next to obs-browser.so"
+               for name in CEF_FILES if not (core / name).exists()]
+    errors += [f"{name} is not bundled; CEF's NSS loads it at runtime"
+               for name in NSS_MODULES if not (libdir / name).exists()]
+    return errors
+
+
 def check(appdir: Path) -> int:
     """Exit code: 0 when every runtime file AppRun points at is bundled."""
     exported = _exported(appdir / "AppRun", appdir)
@@ -340,6 +376,7 @@ def check(appdir: Path) -> int:
     vpx_version, libvpx_errors = _check_libvpx(appdir)
     errors += libvpx_errors
     errors += _check_eol_openssl(appdir)
+    errors += _check_browser(appdir)
     for note in notes:
         print(note)
     for error in errors:

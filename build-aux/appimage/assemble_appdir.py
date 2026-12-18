@@ -37,11 +37,13 @@ DEFAULT_OBS_DEPS = "/opt/obs-deps"
 # (the AppImage excludelist): the host's Mesa/NVIDIA/VA-API drivers are built
 # against the host's copies of these and look for their backends in the host's
 # directories, so a bundled copy would shadow them through the relative RPATH
-# (obs-rust/obs-studio#625). Everything else is bundled.
+# (obs-rust/obs-studio#625). CUPS, which CEF links, is the host's as well: it
+# talks to the host's print service, and AlmaLinux 8's links the EOL OpenSSL 1.1
+# (#1865). hostlib makes it optional. Everything else is bundled.
 HOST_EXCLUDE = (
     r"^(linux-vdso|libcuda|libnvidia|libnvcuvid|libGL\.so|libGLX|libEGL|libOpenGL|"
     r"libGLdispatch|libGLESv|libglapi|libgbm|libdrm|libvulkan|libva(\.so|-)|"
-    r"libwayland-(client|egl|server)|libgallium|libLLVM)"
+    r"libwayland-(client|egl|server)|libgallium|libLLVM|libcups\.so)"
 )
 # glibc and the C++ runtime are the host's too when the build host is at or
 # below the floor. gcc-toolset links the parts of libstdc++ newer than the
@@ -77,6 +79,21 @@ REQUIRED_PLUGINS = (
     "platforms/libqxcb.so",
     "imageformats/libqsvg.so",
     "iconengines/libqsvgicon.so",
+)
+
+# CEF's own libraries in the module directory, which are not OBS modules (#1865).
+CEF_LIBRARIES = ("libcef.so", "libvk_swiftshader.so")
+# NSS opens its softoken and crypto code (and their checksums) at runtime, so
+# `ldd libcef.so` does not name them. Root certificates are not here: Chromium
+# has its own root store, and AlmaLinux's libnssckbi.so is p11-kit's, which
+# reads a Red Hat path.
+NSS_RUNTIME = (
+    "libsoftokn3.so",
+    "libsoftokn3.chk",
+    "libfreebl3.so",
+    "libfreebl3.chk",
+    "libfreeblpriv3.so",
+    "libfreeblpriv3.chk",
 )
 
 # `grep -E '[[:space:]]UND[[:space:]].*vaMapBuffer2'` of `readelf --dyn-syms`.
@@ -372,25 +389,59 @@ def bundle_runtime(libdir: Path, syslib: Path, bundle: int) -> None:
     copy_tree_into(pw_share, libdir.parent / "share/pipewire")
 
 
+def strip_cef(module_root: Path) -> None:
+    """Drop CEF's symbols and line tables, 1.3 of libcef.so's 1.6 GB (#1865).
+
+    They are in the archive for crash reports (#2363). Its build ID stays in the
+    file, so a crash in an AppImage resolves against the pinned archive.
+    """
+    for library in sorted(module_root.rglob("libcef.so")):
+        require(subprocess.run(["strip", "--strip-unneeded", str(library)]).returncode)
+
+
+def bundle_nss(libdir: Path, syslib: Path, module_root: Path) -> None:
+    """The NSS pieces the browser source's CEF loads at runtime (#1865)."""
+    if not any(module_root.rglob("libcef.so")):
+        return
+    for name in NSS_RUNTIME:
+        if not (syslib / name).exists():
+            print(f"::error::{syslib / name} is missing; CEF needs it at runtime", file=sys.stderr)
+            raise Failure(1)
+        shutil.copy(syslib / name, libdir / name)
+
+
 def record_modules(data_root: Path, module_root: Path) -> None:
-    """`find MODULE_ROOT -name '*.so' -printf '%f\\n' | sort > appimage-modules.txt`."""
+    """The OBS modules the build installed, one file name per line, sorted."""
     data_root.mkdir(parents=True, exist_ok=True)
     if not module_root.exists():
         print(f"::error::no modules under {module_root}", file=sys.stderr)
         raise Failure(1)
-    names = sorted(path.name for path in module_root.rglob("*.so"))
+    names = sorted(path.name for path in module_root.rglob("*.so") if path.name not in CEF_LIBRARIES)
     (data_root / "appimage-modules.txt").write_text("".join(f"{name}\n" for name in names))
 
 
 # --- bundle the closure of every ELF in the AppDir --------------------------
 
 
+def needed(path: Path) -> set[str]:
+    """The libraries path itself links (DT_NEEDED)."""
+    _, dynamic, _ = capture(["readelf", "-d", str(path)])
+    return set(re.findall(r"\(NEEDED\).*\[(.+)\]", dynamic))
+
+
 def bundle_deps(path: Path, libdir: Path, exclude: re.Pattern[str]) -> tuple[list[str], list[str]]:
     """Copy what `ldd` resolves and the EXCLUDE set keeps on the host.
 
+    A library that `ldd` already finds inside the AppDir stays where it is: a
+    second libcef.so in usr/lib would not find its resources (#1865).
+    `ldd` lists the whole tree, but only what path links itself is copied
+    (walk_closure then visits the copies): what a host library needs, such as
+    CUPS's Kerberos, comes from the host with it.
     Returns the copied AppDir paths and the `not found` lines the shell failed on.
     """
     _, out, _ = capture(["ldd", str(path)])
+    appdir = libdir.parent.parent
+    direct = needed(path)
     copied: list[str] = []
     for line in out.splitlines():
         if "=> /" not in line:
@@ -398,7 +449,9 @@ def bundle_deps(path: Path, libdir: Path, exclude: re.Pattern[str]) -> tuple[lis
         fields = line.split()
         library = fields[2] if len(fields) > 2 else ""
         name = Path(library).name
-        if exclude.search(name):
+        if fields[0] not in direct:
+            continue
+        if exclude.search(name) or Path(os.path.normpath(library)).is_relative_to(appdir):
             continue
         if not (libdir / name).exists():
             shutil.copy(library, libdir / name)
@@ -642,6 +695,8 @@ def assemble(appdir: Path, compat_lib: Path, here: Path) -> None:
         print("::error::pactl not found; install pulseaudio-utils on the build host", file=sys.stderr)
         raise Failure(1)
     shutil.copy2(pactl, appdir / "usr/bin/pactl")
+    strip_cef(module_root)
+    bundle_nss(libdir, syslib, module_root)
     record_modules(data_root, module_root)
 
     # Install the source-built version first, so closure discovery uses it and

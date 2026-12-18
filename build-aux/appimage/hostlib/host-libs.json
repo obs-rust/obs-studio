@@ -1,5 +1,5 @@
 {
-  "_comment": "Libraries the AppImage takes from the host (obs-rust/obs-studio#959). required: OBS cannot start without it; AppRun's preflight (obs-hostlib-check) exits with a message naming it. optional: loaded on first use through a shim (libobs-<name>.so); when the host has none, the shim's functions fail cleanly and the feature is off. symbols: must all resolve for a candidate to be accepted (doubles as a minimum version). Read by build.py, obs-hostlib-check and test-appimage.sh.",
+  "_comment": "Libraries the AppImage takes from the host (obs-rust/obs-studio#959). required: OBS cannot start without it; AppRun's preflight (obs-hostlib-check) exits with a message naming it. optional: loaded on first use through a shim (libobs-<name>.so); when the host has none, the shim's functions fail cleanly and the feature is off. stub_status: the integer those functions then return (default 0x14, VA_STATUS_ERROR_UNIMPLEMENTED; 0 is CUPS's \"none\" and \"failed\"). symbols: must all resolve for a candidate to be accepted (doubles as a minimum version). Read by build.py, obs-hostlib-check and test-appimage.sh.",
   "libraries": [
     {
       "name": "egl",
@@ -83,6 +83,16 @@
       "symbols": ["vaGetDisplay"],
       "headers": ["va/va.h", "va/va_x11.h"],
       "install": {"debian": "libva-x11-2", "fedora": "libva", "arch": "libva", "suse": "libva-x11-2", "nixos": "hardware.graphics.enable = true"}
+    },
+    {
+      "name": "cups",
+      "kind": "optional",
+      "feature": "Printing from a browser source or dock",
+      "sonames": ["libcups.so.2"],
+      "symbols": ["cupsGetDests2", "cupsEnumDests"],
+      "headers": ["cups/cups.h", "cups/ppd.h"],
+      "stub_status": 0,
+      "install": {"debian": "libcups2", "fedora": "cups-libs", "arch": "libcups", "suse": "libcups2", "nixos": "services.printing.enable = true"}
     }
   ]
 }
