@@ -1,5 +1,6 @@
 //! C ABI, one module per C file.
 
+pub(crate) mod audio_encoder_worker;
 pub mod encoder_add_connection;
 pub mod encoder_align_frame_rate_divisor;
 pub mod encoder_audio_buffers;
@@ -118,6 +119,7 @@ pub mod output_supported_codecs;
 pub mod output_type_info;
 mod output_type_lookup;
 pub mod output_video_checks;
+pub mod packet_fanout;
 pub mod packet_reset;
 pub mod profiler_enum;
 pub mod service;

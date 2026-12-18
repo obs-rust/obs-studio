@@ -6,6 +6,7 @@
 //! every timestamp are the safe core's
 //! ([`crate::encoder_send_off_packet::send_off`]).
 use super::output_delay::{encoder_packet, encoder_packet_time};
+use super::packet_fanout::{FanoutGuard, release_shared};
 use crate::encoder_send_off_packet::{SendOff, send_off};
 use core::ffi::{c_int, c_void};
 use core::ptr;
@@ -51,6 +52,21 @@ struct Live {
     pkt: *mut encoder_packet,
     /// The timing entry taken out of the array, which every callback gets.
     time: encoder_packet_time,
+    /// Active per-thread shared packet fan-out scope while dispatching.
+    fanout: Option<FanoutGuard>,
+    /// Shared payload reference retained by the scope until after
+    /// `callbacks_mutex` is unlocked.
+    pending_release: Option<encoder_packet>,
+}
+
+impl Drop for Live {
+    fn drop(&mut self) {
+        drop(self.fanout.take());
+        if let Some(shared) = self.pending_release.take() {
+            // SAFETY: `shared` came from `FanoutGuard::finish`.
+            unsafe { release_shared(shared) };
+        }
+    }
 }
 
 // SAFETY (every method below): the export's contract: `encoder` is a live,
@@ -167,6 +183,19 @@ impl SendOff for Live {
         // SAFETY: see the impl; this thread holds callbacks_mutex.
         unsafe { obs_encoder_send_off_unlock_callbacks(self.encoder) }
     }
+    fn begin_fanout(&mut self, callback_count: usize) {
+        // SAFETY: `self.pkt` is a valid packet for the whole dispatch loop.
+        self.fanout = Some(unsafe { FanoutGuard::enter(self.pkt, callback_count) });
+    }
+    fn end_fanout(&mut self) {
+        self.pending_release = self.fanout.take().and_then(FanoutGuard::finish);
+    }
+    fn release_fanout(&mut self) {
+        if let Some(shared) = self.pending_release.take() {
+            // SAFETY: `shared` came from `FanoutGuard::finish`.
+            unsafe { release_shared(shared) };
+        }
+    }
     fn count_encoded_frame(&mut self) {
         // SAFETY: see the impl; the encode thread owns the count.
         unsafe { obs_encoder_send_off_count_frame(self.encoder) }
@@ -194,6 +223,8 @@ pub unsafe extern "C" fn send_off_encoder_packet(
             encoder,
             pkt,
             time: encoder_packet_time::default(),
+            fanout: None,
+            pending_release: None,
         },
         success,
         received,

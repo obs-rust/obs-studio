@@ -209,7 +209,6 @@ unsafe extern "C" {
     fn obs_output_interleave_encoded_packet(output: *mut c_void, packet: *mut encoder_packet);
     fn obs_encoder_interleave_info(encoder: *const c_void) -> obs_encoder_interleave_info;
     fn obs_encoder_group_num_started(group: *mut c_void) -> u32;
-    fn obs_encoder_packet_create_instance(dst: *mut encoder_packet, src: *const encoder_packet);
     // EXPORT.
     fn obs_encoder_packet_release(packet: *mut encoder_packet);
     // Private C adapter; synthetic tests replace only this seam.
@@ -834,11 +833,10 @@ impl InterleaveOutput for COutput {
     }
 
     fn copy_packet(&mut self, src: &encoder_packet) -> encoder_packet {
-        let mut dst = encoder_packet::default();
         // SAFETY: `src` is the encoder's packet, valid for `size` bytes of
-        // data; `dst` is written whole.
-        unsafe { obs_encoder_packet_create_instance(&raw mut dst, src) };
-        dst
+        // data; shares the active fan-out payload when one matches or creates
+        // an independent owned copy otherwise.
+        unsafe { super::packet_fanout::acquire_packet(src) }
     }
 
     fn release(&mut self, packet: &mut encoder_packet) {

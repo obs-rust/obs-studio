@@ -135,4 +135,5 @@ pub unsafe extern "C" fn obs_encoder_stop(
         param,
         group: ::core::ptr::null_mut(),
     });
+    crate::ffi::audio_encoder_worker::reap_pending_joins();
 }

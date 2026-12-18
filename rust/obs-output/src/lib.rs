@@ -151,6 +151,7 @@
 
 #![deny(unsafe_code)]
 
+pub mod audio_encoder_worker;
 pub mod caption_text;
 pub mod delay;
 pub mod encoder_add_connection;
@@ -261,6 +262,7 @@ pub mod output_stop;
 pub mod output_stop_signal;
 pub mod output_supported_codecs;
 pub mod output_type_info;
+pub mod packet_fanout;
 pub mod packet_reset;
 pub mod profiler_enum;
 pub mod protocols;

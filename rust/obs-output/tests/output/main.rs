@@ -1,6 +1,7 @@
 //! obs-output integration tests: a module of the core category binary
 //! (`obs-tests-core`, rust/obs-data/tests/core.rs), not a binary of its own.
 
+mod audio_encoder_worker;
 mod caption_text;
 mod caption_text_parity;
 mod delay;
@@ -227,6 +228,7 @@ mod output_supported_codecs;
 mod output_supported_codecs_parity;
 mod output_type_info;
 mod output_type_info_parity;
+mod packet_fanout;
 mod packet_reset;
 mod packet_reset_parity;
 mod profiler_enum;
