@@ -59,6 +59,7 @@ mod item_ungroup;
 mod item_ungroup_parity;
 mod kind;
 mod kind_parity;
+mod remove_all_items;
 mod render_plan;
 mod render_plan_parity;
 mod scene_add;
