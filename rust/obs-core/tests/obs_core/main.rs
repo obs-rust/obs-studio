@@ -301,6 +301,8 @@ mod task_queue_parity;
 mod tick_callbacks;
 mod tick_callbacks_dispatch_parity;
 mod tick_callbacks_parity;
+mod tick_sources;
+mod tick_sources_parity;
 mod type_catalog_enum;
 mod type_catalog_enum_parity;
 mod ui_task_handler;
