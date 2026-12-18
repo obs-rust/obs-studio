@@ -12,9 +12,11 @@
 
 inline int activationClient(const QStringList &args)
 {
-	if (!args.contains("--activation-client"))
+	if (!args.contains("--activation-client")) {
 		return -1;
-	return obs::activation::activate(args.last(), obs::activation::request("wayland-token", "startup-id")) ? 0 : 1;
+	}
+	return obs::activation::activate(args.last(), obs::activation::request("wayland-token\n☃", "startup-id")) ? 0
+														  : 1;
 }
 
 inline void testInstanceActivation()
@@ -32,21 +34,30 @@ inline void testInstanceActivation()
 	CHECK(message["command"].toString() == "activate");
 	CHECK(message["xdg_activation_token"].toString() == "token\nwith unicode ☃");
 	CHECK(message["desktop_startup_id"].toString() == "startup-id");
+	CHECK(validRequest(message));
+	CHECK(!validRequest({{"version", 2}, {"command", "activate"}}));
+	CHECK(!activate(name, request(QString(20000, 'x'), ""), 30));
 	CHECK(!activate(name, message, 30)); // No listener: use the fallback dialog.
 
 	QWidget window;
 	window.hide();
 	bool delivered = false;
 	Server server;
-	CHECK(server.listen(name, dir.path(), [&](const QJsonObject &received) {
-		CHECK(QThread::currentThread() == qApp->thread());
-		CHECK(received == request("wayland-token", "startup-id"));
-		delivered = true;
-		window.show();
-		window.raise();
-		window.activateWindow();
-		return true;
-	}));
+	CHECK(server.listen(
+		name, dir.path(),
+		[&](const QJsonObject &received) {
+			CHECK(QThread::currentThread() == qApp->thread());
+			CHECK(received == request("wayland-token\n☃", "startup-id"));
+			delivered = true;
+			window.show();
+			window.raise();
+			window.activateWindow();
+			return true;
+		},
+		"wayland-test"));
+	const auto info = runningInfo(dir.path(), name);
+	CHECK(info["pid"].toInteger() == QCoreApplication::applicationPid());
+	CHECK(info["display"].toString() == "wayland-test");
 	Server duplicate;
 	CHECK(!duplicate.listen(name, dir.path(), [](const QJsonObject &) { return true; }));
 	QProcess child;

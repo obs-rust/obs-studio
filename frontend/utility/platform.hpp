@@ -17,6 +17,8 @@
 
 #pragma once
 
+#include "frontend/utility/InstanceActivation.hpp"
+
 #include <util/c99defs.h>
 #include <util/config-file.h>
 #include <obs.h>
