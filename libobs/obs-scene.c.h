@@ -29,6 +29,7 @@ static void resize_scene(obs_scene_t *scene);
 static void signal_parent(obs_scene_t *parent, const char *name, calldata_t *params);
 static void get_ungrouped_transform(obs_sceneitem_t *group, obs_sceneitem_t *item, struct vec2 *pos, struct vec2 *scale,
 				    float *rot);
+/* In obs-sceneitem-init-hotkeys-fields.c.h, later in this unity group (#7219). */
 static void init_hotkeys(obs_scene_t *scene, obs_sceneitem_t *item, const char *name);
 static bool obs_sceneitem_hotkey_show(void *data, obs_hotkey_pair_id id, obs_hotkey_t *hotkey, bool pressed);
 static bool obs_sceneitem_hotkey_hide(void *data, obs_hotkey_pair_id id, obs_hotkey_t *hotkey, bool pressed);
@@ -149,31 +150,8 @@ void obs_sceneitem_fields_unlock(obs_scene_t *scene)
 
 static void obs_sceneitem_remove_internal(obs_sceneitem_t *item);
 
-static void remove_all_items(struct obs_scene *scene)
-{
-	struct obs_scene_item *item;
-	obs_scene_item_ptr_array_t items;
-
-	da_init(items);
-
-	full_lock(scene);
-
-	item = scene->first_item;
-
-	while (item) {
-		struct obs_scene_item *del_item = item;
-		item = item->next;
-
-		obs_sceneitem_remove_internal(del_item);
-		da_push_back(items, &del_item);
-	}
-
-	full_unlock(scene);
-
-	for (size_t i = 0; i < items.num; i++)
-		obs_sceneitem_release(items.array[i]);
-	da_free(items);
-}
+/* In obs-scenes-remove-all-items.c.h, later in this unity group (#7184). */
+static void remove_all_items(struct obs_scene *scene);
 
 static void scene_destroy(void *data)
 {
@@ -1000,51 +978,6 @@ static inline void obs_scene_addref(obs_scene_t *scene)
 {
 	if (scene)
 		obs_source_addref(scene->source);
-}
-
-static void init_hotkeys(obs_scene_t *scene, obs_sceneitem_t *item, const char *name)
-{
-	struct obs_data_array *hotkey_array;
-	obs_data_t *hotkey_data = scene->source->context.hotkey_data;
-
-	struct dstr show = {0};
-	struct dstr hide = {0};
-	struct dstr legacy = {0};
-	struct dstr show_desc = {0};
-	struct dstr hide_desc = {0};
-
-	dstr_printf(&show, "libobs.show_scene_item.%" PRIi64, item->id);
-	dstr_printf(&hide, "libobs.hide_scene_item.%" PRIi64, item->id);
-
-	dstr_copy(&show_desc, obs->hotkeys.sceneitem_show);
-	dstr_replace(&show_desc, "%1", name);
-	dstr_copy(&hide_desc, obs->hotkeys.sceneitem_hide);
-	dstr_replace(&hide_desc, "%1", name);
-
-	/* Check if legacy keys exists, migrate if necessary */
-	dstr_printf(&legacy, "libobs.show_scene_item.%s", name);
-	hotkey_array = obs_data_get_array(hotkey_data, legacy.array);
-	if (hotkey_array) {
-		obs_data_set_array(hotkey_data, show.array, hotkey_array);
-		obs_data_array_release(hotkey_array);
-	}
-
-	dstr_printf(&legacy, "libobs.hide_scene_item.%s", name);
-	hotkey_array = obs_data_get_array(hotkey_data, legacy.array);
-	if (hotkey_array) {
-		obs_data_set_array(hotkey_data, hide.array, hotkey_array);
-		obs_data_array_release(hotkey_array);
-	}
-
-	item->toggle_visibility =
-		obs_hotkey_pair_register_source(scene->source, show.array, show_desc.array, hide.array, hide_desc.array,
-						obs_sceneitem_hotkey_show, obs_sceneitem_hotkey_hide, item, item);
-
-	dstr_free(&show);
-	dstr_free(&hide);
-	dstr_free(&legacy);
-	dstr_free(&show_desc);
-	dstr_free(&hide_desc);
 }
 
 static inline bool source_has_audio(obs_source_t *source)

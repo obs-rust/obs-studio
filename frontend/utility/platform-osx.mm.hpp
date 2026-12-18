@@ -481,6 +481,11 @@ void SetApplicationIcon()
 	InitializeMacApplicationIcon();
 }
 
+QString GetPlatformForeignDisplay()
+{
+	return {};
+}
+
 void InitPlatformDisplay()
 {
 	QApplication::setAttribute(Qt::AA_DontCreateNativeWidgetSiblings);

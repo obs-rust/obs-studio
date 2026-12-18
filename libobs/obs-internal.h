@@ -905,6 +905,10 @@ extern void obs_core_tick_callbacks_unlock(struct obs_core *core);
 /* Core data required; storage is borrowed only under draw_callbacks_mutex. */
 extern struct darray *obs_video_tick_callbacks_array(struct obs_core_data *data);
 
+/* Core data required; C owns sources_to_tick, clears it each frame and
+ * da_free()s it only at shutdown. Borrow it only for the frame pass. */
+extern struct darray *obs_video_tick_sources_array(struct obs_core_data *data);
+
 /* Live core required; storage is borrowed only under draw_callbacks_mutex. */
 extern struct darray *obs_core_main_rendered_callbacks_array(struct obs_core *core);
 extern void obs_core_main_rendered_callbacks_lock(struct obs_core *core);

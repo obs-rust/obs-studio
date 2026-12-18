@@ -126,11 +126,19 @@ impl SocketServer {
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => (),
             Err(e) => return Err(e),
         }
-        let meta = fs::symlink_metadata(parent)?;
-        owned(&meta)?;
+        let mut meta = fs::symlink_metadata(parent)?;
         if !meta.is_dir() || meta.file_type().is_symlink() {
             return Err(io::Error::other("socket parent is not a directory"));
         }
+        // Flatpak's `--filesystem=xdg-run/obs-studio-rust:create` creates the
+        // shared directory 0755. A directory this user owns holds only what
+        // this user (or root) put there, so it is made private, not refused.
+        // SAFETY: geteuid has no preconditions.
+        if meta.uid() == unsafe { libc::geteuid() } && meta.mode() & 0o077 != 0 {
+            fs::set_permissions(parent, fs::Permissions::from_mode(0o700))?;
+            meta = fs::symlink_metadata(parent)?;
+        }
+        owned(&meta)?;
         if fs::symlink_metadata(&path).is_ok() {
             validate(&path)?;
             match UnixStream::connect(&path) {

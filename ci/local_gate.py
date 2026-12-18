@@ -475,6 +475,14 @@ def tracked_files() -> list[str]:
     return [p for p in out.decode().split("\0") if p and (ROOT / p).is_file()]
 
 
+def untracked_files() -> list[str]:
+    """New files not added yet (ignored ones left out): a local ./lint formats
+    them too, because CI checks them once they are committed (#7174)."""
+    out = subprocess.run(["git", "ls-files", "--others", "--exclude-standard"],
+                         cwd=ROOT, check=True, capture_output=True, text=True).stdout or ""
+    return [p for p in out.splitlines() if p and (ROOT / p).is_file()]
+
+
 def top_dir_matches(path: str, dirs: tuple[str, ...]) -> bool:
     top = path.split("/", 1)[0]
     return "/" in path and any(fnmatch.fnmatch(top, d) for d in dirs)
@@ -860,7 +868,8 @@ def native_registration_fmt(fix: bool) -> None:
 def lane_lint(fix: bool, *, self_tests: bool = True, clippy: bool = True) -> None:
     files = tracked_files()
     in_ci = bool(os.environ.get("GITHUB_ACTIONS"))
-    fmt_files = format_scope(files, None if in_ci else changed_since_master(), in_ci)
+    fmt_files = format_scope(files if in_ci else files + untracked_files(),
+                             None if in_ci else changed_since_master(), in_ci)
     if len(fmt_files) != len(files):
         print(f"+ formatting {len(fmt_files)} files changed since origin/master (CI checks all)", flush=True)
     clang_format(fmt_files, fix)

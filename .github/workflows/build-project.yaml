@@ -1783,11 +1783,12 @@ jobs:
           fi
 
   rust-tests-linux:
-    # Fast Gate runs 7.7-11.3 min; hosted runners keep a 20m hard bound (#2593 A).
+    # Fast Gate runs 7.7-11.3 min; hosted PR runs keep a 20m hard bound (#2593 A).
+    # Master pushes run the whole lane, not a PR's touched crates, and get 35m (#7192).
     # Dell/self-hosted pool runs get 35m headroom so transient network/cold-slot
     # slowdowns don't fail a healthy job, while the soft-budget check below still
     # emits a ::warning:: whenever elapsed time exceeds 20m.
-    timeout-minutes: ${{ inputs.mq-heavy-labels != '' && 35 || 20 }}
+    timeout-minutes: ${{ (inputs.mq-heavy-labels != '' || github.event_name == 'push') && 35 || 20 }}
     name: Fast Gate ⚡
     runs-on: ${{ inputs.mq-heavy-labels != '' && fromJSON(inputs.mq-heavy-labels) || 'ubuntu-26.04' }}
     needs: [check-event, ci-mode]

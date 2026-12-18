@@ -20,6 +20,7 @@
 #include <QDBusReply>
 #include <QIcon>
 #include <QScreen>
+#include <xcb/xcb.h>
 
 #include <cstring>
 #include <dlfcn.h>

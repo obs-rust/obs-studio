@@ -44,6 +44,10 @@ not get a line.
 
 - **Activate the running instance.** Starting OBS again shows the existing window; if it cannot respond, the fallback dialog includes its PID and display when available. `--multi` still launches another instance. *All*. Issue [#7135](https://github.com/obs-rust/obs-studio/issues/7135), PR [#7153](https://github.com/obs-rust/obs-studio/pull/7153).
 
+- **Foreign display warning.** On Linux, startup logs identify the display server,
+  and a headless or foreign display is named in the tray tooltip and menu so an
+  invisible instance can be found and quit. Issue [#7136](https://github.com/obs-rust/obs-studio/issues/7136).
+
 - **Hybrid Rust/C application build.** Completed Rust ports replace their C
   equivalents in the normal application; unported components remain available.
   Property parameter destructors observe the original parameter during replacement
@@ -93,6 +97,12 @@ not get a line.
   Server Settings generates for OpenCode, Claude Code, Cursor and VS Code use
   the documented server name, so `mcp__obs__*` permission rules apply to them.
   *All*, 2026-12-17. Issue [#7115](https://github.com/obs-rust/obs-studio/issues/7115).
+
+- **The MCP server works in the Flatpak.** It used to refuse the shared
+  socket directory that Flatpak creates world-readable, so it never started;
+  it now makes that directory private. The configs it generates there start the
+  bridge with `flatpak run --command=obs-studio-rust`, which a host MCP client
+  can run. *Linux (Flatpak)*, 2026-12-18. Issue [#7189](https://github.com/obs-rust/obs-studio/issues/7189).
 
 - **Virtual device and media control.** MCP can start/stop Virtual Camera, inspect
   its paired mic, restart media, inspect pipeline graphs and read/reset measured
@@ -411,6 +421,14 @@ not get a line.
 
 ### Encoding, streaming and recording
 
+- **No "Connect Account" in Settings > Stream (yet).** OBS Studio Rust
+  builds don't offer the **Connect Account (recommended)** button for
+  Twitch, YouTube or Restream, because upstream's account-linking apps
+  belong to the OBS Project. Use the service's stream key instead; streaming
+  works the same. Account linking returns per service as obs-rust registers
+  its own apps (Twitch and Restream first). *All*, pending merge. Issues
+  [#6279](https://github.com/obs-rust/obs-studio/issues/6279),
+  [#6741](https://github.com/obs-rust/obs-studio/issues/6741).
 - **Missing encoder reasons.** When a profile names a VA-API or Intel QSV
   encoder this OBS does not have, the Missing Encoders dialog says why
   instead of "Unknown", and how to fix it. For VA-API it names the cause:

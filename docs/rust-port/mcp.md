@@ -59,6 +59,11 @@ Use the full path printed in **Tools → MCP Server Settings** if the attach CLI
 is not on your `PATH`:
 - **Linux (`.deb`):** `/usr/bin/obs-studio-rust`
 - **Linux (AppImage):** `/path/to/OBS-Studio-Rust.AppImage` (`AppRun` forwards `--mcp-attach` directly to the bundled attach CLI)
+- **Linux (Flatpak):** the bridge lives inside the sandbox, so start it through
+  Flatpak: `"command": ["flatpak", "run", "--command=obs-studio-rust",
+  "io.github.obs_rust.OBSStudioRust", "--mcp-attach"]`. Its sandbox shares
+  `$XDG_RUNTIME_DIR/obs-studio-rust` with the running app; the settings dialog
+  generates this command in the Flatpak.
 - **macOS:** `/Applications/OBS-Studio-Rust.app/Contents/MacOS/obs-studio-rust-cli`
 - **Windows:** `<install-dir>\bin\64bit\obs-studio-rust.exe`
 

@@ -345,7 +345,11 @@ void SetApplicationIcon()
 	QApplication::setWindowIcon(QIcon::fromTheme("obs", QIcon(":/res/images/obs.png")));
 }
 
-static WindowActivationToken x11ActivationToken;
+static WindowActivationToken &X11ActivationToken()
+{
+	static WindowActivationToken token;
+	return token;
+}
 
 void StorePlatformActivationToken(const QString &token)
 {
@@ -355,8 +359,8 @@ void StorePlatformActivationToken(const QString &token)
 	/* Qt 6.11's SNI adaptor exposes ProvideXdgActivationToken through this
 	 * environment variable. Reserve it across SetShowing's deferred show so
 	 * a child dialog cannot consume it first. Explicit hand-offs win. */
-	x11ActivationToken.Store(qgetenv("XDG_ACTIVATION_TOKEN"));
-	x11ActivationToken.Store(token.toUtf8());
+	X11ActivationToken().Store(qgetenv("XDG_ACTIVATION_TOKEN"));
+	X11ActivationToken().Store(token.toUtf8());
 	qunsetenv("XDG_ACTIVATION_TOKEN");
 }
 
@@ -366,7 +370,7 @@ bool ActivatePlatformWindow(QWidget *window, const QString &token)
 		return false;
 	}
 	StorePlatformActivationToken(token);
-	const QByteArray pending = x11ActivationToken.Take();
+	const QByteArray pending = X11ActivationToken().Take();
 	if (!pending.isEmpty()) {
 		qputenv("XDG_ACTIVATION_TOKEN", pending);
 	}
@@ -383,8 +387,121 @@ bool ActivatePlatformWindow(QWidget *window, const QString &token)
 	return true;
 }
 
+// Display identity is sampled once, on the GUI thread after QApplication exists.
+// Use Qt's connection: opening another display could inspect a different server.
+#ifdef __linux__
+struct PlatformDisplayIdentityInfo {
+	DisplayIdentity::Input input{DisplayIdentity::Platform::Other, DisplayIdentity::Session::Other,
+				     DisplayIdentity::XServer::Unknown};
+	QString platform;
+	QString display;
+	QString waylandDisplay;
+	QString session;
+	QString vendor;
+};
+
+/* Query Qt's own XCB connection for its vendor string and XWAYLAND. */
+static void ProbeXServer(PlatformDisplayIdentityInfo &info)
+{
+	using namespace DisplayIdentity;
+	auto *native = qGuiApp->nativeInterface<QNativeInterface::QX11Application>();
+	auto *connection = native ? native->connection() : nullptr;
+	if (!connection || xcb_connection_has_error(connection)) {
+		return;
+	}
+	const auto *setup = xcb_get_setup(connection);
+	info.vendor = QString::fromLatin1(xcb_setup_vendor(setup), xcb_setup_vendor_length(setup));
+	auto cookie = xcb_query_extension(connection, 8, "XWAYLAND");
+	auto *reply = xcb_query_extension_reply(connection, cookie, nullptr);
+	if (reply) {
+		info.input.xServer = reply->present ? XServer::Xwayland : XServer::Other;
+		free(reply);
+	}
+}
+
+static DisplayIdentity::Platform DisplayPlatformFromName(const QString &name)
+{
+	using DisplayIdentity::Platform;
+	if (name == "xcb") {
+		return Platform::Xcb;
+	}
+	if (name.contains("wayland")) {
+		return Platform::Wayland;
+	}
+	if (name == "offscreen") {
+		return Platform::Offscreen;
+	}
+	return name == "minimal" ? Platform::Minimal : Platform::Other;
+}
+
+static PlatformDisplayIdentityInfo ReadPlatformDisplayIdentity()
+{
+	using namespace DisplayIdentity;
+	PlatformDisplayIdentityInfo info;
+	info.platform = QApplication::platformName();
+	info.display = qEnvironmentVariable("DISPLAY");
+	info.waylandDisplay = qEnvironmentVariable("WAYLAND_DISPLAY");
+	info.session = qEnvironmentVariable("XDG_SESSION_TYPE");
+	info.input.session = info.session == "wayland" ? Session::Wayland : Session::Other;
+	info.input.platform = DisplayPlatformFromName(info.platform);
+	if (info.input.platform == Platform::Xcb) {
+		ProbeXServer(info);
+	}
+	return info;
+}
+
+static const PlatformDisplayIdentityInfo &PlatformDisplayIdentity()
+{
+	static const auto identity = ReadPlatformDisplayIdentity();
+	return identity;
+}
+
+QString GetPlatformForeignDisplay()
+{
+	const auto &info = PlatformDisplayIdentity();
+	if (!DisplayIdentity::IsForeign(info.input)) {
+		return {};
+	}
+	return info.input.platform == DisplayIdentity::Platform::Xcb && !info.display.isEmpty() ? info.display
+												: info.platform;
+}
+
+static void LogPlatformDisplayIdentity()
+{
+	static bool logged = false;
+	if (logged) {
+		return;
+	}
+	logged = true;
+	const auto &info = PlatformDisplayIdentity();
+	blog(LOG_INFO,
+	     "Display identity:\n  QPA platform: %s\n  DISPLAY: %s\n  WAYLAND_DISPLAY: %s\n  XDG_SESSION_TYPE: %s",
+	     qUtf8Printable(info.platform), qUtf8Printable(info.display), qUtf8Printable(info.waylandDisplay),
+	     qUtf8Printable(info.session));
+	if (info.input.platform == DisplayIdentity::Platform::Xcb) {
+		const char *xwayland = info.input.xServer == DisplayIdentity::XServer::Unknown    ? "unknown"
+				       : info.input.xServer == DisplayIdentity::XServer::Xwayland ? "yes"
+												  : "no";
+		blog(LOG_INFO, "  X server: Xwayland=%s; vendor=%s", xwayland, qUtf8Printable(info.vendor));
+	}
+	const auto foreignDisplay = GetPlatformForeignDisplay();
+	if (!foreignDisplay.isEmpty()) {
+		blog(LOG_WARNING,
+		     "Foreign display '%s': the OBS window may be invisible on the session desktop while its tray icon remains available there. Use the tray's Exit action to quit this instance.",
+		     qUtf8Printable(foreignDisplay));
+	}
+}
+#else
+QString GetPlatformForeignDisplay()
+{
+	return {};
+}
+static void LogPlatformDisplayIdentity() {}
+#endif
+
 void InitPlatformDisplay()
 {
+	LogPlatformDisplayIdentity();
 	if (QApplication::platformName() == "xcb") {
 		auto native = qGuiApp->nativeInterface<QNativeInterface::QX11Application>();
 
@@ -927,17 +1044,6 @@ bool PlatformTrayActivationTogglesWindow()
 
 void SetPlatformDockIconVisible(bool) {}
 
-/* dlsym returns an object pointer; POSIX guarantees it can hold a function
- * address, and copying the bits avoids a reinterpret_cast. */
-template<typename Fn> static Fn ResolveSymbol(void *library, const char *name)
-{
-	void *symbol = dlsym(library, name);
-	Fn fn = nullptr;
-	static_assert(sizeof(fn) == sizeof(symbol), "function and object pointers differ in size");
-	std::memcpy(&fn, &symbol, sizeof(fn));
-	return fn;
-}
-
 void MoveWindowToCurrentDesktop(QWidget *window)
 {
 	if (QApplication::platformName() != "xcb") {
@@ -948,30 +1054,19 @@ void MoveWindowToCurrentDesktop(QWidget *window)
 		return;
 	}
 
-	/* Qt already owns the XCB connection. Resolve libxcb here so the facade
-	 * does not add a link dependency on XCB for the other Qt backends. */
-	void *library = dlopen("libxcb.so.1", RTLD_LAZY | RTLD_LOCAL);
-	if (!library) {
-		return;
+	/* Use Qt's own XCB connection; the frontend links libxcb on Linux. */
+	xcb_connection_t *connection = native->connection();
+	const char name[] = "_NET_WM_DESKTOP";
+	auto *atom =
+		xcb_intern_atom_reply(connection, xcb_intern_atom(connection, false, sizeof(name) - 1, name), nullptr);
+	if (atom) {
+		/* With no desktop property, the WM assigns the current desktop
+		 * when this withdrawn window is mapped again. Do not switch the
+		 * user's desktop, and leave Wayland placement to its compositor. */
+		xcb_delete_property(connection, static_cast<xcb_window_t>(window->winId()), atom->atom);
+		xcb_flush(connection);
+		free(atom);
 	}
-	auto intern = ResolveSymbol<decltype(&xcb_intern_atom)>(library, "xcb_intern_atom");
-	auto reply = ResolveSymbol<decltype(&xcb_intern_atom_reply)>(library, "xcb_intern_atom_reply");
-	auto remove = ResolveSymbol<decltype(&xcb_delete_property)>(library, "xcb_delete_property");
-	auto flush = ResolveSymbol<decltype(&xcb_flush)>(library, "xcb_flush");
-	if (intern && reply && remove && flush) {
-		xcb_connection_t *connection = native->connection();
-		const char name[] = "_NET_WM_DESKTOP";
-		auto atom = reply(connection, intern(connection, false, sizeof(name) - 1, name), nullptr);
-		if (atom) {
-			/* With no desktop property, the WM assigns the current desktop
-			 * when this withdrawn window is mapped again. Do not switch the
-			 * user's desktop, and leave Wayland placement to its compositor. */
-			remove(connection, static_cast<xcb_window_t>(window->winId()), atom->atom);
-			flush(connection);
-			free(atom);
-		}
-	}
-	dlclose(library);
 }
 
 /* The Rust brand installs it as obs-studio-rust-nvenc-test (#2296). */

@@ -1,0 +1,27 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_scene_remove_all_items": {
+      "sources": [
+        "test/cmocka/test_scene_remove_all_items.c"
+      ],
+      "libraries": [
+        "OBS::libobs",
+        "OBS::caption",
+        "OBS::native-test-cmocka"
+      ]
+    }
+  },
+  "tests": {
+    "test_scene_remove_all_items": {
+      "target": "test_scene_remove_all_items",
+      "optional_prefixes": [
+        [
+          "xvfb-run",
+          "-a"
+        ]
+      ],
+      "optional_prefixes_requires": "OS_LINUX"
+    }
+  }
+}

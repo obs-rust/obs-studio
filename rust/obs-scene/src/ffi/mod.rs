@@ -12,6 +12,7 @@ pub mod item_do_transition;
 pub mod item_force_update_transform;
 pub mod item_group_add_remove;
 pub mod item_id;
+pub mod item_init_hotkeys;
 pub mod item_parent_getter;
 pub mod item_private_settings;
 pub mod item_release;
@@ -22,6 +23,7 @@ pub mod item_transform_update;
 pub mod item_ungroup;
 pub mod kind;
 
+pub mod remove_all_items;
 pub mod scene_add;
 pub mod scene_add_group;
 pub mod scene_audio_actions;
