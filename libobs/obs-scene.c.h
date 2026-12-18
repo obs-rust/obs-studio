@@ -29,7 +29,7 @@ static void resize_scene(obs_scene_t *scene);
 static void signal_parent(obs_scene_t *parent, const char *name, calldata_t *params);
 static void get_ungrouped_transform(obs_sceneitem_t *group, obs_sceneitem_t *item, struct vec2 *pos, struct vec2 *scale,
 				    float *rot);
-/* In obs-sceneitem-init-hotkeys.c.h, later in this unity group (#7219). */
+/* In obs-sceneitem-init-hotkeys-fields.c.h, later in this unity group (#7219). */
 static void init_hotkeys(obs_scene_t *scene, obs_sceneitem_t *item, const char *name);
 static bool obs_sceneitem_hotkey_show(void *data, obs_hotkey_pair_id id, obs_hotkey_t *hotkey, bool pressed);
 static bool obs_sceneitem_hotkey_hide(void *data, obs_hotkey_pair_id id, obs_hotkey_t *hotkey, bool pressed);

@@ -1,11 +1,12 @@
 #include "libobs/build/libobs.pch.h"
 
-/* init_hotkeys(), moved verbatim out of obs-scene.c.h (#7219): registers a
- * new item's visibility hotkey pair for obs_scene_add_internal(). It sorts
- * after obs-scene.c.h in the core-source unity group, which declares it, so
- * the static callbacks obs_sceneitem_hotkey_show() and
- * obs_sceneitem_hotkey_hide() of obs-scene-item-hotkey-bridge.c.h stay in
- * scope. */
+/* init_hotkeys(), moved verbatim out of obs-scene.c.h, kept for the C
+ * reference (group libobs.ported-sceneitem-init-hotkeys), where
+ * obs_sceneitem_init_hotkeys_run() in obs-sceneitem-init-hotkeys-entry.c.h
+ * calls it and gives it the two static callbacks of
+ * obs-scene-item-hotkey-bridge.c.h it names. The hybrid runs the Rust port
+ * (obs-scene::item_init_hotkeys, #7219) over
+ * obs-sceneitem-init-hotkeys-fields.c.h. */
 static void init_hotkeys(obs_scene_t *scene, obs_sceneitem_t *item, const char *name)
 {
 	struct obs_data_array *hotkey_array;

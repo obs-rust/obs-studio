@@ -18,6 +18,8 @@
 //! data, the templates, the `obs_data` calls, the registration and the
 //! item's field behind [`InitHotkeys`]. No intentional differences.
 
+use crate::item_hotkeys::description;
+
 /// The fields and calls of the registration.
 pub trait InitHotkeys {
     /// The scene source's `context.hotkey_data` (NULL passes on unchanged).
@@ -51,7 +53,44 @@ pub trait InitHotkeys {
     fn set_pair(&mut self, pair: usize);
 }
 
+/// What the C library's `%s` prints for a NULL name in the legacy keys.
+const NULL_NAME: &[u8] = b"(null)";
+
+/// `libobs.<side>_scene_item.<rest>`.
+fn key(side: &[u8], rest: &[u8]) -> Vec<u8> {
+    let mut key = b"libobs.".to_vec();
+    key.extend_from_slice(side);
+    key.extend_from_slice(b"_scene_item.");
+    key.extend_from_slice(rest);
+    key
+}
+
 /// `init_hotkeys(scene, item, name)`; `name` is `None` for a NULL name.
-pub fn init_hotkeys<T: InitHotkeys>(_t: &mut T, _name: Option<&[u8]>) {
-    todo!("#7219")
+pub fn init_hotkeys<T: InitHotkeys>(t: &mut T, name: Option<&[u8]>) {
+    let data = t.hotkey_data();
+
+    let id = t.item_id().to_string();
+    let show = key(b"show", id.as_bytes());
+    let hide = key(b"hide", id.as_bytes());
+
+    // `dstr_replace()` with a NULL replacement replaces with nothing.
+    let replacement = name.unwrap_or_default();
+    let show_desc = t
+        .template(true)
+        .and_then(|template| description(&template, replacement));
+    let hide_desc = t
+        .template(false)
+        .and_then(|template| description(&template, replacement));
+
+    // Check if legacy keys exist, migrate if necessary.
+    let printed = name.unwrap_or(NULL_NAME);
+    for (side, target) in [(&b"show"[..], &show), (&b"hide"[..], &hide)] {
+        if let Some(array) = t.get_array(data, &key(side, printed)) {
+            t.set_array(data, target, &array);
+            t.release_array(array);
+        }
+    }
+
+    let pair = t.register(&show, show_desc.as_deref(), &hide, hide_desc.as_deref());
+    t.set_pair(pair);
 }
