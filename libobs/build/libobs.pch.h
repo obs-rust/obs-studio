@@ -166,6 +166,9 @@
 /* obs-video-tick-callbacks.c */
 #include "obs-video-tick-callbacks.h"
 
+/* obs-video-tick-sources.c */
+#include "obs-video-tick-sources.h"
+
 /* obs-video-unmap-last-surface.c */
 #include "obs-video-unmap-last-surface.h"
 

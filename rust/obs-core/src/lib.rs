@@ -255,6 +255,7 @@ pub mod source_save;
 pub mod source_type_enum;
 pub mod task_queue;
 pub mod tick_callbacks;
+pub mod tick_sources;
 pub mod type_catalog_enum;
 pub mod ui_task_handler;
 pub mod version;
