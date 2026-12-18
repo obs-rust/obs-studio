@@ -89,6 +89,12 @@ pub trait GpuEncode {
     fn lower_textures(&mut self, mix: Self::Mix);
     /// `os_event_wait(video->gpu_encode_inactive)`.
     fn wait_inactive(&mut self, mix: Self::Mix);
+    /// `video->gpu_encoder_stop_waiters++` (#7093).
+    fn add_waiter(&mut self, mix: Self::Mix);
+    /// `--video->gpu_encoder_stop_waiters == 0` (#7093).
+    fn remove_waiter(&mut self, mix: Self::Mix) -> bool;
+    /// `video->gpu_encoder_stop_waiters != 0` (#7093).
+    fn has_waiters(&mut self, mix: Self::Mix) -> bool;
 }
 
 /// `start_gpu_encode()`: whether the encoder was added.

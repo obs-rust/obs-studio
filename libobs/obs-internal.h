@@ -590,6 +590,10 @@ struct obs_core_video_mix {
 	pthread_mutex_t gpu_encoder_lifecycle_mutex;
 	pthread_cond_t gpu_encoder_teardown_cond;
 	bool gpu_encoder_tearing_down;
+	/* Stops that are not the last and still wait for the pool to go
+	 * inactive; the last stop frees the pool only once none is left
+	 * (#7093). Under gpu_encoder_lifecycle_mutex. */
+	long gpu_encoder_stop_waiters;
 	struct deque gpu_encoder_queue;
 	struct deque gpu_encoder_avail_queue;
 	DARRAY(obs_encoder_t *) gpu_encoders;
