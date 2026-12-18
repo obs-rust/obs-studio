@@ -541,8 +541,8 @@ static int run_program(fstream &logFile, int argc, char *argv[])
 			const auto display = info["display"].toString();
 			const auto details =
 				QTStr("AlreadyRunning.InstanceDetails")
-					.arg(pid > 0 ? QString::number(pid) : QTStr("AlreadyRunning.Unknown"))
-					.arg(display.isEmpty() ? QTStr("AlreadyRunning.Unknown") : display);
+					.arg(pid > 0 ? QString::number(pid) : QTStr("AlreadyRunning.Unknown"),
+					     display.isEmpty() ? QTStr("AlreadyRunning.Unknown") : display);
 			QMessageBox mb(QMessageBox::Question, QTStr("AlreadyRunning.Title"),
 				       details + "\n\n" + QTStr("AlreadyRunning.Text"));
 			mb.addButton(QTStr("AlreadyRunning.LaunchAnyway"), QMessageBox::YesRole);
