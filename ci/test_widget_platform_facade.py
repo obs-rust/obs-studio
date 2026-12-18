@@ -163,6 +163,9 @@ int main(){{
         with tempfile.TemporaryDirectory(prefix='obs-widget-qt-') as tmp:
             base=Path(tmp);runtime=base/'runtime';runtime.mkdir(mode=0o700)
             native=(UTILITY/'platform-x11.cpp.hpp').read_text()
+            identity = native[native.index('struct PlatformDisplayIdentityInfo'):native.index('#else', native.index('struct PlatformDisplayIdentityInfo'))]
+            tray = text('OBSBasic_SysTray')
+            tray_annotation = tray[tray.index('\tconst auto foreignDisplay ='):tray.index('\tshowHide =')]
             mapping=function(native,OPS[3]);reset=function(native,OPS[4]);projector=function(native,OPS[2])
             owner=function((ROOT/'libobs/obs.hpp').read_text(),'template<typename T, void destroy(T)> class OBSPtr')+';\n'
             gs=function((ROOT/'libobs/graphics/graphics.h').read_text(),'struct gs_window {')+';\n'
@@ -181,6 +184,39 @@ int main(){{
 #include <cstring>
 #include <functional>
 #include <iostream>
+#include <QSystemTrayIcon>
+#include <QMenu>
+#include <QSettings>
+#include <cstdarg>
+#include <cstdio>
+#include <xcb/xcb.h>
+#include "frontend/tests/foreign_display.hpp"
+static QString displayLog;
+enum { LOG_INFO, LOG_WARNING };
+static void blog(int, const char *format, ...) {
+ char buffer[2048]; va_list args; va_start(args, format);
+ vsnprintf(buffer, sizeof buffer, format, args); va_end(args);
+ displayLog += QString::fromUtf8(buffer) + '\n';
+}
+static QString QTStr(const char *key) {
+ QSettings locale(FRONTEND_LOCALE, QSettings::IniFormat);
+ return locale.value(key).toString();
+}
+'''+identity+r'''
+class SmokeTray:public QWidget {
+public:
+ void check(bool foreign) {
+  QSystemTrayIcon icon; auto *trayIcon = &icon; QMenu *trayMenu;
+'''+tray_annotation+r'''
+  if(foreign) {
+   assert(trayIcon->toolTip().contains(qEnvironmentVariable("DISPLAY")));
+   assert(!trayMenu->actions().isEmpty());
+   assert(!trayMenu->actions().first()->isEnabled());
+   assert(trayMenu->actions().first()->text().contains(qEnvironmentVariable("DISPLAY")));
+  } else { assert(trayIcon->toolTip()=="OBS Studio"); assert(trayMenu->actions().isEmpty()); }
+  std::cout << "foreign-display=" << foreign << " tooltip=" << trayIcon->toolTip().toStdString() << std::endl;
+ }
+};
 static obs_nix_platform_type backend;
 static void *connection=nullptr;static int connectionReads=0;
 obs_nix_platform_type obs_get_nix_platform(){return backend;}
@@ -197,6 +233,14 @@ class SmokeWindow:public QWindow{public:std::function<void()> exposed;protected:
 int main(int argc,char **argv){
  QApplication app(argc,argv);assert(argc==2);const bool wayland=std::strcmp(argv[1],"wayland")==0;
  assert(QGuiApplication::platformName()==(wayland?"wayland":"xcb"));
+ CheckForeignDisplay();
+ LogPlatformDisplayIdentity(); LogPlatformDisplayIdentity();
+ const bool foreign = !wayland && qEnvironmentVariable("XDG_SESSION_TYPE")=="wayland";
+ assert(displayLog.count("Display identity:")==1);
+ assert(displayLog.count("Foreign display '")==(foreign?1:0));
+ if(!wayland) { assert(displayLog.contains("Xwayland=no")); assert(!PlatformDisplayIdentity().vendor.isEmpty()); }
+ SmokeTray tray; tray.check(foreign);
+ std::cout << displayLog.toStdString();
  backend=wayland?OBS_NIX_PLATFORM_WAYLAND:OBS_NIX_PLATFORM_X11_EGL;
  if(!wayland){connection=XOpenDisplay(nullptr);assert(connection);}
  SmokeWindow window;window.resize(96,64);QEventLoop loop;QTimer watchdog;watchdog.setSingleShot(true);
@@ -213,14 +257,17 @@ int main(int argc,char **argv){
 }
 '''
             (base/'smoke.cpp').write_text(code)
-            (base/'CMakeLists.txt').write_text('cmake_minimum_required(VERSION 3.28)\nproject(widget_smoke LANGUAGES CXX)\nfind_package(Qt6 REQUIRED COMPONENTS Widgets)\nfind_package(X11 REQUIRED)\nfind_package(PkgConfig REQUIRED)\npkg_check_modules(WAYLAND REQUIRED IMPORTED_TARGET wayland-client)\nadd_executable(widget_smoke smoke.cpp)\ntarget_compile_features(widget_smoke PRIVATE cxx_std_17)\ntarget_compile_definitions(widget_smoke PRIVATE ENABLE_WAYLAND)\ntarget_include_directories(widget_smoke PRIVATE "'+str(ROOT/'libobs')+'")\ntarget_link_libraries(widget_smoke PRIVATE Qt6::Widgets X11::X11 PkgConfig::WAYLAND)\n')
+            (base/'CMakeLists.txt').write_text('cmake_minimum_required(VERSION 3.28)\nproject(widget_smoke LANGUAGES CXX)\nfind_package(Qt6 REQUIRED COMPONENTS Widgets)\nfind_package(X11 REQUIRED)\nfind_package(PkgConfig REQUIRED)\npkg_check_modules(WAYLAND REQUIRED IMPORTED_TARGET wayland-client)\npkg_check_modules(XCB REQUIRED IMPORTED_TARGET xcb)\nadd_executable(widget_smoke smoke.cpp)\ntarget_compile_features(widget_smoke PRIVATE cxx_std_17)\ntarget_compile_definitions(widget_smoke PRIVATE ENABLE_WAYLAND)\ntarget_include_directories(widget_smoke PRIVATE "'+str(ROOT/'libobs')+'")\ntarget_link_libraries(widget_smoke PRIVATE Qt6::Widgets X11::X11 PkgConfig::WAYLAND)\n')
+            with (base/'CMakeLists.txt').open('a') as cmake:
+                cmake.write(f'\ntarget_include_directories(widget_smoke PRIVATE {ROOT})\ntarget_compile_definitions(widget_smoke PRIVATE FRONTEND_LOCALE=\"{ROOT}/frontend/data/locale/en-US.ini\")\ntarget_link_libraries(widget_smoke PRIVATE PkgConfig::XCB)\n')
             build=base/'build'
             subprocess.run(['cmake','-S',tmp,'-B',str(build),'-DCMAKE_PREFIX_PATH='+prefix],check=True)
             subprocess.run(['cmake','--build',str(build)],check=True)
             executable=str(build/'widget_smoke')
             env={key:value for key,value in os.environ.items() if key not in ('DISPLAY','WAYLAND_DISPLAY','XDG_RUNTIME_DIR','QT_QPA_PLATFORM','NOTIFY_SOCKET','QT_WAYLAND_SHELL_INTEGRATION')}
             env.update(XDG_RUNTIME_DIR=str(runtime),XDG_CONFIG_HOME=str(base/'config'))
-            subprocess.run(['xvfb-run','-a',executable,'xcb'],env={**env,'QT_QPA_PLATFORM':'xcb'},check=True,timeout=30)
+            for session in ('wayland', 'x11'):
+                subprocess.run(['dbus-run-session', '--', 'xvfb-run','-a',executable,'xcb'],env={**env,'QT_QPA_PLATFORM':'xcb','XDG_SESSION_TYPE':session},check=True,timeout=30)
             # Weston readiness is an event, not a timing assumption. Only this
             # test's process group is terminated, including its shell clients.
             with socket.socket(socket.AF_UNIX,socket.SOCK_DGRAM) as ready:

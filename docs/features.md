@@ -42,6 +42,10 @@ not get a line.
 
 ## Features
 
+- **Foreign display warning.** On Linux, startup logs identify the display server,
+  and a headless or foreign display is named in the tray tooltip and menu so an
+  invisible instance can be found and quit. Issue [#7136](https://github.com/obs-rust/obs-studio/issues/7136).
+
 - **Hybrid Rust/C application build.** Completed Rust ports replace their C
   equivalents in the normal application; unported components remain available.
   Property parameter destructors observe the original parameter during replacement
