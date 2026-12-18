@@ -18,7 +18,11 @@
 #      libraries host GPU drivers link (librt, libpthread, libdl, ...) must
 #      come from the bundle too.
 #   2. first-start: a new user's OBS opens a window that renders, with one
-#      libsrt mapped, the AppImage's.
+#      libsrt mapped, the AppImage's. OBS-Studio-Rust's built-in MCP server
+#      (obs-rust/obs-studio#7189) binds its owner-only control socket, the
+#      packaged `--mcp-attach` bridge completes initialize, tools/list and a
+#      scenes_list call against it, and loopback HTTP (turned on in the saved
+#      obs-mcp settings) refuses requests without the Bearer token.
 #   2b. first-start-no-libva: the same first start on a host without libva
 #      (libva.so.2, libva-drm.so.2, libva-x11.so.2 deleted). libva is optional:
 #      OBS must start, render and map no libva; the hostlib/ shim reports it
@@ -203,7 +207,80 @@ obs_pid_of() {
     return 0
 }
 
-echo "::group::Container: $(. /etc/os-release && echo "$PRETTY_NAME"), $(ldd --version 2>&1 | head -1)"
+# The built-in MCP server (obs-rust/obs-studio#7189), used the way an MCP client
+# uses it. The caller seeds the module's settings.json with loopback HTTP on
+# 127.0.0.1:$MCP_HTTP_PORT and the token $MCP_TOKEN, then starts OBS with a
+# private XDG_RUNTIME_DIR. Pure bash (coproc, /dev/tcp): the stock containers
+# have no MCP client, curl or interpreter.
+MCP_HTTP_PORT=4456
+MCP_TOKEN=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+MCP_INIT='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test-appimage","version":"1"}}}'
+seed_mcp_settings() {
+    mkdir -p "$1/plugin_config/obs-mcp"
+    printf '{"ipc_enabled":true,"http_enabled":true,"http_port":%s,"http_token":"%s"}\n' \
+        "$MCP_HTTP_PORT" "$MCP_TOKEN" >"$1/plugin_config/obs-mcp/settings.json"
+}
+# The status code of one POST /mcp (initialize). $1: an extra header line or "".
+mcp_http_status() {
+    local fd status
+    exec {fd}<>"/dev/tcp/127.0.0.1/$MCP_HTTP_PORT" || { echo none; return 0; }
+    printf 'POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:%s\r\nContent-Type: application/json\r\nAccept: application/json, text/event-stream\r\n%bContent-Length: %s\r\nConnection: close\r\n\r\n%s' \
+        "$MCP_HTTP_PORT" "$1" "${#MCP_INIT}" "$MCP_INIT" >&"$fd"
+    status=""
+    read -r -t 10 -u "$fd" status || true
+    exec {fd}>&-
+    awk '{print $2}' <<<"${status:-none}"
+}
+check_mcp() {
+    local sock="$XDG_RUNTIME_DIR/obs-studio-rust/control.sock" reply in out
+    for _ in $(seq 1 20); do
+        [ -S "$sock" ] && break
+        sleep 0.5
+    done
+    if [ ! -S "$sock" ]; then
+        fail "obs-mcp did not bind its control socket $sock"
+        return 0
+    fi
+    [ "$(stat -c %a "$sock")" = 600 ] || fail "the MCP control socket is mode $(stat -c %a "$sock"), not 0600"
+    [ "$(stat -c %a "${sock%/*}")" = 700 ] || fail "the MCP socket directory is mode $(stat -c %a "${sock%/*}"), not 0700"
+
+    # Local IPC through the packaged attach bridge, as the dialog's opencode.json runs it.
+    coproc MCP_ATTACH { exec timeout 60 "$APPDIR/AppRun" --mcp-attach 2>"$OUT/mcp-attach.err"; }
+    OWN_PIDS+=("$MCP_ATTACH_PID")
+    in="${MCP_ATTACH[1]}"
+    out="${MCP_ATTACH[0]}"
+    mcp_call() { # $1: request, $2: expected substring, $3: what it is
+        echo "$1" >&"$in"
+        reply=""
+        read -r -t 15 -u "$out" reply || true
+        echo "MCP $3: ${reply:0:200}"
+        [[ "$reply" == *"$2"* ]] || fail "MCP $3 over --mcp-attach did not answer with $2 (got: ${reply:-nothing}; $(cat "$OUT/mcp-attach.err"))"
+    }
+    mcp_call "$MCP_INIT" '"serverInfo"' initialize
+    echo '{"jsonrpc":"2.0","method":"notifications/initialized"}' >&"$in"
+    mcp_call '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' '"scenes_list"' tools/list
+    # Strict clients (OpenCode's Ajv) warn on every non-standard "format" (#7108).
+    ! grep -Eq '"format":"(u?int[0-9]*|double|float)"' <<<"$reply" ||
+        fail "MCP tools/list still advertises non-standard JSON Schema formats"
+    mcp_call '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"scenes_list","arguments":{}}}' '"id":3' scenes_list
+    [[ "$reply" != *'"isError":true'* && "$reply" != *'"error":'* ]] || fail "MCP scenes_list failed: $reply"
+    exec {in}>&-
+    local rc=0
+    wait "$MCP_ATTACH_PID" || rc=$?
+    [ "$rc" -eq 0 ] || fail "obs-studio-rust --mcp-attach exited with status $rc when its client closed stdin"
+
+    # Loopback Streamable HTTP: the Bearer token is required.
+    local none bad good
+    none="$(mcp_http_status '')"
+    bad="$(mcp_http_status 'Authorization: Bearer wrong-token\r\n')"
+    good="$(mcp_http_status "Authorization: Bearer $MCP_TOKEN\r\n")"
+    echo "MCP HTTP 127.0.0.1:$MCP_HTTP_PORT/mcp: no token $none, wrong token $bad, token $good"
+    [ "$none" = 401 ] || fail "MCP HTTP without a token answered $none, not 401"
+    [ "$bad" = 401 ] || fail "MCP HTTP with a wrong token answered $bad, not 401"
+    [ "$good" = 200 ] || fail "MCP HTTP with the configured token answered $good, not 200"
+}
+
+echo "::group::Container:$(. /etc/os-release && echo "$PRETTY_NAME"), $(ldd --version 2>&1 | head -1)"
 echo "::endgroup::"
 
 echo "::group::Install test infrastructure"
@@ -668,6 +745,15 @@ if [ "$SCENARIO" = first-start ] || [ "$SCENARIO" = first-start-no-libva ]; then
     echo "::group::2. First start with a new profile"
     export HOME="$PWD/home-new"
     mkdir -p "$HOME/.config/$CONFIG_NAME" # OBS only creates one directory level at a time
+    MCP_CHECK=""
+    if [ "$SCENARIO" = first-start ] && [ "$CONFIG_NAME" = obs-studio-rust ]; then
+        # A session runtime directory for the MCP control socket, and loopback
+        # HTTP turned on in the obs-mcp settings, as its settings dialog saves it.
+        MCP_CHECK=1
+        export XDG_RUNTIME_DIR="$PWD/run-first"
+        mkdir -m 700 "$XDG_RUNTIME_DIR"
+        seed_mcp_settings "$HOME/.config/$CONFIG_NAME"
+    fi
     # This host also looks like NixOS: its driver closure under /run/opengl-driver,
     # with the NVIDIA EGL Wayland platform that went missing before
     # obs-rust/obs-studio#722 (OBS then rendered on llvmpipe). Its directories
@@ -809,6 +895,10 @@ if [ "$SCENARIO" = first-start ] || [ "$SCENARIO" = first-start-no-libva ]; then
         # The GPU driver stack comes from the host, never from the AppImage.
         if grep -o '/[^ ]*' "/proc/$OBS_PID/maps" | grep -E "/($DRIVER_STACK_RE)" | grep "$APPDIR" | grep .; then
             fail "GPU driver stack libraries above were loaded from inside the AppImage"
+        fi
+        if [ -n "$MCP_CHECK" ]; then
+            echo "-- The built-in MCP server: control socket, --mcp-attach, loopback HTTP"
+            check_mcp
         fi
     else
         fail "OBS exited during its first start"
