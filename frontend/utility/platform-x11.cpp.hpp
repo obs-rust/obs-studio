@@ -396,40 +396,59 @@ struct PlatformDisplayIdentityInfo {
 	QString vendor;
 };
 
+/* Query Qt's own XCB connection for its vendor string and XWAYLAND. */
+static void ProbeXServer(PlatformDisplayIdentityInfo &info)
+{
+	using namespace DisplayIdentity;
+	auto *native = qGuiApp->nativeInterface<QNativeInterface::QX11Application>();
+	auto *connection = native ? native->connection() : nullptr;
+	if (!connection || xcb_connection_has_error(connection)) {
+		return;
+	}
+	const auto *setup = xcb_get_setup(connection);
+	info.vendor = QString::fromLatin1(xcb_setup_vendor(setup), xcb_setup_vendor_length(setup));
+	auto cookie = xcb_query_extension(connection, 8, "XWAYLAND");
+	auto *reply = xcb_query_extension_reply(connection, cookie, nullptr);
+	if (reply) {
+		info.input.xServer = reply->present ? XServer::Xwayland : XServer::Other;
+		free(reply);
+	}
+}
+
+static DisplayIdentity::Platform DisplayPlatformFromName(const QString &name)
+{
+	using DisplayIdentity::Platform;
+	if (name == "xcb") {
+		return Platform::Xcb;
+	}
+	if (name.contains("wayland")) {
+		return Platform::Wayland;
+	}
+	if (name == "offscreen") {
+		return Platform::Offscreen;
+	}
+	return name == "minimal" ? Platform::Minimal : Platform::Other;
+}
+
+static PlatformDisplayIdentityInfo ReadPlatformDisplayIdentity()
+{
+	using namespace DisplayIdentity;
+	PlatformDisplayIdentityInfo info;
+	info.platform = QApplication::platformName();
+	info.display = qEnvironmentVariable("DISPLAY");
+	info.waylandDisplay = qEnvironmentVariable("WAYLAND_DISPLAY");
+	info.session = qEnvironmentVariable("XDG_SESSION_TYPE");
+	info.input.session = info.session == "wayland" ? Session::Wayland : Session::Other;
+	info.input.platform = DisplayPlatformFromName(info.platform);
+	if (info.input.platform == Platform::Xcb) {
+		ProbeXServer(info);
+	}
+	return info;
+}
+
 static const PlatformDisplayIdentityInfo &PlatformDisplayIdentity()
 {
-	static const auto identity = [] {
-		using namespace DisplayIdentity;
-		PlatformDisplayIdentityInfo info;
-		info.platform = QApplication::platformName();
-		info.display = qEnvironmentVariable("DISPLAY");
-		info.waylandDisplay = qEnvironmentVariable("WAYLAND_DISPLAY");
-		info.session = qEnvironmentVariable("XDG_SESSION_TYPE");
-		info.input.session = info.session == "wayland" ? Session::Wayland : Session::Other;
-		if (info.platform == "xcb") {
-			info.input.platform = Platform::Xcb;
-			auto *native = qGuiApp->nativeInterface<QNativeInterface::QX11Application>();
-			auto *connection = native ? native->connection() : nullptr;
-			if (connection && !xcb_connection_has_error(connection)) {
-				const auto *setup = xcb_get_setup(connection);
-				info.vendor =
-					QString::fromLatin1(xcb_setup_vendor(setup), xcb_setup_vendor_length(setup));
-				auto cookie = xcb_query_extension(connection, 8, "XWAYLAND");
-				auto *reply = xcb_query_extension_reply(connection, cookie, nullptr);
-				if (reply) {
-					info.input.xServer = reply->present ? XServer::Xwayland : XServer::Other;
-					free(reply);
-				}
-			}
-		} else if (info.platform.contains("wayland")) {
-			info.input.platform = Platform::Wayland;
-		} else if (info.platform == "offscreen") {
-			info.input.platform = Platform::Offscreen;
-		} else if (info.platform == "minimal") {
-			info.input.platform = Platform::Minimal;
-		}
-		return info;
-	}();
+	static const auto identity = ReadPlatformDisplayIdentity();
 	return identity;
 }
 
