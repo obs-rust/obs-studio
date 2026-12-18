@@ -268,6 +268,7 @@ pub mod video_gpu_conversion;
 pub mod video_graphics_tasks;
 pub mod video_info_query;
 pub mod video_init;
+pub mod video_init_graphics;
 pub mod video_level_queries;
 pub mod video_mix_info;
 pub mod video_mix_init;

@@ -121,6 +121,7 @@
 #include "libobs/obs-video-gpu-conversion-fields.c.h"
 #include "libobs/obs-video-info-query-fields.c.h"
 #include "libobs/obs-video-init-fields.c.h"
+#include "libobs/obs-video-init-graphics-fields.c.h"
 #include "libobs/obs-video-level-queries-fields.c.h"
 #include "libobs/obs-video-mix-info-fields.c.h"
 #include "libobs/obs-video-mix-init-fields.c.h"
