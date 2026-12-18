@@ -1,4 +1,4 @@
-#include "libobs/build/libobs.pch.h"
+#include "libobs/build/libobs-ported-video-tick-callbacks.pch.h"
 
 static bool tick_callback_still_registered(const struct obs_core_data *data, const struct tick_callback *callback)
 {

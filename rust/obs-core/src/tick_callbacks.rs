@@ -20,12 +20,10 @@
     clippy::unwrap_used,
     clippy::expect_used,
     clippy::panic,
+    clippy::todo,
     clippy::unimplemented,
     clippy::unreachable
 )]
-// RED: dispatch below is `todo!()` until the GREEN commit fills it in; GREEN
-// removes this allow and adds `clippy::todo` to the deny list.
-#![allow(clippy::todo)]
 
 /// Storage operations, performed only while the existing draw lock is held.
 pub trait Registry {
@@ -68,6 +66,20 @@ pub fn remove<R: Registry>(registry: &mut R, entry: R::Entry) {
 /// registry by `(function, parameter)` equality; a missing entry is skipped.
 /// The caller holds the recursive draw lock; this function never locks, so a
 /// callback may reenter registration on the same thread.
-pub fn dispatch<R: Registry>(_registry: &R, _call: impl FnMut(R::Entry)) {
-    todo!()
+pub fn dispatch<R: Registry>(registry: &R, mut call: impl FnMut(R::Entry)) {
+    let num = registry.len();
+    let mut snapshot = Vec::with_capacity(num);
+    for index in 0..num {
+        snapshot.push(registry.get(index));
+    }
+
+    for index in (0..snapshot.len()).rev() {
+        let Some(entry) = snapshot.get(index).copied() else {
+            continue;
+        };
+        let still_registered = (0..registry.len()).any(|live| registry.get(live) == entry);
+        if still_registered {
+            call(entry);
+        }
+    }
 }

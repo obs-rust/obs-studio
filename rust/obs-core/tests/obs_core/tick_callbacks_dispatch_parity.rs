@@ -1,8 +1,9 @@
 //! Snapshot dispatch parity against the original C body over one real
 //! `struct obs_core_data` fixture. Scripted C callbacks record their calls
 //! and mutate rows during the pass; Rust runs `tick_callbacks::dispatch` over
-//! the same fixture through a Registry-backed oracle handle.
-use obs_core::ffi::tick_callbacks::{Entry, Tick};
+//! the same fixture through a Registry-backed oracle handle, and the C ABI
+//! shim runs the same fixture for the final comparison.
+use obs_core::ffi::tick_callbacks::{Entry, Tick, obs_video_tick_callbacks_call};
 use obs_core::tick_callbacks::{self, Registry};
 use proptest::prelude::*;
 use std::cell::Cell;
@@ -441,4 +442,55 @@ proptest! {
         );
         prop_assert_eq!(passes.len(), 2);
     }
+}
+
+fn run_pass_ffi(fixture: &Fixture, seconds: f32) -> PassResult {
+    // SAFETY: fixture is live; select it as the active script target and call
+    // the shim while this test owns the fixture's single-threaded state.
+    unsafe {
+        oracle_vtd_trace_reset();
+        oracle_vtd_select(fixture.0);
+        obs_video_tick_callbacks_call(fixture.0, seconds);
+    }
+    PassResult {
+        trace: trace(),
+        rows: fixture.rows(),
+    }
+}
+
+fn run_both_ffi(rows: &[(u32, usize)], setup: impl FnOnce(), seconds: &[f32]) -> Vec<PassResult> {
+    script_reset();
+    setup();
+    let c_fixture = Fixture::new();
+    let rust_fixture = Fixture::new();
+    c_fixture.install(rows);
+    rust_fixture.install(rows);
+    let mut results = Vec::with_capacity(seconds.len());
+    for &seconds in seconds {
+        let c = run_pass_c(&c_fixture, seconds);
+        let rust = run_pass_ffi(&rust_fixture, seconds);
+        assert_eq!(rust, c, "FFI shim differed from original C at {seconds}");
+        results.push(c);
+    }
+    results
+}
+
+#[test]
+fn ffi_shim_matches_original_c() {
+    let rows: Vec<(u32, usize)> = (1usize..=40)
+        .map(|param| (1u32 + (param as u32 % 4), param))
+        .collect();
+    let passes = run_both_ffi(
+        &rows,
+        || configure(1, 0, &[Op::Remove(3, 10)]),
+        &[0.125, 0.25],
+    );
+    assert_eq!(passes[0].trace.len(), 39);
+    assert_eq!(passes[0].trace[0], Event::new(2, 1, 0.125));
+    assert_eq!(passes[0].trace[38], Event::new(1, 40, 0.125));
+    assert!(!passes[0].trace.iter().any(|event| event.param == 10));
+    assert_eq!(passes[0].rows.len(), 39);
+    assert_eq!(passes[1].trace.len(), 39);
+    assert!(!passes[1].trace.iter().any(|event| event.param == 10));
+    assert_eq!(passes[1].rows.len(), 39);
 }
