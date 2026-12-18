@@ -44,6 +44,7 @@ mod item_order_parity;
 mod item_parent_getter;
 mod item_parent_getter_parity;
 mod item_parent_group;
+mod item_parent_group_parity;
 mod item_private_settings;
 mod item_private_settings_parity;
 mod item_release;

@@ -36,6 +36,18 @@ pub trait ParentGroup {
 }
 
 /// `get_sceneitem_parent_group(scene, group_subitem)`.
-pub fn parent_group<T: ParentGroup>(_t: &mut T, _group_subitem: T::Item) -> Option<T::Item> {
-    todo!("#7222")
+pub fn parent_group<T: ParentGroup>(t: &mut T, group_subitem: T::Item) -> Option<T::Item> {
+    if t.is_group(group_subitem) {
+        return None;
+    }
+
+    let mut item = t.first_item();
+    while let Some(cur) = item {
+        if t.is_group(cur) && t.sub_scene(cur) == t.parent(group_subitem) {
+            return Some(cur);
+        }
+        item = t.next(cur);
+    }
+
+    None
 }

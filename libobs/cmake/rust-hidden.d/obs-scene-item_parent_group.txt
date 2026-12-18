@@ -1,0 +1,5 @@
+# obs_sceneitem_parent_group_run(): get_sceneitem_parent_group() of
+# obs-sceneitem-parent-group.c.h, the group-of-item walk that
+# obs_sceneitem_get_group() and obs_scene_reorder_items2() run inside libobs
+# (#7222). Not in any public header, so the shim stays hidden.
+obs_sceneitem_parent_group_run

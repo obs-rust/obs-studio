@@ -104,8 +104,8 @@ fn linked_first_matching_parent_group() {
         "non-groups need no source, even with matching parent"
     );
     m.items[0].parent = m.items[CHILD].parent;
-    for i in 1..=3 {
-        m.items[i].is_group = true;
+    for item in &mut m.items[1..=3] {
+        item.is_group = true;
     }
     m.items[1].sub = Some(Some(2));
     m.items[2].sub = m.items[CHILD].parent.into();
