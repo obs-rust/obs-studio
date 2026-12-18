@@ -702,6 +702,7 @@ static bool platform_plugin_found(const char *name)
 #endif
 
 #include "frontend/tests/window-placement.hpp"
+#include "frontend/tests/window-activation.hpp"
 
 int main(int argc, char **argv)
 {
@@ -755,6 +756,7 @@ int main(int argc, char **argv)
 	};
 	int failed = 0;
 	failed += window_placement_tests::run();
+	failed += window_activation_tests::run();
 	failed += cmocka_run_group_tests_name("close", close_tests, NULL, NULL);
 	failed += cmocka_run_group_tests_name("quit", quit_tests, NULL, NULL);
 	failed += cmocka_run_group_tests_name("dock_window", dock_window_tests, NULL, NULL);
