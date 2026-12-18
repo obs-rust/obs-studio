@@ -21,8 +21,3 @@
 #include <windows.h>
 #include <wscapi.h>
 #include <iwscapi.h>
-
-/* util/windows/device-enum.c */
-#include "util/windows/device-enum.h"
-
-#include <dxgi.h>

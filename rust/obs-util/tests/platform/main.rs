@@ -10,6 +10,10 @@ mod cpu_usage;
 mod dbus_inhibit;
 #[cfg(all(feature = "gio", any(target_os = "linux", target_os = "freebsd")))]
 mod dbus_inhibit_parity;
+mod device_enum;
+mod device_enum_fake;
+#[cfg(windows)]
+mod device_enum_parity;
 mod export_list;
 mod gio_probe;
 mod nix_inhibit;
