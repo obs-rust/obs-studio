@@ -12,10 +12,12 @@
 //! - Otherwise a first attempt sets `reconnecting` and resets the stop
 //!   event; the delay grows from the second retry on ([`grows`],
 //!   [`next_delay`]); the retry count goes up; the stop code is
-//!   [`OBS_OUTPUT_DISCONNECTED`]; `reconnect_thread_active` is set before
-//!   the thread is created (#6503). A thread that fails to start logs a
-//!   warning and clears the flag and `reconnecting`; a started one logs the
-//!   "Reconnecting in" line and sends "reconnect".
+//!   [`OBS_OUTPUT_DISCONNECTED`]; the delay is read, then
+//!   `reconnect_thread_active` is set, both before the thread is created
+//!   (#6503). A thread that fails to start logs a warning and clears the
+//!   flag and `reconnecting`; a started one logs the "Reconnecting in" line
+//!   and sends "reconnect", both with the delay read before it started: its
+//!   next attempt can grow the output's delay at any time (#7014).
 //!
 //! Each step goes through [`ReconnectAttemptFields`] once, in the C's order.
 //! Nothing comes from outside OBS: the settings are the frontend's.
@@ -73,10 +75,10 @@ pub trait ReconnectAttemptFields {
     fn create_thread(&mut self) -> bool;
     /// The "Failed to create reconnect thread" warning.
     fn log_create_failed(&mut self);
-    /// The "Reconnecting in" line, with the delay the output holds.
-    fn log_reconnecting(&mut self);
-    /// `signal_reconnect(output)`.
-    fn signal_reconnect(&mut self);
+    /// The "Reconnecting in" line, with the delay `msec`.
+    fn log_reconnecting(&mut self, msec: u32);
+    /// `signal_reconnect(output, msec)`.
+    fn signal_reconnect(&mut self, msec: u32);
 }
 
 /// `output_reconnect(output, was_reconnecting)`.
@@ -120,11 +122,14 @@ pub fn output_reconnect<F: ReconnectAttemptFields + ?Sized>(
     output.set_retries(retries.wrapping_add(1));
 
     output.set_stop_code(OBS_OUTPUT_DISCONNECTED);
+    // Read before the thread exists: its next attempt can grow the delay
+    // before the line and the signal go out (#7014).
+    let msec = output.retry_cur_msec();
     // Before the thread exists, so a stop from now on joins it (#6503).
     output.set_thread_active(true);
     if output.create_thread() {
-        output.log_reconnecting();
-        output.signal_reconnect();
+        output.log_reconnecting(msec);
+        output.signal_reconnect(msec);
     } else {
         output.log_create_failed();
         output.set_thread_active(false);

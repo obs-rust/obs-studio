@@ -2369,6 +2369,11 @@ area.
   the next lookup of an encoder or output type; it is never found. *All*,
   pending merge. Issue
   [#6661](https://github.com/obs-rust/obs-studio/issues/6661).
+- The status bar's "Reconnecting in N seconds" and the "reconnect" signal
+  show the delay of the attempt that is starting. When an attempt failed
+  before its start returned, the attempt before it could report the next,
+  longer delay instead. *All*, pending merge. Issue
+  [#7014](https://github.com/obs-rust/obs-studio/issues/7014).
 
 ### Sources and filters
 

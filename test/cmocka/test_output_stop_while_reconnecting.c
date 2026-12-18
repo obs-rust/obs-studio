@@ -60,6 +60,16 @@
  * output's start, and stops the output from another thread: the stop must
  * not return while the parked attempt runs.
  *
+ * The "reconnect" signal must carry the delay of the attempt that sends it
+ * (#7014). output_reconnect() started the reconnect thread and only then
+ * logged "Reconnecting in" and signalled, both reading
+ * reconnect_retry_cur_msec. An attempt on that thread that fails fast runs
+ * output_reconnect() again and grows the delay in between, so the first
+ * signal carried the second attempt's delay (a data race under TSan). The
+ * case holds the first attempt's log line until the second attempt has
+ * logged its own: with a 3 s first delay, which grows to 4.35-4.65 s (the
+ * exponent is 1.5 +- 0.05), the signals must carry 3 and 4.
+ *
  * Each case runs in a child process with a watchdog, so a hang fails the case instead of
  * the test run. Core video needs a display, so the cases skip without one.
  */
@@ -107,6 +117,7 @@ enum result {
 	RESULT_STOP_AFTER_DESTROY = 20,
 	RESULT_RECONNECT_NOT_PARKED = 21,
 	RESULT_STOP_SKIPPED_RECONNECT_THREAD = 22,
+	RESULT_RECONNECT_DELAYS = 23,
 	RESULT_HUNG = 99,
 };
 
@@ -141,6 +152,8 @@ static const char *result_name(int r)
 		return "the second reconnect attempt did not reach the output's start within 10 s";
 	case RESULT_STOP_SKIPPED_RECONNECT_THREAD:
 		return "the stop returned while a reconnect attempt still ran on the output";
+	case RESULT_RECONNECT_DELAYS:
+		return "the \"reconnect\" signals did not carry 3 s and 4 s";
 	case RESULT_HUNG:
 		return "hung (watchdog): obs_output_stop()/obs_output_release() did not return";
 	default:
@@ -731,6 +744,101 @@ static int run_stop_during_reconnect_attempt_case(void)
 	return RESULT_OK;
 }
 
+/* #7014: the "reconnect" signals and the "Reconnecting in" lines */
+#define MAX_RECONNECT_SIGNALS 4
+static volatile long reconnect_signals;
+static long long reconnect_timeouts[MAX_RECONNECT_SIGNALS];
+static volatile long reconnect_lines;
+static os_event_t *second_reconnect_line;
+
+static void on_reconnect(void *param, calldata_t *data)
+{
+	UNUSED_PARAMETER(param);
+	long n = os_atomic_inc_long(&reconnect_signals) - 1;
+	if (n < MAX_RECONNECT_SIGNALS)
+		reconnect_timeouts[n] = calldata_int(data, "timeout_sec");
+}
+
+/* Holds the first "Reconnecting in" line (the first attempt, on the thread
+ * that signalled the disconnect) until the second attempt has logged its
+ * own, so that attempt has stored its delay before the first one signals. */
+static void hold_first_reconnect_line(int level, const char *format, va_list args, void *param)
+{
+	UNUSED_PARAMETER(level);
+	UNUSED_PARAMETER(param);
+	char line[512];
+	vsnprintf(line, sizeof(line), format, args);
+	fprintf(stderr, "%s\n", line);
+	if (!strstr(line, "Reconnecting in"))
+		return;
+	long n = os_atomic_inc_long(&reconnect_lines);
+	if (n == 1)
+		os_event_timedwait(second_reconnect_line, 10000);
+	else if (n == 2)
+		os_event_signal(second_reconnect_line);
+}
+
+static int run_reconnect_signal_delay_case(void)
+{
+	if (os_event_init(&second_reconnect_line, OS_EVENT_TYPE_MANUAL) != 0)
+		return RESULT_NO_STARTUP;
+	base_set_log_handler(hold_first_reconnect_line, NULL);
+	if (!init_core())
+		return RESULT_NO_STARTUP;
+	register_encoders();
+	register_output();
+	stop_kind = STOP_SIGNALS_ITSELF;
+	fail_fast_reconnect = true;
+	if (os_event_init(&start_parked, OS_EVENT_TYPE_MANUAL) != 0 ||
+	    os_event_init(&start_unpark, OS_EVENT_TYPE_MANUAL) != 0)
+		return RESULT_NO_STARTUP;
+	/* the third start (the third attempt) returns at once */
+	os_event_signal(start_unpark);
+
+	obs_encoder_t *venc = obs_video_encoder_create(VENC_ID, "video", NULL, NULL);
+	obs_encoder_t *aenc = obs_audio_encoder_create(AENC_ID, "audio", NULL, 0, NULL);
+	obs_output_t *output = obs_output_create(OUTPUT_ID, "output", NULL, NULL);
+	obs_encoder_set_video(venc, obs_get_video());
+	obs_encoder_set_audio(aenc, obs_get_audio());
+	obs_output_set_video_encoder(output, venc);
+	obs_output_set_audio_encoder(output, aenc, 0);
+	/* the first attempt after 3 s, the second about 4.5 s after it */
+	obs_output_set_reconnect_settings(output, 5, 3);
+	signal_handler_connect(obs_output_get_signal_handler(output), "stop", on_stop, NULL);
+	signal_handler_connect(obs_output_get_signal_handler(output), "reconnect", on_reconnect, NULL);
+
+	if (!obs_output_start(output))
+		return RESULT_NO_START;
+
+	os_sleep_ms(1000);
+	long packets = last_stream ? os_atomic_load_long(&last_stream->packets) : 0;
+	if (packets == 0)
+		return RESULT_NO_PACKETS;
+
+	os_atomic_set_bool(&last_stream->active, false);
+	/* the first attempt; its thread starts the output after 3 s, which
+	 * fails before the start returns and runs the second attempt */
+	obs_output_signal_stop(output, OBS_OUTPUT_DISCONNECTED);
+
+	long signals = os_atomic_load_long(&reconnect_signals);
+	fprintf(stderr, "%ld packets, %ld starts, %ld reconnect signals:", packets, os_atomic_load_long(&start_calls),
+		signals);
+	for (long i = 0; i < signals && i < MAX_RECONNECT_SIGNALS; i++)
+		fprintf(stderr, " %lld s", reconnect_timeouts[i]);
+	fprintf(stderr, "\n");
+
+	obs_output_stop(output);
+	obs_output_release(output);
+	obs_encoder_release(venc);
+	obs_encoder_release(aenc);
+	obs_shutdown();
+
+	/* the second attempt signals while the first one is held */
+	if (signals != 2 || reconnect_timeouts[0] != 4 || reconnect_timeouts[1] != 3)
+		return RESULT_RECONNECT_DELAYS;
+	return RESULT_OK;
+}
+
 static int wait_child(pid_t pid)
 {
 	int status = 0;
@@ -786,6 +894,17 @@ static int run_stop_during_reconnect_attempt_in_child(void)
 		return RESULT_HUNG;
 	if (pid == 0)
 		_exit(run_stop_during_reconnect_attempt_case());
+	return wait_child(pid);
+}
+
+static int run_reconnect_signal_delay_in_child(void)
+{
+	fflush(stderr);
+	pid_t pid = fork();
+	if (pid < 0)
+		return RESULT_HUNG;
+	if (pid == 0)
+		_exit(run_reconnect_signal_delay_case());
 	return wait_child(pid);
 }
 
@@ -884,6 +1003,18 @@ static void stop_waits_for_reconnect_attempt(void **state)
 	check_result(run_stop_during_reconnect_attempt_in_child(), "stopped while a reconnect attempt runs");
 }
 
+/* #7014: an attempt that fails fast grows the delay before the attempt
+ * before it signals */
+static void reconnect_signal_carries_its_own_delay(void **state)
+{
+	UNUSED_PARAMETER(state);
+	if (!have_display()) {
+		fprintf(stderr, "skipped: no display\n");
+		skip();
+	}
+	check_result(run_reconnect_signal_delay_in_child(), "the reconnect signals' delays");
+}
+
 int main(void)
 {
 	const struct CMUnitTest tests[] = {
@@ -895,6 +1026,7 @@ int main(void)
 		cmocka_unit_test(forced_stop_during_stop_runs_after_it),
 		cmocka_unit_test(destroy_during_stop_waits_for_it),
 		cmocka_unit_test(stop_waits_for_reconnect_attempt),
+		cmocka_unit_test(reconnect_signal_carries_its_own_delay),
 	};
 	return cmocka_run_group_tests(tests, NULL, NULL);
 }

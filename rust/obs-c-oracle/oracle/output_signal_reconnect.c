@@ -2,8 +2,10 @@
  * libobs/obs-output-signal-reconnect.c.h, renamed oracle_signal_reconnect(),
  * against the Rust export obs_output_signal_reconnect().
  *
- * Both run over the same real-layout struct obs_output with a scripted
- * reconnect_retry_cur_msec. The export reaches it through the production
+ * Both run over the same real-layout struct obs_output and get a scripted
+ * delay; the output's own reconnect_retry_cur_msec holds a different one,
+ * which neither may read: output_reconnect() passes the delay it read before
+ * the reconnect thread could grow it (#7014). The export reaches it through the production
  * adapter (libobs/obs-output-signal-reconnect-fields.c.h, compiled here under
  * its own names, the one definition of each adapter in the oracle library).
  * A recording stand-in takes the place of signal_handler_signal(): it logs
@@ -106,16 +108,18 @@ struct osr_shape {
 	bool heap_calldata; /* a growable calldata */
 	bool send_twice;    /* signalled twice */
 	bool signed_wrap;   /* the delay read as int32_t */
+	bool field;         /* the output's delay, not the one passed (#7014) */
 };
 
 static OSR_TLS const struct osr_shape *current_shape;
 
-static void osr_mutant(struct obs_output *output)
+static void osr_mutant(struct obs_output *output, uint32_t msec)
 {
 	const struct osr_shape *m = current_shape;
 	struct calldata params = {0};
 	uint8_t stack[128];
-	uint32_t msec = output->reconnect_retry_cur_msec;
+	if (m->field)
+		msec = output->reconnect_retry_cur_msec;
 	long long timeout = msec / 1000;
 
 	if (m->msec)
@@ -144,16 +148,16 @@ static void osr_mutant(struct obs_output *output)
 static const struct osr_shape shapes[] = {
 	{.msec = true},       {.round_up = true},    {.rounded = true},   {.wrong_name = true},
 	{.no_output = true},  {.null_output = true}, {.ptr_first = true}, {.heap_calldata = true},
-	{.send_twice = true}, {.signed_wrap = true},
+	{.send_twice = true}, {.signed_wrap = true}, {.field = true},
 };
 
 #define OSR_MUTANTS (sizeof(shapes) / sizeof(shapes[0]))
 
-typedef void (*osr_fn)(struct obs_output *output);
+typedef void (*osr_fn)(struct obs_output *output, uint32_t msec);
 
-static void osr_original(struct obs_output *output)
+static void osr_original(struct obs_output *output, uint32_t msec)
 {
-	oracle_signal_reconnect(output);
+	oracle_signal_reconnect(output, msec);
 }
 
 static void osr_run_one(osr_fn fn, uint32_t msec, struct osr_run *run)
@@ -165,10 +169,11 @@ static void osr_run_one(osr_fn fn, uint32_t msec, struct osr_run *run)
 	f->run = run;
 	f->output.context.name = "reconnecting output";
 	f->output.context.signals = (signal_handler_t *)&osr_handler_marker;
-	f->output.reconnect_retry_cur_msec = msec;
+	/* the delay a racing attempt grew it to, never the one to send */
+	f->output.reconnect_retry_cur_msec = ~msec;
 
 	current = f;
-	fn(&f->output);
+	fn(&f->output, msec);
 	current = NULL;
 
 	free(f);

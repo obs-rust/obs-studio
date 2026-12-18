@@ -1,6 +1,7 @@
 //! Tier 3 (#6797): the verbatim C `signal_reconnect()` against the Rust
 //! export `obs_output_signal_reconnect()`, over the same real-layout output
-//! with a scripted reconnect delay. The export runs the production adapter;
+//! with a scripted reconnect delay passed in; the output's own delay holds
+//! another, which neither may read (#7014). The export runs the production adapter;
 //! a recording stand-in for `signal_handler_signal()` logs each signal as a
 //! handler receives it: its name, whether it came on the output's own
 //! handler, `timeout_sec`, whether `output` is the output itself, whether the
@@ -12,7 +13,7 @@ use core::ffi::c_void;
 use obs_output::ffi::output_signal_reconnect::obs_output_signal_reconnect;
 use proptest::prelude::*;
 
-type SignalFn = unsafe extern "C" fn(*mut c_void);
+type SignalFn = unsafe extern "C" fn(*mut c_void, u32);
 
 const LOG_MAX: usize = 4;
 
@@ -123,7 +124,7 @@ fn rust_matches_the_original_over_the_delays() {
 fn every_planted_mutant_is_caught() {
     // SAFETY: no arguments.
     let count = unsafe { oracle_output_signal_reconnect_mutants() };
-    assert_eq!(count, 10);
+    assert_eq!(count, 11);
     for index in 0..count {
         assert!(
             DELAYS

@@ -30,8 +30,8 @@ unsafe extern "C" {
     fn obs_output_reconnect_attempt_set_thread_active(output: *mut Output, value: bool);
     fn obs_output_reconnect_attempt_create_thread(output: *mut Output) -> i32;
     fn obs_output_reconnect_attempt_log_create_failed();
-    fn obs_output_reconnect_attempt_log_reconnecting(output: *mut Output);
-    fn obs_output_reconnect_attempt_signal_reconnect(output: *mut Output);
+    fn obs_output_reconnect_attempt_log_reconnecting(output: *mut Output, msec: u32);
+    fn obs_output_reconnect_attempt_signal_reconnect(output: *mut Output, msec: u32);
 }
 
 /// The caller's output, live and non-NULL.
@@ -109,13 +109,13 @@ impl ReconnectAttemptFields for Live {
         // SAFETY: no arguments.
         unsafe { obs_output_reconnect_attempt_log_create_failed() }
     }
-    fn log_reconnecting(&mut self) {
+    fn log_reconnecting(&mut self, msec: u32) {
         // SAFETY: see the impl.
-        unsafe { obs_output_reconnect_attempt_log_reconnecting(self.0) }
+        unsafe { obs_output_reconnect_attempt_log_reconnecting(self.0, msec) }
     }
-    fn signal_reconnect(&mut self) {
+    fn signal_reconnect(&mut self, msec: u32) {
         // SAFETY: see the impl.
-        unsafe { obs_output_reconnect_attempt_signal_reconnect(self.0) }
+        unsafe { obs_output_reconnect_attempt_signal_reconnect(self.0, msec) }
     }
 }
 

@@ -14,8 +14,10 @@
  * the flag, the thread slot, the thread function and the output are the
  * fixture's own; the log line's level, format, name and delay) and the
  * output's reconnect state when it ran: reconnecting, delay_active,
- * reconnect_thread_active, the retries, the delay and the stop code. Each
- * run gives the log and that state afterwards. Planted mutants of the
+ * reconnect_thread_active, the retries, the delay and the stop code. A
+ * thread that starts grows the delay at once, as its next attempt can when
+ * it fails fast (#7014): the line and the signal must still carry the delay
+ * read before. Each run gives the log and that state afterwards. Planted mutants of the
  * original run through the same fixture.
  *
  * _NO_CRT_STDIO_INLINE: nothing here formats, so the MSVC UCRT's inline
@@ -37,6 +39,8 @@
 #endif
 
 #define ORA_LOG_MAX 16
+/* What a racing attempt adds to the delay once the thread exists. */
+#define ORA_RACING_GROW 1000u
 
 enum ora_op {
 	ORA_EVENT_TRY = 1,
@@ -171,6 +175,10 @@ static int ora_pthread_create(pthread_t *thread, const pthread_attr_t *attr, voi
 	struct obs_output *o = &current->output;
 	bool ok = thread == &o->reconnect_thread && attr == NULL && start == reconnect_thread && arg == o;
 	ora_next(ORA_CREATE_THREAD, ok, 0);
+	/* The started thread's next attempt, failed fast, grows the delay
+	 * (#7014). */
+	if (current->create_ret == 0)
+		o->reconnect_retry_cur_msec += ORA_RACING_GROW;
 	return current->create_ret;
 }
 
@@ -200,9 +208,9 @@ static inline bool delay_active(const struct obs_output *output)
 	return os_atomic_load_bool(&output->delay_active);
 }
 
-static inline void signal_reconnect(struct obs_output *output)
+static inline void signal_reconnect(struct obs_output *output, uint32_t msec)
 {
-	ora_next(ORA_SIGNAL, output == &current->output, 0);
+	ora_next(ORA_SIGNAL, output == &current->output, msec);
 }
 
 #undef os_event_try
@@ -248,6 +256,7 @@ struct ora_shape {
 	bool failed_keeps_flag;   /* a failed create leaves the thread flag set */
 	bool signal_first;        /* "reconnect" before the log line */
 	bool signal_on_failure;   /* "reconnect" sent after a failed create */
+	bool late_read;           /* the delay read after the create (#7014) */
 };
 
 static ORA_TLS const struct ora_shape *current_shape;
@@ -255,6 +264,7 @@ static ORA_TLS const struct ora_shape *current_shape;
 static void ora_mutant(struct obs_output *output, bool was_reconnecting)
 {
 	const struct ora_shape *m = current_shape;
+	uint32_t msec;
 	int ret;
 
 	if (was_reconnecting && !m->stop_ignored && os_event_try(output->reconnect_stop_event) != EAGAIN) {
@@ -295,11 +305,14 @@ static void ora_mutant(struct obs_output *output, bool was_reconnecting)
 		output->reconnect_retries++;
 
 	output->stop_code = OBS_OUTPUT_DISCONNECTED;
+	msec = output->reconnect_retry_cur_msec;
 	if (!m->flag_after_create)
 		output->reconnect_thread_active = true;
 	ret = pthread_create(&output->reconnect_thread, NULL, &reconnect_thread, output);
 	if (m->flag_after_create)
 		output->reconnect_thread_active = true;
+	if (m->late_read)
+		msec = output->reconnect_retry_cur_msec;
 	if (ret != 0) {
 		blog(LOG_WARNING, "Failed to create reconnect thread");
 		if (!m->failed_keeps_flag)
@@ -307,14 +320,14 @@ static void ora_mutant(struct obs_output *output, bool was_reconnecting)
 		if (!m->failed_keeps)
 			os_atomic_set_bool(&output->reconnecting, false);
 		if (m->signal_on_failure)
-			signal_reconnect(output);
+			signal_reconnect(output, msec);
 	} else {
 		if (m->signal_first)
-			signal_reconnect(output);
+			signal_reconnect(output, msec);
 		blog(LOG_INFO, "Output '%s': Reconnecting in %.02f seconds..", output->context.name,
-		     (double)(float)(output->reconnect_retry_cur_msec / 1000.0));
+		     (double)(float)(msec / 1000.0));
 		if (!m->signal_first)
-			signal_reconnect(output);
+			signal_reconnect(output, msec);
 	}
 }
 
@@ -334,7 +347,7 @@ static const struct ora_shape shapes[] = {
 	{.give_up_keeps_delay = true}, {.give_up_no_end = true},    {.give_up_no_code = true},
 	{.no_event_reset = true},      {.grows_first = true},       {.no_increment = true},
 	{.flag_after_create = true},   {.failed_keeps = true},      {.failed_keeps_flag = true},
-	{.signal_first = true},        {.signal_on_failure = true},
+	{.signal_first = true},        {.signal_on_failure = true}, {.late_read = true},
 };
 
 #define ORA_MUTANTS (sizeof(shapes) / sizeof(shapes[0]))

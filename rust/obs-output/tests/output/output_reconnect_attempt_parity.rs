@@ -6,8 +6,10 @@
 //! atomics, the capture end, the thread create, the log lines and the
 //! "reconnect" signal log each step with its arguments and the output's
 //! reconnect state when it ran (`reconnecting`, `delay_active`,
-//! `reconnect_thread_active`, the retries, the delay and the stop code). The
-//! logs and that state afterwards must match. Planted mutants of the
+//! `reconnect_thread_active`, the retries, the delay and the stop code). A
+//! started thread grows the delay at once, as its next attempt can (#7014);
+//! the line and the signal carry the delay read before. The logs and that
+//! state afterwards must match. Planted mutants of the
 //! original run through the same fixture and must be caught. No intentional
 //! differences.
 use core::ffi::c_void;
@@ -219,7 +221,7 @@ fn the_original_steps_are_what_tier_1_expects() {
             (EVENT_RESET, 0),
             (CREATE_THREAD, 0),
             (LOG_RECONNECTING, 2_000),
-            (SIGNAL, 0),
+            (SIGNAL, 2_000),
         ]
     );
     let create = c.log[2];
@@ -242,7 +244,7 @@ fn the_original_steps_are_what_tier_1_expects() {
             (EVENT_TRY, 0),
             (CREATE_THREAD, 0),
             (LOG_RECONNECTING, 3_000),
-            (SIGNAL, 0)
+            (SIGNAL, 3_000)
         ]
     );
     assert_eq!(c.retries, 2);
@@ -277,7 +279,7 @@ fn the_original_steps_are_what_tier_1_expects() {
 fn every_planted_mutant_is_caught() {
     // SAFETY: no arguments.
     let count = unsafe { oracle_output_reconnect_attempt_mutants() };
-    assert_eq!(count, 14);
+    assert_eq!(count, 15);
     let cases = grid();
     for index in 0..count {
         assert!(

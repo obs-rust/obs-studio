@@ -22,7 +22,7 @@ static inline void output_reconnect(struct obs_output *output, bool was_reconnec
 
 /* Defined later in libobs.core-output. */
 static inline bool delay_active(const struct obs_output *output);
-static inline void signal_reconnect(struct obs_output *output);
+static inline void signal_reconnect(struct obs_output *output, uint32_t msec);
 static void *reconnect_thread(void *param);
 
 /* A stop asked for while reconnecting: reconnect_stop_event is set. */
@@ -135,18 +135,19 @@ void obs_output_reconnect_attempt_log_create_failed(void)
 	blog(LOG_WARNING, "Failed to create reconnect thread");
 }
 
-/* The "Reconnecting in" line, with the delay as the output holds it. */
-void obs_output_reconnect_attempt_log_reconnecting(obs_output_t *output);
-void obs_output_reconnect_attempt_log_reconnecting(obs_output_t *output)
+/* The "Reconnecting in" line, with the delay read before the thread
+ * started (#7014). */
+void obs_output_reconnect_attempt_log_reconnecting(obs_output_t *output, uint32_t msec);
+void obs_output_reconnect_attempt_log_reconnecting(obs_output_t *output, uint32_t msec)
 {
 	blog(LOG_INFO, "Output '%s': Reconnecting in %.02f seconds..", output->context.name,
-	     (double)(float)(output->reconnect_retry_cur_msec / 1000.0));
+	     (double)(float)(msec / 1000.0));
 }
 
-void obs_output_reconnect_attempt_signal_reconnect(obs_output_t *output);
-void obs_output_reconnect_attempt_signal_reconnect(obs_output_t *output)
+void obs_output_reconnect_attempt_signal_reconnect(obs_output_t *output, uint32_t msec);
+void obs_output_reconnect_attempt_signal_reconnect(obs_output_t *output, uint32_t msec)
 {
-	signal_reconnect(output);
+	signal_reconnect(output, msec);
 }
 
 /* For the C reference's original in its isolated group
