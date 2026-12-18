@@ -233,8 +233,6 @@ class ValidateDebugInfoAndProfileTest(unittest.TestCase):
         for var in ("OBS_TIER2_LINKER", "OBS_TIER2_DEBUG_INFO", "OBS_RUST_PROFILE"):
             self.assertIn(var, run_text, f"run.py should pass through {var}")
         mcp_text = MCP_TESTS.read_text(encoding="utf-8")
-        self.assertIn("*/tier2/*", mcp_text)
-        self.assertIn("*/release/*", mcp_text)
         self.assertNotIn("*/debug/*", mcp_text)
         spec = importlib.util.spec_from_file_location("tier2_configure", TIER2_CONFIGURE)
         assert spec and spec.loader
@@ -242,6 +240,31 @@ class ValidateDebugInfoAndProfileTest(unittest.TestCase):
         spec.loader.exec_module(mod)
         tools = mod.configure_tools(["cmake"])
         self.assertIn("ld.lld", tools)
+
+
+class McpArchiveLookupTest(unittest.TestCase):
+    """mcp-tests.sh must pick Cargo's own staticlib (with its .d depfile),
+    never Corrosion's copy in <build>/libobs, even when the build directory
+    itself is named tier2 or release (CI builds in /__w/_temp/tier2/tree)."""
+
+    def lookup(self, build: Path) -> str:
+        line = next(text for text in MCP_TESTS.read_text(encoding="utf-8").splitlines()
+                    if text.startswith("archive=$(find"))
+        script = f'build="$1"\n{line}\nprintf %s "$archive"\n'
+        return subprocess.run(["bash", "-c", script, "lookup", str(build)],
+                              check=True, capture_output=True, text=True).stdout
+
+    def test_lookup_ignores_corrosion_copy_under_profile_named_build_dir(self):
+        for parent in ("tier2", "release"):
+            for profile in ("tier2", "release"):
+                with self.subTest(parent=parent, profile=profile), tempfile.TemporaryDirectory() as tmp:
+                    build = Path(tmp) / parent / "tree"
+                    copy = build / "libobs" / "liblibobs_rust.a"
+                    cargo = build / "cargo" / "build" / "x86_64-unknown-linux-gnu" / profile / "liblibobs_rust.a"
+                    for path in (copy, cargo):
+                        path.parent.mkdir(parents=True, exist_ok=True)
+                        path.write_bytes(b"!<arch>\n")
+                    self.assertEqual(self.lookup(build), str(cargo))
 
 
 class CargoTier2ProfileTest(unittest.TestCase):
