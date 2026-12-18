@@ -45,9 +45,9 @@ endif()
 
 # jansson_set_soname: Set SONAME on imported library targets
 macro(jansson_set_soname)
-  if(CMAKE_HOST_SYSTEM_NAME MATCHES "Darwin")
+  if(CMAKE_SYSTEM_NAME MATCHES "Darwin")
     execute_process(
-      COMMAND sh -c "otool -D '${jansson_LIBRARY}' | grep -v '${jansson_LIBRARY}'"
+      COMMAND sh -c "'${CMAKE_OTOOL}' -D '${jansson_LIBRARY}' | grep -v '${jansson_LIBRARY}'"
       OUTPUT_VARIABLE _output
       RESULT_VARIABLE _result
     )
@@ -55,7 +55,7 @@ macro(jansson_set_soname)
     if(_result EQUAL 0 AND _output MATCHES "^@rpath/")
       set_property(TARGET jansson::jansson PROPERTY IMPORTED_SONAME "${_output}")
     endif()
-  elseif(CMAKE_HOST_SYSTEM_NAME MATCHES "Linux|FreeBSD")
+  elseif(CMAKE_SYSTEM_NAME MATCHES "Linux|FreeBSD")
     execute_process(
       COMMAND sh -c "objdump -p '${jansson_LIBRARY}' | grep SONAME"
       OUTPUT_VARIABLE _output
@@ -101,9 +101,9 @@ find_library(
   DOC "jansson location"
 )
 
-if(CMAKE_HOST_SYSTEM_NAME MATCHES "Darwin|Windows")
+if(CMAKE_SYSTEM_NAME MATCHES "Darwin|Windows")
   set(jansson_ERROR_REASON "Ensure that obs-deps is provided as part of CMAKE_PREFIX_PATH.")
-elseif(CMAKE_HOST_SYSTEM_NAME MATCHES "Linux|FreeBSD")
+elseif(CMAKE_SYSTEM_NAME MATCHES "Linux|FreeBSD")
   set(jansson_ERROR_REASON "Ensure that jansson is installed on the system.")
 endif()
 

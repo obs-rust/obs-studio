@@ -42,9 +42,9 @@ endif()
 
 # qrcodegencpp_set_soname: Set SONAME on imported library target
 macro(qrcodegencpp_set_soname)
-  if(CMAKE_HOST_SYSTEM_NAME MATCHES "Darwin")
+  if(CMAKE_SYSTEM_NAME MATCHES "Darwin")
     execute_process(
-      COMMAND sh -c "otool -D '${qrcodegencpp_LIBRARY}' | grep -v '${qrcodegencpp_LIBRARY}'"
+      COMMAND sh -c "'${CMAKE_OTOOL}' -D '${qrcodegencpp_LIBRARY}' | grep -v '${qrcodegencpp_LIBRARY}'"
       OUTPUT_VARIABLE _output
       RESULT_VARIABLE _result
     )
@@ -52,7 +52,7 @@ macro(qrcodegencpp_set_soname)
     if(_result EQUAL 0 AND _output MATCHES "^@rpath/")
       set_property(TARGET qrcodegencpp::qrcodegencpp PROPERTY IMPORTED_SONAME "${_output}")
     endif()
-  elseif(CMAKE_HOST_SYSTEM_NAME MATCHES "Linux|FreeBSD")
+  elseif(CMAKE_SYSTEM_NAME MATCHES "Linux|FreeBSD")
     execute_process(
       COMMAND sh -c "${CMAKE_OBJDUMP} -p '${qrcodegencpp_LIBRARY}' | grep SONAME"
       OUTPUT_VARIABLE _output
@@ -109,7 +109,7 @@ else()
   set(qrcodegencpp_VERSION 0.0.0)
 endif()
 
-if(CMAKE_HOST_SYSTEM_NAME MATCHES "Windows")
+if(CMAKE_SYSTEM_NAME MATCHES "Windows")
   find_library(qrcodegencpp_IMPLIB NAMES qrcodegencpp qrcodegencpp DOC "qrcodegencpp import library location")
 
   qrcodegencpp_find_dll()
@@ -123,9 +123,9 @@ else()
   )
 endif()
 
-if(CMAKE_HOST_SYSTEM_NAME MATCHES "Darwin|Windows")
+if(CMAKE_SYSTEM_NAME MATCHES "Darwin|Windows")
   set(qrcodegencpp_ERROR_REASON "Ensure that a qrcodegencpp distribution is provided as part of CMAKE_PREFIX_PATH.")
-elseif(CMAKE_HOST_SYSTEM_NAME MATCHES "Linux|FreeBSD")
+elseif(CMAKE_SYSTEM_NAME MATCHES "Linux|FreeBSD")
   set(qrcodegencpp_ERROR_REASON "Ensure that qrcodegencpp is installed on the system.")
 endif()
 

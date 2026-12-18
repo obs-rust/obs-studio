@@ -36,10 +36,15 @@ def within(root: Path, value: str) -> Path:
     return path
 
 
-def macho_signature(path: Path, data: bytes, allowed_filetypes: tuple[int, ...] = (2,)) -> tuple[bytes, int]:
+# CPU types of the per-arch macOS apps (#7121): no universal binaries.
+CPU_TYPES = {"arm64": 0x100000C, "x86_64": 0x1000007}
+
+
+def macho_signature(path: Path, data: bytes, allowed_filetypes: tuple[int, ...] = (2,),
+                    arch: str = "arm64") -> tuple[bytes, int]:
     magic, cpu, _, kind, commands, size, _, _ = struct.unpack_from("<8I", data)
-    if (magic, cpu) != (0xFEEDFACF, 0x100000C) or kind not in allowed_filetypes:
-        raise ValueError(f"not an arm64 Mach-O executable: {path}")
+    if (magic, cpu) != (0xFEEDFACF, CPU_TYPES[arch]) or kind not in allowed_filetypes:
+        raise ValueError(f"not an {arch} Mach-O executable: {path}")
     offset = 32
     for _ in range(commands):
         command, length = struct.unpack_from("<2I", data, offset)
@@ -49,14 +54,20 @@ def macho_signature(path: Path, data: bytes, allowed_filetypes: tuple[int, ...] 
             start, count = struct.unpack_from("<2I", data, offset + 8)
             return data[start:start + count], start
         offset += length
-    raise ValueError(f"missing arm64 code signature: {path}")
+    raise ValueError(f"missing {arch} code signature: {path}")
 
 
-def verify_directory(path: Path, directory: bytes, data: bytes, signature_start: int) -> None:
+HASHES = {1: hashlib.sha1, 2: hashlib.sha256, 3: lambda data: hashlib.sha256(data)}
+
+
+def verify_directory(path: Path, directory: bytes, data: bytes, signature_start: int,
+                     require_adhoc: bool = True) -> None:
     magic, length, _, flags, hashes, _, _, pages, limit = struct.unpack_from(">9I", directory)
     hash_size, hash_type, _, page_shift = struct.unpack_from("4B", directory, 36)
-    if magic != 0xFADE0C02 or not flags & 2 or (hash_size, hash_type) != (32, 2):
+    if magic != 0xFADE0C02 or (require_adhoc and (not flags & 2 or (hash_size, hash_type) != (32, 2))):
         raise ValueError(f"missing ad-hoc SHA256 CodeDirectory: {path}")
+    if hash_type not in HASHES or hash_size > 32:
+        raise ValueError(f"unsupported CodeDirectory hash type {hash_type}: {path}")
     if page_shift > 20:
         raise ValueError(f"invalid signed page size: {path}")
     page_size = 1 << page_shift
@@ -65,29 +76,33 @@ def verify_directory(path: Path, directory: bytes, data: bytes, signature_start:
     if hashes + pages * hash_size > length or length > len(directory):
         raise ValueError(f"truncated signed page table: {path}")
     for page in range(pages):
-        digest = hashlib.sha256(data[page * page_size:min((page + 1) * page_size, limit)]).digest()
+        digest = HASHES[hash_type](data[page * page_size:min((page + 1) * page_size, limit)]).digest()[:hash_size]
         if directory[hashes + page * hash_size:hashes + (page + 1) * hash_size] != digest:
             raise ValueError(f"invalid code signature page {page}: {path}")
 
 
-def verify_macho(path: Path, allowed_filetypes: tuple[int, ...] = (2,)) -> None:
-    """Verify arm64 Mach-O and every ad-hoc SHA256 CodeDirectory page.
+def verify_macho(path: Path, allowed_filetypes: tuple[int, ...] = (2,), arch: str = "arm64",
+                 require_adhoc: bool = True) -> None:
+    """Verify an arm64 (or, with arch, x86_64) Mach-O and every ad-hoc SHA256 CodeDirectory page.
+
+    require_adhoc=False also accepts the page hashes of a Developer ID
+    CodeDirectory (SHA1 or SHA256), for the Xcode-built reference app (#7121).
 
     ld64.lld signs arm64 by default. Inspect the load command and actual page
     hashes, rather than treating an arbitrary LC_CODE_SIGNATURE as proof.
     Execute-only by default; dependency callers explicitly allow dylibs/bundles.
     """
     data = path.read_bytes()
-    signature, signature_start = macho_signature(path, data, allowed_filetypes)
+    signature, signature_start = macho_signature(path, data, allowed_filetypes, arch)
     magic, length, count = struct.unpack_from(">3I", signature)
     # Apple's linker aligns LC_CODE_SIGNATURE with zero padding; ld64.lld
     # normally uses the exact blob size. Padding is outside the signed blob.
-    if magic != 0xFADE0CC0 or length > len(signature) or any(signature[length:]):
+    if magic != 0xFADE0CC0 or length > len(signature) or (require_adhoc and any(signature[length:])):
         raise ValueError(f"invalid signature superblob: {path}")
     for index in range(count):
         slot, start = struct.unpack_from(">2I", signature, 12 + index * 8)
         if slot == 0:
-            verify_directory(path, signature[start:], data, signature_start)
+            verify_directory(path, signature[start:], data, signature_start, require_adhoc)
             return
     raise ValueError(f"missing CodeDirectory: {path}")
 
