@@ -50,6 +50,7 @@ pub mod scene_save;
 pub mod scene_size;
 pub mod scene_transform_update;
 pub mod scene_type_create;
+pub mod scene_video_tick;
 pub mod sceneitem_save_add;
 pub mod source_getters;
 pub mod source_type_queries;
