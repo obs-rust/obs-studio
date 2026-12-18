@@ -132,7 +132,7 @@ class OBSCameraDeviceSource: NSObject, CMIOExtensionDeviceSource {
     }
 
     func startStreaming() {
-        guard let _ = _bufferPool else {
+        guard _bufferPool != nil else {
             return
         }
 

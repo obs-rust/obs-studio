@@ -1,48 +1,27 @@
 #!/usr/bin/env -S uv run --no-project --script
 """The swift-format action is one Python call per step, and the checker is Python (#962).
 
-`.github/actions/run-swift-format/action.yaml` carried three multi-line `run:`
-steps -- the Windows runner guard, the Linux Homebrew dependency step and the
-`Run swift-format` step -- so the action produced a GEN-005 finding for each.
-Each step is now a single call:
+    uv run --no-project --script ci/run_swift_format.py guard --notice "..."
+    uv run --no-project --script ci/run_swift_format.py resolve
+    uv run --no-project --script ci/run_swift_format.py format --fail-condition never
 
-    uv run --no-project --script ci/run_swift_format.py guard \\
-        --notice "..."
+`guard` fails an unsupported (Windows) runner with the notice.
 
-    uv run --no-project --script ci/run_swift_format.py install-deps
+`resolve` runs on Linux (#7129): it asks soldr for its Darwin closure
+(`soldr toolchain darwin --json`) and exports the `swift-format` that ships
+beside `swiftc` as `SWIFT_FORMAT` through `$GITHUB_ENV`. No Homebrew, no Xcode.
 
-    uv run --no-project --script ci/run_swift_format.py format \\
-        --fail-condition never
-
-`guard` keeps the step's behaviour: the action's own
-`if: runner.os == 'Windows'` selects it, it prints the notice, and it exits 2 so
-an unsupported runner fails the job instead of running the check.
-
-`install-deps` is the Linux step: `brew update` and `brew install --quiet zsh`
-through `.github/scripts/retry`, then the linuxbrew `bin`/`sbin` directories on
-`$GITHUB_PATH`. The shell step also `eval`ed `brew shellenv`, which only
-exported `PATH` inside that one step; the module prepends the same directories
-to its own `PATH` for the rest of the run and puts them on `$GITHUB_PATH` for
-the following steps.
-
-`format` installs `swift-format` the same way, splits `CHANGED_FILES` the way
-the zsh line did -- drop `[`, `]`, `'` and `"`, then split on `,` (the `s:,`
-flag's separator) -- and then runs the check itself. The formatter used to be
-`build-aux/run-swift-format`, upstream OBS's zsh dispatcher (a symlink to
-`build-aux/.run-format.zsh`): that was the last live GEN-005 shell entry point
-in `build-aux/`, so the check lives here instead -- the same `swift-format`
-minimum version, the same formatted output compared byte for byte against the
-file, the same `::error::` line per file that needs changes, and the same
-`--fail-never|error|fast` status. Only the `swift` arm of the dispatcher
-survived (the script's name selected it), so `clang-format` and `gersemi` are
-untouched: the lint lane runs those from `uvx`. The `::group::` /
-`::endgroup::` annotations bracket the same blocks, so the CI log collapses the
-output as before.
+`format` takes the binary from `--swift-format`, else `$SWIFT_FORMAT`, else the
+PATH; refuses any version other than `EXPECTED_VERSION`; splits `CHANGED_FILES`
+(drop `[`, `]`, `'` and `"`, then split on `,`); and compares the formatted
+output byte for byte against each file, with one `::error::` line per file that
+needs changes and the `--fail-never|error|fast` status.
 """
 
 from __future__ import annotations
 
 import argparse
+import json
 import os
 from pathlib import Path
 import re
@@ -51,11 +30,14 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
-RETRY = ROOT / '.github' / 'scripts' / 'retry'
-LINUXBREW_DIRECTORIES = ('/home/linuxbrew/.linuxbrew/bin', '/home/linuxbrew/.linuxbrew/sbin')
 STRIPPED_CHARACTERS = str.maketrans('', '', "[]'\"")
 SWIFT_FORMAT = 'swift-format'
-MINIMUM_VERSION = (508, 0, 0)
+# The `swift-format` that ships beside `swiftc` in soldr's Darwin closure
+# (`soldr toolchain darwin --json`, field `swiftc`), Swift 6.3.2 (#7129). The
+# check runs on Linux from that binary and fails on any other version, so the
+# formatted output never drifts with a runner image.
+EXPECTED_VERSION = (6, 3, 2)
+SWIFT_FORMAT_ENV = 'SWIFT_FORMAT'
 SWIFT_GLOBS = ('libobs*/**/*.swift', 'frontend/**/*.swift', 'plugins/**/*.swift')
 FAIL_ON_ERROR = {'never': 0, 'error': 1, 'fast': 2}
 
@@ -67,28 +49,34 @@ def guard(notice: str) -> int:
     return 2
 
 
-def brew(arguments: list[str]) -> int:
-    """Run one Homebrew command the way the shell step did: through retry."""
+def closure_swift_format(toolchain_json: str) -> str:
+    """The `swift-format` beside `swiftc` in `soldr toolchain darwin --json`."""
 
-    completed = subprocess.run([str(RETRY), 'brew', *arguments], check=False)
-    return completed.returncode
+    swiftc = json.loads(toolchain_json).get('swiftc')
+    if not swiftc:
+        raise ValueError('soldr toolchain darwin reported no swiftc')
+    return str(Path(swiftc).parent / SWIFT_FORMAT)
 
 
-def install_dependencies() -> int:
-    """Homebrew itself plus `zsh`, and the linuxbrew directories on the PATH."""
+def resolve() -> int:
+    """Export the closure's `swift-format` path as `SWIFT_FORMAT` for later steps."""
 
-    for arguments in (['update'], ['install', '--quiet', 'zsh']):
-        status = brew(arguments)
-        if status:
-            return status
-
-    current = os.environ.get('PATH', '')
-    os.environ['PATH'] = os.pathsep.join([*LINUXBREW_DIRECTORIES, current])
-    github_path = os.environ.get('GITHUB_PATH')
-    if github_path:
-        with Path(github_path).open('a', encoding='utf-8') as handle:
-            for directory in LINUXBREW_DIRECTORIES:
-                handle.write(f'{directory}\n')
+    completed = subprocess.run(
+        ['soldr', 'toolchain', 'darwin', '--json'], capture_output=True, text=True, check=False
+    )
+    if completed.returncode:
+        print(f'::error::soldr toolchain darwin failed: {completed.stderr.strip()}', flush=True)
+        return completed.returncode
+    try:
+        path = closure_swift_format(completed.stdout)
+    except (ValueError, json.JSONDecodeError) as error:
+        print(f'::error::{error}', flush=True)
+        return 2
+    github_env = os.environ.get('GITHUB_ENV')
+    if github_env:
+        with Path(github_env).open('a', encoding='utf-8') as handle:
+            handle.write(f'{SWIFT_FORMAT_ENV}={path}\n')
+    print(path, flush=True)
     return 0
 
 
@@ -113,9 +101,9 @@ def parse_version(text: str) -> tuple[int, int, int]:
 
 
 def formatter_binary() -> str:
-    """`swift-format` from the PATH when it is there, otherwise by name."""
+    """The `SWIFT_FORMAT` path when set, else `swift-format` from the PATH."""
 
-    return shutil.which(SWIFT_FORMAT) or SWIFT_FORMAT
+    return os.environ.get(SWIFT_FORMAT_ENV) or shutil.which(SWIFT_FORMAT) or SWIFT_FORMAT
 
 
 def formatter_version() -> tuple[int, int, int] | None:
@@ -169,8 +157,11 @@ def format_files(files: list[str]) -> int:
     return subprocess.run([formatter_binary(), '-i', *files], check=False).returncode
 
 
-def format_swift(condition: str, write: bool = False) -> int:
-    """Install `swift-format`, then check (or rewrite) the changed files."""
+def format_swift(condition: str, write: bool = False, swift_format: str | None = None) -> int:
+    """Check (or rewrite) the changed files with the pinned `swift-format`."""
+
+    if swift_format:
+        os.environ[SWIFT_FORMAT_ENV] = swift_format
 
     fail_on_error = FAIL_ON_ERROR.get(condition)
     if fail_on_error is None:
@@ -181,22 +172,17 @@ def format_swift(condition: str, write: bool = False) -> int:
         )
         return 2
 
-    for arguments in (['update'], ['install', '--quiet', 'swift-format']):
-        status = brew(arguments)
-        if status:
-            return status
-
     version = formatter_version()
     if version is None:
         print(
-            f'::error::No viable swift-format found (required {version_text(MINIMUM_VERSION)}).',
+            f'::error::No viable swift-format found (required {version_text(EXPECTED_VERSION)}).',
             flush=True,
         )
         return 2
-    if version < MINIMUM_VERSION:
+    if version != EXPECTED_VERSION:
         print(
-            f'::error::swift-format is not version {version_text(MINIMUM_VERSION)} '
-            f'or above (found {version_text(version)}).',
+            f'::error::swift-format is not version {version_text(EXPECTED_VERSION)} '
+            f'(found {version_text(version)}).',
             flush=True,
         )
         return 2
@@ -224,7 +210,9 @@ def main(argv: list[str] | None = None) -> int:
         '--notice', required=True, help='the reason printed before the failure'
     )
 
-    subcommands.add_parser('install-deps', help='install the Linux Homebrew deps')
+    subcommands.add_parser(
+        'resolve', help="export the soldr Darwin closure's swift-format as SWIFT_FORMAT"
+    )
 
     format_parser = subcommands.add_parser(
         'format', help='check (or with --write, rewrite) the changed Swift files'
@@ -235,6 +223,11 @@ def main(argv: list[str] | None = None) -> int:
         help="the action input: 'never' or 'error' ('fast' also accepted)",
     )
     format_parser.add_argument(
+        '--swift-format',
+        default=None,
+        help=f'path to swift-format (default: ${SWIFT_FORMAT_ENV}, then the PATH)',
+    )
+    format_parser.add_argument(
         '--write',
         action='store_true',
         help='rewrite the files in place instead of checking them',
@@ -243,9 +236,11 @@ def main(argv: list[str] | None = None) -> int:
     arguments = parser.parse_args(argv)
     if arguments.command == 'guard':
         return guard(arguments.notice)
-    if arguments.command == 'install-deps':
-        return install_dependencies()
-    return format_swift(arguments.fail_condition, write=arguments.write)
+    if arguments.command == 'resolve':
+        return resolve()
+    return format_swift(
+        arguments.fail_condition, write=arguments.write, swift_format=arguments.swift_format
+    )
 
 
 if __name__ == '__main__':
