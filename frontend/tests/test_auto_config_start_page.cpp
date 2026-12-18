@@ -2,6 +2,7 @@
 #include "../wizards/AutoConfigStartForm.hpp"
 #include "../wizards/AutoConfigResultsForm.hpp"
 #include "ui_AutoConfigVideoPage.h"
+#include "frontend/tests/foreign_display.hpp"
 
 #include <QApplication>
 #include <QCheckBox>
@@ -525,6 +526,7 @@ static void checkLatencyWidgets()
 
 int main(int argc, char **argv)
 {
+	CheckForeignDisplay();
 	qputenv("QT_QPA_PLATFORM", "offscreen");
 	QApplication app(argc, argv);
 	EnglishLocale locale;
