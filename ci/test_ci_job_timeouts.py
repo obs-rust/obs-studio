@@ -7,7 +7,8 @@ When a CI runner dies, the job stays `in_progress` until its
 `timeout-minutes` (or the merge queue's response timeout) ends it. A
 60/90-minute timeout on an 8-14-minute job turned one lost runner into a
 44-60-minute stall on #2514. The maintainer's `Decided:` on #2593 sets the
-bounds at about 2x the measured duration: Fast Gate (`rust-tests-linux`) 20;
+bounds at about 2x the measured duration: Fast Gate (`rust-tests-linux`) 20
+(35 on master pushes, which run the whole lane, #7192);
 `rust-tests-windows` 30 / `rust-tests-macos` 25; `rust-tier2-windows` 25 /
 `rust-tier2-macos` 25. The macOS Tier 2 lane grew to 17-24 min and timed out
 on master at 25, so the same 2x rule set it at 45 (#5415); since #5848 `rust-tier2-macos`
