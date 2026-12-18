@@ -78,6 +78,46 @@ class GateJobs(unittest.TestCase):
             self.assertTrue(selected.windows_link)
             self.assertFalse(selected.docs_only)
 
+    def test_pr_files_come_from_the_merge_base_not_the_moved_base_tip(self):
+        """#7170: a base that moved past a .swift change must not select Swift."""
+        with tempfile.TemporaryDirectory(prefix="pr-files-fixture-") as temp:
+            root = Path(temp)
+
+            def git(*args):
+                return subprocess.run(["git", "-C", temp, *args], check=True,
+                                      capture_output=True, text=True).stdout.strip()
+
+            def commit(name, body):
+                (root / name).parent.mkdir(parents=True, exist_ok=True)
+                (root / name).write_text(body)
+                git("add", "--", name)
+                git("commit", "-qm", name)
+                return git("rev-parse", "HEAD")
+
+            git("init", "-q", "-b", "master")
+            git("config", "user.name", "Fixture")
+            git("config", "user.email", "fixture@example.invalid")
+            fork = commit("README.md", "base\n")
+            git("checkout", "-qb", "feature")
+            head = commit("docs/notes.md", "pr change\n")
+            git("checkout", "-q", "master")
+            base = commit("plugins/mac-avcapture/Camera.swift", "// moved base\n")
+            self.assertNotEqual(fork, base)
+            with contextlib.chdir(root):
+                files = gate_jobs.pr_changed_files(base, head)
+            self.assertEqual(files, ["docs/notes.md"])
+
+    def test_build_project_selects_swift_and_data_from_the_merge_base(self):
+        """#7170: Event Data's Swift/data step diffs BASE...HEAD, not BASE HEAD."""
+        text = (ROOT / ".github" / "workflows" / "build-project.yaml").read_text()
+        step = text.split("- name: Select Swift from Immutable Event Diff", 1)[1]
+        step = step.split("\n      - name:", 1)[0]
+        diffs = re.findall(r"git diff [^>]*", step)
+        self.assertEqual(len(diffs), 2, step)
+        for diff in diffs:
+            self.assertIn('"$BASE...$HEAD"', diff)
+            self.assertNotIn('"$BASE" "$HEAD"', diff)
+
     def test_pr_fallback_manifest_rejects_missing_skipped_and_runnerless_work(self):
         from ci_scope import scope
         files = ["libobs/obs.c.h", "plugins/rtmp-services/data/services.json"]
