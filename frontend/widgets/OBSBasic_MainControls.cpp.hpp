@@ -552,16 +552,22 @@ void OBSBasic::SetShowing(bool showing)
 		SetPlatformDockIconVisible(false);
 
 	} else if (showing && !isVisible()) {
+		StorePlatformActivationToken();
 		if (showHide) {
 			showHide->setText(QTStr("Basic.SystemTray.Hide"));
 		}
 		FitWindowToCurrentScreens(this);
 		MoveWindowToCurrentDesktop(this);
 		QTimer::singleShot(0, this, [this]() {
-			show();
+			const bool handledActivation = ActivatePlatformWindow(this);
+			if (!handledActivation) {
+				show();
+			}
 			FitWindowToCurrentScreens(this);
-			raise();
-			activateWindow();
+			if (!handledActivation) {
+				raise();
+				activateWindow();
+			}
 		});
 
 		if (previewEnabled) {
