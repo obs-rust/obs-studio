@@ -22,6 +22,7 @@ pub mod item_transform_update;
 pub mod item_ungroup;
 pub mod kind;
 
+pub mod remove_all_items;
 pub mod scene_add;
 pub mod scene_add_group;
 pub mod scene_audio_actions;

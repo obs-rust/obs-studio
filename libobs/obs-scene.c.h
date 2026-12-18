@@ -149,31 +149,8 @@ void obs_sceneitem_fields_unlock(obs_scene_t *scene)
 
 static void obs_sceneitem_remove_internal(obs_sceneitem_t *item);
 
-static void remove_all_items(struct obs_scene *scene)
-{
-	struct obs_scene_item *item;
-	obs_scene_item_ptr_array_t items;
-
-	da_init(items);
-
-	full_lock(scene);
-
-	item = scene->first_item;
-
-	while (item) {
-		struct obs_scene_item *del_item = item;
-		item = item->next;
-
-		obs_sceneitem_remove_internal(del_item);
-		da_push_back(items, &del_item);
-	}
-
-	full_unlock(scene);
-
-	for (size_t i = 0; i < items.num; i++)
-		obs_sceneitem_release(items.array[i]);
-	da_free(items);
-}
+/* In obs-scenes-remove-all-items.c.h, later in this unity group (#7184). */
+static void remove_all_items(struct obs_scene *scene);
 
 static void scene_destroy(void *data)
 {
