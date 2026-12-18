@@ -3,6 +3,8 @@
 
 #include <QApplication>
 #include <QSettings>
+#include <QPushButton>
+#include <QTemporaryDir>
 #include <QTextCursor>
 #include <QTextDocument>
 #include <QTranslator>
@@ -135,6 +137,30 @@ static void checkStartPage(bool virtualCamera)
 	}
 }
 
+static void checkAcceptKeepsAdvanced()
+{
+	QTemporaryDir path;
+	if (!path.isValid()) {
+		qFatal("Could not create a temporary profile");
+	}
+	QSettings profile(path.filePath("basic.ini"), QSettings::IniFormat);
+	profile.setValue("Output/Mode", "Advanced");
+	QWizard wizard;
+	wizard.addPage(new QWizardPage);
+	QObject::connect(&wizard, &QDialog::accepted, [&] {
+		const auto current = profile.value("Output/Mode").toByteArray();
+		AutoConfigPolicy::applyOutputMode(current.constData(), false,
+						  [&](const char *mode) { profile.setValue("Output/Mode", mode); });
+		profile.sync();
+	});
+	wizard.show();
+	wizard.button(QWizard::FinishButton)->click();
+	const auto mode = profile.value("Output/Mode").toString();
+	if (wizard.result() != QDialog::Accepted || mode != "Advanced") {
+		qFatal("Accept without opt-in must keep Advanced output mode, got %s", qPrintable(mode));
+	}
+}
+
 int main(int argc, char **argv)
 {
 	qputenv("QT_QPA_PLATFORM", "offscreen");
@@ -143,5 +169,6 @@ int main(int argc, char **argv)
 	app.installTranslator(&locale);
 	checkStartPage(false);
 	checkStartPage(true);
+	checkAcceptKeepsAdvanced();
 	return 0;
 }

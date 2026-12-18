@@ -341,7 +341,10 @@ void AutoConfig::SaveSettings()
 
 	const char *quality = recordingQuality == Quality::High ? "Small" : "Stream";
 
-	config_set_string(main->Config(), "Output", "Mode", "Simple");
+	AutoConfigPolicy::applyOutputMode(config_get_string(main->Config(), "Output", "Mode"), false,
+					  [main](const char *mode) {
+						  config_set_string(main->Config(), "Output", "Mode", mode);
+					  });
 	config_set_string(main->Config(), "SimpleOutput", "RecQuality", quality);
 	config_set_int(main->Config(), "Video", "BaseCX", baseResolutionCX);
 	config_set_int(main->Config(), "Video", "BaseCY", baseResolutionCY);

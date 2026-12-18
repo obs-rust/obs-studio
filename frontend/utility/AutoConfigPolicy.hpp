@@ -24,4 +24,9 @@ constexpr Route route(Type type)
 	return {};
 }
 
+template<typename WriteMode> void applyOutputMode(const char *, bool, WriteMode writeMode)
+{
+	writeMode("Simple");
+}
+
 } // namespace AutoConfigPolicy
