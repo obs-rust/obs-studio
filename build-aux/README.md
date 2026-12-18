@@ -11,7 +11,7 @@ C/C++ and CMake formatting are not here: the local gate's lint lane runs
 (`uv run ci/local_gate.py --lane lint`, documented in `AGENTS.md`).
 
 Swift formatting is not here either: `ci/run_swift_format.py` runs
-`swift-format` (508.0.0 or newer) over the changed Swift files, and the
+the pinned `swift-format` (6.3.2, from soldr's Darwin closure: set `SWIFT_FORMAT` or pass `--swift-format`) over the changed Swift files, and the
 `run-swift-format` composite action calls it. To check the whole tree by hand,
 run it from the repo root with no `CHANGED_FILES` set:
 
