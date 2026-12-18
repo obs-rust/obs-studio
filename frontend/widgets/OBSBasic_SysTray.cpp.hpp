@@ -24,9 +24,16 @@ extern bool opt_minimize_tray;
 void OBSBasic::SystemTrayInit()
 {
 	trayIcon = new QSystemTrayIcon(QIcon::fromTheme("obs-tray", GetPlatformTrayIcon(TrayIconState::Idle)), this);
-	trayIcon->setToolTip("OBS Studio");
+	const auto foreignDisplay = GetPlatformForeignDisplay();
+	trayIcon->setToolTip(
+		DisplayIdentity::TrayTooltip("OBS Studio", foreignDisplay, QTStr("Basic.SystemTray.DisplayTooltip")));
 
 	trayMenu = new QMenu(this);
+	if (!foreignDisplay.isEmpty()) {
+		auto *displayInfo = trayMenu->addAction(QTStr("Basic.SystemTray.ForeignDisplay").arg(foreignDisplay));
+		displayInfo->setEnabled(false);
+		trayMenu->addSeparator();
+	}
 
 	showHide = new QAction(QTStr("Basic.SystemTray.Show"), trayMenu);
 	sysTrayStream = new QAction(
