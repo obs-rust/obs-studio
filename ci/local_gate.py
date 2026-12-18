@@ -609,17 +609,26 @@ def changed_since_master() -> list[str] | None:
     return sorted(names)
 
 
-def check_test_binary_inventory() -> None:
-    """Enforce Cargo's inventory and cross-check the toolchain-free linter."""
+def cargo_metadata() -> dict:
+    """The workspace's `cargo metadata --no-deps` JSON, through soldr.
+
+    Porcelain is off for the child: with SOLDR_PORCELAIN set (agent shells
+    set it), soldr prints its one-line status instead of Cargo's JSON (#7171).
+    """
     import json
-    from test_binary_cap import cargo_test_targets, category_violations, workspace_test_targets
 
     result = subprocess.run(
         ["soldr", "cargo", "metadata", "--no-deps", "--format-version", "1", "--locked"],
-        cwd=ROOT, capture_output=True, text=True, check=True,
+        cwd=ROOT, capture_output=True, text=True, check=True, env=soldr_env({"SOLDR_PORCELAIN": "0"}),
     )
-    payload = "\n".join(line for line in result.stdout.splitlines() if not line.startswith("#"))
-    targets = cargo_test_targets(json.loads(payload))
+    return json.loads("\n".join(line for line in result.stdout.splitlines() if not line.startswith("#")))
+
+
+def check_test_binary_inventory() -> None:
+    """Enforce Cargo's inventory and cross-check the toolchain-free linter."""
+    from test_binary_cap import cargo_test_targets, category_violations, workspace_test_targets
+
+    targets = cargo_test_targets(cargo_metadata())
     errors = category_violations(targets)
     if targets != workspace_test_targets():
         errors.append("manifest test discovery differs from Cargo metadata")
@@ -1083,14 +1092,10 @@ def windows_gnu_no_run(packages: list[str]) -> None:
 def test_diff(base: str) -> None:
     """Unit tests for the crates a PR touches (ci/rust_scope.py), the fast
     gate's PR-path test step (#992). The full lane runs on master."""
-    import json
-
     from rust_scope import affected, touches_gnu_oracle
 
     files = subprocess.run(["git", "diff", "--name-only", base, "HEAD"], cwd=ROOT, check=True, capture_output=True, text=True).stdout.split()
-    meta = json.loads(
-        subprocess.run(["soldr", "cargo", "metadata", "--format-version", "1", "--no-deps", "--locked"], cwd=ROOT, check=True, capture_output=True, text=True).stdout
-    )
+    meta = cargo_metadata()
     crates = {
         p["name"]: (str(Path(p["manifest_path"]).parent.relative_to(ROOT)), {d["name"] for d in p["dependencies"]})
         for p in meta["packages"]
