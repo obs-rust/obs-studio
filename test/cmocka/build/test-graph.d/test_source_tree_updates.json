@@ -13,10 +13,13 @@
       },
       "cpp_standard": "17",
       "libraries": [
-        "Qt6::Widgets"
+        "Qt6::Widgets",
+        "Qt6::Network"
       ],
       "watch_inputs": [
         "frontend/components/SourceTreeUpdates.hpp",
+        "frontend/utility/InstanceActivation.hpp",
+        "frontend/tests/instance_activation.hpp",
         "shared/qt/idian/include/Idian/TintedPixmap.hpp"
       ]
     }

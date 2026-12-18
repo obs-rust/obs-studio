@@ -1,0 +1,70 @@
+#pragma once
+
+#include "../utility/InstanceActivation.hpp"
+#include <QElapsedTimer>
+#include <QEventLoop>
+#include <QLocalServer>
+#include <QProcess>
+#include <QTemporaryDir>
+#include <QThread>
+#include <QTimer>
+#include <QWidget>
+
+inline int activationClient(const QStringList &args)
+{
+	if (!args.contains("--activation-client"))
+		return -1;
+	return obs::activation::activate(args.last(), obs::activation::request("wayland-token", "startup-id")) ? 0 : 1;
+}
+
+inline void testInstanceActivation()
+{
+	using namespace obs::activation;
+	QTemporaryDir dir;
+	CHECK(dir.isValid());
+	const auto name = serverName(dir.path(), "user-a");
+	CHECK(!name.isEmpty());
+	CHECK(name == serverName(dir.path() + "/.", "user-a"));
+	CHECK(name != serverName(dir.path(), "user-b"));
+	CHECK(name != serverName(dir.path() + "/portable", "user-a"));
+	const auto message = request("token\nwith unicode ☃", "startup-id");
+	CHECK(message["version"].toInt() == 1);
+	CHECK(message["command"].toString() == "activate");
+	CHECK(message["xdg_activation_token"].toString() == "token\nwith unicode ☃");
+	CHECK(message["desktop_startup_id"].toString() == "startup-id");
+	CHECK(!activate(name, message, 30)); // No listener: use the fallback dialog.
+
+	QWidget window;
+	window.hide();
+	bool delivered = false;
+	Server server;
+	CHECK(server.listen(name, dir.path(), [&](const QJsonObject &received) {
+		CHECK(QThread::currentThread() == qApp->thread());
+		CHECK(received == request("wayland-token", "startup-id"));
+		delivered = true;
+		window.show();
+		window.raise();
+		window.activateWindow();
+		return true;
+	}));
+	Server duplicate;
+	CHECK(!duplicate.listen(name, dir.path(), [](const QJsonObject &) { return true; }));
+	QProcess child;
+	QEventLoop loop;
+	QObject::connect(&child, &QProcess::finished, &loop, &QEventLoop::quit);
+	QTimer::singleShot(5000, &loop, &QEventLoop::quit);
+	child.start(QCoreApplication::applicationFilePath(), {"--activation-client", name});
+	loop.exec();
+	CHECK(child.state() == QProcess::NotRunning);
+	CHECK(child.exitStatus() == QProcess::NormalExit && child.exitCode() == 0);
+	CHECK(delivered && window.isVisible());
+
+	// A bound but unresponsive endpoint must not look like successful activation.
+	QLocalServer silent;
+	const auto silentName = name + "-silent";
+	CHECK(silent.listen(silentName));
+	QElapsedTimer timer;
+	timer.start();
+	CHECK(!activate(silentName, message, 50));
+	CHECK(timer.elapsed() >= 40 && timer.elapsed() < 1000);
+}
