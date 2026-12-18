@@ -15,7 +15,7 @@
 #define TEST_RESULT_SE TEST_STR("Result.StreamingEncoder")
 #define TEST_RESULT_RE TEST_STR("Result.RecordingEncoder")
 
-#define wiz reinterpret_cast<AutoConfig *>(wizard())
+#define wiz static_cast<AutoConfig *>(wizard())
 
 using namespace std;
 
@@ -1032,12 +1032,24 @@ void AutoConfigTestPage::ApplyServiceLimits()
 	wiz->idealBitrate = (int)obs_data_get_int(vencoder_settings, "bitrate");
 }
 
-void AutoConfigTestPage::AddStreamingResults()
+static QString autoConfigServerName(const QString &address, bool customServer)
+{
+	if (address.isEmpty()) {
+		return QTStr(TEST_STR("Result.NotSet"));
+	}
+	if (!customServer) {
+		return address;
+	}
+	// Custom URLs may contain credentials, stream IDs or keys.
+	const QUrl url(address);
+	return url.host().isEmpty() ? QTStr("Basic.AutoConfig.StreamPage.Service.Custom")
+				    : url.adjusted(QUrl::RemoveUserInfo).authority();
+}
+
+void AutoConfigTestPage::AddServiceResults()
 {
 	using AutoConfigResultsForm::addChange;
-	auto *main = OBSBasic::Get();
-	auto *config = main->Config();
-	auto *service = main->GetService();
+	auto *service = OBSBasic::Get()->GetService();
 	OBSDataAutoRelease settings = obs_service_get_settings(service);
 	const auto notSet = QTStr(TEST_STR("Result.NotSet"));
 	const auto custom = QTStr("Basic.AutoConfig.StreamPage.Service.Custom");
@@ -1047,20 +1059,9 @@ void AutoConfigTestPage::AddStreamingResults()
 
 	addChange(*results, "Basic.AutoConfig.StreamPage.Service", oldService.isEmpty() ? notSet : oldService,
 		  wiz->customServer ? custom : QString::fromStdString(wiz->serviceName));
-	const auto serverDisplay = [&](const QString &address, bool customServer) {
-		if (address.isEmpty()) {
-			return notSet;
-		}
-		if (!customServer) {
-			return address;
-		}
-		// Custom URLs may contain credentials, stream IDs or keys.
-		const QUrl url(address);
-		return url.host().isEmpty() ? custom : url.adjusted(QUrl::RemoveUserInfo).authority();
-	};
 	addChange(*results, "Basic.AutoConfig.StreamPage.Server",
-		  serverDisplay(QString::fromUtf8(obs_data_get_string(settings, "server")), oldCustom),
-		  serverDisplay(QString::fromStdString(wiz->server), wiz->customServer));
+		  autoConfigServerName(QString::fromUtf8(obs_data_get_string(settings, "server")), oldCustom),
+		  autoConfigServerName(QString::fromStdString(wiz->server), wiz->customServer));
 	const std::string oldKey = obs_data_get_string(settings, "key");
 	const auto newKey = wiz->SaveStreamKey() ? wiz->key : std::string{};
 	if (oldKey != newKey) {
@@ -1068,7 +1069,13 @@ void AutoConfigTestPage::AddStreamingResults()
 			  oldKey.empty() ? notSet : QTStr(TEST_STR("Result.SavedKey")),
 			  newKey.empty() ? notSet : QTStr(TEST_STR("Result.NewKey")));
 	}
+}
 
+void AutoConfigTestPage::AddStreamingResults()
+{
+	using AutoConfigResultsForm::addChange;
+	auto *config = OBSBasic::Get()->Config();
+	AddServiceResults();
 	addChange(*results, "Basic.Settings.Output.VideoBitrate",
 		  QString::number(config_get_int(config, "SimpleOutput", "VBitrate")),
 		  QString::number(wiz->idealBitrate));
