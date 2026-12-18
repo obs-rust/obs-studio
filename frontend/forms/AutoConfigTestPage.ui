@@ -80,7 +80,30 @@
           </sizepolicy>
          </property>
          <property name="text">
-          <string>Basic.AutoConfig.TestPage.Result.Header</string>
+          <string>Basic.AutoConfig.TestPage.Result.ChangeHeader</string>
+         </property>
+         <property name="wordWrap">
+          <bool>true</bool>
+         </property>
+        </widget>
+       </item>
+       <item>
+        <widget class="QCheckBox" name="switchOutputMode">
+         <property name="visible">
+          <bool>false</bool>
+         </property>
+         <property name="text">
+          <string>Basic.AutoConfig.TestPage.Result.SwitchOutputMode</string>
+         </property>
+        </widget>
+       </item>
+       <item>
+        <widget class="QLabel" name="advancedOutputNotice">
+         <property name="visible">
+          <bool>false</bool>
+         </property>
+         <property name="text">
+          <string>Basic.AutoConfig.TestPage.Result.AdvancedOutputNotice</string>
          </property>
          <property name="wordWrap">
           <bool>true</bool>

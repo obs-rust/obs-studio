@@ -37,10 +37,12 @@
 /* wizards/AutoConfigTestPage.cpp */
 #include "frontend/wizards/TestMode.hpp"
 #include "ui_AutoConfigTestPage.h"
+#include "frontend/wizards/AutoConfigResultsForm.hpp"
 
 #include <graphics/math-extra.h>
 
 #include <QFormLayout>
+#include <QUrl>
 
 /* wizards/AutoConfigVideoPage.cpp */
 

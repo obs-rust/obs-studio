@@ -233,10 +233,12 @@ void AutoConfig::done(int result)
 	QWizard::done(result);
 
 	if (result == QDialog::Accepted) {
-		if (type == Type::Streaming) {
+		auto *testPage = static_cast<AutoConfigTestPage *>(page(Page::TestPage));
+		const auto plan = SavePlan(testPage->ui->switchOutputMode->isChecked());
+		if (plan.stream) {
 			SaveStreamSettings();
 		}
-		SaveSettings();
+		SaveSettings(plan);
 
 #ifdef YOUTUBE_ENABLED
 		if (YouTubeAppDock::IsYTServiceSelected()) {
@@ -263,6 +265,52 @@ inline const char *AutoConfig::GetEncoderId(Encoder enc)
 	}
 };
 
+AutoConfigPolicy::OutputMode AutoConfig::CurrentOutputMode() const
+{
+	using AutoConfigPolicy::OutputMode;
+	const char *mode = config_get_string(OBSBasic::Get()->Config(), "Output", "Mode");
+	if (mode && astrcmpi(mode, "Advanced") == 0) {
+		return OutputMode::Advanced;
+	}
+	if (mode && astrcmpi(mode, "Simple") == 0) {
+		return OutputMode::Simple;
+	}
+	return OutputMode::Unset;
+}
+
+AutoConfigPolicy::SavePlan AutoConfig::SavePlan(bool switchToSimple) const
+{
+	return AutoConfigPolicy::savePlan(type, CurrentOutputMode(), switchToSimple,
+					  recordingEncoder != Encoder::Stream, fpsType != FPSType::UseCurrent);
+}
+
+QString AutoConfig::CurrentFps() const
+{
+	uint32_t num, den;
+	OBSBasic::Get()->GetConfigFPS(num, den);
+	return den > 1 ? QString::number(static_cast<double>(num) / den, 'f', 2) : QString::number(num);
+}
+
+const char *AutoConfig::RecordingQualityId() const
+{
+	return recordingQuality == Quality::High ? "Small" : "Stream";
+}
+
+bool AutoConfig::SaveStreamKey() const
+{
+#ifdef YOUTUBE_ENABLED
+	return !streamPage->auth || !IsYouTubeService(serviceName);
+#else
+	return true;
+#endif
+}
+
+bool AutoConfig::AutomaticAggregateBitrate() const
+{
+	return multitrackVideo.bitrate && multitrackVideo.targetBitrate &&
+	       static_cast<double>(*multitrackVideo.bitrate) / *multitrackVideo.targetBitrate >= 0.90;
+}
+
 void AutoConfig::SaveStreamSettings()
 {
 	OBSBasic *main = OBSBasic::Get();
@@ -281,13 +329,9 @@ void AutoConfig::SaveStreamSettings()
 		obs_data_set_string(settings, "service", serviceName.c_str());
 	}
 	obs_data_set_string(settings, "server", server.c_str());
-#ifdef YOUTUBE_ENABLED
-	if (!streamPage->auth || !IsYouTubeService(serviceName)) {
+	if (SaveStreamKey()) {
 		obs_data_set_string(settings, "key", key.c_str());
 	}
-#else
-	obs_data_set_string(settings, "key", key.c_str());
-#endif
 
 	OBSServiceAutoRelease newService = obs_service_create(service_id, "default_service", settings, hotkeyData);
 
@@ -321,8 +365,7 @@ void AutoConfig::SaveStreamSettings()
 		config_remove_value(main->Config(), "Stream1", "MultitrackVideoTargetBitrate");
 	}
 
-	if (multitrackVideo.bitrate.has_value() && multitrackVideo.targetBitrate.has_value() &&
-	    (static_cast<double>(*multitrackVideo.bitrate) / *multitrackVideo.targetBitrate) >= 0.90) {
+	if (AutomaticAggregateBitrate()) {
 		config_set_bool(main->Config(), "Stream1", "MultitrackVideoMaximumAggregateBitrateAuto", true);
 	} else if (multitrackVideo.bitrate.has_value()) {
 		config_set_bool(main->Config(), "Stream1", "MultitrackVideoMaximumAggregateBitrateAuto", false);
@@ -331,24 +374,24 @@ void AutoConfig::SaveStreamSettings()
 	}
 }
 
-void AutoConfig::SaveSettings()
+void AutoConfig::SaveSettings(AutoConfigPolicy::SavePlan plan)
 {
 	OBSBasic *main = OBSBasic::Get();
 
-	if (recordingEncoder != Encoder::Stream) {
+	if (plan.recordingEncoder) {
 		config_set_string(main->Config(), "SimpleOutput", "RecEncoder", GetEncoderId(recordingEncoder));
 	}
 
-	const char *quality = recordingQuality == Quality::High ? "Small" : "Stream";
-
-	config_set_string(main->Config(), "Output", "Mode", "Simple");
-	config_set_string(main->Config(), "SimpleOutput", "RecQuality", quality);
+	AutoConfigPolicy::applyOutputMode(plan, [main](const char *mode) {
+		config_set_string(main->Config(), "Output", "Mode", mode);
+	});
+	config_set_string(main->Config(), "SimpleOutput", "RecQuality", RecordingQualityId());
 	config_set_int(main->Config(), "Video", "BaseCX", baseResolutionCX);
 	config_set_int(main->Config(), "Video", "BaseCY", baseResolutionCY);
 	config_set_int(main->Config(), "Video", "OutputCX", idealResolutionCX);
 	config_set_int(main->Config(), "Video", "OutputCY", idealResolutionCY);
 
-	if (fpsType != FPSType::UseCurrent) {
+	if (plan.fps) {
 		config_set_uint(main->Config(), "Video", "FPSType", 0);
 		config_set_string(main->Config(), "Video", "FPSCommon", std::to_string(idealFPSNum).c_str());
 	}

@@ -14,7 +14,8 @@
       "cpp_standard": "17",
       "qt": {
         "uic": [
-          "frontend/forms/AutoConfigStartPage.ui"
+          "frontend/forms/AutoConfigStartPage.ui",
+          "frontend/forms/AutoConfigTestPage.ui"
         ]
       },
       "definitions": [

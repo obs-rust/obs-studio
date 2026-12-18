@@ -106,7 +106,13 @@ class AutoConfig : public QWizard {
 	virtual void done(int result) override;
 
 	void SaveStreamSettings();
-	void SaveSettings();
+	void SaveSettings(AutoConfigPolicy::SavePlan plan);
+	AutoConfigPolicy::OutputMode CurrentOutputMode() const;
+	AutoConfigPolicy::SavePlan SavePlan(bool switchToSimple) const;
+	QString CurrentFps() const;
+	const char *RecordingQualityId() const;
+	bool SaveStreamKey() const;
+	bool AutomaticAggregateBitrate() const;
 
 public:
 	AutoConfig(QWidget *parent);
