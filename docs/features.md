@@ -1000,6 +1000,11 @@ not get a line.
   Windows release ZIP, and the MSI installer once it ships, is signed with the
   project's Azure Artifact Signing certificate; stable releases fail rather
   than publish an unsigned binary. *Windows*, pending merge.
+- **The Linux installer names the missing browser source.** The AppImage has
+  no browser source yet. `install.sh` now says so when the AppImage it
+  installed lacks it, with the command for the Flatpak, which has it. *Linux*,
+  pending merge. Issue
+  [#1865](https://github.com/obs-rust/obs-studio/issues/1865).
 - **Windows BETA MSI installer.** Each Windows release also ships an
   `OBS-Studio-Rust BETA` MSI for x64 and arm64 with an install folder choice, a
   Start menu entry and a clean uninstall; the zip stays the portable option.
