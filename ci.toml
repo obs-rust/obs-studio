@@ -92,7 +92,9 @@ pr = { mode = "none", families = [], max-per-pr = "0MB", budget = "0MB", trim = 
 [cache.family]
 # zackees/setup-soldr verdict ledger: small entries, master publishes, PRs
 # replay them (docs/ci-tooling.md). About 25 entries and 25 KB per run (#2661).
-soldr-verdict = { prefix = "soldr-verdict-", max = "1MB", evict = "lru" }
+# Entries are about 600-1400 B, so `min = "0B"` replaces ci-lint's 1024 B
+# poison-guard floor (CACHE-005), which deleted 36 of them in one sweep.
+soldr-verdict = { prefix = "soldr-verdict-", max = "1MB", min = "0B", evict = "lru" }
 # zackees/setup-soldr (build-project.yaml, release-rust.yaml). 2026-12-19: a full
 # Linux registry is 76.9 MB (60MB held only the partial ones), macOS 8.7 MB, and
 # Windows keeps two lockfiles, 22.0 + 12.9 MB.
@@ -124,8 +126,9 @@ deps = { prefix = "cook-base-v4-", max = "136MB", evict = "lru", shapes = { linu
 toolchain = { prefix = "solo-toolchain-v4-", max = "250MB", shapes = { linux = { max = "250MB" }, macos = { max = "170MB" }, windows = { max = "220MB" } } }
 # The record of the rustc a solo-toolchain entry was saved with
 # (forge-ci/setup-soldr#636, about 280 B). Undeclared, the janitor deleted it
-# on every sweep, so a restore found no identity to validate against.
-solo-identity = { prefix = "solo-identity-v1-", max = "1MB" }
+# on every sweep, so a restore found no identity to validate against. The
+# 1024 B poison-guard floor (CACHE-005) deleted it too, so `min = "0B"`.
+solo-identity = { prefix = "solo-identity-v1-", max = "1MB", min = "0B" }
 # setup-soldr's catalogue layer (forge-ci/setup-soldr#796 item 1): soldr's
 # content-addressed download store plus SOLDR_SHARED_TOOLS_DIR. Undeclared, the
 # janitor deleted every entry as soon as it was saved (#7241). Release run

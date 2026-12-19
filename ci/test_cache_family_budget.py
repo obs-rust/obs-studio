@@ -136,6 +136,17 @@ class CacheFamilyBudgetTest(unittest.TestCase):
             with self.subTest(key=key):
                 self.assertTrue(any(f.get("prefix") and key.startswith(f["prefix"]) for f in families.values()))
 
+    def test_tiny_by_design_families_declare_a_floor(self):
+        # The pinned ci-lint deletes any entry of 1024 B or less as poisoned
+        # (CACHE-005) unless its family declares `min`. Verdicts (about 600-1400 B)
+        # and solo-identity records (about 270 B) are that small by design:
+        # janitor job 155857411922 deleted 36 verdicts and the only identity
+        # record that way.
+        families = tomllib.loads(CI_TOML.read_text())["cache"]["family"]
+        for name in ("soldr-verdict", "solo-identity"):
+            with self.subTest(family=name):
+                self.assertEqual(families[name].get("min"), "0B")
+
     def test_families_hold_their_live_entries_with_growth_room(self):
         # A ceiling under the live entry undercounts the budget; one far above
         # it reserves space no restore reads (deps declared 3.4 GiB against
