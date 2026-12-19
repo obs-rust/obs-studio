@@ -1,0 +1,94 @@
+//! `duplicate_item_data()` of `obs-scenes-duplicate-item-data.c.h` (#7262):
+//! one scene item's state copied onto another, for `obs_scene_duplicate()`
+//! (no hotkeys, no deferred update) and `obs_sceneitem_group_ungroup()`
+//! (hotkeys and a deferred update).
+//!
+//! It reads the destination's parent scene first; hides the destination
+//! (`obs_sceneitem_set_visibility(dst, false)`) when the user hid the
+//! source item, and leaves it alone otherwise; copies the plain fields
+//! (selection, position, rotation, scale and its canvas reference,
+//! alignment, last size, output scale, scale filter, blending, box and draw
+//! transforms, bounds and bounds crop); duplicates the show, then the hide
+//! transition as a private copy under the same name, sets it on the
+//! destination and releases it (a missing one is skipped, a NULL copy is
+//! set and released as NULL); copies both durations; when asked, and only
+//! for a destination scene that is not private (read only when asked),
+//! saves the source item's hotkey pair, loads it into the destination's,
+//! names that pair `libobs.show_scene_item.<dst id>` /
+//! `libobs.hide_scene_item.<dst id>` and releases the two saved arrays;
+//! sets the crop and the lock through their public setters; sets
+//! `update_transform` when the texture update is deferred; and applies the
+//! source item's private settings last.
+//!
+//! The safe core decides the order and builds the names. C keeps the items'
+//! fields, the setters, the transition duplicate, the hotkey calls and
+//! `obs_data_apply()` behind [`ItemData`]. No intentional differences.
+
+/// The fields and calls of the copy.
+pub trait ItemData {
+    /// A scene item.
+    type Item: Copy;
+    /// A scene.
+    type Scene: Copy;
+    /// A transition source; NULL is `None`.
+    type Transition: Copy;
+    /// A binding array a hotkey save gave (NULL passes on unchanged).
+    type Array: Copy;
+
+    /// `dst->parent`.
+    fn parent(&mut self, item: Self::Item) -> Self::Scene;
+    /// `os_atomic_load_bool(&item->user_visible)`.
+    fn user_visible(&mut self, item: Self::Item) -> bool;
+    /// `obs_sceneitem_set_visibility(item, false)`.
+    fn hide(&mut self, item: Self::Item);
+    /// The plain field copies, `dst->selected = src->selected` to
+    /// `dst->bounds_crop = src->bounds_crop`.
+    fn copy_fields(&mut self, dst: Self::Item, src: Self::Item);
+    /// `item->show_transition` or `item->hide_transition`.
+    fn transition(&mut self, item: Self::Item, show: bool) -> Option<Self::Transition>;
+    /// `obs_source_duplicate(t, obs_source_get_name(t), true)`.
+    fn duplicate_transition(&mut self, t: Self::Transition) -> Option<Self::Transition>;
+    /// `obs_sceneitem_set_transition(item, show, t)`.
+    fn set_transition(&mut self, item: Self::Item, show: bool, t: Option<Self::Transition>);
+    /// `obs_source_release(t)`.
+    fn release_transition(&mut self, t: Option<Self::Transition>);
+    /// `dst->show_transition_duration` and `dst->hide_transition_duration`
+    /// from the source item's.
+    fn copy_durations(&mut self, dst: Self::Item, src: Self::Item);
+    /// `scene->source->context.private`.
+    fn scene_private(&mut self, scene: Self::Scene) -> bool;
+    /// `obs_hotkey_pair_save(src->toggle_visibility, &data0, &data1)`.
+    fn save_hotkeys(&mut self, src: Self::Item) -> (Self::Array, Self::Array);
+    /// `obs_hotkey_pair_load(dst->toggle_visibility, data0, data1)`.
+    fn load_hotkeys(&mut self, dst: Self::Item, data0: Self::Array, data1: Self::Array);
+    /// `dst->id`.
+    fn item_id(&mut self, item: Self::Item) -> i64;
+    /// `obs_hotkey_pair_set_names(dst->toggle_visibility, show, hide)`.
+    fn set_hotkey_names(&mut self, dst: Self::Item, show: &[u8], hide: &[u8]);
+    /// `obs_data_array_release(array)`.
+    fn release_array(&mut self, array: Self::Array);
+    /// `obs_sceneitem_set_crop(dst, &src->crop)`.
+    fn copy_crop(&mut self, dst: Self::Item, src: Self::Item);
+    /// `obs_sceneitem_set_locked(dst, src->locked)`.
+    fn copy_locked(&mut self, dst: Self::Item, src: Self::Item);
+    /// `os_atomic_set_bool(&item->update_transform, true)`.
+    fn defer_update(&mut self, item: Self::Item);
+    /// `obs_data_apply(dst->private_settings, src->private_settings)`.
+    fn apply_private_settings(&mut self, dst: Self::Item, src: Self::Item);
+}
+
+/// `libobs.<side>_scene_item.<id>`, what `"%" PRIi64` prints.
+pub fn hotkey_name(_side: &[u8], _id: i64) -> Vec<u8> {
+    todo!("#7262")
+}
+
+/// `duplicate_item_data(dst, src, defer_texture_update, duplicate_hotkeys)`.
+pub fn duplicate_item_data<T: ItemData>(
+    _t: &mut T,
+    _dst: T::Item,
+    _src: T::Item,
+    _defer_texture_update: bool,
+    _duplicate_hotkeys: bool,
+) {
+    todo!("#7262")
+}

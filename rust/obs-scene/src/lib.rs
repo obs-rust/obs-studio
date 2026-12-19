@@ -51,6 +51,7 @@ pub mod bounds_place;
 pub mod color_space;
 pub mod coords;
 pub mod crop;
+pub mod duplicate_item_data;
 pub mod extent;
 pub mod from_source;
 pub mod group_enum;
