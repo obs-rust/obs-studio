@@ -40,6 +40,12 @@ QUARANTINE: dict[str, str] = {
         "Wine, three runs in a row; the same executable passes under Wine 11 on an idle workstation. "
         "A thread-scheduling gap under Wine on the runner; root cause not yet isolated."
     ),
+    "test_whip_send_queue": (
+        "The three cases that wait on the send worker while it runs (throttled send, error "
+        "propagation, stop/drain) time out on their 5 s std::condition_variable wait_for under Wine "
+        "on the CI runner, every retry (run 50389252562); the cases that only join the worker pass. "
+        "Same worker-thread wait gap as test_disk_space_monitor; it passes in Linux Tier 2."
+    ),
     "test_platform": (
         "test_mbs_unconvertible_is_empty: Wine's ucrtbase wcstombs converts U+4E2D in the C locale "
         "(returns 2) where Windows' UCRT reports it unconvertible (0). A Wine locale gap."
