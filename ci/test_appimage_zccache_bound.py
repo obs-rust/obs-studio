@@ -5,8 +5,9 @@
 
 appimage.yaml restored the newest zccache-appimage- entry, built, and saved the
 whole store again, so every master run added its misses to what it restored:
-527 MB on 2026-12-08, 1.12 GB on 2026-12-19, against the 400MB `appimage`
-shape of the `zccache` family in ci.toml. windows-tier2-ccache did the same
+527 MB on 2026-12-08, 1.12 GB on 2026-12-19, against the then 400MB
+`appimage` shape of the `zccache` family in ci.toml, which one build's own
+working set (598 MB) did not fit. windows-tier2-ccache did the same
 until #7312. The prune is the one Tier 2 uses (#7243, #7293):
 ci/tier2_zccache_bound.py runs zccache's own least-recently-used disk
 maintenance, budgeted the way the store is measured. It runs after the build,
@@ -25,6 +26,10 @@ ROOT = Path(__file__).resolve().parent.parent
 WORKFLOW = ROOT / ".github" / "workflows" / "appimage.yaml"
 CI_TOML = ROOT / "ci.toml"
 MIB = 1024 * 1024
+# What one AppImage build reads from its restored store (appimage.yaml run
+# 50518123638): 2672 artifacts, mostly 180-395 MiB PCHs.
+WORKING_SET_DISK_MIB = 3534
+WORKING_SET_ARCHIVE_BYTES = 597_882_819
 
 
 def steps() -> list[str]:
@@ -72,13 +77,19 @@ class AppImageZccacheBound(unittest.TestCase):
         self.assertIn("--prune", body)
         self.assertNotIn("rm -rf", body)
 
-    def test_the_cap_fits_the_family_shape(self) -> None:
+    def test_the_cap_keeps_one_build_with_growth_room(self) -> None:
+        # The cap is on disk: zccache budgets allocated bytes, not the archive.
+        # A 400 MiB cap evicted part of the build's own PCHs (#7323).
         cap = re.search(r"--cap-mib (\d+)", self.prune_step())
         self.assertIsNotNone(cap, "the prune has no --cap-mib")
-        self.assertLessEqual(int(cap[1]) * MIB, shape_bytes())
+        self.assertEqual(int(cap[1]), round(WORKING_SET_DISK_MIB * 1.25, -1))
 
-    def test_the_shape_is_not_raised_to_hide_the_growth(self) -> None:
-        self.assertLessEqual(shape_bytes(), 400 * MIB)
+    def test_the_shape_follows_the_measured_sizing_rule(self) -> None:
+        # ci.toml's cache rule (#7317): the largest live working set plus 25%
+        # growth room, rounded up, and no more than 4x it.
+        self.assertGreaterEqual(shape_bytes(), 1.25 * WORKING_SET_ARCHIVE_BYTES)
+        self.assertLessEqual(shape_bytes(), 1.25 * WORKING_SET_ARCHIVE_BYTES + 50 * MIB)
+        self.assertLessEqual(shape_bytes(), 4 * WORKING_SET_ARCHIVE_BYTES)
 
     def test_the_bound_declares_the_python_it_needs(self) -> None:
         # The image's uv picks the interpreter from the script's metadata, as

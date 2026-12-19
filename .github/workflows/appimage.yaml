@@ -160,7 +160,8 @@ jobs:
       # Every master run saved the store it restored plus its own misses,
       # 527 MB to 1.12 GB in 11 days (#7323). zccache's own LRU disk
       # maintenance, as Tier 2 bounds its store (#7243, #7293), evicts down to
-      # the 400MB `appimage` shape of ci.toml's zccache family. After the
+      # 4420 MiB on disk: the 3534 MiB one build reads (run 50518123638) plus
+      # 25%, which saves within the 750MB `appimage` shape of ci.toml. After the
       # build, so what it used is the newest and stays; inside the image, for
       # its pinned zccache and because root owns the store until handed back.
       # Never fails the job (#7250).
@@ -169,7 +170,7 @@ jobs:
         continue-on-error: true
         run: >-
           uv run --script build-aux/appimage/manylinux/run.py uv run --no-project ci/tier2_zccache_bound.py
-          --dir "$ZCCACHE_CACHE_DIR" --cap-mib 400 --zccache /usr/local/bin/zccache --prune
+          --dir "$ZCCACHE_CACHE_DIR" --cap-mib 4420 --zccache /usr/local/bin/zccache --prune
 
       # The build container runs as root and zccache keeps its directory
       # private, so the save below (the runner user) could not read it and

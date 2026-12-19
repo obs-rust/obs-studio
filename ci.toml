@@ -80,7 +80,8 @@ ci-full = { add = { platforms = "all" } }
 # of the entries that share a shape) plus 25% growth room, rounded up, and no
 # more than 4x it; measured 2026-12-19 from `gh cache list` and the janitor's
 # own log (ci/fixtures/cache-family-live-entries.json, #7241). The declared
-# families leave about 2.5 GiB of the budget free, so the end-of-queue sweep
+# families leave about 2.2 GiB of the budget free (2.5 GiB before #7323 sized
+# the appimage zccache to one build), so the end-of-queue sweep
 # has room for an entry that outgrows its family until its writer is fixed.
 [cache]
 budget = "10GB"
@@ -155,9 +156,12 @@ zccache-tier2 = { prefix = "zccache-tier2-linux-", max = "480MB", evict = "lru" 
 zccache-sanitize-asan = { prefix = "zccache-sanitize-asan-", max = "960MB", evict = "lru" }
 # appimage: 1.02 GB on 2026-12-19, up from 527 MB on 2026-12-08, because
 # appimage.yaml saved the restored store unpruned, as windows-tier2-ccache did
-# before #7312. The shape stays at 400MB: its "Prune zccache" step evicts
-# least recently used entries down to it before the save (#7323).
-zccache = { prefix = "zccache-", max = "500MB", evict = "lru", shapes = { appimage = { max = "400MB" } } }
+# before #7312. Its "Prune zccache" step now evicts least recently used
+# entries before the save (#7323). Sized by the rule above from the working
+# set one build reads (appimage.yaml run 50518123638): 2672 artifacts, mostly
+# 180-395 MiB PCHs, 3534 MiB on disk and 597,882,819 B zstd. 598 MB + 25%
+# = 750MB; the prune cap is 3534 MiB + 25% = 4420 MiB on disk.
+zccache = { prefix = "zccache-", max = "500MB", evict = "lru", shapes = { appimage = { max = "750MB" } } }
 # Phase A of #1801 (Decided 2026-10-30): the six app-build families
 # (flatpak-builder, windows-ccache-x64/-arm64, zccache-ubuntu,
 # xcode-x86_64/-arm64) left the Actions cache. They held 5.71 GiB and hit 9 of
