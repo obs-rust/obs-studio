@@ -25,6 +25,13 @@ inputs:
       error-mode floor in ci/cache-floors.toml only fails a job whose cache was warm (#7247).
     required: false
     default: ''
+  no-compile-reason:
+    description: >-
+      Why this run may legitimately compile nothing (a queue change with no Rust in
+      scope, a kept tree). Exempts a counter from its floor only when it recorded 0
+      compilations; soldr verdict replays are read from soldr itself (#7335).
+    required: false
+    default: ''
 runs:
   using: composite
   steps:
@@ -54,10 +61,12 @@ runs:
       env:
         CACHE_LEDGER_LANE: ${{ inputs.lane }}
         CACHE_LEDGER_WARM: ${{ inputs.warm }}
+        CACHE_LEDGER_NO_COMPILE_REASON: ${{ inputs.no-compile-reason }}
       run: >-
         uv run --no-project ci/cache_ledger.py --check-floor ci/cache-floors.toml
         --record "$RUNNER_TEMP/cache-ledger/ledger.json" --lane "$CACHE_LEDGER_LANE"
         --event "$GITHUB_EVENT_NAME" --warm "$CACHE_LEDGER_WARM"
+        --no-compile-reason "$CACHE_LEDGER_NO_COMPILE_REASON"
     - name: Upload cache ledger 📒
       continue-on-error: true
       uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1

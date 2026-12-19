@@ -52,7 +52,7 @@ def ledger(hits=0, misses=143, *, compilations=None, native=None, **extra) -> di
 
 class CheckFloorTest(unittest.TestCase):
     def check(self, record: dict | None, *, floors: str = ERROR_FLOORS, event: str = "merge_group",
-              warm: str = "rust,native") -> tuple[int, str]:
+              warm: str = "rust,native", no_compile_reason: str = "") -> tuple[int, str]:
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "floors.toml"
             path.write_text(floors, encoding="utf-8")
@@ -61,8 +61,9 @@ class CheckFloorTest(unittest.TestCase):
                 ledger_path.write_text(json.dumps(record), encoding="utf-8")
             out = io.StringIO()
             with contextlib.redirect_stdout(out):
+                extra = ["--no-compile-reason", no_compile_reason] if no_compile_reason else []
                 code = cache_ledger.main(["--check-floor", str(path), "--record", str(ledger_path),
-                                          "--event", event, "--warm", warm])
+                                          "--event", event, "--warm", warm, *extra])
         return code, out.getvalue()
 
     def test_a_cold_lane_with_a_warm_cache_fails_in_error_mode(self):
@@ -121,6 +122,39 @@ class CheckFloorTest(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("::warning::", out)
 
+    # #7335: a run that legitimately compiled nothing is not a cold cache.
+    def test_a_job_served_entirely_by_soldr_verdicts_is_exempt(self):
+        # soldr replayed clippy and dylint from saved passing verdicts: no rustc ran.
+        code, out = self.check(ledger(0, 0, verdicts={"hits": 2, "misses": 0, "ungated": 0}),
+                               floors=ERROR_FLOORS.replace('counter = "native"\n', 'counter = "rust"\n'))
+        self.assertEqual(code, 0)
+        self.assertRegex(out, r"::notice::cache floor tier2-linux-build: exempt.*2 soldr verdict")
+        self.assertNotRegex(out, r"::(error|warning)::")
+
+    def test_verdict_hits_never_launder_a_check_or_build_that_ran(self):
+        for verdicts in ({"hits": 1, "misses": 1, "ungated": 0}, {"hits": 3, "misses": 0, "ungated": 1},
+                         {"hits": 0, "misses": 0, "ungated": 0}):
+            code, out = self.check(ledger(0, 0, verdicts=verdicts))
+            self.assertEqual(code, 1, verdicts)
+            self.assertIn("::error::", out)
+
+    def test_verdicts_do_not_exempt_the_c_counter(self):
+        native = {"hits": 0, "misses": 0, "compilations": 0}
+        code, out = self.check(ledger(0, 0, native=native, verdicts={"hits": 2, "misses": 0, "ungated": 0}))
+        self.assertEqual(code, 1)
+        self.assertRegex(out, r"::error::cache floor tier2-linux-build \(native\)")
+
+    def test_an_explicit_no_compile_reason_exempts_only_a_run_that_compiled_nothing(self):
+        native = {"hits": 0, "misses": 0, "compilations": 0}
+        code, out = self.check(ledger(0, 0, native=native), no_compile_reason="kept Tier 2 tree")
+        self.assertEqual(code, 0)
+        self.assertRegex(out, r"::notice::cache floor tier2-linux-build: exempt, compiled nothing: kept Tier 2 tree")
+        self.assertRegex(out, r"::notice::cache floor tier2-linux-build \(native\): exempt")
+        # The reason never excuses a run that compiled and missed.
+        code, out = self.check(ledger(0, 143), no_compile_reason="kept Tier 2 tree")
+        self.assertEqual(code, 1)
+        self.assertRegex(out, r"::error::.*0\.0% < 80%")
+
 
 class ConfigTest(unittest.TestCase):
     def test_every_floor_is_warn_until_ten_green_runs(self):
@@ -157,11 +191,53 @@ class ConfigTest(unittest.TestCase):
                       "steps.pcache.outputs.zccache != '') && 'native' || '') }}", step)
 
 
+    def test_the_floor_step_passes_the_no_compile_reason(self):
+        text = ACTION.read_text(encoding="utf-8")
+        self.assertIn("  no-compile-reason:\n", text.split("runs:", 1)[0])
+        step = text.split("    - name: Check cache floor 📉\n", 1)[1].split("\n    - name: ", 1)[0]
+        self.assertIn("CACHE_LEDGER_NO_COMPILE_REASON: ${{ inputs.no-compile-reason }}", step)
+        self.assertIn('--no-compile-reason "$CACHE_LEDGER_NO_COMPILE_REASON"', step)
+
+    def test_lanes_that_can_compile_nothing_say_why(self):
+        text = WORKFLOW.read_text(encoding="utf-8")
+        fast = text.split("          lane: fast-gate\n", 1)[1].split("\n\n", 1)[0]
+        # A deferred queue run whose change compiles no Rust (#7330, ci/rust_scope.py).
+        self.assertIn("no-compile-reason: ${{ steps.rust-scope.outputs.compiles == 'false' && ", fast)
+        tier2 = text.split("          lane: tier2-linux-build\n", 1)[1].split("\n\n", 1)[0]
+        # A kept Tier 2 tree with nothing changed rebuilds nothing.
+        self.assertIn("no-compile-reason: ${{ steps.pcache.outputs.tree != '' && ", tier2)
+
+
 class LedgerRecordTest(unittest.TestCase):
     def test_the_ledger_marks_a_toolchain_bump(self):
         self.assertTrue(cache_ledger.toolchain_changed({"rust-toolchain.toml", "a.rs"}))
         self.assertFalse(cache_ledger.toolchain_changed({"a.rs"}))
         self.assertIsNone(cache_ledger.toolchain_changed(None))
+
+    def test_the_ledger_tallies_soldrs_verdict_log(self):
+        # soldr appends one line per top-level `soldr cargo` run to seen.jsonl (#7335):
+        # tool = verdict adapter, hit = replayed from a saved passing verdict.
+        def line(**row):
+            return json.dumps({"cwd": ".", "key": "", **row})
+        hit = line(tool="clippy", args=["clippy", "--workspace", "--", "-D", "warnings"], key="k", hit=True)
+        miss = line(tool="fmt", args=["fmt", "--check"], key="k2", hit=False)
+        build = line(tool="", args=["test", "--workspace", "--locked"], hit=False)
+        metadata = line(tool="", args=["metadata", "--no-deps", "--format-version", "1", "--locked"], hit=False)
+        summarize = cache_ledger.summarize_seen
+        self.assertEqual(summarize(f"{hit}\n{hit}\n"), {"hits": 2, "misses": 0, "ungated": 0})
+        self.assertEqual(summarize(f"{hit}\n{miss}\n"), {"hits": 1, "misses": 1, "ungated": 0})
+        self.assertEqual(summarize(f"{hit}\n{build}\n"), {"hits": 1, "misses": 0, "ungated": 1})
+        # local_gate.py's `soldr cargo metadata` cannot compile, so it is not work to verify.
+        self.assertEqual(summarize(f"{hit}\n{metadata}\n"), {"hits": 1, "misses": 0, "ungated": 0})
+        self.assertEqual(summarize('\nnot json\n{"tool": "clippy"}\n'), {"hits": 0, "misses": 0, "ungated": 0})
+
+    def test_a_verdict_served_job_does_not_warn_unmeasured(self):
+        record = ledger(0, 0, verdicts={"hits": 2, "misses": 0, "ungated": 0})
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            cache_ledger.warn_if_unmeasured(record)
+        self.assertNotIn("::warning::", out.getvalue())
+        self.assertIn("soldr verdict", out.getvalue())
 
 
 if __name__ == "__main__":
