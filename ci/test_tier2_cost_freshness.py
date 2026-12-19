@@ -75,6 +75,10 @@ class WorkflowTest(unittest.TestCase):
             with self.subTest(result=result, name=name, hit=hit, event=event, ref=ref):
                 expression = condition
                 for field, value in {
+                    # A status guard (#7260): without it a skipped ancestor
+                    # (reserve-tier2-linux-build) skips this job on master.
+                    "always()": True,
+                    "!cancelled()": result != "cancelled",
                     "needs.rust-linux-tier2.result == 'success'": result == "success",
                     "needs.ci-mode.outputs.tier2-linux_name != ''": name != "",
                     "needs.ci-mode.outputs.tier2-linux_hit != 'true'": hit != "true",

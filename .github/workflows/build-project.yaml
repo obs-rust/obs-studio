@@ -3783,7 +3783,12 @@ jobs:
     # published after CI Gate by ci.yml's tier2-lane-proof job (#3018), so PR
     # and queue runs no longer wait 8-54 s for this runner before the gate.
     # Matrix failures still fail the reusable workflow and required CI Gate.
-    if: ${{ needs.rust-linux-tier2.result == 'success' && (github.event_name == 'push' && github.ref == 'refs/heads/master') }}
+    # The status guard is required: reserve-tier2-linux-build is an ancestor
+    # and is skipped without pool variables, and the implicit success() of a
+    # bare condition covers every ancestor, so this job was skipped on every
+    # master push and the timing cache froze (#7260,
+    # ci/test_workflow_skip_cascade.py).
+    if: ${{ always() && !cancelled() && needs.rust-linux-tier2.result == 'success' && (github.event_name == 'push' && github.ref == 'refs/heads/master') }}
     timeout-minutes: 5
     steps:
       # Cache the test run's timings per mode for the next run's ctest
