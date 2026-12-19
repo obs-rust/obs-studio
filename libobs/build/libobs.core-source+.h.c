@@ -84,6 +84,7 @@
 #include "libobs/obs-scenes-audio-render-fields.c.h"
 #include "libobs/obs-scenes-duplicate-item-data-fields.c.h"
 #include "libobs/obs-scenes-group-item-transform-fields.c.h"
+#include "libobs/obs-scenes-item-link.c.h"
 #include "libobs/obs-scenes-item-render-fields.c.h"
 #include "libobs/obs-scenes-item-texture-fields.c.h"
 #include "libobs/obs-scenes-move-item-state-fields.c.h"
