@@ -60,6 +60,7 @@ class HostLib:
     symbols: tuple[str, ...]
     headers: tuple[str, ...]
     install: Install
+    stub_status: int | None = None  # what a missing library's integer functions return; None: shim.cpp's default
 
 
 def parse_host_libs(path: Path) -> tuple[HostLib, ...]:
@@ -69,17 +70,19 @@ def parse_host_libs(path: Path) -> tuple[HostLib, ...]:
     out = []
     for i, raw in enumerate(doc["libraries"]):
         where = f"{path.name}: libraries[{i}]"
-        keys = {"name", "kind", "feature", "sonames", "symbols", "headers", "install"}
+        keys = {"name", "kind", "feature", "sonames", "symbols", "headers", "stub_status", "install"}
         if not isinstance(raw, dict) or set(raw) - keys or {"name", "kind", "feature", "sonames", "symbols",
                                                              "install"} - set(raw):
-            raise SystemExit(f"{where}: needs exactly {sorted(keys)} (headers only for optional libraries)")
+            raise SystemExit(f"{where}: needs exactly {sorted(keys)} (headers and stub_status only for optional libraries)")
         inst = raw["install"]
         if not isinstance(inst, dict) or set(inst) != {"debian", "fedora", "arch", "suse", "nixos"}:
             raise SystemExit(f"{where}.install: needs debian, fedora, arch, suse and nixos")
         lib = HostLib(raw["name"], raw["kind"], raw["feature"], tuple(raw["sonames"]), tuple(raw["symbols"]),
-                      tuple(raw.get("headers", ())), Install(**inst))
+                      tuple(raw.get("headers", ())), Install(**inst), raw.get("stub_status"))
         if lib.kind not in ("required", "optional") or (lib.kind == "optional" and not lib.headers):
             raise SystemExit(f"{where}: kind must be required or optional, and optional needs headers")
+        if lib.stub_status is not None and (lib.kind != "optional" or type(lib.stub_status) is not int):
+            raise SystemExit(f"{where}: stub_status is an integer, for optional libraries only")
         out.append(lib)
     return tuple(out)
 
@@ -269,7 +272,9 @@ def main(argv: list[str] | None = None) -> int:  # noqa: C901
                     run(comp, *std, "-O2", "-fPIC", "-fvisibility=hidden", f"-I{HERE}", f"-I{work}",
                         f'-DHOSTLIB_SPEC_HEADER="{work / "spec.h"}"', f'-DHOSTLIB_STUBS_HEADER="{work / "stubs.h"}"',
                         f'-DHOSTLIB_DECLS_HEADER="{work / "decls.h"}"',
-                        f"-DHOSTLIB_STATUS_FN={status_fn}", "-c", src, "-o", out)
+                        f"-DHOSTLIB_STATUS_FN={status_fn}",
+                        *([f"-DHOSTLIB_STUB_STATUS={lib.stub_status}"] if lib.stub_status is not None else []),
+                        "-c", src, "-o", out)
                     objs.append(out)
                 shim = libdir / target
                 run(args.cxx, "-shared", "-o", shim, *objs, f"-Wl,-soname,{target}", "-Wl,--no-undefined",
@@ -277,7 +282,8 @@ def main(argv: list[str] | None = None) -> int:  # noqa: C901
                     "-static-libstdc++", "-static-libgcc", "-ldl", "-lpthread")
                 for c in consumers:
                     run("patchelf", "--replace-needed", soname, target, c)
-                    for s in imported:
+                    # (a library without symbol versions, like CUPS, has none to clear)
+                    for s in imported if versions else []:
                         if s in undefined_symbols(c):
                             run("patchelf", "--clear-symbol-version", s, c)
                 print(f"hostlib: {soname} -> {target} ({len(imported)} symbols, {len(consumers)} consumers)")

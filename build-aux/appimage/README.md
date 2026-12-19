@@ -11,6 +11,7 @@ pre-release, a tag push attaches it to that tag's release.
 | `assemble_appdir.py` | Turns a `cmake --install` tree into an AppDir: bundles Qt plugins and every shared library (including all of glibc and its loader), then calls `set_runpaths.py`. |
 | `set_runpaths.py` | Gives every bundled ELF file a relative `DT_RPATH` pointing at `usr/lib`. |
 | `build.py` | The build: version, configure, build, AppDir, AppImage, in the glibc 2.28 image (`manylinux/Dockerfile`). Run by the workflow and by `bosn run --task appimage`. |
+| `fetch_cef.py` | Downloads the CEF build that `CMakePresets.json` pins, for the browser source, and checks its checksum. Run by `build.py`'s configure step. |
 | `AppRun` | Entry point. Installs the bundled loader, sets up the environment, runs OBS and writes a crash report if it crashes. |
 | `check_appdir.py` | Fails when a path `AppRun` exports into the AppDir is missing or empty, or when PipeWire's `client.conf`, the modules and SPA plugins it loads, gconv or the Qt xcb plugin are not bundled, or when the AppDir holds anything but exactly one libsrt of at least 1.5.7 (two copies in one process aborted OBS on quit after any SRT use). Run by `assemble_appdir.py` (fails the build) and again by the test. |
 | `check-glibc-floor.py` | Fails when any ELF file in the AppDir requires a `GLIBC_` symbol version above the floor (2.28, #926). Reads only the versions a file *requires* (`objdump -p`), so the bundled glibc does not count. Run by `assemble_appdir.py` (fails the build). |
@@ -53,6 +54,13 @@ checks that and that the workflow calls every step with every input.
 
 ## How it works
 
+- **The browser source (CEF) stays in one directory.** `libcef.so` looks for its
+  resources next to itself, so it is not moved to `usr/lib`; it, `obs-browser.so`
+  and `obs-browser-page` search their own directory first. Its debug information
+  (1.3 GB) is stripped; a crash resolves against the pinned CEF archive by build
+  ID. NSS's softoken and crypto modules are bundled, because NSS loads them at
+  runtime. CUPS comes from the host through a hostlib shim: without it only
+  printing from a page is missing (#1865).
 - **Everything is bundled** except the GPU driver stack, which has to come from
   the host: `libGL`, `libGLX`, `libEGL`, `libOpenGL`, `libGLdispatch`, `libgbm`,
   `libdrm`, `libva`/`libva-drm`/`libva-x11`, `libvulkan`, `libwayland-client`/`-egl`, Mesa, LLVM and
@@ -142,7 +150,10 @@ with none of OBS's dependencies installed, and fails unless all of these pass:
    `--startrecording`. A private session stands in for the desktop (D-Bus,
    PipeWire, WirePlumber, `pipewire-pulse`), the helper serves a fake
    ScreenCast and Camera portal, and test producers play scrolling colour bars
-   (screen), a bouncing ball (camera) and a 440 Hz tone (microphone). OBS must
+   (screen), a bouncing ball (camera) and a 440 Hz tone (microphone). A browser
+   source shows a local page that its own JavaScript turns from red to green;
+   the recording must show the green, and OBS must map only the AppImage's
+   `libcef.so` (#1865). OBS must
    stay up, every source must start, and `verify_recording.py` then requires
    both pictures to keep moving and the tone to be present throughout. A file
    that no OBS can load sits in every system plugin directory a distribution
@@ -191,8 +202,10 @@ the supplied render node. Each probe has a bounded timeout.
 - **`/tmp` must allow executing files.** On a system where `/tmp` is mounted
   `noexec` the AppImage cannot start.
 - **x86_64 only.**
-- **Left out of the AppImage:** the browser source (CEF), VLC, AJA,
-  Python scripting and the Intel QSV plugin. QSV probes the Intel GPU through
+- **The browser source can run without Chromium's sandbox.** The sandbox needs
+  user namespaces. Where the host does not allow them, the fallback is a setuid
+  helper, which cannot work inside an AppImage. OBS then shows its warning.
+- **Left out of the AppImage:** VLC, AJA, Python scripting and the Intel QSV plugin. QSV probes the Intel GPU through
   the host's libvpl runtime at startup, which no CI runner can exercise; build
   it in with the workflow's `qsv` input.
 

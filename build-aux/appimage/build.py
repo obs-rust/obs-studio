@@ -64,6 +64,7 @@ fi
 
 CONFIGURE = r"""
 echo "rust=${RUST_LIBOBS^^}" >> "$GITHUB_OUTPUT" # the tests check the build really has it
+cef="$(uv run --no-project build-aux/appimage/fetch_cef.py .deps)"
 cmake --preset ubuntu-ci \
   -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_COMPILE_WARNING_AS_ERROR=OFF \
@@ -73,7 +74,7 @@ cmake --preset ubuntu-ci \
   -DENABLE_RELOCATABLE=ON \
   -DENABLE_RUST_LIBOBS="${RUST_LIBOBS^^}" \
   -DENABLE_QSV11="${QSV^^}" \
-  -DENABLE_VST3=ON -DENABLE_BROWSER=OFF -DENABLE_VLC=OFF -DENABLE_WEBRTC=ON -DENABLE_AJA=OFF \
+  -DENABLE_VST3=ON -DENABLE_BROWSER=ON -DCEF_ROOT_DIR="$cef" -DENABLE_VLC=OFF -DENABLE_WEBRTC=ON -DENABLE_AJA=OFF \
   -DENABLE_SCRIPTING_PYTHON=OFF
 """
 

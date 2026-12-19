@@ -1028,8 +1028,8 @@ not get a line.
   Windows release ZIP, and the MSI installer once it ships, is signed with the
   project's Azure Artifact Signing certificate; stable releases fail rather
   than publish an unsigned binary. *Windows*, pending merge.
-- **The Linux installer names the missing browser source.** The AppImage has
-  no browser source yet. `install.sh` now says so when the AppImage it
+- **The Linux installer names the missing browser source.** Older
+  AppImages have no browser source. `install.sh` says so when the AppImage it
   installed lacks it, with the command for the Flatpak, which has it. *Linux*,
   pending merge. Issue
   [#1865](https://github.com/obs-rust/obs-studio/issues/1865).
@@ -4144,3 +4144,5 @@ area.
 - **High-refresh Wayland screen capture shows the newest frame.** On a 120-240 Hz display captured into a 60 fps canvas, PipeWire screen capture drew a frame one or two compositor frames old on every tick (+8 to +33 ms); once the source is sustained faster than the output, each tick now draws the newest frame. *Linux*. Issue [#6567](https://github.com/obs-rust/obs-studio/issues/6567).
 
 - **Lower NVENC latency without lookahead.** NVENC now waits for one mini-GOP (B-frames + 3 frames) before reading output instead of the whole surface ring, cutting 50-100 ms of encoder delay at the default 2 B-frames and more on UHQ; lookahead keeps the full ring. Issue [#6572](https://github.com/obs-rust/obs-studio/issues/6572).
+
+- **Browser source in the AppImage.** The Linux x86_64 AppImage ships the browser source (Chromium 156, like the .deb and the Flatpak), so overlays and alert boxes work without another package. The download grows from about 113 MB to 270 MB. *Linux (AppImage)*, pending merge. Issue [#1865](https://github.com/obs-rust/obs-studio/issues/1865).
