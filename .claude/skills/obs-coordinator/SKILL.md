@@ -183,6 +183,10 @@ Linux suite again.
 Review each contributor PR that has no review, starting with the one
 nearest the front of the queue. Check correctness, RED → GREEN, Tier 2 and
 differential coverage, the features ledger, and the rules in AGENTS.md.
+For a PR that adds a visual feature, check the
+[Linux evidence](../../../AGENTS.md#evidence-for-new-visual-features).
+Ask for OBS MCP video when motion, timing, or interaction needs to be shown.
+Accept a screenshot or focused automated check when it shows the behavior.
 A PR that adds or changes Rust tests and has no "Test cost" line
 (obs-worker §4) gets a comment asking for it (#2888).
 Post the findings as a PR review. Fix small, mechanical issues yourself as
