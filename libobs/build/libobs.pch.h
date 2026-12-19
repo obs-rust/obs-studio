@@ -363,3 +363,5 @@
 
 /* obs-video-init-graphics.c */
 #include "obs-video-init-graphics.h"
+/* obs-video-active-states.c */
+#include "obs-video-active-states.h"
