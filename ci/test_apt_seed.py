@@ -179,6 +179,8 @@ class SeedLoopTest(unittest.TestCase):
     def setUp(self):
         self.seed = load()
         self.updates = 0
+        self.downloads = 0
+        self.resolved_after = []
         self.tmp = tempfile.TemporaryDirectory()
         self.directory = Path(self.tmp.name)
 
@@ -189,32 +191,45 @@ class SeedLoopTest(unittest.TestCase):
         if 'update' in command:
             self.updates += 1
         if '--download-only' in command:
+            self.downloads += 1
             for name in CLOSURE:
                 (self.directory / name).write_bytes(b'x')
         return 0
 
     def run_seed(self, closure):
-        with mock.patch.object(self.seed, 'resolved_closure', return_value=closure), \
+        def resolve(packages):
+            self.resolved_after.append(self.updates)
+            return set(closure)
+
+        with mock.patch.object(self.seed, 'resolved_closure', side_effect=resolve), \
                 mock.patch.object(self.seed, 'bounded', side_effect=self.fake_bounded), \
                 mock.patch.object(self.seed.apt_fast, 'prefetch_apt_uris', return_value=None), \
                 mock.patch.object(self.seed.time, 'sleep'):
             return self.seed.seed(self.directory, ['hello', 'jq'], 2700, 12)
 
     def test_first_complete_attempt_ends_the_seed(self):
-        self.assertEqual(self.run_seed(set(CLOSURE)), len(CLOSURE))
+        self.assertEqual(self.run_seed(CLOSURE), len(CLOSURE))
         self.assertEqual(self.updates, 1)
+        self.assertEqual(self.downloads, 1)
 
-    def test_a_held_closure_needs_no_attempt(self):
+    def test_the_closure_is_resolved_after_apt_update(self):
+        # Resolved before the first update, against the runner image's stale
+        # lists, apt named nothing: dispatch run 50500895355 logged 0/0 (#7300).
+        self.run_seed(CLOSURE)
+        self.assertTrue(self.resolved_after)
+        self.assertGreaterEqual(self.resolved_after[0], 1)
+
+    def test_a_held_closure_needs_no_download(self):
         for name in CLOSURE:
             (self.directory / name).write_bytes(b'x')
-        self.run_seed(set(CLOSURE))
-        self.assertEqual(self.updates, 0)
+        self.run_seed(CLOSURE)
+        self.assertEqual(self.updates, 1)
+        self.assertEqual(self.downloads, 0)
 
     def test_without_a_closure_one_idle_round_ends_the_seed(self):
         # Apt gave no closure: the loop stops once a round adds nothing.
         self.run_seed(set())
         self.assertEqual(self.updates, 2)
-
 
 if __name__ == '__main__':
     unittest.main()
