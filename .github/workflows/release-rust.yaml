@@ -269,6 +269,7 @@ jobs:
           job-status: ${{ job.status }}
           version: 0.9.68+patch.afb40697c387
           build-cache: false
+          verify-compile-cache: warn
           prebuild-deps-flags: --release
           cache-key-suffix: ${{ matrix.os == 'linux' && 'linux-host-v3' || '' }}
           save-cache-remote: ${{ github.ref == 'refs/heads/master' }}

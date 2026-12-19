@@ -92,7 +92,7 @@ class CheckFloorTest(unittest.TestCase):
         self.assertRegex(out, r"::notice::.*exempt.*toolchain")
 
     def test_a_small_sample_is_insufficient_data(self):
-        code, out = self.check(ledger(0, 5, native={"compilations": 0}))
+        code, out = self.check(ledger(0, 5, native={"hits": 0, "misses": 3, "compilations": 3}))
         self.assertEqual(code, 0)
         self.assertIn("insufficient data", out)
 
