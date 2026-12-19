@@ -46,19 +46,5 @@ struct obs_video_idle_skip_input {
 	bool encoder_only_mix;
 };
 
-static inline bool obs_video_can_skip_idle_render(const struct obs_video_idle_skip_input *in)
-{
-	if (!in)
-		return false;
-	if (in->raw_active || in->gpu_active)
-		return false;
-	if (in->draw_callbacks > 0 || in->rendered_callbacks > 0)
-		return false;
-	if (in->pending_frames > 0)
-		return false;
-	if (in->encoder_only_mix)
-		return true;
-	if (!in->display_managed)
-		return false;
-	return in->enabled_displays == 0;
-}
+/* Defined in obs-video-idle-skip.c.h (#7288). Hidden in libobs: not EXPORT. */
+bool obs_video_can_skip_idle_render(const struct obs_video_idle_skip_input *in);

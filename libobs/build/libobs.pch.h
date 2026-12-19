@@ -368,3 +368,5 @@
 
 /* obs-video-mix-reuse.c */
 #include "obs-video-mix-reuse.h"
+/* obs-video-idle-skip.c */
+#include "obs-video-idle-skip.h"
