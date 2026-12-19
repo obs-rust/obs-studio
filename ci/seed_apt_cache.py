@@ -24,9 +24,9 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-import re
 import subprocess
 import sys
+import tempfile
 import time
 
 try:
@@ -54,7 +54,6 @@ DEFAULT_BUDGET_SECONDS = 2700
 DEFAULT_ATTEMPTS = 12
 UPDATE_BOUND = 180
 INSTALL_BOUND = 600
-IDLE_SLEEP = 15
 
 
 def selected_packages(path: Path = PACKAGES) -> list[str]:
@@ -94,28 +93,64 @@ def bounded(command: list[str], limit: int) -> int:
         return 124
 
 
-def expected_count(packages: list[str]) -> int:
-    """How many .debs the archive needs: the resolved closure, not the list.
+def closure_command(packages: list[str], archives: Path) -> list[str]:
+    """The apt call that names every .deb the install needs.
+
+    No `-s`: a simulated install prints `Inst` lines and no URI at all, which
+    is why the closure was always empty (#7300). `--print-uris` on its own
+    downloads nothing. It does leave out each .deb already present in
+    Dir::Cache::archives, so the call resolves against an empty directory.
+    """
+    command = ['apt-get', 'install', '-y', '-qq', '--no-install-recommends', '--print-uris',
+               '-o', f'Dir::Cache::archives={archives}', *packages]
+    if os.geteuid() != 0:
+        command.insert(0, 'sudo')
+    return command
+
+
+def parse_closure(output: str) -> set[str]:
+    """The .deb file names in `apt-get --print-uris` output."""
+    return {uri.filename for uri in apt_fast.parse_print_uris(output)}
+
+
+def resolved_closure(packages: list[str]) -> set[str]:
+    """The .debs the archive needs: the resolved closure, not the list.
 
     `apt-packages.txt` names 85 packages, which pull 353 in. Using the list
     length as the completion test stopped the loop after the first attempt
     regardless of how much of the closure had actually arrived (#5556).
+    An empty set means apt would not tell us.
     """
-    command = ['apt-get', '-s', 'install', '-y', '--no-install-recommends', '--print-uris', *packages]
-    if os.geteuid() != 0:
-        command.insert(0, 'sudo')
-    try:
-        output = subprocess.run(command, capture_output=True, text=True, timeout=120).stdout
-    except subprocess.TimeoutExpired:
+    with tempfile.TemporaryDirectory(prefix='apt-closure-') as empty:
+        try:
+            completed = subprocess.run(closure_command(packages, Path(empty)),
+                                       capture_output=True, text=True, timeout=120, check=False)
+        except (OSError, subprocess.TimeoutExpired):
+            return set()
+    if completed.returncode != 0:
+        print(f'apt-get --print-uris exited {completed.returncode}: {completed.stderr.strip()}', flush=True)
+        return set()
+    return parse_closure(completed.stdout)
+
+
+def held(directory: Path, closure: set[str]) -> int:
+    """How many closure .debs the archive holds; older versions do not count."""
+    if not directory.is_dir():
         return 0
-    return len(re.findall(r"'(?:[^']*?/)?([^/'\s]+\.deb)'", output))
+    return sum(1 for name in closure if (directory / name).is_file())
 
 
 def seed(directory: Path, packages: list[str], budget: int, attempts: int) -> int:
     started = time.monotonic()
-    expected = expected_count(packages)
+    closure = resolved_closure(packages)
+    expected = len(closure)
     best = archive_count(directory)
-    print(f'archive starts at {best}/{expected} packages', flush=True)
+    print(f'archive starts at {best} .debs, {held(directory, closure)}/{expected} '
+          f'of the resolved closure', flush=True)
+    # Only an exit we can justify: the closure is what apt would download, and
+    # an empty one means apt would not tell us (#5556, #7300).
+    if expected and held(directory, closure) >= expected:
+        return best
     for attempt in range(1, attempts + 1):
         remaining = budget - int(time.monotonic() - started)
         if remaining < UPDATE_BOUND:
@@ -137,14 +172,16 @@ def seed(directory: Path, packages: list[str], budget: int, attempts: int) -> in
                  '-o', f'Dir::Cache::archives={directory}', *packages],
                 min(INSTALL_BOUND, remaining))
         count = archive_count(directory)
-        print(f'attempt {attempt}: {count}/{expected or "?"} packages (+{count - best})', flush=True)
-        # Only an exit we can justify: expected is the resolved closure, and 0
-        # means apt would not tell us. Without it, stop on no progress instead
-        # of assuming the first attempt finished (#5556).
-        if expected and count >= expected:
+        have = held(directory, closure)
+        print(f'attempt {attempt}: {have}/{expected or "?"} of the closure, '
+              f'{count} .debs (+{count - best})', flush=True)
+        if expected and have >= expected:
             return count
         if count == best:
-            time.sleep(IDLE_SLEEP)
+            # A round that added nothing: apt has nothing more to give this run,
+            # so stop rather than repeat it until the attempts run out.
+            print(f'attempt {attempt}: no progress, stopping', flush=True)
+            break
         best = count
     return archive_count(directory)
 
