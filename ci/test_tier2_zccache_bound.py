@@ -1,0 +1,144 @@
+#!/usr/bin/env -S uv run --script
+"""The Tier 2 zccache bound prunes least recently used entries; it never wipes the cache (#7243 item 3).
+
+    uv run --no-project python -m unittest discover -s ci -p test_tier2_zccache_bound.py
+"""
+
+from __future__ import annotations
+
+import contextlib
+import io
+import re
+import tempfile
+import unittest
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import tier2_zccache_bound as bound
+
+ROOT = Path(__file__).resolve().parent.parent
+WORKFLOW = ROOT / ".github" / "workflows" / "build-project.yaml"
+MIB = 1024 * 1024
+
+
+def step(text: str, name: str) -> str:
+    match = re.search(rf"      - name: {re.escape(name)}\n((?:        .*\n)+)", text)
+    assert match, name
+    return match[1]
+
+
+def fill(directory: Path, name: str, mib: int) -> Path:
+    directory.mkdir(parents=True, exist_ok=True)
+    path = directory / name
+    path.write_bytes(b"\0" * (mib * MIB))
+    return path
+
+
+class FakeZccache:
+    """Stands in for `zccache start/stop`; its daemon logs one maintenance pass on start."""
+
+    def __init__(self, root: Path, evict: list[Path] | None = None, logs_pass: bool = True):
+        self.root, self.evict, self.logs_pass = root, evict or [], logs_pass
+        self.calls: list[tuple[list[str], dict]] = []
+
+    def __call__(self, args: list[str], env: dict) -> int:
+        self.calls.append((args, env))
+        if args[-1] == "start" and self.logs_pass:
+            for path in self.evict:
+                path.unlink()
+            logs = self.root / "v1.15.5" / "logs"
+            logs.mkdir(parents=True, exist_ok=True)
+            stamp = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+            with (logs / "daemon-spawn-1-2.log").open("a", encoding="utf-8") as stream:
+                stream.write(f"\x1b[2m{stamp}\x1b[0m \x1b[32m INFO\x1b[0m disk maintenance pass complete "
+                             "maintenance_kind=Pressure pressure=Hard\n")
+        return 0
+
+
+class PruneTest(unittest.TestCase):
+    def test_prune_runs_one_capped_daemon_pass_and_stops_it(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            old = fill(root / "v1.15.5" / "artifacts", "old", 3)
+            fill(root / "v1.15.5" / "artifacts", "new", 1)
+            fake = FakeZccache(root, evict=[old])
+            self.assertTrue(bound.prune(root, 2 * MIB, "zccache", timeout=5, run=fake, sleep=lambda _: None))
+            self.assertTrue((root / "v1.15.5" / "artifacts" / "new").exists())
+        self.assertEqual([c[0][-1] for c in fake.calls], ["start", "stop"])
+        env = fake.calls[0][1]
+        self.assertEqual((env["ZCCACHE_CACHE_DIR"], env["ZCCACHE_CACHE_SIZE_BYTES"]), (str(root), str(2 * MIB)))
+
+    def test_a_pass_logged_by_an_earlier_run_does_not_count(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            logs = root / "v1.15.5" / "logs"
+            logs.mkdir(parents=True)
+            earlier = (datetime.now(UTC) - timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+            (logs / "daemon-spawn-0-0.log").write_text(f"{earlier} INFO disk maintenance pass complete\n", encoding="utf-8")
+            fake = FakeZccache(root, logs_pass=False)
+            ticks = iter(range(100))
+            self.assertFalse(bound.prune(root, MIB, "zccache", timeout=3, run=fake, sleep=lambda _: None,
+                                         clock=lambda: next(ticks)))
+        self.assertEqual(fake.calls[-1][0][-1], "stop", "the daemon is stopped even when no pass is seen")
+
+
+class MainTest(unittest.TestCase):
+    def run_main(self, *args: str, fake=None) -> str:
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(bound.main(list(args), run=fake or FakeZccache(Path("/nonexistent")),
+                                        sleep=lambda _: None), 0)
+        return out.getvalue()
+
+    def test_no_restored_dir_is_a_notice_on_a_first_run_and_a_warning_after_a_match(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            missing = str(Path(tmp) / "none")
+            self.assertIn("::notice::", self.run_main("--dir", missing, "--cap-mib", "1"))
+            text = self.run_main("--dir", missing, "--cap-mib", "1", "--matched-key", "zccache-tier2-linux-both-abc-")
+        self.assertRegex(text, r"::warning::.*zccache-tier2-linux-both-abc-")
+
+    def test_over_the_cap_on_master_prunes_and_keeps_the_newest_entries(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "cache"
+            old = fill(root / "v1.15.5" / "artifacts", "old", 3)
+            fill(root / "v1.15.5" / "artifacts", "new", 1)
+            text = self.run_main("--dir", str(root), "--cap-mib", "2", "--prune", fake=FakeZccache(root, evict=[old]))
+            self.assertTrue(root.is_dir(), "never rm -rf the cache")
+            self.assertTrue((root / "v1.15.5" / "artifacts" / "new").exists())
+        self.assertIn("::notice::", text)
+        self.assertNotIn("starting cold", text)
+
+    def test_a_prune_that_leaves_the_cache_over_the_cap_is_an_error_and_keeps_it(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "cache"
+            fill(root / "v1.15.5" / "artifacts", "big", 3)
+            text = self.run_main("--dir", str(root), "--cap-mib", "2", "--prune", "--timeout", "0",
+                                 fake=FakeZccache(root, logs_pass=False))
+            self.assertTrue((root / "v1.15.5" / "artifacts" / "big").exists())
+        self.assertIn("::error::", text)
+
+    def test_without_prune_an_oversized_cache_is_only_reported(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "cache"
+            fill(root, "big", 3)
+            fake = FakeZccache(root)
+            text = self.run_main("--dir", str(root), "--cap-mib", "2", fake=fake)
+        self.assertEqual(fake.calls, [])
+        self.assertIn("MiB", text)
+
+
+class WorkflowTest(unittest.TestCase):
+    def test_bound_step_prunes_instead_of_wiping(self):
+        text = WORKFLOW.read_text(encoding="utf-8")
+        body = step(text, "Bound zccache 🧹")
+        self.assertNotIn("rm -rf", body)
+        self.assertNotIn("starting cold", body)
+        self.assertIn("uv run --no-project ci/tier2_zccache_bound.py", body)
+        self.assertIn("--cap-mib 2048", body)
+        self.assertIn('[ "$GITHUB_REF" = refs/heads/master ] && args+=(--prune)', body)
+        # The pass needs the pinned zccache, so it is installed first.
+        self.assertLess(text.index("      - name: Install zccache 📦"), text.index("      - name: Bound zccache 🧹"))
+
+
+if __name__ == "__main__":
+    unittest.main()

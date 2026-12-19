@@ -228,6 +228,42 @@ class FailOpenTest(unittest.TestCase):
         self.assertEqual((out["counter_source"], out["sha"], out["event"]), ("journal", "abc", "merge_group"))
         self.assertEqual((out["eligible_hit_rate"], out["changed_inputs_known"]), (1.0, True))
 
+    def test_tier2_counts_soldrs_store_not_the_c_launcher_cache(self):
+        """#7243 (1): soldr printed 0 HIT, 143 MISS while the ledger said n/a (no compilations).
+
+        soldr keeps its store under $SOLDR_CACHE_DIR/cache/zccache whatever ZCCACHE_CACHE_DIR
+        says, and `soldr cache report` only has the last cargo command (0 compilations)."""
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp).resolve()
+            write_journal(base / "soldr" / "cache" / "zccache", "123",
+                          [row(key=f"m{i}", miss_reason="context_not_found") for i in range(143)])
+            native = base / "tier2-zccache" / "v1.15.5" / "logs"
+            native.mkdir(parents=True)
+            (native / "compile_journal.jsonl").write_text(
+                "\n".join(json.dumps(r) for r in (row("hit", key="a"), row("hit", key="b"), row(key="c"))) + "\n",
+                encoding="utf-8")
+            report = json.dumps({"last_session": {"compilations": 0, "hits": 0, "misses": 0}})
+            output = base / "out" / "ledger.json"
+            env = {"SOLDR_CACHE_DIR": str(base / "soldr"), "ZCCACHE_CACHE_DIR": str(base / "elsewhere")}
+            with mock.patch.dict("os.environ", env, clear=True), \
+                    mock.patch.object(cache_ledger, "read_report", return_value=report):
+                self.assertEqual(cache_ledger.main(["--output", str(output), "--lane", "tier2-linux-build",
+                                                    "--workspace", str(base),
+                                                    "--native-cache-dir", str(base / "tier2-zccache")]), 0)
+            out = json.loads(output.read_text(encoding="utf-8"))
+        self.assertEqual((out["counter_source"], out["compilations"], out["hits"], out["misses"]),
+                         ("journal", 143, 0, 143))
+        self.assertEqual(out["eligible_hit_rate"], 0.0)
+        native_out = out["native"]
+        self.assertEqual((native_out["compilations"], native_out["hits"], native_out["misses"]), (3, 2, 1))
+        self.assertAlmostEqual(native_out["eligible_hit_rate"], 2 / 3)
+
+    def test_soldr_store_defaults_to_zccache_cache_dir_without_soldr_cache_dir(self):
+        self.assertEqual(cache_ledger.soldr_store({"ZCCACHE_CACHE_DIR": "/z"}), Path("/z"))
+        self.assertEqual(cache_ledger.soldr_store({"SOLDR_CACHE_DIR": "/s", "ZCCACHE_CACHE_DIR": "/z"}),
+                         Path("/s/cache/zccache"))
+        self.assertIsNone(cache_ledger.soldr_store({}))
+
     def test_main_survives_an_internal_error(self):
         with tempfile.TemporaryDirectory() as tmp, mock.patch.object(cache_ledger, "collect", side_effect=RuntimeError):
             out = self.run_main(Path(tmp), {})
@@ -315,6 +351,11 @@ class WorkflowTest(unittest.TestCase):
         self.assertEqual(text.count("continue-on-error: true"), 2)
         self.assertIn("uv run --no-project ci/cache_ledger.py", text)
         self.assertIn("cache ledger unavailable", text)
+
+    def test_action_records_the_c_cache_apart_from_soldrs_store(self):
+        # #7243 (1): the input names the launcher's cache, never soldr's store.
+        text = ACTION.read_text(encoding="utf-8")
+        self.assertIn('args+=(--native-cache-dir "$CACHE_LEDGER_CACHE_DIR")', text)
 
     def test_wrapper_is_enabled(self):
         text = WORKFLOW.read_text(encoding="utf-8")

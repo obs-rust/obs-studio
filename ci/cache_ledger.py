@@ -1,10 +1,16 @@
 #!/usr/bin/env -S uv run --script
 """Turn one CI job's cache data into one JSON record; never fail the job.
 
-Sources, best first: compile journals under the zccache directory (deduplicated
-across history directories, filtered to this job with --since), then the
-`soldr cache report` session (soldr_cache_report.py), then a job log's
-`zccache status` lines (backfill for runs from before this ledger).
+Sources, best first: compile journals in soldr's store (deduplicated across
+history directories, filtered to this job with --since), then the `soldr cache
+report` session (soldr_cache_report.py), then a job log's `zccache status` lines
+(backfill for runs from before this ledger).
+
+soldr's store is $SOLDR_CACHE_DIR/cache/zccache: soldr ignores ZCCACHE_CACHE_DIR,
+and `soldr cache report` holds only the last cargo command, so a job whose last
+command compiled nothing reads 0 there however many units it rebuilt (#7243).
+A job that also runs a standalone zccache as its C/C++ launcher passes that
+directory as --native-cache-dir; its counters are recorded apart, under `native`.
 
 SOLDR_RUSTC_WRAPPER=none is a statement about Rust only. A bypassed job with no
 compilations is n/a, never 0%; one with compilations (Tier 2's zccache launcher)
@@ -23,6 +29,7 @@ import json
 import os
 import re
 import sys
+import tomllib
 import urllib.error
 import urllib.request
 from collections import Counter
@@ -83,6 +90,18 @@ def journal_rows(path: Path) -> tuple[list[dict], int]:
     return rows, malformed
 
 
+# soldr's embedded store keeps one journal per workspace; a standalone zccache
+# daemon keeps one per version store.
+JOURNAL_GLOBS = ("history/*/compile_journal.jsonl", "v*/logs/compile_journal.jsonl")
+
+
+def soldr_store(env: dict) -> Path | None:
+    """Where soldr's embedded zccache journals live."""
+    if env.get("SOLDR_CACHE_DIR"):
+        return Path(env["SOLDR_CACHE_DIR"]) / "cache" / "zccache"
+    return Path(env["ZCCACHE_CACHE_DIR"]) if env.get("ZCCACHE_CACHE_DIR") else None
+
+
 def read_journals(cache_dir: Path | None, since: datetime | None = None) -> tuple[list[dict], int, int]:
     """Return (unique rows, raw row count, malformed lines). Unreadable files are skipped."""
     if cache_dir is None:
@@ -90,7 +109,7 @@ def read_journals(cache_dir: Path | None, since: datetime | None = None) -> tupl
     unique: dict[tuple, dict] = {}
     raw = malformed = 0
     try:
-        paths = sorted(cache_dir.glob("history/*/compile_journal.jsonl"))[:MAX_JOURNALS]
+        paths = sorted(p for pattern in JOURNAL_GLOBS for p in cache_dir.glob(pattern))[:MAX_JOURNALS]
     except OSError:
         return [], 0, 0
     for path in paths:
@@ -291,14 +310,45 @@ def build_record(
     }
 
 
+def native_record(rows: list[dict], changed: set[str] | None, root: Path) -> dict:
+    """The C/C++ launcher cache's counters, kept apart from soldr's."""
+    counts = count_rows(rows, changed, root)
+    rate = eligible_hit_rate(counts["hits"], counts["misses"], counts["misses_from_changed_inputs"])
+    display = "n/a (no compilations)" if rate is None else f"{rate * 100:.1f}%"
+    return counts | {"eligible_hit_rate": rate, "eligible_hit_rate_display": display}
+
+
 def summary_line(record: dict) -> str:
     layers = record.get("layers") or []
     hit = sum(1 for layer in layers if layer.get("status") == "HIT")
     layer_text = f"; layers {hit}/{len(layers)} HIT" if layers else ""
+    native = record.get("native")
+    native_text = (f"; native C/C++ **{native.get('eligible_hit_rate_display')}** "
+                   f"({native.get('hits')} hits / {native.get('misses')} misses)") if isinstance(native, dict) else ""
     return (
         f"- cache ledger `{record.get('lane')}`: **{record.get('eligible_hit_rate_display')}** "
-        f"({record.get('hits')} hits / {record.get('misses')} misses, source {record.get('counter_source')}){layer_text}"
+        f"({record.get('hits')} hits / {record.get('misses')} misses, source {record.get('counter_source')})"
+        f"{native_text}{layer_text}"
     )
+
+
+# A change to these rebuilds everything, so the lane's floor does not apply (#7247).
+TOOLCHAIN_PATHS = frozenset({"rust-toolchain.toml"})
+
+
+def toolchain_changed(changed: set[str] | None) -> bool | None:
+    return None if changed is None else bool(changed & TOOLCHAIN_PATHS)
+
+
+def warn_if_unmeasured(record: dict) -> None:
+    """A lane that compiles but left no compile data hid a cold cache before (#7243, #7250): say so."""
+    display = str(record.get("eligible_hit_rate_display") or "")
+    native = record.get("native") if isinstance(record.get("native"), dict) else {}
+    if record.get("wrapper_state") == "bypassed" or record.get("compilations") or native.get("compilations"):
+        return
+    print(f"::warning::cache ledger `{record.get('lane')}`: {display}: no compile data for a lane that "
+          f"compiles (source {record.get('counter_source')}), so its cache hit rate cannot be judged. "
+          "A kept target tree that compiled nothing also lands here.")
 
 
 def collect(args: argparse.Namespace) -> dict:
@@ -316,7 +366,7 @@ def collect(args: argparse.Namespace) -> dict:
                                       env.get("GITHUB_TOKEN"))
     report_counters, versions = counters_from_report(read_report())
     since = parse_ts(args.since)
-    cache_dir = args.cache_dir or (Path(env["ZCCACHE_CACHE_DIR"]) if env.get("ZCCACHE_CACHE_DIR") else None)
+    cache_dir = args.cache_dir or soldr_store(env)
     rows, raw_rows, malformed = read_journals(cache_dir, since)
     notes = []
     if rows:
@@ -331,10 +381,95 @@ def collect(args: argparse.Namespace) -> dict:
                           versions=versions, layers=layers, changed_known=changed is not None, notes=notes)
     if phase is not None:
         record["setup_phase_summary"] = phase
+    record["toolchain_changed"] = toolchain_changed(changed)
+    if args.native_cache_dir:
+        native_rows, native_raw, native_bad = read_journals(args.native_cache_dir, since)
+        record["native"] = native_record(native_rows, changed, root)
+        record["notes"].append(f"native journal rows: {native_raw} raw, {len(native_rows)} unique, {native_bad} malformed")
     return record
 
 
+def floor_counters(record: dict, counter: str) -> dict | None:
+    if counter == "native":
+        native = record.get("native")
+        return native if isinstance(native, dict) else None
+    return record
+
+
+def judge_floor(row: dict, defaults: dict, record: dict | None, event: str, warm: set[str]) -> tuple[str, bool]:
+    """(the line to print, whether it fails the job) for one floor row."""
+    counter = row.get("counter", "rust")
+    name = f"{row.get('lane')}" + (" (native)" if counter == "native" else "")
+    floor = float(row.get("floor", 0))
+    mode = row.get("mode", defaults.get("mode", "warn"))
+    events = row.get("events", defaults.get("events", ["merge_group"]))
+    minimum = int(row.get("min_compilations", defaults.get("min_compilations", 20)))
+    breach = "::error::" if mode == "error" else "::warning::"
+    if event not in events:
+        return f"cache floor {name}: checked on {', '.join(events)} only, not {event or 'this event'}", False
+    if record is None:
+        return f"{breach}cache floor {name}: no cache ledger record, so its {floor:.0%} floor cannot pass", mode == "error"
+    if record.get("toolchain_changed"):
+        return f"::notice::cache floor {name}: exempt, the toolchain changed against the base", False
+    is_warm = counter in warm
+    if mode == "error" and not is_warm:
+        return f"::notice::cache floor {name}: exempt, no warm cache was restored for it", False
+    counts = floor_counters(record, counter) or {}
+    compilations = counts.get("compilations") if type(counts.get("compilations")) is int else 0
+    warm_text = f"warm cache: {'yes' if is_warm else 'no'}"
+    if compilations == 0:
+        return (f"{breach}cache floor {name}: no compile data ({counts.get('eligible_hit_rate_display', 'no record')}) "
+                f"for a lane that compiles, so its {floor:.0%} floor cannot pass ({warm_text})"), mode == "error"
+    if compilations < minimum:
+        return f"::notice::cache floor {name}: insufficient data, {compilations} compilations < {minimum}", False
+    rate = counts.get("eligible_hit_rate")
+    if not isinstance(rate, (int, float)):
+        return f"cache floor {name}: every miss came from changed inputs; nothing eligible to judge", False
+    if rate < floor:
+        return (f"{breach}cache floor {name}: {rate * 100:.1f}% < {floor * 100:.0f}% eligible hit rate "
+                f"({counts.get('hits')} hits / {counts.get('misses')} misses, {warm_text})"), mode == "error"
+    return f"cache floor {name}: {rate * 100:.1f}% >= {floor * 100:.0f}% ({warm_text})", False
+
+
+def read_record(path: Path) -> dict | None:
+    try:
+        record = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, ValueError):
+        return None
+    return record if isinstance(record, dict) else None
+
+
+def check_floor(argv: list[str]) -> int:
+    """Hold a ledger record to ci/cache-floors.toml (#7247). Exit 1 only for an error-mode breach."""
+    parser = argparse.ArgumentParser(description="check a cache ledger record against its lane's floors")
+    parser.add_argument("--check-floor", type=Path, required=True, help="the floors file")
+    parser.add_argument("--record", type=Path, required=True, help="this job's ledger.json")
+    parser.add_argument("--lane", default="", help="the lane, when the record is missing")
+    parser.add_argument("--event", default=os.environ.get("GITHUB_EVENT_NAME", ""))
+    parser.add_argument("--warm", default="", help="counters (rust, native) a warm cache was restored for")
+    args = parser.parse_args(argv)
+    try:
+        config = tomllib.loads(args.check_floor.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, tomllib.TOMLDecodeError) as error:
+        print(f"::warning::cache floors unreadable ({type(error).__name__}): no floor was checked")
+        return 0
+    defaults = config.get("defaults") if isinstance(config.get("defaults"), dict) else {}
+    record = read_record(args.record)
+    lane = args.lane or (record or {}).get("lane")
+    warm = {item.strip() for item in args.warm.split(",") if item.strip()}
+    failed = False
+    for row in config.get("floor", []):
+        if isinstance(row, dict) and (not lane or row.get("lane") == lane):
+            line, fails = judge_floor(row, defaults, record, args.event, warm)
+            print(line)
+            failed |= fails
+    return 1 if failed else 0
+
+
 def main(argv: list[str] | None = None) -> int:
+    argv = sys.argv[1:] if argv is None else argv
+    if "--check-floor" in argv:
+        return check_floor(argv)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--summary", type=Path, help="append one Markdown line here")
@@ -342,7 +477,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--lane")
     parser.add_argument("--os")
     parser.add_argument("--arch")
-    parser.add_argument("--cache-dir", type=Path)
+    parser.add_argument("--cache-dir", type=Path, help="soldr's store (default: $SOLDR_CACHE_DIR/cache/zccache)")
+    parser.add_argument("--native-cache-dir", type=Path, help="a standalone zccache launcher's cache, recorded as `native`")
     parser.add_argument("--workspace")
     parser.add_argument("--since", help="ignore journal rows older than this ISO time")
     parser.add_argument("--changed-paths", type=Path, help="file with one changed path per line")
@@ -354,6 +490,7 @@ def main(argv: list[str] | None = None) -> int:
         record = {"schema": SCHEMA, "job": args.job, "lane": args.lane, "counter_source": "none",
                   "eligible_hit_rate": None, "eligible_hit_rate_display": "n/a (ledger error)",
                   "notes": [f"ledger error: {type(error).__name__}"]}
+    warn_if_unmeasured(record)
     try:
         args.output.parent.mkdir(parents=True, exist_ok=True)
         args.output.write_text(json.dumps(record, indent=2, sort_keys=True) + "\n", encoding="utf-8")

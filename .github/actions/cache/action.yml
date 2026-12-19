@@ -28,6 +28,9 @@ outputs:
   cache-hit:
     description: 'true when a restore found an exact key match'
     value: ${{ steps.restore.outputs.cache-hit }}
+  cache-matched-key:
+    description: 'the key a restore matched (exact or by prefix); empty when nothing was restored'
+    value: ${{ steps.restore.outputs.cache-matched-key }}
 
 runs:
   using: composite

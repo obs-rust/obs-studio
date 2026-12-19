@@ -90,27 +90,38 @@ What not to do:
   fails to load the workspace (`failed to load manifest for workspace member
   rust/target`).
 
-Known pitfall: zccache has replayed stale Rust compiler output. Both the build
-and release workflows set `SOLDR_RUSTC_WRAPPER=none` for setup/cook and native
-Rust consumers; the local gate sets it too (`OBS_GATE_ZCCACHE=1` opts back in
-locally). Pinned soldr 0.9.68+patch.afb40697c387 defaults to the managed wrapper without this
-override, and [zccache#1943](https://github.com/zackees/zccache/issues/1943)
-remains unresolved. This safeguard preserves standalone C/C++ compiler
-caching and soldr cook/target archives. All seven setup-soldr callsites also
-set `build-cache: false`: the full-run audit observed no embedded session
-across all eight expanded build lanes, despite transferring compiler-store
-archives (42.9 MB and 1.1–2.2 s in the inspected Linux host jobs). This input
-removes embedded compiler-store transport; it preserves cook, registry and
-toolchain layers (the Tier 2 builds set `prebuild-deps: none`: Linux compiles Rust only in
+Rust compiles go through soldr's managed zccache wrapper in every workflow:
+no workflow sets `SOLDR_RUSTC_WRAPPER=none` (#3437, #6876;
+`ci/test_rust_cache_policy.py` fails one that does). All seventeen
+setup-soldr call sites still set `build-cache: false`, which keeps the
+compiler store out of the 10 GB Actions cache budget. That is not the end
+state: with the pinned setup-soldr, `build-cache: false` also skips the
+fleet and S3 tiers, so hosted Rust lanes start from an empty store (#7241,
+forge-ci/setup-soldr#797). Cook, registry and toolchain layers are kept (the
+Tier 2 builds set `prebuild-deps: none`: Linux compiles Rust only in
 Corrosion's own target dir, #3027, and macOS/Windows only there and in
-`--target <triple>` build trees, #3034). The unused `setup-soldr:build-cache` retention family is
-also retired, allowing the janitor to reclaim legacy archives rather than
-protecting them as a family's newest entry. The October 18 inventory held
-three such archives totaling 183,330,575 bytes. This is reclaimable storage,
-not proof of repository-wide headroom or a measured CI speedup. Reconsider
-the layer and declare its family again only when the compiler correctness probe
-passes and a consumer demonstrates useful reuse. The release callsite follows
-the same bypass policy; no release runtime comparison is claimed.
+`--target <triple>` build trees, #3034).
+
+Each Rust lane records a cache ledger (`.github/actions/job-cache-ledger`,
+`ci/cache_ledger.py`). Its counters come from soldr's own store,
+`$SOLDR_CACHE_DIR/cache/zccache` (soldr ignores `ZCCACHE_CACHE_DIR`), not from
+`soldr cache report`, which holds only the last cargo command. Tier 2 Linux
+also records its standalone C/C++ zccache apart, as `native` (#7243).
+After the ledger, `Check cache floor 📉` holds the record to its lane's
+eligible hit-rate floor in `ci/cache-floors.toml`, on merge-group runs only
+(#7247). Every floor is `warn` for now: a breach, or a lane that compiled with
+no compile data, is an annotation. A lane switches to `error` in its own PR
+after 10 consecutive merge-group runs above its floor; an error-mode floor
+fails only a job that restored a warm cache, and exempts a toolchain bump or
+fewer than 20 compilations. Every setup-soldr call site also sets
+`verify-compile-cache: warn`.
+
+The hosted Tier 2 Linux C cache (`.tier2-zccache`) is restored on every run
+and saved only by master. Before the master build, `ci/tier2_zccache_bound.py`
+runs one zccache disk-maintenance pass with `ZCCACHE_CACHE_SIZE_BYTES` set to
+the 2 GiB cap, which evicts the least recently used entries and keeps the
+rest. It used to delete the whole cache above the cap, so master rebuilt C
+cold and saved a cold cache for every PR (#7243).
 Soldr 0.9.38 fixes source mtime truncation during archive replay (#1359).
 Regenerated local `obs-util` full and base plus delta archives preserve the
 exact nanosecond timestamp and report Fresh with the wrapper disabled. The

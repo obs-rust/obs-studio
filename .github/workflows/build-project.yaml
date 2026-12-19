@@ -547,6 +547,7 @@ jobs:
           verdict-scope: build-project
           version: 0.9.68+patch.afb40697c387
           build-cache: false
+          verify-compile-cache: warn
           # Fleet cache (forge-ci/cache): the tier that a merge_group run may
           # publish to, which actions/cache structurally cannot. Inert unless
           # vars.FLEET_CACHE_URL is set, so this is a no-op until the store is
@@ -1531,6 +1532,7 @@ jobs:
           verdict-scope: build-project
           version: 0.9.68+patch.afb40697c387
           build-cache: false
+          verify-compile-cache: warn
           # Cook the workspace dependencies the app build compiles anyway.
           prebuild-deps-flags: --release
           save-cache-remote: ${{ github.ref == 'refs/heads/master' }}
@@ -1878,6 +1880,7 @@ jobs:
           # soldr 0.9.54 embeds zccache 1.15.14+ (has zackees/zccache#1937).
           version: 0.9.68+patch.afb40697c387
           build-cache: false
+          verify-compile-cache: warn
           # Fast Gate's consumer is `cargo test`, so cook the `test` profile
           # it compiles in: a `--release` cook on core runs left that build
           # rebuilding from scratch (1m09s-1m37s, #2661).
@@ -2214,6 +2217,7 @@ jobs:
           verdict-scope: build-project
           version: 0.9.68+patch.afb40697c387
           build-cache: false
+          verify-compile-cache: warn
           # Compile-only C/C++ lane; opt-in Rust linking uses a cross-target
           # release tree, not this host dev cook (#3767).
           prebuild-deps: none
@@ -2325,6 +2329,7 @@ jobs:
           verdict-scope: build-project
           version: 0.9.68+patch.afb40697c387
           build-cache: false
+          verify-compile-cache: warn
           # One Linux layer with Fast Gate: a second profile is a second 1.2 GB
           # entry of the `deps` family (#2661).
           prebuild-deps-flags: --profile dev -- --tests
@@ -2436,6 +2441,7 @@ jobs:
           verdict-scope: build-project
           version: 0.9.68+patch.afb40697c387
           build-cache: false
+          verify-compile-cache: warn
           prebuild-deps-flags: --profile dev -- --tests
           cache-key-suffix: linux-host-v3
           save-cache-remote: ${{ github.ref == 'refs/heads/master' }}
@@ -2491,6 +2497,7 @@ jobs:
           verdict-scope: build-project
           version: 0.9.68+patch.afb40697c387
           build-cache: false
+          verify-compile-cache: warn
           prebuild-deps-flags: --profile dev -- --tests
           cache-key-suffix: linux-host-v3
           save-cache-remote: ${{ github.ref == 'refs/heads/master' }}
@@ -2573,6 +2580,7 @@ jobs:
           verdict-scope: build-project
           version: 0.9.68+patch.afb40697c387
           build-cache: false
+          verify-compile-cache: warn
           # Cross-release archives and Corrosion use separate target trees (#5224).
           prebuild-deps: none
           cargo-registry-cache: true
@@ -2630,6 +2638,7 @@ jobs:
           verdict-scope: build-project
           version: 0.9.68+patch.afb40697c387
           build-cache: false
+          verify-compile-cache: warn
           # Cross target tree; no host Rust consumer reuses a cook (#5844).
           prebuild-deps: none
           cargo-registry-cache: true
@@ -2708,6 +2717,7 @@ jobs:
           verdict-scope: build-project
           version: 0.9.68+patch.afb40697c387
           build-cache: false
+          verify-compile-cache: warn
           # One Linux layer with Fast Gate: a second profile is a second 1.2 GB
           # entry of the `deps` family (#2661).
           prebuild-deps-flags: --profile dev -- --tests
@@ -2792,6 +2802,7 @@ jobs:
           verdict-scope: build-project
           version: 0.9.68+patch.afb40697c387
           build-cache: false
+          verify-compile-cache: warn
           prebuild-deps-flags: --profile dev -- --tests
           cache-key-suffix: linux-host-v3
           solo-toolchain-cache: false
@@ -3004,6 +3015,7 @@ jobs:
           # soldr 0.9.54 embeds zccache 1.15.14+ (has zackees/zccache#1937).
           version: 0.9.68+patch.afb40697c387
           build-cache: false
+          verify-compile-cache: warn
           prebuild-deps-flags: --profile dev -- --tests
           save-cache-remote: ${{ github.ref == 'refs/heads/master' }}
           # S3 remote cache: bucket forge-ci on DO Spaces nyc3; the 50G watermark is
@@ -3404,6 +3416,7 @@ jobs:
       # from a PR or queue ref is unreachable by other runs). The queue hands
       # its copy to the master push of the same commit (#7242, below).
       - uses: ./.github/actions/cache
+        id: zccache-restore
         if: steps.pcache.outputs.zccache == ''
         with:
           mode: restore
@@ -3412,25 +3425,33 @@ jobs:
           restore-keys: |
             zccache-tier2-linux-both-
             zccache-tier2-linux-
-      # zccache has no age-based eviction (ccache --evict-older-than), so a
-      # master push drops a restored cache over 2 GiB and rebuilds it cold:
-      # the saved cache stays about the size of one build. In this container
-      # ${{ github.workspace }} in a script is the unmounted host path, so the
-      # bound never ran and the archive grew to 2.1 GB (#3026): use the
-      # container's $GITHUB_WORKSPACE, and print the size on every run.
+      # GATE-001 mirror (local-gate.toml): the same validate.sh the local
+      # gate's tier2-linux lane runs in Docker (build and test in one go).
+      # The compiler launcher validate.sh configures (BUILD.md, #957): the
+      # pinned, checksummed zccache release.
+      - name: Install zccache 📦
+        run: |
+          : Install zccache 📦
+          uv run --no-project rust/tools/linux-validate/install_zccache.py "$HOME/.local/bin"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      # The master save would grow without bound, so before the build that
+      # saves it, zccache's own disk maintenance evicts least recently used
+      # entries down to the 2 GiB cap (#7243; it used to rm -rf the whole cache
+      # and save a cold one). PRs only report the size. In this container
+      # ${{ github.workspace }} in a script is the unmounted host path (#3026):
+      # use the container's $GITHUB_WORKSPACE.
       - name: Bound zccache 🧹
+        env:
+          TIER2_ZCCACHE_MATCHED_KEY: ${{ steps.zccache-restore.outputs.cache-matched-key }}
         run: |
           : Bound zccache 🧹
           dir="${{ steps.pcache.outputs.zccache }}"
           [ -n "$dir" ] && { echo "persistent zccache is $(du -sm "$dir" | cut -f1) MiB; the runner hooks cap it"; exit 0; }
-          dir="$GITHUB_WORKSPACE/.tier2-zccache"
-          [ -d "$dir" ] || { echo "no zccache dir restored"; exit 0; }
-          mb=$(du -sm "$dir" | cut -f1)
-          echo "zccache dir is ${mb} MiB"
-          if [ "$GITHUB_EVENT_NAME" != pull_request ] && [ "$GITHUB_REF" = refs/heads/master ] && [ "$mb" -gt 2048 ]; then
-            echo "over 2048 MiB on master; starting cold"
-            rm -rf "$dir"
-          fi
+          args=(--dir "$GITHUB_WORKSPACE/.tier2-zccache" --cap-mib 2048 --zccache "$HOME/.local/bin/zccache"
+            --matched-key "$TIER2_ZCCACHE_MATCHED_KEY")
+          [ "$GITHUB_EVENT_NAME" != pull_request ] && [ "$GITHUB_REF" = refs/heads/master ] && args+=(--prune)
+          uv run --no-project ci/tier2_zccache_bound.py "${args[@]}"
 
       # Production hybrid libobs builds the Rust ports through Corrosion;
       # the shims put soldr's cargo/rustc (rust-toolchain.toml) on PATH.
@@ -3444,6 +3465,7 @@ jobs:
           verdict-scope: build-project
           version: 0.9.68+patch.afb40697c387
           build-cache: false
+          verify-compile-cache: warn
           # Corrosion builds Rust in its own target dir under the CMake tree,
           # so a cooked workspace target/ is loaded (12 s) and never used
           # (#3027). Keep the crate sources for Corrosion's cargo.
@@ -3489,16 +3511,6 @@ jobs:
             [ -s "$f" ] && [ ! -s ".tier2-cost/${f##*/}" ] && cp "$f" .tier2-cost/
           done
           ls -l .tier2-cost
-
-      # GATE-001 mirror (local-gate.toml): the same validate.sh the local
-      # gate's tier2-linux lane runs in Docker (build and test in one go).
-      # The compiler launcher validate.sh configures (BUILD.md, #957): the
-      # pinned, checksummed zccache release.
-      - name: Install zccache 📦
-        run: |
-          : Install zccache 📦
-          uv run --no-project rust/tools/linux-validate/install_zccache.py "$HOME/.local/bin"
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
       # The restored .tier2-zccache carries earlier runs' journals.
       - name: Mark Cache Ledger Start 📒
@@ -3668,6 +3680,7 @@ jobs:
           # Hosted: the backing zccache session's journal (tier2_front_cache.py, #7261).
           cache-dir: ${{ steps.pcache.outputs.zccache || format('{0}/tier2-zccache-journal', runner.temp) }}
           since: ${{ env.CACHE_LEDGER_SINCE }}
+          warm: ${{ (steps.zccache-restore.outputs.cache-matched-key != '' || steps.pcache.outputs.zccache != '') && 'native' || '' }}
 
   rust-linux-tier2:
     name: Rust Tier 2 Linux 🐧 (tests ${{ matrix.mode }}${{ matrix.part != 'suite' && format(', {0}', matrix.part) || '' }})
@@ -4127,6 +4140,7 @@ jobs:
           verdict-scope: build-project
           version: 0.9.68+patch.afb40697c387
           build-cache: false
+          verify-compile-cache: warn
           prebuild-deps: none
           cargo-registry-cache: true
           cache-key-suffix: linux-host-v3
@@ -4305,6 +4319,7 @@ jobs:
           # outputs <crate>-<hash>.lib (zackees/zccache#1937).
           version: 0.9.68+patch.afb40697c387
           build-cache: false
+          verify-compile-cache: warn
           # validate.sh/.ps1 build Rust with --target <triple> into
           # build/cargo-native-* and through Corrosion, so a cooked workspace
           # target/release (20-22 s) is never read (#3034). Keep the crate
@@ -4480,6 +4495,7 @@ jobs:
           # outputs <crate>-<hash>.lib (zackees/zccache#1937).
           version: 0.9.68+patch.afb40697c387
           build-cache: false
+          verify-compile-cache: warn
           # validate.sh/.ps1 build Rust with --target <triple> into
           # build/cargo-native-* and through Corrosion, so a cooked workspace
           # target/release (20-22 s) is never read (#3034). Keep the crate
