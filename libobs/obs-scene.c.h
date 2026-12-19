@@ -606,42 +606,8 @@ cleanup:
 	GS_DEBUG_MARKER_END();
 }
 
-static void scene_video_render(void *data, gs_effect_t *effect)
-{
-	obs_scene_item_ptr_array_t remove_items;
-	struct obs_scene *scene = data;
-	struct obs_scene_item *item;
-
-	da_init(remove_items);
-
-	video_lock(scene);
-
-	if (!scene->is_group) {
-		bool size_changed = scene_size_changed(scene);
-		update_transforms_and_prune_sources(scene, &remove_items, NULL, size_changed);
-	}
-
-	gs_blend_state_push();
-	gs_reset_blend_state();
-
-	item = scene->first_item;
-	while (item) {
-		if (os_atomic_load_bool(&item->user_visible) || scene_transition_active(item->hide_transition))
-			render_item(item);
-
-		item = item->next;
-	}
-
-	gs_blend_state_pop();
-
-	video_unlock(scene);
-
-	for (size_t i = 0; i < remove_items.num; i++)
-		obs_sceneitem_release(remove_items.array[i]);
-	da_free(remove_items);
-
-	UNUSED_PARAMETER(effect);
-}
+/* In obs-scenes-video-render-fields.c.h, later in this unity group (#7302). */
+static void scene_video_render(void *data, gs_effect_t *effect);
 
 /* In obs-scenes-add-internal.c.h, later in this unity group (#7295). */
 static obs_sceneitem_t *obs_scene_add_internal(obs_scene_t *scene, obs_source_t *source, obs_sceneitem_t *insert_after,

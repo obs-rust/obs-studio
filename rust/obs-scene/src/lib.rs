@@ -101,6 +101,7 @@ pub mod scene_resize;
 pub mod scene_save;
 pub mod scene_size;
 pub mod scene_type_create;
+pub mod scene_video_render;
 pub mod scene_video_tick;
 pub mod scene_would_recurse;
 pub mod sceneitem_save_add;

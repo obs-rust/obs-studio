@@ -1,0 +1,5 @@
+# obs_scene_video_render_run(): scene_video_render() of
+# obs-scenes-video-render.c.h, the scene and group source types'
+# .video_render inside libobs (#7302). Not in any public header, so the
+# shim stays hidden.
+obs_scene_video_render_run
