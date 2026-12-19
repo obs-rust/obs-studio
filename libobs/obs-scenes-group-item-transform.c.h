@@ -1,12 +1,14 @@
 #include "libobs/build/libobs.pch.h"
 
 /* get_ungrouped_transform(), remove_group_transform() and
- * apply_group_transform(), moved verbatim out of obs-scene.c.h (#7234). They
- * stay static for obs-scene-save-fields.c.h,
- * obs-sceneitem-group-add-remove-fields.c.h,
- * obs-sceneitem-group-ungroup-fields.c.h, obs-scene-insert-group-fields.c.h
- * and obs-scene-reorder-items2-fields.c.h, which declare them, and call the
- * coordinate conversions of obs-scene.c.h, earlier in this unity group. */
+ * apply_group_transform(), moved verbatim out of obs-scene.c.h (#7234), kept
+ * for the C reference (group libobs.ported-scenes-group-item-transform),
+ * where obs-scenes-group-item-transform-entry.c.h gives them the coordinate
+ * conversions of obs-scene.c.h and the obs_scene_group_item_*_run() symbols.
+ * The hybrid runs the Rust port (obs-scene::group_item_transform) over
+ * obs-scenes-group-item-transform-fields.c.h, whose static wrappers keep the
+ * three names for the save, group add/remove, ungroup, insert-group and
+ * reorder adapters. */
 
 /* The matrix math is obs-scene-group-transform.c.h. The scene still reads
  * the item, still converts absolute and relative coordinates, and still

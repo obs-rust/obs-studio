@@ -63,23 +63,72 @@ pub trait GroupItemTransform {
     fn update_transform(&mut self, item: Self::Item);
 }
 
+/// The relative-to-pixels step: size first, then position.
+fn to_absolute<T: GroupItemTransform>(t: &mut T, item: T::Item, x: Xform) -> Xform {
+    if t.absolute_coordinates(item) {
+        return x;
+    }
+    let scale = t.size_to_absolute(x.scale, item);
+    let pos = t.pos_to_absolute(x.pos, item);
+    Xform {
+        pos,
+        scale,
+        rot: x.rot,
+    }
+}
+
+/// The pixels-to-relative step: size first, then position.
+fn from_absolute<T: GroupItemTransform>(t: &mut T, item: T::Item, x: Xform) -> Xform {
+    if t.absolute_coordinates(item) {
+        return x;
+    }
+    let scale = t.size_from_absolute(x.scale, item);
+    let pos = t.pos_from_absolute(x.pos, item);
+    Xform {
+        pos,
+        scale,
+        rot: x.rot,
+    }
+}
+
 /// `get_ungrouped_transform(group, item, &pos, &scale, &rot)`: `x` taken
 /// out of `group`, converted with `item`'s coordinates.
 pub fn ungrouped<T: GroupItemTransform>(
-    _t: &mut T,
-    _group: T::Item,
-    _item: T::Item,
-    _x: Xform,
+    t: &mut T,
+    group: T::Item,
+    item: T::Item,
+    x: Xform,
 ) -> Xform {
-    todo!("#7234 GREEN")
+    let abs = to_absolute(t, item, x);
+    let m = t.draw_transform(group);
+    let rot_delta = t.group_rot(group);
+    let folded = t.fold(m, abs, rot_delta);
+    from_absolute(t, item, folded)
 }
 
 /// `remove_group_transform(group, item)`.
-pub fn remove<T: GroupItemTransform>(_t: &mut T, _group: Option<T::Item>, _item: T::Item) {
-    todo!("#7234 GREEN")
+pub fn remove<T: GroupItemTransform>(t: &mut T, group: Option<T::Item>, item: T::Item) {
+    if !t.has_parent(item) {
+        return;
+    }
+    let Some(group) = group else {
+        return;
+    };
+    let x = t.item_xform(item);
+    let out = ungrouped(t, group, item, x);
+    t.set_item_xform(item, out);
+    t.update_transform(item);
 }
 
 /// `apply_group_transform(item, group)`.
-pub fn apply<T: GroupItemTransform>(_t: &mut T, _item: T::Item, _group: T::Item) {
-    todo!("#7234 GREEN")
+pub fn apply<T: GroupItemTransform>(t: &mut T, item: T::Item, group: T::Item) {
+    let x = t.item_xform(item);
+    let abs = to_absolute(t, item, x);
+    let draw = t.draw_transform(group);
+    let m = t.invert(draw);
+    let rot_delta = -t.group_rot(group);
+    let folded = t.fold(m, abs, rot_delta);
+    let out = from_absolute(t, item, folded);
+    t.set_item_xform(item, out);
+    t.update_transform(item);
 }
