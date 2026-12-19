@@ -1,6 +1,7 @@
 //! C ABI shims, one module per C file.
 pub mod atomic_update;
 pub mod color_space;
+pub mod duplicate_item_data;
 pub mod from_source;
 pub mod group_enum;
 pub mod group_queries;

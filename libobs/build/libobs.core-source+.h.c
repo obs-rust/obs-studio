@@ -80,6 +80,7 @@
 #include "libobs/obs-sceneitem-remove-internal-fields.c.h"
 #include "libobs/obs-sceneitem-save-add-fields.c.h"
 #include "libobs/obs-sceneitem-transition-stop-fields.c.h"
+#include "libobs/obs-scenes-duplicate-item-data-fields.c.h"
 #include "libobs/obs-scenes-prune-fields.c.h"
 #include "libobs/obs-scenes-remove-all-items-fields.c.h"
 #include "libobs/obs-scenes-reorder-check-fields.c.h"
