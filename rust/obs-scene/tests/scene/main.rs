@@ -13,6 +13,7 @@ mod audio_window_parity;
 mod blend;
 mod bounds;
 mod canvas_size;
+mod canvas_size_parity;
 mod color_space;
 mod color_space_parity;
 mod coords;

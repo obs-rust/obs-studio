@@ -180,8 +180,9 @@ static inline void attach_sceneitem(struct obs_scene *parent, struct obs_scene_i
 /* The get_width and get_height callbacks, in obs-scene-size.c.h (#6289). */
 uint32_t scene_getwidth(void *data);
 uint32_t scene_getheight(void *data);
-/* The weak canvas size reads, in obs-scenes-canvas-size.c.h, later in this
- * unity group (#7348). */
+/* The weak canvas size reads: the static wrappers of
+ * obs-scenes-canvas-size-fields.c.h, later in this unity group, over
+ * obs_scene_canvas_width_run() and obs_scene_canvas_height_run() (#7348). */
 static uint32_t canvas_getwidth(obs_weak_canvas_t *weak);
 static uint32_t canvas_getheight(obs_weak_canvas_t *weak);
 

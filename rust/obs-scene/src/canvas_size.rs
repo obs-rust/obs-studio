@@ -28,14 +28,23 @@ pub trait CanvasSize {
     fn release(&mut self, canvas: Self::Canvas);
 }
 
+/// The one axis, read under the strong reference and released after it;
+/// 0 with nothing else called when the canvas is gone.
+fn read<T: CanvasSize>(t: &mut T, weak: T::Weak, axis: fn(&mut T, T::Canvas) -> u32) -> u32 {
+    let Some(canvas) = t.upgrade(weak) else {
+        return 0;
+    };
+    let size = axis(t, canvas);
+    t.release(canvas);
+    size
+}
+
 /// `canvas_getwidth(weak)`.
 pub fn canvas_width<T: CanvasSize>(t: &mut T, weak: T::Weak) -> u32 {
-    let _ = (t, weak);
-    todo!("#7348")
+    read(t, weak, T::base_width)
 }
 
 /// `canvas_getheight(weak)`.
 pub fn canvas_height<T: CanvasSize>(t: &mut T, weak: T::Weak) -> u32 {
-    let _ = (t, weak);
-    todo!("#7348")
+    read(t, weak, T::base_height)
 }

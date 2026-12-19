@@ -29,6 +29,7 @@ pub mod kind;
 
 pub mod add_internal;
 pub mod audio_render;
+pub mod canvas_size;
 pub mod remove_all_items;
 pub mod scene_add;
 pub mod scene_add_group;
