@@ -110,6 +110,18 @@ class PublishJobTest(unittest.TestCase):
         self.assertIn("needs: queue-cache-source", self.publish)
         self.assertIn("needs.queue-cache-source.outputs.run-id != ''", self.publish)
 
+    def test_source_checkout_holds_the_image_inputs(self):
+        # tier2_image.py select hashes its inputs; a sparse checkout of ci/
+        # alone failed it on the first master push (run 50465366195).
+        import tier2_image
+        entries = re.search(r"sparse-checkout: \|\n((?:            .+\n)+)", self.source)
+        self.assertIsNotNone(entries, "queue-cache-source checks out a list of paths")
+        paths = [line.strip() for line in entries.group(1).splitlines()]
+        self.assertIn("ci", paths)
+        for needed in tier2_image.INPUTS:
+            with self.subTest(path=needed):
+                self.assertTrue(any(needed.as_posix().startswith(p.rstrip("/") + "/") for p in paths), needed)
+
     def test_publisher_saves_under_the_build_jobs_master_keys(self):
         # actions/cache versions an entry by its path string, and the Tier 2
         # build runs in a container (/__w/...). The publisher runs in a
