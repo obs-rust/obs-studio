@@ -1,0 +1,4 @@
+# obs_scene_item_render_run(): render_item() of obs-scenes-item-render.c.h,
+# the per-item draw of scene_video_render() inside libobs (#7313). Not in any
+# public header, so the shim stays hidden.
+obs_scene_item_render_run
