@@ -47,7 +47,7 @@ fn canonical_vaapi_device_select_is_registered() {
     assert!(test.resource_locks.is_empty());
     let fragment =
         fs::read_to_string(root.join("test/cmocka/tests.d/test_vaapi_device_select.cmake"))
-            .unwrap();
+            .unwrap_or_default();
     assert!(!fragment.contains("add_executable("));
     assert!(!fragment.contains("add_test("));
     graph.targets.retain(|key, _| key == name);

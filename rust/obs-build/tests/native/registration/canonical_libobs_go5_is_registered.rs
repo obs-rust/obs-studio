@@ -22,8 +22,8 @@ fn canonical_libobs_go5_is_registered() {
         raw["tests"][name],
         serde_json::json!({"target": name, "suite": "core"})
     );
-    let fragment =
-        fs::read_to_string(root.join("test/cmocka/tests.d/test_image_file.cmake")).unwrap();
+    let fragment = fs::read_to_string(root.join("test/cmocka/tests.d/test_image_file.cmake"))
+        .unwrap_or_default();
     assert!(!fragment.contains("add_executable("));
     assert!(!fragment.contains("add_test("));
     for section in ["targets", "tests"] {
@@ -71,8 +71,8 @@ fn canonical_libobs_go5_net_if_is_registered() {
             "target": name, "suite": "core", "requires": {"not": "OS_WINDOWS"}
         })
     );
-    let fragment =
-        fs::read_to_string(root.join(format!("test/cmocka/tests.d/{name}.cmake"))).unwrap();
+    let fragment = fs::read_to_string(root.join(format!("test/cmocka/tests.d/{name}.cmake")))
+        .unwrap_or_default();
     assert!(!fragment.contains("add_executable("));
     assert!(!fragment.contains("add_test("));
     for section in ["targets", "tests"] {

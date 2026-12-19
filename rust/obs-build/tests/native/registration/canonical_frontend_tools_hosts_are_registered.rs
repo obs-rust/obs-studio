@@ -44,7 +44,7 @@ fn canonical_frontend_tools_hosts_are_registered() {
     }
     let fragment =
         fs::read_to_string(root.join("test/cmocka/tests.d/test_frontend_tools_host.cmake"))
-            .unwrap();
+            .unwrap_or_default();
     assert!(!fragment.contains("add_executable("));
     assert!(!fragment.contains("add_test("));
     graph

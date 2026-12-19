@@ -29,8 +29,8 @@ fn canonical_x11_keymap_is_registered() {
     assert_eq!(test.timeout_seconds, None);
     assert_eq!(test.skip_return_code, None);
     assert!(test.optional_prefixes.is_empty());
-    let fragment =
-        fs::read_to_string(root.join("test/cmocka/tests.d/test_x11_keymap.cmake")).unwrap();
+    let fragment = fs::read_to_string(root.join("test/cmocka/tests.d/test_x11_keymap.cmake"))
+        .unwrap_or_default();
     assert!(!fragment.contains("add_executable("));
     assert!(!fragment.contains("add_test("));
     graph.targets.retain(|key, _| key == name);

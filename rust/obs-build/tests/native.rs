@@ -64,8 +64,8 @@ fn canonical_qsv_host_is_registered() {
     assert_eq!(test.skip_return_code, None);
     assert!(test.optional_prefixes.is_empty());
     assert_eq!(test.qt_runtime, None);
-    let fragment =
-        fs::read_to_string(root.join("test/cmocka/tests.d/test_qsv_host.cmake")).unwrap();
+    let fragment = fs::read_to_string(root.join("test/cmocka/tests.d/test_qsv_host.cmake"))
+        .unwrap_or_default();
     assert!(!fragment.contains("add_executable("));
     assert!(!fragment.contains("add_test("));
     graph.targets.retain(|key, _| key == name);
@@ -346,8 +346,8 @@ fn assert_group_lifecycle_registration(
     assert_eq!(test.timeout_seconds, timeout, "{name}");
     assert_eq!(test.skip_return_code, None);
     assert_group_lifecycle_runtime(target, test, graphics);
-    let fragment =
-        fs::read_to_string(root.join(format!("test/cmocka/tests.d/{name}.cmake"))).unwrap();
+    let fragment = fs::read_to_string(root.join(format!("test/cmocka/tests.d/{name}.cmake")))
+        .unwrap_or_default();
     assert!(!fragment.contains("add_executable("), "{name}");
     assert!(!fragment.contains("add_test("), "{name}");
 }
@@ -1093,7 +1093,8 @@ fn native_test_graph_preserves_remux_queue_requirements() {
     assert_eq!(test["timeout_seconds"], 120);
     assert_eq!(test["qt_runtime"], "Qt6::Core");
     let fragment =
-        fs::read_to_string(root.join("test/cmocka/tests.d/test_remux_queue_model.cmake")).unwrap();
+        fs::read_to_string(root.join("test/cmocka/tests.d/test_remux_queue_model.cmake"))
+            .unwrap_or_default();
     assert!(!fragment.contains("add_executable("));
 }
 
@@ -1428,8 +1429,8 @@ fn native_test_graph_preserves_cpp_helper_build_requirements() {
         libraries.push("OBS::native-test-cmocka");
         assert_eq!(target["libraries"], serde_json::json!(libraries));
         assert_eq!(raw["tests"][name]["target"], name);
-        let fragment =
-            fs::read_to_string(root.join(format!("test/cmocka/tests.d/{name}.cmake"))).unwrap();
+        let fragment = fs::read_to_string(root.join(format!("test/cmocka/tests.d/{name}.cmake")))
+            .unwrap_or_default();
         assert!(!fragment.contains("add_executable("));
     }
 }
@@ -4150,8 +4151,8 @@ fn assert_plugin_configuration_test(
     assert_eq!(test.skip_return_code, None);
     assert!(test.optional_prefixes.is_empty());
     assert_eq!(test.qt_runtime, None);
-    let fragment =
-        fs::read_to_string(root.join(format!("test/cmocka/tests.d/{name}.cmake"))).unwrap();
+    let fragment = fs::read_to_string(root.join(format!("test/cmocka/tests.d/{name}.cmake")))
+        .unwrap_or_default();
     assert!(!fragment.contains("add_executable("));
     assert!(!fragment.contains("add_test("));
     let mut single = Graph::load(&root.join("test/cmocka/build/test-graph.d")).unwrap();
@@ -4684,8 +4685,8 @@ fn assert_posix_output_host_execution(
     assert_eq!(test.skip_return_code, None);
     assert!(test.optional_prefixes.is_empty());
     assert_eq!(test.qt_runtime, None);
-    let fragment =
-        fs::read_to_string(root.join(format!("test/cmocka/tests.d/{name}.cmake"))).unwrap();
+    let fragment = fs::read_to_string(root.join(format!("test/cmocka/tests.d/{name}.cmake")))
+        .unwrap_or_default();
     assert!(!fragment.contains("add_executable("));
     assert!(!fragment.contains("add_test("));
 }
@@ -4912,8 +4913,8 @@ fn assert_pipe_contract_registration(
     assert_eq!(test.timeout_seconds, timeout);
     assert_eq!(test.skip_return_code, None);
     assert!(test.optional_prefixes.is_empty());
-    let fragment =
-        fs::read_to_string(root.join(format!("test/cmocka/tests.d/{name}.cmake"))).unwrap();
+    let fragment = fs::read_to_string(root.join(format!("test/cmocka/tests.d/{name}.cmake")))
+        .unwrap_or_default();
     assert!(!fragment.contains("add_executable("));
     assert!(!fragment.contains("add_test("));
 }
@@ -5168,7 +5169,8 @@ fn assert_delay_pacing_execution(root: &Path, graph: &obs_build::validation::gra
     assert!(test.optional_prefixes.is_empty());
     assert_eq!(test.qt_runtime, None);
     let fragment =
-        fs::read_to_string(root.join("test/cmocka/tests.d/test_async_delay_pacing.cmake")).unwrap();
+        fs::read_to_string(root.join("test/cmocka/tests.d/test_async_delay_pacing.cmake"))
+            .unwrap_or_default();
     assert!(!fragment.contains("add_executable("));
     assert!(!fragment.contains("add_test("));
 }

@@ -41,10 +41,8 @@ fn canonical_source_push_to_enable_signal_swap_is_registered() {
     assert!(!source.contains("source_signal_push_to_changed("));
     // The legacy Rust-static consumers take the step from the Rust library:
     // a second C definition would clash with it.
-    let support = fs::read_to_string(
-        root.join("test/cmocka/tests.d/source_push_to_enable_link_support.cmake"),
-    )
-    .unwrap();
+    let support =
+        fs::read_to_string(root.join("test/cmocka/consolidated-link-support.cmake")).unwrap();
     assert!(!support.contains("obs-source-push-to-enable-signal.c.h"));
     // Hidden, not exported: obs-source-push-to-enable.h declares it without
     // EXPORT.

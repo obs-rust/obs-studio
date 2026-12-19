@@ -73,7 +73,7 @@ foreach(name IN ITEMS standalone with_shared future_consumer reference)
 endforeach()
 target_link_libraries(with_shared PRIVATE OBS::libobs)
 target_link_libraries(reference PRIVATE OBS::libobs)
-include("{root}/test/cmocka/tests.d/video_info_query_link_support.cmake")
+include("{root}/test/cmocka/consolidated-link-support.cmake")
 function(check_support)
   get_target_property(adapter_sources video_info_query_link_support SOURCES)
   foreach(adapter IN ITEMS encoder-get-name encoder-video-tex-active-fields encoder-video-tex-active-mix

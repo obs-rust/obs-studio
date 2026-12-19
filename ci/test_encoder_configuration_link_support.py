@@ -30,7 +30,7 @@ class EncoderConfigurationLinkSupport(unittest.TestCase):
                 "int video_host(void) { return 42; }\n"
                 "int main(void) { return encoder_adapter() != 42; }\n"
             )
-            fragment = ROOT / "test/cmocka/tests.d/encoder_configuration_link_support.cmake"
+            fragment = ROOT / "test/cmocka/consolidated-link-support.cmake"
             (source / "CMakeLists.txt").write_text(
                 "cmake_minimum_required(VERSION 3.28)\nproject(adapter_selection C)\n"
                 "add_library(libobs_rust-static INTERFACE)\n"

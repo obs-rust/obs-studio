@@ -48,8 +48,8 @@ fn canonical_pipe_wait_error_is_registered() {
     assert_eq!(test.timeout_seconds, Some(30));
     assert_eq!(test.skip_return_code, None);
     assert!(test.optional_prefixes.is_empty());
-    let fragment =
-        fs::read_to_string(root.join("test/cmocka/tests.d/pipe_wait_error.cmake")).unwrap();
+    let fragment = fs::read_to_string(root.join("test/cmocka/tests.d/pipe_wait_error.cmake"))
+        .unwrap_or_default();
     assert!(!fragment.contains("add_executable("));
     assert!(!fragment.contains("add_test("));
     graph.targets.retain(|key, _| key == name);

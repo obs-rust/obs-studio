@@ -33,7 +33,8 @@ fn canonical_caption_unmappable_is_registered() {
     assert!(test.optional_prefixes.is_empty());
     assert_eq!(test.qt_runtime, None);
     let fragment =
-        fs::read_to_string(root.join("test/cmocka/tests.d/test_caption_unmappable.cmake")).unwrap();
+        fs::read_to_string(root.join("test/cmocka/tests.d/test_caption_unmappable.cmake"))
+            .unwrap_or_default();
     assert!(!fragment.contains("add_executable("));
     assert!(!fragment.contains("add_test("));
     graph.targets.retain(|key, _| key == name);

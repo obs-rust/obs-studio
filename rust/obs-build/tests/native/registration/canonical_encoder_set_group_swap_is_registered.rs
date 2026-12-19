@@ -57,8 +57,7 @@ fn canonical_encoder_set_group_swap_is_registered() {
     let support_text = fs::read_to_string(&support).unwrap();
     assert!(support_text.contains(&format!("#include \"{FIELDS}\"")));
     let cmake =
-        fs::read_to_string(root.join("test/cmocka/tests.d/encoder_set_group_link_support.cmake"))
-            .unwrap();
+        fs::read_to_string(root.join("test/cmocka/consolidated-link-support.cmake")).unwrap();
     assert!(cmake.contains("libobs_rust-static"));
     assert!(cmake.contains("encoder-set-group-link-support.c"));
 

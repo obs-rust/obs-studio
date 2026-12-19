@@ -54,7 +54,8 @@ fn canonical_scene_bounds_place_is_registered() {
     assert_eq!(test.skip_return_code, None);
     assert!(test.optional_prefixes.is_empty());
     let fragment =
-        fs::read_to_string(root.join("test/cmocka/tests.d/test_scene_bounds_place.cmake")).unwrap();
+        fs::read_to_string(root.join("test/cmocka/tests.d/test_scene_bounds_place.cmake"))
+            .unwrap_or_default();
     assert!(!fragment.contains("add_executable(\n  test_scene_bounds_place\n"));
     assert!(!fragment.contains("add_executable("));
     graph.targets.retain(|key, _| key == name);

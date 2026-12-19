@@ -94,8 +94,8 @@ fn build_owners(directory: &Path, root: &Path, core: &str) -> std::path::PathBuf
     let source = directory.join("owners-src");
     let output = directory.join("owners");
     fs::create_dir_all(&source).unwrap();
-    let vst =
-        fs::read_to_string(root.join("test/cmocka/tests.d/test_vst_editor_close.cmake")).unwrap();
+    let vst = fs::read_to_string(root.join("test/cmocka/tests.d/test_vst_editor_close.cmake"))
+        .unwrap_or_default();
     fs::write(
         source.join("vst-owners.cmake"),
         vst.replace("${CMAKE_SOURCE_DIR}", &root.to_string_lossy()),

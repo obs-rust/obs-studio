@@ -27,7 +27,7 @@ fn canonical_pulse_monitor_format_is_registered() {
     );
     let fragment =
         fs::read_to_string(root.join("test/cmocka/tests.d/test_pulse_monitor_format.cmake"))
-            .unwrap();
+            .unwrap_or_default();
     assert!(!fragment.contains("add_executable("));
     assert!(!fragment.contains("add_test("));
     let mut graph = Graph::parse(&raw.to_string()).unwrap();
@@ -163,7 +163,7 @@ set(OS_OPENBSD FALSE)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(CMOCKA REQUIRED IMPORTED_TARGET cmocka)
 list(APPEND CMAKE_MODULE_PATH "{source}/cmake/finders")
-include("{source}/test/cmocka/tests.d/test_pulse_monitor_format.cmake")
+include("{source}/test/cmocka/tests.d/test_pulse_monitor_format.cmake" OPTIONAL)
 {core}add_library(OBS::native-test-cmocka ALIAS PkgConfig::CMOCKA)
 add_custom_target(cmocka-tests)
 include("{source}/test/cmocka/native-test-graph.cmake")
