@@ -282,6 +282,7 @@ pub mod video_frame;
 pub mod video_frame_copy;
 pub mod video_frame_timing;
 pub mod video_graphics_tasks;
+pub mod video_init_graphics;
 pub mod video_io;
 pub mod video_io_inlines;
 pub mod video_matrices;

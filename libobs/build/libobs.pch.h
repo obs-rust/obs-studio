@@ -360,3 +360,6 @@
 
 /* obs-video-free.c */
 #include "obs-video-free.h"
+
+/* obs-video-init-graphics.c */
+#include "obs-video-init-graphics.h"

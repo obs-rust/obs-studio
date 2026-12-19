@@ -1,0 +1,8 @@
+{
+  "LIBOBS_PORTED_SOURCES": [
+    "build/libobs.ported-video-init-graphics+.h.c"
+  ],
+  "headers": [
+    "obs-video-init-graphics.h"
+  ]
+}

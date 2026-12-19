@@ -125,15 +125,17 @@ static void vr_log_line(int level, const char *format, va_list args, void *param
 }
 
 /* The precompiled header declares the real obs_init_video(), stop_video()
- * (#6475) and obs_free_video(), obs_free_graphics() (#6478); the doubles below
- * carry the same names, which MSVC reports as an extern-to-static redefinition
- * (C4211) and /WX turns into an error. Give the doubles their own names and let
- * the moved C and the adapters reach them through these: the macros stand for
- * exactly the four steps those headers name. */
+ * (#6475), obs_free_video(), obs_free_graphics() (#6478) and obs_init_graphics()
+ * (#7183); the doubles below carry the same names, which MSVC reports as an
+ * extern-to-static redefinition (C4211) and /WX turns into an error. Give the
+ * doubles their own names and let the moved C and the adapters reach them
+ * through these: the macros stand for exactly the five steps those headers
+ * name. */
 #define obs_init_video vr_init_video
 #define stop_video vr_stop_video
 #define obs_free_video vr_free_video
 #define obs_free_graphics vr_free_graphics
+#define obs_init_graphics vr_init_graphics
 
 /* The graphics field the steps write: only its nullness is ever read. */
 static int vr_graphics_marker;
@@ -204,6 +206,7 @@ int obs_reset_video(struct obs_video_info *ovi);
 #undef stop_video
 #undef obs_free_video
 #undef obs_free_graphics
+#undef obs_init_graphics
 
 /* The signal's own observer: a connected proc is what makes the step visible
  * in both runs. */
