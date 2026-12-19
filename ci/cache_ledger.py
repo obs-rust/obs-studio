@@ -16,6 +16,13 @@ SOLDR_RUSTC_WRAPPER=none is a statement about Rust only. A bypassed job with no
 compilations is n/a, never 0%; one with compilations (Tier 2's zccache launcher)
 reports a rate scoped to non-Rust compilers.
 
+A run can also compile nothing legitimately (#7335). soldr replays a check
+(clippy, fmt --check, dylint) whose exact inputs already passed without running
+rustc, and logs it to its verdict store's seen.jsonl, which setup-soldr empties
+at job start: a job whose every check was replayed and that ran nothing else
+that compiles records `verdicts` and is exempt from its Rust floor. Other
+no-compile paths are named by the workflow through --no-compile-reason.
+
 eligible_hit_rate = hits / (hits + misses - misses_from_changed_inputs). A miss is
 attributed to a changed input when a source named on its command line, or a path
 in its miss_diff, is in the changed paths. Headers a compile reaches transitively
@@ -28,6 +35,7 @@ import argparse
 import json
 import os
 import re
+import subprocess
 import sys
 import tomllib
 import urllib.error
@@ -100,6 +108,86 @@ def soldr_store(env: dict) -> Path | None:
     if env.get("SOLDR_CACHE_DIR"):
         return Path(env["SOLDR_CACHE_DIR"]) / "cache" / "zccache"
     return Path(env["ZCCACHE_CACHE_DIR"]) if env.get("ZCCACHE_CACHE_DIR") else None
+
+
+# cargo subcommands that never run rustc: an ungated one is not compile work.
+NON_COMPILING_SUBCOMMANDS = {
+    "metadata", "tree", "locate-project", "pkgid", "read-manifest", "verify-project", "version", "help",
+    "search", "fetch", "generate-lockfile", "update", "clean", "fmt",
+}
+# cargo global flags that take a separate value (soldr-core `cargo_global_arg_takes_value`).
+CARGO_GLOBAL_FLAGS_WITH_VALUE = {
+    "-C", "-Z", "-j", "--color", "--config", "--jobs", "--manifest-path", "--message-format", "--target-dir",
+}
+
+
+def cargo_subcommand(args: list[str]) -> str | None:
+    """The first cargo subcommand of a front-door argv, as soldr-core's `first_cargo_subcommand` finds it."""
+    skip = False
+    for arg in args:
+        if arg == "--":
+            break
+        if skip:
+            skip = False
+        elif arg.startswith("+") and len(arg) > 1:
+            continue
+        elif arg in CARGO_GLOBAL_FLAGS_WITH_VALUE:
+            skip = True
+        elif not arg.startswith("-"):
+            return arg
+    return None
+
+
+def summarize_seen(text: str) -> dict:
+    """Tally soldr's verdict log: replayed checks, checks that ran, and ungated runs that can compile.
+
+    One line per top-level `soldr cargo` run (soldr's verdict/gate.rs `note_seen`): `tool` names the
+    verdict adapter (empty for a run the ledger does not gate) and `hit` says it was replayed.
+    """
+    summary = {"hits": 0, "misses": 0, "ungated": 0}
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line.startswith("{"):
+            continue
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(row, dict):
+            continue
+        tool, hit, args = row.get("tool"), row.get("hit"), row.get("args")
+        if not isinstance(tool, str) or not isinstance(hit, bool) or not isinstance(args, list):
+            continue
+        if tool:
+            summary["hits" if hit else "misses"] += 1
+        elif cargo_subcommand([a for a in args if isinstance(a, str)]) not in NON_COMPILING_SUBCOMMANDS:
+            summary["ungated"] += 1
+    return summary
+
+
+def read_verdicts(env: dict) -> dict | None:
+    """This job's verdict tally, or None when soldr has no verdict log here."""
+    try:
+        result = subprocess.run(["soldr", "verdict", "paths", "--json"], capture_output=True, text=True,
+                                timeout=60, check=False,
+                                env={**env, "SOLDR_VERDICTS": "off", "SOLDR_PORCELAIN": "0"})
+        lines = (result.stdout or "").strip().splitlines()
+        seen = json.loads(lines[-1]).get("seen") if result.returncode == 0 and lines else None
+        text = Path(seen).read_text(encoding="utf-8") if isinstance(seen, str) else ""
+    except (OSError, ValueError, AttributeError, subprocess.SubprocessError):
+        return None
+    return summarize_seen(text) if text.strip() else None
+
+
+def verdict_served(record: dict) -> int:
+    """How many verdict replays served a run that compiled nothing else; 0 when they did not."""
+    verdicts = record.get("verdicts")
+    if not isinstance(verdicts, dict):
+        return 0
+    hits = verdicts.get("hits")
+    if type(hits) is not int or hits <= 0 or verdicts.get("misses") != 0 or verdicts.get("ungated") != 0:
+        return 0
+    return hits
 
 
 def read_journals(cache_dir: Path | None, since: datetime | None = None) -> tuple[list[dict], int, int]:
@@ -346,6 +434,11 @@ def warn_if_unmeasured(record: dict) -> None:
     native = record.get("native") if isinstance(record.get("native"), dict) else {}
     if record.get("wrapper_state") == "bypassed" or record.get("compilations") or native.get("compilations"):
         return
+    served = verdict_served(record)
+    if served:
+        print(f"cache ledger `{record.get('lane')}`: no compilations: {served} soldr verdict replay(s) served "
+              "every check this job ran (#7335)")
+        return
     print(f"::warning::cache ledger `{record.get('lane')}`: {display}: no compile data for a lane that "
           f"compiles (source {record.get('counter_source')}), so its cache hit rate cannot be judged. "
           "A kept target tree that compiled nothing also lands here.")
@@ -382,6 +475,7 @@ def collect(args: argparse.Namespace) -> dict:
     if phase is not None:
         record["setup_phase_summary"] = phase
     record["toolchain_changed"] = toolchain_changed(changed)
+    record["verdicts"] = read_verdicts(dict(env))
     if args.native_cache_dir:
         native_rows, native_raw, native_bad = read_journals(args.native_cache_dir, since)
         record["native"] = native_record(native_rows, changed, root)
@@ -396,7 +490,18 @@ def floor_counters(record: dict, counter: str) -> dict | None:
     return record
 
 
-def judge_floor(row: dict, defaults: dict, record: dict | None, event: str, warm: set[str]) -> tuple[str, bool]:
+def no_compile_exemption(record: dict, counter: str, compilations: int, reason: str) -> str:
+    """Why a counter that compiled nothing did so legitimately (#7335); a reason never excuses misses."""
+    if compilations != 0:
+        return ""
+    if reason:
+        return reason
+    served = verdict_served(record) if counter == "rust" else 0
+    return f"{served} soldr verdict replay(s) served every check this job ran" if served else ""
+
+
+def judge_floor(row: dict, defaults: dict, record: dict | None, event: str, warm: set[str],
+                no_compile_reason: str = "") -> tuple[str, bool]:
     """(the line to print, whether it fails the job) for one floor row."""
     counter = row.get("counter", "rust")
     name = f"{row.get('lane')}" + (" (native)" if counter == "native" else "")
@@ -417,6 +522,9 @@ def judge_floor(row: dict, defaults: dict, record: dict | None, event: str, warm
     counts = floor_counters(record, counter) or {}
     compilations = counts.get("compilations") if type(counts.get("compilations")) is int else 0
     warm_text = f"warm cache: {'yes' if is_warm else 'no'}"
+    exempt = no_compile_exemption(record, counter, compilations, no_compile_reason)
+    if exempt:
+        return f"::notice::cache floor {name}: exempt, compiled nothing: {exempt}", False
     if compilations == 0:
         return (f"{breach}cache floor {name}: no compile data ({counts.get('eligible_hit_rate_display', 'no record')}) "
                 f"for a lane that compiles, so its {floor:.0%} floor cannot pass ({warm_text})"), mode == "error"
@@ -447,6 +555,8 @@ def check_floor(argv: list[str]) -> int:
     parser.add_argument("--lane", default="", help="the lane, when the record is missing")
     parser.add_argument("--event", default=os.environ.get("GITHUB_EVENT_NAME", ""))
     parser.add_argument("--warm", default="", help="counters (rust, native) a warm cache was restored for")
+    parser.add_argument("--no-compile-reason", default="",
+                        help="why this run may legitimately compile nothing; exempts only a counter with 0 compilations")
     args = parser.parse_args(argv)
     try:
         config = tomllib.loads(args.check_floor.read_text(encoding="utf-8"))
@@ -460,7 +570,7 @@ def check_floor(argv: list[str]) -> int:
     failed = False
     for row in config.get("floor", []):
         if isinstance(row, dict) and (not lane or row.get("lane") == lane):
-            line, fails = judge_floor(row, defaults, record, args.event, warm)
+            line, fails = judge_floor(row, defaults, record, args.event, warm, args.no_compile_reason.strip())
             print(line)
             failed |= fails
     return 1 if failed else 0
