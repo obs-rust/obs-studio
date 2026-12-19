@@ -10,11 +10,15 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 WORKFLOWS = ("build-project.yaml", "release-rust.yaml")
 
-# forge-ci/setup-soldr main: #797 runs the fleet and S3 tiers with
+# forge-ci/setup-soldr main: #817 counts the new compiles of a soldr history
+# entry filed with only its compile journal, so the S3 save gate stops
+# skipping on "0 new compile(s)" and the tier refreshes; #818 makes
+# verify-compile-cache judge the fleet/S3 tiers under build-cache: false
+# (it reported `skipped` before). #797 runs the fleet and S3 tiers with
 # build-cache: false, #794 saves the nightly toolchain (solo-toolchain-v4),
 # #793 defaults soldr 0.9.69 and retires the patched 0.9.68 pin, #796 adds
 # the catalogue cache layer, #795 honours the job's SOLDR_CODEGEN_BACKEND.
-SETUP_SOLDR_PIN = "33ae8a0656f5e317d7037c33addfb90648c537e6"
+SETUP_SOLDR_PIN = "67ef72557a0b0d7cae4decf5b5430f9a21659e1f"
 SOLDR_VERSION = "0.9.69"
 
 # Trust model (#7241, #7242): pull requests restore and never write a remote

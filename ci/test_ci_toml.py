@@ -46,7 +46,7 @@ VIA_PREFIXES = {
     # setup-soldr writes v3 (#3166), so no family declares the via any more.
     "setup-soldr:cook": "cook-base-v2-",
     "setup-soldr:build-cache": "setup-soldr-buildcache-v2-",
-    # Resolved to v3 by the pinned linter; setup-soldr 33ae8a0 writes v4
+    # Resolved to v3 by the pinned linter; setup-soldr 67ef725 writes v4
     # (forge-ci/setup-soldr#794), so `toolchain` declares the prefix instead.
     "setup-soldr:solo-toolchain": "solo-toolchain-v3-",
     "setup-soldr:soldr-mini": "soldr-mini-v2-",
@@ -59,7 +59,7 @@ VIA_PREFIXES = {
 # table (and ci.toml) moves the layers from "kept" to "deleted on the next
 # merge-queue run": #3061 pinned this commit on 2026-10-30 and v2 keys stopped
 # being written, while `deps` still resolved to cook-base-v2- (#3166).
-SETUP_SOLDR_PIN = "33ae8a0656f5e317d7037c33addfb90648c537e6"  # forge-ci/setup-soldr main: #797 remote tiers, #794 solo-toolchain-v4, #793 soldr 0.9.69; preserves cook-base-v4
+SETUP_SOLDR_PIN = "67ef72557a0b0d7cae4decf5b5430f9a21659e1f"  # forge-ci/setup-soldr main: #817 S3 save counts journal-only history, #818 verify-compile-cache judges remote tiers, #797 remote tiers, #794 solo-toolchain-v4, #793 soldr 0.9.69; preserves cook-base-v4
 SETUP_SOLDR_COOK_PREFIX = "cook-base-v4-"  # src/lib/cook-cache.ts: COOK_BASE_KEY_PREFIX = "cook-base-v4"
 
 
