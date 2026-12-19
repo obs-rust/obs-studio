@@ -2,9 +2,11 @@
 
 /* detach_sceneitem() and attach_sceneitem(), moved verbatim out of
  * obs-scene.c.h (#7338): unlink an item from its parent scene's item list,
- * and link it into a scene's list after an item (or at the bottom). The
- * reorder, group add/remove, ungroup, insert-group and remove adapters reach
- * them through their declarations. */
+ * and link it into a scene's list after an item (or at the bottom). The C
+ * reference keeps them here behind obs_scene_item_detach_run() and
+ * obs_scene_item_attach_run() (obs-scenes-item-link-entry.c.h), which the
+ * static wrappers of the live adapter obs-scenes-item-link-fields.c.h call;
+ * the hybrid's are the Rust ones. */
 static inline void detach_sceneitem(struct obs_scene_item *item)
 {
 	if (item->prev)

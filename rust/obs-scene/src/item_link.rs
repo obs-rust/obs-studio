@@ -42,11 +42,55 @@ pub trait ItemLink {
 }
 
 /// `detach_sceneitem(item)`.
-pub fn detach<T: ItemLink>(_t: &mut T, _item: T::Item) {
-    todo!("#7338: detach_sceneitem")
+pub fn detach<T: ItemLink>(t: &mut T, item: T::Item) {
+    if t.prev(item).is_some() {
+        // `item->prev->next = item->next`: the target first, then the value
+        // (two reads with no write between, so their order does not matter).
+        if let Some(prev) = t.prev(item) {
+            let next = t.next(item);
+            t.set_next(prev, next);
+        }
+    } else {
+        let parent = t.parent(item);
+        let next = t.next(item);
+        t.set_first_item(parent, next);
+    }
+
+    if t.next(item).is_some() {
+        // `item->next->prev = item->prev`.
+        if let Some(next) = t.next(item) {
+            let prev = t.prev(item);
+            t.set_prev(next, prev);
+        }
+    }
+
+    t.set_parent(item, None);
 }
 
 /// `attach_sceneitem(parent, item, prev)`; `None` is a NULL `prev`.
-pub fn attach<T: ItemLink>(_t: &mut T, _parent: T::Scene, _item: T::Item, _prev: Option<T::Item>) {
-    todo!("#7338: attach_sceneitem")
+pub fn attach<T: ItemLink>(t: &mut T, parent: T::Scene, item: T::Item, prev: Option<T::Item>) {
+    t.set_prev(item, prev);
+    t.set_parent(item, Some(parent));
+
+    if let Some(prev) = prev {
+        let next = t.next(prev);
+        t.set_next(item, next);
+        if t.next(prev).is_some() {
+            // `prev->next->prev = item`.
+            if let Some(next) = t.next(prev) {
+                t.set_prev(next, Some(item));
+            }
+        }
+        t.set_next(prev, Some(item));
+    } else {
+        let first = t.first_item(parent);
+        t.set_next(item, first);
+        if t.first_item(parent).is_some() {
+            // `parent->first_item->prev = item`.
+            if let Some(first) = t.first_item(parent) {
+                t.set_prev(first, Some(item));
+            }
+        }
+        t.set_first_item(parent, Some(item));
+    }
 }

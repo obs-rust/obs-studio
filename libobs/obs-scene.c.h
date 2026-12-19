@@ -171,7 +171,9 @@ static inline bool scene_transition_active(obs_source_t *transition)
 			      os_atomic_load_bool(&transition->transitioning_video));
 }
 
-/* In obs-scenes-item-link.c.h, later in this unity group (#7338). */
+/* The static wrappers of obs-scenes-item-link-fields.c.h, later in this unity
+ * group, over obs_scene_item_detach_run() and obs_scene_item_attach_run()
+ * (#7338). */
 static inline void detach_sceneitem(struct obs_scene_item *item);
 static inline void attach_sceneitem(struct obs_scene *parent, struct obs_scene_item *item, struct obs_scene_item *prev);
 
