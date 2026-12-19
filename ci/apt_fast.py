@@ -14,13 +14,19 @@ Option B design:
      (>= 15 MiB or >= 10 packages) and either `--bootstrap-aria2` is passed or
      the runner is off Dell Layer-C (`FORGE_FALLBACK_CACHE != 'on'`).
   4. When `aria2c` is available and >= 2 files (or >= 5 MiB) need fetching:
-     - Dell Layer-C (`FORGE_FALLBACK_CACHE=on`): `-j 16 -x 1 -s 1`, NO external
-       mirror expansion so every request hits the local Layer-C nginx cache
-       without `proxy_cache_lock` contention.
+     - Each file gets exactly the URLs apt would use, in apt's order: for a
+       mirror list, its mirrors by priority. No mirror apt does not name is
+       added, and `--uri-selector=inorder` makes aria2c use the first and move
+       to the next only when one fails (a 404 moves on at once). aria2c's
+       default feedback selector instead opens new connections on hosts not
+       yet in use, so files waited on mirrors that stalled or lacked the
+       runner's amd64v3 pool (#7339).
+     - Dell Layer-C (`FORGE_FALLBACK_CACHE=on`): `-j 16 -x 1 -s 1`, so every
+       request hits the local Layer-C nginx cache without `proxy_cache_lock`
+       contention.
      - Hosted runners (`FORGE_FALLBACK_CACHE != 'on'`):
-       `-j 16 -x 8 -s 8 --min-split-size=4M`, expanding Ubuntu `/ubuntu/pool/`
-       URLs across tab-separated HTTP mirrors (`azure.archive.ubuntu.com`,
-       `archive.ubuntu.com`, `mirrors.edge.kernel.org`).
+       `-j 16 -x 8 -s 8 --min-split-size=4M`: large files split into
+       connections to the runner's first (Azure) mirror.
      - Downloads into `<archives_dir>/partial` and atomically renames completed
        .deb files into `<archives_dir>/<filename>` so incomplete partials never
        pollute `<archives_dir>/*.deb`.
@@ -52,12 +58,6 @@ DEFAULT_ARIA2_TIMEOUT = 180
 DEFAULT_PRINT_URIS_TIMEOUT = 45
 DEFAULT_BOOTSTRAP_TIMEOUT = 45
 
-UBUNTU_HTTP_MIRRORS: tuple[str, ...] = (
-    "http://azure.archive.ubuntu.com/ubuntu/",
-    "http://archive.ubuntu.com/ubuntu/",
-    "http://mirrors.edge.kernel.org/ubuntu/",
-)
-
 ARIA2_COMMON_FLAGS: tuple[str, ...] = (
     "--no-conf",
     "--auto-file-renaming=false",
@@ -68,6 +68,8 @@ ARIA2_COMMON_FLAGS: tuple[str, ...] = (
     "--timeout=20",
     "--max-tries=2",
     "--retry-wait=1",
+    # apt's mirror order: the next URI is failover, not another split target.
+    "--uri-selector=inorder",
     "--file-allocation=none",
     "--console-log-level=warn",
     "--summary-interval=0",
@@ -96,7 +98,6 @@ _URI_LINE = re.compile(
 _HTTP_URL = re.compile(r"^https?://", re.IGNORECASE)
 _MIRROR_FILE = "mirror+file:"
 _SHA256_TOKEN = re.compile(r"^sha256:([0-9a-f]{64})$", re.IGNORECASE)
-_UBUNTU_POOL = re.compile(r"^https?://[^/]+/ubuntu/(pool/.+)$")
 
 
 @dataclass(frozen=True)
@@ -338,31 +339,14 @@ def filter_missing_uris(uris: Sequence[AptUri], archives_dir: Path) -> list[AptU
     return missing
 
 
-def expand_ubuntu_mirrors(url: str, *, dell_layer_c: bool) -> list[str]:
-    """Expand Ubuntu `/ubuntu/pool/` URLs across HTTP mirrors off Dell Layer-C."""
-    if dell_layer_c:
-        return [url]
-    match = _UBUNTU_POOL.match(url)
-    if not match:
-        return [url]
-    pool_rel = match.group(1)
-    candidates = [url]
-    for mirror in UBUNTU_HTTP_MIRRORS:
-        expanded = f"{mirror}{pool_rel}"
-        if expanded not in candidates:
-            candidates.append(expanded)
-    return candidates
-
-
-def build_aria2_input(uris: Sequence[AptUri], *, dell_layer_c: bool) -> str:
-    """Build an aria2c `--input-file` payload with tab-separated mirrors and sha-256."""
+def build_aria2_input(uris: Sequence[AptUri]) -> str:
+    """Build an aria2c `--input-file` payload: apt's URLs in apt's order, tab-separated, and sha-256."""
     lines: list[str] = []
     for uri in uris:
         urls: list[str] = []
         for url in (uri.url, *uri.mirrors):
-            for candidate in expand_ubuntu_mirrors(url, dell_layer_c=dell_layer_c):
-                if candidate not in urls:
-                    urls.append(candidate)
+            if url not in urls:
+                urls.append(url)
         lines.append("\t".join(urls))
         lines.append(f"  out={uri.filename}")
         if uri.sha256:
@@ -524,7 +508,7 @@ def _run_aria2_download(
     timeout: int,
     run_env: dict[str, str],
 ) -> None:
-    input_payload = build_aria2_input(missing, dell_layer_c=dell_layer_c)
+    input_payload = build_aria2_input(missing)
     input_path: Path | None = None
     try:
         with tempfile.NamedTemporaryFile(
