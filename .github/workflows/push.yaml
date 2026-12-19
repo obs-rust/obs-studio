@@ -264,6 +264,10 @@ jobs:
     name: asan cache refresh ♻️
     needs: asan-cache-state
     if: needs.asan-cache-state.outputs.refresh == 'true'
+    # One refresh at a time: the push workflow's own group is per commit (#7242).
+    concurrency:
+      group: asan-cache-refresh
+      cancel-in-progress: false
     uses: ./.github/workflows/sanitizers.yaml
     with:
       tools: asan
