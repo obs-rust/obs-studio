@@ -46,6 +46,9 @@ class Rungs(unittest.TestCase):
                          else sorted(push.client_gates(self.HOST) | push.CLIENT_CHECK_GATES | ({"swift/all/fmt"} if fail != "client-swift" else set())))
                 output = json.dumps({"v": 1, "attestations": [{"gate": g} for g in gates]})
             return subprocess.CompletedProcess(args, 1 if fail and fail in args else 0, output, "")
+        def run_proof(args):
+            result = run(args)
+            return result.returncode, (["test_local_gate_probe.py"] if result.returncode else [])
         def git(*args, **kw):
             calls.append(["git", *args])
             return subprocess.CompletedProcess(args, 0, "tree" if args == ("rev-parse", "HEAD^{tree}") else "a" * 40, "")
@@ -54,6 +57,7 @@ class Rungs(unittest.TestCase):
                 mock.patch.object(push.shutil, "which", side_effect=lambda n: (tools or {"uv": "uv"}).get(n)), \
                 mock.patch.object(push, "host_target", return_value=self.HOST, create=True), \
                 mock.patch.object(push, "run", side_effect=run), \
+                mock.patch.object(push, "run_proof", side_effect=run_proof, create=True), \
                 mock.patch.object(push, "git", side_effect=git), \
                 mock.patch.object(push, "dirty", return_value=dirty), \
                 mock.patch.object(push, "sign_final", side_effect=lambda: calls.append(["sign-final"]) or signed, create=True), \
@@ -99,6 +103,29 @@ class Rungs(unittest.TestCase):
                 result, text, calls = self.attest(fail=lane)
                 self.assertFalse(result, text)
                 self.assertNotIn(["sign-final"], calls)
+
+    def test_a_failed_lane_names_the_check_that_cost_attestation(self):
+        # #7309: a failed self-test silently turned the push unattested.
+        for lane in ("client-lint", "client-checks", f"client-test-{self.HOST}"):
+            with self.subTest(lane=lane):
+                result, text, calls = self.attest(fail=lane)
+                self.assertFalse(result, text)
+                warning = next((line for line in text.splitlines() if "WARNING" in line), "")
+                self.assertIn(f"`{lane}`", warning, text)
+                self.assertIn("test_local_gate_probe.py", warning)
+                self.assertIn("UNATTESTED", warning)
+                self.assertIn("full PR CI", warning)
+
+    def test_proof_output_streams_and_reports_failed_checks(self):
+        child = [sys.executable, "-c",
+                 "print('  ok      1.0s test_ok.py'); print('  FAIL    2.5s test_local_gate_probe.py'); "
+                 "print('client checks: no proof: data invalid'); raise SystemExit(1)"]
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code, failed = push.run_proof(child)
+        self.assertEqual(code, 1)
+        self.assertEqual(failed, ["test_local_gate_probe.py", "data invalid"])
+        self.assertIn("test_ok.py", out.getvalue())
 
     def test_dirty_inputs_cannot_be_signed_as_proven(self):
         result, text, calls = self.attest(dirty=True)

@@ -6,6 +6,7 @@ import contextlib
 import importlib.util
 import io
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -65,16 +66,72 @@ def run_scratch(cmd: list[str], *, cwd: Path, env: dict[str, str], timeout: int 
         raise
 
 
+# Route identity a parent soldr exports to its children. The probe's
+# `soldr cargo` is its own front door on its own root, so it must not follow a
+# parent's route (#7309: a 0.9.69 parent's route refused the 0.9.68 probe).
+INHERITED_ROUTE_ENV = (
+    "SOLDR_BROKER_SERVICE",
+    "SOLDR_SESSION_ENDPOINT_PATH",
+    "SOLDR_DAEMON_CONTROL_ENDPOINT_PATH",
+    "SOLDR_EFFECTIVE_RUSTC_WRAPPER",
+    "SOLDR_EFFECTIVE_RUSTC_WRAPPER_ORIGIN",
+)
+
+
+def probe_root(soldr_version: str) -> Path:
+    """The probe's own soldr root, one per soldr version (#7309).
+
+    Kept out of the per-run scratch crate: soldr's detached auto-gc still
+    writes to its root after the build returns, and per version, so a
+    different soldr never finds the previous one's daemon owning it.
+    """
+    return local_gate.ROOT / "target" / "obs-gate-probe-soldr" / re.sub(r"[^A-Za-z0-9._-]", "_", soldr_version)
+
+
+def probe_env(caller: dict[str, str], root: Path) -> dict[str, str]:
+    """The scratch build's environment: a private soldr root (#7309).
+
+    soldr allows one daemon generation per root. When another soldr version
+    owns the caller's root (other agents on a shared host, or a parent soldr),
+    soldr refuses to spawn and the scratch build failed with `NotRunning`.
+    soldr's own remedy is an isolated SOLDR_CACHE_DIR (soldr#4757); a private
+    root reuses the host's installed toolchains (soldr#4850). The probe needs
+    no warm cache: it checks that changed source is compiled.
+    """
+    env = {key: value for key, value in caller.items() if key not in INHERITED_ROUTE_ENV}
+    env["SOLDR_CACHE_DIR"] = str(root)
+    # The probe proves changed source is compiled, not replayed: soldr's
+    # verdict ledger (0.9.41+) keyed this ignored scratch crate on none of its
+    # files (forge-ci/soldr#3913, #2293).
+    env["SOLDR_VERDICTS"] = "off"
+    return env
+
+
 # Needs soldr: CI runs it in the lint step on the soldr runner, not in the
 # ubuntu-latest ci-self-test job (#427).
 @unittest.skipUnless(shutil.which("soldr"), "soldr not on PATH")
 class RustSourceProbeTest(unittest.TestCase):
     def test_changed_source_fails_the_rust_test_lane(self):
+        # #7309: the caller's soldr root can be owned by another soldr
+        # generation (a different version on a shared host, or the route a
+        # parent soldr exported), and its scratch build then failed with
+        # `NotRunning`, costing ./push its attestation. The probe must not
+        # depend on that root, so run it under an unusable one.
+        hostile = tempfile.NamedTemporaryFile(prefix="obs-gate-probe-root-", delete=False)
+        hostile.close()
+        self.addCleanup(os.unlink, hostile.name)
+        caller = {"SOLDR_CACHE_DIR": hostile.name, "SOLDR_BROKER_SERVICE": "soldr-daemon-" + "0" * 32}
+        with mock.patch.dict(os.environ, caller):
+            self.run_probe()
+
+    def run_probe(self):
         scratch_root = local_gate.ROOT / "target"
         scratch_root.mkdir(exist_ok=True)
         scratch_dir = tempfile.TemporaryDirectory(prefix="obs-gate-probe-", dir=scratch_root)
         self.addCleanup(scratch_dir.cleanup)
         scratch = Path(scratch_dir.name)
+        version = subprocess.run(["soldr", "--version"], capture_output=True, text=True, check=True).stdout.strip()
+        root = probe_root(version)
         (scratch / "src").mkdir()
         (scratch / "Cargo.toml").write_text(
             '[package]\nname = "obs-gate-probe"\nversion = "0.1.0"\nedition = "2021"\n\n[workspace]\n'
@@ -91,11 +148,7 @@ class RustSourceProbeTest(unittest.TestCase):
         def run_in_scratch(cmd, **kw):
             if is_cross_step(cmd) or is_feature_set_step(cmd):
                 return
-            # The probe proves changed source is compiled, not replayed:
-            # soldr's verdict ledger (0.9.41+) keyed this ignored scratch
-            # crate on none of its files (forge-ci/soldr#3913, #2293).
-            env = dict(kw.get("env") or os.environ)
-            env["SOLDR_VERDICTS"] = "off"
+            env = probe_env(dict(kw.get("env") or os.environ), root)
             result = run_scratch(cmd, cwd=scratch, env=env)
             output.append(result.stdout + result.stderr)
             if result.returncode != 0:
@@ -145,6 +198,28 @@ class ProbeScopeTest(unittest.TestCase):
         # A passing probe takes about 12 s; on a loaded runner the first
         # scratch build waited more than 90 s (#5932).
         self.assertGreaterEqual(PROBE_TIMEOUT_S, 300)
+
+    def test_the_probe_runs_on_its_own_soldr_root(self):
+        # #7309: soldr refuses a root another live generation owns and says to
+        # use an isolated SOLDR_CACHE_DIR (soldr#4757); a private root still
+        # reuses the host's installed toolchains (soldr#4850).
+        root = probe_root("soldr 0.9.68+patch.afb40697c387")
+        self.assertEqual(root.parent, local_gate.ROOT / "target" / "obs-gate-probe-soldr")
+        self.assertEqual(root.name, "soldr_0.9.68_patch.afb40697c387")
+        caller = {
+            "PATH": "/bin", "SOLDR_CACHE_DIR": "/home/u/.soldr", "SOLDR_VERDICTS": "on",
+            "SOLDR_BROKER_SERVICE": "soldr-daemon-1", "SOLDR_SESSION_ENDPOINT_PATH": "/s",
+            "SOLDR_DAEMON_CONTROL_ENDPOINT_PATH": "/c", "SOLDR_EFFECTIVE_RUSTC_WRAPPER": "/w",
+            "SOLDR_EFFECTIVE_RUSTC_WRAPPER_ORIGIN": "soldr-managed",
+        }
+        env = probe_env(caller, root)
+        self.assertEqual(env["SOLDR_CACHE_DIR"], str(root))
+        self.assertEqual(env["SOLDR_VERDICTS"], "off")
+        self.assertEqual(env["PATH"], "/bin")
+        for name in ("SOLDR_BROKER_SERVICE", "SOLDR_SESSION_ENDPOINT_PATH", "SOLDR_DAEMON_CONTROL_ENDPOINT_PATH",
+                     "SOLDR_EFFECTIVE_RUSTC_WRAPPER", "SOLDR_EFFECTIVE_RUSTC_WRAPPER_ORIGIN"):
+            self.assertNotIn(name, env)
+        self.assertEqual(caller["SOLDR_CACHE_DIR"], "/home/u/.soldr")
 
     def test_feature_set_steps_are_skipped_in_the_scratch_crate(self):
         # The scratch crate has no obs-util (#2056).

@@ -134,6 +134,40 @@ def run(args: list[str], *, capture: bool = False, check: bool = True) -> subpro
     )
 
 
+# A failed ci/ self-test (local_gate.self_test) and a client_checks refusal.
+_FAILED_SELF_TEST = re.compile(r"^\s*FAIL\s+[0-9.]+s\s+(\S+)\s*$")
+_NO_PROOF = re.compile(r"^client checks: no proof: (.+)$")
+
+
+def run_proof(args: list[str]) -> tuple[int, list[str]]:
+    """Run one proof command, streaming its output, and name what failed (#7309).
+
+    Returns the exit code and the failed ci/ self-tests or client-check
+    refusals it printed, so ./push can say which check cost attestation.
+    """
+    print(f"+ {' '.join(args)}", flush=True)
+    failed: list[str] = []
+    with subprocess.Popen(args, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                          text=True, errors="replace") as proc:
+        assert proc.stdout is not None
+        for line in proc.stdout:
+            print(line, end="", flush=True)
+            match = _FAILED_SELF_TEST.match(line) or _NO_PROOF.match(line.rstrip("\n"))
+            if match and match.group(1) not in failed:
+                failed.append(match.group(1))
+    return proc.returncode, failed
+
+
+def warn_unattested(lane: str, failed: list[str]) -> None:
+    """Say loudly that a failed client check costs this push its attestation (#7309)."""
+    detail = f" ({'; '.join(failed)})" if failed else ""
+    print(
+        f"./push: WARNING: client check `{lane}` failed{detail}: this push is UNATTESTED and its PR "
+        "runs full PR CI instead of base-owned admission. Fix that check and re-run ./push.",
+        file=sys.stderr, flush=True,
+    )
+
+
 def git(*args: str, capture: bool = False) -> subprocess.CompletedProcess[str]:
     return run(["git", *args], capture=capture)
 
@@ -230,8 +264,9 @@ def complete_prooft(prooft: list[str], tree: str) -> bool:
          "--lane", "client-test", "--client-target", host],
     )
     for command in commands:
-        if run(command, check=False).returncode != 0:
-            print("./push: client proof failed or unavailable; partial evidence only, ordinary PR CI", file=sys.stderr)
+        code, failed = run_proof(command)
+        if code != 0:
+            warn_unattested(command[len(prooft) + 1], failed)
             return False
         if not unchanged(tree):
             return False
