@@ -466,6 +466,40 @@ class SanitizeHarnessTest(unittest.TestCase):
         # valgrind runs OBS: its log comes first, the app's arguments after.
         self.assertEqual(valgrind[valgrind.index(f"--log-file={self.out / 'app.vg.log'}") + 1 :], obs)
 
+    def test_workflow_gives_a_pass_three_hours(self):
+        """Valgrind reached 150 minutes on every night from 12-16 (#7001)."""
+        text = (ROOT / ".github" / "workflows" / "sanitizers.yaml").read_text(encoding="utf-8")
+        job = text[text.index("\n  sanitize:\n") :]
+        self.assertIn("\n    timeout-minutes: 180\n", job[: job.index("    steps:")])
+
+    def hang(self, sudo: str) -> str:
+        """capture_hang() with a stub `sudo`; the backtrace it leaves."""
+        stubs = self.out / "stubs"
+        stubs.mkdir()
+        write_stub(stubs, "sudo", sudo)
+        write_stub(stubs, "gdb", "echo second gdb\n")
+        layout = self.module.Layout(root=self.out, out=self.out, build=self.out, inst=self.out, bin_dir=self.out)
+        path = f"{stubs}{os.pathsep}{os.environ['PATH']}"
+        with patch.dict(os.environ, {"PATH": path}), patch.object(self.module, "signal_pid") as signalled:
+            self.module.capture_hang(layout, 11, 12)
+        self.assertEqual([call.args[0] for call in signalled.call_args_list], [11, 12])
+        return (self.out / "hang-backtrace.txt").read_text(encoding="utf-8")
+
+    def test_the_hang_backtrace_has_a_time_limit(self):
+        """gdb on valgrind ran until the job was cancelled (run 50303390210,
+        #7001). `timeout` runs below sudo, because a limit on sudo leaves the
+        root gdb alive, and gdb keeps OBS stopped."""
+        command = self.hang('echo "$@"\n')
+        self.assertRegex(command, r"^-n timeout -k \d+ \d+ gdb -batch ")
+
+    def test_a_backtrace_that_timed_out_is_kept(self):
+        """124 is a slow gdb, not one that may not attach: a second gdb takes
+        as long and overwrites what the first one wrote."""
+        self.assertEqual(self.hang("echo partial\nexit 124\n"), "partial\n")
+
+    def test_a_refused_sudo_still_gets_a_backtrace(self):
+        self.assertEqual(self.hang("echo refused\nexit 1\n"), "second gdb\n")
+
     def test_a_whole_run_writes_what_the_triage_reads(self):
         stubs = self.out / "stubs"
         stubs.mkdir()
@@ -726,6 +760,34 @@ class TestIsolationTest(unittest.TestCase):
         self.assertIn("-noreset", command)
         self.assertIn("1920x1080x24", command)
 
+    def test_a_timed_out_test_leaves_no_process(self):
+        """The limit stopped xvfb-run only: the valgrind below it ran on beside
+        the later tests and the app launch (#7001)."""
+        pid_file = self.root / "child.pid"
+        path = write_stub(self.root, "test_stuck", f'sleep 60 &\necho $! > "{pid_file}"\nwait\n')
+        test = self.module.Test(name="test_stuck", workdir=str(self.root), command=(str(path),))
+        (self.layout.out / "tests").mkdir(parents=True)
+        with patch.object(self.module, "TEST_TIMEOUT", 2):
+            code = self.module.run_one_test("asan", test, [str(path)], self.layout)
+        self.assertEqual(code, 124)
+        child = int(pid_file.read_text(encoding="utf-8"))
+        deadline = time.monotonic() + 10
+        while self.module.pid_alive(child) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        alive = self.module.pid_alive(child)
+        if alive:
+            os.kill(child, 9)
+        self.assertFalse(alive, "the test's child process outlived the limit")
+
+    def test_the_two_endless_valgrind_tests_stop_early(self):
+        """Both used the full 600 s on every night that ran them (#7001)."""
+        limit = self.module.test_timeout
+        for name in ("test_audio_clock_drift", "test_slideshow_mem_cap"):
+            self.assertEqual(limit("valgrind", name), 120)
+            self.assertEqual(limit("asan", name), 600)
+            self.assertEqual(limit("tsan", name), 600)
+        self.assertEqual(limit("valgrind", "test_core"), 600)
+
     def test_private_displays_and_pool_size_per_tool(self):
         # tsan measured in a pool (41275822723): unit tests 20.3 -> 8.2 min.
         # valgrind with 4 jobs (41275824985) broke 9 tests on timing; with 2
@@ -797,6 +859,27 @@ class ParallelUnitTestsTest(unittest.TestCase):
         self.assertLess(elapsed, 1.5, "four 0.5 s tests ran one at a time")
         self.assertEqual(summary, [f"test_{i} exit=0" for i in range(4)])
         self.assertEqual([line.split("\t")[0] for line in durations.splitlines()], [f"test_{i}" for i in range(4)])
+
+    def test_the_summary_is_written_as_tests_finish(self):
+        """The job's time limit stops the run between two tests, and the triage
+        then reported "not run" for 1318 finished tests (#7001)."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            tests = self.stub_tests(root, "test_", 3)
+            summary = root / "out" / "tests" / "summary.txt"
+            seen = []
+
+            def runner(tool, test, command, layout):
+                seen.append(summary.read_text(encoding="utf-8").splitlines())
+                return 0
+
+            self.module.run_tests("asan", tests, self.layout(root), runner=runner, jobs=1)
+            final = summary.read_text(encoding="utf-8").splitlines()
+        marker = "# incomplete: 3 tests to run"
+        self.assertEqual(
+            seen, [[marker], [marker, "test_0 exit=0"], [marker, "test_0 exit=0", "test_1 exit=0"]]
+        )
+        self.assertEqual(final, [f"test_{i} exit=0" for i in range(3)])
 
     def test_serial_tests_never_overlap(self):
         running, peak = [0], [0]
