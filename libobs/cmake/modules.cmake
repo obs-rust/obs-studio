@@ -102,6 +102,46 @@ endfunction()
 #   libraries link those objects themselves.
 # Either way the DLL would define the symbols twice. The module takes only
 # their include directories, definitions and options.
+#
+# $<TARGET_PROPERTY:...,INTERFACE_INCLUDE_DIRECTORIES> also carries the
+# include directories of the IMPORTED targets behind such a link (FFmpeg
+# behind libobs-objects), but as plain ones: a target that linked it gets
+# them as system headers. MSVC builds with /WX and FFmpeg's libavutil
+# headers warn (C4244) under /I, not under /external:I (#7279). So the
+# module also takes each such imported target's directories as SYSTEM; CMake
+# then passes a directory listed both ways once, as a system one.
+function(_libobs_module_system_includes target link)
+  get_property(_seen GLOBAL PROPERTY "_LIBOBS_MODULE_SYSTEM_SEEN:${target}")
+  if("${link}" IN_LIST _seen)
+    return()
+  endif()
+  set_property(GLOBAL APPEND PROPERTY "_LIBOBS_MODULE_SYSTEM_SEEN:${target}" "${link}")
+  get_target_property(_aliased "${link}" ALIASED_TARGET)
+  if(_aliased)
+    set(link "${_aliased}")
+  endif()
+  get_target_property(_interface "${link}" INTERFACE_LINK_LIBRARIES)
+  if(NOT _interface OR _interface MATCHES "-NOTFOUND$")
+    return()
+  endif()
+  foreach(_dependency IN LISTS _interface)
+    if(NOT TARGET "${_dependency}")
+      continue()
+    endif()
+    get_target_property(_imported "${_dependency}" IMPORTED)
+    get_target_property(_system "${_dependency}" SYSTEM)
+    get_target_property(_no_system "${_dependency}" IMPORTED_NO_SYSTEM)
+    if(_imported AND NOT _no_system AND (_system OR _system MATCHES "-NOTFOUND$"))
+      target_include_directories(
+        ${target}
+        SYSTEM
+        PRIVATE "$<TARGET_PROPERTY:${_dependency},INTERFACE_INCLUDE_DIRECTORIES>"
+      )
+    endif()
+    _libobs_module_system_includes(${target} "${_dependency}")
+  endforeach()
+endfunction()
+
 function(_libobs_module_links target links)
   set(_kept "")
   foreach(_link IN LISTS links)
@@ -117,6 +157,7 @@ function(_libobs_module_links target links)
       target_include_directories(${target} PRIVATE "$<TARGET_PROPERTY:${_link},INTERFACE_INCLUDE_DIRECTORIES>")
       target_compile_definitions(${target} PRIVATE "$<TARGET_PROPERTY:${_link},INTERFACE_COMPILE_DEFINITIONS>")
       target_compile_options(${target} PRIVATE "$<TARGET_PROPERTY:${_link},INTERFACE_COMPILE_OPTIONS>")
+      _libobs_module_system_includes(${target} "${_link}")
     else()
       list(APPEND _kept "${_link}")
     endif()
