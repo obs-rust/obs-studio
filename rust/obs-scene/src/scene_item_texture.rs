@@ -45,16 +45,29 @@ pub enum EffectSlot {
 /// `enum obs_scene_render_effect_id`.
 #[must_use]
 pub fn effect_slot(effect: i32) -> EffectSlot {
-    let _ = effect;
-    todo!("render_effect (#7308)")
+    match effect {
+        1 => EffectSlot::BilinearLowres,
+        2 => EffectSlot::Bicubic,
+        3 => EffectSlot::Lanczos,
+        4 => EffectSlot::Area,
+        _ => EffectSlot::Default,
+    }
 }
 
 /// `render_technique_name(tech)`: the technique for an
 /// `enum obs_scene_render_technique_id`, `Draw` for an id outside it.
 #[must_use]
 pub fn technique_name(tech: i32) -> &'static CStr {
-    let _ = tech;
-    todo!("render_technique_name (#7308)")
+    match tech {
+        1 => c"DrawMultiply",
+        2 => c"DrawTonemap",
+        3 => c"DrawMultiplyTonemap",
+        4 => c"DrawUpscale",
+        5 => c"DrawUpscaleMultiply",
+        6 => c"DrawUpscaleTonemap",
+        7 => c"DrawUpscaleMultiplyTonemap",
+        _ => c"Draw",
+    }
 }
 
 /// The fields of `struct obs_scene_render_item_plan` the draw reads.
@@ -141,6 +154,50 @@ pub trait ItemTexture {
 
 /// `render_item_texture(item, plan)`.
 pub fn item_texture<T: ItemTexture>(t: &mut T, plan: &Plan) {
-    let _ = (t, plan);
-    todo!("render_item_texture (#7308)")
+    let Some(tex) = t.texture() else {
+        return;
+    };
+
+    t.marker_begin();
+
+    let cx = t.width(tex);
+    let cy = t.height(tex);
+
+    let effect = t.effect(effect_slot(plan.effect));
+
+    if plan.point_sampler {
+        let image = t.param(effect, c"image");
+        t.set_point_sampler(image);
+    }
+
+    if plan.base_dimension {
+        if let Some(scale) = t.param(effect, c"base_dimension") {
+            t.set_vec2(scale, cx as f32, cy as f32);
+        }
+        if let Some(scale_i) = t.param(effect, c"base_dimension_i") {
+            t.set_vec2(scale_i, 1.0 / cx as f32, 1.0 / cy as f32);
+        }
+    }
+
+    let technique = technique_name(plan.technique);
+
+    if let Some(multiplier) = t.param(effect, c"multiplier") {
+        t.set_float(multiplier, plan.multiplier);
+    }
+
+    t.blend_push();
+
+    // The row: obs_scene_render_blend_row(), Normal for a mode outside the
+    // table (#6770).
+    let row = t.blend_row(plan.blend_row);
+    t.blend_function_separate(row.src_color, row.dst_color, row.src_alpha, row.dst_alpha);
+    t.blend_op(row.op);
+
+    while t.effect_loop(effect, technique) {
+        t.draw(tex);
+    }
+
+    t.blend_pop();
+
+    t.marker_end();
 }

@@ -330,7 +330,7 @@ _Static_assert(OBS_SCENE_ITEM_BLEND_MULTIPLY == OBS_BLEND_MULTIPLY, "OBS_BLEND_M
 _Static_assert(OBS_SCENE_ITEM_BLEND_LIGHTEN == OBS_BLEND_LIGHTEN, "OBS_BLEND_LIGHTEN");
 _Static_assert(OBS_SCENE_ITEM_BLEND_DARKEN == OBS_BLEND_DARKEN, "OBS_BLEND_DARKEN");
 
-/* In obs-scenes-item-texture.c.h, later in this unity group (#7308). */
+/* In obs-scenes-item-texture-fields.c.h, later in this unity group (#7308). */
 static void render_item_texture(struct obs_scene_item *item, const struct obs_scene_render_item_plan *plan);
 
 /* An item's show/hide transition only runs out, and releases the item's

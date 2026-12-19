@@ -1,10 +1,11 @@
 #include "libobs/build/libobs.pch.h"
 
 /* render_item_texture() with render_effect() and render_technique_name(),
- * the two lookups only it uses, moved verbatim out of obs-scene.c.h (#7308).
- * render_item() in obs-scene.c.h, earlier in this unity group, declares
- * render_item_texture() and calls it under the scene's video lock for an
- * item drawn through its own texrender. */
+ * the two lookups only it uses, moved verbatim out of obs-scene.c.h, kept
+ * for the C reference (group libobs.ported-scenes-item-texture), where
+ * obs_scene_item_texture_run() in obs-scenes-item-texture-entry.c.h calls
+ * it. The hybrid runs the Rust port (obs-scene::scene_item_texture, #7308)
+ * over obs-scenes-item-texture-fields.c.h. */
 
 static gs_effect_t *render_effect(int effect)
 {
