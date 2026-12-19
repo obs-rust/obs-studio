@@ -199,6 +199,8 @@ mod item_transition_serialization_parity;
 mod lookup;
 
 mod lookup_parity;
+mod move_item_state;
+mod move_item_state_parity;
 
 mod item_select;
 mod item_select_parity;
