@@ -229,6 +229,30 @@ class MainTest(unittest.TestCase):
         self.assertIn("MiB", text)
 
 
+class ReportTest(unittest.TestCase):
+    # The daemon's line from merge-group run 50482658607 (job 155768074389).
+    LINE = ("2026-12-19T11:49:08.9Z  INFO disk maintenance pass complete maintenance_kind=Full pressure=Hard "
+            "budget_bytes=1585631232 usage_before_bytes=1874980864 usage_after_bytes=1268473856 bytes_reclaimed=1 "
+            "retired_bytes_reclaimed=0 artifacts_removed=2367 expired_artifacts_removed=0 pending_write_bytes=0")
+
+    def test_the_pass_report_names_each_field_once(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            logs = root / "v1.15.5" / "logs"
+            logs.mkdir(parents=True)
+            (logs / "daemon.log").write_text(self.LINE + "\n", encoding="utf-8")
+            report = bound.pass_report(root, datetime(2026, 12, 19, tzinfo=UTC))
+        self.assertEqual(report, "maintenance_kind=Full pressure=Hard budget_bytes=1585631232 "
+                                 "usage_before_bytes=1874980864 usage_after_bytes=1268473856 artifacts_removed=2367 "
+                                 "expired_artifacts_removed=0")
+
+    def test_the_wait_has_headroom_over_the_slowest_full_pass_seen(self):
+        # Full passes after a build took 57 s (master 50481412495 before its
+        # build), 142 s and 147 s (merge-group runs 50481652847, 50482658607):
+        # 180 s left the hand-over one slow runner from skipping.
+        self.assertGreaterEqual(bound.DEFAULT_TIMEOUT, 2 * 147)
+
+
 class WorkflowTest(unittest.TestCase):
     def test_bound_step_prunes_instead_of_wiping(self):
         text = WORKFLOW.read_text(encoding="utf-8")
