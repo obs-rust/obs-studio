@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -108,9 +109,21 @@ def closure_command(packages: list[str], archives: Path) -> list[str]:
     return command
 
 
+# One `--print-uris` line: the quoted URI, apt's archive file name, the size.
+# Any scheme: GitHub's runner image points apt at a mirror list, so its URIs
+# are mirror+file:, which apt_fast's http(s)-only pattern skips (#7300). Only
+# the file name matters here; it is the name the archive stores.
+_CLOSURE_LINE = re.compile(r"^'[^']+'\s+(?P<filename>[^/\s]+\.deb)\s+\d+(?:\s|$)")
+
+
 def parse_closure(output: str) -> set[str]:
     """The .deb file names in `apt-get --print-uris` output."""
-    return {uri.filename for uri in apt_fast.parse_print_uris(output)}
+    names = set()
+    for line in output.splitlines():
+        match = _CLOSURE_LINE.match(line.strip())
+        if match:
+            names.add(match.group('filename'))
+    return names
 
 
 def resolved_closure(packages: list[str]) -> set[str]:
