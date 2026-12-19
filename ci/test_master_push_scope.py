@@ -19,6 +19,7 @@ re-running unrelated lanes while preserving:
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import importlib.util
 import io
 import os
@@ -191,7 +192,7 @@ class MasterPushBuildScopeTest(unittest.TestCase):
             ref="master",
         )
 
-    def test_master_push_step_does_not_force_qt_or_tier2_when_unselected(self):
+    def test_master_push_step_forces_qt_and_tier2_when_unselected(self):
         outputs = run_check_change_scope_step(
             event="push",
             ref_name="master",
@@ -211,8 +212,9 @@ class MasterPushBuildScopeTest(unittest.TestCase):
                 "cmocka_link": "false",
             },
         )
-        self.assertEqual(outputs["qt"], "false")
-        self.assertEqual(outputs["tier2"], "false")
+        # AGENTS.md (#436): master pushes run the lanes a PR defers.
+        self.assertEqual(outputs["qt"], "true")
+        self.assertEqual(outputs["tier2"], "true")
         self.assertEqual(outputs["full"], "false")
         self.assertEqual(outputs["deferred"], "false")
         # Non-deferred runs still keep Fast Gate active even on non-markdown docs changes.
@@ -231,19 +233,31 @@ class MasterPushBuildScopeTest(unittest.TestCase):
                 for key in ("full", "core", "macos", "windows", "qt", "tier2", "qt_sdk"):
                     self.assertEqual(outputs[key], "true", (kwargs, key))
 
-    def test_pure_ci_edit_skips_qt_tier2_and_cross_lint_on_master_push(self):
-        selected = self.master_scope(["ci/test_tier2_schedule.py"])
-        self.assertFalse(selected.qt)
-        self.assertFalse(selected.tier2)
+    def test_pure_ci_edit_keeps_deferred_lanes_but_not_native_hosts_on_master_push(self):
+        selected = self.effective_master_scope(["ci/test_tier2_schedule.py"])
+        self.assertTrue(selected.qt)
+        self.assertTrue(selected.tier2)
         self.assertFalse(selected.macos)
         self.assertFalse(selected.windows)
-        self.assertFalse(selected.cross_lint)
-        self.assertFalse(eval_build_job("linux-qt-frontend", selected))
-        self.assertFalse(eval_build_job("rust-linux-tier2-build", selected))
-        self.assertFalse(eval_build_job("rust-cross-lint", selected))
+        self.assertTrue(eval_build_job("linux-qt-frontend", selected))
+        self.assertTrue(eval_build_job("rust-linux-tier2-build", selected))
+        self.assertTrue(eval_build_job("rust-cross-lint", selected))
         self.assertFalse(eval_build_job("rust-tests-macos-build", selected))
         self.assertFalse(eval_build_job("rust-tests-windows", selected))
         self.assertTrue(eval_build_job("rust-tests-linux", selected))
+
+    def effective_master_scope(self, files: list[str]) -> ci_scope.Scope:
+        """ci_scope's selection after build-project.yaml's check-event step."""
+        selected = self.master_scope(files)
+        outputs = run_check_change_scope_step(
+            event="push",
+            ref_name="master",
+            scope_outputs={
+                field: (value if isinstance(value, str) else str(value).lower())
+                for field, value in dataclasses.asdict(selected).items()
+            },
+        )
+        return dataclasses.replace(selected, qt=outputs["qt"] == "true", tier2=outputs["tier2"] == "true")
 
     def test_core_rust_and_libobs_edits_skip_qt_but_keep_tier2_and_native_lanes(self):
         for path in ("rust/obs-util/src/dstr.rs", "libobs/obs-output.c.h"):
@@ -259,14 +273,15 @@ class MasterPushBuildScopeTest(unittest.TestCase):
                 self.assertTrue(eval_build_job("rust-tests-windows", selected))
                 self.assertTrue(eval_build_job("rust-tests-linux", selected))
 
-    def test_frontend_edit_runs_qt_and_skips_tier2_and_cross_lint(self):
-        selected = self.master_scope(["frontend/OBSApp.cpp"])
+    def test_frontend_edit_keeps_tier2_and_cross_lint_on_master_push(self):
+        # AGENTS.md (#436): a master push adds every lane a PR defers, so the
+        # check-event step forces Tier 2 and Qt and Rust Cross Lint still runs.
+        selected = self.effective_master_scope(["frontend/OBSApp.cpp"])
         self.assertTrue(selected.qt)
-        self.assertFalse(selected.tier2)
-        self.assertFalse(selected.macos or selected.windows or selected.cross_lint)
+        self.assertTrue(selected.tier2)
         self.assertTrue(eval_build_job("linux-qt-frontend", selected))
-        self.assertFalse(eval_build_job("rust-linux-tier2-build", selected))
-        self.assertFalse(eval_build_job("rust-cross-lint", selected))
+        self.assertTrue(eval_build_job("rust-linux-tier2-build", selected))
+        self.assertTrue(eval_build_job("rust-cross-lint", selected))
         self.assertTrue(eval_build_job("rust-tests-linux", selected))
 
     def test_tier2_dockerfile_edit_runs_tier2_and_skips_qt(self):

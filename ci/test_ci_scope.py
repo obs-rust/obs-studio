@@ -956,9 +956,9 @@ class DocsOnlyTest(unittest.TestCase):
     def test_fast_gate_skips_only_deferred_docs_only_runs(self):
         text = (ROOT / ".github/workflows/build-project.yaml").read_text()
         self.assertIn("docs_only: ${{ steps.native.outputs.docs_only }}", text)
-        # A master push, the release gate and full runs never skip Fast Gate.
+        # A master push, the release gate and full runs never skip it.
         self.assertIn(
-            'if [[ "${deferred}" != true ]]; then\n            docs_only=false',
+            'if [[ "${deferred}" != true ]]; then\n            qt=true tier2=true docs_only=false',
             text,
         )
         self.assertIn('echo "docs_only=${docs_only:-false}"', text)
