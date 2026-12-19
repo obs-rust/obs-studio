@@ -62,6 +62,30 @@ pub trait VideoRender {
 }
 
 /// `scene_video_render(scene, effect)`.
-pub fn video_render<T: VideoRender>(_t: &mut T, _scene: T::Scene) {
-    todo!("scene_video_render, #7302")
+pub fn video_render<T: VideoRender>(t: &mut T, scene: T::Scene) {
+    t.list_init();
+
+    t.video_lock(scene);
+
+    if !t.is_group(scene) {
+        let size_changed = t.size_changed(scene);
+        t.update_transforms(scene, size_changed);
+    }
+
+    t.blend_push();
+    t.blend_reset();
+
+    let mut item = t.first_item(scene);
+    while let Some(it) = item {
+        if t.user_visible(it) || t.hide_transition_active(it) {
+            t.render_item(it);
+        }
+        item = t.next(it);
+    }
+
+    t.blend_pop();
+
+    t.video_unlock(scene);
+
+    t.release_removed();
 }

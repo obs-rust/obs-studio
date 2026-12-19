@@ -104,6 +104,7 @@ mod scene_size_parity;
 mod scene_type_create;
 mod scene_type_create_parity;
 mod scene_video_render;
+mod scene_video_render_parity;
 mod scene_video_tick;
 mod scene_video_tick_parity;
 mod scene_would_recurse;

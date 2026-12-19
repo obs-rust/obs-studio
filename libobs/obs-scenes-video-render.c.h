@@ -1,9 +1,12 @@
 #include "libobs/build/libobs.pch.h"
 
-/* scene_video_render(), moved verbatim out of obs-scene.c.h (#7302): the
- * scene and group source types' .video_render, declared there. It uses
- * render_item() and scene_transition_active(), statics of obs-scene.c.h,
- * earlier in this unity group, and defines the scene lock macros of
+/* scene_video_render(), moved verbatim out of obs-scene.c.h, kept for the C
+ * reference (group libobs.ported-scenes-video-render), where
+ * obs_scene_video_render_run() in obs-scenes-video-render-entry.c.h calls
+ * it and gives it the release list type and the three statics of
+ * obs-scene.c.h it names. The hybrid runs the Rust port
+ * (obs-scene::scene_video_render, #7302) over
+ * obs-scenes-video-render-fields.c.h. It defines the scene lock macros of
  * obs-scene.c.h it uses (the same definitions) and drops them after.
  * scene_size_changed() is declared in obs-scene-item-transform-update.h. */
 #define video_lock(scene) pthread_mutex_lock(&scene->video_mutex)

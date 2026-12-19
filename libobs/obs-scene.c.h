@@ -606,7 +606,7 @@ cleanup:
 	GS_DEBUG_MARKER_END();
 }
 
-/* In obs-scenes-video-render.c.h, later in this unity group (#7302). */
+/* In obs-scenes-video-render-fields.c.h, later in this unity group (#7302). */
 static void scene_video_render(void *data, gs_effect_t *effect);
 
 /* In obs-scenes-add-internal.c.h, later in this unity group (#7295). */
