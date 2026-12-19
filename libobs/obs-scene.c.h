@@ -210,25 +210,10 @@ uint32_t scene_getheight(void *data);
 static uint32_t canvas_getwidth(obs_weak_canvas_t *weak);
 static uint32_t canvas_getheight(obs_weak_canvas_t *weak);
 
-static inline void get_scene_dimensions(const obs_sceneitem_t *item, float *x, float *y)
-{
-	obs_scene_t *parent = item->parent;
-	if (!parent || (parent->is_group && !parent->source->canvas)) {
-		/* The main canvas has no mix until the first obs_reset_video()
-		 * (#2253): 0x0 then, as scene_getwidth() and scene_getheight()
-		 * answer for a scene. */
-		const obs_canvas_t *canvas = obs->data.main_canvas;
-		const struct obs_core_video_mix *mix = canvas ? canvas->mix : NULL;
-		*x = mix ? (float)mix->ovi.base_width : 0.0f;
-		*y = mix ? (float)mix->ovi.base_height : 0.0f;
-	} else if (parent->is_group) {
-		*x = (float)canvas_getwidth(parent->source->canvas);
-		*y = (float)canvas_getheight(parent->source->canvas);
-	} else {
-		*x = (float)scene_getwidth(parent);
-		*y = (float)scene_getheight(parent);
-	}
-}
+/* The canvas size an item's relative coordinates are measured against: the
+ * static wrapper of obs-scenes-scene-dimensions-fields.c.h, later in this
+ * unity group, over obs_scene_dimensions_run() (#7264). */
+static inline void get_scene_dimensions(const obs_sceneitem_t *item, float *x, float *y);
 
 /* The conversion itself is obs-scene-coords.c.h. The scene still reads the
  * canvas and still decides nudge and keep-scale. */

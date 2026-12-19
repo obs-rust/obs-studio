@@ -73,6 +73,8 @@ mod scene_add;
 mod scene_add_group;
 mod scene_add_group_parity;
 mod scene_add_parity;
+mod scene_dimensions;
+mod scene_dimensions_parity;
 mod scene_duplicate;
 mod scene_duplicate_parity;
 mod scene_enum_items;
