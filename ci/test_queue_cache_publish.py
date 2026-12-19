@@ -74,9 +74,9 @@ class PushConcurrencyTest(unittest.TestCase):
 class QueueHandOverTest(unittest.TestCase):
     def test_the_queue_build_uploads_what_master_would_save(self):
         build = jobs("build-project.yaml")["rust-linux-tier2-build"]
-        for artifact, directory, guard in (
-            ("tier2-queue-modcache", ".tier2-modcache", "steps.pcache.outputs.tree == ''"),
-            ("tier2-queue-zccache", ".tier2-zccache", "steps.pcache.outputs.zccache == ''"),
+        for artifact, path, guard in (
+            ("tier2-queue-modcache", "${{ github.workspace }}/.tier2-modcache", "steps.pcache.outputs.tree == ''"),
+            ("tier2-queue-zccache", "${{ runner.temp }}/tier2-queue-zccache/", "steps.pcache.outputs.zccache == ''"),
         ):
             with self.subTest(artifact=artifact):
                 step = next(s for s in steps(build) if f"name: {artifact}\n" in s)
@@ -84,7 +84,7 @@ class QueueHandOverTest(unittest.TestCase):
                 self.assertIn("github.event_name == 'merge_group'", step)
                 self.assertIn("steps.tier2-build.outcome == 'success'", step)
                 self.assertIn(guard, step)
-                self.assertIn(f"path: ${{{{ github.workspace }}}}/{directory}\n", step)
+                self.assertIn(f"path: {path}\n", step)
                 # upload-artifact skips dot directories unless told otherwise.
                 self.assertIn("include-hidden-files: true", step)
                 self.assertIn("retention-days: 1", step)
@@ -92,6 +92,18 @@ class QueueHandOverTest(unittest.TestCase):
         self.assertIn("steps.tier2-build.outputs.cache-healthy != 'false'", zccache)
         # Never publish more than master's own 2048 MiB bound.
         self.assertIn("fromJSON(steps.zccache-size.outputs.mib) <= 2048", zccache)
+
+    def test_the_zccache_goes_over_as_a_tarball(self):
+        # upload-artifact keeps no file modes. A zccache handed over as plain
+        # files lost its crash directory's 0700 and the daemon failed to spawn
+        # on every restore of the published entry (job 155777152959, #7242).
+        build = jobs("build-project.yaml")["rust-linux-tier2-build"]
+        pack = step_named(build, "Pack Tier 2 zccache for Hand-Over 📦")
+        self.assertIn('tar -C "$GITHUB_WORKSPACE" -cf "$RUNNER_TEMP/tier2-queue-zccache/zccache.tar" .tier2-zccache', pack)
+        upload = next(s for s in steps(build) if "name: tier2-queue-zccache\n" in s)
+        guard = re.search(r"(?m)^        if: (.+)$", upload).group(1)
+        self.assertIn(f"if: {guard}\n", pack, "packed exactly when it is uploaded")
+        self.assertLess(build.index("Pack Tier 2 zccache for Hand-Over 📦"), build.index("name: tier2-queue-zccache\n"))
 
 
 class PublishJobTest(unittest.TestCase):
@@ -146,7 +158,20 @@ class PublishJobTest(unittest.TestCase):
                 fetch = next(s for s in steps(self.publish) if f"name: {artifact}\n" in s)
                 self.assertIn(f"run-id: ${{{{ needs.queue-cache-source.outputs.run-id }}}}", fetch)
                 self.assertIn(f"needs.queue-cache-source.outputs.{artifact} == 'true'", fetch)
-                self.assertIn(f"path: {path}\n", fetch)
+                if artifact == "tier2-queue-zccache":
+                    # The tarball keeps modes and owners; it unpacks to the
+                    # path the build job saves, before the save.
+                    self.assertIn("path: ${{ runner.temp }}/tier2-queue-zccache\n", fetch)
+                    unpack = step_named(self.publish, "Unpack Tier 2 zccache 📦")
+                    self.assertIn('tar -C "$GITHUB_WORKSPACE" -xpf "$RUNNER_TEMP/tier2-queue-zccache/zccache.tar"',
+                                  unpack)
+                    self.assertIn(f"needs.queue-cache-source.outputs.{artifact} == 'true'", unpack)
+                    self.assertLess(self.publish.index("name: tier2-queue-zccache\n"),
+                                    self.publish.index("Unpack Tier 2 zccache 📦"))
+                    self.assertLess(self.publish.index("Unpack Tier 2 zccache 📦"),
+                                    self.publish.index("Save Tier 2 zccache 💾"))
+                else:
+                    self.assertIn(f"path: {path}\n", fetch)
                 store = next(s for s in steps(self.publish)
                              if "mode: save" in s and f"path: {path}\n" in s)
                 self.assertIn("uses: ./.github/actions/cache", store)
