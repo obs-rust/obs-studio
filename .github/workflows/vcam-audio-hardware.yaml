@@ -40,14 +40,10 @@ jobs:
           save-cache: ${{ github.ref == 'refs/heads/master' }}
       - name: Download the OBS package
         run: |
-          $run = $env:BUILD_RUN
-          if (-not $run) {
-            $run = gh run list --repo $env:GITHUB_REPOSITORY --workflow scheduled.yaml --branch master `
-              --status success --limit 1 --json databaseId --jq '.[0].databaseId'
-          }
-          $name = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$run/artifacts?per_page=100" `
-            --jq '.artifacts[] | select(.name | test("^obs-studio-windows-x64-[0-9a-f]+$")) | .name'
-          if (-not $name) { throw "run $run has no Windows x64 package" }
+          # The newest nightly with the package, not a six-hourly health run (#7320).
+          $picked = uv run --no-project --script ci/vcam_package_run.py windows-x64 --build-run "$env:BUILD_RUN"
+          if ($LASTEXITCODE -ne 0) { throw "no Windows x64 package to test" }
+          $run, $name = $picked -split ' '
           "Testing $name from run $run" | Tee-Object -Append $env:GITHUB_STEP_SUMMARY
           gh run download $run --repo $env:GITHUB_REPOSITORY -n $name -D pkg
           Expand-Archive (Get-ChildItem pkg/*.zip).FullName -DestinationPath C:\obs
@@ -123,14 +119,9 @@ jobs:
         run: |
           set -euo pipefail
           [ "$(uname -m)" = arm64 ] || { echo "not an arm64 runner"; exit 1; }
-          run="$BUILD_RUN"
-          if [ -z "$run" ]; then
-            run=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow scheduled.yaml --branch master \
-              --status success --limit 1 --json databaseId --jq '.[0].databaseId')
-          fi
-          name=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/artifacts?per_page=100" \
-            --jq '.artifacts[] | select(.name | test("^obs-studio-macos-arm64-[0-9a-f]+$")) | .name')
-          [ -n "$name" ] || { echo "run $run has no macOS arm64 package"; exit 1; }
+          # The newest nightly with the package, not a six-hourly health run (#7320).
+          picked=$(uv run --no-project --script ci/vcam_package_run.py macos-arm64 --build-run "$BUILD_RUN")
+          read -r run name <<< "$picked"
           echo "Testing $name from run $run" | tee -a "$GITHUB_STEP_SUMMARY"
           gh run download "$run" --repo "$GITHUB_REPOSITORY" -n "$name" -D pkg
           ls -la pkg

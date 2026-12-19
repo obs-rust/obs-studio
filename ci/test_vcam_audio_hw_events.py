@@ -66,13 +66,13 @@ class VcamAudioHardwareEventsTest(unittest.TestCase):
             with self.subTest(build_run=build_run):
                 self.assertEqual(self.scheduled_jobs("workflow_dispatch", CANONICAL),
                                  {"windows", "macos"})
-        self.assertIn("$run = $env:BUILD_RUN\n", self.jobs["windows"])
-        self.assertIn("if (-not $run) {", self.jobs["windows"])
-        self.assertIn('run="$BUILD_RUN"\n', self.jobs["macos"])
-        self.assertIn('if [ -z "$run" ]; then', self.jobs["macos"])
+        # The newest nightly that carries the package, never the newest
+        # successful scheduled.yaml run, which is often a ci-health run (#7320).
+        self.assertIn('ci/vcam_package_run.py windows-x64 --build-run "$env:BUILD_RUN"',
+                      self.jobs["windows"])
+        self.assertIn('ci/vcam_package_run.py macos-arm64 --build-run "$BUILD_RUN"', self.jobs["macos"])
         for job in self.jobs.values():
-            self.assertIn("--workflow scheduled.yaml --branch master", job)
-            self.assertIn("--status success --limit 1 --json databaseId", job)
+            self.assertNotIn("--limit 1", job)
             self.assertIn("Testing $name from run $run", job)
             self.assertIn("GITHUB_STEP_SUMMARY", job)
             self.assertIn("gh run download", job)
