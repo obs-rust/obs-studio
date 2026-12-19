@@ -120,7 +120,7 @@ deps = { prefix = "cook-base-v4-", max = "136MB", evict = "lru", shapes = { linu
 # No family: legacy setup-soldr-buildcache-v2-* entries may be reclaimed.
 # Declared by prefix, as `deps` is: the pinned linter resolves
 # `via = "setup-soldr:solo-toolchain"` to solo-toolchain-v3-, but setup-soldr
-# 954269f writes solo-toolchain-v4- keys (forge-ci/setup-soldr#794: dated
+# aa89182 writes solo-toolchain-v4- keys (forge-ci/setup-soldr#794: dated
 # nightlies save again, and the key no longer carries the soldr version).
 # 2026-12-19: Linux 196.6 MB, macOS 130.7 MB, Windows 170.8 MB (190MB per
 # platform was under the Linux and Windows toolchains).

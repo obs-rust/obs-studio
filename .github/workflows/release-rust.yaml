@@ -264,7 +264,7 @@ jobs:
 
       # Corrosion runs cargo inside the CMake build; same soldr as build-project.yaml.
       - name: Set up soldr 🦀
-        uses: zackees/setup-soldr@954269f2b6e355545aa4260ae4ec46f670ec01a2 # forge-ci/setup-soldr main (setup-soldr#822 S3 build generations, setup-soldr#821 catalogue-v2 keys, setup-soldr#817 S3 save counts journal-only history, setup-soldr#818 verify-compile-cache judges remote tiers, setup-soldr#797 remote tiers with build-cache off, setup-soldr#794 solo-toolchain-v4, setup-soldr#793 soldr 0.9.69)
+        uses: zackees/setup-soldr@aa891823d4fea1bcf09d22c9713b447469588e7d # forge-ci/setup-soldr main (setup-soldr#823 verify-compile-cache verdict-hit, setup-soldr#822 S3 build generations, setup-soldr#821 catalogue-v2 keys, setup-soldr#817 S3 save counts journal-only history, setup-soldr#818 verify-compile-cache judges remote tiers, setup-soldr#797 remote tiers with build-cache off, setup-soldr#794 solo-toolchain-v4, setup-soldr#793 soldr 0.9.69)
         with:
           job-status: ${{ job.status }}
           version: 0.9.69
