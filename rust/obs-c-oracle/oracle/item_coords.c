@@ -96,8 +96,14 @@ struct icrd_run {
 
 static ICRD_TLS struct icrd_run *current_run;
 
+/* The bit pattern, with every NaN logged as one: neither C nor IEEE 754 fixes
+ * the sign or payload of a NaN an operation returns, and the MSVC build's C
+ * gave a NaN canvas width another encoding than the Rust did (Rust Tests
+ * under Wine, #7347), though both answer NaN. */
 static int64_t float_bits(float f)
 {
+	if (f != f)
+		return INT64_C(0x7fc00000);
 	uint32_t u;
 	memcpy(&u, &f, sizeof(u));
 	return (int64_t)u;
