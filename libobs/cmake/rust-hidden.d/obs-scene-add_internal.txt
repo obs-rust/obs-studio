@@ -1,0 +1,6 @@
+# obs_scene_add_internal_run(): obs_scene_add_internal() of
+# obs-scenes-add-internal.c.h, the new scene item that obs_scene_add(),
+# obs_scene_add_group2(), obs_scene_insert_group(),
+# obs_sceneitem_group_ungroup() and scene_load_item() link into a scene
+# inside libobs (#7295). Not in any public header, so the shim stays hidden.
+obs_scene_add_internal_run

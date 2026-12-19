@@ -121,11 +121,96 @@ pub trait AddInternal {
 /// `obs_scene_add_internal(scene, source, insert_after, id)`; `None` is a
 /// NULL scene, item or answer.
 pub fn add_internal<T: AddInternal>(
-    _t: &mut T,
-    _scene: Option<T::Scene>,
-    _source: T::Source,
-    _insert_after: Option<T::Item>,
-    _id: i64,
+    t: &mut T,
+    scene: Option<T::Scene>,
+    source: T::Source,
+    insert_after: Option<T::Item>,
+    id: i64,
 ) -> Option<T::Item> {
-    todo!("#7295: obs_scene_add_internal")
+    let timestamp = t.now();
+    let scene = scene?;
+
+    let Some(source) = t.source_get_ref(source) else {
+        t.log_null_source();
+        return None;
+    };
+
+    if t.source_removed(source) {
+        t.log_removed_source();
+        t.source_release(source);
+        return None;
+    }
+
+    if !t.mutex_init() {
+        t.log_mutex_failed();
+        t.source_release(source);
+        return None;
+    }
+
+    let scene_source = t.scene_source(scene);
+    if !t.add_active_child(scene_source, source) {
+        t.log_recursion();
+        t.mutex_destroy();
+        t.source_release(source);
+        return None;
+    }
+
+    let id = if id != 0 { id } else { t.next_id(scene) };
+    let item = t.item_alloc(scene, source, id);
+    let (is_group, is_scene) = t.source_kind(source);
+    t.set_kind(item, is_group, is_scene);
+    let absolute = t.scene_absolute(scene);
+    t.set_absolute(item, absolute);
+    let (x, y) = t.scene_dimensions(item);
+    t.set_scale_ref(item, x, y);
+
+    // Ensure the initial position is still the top-left corner in relative
+    // mode.
+    if !absolute {
+        t.pos_from_absolute(item);
+    }
+
+    if t.source_has_audio(source) {
+        t.set_visible(item, false);
+        t.push_show_action(item, timestamp);
+    } else {
+        t.set_visible(item, true);
+    }
+
+    t.full_lock(scene);
+    link(t, scene, item, insert_after);
+    t.full_unlock(scene);
+
+    if !t.scene_private(scene) {
+        let name = t.source_name(source);
+        t.init_hotkeys(scene, item, name);
+    }
+    t.connect_rename(source, item);
+
+    Some(item)
+}
+
+/// The list step, under the full lock: right after `insert_after`, or at
+/// the end.
+fn link<T: AddInternal>(t: &mut T, scene: T::Scene, item: T::Item, insert_after: Option<T::Item>) {
+    if let Some(after) = insert_after {
+        if let Some(next) = t.next(after) {
+            t.set_prev(next, Some(item));
+        }
+        let next = t.next(after);
+        t.set_next(item, next);
+        t.set_prev(item, Some(after));
+        t.set_next(after, Some(item));
+        return;
+    }
+
+    let Some(mut last) = t.first_item(scene) else {
+        t.set_first_item(scene, item);
+        return;
+    };
+    while let Some(next) = t.next(last) {
+        last = next;
+    }
+    t.set_next(last, Some(item));
+    t.set_prev(item, Some(last));
 }

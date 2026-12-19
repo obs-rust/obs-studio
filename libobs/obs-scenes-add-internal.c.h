@@ -1,11 +1,19 @@
 #include "libobs/build/libobs.pch.h"
 
 /* obs_scene_add_internal(), moved verbatim out of obs-scene.c.h (#7295): a
- * new scene item, linked into its scene. obs_scene_add(),
- * obs_scene_add_group2(), obs_scene_insert_group(),
- * obs_sceneitem_group_ungroup() and scene_load_item() reach it through their
- * adapters, which declare the static. It uses the statics of obs-scene.c.h,
- * earlier in this unity group. */
+ * new scene item, linked into its scene. The C reference compiles it in its
+ * own group (libobs.ported-scenes-add-internal), where
+ * obs_scene_add_internal_run() of obs-scenes-add-internal-entry.c.h calls
+ * it and gives it the statics of obs-scene.c.h it names. The hybrid runs the
+ * Rust port (obs-scene::add_internal) over
+ * obs-scenes-add-internal-fields.c.h. obs_sceneitem_hotkey_renamed() is the
+ * static rename handler of obs-scene-item-hotkey-bridge.c.h, in
+ * libobs.core-source, which obs-scenes-add-internal-fields.c.h hands over,
+ * so obs_sceneitem_release() disconnects the same handler. */
+signal_callback_t obs_scene_add_internal_renamed_handler(void);
+
+#define obs_sceneitem_hotkey_renamed obs_scene_add_internal_renamed_handler()
+
 static obs_sceneitem_t *obs_scene_add_internal(obs_scene_t *scene, obs_source_t *source, obs_sceneitem_t *insert_after,
 					       int64_t id)
 {
@@ -107,3 +115,5 @@ release_source_and_fail:
 	obs_source_release(source);
 	return NULL;
 }
+
+#undef obs_sceneitem_hotkey_renamed
