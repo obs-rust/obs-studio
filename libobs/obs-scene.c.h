@@ -188,54 +188,16 @@ static uint32_t canvas_getheight(obs_weak_canvas_t *weak);
  * unity group, over obs_scene_dimensions_run() (#7264). */
 static inline void get_scene_dimensions(const obs_sceneitem_t *item, float *x, float *y);
 
-/* The conversion itself is obs-scene-coords.c.h. The scene still reads the
- * canvas and still decides nudge and keep-scale. */
-
-static inline void pos_from_absolute(struct vec2 *dst, const struct vec2 *v, const obs_sceneitem_t *item)
-{
-	float x, y;
-	get_scene_dimensions(item, &x, &y);
-	obs_scene_pos_from_absolute(dst, v, x, y);
-}
-
-static inline void pos_to_absolute(struct vec2 *dst, const struct vec2 *v, const obs_sceneitem_t *item)
-{
-	float x, y;
-	get_scene_dimensions(item, &x, &y);
-	obs_scene_pos_to_absolute(dst, v, x, y,
-				  obs_scene_coords_nudge(item->is_group, item->parent && item->parent->is_group));
-}
-
-static inline void size_from_absolute(struct vec2 *dst, const struct vec2 *v, const obs_sceneitem_t *item)
-{
-	float x, y;
-	get_scene_dimensions(item, &x, &y);
-	obs_scene_size_from_absolute(dst, v, y);
-}
-
-static inline void size_to_absolute(struct vec2 *dst, const struct vec2 *v, const obs_sceneitem_t *item)
-{
-	float x, y;
-	get_scene_dimensions(item, &x, &y);
-	obs_scene_size_to_absolute(dst, v, y,
-				   obs_scene_coords_nudge(item->is_group, item->parent && item->parent->is_group));
-}
-
-/* Return item's scale value scaled from original to current canvas size. */
-static inline void item_canvas_scale(struct vec2 *dst, const obs_sceneitem_t *item)
-{
-	/* Groups will themselves resize so their items do not need to be
-	 * rescaled manually. Nested scenes will use the updated canvas
-	 * resolution, so they also don't need manual adjustment. */
-	if (obs_scene_coords_keep_scale(item->is_group, item->is_scene)) {
-		vec2_copy(dst, &item->scale);
-		return;
-	}
-
-	float x, y;
-	get_scene_dimensions(item, &x, &y);
-	obs_scene_item_canvas_scale(dst, &item->scale, y, item->scale_ref.y);
-}
+/* The coordinate wrappers: the static wrappers of
+ * obs-scenes-item-coords-fields.c.h, later in this unity group, over the
+ * obs_scene_item_coords_*() entries (#7344). The conversion itself is
+ * obs-scene-coords.c.h. */
+static inline void pos_from_absolute(struct vec2 *dst, const struct vec2 *v, const obs_sceneitem_t *item);
+static inline void pos_to_absolute(struct vec2 *dst, const struct vec2 *v, const obs_sceneitem_t *item);
+static inline void size_from_absolute(struct vec2 *dst, const struct vec2 *v, const obs_sceneitem_t *item);
+static inline void size_to_absolute(struct vec2 *dst, const struct vec2 *v, const obs_sceneitem_t *item);
+static inline void item_canvas_scale(struct vec2 *dst, const obs_sceneitem_t *item);
+static inline void item_relative_scale(struct vec2 *dst, const struct vec2 *v, const obs_sceneitem_t *item);
 
 /* Private conversion boundary: preserve the scene/canvas dimension path. */
 void obs_sceneitem_scale_canvas_read(struct vec2 *dst, const obs_sceneitem_t *item);
@@ -255,19 +217,6 @@ void obs_sceneitem_size_canvas_read(struct vec2 *dst, const struct vec2 *v, cons
 void obs_sceneitem_size_canvas_read(struct vec2 *dst, const struct vec2 *v, const obs_sceneitem_t *item)
 {
 	size_to_absolute(dst, v, item);
-}
-
-/* Return scale value scaled to original canvas size. */
-static inline void item_relative_scale(struct vec2 *dst, const struct vec2 *v, const obs_sceneitem_t *item)
-{
-	if (obs_scene_coords_keep_scale(item->is_group, item->is_scene)) {
-		vec2_copy(dst, v);
-		return;
-	}
-
-	float x, y;
-	get_scene_dimensions(item, &x, &y);
-	obs_scene_item_relative_scale(dst, v, y, item->scale_ref.y);
 }
 
 /* obs-scene-render-plan.h mirrors these values, so it needs no core header. */
