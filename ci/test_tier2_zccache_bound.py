@@ -136,6 +136,19 @@ class WorkflowTest(unittest.TestCase):
         self.assertIn("uv run --no-project ci/tier2_zccache_bound.py", body)
         self.assertIn("--cap-mib 2048", body)
         self.assertIn('[ "$GITHUB_REF" = refs/heads/master ] && args+=(--prune)', body)
+        # The merge queue publishes the zccache master restores (#7242), so
+        # it bounds what it hands over: after its build, before measuring.
+        # Pruning before the build left 1737 MiB that the build grew to
+        # 2557 MiB, over the hand-over guard (run 50466696424).
+        queue = step(text, "Bound Tier 2 zccache for Hand-Over 🧹")
+        self.assertIn("github.event_name == 'merge_group'", queue)
+        self.assertIn("steps.pcache.outputs.zccache == ''", queue)
+        self.assertIn('--dir "$GITHUB_WORKSPACE/.tier2-zccache" --cap-mib 2048', queue)
+        self.assertIn("--prune", queue)
+        self.assertLess(text.index("      - name: Save Tier 2 zccache 💾"),
+                        text.index("      - name: Bound Tier 2 zccache for Hand-Over 🧹"))
+        self.assertLess(text.index("      - name: Bound Tier 2 zccache for Hand-Over 🧹"),
+                        text.index("      - name: Measure Tier 2 zccache 📏"))
         # The pass needs the pinned zccache, so it is installed first.
         self.assertLess(text.index("      - name: Install zccache 📦"), text.index("      - name: Bound zccache 🧹"))
 
