@@ -1,0 +1,101 @@
+# Merge-queue duration budgets (#7248), checked by ci/queue_report.py in
+# CI Gate on every merge_group run. A finished job over its budget, or a run
+# whose wall time is over the run budget, gets an `::error title=Lane over
+# budget::` (or `Run over budget`) annotation. The step still exits 0: a slow
+# lane never ejects a PR. Runner wait is not counted here (a job's time is
+# completed_at - started_at); ci/queue_report.py reports it separately (#7249).
+#
+# Baseline: the 153 successful merge_group "Pull" runs created 2026-12-08 to
+# 2026-12-12, before the Dec 14 regression (#7245), measured with
+#   gh api repos/obs-rust/obs-studio/actions/runs/<id>/jobs
+# (non-skipped jobs only; run wall time = CI Gate completed_at - run
+# created_at). Rule: budget = ceil(max(baseline median x 1.25, baseline p90)).
+# The 25 % headroom is the issue's starting point; the p90 floor keeps a lane
+# with a wide healthy spread from erroring on more than about 1 healthy run in
+# 10. Over the baseline these budgets fire on 0-10 % of runs per lane; over
+# Dec 14-18 they fire on 6-50 % (Tier 2 Linux build 7 % -> 21 %, Rust Tests
+# windows/wine 3 % -> 46 %, run wall 10 % -> 50 %).
+#
+# A budget change is a one-line PR with the new measurement, the same model as
+# ci/perf-guards.toml. Lanes not listed here have no budget. `pattern` is an
+# fnmatch glob over the job name as the jobs API reports it (reusable workflow
+# jobs carry the caller's prefix, `Build 🧱 / ...`); the first match wins.
+
+[run]
+budget_minutes = 37
+baseline_median = 24.1
+baseline_p90 = 36.8
+
+[[lane]]
+pattern = "*/ Rust Tier 2 Linux* (build)"
+budget_minutes = 24
+baseline_median = 15.3
+baseline_p90 = 23.1
+
+[[lane]]
+# Renamed "(windows, link + wine)" on Dec 14; both names share the budget.
+pattern = "*/ Rust Tier 2 (windows, *wine)"
+budget_minutes = 19
+baseline_median = 13.7
+baseline_p90 = 18.2
+
+[[lane]]
+pattern = "*/ Tier 2 Link Check* (mac-arm64)"
+budget_minutes = 17
+baseline_median = 13.4
+baseline_p90 = 16.8
+
+[[lane]]
+pattern = "*/ Rust Tests* (windows, wine)"
+budget_minutes = 15
+baseline_median = 11.5
+baseline_p90 = 14.0
+
+[[lane]]
+pattern = "*/ Tier 2 Link Check* (win-x64)"
+budget_minutes = 15
+baseline_median = 10.3
+baseline_p90 = 14.2
+
+[[lane]]
+# Runs only when frontend/ changes: 22 runs in the baseline.
+pattern = "*/ Qt Frontend Linux*"
+budget_minutes = 12
+baseline_median = 9.2
+baseline_p90 = 11.7
+
+[[lane]]
+pattern = "*/ macOS Rust Artifacts*"
+budget_minutes = 12
+baseline_median = 8.8
+baseline_p90 = 10.3
+
+[[lane]]
+pattern = "*/ Fast Gate*"
+budget_minutes = 11
+baseline_median = 8.1
+baseline_p90 = 10.2
+
+[[lane]]
+pattern = "*/ Rust Tier 2 Linux* (tests O*, all)"
+budget_minutes = 8
+baseline_median = 6.2
+baseline_p90 = 6.6
+
+[[lane]]
+pattern = "*/ Windows Link Check*"
+budget_minutes = 7
+baseline_median = 5.3
+baseline_p90 = 6.7
+
+[[lane]]
+pattern = "*/ Rust Cross Test Link*"
+budget_minutes = 7
+baseline_median = 4.8
+baseline_p90 = 5.8
+
+[[lane]]
+pattern = "Format*/ checks"
+budget_minutes = 4
+baseline_median = 2.7
+baseline_p90 = 3.4

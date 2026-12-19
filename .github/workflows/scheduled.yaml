@@ -4,20 +4,26 @@ on:
   workflow_dispatch:
   schedule:
     - cron: 17 0 * * *
+    # ci-health only (#7248): with the nightly it runs every six hours. Not
+    # `17 */6`, which would start a second run at 00:17 beside the nightly.
+    # Every nightly job skips this schedule.
+    - cron: 17 6,12,18 * * *
 # Read-only at the top level: the jobs that write (services-availability,
-# build-project, report-nightly-failure, analyze-project, codeql) mint their
-# grant on the job itself (SEC-002). The two no-block jobs, upload-language-files
+# build-project, report-nightly-failure, ci-health, analyze-project, codeql)
+# mint their grant on the job itself (SEC-002). The two no-block jobs, upload-language-files
 # and steam-upload, are upstream-only, gated on `repository_owner == 'obsproject'`.
 permissions:
   contents: read
 concurrency:
-  group: '${{ github.workflow }} @ ${{ github.head_ref || github.ref }}'
+  # The schedule is part of the group, so a six-hourly ci-health run never
+  # cancels a nightly still in progress.
+  group: '${{ github.workflow }} @ ${{ github.head_ref || github.ref }} ${{ github.event.schedule }}'
   cancel-in-progress: true
 jobs:
   services-availability:
     timeout-minutes: 30
     name: Check Service Availability 🛜
-    if: github.repository_owner == 'obsproject'
+    if: github.repository_owner == 'obsproject' && github.event.schedule != '17 6,12,18 * * *'
     runs-on: macos-26
     permissions:
       checks: write
@@ -44,7 +50,7 @@ jobs:
     name: CEF Chromium Support 🌐
     # Chrome's release data changes without a commit here, so this runs on
     # the schedule (#2380): a pinned CEF older than extended stable fails.
-    if: github.event_name != 'schedule' || github.repository == 'obs-rust/obs-studio'
+    if: (github.event_name != 'schedule' || github.repository == 'obs-rust/obs-studio') && github.event.schedule != '17 6,12,18 * * *'
     # Fails while a pinned CEF is older than extended stable (#2380), which is
     # #1864's remaining work. It stays red with its annotations but no longer
     # fails the run: a failed run marks every code scanning configuration
@@ -76,7 +82,7 @@ jobs:
       actions: read
       contents: write
       id-token: write
-    if: github.event_name != 'schedule' || github.repository == 'obs-rust/obs-studio'
+    if: (github.event_name != 'schedule' || github.repository == 'obs-rust/obs-studio') && github.event.schedule != '17 6,12,18 * * *'
     secrets: inherit
 
   report-nightly-failure:
@@ -110,10 +116,41 @@ jobs:
           SHA: ${{ github.sha }}
         run: uv run --no-project --script ${{ github.workspace }}/ci/scheduled_steps.py report-nightly-failure
 
+  # Merge-queue trend and runner-wait check (#7248, #7249): every six hours
+  # (the 00:17 nightly and 06:17, 12:17, 18:17) compare the last 24 h of
+  # merge_group runs with the 14 days before it, and open or update the
+  # ci-health issue on a regression. The thin local stand-in for
+  # forge-ci/ci.yml#668's `ci-lint queue-health`, with the same flags; swap
+  # the step for that command once it ships. Never fails the run.
+  ci-health:
+    timeout-minutes: 15
+    name: Merge Queue Health 📈
+    if: github.event_name != 'schedule' || github.repository == 'obs-rust/obs-studio'
+    runs-on: ubuntu-26.04
+    permissions:
+      actions: read
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@bec219d24cd3e171d82865faccec33120bb574f4 # v10.1.0
+        with:
+          save-cache: ${{ github.ref == 'refs/heads/master' }}
+
+      - name: Check Merge Queue Health 📈
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: uv run --no-project --script ${{ github.workspace }}/ci/scheduled_steps.py ci-health --event merge_group --window 24h --baseline 14d --regress-pct 25 --wait-p90-max 60s --open-issue
+
   analyze-project:
     name: Analyze 🔬
     uses: ./.github/workflows/analyze-project.yaml
-    if: github.event_name != 'schedule' || github.repository == 'obs-rust/obs-studio'
+    if: (github.event_name != 'schedule' || github.repository == 'obs-rust/obs-studio') && github.event.schedule != '17 6,12,18 * * *'
     secrets: inherit
     permissions:
       contents: read
@@ -123,7 +160,7 @@ jobs:
   codeql:
     timeout-minutes: 60
     name: Nightly CodeQL (${{ matrix.language }})
-    if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && (github.event_name != 'schedule' || github.repository == 'obs-rust/obs-studio')
+    if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && (github.event_name != 'schedule' || github.repository == 'obs-rust/obs-studio') && github.event.schedule != '17 6,12,18 * * *'
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -146,7 +183,7 @@ jobs:
   upload-language-files:
     timeout-minutes: 30
     name: Upload Language Files 🌐
-    if: github.repository_owner == 'obsproject' && github.ref_name == 'master'
+    if: github.repository_owner == 'obsproject' && github.ref_name == 'master' && github.event.schedule != '17 6,12,18 * * *'
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
