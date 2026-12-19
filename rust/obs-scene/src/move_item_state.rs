@@ -65,16 +65,45 @@ pub trait MoveItemState {
 
 /// `move_active_child(from, to, item)`; `None` is a NULL scene.
 pub fn move_active_child<T: MoveItemState>(
-    _t: &mut T,
-    _from: Option<T::Scene>,
-    _to: Option<T::Scene>,
-    _item: T::Item,
+    t: &mut T,
+    from: Option<T::Scene>,
+    to: Option<T::Scene>,
+    item: T::Item,
 ) {
-    let _ = (item_order::moves_scene::<u8>, item_order::item_active);
-    todo!("#7287: move_active_child")
+    if !item_order::moves_scene(&from, &to) {
+        return;
+    }
+
+    if !item_order::item_active(t.active_refs(item)) {
+        return;
+    }
+
+    if let Some(to) = to {
+        let parent = t.scene_source(to);
+        let child = t.item_source(item);
+        t.add_active_child(parent, child);
+    }
+    if let Some(from) = from {
+        let parent = t.scene_source(from);
+        let child = t.item_source(item);
+        t.remove_active_child(parent, child);
+    }
 }
 
 /// `obs_sceneitem_move_hotkeys(parent, item)`.
-pub fn move_hotkeys<T: MoveItemState>(_t: &mut T, _parent: T::Scene, _item: T::Item) {
-    todo!("#7287: obs_sceneitem_move_hotkeys")
+pub fn move_hotkeys<T: MoveItemState>(t: &mut T, parent: T::Scene, item: T::Item) {
+    // The original reads the pair field for each call.
+    let pair = t.toggle_visibility(item);
+    let (data0, data1) = t.pair_save(pair);
+    let pair = t.toggle_visibility(item);
+    t.pair_unregister(pair);
+
+    let source = t.item_source(item);
+    let name = t.source_name(source);
+    t.init_hotkeys(parent, item, name);
+    let pair = t.toggle_visibility(item);
+    t.pair_load(pair, data0, data1);
+
+    t.array_release(data0);
+    t.array_release(data1);
 }

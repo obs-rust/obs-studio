@@ -82,7 +82,7 @@
 #include "libobs/obs-sceneitem-transition-stop-fields.c.h"
 #include "libobs/obs-scenes-duplicate-item-data-fields.c.h"
 #include "libobs/obs-scenes-group-item-transform-fields.c.h"
-#include "libobs/obs-scenes-move-item-state.c.h"
+#include "libobs/obs-scenes-move-item-state-fields.c.h"
 #include "libobs/obs-scenes-prune-fields.c.h"
 #include "libobs/obs-scenes-remove-all-items-fields.c.h"
 #include "libobs/obs-scenes-reorder-check-fields.c.h"
