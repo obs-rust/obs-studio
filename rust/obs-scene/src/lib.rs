@@ -41,6 +41,7 @@
 
 #![deny(unsafe_code)]
 
+pub mod add_internal;
 pub mod atomic_update;
 pub mod audio_actions;
 pub mod audio_mix;

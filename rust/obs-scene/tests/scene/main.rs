@@ -1,5 +1,7 @@
 //! obs-scene integration tests, one module per extracted C file.
 
+mod add_internal;
+mod add_internal_parity;
 mod atomic_update;
 mod atomic_update_parity;
 mod audio_actions;
