@@ -130,7 +130,12 @@ def resolved_closure(packages: list[str]) -> set[str]:
     if completed.returncode != 0:
         print(f'apt-get --print-uris exited {completed.returncode}: {completed.stderr.strip()}', flush=True)
         return set()
-    return parse_closure(completed.stdout)
+    closure = parse_closure(completed.stdout)
+    if not closure:
+        # Say why, so a run that logs 0/0 carries its own evidence.
+        tail = (completed.stdout.strip().splitlines() or ['<no output>'])[-5:]
+        print('apt-get --print-uris named no .deb; its output ends:', *tail, sep='\n  ', flush=True)
+    return closure
 
 
 def held(directory: Path, closure: set[str]) -> int:
@@ -142,21 +147,27 @@ def held(directory: Path, closure: set[str]) -> int:
 
 def seed(directory: Path, packages: list[str], budget: int, attempts: int) -> int:
     started = time.monotonic()
-    closure = resolved_closure(packages)
-    expected = len(closure)
+    closure: set[str] = set()
+    expected = 0
     best = archive_count(directory)
-    print(f'archive starts at {best} .debs, {held(directory, closure)}/{expected} '
-          f'of the resolved closure', flush=True)
-    # Only an exit we can justify: the closure is what apt would download, and
-    # an empty one means apt would not tell us (#5556, #7300).
-    if expected and held(directory, closure) >= expected:
-        return best
+    print(f'archive starts at {best} .debs', flush=True)
     for attempt in range(1, attempts + 1):
         remaining = budget - int(time.monotonic() - started)
         if remaining < UPDATE_BOUND:
             print(f'attempt {attempt}: {remaining}s left, stopping', flush=True)
             break
         bounded(['sudo', 'apt-get', 'update', '-qq'], min(UPDATE_BOUND, remaining))
+        if not closure:
+            # Only after an update: resolved first, against the image's own
+            # lists, apt named nothing (run 50500895355 logged 0/0, #7300).
+            closure = resolved_closure(packages)
+            expected = len(closure)
+            print(f'attempt {attempt}: archive holds {held(directory, closure)}/{expected} '
+                  f'of the resolved closure', flush=True)
+            # Only an exit we can justify: the closure is what apt would
+            # download, and an empty one means apt would not tell us (#5556).
+            if expected and held(directory, closure) >= expected:
+                return best
         remaining = budget - int(time.monotonic() - started)
         if remaining > 0:
             apt_fast.prefetch_apt_uris(
