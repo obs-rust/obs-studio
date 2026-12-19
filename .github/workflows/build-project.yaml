@@ -3703,14 +3703,23 @@ jobs:
           mib=$(du -sm "$GITHUB_WORKSPACE/.tier2-zccache" 2>/dev/null | cut -f1)
           echo "zccache to hand over: ${mib:-0} MiB"
           echo "mib=${mib:-0}" >> "$GITHUB_OUTPUT"
+      # upload-artifact keeps no file modes, and zccache refuses a crash
+      # directory that is not 0700: a zccache handed over as plain files
+      # failed to spawn its daemon on every restore (job 155777152959).
+      # A tarball keeps modes and owners, as actions/cache's own tar does.
+      - name: Pack Tier 2 zccache for Hand-Over 📦
+        if: github.event_name == 'merge_group' && steps.tier2-build.outcome == 'success' && steps.tier2-build.outputs.cache-healthy != 'false' && steps.pcache.outputs.zccache == '' && steps.zccache-size.outputs.mib != '' && fromJSON(steps.zccache-size.outputs.mib) <= 2048
+        run: |
+          : Pack Tier 2 zccache for Hand-Over 📦
+          mkdir -p "$RUNNER_TEMP/tier2-queue-zccache"
+          tar -C "$GITHUB_WORKSPACE" -cf "$RUNNER_TEMP/tier2-queue-zccache/zccache.tar" .tier2-zccache
       - name: Hand Over Tier 2 zccache 🤝
         if: github.event_name == 'merge_group' && steps.tier2-build.outcome == 'success' && steps.tier2-build.outputs.cache-healthy != 'false' && steps.pcache.outputs.zccache == '' && steps.zccache-size.outputs.mib != '' && fromJSON(steps.zccache-size.outputs.mib) <= 2048
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           overwrite: true
           name: tier2-queue-zccache
-          path: ${{ github.workspace }}/.tier2-zccache
-          include-hidden-files: true
+          path: ${{ runner.temp }}/tier2-queue-zccache/
           retention-days: 1
           compression-level: 0
           if-no-files-found: ignore
