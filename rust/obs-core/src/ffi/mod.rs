@@ -152,6 +152,7 @@ pub mod video_frame_timing;
 pub mod video_free;
 pub mod video_gpu_conversion;
 pub mod video_graphics_tasks;
+pub mod video_idle_skip;
 pub mod video_info_query;
 pub mod video_init;
 pub mod video_init_graphics;
