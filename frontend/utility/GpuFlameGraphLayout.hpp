@@ -78,6 +78,11 @@ struct FlameSnapshot {
 	std::optional<CrossAdapterTransfer> crossAdapterTransfer;
 };
 
+/* How the unzoomed graphics axis is scaled (#7272). FitWork spans OBS's own
+ * GPU time so the breakdown is readable; FrameBudget spans the frame budget
+ * so headroom is visible. */
+enum class ScaleMode { FitWork, FrameBudget };
+
 struct LayoutBar {
 	int id = 0;
 	int row = 0;
@@ -105,6 +110,8 @@ struct LayoutMetrics {
 };
 
 struct LayoutResult {
+	/* No pass has been timed yet: nothing to draw (#7272). */
+	bool waiting = false;
 	double timeScaleNs = 16666667.0;
 	double budgetX = 0.0;
 	int graphicsRows = 1;
@@ -333,10 +340,45 @@ inline void PopulateTransferLane(const FlameSnapshot &snap, double canvasWidthPx
 	res.transferBar = std::move(bar);
 }
 
+/* An encoder that encoded nothing this frame and has no history (#7272). */
+inline bool IsIdleEncoder(const EncodeSpan &enc)
+{
+	(void)enc;
+	return false;
+}
+
+struct TopPassRow {
+	std::string name;
+	std::string kind;
+	std::string parent;
+	uint64_t selfNs = 0;
+	uint64_t totalNs = 0;
+	double sharePercent = 0.0; // self time as a share of OBS GPU time
+};
+
+/* The passes that cost the most self time, most expensive first (#7272). */
+inline std::vector<TopPassRow> TopPasses(const FlameSnapshot &snap, bool useEma, size_t limit)
+{
+	(void)snap;
+	(void)useEma;
+	(void)limit;
+	return {};
+}
+
+/* One-line summary: OBS GPU time against the frame budget (#7272). */
+inline std::string FormatHeadline(const FlameSnapshot &snap, bool useEma)
+{
+	(void)snap;
+	(void)useEma;
+	return {};
+}
+
 inline LayoutResult ComputeLayout(const FlameSnapshot &snap, double canvasWidthPx, bool useEma,
 				  const std::vector<int> &zoomPath = {},
-				  std::optional<double> externalGpuPercent = std::nullopt)
+				  std::optional<double> externalGpuPercent = std::nullopt,
+				  ScaleMode scaleMode = ScaleMode::FitWork)
 {
+	(void)scaleMode;
 	LayoutResult res;
 	if (canvasWidthPx <= 1.0) {
 		return res;
