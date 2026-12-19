@@ -24,6 +24,7 @@ target_sources(
     whip-host.h
     whip-link-header.h
     whip-rtp-timestamp.h
+    whip-send-queue.h
 )
 
 target_link_libraries(obs-webrtc PRIVATE OBS::libobs LibDataChannel::LibDataChannel CURL::libcurl)
