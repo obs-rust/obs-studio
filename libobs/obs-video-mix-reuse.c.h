@@ -1,4 +1,4 @@
-#include "libobs/build/libobs.pch.h"
+#include "libobs/build/libobs-ported-video-mix-reuse.pch.h"
 
 /* mix_reuse_key() and can_reuse_mix_texture(), moved out of obs-video.c.h
  * byte for byte (#7283). They stay static; obs_video_can_reuse_mix_texture()

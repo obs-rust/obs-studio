@@ -1,0 +1,4 @@
+# obs-video-mix-reuse.c: obs-video.c calls obs_video_can_reuse_mix_texture()
+# inside libobs. Declared in obs-video-mix-reuse.h without EXPORT, so the shim
+# stays hidden the same way.
+obs_video_can_reuse_mix_texture

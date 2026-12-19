@@ -31,11 +31,12 @@
     clippy::unwrap_used,
     clippy::expect_used,
     clippy::panic,
+    clippy::todo,
     clippy::unimplemented,
     clippy::unreachable
 )]
-// RED (#7283): the port skeleton is `todo!()` until GREEN supplies the walk.
-#![allow(clippy::todo)]
+
+use crate::video_copy_plan::{MixReuseKey, mix_reuse_match};
 
 /// The core state `can_reuse_mix_texture()` touches: the mix list and each
 /// mix's key fields.
@@ -68,6 +69,32 @@ pub trait Host {
 
 /// `can_reuse_mix_texture()`: find the first earlier listed mix whose key
 /// matches `mix` and can be reused, writing its listed index to `idx`.
-pub fn can_reuse_mix_texture<H: Host>(_host: &mut H, _mix: H::Mix, _idx: &mut usize) -> bool {
-    todo!()
+pub fn can_reuse_mix_texture<H: Host>(host: &mut H, mix: H::Mix, idx: &mut usize) -> bool {
+    let key = mix_reuse_key(host, mix);
+    let count = host.mix_count();
+    for index in 0..count {
+        let other = host.mix_at(index);
+        if other == mix {
+            break;
+        }
+        let other_key = mix_reuse_key(host, other);
+        if !mix_reuse_match(&other_key, &key) {
+            continue;
+        }
+        *idx = index;
+        return true;
+    }
+    false
+}
+
+/// `mix_reuse_key()`: read one mix's key fields in the C's order, including
+/// the atomic `texture_rendered` load.
+fn mix_reuse_key<H: Host>(host: &mut H, mix: H::Mix) -> MixReuseKey {
+    MixReuseKey {
+        view: host.view(mix),
+        render_space: host.render_space(mix),
+        base_width: host.base_width(mix),
+        base_height: host.base_height(mix),
+        rendered: host.rendered(mix),
+    }
 }
