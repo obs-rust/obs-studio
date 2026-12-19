@@ -121,6 +121,37 @@ class CacheFamilyBudgetTest(unittest.TestCase):
             with self.subTest(key=key):
                 self.assertTrue(any(f.get("prefix") and key.startswith(f["prefix"]) for f in families.values()))
 
+    def test_setup_soldr_layers_have_a_family(self):
+        # setup-soldr 33ae8a0 saves these; without a family the janitor deletes
+        # them as undeclared (CACHE-001) on every sweep, so the catalogue layer
+        # never serves a restore and the toolchain identity check finds no
+        # record (#7241, janitor job 155834670634).
+        families = tomllib.loads(CI_TOML.read_text())["cache"]["family"]
+        for key in (
+            "setup-soldr-catalogue-v1-linux-x64-glibc-t1bb87e07be9e52fc-soldrv0.9.69-gsource-882da61a2f59-p6",
+            "solo-identity-v1-solo-toolchain-v4-linux-x64-glibc-rustcnightly-2026-11-13-cb6b9e404-tnone",
+        ):
+            with self.subTest(key=key):
+                self.assertTrue(any(f.get("prefix") and key.startswith(f["prefix"]) for f in families.values()))
+
+    def test_families_hold_their_live_entries_with_growth_room(self):
+        # A ceiling under the live entry undercounts the budget; one far above
+        # it reserves space no restore reads (deps declared 3.4 GiB against
+        # 131 MB of live layers). Entries that share a shape add up.
+        families = tomllib.loads(CI_TOML.read_text())["cache"]["family"]
+        snapshot = json.loads((FIXTURES / "cache-family-live-entries.json").read_text())
+        groups: dict[tuple[str, str], int] = {}
+        for entry in snapshot["entries"]:
+            group = (entry["family"], entry.get("shape") or entry["key"])
+            groups[group] = groups.get(group, 0) + entry["size_in_bytes"]
+        for (name, shape), live in groups.items():
+            with self.subTest(family=name, shape=shape):
+                self.assertIn(name, families)
+                family = families[name]
+                ceiling = parse_size(family["shapes"][shape]["max"] if shape in family.get("shapes", {}) else family["max"])
+                self.assertGreaterEqual(ceiling, 1.25 * live)
+                self.assertLessEqual(ceiling, 4 * live)
+
     def test_budget_is_the_repository_cap(self):
         config = tomllib.loads(CI_TOML.read_text())
         self.assertLessEqual(parse_size(config["cache"]["budget"]), 10 * 1024**3)
