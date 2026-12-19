@@ -3603,9 +3603,22 @@ jobs:
           compression-level: 0
           if-no-files-found: error
 
+      # A prefix restore takes the newest-created entry, so a late save of
+      # this commit would shadow a newer commit's entry the queue already
+      # published (#7294). Skip a family that holds an entry for a descendant
+      # of this commit; an ancestor's late publish never blocks this save.
+      - name: Check for Newer Tier 2 Caches 🔎
+        id: tier2-supersede
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/master' && steps.tier2-build.outcome == 'success' && (steps.pcache.outputs.tree == '' || steps.pcache.outputs.zccache == '')
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: >-
+          uv run --no-project ci/tier2_cache_supersede.py
+          --family modcache=libobs-modules-tier2-linux- --family zccache=zccache-tier2-linux-both-
+
       - name: Save Tier 2 Module Cache 💾
         uses: ./.github/actions/cache
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/master' && steps.tier2-build.outcome == 'success' && steps.pcache.outputs.tree == ''
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/master' && steps.tier2-build.outcome == 'success' && steps.pcache.outputs.tree == '' && steps.tier2-supersede.outputs.modcache != 'false'
         with:
           mode: save
           path: ${{ github.workspace }}/.tier2-modcache
@@ -3614,7 +3627,7 @@ jobs:
       # validate.sh stops the zccache daemon on exit, flushing its index.
       - name: Save Tier 2 zccache 💾
         uses: ./.github/actions/cache
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/master' && steps.tier2-build.outputs.cache-healthy != 'false' && steps.pcache.outputs.zccache == ''
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/master' && steps.tier2-build.outputs.cache-healthy != 'false' && steps.pcache.outputs.zccache == '' && steps.tier2-supersede.outputs.zccache != 'false'
         with:
           mode: save
           path: ${{ github.workspace }}/.tier2-zccache

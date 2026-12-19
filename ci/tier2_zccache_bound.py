@@ -7,11 +7,24 @@
 The restored cache grows with every master save. It used to be deleted whole
 above the cap, so master rebuilt C cold and saved a cold cache for everyone.
 zccache's daemon already owns retention: started with ZCCACHE_CACHE_SIZE_BYTES,
-its first disk-maintenance pass evicts least recently used artifacts down to
-80% of that budget and logs `disk maintenance pass complete`. This runs one
-such pass on the restored directory, then stops the daemon so the build starts
-its own. A pass that leaves the directory over the cap is an error annotation,
-and the cache is kept: a too-large cache is still better than a cold one.
+a disk-maintenance pass evicts least recently used artifacts and logs
+`disk maintenance pass complete`. This runs such a pass on the directory, then
+stops the daemon so the build starts its own.
+
+What zccache 1.15.5 bounds is not the directory (disk_maintenance.rs, #7293):
+- the budget counts only the allocated bytes under `<store>/artifacts`, not
+  the index, depgraph, metadata and logs next to them;
+- it evicts only once that usage reaches the budget (Hard pressure), and then
+  down to 80% of it;
+- a Pressure pass, the kind that runs while the restored daily-Full marker is
+  under 24 h old, skips its exact scan below half the budget (in logical
+  bytes) and logs nothing.
+So the cap is measured the way the hand-over guard's `du` measures it
+(allocated blocks, each hard link once), the artifacts get the budget the rest
+of the directory leaves (the cap minus the non-artifact bytes), and the marker
+is removed so the pass is the daily Full one, which always scans and logs. A
+pass that still leaves the directory over the cap is an error annotation, and
+the cache is kept: a too-large cache is still better than a cold one.
 
 Never fails the job: every outcome is an annotation (#7250).
 """
@@ -27,12 +40,18 @@ import time
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
+from stat import S_ISREG
 
 MIB = 1024 * 1024
 PASS_DONE = "disk maintenance pass complete"
 STAMP = re.compile(r"(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z)")
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
+REPORT_FIELD = re.compile(r"(maintenance_kind|pressure|budget_bytes|usage_\w+_bytes|artifacts_removed)=\S+")
 DEFAULT_TIMEOUT = 180.0
+# The daemon's next pass is the daily Full one (always scanned, always logged)
+# when this marker in the store is missing or a day old.
+FULL_MARKER = ".disk-maintenance-last-full-v1"
+PASSES = 2
 
 Runner = Callable[[list[str], dict], int]
 
@@ -46,21 +65,39 @@ def run_zccache(args: list[str], env: dict) -> int:
 
 
 def dir_bytes(root: Path) -> int:
-    """Allocated-ish size: the sum of regular file sizes, never following links."""
+    """Allocated bytes under root, as du counts them: regular files' blocks, each hard link once, no symlinks."""
     total = 0
+    seen: set[tuple[int, int]] = set()
     for directory, _, files in os.walk(root):
         for name in files:
             try:
                 stat = os.lstat(os.path.join(directory, name))
             except OSError:
                 continue
-            if not os.path.islink(os.path.join(directory, name)):
-                total += stat.st_size
+            if not S_ISREG(stat.st_mode):
+                continue
+            if stat.st_nlink > 1:
+                if (stat.st_dev, stat.st_ino) in seen:
+                    continue
+                seen.add((stat.st_dev, stat.st_ino))
+            blocks = getattr(stat, "st_blocks", None)
+            total += stat.st_size if blocks is None else blocks * 512
     return total
 
 
-def pass_logged_since(root: Path, since: datetime) -> bool:
-    """True when a daemon log under the store records a finished maintenance pass after `since`."""
+def artifact_bytes(root: Path) -> int:
+    """What ZCCACHE_CACHE_SIZE_BYTES budgets: the allocated bytes of the stores' artifacts."""
+    return sum(dir_bytes(artifacts) for artifacts in root.glob("v*/artifacts") if artifacts.is_dir())
+
+
+def artifact_budget(root: Path, cap_bytes: int) -> int:
+    """The artifacts' share of the cap: what the rest of the directory leaves, never below zero."""
+    return max(0, cap_bytes - (dir_bytes(root) - artifact_bytes(root)))
+
+
+def pass_lines(root: Path, since: datetime) -> list[str]:
+    """Finished-pass log lines (ANSI stripped) a daemon under the store logged after `since`."""
+    found = []
     for log in root.glob("v*/logs/*.log"):
         try:
             text = log.read_text(encoding="utf-8", errors="replace")
@@ -69,7 +106,8 @@ def pass_logged_since(root: Path, since: datetime) -> bool:
         for line in text.splitlines():
             if PASS_DONE not in line:
                 continue
-            match = STAMP.search(ANSI.sub("", line))
+            line = ANSI.sub("", line)
+            match = STAMP.search(line)
             if not match:
                 continue
             try:
@@ -77,15 +115,29 @@ def pass_logged_since(root: Path, since: datetime) -> bool:
             except ValueError:
                 continue
             if stamp >= since:
-                return True
-    return False
+                found.append(line)
+    return found
+
+
+def pass_logged_since(root: Path, since: datetime) -> bool:
+    """True when a daemon log under the store records a finished maintenance pass after `since`."""
+    return bool(pass_lines(root, since))
 
 
 def prune(root: Path, cap_bytes: int, zccache: str, *, timeout: float = DEFAULT_TIMEOUT,
           run: Runner = run_zccache, sleep: Callable[[float], None] = time.sleep,
           clock: Callable[[], float] = time.monotonic) -> bool:
-    """Run one capped maintenance pass; True when the daemon logged it finishing."""
-    env = dict(os.environ, ZCCACHE_CACHE_DIR=str(root), ZCCACHE_CACHE_SIZE_BYTES=str(cap_bytes))
+    """Run one daily-Full pass with the artifacts' share of the cap; True when the daemon logged it finishing."""
+    budget = artifact_budget(root, cap_bytes)
+    if budget <= 0:
+        print(f"::error::zccache's index, depgraph and logs alone fill {root} past its cap; evicting "
+              "artifacts cannot bound it (#7293)")
+        return False
+    print(f"zccache artifacts {artifact_bytes(root) // MIB} of {dir_bytes(root) // MIB} MiB; "
+          f"artifact budget {budget // MIB} MiB, evicted to 80% once reached", flush=True)
+    for marker in root.glob(f"v*/{FULL_MARKER}"):
+        marker.unlink(missing_ok=True)
+    env = dict(os.environ, ZCCACHE_CACHE_DIR=str(root), ZCCACHE_CACHE_SIZE_BYTES=str(budget))
     env.pop("ZCCACHE_CACHE_SIZE_PERCENT", None)  # mutually exclusive with the byte budget
     started = datetime.now(UTC).replace(microsecond=0)
     seen = False
@@ -96,6 +148,9 @@ def prune(root: Path, cap_bytes: int, zccache: str, *, timeout: float = DEFAULT_
                 sleep(1.0)
     finally:
         run([zccache, "stop"], env)
+    if seen:
+        report = " ".join(m.group(0) for m in REPORT_FIELD.finditer(pass_lines(root, started)[-1]))
+        print(f"zccache pass: {report or 'finished'}", flush=True)
     return seen
 
 
@@ -117,11 +172,17 @@ def main(argv: list[str] | None = None, *, run: Runner = run_zccache,
             print("::notice::no Tier 2 zccache saved yet for this lane; C compiles start cold")
         return 0
     before = dir_bytes(args.dir)
-    print(f"zccache dir is {before // MIB} MiB (cap {args.cap_mib} MiB)")
+    print(f"zccache dir is {before // MIB} MiB (cap {args.cap_mib} MiB)", flush=True)
     if before <= cap or not args.prune:
         return 0
-    finished = prune(args.dir, cap, args.zccache, timeout=args.timeout, run=run, sleep=sleep)
-    after = dir_bytes(args.dir)
+    # Evicting artifacts also drops their index and depgraph entries, so a
+    # second pass, budgeted on what is left, can finish what the first began.
+    finished, after = False, before
+    for _ in range(PASSES):
+        finished = prune(args.dir, cap, args.zccache, timeout=args.timeout, run=run, sleep=sleep)
+        after = dir_bytes(args.dir)
+        if after <= cap or not finished:
+            break
     if after > cap:
         how = "the pass finished" if finished else f"no maintenance pass finished within {args.timeout:.0f} s"
         print(f"::error::zccache LRU prune left {args.dir} at {after // MIB} MiB, over its {args.cap_mib} MiB cap "
