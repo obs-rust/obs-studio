@@ -153,7 +153,8 @@ with none of OBS's dependencies installed, and fails unless all of these pass:
    (screen), a bouncing ball (camera) and a 440 Hz tone (microphone). A browser
    source shows a local page that its own JavaScript turns from red to green;
    the recording must show the green, and OBS must map only the AppImage's
-   `libcef.so` (#1865). OBS must
+   `libcef.so` (#1865). Browser hardware acceleration keeps its default, on,
+   although there is no GPU (#7268). OBS must
    stay up, every source must start, and `verify_recording.py` then requires
    both pictures to keep moving and the tone to be present throughout. A file
    that no OBS can load sits in every system plugin directory a distribution

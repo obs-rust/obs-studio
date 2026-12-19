@@ -2820,6 +2820,12 @@ area.
   streams as it goes: the answer now comes from what the file reported when
   it opened. *All*, pending merge. Issue
   [#6702](https://github.com/obs-rust/obs-studio/issues/6702).
+- Browser sources are no longer black on a Linux system without a GPU, for
+  example a virtual machine. With a software renderer (llvmpipe), browser
+  hardware acceleration is now off, and the log says so. *Linux*, pending
+  merge. Issue
+  [#7268](https://github.com/obs-rust/obs-studio/issues/7268), PR
+  [obs-rust/obs-browser#23](https://github.com/obs-rust/obs-browser/pull/23).
 
 ### Scenes and UI
 
