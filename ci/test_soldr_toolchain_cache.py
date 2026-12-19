@@ -46,7 +46,11 @@ class SoldrToolchainCacheTest(unittest.TestCase):
                 for step in setup_soldr_steps(job):
                     found += 1
                     with self.subTest(workflow=workflow.name, job=name):
-                        self.assertIn("save-cache-remote: ${{ github.ref == 'refs/heads/master' }}", step)
+                        # Rust steps also let the merge queue write the remote
+                        # tiers; its Actions saves stay off (#7241).
+                        self.assertRegex(step, r"save-cache-remote: \$\{\{ github\.ref == 'refs/heads/master'( \}\}|"
+                                         r" && 'true' \|\| startsWith\(github\.ref, 'refs/heads/gh-readonly-queue/'\)"
+                                         r" && 'auto' \|\| 'false' \}\})")
                         self.assertNotRegex(step, r"\n\s+save-cache: false\b")
         self.assertGreaterEqual(found, 7)
 
