@@ -13,6 +13,7 @@ because master moved under it: a merge ahead of it failed, or a bypass).
 from __future__ import annotations
 
 import importlib.util
+import json
 import os
 import re
 import shutil
@@ -95,6 +96,157 @@ class SummaryTest(unittest.TestCase):
         self.assertNotIn("Post Set Up soldr", md)
         self.assertNotIn("Unfinished cache", md)
         self.assertIn("cache restores do not prove compiler reuse", md)
+
+
+def job(name: str, created: str, started: str | None, completed: str | None = None,
+        labels: tuple[str, ...] = ("ubuntu-latest",), conclusion: str | None = "success", **extra) -> dict:
+    return {"name": name, "created_at": f"2026-12-14T{created}Z",
+            "started_at": started and f"2026-12-14T{started}Z",
+            "completed_at": completed and f"2026-12-14T{completed}Z",
+            "conclusion": conclusion, "labels": list(labels), **extra}
+
+
+QUEUE_RUN = {"id": 49197256561, "head_branch": "gh-readonly-queue/master/pr-6745-" + "c" * 40,
+             "created_at": "2026-12-14T02:16:14Z"}
+
+
+class RunnerWaitTest(unittest.TestCase):
+    """#7249: a merge-group run warns when jobs wait for a runner.
+
+    Run 49197256561 (Dec 14) let `Select Merge Queue Runner`, a 3-second job
+    with no `needs:`, wait 21 min for a runner and nobody was told. The wait
+    is measured from when the job's dependencies finished, never from a
+    `needs:` dependency that was still running.
+    """
+
+    now = "2026-12-14T03:48:00Z"
+
+    def warnings(self, jobs: list[dict]) -> list[str]:
+        lines = queue_report.annotations(QUEUE_RUN, jobs, queue_report.Budgets(), self.now)
+        return [line for line in lines if line.startswith("::warning title=Runner wait::")]
+
+    def test_a_21_minute_wait_without_pending_needs_warns(self):
+        jobs = [job("Select Merge Queue Runner", "02:16:15", "02:37:48", "02:37:51")]
+        warnings = self.warnings(jobs)
+        self.assertEqual(len(warnings), 1, warnings)
+        self.assertIn("max 21.6 min (Select Merge Queue Runner)", warnings[0])
+        self.assertIn("pool=hosted", warnings[0])
+
+    def test_a_job_waiting_on_a_needs_dependency_does_not_warn(self):
+        jobs = [
+            job("Build / Fast Gate", "10:00:00", "10:00:05", "10:20:00"),
+            job("CI Gate", "10:00:00", "10:20:10", "10:20:30", needs=["Build / Fast Gate"]),
+        ]
+        self.assertEqual(self.warnings(jobs), [])
+        self.assertEqual(queue_report.runner_wait_seconds(jobs[1], jobs), 10.0)
+
+    def test_a_p90_over_60_seconds_warns_even_when_no_job_waits_5_minutes(self):
+        jobs = [job(f"Lane {i}", "10:00:00", "10:01:30", "10:05:00") for i in range(10)]
+        warnings = self.warnings(jobs)
+        self.assertEqual(len(warnings), 1, warnings)
+        self.assertIn("p90 1.5 min", warnings[0])
+
+    def test_short_waits_and_skipped_jobs_do_not_warn(self):
+        jobs = [job(f"Lane {i}", "10:00:00", "10:00:20", "10:05:00") for i in range(10)]
+        jobs.append(job("Skipped", "10:00:00", "10:00:00", "10:00:00", conclusion="skipped"))
+        jobs.append(job("Never started", "10:00:00", None, None, conclusion=None))
+        self.assertEqual(self.warnings(jobs), [])
+
+    def test_the_pool_names_the_dell_pool_for_self_hosted_labels(self):
+        dell = job("Build / Fast Gate", "10:00:00", "10:30:00", "10:40:00",
+                   labels=("self-hosted", "forge-pool", "obs-ubuntu-2604"))
+        self.assertEqual(queue_report.pool(dell), "forge")
+        quick = job("CI Gate", "10:00:00", None, labels=("self-hosted", "forge-quick"))
+        self.assertEqual(queue_report.pool(quick), "forge-quick")
+        self.assertIn("pool=forge", self.warnings([dell])[0])
+
+    def test_summary_shows_p90_max_and_the_pool_split(self):
+        jobs = [
+            job("Select Merge Queue Runner", "02:16:15", "02:37:48", "02:37:51"),
+            job("Build / Fast Gate", "02:48:47", "02:49:47", "03:00:03",
+                labels=("self-hosted", "forge-pool", "obs-ubuntu-2604")),
+        ]
+        md = queue_report.summary(QUEUE_RUN, jobs, (1, []), self.now)
+        self.assertIn("### Runner wait", md)
+        self.assertRegex(md, r"p90[^\n]*max 21\.6 min")
+        self.assertIn("| hosted | 1 |", md)
+        self.assertIn("| forge | 1 |", md)
+
+
+class LaneBudgetTest(unittest.TestCase):
+    """#7248: a finished lane over its duration budget is an error annotation.
+
+    From Dec 14 the Tier 2 Linux build grew by a third and no job failed,
+    because `timeout-minutes` is a hang guard, not a budget.
+    """
+
+    def setUp(self):
+        self.budgets = queue_report.Budgets(
+            run=queue_report.Budget("whole run", 35, 24.1),
+            lanes=[queue_report.Budget("*/ Rust Tier 2 Linux* (build)", 15, 12.1)],
+        )
+
+    def errors(self, jobs: list[dict], now: str = "2026-12-14T02:50:00Z") -> list[str]:
+        lines = queue_report.annotations(QUEUE_RUN, jobs, self.budgets, now)
+        return [line for line in lines if line.startswith("::error ")]
+
+    def test_a_21_minute_tier2_linux_build_over_a_15_minute_budget_is_an_error(self):
+        jobs = [job("Build 🧱 / Rust Tier 2 Linux 🐧 (build)", "02:20:00", "02:20:10", "02:41:28")]
+        self.assertEqual(self.errors(jobs), [
+            "::error title=Lane over budget::Build 🧱 / Rust Tier 2 Linux 🐧 (build) took 21.3 min, "
+            "budget 15 min (baseline median 12.1)"])
+        md = queue_report.summary(QUEUE_RUN, jobs, (1, []), "2026-12-14T02:50:00Z", self.budgets)
+        self.assertIn("| Build 🧱 / Rust Tier 2 Linux 🐧 (build) | 21.3 | 15 | 12.1 |", md)
+
+    def test_jobs_under_budget_and_unbudgeted_jobs_print_nothing(self):
+        jobs = [
+            job("Build 🧱 / Rust Tier 2 Linux 🐧 (build)", "02:20:00", "02:20:10", "02:34:10"),
+            job("Build 🧱 / Some New Lane", "02:20:00", "02:20:10", "03:20:10"),
+            job("Build 🧱 / Rust Tier 2 Linux 🐧 (build)", "02:20:00", "02:20:10", None, conclusion=None),
+        ]
+        self.assertEqual(self.errors(jobs), [])
+
+    def test_the_whole_run_over_its_budget_is_an_error(self):
+        self.assertEqual(self.errors([], now="2026-12-14T03:00:14Z"), [
+            "::error title=Run over budget::whole run took 44.0 min, budget 35 min (baseline median 24.1)"])
+
+    def test_the_shipped_budgets_cover_the_critical_path(self):
+        budgets = queue_report.load_budgets(ROOT / "ci" / "lane-budgets.toml")
+        self.assertIsNotNone(budgets.run)
+        for name in ("Build 🧱 / Rust Tier 2 Linux 🐧 (build)", "Build 🧱 / Fast Gate ⚡",
+                     "Build 🧱 / Rust Tests 🦀 (windows, wine)", "Build 🧱 / macOS Rust Artifacts 🐧",
+                     "Build 🧱 / Rust Tier 2 (windows, link + wine)", "Build 🧱 / Tier 2 Link Check 🔗 (mac-arm64)"):
+            with self.subTest(job=name):
+                lane = budgets.lane(name)
+                self.assertIsNotNone(lane, name)
+                self.assertGreater(lane.minutes, lane.baseline_median)
+
+    def test_over_budget_and_long_waits_still_exit_zero(self):
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, True)
+        stubs = tmp / "stubs"
+        stubs.mkdir()
+        run = {**QUEUE_RUN, "workflow_id": 1}
+        slow = job("Build 🧱 / Rust Tier 2 Linux 🐧 (build)", "02:20:00", "02:40:10", "04:01:28")
+        replies = {"jobs": {"jobs": [slow]}, "runs": {"workflow_runs": [run]}, "run": run}
+        (tmp / "replies.json").write_text(json.dumps(replies), encoding="utf-8")
+        (stubs / "gh").write_text(
+            f"#!{sys.executable}\nimport json, sys\n"
+            f"replies = json.load(open({str(tmp / 'replies.json')!r}, encoding='utf-8'))\n"
+            "path = sys.argv[-1]\n"
+            "key = 'jobs' if '/jobs' in path else 'runs' if '/runs?' in path else 'run'\n"
+            "print(json.dumps(replies[key]))\n", encoding="utf-8")
+        (stubs / "gh").chmod(0o755)
+        env = {"PATH": f"{stubs}{os.pathsep}{os.environ.get('PATH', '')}",
+               "GITHUB_REPOSITORY": "obs-rust/obs-studio", "GITHUB_RUN_ID": "49197256561",
+               "GITHUB_STEP_SUMMARY": str(tmp / "summary.md")}
+        result = subprocess.run([sys.executable, "ci/queue_report.py"], cwd=ROOT, capture_output=True,
+                                text=True, env=env, check=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("::error title=Lane over budget::Build 🧱 / Rust Tier 2 Linux 🐧 (build) took 81.3 min",
+                      result.stdout)
+        self.assertIn("::warning title=Runner wait::", result.stdout)
+        self.assertIn("### Lane budgets", (tmp / "summary.md").read_text(encoding="utf-8"))
 
 
 class FailureTest(unittest.TestCase):
