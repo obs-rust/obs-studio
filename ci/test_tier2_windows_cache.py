@@ -51,6 +51,28 @@ class WindowsCcacheTest(unittest.TestCase):
             step = self.job[idx: self.job.find("\n      - ", idx)]
             self.assertIn("runner.os == 'Windows'", step, name)
 
+    def test_saved_ccache_is_pruned_to_one_build(self):
+        # Without a prune the restored archive only grows, to CCACHE_MAXSIZE:
+        # every master push saved a 1.9 GB entry against the family's 400MB,
+        # and three of them between janitor sweeps pushed the repository past
+        # 10GB, so GitHub's own LRU eviction deleted tier2-apt (#7300).
+        setup = self.job.index("name: Set Up ccache")
+        setup_step = self.job[setup: self.job.find("\n      - ", setup)]
+        self.assertIn("id: tier2-ccache", setup_step)
+        self.assertIn('"epoch=$([DateTimeOffset]::UtcNow.ToUnixTimeSeconds())" >> $env:GITHUB_OUTPUT', setup_step)
+        validate = self.job.index("name: Validate Tier 2 on Windows")
+        prune = self.job.index("name: Prune Tier 2 ccache")
+        save = self.job.index("name: Save Tier 2 ccache")
+        self.assertLess(validate, prune)
+        self.assertLess(prune, save)
+        step = self.job[prune: self.job.find("\n      - ", prune)]
+        save_step = self.job[save: self.job.find("\n      - ", save)]
+        self.assertIn("runner.os == 'Windows'", step)
+        save_if = re.search(r"if: (.+)", save_step).group(1)
+        self.assertIn(f"if: {save_if}", step, "prune exactly when the save runs")
+        self.assertIn("steps.tier2-ccache.outputs.epoch", step)
+        self.assertIn('ccache --evict-older-than "${Age}s"', step)
+
     def test_vcpkg_uses_a_binary_cache(self):
         self.assertRegex(self.job, r"VCPKG_BINARY_SOURCES: clear;files,[^\n]+,readwrite")
 
