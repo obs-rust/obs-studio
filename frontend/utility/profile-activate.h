@@ -84,6 +84,8 @@ enum profile_vaapi_cause {
 	PROFILE_VAAPI_NO_DRIVER,
 	/* The driver is installed but encodes no format the profile needs. */
 	PROFILE_VAAPI_NO_ENCODE,
+	/* The module's cached probe could not initialize the VA driver. */
+	PROFILE_VAAPI_INIT_FAILED,
 };
 
 /* What the diagnosis reads of the host, so tests can fake it. */
@@ -116,7 +118,8 @@ struct profile_vaapi_diagnosis {
 /* The host access the frontend uses: plain stdio on the real paths. */
 extern const struct profile_vaapi_host profile_vaapi_system_host;
 
-void profile_vaapi_diagnose(const struct profile_vaapi_host *host, struct profile_vaapi_diagnosis *out);
+void profile_vaapi_diagnose(const struct profile_vaapi_host *host, struct profile_vaapi_diagnosis *out,
+			    bool (*init_failed)(const char *device));
 
 /* Why obs-qsv11 found no usable Intel GPU (PROFILE_MISSING_ENCODER_NO_QSV_DEVICE),
  * so the Missing Encoders dialog names the runtime to install only when the

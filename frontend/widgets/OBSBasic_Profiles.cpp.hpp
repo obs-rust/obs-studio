@@ -1128,10 +1128,11 @@ bool MissingEncoderModuleLoaded(const char *name)
 ErrorDetails VaapiMissingDetails(const char *encoder)
 {
 	struct profile_vaapi_diagnosis d;
-	profile_vaapi_diagnose(&profile_vaapi_system_host, &d);
+	profile_vaapi_diagnose(&profile_vaapi_system_host, &d, nullptr);
 
 	static const char *const causes[] = {"no render device", "NVIDIA GPU only", "no access to the render device",
-					     "no VA-API driver installed", "driver cannot encode this format"};
+					     "no VA-API driver installed", "driver cannot encode this format",
+					     "VA-API driver failed to initialize"};
 	blog(LOG_WARNING, "VAAPI: encoder '%s' missing: %s (device '%s', vendor 0x%04x%s%s)", encoder, causes[d.cause],
 	     d.device, d.vendor, d.package ? ", package " : "", d.package ? d.package : "");
 
@@ -1152,6 +1153,7 @@ ErrorDetails VaapiMissingDetails(const char *encoder)
 					    QTStr("EncoderMissing.VAAPI.NoDriverPackage").arg(d.package)};
 		}
 		break;
+	case PROFILE_VAAPI_INIT_FAILED:
 	case PROFILE_VAAPI_NO_ENCODE:
 		break;
 	}

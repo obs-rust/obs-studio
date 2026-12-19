@@ -255,8 +255,10 @@ static bool profile_vaapi_driver_installed(const struct profile_vaapi_host *host
 	return false;
 }
 
-void profile_vaapi_diagnose(const struct profile_vaapi_host *host, struct profile_vaapi_diagnosis *out)
+void profile_vaapi_diagnose(const struct profile_vaapi_host *host, struct profile_vaapi_diagnosis *out,
+			    bool (*init_failed)(const char *device))
 {
+	(void)init_failed;
 	static char install_command[96];
 	bool found_nvidia = false;
 	int node = -1;
