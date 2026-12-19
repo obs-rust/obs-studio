@@ -5,7 +5,6 @@
 
 #include <atomic>
 #include <chrono>
-#include <condition_variable>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -69,27 +68,34 @@ struct encoder_packet make_refcounted_packet(const std::vector<uint8_t> &payload
 	return pkt;
 }
 
+/*
+ * One-shot gate between the test thread and the send worker. WaitFor() polls
+ * an atomic flag under a deadline instead of std::condition_variable::wait_for:
+ * the MSVC STL links its timed wait (_Cnd_timedwait_for_unchecked) statically
+ * and assumes msvcp140's real _Mtx_t/_Cnd_t layout, which Wine's builtin
+ * msvcp140 only matches from Wine 10.1 on (wine 757bd790, 40b0ede2). Under
+ * Wine 10.0, the Windows Tier 2 lane, a timed waiter never really releases
+ * its mutex, so the other thread blocks in Open() until the wait times out.
+ * The bound only turns a hang into a failure.
+ */
 class SyncGate {
 public:
-	void Open()
-	{
-		{
-			std::lock_guard<std::mutex> lock(mutex_);
-			open_ = true;
-		}
-		cv_.notify_all();
-	}
+	void Open() { open_.store(true, std::memory_order_release); }
 
 	bool WaitFor(std::chrono::milliseconds timeout)
 	{
-		std::unique_lock<std::mutex> lock(mutex_);
-		return cv_.wait_for(lock, timeout, [this]() { return open_; });
+		const auto deadline = std::chrono::steady_clock::now() + timeout;
+		while (!open_.load(std::memory_order_acquire)) {
+			if (std::chrono::steady_clock::now() >= deadline) {
+				return false;
+			}
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		}
+		return true;
 	}
 
 private:
-	std::mutex mutex_;
-	std::condition_variable cv_;
-	bool open_ = false;
+	std::atomic<bool> open_{false};
 };
 
 int run_benchmark_if_requested()

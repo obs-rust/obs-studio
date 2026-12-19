@@ -58,4 +58,5 @@ stays in the code PR.
 - [A source's destroy runs later, on another thread](shutdown-deferred-destroy.md) — obs_source_destroy queues its work on the destruction task thread, so obs_shutdown can free what a queued destroy still uses; wait in a loop until the queue is empty.
 - [Free what OBS's destroy path frees](test-leaks.md) — A test that skips OBS's destroy call leaks what that call frees, and the asan job fails on that since #3290.
 - [Timing tests wait for the result](timing-tests.md) — Wait for the frame or packet you check, not a frame count or a fixed sleep; when a test needs the `timing` resource lock.
+- [std::condition_variable::wait_for deadlocks under Wine 10.0](wine-timed-wait.md) — In the clang-cl cross build, a timed std::condition_variable wait never releases its mutex under Wine before 10.1, so the thread that should wake it blocks until the timeout. Untimed waits work. In cmocka tests, poll an atomic flag against a deadline.
 <!-- /concepts -->
