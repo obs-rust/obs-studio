@@ -996,6 +996,12 @@ still come from the exact immutable BASE, and evidence still binds HEAD. The
 merge queue always builds and tests the actual combined result with its selected
 heavy lanes, so interactions with newer master changes remain covered there.
 
+On macOS, `./lint` skips the self-test files that need a Linux host
+(`LINUX_ONLY_SELF_TESTS` in `ci/local_gate.py`, #7289), so that it reaches
+rustfmt and clippy. `ci/local_gate.py --only self-test`, which gives the
+`python/all/self-test` evidence, runs every file. It fails on a Mac, and the
+PR then runs the real checks.
+
 The complete client contract includes full self-tests, Flatpak and Qt XML
 validators, general lint, Linux x64 host unit/differential tests, and clippy AND
 Dylint for exactly these targets (all through soldr):

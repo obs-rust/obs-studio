@@ -222,6 +222,74 @@ class SelfTestTest(unittest.TestCase):
         self.assertGreater(len(names), 1)
         self.assertTrue(all("discover" in cmd for cmd in calls))
 
+    def mac_self_test(self, **kwargs):
+        seen = {}
+
+        def fake(cmd, **kw):
+            seen[cmd[cmd.index("-p") + 1]] = kw.get("env") or {}
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+
+        output = io.StringIO()
+        with (
+            mock.patch.object(local_gate.host_platform, "is_macos", return_value=True),
+            mock.patch.object(local_gate.subprocess, "run", side_effect=fake),
+            contextlib.redirect_stdout(output),
+        ):
+            local_gate.self_test(**kwargs)
+        return seen, output.getvalue()
+
+    def test_macos_lint_skips_the_linux_only_modules(self):
+        # They need bash 4, GNU tools or /proc, and stopped ./lint before
+        # rustfmt and clippy on every Mac (#7289).
+        seen, output = self.mac_self_test(evidence=False)
+        every = {p.name for p in (local_gate.ROOT / "ci").glob("test_*.py")}
+        self.assertLessEqual(local_gate.LINUX_ONLY_SELF_TESTS, every, "a listed file does not exist")
+        self.assertEqual(set(seen), every - local_gate.LINUX_ONLY_SELF_TESTS)
+        self.assertIn(f"{len(local_gate.LINUX_ONLY_SELF_TESTS)} Linux-only", output)
+
+    def test_macos_evidence_runs_every_module(self):
+        # ci/client_checks.py attests `--only self-test`: a Mac that skipped
+        # files must not report a full pass (#7289).
+        seen, output = self.mac_self_test()
+        self.assertEqual(set(seen), {p.name for p in (local_gate.ROOT / "ci").glob("test_*.py")})
+        self.assertNotIn("Linux-only", output)
+
+    def test_only_self_test_is_evidence_and_the_lint_lane_is_not(self):
+        with mock.patch.object(local_gate, "self_test") as self_test:
+            local_gate.CHECKS["self-test"]([], False)
+        self_test.assert_called_once_with()
+
+        steps = ("tracked_files", "untracked_files", "changed_since_master", "format_scope", "clang_format",
+                 "gersemi", "ruff_ratchet")
+        with contextlib.ExitStack() as stack, contextlib.redirect_stdout(io.StringIO()):
+            for step in steps:
+                stack.enter_context(mock.patch.object(local_gate, step, return_value=[]))
+            self_test = stack.enter_context(mock.patch.object(local_gate, "self_test", side_effect=KeyboardInterrupt))
+            with self.assertRaises(KeyboardInterrupt):
+                local_gate.lane_lint(False)
+        self_test.assert_called_once_with(evidence=False)
+
+    def test_linux_lint_runs_every_module(self):
+        calls, fake = self.fake_run()
+        with (
+            mock.patch.object(local_gate.host_platform, "is_macos", return_value=False),
+            mock.patch.object(local_gate.subprocess, "run", side_effect=fake),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            local_gate.self_test(evidence=False)
+        self.assertEqual(len(calls), len(list((local_gate.ROOT / "ci").glob("test_*.py"))))
+
+    def test_macos_modules_get_a_temporary_folder_without_a_symlink(self):
+        # /var is a link to /private/var there; tests compare resolved paths (#7289).
+        with tempfile.TemporaryDirectory() as folder:
+            real = Path(folder).resolve() / "real"
+            real.mkdir()
+            link = real.parent / "link"
+            link.symlink_to(real)
+            with mock.patch.object(tempfile, "gettempdir", return_value=str(link)):
+                seen, _ = self.mac_self_test()
+        self.assertEqual({env.get("TMPDIR") for env in seen.values()}, {str(real)})
+
     def test_a_failing_module_fails_the_step_and_prints_its_output(self):
         calls, fake = self.fake_run(failing={"test_local_gate.py"})
         printed = []
