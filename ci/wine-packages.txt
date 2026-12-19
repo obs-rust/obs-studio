@@ -1,0 +1,7 @@
+# Wine for the two Linux-hosted Windows lanes (rust-tests-windows-wine and
+# rust-tier2-windows-wine). ci/install_wine.py installs these, and
+# apt-seed.yaml's seed-wine job keeps their .deb closure in the
+# wine-apt-ubuntu2604-<hash of this file>- cache (#7253).
+wine
+wine64
+libwine

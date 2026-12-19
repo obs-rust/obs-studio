@@ -23,10 +23,18 @@ runner's mirror list, each attempt puts another mirror first, kernel.org's
 CDN mirror included (host_apt_mirrors.FALLBACK_MIRRORS). The list is put back
 when the script ends.
 
+The .debs themselves come from a cache first (#7253): apt-seed.yaml's
+seed-wine job keeps the closure of ci/wine-packages.txt in an archive that
+both Wine jobs restore by prefix, and $WINE_APT_ARCHIVES points apt at it, so
+a warm run downloads nothing and a cold key downloads only what the archive
+lacks. The retries above are the cold-key path. The script names every .deb
+that still came from the mirrors, which is a seed miss.
+
 Runs as root; a host that already has `wine` returns at once.
 """
 from __future__ import annotations
 
+import os
 import re
 import shutil
 import subprocess
@@ -36,7 +44,7 @@ from pathlib import Path
 import apt_fast
 import host_apt_mirrors
 
-PACKAGES = ("wine", "wine64", "libwine")
+WINE_PACKAGES = Path(__file__).resolve().with_name("wine-packages.txt")
 MIRRORS = host_apt_mirrors.DEFAULT_MIRRORS
 APT = ("apt-get", "-o", "Acquire::Retries=3")
 # A stalled file costs 2 x 15 s on one mirror, then the mirror method tries the next.
@@ -52,6 +60,37 @@ UNPACK_BOUND = 300
 STEP_BUDGET_SECONDS = (UPDATE_BOUND * UPDATE_ATTEMPTS + DOWNLOAD_BOUND * DOWNLOAD_ATTEMPTS
                        + UNPACK_BOUND)
 _PRIORITY = re.compile(r"priority:[0-9]+")
+
+
+def packages(path: Path = WINE_PACKAGES) -> list[str]:
+    """The package names in ci/wine-packages.txt, comments removed."""
+    names = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        name = line.split("#", 1)[0].strip()
+        if name:
+            names.append(name)
+    return names
+
+
+def archive_options() -> tuple[str, ...]:
+    """apt's archive option for the restored seed, or none without one."""
+    archives = os.environ.get("WINE_APT_ARCHIVES", "")
+    return ("-o", f"Dir::Cache::archives={archives}") if archives else ()
+
+
+def archive_debs(directory: Path) -> set[str]:
+    if not directory.is_dir():
+        return set()
+    return {entry.name for entry in directory.iterdir() if entry.suffix == ".deb" and entry.is_file()}
+
+
+def seed_report(before: set[str], after: set[str]) -> str:
+    fetched = sorted(after - before)
+    message = (f"install_wine: {len(after & before)} from the seed, {len(fetched)} from the mirrors"
+               f" ({len(after)} .debs in the archive)")
+    if fetched:
+        message += "; seed miss: " + " ".join(fetched)
+    return message
 
 
 def bounded(seconds: int, *command: str) -> int:
@@ -92,10 +131,11 @@ def rotated(order: list[tuple[str, list[str]]], start: int) -> str:
     return "".join("\t".join([uri, f"priority:{n}", *rest]) + "\n" for n, (uri, rest) in enumerate(turn, 1))
 
 
-def download() -> int:
-    command = (*DOWNLOAD_APT, "install", "--download-only", "-y", "--no-install-recommends", *PACKAGES)
+def download(names: list[str]) -> int:
+    archive = archive_options()
+    command = (*DOWNLOAD_APT, *archive, "install", "--download-only", "-y", "--no-install-recommends", *names)
     apt_fast.prefetch_apt_uris(
-        [*DOWNLOAD_APT[1:], "install", "--download-only", "-y", "--no-install-recommends", *PACKAGES],
+        [*DOWNLOAD_APT[1:], *archive, "install", "--download-only", "-y", "--no-install-recommends", *names],
         bootstrap_aria2=True,
         timeout=DOWNLOAD_BOUND,
     )
@@ -130,11 +170,16 @@ def main() -> int:
     code = attempt("update", UPDATE_ATTEMPTS, UPDATE_BOUND, *APT, "update")
     if code != 0:
         return code
-    code = download()
+    names = packages()
+    seeded = os.environ.get("WINE_APT_ARCHIVES", "")
+    before = archive_debs(Path(seeded)) if seeded else set()
+    code = download(names)
+    if seeded:
+        print(seed_report(before, archive_debs(Path(seeded))), flush=True)
     if code != 0:
         return code
-    return bounded(UNPACK_BOUND, *APT, "-o", "Dpkg::Options::=--force-unsafe-io", "install", "-y",
-                   "--no-install-recommends", *PACKAGES)
+    return bounded(UNPACK_BOUND, *APT, *archive_options(), "-o", "Dpkg::Options::=--force-unsafe-io", "install",
+                   "-y", "--no-install-recommends", *names)
 
 
 if __name__ == "__main__":
