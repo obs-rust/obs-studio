@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import contextlib
 import io
+import os
 import re
 import tempfile
 import unittest
@@ -80,6 +81,107 @@ class PruneTest(unittest.TestCase):
             self.assertFalse(bound.prune(root, MIB, "zccache", timeout=3, run=fake, sleep=lambda _: None,
                                          clock=lambda: next(ticks)))
         self.assertEqual(fake.calls[-1][0][-1], "stop", "the daemon is stopped even when no pass is seen")
+
+
+class ZccachePolicy:
+    """A fake daemon with zccache 1.15.5's retention policy (disk_maintenance.rs).
+
+    The budget counts only allocated bytes under <store>/artifacts. A pass is
+    under Hard pressure once that usage reaches the budget, and then evicts
+    least recently used artifacts down to 80% of it. A Pressure pass (the daily
+    Full marker is under 24 h old) skips its exact scan below half the budget
+    and logs nothing; a Full pass always scans and logs.
+    """
+
+    def __init__(self, root: Path):
+        self.root = root
+        self.calls: list[tuple[list[str], dict]] = []
+        self.markers_at_start: list[Path] = []
+
+    def __call__(self, args: list[str], env: dict) -> int:
+        self.calls.append((args, env))
+        if args[-1] != "start":
+            return 0
+        budget = int(env["ZCCACHE_CACHE_SIZE_BYTES"])
+        stores = sorted(self.root.glob("v*/"))
+        self.markers_at_start = [m for s in stores if (m := s / ".disk-maintenance-last-full-v1").exists()]
+        files = sorted((f for s in stores for f in (s / "artifacts").rglob("*") if f.is_file()),
+                       key=lambda f: f.stat().st_mtime)
+        usage = sum(f.stat().st_blocks * 512 for f in files)
+        full = not self.markers_at_start
+        if not full and usage < budget // 2:
+            return 0  # skipped below the logical preflight: no pass, no log line
+        removed = 0
+        if usage >= budget:
+            for f in files:
+                if usage <= budget * 80 // 100:
+                    break
+                usage -= f.stat().st_blocks * 512
+                f.unlink()
+                removed += 1
+        logs = stores[0] / "logs"
+        logs.mkdir(parents=True, exist_ok=True)
+        stamp = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+        with (logs / "daemon-spawn-1-2.log").open("a", encoding="utf-8") as stream:
+            stream.write(f"{stamp}  INFO disk maintenance pass complete maintenance_kind={'Full' if full else 'Pressure'} "
+                         f"budget_bytes={budget} usage_after_bytes={usage} artifacts_removed={removed}\n")
+        return 0
+
+
+def aged(path: Path, age_s: int) -> Path:
+    stamp = path.stat().st_mtime - age_s
+    os.utime(path, (stamp, stamp))
+    return path
+
+
+class OverheadTest(unittest.TestCase):
+    """#7293: the bound must leave the whole directory under the cap, the way the hand-over guard measures it."""
+
+    def store(self, tmp: str) -> Path:
+        root = Path(tmp) / "cache"
+        store = root / "v1.15.5"
+        for i in range(6):  # 6 MiB of artifacts, oldest first
+            aged(fill(store / "artifacts", f"a{i}", 1), 600 - i)
+        fill(store / "depgraph", "graph.bin", 2)  # index/depgraph: not budgeted by zccache
+        fill(store, "index.bin", 1)
+        (store / ".disk-maintenance-last-full-v1").write_text("1\n", encoding="utf-8")
+        return root
+
+    def test_non_artifact_bytes_count_against_the_cap(self):
+        # 9 MiB on disk, 6 MiB of it artifacts: a budget of the whole 8 MiB cap
+        # never reaches Hard pressure, so nothing is evicted (master run 50471177080).
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self.store(tmp)
+            fake = ZccachePolicy(root)
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                bound.main(["--dir", str(root), "--cap-mib", "8", "--prune", "--timeout", "5"],
+                           run=fake, sleep=lambda _: None)
+            after = bound.dir_bytes(root)
+            self.assertLessEqual(after, 8 * MIB, out.getvalue())
+            self.assertTrue((root / "v1.15.5" / "artifacts" / "a5").exists(), "the newest entries survive")
+        self.assertIn("::notice::pruned least recently used zccache entries", out.getvalue())
+        self.assertNotIn("::error::", out.getvalue())
+
+    def test_the_pass_is_the_daily_full_one(self):
+        # A restored Full marker under 24 h old makes the daemon's pass a
+        # Pressure one, which may skip its scan and log nothing (merge-group
+        # run 50473832065 waited 180 s). The bound asks for the Full pass.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self.store(tmp)
+            fake = ZccachePolicy(root)
+            self.assertTrue(bound.prune(root, 8 * MIB, "zccache", timeout=5, run=fake, sleep=lambda _: None))
+        self.assertEqual(fake.markers_at_start, [])
+
+    def test_size_is_allocated_blocks_like_du(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for i in range(64):
+                (root / f"f{i}").write_bytes(b"x")
+            blocks = sum(p.stat().st_blocks * 512 for p in root.iterdir())
+            if blocks <= 64:
+                self.skipTest("filesystem reports no allocation for small files")
+            self.assertEqual(bound.dir_bytes(root), blocks)
 
 
 class MainTest(unittest.TestCase):
