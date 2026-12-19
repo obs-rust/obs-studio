@@ -3,7 +3,8 @@
   "targets": {
     "test_video_idle_render_skip": {
       "sources": [
-        "test/cmocka/test_video_idle_render_skip.c"
+        "test/cmocka/test_video_idle_render_skip.c",
+        "libobs/obs-video-idle-skip.c.h"
       ],
       "includes": [
         "libobs"

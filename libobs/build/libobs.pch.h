@@ -365,3 +365,6 @@
 #include "obs-video-init-graphics.h"
 /* obs-video-active-states.c */
 #include "obs-video-active-states.h"
+
+/* obs-video-idle-skip.c */
+#include "obs-video-idle-skip.h"
