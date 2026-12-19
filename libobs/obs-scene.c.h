@@ -180,6 +180,8 @@ static inline void attach_sceneitem(struct obs_scene *parent, struct obs_scene_i
 /* The get_width and get_height callbacks, in obs-scene-size.c.h (#6289). */
 uint32_t scene_getwidth(void *data);
 uint32_t scene_getheight(void *data);
+/* The weak canvas size reads, in obs-scenes-canvas-size.c.h, later in this
+ * unity group (#7348). */
 static uint32_t canvas_getwidth(obs_weak_canvas_t *weak);
 static uint32_t canvas_getheight(obs_weak_canvas_t *weak);
 
@@ -320,32 +322,6 @@ static obs_sceneitem_t *obs_scene_add_internal(obs_scene_t *scene, obs_source_t 
 
 /* Private immediate reconciliation; supplied by the C reference or Rust. */
 void obs_sceneitem_set_visibility(struct obs_scene_item *item, bool vis);
-
-static uint32_t canvas_getwidth(obs_weak_canvas_t *weak)
-{
-	uint32_t width = 0;
-
-	obs_canvas_t *canvas = obs_weak_canvas_get_canvas(weak);
-	if (canvas) {
-		width = canvas->ovi.base_width;
-		obs_canvas_release(canvas);
-	}
-
-	return width;
-}
-
-static uint32_t canvas_getheight(obs_weak_canvas_t *weak)
-{
-	uint32_t height = 0;
-
-	obs_canvas_t *canvas = obs_weak_canvas_get_canvas(weak);
-	if (canvas) {
-		height = canvas->ovi.base_height;
-		obs_canvas_release(canvas);
-	}
-
-	return height;
-}
 
 /* In obs-scenes-audio-render.c.h, later in this unity group (#7333). */
 static bool scene_audio_render(void *data, uint64_t *ts_out, struct obs_source_audio_mix *audio_output, uint32_t mixers,
