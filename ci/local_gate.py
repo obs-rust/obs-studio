@@ -395,7 +395,10 @@ def subprocess_output(stdout: str | bytes | None, stderr: str | bytes | None) ->
     return "".join(part.decode(errors="replace") if isinstance(part, bytes) else part or "" for part in (stdout, stderr))
 
 
-def self_test() -> None:  # noqa: C901
+LINUX_ONLY_SELF_TESTS: frozenset[str] = frozenset()
+
+
+def self_test(*, evidence: bool = True) -> None:  # noqa: C901
     """The gate's and the repo layout's unit tests: every ci/test_*.py.
 
     CI runs them in the Checks job (check-format.yaml) and sets
