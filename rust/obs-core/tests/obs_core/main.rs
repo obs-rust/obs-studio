@@ -324,6 +324,8 @@ mod video_free_parity;
 mod video_gpu_conversion;
 mod video_graphics_tasks;
 mod video_graphics_tasks_parity;
+mod video_idle_skip;
+mod video_idle_skip_parity;
 mod video_info_query;
 mod video_info_query_parity;
 mod video_init;
