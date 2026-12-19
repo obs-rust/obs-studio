@@ -119,7 +119,7 @@ deps = { prefix = "cook-base-v4-", max = "136MB", evict = "lru", shapes = { linu
 # No family: legacy setup-soldr-buildcache-v2-* entries may be reclaimed.
 # Declared by prefix, as `deps` is: the pinned linter resolves
 # `via = "setup-soldr:solo-toolchain"` to solo-toolchain-v3-, but setup-soldr
-# 33ae8a0 writes solo-toolchain-v4- keys (forge-ci/setup-soldr#794: dated
+# 954269f writes solo-toolchain-v4- keys (forge-ci/setup-soldr#794: dated
 # nightlies save again, and the key no longer carries the soldr version).
 # 2026-12-19: Linux 196.6 MB, macOS 130.7 MB, Windows 170.8 MB (190MB per
 # platform was under the Linux and Windows toolchains).
@@ -133,10 +133,21 @@ solo-identity = { prefix = "solo-identity-v1-", max = "1MB", min = "0B" }
 # content-addressed download store plus SOLDR_SHARED_TOOLS_DIR. Undeclared, the
 # janitor deleted every entry as soon as it was saved (#7241). Release run
 # 50501601404 saved Linux 489.9 MB (Tier 2 container), macOS 88.8 MB and
-# Windows 48.7 MB. Its Linux host entry was 4.0 GB because one key serves the
+# Windows 48.7 MB. Its Linux host entry was 4.0 GB because one key served the
 # cross-SDK lint job and every other Linux job, and archives and extracted
-# trees are both cached (forge-ci/setup-soldr#819); that one is not sized here.
-setup-soldr-catalogue = { prefix = "setup-soldr-catalogue-v1-", max = "616MB", evict = "lru", shapes = { linux = { max = "616MB" }, macos = { max = "112MB" }, windows = { max = "64MB" } } }
+# trees were both cached (forge-ci/setup-soldr#819). setup-soldr 954269f
+# (forge-ci/setup-soldr#821) caches only the verified assets, in a bundle
+# keyed on the digest set a job fetched and on host or container
+# (setup-soldr-catalogue-v2-<os>-<arch>-<libc>-<context>-s<hash>), so a
+# cross-SDK job gets its own bundle; the v1 entries are left undeclared so
+# the janitor reclaims them. Sizes below are the v1 measurements until the
+# first v2 saves are measured (#7241).
+setup-soldr-catalogue = { prefix = "setup-soldr-catalogue-v2-", max = "616MB", evict = "lru", shapes = { linux = { max = "616MB" }, macos = { max = "112MB" }, windows = { max = "64MB" } } }
+# The per-job plan that names which catalogue bundle a job's next run
+# restores (forge-ci/setup-soldr#821): a short digest list, one entry per
+# workflow job and context, which can fall under ci-lint's 1024 B poison floor
+# (CACHE-005), so `min = "0B"`.
+setup-soldr-catalogue-plan = { prefix = "setup-soldr-catalogue-plan-v1-", max = "1MB", min = "0B", evict = "lru" }
 # 2026-12-19: 20.9 / 16.5 / 20.4 MB (15MB was under all three).
 soldr-mini = { via = "setup-soldr:soldr-mini", max = "26MB", per = "platform" }
 # astral-sh/setup-uv's own cache.

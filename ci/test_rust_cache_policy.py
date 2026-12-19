@@ -10,7 +10,13 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 WORKFLOWS = ("build-project.yaml", "release-rust.yaml")
 
-# forge-ci/setup-soldr main: #817 counts the new compiles of a soldr history
+# forge-ci/setup-soldr main: #822 makes a warm S3 hit that still compiled
+# upload a build/<key>-g<run_id> generation and restores take the newest, so
+# a lane sharing a key refreshes the store instead of reading the first
+# writer's frozen object (#7241); #821 keys the catalogue bundle on the
+# fetched digest set (setup-soldr-catalogue-v2-, per-job plan
+# setup-soldr-catalogue-plan-v1-), assets only, host and container apart;
+# #817 counts the new compiles of a soldr history
 # entry filed with only its compile journal, so the S3 save gate stops
 # skipping on "0 new compile(s)" and the tier refreshes; #818 makes
 # verify-compile-cache judge the fleet/S3 tiers under build-cache: false
@@ -18,7 +24,7 @@ WORKFLOWS = ("build-project.yaml", "release-rust.yaml")
 # build-cache: false, #794 saves the nightly toolchain (solo-toolchain-v4),
 # #793 defaults soldr 0.9.69 and retires the patched 0.9.68 pin, #796 adds
 # the catalogue cache layer, #795 honours the job's SOLDR_CODEGEN_BACKEND.
-SETUP_SOLDR_PIN = "67ef72557a0b0d7cae4decf5b5430f9a21659e1f"
+SETUP_SOLDR_PIN = "954269f2b6e355545aa4260ae4ec46f670ec01a2"
 SOLDR_VERSION = "0.9.69"
 
 # Trust model (#7241, #7242): pull requests restore and never write a remote

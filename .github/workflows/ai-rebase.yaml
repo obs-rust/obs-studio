@@ -169,7 +169,7 @@ jobs:
         with:
           save-cache: ${{ github.ref == 'refs/heads/master' }}
       # rustfmt for resolved Rust files (the agent runs `soldr cargo fmt`).
-      - uses: zackees/setup-soldr@67ef72557a0b0d7cae4decf5b5430f9a21659e1f # forge-ci/setup-soldr main (setup-soldr#817 S3 save counts journal-only history, setup-soldr#818 verify-compile-cache judges remote tiers, setup-soldr#797 remote tiers with build-cache off, setup-soldr#794 solo-toolchain-v4, setup-soldr#793 soldr 0.9.69)
+      - uses: zackees/setup-soldr@954269f2b6e355545aa4260ae4ec46f670ec01a2 # forge-ci/setup-soldr main (setup-soldr#822 S3 build generations, setup-soldr#821 catalogue-v2 keys, setup-soldr#817 S3 save counts journal-only history, setup-soldr#818 verify-compile-cache judges remote tiers, setup-soldr#797 remote tiers with build-cache off, setup-soldr#794 solo-toolchain-v4, setup-soldr#793 soldr 0.9.69)
         if: env.HAS_TOKEN == 'true'
         with:
           job-status: ${{ job.status }}
