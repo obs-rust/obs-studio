@@ -198,7 +198,7 @@ class HostedRunnerRoutingTest(unittest.TestCase):
                      'rust-tests-macos-build', 'rust-linux-tier2-build', 'rust-tier2-macos-build'):
             with self.subTest(job=name):
                 job = self.job(workflow, name)
-                self.assertIn('uses: zackees/setup-soldr@67ef72557a0b0d7cae4decf5b5430f9a21659e1f', job)
+                self.assertIn('uses: zackees/setup-soldr@954269f2b6e355545aa4260ae4ec46f670ec01a2', job)
                 self.assertIn(
                     "SETUP_SOLDR_PERSISTENT_CHECKPOINT: ${{ runner.environment == 'self-hosted' && 'boot' || '' }}",
                     job,

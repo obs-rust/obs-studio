@@ -124,13 +124,17 @@ class CacheFamilyBudgetTest(unittest.TestCase):
                 self.assertTrue(any(f.get("prefix") and key.startswith(f["prefix"]) for f in families.values()))
 
     def test_setup_soldr_layers_have_a_family(self):
-        # setup-soldr 33ae8a0 saves these; without a family the janitor deletes
+        # setup-soldr saves these; without a family the janitor deletes
         # them as undeclared (CACHE-001) on every sweep, so the catalogue layer
         # never serves a restore and the toolchain identity check finds no
-        # record (#7241, janitor job 155834670634).
+        # record (#7241, janitor job 155834670634). setup-soldr 954269f
+        # (forge-ci/setup-soldr#821) replaced the v1 catalogue key with a
+        # digest-set bundle and a per-job plan, both naming host or container.
         families = tomllib.loads(CI_TOML.read_text())["cache"]["family"]
         for key in (
-            "setup-soldr-catalogue-v1-linux-x64-glibc-t1bb87e07be9e52fc-soldrv0.9.69-gsource-882da61a2f59-p6",
+            "setup-soldr-catalogue-v2-linux-x64-glibc-host-s0123456789abcdef",
+            "setup-soldr-catalogue-v2-linux-x64-glibc-container-s0123456789abcdef",
+            "setup-soldr-catalogue-plan-v1-linux-x64-glibc-host-j0123456789abcdef-soldr0.9.69-gsource-882da61a2f59-s0123456789abcdef",
             "solo-identity-v1-solo-toolchain-v4-linux-x64-glibc-rustcnightly-2026-11-13-cb6b9e404-tnone",
         ):
             with self.subTest(key=key):
@@ -143,7 +147,9 @@ class CacheFamilyBudgetTest(unittest.TestCase):
         # janitor job 155857411922 deleted 36 verdicts and the only identity
         # record that way.
         families = tomllib.loads(CI_TOML.read_text())["cache"]["family"]
-        for name in ("soldr-verdict", "solo-identity"):
+        # A setup-soldr catalogue plan (forge-ci/setup-soldr#821) is a short
+        # JSON list of digests, a few hundred bytes compressed.
+        for name in ("soldr-verdict", "solo-identity", "setup-soldr-catalogue-plan"):
             with self.subTest(family=name):
                 self.assertEqual(families[name].get("min"), "0B")
 
