@@ -10,7 +10,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 WORKFLOWS = ("build-project.yaml", "release-rust.yaml")
 
-# forge-ci/setup-soldr main: #822 makes a warm S3 hit that still compiled
+# forge-ci/setup-soldr main: #823 makes verify-compile-cache report
+# verdict-hit, never a bypass, when soldr verdict replays served every check
+# (#7335); #822 makes a warm S3 hit that still compiled
 # upload a build/<key>-g<run_id> generation and restores take the newest, so
 # a lane sharing a key refreshes the store instead of reading the first
 # writer's frozen object (#7241); #821 keys the catalogue bundle on the
@@ -24,7 +26,7 @@ WORKFLOWS = ("build-project.yaml", "release-rust.yaml")
 # build-cache: false, #794 saves the nightly toolchain (solo-toolchain-v4),
 # #793 defaults soldr 0.9.69 and retires the patched 0.9.68 pin, #796 adds
 # the catalogue cache layer, #795 honours the job's SOLDR_CODEGEN_BACKEND.
-SETUP_SOLDR_PIN = "954269f2b6e355545aa4260ae4ec46f670ec01a2"
+SETUP_SOLDR_PIN = "aa891823d4fea1bcf09d22c9713b447469588e7d"
 SOLDR_VERSION = "0.9.69"
 
 # Trust model (#7241, #7242): pull requests restore and never write a remote
