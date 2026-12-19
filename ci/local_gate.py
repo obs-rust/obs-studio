@@ -50,7 +50,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 import host_platform
-from nextest_tool import ensure_nextest
+from nextest_tool import managed_nextest_env
 
 ROOT = Path(__file__).resolve().parent.parent
 MEMINFO = Path("/proc/meminfo")
@@ -1072,11 +1072,12 @@ def nextest_profile() -> str:
 
 def rust_tests(packages: list[str]) -> None:
     """Schedule unchanged category binaries globally; retain Cargo doctests."""
-    executable = ensure_nextest()
-    if executable is None:
+    nextest_env = managed_nextest_env()
+    if nextest_env is None:
         soldr_cargo(["test", *packages, "--locked"], native_linker_env())
         return
-    env = {"PATH": str(executable.parent) + os.pathsep + os.environ.get("PATH", ""), **native_linker_env()}
+    # soldr fetches its pinned cargo-nextest from the soldr-toolchain catalogue (#7251).
+    env = {**nextest_env, **native_linker_env()}
     failure = None
     try:
         soldr_cargo(["nextest", "run", *packages, "--locked", "--no-fail-fast",

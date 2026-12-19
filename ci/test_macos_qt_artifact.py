@@ -19,7 +19,8 @@ class CmockaSourceTest(unittest.TestCase):
 
     def test_python_and_cmake_pin_the_same_ordered_cmocka_sources(self):
         self.assertGreaterEqual(len(qt.CMOCKA_URLS), 2)
-        self.assertTrue(qt.CMOCKA_URLS[0].startswith("https://cmocka.org/"))
+        self.assertTrue(qt.CMOCKA_URLS[0].startswith("https://github.com/obs-rust/obs-studio-libs/"))
+        self.assertTrue(any(url.startswith("https://cmocka.org/") for url in qt.CMOCKA_URLS))
         self.assertTrue(any("deb.debian.org" in url for url in qt.CMOCKA_URLS))
         cmake = (qt.ROOT / "cmake/cross/tier2.cmake").read_text()
         declaration = cmake[cmake.index("FetchContent_Declare(\n  cmocka"):]

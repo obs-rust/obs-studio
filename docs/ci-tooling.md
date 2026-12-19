@@ -2200,16 +2200,17 @@ serial retries; it must fail three times to fail the lane.
 
 ## Linux Rust execution
 
-The local gate's Linux Rust test commands use a checksum-pinned nextest
-0.9.143 binary to schedule the existing category tests globally, with at most
+The local gate's Linux Rust test commands use soldr's pinned cargo-nextest
+(`soldr cargo nextest`, sha256-verified from the soldr-toolchain catalogue; the
+GitHub API hop is off, #7251) to schedule the existing category tests globally, with at most
 six concurrent tests. A host with more cores can raise that bound with
 `OBS_GATE_TEST_THREADS` (a positive integer); CI sets nothing, so CI keeps
 six. Native-build and pipe-parity tests start ahead of the bulk queue so their
 slow tail overlaps ordinary tests (#4896). Native builds still run at most two
 at a time; priority changes neither test selection nor concurrency, retries or
-time budgets. The full profile inherits the same priority. The tool is installed
-in a local cache only when scope
-selects Rust tests; there is no new Actions-cache writer. Other hosts keep the
+time budgets. The full profile inherits the same priority. soldr fetches the tool
+into its own cache only when scope selects Rust tests; nothing downloads from
+nextest-rs, and `ci/test_upstream_tool_downloads.py` fails a workflow that would. Other hosts keep the
 existing Cargo runner. All commands still go through `soldr cargo`, with the
 existing Rust wrapper bypass.
 

@@ -104,7 +104,7 @@ class RustSourceProbeTest(unittest.TestCase):
             result.check_returncode()
 
         # This probe checks source freshness, so use Cargo without acquiring nextest.
-        with mock.patch.object(local_gate, "ensure_nextest", return_value=None), \
+        with mock.patch.object(local_gate, "managed_nextest_env", return_value=None), \
                 mock.patch.object(local_gate, "run", side_effect=run_in_scratch):
             local_gate.lane_rust_test(False)
             stamp = nested.stat()

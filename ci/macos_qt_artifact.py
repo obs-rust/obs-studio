@@ -40,8 +40,10 @@ TARGET_SHA = "85093eae764f83d167f8850c5b057c0ff5d2f928ad7d49fe2544ce0ca20074b0"
 HOST_ASSET = "qt6-6.11.1-linux-x86_64-glibc2.28-release.tar.zst"
 HOST_SHA = "f0edfc3432bd57058bbb9a2cf18aacceb55a2564b018346778c34eb0e3369dbf"
 # Ordered sources for one pinned archive; keep in step with cmake/cross/tier2.cmake.
-# Debian's orig tarball is byte-identical to upstream (same SHA-256).
+# Our obs-studio-libs mirror of the upstream bytes first (#7254); cmocka.org and
+# Debian's byte-identical orig tarball (same SHA-256) are fallbacks only.
 CMOCKA_URLS = (
+    "https://github.com/obs-rust/obs-studio-libs/releases/download/cmocka-1.1.7/cmocka-1.1.7.tar.xz",
     "https://cmocka.org/files/1.1/cmocka-1.1.7.tar.xz",
     "https://deb.debian.org/debian/pool/main/c/cmocka/cmocka_1.1.7.orig.tar.xz",
 )
