@@ -33,14 +33,16 @@ def _compilers() -> list[str]:
 
 def _build_source() -> str:
     video = (LIB / "obs-video.c.h").read_text()
+    moved = (LIB / "obs-video-mix-reuse.c.h").read_text()
     plan = (LIB / "obs-video-copy-plan.c.h").read_text()
-    start = video.index("static inline struct obs_video_mix_reuse_key mix_reuse_key")
-    main = video.index("render_main_texture(")
+    start = moved.index("static inline struct obs_video_mix_reuse_key mix_reuse_key")
+    main = video.index("static const char *render_main_texture_name")
     return "\n".join(
         (
             BACKEND,
             function(plan, "bool obs_video_mix_reuse_match("),
-            video[start : video.index("\n}", main) + 2],
+            moved[start:],
+            video[main : video.index("\n}", main) + 2],
             function(video, "static const char *render_output_texture_name"),
             CASES,
         )

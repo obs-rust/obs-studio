@@ -336,6 +336,8 @@ mod video_mix_info;
 mod video_mix_info_parity;
 mod video_mix_init;
 mod video_mix_init_parity;
+mod video_mix_reuse;
+mod video_mix_reuse_parity;
 mod video_output_step;
 mod video_output_step_parity;
 mod video_pacing;
