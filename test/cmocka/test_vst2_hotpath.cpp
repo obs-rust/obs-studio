@@ -453,8 +453,14 @@ static void test_cached_names_lifecycle_and_concurrency(void **state)
 	assert_string_equal(names.formatEditorTitle(nullptr).c_str(), "VST 2.x - ");
 
 	// Concurrent rename writer vs GUI title reader (race-free under TSan/ASan).
+	// The renamer waits for the first read, so the reads overlap the renames
+	// even when both threads share one CPU (#7285).
 	std::atomic<bool> stop{false};
+	std::atomic<bool> reading{false};
 	std::thread renamer([&]() {
+		while (!reading.load(std::memory_order_acquire)) {
+			std::this_thread::yield();
+		}
 		for (int i = 0; i < 5000; ++i) {
 			names.setSourceName((i & 1) ? "Mic A" : "Mic B");
 			names.setFilterName((i & 1) ? "Filter 1" : "Filter 2");
@@ -463,11 +469,12 @@ static void test_cached_names_lifecycle_and_concurrency(void **state)
 	});
 
 	size_t reads = 0;
-	while (!stop.load(std::memory_order_acquire)) {
+	do {
 		std::string title = names.formatEditorTitle("Synth");
 		assert_true(title.find("Synth") != std::string::npos);
 		reads++;
-	}
+		reading.store(true, std::memory_order_release);
+	} while (!stop.load(std::memory_order_acquire));
 	renamer.join();
 	assert_true(reads > 0);
 }
