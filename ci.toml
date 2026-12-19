@@ -144,7 +144,14 @@ service-check = { prefix = "service-check-", max = "1MB" }
 # Pre-zccache tier2-ccache-linux- has no consumer or live entry; no family.
 # Tier 2's apt downloads (#1055) and the per-target Linux plugin builds' ccache.
 # Both write a new key per configuration/commit, so LRU bounds how many stay.
-tier2-apt = { prefix = "tier2-apt-", max = "400MB", evict = "lru" }
+# A build restores only the newest (largest) tier2-apt entry: 173,096,814 B
+# live in janitor run 50477436921 (2026-12-19), so 250MB keeps it with >50%
+# growth room; the 400MB of the 339 MB era held a second, unread entry (#7253).
+tier2-apt = { prefix = "tier2-apt-", max = "250MB", evict = "lru" }
+# Wine's .debs for the two Wine jobs (#7253): `Fetched 248 MB` (decimal) in
+# run 50412416920, already compressed, so one archive is ~237 MiB. Only
+# apt-seed.yaml's seed-wine job saves it; the jobs restore the newest entry.
+wine-apt = { prefix = "wine-apt-", max = "240MB", evict = "lru" }
 targets-ccache = { prefix = "targets-ccache-linux-", max = "300MB", evict = "lru" }
 # Host package archive: measured ~147 MB; isolated from container package versions.
 targets-apt = { prefix = "targets-apt-", max = "200MB", evict = "lru" }

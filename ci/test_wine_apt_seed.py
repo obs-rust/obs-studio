@@ -20,14 +20,11 @@ from __future__ import annotations
 import os
 from pathlib import Path
 import re
-import sys
 import tempfile
 import unittest
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / 'ci'))
-
 from test_merge_queue import BUILD, job_block
 
 SEED = ROOT / '.github' / 'workflows' / 'apt-seed.yaml'
