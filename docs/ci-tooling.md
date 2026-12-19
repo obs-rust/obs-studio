@@ -1337,9 +1337,43 @@ contention. A plugin change in a superseded pending generation may wait
 for later work to warm that scoped plugin cache. Measure runner wait and
 queue wall time before claiming a throughput gain.
 
-Do not move this group to Push workflow scope. `ci-pre` remains an
+Do not move this group to Push workflow scope. The workflow-level group
+that WF-002 requires is per commit (`push-<event>-<ref>-<sha>`), so it never
+coalesces anything. A per-ref group did: it cancelled the pending run before
+any of its jobs started, for 18 of 30 master pushes on 2026-12-18 (#7242).
+`ci-pre` remains an
 independent general pre-work entry point, and its janitor keeps its own
-non-cancelling repository-wide concurrency policy. A completed run's
+non-cancelling repository-wide concurrency policy.
+
+### The merge queue publishes the Tier 2 caches (#7242)
+
+Superseding build calls means most landed commits never warm master's
+Actions caches through the build itself. The merge queue already builds every
+commit that lands, but it cannot save there: a cache saved on its
+`gh-readonly-queue/master/pr-<N>-<sha>` ref is readable only by that ref.
+GitHub restores from the current branch and the default branch, never from a
+sibling branch (the same reason `apt-seed.yaml` runs on master). So the
+queue's Tier 2 Linux build hands `.tier2-modcache` (every libobs lib-module,
+including the `ported` module) and `.tier2-zccache` over as one-day artifacts
+(`tier2-queue-modcache`, `tier2-queue-zccache`). Push's `Find Queue Caches` and
+`Publish Queue Caches` jobs save them for the same commit under the build job's
+master keys. They sit outside the build group, so no newer push supersedes them.
+
+- `ci/queue_cache_publish.py` accepts only a same-repository `merge_group` run
+  of `ci.yml` whose head is the pushed commit and whose Tier 2 build
+  succeeded. That is the commit master now holds, so the content is what a
+  master build of it would save. With no such run (an admin merge, or a change
+  that selects no Tier 2), it publishes nothing and the master build stays the
+  writer.
+- `actions/cache` versions an entry by its path string and compression. The
+  Tier 2 build runs in a container, so the publisher runs in one too, with
+  zstd installed. Otherwise the saved entry would not match the restore.
+- The master build of a published commit later collides on the same key and
+  skips its save. That is expected.
+- The Actions layers that setup-soldr saves (toolchain, registry, cook) are
+  keyed by toolchain and lockfile, not by commit, so a superseded build only
+  delays them when those inputs change. Compile caches from the queue go to
+  the fleet/S3 tier (#7241, forge-ci/setup-soldr#797). A completed run's
 `cancelled` pending janitor job is not evidence that its deletion script
 failed: inspect whether it ever started before attributing the outcome.
 

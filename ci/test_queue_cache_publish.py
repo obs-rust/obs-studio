@@ -82,8 +82,10 @@ class QueueHandOverTest(unittest.TestCase):
                 # upload-artifact skips dot directories unless told otherwise.
                 self.assertIn("include-hidden-files: true", step)
                 self.assertIn("retention-days: 1", step)
-        self.assertIn("steps.tier2-build.outputs.cache-healthy != 'false'",
-                      next(s for s in steps(build) if "name: tier2-queue-zccache\n" in s))
+        zccache = next(s for s in steps(build) if "name: tier2-queue-zccache\n" in s)
+        self.assertIn("steps.tier2-build.outputs.cache-healthy != 'false'", zccache)
+        # Never publish more than master's own 2048 MiB bound.
+        self.assertIn("fromJSON(steps.zccache-size.outputs.mib) <= 2048", zccache)
 
 
 class PublishJobTest(unittest.TestCase):
@@ -106,8 +108,13 @@ class PublishJobTest(unittest.TestCase):
         # actions/cache versions an entry by its path string, and the Tier 2
         # build runs in a container (/__w/...). The publisher runs in a
         # container too, with the identical path expression and key.
-        self.assertIn("    container:\n", self.publish)
+        # Same image as the build, so also the same compression (zstd).
+        self.assertIn("    container:\n      image: ${{ needs.queue-cache-source.outputs.image }}\n", self.publish)
+        self.assertIn("needs.queue-cache-source.outputs.prebaked == 'true'", self.publish)
+        self.assertIn("run: uv run --no-project ci/tier2_image.py select", self.source)
+        self.assertIn("zstd", (ROOT / "rust/tools/linux-validate/tier2-image/install-git-packages.txt").read_text())
         build = jobs("build-project.yaml")["rust-linux-tier2-build"]
+        self.assertIn("image: ${{ needs.check-event.outputs.tier2_image }}", build)
         for artifact, save in (
             ("tier2-queue-modcache", "Save Tier 2 Module Cache 💾"),
             ("tier2-queue-zccache", "Save Tier 2 zccache 💾"),

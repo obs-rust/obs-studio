@@ -3412,8 +3412,9 @@ jobs:
           path: .tier2-apt-archives/*.deb
           key: tier2-apt-ubuntu2604-f144425f-${{ hashFiles('rust/tools/linux-validate/apt-packages.txt') }}-${{ steps.apt-count.outputs.count }}
 
-      # PRs restore the compiler cache; only master pushes save it (a cache
-      # saved from a PR ref is unreachable by other PRs).
+      # PRs restore the compiler cache; only master saves it (a cache saved
+      # from a PR or queue ref is unreachable by other runs). The queue hands
+      # its copy to the master push of the same commit (#7242, below).
       - uses: ./.github/actions/cache
         id: zccache-restore
         if: steps.pcache.outputs.zccache == ''
@@ -3618,6 +3619,45 @@ jobs:
           mode: save
           path: ${{ github.workspace }}/.tier2-zccache
           key: zccache-tier2-linux-both-${{ github.sha }}-${{ github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || '' }}
+
+      # The merge queue builds the exact commit that lands, but a cache saved
+      # on its gh-readonly-queue/... ref is readable only by that ref (GitHub
+      # restores from the current and the default branch, never a sibling).
+      # Hand both caches to the master push of the same commit instead:
+      # push.yaml's Publish Queue Caches saves them under the keys above, so
+      # every landed commit publishes, superseded master builds or not (#7242).
+      - name: Hand Over Tier 2 Module Cache 🤝
+        if: github.event_name == 'merge_group' && steps.tier2-build.outcome == 'success' && steps.pcache.outputs.tree == ''
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          overwrite: true
+          name: tier2-queue-modcache
+          path: ${{ github.workspace }}/.tier2-modcache
+          include-hidden-files: true
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: ignore
+      # Master bounds its zccache at 2048 MiB (Bound zccache above); the queue
+      # never publishes a larger one, and the master build stays the writer.
+      - name: Measure Tier 2 zccache 📏
+        id: zccache-size
+        if: github.event_name == 'merge_group' && steps.tier2-build.outcome == 'success' && steps.tier2-build.outputs.cache-healthy != 'false' && steps.pcache.outputs.zccache == ''
+        run: |
+          : Measure Tier 2 zccache 📏
+          mib=$(du -sm "$GITHUB_WORKSPACE/.tier2-zccache" 2>/dev/null | cut -f1)
+          echo "zccache to hand over: ${mib:-0} MiB"
+          echo "mib=${mib:-0}" >> "$GITHUB_OUTPUT"
+      - name: Hand Over Tier 2 zccache 🤝
+        if: github.event_name == 'merge_group' && steps.tier2-build.outcome == 'success' && steps.tier2-build.outputs.cache-healthy != 'false' && steps.pcache.outputs.zccache == '' && steps.zccache-size.outputs.mib != '' && fromJSON(steps.zccache-size.outputs.mib) <= 2048
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          overwrite: true
+          name: tier2-queue-zccache
+          path: ${{ github.workspace }}/.tier2-zccache
+          include-hidden-files: true
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: ignore
 
       # Last: snapshot the sources (zccache snapshot), move the tree into the
       # kept slot, sync, then write .clean (#4954 P5). Only after a build that
