@@ -114,7 +114,9 @@ runpath_flags=()
         self.assertIn("path: ${{ github.workspace }}/.tier2-zccache", save)
         selected = "${{ steps.pcache.outputs.zccache || format('{0}/.tier2-zccache', github.workspace) }}"
         self.assertIn(f"ZCCACHE_CACHE_DIR: {selected}", step(job, "Build Tier 2 (libobs and libobs-c-reference) 🧱"))
-        self.assertIn(f"cache-dir: {selected}", step(job, "Cache ledger 📒"))
+        # Hosted, the ledger reads the backing zccache session's journal (#7261).
+        journal = "${{ steps.pcache.outputs.zccache || format('{0}/tier2-zccache-journal', runner.temp) }}"
+        self.assertIn(f"cache-dir: {journal}", step(job, "Cache ledger 📒"))
         bound = step(job, "Bound zccache 🧹")
         self.assertIn('dir="${{ steps.pcache.outputs.zccache }}"', bound)
         self.assertLess(bound.index('exit 0; }'), bound.index('dir="$GITHUB_WORKSPACE/.tier2-zccache"'))

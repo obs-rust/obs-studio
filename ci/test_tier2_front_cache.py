@@ -167,8 +167,10 @@ class FrontCacheTest(unittest.TestCase):
             {'outcome': 'hit', 'args': ['-o', 'test/cmocka/CMakeFiles/test_a.dir/x.o', '-c', 'x.c']},
         ]
         with tempfile.TemporaryDirectory() as directory, \
-                patch.dict(os.environ, OBS_TIER2_LAUNCHER='zccache', OBS_TIER2_DIAG_DIR=directory):
-            journal = Path(directory) / 'history' / 'tier2' / 'compile_journal.jsonl'
+                patch.dict(os.environ, OBS_TIER2_LAUNCHER='zccache', OBS_TIER2_DIAG_DIR=f'{directory}/diag',
+                           OBS_TIER2_ZCCACHE_JOURNAL_DIR=f'{directory}/journal'):
+            # Raw compiler arguments stay out of the uploaded diagnostics.
+            journal = Path(directory) / 'journal' / 'history' / 'tier2' / 'compile_journal.jsonl'
 
             def run(args, **_kwargs):
                 if args[:2] == ['zccache', 'session-start']:
@@ -195,16 +197,19 @@ class FrontCacheTest(unittest.TestCase):
             self.assertIn('== zccache backing session: compilations=3 hits=1 misses=2 non_cacheable=0 errors=0', text)
             self.assertIn('libobs-mod-ported: 0 hits, 2 misses', text)
             self.assertIn('input_fingerprint_mismatch=1', text)
-            saved = json.loads((Path(directory) / 'zccache-session.json').read_text())
+            saved = json.loads((Path(directory) / 'diag' / 'zccache-session.json').read_text())
             self.assertEqual(saved['hits'], 1)
+            self.assertIn('libobs-mod-ported: 0 hits, 2 misses', (Path(directory) / 'diag' / 'zccache-targets.txt').read_text())
+            self.assertEqual(sorted(p.name for p in (Path(directory) / 'diag').iterdir()),
+                             ['zccache-session.json', 'zccache-targets.txt'])
 
     def test_workflow_uploads_the_build_diagnostics(self):
         # The ninja log lived only inside the 1-day tree tarball (#7261).
         job = (ROOT / '.github/workflows/build-project.yaml').read_text().split('  rust-linux-tier2-build:', 1)[1].split('\n  rust-linux-tier2:', 1)[0]
-        self.assertIn('OBS_TIER2_DIAG_DIR: ${{ runner.temp }}/tier2-diag\n', job)
+        self.assertTrue('OBS_TIER2_DIAG_DIR: ${{ runner.temp }}/tier2-diag\n' in job, 'OBS_TIER2_DIAG_DIR: ${{ runner.temp }}/tier2-diag\n')
         step = job.split('      - name: Upload Tier 2 Build Diagnostics', 1)[1].split('\n      - ', 1)[0]
         self.assertIn('if: always()', step)
-        self.assertIn('name: tier2-build-diag-${{ github.run_attempt }}', step)
+        self.assertIn('name: tier2-build-diag\n', step)
         self.assertIn('path: ${{ runner.temp }}/tier2-diag/', step)
         self.assertIn('retention-days: 7', step)
         collect = job.split('      - name: Collect Tier 2 Build Diagnostics', 1)[1].split('\n      - ', 1)[0]
@@ -212,7 +217,8 @@ class FrontCacheTest(unittest.TestCase):
             self.assertIn(log, collect)
         # The cache ledger reads the backing session's journal (hosted).
         ledger = job.split('      - name: Cache ledger', 1)[1]
-        self.assertIn("format('{0}/tier2-diag', runner.temp)", ledger)
+        self.assertIn("format('{0}/tier2-zccache-journal', runner.temp)", ledger)
+        self.assertTrue('OBS_TIER2_ZCCACHE_JOURNAL_DIR: ${{ runner.temp }}/tier2-zccache-journal\n' in job, 'OBS_TIER2_ZCCACHE_JOURNAL_DIR: ${{ runner.temp }}/tier2-zccache-journal\n')
 
 
 if __name__ == '__main__':

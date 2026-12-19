@@ -223,7 +223,7 @@ class CmakeImportTest(unittest.TestCase):
 
 
 CREF_CMAKELISTS = """\
-add_library(libobs-objects OBJECT build/libobs.core+.h.c)
+add_library(libobs-objects OBJECT build/libobs.core+.h.c core.h)
 set_target_properties(libobs-objects PROPERTIES POSITION_INDEPENDENT_CODE TRUE)
 target_include_directories(libobs-objects PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_compile_definitions(libobs-objects PUBLIC IS_LIBOBS)

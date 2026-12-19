@@ -3531,7 +3531,33 @@ jobs:
           OBS_TIER2_MODES: "OFF ON"
           OBS_TIER2_STAGE: build
           OBS_TIER2_MCP: "1"
+          # The backing zccache session's counters and misses per target (#7261);
+          # its raw journal stays out of the uploaded diagnostics.
+          OBS_TIER2_DIAG_DIR: ${{ runner.temp }}/tier2-diag
+          OBS_TIER2_ZCCACHE_JOURNAL_DIR: ${{ runner.temp }}/tier2-zccache-journal
         run: uv run --no-project ci/tier2_front_cache.py -- bash rust/tools/linux-validate/validate.sh
+
+      # Per-edge build timings (#7261): the ninja log and the configure log
+      # otherwise live only inside the 1-day tree tarball, or nowhere when the
+      # build fails. Small, kept 7 days, so a lane regression can be attributed.
+      - name: Collect Tier 2 Build Diagnostics 🔎
+        if: always()
+        run: |
+          diag="$RUNNER_TEMP/tier2-diag"
+          mkdir -p "$diag"
+          tree="$RUNNER_TEMP/tier2"
+          if [ -f "$tree/tree/.ninja_log" ]; then cp "$tree/tree/.ninja_log" "$diag/ninja_log"; fi
+          if [ -f "$tree/tree.configure.log" ]; then cp "$tree/tree.configure.log" "$diag/configure.log"; fi
+          ls -l "$diag"
+      - name: Upload Tier 2 Build Diagnostics 🔎
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          overwrite: true
+          name: tier2-build-diag
+          path: ${{ runner.temp }}/tier2-diag/
+          retention-days: 7
+          if-no-files-found: ignore
 
       - name: Record Tier 2 Runtime Packages 📦
         run: >-
@@ -3599,7 +3625,8 @@ jobs:
         with:
           lane: tier2-linux-build
           setup-phase-summary: ${{ steps.setup-soldr.outputs.setup-phase-summary }}
-          cache-dir: ${{ steps.pcache.outputs.zccache || format('{0}/.tier2-zccache', github.workspace) }}
+          # Hosted: the backing zccache session's journal (tier2_front_cache.py, #7261).
+          cache-dir: ${{ steps.pcache.outputs.zccache || format('{0}/tier2-zccache-journal', runner.temp) }}
           since: ${{ env.CACHE_LEDGER_SINCE }}
 
   rust-linux-tier2:
