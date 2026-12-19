@@ -1,7 +1,7 @@
 #!/usr/bin/env -S uv run --script
 """Install Wine for the two Wine jobs, resuming a slow download (#6002).
 
-    sudo -E "$(command -v uv)" run --no-project ci/install_wine.py
+    sudo -E "$(command -v uv)" run --no-project ci/install_wine.py [--archives DIR]
 
 The package set is about 250 MB, 206 MB of it `libwine`. archive.ubuntu.com
 serves a hosted runner at about 1 MB/s on a bad hour, so one bounded download
@@ -25,16 +25,17 @@ when the script ends.
 
 The .debs themselves come from a cache first (#7253): apt-seed.yaml's
 seed-wine job keeps the closure of ci/wine-packages.txt in an archive that
-both Wine jobs restore by prefix, and $WINE_APT_ARCHIVES points apt at it, so
+both Wine jobs restore by prefix, and `--archives DIR` points apt at it, so
 a warm run downloads nothing and a cold key downloads only what the archive
-lacks. The retries above are the cold-key path. The script names every .deb
+lacks. The retries above are the cold-key path. It is an argument because
+ubuntu-26.04's sudo-rs ignores -E, so an environment variable never arrives. The script names every .deb
 that still came from the mirrors, which is a seed miss.
 
 Runs as root; a host that already has `wine` returns at once.
 """
 from __future__ import annotations
 
-import os
+import argparse
 import re
 import shutil
 import subprocess
@@ -72,9 +73,8 @@ def packages(path: Path = WINE_PACKAGES) -> list[str]:
     return names
 
 
-def archive_options() -> tuple[str, ...]:
+def archive_options(archives: str) -> tuple[str, ...]:
     """apt's archive option for the restored seed, or none without one."""
-    archives = os.environ.get("WINE_APT_ARCHIVES", "")
     return ("-o", f"Dir::Cache::archives={archives}") if archives else ()
 
 
@@ -131,8 +131,8 @@ def rotated(order: list[tuple[str, list[str]]], start: int) -> str:
     return "".join("\t".join([uri, f"priority:{n}", *rest]) + "\n" for n, (uri, rest) in enumerate(turn, 1))
 
 
-def download(names: list[str]) -> int:
-    archive = archive_options()
+def download(names: list[str], archives: str = "") -> int:
+    archive = archive_options(archives)
     command = (*DOWNLOAD_APT, *archive, "install", "--download-only", "-y", "--no-install-recommends", *names)
     apt_fast.prefetch_apt_uris(
         [*DOWNLOAD_APT[1:], *archive, "install", "--download-only", "-y", "--no-install-recommends", *names],
@@ -159,7 +159,10 @@ def download(names: list[str]) -> int:
         MIRRORS.write_text(original, encoding="utf-8", errors="surrogateescape")
 
 
-def main() -> int:
+def main(argv: list[str] | tuple[str, ...] = ()) -> int:
+    parser = argparse.ArgumentParser(description="Install Wine from the seeded archive, then the mirrors.")
+    parser.add_argument("--archives", default="", help="the restored seed-wine .deb archive")
+    seeded = parser.parse_args(list(argv)).archives
     if shutil.which("wine"):
         print("install_wine: wine is already installed")
         return 0
@@ -171,16 +174,15 @@ def main() -> int:
     if code != 0:
         return code
     names = packages()
-    seeded = os.environ.get("WINE_APT_ARCHIVES", "")
     before = archive_debs(Path(seeded)) if seeded else set()
-    code = download(names)
+    code = download(names, seeded)
     if seeded:
         print(seed_report(before, archive_debs(Path(seeded))), flush=True)
     if code != 0:
         return code
-    return bounded(UNPACK_BOUND, *APT, *archive_options(), "-o", "Dpkg::Options::=--force-unsafe-io", "install",
+    return bounded(UNPACK_BOUND, *APT, *archive_options(seeded), "-o", "Dpkg::Options::=--force-unsafe-io", "install",
                    "-y", "--no-install-recommends", *names)
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(sys.argv[1:]))

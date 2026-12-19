@@ -2536,9 +2536,8 @@ jobs:
 
       - name: Install Wine 🍷
         timeout-minutes: 18
-        env:
-          WINE_APT_ARCHIVES: ${{ github.workspace }}/.wine-apt-archives
-        run: sudo -E "$(command -v uv)" run --no-project ci/install_wine.py
+        # An argument: ubuntu-26.04's sudo-rs ignores -E, so env never arrives.
+        run: sudo -E "$(command -v uv)" run --no-project ci/install_wine.py --archives "$GITHUB_WORKSPACE/.wine-apt-archives"
 
       - name: Run Windows Rust Tests Under Wine 🍷
         run: uv run --no-project ci/windows_wine_tests.py
@@ -2698,9 +2697,8 @@ jobs:
 
       - name: Install Wine 🍷
         timeout-minutes: 18
-        env:
-          WINE_APT_ARCHIVES: ${{ github.workspace }}/.wine-apt-archives
-        run: sudo -E "$(command -v uv)" run --no-project ci/install_wine.py
+        # An argument: ubuntu-26.04's sudo-rs ignores -E, so env never arrives.
+        run: sudo -E "$(command -v uv)" run --no-project ci/install_wine.py --archives "$GITHUB_WORKSPACE/.wine-apt-archives"
 
       - name: Cross-Build Windows Tier 2 🔗
         run: uv run --no-project --with cmake==3.31.10 --with ninja==1.13.0 ci/cmocka_link_check.py --alias win-x64 --all-tests ${{ github.event_name == 'merge_group' && needs.check-event.outputs.cmocka_link == 'true' && '--include-link-checks' || '' }}
