@@ -153,8 +153,8 @@ class ConfigTest(unittest.TestCase):
     def test_tier2_says_when_its_c_cache_was_warm(self):
         text = WORKFLOW.read_text(encoding="utf-8")
         step = text.split("          lane: tier2-linux-build\n", 1)[1].split("\n\n", 1)[0]
-        self.assertIn("warm: ${{ (steps.zccache-restore.outputs.cache-matched-key != '' || "
-                      "steps.pcache.outputs.zccache != '') && 'native' || '' }}", step)
+        self.assertIn("(steps.zccache-restore.outputs.cache-matched-key != '' || "
+                      "steps.pcache.outputs.zccache != '') && 'native' || '') }}", step)
 
 
 class LedgerRecordTest(unittest.TestCase):

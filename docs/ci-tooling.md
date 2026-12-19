@@ -93,11 +93,19 @@ What not to do:
 Rust compiles go through soldr's managed zccache wrapper in every workflow:
 no workflow sets `SOLDR_RUSTC_WRAPPER=none` (#3437, #6876;
 `ci/test_rust_cache_policy.py` fails one that does). All seventeen
-setup-soldr call sites still set `build-cache: false`, which keeps the
-compiler store out of the 10 GB Actions cache budget. That is not the end
-state: with the pinned setup-soldr, `build-cache: false` also skips the
-fleet and S3 tiers, so hosted Rust lanes start from an empty store (#7241,
-forge-ci/setup-soldr#797). Cook, registry and toolchain layers are kept (the
+setup-soldr call sites set `build-cache: false`, which keeps the compiler
+store out of the 10 GB Actions cache budget, and carry it on the two remote
+tiers instead (#7241): the fleet cache (`fleet-cache: auto`, forge-ci/cache)
+and S3 (`s3-bucket: forge-ci`, DO Spaces). Since forge-ci/setup-soldr#797,
+`build-cache: false` turns off only the Actions transport. Pull requests
+restore the remote tiers and never write them (`save-cache-remote: false`,
+`fleet-cache-publish: off`). Master writes everything. A merge-group run
+writes the remote tiers (`save-cache-remote: auto`), and its Actions saves
+stay off because its `gh-readonly-queue` ref is not the default branch. The
+fleet service answers 503 until forge-ci/signal.forge-ci.com#301 lands, so
+each fleet restore is a logged miss and S3 serves the store. A remote-tier
+restore sets the Rust counter warm for the cache floors below. Cook, registry
+and toolchain layers are kept (the
 Tier 2 builds set `prebuild-deps: none`: Linux compiles Rust only in
 Corrosion's own target dir, #3027, and macOS/Windows only there and in
 `--target <triple>` build trees, #3034).
@@ -114,7 +122,9 @@ no compile data, is an annotation. A lane switches to `error` in its own PR
 after 10 consecutive merge-group runs above its floor; an error-mode floor
 fails only a job that restored a warm cache, and exempts a toolchain bump or
 fewer than 20 compilations. Every setup-soldr call site also sets
-`verify-compile-cache: warn`.
+`verify-compile-cache: warn`; the pinned setup-soldr still reports that check
+as skipped whenever the Actions transport is off, remote tiers or not, so the
+cache floor is the signal for now.
 
 The hosted Tier 2 Linux C cache (`.tier2-zccache`) is restored on every run
 and saved only by master. Before the master build, `ci/tier2_zccache_bound.py`
@@ -238,7 +248,7 @@ input header's recorded mtime before clang loads it; real content changes
 remain subject to clang's validation. This fixes `#pragma once` redefinitions
 after touches or checkouts without relaxing PCH validation.
 
-The pinned soldr 0.9.68+patch.afb40697c387 embeds zccache 1.15.29, including the wrapper
+The pinned soldr 0.9.69 embeds zccache 1.15.29, including the wrapper
 selected by the optional `ENABLE_ZCCACHE` CMake module. Updating the standalone
 installer alone does not update that embedded wrapper. Matching the versions
 does not establish Rust compiler-cache correctness: the Rust wrapper bypass

@@ -105,7 +105,15 @@ registry = { via = "setup-soldr:cargo-registry", max = "60MB", per = "platform" 
 deps = { prefix = "cook-base-v4-", max = "900MB", evict = "lru", shapes = { linux = { max = "1.4GB" }, macos = { max = "900MB" }, windows = { max = "1.1GB" } } }
 # Embedded compiler-store transport is disabled at every setup-soldr callsite.
 # No family: legacy setup-soldr-buildcache-v2-* entries may be reclaimed.
-toolchain = { via = "setup-soldr:solo-toolchain", max = "190MB", per = "platform" }
+# Declared by prefix, as `deps` is: the pinned linter resolves
+# `via = "setup-soldr:solo-toolchain"` to solo-toolchain-v3-, but setup-soldr
+# 33ae8a0 writes solo-toolchain-v4- keys (forge-ci/setup-soldr#794: dated
+# nightlies save again, and the key no longer carries the soldr version).
+toolchain = { prefix = "solo-toolchain-v4-", max = "190MB", per = "platform" }
+# No family for setup-soldr's catalogue layer (setup-soldr-catalogue-v1-*,
+# forge-ci/setup-soldr#796 item 1; 71 MB for a Linux entry in setup-soldr's own
+# CI): the declared families already fill the 10 GB budget, so the janitor
+# reclaims those entries until a family is given room (#7241).
 soldr-mini = { via = "setup-soldr:soldr-mini", max = "15MB", per = "platform" }
 # astral-sh/setup-uv's own cache.
 uv = { via = "setup-uv", max = "50MB" }
