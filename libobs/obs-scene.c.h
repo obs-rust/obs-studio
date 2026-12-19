@@ -333,7 +333,7 @@ _Static_assert(OBS_SCENE_ITEM_BLEND_DARKEN == OBS_BLEND_DARKEN, "OBS_BLEND_DARKE
 /* In obs-scenes-item-texture-fields.c.h, later in this unity group (#7308). */
 static void render_item_texture(struct obs_scene_item *item, const struct obs_scene_render_item_plan *plan);
 
-/* In obs-scenes-item-render.c.h, later in this unity group (#7313). */
+/* In obs-scenes-item-render-fields.c.h, later in this unity group (#7313). */
 static void render_item(struct obs_scene_item *item);
 
 /* In obs-scenes-video-render-fields.c.h, later in this unity group (#7302). */

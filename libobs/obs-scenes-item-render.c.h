@@ -1,11 +1,12 @@
 #include "libobs/build/libobs.pch.h"
 
 /* render_item() with render_empty_item_transition(), the one helper only it
- * uses, moved verbatim out of obs-scene.c.h (#7313). obs-scene.c.h, earlier
- * in this unity group, declares render_item(), which scene_video_render()'s
- * adapter (obs-scenes-video-render-fields.c.h, later in this group) calls
- * under the scene's video lock for every item it draws, and
- * render_item_texture() and scene_transition_active(), which it calls. */
+ * uses, moved verbatim out of obs-scene.c.h, kept for the C reference (group
+ * libobs.ported-scenes-item-render), where obs_scene_item_render_run() in
+ * obs-scenes-item-render-entry.c.h calls it and forwards
+ * scene_transition_active() and render_item_texture(). The hybrid runs the
+ * Rust port (obs-scene::scene_item_render, #7313) over
+ * obs-scenes-item-render-fields.c.h. */
 
 /* An item's show/hide transition only runs out, and releases the item's
  * source, when it is rendered. An item drawn through a texture is skipped

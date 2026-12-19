@@ -43,7 +43,9 @@
 //! layout, the texrender, `obs->video` and every `gs_*` and `obs_source_*`
 //! call behind [`ItemRender`]. No intentional differences.
 
-use crate::render_plan::{Child, Triggers};
+use crate::render_plan::{
+    self, Child, Effect, ItemInput, ItemPlan, Technique, Texrender, Triggers,
+};
 use crate::scene_item_texture::Plan as TexturePlan;
 use obs_graphics::matrix4::Matrix4;
 
@@ -122,20 +124,175 @@ pub trait ItemRender {
 
 /// `enum obs_scene_render_effect_id` of a plan's effect.
 #[must_use]
-pub fn effect_id(effect: crate::render_plan::Effect) -> i32 {
-    let _ = effect;
-    todo!("render_item (#7313)")
+pub const fn effect_id(effect: Effect) -> i32 {
+    match effect {
+        Effect::Default => 0,
+        Effect::BilinearLowres => 1,
+        Effect::Bicubic => 2,
+        Effect::Lanczos => 3,
+        Effect::Area => 4,
+    }
 }
 
 /// `enum obs_scene_render_technique_id` of a plan's technique.
 #[must_use]
-pub fn technique_id(technique: crate::render_plan::Technique) -> i32 {
-    let _ = technique;
-    todo!("render_item (#7313)")
+pub const fn technique_id(technique: Technique) -> i32 {
+    match technique {
+        Technique::Draw => 0,
+        Technique::DrawMultiply => 1,
+        Technique::DrawTonemap => 2,
+        Technique::DrawMultiplyTonemap => 3,
+        Technique::DrawUpscale => 4,
+        Technique::DrawUpscaleMultiply => 5,
+        Technique::DrawUpscaleTonemap => 6,
+        Technique::DrawUpscaleMultiplyTonemap => 7,
+    }
+}
+
+/// The plan's fields `render_item_texture()` reads.
+fn texture_plan(plan: &ItemPlan) -> TexturePlan {
+    TexturePlan {
+        effect: effect_id(plan.effect.effect),
+        point_sampler: plan.effect.point_sampler,
+        base_dimension: plan.effect.base_dimension,
+        technique: technique_id(plan.technique),
+        multiplier: plan.multiplier,
+        blend_row: plan.blend_row,
+    }
+}
+
+/// The show or hide transition sized to the source (its width, then its
+/// height, read again) and rendered.
+fn render_transition<T: ItemRender>(t: &mut T, which: Child) {
+    let cx = t.width();
+    let cy = t.height();
+    t.transition_set_size(which, cx, cy);
+    t.video_render(which);
+}
+
+/// `render_empty_item_transition(item, child)`: the running transition, if
+/// the item has it, at size 0, so it still runs out (#573).
+fn render_empty_item_transition<T: ItemRender>(t: &mut T, child: Child) {
+    if child == Child::Source || !t.has_transition(child) {
+        return;
+    }
+    t.transition_set_size(child, 0, 0);
+    t.video_render(child);
 }
 
 /// `render_item(item)`.
 pub fn item_render<T: ItemRender>(t: &mut T) {
-    let _ = t;
-    todo!("render_item (#7313)")
+    t.marker_begin();
+
+    let current_space = t.current_space();
+    let source_space = t.source_space(current_space);
+    let format = t.format_from_space(source_space);
+
+    let has_texrender = t.has_texrender();
+    let format_matches = has_texrender && t.texrender_format() == format;
+    let user_visible = t.user_visible();
+    let show_active = user_visible && t.transition_active(Child::Show);
+    let hide_active = !user_visible && t.transition_active(Child::Hide);
+
+    let triggers = t.triggers();
+    let (scale_x, scale_y) = t.output_scale();
+    let input = ItemInput {
+        triggers,
+        scale_x,
+        scale_y,
+        sdr_white_level: t.sdr_white_level(),
+        current_space,
+        source_space,
+        has_texrender,
+        format_matches,
+        user_visible,
+        show_active,
+        hide_active,
+    };
+    let draw_transform = t.draw_transform();
+    let plan = render_plan::item_plan(&input, Some(&draw_transform));
+    let child = plan.child;
+
+    if matches!(
+        plan.texrender_action,
+        Texrender::Destroy | Texrender::Recreate
+    ) {
+        t.texrender_destroy();
+    }
+    if matches!(
+        plan.texrender_action,
+        Texrender::Create | Texrender::Recreate
+    ) {
+        t.texrender_create(format);
+    }
+
+    if t.has_texrender() {
+        let width = t.width();
+        let height = t.height();
+        let size = render_plan::texrender_size(&triggers, width, height);
+
+        if size.size_empty {
+            render_empty_item_transition(t, child);
+            t.marker_end();
+            return;
+        }
+
+        let (cx, cy) = (size.cx, size.cy);
+        if cx != 0 && cy != 0 && t.texrender_begin(cx, cy, source_space) {
+            let cx_scale = width as f32 / cx as f32;
+            let cy_scale = height as f32 / cy as f32;
+
+            // White for Darken (#1406), see render_plan::clear_white().
+            if plan.clear_white {
+                t.clear(1.0, 1.0, 1.0, 1.0);
+            } else {
+                t.clear(0.0, 0.0, 0.0, 0.0);
+            }
+            t.ortho(0.0, width as f32, 0.0, height as f32, -100.0, 100.0);
+
+            t.scale(cx_scale, cy_scale, 1.0);
+            t.translate(-plan.crop_offset_x, -plan.crop_offset_y, 0.0);
+
+            match child {
+                Child::Show | Child::Hide => render_transition(t, child),
+                Child::Source => {
+                    t.set_texcoords_centered(true);
+                    t.video_render(Child::Source);
+                    t.set_texcoords_centered(false);
+                }
+            }
+
+            t.texrender_end();
+        }
+    }
+
+    let linear_srgb = if t.has_texrender() {
+        plan.linear_srgb
+    } else {
+        true
+    };
+    let previous = t.set_linear_srgb(linear_srgb);
+    t.matrix_push();
+    t.matrix_mul_draw_transform();
+    if t.has_texrender() {
+        t.draw_texture(&texture_plan(&plan));
+    } else {
+        match child {
+            Child::Show | Child::Hide => render_transition(t, child),
+            Child::Source => {
+                let centered = if plan.use_texrender {
+                    render_plan::texcoords_centered(&t.draw_transform())
+                } else {
+                    plan.texcoords_centered
+                };
+                t.set_texcoords_centered(centered);
+                t.video_render(Child::Source);
+                t.set_texcoords_centered(false);
+            }
+        }
+    }
+    t.matrix_pop();
+    t.set_linear_srgb(previous);
+
+    t.marker_end();
 }
