@@ -264,7 +264,7 @@ static void assert_transition_copied(obs_sceneitem_t *copy, obs_sceneitem_t *src
 	assert_true(obs_obj_is_private(to));
 }
 
-/* The state a copy shares with its source item, apart from the position,
+/* The state a duplicate shares with its source item, apart from the position,
  * scale and rotation (an ungroup moves those out of the group), and the
  * visibility: an ungroup destroys the group scene, which hides the old items,
  * so callers check the copy's visibility against the value they set. */
@@ -307,6 +307,62 @@ static void assert_state_copied(obs_sceneitem_t *copy, obs_sceneitem_t *src)
 	assert_int_equal(obs_data_get_int(pa, "answer"), 42);
 	obs_data_release(pa);
 	obs_data_release(pb);
+}
+
+/* The state dress() set, checked on an ungroup's copy without reading the
+ * grouped item back: the ungroup removes the old items, which deselects them
+ * and releases their transitions, possibly before it returns. */
+static void assert_state_dressed(obs_sceneitem_t *copy, const char *tag, bool full)
+{
+	char name[64];
+
+	assert_true(obs_sceneitem_selected(copy));
+	assert_int_equal(obs_sceneitem_get_alignment(copy), OBS_ALIGN_TOP | OBS_ALIGN_RIGHT);
+	assert_int_equal(obs_sceneitem_get_scale_filter(copy), OBS_SCALE_LANCZOS);
+	assert_int_equal(obs_sceneitem_get_blending_method(copy), OBS_BLEND_METHOD_SRGB_OFF);
+	assert_int_equal(obs_sceneitem_get_blending_mode(copy), OBS_BLEND_ADDITIVE);
+	assert_int_equal(obs_sceneitem_get_bounds_type(copy), OBS_BOUNDS_SCALE_INNER);
+	assert_int_equal(obs_sceneitem_get_bounds_alignment(copy), OBS_ALIGN_BOTTOM);
+	assert_true(obs_sceneitem_get_bounds_crop(copy));
+	assert_int_equal(obs_sceneitem_locked(copy), full);
+
+	struct vec2 bounds;
+	obs_sceneitem_get_bounds(copy, &bounds);
+	assert_near(bounds.x, 320.0, "bounds x");
+	assert_near(bounds.y, 200.0, "bounds y");
+
+	struct obs_sceneitem_crop crop;
+	obs_sceneitem_get_crop(copy, &crop);
+	assert_int_equal(crop.left, 1);
+	assert_int_equal(crop.top, 2);
+	assert_int_equal(crop.right, 3);
+	assert_int_equal(crop.bottom, 4);
+
+	obs_source_t *show = obs_sceneitem_get_transition(copy, true);
+	assert_non_null(show);
+	snprintf(name, sizeof(name), "%s show fade", tag);
+	assert_string_equal(obs_source_get_id(show), FADE_ID);
+	assert_string_equal(obs_source_get_name(show), name);
+	assert_true(obs_obj_is_private(show));
+
+	obs_source_t *hide = obs_sceneitem_get_transition(copy, false);
+	if (full) {
+		assert_non_null(hide);
+		snprintf(name, sizeof(name), "%s hide fade", tag);
+		assert_string_equal(obs_source_get_id(hide), FADE_ID);
+		assert_string_equal(obs_source_get_name(hide), name);
+		assert_true(obs_obj_is_private(hide));
+	} else {
+		assert_null(hide);
+	}
+
+	assert_int_equal(obs_sceneitem_get_transition_duration(copy, true), 250);
+	assert_int_equal(obs_sceneitem_get_transition_duration(copy, false), 750);
+
+	obs_data_t *priv = obs_sceneitem_get_private_settings(copy);
+	assert_string_equal(obs_data_get_string(priv, "tag"), tag);
+	assert_int_equal(obs_data_get_int(priv, "answer"), 42);
+	obs_data_release(priv);
 }
 
 static void assert_xform_copied(obs_sceneitem_t *copy, obs_sceneitem_t *src)
@@ -468,8 +524,10 @@ static void check_ungroup(bool private_scene)
 
 	assert_false(obs_sceneitem_visible(full_new));
 	assert_true(obs_sceneitem_visible(half_new));
-	assert_state_copied(full_new, full);
-	assert_state_copied(half_new, half);
+	snprintf(name, sizeof(name), "%s full", tag);
+	assert_state_dressed(full_new, name, true);
+	snprintf(name, sizeof(name), "%s half", tag);
+	assert_state_dressed(half_new, name, false);
 
 	/* Only the locked item's lock is set, and signalled once on the scene. */
 	assert_int_equal(locks.count, 1);
