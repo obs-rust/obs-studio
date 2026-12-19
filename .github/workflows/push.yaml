@@ -206,9 +206,13 @@ jobs:
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
           name: tier2-queue-zccache
-          path: ${{ github.workspace }}/.tier2-zccache
+          path: ${{ runner.temp }}/tier2-queue-zccache
           run-id: ${{ needs.queue-cache-source.outputs.run-id }}
           github-token: ${{ github.token }}
+      # A tarball, so the store keeps its modes (the crash directory's 0700).
+      - name: Unpack Tier 2 zccache 📦
+        if: needs.queue-cache-source.outputs.tier2-queue-zccache == 'true'
+        run: tar -C "$GITHUB_WORKSPACE" -xpf "$RUNNER_TEMP/tier2-queue-zccache/zccache.tar"
       - name: Save Tier 2 zccache 💾
         if: github.ref == 'refs/heads/master' && needs.queue-cache-source.outputs.tier2-queue-zccache == 'true'
         uses: ./.github/actions/cache

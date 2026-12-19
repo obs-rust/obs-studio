@@ -86,7 +86,8 @@ class QueueHandOverTest(unittest.TestCase):
                 self.assertIn(guard, step)
                 self.assertIn(f"path: {path}\n", step)
                 # upload-artifact skips dot directories unless told otherwise.
-                self.assertIn("include-hidden-files: true", step)
+                if "/." in path:
+                    self.assertIn("include-hidden-files: true", step)
                 self.assertIn("retention-days: 1", step)
         zccache = next(s for s in steps(build) if "name: tier2-queue-zccache\n" in s)
         self.assertIn("steps.tier2-build.outputs.cache-healthy != 'false'", zccache)

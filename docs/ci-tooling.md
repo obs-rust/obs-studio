@@ -1380,6 +1380,10 @@ master keys. They sit outside the build group, so no newer push supersedes them.
 - `actions/cache` versions an entry by its path string and compression. The
   Tier 2 build runs in a container, so the publisher runs in one too, with
   zstd installed. Otherwise the saved entry would not match the restore.
+- The zccache goes over as a tarball (`zccache.tar`), which the publisher
+  unpacks before saving. upload-artifact keeps no file modes, and zccache
+  refuses a crash directory that is not 0700: the first entries published as
+  plain files failed to spawn the daemon on every restore (job 155777152959).
 - The master build of a published commit later collides on the same key and
   skips its save. That is expected.
 - The master build of an *older* commit can finish after a newer commit was
