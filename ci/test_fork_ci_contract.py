@@ -23,7 +23,7 @@ def runner(job: str) -> str:
 class ForkCiContractTest(unittest.TestCase):
     def test_fork_selector_outputs_are_empty_and_the_gate_runs_hosted(self):
         ci = workflow_jobs("ci.yml")
-        self.assertIn(f"    if: github.event_name != 'pull_request' || {SAME_REPO}\n", ci["select-mq-runner"])
+        self.assertIn(f"    if: vars.FORGE_POOL_LABELS != '' && ({QUEUE} || ({PR} && {SAME_REPO}))\n", ci["select-mq-runner"])
         self.assertIn(f"    if: ${{{{ {QUEUE} &&", ci["reserve-event-data"])
         build = ci["build-project"]
         self.assertIn("    if: ${{ !cancelled() && !(github.event_name == 'workflow_dispatch'", build)

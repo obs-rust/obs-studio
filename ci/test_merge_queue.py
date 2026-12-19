@@ -102,7 +102,9 @@ class MergeQueue(unittest.TestCase):
 
     def test_pr_does_not_allocate_queue_runner_probe(self):
         probe = job_block(PULL, "select-mq-runner").split("    steps:", 1)[0]
-        self.assertIn("if: github.event_name != 'pull_request'", probe)
+        # Fork PRs never ask; same-repo PRs ask only with the pool set (#7257).
+        self.assertIn("(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)", probe)
+        self.assertIn("if: vars.FORGE_POOL_LABELS != ''", probe)
         # A skipped queue-only dependency must not suppress the real PR jobs.
         self.assertIn("!cancelled()", job_block(PULL, "build-project").split("    uses:", 1)[0])
         self.assertIn("always()", job_block(PULL, "check-format").split("    uses:", 1)[0])
