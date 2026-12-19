@@ -39,6 +39,8 @@ REMOTE_TIER_ENV = {
 # The lanes with a cache floor (ci/cache-floors.toml) and the setup-soldr step
 # whose remote-tier restore makes their Rust counter warm.
 FLOOR_LANES = ("fast-gate", "rust-tests-macos-build", "rust-tests-windows", "tier2-linux-build")
+# Fast Gate's mode: off when its scope step found no Rust work (#7330).
+SCOPED_VERIFY = "${{ steps.rust-scope.outputs.compiles == 'false' && 'off' || 'warn' }}"
 RUST_WARM = "steps.setup-soldr.outputs.build-cache-matched-key != ''"
 
 
@@ -83,8 +85,25 @@ class RustCachePolicyTest(unittest.TestCase):
                     continue
                 found += 1
                 with self.subTest(workflow=name, callsite=found):
-                    self.assertRegex(step, r"(?m)^          verify-compile-cache: (warn|error)$")
+                    self.assertRegex(step, rf"(?m)^          verify-compile-cache: ((warn|error)|{re.escape(SCOPED_VERIFY)})$")
         self.assertEqual(found, 17)
+
+    def test_fast_gate_derives_verify_mode_from_its_rust_scope(self):
+        """A merge-queue run whose diff has no Rust input runs `test scope:
+        skip []` and compiles nothing by design: a 0/0 session there is no
+        bypass. The mode comes from the lane's scope, computed before
+        setup-soldr, so `error` cannot fail every CI-only queue run (#7330)."""
+        text = (ROOT / ".github/workflows/build-project.yaml").read_text()
+        job = re.search(r"(?ms)^  rust-tests-linux:\n(.*?)(?=^  [a-z0-9-]+:\n)", text)[1]
+        scope = job.index("id: rust-scope")
+        setup = job.index("id: setup-soldr")
+        self.assertLess(scope, setup, "the scope step must run before setup-soldr")
+        scope_step = job[scope:setup]
+        self.assertIn("ci/rust_scope.py", scope_step)
+        # Only the merge-queue path, where clippy does not run, can compile nothing.
+        self.assertIn("github.event_name == 'merge_group'", job[:setup])
+        self.assertIn("needs.check-event.outputs.deferred == 'true'", job[:setup])
+        self.assertIn(f"          verify-compile-cache: {SCOPED_VERIFY}\n", job[setup:])
 
     def test_setup_soldr_is_pinned_to_the_remote_tier_fix(self):
         """setup-soldr#797: before it, build-cache: false skipped the fleet and

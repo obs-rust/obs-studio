@@ -10,7 +10,7 @@ import tomllib
 import unittest
 from pathlib import Path
 
-from rust_scope import affected, touches_gnu_oracle
+from rust_scope import affected, compiles_nothing, touches_gnu_oracle
 
 CRATES = {
     "obs-util": ("rust/obs-util", set()),
@@ -85,6 +85,34 @@ class AffectedTest(unittest.TestCase):
 
     def test_mixed_with_workspace_wins(self):
         self.assertEqual(affected(["rust/obs-util/a.rs", "libobs/a.c"], CRATES)[0], "workspace")
+
+
+class CompilesNothingTest(unittest.TestCase):
+    """Fast Gate's merge-queue run compiles Rust only in --test-diff. Its
+    setup-soldr verify-compile-cache must know beforehand, from the files
+    alone, when that step compiles nothing, or a CI-only queue run reports
+    its 0/0 session as a cache bypass (#7330)."""
+
+    def test_no_rust_input_compiles_nothing(self):
+        for files in ([], ["docs/a.md"], ["ci/y.py", ".github/workflows/build-project.yaml", "frontend/x.cpp", "ci.toml"]):
+            with self.subTest(files=files):
+                self.assertTrue(compiles_nothing(files))
+                self.assertEqual(affected(files, CRATES), ("skip", []))
+
+    def test_any_rust_input_compiles(self):
+        for path in ("rust/obs-util/a.rs", "rust/unknown/x.rs", "libobs/obs.c", "Cargo.lock", "rust-toolchain.toml",
+                     "ci/local_gate.py", "dylints/x/src/lib.rs", "test/cmocka/test_x.c", "plugins/obs-nvenc/a.c",
+                     "rust/obs-c-oracle/build.rs"):
+            with self.subTest(path=path):
+                self.assertFalse(compiles_nothing(["docs/a.md", path]))
+
+    def test_never_claims_nothing_when_test_diff_compiles(self):
+        """Conservative direction only: a wrong `false` merely warns."""
+        crates = {**CRATES, "obs-build": ("rust/obs-build", set())}
+        for path in ("rust/obs-util/a.rs", "test/cmocka/a.c", "libobs/a.c", "deps/w32-pthreads/pthread.c"):
+            with self.subTest(path=path):
+                if affected([path], crates)[0] != "skip" or touches_gnu_oracle([path]):
+                    self.assertFalse(compiles_nothing([path]))
 
 
 class FastGateWorkflowTest(unittest.TestCase):
