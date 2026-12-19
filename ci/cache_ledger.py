@@ -331,6 +331,17 @@ def summary_line(record: dict) -> str:
     )
 
 
+def warn_if_unmeasured(record: dict) -> None:
+    """A lane that compiles but left no compile data hid a cold cache before (#7243, #7250): say so."""
+    display = str(record.get("eligible_hit_rate_display") or "")
+    native = record.get("native") if isinstance(record.get("native"), dict) else {}
+    if record.get("wrapper_state") == "bypassed" or record.get("compilations") or native.get("compilations"):
+        return
+    print(f"::warning::cache ledger `{record.get('lane')}`: {display}: no compile data for a lane that "
+          f"compiles (source {record.get('counter_source')}), so its cache hit rate cannot be judged. "
+          "A kept target tree that compiled nothing also lands here.")
+
+
 def collect(args: argparse.Namespace) -> dict:
     env = os.environ
     meta = {
@@ -389,6 +400,7 @@ def main(argv: list[str] | None = None) -> int:
         record = {"schema": SCHEMA, "job": args.job, "lane": args.lane, "counter_source": "none",
                   "eligible_hit_rate": None, "eligible_hit_rate_display": "n/a (ledger error)",
                   "notes": [f"ledger error: {type(error).__name__}"]}
+    warn_if_unmeasured(record)
     try:
         args.output.parent.mkdir(parents=True, exist_ok=True)
         args.output.write_text(json.dumps(record, indent=2, sort_keys=True) + "\n", encoding="utf-8")

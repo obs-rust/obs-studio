@@ -37,7 +37,10 @@ runs:
         [ -z "$CACHE_LEDGER_CACHE_DIR" ] || args+=(--native-cache-dir "$CACHE_LEDGER_CACHE_DIR")
         [ -z "$CACHE_LEDGER_SINCE" ] || args+=(--since "$CACHE_LEDGER_SINCE")
         [ -z "$CACHE_LEDGER_BASE" ] || args+=(--base-sha "$CACHE_LEDGER_BASE")
-        uv run --no-project ci/cache_ledger.py "${args[@]}" || echo "- cache ledger unavailable" >> "$GITHUB_STEP_SUMMARY"
+        uv run --no-project ci/cache_ledger.py "${args[@]}" || {
+          echo "::warning::cache ledger unavailable for lane $CACHE_LEDGER_LANE: ci/cache_ledger.py failed, so this job's cache hit rate is unrecorded"
+          echo "- cache ledger \`$CACHE_LEDGER_LANE\`: **unavailable** (see the job's warning)" >> "$GITHUB_STEP_SUMMARY"
+        }
     - name: Upload cache ledger 📒
       continue-on-error: true
       uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
