@@ -309,6 +309,11 @@ def main():  # noqa: C901
                   + (f", {len(known)} known (not counted)" if known else "")
                   + (f", skipped: {', '.join(skipped)}" if skipped else ""))
         md.append("")
+        # run_tests() writes this line first and drops it at the end (#7001).
+        planned = next((r.split()[2] for r in rows if r.startswith("# incomplete: ")), None)
+        if planned:
+            done = sum(" exit=" in r or "skipped" in r for r in rows)
+            md += [f"The run stopped early: {done} of {planned} tests have a result.", ""]
         # The known list first, so it is read, not scrolled past.
         if hit:
             md += ["#### Known (not counted)", ""] + [f"- **{n}** ({KNOWN[(tool, n)][0]}): {KNOWN[(tool, n)][1]}" for n in hit] + [""]
