@@ -50,38 +50,6 @@ static inline void render_displays(void)
 	gs_leave_context();
 }
 
-static inline struct obs_video_mix_reuse_key mix_reuse_key(const struct obs_core_video_mix *mix)
-{
-	struct obs_video_mix_reuse_key key = {
-		.view = (uintptr_t)mix->view,
-		.render_space = (int)mix->render_space,
-		.base_width = mix->ovi.base_width,
-		.base_height = mix->ovi.base_height,
-		.rendered = os_atomic_load_bool(&mix->texture_rendered),
-	};
-	return key;
-}
-
-static inline bool can_reuse_mix_texture(const struct obs_core_video_mix *mix, size_t *idx)
-{
-	const struct obs_video_mix_reuse_key key = mix_reuse_key(mix);
-
-	for (size_t i = 0, num = obs->video.mixes.num; i < num; i++) {
-		const struct obs_core_video_mix *other = obs->video.mixes.array[i];
-		if (other == mix)
-			break;
-
-		const struct obs_video_mix_reuse_key other_key = mix_reuse_key(other);
-		if (!obs_video_mix_reuse_match(&other_key, &key))
-			continue;
-
-		*idx = i;
-		return true;
-	}
-
-	return false;
-}
-
 static const char *render_main_texture_name = "render_main_texture";
 static inline gs_texture_t *render_main_texture(struct obs_core_video_mix *video)
 {
@@ -89,7 +57,7 @@ static inline gs_texture_t *render_main_texture(struct obs_core_video_mix *video
 	 * mixes_mutex keeps the earlier mix alive, callbacks need their own target,
 	 * and matching texture formats preserve staging and conversion parity. */
 	size_t reuse_idx;
-	if (video->encoder_only_mix && can_reuse_mix_texture(video, &reuse_idx)) {
+	if (video->encoder_only_mix && obs_video_can_reuse_mix_texture(video, &reuse_idx)) {
 		gs_texture_t *const reused = obs->video.mixes.array[reuse_idx]->render_texture;
 		if (reused && video->render_texture &&
 		    gs_texture_get_color_format(reused) == gs_texture_get_color_format(video->render_texture)) {
@@ -129,7 +97,7 @@ static inline gs_texture_t *render_main_texture(struct obs_core_video_mix *video
 	pthread_mutex_unlock(&obs->data.draw_callbacks_mutex);
 
 	/* In some cases we can reuse a previous mix's texture and save re-rendering everything */
-	if (can_reuse_mix_texture(video, &reuse_idx))
+	if (obs_video_can_reuse_mix_texture(video, &reuse_idx))
 		draw_mix_texture(reuse_idx);
 	else
 		obs_view_render(video->view);
