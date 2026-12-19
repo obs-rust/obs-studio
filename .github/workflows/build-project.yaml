@@ -2182,6 +2182,8 @@ jobs:
           setup-phase-summary: ${{ steps.setup-soldr.outputs.setup-phase-summary }}
           # A fleet or S3 restore makes the Rust counter warm for its floor (#7241).
           warm: ${{ steps.setup-soldr.outputs.build-cache-matched-key != '' && 'rust' || '' }}
+          # A deferred queue run whose change compiles no Rust (#7330, #7335).
+          no-compile-reason: ${{ steps.rust-scope.outputs.compiles == 'false' && 'ci/rust_scope.py: the queue change compiles no Rust' || '' }}
 
       # Soft-budget diagnostic: Dell runs have a 35m hard timeout so transient
       # apt/setup-soldr/cold-slot slowdowns do not fail healthy jobs, while
@@ -3886,6 +3888,8 @@ jobs:
           since: ${{ env.CACHE_LEDGER_SINCE }}
           # A fleet or S3 restore makes the Rust counter warm for its floor (#7241).
           warm: ${{ format('{0},{1}', steps.setup-soldr.outputs.build-cache-matched-key != '' && 'rust' || '', (steps.zccache-restore.outputs.cache-matched-key != '' || steps.pcache.outputs.zccache != '') && 'native' || '') }}
+          # A kept tree the change did not touch rebuilds nothing (#7335).
+          no-compile-reason: ${{ steps.pcache.outputs.tree != '' && 'the kept Tier 2 tree was already up to date' || '' }}
 
   rust-linux-tier2:
     name: Rust Tier 2 Linux 🐧 (tests ${{ matrix.mode }}${{ matrix.part != 'suite' && format(', {0}', matrix.part) || '' }})
