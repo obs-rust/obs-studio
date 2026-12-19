@@ -1,4 +1,7 @@
 #!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.11"
+# ///
 """Keep the hosted Tier 2 zccache under its cap by evicting least recently used entries (#7243 item 3).
 
     uv run --no-project ci/tier2_zccache_bound.py --dir .tier2-zccache --cap-mib 2048 \
@@ -25,6 +28,11 @@ of the directory leaves (the cap minus the non-artifact bytes), and the marker
 is removed so the pass is the daily Full one, which always scans and logs. A
 pass that still leaves the directory over the cap is an error annotation, and
 the cache is kept: a too-large cache is still better than a cold one.
+
+The AppImage build (appimage.yaml) runs the same prune on its .zccache after
+its build, inside the build image, so the store it saves holds what that
+build used, within the `appimage` shape of ci.toml's zccache family (#7323).
+The metadata above lets that image's uv pick a Python with datetime.UTC.
 
 Never fails the job: every outcome is an annotation (#7250).
 """
@@ -177,7 +185,7 @@ def main(argv: list[str] | None = None, *, run: Runner = run_zccache,
         if args.matched_key:
             print(f"::warning::zccache restore matched {args.matched_key} but {args.dir} is missing; C compiles start cold")
         else:
-            print("::notice::no Tier 2 zccache saved yet for this lane; C compiles start cold")
+            print("::notice::no zccache saved yet for this lane; C compiles start cold")
         return 0
     before = dir_bytes(args.dir)
     print(f"zccache dir is {before // MIB} MiB (cap {args.cap_mib} MiB)", flush=True)

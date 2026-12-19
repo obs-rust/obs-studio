@@ -20,6 +20,7 @@
     {"family": "setup-soldr-catalogue", "shape": "linux", "key": "setup-soldr-catalogue-v1-linux-x64-glibc-t1bb87e07be9e52fc-soldrv0.9.69-gsource-882da61a2f59-p6", "size_in_bytes": 489862312},
     {"family": "setup-soldr-catalogue", "shape": "macos", "key": "setup-soldr-catalogue-v1-macos-arm64-darwin-t602526fe5d0720f8-soldrv0.9.69-gsource-882da61a2f59-p6", "size_in_bytes": 88793982},
     {"family": "setup-soldr-catalogue", "shape": "windows", "key": "setup-soldr-catalogue-v1-windows-x64-msvc-tb8616d900e5165cd-soldrv0.9.69-gsource-882da61a2f59-p6", "size_in_bytes": 48732944},
+    {"family": "zccache", "shape": "appimage", "key": "zccache-appimage-(working set one build reads, appimage.yaml run 50518123638, #7323)", "size_in_bytes": 597882819},
     {"family": "appimage-cargo", "key": "cargo-appimage-410eb800b7fccaa96d6b742f99f3884daa0ccbf3d6748373611a4a1874df928a-50501601404-", "size_in_bytes": 230455407},
     {"family": "appimage-testpkgs", "shape": "archlinux", "key": "testpkgs-archlinux:latest-d62a9787a615651d5f2e5b765caabf81bbc64115a4680d21d97a71ff0d6ba8d9-", "size_in_bytes": 169094077},
     {"family": "appimage-testpkgs", "shape": "ubuntu-22.04", "key": "testpkgs-ubuntu:22.04-d62a9787a615651d5f2e5b765caabf81bbc64115a4680d21d97a71ff0d6ba8d9-", "size_in_bytes": 151973403},
@@ -36,7 +37,6 @@
   ],
   "not_sized_by_this_rule": {
     "setup-soldr-catalogue-v1-linux host entry, 4,007,410,893 B": "one key serves the cross-SDK lint job and every other Linux host job, and both the archives and the extracted trees are cached (forge-ci/setup-soldr#819); the family holds the 0.49 GB Linux layer",
-    "zccache (zccache-appimage-), 1,021,816,667 B": "appimage.yaml saves the restored store unpruned, so it grows run after run (527 MB on 2026-12-08), as windows-tier2-ccache did before #7312; the 400MB shape stays",
     "qt-ccache, 648,125,948 B": "bounded by CCACHE_MAXSIZE 650M (ci/test_qt_cache_budget.py)",
     "libs-qt, libs-ffmpeg": "immutable archives with a 2x allowance (ci/test_tier2_cache_retention.py)",
     "soldr-verdict, uv, service-check, tier2-ctest-cost, tier2-libobs-modules, codeql-overlay, solo-identity": "small, or no live entry in the window; sized by their own comments and tests"
