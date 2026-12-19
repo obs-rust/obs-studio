@@ -70,6 +70,19 @@ def run_scratch(cmd: list[str], *, cwd: Path, env: dict[str, str], timeout: int 
 @unittest.skipUnless(shutil.which("soldr"), "soldr not on PATH")
 class RustSourceProbeTest(unittest.TestCase):
     def test_changed_source_fails_the_rust_test_lane(self):
+        # #7309: the caller's soldr root can be owned by another soldr
+        # generation (a different version on a shared host, or the route a
+        # parent soldr exported), and its scratch build then failed with
+        # `NotRunning`, costing ./push its attestation. The probe must not
+        # depend on that root, so run it under an unusable one.
+        hostile = tempfile.NamedTemporaryFile(prefix="obs-gate-probe-root-", delete=False)
+        hostile.close()
+        self.addCleanup(os.unlink, hostile.name)
+        caller = {"SOLDR_CACHE_DIR": hostile.name, "SOLDR_BROKER_SERVICE": "soldr-daemon-" + "0" * 32}
+        with mock.patch.dict(os.environ, caller):
+            self.run_probe()
+
+    def run_probe(self):
         scratch_root = local_gate.ROOT / "target"
         scratch_root.mkdir(exist_ok=True)
         scratch_dir = tempfile.TemporaryDirectory(prefix="obs-gate-probe-", dir=scratch_root)
@@ -145,6 +158,26 @@ class ProbeScopeTest(unittest.TestCase):
         # A passing probe takes about 12 s; on a loaded runner the first
         # scratch build waited more than 90 s (#5932).
         self.assertGreaterEqual(PROBE_TIMEOUT_S, 300)
+
+    def test_the_probe_runs_on_its_own_soldr_root(self):
+        # #7309: soldr refuses a root another live generation owns and says to
+        # use an isolated SOLDR_CACHE_DIR (soldr#4757); a private root still
+        # reuses the host's installed toolchains (soldr#4850).
+        scratch = Path("/scratch/obs-gate-probe-x")
+        caller = {
+            "PATH": "/bin", "SOLDR_CACHE_DIR": "/home/u/.soldr", "SOLDR_VERDICTS": "on",
+            "SOLDR_BROKER_SERVICE": "soldr-daemon-1", "SOLDR_SESSION_ENDPOINT_PATH": "/s",
+            "SOLDR_DAEMON_CONTROL_ENDPOINT_PATH": "/c", "SOLDR_EFFECTIVE_RUSTC_WRAPPER": "/w",
+            "SOLDR_EFFECTIVE_RUSTC_WRAPPER_ORIGIN": "soldr-managed",
+        }
+        env = probe_env(caller, scratch)
+        self.assertEqual(env["SOLDR_CACHE_DIR"], str(scratch / "soldr-root"))
+        self.assertEqual(env["SOLDR_VERDICTS"], "off")
+        self.assertEqual(env["PATH"], "/bin")
+        for name in ("SOLDR_BROKER_SERVICE", "SOLDR_SESSION_ENDPOINT_PATH", "SOLDR_DAEMON_CONTROL_ENDPOINT_PATH",
+                     "SOLDR_EFFECTIVE_RUSTC_WRAPPER", "SOLDR_EFFECTIVE_RUSTC_WRAPPER_ORIGIN"):
+            self.assertNotIn(name, env)
+        self.assertEqual(caller["SOLDR_CACHE_DIR"], "/home/u/.soldr")
 
     def test_feature_set_steps_are_skipped_in_the_scratch_crate(self):
         # The scratch crate has no obs-util (#2056).
