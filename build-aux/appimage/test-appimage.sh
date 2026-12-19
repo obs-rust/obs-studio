@@ -1282,6 +1282,9 @@ if [ -n "$VCAM_DEVICE" ]; then
     fi
 fi
 
+# Browser hardware acceleration keeps its default, on: there is no GPU here, and
+# the page must render anyway (obs-rust/obs-studio#7268).
+#
 # Rust starts from an owned upstream fixture, exercising migration before
 # recording. The other two saved-profile scenarios cover independently selected
 # Locations roots and an existing Rust config that must win over upstream.
@@ -1291,7 +1294,6 @@ if [ "$CONFIG_NAME" = obs-studio-rust ]; then
     cat >"$LEGACY_CONFIG/global.ini" <<EOF
 [General]
 LastVersion=4294967295
-BrowserHWAccel=false
 EOF
     mkdir -p "$LEGACY_CONFIG/plugin_manager"
     printf 'preserved plugin settings\n' >"$LEGACY_CONFIG/plugin_manager/migration-proof.txt"
