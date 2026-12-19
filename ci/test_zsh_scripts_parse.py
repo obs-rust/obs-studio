@@ -3,8 +3,8 @@
 
 An apostrophe in a comment inside setup_ubuntu's single-quoted jq program
 (#1948) ended the quote early: every Ubuntu app build then stopped in setup
-with "parse error near `|'" before compiling anything. Uses $ZSH, else the zsh
-on PATH; skips where there is none.
+with "parse error near `|'" before compiling anything. Uses $ZSH when it is a
+file, else the zsh on PATH; skips where there is none.
 """
 
 from pathlib import Path
@@ -26,7 +26,8 @@ def zsh_scripts() -> list[Path]:
 
 
 def find_zsh() -> str | None:
-    return os.environ.get("ZSH") or shutil.which("zsh")
+    zsh = os.environ.get("ZSH")
+    return zsh if zsh and Path(zsh).is_file() else shutil.which("zsh")
 
 
 class ZshScriptsParseTest(unittest.TestCase):

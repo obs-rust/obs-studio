@@ -43,6 +43,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import tomllib
@@ -395,7 +396,37 @@ def subprocess_output(stdout: str | bytes | None, stderr: str | bytes | None) ->
     return "".join(part.decode(errors="replace") if isinstance(part, bytes) else part or "" for part in (stdout, stderr))
 
 
-LINUX_ONLY_SELF_TESTS: frozenset[str] = frozenset()
+# These modules run the Linux jobs' own scripts: they need bash 4.2+, GNU sed,
+# touch, du or ld, /proc or sched_getaffinity, which macOS does not have. The
+# lint lane skips them there, else ./lint stops before rustfmt and clippy (#7289).
+LINUX_ONLY_SELF_TESTS = frozenset({
+    "test_appimage_build_script.py",
+    "test_appimage_stable_mtimes.py",
+    "test_coreaudio_platform.py",
+    "test_cross_conversion_ratchet.py",
+    "test_dialog_platform_facade.py",
+    "test_flatpak_measurement_scope.py",
+    "test_host_apt_mirrors.py",
+    "test_hybrid_packaging.py",
+    "test_native_cache_freshness.py",
+    "test_pulse_monitor_device.py",
+    "test_run_obs_headless.py",
+    "test_shared_link_support.py",
+    "test_tier2_apt_cache.py",
+    "test_tier2_build_setup.py",
+    "test_tier2_ci_runtime.py",
+    "test_tier2_configure.py",
+    "test_tier2_fanout.py",
+    "test_tier2_front_cache.py",
+    "test_tier2_link_flags.py",
+    "test_tier2_link_pool.py",
+    "test_tier2_macos_tail.py",
+    "test_tier2_run.py",
+    "test_tier2_runtime_delta.py",
+    "test_tier2_serial_cpus.py",
+    "test_tier2_xvfb_lifetime.py",
+    "test_vst_platform_facade.py",
+})
 
 
 def self_test(*, evidence: bool = True) -> None:  # noqa: C901
@@ -404,6 +435,10 @@ def self_test(*, evidence: bool = True) -> None:  # noqa: C901
     CI runs them in the Checks job (check-format.yaml) and sets
     OBS_GATE_SKIP_SELF_TEST=1 for the lint step on the scarce ubuntu-26.04
     runner (#427); locally they always run.
+
+    `--only self-test` is admission evidence (ci/client_checks.py), so it runs
+    every file on every POSIX host. The lint lane passes evidence=False and
+    skips LINUX_ONLY_SELF_TESTS on macOS (#7289).
 
     One process per file, run in parallel: run serially they took about
     164 s of ./lint (#949). Each file's result prints as it finishes;
@@ -421,6 +456,14 @@ def self_test(*, evidence: bool = True) -> None:  # noqa: C901
         run([sys.executable, "-m", "unittest", "discover", "-s", "ci", "-p", SOLDR_SELF_TESTS])
         return
     files = ordered_self_test_files(list((ROOT / "ci").glob("test_*.py")))
+    env = None
+    if host_platform.is_macos():
+        # /var is a link to /private/var; tests compare resolved paths.
+        env = {**os.environ, "TMPDIR": os.path.realpath(tempfile.gettempdir())}
+        if not evidence:
+            skipped = [path for path in files if path.name in LINUX_ONLY_SELF_TESTS]
+            files = [path for path in files if path.name not in LINUX_ONLY_SELF_TESTS]
+            print(f"+ ci/ self-tests: skipped {len(skipped)} Linux-only files on macOS (#7289; CI runs them)", flush=True)
 
     def one(path: Path) -> tuple[str, int, str, float]:
         start = time.monotonic()
@@ -429,6 +472,7 @@ def self_test(*, evidence: bool = True) -> None:  # noqa: C901
             result = subprocess.run(
                 [sys.executable, "-W", "default::ResourceWarning", "-m", "unittest", "discover", "-s", "ci", "-p", path.name],
                 cwd=ROOT,
+                env=env,
                 capture_output=True,
                 text=True,
                 errors="replace",
@@ -903,7 +947,7 @@ def lane_lint(fix: bool, *, self_tests: bool = True, clippy: bool = True) -> Non
     gersemi(fmt_files, fix)
     ruff_ratchet(files)
     if self_tests:
-        self_test()
+        self_test(evidence=False)
     check_test_binary_inventory()
     check_feature_sets()
     platform_ifdef_ratchet()
