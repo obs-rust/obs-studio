@@ -11,13 +11,14 @@ spec.loader.exec_module(gate)
 
 
 THREADS_VARIABLE = 'OBS_GATE_TEST_THREADS'
+MANAGED = {'SOLDR_FORCE_MANAGED_CARGO_SUBCOMMANDS': '1', 'SOLDR_RESOLVER_ORDER': 'embed,live'}
 
 
 class RustExecutionTest(unittest.TestCase):
-    def calls(self, packages, tool=Path('/tools/cargo-nextest'), failure=None, threads=None, level='reduced'):
+    def calls(self, packages, tool=MANAGED, failure=None, threads=None, level='reduced'):
         # The caller's own setting must not decide what these checks see (#2769).
         with mock.patch.dict(gate.os.environ, {'OBS_PARITY_CASES': level}, clear=False), \
-             mock.patch.object(gate, 'ensure_nextest', return_value=tool, create=True), \
+             mock.patch.object(gate, 'managed_nextest_env', return_value=tool, create=True), \
              mock.patch.object(gate, 'soldr_cargo', side_effect=failure) as cargo, \
              mock.patch.object(gate.os, 'cpu_count', return_value=4):
             gate.os.environ.pop(THREADS_VARIABLE, None)
@@ -31,7 +32,10 @@ class RustExecutionTest(unittest.TestCase):
         self.assertEqual(calls[0].args[0], ['nextest', 'run', '--workspace', '--locked', '--no-fail-fast', '--test-threads', '6',
             '--profile', 'default', '--config-file', str(Path(gate.__file__).with_name('nextest.toml')),
             '--user-config-file', 'none', '--ignore-default-filter', '--retries', '0', '--no-tests', 'fail'])
-        self.assertTrue(calls[0].args[1]['PATH'].startswith('/tools:'))
+        # soldr fetches its pinned nextest from the catalogue; no binary of ours on PATH (#7251).
+        self.assertEqual(calls[0].args[1]['SOLDR_FORCE_MANAGED_CARGO_SUBCOMMANDS'], '1')
+        self.assertEqual(calls[0].args[1]['SOLDR_RESOLVER_ORDER'], 'embed,live')
+        self.assertNotIn('PATH', calls[0].args[1])
         self.assertEqual(calls[1].args[0], ['test', '--workspace', '--locked', '--doc'])
 
     def test_full_parity_level_uses_the_unbudgeted_profile(self):
@@ -69,7 +73,7 @@ class RustExecutionTest(unittest.TestCase):
 
     def test_failed_unit_suite_still_runs_doctests_and_fails_the_gate(self):
         error = subprocess.CalledProcessError(100, ['nextest'])
-        with mock.patch.object(gate, 'ensure_nextest', return_value=Path('/tools/cargo-nextest'), create=True), \
+        with mock.patch.object(gate, 'managed_nextest_env', return_value=MANAGED, create=True), \
              mock.patch.object(gate, 'soldr_cargo', side_effect=[error, None]) as cargo, \
              self.assertRaises(subprocess.CalledProcessError):
             gate.rust_tests(['--workspace'])
