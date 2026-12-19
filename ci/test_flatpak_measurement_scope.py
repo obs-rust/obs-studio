@@ -39,13 +39,15 @@ def selected(expression, measurement, full, targets='', native=False, input_valu
         ('github.event_name', 'event_name'),
         ('github.ref', 'ref'),
         ('needs.build-project.result', 'build_result'),
+        ('needs.tier2-setup-producer.result', 'producer_result'),
     ]:
         expression = expression.replace(before, after)
     expression = re.sub(r'!(?!=)', ' not ', expression.replace('&&', ' and ').replace('||', ' or '))
     values = dict(measurement=measurement, native=native, full=full, full_text=str(full).lower(), targets=targets,
                   always=True, cancelled=False, fast_result='success', deferred='false',
                   macos='false', windows='false', skip_cross='false', cross_hit='false',
-                  event_name=event, ref='refs/heads/master', build_result=build_result)
+                  event_name=event, ref='refs/heads/master', build_result=build_result,
+                  producer_result='success')
     inputs = input_values or {}
     values['measurement'] = inputs.get('flatpak-measurement-only', measurement)
 

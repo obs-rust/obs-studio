@@ -337,7 +337,10 @@ jobs:
           if-no-files-found: error
 
   tier2-setup-consumer:
-    if: ${{ !inputs.native-cache-measurement-only }}
+    # Skips with the producer (below), but never with the producer's own
+    # gated ancestors (reserve-event-data, select-mq-runner): a bare
+    # condition's implicit success() covers those too (#7260).
+    if: ${{ always() && !cancelled() && needs.tier2-setup-producer.result == 'success' && !inputs.native-cache-measurement-only }}
     name: Tier 2 Setup (${{ matrix.variant }}, trial ${{ matrix.trial }})
     # Reads the producer's tier2-setup-metadata/-image artifacts, so the
     # cascade from a skipped producer is required, not accidental (WF-004,
