@@ -46,8 +46,11 @@ MIB = 1024 * 1024
 PASS_DONE = "disk maintenance pass complete"
 STAMP = re.compile(r"(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z)")
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
-REPORT_FIELD = re.compile(r"(maintenance_kind|pressure|budget_bytes|usage_\w+_bytes|artifacts_removed)=\S+")
-DEFAULT_TIMEOUT = 180.0
+REPORT_FIELD = re.compile(r"(?<!\S)(maintenance_kind|pressure|budget_bytes|usage_\w+_bytes|artifacts_removed|"
+                          r"expired_artifacts_removed)=\S+")
+# A Full pass right after a Tier 2 build took up to 147 s (merge-group run
+# 50482658607): it waits for the index and depgraph to load, then scans.
+DEFAULT_TIMEOUT = 300.0
 # The daemon's next pass is the daily Full one (always scanned, always logged)
 # when this marker in the store is missing or a day old.
 FULL_MARKER = ".disk-maintenance-last-full-v1"
@@ -149,9 +152,14 @@ def prune(root: Path, cap_bytes: int, zccache: str, *, timeout: float = DEFAULT_
     finally:
         run([zccache, "stop"], env)
     if seen:
-        report = " ".join(m.group(0) for m in REPORT_FIELD.finditer(pass_lines(root, started)[-1]))
-        print(f"zccache pass: {report or 'finished'}", flush=True)
+        print(f"zccache pass: {pass_report(root, started) or 'finished'}", flush=True)
     return seen
+
+
+def pass_report(root: Path, since: datetime) -> str:
+    """The newest finished pass's budget, usage and eviction fields, for the job log."""
+    lines = pass_lines(root, since)
+    return " ".join(m.group(0) for m in REPORT_FIELD.finditer(lines[-1])) if lines else ""
 
 
 def main(argv: list[str] | None = None, *, run: Runner = run_zccache,
