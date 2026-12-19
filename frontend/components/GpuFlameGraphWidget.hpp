@@ -58,6 +58,7 @@ private slots:
 	void OnPollTick();
 	void OnPauseToggled();
 	void OnEmaToggled(bool checked);
+	void OnBudgetToggled(bool checked);
 	void OnResetZoom();
 
 private:
@@ -66,12 +67,17 @@ private:
 	void ReconcileLiveState();
 	void RefreshNotice();
 	void RebuildLayout();
+	QString HeadlineText() const;
+	QString TopPassesHtml() const;
+
+	static constexpr size_t kTopPassRows = 8;
 
 	Backend backend;
 	bool expanded = false;
 	bool hostShown = false;
 	bool paused = false;
 	bool useEma = true;
+	GpuFlameGraphLayout::ScaleMode scaleMode = GpuFlameGraphLayout::ScaleMode::FitWork;
 	bool gpuPassTimersSupported = true;
 	bool consumerAcquired = false;
 
@@ -83,8 +89,11 @@ private:
 	QPointer<QTimer> pollTimer;
 	QPushButton *pauseButton = nullptr;
 	QCheckBox *emaCheckbox = nullptr;
+	QCheckBox *budgetCheckbox = nullptr;
 	QPushButton *resetZoomButton = nullptr;
 	QLabel *noticeLabel = nullptr;
 	QLabel *hoverReadoutLabel = nullptr;
+	QLabel *headlineLabel = nullptr;
+	QLabel *topPassesLabel = nullptr;
 	FlameCanvas *canvas = nullptr;
 };

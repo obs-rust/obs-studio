@@ -83,7 +83,7 @@ static void test_icicle_layout_hit_test_zoom_and_6894_lanes()
 		CrossAdapterTransfer{"luid:0000:0001", "luid:0000:0002", 450000, 1280.0, 0, "d3d12_copy"};
 
 	const LayoutMetrics m;
-	const auto layout = ComputeLayout(snap, 1000.0, false, {}, 25.0);
+	const auto layout = ComputeLayout(snap, 1000.0, false, {}, 25.0, ScaleMode::FrameBudget);
 
 	check(layout.graphicsRows == 4, "4 graphics rows (Frame Root -> Stages -> Source -> Filter)");
 	check(layout.budgetX > 800.0 && layout.budgetX < 1000.0, "frame budget marker lies inside horizontal scale");
@@ -124,10 +124,150 @@ static void test_icicle_layout_hit_test_zoom_and_6894_lanes()
 	      "HitTest finds CrossAdapterTransfer lane");
 }
 
+/* #7272: a real frame on a fast GPU (0.34 ms of a 33.3 ms budget at 30 fps,
+ * as measured on an RTX 2080 Ti) must stay readable. */
+static GpuFlameGraphLayout::FlameSnapshot LightFrameSnapshot()
+{
+	using namespace GpuFlameGraphLayout;
+	FlameSnapshot snap;
+	snap.active = true;
+	snap.consumers = 1;
+	snap.frameIndex = 42;
+	snap.frameBudgetNs = 33333333;
+	snap.totalGpuNs = 340000;
+
+	PassNode camera;
+	camera.name = "Sony A6100";
+	camera.kind = "source";
+	camera.totalNs = 120000;
+	camera.selfNs = 120000;
+
+	PassNode scene;
+	scene.name = "CAM";
+	scene.kind = "scene";
+	scene.totalNs = 150000;
+	scene.selfNs = 30000;
+	scene.children = {camera};
+
+	PassNode composite;
+	composite.name = "Canvas Composite";
+	composite.kind = "canvas_composite";
+	composite.totalNs = 200000;
+	composite.selfNs = 50000;
+	composite.children = {scene};
+
+	PassNode convert;
+	convert.name = "Color Convert";
+	convert.kind = "color_convert";
+	convert.totalNs = 140000;
+	convert.selfNs = 140000;
+
+	snap.passes = {composite, convert};
+	return snap;
+}
+
+static void test_fit_scale_keeps_light_frame_readable()
+{
+	using namespace GpuFlameGraphLayout;
+	const FlameSnapshot snap = LightFrameSnapshot();
+
+	const auto fit = ComputeLayout(snap, 1000.0, false);
+	check(!fit.waiting, "a timed frame is not waiting");
+	check(!fit.graphicsBars.empty() && fit.graphicsBars[0].name == "OBS Graphics Render",
+	      "fit scale: frame root comes first");
+	check(!fit.graphicsBars.empty() && fit.graphicsBars[0].width >= 800.0,
+	      "fit scale: a 0.34 ms frame fills most of the width");
+	check(fit.budgetX < 0.0, "fit scale: a 33.3 ms budget lies off a 0.37 ms axis, so no marker");
+	for (const auto &bar : fit.graphicsBars) {
+		check(bar.kind != "idle", "fit scale: no unused-budget bar");
+	}
+	bool compositeWide = false;
+	for (const auto &bar : fit.graphicsBars) {
+		if (bar.name == "Canvas Composite") {
+			compositeWide = bar.width >= 400.0;
+		}
+	}
+	check(compositeWide, "fit scale: Canvas Composite (59% of OBS GPU time) is wide enough to label");
+
+	const auto budget = ComputeLayout(snap, 1000.0, false, {}, std::nullopt, ScaleMode::FrameBudget);
+	check(budget.budgetX > 800.0 && budget.budgetX < 1000.0, "budget scale keeps the budget marker");
+	bool unused = false;
+	for (const auto &bar : budget.graphicsBars) {
+		if (bar.kind == "idle") {
+			unused = bar.name == "Unused frame budget";
+		}
+	}
+	check(unused, "budget scale: headroom bar is named Unused frame budget");
+}
+
+static void test_empty_snapshot_is_waiting()
+{
+	using namespace GpuFlameGraphLayout;
+	FlameSnapshot snap;
+	snap.active = true;
+	snap.consumers = 1;
+	snap.frameBudgetNs = 33333333;
+
+	for (const ScaleMode mode : {ScaleMode::FitWork, ScaleMode::FrameBudget}) {
+		const auto layout = ComputeLayout(snap, 1000.0, true, {}, std::nullopt, mode);
+		check(layout.waiting, "no timed passes yet: layout reports waiting");
+		check(layout.graphicsBars.empty(), "waiting: no fake root or idle bar");
+	}
+	check(FormatHeadline(snap, true).empty() == false, "waiting: headline still says something");
+}
+
+static void test_idle_encoders_are_left_out()
+{
+	using namespace GpuFlameGraphLayout;
+	FlameSnapshot snap = LightFrameSnapshot();
+	EncodeSpan idle;
+	idle.name = "obs_x264";
+	check(IsIdleEncoder(idle), "an encoder with no calls and no time is idle");
+
+	snap.encodeLane = {idle};
+	const auto none = ComputeLayout(snap, 1000.0, true);
+	check(!none.hasEncodeLane && none.encodeBars.empty(), "only idle encoders: no Hardware Encode lane");
+
+	EncodeSpan busy;
+	busy.name = "NVENC H.264";
+	busy.frameNs = 900000;
+	busy.emaNs = 850000;
+	busy.calls = 1;
+	check(!IsIdleEncoder(busy), "an encoder that encoded is not idle");
+	snap.encodeLane = {idle, busy};
+	const auto one = ComputeLayout(snap, 1000.0, true);
+	check(one.hasEncodeLane && one.encodeBars.size() == 1 && one.encodeBars[0].name == "NVENC H.264",
+	      "the lane shows the busy encoder only");
+}
+
+static void test_top_passes_rank_by_self_time()
+{
+	using namespace GpuFlameGraphLayout;
+	const FlameSnapshot snap = LightFrameSnapshot();
+	const auto rows = TopPasses(snap, false, 3);
+	check(rows.size() == 3, "TopPasses honours the limit");
+	if (rows.size() == 3) {
+		check(rows[0].name == "Color Convert" && rows[0].selfNs == 140000, "most self time first");
+		check(rows[1].name == "Sony A6100" && rows[1].parent == "CAM", "rows name their parent pass");
+		check(rows[2].name == "Canvas Composite", "third by self time");
+		check(std::fabs(rows[0].sharePercent - (140000.0 * 100.0 / 340000.0)) < 0.01,
+		      "share is self time over OBS GPU time");
+	}
+
+	const std::string headline = FormatHeadline(snap, false);
+	check(headline.find("0.34 ms") != std::string::npos, "headline states OBS GPU time");
+	check(headline.find("1.0%") != std::string::npos, "headline states the share of the frame budget");
+	check(headline.find("33.3 ms") != std::string::npos, "headline states the frame budget");
+}
+
 int main()
 {
 	test_activation_policy_truth_table();
 	test_icicle_layout_hit_test_zoom_and_6894_lanes();
+	test_fit_scale_keeps_light_frame_readable();
+	test_empty_snapshot_is_waiting();
+	test_idle_encoders_are_left_out();
+	test_top_passes_rank_by_self_time();
 
 	if (failures) {
 		std::fprintf(stderr, "%d failure(s)\n", failures);

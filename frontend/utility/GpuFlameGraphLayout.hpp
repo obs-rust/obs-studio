@@ -78,6 +78,11 @@ struct FlameSnapshot {
 	std::optional<CrossAdapterTransfer> crossAdapterTransfer;
 };
 
+/* How the unzoomed graphics axis is scaled (#7272). FitWork spans OBS's own
+ * GPU time so the breakdown is readable; FrameBudget spans the frame budget
+ * so headroom is visible. */
+enum class ScaleMode { FitWork, FrameBudget };
+
 struct LayoutBar {
 	int id = 0;
 	int row = 0;
@@ -105,6 +110,8 @@ struct LayoutMetrics {
 };
 
 struct LayoutResult {
+	/* No pass has been timed yet: nothing to draw (#7272). */
+	bool waiting = false;
 	double timeScaleNs = 16666667.0;
 	double budgetX = 0.0;
 	int graphicsRows = 1;
@@ -126,6 +133,12 @@ struct LayoutResult {
 		return h + 8.0;
 	}
 };
+
+/* An encoder that encoded nothing this frame and has no history (#7272). */
+inline bool IsIdleEncoder(const EncodeSpan &enc)
+{
+	return enc.calls == 0 && enc.frameNs == 0 && enc.emaNs == 0;
+}
 
 inline uint64_t PickTotalNs(const PassNode &n, bool useEma)
 {
@@ -211,8 +224,9 @@ inline uint64_t ComputeRootTotalNs(const FlameSnapshot &snap, const PassNode *zo
 }
 
 inline void AppendUnzoomedRootAndStages(const FlameSnapshot &snap, uint64_t rootTotalNs, double pxPerNs,
-					uint64_t budgetNs, bool useEma, std::optional<double> externalGpuPercent,
-					int &nextId, int &maxRow, std::vector<LayoutBar> &outBars)
+					uint64_t budgetNs, bool useEma, bool showBudget,
+					std::optional<double> externalGpuPercent, int &nextId, int &maxRow,
+					std::vector<LayoutBar> &outBars)
 {
 	const double obsWidth = static_cast<double>(rootTotalNs) * pxPerNs;
 	LayoutBar obsRoot;
@@ -231,7 +245,7 @@ inline void AppendUnzoomedRootAndStages(const FlameSnapshot &snap, uint64_t root
 
 	double cursor = obsWidth;
 	const double budgetPx = static_cast<double>(budgetNs) * pxPerNs;
-	if (externalGpuPercent.has_value() && *externalGpuPercent > 0.5 && cursor < budgetPx) {
+	if (showBudget && externalGpuPercent.has_value() && *externalGpuPercent > 0.5 && cursor < budgetPx) {
 		const double extPct = std::clamp(*externalGpuPercent, 0.0, 100.0);
 		const double extWidth = std::min(budgetPx - cursor, (extPct / 100.0) * budgetPx);
 		if (extWidth >= 1.0) {
@@ -251,13 +265,13 @@ inline void AppendUnzoomedRootAndStages(const FlameSnapshot &snap, uint64_t root
 			cursor += extWidth;
 		}
 	}
-	if (cursor + 1.0 < budgetPx) {
+	if (showBudget && cursor + 1.0 < budgetPx) {
 		LayoutBar idleBar;
 		idleBar.id = nextId++;
 		idleBar.row = 0;
 		idleBar.x = cursor;
 		idleBar.width = budgetPx - cursor;
-		idleBar.name = "Idle Headroom";
+		idleBar.name = "Unused frame budget";
 		idleBar.kind = "idle";
 		idleBar.lane = "graphics_render";
 		idleBar.adapterId = snap.adapterId;
@@ -280,12 +294,12 @@ inline void AppendUnzoomedRootAndStages(const FlameSnapshot &snap, uint64_t root
 inline void PopulateEncodeLane(const FlameSnapshot &snap, double canvasWidthPx, double pxPerNs, uint64_t budgetNs,
 			       bool useEma, int &nextId, LayoutResult &res)
 {
-	if (snap.encodeLane.empty()) {
-		return;
-	}
-	res.hasEncodeLane = true;
 	double encX = 0.0;
 	for (const auto &enc : snap.encodeLane) {
+		if (IsIdleEncoder(enc)) {
+			continue;
+		}
+		res.hasEncodeLane = true;
 		const uint64_t ns = useEma && enc.emaNs > 0 ? enc.emaNs : enc.frameNs;
 		const double w = std::max(2.0, static_cast<double>(ns) * pxPerNs);
 		LayoutBar bar;
@@ -333,9 +347,69 @@ inline void PopulateTransferLane(const FlameSnapshot &snap, double canvasWidthPx
 	res.transferBar = std::move(bar);
 }
 
+struct TopPassRow {
+	std::string name;
+	std::string kind;
+	std::string parent;
+	uint64_t selfNs = 0;
+	uint64_t totalNs = 0;
+	double sharePercent = 0.0; // self time as a share of OBS GPU time
+};
+
+/* The passes that cost the most self time, most expensive first (#7272). */
+inline void CollectPassRows(const std::vector<PassNode> &nodes, const std::string &parent, bool useEma,
+			    std::vector<TopPassRow> &out)
+{
+	for (const auto &node : nodes) {
+		TopPassRow row;
+		row.name = node.name;
+		row.kind = node.kind;
+		row.parent = parent;
+		row.selfNs = PickSelfNs(node, useEma);
+		row.totalNs = PickTotalNs(node, useEma);
+		out.push_back(std::move(row));
+		CollectPassRows(node.children, node.name, useEma, out);
+	}
+}
+
+inline std::vector<TopPassRow> TopPasses(const FlameSnapshot &snap, bool useEma, size_t limit)
+{
+	std::vector<TopPassRow> rows;
+	CollectPassRows(snap.passes, std::string(), useEma, rows);
+	std::stable_sort(rows.begin(), rows.end(),
+			 [](const TopPassRow &a, const TopPassRow &b) { return a.selfNs > b.selfNs; });
+	if (rows.size() > limit) {
+		rows.resize(limit);
+	}
+	const uint64_t obsNs = ComputeRootTotalNs(snap, nullptr, useEma);
+	for (auto &row : rows) {
+		row.sharePercent = obsNs > 0 ? static_cast<double>(row.selfNs) * 100.0 / static_cast<double>(obsNs)
+					     : 0.0;
+	}
+	return rows;
+}
+
+/* One-line summary: OBS GPU time against the frame budget (#7272). */
+inline std::string FormatHeadline(const FlameSnapshot &snap, bool useEma)
+{
+	if (snap.passes.empty()) {
+		return "Waiting for the first GPU frame…";
+	}
+	const uint64_t budgetNs = snap.frameBudgetNs > 0 ? snap.frameBudgetNs : 16666667ULL;
+	const uint64_t obsNs = ComputeRootTotalNs(snap, nullptr, useEma);
+	const double obsMs = static_cast<double>(obsNs) / 1000000.0;
+	const double budgetMs = static_cast<double>(budgetNs) / 1000000.0;
+	const double share = static_cast<double>(obsNs) * 100.0 / static_cast<double>(budgetNs);
+	char buf[160];
+	std::snprintf(buf, sizeof(buf), "OBS GPU %.2f ms per frame · %.1f%% of the %.1f ms frame budget", obsMs, share,
+		      budgetMs);
+	return std::string(buf);
+}
+
 inline LayoutResult ComputeLayout(const FlameSnapshot &snap, double canvasWidthPx, bool useEma,
 				  const std::vector<int> &zoomPath = {},
-				  std::optional<double> externalGpuPercent = std::nullopt)
+				  std::optional<double> externalGpuPercent = std::nullopt,
+				  ScaleMode scaleMode = ScaleMode::FitWork)
 {
 	LayoutResult res;
 	if (canvasWidthPx <= 1.0) {
@@ -344,16 +418,20 @@ inline LayoutResult ComputeLayout(const FlameSnapshot &snap, double canvasWidthP
 
 	const uint64_t budgetNs = snap.frameBudgetNs > 0 ? snap.frameBudgetNs : 16666667ULL;
 	const PassNode *zoomed = ResolveZoomPath(snap.passes, zoomPath);
-	const uint64_t rootTotalNs = ComputeRootTotalNs(snap, zoomed, useEma);
-
-	double baseScaleNs = zoomed != nullptr ? static_cast<double>(std::max<uint64_t>(rootTotalNs, 1ULL))
-					       : static_cast<double>(std::max(budgetNs, rootTotalNs)) * 1.08;
-	if (baseScaleNs <= 0.0) {
-		baseScaleNs = static_cast<double>(budgetNs);
+	if (zoomed == nullptr && snap.passes.empty()) {
+		res.waiting = true;
+		res.budgetX = -1.0;
+		return res;
 	}
+	const uint64_t rootTotalNs = ComputeRootTotalNs(snap, zoomed, useEma);
+	const bool showBudget = zoomed == nullptr && scaleMode == ScaleMode::FrameBudget;
+
+	const uint64_t axisNs = showBudget ? std::max(budgetNs, rootTotalNs) : std::max<uint64_t>(rootTotalNs, 1ULL);
+	const double baseScaleNs = static_cast<double>(axisNs) * (zoomed != nullptr ? 1.0 : 1.08);
 	res.timeScaleNs = baseScaleNs;
 	const double pxPerNs = canvasWidthPx / baseScaleNs;
-	res.budgetX = zoomed != nullptr ? -1.0 : std::min(canvasWidthPx, static_cast<double>(budgetNs) * pxPerNs);
+	const double budgetPx = static_cast<double>(budgetNs) * pxPerNs;
+	res.budgetX = zoomed == nullptr && budgetPx <= canvasWidthPx ? budgetPx : -1.0;
 
 	int nextId = 1;
 	int maxRow = 0;
@@ -362,8 +440,8 @@ inline LayoutResult ComputeLayout(const FlameSnapshot &snap, double canvasWidthP
 		AppendNodeRecursive(*zoomed, 0, 0.0, pxPerNs, budgetNs, useEma, zoomPath, nextId, maxRow,
 				    res.graphicsBars);
 	} else {
-		AppendUnzoomedRootAndStages(snap, rootTotalNs, pxPerNs, budgetNs, useEma, externalGpuPercent, nextId,
-					    maxRow, res.graphicsBars);
+		AppendUnzoomedRootAndStages(snap, rootTotalNs, pxPerNs, budgetNs, useEma, showBudget,
+					    externalGpuPercent, nextId, maxRow, res.graphicsBars);
 	}
 	res.graphicsRows = maxRow + 1;
 
