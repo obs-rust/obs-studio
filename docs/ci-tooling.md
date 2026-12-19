@@ -107,6 +107,14 @@ Each Rust lane records a cache ledger (`.github/actions/job-cache-ledger`,
 `$SOLDR_CACHE_DIR/cache/zccache` (soldr ignores `ZCCACHE_CACHE_DIR`), not from
 `soldr cache report`, which holds only the last cargo command. Tier 2 Linux
 also records its standalone C/C++ zccache apart, as `native` (#7243).
+After the ledger, `Check cache floor 📉` holds the record to its lane's
+eligible hit-rate floor in `ci/cache-floors.toml`, on merge-group runs only
+(#7247). Every floor is `warn` for now: a breach, or a lane that compiled with
+no compile data, is an annotation. A lane switches to `error` in its own PR
+after 10 consecutive merge-group runs above its floor; an error-mode floor
+fails only a job that restored a warm cache, and exempts a toolchain bump or
+fewer than 20 compilations. Every setup-soldr call site also sets
+`verify-compile-cache: warn`.
 
 The hosted Tier 2 Linux C cache (`.tier2-zccache`) is restored on every run
 and saved only by master. Before the master build, `ci/tier2_zccache_bound.py`

@@ -29,6 +29,7 @@ import json
 import os
 import re
 import sys
+import tomllib
 import urllib.error
 import urllib.request
 from collections import Counter
@@ -331,6 +332,14 @@ def summary_line(record: dict) -> str:
     )
 
 
+# A change to these rebuilds everything, so the lane's floor does not apply (#7247).
+TOOLCHAIN_PATHS = frozenset({"rust-toolchain.toml"})
+
+
+def toolchain_changed(changed: set[str] | None) -> bool | None:
+    return None if changed is None else bool(changed & TOOLCHAIN_PATHS)
+
+
 def warn_if_unmeasured(record: dict) -> None:
     """A lane that compiles but left no compile data hid a cold cache before (#7243, #7250): say so."""
     display = str(record.get("eligible_hit_rate_display") or "")
@@ -372,6 +381,7 @@ def collect(args: argparse.Namespace) -> dict:
                           versions=versions, layers=layers, changed_known=changed is not None, notes=notes)
     if phase is not None:
         record["setup_phase_summary"] = phase
+    record["toolchain_changed"] = toolchain_changed(changed)
     if args.native_cache_dir:
         native_rows, native_raw, native_bad = read_journals(args.native_cache_dir, since)
         record["native"] = native_record(native_rows, changed, root)
@@ -379,7 +389,87 @@ def collect(args: argparse.Namespace) -> dict:
     return record
 
 
+def floor_counters(record: dict, counter: str) -> dict | None:
+    if counter == "native":
+        native = record.get("native")
+        return native if isinstance(native, dict) else None
+    return record
+
+
+def judge_floor(row: dict, defaults: dict, record: dict | None, event: str, warm: set[str]) -> tuple[str, bool]:
+    """(the line to print, whether it fails the job) for one floor row."""
+    counter = row.get("counter", "rust")
+    name = f"{row.get('lane')}" + (" (native)" if counter == "native" else "")
+    floor = float(row.get("floor", 0))
+    mode = row.get("mode", defaults.get("mode", "warn"))
+    events = row.get("events", defaults.get("events", ["merge_group"]))
+    minimum = int(row.get("min_compilations", defaults.get("min_compilations", 20)))
+    breach = "::error::" if mode == "error" else "::warning::"
+    if event not in events:
+        return f"cache floor {name}: checked on {', '.join(events)} only, not {event or 'this event'}", False
+    if record is None:
+        return f"{breach}cache floor {name}: no cache ledger record, so its {floor:.0%} floor cannot pass", mode == "error"
+    if record.get("toolchain_changed"):
+        return f"::notice::cache floor {name}: exempt, the toolchain changed against the base", False
+    is_warm = counter in warm
+    if mode == "error" and not is_warm:
+        return f"::notice::cache floor {name}: exempt, no warm cache was restored for it", False
+    counts = floor_counters(record, counter) or {}
+    compilations = counts.get("compilations") if type(counts.get("compilations")) is int else 0
+    warm_text = f"warm cache: {'yes' if is_warm else 'no'}"
+    if compilations == 0:
+        return (f"{breach}cache floor {name}: no compile data ({counts.get('eligible_hit_rate_display', 'no record')}) "
+                f"for a lane that compiles, so its {floor:.0%} floor cannot pass ({warm_text})"), mode == "error"
+    if compilations < minimum:
+        return f"::notice::cache floor {name}: insufficient data, {compilations} compilations < {minimum}", False
+    rate = counts.get("eligible_hit_rate")
+    if not isinstance(rate, (int, float)):
+        return f"cache floor {name}: every miss came from changed inputs; nothing eligible to judge", False
+    if rate < floor:
+        return (f"{breach}cache floor {name}: {rate * 100:.1f}% < {floor * 100:.0f}% eligible hit rate "
+                f"({counts.get('hits')} hits / {counts.get('misses')} misses, {warm_text})"), mode == "error"
+    return f"cache floor {name}: {rate * 100:.1f}% >= {floor * 100:.0f}% ({warm_text})", False
+
+
+def read_record(path: Path) -> dict | None:
+    try:
+        record = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, ValueError):
+        return None
+    return record if isinstance(record, dict) else None
+
+
+def check_floor(argv: list[str]) -> int:
+    """Hold a ledger record to ci/cache-floors.toml (#7247). Exit 1 only for an error-mode breach."""
+    parser = argparse.ArgumentParser(description="check a cache ledger record against its lane's floors")
+    parser.add_argument("--check-floor", type=Path, required=True, help="the floors file")
+    parser.add_argument("--record", type=Path, required=True, help="this job's ledger.json")
+    parser.add_argument("--lane", default="", help="the lane, when the record is missing")
+    parser.add_argument("--event", default=os.environ.get("GITHUB_EVENT_NAME", ""))
+    parser.add_argument("--warm", default="", help="counters (rust, native) a warm cache was restored for")
+    args = parser.parse_args(argv)
+    try:
+        config = tomllib.loads(args.check_floor.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, tomllib.TOMLDecodeError) as error:
+        print(f"::warning::cache floors unreadable ({type(error).__name__}): no floor was checked")
+        return 0
+    defaults = config.get("defaults") if isinstance(config.get("defaults"), dict) else {}
+    record = read_record(args.record)
+    lane = args.lane or (record or {}).get("lane")
+    warm = {item.strip() for item in args.warm.split(",") if item.strip()}
+    failed = False
+    for row in config.get("floor", []):
+        if isinstance(row, dict) and (not lane or row.get("lane") == lane):
+            line, fails = judge_floor(row, defaults, record, args.event, warm)
+            print(line)
+            failed |= fails
+    return 1 if failed else 0
+
+
 def main(argv: list[str] | None = None) -> int:
+    argv = sys.argv[1:] if argv is None else argv
+    if "--check-floor" in argv:
+        return check_floor(argv)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--summary", type=Path, help="append one Markdown line here")

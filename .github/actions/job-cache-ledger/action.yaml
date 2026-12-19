@@ -19,6 +19,12 @@ inputs:
     description: setup-soldr's setup-phase-summary output
     required: false
     default: ''
+  warm:
+    description: >-
+      Comma-separated counters (rust, native) a warm cache was restored for. An
+      error-mode floor in ci/cache-floors.toml only fails a job whose cache was warm (#7247).
+    required: false
+    default: ''
 runs:
   using: composite
   steps:
@@ -41,6 +47,17 @@ runs:
           echo "::warning::cache ledger unavailable for lane $CACHE_LEDGER_LANE: ci/cache_ledger.py failed, so this job's cache hit rate is unrecorded"
           echo "- cache ledger \`$CACHE_LEDGER_LANE\`: **unavailable** (see the job's warning)" >> "$GITHUB_STEP_SUMMARY"
         }
+    # Not fail-open (#7247): an error-mode floor breach fails the job. Every
+    # floor is warn today; a lane flips after 10 green merge-group runs.
+    - name: Check cache floor 📉
+      shell: bash
+      env:
+        CACHE_LEDGER_LANE: ${{ inputs.lane }}
+        CACHE_LEDGER_WARM: ${{ inputs.warm }}
+      run: >-
+        uv run --no-project ci/cache_ledger.py --check-floor ci/cache-floors.toml
+        --record "$RUNNER_TEMP/cache-ledger/ledger.json" --lane "$CACHE_LEDGER_LANE"
+        --event "$GITHUB_EVENT_NAME" --warm "$CACHE_LEDGER_WARM"
     - name: Upload cache ledger 📒
       continue-on-error: true
       uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1

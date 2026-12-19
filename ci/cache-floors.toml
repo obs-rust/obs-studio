@@ -1,0 +1,40 @@
+# Per-lane cache hit-rate floors, checked after each job's cache ledger (#7247).
+#
+#   uv run --no-project ci/cache_ledger.py --check-floor ci/cache-floors.toml \
+#     --record "$RUNNER_TEMP/cache-ledger/ledger.json" --event "$GITHUB_EVENT_NAME" --warm rust,native
+#
+# `floor` applies to the ledger's eligible_hit_rate, which leaves out misses on
+# paths the change touched. `counter` picks the soldr (Rust) counters or the
+# standalone C/C++ zccache ones (`native`, Tier 2 Linux only).
+#
+# Every row starts in `warn` mode: hosted Rust lanes still compile from an
+# empty store (#7241). A row switches to `error` in its own PR, with evidence of
+# 10 consecutive merge-group runs above its floor. In error mode a breach fails
+# the job only when a warm cache was restored for that counter (`--warm`); a
+# toolchain bump or fewer than `min_compilations` compilations are exempt.
+
+[defaults]
+events = ["merge_group"]
+mode = "warn"
+min_compilations = 20
+
+[[floor]]
+lane = "fast-gate"
+floor = 0.80
+
+[[floor]]
+lane = "tier2-linux-build"
+floor = 0.80
+
+[[floor]]
+lane = "tier2-linux-build"
+counter = "native"
+floor = 0.70
+
+[[floor]]
+lane = "rust-tests-windows"
+floor = 0.70
+
+[[floor]]
+lane = "rust-tests-macos-build"
+floor = 0.70
