@@ -227,6 +227,9 @@ add_library(libobs-objects OBJECT build/libobs.core+.h.c core.h)
 set_target_properties(libobs-objects PROPERTIES POSITION_INDEPENDENT_CODE TRUE)
 target_include_directories(libobs-objects PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_compile_definitions(libobs-objects PUBLIC IS_LIBOBS)
+add_library(FakeFFmpeg::avutil INTERFACE IMPORTED)
+set_target_properties(FakeFFmpeg::avutil PROPERTIES INTERFACE_INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/deps")
+target_link_libraries(libobs-objects PUBLIC FakeFFmpeg::avutil)
 add_library(libobs SHARED plain.c)
 add_library(libobs-c-reference SHARED plain.c)
 target_sources(libobs-c-reference PRIVATE build/libobs.ported-fixture+.h.c)
@@ -265,6 +268,7 @@ class CReferenceModuleTest(unittest.TestCase):
         (libobs / "CMakeLists.txt").write_text(
             CREF_CMAKELISTS.replace("@MODULES@", (ROOT / "libobs" / "cmake" / "modules.cmake").as_posix()))
         (libobs / "core.h").write_text("int core(void);\n")
+        (libobs / "deps").mkdir()
         (libobs / "ported.h").write_text("int ported(void);\n")
         (libobs / "plain.c").write_text("int plain(void) { return 0; }\n")
         (libobs / "build" / "libobs.core+.h.c").write_text('#include "core.h"\nint core(void) { return 1; }\n')
@@ -292,6 +296,14 @@ class CReferenceModuleTest(unittest.TestCase):
         self.assertEqual(len(ported), 1)
         self.assertIn("libobs-mod-ported", ported[0]["output"])
         self.assertIn("-DCREF_ONLY=1", ported[0]["command"], "the module lost the C reference's compile options")
+        # An imported dependency's headers stay system headers, as they are in
+        # libobs-c-reference: MSVC builds with /WX, and FFmpeg's libavutil
+        # headers warn (C4244) when included with /I instead of /external:I
+        # (#7279).
+        deps = (self.source / "libobs" / "deps").as_posix()
+        self.assertIn(f"-isystem {deps}", ported[0]["command"],
+                      "the module includes an imported target's headers as non-system")
+        self.assertNotIn(f"-I{deps}", ported[0]["command"])
         self.build(first)
         self.assertEqual(sorted(mods.store(first, self.cache)), ["core", "ported"])
 
