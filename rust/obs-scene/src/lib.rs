@@ -55,6 +55,7 @@ pub mod duplicate_item_data;
 pub mod extent;
 pub mod from_source;
 pub mod group_enum;
+pub mod group_item_transform;
 pub mod group_queries;
 pub mod group_resize_defer;
 pub mod group_transform;

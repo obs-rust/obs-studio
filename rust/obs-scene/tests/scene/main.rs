@@ -120,6 +120,8 @@ mod bounds_place;
 mod bounds_place_parity;
 mod duplicate_item_data;
 mod duplicate_item_data_parity;
+mod group_item_transform;
+mod group_item_transform_parity;
 mod group_queries;
 mod group_queries_parity;
 mod group_resize_defer;
