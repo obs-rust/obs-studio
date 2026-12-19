@@ -210,8 +210,9 @@ uint32_t scene_getheight(void *data);
 static uint32_t canvas_getwidth(obs_weak_canvas_t *weak);
 static uint32_t canvas_getheight(obs_weak_canvas_t *weak);
 
-/* The canvas size an item's relative coordinates are measured against, in
- * obs-scenes-scene-dimensions.c.h, later in this unity group (#7264). */
+/* The canvas size an item's relative coordinates are measured against: the
+ * static wrapper of obs-scenes-scene-dimensions-fields.c.h, later in this
+ * unity group, over obs_scene_dimensions_run() (#7264). */
 static inline void get_scene_dimensions(const obs_sceneitem_t *item, float *x, float *y);
 
 /* The conversion itself is obs-scene-coords.c.h. The scene still reads the

@@ -53,6 +53,26 @@ pub trait Dimensions {
 }
 
 /// `get_scene_dimensions(item, &x, &y)`: `(x, y)`.
-pub fn scene_dimensions<T: Dimensions>(_t: &mut T, _item: T::Item) -> (f32, f32) {
-    todo!("#7264")
+pub fn scene_dimensions<T: Dimensions>(t: &mut T, item: T::Item) -> (f32, f32) {
+    let Some(parent) = t.parent(item) else {
+        return main_dimensions(t);
+    };
+    if !t.is_group(parent) {
+        return (t.scene_width(parent) as f32, t.scene_height(parent) as f32);
+    }
+    if t.canvas(parent).is_none() {
+        return main_dimensions(t);
+    }
+    let canvas = t.canvas(parent);
+    let x = t.canvas_width(canvas) as f32;
+    let canvas = t.canvas(parent);
+    (x, t.canvas_height(canvas) as f32)
+}
+
+/// The main canvas mix's base size, 0x0 with no main canvas or no mix.
+fn main_dimensions<T: Dimensions>(t: &mut T) -> (f32, f32) {
+    match t.main_mix() {
+        Some(mix) => (t.mix_width(mix) as f32, t.mix_height(mix) as f32),
+        None => (0.0, 0.0),
+    }
 }
