@@ -1528,11 +1528,14 @@ in the hosted queue (#5376). forge-quick runs one job per ephemeral container
 with a 120-second wall clock, 256 MiB (its tmpfs workspace included), half a CPU,
 no Docker and no LAN; the job therefore checks out `ci/` blobless and pins
 `setup-uv` to the image's cached uv 0.13.7. Jobs on forge-quick, each with the
-hosted `ubuntu-latest` fallback:
+hosted `ubuntu-latest` fallback. While `FORGE_POOL_LABELS` is unset the
+selector job is skipped outright, so it takes no runner at all: its empty
+`heavy-labels` output is the hosted fallback, and every job that needs it
+overrides the implicit `success()` (#7257).
 
 | Job | Events on forge-quick | Fork PRs |
 | --- | --- | --- |
-| Select Merge Queue Runner (`ci.yml`) | `merge_group`, same-repo `pull_request` | job skipped |
+| Select Merge Queue Runner (`ci.yml`) | `merge_group`, same-repo `pull_request`, only while `FORGE_POOL_LABELS` is set | job skipped |
 | Cancel Superseded Queue Runs (`ci.yml`) | `merge_group` | not run |
 | CI Gate ✅ (`ci.yml`, required check) | `merge_group`, same-repo `pull_request` | `ubuntu-latest` |
 | CI Mode (`build-project.yaml`) | `merge_group` | `ubuntu-latest` |

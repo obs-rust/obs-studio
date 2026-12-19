@@ -94,12 +94,17 @@ jobs:
   # 120 s, 256 MiB, 0.5 CPU, no Docker or LAN) so the decision never waits in
   # the hosted queue (#5376). Kill switches: unset FORGE_POOL_LABELS (heavy
   # jobs hosted), unset FORGE_QUICK_LABELS (this job on ubuntu-latest).
+  # With FORGE_POOL_LABELS unset the job skips outright and takes no runner:
+  # its only step would skip anyway, and the empty runner hop sat in series
+  # in front of every queue run (#7257). A skipped job's heavy-labels is
+  # empty, the hosted fallback; every dependent overrides the implicit
+  # success() (!cancelled()/always()) or needs pool labels itself.
   select-mq-runner:
     name: Select Merge Queue Runner
     permissions: {}
     # Same-repo PRs use the pool too (operator, 2026-11-28); fork PRs never
-    # reach self-hosted runners.
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    # reach self-hosted runners. Push, schedule and manual runs stay hosted.
+    if: vars.FORGE_POOL_LABELS != '' && (github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))
     runs-on: ${{ (github.event_name == 'merge_group' || github.event_name == 'pull_request') && vars.FORGE_QUICK_LABELS != '' && fromJSON(vars.FORGE_QUICK_LABELS) || 'ubuntu-latest' }}
     timeout-minutes: 2
     outputs:
