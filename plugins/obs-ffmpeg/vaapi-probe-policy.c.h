@@ -31,6 +31,12 @@ bool vaapi_caps_cache_has(const struct vaapi_caps_cache *cache, const char *devi
 	return find_entry(cache, device_path) != NULL;
 }
 
+uint32_t vaapi_caps_cache_peek(const struct vaapi_caps_cache *cache, const char *device_path)
+{
+	const struct vaapi_caps_entry *entry = find_entry(cache, device_path);
+	return entry ? entry->flags : 0;
+}
+
 void vaapi_caps_cache_add(struct vaapi_caps_cache *cache, const char *device_path, uint32_t flags)
 {
 	if (find_entry(cache, device_path))

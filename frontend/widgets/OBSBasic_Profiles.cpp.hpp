@@ -1128,10 +1128,17 @@ bool MissingEncoderModuleLoaded(const char *name)
 ErrorDetails VaapiMissingDetails(const char *encoder)
 {
 	struct profile_vaapi_diagnosis d;
-	profile_vaapi_diagnose(&profile_vaapi_system_host, &d, nullptr);
+	const auto library = obs_get_module_lib(obs_get_module("obs-ffmpeg"));
+	const auto initFailed =
+		library ? reinterpret_cast<bool (*)(const char *)>(os_dlsym(library, "obs_ffmpeg_vaapi_init_failed"))
+			: nullptr;
+	profile_vaapi_diagnose(&profile_vaapi_system_host, &d, initFailed);
 
-	static const char *const causes[] = {"no render device", "NVIDIA GPU only", "no access to the render device",
-					     "no VA-API driver installed", "driver cannot encode this format",
+	static const char *const causes[] = {"no render device",
+					     "NVIDIA GPU only",
+					     "no access to the render device",
+					     "no VA-API driver installed",
+					     "driver cannot encode this format",
 					     "VA-API driver failed to initialize"};
 	blog(LOG_WARNING, "VAAPI: encoder '%s' missing: %s (device '%s', vendor 0x%04x%s%s)", encoder, causes[d.cause],
 	     d.device, d.vendor, d.package ? ", package " : "", d.package ? d.package : "");
@@ -1154,6 +1161,7 @@ ErrorDetails VaapiMissingDetails(const char *encoder)
 		}
 		break;
 	case PROFILE_VAAPI_INIT_FAILED:
+		return ErrorDetails{"vaapi_driver_init_failed", QTStr("EncoderMissing.VAAPI.InitFailed").arg(d.device)};
 	case PROFILE_VAAPI_NO_ENCODE:
 		break;
 	}

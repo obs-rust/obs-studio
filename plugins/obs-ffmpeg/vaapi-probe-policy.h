@@ -16,6 +16,9 @@ enum vaapi_codec_flags {
 	VAAPI_CODEC_HEVC = 1 << 2,
 };
 
+/* Kept in the same cache word as the codec flags, but not a codec. */
+#define VAAPI_PROBE_INIT_FAILED (1u << 3)
+
 /* Whether the VA driver libva picks for a DRM device can only decode.
  * driver_link is the device's /sys/class/drm/<node>/device/driver link target
  * (its last component names the kernel driver); libva_driver_name is
@@ -39,6 +42,8 @@ uint32_t vaapi_caps_cache_get(struct vaapi_caps_cache *cache, const char *device
 			      void *param);
 /* Whether device_path has been probed. */
 bool vaapi_caps_cache_has(const struct vaapi_caps_cache *cache, const char *device_path);
+/* Read a cached answer without starting a probe. Zero if not cached. */
+uint32_t vaapi_caps_cache_peek(const struct vaapi_caps_cache *cache, const char *device_path);
 /* Keep flags for device_path, unless it already has an answer. */
 void vaapi_caps_cache_add(struct vaapi_caps_cache *cache, const char *device_path, uint32_t flags);
 void vaapi_caps_cache_free(struct vaapi_caps_cache *cache);

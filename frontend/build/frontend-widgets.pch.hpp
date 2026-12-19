@@ -192,6 +192,7 @@
 #include <utility/profile-import.hpp>
 #include <utility/profile-remove.h>
 
+#include <util/platform.h>
 #include <util/pipe.h>
 
 #include <QFile>

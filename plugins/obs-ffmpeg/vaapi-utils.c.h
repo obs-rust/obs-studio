@@ -76,7 +76,8 @@ static void vaapi_log_error_cb(void *user_context, const char *message)
 	dstr_free(&m);
 }
 
-VADisplay vaapi_open_device(int *fd, const char *device_path, const char *func_name)
+static VADisplay vaapi_open_device_with_status(int *fd, const char *device_path, const char *func_name,
+					       bool *init_failed)
 {
 	VADisplay va_dpy;
 	VAStatus va_status;
@@ -95,6 +96,8 @@ VADisplay vaapi_open_device(int *fd, const char *device_path, const char *func_n
 	va_status = vaInitialize(va_dpy, &major, &minor);
 
 	if (va_status != VA_STATUS_SUCCESS) {
+		if (init_failed)
+			*init_failed = true;
 		blog(LOG_ERROR, "VAAPI: Failed to initialize display in %s", func_name);
 		vaapi_close_device(fd, va_dpy);
 		return NULL;
@@ -112,6 +115,11 @@ VADisplay vaapi_open_device(int *fd, const char *device_path, const char *func_n
 	blog(LOG_DEBUG, "VAAPI: '%s' in use for device '%s'", driver, device_path);
 
 	return va_dpy;
+}
+
+VADisplay vaapi_open_device(int *fd, const char *device_path, const char *func_name)
+{
+	return vaapi_open_device_with_status(fd, device_path, func_name, NULL);
 }
 
 void vaapi_close_device(int *fd, VADisplay dpy)
@@ -371,9 +379,10 @@ static uint32_t vaapi_probe_device_uncached(const char *device_path)
 		return flags;
 	}
 
-	VADisplay va_dpy = vaapi_open_device(&drm_fd, device_path, "vaapi_probe_device");
+	bool init_failed = false;
+	VADisplay va_dpy = vaapi_open_device_with_status(&drm_fd, device_path, "vaapi_probe_device", &init_failed);
 	if (!va_dpy)
-		return flags;
+		return init_failed ? VAAPI_PROBE_INIT_FAILED : 0;
 
 	if (vaapi_display_h264_supported(va_dpy, device_path))
 		flags |= VAAPI_CODEC_H264;
@@ -455,6 +464,16 @@ static uint32_t vaapi_probe_device(const char *device_path)
 	uint32_t flags = vaapi_caps_cache_get(&device_caps, device_path, vaapi_probe_device_cb, NULL);
 	pthread_mutex_unlock(&device_caps_mutex);
 	return flags;
+}
+
+/* Read-only diagnostic for the frontend; never open a device here. */
+MODULE_EXPORT bool obs_ffmpeg_vaapi_init_failed(const char *device_path);
+MODULE_EXPORT bool obs_ffmpeg_vaapi_init_failed(const char *device_path)
+{
+	pthread_mutex_lock(&device_caps_mutex);
+	const bool failed = (vaapi_caps_cache_peek(&device_caps, device_path) & VAAPI_PROBE_INIT_FAILED) != 0;
+	pthread_mutex_unlock(&device_caps_mutex);
+	return failed;
 }
 
 void vaapi_free_device_caps(void)

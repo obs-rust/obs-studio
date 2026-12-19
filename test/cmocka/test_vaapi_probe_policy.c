@@ -90,6 +90,19 @@ static void added_answers_are_used_and_kept(void **state)
 	vaapi_caps_cache_free(&cache);
 }
 
+static void cached_probe_failures_can_be_read_without_probing(void **state)
+{
+	(void)state;
+	struct vaapi_caps_cache cache = {0};
+	vaapi_caps_cache_add(&cache, "/dev/dri/renderD128", VAAPI_PROBE_INIT_FAILED);
+	vaapi_caps_cache_add(&cache, "/dev/dri/renderD129", VAAPI_CODEC_H264);
+	assert_int_equal(vaapi_caps_cache_peek(&cache, "/dev/dri/renderD128"), VAAPI_PROBE_INIT_FAILED);
+	assert_int_equal(vaapi_caps_cache_peek(&cache, "/dev/dri/renderD129"), VAAPI_CODEC_H264);
+	assert_int_equal(vaapi_caps_cache_peek(&cache, "/dev/dri/renderD130"), 0);
+	assert_false(vaapi_caps_cache_has(&cache, "/dev/dri/renderD130"));
+	vaapi_caps_cache_free(&cache);
+}
+
 int main(void)
 {
 	const struct CMUnitTest tests[] = {
@@ -98,6 +111,7 @@ int main(void)
 		cmocka_unit_test(libva_driver_override_is_probed),
 		cmocka_unit_test(each_device_is_probed_once),
 		cmocka_unit_test(added_answers_are_used_and_kept),
+		cmocka_unit_test(cached_probe_failures_can_be_read_without_probing),
 	};
 
 	int failed = cmocka_run_group_tests(tests, NULL, NULL);

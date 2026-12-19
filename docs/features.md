@@ -450,6 +450,10 @@ not get a line.
   [#1862](https://github.com/obs-rust/obs-studio/issues/1862), PRs
   [#1841](https://github.com/obs-rust/obs-studio/pull/1841),
   [#1872](https://github.com/obs-rust/obs-studio/pull/1872).
+- **VA-API initialization diagnosis.** The Missing Encoders dialog distinguishes
+  a driver that failed to initialize from an unsupported encode format when
+  the startup probe recorded an initialization failure. *Linux*. Issue
+  [#7237](https://github.com/obs-rust/obs-studio/issues/7237).
 - **QSV probe log.** On Linux, the OBS log has one `QSV probe:` line per GPU
   render device, with whether VA-API opened it, its driver and whether it
   encodes HEVC and AV1. That is what decides which Quick Sync encoders
