@@ -22,7 +22,6 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / "ci"))
 spec = importlib.util.spec_from_file_location("scheduled_steps", ROOT / "ci" / "scheduled_steps.py")
 scheduled_steps = importlib.util.module_from_spec(spec)
 sys.modules["scheduled_steps"] = scheduled_steps

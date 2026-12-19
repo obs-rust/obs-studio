@@ -151,6 +151,10 @@ class RunnerWaitTest(unittest.TestCase):
         jobs.append(job("Skipped", "10:00:00", "10:00:00", "10:00:00", conclusion="skipped"))
         jobs.append(job("Never started", "10:00:00", None, None, conclusion=None))
         self.assertEqual(self.warnings(jobs), [])
+        # A skipped job never queues for a runner: it counts as 0 s, the
+        # population #7249's thresholds were measured on.
+        self.assertEqual(queue_report.runner_wait_seconds(jobs[-2], jobs), 0.0)
+        self.assertIsNone(queue_report.runner_wait_seconds(jobs[-1], jobs))
 
     def test_the_pool_names_the_dell_pool_for_self_hosted_labels(self):
         dell = job("Build / Fast Gate", "10:00:00", "10:30:00", "10:40:00",

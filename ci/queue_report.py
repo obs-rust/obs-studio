@@ -9,26 +9,179 @@ that has actions: read). Writes the run's wall time (from its creation),
 the runner time its finished jobs took, the slowest jobs, and which queue
 attempt this is for the PR: attempt 2 or later means master moved under the
 PR (a merge ahead of it failed, or a bypass merged outside the queue) and
-it was rebuilt. Informational only: the step never fails CI Gate, and it no
-longer needs a workflow `continue-on-error` (WF-003) -- a failing `gh` call is
-reported in the summary and exits 0. Standard library only.
+it was rebuilt.
+
+Two guardrails ride on it (#7245):
+
+- Runner wait (#7249). A job's wait for a runner is `started_at` minus the
+  moment it could run: its `created_at`, or the last `needs:` dependency's
+  `completed_at` when the job lists `needs`. (GitHub creates a dependent job
+  when its `needs:` finish -- in run 49197256561 CI Gate was created at
+  03:47:28, one second after its last dependency completed -- so `created_at`
+  already excludes dependency waiting.) When the run's p90 wait is over 60 s
+  or any job waited over 5 min, a `::warning title=Runner wait::` names the
+  worst job and its pool (hosted, forge-quick or the forge/Dell pool).
+- Lane budgets (#7248). `ci/lane-budgets.toml` maps job-name patterns to
+  duration budgets from the pre-regression baseline. A finished job over its
+  budget (`completed_at - started_at`, so runner wait is not counted) and a
+  run whose wall time is over the run budget each get an `::error` annotation.
+
+Informational only: the step never fails CI Gate (a slow lane must not eject
+a PR), and it no longer needs a workflow `continue-on-error` (WF-003) -- a
+failing `gh` call is reported in the summary and exits 0. Standard library
+only.
 """
 
 from __future__ import annotations
 
 import json
+import math
 import os
 import subprocess
 import sys
+import tomllib
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from fnmatch import fnmatchcase
 from pathlib import Path
 
 from cancel_superseded import queue_pr
 from cache_metrics import creation_to_start_seconds
 
+BUDGETS = Path(__file__).resolve().parent / "lane-budgets.toml"
+WAIT_P90_MAX_S = 60.0
+WAIT_MAX_S = 5 * 60.0
+
 
 def _t(stamp: str) -> datetime:
     return datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+
+
+@dataclass(frozen=True)
+class Budget:
+    """A duration budget for the jobs whose names match `pattern` (fnmatch)."""
+
+    pattern: str
+    minutes: float
+    baseline_median: float
+    baseline_p90: float | None = None
+
+
+@dataclass
+class Budgets:
+    run: Budget | None = None
+    lanes: list[Budget] = field(default_factory=list)
+
+    def lane(self, name: str) -> Budget | None:
+        """The first lane budget whose pattern matches the job name."""
+        return next((lane for lane in self.lanes if fnmatchcase(name, lane.pattern)), None)
+
+
+def _budget(entry: dict, pattern: str | None = None) -> Budget:
+    return Budget(pattern or entry["pattern"], float(entry["budget_minutes"]),
+                  float(entry["baseline_median"]), entry.get("baseline_p90"))
+
+
+def load_budgets(path: Path = BUDGETS) -> Budgets:
+    data = tomllib.loads(path.read_text(encoding="utf-8"))
+    run = data.get("run")
+    return Budgets(run=_budget(run, "whole run") if run else None,
+                   lanes=[_budget(entry) for entry in data.get("lane", [])])
+
+
+def runner_wait_seconds(job: dict, jobs: list[dict]) -> float | None:
+    """Seconds the job waited for a runner once it could run, or None.
+
+    Ready is the later of `created_at` and the last listed `needs:`
+    dependency's completion. A never-started job has no wait yet; a skipped
+    job never queues for a runner, so it counts as 0 s. The population is
+    every job of the run, as #7249 measured its thresholds: over all jobs the
+    Dec 9-10 p90 was 3 s and Dec 14 had 17-19 % over 60 s. Over only the
+    jobs that ran, the healthy Dec 8-12 baseline already had a p90 of
+    1.5-2.5 min (the hosted cap, when ten lanes fan out at once), so the 60 s
+    thresholds would alarm every day.
+    """
+    if not job.get("created_at") or not job.get("started_at"):
+        return None
+    if job.get("conclusion") == "skipped":
+        return 0.0
+    ready = _t(job["created_at"])
+    needs = set(job.get("needs") or ())
+    for dep in jobs:
+        if dep["name"] in needs and dep.get("completed_at"):
+            ready = max(ready, _t(dep["completed_at"]))
+    return max(0.0, (_t(job["started_at"]) - ready).total_seconds())
+
+
+def pool(job: dict) -> str:
+    """Which runner pool the job asked for: hosted, forge-quick or forge (Dell)."""
+    labels = set(job.get("labels") or ())
+    if "self-hosted" not in labels:
+        return "hosted"
+    return "forge-quick" if "forge-quick" in labels else "forge"
+
+
+def percentile(values: list[float], q: float) -> float:
+    """Nearest-rank percentile of a non-empty sample."""
+    ordered = sorted(values)
+    return ordered[max(0, math.ceil(len(ordered) * q) - 1)]
+
+
+def runner_waits(jobs: list[dict]) -> list[tuple[float, dict]]:
+    return [(wait, job) for job in jobs if (wait := runner_wait_seconds(job, jobs)) is not None]
+
+
+def pool_rows(waits: list[tuple[float, dict]], over: float) -> list[str]:
+    """`| pool | jobs | p90 s | max s | over |` rows for the jobs that ran."""
+    ran = [(wait, job) for wait, job in waits if job.get("conclusion") != "skipped"]
+    rows = []
+    for name in sorted({pool(job) for _, job in ran}):
+        mine = [wait for wait, job in ran if pool(job) == name]
+        rows.append(f"| {name} | {len(mine)} | {percentile(mine, 0.9):.0f} | {max(mine):.0f} | "
+                    f"{sum(wait > over for wait in mine)} |")
+    return rows
+
+
+def _escape(message: str) -> str:
+    return message.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+
+
+def _fmt(minutes: float) -> str:
+    return f"{minutes:g}"
+
+
+def over_budget(jobs: list[dict], budgets: Budgets) -> list[tuple[dict, float, Budget]]:
+    """(job, minutes, budget) for every finished, budgeted job."""
+    rows = []
+    for job in jobs:
+        if job.get("conclusion") in (None, "skipped") or (minutes := _minutes(job)) is None:
+            continue
+        if (lane := budgets.lane(job["name"])) is not None:
+            rows.append((job, minutes, lane))
+    return rows
+
+
+def annotations(current: dict, jobs: list[dict], budgets: Budgets, now: str) -> list[str]:
+    """Workflow commands for runner wait (warning) and budgets (error)."""
+    lines = []
+    waits = runner_waits(jobs)
+    if waits:
+        p90 = percentile([w for w, _ in waits], 0.9)
+        worst, job = max(waits, key=lambda row: row[0])
+        if p90 > WAIT_P90_MAX_S or worst > WAIT_MAX_S:
+            lines.append("::warning title=Runner wait::" + _escape(
+                f"p90 {p90 / 60:.1f} min, max {worst / 60:.1f} min ({job['name']}); pool={pool(job)}"))
+    for job, minutes, lane in over_budget(jobs, budgets):
+        if minutes > lane.minutes:
+            lines.append("::error title=Lane over budget::" + _escape(
+                f"{job['name']} took {minutes:.1f} min, budget {_fmt(lane.minutes)} min "
+                f"(baseline median {lane.baseline_median:g})"))
+    wall = (_t(now) - _t(current["created_at"])).total_seconds() / 60
+    if budgets.run is not None and wall > budgets.run.minutes:
+        lines.append("::error title=Run over budget::" + _escape(
+            f"{budgets.run.pattern} took {wall:.1f} min, budget {_fmt(budgets.run.minutes)} min "
+            f"(baseline median {budgets.run.baseline_median:g})"))
+    return lines
 
 
 def attempt(runs: list[dict], current: dict) -> tuple[int, list[int]]:
@@ -50,7 +203,36 @@ def _minutes(job: dict) -> float | None:
     return (_t(job["completed_at"]) - _t(job["started_at"])).total_seconds() / 60
 
 
-def summary(current: dict, jobs: list[dict], att: tuple[int, list[int]], now: str) -> str:
+def _wait_section(jobs: list[dict]) -> list[str]:
+    waits = runner_waits(jobs)
+    if not waits:
+        return []
+    seconds = [w for w, _ in waits]
+    worst, worst_job = max(waits, key=lambda row: row[0])
+    return ["", "### Runner wait", "",
+            f"- p90 {percentile(seconds, 0.9) / 60:.1f} min, max {worst / 60:.1f} min "
+            f"({worst_job['name']}); {sum(w > WAIT_P90_MAX_S for w in seconds)} of "
+            f"{len(seconds)} jobs waited over {WAIT_P90_MAX_S:.0f} s (skipped jobs count as 0 s)",
+            "- Wait runs from when the job could run (created, or its last `needs:` "
+            "finished) to runner start. Pools of the jobs that ran:", "",
+            "| Pool | jobs | p90 s | max s | over 60 s |", "|---|---:|---:|---:|---:|",
+            *pool_rows(waits, WAIT_P90_MAX_S)]
+
+
+def _budget_section(jobs: list[dict], budgets: Budgets | None) -> list[str]:
+    budgeted = over_budget(jobs, budgets) if budgets else []
+    if not budgeted:
+        return []
+    return ["", "### Lane budgets", "",
+            "Budgets from `ci/lane-budgets.toml`; over budget is an error annotation, never a failure.", "",
+            "| Job | min | budget | baseline median | |", "|---|---:|---:|---:|---|",
+            *(f"| {job['name']} | {minutes:.1f} | {_fmt(lane.minutes)} | {lane.baseline_median:g} | "
+              f"{'over' if minutes > lane.minutes else 'ok'} |"
+              for job, minutes, lane in sorted(budgeted, key=lambda row: row[1], reverse=True))]
+
+
+def summary(current: dict, jobs: list[dict], att: tuple[int, list[int]], now: str,
+            budgets: Budgets | None = None) -> str:
     wall = (_t(now) - _t(current["created_at"])).total_seconds() / 60
     timed = [(m, j["name"]) for j in jobs
              if j.get("conclusion") != "skipped" and (m := _minutes(j)) is not None]
@@ -65,7 +247,8 @@ def summary(current: dict, jobs: list[dict], att: tuple[int, list[int]], now: st
         lines.append(f"- rebuilt: master moved under this PR; earlier queue runs: {', '.join(map(str, earlier))}")
     lines += ["", "| Job | min |", "|---|---|"]
     lines += [f"| {name} | {m:.1f} |" for m, name in sorted(timed, reverse=True)[:8]]
-    dispatch = [(duration, job) for job in jobs
+    lines += _wait_section(jobs) + _budget_section(jobs, budgets)
+    dispatch =[(duration, job) for job in jobs
                 if (duration := creation_to_start_seconds(job)) is not None]
     if dispatch:
         lines += ["", "### Job creation-to-start elapsed time", "",
@@ -126,7 +309,9 @@ def main() -> int:
         runs = json.loads(gh("api", f"repos/{repo}/actions/workflows/{current['workflow_id']}/runs?event=merge_group&per_page=100"))["workflow_runs"]
         jobs = json.loads(gh("api", f"repos/{repo}/actions/runs/{run_id}/jobs?per_page=100"))["jobs"]
         now = datetime.now(timezone.utc).isoformat()
-        md = summary(current, jobs, attempt(runs, current), now)
+        budgets = load_budgets()
+        md = summary(current, jobs, attempt(runs, current), now, budgets)
+        notes = annotations(current, jobs, budgets, now)
     except Exception as exc:  # any failure here is informational only
         reason = str(exc).strip().splitlines()[0] if str(exc).strip() else type(exc).__name__
         detail = getattr(exc, "stderr", "") or ""
@@ -135,6 +320,8 @@ def main() -> int:
         print(md, file=sys.stderr)
         _write_summary(md)
         return 0
+    for line in notes:
+        print(line)
     print(md)
     _write_summary(md)
     return 0
