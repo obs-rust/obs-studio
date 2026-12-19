@@ -165,11 +165,11 @@ static void scene_destroy(void *data)
 	bfree(scene);
 }
 
-static inline bool scene_transition_active(obs_source_t *transition)
-{
-	return transition && (os_atomic_load_bool(&transition->transitioning_audio) ||
-			      os_atomic_load_bool(&transition->transitioning_video));
-}
+/* The pure source predicates scene_transition_active() and
+ * source_has_audio(), in obs-scenes-source-predicates.c.h later in this
+ * unity group (#7326). */
+static inline bool scene_transition_active(obs_source_t *transition);
+static inline bool source_has_audio(obs_source_t *source);
 
 /* The static wrappers of obs-scenes-item-link-fields.c.h, later in this unity
  * group, over obs_scene_item_detach_run() and obs_scene_item_attach_run()
@@ -339,11 +339,6 @@ static inline void obs_scene_addref(obs_scene_t *scene)
 {
 	if (scene)
 		obs_source_addref(scene->source);
-}
-
-static inline bool source_has_audio(obs_source_t *source)
-{
-	return (source->info.output_flags & (OBS_SOURCE_AUDIO | OBS_SOURCE_COMPOSITE)) != 0;
 }
 
 static void signal_parent(obs_scene_t *parent, const char *command, calldata_t *params)

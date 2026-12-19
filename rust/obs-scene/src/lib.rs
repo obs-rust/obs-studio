@@ -112,6 +112,7 @@ pub mod scene_video_tick;
 pub mod scene_would_recurse;
 pub mod sceneitem_save_add;
 pub mod source_getters;
+pub mod source_predicates;
 pub mod source_type_queries;
 pub mod transform_update;
 pub mod update_transforms;

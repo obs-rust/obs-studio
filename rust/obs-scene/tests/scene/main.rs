@@ -125,6 +125,7 @@ mod sceneitem_save_add;
 mod sceneitem_save_add_parity;
 mod source_getters;
 mod source_getters_parity;
+mod source_predicates;
 mod source_type_queries;
 mod source_type_queries_parity;
 mod transform_update;
