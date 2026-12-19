@@ -87,23 +87,161 @@ pub trait AudioRender {
     fn set_ts_out(&mut self, timestamp: u64);
 }
 
+/// The reads of `audio_window_pick_collect()`: the visibility, the show
+/// transition only for a visible item, and, when the show transition is not
+/// running, the visibility again and the hide transition only for a hidden
+/// item (the old `visible && active(show) ? show : !visible &&
+/// active(hide) ? hide : source`).
+fn pick_collect<T: AudioRender>(t: &mut T, item: T::Item) -> PickInput {
+    let mut input = PickInput {
+        visible: t.visible(item),
+        ..PickInput::default()
+    };
+    if input.visible {
+        input.show_active = t.show_active(item);
+    }
+    if !input.show_active {
+        input.visible = t.visible(item);
+        if !input.visible {
+            input.hide_active = t.hide_active(item);
+        }
+    }
+    input
+}
+
+/// The reads of `audio_window_heard()`: the visibility, and the hide
+/// transition only for a hidden item (the old `item->visible ||
+/// active(hide)`).
+fn heard<T: AudioRender>(t: &mut T, item: T::Item) -> (bool, bool) {
+    let visible = t.visible(item);
+    let hide_active = !visible && t.hide_active(item);
+    (visible, hide_active)
+}
+
+/// One batch of up to [`BATCH`] items from `item` on, with each one's pick
+/// read: the items, their picked children, and the item after the batch.
+fn collect_batch<T: AudioRender>(
+    t: &mut T,
+    mut item: Option<T::Item>,
+    items: &mut Vec<T::Item>,
+    children: &mut [Child; BATCH],
+) -> Option<T::Item> {
+    let mut picks = [PickInput::default(); BATCH];
+    items.clear();
+    while let Some(it) = item {
+        if items.len() == BATCH {
+            break;
+        }
+        picks[items.len()] = pick_collect(t, it);
+        items.push(it);
+        item = t.next(it);
+    }
+    audio_window::pick_batch(&picks[..items.len()], &mut children[..items.len()]);
+    item
+}
+
 /// `scene_audio_render(scene, ts_out, audio_output, mixers, channels,
 /// sample_rate)`: the mixers, channels and output are the adapter's.
 pub fn audio_render<T: AudioRender>(t: &mut T, scene: T::Scene, sample_rate: usize) -> bool {
-    let _ = (t, scene, sample_rate, BATCH);
-    let _: (Child, CountInput, PickInput) = (
-        Child::Source,
-        CountInput {
-            pending: false,
-            visible: false,
-            hide_active: false,
-        },
-        PickInput {
-            visible: false,
-            show_active: false,
-            hide_active: false,
-        },
-    );
-    let _ = audio_window::pick;
-    todo!("scene_audio_render (#7333)")
+    let mut timestamp: u64 = 0;
+    let mut silent = true;
+    let mut items: Vec<T::Item> = Vec::with_capacity(BATCH);
+    let mut children = [Child::Source; BATCH];
+
+    t.audio_lock(scene);
+
+    let mut item = t.first_item(scene);
+    while item.is_some() {
+        item = collect_batch(t, item, &mut items, &mut children);
+        let n = items.len();
+
+        let mut sources: Vec<T::Source> = Vec::with_capacity(n);
+        let mut counts = [CountInput::default(); BATCH];
+        for (i, &it) in items.iter().enumerate() {
+            let source = t.child_source(it, children[i]);
+            let pending = t.audio_pending(source);
+            let (visible, hide_active) = if pending {
+                (false, false)
+            } else {
+                heard(t, it)
+            };
+            sources.push(source);
+            counts[i] = CountInput {
+                pending,
+                visible,
+                hide_active,
+            };
+        }
+
+        let mut counted = [false; BATCH];
+        audio_window::counts_batch(&counts[..n], &mut counted[..n]);
+
+        let mut ts_batch = [0u64; BATCH];
+        let mut ts_count = 0;
+        for (i, &source) in sources.iter().enumerate() {
+            if counted[i] {
+                ts_batch[ts_count] = t.audio_timestamp(source);
+                ts_count += 1;
+            }
+        }
+        if ts_count > 0 {
+            (timestamp, silent) = audio_window::earliest_batch(timestamp, &ts_batch[..ts_count]);
+        }
+    }
+
+    if silent {
+        // just process all pending audio actions if no audio playing,
+        // otherwise audio actions will just never be processed
+        let mut item = t.first_item(scene);
+        while let Some(it) = item {
+            t.process_all_audio_actions(it, sample_rate);
+            item = t.next(it);
+        }
+
+        t.audio_unlock(scene);
+        return false;
+    }
+
+    let mut item = t.first_item(scene);
+    while item.is_some() {
+        item = collect_batch(t, item, &mut items, &mut children);
+
+        for (i, &it) in items.iter().enumerate() {
+            let source = t.child_source(it, children[i]);
+
+            let apply_buf = t.apply_volume(it, timestamp, sample_rate);
+
+            let pending = t.audio_pending(source);
+            let source_ts = if pending {
+                0
+            } else {
+                t.audio_timestamp(source)
+            };
+
+            let (visible, hide_active) = if !pending && !apply_buf {
+                heard(t, it)
+            } else {
+                (false, false)
+            };
+
+            let Some(window) = audio_window::item_mix(
+                pending,
+                source_ts,
+                timestamp,
+                sample_rate as u64,
+                apply_buf,
+                visible,
+                hide_active,
+            ) else {
+                continue;
+            };
+
+            t.mix(source, window.pos, window.count, apply_buf);
+        }
+    }
+
+    t.set_ts_out(timestamp);
+    t.audio_unlock(scene);
+
+    true
 }

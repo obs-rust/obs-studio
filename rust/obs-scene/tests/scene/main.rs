@@ -76,6 +76,7 @@ mod scene_add_group;
 mod scene_add_group_parity;
 mod scene_add_parity;
 mod scene_audio_render;
+mod scene_audio_render_parity;
 mod scene_dimensions;
 mod scene_dimensions_parity;
 mod scene_duplicate;
