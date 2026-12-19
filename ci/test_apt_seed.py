@@ -144,6 +144,25 @@ class ClosureTest(unittest.TestCase):
     def test_print_uris_output_names_every_deb_of_the_closure(self):
         self.assertEqual(self.seed.parse_closure(PRINT_URIS_OUTPUT), CLOSURE)
 
+    def test_runner_mirror_list_uris_name_the_closure(self):
+        # GitHub's ubuntu-26.04 image points apt at a mirror list, so every
+        # URI is mirror+file:, not http(s). Dispatch run 50507267545 printed
+        # these lines and still logged 0/0 (#7300). The file name is apt's
+        # archive name (~ stays ~), which is what the archive holds.
+        output = (
+            "'mirror+file:/etc/apt/apt-mirrors.txt/pool/universe/c/cmocka/libcmocka0_2.0.2-1_amd64v3.deb'"
+            " libcmocka0_2.0.2-1_amd64v3.deb 29332 MD5Sum:001cc5a1e5c33c78e300713ea69439fc\n"
+            "'mirror+file:/etc/apt/apt-mirrors.txt/pool/main/m/mesa/libgl1-mesa-dev_26.2.4-1ubuntu1%7e26.04.1_amd64v3.deb'"
+            " libgl1-mesa-dev_26.2.4-1ubuntu1~26.04.1_amd64v3.deb 16492 MD5Sum:5f362953376bc6e61a41a14d3caf5f5a\n"
+            "'mirror+file:/etc/apt/apt-mirrors.txt/pool/universe/w/websocketpp/libwebsocketpp-dev_0.8.2%2bgit20250909-2_amd64v3.deb'"
+            " libwebsocketpp-dev_0.8.2+git20250909-2_amd64v3.deb 125788 MD5Sum:b8977ea6484dd7da2e3a6e630d6d15dc\n"
+        )
+        self.assertEqual(self.seed.parse_closure(output), {
+            'libcmocka0_2.0.2-1_amd64v3.deb',
+            'libgl1-mesa-dev_26.2.4-1ubuntu1~26.04.1_amd64v3.deb',
+            'libwebsocketpp-dev_0.8.2+git20250909-2_amd64v3.deb',
+        })
+
     def test_simulation_output_has_no_closure(self):
         # Why the scheduled runs logged 404/0 and 0/0.
         self.assertEqual(self.seed.parse_closure(SIMULATE_OUTPUT), set())
