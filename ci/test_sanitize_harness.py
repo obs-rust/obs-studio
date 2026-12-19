@@ -489,7 +489,8 @@ class SanitizeHarnessTest(unittest.TestCase):
         """gdb on valgrind ran until the job was cancelled (run 50303390210,
         #7001). `timeout` runs below sudo, because a limit on sudo leaves the
         root gdb alive, and gdb keeps OBS stopped."""
-        command = self.hang('echo "$@"\n')
+        # Not `echo`: the sh of Linux takes the leading -n as an option.
+        command = self.hang("printf '%s\\n' \"$*\"\n")
         self.assertRegex(command, r"^-n timeout -k \d+ \d+ gdb -batch ")
 
     def test_a_backtrace_that_timed_out_is_kept(self):
