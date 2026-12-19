@@ -548,7 +548,7 @@ frontend/widgets/OBSBasic_Profiles.cpp.hpp: bugprone-suspicious-stringview-data-
 frontend/widgets/OBSBasic_Profiles.cpp.hpp: clazy-non-pod-global-static: non-POD static (QList (anonymous namespace)::sortedProfiles)	1
 frontend/widgets/OBSBasic_Profiles.cpp.hpp: clazy-qstring-arg: Use multi-arg instead	3
 frontend/widgets/OBSBasic_Profiles.cpp.hpp: clazy-range-loop-reference: Missing reference in range-for with non trivial type (std::pair<const std::basic_string<char>, OBSProfile>)	1
-frontend/widgets/OBSBasic_Profiles.cpp.hpp: cppcoreguidelines-pro-type-reinterpret-cast: do not use reinterpret_cast	2
+frontend/widgets/OBSBasic_Profiles.cpp.hpp: cppcoreguidelines-pro-type-reinterpret-cast: do not use reinterpret_cast	3
 frontend/widgets/OBSBasic_Profiles.cpp.hpp: modernize-use-nullptr: use nullptr	2
 frontend/widgets/OBSBasic_Profiles.cpp.hpp: performance-for-range-copy: loop variable is copied but only used as const reference; consider making it a const reference	1
 frontend/widgets/OBSBasic_Profiles.cpp.hpp: performance-unnecessary-value-param: the parameter 'b' of type 'std::string' (aka 'basic_string<char>') is copied for each invocation but only used as a const reference; consider making it a const reference	1

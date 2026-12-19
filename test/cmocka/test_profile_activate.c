@@ -320,7 +320,7 @@ static void diagnose(struct fake_host *h, struct profile_vaapi_diagnosis *out)
 {
 	const struct profile_vaapi_host host = {h, fake_read_file, fake_exists, fake_can_open_rw};
 	memset(out, 0x5a, sizeof(*out));
-	profile_vaapi_diagnose(&host, out);
+	profile_vaapi_diagnose(&host, out, NULL);
 }
 
 static const char ubuntu[] = "PRETTY_NAME=\"Ubuntu 24.04 LTS\"\nID=ubuntu\nID_LIKE=debian\n";
@@ -455,6 +455,30 @@ static void test_vaapi_driver_present(void **state)
 	}
 }
 
+static bool fake_vaapi_init_failed(const char *device)
+{
+	return strcmp(device, "/dev/dri/renderD128") == 0;
+}
+
+static void test_vaapi_driver_init_failed(void **state)
+{
+	(void)state;
+	const struct fake_file files[] = {
+		{"/dev/dri/renderD128", ""},
+		{"/sys/class/drm/renderD128/device/vendor", "0x1002"},
+		{"/usr/lib/dri/radeonsi_drv_video.so", ""},
+		{NULL, NULL},
+	};
+	struct fake_host h = {files, rw_128};
+	const struct profile_vaapi_host host = {&h, fake_read_file, fake_exists, fake_can_open_rw};
+	struct profile_vaapi_diagnosis d;
+	profile_vaapi_diagnose(&host, &d, fake_vaapi_init_failed);
+	assert_int_equal(d.cause, PROFILE_VAAPI_INIT_FAILED);
+	assert_string_equal(d.device, "/dev/dri/renderD128");
+	assert_null(d.package);
+	assert_null(d.install_command);
+}
+
 /* A vendor with no known VA-API driver, or an unreadable vendor file: no
  * package to suggest, so the diagnosis is "cannot encode". */
 static void test_vaapi_unknown_vendor(void **state)
@@ -491,6 +515,7 @@ int main(void)
 		cmocka_unit_test(test_vaapi_intel_no_driver_ubuntu),
 		cmocka_unit_test(test_vaapi_amd_no_driver_per_distro),
 		cmocka_unit_test(test_vaapi_driver_present),
+		cmocka_unit_test(test_vaapi_driver_init_failed),
 		cmocka_unit_test(test_vaapi_unknown_vendor),
 	};
 
