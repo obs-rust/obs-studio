@@ -119,11 +119,15 @@ class ConsumerTest(unittest.TestCase):
                 self.assertLess(restore_at, install_at)
 
     def test_both_jobs_hand_the_archive_to_the_script(self):
+        # An argument, not the environment: ubuntu-26.04's sudo (sudo-rs)
+        # ignores -E ("preserving the entire environment is not supported"),
+        # so an env var never reached the script and PR run 50482677584
+        # fetched all 248 MB from the mirrors with the archive in place.
         for job in JOBS:
             install = step_named(job_block(BUILD, job), 'Install Wine 🍷')
             with self.subTest(job=job):
-                self.assertIn('WINE_APT_ARCHIVES', install)
-                self.assertIn('.wine-apt-archives', install)
+                self.assertIn('ci/install_wine.py --archives "$GITHUB_WORKSPACE/.wine-apt-archives"', install)
+                self.assertNotIn('WINE_APT_ARCHIVES', install)
 
     def test_only_the_seed_saves_the_archive(self):
         # One writer on master's schedule, as for Tier 2: per-run saves from
@@ -140,16 +144,13 @@ class InstallTest(unittest.TestCase):
             calls.append(command)
             return 0
 
-        env = {} if archives is None else {'WINE_APT_ARCHIVES': archives}
-        with mock.patch.dict(os.environ, env, clear=False), \
-                mock.patch.object(install_wine.shutil, 'which', return_value=None), \
+        argv = [] if archives is None else ['--archives', archives]
+        with mock.patch.object(install_wine.shutil, 'which', return_value=None), \
                 mock.patch.object(install_wine.host_apt_mirrors, 'main', return_value=0), \
                 mock.patch.object(install_wine.apt_fast, 'prefetch_apt_uris') as prefetch, \
                 mock.patch.object(install_wine, 'MIRRORS', Path('/nonexistent/apt-mirrors')), \
                 mock.patch.object(install_wine, 'bounded', side_effect=bounded):
-            if archives is None:
-                os.environ.pop('WINE_APT_ARCHIVES', None)
-            self.assertEqual(install_wine.main(), 0)
+            self.assertEqual(install_wine.main(argv), 0)
         return calls, prefetch
 
     def test_download_and_unpack_use_the_restored_archive(self):
