@@ -12,7 +12,8 @@ C compiler) and check that the key:
 - changes for the module whose header changed, and only for it;
 - ignores the compiler launcher and a cache hit's probe target name.
 
-They also check that libobs/cmake/modules.cmake imports a hit.
+They also check that libobs/cmake/modules.cmake imports a hit, and that the
+C reference's ported groups are a cached module too (#7261).
 """
 
 from __future__ import annotations
@@ -219,6 +220,98 @@ class CmakeImportTest(unittest.TestCase):
         self.assertIn("libobs-modcache-rust.json", text)
         self.assertIn("add_library(libobs_rust-cached STATIC IMPORTED GLOBAL)", text)
         self.assertIn("WHOLE_ARCHIVE,${_obs_rust_static}", text)
+
+
+CREF_CMAKELISTS = """\
+add_library(libobs-objects OBJECT build/libobs.core+.h.c core.h)
+set_target_properties(libobs-objects PROPERTIES POSITION_INDEPENDENT_CODE TRUE)
+target_include_directories(libobs-objects PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+target_compile_definitions(libobs-objects PUBLIC IS_LIBOBS)
+add_library(libobs SHARED plain.c)
+add_library(libobs-c-reference SHARED plain.c)
+target_sources(libobs-c-reference PRIVATE build/libobs.ported-fixture+.h.c)
+target_compile_options(libobs-c-reference PRIVATE -DCREF_ONLY=1)
+foreach(target libobs libobs-c-reference)
+  target_link_libraries(${target} PRIVATE libobs-objects)
+endforeach()
+include("@MODULES@")
+libobs_split_c_modules(libobs-c-reference)
+libobs_split_modules(libobs libobs-c-reference)
+"""
+
+
+@unittest.skipUnless(CC and shutil.which("cmake") and shutil.which("ninja"), "needs cmake, ninja and a C compiler")
+class CReferenceModuleTest(unittest.TestCase):
+    """libobs-c-reference's ported groups are the `ported` module (#7261).
+
+    Tier 2 recompiled all ~760 ported groups of the C reference on every
+    hosted run: they compiled in libobs-c-reference itself, outside the
+    module cache. A tiny CMake tree shaped like libobs checks that they now
+    build as libobs-mod-ported, that an unchanged tree restores it (nothing
+    compiled) and that an edit to an extracted source misses.
+    """
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp)
+        self.source = self.tmp / "src"
+        libobs = self.source / "libobs"
+        (libobs / "build" / "modules.d").mkdir(parents=True)
+        for module in ("core", "ported"):
+            shutil.copyfile(ROOT / "libobs" / "build" / "modules.d" / f"{module}.json",
+                            libobs / "build" / "modules.d" / f"{module}.json")
+        (self.source / "CMakeLists.txt").write_text(
+            "cmake_minimum_required(VERSION 3.28)\nproject(cref C)\nadd_subdirectory(libobs)\n")
+        (libobs / "CMakeLists.txt").write_text(
+            CREF_CMAKELISTS.replace("@MODULES@", (ROOT / "libobs" / "cmake" / "modules.cmake").as_posix()))
+        (libobs / "core.h").write_text("int core(void);\n")
+        (libobs / "ported.h").write_text("int ported(void);\n")
+        (libobs / "plain.c").write_text("int plain(void) { return 0; }\n")
+        (libobs / "build" / "libobs.core+.h.c").write_text('#include "core.h"\nint core(void) { return 1; }\n')
+        self.ported = libobs / "build" / "libobs.ported-fixture+.h.c"
+        self.ported.write_text('#include "ported.h"\nint ported(void) { return CREF_ONLY; }\n')
+        self.cache = self.tmp / "modcache"
+
+    def cmake(self, build: Path, *args: str) -> None:
+        done = subprocess.run(["cmake", "-S", str(self.source), "-B", str(build), "-G", "Ninja",
+                               "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON", *args], capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+
+    def build(self, build: Path) -> str:
+        done = subprocess.run(["cmake", "--build", str(build), "-v"], capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        return done.stdout
+
+    def test_ported_groups_are_a_cached_module(self):
+        first = self.tmp / "b1"
+        self.cmake(first)
+        keys = mods.keys(first, self.source)
+        self.assertIn("ported", keys, "the C reference's ported groups are outside the module cache")
+        commands = json.loads((first / "compile_commands.json").read_text())
+        ported = [e for e in commands if e["file"].endswith("libobs.ported-fixture+.h.c")]
+        self.assertEqual(len(ported), 1)
+        self.assertIn("libobs-mod-ported", ported[0]["output"])
+        self.assertIn("-DCREF_ONLY=1", ported[0]["command"], "the module lost the C reference's compile options")
+        self.build(first)
+        self.assertEqual(sorted(mods.store(first, self.cache)), ["core", "ported"])
+
+        # An unchanged tree in another build dir restores it: nothing compiles.
+        second = self.tmp / "b2"
+        self.cmake(second)
+        hits, misses = mods.restore(second, self.cache)
+        self.assertEqual((sorted(hits), misses), (["core", "ported"], []))
+        self.cmake(second, f"-DOBS_LIBOBS_MODULE_CACHE={second / mods.HITS_DIR}")
+        self.assertEqual(mods.keys(second, self.source), keys, "the probe target changed the key")
+        log = self.build(second)
+        self.assertNotIn("libobs.ported-fixture+.h.c", log, "a restored module compiled again")
+        self.assertIn("libobs-modcache/ported.a", log, "the C reference does not link the restored module")
+
+        # An edit to an extracted source misses only its module.
+        (self.source / "libobs" / "ported.h").write_text("int ported(void);\nint extracted(void);\n")
+        third = self.tmp / "b3"
+        self.cmake(third)
+        hits, misses = mods.restore(third, self.cache)
+        self.assertEqual((hits, misses), (["core"], ["ported"]))
 
 
 if __name__ == "__main__":

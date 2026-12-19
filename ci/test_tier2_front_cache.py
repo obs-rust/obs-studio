@@ -1,6 +1,9 @@
 """Hosted Tier 2 deduplicates identical fixture compiles without persisting new state."""
+from contextlib import redirect_stdout
 from pathlib import Path
 import importlib.util
+import io
+import json
 import os
 import subprocess
 import tarfile
@@ -33,8 +36,9 @@ class FrontCacheTest(unittest.TestCase):
     def test_hosted_build_gets_an_ephemeral_front_cache_and_keeps_its_exit_status(self):
         mod = load()
         with patch.dict(os.environ, OBS_TIER2_LAUNCHER='zccache', ZCCACHE_CACHE_DIR='/backing'):
-            with patch.object(mod, 'install', return_value=Path('/tools/ccache')):
-                with patch.object(mod.subprocess, 'call', return_value=9) as call:
+            with patch.object(mod, 'install', return_value=Path('/tools/ccache')), \
+                    patch.object(mod.subprocess, 'run', return_value=subprocess.CompletedProcess([], 1, '', 'no daemon')):
+                with patch.object(mod.subprocess, 'call', return_value=9) as call, redirect_stdout(io.StringIO()):
                     self.assertEqual(mod.main(['bash', 'validate.sh']), 9)
                     args, kwargs = call.call_args_list[0]
                     self.assertEqual(args[0], ['bash', 'validate.sh'])
@@ -46,6 +50,8 @@ class FrontCacheTest(unittest.TestCase):
                     self.assertNotIn('CCACHE_SLOPPINESS', env)
                     self.assertNotIn('CCACHE_IGNOREHEADERS', env)
                     self.assertIn(Path(env['CCACHE_DIR']).name, ('objects',))
+                    # No session: the build still runs, without a session id.
+                    self.assertNotIn('ZCCACHE_SESSION_ID', env)
                     self.assertEqual(call.call_args_list[-2].args[0], ['/tools/ccache', '--show-stats'])
                     self.assertEqual(call.call_args_list[-1].args[0], ['zccache', 'stop'])
 
@@ -147,6 +153,72 @@ class FrontCacheTest(unittest.TestCase):
         self.assertIn('ci/tier2_front_cache.py -- bash rust/tools/linux-validate/validate.sh', job)
         self.assertEqual(job.count('ci/tier2_front_cache.py'), 1)
         self.assertIn('compression-level: 0', job)
+
+
+    def test_backing_zccache_reports_its_session_per_target(self):
+        # The front layer's counters say nothing about the backing cache
+        # (#7261): its compiles run in a zccache stats session with a journal.
+        mod = load()
+        rows = [
+            {'outcome': 'miss', 'miss_reason': 'no_artifact_for_key',
+             'args': ['-c', 'a.c', '-o', 'libobs/CMakeFiles/libobs-mod-ported.dir/build/a.o']},
+            {'outcome': 'miss', 'miss_reason': 'input_fingerprint_mismatch',
+             'args': ['-o', 'libobs/CMakeFiles/libobs-mod-ported.dir/build/b.o', '-c', 'b.c']},
+            {'outcome': 'hit', 'args': ['-o', 'test/cmocka/CMakeFiles/test_a.dir/x.o', '-c', 'x.c']},
+        ]
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.dict(os.environ, OBS_TIER2_LAUNCHER='zccache', OBS_TIER2_DIAG_DIR=f'{directory}/diag',
+                           OBS_TIER2_ZCCACHE_JOURNAL_DIR=f'{directory}/journal'):
+            # Raw compiler arguments stay out of the uploaded diagnostics.
+            journal = Path(directory) / 'journal' / 'history' / 'tier2' / 'compile_journal.jsonl'
+
+            def run(args, **_kwargs):
+                if args[:2] == ['zccache', 'session-start']:
+                    journal.write_text(''.join(json.dumps(row) + '\n' for row in rows))
+                    return subprocess.CompletedProcess(args, 0, '{"session_id": "abc-123"}\n', '')
+                if args[:2] == ['zccache', 'session-end']:
+                    stats = {'status': 'ok', 'compilations': 3, 'hits': 1, 'misses': 2, 'non_cacheable': 0, 'errors': 0}
+                    return subprocess.CompletedProcess(args, 0, json.dumps(stats), '')
+                raise AssertionError(args)
+
+            out = io.StringIO()
+            with patch.object(mod, 'install', return_value=Path('/tools/ccache')), \
+                    patch.object(mod.subprocess, 'run', side_effect=run) as runs, \
+                    patch.object(mod.subprocess, 'call', return_value=0) as call, redirect_stdout(out):
+                self.assertEqual(mod.main(['bash', 'validate.sh']), 0)
+            start = runs.call_args_list[0].args[0]
+            self.assertIn('--stats', start)
+            self.assertEqual(start[start.index('--journal') + 1], str(journal))
+            self.assertEqual(call.call_args_list[0].kwargs['env']['ZCCACHE_SESSION_ID'], 'abc-123')
+            # Ended before the daemon stops, which would drop the session.
+            self.assertEqual(runs.call_args_list[1].args[0], ['zccache', 'session-end', '--json', 'abc-123'])
+            self.assertEqual(call.call_args_list[-1].args[0], ['zccache', 'stop'])
+            text = out.getvalue()
+            self.assertIn('== zccache backing session: compilations=3 hits=1 misses=2 non_cacheable=0 errors=0', text)
+            self.assertIn('libobs-mod-ported: 0 hits, 2 misses', text)
+            self.assertIn('input_fingerprint_mismatch=1', text)
+            saved = json.loads((Path(directory) / 'diag' / 'zccache-session.json').read_text())
+            self.assertEqual(saved['hits'], 1)
+            self.assertIn('libobs-mod-ported: 0 hits, 2 misses', (Path(directory) / 'diag' / 'zccache-targets.txt').read_text())
+            self.assertEqual(sorted(p.name for p in (Path(directory) / 'diag').iterdir()),
+                             ['zccache-session.json', 'zccache-targets.txt'])
+
+    def test_workflow_uploads_the_build_diagnostics(self):
+        # The ninja log lived only inside the 1-day tree tarball (#7261).
+        job = (ROOT / '.github/workflows/build-project.yaml').read_text().split('  rust-linux-tier2-build:', 1)[1].split('\n  rust-linux-tier2:', 1)[0]
+        self.assertTrue('OBS_TIER2_DIAG_DIR: ${{ runner.temp }}/tier2-diag\n' in job, 'OBS_TIER2_DIAG_DIR: ${{ runner.temp }}/tier2-diag\n')
+        step = job.split('      - name: Upload Tier 2 Build Diagnostics', 1)[1].split('\n      - ', 1)[0]
+        self.assertIn('if: always()', step)
+        self.assertIn('name: tier2-build-diag\n', step)
+        self.assertIn('path: ${{ runner.temp }}/tier2-diag/', step)
+        self.assertIn('retention-days: 7', step)
+        collect = job.split('      - name: Collect Tier 2 Build Diagnostics', 1)[1].split('\n      - ', 1)[0]
+        for log in ('tree/.ninja_log', 'tree.configure.log'):
+            self.assertIn(log, collect)
+        # The cache ledger reads the backing session's journal (hosted).
+        ledger = job.split('      - name: Cache ledger', 1)[1]
+        self.assertIn("format('{0}/tier2-zccache-journal', runner.temp)", ledger)
+        self.assertTrue('OBS_TIER2_ZCCACHE_JOURNAL_DIR: ${{ runner.temp }}/tier2-zccache-journal\n' in job, 'OBS_TIER2_ZCCACHE_JOURNAL_DIR: ${{ runner.temp }}/tier2-zccache-journal\n')
 
 
 if __name__ == '__main__':

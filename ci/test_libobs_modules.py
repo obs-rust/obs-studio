@@ -88,6 +88,14 @@ class SplitPlacementTest(unittest.TestCase):
             self.assertLess(text.find(f"include(cmake/{host}.cmake)"), split, f"{host} adds sources after the split")
         self.assertNotIn("target_sources(libobs-objects", text[split:], "a source added after the split stays unsplit")
 
+    def test_the_c_targets_ported_groups_split_first(self):
+        # The C reference compiles the ported groups itself; they are the
+        # `ported` module, split before its links gain the other modules (#7261).
+        text = CMAKELISTS.read_text(encoding="utf-8")
+        c_split = text.find("libobs_split_c_modules(${OBS_LIBOBS_C_TARGETS})")
+        self.assertNotEqual(c_split, -1, "the C targets' ported groups are not a module")
+        self.assertLess(c_split, text.find("libobs_split_modules(${LIBOBS_SHARED_TARGETS})"))
+
 
 
 class ArchiveTest(unittest.TestCase):

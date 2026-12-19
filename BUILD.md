@@ -303,7 +303,12 @@ non-matching group goes into the module whose code it is.
 module, that every pattern still matches a group, and that the
 dependencies exist and form no cycle (#3258). `libobs/cmake/modules.cmake`
 compiles each module into a static archive, `libobs-mod-<module>`, linked
-whole into libobs (#3259, #3261).
+whole into libobs (#3259, #3261). The ported groups, which only the explicit
+C targets (`libobs-c-reference`, or libobs in the C rollback build) compile,
+are the `ported` module: `libobs_split_c_modules` builds them with that
+target's own compile environment and links the archive whole into it, so
+Tier 2 restores the C reference's ~760 groups instead of compiling them
+(#7261).
 
 `ci/libobs_modules.py` caches those archives (#3262). A module's key covers
 its compile commands (build dir and compiler launcher left out), every file

@@ -124,16 +124,96 @@ function(_libobs_module_links target links)
   set_property(TARGET ${target} PROPERTY LINK_LIBRARIES "${_kept}")
 endfunction()
 
-# libobs_split_modules(<consumers...>): move libobs-objects' groups into
-# their module libraries and link those into each consumer.
-function(libobs_split_modules)
-  _libobs_read_modules(_names)
+# _libobs_module_hits(): read the module cache's hits into the caller's scope.
+macro(_libobs_module_hits)
   # The module cache (#3262): ci/libobs_modules.py restore lists the modules
   # whose archive is unchanged in <dir>/hits.cmake.
   if(OBS_LIBOBS_MODULE_CACHE AND EXISTS "${OBS_LIBOBS_MODULE_CACHE}/hits.cmake")
     include("${OBS_LIBOBS_MODULE_CACHE}/hits.cmake")
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${OBS_LIBOBS_MODULE_CACHE}/hits.cmake")
   endif()
+endmacro()
+
+# _libobs_module_library(<module> <environment> <sources> <consumers...>):
+# libobs-mod-<module> from <sources>, compiled with <environment>'s compile
+# environment, or imported from the module cache on a hit, and linked whole
+# into each consumer.
+function(_libobs_module_library module environment sources)
+  set(_target "libobs-mod-${module}")
+  # A static archive, the unit the module cache stores (#3262). Linked
+  # whole: nothing references a module's registration or callback-only
+  # objects by name, and a plain archive link would drop them (#3261).
+  set(_compiled ${_target})
+  if(LIBOBS_MODULE_HIT_${module})
+    # A cached archive: imported, not compiled (#3262). An unbuilt probe
+    # keeps the module's compile commands in compile_commands.json, so
+    # ci/libobs_modules.py still sees an edit to it and drops the hit.
+    add_library(${_target} STATIC IMPORTED)
+    set_property(TARGET ${_target} PROPERTY IMPORTED_LOCATION "${LIBOBS_MODULE_HIT_${module}}")
+    message(STATUS "libobs module ${module}: restored from the module cache")
+    set(_compiled ${_target}-keyprobe)
+    add_library(${_compiled} OBJECT EXCLUDE_FROM_ALL ${sources})
+  else()
+    add_library(${_target} STATIC ${sources})
+  endif()
+  foreach(_property IN LISTS _LIBOBS_MODULE_PROPERTIES)
+    get_target_property(_value ${environment} ${_property})
+    if(_value MATCHES "-NOTFOUND$")
+      continue()
+    endif()
+    if(_property STREQUAL "LINK_LIBRARIES")
+      _libobs_module_links(${_compiled} "${_value}")
+    else()
+      set_property(TARGET ${_compiled} PROPERTY ${_property} "${_value}")
+    endif()
+  endforeach()
+  # Every module links into a shared library; a shared environment (the C
+  # reference) leaves POSITION_INDEPENDENT_CODE unset and implies it.
+  set_property(TARGET ${_compiled} PROPERTY POSITION_INDEPENDENT_CODE TRUE)
+  foreach(_consumer IN LISTS ARGN)
+    target_link_libraries(${_consumer} PRIVATE "$<LINK_LIBRARY:WHOLE_ARCHIVE,${_target}>")
+  endforeach()
+endfunction()
+
+# libobs_split_c_modules(<C targets...>): the groups an explicit C target
+# compiles itself (the ported units' C, only libobs-c-reference and the C
+# rollback build compile it) move into their module too, `ported` in
+# build/modules.d, compiled with that target's own environment and linked
+# whole into it. Without this the C reference recompiled every ported group
+# on each Tier 2 run, outside the module cache (#7261). Call it before
+# libobs_split_modules, while the C target's links are still its own.
+function(libobs_split_c_modules)
+  _libobs_read_modules(_names)
+  _libobs_module_hits()
+  foreach(_c_target IN LISTS ARGN)
+    get_target_property(_sources ${_c_target} SOURCES)
+    set(_kept "")
+    set(_modules "")
+    foreach(_source IN LISTS _sources)
+      get_filename_component(_file "${_source}" NAME)
+      if(NOT _source MATCHES "[<>$]" AND _file MATCHES "^libobs\\.([^+/]+)\\+\\.h\\.(c|m)$")
+        _libobs_module_of("${CMAKE_MATCH_1}" "${_names}" _module)
+        list(APPEND _C_SOURCES_${_module} "${_source}")
+        list(APPEND _modules "${_module}")
+      else()
+        list(APPEND _kept "${_source}")
+      endif()
+    endforeach()
+    list(REMOVE_DUPLICATES _modules)
+    list(SORT _modules)
+    foreach(_module IN LISTS _modules)
+      _libobs_module_library(${_module} ${_c_target} "${_C_SOURCES_${_module}}" ${_c_target})
+    endforeach()
+    set_property(TARGET ${_c_target} PROPERTY SOURCES "${_kept}")
+    set_property(GLOBAL APPEND PROPERTY LIBOBS_MODULE_TARGETS ${_modules})
+  endforeach()
+endfunction()
+
+# libobs_split_modules(<consumers...>): move libobs-objects' groups into
+# their module libraries and link those into each consumer.
+function(libobs_split_modules)
+  _libobs_read_modules(_names)
+  _libobs_module_hits()
 
   get_target_property(_sources libobs-objects SOURCES)
   set(_kept "")
@@ -152,42 +232,12 @@ function(libobs_split_modules)
   list(SORT _modules)
 
   foreach(_module IN LISTS _modules)
-    set(_target "libobs-mod-${_module}")
-    # A static archive, the unit the module cache stores (#3262). Linked
-    # whole: nothing references a module's registration or callback-only
-    # objects by name, and a plain archive link would drop them (#3261).
-    set(_compiled ${_target})
-    if(LIBOBS_MODULE_HIT_${_module})
-      # A cached archive: imported, not compiled (#3262). An unbuilt probe
-      # keeps the module's compile commands in compile_commands.json, so
-      # ci/libobs_modules.py still sees an edit to it and drops the hit.
-      add_library(${_target} STATIC IMPORTED)
-      set_property(TARGET ${_target} PROPERTY IMPORTED_LOCATION "${LIBOBS_MODULE_HIT_${_module}}")
-      message(STATUS "libobs module ${_module}: restored from the module cache")
-      set(_compiled ${_target}-keyprobe)
-      add_library(${_compiled} OBJECT EXCLUDE_FROM_ALL ${_LIBOBS_SOURCES_${_module}})
-    else()
-      add_library(${_target} STATIC ${_LIBOBS_SOURCES_${_module}})
-    endif()
-    foreach(_property IN LISTS _LIBOBS_MODULE_PROPERTIES)
-      get_target_property(_value libobs-objects ${_property})
-      if(_value MATCHES "-NOTFOUND$")
-        continue()
-      endif()
-      if(_property STREQUAL "LINK_LIBRARIES")
-        _libobs_module_links(${_compiled} "${_value}")
-      else()
-        set_property(TARGET ${_compiled} PROPERTY ${_property} "${_value}")
-      endif()
-    endforeach()
-    foreach(_consumer IN LISTS ARGN)
-      target_link_libraries(${_consumer} PRIVATE "$<LINK_LIBRARY:WHOLE_ARCHIVE,${_target}>")
-    endforeach()
+    _libobs_module_library(${_module} libobs-objects "${_LIBOBS_SOURCES_${_module}}" ${ARGN})
   endforeach()
   set_property(TARGET libobs-objects PROPERTY SOURCES "${_kept}")
   # With every group moved, libobs-objects may compile nothing on a host (it
   # keeps headers, and on Windows its resource file); CMake then cannot infer
   # a linker language. It is an object library and never links itself.
   set_property(TARGET libobs-objects PROPERTY LINKER_LANGUAGE C)
-  set_property(GLOBAL PROPERTY LIBOBS_MODULE_TARGETS "${_modules}")
+  set_property(GLOBAL APPEND PROPERTY LIBOBS_MODULE_TARGETS ${_modules})
 endfunction()

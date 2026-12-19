@@ -126,6 +126,31 @@ class PortedProofTest(unittest.TestCase):
         t.unity("libobs-c-reference", ["/abs/src/libobs/util/bmem.c"])
         self.assertEqual(t.run("ported", "util/bmem.c.o").returncode, 0)
 
+    def test_a_linked_module_archive_counts(self):
+        # The C reference's ported groups build as libobs-mod-ported (#7261).
+        group = "build/libobs.ported-bmem+.h.c"
+        module = "libobs/CMakeFiles/libobs-mod-ported.dir"
+        t = self.tree({"libobs": [], "libobs-c-reference": [
+            "libobs/liblibobs-mod-ported.a", f"{module}/{group}.o"]})
+        t.group(group, ["libobs/util/bmem.c"])
+        self.assertEqual(t.run("ported", "util/bmem.c.o").returncode, 0)
+        # The same group in a module hybrid libobs links is a violation.
+        t2 = self.tree({"libobs": [f"{module}/{group}.o"], "libobs-c-reference": [f"{module}/{group}.o"]})
+        t2.group(group, ["libobs/util/bmem.c"])
+        self.assertIn("compiled into hybrid libobs", t2.run("ported", "util/bmem.c.o").stdout)
+
+    def test_a_module_restored_from_the_cache_counts_through_its_probe(self):
+        # A hit compiles nothing: the cached archive is an input, and the
+        # unbuilt -keyprobe target carries the groups it was built from.
+        group = "build/libobs.ported-bmem+.h.c"
+        t = self.tree({"libobs": [], "libobs-c-reference": ["/b/libobs-modcache/ported.a"],
+                       "libobs-mod-ported-keyprobe": [f"libobs/CMakeFiles/libobs-mod-ported-keyprobe.dir/{group}.o"]})
+        t.group(group, ["libobs/util/bmem.c"])
+        self.assertEqual(t.run("ported", "util/bmem.c.o").returncode, 0)
+        missing = self.tree({"libobs": [], "libobs-c-reference": ["/b/libobs-modcache/ported.a"]})
+        missing.group(group, ["libobs/util/bmem.c"])
+        self.assertIn("was not compiled into libobs-c-reference", missing.run("ported", "util/bmem.c.o").stdout)
+
     def test_every_object_is_checked_and_the_first_failure_is_reported(self):
         t = self.tree({"libobs": [f"{HYBRID}/util/b.c.o"],
                   "libobs-c-reference": [f"{C_REF}/util/a.c.o", f"{C_REF}/util/b.c.o"]})

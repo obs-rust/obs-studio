@@ -14,7 +14,11 @@ tree, or `-`) as OBJECT, else 1.
 A target compiles a source when any of these holds:
 - Ninja lists `<target>.dir/<object>` among the target's inputs;
 - one of the target's unity groups (BUILD.md, `build/<name>+.h.c`) includes
-  `"<source>"`;
+  `"<source>"`. The target's groups include those of the lib-module archives
+  (`libobs-mod-<module>`, libobs/cmake/modules.cmake) linked into it: the C
+  reference's ported groups are the `ported` module (#7261). A module restored
+  from the module cache compiles nothing; its unbuilt `-keyprobe` target names
+  the groups the cached archive was built from;
 - one of CMake's Unity batches for the target includes a path ending in
   `/<source>`.
 
@@ -35,6 +39,8 @@ from pathlib import Path
 from typing import Callable, Optional
 
 INCLUDE = re.compile(r'^#include "(.*)"$', re.MULTILINE)
+# A module archive restored from the module cache (ci/libobs_modules.py).
+RESTORED = re.compile(r"(?:^|/)libobs-modcache/([^/\n]+)\.a$", re.MULTILINE)
 
 
 @dataclass
@@ -44,16 +50,25 @@ class TargetLists:
     unity: list[str]
 
 
-def read_lists(build: Path, target: str) -> TargetLists:
+def ninja_inputs(build: Path, target: str) -> str:
     try:
-        inputs = subprocess.run(
+        return subprocess.run(
             ["ninja", "-C", str(build), "-t", "inputs", target],
             capture_output=True, text=True, check=True,
         ).stdout
     except (OSError, subprocess.CalledProcessError):
-        inputs = ""
-    group = re.compile(rf".*CMakeFiles/{re.escape(target)}\.dir/(build/.*\+\.h\.[cm])\.o$")
+        return ""
+
+
+def read_lists(build: Path, target: str) -> TargetLists:
+    inputs = ninja_inputs(build, target)
+    # `-t inputs` is recursive: a built module's objects are the target's inputs.
+    group = re.compile(rf".*CMakeFiles/(?:{re.escape(target)}|libobs-mod-[^/]+)\.dir/(build/.*\+\.h\.[cm])\.o$")
     groups = [m.group(1) for line in inputs.splitlines() if (m := group.match(line))]
+    for restored in sorted(set(RESTORED.findall(inputs))):
+        probe = f"libobs-mod-{restored}-keyprobe"
+        probe_group = re.compile(rf".*CMakeFiles/{re.escape(probe)}\.dir/(build/.*\+\.h\.[cm])\.o$")
+        groups += [m.group(1) for line in ninja_inputs(build, probe).splitlines() if (m := probe_group.match(line))]
     unity: list[str] = []
     batches = sorted(p for p in build.rglob("Unity")
                      if p.is_dir() and p.parent.name == f"{target}.dir"
