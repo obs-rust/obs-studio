@@ -106,8 +106,10 @@ class CacheFamilyBudgetTest(unittest.TestCase):
     def test_cook_shapes_hold_the_measured_layers(self):
         # A footprint below the live layers makes the janitor evict one layer on
         # each queue run, and the next master push saves it again (#2661).
-        # Largest layers measured on 2026-11-03, with 10% growth room.
-        measured = {"linux": 1_198_393_428, "macos": 774_110_518, "windows": 948_412_075}
+        # Largest layers measured with 10% growth room. The v3 layers of
+        # 2026-11-03 were 1.20 GB / 0.77 GB / 0.95 GB; the v4 layers
+        # (setup-soldr#513 capture boundary) measured on 2026-12-19 (#7241):
+        measured = {"linux": 44_714_074, "macos": 24_136_298, "windows": 62_456_670}
         shapes = tomllib.loads(CI_TOML.read_text())["cache"]["family"]["deps"]["shapes"]
         for shape, size in measured.items():
             with self.subTest(shape=shape):

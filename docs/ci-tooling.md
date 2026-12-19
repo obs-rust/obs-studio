@@ -1212,7 +1212,11 @@ compilation cache, the Windows ccache, the Ubuntu zccache and the Flatpak
 builder state held 5.71 GiB and served only nightly, dispatch and release
 runs, while `deps`, `zccache-tier2` and `tier2-apt` serve every PR and queue
 run. `ci/test_cache_family_budget.py` checks that the declared family maxima
-fit in `[cache].budget`. The release-asset transport (#782) can bring the
+fit in `[cache].budget`. It also checks that each family's ceiling holds its
+largest live entry with 25% growth room and is at most 4x that entry, using
+the measured entries in `ci/fixtures/cache-family-live-entries.json`. When a
+family's live size moves, measure it again from `gh cache list` and the
+janitor log, and update the fixture and `ci.toml` together (#7241). The release-asset transport (#782) can bring the
 app-build caches back outside the budget; its dispatch-only seed goes from
 the app build to the transport job as a one-day artifact.
 
