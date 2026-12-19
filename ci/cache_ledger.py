@@ -1,10 +1,16 @@
 #!/usr/bin/env -S uv run --script
 """Turn one CI job's cache data into one JSON record; never fail the job.
 
-Sources, best first: compile journals under the zccache directory (deduplicated
-across history directories, filtered to this job with --since), then the
-`soldr cache report` session (soldr_cache_report.py), then a job log's
-`zccache status` lines (backfill for runs from before this ledger).
+Sources, best first: compile journals in soldr's store (deduplicated across
+history directories, filtered to this job with --since), then the `soldr cache
+report` session (soldr_cache_report.py), then a job log's `zccache status` lines
+(backfill for runs from before this ledger).
+
+soldr's store is $SOLDR_CACHE_DIR/cache/zccache: soldr ignores ZCCACHE_CACHE_DIR,
+and `soldr cache report` holds only the last cargo command, so a job whose last
+command compiled nothing reads 0 there however many units it rebuilt (#7243).
+A job that also runs a standalone zccache as its C/C++ launcher passes that
+directory as --native-cache-dir; its counters are recorded apart, under `native`.
 
 SOLDR_RUSTC_WRAPPER=none is a statement about Rust only. A bypassed job with no
 compilations is n/a, never 0%; one with compilations (Tier 2's zccache launcher)
@@ -83,6 +89,18 @@ def journal_rows(path: Path) -> tuple[list[dict], int]:
     return rows, malformed
 
 
+# soldr's embedded store keeps one journal per workspace; a standalone zccache
+# daemon keeps one per version store.
+JOURNAL_GLOBS = ("history/*/compile_journal.jsonl", "v*/logs/compile_journal.jsonl")
+
+
+def soldr_store(env: dict) -> Path | None:
+    """Where soldr's embedded zccache journals live."""
+    if env.get("SOLDR_CACHE_DIR"):
+        return Path(env["SOLDR_CACHE_DIR"]) / "cache" / "zccache"
+    return Path(env["ZCCACHE_CACHE_DIR"]) if env.get("ZCCACHE_CACHE_DIR") else None
+
+
 def read_journals(cache_dir: Path | None, since: datetime | None = None) -> tuple[list[dict], int, int]:
     """Return (unique rows, raw row count, malformed lines). Unreadable files are skipped."""
     if cache_dir is None:
@@ -90,7 +108,7 @@ def read_journals(cache_dir: Path | None, since: datetime | None = None) -> tupl
     unique: dict[tuple, dict] = {}
     raw = malformed = 0
     try:
-        paths = sorted(cache_dir.glob("history/*/compile_journal.jsonl"))[:MAX_JOURNALS]
+        paths = sorted(p for pattern in JOURNAL_GLOBS for p in cache_dir.glob(pattern))[:MAX_JOURNALS]
     except OSError:
         return [], 0, 0
     for path in paths:
@@ -291,13 +309,25 @@ def build_record(
     }
 
 
+def native_record(rows: list[dict], changed: set[str] | None, root: Path) -> dict:
+    """The C/C++ launcher cache's counters, kept apart from soldr's."""
+    counts = count_rows(rows, changed, root)
+    rate = eligible_hit_rate(counts["hits"], counts["misses"], counts["misses_from_changed_inputs"])
+    display = "n/a (no compilations)" if rate is None else f"{rate * 100:.1f}%"
+    return counts | {"eligible_hit_rate": rate, "eligible_hit_rate_display": display}
+
+
 def summary_line(record: dict) -> str:
     layers = record.get("layers") or []
     hit = sum(1 for layer in layers if layer.get("status") == "HIT")
     layer_text = f"; layers {hit}/{len(layers)} HIT" if layers else ""
+    native = record.get("native")
+    native_text = (f"; native C/C++ **{native.get('eligible_hit_rate_display')}** "
+                   f"({native.get('hits')} hits / {native.get('misses')} misses)") if isinstance(native, dict) else ""
     return (
         f"- cache ledger `{record.get('lane')}`: **{record.get('eligible_hit_rate_display')}** "
-        f"({record.get('hits')} hits / {record.get('misses')} misses, source {record.get('counter_source')}){layer_text}"
+        f"({record.get('hits')} hits / {record.get('misses')} misses, source {record.get('counter_source')})"
+        f"{native_text}{layer_text}"
     )
 
 
@@ -316,7 +346,7 @@ def collect(args: argparse.Namespace) -> dict:
                                       env.get("GITHUB_TOKEN"))
     report_counters, versions = counters_from_report(read_report())
     since = parse_ts(args.since)
-    cache_dir = args.cache_dir or (Path(env["ZCCACHE_CACHE_DIR"]) if env.get("ZCCACHE_CACHE_DIR") else None)
+    cache_dir = args.cache_dir or soldr_store(env)
     rows, raw_rows, malformed = read_journals(cache_dir, since)
     notes = []
     if rows:
@@ -331,6 +361,10 @@ def collect(args: argparse.Namespace) -> dict:
                           versions=versions, layers=layers, changed_known=changed is not None, notes=notes)
     if phase is not None:
         record["setup_phase_summary"] = phase
+    if args.native_cache_dir:
+        native_rows, native_raw, native_bad = read_journals(args.native_cache_dir, since)
+        record["native"] = native_record(native_rows, changed, root)
+        record["notes"].append(f"native journal rows: {native_raw} raw, {len(native_rows)} unique, {native_bad} malformed")
     return record
 
 
@@ -342,7 +376,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--lane")
     parser.add_argument("--os")
     parser.add_argument("--arch")
-    parser.add_argument("--cache-dir", type=Path)
+    parser.add_argument("--cache-dir", type=Path, help="soldr's store (default: $SOLDR_CACHE_DIR/cache/zccache)")
+    parser.add_argument("--native-cache-dir", type=Path, help="a standalone zccache launcher's cache, recorded as `native`")
     parser.add_argument("--workspace")
     parser.add_argument("--since", help="ignore journal rows older than this ISO time")
     parser.add_argument("--changed-paths", type=Path, help="file with one changed path per line")
