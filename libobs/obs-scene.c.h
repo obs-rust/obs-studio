@@ -1217,31 +1217,6 @@ static void get_ungrouped_transform(obs_sceneitem_t *group, obs_sceneitem_t *ite
  * relationship along, or activation and deactivation walk different trees and
  * the source's activate/show counts drift (obsproject/obs-studio#9961).
  * Add before removing so a source that stays on screen never drops to zero. */
-struct contains_source_info {
-	obs_source_t *target;
-	bool found;
-};
-
-static void contains_source_cb(obs_source_t *parent, obs_source_t *child, void *param)
-{
-	struct contains_source_info *info = param;
-	UNUSED_PARAMETER(parent);
-	if (child == info->target)
-		info->found = true;
-}
-
-/* Whether moving `item` into `to` would make a scene contain itself: `to` is
- * the item's own source or somewhere inside it (obsproject/obs-studio#10466). */
-static bool move_would_recurse(obs_scene_t *to, obs_sceneitem_t *item)
-{
-	if (item->source == to->source)
-		return true;
-
-	struct contains_source_info info = {to->source, false};
-	obs_source_enum_full_tree(item->source, contains_source_cb, &info);
-	return info.found;
-}
-
 static void move_active_child(obs_scene_t *from, obs_scene_t *to, obs_sceneitem_t *item)
 {
 	if (!obs_scene_item_order_moves_scene(from, to))

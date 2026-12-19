@@ -83,6 +83,7 @@
 #include "libobs/obs-scenes-prune-fields.c.h"
 #include "libobs/obs-scenes-remove-all-items-fields.c.h"
 #include "libobs/obs-scenes-update-transforms-fields.c.h"
+#include "libobs/obs-scenes-would-recurse-fields.c.h"
 #include "libobs/obs-shader-param-introspection-fields.c.h"
 #include "libobs/obs-source-activate-fields.c.h"
 #include "libobs/obs-source-active-child-fields.c.h"

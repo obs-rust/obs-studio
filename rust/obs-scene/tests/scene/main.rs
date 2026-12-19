@@ -99,6 +99,8 @@ mod scene_type_create;
 mod scene_type_create_parity;
 mod scene_video_tick;
 mod scene_video_tick_parity;
+mod scene_would_recurse;
+mod scene_would_recurse_parity;
 mod sceneitem_save_add;
 mod sceneitem_save_add_parity;
 mod source_getters;
