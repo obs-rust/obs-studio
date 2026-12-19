@@ -1,4 +1,4 @@
-#include "libobs/build/libobs.pch.h"
+#include "libobs/build/libobs-ported-video-idle-skip.pch.h"
 
 /* obs_video_can_skip_idle_render(), moved out of obs-video-idle-skip.h byte
  * for byte (#7288). The decision input stays in the header; obs-video.c.h
