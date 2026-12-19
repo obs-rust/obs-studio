@@ -97,5 +97,11 @@ the 96 test minutes. Three of them hit the 600 s per-test limit:
 `test_audio_clock_drift`. So a handful of tests is cheap on a local machine, if
 these are not among them.
 
+On 2026-12-18 (run 50303390210) the pass had 1348 tests: 35 minutes of build
+and 103 minutes of tests. The job's limit is 180 minutes. `test_slideshow_mem_cap`
+and `test_audio_clock_drift` still never finish, so the harness stops them after
+120 s under valgrind (`VALGRIND_ENDLESS_TESTS`, #7001). A pass that the job's
+limit stops keeps its results: the triage then says how many tests have one.
+
 `stale_after`: the numbers change with the runner and the test set; re-measure
 from the latest `sanitizers.yaml` run after that date.

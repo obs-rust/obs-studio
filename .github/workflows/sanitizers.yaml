@@ -100,7 +100,8 @@ jobs:
     # so the passes here only skip when the selection itself failed.
     needs: matrix
     runs-on: ubuntu-26.04
-    timeout-minutes: 150
+    # valgrind needs the time: 103 min of tests after a 35 min build (#7001).
+    timeout-minutes: 180
     strategy:
       fail-fast: false
       matrix:
