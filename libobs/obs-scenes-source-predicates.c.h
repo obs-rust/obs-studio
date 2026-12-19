@@ -1,9 +1,13 @@
 #include "libobs/build/libobs.pch.h"
 
 /* scene_transition_active() and source_has_audio(), moved verbatim out of
- * obs-scene.c.h (#7326): whether a show or hide transition is running (its
- * audio or video side), and whether a source's flags say it has audio. Every
- * caller reaches them through declarations in this unity group. */
+ * obs-scene.c.h (#7326), kept for the C reference (group
+ * libobs.ported-scenes-source-predicates), where
+ * obs-scenes-source-predicates-entry.c.h gives them the
+ * obs_scene_transition_active_run() and obs_scene_source_has_audio_run()
+ * symbols. The hybrid runs the Rust port (obs-scene::source_predicates) over
+ * obs-scenes-source-predicates-fields.c.h, whose static wrappers keep the
+ * names for obs-scene.c.h and the adapters of the core-source group. */
 
 static inline bool scene_transition_active(obs_source_t *transition)
 {

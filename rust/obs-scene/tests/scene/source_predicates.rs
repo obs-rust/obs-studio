@@ -62,7 +62,10 @@ fn audio_side_running_answers_without_reading_video() {
 
 #[test]
 fn video_side_is_read_only_when_audio_is_idle() {
-    assert_eq!(run(true, false, true), (true, vec![Read::Audio, Read::Video]));
+    assert_eq!(
+        run(true, false, true),
+        (true, vec![Read::Audio, Read::Video])
+    );
     assert_eq!(
         run(true, false, false),
         (false, vec![Read::Audio, Read::Video])

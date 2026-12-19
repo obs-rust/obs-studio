@@ -28,12 +28,10 @@ pub trait TransitionState {
 
 /// `scene_transition_active(transition)`; `None` is NULL.
 pub fn transition_active<T: TransitionState>(t: &mut T, transition: Option<T::Transition>) -> bool {
-    let _ = (t, transition);
-    todo!("scene_transition_active (#7326)")
+    transition.is_some_and(|tr| t.transitioning_audio(tr) || t.transitioning_video(tr))
 }
 
 /// `source_has_audio()` over the source's `info.output_flags`.
 pub fn has_audio(output_flags: u32) -> bool {
-    let _ = output_flags;
-    todo!("source_has_audio (#7326)")
+    output_flags & (SOURCE_AUDIO | SOURCE_COMPOSITE) != 0
 }
