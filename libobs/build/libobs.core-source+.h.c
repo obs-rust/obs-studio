@@ -83,6 +83,7 @@
 #include "libobs/obs-scenes-add-internal-fields.c.h"
 #include "libobs/obs-scenes-duplicate-item-data-fields.c.h"
 #include "libobs/obs-scenes-group-item-transform-fields.c.h"
+#include "libobs/obs-scenes-item-render.c.h"
 #include "libobs/obs-scenes-item-texture-fields.c.h"
 #include "libobs/obs-scenes-move-item-state-fields.c.h"
 #include "libobs/obs-scenes-prune-fields.c.h"

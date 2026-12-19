@@ -85,6 +85,7 @@ mod scene_enum_sources;
 mod scene_enum_sources_parity;
 mod scene_insert_group;
 mod scene_insert_group_parity;
+mod scene_item_render;
 mod scene_item_texture;
 mod scene_item_texture_parity;
 mod scene_load;
