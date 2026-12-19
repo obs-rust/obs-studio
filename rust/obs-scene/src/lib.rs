@@ -85,6 +85,7 @@ pub mod remove_all_items;
 pub mod render_plan;
 pub mod scene_add;
 pub mod scene_add_group;
+pub mod scene_dimensions;
 pub mod scene_duplicate;
 pub mod scene_enum_items;
 pub mod scene_enum_sources;
