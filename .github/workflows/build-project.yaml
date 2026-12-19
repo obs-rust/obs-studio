@@ -1872,6 +1872,20 @@ jobs:
             sudo apt-get install "${apt_options[@]}" -y uuid-dev libglib2.0-dev libxkbcommon-dev
           fi
 
+      # A merge-queue run lints without clippy and compiles Rust only in
+      # --test-diff. A diff with no Rust input (`test scope: skip []`)
+      # compiles nothing by design, so setup-soldr must not judge that 0/0
+      # session a cache bypass (#7330). Other paths always compile: clippy
+      # on a PR, the whole rust-test lane on master and full runs.
+      - name: Rust Test Scope 🔎
+        id: rust-scope
+        if: github.event_name == 'merge_group' && needs.check-event.outputs.deferred == 'true'
+        env:
+          BASE: ${{ github.event.merge_group.base_sha }}
+        run: |
+          git fetch -q --depth=1 origin "${BASE}"
+          uv run --no-project ci/rust_scope.py "${BASE}"
+
       # Same soldr-wrapped commands as docs/rust-port/testing-policy.md.
       # setup-soldr provisions the toolchain (with the clippy/rustfmt
       # components) from rust-toolchain.toml and restores its dependency cook
@@ -1888,7 +1902,7 @@ jobs:
           # soldr 0.9.54 embeds zccache 1.15.14+ (has zackees/zccache#1937).
           version: 0.9.69
           build-cache: false
-          verify-compile-cache: warn
+          verify-compile-cache: ${{ steps.rust-scope.outputs.compiles == 'false' && 'off' || 'warn' }}
           # Fast Gate's consumer is `cargo test`, so cook the `test` profile
           # it compiles in: a `--release` cook on core runs left that build
           # rebuilding from scratch (1m09s-1m37s, #2661).

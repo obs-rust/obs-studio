@@ -2,6 +2,7 @@
 """Which workspace crates a PR's unit tests must run (#992 fast gate).
 
     uv run ci/local_gate.py --test-diff <base-sha>
+    uv run --no-project ci/rust_scope.py <base-sha>   # compiles=true|false
 
 A change confined to crate dirs under rust/ tests those crates and everything
 that depends on them. Anything that can reach every crate (libobs C, which the
@@ -11,6 +12,10 @@ skip the tests: the lint lane still ran. Qt is never involved.
 """
 
 from __future__ import annotations
+
+import os
+import subprocess
+import sys
 
 WORKSPACE_PREFIXES = ("libobs/", "dylints/", "deps/", ".cargo/", "rust/tools/", "plugins/obs-nvenc/")
 WORKSPACE_FILES = {"Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "ci/local_gate.py", "ci/nextest_tool.py", "ci/nextest.toml"}
@@ -62,3 +67,29 @@ def affected(files: list[str], crates: dict[str, tuple[str, set[str]]]):
                 hit.add(name)
                 grew = True
     return "packages", sorted(hit)
+
+
+def compiles_nothing(files: list[str]) -> bool:
+    """Whether `--test-diff` compiles no Rust for any crate graph: no file is a
+    workspace, crate or C oracle input. Needs no cargo metadata, so Fast Gate
+    decides it before setup-soldr and turns verify-compile-cache off for a
+    0/0 session that is by design (#7330). Errs towards `False` (a warning)."""
+    rust_inputs = WORKSPACE_PREFIXES + GNU_ORACLE_INPUTS + tuple(CRATE_INPUTS) + ("rust/",)
+    return not any(path.startswith(rust_inputs) or path in WORKSPACE_FILES for path in files)
+
+
+def main(argv: list[str]) -> int:
+    if len(argv) != 1:
+        print("usage: rust_scope.py <base-sha>", file=sys.stderr)
+        return 2
+    diff = subprocess.run(["git", "diff", "--name-only", argv[0], "HEAD"], check=True, capture_output=True, text=True)
+    line = f"compiles={str(not compiles_nothing(diff.stdout.split())).lower()}"
+    print(line)
+    if os.environ.get("GITHUB_OUTPUT"):
+        with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+            out.write(line + "\n")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))
