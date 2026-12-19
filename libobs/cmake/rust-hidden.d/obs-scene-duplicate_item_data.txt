@@ -1,0 +1,5 @@
+# obs_scene_item_data_copy_run(): duplicate_item_data() of
+# obs-scenes-duplicate-item-data.c.h, which obs_scene_duplicate() and
+# obs_sceneitem_group_ungroup() run inside libobs (#7262). Not in any public
+# header, so the shim stays hidden.
+obs_scene_item_data_copy_run

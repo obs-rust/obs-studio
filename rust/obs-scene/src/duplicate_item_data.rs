@@ -78,17 +78,62 @@ pub trait ItemData {
 }
 
 /// `libobs.<side>_scene_item.<id>`, what `"%" PRIi64` prints.
-pub fn hotkey_name(_side: &[u8], _id: i64) -> Vec<u8> {
-    todo!("#7262")
+pub fn hotkey_name(side: &[u8], id: i64) -> Vec<u8> {
+    let mut name = b"libobs.".to_vec();
+    name.extend_from_slice(side);
+    name.extend_from_slice(b"_scene_item.");
+    name.extend_from_slice(id.to_string().as_bytes());
+    name
+}
+
+fn copy_transition<T: ItemData>(t: &mut T, dst: T::Item, src: T::Item, show: bool) {
+    if let Some(from) = t.transition(src, show) {
+        let copy = t.duplicate_transition(from);
+        t.set_transition(dst, show, copy);
+        t.release_transition(copy);
+    }
 }
 
 /// `duplicate_item_data(dst, src, defer_texture_update, duplicate_hotkeys)`.
 pub fn duplicate_item_data<T: ItemData>(
-    _t: &mut T,
-    _dst: T::Item,
-    _src: T::Item,
-    _defer_texture_update: bool,
-    _duplicate_hotkeys: bool,
+    t: &mut T,
+    dst: T::Item,
+    src: T::Item,
+    defer_texture_update: bool,
+    duplicate_hotkeys: bool,
 ) {
-    todo!("#7262")
+    let dst_scene = t.parent(dst);
+
+    if !t.user_visible(src) {
+        t.hide(dst);
+    }
+
+    t.copy_fields(dst, src);
+
+    copy_transition(t, dst, src, true);
+    copy_transition(t, dst, src, false);
+    t.copy_durations(dst, src);
+
+    if duplicate_hotkeys && !t.scene_private(dst_scene) {
+        let (data0, data1) = t.save_hotkeys(src);
+        t.load_hotkeys(dst, data0, data1);
+
+        // Fix scene item ID
+        let id = t.item_id(dst);
+        let show = hotkey_name(b"show", id);
+        let hide = hotkey_name(b"hide", id);
+        t.set_hotkey_names(dst, &show, &hide);
+
+        t.release_array(data0);
+        t.release_array(data1);
+    }
+
+    t.copy_crop(dst, src);
+    t.copy_locked(dst, src);
+
+    if defer_texture_update {
+        t.defer_update(dst);
+    }
+
+    t.apply_private_settings(dst, src);
 }

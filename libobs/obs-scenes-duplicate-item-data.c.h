@@ -1,9 +1,12 @@
 #include "libobs/build/libobs.pch.h"
 
-/* duplicate_item_data(), moved verbatim out of obs-scene.c.h (#7262). It
- * copies a scene item's state onto another for obs_scene_duplicate()
- * (obs-scene-duplicate-fields.c.h) and obs_sceneitem_group_ungroup()
- * (obs-sceneitem-group-ungroup-fields.c.h), which declare it. */
+/* duplicate_item_data(), moved verbatim out of obs-scene.c.h (#7262), kept
+ * for the C reference (group libobs.ported-scenes-duplicate-item-data),
+ * where obs-scenes-duplicate-item-data-entry.c.h gives it the
+ * obs_scene_item_data_copy_run() symbol. The hybrid runs the Rust port
+ * (obs-scene::duplicate_item_data) over
+ * obs-scenes-duplicate-item-data-fields.c.h, whose static wrapper keeps the
+ * name for the scene duplicate and ungroup adapters. */
 
 static inline void duplicate_item_data(struct obs_scene_item *dst, struct obs_scene_item *src,
 				       bool defer_texture_update, bool duplicate_hotkeys)
