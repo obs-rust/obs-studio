@@ -3403,6 +3403,7 @@ jobs:
       # PRs restore the compiler cache; only master pushes save it (a cache
       # saved from a PR ref is unreachable by other PRs).
       - uses: ./.github/actions/cache
+        id: zccache-restore
         if: steps.pcache.outputs.zccache == ''
         with:
           mode: restore
@@ -3411,25 +3412,33 @@ jobs:
           restore-keys: |
             zccache-tier2-linux-both-
             zccache-tier2-linux-
-      # zccache has no age-based eviction (ccache --evict-older-than), so a
-      # master push drops a restored cache over 2 GiB and rebuilds it cold:
-      # the saved cache stays about the size of one build. In this container
-      # ${{ github.workspace }} in a script is the unmounted host path, so the
-      # bound never ran and the archive grew to 2.1 GB (#3026): use the
-      # container's $GITHUB_WORKSPACE, and print the size on every run.
+      # GATE-001 mirror (local-gate.toml): the same validate.sh the local
+      # gate's tier2-linux lane runs in Docker (build and test in one go).
+      # The compiler launcher validate.sh configures (BUILD.md, #957): the
+      # pinned, checksummed zccache release.
+      - name: Install zccache 📦
+        run: |
+          : Install zccache 📦
+          uv run --no-project rust/tools/linux-validate/install_zccache.py "$HOME/.local/bin"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      # The master save would grow without bound, so before the build that
+      # saves it, zccache's own disk maintenance evicts least recently used
+      # entries down to the 2 GiB cap (#7243; it used to rm -rf the whole cache
+      # and save a cold one). PRs only report the size. In this container
+      # ${{ github.workspace }} in a script is the unmounted host path (#3026):
+      # use the container's $GITHUB_WORKSPACE.
       - name: Bound zccache 🧹
+        env:
+          TIER2_ZCCACHE_MATCHED_KEY: ${{ steps.zccache-restore.outputs.cache-matched-key }}
         run: |
           : Bound zccache 🧹
           dir="${{ steps.pcache.outputs.zccache }}"
           [ -n "$dir" ] && { echo "persistent zccache is $(du -sm "$dir" | cut -f1) MiB; the runner hooks cap it"; exit 0; }
-          dir="$GITHUB_WORKSPACE/.tier2-zccache"
-          [ -d "$dir" ] || { echo "no zccache dir restored"; exit 0; }
-          mb=$(du -sm "$dir" | cut -f1)
-          echo "zccache dir is ${mb} MiB"
-          if [ "$GITHUB_EVENT_NAME" != pull_request ] && [ "$GITHUB_REF" = refs/heads/master ] && [ "$mb" -gt 2048 ]; then
-            echo "over 2048 MiB on master; starting cold"
-            rm -rf "$dir"
-          fi
+          args=(--dir "$GITHUB_WORKSPACE/.tier2-zccache" --cap-mib 2048 --zccache "$HOME/.local/bin/zccache"
+            --matched-key "$TIER2_ZCCACHE_MATCHED_KEY")
+          [ "$GITHUB_EVENT_NAME" != pull_request ] && [ "$GITHUB_REF" = refs/heads/master ] && args+=(--prune)
+          uv run --no-project ci/tier2_zccache_bound.py "${args[@]}"
 
       # Production hybrid libobs builds the Rust ports through Corrosion;
       # the shims put soldr's cargo/rustc (rust-toolchain.toml) on PATH.
@@ -3488,16 +3497,6 @@ jobs:
             [ -s "$f" ] && [ ! -s ".tier2-cost/${f##*/}" ] && cp "$f" .tier2-cost/
           done
           ls -l .tier2-cost
-
-      # GATE-001 mirror (local-gate.toml): the same validate.sh the local
-      # gate's tier2-linux lane runs in Docker (build and test in one go).
-      # The compiler launcher validate.sh configures (BUILD.md, #957): the
-      # pinned, checksummed zccache release.
-      - name: Install zccache 📦
-        run: |
-          : Install zccache 📦
-          uv run --no-project rust/tools/linux-validate/install_zccache.py "$HOME/.local/bin"
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
       # The restored .tier2-zccache carries earlier runs' journals.
       - name: Mark Cache Ledger Start 📒

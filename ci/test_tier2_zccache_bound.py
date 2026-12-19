@@ -22,7 +22,7 @@ MIB = 1024 * 1024
 
 
 def step(text: str, name: str) -> str:
-    match = re.search(rf"      - name: {re.escape(name)}\n((?:        .*\n|\n)+?)(?=      - |\n  [a-z])", text)
+    match = re.search(rf"      - name: {re.escape(name)}\n((?:        .*\n)+)", text)
     assert match, name
     return match[1]
 
@@ -112,7 +112,8 @@ class MainTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / "cache"
             fill(root / "v1.15.5" / "artifacts", "big", 3)
-            text = self.run_main("--dir", str(root), "--cap-mib", "2", "--prune", fake=FakeZccache(root, logs_pass=False))
+            text = self.run_main("--dir", str(root), "--cap-mib", "2", "--prune", "--timeout", "0",
+                                 fake=FakeZccache(root, logs_pass=False))
             self.assertTrue((root / "v1.15.5" / "artifacts" / "big").exists())
         self.assertIn("::error::", text)
 
