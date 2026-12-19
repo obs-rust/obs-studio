@@ -3637,8 +3637,17 @@ jobs:
           retention-days: 1
           compression-level: 0
           if-no-files-found: ignore
-      # Master bounds its zccache at 2048 MiB (Bound zccache above); the queue
-      # never publishes a larger one, and the master build stays the writer.
+      # The queue is the run that saves this cache now (#7242), so it bounds
+      # what it hands over the way master bounds its restore: one LRU pass of
+      # the pinned zccache down to the cap, after the build, so entries this
+      # build used survive. Never fails the job (#7250).
+      - name: Bound Tier 2 zccache for Hand-Over 🧹
+        if: github.event_name == 'merge_group' && steps.tier2-build.outcome == 'success' && steps.tier2-build.outputs.cache-healthy != 'false' && steps.pcache.outputs.zccache == ''
+        run: >-
+          uv run --no-project ci/tier2_zccache_bound.py
+          --dir "$GITHUB_WORKSPACE/.tier2-zccache" --cap-mib 2048 --zccache "$HOME/.local/bin/zccache" --prune
+      # Never publish more than the 2048 MiB cap (a prune that could not get
+      # under it); the master build then stays the writer.
       - name: Measure Tier 2 zccache 📏
         id: zccache-size
         if: github.event_name == 'merge_group' && steps.tier2-build.outcome == 'success' && steps.tier2-build.outputs.cache-healthy != 'false' && steps.pcache.outputs.zccache == ''
