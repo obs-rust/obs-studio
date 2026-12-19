@@ -1,11 +1,12 @@
 #include "libobs/build/libobs.pch.h"
 
 /* The scene item coordinate wrappers, moved verbatim out of obs-scene.c.h
- * (#7344): each reads the canvas size an item's relative coordinates are
- * measured against (get_scene_dimensions(), Rust since #7264) and converts
- * with obs-scene-coords.c.h, deciding the nudge and keep-scale itself. Their
- * callers in this unity group (the set_info2, bounds, info getter, transform
- * update, save and add paths) reach the statics through declarations. */
+ * (#7344), kept for the C reference (group libobs.ported-scenes-item-coords),
+ * where obs-scenes-item-coords-entry.c.h gives them the
+ * obs_scene_item_coords_*() symbols and their dimension read. The hybrid runs
+ * the Rust port (obs-scene::item_coords) over
+ * obs-scenes-item-coords-fields.c.h, whose static wrappers keep the names for
+ * the set_info2, bounds, info getter, transform update, save and add paths. */
 
 static inline void pos_from_absolute(struct vec2 *dst, const struct vec2 *v, const obs_sceneitem_t *item)
 {

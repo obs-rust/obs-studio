@@ -28,6 +28,7 @@ mod item_addref_parity;
 mod item_audio_actions;
 mod item_audio_actions_parity;
 mod item_coords;
+mod item_coords_parity;
 mod item_defer_update;
 mod item_defer_update_parity;
 mod item_do_transition;

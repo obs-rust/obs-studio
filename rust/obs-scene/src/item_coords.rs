@@ -25,6 +25,8 @@
 
 use obs_graphics::vec2::Vec2;
 
+use crate::coords;
+
 /// The reads of the coordinate wrappers.
 pub trait ItemCoords {
     /// A scene item.
@@ -44,6 +46,20 @@ pub trait ItemCoords {
     fn scale_ref_y(&mut self, item: Self::Item) -> f32;
 }
 
+/// `obs_scene_coords_nudge(item->is_group, item->parent && item->parent->is_group)`.
+fn nudge<T: ItemCoords>(t: &mut T, item: T::Item) -> bool {
+    let is_group = t.is_group(item);
+    let parent_is_group = t.parent_is_group(item);
+    coords::coords_nudge(is_group, parent_is_group)
+}
+
+/// `obs_scene_coords_keep_scale(item->is_group, item->is_scene)`.
+fn keep_scale<T: ItemCoords>(t: &mut T, item: T::Item) -> bool {
+    let is_group = t.is_group(item);
+    let is_scene = t.is_scene(item);
+    coords::coords_keep_scale(is_group, is_scene)
+}
+
 /// `pos_from_absolute(dst, v, item)`: the relative position of the absolute
 /// `v`.
 pub fn pos_from_absolute<T: ItemCoords>(
@@ -51,15 +67,16 @@ pub fn pos_from_absolute<T: ItemCoords>(
     item: T::Item,
     v: impl FnOnce() -> Vec2,
 ) -> Vec2 {
-    let _ = (t, item, v);
-    todo!("#7344")
+    let (x, y) = t.dimensions(item);
+    coords::pos_from_absolute(v(), x, y)
 }
 
 /// `pos_to_absolute(dst, v, item)`: the absolute position of the relative
 /// `v`.
 pub fn pos_to_absolute<T: ItemCoords>(t: &mut T, item: T::Item, v: impl FnOnce() -> Vec2) -> Vec2 {
-    let _ = (t, item, v);
-    todo!("#7344")
+    let (x, y) = t.dimensions(item);
+    let nudge = nudge(t, item);
+    coords::pos_to_absolute(v(), x, y, nudge)
 }
 
 /// `size_from_absolute(dst, v, item)`: the relative size of the absolute
@@ -69,20 +86,25 @@ pub fn size_from_absolute<T: ItemCoords>(
     item: T::Item,
     v: impl FnOnce() -> Vec2,
 ) -> Vec2 {
-    let _ = (t, item, v);
-    todo!("#7344")
+    let (_, y) = t.dimensions(item);
+    coords::size_from_absolute(v(), y)
 }
 
 /// `size_to_absolute(dst, v, item)`: the absolute size of the relative `v`.
 pub fn size_to_absolute<T: ItemCoords>(t: &mut T, item: T::Item, v: impl FnOnce() -> Vec2) -> Vec2 {
-    let _ = (t, item, v);
-    todo!("#7344")
+    let (_, y) = t.dimensions(item);
+    let nudge = nudge(t, item);
+    coords::size_to_absolute(v(), y, nudge)
 }
 
 /// `item_canvas_scale(dst, item)`: the item's scale on the current canvas.
 pub fn item_canvas_scale<T: ItemCoords>(t: &mut T, item: T::Item) -> Vec2 {
-    let _ = (t, item);
-    todo!("#7344")
+    if keep_scale(t, item) {
+        return t.scale(item);
+    }
+    let (_, y) = t.dimensions(item);
+    let scale_ref_y = t.scale_ref_y(item);
+    coords::item_canvas_scale(t.scale(item), y, scale_ref_y)
 }
 
 /// `item_relative_scale(dst, v, item)`: the scale `v` back on the item's
@@ -92,6 +114,10 @@ pub fn item_relative_scale<T: ItemCoords>(
     item: T::Item,
     v: impl FnOnce() -> Vec2,
 ) -> Vec2 {
-    let _ = (t, item, v);
-    todo!("#7344")
+    if keep_scale(t, item) {
+        return v();
+    }
+    let (_, y) = t.dimensions(item);
+    let scale_ref_y = t.scale_ref_y(item);
+    coords::item_relative_scale(v(), y, scale_ref_y)
 }

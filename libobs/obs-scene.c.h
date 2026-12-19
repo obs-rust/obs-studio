@@ -188,8 +188,10 @@ static uint32_t canvas_getheight(obs_weak_canvas_t *weak);
  * unity group, over obs_scene_dimensions_run() (#7264). */
 static inline void get_scene_dimensions(const obs_sceneitem_t *item, float *x, float *y);
 
-/* The coordinate wrappers, in obs-scenes-item-coords.c.h, later in this
- * unity group (#7344). The conversion itself is obs-scene-coords.c.h. */
+/* The coordinate wrappers: the static wrappers of
+ * obs-scenes-item-coords-fields.c.h, later in this unity group, over the
+ * obs_scene_item_coords_*() entries (#7344). The conversion itself is
+ * obs-scene-coords.c.h. */
 static inline void pos_from_absolute(struct vec2 *dst, const struct vec2 *v, const obs_sceneitem_t *item);
 static inline void pos_to_absolute(struct vec2 *dst, const struct vec2 *v, const obs_sceneitem_t *item);
 static inline void size_from_absolute(struct vec2 *dst, const struct vec2 *v, const obs_sceneitem_t *item);
