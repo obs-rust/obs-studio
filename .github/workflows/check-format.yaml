@@ -97,7 +97,7 @@ jobs:
       # swift-format ships in soldr's Darwin closure beside swiftc and runs on
       # Linux; a formatter compiles nothing and needs no Apple SDK (#7129).
       - name: Set Up soldr 🦀
-        uses: zackees/setup-soldr@33ae8a0656f5e317d7037c33addfb90648c537e6 # forge-ci/setup-soldr main (setup-soldr#797 remote tiers with build-cache off, setup-soldr#794 solo-toolchain-v4, setup-soldr#793 soldr 0.9.69)
+        uses: zackees/setup-soldr@67ef72557a0b0d7cae4decf5b5430f9a21659e1f # forge-ci/setup-soldr main (setup-soldr#817 S3 save counts journal-only history, setup-soldr#818 verify-compile-cache judges remote tiers, setup-soldr#797 remote tiers with build-cache off, setup-soldr#794 solo-toolchain-v4, setup-soldr#793 soldr 0.9.69)
         with:
           job-status: ${{ job.status }}
           verdict-scope: check-format
