@@ -239,6 +239,16 @@ not get a line.
   [#1238](https://github.com/obs-rust/obs-studio/pull/1238),
   [#1262](https://github.com/obs-rust/obs-studio/pull/1262),
   [#1264](https://github.com/obs-rust/obs-studio/pull/1264).
+- **Readable Live GPU Flame Graph.** The flame graph scales to OBS's own GPU
+  time by default, so a frame that uses 1% of the budget fills the graph with
+  labeled passes instead of slivers. A headline states OBS GPU time and its
+  share of the frame budget. A "Top passes by self time" table ranks the
+  costliest stages, scenes, sources and filters. "Waiting for the first GPU
+  frame…" replaces the old fake all-idle bar, and encoders that encoded nothing
+  no longer draw a Hardware Encode lane. "Show frame budget" brings back the
+  budget-scaled view, with the headroom named "Unused frame budget".
+  *All*, 2026-12-19. Issue
+  [#7272](https://github.com/obs-rust/obs-studio/issues/7272).
 - **Multi-GPU Inspector & Live GPU Flame Graph.** Clicking the GPU status light
   opens a single-instance, non-modal Multi-GPU Inspector dialog with 1 Hz live
   per-adapter utilization, VRAM usage/budget, engine breakdown, top GPU
