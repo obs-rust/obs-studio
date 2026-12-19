@@ -47,6 +47,7 @@ pub mod scene_group_transform;
 pub mod scene_insert_group;
 pub mod scene_item_names;
 pub mod scene_item_order;
+pub mod scene_item_texture;
 pub mod scene_item_transform;
 pub mod scene_load;
 pub mod scene_prune_sources;
