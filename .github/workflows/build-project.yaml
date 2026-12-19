@@ -4634,6 +4634,7 @@ jobs:
           restore-keys: windows-tier2-ccache-
 
       - name: Set Up ccache 🗄️
+        id: tier2-ccache
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
@@ -4657,6 +4658,7 @@ jobs:
             'CCACHE_SLOPPINESS=include_file_mtime,include_file_ctime'
           ) >> $env:GITHUB_ENV
           & (Join-Path $CcacheHome 'ccache.exe') --zero-stats
+          "epoch=$([DateTimeOffset]::UtcNow.ToUnixTimeSeconds())" >> $env:GITHUB_OUTPUT
 
       # cmocka took 37 s to build from source through vcpkg every run. vcpkg
       # reuses a package only for the same compiler, so the key names the runner
@@ -4688,6 +4690,20 @@ jobs:
           vcpkg install cmocka:x64-windows
           if ($LASTEXITCODE -ne 0) { throw "vcpkg install failed ($LASTEXITCODE)" }
           ./rust/tools/tier2-validate/validate.ps1 -CMockaPrefix "$env:VCPKG_INSTALLATION_ROOT/installed/x64-windows"
+          ccache --show-stats
+
+      # Drop entries this run did not use so the saved archive stays the size
+      # of one build, as windows-build does. Unpruned, the restored archive
+      # grew to CCACHE_MAXSIZE: 1.9 GB per master entry against ci.toml's
+      # 400MB family, and three between janitor sweeps pushed the repository
+      # past its 10GB, so GitHub evicted tier2-apt and others (#7300).
+      - name: Prune Tier 2 ccache 🧹
+        if: runner.os == 'Windows' && github.event_name != 'pull_request' && github.ref == 'refs/heads/master'
+        shell: pwsh
+        run: |
+          # Prune Tier 2 ccache 🧹
+          $Age = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() - ${{ steps.tier2-ccache.outputs.epoch }} + 60
+          ccache --evict-older-than "${Age}s"
           ccache --show-stats
 
       - name: Save Tier 2 ccache 💾
