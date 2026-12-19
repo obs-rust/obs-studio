@@ -64,6 +64,12 @@ class PushConcurrencyTest(unittest.TestCase):
         self.assertIn("group: push-build-${{ github.ref == 'refs/heads/master' && 'master' || github.run_id }}",
                       jobs("push.yaml")["build-project"])
 
+    def test_the_asan_refresh_still_runs_one_at_a_time(self):
+        # The per-ref workflow group used to serialize it; two close pushes
+        # that both find a stale archive must not both rebuild it.
+        refresh = jobs("push.yaml")["asan-cache-refresh"].split("    with:", 1)[0]
+        self.assertIn("    concurrency:\n      group: asan-cache-refresh\n      cancel-in-progress: false\n", refresh)
+
 
 class QueueHandOverTest(unittest.TestCase):
     def test_the_queue_build_uploads_what_master_would_save(self):
