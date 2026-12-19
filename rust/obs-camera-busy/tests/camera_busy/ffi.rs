@@ -72,7 +72,7 @@ fn begin_end_and_log_through_the_c_abi() {
                 shown,
                 show
             )),
-            "[camera-busy] /dev/obs-camera-busy-ffi-begin is busy, in use by another program: warning shown"
+            "[camera-busy] /dev/obs-camera-busy-ffi-begin is busy (holder unknown): warning shown"
         );
 
         let again = obs_camera_busy_begin(

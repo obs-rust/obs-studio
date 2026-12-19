@@ -469,14 +469,17 @@ pub fn closable_names(holders: &[Holder]) -> String {
 
 /// The log line for a warning and its decision.
 pub fn log_line(cause: Cause, device: &str, holders: &[Holder], show: Show) -> String {
-    let who = if holders.is_empty() {
-        "another program".to_owned()
-    } else {
-        holder_list(holders)
-    };
     let what = match cause {
-        Cause::Busy => format!("{device} is busy, in use by {who}"),
-        Cause::Opened => format!("{who} opened {device} while OBS uses it"),
+        Cause::Busy if holders.is_empty() => format!("{device} is busy (holder unknown)"),
+        Cause::Busy => format!("{device} is busy, in use by {}", holder_list(holders)),
+        Cause::Opened => {
+            let who = if holders.is_empty() {
+                "another program".to_owned()
+            } else {
+                holder_list(holders)
+            };
+            format!("{who} opened {device} while OBS uses it")
+        }
     };
     let decision = match show {
         Show::Dialog => "warning shown",
