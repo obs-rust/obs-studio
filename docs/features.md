@@ -1100,8 +1100,8 @@ not get a line.
   [#642](https://github.com/obs-rust/obs-studio/pull/642),
   [#664](https://github.com/obs-rust/obs-studio/pull/664),
   [#679](https://github.com/obs-rust/obs-studio/pull/679).
-- **OBS-Studio-Rust 1.0 stable release.** The certified 1.0.0 release is available; the crate version is now
-  1.0.1 so daily `1.0.1-beta.<date>` builds sort after it. A
+- **OBS-Studio-Rust 1.0 stable release.** The 1.0.1 stable release is available; the crate version is now
+  1.0.2 so daily `1.0.2-beta.<date>` builds sort after it. A
   maintainer dispatch of `release-rust.yaml` with `stable=true` publishes
   the next stable tag (`obs-studio-rust-v<crate>`) from master through every gate of the daily beta
   (builds, Tier 2, packaged-app smoke tests, AppImage), ready to certify. Its
