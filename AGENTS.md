@@ -38,6 +38,15 @@ role of a worker that is looking for issues ...`), also invoke the
 each tick moves your own PRs, checks master's health, then picks the next
 most important issue. Unlike the coordinator, you claim and do the work.
 
+## Evidence for new visual features
+
+For a PR that adds a visual feature, show the new behavior on the Linux
+build of the PR and link the evidence in the PR description. Use the OBS
+MCP to record a short video when motion, timing, or interaction is needed
+to demonstrate the behavior. Use a screenshot or a focused automated check
+when it adequately demonstrates the feature. Capture any video on demand
+and use the existing CI checks.
+
 ## Coordinator role
 
 When the maintainer runs you on a timer (`/loop 30m act as coordinator`,

@@ -43,8 +43,9 @@ started a background agent can end there.
      `git rebase --onto origin/master HEAD~<your commit count>`, push with
      `--force-with-lease`, retarget with `gh pr edit <N> --base master`, then
      close and reopen the PR. CI does not start after a retarget.
-   - Draft waiting on evidence: when the evidence is in, comment it, mark the
-     PR ready and queue it.
+   - Draft waiting on evidence: when the evidence is in, link it in the PR
+     description, mark the PR ready and queue it. For new visual features,
+     apply the [Linux evidence rule](../../../AGENTS.md#evidence-for-new-visual-features).
 3. **After any merge:** `git fetch origin && git rebase --autostash
    origin/master` in the checkout you work in.
 4. **Master health.** First the push runs on master: PR and merge-queue CI
