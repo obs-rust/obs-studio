@@ -2518,9 +2518,26 @@ jobs:
           cache-suffix: ${{ github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || '' }}
 
       # The script refreshes the apt lists, then resumes a slow download (#6002).
+      # Wine's .debs come from apt-seed.yaml's seed-wine archive (#7253); apt
+      # downloads only what it lacks. Only the seed saves it, on master.
+      - name: Prepare Wine Archive 📦
+        run: |
+          dir="$GITHUB_WORKSPACE/.wine-apt-archives"
+          mkdir -p "$dir"
+          chmod a+rwx "$dir"
+      - name: Restore Wine Archive 📦
+        uses: ./.github/actions/cache
+        with:
+          mode: restore
+          path: .wine-apt-archives/*.deb
+          key: wine-apt-ubuntu2604-${{ hashFiles('ci/wine-packages.txt') }}-complete
+          restore-keys: |
+            wine-apt-ubuntu2604-${{ hashFiles('ci/wine-packages.txt') }}-
+
       - name: Install Wine 🍷
         timeout-minutes: 18
-        run: sudo -E "$(command -v uv)" run --no-project ci/install_wine.py
+        # An argument: ubuntu-26.04's sudo-rs ignores -E, so env never arrives.
+        run: sudo -E "$(command -v uv)" run --no-project ci/install_wine.py --archives "$GITHUB_WORKSPACE/.wine-apt-archives"
 
       - name: Run Windows Rust Tests Under Wine 🍷
         run: uv run --no-project ci/windows_wine_tests.py
@@ -2662,9 +2679,26 @@ jobs:
       # Wine runs headless: ci/tier2_wine.py unsets DISPLAY/WAYLAND_DISPLAY and
       # creates its prefix itself, with the crash debugger disabled.
       # The script refreshes the apt lists, then resumes a slow download (#6002).
+      # Wine's .debs come from apt-seed.yaml's seed-wine archive (#7253); apt
+      # downloads only what it lacks. Only the seed saves it, on master.
+      - name: Prepare Wine Archive 📦
+        run: |
+          dir="$GITHUB_WORKSPACE/.wine-apt-archives"
+          mkdir -p "$dir"
+          chmod a+rwx "$dir"
+      - name: Restore Wine Archive 📦
+        uses: ./.github/actions/cache
+        with:
+          mode: restore
+          path: .wine-apt-archives/*.deb
+          key: wine-apt-ubuntu2604-${{ hashFiles('ci/wine-packages.txt') }}-complete
+          restore-keys: |
+            wine-apt-ubuntu2604-${{ hashFiles('ci/wine-packages.txt') }}-
+
       - name: Install Wine 🍷
         timeout-minutes: 18
-        run: sudo -E "$(command -v uv)" run --no-project ci/install_wine.py
+        # An argument: ubuntu-26.04's sudo-rs ignores -E, so env never arrives.
+        run: sudo -E "$(command -v uv)" run --no-project ci/install_wine.py --archives "$GITHUB_WORKSPACE/.wine-apt-archives"
 
       - name: Cross-Build Windows Tier 2 🔗
         run: uv run --no-project --with cmake==3.31.10 --with ninja==1.13.0 ci/cmocka_link_check.py --alias win-x64 --all-tests ${{ github.event_name == 'merge_group' && needs.check-event.outputs.cmocka_link == 'true' && '--include-link-checks' || '' }}

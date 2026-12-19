@@ -14,6 +14,9 @@ its budget runs out. The workflow then saves the result under the content key
 with the .deb count appended, which is the same key shape the build jobs
 restore by prefix, so the next build starts where this one finished.
 
+The seed-wine job runs the same loop for ci/wine-packages.txt (#7253):
+APT_SEED_LIST names that list and APT_SEED_ARCHIVES its archive directory.
+
 Exit status is 0 whenever at least one package arrived: a partial seed is
 still progress, and the save step runs either way.
 """
@@ -41,6 +44,9 @@ except ImportError:
 
 ROOT = Path(__file__).resolve().parent.parent
 PACKAGES = ROOT / 'rust' / 'tools' / 'linux-validate' / 'apt-packages.txt'
+# The Wine lanes seed their own list the same way (#7253): APT_SEED_LIST
+# names it, relative to the repository root, and APT_SEED_ARCHIVES its archive.
+LIST_ENV = 'APT_SEED_LIST'
 
 # Four times the ~11 minutes a slow link needs, so a single run usually
 # finishes; a run that runs out still leaves a larger archive behind.
@@ -59,6 +65,15 @@ def selected_packages(path: Path = PACKAGES) -> list[str]:
         if name:
             names.append(name)
     return names
+
+
+def package_list() -> Path:
+    """The list to seed: $APT_SEED_LIST, or the Tier 2 list."""
+    raw = os.environ.get(LIST_ENV, '')
+    if not raw:
+        return PACKAGES
+    path = Path(raw)
+    return path if path.is_absolute() else ROOT / path
 
 
 def archive_count(directory: Path) -> int:
@@ -135,14 +150,14 @@ def seed(directory: Path, packages: list[str], budget: int, attempts: int) -> in
 
 
 def main() -> None:
-    raw = os.environ.get('TIER2_APT_ARCHIVES', '')
+    raw = os.environ.get('APT_SEED_ARCHIVES', '') or os.environ.get('TIER2_APT_ARCHIVES', '')
     if not raw:
-        raise SystemExit('TIER2_APT_ARCHIVES must point at the shared archive directory')
+        raise SystemExit('APT_SEED_ARCHIVES (or TIER2_APT_ARCHIVES) must point at the archive directory')
     directory = Path(raw)
     directory.mkdir(parents=True, exist_ok=True)
     budget = int(os.environ.get('SEED_BUDGET_SECONDS', DEFAULT_BUDGET_SECONDS))
     attempts = int(os.environ.get('SEED_ATTEMPTS', DEFAULT_ATTEMPTS))
-    count = seed(directory, selected_packages(), budget, attempts)
+    count = seed(directory, selected_packages(package_list()), budget, attempts)
     print(f'seeded {count} packages into {directory}', flush=True)
     sys.exit(0 if count else 1)
 

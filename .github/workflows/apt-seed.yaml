@@ -1,5 +1,5 @@
 name: Apt Seed
-run-name: Seed the Tier 2 apt archive 📦
+run-name: Seed the Tier 2 and Wine apt archives 📦
 # The Tier 2 jobs download ~339 MB of .debs inside a ten-minute step, so on a
 # slow link no build ever finishes the download and the archive never grows
 # (#5522 keeps partial downloads; this job is what fills the rest). It has no
@@ -93,3 +93,70 @@ jobs:
           mode: save
           path: .tier2-apt-archives/*.deb
           key: tier2-apt-ubuntu2604-f144425f-${{ hashFiles('rust/tools/linux-validate/apt-packages.txt') }}-${{ steps.apt-count.outputs.count }}
+  # Wine for the two Linux-hosted Windows lanes (#7253): the same seed for
+  # ci/wine-packages.txt, about 248 MB that both Wine jobs used to fetch from
+  # archive.ubuntu.com on every run. It runs on the image those jobs use, so
+  # apt resolves the same closure, and they restore this key by prefix before
+  # ci/install_wine.py.
+  seed-wine:
+    timeout-minutes: 55
+    name: Seed Wine apt Archive 🍷
+    if: github.event_name != 'schedule' || github.repository == 'obs-rust/obs-studio'
+    runs-on: ubuntu-26.04
+    env:
+      APT_SEED_LIST: ci/wine-packages.txt
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      # As in seed: only the requested ref's package list, never its code. A
+      # ref from before the Wine list existed keeps master's list.
+      - name: Check Out Package List 🧾
+        if: inputs.source_ref != '' && inputs.source_ref != 'master'
+        env:
+          SOURCE_REF: ${{ inputs.source_ref }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --depth=1 \
+            "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" \
+            "${SOURCE_REF}"
+          if git cat-file -e "FETCH_HEAD:${APT_SEED_LIST}" 2>/dev/null; then
+            git checkout FETCH_HEAD -- "${APT_SEED_LIST}"
+          fi
+          echo "seeding the Wine package list from ${SOURCE_REF}:"
+          git diff --stat HEAD -- "${APT_SEED_LIST}"
+      - uses: astral-sh/setup-uv@bec219d24cd3e171d82865faccec33120bb574f4 # v10.1.0
+        with:
+          save-cache: ${{ github.ref == 'refs/heads/master' }}
+          enable-cache: false
+      # Same directory and cache path as the Wine jobs' Restore Wine Archive.
+      - name: Prepare Archive 📦
+        run: |
+          dir="$GITHUB_WORKSPACE/.wine-apt-archives"
+          mkdir -p "$dir"
+          chmod a+rwx "$dir"
+          echo "APT_SEED_ARCHIVES=$dir" >> "$GITHUB_ENV"
+      - uses: ./.github/actions/cache
+        id: apt-cache
+        with:
+          mode: restore
+          path: .wine-apt-archives/*.deb
+          key: wine-apt-ubuntu2604-${{ hashFiles('ci/wine-packages.txt') }}-complete
+          restore-keys: |
+            wine-apt-ubuntu2604-${{ hashFiles('ci/wine-packages.txt') }}-
+      - name: Download Missing Packages 📦
+        run: uv run --no-project ci/seed_apt_cache.py
+      - name: Count apt Downloads 📦
+        id: apt-count
+        run: |
+          count=$(find "${APT_SEED_ARCHIVES}" -maxdepth 1 -type f -name '*.deb' | wc -l)
+          echo "count=$count" >> "$GITHUB_OUTPUT"
+          echo "Wine apt archive holds $count downloaded .deb files"
+      - name: Save Wine apt Downloads 💾
+        if: github.ref == 'refs/heads/master' && steps.apt-count.outputs.count != '0'
+        uses: ./.github/actions/cache
+        with:
+          mode: save
+          path: .wine-apt-archives/*.deb
+          key: wine-apt-ubuntu2604-${{ hashFiles('ci/wine-packages.txt') }}-${{ steps.apt-count.outputs.count }}
