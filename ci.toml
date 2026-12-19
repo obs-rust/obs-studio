@@ -76,8 +76,12 @@ ci-full = { add = { platforms = "all" } }
 
 # -- Caches -------------------------------------------------------------------
 # Only default-branch runs save (write-on); PRs and merge groups restore, so there is
-# no PR delta layer. Sizes: the largest live entry of each family
-# (gh api repos/obs-rust/obs-studio/actions/caches, 2026-10-15), rounded up.
+# no PR delta layer. Sizes: the largest live entry of each family (or the sum
+# of the entries that share a shape) plus 25% growth room, rounded up, and no
+# more than 4x it; measured 2026-12-19 from `gh cache list` and the janitor's
+# own log (ci/fixtures/cache-family-live-entries.json, #7241). The declared
+# families leave about 2.5 GiB of the budget free, so the end-of-queue sweep
+# has room for an entry that outgrows its family until its writer is fixed.
 [cache]
 budget = "10GB"
 write-on = ["main", "nightly"]
@@ -89,9 +93,15 @@ pr = { mode = "none", families = [], max-per-pr = "0MB", budget = "0MB", trim = 
 # zackees/setup-soldr verdict ledger: small entries, master publishes, PRs
 # replay them (docs/ci-tooling.md). About 25 entries and 25 KB per run (#2661).
 soldr-verdict = { prefix = "soldr-verdict-", max = "1MB", evict = "lru" }
-# zackees/setup-soldr (build-project.yaml, release-rust.yaml).
-registry = { via = "setup-soldr:cargo-registry", max = "60MB", per = "platform" }
-# Fast Gate and Cross Lint share one Linux layer. Largest layers measured on
+# zackees/setup-soldr (build-project.yaml, release-rust.yaml). 2026-12-19: a full
+# Linux registry is 76.9 MB (60MB held only the partial ones), macOS 8.7 MB, and
+# Windows keeps two lockfiles, 22.0 + 12.9 MB.
+registry = { via = "setup-soldr:cargo-registry", max = "96MB", shapes = { linux = { max = "96MB" }, macos = { max = "12MB" }, windows = { max = "44MB" } } }
+# The v4 cook layers (setup-soldr#513 capture boundary) are small: 2026-12-19
+# Linux 44.7 MB, macOS 24.1 MB, Windows 45.3 + 62.5 MB (two profiles). Each
+# shape holds two profiles with 25% room; the 1.4 GB / 900 MB / 1.1 GB shapes
+# below sized the v2/v3 layers and held 3.4 GiB for 131 MB of entries (#7241).
+# History: Fast Gate and Cross Lint share one Linux layer. Largest layers measured on
 # 2026-11-03: Linux 1.20 GB, macOS 0.77 GB, Windows 0.95 GB. At 1.4 GB / 400 MB /
 # 650 MB the janitor evicted one layer on each queue run, and the next master
 # push saved it again (#2661).
@@ -102,19 +112,30 @@ registry = { via = "setup-soldr:cargo-registry", max = "60MB", per = "platform" 
 # until the next run ended (#3166; sizes measured 2026-10-31: Linux 1.29-1.51
 # GB, macOS 0.72 GB, Windows 0.80-0.84 GB). setup-soldr 735b5e6 (#4954) writes
 # cook-base-v4- keys (forge-ci/setup-soldr#513 cook capture boundary).
-deps = { prefix = "cook-base-v4-", max = "900MB", evict = "lru", shapes = { linux = { max = "1.4GB" }, macos = { max = "900MB" }, windows = { max = "1.1GB" } } }
+deps = { prefix = "cook-base-v4-", max = "136MB", evict = "lru", shapes = { linux = { max = "112MB" }, macos = { max = "64MB" }, windows = { max = "136MB" } } }
 # Embedded compiler-store transport is disabled at every setup-soldr callsite.
 # No family: legacy setup-soldr-buildcache-v2-* entries may be reclaimed.
 # Declared by prefix, as `deps` is: the pinned linter resolves
 # `via = "setup-soldr:solo-toolchain"` to solo-toolchain-v3-, but setup-soldr
 # 33ae8a0 writes solo-toolchain-v4- keys (forge-ci/setup-soldr#794: dated
 # nightlies save again, and the key no longer carries the soldr version).
-toolchain = { prefix = "solo-toolchain-v4-", max = "190MB", per = "platform" }
-# No family for setup-soldr's catalogue layer (setup-soldr-catalogue-v1-*,
-# forge-ci/setup-soldr#796 item 1; 71 MB for a Linux entry in setup-soldr's own
-# CI): the declared families already fill the 10 GB budget, so the janitor
-# reclaims those entries until a family is given room (#7241).
-soldr-mini = { via = "setup-soldr:soldr-mini", max = "15MB", per = "platform" }
+# 2026-12-19: Linux 196.6 MB, macOS 130.7 MB, Windows 170.8 MB (190MB per
+# platform was under the Linux and Windows toolchains).
+toolchain = { prefix = "solo-toolchain-v4-", max = "250MB", shapes = { linux = { max = "250MB" }, macos = { max = "170MB" }, windows = { max = "220MB" } } }
+# The record of the rustc a solo-toolchain entry was saved with
+# (forge-ci/setup-soldr#636, about 280 B). Undeclared, the janitor deleted it
+# on every sweep, so a restore found no identity to validate against.
+solo-identity = { prefix = "solo-identity-v1-", max = "1MB" }
+# setup-soldr's catalogue layer (forge-ci/setup-soldr#796 item 1): soldr's
+# content-addressed download store plus SOLDR_SHARED_TOOLS_DIR. Undeclared, the
+# janitor deleted every entry as soon as it was saved (#7241). Release run
+# 50501601404 saved Linux 489.9 MB (Tier 2 container), macOS 88.8 MB and
+# Windows 48.7 MB. Its Linux host entry was 4.0 GB because one key serves the
+# cross-SDK lint job and every other Linux job, and archives and extracted
+# trees are both cached (forge-ci/setup-soldr#819); that one is not sized here.
+setup-soldr-catalogue = { prefix = "setup-soldr-catalogue-v1-", max = "616MB", evict = "lru", shapes = { linux = { max = "616MB" }, macos = { max = "112MB" }, windows = { max = "64MB" } } }
+# 2026-12-19: 20.9 / 16.5 / 20.4 MB (15MB was under all three).
+soldr-mini = { via = "setup-soldr:soldr-mini", max = "26MB", per = "platform" }
 # astral-sh/setup-uv's own cache.
 uv = { via = "setup-uv", max = "50MB" }
 # First-match classification: keep this specific prefix before zccache-.
@@ -122,13 +143,19 @@ uv = { via = "setup-uv", max = "50MB" }
 # (ci/fixtures/queue-compiler-caches.json). Independent LRU
 # protection prevents newer nightly writes from evicting that queue seed.
 # A run restores the newest entry, so older ones hold no reuse (#2661).
-zccache-tier2 = { prefix = "zccache-tier2-linux-", max = "700MB", evict = "lru" }
+# Largest of 32 entries the janitor listed 2026-12-08..19: 317.1 MB. 480MB
+# keeps the 475 MB queue seed floor of ci/test_tier2_cache_retention.py.
+zccache-tier2 = { prefix = "zccache-tier2-linux-", max = "480MB", evict = "lru" }
 # The PR asan job restores master's sanitize archive: 753,363,578 B on
 # 2026-10-30 (ci/fixtures/sanitize-compiler-cache.json). At 300MB the janitor
 # evicted it and PR asan jobs built cold, 40-55 min against 25 min (#1801).
 # Its own family, before zccache-: inside zccache, the tsan and valgrind archives
 # used the same budget, and all three were deleted on 2026-11-01 (#3501).
-zccache-sanitize-asan = { prefix = "zccache-sanitize-asan-", max = "1.2GB", evict = "lru" }
+# Largest kept 2026-12-08..19: 762.8 MB, so 960MB.
+zccache-sanitize-asan = { prefix = "zccache-sanitize-asan-", max = "960MB", evict = "lru" }
+# appimage: 1.02 GB on 2026-12-19, up from 527 MB on 2026-12-08, because
+# appimage.yaml saves the restored store unpruned, as windows-tier2-ccache did
+# before #7312. The shape stays at 400MB; the writer needs the same prune.
 zccache = { prefix = "zccache-", max = "500MB", evict = "lru", shapes = { appimage = { max = "400MB" } } }
 # Phase A of #1801 (Decided 2026-10-30): the six app-build families
 # (flatpak-builder, windows-ccache-x64/-arm64, zccache-ubuntu,
@@ -141,8 +168,11 @@ zccache = { prefix = "zccache-", max = "500MB", evict = "lru", shapes = { appima
 # AppImage (appimage.yaml): cargo and the test images' packages.
 # Legacy apt-appimage- and ccache-appimage- have no consumers or live entries;
 # they deliberately have no retention family (#1269).
-appimage-cargo = { prefix = "cargo-appimage-", max = "500MB", evict = "lru" }
-appimage-testpkgs = { prefix = "testpkgs-", max = "250MB" }
+# A run restores the newest cargo entry: 230.5 MB on 2026-12-19.
+appimage-cargo = { prefix = "cargo-appimage-", max = "290MB", evict = "lru" }
+# One package archive per test image, all three live: Arch 169.1 MB, Ubuntu
+# 22.04 152.0 MB, Ubuntu 24.04 170.8 MB (250MB in total counted one image).
+appimage-testpkgs = { prefix = "testpkgs-", max = "216MB", shapes = { archlinux = { max = "216MB" }, ubuntu-22 = { max = "192MB" }, ubuntu-24 = { max = "216MB" } } }
 # Known CodeQL overlay bases: observed C++ ~131 MB and Python ~11 MB.
 # Automatic default setup is disabled; scans run nightly in scheduled.yaml.
 # Retain bounded known keys rather than letting maintenance delete them as unknown.
@@ -159,10 +189,13 @@ tier2-apt = { prefix = "tier2-apt-", max = "250MB", evict = "lru" }
 # Wine's .debs for the two Wine jobs (#7253): `Fetched 248 MB` (decimal) in
 # run 50412416920, already compressed, so one archive is ~237 MiB. Only
 # apt-seed.yaml's seed-wine job saves it; the jobs restore the newest entry.
-wine-apt = { prefix = "wine-apt-", max = "240MB", evict = "lru" }
-targets-ccache = { prefix = "targets-ccache-linux-", max = "300MB", evict = "lru" }
-# Host package archive: measured ~147 MB; isolated from container package versions.
-targets-apt = { prefix = "targets-apt-", max = "200MB", evict = "lru" }
+# Largest kept 2026-12-08..19: 247.6 MB, under 2% below 240MB, so 310MB.
+wine-apt = { prefix = "wine-apt-", max = "310MB", evict = "lru" }
+# Largest listed 2026-12-08..19: 249.6 MB.
+targets-ccache = { prefix = "targets-ccache-linux-", max = "320MB", evict = "lru" }
+# Host package archive, isolated from container package versions: measured
+# ~147 MB, largest listed 2026-12-08..19 187.2 MB.
+targets-apt = { prefix = "targets-apt-", max = "240MB", evict = "lru" }
 # Added on master after #957 was written.
 tier2-ctest-cost = { prefix = "tier2-ctest-cost-", max = "1MB" }
 # The libobs lib-module archives (#3264): one set per master commit, pruned
@@ -175,7 +208,8 @@ macos-tier2-xcas = { prefix = "macos-tier2-xcas-", max = "200MB", evict = "lru" 
 # Pruned master archive 507,448,340 B; real warm consumer working store
 # 508,489,050 B. The 650M working cap preserves >25% growth room (#1269).
 qt-ccache = { prefix = "qt-ccache-linux-", max = "750MB", evict = "lru" }
-vcpkg-cmocka = { prefix = "vcpkg-bin-cmocka-", max = "100MB" }
+# The cmocka binary package: 522,166 B on 2026-12-16.
+vcpkg-cmocka = { prefix = "vcpkg-bin-cmocka-", max = "1MB" }
 # Immutable dependency archives measured 25.3/66.3 MB; each allowance >2x.
 libs-qt = { prefix = "libs-qt-", max = "64MB" }
 libs-ffmpeg = { prefix = "libs-ffmpeg-", max = "128MB" }

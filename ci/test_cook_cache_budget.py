@@ -16,8 +16,11 @@ class CookCacheBudgetTest(unittest.TestCase):
         match = re.fullmatch(r"([0-9.]+)(MB|GB)", size)
         self.assertIsNotNone(match)
         allowance = float(match[1]) * {"MB": 1_000_000, "GB": 1_000_000_000}[match[2]]
-        # API snapshot after master bf187 seeded the explicit dev profile.
-        required = 621_978_240 + 636_783_114
+        # Two profiles of the v4 Linux layer: 44,714,074 B on 2026-12-19 for the
+        # one live then (#7241; Windows had both, 45.3 and 62.5 MB). The v3
+        # snapshot after master bf187 seeded the dev profile was
+        # 621,978,240 + 636,783,114 B.
+        required = 2 * 44_714_074
         self.assertGreaterEqual(allowance, required)
         self.assertEqual(family["evict"], "lru")
         self.assertEqual(config["cache"]["budget"], "10GB")
