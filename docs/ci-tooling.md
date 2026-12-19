@@ -118,10 +118,16 @@ fewer than 20 compilations. Every setup-soldr call site also sets
 
 The hosted Tier 2 Linux C cache (`.tier2-zccache`) is restored on every run
 and saved only by master. Before the master build, `ci/tier2_zccache_bound.py`
-runs one zccache disk-maintenance pass with `ZCCACHE_CACHE_SIZE_BYTES` set to
-the 2 GiB cap, which evicts the least recently used entries and keeps the
-rest. It used to delete the whole cache above the cap, so master rebuilt C
-cold and saved a cold cache for every PR (#7243).
+runs one zccache disk-maintenance pass, which evicts the least recently used
+entries and keeps the rest; the merge queue runs the same pass after its build,
+before it hands the cache over. It used to delete the whole cache above the
+cap, so master rebuilt C cold and saved a cold cache for every PR (#7243).
+zccache's `ZCCACHE_CACHE_SIZE_BYTES` budgets only the allocated bytes of its
+artifacts, evicts only once they reach it (then to 80%), and a Pressure pass may
+skip below half of it without logging. So the bound measures the directory as
+`du` does, gives the artifacts the cap minus everything else in the directory,
+and removes the daily-Full marker so the pass always runs (#7293). A budget of
+the whole 2 GiB cap never got the directory under it.
 Soldr 0.9.38 fixes source mtime truncation during archive replay (#1359).
 Regenerated local `obs-util` full and base plus delta archives preserve the
 exact nanosecond timestamp and report Fresh with the wrapper disabled. The
@@ -1376,6 +1382,13 @@ master keys. They sit outside the build group, so no newer push supersedes them.
   zstd installed. Otherwise the saved entry would not match the restore.
 - The master build of a published commit later collides on the same key and
   skips its save. That is expected.
+- The master build of an *older* commit can finish after a newer commit was
+  published, and a prefix restore takes the newest-created entry. So before a
+  master build saves either family, `ci/tier2_cache_supersede.py` skips the save
+  when the family holds an entry for a descendant of its commit (GitHub compare
+  `ahead`). The writer decides, by history rather than clock: the restore side
+  needs its prefix fallback, and "created after the run started" would let an
+  ancestor's late publish drop a newer commit's save (#7294).
 - The Actions layers that setup-soldr saves (toolchain, registry, cook) are
   keyed by toolchain and lockfile, not by commit, so a superseded build only
   delays them when those inputs change. Compile caches from the queue go to
