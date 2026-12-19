@@ -184,6 +184,25 @@ cmake() {
                 self.assertIn('MCP cache bypass: ' + expected, result.stdout)
                 self.assertEqual(Path(directory, 'build.calls').read_text().strip(), '2')
 
+    def test_mcp_cargo_keeps_soldrs_own_wrapper_after_recovery(self):
+        # The recovery bypass is for the standalone C/C++ daemon that failed.
+        # soldr's rustc wrapper runs its own daemon and store, and Forge needs
+        # that wrapper: with ZCCACHE_DISABLE=1 and the job's
+        # SOLDR_CODEGEN_BACKEND=forge (honoured since forge-ci/setup-soldr#795)
+        # soldr refuses with "Forge unavailable: requires the managed Soldr
+        # rustc wrapper" (run 50486017364, #7241). So each soldr cargo in
+        # mcp-tests.sh drops the bypass; its plugin builds keep it.
+        script = (ROOT / "rust/tools/linux-validate/mcp-tests.sh").read_text()
+        cargo = [line for line in script.splitlines() if "soldr cargo" in line]
+        self.assertTrue(cargo)
+        for line in cargo:
+            with self.subTest(line=line.strip()):
+                self.assertIn("env -u ZCCACHE_DISABLE soldr cargo", line)
+        plugins = script.split('echo "== MCP: build obs-tests-app test binary"', 1)[0]
+        self.assertIn("cmake --build", plugins)
+        self.assertNotIn("ZCCACHE_DISABLE", plugins)
+        self.assertNotIn("unset ZCCACHE_DISABLE", script)
+
     def test_recovery_clears_the_daemon_cool_down(self):
         # zccache 1.15.5 keeps the cache root in its recovery cool-down after
         # `zccache stop`, and the launcher then refuses even with
