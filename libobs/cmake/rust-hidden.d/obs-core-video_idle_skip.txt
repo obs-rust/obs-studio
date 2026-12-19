@@ -1,0 +1,4 @@
+# obs-video-idle-skip.c.h: obs-video.c.h calls obs_video_can_skip_idle_render()
+# inside libobs. Declared in obs-video-idle-skip.h without EXPORT, so the shim
+# stays hidden the same way (#7288).
+obs_video_can_skip_idle_render

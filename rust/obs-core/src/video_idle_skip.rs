@@ -22,8 +22,6 @@
     clippy::unimplemented,
     clippy::unreachable
 )]
-// RED seam: removed when the predicate is ported.
-#![allow(clippy::todo)]
 
 /// What `output_frame()` looks at (`struct obs_video_idle_skip_input`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -51,6 +49,21 @@ pub struct IdleSkipInput {
 /// The caller answers `false` for a NULL input before reaching this function
 /// (see [`crate::ffi::video_idle_skip::obs_video_can_skip_idle_render`]).
 #[must_use]
-pub fn can_skip_idle_render(_input: &IdleSkipInput) -> bool {
-    todo!()
+pub fn can_skip_idle_render(input: &IdleSkipInput) -> bool {
+    if input.raw_active || input.gpu_active {
+        return false;
+    }
+    if input.draw_callbacks > 0 || input.rendered_callbacks > 0 {
+        return false;
+    }
+    if input.pending_frames > 0 {
+        return false;
+    }
+    if input.encoder_only_mix {
+        return true;
+    }
+    if !input.display_managed {
+        return false;
+    }
+    input.enabled_displays == 0
 }
