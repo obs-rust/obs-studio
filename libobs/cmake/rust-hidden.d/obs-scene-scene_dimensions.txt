@@ -1,0 +1,5 @@
+# obs_scene_dimensions_run(): get_scene_dimensions() of
+# obs-scenes-scene-dimensions.c.h, the canvas size the scene item coordinate
+# conversions and obs_scene_add_internal() read inside libobs (#7264). Not in
+# any public header, so the shim stays hidden.
+obs_scene_dimensions_run

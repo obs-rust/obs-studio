@@ -1,12 +1,13 @@
 #include "libobs/build/libobs.pch.h"
 
-/* get_scene_dimensions(), moved verbatim out of obs-scene.c.h (#7264). It
- * answers the canvas size a scene item's relative coordinates are measured
- * against, for pos_from_absolute(), pos_to_absolute(), size_from_absolute(),
- * size_to_absolute(), item_canvas_scale(), item_relative_scale() and
- * obs_scene_add_internal() (the new item's scale_ref) in obs-scene.c.h,
- * which declares it with scene_getwidth(), scene_getheight() and the static
- * canvas_getwidth() and canvas_getheight() it calls. */
+/* get_scene_dimensions(), moved verbatim out of obs-scene.c.h (#7264), kept
+ * for the C reference (group libobs.ported-scenes-scene-dimensions), where
+ * obs-scenes-scene-dimensions-entry.c.h gives it the
+ * obs_scene_dimensions_run() symbol and its canvas reads. The hybrid runs the
+ * Rust port (obs-scene::scene_dimensions) over
+ * obs-scenes-scene-dimensions-fields.c.h, whose static wrapper keeps the name
+ * for the coordinate conversions and obs_scene_add_internal() in
+ * obs-scene.c.h. */
 
 static inline void get_scene_dimensions(const obs_sceneitem_t *item, float *x, float *y)
 {
