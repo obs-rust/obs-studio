@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import importlib.util
+import io
 from pathlib import Path
 import subprocess
 import sys
@@ -66,6 +67,107 @@ class ParsePrintUrisTest(unittest.TestCase):
                 ),
             ],
         )
+
+
+# GitHub's runner image points apt at a mirror list (#7329): every
+# `--print-uris` line is mirror+file:, which apt resolves by reading the list.
+RUNNER_MIRROR_LIST = (
+    "http://azure.archive.ubuntu.com/ubuntu/\tpriority:1\n"
+    "# comment lines and blanks are not mirrors\n"
+    "\n"
+    "https://archive.ubuntu.com/ubuntu/\tpriority:2\n"
+    "https://security.ubuntu.com/ubuntu/\tpriority:3\n"
+)
+RUNNER_DEBS = (
+    ("pool/universe/c/cmocka/libcmocka0_2.0.2-1_amd64v3.deb",
+     "libcmocka0_2.0.2-1_amd64v3.deb", 29332),
+    ("pool/main/m/mesa/libgl1-mesa-dev_26.2.4-1ubuntu1%7e26.04.1_amd64v3.deb",
+     "libgl1-mesa-dev_26.2.4-1ubuntu1~26.04.1_amd64v3.deb", 16492),
+    ("pool/universe/w/websocketpp/libwebsocketpp-dev_0.8.2%2bgit20250909-2_amd64v3.deb",
+     "libwebsocketpp-dev_0.8.2+git20250909-2_amd64v3.deb", 125788),
+)
+
+
+def runner_print_uris(mirror_list: Path) -> str:
+    """The print-uris lines run 50507267545 logged, pointed at `mirror_list`."""
+    return "".join(
+        f"'mirror+file:{mirror_list}/{pool}' {name} {size} MD5Sum:001cc5a1e5c33c78e300713ea69439fc\n"
+        for pool, name, size in RUNNER_DEBS
+    )
+
+
+class MirrorListUrisTest(unittest.TestCase):
+    """apt_fast resolves mirror+file: URIs the way apt does (#7329)."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.mirror_list = Path(self._tmp.name) / "apt-mirrors.txt"
+        self.mirror_list.write_text(RUNNER_MIRROR_LIST, encoding="utf-8")
+
+    def test_runner_mirror_list_lines_yield_the_full_set(self):
+        uris = apt_fast.parse_print_uris(runner_print_uris(self.mirror_list))
+        self.assertEqual([uri.filename for uri in uris], [name for _, name, _ in RUNNER_DEBS])
+        for uri, (pool, _, size) in zip(uris, RUNNER_DEBS):
+            self.assertEqual(uri.size, size)
+            # Priority order: apt tries the lowest priority value first.
+            self.assertEqual(
+                [uri.url, *uri.mirrors],
+                [
+                    f"http://azure.archive.ubuntu.com/ubuntu/{pool}",
+                    f"https://archive.ubuntu.com/ubuntu/{pool}",
+                    f"https://security.ubuntu.com/ubuntu/{pool}",
+                ],
+            )
+
+    def test_aria2_input_carries_every_mirror(self):
+        uris = apt_fast.parse_print_uris(runner_print_uris(self.mirror_list))
+        payload = apt_fast.build_aria2_input(uris, dell_layer_c=True)
+        for pool, name, _ in RUNNER_DEBS:
+            self.assertIn(
+                f"http://azure.archive.ubuntu.com/ubuntu/{pool}\t"
+                f"https://archive.ubuntu.com/ubuntu/{pool}\t"
+                f"https://security.ubuntu.com/ubuntu/{pool}\n  out={name}\n",
+                payload,
+            )
+
+    def test_the_seed_shares_apt_fast_parser(self):
+        # One parser, so the seed and apt_fast cannot drift apart again (#7300).
+        seed_path = Path(__file__).resolve().with_name("seed_apt_cache.py")
+        spec = importlib.util.spec_from_file_location("seed_apt_cache_7329", seed_path)
+        assert spec is not None and spec.loader is not None
+        seed = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(seed)
+        output = runner_print_uris(Path("/no/such/apt-mirrors.txt"))
+        self.assertEqual(
+            seed.parse_closure(output),
+            {line.filename for line in apt_fast.parse_print_uri_lines(output)},
+        )
+        self.assertFalse(hasattr(seed, "_CLOSURE_LINE"), "the seed keeps its own URI pattern")
+
+    def test_zero_fetchable_uris_for_named_debs_warns_loudly(self):
+        output = runner_print_uris(Path(self._tmp.name) / "missing-list.txt")
+        completed = subprocess.CompletedProcess(args=[], returncode=0, stdout=output, stderr="")
+        with (
+            mock.patch.object(apt_fast.subprocess, "run", return_value=completed),
+            mock.patch("sys.stdout", new_callable=io.StringIO) as out,
+        ):
+            uris, error = apt_fast._resolve_uris(["install", "-y", "foo"], use_sudo=False, timeout=30)
+        self.assertIsNone(uris)
+        self.assertEqual(error, "no fetchable uris")
+        self.assertIn("::warning", out.getvalue())
+        self.assertIn("3 .deb(s)", out.getvalue())
+
+    def test_nothing_to_install_stays_quiet(self):
+        completed = subprocess.CompletedProcess(args=[], returncode=0, stdout="0 upgraded, 0 newly installed\n", stderr="")
+        with (
+            mock.patch.object(apt_fast.subprocess, "run", return_value=completed),
+            mock.patch("sys.stdout", new_callable=io.StringIO) as out,
+        ):
+            uris, error = apt_fast._resolve_uris(["install", "-y", "foo"], use_sudo=False, timeout=30)
+        self.assertIsNone(uris)
+        self.assertEqual(error, "no uris")
+        self.assertNotIn("::warning", out.getvalue())
 
 
 class ArchivesDirAndFilterTest(unittest.TestCase):
