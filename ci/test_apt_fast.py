@@ -122,7 +122,7 @@ class MirrorListUrisTest(unittest.TestCase):
 
     def test_aria2_input_carries_every_mirror(self):
         uris = apt_fast.parse_print_uris(runner_print_uris(self.mirror_list))
-        payload = apt_fast.build_aria2_input(uris, dell_layer_c=True)
+        payload = apt_fast.build_aria2_input(uris)
         for pool, name, _ in RUNNER_DEBS:
             self.assertIn(
                 f"http://azure.archive.ubuntu.com/ubuntu/{pool}\t"
@@ -130,6 +130,51 @@ class MirrorListUrisTest(unittest.TestCase):
                 f"https://security.ubuntu.com/ubuntu/{pool}\n  out={name}\n",
                 payload,
             )
+
+    def test_hosted_prefetch_uses_only_runner_mirrors_in_priority_order(self):
+        # #7339: hosted mode added archive.ubuntu.com and mirrors.edge.kernel.org
+        # to every file, and aria2c's default feedback selector opens new
+        # connections on hosts not yet in use, so files waited on mirrors that
+        # stalled or lacked the amd64v3 pool (run 50522938136: 28 s vs ~4 s).
+        # The runner's list, in apt's priority order, is the whole URI set, and
+        # aria2c walks it in that order: the next mirror is failover only.
+        archives = Path(self._tmp.name) / "archives"
+        archives.mkdir()
+        stdout = runner_print_uris(self.mirror_list)
+        seen: dict[str, object] = {}
+
+        def fake_run(cmd, **kwargs):
+            if "--print-uris" in cmd:
+                return subprocess.CompletedProcess(cmd, 0, stdout=stdout, stderr="")
+            if cmd[0].endswith("aria2c"):
+                seen["cmd"] = list(cmd)
+                seen["input"] = Path(cmd[cmd.index("--input-file") + 1]).read_text(encoding="utf-8")
+                return subprocess.CompletedProcess(cmd, 0)
+            raise AssertionError(f"unexpected command: {cmd}")
+
+        with (
+            mock.patch.object(apt_fast.shutil, "which", side_effect=lambda name: f"/usr/bin/{name}"),
+            mock.patch.object(apt_fast.subprocess, "run", side_effect=fake_run),
+            mock.patch("sys.stdout", new_callable=io.StringIO),
+        ):
+            apt_fast.prefetch_apt_uris(
+                ["install", "-y", "-o", f"Dir::Cache::archives={archives}", "pkg"],
+                env={"FORGE_FALLBACK_CACHE": "off"},
+            )
+
+        url_lines = [line for line in str(seen["input"]).splitlines() if not line.startswith(" ")]
+        self.assertEqual(
+            url_lines,
+            [
+                f"http://azure.archive.ubuntu.com/ubuntu/{pool}\t"
+                f"https://archive.ubuntu.com/ubuntu/{pool}\t"
+                f"https://security.ubuntu.com/ubuntu/{pool}"
+                for pool, _, _ in RUNNER_DEBS
+            ],
+        )
+        self.assertNotIn("mirrors.edge.kernel.org", seen["input"])
+        self.assertNotIn("http://archive.ubuntu.com", seen["input"])
+        self.assertIn("--uri-selector=inorder", seen["cmd"])
 
     def test_the_seed_shares_apt_fast_parser(self):
         # One parser, so the seed and apt_fast cannot drift apart again (#7300).
@@ -216,25 +261,14 @@ class DellVsHostedConfigTest(unittest.TestCase):
         self.assertFalse(apt_fast.is_dell_layer_c({"FORGE_FALLBACK_CACHE": "off"}))
         self.assertFalse(apt_fast.is_dell_layer_c({}))
 
-    def test_mirror_expansion_hosted_vs_dell(self):
-        azure_url = "http://azure.archive.ubuntu.com/ubuntu/pool/main/f/foo/foo_1.0_amd64.deb"
-        self.assertEqual(
-            apt_fast.expand_ubuntu_mirrors(azure_url, dell_layer_c=True),
-            [azure_url],
-        )
-        self.assertEqual(
-            apt_fast.expand_ubuntu_mirrors(azure_url, dell_layer_c=False),
-            [
-                "http://azure.archive.ubuntu.com/ubuntu/pool/main/f/foo/foo_1.0_amd64.deb",
-                "http://archive.ubuntu.com/ubuntu/pool/main/f/foo/foo_1.0_amd64.deb",
-                "http://mirrors.edge.kernel.org/ubuntu/pool/main/f/foo/foo_1.0_amd64.deb",
-            ],
-        )
-        ppa_url = "https://ppa.launchpadcontent.net/x/y/pool/main/p/pkg/pkg_1_amd64.deb"
-        self.assertEqual(
-            apt_fast.expand_ubuntu_mirrors(ppa_url, dell_layer_c=False),
-            [ppa_url],
-        )
+    def test_no_mirror_apt_did_not_name(self):
+        # #7339: neither mode adds a mirror apt would not use; a static list
+        # sent files to mirrors without the runner's amd64v3 pool.
+        self.assertFalse(hasattr(apt_fast, "expand_ubuntu_mirrors"))
+        self.assertFalse(hasattr(apt_fast, "UBUNTU_HTTP_MIRRORS"))
+        azure_url = "http://azure.archive.ubuntu.com/ubuntu/pool/main/f/foo/foo_1.0_amd64v3.deb"
+        payload = apt_fast.build_aria2_input([apt_fast.AptUri(azure_url, "foo_1.0_amd64v3.deb", 1)])
+        self.assertEqual(payload, f"{azure_url}\n  out=foo_1.0_amd64v3.deb\n")
 
     def test_aria2_input_emits_tabs_and_sha256_only_when_present(self):
         uris = [
@@ -251,21 +285,32 @@ class DellVsHostedConfigTest(unittest.TestCase):
                 None,
             ),
         ]
-        hosted_input = apt_fast.build_aria2_input(uris, dell_layer_c=False)
+        uris.append(
+            apt_fast.AptUri(
+                "http://azure.archive.ubuntu.com/ubuntu/pool/main/m/m/m_1.deb",
+                "m_1.deb",
+                4096,
+                SHA_B,
+                mirrors=("https://archive.ubuntu.com/ubuntu/pool/main/m/m/m_1.deb",),
+            )
+        )
+        payload = apt_fast.build_aria2_input(uris)
         self.assertIn(
-            "http://azure.archive.ubuntu.com/ubuntu/pool/main/f/foo/foo_1.deb\t"
-            "http://archive.ubuntu.com/ubuntu/pool/main/f/foo/foo_1.deb\t"
-            "http://mirrors.edge.kernel.org/ubuntu/pool/main/f/foo/foo_1.deb\n"
+            "http://azure.archive.ubuntu.com/ubuntu/pool/main/f/foo/foo_1.deb\n"
             "  out=foo_1.deb\n"
             f"  checksum=sha-256={SHA_A}\n",
-            hosted_input,
+            payload,
         )
-        self.assertNotIn("checksum=sha-256=None", hosted_input)
-        self.assertEqual(hosted_input.count("checksum=sha-256="), 1)
-
-        dell_input = apt_fast.build_aria2_input(uris, dell_layer_c=True)
-        self.assertNotIn("\t", dell_input)
-        self.assertIn(f"  checksum=sha-256={SHA_A}\n", dell_input)
+        self.assertIn(
+            "http://azure.archive.ubuntu.com/ubuntu/pool/main/m/m/m_1.deb\t"
+            "https://archive.ubuntu.com/ubuntu/pool/main/m/m/m_1.deb\n"
+            "  out=m_1.deb\n"
+            f"  checksum=sha-256={SHA_B}\n",
+            payload,
+        )
+        self.assertNotIn("checksum=sha-256=None", payload)
+        self.assertEqual(payload.count("checksum=sha-256="), 2)
+        self.assertEqual(payload.count("\t"), 1)
 
     def test_aria2_command_flags_dell_vs_hosted(self):
         dell_cmd = apt_fast.build_aria2_command(Path("/tmp/in.txt"), Path("/tmp/partial"), dell_layer_c=True)
@@ -280,6 +325,9 @@ class DellVsHostedConfigTest(unittest.TestCase):
             "--timeout=20",
             "--max-tries=2",
             "--retry-wait=1",
+            # Mirrors in apt's priority order; the next one only on failure
+            # (a 404 moves on at once), never a new host per connection (#7339).
+            "--uri-selector=inorder",
         ):
             self.assertIn(flag, dell_cmd)
             self.assertIn(flag, hosted_cmd)
@@ -337,7 +385,8 @@ class EndToEndPrefetchAndFailOpenTest(unittest.TestCase):
                     partial_dir = Path(cmd[cmd.index("--dir") + 1])
                     input_text = Path(cmd[cmd.index("--input-file") + 1]).read_text(encoding="utf-8")
                     self.assertNotIn("already.deb", input_text)
-                    self.assertIn("http://mirrors.edge.kernel.org/ubuntu/pool/main/b/b/one.deb", input_text)
+                    self.assertNotIn("mirrors.edge.kernel.org", input_text)
+                    self.assertIn("http://azure.archive.ubuntu.com/ubuntu/pool/main/b/b/one.deb\n", input_text)
                     (partial_dir / "one.deb").write_bytes(b"1" * 64)
                     (partial_dir / "two.deb").write_bytes(b"2" * 96)
                     return subprocess.CompletedProcess(cmd, 0)
