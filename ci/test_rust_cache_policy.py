@@ -34,6 +34,20 @@ class RustCachePolicyTest(unittest.TestCase):
         self.assertEqual(found, 17, "Audit new setup-soldr consumers explicitly")
         self.assertEqual(cook_free, 7, "Audit each consumer that skips cook explicitly")
 
+    def test_every_rust_consumer_verifies_its_compile_cache(self):
+        """A 0/0 session (the build bypassed the cache) must not pass as a warm cache (#7247).
+        warn while the lanes have no remote store (#7241); error per lane after 10 green runs."""
+        found = 0
+        for name in WORKFLOWS:
+            text = (ROOT / ".github/workflows" / name).read_text()
+            for step in re.split(r"(?m)^      - ", text):
+                if "uses: zackees/setup-soldr@" not in step:
+                    continue
+                found += 1
+                with self.subTest(workflow=name, callsite=found):
+                    self.assertRegex(step, r"(?m)^          verify-compile-cache: (warn|error)$")
+        self.assertEqual(found, 17)
+
     def test_workflows_do_not_bypass_soldr_rustc_wrapper(self):
         for name in WORKFLOWS:
             with self.subTest(workflow=name):
