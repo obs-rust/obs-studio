@@ -171,36 +171,11 @@ static inline bool scene_transition_active(obs_source_t *transition)
 			      os_atomic_load_bool(&transition->transitioning_video));
 }
 
-static inline void detach_sceneitem(struct obs_scene_item *item)
-{
-	if (item->prev)
-		item->prev->next = item->next;
-	else
-		item->parent->first_item = item->next;
-
-	if (item->next)
-		item->next->prev = item->prev;
-
-	item->parent = NULL;
-}
-
-static inline void attach_sceneitem(struct obs_scene *parent, struct obs_scene_item *item, struct obs_scene_item *prev)
-{
-	item->prev = prev;
-	item->parent = parent;
-
-	if (prev) {
-		item->next = prev->next;
-		if (prev->next)
-			prev->next->prev = item;
-		prev->next = item;
-	} else {
-		item->next = parent->first_item;
-		if (parent->first_item)
-			parent->first_item->prev = item;
-		parent->first_item = item;
-	}
-}
+/* The static wrappers of obs-scenes-item-link-fields.c.h, later in this unity
+ * group, over obs_scene_item_detach_run() and obs_scene_item_attach_run()
+ * (#7338). */
+static inline void detach_sceneitem(struct obs_scene_item *item);
+static inline void attach_sceneitem(struct obs_scene *parent, struct obs_scene_item *item, struct obs_scene_item *prev);
 
 /* The get_width and get_height callbacks, in obs-scene-size.c.h (#6289). */
 uint32_t scene_getwidth(void *data);

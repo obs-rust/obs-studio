@@ -1,0 +1,6 @@
+# obs_scene_item_detach_run() and obs_scene_item_attach_run():
+# detach_sceneitem() and attach_sceneitem() of obs-scenes-item-link.c.h, which
+# unlink a scene item from its scene's list and link it into one inside
+# libobs (#7338). Not in any public header, so the shims stay hidden.
+obs_scene_item_detach_run
+obs_scene_item_attach_run
