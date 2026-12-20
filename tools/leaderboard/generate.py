@@ -41,7 +41,7 @@ them since the most recent 00:00 America/Los_Angeles (zoneinfo, PST/PDT aware),
 and `today_badge`, the HTML for the green up-arrow marker.
 """
 import argparse, html, json, re, subprocess, sys
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 from zoneinfo import ZoneInfo
@@ -136,6 +136,33 @@ def delta_badge(n):
             '<svg viewBox="0 0 10 9" width="14" height="12" aria-label="up"><polygon points="5,0 10,9 0,9"/></svg>'
             '+%d</span>' % (n, html.escape(SINCE_CAPTION), n))
 
+def newcomers(people, now):
+    """Derive both windows before the lifetime board sorts dates independently of PRs."""
+    stars, welcomes = [], []
+    for person in people:
+        merges = [(datetime.fromisoformat(date.replace("Z", "+00:00")), number)
+                  for date, number in zip(person["dates"], person["prs"], strict=True)]
+        first, number = min(merges)
+        if not now - timedelta(days=30) < first <= now:
+            continue
+        identity = {"login": person["login"], "avatar_url": person["avatar_url"]}
+        if first > now - timedelta(days=7):
+            welcomes.append({**identity, "first_pr": number, "first_merge": first.isoformat()})
+        recent = sum(now - timedelta(hours=48) < date <= now for date, _ in merges)
+        if recent:
+            stars.append({**identity, "recent_prs": recent})
+
+    welcomes.sort(key=lambda row: row["first_merge"], reverse=True)
+    stars.sort(key=lambda row: (-row["recent_prs"], row["login"].casefold()))
+    previous = None
+    for position, row in enumerate(stars, 1):
+        if row["recent_prs"] != previous:
+            rank = position
+            previous = row["recent_prs"]
+        row["rank"] = rank
+    return stars, welcomes
+
+
 def main():  # noqa: C901
     ap = argparse.ArgumentParser()
     ap.add_argument("--repo", default="obs-rust/obs-studio")
@@ -218,6 +245,7 @@ def main():  # noqa: C901
             people[l]["issues"].append(i["number"])
     rows = []
     now = datetime.now(timezone.utc)
+    stars, welcomes = newcomers(people.values(), now)
     cutoff = pacific_midnight(now)
     dates_all = {q["login"]: list(q["dates"]) for q in people.values()}
     for q in people.values():
@@ -239,7 +267,7 @@ def main():  # noqa: C901
            "since": cutoff.strftime("%Y-%m-%dT%H:%M:%SZ"), "since_caption": SINCE_CAPTION,
            "today_total": sum(q["today_prs"] for q in rows),
            "ranked_by": "merged_prs", "merged_pr_total": len(merged), "unattributed_prs": unattributed,
-           "contributors": rows}
+           "contributors": rows, "rising_stars": stars, "welcome_aboard": welcomes}
     with open(o.out, "w") as f:
         json.dump(out, f, indent=2); f.write("\n")
     print("\n".join(notes), file=sys.stderr)
