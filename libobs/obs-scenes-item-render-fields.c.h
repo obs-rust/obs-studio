@@ -28,7 +28,7 @@ bool obs_scene_item_render_has_texrender(const obs_sceneitem_t *item);
 int obs_scene_item_render_texrender_format(obs_sceneitem_t *item);
 bool obs_scene_item_render_user_visible(obs_sceneitem_t *item);
 bool obs_scene_item_render_transition_active(obs_sceneitem_t *item, int which);
-void obs_scene_item_render_triggers(const obs_sceneitem_t *item, struct obs_scene_render_triggers *triggers);
+bool obs_scene_item_render_triggers(const obs_sceneitem_t *item, struct obs_scene_render_triggers *triggers);
 void obs_scene_item_render_output_scale(const obs_sceneitem_t *item, float *x, float *y);
 float obs_scene_item_render_sdr_white_level(void);
 void obs_scene_item_render_draw_transform(const obs_sceneitem_t *item, struct matrix4 *m);
@@ -49,6 +49,7 @@ void obs_scene_item_render_texrender_end(obs_sceneitem_t *item);
 bool obs_scene_item_render_linear_srgb(bool linear_srgb);
 void obs_scene_item_render_matrix_push(void);
 void obs_scene_item_render_matrix_mul(obs_sceneitem_t *item);
+void obs_scene_item_render_backdrop(obs_sceneitem_t *item, float x, float y);
 void obs_scene_item_render_matrix_pop(void);
 void obs_scene_item_render_texture(obs_sceneitem_t *item, int effect, bool point_sampler, bool base_dimension,
 				   int technique, float multiplier, int blend_row);
@@ -117,7 +118,7 @@ bool obs_scene_item_render_transition_active(obs_sceneitem_t *item, int which)
 	return scene_transition_active(item_render_child(item, which));
 }
 
-void obs_scene_item_render_triggers(const obs_sceneitem_t *item, struct obs_scene_render_triggers *triggers)
+bool obs_scene_item_render_triggers(const obs_sceneitem_t *item, struct obs_scene_render_triggers *triggers)
 {
 	obs_source_t *const source = item->source;
 
@@ -134,6 +135,9 @@ void obs_scene_item_render_triggers(const obs_sceneitem_t *item, struct obs_scen
 	triggers->blend_type = (int)item->blend_type;
 	triggers->is_scene = source && source->info.type == OBS_SOURCE_TYPE_SCENE;
 	triggers->is_group = item->is_group;
+	/* Piggyback on the existing field read. Ordinary draws never need
+	 * another FFI call or a procedure lookup. */
+	return source && os_atomic_load_bool(&source->backdrop_enabled);
 }
 
 void obs_scene_item_render_output_scale(const obs_sceneitem_t *item, float *x, float *y)
@@ -239,6 +243,15 @@ void obs_scene_item_render_matrix_push(void)
 void obs_scene_item_render_matrix_mul(obs_sceneitem_t *item)
 {
 	gs_matrix_mul(&item->draw_transform);
+}
+
+void obs_scene_item_render_backdrop(obs_sceneitem_t *item, float x, float y)
+{
+	if (!obs || !item->source)
+		return;
+	const struct obs_backdrop_pass *pass = obs->video.backdrop_pass;
+	if (pass && item->parent && !item->parent->is_group)
+		pass->draw(pass->mix, item, x, y);
 }
 
 void obs_scene_item_render_matrix_pop(void)

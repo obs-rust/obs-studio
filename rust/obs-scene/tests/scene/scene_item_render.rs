@@ -51,6 +51,7 @@ enum Call {
     Linear(bool),
     Push,
     Mul,
+    Backdrop([u32; 2]),
     Pop,
     Texture(TexturePlan),
 }
@@ -84,6 +85,7 @@ struct Model {
     marker: usize,
     matrix: usize,
     in_texrender: bool,
+    backdrop: bool,
     log: Vec<Call>,
 }
 
@@ -125,6 +127,7 @@ impl Model {
             marker: 0,
             matrix: 0,
             in_texrender: false,
+            backdrop: false,
             log: Vec::new(),
         }
     }
@@ -320,6 +323,17 @@ impl ItemRender for Model {
     fn matrix_mul_draw_transform(&mut self) {
         assert_eq!(self.matrix, 1, "multiplied with the matrix not pushed");
         self.log.push(Call::Mul);
+    }
+
+    fn wants_backdrop(&self) -> bool {
+        self.backdrop
+    }
+
+    fn draw_backdrop(&mut self, x: f32, y: f32) {
+        assert!(self.backdrop);
+        assert_eq!(self.matrix, 1);
+        assert!(!self.in_texrender);
+        self.log.push(Call::Backdrop(bits([x, y])));
     }
 
     fn matrix_pop(&mut self) {
@@ -703,5 +717,58 @@ proptest! {
         if log.iter().any(|c| matches!(c, Call::Texture(_))) {
             prop_assert!(m.texrender.is_some());
         }
+    }
+}
+
+#[test]
+fn backdrop_precedes_each_placement_even_with_cached_foreground() {
+    let mut m = Model::new();
+    m.backdrop = true;
+    let direct = run(&mut m);
+    assert!(direct.windows(3).any(|w| w
+        == [
+            Call::Mul,
+            Call::Backdrop(bits([0.0, 0.0])),
+            Call::Centered(true)
+        ]));
+    m = m.cropped(10, 3, 0, 0);
+    m.triggers.bounds_crop_top = 2;
+    m.begin_ok = false;
+    m.log.clear();
+    let cropped = run(&mut m);
+    assert!(cropped.windows(3).any(|w| w
+        == [
+            Call::Mul,
+            Call::Backdrop(bits([10.0, 5.0])),
+            Call::Texture(PLAIN_TEXTURE)
+        ]));
+}
+
+#[test]
+fn unsupported_backdrops_preserve_foreground_calls() {
+    for mut m in [
+        Model {
+            show: Some(true),
+            ..Model::new()
+        },
+        Model {
+            current_space: CS_709_EXTENDED,
+            ..Model::new()
+        },
+        Model {
+            source_space: CS_709_SCRGB,
+            ..Model::new()
+        },
+        Model {
+            triggers: Triggers {
+                blend_type: 1,
+                ..Triggers::default()
+            },
+            ..Model::new()
+        },
+    ] {
+        let expected = run(&mut m.clone());
+        m.backdrop = true;
+        assert_eq!(run(&mut m), expected);
     }
 }

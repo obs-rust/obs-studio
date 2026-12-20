@@ -41,7 +41,8 @@
 //!
 //! The safe core decides the order and the branches; C keeps the item's
 //! layout, the texrender, `obs->video` and every `gs_*` and `obs_source_*`
-//! call behind [`ItemRender`]. No intentional differences.
+//! call behind [`ItemRender`]. An opt-in input may draw a backdrop just
+//! before the transformed foreground is composited (#7398).
 
 use crate::render_plan::{
     self, Child, Effect, ItemInput, ItemPlan, Technique, Texrender, Triggers,
@@ -116,6 +117,12 @@ pub trait ItemRender {
     fn matrix_push(&mut self);
     /// `gs_matrix_mul(&item->draw_transform)`.
     fn matrix_mul_draw_transform(&mut self);
+    /// Whether this input requested a snapshot. Defaults to the original draw path.
+    fn wants_backdrop(&self) -> bool {
+        false
+    }
+    /// Offer the transformed placement to an opt-in overlay before compositing.
+    fn draw_backdrop(&mut self, _crop_x: f32, _crop_y: f32) {}
     /// `gs_matrix_pop()`.
     fn matrix_pop(&mut self);
     /// `render_item_texture(item, &plan)`, with the plan's fields it reads.
@@ -266,6 +273,14 @@ pub fn item_render<T: ItemRender>(t: &mut T) {
         }
     }
 
+    composite_item(t, &input, &plan);
+    t.marker_end();
+}
+
+/// Both direct and cached draws reach this point with the parent target active.
+fn composite_item<T: ItemRender>(t: &mut T, input: &ItemInput, plan: &ItemPlan) {
+    let triggers = input.triggers;
+    let child = plan.child;
     let linear_srgb = if t.has_texrender() {
         plan.linear_srgb
     } else {
@@ -274,8 +289,22 @@ pub fn item_render<T: ItemRender>(t: &mut T) {
     let previous = t.set_linear_srgb(linear_srgb);
     t.matrix_push();
     t.matrix_mul_draw_transform();
-    if t.has_texrender() {
-        t.draw_texture(&texture_plan(&plan));
+    let textured = t.has_texrender();
+    if t.wants_backdrop()
+        && child == Child::Source
+        && input.user_visible
+        && !triggers.is_scene
+        && !triggers.is_group
+        && triggers.blend_type == render_plan::BLEND_NORMAL
+        && triggers.blend_method == 0
+        && input.current_space == render_plan::CS_SRGB
+        && input.source_space == render_plan::CS_SRGB
+        && textured == plan.use_texrender
+    {
+        t.draw_backdrop(plan.crop_offset_x, plan.crop_offset_y);
+    }
+    if textured {
+        t.draw_texture(&texture_plan(plan));
     } else {
         match child {
             Child::Show | Child::Hide => render_transition(t, child),
@@ -293,6 +322,4 @@ pub fn item_render<T: ItemRender>(t: &mut T) {
     }
     t.matrix_pop();
     t.set_linear_srgb(previous);
-
-    t.marker_end();
 }
