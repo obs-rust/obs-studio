@@ -138,6 +138,7 @@ pub mod module_register_copy;
 pub mod module_source_rules;
 pub mod module_type_rules;
 pub mod monitor_delay;
+pub mod monitoring_mix_outputs;
 pub mod monitoring_mix_period;
 pub mod nal;
 pub mod nix_hotkey_state;
