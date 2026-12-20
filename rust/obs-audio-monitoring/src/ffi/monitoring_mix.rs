@@ -1,9 +1,11 @@
 //! C ABI shims for the Rust low-latency monitoring mix engine
-//! (`libobs/audio-monitoring/monitoring-mix.c.h`, #6350).
+//! (`libobs/audio-monitoring/monitoring-mix.c.h`, #6350), its period state
+//! (`monitoring-mix-period.c.h`, #6803) and its output registry
+//! (`monitoring-mix-outputs.c.h`, #7364).
 //!
 //! Hidden inside `libobs` (`libobs/cmake/rust-hidden.d/obs-audio-monitoring-monitoring_mix.txt`).
 
-use core::ffi::c_long;
+use core::ffi::{c_long, c_void};
 use core::slice;
 use core::sync::atomic::{AtomicU64, Ordering};
 
@@ -12,6 +14,7 @@ use crate::monitoring_mix::{
     DEFAULT_MIX_PERIOD_FRAMES, HardwareClockCoordinator, MAX_AUDIO_CHANNELS, MonitoringMixSource,
     SourceAudioTiming, clamp_planes, is_valid_mix_period,
 };
+use crate::monitoring_mix_outputs::SnapshotRegistry;
 
 /// Opaque C handle owning one [`MonitoringMixSource`].
 pub struct MonitoringMixSourceHandle(MonitoringMixSource);
@@ -409,4 +412,118 @@ pub unsafe extern "C" fn obs_monitoring_mix_period_hw_clocks(
     }
     // SAFETY: caller guarantees `handle` is live.
     unsafe { &(*handle).0 }.active_hw_clocks() as c_long
+}
+
+/// `obs_monitoring_mix_output_fn`: `void (*)(void *param, struct audio_data
+/// *frames)`. The registry passes the audio through as an opaque pointer.
+pub type MonitoringMixOutputFn = unsafe extern "C" fn(param: *mut c_void, frames: *mut c_void);
+
+/// One registered output; equal when both the callback and the param are,
+/// as the C's `(callback, param)` scan.
+#[derive(Clone, Copy)]
+struct MixOutput {
+    callback: Option<MonitoringMixOutputFn>,
+    param: *mut c_void,
+}
+
+impl PartialEq for MixOutput {
+    fn eq(&self, other: &Self) -> bool {
+        self.callback.map(|f| f as usize) == other.callback.map(|f| f as usize)
+            && self.param == other.param
+    }
+}
+
+// SAFETY: the registry only stores and hands back the C's callback and
+// param; the C side owns what they point to, as with the C registry.
+unsafe impl Send for MixOutput {}
+
+/// Opaque C handle owning one output [`SnapshotRegistry`]
+/// (`monitoring-mix-outputs.h`).
+pub struct MonitoringMixOutputsHandle(SnapshotRegistry<MixOutput>);
+
+/// Allocates an empty output registry.
+#[unsafe(no_mangle)]
+pub extern "C" fn obs_monitoring_mix_outputs_create() -> *mut MonitoringMixOutputsHandle {
+    Box::into_raw(Box::new(MonitoringMixOutputsHandle(SnapshotRegistry::new(
+        MixOutput {
+            callback: None,
+            param: core::ptr::null_mut(),
+        },
+    ))))
+}
+
+/// Frees a registry created by [`obs_monitoring_mix_outputs_create`].
+///
+/// # Safety
+/// `handle` must be null or a pointer from
+/// [`obs_monitoring_mix_outputs_create`] that has not been freed, with no
+/// dispatch still running on it.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn obs_monitoring_mix_outputs_destroy(
+    handle: *mut MonitoringMixOutputsHandle,
+) {
+    if !handle.is_null() {
+        // SAFETY: caller guarantees exclusive ownership on teardown.
+        drop(unsafe { Box::from_raw(handle) });
+    }
+}
+
+/// Registers `(callback, param)` unless it already is. Returns `false` only
+/// for a null handle or callback.
+///
+/// # Safety
+/// `handle` must be null or a live pointer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn obs_monitoring_mix_outputs_connect(
+    handle: *mut MonitoringMixOutputsHandle,
+    callback: Option<MonitoringMixOutputFn>,
+    param: *mut c_void,
+) -> bool {
+    if handle.is_null() || callback.is_none() {
+        return false;
+    }
+    // SAFETY: caller guarantees `handle` is live.
+    unsafe { &(*handle).0 }.connect(MixOutput { callback, param });
+    true
+}
+
+/// Unregisters `(callback, param)`; no-op when it is not registered.
+///
+/// # Safety
+/// `handle` must be null or a live pointer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn obs_monitoring_mix_outputs_disconnect(
+    handle: *mut MonitoringMixOutputsHandle,
+    callback: Option<MonitoringMixOutputFn>,
+    param: *mut c_void,
+) {
+    if handle.is_null() || callback.is_none() {
+        return;
+    }
+    // SAFETY: caller guarantees `handle` is live.
+    unsafe { &(*handle).0 }.disconnect(&MixOutput { callback, param });
+}
+
+/// Hands `audio` to every output of the active snapshot, in connect order,
+/// without taking a lock.
+///
+/// # Safety
+/// `handle` must be null or a live pointer; `audio` must be null or what
+/// every connected callback accepts. A callback must not connect or
+/// disconnect on the same registry.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn obs_monitoring_mix_outputs_dispatch(
+    handle: *mut MonitoringMixOutputsHandle,
+    audio: *mut c_void,
+) {
+    if handle.is_null() || audio.is_null() {
+        return;
+    }
+    // SAFETY: caller guarantees `handle` is live.
+    unsafe { &(*handle).0 }.for_each(|output| {
+        if let Some(callback) = output.callback {
+            // SAFETY: the C connected this callback for this param.
+            unsafe { callback(output.param, audio) };
+        }
+    });
 }

@@ -11,10 +11,9 @@
       ],
       "watch_inputs": [
         "libobs/audio-monitoring/monitoring-mix-outputs.h",
-        "libobs/audio-monitoring/monitoring-mix.h"
+        "libobs/build/libobs-ported-monitoring-mix-outputs.pch.h"
       ],
       "libraries": [
-        "OBS::caption",
         "OBS::native-test-cmocka",
         {
           "name": "OBS::w32-pthreads",

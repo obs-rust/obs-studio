@@ -16,7 +16,7 @@
     along with this program.  If not, see <http://www.gnu.org/licenses/>.
 ******************************************************************************/
 
-#include "libobs/build/libobs.pch.h"
+#include "libobs/build/libobs-ported-monitoring-mix-outputs.pch.h"
 
 /* Output registry of the monitoring mix, extracted from monitoring-mix.c.h
  * (#7364). The bodies are the container's, moved with their fields; the
