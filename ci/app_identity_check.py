@@ -1,5 +1,5 @@
 #!/usr/bin/env -S uv run --script
-"""Check the installed Rust app identity in an AppDir, Debian package, or bundle."""
+"""Check the installed Rust app identity in an AppDir, Debian/RPM package, or bundle."""
 
 from __future__ import annotations
 
@@ -86,6 +86,55 @@ def check_deb_commands(names: list[str]) -> None:
             raise RuntimeError(f"Debian package installs /usr/bin/{name}, which upstream OBS ships too")
 
 
+def check_rpm_recommends(field: str) -> None:
+    """The .rpm recommends xdg-utils and a desktop portal with a Fedora backend."""
+    tokens = {
+        tok.strip("()")
+        for item in field.replace("\n", ",").split(",")
+        for tok in item.split()
+        if tok not in ("or", "and", "|")
+    }
+    for need in ("xdg-utils", "xdg-desktop-portal"):
+        if need not in tokens:
+            raise RuntimeError(f"RPM package Recommends {field!r} lacks {need}")
+    backends = {
+        "xdg-desktop-portal-gtk",
+        "xdg-desktop-portal-gnome",
+        "xdg-desktop-portal-kde",
+    }
+    if not (tokens & backends):
+        raise RuntimeError(f"RPM package Recommends {field!r} lacks a desktop portal backend")
+
+
+def check_rpm_commands(names: list[str]) -> None:
+    """Every command the .rpm puts in /usr/bin is branded, so it installs
+    beside Fedora's upstream obs-studio package."""
+    for name in names:
+        if not name.startswith("obs-studio-rust"):
+            raise RuntimeError(f"RPM package installs /usr/bin/{name}, which upstream OBS ships too")
+
+
+_PRIVATE_SONAMES = (
+    "libobs.so",
+    "libobs-frontend-api.so",
+    "libobs-opengl.so",
+    "libobs-scripting.so",
+    "libobsglad.so",
+)
+
+
+def check_rpm_library_isolation(provides: str, requires: str) -> None:
+    """Private libobs libraries must not leak into global RPM Provides or Requires."""
+    for line in provides.splitlines():
+        entry = line.strip()
+        if entry.startswith(_PRIVATE_SONAMES):
+            raise RuntimeError(f"RPM package globally provides private library {entry!r}")
+    for line in requires.splitlines():
+        entry = line.strip()
+        if entry.startswith(_PRIVATE_SONAMES):
+            raise RuntimeError(f"RPM package requires external private library {entry!r}")
+
+
 def check_bundle(root: Path) -> None:
     with (root / "Contents/Info.plist").open("rb") as stream:
         metadata = plistlib.load(stream)
@@ -136,9 +185,43 @@ def check_browser_helpers(root: Path, executable: str) -> None:
             )
 
 
+def _verify_rpm(path: Path) -> None:
+    name = subprocess.check_output(
+        ["rpm", "-qp", "--qf", "%{NAME}", str(path)], text=True
+    ).strip()
+    if name != "obs-studio-rust":
+        raise RuntimeError(f"RPM package identity is {name!r}, expected obs-studio-rust")
+    recommends = subprocess.check_output(
+        ["rpm", "-qp", "--recommends", str(path)], text=True
+    )
+    check_rpm_recommends(recommends)
+    provides = subprocess.check_output(
+        ["rpm", "-qp", "--provides", str(path)], text=True
+    )
+    requires = subprocess.check_output(
+        ["rpm", "-qp", "--requires", str(path)], text=True
+    )
+    check_rpm_library_isolation(provides, requires)
+    with tempfile.TemporaryDirectory(prefix="obs-rpm-identity-") as scratch:
+        rpm2cpio = subprocess.Popen(["rpm2cpio", str(path)], stdout=subprocess.PIPE)
+        assert rpm2cpio.stdout is not None
+        cpio = subprocess.run(
+            ["cpio", "-idmu", "--quiet"],
+            stdin=rpm2cpio.stdout,
+            cwd=scratch,
+            check=True,
+        )
+        rpm2cpio.stdout.close()
+        if rpm2cpio.wait() != 0:
+            raise RuntimeError(f"rpm2cpio failed for {path}")
+        assert cpio.returncode == 0
+        check_appdir(Path(scratch), deb=True)
+        check_rpm_commands(sorted(p.name for p in (Path(scratch) / "usr/bin").iterdir()))
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("kind", choices=("appdir", "deb", "bundle"))
+    parser.add_argument("kind", choices=("appdir", "deb", "rpm", "bundle"))
     parser.add_argument("path", type=Path)
     args = parser.parse_args()
     if args.kind == "deb":
@@ -160,6 +243,8 @@ def main() -> None:
             )
             check_appdir(Path(scratch), deb=True)
             check_deb_commands(sorted(p.name for p in (Path(scratch) / "usr/bin").iterdir()))
+    elif args.kind == "rpm":
+        _verify_rpm(args.path)
     elif args.kind == "bundle":
         check_bundle(args.path)
     else:

@@ -13,6 +13,9 @@ build-aux/prepare_flatpak_rust.py
 # Flatpak build shims, staged by the manifest above and consumed only inside
 # the flatpak-build sandbox; the flatpak job exercises them end-to-end.
 build-aux/flatpak/**
+# Fedora RPM packaging/install helper and docs: exercised by
+# ci/test_rpm_packaging.py in Fast Gate rather than the Ubuntu/macOS/Windows lanes.
+build-aux/fedora/**
 # Steam depot descriptors: consumed by the steam-upload job, not a compile.
 build-aux/steam/obs_build.vdf
 build-aux/steam/obs_playtest_build.vdf

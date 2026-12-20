@@ -27,7 +27,8 @@ curl -fsSL https://obs-rust.com/install.sh | sh -s -- --dry-run
 
 Useful flags:
 - `--version <ver>` — pin a release (e.g. `--version 1.0.0`)
-- `--format <appimage|flatpak|deb>` — Linux package format (default: `appimage`)
+- `--format <appimage|flatpak|deb|rpm>` — Linux package format (default: `appimage`)
+- `OBS_RUST_FEDORA_VERSION` — override Fedora release version for `--format rpm` (default: auto-detected from `/etc/os-release`)
 - `--dir <path>` or `OBS_RUST_INSTALL_DIR` — override Linux symlink dir (default `~/.local/bin`) or macOS Applications dir (default `/Applications`, falling back to `~/Applications`)
 - `--no-desktop` — Linux AppImage: skip `.desktop` launcher & icon installation
 
@@ -108,11 +109,39 @@ flatpak run io.github.obs_rust.OBSStudioRust
 
 ---
 
+## Linux: Fedora (`.rpm`)
+
+OBS-Studio-Rust supports native Fedora `.rpm` packaging that installs side-by-side with Fedora's upstream `obs-studio` package (private libraries in `/usr/lib64/obs-studio-rust/`, GUI binary `/usr/bin/obs-studio-rust-gui`).
+
+### Build and install natively from source on Fedora
+
+```sh
+./build-aux/fedora/install-fedora.sh
+```
+
+The helper script installs Fedora build dependencies via `dnf`, builds with the `fedora` CMake preset, creates a verified `.rpm` via `cpack -G RPM`, and installs it with `sudo dnf install -y`. Pass `--package-only` to build the `.rpm` without installing, `--with-browser` to include the Chromium browser source, or `--dry-run` to preview every command. See [`build-aux/fedora/README.md`](../build-aux/fedora/README.md) for all options.
+
+### Install a published `.rpm` via `install.sh`
+
+```sh
+curl -fsSL https://obs-rust.com/install.sh | sh -s -- --format rpm
+```
+
+Or install a local `.rpm` file directly:
+
+```sh
+sudo dnf install -y ./obs-studio-rust-*.rpm
+```
+
+For virtual camera support on Fedora, install `v4l2loopback` (or `akmod-v4l2loopback` from RPM Fusion).
+
+---
+
 ## Settings directories by platform
 
 | Platform / Package | Settings directory |
 |---|---|
 | Windows (`.msi` / `.zip`) | `%APPDATA%\obs-studio-rust` |
 | macOS (`.dmg`) | `~/Library/Application Support/obs-studio-rust` |
-| Linux (AppImage / `.deb`) | `~/.config/obs-studio-rust` |
+| Linux (AppImage / `.deb` / `.rpm`) | `~/.config/obs-studio-rust` |
 | Linux (Flatpak) | `~/.var/app/io.github.obs_rust.OBSStudioRust/config/obs-studio` |

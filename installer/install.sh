@@ -8,7 +8,7 @@
 # Flags:
 #   --beta                     install the newest obs-studio-rust-v* beta prerelease
 #   --version <ver>            install a specific version/tag (e.g. 1.0.0 or obs-studio-rust-v1.0.0)
-#   --format <appimage|flatpak|deb>  Linux package format (default: appimage)
+#   --format <appimage|flatpak|deb|rpm>  Linux package format (default: appimage)
 #   --dir <path>               override install directory
 #   --no-desktop               Linux AppImage only: skip .desktop entry and icon installation
 #   --allow-unsigned           macOS only: allow installing an unsigned bundle (e.g. local fork build)
@@ -19,6 +19,7 @@
 #   OBS_RUST_CHANNEL           "stable" (default) or "beta"
 #   OBS_RUST_VERSION           pin a specific version/tag
 #   OBS_RUST_INSTALL_DIR       override install directory (Linux bin symlink dir or macOS app dir)
+#   OBS_RUST_FEDORA_VERSION    pin Fedora release version for --format rpm (default: /etc/os-release)
 #   OBS_RUST_DRY_RUN=1         same as --dry-run
 #
 # Every download is verified against the release's SHA256SUMS before extraction,
@@ -34,7 +35,7 @@ say() { printf '%s\n' "$*"; }
 die() { printf 'obs-studio-rust install: error: %s\n' "$*" >&2; exit 1; }
 
 usage() {
-    say "usage: install.sh [--beta] [--version <ver>] [--format appimage|flatpak|deb] [--dir <path>] [--no-desktop] [--dry-run]"
+    say "usage: install.sh [--beta] [--version <ver>] [--format appimage|flatpak|deb|rpm] [--dir <path>] [--no-desktop] [--dry-run]"
     say ""
     say "  curl -fsSL https://obs-rust.com/install.sh | sh"
     say "  curl -fsSL https://obs-rust.com/install.sh | sh -s -- --beta"
@@ -43,7 +44,7 @@ usage() {
     say "Options:"
     say "  --beta                     install the newest beta prerelease instead of stable"
     say "  --version <ver>            install a pinned release (e.g. 1.0.0 or obs-studio-rust-v1.0.0)"
-    say "  --format <fmt>             Linux format: appimage (default), flatpak, or deb"
+    say "  --format <fmt>             Linux format: appimage (default), flatpak, deb, or rpm"
     say "  --dir <path>               override install directory (Linux symlink dir or macOS Applications dir)"
     say "  --no-desktop               Linux AppImage: do not write .desktop launcher or icon"
     say "  --allow-unsigned           macOS: skip codesign verification (not recommended)"
@@ -72,7 +73,7 @@ while [ $# -gt 0 ]; do
             ;;
         --version=*) version="${1#--version=}" ;;
         --format)
-            [ $# -ge 2 ] || die "--format requires one of: appimage, flatpak, deb"
+            [ $# -ge 2 ] || die "--format requires one of: appimage, flatpak, deb, rpm"
             format="$2"
             shift
             ;;
@@ -93,8 +94,8 @@ while [ $# -gt 0 ]; do
 done
 
 case "$format" in
-    appimage|flatpak|deb) ;;
-    *) die "unsupported --format '$format' (expected: appimage, flatpak, or deb)" ;;
+    appimage|flatpak|deb|rpm) ;;
+    *) die "unsupported --format '$format' (expected: appimage, flatpak, deb, or rpm)" ;;
 esac
 
 command -v curl >/dev/null 2>&1 || die "curl is required to download OBS-Studio-Rust"
@@ -213,10 +214,22 @@ else
 fi
 
 if [ "$os" = "linux" ]; then
+    os_release_file="${OBS_RUST_TEST_OS_RELEASE:-/etc/os-release}"
+    fedora_ver="${OBS_RUST_FEDORA_VERSION:-}"
+    if [ "$format" = "rpm" ] && [ -z "$fedora_ver" ] && [ -f "$os_release_file" ]; then
+        fedora_id="$(awk -F= '/^ID=/{ gsub(/"/, "", $2); print $2; exit }' "$os_release_file")"
+        if [ "$fedora_id" = "fedora" ]; then
+            fedora_ver="$(awk -F= '/^VERSION_ID=/{ gsub(/"/, "", $2); print $2; exit }' "$os_release_file")"
+        fi
+    fi
+    case "${fedora_ver:-}" in
+        ""|*[!0-9]*) fedora_ver="42" ;;
+    esac
     case "$format" in
         appimage) asset="OBS-Studio-Rust-${ver}-linux-${arch}.AppImage" ;;
         flatpak)  asset="OBS-Studio-Rust-${ver}-linux-${arch}.flatpak" ;;
         deb)      asset="OBS-Studio-Rust-${ver}-ubuntu-26.04-${arch}.deb" ;;
+        rpm)      asset="OBS-Studio-Rust-${ver}-fedora-${fedora_ver}-${arch}.rpm" ;;
     esac
     data_dir="${XDG_DATA_HOME:-$HOME/.local/share}/obs-studio-rust"
     bin_dir="${install_dir:-$HOME/.local/bin}"
@@ -225,6 +238,8 @@ if [ "$os" = "linux" ]; then
         dest_desc="flatpak --user (io.github.obs_rust.OBSStudioRust)"
     elif [ "$format" = "deb" ]; then
         dest_desc="system apt package (obs-studio-rust-gui)"
+    elif [ "$format" = "rpm" ]; then
+        dest_desc="system dnf/rpm package (obs-studio-rust-gui)"
     fi
 else
     asset="OBS-Studio-Rust-${ver}-macos-${arch}.dmg"
@@ -290,6 +305,9 @@ case "$expected_sha" in
     [0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f])
         ;;
     *)
+        if [ "$os" = "linux" ] && [ "$format" = "rpm" ]; then
+            die "no valid SHA-256 entry for $asset in SHA256SUMS (this release may not publish a Fedora $fedora_ver RPM; use --format appimage, --format flatpak, or build locally with build-aux/fedora/install-fedora.sh)"
+        fi
         die "no valid SHA-256 entry for $asset in SHA256SUMS"
         ;;
 esac
@@ -386,6 +404,33 @@ EOF
             fi
             say ""
             say "Installed OBS-Studio-Rust ($tag). Launch with: obs-studio-rust-gui"
+            ;;
+        rpm)
+            if [ -f "$os_release_file" ] && ! grep -q '^ID=fedora$' "$os_release_file"; then
+                say "Warning: --format rpm targets Fedora Linux (consider --format appimage or --format flatpak on other distros)."
+            fi
+            if command -v dnf >/dev/null 2>&1; then
+                if [ "$(id -u)" -eq 0 ]; then
+                    dnf install -y "$pkg_file"
+                elif command -v sudo >/dev/null 2>&1; then
+                    sudo dnf install -y "$pkg_file"
+                else
+                    die "root or sudo is required to install $asset via dnf"
+                fi
+            elif command -v rpm >/dev/null 2>&1; then
+                if [ "$(id -u)" -eq 0 ]; then
+                    rpm -Uvh "$pkg_file"
+                elif command -v sudo >/dev/null 2>&1; then
+                    sudo rpm -Uvh "$pkg_file"
+                else
+                    die "root or sudo is required to install $asset via rpm"
+                fi
+            else
+                die "dnf or rpm is required for --format rpm"
+            fi
+            say ""
+            say "Installed OBS-Studio-Rust ($tag). Launch with: obs-studio-rust-gui"
+            say "Installs beside upstream OBS; settings live in ~/.config/obs-studio-rust"
             ;;
     esac
 else
