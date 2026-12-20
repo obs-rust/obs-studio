@@ -27,7 +27,7 @@ unsafe extern "C" {
     fn obs_scene_item_render_triggers(
         item: *const c_void,
         triggers: *mut obs_scene_render_triggers,
-    );
+    ) -> bool;
     fn obs_scene_item_render_output_scale(item: *const c_void, x: *mut f32, y: *mut f32);
     fn obs_scene_item_render_sdr_white_level() -> f32;
     fn obs_scene_item_render_draw_transform(item: *const c_void, m: *mut matrix4);
@@ -60,6 +60,7 @@ unsafe extern "C" {
     fn obs_scene_item_render_linear_srgb(linear_srgb: bool) -> bool;
     fn obs_scene_item_render_matrix_push();
     fn obs_scene_item_render_matrix_mul(item: *mut c_void);
+    fn obs_scene_item_render_backdrop(item: *mut c_void, x: f32, y: f32);
     fn obs_scene_item_render_matrix_pop();
     fn obs_scene_item_render_texture(
         item: *mut c_void,
@@ -83,6 +84,7 @@ const fn child_id(which: Child) -> i32 {
 
 /// The adapter, for the item the caller passed.
 struct Live {
+    backdrop: bool,
     item: *mut c_void,
 }
 
@@ -143,7 +145,7 @@ impl ItemRender for Live {
     fn triggers(&mut self) -> Triggers {
         let mut t = obs_scene_render_triggers::default();
         // SAFETY: see the impl.
-        unsafe { obs_scene_item_render_triggers(self.item, &raw mut t) };
+        self.backdrop = unsafe { obs_scene_item_render_triggers(self.item, &raw mut t) };
         Triggers::from(t)
     }
 
@@ -251,6 +253,15 @@ impl ItemRender for Live {
         unsafe { obs_scene_item_render_matrix_mul(self.item) }
     }
 
+    fn wants_backdrop(&self) -> bool {
+        self.backdrop
+    }
+
+    fn draw_backdrop(&mut self, x: f32, y: f32) {
+        // SAFETY: the scene lock and graphics context cover this placement.
+        unsafe { obs_scene_item_render_backdrop(self.item, x, y) }
+    }
+
     fn matrix_pop(&mut self) {
         // SAFETY: see the impl; the core pushed first.
         unsafe { obs_scene_item_render_matrix_pop() }
@@ -282,5 +293,8 @@ impl ItemRender for Live {
 /// under its scene's video lock.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn obs_scene_item_render_run(item: *mut c_void) {
-    scene_item_render::item_render(&mut Live { item });
+    scene_item_render::item_render(&mut Live {
+        item,
+        backdrop: false,
+    });
 }

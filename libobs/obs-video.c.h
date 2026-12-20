@@ -50,6 +50,93 @@ static inline void render_displays(void)
 	gs_leave_context();
 }
 
+/* The parent must be unbound while sampled. A texrender saves the
+ * target, projection, viewport and matrix, and restores them on end.
+ * Keep one surface per mix, never a result per source or per frame. */
+static gs_texture_t *snapshot_backdrop(struct obs_core_video_mix *mix, uint32_t width, uint32_t height)
+{
+	if (!mix->backdrop_texture)
+		mix->backdrop_texture = gs_texrender_create(GS_BGRA, GS_ZS_NONE);
+	gs_texrender_t *scratch = mix->backdrop_texture;
+	if (!scratch)
+		return NULL;
+	gs_texrender_reset(scratch);
+	if (!gs_texrender_begin(scratch, width, height))
+		return NULL;
+
+	gs_ortho(0, (float)width, 0, (float)height, -100, 100);
+	gs_enable_blending(false);
+	gs_enable_framebuffer_srgb(false);
+	gs_effect_t *effect = obs->video.default_effect;
+	gs_effect_set_texture(gs_effect_get_param_by_name(effect, "image"), mix->render_texture);
+	bool drawn = false;
+	while (gs_effect_loop(effect, "Draw")) {
+		gs_draw_sprite(mix->render_texture, 0, width, height);
+		drawn = true;
+	}
+	gs_texrender_end(scratch);
+	return drawn ? gs_texrender_get_texture(scratch) : NULL;
+}
+
+static void draw_backdrop(struct obs_core_video_mix *mix, obs_sceneitem_t *item, float crop_x, float crop_y)
+{
+	const uint32_t width = mix->ovi.base_width;
+	const uint32_t height = mix->ovi.base_height;
+	if (gs_get_effect() || gs_get_render_target() != mix->render_texture ||
+	    gs_texture_get_color_format(mix->render_texture) != GS_BGRA)
+		return;
+	struct gs_rect viewport;
+	gs_get_viewport(&viewport);
+	if (viewport.x || viewport.y || viewport.cx != (int)width || viewport.cy != (int)height)
+		return;
+
+	gs_texture_t *foreground = item->item_render ? gs_texrender_get_texture(item->item_render) : NULL;
+	if (item->item_render && !foreground)
+		return;
+	const uint32_t cx = foreground ? gs_texture_get_width(foreground) : item->last_width;
+	const uint32_t cy = foreground ? gs_texture_get_height(foreground) : item->last_height;
+	if (!cx || !cy)
+		return;
+
+	const bool srgb = gs_framebuffer_srgb_enabled();
+	gs_blend_state_push();
+	gs_texture_t *texture = snapshot_backdrop(mix, width, height);
+	gs_blend_state_pop();
+	gs_enable_framebuffer_srgb(srgb);
+	if (!texture)
+		return;
+
+	struct matrix4 transform;
+	gs_matrix_get(&transform);
+	uint8_t stack[512];
+	calldata_t args;
+	calldata_init_fixed(&args, stack, sizeof(stack));
+	calldata_set_ptr(&args, "texture", texture);
+	calldata_set_ptr(&args, "transform", &transform);
+	calldata_set_float(&args, "crop_x", crop_x);
+	calldata_set_float(&args, "crop_y", crop_y);
+	calldata_set_int(&args, "width", width);
+	calldata_set_int(&args, "height", height);
+	calldata_set_int(&args, "item_width", cx);
+	calldata_set_int(&args, "item_height", cy);
+
+	const struct obs_backdrop_pass *pass = obs->video.backdrop_pass;
+	obs->video.backdrop_pass = NULL;
+	const bool linear = gs_get_linear_srgb();
+	gs_matrix_push();
+	gs_projection_push();
+	gs_viewport_push();
+	gs_blend_state_push();
+	proc_handler_call(item->source->context.procs, "obs_rust_draw_backdrop_v1", &args);
+	gs_blend_state_pop();
+	gs_viewport_pop();
+	gs_projection_pop();
+	gs_matrix_pop();
+	gs_set_linear_srgb(linear);
+	gs_enable_framebuffer_srgb(srgb);
+	obs->video.backdrop_pass = pass;
+}
+
 static const char *render_main_texture_name = "render_main_texture";
 static inline gs_texture_t *render_main_texture(struct obs_core_video_mix *video)
 {
@@ -99,8 +186,12 @@ static inline gs_texture_t *render_main_texture(struct obs_core_video_mix *video
 	/* In some cases we can reuse a previous mix's texture and save re-rendering everything */
 	if (obs_video_can_reuse_mix_texture(video, &reuse_idx))
 		draw_mix_texture(reuse_idx);
-	else
+	else {
+		const struct obs_backdrop_pass pass = {video, draw_backdrop};
+		obs->video.backdrop_pass = video->render_space == GS_CS_SRGB ? &pass : NULL;
 		obs_view_render(video->view);
+		obs->video.backdrop_pass = NULL;
+	}
 
 	os_atomic_store_bool(&video->texture_rendered, true);
 

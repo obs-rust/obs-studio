@@ -594,6 +594,7 @@ struct obs_core_video_mix {
 	/* Staging for GPU-encode frames; only Windows creates them (obs-host.h). */
 	gs_stagesurf_t *copy_surfaces_encode[NUM_TEXTURES];
 	gs_texture_t *render_texture;
+	gs_texrender_t *backdrop_texture;
 	gs_texture_t *output_texture;
 	gs_texture_t *lanczos_temp_texture;
 	enum gs_color_space render_space;
@@ -687,7 +688,14 @@ struct obs_video_output_plan obs_video_output_plan(enum video_format format, enu
 						   uint32_t width, uint32_t height);
 extern void obs_free_video_mix(struct obs_core_video_mix *video);
 
+/* Only installed while drawing a canvas view, on the graphics thread. */
+struct obs_backdrop_pass {
+	struct obs_core_video_mix *mix;
+	void (*draw)(struct obs_core_video_mix *, obs_sceneitem_t *, float, float);
+};
+
 struct obs_core_video {
+	const struct obs_backdrop_pass *backdrop_pass;
 	graphics_t *graphics;
 	gs_effect_t *default_effect;
 	gs_effect_t *default_rect_effect;
@@ -1610,6 +1618,7 @@ struct obs_source {
 	enum obs_allow_direct_render allow_direct;
 	bool rendering_filter;
 	bool filter_bypass_active;
+	volatile bool backdrop_enabled;
 
 	/* sources specific hotkeys */
 	obs_hotkey_pair_id mute_unmute_key;

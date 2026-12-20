@@ -85,6 +85,8 @@ static void obs_free_render_textures(struct obs_core_video_mix *video)
 		}
 	}
 
+	gs_texrender_destroy(video->backdrop_texture);
+	video->backdrop_texture = NULL;
 	gs_texture_destroy(video->render_texture);
 
 	for (size_t c = 0; c < NUM_CHANNELS; c++) {
@@ -307,6 +309,14 @@ static void proc_sources_loading(void *data, calldata_t *cd)
 	calldata_set_bool(cd, "loading", sources_loading > 0);
 }
 
+static void proc_enable_backdrop(void *data, calldata_t *cd)
+{
+	UNUSED_PARAMETER(data);
+	obs_source_t *source = calldata_ptr(cd, "source");
+	if (source && source->info.type == OBS_SOURCE_TYPE_INPUT)
+		os_atomic_store_bool(&source->backdrop_enabled, calldata_bool(cd, "enabled"));
+}
+
 static inline bool obs_init_handlers(void)
 {
 	obs->signals = signal_handler_create();
@@ -317,6 +327,8 @@ static inline bool obs_init_handlers(void)
 	if (!obs->procs)
 		return false;
 	add_source_profiler_procs(obs->procs);
+	proc_handler_add(obs->procs, "void obs_rust_enable_backdrop_v1(ptr source, bool enabled)", proc_enable_backdrop,
+			 NULL);
 	proc_handler_add(obs->procs, "void sources_loading(out bool loading)", proc_sources_loading, NULL);
 
 	return signal_handler_add_array(obs->signals, obs_signals);

@@ -325,12 +325,15 @@ impl ItemRender for Model {
         self.log.push(Call::Mul);
     }
 
+    fn wants_backdrop(&self) -> bool {
+        self.backdrop
+    }
+
     fn draw_backdrop(&mut self, x: f32, y: f32) {
-        if self.backdrop {
-            assert_eq!(self.matrix, 1);
-            assert!(!self.in_texrender);
-            self.log.push(Call::Backdrop(bits([x, y])));
-        }
+        assert!(self.backdrop);
+        assert_eq!(self.matrix, 1);
+        assert!(!self.in_texrender);
+        self.log.push(Call::Backdrop(bits([x, y])));
     }
 
     fn matrix_pop(&mut self) {
