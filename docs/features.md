@@ -42,7 +42,7 @@ not get a line.
 
 ## Features
 
-- **[Backdrop sampling](backdrop-sampling.md).** Plugin authors can draw an effect over earlier scene layers while keeping the foreground sharp. *All*, 2026-12-20. Issue [#7398](https://github.com/obs-rust/obs-studio/issues/7398), PR [#7401](https://github.com/obs-rust/obs-studio/pull/7401).
+- **[Backdrop sampling](backdrop-sampling.md).** Plugin authors can add background blur or refraction behind an SDR overlay while keeping text and logos sharp. *All*, 2026-12-20. Issue [#7398](https://github.com/obs-rust/obs-studio/issues/7398), PR [#7401](https://github.com/obs-rust/obs-studio/pull/7401).
 
 - **Activate the running instance.** Starting OBS again shows the existing window; if it cannot respond, the fallback dialog includes its PID and display when available. `--multi` still launches another instance. *All*. Issue [#7135](https://github.com/obs-rust/obs-studio/issues/7135), PR [#7153](https://github.com/obs-rust/obs-studio/pull/7153).
 - **Connect Account.** Builds with browser panels and a configured Twitch or

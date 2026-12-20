@@ -167,6 +167,7 @@ What OBS-Studio-Rust improves over upstream OBS Studio — every user-visible ch
 - **Interactive streaming:** See [what affects latency and buffering](docs/latency-and-buffering.md).
 - **Hardware GPU status indicator:** Instant green/red status-bar indicator showing whether OBS is rendering on your GPU or fell back to software CPU rendering ([docs/gpu-status.md](docs/gpu-status.md)).
 - **Drop-in safe compatibility:** Preserves the `libobs` C ABI, `obs-websocket` v5 protocol, and Lua/Python scripting APIs, migrating your existing scenes and profiles safely beside upstream OBS.
+- **[Backdrop sampling for plugins](docs/backdrop-sampling.md).** A custom overlay can blur or refract the scene behind it while keeping its logo or text sharp.
 - **Built for automation & AI agents:** Interactive **[WebSocket v5 reference & live console](https://obs-rust.com/websocket/)**, local **[MCP server](https://obs-rust.com/mcp/)** with typed tools, runnable **[examples](https://obs-rust.com/examples/)**, and a searchable **[LLM corpus](https://obs-rust.com/ai/)**.
 - **Streams to Rumble — built in:** Pick **Rumble** in *Settings → Stream*, paste your key, go live. Upstream OBS declined to ship it twice; obs-rust ships it ([#6556](https://github.com/obs-rust/obs-studio/issues/6556)).
 
