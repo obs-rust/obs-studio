@@ -375,9 +375,6 @@ impl Host for LibobsHost {
     fn output_set_video(&self, output: Handle, video: Handle) {
         unsafe { obs_view_detach_outputs_output_set_video(p(output), p(video)) }
     }
-    fn detach_outputs(&self, view: Handle) {
-        unsafe { obs_view_detach_outputs(p(view)) }
-    }
     fn mix_info(&self, index: usize) -> Handle {
         unsafe { h(obs_view_mix_info(index)) }
     }

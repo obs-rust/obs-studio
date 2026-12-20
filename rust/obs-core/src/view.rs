@@ -141,8 +141,6 @@ pub trait Host {
     /// `output->video`, or 0 for an output without a video.
     fn output_video(&self, output: Handle) -> Handle;
     fn output_set_video(&self, output: Handle, video: Handle);
-    /// Detaches every output holding one of the view's `video_t`s (#7015).
-    fn detach_outputs(&self, view: Handle);
     fn mix_info(&self, index: usize) -> Handle;
 }
 
@@ -289,8 +287,30 @@ pub fn add2<H: Host>(host: &H, view: Handle, ovi: Handle) -> Handle {
 /// collected under the mixes lock, and the matching outputs cleared under
 /// the outputs lock, one lock after the other, never nested.
 pub fn detach_outputs<H: Host>(host: &H, view: Handle) {
-    let _ = (host, view);
-    todo!()
+    let mut videos = Vec::new();
+    host.mixes_lock();
+    for i in 0..host.mix_count() {
+        if host.mix_view(i) == view {
+            let video = host.mix_video(i);
+            if video != 0 {
+                videos.push(video);
+            }
+        }
+    }
+    host.mixes_unlock();
+
+    if videos.is_empty() {
+        return;
+    }
+    host.outputs_lock();
+    let mut output = host.output_first();
+    while output != 0 {
+        if videos.contains(&host.output_video(output)) {
+            host.output_set_video(output, 0);
+        }
+        output = host.output_next(output);
+    }
+    host.outputs_unlock();
 }
 
 /// `obs_view_remove`: detaches the outputs on the view's `video_t`s, then
@@ -301,7 +321,7 @@ pub fn remove<H: Host>(host: &H, view: Handle) {
     if view == 0 {
         return;
     }
-    host.detach_outputs(view);
+    detach_outputs(host, view);
     host.mixes_lock();
     for i in 0..host.mix_count() {
         if host.mix_view(i) == view {
