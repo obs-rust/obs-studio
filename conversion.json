@@ -1,16 +1,16 @@
 {
   "app": {
     "by_dir": {
-      "frontend": 89220,
-      "libobs": 139931,
+      "frontend": 89228,
+      "libobs": 140038,
       "plugins": 162965,
       "shared": 16175
     },
-    "percent": 22.29,
-    "ported_lines": 91002,
-    "total_lines": 408291
+    "percent": 22.3,
+    "ported_lines": 91079,
+    "total_lines": 408406
   },
-  "commit": "ae094f99",
+  "commit": "c7982047",
   "date": "2026-12-20",
   "excluded": [
     "rust/obs-c-oracle/legacy/ (Tier 3 oracle copy of the original C)",
@@ -29,9 +29,9 @@
     "all": {
       "areas": {
         "core": {
-          "percent": 57.28,
-          "ported_lines": 59398,
-          "total_lines": 103701
+          "percent": 57.29,
+          "ported_lines": 59475,
+          "total_lines": 103808
         },
         "graphics": {
           "percent": 77.65,
@@ -49,19 +49,19 @@
           "total_lines": 16198
         }
       },
-      "files": 1623,
-      "hybrid_lines": 48929,
-      "percent": 65.03,
-      "ported_lines": 91002,
-      "total_lines": 139931
+      "files": 1627,
+      "hybrid_lines": 48959,
+      "percent": 65.04,
+      "ported_lines": 91079,
+      "total_lines": 140038
     },
     "hosts": {
       "linux": {
         "areas": {
           "core": {
-            "percent": 58.05,
-            "ported_lines": 56142,
-            "total_lines": 96711
+            "percent": 58.07,
+            "ported_lines": 56219,
+            "total_lines": 96818
           },
           "graphics": {
             "percent": 78.2,
@@ -79,8 +79,8 @@
             "total_lines": 12699
           }
         },
-        "files": 1574,
-        "hybrid_lines": 44884,
+        "files": 1578,
+        "hybrid_lines": 44914,
         "percent": 65.27,
         "ported_files": [
           "audio-monitoring/monitoring-mix-engine-reference.c.h",
@@ -315,6 +315,7 @@
           "obs-encoder-init.c.h",
           "obs-encoder-initialize-support.c.h",
           "obs-encoder-initialize.c.h",
+          "obs-encoder-interleave-info.c.h",
           "obs-encoder-last-error.c.h",
           "obs-encoder-lifecycle.c.h",
           "obs-encoder-media-getters.c.h",
@@ -1037,6 +1038,7 @@
           "obs-video-tick-sources.c.h",
           "obs-video-unmap-last-surface-reference.c.h",
           "obs-view-api.c.h",
+          "obs-view-detach-outputs.c.h",
           "obs-view-state.c.h",
           "obs-wait-for-queued-destroys.c.h",
           "obs-weak-encoder-identity.c.h",
@@ -1081,15 +1083,15 @@
           "util/threading-posix.c.h",
           "util/utf8.c.h"
         ],
-        "ported_lines": 84348,
-        "total_lines": 129232
+        "ported_lines": 84425,
+        "total_lines": 129339
       },
       "macos": {
         "areas": {
           "core": {
-            "percent": 57.73,
-            "ported_lines": 52197,
-            "total_lines": 90409
+            "percent": 57.75,
+            "ported_lines": 52274,
+            "total_lines": 90516
           },
           "graphics": {
             "percent": 78.2,
@@ -1107,9 +1109,9 @@
             "total_lines": 12642
           }
         },
-        "files": 1551,
-        "hybrid_lines": 42527,
-        "percent": 65.39,
+        "files": 1555,
+        "hybrid_lines": 42557,
+        "percent": 65.4,
         "ported_files": [
           "audio-monitoring/monitoring-mix-engine-reference.c.h",
           "audio-monitoring/monitoring-mix-outputs.c.h",
@@ -1341,6 +1343,7 @@
           "obs-encoder-init.c.h",
           "obs-encoder-initialize-support.c.h",
           "obs-encoder-initialize.c.h",
+          "obs-encoder-interleave-info.c.h",
           "obs-encoder-last-error.c.h",
           "obs-encoder-lifecycle.c.h",
           "obs-encoder-media-getters.c.h",
@@ -2049,6 +2052,7 @@
           "obs-video-tick-sources.c.h",
           "obs-video-unmap-last-surface-reference.c.h",
           "obs-view-api.c.h",
+          "obs-view-detach-outputs.c.h",
           "obs-view-state.c.h",
           "obs-wait-for-queued-destroys.c.h",
           "obs-weak-encoder-identity.c.h",
@@ -2091,15 +2095,15 @@
           "util/threading-posix.c.h",
           "util/utf8.c.h"
         ],
-        "ported_lines": 80346,
-        "total_lines": 122873
+        "ported_lines": 80423,
+        "total_lines": 122980
       },
       "windows": {
         "areas": {
           "core": {
-            "percent": 58.46,
-            "ported_lines": 53771,
-            "total_lines": 91977
+            "percent": 58.48,
+            "ported_lines": 53848,
+            "total_lines": 92084
           },
           "graphics": {
             "percent": 77.72,
@@ -2117,8 +2121,8 @@
             "total_lines": 13492
           }
         },
-        "files": 1572,
-        "hybrid_lines": 42817,
+        "files": 1576,
+        "hybrid_lines": 42847,
         "percent": 65.88,
         "ported_files": [
           "audio-monitoring/monitor-delay.c.h",
@@ -2355,6 +2359,7 @@
           "obs-encoder-init.c.h",
           "obs-encoder-initialize-support.c.h",
           "obs-encoder-initialize.c.h",
+          "obs-encoder-interleave-info.c.h",
           "obs-encoder-last-error.c.h",
           "obs-encoder-lifecycle.c.h",
           "obs-encoder-media-getters.c.h",
@@ -3063,6 +3068,7 @@
           "obs-video-tick-sources.c.h",
           "obs-video-unmap-last-surface-reference.c.h",
           "obs-view-api.c.h",
+          "obs-view-detach-outputs.c.h",
           "obs-view-state.c.h",
           "obs-wait-for-queued-destroys.c.h",
           "obs-weak-encoder-identity.c.h",
@@ -3117,12 +3123,12 @@
           "util/windows/window-helpers.c.h",
           "util/windows/window-match.c.h"
         ],
-        "ported_lines": 82669,
-        "total_lines": 125486
+        "ported_lines": 82746,
+        "total_lines": 125593
       }
     }
   },
   "rust": {
-    "lines": 369157
+    "lines": 369618
   }
 }
