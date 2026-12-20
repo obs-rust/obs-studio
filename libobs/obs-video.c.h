@@ -82,7 +82,7 @@ static void draw_backdrop(struct obs_core_video_mix *mix, obs_sceneitem_t *item,
 {
 	const uint32_t width = mix->ovi.base_width;
 	const uint32_t height = mix->ovi.base_height;
-	if (gs_get_effect() || gs_get_render_target() != mix->render_texture ||
+	if (gs_get_effect() || gs_get_color_space() != GS_CS_SRGB || gs_get_render_target() != mix->render_texture ||
 	    gs_texture_get_color_format(mix->render_texture) != GS_BGRA)
 		return;
 	struct gs_rect viewport;
@@ -186,12 +186,8 @@ static inline gs_texture_t *render_main_texture(struct obs_core_video_mix *video
 	/* In some cases we can reuse a previous mix's texture and save re-rendering everything */
 	if (obs_video_can_reuse_mix_texture(video, &reuse_idx))
 		draw_mix_texture(reuse_idx);
-	else {
-		const struct obs_backdrop_pass pass = {video, draw_backdrop};
-		obs->video.backdrop_pass = video->render_space == GS_CS_SRGB ? &pass : NULL;
+	else
 		obs_view_render(video->view);
-		obs->video.backdrop_pass = NULL;
-	}
 
 	os_atomic_store_bool(&video->texture_rendered, true);
 
@@ -607,7 +603,12 @@ static inline void render_video(struct obs_core_video_mix *video, bool raw_activ
 	gs_enable_depth_test(false);
 	gs_set_cull_mode(GS_NEITHER);
 
+	/* Scope the borrowed pass to canvas composition. Scaling, conversion
+	 * and standalone previews must never participate. */
+	const struct obs_backdrop_pass pass = {video, draw_backdrop};
+	obs->video.backdrop_pass = video->render_space == GS_CS_SRGB ? &pass : NULL;
 	gs_texture_t *const main_texture = render_main_texture(video);
+	obs->video.backdrop_pass = NULL;
 
 	const struct obs_video_step_render_targets targets = obs_video_step_render_targets(raw_active, gpu_active);
 	if (targets.outputs) {
