@@ -12,8 +12,9 @@
 //! The output is `struct obs_output` and the encoders `struct obs_encoder`,
 //! private and platform-sized, so this never reads them: libobs's hidden
 //! `obs_output_interleave_fields()`, `obs_output_caption_track_fields()`,
-//! `obs_encoder_interleave_info()` and `obs_encoder_group_num_started()`
-//! (#1599) give the fields, and the `obs_output_interleave_*` wrappers call
+//! `obs_encoder_interleave_info()` (from `encoder_interleave_info`, which
+//! exports it) and `obs_encoder_group_num_started()` (#1599) give the
+//! fields, and the `obs_output_interleave_*` wrappers call
 //! `active()`, the two first-encoder-index helpers and `add_caption()` of
 //! `obs-output.c`. Each field is read and written through those pointers
 //! where the C reads and writes it, and `interleaved_mutex`,
@@ -58,6 +59,8 @@ use crate::interleave::{
     self, EncoderInfo, InterleaveOutput, KeyframeGroup, Kind, MAX_OUTPUT_AUDIO_ENCODERS,
     MAX_OUTPUT_VIDEO_ENCODERS, Packet, PacketTime, PacketView, TrackStatus,
 };
+
+use super::encoder_interleave_info::obs_encoder_interleave_info;
 
 pub use super::output_delay::{encoder_packet, encoder_packet_time};
 
@@ -175,20 +178,8 @@ pub struct obs_output_caption_track_fields {
     pub caption_data_size: *const usize,
 }
 
-/// `struct obs_encoder_interleave_info` (`obs-internal.h`).
-#[repr(C)]
-#[allow(non_camel_case_types)]
-#[derive(Debug, Clone, Copy)]
-pub struct obs_encoder_interleave_info {
-    pub timebase_num: u32,
-    pub timebase_den: u32,
-    pub framesize: usize,
-    /// `struct obs_encoder_group *`.
-    pub group: *mut c_void,
-}
-
 unsafe extern "C" {
-    // obs-output.c and obs-encoder.c, hidden in libobs (obs-internal.h).
+    // obs-output.c, hidden in libobs (obs-internal.h).
     fn obs_output_interleave_fields(output: *const c_void) -> obs_output_interleave_fields;
     fn obs_output_caption_track_fields(
         output: *mut c_void,
@@ -207,7 +198,6 @@ unsafe extern "C" {
     // The output's encoded_packet call, timed for the source profiler
     // (#6057).
     fn obs_output_interleave_encoded_packet(output: *mut c_void, packet: *mut encoder_packet);
-    fn obs_encoder_interleave_info(encoder: *const c_void) -> obs_encoder_interleave_info;
     fn obs_encoder_group_num_started(group: *mut c_void) -> u32;
     // EXPORT.
     fn obs_encoder_packet_release(packet: *mut encoder_packet);

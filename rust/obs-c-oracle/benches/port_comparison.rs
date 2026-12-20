@@ -127,11 +127,6 @@ mod libobs_stand_ins {
     }
 
     #[unsafe(no_mangle)]
-    pub extern "C" fn obs_encoder_interleave_info() -> ! {
-        called("obs_encoder_interleave_info")
-    }
-
-    #[unsafe(no_mangle)]
     pub extern "C" fn obs_hotkeys_mutex_lock() -> ! {
         called("obs_hotkeys_mutex_lock")
     }
