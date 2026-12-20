@@ -55,7 +55,9 @@ LINKED_REAL_EXPORTS = (
 # well: #5302 exports it from obs-output, and the interleaver names its
 # output through a private seam too. The encoder group started count is
 # absent: #5319 exports it from obs-output, and the oracle defines its
-# private adapters (oracle/encoder_group_num_started.c).
+# private adapters (oracle/encoder_group_num_started.c). The encoder
+# interleave info is absent: #7378 exports it from obs-output, and the
+# oracle defines its private adapters (oracle/encoder_interleave_info.c).
 # The binding removal seam is absent: #6991 exports it from obs-hotkey; the
 # bench stands in for the storage adapter it calls, which the cargo tests
 # define and the oracle compiles under its own names.
@@ -63,7 +65,6 @@ LINKED_REAL_EXPORTS = (
 # bench stands in for the call-snapshot accessor it calls, which stays C
 # (obs-hotkey.c.h) and the cargo tests define.
 SYMBOLS = (
-    "obs_encoder_interleave_info",
     "obs_hotkey_binding_fields",
     "obs_hotkey_identity_fields",
     "obs_hotkey_key_is_pressed",

@@ -54,6 +54,8 @@ mod encoder_group_reconfigure_request;
 mod encoder_group_reconfigure_request_parity;
 mod encoder_init;
 mod encoder_init_parity;
+mod encoder_interleave_info;
+mod encoder_interleave_info_parity;
 mod encoder_last_error;
 mod encoder_last_error_parity;
 mod encoder_lifecycle;
