@@ -201,7 +201,7 @@ def _exports_by_crate() -> dict[str, set[str]]:
 
 def _defines(text: str, symbol: str) -> bool:
     """Whether C source `text` holds a function definition of `symbol`."""
-    return re.search(rf"^\w[\w \t*]*\b{symbol}\([^;]*\)\s*\{{", text) is not None
+    return re.search(rf"^\w[\w \t*]*\b{symbol}\([^;]*\)\s*\{{", text, re.M) is not None
 
 
 class BenchStandInsTest(unittest.TestCase):
