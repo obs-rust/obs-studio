@@ -160,6 +160,28 @@
       }
     },
     {
+      "name": "fedora",
+      "displayName": "Fedora",
+      "description": "OBS-Studio-Rust for Fedora (RPM packaging)",
+      "inherits": ["environmentVars"],
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Linux"
+      },
+      "binaryDir": "${sourceDir}/build_fedora",
+      "generator": "Ninja",
+      "warnings": {"dev": true, "deprecated": true},
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+        "CMAKE_INSTALL_PREFIX": "/usr",
+        "CPACK_GENERATOR": "RPM",
+        "ENABLE_AJA": false,
+        "ENABLE_WAYLAND": true,
+        "ENABLE_WEBRTC": false
+      }
+    },
+    {
       "name": "windows-x64",
       "displayName": "Windows x64",
       "description": "Default Windows build (x64)",
@@ -226,6 +248,13 @@
     }
   ],
   "buildPresets": [
+    {
+      "name": "fedora",
+      "configurePreset": "fedora",
+      "displayName": "Fedora (RPM)",
+      "description": "Build OBS-Studio-Rust for Fedora",
+      "configuration": "RelWithDebInfo"
+    },
     {
       "name": "windows-x64",
       "configurePreset": "windows-x64",

@@ -1032,6 +1032,12 @@ not get a line.
 
 ### Platforms and packages
 
+- **Fedora RPM installer and packaging.** Fedora users can build, package, and
+  install a native `.rpm` (`obs-studio-rust`) beside upstream `obs-studio` via
+  `./build-aux/fedora/install-fedora.sh` or the `fedora` CMake preset
+  (`cpack -G RPM`), with isolated private libraries under
+  `/usr/lib64/obs-studio-rust/`, runtime portal/xdg-utils `Recommends`, and
+  `--format rpm` support in `installer/install.sh`. *Linux*, pending merge.
 - **Configure checks a system CEF.** A package built against the
   distribution's own CEF instead of the bundled one now fails configure
   below CEF 154.0.34 (older ones compile but browser sources stay blank and

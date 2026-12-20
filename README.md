@@ -123,7 +123,7 @@ It installs and runs **beside** upstream OBS Studio with its own app identity an
 |---|---|---|---|
 | **Windows** (`x64`, `arm64`) | `.msi` installer (Beta) / `.zip` portable | `irm https://obs-rust.com/install.ps1 \| iex` | `%APPDATA%\obs-studio-rust` |
 | **macOS** (`arm64`, `x86_64`) | `.dmg` (Apple Silicon / Intel) | `curl -fsSL https://obs-rust.com/install.sh \| sh` | `~/Library/Application Support/obs-studio-rust` |
-| **Linux** (`x86_64`) | `.AppImage` (any distro) | `.deb` (Ubuntu 26.04), `.flatpak` bundle | `~/.config/obs-studio-rust` |
+| **Linux** (`x86_64`) | `.AppImage` (any distro) | `.deb` (Ubuntu 26.04), `.rpm` (Fedora), `.flatpak` bundle | `~/.config/obs-studio-rust` |
 
 ## Windows (x64, arm64)
 
@@ -138,6 +138,7 @@ Open the `.dmg` for your CPU (`macos-arm64` on Apple Silicon, `macos-x86_64` on 
 
 - **AppImage (any distro):** `chmod +x OBS-Studio-Rust-*-linux-x86_64.AppImage && ./OBS-Studio-Rust-*-linux-x86_64.AppImage`. The AppImage is tested on AlmaLinux 8 (the glibc 2.28 floor), Ubuntu 22.04, Ubuntu 24.04, Arch Linux and NixOS. For NixOS (`appimage-run` / `nix-ld`) and AppImage plug-in folders, see [docs/install.md](docs/install.md).
 - **.deb (Ubuntu 26.04):** `sudo apt install ./OBS-Studio-Rust-*-ubuntu-26.04-x86_64.deb`. Installs the GUI as `obs-studio-rust-gui` (`obs-studio-rust` is the `obs-websocket` CLI).
+- **.rpm (Fedora):** build and install natively with `./build-aux/fedora/install-fedora.sh` (uses the `fedora` CMake preset and `cpack -G RPM`, or `install.sh --format rpm` for published `.rpm` releases). Installs `obs-studio-rust-gui` beside Fedora's upstream `obs-studio`; see [build-aux/fedora/README.md](build-aux/fedora/README.md) and [docs/install.md](docs/install.md).
 - **Flatpak bundle:** `flatpak install --user ./OBS-Studio-Rust-*-linux-x86_64.flatpak`, then `flatpak run io.github.obs_rust.OBSStudioRust`. It installs as `io.github.obs_rust.OBSStudioRust` beside upstream (`com.obsproject.Studio`), pulls the Freedesktop runtime from Flathub, and does not update itself yet: install the next release's bundle the same way. See [docs/install.md](docs/install.md) for Flatpak config paths and migration.
 
 # Conversion progress

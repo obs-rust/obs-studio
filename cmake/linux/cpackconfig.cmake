@@ -33,7 +33,9 @@ set(
 set(CPACK_ARCHIVE_THREADS 0)
 
 if(OS_LINUX)
-  set(CPACK_GENERATOR "DEB")
+  if(NOT CPACK_GENERATOR)
+    set(CPACK_GENERATOR "DEB")
+  endif()
   set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS TRUE)
   if(OBS_BRAND_RUST)
     # dpkg-shlibdeps runs from the package staging directory. Imported plugins
@@ -57,6 +59,60 @@ if(OS_LINUX)
   if(OBS_BRAND_RUST AND OBS_RUST_RELEASE_VERSION)
     include(deb-version)
     obs_deb_version(CPACK_DEBIAN_PACKAGE_VERSION CPACK_DEBIAN_PACKAGE_EPOCH)
+  endif()
+
+  # RPM packaging for Fedora and RHEL-family distributions (`cpack -G RPM` or
+  # the `fedora` CMake preset).
+  set(CPACK_RPM_PACKAGE_LICENSE "GPL-2.0-or-later")
+  set(CPACK_RPM_PACKAGE_GROUP "Applications/Multimedia")
+  set(CPACK_RPM_PACKAGE_RELEASE 1)
+  set(CPACK_RPM_PACKAGE_RELEASE_DIST ON)
+  set(CPACK_RPM_PACKAGE_AUTOREQ ON)
+  set(CPACK_RPM_FILE_NAME RPM-DEFAULT)
+  # Do not claim standard system directories owned by Fedora's filesystem and
+  # hicolor-icon-theme packages, which would otherwise conflict at dnf install.
+  set(
+    CPACK_RPM_EXCLUDE_FROM_AUTO_FILELIST_ADDITION
+    /usr/bin
+    /usr/include
+    /usr/lib
+    /usr/lib64
+    /usr/share/applications
+    /usr/share/icons
+    /usr/share/icons/hicolor
+    /usr/share/icons/hicolor/256x256
+    /usr/share/icons/hicolor/256x256/apps
+    /usr/share/icons/hicolor/512x512
+    /usr/share/icons/hicolor/512x512/apps
+    /usr/share/icons/hicolor/scalable
+    /usr/share/icons/hicolor/scalable/apps
+    /usr/share/metainfo
+  )
+  if(OBS_BRAND_RUST)
+    set(CPACK_RPM_PACKAGE_VENDOR "${OBS_PROJECT_DEVELOPER_NAME}")
+    set(CPACK_RPM_PACKAGE_URL "${OBS_PROJECT_HOMEPAGE}")
+    # Started at run time, so RPM auto-req cannot discover them: xdg-open for
+    # Show Recordings and links, portals and a backend for Wayland capture.
+    set(
+      CPACK_RPM_PACKAGE_RECOMMENDS
+      "xdg-utils, xdg-desktop-portal, (xdg-desktop-portal-gtk or xdg-desktop-portal-gnome or xdg-desktop-portal-kde)"
+    )
+    set(CPACK_RPM_PACKAGE_SUGGESTS "v4l2loopback")
+    # Keep private libobs/plugin libraries isolated from Fedora's upstream
+    # obs-studio-libs package so obs-studio-rust installs side-by-side cleanly.
+    set(
+      CPACK_RPM_SPEC_MORE_DEFINE
+      "%global __provides_exclude_from ^${CMAKE_INSTALL_PREFIX}/${OBS_LIBRARY_DESTINATION}/.*$\n%global __requires_exclude ^(libobs|libobs-frontend-api|libobs-opengl|libobs-scripting|libobsglad)\\.so.*$"
+    )
+  else()
+    set(CPACK_RPM_PACKAGE_VENDOR "${OBS_COMPANY_NAME}")
+    set(CPACK_RPM_PACKAGE_URL "${OBS_WEBSITE}")
+  endif()
+  if(OBS_BRAND_RUST AND OBS_RUST_RELEASE_VERSION)
+    include(rpm-version)
+    obs_rpm_version(CPACK_RPM_PACKAGE_VERSION CPACK_RPM_PACKAGE_EPOCH)
+  else()
+    string(REGEX REPLACE "-" "~" CPACK_RPM_PACKAGE_VERSION "${CPACK_PACKAGE_VERSION}")
   endif()
 elseif(OS_FREEBSD)
   set(CPACK_GENERATOR "FREEBSD")
