@@ -205,6 +205,73 @@ class InstallShBehaviorTest(unittest.TestCase):
                     else:
                         self.assertNotIn("browser source", res.stdout)
 
+    def test_linux_rpm_dry_run_detects_fedora_version(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            os_rel = Path(td) / "os-release"
+            os_rel.write_text('ID=fedora\nVERSION_ID=43\n', encoding="utf-8")
+            dry = self._run_sh(
+                ["--dry-run", "--format", "rpm", "--version", "1.1.0"],
+                env={
+                    "OBS_RUST_TEST_UNAME_S": "Linux",
+                    "OBS_RUST_TEST_UNAME_M": "x86_64",
+                    "OBS_RUST_TEST_OS_RELEASE": str(os_rel),
+                },
+            )
+            self.assertEqual(dry.returncode, 0, dry.stdout + dry.stderr)
+            self.assertIn("OBS-Studio-Rust-1.1.0-fedora-43-x86_64.rpm", dry.stdout)
+            self.assertIn("system dnf/rpm package", dry.stdout)
+
+    def test_linux_rpm_valid_install_and_fail_closed(self) -> None:
+        asset_name = "OBS-Studio-Rust-1.1.0-fedora-43-x86_64.rpm"
+        payload = b"fake-rpm-payload"
+        good_sha = hashlib.sha256(payload).hexdigest()
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            serve = root / "serve" / "obs-studio-rust-v1.1.0"
+            serve.mkdir(parents=True)
+            (serve / asset_name).write_bytes(payload)
+            (serve / "SHA256SUMS").write_text(f"{good_sha}  {asset_name}\n", encoding="utf-8")
+
+            os_rel = root / "os-release"
+            os_rel.write_text('ID=fedora\nVERSION_ID=43\n', encoding="utf-8")
+
+            # Fake dnf and sudo in a dedicated bin dir so no root or system changes happen.
+            fake_bin = root / "bin"
+            fake_bin.mkdir()
+            log_file = root / "dnf.log"
+            dnf_shim = fake_bin / "dnf"
+            dnf_shim.write_text(f'#!/bin/sh\nprintf "%s\\n" "$*" >> "{log_file}"\n', encoding="utf-8")
+            dnf_shim.chmod(0o755)
+            sudo_shim = fake_bin / "sudo"
+            sudo_shim.write_text('#!/bin/sh\nexec "$@"\n', encoding="utf-8")
+            sudo_shim.chmod(0o755)
+
+            srv, base_url = _start_fixture_server(root / "serve")
+            try:
+                env = {
+                    "PATH": f"{fake_bin}:{os.environ.get('PATH', '')}",
+                    "OBS_RUST_TEST_UNAME_S": "Linux",
+                    "OBS_RUST_TEST_UNAME_M": "x86_64",
+                    "OBS_RUST_TEST_OS_RELEASE": str(os_rel),
+                    "OBS_RUST_TEST_BASE_URL": base_url,
+                }
+                ok = self._run_sh(["--format", "rpm", "--version", "1.1.0"], env=env)
+                self.assertEqual(ok.returncode, 0, ok.stdout + ok.stderr)
+                self.assertIn("install -y", log_file.read_text(encoding="utf-8"))
+                self.assertIn(asset_name, log_file.read_text(encoding="utf-8"))
+
+                # Missing RPM entry fails closed and points to local Fedora builder.
+                log_file.unlink()
+                (serve / "SHA256SUMS").write_text(f"{good_sha}  other-file.AppImage\n", encoding="utf-8")
+                miss = self._run_sh(["--format", "rpm", "--version", "1.1.0"], env=env)
+                self.assertNotEqual(miss.returncode, 0)
+                self.assertIn("build-aux/fedora/install-fedora.sh", miss.stderr)
+                self.assertFalse(log_file.exists())
+            finally:
+                srv.shutdown()
+                srv.server_close()
+
 
 if __name__ == "__main__":
     unittest.main()
