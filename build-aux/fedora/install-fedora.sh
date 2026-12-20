@@ -260,8 +260,55 @@ if [ "$dry_run" -eq 0 ]; then
     command -v rpmbuild >/dev/null 2>&1 || die "rpmbuild is not installed (install rpm-build)"
 fi
 
-if [ "$clean_build" -eq 1 ] && [ -d "$build_dir" ]; then
-    say "Cleaning build directory: $build_dir"
+resolve_dir() {
+    (CDPATH='' cd -- "$1" 2>/dev/null && pwd -P)
+}
+
+verify_cleanable_build_dir() {
+    target="$1"
+    [ ! -L "$target" ] || die "--clean refuses to remove symlink: $target"
+    [ -d "$target" ] || die "--clean target is not a directory: $target"
+
+    real_repo="$(resolve_dir "$REPO_ROOT")" || die "failed to resolve repository root: $REPO_ROOT"
+    real_target="$(resolve_dir "$target")" || die "failed to resolve build directory: $target"
+
+    case "$real_target" in
+        "/"|"$real_repo")
+            die "--clean refuses to remove repository root or filesystem root: $real_target"
+            ;;
+    esac
+    case "$real_repo" in
+        "$real_target"/*)
+            die "--clean refuses to remove ancestor of repository root: $real_target"
+            ;;
+    esac
+    if [ -e "$real_target/.git" ] || [ -f "$real_target/CMakeLists.txt" ]; then
+        die "--clean refuses to remove a source tree: $real_target"
+    fi
+    cache_file="$real_target/CMakeCache.txt"
+    if [ ! -f "$cache_file" ]; then
+        die "--clean refuses to remove '$real_target' (no CMakeCache.txt; not a verified OBS build directory)"
+    fi
+    cache_src="$(awk -F= '/^CMAKE_HOME_DIRECTORY:INTERNAL=/{ sub(/^[^=]*=/, ""); print; exit }' "$cache_file")"
+    [ -n "$cache_src" ] || die "--clean refuses to remove '$real_target' (CMakeCache.txt missing CMAKE_HOME_DIRECTORY)"
+    real_cache_src="$(resolve_dir "$cache_src")" \
+        || die "--clean refuses to remove '$real_target' (invalid CMAKE_HOME_DIRECTORY '$cache_src')"
+    if [ "$real_cache_src" != "$real_repo" ]; then
+        die "--clean refuses to remove '$real_target' (CMakeCache.txt belongs to '$real_cache_src', not '$real_repo')"
+    fi
+}
+
+stage_dir=""
+cleanup_stage() {
+    if [ -n "$stage_dir" ] && [ -d "$stage_dir" ]; then
+        rm -rf "$stage_dir"
+    fi
+}
+trap cleanup_stage EXIT INT TERM
+
+if [ "$clean_build" -eq 1 ] && { [ -e "$build_dir" ] || [ -L "$build_dir" ]; }; then
+    verify_cleanable_build_dir "$build_dir"
+    say "Cleaning verified OBS build directory: $build_dir"
     run_cmd rm -rf "$build_dir"
 fi
 
@@ -304,14 +351,14 @@ fi
 say "Building OBS-Studio-Rust..."
 run_cmd cmake --build "$build_dir" --parallel
 
-say "Packaging RPM into $out_dir..."
-run_cmd mkdir -p "$out_dir"
-run_cmd cpack --config "$build_dir/CPackConfig.cmake" -G RPM -B "$out_dir"
+expected_rpm_ver="$(printf '%s' "$version" | tr '-' '~')"
+expected_arch="$(uname -m)"
 
 if [ "$dry_run" -eq 1 ]; then
-    arch="$(uname -m)"
-    rpm_ver="$(printf '%s' "$version" | tr '-' '~')"
-    rpm_hint="$out_dir/obs-studio-rust-${rpm_ver}-1.fc${os_ver:-XX}.${arch}.rpm"
+    say "Packaging RPM via fresh staging directory into $out_dir..."
+    run_cmd cpack --config "$build_dir/CPackConfig.cmake" -G RPM -B "<staging-dir>"
+    run_cmd mkdir -p "$out_dir"
+    rpm_hint="$out_dir/obs-studio-rust-${expected_rpm_ver}-1.fc${os_ver:-XX}.${expected_arch}.rpm"
     if [ "$package_only" -eq 0 ]; then
         run_root dnf install -y "$rpm_hint"
     fi
@@ -319,21 +366,52 @@ if [ "$dry_run" -eq 1 ]; then
     exit 0
 fi
 
-rpm_path=""
-for candidate in "$out_dir"/obs-studio-rust-*.rpm; do
-    if [ -f "$candidate" ]; then
-        rpm_path="$candidate"
-    fi
-done
-[ -n "$rpm_path" ] || die "cpack succeeded but no obs-studio-rust-*.rpm was found in $out_dir"
+stage_dir="$(mktemp -d "${TMPDIR:-/tmp}/obs-rust-rpm-stage.XXXXXX")"
+say "Packaging RPM into staging directory..."
+run_cmd cpack --config "$build_dir/CPackConfig.cmake" -G RPM -B "$stage_dir"
 
-if command -v sha256sum >/dev/null 2>&1; then
-    (cd "$(dirname -- "$rpm_path")" && sha256sum "$(basename -- "$rpm_path")" > "$(basename -- "$rpm_path").sha256")
-fi
+staged_rpm=""
+rpm_count=0
+for candidate in "$stage_dir"/*.rpm; do
+    [ -f "$candidate" ] || continue
+    case "$candidate" in
+        *.src.rpm) continue ;;
+    esac
+    rpm_count=$((rpm_count + 1))
+    staged_rpm="$candidate"
+done
+[ "$rpm_count" -eq 1 ] || die "expected exactly 1 RPM in staging directory $stage_dir, found $rpm_count"
+
+rpm_meta="$(rpm -qp --qf '%{NAME}|%{EPOCH}|%{VERSION}|%{ARCH}\n' "$staged_rpm")" \
+    || die "failed to query RPM metadata for $staged_rpm"
+rpm_name_field="$(printf '%s' "$rpm_meta" | cut -d'|' -f1)"
+rpm_epoch_field="$(printf '%s' "$rpm_meta" | cut -d'|' -f2)"
+rpm_ver_field="$(printf '%s' "$rpm_meta" | cut -d'|' -f3)"
+rpm_arch_field="$(printf '%s' "$rpm_meta" | cut -d'|' -f4)"
+
+[ "$rpm_name_field" = "obs-studio-rust" ] \
+    || die "staged RPM name is '$rpm_name_field', expected 'obs-studio-rust'"
+[ "$rpm_epoch_field" = "1" ] \
+    || die "staged RPM epoch is '$rpm_epoch_field', expected '1'"
+[ "$rpm_ver_field" = "$expected_rpm_ver" ] \
+    || die "staged RPM version is '$rpm_ver_field', expected '$expected_rpm_ver'"
+[ "$rpm_arch_field" = "$expected_arch" ] \
+    || die "staged RPM arch is '$rpm_arch_field', expected '$expected_arch'"
 
 if command -v uv >/dev/null 2>&1 && [ -f "$REPO_ROOT/ci/app_identity_check.py" ]; then
     say "Verifying RPM app identity..."
-    uv run --no-project "$REPO_ROOT/ci/app_identity_check.py" rpm "$rpm_path"
+    uv run --no-project "$REPO_ROOT/ci/app_identity_check.py" rpm "$staged_rpm"
+fi
+
+run_cmd mkdir -p "$out_dir"
+rpm_basename="$(basename -- "$staged_rpm")"
+rpm_path="$out_dir/$rpm_basename"
+tmp_dest="$out_dir/.$rpm_basename.new.$$"
+cp "$staged_rpm" "$tmp_dest"
+mv -f "$tmp_dest" "$rpm_path"
+
+if command -v sha256sum >/dev/null 2>&1; then
+    (cd "$out_dir" && sha256sum "$rpm_basename" > "${rpm_basename}.sha256")
 fi
 
 say "Built RPM package: $rpm_path"

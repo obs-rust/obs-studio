@@ -53,3 +53,11 @@ sudo dnf install -y build_fedora/rpm/obs-studio-rust-*.rpm
 - **Desktop entry:** `/usr/share/applications/io.github.obs_rust.OBSStudioRust.desktop`
 - **Private libraries & plugins:** `/usr/lib64/obs-studio-rust/` (excluded from global RPM `Provides`/`Requires` so it never conflicts with Fedora's `obs-studio-libs`)
 - **Settings:** `~/.config/obs-studio-rust`
+
+## Testing an installed Fedora RPM
+
+Verify that the installed `obs-studio-rust` RPM maps its private `libobs.so` and restores a saved profile and scene collection containing screen capture (PipeWire), camera (PipeWire), and microphone (PulseAudio) in an isolated temporary config directory:
+
+```sh
+uv run --no-project build-aux/fedora/test-rpm.py
+```
