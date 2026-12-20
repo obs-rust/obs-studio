@@ -162,6 +162,33 @@ size_t oracle_view_mix_num(void);
 struct obs_view *oracle_view_mix_at(size_t i);
 obs_source_t *oracle_view_channel_at(struct obs_view *view, size_t channel);
 int oracle_view_type_of(struct obs_view *view);
+/* The detach-outputs fixture (oracle/view_detach_outputs.c) traces its lock
+ * steps through the same hook and mirrors the mix list, so one trace holds
+ * both sides' steps. */
+void oracle_view_trace(const char *event, const char *name, long long value);
+void oracle_vd_mix_reset(void);
+void oracle_vd_mix_added(size_t i, struct obs_view *view, video_t *video);
+void oracle_view_arm_mixes(struct obs_view *const *views, video_t *const *videos, size_t count);
+void oracle_view_trace(const char *event, const char *name, long long value)
+{
+	trace(event, name, value);
+}
+
+/* The detach-outputs fixture's mix list, in the doubles' own array: the
+ * Rust shim reads the view list here (obs_view_mix_count/_view) and each
+ * mix's video through the fixture's spare, so both list the same mixes. */
+void oracle_view_arm_mixes(struct obs_view *const *views, video_t *const *videos, size_t count)
+{
+	if (count > ORACLE_VIEW_MIXES)
+		count = ORACLE_VIEW_MIXES;
+	memset(mixes, 0, sizeof(mixes));
+	oracle_vd_mix_reset();
+	for (size_t i = 0; i < count; i++) {
+		mixes[i].view = views[i];
+		oracle_vd_mix_added(i, views[i], videos[i]);
+	}
+	mix_num = count;
+}
 
 void oracle_view_set_trace(oracle_view_trace_fn hook)
 {
@@ -175,6 +202,7 @@ void oracle_view_reset(bool fail_mutex, struct obs_video_info *main_mix_info)
 	main_info = main_mix_info;
 	memset(mixes, 0, sizeof(mixes));
 	mix_num = 0;
+	oracle_vd_mix_reset();
 }
 
 size_t oracle_view_mix_num(void)
@@ -331,6 +359,7 @@ video_t *obs_view_mix_add(struct obs_view *view, struct obs_video_info *ovi)
 		return NULL;
 	mixes[mix_num].view = view;
 	mixes[mix_num].ovi = ovi;
+	oracle_vd_mix_added(mix_num, view, (video_t *)(uintptr_t)(0x9000 + mix_num + 1));
 	mix_num++;
 	return (video_t *)(uintptr_t)(0x9000 + mix_num);
 }
@@ -359,14 +388,6 @@ void obs_view_mix_clear_view(size_t i)
 {
 	trace("mix_clear", NULL, (long long)i);
 	mixes[i].view = NULL;
-}
-
-/* Detaching the view's outputs needs libobs's output list; the double only
- * traces the step. */
-void obs_view_detach_outputs(struct obs_view *view)
-{
-	(void)view;
-	trace("detach_outputs", NULL, 0);
 }
 
 struct obs_video_info *obs_view_mix_info(size_t i)

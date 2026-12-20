@@ -59,8 +59,14 @@ unsafe extern "C" {
     fn obs_view_mix_count() -> usize;
     fn obs_view_mix_view(i: usize) -> *mut c_void;
     fn obs_view_mix_clear_view(i: usize);
-    fn obs_view_detach_outputs(view: *mut c_void);
     fn obs_view_mix_info(i: usize) -> *mut c_void;
+    fn obs_view_detach_outputs_mix_video(index: usize) -> *mut c_void;
+    fn obs_view_detach_outputs_outputs_lock();
+    fn obs_view_detach_outputs_outputs_unlock();
+    fn obs_view_detach_outputs_output_first() -> *mut c_void;
+    fn obs_view_detach_outputs_output_next(output: *mut c_void) -> *mut c_void;
+    fn obs_view_detach_outputs_output_video(output: *const c_void) -> *mut c_void;
+    fn obs_view_detach_outputs_output_set_video(output: *mut c_void, video: *mut c_void);
 
     fn obs_source_get_ref(source: *mut c_void) -> *mut c_void;
     fn obs_source_release(source: *mut c_void);
@@ -348,6 +354,27 @@ impl Host for LibobsHost {
     fn mix_clear_view(&self, index: usize) {
         unsafe { obs_view_mix_clear_view(index) }
     }
+    fn mix_video(&self, index: usize) -> Handle {
+        unsafe { h(obs_view_detach_outputs_mix_video(index)) }
+    }
+    fn outputs_lock(&self) {
+        unsafe { obs_view_detach_outputs_outputs_lock() }
+    }
+    fn outputs_unlock(&self) {
+        unsafe { obs_view_detach_outputs_outputs_unlock() }
+    }
+    fn output_first(&self) -> Handle {
+        unsafe { h(obs_view_detach_outputs_output_first()) }
+    }
+    fn output_next(&self, output: Handle) -> Handle {
+        unsafe { h(obs_view_detach_outputs_output_next(p(output))) }
+    }
+    fn output_video(&self, output: Handle) -> Handle {
+        unsafe { h(obs_view_detach_outputs_output_video(p(output))) }
+    }
+    fn output_set_video(&self, output: Handle, video: Handle) {
+        unsafe { obs_view_detach_outputs_output_set_video(p(output), p(video)) }
+    }
     fn detach_outputs(&self, view: Handle) {
         unsafe { obs_view_detach_outputs(p(view)) }
     }
@@ -444,6 +471,16 @@ pub unsafe extern "C" fn obs_view_add2(view: *mut c_void, ovi: *mut c_void) -> *
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn obs_view_remove(view: *mut c_void) {
     view::remove(&LibobsHost, h(view));
+}
+
+/// `obs_view_detach_outputs` (hidden): detaches every output that holds one
+/// of the view's `video_t`s.
+///
+/// # Safety
+/// libobs is started; `view` is NULL or a live view.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn obs_view_detach_outputs(view: *mut c_void) {
+    view::detach_outputs(&LibobsHost, h(view));
 }
 
 /// `obs_view_enum_video_info`. `enum_proc` is called for each of the view's

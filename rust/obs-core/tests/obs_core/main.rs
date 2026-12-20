@@ -363,6 +363,7 @@ mod video_stop_requested_parity;
 mod video_unmap_last_surface;
 mod video_unmap_last_surface_parity;
 mod view;
+mod view_detach_outputs_parity;
 mod view_layout;
 mod view_parity;
 mod wait_for_queued_destroys;

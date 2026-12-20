@@ -49,7 +49,11 @@ unsafe extern "C" {
 pub(super) static LOCK: Mutex<()> = Mutex::new(());
 static TRACE: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
-unsafe extern "C" fn record(event: *const c_char, name: *const c_char, value: c_longlong) {
+pub(super) unsafe extern "C" fn record(
+    event: *const c_char,
+    name: *const c_char,
+    value: c_longlong,
+) {
     // SAFETY: the doubles pass static C strings or a test source's name.
     let event = unsafe { CStr::from_ptr(event) }.to_string_lossy();
     let name = if name.is_null() {
@@ -66,7 +70,7 @@ unsafe extern "C" fn record(event: *const c_char, name: *const c_char, value: c_
         .push(format!("{event} {name} {value}"));
 }
 
-fn take_trace() -> Vec<String> {
+pub(super) fn take_trace() -> Vec<String> {
     // SAFETY: no arguments; it traces through the hook the test installed.
     unsafe { oracle_view_flush() };
     std::mem::take(&mut *TRACE.lock().unwrap_or_else(|e| e.into_inner()))
@@ -386,6 +390,11 @@ fn compare(ops: &[Op], mutex_fails: bool, main_mix: bool) {
         main_mix,
         true,
     );
+    // Leave the doubles working for neighbours: later tests hold LOCK but
+    // never reset `mutex_fails`. The code must come before the trace reset so
+    // a failing compare still restores it.
+    // SAFETY: as above; a passing mutex init is the healthy default.
+    unsafe { oracle_view_reset(false, std::ptr::null_mut()) };
     // SAFETY: as above.
     unsafe { oracle_view_set_trace(None) };
     assert_eq!(c.len(), r.len());
