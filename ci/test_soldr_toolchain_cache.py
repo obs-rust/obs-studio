@@ -78,6 +78,15 @@ class SoldrToolchainCacheTest(unittest.TestCase):
                     self.assertRegex(step, r"\n\s+solo-toolchain-cache: false\b")
         self.assertGreaterEqual(found, 2, "expected the Rust Tests and cross jobs")
 
+    def test_tier2_linux_build_disables_the_toolchain_cache(self):
+        # The master Tier 2 Linux build saved its solo-toolchain entry
+        # without rustfmt, clippy or rustup; every later restore then failed
+        # validation, and setup-soldr's repair stopped on an existing
+        # rustup-init, so the entry was never replaced (#7396).
+        steps = setup_soldr_steps(jobs(WORKFLOW.read_text())["rust-linux-tier2-build"])
+        self.assertEqual(len(steps), 1)
+        self.assertRegex(steps[0], r"\n\s+solo-toolchain-cache: false\b")
+
 
 if __name__ == "__main__":
     unittest.main()
