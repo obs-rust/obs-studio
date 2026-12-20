@@ -1,0 +1,39 @@
+{
+  "schema": 1,
+  "targets": {
+    "test_monitoring_mix_outputs_steps": {
+      "sources": [
+        "test/cmocka/test_monitoring_mix_outputs_steps.c",
+        "libobs/audio-monitoring/monitoring-mix-outputs.c.h"
+      ],
+      "includes": [
+        "libobs"
+      ],
+      "watch_inputs": [
+        "libobs/audio-monitoring/monitoring-mix-outputs.h",
+        "libobs/audio-monitoring/monitoring-mix.h"
+      ],
+      "libraries": [
+        "OBS::caption",
+        "OBS::native-test-cmocka",
+        {
+          "name": "OBS::w32-pthreads",
+          "requires": "OS_WINDOWS"
+        }
+      ],
+      "header_libraries": [
+        "OBS::libobs",
+        "SIMDe::SIMDe"
+      ],
+      "sanitizers": "address,undefined"
+    }
+  },
+  "tests": {
+    "test_monitoring_mix_outputs_steps": {
+      "target": "test_monitoring_mix_outputs_steps",
+      "command": [
+        "${target}"
+      ]
+    }
+  }
+}

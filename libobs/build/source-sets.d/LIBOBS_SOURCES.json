@@ -1,4 +1,5 @@
 [
+  "audio-monitoring/monitoring-mix-outputs.h",
   "audio-monitoring/monitoring-mix-period.h",
   "audio-monitoring/monitoring-mix.h",
   "obs-audio-controls.h",

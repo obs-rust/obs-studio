@@ -299,6 +299,7 @@
 #include "obs-source-volume.h"
 #include "obs-source-volume-mul.h"
 
+#include "audio-monitoring/monitoring-mix-outputs.h"
 #include "audio-monitoring/monitoring-mix-period.h"
 #include "audio-monitoring/monitoring-mix.h"
 #include "media-io/audio-io.h"
