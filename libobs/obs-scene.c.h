@@ -357,29 +357,8 @@ static void scene_item_bounds_update_transform(obs_sceneitem_t *item)
 	do_update_transform(item);
 }
 
-static inline void signal_reorder(struct obs_scene_item *item)
-{
-	const char *command = NULL;
-	struct calldata params;
-	uint8_t stack[128];
-
-	command = "reorder";
-
-	calldata_init_fixed(&params, stack, sizeof(stack));
-	signal_parent(item->parent, command, &params);
-}
-
-static inline void signal_refresh(obs_scene_t *scene)
-{
-	const char *command = NULL;
-	struct calldata params;
-	uint8_t stack[128];
-
-	command = "refresh";
-
-	calldata_init_fixed(&params, stack, sizeof(stack));
-	signal_parent(scene, command, &params);
-}
+/* signal_reorder() and signal_refresh() are in obs-scenes-signals.c.h, later
+ * in this unity group (#7355); their callers declare them. */
 
 /* rust/obs-scene's item_order mirrors these values and the pair layout. */
 _Static_assert(OBS_ORDER_MOVE_UP == 0, "OBS_ORDER_MOVE_UP");

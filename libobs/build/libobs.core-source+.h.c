@@ -95,6 +95,7 @@
 #include "libobs/obs-scenes-remove-all-items-fields.c.h"
 #include "libobs/obs-scenes-reorder-check-fields.c.h"
 #include "libobs/obs-scenes-scene-dimensions-fields.c.h"
+#include "libobs/obs-scenes-signals.c.h"
 #include "libobs/obs-scenes-source-predicates-fields.c.h"
 #include "libobs/obs-scenes-update-transforms-fields.c.h"
 #include "libobs/obs-scenes-video-render-fields.c.h"
