@@ -26,6 +26,12 @@ def cross_pin(name: str) -> str:
 
 
 class CrossQtTest(unittest.TestCase):
+    def test_mac_app_provisions_the_same_host_tools_in_a_clean_checkout(self):
+        defaults = (ROOT / "cmake/macos/defaults.cmake").read_text()
+        for text in (CROSS, defaults):
+            self.assertIn("cross/host-qt.cmake", text)
+            self.assertIn("_obs_cross_uic(", text)
+
     def test_host_qt_matches_the_workflow_pin(self):
         for name in ("TAG", "ASSET", "SHA256"):
             with self.subTest(name=name):
