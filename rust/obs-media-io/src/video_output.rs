@@ -21,9 +21,10 @@
 //! C crashes in `memcpy`.
 
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
 
+use obs_util::ffi::tsan;
 use obs_util::threading::Sem;
 
 use crate::platform::ReMutex;
@@ -107,6 +108,43 @@ struct Data {
     available: usize,
     first_added: usize,
     last_added: usize,
+}
+
+/// Holds `Shared::data`. The lock orders a slot's frame between the graphics
+/// thread, which fills it after `lock_frame`, and the video thread, which reads
+/// it before `advance_frame_slot` hands the slot back. TSan does not see a std
+/// `Mutex`, so this tells it what the lock orders, as `ReMutex` does (#7380).
+struct DataGuard<'a> {
+    guard: MutexGuard<'a, Data>,
+    mutex: &'a Mutex<Data>,
+}
+
+impl<'a> DataGuard<'a> {
+    fn lock(mutex: &'a Mutex<Data>) -> Self {
+        let guard = mutex.lock().unwrap_or_else(|err| err.into_inner());
+        tsan::acquire(mutex);
+        Self { guard, mutex }
+    }
+}
+
+impl Drop for DataGuard<'_> {
+    fn drop(&mut self) {
+        // Runs before `guard` unlocks.
+        tsan::release(self.mutex);
+    }
+}
+
+impl core::ops::Deref for DataGuard<'_> {
+    type Target = Data;
+    fn deref(&self) -> &Data {
+        &self.guard
+    }
+}
+
+impl core::ops::DerefMut for DataGuard<'_> {
+    fn deref_mut(&mut self) -> &mut Data {
+        &mut self.guard
+    }
 }
 
 struct Input {
@@ -526,11 +564,7 @@ impl VideoOutput {
     }
 
     pub(crate) fn lock_frame(&self, count: i32, timestamp: u64) -> Option<FrameView> {
-        let mut data_guard = self
-            .shared
-            .data
-            .lock()
-            .unwrap_or_else(|err| err.into_inner());
+        let mut data_guard = DataGuard::lock(&self.shared.data);
         let data = &mut *data_guard;
         if data.available == 0 {
             let slot = &mut data.slots[data.last_added];
@@ -553,11 +587,7 @@ impl VideoOutput {
     }
 
     pub(crate) fn unlock_frame(&self) {
-        let mut data_guard = self
-            .shared
-            .data
-            .lock()
-            .unwrap_or_else(|err| err.into_inner());
+        let mut data_guard = DataGuard::lock(&self.shared.data);
         let data = &mut *data_guard;
         data.available = data.available.wrapping_sub(1);
         let _ = self.shared.sem.post();
@@ -601,7 +631,7 @@ fn thread_main(shared: Arc<Shared>, frame_time: u64) {
 
 fn cur_frame(shared: &Shared, frame_time: u64) -> bool {
     let source = {
-        let mut data_guard = shared.data.lock().unwrap_or_else(|err| err.into_inner());
+        let mut data_guard = DataGuard::lock(&shared.data);
         let data = &mut *data_guard;
         let slot = &mut data.slots[data.first_added];
         let timestamp = slot.timestamp;
@@ -705,7 +735,7 @@ fn deliver_to_inputs(shared: &Shared, source: &FrameView) {
 }
 
 fn advance_frame_slot(shared: &Shared, frame_time: u64) -> bool {
-    let mut data_guard = shared.data.lock().unwrap_or_else(|err| err.into_inner());
+    let mut data_guard = DataGuard::lock(&shared.data);
     let data = &mut *data_guard;
     let slot = &mut data.slots[data.first_added];
     slot.timestamp = slot.timestamp.wrapping_add(frame_time);
