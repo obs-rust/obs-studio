@@ -69,7 +69,14 @@ OBSQTDisplay::OBSQTDisplay(QWidget *parent, Qt::WindowFlags flags) : QWidget(par
 
 OBSQTDisplay::~OBSQTDisplay()
 {
+	/* ~QWidget() destroys the window after this body has run, and the
+	 * window's signals (visibleChanged, screenChanged, destroyed) would
+	 * still call into the half-destroyed display (#7376). */
+	if (QWindow *win = windowHandle()) {
+		disconnect(win, nullptr, this, nullptr);
+	}
 	if (watchedWindow) {
+		disconnect(watchedWindow, nullptr, this, nullptr);
 		watchedWindow->removeEventFilter(this);
 		watchedWindow = nullptr;
 	}
@@ -85,6 +92,7 @@ void OBSQTDisplay::InstallWindowFilter()
 	}
 	if (watchedWindow) {
 		watchedWindow->removeEventFilter(this);
+		disconnect(watchedWindow, &QObject::destroyed, this, nullptr);
 	}
 	watchedWindow = win;
 	if (watchedWindow) {
