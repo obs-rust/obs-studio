@@ -10,7 +10,7 @@ void obs_source_skip_video_filter_async_video(obs_source_t *source);
 
 static inline bool skip_video_filter_deinterlacing_enabled(const struct obs_source *source)
 {
-	return source->deinterlace_mode != OBS_DEINTERLACE_MODE_DISABLE;
+	return os_atomic_load_long(&source->deinterlace_mode) != OBS_DEINTERLACE_MODE_DISABLE;
 }
 
 #define deinterlacing_enabled skip_video_filter_deinterlacing_enabled

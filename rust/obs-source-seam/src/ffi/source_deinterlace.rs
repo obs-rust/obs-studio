@@ -44,17 +44,19 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use obs_source::deinterlace::{self as core, MAX_AV_PLANES, Source};
 use obs_source::deinterlace_draw::Effect;
+use obs_source::ffi::source_deinterlace_getters::load_mode;
 
 /// `LOG_DEBUG`.
 const LOG_DEBUG: c_int = 400;
 
 /// `struct obs_source_deinterlace_fields` (`obs-internal.h`): the
-/// addresses of a source's `deinterlace_mode` (an `enum
-/// obs_deinterlace_mode`, the size of an `int`) and `deinterlace_top_first`.
+/// addresses of a source's `deinterlace_mode` (a `volatile long` that holds
+/// an `enum obs_deinterlace_mode`, loaded atomically) and
+/// `deinterlace_top_first`.
 #[repr(C)]
 pub struct DeinterlaceFields {
     /// `mode`.
-    pub mode: *const c_int,
+    pub mode: *const c_long,
     /// `top_first`.
     pub top_first: *const bool,
 }
@@ -691,7 +693,7 @@ impl<L: Calls> Source for Seam<L> {
     }
     fn mode(&self) -> i32 {
         // SAFETY: the address of the live source's `deinterlace_mode`.
-        unsafe { *self.fields().mode }
+        unsafe { load_mode(self.fields().mode) }.cast_signed()
     }
     fn set_mode(&self, value: i32) {
         // SAFETY: see the impl.

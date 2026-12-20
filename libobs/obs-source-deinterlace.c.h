@@ -258,8 +258,8 @@ void deinterlace_render(obs_source_t *s)
 
 	const bool gs_linear_srgb = obs_source_deinterlace_draw_reads_linear_srgb((int)source_space) &&
 				    gs_get_linear_srgb();
-	const bool linear_srgb =
-		obs_source_deinterlace_draw_linear_srgb((int)source_space, gs_linear_srgb, (int)s->deinterlace_mode);
+	const bool linear_srgb = obs_source_deinterlace_draw_linear_srgb(
+		(int)source_space, gs_linear_srgb, (int)os_atomic_load_long(&s->deinterlace_mode));
 
 	const enum gs_color_space current_space = gs_get_color_space();
 	const char *tech_name = obs_source_draw_technique_name(
@@ -301,7 +301,7 @@ static void enable_deinterlacing(obs_source_t *source, enum obs_deinterlace_mode
 	if (source->async_format != VIDEO_FORMAT_NONE && source->async_width != 0 && source->async_height != 0)
 		set_deinterlace_texture_size(source);
 
-	source->deinterlace_mode = mode;
+	os_atomic_store_long(&source->deinterlace_mode, (long)mode);
 	source->deinterlace_effect = get_effect(mode);
 
 	obs_leave_graphics();
@@ -324,7 +324,7 @@ static void disable_deinterlacing(obs_source_t *source)
 	gs_texture_destroy(source->async_prev_textures[1]);
 	gs_texture_destroy(source->async_prev_textures[2]);
 	gs_texrender_destroy(source->async_prev_texrender);
-	source->deinterlace_mode = OBS_DEINTERLACE_MODE_DISABLE;
+	os_atomic_store_long(&source->deinterlace_mode, OBS_DEINTERLACE_MODE_DISABLE);
 	source->async_prev_textures[0] = NULL;
 	source->async_prev_textures[1] = NULL;
 	source->async_prev_textures[2] = NULL;
@@ -339,7 +339,8 @@ void obs_source_set_deinterlace_mode(obs_source_t *source, enum obs_deinterlace_
 	/* A mode outside the enum is DISABLE (#2090): the decision says
 	 * disable, or nothing when the source is disabled already. Enable and
 	 * switch come only with a mode in the enum. */
-	switch (obs_source_deinterlace_draw_mode_change((int)source->deinterlace_mode, (int)mode)) {
+	switch (obs_source_deinterlace_draw_mode_change((int)os_atomic_load_long(&source->deinterlace_mode),
+							(int)mode)) {
 	case OBS_SOURCE_DEINTERLACE_DRAW_MODE_SAME:
 		return;
 	case OBS_SOURCE_DEINTERLACE_DRAW_MODE_ENABLE:
@@ -350,7 +351,7 @@ void obs_source_set_deinterlace_mode(obs_source_t *source, enum obs_deinterlace_
 		break;
 	case OBS_SOURCE_DEINTERLACE_DRAW_MODE_SWITCH:
 		obs_enter_graphics();
-		source->deinterlace_mode = mode;
+		os_atomic_store_long(&source->deinterlace_mode, (long)mode);
 		source->deinterlace_effect = get_effect(mode);
 		obs_leave_graphics();
 		break;

@@ -72,7 +72,7 @@ bool obs_source_video_render_rendering_filter(const obs_source_t *source)
 bool obs_source_video_render_deinterlacing(const obs_source_t *source);
 bool obs_source_video_render_deinterlacing(const obs_source_t *source)
 {
-	return source->deinterlace_mode != OBS_DEINTERLACE_MODE_DISABLE;
+	return os_atomic_load_long(&source->deinterlace_mode) != OBS_DEINTERLACE_MODE_DISABLE;
 }
 
 void obs_source_video_render_deinterlace_update(obs_source_t *source);

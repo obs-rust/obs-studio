@@ -9,9 +9,10 @@
 //!   `deinterlace_process_last_frame()`; `Closest` releases
 //!   `cur_async_frame` with `remove_async_frame()` (the field read for the
 //!   check and again for the call), stores NULL, then stores
-//!   [`get_closest_frame`]. Then `last_sys_timestamp`, the route again
-//!   (`deinterlace_mode` read a second time), [`filter_frame`] of
-//!   `prev_async_frame` only on `Deinterlace`, then of `cur_async_frame`,
+//!   [`get_closest_frame`]. Then `last_sys_timestamp`, [`filter_frame`]
+//!   of `prev_async_frame` only on the same `Deinterlace` route
+//!   (`deinterlace_mode` is read once a tick, #7385), then of
+//!   `cur_async_frame`,
 //!   and when a current frame is left (read for the check and again for
 //!   the call) `async_update_texture` from `set_async_texture_size()`.
 //! - [`filter_frame`]: the slot read; a frame gets one more reference,
@@ -131,7 +132,13 @@ pub fn async_tick<H: Host>(host: &H, source: H::Source) {
 
     host.lock(source);
 
-    if video_tick::async_route(host.deinterlacing_enabled(source)) == AsyncRoute::Deinterlace {
+    // Read once: `async_mutex` does not guard the mode, and a switch on
+    // another thread during the tick must not give the two steps below
+    // different modes (#7385).
+    let deinterlace =
+        video_tick::async_route(host.deinterlacing_enabled(source)) == AsyncRoute::Deinterlace;
+
+    if deinterlace {
         host.deinterlace_process_last_frame(source, sys_time);
     } else {
         // The C reads cur_async_frame for the check and again for the call.
@@ -148,7 +155,7 @@ pub fn async_tick<H: Host>(host: &H, source: H::Source) {
 
     host.set_last_sys_timestamp(source, sys_time);
 
-    if video_tick::async_route(host.deinterlacing_enabled(source)) == AsyncRoute::Deinterlace {
+    if deinterlace {
         filter_frame(host, source, Slot::Prev);
     }
     filter_frame(host, source, Slot::Cur);

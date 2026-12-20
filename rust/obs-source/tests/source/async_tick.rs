@@ -65,8 +65,8 @@ enum Chain {
 struct Deinterlace {
     prev: Option<u32>,
     cur: Option<u32>,
-    /// The mode it leaves (a switch on another thread is not possible
-    /// under `async_mutex`, but the stand-in can, to see the second read).
+    /// The mode it leaves: a switch on another thread, which can come at
+    /// any time, as `async_mutex` does not guard the mode (#7385).
     mode_after: Option<bool>,
 }
 
@@ -337,7 +337,6 @@ fn empty_queue_takes_nothing() {
             Queued,
             SetFrame(Slot::Cur, None),
             SetLastSys(NOW),
-            Deinterlacing,
             Frame(Slot::Cur),
             SetFrame(Slot::Cur, None),
             Frame(Slot::Cur),
@@ -370,7 +369,7 @@ fn unbuffered_takes_the_newest() {
             &[QueuedFrame(0), EraseFront, Remove(1)],
             &[QueuedFrame(0), EraseFront, Remove(2)],
             &[SetLastFrameTs(T + 3), QueuedFrame(0), EraseFront],
-            &[SetFrame(Slot::Cur, Some(3)), SetLastSys(NOW), Deinterlacing],
+            &[SetFrame(Slot::Cur, Some(3)), SetLastSys(NOW)],
             &filter_kept(Slot::Cur, 3),
             &[Frame(Slot::Cur), Frame(Slot::Cur), TextureSize(3)],
             &[SetUpdate(true), Unlock],
@@ -659,7 +658,7 @@ fn deinterlacing_filters_prev_then_cur() {
         m.events(),
         seq(&[
             &[FrameTime, Lock, Deinterlacing, ProcessLast(NOW)],
-            &[SetLastSys(NOW), Deinterlacing],
+            &[SetLastSys(NOW)],
             &filter_kept(Slot::Prev, 1),
             &filter_kept(Slot::Cur, 2),
             &[Frame(Slot::Cur), Frame(Slot::Cur), TextureSize(2)],
@@ -668,11 +667,12 @@ fn deinterlacing_filters_prev_then_cur() {
     );
 }
 
-/// The route is asked again for the previous frame's filter, with the
-/// mode read again: a mode the first step left disabled filters only the
-/// current frame, and one it left enabled filters the previous one too.
+/// #7385: another thread can switch the mode during a tick
+/// (`obs_source_set_deinterlace_mode()` does not take `async_mutex`). The
+/// tick reads it once, so both steps follow the same mode: a switch off
+/// still filters the previous frame, and a switch on leaves it alone.
 #[test]
-fn the_mode_is_read_again_for_the_previous_frame() {
+fn both_steps_follow_the_mode_the_tick_began_with() {
     let m = Model::new().frame(1, T + 1).frame(2, T + 2).with(|s| {
         s.deinterlacing = true;
         s.deinterlace = Deinterlace {
@@ -683,10 +683,9 @@ fn the_mode_is_read_again_for_the_previous_frame() {
     });
     async_tick(&m, ());
     let events = m.events();
-    assert_eq!(events.iter().filter(|e| **e == Deinterlacing).count(), 2);
-    assert!(!events.contains(&Filter(1)));
-    assert!(events.contains(&Filter(2)));
-    assert_eq!(m.s.borrow().prev, Some(1));
+    assert_eq!(events.iter().filter(|e| **e == Deinterlacing).count(), 1);
+    let prev_filter = events.iter().position(|e| *e == Filter(1)).unwrap();
+    assert!(events[prev_filter..].contains(&Filter(2)));
 
     let m = Model::new().frame(9, T).frame(5, T + 5).with(|s| {
         s.cur = Some(9);
@@ -695,10 +694,10 @@ fn the_mode_is_read_again_for_the_previous_frame() {
     });
     async_tick(&m, ());
     let events = m.events();
-    assert!(!events.iter().any(|e| matches!(e, ProcessLast(_))));
-    assert_eq!(events.iter().filter(|e| **e == Deinterlacing).count(), 2);
-    let prev_filter = events.iter().position(|e| *e == Filter(5)).unwrap();
-    assert!(events[..prev_filter].contains(&Remove(9)));
+    assert_eq!(events.iter().filter(|e| **e == Deinterlacing).count(), 1);
+    assert!(events.contains(&Remove(9)));
+    assert!(!events.contains(&Filter(5)));
+    assert_eq!(m.s.borrow().prev, Some(5));
 }
 
 /// Without deinterlacing, `prev_async_frame` is neither read nor written.
