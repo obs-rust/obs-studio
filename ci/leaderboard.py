@@ -13,7 +13,7 @@ it, in order, with the command lines they replaced:
   checkout, drop the `.nojekyll` marker GitHub Pages needs, then run
   `tools/leaderboard/generate.py` into `data/leaderboard.json`.
 - `Render JPEG` (`steps[5]`): install headless Chromium for playwright, then
-  render the dashboard, the conversion card and the minimal README card.
+  render the dashboard, both conversion cards and the newcomer card.
 - `Commit to leaderboard branch` (`steps[6]`, which ran with
   `working-directory: data`): commit whatever the two steps above wrote, if
   anything, and push it to the orphan `leaderboard` branch. "no changes" is
@@ -84,7 +84,7 @@ def generate(repo: str, data: Path, site: Path = SITE) -> int:
 
 
 def render(data: Path) -> int:
-    """`Render JPEG`: install Chromium, then the three renders in order."""
+    """`Render JPEG`: install Chromium, then the four renders in order."""
     with_playwright = uv(
         "run", "--no-project", "--python", PYTHON, "--with", PLAYWRIGHT, RENDER
     )
@@ -110,6 +110,7 @@ def render(data: Path) -> int:
             "conversion-minimal.jpg",
             "640x100",
         ],
+        [*with_playwright, str(data), "rising-stars.html", "rising-stars.jpg", "820x100"],
     ]
     for argv in steps:
         code = run(argv)
