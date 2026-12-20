@@ -118,7 +118,7 @@ class GenerateTest(StubCase):
             "generate", "--repo", "obs-rust/obs-studio", "--data", str(self.data), "--site", str(SITE)
         )
         self.assertEqual(done.returncode, 0, done.stderr)
-        for name in ("index.html", "conversion.html", "conversion-minimal.html", "logo.png"):
+        for name in ("index.html", "conversion.html", "conversion-minimal.html", "logo.png", "rising-stars.html"):
             self.assertTrue((self.data / name).is_file(), name)
         self.assertTrue((self.data / ".nojekyll").is_file())
         self.assertEqual(
@@ -153,7 +153,7 @@ class GenerateTest(StubCase):
 
 
 class RenderTest(StubCase):
-    """`Render JPEG`: playwright install, then the three renders in order."""
+    """`Render JPEG`: playwright install, then the four renders in order."""
 
     def expected(self) -> list[list[str]]:
         with_playwright = ["run", "--no-project", "--python", "3.12", "--with", PLAYWRIGHT, RENDER]
@@ -162,12 +162,17 @@ class RenderTest(StubCase):
             [*with_playwright, str(self.data)],
             [*with_playwright, str(self.data), "conversion.html", "conversion.jpg"],
             [*with_playwright, str(self.data), "conversion-minimal.html", "conversion-minimal.jpg", "640x100"],
+            [*with_playwright, str(self.data), "rising-stars.html", "rising-stars.jpg", "820x100"],
         ]
 
-    def test_installs_then_renders_three_pages(self):
+    def test_installs_then_renders_four_pages(self):
         done = self.run_module("render", "--data", str(self.data))
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertEqual(self.calls(), self.expected())
+
+    def test_newcomer_render_failure_prevents_publication(self):
+        done = self.run_module("render", "--data", str(self.data), FAIL_ON_CALL="5", FAIL_CODE="9")
+        self.assertEqual(done.returncode, 9)
 
     def test_a_failing_render_stops_the_rest(self):
         # The step ran under `bash -e`, so the second render's failure was the
