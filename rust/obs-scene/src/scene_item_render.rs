@@ -273,6 +273,14 @@ pub fn item_render<T: ItemRender>(t: &mut T) {
         }
     }
 
+    composite_item(t, &input, &plan);
+    t.marker_end();
+}
+
+/// Both direct and cached draws reach this point with the parent target active.
+fn composite_item<T: ItemRender>(t: &mut T, input: &ItemInput, plan: &ItemPlan) {
+    let triggers = input.triggers;
+    let child = plan.child;
     let linear_srgb = if t.has_texrender() {
         plan.linear_srgb
     } else {
@@ -284,19 +292,19 @@ pub fn item_render<T: ItemRender>(t: &mut T) {
     let textured = t.has_texrender();
     if t.wants_backdrop()
         && child == Child::Source
-        && user_visible
+        && input.user_visible
         && !triggers.is_scene
         && !triggers.is_group
         && triggers.blend_type == render_plan::BLEND_NORMAL
         && triggers.blend_method == 0
-        && current_space == render_plan::CS_SRGB
-        && source_space == render_plan::CS_SRGB
+        && input.current_space == render_plan::CS_SRGB
+        && input.source_space == render_plan::CS_SRGB
         && textured == plan.use_texrender
     {
         t.draw_backdrop(plan.crop_offset_x, plan.crop_offset_y);
     }
     if textured {
-        t.draw_texture(&texture_plan(&plan));
+        t.draw_texture(&texture_plan(plan));
     } else {
         match child {
             Child::Show | Child::Hide => render_transition(t, child),
@@ -314,6 +322,4 @@ pub fn item_render<T: ItemRender>(t: &mut T) {
     }
     t.matrix_pop();
     t.set_linear_srgb(previous);
-
-    t.marker_end();
 }
