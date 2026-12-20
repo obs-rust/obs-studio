@@ -44,6 +44,12 @@ Got an idea? [Start a conversation](https://github.com/obs-rust/obs-studio/discu
 
 > *“OBS Studio Rust — 0.87 s launch, green GPU indicator, same plugins, and upstream bugs actually fixed.”* — **Tech Friend AJ** ([watch on obs-rust.com](https://obs-rust.com) · [PR #6156](https://github.com/obs-rust/obs-studio/pull/6156), [#6159](https://github.com/obs-rust/obs-studio/pull/6159), [#6160](https://github.com/obs-rust/obs-studio/pull/6160))
 
+## Rising Stars
+
+Welcome to everyone whose first PR merged in the past 7 days! During your first 30 days, one merged PR in the last 48 hours earns you a spot on the board. Rankings refresh every 4 hours.
+
+[![Rising Stars — newcomer rankings and first merged PRs](https://raw.githubusercontent.com/obs-rust/obs-studio/leaderboard/rising-stars.jpg)](https://obs-rust.github.io/obs-studio/rising-stars.html)
+
 ## Contributors leaderboard
 
 Top five contributors ranked by merged PRs (credited to the original author even when a maintainer re-landed the work), updated every 4 hours. Human and AI-assisted issues and pull requests are welcome — judged by the work under our [Constitution](CONSTITUTION.md).
