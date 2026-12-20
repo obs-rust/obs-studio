@@ -18,6 +18,10 @@ bool obs_init_hotkeys(void)
 	hotkeys->push_to_talk = bstrdup("Push-to-talk");
 	hotkeys->sceneitem_show = bstrdup("Show '%1'");
 	hotkeys->sceneitem_hide = bstrdup("Hide '%1'");
+	/* Before any thread that reads it starts: the hotkey thread polls with
+	 * it, and the portal thread of the Wayland platform layer injects with
+	 * it (obs-rust/obs-studio#7379). */
+	hotkeys->strict_modifiers = true;
 
 	/* The mutex must exist before the platform layer initializes: on
 	 * Wayland it starts a portal thread and keyboard listeners that take
@@ -44,7 +48,6 @@ bool obs_init_hotkeys(void)
 	 * destroyed in stop_hotkeys() after the thread is joined. */
 	os_event_wait(hotkeys->ready_event);
 
-	hotkeys->strict_modifiers = true;
 	hotkeys->hotkey_thread_initialized = true;
 
 	success = true;
