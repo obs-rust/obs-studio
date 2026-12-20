@@ -114,6 +114,7 @@ pub mod hotkey_binding_press;
 pub mod hotkey_bindings;
 pub mod hotkey_name_map;
 pub mod hotkey_pair;
+pub mod hotkey_pair_call;
 pub mod hotkey_press;
 pub mod hotkey_save_load;
 pub mod hotkey_translations;

@@ -1,4 +1,5 @@
-//! Safe core of `libobs/obs-hotkey-pair.c.h`: the hotkey pair press latch.
+//! Safe core of `libobs/obs-hotkey-pair.c.h` (the hotkey pair press latch)
+//! and `libobs/obs-hotkey-pair-call.c.h` (the pair call wrapper).
 //!
 //! A hotkey pair (`obs_hotkey_pair_register_*()`, such as Start and Stop
 //! Streaming) is two hotkeys, each with a func that returns whether it
@@ -19,6 +20,13 @@
 //! half's, before the func; this half's latch, and only it, after the func
 //! returns. It never writes back a value read before the call, and never
 //! touches the other half's latch. It keeps no state and takes no lock.
+//!
+//! [`call_func`] is `obs_hotkey_pair_call_func()` (`obs-hotkey-pair-call.c.h`).
+//! The func runs from a snapshot of the pair taken before the call, because
+//! the func may unregister the pair and free it (#6517). The pair id is
+//! captured before the func runs and is never reused: a false result skips
+//! the liveness lookup and returns false, while a true result returns
+//! whether the captured id is still in the pair hash.
 //!
 //! Characterized, not endorsed (`test_hotkey_pair_latch`,
 //! `test_hotkey_pair_steps`), and kept as the C has them:
@@ -66,6 +74,15 @@ impl Half {
         match self {
             Half::First => 0,
             Half::Second => 1,
+        }
+    }
+
+    /// The half at the C's `half` index: 0 or 1, never anything else.
+    pub const fn from_index(index: usize) -> Option<Half> {
+        match index {
+            0 => Some(Half::First),
+            1 => Some(Half::Second),
+            _ => None,
         }
     }
 }
@@ -145,4 +162,43 @@ pub fn event<L: Latches + ?Sized>(
         latches.set_latched(half, pressed);
     }
     Outcome::Called(acted)
+}
+
+/// The half's func as the call wrapper sees it: the snapshot of a pair
+/// taken before the func runs, because the func may unregister the pair and
+/// free it (#6517). The id is read before the func starts; the func's data
+/// comes from the snapshot too.
+pub trait CallFields<H> {
+    /// The pair's id, captured before the func runs.
+    fn pair_id(&self) -> usize;
+    /// Calls `func[half]` with `(data[half], pair_id, hotkey, pressed)`.
+    fn call(&self, half: Half, pair_id: usize, hotkey: H, pressed: bool) -> bool;
+}
+
+/// Whether a pair id is still registered in libobs's pair hash.
+pub trait Liveness {
+    /// Reports whether `pair_id` is still live; pair ids are never reused.
+    fn is_live(&self, pair_id: usize) -> bool;
+}
+
+/// `obs_hotkey_pair_call_func()`: calls one half's func with the pair's id
+/// and data read from `fields` before the func runs, then reports whether
+/// the pair is still live.
+///
+/// The pair id is captured before the func: the func may unregister and
+/// free its pair (#6517). A false result returns false without asking
+/// `live`; only a true result asks whether the captured id is still live.
+pub fn call_func<H, C: CallFields<H> + ?Sized, L: Liveness + ?Sized>(
+    fields: &C,
+    live: &L,
+    half: Half,
+    hotkey: H,
+    pressed: bool,
+) -> bool {
+    let pair_id = fields.pair_id();
+    let acted = fields.call(half, pair_id, hotkey, pressed);
+    if !acted {
+        return false;
+    }
+    live.is_live(pair_id)
 }

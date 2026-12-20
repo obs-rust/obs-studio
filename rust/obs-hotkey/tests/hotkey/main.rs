@@ -66,6 +66,7 @@ mod object_getters_parity;
 mod owned_translations;
 mod owned_translations_parity;
 mod pair;
+mod pair_call_parity;
 mod pair_meta;
 mod pair_meta_parity;
 mod pair_parity;

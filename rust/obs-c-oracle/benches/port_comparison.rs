@@ -197,8 +197,8 @@ mod libobs_stand_ins {
     }
 
     #[unsafe(no_mangle)]
-    pub extern "C" fn obs_hotkey_pair_call_func() -> ! {
-        called("obs_hotkey_pair_call_func")
+    pub extern "C" fn obs_hotkey_pair_call_fields() -> ! {
+        called("obs_hotkey_pair_call_fields")
     }
 
     #[unsafe(no_mangle)]
