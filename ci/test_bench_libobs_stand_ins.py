@@ -199,6 +199,11 @@ def _exports_by_crate() -> dict[str, set[str]]:
     return exports
 
 
+def _defines(text: str, symbol: str) -> bool:
+    """Whether C source `text` holds a function definition of `symbol`."""
+    return re.search(rf"^\w[\w \t*]*\b{symbol}\([^;]*\)\s*\{{", text, re.M) is not None
+
+
 class BenchStandInsTest(unittest.TestCase):
     def test_every_symbol_has_an_exported_definition(self):
         text = BENCH.read_text()
@@ -226,11 +231,21 @@ class BenchStandInsTest(unittest.TestCase):
                     f"no oracle file redirects to {symbol}; drop its stand-in",
                 )
                 for path, text in sources.items():
-                    self.assertNotRegex(
-                        text,
-                        rf"^\w[\w \t*]*\b{symbol}\([^;]*\)\s*\{{",
+                    self.assertFalse(
+                        _defines(text, symbol),
                         f"{path.name} defines {symbol}; drop its stand-in",
                     )
+
+    def test_definition_check_sees_past_a_file_header(self):
+        # Oracle files open with a comment and includes, so the check must
+        # match a definition on any line, not only at byte zero (#7372).
+        symbol = ORACLE_HOOKS[0]
+        header = "/* oracle */\n#include <stdint.h>\n\n"
+        self.assertTrue(_defines(f"uint64_t {symbol}(void) {{ return 1; }}\n", symbol))
+        self.assertTrue(_defines(f"{header}uint64_t {symbol}(void) {{ return 1; }}\n", symbol))
+        self.assertTrue(_defines(f"{header}uint64_t {symbol}(void)\n{{\n\treturn 1;\n}}\n", symbol))
+        self.assertFalse(_defines(f"{header}uint64_t {symbol}(void);\n", symbol))
+        self.assertFalse(_defines(f"{header}#define os_gettime_ns {symbol}\n", symbol))
 
     def test_no_symbol_is_exported_by_a_linked_crate(self):
         # A stand-in is a definition of a name nothing else in the binary
