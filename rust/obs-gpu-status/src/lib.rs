@@ -538,6 +538,15 @@ pub fn parse_nvidia_smi(output: &str) -> Vec<GpuDevice> {
         .collect()
 }
 
+/// The devices `nvidia-smi` lists, run once per process: the startup probe
+/// ([`platform::system_devices`]) and the sampling thread's telemetry share
+/// it. A second run forked from the sampling thread hung OBS under valgrind
+/// (obs-rust/obs-studio#7381), and the list does not change while OBS runs.
+pub fn nvidia_smi_devices() -> Vec<GpuDevice> {
+    static DEVICES: std::sync::OnceLock<Vec<GpuDevice>> = std::sync::OnceLock::new();
+    DEVICES.get_or_init(query_nvidia_smi).clone()
+}
+
 /// Run `nvidia-smi`; an absent tool or a failing driver yields no devices.
 pub fn query_nvidia_smi() -> Vec<GpuDevice> {
     let mut cmd = Command::new("nvidia-smi");

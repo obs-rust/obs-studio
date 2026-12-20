@@ -82,7 +82,6 @@ struct RealLinuxProbe {
     sandboxed: bool,
     uid: Option<u32>,
     _intel_pmu_ok: bool,
-    nvidia_devices: Option<Vec<GpuDevice>>,
     pid_names: BTreeMap<u32, Option<String>>,
 }
 
@@ -94,7 +93,6 @@ impl RealLinuxProbe {
             sandboxed: crate::nvml::is_pid_namespaced(root),
             uid: self_uid(),
             _intel_pmu_ok: probe_intel_pmu_available(),
-            nvidia_devices: None,
             pid_names: BTreeMap::new(),
         }
     }
@@ -106,9 +104,7 @@ impl LinuxPlatformProbe for RealLinuxProbe {
     }
 
     fn extra_nvidia_devices(&mut self) -> Vec<GpuDevice> {
-        self.nvidia_devices
-            .get_or_insert_with(crate::query_nvidia_smi)
-            .clone()
+        crate::nvidia_smi_devices()
     }
 
     fn resolve_adapter(&self, hint: RenderHint<'_>) -> RenderAdapter {
