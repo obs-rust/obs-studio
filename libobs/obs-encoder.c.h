@@ -133,18 +133,6 @@ void group_reconfig_set(struct obs_encoder_group *group, const struct obs_encode
 	group->reconfigure_again = reconfig->reconfigure_again;
 }
 
-struct obs_encoder_interleave_info obs_encoder_interleave_info(const obs_encoder_t *encoder)
-{
-	struct obs_encoder_interleave_info info = {
-		.timebase_num = encoder->timebase_num,
-		.timebase_den = encoder->timebase_den,
-		.framesize = encoder->framesize,
-		.group = encoder->encoder_group,
-	};
-
-	return info;
-}
-
 static inline size_t get_callback_idx(const struct obs_encoder *encoder, encoded_callback_t new_packet, void *param)
 {
 	for (size_t i = 0; i < encoder->callbacks.num; i++) {
