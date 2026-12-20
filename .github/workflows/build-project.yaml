@@ -3637,6 +3637,11 @@ jobs:
           prebuild-deps: none
           cargo-registry-cache: true
           cache-key-suffix: linux-container-v1
+          # A master run saved the toolchain entry without rustfmt, clippy
+          # and rustup; every restore then failed validation, and the repair
+          # stopped on an existing rustup-init, so it was never replaced
+          # (#7396). Install fresh, as every other setup-soldr step here does.
+          solo-toolchain-cache: false
           # PRs restore the remote tiers and never write them; master writes
           # everything; a merge-queue run (its gh-readonly-queue ref) writes the
           # fleet and S3 tiers, and auto keeps its Actions saves off (#7241).
