@@ -1,0 +1,7 @@
+# obs_scene_signal_reorder_run() and obs_scene_signal_refresh_run():
+# signal_reorder() and signal_refresh() of obs-scenes-signals.c.h, the
+# "reorder" signal of an item's parent scene and the "refresh" signal of a
+# scene, which the scene adapters fire inside libobs (#7355). Not in any
+# public header, so the shims stay hidden.
+obs_scene_signal_reorder_run
+obs_scene_signal_refresh_run

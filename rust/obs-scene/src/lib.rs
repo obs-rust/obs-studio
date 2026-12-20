@@ -106,6 +106,7 @@ pub mod scene_reorder_items;
 pub mod scene_reorder_items2;
 pub mod scene_resize;
 pub mod scene_save;
+pub mod scene_signals;
 pub mod scene_size;
 pub mod scene_type_create;
 pub mod scene_video_render;
