@@ -159,6 +159,26 @@ class AppBundleTest(unittest.TestCase):
     def test_missing_rust_version(self):
         self.assert_fails("OBSStudioRustVersion", plist={"OBSStudioRustVersion": None})
 
+    def test_only_non_target_slice_signing_and_specific_weak_swift_import_may_differ(self):
+        def sample(signed=True, weak="libswiftDataDetection"):
+            return {
+                "files": {}, "plists": {}, "arch": "arm64",
+                "machos": {
+                    "universal": {"slices": {"arm64": {"signed": True}, "x86_64": {"signed": signed}}},
+                    "Contents/Frameworks/libobs-metal.dylib": {
+                        "dylibs": [["weak", f"/usr/lib/swift/{weak}.dylib"]] if weak else [],
+                    },
+                },
+            }
+
+        reference = sample(weak=None)
+        self.assertEqual(bundle.compare(sample(False), reference, True), [])
+        self.assertTrue(bundle.compare(sample(False), reference, False))
+        self.assertTrue(bundle.compare(sample(weak="other"), reference, True))
+        unsigned = sample()
+        unsigned["machos"]["universal"]["slices"]["arm64"]["signed"] = False
+        self.assertTrue(bundle.compare(unsigned, reference, True))
+
     def test_inventory_difference_is_reported(self):
         self.assert_fails("not in the reference inventory", extra_files={"Contents/Resources/extra.txt": b"x"})
 
