@@ -128,6 +128,7 @@
 #include "libobs/obs-video-reset-fields.c.h"
 #include "libobs/obs-video-reset-repoint-fields.c.h"
 #include "libobs/obs-video-stats-queries-fields.c.h"
+#include "libobs/obs-view-detach-outputs-fields.c.h"
 #include "libobs/obs-wait-for-queued-destroys-fields.c.h"
 #include "libobs/obs-weak-object-expired-fields.c.h"
 #include "libobs/obs-weak-object-identity-fields.c.h"

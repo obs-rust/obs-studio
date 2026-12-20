@@ -4,12 +4,13 @@
 //! removed flag, and logs every step, so each case checks both the result
 //! and the C's order of locks, references and activations.
 
+use proptest::prelude::*;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 
 use obs_core::view::{
     AUX_VIEW, Handle, Host, MAIN_VIEW, MAX_CHANNELS, State, add, add2, create, destroy,
-    enum_video_info, free, get_source, init, remove, render, set_source,
+    detach_outputs, enum_video_info, free, get_source, init, remove, render, set_source,
 };
 
 #[derive(Default)]
@@ -24,7 +25,10 @@ struct Fake {
     next_view: Cell<Handle>,
     main_info: Cell<Handle>,
     next_video: Cell<Handle>,
-    mixes: RefCell<Vec<(Handle, Handle)>>,
+    mixes: RefCell<Vec<(Handle, Handle, Handle)>>,
+    outputs: RefCell<Vec<Handle>>,
+    output_videos: RefCell<HashMap<Handle, Handle>>,
+    outputs_locked: Cell<bool>,
     mixes_locked: Cell<bool>,
     channel_reads: Cell<usize>,
     fill_on_render: Cell<Option<(Handle, usize, Handle)>>,
@@ -145,7 +149,7 @@ impl Host for Fake {
         self.push(format!("mix_add {view:#x} {ovi:#x}"));
         let video = self.next_video.get();
         self.next_video.set(video + 1);
-        self.mixes.borrow_mut().push((view, ovi));
+        self.mixes.borrow_mut().push((view, ovi, video));
         video
     }
     fn mixes_lock(&self) {
@@ -168,9 +172,40 @@ impl Host for Fake {
         self.mixes.borrow_mut()[index].0 = 0;
         self.push(format!("mix_clear {index}"));
     }
-    fn detach_outputs(&self, view: Handle) {
+    fn mix_video(&self, index: usize) -> Handle {
+        assert!(self.mixes_locked.get());
+        self.mixes.borrow()[index].2
+    }
+    fn outputs_lock(&self) {
+        assert!(!self.outputs_locked.get());
         assert!(!self.mixes_locked.get());
-        self.push(format!("detach_outputs {view:#x}"));
+        self.outputs_locked.set(true);
+        self.push("outputs_lock");
+    }
+    fn outputs_unlock(&self) {
+        assert!(self.outputs_locked.get());
+        self.outputs_locked.set(false);
+        self.push("outputs_unlock");
+    }
+    fn output_first(&self) -> Handle {
+        assert!(self.outputs_locked.get());
+        self.outputs.borrow().first().copied().unwrap_or(0)
+    }
+    fn output_next(&self, output: Handle) -> Handle {
+        assert!(self.outputs_locked.get());
+        let outputs = self.outputs.borrow();
+        let i = outputs.iter().position(|&o| o == output).unwrap();
+        outputs.get(i + 1).copied().unwrap_or(0)
+    }
+    fn output_video(&self, output: Handle) -> Handle {
+        assert!(self.outputs_locked.get());
+        let _ = output;
+        *self.output_videos.borrow().get(&output).unwrap_or(&0)
+    }
+    fn output_set_video(&self, output: Handle, video: Handle) {
+        assert!(self.outputs_locked.get());
+        self.output_videos.borrow_mut().insert(output, video);
+        self.push(format!("output_set_video {output:#x} {video:#x}"));
     }
     fn mix_info(&self, index: usize) -> Handle {
         self.mixes.borrow()[index].1
@@ -429,6 +464,127 @@ fn view_free_and_destroy() {
 }
 
 #[test]
+fn detach_outputs_after_destroy() {
+    let h = Fake::new();
+    detach_outputs(&h, 0);
+    assert_eq!(h.take(), ["mixes_lock", "mixes_unlock"]);
+}
+
+#[test]
+fn detach_outputs_clears_each_matching_output_once() {
+    let h = Fake::new();
+    let a = h.view();
+    let b = h.view();
+    let va = add2(&h, a, 0x1);
+    add2(&h, b, 0x2);
+    let v3 = add2(&h, a, 0x3);
+    *h.outputs.borrow_mut() = vec![0x10, 0x20, 0x30];
+    h.output_videos.borrow_mut().insert(0x10, v3);
+    h.output_videos.borrow_mut().insert(0x20, 0x99);
+    h.output_videos.borrow_mut().insert(0x30, va);
+    h.take();
+
+    detach_outputs(&h, a);
+    assert_eq!(
+        h.take(),
+        [
+            "mixes_lock",
+            "mixes_unlock",
+            "outputs_lock",
+            "output_set_video 0x10 0x0",
+            "output_set_video 0x30 0x0",
+            "outputs_unlock",
+        ]
+    );
+    // The cleared outputs no longer hold a video of the view.
+    detach_outputs(&h, a);
+    assert_eq!(
+        h.take(),
+        [
+            "mixes_lock",
+            "mixes_unlock",
+            "outputs_lock",
+            "outputs_unlock"
+        ]
+    );
+}
+
+#[test]
+fn detach_outputs_ignores_null_and_missing_matches() {
+    let h = Fake::new();
+    let a = h.view();
+    add2(&h, a, 0x1);
+    // A mix without a video is never collected.
+    h.mixes.borrow_mut()[0].2 = 0;
+    *h.outputs.borrow_mut() = vec![0x10, 0x20];
+    h.output_videos.borrow_mut().insert(0x10, 0x77);
+    h.output_videos.borrow_mut().insert(0x20, 0x78);
+    h.take();
+
+    // No mix video is collected, so the outputs lock is skipped even though
+    // the output list is not empty.
+    detach_outputs(&h, a);
+    assert_eq!(h.take(), ["mixes_lock", "mixes_unlock"]);
+}
+
+#[test]
+fn detach_outputs_without_mixes_skips_the_outputs_lock() {
+    let h = Fake::new();
+    let a = h.view();
+    *h.outputs.borrow_mut() = vec![0x10];
+    h.take();
+    detach_outputs(&h, a);
+    assert_eq!(h.take(), ["mixes_lock", "mixes_unlock"]);
+}
+
+#[test]
+fn detach_outputs_null_view_matches_null_mixes() {
+    let h = Fake::new();
+    let a = h.view();
+    let v = add2(&h, a, 0x1);
+    // A mix whose view was cleared (NULL) is matched by the NULL view.
+    h.mixes.borrow_mut()[0].0 = 0;
+    *h.outputs.borrow_mut() = vec![0x10];
+    h.output_videos.borrow_mut().insert(0x10, v);
+    h.take();
+    detach_outputs(&h, 0);
+    assert_eq!(
+        h.take(),
+        [
+            "mixes_lock",
+            "mixes_unlock",
+            "outputs_lock",
+            "output_set_video 0x10 0x0",
+            "outputs_unlock",
+        ]
+    );
+}
+
+#[test]
+fn detach_outputs_clears_an_output_once() {
+    let h = Fake::new();
+    let a = h.view();
+    let v1 = add2(&h, a, 0x1);
+    let v2 = add2(&h, a, 0x2);
+    assert_ne!(v1, v2);
+    *h.outputs.borrow_mut() = vec![0x10];
+    h.output_videos.borrow_mut().insert(0x10, v2);
+    h.take();
+    detach_outputs(&h, a);
+    assert_eq!(
+        h.take(),
+        [
+            "mixes_lock",
+            "mixes_unlock",
+            "outputs_lock",
+            "output_set_video 0x10 0x0",
+            "outputs_unlock",
+        ]
+    );
+    assert_eq!(h.output_videos.borrow()[&0x10], 0);
+}
+
+#[test]
 fn view_free_uses_the_view_type() {
     let h = Fake::new();
     assert!(init(&h, 0x77, MAIN_VIEW));
@@ -490,11 +646,14 @@ fn view_remove_and_enum() {
     assert_eq!(
         h.take(),
         [
-            format!("detach_outputs {a:#x}"),
-            "mixes_lock".into(),
-            "mix_clear 0".into(),
-            "mix_clear 2".into(),
-            "mixes_unlock".into(),
+            "mixes_lock",
+            "mixes_unlock",
+            "outputs_lock",
+            "outputs_unlock",
+            "mixes_lock",
+            "mix_clear 0",
+            "mix_clear 2",
+            "mixes_unlock",
         ]
     );
     let mut seen = Vec::new();
@@ -540,4 +699,74 @@ fn view_render_sees_a_channel_filled_by_an_earlier_render() {
     h.fill_on_render.set(Some((v, 63, 0xb0)));
     render(&h, v);
     assert_eq!(h.take(), ["lock", "render 0xa0", "render 0xb0", "unlock"]);
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig {
+        cases: obs_c_oracle::parity::cases(64),
+        ..ProptestConfig::default()
+    })]
+
+    /// The model of `obs_view_detach_outputs`: collect the non-NULL videos of
+    /// the target's mixes under the mixes lock, then clear every output that
+    /// holds one under the outputs lock. The host asserts the lock order and
+    /// the no-nesting rule on every call, so a wrong order fails here too.
+    #[test]
+    fn detach_outputs_matches_the_model(
+        mixes in prop::collection::vec((0usize..3, prop::bool::weighted(0.8)), 0..10),
+        outputs in prop::collection::vec(0usize..4, 0..6),
+        target in 0usize..3,
+    ) {
+        let h = Fake::new();
+        let views: Vec<Handle> = (0..3).map(|_| h.view()).collect();
+        let mut list = Vec::new();
+        let mut video = 0x9000;
+        for &(view, has_video) in &mixes {
+            video += 1;
+            list.push((views[view], video, if has_video { video } else { 0 }));
+        }
+        *h.mixes.borrow_mut() = list;
+        // The core's outputs list holds each output once; duplicates would
+        // make `output_next` return the same output again.
+        let mut outs: Vec<Handle> = Vec::new();
+        for &i in &outputs {
+            let output = 0x100 + i as Handle;
+            if !outs.contains(&output) {
+                outs.push(output);
+            }
+        }
+        *h.outputs.borrow_mut() = outs.clone();
+        for (i, &output) in outs.iter().enumerate() {
+            // Every second output holds one of the videos, the rest a foreign one.
+            let video = if i % 2 == 0 { 0x9000 + 1 + (i as Handle % 12) } else { 0x99 };
+            h.output_videos.borrow_mut().insert(output, video);
+        }
+        h.take();
+        let before = h.output_videos.borrow().clone();
+        detach_outputs(&h, views[target]);
+
+        let matched: Vec<Handle> = h
+            .mixes
+            .borrow()
+            .iter()
+            .filter(|&&(view, _, video)| view == views[target] && video != 0)
+            .map(|&(_, _, video)| video)
+            .collect();
+        for &output in &outs {
+            let video = before[&output];
+            let want = if matched.contains(&video) { 0 } else { video };
+            assert_eq!(h.output_videos.borrow()[&output], want);
+        }
+        let mut log = vec!["mixes_lock".to_string(), "mixes_unlock".into()];
+        if !matched.is_empty() {
+            log.push("outputs_lock".into());
+            for &output in &outs {
+                if matched.contains(&before[&output]) {
+                    log.push(format!("output_set_video {output:#x} 0x0"));
+                }
+            }
+            log.push("outputs_unlock".into());
+        }
+        assert_eq!(h.take(), log);
+    }
 }

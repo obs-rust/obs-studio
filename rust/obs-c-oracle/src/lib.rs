@@ -301,6 +301,7 @@ pub mod video_scaler_plan;
 pub mod video_stop_requested;
 pub mod video_unmap_last_surface;
 pub mod view;
+pub mod view_detach_outputs;
 #[cfg(windows)]
 pub mod wasapi_enum_devices;
 #[cfg(windows)]
