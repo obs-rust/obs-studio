@@ -158,6 +158,16 @@ class CMakeTest(unittest.TestCase):
         self.assertRegex((ROOT / "cmake" / "macos" / "defaults.cmake").read_text(),
                          r"if\(NOT CMAKE_OTOOL\)\s+set\(CMAKE_OTOOL otool\)")
 
+    def test_header_stripping_preserves_framework_payload(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            version = root / "Versions/A"
+            (version / "Headers").mkdir(parents=True)
+            (version / "QtCore").touch()
+            subprocess.run(["cmake", f"-DROOT={root}", "-P", str(TABLE_FILE.with_name("bundle-strip-headers.cmake"))], check=True)
+            self.assertTrue((version / "QtCore").is_file())
+            self.assertFalse((version / "Headers").exists())
+
     def test_embed_commands_attach_to_a_target_of_the_finalize_directory(self):
         # obs-studio is created in frontend/, finalize runs deferred at the top level, and
         # add_custom_command(TARGET) rejects a target of another directory (#7181).
