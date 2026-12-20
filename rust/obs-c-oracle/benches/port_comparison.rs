@@ -375,6 +375,14 @@ mod libobs_stand_ins {
     pub extern "C" fn obs_host_add_module_extension(_path: *mut c_void) {
         called("obs_host_add_module_extension")
     }
+
+    /// The clock `oracle/output_delay.c` reads in place of `os_gettime_ns`.
+    /// The obs-output test defines it; the oracle object comes into the
+    /// bench with `oracle_output_delay_mutex_held` (#7369).
+    #[unsafe(no_mangle)]
+    pub extern "C" fn oracle_output_delay_clock_ns() -> u64 {
+        called("oracle_output_delay_clock_ns")
+    }
 }
 
 criterion_group!(benches, comparisons);
