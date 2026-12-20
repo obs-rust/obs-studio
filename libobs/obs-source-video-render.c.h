@@ -21,7 +21,7 @@ void obs_source_video_render_main_render(obs_source_t *source);
 
 static inline bool video_render_deinterlacing_enabled(const struct obs_source *source)
 {
-	return source->deinterlace_mode != OBS_DEINTERLACE_MODE_DISABLE;
+	return os_atomic_load_long(&source->deinterlace_mode) != OBS_DEINTERLACE_MODE_DISABLE;
 }
 #define deinterlacing_enabled video_render_deinterlacing_enabled
 

@@ -1594,7 +1594,10 @@ struct obs_source {
 	gs_texture_t *async_prev_textures[MAX_AV_PLANES];
 	gs_texrender_t *async_prev_texrender;
 	uint32_t deinterlace_half_duration;
-	enum obs_deinterlace_mode deinterlace_mode;
+	/* enum obs_deinterlace_mode. Written under graphics, read with no common
+	 * lock by async_tick() and the getter: os_atomic_*_long() only
+	 * (obs-rust/obs-studio#7385). */
+	volatile long deinterlace_mode;
 	bool deinterlace_top_first;
 	bool deinterlace_rendered;
 
@@ -1689,7 +1692,8 @@ struct obs_source_filter_relationship_fields obs_source_filter_relationship_fiel
 #include "libobs/obs-source-deinterlace-texture-fields.h"
 
 struct obs_source_deinterlace_fields {
-	const enum obs_deinterlace_mode *mode;
+	/* Atomic storage: os_atomic_load_long(). */
+	const volatile long *mode;
 	const bool *top_first;
 };
 

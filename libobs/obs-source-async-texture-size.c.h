@@ -16,7 +16,7 @@
 
 static inline bool async_texture_size_deinterlacing_enabled(const struct obs_source *source)
 {
-	return source->deinterlace_mode != OBS_DEINTERLACE_MODE_DISABLE;
+	return os_atomic_load_long(&source->deinterlace_mode) != OBS_DEINTERLACE_MODE_DISABLE;
 }
 #define deinterlacing_enabled async_texture_size_deinterlacing_enabled
 

@@ -262,7 +262,7 @@ gs_texture_t *obs_source_async_texture_size_texture_create(uint32_t width, uint3
 bool obs_source_async_texture_size_deinterlacing_enabled(const obs_source_t *source);
 bool obs_source_async_texture_size_deinterlacing_enabled(const obs_source_t *source)
 {
-	return source->deinterlace_mode != OBS_DEINTERLACE_MODE_DISABLE;
+	return os_atomic_load_long(&source->deinterlace_mode) != OBS_DEINTERLACE_MODE_DISABLE;
 }
 
 void obs_source_async_texture_size_deinterlace_texture_size(obs_source_t *source);

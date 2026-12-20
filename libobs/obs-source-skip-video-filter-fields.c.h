@@ -37,7 +37,7 @@ bool obs_source_skip_video_filter_has_video_render(const obs_source_t *target)
 bool obs_source_skip_video_filter_deinterlacing(const obs_source_t *target);
 bool obs_source_skip_video_filter_deinterlacing(const obs_source_t *target)
 {
-	return target->deinterlace_mode != OBS_DEINTERLACE_MODE_DISABLE;
+	return os_atomic_load_long(&target->deinterlace_mode) != OBS_DEINTERLACE_MODE_DISABLE;
 }
 
 void obs_source_skip_video_filter_draw_default(obs_source_t *target);
