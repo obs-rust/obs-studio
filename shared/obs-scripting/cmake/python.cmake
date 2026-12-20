@@ -21,8 +21,8 @@ if(ENABLE_SCRIPTING_PYTHON)
     PRE_BUILD
     COMMAND ${CMAKE_COMMAND} -E make_directory swig
     COMMAND
-      ${CMAKE_COMMAND} -E env "SWIG_LIB=${SWIG_DIR}" ${SWIG_EXECUTABLE} -python
-      ${_obs_swig_python_flags} -external-runtime swig/swigpyrun.h
+      ${CMAKE_COMMAND} -E env "SWIG_LIB=${SWIG_DIR}" ${SWIG_EXECUTABLE} -python ${_obs_swig_python_flags}
+      -external-runtime swig/swigpyrun.h
     COMMENT "obs-scripting - generating Python 3 SWIG interface headers"
   )
 

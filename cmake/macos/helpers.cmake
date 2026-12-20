@@ -500,6 +500,8 @@ function(_bundle_dependencies target)
     set(plugin_base_dir "${plugin_path}/../")
     cmake_path(SET plugin_stem_dir NORMALIZE "${plugin_base_dir}")
     cmake_path(RELATIVE_PATH plugin_path BASE_DIRECTORY "${plugin_stem_dir}" OUTPUT_VARIABLE plugin_file_name)
+    cmake_path(GET plugin FILENAME plugin_name)
+    set_property(TARGET ${target} APPEND PROPERTY OBS_QT_PLUGINS "${plugin_file_name}/${plugin_name}")
     target_sources(${target} PRIVATE "${plugin}")
     set_source_files_properties(
       "${plugin}"

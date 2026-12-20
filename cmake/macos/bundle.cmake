@@ -168,6 +168,9 @@ function(_obs_bundle_rpath target)
     return()
   endif()
   get_property(runpath TARGET ${target} PROPERTY XCODE_ATTRIBUTE_LD_RUNPATH_SEARCH_PATHS)
+  if(target STREQUAL libobs-opengl OR target STREQUAL frontend-tools)
+    target_link_libraries(${target} PRIVATE "$<LINK_LIBRARY:FRAMEWORK,Foundation.framework>")
+  endif()
   if(NOT runpath)
     set(runpath "@executable_path/../Frameworks")
   endif()
@@ -223,6 +226,9 @@ function(_obs_bundle_plist target)
     set(package_type BNDL)
   endif()
 
+  if(target STREQUAL obs-studio AND NOT OBS_RUST_RELEASE_VERSION)
+    set(build "${build}.0")
+  endif()
   set(body "")
   string(APPEND body "  <key>CFBundleDevelopmentRegion</key>\n  <string>en</string>\n")
   string(APPEND body "  <key>CFBundleExecutable</key>\n  <string>${product}</string>\n")
@@ -262,12 +268,29 @@ function(_obs_bundle_plist target)
 
   # The target's own template contributes the keys it already carries (document types, URL schemes, ...)
   get_property(template TARGET ${target} PROPERTY MACOSX_BUNDLE_INFO_PLIST)
+  if(NOT template AND NOT is_framework)
+    string(APPEND body "  <key>CFBundleLongVersionString</key><string></string>\n")
+    string(APPEND body "  <key>CFBundleSignature</key><string>????</string>\n")
+    string(APPEND body "  <key>CSResourcesFileMapped</key><true/>\n")
+  endif()
   set(template_body "")
   if(template AND EXISTS "${template}")
     file(READ "${template}" template_text)
     string(REGEX MATCH "<dict>(.*)</dict>[ \t\r\n]*</plist>" matched "${template_text}")
     if(matched)
       set(template_body "${CMAKE_MATCH_1}")
+      # Preserve explicit display names and development regions in hand-written plug-in templates.
+      foreach(key IN ITEMS CFBundleName CFBundleDevelopmentRegion)
+        if(template_text MATCHES "<key>${key}</key>[ \t\r\n]*<string>([^<$]+)</string>")
+          string(
+            REGEX REPLACE
+            "<key>${key}</key>[^<]*<string>[^<]*"
+            "<key>${key}</key><string>${CMAKE_MATCH_1}"
+            body
+            "${body}"
+          )
+        endif()
+      endforeach()
       # keys set above win over the template's: drop the template's duplicates
       foreach(
         key
@@ -300,13 +323,21 @@ function(_obs_bundle_plist target)
   )
   # @VAR@ placeholders of the template (e.g. @OBS_..@) are configured here, once
   if(target STREQUAL obs-studio AND NOT OBS_RUST_RELEASE_VERSION)
-    get_directory_property(OBS_RUST_RELEASE_VERSION DIRECTORY "${CMAKE_SOURCE_DIR}/frontend" DEFINITION OBS_RUST_VERSION)
+    get_directory_property(
+      OBS_RUST_RELEASE_VERSION
+      DIRECTORY "${CMAKE_SOURCE_DIR}/frontend"
+      DEFINITION OBS_RUST_VERSION
+    )
     string(REPLACE "\${OBS_RUST_RELEASE_VERSION}" "${OBS_RUST_RELEASE_VERSION}" plist "${plist}")
   endif()
   string(CONFIGURE "${plist}" plist @ONLY)
   file(MAKE_DIRECTORY "${plist_dir}")
   file(WRITE "${plist_path}" "${plist}")
-  set_property(TARGET ${target} PROPERTY MACOSX_BUNDLE_INFO_PLIST "${plist_path}")
+  if(is_framework)
+    set_property(TARGET ${target} PROPERTY MACOSX_FRAMEWORK_INFO_PLIST "${plist_path}")
+  else()
+    set_property(TARGET ${target} PROPERTY MACOSX_BUNDLE_INFO_PLIST "${plist_path}")
+  endif()
   set_property(TARGET ${target} PROPERTY OUTPUT_NAME "${product}")
 endfunction()
 
@@ -320,9 +351,26 @@ function(_obs_bundle_embed app)
   set(embed ${app}_embed)
   add_custom_target(${embed} ALL COMMENT "Embed frameworks and plug-ins into ${app}")
   add_dependencies(${embed} ${app})
+  file(WRITE "${CMAKE_BINARY_DIR}/macos-bundle/PkgInfo" "APPL????")
+  add_custom_command(
+    TARGET ${embed}
+    POST_BUILD
+    COMMAND "${CMAKE_COMMAND}" -E copy "${CMAKE_BINARY_DIR}/macos-bundle/PkgInfo" "$<TARGET_BUNDLE_CONTENT_DIR:${app}>"
+    VERBATIM
+  )
   get_property(frameworks TARGET ${app} PROPERTY XCODE_EMBED_FRAMEWORKS)
   get_property(plugins TARGET ${app} PROPERTY XCODE_EMBED_PLUGINS)
+  # Dependencies can also be listed by their OBS:: alias.
+  set(canonical "")
+  foreach(item IN LISTS frameworks)
+    if(TARGET ${item})
+      get_property(item TARGET ${item} PROPERTY NAME)
+    endif()
+    list(APPEND canonical "${item}")
+  endforeach()
+  set(frameworks "${canonical}")
   list(REMOVE_DUPLICATES frameworks)
+  set_property(TARGET ${app} PROPERTY XCODE_EMBED_FRAMEWORKS "${frameworks}")
   list(REMOVE_DUPLICATES plugins)
   set(entries)
 
@@ -336,6 +384,13 @@ function(_obs_bundle_embed app)
         set(name "$<TARGET_BUNDLE_DIR_NAME:${item}>")
         set(kind directory)
       elseif(item_bundle)
+        add_custom_command(
+          TARGET ${embed}
+          POST_BUILD
+          COMMAND
+            "${CMAKE_COMMAND}" -E copy "${CMAKE_BINARY_DIR}/macos-bundle/PkgInfo" "$<TARGET_BUNDLE_CONTENT_DIR:${item}>"
+          VERBATIM
+        )
         set(source "$<TARGET_BUNDLE_DIR:${item}>")
         set(name "$<TARGET_BUNDLE_DIR_NAME:${item}>")
         set(kind directory)
@@ -432,6 +487,16 @@ function(_obs_bundle_sign_manifest app)
       # Prebuilt Sparkle and CEF keep the entitlements they were signed with (.github/scripts/.package.zsh)
       if(name MATCHES "Sparkle|CEF|Chromium" OR item MATCHES "Sparkle|cef")
         set(options "preserve-entitlements")
+        if(name STREQUAL "Sparkle.framework")
+          foreach(child IN ITEMS Autoupdate Updater.app XPCServices/Downloader.xpc XPCServices/Installer.xpc)
+            list(APPEND entries "${path}/Versions/B/${child}||${options}")
+          endforeach()
+        elseif(name STREQUAL "Chromium Embedded Framework.framework")
+          file(GLOB libraries RELATIVE "${item}" "${item}/Libraries/*.dylib")
+          foreach(child IN LISTS libraries)
+            list(APPEND entries "${path}/${child}||${options}")
+          endforeach()
+        endif()
       else()
         set(options "")
       endif()
@@ -450,8 +515,22 @@ function(_obs_bundle_sign_manifest app)
       list(APPEND entries "${path}|${ents}|")
     endif()
   endforeach()
-  _obs_bundle_attr(${app} CODE_SIGN_ENTITLEMENTS app_ents)
-  list(APPEND entries ".|${app_ents}|")
+  get_property(executables GLOBAL PROPERTY _OBS_EXECUTABLES)
+  foreach(item IN LISTS executables)
+    list(APPEND entries "Contents/MacOS/$<TARGET_FILE_NAME:${item}>||")
+  endforeach()
+  foreach(item IN ITEMS obs-dal-plugin obs-audio-plugin)
+    if(TARGET ${item})
+      list(APPEND entries "Contents/Resources/$<TARGET_BUNDLE_DIR_NAME:${item}>||")
+    endif()
+  endforeach()
+  get_property(qt_plugins TARGET ${app} PROPERTY OBS_QT_PLUGINS)
+  foreach(item IN LISTS qt_plugins)
+    list(APPEND entries "Contents/PlugIns/${item}||")
+  endforeach()
+  # The signing runner checks out the source tree, not the Linux build directory.
+  list(APPEND entries ".|frontend/cmake/macos/entitlements.plist|")
+  list(REMOVE_DUPLICATES entries)
 
   set(
     json

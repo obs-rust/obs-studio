@@ -72,11 +72,11 @@ jobs:
           cache-suffix: ${{ github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || '' }}
 
       - name: Set Up soldr 🦀
-        uses: zackees/setup-soldr@8b30a502e928b909ac9e6d0f0808687c5f3e40e7 # forge-ci/setup-soldr#790: patched soldr 0.9.68+patch.afb40697c387 (reflink dir, broker skew fix)
+        uses: zackees/setup-soldr@aa891823d4fea1bcf09d22c9713b447469588e7d # setup-soldr 0.9.69
         with:
           job-status: ${{ job.status }}
           verdict-scope: analyze-project
-          version: 0.9.68+patch.afb40697c387
+          version: 0.9.69
           build-cache: false
           save-cache-remote: ${{ github.ref == 'refs/heads/master' }}
           shims: true

@@ -282,6 +282,19 @@ def inventory(tree: Tree, release: str | None = None, source: str | None = None)
             "arch": main["arch"] if main else None, "files": files, "plists": plists, "machos": machos}
 
 
+def comparable_macho(arch: str, rel: str, key: str, value):
+    """Two field-level differences between Xcode releases and the Linux arm64 build."""
+    if arch == "arm64" and key == "slices" and "x86_64" in value:
+        # Developer ID signs both slices. The Linux build signs the target slice only.
+        # check_macho independently checks that slice, including its CodeDirectory pages.
+        unused = {k: v for k, v in value["x86_64"].items() if k != "signed"}
+        return {**value, "x86_64": unused}
+    if arch == "arm64" and rel == "Contents/Frameworks/libobs-metal.dylib" and key == "dylibs":
+        # Linux Swift 6.3.2 emits this additional optional system overlay.
+        return [entry for entry in value if entry != ["weak", "/usr/lib/swift/libswiftDataDetection.dylib"]]
+    return value
+
+
 def comparable(inv: dict, apply_known: bool) -> dict:
     """The inventory as compared: flat 'kind path[:key]' to value, known differences dropped."""
     flat = {}
@@ -292,7 +305,7 @@ def comparable(inv: dict, apply_known: bool) -> dict:
             flat[("plist", f"{rel}:{key}")] = value
     for rel, info in inv["machos"].items():
         for key, value in info.items():
-            flat[("macho", f"{rel}.{key}")] = value
+            flat[("macho", f"{rel}.{key}")] = comparable_macho(inv["arch"], rel, key, value) if apply_known else value
     if apply_known:
         flat = {k: v for k, v in flat.items()
                 if not any(kind == k[0] and re.search(pattern, k[1]) for kind, pattern, _ in KNOWN_DIFFERENCES)}
