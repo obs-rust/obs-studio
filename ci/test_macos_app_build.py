@@ -326,6 +326,10 @@ class DriverTest(unittest.TestCase):
         self.assertEqual(variables["Python_LIBRARY"], Path("/p/lib/libpython3.11.dylib"))
         self.assertEqual(variables["Python_INCLUDE_DIR"], Path("/p/include/python3.11"))
 
+    def test_symbols_use_the_branded_executable(self):
+        command = self.driver.dsymutil_argv(self.toolchain, Path(self.driver.APP), Path("symbols"))
+        self.assertEqual(Path(command[1]).name, "OBS-Studio-Rust")
+
     def test_pack_uses_tar_to_keep_symlinks(self):
         self.assertEqual(self.driver.pack_argv(Path("/b/A.app"), Path("/o/a.tgz"))[0], "tar")
 

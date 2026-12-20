@@ -286,6 +286,11 @@ class Build(unittest.TestCase):
             self.assertNotIn('build-macos', text)
         self.assertFalse(hasattr(analyze_project, 'BUILD_SCRIPT'))
 
+    def test_analyzer_uses_app_cross_dependencies(self):
+        with mock.patch("macos_app_build.prepare_tools", return_value={"CMAKE_OTOOL": "/tools/otool"}):
+            self.build()
+        self.assertIn("-DCMAKE_OTOOL=/tools/otool", self.logged[0][0])
+
     def test_refreshes_origin_then_configures_the_cross_preset(self):
         recorder = Recording()
         self.build(recorder)
