@@ -111,6 +111,9 @@ function(_obs_bundle_flags target)
   endif()
   _obs_bundle_attr(${target} SWIFT_VERSION swift_version)
   if(swift_version)
+    string(REGEX REPLACE "[.]0$" "" swift_version "${swift_version}")
+    string(MAKE_C_IDENTIFIER "${target}" module_name)
+    set_property(TARGET ${target} PROPERTY Swift_MODULE_NAME "${module_name}")
     target_compile_options(${target} PRIVATE "$<$<COMPILE_LANGUAGE:Swift>:SHELL:-swift-version ${swift_version}>")
   endif()
   _obs_bundle_attr(${target} SWIFT_OBJC_BRIDGING_HEADER bridging_header)
@@ -165,37 +168,18 @@ function(_obs_bundle_rpath target)
     return()
   endif()
   get_property(runpath TARGET ${target} PROPERTY XCODE_ATTRIBUTE_LD_RUNPATH_SEARCH_PATHS)
-  get_property(is_bundle TARGET ${target} PROPERTY MACOSX_BUNDLE)
-  get_property(is_plugin TARGET ${target} PROPERTY BUNDLE)
-  get_property(is_framework TARGET ${target} PROPERTY FRAMEWORK)
-
-  if(runpath)
-    set(rpaths ${runpath})
-  elseif(is_bundle)
-    # helper apps live in <App>.app/Contents/Frameworks/<Helper>.app/Contents/MacOS; the main app in Contents/MacOS
-    if(target STREQUAL obs-studio)
-      set(rpaths "@executable_path/../Frameworks")
-    else()
-      set(rpaths "@executable_path/../Frameworks" "@executable_path/../../../../Frameworks")
-    endif()
-  elseif(is_plugin)
-    set(rpaths "@loader_path/../../../../Frameworks" "@loader_path/../Frameworks")
-  elseif(is_framework)
-    set(rpaths "@loader_path/Frameworks" "@loader_path/../../../")
-  elseif(target_type STREQUAL EXECUTABLE)
-    set(rpaths "@executable_path/../Frameworks")
-  else()
-    set(rpaths "@loader_path/../Frameworks" "@loader_path/")
+  if(NOT runpath)
+    set(runpath "@executable_path/../Frameworks")
   endif()
-
-  set_target_properties(
-    ${target}
-    PROPERTIES BUILD_WITH_INSTALL_RPATH TRUE INSTALL_RPATH "${rpaths}" MACOSX_RPATH TRUE
-  )
-  if(target_type STREQUAL SHARED_LIBRARY OR target_type STREQUAL MODULE_LIBRARY)
-    if(NOT is_plugin AND NOT is_framework)
-      set_property(TARGET ${target} PROPERTY INSTALL_NAME_DIR "@rpath")
-    endif()
+  set_target_properties(${target} PROPERTIES BUILD_WITH_INSTALL_RPATH TRUE INSTALL_RPATH "${runpath}")
+  if(target_type STREQUAL SHARED_LIBRARY)
+    # Keep Xcode's unversioned filenames but always give dyld a relocatable install name.
+    set_property(TARGET ${target} PROPERTY VERSION)
+    set_property(TARGET ${target} PROPERTY SOVERSION)
+    set_target_properties(
+      ${target}
+      PROPERTIES NO_SONAME FALSE MACOSX_RPATH TRUE INSTALL_NAME_DIR "@rpath" BUILD_WITH_INSTALL_NAME_DIR TRUE
+    )
   endif()
 endfunction()
 
@@ -212,6 +196,9 @@ function(_obs_bundle_plist target)
   endif()
 
   _obs_bundle_attr(${target} PRODUCT_NAME product)
+  if(NOT product)
+    get_property(product TARGET ${target} PROPERTY OUTPUT_NAME)
+  endif()
   if(NOT product)
     set(product "${target}")
   endif()
@@ -246,6 +233,8 @@ function(_obs_bundle_plist target)
   string(APPEND body "  <key>CFBundleShortVersionString</key>\n  <string>${marketing}</string>\n")
   string(APPEND body "  <key>CFBundleVersion</key>\n  <string>${build}</string>\n")
   string(APPEND body "  <key>LSMinimumSystemVersion</key>\n  <string>${CMAKE_OSX_DEPLOYMENT_TARGET}</string>\n")
+
+  string(APPEND body "  <key>CFBundleSupportedPlatforms</key><array><string>MacOSX</string></array>\n")
 
   # INFOPLIST_KEY_* attributes: read from the property list of the target (CMake has no way to enumerate target
   # properties, so the keys the tree uses are probed by name).
@@ -310,6 +299,10 @@ function(_obs_bundle_plist target)
     "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n<dict>\n${body}${template_body}\n</dict>\n</plist>\n"
   )
   # @VAR@ placeholders of the template (e.g. @OBS_..@) are configured here, once
+  if(target STREQUAL obs-studio AND NOT OBS_RUST_RELEASE_VERSION)
+    get_directory_property(OBS_RUST_RELEASE_VERSION DIRECTORY "${CMAKE_SOURCE_DIR}/frontend" DEFINITION OBS_RUST_VERSION)
+    string(REPLACE "\${OBS_RUST_RELEASE_VERSION}" "${OBS_RUST_RELEASE_VERSION}" plist "${plist}")
+  endif()
   string(CONFIGURE "${plist}" plist @ONLY)
   file(MAKE_DIRECTORY "${plist_dir}")
   file(WRITE "${plist_path}" "${plist}")
@@ -319,7 +312,7 @@ endfunction()
 
 # _obs_bundle_embed: XCODE_EMBED_FRAMEWORKS and XCODE_EMBED_PLUGINS of the app copied into the bundle after the build.
 # Prebuilt Qt, CEF and Sparkle are copied unmodified so their signatures stay valid; headers are removed
-# (XCODE_EMBED_*_REMOVE_HEADERS_ON_COPY) and symlinks are kept (copy_directory preserves them).
+# (XCODE_EMBED_*_REMOVE_HEADERS_ON_COPY) and symlinks are kept (cp -a preserves them).
 # The copies hang off ${app}_embed, a target of this (top-level, deferred) directory that runs after the app links:
 # add_custom_command(TARGET) only accepts a target created in the calling directory, and the app lives in frontend/
 # (#7181).
@@ -391,7 +384,7 @@ function(_obs_bundle_embed app)
         TARGET ${embed}
         POST_BUILD
         COMMAND "${CMAKE_COMMAND}" -E make_directory "$<TARGET_BUNDLE_CONTENT_DIR:${app}>/${destination}"
-        COMMAND "${CMAKE_COMMAND}" -E copy_directory "${source}" "$<TARGET_BUNDLE_CONTENT_DIR:${app}>/${destination}"
+        COMMAND cp -af "${source}/." "$<TARGET_BUNDLE_CONTENT_DIR:${app}>/${destination}"
         COMMAND
           "${CMAKE_COMMAND}" -DROOT=$<TARGET_BUNDLE_CONTENT_DIR:${app}>/${destination} -P
           "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/bundle-strip-headers.cmake"

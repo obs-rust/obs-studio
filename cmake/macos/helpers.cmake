@@ -154,8 +154,10 @@ function(set_target_properties_obs target)
       add_custom_command(
         TARGET ${target}
         POST_BUILD
-        COMMAND "${CMAKE_COMMAND}" -E create_symlink obs-frontend-api.dylib libobs-frontend-api.1.dylib
-        WORKING_DIRECTORY "$<TARGET_BUNDLE_CONTENT_DIR:${target}>/Frameworks"
+        COMMAND "${CMAKE_COMMAND}" -E make_directory "$<TARGET_BUNDLE_CONTENT_DIR:${target}>/Frameworks"
+        COMMAND
+          "${CMAKE_COMMAND}" -E create_symlink obs-frontend-api.dylib
+          "$<TARGET_BUNDLE_CONTENT_DIR:${target}>/Frameworks/libobs-frontend-api.1.dylib"
         COMMENT "Create symlink for legacy obs-frontend-api"
       )
 
@@ -468,7 +470,11 @@ function(_bundle_dependencies target)
       if(is_system_framework OR is_xcode_framework)
         continue()
       elseif(is_framework)
-        file(REAL_PATH "../../.." library_location BASE_DIRECTORY "${imported_location}")
+        if(CMAKE_CROSSCOMPILING)
+          string(REGEX REPLACE "([.]framework)/.*$" "\\1" library_location "${imported_location}")
+        else()
+          file(REAL_PATH "../../.." library_location BASE_DIRECTORY "${imported_location}")
+        endif()
       elseif(NOT library_type STREQUAL "STATIC_LIBRARY")
         if(NOT imported_location MATCHES ".+\\.a")
           set(library_location "${imported_location}")
@@ -497,7 +503,7 @@ function(_bundle_dependencies target)
     target_sources(${target} PRIVATE "${plugin}")
     set_source_files_properties(
       "${plugin}"
-      PROPERTIES MACOSX_PACKAGE_LOCATION "plugins/${plugin_file_name}" XCODE_FILE_ATTRIBUTES "CodeSignOnCopy"
+      PROPERTIES MACOSX_PACKAGE_LOCATION "PlugIns/${plugin_file_name}" XCODE_FILE_ATTRIBUTES "CodeSignOnCopy"
     )
     source_group("Qt plugins" FILES "${plugin}")
   endforeach()

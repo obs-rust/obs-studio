@@ -52,6 +52,21 @@ def toolchain_argv(arch: str) -> list[str]:
     return ["soldr", "toolchain", "darwin", "--target", TRIPLES[arch], "--sdk-version", SDK_VERSION, "--json"]
 
 
+def prepare_lipo(directory: Path, path: str) -> None:
+    """Clang invokes lipo by name when building the universal camera and audio plug-ins."""
+    if shutil.which("lipo", path=path):
+        return
+    for name in ["llvm-lipo", *(f"llvm-lipo-{v}" for v in range(23, 17, -1))]:
+        tool = shutil.which(name, path=path)
+        if tool:
+            directory.mkdir(parents=True, exist_ok=True)
+            link = directory / "lipo"
+            link.unlink(missing_ok=True)
+            link.symlink_to(Path(tool).absolute())
+            return
+    raise FileNotFoundError("install LLVM with llvm-lipo to build the universal macOS plug-ins")
+
+
 def mach_o_tools(toolchain: dict, directory: Path) -> dict[str, Path]:
     """install_name_tool and otool for CMake's Apple bin-utils checks (#7181).
 
@@ -197,8 +212,11 @@ def main(argv: list[str]) -> int:
         return 2
     toolchain = json.loads(run(toolchain_argv(args.arch), stdout=subprocess.PIPE, text=True).stdout)
     os.environ.update(cmake_env({**os.environ, "OBS_MACOS_ARCH": args.arch}, toolchain))
+    directory = ROOT / "build_macos" / "cross-tools"
+    prepare_lipo(directory, os.environ["PATH"])
+    os.environ["PATH"] = f"{directory}{os.pathsep}{os.environ['PATH']}"
     tools = {
-        **mach_o_tools(toolchain, ROOT / "build_macos" / "cross-tools"),
+        **mach_o_tools(toolchain, directory),
         "SWIG_EXECUTABLE": host_swig(),
         **target_python(args.arch, ROOT / ".deps"),
     }

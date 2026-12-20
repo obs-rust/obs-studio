@@ -1,6 +1,10 @@
 option(ENABLE_SCRIPTING_PYTHON "Enable Python scripting support" ON)
 
 if(ENABLE_SCRIPTING_PYTHON)
+  # Only the Windows and macOS obs-deps builds of SWIG implement this extension.
+  if(OS_WINDOWS OR XCODE)
+    set(_obs_swig_python_flags -py3-stable-abi)
+  endif()
   add_subdirectory(obspython)
 
   if(OS_WINDOWS)
@@ -18,7 +22,7 @@ if(ENABLE_SCRIPTING_PYTHON)
     COMMAND ${CMAKE_COMMAND} -E make_directory swig
     COMMAND
       ${CMAKE_COMMAND} -E env "SWIG_LIB=${SWIG_DIR}" ${SWIG_EXECUTABLE} -python
-      $<$<PLATFORM_ID:Windows,Darwin>:-py3-stable-abi> -external-runtime swig/swigpyrun.h
+      ${_obs_swig_python_flags} -external-runtime swig/swigpyrun.h
     COMMENT "obs-scripting - generating Python 3 SWIG interface headers"
   )
 

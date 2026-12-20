@@ -23,7 +23,7 @@ include(UseSWIG)
 
 set_source_files_properties(
   obspython.i
-  PROPERTIES USE_TARGET_INCLUDE_DIRECTORIES TRUE SWIG_FLAGS $<$<PLATFORM_ID:Windows,Darwin>:-py3-stable-abi>
+  PROPERTIES USE_TARGET_INCLUDE_DIRECTORIES TRUE SWIG_FLAGS "${_obs_swig_python_flags}"
 )
 
 swig_add_library(obspython LANGUAGE python TYPE MODULE SOURCES obspython.i)

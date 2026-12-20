@@ -11,6 +11,25 @@ if(NOT XCODE)
   if(NOT CMAKE_CROSSCOMPILING)
     message(FATAL_ERROR "Building OBS Studio on macOS requires the Xcode generator, or the macos-cross preset.")
   endif()
+  # Ninja needs distinct compiler rules so .m/.mm files never consume a C/C++ PCH.
+  set(CMAKE_OBJC_COMPILER "${CMAKE_C_COMPILER}")
+  set(CMAKE_OBJC_COMPILER_TARGET "${CMAKE_C_COMPILER_TARGET}")
+  set(CMAKE_OBJCXX_COMPILER "${CMAKE_CXX_COMPILER}")
+  set(CMAKE_OBJCXX_COMPILER_TARGET "${CMAKE_CXX_COMPILER_TARGET}")
+  set(_previous_try_type "${CMAKE_TRY_COMPILE_TARGET_TYPE}")
+  set(CMAKE_TRY_COMPILE_TARGET_TYPE STATIC_LIBRARY)
+  enable_language(OBJC OBJCXX)
+  set(CMAKE_TRY_COMPILE_TARGET_TYPE "${_previous_try_type}")
+  add_link_options("$<$<LINK_LANGUAGE:OBJC,OBJCXX>:-fuse-ld=lld>")
+
+  # FindCURL otherwise accepts the Linux host's pkg-config result.
+  set(CURL_NO_CURL_CMAKE TRUE)
+  set(ENV{PKG_CONFIG_LIBDIR} "${CMAKE_OSX_SYSROOT}/usr/lib/pkgconfig")
+  set(ENV{PKG_CONFIG_PATH} "")
+  set(CURL_INCLUDE_DIR "${CMAKE_OSX_SYSROOT}/usr/include")
+  set(CURL_LIBRARY "${CMAKE_OSX_SYSROOT}/usr/lib/libcurl.tbd")
+  set(CURL_LIBRARY_RELEASE "${CURL_LIBRARY}")
+
   set(obs_macos_minimum_sdk 26.5) # Keep in sync with check_sdk_requirements() below
   if(NOT EXISTS "${CMAKE_OSX_SYSROOT}/SDKSettings.json")
     message(FATAL_ERROR "The macOS SDK at CMAKE_OSX_SYSROOT='${CMAKE_OSX_SYSROOT}' has no SDKSettings.json.")

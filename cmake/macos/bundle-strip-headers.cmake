@@ -1,13 +1,10 @@
-# Removes headers from an embedded framework or plug-in (XCODE_EMBED_*_REMOVE_HEADERS_ON_COPY), keeping symlinks.
-# Usage: cmake -DROOT=<dir> -P bundle-strip-headers.cmake
-file(
-  GLOB_RECURSE headers
-  LIST_DIRECTORIES TRUE
-  "${ROOT}/*/Headers"
-  "${ROOT}/*/PrivateHeaders"
-  "${ROOT}/Headers"
-  "${ROOT}/PrivateHeaders"
-)
-foreach(header IN LISTS headers)
-  file(REMOVE_RECURSE "${header}")
+# Strip development files from embedded frameworks, leaving the version tree intact.
+cmake_minimum_required(VERSION 3.28)
+file(GLOB versions LIST_DIRECTORIES TRUE "${ROOT}/Versions/*")
+foreach(directory IN ITEMS "${ROOT}" ${versions})
+  if(IS_DIRECTORY "${directory}" AND NOT IS_SYMLINK "${directory}")
+    foreach(name IN ITEMS Headers PrivateHeaders Modules)
+      file(REMOVE_RECURSE "${directory}/${name}")
+    endforeach()
+  endif()
 endforeach()
