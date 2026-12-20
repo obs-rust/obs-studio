@@ -54,6 +54,14 @@ pub trait Host {
 
 /// The encoder's timebase, frame size and group, by value.
 pub fn encoder_interleave_info<H: Host>(host: &H, encoder: Handle) -> Info {
-    let _ = (host, encoder);
-    todo!()
+    let timebase_num = host.timebase_num(encoder);
+    let timebase_den = host.timebase_den(encoder);
+    let framesize = host.framesize(encoder);
+    let group = host.group(encoder);
+    Info {
+        timebase_num,
+        timebase_den,
+        framesize,
+        group,
+    }
 }
