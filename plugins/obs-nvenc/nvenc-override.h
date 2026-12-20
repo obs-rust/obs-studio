@@ -1,6 +1,7 @@
 #pragma once
 
 #include <stdbool.h>
+#include <stdint.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -24,6 +25,24 @@ int nvenc_bframes_for_uhq(bool uhq, int bframes);
  * only has to hold one mini-GOP (frameIntervalP frames) plus slack, so a
  * full ring of delay only adds latency (#6572). */
 int nvenc_output_delay(unsigned int buf_count, int frame_interval_p, bool lookahead);
+
+/* HDR mastering display primaries in 0.00002 units, one named primary per
+ * field. NVENC's MASTERING_DISPLAY_INFO has named r/g/b fields and orders
+ * them in the SEI/OBU itself, so each field takes its own primary (#7393). */
+struct nvenc_chroma_point {
+	uint16_t x;
+	uint16_t y;
+};
+
+struct nvenc_mastering_primaries {
+	struct nvenc_chroma_point red;
+	struct nvenc_chroma_point green;
+	struct nvenc_chroma_point blue;
+	struct nvenc_chroma_point white;
+};
+
+/* P3-D65 with a D65 white point, the values every OBS HDR encoder writes. */
+struct nvenc_mastering_primaries nvenc_mastering_primaries_p3d65(void);
 
 #ifdef __cplusplus
 }

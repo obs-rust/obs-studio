@@ -835,14 +835,15 @@ static bool init_encoder(struct nvenc_data *enc, enum codec_type codec, obs_data
 		const uint16_t hdr_nominal_peak_level = pq ? (uint16_t)obs_get_video_hdr_nominal_peak_level()
 							   : (hlg ? 1000 : 0);
 		/* Currently these are hardcoded across all encoders. */
-		enc->mdi->r.x = 13250;
-		enc->mdi->r.y = 34500;
-		enc->mdi->g.x = 7500;
-		enc->mdi->g.y = 3000;
-		enc->mdi->b.x = 34000;
-		enc->mdi->b.y = 16000;
-		enc->mdi->whitePoint.x = 15635;
-		enc->mdi->whitePoint.y = 16450;
+		const struct nvenc_mastering_primaries p3 = nvenc_mastering_primaries_p3d65();
+		enc->mdi->r.x = p3.red.x;
+		enc->mdi->r.y = p3.red.y;
+		enc->mdi->g.x = p3.green.x;
+		enc->mdi->g.y = p3.green.y;
+		enc->mdi->b.x = p3.blue.x;
+		enc->mdi->b.y = p3.blue.y;
+		enc->mdi->whitePoint.x = p3.white.x;
+		enc->mdi->whitePoint.y = p3.white.y;
 		enc->mdi->maxLuma = hdr_nominal_peak_level * 10000;
 		enc->mdi->minLuma = 0;
 
