@@ -33,6 +33,7 @@
 )]
 
 use crate::encoder_receive_audio::MAX_AV_PLANES;
+use obs_util::ffi::tsan;
 use std::io;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, AtomicUsize, Ordering, fence};
 use std::sync::{Arc, Mutex};
@@ -202,7 +203,14 @@ where
             let slot_idx = head & inner.mask;
             let swapped = if let Some(slot_mutex) = inner.slots.get(slot_idx) {
                 if let Ok(mut guard) = slot_mutex.lock() {
+                    // The packet changes hands under this lock: the producer
+                    // filled it (and, for the first packet, freed the C input
+                    // buffers) while holding it, and the buffer swapped back
+                    // in is one this thread has finished with. TSan does not
+                    // see a std `Mutex` (#7380).
+                    tsan::acquire(slot_mutex);
                     core::mem::swap(&mut *guard, &mut local_pkt);
+                    tsan::release(slot_mutex);
                     true
                 } else {
                     false
@@ -308,7 +316,11 @@ impl AudioEncoderWorker {
             self.inner.dropped.fetch_add(1, Ordering::Relaxed);
             return EnqueueResult::Full;
         };
+        // As in `worker_loop`: the slot lock orders this write after the
+        // worker's last use of the buffer and before its next one (#7380).
+        tsan::acquire(slot_mutex);
         slot.write_from_planes(planes, bytes_per_plane, frames, timestamp, src);
+        tsan::release(slot_mutex);
         drop(slot);
 
         self.inner
