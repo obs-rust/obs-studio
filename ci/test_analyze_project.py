@@ -219,6 +219,10 @@ class AnalyzeArgv(unittest.TestCase):
 
 
 class GeneratedTargets(unittest.TestCase):
+    def test_includes_ninja_source_generation_dependencies(self):
+        target = "cmake_object_order_depends_target_obspython"
+        self.assertEqual(analyze_project.generated_targets([target]), [target])
+
     def test_picks_autogen_and_corrosion_targets_only(self):
         targets = ['obs_autogen', 'cargo-build_obs_rs', 'obs', 'CMakeFiles/x.o', 'all', 'libobs_autogen_timestamp_deps']
         self.assertEqual(
@@ -291,6 +295,7 @@ class Build(unittest.TestCase):
     def test_analyzer_uses_app_cross_dependencies(self):
         self.build()
         self.assertIn("-DCMAKE_OTOOL=/tools/otool", self.logged[0][0])
+        self.assertIn("-DENABLE_PCH=OFF", self.logged[0][0])
 
     def test_refreshes_origin_then_configures_the_cross_preset(self):
         recorder = Recording()
