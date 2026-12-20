@@ -25,6 +25,8 @@ pub trait SceneDestroy {
 
 /// `scene_destroy(data)`.
 pub fn scene_destroy<T: SceneDestroy>(t: &mut T, scene: T::Scene) {
-    let _ = (t, scene);
-    todo!("#7353")
+    t.remove_all_items(scene);
+    t.destroy_video_mutex(scene);
+    t.destroy_audio_mutex(scene);
+    t.free(scene);
 }

@@ -154,8 +154,9 @@ static void obs_sceneitem_remove_internal(obs_sceneitem_t *item);
 /* In obs-scenes-remove-all-items.c.h, later in this unity group (#7184). */
 static void remove_all_items(struct obs_scene *scene);
 
-/* The .destroy callback of scene_info and group_info, in
- * obs-scenes-destroy.c.h, later in this unity group (#7353). */
+/* The .destroy callback of scene_info and group_info: the static wrapper of
+ * obs-scenes-destroy-fields.c.h, later in this unity group, over
+ * obs_scene_destroy_run() (#7353). */
 static void scene_destroy(void *data);
 
 /* The pure source predicates scene_transition_active() and
