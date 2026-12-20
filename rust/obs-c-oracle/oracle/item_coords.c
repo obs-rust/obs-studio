@@ -309,7 +309,7 @@ static void mutant_size_to(struct vec2 *dst, const struct vec2 *v, const obs_sce
 static void mutant_canvas_scale(struct vec2 *dst, const obs_sceneitem_t *item)
 {
 	const struct mutant_shape *m = current_shape;
-	float x, y;
+	float x = 0.0f, y = 0.0f;
 	struct vec2 scale = item->scale;
 	if (m->canvas_dims_first)
 		icrd_rec_dimensions(item, &x, &y);
