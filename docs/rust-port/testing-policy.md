@@ -367,6 +367,11 @@ and are added here when it approves them.
   `rust/obs-c-oracle/legacy/`, compared with the Rust helper through both C
   ABIs by a proptest over the same buffers. Bit-exact with every NaN compared
   as one, unless the C uses SIMD (Phase 5's ULP rule then applies).
+- Tier 4 ([black-box protocol tests](#tier-4--black-box-protocol-tests-external-network-api))
+  applies only to a unit behind a network-facing surface. A buffer-only
+  helper such as the gain loop has none, so Tier 4 does not apply to it; a
+  later plugin unit that serves or parses a network protocol needs its Tier 4
+  suite before it ships.
 - Out of scope: `plugins/obs-websocket` (AGENTS.md), and any plugin whose
   unit needs a device or SDK to run.
 
