@@ -263,7 +263,9 @@ class Build(unittest.TestCase):
 
     def build(self, recorder=None, environ=None, logged=None, status=0, targets=('obs_autogen',)):
         out = io.StringIO()
-        with contextlib.redirect_stdout(out):
+        with contextlib.redirect_stdout(out), mock.patch(
+            "macos_app_build.prepare_tools", return_value={"CMAKE_OTOOL": "/tools/otool"}
+        ):
             result = analyze_project.build(
                 run=recorder or Recording(),
                 environ=self.environ if environ is None else environ,
@@ -287,8 +289,7 @@ class Build(unittest.TestCase):
         self.assertFalse(hasattr(analyze_project, 'BUILD_SCRIPT'))
 
     def test_analyzer_uses_app_cross_dependencies(self):
-        with mock.patch("macos_app_build.prepare_tools", return_value={"CMAKE_OTOOL": "/tools/otool"}):
-            self.build()
+        self.build()
         self.assertIn("-DCMAKE_OTOOL=/tools/otool", self.logged[0][0])
 
     def test_refreshes_origin_then_configures_the_cross_preset(self):

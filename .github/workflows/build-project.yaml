@@ -598,7 +598,7 @@ jobs:
           YOUTUBE_SECRET: ${{ (github.event_name != 'pull_request' || inputs.mq-heavy-labels == '') && secrets.YOUTUBE_SECRET || '' }}
           YOUTUBE_SECRET_HASH: ${{ (github.event_name != 'pull_request' || inputs.mq-heavy-labels == '') && secrets.YOUTUBE_SECRET_HASH || '' }}
         run: >-
-          uv run --no-project --with cmake==3.31.10 --with ninja==1.13.0
+          uv run --no-project --with cmake==4.1.3 --with ninja==1.13.0
           ci/macos_app_build.py --arch arm64 --config '${{ needs.check-event.outputs.config }}'
           --output "$RUNNER_TEMP/macos-app"
 

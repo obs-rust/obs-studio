@@ -170,7 +170,7 @@ def verify_argv(arch: str, app: Path, manifest: Path) -> list[str]:
 
 def dsymutil_argv(toolchain: dict, app: Path, output: Path) -> list[str]:
     tool = toolchain.get("dsymutil", "dsymutil")
-    return [str(tool), str(app / "Contents" / "MacOS" / "OBS Studio"), "-o", str(output)]
+    return [str(tool), str(app / "Contents" / "MacOS" / app.stem), "-o", str(output)]
 
 
 def pack_argv(app: Path, archive: Path) -> list[str]:
@@ -205,21 +205,26 @@ def find_launcher() -> str | None:
     return str(found[-1]) if found else None
 
 
+def prepare_tools(arch: str, toolchain: dict) -> dict[str, Path]:
+    """Prepare the same target SDK and host tools for building and analysis."""
+    os.environ.update(cmake_env({**os.environ, "OBS_MACOS_ARCH": arch}, toolchain))
+    directory = ROOT / "build_macos" / "cross-tools"
+    prepare_lipo(directory, os.environ["PATH"])
+    os.environ["PATH"] = f"{directory}{os.pathsep}{os.environ['PATH']}"
+    return {
+        **mach_o_tools(toolchain, directory),
+        "SWIG_EXECUTABLE": host_swig(),
+        **target_python(arch, ROOT / ".deps"),
+    }
+
+
 def main(argv: list[str]) -> int:
     args = parse(argv)
     if not host_platform.is_linux():
         print("macos_app_build.py cross builds on Linux; use the Xcode preset on a Mac", file=sys.stderr)
         return 2
     toolchain = json.loads(run(toolchain_argv(args.arch), stdout=subprocess.PIPE, text=True).stdout)
-    os.environ.update(cmake_env({**os.environ, "OBS_MACOS_ARCH": args.arch}, toolchain))
-    directory = ROOT / "build_macos" / "cross-tools"
-    prepare_lipo(directory, os.environ["PATH"])
-    os.environ["PATH"] = f"{directory}{os.pathsep}{os.environ['PATH']}"
-    tools = {
-        **mach_o_tools(toolchain, directory),
-        "SWIG_EXECUTABLE": host_swig(),
-        **target_python(args.arch, ROOT / ".deps"),
-    }
+    tools = prepare_tools(args.arch, toolchain)
     run(configure_argv(args.arch, toolchain, args, find_launcher(), tools))
     run(build_argv(args))
 

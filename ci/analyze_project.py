@@ -1,4 +1,8 @@
 #!/usr/bin/env -S uv run --no-project --script
+# /// script
+# requires-python = ">=3.11"
+# dependencies = ["swig==4.1.0", "cmake==4.1.3", "ninja==1.13.0"]
+# ///
 """The macOS analysis lane is one Python call per step (#3040, GEN-005).
 
 `.github/workflows/analyze-project.yaml`'s macOS job carried three multi-line
@@ -178,7 +182,8 @@ def configure_argv(toolchain: dict[str, Any]) -> list[str]:
     import macos_app_build
 
     args = macos_app_build.parse(['--arch', ARCH, '--config', 'Debug'])
-    return [*macos_app_build.configure_argv(ARCH, toolchain, args, None), '-DCMAKE_EXPORT_COMPILE_COMMANDS=ON']
+    tools = macos_app_build.prepare_tools(ARCH, toolchain)
+    return [*macos_app_build.configure_argv(ARCH, toolchain, args, None, tools), '-DCMAKE_EXPORT_COMPILE_COMMANDS=ON']
 
 
 def analyzable(entry: dict[str, Any]) -> bool:
