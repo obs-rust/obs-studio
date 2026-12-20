@@ -85,7 +85,9 @@ CHECKERS: tuple[str, ...] = (
 )
 SOURCE_SUFFIXES = {'.c': 'clang', '.m': 'clang', '.cpp': 'clangxx', '.cc': 'clangxx', '.cxx': 'clangxx', '.mm': 'clangxx'}
 # Ninja targets that produce generated sources: Qt autogen (moc/uic/rcc), Corrosion/cbindgen headers, configured headers.
-GENERATED_TARGET_MARKERS = ('_autogen', 'cargo-build_', 'cargo-prebuild_', 'cbindgen', 'generate')
+GENERATED_TARGET_MARKERS = (
+    'cmake_object_order_depends_target_', '_autogen', 'cargo-build_', 'cargo-prebuild_', 'cbindgen', 'generate',
+)
 # Compile-command options that belong to producing an object, not to analyzing.
 DROPPED_WITH_VALUE = {'-o', '-MF', '-MT', '-MQ'}
 DROPPED_FLAGS = {'-c', '-MD', '-MMD', '-MP'}
@@ -183,7 +185,9 @@ def configure_argv(toolchain: dict[str, Any]) -> list[str]:
 
     args = macos_app_build.parse(['--arch', ARCH, '--config', 'Debug'])
     tools = macos_app_build.prepare_tools(ARCH, toolchain)
-    return [*macos_app_build.configure_argv(ARCH, toolchain, args, None, tools), '-DCMAKE_EXPORT_COMPILE_COMMANDS=ON']
+    # Only generated sources are built here, so the compile database cannot depend on compiled PCH files.
+    configure = macos_app_build.configure_argv(ARCH, toolchain, args, None, tools)
+    return [*configure, '-DCMAKE_EXPORT_COMPILE_COMMANDS=ON', '-DENABLE_PCH=OFF']
 
 
 def analyzable(entry: dict[str, Any]) -> bool:
