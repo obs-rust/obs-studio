@@ -9,12 +9,17 @@ use crate::scene_signals::{self, Signals};
 unsafe extern "C" {
     fn obs_scene_signals_parent(item: *mut c_void) -> *mut c_void;
     fn obs_scene_signals_signal_parent(scene: *mut c_void, command: *const c_char);
+    fn obs_scene_signals_signal_parent_item(
+        scene: *mut c_void,
+        command: *const c_char,
+        item: *mut c_void,
+    );
 }
 
 /// The adapter.
 struct Live;
 
-// SAFETY (both calls): the item and scene are the ones the caller passed,
+// SAFETY (every call): the item and scene are the ones the caller passed,
 // live in a started libobs, as in the original; nothing is checked here,
 // as the original checks nothing.
 impl Signals for Live {
@@ -29,6 +34,17 @@ impl Signals for Live {
     fn signal_parent(&mut self, scene: *mut c_void, command: &'static CStr) {
         // SAFETY: see the impl; the command is a static C string.
         unsafe { obs_scene_signals_signal_parent(scene, command.as_ptr()) }
+    }
+
+    fn signal_parent_item(
+        &mut self,
+        scene: *mut c_void,
+        command: &'static CStr,
+        item: *mut c_void,
+    ) {
+        // SAFETY: see the impl; the command is a static C string, and the
+        // item is only stored in the calldata.
+        unsafe { obs_scene_signals_signal_parent_item(scene, command.as_ptr(), item) }
     }
 }
 
@@ -50,4 +66,14 @@ pub unsafe extern "C" fn obs_scene_signal_reorder_run(item: *mut c_void) {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn obs_scene_signal_refresh_run(scene: *mut c_void) {
     scene_signals::signal_refresh(&mut Live, scene);
+}
+
+/// `signal_item_remove(parent, item)`. Hidden, as the C is static.
+///
+/// # Safety
+/// As the original: `parent` is a live scene of a started libobs (read
+/// without a NULL check); `item` is only passed on in the calldata.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn obs_scene_signal_item_remove_run(parent: *mut c_void, item: *mut c_void) {
+    scene_signals::signal_item_remove(&mut Live, parent, item);
 }

@@ -53,16 +53,9 @@ static void update_transforms_and_prune_sources(obs_scene_t *scene, obs_scene_it
  * mutexes, but not after.
  */
 
-static inline void signal_item_remove(struct obs_scene *parent, struct obs_scene_item *item)
-{
-	struct calldata params;
-	uint8_t stack[128];
-
-	calldata_init_fixed(&params, stack, sizeof(stack));
-	calldata_set_ptr(&params, "item", item);
-
-	signal_parent(parent, "item_remove", &params);
-}
+/* In obs-scenes-signals.c.h, later in this unity group (#7357); declared here
+ * for its callers. */
+static inline void signal_item_remove(struct obs_scene *parent, struct obs_scene_item *item);
 
 /* The get_name and create callbacks, in obs-scene-type-create.c.h (#6291). */
 const char *scene_getname(void *unused);
