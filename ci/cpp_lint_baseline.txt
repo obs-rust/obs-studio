@@ -601,7 +601,6 @@ frontend/widgets/OBSBasic_Streaming.cpp.hpp: readability-function-cognitive-comp
 frontend/widgets/OBSBasic_Streaming.cpp.hpp: readability-function-cognitive-complexity: function 'StreamingStop' has cognitive complexity of N (threshold N)	1
 frontend/widgets/OBSBasic_StudioMode.cpp.hpp: readability-function-cognitive-complexity: function 'SetPreviewProgramMode' has cognitive complexity of N (threshold N)	1
 frontend/widgets/OBSBasic_Transitions.cpp.hpp: bugprone-swapped-arguments: argument with implicit conversion from 'bool' to 'int' followed by argument converted from 'int' to 'bool', potentially swapped arguments.	1
-frontend/widgets/OBSBasic_Transitions.cpp.hpp: cppcoreguidelines-pro-type-reinterpret-cast: do not use reinterpret_cast	4
 frontend/widgets/OBSBasic_Transitions.cpp.hpp: modernize-use-nullptr: use nullptr	2
 frontend/widgets/OBSBasic_Transitions.cpp.hpp: performance-no-int-to-ptr: integer to pointer cast pessimizes optimization opportunities	1
 frontend/widgets/OBSBasic_Transitions.cpp.hpp: performance-unnecessary-value-param: the parameter 'scene' of type 'OBSScene' (aka 'OBSSafeRef<struct obs_scene *, obs_scene_get_ref, obs_scene_release>') is copied for each invocation but only used as a const reference; consider making it a const reference	1

@@ -56,34 +56,6 @@ void OBSBasic::CreateProgramDisplay()
 
 void OBSBasic::CreateProgramOptions()
 {
-	programOptions = new QWidget();
-	QVBoxLayout *layout = new QVBoxLayout();
-	layout->setSpacing(4);
-
-	QPushButton *configTransitions = new QPushButton();
-	configTransitions->setProperty("class", "icon-dots-vert");
-
-	QHBoxLayout *mainButtonLayout = new QHBoxLayout();
-	mainButtonLayout->setSpacing(2);
-
-	transitionButton = new QPushButton(QTStr("Transition"));
-	transitionButton->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
-
-	QHBoxLayout *quickTransitionsLayout = new QHBoxLayout();
-	quickTransitionsLayout->setSpacing(2);
-
-	QPushButton *addQuickTransition = new QPushButton();
-	addQuickTransition->setProperty("class", "icon-plus");
-
-	QLabel *quickTransitionsLabel = new QLabel(QTStr("QuickTransitions"));
-	quickTransitionsLabel->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
-
-	quickTransitionsLayout->addWidget(quickTransitionsLabel);
-	quickTransitionsLayout->addWidget(addQuickTransition);
-
-	mainButtonLayout->addWidget(transitionButton);
-	mainButtonLayout->addWidget(configTransitions);
-
 	tBar = new SliderIgnoreClick(Qt::Horizontal);
 	tBar->setMinimum(0);
 	tBar->setMaximum(T_BAR_PRECISION - 1);
@@ -93,13 +65,8 @@ void OBSBasic::CreateProgramOptions()
 	connect(tBar, &QSlider::valueChanged, this, &OBSBasic::TBarChanged);
 	connect(tBar, &QSlider::sliderReleased, this, &OBSBasic::TBarReleased);
 
-	layout->addStretch(0);
-	layout->addLayout(mainButtonLayout);
-	layout->addLayout(quickTransitionsLayout);
-	layout->addWidget(tBar);
-	layout->addStretch(0);
-
-	programOptions->setLayout(layout);
+	programOptions = new TransitionControls(QTStr("Transition"), QTStr("QuickTransitions"), tBar);
+	transitionButton = programOptions->TransitionButton();
 
 	auto onAdd = [this]() {
 		QScopedPointer<QMenu> menu(CreateTransitionMenu(this, nullptr));
@@ -163,8 +130,8 @@ void OBSBasic::CreateProgramOptions()
 	};
 
 	connect(transitionButton.data(), &QAbstractButton::clicked, this, &OBSBasic::TransitionClicked);
-	connect(addQuickTransition, &QAbstractButton::clicked, this, onAdd);
-	connect(configTransitions, &QAbstractButton::clicked, this, onConfig);
+	connect(programOptions->AddButton(), &QAbstractButton::clicked, this, onAdd);
+	connect(programOptions->ConfigButton(), &QAbstractButton::clicked, this, onConfig);
 }
 
 void OBSBasic::TogglePreviewProgramMode()

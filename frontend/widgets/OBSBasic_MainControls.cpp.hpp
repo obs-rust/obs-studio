@@ -102,6 +102,10 @@ void OBSBasic::ResetUI()
 		ui->previewLayout->setDirection(QBoxLayout::LeftToRight);
 	}
 
+	if (programOptions) {
+		programOptions->SetPortrait(studioPortraitLayout);
+	}
+
 	UpdatePreviewProgramIndicators();
 }
 
