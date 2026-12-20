@@ -2,15 +2,15 @@
   "app": {
     "by_dir": {
       "frontend": 89220,
-      "libobs": 139773,
-      "plugins": 162959,
+      "libobs": 139931,
+      "plugins": 162965,
       "shared": 16175
     },
-    "percent": 22.24,
-    "ported_lines": 90782,
-    "total_lines": 408127
+    "percent": 22.29,
+    "ported_lines": 91002,
+    "total_lines": 408291
   },
-  "commit": "9789fe3b",
+  "commit": "ae094f99",
   "date": "2026-12-20",
   "excluded": [
     "rust/obs-c-oracle/legacy/ (Tier 3 oracle copy of the original C)",
@@ -29,9 +29,9 @@
     "all": {
       "areas": {
         "core": {
-          "percent": 57.15,
-          "ported_lines": 59178,
-          "total_lines": 103543
+          "percent": 57.28,
+          "ported_lines": 59398,
+          "total_lines": 103701
         },
         "graphics": {
           "percent": 77.65,
@@ -49,19 +49,19 @@
           "total_lines": 16198
         }
       },
-      "files": 1621,
-      "hybrid_lines": 48991,
-      "percent": 64.95,
-      "ported_lines": 90782,
-      "total_lines": 139773
+      "files": 1623,
+      "hybrid_lines": 48929,
+      "percent": 65.03,
+      "ported_lines": 91002,
+      "total_lines": 139931
     },
     "hosts": {
       "linux": {
         "areas": {
           "core": {
-            "percent": 57.92,
-            "ported_lines": 55922,
-            "total_lines": 96553
+            "percent": 58.05,
+            "ported_lines": 56142,
+            "total_lines": 96711
           },
           "graphics": {
             "percent": 78.2,
@@ -79,11 +79,12 @@
             "total_lines": 12699
           }
         },
-        "files": 1572,
-        "hybrid_lines": 44946,
-        "percent": 65.18,
+        "files": 1574,
+        "hybrid_lines": 44884,
+        "percent": 65.27,
         "ported_files": [
           "audio-monitoring/monitoring-mix-engine-reference.c.h",
+          "audio-monitoring/monitoring-mix-outputs.c.h",
           "audio-monitoring/monitoring-mix-period.c.h",
           "audio-monitoring/null/null-audio-monitoring-reference.c.h",
           "audio-monitoring/pulse/pulseaudio-enum-devices.c.h",
@@ -410,6 +411,7 @@
           "obs-hotkey-name-map.c.h",
           "obs-hotkey-object-getters.c.h",
           "obs-hotkey-owned-translations.c.h",
+          "obs-hotkey-pair-call.c.h",
           "obs-hotkey-pair-meta.c.h",
           "obs-hotkey-pair-register-frontend.c.h",
           "obs-hotkey-pair-register.c.h",
@@ -1079,15 +1081,15 @@
           "util/threading-posix.c.h",
           "util/utf8.c.h"
         ],
-        "ported_lines": 84128,
-        "total_lines": 129074
+        "ported_lines": 84348,
+        "total_lines": 129232
       },
       "macos": {
         "areas": {
           "core": {
-            "percent": 57.59,
-            "ported_lines": 51977,
-            "total_lines": 90251
+            "percent": 57.73,
+            "ported_lines": 52197,
+            "total_lines": 90409
           },
           "graphics": {
             "percent": 78.2,
@@ -1105,11 +1107,12 @@
             "total_lines": 12642
           }
         },
-        "files": 1549,
-        "hybrid_lines": 42589,
-        "percent": 65.29,
+        "files": 1551,
+        "hybrid_lines": 42527,
+        "percent": 65.39,
         "ported_files": [
           "audio-monitoring/monitoring-mix-engine-reference.c.h",
+          "audio-monitoring/monitoring-mix-outputs.c.h",
           "audio-monitoring/monitoring-mix-period.c.h",
           "audio-monitoring/osx/coreaudio-device-rules.c.h",
           "audio-monitoring/osx/coreaudio-enum-devices.c.h",
@@ -1434,6 +1437,7 @@
           "obs-hotkey-name-map.c.h",
           "obs-hotkey-object-getters.c.h",
           "obs-hotkey-owned-translations.c.h",
+          "obs-hotkey-pair-call.c.h",
           "obs-hotkey-pair-meta.c.h",
           "obs-hotkey-pair-register-frontend.c.h",
           "obs-hotkey-pair-register.c.h",
@@ -2087,15 +2091,15 @@
           "util/threading-posix.c.h",
           "util/utf8.c.h"
         ],
-        "ported_lines": 80126,
-        "total_lines": 122715
+        "ported_lines": 80346,
+        "total_lines": 122873
       },
       "windows": {
         "areas": {
           "core": {
-            "percent": 58.32,
-            "ported_lines": 53551,
-            "total_lines": 91819
+            "percent": 58.46,
+            "ported_lines": 53771,
+            "total_lines": 91977
           },
           "graphics": {
             "percent": 77.72,
@@ -2113,14 +2117,15 @@
             "total_lines": 13492
           }
         },
-        "files": 1570,
-        "hybrid_lines": 42879,
-        "percent": 65.79,
+        "files": 1572,
+        "hybrid_lines": 42817,
+        "percent": 65.88,
         "ported_files": [
           "audio-monitoring/monitor-delay.c.h",
           "audio-monitoring/monitor-speaker-layout.c.h",
           "audio-monitoring/monitor-video-sync.c.h",
           "audio-monitoring/monitoring-mix-engine-reference.c.h",
+          "audio-monitoring/monitoring-mix-outputs.c.h",
           "audio-monitoring/monitoring-mix-period.c.h",
           "audio-monitoring/win32/wasapi-enum-devices.c.h",
           "audio-monitoring/win32/wasapi-monitoring-available.c.h",
@@ -2446,6 +2451,7 @@
           "obs-hotkey-name-map.c.h",
           "obs-hotkey-object-getters.c.h",
           "obs-hotkey-owned-translations.c.h",
+          "obs-hotkey-pair-call.c.h",
           "obs-hotkey-pair-meta.c.h",
           "obs-hotkey-pair-register-frontend.c.h",
           "obs-hotkey-pair-register.c.h",
@@ -3111,12 +3117,12 @@
           "util/windows/window-helpers.c.h",
           "util/windows/window-match.c.h"
         ],
-        "ported_lines": 82449,
-        "total_lines": 125328
+        "ported_lines": 82669,
+        "total_lines": 125486
       }
     }
   },
   "rust": {
-    "lines": 368484
+    "lines": 369157
   }
 }
