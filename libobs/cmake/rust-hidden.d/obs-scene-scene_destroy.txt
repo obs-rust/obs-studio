@@ -1,0 +1,5 @@
+# obs_scene_destroy_run(): scene_destroy() of obs-scenes-destroy.c.h, the
+# .destroy callback of the scene and group source types, which
+# obs_source_destroy() runs inside libobs (#7353). Not in any public header,
+# so the shim stays hidden.
+obs_scene_destroy_run
