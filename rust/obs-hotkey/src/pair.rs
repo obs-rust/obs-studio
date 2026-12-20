@@ -195,6 +195,10 @@ pub fn call_func<H, C: CallFields<H> + ?Sized, L: Liveness + ?Sized>(
     hotkey: H,
     pressed: bool,
 ) -> bool {
-    let _ = (fields, live, half, hotkey, pressed);
-    todo!("implement obs_hotkey_pair_call_func")
+    let pair_id = fields.pair_id();
+    let acted = fields.call(half, pair_id, hotkey, pressed);
+    if !acted {
+        return false;
+    }
+    live.is_live(pair_id)
 }

@@ -26,8 +26,9 @@
 //!   report whether the captured pair id is still in the pair hash. A false
 //!   result returns false without looking the pair up.
 //!
-//! `obs_hotkey_pair_call_func()` calls `func[half]` with `data[half]`, the
-//! captured pair id, the hotkey and the pressed value, and returns the
+//! `obs_hotkey_pair_call_func()` wraps the safe [`crate::pair::call_func()`]
+//! decision: it snapshots the pair, calls `func[half]` with `data[half]`,
+//! the captured pair id, the hotkey and the pressed value, and returns the
 //! live result. A half writes its own latch only after it returns.
 //!
 //! The `id` the callbacks get is the hotkey's, which the C ignores too (the
@@ -43,7 +44,7 @@
 
 use std::ffi::c_void;
 
-use crate::pair::{self as core, Half, Latches};
+use crate::pair::{self as core, CallFields, Half, Latches, Liveness};
 
 /// `obs_hotkey_pair_t` (`struct obs_hotkey_pair`, `obs-internal.h`): opaque
 /// here, reached only through [`obs_hotkey_pair_fields`].
@@ -129,6 +130,43 @@ impl Latches for PairLatches {
     }
 }
 
+/// The snapshot accessor's struct as the safe core's [`CallFields`].
+struct PairCallFields {
+    fields: obs_hotkey_pair_call_fields,
+}
+
+impl CallFields<*mut obs_hotkey_t> for PairCallFields {
+    fn pair_id(&self) -> usize {
+        self.fields.pair_id
+    }
+
+    fn call(&self, half: Half, pair_id: usize, hotkey: *mut obs_hotkey_t, pressed: bool) -> bool {
+        let (func, data) = match half {
+            Half::First => (self.fields.func[0], self.fields.data[0]),
+            Half::Second => (self.fields.func[1], self.fields.data[1]),
+        };
+        let Some(func) = func else {
+            return false;
+        };
+        // SAFETY: the snapshot's func and data, per the caller; the func may
+        // trigger either half of this pair again, which is why the pair's
+        // hash and funcs stay C.
+        unsafe { func(data, pair_id, hotkey, pressed) }
+    }
+}
+
+/// The pair hash as the safe core's [`Liveness`].
+struct PairLiveness;
+
+impl Liveness for PairLiveness {
+    fn is_live(&self, pair_id: usize) -> bool {
+        // SAFETY: a plain pair-hash lookup by id; pair ids are never reused,
+        // so the captured id is the one the func may have unregistered
+        // (#6517).
+        unsafe { !obs_hotkey_seam_find_pair(pair_id).is_null() }
+    }
+}
+
 /// `obs_hotkey_pair_call_func()`: calls one half's func from a snapshot of
 /// the pair taken before the call, then reports whether the captured pair
 /// id is still live when the func acted.
@@ -149,28 +187,13 @@ pub unsafe extern "C" fn obs_hotkey_pair_call_func(
     }
     // SAFETY: a live pair, per the caller; the fields are copied out so the
     // func may unregister and free the pair without invalidating them.
-    let fields = unsafe { obs_hotkey_pair_call_fields(pair) };
+    let fields = PairCallFields {
+        fields: unsafe { obs_hotkey_pair_call_fields(pair) },
+    };
     let Some(half) = Half::from_index(half) else {
         return false;
     };
-    let (func, data) = match half {
-        Half::First => (fields.func[0], fields.data[0]),
-        Half::Second => (fields.func[1], fields.data[1]),
-    };
-    let Some(func) = func else {
-        return false;
-    };
-    let pair_id = fields.pair_id;
-    // SAFETY: the snapshot's func and data, per the caller; the func may
-    // trigger either half of this pair again, which is why the pair's hash
-    // and funcs stay C.
-    let acted = unsafe { func(data, pair_id, hotkey, pressed) };
-    if !acted {
-        return false;
-    }
-    // SAFETY: a plain pair-hash lookup by id; pair ids are never reused, so
-    // the captured id is the one the func may have unregistered (#6517).
-    unsafe { !obs_hotkey_seam_find_pair(pair_id).is_null() }
+    core::call_func(&fields, &PairLiveness, half, hotkey, pressed)
 }
 
 /// One event of one half of the pair `data`.
