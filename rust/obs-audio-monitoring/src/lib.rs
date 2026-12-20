@@ -51,6 +51,8 @@ pub mod coreaudio_pacing;
 pub mod linux_audio;
 pub mod monitor_delay;
 pub mod monitoring_mix;
+#[allow(unsafe_code)]
+pub mod monitoring_mix_outputs;
 pub mod null_monitoring;
 #[allow(unsafe_code)]
 pub mod platform;
