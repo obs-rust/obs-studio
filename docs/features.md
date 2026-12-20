@@ -670,6 +670,13 @@ not get a line.
 
 ### Scenes and UI
 
+- **Compact transition controls in the portrait Studio Mode.** With the
+  portrait/vertical Studio Mode layout, the Transition button, the quick
+  transitions and the T-bar are one row between the two previews, so both
+  previews get more height. The row wraps when the window is too narrow.
+  The landscape layout is as before. *All*, pending merge. Issue
+  [#4842](https://github.com/obs-rust/obs-studio/issues/4842).
+
 - **Wayland tray activation diagnostics.** Tray Show reserves the desktop's activation token for the main window while restoring child dialogs, and logs whether a token was supplied without revealing it. *Linux*, pending merge. Issue [#7134](https://github.com/obs-rust/obs-studio/issues/7134).
 
 - **Native Portrait (9:16 mobile) + Landscape (16:9 desktop) companion canvas and simultaneous recording.** View → Docks → Portrait / Landscape Canvas provides a built-in companion `obs_canvas_t` that automatically pairs a vertical 9:16 mobile canvas with a horizontal 16:9 desktop canvas (or vice versa), mirrors the active Program scene with Fill (center-crop) or Fit (letterbox) scaling without double-mixing audio, exposes the companion canvas to Enhanced Broadcasting / Multitrack Video, and can simultaneously record `<name>_portrait.<ext>` (or `<name>_landscape.<ext>`) in lockstep with main recording (including pause/unpause and auto-remux). *All*, pending merge. Issue [#6368](https://github.com/obs-rust/obs-studio/issues/6368).

@@ -23,6 +23,7 @@
 #include <OBSApp.hpp>
 #include <components/AccessibleAlignmentSelector.hpp>
 #include <components/SourceToolbarLazy.hpp>
+#include <components/TransitionControls.hpp>
 #include <oauth/Auth.hpp>
 #include <utility/BasicOutputHandler.hpp>
 #include <utility/close-top-level.hpp>
@@ -1512,7 +1513,7 @@ private:
 	QPointer<QWidget> programWidget;
 	QPointer<QVBoxLayout> programLayout;
 	QPointer<QLabel> programLabel;
-	QPointer<QWidget> programOptions;
+	QPointer<TransitionControls> programOptions;
 	QPointer<OBSQTDisplay> program;
 	OBSWeakSource lastProgramScene;
 
