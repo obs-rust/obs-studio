@@ -296,16 +296,27 @@ struct obs_hotkey_pair_fields {
 	bool *pressed1;
 };
 
-/* The hotkey pair press latch (obs-hotkey-pair.c): the callbacks
- * register_hotkey_pair_internal() in obs-hotkey.c registers for the first and
- * second half of a pair, with the pair as data. They run with the hotkey mutex
- * held. They reach the pair through obs_hotkey_pair_fields(), and call a
- * half's func (half 0 or 1) through obs_hotkey_pair_call_func(), in
- * obs-hotkey.c, which returns false when the func unregistered the pair
- * (it is freed then, and its latch must not be written). Not exported. */
+/* The hotkey pair call wrapper's snapshot of a pair: its id, funcs and data,
+ * copied out before a func runs because the func may unregister the pair and
+ * free it (#6517). */
+struct obs_hotkey_pair_call_fields {
+	obs_hotkey_pair_id pair_id;
+	obs_hotkey_active_func func[2];
+	void *data[2];
+};
+
+/* The hotkey pair press latch (obs-hotkey-pair.c) and call wrapper
+ * (obs-hotkey-pair-call.c.h): the callbacks register_hotkey_pair_internal() in
+ * obs-hotkey.c registers for the first and second half of a pair, with the
+ * pair as data. They run with the hotkey mutex held. They reach the pair
+ * through obs_hotkey_pair_fields() and obs_hotkey_pair_call_fields(), and call
+ * a half's func (half 0 or 1) through obs_hotkey_pair_call_func(), which
+ * returns false when the func unregistered the pair (it is freed then, and its
+ * latch must not be written). Not exported. */
 void obs_hotkey_pair_first_func(void *data, obs_hotkey_id id, obs_hotkey_t *hotkey, bool pressed);
 void obs_hotkey_pair_second_func(void *data, obs_hotkey_id id, obs_hotkey_t *hotkey, bool pressed);
 struct obs_hotkey_pair_fields obs_hotkey_pair_fields(obs_hotkey_pair_t *pair);
+struct obs_hotkey_pair_call_fields obs_hotkey_pair_call_fields(obs_hotkey_pair_t *pair);
 bool obs_hotkey_pair_call_func(obs_hotkey_pair_t *pair, size_t half, obs_hotkey_t *hotkey, bool pressed);
 
 typedef struct obs_hotkeys_platform obs_hotkeys_platform_t;

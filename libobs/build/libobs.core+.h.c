@@ -65,6 +65,7 @@
 #include "libobs/obs-hotkey-key-translation-fields.c.h"
 #include "libobs/obs-hotkey-object-fields.c.h"
 #include "libobs/obs-hotkey-owned-translations-fields.c.h"
+#include "libobs/obs-hotkey-pair-call.c.h"
 #include "libobs/obs-hotkey-pair-meta-setter-calls.c.h"
 #include "libobs/obs-hotkey-pair-register-fields.c.h"
 #include "libobs/obs-hotkey-register-fields.c.h"
