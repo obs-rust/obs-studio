@@ -6,8 +6,10 @@
 
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -21,12 +23,21 @@ CPACK_CONFIG = ROOT / "cmake/linux/cpackconfig.cmake"
 DEFAULTS_CMAKE = ROOT / "cmake/linux/defaults.cmake"
 PRESETS = ROOT / "CMakePresets.json"
 FEDORA_SCRIPT = ROOT / "build-aux/fedora/install-fedora.sh"
+TEST_RPM_SCRIPT = ROOT / "build-aux/fedora/test-rpm.py"
 APP_ID = "io.github.obs_rust.OBSStudioRust"
 
 _spec = importlib.util.spec_from_file_location("app_identity_check", ROOT / "ci/app_identity_check.py")
 assert _spec is not None and _spec.loader is not None
 app_identity = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(app_identity)
+
+
+def _load_test_rpm_module():
+    spec = importlib.util.spec_from_file_location("fedora_test_rpm", TEST_RPM_SCRIPT)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
 
 
 def _eval_rpm_version(release: str) -> str:
@@ -209,7 +220,7 @@ class RpmEndToEndRoundTripTest(unittest.TestCase):
             self.assertEqual(len(rpms), 1, f"expected 1 RPM in {out}, got {rpms}")
             app_identity._verify_rpm(rpms[0])
 
-    def _write_stub_project(self, root: Path) -> None:
+    def _write_stub_project(self, root: Path, release_ver: str = "1.1.0") -> None:
         (root / "frontend/data/license").mkdir(parents=True)
         (root / "frontend/data/license/gplv2.txt").write_text("GPLv2\n", encoding="utf-8")
         (root / "stub_gui").write_text("#!/bin/sh\necho stub\n", encoding="utf-8")
@@ -247,7 +258,7 @@ class RpmEndToEndRoundTripTest(unittest.TestCase):
             'set(OBS_WEBSITE "https://obsproject.com")\n'
             'set(OBS_COMMENTS "OBS-Studio-Rust")\n'
             "set(ENABLE_RUST_LIBOBS ON)\n"
-            'set(OBS_RUST_RELEASE_VERSION "1.1.0")\n'
+            f'set(OBS_RUST_RELEASE_VERSION "{release_ver}")\n'
             'set(CPACK_GENERATOR "RPM")\n'
             f'list(APPEND CMAKE_MODULE_PATH "{ROOT.as_posix()}/cmake/common" "{ROOT.as_posix()}/cmake/linux")\n'
             f'include("{ROOT.as_posix()}/cmake/common/app-identity.cmake")\n'
@@ -291,6 +302,287 @@ class FedoraPresetAndScriptTest(unittest.TestCase):
         self.assertIn("--preset fedora", dry.stdout)
         self.assertIn("-DOBS_RUST_VERSION=1.1.0-beta.20261220", dry.stdout)
         self.assertIn("-G RPM", dry.stdout)
+
+    def _make_fake_toolchain(self, bin_dir: Path) -> dict[str, str]:
+        bin_dir.mkdir(parents=True, exist_ok=True)
+        for tool in ("cmake", "ninja", "rpmbuild"):
+            shim = bin_dir / tool
+            shim.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            shim.chmod(0o755)
+        env = os.environ.copy()
+        env["PATH"] = f"{bin_dir}:{env.get('PATH', '')}"
+        return env
+
+    def test_clean_rejects_unrelated_directory_and_preserves_sentinel(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="obs-clean-guard-") as td:
+            root = Path(td)
+            unrelated = root / "unrelated"
+            unrelated.mkdir()
+            sentinel = unrelated / "sentinel.txt"
+            sentinel.write_text("must survive\n", encoding="utf-8")
+            env = self._make_fake_toolchain(root / "bin")
+
+            res = subprocess.run(
+                [
+                    "sh",
+                    str(FEDORA_SCRIPT),
+                    "--no-deps",
+                    "--package-only",
+                    "--clean",
+                    "--build-dir",
+                    str(unrelated),
+                ],
+                capture_output=True,
+                text=True,
+                env=env,
+            )
+            self.assertNotEqual(res.returncode, 0, "unrelated dir must be rejected by --clean")
+            self.assertIn("refuses to remove", res.stderr)
+            self.assertTrue(sentinel.is_file(), "unrelated sentinel must survive rejected --clean")
+
+    def test_clean_rejects_source_tree_and_foreign_cmake_cache(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="obs-clean-foreign-") as td:
+            root = Path(td)
+            env = self._make_fake_toolchain(root / "bin")
+
+            res_repo = subprocess.run(
+                [
+                    "sh",
+                    str(FEDORA_SCRIPT),
+                    "--no-deps",
+                    "--package-only",
+                    "--dry-run",
+                    "--clean",
+                    "--build-dir",
+                    str(ROOT),
+                ],
+                capture_output=True,
+                text=True,
+                env=env,
+            )
+            self.assertNotEqual(res_repo.returncode, 0)
+            self.assertIn("refuses to remove", res_repo.stderr)
+
+            fake_src = root / "fake-source-tree"
+            fake_src.mkdir()
+            (fake_src / ".git").mkdir()
+            (fake_src / "CMakeLists.txt").write_text("cmake_minimum_required(VERSION 3.28)\n", encoding="utf-8")
+            (fake_src / "CMakeCache.txt").write_text(
+                f"CMAKE_HOME_DIRECTORY:INTERNAL={ROOT.resolve()}\n",
+                encoding="utf-8",
+            )
+            src_sentinel = fake_src / "sentinel.txt"
+            src_sentinel.write_text("must survive\n", encoding="utf-8")
+            res_fake_src = subprocess.run(
+                [
+                    "sh",
+                    str(FEDORA_SCRIPT),
+                    "--no-deps",
+                    "--package-only",
+                    "--clean",
+                    "--build-dir",
+                    str(fake_src),
+                ],
+                capture_output=True,
+                text=True,
+                env=env,
+            )
+            self.assertNotEqual(res_fake_src.returncode, 0)
+            self.assertIn("refuses to remove", res_fake_src.stderr)
+            self.assertTrue(src_sentinel.is_file())
+
+            other_src = root / "other-project"
+            other_src.mkdir()
+            foreign_build = root / "foreign-build"
+            foreign_build.mkdir()
+            (foreign_build / "CMakeCache.txt").write_text(
+                f"CMAKE_HOME_DIRECTORY:INTERNAL={other_src}\n",
+                encoding="utf-8",
+            )
+            sentinel = foreign_build / "sentinel.txt"
+            sentinel.write_text("must survive\n", encoding="utf-8")
+
+            res_foreign = subprocess.run(
+                [
+                    "sh",
+                    str(FEDORA_SCRIPT),
+                    "--no-deps",
+                    "--package-only",
+                    "--clean",
+                    "--build-dir",
+                    str(foreign_build),
+                ],
+                capture_output=True,
+                text=True,
+                env=env,
+            )
+            self.assertNotEqual(res_foreign.returncode, 0)
+            self.assertIn("refuses to remove", res_foreign.stderr)
+            self.assertTrue(sentinel.is_file())
+
+    def test_clean_allows_verified_obs_build_directory(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="obs-clean-valid-") as td:
+            root = Path(td)
+            valid_build = root / "build_fedora"
+            valid_build.mkdir()
+            (valid_build / "CMakeCache.txt").write_text(
+                f"CMAKE_HOME_DIRECTORY:INTERNAL={ROOT.resolve()}\n",
+                encoding="utf-8",
+            )
+            marker = valid_build / "old-artifact.o"
+            marker.write_text("stale", encoding="utf-8")
+            # Fail cmake right after --clean runs so we prove --clean actually removed valid_build.
+            fake_bin = root / "bin"
+            fake_bin.mkdir()
+            for tool in ("ninja", "rpmbuild"):
+                shim = fake_bin / tool
+                shim.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+                shim.chmod(0o755)
+            cmake_shim = fake_bin / "cmake"
+            cmake_shim.write_text("#!/bin/sh\nexit 42\n", encoding="utf-8")
+            cmake_shim.chmod(0o755)
+            env = os.environ.copy()
+            env["PATH"] = f"{fake_bin}:{env.get('PATH', '')}"
+
+            res = subprocess.run(
+                [
+                    "sh",
+                    str(FEDORA_SCRIPT),
+                    "--no-deps",
+                    "--package-only",
+                    "--clean",
+                    "--build-dir",
+                    str(valid_build),
+                ],
+                capture_output=True,
+                text=True,
+                env=env,
+            )
+            self.assertEqual(res.returncode, 42, res.stdout + res.stderr)
+            self.assertFalse(valid_build.exists(), "verified OBS build directory must be cleaned")
+
+    def test_staging_ignores_stale_lexically_newer_rpm_in_out_dir(self) -> None:
+        for tool in ("cmake", "cpack", "rpmbuild", "rpm", "rpm2cpio", "cpio", "sha256sum"):
+            if not shutil.which(tool):
+                self.skipTest(f"{tool} is unavailable")
+        with tempfile.TemporaryDirectory(prefix="obs-rpm-stale-") as td:
+            root = Path(td)
+            stub_src = root / "stub_src"
+            stub_src.mkdir()
+            RpmEndToEndRoundTripTest()._write_stub_project(stub_src, release_ver="1.10.0")
+            # Configure the real stub CMake project for version 1.10.0 so CPack builds a real 1.10.0 RPM.
+            build_dir = root / "build_fedora"
+            cfg = subprocess.run(
+                ["cmake", "-S", str(stub_src), "-B", str(build_dir)],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(cfg.returncode, 0, cfg.stdout + cfg.stderr)
+
+            # Pre-populate out_dir with a stale 1.9.0 RPM that sorts *after* 1.10.0 lexically.
+            out_dir = root / "out"
+            out_dir.mkdir()
+            stale = out_dir / "obs-studio-rust-1.9.0-1.fc45.x86_64.rpm"
+            stale.write_bytes(b"stale-1.9.0-rpm")
+
+            # Shim cmake, ninja, sudo, and dnf so install-fedora.sh runs REAL cpack + rpm -qp + app_identity_check.
+            fake_bin = root / "bin"
+            fake_bin.mkdir()
+            dnf_log = root / "dnf.log"
+            (fake_bin / "cmake").write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            (fake_bin / "ninja").write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            (fake_bin / "sudo").write_text('#!/bin/sh\nexec "$@"\n', encoding="utf-8")
+            (fake_bin / "dnf").write_text(f'#!/bin/sh\nprintf "%s\\n" "$*" >> "{dnf_log}"\n', encoding="utf-8")
+            for shim in ("cmake", "ninja", "sudo", "dnf"):
+                (fake_bin / shim).chmod(0o755)
+
+            env = os.environ.copy()
+            env["PATH"] = f"{fake_bin}:{env.get('PATH', '')}"
+            res = subprocess.run(
+                [
+                    "sh",
+                    str(FEDORA_SCRIPT),
+                    "--no-deps",
+                    "--version",
+                    "1.10.0",
+                    "--build-dir",
+                    str(build_dir),
+                    "--out-dir",
+                    str(out_dir),
+                ],
+                capture_output=True,
+                text=True,
+                env=env,
+            )
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+
+            built_rpms = list(out_dir.glob("obs-studio-rust-1.10.0-*.rpm"))
+            self.assertEqual(len(built_rpms), 1, f"expected 1.10.0 RPM in {list(out_dir.iterdir())}")
+            built_rpm = built_rpms[0]
+            sha_file = Path(f"{built_rpm}.sha256")
+            self.assertTrue(sha_file.is_file(), f"missing checksum for {built_rpm.name}")
+            expected_sha = hashlib.sha256(built_rpm.read_bytes()).hexdigest()
+            self.assertIn(expected_sha, sha_file.read_text(encoding="utf-8"))
+            self.assertFalse(Path(f"{stale}.sha256").exists(), "stale 1.9.0 RPM must not be checksummed")
+
+            dnf_cmd = dnf_log.read_text(encoding="utf-8")
+            self.assertIn(str(built_rpm), dnf_cmd)
+            self.assertNotIn("1.9.0", dnf_cmd)
+
+
+class InstalledRpmSavedProfileTest(unittest.TestCase):
+    def test_saved_profile_fixture_and_log_verifier(self) -> None:
+        self.assertTrue(TEST_RPM_SCRIPT.is_file())
+        mod = _load_test_rpm_module()
+        with tempfile.TemporaryDirectory(prefix="obs-rpm-fixture-") as td:
+            root = Path(td)
+            obs_dir = mod.write_saved_profile_fixture(root / "cfg", root / "rec")
+            scene = json.loads((obs_dir / "basic/scenes/FedoraRpmTest.json").read_text(encoding="utf-8"))
+            ids = {s["id"] for s in scene["sources"]}
+            self.assertTrue(
+                {"pipewire-screen-capture-source", "pipewire-camera-source", "pulse_input_capture"}.issubset(ids)
+            )
+
+        good_log = (
+            "18:32:13.838: OBS-Studio-Rust 1.1.0 (based on OBS 33.0.0)\n"
+            "18:32:15.174:   Loaded Modules:\n"
+            "18:32:15.174:     obs-x264.so\n"
+            "18:32:15.174:     obs-ffmpeg.so\n"
+            "18:32:15.174:     linux-pulseaudio.so\n"
+            "18:32:15.174:     linux-pipewire.so\n"
+            "18:32:15.255: Switched to scene 'Scene'\n"
+            "18:32:15.255: Loaded scenes:\n"
+            "18:32:15.255: - scene 'Scene':\n"
+            "18:32:15.255:     - source: 'Screen' (pipewire-screen-capture-source)\n"
+            "18:32:15.255:     - source: 'Camera' (pipewire-camera-source)\n"
+            "18:32:15.255:     - source: 'Mic' (pulse_input_capture)\n"
+        )
+        mod.verify_saved_profile_log(good_log)
+
+        for drop in ("pipewire-screen-capture-source", "pipewire-camera-source", "pulse_input_capture"):
+            with self.subTest(drop=drop), self.assertRaises(RuntimeError):
+                mod.verify_saved_profile_log(good_log.replace(drop, "removed"))
+
+        mod.verify_private_libobs_mapped("7f0000-7f1000 r-xp 0000 00:00 1 /usr/lib64/obs-studio-rust/libobs.so.0\n")
+        with self.assertRaises(RuntimeError):
+            mod.verify_private_libobs_mapped("7f0000-7f1000 r-xp 0000 00:00 1 /usr/lib64/libobs.so.0\n")
+
+    def test_installed_rpm_restores_saved_profile_sources(self) -> None:
+        require = os.environ.get("OBS_REQUIRE_INSTALLED_RPM_TEST") == "1"
+        has_rpm = bool(
+            shutil.which("rpm")
+            and Path("/usr/bin/obs-studio-rust-gui").is_file()
+            and subprocess.run(["rpm", "-q", "obs-studio-rust"], capture_output=True).returncode == 0
+        )
+        has_display = bool(os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY") or shutil.which("xvfb-run"))
+        if not (has_rpm and has_display):
+            if require:
+                self.fail("OBS_REQUIRE_INSTALLED_RPM_TEST=1 set, but obs-studio-rust RPM or display is unavailable")
+            self.skipTest("installed obs-studio-rust RPM or display is unavailable on this host")
+        mod = _load_test_rpm_module()
+        result = mod.run_saved_profile_test()
+        self.assertTrue(result["package"].startswith("obs-studio-rust-"))
+        self.assertIn("OBSBasic::OBSInit:", result["init_line"])
 
 
 if __name__ == "__main__":
