@@ -53,6 +53,5 @@ pub fn signal_refresh<S: Signals>(s: &mut S, scene: S::Scene) {
 
 /// `signal_item_remove(parent, item)`.
 pub fn signal_item_remove<S: Signals>(s: &mut S, parent: S::Scene, item: S::Item) {
-    let _ = (s, parent, item);
-    todo!("#7357")
+    s.signal_parent_item(parent, ITEM_REMOVE, item);
 }
