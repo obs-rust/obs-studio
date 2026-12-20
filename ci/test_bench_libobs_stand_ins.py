@@ -119,6 +119,13 @@ SYMBOLS = (
     "obs_transition_enum_sources",
 )
 
+# Oracle hooks: names an oracle file (rust/obs-c-oracle/oracle/) redirects a
+# libobs call to and leaves for the cargo test to define. They are not libobs
+# names, so no shim declares them. lld-link reported the delay clock once
+# output_delay.c came into the bench with another of its symbols (#7369).
+ORACLE_HOOKS = ("oracle_output_delay_clock_ns",)
+ORACLE = ROOT / "rust/obs-c-oracle/oracle"
+
 
 def _workspace_packages() -> dict[Path, tuple[str, dict]]:
     """Every workspace member, keyed by its resolved directory."""
@@ -195,7 +202,7 @@ def _exports_by_crate() -> dict[str, set[str]]:
 class BenchStandInsTest(unittest.TestCase):
     def test_every_symbol_has_an_exported_definition(self):
         text = BENCH.read_text()
-        for symbol in SYMBOLS:
+        for symbol in SYMBOLS + ORACLE_HOOKS:
             with self.subTest(symbol=symbol):
                 pattern = rf"#\[unsafe\(no_mangle\)\]\s*(pub\s+)?(unsafe\s+)?extern \"C\" fn {symbol}\("
                 self.assertRegex(text, pattern)
@@ -208,6 +215,23 @@ class BenchStandInsTest(unittest.TestCase):
             with self.subTest(symbol=symbol):
                 self.assertRegex(shims, rf"\bfn {symbol}\(")
 
+    def test_every_oracle_hook_is_still_left_to_the_test(self):
+        # A hook no oracle file redirects to any more needs no stand-in, and
+        # one an oracle file now defines would be a duplicate definition.
+        sources = {path: path.read_text() for path in sorted(ORACLE.glob("*.c"))}
+        for symbol in ORACLE_HOOKS:
+            with self.subTest(symbol=symbol):
+                self.assertTrue(
+                    any(re.search(rf"^#define \w+ {symbol}$", text, re.M) for text in sources.values()),
+                    f"no oracle file redirects to {symbol}; drop its stand-in",
+                )
+                for path, text in sources.items():
+                    self.assertNotRegex(
+                        text,
+                        rf"^\w[\w \t*]*\b{symbol}\([^;]*\)\s*\{{",
+                        f"{path.name} defines {symbol}; drop its stand-in",
+                    )
+
     def test_no_symbol_is_exported_by_a_linked_crate(self):
         # A stand-in is a definition of a name nothing else in the binary
         # defines. Once a port ships the real `#[no_mangle]` shim in a crate
@@ -219,7 +243,7 @@ class BenchStandInsTest(unittest.TestCase):
         # (obs-source-seam) are not duplicates and keep their stand-in.
         linked = _linked_workspace_crates()
         exports = _exports_by_crate()
-        for symbol in SYMBOLS:
+        for symbol in SYMBOLS + ORACLE_HOOKS:
             with self.subTest(symbol=symbol):
                 owners = sorted(
                     name for name in linked if symbol in exports.get(name, set())
