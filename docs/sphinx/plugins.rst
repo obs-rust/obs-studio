@@ -182,6 +182,7 @@ Some simple examples of sources:
 - Synchronous video source: The `image source <https://github.com/obsproject/obs-studio/blob/master/plugins/image-source/image-source.c>`_
 - Asynchronous video source: The `random texture test source <https://github.com/obsproject/obs-studio/blob/master/test/test-input/test-random.c>`_
 - Audio source: The `sine wave test source <https://github.com/obsproject/obs-studio/blob/master/test/test-input/test-sinewave.c>`_
+- Overlay effects in OBS-Studio-Rust: Use `backdrop sampling <https://github.com/obs-rust/obs-studio/blob/master/docs/backdrop-sampling.md>`_ for background blur, refraction or a magnifying lens behind a sharp foreground.
 - Video filter: The `test video filter <https://github.com/obsproject/obs-studio/blob/master/test/test-input/test-filter.c>`_
 - Audio filter: The `gain audio filter <https://github.com/obsproject/obs-studio/blob/master/plugins/obs-filters/gain-filter.c>`_
 

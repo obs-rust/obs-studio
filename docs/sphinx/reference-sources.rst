@@ -285,6 +285,14 @@ Source Definition Structure (obs_source_info)
    If this is an input/transition source, this is called to draw the
    source texture with the graphics subsystem.
 
+   In OBS-Studio-Rust, a custom input can opt in to
+   `backdrop sampling <https://github.com/obs-rust/obs-studio/blob/master/docs/backdrop-sampling.md>`_
+   with ``obs_rust_enable_backdrop_v1``. For each supported SDR placement,
+   OBS calls ``obs_rust_draw_backdrop_v1`` on the input's procedure handler
+   with a snapshot of the layers behind it. Draw the background effect there
+   and keep the foreground in ``video_render``. Ordinary source filters do
+   not receive the snapshot.
+
    If this is a filter source, it wraps source draw calls (for example
    applying a custom effect with custom parameters to a source).  In
    this case, it's highly recommended to use the
