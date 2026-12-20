@@ -1,16 +1,16 @@
 {
   "app": {
     "by_dir": {
-      "frontend": 89228,
+      "frontend": 89136,
       "libobs": 140038,
-      "plugins": 162965,
+      "plugins": 162980,
       "shared": 16175
     },
-    "percent": 22.3,
+    "percent": 22.31,
     "ported_lines": 91079,
-    "total_lines": 408406
+    "total_lines": 408329
   },
-  "commit": "c7982047",
+  "commit": "e191d578",
   "date": "2026-12-20",
   "excluded": [
     "rust/obs-c-oracle/legacy/ (Tier 3 oracle copy of the original C)",
