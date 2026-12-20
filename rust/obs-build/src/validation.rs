@@ -500,6 +500,25 @@ pub fn build_c_tests(
     // header search (including CFLAGS/CPATH). Uthash is header-only and already
     // required by the built core; it contributes no artifact or link flags.
     interfaces.insert("Uthash::Uthash".into(), graph::Dependency::default());
+    if options.filters {
+        // This builder has no obs-filters-plugin archive, so the DSP the
+        // hybrid takes from Rust comes from its C reference here, as
+        // OBS::happy-eyeballs does. CMake's Tier 2 links the Rust staticlib.
+        let dsp = SharedLibrary {
+            name: "obs-filters-dsp-c-reference".into(),
+            sources: vec![root.join("plugins/obs-filters/build/obs-filters.dsp-c-reference+.h.c")],
+            include_dirs: vec![root.clone()],
+            ..SharedLibrary::default()
+        };
+        interfaces.insert(
+            "OBS::filters-dsp".into(),
+            graph::Dependency {
+                artifacts: vec![build.static_library(&dsp)?],
+                include_dirs: vec![root.clone()],
+                ..Default::default()
+            },
+        );
+    }
     if options.pipewire {
         let mut dependency = SharedLibrary::default();
         add_package(&mut dependency, &build.target, "libpipewire-0.3")?;

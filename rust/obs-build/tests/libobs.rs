@@ -272,6 +272,7 @@ fn c_and_rust_twins_preserve_public_data_lifecycle_and_module_apis() {
     let filters = plugins::FiltersOptions {
         speexdsp: std::env::var_os("OBS_BUILD_DISABLE_SPEEXDSP").is_none(),
         rnnoise: std::env::var_os("OBS_BUILD_DISABLE_RNNOISE").is_none(),
+        rust_archive: None,
     };
     let tools_enabled = std::env::var_os("OBS_BUILD_FRONTEND_TOOLS").is_some();
     let scripting_enabled = (std::env::var_os("OBS_BUILD_SCRIPTING").is_some() || tools_enabled)

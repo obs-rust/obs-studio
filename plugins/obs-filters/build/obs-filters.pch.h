@@ -45,6 +45,9 @@
 /* eq-filter.c */
 #include <util/darray.h>
 
+/* gain-filter.c */
+#include "plugins/obs-filters/filters-dsp.h"
+
 /* mask-filter.c */
 #include <sys/stat.h>
 

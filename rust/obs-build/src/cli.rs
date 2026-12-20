@@ -273,6 +273,8 @@ where
             "libobs-rust",
             "-p",
             "obs-frontend",
+            "-p",
+            "obs-filters-plugin",
             "--target",
         ])
         .arg(&build.target)

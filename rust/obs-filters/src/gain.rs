@@ -7,6 +7,13 @@
 /// bits, as in the C. A missing plane (`None`, a NULL pointer in C) is
 /// skipped and the planes after it are still processed.
 pub fn apply(planes: &mut [Option<&mut [f32]>], multiple: f32) {
-    // RED stub (#7368): the loop lands in the GREEN commit.
-    let _ = (planes, multiple);
+    #[allow(clippy::float_cmp, reason = "the C skips exactly 1.0f")]
+    if multiple == 1.0 {
+        return;
+    }
+    for plane in planes.iter_mut().flatten() {
+        for sample in plane.iter_mut() {
+            *sample *= multiple;
+        }
+    }
 }
