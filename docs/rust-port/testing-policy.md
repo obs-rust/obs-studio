@@ -334,6 +334,42 @@ Tier 2 checks.
   events, the auth handshake and error codes. It MUST pass against the
   unchanged C++ plugin on both libobs builds; the plugin is never ported.
 
+### Port order and rules for Phase 7 (plugins, pilot)
+
+Phase 7 is a limited pilot, decided on #444: one device-independent
+`plugins/obs-filters` DSP helper, reviewed before any second unit. The next
+units (more `obs-filters` DSP, then `obs-transitions`) wait for that review
+and are added here when it approves them.
+
+1. The gain filter's sample loop (`gain_filter_audio` in
+   `gain-filter.c.h`) in crate `obs-filters`, linked through
+   `obs-filters-plugin` (#7368).
+
+- A unit is pure computation over buffers the C owns: no device, GPU,
+  thread or libobs call. The plugin's C entry points do not change: every
+  `obs_source_info` callback, `obs_module_load` and the module's exports
+  stay C, and a callback calls the port through one declared helper per unit
+  in the plugin's `filters-dsp.h`-style header. One FFI call per buffer, never
+  per sample.
+- The build links the helper the way `shared/happy-eyeballs` does: the
+  plugin's `OBS::<plugin>-dsp` interface takes the Rust staticlib in the
+  HYBRID backend and the C reference (an explicit unity group of the
+  original loop) in the C backend. `obs-build` links the same staticlib into
+  the production module and the C reference where it has no Rust archive.
+- Tier 1: the cases of the plugin's existing cmocka test for that code, plus
+  the edges it leaves out (missing planes, zero frames, the C's early
+  returns), in the `obs-tests-core` binary.
+- Tier 2: the plugin's unchanged cmocka tests link the plugin's `-dsp`
+  interface in their test graph fragment, so they run against the Rust
+  helper in the hybrid build. A plugin unit with no cmocka test gets a
+  characterization test first (section above).
+- Tier 3: the original C function, verbatim, in
+  `rust/obs-c-oracle/legacy/`, compared with the Rust helper through both C
+  ABIs by a proptest over the same buffers. Bit-exact with every NaN compared
+  as one, unless the C uses SIMD (Phase 5's ULP rule then applies).
+- Out of scope: `plugins/obs-websocket` (AGENTS.md), and any plugin whose
+  unit needs a device or SDK to run.
+
 ## Header-inline code (static inline functions and macros)
 
 Code that lives entirely in a public header as `static inline` functions or
@@ -436,7 +472,7 @@ compilation of the entire build engine.
 | Category / selected binary | Existing suites and coverage to include |
 | --- | --- |
 | Utilities / `obs-util` library harness | All eight `obs-util` suites: config, containers, memory, platform, profiler, serializer, strings, threading; its inline platform tests; `obs-c-oracle/tests/oracle` oracle validation. |
-| Core state / `obs-tests-core` | `obs-data/tests/data`, `obs-properties/tests/properties`, `obs-hotkey/tests/hotkey`, `obs-callback/tests/callback`, `obs-mcp/tests/mcp`, `obs-missing-files/tests/missing_files`, `obs-output/tests/output`, `obs-encoder/tests/encoder`, `obs-happy-eyeballs/tests/happy_eyeballs`, `obs-scene/tests/scene`, `obs-audio-monitoring/tests/audio_monitoring`, `obs-audio-controls/tests/audio_controls`, `obs-core/tests/obs_core`, `obs-source/tests/source`, and `obs-source-seam/tests/source_seam`. |
+| Core state / `obs-tests-core` | `obs-data/tests/data`, `obs-properties/tests/properties`, `obs-hotkey/tests/hotkey`, `obs-callback/tests/callback`, `obs-mcp/tests/mcp`, `obs-missing-files/tests/missing_files`, `obs-output/tests/output`, `obs-encoder/tests/encoder`, `obs-filters/tests/filters`, `obs-happy-eyeballs/tests/happy_eyeballs`, `obs-scene/tests/scene`, `obs-audio-monitoring/tests/audio_monitoring`, `obs-audio-controls/tests/audio_controls`, `obs-core/tests/obs_core`, `obs-source/tests/source`, and `obs-source-seam/tests/source_seam`. |
 | Graphics / `obs-tests-graphics` | `obs-graphics/tests/linear`, `geometry`, and `shader`. |
 | Media I/O / `obs-media-io` library harness | `obs-media-io/tests/audio`, `video`, and inline `video_output` tests. |
 | Codecs and encoders / `obs-tests-codec` | `obs-codec/tests/codec` and `obs-nvenc/tests/nvenc`, including the NVENC plugin boundary coverage. |

@@ -81,6 +81,7 @@ pub fn application_rust_archives(
     Ok(crate::application::RustArchives {
         core: directory.join("liblibobs_rust.a"),
         gpu_status: directory.join("libobs_frontend.a"),
+        filters: directory.join("libobs_filters_plugin.a"),
         nvenc: directory.join("libobs_nvenc_plugin.a"),
         vst3_host: directory.join("libobs_vst3.a"),
         vst3_scanner: directory.join("obs-vst3-scanner"),
@@ -1169,6 +1170,24 @@ pub fn configure_nvenc(
     library
         .sources
         .extend(crate::plugins::nvenc_sources(root, "linux")?);
+    Ok(())
+}
+
+/// Link a plugin's Rust staticlib into its module without re-exporting the
+/// archive's symbols (CMake's `LINKER:--exclude-libs,ALL`).
+pub fn configure_rust_module_archive(
+    target: &str,
+    library: &mut crate::SharedLibrary,
+) -> Result<(), String> {
+    if !target.contains("linux") {
+        return Err("plugin Rust archive native linking is currently Linux-only".into());
+    }
+    library.link_options.extend([
+        "-Wl,--exclude-libs,ALL".into(),
+        "-ldl".into(),
+        "-lpthread".into(),
+        "-lm".into(),
+    ]);
     Ok(())
 }
 

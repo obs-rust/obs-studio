@@ -202,6 +202,9 @@ pub fn build_nvenc_pair(
 pub struct FiltersOptions {
     pub speexdsp: bool,
     pub rnnoise: bool,
+    /// `obs-filters-plugin`'s staticlib, the hybrid DSP (`filters-dsp.h`,
+    /// #7368). `None` compiles the C reference group in its place.
+    pub rust_archive: Option<PathBuf>,
 }
 
 impl Default for FiltersOptions {
@@ -209,6 +212,7 @@ impl Default for FiltersOptions {
         Self {
             speexdsp: true,
             rnnoise: true,
+            rust_archive: None,
         }
     }
 }
@@ -227,6 +231,17 @@ pub fn build_filters(
 ) -> Result<Module, String> {
     let root = root.canonicalize().map_err(|e| e.to_string())?;
     let mut library = module(build, &root, core, "obs-filters")?;
+    match &options.rust_archive {
+        Some(archive) => {
+            library
+                .dependencies
+                .push(archive.canonicalize().map_err(|e| e.to_string())?);
+            crate::platform::configure_rust_module_archive(&build.target, &mut library)?;
+        }
+        None => library
+            .sources
+            .push(root.join("plugins/obs-filters/build/obs-filters.dsp-c-reference+.h.c")),
+    }
     if options.speexdsp {
         add_package(&mut library, &build.target, "speexdsp")?;
         library
