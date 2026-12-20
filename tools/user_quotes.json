@@ -1,5 +1,5 @@
 {
-  "scanned_through": "2026-11-13T22:55:16Z",
+  "scanned_through": "2026-12-20T15:35:03Z",
   "quotes": [
     {"text": "", "login": "", "url": "https://github.com/obs-rust/obs-studio/issues/190#issuecomment-6106305033", "date": "2026-10-11", "status": "rejected", "issue": 190, "reason": "negative"},
     {"text": "", "login": "", "url": "https://github.com/obs-rust/obs-studio/issues/190#issuecomment-6109047829", "date": "2026-10-11", "status": "rejected", "issue": 190, "reason": "negative"},
@@ -133,6 +133,11 @@
     {"text": "", "login": "", "url": "https://github.com/obs-rust/obs-studio/issues/4850#issuecomment-6865817289", "date": "2026-11-13", "status": "rejected", "issue": 4850, "reason": "worker or review comment, not a user report"},
     {"text": "", "login": "", "url": "https://github.com/obs-rust/obs-studio/issues/4850#issuecomment-6866075177", "date": "2026-11-13", "status": "rejected", "issue": 4850, "reason": "worker or review comment, not a user report"},
     {"text": "", "login": "", "url": "https://github.com/obs-rust/obs-studio/pull/4841#issuecomment-6848384734", "date": "2026-11-13", "status": "rejected", "issue": 4841, "reason": "plan feedback or intent, not a report of use"},
-    {"text": "", "login": "", "url": "https://github.com/obs-rust/obs-studio/pull/4851#issuecomment-6866074551", "date": "2026-11-13", "status": "rejected", "issue": 4851, "reason": "worker or review comment, not a user report"}
+    {"text": "", "login": "", "url": "https://github.com/obs-rust/obs-studio/pull/4851#issuecomment-6866074551", "date": "2026-11-13", "status": "rejected", "issue": 4851, "reason": "worker or review comment, not a user report"},
+    {"text": "", "login": "", "url": "https://github.com/obs-rust/obs-studio/issues/4848#issuecomment-6883287155", "date": "2026-11-14", "status": "rejected", "issue": 4848, "reason": "Clarifies the editor setup, not an OBS result."},
+    {"text": "", "login": "", "url": "https://github.com/obs-rust/obs-studio/issues/3740#issuecomment-7007374124", "date": "2026-11-19", "status": "rejected", "issue": 3740, "reason": "Reports a regression after rebuilding."},
+    {"text": "", "login": "", "url": "https://github.com/obs-rust/obs-studio/pull/5254#issuecomment-7020812320", "date": "2026-11-19", "status": "rejected", "issue": 5254, "reason": "Discusses port descriptions rather than using a build."},
+    {"text": "", "login": "", "url": "https://github.com/obs-rust/obs-studio/issues/5230#issuecomment-7049887260", "date": "2026-11-20", "status": "rejected", "issue": 5230, "reason": "Reports lost dock settings after restarting."},
+    {"text": "", "login": "", "url": "https://github.com/obs-rust/obs-studio/issues/3798#issuecomment-7440328401", "date": "2026-12-05", "status": "rejected", "issue": 3798, "reason": "Describes intermittent monitoring loss without a confirmed fix."}
   ]
 }
