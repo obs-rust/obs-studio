@@ -116,6 +116,8 @@ pub trait ItemRender {
     fn matrix_push(&mut self);
     /// `gs_matrix_mul(&item->draw_transform)`.
     fn matrix_mul_draw_transform(&mut self);
+    /// Offer the transformed placement to an opt-in overlay before compositing.
+    fn draw_backdrop(&mut self, _crop_x: f32, _crop_y: f32) {}
     /// `gs_matrix_pop()`.
     fn matrix_pop(&mut self);
     /// `render_item_texture(item, &plan)`, with the plan's fields it reads.
