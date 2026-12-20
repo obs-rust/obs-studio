@@ -765,6 +765,10 @@ not get a line.
   last sound, when its peak hold falls back. *All*, 2026-10-17. Issue
   [#1281](https://github.com/obs-rust/obs-studio/issues/1281), PR
   [#1307](https://github.com/obs-rust/obs-studio/pull/1307).
+- **No crash when audio arrives early.** OBS could crash at the start when a
+  source already sent audio while the first volume meter was still being
+  built. *All*, pending merge. Issue
+  [#7392](https://github.com/obs-rust/obs-studio/issues/7392).
 - **Faster launch on NVIDIA machines.** 4.3 times faster to the main window
   and 19 % less memory on an NVIDIA streaming machine (see the README): the
   VAAPI probe skips decode-only drivers, the NVENC test result is reused

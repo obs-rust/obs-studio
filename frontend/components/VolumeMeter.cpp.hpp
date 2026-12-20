@@ -314,14 +314,10 @@ VolumeMeter::VolumeMeter(QWidget *parent, obs_source_t *source)
 	meterThickness = 3;                      // Bar thickness in pixels
 	channels = (int)audio_output_get_channels(obs_get_audio());
 
-	obs_volmeter_add_callback(obsVolumeMeter, obsVolMeterChanged, this);
-	obs_volmeter_attach_source(obsVolumeMeter, source);
-
-	destroyedSignal =
-		OBSSignal(obs_source_get_signal_handler(source), "destroy", &VolumeMeter::obsSourceDestroyed, this);
-
 	// One timer for all meters; it runs only while a visible meter still
 	// has something new to draw (#1281). The ticker lives as long as the app.
+	// Create it before the callback below: audio can arrive as soon as the
+	// meter is attached, and setLevels() wakes the ticker (#7392).
 	if (!ticker) {
 		ticker = new VolumeMeterTicker(qApp);
 	}
@@ -334,6 +330,12 @@ VolumeMeter::VolumeMeter(QWidget *parent, obs_source_t *source)
 						update(getBarRect());
 					}
 				}});
+
+	obs_volmeter_add_callback(obsVolumeMeter, obsVolMeterChanged, this);
+	obs_volmeter_attach_source(obsVolumeMeter, source);
+
+	destroyedSignal =
+		OBSSignal(obs_source_get_signal_handler(source), "destroy", &VolumeMeter::obsSourceDestroyed, this);
 
 	connect(App(), &OBSApp::StyleChanged, this, [this]() {
 		updateTickLabelTokenSize();
