@@ -109,7 +109,9 @@ static void ssig_rec_signal_parent(obs_scene_t *parent, const char *command, cal
 /* The originals. */
 #define signal_reorder oracle_signal_reorder
 #define signal_refresh oracle_signal_refresh
+#define signal_item_remove oracle_signal_item_remove
 #include "libobs/obs-scenes-signals.c.h"
+#undef signal_item_remove
 #undef signal_refresh
 #undef signal_reorder
 
