@@ -217,6 +217,22 @@ class DriverTest(unittest.TestCase):
             d.pack_argv(app, Path("/o/x.tar.gz")),
         ]
 
+    def test_clang_can_find_lipo_for_universal_plugins(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            llvm = root / "llvm-lipo-21"
+            llvm.touch(mode=0o755)
+            tools = root / "tools"
+            self.driver.prepare_lipo(tools, str(root))
+            self.driver.prepare_lipo(tools, str(root))
+            self.assertTrue((tools / "lipo").samefile(llvm))
+
+    def test_cross_language_and_sdk_selection(self):
+        config = (ROOT / "cmake/macos/compilerconfig.cmake").read_text()
+        self.assertIn("enable_language(OBJC OBJCXX)", config)
+        self.assertIn("Swift_MODULE_NAME", TABLE_FILE.read_text())
+        self.assertIn("${CMAKE_OSX_SYSROOT}/usr/lib/libcurl.tbd", config)
+
     def test_toolchain_comes_from_soldr(self):
         argv = self.driver.toolchain_argv("arm64")
         self.assertEqual(argv[:3], ["soldr", "toolchain", "darwin"])
