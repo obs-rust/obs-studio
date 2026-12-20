@@ -31,11 +31,12 @@ pub trait Signals {
 }
 
 /// `signal_reorder(item)`.
-pub fn signal_reorder<S: Signals>(_s: &mut S, _item: S::Item) {
-    todo!("#7355")
+pub fn signal_reorder<S: Signals>(s: &mut S, item: S::Item) {
+    let parent = s.parent(item);
+    s.signal_parent(parent, REORDER);
 }
 
 /// `signal_refresh(scene)`.
-pub fn signal_refresh<S: Signals>(_s: &mut S, _scene: S::Scene) {
-    todo!("#7355")
+pub fn signal_refresh<S: Signals>(s: &mut S, scene: S::Scene) {
+    s.signal_parent(scene, REFRESH);
 }
