@@ -83,6 +83,7 @@
 #include "libobs/obs-scenes-add-internal-fields.c.h"
 #include "libobs/obs-scenes-audio-render-fields.c.h"
 #include "libobs/obs-scenes-canvas-size-fields.c.h"
+#include "libobs/obs-scenes-destroy.c.h"
 #include "libobs/obs-scenes-duplicate-item-data-fields.c.h"
 #include "libobs/obs-scenes-group-item-transform-fields.c.h"
 #include "libobs/obs-scenes-item-coords-fields.c.h"
