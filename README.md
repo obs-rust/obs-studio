@@ -170,7 +170,8 @@ What OBS-Studio-Rust improves over upstream OBS Studio — every user-visible ch
 - **Built for automation & AI agents:** Interactive **[WebSocket v5 reference & live console](https://obs-rust.com/websocket/)**, local **[MCP server](https://obs-rust.com/mcp/)** with typed tools, runnable **[examples](https://obs-rust.com/examples/)**, and a searchable **[LLM corpus](https://obs-rust.com/ai/)**.
 - **Streams to Rumble — built in:** Pick **Rumble** in *Settings → Stream*, paste your key, go live. Upstream OBS declined to ship it twice; obs-rust ships it ([#6556](https://github.com/obs-rust/obs-studio/issues/6556)).
 
-### Streaming services
+<details>
+<summary>Streaming services and encryption (RTMP vs. RTMPS)</summary>
 
 **OBS-Studio-Rust streams to Rumble out of the box**, and to every other service below. Each is a built-in entry in *Settings → Stream → Service* with its ingest servers and recommended encoder limits pre-filled; any other RTMP, RTMPS, SRT, RIST or WHIP endpoint works through **Custom…**. The list is generated from [`plugins/rtmp-services/data/services.json`](plugins/rtmp-services/data/services.json).
 
@@ -260,6 +261,8 @@ What OBS-Studio-Rust improves over upstream OBS Studio — every user-visible ch
 | YouTube - HLS | HLS | 🟢 **Encrypted** |
 | YouTube - RTMPS | RTMP, RTMPS | 🟢 **Encrypted** by default (some other listed servers are plain RTMP) |
 <!-- services-table:end -->
+
+</details>
 
 ### Launch speed breakdown
 
