@@ -28,6 +28,7 @@ CATALOGUE_SERVED = {
 }
 # Upstream downloads with no designed home yet, each with the issue deciding it.
 PENDING = {
+    ("astral-sh", "python-build-standalone"): "#7245",  # Darwin target headers and libpython
     ("ccache", "ccache"): "#7252",
     ("zackees", "zccache"): "#7252",
     ("forge-ci", "zccache"): "#7252",
