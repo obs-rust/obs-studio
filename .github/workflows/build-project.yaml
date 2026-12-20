@@ -575,12 +575,12 @@ jobs:
         if: matrix.target == 'arm64'
         shell: bash
         run: |
-          if dpkg -s cmake ninja-build pkg-config uuid-dev libglib2.0-dev libxkbcommon-dev libncurses6 libtinfo6 libsqlite3-0 >/dev/null 2>&1; then
+          if dpkg -s cmake ninja-build pkg-config uuid-dev libglib2.0-dev libxkbcommon-dev libncurses6 libtinfo6 libsqlite3-0 llvm >/dev/null 2>&1; then
             echo "Linux build dependencies already installed"
           else
             sudo -E "$(command -v uv)" run --no-project ci/host_apt_mirrors.py
             sudo apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15 update
-            sudo apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15 install -y --no-install-recommends cmake ninja-build pkg-config uuid-dev libglib2.0-dev libxkbcommon-dev libncurses6 libtinfo6 libsqlite3-0
+            sudo apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15 install -y --no-install-recommends cmake ninja-build pkg-config uuid-dev libglib2.0-dev libxkbcommon-dev libncurses6 libtinfo6 libsqlite3-0 llvm
           fi
 
       # Ad-hoc signed at link time by ld64.lld; no bundle seal and no Developer ID (#7123).

@@ -32,7 +32,7 @@ TRIPLES = {"arm64": "aarch64-apple-darwin", "x86_64": "x86_64-apple-darwin"}
 SDK_VERSION = "26.5"
 PRESET = "macos-cross-ci"
 APP = "OBS-Studio-Rust.app"
-# Pinned Linux Qt host tools (uic, moc, rcc): cmake/cross/CMakeLists.txt OBS_CROSS_HOST_QT_TAG
+# Pinned Linux Qt host tools (uic, moc, rcc): cmake/cross/host-qt.cmake OBS_CROSS_HOST_QT_TAG
 HOST_QT = ROOT / ".deps" / "host-qt6-6.11.1"
 # obs-deps ships a Mach-O swig 4.1.0 that a Linux host cannot run; the script's own swig==4.1.0 wheel
 # (dependencies above) is the matching host build (#7181).

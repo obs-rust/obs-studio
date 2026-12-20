@@ -32,6 +32,11 @@ endif()
 # top level rebinds them for every directory (#7181).
 if(CMAKE_CROSSCOMPILING AND QT_HOST_PATH)
   include("${CMAKE_SOURCE_DIR}/cmake/cross/tier2-host-qt.cmake")
+  set(OBS_SOURCE_ROOT "${CMAKE_SOURCE_DIR}")
+  include("${OBS_SOURCE_ROOT}/cmake/cross/host-qt.cmake")
+  if(QT_HOST_PATH STREQUAL "${OBS_SOURCE_ROOT}/.deps/host-${OBS_CROSS_HOST_QT_TAG}")
+    _obs_cross_uic(_host_uic)
+  endif()
   cmake_language(DEFER DIRECTORY "${CMAKE_SOURCE_DIR}" CALL obs_tier2_bind_host_qt "${QT_HOST_PATH}")
 endif()
 
