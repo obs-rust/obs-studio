@@ -13,6 +13,8 @@
 #include <QSlider>
 #include <QWidget>
 
+#include <utility>
+
 /* One row, centered. An item that does not fit starts a new line. The last
  * item (the T-bar) takes the space that is left on its line, up to its
  * maximum width. */
@@ -29,43 +31,57 @@ class TransitionRowLayout : public QLayout {
 		return maximum < QWIDGETSIZE_MAX ? qMax(0, maximum - items.last()->sizeHint().width()) : 0;
 	}
 
+	/* The items of one line: `first` up to, not including, `end`. */
+	struct Line {
+		qsizetype first;
+		qsizetype end;
+		QSize size;
+	};
+
+	/* At least one item, and the ones after it that fit in `width`. */
+	Line NextLine(qsizetype first, int width) const
+	{
+		Line line{first, first + 1, items[first]->sizeHint()};
+		for (; line.end < items.size(); line.end++) {
+			const QSize hint = items[line.end]->sizeHint();
+			const int wider = line.size.width() + spacing() + hint.width();
+			if (wider > width) {
+				break;
+			}
+			line.size = QSize(wider, qMax(line.size.height(), hint.height()));
+		}
+		return line;
+	}
+
+	void PlaceLine(const Line &line, const QRect &rect, int y) const
+	{
+		const int left = rect.width() - line.size.width();
+		const int grow = line.end == items.size() ? qBound(0, left, LastGrowth()) : 0;
+		int x = rect.x() + qMax(0, (left - grow) / 2);
+
+		for (qsizetype i = line.first; i < line.end; i++) {
+			QSize size = items[i]->sizeHint();
+			if (i == items.size() - 1) {
+				size.rwidth() += grow;
+			}
+			size.setWidth(qMin(size.width(), rect.width()));
+			const int top = y + (line.size.height() - size.height()) / 2;
+			items[i]->setGeometry(QRect(QPoint(x, top), size));
+			x += size.width() + spacing();
+		}
+	}
+
+	/* Returns the height that the lines take. */
 	int Arrange(const QRect &rect, bool apply) const
 	{
 		int y = rect.y();
-		qsizetype first = 0;
-
-		while (first < items.size()) {
-			int width = items[first]->sizeHint().width();
-			int height = items[first]->sizeHint().height();
-			qsizetype end = first + 1;
-			for (; end < items.size(); end++) {
-				const QSize hint = items[end]->sizeHint();
-				if (width + spacing() + hint.width() > rect.width()) {
-					break;
-				}
-				width += spacing() + hint.width();
-				height = qMax(height, hint.height());
+		for (qsizetype first = 0; first < items.size();) {
+			const Line line = NextLine(first, rect.width());
+			if (apply) {
+				PlaceLine(line, rect, y);
 			}
-
-			int grow = 0;
-			if (end == items.size()) {
-				grow = qBound(0, rect.width() - width, LastGrowth());
-			}
-
-			int x = rect.x() + qMax(0, (rect.width() - width - grow) / 2);
-			for (; first < end; first++) {
-				QSize size = items[first]->sizeHint();
-				if (first == items.size() - 1) {
-					size.rwidth() += grow;
-				}
-				size.setWidth(qMin(size.width(), rect.width()));
-				if (apply) {
-					const int top = y + (height - size.height()) / 2;
-					items[first]->setGeometry(QRect(QPoint(x, top), size));
-				}
-				x += size.width() + spacing();
-			}
-			y += height + (end < items.size() ? spacing() : 0);
+			y += line.size.height() + (line.end < items.size() ? spacing() : 0);
+			first = line.end;
 		}
 		return y - rect.y();
 	}
@@ -142,7 +158,7 @@ class TransitionControls : public QWidget {
 		column->addStretch(0);
 		column->addLayout(main);
 		column->addLayout(quickHeader);
-		for (const QPointer<QPushButton> &button : quick) {
+		for (const QPointer<QPushButton> &button : std::as_const(quick)) {
 			if (button) {
 				column->addWidget(button);
 			}
@@ -159,7 +175,7 @@ class TransitionControls : public QWidget {
 		row->setContentsMargins(4, 4, 4, 4);
 		row->addWidget(transition);
 		row->addWidget(config);
-		for (const QPointer<QPushButton> &button : quick) {
+		for (const QPointer<QPushButton> &button : std::as_const(quick)) {
 			if (button) {
 				row->addWidget(button);
 			}
@@ -226,7 +242,7 @@ public:
 
 	void ClearQuickTransitions()
 	{
-		for (const QPointer<QPushButton> &button : quick) {
+		for (const QPointer<QPushButton> &button : std::as_const(quick)) {
 			delete button.data();
 		}
 		quick.clear();
@@ -234,7 +250,7 @@ public:
 
 	void SetQuickTransitionsEnabled(bool enabled)
 	{
-		for (const QPointer<QPushButton> &button : quick) {
+		for (const QPointer<QPushButton> &button : std::as_const(quick)) {
 			if (button) {
 				button->setEnabled(enabled);
 			}
