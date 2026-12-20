@@ -31,12 +31,12 @@ int nvenc_output_delay(unsigned int buf_count, int frame_interval_p, bool lookah
 struct nvenc_mastering_primaries nvenc_mastering_primaries_p3d65(void)
 {
 	struct nvenc_mastering_primaries p;
-	p.red.x = 13250;
-	p.red.y = 34500;
-	p.green.x = 7500;
-	p.green.y = 3000;
-	p.blue.x = 34000;
-	p.blue.y = 16000;
+	p.red.x = 34000;
+	p.red.y = 16000;
+	p.green.x = 13250;
+	p.green.y = 34500;
+	p.blue.x = 7500;
+	p.blue.y = 3000;
 	p.white.x = 15635;
 	p.white.y = 16450;
 	return p;

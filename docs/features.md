@@ -2464,6 +2464,13 @@ area.
   before its start returned, the attempt before it could report the next,
   longer delay instead. *All*, pending merge. Issue
   [#7014](https://github.com/obs-rust/obs-studio/issues/7014).
+- NVENC HEVC and AV1 HDR (Rec. 2100 PQ or HLG) recordings and streams
+  carry the right P3-D65 mastering display primaries. Before, the red,
+  green and blue coordinates were each written into the next primary's
+  slot, so a player reading the bitstream disagreed with the container.
+  *Windows, Linux*, pending merge. Issue
+  [#7393](https://github.com/obs-rust/obs-studio/issues/7393), upstream
+  [obsproject/obs-studio#14354](https://github.com/obsproject/obs-studio/issues/14354).
 
 ### Sources and filters
 
